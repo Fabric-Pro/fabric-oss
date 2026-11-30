@@ -220,17 +220,30 @@ export interface FollowedRuns {
 	quietRunId: string | null;
 }
 
-/** How a followed run ended: a loud run's outcome, or `quiet`. */
-type FollowedRunEnd = "failed" | "empty" | "found" | "quiet";
+/**
+ * How a followed run ended: a loud run's outcome, or `quiet`. A run that
+ * could not read the member's calendar says so, whatever it found, so an
+ * unread calendar never reads as "nothing new".
+ */
+type FollowedRunEnd =
+	| "failed"
+	| "calendarUnavailable"
+	| "empty"
+	| "found"
+	| "quiet";
 
 function loudOutcome(
 	status: "DONE" | "FAILED",
 	createdCount: number,
-): "failed" | "empty" | "found" {
+	calendarUnavailable: boolean,
+): Exclude<FollowedRunEnd, "quiet"> {
 	switch (status) {
 		case "FAILED":
 			return "failed";
 		case "DONE":
+			if (calendarUnavailable) {
+				return "calendarUnavailable";
+			}
 			return createdCount === 0 ? "empty" : "found";
 		default: {
 			const unhandled: never = status;
@@ -279,13 +292,55 @@ export function followRun(
 						? null
 						: followed.quietRunId,
 			},
-			ended: loudOutcome(run.status, run.createdCount),
+			ended: loudOutcome(
+				run.status,
+				run.createdCount,
+				run.calendarUnavailable,
+			),
 		};
 	}
 	if (run.runId === followed.quietRunId) {
 		return { followed: { ...followed, quietRunId: null }, ended: "quiet" };
 	}
 	return { followed, ended: null };
+}
+
+/**
+ * When a suggested meeting ran in the suggestion's zone (`09:00–09:30`), or
+ * its start alone when its calendar gave no end.
+ */
+export function meetingTimeRange(
+	meeting: TimeSuggestion["meetings"][number],
+	timeZone: string,
+): string {
+	const from = wallClockInZone(meeting.startAt, timeZone).time;
+	return meeting.endAt
+		? `${from}–${wallClockInZone(meeting.endAt, timeZone).time}`
+		: from;
+}
+
+/**
+ * Where a suggestion's proposed length comes from when its meetings give it,
+ * so the row can say it is meeting length, not time attended: `calendar` when
+ * every timed meeting's length is its schedule, `agent` when every one's is
+ * the meeting agent's stay, `mixed` when both; null without a meeting that
+ * has a length.
+ */
+export function meetingLengthNote(
+	meetings: TimeSuggestion["meetings"],
+): "calendar" | "agent" | "mixed" | null {
+	const sources = new Set(
+		meetings
+			.filter((meeting) => meeting.endAt !== null)
+			.map((meeting) => meeting.source),
+	);
+	if (sources.size === 0) {
+		return null;
+	}
+	if (sources.size > 1) {
+		return "mixed";
+	}
+	return sources.has("CALENDAR") ? "calendar" : "agent";
 }
 
 /**

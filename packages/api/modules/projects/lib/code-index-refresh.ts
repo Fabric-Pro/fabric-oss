@@ -181,7 +181,10 @@ export async function reindexContextCoveredPaths(params: {
 		params.repositoryIntegrationId,
 		params.projectId,
 	);
-	if (!integration?.includedInCodeSearch) {
+	if (
+		!integration?.includedInCodeSearch ||
+		integration.provider === "BITBUCKET"
+	) {
 		return "not-indexable";
 	}
 	const project = await db.project.findUnique({
@@ -217,7 +220,7 @@ export async function reindexContextCoveredPaths(params: {
 	const plan = await planIncrementalReindex({
 		projectId: params.projectId,
 		integrationId: params.repositoryIntegrationId,
-		repo: integration,
+		repo: { ...integration, provider: integration.provider },
 		userId: index.userId,
 		organizationId: project?.organizationId ?? null,
 	});
@@ -262,7 +265,10 @@ async function refreshOne(
 		index.repositoryIntegrationId,
 		index.projectId,
 	);
-	if (!integration?.includedInCodeSearch) {
+	if (
+		!integration?.includedInCodeSearch ||
+		integration.provider === "BITBUCKET"
+	) {
 		return "not-indexable";
 	}
 	// The tenant comes from the project, never from the scheduler's request.
@@ -285,7 +291,7 @@ async function refreshOne(
 	const plan = await planIncrementalReindex({
 		projectId: index.projectId,
 		integrationId: index.repositoryIntegrationId,
-		repo: integration,
+		repo: { ...integration, provider: integration.provider },
 		userId: index.userId,
 		organizationId: project?.organizationId ?? null,
 	});

@@ -20,14 +20,28 @@ import { ActionPromptList } from "@saas/prompts/components/ActionPromptList";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { bindSet, bindClear, nominate, orgCtx, isOrgAdmin } = vi.hoisted(() => ({
+const {
+	bindSet,
+	bindClear,
+	fork,
+	nominate,
+	orgCtx,
+	isOrgAdmin,
+	isPlatformAdmin,
+} = vi.hoisted(() => ({
 	bindSet: vi.fn(),
 	bindClear: vi.fn(),
+	fork: vi.fn(),
 	nominate: vi.fn(),
-	orgCtx: { organizationId: "org-1" as string | null, isOrgContext: true },
+	orgCtx: {
+		organizationId: "org-1" as string | null,
+		isOrgContext: true,
+	},
 	isOrgAdmin: { current: false },
+	isPlatformAdmin: { current: false },
 }));
 
 vi.mock("@shared/lib/orpc-client", () => ({
@@ -37,6 +51,7 @@ vi.mock("@shared/lib/orpc-client", () => ({
 				set: (i: unknown) => bindSet(i),
 				clear: (i: unknown) => bindClear(i),
 			},
+			fork: { fork: (i: unknown) => fork(i) },
 			nominations: { create: (i: unknown) => nominate(i) },
 		},
 	},
@@ -50,17 +65,23 @@ vi.mock("@saas/organizations/hooks/use-organization-context", () => ({
 
 vi.mock("@saas/organizations/hooks/use-active-organization", () => ({
 	useActiveOrganization: () => ({
-		isOrganizationAdmin: isOrgAdmin.current,
+		isOrganizationAdmin: isOrgAdmin.current || isPlatformAdmin.current,
+		activeOrganizationUserRole: isOrgAdmin.current ? "admin" : "member",
 	}),
 }));
 
+// `scope` is the binding's tier; `promptScope` is the bound prompt's own. They
+// differ when an organization default points at a system prompt, which is
+// what these fixtures bind unless a test says otherwise.
 const variant = (
 	name: string,
 	scope: "SYSTEM" | "ORG" | "USER",
 	isEffective = false,
+	promptScope: "SYSTEM" | "ORG" | "USER" = "SYSTEM",
 ) => ({
 	promptId: `p-${name}`,
 	promptName: name,
+	promptScope,
 	promptVersionId: `pv-${name}`,
 	scope,
 	isDefault: isEffective,
@@ -98,6 +119,8 @@ function renderList(
 beforeEach(() => {
 	bindSet.mockReset();
 	bindSet.mockResolvedValue({ id: "b1" });
+	fork.mockReset();
+	fork.mockResolvedValue({ id: "p-copy", versionId: "pv-copy" });
 	bindClear.mockReset();
 	bindClear.mockResolvedValue({ cleared: true });
 	nominate.mockReset();
@@ -106,6 +129,7 @@ beforeEach(() => {
 	orgCtx.organizationId = "org-1";
 	orgCtx.isOrgContext = true;
 	isOrgAdmin.current = false;
+	isPlatformAdmin.current = false;
 });
 
 describe("FR9 — the variants are visible", () => {
@@ -176,6 +200,8 @@ describe("FR10 — switching to a variant", () => {
 			}),
 		);
 		expect(nominate).not.toHaveBeenCalled();
+		// A system prompt can back a personal default as it is.
+		expect(fork).not.toHaveBeenCalled();
 	});
 
 	it("'Set for org' writes the organization default for an admin", async () => {
@@ -253,6 +279,79 @@ describe("FR10 — switching to a variant", () => {
 });
 
 /**
+ * A personal default for an organization prompt.
+ *
+ * A personal default carries no organization and applies in every context, so
+ * the bind procedure refuses organization content at that tier. "Use this" on
+ * such a prompt failed with "You cannot use this prompt version". It now copies
+ * the listed version into the user's own prompts and binds the copy, and the
+ * button says so.
+ */
+describe("'Use this' on an organization prompt", () => {
+	const withOrgPrompt = [
+		variant("Baseline drafter", "SYSTEM", true),
+		variant("Our tighter one", "ORG", false, "ORG"),
+	];
+
+	beforeEach(() => {
+		vi.mocked(toast.success).mockClear();
+		vi.mocked(toast.error).mockClear();
+	});
+
+	it("says it copies the prompt", async () => {
+		renderList(withOrgPrompt);
+
+		expect(
+			await screen.findByRole("button", { name: /copy and use/i }),
+		).toBeInTheDocument();
+		expect(
+			screen.queryByRole("button", { name: /use this/i }),
+		).not.toBeInTheDocument();
+	});
+
+	it("copies the listed version, then binds the copy as a personal default", async () => {
+		const user = userEvent.setup();
+		renderList(withOrgPrompt);
+
+		await user.click(
+			await screen.findByRole("button", { name: /copy and use/i }),
+		);
+
+		await waitFor(() => expect(bindSet).toHaveBeenCalledTimes(1));
+		expect(fork).toHaveBeenCalledWith({
+			sourcePromptId: "p-Our tighter one",
+			sourceVersionId: "pv-Our tighter one",
+			targetScope: "USER",
+			organizationId: "org-1",
+		});
+		expect(bindSet).toHaveBeenCalledWith(
+			expect.objectContaining({
+				scope: "USER",
+				organizationId: null,
+				promptVersionId: "pv-copy",
+				isDefault: true,
+			}),
+		);
+		expect(toast.success).toHaveBeenCalledWith(
+			expect.stringMatching(/copied to My prompts/),
+		);
+	});
+
+	it("binds nothing when the copy fails", async () => {
+		fork.mockRejectedValue(new Error("Source prompt not found"));
+		const user = userEvent.setup();
+		renderList(withOrgPrompt);
+
+		await user.click(
+			await screen.findByRole("button", { name: /copy and use/i }),
+		);
+
+		await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
+		expect(bindSet).not.toHaveBeenCalled();
+	});
+});
+
+/**
  * FR11: clearing an override, from a surface that covers every action.
  *
  * The capability already existed, but the only place it was wired was the
@@ -262,8 +361,8 @@ describe("FR10 — switching to a variant", () => {
  * belongs.
  *
  * Clearing changes what everyone at and below the tier receives, so it carries
- * the same authority as setting it — and it is only meaningful when there is a
- * lower tier to reveal.
+ * the same authority as setting it. An organization default can fall back to
+ * built-in prompt text when the catalog has no lower-tier binding.
  */
 describe("FR11 — clearing an override", () => {
 	const withOrgOverride = [
@@ -283,6 +382,16 @@ describe("FR11 — clearing an override", () => {
 	it("does not offer it to a plain member", async () => {
 		// Same authority as setting it: otherwise a member reaches the same
 		// outcome by removing the admin's row instead of replacing it.
+		renderList(withOrgOverride);
+
+		await screen.findByText("Our override");
+		expect(
+			screen.queryByRole("button", { name: /clear override/i }),
+		).not.toBeInTheDocument();
+	});
+
+	it("does not offer an organization clear to a platform admin who is an org member", async () => {
+		isPlatformAdmin.current = true;
 		renderList(withOrgOverride);
 
 		await screen.findByText("Our override");
@@ -372,14 +481,18 @@ describe("FR11 — clearing an override", () => {
 		).not.toBeInTheDocument();
 	});
 
-	it("does not offer it when the override is the only prompt bound", async () => {
+	it("lets an admin clear the organization default when no lower tier is bound", async () => {
 		isOrgAdmin.current = true;
 		renderList([variant("Our override", "ORG", true)]);
 
-		await screen.findByText("Our override");
-		expect(
-			screen.queryByRole("button", { name: /clear override/i }),
-		).not.toBeInTheDocument();
+		await userEvent.click(
+			await screen.findByRole("button", { name: /clear override/i }),
+		);
+		await waitFor(() => {
+			expect(bindClear).toHaveBeenCalledWith(
+				expect.objectContaining({ scope: "ORG", projectId: null }),
+			);
+		});
 	});
 
 	it("clears the tier's own binding, leaving the prompt itself alone", async () => {

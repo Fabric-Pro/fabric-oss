@@ -73,6 +73,7 @@ describe("a project gateway's protected-resource metadata", () => {
 				"instructions:read",
 				"instructions:write",
 				"offline_access",
+				"dashboard:read",
 			],
 			bearer_methods_supported: ["header"],
 			resource_name: "Fabric",

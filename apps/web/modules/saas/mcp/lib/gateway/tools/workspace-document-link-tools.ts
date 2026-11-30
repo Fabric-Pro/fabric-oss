@@ -29,7 +29,9 @@ export function createWorkspaceDocumentLinkTools(
 	) {
 		const write = operation === "add" || operation === "remove";
 		if (write) {
-			const { $schema: _, ...inputSchema } = z.toJSONSchema(schema);
+			const { $schema: _, ...inputSchema } = z.toJSONSchema(schema, {
+				io: "input",
+			});
 			definitions.push({
 				name,
 				description: description ?? "",

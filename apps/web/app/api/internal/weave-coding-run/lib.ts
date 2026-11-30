@@ -5,6 +5,7 @@ import {
 	Permissions,
 } from "@repo/api/orpc/procedures";
 import { db, getProjectRepositoryBranch } from "@repo/database";
+import { implementationScopeHash } from "@repo/database/src/implementation-scope";
 import type {
 	CodingRunExecutionChannel,
 	CodingRunProvider,
@@ -340,6 +341,7 @@ export async function executeWeaveCodingRun(
 					title: true,
 					description: true,
 					acceptanceCriteria: true,
+					kind: true,
 				},
 			},
 			storyTask: {
@@ -573,6 +575,9 @@ export async function executeWeaveCodingRun(
 			projectId: plan.project.id,
 			storyId: plan.userStory.id,
 			storyTaskId: plan.storyTask?.id,
+			implementationScopeHash: plan.storyTask
+				? null
+				: implementationScopeHash(plan.userStory),
 			userId: input.userId,
 			organizationId,
 			weaveExecutionId: linkedWeaveExecutionId,

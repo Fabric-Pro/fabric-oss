@@ -1,5 +1,9 @@
 "use client";
 
+import {
+	type ParlumeOperatingMode,
+	parlumeModeAllows,
+} from "@repo/utils/parlume-mode";
 import { useSettingsReturnUrl } from "@saas/settings/hooks/use-settings-return-url";
 import { CircleAlertIcon, InfoIcon } from "lucide-react";
 import Link from "next/link";
@@ -23,6 +27,7 @@ function byAdmin(readiness: ParlumeReadiness, page: string): string | null {
 
 function missingItems(
 	readiness: ParlumeReadiness,
+	mode: ParlumeOperatingMode,
 	settingsBasePath: string,
 ): MissingItem[] {
 	const items: MissingItem[] = [];
@@ -40,11 +45,11 @@ function missingItems(
 					},
 		});
 	}
-	if (!readiness.voice.ready) {
+	if (!readiness.voice.ready && parlumeModeAllows(mode, "speech")) {
 		const note = byAdmin(readiness, "AI providers");
 		items.push({
 			id: "voice",
-			text: "No AI provider can give Parlume a voice. It needs an Azure AI Foundry, OpenAI or Vercel AI Gateway key.",
+			text: "Voice mode needs an AI provider that can speak: an Azure AI Foundry, OpenAI or Vercel AI Gateway key.",
 			fix: note
 				? { kind: "note", text: note }
 				: {
@@ -120,18 +125,20 @@ function FixText({ fix }: { fix: Fix }) {
 }
 
 /**
- * Names each thing an invitation is missing and where it is fixed, with a
- * link back here once it is, and advises on a meeting bot whose events Fabric
- * cannot check by signature. Renders nothing when there is neither.
+ * Names each thing an invitation in `mode` is missing and where it is fixed,
+ * with a link back here once it is, and advises on a meeting bot whose events
+ * Fabric cannot check by signature. Renders nothing when there is neither.
  */
 export function ParlumeReadinessChecklist({
 	readiness,
+	mode,
 	settingsBasePath,
 }: {
 	readiness: ParlumeReadiness;
+	mode: ParlumeOperatingMode;
 	settingsBasePath: string;
 }) {
-	const items = missingItems(readiness, settingsBasePath);
+	const items = missingItems(readiness, mode, settingsBasePath);
 	const advisory = webhookAdvisory(readiness, settingsBasePath);
 	if (items.length === 0 && !advisory) {
 		return null;

@@ -107,6 +107,7 @@ The table below lists the **functional consumer** for each variable: where the v
 | `APPLICATIONINSIGHTS_CONNECTION_STRING` | Vercel env (staging + prod) | no | Enables `web`'s App Insights log forwarding — every `logger.warn`/`error`/`fatal` line, plus browser-reported oRPC transport/error-page failures (`/api/client-errors`). **Independent of `FABRIC_FEATURE_BURN_RATE_ALERTS`**, unlike `trackEvent`/`trackMetric`: log forwarding has no kill switch of its own and no-ops cleanly (a warning, not an error) when unset or malformed. This is what lets `web`'s backend logs reach the same Application Insights resource the other Azure-hosted services already report to — `web` runs on Vercel rather than in the Azure Container Apps estate the other services share, so without a connection string here its logs are reachable only through Vercel's own runtime log viewer. |
 | `NEXT_PUBLIC_FABRIC_FEATURE_*` (3 monitoring UI flags) | Build env (not rendered by the chart) | no | Kill switches, default ON, inlined at build time: integration health badges, incident banner, admin monitoring dashboard |
 | `URL_CRAWL_OMIT_SCRAPER_KEY` | Server runtime env | no | Default off. Set to `true` only after deploying the URL crawl worker that resolves the current scraper credential itself. Turn it back off if that worker is rolled back. Turning it off does not change crawls already started or refresh schedules created or edited while it was on: those carry no key and fail on an older worker until each schedule is recreated (setting the source's refresh to Once and back recreates it; saving the same cadence does not). |
+| `CODE_INDEXING_OMIT_REPO_TOKEN` | Server runtime env | no | Default on. Set to `false` during rollback while a pre-change code-indexing worker is running. Its workflow code needs an inline token for projects with a legacy repository URL and no integration row. The switch affects subsequent starts. Runs already started without a token need a fresh start if the pre-change worker could not run them. |
 | `FABRIC_FEATURE_TEST_CASES` | ConfigMap | no | Test Cases feature (default OFF; unset = off). Set `"true"` to expose the QA tab + API. Feature-enable flag (distinct from the always-on kill switches above); mirrors `FABRIC_FEATURE_ATLAS`. |
 | `NEXT_PUBLIC_FABRIC_FEATURE_TEST_CASES` | ConfigMap | no | Client mirror of `FABRIC_FEATURE_TEST_CASES` — gates the QA tab button (default OFF). |
 | `FABRIC_FEATURE_CONTEXT_SUMMARIZATION` | ConfigMap | no | Context Summarization (default OFF; unset = off). Set `"true"` to enable the daily auto-summarization cron, the admin manual-trigger API, and summary injection into the AI context read path. Off = retrieval is byte-for-byte unchanged (rollback-safe). |
@@ -227,24 +228,22 @@ Each agent (`document-generator`, `project-document-generator`, `task-planner`, 
 |---|---|---|---|
 | `DATABASE_URL` | Secret | yes | |
 | `DIRECT_URL` | Secret | yes | |
-| `NODE_ENV` | ConfigMap | yes | |
 
 Runs `prisma migrate deploy --schema=./prisma/schema.prisma` against the live DB before the rolling update proceeds. Uses the `temporal-worker` image because that image ships the full pnpm workspace (the `web` image is a Next.js standalone build and does not contain `packages/database`).
 
-Runs under a dedicated `fabric-migrate` SA with its own DB-only `fabric-migrate-secrets` ExternalSecret (hook weights -20/-10), because on a fresh install the app SA and `fabric-app-secrets` do not exist yet. The Job mounts the RDS CA bundle at `/etc/fabric/rds` like every app pod. It also sets `PGSSLMODE=no-verify` as a fallback for a database secret that predates the verify-full URLs (§3.1). A URL's own `sslmode` wins over it.
+Runs under a dedicated `fabric-migrate` SA with its own DB-only `fabric-migrate-secrets` ExternalSecret (hook weights -20/-10), because on a fresh install the app SA and `fabric-app-secrets` do not exist yet. The Job mounts the RDS CA bundle and runs `check-database-tls.cjs --migrate` to validate `DATABASE_URL` and `DIRECT_URL` before applying migrations or RLS (§3.1).
 
 ### 2.6 `seed` Job (opt-in)
 
 | Env var | Source | Required | Notes |
 |---|---|---|---|
 | `DATABASE_URL` | Secret | yes | |
-| `DIRECT_URL` | Secret | yes | |
 | `SEED_DEV_USERS` | rendered from `seed.devUsers` | no | |
 | `SEED_USERS_JSON` | rendered from `seed.usersJson` | no | JSON array of `{email,name,role}` |
 | `SEED_ORG_SLUG` | rendered from `seed.orgSlug` | no | |
 | `SEED_ORG_NAME` | rendered from `seed.orgName` | no | |
 
-Same image as `migrate` for the same reason.
+The seed Job runs as a regular chart resource after the pre-install or pre-upgrade hook creates the RDS CA ConfigMap. It uses the same image as the migrate Job and runs `check-database-tls.cjs` against `DATABASE_URL` from `fabric-app-secrets` before seeding.
 
 ### 2.7 Observability sidecars (OTEL Collector, FluentBit)
 
@@ -270,12 +269,18 @@ The JSON contract for every key the External Secrets Operator pulls from AWS Sec
 Populated by `aws_secretsmanager_secret_version.database` in `environments/<env>/main.tf` from the RDS module outputs. The resource has `ignore_changes = [secret_string]` so subsequent edits (via console or CLI) are not reverted on `terraform apply`. **Do not edit unless you know what you're doing** — the application uses `DIRECT_URL` for migrations and `DATABASE_URL` for runtime queries; they must point at the same database.
 
 Both URLs verify the RDS server certificate and hostname against the Amazon RDS CA bundle the chart mounts at `/etc/fabric/rds/global-bundle.pem` (`templates/platform/rds-ca-bundle.yaml`). They use different forms because the two drivers read different parameters:
-- The app's node-postgres driver honours libpq's `sslmode=verify-full` + `sslrootcert`, which also satisfies its production TLS guard.
-- Prisma's migration engine ignores those and verifies only with its own `sslcert` + `sslaccept=strict`.
+- The app's node-postgres driver uses `sslmode=verify-full` and `sslrootcert` to verify the RDS certificate with the mounted bundle.
+- Prisma's migration engine uses `sslmode=require` and `sslaccept=strict`. The `sslcert` setting adds the mounted RDS CA to its trust store.
+
+For databases with a CA already trusted by the client, node-postgres can use `sslmode=require` with its default verification behavior. The migration URL also needs `sslaccept=strict`.
 
 `WORKER_DATABASE_URL` in the `database-worker` group uses the `DATABASE_URL` form.
 
-**Existing installs.** Because of `ignore_changes`, a database secret written before these forms stays as it was: `?schema=public` with no `sslmode`. With `NODE_ENV=production` the application refuses to start on such a URL unless `FABRIC_ALLOW_INSECURE_DB=true`. Add the two query strings above to `DATABASE_URL`, `DIRECT_URL` and `WORKER_DATABASE_URL` in Secrets Manager, then `helm upgrade` so the pods mount the bundle.
+**Existing installs.** Terraform's `ignore_changes` can leave older database secrets without `sslmode`. Update `DATABASE_URL` and, when the dedicated worker is enabled, `WORKER_DATABASE_URL` with the runtime query string above. Update `DIRECT_URL` with the migration query string. With External Secrets Operator enabled, [force a re-sync](TROUBLESHOOTING.md#53-force-a-re-sync) of `fabric-app-secrets` and, when applicable, `fabric-worker-secrets`. Confirm that they have refreshed before upgrading. Otherwise, update the operator-managed Kubernetes Secrets before upgrading. The migration hook uses its own `fabric-migrate-secrets` Secret.
+
+The migration hook validates both of its URLs before Prisma or the RLS script runs. The optional seed Job validates its `DATABASE_URL`. If Helm reports a failed hook, run the [database URL preflight](TROUBLESHOOTING.md#24-migrate-hook-failed) to see which setting needs attention even if the failed Job has been deleted.
+
+At first database use, the production application guard refuses a runtime URL without a TLS mode unless the operator explicitly sets `FABRIC_ALLOW_INSECURE_DB=true`. In that case it logs a warning and proceeds. With a legacy URL and no separate TLS setting, pg attempts an unencrypted connection, which RDS rejects when SSL is required. The migrate and seed Jobs enforce their TLS checks independently of the application override.
 
 ### 3.2 `auth`
 
@@ -463,7 +468,7 @@ Rendered into `<release>-config` by `templates/secrets/config-map.yaml`. Pure no
 | `TEMPORAL_NAMESPACE` | `temporal.namespace` | |
 | `TEMPORAL_ADDRESS` | `temporal.address` | |
 <!-- REDIS_URL moved out of ConfigMap — see §3.6 (Secret, Terraform-managed). -->
-| `PGSSLMODE` | hardcoded | `no-verify` — fallback only, for a `DATABASE_URL` without `sslmode` (a secret written before §3.1's verify-full forms); a URL's own `sslmode` wins |
+| `PGSSLMODE` | unset by the chart | Set TLS options in the database Secret URLs (§3.1). The migrate and seed Jobs check their URLs before connecting. Runtime services use the production application TLS check. |
 | `S3_ENDPOINT` | `global.region` | `https://s3.<region>.amazonaws.com` |
 | `S3_REGION` | `global.region` | |
 | `NEXT_PUBLIC_AVATARS_BUCKET_NAME` | `s3.buckets.avatars` | |

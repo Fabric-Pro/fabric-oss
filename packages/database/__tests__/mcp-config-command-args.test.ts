@@ -14,13 +14,18 @@ vi.mock("../prisma/client", () => ({
 		mCPServer: { findUnique: lookupServer },
 		mCPConfig: {
 			findFirst: findConfig,
+			findUnique: findConfig,
 			create: createConfig,
 			update: updateConfig,
 		},
 	},
 }));
 
-import { createMcpConfig, upsertMcpConfig } from "../prisma/queries/mcp";
+import {
+	createMcpConfig,
+	updateMcpConfigEnabled,
+	upsertMcpConfig,
+} from "../prisma/queries/mcp";
 
 const tenant = {
 	mcpServerId: "server_example",
@@ -56,19 +61,68 @@ describe("MCP config query writers", () => {
 		},
 	);
 
-	it("refuses new Filesystem connections", async () => {
-		lookupServer.mockResolvedValue({
-			key: "filesystem",
-			isSystemProvided: true,
-		});
-		await expect(
-			createMcpConfig({ ...tenant, data: {} }),
-		).rejects.toMatchObject({
-			code: "BAD_REQUEST",
-			message: "This MCP server is not available to configure.",
-		});
-		expect(createConfig).not.toHaveBeenCalled();
-	});
+	it.each(["filesystem", "playwright", "memory", "everything"])(
+		"refuses new %s connections",
+		async (key) => {
+			lookupServer.mockResolvedValue({
+				key,
+				isSystemProvided: true,
+			});
+			await expect(
+				createMcpConfig({ ...tenant, data: {} }),
+			).rejects.toMatchObject({
+				code: "BAD_REQUEST",
+				message: "This MCP server is not available to configure.",
+			});
+			expect(createConfig).not.toHaveBeenCalled();
+		},
+	);
+
+	it.each(["playwright", "memory", "everything"])(
+		"refuses enabling retired %s connections",
+		async (key) => {
+			const server = { key, isSystemProvided: true };
+			lookupServer.mockResolvedValue(server);
+			findConfig.mockResolvedValue({
+				id: "config_example",
+				mcpServer: server,
+			});
+			const disabled = {
+				code: "BAD_REQUEST",
+				message: "This MCP server is not available to enable.",
+			};
+			await expect
+				.soft(upsertMcpConfig({ ...tenant, data: { enabled: true } }))
+				.rejects.toMatchObject(disabled);
+			await expect
+				.soft(
+					updateMcpConfigEnabled({
+						id: "config_example",
+						enabled: true,
+					}),
+				)
+				.rejects.toMatchObject(disabled);
+			expect(updateConfig).not.toHaveBeenCalled();
+		},
+	);
+
+	it.each([false, true])(
+		"permits disabling retired servers and enabling tenant servers (enabled=%s)",
+		async (enabled) => {
+			const server = { key: "playwright", isSystemProvided: !enabled };
+			lookupServer.mockResolvedValue(server);
+			findConfig.mockResolvedValue({
+				id: "config_example",
+				mcpServer: server,
+			});
+			await upsertMcpConfig({
+				...tenant,
+				data: { enabled, commandArgs: enabled ? undefined : [] },
+			});
+			await updateMcpConfigEnabled({ id: "config_example", enabled });
+			expect(updateConfig).toHaveBeenCalledTimes(2);
+		},
+	);
 
 	it("validates supplied arguments on update and permits unrelated edits", async () => {
 		findConfig.mockResolvedValue({

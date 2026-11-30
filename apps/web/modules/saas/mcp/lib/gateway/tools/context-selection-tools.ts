@@ -20,7 +20,9 @@ export function createContextSelectionTools(
 	) => Promise<{ organizationId: string | null } | null>,
 ) {
 	const name = "fabric_assemble_project_context";
-	const { $schema: _, ...inputSchema } = z.toJSONSchema(schema);
+	const { $schema: _, ...inputSchema } = z.toJSONSchema(schema, {
+		io: "input",
+	});
 	const definitions: FabricToolDefinition[] = [
 		{
 			name,

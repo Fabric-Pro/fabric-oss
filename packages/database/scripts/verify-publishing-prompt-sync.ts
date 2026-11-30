@@ -128,6 +128,7 @@ import { PUBLISHING_BLOG_POST_AGENT_KEY } from "@repo/utils/publishing-blog-post
 import { PUBLISHING_CASE_STUDY_AGENT_KEY } from "@repo/utils/publishing-case-study-prompt";
 import { PUBLISHING_LINKEDIN_POST_AGENT_KEY } from "@repo/utils/publishing-linkedin-post-prompt";
 import { PUBLISHING_NEWSLETTER_BLURB_AGENT_KEY } from "@repo/utils/publishing-newsletter-blurb-prompt";
+import { PUBLISHING_WALKTHROUGH_SCRIPT_AGENT_KEY } from "@repo/utils/publishing-walkthrough-script";
 import { PUBLISHING_PLANNING_ANALYSIS_AGENT_KEY } from "@repo/utils/publishing-planning-prompt";
 import { PUBLISHING_REFINE_AGENT_KEY } from "@repo/utils/publishing-refine-prompt";
 import { PUBLISHING_SHORT_POST_AGENT_KEY } from "@repo/utils/publishing-short-post-prompt";
@@ -261,7 +262,8 @@ export const CHECKS: readonly PromptSyncCheck[] = [
 		// The `NOT LIKE` guard of the NEWEST sync migration for this key,
 		// 20260910150000_sync_topic_suggestion_newsletter_blurb_type
 		// (migration.sql:113). Same binding to disk as the entry above.
-		staleGuardText: "borrows a distribution list that already exists",
+		staleGuardText:
+			"concrete visual steps could help the audience learn the workflow",
 	},
 	// The existence-only keys: every other `publishing_topic_*` key the seed
 	// registers. No `sync_*` migration targets any of them, so the seed's own
@@ -277,6 +279,7 @@ export const CHECKS: readonly PromptSyncCheck[] = [
 	{ key: PUBLISHING_STAKEHOLDER_EMAIL_AGENT_KEY },
 	{ key: PUBLISHING_WEBINAR_SCRIPT_AGENT_KEY },
 	{ key: PUBLISHING_NEWSLETTER_BLURB_AGENT_KEY },
+	{ key: PUBLISHING_WALKTHROUGH_SCRIPT_AGENT_KEY },
 	{ key: PUBLISHING_REFINE_AGENT_KEY },
 ];
 

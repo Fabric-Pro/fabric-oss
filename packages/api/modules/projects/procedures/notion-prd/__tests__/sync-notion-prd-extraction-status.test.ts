@@ -20,6 +20,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const {
+	mockResolveDataConnectionSignIn,
 	mockCreateContext,
 	mockGetContextById,
 	mockGetDataConnectionById,
@@ -34,6 +35,7 @@ const {
 	mockSyncedResourceFindFirst,
 	mockProjectContextUpdate,
 } = vi.hoisted(() => ({
+	mockResolveDataConnectionSignIn: vi.fn(),
 	mockCreateContext: vi.fn(),
 	mockGetContextById: vi.fn(),
 	mockGetDataConnectionById: vi.fn(),
@@ -47,6 +49,13 @@ const {
 	mockProjectUpdate: vi.fn(),
 	mockSyncedResourceFindFirst: vi.fn(),
 	mockProjectContextUpdate: vi.fn(),
+}));
+
+vi.mock("@repo/integrations/data-connection-sign-in", async (original) => ({
+	...(await original<
+		typeof import("@repo/integrations/data-connection-sign-in")
+	>()),
+	resolveDataConnectionSignIn: mockResolveDataConnectionSignIn,
 }));
 
 vi.mock("@repo/database", () => ({
@@ -296,50 +305,78 @@ describe("syncPrdSourceProcedure — extraction status", () => {
 });
 
 describe("bindNotionPageProcedure — extraction status", () => {
-	it("advances a directly bound page holding content to COMPLETED", async () => {
-		const fetchMock = vi.fn().mockResolvedValue({
-			ok: true,
-			json: async () => ({
-				results: [
-					{
-						type: "paragraph",
-						has_children: false,
-						paragraph: {
-							rich_text: [{ plain_text: NOTION_PAGE_TEXT }],
-						},
-					},
-				],
-				has_more: false,
-				next_cursor: null,
-			}),
-		});
-		vi.stubGlobal("fetch", fetchMock);
-
-		try {
-			const handler = await loadBindHandler();
-
-			await handler({
-				input: {
-					projectId: "proj-1",
+	it.each([false, true])(
+		"advances a directly bound page holding content to COMPLETED (saved sign-in: %s)",
+		async (bound) => {
+			if (bound) {
+				mockGetDataConnectionById.mockResolvedValueOnce({
+					id: "conn-1",
+					provider: "NOTION",
 					organizationId: "org-1",
-					connectionId: "conn-1",
-					notionPageId: "page-1",
-					notionTitle: "Requirements",
-					notionUrl: "https://example.com/page-1",
-				},
-				context: callerContext,
+					boundWorkflowIntegrationId: "example-sign-in",
+					boundProviderAccountId: "example-notion-bot",
+					accessToken: null,
+				});
+				mockResolveDataConnectionSignIn.mockResolvedValueOnce(
+					"example-live-notion-token",
+				);
+			}
+			const fetchMock = vi.fn().mockResolvedValue({
+				ok: true,
+				json: async () => ({
+					results: [
+						{
+							type: "paragraph",
+							has_children: false,
+							paragraph: {
+								rich_text: [{ plain_text: NOTION_PAGE_TEXT }],
+							},
+						},
+					],
+					has_more: false,
+					next_cursor: null,
+				}),
 			});
+			vi.stubGlobal("fetch", fetchMock);
 
-			expect(mockCreateContext).toHaveBeenCalledWith(
-				expect.objectContaining({ type: "INTEGRATION" }),
-			);
-			expect(mockUpdateContextExtractionStatus).toHaveBeenCalledWith(
-				"ctx-new",
-				"COMPLETED",
-				{ extractionError: null },
-			);
-		} finally {
-			vi.unstubAllGlobals();
-		}
-	});
+			try {
+				const handler = await loadBindHandler();
+
+				await handler({
+					input: {
+						projectId: "proj-1",
+						organizationId: "org-1",
+						connectionId: "conn-1",
+						notionPageId: "page-1",
+						notionTitle: "Requirements",
+						notionUrl: "https://example.com/page-1",
+					},
+					context: callerContext,
+				});
+
+				if (bound) {
+					expect(fetchMock).toHaveBeenCalledWith(
+						expect.any(String),
+						expect.objectContaining({
+							headers: expect.objectContaining({
+								Authorization:
+									"Bearer example-live-notion-token",
+							}),
+						}),
+					);
+				}
+
+				expect(mockCreateContext).toHaveBeenCalledWith(
+					expect.objectContaining({ type: "INTEGRATION" }),
+				);
+				expect(mockUpdateContextExtractionStatus).toHaveBeenCalledWith(
+					"ctx-new",
+					"COMPLETED",
+					{ extractionError: null },
+				);
+			} finally {
+				vi.unstubAllGlobals();
+			}
+		},
+	);
 });

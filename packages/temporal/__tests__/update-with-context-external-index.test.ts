@@ -14,12 +14,15 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
 	retrieveRelevantContextsForSpec: vi.fn(),
+	listUnreadableCodebasesForSpec: vi.fn(),
 	fetchLiveIntegrationContext: vi.fn(),
 }));
 
 vi.mock("@repo/rag", () => ({
 	EXTERNAL_INDEX_CONTEXT_TYPE: "EXTERNAL_INDEX",
 	retrieveRelevantContextsForSpec: mocks.retrieveRelevantContextsForSpec,
+	listUnreadableCodebasesForSpec: mocks.listUnreadableCodebasesForSpec,
+	listCodebaseOverviewForSpec: vi.fn().mockResolvedValue(""),
 }));
 vi.mock("@repo/rag/lib/project-contexts/live-integration-context", () => ({
 	fetchLiveIntegrationContext: mocks.fetchLiveIntegrationContext,
@@ -37,6 +40,7 @@ const BASE = {
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	mocks.listUnreadableCodebasesForSpec.mockResolvedValue([]);
 	mocks.fetchLiveIntegrationContext.mockResolvedValue({
 		teamsMessages: [],
 		slackMessages: [],
@@ -93,6 +97,119 @@ describe("fetchProjectContextSources — EXTERNAL_INDEX attribution", () => {
 		expect(sources.contextItems[0].sourceLabel).toBe("PRD v2");
 		expect(sources.contextItems[0].sourceDate).toBe("");
 	});
+
+	it("does not prepend roleTag prefix to non-code sources even when metadata.roleTag is present", async () => {
+		mocks.retrieveRelevantContextsForSpec.mockResolvedValue([
+			{
+				id: "ctx_role_1",
+				type: "DOCUMENT_PRD",
+				content: "legacy doc",
+				score: 0.05,
+				sourceTitle: "Architecture Overview",
+				metadata: {
+					roleTag: "Legacy",
+				},
+			},
+		]);
+
+		const sources = await fetchProjectContextSources(BASE);
+
+		expect(sources.contextItems[0].sourceLabel).toBe(
+			"Architecture Overview",
+		);
+	});
+
+	it("labels CODE_FILE contexts as CODE (not DOC) with roleTag attribution", async () => {
+		mocks.retrieveRelevantContextsForSpec.mockResolvedValue([
+			{
+				id: "code:proj_1:repo_1:src/pay.ts:0",
+				type: "CODE_FILE",
+				content: "class PaymentHandler {}",
+				score: 0.9,
+				filename: "src/pay.ts",
+				metadata: {
+					roleTag: "Legacy",
+				},
+			},
+		]);
+
+		const sources = await fetchProjectContextSources(BASE);
+
+		expect(mocks.retrieveRelevantContextsForSpec).toHaveBeenCalledWith(
+			expect.objectContaining({ includeRepositoryCode: true }),
+		);
+		expect(sources.contextItems[0].sourceType).toBe("CODE");
+		expect(sources.contextItems[0].sourceLabel).toBe(
+			"[Role: Legacy] src/pay.ts",
+		);
+		expect(sources.contextItems[0].sourceLinkOrId).toBe("src/pay.ts");
+	});
+
+	it("passes includeRepositoryCode: false through when a caller opts out", async () => {
+		mocks.retrieveRelevantContextsForSpec.mockResolvedValue([]);
+
+		await fetchProjectContextSources({
+			...BASE,
+			includeRepositoryCode: false,
+		});
+
+		expect(mocks.retrieveRelevantContextsForSpec).toHaveBeenCalledWith(
+			expect.objectContaining({ includeRepositoryCode: false }),
+		);
+		expect(mocks.listUnreadableCodebasesForSpec).not.toHaveBeenCalled();
+	});
+
+	it("emits a CODE item for an unreadable codebase alongside other context when includeRepositoryCode is true", async () => {
+		mocks.retrieveRelevantContextsForSpec.mockResolvedValue([
+			{
+				id: "ctx_1",
+				type: "DOCUMENT_PRD",
+				content: "product notes",
+				score: 0.8,
+				sourceTitle: "PRD v2",
+				metadata: {},
+			},
+		]);
+		mocks.listUnreadableCodebasesForSpec.mockResolvedValue([
+			{
+				repository: "example-org/legacy-app",
+				roleTag: "Legacy",
+				status: "TOKEN_EXPIRED",
+			},
+		]);
+
+		const sources = await fetchProjectContextSources(BASE);
+
+		expect(sources.contextItems).toHaveLength(2);
+		expect(sources.contextItems[1]).toMatchObject({
+			sourceLabel: "[Role: Legacy] example-org/legacy-app",
+			sourceType: "CODE",
+			sourceLinkOrId: "example-org/legacy-app",
+			unavailable: true,
+		});
+		expect(sources.contextItems[1].content).toContain("TOKEN_EXPIRED");
+	});
+
+	it("emits an unavailable notice item even when there is no other context", async () => {
+		mocks.retrieveRelevantContextsForSpec.mockResolvedValue([]);
+		mocks.listUnreadableCodebasesForSpec.mockResolvedValue([
+			{
+				repository: "example-org/legacy-app",
+				roleTag: "Legacy",
+				status: "TOKEN_EXPIRED",
+			},
+		]);
+
+		const sources = await fetchProjectContextSources(BASE);
+
+		expect(sources.contextItems).toHaveLength(1);
+		expect(sources.contextItems[0]).toMatchObject({
+			sourceLabel: "[Role: Legacy] example-org/legacy-app",
+			sourceType: "CODE",
+			sourceLinkOrId: "example-org/legacy-app",
+			unavailable: true,
+		});
+	});
 });
 
 describe("fetchProjectContextSources — synced file path", () => {
@@ -125,15 +242,18 @@ describe("system prompt — external-source precedence", () => {
 		expect(UPDATE_WITH_CONTEXT_SYSTEM_PROMPT).toContain(
 			"undated (external index)",
 		);
-		// The external tier must come after the chat tier in the precedence
+		// The external tier must come after the chat tier and code tier in the precedence
 		// list (lowest priority).
 		const chatTier = UPDATE_WITH_CONTEXT_SYSTEM_PROMPT.indexOf(
 			"4) Team chats/messages",
 		);
+		const codeTier =
+			UPDATE_WITH_CONTEXT_SYSTEM_PROMPT.indexOf("source_type CODE");
 		const externalTier = UPDATE_WITH_CONTEXT_SYSTEM_PROMPT.indexOf(
-			"5) External indexed knowledge",
+			"source_type EXTERNAL_INDEX",
 		);
 		expect(chatTier).toBeGreaterThan(-1);
-		expect(externalTier).toBeGreaterThan(chatTier);
+		expect(codeTier).toBeGreaterThan(chatTier);
+		expect(externalTier).toBeGreaterThan(codeTier);
 	});
 });

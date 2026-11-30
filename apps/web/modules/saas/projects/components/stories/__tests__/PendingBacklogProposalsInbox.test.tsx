@@ -88,7 +88,11 @@ vi.mock("@shared/lib/orpc-client", () => ({
 			},
 			teamsChannelMonitor: {
 				pendingProposals: {
-					list: (...args: unknown[]) => pendingProposalsList(...args),
+					list: async (input: ProposalInboxListInput) =>
+						serveProposalInboxPage(
+							await pendingProposalsList(input),
+							input,
+						),
 					get: (...args: unknown[]) => pendingProposalsGet(...args),
 					approve: (...args: unknown[]) =>
 						teamsChannelApprove(...args),
@@ -145,7 +149,11 @@ vi.mock("../../../../../shared/lib/orpc-client", () => ({
 			},
 			teamsChannelMonitor: {
 				pendingProposals: {
-					list: (...args: unknown[]) => pendingProposalsList(...args),
+					list: async (input: ProposalInboxListInput) =>
+						serveProposalInboxPage(
+							await pendingProposalsList(input),
+							input,
+						),
 					get: (...args: unknown[]) => pendingProposalsGet(...args),
 					approve: (...args: unknown[]) =>
 						teamsChannelApprove(...args),
@@ -246,6 +254,10 @@ if (!Element.prototype.hasPointerCapture) {
 }
 
 import { PendingBacklogProposalsInbox } from "../PendingBacklogProposalsInbox";
+import {
+	type ProposalInboxListInput,
+	serveProposalInboxPage,
+} from "./proposal-inbox-list-mock";
 
 const PROPOSAL_ID = "proposal_1";
 const PROJECT_ID = "project_1";
@@ -609,7 +621,7 @@ describe("PendingBacklogProposalsInbox — chat-thread attachment plumbing", () 
 		row.click();
 
 		const applyButton = await screen.findByRole("button", {
-			name: /Apply Selected/,
+			name: /^Approve all/,
 		});
 		applyButton.click();
 
@@ -647,7 +659,7 @@ describe("PendingBacklogProposalsInbox — chat-thread attachment plumbing", () 
 		row.click();
 
 		const applyButton = await screen.findByRole("button", {
-			name: /Apply Selected/,
+			name: /^Approve all/,
 		});
 		applyButton.click();
 
@@ -678,7 +690,7 @@ describe("PendingBacklogProposalsInbox — chat-thread attachment plumbing", () 
 		row.click();
 
 		const applyButton = await screen.findByRole("button", {
-			name: /Apply Selected/,
+			name: /^Approve all/,
 		});
 		applyButton.click();
 
@@ -733,7 +745,7 @@ describe("PendingBacklogProposalsInbox — chat-thread attachment plumbing", () 
 		expect(teamsChatReject).not.toHaveBeenCalled();
 	});
 
-	it("offers Move to Rejected as the only non-approve action on a pending proposal", async () => {
+	it("offers Reject all, to Rejected, as the only non-approve action on a pending proposal", async () => {
 		const sourceMetadata = {
 			channelName: "design",
 			attachments: [],
@@ -763,10 +775,15 @@ describe("PendingBacklogProposalsInbox — chat-thread attachment plumbing", () 
 		// action reflects the agreed Rejected terminology. Its accessible name
 		// must match the visible intent.
 		await screen.findByRole("button", {
-			name: /Move this proposal to Rejected/,
+			name: "Move every open item in this proposal to Rejected proposals",
 		});
 		expect(
 			screen.queryByRole("button", { name: /Delete proposal/ }),
+		).toBeNull();
+		expect(
+			screen.queryByRole("button", {
+				name: "Reject all proposed changes",
+			}),
 		).toBeNull();
 	});
 
@@ -877,17 +894,16 @@ describe("PendingBacklogProposalsInbox — chat-thread attachment plumbing", () 
 });
 
 // ============================================================================
-// PM-tool sync checkbox — user-controlled sync for monitored-channel proposals.
+// PM-tool sync switches — user-controlled sync for monitored-channel proposals.
 //
-// The inbox surfaces the shared `BacklogChangeProposal` "Also sync to {PM Tool}"
-// checkbox when the project has a PM tool configured (`hasPMTool`). The checkbox
-// defaults OFF here (unlike the AI Update flow's default-on) so approved
-// channel-monitor proposals stay on the Fabric roadmap unless the reviewer
-// explicitly opts in. The reviewer's choice is forwarded to the source-specific
-// `approve()` as an explicit `syncToPM` boolean.
+// When the project has a PM tool configured (`hasPMTool`), each open item of
+// the shared `BacklogChangeProposal` carries its own "Sync to {PM Tool}"
+// switch, on by default, and one switch sets them all. Turning an item off
+// approves it in Fabric only. The reviewer's choice is forwarded to the
+// source-specific `approve()` as an explicit `syncToPM` boolean.
 // ============================================================================
 
-describe("PendingBacklogProposalsInbox — PM-tool sync checkbox", () => {
+describe("PendingBacklogProposalsInbox — PM-tool sync switches", () => {
 	beforeEach(() => {
 		pendingProposalsList.mockReset();
 		pendingProposalsGet.mockReset();
@@ -898,7 +914,10 @@ describe("PendingBacklogProposalsInbox — PM-tool sync checkbox", () => {
 		storiesCheckPmSyncConflicts.mockResolvedValue({ results: [] });
 	});
 
-	it("does NOT render the sync checkbox when the project has no PM tool", async () => {
+	const ITEM_SWITCH =
+		"Sync Add chat-thread image attachment chips to Fizzy when approved";
+
+	it("renders no sync switch and no sync checkbox when the project has no PM tool", async () => {
 		pendingProposalsList.mockResolvedValue([
 			makeListRow({ source: "SLACK_CHANNEL" }),
 		]);
@@ -911,12 +930,13 @@ describe("PendingBacklogProposalsInbox — PM-tool sync checkbox", () => {
 		(await screen.findByText(/Captured from a Slack thread/)).click();
 		await screen.findByText(/Proposed Backlog Changes/);
 
+		expect(screen.queryByRole("switch")).not.toBeInTheDocument();
 		expect(
 			screen.queryByRole("checkbox", { name: /Also sync to/i }),
 		).not.toBeInTheDocument();
 	});
 
-	it("renders the sync checkbox UNCHECKED by default when the project has a PM tool", async () => {
+	it("renders each item's sync switch ON by default when the project has a PM tool", async () => {
 		pendingProposalsList.mockResolvedValue([
 			makeListRow({ source: "SLACK_CHANNEL" }),
 		]);
@@ -928,16 +948,21 @@ describe("PendingBacklogProposalsInbox — PM-tool sync checkbox", () => {
 
 		(await screen.findByText(/Captured from a Slack thread/)).click();
 
-		const checkbox = await screen.findByRole("checkbox", {
-			name: /Also sync to Fizzy/i,
-		});
-		expect(checkbox).toBeInTheDocument();
-		// Default OFF — the deliberate behavior change: approvals stay
-		// Fabric-only unless the reviewer opts in.
-		expect(checkbox).not.toBeChecked();
+		expect(
+			await screen.findByRole("switch", { name: ITEM_SWITCH }),
+		).toBeChecked();
+		expect(
+			screen.getByRole("switch", {
+				name: "Sync approved items to Fizzy",
+			}),
+		).toBeChecked();
+		// The whole-proposal checkbox belongs to the AI Update flow only.
+		expect(
+			screen.queryByRole("checkbox", { name: /Also sync to/i }),
+		).not.toBeInTheDocument();
 	});
 
-	it("approves with syncToPM:false when the box is left unchecked (Fabric-only)", async () => {
+	it("approves with syncToPM:true when the switch is left on", async () => {
 		pendingProposalsList.mockResolvedValue([
 			makeListRow({ source: "SLACK_CHANNEL" }),
 		]);
@@ -949,38 +974,7 @@ describe("PendingBacklogProposalsInbox — PM-tool sync checkbox", () => {
 		renderInbox({ hasPMTool: true, pmToolName: "Fizzy" });
 
 		(await screen.findByText(/Captured from a Slack thread/)).click();
-		(await screen.findByRole("button", { name: /Apply Selected/ })).click();
-
-		await waitFor(() => {
-			expect(slackChannelApprove).toHaveBeenCalledTimes(1);
-		});
-		expect(slackChannelApprove).toHaveBeenCalledWith(
-			expect.objectContaining({ syncToPM: false }),
-		);
-	});
-
-	it("approves with syncToPM:true when the reviewer checks the box", async () => {
-		pendingProposalsList.mockResolvedValue([
-			makeListRow({ source: "SLACK_CHANNEL" }),
-		]);
-		pendingProposalsGet.mockResolvedValue(
-			makeDetail({ source: "SLACK_CHANNEL" }),
-		);
-		slackChannelApprove.mockResolvedValue({ status: "ok" });
-
-		renderInbox({ hasPMTool: true, pmToolName: "Fizzy" });
-
-		(await screen.findByText(/Captured from a Slack thread/)).click();
-
-		const checkbox = await screen.findByRole("checkbox", {
-			name: /Also sync to Fizzy/i,
-		});
-		// fireEvent (act-wrapped) drives the controlled Radix checkbox toggle
-		// and flushes the re-render; a raw DOM `.click()` does not in jsdom.
-		fireEvent.click(checkbox);
-		await waitFor(() => expect(checkbox).toBeChecked());
-
-		(await screen.findByRole("button", { name: /Apply Selected/ })).click();
+		(await screen.findByRole("button", { name: /^Approve all/ })).click();
 
 		await waitFor(() => {
 			expect(slackChannelApprove).toHaveBeenCalledTimes(1);
@@ -988,6 +982,74 @@ describe("PendingBacklogProposalsInbox — PM-tool sync checkbox", () => {
 		expect(slackChannelApprove).toHaveBeenCalledWith(
 			expect.objectContaining({ syncToPM: true }),
 		);
+	});
+
+	it("approves with syncToPM:false when the reviewer turns the item's switch off (Fabric-only)", async () => {
+		pendingProposalsList.mockResolvedValue([
+			makeListRow({ source: "SLACK_CHANNEL" }),
+		]);
+		pendingProposalsGet.mockResolvedValue(
+			makeDetail({ source: "SLACK_CHANNEL" }),
+		);
+		slackChannelApprove.mockResolvedValue({ status: "ok" });
+
+		renderInbox({ hasPMTool: true, pmToolName: "Fizzy" });
+
+		(await screen.findByText(/Captured from a Slack thread/)).click();
+
+		const itemSwitch = await screen.findByRole("switch", {
+			name: ITEM_SWITCH,
+		});
+		// fireEvent (act-wrapped) drives the controlled Radix switch toggle
+		// and flushes the re-render; a raw DOM `.click()` does not in jsdom.
+		fireEvent.click(itemSwitch);
+		await waitFor(() => expect(itemSwitch).not.toBeChecked());
+
+		const approve = screen.getByRole("button", {
+			name: "Approve Add chat-thread image attachment chips",
+		});
+		await waitFor(() => expect(approve).toBeEnabled());
+		fireEvent.click(approve);
+
+		await waitFor(() => {
+			expect(slackChannelApprove).toHaveBeenCalledTimes(1);
+		});
+		expect(slackChannelApprove).toHaveBeenCalledWith(
+			expect.objectContaining({
+				syncToPM: false,
+				approvedChangeIndexes: [0],
+			}),
+		);
+	});
+
+	it("keeps the whole-proposal sync checkbox, and no per-item switch, on a Rejected proposal", async () => {
+		pendingProposalsList.mockImplementation(
+			async (input: { status?: string[] }) =>
+				input.status?.includes("BACKLOG")
+					? [makeListRow({ status: "BACKLOG" })]
+					: [],
+		);
+		pendingProposalsGet.mockResolvedValue(
+			makeDetail({ status: "BACKLOG" }),
+		);
+
+		renderInbox({
+			defaultFilter: "backlog",
+			hasPMTool: true,
+			pmToolName: "Fizzy",
+		});
+
+		(await screen.findByText(/Captured from a Slack thread/)).click();
+
+		expect(
+			await screen.findByRole("checkbox", {
+				name: /Also sync to Fizzy/i,
+			}),
+		).toBeInTheDocument();
+		expect(screen.queryByRole("switch")).not.toBeInTheDocument();
+		expect(
+			screen.getByRole("button", { name: /Restore & Apply Selected/ }),
+		).toBeInTheDocument();
 	});
 });
 
@@ -1643,7 +1705,7 @@ describe("PendingBacklogProposalsInbox — Roadmap recommendation batches", () =
 		(
 			await screen.findByText(/Recommended features for the Roadmap/)
 		).click();
-		(await screen.findByRole("button", { name: /Apply Selected/ })).click();
+		(await screen.findByRole("button", { name: /^Approve all/ })).click();
 
 		await waitFor(() =>
 			expect(backlogApplyChanges).toHaveBeenCalledTimes(1),
@@ -1652,12 +1714,14 @@ describe("PendingBacklogProposalsInbox — Roadmap recommendation batches", () =
 			string,
 			unknown
 		>;
+		// Each item's sync switch is on by default, so the accept syncs, with
+		// the PM target.
 		expect(call).toMatchObject({
 			projectId: PROJECT_ID,
 			proposalId: PROPOSAL_ID,
-			syncToPM: false,
+			syncToPM: true,
+			pmConfig: PM_CONFIG,
 		});
-		expect(call.pmConfig).toBeUndefined();
 		expect(teamsChannelApprove).not.toHaveBeenCalled();
 		expect(slackChannelApprove).not.toHaveBeenCalled();
 		expect(teamsChatApprove).not.toHaveBeenCalled();
@@ -1683,18 +1747,27 @@ describe("PendingBacklogProposalsInbox — Roadmap recommendation batches", () =
 		(
 			await screen.findByText(/Recommended features for the Roadmap/)
 		).click();
-		await screen.findByRole("button", { name: /Apply Selected/ });
-		pendingProposalsGet.mockImplementation(async () => ({
-			...detail,
-			status: watchedStatus,
-		}));
-		const getCallsBeforeApply = pendingProposalsGet.mock.calls.length;
-		screen.getByRole("button", { name: /Apply Selected/ }).click();
+		await screen.findByRole("button", { name: /^Approve all/ });
+		// The status read before the accept sees the batch in review; from
+		// its dispatch on, the batch is applying.
+		let getCallsAtDispatch = -1;
+		backlogApplyChanges.mockImplementation(async () => {
+			getCallsAtDispatch = pendingProposalsGet.mock.calls.length;
+			pendingProposalsGet.mockImplementation(async () => ({
+				...detail,
+				status: watchedStatus,
+			}));
+			return { workflowId: "apply-1", message: "started" };
+		});
+		screen.getByRole("button", { name: /^Approve all/ }).click();
 
 		// Dispatch refreshes once; the watch then sees the apply still running.
 		await waitFor(() =>
+			expect(backlogApplyChanges).toHaveBeenCalledTimes(1),
+		);
+		await waitFor(() =>
 			expect(pendingProposalsGet.mock.calls.length).toBeGreaterThan(
-				getCallsBeforeApply,
+				getCallsAtDispatch,
 			),
 		);
 		await waitFor(() => expect(gateInvalidations()).toBe(1));
@@ -1715,7 +1788,7 @@ describe("PendingBacklogProposalsInbox — Roadmap recommendation batches", () =
 		).toBeGreaterThan(storiesBeforeFinish);
 	});
 
-	it("honours an explicit PM sync tick, with the PM target", async () => {
+	it("honours turning PM sync off for every item, without the PM target", async () => {
 		listWith(recommendationDetail());
 		renderInbox({
 			hasPMTool: true,
@@ -1726,12 +1799,50 @@ describe("PendingBacklogProposalsInbox — Roadmap recommendation batches", () =
 		(
 			await screen.findByText(/Recommended features for the Roadmap/)
 		).click();
-		const checkbox = await screen.findByRole("checkbox", {
-			name: /Also sync to Fizzy/i,
+		const bulkSwitch = await screen.findByRole("switch", {
+			name: "Sync approved items to Fizzy",
 		});
-		fireEvent.click(checkbox);
-		await waitFor(() => expect(checkbox).toBeChecked());
-		(await screen.findByRole("button", { name: /Apply Selected/ })).click();
+		fireEvent.click(bulkSwitch);
+		await waitFor(() => expect(bulkSwitch).not.toBeChecked());
+		(await screen.findByRole("button", { name: /^Approve all/ })).click();
+
+		await waitFor(() =>
+			expect(backlogApplyChanges).toHaveBeenCalledTimes(1),
+		);
+		const call = backlogApplyChanges.mock.calls[0]?.[0] as Record<
+			string,
+			unknown
+		>;
+		expect(call).toMatchObject({
+			syncToPM: false,
+			approvedChangeIndexes: [0, 1],
+			pmSyncOverrides: { 0: { skip: true }, 1: { skip: true } },
+		});
+		expect(call.pmConfig).toBeUndefined();
+	});
+
+	it("skips only the item whose switch is off, keeping the PM target for the rest", async () => {
+		listWith(recommendationDetail());
+		renderInbox({
+			hasPMTool: true,
+			pmToolName: "Fizzy",
+			pmConfig: PM_CONFIG,
+		});
+
+		(
+			await screen.findByText(/Recommended features for the Roadmap/)
+		).click();
+		const csvSwitch = await screen.findByRole("switch", {
+			name: "Sync Export to CSV to Fizzy when approved",
+		});
+		fireEvent.click(csvSwitch);
+		await waitFor(() => expect(csvSwitch).not.toBeChecked());
+		expect(
+			screen.getByRole("switch", {
+				name: "Sync approved items to Fizzy (1 of 2 items)",
+			}),
+		).toBeInTheDocument();
+		(await screen.findByRole("button", { name: /^Approve all/ })).click();
 
 		await waitFor(() =>
 			expect(backlogApplyChanges).toHaveBeenCalledTimes(1),
@@ -1741,11 +1852,12 @@ describe("PendingBacklogProposalsInbox — Roadmap recommendation batches", () =
 				syncToPM: true,
 				pmConfig: PM_CONFIG,
 				approvedChangeIndexes: [0, 1],
+				pmSyncOverrides: { 1: { skip: true } },
 			}),
 		);
 	});
 
-	it("keeps a scope document Fabric-only whatever the box says", async () => {
+	it("keeps a scope document Fabric-only whatever the switch says", async () => {
 		const detail = {
 			...makeDetail({ source: "SCOPE_DOCUMENT" }),
 			summary: "Extracted from the scope document",
@@ -1759,12 +1871,9 @@ describe("PendingBacklogProposalsInbox — Roadmap recommendation batches", () =
 		});
 
 		(await screen.findByText(/Extracted from the scope document/)).click();
-		const checkbox = await screen.findByRole("checkbox", {
-			name: /Also sync to Fizzy/i,
-		});
-		fireEvent.click(checkbox);
-		await waitFor(() => expect(checkbox).toBeChecked());
-		(await screen.findByRole("button", { name: /Apply Selected/ })).click();
+		// The scope-document door never syncs, so no sync choice is offered.
+		(await screen.findByRole("button", { name: /^Approve all/ })).click();
+		expect(screen.queryByRole("switch")).not.toBeInTheDocument();
 
 		await waitFor(() =>
 			expect(backlogApplyChanges).toHaveBeenCalledTimes(1),
@@ -1787,7 +1896,7 @@ describe("PendingBacklogProposalsInbox — Roadmap recommendation batches", () =
 				await screen.findByText(/Recommended features for the Roadmap/)
 			).click();
 			(
-				await screen.findByRole("button", { name: /Apply Selected/ })
+				await screen.findByRole("button", { name: /^Approve all/ })
 			).click();
 
 			const { toast } = await import("sonner");
@@ -1824,16 +1933,25 @@ describe("PendingBacklogProposalsInbox — Roadmap recommendation batches", () =
 		(
 			await screen.findByText(/Recommended features for the Roadmap/)
 		).click();
-		await screen.findByRole("button", { name: /Apply Selected/ });
-		pendingProposalsGet.mockImplementation(async () => ({
-			...detail,
-			status: "APPLYING",
-		}));
-		const getCallsBeforeApply = pendingProposalsGet.mock.calls.length;
-		screen.getByRole("button", { name: /Apply Selected/ }).click();
+		await screen.findByRole("button", { name: /^Approve all/ });
+		// The status read before the accept sees the batch in review; from
+		// its dispatch on, the batch is applying.
+		let getCallsAtDispatch = -1;
+		backlogApplyChanges.mockImplementation(async () => {
+			getCallsAtDispatch = pendingProposalsGet.mock.calls.length;
+			pendingProposalsGet.mockImplementation(async () => ({
+				...detail,
+				status: "APPLYING",
+			}));
+			return { workflowId: "apply-1", message: "started" };
+		});
+		screen.getByRole("button", { name: /^Approve all/ }).click();
+		await waitFor(() =>
+			expect(backlogApplyChanges).toHaveBeenCalledTimes(1),
+		);
 		await waitFor(() =>
 			expect(pendingProposalsGet.mock.calls.length).toBeGreaterThan(
-				getCallsBeforeApply,
+				getCallsAtDispatch,
 			),
 		);
 		const { toast } = await import("sonner");
@@ -1923,17 +2041,20 @@ describe("PendingBacklogProposalsInbox — Roadmap recommendation batches", () =
 				"1 of 2 accepted · 1 skipped, already on the Roadmap",
 			),
 		).toBeInTheDocument();
-		expect(
-			screen.getByRole("checkbox", {
-				name: "Saved searches (already accepted)",
-			}),
-		).toBeDisabled();
-		expect(
-			screen.getByRole("checkbox", {
-				name: "Export to CSV (already on the Roadmap)",
-			}),
-		).toBeDisabled();
+		expect(screen.getByText("Accepted")).toBeInTheDocument();
 		expect(screen.getByText("Already on Roadmap")).toBeInTheDocument();
+		expect(screen.queryByRole("checkbox")).toBeNull();
+		expect(
+			screen.queryByRole("button", { name: "Approve Saved searches" }),
+		).toBeNull();
+		expect(
+			screen.queryByRole("button", { name: "Approve Export to CSV" }),
+		).toBeNull();
+		expect(
+			screen.getByRole("button", {
+				name: "Approve all 0 open items in this proposal",
+			}),
+		).toBeDisabled();
 	});
 
 	it("locks what was already accepted and explains a partly failed accept", async () => {
@@ -1951,19 +2072,23 @@ describe("PendingBacklogProposalsInbox — Roadmap recommendation batches", () =
 
 		expect(await screen.findByText("1 of 2 accepted")).toBeInTheDocument();
 		expect(screen.getByRole("alert")).toHaveTextContent(
-			"Some features from your last accept weren't created: The feature specification prompt timed out. They are still selectable below — accept them again.",
+			"Some features from your last accept weren't created: The feature specification prompt timed out. They are still open below — accept them again.",
 		);
+		expect(screen.getByText("Accepted")).toBeInTheDocument();
+		expect(screen.queryByRole("checkbox")).toBeNull();
 		expect(
-			screen.getByRole("checkbox", {
-				name: "Saved searches (already accepted)",
-			}),
-		).toBeDisabled();
+			screen.queryByRole("button", { name: "Approve Saved searches" }),
+		).toBeNull();
 		expect(screen.queryByRole("radiogroup")).toBeNull();
 		expect(
 			screen.queryByText(/switch it between Bug and Feature/),
 		).toBeNull();
 
-		(await screen.findByRole("button", { name: /Apply Selected/ })).click();
+		(
+			await screen.findByRole("button", {
+				name: "Approve all 1 open items in this proposal",
+			})
+		).click();
 		await waitFor(() =>
 			expect(backlogApplyChanges).toHaveBeenCalledTimes(1),
 		);
@@ -1978,19 +2103,15 @@ describe("PendingBacklogProposalsInbox — Roadmap recommendation batches", () =
 
 describe("PendingBacklogProposalsInbox — review status defaults", () => {
 	it.each(["APPROVED", "APPLYING"] as const)(
-		"fetches %s with the server default and renders Applying",
+		"fetches %s in the Applying group's own page and renders it",
 		async (status) => {
 			pendingProposalsList.mockReset();
-			pendingProposalsList.mockImplementation(async (input) =>
-				input.status
-					? []
-					: [
-							makeListRow({
-								status,
-								summary: "Example in-flight proposal",
-							}),
-						],
-			);
+			pendingProposalsList.mockResolvedValue([
+				makeListRow({
+					status,
+					summary: "Example in-flight proposal",
+				}),
+			]);
 			renderInbox();
 			expect(await screen.findByText("Applying (1)")).toBeInTheDocument();
 			expect(
@@ -1999,17 +2120,76 @@ describe("PendingBacklogProposalsInbox — review status defaults", () => {
 			expect(
 				screen.getByText("Example in-flight proposal"),
 			).toBeInTheDocument();
-			expect(pendingProposalsList).toHaveBeenCalledWith({
-				projectId: PROJECT_ID,
-				organizationId: null,
-			});
-			expect(pendingProposalsList).toHaveBeenCalledWith({
-				projectId: PROJECT_ID,
-				organizationId: null,
-				status: ["BACKLOG"],
-			});
+			for (const group of [
+				["PENDING"],
+				["APPROVED", "APPLYING"],
+				["FAILED"],
+			]) {
+				expect(pendingProposalsList).toHaveBeenCalledWith({
+					projectId: PROJECT_ID,
+					organizationId: null,
+					status: group,
+					cursor: undefined,
+					query: undefined,
+				});
+			}
+			expect(pendingProposalsList).not.toHaveBeenCalledWith(
+				expect.objectContaining({ status: ["BACKLOG"] }),
+			);
 		},
 	);
+});
+
+describe("PendingBacklogProposalsInbox — paged groups", () => {
+	it("counts every proposal of a group and loads the rest on demand", async () => {
+		pendingProposalsList.mockReset();
+		pendingProposalsList.mockResolvedValue([
+			...Array.from({ length: 60 }, (_, index) =>
+				makeListRow({
+					id: `proposal_pending_${index}`,
+					summary: `Pending proposal ${index}`,
+				}),
+			),
+			makeListRow({
+				id: "proposal_failed_oldest",
+				status: "FAILED",
+				summary: "Oldest failed proposal",
+			}),
+		]);
+		renderInbox();
+
+		expect(await screen.findByText("Pending (60)")).toBeInTheDocument();
+		// The Failed group pages on its own: its row shows on open, however
+		// many newer Pending proposals there are.
+		expect(screen.getByText("Failed (1)")).toBeInTheDocument();
+		expect(screen.getByText("Oldest failed proposal")).toBeInTheDocument();
+		expect(screen.getByText("Pending proposal 49")).toBeInTheDocument();
+		expect(
+			screen.queryByText("Pending proposal 50"),
+		).not.toBeInTheDocument();
+		expect(
+			screen.queryByRole("button", {
+				name: "Load more failed proposals",
+			}),
+		).not.toBeInTheDocument();
+
+		fireEvent.click(
+			screen.getByRole("button", { name: "Load more pending proposals" }),
+		);
+
+		expect(
+			await screen.findByText("Pending proposal 59"),
+		).toBeInTheDocument();
+		expect(pendingProposalsList).toHaveBeenCalledWith(
+			expect.objectContaining({ status: ["PENDING"], cursor: "50" }),
+		);
+		expect(
+			screen.queryByRole("button", {
+				name: "Load more pending proposals",
+			}),
+		).not.toBeInTheDocument();
+		expect(screen.getByText("Pending (60)")).toBeInTheDocument();
+	});
 });
 
 describe("PendingBacklogProposalsInbox — Decision Replay timeline", () => {
@@ -2041,7 +2221,9 @@ describe("PendingBacklogProposalsInbox — Decision Replay timeline", () => {
 			expect.anything(),
 		);
 		expect(
-			screen.getByRole("button", { name: "Apply Selected (1/1)" }),
+			screen.getByRole("button", {
+				name: "Approve all 1 open items in this proposal",
+			}),
 		).toBeInTheDocument();
 	});
 });

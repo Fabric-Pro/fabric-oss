@@ -216,7 +216,7 @@ type WebinarScriptPanelDocument = WebinarScriptDocument & {
  * bound" is the under-warning direction, and this repository's own standing
  * rule is that under-warning is the more expensive mistake.
  */
-function readWebinarScriptDocument(
+export function readWebinarScriptDocument(
 	content: unknown,
 ): WebinarScriptPanelDocument | null {
 	if (content == null || typeof content !== "object") {
@@ -1120,6 +1120,11 @@ export function WebinarScriptPanel({
 								bodyIsFromLatest,
 							})}
 							filename={doc?.title ?? "webinar-script"}
+							supportingAssetScope={{
+								projectId,
+								topicId,
+								organizationId,
+							}}
 						/>
 					</div>
 					{/* Which AI does what, said where the two meet.

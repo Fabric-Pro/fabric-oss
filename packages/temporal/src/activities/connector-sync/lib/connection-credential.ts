@@ -1,10 +1,18 @@
 import {
+	canManageDataConnections,
 	type DataConnectionProvider,
 	db,
 	getDataConnectionSyncMetadata,
-	isOrganizationMember,
 } from "@repo/database";
+import {
+	DataConnectionSignInError,
+	hasDataConnectionSignIn,
+	isPersonalDataConnection,
+	logLegacyDataConnectionRead,
+	resolveDataConnectionSignIn,
+} from "@repo/integrations/data-connection-sign-in";
 import { decryptApiKey, isEncryptedApiKey } from "@repo/utils";
+import { activityInfo } from "@temporalio/activity";
 import { ApplicationFailure } from "@temporalio/common";
 import {
 	CONNECTOR_SYNC_CONNECTION_NOT_AUTHORIZED,
@@ -75,7 +83,7 @@ export async function resolveConnectorSyncConnection({
 		);
 	}
 
-	if (!(await isOrganizationMember(userId ?? "", organizationId))) {
+	if (!userId || !(await canManageDataConnections(organizationId, userId))) {
 		throw connectionNotAuthorized();
 	}
 
@@ -98,13 +106,73 @@ export async function resolveConnectorSyncConnection({
 		};
 	}
 
-	// Read ciphertext directly. The shared legacy decrypting query can return
-	// ciphertext unchanged on decryption failure.
+	const where = { id: connectorId, organizationId };
 	const row = await db.dataConnection.findFirst({
-		where: { id: connectorId, organizationId },
+		where,
 		select: {
+			id: true,
 			provider: true,
 			config: true,
+			boundWorkflowIntegrationId: true,
+			boundProviderAccountId: true,
+		},
+	});
+	if (!row) {
+		throw connectionNotAuthorized();
+	}
+	assertProvider(provider, row.provider);
+	const connection = { ...row, organizationId };
+	const providerConfig = (row.config as Record<string, unknown> | null) ?? {};
+	const personal = isPersonalDataConnection(row.provider);
+	const bound = hasDataConnectionSignIn(connection);
+	try {
+		if (personal && !bound) {
+			throw new DataConnectionSignInError("NEEDS_RECONNECT");
+		}
+		if (
+			personal &&
+			activityInfo().workflowType === "connectorScheduledSyncWorkflow"
+		) {
+			throw new DataConnectionSignInError("SCHEDULE_NOT_SUPPORTED");
+		}
+		if (bound) {
+			const accessToken = await resolveDataConnectionSignIn(
+				connection,
+				userId,
+			);
+			if (!(await canManageDataConnections(organizationId, userId))) {
+				throw connectionNotAuthorized();
+			}
+			return {
+				provider: row.provider,
+				providerConfig,
+				credentials: { accessToken },
+			};
+		}
+	} catch (error) {
+		if (!(error instanceof DataConnectionSignInError)) {
+			throw error;
+		}
+		throw ApplicationFailure.create({
+			message: error.message,
+			type:
+				error.code === "TRANSIENT"
+					? error.code
+					: CONNECTOR_SYNC_CREDENTIAL_UNREADABLE,
+			details: [{ reason: error.code }],
+			nonRetryable: error.code !== "TRANSIENT",
+		});
+	}
+
+	// The binding predicate keeps a concurrent relink from reading a copy.
+	// Read ciphertext directly to fail closed if decryption fails.
+	const legacy = await db.dataConnection.findFirst({
+		where: {
+			...where,
+			boundWorkflowIntegrationId: null,
+			boundProviderAccountId: null,
+		},
+		select: {
 			accessToken: true,
 			refreshToken: true,
 			credentials: true,
@@ -114,34 +182,32 @@ export async function resolveConnectorSyncConnection({
 			},
 		},
 	});
-	if (!row) {
-		throw connectionNotAuthorized();
-	}
-	assertProvider(provider, row.provider);
-	if (row.credentialId && row.credential?.organizationId !== organizationId) {
+	if (
+		!legacy ||
+		(legacy.credentialId &&
+			legacy.credential?.organizationId !== organizationId)
+	) {
 		throw connectionNotAuthorized();
 	}
 
+	logLegacyDataConnectionRead(connection);
 	try {
 		const credentials: ConnectorCredentials = {
-			accessToken: decryptStoredToken(row.accessToken),
-			refreshToken: decryptStoredToken(row.refreshToken),
-			...(row.credential &&
+			accessToken: decryptStoredToken(legacy.accessToken),
+			refreshToken: decryptStoredToken(legacy.refreshToken),
+			...(legacy.credential &&
 				credentialObject(
-					JSON.parse(decryptApiKey(row.credential.encryptedPayload)),
+					JSON.parse(
+						decryptApiKey(legacy.credential.encryptedPayload),
+					),
 				)),
 			...credentialObject(
-				typeof row.credentials === "string"
-					? JSON.parse(decryptStoredToken(row.credentials))
-					: (row.credentials ?? {}),
+				typeof legacy.credentials === "string"
+					? JSON.parse(decryptStoredToken(legacy.credentials))
+					: (legacy.credentials ?? {}),
 			),
 		};
-		return {
-			provider: row.provider,
-			providerConfig:
-				(row.config as Record<string, unknown> | null) ?? {},
-			credentials,
-		};
+		return { provider: row.provider, providerConfig, credentials };
 	} catch {
 		throw ApplicationFailure.nonRetryable(
 			"The saved data connection credentials could not be read.",

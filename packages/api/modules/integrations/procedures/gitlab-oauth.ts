@@ -41,8 +41,13 @@ import {
 	resolveOrganizationIdForCaller,
 	tenantProtectedProcedure,
 } from "../../../orpc/procedures";
-import { GITLAB_DATA_CONNECTION_CLEARED_TOKENS } from "../../data-connections/lib/gitlab-data-connection";
 import { startCodeIndexingForProject } from "../../projects/lib/code-indexing-trigger";
+import {
+	findRoleTagHolder,
+	normalizeRoleTag,
+	roleTagConflictMessage,
+	roleTagTakenMessage,
+} from "../../projects/lib/repository-role-tag";
 import {
 	type EnableGitLabPMResult,
 	enableGitLabPMForProject,
@@ -504,8 +509,33 @@ export const gitlabOAuthProcedures = {
 
 				// Route credentials based on targetType in the OAuth state.
 				if (projectTarget) {
-					const { connectedStatus, personalConnectionRequiredForPm } =
-						await handleProjectTargetCallback({
+					const roleTag = normalizeRoleTag(state.roleTag);
+					if (roleTag) {
+						const holder = await findRoleTagHolder({
+							projectId: projectTarget.projectId,
+							roleTag,
+							excludeRepository: {
+								provider: "GITLAB",
+								repositoryOwner: projectTarget.repositoryOwner,
+								repositoryNames: [
+									projectTarget.repositoryName,
+									`${projectTarget.repositoryOwner}/${projectTarget.repositoryName}`,
+								],
+							},
+						});
+						if (holder) {
+							return {
+								success: false,
+								message: roleTagTakenMessage(roleTag, holder),
+							};
+						}
+					}
+
+					let callbackResult: Awaited<
+						ReturnType<typeof handleProjectTargetCallback>
+					>;
+					try {
+						callbackResult = await handleProjectTargetCallback({
 							state: {
 								...projectTarget,
 								userId: state.userId,
@@ -525,6 +555,18 @@ export const gitlabOAuthProcedures = {
 							tokenResponse,
 							gitlabUser,
 						});
+					} catch (err) {
+						const message = await roleTagConflictMessage(err, {
+							projectId: projectTarget.projectId,
+							roleTag,
+						});
+						if (message) {
+							return { success: false, message };
+						}
+						throw err;
+					}
+					const { connectedStatus, personalConnectionRequiredForPm } =
+						callbackResult;
 
 					// AC1's "told at connect time" — same composition as the
 					// GitHub callback.
@@ -593,26 +635,6 @@ export const gitlabOAuthProcedures = {
 				}
 				const workflowIntegrationId = persisted.workflowIntegrationId;
 				const integrationRow = { id: workflowIntegrationId };
-
-				// Auto-heal any EXPIRED DataConnection for this provider: the
-				// disconnect marked it EXPIRED, and the person is connected
-				// again. Status only — a GitLab Data Connection holds no token
-				// (a sync uses the starting person's live connection), so any
-				// legacy copy is cleared rather than refreshed.
-				await db.dataConnection.updateMany({
-					where: {
-						userId: state.userId,
-						provider: "GITLAB",
-						status: "EXPIRED",
-						...(orgIdForQuery
-							? { organizationId: orgIdForQuery }
-							: { organizationId: null }),
-					},
-					data: {
-						...GITLAB_DATA_CONNECTION_CLEARED_TOKENS,
-						status: "CONNECTED",
-					},
-				});
 
 				// Trigger MCP tool ingestion for any GitLab MCP configs
 				// that were waiting for OAuth credentials
@@ -1474,6 +1496,8 @@ export async function handleProjectTargetCallback(args: {
 	// one and leave the legacy row untouched — it may still be referenced
 	// elsewhere, so this is not the place to delete it silently.
 	const legacyRepositoryName = `${repositoryOwner}/${repositoryName}`;
+	const roleTag = normalizeRoleTag(state.roleTag);
+	const roleTagUpdate = roleTag ? { roleTag } : {};
 	const { integration, organizationId } = await db.$transaction(
 		async (tx) => {
 			const [canonicalRow, legacyRow] = await Promise.all([
@@ -1502,10 +1526,21 @@ export async function handleProjectTargetCallback(args: {
 						`[gitlab-oauth] Both a canonical (id=${canonicalRow.id}) and a legacy-named (id=${legacyRow.id}, repositoryName="${legacyRepositoryName}") ProjectRepositoryIntegration row exist for project ${state.projectId} (${repositoryOwner}/${repositoryName}). Updated the canonical row; the legacy row was left untouched and needs manual review.`,
 					);
 				}
+				// Same repository: move the tag off the older row so the live row can carry it.
+				if (
+					legacyRow &&
+					roleTag &&
+					legacyRow.roleTag?.toLowerCase() === roleTag.toLowerCase()
+				) {
+					await tx.projectRepositoryIntegration.update({
+						where: { id: legacyRow.id },
+						data: { roleTag: null },
+					});
+				}
 				const integration =
 					await tx.projectRepositoryIntegration.update({
 						where: { id: canonicalRow.id },
-						data: credentialFields,
+						data: { ...credentialFields, ...roleTagUpdate },
 					});
 				return { integration, organizationId };
 			}
@@ -1519,6 +1554,7 @@ export async function handleProjectTargetCallback(args: {
 							repositoryOwner,
 							repositoryName,
 							...credentialFields,
+							...roleTagUpdate,
 						},
 					});
 				return { integration, organizationId };
@@ -1532,7 +1568,7 @@ export async function handleProjectTargetCallback(args: {
 					repositoryOwner,
 					repositoryName,
 					defaultBranch: resolvedBranch,
-					roleTag: state.roleTag ?? null,
+					roleTag,
 					configuredByUserId: state.userId,
 					...credentialFields,
 				},

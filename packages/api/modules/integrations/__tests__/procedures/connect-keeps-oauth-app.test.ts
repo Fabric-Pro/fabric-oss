@@ -612,6 +612,7 @@ describe("integrations.oauth.callback (GITLAB) — the Data Connection holds no 
 					userId: ADMIN,
 					organizationId: ORG,
 					provider: "GITLAB",
+					purpose: { kind: "data-connection", provider: "GITLAB" },
 					redirectUri: REDIRECT_URI,
 				}),
 			},

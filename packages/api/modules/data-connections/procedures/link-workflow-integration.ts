@@ -1,94 +1,49 @@
 /**
  * Link Data Connection from Workflow Integration
  *
- * When a user has already authenticated GitHub (or another provider) for
- * workflow actions, this procedure reuses that OAuth token to create or
- * update the corresponding search/sync DataConnection — no second OAuth
- * flow required.
- *
- * Only providers that share the same OAuth app across both paths are
- * supported (currently GITHUB).
- *
- * GitLab is the exception to the token copy: a GitLab Data Connection holds
- * no token (see `lib/gitlab-data-connection.ts`). Linking it only checks that
- * the caller has a usable GitLab connection and marks the Data Connection
- * connected; each sync then acts with the GitLab connection of the person
- * who starts it.
+ * Reuse the caller's existing OAuth sign-in for search and sync. Providers
+ * that support a binding use the live sign-in. GitLab continues to use each
+ * sync starter's own sign-in. The remaining providers keep their legacy copy.
  */
 
 import { ORPCError } from "@orpc/client";
 import {
 	createDataConnection,
+	type DataConnectionProvider,
 	db,
 	getDataConnectionByProvider,
 	type Prisma,
 	updateDataConnection,
+	type WorkflowIntegrationProvider,
 } from "@repo/database";
+import {
+	dataConnectionProviderAccountId,
+	dataConnectionSignInProvider,
+} from "@repo/integrations/data-connection-sign-in";
 import { findUsableGitLabConnection } from "@repo/integrations/gitlab";
 import { decryptApiKey } from "@repo/utils";
 import { z } from "zod";
 import {
 	Permissions,
-	requirePermission,
+	requireInputOrgPermission,
 	resolveOrganizationId,
 	tenantProtectedProcedure,
 } from "../../../orpc/procedures";
 import { authorizeGitLabTenant } from "../../integrations/lib/gitlab-request-tenant";
 import { verifyOrganizationMembership } from "../../organizations/lib/membership";
+import { saveBoundDataConnection } from "../lib/bound-sign-in";
+import { buildDefaultDataConnectionConfig } from "../lib/default-config";
 import { GITLAB_DATA_CONNECTION_CLEARED_TOKENS } from "../lib/gitlab-data-connection";
+import { getLinkableProviderInfo } from "../lib/linkable-workflow-providers";
 import { toClientConnection } from "../lib/serialize-connection";
-
-/**
- * Providers that can be linked from a workflow integration credential.
- * Keyed by DataConnectionProvider → WorkflowIntegration provider name.
- * All OAuth providers that have both a workflow integration (actions) and
- * a data connection (search) path share the same OAuth app, so the token
- * can be reused without requiring a second OAuth flow.
- */
-const LINKABLE_PROVIDER_MAP: Record<
-	string,
-	{ workflowProvider: string; dataConnectionProvider: string }
-> = {
-	ASANA: { workflowProvider: "ASANA", dataConnectionProvider: "ASANA" },
-	BITBUCKET: {
-		workflowProvider: "BITBUCKET",
-		dataConnectionProvider: "BITBUCKET",
-	},
-	GITHUB: { workflowProvider: "GITHUB", dataConnectionProvider: "GITHUB" },
-	GITLAB: { workflowProvider: "GITLAB", dataConnectionProvider: "GITLAB" },
-	GMAIL: { workflowProvider: "GMAIL", dataConnectionProvider: "GMAIL" },
-	GOOGLE_DRIVE: {
-		workflowProvider: "GOOGLE_DRIVE",
-		dataConnectionProvider: "GOOGLE_DRIVE",
-	},
-	HUBSPOT: {
-		workflowProvider: "HUBSPOT",
-		dataConnectionProvider: "HUBSPOT",
-	},
-	INTERCOM: {
-		workflowProvider: "INTERCOM",
-		dataConnectionProvider: "INTERCOM",
-	},
-	LINEAR: { workflowProvider: "LINEAR", dataConnectionProvider: "LINEAR" },
-	// TEAMS uses MICROSOFT_GRAPH as the workflow provider
-	TEAMS: {
-		workflowProvider: "MICROSOFT_GRAPH",
-		dataConnectionProvider: "TEAMS",
-	},
-	MICROSOFT_365: {
-		workflowProvider: "MICROSOFT_GRAPH",
-		dataConnectionProvider: "MICROSOFT_365",
-	},
-	NOTION: { workflowProvider: "NOTION", dataConnectionProvider: "NOTION" },
-	SLACK: { workflowProvider: "SLACK", dataConnectionProvider: "SLACK" },
-};
-
-function getLinkableProviderInfo(provider: string) {
-	return LINKABLE_PROVIDER_MAP[provider] ?? null;
-}
+import { validateWorkspaceTargets } from "../lib/workspace-targets";
 
 export const linkFromWorkflowIntegrationProcedure = tenantProtectedProcedure
-	.use(requirePermission(Permissions.ORG_DATA_CONNECTIONS_MANAGE))
+	.use(
+		requireInputOrgPermission(Permissions.ORG_DATA_CONNECTIONS_MANAGE, {
+			requireOrganization: true,
+		}),
+	)
 	.route({
 		method: "POST",
 		path: "/data-connections/link-workflow",
@@ -131,6 +86,8 @@ export const linkFromWorkflowIntegrationProcedure = tenantProtectedProcedure
 			}
 		}
 
+		await validateWorkspaceTargets(input.config, organizationId, user.id);
+
 		const orgIdForQuery = organizationId ?? null;
 
 		if (providerInfo.dataConnectionProvider === "GITLAB") {
@@ -152,23 +109,104 @@ export const linkFromWorkflowIntegrationProcedure = tenantProtectedProcedure
 			});
 		}
 
-		// Look up the existing workflow integration for this provider
+		const dataConnectionProvider =
+			providerInfo.dataConnectionProvider as DataConnectionProvider;
+		const boundProvider = dataConnectionSignInProvider(
+			dataConnectionProvider,
+		);
+
+		// Look up the caller's account-level sign-in.
 		const workflowIntegration = await db.workflowIntegration.findFirst({
 			where: {
 				userId: user.id,
-				provider: providerInfo.workflowProvider as any,
+				provider:
+					boundProvider ??
+					(providerInfo.workflowProvider as WorkflowIntegrationProvider),
+				...(boundProvider && { workflowId: null }),
 				isActive: true,
 				NOT: { name: `${providerInfo.workflowProvider}_OAUTH_APP` },
 				...(orgIdForQuery !== null
 					? { organizationId: orgIdForQuery }
 					: { organizationId: null }),
 			},
+			...(boundProvider && { orderBy: { createdAt: "desc" } }),
 		});
 
-		if (!workflowIntegration || !workflowIntegration.credentials) {
+		if (
+			!workflowIntegration ||
+			(!boundProvider && !workflowIntegration.credentials)
+		) {
 			throw new ORPCError("NOT_FOUND", {
 				message: `No active ${input.provider} workflow integration found. Connect ${input.provider} for actions first.`,
 			});
+		}
+
+		// Dedicated GitHub OAuth and generic OAuth store the login under different keys.
+		const settings = workflowIntegration.settings as Record<
+			string,
+			unknown
+		> | null;
+		const login = [settings?.login, settings?.githubLogin].find(
+			(value): value is string =>
+				typeof value === "string" && value.trim().length > 0,
+		);
+		const connectionName =
+			input.name ||
+			(login
+				? `${input.provider}: ${login}`
+				: `${input.provider} connection`);
+
+		// Create or update the DataConnection
+		const existing = await getDataConnectionByProvider({
+			provider: dataConnectionProvider,
+			userId: user.id,
+			organizationId,
+		});
+
+		if (boundProvider) {
+			if (!organizationId) {
+				throw new ORPCError("BAD_REQUEST", {
+					message: "An organization is required",
+				});
+			}
+			if (
+				!existing &&
+				dataConnectionProvider === "GITHUB" &&
+				input.config === undefined &&
+				!login
+			) {
+				throw new ORPCError("BAD_REQUEST", {
+					message:
+						"Reconnect GitHub Actions to identify the repository owner before linking this connection.",
+				});
+			}
+			const created = await saveBoundDataConnection({
+				audit: context,
+				existing,
+				provider: dataConnectionProvider,
+				organizationId,
+				userId: user.id,
+				signInId: workflowIntegration.id,
+				credentials: workflowIntegration.credentials,
+				accountId: dataConnectionProviderAccountId(
+					boundProvider,
+					settings,
+				),
+				name: connectionName,
+				config: input.config as Prisma.InputJsonValue | undefined,
+				defaultConfig: buildDefaultDataConnectionConfig({
+					provider: dataConnectionProvider,
+					login,
+				}) as Prisma.InputJsonValue,
+			});
+			const connection =
+				created ??
+				(await getDataConnectionByProvider({
+					provider: dataConnectionProvider,
+					userId: user.id,
+					organizationId,
+				}));
+			return { connection: toClientConnection(connection) };
 		}
 
 		// Decrypt and extract the access token
@@ -190,30 +228,6 @@ export const linkFromWorkflowIntegrationProcedure = tenantProtectedProcedure
 			});
 		}
 
-		// Extract login from settings if available (for connection name)
-		const settings = workflowIntegration.settings as Record<
-			string,
-			unknown
-		> | null;
-		const login =
-			typeof settings?.login === "string" ? settings.login : null;
-		const connectionName =
-			input.name ||
-			(login
-				? `${input.provider}: ${login}`
-				: `${input.provider} connection`);
-
-		const configJson = (input.config ?? {}) as Prisma.InputJsonValue;
-		const dataConnectionProvider =
-			providerInfo.dataConnectionProvider as import("@repo/database").DataConnectionProvider;
-
-		// Create or update the DataConnection
-		const existing = await getDataConnectionByProvider({
-			provider: dataConnectionProvider,
-			userId: user.id,
-			organizationId,
-		});
-
 		if (existing) {
 			await updateDataConnection({
 				id: existing.id,
@@ -223,7 +237,9 @@ export const linkFromWorkflowIntegrationProcedure = tenantProtectedProcedure
 					name: connectionName,
 					status: "CONNECTED",
 					accessToken,
-					config: configJson,
+					...(input.config !== undefined && {
+						config: input.config as Prisma.InputJsonValue,
+					}),
 				},
 			});
 
@@ -237,6 +253,12 @@ export const linkFromWorkflowIntegrationProcedure = tenantProtectedProcedure
 			return { connection: toClientConnection(updated) };
 		}
 
+		const config =
+			input.config ??
+			buildDefaultDataConnectionConfig({
+				provider: dataConnectionProvider,
+				login,
+			});
 		const connection = await createDataConnection({
 			userId: user.id,
 			organizationId,
@@ -244,7 +266,7 @@ export const linkFromWorkflowIntegrationProcedure = tenantProtectedProcedure
 			name: connectionName,
 			createdBy: user.id,
 			accessToken,
-			config: configJson,
+			config: config as Prisma.InputJsonValue,
 			status: "CONNECTED",
 		});
 
@@ -309,7 +331,10 @@ async function linkGitLabDataConnection(input: {
 		provider: "GITLAB",
 		name: input.name,
 		createdBy: input.userId,
-		config: (input.config ?? {}) as Prisma.InputJsonValue,
+		config: (input.config ??
+			buildDefaultDataConnectionConfig({
+				provider: "GITLAB",
+			})) as Prisma.InputJsonValue,
 		status: "CONNECTED",
 	});
 	return { connection: toClientConnection(connection) };

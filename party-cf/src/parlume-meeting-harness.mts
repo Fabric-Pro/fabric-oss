@@ -48,6 +48,8 @@ export function meeting(
 		/** Holds Fabric's answer to a request until it resolves. */
 		fabricDelay?: (path: string) => Promise<void>;
 		suggestionsEnabled?: boolean;
+		/** The session's operating mode; none, as a Fabric that predates modes. */
+		mode?: "NOTES" | "LISTEN" | "VOICE";
 		/** Storage a bridge left behind when it restarted. */
 		data?: Map<string, unknown>;
 		/** Fabric mints a realtime session, whose socket is `realtime`. */
@@ -79,6 +81,7 @@ export function meeting(
 					hardStopAt: new Date(Date.now() + 3_600_000).toISOString(),
 					streamGeneration: 1,
 					suggestionsEnabled: options.suggestionsEnabled ?? false,
+					...(options.mode ? { mode: options.mode } : {}),
 				})
 			);
 		}

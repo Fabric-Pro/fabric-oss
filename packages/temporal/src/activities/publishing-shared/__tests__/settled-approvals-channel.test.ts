@@ -199,6 +199,13 @@ const BLOCK_WRITERS = [
 	},
 ] as const;
 
+const BLOCK_WRITER_DIRS = new Set<string>([
+	...BLOCK_WRITERS.map((writer) => writer.dir),
+	// The walkthrough keeps its approval rule in code and has no editable
+	// disclosure exception to override.
+	"publishing-walkthrough-script",
+]);
+
 /** The writers whose approval rule is unconditional: blog post, short post, LinkedIn, and the working-draft refinement. */
 const NO_BLOCK_WRITERS = [
 	{
@@ -359,14 +366,14 @@ describe("every publishing writer is classified", () => {
 		}
 	});
 
-	it("the decision readers are exactly the seven writers plus the classified non-writers", () => {
+	it("the decision readers are exactly the draft writers plus the classified non-writers", () => {
 		const readerDirs = [
 			...new Set(
 				publishingDecisionReaders().map((rel) => rel.split("/")[0]),
 			),
 		].sort();
 		const covered = [
-			...BLOCK_WRITERS.map((w) => w.dir),
+			...BLOCK_WRITER_DIRS,
 			...NO_BLOCK_WRITERS.map((w) => w.dir),
 			...NON_WRITER_DECISION_READERS.keys(),
 		].sort();
@@ -379,7 +386,7 @@ describe("every publishing writer is classified", () => {
 		expect(readerDirs).toEqual(covered);
 	});
 
-	it("the four block writers select settled approvals exactly once, and the other three never", () => {
+	it("block writers select settled approvals once and other readers never do", () => {
 		const modules = [
 			"../publishing-shared/settled-approvals",
 			"../publishing-shared",
@@ -388,9 +395,7 @@ describe("every publishing writer is classified", () => {
 		const mismatches = publishingDecisionReaders()
 			.map((rel) => ({
 				rel,
-				expected: BLOCK_WRITERS.some((w) => rel.startsWith(`${w.dir}/`))
-					? 1
-					: 0,
+				expected: BLOCK_WRITER_DIRS.has(rel.split("/")[0]) ? 1 : 0,
 				actual: resolvedCallCount(
 					join(activities, rel),
 					"selectSettledApprovals",

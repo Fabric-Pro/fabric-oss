@@ -51,6 +51,8 @@ type CatalogEntry = {
 	prompts: Array<{
 		promptId: string;
 		promptName: string;
+		/** The prompt's own tier, beside the binding's `scope` below. */
+		promptScope: "SYSTEM" | "ORG" | "USER";
 		// Needed to switch to a variant: a binding points at a VERSION, and the
 		// catalog payload has carried it all along.
 		promptVersionId: string;
@@ -400,6 +402,8 @@ function ActionRow({
 }) {
 	const effective = entry?.prompts.find((p) => p.isEffective);
 	const others = (entry?.prompts.length ?? 0) - (effective ? 1 : 0);
+	const showDefaultDetails =
+		allowSwitching && effective?.scope === "ORG" && !effective.projectId;
 	const ref = useRef<HTMLDivElement>(null);
 	// FR9/FR10: Tier 3. Collapsed by default so a catalog of sixty actions
 	// stays scannable, and opened automatically when a deep link points here —
@@ -471,7 +475,7 @@ function ActionRow({
 							>
 								{effective.promptName}
 							</Link>
-							{others > 0 && (
+							{(others > 0 || showDefaultDetails) && (
 								<button
 									type="button"
 									onClick={() => setExpanded((v) => !v)}
@@ -479,8 +483,9 @@ function ActionRow({
 									className="ml-1 underline underline-offset-2 hover:text-foreground"
 								>
 									{" · "}
-									{others} other{others === 1 ? "" : "s"}{" "}
-									available
+									{others > 0
+										? `${others} other${others === 1 ? "" : "s"} available`
+										: "View default"}
 								</button>
 							)}
 						</p>

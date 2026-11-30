@@ -5,11 +5,12 @@
  */
 
 import {
+	type DocumentFolderSource,
 	type EditorDocumentFolder,
 	folderRelation,
 } from "../use-document-folders";
 
-type Place = "onedrive" | "sharepoint" | "googledrive";
+type Place = "onedrive" | "sharepoint" | "googledrive" | "dropbox";
 
 export interface Site {
 	siteId: string;
@@ -27,14 +28,17 @@ export type Crumb =
 			place: Place;
 			/** Unset for My OneDrive's root, which Graph lists without one. */
 			driveId?: string;
-			/** Unset for a drive's root. */
+			/** Unset for a drive's root, and for the Dropbox root. */
 			itemId?: string;
 			name: string;
 			/** The folder's path in its drive, built from the names opened. */
 			path: string;
 			site?: Site;
 			libraryName?: string;
-			/** Google Drive: My Drive, or the shared drive's name. */
+			/**
+			 * Google Drive: My Drive, or the shared drive's name. Dropbox: the
+			 * team's name, or "Dropbox".
+			 */
 			driveName?: string;
 			/**
 			 * Google Drive: the ids of the folders above this one, its drive's
@@ -64,6 +68,19 @@ export interface Chosen {
 export type FocusTarget = "heading" | "first" | { key: string };
 
 export const PLACES: Crumb = { kind: "places" };
+
+/** The connection a place is browsed with: OneDrive and SharePoint are Microsoft. */
+export function sourceOfPlace(place: Place): DocumentFolderSource {
+	switch (place) {
+		case "googledrive":
+			return "googledrive";
+		case "dropbox":
+			return "dropbox";
+		case "onedrive":
+		case "sharepoint":
+			return "microsoft";
+	}
+}
 
 export function keyOf(folder: { driveId: string; itemId: string }): string {
 	return `${folder.driveId}:${folder.itemId}`;
@@ -129,6 +146,15 @@ export function chosenPlace(chosen: Chosen): string {
 			return ["Google Drive", chosen.driveName, ...path]
 				.filter(Boolean)
 				.join(" · ");
+		case "dropbox":
+			// A personal Dropbox is named "Dropbox" already: said once.
+			return [
+				"Dropbox",
+				chosen.driveName === "Dropbox" ? undefined : chosen.driveName,
+				...path,
+			]
+				.filter(Boolean)
+				.join(" · ");
 		case "sharepoint":
 			return [
 				"SharePoint",
@@ -169,7 +195,9 @@ function googleRelation(
  * Why a folder cannot be chosen: it is, or lies inside, or holds a connected
  * folder, or a folder already chosen. Null when it can be. A Google Drive
  * folder, which carries its ancestor ids, is compared with Google Drive
- * folders by id; any other by path.
+ * folders by id. A Dropbox folder is compared by path with Dropbox folders
+ * only, and a Microsoft folder by path with Microsoft folders only; paths
+ * compare only within the same drive.
  */
 export function blockedBy(
 	candidate: {
@@ -177,6 +205,7 @@ export function blockedBy(
 		driveId: string;
 		itemId: string;
 		path: string;
+		place?: Place;
 		ancestorIds?: readonly string[];
 	},
 	chosen: Map<string, Chosen>,
@@ -201,9 +230,13 @@ export function blockedBy(
 					})
 				: null;
 		}
-		return other.provider === "googledrive"
-			? null
-			: folderRelation(at, other);
+		const dropbox = candidate.place === "dropbox";
+		if (other.provider === "googledrive") {
+			return null;
+		}
+		return (other.provider === "dropbox") === dropbox
+			? folderRelation(at, other)
+			: null;
 	};
 	for (const folder of connected) {
 		switch (relationTo(folder)) {

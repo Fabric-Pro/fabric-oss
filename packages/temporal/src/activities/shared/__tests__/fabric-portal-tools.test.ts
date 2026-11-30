@@ -188,15 +188,23 @@ describe("which portal tools the model is given", () => {
 		expect(FABRIC_PORTAL_TOOL_NAMES).toContain("fabric_create_bug");
 	});
 
-	it("never offers the inviter's own chats or connected servers, which every attendee would hear", () => {
+	it("withholds caller-private chats, connected servers and dashboard data from meeting grants", () => {
 		expect(FABRIC_PORTAL_TOOL_NAMES).not.toContain("fabric_list_chats");
 		expect(FABRIC_PORTAL_TOOL_NAMES).not.toContain(
 			"fabric_list_connected_servers",
+		);
+		expect(FABRIC_PORTAL_TOOL_NAMES).not.toContain(
+			"fabric_get_project_dashboard_status",
+		);
+		expect(FABRIC_PORTAL_TOOL_NAMES).not.toContain(
+			"fabric_draft_project_dashboard_summary",
 		);
 		expect(FABRIC_PORTAL_EXCLUDED_TOOL_NAMES).toEqual(
 			expect.arrayContaining([
 				"fabric_list_chats",
 				"fabric_list_connected_servers",
+				"fabric_get_project_dashboard_status",
+				"fabric_draft_project_dashboard_summary",
 			]),
 		);
 	});

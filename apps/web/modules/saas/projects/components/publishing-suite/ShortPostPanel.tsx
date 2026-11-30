@@ -669,6 +669,11 @@ export function ShortPostPanel({
 							<DraftDownloadDropdown
 								markdown={bodyValue}
 								filename="short-post"
+								supportingAssetScope={{
+									projectId,
+									topicId,
+									organizationId,
+								}}
 							/>
 						</div>
 						{/* Which AI does what, said where the two meet.

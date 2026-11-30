@@ -38,6 +38,7 @@ const IntegrationTypeEnum = z.enum([
 	"DATABRICKS_SQL",
 	"DATABRICKS_PLATFORM",
 	"DATABRICKS_VECTOR_SEARCH",
+	"DROPBOX",
 	"FAL",
 	"FIRECRAWL",
 	"FRESHSERVICE",
@@ -1476,6 +1477,78 @@ async function probe(
 	}
 }
 
+/**
+ * Tests a Dropbox access token: it reads the account and lists one entry of
+ * the files root. The saved-connection handler passes the token the folder
+ * reads use, refreshed when due.
+ */
+async function testDropboxConnection(
+	credentials: Record<string, string>,
+): Promise<TestConnectionResult> {
+	const accessToken =
+		credentials.access_token || credentials.accessToken || "";
+	if (!accessToken) {
+		return { success: false, error: "Dropbox access token is required" };
+	}
+	const authorization = { Authorization: `Bearer ${accessToken}` };
+	try {
+		const response = await fetch(
+			"https://api.dropboxapi.com/2/users/get_current_account",
+			{ method: "POST", headers: authorization, redirect: "error" },
+		);
+		if (!response.ok) {
+			await response.body?.cancel();
+			return {
+				success: false,
+				error: "Invalid token or insufficient permissions",
+			};
+		}
+		const account = (await response.json()) as {
+			name?: { display_name?: string };
+			email?: string;
+		};
+		// Reading the account needs no file scope: list one entry too, so a
+		// token that cannot read files fails here rather than in a sync.
+		const files = await fetch(
+			"https://api.dropboxapi.com/2/files/list_folder",
+			{
+				method: "POST",
+				headers: {
+					...authorization,
+					"Content-Type": "application/json",
+				},
+				body: JSON.stringify({ path: "", limit: 1 }),
+				redirect: "error",
+			},
+		);
+		await files.body?.cancel();
+		if (files.status === 429 || files.status >= 500) {
+			return {
+				success: false,
+				error: "Dropbox could not be reached. Try again in a moment.",
+			};
+		}
+		if (!files.ok) {
+			return {
+				success: false,
+				error: "The Dropbox token cannot read files. Reconnect Dropbox to grant file access.",
+			};
+		}
+		return {
+			success: true,
+			message: `Connected as ${account.name?.display_name || account.email || "Dropbox user"}`,
+		};
+	} catch (error) {
+		return {
+			success: false,
+			error:
+				error instanceof Error
+					? error.message
+					: "Failed to connect to Dropbox",
+		};
+	}
+}
+
 const connectionTesters: Record<
 	IntegrationType,
 	(credentials: Record<string, string>) => Promise<TestConnectionResult>
@@ -1500,6 +1573,7 @@ const connectionTesters: Record<
 			testDatabricksPlatformConnection(credentials, fetchImpl),
 		),
 	DATABRICKS_VECTOR_SEARCH: testDatabricksVectorSearchConnection,
+	DROPBOX: testDropboxConnection,
 	FAL: testFalConnection,
 	FIRECRAWL: testFirecrawlConnection,
 	FRESHSERVICE: testFreshserviceSavedConnection,
@@ -1634,6 +1708,31 @@ export const testSavedConnectionProcedure = tenantProtectedProcedure
 				userId: user.id,
 				organizationId,
 			});
+		}
+
+		if (input.type === "DROPBOX") {
+			// A Dropbox access token lives four hours: test with the token the
+			// folder reads use, refreshed when due, not the stored one.
+			const { getDropboxAccessToken, isDropboxNotConnectedError } =
+				await import("@repo/integrations/dropbox");
+			let accessToken: string;
+			try {
+				accessToken = await getDropboxAccessToken({
+					userId: user.id,
+					organizationId,
+					connectionId: integration.id,
+				});
+			} catch (error) {
+				const message =
+					error instanceof Error ? error.message : String(error);
+				return {
+					success: false,
+					error: isDropboxNotConnectedError(message)
+						? "The Dropbox session expired. Reconnect Dropbox."
+						: "Dropbox could not be reached. Try again in a moment.",
+				};
+			}
+			return testDropboxConnection({ access_token: accessToken });
 		}
 
 		// Decrypt credentials

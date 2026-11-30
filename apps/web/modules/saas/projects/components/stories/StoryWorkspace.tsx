@@ -786,6 +786,12 @@ export function StoryWorkspace({
 		});
 	const invalidateMaturationEditor = () =>
 		queryClient.invalidateQueries({ queryKey: maturationEditorKey });
+	// Match this project's board queries regardless of the organization
+	// argument the requesting surface sends.
+	const storiesListQueryKey = useMemo(
+		() => orpc.projects.stories.board.key({ input: { projectId } }),
+		[projectId],
+	);
 
 	const { data: maturationData } = useQuery({
 		...orpc.projects.stories.maturation.getEditorState.queryOptions({
@@ -976,6 +982,11 @@ export function StoryWorkspace({
 			onSuccess: (result) => {
 				if (result.summaryGenerated || result.questionsScanned) {
 					invalidateMaturationEditor();
+				}
+				if (result.summaryGenerated) {
+					queryClient.invalidateQueries({
+						queryKey: storiesListQueryKey,
+					});
 				}
 			},
 		}),
@@ -1848,6 +1859,18 @@ export function StoryWorkspace({
 		enabled: !!projectId && orgContextReady,
 		staleTime: 60000,
 	});
+
+	// Fetch project repository integrations
+	const { data: repoIntegrationsData } = useQuery({
+		...orpc.projects.repositoryIntegrations.list.queryOptions({
+			input: { projectId, organizationId: organizationId ?? null },
+		}),
+		enabled: !!projectId && orgContextReady,
+		staleTime: 60000,
+	});
+	const hasActiveRepoIntegration = Boolean(
+		repoIntegrationsData?.integrations?.some((i) => i.status === "ACTIVE"),
+	);
 	const codeSearchEnabled =
 		(ragSettingsData?.settings?.codeSearchMode ?? "OFF") !== "OFF";
 
@@ -1913,23 +1936,6 @@ export function StoryWorkspace({
 	const storyGetQueryKey = orpc.projects.stories.get.queryKey({
 		input: { projectId, storyId: story.id, organizationId },
 	});
-	/**
-	 * DERIVED, NEVER HAND-BUILT.
-	 *
-	 * This was `["projects", "stories", "list", projectId]` — a literal that
-	 * matched none of the three key shapes this repository registers, so every
-	 * `invalidateQueries` below it was a silent no-op. See
-	 * `docs/solutions/conventions/derive-query-invalidation-keys-never-hand-build-them.md`.
-	 *
-	 * The filter carries only `projectId` on purpose: TanStack compares the
-	 * input object as a recursive subset, so this matches the roadmap list
-	 * however the surface that registered it scoped its organization argument.
-	 */
-	const storiesListQueryKey = useMemo(
-		() => orpc.projects.stories.board.key({ input: { projectId } }),
-		[projectId],
-	);
-
 	// Fizzy #2048: the server owns the work item's kind at generation time, so a
 	// resolved kind that disagrees with this component's cached row means the
 	// cache is stale — the item was converted from another surface (the roadmap
@@ -2106,7 +2112,9 @@ export function StoryWorkspace({
 		invalidateStoryAfterKindDrift,
 	]);
 
-	const hasRepoUrl = !!project?.repositoryUrl;
+	const hasRepoUrl = Boolean(
+		project?.repositoryUrl || hasActiveRepoIntegration,
+	);
 
 	// useCoAgent for streaming updates from LangGraph (AG-UI protocol).
 	// Pass Teams integration state so the agent can autonomously fetch context via tools.
@@ -8250,7 +8258,14 @@ export function StoryWorkspace({
 															{contextUpdate
 																.preview
 																?.summary && (
-																<p className="text-xs text-muted-foreground truncate">
+																<p
+																	className="text-xs text-muted-foreground truncate"
+																	title={
+																		contextUpdate
+																			.preview
+																			.summary
+																	}
+																>
 																	{
 																		contextUpdate
 																			.preview

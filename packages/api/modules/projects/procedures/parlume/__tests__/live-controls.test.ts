@@ -138,7 +138,10 @@ beforeEach(() => {
 		id: "project-1",
 		organizationId: "org-1",
 	});
-	mocks.sessionFindFirst.mockResolvedValue({ id: "session-1" });
+	mocks.sessionFindFirst.mockResolvedValue({
+		id: "session-1",
+		mode: "VOICE",
+	});
 	mocks.sessionFindUniqueOrThrow.mockResolvedValue({
 		id: "session-1",
 		pausedAt: null,
@@ -170,7 +173,7 @@ describe("Parlume live controls", () => {
 					projectId: "project-1",
 					status: "ACTIVE",
 				},
-				select: { id: true },
+				select: { id: true, mode: true },
 			});
 			expect(mocks.sendControl).toHaveBeenCalledWith({
 				settings,
@@ -200,6 +203,35 @@ describe("Parlume live controls", () => {
 			});
 			expect(mocks.sendControl).not.toHaveBeenCalled();
 			expect(mocks.recordAudit).not.toHaveBeenCalled();
+		},
+	);
+
+	it.each(["NOTES", "LISTEN"] as const)(
+		"refuses to read on aloud in a %s meeting, and the bridge is never called",
+		async (mode) => {
+			mocks.sessionFindFirst.mockResolvedValue({ id: "session-1", mode });
+
+			await expect(call("continue-reading")).rejects.toMatchObject({
+				code: "CONFLICT",
+				message: expect.stringContaining("does not speak"),
+			});
+			expect(mocks.sendControl).not.toHaveBeenCalled();
+		},
+	);
+
+	it.each(["stop-speech", "pause", "resume"] as const)(
+		"still lets a reader use %s in a meeting Parlume only keeps notes in",
+		async (control) => {
+			mocks.sessionFindFirst.mockResolvedValue({
+				id: "session-1",
+				mode: "NOTES",
+			});
+
+			await call(control);
+
+			expect(mocks.sendControl).toHaveBeenCalledWith(
+				expect.objectContaining({ control }),
+			);
 		},
 	);
 

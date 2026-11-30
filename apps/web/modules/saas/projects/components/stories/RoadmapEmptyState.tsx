@@ -1,20 +1,10 @@
 import { Button } from "@ui/components/button";
 import { FilterXIcon } from "lucide-react";
-import {
-	activeFilterGroupCount,
-	type RoadmapFilters,
-} from "../../lib/roadmap-filters";
+import type { RoadmapFilters } from "../../lib/roadmap-filters";
 
 type Props = {
 	filters: RoadmapFilters;
 	onClearFilters: () => void;
-	/** AI (semantic) search is active — the no-results copy explains what
-	 * semantic matching did and offers the keyword fallback (Fizzy #1937). */
-	aiMode?: boolean;
-	/** Turns AI mode OFF while KEEPING the typed query, so the advice in the
-	 * empty-state copy ("switch off AI search to match exact keywords") has a
-	 * control that does exactly that. Absent when AI mode is off. */
-	onDisableAiMode?: () => void;
 };
 
 function pickHint(filters: RoadmapFilters): string {
@@ -39,21 +29,8 @@ function pickHint(filters: RoadmapFilters): string {
 	return "No work items match these filters.";
 }
 
-export function RoadmapEmptyState({
-	filters,
-	onClearFilters,
-	aiMode,
-	onDisableAiMode,
-}: Props) {
-	// Facet filters still apply on top of semantic results, so an empty AI-mode
-	// list can mean "nothing similar" OR "matches existed but a facet excluded
-	// them" — attribute the emptiness truthfully.
-	const facetsActive = activeFilterGroupCount(filters) > 0;
-	const hint = !aiMode
-		? pickHint(filters)
-		: facetsActive
-			? "No work items match this search together with your current filters. Try rephrasing the query, or remove a filter."
-			: "No work items are semantically similar to this search. Try rephrasing it in different words, or switch off AI search to match exact keywords.";
+export function RoadmapEmptyState({ filters, onClearFilters }: Props) {
+	const hint = pickHint(filters);
 	return (
 		<div className="flex flex-col items-center gap-4 px-6 py-16 text-center">
 			<div
@@ -65,20 +42,9 @@ export function RoadmapEmptyState({
 			<p className="max-w-sm text-pretty text-muted-foreground text-sm">
 				{hint}
 			</p>
-			<div className="flex items-center gap-2">
-				{aiMode && onDisableAiMode && (
-					<Button
-						variant="outline"
-						size="sm"
-						onClick={onDisableAiMode}
-					>
-						Turn off AI search
-					</Button>
-				)}
-				<Button variant="outline" size="sm" onClick={onClearFilters}>
-					Clear filters
-				</Button>
-			</div>
+			<Button variant="outline" size="sm" onClick={onClearFilters}>
+				Clear filters
+			</Button>
 		</div>
 	);
 }

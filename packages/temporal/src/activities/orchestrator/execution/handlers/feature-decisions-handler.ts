@@ -167,6 +167,7 @@ export class FeatureDecisionsHandler implements StepHandler {
 				userId: input.userId,
 				organizationId: input.organizationId ?? null,
 			},
+			projectId,
 			userStoryId: filters.storyId,
 			// This handler renders thread replies straight into an agent's context,
 			// under a stance line calling resolved decisions authoritative. An answer

@@ -88,6 +88,7 @@ export async function getProjectMetadataActivity(
 								parseRepoUrl(project.repositoryUrl)?.provider ??
 								"GITHUB",
 							roleTag: null,
+							description: null,
 						},
 					]
 				: [];

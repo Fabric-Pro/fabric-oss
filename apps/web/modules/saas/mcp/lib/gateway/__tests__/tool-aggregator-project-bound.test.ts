@@ -25,6 +25,12 @@ import {
 	executeConnectedServerTool,
 	getAggregatedTools,
 } from "../tool-aggregator";
+import {
+	dashboardDraftTool,
+	dashboardPilotToolVisible,
+	dashboardPreviewTool,
+	dashboardStatusTool,
+} from "../tools/dashboard-pilot-policy";
 import type { GatewaySession } from "../types";
 
 function session(overrides: Partial<GatewaySession> = {}): GatewaySession {
@@ -52,11 +58,30 @@ beforeEach(() => {
 });
 
 describe("the tools offered to a project-bound session", () => {
+	it("offers dashboard operations only after explicit project consent", async () => {
+		const ordinary = await getAggregatedTools(bound());
+		const consented = await getAggregatedTools(
+			session({
+				projectId: "project-example-one",
+				scopes: ["mcp:read", "dashboard:read"],
+			}),
+		);
+		for (const name of [
+			dashboardStatusTool,
+			dashboardDraftTool,
+			dashboardPreviewTool,
+		]) {
+			expect(ordinary.tools.map((tool) => tool.name)).not.toContain(name);
+			expect(consented.tools.map((tool) => tool.name)).toContain(name);
+		}
+	});
 	it("are the project's platform tools and nothing from a connected server", async () => {
 		const { tools, servers } = await getAggregatedTools(bound());
 
 		expect(tools.map((tool) => tool.name).sort()).toEqual(
-			[...PROJECT_BOUND_TOOL_NAMES].sort(),
+			PROJECT_BOUND_TOOL_NAMES.filter((name) =>
+				dashboardPilotToolVisible(name, bound()),
+			).sort(),
 		);
 		expect(servers).toEqual([]);
 	});
@@ -85,7 +110,9 @@ describe("the tools offered to a project-bound session", () => {
 
 		const again = await getAggregatedTools(boundSession);
 		expect(again.tools.map((tool) => tool.name).sort()).toEqual(
-			[...PROJECT_BOUND_TOOL_NAMES].sort(),
+			PROJECT_BOUND_TOOL_NAMES.filter((name) =>
+				dashboardPilotToolVisible(name, boundSession),
+			).sort(),
 		);
 		expect(listMcpConfigsForTenant).toHaveBeenCalledOnce();
 	});

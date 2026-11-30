@@ -385,6 +385,16 @@ Verbessern Sie Ergebnisse durch Anhängen von:
 - **Projekte** — Frühere Projektdokumente
 - **Spezifische Dateien** — Direkt hochladen
 
+#### Entwurf aus mehreren Projekten
+
+Wenn die Vorschau für Ihre Organisation aktiviert ist, wählen Sie im Chatkopf oder im Bereich **Projekte** die Schaltfläche **Attach multiple projects**. Wählen Sie zwei bis sechs Projekte mit Lesezugriff aus und bestätigen Sie mit **Apply project selection**. Senden Sie Ihre Anfrage über das Eingabefeld des Chats.
+
+Die Projektauswahl gilt für weitere Anfragen im geöffneten Chat. Dieser Modus hat nur Lesezugriff auf Projektdokumente, Projektkontext und verknüpfte Workspace-Dokumente, auf die Sie zugreifen dürfen. Die Antwort zeigt den Quellenstatus pro Projekt. Entwürfe werden im Chatverlauf nicht gespeichert.
+
+Mit **Edit project context** ändern Sie die Projektauswahl für die nächste Anfrage. Fabric prüft den Projektzugriff bei jeder Anfrage. Wenden Sie die Auswahl eines einzelnen Projekts an, um zum regulären Chat zurückzukehren. Mit **Clear multi-project context** stellen Sie die vorherige Auswahl wieder her.
+
+Die CLI bietet `fabric context cross-project list` und `fabric context cross-project draft`. Der gehostete MCP-Gateway bietet `fabric_list_cross_project_draft_sources` und `fabric_generate_cross_project_draft`. Für die Liste benötigt der API-Schlüssel `projects:read`. Für einen Entwurf benötigt er zusätzlich `workspaces:read`. Fabric prüft bei jeder Anfrage den aktuellen Zugriff der Person, die den Schlüssel erstellt hat.
+
 ## Workflow-Visualisierung
 
 Beobachten Sie Ihren Workflow in Echtzeit:

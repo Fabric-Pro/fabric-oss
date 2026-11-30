@@ -351,6 +351,7 @@ describe("every publishing composer routes its bound body through recoverBoundBo
 		"publishing-planning/build-planning-analysis-prompt.ts",
 		"publishing-short-post/build-short-post-prompt.ts",
 		"publishing-stakeholder-email/build-stakeholder-email-prompt.ts",
+		"publishing-walkthrough-script/generate-walkthrough-script.ts",
 		"publishing-webinar-script/build-webinar-script-prompt.ts",
 		"publishing-suggestion/prompt.ts",
 	];
@@ -387,7 +388,7 @@ describe("every publishing composer routes its bound body through recoverBoundBo
 		return found.sort();
 	}
 
-	it("discovers at least the nine known composers", () => {
+	it("discovers the known composers", () => {
 		expect(renderingSources()).toEqual(expect.arrayContaining(KNOWN));
 	});
 

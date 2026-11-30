@@ -22,6 +22,8 @@ export const forkProcedures = {
 		.input(
 			z.object({
 				sourcePromptId: z.string(),
+				/** Copy this version of the source instead of its latest. */
+				sourceVersionId: z.string().optional(),
 				targetScope: z.enum(["USER", "ORG"]),
 				organizationId: z.string().nullable().optional(),
 			}),
@@ -86,13 +88,24 @@ export const forkProcedures = {
 			// A fork is new content: a body saved before the length limit
 			// existed must not be copied into a fresh prompt past it.
 			// `versions` comes back ordered version-desc, so [0] is the latest.
-			const latest = source.versions?.[0];
-			if (latest) {
-				assertWithinPromptContentLimit(latest.content);
+			// A named version must be one of the source's own: the read check
+			// above covers the prompt, and the version is only reached through
+			// it.
+			const copied = input.sourceVersionId
+				? source.versions?.find((v) => v.id === input.sourceVersionId)
+				: source.versions?.[0];
+			if (input.sourceVersionId && !copied) {
+				throw new ORPCError("NOT_FOUND", {
+					message: "Source prompt version not found",
+				});
+			}
+			if (copied) {
+				assertWithinPromptContentLimit(copied.content);
 			}
 
 			const prompt = await forkPrompt({
 				sourcePromptId: input.sourcePromptId,
+				sourceVersionId: input.sourceVersionId,
 				targetScope: input.targetScope,
 				userId: user.id,
 				organizationId:

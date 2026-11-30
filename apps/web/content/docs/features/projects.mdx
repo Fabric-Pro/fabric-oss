@@ -92,6 +92,70 @@ flowchart TB
     end
 ```
 
+## Reviewing implementation evidence
+
+Open **Roadmap → Review implementation** to see work items that may already
+be implemented. Each flag shows its linked GitHub pull request, merge commit,
+merge date and the repository's monitored branch. Compare that evidence with
+the current requirements. **Review and hide** opens the current work item,
+where you can choose **Hidden** in its stage control. Project readiness and
+approval rules still apply. **Dismiss** clears only the advisory flag.
+
+The daily scan runs at **03:20 UTC**. It reads up to **50 GitHub pull requests**
+per deployment from whole-work-item implementation runs created in the last
+**90 days**. When there are more runs, it rotates the selected page each UTC
+day. The cap and lookback limit coverage on busy deployments. The scan skips
+overlapping runs and does not replay missed scans older than one hour.
+
+Only new implementation runs that captured the work item's title, description,
+acceptance criteria and kind can qualify. Task runs, spikes and older runs
+without that snapshot stay outside detection. The work item's scope must still
+match the snapshot, and its last edit must precede the implementation run.
+Changes to priority, assignment or stage can also update that edit timestamp
+and conservatively exclude a run.
+
+The provider must confirm that the exact linked pull request merged into the
+connected repository's monitored branch. A flag suggests review. It does not
+establish deployment, complete acceptance coverage or the absence of a later
+revert. Generic issue links, text similarity and external ticket status do not
+create these flags. A missing flag does not establish that work remains undone.
+
+A dismissed flag stays dismissed when the same evidence appears again. A
+strictly later qualifying merge can raise a new flag. A scope edit, hidden or
+completed work item, disconnected repository, or changed monitored branch
+removes the old flag from the review list. The job never closes, deletes or
+changes the content of a work item, and it never writes to the external PM tool.
+
+### API, SDK, CLI and MCP
+
+The API exposes `GET /api/v1/projects/{projectId}/implementation-candidates`
+and `POST /api/v1/projects/{projectId}/implementation-candidates/{candidateId}/dismiss`.
+Listing needs `features:read`; dismissal needs `features:write`. Both operations
+also check the actor's current project access. Dismissal requires work-item
+update permission, including when a credential has wildcard scope.
+
+Use `client.projects.listImplementationCandidates(projectId)` and
+`client.projects.dismissImplementationCandidate(projectId, candidateId, evidence)`
+in the SDK. Copy `mergeCommitSha` and the ISO `mergedAt` from the listed row into
+`evidence`. A stale or repeated dismissal returns `{ dismissed: false }`.
+
+REST, SDK, CLI and SDK-backed MCP calls need an API key with the declared
+feature scopes. The browser OAuth sign-in does not grant these scopes. Set
+`FABRIC_API_KEY` to the scoped key when the CLI also has a saved browser sign-in.
+The CLI pins calls to the selected project and accepts an explicit `--org`:
+
+```bash
+fabric features implementation-candidates --project example-project --format json
+fabric features dismiss-implementation-candidate example-candidate --project example-project --merge-commit-sha aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --merged-at 2026-11-20T12:00:00.123Z
+```
+
+The MCP tools are `fabric_list_implementation_candidates` and
+`fabric_dismiss_implementation_candidate`. Pass the exact project and evidence
+from the list. They are available through ordinary project connections and the
+current SDK-backed MCP server. Older injected SDK clients omit unsupported tools.
+Meeting service grants do not include these PM review actions. The scan cadence
+is managed by the deployment; per-project schedule controls are outside this pilot.
+
 ## Working with Documents
 
 ### Generating Documents
@@ -243,6 +307,19 @@ Once a synced file's new version has been indexed, Fabric reads it with AI and o
 - **Nothing is binding until accepted**: A suggestion binds nobody. Reject it, or create a decision from it. A created decision starts as proposed, and is not accepted until someone accepts it.
 - **Updates**: When a suggestion reads like an existing decision that is accepted or proposed, the review offers **Create as update** as well as **Create as new decision**. Creating it as an update links the two, and accepting the new decision marks the one it updates as superseded. A statement that only matches a rejected, deprecated or superseded decision is offered as new.
 
+## Previewing Roadmap Work Items
+
+Open a work item's **…** action menu in the Roadmap list or board to see its short summary and tags. The preview uses the saved summary first. If a generated summary is unavailable and the saved description has usable text, the menu shows a labeled excerpt from that description. If neither source has usable text, the menu says **No summary available**. To find related items, select a tag in the Roadmap's **Tags** filter.
+
+## Finding Work Items with AI Search
+
+The roadmap search box matches words, and ranks title matches first. When you are not sure of the words, select the **Search with AI** button (the sparkles icon) beside the search box. A chat opens with the text you typed as its first message.
+
+- **Answers**: Each answer lists the matching work items as links. Select one to open it. When your words fit several items, or none clearly, the search asks one question to narrow it down.
+- **Refine**: Reply with more detail, for example "it's an old ticket about database migrations". By default the search favours title matches and recent work items; what you say changes that.
+- **End**: A search takes up to four messages from you. The last answer gives the best matches, or says plainly that it found no confident match. Select **New search** to start again, or close the panel at any time.
+- **Prompt**: The instructions are the **Roadmap AI Search** prompt. Your organization, a project or you can override it like any other prompt.
+
 ## Team Collaboration
 
 ### Sharing Projects
@@ -304,6 +381,14 @@ Create templates from existing projects:
 4. Save the template
 
 ## Project Settings
+
+### Find a setting
+
+In a project's **Settings** tab, enter what you want to configure in **Search project settings**. For example, search for “give a teammate access.” Select a result to open its section in the current project.
+
+Search uses AI to match your query to the sections you can access. Opening a result leaves your settings values unchanged. If search is unavailable, use the settings navigation.
+
+From the CLI, run `fabric projects search-settings example-project "give a teammate access"`. The SDK exposes `projects.searchSettings` and MCP exposes `fabric_search_project_settings`. API credentials need `projects:read` and their owner must have access to the project's settings.
 
 ### General Settings
 

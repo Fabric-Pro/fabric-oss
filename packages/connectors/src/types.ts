@@ -516,13 +516,18 @@ export interface FederatedSearchResult {
 /**
  * Options for federated search
  */
+export type FederatedSearchConfig = Pick<
+	ConnectorConfig,
+	"credentials" | "providerConfig"
+>;
+
 export interface FederatedSearchOptions {
 	/** Search query */
 	query: string;
 	/** Max results to return (default: 10) */
 	maxResults?: number;
-	/** Connector configuration with credentials */
-	config: ConnectorConfig;
+	/** Search credentials and provider-specific options */
+	config: FederatedSearchConfig;
 }
 
 /**

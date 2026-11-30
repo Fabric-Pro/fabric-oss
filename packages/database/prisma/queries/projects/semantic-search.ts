@@ -16,9 +16,11 @@ import { withVisibleStories } from "./initiative-visibility";
  * hidden-match count/reveal affordance rather than dropping them, so hidden
  * semantics are identical across keyword and AI search.
  *
- * Selects exactly the fields `detectionTextForStory` consumes so results can
- * share the StoryDuplicateEmbedding cache with duplicate detection and
- * action-item routing without recomputing text shapes per consumer.
+ * Selects the fields `detectionTextForStory` consumes so results can share the
+ * StoryDuplicateEmbedding cache with duplicate detection and action-item
+ * routing without recomputing text shapes per consumer, plus the identity and
+ * dates the search thread shows the model for each candidate — one query
+ * serves both the ranking and the candidate list.
  */
 export async function listSearchableStories(projectId: string) {
 	return db.userStory.findMany({
@@ -33,6 +35,10 @@ export async function listSearchableStories(projectId: string) {
 		orderBy: { updatedAt: "desc" },
 		select: {
 			id: true,
+			identifier: true,
+			kind: true,
+			createdAt: true,
+			updatedAt: true,
 			draftingStage: true,
 			title: true,
 			description: true,

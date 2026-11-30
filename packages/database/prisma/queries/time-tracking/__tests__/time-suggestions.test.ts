@@ -51,9 +51,11 @@ const {
 	dismissTimeSuggestion,
 	failTimeSuggestionRun,
 	findLatestTimeSuggestionRunStart,
+	getLatestTimeSuggestionRun,
 	listMemberTimeZoneCandidates,
 	listPendingTimeSuggestions,
 	persistTimeSuggestions,
+	setTimeSuggestionRunCalendarUnavailable,
 	startTimeSuggestionRun,
 	TIME_SUGGESTION_RUN_TIMEOUT_MS,
 } = await import("../time-suggestions");
@@ -265,6 +267,72 @@ describe("failTimeSuggestionRun", () => {
 	});
 });
 
+describe("setTimeSuggestionRunCalendarUnavailable", () => {
+	it.each([true, false])(
+		"records %s only on a run still generating, scoped to its owner",
+		async (calendarUnavailable) => {
+			mocks.timeSuggestionRun.updateMany.mockResolvedValue({ count: 1 });
+
+			await setTimeSuggestionRunCalendarUnavailable({
+				runId: "run-1",
+				...owner,
+				calendarUnavailable,
+			});
+
+			expect(mocks.timeSuggestionRun.updateMany).toHaveBeenCalledWith({
+				where: {
+					id: "run-1",
+					organizationId: "org-1",
+					userId: "user-1",
+					status: "GENERATING",
+				},
+				data: { calendarUnavailable },
+			});
+		},
+	);
+
+	it("changes nothing on a run that is no longer generating", async () => {
+		mocks.timeSuggestionRun.updateMany.mockResolvedValue({ count: 0 });
+
+		await expect(
+			setTimeSuggestionRunCalendarUnavailable({
+				runId: "run-1",
+				...owner,
+				calendarUnavailable: true,
+			}),
+		).resolves.toBeUndefined();
+		expect(mocks.timeSuggestionRun.update).not.toHaveBeenCalled();
+	});
+});
+
+describe("getLatestTimeSuggestionRun", () => {
+	it("reads the owner's newest run with whether its calendar could be read", async () => {
+		const run = {
+			id: "run-1",
+			status: "DONE",
+			createdCount: 0,
+			calendarUnavailable: true,
+			startedAt: NOW,
+			finishedAt: NOW,
+		};
+		mocks.timeSuggestionRun.findFirst.mockResolvedValue(run);
+
+		await expect(getLatestTimeSuggestionRun(owner)).resolves.toEqual(run);
+		expect(mocks.timeSuggestionRun.findFirst).toHaveBeenCalledWith({
+			where: { organizationId: "org-1", userId: "user-1" },
+			select: {
+				id: true,
+				status: true,
+				createdCount: true,
+				calendarUnavailable: true,
+				startedAt: true,
+				finishedAt: true,
+			},
+			orderBy: { startedAt: "desc" },
+		});
+	});
+});
+
 describe("persistTimeSuggestions", () => {
 	const occurredAt = new Date("2026-11-03T09:00:00.000Z");
 	function suggestion(sourceId: string) {
@@ -290,6 +358,7 @@ describe("persistTimeSuggestions", () => {
 					occurredAt,
 					startAt: null,
 					endAt: null,
+					linkedMeetingId: null,
 				},
 			],
 		};
@@ -347,6 +416,57 @@ describe("persistTimeSuggestions", () => {
 		expect(mocks.timeSuggestionRun.update).toHaveBeenCalledWith({
 			where: { id: "run-1" },
 			data: { createdCount: 2 },
+		});
+	});
+
+	it("stores a meeting's linked series on its evidence", async () => {
+		mocks.timeSuggestionRun.updateMany.mockResolvedValue({ count: 1 });
+		mocks.timeSuggestionRun.findUniqueOrThrow.mockResolvedValue({
+			automatic: false,
+		});
+		mocks.timeSuggestion.create.mockResolvedValue({ id: "s-1" });
+		mocks.timeSuggestionEvidence.createMany.mockResolvedValue({ count: 1 });
+		const startAt = new Date("2026-11-03T09:00:00.000Z");
+		const endAt = new Date("2026-11-03T09:30:00.000Z");
+
+		await persistTimeSuggestions({
+			runId: "run-1",
+			...owner,
+			suggestions: [
+				{
+					...suggestion("event-hash"),
+					activity: "MEETINGS_COLLABORATION" as const,
+					evidence: [
+						{
+							kind: "CALENDAR_EVENT" as const,
+							sourceId: "event-hash",
+							projectId: "project-a",
+							occurredAt: startAt,
+							startAt,
+							endAt,
+							linkedMeetingId: "series-1",
+						},
+					],
+				},
+			],
+		});
+
+		expect(mocks.timeSuggestionEvidence.createMany).toHaveBeenCalledWith({
+			data: [
+				{
+					kind: "CALENDAR_EVENT",
+					sourceId: "event-hash",
+					projectId: "project-a",
+					occurredAt: startAt,
+					startAt,
+					endAt,
+					linkedMeetingId: "series-1",
+					suggestionId: "s-1",
+					organizationId: "org-1",
+					userId: "user-1",
+				},
+			],
+			skipDuplicates: true,
 		});
 	});
 
@@ -413,6 +533,25 @@ describe("listPendingTimeSuggestions", () => {
 				automatic: true,
 				project: { billingModel: { in: ["FIXED_BID"] } },
 			},
+		});
+	});
+
+	it("reads each suggestion's evidence times and linked series, never its source", async () => {
+		mocks.timeSuggestion.findMany.mockResolvedValue([]);
+
+		await listPendingTimeSuggestions({ ...owner, now: NOW });
+
+		expect(
+			mocks.timeSuggestion.findMany.mock.calls[0][0].select.evidence,
+		).toEqual({
+			select: {
+				kind: true,
+				occurredAt: true,
+				startAt: true,
+				endAt: true,
+				linkedMeetingId: true,
+			},
+			orderBy: { occurredAt: "asc" },
 		});
 	});
 });

@@ -10,6 +10,11 @@
  */
 
 import {
+	hasPermission,
+	Permissions,
+	resolveOrgPermissions,
+} from "@repo/permissions";
+import {
 	decryptApiKey,
 	decryptApiKeyMaybe,
 	encryptApiKey,
@@ -24,6 +29,37 @@ import type {
 	SyncJobStatus,
 	SyncJobType,
 } from "../zod";
+import { getOrganizationMembership } from "./organizations";
+
+export async function canManageDataConnections(
+	organizationId: string,
+	userId: string,
+): Promise<boolean> {
+	const membership = await getOrganizationMembership(organizationId, userId);
+	return (
+		!!membership &&
+		!membership.organization.deletedAt &&
+		hasPermission(
+			resolveOrgPermissions(membership.role),
+			Permissions.ORG_DATA_CONNECTIONS_MANAGE,
+		)
+	);
+}
+
+type BoundSignIn = {
+	boundWorkflowIntegrationId: string;
+	boundProviderAccountId: string;
+};
+
+function clearedConnectionSecrets() {
+	return {
+		accessToken: null,
+		refreshToken: null,
+		tokenExpiresAt: null,
+		credentials: Prisma.DbNull,
+		credentialId: null,
+	};
+}
 
 // ============================================================================
 // Encryption-at-rest for the legacy DataConnection secret columns (SOC 2 CC6.1)
@@ -223,6 +259,41 @@ export async function getDataConnections(params: {
 		);
 }
 
+/** Organization opt-ins for live search, without reading connection credentials. */
+export async function getFederatedSearchConnections(organizationId: string) {
+	return db.dataConnection.findMany({
+		where: {
+			organizationId,
+			provider: { in: ["SLACK", "GITHUB"] },
+			status: { in: ["CONNECTED", "SYNCING"] },
+		},
+		select: {
+			id: true,
+			provider: true,
+			name: true,
+			status: true,
+			organizationId: true,
+			externalWorkspaceId: true,
+		},
+		orderBy: { createdAt: "desc" },
+	});
+}
+
+/** Read the optional GitHub qualifier without loading the full connection config. */
+export async function getFederatedGitHubSearchScope(
+	id: string,
+	organizationId: string,
+): Promise<{ owner: string | null } | null> {
+	const [scope] = await db.$queryRaw<{ owner: string | null }[]>`
+		SELECT CASE WHEN jsonb_typeof(config->'owner') = 'string'
+			THEN config->>'owner' END AS owner
+		FROM data_connection
+		WHERE id = ${id} AND "organizationId" = ${organizationId}
+			AND provider = 'GITHUB' AND status IN ('CONNECTED', 'SYNCING')
+	`;
+	return scope ?? null;
+}
+
 /**
  * Get a single data connection by ID.
  *
@@ -310,6 +381,7 @@ export async function createDataConnection(params: {
 	config?: Prisma.InputJsonValue;
 	status?: DataConnectionStatus;
 	credentialId?: string;
+	signIn?: BoundSignIn;
 }) {
 	const {
 		userId,
@@ -326,6 +398,7 @@ export async function createDataConnection(params: {
 		config,
 		status,
 		credentialId,
+		signIn,
 	} = params;
 
 	assertNoGitLabSecrets(provider, {
@@ -356,6 +429,7 @@ export async function createDataConnection(params: {
 			config,
 			status: status ?? "PENDING",
 			credentialId,
+			...(signIn && { ...signIn, ...clearedConnectionSecrets() }),
 		},
 	});
 	return decryptConnectionSecrets(created);
@@ -480,6 +554,8 @@ export async function updateDataConnection(params: {
 	id: string;
 	userId: string;
 	organizationId: string | null | undefined;
+	signIn?: BoundSignIn;
+	expectedSignInId?: string | null;
 	data: {
 		name?: string;
 		status?: DataConnectionStatus;
@@ -493,7 +569,8 @@ export async function updateDataConnection(params: {
 		lastSyncError?: string | null;
 	};
 }) {
-	const { id, userId, organizationId, data } = params;
+	const { id, userId, organizationId, data, signIn, expectedSignInId } =
+		params;
 	const tenantFilter = getTenantFilter({ userId, organizationId });
 
 	// Transform null JSON values to Prisma.JsonNull for proper handling.
@@ -517,12 +594,27 @@ export async function updateDataConnection(params: {
 		...(data.credentialId !== undefined && {
 			credentialId: data.credentialId,
 		}),
+		...(signIn && { ...signIn, ...clearedConnectionSecrets() }),
 	};
+	const writesLegacySecret =
+		!signIn &&
+		(data.accessToken != null ||
+			data.refreshToken != null ||
+			data.credentials !== undefined ||
+			data.credentialId != null ||
+			data.tokenExpiresAt != null);
 
 	return db.dataConnection.updateMany({
 		where: {
 			id,
 			...tenantFilter,
+			...(expectedSignInId !== undefined && {
+				boundWorkflowIntegrationId: expectedSignInId,
+			}),
+			...(writesLegacySecret && {
+				boundWorkflowIntegrationId: null,
+				boundProviderAccountId: null,
+			}),
 		},
 		data: updateData,
 	});

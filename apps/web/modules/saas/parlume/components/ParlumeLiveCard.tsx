@@ -1,16 +1,18 @@
 "use client";
 
+import { parlumeModeAllows } from "@repo/utils/parlume-mode";
 import { Button } from "@ui/components/button";
 import { Card } from "@ui/components/card";
 import { stripMarkdown } from "@ui/lib/strip-markdown";
 import { AudioLinesIcon, LogOutIcon } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import {
+	changesLabel,
 	formatClock,
 	formatCost,
 	formatElapsed,
 	initialsOf,
-	modeLabel,
+	OPERATING_MODE_LABELS,
 	type ParlumeRequest,
 	type ParlumeSession,
 } from "../lib/parlume-format";
@@ -59,10 +61,13 @@ function LiveActivity({
 	requests,
 	isLoading,
 	paused,
+	answers,
 }: {
 	requests: ParlumeRequest[];
 	isLoading: boolean;
 	paused: boolean;
+	/** The session's mode lets Parlume answer requests. */
+	answers: boolean;
 }) {
 	return (
 		<div className="space-y-3 px-6 pt-4.5 pb-5.5">
@@ -70,7 +75,11 @@ function LiveActivity({
 				<span className={MONO_LABEL}>Live activity</span>
 				<span className="flex items-center gap-1.5 text-xs text-muted-foreground">
 					<AudioLinesIcon className="size-3.5" aria-hidden="true" />
-					{paused ? "Listening paused" : "Listening for “Hey Fabric”"}
+					{paused
+						? "Listening paused"
+						: answers
+							? "Listening for “Hey Fabric”"
+							: "Taking notes"}
 				</span>
 			</div>
 			{requests.slice(0, LIVE_ACTIVITY_ITEMS).map((request) => (
@@ -106,7 +115,9 @@ function LiveActivity({
 				<p className="text-[13px] leading-[18px] text-muted-foreground">
 					{isLoading
 						? "Loading requests…"
-						: "No requests yet. Any attendee can say “Hey Fabric” to ask a question."}
+						: answers
+							? "No requests yet. Any attendee can say “Hey Fabric” to ask a question."
+							: "Parlume keeps the transcript and writes notes when the meeting ends."}
 				</p>
 			)}
 		</div>
@@ -154,6 +165,7 @@ export function ParlumeLiveCard({
 
 	const isLeaving = isStopping || session.status === "LEAVING";
 	const paused = session.pausedAt !== null;
+	const answers = parlumeModeAllows(session.mode, "answers");
 	const canRemove =
 		canStop &&
 		(session.status === "ACTIVE" || session.status === "STOP_FAILED");
@@ -252,9 +264,17 @@ export function ParlumeLiveCard({
 				<div className="space-y-0.5 border-l border-border px-6 py-3.5">
 					<dt className={MONO_LABEL}>Mode</dt>
 					<dd className="text-sm">
-						{modeLabel(session.toolsReadOnly)}
+						{OPERATING_MODE_LABELS[session.mode]}
 					</dd>
 				</div>
+				{answers && (
+					<div className="space-y-0.5 border-l border-border px-6 py-3.5">
+						<dt className={MONO_LABEL}>Changes</dt>
+						<dd className="text-sm">
+							{changesLabel(session.toolsReadOnly)}
+						</dd>
+					</div>
+				)}
 				{showSpend && (
 					<div className="min-w-0 space-y-0.5 border-l border-border px-6 py-3.5">
 						<dt className={MONO_LABEL}>Spend so far</dt>
@@ -274,6 +294,7 @@ export function ParlumeLiveCard({
 				requests={requests}
 				isLoading={requestsLoading}
 				paused={paused}
+				answers={answers}
 			/>
 		</Card>
 	);

@@ -13,7 +13,7 @@ import {
 import { z } from "zod";
 import {
 	Permissions,
-	requirePermission,
+	requireInputOrgPermission,
 	resolveOrganizationId,
 	tenantProtectedProcedure,
 } from "../../../orpc/procedures";
@@ -21,7 +21,11 @@ import { verifyOrganizationMembership } from "../../organizations/lib/membership
 import { toClientConnections } from "../lib/serialize-connection";
 
 export const listProcedure = tenantProtectedProcedure
-	.use(requirePermission(Permissions.ORG_DATA_CONNECTIONS_READ))
+	.use(
+		requireInputOrgPermission(Permissions.ORG_DATA_CONNECTIONS_READ, {
+			requireOrganization: true,
+		}),
+	)
 	.route({
 		method: "GET",
 		path: "/data-connections",

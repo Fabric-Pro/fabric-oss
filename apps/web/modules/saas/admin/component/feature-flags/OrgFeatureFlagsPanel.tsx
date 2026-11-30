@@ -11,6 +11,7 @@
  * reads back its own write and changes nothing.
  */
 import type { ApiRouterClient } from "@repo/api/orpc/router";
+import { useConfirmationAlert } from "@saas/shared/components/ConfirmationAlertProvider";
 import { orpc } from "@shared/lib/orpc-query-utils";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge } from "@ui/components/badge";
@@ -72,6 +73,7 @@ export function OrgFeatureFlagsPanel({
 	organizationId: string;
 }) {
 	const queryClient = useQueryClient();
+	const { confirm } = useConfirmationAlert();
 	const [searchTerm, setSearchTerm] = useState("");
 
 	// Declared once so the read and both cache patches derive their key from
@@ -123,11 +125,18 @@ export function OrgFeatureFlagsPanel({
 					),
 				},
 		);
+		// Clear the cached global draft before its eligibility is read again.
+		void queryClient.resetQueries({
+			queryKey: orpc.admin.featureFlags.list.queryKey({ input: {} }),
+		});
 	}
 
 	const setFlag = useMutation({
 		...orpc.admin.featureFlags.setForOrg.mutationOptions(),
 		onSuccess: (result, variables) => {
+			if (!result.success) {
+				return;
+			}
 			patchRow(variables.key, {
 				enabled: result.enabled,
 				source: result.source,
@@ -147,6 +156,9 @@ export function OrgFeatureFlagsPanel({
 		// depending on state only the server can see, so the source is taken
 		// from the response rather than assumed.
 		onSuccess: (result, variables) => {
+			if (!result.success) {
+				return;
+			}
 			patchRow(variables.key, {
 				enabled: result.enabled,
 				source: result.source,
@@ -162,16 +174,40 @@ export function OrgFeatureFlagsPanel({
 
 	const isPending = setFlag.isPending || clearFlag.isPending;
 
-	function onChoose(key: string, choice: Choice) {
+	function onChoose(key: string, choice: Choice, confirmedSince?: string) {
+		const confirmation = confirmedSince ? { confirmedSince } : {};
+		const options = {
+			onSuccess: ({
+				confirmDisableSince,
+				retentionDays = 60,
+			}: {
+				confirmDisableSince?: string;
+				retentionDays?: number;
+			}) => {
+				if (confirmDisableSince) {
+					confirm({
+						title: "Turn off this feature flag?",
+						message: `This flag has been on for this organization for at least ${retentionDays} days. Its off state has not been tested recently. Turning it off may cause regressions.`,
+						confirmLabel: "Turn off flag",
+						onConfirm: () =>
+							onChoose(key, choice, confirmDisableSince),
+					});
+				}
+			},
+		};
 		if (choice === CHOICE.inherit) {
-			clearFlag.mutate({ organizationId, key });
+			clearFlag.mutate({ organizationId, key, ...confirmation }, options);
 			return;
 		}
-		setFlag.mutate({
-			organizationId,
-			key,
-			enabled: choice === CHOICE.enabled,
-		});
+		setFlag.mutate(
+			{
+				organizationId,
+				key,
+				enabled: choice === CHOICE.enabled,
+				...confirmation,
+			},
+			options,
+		);
 	}
 
 	if (isLoading) {

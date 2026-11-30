@@ -2,11 +2,11 @@
  * The end of life of what a Parlume meeting said (decision D5).
  *
  * A finished session's raw meeting content goes on a member's delete, or
- * from the retention sweep {@link PARLUME_TRANSCRIPT_RETENTION_DAYS} days
- * after the meeting. Both keep the session row, and the notes: they are on
- * the transcript context's metadata, so the context row stays with its text
- * emptied and its vectors queued for deletion in the same transaction
- * (`pending-vector-cleanup.ts`). The caller drains that record after the
+ * from the retention sweep once its organization's retention period (at
+ * most {@link PARLUME_TRANSCRIPT_RETENTION_DAYS} days) has passed. Both keep
+ * the session row, and the notes: they are on the transcript context's
+ * metadata, so the context row stays with its text emptied and its vectors
+ * queued for deletion in the same transaction (`pending-vector-cleanup.ts`). The caller drains that record after the
  * commit; the pending-cleanup sweep finishes what it cannot.
  */
 import { db, type Prisma } from "../../client";
@@ -16,7 +16,10 @@ import {
 	type PendingVectorCleanupRecord,
 } from "./pending-vector-cleanup";
 
+/** The default retention period, and the longest an organization may set. */
 export const PARLUME_TRANSCRIPT_RETENTION_DAYS = 90;
+/** The shortest retention period an organization may set. */
+export const PARLUME_TRANSCRIPT_RETENTION_MIN_DAYS = 1;
 
 /**
  * A session nothing adds content to any more: ended, or failed with its
@@ -166,20 +169,47 @@ async function queueVectorCleanup(
 	};
 }
 
-/** Settled sessions whose meeting is older than the retention period, oldest first. */
+/**
+ * Settled sessions whose meeting is older than its organization's retention
+ * period (`OrganizationParlumeSettings.transcriptRetentionDays`, else the
+ * default), oldest first. A shortened period applies to the meetings already
+ * kept as well, from the next sweep.
+ */
 export async function listParlumeSessionsPastRetention(input: {
 	now: Date;
 	limit: number;
 }): Promise<Array<{ id: string; projectId: string }>> {
-	const cutoff = new Date(
-		input.now.getTime() -
-			PARLUME_TRANSCRIPT_RETENTION_DAYS * 24 * 60 * 60 * 1000,
-	);
+	const cutoff = (days: number) =>
+		new Date(input.now.getTime() - days * 24 * 60 * 60 * 1000);
+	const shorter = await db.organizationParlumeSettings.findMany({
+		where: {
+			transcriptRetentionDays: { lt: PARLUME_TRANSCRIPT_RETENTION_DAYS },
+		},
+		select: { organizationId: true, transcriptRetentionDays: true },
+	});
+	const organizationsByDays = new Map<number, string[]>();
+	for (const row of shorter) {
+		organizationsByDays.set(row.transcriptRetentionDays, [
+			...(organizationsByDays.get(row.transcriptRetentionDays) ?? []),
+			row.organizationId,
+		]);
+	}
+	const periods: Prisma.ParlumeMeetingSessionWhereInput[] = [
+		{
+			organizationId: {
+				notIn: shorter.map((row) => row.organizationId),
+			},
+			createdAt: { lt: cutoff(PARLUME_TRANSCRIPT_RETENTION_DAYS) },
+		},
+		...[...organizationsByDays].map(([days, organizationIds]) => ({
+			organizationId: { in: organizationIds },
+			createdAt: { lt: cutoff(days) },
+		})),
+	];
 	return db.parlumeMeetingSession.findMany({
 		where: {
-			...SETTLED_SESSION,
+			AND: [SETTLED_SESSION, { OR: periods }],
 			transcriptDeletedAt: null,
-			createdAt: { lt: cutoff },
 		},
 		orderBy: [{ createdAt: "asc" }, { id: "asc" }],
 		take: input.limit,

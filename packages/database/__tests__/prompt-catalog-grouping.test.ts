@@ -36,6 +36,7 @@ const row = (
 		version: 1,
 		promptId: `p-${scope}-${seq}`,
 		promptName: overrides.promptName ?? `${scope} prompt`,
+		promptScope: scope,
 	};
 };
 
@@ -125,5 +126,19 @@ describe("groupPromptCatalogBindings", () => {
 
 	it("returns nothing for no bindings", () => {
 		expect(groupPromptCatalogBindings([])).toEqual([]);
+	});
+
+	it("carries the bound prompt's own tier beside the binding's", () => {
+		// An organization default can point at a system prompt. Whether "Use
+		// this" must first copy the prompt depends on the prompt's tier, not
+		// on the tier of the binding that lists it.
+		const entries = groupPromptCatalogBindings([
+			{ ...row("ORG", true), promptScope: "SYSTEM" },
+		]);
+
+		expect(entries[0].prompts[0]).toMatchObject({
+			scope: "ORG",
+			promptScope: "SYSTEM",
+		});
 	});
 });

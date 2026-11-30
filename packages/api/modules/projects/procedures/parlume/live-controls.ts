@@ -1,5 +1,9 @@
 import { ORPCError } from "@orpc/server";
 import { db } from "@repo/database";
+import {
+	PARLUME_MODE_REFUSALS,
+	parlumeModeAllows,
+} from "@repo/utils/parlume-mode";
 import { z } from "zod";
 import {
 	type AuditRequestContext,
@@ -53,11 +57,20 @@ async function applyLiveControl(
 			projectId: input.projectId,
 			status: "ACTIVE",
 		},
-		select: { id: true },
+		select: { id: true, mode: true },
 	});
 	if (!session) {
 		throw new ORPCError("NOT_FOUND", {
 			message: "Parlume is not in this meeting.",
+		});
+	}
+	// Stopping, pausing and resuming work in every mode; reading on speaks.
+	if (
+		control === "continue-reading" &&
+		!parlumeModeAllows(session.mode, "speech")
+	) {
+		throw new ORPCError("CONFLICT", {
+			message: PARLUME_MODE_REFUSALS.speech,
 		});
 	}
 	const settings = getParlumeBridgeSettings();

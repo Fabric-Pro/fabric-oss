@@ -28,6 +28,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { db, Prisma } from "../prisma/client";
 import {
 	bindPromptVersion,
+	clearAllPromptOverrides,
 	clearPromptBinding,
 	getBindingStatusForPrompts,
 	getBoundPromptVersion,
@@ -37,7 +38,10 @@ import { hasReachableDatabaseUrl } from "./_helpers/db-availability";
 
 const RUN = `${Date.now()}-${process.pid}`;
 const ORG = `cs-org-${RUN}`;
+const OTHER_ORG = `cs-other-org-${RUN}`;
 const USER = `cs-user-${RUN}`;
+const OTHER_USER = `cs-other-user-${RUN}`;
+const PROJECT = `cs-project-${RUN}`;
 const AGENT = `cs_agent_${RUN}`;
 const DOC = "GENERAL";
 
@@ -91,13 +95,20 @@ describe.skipIf(!hasReachableDatabaseUrl())(
 	() => {
 		beforeAll(async () => {
 			const now = new Date();
+			for (const user of [USER, OTHER_USER]) {
+				await db.$executeRaw(Prisma.sql`
+					INSERT INTO "user" (id, name, email, "emailVerified",
+						"onboardingComplete", "createdAt", "updatedAt")
+					VALUES (${user}, ${user}, ${`${user}@example.com`}, true, true, ${now}, ${now})`);
+			}
+			for (const org of [ORG, OTHER_ORG]) {
+				await db.$executeRaw(Prisma.sql`
+					INSERT INTO "organization" (id, name, slug, "createdAt")
+					VALUES (${org}, ${org}, ${org}, ${now})`);
+			}
 			await db.$executeRaw(Prisma.sql`
-				INSERT INTO "user" (id, name, email, "emailVerified",
-					"onboardingComplete", "createdAt", "updatedAt")
-				VALUES (${USER}, ${USER}, ${`${USER}@example.com`}, true, true, ${now}, ${now})`);
-			await db.$executeRaw(Prisma.sql`
-				INSERT INTO "organization" (id, name, slug, "createdAt")
-				VALUES (${ORG}, ${ORG}, ${ORG}, ${now})`);
+				INSERT INTO "project" (id, name, "userId", "organizationId", "createdAt", "updatedAt")
+				VALUES (${PROJECT}, ${PROJECT}, ${USER}, ${ORG}, ${now}, ${now})`);
 
 			for (const tier of TIERS) {
 				await db.$executeRaw(Prisma.sql`
@@ -121,8 +132,13 @@ describe.skipIf(!hasReachableDatabaseUrl())(
 			await db.prompt.deleteMany({
 				where: { id: { in: TIERS.map((t) => t.prompt) } },
 			});
-			await db.organization.deleteMany({ where: { id: ORG } });
-			await db.user.deleteMany({ where: { id: USER } });
+			await db.project.deleteMany({ where: { id: PROJECT } });
+			await db.organization.deleteMany({
+				where: { id: { in: [ORG, OTHER_ORG] } },
+			});
+			await db.user.deleteMany({
+				where: { id: { in: [USER, OTHER_USER] } },
+			});
 		});
 
 		beforeEach(async () => {
@@ -264,6 +280,76 @@ describe.skipIf(!hasReachableDatabaseUrl())(
 
 			expect(await clearPromptBinding(args)).toEqual({ cleared: true });
 			expect(await clearPromptBinding(args)).toEqual({ cleared: false });
+		});
+
+		it("bulk-clears personal defaults alone and falls through to the organization", async () => {
+			await bind("SYSTEM");
+			await bind("ORG");
+			await bind("USER");
+
+			expect(await clearAllPromptOverrides({ userId: USER })).toEqual({
+				personalCleared: 1,
+				organizationCleared: 0,
+			});
+			expect((await resolveInOrg())?.id).toBe(versionOf("ORG"));
+		});
+
+		it("bulk-clears only the selected organization and caller and leaves prompts reusable on retry", async () => {
+			await bind("SYSTEM");
+			await bind("ORG");
+			await bind("USER");
+			const base = {
+				targetType: "AGENT" as const,
+				targetKey: AGENT,
+				documentType: DOC,
+				promptVersionId: TIERS[0].version,
+				isDefault: true,
+			};
+			const kept = [
+				await db.promptBinding.create({
+					data: { ...base, scope: "USER", userId: OTHER_USER },
+				}),
+				await db.promptBinding.create({
+					data: { ...base, scope: "ORG", organizationId: OTHER_ORG },
+				}),
+				await db.promptBinding.create({
+					data: {
+						...base,
+						scope: "ORG",
+						organizationId: ORG,
+						projectId: PROJECT,
+					},
+				}),
+			];
+			const before = await db.promptBinding.findMany({
+				where: { targetKey: AGENT },
+				orderBy: { id: "asc" },
+			});
+
+			const args = { userId: USER, organizationId: ORG };
+			expect(await clearAllPromptOverrides(args)).toEqual({
+				personalCleared: 1,
+				organizationCleared: 1,
+			});
+			expect(await clearAllPromptOverrides(args)).toEqual({
+				personalCleared: 0,
+				organizationCleared: 0,
+			});
+			expect((await resolveInOrg())?.id).toBe(versionOf("SYSTEM"));
+
+			const after = await db.promptBinding.findMany({
+				where: { targetKey: AGENT },
+				orderBy: { id: "asc" },
+				select: { id: true, isDefault: true, promptVersionId: true },
+			});
+			expect(after).toEqual(
+				before.map(({ id, scope, promptVersionId }) => ({
+					id,
+					promptVersionId,
+					isDefault:
+						scope === "SYSTEM" || kept.some((row) => row.id === id),
+				})),
+			);
 		});
 
 		it("stands the caller's override down softly when a system default is set", async () => {

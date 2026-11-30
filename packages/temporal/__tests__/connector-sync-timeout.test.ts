@@ -26,6 +26,7 @@ vi.mock("@temporalio/workflow", async (importOriginal) => ({
 						)?.(...args),
 			},
 		),
+	patched: () => true,
 	setHandler: () => {},
 	log: { info: () => {}, warn: () => {}, error: () => {} },
 }));
@@ -41,6 +42,8 @@ beforeEach(() => {
 			{ id: "two", name: "two", type: "t" },
 		]),
 		loadSyncCursor: vi.fn(async () => undefined),
+		generateEmbeddings: vi.fn(async () => ({ created: 0, updated: 0 })),
+		storeDocuments: vi.fn(async () => ({ added: 0, updated: 0 })),
 		fetchResourceDocuments: vi.fn(async () => {
 			throw new ActivityFailure(
 				"Activity task failed",
@@ -119,5 +122,41 @@ it("records a credential echo refusal and continues to the next resource", async
 				],
 			}),
 		}),
+	);
+});
+
+it("refuses an unauthorized workspace before provider calls and marks the job failed", async () => {
+	const message =
+		"The sync cannot edit a workspace in the connection organization.";
+	mocks.activities.validateConnectorWorkspaceTargets = vi.fn(async () => {
+		throw new ActivityFailure(
+			"Activity task failed",
+			"validateConnectorWorkspaceTargets",
+			"id",
+			RetryState.NON_RETRYABLE_FAILURE,
+			undefined,
+			ApplicationFailure.nonRetryable(
+				message,
+				"CONNECTOR_SYNC_CONNECTION_NOT_AUTHORIZED",
+			),
+		);
+	});
+	const result = await connectorSyncWorkflow({
+		connectorId: "example-connection",
+		syncJobId: "example-job",
+		organizationId: "example-org",
+		userId: "example-user",
+		workspaceIds: ["example-workspace"],
+		provider: "NOTION",
+		syncType: "full",
+	});
+	expect(result).toMatchObject({ success: false, error: message });
+	expect(mocks.activities.testConnection).not.toHaveBeenCalled();
+	expect(mocks.activities.discoverResources).not.toHaveBeenCalled();
+	expect(mocks.activities.fetchResourceDocuments).not.toHaveBeenCalled();
+	expect(mocks.activities.generateEmbeddings).not.toHaveBeenCalled();
+	expect(mocks.activities.storeDocuments).not.toHaveBeenCalled();
+	expect(mocks.activities.updateSyncJobActivity).toHaveBeenCalledWith(
+		expect.objectContaining({ status: "FAILED", error: message }),
 	);
 });

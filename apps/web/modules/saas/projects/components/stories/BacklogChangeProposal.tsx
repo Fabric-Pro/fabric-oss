@@ -57,7 +57,12 @@ import {
 } from "./enrichment-preview";
 import { ProposalDiffField } from "./ProposalDiffField";
 import { ProposalDuplicateNote } from "./ProposalDuplicateNote";
-import { LockedRowStatus, ProposalItemActions } from "./ProposalItemActions";
+import {
+	type ItemPmSync,
+	LockedRowStatus,
+	ProposalBulkActions,
+	ProposalItemActions,
+} from "./ProposalItemActions";
 import {
 	missingTargetBlockedReason,
 	RerouteSummaryNote,
@@ -511,16 +516,12 @@ type Props = {
 	 * resolves — to the amber note (conflicts) or to nothing (clean).
 	 */
 	decisionPrecheckPending?: boolean;
+	/**
+	 * A PM tool is connected: approvals push to it unless turned off — the
+	 * whole approval in the AI Update flow, each item on its own in the inbox.
+	 */
 	hasPMTool: boolean;
 	pmToolName?: string;
-	/**
-	 * Initial checked-state of the "Also sync to {PM Tool}" checkbox. Defaults
-	 * to `hasPMTool` (pre-checked when a PM tool is connected), preserving the
-	 * AI Update flow's behavior. The channel-monitor proposal inbox passes
-	 * `false` so approved proposals stay on the Fabric roadmap only unless the
-	 * reviewer explicitly opts into the PM-tool push.
-	 */
-	defaultSyncToPM?: boolean;
 	/** Project + tenant context — required for the conflict-check call. */
 	projectId?: string;
 	organizationId?: string | null;
@@ -643,10 +644,8 @@ type Props = {
 	 * unresolved one can be decided on its own (see `useProposalItemReview`).
 	 */
 	itemReview?: ProposalItemReview;
-	/** The parent has a proposal action in flight: every action is disabled. */
+	/** The parent has a whole-proposal action in flight: every action is disabled. */
 	actionsBusy?: boolean;
-	/** Shows a Select all / Deselect all control over the unlocked rows. */
-	showSelectAll?: boolean;
 	/** False hides the Bug/Feature choice (a source that only makes Features). */
 	allowKindOverride?: boolean;
 	/**
@@ -735,7 +734,6 @@ export function BacklogChangeProposal({
 	decisionPrecheckPending,
 	hasPMTool,
 	pmToolName,
-	defaultSyncToPM,
 	projectId,
 	organizationId,
 	boardStoryIds = BOARD_NOT_CHECKED,
@@ -756,7 +754,6 @@ export function BacklogChangeProposal({
 	onBacklog,
 	itemReview,
 	actionsBusy = false,
-	showSelectAll = false,
 	allowKindOverride = true,
 	allowInReviewDrafting = true,
 }: Props) {
@@ -896,13 +893,14 @@ export function BacklogChangeProposal({
 				: prev,
 		);
 	}, [lockedIndexes]);
-	// Inbox (channel-monitor proposals) passes `defaultSyncToPM={false}` so
-	// approvals default to Fabric-only; the AI Update flow omits the prop and
-	// keeps the pre-checked behavior when a PM tool is connected.
-	const [syncToPM, setSyncToPM] = useState(defaultSyncToPM ?? hasPMTool);
+	// The AI Update flow's one sync choice for the whole approval. The inbox
+	// decides it per item instead (`skipByIndex`, below).
+	const [syncToPM, setSyncToPM] = useState(hasPMTool);
 	const [localResolved, setResolved] = useState<
 		"approved" | "rejected" | "backlog" | null
 	>(null);
+	// Whether the last approval pushes to the PM tool, for its summary.
+	const [approvalSyncsToPM, setApprovalSyncsToPM] = useState(false);
 	const [localApprovedCount, setApprovedCount] = useState(0);
 	// Of the approved changes, the updates held back for a missing target.
 	const [heldBackCount, setHeldBackCount] = useState(0);
@@ -1285,10 +1283,6 @@ export function BacklogChangeProposal({
 			kindOverridesByIndex.get(index) ?? deriveDefaultKind(change.type);
 		return persistedDrafts.byKind[kind]?.status === "RUNNING" ? kind : null;
 	};
-	const selectedRunningDraftKind = (): ChangeItemKind | null =>
-		primaryDraftIndex >= 0 && selected.has(primaryDraftIndex)
-			? runningDraftKindAt(primaryDraftIndex)
-			: null;
 
 	// An open item re-routed to a ticket is merged into that ticket now, so
 	// its summary, line review and apply share one merge.
@@ -1374,23 +1368,24 @@ export function BacklogChangeProposal({
 	// body through the kind prompt (createStoryFromProposal) — so the ticket is
 	// always prompt-drafted. An in-flight persisted draft is cancelled first to
 	// avoid a redundant spend.
-	const runApply = () => {
-		const runningKind = selectedRunningDraftKind();
-		if (runningKind) {
-			void persistedDrafts.cancelDraft(runningKind);
-		}
-		const selectedIndexes = Array.from(selected)
+	const runApply = (indexes: number[], syncs: boolean) => {
+		const sorted = indexes
 			.filter((i) => !lockedIndexes.has(i))
 			.sort((a, b) => a - b);
-		const approvedChanges = selectedIndexes.map((i) =>
-			buildApprovedChange(i),
-		);
+		if (sorted.includes(primaryDraftIndex)) {
+			const runningKind = runningDraftKindAt(primaryDraftIndex);
+			if (runningKind) {
+				void persistedDrafts.cancelDraft(runningKind);
+			}
+		}
+		const approvedChanges = sorted.map((i) => buildApprovedChange(i));
 		setApprovedCount(approvedChanges.length);
-		setHeldBackCount(selectedIndexes.filter(updateHeldBack).length);
+		setHeldBackCount(sorted.filter(updateHeldBack).length);
 		setTotalCount(changes.length);
+		setApprovalSyncsToPM(syncs);
 		setResolved("approved");
 		const overrides: PmSyncOverrideMap = {};
-		selectedIndexes.forEach((origIdx, newIdx) => {
+		sorted.forEach((origIdx, newIdx) => {
 			const entry = pmSyncOverrideFor(origIdx);
 			if (entry) {
 				overrides[newIdx] = entry;
@@ -1398,10 +1393,36 @@ export function BacklogChangeProposal({
 		});
 		onApprove(
 			approvedChanges,
-			syncToPM,
+			syncs,
 			Object.keys(overrides).length > 0 ? overrides : undefined,
-			selectedIndexes,
+			sorted,
 		);
+	};
+
+	// In the inbox each item carries its own sync choice, on by default.
+	const itemSyncsToPM = (index: number): boolean =>
+		hasPMTool && !skipByIndex[index];
+	const setItemSyncsToPM = (indexes: number[], syncs: boolean) => {
+		setSkipByIndex((prev) => {
+			const next = { ...prev };
+			for (const i of indexes) {
+				if (syncs) {
+					delete next[i];
+				} else {
+					next[i] = true;
+				}
+			}
+			return next;
+		});
+		if (!syncs) {
+			setPushAnywayByIndex((prev) => {
+				const next = { ...prev };
+				for (const i of indexes) {
+					delete next[i];
+				}
+				return next;
+			});
+		}
 	};
 
 	const review = useProposalItemReview({
@@ -1411,7 +1432,7 @@ export function BacklogChangeProposal({
 		routingOverridesByIndex,
 		actionsBusy,
 		reformattingIndex,
-		syncToPM,
+		syncToPMOf: itemSyncsToPM,
 		buildApprovedChange,
 		pmSyncOverrideFor,
 		cancelRunningDraft: (index) => {
@@ -1550,13 +1571,43 @@ export function BacklogChangeProposal({
 	const unlockedIndexes = changes
 		.map((_, i) => i)
 		.filter((i) => !lockedIndexes.has(i));
-	const allUnlockedSelected =
-		unlockedIndexes.length > 0 &&
-		unlockedIndexes.every((i) => selected.has(i));
-	const toggleAllUnlocked = () => {
-		setSelected(allUnlockedSelected ? new Set() : new Set(unlockedIndexes));
-	};
 	const isRejectedProposal = proposalStatus === "BACKLOG";
+
+	// The inbox decides each item on its own (its Approve / Move to Rejected)
+	// or all of them at once (Approve all / Reject all): no item is selected,
+	// so every open one is in play. Elsewhere — the AI Update flow and a
+	// Rejected proposal's restore — the checkboxes pick what Apply takes.
+	const decidesPerItem = review.actionsEnabled;
+	const isIncluded = (index: number): boolean =>
+		decidesPerItem ? !lockedIndexes.has(index) : selected.has(index);
+	// What Approve all applies: every open item ready to be approved. One
+	// still waiting on its target or its summary stays in review, and says
+	// so on its own row.
+	const pendingItemCount = itemReview?.pendingItemActions?.length ?? 0;
+	const approveAllIndexes = unlockedIndexes.filter(
+		(i) => review.blockedReasonOf(i) === null,
+	);
+	const approveAllLeftTitles = unlockedIndexes
+		.filter((i) => review.blockedReasonOf(i) !== null)
+		.map((i) => changes[i]?.title?.to ?? "");
+	const approveAllNote =
+		approveAllLeftTitles.length === 0
+			? ""
+			: `Approve all leaves ${listTitles(approveAllLeftTitles)} in review: ${
+					approveAllLeftTitles.length === 1
+						? "its row says"
+						: "each row says"
+				} what it still needs.`;
+	// The item's own sync switch, beside its Approve.
+	const itemPmSyncOf = (index: number): ItemPmSync | undefined =>
+		hasPMTool
+			? {
+					toolName: pmToolName ?? "PM Tool",
+					checked: itemSyncsToPM(index),
+					onCheckedChange: (checked) =>
+						setItemSyncsToPM([index], checked),
+				}
+			: undefined;
 
 	// Selected rows whose routing is not yet approvable: switched to Enrich with
 	// no target chosen, or aimed at a closed ticket the reviewer has not
@@ -1634,7 +1685,7 @@ export function BacklogChangeProposal({
 							<CheckIcon className="size-4 text-success dark:text-green-400" />
 							<p className="text-sm text-muted-foreground">
 								{approvedText.approved}
-								{syncToPM
+								{approvalSyncsToPM
 									? ` (syncing to ${pmToolName ?? "PM Tool"})`
 									: ""}
 								{approvedText.heldBack &&
@@ -1969,23 +2020,6 @@ export function BacklogChangeProposal({
 				/>
 			)}
 
-			{showSelectAll && unlockedIndexes.length > 1 && (
-				<div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-					<span>
-						{selectedCount} of {unlockedIndexes.length} selected
-					</span>
-					<Button
-						type="button"
-						variant="ghost"
-						size="sm"
-						className="h-7 px-2 text-xs"
-						onClick={toggleAllUnlocked}
-					>
-						{allUnlockedSelected ? "Deselect all" : "Select all"}
-					</Button>
-				</div>
-			)}
-
 			{/* Change Items. Below md the list flows in the page's own scroll
 			    rather than a short inner one. */}
 			<div
@@ -2056,6 +2090,18 @@ export function BacklogChangeProposal({
 									change.existingId ?? "",
 								));
 					const rowLockedReason = review.lockedReasonOf(index);
+					const capturedKind = deriveDefaultKind(change.type);
+					const selectedKind =
+						kindOverridesByIndex.get(index) ?? capturedKind;
+					const effectiveBody = getEffectiveBody(index, change);
+					const matchesCapturedText =
+						selectedKind === capturedKind &&
+						(effectiveBody.description ??
+							change.description?.to) ===
+							change.description?.to &&
+						(effectiveBody.acceptanceCriteria ??
+							change.acceptanceCriteria?.to) ===
+							change.acceptanceCriteria?.to;
 					const showsUpdateSummary =
 						change.action === "update" && !routingOverridden;
 					// An applied update reads "As proposed", with the ticket
@@ -2087,25 +2133,29 @@ export function BacklogChangeProposal({
 							data-proposal-item={index}
 							className={cn(
 								"rounded-md border p-3 space-y-2 transition-colors",
-								selected.has(index)
+								isIncluded(index)
 									? "bg-background"
 									: "bg-muted/30 opacity-60",
 							)}
 						>
 							{/* Item header */}
 							<div className="flex items-start gap-2">
-								<Checkbox
-									id={checkboxId}
-									checked={selected.has(index)}
-									onCheckedChange={() => toggleItem(index)}
-									disabled={rowLockedReason !== undefined}
-									aria-label={
-										rowLockedReason
-											? `${change.title.to} (${LOCKED_REASON_COPY[rowLockedReason].ariaSuffix})`
-											: `Toggle ${change.title.to}`
-									}
-									className="mt-0.5 shrink-0 cursor-pointer"
-								/>
+								{!decidesPerItem && (
+									<Checkbox
+										id={checkboxId}
+										checked={selected.has(index)}
+										onCheckedChange={() =>
+											toggleItem(index)
+										}
+										disabled={rowLockedReason !== undefined}
+										aria-label={
+											rowLockedReason
+												? `${change.title.to} (${LOCKED_REASON_COPY[rowLockedReason].ariaSuffix})`
+												: `Toggle ${change.title.to}`
+										}
+										className="mt-0.5 shrink-0 cursor-pointer"
+									/>
+								)}
 								<div className="flex-1 min-w-0">
 									<div className="flex items-center gap-2 flex-wrap">
 										<Badge
@@ -2145,30 +2195,16 @@ export function BacklogChangeProposal({
 										) : effectiveAction === "create" &&
 											change.type !== "epic" ? (
 											<KindSelector
-												selected={
-													kindOverridesByIndex.get(
-														index,
-													) ??
-													deriveDefaultKind(
-														change.type,
-													)
-												}
+												selected={selectedKind}
 												overridden={
-													(kindOverridesByIndex.get(
-														index,
-													) ??
-														deriveDefaultKind(
-															change.type,
-														)) !==
-													deriveDefaultKind(
-														change.type,
-													)
+													selectedKind !==
+													capturedKind
 												}
 												onChange={(next) =>
 													setKindOverride(index, next)
 												}
 												disabled={
-													!selected.has(index) ||
+													!isIncluded(index) ||
 													reformattingIndex === index
 												}
 												itemTitle={change.title.to}
@@ -2251,11 +2287,12 @@ export function BacklogChangeProposal({
 												will push anyway
 											</span>
 										)}
-										{skipByIndex[index] && (
-											<span className="text-[10px] uppercase tracking-wide text-muted-foreground">
-												PM sync skipped
-											</span>
-										)}
+										{skipByIndex[index] &&
+											!decidesPerItem && (
+												<span className="text-[10px] uppercase tracking-wide text-muted-foreground">
+													PM sync skipped
+												</span>
+											)}
 										{reviewedIndexes.has(index) && (
 											<Badge
 												variant="outline"
@@ -2371,6 +2408,9 @@ export function BacklogChangeProposal({
 												index,
 											)}
 											itemTitle={change.title.to}
+											showRecommendations={
+												matchesCapturedText
+											}
 											projectId={projectId}
 											organizationId={organizationId}
 											proposalId={proposalId}
@@ -2500,10 +2540,7 @@ export function BacklogChangeProposal({
 											{change.description?.to && (
 												<p className="text-xs text-muted-foreground line-clamp-2">
 													{stripMarkdown(
-														getEffectiveBody(
-															index,
-															change,
-														).description ??
+														effectiveBody.description ??
 															change.description
 																.to,
 													)}
@@ -2652,6 +2689,7 @@ export function BacklogChangeProposal({
 												onReviewLineByLine={review.reviewOnTicketOf(
 													index,
 												)}
+												pmSync={itemPmSyncOf(index)}
 											/>
 										)}
 								</div>
@@ -2661,8 +2699,58 @@ export function BacklogChangeProposal({
 				})}
 			</div>
 
-			{/* PM sync checkbox */}
-			{hasPMTool && (
+			{decidesPerItem && !isApplyInFlight(proposalStatus) && (
+				<ProposalBulkActions
+					pmSync={
+						hasPMTool && unlockedIndexes.length > 0
+							? {
+									toolName: pmToolName ?? "PM Tool",
+									syncingCount:
+										unlockedIndexes.filter(itemSyncsToPM)
+											.length,
+									openCount: unlockedIndexes.length,
+									onCheckedChange: (checked) =>
+										setItemSyncsToPM(
+											unlockedIndexes,
+											checked,
+										),
+								}
+							: undefined
+					}
+					approveCount={approveAllIndexes.length}
+					onApproveAll={() =>
+						runApply(
+							approveAllIndexes,
+							approveAllIndexes.some(itemSyncsToPM),
+						)
+					}
+					approveAllNote={approveAllNote}
+					onRejectAll={
+						onBacklog && proposalStatus === "PENDING"
+							? () => {
+									setResolved("backlog");
+									onBacklog();
+								}
+							: undefined
+					}
+					onDeleteAll={
+						proposalStatus === "PENDING"
+							? undefined
+							: () => {
+									setResolved("rejected");
+									onReject();
+								}
+					}
+					disabled={
+						actionsBusy ||
+						pendingItemCount > 0 ||
+						reformattingIndex !== null
+					}
+				/>
+			)}
+
+			{/* PM sync checkbox: one choice for the whole approval. */}
+			{hasPMTool && !decidesPerItem && (
 				<div
 					className="flex items-center gap-2 pt-1"
 					onClick={(e) => e.stopPropagation()}
@@ -2682,7 +2770,7 @@ export function BacklogChangeProposal({
 			)}
 
 			{/* Actions */}
-			{!isApplyInFlight(proposalStatus) && (
+			{!decidesPerItem && !isApplyInFlight(proposalStatus) && (
 				<div className="flex flex-wrap items-center gap-2 pt-1">
 					<Button
 						size="sm"
@@ -2691,7 +2779,7 @@ export function BacklogChangeProposal({
 						// in-flight persisted draft. The ticket is created
 						// through the kind prompt (verbatim if a completed draft exists,
 						// else drafted at apply).
-						onClick={runApply}
+						onClick={() => runApply(Array.from(selected), syncToPM)}
 						disabled={
 							actionsBusy ||
 							selectedCount === 0 ||
@@ -2852,7 +2940,7 @@ export function BacklogChangeProposal({
 							}
 							index={di}
 							totalCount={changes.length}
-							isSelected={selected.has(di)}
+							isSelected={isIncluded(di)}
 							canGoPrev={di > 0}
 							canGoNext={di < changes.length - 1}
 							onApprove={() => {

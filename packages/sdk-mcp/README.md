@@ -25,6 +25,13 @@ For a ready-made stdio transport, call `runStdio()` from
 including `FABRIC_API_KEY`, `FABRIC_BASE_URL` and `FABRIC_ORG`. Keep stdout
 available for MCP messages.
 
+`fabric_clear_prompt_overrides` is available through this SDK server and
+`fabric mcp serve`. Use a personal API key with `prompts:write`. Supply `org`
+with the selected organization slug. Set
+`confirmOrganization` to `false` for your own defaults or `true` to include
+the selected organization's defaults. The server checks your current role.
+Use the stdio bridge for this operation. The hosted gateway does not expose it.
+
 Use `FABRIC_MCP_APP_RESOURCES` and `readFabricMcpAppResource` to enumerate and
 read built-in apps, `withFabricApp` to attach app metadata to a tool definition,
 and `buildFabricVisualizePayload` to build a visualization payload. The package

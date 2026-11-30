@@ -701,7 +701,7 @@ export const upsertUserProviderProcedure = tenantProtectedProcedure
 							? "Azure AI Foundry"
 							: provider === "CLOUDFLARE_AI"
 								? "Cloudflare AI Gateway"
-								: "Custom / Remote Server";
+								: "OpenAI-Compatible Endpoint";
 				throw new ORPCError("BAD_REQUEST", {
 					message: `Invalid ${providerUrlName} URL: ${
 						urlValidation.error ?? "not an allowed provider URL"

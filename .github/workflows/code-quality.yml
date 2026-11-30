@@ -100,10 +100,29 @@ jobs:
           node --test scripts/__tests__/changeset-gate.test.mjs scripts/__tests__/changeset-package-policy.test.mjs
           node scripts/check-decision-replay-dashboards.mjs
 
+      - name: Verify Helm database TLS guard
+        run: node --test scripts/__tests__/helm-database-tls.test.mjs
+
       - name: Format check
+        id: format_check
         run: pnpm format:check
 
+      - name: Prepare the formatter patch
+        if: failure() && steps.format_check.outcome == 'failure'
+        run: |
+          pnpm format
+          git diff --binary > "$RUNNER_TEMP/format-drift.patch"
+
+      - name: Upload the formatter patch
+        if: failure() && steps.format_check.outcome == 'failure'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: format-drift
+          path: ${{ runner.temp }}/format-drift.patch
+          if-no-files-found: ignore
+
       - name: Lint
+        if: success() || (failure() && steps.format_check.outcome == 'failure')
         run: pnpm lint
 
       - name: Staging pipeline contract tests

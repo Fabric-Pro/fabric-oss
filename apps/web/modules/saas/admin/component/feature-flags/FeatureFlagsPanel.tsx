@@ -14,11 +14,25 @@
  * default.
  */
 import type { ApiRouterClient } from "@repo/api/orpc/router";
+import { useConfirmationAlert } from "@saas/shared/components/ConfirmationAlertProvider";
 import { orpc } from "@shared/lib/orpc-query-utils";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+	AlertDialog,
+	AlertDialogAction,
+	AlertDialogCancel,
+	AlertDialogContent,
+	AlertDialogDescription,
+	AlertDialogFooter,
+	AlertDialogHeader,
+	AlertDialogTitle,
+	AlertDialogTrigger,
+} from "@ui/components/alert-dialog";
 import { Button } from "@ui/components/button";
+import { Checkbox } from "@ui/components/checkbox";
 import { Input } from "@ui/components/input";
 import { Switch } from "@ui/components/switch";
+import { Textarea } from "@ui/components/textarea";
 import { useState } from "react";
 import { toast } from "sonner";
 import { FlagEnrolmentDisclosure } from "./FlagEnrolmentDisclosure";
@@ -47,8 +61,106 @@ function errorMessage(error: unknown): string {
  */
 const LIST_INPUT = {};
 
+function AdoptInheritedFlag({
+	flag,
+	disabled,
+	onAdopt,
+}: {
+	flag: FeatureFlagListResult["flags"][number];
+	disabled: boolean;
+	onAdopt: (verifiedWorkerEnabled: boolean) => void;
+}) {
+	const [verified, setVerified] = useState(false);
+	return (
+		<AlertDialog onOpenChange={() => setVerified(false)}>
+			<AlertDialogTrigger asChild>
+				<Button
+					type="button"
+					variant="outline"
+					size="sm"
+					disabled={disabled}
+				>
+					Adopt current value
+				</Button>
+			</AlertDialogTrigger>
+			<AlertDialogContent>
+				<AlertDialogHeader>
+					<AlertDialogTitle>
+						Adopt this flag's current value?
+					</AlertDialogTitle>
+					<AlertDialogDescription>
+						The web app resolves {flag.label}{" "}
+						{flag.enabled ? "On" : "Off"}. The database will own
+						future changes and observation starts now. Your
+						confirmation records your worker check as an operator
+						attestation.
+					</AlertDialogDescription>
+				</AlertDialogHeader>
+				<label className="flex items-start gap-2 text-sm">
+					<Checkbox
+						checked={verified}
+						onCheckedChange={(checked) =>
+							setVerified(checked === true)
+						}
+					/>
+					<span>
+						I checked the web app and every serving worker. Each
+						resolves this flag {flag.enabled ? "On" : "Off"}.
+					</span>
+				</label>
+				<AlertDialogFooter>
+					<AlertDialogCancel>Cancel</AlertDialogCancel>
+					<AlertDialogAction
+						disabled={!verified || disabled}
+						onClick={() => onAdopt(flag.enabled)}
+					>
+						Adopt current value
+					</AlertDialogAction>
+				</AlertDialogFooter>
+			</AlertDialogContent>
+		</AlertDialog>
+	);
+}
+
+function CleanupTicket({ flagKey, draft }: { flagKey: string; draft: string }) {
+	return (
+		<details className="rounded-md border p-3">
+			<summary className="cursor-pointer font-medium text-sm">
+				Prepare cleanup ticket
+			</summary>
+			<p className="mt-2 text-muted-foreground text-sm">
+				Copy this draft into a new ticket in your team’s tracker.
+			</p>
+			<Textarea
+				aria-label={"Cleanup ticket for " + flagKey}
+				className="mt-2"
+				value={draft}
+				readOnly
+				rows={5}
+			/>
+			<Button
+				type="button"
+				variant="outline"
+				size="sm"
+				className="mt-2"
+				onClick={async () => {
+					try {
+						await navigator.clipboard.writeText(draft);
+						toast.success("Cleanup ticket draft copied");
+					} catch {
+						toast.error("Select and copy the text above");
+					}
+				}}
+			>
+				Copy draft
+			</Button>
+		</details>
+	);
+}
+
 export function FeatureFlagsPanel() {
 	const queryClient = useQueryClient();
+	const { confirm } = useConfirmationAlert();
 	const [searchTerm, setSearchTerm] = useState("");
 	const { data, isLoading, isError } = useQuery(
 		orpc.admin.featureFlags.list.queryOptions({ input: LIST_INPUT }),
@@ -85,6 +197,9 @@ export function FeatureFlagsPanel() {
 		// returns the value it just wrote, so trust that instead of racing
 		// the cache. Do NOT "simplify" this back to `invalidateQueries`.
 		onSuccess: (result, variables) => {
+			if (!result.success) {
+				return;
+			}
 			queryClient.setQueryData(
 				listQueryKey,
 				(prev: FeatureFlagListResult | undefined) =>
@@ -96,11 +211,20 @@ export function FeatureFlagsPanel() {
 										...flag,
 										enabled: result.enabled,
 										source: "override" as const,
+										lifecycle: flag.lifecycle && {
+											...flag.lifecycle,
+											cleanupDraft: result.enabled
+												? flag.lifecycle.cleanupDraft
+												: null,
+										},
 									}
 								: flag,
 						),
 					},
 			);
+			if (variables.key === "FEATURE_FLAG_RETENTION") {
+				void queryClient.invalidateQueries({ queryKey: listQueryKey });
+			}
 		},
 		onError: (error: Error) => {
 			toast.error("Failed to update feature flag", {
@@ -118,6 +242,9 @@ export function FeatureFlagsPanel() {
 		// server can determine — so we trust `result.source` here rather than
 		// hardcoding it.
 		onSuccess: (result, variables) => {
+			if (!result.success) {
+				return;
+			}
 			queryClient.setQueryData(
 				listQueryKey,
 				(prev: FeatureFlagListResult | undefined) =>
@@ -129,11 +256,18 @@ export function FeatureFlagsPanel() {
 										...flag,
 										enabled: result.enabled,
 										source: result.source,
+										lifecycle: flag.lifecycle && {
+											...flag.lifecycle,
+											cleanupDraft: null,
+										},
 									}
 								: flag,
 						),
 					},
 			);
+			if (variables.key === "FEATURE_FLAG_RETENTION") {
+				void queryClient.invalidateQueries({ queryKey: listQueryKey });
+			}
 		},
 		onError: (error: Error) => {
 			toast.error("Failed to reset feature flag", {
@@ -141,6 +275,133 @@ export function FeatureFlagsPanel() {
 			});
 		},
 	});
+
+	const setCleanupExemption = useMutation({
+		...orpc.admin.featureFlags.setCleanupExemption.mutationOptions(),
+		onSuccess: ({ doNotAutoRemove }, { key }) => {
+			queryClient.setQueryData(
+				listQueryKey,
+				(prev: FeatureFlagListResult | undefined) =>
+					prev && {
+						...prev,
+						flags: prev.flags.map((flag) =>
+							flag.key === key && flag.lifecycle
+								? {
+										...flag,
+										lifecycle: {
+											...flag.lifecycle,
+											doNotAutoRemove,
+											cleanupDraft: null,
+										},
+									}
+								: flag,
+						),
+					},
+			);
+		},
+		onError: (error: Error) => {
+			toast.error("Failed to update cleanup exemption", {
+				description: errorMessage(error),
+			});
+		},
+	});
+
+	const setRetentionPolicy = useMutation({
+		...orpc.admin.featureFlags.setRetentionPolicy.mutationOptions(),
+		onSuccess: (retentionPolicy) => {
+			queryClient.setQueryData(
+				listQueryKey,
+				(previous: FeatureFlagListResult | undefined) =>
+					previous && { ...previous, retentionPolicy },
+			);
+			void queryClient.invalidateQueries({ queryKey: listQueryKey });
+		},
+		onError: (error: Error) => {
+			toast.error("Failed to update retention period", {
+				description: errorMessage(error),
+			});
+		},
+	});
+
+	function confirmDisable(onConfirm: () => void, retentionDays: number) {
+		confirm({
+			title: "Turn off this feature flag?",
+			message: `This flag has been on for at least ${retentionDays} days. Its off state has not been tested recently. Turning it off may cause regressions.`,
+			confirmLabel: "Turn off flag",
+			onConfirm,
+		});
+	}
+
+	function changeValue(
+		key: string,
+		enabled: boolean,
+		confirmedSince?: string,
+		confirmedPolicyRevision?: number,
+	) {
+		setFlag.mutate(
+			{
+				key,
+				enabled,
+				...(confirmedSince
+					? { confirmedSince, confirmedPolicyRevision }
+					: {}),
+			},
+			{
+				onSuccess: ({
+					confirmDisableSince,
+					retentionDays = 60,
+					policyRevision,
+				}) => {
+					if (confirmDisableSince) {
+						confirmDisable(
+							() =>
+								changeValue(
+									key,
+									enabled,
+									confirmDisableSince,
+									policyRevision,
+								),
+							retentionDays,
+						);
+					}
+				},
+			},
+		);
+	}
+
+	function resetValue(
+		key: string,
+		confirmedSince?: string,
+		confirmedPolicyRevision?: number,
+	) {
+		resetFlag.mutate(
+			{
+				key,
+				...(confirmedSince
+					? { confirmedSince, confirmedPolicyRevision }
+					: {}),
+			},
+			{
+				onSuccess: ({
+					confirmDisableSince,
+					retentionDays = 60,
+					policyRevision,
+				}) => {
+					if (confirmDisableSince) {
+						confirmDisable(
+							() =>
+								resetValue(
+									key,
+									confirmDisableSince,
+									policyRevision,
+								),
+							retentionDays,
+						);
+					}
+				},
+			},
+		);
+	}
 
 	if (isLoading) {
 		return <p className="text-muted-foreground text-sm">Loading…</p>;
@@ -163,9 +424,54 @@ export function FeatureFlagsPanel() {
 	}
 
 	const visibleFlags = filterFlags(data.flags, searchTerm);
+	const showLifecycle = data.flags.some(
+		(flag) => flag.key === "FEATURE_FLAG_RETENTION" && flag.enabled,
+	);
 
 	return (
 		<div className="space-y-3">
+			<form
+				key={data.retentionPolicy?.revision ?? 0}
+				className="flex flex-wrap items-end gap-3 rounded-lg border p-4"
+				onSubmit={(event) => {
+					event.preventDefault();
+					const form = new FormData(event.currentTarget);
+					setRetentionPolicy.mutate({
+						retentionDays: Number(form.get("retentionDays")),
+					});
+				}}
+			>
+				<label
+					className="space-y-1"
+					htmlFor="feature-flag-retention-days"
+				>
+					<span className="block font-medium text-sm">
+						Retention period in days
+					</span>
+					<Input
+						id="feature-flag-retention-days"
+						name="retentionDays"
+						type="number"
+						min={1}
+						max={3650}
+						step={1}
+						required
+						defaultValue={data.retentionPolicy?.retentionDays ?? 60}
+					/>
+				</label>
+				<Button type="submit" disabled={setRetentionPolicy.isPending}>
+					Save retention period
+				</Button>
+				{setRetentionPolicy.isSuccess && (
+					<p role="status" className="text-sm">
+						Retention period saved
+					</p>
+				)}
+				<p className="w-full text-muted-foreground text-sm">
+					Applies to cleanup prompts and disable warnings across this
+					deployment. Existing prompts stay available.
+				</p>
+			</form>
 			<p className="text-muted-foreground text-sm">
 				Takes effect server-side within ~10 seconds. Open tabs pick up
 				the change on their next page load.
@@ -207,12 +513,59 @@ export function FeatureFlagsPanel() {
 								{flag.note}
 							</p>
 						)}
+						{flag.enabled &&
+							flag.source !== "override" &&
+							flag.canAdoptInherited && (
+								<AdoptInheritedFlag
+									flag={flag}
+									disabled={setFlag.isPending}
+									onAdopt={(verifiedWorkerEnabled) =>
+										setFlag.mutate({
+											key: flag.key,
+											enabled: flag.enabled,
+											adoptInherited: true,
+											verifiedWorkerEnabled,
+										})
+									}
+								/>
+							)}
 						{/* Only for a flag the resolver actually honours per
 						    organization. Rendering it for the others would
 						    imply an override level that does not exist for
 						    them — the same reason the registry marks them. */}
 						{flag.orgScopable && (
 							<FlagEnrolmentDisclosure flagKey={flag.key} />
+						)}
+						{showLifecycle && flag.lifecycle?.exemptByDesign && (
+							<p className="text-muted-foreground text-xs">
+								Exempt from automatic cleanup prompts
+							</p>
+						)}
+						{showLifecycle &&
+							flag.lifecycle &&
+							!flag.lifecycle.exemptByDesign && (
+								<label className="flex w-fit items-center gap-2 text-sm">
+									<Switch
+										aria-label={
+											"Do Not Auto-Remove " + flag.label
+										}
+										checked={flag.lifecycle.doNotAutoRemove}
+										disabled={setCleanupExemption.isPending}
+										onCheckedChange={(exempt) =>
+											setCleanupExemption.mutate({
+												key: flag.key,
+												exempt,
+											})
+										}
+									/>
+									Do Not Auto-Remove
+								</label>
+							)}
+						{showLifecycle && flag.lifecycle?.cleanupDraft && (
+							<CleanupTicket
+								flagKey={flag.key}
+								draft={flag.lifecycle.cleanupDraft}
+							/>
 						)}
 					</div>
 					<div className="flex items-center gap-3">
@@ -227,9 +580,7 @@ export function FeatureFlagsPanel() {
 								type="button"
 								variant="ghost"
 								size="sm"
-								onClick={() =>
-									resetFlag.mutate({ key: flag.key })
-								}
+								onClick={() => resetValue(flag.key)}
 								disabled={resetFlag.isPending}
 							>
 								Reset to default
@@ -238,10 +589,7 @@ export function FeatureFlagsPanel() {
 						<Switch
 							checked={flag.enabled}
 							onCheckedChange={(checked) =>
-								setFlag.mutate({
-									key: flag.key,
-									enabled: checked,
-								})
+								changeValue(flag.key, checked)
 							}
 							disabled={setFlag.isPending}
 							aria-label={flag.label}

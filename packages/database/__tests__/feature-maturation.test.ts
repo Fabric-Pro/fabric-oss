@@ -22,6 +22,10 @@ import {
 	listDecisionLogThreads,
 	softDeleteDecisionLogEntry,
 } from "../prisma/queries/feature-maturation";
+import {
+	getFeatureVersion,
+	getFeatureVersions,
+} from "../prisma/queries/projects/feature-versions";
 import { hasReachableDatabaseUrl } from "./_helpers/db-availability";
 
 const RUN_ID = `${Date.now()}-${process.pid}`;
@@ -37,6 +41,7 @@ describe.skipIf(!hasReachableDatabaseUrl())(
 	"feature-maturation query helpers",
 	() => {
 		let storyId: string;
+		let projectId: string;
 
 		beforeAll(async () => {
 			const now = new Date();
@@ -68,6 +73,7 @@ describe.skipIf(!hasReachableDatabaseUrl())(
 					organizationId: ORG_ID,
 				},
 			});
+			projectId = project.id;
 			const status = await db.projectStoryStatus.create({
 				data: {
 					projectId: project.id,
@@ -106,6 +112,74 @@ describe.skipIf(!hasReachableDatabaseUrl())(
 			});
 		});
 
+		it("scopes version and decision reads to the story's project", async () => {
+			const { statusId } = await db.userStory.findUniqueOrThrow({
+				where: { id: storyId },
+				select: { statusId: true },
+			});
+			const { id: scopedStoryId } = await db.userStory.create({
+				data: {
+					projectId,
+					statusId,
+					identifier: "US-900",
+					title: "Example versioned story",
+					createdById: USER_ID,
+				},
+			});
+			const snapshot = await db.featureVersion.create({
+				data: {
+					storyId: scopedStoryId,
+					version: 1,
+					draftingStage: "DRAFT",
+				},
+			});
+			const decision = await createDecisionLogEntry({
+				tenantFilter: orgTenant,
+				userStoryId: scopedStoryId,
+				content: "Example project decision",
+				authorType: "USER",
+			});
+			const decisionArgs = {
+				tenantFilter: orgTenant,
+				userStoryId: scopedStoryId,
+			};
+
+			expect(
+				await getFeatureVersion(scopedStoryId, 1, projectId),
+			).toMatchObject({
+				id: snapshot.id,
+			});
+			expect(
+				(await getFeatureVersions(scopedStoryId, projectId)).total,
+			).toBe(1);
+			expect(
+				await listDecisionLogThreads({ ...decisionArgs, projectId }),
+			).toEqual(
+				expect.arrayContaining([
+					expect.objectContaining({
+						root: expect.objectContaining({ id: decision.id }),
+					}),
+				]),
+			);
+
+			const otherProject = "example-other-project";
+			expect(
+				await getFeatureVersion(scopedStoryId, 1, otherProject),
+			).toBeNull();
+			expect(
+				await getFeatureVersions(scopedStoryId, otherProject),
+			).toMatchObject({
+				versions: [],
+				total: 0,
+			});
+			expect(
+				await listDecisionLogThreads({
+					...decisionArgs,
+					projectId: otherProject,
+				}),
+			).toEqual([]);
+		});
+
 		describe("DecisionLogEntry threading", () => {
 			it("assembles roots reverse-chronologically with replies grouped by parent", async () => {
 				const rootA = await createDecisionLogEntry({
@@ -135,6 +209,7 @@ describe.skipIf(!hasReachableDatabaseUrl())(
 
 				const threads = await listDecisionLogThreads({
 					tenantFilter: orgTenant,
+					projectId,
 					userStoryId: storyId,
 				});
 
@@ -190,6 +265,7 @@ describe.skipIf(!hasReachableDatabaseUrl())(
 				// Default (the Decisions tab) keeps both turns for history.
 				const withHistory = await listDecisionLogThreads({
 					tenantFilter: orgTenant,
+					projectId,
 					userStoryId: storyId,
 				});
 				const full = withHistory.find((t) => t.root.id === root.id);
@@ -201,6 +277,7 @@ describe.skipIf(!hasReachableDatabaseUrl())(
 				// two equally authoritative decisions for one question.
 				const forAi = await listDecisionLogThreads({
 					tenantFilter: orgTenant,
+					projectId,
 					userStoryId: storyId,
 					excludeSuperseded: true,
 				});
@@ -261,6 +338,7 @@ describe.skipIf(!hasReachableDatabaseUrl())(
 
 				const threads = await listDecisionLogThreads({
 					tenantFilter: orgTenant,
+					projectId,
 					userStoryId: storyId,
 				});
 				expect(threads.map((t) => t.root.id)).not.toContain(root.id);
@@ -284,6 +362,7 @@ describe.skipIf(!hasReachableDatabaseUrl())(
 
 				const orgThreads = await listDecisionLogThreads({
 					tenantFilter: orgTenant,
+					projectId,
 					userStoryId: storyId,
 				});
 				const orgRootIds = orgThreads.map((t) => t.root.id);
@@ -292,6 +371,7 @@ describe.skipIf(!hasReachableDatabaseUrl())(
 
 				const personalThreads = await listDecisionLogThreads({
 					tenantFilter: personalTenant,
+					projectId,
 					userStoryId: storyId,
 				});
 				const personalRootIds = personalThreads.map((t) => t.root.id);

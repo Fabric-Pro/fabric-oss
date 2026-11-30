@@ -40,10 +40,23 @@ import { MemoryResource } from "./resources/memory.js";
 import { OrgsResource } from "./resources/orgs.js";
 import { ProjectsResource } from "./resources/projects.js";
 import { PromptsResource } from "./resources/prompts.js";
+import { PublishingResource } from "./resources/publishing.js";
 import { ReportsResource } from "./resources/reports.js";
 import { SkillsResource } from "./resources/skills.js";
 import { WorkflowsResource } from "./resources/workflows.js";
 import { WorkspacesResource } from "./resources/workspaces.js";
+
+export {
+	PUBLISHING_READ_ACTIONS,
+	PUBLISHING_WRITE_ACTIONS,
+	type PublishingAsset,
+	type PublishingReadAction,
+	type PublishingReadResults,
+	PublishingResource,
+	type PublishingWriteAction,
+	type PublishingWriteResults,
+	type WalkthroughStatus,
+} from "./resources/publishing.js";
 
 /**
  * Create a new Fabric client. Recommended entry point.
@@ -62,6 +75,7 @@ export class FabricClient {
 	readonly projects: ProjectsResource;
 	readonly workflows: WorkflowsResource;
 	readonly prompts: PromptsResource;
+	readonly publishing: PublishingResource;
 	readonly agents: AgentsResource;
 	readonly agentRuns: AgentRunsResource;
 	readonly skills: SkillsResource;
@@ -99,6 +113,7 @@ export class FabricClient {
 		this.projects = new ProjectsResource(this.http);
 		this.workflows = new WorkflowsResource(this.http);
 		this.prompts = new PromptsResource(this.http);
+		this.publishing = new PublishingResource(this.http);
 		this.agents = new AgentsResource(this.http);
 		this.agentRuns = new AgentRunsResource(this.http);
 		this.skills = new SkillsResource(this.http);
@@ -220,6 +235,11 @@ export {
 	type ContextManifestSource,
 	type ContextSelectionInput,
 	type ContextSelectionReference,
+	type CrossProjectDraftInput,
+	type CrossProjectDraftResult,
+	type CrossProjectDraftSourcePage,
+	type DashboardDraftKind,
+	type DashboardPilotResult,
 	type DeletedSyncedContextFileResult,
 	type DeleteSyncedContextFileInput,
 	FabricContextConflictError,
@@ -329,21 +349,26 @@ export {
 	type CreateDocumentOptions,
 	type CreateFeatureOptions,
 	type CreateProjectOptions,
+	type DismissImplementationCandidateOptions,
 	DOCUMENT_ERROR_CODES,
 	type FabricDocumentErrorCode,
 	type FabricDocumentStatus,
 	type FabricDocumentType,
 	type FabricDocumentWriteStatus,
+	type ImplementationCandidate,
 	type InstructionSet,
 	type ListDocumentsOptions,
 	type ListFeaturesOptions,
 	type ListProjectsOptions,
 	type ProjectCodeRepository,
+	type ProjectSettingsSearchResult,
 	type UpdateDocumentOptions,
 	type UpdateFeatureOptions,
 	type UpdateProjectOptions,
 } from "./resources/projects.js";
 export type {
+	ClearPromptOverridesOptions,
+	ClearPromptOverridesResult,
 	CreatePromptOptions,
 	ListPromptsOptions,
 	UpdatePromptOptions,

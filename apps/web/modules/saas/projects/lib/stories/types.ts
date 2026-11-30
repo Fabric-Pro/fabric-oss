@@ -141,6 +141,7 @@ export interface UserStory {
 	identifier: string;
 	title: string;
 	description?: string | null;
+	summaryDigest?: string | null;
 	acceptanceCriteria?: string | null;
 	hasDescription?: boolean;
 	hasAcceptanceCriteria?: boolean;
@@ -834,6 +835,7 @@ export function transformStory(
 		identifier: story.identifier,
 		title: story.title,
 		description: story.description,
+		summaryDigest: story.summaryDigest,
 		hasDescription: story.hasDescription,
 		hasAcceptanceCriteria: story.hasAcceptanceCriteria,
 		acceptanceCriteria: story.acceptanceCriteria,

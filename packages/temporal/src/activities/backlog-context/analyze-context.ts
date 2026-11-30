@@ -1160,6 +1160,12 @@ export interface ApplyBacklogChangesInput {
 	 */
 	syncToPM?: boolean;
 	/**
+	 * Per-change opt-out of `syncToPM`, keyed by position in
+	 * `approvedChanges`: a change with `skip` is created without the
+	 * auto-sync stamp, as the workflow also skips its first push.
+	 */
+	pmSyncOverrides?: Record<number, { pushAnyway?: boolean; skip?: boolean }>;
+	/**
 	 * DEPRECATED — retained for caller compatibility only; the value is
 	 * ignored. Epic→feature normalization (originally the channel-monitor
 	 * opt-in, Bug 1429) is now UNCONDITIONAL for every caller: the
@@ -3627,8 +3633,12 @@ async function applyBacklogChangesWithMergeSignal(
 	// When the approval carried "Sync to PM", persist the per-row gate on
 	// every new story so later edits don't silently diverge
 	// (see `[[project_pm_sync_gate]]`). Default `undefined` preserves the
-	// column default (`false`) for legacy callers that haven't opted in.
-	const enablePmAutoSync = input.syncToPM === true ? true : undefined;
+	// column default (`false`) for legacy callers that haven't opted in. A
+	// change the reviewer kept out of the PM tool is not stamped.
+	const enablePmAutoSyncFor = (position: number): true | undefined =>
+		input.syncToPM === true && !input.pmSyncOverrides?.[position]?.skip
+			? true
+			: undefined;
 
 	// ---------------------------------------------------------------------
 	// Plan §F3: idempotent application records + idempotency keys
@@ -4077,7 +4087,7 @@ async function applyBacklogChangesWithMergeSignal(
 			bodyAlreadyDrafted: change.predrafted === true,
 			needsMoreInfo:
 				change.predrafted === true ? change.needsMoreInfo : undefined,
-			enablePmAutoSync,
+			enablePmAutoSync: enablePmAutoSyncFor(originalIndex),
 			// This path also creates work items from a proposal (its `source`
 			// is AI_UPDATE rather than APPROVED_PROPOSAL), so it carries the
 			// same provenance. Undefined for direct/legacy callers that apply
@@ -4118,7 +4128,7 @@ async function applyBacklogChangesWithMergeSignal(
 							change.sourceDependencyRaw ?? undefined,
 						dependsOnRefs: change.dependsOnRefs ?? [],
 						dependsOnPhases: change.dependsOnPhases ?? [],
-						pmAutoSyncEnabled: enablePmAutoSync,
+						pmAutoSyncEnabled: enablePmAutoSyncFor(originalIndex),
 						createdFromProposalId: pendingProposalId,
 					}),
 				);

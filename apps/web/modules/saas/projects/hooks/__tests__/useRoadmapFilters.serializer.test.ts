@@ -13,7 +13,6 @@ type RoadmapQueryState = Parameters<typeof serializeRoadmapQuery>[0];
 
 const defaultState: RoadmapQueryState = {
 	q: "",
-	aiSearch: false,
 	kind: [],
 	priority: [],
 	stage: [],
@@ -56,7 +55,6 @@ describe("serializeRoadmapQuery", () => {
 		// Untouched keys never appear.
 		expect(result).not.toMatch(/priority=/);
 		expect(result).not.toMatch(/stage=/);
-		expect(result).not.toMatch(/aiSearch=/);
 		expect(result).toBe("?q=login&kind=BUG");
 	});
 });

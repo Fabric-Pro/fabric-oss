@@ -140,6 +140,7 @@ async function resolveAppliedDecisionConflicts(
 
 import {
 	changeItemSchema,
+	pmSyncOverridesSchema,
 	readProposalChanges,
 	remapPmSyncOverrides,
 } from "./change-item-schema";
@@ -205,15 +206,7 @@ export const applyChangesProcedure = tenantProtectedProcedure
 						.optional(),
 				})
 				.optional(),
-			pmSyncOverrides: z
-				.record(
-					z.string(),
-					z.object({
-						pushAnyway: z.boolean().optional(),
-						skip: z.boolean().optional(),
-					}),
-				)
-				.optional(),
+			pmSyncOverrides: pmSyncOverridesSchema.optional(),
 			/**
 			 * Optional `AgentConversation` ID for the
 			 * persistent operation-result message. Same shape and intent

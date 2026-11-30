@@ -313,7 +313,7 @@ export async function resolveProjectReportBindings(
 			projectManagementContainerName: true,
 			projectManagementAdditionalContext: true,
 			repositoryIntegrations: {
-				where: { status: "ACTIVE" },
+				where: { status: "ACTIVE", provider: { not: "BITBUCKET" } },
 				orderBy: { createdAt: "asc" },
 				take: 1,
 				select: {
@@ -337,10 +337,16 @@ export async function resolveProjectReportBindings(
 		toolBySource: {},
 	};
 	await bindProjectManagement(bindings, sources, project, request);
+	const primaryRepo = project.repositoryIntegrations?.[0];
 	await bindRepository(
 		bindings,
 		sources,
-		project.repositoryIntegrations?.[0],
+		primaryRepo && primaryRepo.provider !== "BITBUCKET"
+			? {
+					...primaryRepo,
+					provider: primaryRepo.provider,
+				}
+			: undefined,
 		request,
 	);
 	return bindings.connections.mcpConfigs.length > 0 ? bindings : null;

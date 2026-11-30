@@ -58,10 +58,12 @@ describe.each([
 		});
 		const statuses = ["PENDING", "APPROVED", "APPLYING", "FAILED"];
 		expect(mocks.count).toHaveBeenCalledWith("example-project", statuses);
-		expect(mocks.list).toHaveBeenCalledWith({
-			projectId: "example-project",
-			status: statuses,
-		});
+		expect(mocks.list).toHaveBeenCalledWith(
+			expect.objectContaining({
+				projectId: "example-project",
+				status: statuses,
+			}),
+		);
 		expect(mocks.count.mock.calls[0][1]).toBe(
 			mocks.list.mock.calls[0][0].status,
 		);
@@ -71,10 +73,19 @@ describe.each([
 			projectId: "example-project",
 			status: ["APPLYING"],
 		});
-		expect(mocks.list).toHaveBeenCalledWith({
-			projectId: "example-project",
-			status: ["APPLYING"],
-		});
+		expect(mocks.list).toHaveBeenCalledWith(
+			expect.objectContaining({
+				projectId: "example-project",
+				status: ["APPLYING"],
+			}),
+		);
+	});
+	it("returns a page with the status set's total", async () => {
+		await expect(
+			(list as unknown as (input: unknown) => Promise<unknown>)({
+				projectId: "example-project",
+			}),
+		).resolves.toEqual({ proposals: [], nextCursor: null, total: 2 });
 	});
 });
 

@@ -72,6 +72,7 @@ export async function persistTimeSuggestionsActivity(
 					occurredAt: new Date(item.occurredAt),
 					startAt: toDate(item.startAt),
 					endAt: toDate(item.endAt),
+					linkedMeetingId: item.linkedMeetingId ?? null,
 				})),
 			};
 		}),

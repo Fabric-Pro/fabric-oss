@@ -38,6 +38,27 @@ vi.mock("@repo/connectors", async (importOriginal) => ({
 	verifyRepositoryAccess,
 }));
 
+const verifyGitLabState = vi.fn();
+const exchangeGitLabCode = vi.fn();
+const fetchGitLabUser = vi.fn();
+
+vi.mock("../lib/oauth-callback-guard", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../lib/oauth-callback-guard")>()),
+	assertOAuthStateBoundToCaller: vi.fn().mockResolvedValue(undefined),
+	consumeOAuthStateOnce: vi.fn().mockResolvedValue(null),
+}));
+
+vi.mock("../lib/oauth-state", () => ({
+	decodeOAuthState: verifyGitLabState,
+	encodeOAuthState: vi.fn(),
+}));
+
+vi.mock("../lib/gitlab-oauth", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../lib/gitlab-oauth")>()),
+	exchangeCodeForToken: exchangeGitLabCode,
+	getGitLabUser: fetchGitLabUser,
+}));
+
 vi.mock("../lib/enable-gitlab-pm-for-project", () => ({
 	enableGitLabPMForProject: enableGitLabPM,
 }));
@@ -99,6 +120,7 @@ vi.mock("../../../lib/project-permission-decision", () => ({
 vi.mock("@repo/permissions", () => ({
 	hasPermission: vi.fn().mockReturnValue(true),
 	Permissions: {},
+	resolveOrgPermissions: vi.fn().mockReturnValue({}),
 	resolveProjectPermissions: vi.fn().mockReturnValue({}),
 }));
 
@@ -108,14 +130,14 @@ vi.mock("../../../orpc/procedures", () => ({
 		route: vi.fn().mockReturnThis(),
 		input: vi.fn().mockReturnThis(),
 		output: vi.fn().mockReturnThis(),
-		handler: vi.fn().mockReturnThis(),
+		handler: vi.fn((fn: unknown) => ({ handler: fn })),
 	},
 	protectedProcedure: {
 		use: vi.fn().mockReturnThis(),
 		route: vi.fn().mockReturnThis(),
 		input: vi.fn().mockReturnThis(),
 		output: vi.fn().mockReturnThis(),
-		handler: vi.fn().mockReturnThis(),
+		handler: vi.fn((fn: unknown) => ({ handler: fn })),
 	},
 	requireOrganizationMembership: vi.fn(),
 	resolveOrganizationIdForCaller: vi.fn(),
@@ -724,5 +746,310 @@ describe("GitLab OAuth callback — project target", () => {
 		expect(createProjectRepo.mock.calls[0][0].data.repositoryUrl).toBe(
 			"https://gitlab.com/group/subgroup/repo",
 		);
+	});
+
+	it("rejects a role tag held by another repository in the GitLab OAuth callback", async () => {
+		const { gitlabOAuthProcedures } = await import(
+			"../procedures/gitlab-oauth"
+		);
+		process.env.GITLAB_CLIENT_ID = "client-id";
+		process.env.GITLAB_CLIENT_SECRET = "client-secret";
+		verifyGitLabState.mockReturnValue({
+			provider: "gitlab",
+			userId: "u1",
+			organizationId: "org_1",
+			projectId: "proj_1",
+			repositoryUrl: "https://gitlab.com/group/subgroup/repo",
+			repositoryOwner: "group/subgroup",
+			repositoryName: "repo",
+			defaultBranch: "main",
+			roleTag: "Legacy",
+			targetType: "project",
+		});
+		exchangeGitLabCode.mockResolvedValue({
+			access_token: "a-token",
+			token_type: "Bearer",
+			scope: "api",
+		});
+		fetchGitLabUser.mockResolvedValue({
+			id: 1,
+			username: "u",
+			name: "U",
+			avatar_url: "",
+		});
+		findFirstProjectRepo.mockResolvedValueOnce({
+			id: "pri_other",
+			repositoryOwner: "example-org",
+			repositoryName: "other-repo",
+		});
+
+		const callbackHandler = (
+			gitlabOAuthProcedures.callback as unknown as {
+				handler: (args: unknown) => Promise<{
+					success: boolean;
+					message?: string;
+				}>;
+			}
+		).handler;
+		const result = await callbackHandler({
+			input: { code: "oauth-code", state: "signed-state" },
+			context: { user: { id: "u1" } },
+		});
+
+		expect(result).toEqual({
+			success: false,
+			message:
+				'The role tag "Legacy" is already assigned to example-org/other-repo',
+		});
+		expect(createProjectRepo).not.toHaveBeenCalled();
+		expect(updateProjectRepo).not.toHaveBeenCalled();
+	});
+
+	it("treats both canonical and legacy doubled-name GitLab rows as the same repository in the duplicate-tag check", async () => {
+		const { gitlabOAuthProcedures } = await import(
+			"../procedures/gitlab-oauth"
+		);
+		process.env.GITLAB_CLIENT_ID = "client-id";
+		process.env.GITLAB_CLIENT_SECRET = "client-secret";
+		verifyGitLabState.mockReturnValue({
+			provider: "gitlab",
+			userId: "u1",
+			organizationId: "org_1",
+			projectId: "proj_1",
+			repositoryUrl: "https://gitlab.com/group/subgroup/repo",
+			repositoryOwner: "group/subgroup",
+			repositoryName: "repo",
+			defaultBranch: "main",
+			roleTag: "Legacy",
+			targetType: "project",
+		});
+		exchangeGitLabCode.mockResolvedValue({
+			access_token: "a-token",
+			token_type: "Bearer",
+			scope: "api",
+		});
+		fetchGitLabUser.mockResolvedValue({
+			id: 1,
+			username: "u",
+			name: "U",
+			avatar_url: "",
+		});
+		findFirstProjectRepo.mockResolvedValue(null);
+
+		const callbackHandler = (
+			gitlabOAuthProcedures.callback as unknown as {
+				handler: (args: unknown) => Promise<{ success: boolean }>;
+			}
+		).handler;
+		const result = await callbackHandler({
+			input: { code: "oauth-code", state: "signed-state" },
+			context: { user: { id: "u1" } },
+		});
+
+		expect(result.success).toBe(true);
+		expect(findFirstProjectRepo.mock.calls[0][0]).toMatchObject({
+			where: {
+				projectId: "proj_1",
+				roleTag: { equals: "Legacy", mode: "insensitive" },
+				NOT: {
+					provider: "GITLAB",
+					repositoryOwner: {
+						equals: "group/subgroup",
+						mode: "insensitive",
+					},
+					OR: [
+						{
+							repositoryName: {
+								equals: "repo",
+								mode: "insensitive",
+							},
+						},
+						{
+							repositoryName: {
+								equals: "group/subgroup/repo",
+								mode: "insensitive",
+							},
+						},
+					],
+				},
+			},
+		});
+	});
+
+	it("updates roleTag when reconnecting a canonical or legacy GitLab row with a new tag, and preserves it when omitted", async () => {
+		const { handleProjectTargetCallback } = await import(
+			"../procedures/gitlab-oauth"
+		);
+		findFirstProjectRepo.mockImplementation(
+			async (args: { where?: { repositoryName?: string } }) =>
+				args?.where?.repositoryName === "repo"
+					? { id: "pri_canonical" }
+					: null,
+		);
+
+		await handleProjectTargetCallback({
+			state: {
+				userId: "u1",
+				organizationId: "org_1",
+				projectId: "proj_1",
+				repositoryUrl: "https://gitlab.com/group/subgroup/repo",
+				repositoryOwner: "group/subgroup",
+				repositoryName: "repo",
+				defaultBranch: "main",
+				roleTag: "  NewTag  ",
+				targetType: "project",
+			},
+			tokenResponse: {
+				access_token: "a-token",
+				token_type: "Bearer",
+				scope: "api",
+			},
+			gitlabUser: { id: 1, username: "u", name: "U", avatar_url: "" },
+		});
+		expect(updateProjectRepo).toHaveBeenLastCalledWith(
+			expect.objectContaining({
+				where: { id: "pri_canonical" },
+				data: expect.objectContaining({ roleTag: "NewTag" }),
+			}),
+		);
+
+		updateProjectRepo.mockClear();
+		await handleProjectTargetCallback({
+			state: {
+				userId: "u1",
+				organizationId: "org_1",
+				projectId: "proj_1",
+				repositoryUrl: "https://gitlab.com/group/subgroup/repo",
+				repositoryOwner: "group/subgroup",
+				repositoryName: "repo",
+				defaultBranch: "main",
+				roleTag: undefined,
+				targetType: "project",
+			},
+			tokenResponse: {
+				access_token: "a-token",
+				token_type: "Bearer",
+				scope: "api",
+			},
+			gitlabUser: { id: 1, username: "u", name: "U", avatar_url: "" },
+		});
+		expect(updateProjectRepo).toHaveBeenCalledTimes(1);
+		expect(updateProjectRepo.mock.calls[0][0].data.roleTag).toBeUndefined();
+	});
+
+	it("returns the role-tag conflict message when the GitLab write hits P2002 in a race", async () => {
+		const { gitlabOAuthProcedures } = await import(
+			"../procedures/gitlab-oauth"
+		);
+		process.env.GITLAB_CLIENT_ID = "client-id";
+		process.env.GITLAB_CLIENT_SECRET = "client-secret";
+		verifyGitLabState.mockReturnValue({
+			provider: "gitlab",
+			userId: "u1",
+			organizationId: "org_1",
+			projectId: "proj_1",
+			repositoryUrl: "https://gitlab.com/group/subgroup/repo",
+			repositoryOwner: "group/subgroup",
+			repositoryName: "repo",
+			defaultBranch: "main",
+			roleTag: "Legacy",
+			targetType: "project",
+		});
+		exchangeGitLabCode.mockResolvedValue({
+			access_token: "a-token",
+			token_type: "Bearer",
+			scope: "api",
+		});
+		fetchGitLabUser.mockResolvedValue({
+			id: 1,
+			username: "u",
+			name: "U",
+			avatar_url: "",
+		});
+		findFirstProjectRepo
+			.mockResolvedValueOnce(null) // pre-check
+			.mockResolvedValueOnce({ id: "pri_canonical" }) // canonical lookup
+			.mockResolvedValueOnce(null) // legacy lookup
+			.mockResolvedValueOnce({
+				id: "pri_other",
+				repositoryOwner: "example-org",
+				repositoryName: "other-repo",
+			}); // holder lookup on P2002
+		updateProjectRepo.mockRejectedValueOnce(
+			Object.assign(new Error("Unique constraint failed"), {
+				code: "P2002",
+			}),
+		);
+
+		const callbackHandler = (
+			gitlabOAuthProcedures.callback as unknown as {
+				handler: (args: unknown) => Promise<{
+					success: boolean;
+					message?: string;
+				}>;
+			}
+		).handler;
+		const result = await callbackHandler({
+			input: { code: "oauth-code", state: "signed-state" },
+			context: { user: { id: "u1" } },
+		});
+
+		expect(result).toEqual({
+			success: false,
+			message:
+				'The role tag "Legacy" is already assigned to example-org/other-repo',
+		});
+	});
+
+	it("moves the roleTag off an older doubled-name row onto the canonical row when reconnecting with that tag", async () => {
+		const { handleProjectTargetCallback } = await import(
+			"../procedures/gitlab-oauth"
+		);
+		const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+		findFirstProjectRepo.mockImplementation(
+			async (args: { where?: { repositoryName?: string } }) => {
+				if (args?.where?.repositoryName === "repo") {
+					return { id: "pri_canonical", roleTag: null };
+				}
+				if (args?.where?.repositoryName === "group/subgroup/repo") {
+					return { id: "pri_legacy", roleTag: "Legacy" };
+				}
+				return null;
+			},
+		);
+
+		await handleProjectTargetCallback({
+			state: {
+				userId: "u1",
+				organizationId: "org_1",
+				projectId: "proj_1",
+				repositoryUrl: "https://gitlab.com/group/subgroup/repo",
+				repositoryOwner: "group/subgroup",
+				repositoryName: "repo",
+				defaultBranch: "main",
+				roleTag: "Legacy",
+				targetType: "project",
+			},
+			tokenResponse: {
+				access_token: "a-token",
+				token_type: "Bearer",
+				scope: "api",
+			},
+			gitlabUser: { id: 1, username: "u", name: "U", avatar_url: "" },
+		});
+
+		expect(updateProjectRepo).toHaveBeenCalledTimes(2);
+		expect(updateProjectRepo).toHaveBeenNthCalledWith(1, {
+			where: { id: "pri_legacy" },
+			data: { roleTag: null },
+		});
+		expect(updateProjectRepo).toHaveBeenNthCalledWith(
+			2,
+			expect.objectContaining({
+				where: { id: "pri_canonical" },
+				data: expect.objectContaining({ roleTag: "Legacy" }),
+			}),
+		);
+		warnSpy.mockRestore();
 	});
 });

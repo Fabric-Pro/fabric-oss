@@ -97,7 +97,7 @@ describe("getWorkflowIntegrationByIdInTenant", () => {
 					{ userId: "user-1" },
 					{
 						usageScope: "ORGANIZATION_SHARED",
-						NOT: { provider: { in: ["GITLAB"] } },
+						NOT: { provider: { in: ["GITLAB", "DROPBOX"] } },
 					},
 				],
 				NOT: { name: { in: OAUTH_APP_ROW_NAMES } },
@@ -151,7 +151,7 @@ describe("listWorkflowIntegrationsInTenant", () => {
 					{ userId: "member-b" },
 					{
 						usageScope: "ORGANIZATION_SHARED",
-						NOT: { provider: { in: ["GITLAB"] } },
+						NOT: { provider: { in: ["GITLAB", "DROPBOX"] } },
 					},
 				],
 				isActive: true,

@@ -231,9 +231,13 @@ describe("the checkout argument", () => {
 	});
 
 	it.each([
-		["a non-object", "main", "checkout must be an object"],
-		["null", null, "checkout must be an object"],
-		["an array", [], "checkout must be an object"],
+		[
+			"a non-object",
+			"main",
+			"Invalid arguments: data/checkout must be object",
+		],
+		["null", null, "Invalid arguments: data/checkout must be object"],
+		["an array", [], "Invalid arguments: data/checkout must be object"],
 		[
 			"a missing remoteUrl",
 			checkout({ remoteUrl: undefined }),
@@ -282,7 +286,7 @@ describe("the checkout argument", () => {
 		[
 			"a clean that is not a boolean",
 			checkout({ clean: "yes" }),
-			"checkout.clean",
+			"Invalid arguments: data/checkout/clean must be boolean",
 		],
 		["a missing clean", checkout({ clean: undefined }), "checkout.clean"],
 	])("refuses %s before any lookup", async (_label, facts, field) => {
@@ -394,7 +398,9 @@ describe("the checkout check", () => {
 		const r = await run(checkout({ containsPublished: "yes" }));
 
 		expect(r.isError).toBe(true);
-		expect(JSON.stringify(r)).toContain("checkout.containsPublished");
+		expect(JSON.stringify(r)).toMatch(
+			/Invalid arguments:.*checkout\/containsPublished must be boolean/,
+		);
 		expect(JSON.stringify(r)).not.toContain('"yes"');
 	});
 

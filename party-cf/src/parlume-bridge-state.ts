@@ -1,3 +1,4 @@
+import { type ParlumeOperatingMode, parseParlumeMode } from "./parlume-mode";
 import { isRecord } from "./parlume-stream-auth";
 import type { ParlumeSuggestionAudience } from "./parlume-suggestions";
 
@@ -9,6 +10,11 @@ export interface ParlumeBridgeState {
 	sessionId: string;
 	botId: string | null;
 	hardStopAt: string | null;
+	/**
+	 * What Parlume does in the meeting, fixed when it joined. Absent until the
+	 * stream is verified, and kept by a bridge that predates modes: VOICE.
+	 */
+	mode?: ParlumeOperatingMode;
 	suggestionsEnabled?: boolean;
 	/** Absent from a Fabric that predates audiences, whose sessions are all MEETING. */
 	suggestionAudience?: ParlumeSuggestionAudience;
@@ -32,6 +38,13 @@ interface ParlumeVerifiedStream {
 	externalInvitees: boolean;
 	/** Fabric checks each participant; false from a Fabric that does not. */
 	checksAttendees: boolean;
+}
+
+/** The meeting's operating mode: VOICE for a bridge that has none stored. */
+export function parlumeBridgeMode(
+	bridge: Pick<ParlumeBridgeState, "mode"> | undefined,
+): ParlumeOperatingMode {
+	return bridge?.mode ?? "VOICE";
 }
 
 /** When the meeting reaches its hard stop, in ms; 0 when there is none. */
@@ -112,6 +125,7 @@ export function parseParlumeVerifiedStream(
 			sessionId: stream.sessionId,
 			botId: stream.botId,
 			hardStopAt: data.hardStopAt,
+			mode: parseParlumeMode(data.mode),
 			...(page ? { pageUrl: page } : {}),
 			suggestionsEnabled: data.suggestionsEnabled === true,
 			// TEAM unless Fabric says MEETING or predates audiences.

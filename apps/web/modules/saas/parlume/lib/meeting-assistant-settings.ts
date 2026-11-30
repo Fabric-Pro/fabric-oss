@@ -33,6 +33,17 @@ export const GUEST_POLICY_CHOICES: ReadonlyArray<{
 	},
 ];
 
+/** How long a meeting's transcript is kept; 90 days is the default and the longest. */
+export const TRANSCRIPT_RETENTION_CHOICES: ReadonlyArray<{
+	days: number;
+	label: string;
+}> = [
+	{ days: 1, label: "1 day" },
+	{ days: 7, label: "7 days" },
+	{ days: 30, label: "30 days" },
+	{ days: 90, label: "90 days" },
+];
+
 export type TeamsLoginChoice = "anonymous" | "only_if_required" | "always";
 
 export const TEAMS_LOGIN_CHOICES: ReadonlyArray<{

@@ -32,6 +32,7 @@ import {
 	UserIcon,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { hasRoleTagErrors, RepoRoleTagFields } from "./RepoRoleTagFields";
 
 export interface GitHubRepo {
 	name: string;
@@ -46,6 +47,7 @@ export interface GitHubRepo {
 	isFork: boolean;
 	owner: string;
 	roleTag?: string | null;
+	repoDescription?: string | null;
 }
 
 interface RepoGroup {
@@ -62,6 +64,10 @@ interface GitHubRepoPickerProps {
 	initialRepos?: GitHubRepo[];
 	/** When provided, uses project-level shared credentials if the user has no personal GitHub connection */
 	projectId?: string;
+	/** Role tags already used by repositories selected in other providers' pickers. */
+	otherTags?: string[];
+	/** Show per-repository description fields (only when the caller persists them). */
+	withDescriptions?: boolean;
 }
 
 const LANGUAGE_COLORS: Record<string, string> = {
@@ -109,6 +115,8 @@ export function GitHubRepoPicker({
 	onConfirm,
 	initialRepos,
 	projectId,
+	otherTags,
+	withDescriptions = false,
 }: GitHubRepoPickerProps) {
 	const integrationsPathRaw = useContextPath("settings/integrations");
 	const buildReturnUrl = useSettingsReturnUrl();
@@ -127,7 +135,10 @@ export function GitHubRepoPicker({
 	const [isSearchingOrg, setIsSearchingOrg] = useState(false);
 	const [orgSearchError, setOrgSearchError] = useState<string | null>(null);
 	const [hasLoaded, setHasLoaded] = useState(false);
-	const [roleTagInput, setRoleTagInput] = useState("");
+	const [roleTags, setRoleTags] = useState<Record<string, string>>({});
+	const [descriptions, setDescriptions] = useState<Record<string, string>>(
+		{},
+	);
 
 	const fetchRepos = async () => {
 		setIsLoading(true);
@@ -242,6 +253,20 @@ export function GitHubRepoPicker({
 				(initialRepos ?? []).map((r) => r.fullName),
 			);
 			setSelectedRepos(initial);
+			setRoleTags(
+				Object.fromEntries(
+					(initialRepos ?? [])
+						.filter((r) => r.roleTag)
+						.map((r) => [r.fullName, r.roleTag as string]),
+				),
+			);
+			setDescriptions(
+				Object.fromEntries(
+					(initialRepos ?? [])
+						.filter((r) => r.repoDescription)
+						.map((r) => [r.fullName, r.repoDescription as string]),
+				),
+			);
 			fetchRepos();
 		}
 	}, [open]);
@@ -292,15 +317,36 @@ export function GitHubRepoPicker({
 		return group.repos.filter((r) => selectedRepos.has(r.fullName)).length;
 	};
 
+	const selectedRepoItems = useMemo(
+		() =>
+			groups
+				.flatMap((g) => g.repos)
+				.filter((r) => selectedRepos.has(r.fullName))
+				.map((r) => ({ key: r.fullName, label: r.fullName })),
+		[groups, selectedRepos],
+	);
+
+	const tagHasErrors = hasRoleTagErrors(
+		selectedRepoItems,
+		roleTags,
+		otherTags,
+		undefined,
+		withDescriptions ? descriptions : undefined,
+	);
+
 	const handleConfirm = () => {
 		const allRepos = groups.flatMap((g) => g.repos);
 		const selected = allRepos.filter((r) => selectedRepos.has(r.fullName));
-		if (selected.length > 0) {
-			const tag = roleTagInput.trim() || undefined;
-			const reposWithTag = selected.map((r) => ({
-				...r,
-				...(tag ? { roleTag: tag } : {}),
-			}));
+		if (selected.length > 0 && !tagHasErrors) {
+			const reposWithTag = selected.map((r) => {
+				const tag = roleTags[r.fullName]?.trim();
+				const repoDescription = descriptions[r.fullName]?.trim();
+				return {
+					...r,
+					roleTag: tag || undefined,
+					repoDescription: repoDescription || undefined,
+				};
+			});
 			onConfirm(reposWithTag);
 			onOpenChange(false);
 		}
@@ -701,33 +747,46 @@ export function GitHubRepoPicker({
 						</div>
 					)}
 
-				<DialogFooter className="shrink-0 border-t pt-4 flex items-center justify-between gap-3">
-					<Input
-						type="text"
-						placeholder="Role tag (e.g. Legacy)"
-						className="h-9 text-xs w-48"
-						maxLength={50}
-						value={roleTagInput}
-						onChange={(e) => setRoleTagInput(e.target.value)}
+				{selectedRepoItems.length > 0 && (
+					<RepoRoleTagFields
+						repos={selectedRepoItems}
+						tags={roleTags}
+						onChange={(key, tag) =>
+							setRoleTags((prev) => ({ ...prev, [key]: tag }))
+						}
+						descriptions={
+							withDescriptions ? descriptions : undefined
+						}
+						onDescriptionChange={
+							withDescriptions
+								? (key, desc) =>
+										setDescriptions((prev) => ({
+											...prev,
+											[key]: desc,
+										}))
+								: undefined
+						}
+						otherTags={otherTags}
 					/>
-					<div className="flex items-center gap-2">
-						<Button
-							variant="outline"
-							onClick={() => onOpenChange(false)}
-						>
-							Cancel
-						</Button>
-						<Button
-							onClick={handleConfirm}
-							disabled={selectedRepos.size === 0}
-							className="gap-2"
-						>
-							<GithubIcon className="size-4" />
-							{selectedRepos.size > 0
-								? `Add ${selectedRepos.size} Repo${selectedRepos.size !== 1 ? "s" : ""}`
-								: "Select Repositories"}
-						</Button>
-					</div>
+				)}
+
+				<DialogFooter className="shrink-0 border-t pt-4 flex items-center justify-end gap-2">
+					<Button
+						variant="outline"
+						onClick={() => onOpenChange(false)}
+					>
+						Cancel
+					</Button>
+					<Button
+						onClick={handleConfirm}
+						disabled={selectedRepos.size === 0 || tagHasErrors}
+						className="gap-2"
+					>
+						<GithubIcon className="size-4" />
+						{selectedRepos.size > 0
+							? `Add ${selectedRepos.size} Repo${selectedRepos.size !== 1 ? "s" : ""}`
+							: "Select Repositories"}
+					</Button>
 				</DialogFooter>
 			</DialogContent>
 		</Dialog>

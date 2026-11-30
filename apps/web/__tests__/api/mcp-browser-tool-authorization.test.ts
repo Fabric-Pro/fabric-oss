@@ -13,6 +13,7 @@ vi.mock("@repo/temporal", () => ({
 	getTemporalClient: async () => ({ workflow: { start: workflowStart } }),
 }));
 
+const recordRefusalAudit = vi.hoisted(() => vi.fn());
 const keyFindFirst = vi.fn();
 const templateFindFirst = vi.fn();
 const templateFindMany = vi.fn();
@@ -21,6 +22,7 @@ const canCreateOrganizationContext = vi.fn();
 const canManageOrganizationReportTemplates = vi.fn();
 const canReadOrganizationReportTemplates = vi.fn();
 vi.mock("@repo/database", () => ({
+	recordAuditForPlatformArgumentRefusal: recordRefusalAudit,
 	isOrganizationLive: async () => true,
 	isOrganizationMember: async () => true,
 	resolveUserOrganization: async () => ({
@@ -160,6 +162,51 @@ beforeEach(() => {
 	canManageOrganizationReportTemplates.mockResolvedValue(true);
 	canReadOrganizationReportTemplates.mockResolvedValue(true);
 });
+
+it.each([false, true])(
+	"records one platform argument refusal through the hosted MCP server (durable=%s)",
+	async (durable) => {
+		using warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+		const result = await call(
+			"tools/call",
+			{
+				name: durable
+					? "fabric_get_project_statuses"
+					: "fabric_list_projects",
+				arguments: durable
+					? { projectId: { example: "example-argument-value" } }
+					: { limit: false },
+				...(durable && { _meta: { durable: true } }),
+			},
+			["*"],
+		);
+		expect(result.result).toMatchObject({ isError: true });
+		await vi.waitFor(() =>
+			expect(recordRefusalAudit).toHaveBeenCalledTimes(1),
+		);
+		expect(
+			warn.mock.calls.filter(
+				([message]) =>
+					typeof message === "string" &&
+					message.startsWith(
+						"[Fabric MCP] Platform tool argument type refused ",
+					),
+			),
+		).toHaveLength(1);
+		expect(recordRefusalAudit).toHaveBeenCalledWith(
+			expect.objectContaining({
+				action: "mcp.tool.argument_type_denied",
+				organizationId: "example-org",
+				actor: expect.objectContaining({ userId: "user-1" }),
+				metadata: expect.objectContaining({
+					transport: "mcp-http",
+					authKind: "organization-key",
+				}),
+			}),
+		);
+	},
+);
 
 describe("hosted browser tools", () => {
 	it("refuses a browser dispatch name missing from the scope allowlist", () => {

@@ -3,7 +3,7 @@ title: Parlume in Teams Meetings
 description: Set Parlume up for your organization, invite Fabric's voice agent into a Microsoft Teams meeting or let it join a recurring series on its own, ask it about your project out loud or in the chat, and review what it heard, said and did.
 ---
 
-Parlume brings a Fabric agent into a Microsoft Teams meeting. You paste the meeting's join link, or let Parlume join every meeting of a recurring series, and it joins as a guest called **Fabric Parlume**. Anyone in the meeting can ask it about the project by voice or in the meeting chat. It answers from the project's knowledge, posts links and longer detail to the chat, and, if you allow it, proposes the changes people ask for. A project member confirms each change in Fabric before it is made.
+Parlume brings a Fabric agent into a Microsoft Teams meeting. You paste the meeting's join link, or let Parlume join every meeting of a recurring series, and it joins as a guest called **Fabric Parlume**. Anyone in the meeting can ask it about the project by voice or in the meeting chat. It answers from the project's knowledge, posts links and longer detail to the chat, and, if you allow it, proposes the changes people ask for. A project member confirms each change in Fabric before it is made. How much of this Parlume does in a meeting depends on its [mode](#notes-only-listen-and-voice): **Notes only**, the default, only transcribes and writes notes.
 
 Each organization project has a **Parlume** page, opened from the **Open Parlume** link on the project's **Meeting Digest** tab. Project administrators invite and remove Parlume there. Everyone who can read the project can review past sessions, every request, and what Parlume spent.
 
@@ -40,11 +40,11 @@ The agent is the one you chose when you invited Parlume, with its usual instruct
 
 ## Set up Parlume for your organization
 
-Parlume needs three things before it can join a meeting:
+Parlume needs these before it can join a meeting:
 
 - a **meeting bot**: an [Attendee](https://app.attendee.dev) account that runs the bot in Teams, set in **Settings → Meeting assistant**;
-- a **voice provider**: an AI provider key Parlume speaks through, set in **Settings → AI Providers**;
-- the **media bridge**, which your Fabric operator configures for the whole Fabric environment.
+- the **media bridge**, which your Fabric operator configures for the whole Fabric environment;
+- for **Voice** mode only, a **voice provider**: an AI provider key Parlume speaks through, set in **Settings → AI Providers**. Notes only and Listen do not need one.
 
 Your Fabric operator turns Parlume on for your organization and runs the bridge. Everything else is in your organization's settings.
 
@@ -54,13 +54,14 @@ Your Fabric operator turns Parlume on for your organization and runs the bridge.
 |------|-----|
 | Change the **Meeting assistant** settings and run its tests | Organization owners and admins. Other members see the page read-only. |
 | Add the voice provider's key on the **Organization** tab of AI Providers | Organization owners and admins |
-| Invite and remove Parlume, and turn on [auto-join](#join-a-recurring-meeting-automatically) | Project administrators: the project's owners and project admins. An organization owner or admin who has no role on the project has the same rights. |
+| Invite and remove Parlume, and [select a series](#select-a-recurring-series) for it | Project administrators: the project's owners and project admins. An organization owner or admin who has no role on the project has the same rights. |
 | Open the Parlume page and review sessions, requests and spend | Everyone who can read the project |
 | [Stop Parlume's answer, and pause or resume its listening](#stop-pause-and-resume) on the Parlume page | Everyone who can read the project |
 | Read a meeting's notes | Everyone who can read the project |
 | [Regenerate a meeting's notes](#meeting-notes) | The person who invited Parlume, or turned on the auto-join that started the session, and project administrators |
 | [Propose a meeting's action item as a ticket](#propose-an-action-item-as-a-ticket) | Project members who can create work items and can [read the meeting's transcript](#who-can-read-a-transcript). Not for a confidential meeting. |
-| [Open and download a meeting's transcript](#who-can-read-a-transcript) | The person who invited Parlume, or turned on the auto-join that started the session, project administrators, and, for an automatic join, the project members the meeting invitation named |
+| [Open and download a meeting's transcript](#who-can-read-a-transcript) | The project members who were in the meeting |
+| [Ask Parlume on the page](#ask-on-the-parlume-page) | Project members who can edit the project and are in the meeting |
 | [Delete a session](#delete-a-session) | The person who invited Parlume, or turned on the auto-join that started the session, and project administrators |
 
 ### The meeting bot
@@ -211,12 +212,31 @@ When something is missing, the **Invite Parlume to a meeting** card on the Parlu
 | Item | Where it is fixed |
 |------|-------------------|
 | No meeting bot is set up for your organization. | **Set up the meeting bot** opens Settings → Meeting assistant. |
-| No AI provider can give Parlume a voice. | **Add an AI provider** opens Settings → AI Providers. |
+| Voice mode needs an AI provider that can speak. | **Add an AI provider** opens Settings → AI Providers. |
 | Parlume's media bridge is not configured in this environment. | Your Fabric operator; it is not an organization setting. |
 
 Each link opens the settings page with a **Return to project** link back to the Parlume page. If you cannot change organization settings, the item says that an organization owner or admin can set it up instead of showing a link.
 
 When the meeting bot is set up but Fabric has no Attendee webhook secret for it, the card also shows **Fabric does not check the meeting bot's events against an Attendee webhook secret.** This is a reminder, not a blocker: invitations still work. With your organization's own key, **Add the webhook secret** opens Settings → Meeting assistant; with the operator's shared Attendee account, your Fabric operator sets the secret.
+
+## Notes only, Listen and Voice
+
+Every invitation and every selected series has a mode. It says what Parlume does in the meeting:
+
+| | Notes only | Listen | Voice |
+|---|---|---|---|
+| Joins, posts its notice, and obeys pause, resume, confidential and stop | Yes | Yes | Yes |
+| Transcribes the meeting and writes notes afterwards | Yes | Yes | Yes |
+| Answers requests: spoken after a wake phrase, typed in the meeting chat, or asked on the Parlume page | No | In text only | Yes |
+| Speaks in the meeting: spoken answers, the realtime voice, posts read aloud | No | No | Yes |
+| Suggestions and the "Since last time" recap | No | If turned on | If turned on |
+| Proposes changes | No | If **Actions** is chosen | If **Actions** is chosen |
+
+- **Notes only** is the default for a new invitation and for a series you select. In the meeting chat, Parlume answers a typed request with one line saying that it only takes notes. It does not react to a wake phrase.
+- **Listen** answers every request in the meeting chat, also a spoken one or one that asks to be said aloud. It never speaks.
+- **Voice** is everything Parlume does, as before modes existed. Sessions and selected series from before modes keep **Voice**, so nothing changes for them on its own.
+
+The mode is fixed when Parlume joins. To use another mode, remove Parlume and invite it again with the new mode, or change the series' mode before its next meeting. The join notice is the one thing Parlume may say aloud in every mode: if the meeting chat is out of its reach, it says the notice in one sentence instead.
 
 ## Invite Parlume
 
@@ -232,21 +252,27 @@ When the meeting bot is set up but Fabric has no Attendee webhook secret for it,
   </Step>
 
   <Step>
+    ### Choose what Parlume does in the meeting
+
+    Choose **Notes only**, **Listen** or **Voice**; see [Notes only, Listen and Voice](#notes-only-listen-and-voice). **Notes only** is selected at first. The choices below appear only for a mode that uses them.
+  </Step>
+
+  <Step>
     ### Choose the agent
 
     The default is **Fabric Agent — this project**, which answers from the project's current knowledge. You can pick one of your own custom agents instead if it is bound to this project. Each request loads the agent's current version, so a change you make to the agent applies to the next question.
   </Step>
 
   <Step>
-    ### Choose what Parlume can do
+    ### Choose what Parlume can change
 
-    **Read-only** answers questions and looks things up, and refuses every change. **Actions** also proposes the changes people ask for. A proposed change is not made until a signed-in project member who can edit the project confirms it in Fabric. See [Actions mode](#actions-mode) before you choose it.
+    Offered for **Listen** and **Voice**. **Read-only** answers questions and looks things up, and refuses every change. **Actions** also proposes the changes people ask for. A proposed change is not made until a signed-in project member who can edit the project confirms it in Fabric. See [Actions mode](#actions-mode) before you choose it.
   </Step>
 
   <Step>
     ### Decide on suggestions and who sees them
 
-    **Suggestions and recap** is on by default. With it on, Parlume may now and then offer a short [suggestion](#suggestions), such as the answer to a question someone just asked or a question the meeting may have missed. In a meeting of a linked series it also opens with a [recap of the last meeting](#since-last-time). Turn it off for this invitation if you only want Parlume to answer when asked.
+    Offered for **Listen** and **Voice**. **Suggestions and recap** is on by default there. With it on, Parlume may now and then offer a short [suggestion](#suggestions), such as the answer to a question someone just asked or a question the meeting may have missed. In a meeting of a linked series it also opens with a [recap of the last meeting](#since-last-time). Turn it off for this invitation if you only want Parlume to answer when asked.
 
     While it is on, choose [who sees suggestions](#who-sees-suggestions):
 
@@ -270,7 +296,7 @@ You don't have to watch the Parlume page while Parlume waits. You get a notifica
 - when Parlume is still not in the meeting about 90 seconds after the invite, which usually means it waits in the lobby: "Parlume is waiting to join: admit Fabric Parlume from the lobby by 14:10". The time is five minutes after the invite, when Parlume stops waiting. It is in your account's time zone when Fabric has one, otherwise in UTC, and it names the zone.
 - when Parlume could not get in: nobody admitted it, the organizer declined it, or Teams refused it. The notification gives the same reason as the session's row in the Sessions list.
 
-If Attendee refuses the invitation while you invite, the invite card shows the reason at once, and no notification is sent. The email goes to your Fabric account's address. If you have turned on email delivery for your notifications, you get that email instead, not a second one. For an [automatic join](#join-a-recurring-meeting-automatically), the person who turned auto-join on gets these notifications.
+If Attendee refuses the invitation while you invite, the invite card shows the reason at once, and no notification is sent. The email goes to your Fabric account's address. If you have turned on email delivery for your notifications, you get that email instead, not a second one. For a join of a [selected series](#select-a-recurring-series), the person who selected the series gets these notifications.
 
 ### Invite Parlume to a meeting it is already in
 
@@ -285,7 +311,7 @@ Once it is admitted and can hear the meeting, Parlume posts one notice in the me
 
 ```
 [P1] Fabric Parlume (AI assistant) is in this meeting
-I transcribe the meeting and write notes. I keep transcripts for 90 days, and notes until someone deletes them.
+I transcribe the meeting and write notes. I keep transcripts for up to 90 days, and notes until someone deletes them.
 To pause me, say or type "Parlume, pause". Parlume page
 ```
 
@@ -297,13 +323,15 @@ Once it is in, the page shows a live card: how long Parlume has been in the meet
 
 Channel thread reads, replies and request handling stop when the session ends, reaches its time limit or loses access. Fabric also requests removal of the Microsoft notification subscription. If revoked access prevents removal, notification metadata may continue until its lease expires; Fabric rejects it without reading or relaying channel content. Microsoft subscriptions have a minimum 45-minute lease.
 
-## Join a recurring meeting automatically
+## Select a recurring series
 
-Parlume can join every meeting of a recurring Teams series that is linked to the project, so nobody has to paste the link each time. It is set per series; there is no switch that joins every meeting.
+You can select a recurring Teams series that is linked to the project for Parlume. Parlume then tries to join each meeting of the series, so nobody has to paste the link each time. Selection is per series; there is no switch that selects every meeting, and Fabric never selects a series for you from its name or category. A one-off meeting that is linked works the same way, as a series of one.
+
+Selecting a series is not attending it. The organizer may not admit Parlume, a meeting may be cancelled, or the join may fail. Each series shows the selection and, apart from it, whether Parlume attended its last meeting.
 
 Before you start, check that:
 
-- Parlume is ready: the [readiness checklist](#the-readiness-checklist) on the Parlume page names nothing missing (a webhook-secret reminder does not stop auto-join);
+- Parlume is ready: the [readiness checklist](#the-readiness-checklist) on the Parlume page names nothing missing (a webhook-secret reminder does not stop a selection);
 - your Microsoft account is connected in **Settings → Integrations** (the [Teams](/docs/integrations/teams) card), because Parlume reads your Teams calendar;
 - the series is on your own Teams calendar;
 - you are a project administrator.
@@ -314,33 +342,33 @@ The switch also needs the Meeting Digest's upcoming meetings, which your Fabric 
   <Step>
     ### Link the series
 
-    On the project's **Meeting Digest** tab, choose **Add meeting**. The list shows the meetings on your Teams calendar for the next 14 days and for a past range you choose (the last 7 to 90 days, 30 by default), so you can link a series, and turn on auto-join, before it first meets.
+    On the project's **Meeting Digest** tab, choose **Add meeting**. The list shows the meetings on your Teams calendar for the next 14 days and for a past range you choose (the last 7 to 90 days, 30 by default), so you can link a series, and select it, before it first meets.
   </Step>
 
   <Step>
-    ### Turn on auto-join
+    ### Select the series
 
-    Choose **Configure meetings**, find the series and switch on **Parlume joins automatically**. If something is missing, the switch stays off and a message, "Parlume auto-join was not changed", says what to fix and where.
+    Choose **Configure meetings**, find the series and switch on **Select this series for Parlume**. If something is missing, the switch stays off and a message, "Parlume's selection was not changed", says what to fix and where.
   </Step>
 
   <Step>
     ### Choose the mode and suggestions
 
-    The switch reveals the same choices as the invite card: **Read-only** or **Actions**, **Suggestions and recap**, and, while that is on, who sees them. A change saves straight away and applies from the next meeting Parlume joins; a meeting already in progress keeps the choices it started with. Automatic joins always use **Fabric Agent — this project**.
+    The switch reveals the same choices as the invite card. A newly selected series takes **Notes only**; choose **Listen** or **Voice** for more. For those two, choose **Read-only** or **Actions**, **Suggestions and recap**, and, while that is on, who sees them. A change saves straight away and applies from the next meeting Parlume joins; a meeting already in progress keeps the mode and choices it started with. Automatic joins always use **Fabric Agent — this project**.
   </Step>
 
   <Step>
     ### Tell the series' attendees
 
-    Parlume will record and transcribe every meeting of the series without anyone inviting it again, so tell its regular attendees before the next one. The switch shows the [notice](#parlumes-notice-in-the-meeting) Parlume posts in each meeting, and who turned auto-join on and when.
+    Parlume will record and transcribe every meeting of the series without anyone inviting it again, so tell its regular attendees before the next one. The switch shows the [notice](#parlumes-notice-in-the-meeting) Parlume posts in each meeting, and who selected the series and when.
   </Step>
 </Steps>
 
 ### Whose calendar and permissions
 
-The person who turns the switch on becomes the series' enabler, and the series shows "Turned on by" their name. Fabric reads the enabler's Teams calendar to find each meeting, and every join runs as them, with their project permissions and the organization's voice provider. A meeting of the series that is not on their calendar is not found and not joined. Anyone who later changes the mode or chat suggestions becomes the enabler instead.
+The person who selects the series becomes its enabler, and the series shows "Selected by" their name. Fabric reads the enabler's Teams calendar to find each meeting, and every join runs as them, with their project permissions and the organization's voice provider. A meeting of the series that is not on their calendar is not found and not joined. Anyone who later changes the mode, read-only setting or chat suggestions becomes the enabler instead.
 
-If the enabler stops being a project administrator, joins stop, and the series says that a project admin needs to turn auto-join on again. If their Microsoft connection stops working, the series asks for Microsoft to be reconnected in Settings → Integrations. If their account is deleted, the series asks for the switch to be turned off and on again.
+If the enabler stops being a project administrator, joins stop, and the series says that a project admin needs to select it again. If their Microsoft connection stops working, the series asks for Microsoft to be reconnected in Settings → Integrations. If their account is deleted, the series asks for the switch to be turned off and on again.
 
 ### When Parlume joins
 
@@ -352,13 +380,22 @@ Auto-join does not join while the project is in Read-only mode. It also cannot b
 
 ### Seeing what happened
 
-Sessions that auto-join started appear in the Parlume page's Sessions list marked with the series' name, for example **Auto-joined · Weekly planning**.
+Under the switch, **Attendance** says what happened at the series' latest meeting Parlume was asked to join, by invitation or by selection:
+
+- **No join attempt yet**: Parlume was never asked to join a meeting of the series.
+- **Last meeting: joined** and the date: Parlume got into the meeting.
+- **Last meeting: did not join** and the reason, for example not admitted from the lobby, or selection withdrawn before it joined.
+- **Last meeting: trying to join**: Parlume is on its way in now.
+
+The switch says only whether the series is selected. It never means Parlume attended.
+
+Sessions that a selection started appear in the Parlume page's Sessions list marked with the series' name, for example **Selected series · Weekly planning**. The row's outcome says whether Parlume got in.
 
 When a join could not happen, the series in **Configure meetings** shows why, with a link to the settings page that fixes it where there is one: a Microsoft connection to reconnect, a calendar that could not be read (Parlume tries again in a few minutes), Read-only mode, a missing meeting bot or voice provider, the enabler's lost permission, a join that came more than ten minutes after the meeting started, or the meeting provider's own reason for refusing the bot. A cancelled or moved meeting, or one Parlume is already in, is skipped without a notice. When Parlume was sent but could not get in, the enabler also gets a [notification](#notifications-while-parlume-gets-in) with the reason. The notice clears after the next successful join or when someone sets the switch again; a calendar notice also clears as soon as the calendar can be read.
 
-### Turn it off
+### Withdraw the selection
 
-Switch off **Parlume joins automatically** for the series. A join that was already scheduled checks the switch first and does not happen. To make Parlume leave a meeting it has already joined, use **Remove from meeting** on the Parlume page.
+Switch off **Select this series for Parlume** for the series. A join that was already scheduled checks the selection first and does not happen. A join that has not yet asked the meeting provider for a bot ends at once, and its session shows **Selection withdrawn before it joined**; no bot is sent. If the request for the bot is already on its way, the bot leaves as soon as it arrives. To make Parlume leave a meeting it has already joined, use **Remove from meeting** on the Parlume page.
 
 ## Talk to Parlume
 
@@ -413,7 +450,7 @@ flowchart LR
 
 ### Ask on the Parlume page
 
-While Parlume is in the meeting, project members can type a question into **Ask Parlume here** on the Parlume page. Parlume answers it on the page only: nothing is said in the meeting or posted in its chat, so guests never see it. This gives your team a quiet channel during a meeting with guests. Page questions and their answers are not part of the meeting: they stay out of its saved transcript, its notes and the "Since last time" recap of the next meeting.
+While Parlume is in the meeting, project members who are in it can type a question into **Ask Parlume here** on the Parlume page. The answer draws on what the meeting has said, so someone who is not in the meeting cannot ask. Parlume answers it on the page only: nothing is said in the meeting or posted in its chat, so guests never see it. This gives your team a quiet channel during a meeting with guests. Page questions and their answers are not part of the meeting: they stay out of its saved transcript, its notes and the "Since last time" recap of the next meeting.
 
 A page question is answered like a request in the meeting: by the same agent, from the meeting so far and the project, with your own project access. In an Actions meeting, a change it proposes waits on the page for a member to confirm, and is not posted in the chat. The question and its answer appear under the box, and in the Requests list marked as asked on the page.
 
@@ -632,7 +669,7 @@ A suggestion posted in the meeting chat has a **Say it** link that opens the Par
 
 ### Since last time
 
-When Parlume joins a meeting of a series linked to the project, either through [auto-join](#join-a-recurring-meeting-automatically) or because someone invited it with the series' own join link, it posts one short recap in the chat before anyone asks. It starts with "Since last time" and holds at most five short points: what the previous meeting decided, what it left open, and the most important work item changes since. Like a suggestion, it is posted as one plain paragraph.
+When Parlume joins a meeting of a series linked to the project, either because the series is [selected](#select-a-recurring-series) or because someone invited it with the series' own join link, it posts one short recap in the chat before anyone asks. It starts with "Since last time" and holds at most five short points: what the previous meeting decided, what it left open, and the most important work item changes since. Like a suggestion, it is posted as one plain paragraph.
 
 The recap is built from:
 
@@ -719,7 +756,7 @@ Speaker names come from Teams, and Fabric does not check a name against anyone's
 
 Parlume does not create a profile of the people in the meeting. The meeting provider does not transcribe the meeting: Parlume asks it for no captions or transcript of its own. After the session ends, Fabric asks the meeting provider to delete its copy of the bot's data.
 
-When the notes are ready, Fabric tells the people from your organization who can read the meeting's transcript: the person who invited Parlume and the project members the meeting invitation named. Each gets one in-app notification and one email with a link to the Parlume page. Someone who turned off project notifications gets neither. Neither contains the notes. External guests get nothing. For a confidential meeting, only those of them who were in it are told. Each meeting is announced once. If no one was told about a meeting's notes, because the first notes failed or because they were written before Fabric sent this notice, the first **Regenerate notes** that succeeds tells them. After that, notes written again send nothing more.
+When the notes are ready, Fabric tells the person who invited Parlume and the project members the meeting invitation named. Each gets one in-app notification and one email with a link to the Parlume page. Someone who turned off project notifications gets neither. Neither contains the notes. External guests get nothing. For a confidential meeting, only those of them who were in it are told. Each meeting is announced once. If no one was told about a meeting's notes, because the first notes failed or because they were written before Fabric sent this notice, the first **Regenerate notes** that succeeds tells them. After that, notes written again send nothing more.
 
 Parlume leaves, and saves the transcript, when:
 
@@ -755,15 +792,13 @@ Organization administrators can edit the instructions behind the notes in the [P
 
 ### Who can read a transcript
 
-A transcript holds everything said in the meeting, and what a meeting said is for the people who were in it. Only these people can open it or download it:
+A transcript holds everything said in the meeting, and what a meeting said is for the people who were in it. Only the project members Fabric [confirmed in the meeting](#who-is-in-the-meeting) can open it or download it, and only while they can still read the project. No role adds a reader: the person who invited Parlume, a project administrator and someone the invitation named can read the transcript only if they were in the meeting.
 
-- the person who invited Parlume, or who turned on the auto-join that started the session,
-- the project's administrators: its owners and project admins, and organization owners and admins, and
-- for a meeting Parlume joined [on its own](#join-a-recurring-meeting-automatically), the project members the meeting invitation named, by the email address of their Fabric account. Parlume reads the invitation from the calendar of the person who turned auto-join on and keeps the addresses of the invitees from your organization only, never those of external guests.
+Fabric cannot confirm everyone. Someone who joined without signing in, or whom it could not match to a Fabric account that can read the project, is not confirmed. In a Teams channel meeting, Fabric confirms no one, so no one can read its transcript; its notes stay on the Parlume page.
 
 While Parlume is in the meeting, the same people see its [live transcript](#follow-the-live-transcript) on the Parlume page.
 
-A meeting you invited Parlume to by link has no invitation list, so only you and the project's administrators can read its transcript. Only you and the project's administrators can [delete the session](#delete-a-session); an invited member can read the transcript but not delete it for everyone.
+Only the person who invited Parlume and the project's administrators can [delete the session](#delete-a-session), even if they cannot read its transcript. Another member who was in the meeting can read the transcript but not delete it for everyone.
 
 Everyone else who can read the project sees the session, why it ended, and its notes. If they open the transcript from the Context tab, Fabric tells them who can read it. A project download of all contexts leaves out the transcripts they cannot read, and a transcript they cannot read cannot be used as the source of a discovery run or a scope extraction. On the Parlume page they see each suggestion without the words it quotes from the meeting.
 
@@ -777,9 +812,11 @@ Open a finished session in the Sessions list and choose **Delete session**, then
 
 You cannot delete a session while Parlume is still in the meeting or saving it, or while it is still writing the notes. Remove Parlume from the meeting, wait until the session shows how it ended and its notes are ready, then delete it. The organization's audit log records who deleted the session.
 
+A deletion is complete only when the copies outside Fabric's database are gone too: the bridge that carried the meeting, the meeting provider's data for the bot, and the search index. If Fabric cannot confirm one of them, the session says that the deletion is not complete and names what is left. Choose **Delete session** again to retry.
+
 ### How long Parlume keeps a meeting
 
-Fabric deletes a meeting's transcript 90 days after the meeting. The requests and suggestions stay, without the words quoted from the meeting. The session and its notes stay until someone deletes them. The bridge that carried the meeting deletes its own copy as soon as Fabric has saved the transcript, and again when someone deletes the session. If it cannot yet, for example because the meeting's connection is still open, it deletes its copy once the meeting's four-hour limit has passed and Fabric has everything from it.
+Fabric deletes a meeting's transcript once your organization's retention period has passed after the meeting: 90 days unless an organization administrator chooses 1, 7 or 30 days under **Transcript retention** in the meeting assistant settings. A shorter period also applies to the transcripts already kept, within the hour. The requests and suggestions stay, without the words quoted from the meeting. The session and its notes stay until someone deletes them. The bridge that carried the meeting deletes its own copy as soon as Fabric has saved the transcript, and again when someone deletes the session. If it cannot yet, for example because the meeting's connection is still open, it deletes its copy once the meeting's four-hour limit has passed and Fabric has everything from it.
 
 ## Cost
 
@@ -816,8 +853,8 @@ The meeting notes, suggestions and the recap use the model your organization pic
 | "Meeting notes are unavailable." | Parlume could not write the notes after trying three times. The person who invited Parlume, or a project administrator, can choose **Regenerate notes**. See [Meeting notes](#meeting-notes). |
 | "No notes could be tied to a line of this meeting's transcript." | Nothing the model wrote could be traced to a line of the transcript, so no note was kept. This is normal for a short meeting with little said. You can choose **Regenerate notes**. |
 | No "Since last time" recap | The meeting must belong to a linked series: an automatic join, or an invitation with the series' own join link. Check that Suggestions and recap is on, and, for a team-only meeting, look in the Parlume page's **Suggestions** list, and that the series had a meeting in the last 90 days with Parlume's notes or a synced transcript. Parlume also stays quiet when it finds nothing worth recapping. |
-| Parlume did not join a meeting of an auto-join series | Read the notice under the series in **Configure meetings**. The meeting must be on the enabler's Teams calendar, with the series' join link, and must not have started more than ten minutes before Parlume found it or before its join reached Fabric. Auto-join also skips a project in Read-only mode and a series whose syncing is stopped. |
-| No **Parlume joins automatically** switch in Configure meetings | The Meeting Digest's upcoming meetings are not enabled for your organization. Ask your Fabric operator. |
+| Parlume did not join a meeting of a selected series | Read **Attendance** and the notice under the series in **Configure meetings**. The meeting must be on the enabler's Teams calendar, with the series' join link, and must not have started more than ten minutes before Parlume found it or before its join reached Fabric. Auto-join also skips a project in Read-only mode and a series whose syncing is stopped. |
+| No **Select this series for Parlume** switch in Configure meetings | The Meeting Digest's upcoming meetings are not enabled for your organization. Ask your Fabric operator. |
 | Parlume uses the standard voice | The standard voice is the default. The realtime voice needs an Azure AI Foundry resource on the Organization tab of AI Providers and a deployment named under **Azure realtime deployment**. It is also off while an external guest is in the meeting, and for the rest of a meeting a guest joined, and when the realtime session could not start or reconnect. **Test realtime voice** shows Azure's answer. |
 | Parlume doesn't speak or answer in the chat | The meeting's invitation named an external guest, and your organization uses **Notes only**. Answers to members' requests are on the Parlume page. See [External guests](#external-guests). |
 | Parlume left with "I'm leaving: I could not confirm…" | Someone in the meeting is not a Fabric user who can read the project, joined as a guest or anonymously, is from another organization, or lost access to the project during the meeting. Give them access to the project, or meet without Parlume. See [Who is in the meeting](#who-is-in-the-meeting). |

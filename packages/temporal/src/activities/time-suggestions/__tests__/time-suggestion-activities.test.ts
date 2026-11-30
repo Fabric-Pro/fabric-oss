@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => ({
 	listEndedAutoJoinSessions: vi.fn(),
 	listMemberManualMeetingSessions: vi.fn(),
 	filterUnclaimedTimeEvidence: vi.fn(),
+	setTimeSuggestionRunCalendarUnavailable: vi.fn(),
+	persistTimeSuggestions: vi.fn(),
 	executeMicrosoftTeamsTool: vi.fn(),
 	generateText: vi.fn(),
 	getAIModelWithMetadata: vi.fn(),
@@ -28,6 +30,9 @@ vi.mock("@repo/database", () => ({
 	listEndedAutoJoinSessions: mocks.listEndedAutoJoinSessions,
 	listMemberManualMeetingSessions: mocks.listMemberManualMeetingSessions,
 	filterUnclaimedTimeEvidence: mocks.filterUnclaimedTimeEvidence,
+	setTimeSuggestionRunCalendarUnavailable:
+		mocks.setTimeSuggestionRunCalendarUnavailable,
+	persistTimeSuggestions: mocks.persistTimeSuggestions,
 }));
 vi.mock("@repo/integrations/microsoft", () => ({
 	executeMicrosoftTeamsTool: mocks.executeMicrosoftTeamsTool,
@@ -54,6 +59,7 @@ import {
 } from "../build-time-suggestion-prompt";
 import { collectTimeSuggestionCandidatesActivity } from "../collect-time-suggestion-candidates";
 import { draftTimeSuggestionsActivity } from "../draft-time-suggestions";
+import { persistTimeSuggestionsActivity } from "../persist-time-suggestions";
 import type { TimeSuggestionCandidate } from "../types";
 
 const candidate: TimeSuggestionCandidate = {
@@ -106,6 +112,7 @@ beforeEach(() => {
 	mocks.filterUnclaimedTimeEvidence.mockImplementation(
 		async (_userId: string, evidence: unknown[]) => evidence,
 	);
+	mocks.setTimeSuggestionRunCalendarUnavailable.mockResolvedValue(undefined);
 	mocks.executeMicrosoftTeamsTool.mockResolvedValue({ events: [] });
 });
 
@@ -259,6 +266,7 @@ describe("collectTimeSuggestionCandidatesActivity", () => {
 				occurredAt: new Date("2026-11-05T09:00:00.000Z"),
 				startAt: new Date("2026-11-05T09:00:00.000Z"),
 				endAt: new Date("2026-11-05T10:00:00.000Z"),
+				linkedMeetingId: "series-1",
 			},
 			{
 				kind: "FEATURE_EDIT",
@@ -270,6 +278,7 @@ describe("collectTimeSuggestionCandidatesActivity", () => {
 				occurredAt: new Date("2026-11-06T09:00:00.000Z"),
 				startAt: null,
 				endAt: null,
+				linkedMeetingId: null,
 			},
 		]);
 		mocks.listAuthorLoggedTime.mockResolvedValue({
@@ -312,6 +321,7 @@ describe("collectTimeSuggestionCandidatesActivity", () => {
 						occurredAt: "2026-11-06T09:00:00.000Z",
 						startAt: null,
 						endAt: null,
+						linkedMeetingId: null,
 					},
 				],
 			},
@@ -333,6 +343,7 @@ describe("collectTimeSuggestionCandidatesActivity", () => {
 						occurredAt: "2026-11-05T09:00:00.000Z",
 						startAt: "2026-11-05T09:00:00.000Z",
 						endAt: "2026-11-05T10:00:00.000Z",
+						linkedMeetingId: "series-1",
 					},
 				],
 			},
@@ -351,6 +362,7 @@ describe("collectTimeSuggestionCandidatesActivity", () => {
 				occurredAt: new Date("2026-11-06T09:00:00.000Z"),
 				startAt: null,
 				endAt: null,
+				linkedMeetingId: null,
 			},
 		]);
 		mocks.listAuthorLoggedTime.mockResolvedValue({
@@ -418,6 +430,7 @@ describe("collectTimeSuggestionCandidatesActivity", () => {
 			occurredAt: new Date("2026-11-05T09:02:00.000Z"),
 			startAt: new Date("2026-11-05T09:02:00.000Z"),
 			endAt: new Date("2026-11-05T09:28:00.000Z"),
+			linkedMeetingId: "series-1",
 		};
 
 		beforeEach(() => {
@@ -460,10 +473,182 @@ describe("collectTimeSuggestionCandidatesActivity", () => {
 							occurredAt: "2026-11-05T09:00:00.000Z",
 							startAt: "2026-11-05T09:00:00.000Z",
 							endAt: "2026-11-05T09:30:00.000Z",
+							linkedMeetingId: "series-1",
 						},
 					],
 				},
 			]);
+		});
+
+		it("suggests an invitation the member has not answered", async () => {
+			mocks.executeMicrosoftTeamsTool.mockResolvedValue({
+				events: [{ ...event, response: "notResponded" }],
+			});
+
+			const candidates =
+				await collectTimeSuggestionCandidatesActivity(input);
+
+			expect(candidates).toHaveLength(1);
+			expect(candidates[0]).toMatchObject({
+				durationMinutes: 30,
+				evidence: [
+					{
+						kind: "CALENDAR_EVENT",
+						sourceId: hash,
+						linkedMeetingId: "series-1",
+					},
+				],
+			});
+		});
+
+		it("suggests a meeting without an end with no duration, for the member to enter", async () => {
+			mocks.executeMicrosoftTeamsTool.mockResolvedValue({
+				events: [{ ...event, endAt: null }],
+			});
+
+			const candidates =
+				await collectTimeSuggestionCandidatesActivity(input);
+
+			expect(candidates).toEqual([
+				{
+					workDate: "2026-11-05",
+					projectId: "project-a",
+					projectName: "Project A",
+					storyId: null,
+					storyIdentifier: null,
+					storyTitle: null,
+					activity: "MEETINGS_COLLABORATION",
+					durationMinutes: null,
+					startAt: null,
+					stopAt: null,
+					evidence: [
+						{
+							kind: "CALENDAR_EVENT",
+							sourceId: hash,
+							occurredAt: "2026-11-05T09:00:00.000Z",
+							startAt: null,
+							endAt: null,
+							linkedMeetingId: "series-1",
+						},
+					],
+				},
+			]);
+			expect(mocks.listMemberManualMeetingSessions).toHaveBeenCalledWith({
+				organizationId: "org-1",
+				userId: "user-1",
+				projectIds: ["project-a"],
+				from: new Date("2026-11-05T08:59:00.000Z"),
+				to: new Date("2026-11-05T09:01:00.001Z"),
+			});
+		});
+
+		describe("records whether the calendar was read", () => {
+			const runInput = { ...input, runId: "run-1" };
+
+			it("records the calendar as available when it was read", async () => {
+				await collectTimeSuggestionCandidatesActivity(runInput);
+
+				expect(
+					mocks.setTimeSuggestionRunCalendarUnavailable,
+				).toHaveBeenCalledWith({
+					runId: "run-1",
+					organizationId: "org-1",
+					userId: "user-1",
+					calendarUnavailable: false,
+				});
+			});
+
+			it("records the calendar as available when it was read and held no meeting", async () => {
+				mocks.executeMicrosoftTeamsTool.mockResolvedValue({
+					events: [],
+				});
+
+				await expect(
+					collectTimeSuggestionCandidatesActivity(runInput),
+				).resolves.toEqual([]);
+				expect(
+					mocks.setTimeSuggestionRunCalendarUnavailable,
+				).toHaveBeenCalledWith(
+					expect.objectContaining({ calendarUnavailable: false }),
+				);
+			});
+
+			it("records the calendar as unavailable when it cannot be read, and keeps the database evidence", async () => {
+				mocks.collectUnclaimedTimeEvidence.mockResolvedValue([session]);
+				mocks.executeMicrosoftTeamsTool.mockRejectedValue(
+					new Error("Microsoft Graph API error: 503"),
+				);
+
+				const candidates =
+					await collectTimeSuggestionCandidatesActivity(runInput);
+
+				expect(
+					mocks.setTimeSuggestionRunCalendarUnavailable,
+				).toHaveBeenCalledTimes(1);
+				expect(
+					mocks.setTimeSuggestionRunCalendarUnavailable,
+				).toHaveBeenCalledWith({
+					runId: "run-1",
+					organizationId: "org-1",
+					userId: "user-1",
+					calendarUnavailable: true,
+				});
+				expect(candidates).toHaveLength(1);
+				expect(candidates[0].evidence).toEqual([
+					expect.objectContaining({
+						sourceId: "session-own",
+						linkedMeetingId: "series-1",
+					}),
+				]);
+			});
+
+			it("records the calendar as unavailable when Microsoft is not connected", async () => {
+				mocks.executeMicrosoftTeamsTool.mockRejectedValue(
+					new Error("Microsoft not connected."),
+				);
+
+				await collectTimeSuggestionCandidatesActivity(runInput);
+
+				expect(
+					mocks.setTimeSuggestionRunCalendarUnavailable,
+				).toHaveBeenCalledWith(
+					expect.objectContaining({ calendarUnavailable: true }),
+				);
+			});
+
+			it("records nothing when no Teams series is linked to the projects", async () => {
+				mocks.listActiveLinkedTeamsMeetings.mockResolvedValue([]);
+
+				await collectTimeSuggestionCandidatesActivity(runInput);
+
+				expect(
+					mocks.setTimeSuggestionRunCalendarUnavailable,
+				).not.toHaveBeenCalled();
+			});
+
+			it("records nothing without the member's own Microsoft connection", async () => {
+				mocks.resolveOwnWorkflowIntegrationForProvider.mockResolvedValue(
+					null,
+				);
+
+				await collectTimeSuggestionCandidatesActivity(runInput);
+
+				expect(
+					mocks.setTimeSuggestionRunCalendarUnavailable,
+				).not.toHaveBeenCalled();
+			});
+
+			it("records nothing without a run, as a workflow scheduled before the run was passed", async () => {
+				mocks.executeMicrosoftTeamsTool.mockRejectedValue(
+					new Error("Microsoft Graph API error: 503"),
+				);
+
+				await collectTimeSuggestionCandidatesActivity(input);
+
+				expect(
+					mocks.setTimeSuggestionRunCalendarUnavailable,
+				).not.toHaveBeenCalled();
+			});
 		});
 
 		it("reads the calendar over the run's range through the member's own connection only", async () => {
@@ -619,6 +804,7 @@ describe("collectTimeSuggestionCandidatesActivity", () => {
 						sourceId: "session-auto",
 						startAt: "2026-11-05T08:59:00.000Z",
 						endAt: "2026-11-05T09:41:00.000Z",
+						linkedMeetingId: "series-1",
 					},
 				],
 			});
@@ -651,5 +837,76 @@ describe("collectTimeSuggestionCandidatesActivity", () => {
 				],
 			);
 		});
+	});
+});
+
+describe("persistTimeSuggestionsActivity", () => {
+	it("stores each meeting's linked series, and none for evidence recorded without one", async () => {
+		mocks.persistTimeSuggestions.mockResolvedValue({
+			persisted: true,
+			createdCount: 1,
+		});
+		const meetingCandidate: TimeSuggestionCandidate = {
+			...candidate,
+			storyId: null,
+			storyIdentifier: null,
+			storyTitle: null,
+			activity: "MEETINGS_COLLABORATION",
+			evidence: [
+				{
+					kind: "CALENDAR_EVENT",
+					sourceId: "event-hash",
+					occurredAt: "2026-11-05T09:00:00.000Z",
+					startAt: "2026-11-05T09:00:00.000Z",
+					endAt: "2026-11-05T09:30:00.000Z",
+					linkedMeetingId: "series-1",
+				},
+				{
+					kind: "MEETING_SESSION",
+					sourceId: "session-old",
+					occurredAt: "2026-11-05T10:00:00.000Z",
+					startAt: "2026-11-05T10:00:00.000Z",
+					endAt: "2026-11-05T10:20:00.000Z",
+				},
+			],
+		};
+
+		await expect(
+			persistTimeSuggestionsActivity({
+				runId: "run-1",
+				organizationId: "org-1",
+				userId: "user-1",
+				timezone: "Europe/Berlin",
+				candidates: [meetingCandidate],
+				drafts: [
+					{
+						description: "Weekly sync",
+						activity: "MEETINGS_COLLABORATION",
+					},
+				],
+			}),
+		).resolves.toEqual({ persisted: true, createdCount: 1 });
+
+		const stored = mocks.persistTimeSuggestions.mock.calls[0][0];
+		expect(stored.suggestions[0].evidence).toEqual([
+			{
+				kind: "CALENDAR_EVENT",
+				sourceId: "event-hash",
+				projectId: "project-a",
+				occurredAt: new Date("2026-11-05T09:00:00.000Z"),
+				startAt: new Date("2026-11-05T09:00:00.000Z"),
+				endAt: new Date("2026-11-05T09:30:00.000Z"),
+				linkedMeetingId: "series-1",
+			},
+			{
+				kind: "MEETING_SESSION",
+				sourceId: "session-old",
+				projectId: "project-a",
+				occurredAt: new Date("2026-11-05T10:00:00.000Z"),
+				startAt: new Date("2026-11-05T10:00:00.000Z"),
+				endAt: new Date("2026-11-05T10:20:00.000Z"),
+				linkedMeetingId: null,
+			},
+		]);
 	});
 });

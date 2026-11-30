@@ -157,10 +157,9 @@ module "secrets" {
 # Without this the fabric/prod/database secret stays {} and every pod CrashLoops.
 # Postgres TLS verifies the RDS certificate and hostname against the Amazon RDS
 # CAs the Helm chart mounts at this path (templates/platform/rds-ca-bundle.yaml).
-# The app's node-postgres driver takes libpq's verify-full + sslrootcert, which
-# also satisfies its production TLS guard. Prisma's migration engine ignores
-# those and verifies only with its own sslcert + sslaccept=strict, so
-# DIRECT_URL (read only by `prisma migrate`) uses that form.
+# DATABASE_URL and WORKER_DATABASE_URL use node-postgres's
+# verify-full and sslrootcert. DIRECT_URL uses the native Prisma migration
+# engine's sslmode=require and sslaccept=strict, with sslcert for the RDS CA.
 locals {
   rds_ca_bundle = "/etc/fabric/rds/global-bundle.pem"
   database_url = format(

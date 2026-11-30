@@ -1,5 +1,5 @@
 // Retired system STDIO servers are refused before a wrapper client is returned.
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mockGetMcpConfigById = vi.fn();
 
@@ -73,6 +73,63 @@ describe("createMcpClientForConfig — retired STDIO servers", () => {
 		vi.restoreAllMocks();
 		mockGetMcpConfigById.mockReset();
 	});
+
+	afterEach(() => {
+		vi.unstubAllEnvs();
+	});
+
+	it.each([
+		[
+			"playwright",
+			"Playwright",
+			"npx -y @playwright/mcp@0.0.76 --browser chromium --headless --no-sandbox --isolated",
+		],
+		[
+			"memory",
+			"Memory",
+			"npx -y @modelcontextprotocol/server-memory@1.0.0",
+		],
+		[
+			"everything",
+			"Everything",
+			"npx -y @modelcontextprotocol/server-everything@1.0.0",
+		],
+	])(
+		"refuses the retired system %s server without calling the wrapper",
+		async (key, name, command) => {
+			vi.stubEnv("MCP_STDIO_WRAPPER_URL", "http://localhost:3100");
+			mockGetMcpConfigById.mockResolvedValue(
+				stdioConfig(
+					{ key, name, command, isSystemProvided: true },
+					{ displayName: name },
+				),
+			);
+			const fetchSpy = vi
+				.spyOn(global, "fetch")
+				.mockImplementation(async () => {
+					throw new Error("Unexpected outbound request");
+				});
+
+			const error = await errorOf(
+				createMcpClientForConfig({
+					configId: "config_fetch",
+					userId: "user_a",
+					organizationId: "org_a",
+				}),
+			);
+
+			expect(error).toBeInstanceOf(McpClientError);
+			expect(error).toMatchObject({
+				code: "SERVER_UNAVAILABLE",
+				serverName: name,
+			});
+			expect((error as Error).message).toContain(
+				"Remove this connection in MCP Settings",
+			);
+			expect(fetchSpy).not.toHaveBeenCalled();
+			fetchSpy.mockRestore();
+		},
+	);
 
 	it.each(RETIRED_SYSTEM_MCP_SERVER_KEYS)(
 		"refuses the retired system %s server without calling the wrapper",

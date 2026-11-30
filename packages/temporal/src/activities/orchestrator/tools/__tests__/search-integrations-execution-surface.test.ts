@@ -167,7 +167,7 @@ describe("executionSurface: LOOM_CHAT", () => {
 				{ userId: "member-b" },
 				{
 					usageScope: "ORGANIZATION_SHARED",
-					NOT: { provider: { in: ["GITLAB"] } },
+					NOT: { provider: { in: ["GITLAB", "DROPBOX"] } },
 				},
 			],
 			isActive: true,
@@ -270,7 +270,7 @@ describe("default (planner) surface", () => {
 				{ userId: "u1" },
 				{
 					usageScope: "ORGANIZATION_SHARED",
-					NOT: { provider: { in: ["GITLAB"] } },
+					NOT: { provider: { in: ["GITLAB", "DROPBOX"] } },
 				},
 			],
 			isActive: true,
@@ -358,7 +358,7 @@ describe("default (planner) surface", () => {
 				{ userId: "u1" },
 				{
 					usageScope: "ORGANIZATION_SHARED",
-					NOT: { provider: { in: ["GITLAB"] } },
+					NOT: { provider: { in: ["GITLAB", "DROPBOX"] } },
 				},
 			],
 			isActive: true,

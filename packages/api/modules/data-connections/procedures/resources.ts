@@ -15,17 +15,22 @@ import {
 import { z } from "zod";
 import {
 	Permissions,
-	requirePermission,
+	requireInputOrgPermission,
 	resolveOrganizationId,
 	tenantProtectedProcedure,
 } from "../../../orpc/procedures";
 import { verifyOrganizationMembership } from "../../organizations/lib/membership";
+import { requireDataConnectionOwner } from "../lib/bound-sign-in";
 
 /**
  * List synced resources for a connection.
  */
 const listResourcesProcedure = tenantProtectedProcedure
-	.use(requirePermission(Permissions.ORG_DATA_CONNECTIONS_READ))
+	.use(
+		requireInputOrgPermission(Permissions.ORG_DATA_CONNECTIONS_READ, {
+			requireOrganization: true,
+		}),
+	)
 	.route({
 		method: "GET",
 		path: "/data-connections/:id/resources",
@@ -89,7 +94,11 @@ const listResourcesProcedure = tenantProtectedProcedure
  * Exclude a resource from syncing.
  */
 const excludeResourceProcedure = tenantProtectedProcedure
-	.use(requirePermission(Permissions.ORG_DATA_CONNECTIONS_MANAGE))
+	.use(
+		requireInputOrgPermission(Permissions.ORG_DATA_CONNECTIONS_MANAGE, {
+			requireOrganization: true,
+		}),
+	)
 	.route({
 		method: "POST",
 		path: "/data-connections/:id/resources/:externalId/exclude",
@@ -137,6 +146,8 @@ const excludeResourceProcedure = tenantProtectedProcedure
 			});
 		}
 
+		await requireDataConnectionOwner(connection, user.id);
+
 		// Update only syncStatus — preserve existing title/resourceType if record exists
 		const resource = await upsertSyncedResource({
 			connectionId: connection.id,
@@ -153,7 +164,11 @@ const excludeResourceProcedure = tenantProtectedProcedure
  * Re-include a previously excluded resource.
  */
 const includeResourceProcedure = tenantProtectedProcedure
-	.use(requirePermission(Permissions.ORG_DATA_CONNECTIONS_MANAGE))
+	.use(
+		requireInputOrgPermission(Permissions.ORG_DATA_CONNECTIONS_MANAGE, {
+			requireOrganization: true,
+		}),
+	)
 	.route({
 		method: "POST",
 		path: "/data-connections/:id/resources/:externalId/include",
@@ -201,6 +216,8 @@ const includeResourceProcedure = tenantProtectedProcedure
 			});
 		}
 
+		await requireDataConnectionOwner(connection, user.id);
+
 		// Update only syncStatus — preserve existing title/resourceType if record exists
 		const resource = await upsertSyncedResource({
 			connectionId: connection.id,
@@ -217,7 +234,11 @@ const includeResourceProcedure = tenantProtectedProcedure
  * Get the extracted text content of a synced resource.
  */
 const getResourceContentProcedure = tenantProtectedProcedure
-	.use(requirePermission(Permissions.ORG_DATA_CONNECTIONS_READ))
+	.use(
+		requireInputOrgPermission(Permissions.ORG_DATA_CONNECTIONS_READ, {
+			requireOrganization: true,
+		}),
+	)
 	.route({
 		method: "GET",
 		path: "/data-connections/:id/resources/:resourceId/content",

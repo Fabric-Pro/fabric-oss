@@ -1,6 +1,8 @@
 import { db, markPmSyncFailedUnlessPending } from "@repo/database";
 import {
 	GitLabPmOriginMismatchError,
+	getProjectPMServerKey,
+	isGitLabOfficialKey,
 	resolveProjectPMConfigForUser,
 } from "@repo/integrations/gitlab";
 import { logger } from "@repo/logs";
@@ -270,14 +272,20 @@ export async function enqueuePmSyncCore(
 		//      the UI badge stops lying about a sync that never happens.
 		const restPathSupportsItemType =
 			itemType === "story" || itemType === "bug";
-		const isGitLabProject =
-			project.projectManagementMcpServerId === "key:gitlab-official";
+		// The server id is a catalog row id or a `key:` sentinel. Read only
+		// when the REST path is in question.
+		const isGitLabProject = async () =>
+			isGitLabOfficialKey(
+				await getProjectPMServerKey(
+					project.projectManagementMcpServerId,
+				),
+			);
 
 		let mcpConfigIdForWorkflow: string | null;
 		if (!project.projectManagementMcpConfigId) {
 			// Project never had a per-user MCP wired — original GitLab REST
 			// fallback path. Anything else here = unconfigured PM tool.
-			if (isGitLabProject && restPathSupportsItemType) {
+			if (restPathSupportsItemType && (await isGitLabProject())) {
 				mcpConfigIdForWorkflow = null;
 			} else {
 				return { enqueued: false, reason: "no-pm-config" };
@@ -307,7 +315,7 @@ export async function enqueuePmSyncCore(
 			}
 			if (userMcpConfig?.enabled) {
 				mcpConfigIdForWorkflow = userMcpConfig.id;
-			} else if (isGitLabProject && restPathSupportsItemType) {
+			} else if (restPathSupportsItemType && (await isGitLabProject())) {
 				// User has no resolvable GitLab MCP, but the project does have
 				// GitLab configured — route through REST so the approval still
 				// reaches GitLab without forcing every approver to set up their

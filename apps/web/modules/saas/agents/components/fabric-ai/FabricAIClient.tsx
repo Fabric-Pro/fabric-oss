@@ -81,6 +81,12 @@ const OrchestratorConfigPanel = dynamic(
 );
 
 import { buildInstanceSystemPrompt } from "@saas/agent-templates/lib/build-instance-system-prompt";
+import {
+	CrossProjectAttachmentPicker,
+	CrossProjectDraftInput,
+	CrossProjectDraftResult,
+	useCrossProjectDraftSession,
+} from "@saas/agents/components/FabricChat/CrossProjectDraft";
 import { ProjectAttachmentPanel } from "@saas/agents/components/FabricChat/ProjectAttachmentPanel";
 import {
 	type WorkspaceFile,
@@ -2266,6 +2272,54 @@ function FabricChatContent({
 			isAgentInstance: isAgentInstanceMode,
 		}) && !(activeConversation && !activeConversation.isOwn);
 
+	const crossProject = useCrossProjectDraftSession(
+		organizationId ?? null,
+		JSON.stringify([
+			conversationIdFromUrl,
+			activeConversationId,
+			chatInstanceKey,
+			instanceId,
+		]),
+	);
+	const crossProjectScope = useRef(crossProject.scope);
+	crossProjectScope.current = crossProject.scope;
+	const restorePending =
+		isInstanceLoading ||
+		isInitialChatRestorePending({
+			initialId: initialConversationId,
+			requestedId: conversationIdFromUrl,
+			conversation: activeConversation,
+			engineReady: conversationEngine !== null,
+		});
+	const canAttachCrossProject =
+		!restorePending &&
+		(!activeConversationId || activeConversation?.isOwn === true) &&
+		!instanceToolConfig?.boundProjectId;
+	const showCrossProjectInPanel =
+		chrome.showControlDeck && sidebarOpen && activeTab === "projects";
+	const picker = canAttachCrossProject && (
+		<CrossProjectAttachmentPicker
+			session={crossProject}
+			disabled={isChatStreaming || deepResearchStream.isLoading}
+			onUseSingleProject={async (projectId) => {
+				if (activeConversationId) {
+					await orpcClient.projects.conversations.attach({
+						conversationId: activeConversationId,
+						projectId,
+						organizationId: organizationId ?? null,
+					});
+					void queryClient.invalidateQueries({
+						queryKey: ["projects", "conversations", "getProject"],
+					});
+				}
+				if (crossProjectScope.current === crossProject.scope) {
+					dispatchFrameOrigin({ type: "clear" });
+					setPendingProjectId(projectId);
+				}
+			}}
+		/>
+	);
+
 	return (
 		<div className="flex h-full bg-background">
 			{sidebarOpen && isCompactViewport && (
@@ -2586,16 +2640,22 @@ function FabricChatContent({
 									</div>
 								)}
 
-								{activeTab === "projects" && (
-									<ProjectAttachmentPanel
-										conversationId={
-											activeConversationId || null
-										}
-										organizationId={organizationId}
-										onProjectChange={setPendingProjectId}
-										selectedProjectId={pendingProjectId}
-									/>
-								)}
+								{activeTab === "projects" &&
+									(crossProject.active ? (
+										<div className="p-3">{picker}</div>
+									) : (
+										<ProjectAttachmentPanel
+											conversationId={
+												activeConversationId || null
+											}
+											organizationId={organizationId}
+											onProjectChange={
+												setPendingProjectId
+											}
+											selectedProjectId={pendingProjectId}
+											crossProjectPicker={picker}
+										/>
+									))}
 
 								{activeTab === "frames" && (
 									<FramesPanel
@@ -2728,6 +2788,7 @@ function FabricChatContent({
 						<h1 className="text-[13px] font-semibold leading-none text-foreground">
 							{agentInstanceName || "Genie"}
 						</h1>
+						{!showCrossProjectInPanel && picker}
 					</div>
 					<div className="ml-auto flex shrink-0 items-center gap-1.5">
 						{/* New run button */}
@@ -2808,7 +2869,7 @@ function FabricChatContent({
 							}
 						/>
 
-						{uiMode === "advanced" && (
+						{uiMode === "advanced" && !crossProject.active && (
 							<>
 								{/* Agent Mode Toggle — Databricks segmented pills */}
 								<TooltipProvider>
@@ -3122,13 +3183,7 @@ function FabricChatContent({
 				)}
 				{/* Chat Area */}
 				<div className="flex-1 min-h-0">
-					{isInstanceLoading ||
-					isInitialChatRestorePending({
-						initialId: initialConversationId,
-						requestedId: conversationIdFromUrl,
-						conversation: activeConversation,
-						engineReady: conversationEngine !== null,
-					}) ? (
+					{restorePending ? (
 						<ChatRestoreLoading />
 					) : activeConversation && !activeConversation.isOwn ? (
 						/* A conversation another person shared: read-only, with
@@ -3139,6 +3194,27 @@ function FabricChatContent({
 							engine={readerEngine}
 							onContinue={handleContinuedChat}
 						/>
+					) : crossProject.active ? (
+						<div className="flex h-full flex-col">
+							<div className="min-h-0 flex-1 overflow-y-auto">
+								<CrossProjectDraftResult
+									session={crossProject}
+								/>
+							</div>
+							{canAttachCrossProject ? (
+								<div className="px-4 pb-4">
+									<CrossProjectDraftInput
+										key={crossProject.scope}
+										session={crossProject}
+									/>
+								</div>
+							) : (
+								<p role="status" className="px-4 pb-4 text-sm">
+									Multi-project context is unavailable for
+									this chat.
+								</p>
+							)}
+						</div>
 					) : deepResearchEnabled ? (
 						/* Deep Research Mode: Temporal workflow with parallel sub-agents
 						   - Decomposes query into sub-tasks

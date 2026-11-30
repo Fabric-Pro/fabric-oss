@@ -133,10 +133,34 @@ export async function failTimeSuggestionRun(params: {
 	return count > 0;
 }
 
+/**
+ * Record whether a run read the member's calendar. A compare-and-set on
+ * GENERATING, like the other run writes. Set on every attempt that tried,
+ * so a retried collection that did read the calendar clears an earlier
+ * failure.
+ */
+export async function setTimeSuggestionRunCalendarUnavailable(params: {
+	runId: string;
+	organizationId: string;
+	userId: string;
+	calendarUnavailable: boolean;
+}): Promise<void> {
+	await db.timeSuggestionRun.updateMany({
+		where: {
+			id: params.runId,
+			organizationId: params.organizationId,
+			userId: params.userId,
+			status: "GENERATING",
+		},
+		data: { calendarUnavailable: params.calendarUnavailable },
+	});
+}
+
 export interface TimeSuggestionRunState {
 	id: string;
 	status: TimeSuggestionRunStatus;
 	createdCount: number;
+	calendarUnavailable: boolean;
 	startedAt: Date;
 	finishedAt: Date | null;
 }
@@ -155,6 +179,7 @@ export async function getLatestTimeSuggestionRun(params: {
 			id: true,
 			status: true,
 			createdCount: true,
+			calendarUnavailable: true,
 			startedAt: true,
 			finishedAt: true,
 		},
@@ -235,6 +260,7 @@ export interface TimeSuggestionEvidenceValues {
 	occurredAt: Date;
 	startAt: Date | null;
 	endAt: Date | null;
+	linkedMeetingId: string | null;
 }
 
 /** A suggestion as generation decided it. */
@@ -343,6 +369,7 @@ export interface TimeSuggestionEvidenceRow {
 	occurredAt: Date;
 	startAt: Date | null;
 	endAt: Date | null;
+	linkedMeetingId: string | null;
 }
 
 export interface TimeSuggestionRow {
@@ -389,7 +416,13 @@ const timeSuggestionSelect = {
 	createdAt: true,
 	project: { select: { name: true } },
 	evidence: {
-		select: { kind: true, occurredAt: true, startAt: true, endAt: true },
+		select: {
+			kind: true,
+			occurredAt: true,
+			startAt: true,
+			endAt: true,
+			linkedMeetingId: true,
+		},
 		orderBy: { occurredAt: "asc" },
 	},
 } as const;

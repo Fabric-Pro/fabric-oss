@@ -5,6 +5,37 @@ import { MockActivityEnvironment } from "@temporalio/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { expectPrivateCodeIndexPath } from "./helpers/code-index-privacy";
 
+const credentials = vi.hoisted(() => ({
+	project: vi.fn(),
+	repo: vi.fn(),
+	member: vi.fn(),
+	github: vi.fn(),
+	fresh: vi.fn(),
+	refresh: vi.fn(),
+	markReauth: vi.fn(),
+}));
+
+vi.mock("@repo/database", async (original) => ({
+	...(await original<typeof import("@repo/database")>()),
+	db: {
+		project: { findUnique: credentials.project },
+		projectRepositoryIntegration: { findUnique: credentials.repo },
+	},
+	isOrganizationMember: credentials.member,
+}));
+
+vi.mock("@repo/integrations/github", async (original) => ({
+	...(await original<typeof import("@repo/integrations/github")>()),
+	getGitHubAccessToken: credentials.github,
+}));
+
+vi.mock("@repo/integrations/repo-auth", async (original) => ({
+	...(await original<typeof import("@repo/integrations/repo-auth")>()),
+	resolveFreshRepoToken: credentials.fresh,
+	forceReExchangeRepoCredentials: credentials.refresh,
+	markRepoReauthRequired: credentials.markReauth,
+}));
+
 // The clone is host-local temp (`os.tmpdir()/fabric-code-index-<runId>`). When
 // clone, secret scan and walk were separate activities, Temporal could run the
 // scan or walk on a different worker host than the clone, where the directory
@@ -164,7 +195,6 @@ function cloneInput(changedFiles?: string[]) {
 	return {
 		repositoryUrl: "https://github.com/example-org/example-repo",
 		branch: "main",
-		token: "example-token",
 		provider: "GITHUB" as const,
 		workflowRunId: runId,
 		projectId: "proj-1",
@@ -174,7 +204,27 @@ function cloneInput(changedFiles?: string[]) {
 	};
 }
 
+const connected = {
+	projectId: "proj-1",
+	project: { organizationId: "org-1" },
+	repositoryUrl: "https://github.com/example-org/example-repo",
+	provider: "GITHUB",
+};
+const legacy = {
+	organizationId: "org-1",
+	repositoryUrl: connected.repositoryUrl,
+};
+
 beforeEach(() => {
+	for (const mock of Object.values(credentials)) {
+		mock.mockReset();
+	}
+	credentials.repo.mockResolvedValue(connected);
+	credentials.project.mockResolvedValue(legacy);
+	credentials.member.mockResolvedValue(true);
+	credentials.github.mockResolvedValue("example-token");
+	credentials.fresh.mockResolvedValue({ token: "example-token" });
+	credentials.refresh.mockResolvedValue({ refreshed: false });
 	temporary.root = fs.mkdtempSync(
 		path.join(os.tmpdir(), "fabric-code-index-test-"),
 	);
@@ -399,6 +449,229 @@ describe("clone credentials", () => {
 			});
 		}
 		expect(JSON.stringify(out)).not.toContain("example-token");
+	});
+
+	const perRepoInput = () => ({
+		...cloneInput(),
+		integrationId: "example-integration",
+	});
+	const refused = {
+		type: "CODE_INDEX_REPOSITORY_NOT_AUTHORIZED",
+		nonRetryable: true,
+	};
+
+	it.each([
+		["an absent integration", null],
+		[
+			"an integration of another project",
+			{ ...connected, projectId: "other-project" },
+		],
+		[
+			"an integration in another organization",
+			{ ...connected, project: { organizationId: "other-org" } },
+		],
+		[
+			"a different integration destination",
+			{
+				...connected,
+				repositoryUrl: "https://github.com/example-org/other",
+			},
+		],
+	])("refuses %s before reading credentials", async (_name, repo) => {
+		credentials.repo.mockResolvedValue(repo);
+		await expect(
+			runActivity(prepareRepositoryActivity, perRepoInput()),
+		).rejects.toMatchObject(refused);
+		expect(credentials.fresh).not.toHaveBeenCalled();
+		expect(credentials.github).not.toHaveBeenCalled();
+		expect(gitControl.urls).toEqual([]);
+	});
+
+	it.each([
+		["an absent project", null],
+		[
+			"a legacy project in another organization",
+			{ ...legacy, organizationId: "other-org" },
+		],
+		[
+			"a different legacy destination",
+			{
+				...legacy,
+				repositoryUrl: "https://github.com/example-org/other",
+			},
+		],
+	])(
+		"refuses %s before reading the person's credential",
+		async (_name, project) => {
+			credentials.project.mockResolvedValue(project);
+			await expect(
+				runActivity(prepareRepositoryActivity, cloneInput()),
+			).rejects.toMatchObject(refused);
+			expect(credentials.member).not.toHaveBeenCalled();
+			expect(credentials.github).not.toHaveBeenCalled();
+			expect(gitControl.urls).toEqual([]);
+		},
+	);
+
+	it.each(["projectId", "organizationId", "userId"] as const)(
+		"refuses a legacy input without %s",
+		async (key) => {
+			if (key === "organizationId") {
+				credentials.project.mockResolvedValue({
+					...legacy,
+					organizationId: null,
+				});
+			}
+			await expect(
+				runActivity(prepareRepositoryActivity, {
+					...cloneInput(),
+					[key]: key === "organizationId" ? null : undefined,
+				}),
+			).rejects.toMatchObject(refused);
+			expect(credentials.github).not.toHaveBeenCalled();
+			expect(gitControl.urls).toEqual([]);
+		},
+	);
+
+	const usernameUrl = new URL("https://github.com/example-org/example-repo");
+	usernameUrl.username = "example-user";
+	const passwordUrl = new URL("https://github.com/example-org/example-repo");
+	passwordUrl.password = "example-password";
+
+	it.each([
+		"http://github.com/example-org/example-repo",
+		usernameUrl.href,
+		passwordUrl.href,
+		"https://github.com/example-org/example-repo?token=example",
+		"https://github.com/example-org/example-repo#example",
+		"not a URL",
+	])(
+		"refuses unsafe clone URL %s before reading credentials",
+		async (repositoryUrl) => {
+			credentials.repo.mockResolvedValue({ ...connected, repositoryUrl });
+			await expect(
+				runActivity(prepareRepositoryActivity, {
+					...perRepoInput(),
+					repositoryUrl,
+				}),
+			).rejects.toMatchObject(refused);
+			expect(credentials.fresh).not.toHaveBeenCalled();
+			expect(gitControl.urls).toEqual([]);
+		},
+	);
+
+	it("refuses a legacy repository with an unsupported provider", async () => {
+		const repositoryUrl = "https://example.com/example-org/example-repo";
+		credentials.project.mockResolvedValue({ ...legacy, repositoryUrl });
+		await expect(
+			runActivity(prepareRepositoryActivity, {
+				...cloneInput(),
+				repositoryUrl,
+			}),
+		).rejects.toMatchObject(refused);
+		expect(credentials.member).not.toHaveBeenCalled();
+		expect(gitControl.urls).toEqual([]);
+	});
+
+	it("refuses a starting user who no longer belongs to the legacy project's organization", async () => {
+		credentials.member.mockResolvedValue(false);
+		await expect(
+			runActivity(prepareRepositoryActivity, cloneInput()),
+		).rejects.toMatchObject(refused);
+		expect(credentials.member).toHaveBeenCalledWith("user-1", "org-1");
+		expect(credentials.github).not.toHaveBeenCalled();
+		expect(gitControl.urls).toEqual([]);
+	});
+
+	it.each([false, true])(
+		"fails without a current credential even with an old inline token (integration: %s)",
+		async (perRepo) => {
+			credentials.fresh.mockResolvedValue({ token: null });
+			credentials.github.mockResolvedValue(null);
+			await expect(
+				runActivity(prepareRepositoryActivity, {
+					...(perRepo ? perRepoInput() : cloneInput()),
+					token: "example-old-token",
+				}),
+			).rejects.toMatchObject({
+				type: "CODE_INDEX_REPOSITORY_TOKEN_MISSING",
+				message: "No repository token available",
+				nonRetryable: true,
+			});
+			expect(gitControl.urls).toEqual([]);
+		},
+	);
+
+	it("accepts an old workflow's inline token field and clones with the current credential", async () => {
+		await runActivity(prepareRepositoryActivity, {
+			...perRepoInput(),
+			token: "example-old-token",
+		});
+		expect(credentials.fresh).toHaveBeenCalledWith({
+			integrationId: "example-integration",
+			projectId: "proj-1",
+			organizationId: "org-1",
+			userId: "user-1",
+			expectedRepository: {
+				url: connected.repositoryUrl,
+				organizationId: "org-1",
+			},
+		});
+		expect(JSON.stringify(gitControl.envs)).toContain(
+			Buffer.from("x-access-token:example-token").toString("base64"),
+		);
+		expect(JSON.stringify(gitControl.envs)).not.toContain(
+			Buffer.from("x-access-token:example-old-token").toString("base64"),
+		);
+	});
+
+	it("re-exchanges and retries once on a connected repo's git auth failure", async () => {
+		credentials.refresh.mockResolvedValue({ refreshed: true });
+		credentials.fresh
+			.mockResolvedValueOnce({ token: "example-before-refresh" })
+			.mockResolvedValueOnce({ token: "example-after-refresh" });
+		gitControl.afterClone = async () => {
+			if (gitControl.urls.length === 1) {
+				throw new Error("Authentication failed");
+			}
+		};
+		await runActivity(prepareRepositoryActivity, perRepoInput());
+		expect(gitControl.urls).toHaveLength(2);
+		expect(credentials.refresh).toHaveBeenCalledTimes(1);
+		expect(credentials.fresh).toHaveBeenCalledTimes(2);
+		expect(credentials.markReauth).not.toHaveBeenCalled();
+	});
+
+	it("marks a connected repo for reauthentication after git refuses the token", async () => {
+		gitControl.afterClone = async () => {
+			throw new Error("Authentication failed");
+		};
+		await expect(
+			runActivity(prepareRepositoryActivity, perRepoInput()),
+		).rejects.toMatchObject({
+			type: "REAUTH_REQUIRED",
+			nonRetryable: true,
+		});
+		expect(credentials.markReauth).toHaveBeenCalledWith(
+			expect.objectContaining({ integrationId: "example-integration" }),
+		);
+	});
+
+	it("redacts raw and Basic tokens and drops the cause of a git error", async () => {
+		const basic = Buffer.from("x-access-token:example-token").toString(
+			"base64",
+		);
+		gitControl.logError = new Error(
+			`git failed: example-token Basic ${basic}`,
+			{
+				cause: new Error("example-token"),
+			},
+		);
+		const attempt = runActivity(prepareRepositoryActivity, cloneInput());
+		await expect(attempt).rejects.toThrow(
+			"git failed: [REDACTED] Basic [REDACTED]",
+		);
+		await expect(attempt).rejects.not.toHaveProperty("cause");
 	});
 });
 

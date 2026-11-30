@@ -268,6 +268,69 @@ describe("BacklogChangeProposal — possible duplicates", () => {
 		expect(change.structurePreserved).toBe(true);
 	});
 
+	it("leaves approval in Create mode when the reviewer does not choose the suggested merge", async () => {
+		const user = userEvent.setup();
+		const previewCalls = h.previewEnrichment.mock.calls.length;
+		const match: ProposalDuplicateMatch = {
+			...STORY_MATCH,
+			recommendation: {
+				action: "merge",
+				foundation: "match",
+				rationale:
+					"The item contributes scope and the ticket has acceptance criteria.",
+			},
+		};
+		const { onApproveItem } = renderWithFlags(new Map([[0, [match]]]));
+
+		expect(
+			within(noteFor("Alpha")).getByText(
+				"Merge this item (“Alpha”) into F-12 “Export throttling”",
+			),
+		).toBeVisible();
+		expect(onApproveItem).not.toHaveBeenCalled();
+		expect(h.previewEnrichment).toHaveBeenCalledTimes(previewCalls);
+
+		await user.click(screen.getByRole("button", { name: "Approve Alpha" }));
+
+		expect(onApproveItem).toHaveBeenCalledOnce();
+		expect(onApproveItem.mock.calls[0]?.[0]).toMatchObject({
+			action: "create",
+		});
+		expect(h.previewEnrichment).toHaveBeenCalledTimes(previewCalls);
+	});
+
+	it("keeps the duplicate and its options when the reviewed item type changes", async () => {
+		const user = userEvent.setup();
+		const match: ProposalDuplicateMatch = {
+			...STORY_MATCH,
+			recommendation: {
+				action: "retain",
+				foundation: "match",
+				rationale: "The matched candidate adds acceptance criteria.",
+			},
+		};
+		renderWithFlags(new Map([[0, [match]]]));
+
+		expect(
+			within(noteFor("Alpha")).getByText("Suggested resolution"),
+		).toBeVisible();
+		const kind = screen.getByRole("radiogroup", {
+			name: 'Work item type for "Alpha"',
+		});
+		await user.click(within(kind).getByRole("radio", { name: "Bug" }));
+
+		const note = within(noteFor("Alpha"));
+		expect(
+			note.queryByText("Suggested resolution"),
+		).not.toBeInTheDocument();
+		expect(note.getByText("91% similar")).toBeVisible();
+		expect(
+			note.getByRole("button", {
+				name: "Enrich F-12 with Alpha instead of creating a new ticket",
+			}),
+		).toBeEnabled();
+	});
+
 	it("holds back approval until the merge into the matched ticket is read", async () => {
 		const user = userEvent.setup();
 		h.previewEnrichment.mockImplementationOnce(() => new Promise(() => {}));
@@ -322,14 +385,14 @@ describe("BacklogChangeProposal — possible duplicates", () => {
 		).toEqual([
 			"Merge the matched item Charlie into Bravo",
 			"Move the matched item Charlie to Rejected",
-			"Open the proposal with Bravo again",
+			"Open the proposal with item 1 of the matched proposal (“Bravo again”)",
 			"Merge the matched item Bravo again into Bravo",
 			"Move the matched item Bravo again to Rejected",
 		]);
 
 		await user.click(
 			within(note).getByRole("button", {
-				name: "Open the proposal with Bravo again",
+				name: "Open the proposal with item 1 of the matched proposal (“Bravo again”)",
 			}),
 		);
 

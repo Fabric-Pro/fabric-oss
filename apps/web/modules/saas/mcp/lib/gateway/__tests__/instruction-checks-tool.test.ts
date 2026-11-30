@@ -6,9 +6,8 @@
  * credential, project access and the published version on its own authority;
  * it only COMPARES what the caller reports (a lock digest, the names of
  * variables that are set); and everything on the developer's machine comes
- * back `skip`. Arguments are validated in the handler, because the gateway
- * does not enforce a tool's `inputSchema`, and no refusal echoes the value it
- * refused — `presentVariables` is meant to carry names, and a caller that
+ * back `skip`. Rejections omit argument values. `presentVariables` is meant to
+ * carry names, and a caller that
  * sends `NAME=value` by mistake must not see the value copied back.
  *
  * `@repo/database`, `@repo/storage` and `@repo/config` are mocked — the
@@ -319,7 +318,7 @@ describe("argument validation", () => {
 		});
 		expect(notString.isError).toBe(true);
 		expect(JSON.parse(text(notString)).error).toContain(
-			"presentVariables[1]",
+			"Invalid arguments: data/presentVariables/1 must be string",
 		);
 	});
 
@@ -327,7 +326,7 @@ describe("argument validation", () => {
 		const r = await run({ projectId: PROJECT, presentVariables: null });
 		expect(r.isError).toBe(true);
 		expect(JSON.parse(text(r)).error).toBe(
-			"presentVariables must be an array of environment variable names.",
+			"Invalid arguments: data/presentVariables must be array",
 		);
 		expect(m.getProjectAccessContext).not.toHaveBeenCalled();
 	});

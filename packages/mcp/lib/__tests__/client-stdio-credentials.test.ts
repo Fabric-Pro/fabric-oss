@@ -1003,15 +1003,9 @@ describe("API key STDIO credentials", () => {
 });
 
 it.each([
-	["Memory", "npx -y @modelcontextprotocol/server-memory@1.0.0"],
-	["Everything", "npx -y @modelcontextprotocol/server-everything@1.0.0"],
 	[
 		"Sequential Thinking",
 		"npx -y @modelcontextprotocol/server-sequential-thinking@1.0.0",
-	],
-	[
-		"Playwright",
-		"npx -y @playwright/mcp@0.0.76 --browser chromium --headless --no-sandbox --isolated",
 	],
 	["Google Drive", "npx -y @modelcontextprotocol/server-gdrive@2025.1.14"],
 ])(

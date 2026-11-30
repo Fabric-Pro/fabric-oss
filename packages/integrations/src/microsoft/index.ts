@@ -51,6 +51,7 @@ import {
 	getRecordingTranscriptContent,
 	listRecordingTranscripts,
 } from "./stream-transcript";
+import { refreshMicrosoftToken, type TokenCredentials } from "./token-refresh";
 
 export { TEAMS_TOOL_LIMITS } from "./config/limits";
 // Re-export the not-connected classifier so consumers that only need to
@@ -97,13 +98,6 @@ export {
 // Re-exported so the transcript-sync activity can tell a channel meeting from an
 // ordinary one before deciding whether the recording fallback is worth trying.
 export { extractChannelThreadId } from "./stream-transcript";
-
-interface TokenCredentials {
-	access_token: string;
-	refresh_token?: string;
-	expires_in?: number;
-	token_type?: string;
-}
 
 // Module-level refresh lock to prevent concurrent token refresh races.
 // When multiple concurrent requests hit a 401, only the first one refreshes
@@ -410,78 +404,6 @@ function parseVttToStructured(
 	}
 
 	return entries;
-}
-
-/**
- * Resource to redeem the refresh token against.
- *
- * **Always send a scope.** A refresh token here is multi-resource, and a
- * redemption that omits `scope` is issued against whichever resource was
- * redeemed last — so once the channel-recording fallback in
- * `stream-transcript.ts` takes a SharePoint token, every later Graph refresh
- * silently comes back with `aud` = SharePoint and Graph answers 401
- * `InvalidAuthenticationToken` ("Invalid audience"). The retry re-mints the same
- * wrong token, so the connection never recovers on its own (Fizzy #2311).
- *
- * `.default` costs nothing: the scope pins the *resource* only and does not
- * narrow the grant — asking for a single scope still returns every consented
- * one.
- */
-const GRAPH_DEFAULT_SCOPE = "https://graph.microsoft.com/.default";
-
-/**
- * Refresh Microsoft OAuth access token using refresh token.
- * Returns the new token response or throws if refresh fails.
- */
-async function refreshMicrosoftToken(
-	refreshToken: string,
-): Promise<TokenCredentials> {
-	const clientId = process.env.MICROSOFT_GRAPH_CLIENT_ID;
-	const clientSecret = process.env.MICROSOFT_GRAPH_CLIENT_SECRET;
-
-	if (!clientId || !clientSecret) {
-		throw new Error(
-			"Microsoft Graph OAuth not configured. Missing MICROSOFT_GRAPH_CLIENT_ID or MICROSOFT_GRAPH_CLIENT_SECRET.",
-		);
-	}
-
-	console.log("[MicrosoftTeams] Refreshing expired access token...");
-
-	const response = await microsoftFetch(
-		"https://login.microsoftonline.com/common/oauth2/v2.0/token",
-		{
-			method: "POST",
-			headers: {
-				"Content-Type": "application/x-www-form-urlencoded",
-			},
-			body: new URLSearchParams({
-				client_id: clientId,
-				client_secret: clientSecret,
-				refresh_token: refreshToken,
-				grant_type: "refresh_token",
-				scope: GRAPH_DEFAULT_SCOPE,
-			}),
-		},
-	);
-
-	if (!response.ok) {
-		const error = await response.text();
-		console.error("[MicrosoftTeams] Token refresh failed:", error);
-		throw new Error(
-			`Failed to refresh Microsoft token: ${response.status} - ${error}`,
-		);
-	}
-
-	const raw = await response.json();
-	if (!raw?.access_token || typeof raw.access_token !== "string") {
-		throw new Error(
-			"Invalid token response from Microsoft: missing access_token",
-		);
-	}
-	const tokens = raw as TokenCredentials;
-	console.log("[MicrosoftTeams] Successfully refreshed access token");
-
-	return tokens;
 }
 
 /**

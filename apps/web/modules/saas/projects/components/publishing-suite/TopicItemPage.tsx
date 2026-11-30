@@ -53,6 +53,7 @@ import {
 	readPlanningAnalysis,
 } from "./planning-analysis-content";
 import { SimpleTopicView } from "./SimpleTopicView";
+import { SupportingAssets } from "./SupportingAssets";
 import type { TopicAssistantContext } from "./TopicAssistant";
 import { TopicBlockers } from "./TopicBlockers";
 import { TopicDecisionLog } from "./TopicDecisionLog";
@@ -1955,6 +1956,12 @@ export function TopicItemPage({
 					/>
 				</Tabs>
 			</div>
+			<SupportingAssets
+				scope={{ projectId, organizationId, topicId }}
+				canEdit={canEdit}
+				analysis={analysisDocument}
+				drafts={draftsQuery.data?.drafts ?? []}
+			/>
 
 			{/* The editors behind `TopicDetails`' two affordances. Mounted only
 			    for an editor: the controls that open them are themselves

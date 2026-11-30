@@ -215,6 +215,31 @@ describe("ParlumePage questions asked on the page", () => {
 		);
 	});
 
+	it("replaces the composer with why in a notes-only session", async () => {
+		mocks.listSessions.mockResolvedValue(
+			page([liveSession({ mode: "NOTES" })]),
+		);
+		showPage(true);
+
+		expect(
+			await screen.findByText(
+				"Parlume is only taking notes in this meeting, so it does not answer requests.",
+			),
+		).toBeInTheDocument();
+		expect(screen.queryByLabelText("Ask Parlume here")).toBeNull();
+	});
+
+	it("keeps the composer in a listen session", async () => {
+		mocks.listSessions.mockResolvedValue(
+			page([liveSession({ mode: "LISTEN" })]),
+		);
+		showPage(true);
+
+		expect(
+			await screen.findByLabelText("Ask Parlume here"),
+		).toBeInTheDocument();
+	});
+
 	it("gives a project viewer no composer", async () => {
 		showPage(false);
 
@@ -268,6 +293,35 @@ describe("ParlumePage suggestion buttons", () => {
 		expect(
 			await list.findByText("No suggestions yet."),
 		).toBeInTheDocument();
+	});
+
+	it("offers no Say in meeting in a listen session, which never speaks, and keeps Dismiss", async () => {
+		mocks.listSessions.mockResolvedValue(
+			page([liveSession({ suggestionsEnabled: true, mode: "LISTEN" })]),
+		);
+		mocks.suggestions.mockResolvedValue({ items: [suggestion()] });
+		showPage(true);
+
+		const list = within(await suggestionsSection());
+		expect(
+			await list.findByRole("button", { name: "Dismiss" }),
+		).toBeEnabled();
+		expect(
+			list.queryByRole("button", { name: "Say in meeting" }),
+		).toBeNull();
+	});
+
+	it("shows no suggestions in a notes-only session, even with its switch on", async () => {
+		mocks.listSessions.mockResolvedValue(
+			page([liveSession({ suggestionsEnabled: true, mode: "NOTES" })]),
+		);
+		showPage(true);
+
+		await screen.findByText("Live in meeting");
+		expect(
+			screen.queryByRole("heading", { name: "Suggestions" }),
+		).toBeNull();
+		expect(mocks.suggestions).not.toHaveBeenCalled();
 	});
 
 	it("turns Say in meeting off while a guest is in the meeting", async () => {

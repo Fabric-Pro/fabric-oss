@@ -93,7 +93,7 @@ async function start(
 		resource,
 		scopes: isProjectBound
 			? OAUTH_SCOPES.filter((scope) => !scope.startsWith("agents:"))
-			: OAUTH_SCOPES,
+			: OAUTH_SCOPES.filter((scope) => scope !== "dashboard:read"),
 	});
 	const authorization =
 		method === "GET"

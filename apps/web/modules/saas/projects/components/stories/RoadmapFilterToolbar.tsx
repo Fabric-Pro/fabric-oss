@@ -28,18 +28,8 @@ export type RoadmapFilterToolbarProps = {
 	onToggleBodyMatches?: () => void;
 	/** Reveal the hidden matches (activates the Show-hidden eye toggle). */
 	onShowHidden?: () => void;
-	/** AI (semantic) search mode toggle — rendered beside the search input.
-	 * Omitted when the feature flag is off. */
-	aiMode?: boolean;
-	onToggleAiMode?: () => void;
-	aiSearching?: boolean;
-	aiSearchError?: boolean;
-	/** Partial-warm coverage note for AI search (null when fully warmed). */
-	aiCoverageNote?: string | null;
-	/** AI mode matched nothing semantic — keyword results are shown instead. */
-	aiFallbackNote?: string | null;
-	aiQueryTooShort?: boolean;
-	aiMinQueryLength?: number;
+	/** Opens the AI search thread seeded with the current search box text. */
+	onOpenAiSearch?: (query: string) => void;
 	projectId: string;
 	organizationId: string | null;
 	initiativesEnabled?: boolean;
@@ -63,14 +53,7 @@ export function RoadmapFilterToolbar({
 	bodyMatchesShown = false,
 	onToggleBodyMatches,
 	onShowHidden,
-	aiMode,
-	onToggleAiMode,
-	aiSearching,
-	aiSearchError,
-	aiCoverageNote,
-	aiFallbackNote,
-	aiQueryTooShort,
-	aiMinQueryLength,
+	onOpenAiSearch,
 	projectId,
 	organizationId,
 	initiativesEnabled,
@@ -140,14 +123,7 @@ export function RoadmapFilterToolbar({
 			bodyMatchesShown={bodyMatchesShown}
 			onToggleBodyMatches={onToggleBodyMatches}
 			onShowHidden={onShowHidden}
-			aiMode={aiMode}
-			onToggleAiMode={onToggleAiMode}
-			aiSearching={aiSearching}
-			aiSearchError={aiSearchError}
-			aiCoverageNote={aiCoverageNote}
-			aiFallbackNote={aiFallbackNote}
-			aiQueryTooShort={aiQueryTooShort}
-			aiMinQueryLength={aiMinQueryLength}
+			onOpenAiSearch={onOpenAiSearch}
 			searchValue={searchDraft}
 			onSearchValueChange={setSearchDraft}
 			moreExpanded={moreExpanded}

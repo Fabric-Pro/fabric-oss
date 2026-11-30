@@ -385,6 +385,20 @@ Improve results by attaching:
 - **Projects** — Previous project documents
 - **Specific files** — Upload directly
 
+#### Draft from multiple projects
+
+If the preview is enabled for your organization, select **Attach multiple projects** in the chat header or **Projects** panel. Select two to six projects you can read, then select **Apply project selection**. Send your request from the chat composer.
+
+The attached projects stay selected as you send requests in the active chat. This read-only mode uses project documents, project context, and linked Workspace documents that you can access. The response shows each project's source status. Drafts stay out of saved conversation history.
+
+Use **Edit project context** to change which projects the next request can use. Fabric checks project access on each request. To return to ordinary chat, select one project and apply the selection, or select **Clear multi-project context** to restore the previous attachment.
+
+The REST API lists eligible projects with `GET /api/v1/contexts/cross-project-draft/sources` and generates a draft with `POST /api/v1/contexts/cross-project-draft`. The SDK exposes `contexts.listCrossProjectDraftSources` and `contexts.generateCrossProjectDraft`. The CLI exposes `fabric context cross-project list` and `fabric context cross-project draft`.
+
+Use the hosted MCP Gateway for `fabric_list_cross_project_draft_sources` and `fabric_generate_cross_project_draft`. API credentials need `projects:read` to list and also need `workspaces:read` to draft. Each request checks the credential creator's current access. The preview requires an enrolled organization. Project-bound credentials, default CLI browser sign-ins, and the standalone SDK MCP adapter are outside this preview.
+
+The MCP tools return their results directly, including when the caller requests durable execution. The gateway does not save a result or create a durable receipt for these tools.
+
 ## Workflow Visualization
 
 Watch your workflow execute in real-time:

@@ -1001,6 +1001,7 @@ describe("startExistingSetupProcedure — GitHub and GitLab auto-populate", () =
 		mockRepoIntegrationFindMany.mockResolvedValue([
 			{
 				roleTag: "Legacy",
+				repositoryUrl: "https://github.com/my-org/existing-legacy-repo",
 				repositoryOwner: "my-org",
 				repositoryName: "existing-legacy-repo",
 			},
@@ -2042,5 +2043,101 @@ describe("startExistingSetupProcedure — a GitHub token saved by the import for
 			}),
 		).rejects.toMatchObject({ code: "BAD_REQUEST" });
 		expect(mockCreateProjectRepoIntegration).not.toHaveBeenCalled();
+	});
+});
+
+describe("startExistingSetupProcedure — role tag uniqueness", () => {
+	it("allows a repository that is already connected with the same roleTag", async () => {
+		mockRepoIntegrationFindMany.mockResolvedValue([
+			{
+				roleTag: "api",
+				repositoryUrl: ADO_URL,
+				repositoryOwner: "my-org",
+				repositoryName: "repo",
+			},
+		]);
+
+		const handler = await loadHandler();
+		const result = await handler({
+			input: {
+				projectId: "p1",
+				organizationId: "org-1",
+				repoUrls: [ADO_URL],
+				repoTags: { [ADO_URL]: "api" },
+				selectedDocumentTypes: [],
+				projectTypes: [],
+				projectName: "Proj",
+			},
+			context: baseContext,
+		});
+
+		expect(result.status).toBe("SCANNING");
+		expect(mockWorkflowStart).toHaveBeenCalledTimes(1);
+	});
+
+	it("allows a repository with its own roleTag when the repoTags URL differs in trailing .git or case", async () => {
+		mockRepoIntegrationFindMany.mockResolvedValue([
+			{
+				roleTag: "api",
+				repositoryUrl: ADO_URL,
+				repositoryOwner: "my-org",
+				repositoryName: "repo",
+			},
+		]);
+		mockParseRepoUrl.mockImplementation((rawUrl: string) => ({
+			provider: "AZURE_DEVOPS",
+			owner: "my-org",
+			name: "repo",
+			url: rawUrl.replace(/\.git$/i, "").replace(/\/$/, ""),
+		}));
+
+		const handler = await loadHandler();
+		const result = await handler({
+			input: {
+				projectId: "p1",
+				organizationId: "org-1",
+				repoUrls: [ADO_URL],
+				repoTags: { [`${ADO_URL.toUpperCase()}.git`]: "api" },
+				selectedDocumentTypes: [],
+				projectTypes: [],
+				projectName: "Proj",
+			},
+			context: baseContext,
+		});
+
+		expect(result.status).toBe("SCANNING");
+		expect(mockWorkflowStart).toHaveBeenCalledTimes(1);
+	});
+
+	it("throws CONFLICT when a different repository already holds the roleTag", async () => {
+		mockRepoIntegrationFindMany.mockResolvedValue([
+			{
+				roleTag: "api",
+				repositoryUrl: "https://github.com/example-org/other-repo",
+				repositoryOwner: "example-org",
+				repositoryName: "other-repo",
+			},
+		]);
+
+		const handler = await loadHandler();
+		await expect(
+			handler({
+				input: {
+					projectId: "p1",
+					organizationId: "org-1",
+					repoUrls: [ADO_URL],
+					repoTags: { [ADO_URL]: "api" },
+					selectedDocumentTypes: [],
+					projectTypes: [],
+					projectName: "Proj",
+				},
+				context: baseContext,
+			}),
+		).rejects.toMatchObject({
+			code: "CONFLICT",
+			message:
+				'The role tag "api" is already assigned to example-org/other-repo',
+		});
+		expect(mockWorkflowStart).not.toHaveBeenCalled();
 	});
 });

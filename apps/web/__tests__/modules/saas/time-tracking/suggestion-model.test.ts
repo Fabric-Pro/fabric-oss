@@ -1,7 +1,8 @@
 /**
  * The "To confirm" list: what a row starts from, the confirm request built
  * from what was typed in its duration slot, which rows the batch confirm
- * takes, and how the page polls and follows a generation run.
+ * takes, how the page polls and follows a generation run, and how a
+ * suggestion's meetings are shown.
  */
 
 import {
@@ -9,6 +10,8 @@ import {
 	buildConfirmFields,
 	evidenceTimeRange,
 	followRun,
+	meetingLengthNote,
+	meetingTimeRange,
 	type SuggestionDraft,
 	suggestedWorkDates,
 	suggestionDraft,
@@ -44,6 +47,7 @@ function suggestion(overrides: Partial<TimeSuggestion> = {}): TimeSuggestion {
 		startStopRequired: false,
 		defaultBillable: false,
 		evidence: [],
+		meetings: [],
 		...overrides,
 	};
 }
@@ -223,10 +227,12 @@ describe("generation run polling", () => {
 	const run = (
 		status: "GENERATING" | "DONE" | "FAILED",
 		createdCount = 0,
+		calendarUnavailable = false,
 	) => ({
 		runId: "run-1",
 		status,
 		createdCount,
+		calendarUnavailable,
 		startedAt: "2026-11-11T09:00:00.000Z",
 		finishedAt: status === "GENERATING" ? null : "2026-11-11T09:01:00.000Z",
 	});
@@ -252,6 +258,20 @@ describe("generation run polling", () => {
 		expect(followRun(loud, run("DONE", 0)).ended).toBe("empty");
 		expect(followRun(loud, run("DONE", 3)).ended).toBe("found");
 		expect(followRun(loud, run("DONE", 3)).followed).toEqual(none);
+	});
+
+	it("says the calendar could not be read, whatever the run found, so an unread calendar never reads as nothing new", () => {
+		expect(followRun(loud, run("DONE", 0, true))).toEqual({
+			followed: none,
+			ended: "calendarUnavailable",
+		});
+		expect(followRun(loud, run("DONE", 2, true)).ended).toBe(
+			"calendarUnavailable",
+		);
+	});
+
+	it("reports a failed run as failed even when its calendar could not be read", () => {
+		expect(followRun(loud, run("FAILED", 0, true)).ended).toBe("failed");
 	});
 
 	it("says nothing about a run it is not following", () => {
@@ -285,6 +305,7 @@ describe("generation run polling", () => {
 			for (const ended of [
 				run("DONE", 0),
 				run("DONE", 4),
+				run("DONE", 0, true),
 				run("FAILED"),
 			]) {
 				expect(followRun(quiet, ended)).toEqual({
@@ -349,5 +370,64 @@ describe("evidenceTimeRange", () => {
 			),
 		).toBe("09:10");
 		expect(evidenceTimeRange([], "Europe/Berlin")).toBeNull();
+	});
+});
+
+type Meeting = TimeSuggestion["meetings"][number];
+
+function meeting(overrides: Partial<Meeting> = {}): Meeting {
+	return {
+		source: "CALENDAR",
+		title: "Weekly sync",
+		startAt: START_AT,
+		endAt: STOP_AT,
+		...overrides,
+	};
+}
+
+describe("meetingTimeRange", () => {
+	it("shows when the meeting ran in the suggestion's zone", () => {
+		expect(meetingTimeRange(meeting(), "Europe/Berlin")).toBe(
+			"09:10–11:40",
+		);
+	});
+
+	it("shows its start alone when its calendar gave no end", () => {
+		expect(
+			meetingTimeRange(meeting({ endAt: null }), "Europe/Berlin"),
+		).toBe("09:10");
+	});
+});
+
+describe("meetingLengthNote", () => {
+	it("says the length is the calendar's schedule when every timed meeting's is", () => {
+		expect(meetingLengthNote([meeting()])).toBe("calendar");
+		expect(
+			meetingLengthNote([
+				meeting(),
+				meeting({ source: "AGENT", endAt: null }),
+			]),
+		).toBe("calendar");
+	});
+
+	it("says the length mixes the schedule and the agent's stay when both are timed", () => {
+		expect(
+			meetingLengthNote([meeting({ source: "AGENT" }), meeting()]),
+		).toBe("mixed");
+	});
+
+	it("says the length is the meeting agent's stay when every timed meeting's is", () => {
+		expect(meetingLengthNote([meeting({ source: "AGENT" })])).toBe("agent");
+		expect(
+			meetingLengthNote([
+				meeting({ source: "AGENT" }),
+				meeting({ endAt: null }),
+			]),
+		).toBe("agent");
+	});
+
+	it("says nothing without a meeting that has a length", () => {
+		expect(meetingLengthNote([])).toBeNull();
+		expect(meetingLengthNote([meeting({ endAt: null })])).toBeNull();
 	});
 });

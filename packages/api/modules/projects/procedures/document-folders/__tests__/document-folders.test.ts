@@ -1,5 +1,6 @@
 /**
- * OneDrive and SharePoint document folders (Fizzy #2808).
+ * OneDrive, SharePoint, Google Drive and Dropbox document folders (Fizzy
+ * #2808).
  *
  * Pinned here: every procedure answers NOT_FOUND while the feature is off and
  * refuses an organization that is not the project's; only listing is open to
@@ -46,6 +47,10 @@ const mocks = vi.hoisted(() => {
 		googleDetails: vi.fn(),
 		googlePlaces: vi.fn(),
 		googleFolder: vi.fn(),
+		dropboxResolve: vi.fn(),
+		dropboxDetails: vi.fn(),
+		dropboxRoot: vi.fn(),
+		dropboxFolder: vi.fn(),
 	};
 });
 
@@ -55,6 +60,9 @@ vi.mock("@repo/database", async (importOriginal) => ({
 		await importOriginal<typeof import("@repo/database")>()
 	).classifyDocumentFolderFile,
 	confirmDocumentFolderRemovals: mocks.confirmRemovals,
+	// The real overlap rule, so a test can refuse as the database would.
+	foldersOverlap: (await importOriginal<typeof import("@repo/database")>())
+		.foldersOverlap,
 	connectDocumentFolders: mocks.connectFolders,
 	db: {
 		project: { findUnique: mocks.projectFindUnique },
@@ -90,23 +98,35 @@ vi.mock("@repo/integrations/microsoft", async () => ({
 		message.includes("Microsoft not connected"),
 }));
 
-// The Google Drive adapter, by what crosses its boundary: the caller's own
-// connection, an item's details, and the picker's reads.
+// The Google Drive and Dropbox adapters, by what crosses their boundary: the
+// caller's own connection, an item's details, and the picker's reads.
 vi.mock("@repo/integrations/document-folders", () => ({
 	documentFolderDriveAdapter: (provider: string) => {
-		if (provider !== "googledrive") {
-			throw new Error(`unexpected adapter ${provider}`);
+		if (provider === "googledrive") {
+			return {
+				resolveOwnConnection: mocks.googleResolve,
+				getItemDetails: mocks.googleDetails,
+				isNotConnectedError: (message: string) =>
+					message.includes("Google Drive not connected"),
+			};
 		}
-		return {
-			resolveOwnConnection: mocks.googleResolve,
-			getItemDetails: mocks.googleDetails,
-			isNotConnectedError: (message: string) =>
-				message.includes("Google Drive not connected"),
-		};
+		if (provider === "dropbox") {
+			return {
+				resolveOwnConnection: mocks.dropboxResolve,
+				getItemDetails: mocks.dropboxDetails,
+				isNotConnectedError: (message: string) =>
+					message.includes("Dropbox not connected"),
+			};
+		}
+		throw new Error(`unexpected adapter ${provider}`);
 	},
 	browseGoogleDrivePlaces: mocks.googlePlaces,
 	browseGoogleDriveFolder: mocks.googleFolder,
+	browseDropboxRoot: mocks.dropboxRoot,
+	browseDropboxFolder: mocks.dropboxFolder,
 	DOCUMENT_FOLDER_BROWSE_MAX_ITEMS: 1000,
+	DROPBOX_ITEM_ID: /^id:[A-Za-z0-9_-]+$/,
+	DROPBOX_NAMESPACE_ID: /^\d+$/,
 }));
 
 vi.mock("@repo/logs", () => ({
@@ -151,6 +171,7 @@ vi.mock("../../../../../orpc/procedures", () => {
 	};
 });
 
+import { foldersOverlap } from "@repo/database";
 import {
 	browseDocumentFoldersProcedure,
 	confirmDocumentFolderRemovalsProcedure,
@@ -1765,7 +1786,8 @@ describe("Google Drive", () => {
 			expect(parse("googledrive")).toBe(true);
 			expect(parse("microsoft")).toBe(true);
 			expect(parse(undefined)).toBe(true);
-			expect(parse("dropbox")).toBe(false);
+			expect(parse("dropbox")).toBe(true);
+			expect(parse("box")).toBe(false);
 		});
 	});
 
@@ -2117,6 +2139,697 @@ describe("Google Drive", () => {
 			).rejects.toMatchObject({
 				code: "PRECONDITION_FAILED",
 				data: { code: "GOOGLE_DRIVE_NOT_CONNECTED" },
+			});
+			expect(mocks.connectFolders).not.toHaveBeenCalled();
+		});
+	});
+});
+
+describe("Dropbox", () => {
+	const READER = {
+		userId: "user-1",
+		organizationId: "org-1",
+		connectionId: "dconn-1",
+	};
+	const ROOT_NS = "3235641";
+	const NOT_CONNECTED =
+		"Connect your Dropbox account to choose Dropbox folders.";
+
+	function dropboxItem(overrides: Record<string, unknown> = {}) {
+		return {
+			status: "ok",
+			item: {
+				id: "id:plans",
+				name: "Plans",
+				driveId: ROOT_NS,
+				driveType: null,
+				provider: "dropbox",
+				isFolder: true,
+				webUrl: "https://www.dropbox.com/home/Work/Plans",
+				parentPath: "/Work",
+				drivePath: "/Work/Plans",
+				...overrides,
+			},
+		};
+	}
+
+	function entry(overrides: Record<string, unknown>) {
+		return {
+			id: "id:x",
+			name: "x",
+			isFolder: false,
+			size: 10,
+			mimeType: null,
+			webUrl: null,
+			path: "/x",
+			...overrides,
+		};
+	}
+
+	function connectDropbox(itemId = "id:plans", driveId = ROOT_NS) {
+		return call(connect, {
+			provider: "dropbox",
+			folders: [{ driveId, itemId }],
+		});
+	}
+
+	beforeEach(() => {
+		mocks.dropboxResolve.mockResolvedValue({
+			status: "connected",
+			connection: READER,
+		});
+		mocks.dropboxRoot.mockResolvedValue({
+			driveId: ROOT_NS,
+			name: "Example Team",
+		});
+		mocks.dropboxDetails.mockResolvedValue(dropboxItem());
+		mocks.connectFolders.mockResolvedValue([
+			{
+				folderId: "f-3",
+				driveId: ROOT_NS,
+				itemId: "id:plans",
+				name: "Plans",
+				reconnected: false,
+				previousUserId: null,
+				readerEpoch: 0,
+			},
+		]);
+	});
+
+	it.each([
+		["browse", browse, { provider: "dropbox", level: { kind: "roots" } }],
+		[
+			"connect",
+			connect,
+			{
+				provider: "dropbox",
+				folders: [{ driveId: ROOT_NS, itemId: "id:plans" }],
+			},
+		],
+	] as Array<[string, Procedure, Record<string, unknown>]>)(
+		"%s refuses another organization, and answers NOT_FOUND while the feature is off, before any Dropbox read",
+		async (_name, procedure, input) => {
+			await expect(
+				call(procedure, { ...input, organizationId: "org-2" }),
+			).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+			mocks.isFeatureEnabled.mockResolvedValue(false);
+			await expect(call(procedure, input)).rejects.toMatchObject({
+				code: "NOT_FOUND",
+			});
+
+			expect(mocks.dropboxResolve).not.toHaveBeenCalled();
+			expect(mocks.dropboxRoot).not.toHaveBeenCalled();
+			expect(mocks.connectFolders).not.toHaveBeenCalled();
+		},
+	);
+
+	describe("browse", () => {
+		it("offers the caller's Dropbox as one place, by its root namespace and the team's name", async () => {
+			expect(
+				await call(browse, {
+					provider: "dropbox",
+					level: { kind: "roots" },
+				}),
+			).toEqual({
+				level: "roots",
+				provider: "dropbox",
+				root: { driveId: ROOT_NS, name: "Example Team" },
+			});
+			expect(mocks.dropboxResolve).toHaveBeenCalledWith({
+				userId: "user-1",
+				organizationId: "org-1",
+			});
+			expect(mocks.dropboxRoot).toHaveBeenCalledWith(READER);
+			expect(mocks.ownConnection).not.toHaveBeenCalled();
+			expect(mocks.googleResolve).not.toHaveBeenCalled();
+			expect(mocks.executeTool).not.toHaveBeenCalled();
+		});
+
+		it("answers a caller without a Dropbox connection with its own connect prompt", async () => {
+			mocks.dropboxResolve.mockResolvedValue({ status: "not_connected" });
+
+			const refused = call(browse, {
+				provider: "dropbox",
+				level: { kind: "roots" },
+			});
+
+			await expect(refused).rejects.toMatchObject({
+				code: "PRECONDITION_FAILED",
+				message: NOT_CONNECTED,
+				data: { code: "DROPBOX_NOT_CONNECTED" },
+			});
+			expect(mocks.dropboxRoot).not.toHaveBeenCalled();
+		});
+
+		it("lists the root's folders, without child counts, with what this level would import", async () => {
+			mocks.dropboxFolder.mockResolvedValue({
+				items: [
+					entry({
+						id: "id:plans",
+						name: "Plans",
+						isFolder: true,
+						size: null,
+						webUrl: "https://www.dropbox.com/home/Plans",
+						path: "/Plans",
+					}),
+					entry({ id: "id:brief", name: "Brief.pdf" }),
+					entry({ id: "id:tool", name: "tool.exe" }),
+				],
+				truncated: false,
+			});
+
+			expect(
+				await call(browse, {
+					provider: "dropbox",
+					level: { kind: "folders", driveId: ROOT_NS },
+				}),
+			).toEqual({
+				level: "folders",
+				driveId: ROOT_NS,
+				itemId: null,
+				folders: [
+					{
+						driveId: ROOT_NS,
+						itemId: "id:plans",
+						name: "Plans",
+						webUrl: "https://www.dropbox.com/home/Plans",
+					},
+				],
+				supportedFileCount: 1,
+				truncated: false,
+			});
+			expect(mocks.dropboxFolder).toHaveBeenCalledWith(READER, {
+				driveId: ROOT_NS,
+				folderId: "",
+				maxItems: 1000,
+			});
+		});
+
+		it("opens a folder by its Dropbox id", async () => {
+			mocks.dropboxFolder.mockResolvedValue({
+				items: [],
+				truncated: true,
+			});
+
+			expect(
+				await call(browse, {
+					provider: "dropbox",
+					level: {
+						kind: "folders",
+						driveId: ROOT_NS,
+						itemId: "id:plans",
+					},
+				}),
+			).toMatchObject({
+				driveId: ROOT_NS,
+				itemId: "id:plans",
+				folders: [],
+				truncated: true,
+			});
+			expect(mocks.dropboxFolder).toHaveBeenCalledWith(READER, {
+				driveId: ROOT_NS,
+				folderId: "id:plans",
+				maxItems: 1000,
+			});
+		});
+
+		it("answers a revoked connection with the connect prompt, and any other failure without Dropbox's words", async () => {
+			mocks.dropboxFolder.mockRejectedValue(
+				new Error("Dropbox not connected."),
+			);
+			await expect(
+				call(browse, {
+					provider: "dropbox",
+					level: { kind: "folders", driveId: ROOT_NS },
+				}),
+			).rejects.toMatchObject({
+				code: "PRECONDITION_FAILED",
+				data: { code: "DROPBOX_NOT_CONNECTED" },
+			});
+
+			mocks.dropboxRoot.mockRejectedValue(
+				new Error("Dropbox API error while reading the account: 500"),
+			);
+			const failed = call(browse, {
+				provider: "dropbox",
+				level: { kind: "roots" },
+			});
+			await expect(failed).rejects.toMatchObject({ code: "BAD_GATEWAY" });
+			await expect(failed).rejects.toThrow(
+				"Dropbox could not be reached. Try again in a moment.",
+			);
+		});
+
+		it("refuses a Dropbox folder level without its root, by path, and the SharePoint levels", async () => {
+			for (const level of [
+				{ kind: "folders" },
+				{ kind: "folders", itemId: "id:plans" },
+				{ kind: "folders", driveId: ROOT_NS, itemId: "/Plans" },
+				{ kind: "folders", driveId: "not-a-namespace" },
+				{ kind: "sites", search: "market" },
+				{ kind: "drives", siteId: "site-1" },
+			]) {
+				await expect(
+					call(browse, { provider: "dropbox", level }),
+				).rejects.toMatchObject({ code: "BAD_REQUEST" });
+			}
+			expect(mocks.dropboxFolder).not.toHaveBeenCalled();
+		});
+	});
+
+	describe("connect", () => {
+		it("connects a folder as Dropbox describes it, under the root namespace, audits it and wakes the sync", async () => {
+			const result = await call(connect, {
+				provider: "dropbox",
+				folders: [
+					{
+						driveId: ROOT_NS,
+						itemId: "id:plans",
+						description: "Quarterly roadmaps",
+					},
+				],
+			});
+
+			expect(result).toEqual({
+				folders: [
+					{ folderId: "f-3", name: "Plans", reconnected: false },
+				],
+				importStarted: true,
+			});
+			expect(mocks.dropboxRoot).toHaveBeenCalledWith(READER);
+			expect(mocks.dropboxDetails).toHaveBeenCalledWith(READER, {
+				driveId: ROOT_NS,
+				itemId: "id:plans",
+			});
+			expect(mocks.connectFolders).toHaveBeenCalledWith({
+				projectId: "project-1",
+				userId: "user-1",
+				organizationId: "org-1",
+				folders: [
+					{
+						provider: "dropbox",
+						driveId: ROOT_NS,
+						itemId: "id:plans",
+						name: "Plans",
+						webUrl: "https://www.dropbox.com/home/Work/Plans",
+						drivePath: "/Work/Plans",
+						ancestorIds: [],
+						siteId: null,
+						siteName: null,
+						libraryName: null,
+						description: "Quarterly roadmaps",
+					},
+				],
+				transcriptFolderPaths: [],
+			});
+			expect(auditRows("project.document_folder.connected")).toEqual([
+				expect.objectContaining({
+					organizationId: "org-1",
+					projectId: "project-1",
+					resource: {
+						type: "project_document_folder",
+						id: "f-3",
+						name: "Plans",
+					},
+					metadata: { provider: "dropbox", hasDescription: true },
+				}),
+			]);
+			expect(mocks.signalWithStart).toHaveBeenCalledWith(
+				"documentFolderSyncWorkflow",
+				expect.objectContaining({
+					args: [{ projectId: "project-1", organizationId: "org-1" }],
+				}),
+			);
+		});
+
+		it("needs no Microsoft or Google connection, and reads no transcript folders", async () => {
+			mocks.ownConnection.mockResolvedValue(null);
+			mocks.googleResolve.mockResolvedValue({ status: "not_connected" });
+			mocks.transcriptFindMany.mockResolvedValue([
+				{ driveId: ROOT_NS, itemId: "t-1" },
+			]);
+
+			await connectDropbox();
+
+			expect(mocks.connectFolders).toHaveBeenCalledTimes(1);
+			expect(mocks.ownConnection).not.toHaveBeenCalled();
+			expect(mocks.googleResolve).not.toHaveBeenCalled();
+			expect(mocks.executeTool).not.toHaveBeenCalled();
+			expect(mocks.transcriptFindMany).not.toHaveBeenCalled();
+		});
+
+		it("reads the caller's root once for several folders in one call", async () => {
+			mocks.dropboxDetails
+				.mockResolvedValueOnce(dropboxItem())
+				.mockResolvedValueOnce(
+					dropboxItem({
+						id: "id:specs",
+						name: "Specs",
+						webUrl: "https://www.dropbox.com/home/Work/Specs",
+						drivePath: "/Work/Specs",
+					}),
+				);
+
+			await call(connect, {
+				provider: "dropbox",
+				folders: [
+					{ driveId: ROOT_NS, itemId: "id:plans" },
+					{ driveId: ROOT_NS, itemId: "id:specs" },
+				],
+			});
+
+			expect(mocks.dropboxRoot).toHaveBeenCalledTimes(1);
+			expect(mocks.dropboxDetails).toHaveBeenCalledTimes(2);
+			expect(mocks.connectFolders).toHaveBeenCalledWith(
+				expect.objectContaining({
+					folders: [
+						expect.objectContaining({ itemId: "id:plans" }),
+						expect.objectContaining({ itemId: "id:specs" }),
+					],
+				}),
+			);
+		});
+
+		it("answers a root read refused as revoked with the connect prompt, and any other failure with try-again, connecting nothing", async () => {
+			mocks.dropboxRoot.mockRejectedValueOnce(
+				new Error("Dropbox not connected."),
+			);
+			await expect(connectDropbox()).rejects.toMatchObject({
+				code: "PRECONDITION_FAILED",
+				data: { code: "DROPBOX_NOT_CONNECTED" },
+			});
+
+			mocks.dropboxRoot.mockRejectedValueOnce(
+				new Error("Dropbox API error while reading the account: 500"),
+			);
+			const failed = connectDropbox();
+			await expect(failed).rejects.toMatchObject({ code: "BAD_GATEWAY" });
+			await expect(failed).rejects.toThrow(
+				"Dropbox could not be reached. Try again in a moment.",
+			);
+
+			expect(mocks.dropboxDetails).not.toHaveBeenCalled();
+			expect(mocks.connectFolders).not.toHaveBeenCalled();
+		});
+
+		it("refuses a folder inside, above, or the same as a connected one by path, ignoring case", async () => {
+			const connectedAt = (drivePath: string) => {
+				mocks.connectFolders.mockImplementation(
+					async ({
+						folders,
+					}: {
+						folders: Array<{
+							driveId: string;
+							drivePath: string | null;
+							name: string;
+						}>;
+					}) => {
+						const existing = {
+							driveId: ROOT_NS,
+							drivePath,
+							name: "Work",
+						};
+						for (const folder of folders) {
+							if (foldersOverlap(existing, folder)) {
+								throw new mocks.FolderConnectRefusedError(
+									"OVERLAPS_DOCUMENT_FOLDER",
+									folder.name,
+									existing.name,
+								);
+							}
+						}
+						return [];
+					},
+				);
+			};
+
+			for (const [stored, chosen] of [
+				["/Work", "/Work/Plans"],
+				["/Work/Plans/Q3", "/Work/Plans"],
+				["/work/plans", "/Work/Plans"],
+			]) {
+				connectedAt(stored);
+				mocks.dropboxDetails.mockResolvedValue(
+					dropboxItem({ drivePath: chosen }),
+				);
+				await expect(connectDropbox()).rejects.toMatchObject({
+					code: "CONFLICT",
+					data: {
+						code: "OVERLAPS_DOCUMENT_FOLDER",
+						existingFolderName: "Work",
+					},
+				});
+			}
+
+			connectedAt("/Work/Plans 2");
+			mocks.dropboxDetails.mockResolvedValue(dropboxItem());
+			await expect(connectDropbox()).resolves.toBeDefined();
+			expect(auditRows("project.document_folder.connected")).toEqual([]);
+		});
+
+		it.each([
+			[
+				"the root",
+				() => dropboxItem({ drivePath: "/", parentPath: null }),
+			],
+			[
+				"a folder without a path",
+				() =>
+					dropboxItem({
+						drivePath: null,
+						parentPath: null,
+						webUrl: null,
+					}),
+			],
+			["a file", () => dropboxItem({ isFolder: false })],
+			[
+				"a folder Dropbox cannot find",
+				() => ({
+					status: "failed",
+					httpStatus: 404,
+					retryAfterSeconds: null,
+				}),
+			],
+			[
+				"a folder the caller may not open",
+				() => ({
+					status: "failed",
+					httpStatus: 403,
+					retryAfterSeconds: null,
+				}),
+			],
+		])("refuses %s as unreadable", async (_name, details) => {
+			mocks.dropboxDetails.mockResolvedValue(details());
+
+			await expect(connectDropbox()).rejects.toMatchObject({
+				code: "BAD_REQUEST",
+				data: {
+					code: "DROPBOX_FOLDER_UNREADABLE",
+					driveId: ROOT_NS,
+					itemId: "id:plans",
+				},
+			});
+			expect(mocks.connectFolders).not.toHaveBeenCalled();
+			expect(mocks.audit).not.toHaveBeenCalled();
+		});
+
+		it("refuses a folder named by path, before any Dropbox read", async () => {
+			await expect(connectDropbox("/Work/Plans")).rejects.toMatchObject({
+				code: "BAD_REQUEST",
+				data: { code: "DROPBOX_FOLDER_UNREADABLE" },
+			});
+			await expect(connectDropbox("")).rejects.toMatchObject({
+				code: "BAD_REQUEST",
+				data: { code: "DROPBOX_FOLDER_UNREADABLE" },
+			});
+			expect(mocks.dropboxRoot).not.toHaveBeenCalled();
+			expect(mocks.dropboxDetails).not.toHaveBeenCalled();
+			expect(mocks.connectFolders).not.toHaveBeenCalled();
+		});
+
+		it("refuses a drive other than the caller's current root namespace", async () => {
+			await expect(
+				connectDropbox("id:plans", "999"),
+			).rejects.toMatchObject({
+				code: "BAD_REQUEST",
+				data: { code: "DROPBOX_FOLDER_UNREADABLE", driveId: "999" },
+			});
+			expect(mocks.dropboxDetails).not.toHaveBeenCalled();
+			expect(mocks.connectFolders).not.toHaveBeenCalled();
+		});
+
+		it("answers throttling and outages with try-again, and a revoked connection with the connect prompt", async () => {
+			for (const httpStatus of [429, 503]) {
+				mocks.dropboxDetails.mockResolvedValue({
+					status: "failed",
+					httpStatus,
+					retryAfterSeconds: 30,
+				});
+				await expect(connectDropbox()).rejects.toMatchObject({
+					code: "BAD_GATEWAY",
+				});
+			}
+
+			mocks.dropboxDetails.mockResolvedValue({
+				status: "failed",
+				httpStatus: 401,
+				retryAfterSeconds: null,
+			});
+			await expect(connectDropbox()).rejects.toMatchObject({
+				code: "PRECONDITION_FAILED",
+				data: { code: "DROPBOX_NOT_CONNECTED" },
+			});
+
+			mocks.dropboxRoot.mockRejectedValue(
+				new Error("Dropbox not connected."),
+			);
+			await expect(connectDropbox()).rejects.toMatchObject({
+				code: "PRECONDITION_FAILED",
+				message: NOT_CONNECTED,
+				data: { code: "DROPBOX_NOT_CONNECTED" },
+			});
+
+			mocks.dropboxResolve.mockResolvedValue({ status: "not_connected" });
+			await expect(connectDropbox()).rejects.toMatchObject({
+				data: { code: "DROPBOX_NOT_CONNECTED" },
+			});
+			expect(mocks.connectFolders).not.toHaveBeenCalled();
+		});
+	});
+
+	describe("reconnect", () => {
+		beforeEach(() => {
+			mocks.folderFindFirst.mockResolvedValue({
+				provider: "dropbox",
+				driveId: ROOT_NS,
+				itemId: "id:plans",
+				siteId: null,
+				siteName: null,
+				drivePath: "/Work/Plans",
+				ancestorIds: [],
+				webUrl: "https://www.dropbox.com/home/Work/Plans",
+			});
+			mocks.connectFolders.mockResolvedValue([
+				{
+					folderId: "f-3",
+					driveId: ROOT_NS,
+					itemId: "id:plans",
+					name: "Plans",
+					reconnected: true,
+					previousUserId: "user-0",
+					readerEpoch: 5,
+				},
+			]);
+		});
+
+		it("makes a second editor in the same team space its reader, keeping its stored ids", async () => {
+			mocks.dropboxDetails.mockResolvedValue(
+				dropboxItem({
+					drivePath: "/Work/Plans renamed",
+					name: "Plans renamed",
+				}),
+			);
+
+			expect(await call(reconnect, { folderId: "f-3" })).toEqual({
+				folderId: "f-3",
+				importStarted: true,
+			});
+			expect(mocks.dropboxDetails).toHaveBeenCalledWith(READER, {
+				driveId: ROOT_NS,
+				itemId: "id:plans",
+			});
+			const params = mocks.connectFolders.mock.calls[0][0];
+			expect(params).toMatchObject({ userId: "user-1" });
+			expect(params.folders).toEqual([
+				expect.objectContaining({
+					provider: "dropbox",
+					driveId: ROOT_NS,
+					itemId: "id:plans",
+					name: "Plans renamed",
+					drivePath: "/Work/Plans renamed",
+					ancestorIds: [],
+				}),
+			]);
+			expect(params.folders[0]).not.toHaveProperty("description");
+			expect(auditRows("project.document_folder.reconnected")).toEqual([
+				expect.objectContaining({
+					metadata: {
+						provider: "dropbox",
+						previousReaderId: "user-0",
+						readerId: "user-1",
+					},
+				}),
+			]);
+			expect(mocks.ownConnection).not.toHaveBeenCalled();
+			expect(mocks.executeTool).not.toHaveBeenCalled();
+		});
+
+		it("keeps the stored path and web address when Dropbox reports the folder without a path", async () => {
+			mocks.dropboxDetails.mockResolvedValue(
+				dropboxItem({
+					drivePath: null,
+					parentPath: null,
+					webUrl: null,
+				}),
+			);
+
+			await call(reconnect, { folderId: "f-3" });
+
+			expect(
+				mocks.connectFolders.mock.calls[0][0].folders[0],
+			).toMatchObject({
+				drivePath: "/Work/Plans",
+				webUrl: "https://www.dropbox.com/home/Work/Plans",
+			});
+		});
+
+		it("refuses an editor whose root namespace differs, before the reader changes", async () => {
+			mocks.dropboxRoot.mockResolvedValue({
+				driveId: "777",
+				name: "Dropbox",
+			});
+
+			const refused = call(reconnect, { folderId: "f-3" });
+
+			await expect(refused).rejects.toMatchObject({
+				code: "BAD_REQUEST",
+				data: { code: "DROPBOX_FOLDER_UNREADABLE" },
+			});
+			await expect(refused).rejects.toThrow(
+				/cannot open this folder in Dropbox/,
+			);
+			expect(mocks.dropboxDetails).not.toHaveBeenCalled();
+			expect(mocks.connectFolders).not.toHaveBeenCalled();
+			expect(mocks.finishRead).not.toHaveBeenCalled();
+			expect(mocks.audit).not.toHaveBeenCalled();
+			expect(mocks.signalWithStart).not.toHaveBeenCalled();
+		});
+
+		it("refuses an editor who cannot open the folder, before the reader changes", async () => {
+			mocks.dropboxDetails.mockResolvedValue({
+				status: "failed",
+				httpStatus: 403,
+				retryAfterSeconds: null,
+			});
+
+			await expect(
+				call(reconnect, { folderId: "f-3" }),
+			).rejects.toMatchObject({
+				code: "BAD_REQUEST",
+				data: { code: "DROPBOX_FOLDER_UNREADABLE" },
+			});
+			expect(mocks.connectFolders).not.toHaveBeenCalled();
+		});
+
+		it("answers an editor without a Dropbox connection with its connect prompt", async () => {
+			mocks.dropboxResolve.mockResolvedValue({ status: "not_connected" });
+
+			await expect(
+				call(reconnect, { folderId: "f-3" }),
+			).rejects.toMatchObject({
+				code: "PRECONDITION_FAILED",
+				data: { code: "DROPBOX_NOT_CONNECTED" },
 			});
 			expect(mocks.connectFolders).not.toHaveBeenCalled();
 		});

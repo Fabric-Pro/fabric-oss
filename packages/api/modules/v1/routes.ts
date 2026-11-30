@@ -23,6 +23,7 @@
  */
 
 import { createHash, randomBytes } from "node:crypto";
+import { registerImplementationCandidateRoutes } from "./implementation-candidates";
 import { createUserApiKey, db, listUserApiKeys } from "@repo/database";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
@@ -38,6 +39,8 @@ import { registerChannelRoutes } from "./channels";
 import { registerChatRoutes } from "./chats";
 import { registerContextQualityRoutes } from "./context-quality";
 import { registerContextRoutes } from "./contexts";
+import { registerCrossProjectDraftRoutes } from "./cross-project-draft";
+import { registerDashboardPilotHeaders } from "./dashboard-pilot-headers";
 import { registerDocumentRoutes } from "./documents";
 import { registerFeatureRoutes } from "./features";
 import { registerFrameRoutes } from "./frames";
@@ -50,8 +53,10 @@ import { registerKnowledgeHubRoutes } from "./knowledge-hub";
 import { registerMcpRoutes } from "./mcp";
 import { registerMemoryWriteRoutes } from "./memory-writes";
 import { registerProjectCodeRepositoryRoutes } from "./project-code-repositories";
+import { registerProjectSettingsRoutes } from "./project-settings";
 import { registerProjectRoutes } from "./projects";
 import { registerPromptRoutes } from "./prompts";
+import { registerPublishingRoutes } from "./publishing";
 import { registerReportRoutes } from "./reports";
 import { registerSkillRoutes } from "./skills";
 import { registerWorkflowRoutes } from "./workflows";
@@ -119,6 +124,7 @@ function err(message: string) {
 // ---------------------------------------------------------------------------
 export function createPublicV1Routes() {
 	const app = new Hono<{ Variables: ExternalApiVariables }>();
+	registerDashboardPilotHeaders(app);
 
 	// Relaxed CORS — API key auth, no cookies
 	app.use(
@@ -441,10 +447,13 @@ export function createPublicV1Routes() {
 	// Resource sub-modules
 	// =========================================================================
 	registerProjectRoutes(app);
+	registerProjectSettingsRoutes(app);
 	registerFeatureRoutes(app);
+	registerImplementationCandidateRoutes(app);
 	registerDocumentRoutes(app);
 	registerWorkflowRoutes(app);
 	registerPromptRoutes(app);
+	registerPublishingRoutes(app);
 	registerAgentRoutes(app);
 	registerAgentInstanceRoutes(app);
 	registerSkillRoutes(app);
@@ -459,6 +468,7 @@ export function createPublicV1Routes() {
 	registerInstructionRoutes(app);
 	registerInstructionCheckoutRoutes(app);
 	registerContextRoutes(app);
+	registerCrossProjectDraftRoutes(app);
 	registerContextQualityRoutes(app);
 	registerMemoryWriteRoutes(app);
 	registerKnowledgeHubRoutes(app);

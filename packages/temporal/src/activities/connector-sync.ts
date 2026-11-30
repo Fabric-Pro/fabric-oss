@@ -12,6 +12,7 @@ import {
 } from "@repo/ai";
 import { UnsupportedEmbeddingModelError } from "@repo/ai/lib/embedding-dimensions";
 import {
+	canEditWorkspace,
 	createDocumentChunks,
 	createSyncJob,
 	type DataConnectionProvider,
@@ -28,6 +29,7 @@ import {
 	upsertSyncedResource,
 	upsertSyncSchedule,
 } from "@repo/database";
+import { isPersonalDataConnection } from "@repo/integrations/data-connection-sign-in";
 import {
 	chunkText,
 	deleteWorkspaceDocumentChunks,
@@ -36,6 +38,7 @@ import {
 	storeWorkspaceChunksBatch,
 } from "@repo/rag";
 import { ApplicationFailure } from "@temporalio/activity";
+import { CONNECTOR_SYNC_CONNECTION_NOT_AUTHORIZED } from "../workflows/connector-sync/connection-failures";
 import type { SyncCursor } from "../workflows/connector-sync/types";
 import {
 	type ConnectorSyncConnectionRef,
@@ -805,7 +808,7 @@ function testProviderConnection(
 				return testSlackConnection(credentials);
 
 			case "GITHUB":
-				// Test GitHub API access
+			case "GMAIL":
 				return !!credentials.accessToken;
 
 			case "BITBUCKET":
@@ -1387,6 +1390,48 @@ export async function storeDocuments(input: {
 	return { added, updated };
 }
 
+export async function validateConnectorWorkspaceTargets(input: {
+	connectorId: string;
+	workspaceIds: string[];
+	userId: string;
+	organizationId?: string;
+}): Promise<void> {
+	if (input.workspaceIds.length === 0) {
+		return;
+	}
+	const target =
+		input.organizationId &&
+		(await db.dataConnection.findFirst({
+			where: {
+				id: input.connectorId,
+				organizationId: input.organizationId,
+			},
+			select: { id: true },
+		}));
+	if (!target) {
+		throw invalidWorkspaceTarget();
+	}
+	for (const workspaceId of new Set(input.workspaceIds)) {
+		const workspace = await db.workspace.findFirst({
+			where: { id: workspaceId, organizationId: input.organizationId },
+			select: { id: true },
+		});
+		if (
+			!workspace ||
+			!(await canEditWorkspace(workspaceId, input.userId))
+		) {
+			throw invalidWorkspaceTarget();
+		}
+	}
+}
+
+function invalidWorkspaceTarget(): ApplicationFailure {
+	return ApplicationFailure.nonRetryable(
+		"The sync cannot edit a workspace in the connection organization.",
+		CONNECTOR_SYNC_CONNECTION_NOT_AUTHORIZED,
+	);
+}
+
 export async function generateEmbeddings(_input: {
 	connectorId: string;
 	documents: Document[];
@@ -1416,6 +1461,8 @@ async function embedConnectorDocuments(
 		return { created: 0, updated: 0 };
 	}
 
+	await validateConnectorWorkspaceTargets(_input);
+
 	// Synced resources currently hold a single workspace/document link.
 	// Use the primary workspace until the model supports many-to-many attachment.
 	const workspaceId = _input.workspaceIds[0];
@@ -1431,11 +1478,27 @@ async function embedConnectorDocuments(
 			externalId: doc.externalId,
 		});
 
-		// Skip re-embedding if content hash hasn't changed
+		let documentId = existingResource?.documentId ?? null;
+		if (documentId) {
+			const linked = await db.workspaceDocument.findFirst({
+				where: {
+					id: documentId,
+					workspace: { organizationId: _input.organizationId },
+				},
+				select: { id: true, workspaceId: true },
+			});
+			if (!linked) {
+				throw invalidWorkspaceTarget();
+			}
+			if (linked.workspaceId !== workspaceId) {
+				documentId = null;
+			}
+		}
+		// A changed workspace needs a new document even when content is unchanged.
 		if (
 			doc.contentHash &&
 			existingResource?.contentHash === doc.contentHash &&
-			existingResource?.documentId
+			documentId
 		) {
 			continue;
 		}
@@ -1451,7 +1514,6 @@ async function embedConnectorDocuments(
 			});
 		}
 
-		let documentId = existingResource?.documentId ?? null;
 		const metadata = {
 			...(doc.metadata ?? {}),
 			source: "data-connection",
@@ -1504,6 +1566,18 @@ async function embedConnectorDocuments(
 			},
 			providerConfig,
 		);
+
+		// Recheck access and the actual document immediately before writes.
+		await validateConnectorWorkspaceTargets(_input);
+		if (
+			documentId &&
+			!(await db.workspaceDocument.findFirst({
+				where: { id: documentId, workspaceId },
+				select: { id: true },
+			}))
+		) {
+			throw invalidWorkspaceTarget();
+		}
 
 		// Preserve the existing document until all replacement embeddings are ready.
 
@@ -1582,6 +1656,16 @@ async function embedConnectorDocuments(
 				headings: chunk.metadata?.headings || [],
 			})),
 		);
+
+		await validateConnectorWorkspaceTargets(_input);
+		if (
+			!(await db.workspaceDocument.findFirst({
+				where: { id: documentId, workspaceId },
+				select: { id: true },
+			}))
+		) {
+			throw invalidWorkspaceTarget();
+		}
 
 		await updateWorkspaceDocument(documentId, {
 			status: "READY",
@@ -1674,7 +1758,14 @@ export async function scheduleNextSync(input: {
 	userId: string;
 	organizationId?: string;
 }): Promise<void> {
-	// Update the sync schedule with the next run time
+	const connection = await getDataConnectionSyncMetadata({
+		id: input.connectorId,
+		userId: input.userId,
+		organizationId: input.organizationId,
+	});
+	if (!connection || isPersonalDataConnection(connection.provider)) {
+		return;
+	}
 	await upsertSyncSchedule({
 		connectionId: input.connectorId,
 		frequency: "HOURLY", // Default frequency

@@ -3,6 +3,7 @@
  * GET /prompts        list prompts visible to caller
  * GET /prompts/:id    get prompt with latest version content
  */
+import { ORPCError } from "@orpc/client";
 import { createPrompt, db, listPrompts, updatePrompt } from "@repo/database";
 import {
 	PROMPT_CONTENT_MAX_LENGTH,
@@ -15,6 +16,10 @@ import {
 } from "../external-api/middleware/api-key-auth";
 import type { ExternalApiVariables } from "../external-api/types";
 import { verifyOrganizationMembership } from "../organizations/lib/membership";
+import {
+	clearPromptOverridesCommand,
+	promptOverrideConfirmationSchema,
+} from "../prompts/lib/clear-overrides";
 import {
 	badRequest,
 	forbidden,
@@ -38,6 +43,64 @@ async function isOrganizationPromptAdmin(
 export function registerPromptRoutes(
 	app: Hono<{ Variables: ExternalApiVariables }>,
 ) {
+	app.post(
+		"/prompts/bind/clear-all",
+		requireScope("prompts:write"),
+		async (c) => {
+			const apiCtx = c.get("externalApiContext");
+			if (apiCtx.keyType !== "personal") {
+				return c.json(
+					forbidden(
+						"Clearing personal prompt defaults requires a personal API key",
+					),
+					403,
+				);
+			}
+			const org = c.req.query("org");
+			if (!org?.trim()) {
+				return c.json(
+					badRequest("An organization slug is required"),
+					400,
+				);
+			}
+			const ctx = await resolveV1Context(apiCtx, org);
+			if ("error" in ctx) {
+				return c.json({ error: { message: ctx.error } }, ctx.status);
+			}
+			if (!ctx.organizationId) {
+				return c.json(forbidden("An organization is required"), 403);
+			}
+			const body: unknown = await c.req.json().catch(() => null);
+			const input = promptOverrideConfirmationSchema.safeParse(body);
+			if (!input.success) {
+				return c.json(
+					badRequest("Supply only confirmOrganization as a boolean"),
+					400,
+				);
+			}
+			try {
+				const result = await clearPromptOverridesCommand(
+					{ userId: ctx.userId, organizationId: ctx.organizationId },
+					input.data,
+					{ headers: c.req.raw.headers },
+					"api_key",
+				);
+				return c.json(ok(result));
+			} catch (error) {
+				if (error instanceof ORPCError && error.code === "FORBIDDEN") {
+					return c.json(forbidden(error.message), 403);
+				}
+				if (error instanceof ORPCError && error.code === "CONFLICT") {
+					return c.json(
+						{ error: { code: error.code, message: error.message } },
+						409,
+					);
+				}
+				throw error;
+			}
+		},
+	);
+
 	app.get("/prompts", requireScope("prompts:read"), async (c) => {
 		const apiCtx = c.get("externalApiContext");
 		const ctx = await resolveV1Context(

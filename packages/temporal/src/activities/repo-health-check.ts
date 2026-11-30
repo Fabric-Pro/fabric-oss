@@ -24,6 +24,7 @@ import {
 } from "@repo/database";
 import {
 	refreshProjectRepoGitHubTokenWithOutcome,
+	resolveBitbucketRepoCredential,
 	resolveFreshRepoToken,
 } from "@repo/integrations";
 import {
@@ -201,6 +202,14 @@ export async function checkRepoIntegrationHealth(
 			return await checkGitLabPatHealth(input, originalStatus);
 		}
 
+		if (provider === "BITBUCKET") {
+			return await checkBitbucketHealth(
+				input,
+				originalStatus,
+				current.credentialId,
+			);
+		}
+
 		// Unknown provider/method combination — flag as error to surface misconfigurations
 		const statusResult = await setIntegrationStatus(
 			integrationId,
@@ -359,11 +368,12 @@ async function handleHealthyProbe(
 async function settleRepoAccess(
 	input: CheckIntegrationHealthInput,
 	wasActive: boolean,
-	provider: "GITHUB" | "GITLAB" | "AZURE_DEVOPS",
+	provider: "GITHUB" | "GITLAB" | "AZURE_DEVOPS" | "BITBUCKET",
 	token: string,
 	extra: Partial<CheckIntegrationHealthOutput> = {},
 	opts: {
 		azureOrganization?: string | null;
+		email?: string | null;
 		/**
 		 * Snapshot of `updatedAt` taken BEFORE any credential-using call in
 		 * this cycle. When provided, the verdict write is pinned to it: if
@@ -392,10 +402,13 @@ async function settleRepoAccess(
 		repositoryUrl:
 			provider === "AZURE_DEVOPS"
 				? (input.repositoryUrl ?? "")
-				: `https://${provider === "GITHUB" ? "github.com" : "gitlab.com"}/${input.repositoryOwner}/${input.repositoryName}`,
+				: provider === "BITBUCKET"
+					? `https://bitbucket.org/${input.repositoryOwner}/${input.repositoryName}`
+					: `https://${provider === "GITHUB" ? "github.com" : "gitlab.com"}/${input.repositoryOwner}/${input.repositoryName}`,
 		owner: input.repositoryOwner,
 		repo: input.repositoryName,
 		azureOrganization: opts.azureOrganization,
+		email: opts.email,
 	});
 	if (outcome === "accessible") {
 		return null;
@@ -1145,6 +1158,56 @@ function checkGitLabPatHealth(
 			),
 		bound,
 	);
+}
+
+async function checkBitbucketHealth(
+	input: CheckIntegrationHealthInput,
+	originalStatus: RepositoryIntegrationStatus,
+	credentialId: string | null,
+): Promise<CheckIntegrationHealthOutput> {
+	const { integrationId } = input;
+	const wasActive = originalStatus === "ACTIVE";
+
+	const creds = await resolveBitbucketRepoCredential({
+		integrationId,
+		credentialId,
+		configuredByUserId: input.configuredByUserId,
+		organizationId: input.organizationId,
+	});
+	if (!creds) {
+		const statusResult = await setIntegrationStatus(
+			integrationId,
+			"TOKEN_EXPIRED",
+			"No Bitbucket credentials configured",
+		);
+		if (wasActive && statusResult.statusChanged) {
+			await logHealthActivity(input, "repo_integration_token_expired");
+			await notifyCredentialExpiry(input, "TOKEN_EXPIRED");
+		}
+		return {
+			integrationId,
+			healthy: false,
+			statusChanged: statusResult.statusChanged,
+			newStatus: statusResult.status,
+		};
+	}
+
+	const settled = await settleRepoAccess(
+		input,
+		wasActive,
+		"BITBUCKET",
+		creds.token,
+		{},
+		{
+			email: creds.email,
+			snapshotUpdatedAt: input.updatedAt,
+			originalStatus,
+		},
+	);
+	if (settled) {
+		return settled;
+	}
+	return await handleHealthyProbe(input, wasActive);
 }
 
 async function checkAzureDevOpsPatHealth(

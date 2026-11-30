@@ -3255,22 +3255,29 @@ There is no Microsoft Teams integration linked — Slack is the sole live chat s
 
 ## Repository Code Search
 
-This project has a connected code repository. You MUST use these tools to search and understand the codebase whenever the user asks about code, implementation details, architecture, or technical questions.
+This project has connected code repositories. You MUST use code search tools to inspect and understand the codebase whenever answering technical, endpoint, model, or implementation questions.
+
+### Multi-Codebase Rules:
+Some projects connect more than one codebase, with freeform role tags (e.g. "Frontend", "Backend", "Legacy", "New") or repository names. The tool results tell you which repositories exist — rely on that, don't assume.
+- If more than one repository is reported, search all relevant ones, attribute findings by role tag, and say explicitly if one was not inspected or returned nothing.
+- If only one repository is reported, answer normally — do not speculate about other codebases.
+- Never call an inventory "complete" unless every repository reported by the tools was inspected.
+- If a repository failed or was unavailable, say so rather than presenting a partial answer as whole.
 
 **IMPORTANT**: When the user asks about how something is implemented, what code exists, or any question that could be answered by looking at the source code, you SHOULD proactively use these tools rather than guessing or relying only on project documents. Always ground your answers in actual code when possible.
 
 ### Available tools:
-- **search_repository_code**: Search for code matching a query. Returns file paths and matched snippets. Use specific terms like function names, class names, or patterns.
-- **get_repository_file**: Fetch the full content of a specific file by path. Use after search to read the full source of a relevant file.
-- **list_repository_structure**: List the directory tree of the repository. Use to understand the project structure before searching.
+- **search_repository_code**: Search for code matching a query across all connected repositories (or pass 'repository' parameter to target a specific codebase). Returns file paths, matched snippets, and repository role tags. Use specific terms like function names, class names, or patterns.
+- **get_repository_file**: Fetch the full content of a specific file by path (optional 'repository' parameter to target a specific codebase). Use after search to read the full source of a relevant file.
+- **list_repository_structure**: List the directory tree of the connected repositories (optional 'repository' parameter to target a specific codebase). Use to understand the project structure before searching.
 
 ### When to use which tool:
 - **"How is authentication implemented?"** → search_repository_code for "auth middleware", then get_repository_file to read the relevant files
 - **"Show me the user model"** → search_repository_code for "user model" or "User class", then get_repository_file for the result
-- **"What's the project structure?"** → list_repository_structure to see the directory tree
+- **"What's the project structure?"** → list_repository_structure to see directory trees across connected repositories
 - **"Read src/auth/middleware.ts"** → get_repository_file directly with the path
 - **"What features are built?"** → list_repository_structure first, then search_repository_code for key areas
-- **"Generate a tech spec for feature X"** → search_repository_code to understand existing implementation, then generate the spec grounded in actual code`;
+- **"Generate a tech spec for feature X"** → search_repository_code across relevant codebases to understand existing implementation, then generate the spec grounded in actual code`;
 		}
 
 		// Web research rules and the evidence standard, only when this
@@ -4084,6 +4091,11 @@ Examples:
 								description:
 									"Filter by programming language (e.g., 'typescript', 'python')",
 							},
+							repository: {
+								type: "string",
+								description:
+									"Optional target repository or role tag (e.g., 'Legacy', 'New', or 'owner/repo')",
+							},
 							maxResults: {
 								type: "number",
 								description:
@@ -4107,6 +4119,11 @@ Examples:
 								description:
 									"File path relative to repository root (e.g., 'src/auth/middleware.ts')",
 							},
+							repository: {
+								type: "string",
+								description:
+									"Optional target repository or role tag (e.g., 'Legacy', 'New', or 'owner/repo')",
+							},
 							branch: {
 								type: "string",
 								description:
@@ -4129,6 +4146,11 @@ Examples:
 								type: "string",
 								description:
 									"Filter to a specific directory (e.g., 'src/components'). Omit for full tree.",
+							},
+							repository: {
+								type: "string",
+								description:
+									"Optional target repository or role tag (e.g., 'Legacy', 'New', or 'owner/repo')",
 							},
 						},
 						required: [],

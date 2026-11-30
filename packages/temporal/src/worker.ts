@@ -43,6 +43,7 @@ import { buildWorkflowBundleOptions } from "./lib/workflow-bundle-options";
 import { PUBLISHING_RECONCILE_TASK_QUEUE } from "./schedules";
 import {
 	AGUI_RUN_TASK_QUEUE,
+	CODE_INDEX_REPOSITORY_ACTIVITY_TASK_QUEUE,
 	COMPANY_CONTEXT_TASK_QUEUE,
 	COMPANY_URL_SOURCE_SCRAPER_ACTIVITY_TASK_QUEUE,
 	CONNECTOR_SYNC_ACTIVITY_TASK_QUEUE,
@@ -190,6 +191,7 @@ export const ACTIVITY_SLOTS = {
 	fabricOrchestrator: 10,
 	agents: 10,
 	codeIndexing: 3,
+	codeIndexRepository: 3,
 	atlas: 2,
 	triggerSystem: 10,
 	// The reconciliation sweep. Deliberately tiny: the schedule is overlap:
@@ -255,6 +257,8 @@ type TaskQueueWorkerOptions = Omit<
 	 */
 	activitiesOnly?: true;
 };
+
+const CODE_INDEXING_TASK_QUEUE = "code-indexing";
 
 const TASK_QUEUE_WORKERS: readonly TaskQueueWorkerOptions[] = [
 	{
@@ -413,9 +417,14 @@ const TASK_QUEUE_WORKERS: readonly TaskQueueWorkerOptions[] = [
 	// separate worker process (`WORKER_TASK_QUEUES`, see
 	// ./lib/worker-task-queue-selection.ts; Fizzy #2730).
 	{
-		taskQueue: "code-indexing", // Task queue for AST-aware code indexing (Phase 2)
+		taskQueue: CODE_INDEXING_TASK_QUEUE,
 		maxConcurrentActivityTaskExecutions: ACTIVITY_SLOTS.codeIndexing, // Low concurrency: CPU-heavy tree-sitter + rate-limited embedding APIs
 		maxConcurrentWorkflowTaskExecutions: 3,
+	},
+	{
+		taskQueue: CODE_INDEX_REPOSITORY_ACTIVITY_TASK_QUEUE,
+		maxConcurrentActivityTaskExecutions: ACTIVITY_SLOTS.codeIndexRepository,
+		activitiesOnly: true,
 	},
 	// Atlas's own queue also keeps any foreign/stale worker polling a shared
 	// queue from grabbing (and failing "not registered") these activities.
@@ -494,12 +503,24 @@ const TASK_QUEUE_WORKERS: readonly TaskQueueWorkerOptions[] = [
 export function selectTaskQueueWorkers(
 	env: Readonly<Record<string, string | undefined>> = process.env,
 ): TaskQueueWorkerOptions[] {
+	// Treat the checkout activity queue as part of the code-indexing deployment
+	// group so existing heavy/general worker selections keep it on the heavy copy.
+	const selectedQueueName = (taskQueue: string) =>
+		taskQueue === CODE_INDEX_REPOSITORY_ACTIVITY_TASK_QUEUE
+			? CODE_INDEXING_TASK_QUEUE
+			: taskQueue;
 	const selected = selectTaskQueues(
-		TASK_QUEUE_WORKERS.map((queue) => queue.taskQueue),
+		[
+			...new Set(
+				TASK_QUEUE_WORKERS.map((queue) =>
+					selectedQueueName(queue.taskQueue),
+				),
+			),
+		],
 		env,
 	);
 	return TASK_QUEUE_WORKERS.filter((queue) =>
-		selected.includes(queue.taskQueue),
+		selected.includes(selectedQueueName(queue.taskQueue)),
 	);
 }
 

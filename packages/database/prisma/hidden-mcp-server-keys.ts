@@ -7,13 +7,11 @@ import { RETIRED_SYSTEM_MCP_SERVER_KEYS } from "./curated-mcp-server-keys";
 export const HIDDEN_SYSTEM_MCP_SERVER_KEYS = [
 	...RETIRED_SYSTEM_MCP_SERVER_KEYS,
 	"sequential-thinking",
-	"memory",
 	"todoist",
 	"axiom",
 	"neon",
 	"airtable",
 	"brave-search",
-	"everything",
 	"fabric",
 ] as const;
 

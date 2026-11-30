@@ -24,6 +24,9 @@ vi.mock("@repo/database", async () => ({
 		"@repo/database/prisma/queries/projects/duplicate-detection",
 	)),
 	...(await vi.importActual<Record<string, unknown>>(
+		"@repo/database/prisma/queries/projects/duplicate-focus",
+	)),
+	...(await vi.importActual<Record<string, unknown>>(
 		"@repo/database/prisma/queries/projects/proposal-item-duplicate-pairs",
 	)),
 }));
@@ -183,8 +186,10 @@ const inboxItem = (
 ): ScoredInboxItem => ({
 	proposalId,
 	changeIndex,
+	proposalSummary: `Summary of ${proposalId}`,
 	title: `${proposalId} item ${changeIndex}`,
 	detection: detection(`${proposalId}:${changeIndex}`, embedding, extra),
+	focusTexts: null,
 	verdictHash: `hash-${proposalId}-${changeIndex}`,
 });
 
@@ -196,11 +201,14 @@ const ticket = (
 	identifier: "F-12",
 	title: "Export throttling",
 	detection: detection("story-1", embedding, extra),
+	focusTexts: null,
 	verdictHash: "hash-story-1",
 });
 
 const matchesOf = (candidates: CandidateMatch[] | undefined) =>
 	(candidates ?? []).map((candidate) => candidate.match);
+
+type StoredVerdict = Parameters<typeof settleCandidates>[1][number];
 
 describe("candidateMatches", () => {
 	it("matches tickets and other inbox items at or above the bar, never the item itself", () => {
@@ -218,6 +226,7 @@ describe("candidateMatches", () => {
 				kind: "proposal_item",
 				proposalId: "other",
 				matchChangeIndex: 3,
+				proposalSummary: "Summary of other",
 				title: "other item 3",
 				similarity: expect.closeTo(0.9, 5),
 			},
@@ -255,6 +264,7 @@ describe("candidateMatches", () => {
 				focusKind: null,
 			},
 			hashes: { item: "hash-open-0", counterpart: "hash-story-1" },
+			focusTexts: { item: null, counterpart: null },
 		});
 	});
 
@@ -344,25 +354,27 @@ describe("settleCandidates", () => {
 			failedAttempts: 0,
 			lastFailedAt: null,
 		},
-	) => ({
+	): StoredVerdict => ({
 		proposalId: "open",
 		changeIndex: 0,
 		counterpartKey: "story:story-1",
 		contentHash,
 		counterpartHash: "hash-story-1",
 		flagged,
+		linkType: "DUPLICATE",
 		...failures,
 	});
 	// "item:open:0" sorts before "item:other:3", so the pair is stored on
 	// the open item, with its hash first, and the other item reads it with
 	// the sides swapped.
-	const itemVerdict = (flagged: boolean) => ({
+	const itemVerdict = (flagged: boolean): StoredVerdict => ({
 		proposalId: "open",
 		changeIndex: 0,
 		counterpartKey: "item:other:3",
 		contentHash: "hash-open-0",
 		counterpartHash: "hash-other-3",
 		flagged,
+		linkType: "DUPLICATE",
 		failedAttempts: 0,
 		lastFailedAt: null,
 	});
@@ -422,6 +434,104 @@ describe("settleCandidates", () => {
 		]);
 	});
 
+	it("advises keeping a roadmap duplicate with more recorded requirements", () => {
+		const candidates = candidateMatches({
+			items: [{ ...inboxItem("open", 0, [1, 0]), focusTexts: {} }],
+			tickets: [
+				{
+					...ticket(at(0.75)),
+					focusTexts: {
+						acceptance_criteria: "Export succeeds with 100 rows.",
+					},
+				},
+			],
+			verdicts: [],
+		});
+
+		const settled = settleCandidates(
+			candidates,
+			[ticketVerdict(true)],
+			NOW,
+		);
+		expect(settled.matches[0]?.[0]?.recommendation).toEqual({
+			action: "retain",
+			foundation: "match",
+			rationale:
+				"The matched candidate adds acceptance criteria in the compared text.",
+		});
+		expect(
+			settleCandidates(
+				candidates,
+				[ticketVerdict(true, "stale-text")],
+				NOW,
+			).matches[0],
+		).toEqual([]);
+	});
+
+	it("recommends the same merge destination from both sides of a complementary duplicate", () => {
+		const candidates = candidateMatches({
+			items: [
+				{
+					...inboxItem("open", 0, [1, 0]),
+					focusTexts: { scope: "Support export of saved reports." },
+				},
+				{
+					...inboxItem("other", 3, at(0.9)),
+					focusTexts: {
+						acceptance_criteria:
+							"An exported report keeps column names.",
+					},
+				},
+			],
+			tickets: [],
+			verdicts: [],
+		});
+
+		const { matches } = settleCandidates(
+			candidates,
+			[itemVerdict(true)],
+			NOW,
+		);
+		expect(matches[0]?.[0]?.recommendation).toMatchObject({
+			action: "merge",
+			foundation: "match",
+			rationale: expect.stringContaining(
+				"This item contributes a scope section. The matched candidate contributes acceptance criteria.",
+			),
+		});
+		expect(matches[1]?.[0]?.recommendation).toMatchObject({
+			action: "merge",
+			foundation: "item",
+		});
+	});
+
+	it("keeps a confirmed overlap reviewable when scope and acceptance criteria conflict", () => {
+		const candidates = candidateMatches({
+			items: [
+				{
+					...inboxItem("open", 0, [1, 0]),
+					focusTexts: { scope: "Exclude archived reports." },
+				},
+				{
+					...inboxItem("other", 3, at(0.9)),
+					focusTexts: {
+						acceptance_criteria:
+							"An export includes archived reports.",
+					},
+				},
+			],
+			tickets: [],
+			verdicts: [],
+		});
+		const { matches } = settleCandidates(
+			candidates,
+			[{ ...itemVerdict(true), linkType: "OVERLAP" }],
+			NOW,
+		);
+		expect(matches[0]).toHaveLength(1);
+		expect(matches[0]?.[0]).not.toHaveProperty("recommendation");
+	});
+
 	it("hides a flagged pair and verifies it again once a side's text changed", () => {
 		const settled = settle([
 			ticketVerdict(true, "hash-of-the-old-text"),
@@ -479,13 +589,17 @@ describe("a pair the verifier flagged that the rule no longer selects", () => {
 	const items = [inboxItem("open", 0, [1, 0])];
 	const tickets = [ticket(at(0.6))];
 	const NOW = Date.parse("2026-11-20T12:00:00.000Z");
-	const verdict = (flagged: boolean | null, contentHash = "hash-open-0") => ({
+	const verdict = (
+		flagged: boolean | null,
+		contentHash = "hash-open-0",
+	): StoredVerdict => ({
 		proposalId: "open",
 		changeIndex: 0,
 		counterpartKey: "story:story-1",
 		contentHash,
 		counterpartHash: "hash-story-1",
 		flagged,
+		linkType: "DUPLICATE",
 		failedAttempts: 0,
 		lastFailedAt: null,
 	});

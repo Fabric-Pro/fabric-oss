@@ -146,7 +146,7 @@ function buildStoriesPayload() {
 // ---------------------------------------------------------------------------
 // PendingBacklogProposal seed shapes. The `list` query (per
 // `packages/api/modules/projects/procedures/teams-channel-monitor/list-pending-proposals.ts`)
-// returns `PendingProposalRow[]` directly — no envelope wrapping. The `get`
+// returns one page per inbox group: `{ proposals, nextCursor, total }`. The `get`
 // query returns a single detail row with the full `proposal` JSON tree.
 // ---------------------------------------------------------------------------
 
@@ -402,15 +402,24 @@ async function installInboxMocks(page: Page, state: MockState): Promise<void> {
 		},
 	);
 
-	// ----- Inbox list: returns the proposal rows. -----
+	// ----- Inbox list: one page of the requested group's rows. -----
 	await page.route(
 		"**/api/rpc/projects/teamsChannelMonitor/pendingProposals/list**",
 		async (route) => {
 			state.listCalls += 1;
-			await fulfillJson(
-				route,
-				state.currentSeeds.map((s) => rowFromSeed(s)),
+			const input = unwrapOrpcInput<{ status?: string[] }>(
+				route.request().postDataJSON(),
 			);
+			const rows = state.currentSeeds
+				.filter(
+					(s) => !input?.status || input.status.includes(s.status),
+				)
+				.map((s) => rowFromSeed(s));
+			await fulfillJson(route, {
+				proposals: rows,
+				nextCursor: null,
+				total: rows.length,
+			});
 		},
 	);
 

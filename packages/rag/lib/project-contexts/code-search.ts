@@ -14,6 +14,8 @@ export interface ProjectCodeSearchResult {
 	language: string | null;
 	symbolName: string | null;
 	symbolType: string | null;
+	repositoryIntegrationId: string | null;
+	contextType: string | null;
 }
 
 function payloadString(
@@ -39,9 +41,32 @@ export async function searchProjectCodeIndex(input: {
 	userId: string;
 	organizationId?: string;
 	limit?: number;
+	/**
+	 * When provided, restrict code search to these repository integrations.
+	 * An empty array returns no results immediately.
+	 */
+	repositoryIntegrationIds?: string[];
 }): Promise<ProjectCodeSearchResult[]> {
+	if (
+		input.repositoryIntegrationIds !== undefined &&
+		input.repositoryIntegrationIds.length === 0
+	) {
+		return [];
+	}
+
 	const indexes = await getProjectCodeIndexes(input.projectId);
-	if (!indexes.some((index) => index.status === "READY")) {
+	const allowedRepoIds =
+		input.repositoryIntegrationIds !== undefined
+			? new Set(input.repositoryIntegrationIds)
+			: null;
+	const hasReadyIndex = indexes.some(
+		(index) =>
+			index.status === "READY" &&
+			(allowedRepoIds === null ||
+				(index.repositoryIntegrationId !== null &&
+					allowedRepoIds.has(index.repositoryIntegrationId))),
+	);
+	if (!hasReadyIndex) {
 		return [];
 	}
 
@@ -59,7 +84,9 @@ export async function searchProjectCodeIndex(input: {
 		ensureCollection("project-contexts", input.organizationId),
 		getCollectionLayout("project-contexts", input.organizationId),
 	]);
-	const filter = {
+	const filter: {
+		must: Array<Record<string, unknown>>;
+	} = {
 		must: [
 			{ key: "projectId", match: { value: input.projectId } },
 			{
@@ -68,6 +95,12 @@ export async function searchProjectCodeIndex(input: {
 			},
 		],
 	};
+	if (input.repositoryIntegrationIds !== undefined) {
+		filter.must.push({
+			key: "repositoryIntegrationId",
+			match: { any: input.repositoryIntegrationIds },
+		});
+	}
 
 	const points = layout.supportsHybrid
 		? (
@@ -117,6 +150,11 @@ export async function searchProjectCodeIndex(input: {
 				language: payloadString(point.payload, "language"),
 				symbolName: payloadString(point.payload, "symbolName"),
 				symbolType: payloadString(point.payload, "symbolType"),
+				repositoryIntegrationId: payloadString(
+					point.payload,
+					"repositoryIntegrationId",
+				),
+				contextType: payloadString(point.payload, "contextType"),
 			},
 		];
 	});

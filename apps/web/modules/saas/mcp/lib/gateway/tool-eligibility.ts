@@ -23,6 +23,7 @@ import { classifyConnectedToolAccess } from "./authority-service";
 import { platformToolScope } from "./platform-tools";
 import { isPlatformToolName } from "./server-selection";
 import { scopeSatisfied, type ToolScope } from "./tool-scope";
+import { crossProjectDraftScopeAllowed } from "./tools/cross-project-draft-policy";
 import type {
 	GatewayCredential,
 	GatewaySession,
@@ -72,6 +73,10 @@ export function credentialAllowsTool(
 	session: Pick<GatewaySession, "credential" | "scopes">,
 	tool: EligibilityTool,
 ): boolean {
+	const draftScope = crossProjectDraftScopeAllowed(tool.name, session);
+	if (draftScope !== undefined) {
+		return draftScope;
+	}
 	const required = requiredToolScope(session, tool);
 	if (scopeSatisfied(session.scopes, required, session.credential)) {
 		return true;

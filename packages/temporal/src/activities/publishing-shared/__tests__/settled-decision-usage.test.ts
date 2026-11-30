@@ -24,11 +24,12 @@ const KNOWN = [
 	"publishing-newsletter-blurb/generate-newsletter-blurb.ts",
 	"publishing-short-post/generate-short-post.ts",
 	"publishing-stakeholder-email/generate-stakeholder-email.ts",
+	"publishing-walkthrough-script/generate-walkthrough-script.ts",
 	"publishing-webinar-script/generate-webinar-script.ts",
 ];
 
 describe("settledDecision is the one way a publishing activity settles a decision", () => {
-	it("discovers at least the seven known decision readers", () => {
+	it("discovers the known decision readers", () => {
 		expect(publishingDecisionReaders()).toEqual(
 			expect.arrayContaining(KNOWN),
 		);

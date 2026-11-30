@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
 	sessionFindFirst: vi.fn(),
 	sessionFindMany: vi.fn(),
+	settingsFindMany: vi.fn(),
 	sessionUpdate: vi.fn(),
 	segmentDeleteMany: vi.fn(),
 	receiptDeleteMany: vi.fn(),
@@ -39,6 +40,7 @@ vi.mock("../../../client", () => {
 	return {
 		db: {
 			parlumeMeetingSession: { findMany: mocks.sessionFindMany },
+			organizationParlumeSettings: { findMany: mocks.settingsFindMany },
 			$queryRaw: mocks.queryRaw,
 			$transaction: (run: (client: typeof tx) => Promise<unknown>) =>
 				run(tx),
@@ -74,6 +76,7 @@ beforeEach(() => {
 	mocks.contextUpdateMany.mockResolvedValue({ count: 1 });
 	mocks.cleanupCreate.mockResolvedValue({ id: "cleanup-1" });
 	mocks.sessionFindMany.mockResolvedValue([]);
+	mocks.settingsFindMany.mockResolvedValue([]);
 	mocks.queryRaw.mockResolvedValue([]);
 });
 
@@ -266,13 +269,48 @@ describe("listParlumeSessionsPastRetention", () => {
 
 		expect(PARLUME_TRANSCRIPT_RETENTION_DAYS).toBe(90);
 		const query = mocks.sessionFindMany.mock.calls[0][0];
-		expect(query.where).toMatchObject({
-			transcriptDeletedAt: null,
-			createdAt: { lt: new Date("2026-08-21T12:00:00Z") },
-		});
-		expect(query.where.OR).toHaveLength(3);
+		expect(query.where.transcriptDeletedAt).toBeNull();
+		const [settled, periods] = query.where.AND;
+		expect(settled.OR).toHaveLength(3);
+		expect(periods.OR).toEqual([
+			{
+				organizationId: { notIn: [] },
+				createdAt: { lt: new Date("2026-08-21T12:00:00Z") },
+			},
+		]);
 		expect(query.orderBy).toEqual([{ createdAt: "asc" }, { id: "asc" }]);
 		expect(query.take).toBe(50);
+	});
+
+	it("uses each organization's shorter period, and the default for every other", async () => {
+		mocks.settingsFindMany.mockResolvedValue([
+			{ organizationId: "org-week", transcriptRetentionDays: 7 },
+			{ organizationId: "org-day", transcriptRetentionDays: 1 },
+			{ organizationId: "org-week-2", transcriptRetentionDays: 7 },
+		]);
+
+		await listParlumeSessionsPastRetention({ now, limit: 50 });
+
+		expect(mocks.settingsFindMany.mock.calls[0][0].where).toEqual({
+			transcriptRetentionDays: { lt: 90 },
+		});
+		const [, periods] = mocks.sessionFindMany.mock.calls[0][0].where.AND;
+		expect(periods.OR).toEqual([
+			{
+				organizationId: {
+					notIn: ["org-week", "org-day", "org-week-2"],
+				},
+				createdAt: { lt: new Date("2026-08-21T12:00:00Z") },
+			},
+			{
+				organizationId: { in: ["org-week", "org-week-2"] },
+				createdAt: { lt: new Date("2026-11-12T12:00:00Z") },
+			},
+			{
+				organizationId: { in: ["org-day"] },
+				createdAt: { lt: new Date("2026-11-18T12:00:00Z") },
+			},
+		]);
 	});
 });
 

@@ -47,6 +47,7 @@ export const listDraftTimelineProcedure = tenantProtectedProcedure
 				"CASE_STUDY",
 				"STAKEHOLDER_EMAIL",
 				"NEWSLETTER_BLURB",
+				"VIDEO_WALKTHROUGH_SCRIPT",
 				"WEBINAR_SCRIPT",
 			]),
 			/**

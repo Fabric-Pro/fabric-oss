@@ -17,7 +17,7 @@ vi.mock("@repo/database", () => ({
 	setAiUsageRecorder: vi.fn(),
 	createDocumentChunks: vi.fn(),
 	db: { dataConnection: { findFirst: vi.fn() } },
-	isOrganizationMember: vi.fn().mockResolvedValue(true),
+	canManageDataConnections: vi.fn().mockResolvedValue(true),
 	getConnectionWithCredentials: vi.fn(),
 	getDataConnectionSyncMetadata: vi.fn(),
 	getSyncedResourceByExternalId: vi.fn(),

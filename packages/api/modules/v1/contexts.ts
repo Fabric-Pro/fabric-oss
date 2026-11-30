@@ -49,7 +49,7 @@
  */
 
 import { db, hasProjectAccess } from "@repo/database";
-import { hasPermission, Permissions } from "@repo/permissions";
+import { hasPermission, type Permission, Permissions } from "@repo/permissions";
 import type { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { resolveEffectiveProjectPermissions } from "../../lib/effective-project-permissions";
@@ -67,6 +67,7 @@ import {
 import { MAX_SYNCED_CONTEXT_BYTES } from "../projects/lib/synced-context-limits";
 import { registerContextAssemblyRoutes } from "./context-assembly";
 import { registerContextManifestRoutes } from "./context-manifest";
+import { registerDashboardPilotRoutes } from "./dashboard-pilot";
 import { badRequest, forbidden, notFound, ok } from "./helpers";
 import { registerWorkspaceDocumentLinkRoutes } from "./workspace-document-links";
 
@@ -122,10 +123,7 @@ const MAX_MISSING_CHECK_BODY_BYTES =
 
 /** What the object-level gate asks of the key's creator, per method. */
 export interface RequiredContextPermission {
-	permission:
-		| typeof Permissions.CONTEXT_READ
-		| typeof Permissions.CONTEXT_CREATE
-		| typeof Permissions.CONTEXT_DELETE;
+	permission: Permission;
 	/** The nested 403's sentence. */
 	refusal: string;
 	/** Consumer-specific copy; authorization remains identical across surfaces. */
@@ -206,7 +204,12 @@ export async function resolveContextProject(
 		projectId,
 		apiCtx.userId,
 	);
-	if (!access) {
+	if (
+		!access ||
+		access.source === "none" ||
+		access.isVisible === false ||
+		access.organizationDeleted
+	) {
 		return { error: notFound("Project").error, status: 404 };
 	}
 
@@ -465,6 +468,7 @@ export function registerContextRoutes(
 ) {
 	registerContextManifestRoutes(app);
 	registerContextAssemblyRoutes(app);
+	registerDashboardPilotRoutes(app);
 	registerWorkspaceDocumentLinkRoutes(app);
 	/**
 	 * PUT /projects/:projectId/contexts/synced-files

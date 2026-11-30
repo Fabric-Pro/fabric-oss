@@ -48,7 +48,10 @@ function report(overrides: Record<string, unknown> = {}, token = "secret") {
 beforeEach(() => {
 	vi.resetAllMocks();
 	process.env.AGENT_SERVICE_SECRET = "secret";
-	mocks.sessionFindFirst.mockResolvedValue({ id: "session-1" });
+	mocks.sessionFindFirst.mockResolvedValue({
+		id: "session-1",
+		mode: "VOICE",
+	});
 	mocks.turnUpdateMany.mockResolvedValue({ count: 1 });
 });
 
@@ -67,7 +70,7 @@ describe("Parlume realtime voice playback reports", () => {
 		expect(await response.json()).toEqual({ recorded: true });
 		expect(mocks.sessionFindFirst).toHaveBeenCalledWith({
 			where: { id: "session-1", providerBotId: "bot-1" },
-			select: { id: true },
+			select: { id: true, mode: true },
 		});
 		expect(mocks.turnUpdateMany).toHaveBeenCalledWith({
 			where: { id: "turn-1", sessionId: "session-1" },
@@ -92,6 +95,18 @@ describe("Parlume realtime voice playback reports", () => {
 			}),
 		);
 	});
+
+	it.each(["NOTES", "LISTEN"])(
+		"refuses a report for a %s session, which has no voice",
+		async (mode) => {
+			mocks.sessionFindFirst.mockResolvedValue({ id: "session-1", mode });
+
+			const response = await POST(report());
+
+			expect(response.status).toBe(403);
+			expect(mocks.turnUpdateMany).not.toHaveBeenCalled();
+		},
+	);
 
 	it("refuses an unknown session and a malformed report", async () => {
 		mocks.sessionFindFirst.mockResolvedValueOnce(null);

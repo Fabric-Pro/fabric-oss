@@ -15,13 +15,15 @@ const UNNAMED_MEETING = "your meeting";
 type Recipient = { id: string; email: string };
 
 /**
- * The internal invitees who may read the meeting's transcript: the person who
+ * The internal invitees told that the notes are ready: the person who
  * invited Parlume and the members its calendar invitation named, each still a
  * reader of the project, and of a confidential meeting only those Fabric
  * confirmed in it. Guests have no Fabric account on the project, so they are
- * never among them. The same readers as `canReadParlumeTranscript` in
- * `@repo/api`, which this package cannot import; project managers who were
- * not invited read the notes on the page but are not told.
+ * never among them. The link opens the notes, which every project reader of a
+ * meeting that is not confidential reads; the transcript stays with the
+ * people who were in the meeting (`canReadParlumeTranscript` in `@repo/api`).
+ * Project managers who were not invited read the notes on the page but are
+ * not told.
  */
 async function notesRecipients(session: {
 	projectId: string;

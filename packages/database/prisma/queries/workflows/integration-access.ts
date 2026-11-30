@@ -6,9 +6,14 @@ import { OAUTH_APP_ROW_NAMES } from "../lib/oauth-app-row";
  * organization. A GitLab row is the person's own GitLab connection, owned and
  * refreshed by the GitLab connection service; GitLab workflow steps and PM
  * calls run on the acting person's own connection, so a shared one would
- * hand one person's GitLab identity to another member's run.
+ * hand one person's GitLab identity to another member's run. A Dropbox row
+ * reads the person's own document folders (Fizzy #2808), never another
+ * member's.
  */
-export const PERSONAL_ONLY_INTEGRATION_PROVIDERS = ["GITLAB"] as const;
+export const PERSONAL_ONLY_INTEGRATION_PROVIDERS = [
+	"GITLAB",
+	"DROPBOX",
+] as const;
 
 /** Whether connections of `provider` may be shared with the organization. */
 export function isShareableIntegrationProvider(provider: string): boolean {

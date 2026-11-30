@@ -329,6 +329,21 @@ describe("seeded MCP catalog", () => {
 		}
 	}
 
+	it.each(["playwright", "memory", "everything"])(
+		"excludes %s from seed definitions and the curated catalog",
+		(key) => {
+			expect.soft(CURATED_SYSTEM_MCP_SERVER_KEY_SET.has(key)).toBe(false);
+			expect
+				.soft(
+					catalogs.flatMap((catalog) =>
+						catalog.entries.map((entry) => entry.key),
+					),
+				)
+				.not.toContain(key);
+			expect(RETIRED_SYSTEM_MCP_SERVER_KEYS).toContain(key);
+		},
+	);
+
 	it("keeps retired keys disjoint from the curated allowlist", () => {
 		expect(
 			RETIRED_SYSTEM_MCP_SERVER_KEYS.filter((key) =>

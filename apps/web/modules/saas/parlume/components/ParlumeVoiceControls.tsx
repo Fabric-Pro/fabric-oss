@@ -1,5 +1,6 @@
 "use client";
 
+import { parlumeModeAllows } from "@repo/utils/parlume-mode";
 import { orpcClient } from "@shared/lib/orpc-client";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@ui/components/button";
@@ -43,15 +44,17 @@ function sendControl(
 /**
  * Stop Parlume's answer, pause and resume its listening, or have it read the
  * next part of a long post, while it is in the meeting. Anyone who can open
- * the project may use them.
+ * the project may use them. A session whose mode leaves speech out offers
+ * only the pause.
  */
 export function ParlumeVoiceControls({
 	projectId,
 	session,
 }: {
 	projectId: string;
-	session: Pick<ParlumeSession, "id" | "pausedAt" | "pausedBy">;
+	session: Pick<ParlumeSession, "id" | "mode" | "pausedAt" | "pausedBy">;
 }) {
+	const speaks = parlumeModeAllows(session.mode, "speech");
 	const queryClient = useQueryClient();
 	const [pending, setPending] = useState<ParlumeVoiceControl | null>(null);
 	const [message, setMessage] = useState<{
@@ -88,26 +91,30 @@ export function ParlumeVoiceControls({
 	return (
 		<div className="space-y-2 px-6 pb-5">
 			<div className="flex flex-wrap gap-2">
-				<Button
-					type="button"
-					variant="outline"
-					size="sm"
-					disabled={pending !== null || paused}
-					onClick={() => run("stop-speech")}
-				>
-					<SquareIcon aria-hidden="true" />
-					Stop speaking
-				</Button>
-				<Button
-					type="button"
-					variant="outline"
-					size="sm"
-					disabled={pending !== null || paused}
-					onClick={() => run("continue-reading")}
-				>
-					<SkipForwardIcon aria-hidden="true" />
-					Continue reading
-				</Button>
+				{speaks && (
+					<>
+						<Button
+							type="button"
+							variant="outline"
+							size="sm"
+							disabled={pending !== null || paused}
+							onClick={() => run("stop-speech")}
+						>
+							<SquareIcon aria-hidden="true" />
+							Stop speaking
+						</Button>
+						<Button
+							type="button"
+							variant="outline"
+							size="sm"
+							disabled={pending !== null || paused}
+							onClick={() => run("continue-reading")}
+						>
+							<SkipForwardIcon aria-hidden="true" />
+							Continue reading
+						</Button>
+					</>
+				)}
 				{paused ? (
 					<Button
 						type="button"

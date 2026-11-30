@@ -36,7 +36,8 @@ export type PublishingWorkingDraftPostType =
 	| "CASE_STUDY"
 	| "STAKEHOLDER_EMAIL"
 	| "WEBINAR_SCRIPT"
-	| "NEWSLETTER_BLURB";
+	| "NEWSLETTER_BLURB"
+	| "VIDEO_WALKTHROUGH_SCRIPT";
 
 export const WORKING_DRAFT_BODY_MAX: Readonly<
 	Record<PublishingWorkingDraftPostType, number>
@@ -49,6 +50,7 @@ export const WORKING_DRAFT_BODY_MAX: Readonly<
 	WEBINAR_SCRIPT: 40_000,
 	// Imported, not repeated: that module owns this number and its reasoning.
 	NEWSLETTER_BLURB: NEWSLETTER_BLURB_BODY_MAX,
+	VIDEO_WALKTHROUGH_SCRIPT: 40_000,
 };
 
 /**

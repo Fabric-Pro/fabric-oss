@@ -91,6 +91,7 @@ import {
 	enrichContextsWithRoleTags,
 	extractBaseContextId,
 	generateContentHash,
+	listCodebaseOverviewForSpec,
 	type RerankerProviderType,
 	type RetrievedContext,
 	reembedProjectDocument,
@@ -733,6 +734,17 @@ async function retrieveProjectContextEntries(
 				describe: () => describeRetrievedContext(c, bundleIds),
 			};
 		});
+
+		const repoOverview = await listCodebaseOverviewForSpec(
+			projectId,
+			userId,
+		);
+		if (repoOverview) {
+			sourcedContents.unshift({
+				text: repoOverview,
+				describe: () => OTHER_SOURCE,
+			});
+		}
 		const contextContents = sourcedContents.map((entry) => entry.text);
 		const duration = Date.now() - startTime;
 		const totalContextLength = contextContents.reduce(

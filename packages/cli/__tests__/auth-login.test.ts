@@ -372,6 +372,24 @@ describe("fabric auth login", () => {
 });
 
 describe("explicit saved-agent browser grants", () => {
+	it("requests dashboard consent only for an explicitly selected project", async () => {
+		mocks.signInWithBrowser.mockResolvedValue({
+			name: "Example",
+			email: "dev@example.com",
+		});
+		await runLogin(["--project", "example-project", "--dashboard"]);
+		const request = mocks.signInWithBrowser.mock.calls.at(-1)?.[0];
+		expect(request.project).toBe("example-project");
+		expect(request.scopes).toContain("dashboard:read");
+		expect(request.scopes).not.toContain("agents:execute");
+	});
+	it.each([["--dashboard"], ["--dashboard", "--key", "org_example_key"]])(
+		"refuses dashboard grants without project browser consent",
+		async (...args) => {
+			await expect(runLogin(args)).rejects.toMatchObject({ code: 2 });
+			expect(mocks.signInWithBrowser).not.toHaveBeenCalled();
+		},
+	);
 	it("does not add run/schedule scopes to ordinary login", async () => {
 		mocks.signInWithBrowser.mockResolvedValue({
 			name: "Example",

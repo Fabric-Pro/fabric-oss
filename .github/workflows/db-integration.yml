@@ -64,8 +64,8 @@ on:
     # Canonical upstream branch is `master` (post-cutover); see
     # docs/deployment.md § Branch cutover checklist.
     branches: [master, staging]
-    # The UNION of the `db` and `temporal` filters in the `changes` job. Keep
-    # the two in step: a path that reaches a dorny filter but not this list is
+    # The union of the filters in the `changes` job. Keep both places in step:
+    # a path that reaches a dorny filter but not this list is
     # a test that silently never runs. The per-job filters below still split
     # this set into "DB-relevant" and "Temporal-relevant".
     paths:
@@ -76,10 +76,22 @@ on:
       - 'packages/api/modules/projects/**'
       - 'packages/permissions/**'
       - 'packages/temporal/**'
+      - 'packages/api/modules/admin/procedures/*feature-flags.ts'
+      - 'packages/utils/lib/feature-flag-registry.ts'
+      - 'apps/web/app/**/admin/feature-flags/page.tsx'
+      - 'apps/web/app/**/admin/organizations/**/page.tsx'
+      - 'apps/web/modules/saas/admin/component/feature-flags/**'
+      - 'apps/web/playwright.feature-flag-retention.config.ts'
+      - 'apps/web/tests/e2e/admin-feature-flags/**'
       - '.github/workflows/db-integration.yml'
   # Deliberately unfiltered: a manual run must be able to exercise both suites
   # regardless of what changed.
   workflow_dispatch:
+    inputs:
+      feature_flag_retention_browser:
+        description: Run the isolated feature flag retention browser suite
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -119,6 +131,7 @@ jobs:
     outputs:
       db: ${{ steps.filter.outputs.db }}
       temporal: ${{ steps.filter.outputs.temporal }}
+      feature_flag_retention: ${{ steps.filter.outputs.feature_flag_retention }}
     steps:
       # On pull_request events dorny/paths-filter detects changed files via
       # the Pulls API (the `pull-requests: read` permission above) and does
@@ -158,6 +171,94 @@ jobs:
               - 'packages/temporal/**'
               - 'packages/database/**'
               - '.github/workflows/db-integration.yml'
+            feature_flag_retention:
+              - 'packages/database/prisma/queries/feature-flag*.ts'
+              - 'packages/database/prisma/migrations/*feature_flag*/migration.sql'
+              - 'packages/temporal/src/activities/feature-flag-retention.ts'
+              - 'packages/api/modules/admin/procedures/*feature-flags.ts'
+              - 'packages/utils/lib/feature-flag-registry.ts'
+              - 'apps/web/app/**/admin/feature-flags/page.tsx'
+              - 'apps/web/app/**/admin/organizations/**/page.tsx'
+              - 'apps/web/modules/saas/admin/component/feature-flags/**'
+              - 'apps/web/playwright.feature-flag-retention.config.ts'
+              - 'apps/web/tests/e2e/admin-feature-flags/**'
+              - '.github/workflows/db-integration.yml'
+
+  feature-flag-retention-browser:
+    name: Feature flag retention (signed-in browser and real Postgres)
+    needs: [changes, promotion_policy]
+    if: >-
+      always() && !cancelled() && (needs.promotion_policy.result != 'success' || needs.promotion_policy.outputs.reduced != 'true') &&
+      needs.changes.result == 'success' &&
+      github.repository == 'Fabric-Pro/fabric-dev' && (
+        (github.event_name == 'pull_request' && github.base_ref == 'staging' && needs.changes.outputs.feature_flag_retention == 'true') ||
+        (github.event_name == 'workflow_dispatch' && inputs.feature_flag_retention_browser &&
+          (github.ref == 'refs/heads/staging' || startsWith(github.ref, 'refs/heads/fix/')))
+      )
+    # Compile the authenticated Next.js routes and run Chromium on one runner.
+    runs-on: ${{ github.event_name == 'pull_request' && 'namespace-profile-vitest-amd8' || 'ubuntu-8core' }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: public.ecr.aws/docker/library/postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: example_feature_flag_acceptance
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -h 127.0.0.1 -p 5432"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+          --health-start-period 15s
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/example_feature_flag_acceptance
+      DIRECT_URL: postgresql://postgres:postgres@127.0.0.1:5432/example_feature_flag_acceptance
+      NEXT_PUBLIC_SITE_URL: http://127.0.0.1:3001
+      NEXT_PUBLIC_APP_VERSION: ${{ github.sha }}
+      FABRIC_FEATURE_FLAG_RETENTION: 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        env:
+          npm_config_audit: 'false'
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+      - name: Install dependencies
+        uses: ./.github/actions/pnpm-install
+      - name: Prepare disposable app dependencies
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          printf 'BETTER_AUTH_SECRET=%s\n' "$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+          pnpm --filter @repo/database generate
+          pnpm --filter @repo/database exec prisma migrate deploy --schema=./prisma/schema.prisma
+          pnpm --filter @repo/database exec tsx scripts/apply-rls-direct.ts
+          pnpm --filter '@repo/web^...' build
+          pnpm --filter @repo/web exec playwright install --with-deps chromium
+      - name: Check the enabled admin flow
+        env:
+          NODE_OPTIONS: '--max-old-space-size=8192'
+        run: pnpm --filter @repo/web exec playwright test --config=playwright.feature-flag-retention.config.ts
+      - name: Show runner memory after a failure
+        if: failure()
+        run: |
+          free -m
+          if test -r /sys/fs/cgroup/memory.events; then cat /sys/fs/cgroup/memory.events; fi
+      - name: Keep operator evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: feature-flag-retention-browser-${{ github.sha }}
+          path: apps/web/test-results/feature-flag-retention/**/*.png
+          if-no-files-found: ${{ job.status == 'success' && 'error' || 'ignore' }}
+          retention-days: 14
 
   db-tests:
     name: DB/RLS/XOR tests (real Postgres)
@@ -560,6 +661,7 @@ jobs:
             __tests__/prompt-nominations.integration.test.ts \
             __tests__/prompt-tier-resolution.integration.test.ts \
             __tests__/prompt-retirement.integration.test.ts \
+            __tests__/prompt-clear-soft.integration.test.ts \
             --passWithNoTests=false \
             --reporter=dot \
             --reporter=json --outputFile=prompt-nominations-results.json
@@ -1542,7 +1644,7 @@ jobs:
         # so a run without a real Postgres does not weaken the signal — it
         # removes it entirely.
         run: |
-          pnpm --filter @repo/database exec vitest run             prisma/queries/projects/__tests__/test-case-coverage.integration.test.ts             prisma/queries/projects/__tests__/test-cases.integration.test.ts             prisma/queries/__tests__/newsletter-approval-notification.test.ts             prisma/queries/projects/__tests__/reclaim-stale-review-sends.test.ts             __tests__/organization-feature-maturation-v2-flag.test.ts             __tests__/conversation-capture-constraints.test.ts             --passWithNoTests=false             --reporter=dot             --reporter=json --outputFile=postgres-suites-results.json
+          pnpm --filter @repo/database exec vitest run             prisma/queries/projects/__tests__/test-case-coverage.integration.test.ts             prisma/queries/projects/__tests__/test-cases.integration.test.ts             prisma/queries/__tests__/newsletter-approval-notification.test.ts             prisma/queries/projects/__tests__/reclaim-stale-review-sends.test.ts             __tests__/organization-feature-maturation-v2-flag.test.ts             __tests__/conversation-capture-constraints.test.ts             __tests__/audit-platform-refusal.integration.test.ts             --passWithNoTests=false             --reporter=dot             --reporter=json --outputFile=postgres-suites-results.json
 
       - name: 'Guard: assert the Postgres suites actually executed (zero skips)'
         # Same anti-false-pass shape as the guards above. A skip here means the
@@ -1560,9 +1662,9 @@ jobs:
           console.log(
             `postgres suites: ${files} file(s), ${passed} passed, ${skipped} skipped`,
           );
-          if (files !== 6) {
+          if (files !== 7) {
             console.error(
-              `::error::Expected exactly 6 test files to run, got ${files}. The enumerated suites are test-case-coverage.integration, test-cases.integration, newsletter-approval-notification, reclaim-stale-review-sends, organization-feature-maturation-v2-flag and conversation-capture-constraints — if you added or removed one in the vitest command above, update this count to match.`,
+              `::error::Expected exactly 7 test files to run, got ${files}. The enumerated suites are test-case-coverage.integration, test-cases.integration, newsletter-approval-notification, reclaim-stale-review-sends, organization-feature-maturation-v2-flag, conversation-capture-constraints and audit-platform-refusal.integration — if you added or removed one in the vitest command above, update this count to match.`,
             );
             process.exit(1);
           }
@@ -1575,9 +1677,9 @@ jobs:
           // Bump this floor whenever these suites gain a test. A floor left
           // behind the real count still passes and quietly stops guarding
           // against a test being dropped.
-          if (passed < 49) {
+          if (passed < 50) {
             console.error(
-              `::error::Only ${passed} test(s) passed — expected at least 49.`,
+              `::error::Only ${passed} test(s) passed — expected at least 50.`,
             );
             process.exit(1);
           }
@@ -1898,6 +2000,14 @@ jobs:
           if (skipped > 0) { console.error(`::error::${skipped} test(s) skipped — the suite must not self-skip in CI`); process.exit(1); }
           if (passed !== 3) { console.error(`::error::Expected exactly 3 passing tests, got ${passed}`); process.exit(1); }
           EOF
+
+      - name: Run feature flag lifecycle (real Postgres)
+        env:
+          RUN_DB_INTEGRATION: '1'
+        run: |
+          pnpm --filter @repo/database exec vitest run \
+            __tests__/feature-flag-lifecycle.integration.test.ts \
+            --passWithNoTests=false --reporter=dot
 
       - name: Run Decision Replay capture (real Postgres)
         env:

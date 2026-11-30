@@ -16,13 +16,18 @@ const { mocks } = vi.hoisted(() => ({
 		workflowStart: vi.fn(),
 		resolvePMConfigForUser: vi.fn(),
 		markPmSyncFailedUnlessPending: vi.fn(),
+		// Left unset, so no fixture's catalog server id resolves to GitLab.
+		mcpServerFindUnique: vi.fn(),
 	},
 }));
 
 vi.mock("@repo/database", () => ({
 	isGitLabPersonalMcpServerKey: (key: string | null | undefined) =>
 		key === "gitlab" || key === "gitlab-official",
+	isPmServerIdKeySentinel: (id: string) => id.startsWith("key:"),
+	readPmServerIdKeySentinel: (id: string) => id.slice("key:".length),
 	db: {
+		mCPServer: { findUnique: mocks.mcpServerFindUnique },
 		userStory: {
 			findFirst: mocks.userStoryFindFirst,
 			update: mocks.userStoryUpdate,

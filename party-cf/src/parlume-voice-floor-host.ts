@@ -55,6 +55,8 @@ export interface ParlumeVoiceFloorHost<T> {
 	meetingOpen(): boolean;
 	/** Parlume was asked to pause. */
 	paused(): boolean;
+	/** The meeting's operating mode lets Parlume speak (VOICE). */
+	speechAllowed(): boolean;
 	/**
 	 * An external guest is in the meeting, or someone Fabric has not
 	 * confirmed can read the project (`ParlumeGuests.open`).

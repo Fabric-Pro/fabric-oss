@@ -3,6 +3,25 @@
 TypeScript client for Fabric's REST API, with resources for projects, saved
 agents, workflows, coding instructions and more.
 
+## Private dashboard drafts
+
+Use a project-bound OAuth token with explicit `dashboard:read` consent for
+dashboard operations. The server checks the requester's current project access
+and provider grant on every call.
+
+```ts
+const report = await fabric.contexts.dashboardDraft("example-project", { kind: "report" });
+const requirements = await fabric.contexts.dashboardDraft("example-project", { kind: "requirements" });
+```
+
+Omitting `kind` keeps the summary default and empty request body. Each call
+fetches current authorized metrics and returns a private draft with its source
+timestamp. The client sends each draft request once. The REST endpoint
+`POST /api/v1/projects/{projectId}/contexts/dashboard/draft` accepts
+`{"kind":"report"}` or `{"kind":"requirements"}`. MCP exposes the same selection
+through `fabric_draft_project_dashboard` with `projectId` and `kind`; the existing
+`fabric_draft_project_dashboard_summary` tool remains available.
+
 ## Install
 
 ```sh
@@ -64,14 +83,14 @@ The linked resource files define method signatures.
 | [`orgs`](src/resources/orgs.ts) | `list` |
 | [`projects`](src/resources/projects.ts) | `list`, `get`, `create`, `update`, `listCodeRepositories`, `listFeatures`, `getFeature`, `createFeature`, `updateFeature`, `assignFeature`, `listTasks`, `listDocuments`, `getDocument`, `createDocument`, `updateDocument`, `listInstructionSets`, `createInstructionSet`, `updateInstructionSet`, `deleteInstructionSet`, `getPluginName` |
 | [`workflows`](src/resources/workflows.ts) | `list`, `get`, `trigger`, `getExecution`, `listExecutions`, `cancelExecution` |
-| [`prompts`](src/resources/prompts.ts) | `list`, `get`, `create`, `update` |
+| [`prompts`](src/resources/prompts.ts) | `list`, `get`, `create`, `update`, `clearAllOverrides` |
 | [`agents`](src/resources/agents.ts) | `list`, `get`, `invoke`, `invokeInstance`, `getInstanceExecution`, `execute` (**deprecated**, use `invoke`) |
 | [`agentRuns`](src/resources/agent-runs.ts) | `search`, `list`, `get`, `cancel`, `getSchedule`, `setSchedule` |
 | [`skills`](src/resources/skills.ts) | `list`, `get` |
 | [`mcp`](src/resources/mcp.ts) | `listServers`, `listConfigs`, `getConfig`, `deleteConfig` |
 | [`frames`](src/resources/frames.ts) | `list`, `get` |
 | [`instructions`](src/resources/instructions.ts) | `getPublished`, `getRepositoryState`, `listRepositoryFiles`, `readRepositoryFiles`, `getRepositoryFile`, `resolveCheckout`, `createDownloadUrl`, `createFileDownloadUrls`, `createVersionFileDownloadUrls`, `submitRepositoryChange`, `submitChange`, `getProposalPullRequest`, `getOpenProposals`, `publishChange` |
-| [`contexts`](src/resources/contexts.ts) | `linkedDocuments`, `linkWorkspaceDocument`, `unlinkWorkspaceDocument`, `readLinkedDocument`, `assemble`, `manifest`, `upsertSyncedFile`, `deleteSyncedFile`, `findMissingSyncedFiles`, `resetSyncedFiles` |
+| [`contexts`](src/resources/contexts.ts) | `linkedDocuments`, `linkWorkspaceDocument`, `unlinkWorkspaceDocument`, `readLinkedDocument`, `assemble`, `manifest`, `upsertSyncedFile`, `deleteSyncedFile`, `findMissingSyncedFiles`, `resetSyncedFiles`, `listCrossProjectDraftSources`, `generateCrossProjectDraft` |
 | [`contextQuality`](src/resources/context-quality.ts) | `inspectAgentResult`, `checkAgentResult`, `inspect`, `evaluate` |
 | [`contextQuality.runs`](src/resources/context-quality.ts) | `capabilities`, `create`, `list`, `get`, `cancel`, `compare` |
 | [`memory`](src/resources/memory.ts) | `getTargets`, `listFiles`, `getFile`, `createUploadUrls`, `submitWrite`, `getWrite` |
@@ -86,6 +105,23 @@ The linked resource files define method signatures.
 The root exports `planPluginFiles`, `pluginPathFor`, `projectRulePathFor` and
 `PLUGIN_LEFT_OUT_REASONS` for coding-tool file mapping, plus
 `DOCUMENT_ERROR_CODES` for document errors.
+
+## Cross-project drafting preview
+
+Use an API key with `projects:read` to list eligible draft projects.
+Drafting also requires `workspaces:read` because it can use linked Workspace documents.
+The server checks enrollment and the key creator's current project access for each request.
+
+```ts
+const page = await fabric.contexts.listCrossProjectDraftSources({ org: "sample-team" });
+const result = await fabric.contexts.generateCrossProjectDraft(
+  { projectIds: ["project-a", "project-b"], prompt: "Summarize the release risks." },
+  { org: "sample-team" },
+);
+```
+
+The draft is returned with source statuses. A client can supply an abort signal.
+Draft generation has automatic retries disabled because a new call can consume AI usage.
 
 ## Errors
 

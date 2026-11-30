@@ -1,5 +1,6 @@
 import { ORPCError } from "@orpc/server";
 import { db, isFeatureEnabled } from "@repo/database";
+import { PARLUME_OPERATING_MODES } from "@repo/utils/parlume-mode";
 import { readParlumeNoteItems } from "@repo/utils/parlume-notes";
 import { z } from "zod";
 import { recordAuditFromRequest } from "../../../../lib/audit";
@@ -28,11 +29,7 @@ import {
 } from "../../lib/parlume-start";
 import { PARLUME_SUGGESTION_AUDIENCES } from "../../lib/parlume-suggestion-audience";
 import { sweepOverdueParlumeSessions } from "../../lib/parlume-sweep";
-import {
-	isParlumeInvitee,
-	managesParlumeTranscripts,
-	parlumeReaderEmail,
-} from "../../lib/parlume-transcript-access";
+import { managesParlumeTranscripts } from "../../lib/parlume-transcript-access";
 
 const projectInput = z.object({ projectId: z.string() });
 const SESSIONS_PAGE_SIZE = 5;
@@ -78,6 +75,8 @@ const startSessionInput = projectInput
 			.optional(),
 		agentInstanceSId: z.string().optional(),
 		meetingUrl: z.string().url(),
+		// The cheapest unless the inviter asks for more.
+		mode: z.enum(PARLUME_OPERATING_MODES).default("NOTES"),
 		toolsReadOnly: z.boolean().default(true),
 		suggestionsEnabled: z.boolean().default(true),
 		suggestionAudience: z
@@ -170,7 +169,9 @@ export const listParlumeAgentsProcedure = tenantProtectedProcedure
 			agents: input.includeBuiltIn
 				? [builtInAgent, ...customAgents]
 				: customAgents,
-			operatorReady: isParlumeReady(readiness),
+			// Ready for every mode; the invite card decides per mode from
+			// `readiness`.
+			operatorReady: isParlumeReady(readiness, "VOICE"),
 			readiness,
 		};
 	});
@@ -197,7 +198,7 @@ export const listParlumeSessionsProcedure = tenantProtectedProcedure
 		if (!input.before) {
 			await sweepOverdueParlumeSessions(input.projectId);
 		}
-		const [rows, total, manages, email, mayPropose] = await Promise.all([
+		const [rows, total, manages, mayPropose] = await Promise.all([
 			db.parlumeMeetingSession.findMany({
 				where: {
 					projectId: input.projectId,
@@ -220,7 +221,6 @@ export const listParlumeSessionsProcedure = tenantProtectedProcedure
 				select: {
 					...sessionSelect,
 					userId: true,
-					inviteeEmails: true,
 					attendeeUserIds: true,
 					externalInvitees: true,
 					guestJoinedAt: true,
@@ -240,7 +240,6 @@ export const listParlumeSessionsProcedure = tenantProtectedProcedure
 				projectId: input.projectId,
 				userId: context.user.id,
 			}),
-			parlumeReaderEmail(context.user.id),
 			mayProposeParlumeActionItems({
 				projectId: input.projectId,
 				userId: context.user.id,
@@ -293,7 +292,6 @@ export const listParlumeSessionsProcedure = tenantProtectedProcedure
 				const {
 					_count,
 					userId,
-					inviteeEmails,
 					attendeeUserIds,
 					externalInvitees,
 					guestJoinedAt,
@@ -311,12 +309,10 @@ export const listParlumeSessionsProcedure = tenantProtectedProcedure
 				// May delete the session's content.
 				const canDeleteSession =
 					(manages || userId === context.user.id) && contentReadable;
-				// May open the transcript: so may the meeting's invitees,
-				// who may not delete it for everyone.
-				const canReadTranscript =
-					contentReadable &&
-					(canDeleteSession ||
-						isParlumeInvitee(email, inviteeEmails));
+				// May open the transcript: only the people who were in the
+				// meeting (`canReadParlumeTranscript`), who all read the
+				// project, as this procedure requires.
+				const canReadTranscript = attended;
 				return {
 					...session,
 					requestCount: contentReadable ? _count.turns : 0,
@@ -390,6 +386,7 @@ export const startParlumeSessionProcedure = tenantProtectedProcedure
 				meetingUrl: input.meetingUrl,
 				agentKind: input.agentKind,
 				agentInstanceSId: input.agentInstanceSId,
+				mode: input.mode,
 				toolsReadOnly: input.toolsReadOnly,
 				suggestionsEnabled: input.suggestionsEnabled,
 				suggestionAudience: input.suggestionAudience,

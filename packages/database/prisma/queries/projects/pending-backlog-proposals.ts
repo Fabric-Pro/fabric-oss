@@ -21,6 +21,54 @@ export const REVIEW_INBOX_PROPOSAL_STATUSES: readonly PendingBacklogProposalStat
 	["PENDING", "APPROVED", "APPLYING", "FAILED"];
 
 /**
+ * A position in the review inbox's newest-first order: the last row of the
+ * previous page. The next page starts strictly after it, so a page stays
+ * correct when that row has since been approved or deleted.
+ */
+export interface PendingBacklogProposalCursor {
+	createdAt: Date;
+	id: string;
+}
+
+type PendingBacklogProposalPageParams = {
+	projectId: string;
+	status?:
+		| PendingBacklogProposalStatus
+		| readonly PendingBacklogProposalStatus[];
+	/** Rows after this position only. */
+	cursor?: PendingBacklogProposalCursor;
+	/** These rows only. */
+	ids?: readonly string[];
+	limit: number;
+};
+
+const PENDING_BACKLOG_PROPOSAL_PAGE_ORDER: Prisma.PendingBacklogProposalOrderByWithRelationInput[] =
+	[{ createdAt: "desc" }, { id: "desc" }];
+
+function pendingBacklogProposalPageWhere(
+	params: PendingBacklogProposalPageParams,
+): Prisma.PendingBacklogProposalWhereInput {
+	const statusFilter =
+		typeof params.status === "string" || params.status === undefined
+			? params.status
+			: { in: [...params.status] };
+	const { cursor } = params;
+	return {
+		projectId: params.projectId,
+		...(statusFilter !== undefined ? { status: statusFilter } : {}),
+		...(params.ids !== undefined ? { id: { in: [...params.ids] } } : {}),
+		...(cursor
+			? {
+					OR: [
+						{ createdAt: { lt: cursor.createdAt } },
+						{ createdAt: cursor.createdAt, id: { lt: cursor.id } },
+					],
+				}
+			: {}),
+	};
+}
+
+/**
  * Structural shape of one `AttachmentWarning` carried on
  * `PendingBacklogProposal.sourceMetadata.attachmentWarnings`. Kept
  * structural (not imported from `@repo/integrations`) to avoid a circular
@@ -192,22 +240,12 @@ export async function createRoadmapRecommendationBatchOnce(
 	);
 }
 
-export async function listPendingBacklogProposals(params: {
-	projectId: string;
-	status?:
-		| PendingBacklogProposalStatus
-		| readonly PendingBacklogProposalStatus[];
-	limit?: number;
-}) {
-	const statusFilter =
-		typeof params.status === "string" || params.status === undefined
-			? params.status
-			: { in: [...params.status] };
+/** One page of the review inbox, newest first. */
+export async function listPendingBacklogProposals(
+	params: PendingBacklogProposalPageParams,
+) {
 	return await db.pendingBacklogProposal.findMany({
-		where: {
-			projectId: params.projectId,
-			...(statusFilter !== undefined ? { status: statusFilter } : {}),
-		},
+		where: pendingBacklogProposalPageWhere(params),
 		select: {
 			id: true,
 			source: true,
@@ -230,10 +268,24 @@ export async function listPendingBacklogProposals(params: {
 			// PENDING rows with a timestamp were dispatched by an older API.
 			applyStartedAt: true,
 		},
-		orderBy: { createdAt: "desc" },
-		// Show the full pending set the roadmap banner already counts (via a
-		// separate COUNT) rather than only the newest 50; 200 is a safety bound.
-		take: params.limit ?? 200,
+		orderBy: PENDING_BACKLOG_PROPOSAL_PAGE_ORDER,
+		take: params.limit,
+	});
+}
+
+/**
+ * The text a review inbox search reads, in the same order and pages as
+ * `listPendingBacklogProposals`, without the source metadata that holds
+ * meeting transcripts.
+ */
+export async function listPendingBacklogProposalSearchText(
+	params: Omit<PendingBacklogProposalPageParams, "ids">,
+) {
+	return await db.pendingBacklogProposal.findMany({
+		where: pendingBacklogProposalPageWhere(params),
+		select: { id: true, createdAt: true, summary: true, proposal: true },
+		orderBy: PENDING_BACKLOG_PROPOSAL_PAGE_ORDER,
+		take: params.limit,
 	});
 }
 

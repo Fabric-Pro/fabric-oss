@@ -3,6 +3,7 @@ import {
 	PARLUME_JOIN_NOTICE_SPOKEN,
 	parlumeJoinNoticeText,
 } from "@repo/utils/parlume-join-notice";
+import { parlumeModeAllows } from "@repo/utils/parlume-mode";
 import { after, type NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { isParlumeServiceRequestAuthorized, sessionTokenDigest } from "../lib";
@@ -33,6 +34,7 @@ export async function POST(request: NextRequest) {
 			streamTokenDigest: true,
 			status: true,
 			hardStopAt: true,
+			mode: true,
 			suggestionsEnabled: true,
 			suggestionAudience: true,
 			userId: true,
@@ -104,28 +106,32 @@ export async function POST(request: NextRequest) {
 	}
 	// The bot has just been admitted: warm what its first question will need
 	// once this response is on its way. A reconnect of the same meeting does
-	// not repeat it.
+	// not repeat it. A meeting Parlume only keeps notes in asks no questions,
+	// and gets no recap.
 	if (session.status === "JOINING") {
 		const origin = request.nextUrl.origin;
 		const { id, userId, organizationId, projectId, toolsReadOnly } =
 			session;
 		// Loaded here so the Temporal client stays out of this route's
 		// start-up, which every reconnect pays.
-		after(async () => {
-			const { warmParlumeRuntime } = await import("../warm");
-			await warmParlumeRuntime({
-				origin,
-				session: {
-					id,
-					userId,
-					organizationId,
-					projectId,
-					toolsReadOnly,
-				},
+		if (parlumeModeAllows(session.mode, "warmup")) {
+			after(async () => {
+				const { warmParlumeRuntime } = await import("../warm");
+				await warmParlumeRuntime({
+					origin,
+					session: {
+						id,
+						userId,
+						organizationId,
+						projectId,
+						toolsReadOnly,
+					},
+				});
 			});
-		});
+		}
 		// A meeting of a linked series opens with one "Since last time" post.
 		if (
+			parlumeModeAllows(session.mode, "suggestions") &&
 			session.linkedMeetingId &&
 			(!session.channelChatStatus ||
 				session.channelChatStatus === "ATTENDEE")
@@ -141,7 +147,12 @@ export async function POST(request: NextRequest) {
 		valid: true,
 		hardStopAt: session.hardStopAt,
 		streamGeneration: verified.streamGeneration,
-		suggestionsEnabled: session.suggestionsEnabled,
+		// What Parlume does in the meeting, fixed when it joined. The routes
+		// it calls refuse whatever the mode leaves out.
+		mode: session.mode,
+		suggestionsEnabled:
+			session.suggestionsEnabled &&
+			parlumeModeAllows(session.mode, "suggestions"),
 		suggestionAudience: session.suggestionAudience,
 		// The bridge posts it once, when the bot is first admitted.
 		joinNotice: {

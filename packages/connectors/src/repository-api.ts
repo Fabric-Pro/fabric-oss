@@ -1,5 +1,7 @@
 import {
 	azureDevOpsHeaders,
+	BITBUCKET_API_BASE,
+	bitbucketHeaders,
 	gitlabHeaders,
 	gitlabHost,
 	parseAdoRepositoryUrl,
@@ -109,6 +111,23 @@ export function repositoryApiTarget(
 					`${root}/_git/${encodeURIComponent(repoName)}/commit/${sha}`,
 				pullRequestUrl: (number) =>
 					`${root}/_git/${encodeURIComponent(repoName)}/pullrequest/${number}`,
+			};
+		}
+		case "BITBUCKET": {
+			const email = input.email?.trim();
+			if (!email) {
+				return null;
+			}
+			const repository = `${encodeURIComponent(input.owner)}/${encodeURIComponent(input.repo)}`;
+			return {
+				provider: "BITBUCKET",
+				signal: input.signal,
+				base: `${BITBUCKET_API_BASE}/repositories/${repository}`,
+				headers: bitbucketHeaders({ email, token: input.token }),
+				commitUrl: (sha) =>
+					`https://bitbucket.org/${repository}/commits/${sha}`,
+				pullRequestUrl: (number) =>
+					`https://bitbucket.org/${repository}/pull-requests/${number}`,
 			};
 		}
 		default: {

@@ -60,9 +60,8 @@ vi.mock("../../../../../lib/agent-service-auth", () => ({
 		mocks.mintGrant(...args),
 }));
 
-vi.mock("../../../lib/parlume-confidential", () => ({
-	mayReadParlumeSessionContent: (...args: unknown[]) =>
-		mocks.mayRead(...args),
+vi.mock("../../../lib/parlume-transcript-access", () => ({
+	canReadParlumeTranscript: (...args: unknown[]) => mocks.mayRead(...args),
 }));
 
 vi.mock("../../../lib/parlume-log", () => ({
@@ -145,6 +144,7 @@ beforeEach(() => {
 	mocks.sessionFindFirst.mockResolvedValue({
 		id: "session-1",
 		userId: "inviter",
+		mode: "LISTEN",
 		voiceGeneration: 3,
 		confidential: false,
 		attendeeUserIds: [],
@@ -232,18 +232,41 @@ describe("Parlume page questions", () => {
 		expect(mocks.turnCreate).not.toHaveBeenCalled();
 	});
 
-	it("refuses a member who may not read a confidential meeting", async () => {
+	it("refuses a question in a meeting Parlume only keeps notes in, and starts nothing", async () => {
 		mocks.sessionFindFirst.mockResolvedValue({
 			id: "session-1",
 			userId: "inviter",
+			mode: "NOTES",
+			voiceGeneration: 3,
+			confidential: false,
+			attendeeUserIds: [],
+		});
+
+		await expect(ask("Status?")).rejects.toMatchObject({
+			code: "CONFLICT",
+			message: expect.stringContaining("only taking notes"),
+		});
+		expect(mocks.turnCreate).not.toHaveBeenCalled();
+		expect(mocks.workflowStart).not.toHaveBeenCalled();
+	});
+
+	it("refuses a project member who is not in the meeting, as its transcript is theirs to read only", async () => {
+		mocks.sessionFindFirst.mockResolvedValue({
+			id: "session-1",
+			userId: "inviter",
+			mode: "VOICE",
 			voiceGeneration: 0,
-			confidential: true,
 			attendeeUserIds: ["someone-else"],
 		});
 		mocks.mayRead.mockResolvedValue(false);
 
-		await expect(ask("Status?")).rejects.toMatchObject({
-			code: "FORBIDDEN",
+		await expect(
+			ask("What did they say about pricing?"),
+		).rejects.toMatchObject({ code: "FORBIDDEN" });
+		expect(mocks.mayRead).toHaveBeenCalledWith({
+			projectId: "project-1",
+			userId: expect.any(String),
+			attendeeUserIds: ["someone-else"],
 		});
 		expect(mocks.turnCreate).not.toHaveBeenCalled();
 	});

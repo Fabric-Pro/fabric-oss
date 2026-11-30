@@ -154,6 +154,10 @@ export function QaPipelineSourcesSettings({
 			) : (
 				<ul className="divide-y divide-border rounded-md border border-border">
 					{sources.map((source) => {
+						const isSupported = Object.hasOwn(
+							PROVIDER_TAG,
+							source.provider,
+						);
 						const isEditing = draft?.id === source.integrationId;
 						const value = isEditing
 							? draft.value
@@ -177,56 +181,67 @@ export function QaPipelineSourcesSettings({
 									<p className="truncate font-medium text-sm">
 										{source.owner}/{source.repo}
 									</p>
-									<p className="truncate text-muted-foreground text-xs">
-										Syncing{" "}
-										<span className="font-mono">
-											{source.effectiveBranch}
-										</span>
-										{source.qaBranch
-											? " (override)"
-											: " (repository default)"}
-									</p>
+									{isSupported ? (
+										<p className="truncate text-muted-foreground text-xs">
+											Syncing{" "}
+											<span className="font-mono">
+												{source.effectiveBranch}
+											</span>
+											{source.qaBranch
+												? " (override)"
+												: " (repository default)"}
+										</p>
+									) : (
+										<p className="truncate text-muted-foreground text-xs">
+											Pipeline sync is not supported for
+											Bitbucket yet.
+										</p>
+									)}
 								</div>
-								<div className="flex items-center gap-2">
-									<Input
-										value={value}
-										disabled={!canEdit || pending}
-										onChange={(e) =>
-											setDraft({
-												id: source.integrationId,
-												value: e.target.value,
-											})
-										}
-										placeholder={source.defaultBranch}
-										aria-label={`QA branch for ${source.owner}/${source.repo}`}
-										className="h-8 w-44 font-mono text-sm"
-									/>
-									<Button
-										type="button"
-										size="sm"
-										variant="outline"
-										disabled={
-											!canEdit || !isEditing || pending
-										}
-										onClick={() =>
-											setBranch.mutate({
-												projectId,
-												integrationId:
-													source.integrationId,
-												qaBranch: value.trim(),
-											})
-										}
-									>
-										{pending ? (
-											<Loader2Icon
-												className="size-3.5 motion-safe:animate-spin"
-												aria-hidden="true"
-											/>
-										) : (
-											"Save"
-										)}
-									</Button>
-								</div>
+								{isSupported && (
+									<div className="flex items-center gap-2">
+										<Input
+											value={value}
+											disabled={!canEdit || pending}
+											onChange={(e) =>
+												setDraft({
+													id: source.integrationId,
+													value: e.target.value,
+												})
+											}
+											placeholder={source.defaultBranch}
+											aria-label={`QA branch for ${source.owner}/${source.repo}`}
+											className="h-8 w-44 font-mono text-sm"
+										/>
+										<Button
+											type="button"
+											size="sm"
+											variant="outline"
+											disabled={
+												!canEdit ||
+												!isEditing ||
+												pending
+											}
+											onClick={() =>
+												setBranch.mutate({
+													projectId,
+													integrationId:
+														source.integrationId,
+													qaBranch: value.trim(),
+												})
+											}
+										>
+											{pending ? (
+												<Loader2Icon
+													className="size-3.5 motion-safe:animate-spin"
+													aria-hidden="true"
+												/>
+											) : (
+												"Save"
+											)}
+										</Button>
+									</div>
+								)}
 							</li>
 						);
 					})}

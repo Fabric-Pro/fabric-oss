@@ -23,7 +23,6 @@ import {
 	logDraftRefusal,
 	saveWorkingDraft,
 	startTopicDraftAttempt,
-	updateWorkingDraftBody,
 } from "@repo/database";
 import { WORKING_DRAFT_BODY_MAX } from "@repo/utils/publishing-working-draft-limits";
 import { z } from "zod";
@@ -41,6 +40,7 @@ import {
 import { readRefinementSource } from "../../lib/publishing-refine-source";
 import { assertPublishingSuiteFeatureEnabled } from "../../lib/publishing-suite-feature";
 import { requireEligibleProjectForTopic } from "../../lib/publishing-topic-project";
+import { saveWorkingDraftWithSupportingAssetReferences } from "../../lib/publishing-supporting-asset-access";
 
 /**
  * Bound on the per-run guidance (FR13).
@@ -437,9 +437,10 @@ export const saveBlogPostBodyProcedure = tenantProtectedProcedure
 			clientOrganizationId: input.organizationId,
 		});
 
-		const saved = await updateWorkingDraftBody({
+		const saved = await saveWorkingDraftWithSupportingAssetReferences({
 			topicId: input.topicId,
 			projectId: project.id,
+			organizationId: project.organizationId,
 			postType: "BLOG_POST",
 			body: input.body,
 			updatedById: context.user.id,

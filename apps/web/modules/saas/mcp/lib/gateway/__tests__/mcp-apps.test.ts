@@ -10,9 +10,14 @@ import {
 	FABRIC_TOOL_UI_RESOURCE_MAP,
 	isDurableMcpToolRequest,
 	isStatelessMcpRequest,
+	platformToolPersistenceAllowed,
 	readFabricMcpAppResource,
 } from "../mcp-apps";
 import { authorizePlatformToolCall } from "../platform-tools";
+import {
+	crossProjectDraftGenerateTool,
+	crossProjectDraftListTool,
+} from "../tools/cross-project-draft-policy";
 import type { GatewaySession } from "../types";
 
 function canonicalArgsHash(args: Record<string, unknown>): string {
@@ -417,6 +422,47 @@ describe("MCP Apps, Stateless MCP & Durable Tool Execution", () => {
 			);
 		}
 	});
+
+	it.each([
+		[crossProjectDraftListTool, crossProjectDraftListTool],
+		["call_tool", crossProjectDraftGenerateTool],
+		["fabric_read_publishing_topic", "fabric_read_publishing_topic"],
+		["call_tool", "fabric_read_publishing_topic"],
+	])(
+		"runs %s inline when its effective tool is %s",
+		async (name, effective) => {
+			const store = memoryDurableStore();
+			const execute = vi.fn(async () => ({
+				content: [{ type: "text" as const, text: "Transient result" }],
+			}));
+			const result = await executeWithDurableEnvelope<{
+				toolName: string;
+			}>({
+				identity: durableIdentity,
+				toolName: name,
+				toolArgs: {},
+				organizationId: "org-example",
+				userId: "user-example",
+				idempotencyKey: "transient-key",
+				authorize: async () => ({
+					ok: true,
+					context: { toolName: effective },
+				}),
+				execute,
+				persistAllowed: (context) =>
+					platformToolPersistenceAllowed(context.toolName),
+				store,
+			});
+			expect(execute).toHaveBeenCalledOnce();
+			expect(store.claims).toBe(0);
+			expect(result._meta?.durableExecution).toMatchObject({
+				engine: "inline",
+				deduplicated: false,
+				stored: false,
+				reason: "transient_tool",
+			});
+		},
+	);
 
 	it("stores the first keyed call and replays it without executing again", async () => {
 		const execute = vi.fn(async () => ({

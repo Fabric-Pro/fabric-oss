@@ -85,9 +85,6 @@ describe("Parlume live transcript", () => {
 		expect(mocks.canRead).toHaveBeenCalledWith({
 			projectId: "project",
 			userId: "dev",
-			inviterId: "inviter",
-			inviteeEmails: ["dev@example.com"],
-			confidential: false,
 			attendeeUserIds: [],
 		});
 		expect(mocks.segments).toHaveBeenCalledWith(

@@ -1,14 +1,21 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { projectFindUnique, resolvePMConfigForUser } = vi.hoisted(() => ({
-	projectFindUnique: vi.fn(),
-	resolvePMConfigForUser: vi.fn(),
-}));
+const { projectFindUnique, mcpServerFindUnique, resolvePMConfigForUser } =
+	vi.hoisted(() => ({
+		projectFindUnique: vi.fn(),
+		mcpServerFindUnique: vi.fn(),
+		resolvePMConfigForUser: vi.fn(),
+	}));
 
 vi.mock("@repo/database", () => ({
 	isGitLabPersonalMcpServerKey: (key: string | null | undefined) =>
 		key === "gitlab" || key === "gitlab-official",
-	db: { project: { findUnique: projectFindUnique } },
+	isPmServerIdKeySentinel: (id: string) => id.startsWith("key:"),
+	readPmServerIdKeySentinel: (id: string) => id.slice("key:".length),
+	db: {
+		project: { findUnique: projectFindUnique },
+		mCPServer: { findUnique: mcpServerFindUnique },
+	},
 	resolvePMConfigForUser,
 }));
 
@@ -104,6 +111,51 @@ describe("resolveApplyPmConfig", () => {
 		expect(r).toMatchObject({ resolved: true, mcpConfigId: null });
 		// No per-user MCP to resolve → skip the lookup entirely.
 		expect(resolvePMConfigForUser).not.toHaveBeenCalled();
+	});
+
+	it("uses GitLab REST when the GitLab server is stored as a catalog row id", async () => {
+		projectFindUnique.mockResolvedValue(
+			project({
+				projectManagementMcpServerId: "server-row-1",
+				projectManagementMcpConfigId: null,
+				projectManagementContainerId: "100",
+			}),
+		);
+		mcpServerFindUnique.mockResolvedValue({ key: "gitlab-official" });
+		const r = await resolveApplyPmConfig(INPUT);
+		expect(r).toMatchObject({
+			resolved: true,
+			mcpConfigId: null,
+			mcpServerId: "server-row-1",
+		});
+		expect(mcpServerFindUnique).toHaveBeenCalledWith(
+			expect.objectContaining({ where: { id: "server-row-1" } }),
+		);
+	});
+
+	it("falls back to GitLab REST for a catalog row id when the caller has no own config", async () => {
+		projectFindUnique.mockResolvedValue(
+			project({
+				projectManagementMcpServerId: "server-row-1",
+				projectManagementContainerId: "100",
+			}),
+		);
+		mcpServerFindUnique.mockResolvedValue({ key: "gitlab-official" });
+		resolvePMConfigForUser.mockResolvedValue(null);
+		const r = await resolveApplyPmConfig(INPUT);
+		expect(r).toMatchObject({ resolved: true, mcpConfigId: null });
+	});
+
+	it("returns no-pm-config for a catalog row id of another tool with no MCP config", async () => {
+		projectFindUnique.mockResolvedValue(
+			project({
+				projectManagementMcpServerId: "server-row-2",
+				projectManagementMcpConfigId: null,
+			}),
+		);
+		mcpServerFindUnique.mockResolvedValue({ key: "azure-devops" });
+		const r = await resolveApplyPmConfig(INPUT);
+		expect(r).toEqual({ resolved: false, reason: "no-pm-config" });
 	});
 
 	it("returns user-not-connected for a non-GitLab tool the caller can't resolve", async () => {

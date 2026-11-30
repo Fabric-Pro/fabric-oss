@@ -8,25 +8,39 @@
  * procedures serialized the full row, so this also closes a pre-existing
  * plaintext-token exposure (SOC 2 CC6.1 / CC6.7).
  */
+type ServerConnectionFields =
+	| "accessToken"
+	| "refreshToken"
+	| "credentials"
+	| "boundWorkflowIntegrationId"
+	| "boundProviderAccountId";
+
 export function toClientConnection<T extends Record<string, unknown>>(
 	connection: T,
-): Omit<T, "accessToken" | "refreshToken" | "credentials">;
+): Omit<T, ServerConnectionFields>;
 export function toClientConnection<T extends Record<string, unknown>>(
 	connection: T | null | undefined,
-): Omit<T, "accessToken" | "refreshToken" | "credentials"> | null;
+): Omit<T, ServerConnectionFields> | null;
 export function toClientConnection(
 	connection: Record<string, unknown> | null | undefined,
 ) {
 	if (!connection) {
 		return null;
 	}
-	const { accessToken, refreshToken, credentials, ...rest } = connection;
+	const {
+		accessToken: _accessToken,
+		refreshToken: _refreshToken,
+		credentials: _credentials,
+		boundWorkflowIntegrationId: _boundWorkflowIntegrationId,
+		boundProviderAccountId: _boundProviderAccountId,
+		...rest
+	} = connection;
 	return rest;
 }
 
 /** Strip secrets from a list of connections. */
 export function toClientConnections<T extends Record<string, unknown>>(
 	connections: T[],
-): Omit<T, "accessToken" | "refreshToken" | "credentials">[] {
+): Omit<T, ServerConnectionFields>[] {
 	return connections.map((c) => toClientConnection(c));
 }

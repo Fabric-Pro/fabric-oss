@@ -8,7 +8,9 @@ import { adminDeleteOrganizationProcedure } from "./procedures/delete-organizati
 import {
 	listFeatureFlagsProcedure,
 	resetFeatureFlagProcedure,
+	setFeatureFlagCleanupExemptionProcedure,
 	setFeatureFlagProcedure,
+	setFeatureFlagRetentionPolicyProcedure,
 } from "./procedures/feature-flags";
 import { findOrganization } from "./procedures/find-organization";
 import { getHostedAdoptionCountsProcedure } from "./procedures/hosted-adoption";
@@ -48,6 +50,8 @@ export const adminRouter = {
 		list: listFeatureFlagsProcedure,
 		set: setFeatureFlagProcedure,
 		reset: resetFeatureFlagProcedure,
+		setCleanupExemption: setFeatureFlagCleanupExemptionProcedure,
+		setRetentionPolicy: setFeatureFlagRetentionPolicyProcedure,
 		// Per-organization overrides. Grouped under the same namespace as the
 		// instance-wide trio because they are two levels of one mechanism —
 		// an operator reasoning about "who has this flag" needs both.

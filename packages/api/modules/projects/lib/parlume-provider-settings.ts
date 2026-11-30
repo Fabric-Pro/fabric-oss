@@ -66,6 +66,7 @@ export async function getOrganizationParlumeSettings(organizationId: string) {
 			teamsLoginGroup: true,
 			realtimeDeployment: true,
 			guestPolicy: true,
+			transcriptRetentionDays: true,
 			channelIntegrationId: true,
 			updatedAt: true,
 		},

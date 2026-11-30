@@ -272,6 +272,11 @@ beforeEach(() => {
 				folderId: "folder-2",
 				relativePath: "Brief.docx",
 			}),
+			fileContext("Budget", {
+				provider: "dropbox-documents",
+				folderId: "folder-3",
+				relativePath: "Q3/Budget.xlsx",
+			}),
 			fileContext("Upload", {}),
 		],
 	});
@@ -310,6 +315,21 @@ describe("ProjectContextsList — document-folder rows", () => {
 		);
 		expect(await deleteWarning("Brief")).toContain(
 			"until the file changes in SharePoint.",
+		);
+	});
+
+	it("says a Dropbox row came from Dropbox, and returns only when it changes there", async () => {
+		wrap(
+			<ProjectContextsList
+				projectId="proj_1"
+				connectedDocumentFolderIds={["folder-3"]}
+			/>,
+		);
+		expect(
+			within(await row("Budget")).getByText("Dropbox · folder"),
+		).toBeInTheDocument();
+		expect(await deleteWarning("Budget")).toContain(
+			"until the file changes in Dropbox.",
 		);
 	});
 

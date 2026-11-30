@@ -470,6 +470,15 @@ in the workflow's run history.
 The execution panel, and the run history for past runs, show each node's status, output,
 error and duration.
 
+Select a node on the canvas to inspect its settings and recorded output. While you edit,
+the inspector uses the workflow's most recent run and labels the result **Output from prior
+run**, with its run ID. If you start a run or choose one from run history, the inspector uses
+that run. Expand **Current draft configuration** to see your settings in the same panel.
+
+The inspector shows a no-output message when the chosen run has no result for the node. A
+prior result can reflect earlier settings. Run the workflow again to get output for your
+current draft.
+
 A failed node is tried up to three times, with the wait doubling from one second.
 
 Nodes that write to an external service are deliberately **not** retried after an

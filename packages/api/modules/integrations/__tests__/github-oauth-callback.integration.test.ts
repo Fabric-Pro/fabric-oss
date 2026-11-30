@@ -25,6 +25,32 @@ vi.mock("@repo/connectors", async (importOriginal) => ({
 	verifyRepositoryAccess,
 }));
 
+const saveGitHubGrantAsCredential = vi.fn().mockResolvedValue("cred_1");
+const verifyGitHubState = vi.fn();
+const exchangeGitHubCode = vi.fn();
+const fetchGitHubUser = vi.fn();
+
+vi.mock("../lib/github-grant-credential", () => ({
+	saveGitHubGrantAsCredential,
+}));
+
+vi.mock("../lib/oauth-callback-guard", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../lib/oauth-callback-guard")>()),
+	assertOAuthStateBoundToCaller: vi.fn().mockResolvedValue(undefined),
+	consumeOAuthStateOnce: vi.fn().mockResolvedValue(null),
+}));
+
+vi.mock("../lib/oauth-state", () => ({
+	decodeOAuthState: verifyGitHubState,
+	encodeOAuthState: vi.fn(),
+}));
+
+vi.mock("../lib/github-oauth", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../lib/github-oauth")>()),
+	exchangeCodeForToken: exchangeGitHubCode,
+	getGitHubUser: fetchGitHubUser,
+}));
+
 vi.mock("../../projects/lib/code-indexing-trigger", () => ({
 	startCodeIndexingForProject: vi.fn().mockResolvedValue(undefined),
 }));
@@ -71,6 +97,7 @@ vi.mock("../../../lib/project-permission-decision", () => ({
 vi.mock("@repo/permissions", () => ({
 	hasPermission: vi.fn().mockReturnValue(true),
 	Permissions: {},
+	resolveOrgPermissions: vi.fn().mockReturnValue({}),
 	resolveProjectPermissions: vi.fn().mockReturnValue({}),
 }));
 
@@ -80,14 +107,14 @@ vi.mock("../../../orpc/procedures", () => ({
 		route: vi.fn().mockReturnThis(),
 		input: vi.fn().mockReturnThis(),
 		output: vi.fn().mockReturnThis(),
-		handler: vi.fn().mockReturnThis(),
+		handler: vi.fn((fn: unknown) => ({ handler: fn })),
 	},
 	protectedProcedure: {
 		use: vi.fn().mockReturnThis(),
 		route: vi.fn().mockReturnThis(),
 		input: vi.fn().mockReturnThis(),
 		output: vi.fn().mockReturnThis(),
-		handler: vi.fn().mockReturnThis(),
+		handler: vi.fn((fn: unknown) => ({ handler: fn })),
 	},
 	requireOrganizationMembership: vi.fn(),
 	resolveOrganizationIdForCaller: vi.fn(),
@@ -356,5 +383,211 @@ describe("GitHub OAuth callback — project target", () => {
 
 		expect(createProjectRepo).not.toHaveBeenCalled();
 		expect(verifyRepositoryAccess).not.toHaveBeenCalled();
+	});
+
+	it("rejects a role tag held by another repository before saving the credential", async () => {
+		const { db } = await import("@repo/database");
+		const { githubOAuthProcedures } = await import(
+			"../procedures/github-oauth"
+		);
+		process.env.FABRIC_GITHUB_CLIENT_ID = "client-id";
+		process.env.FABRIC_GITHUB_CLIENT_SECRET = "client-secret";
+		verifyGitHubState.mockReturnValue({
+			...projectState(),
+			provider: "github",
+			roleTag: "Legacy",
+		});
+		exchangeGitHubCode.mockResolvedValue(tokenResponse());
+		fetchGitHubUser.mockResolvedValue({
+			id: 1,
+			login: "u",
+			name: "U",
+			avatar_url: "",
+		});
+		vi.mocked(
+			db.projectRepositoryIntegration.findFirst,
+		).mockResolvedValueOnce({
+			id: "pri_other",
+			repositoryOwner: "example-org",
+			repositoryName: "other-repo",
+		} as any);
+
+		const callbackHandler = (
+			githubOAuthProcedures.callback as unknown as {
+				handler: (args: unknown) => Promise<{
+					success: boolean;
+					message?: string;
+				}>;
+			}
+		).handler;
+		const result = await callbackHandler({
+			input: { code: "oauth-code", state: "signed-state" },
+			context: { user: { id: "u1" } },
+		});
+
+		expect(result).toEqual({
+			success: false,
+			message:
+				'The role tag "Legacy" is already assigned to example-org/other-repo',
+		});
+		expect(saveGitHubGrantAsCredential).not.toHaveBeenCalled();
+		expect(createProjectRepo).not.toHaveBeenCalled();
+	});
+
+	it("allows reconnecting the same repository with its own role tag", async () => {
+		const { db } = await import("@repo/database");
+		const { githubOAuthProcedures } = await import(
+			"../procedures/github-oauth"
+		);
+		process.env.FABRIC_GITHUB_CLIENT_ID = "client-id";
+		process.env.FABRIC_GITHUB_CLIENT_SECRET = "client-secret";
+		verifyGitHubState.mockReturnValue({
+			...projectState(),
+			provider: "github",
+			roleTag: "Legacy",
+		});
+		exchangeGitHubCode.mockResolvedValue(tokenResponse());
+		fetchGitHubUser.mockResolvedValue({
+			id: 1,
+			login: "u",
+			name: "U",
+			avatar_url: "",
+		});
+		vi.mocked(db.projectRepositoryIntegration.findFirst)
+			.mockResolvedValueOnce(null)
+			.mockResolvedValueOnce({ id: "pri_existing" } as any);
+
+		const callbackHandler = (
+			githubOAuthProcedures.callback as unknown as {
+				handler: (args: unknown) => Promise<{ success: boolean }>;
+			}
+		).handler;
+		const result = await callbackHandler({
+			input: { code: "oauth-code", state: "signed-state" },
+			context: { user: { id: "u1" } },
+		});
+
+		expect(result.success).toBe(true);
+		expect(
+			vi.mocked(db.projectRepositoryIntegration.findFirst),
+		).toHaveBeenCalledWith(
+			expect.objectContaining({
+				where: {
+					projectId: "proj_1",
+					roleTag: { equals: "Legacy", mode: "insensitive" },
+					NOT: {
+						provider: "GITHUB",
+						repositoryOwner: {
+							equals: "acme",
+							mode: "insensitive",
+						},
+						OR: [
+							{
+								repositoryName: {
+									equals: "widgets",
+									mode: "insensitive",
+								},
+							},
+						],
+					},
+				},
+			}),
+		);
+		expect(saveGitHubGrantAsCredential).toHaveBeenCalledTimes(1);
+	});
+
+	it("updates roleTag when reconnecting an existing repository with a new tag", async () => {
+		const { db } = await import("@repo/database");
+		const { handleProjectTargetCallback } = await import(
+			"../procedures/github-oauth"
+		);
+		vi.mocked(
+			db.projectRepositoryIntegration.findFirst,
+		).mockResolvedValueOnce({ id: "pri_existing" } as any);
+
+		await handleProjectTargetCallback({
+			state: { ...projectState(), roleTag: "  NewTag  " },
+			tokenResponse: tokenResponse(),
+			githubUser: { id: 1, login: "u", name: "U", avatar_url: "" },
+		});
+
+		expect(updateProjectRepo).toHaveBeenCalledWith(
+			expect.objectContaining({
+				where: { id: "pri_existing" },
+				data: expect.objectContaining({ roleTag: "NewTag" }),
+			}),
+		);
+	});
+
+	it("preserves the existing roleTag when reconnecting with no tag", async () => {
+		const { db } = await import("@repo/database");
+		const { handleProjectTargetCallback } = await import(
+			"../procedures/github-oauth"
+		);
+		vi.mocked(
+			db.projectRepositoryIntegration.findFirst,
+		).mockResolvedValueOnce({ id: "pri_existing" } as any);
+
+		await handleProjectTargetCallback({
+			state: { ...projectState(), roleTag: undefined },
+			tokenResponse: tokenResponse(),
+			githubUser: { id: 1, login: "u", name: "U", avatar_url: "" },
+		});
+
+		expect(updateProjectRepo).toHaveBeenCalledTimes(1);
+		expect(updateProjectRepo.mock.calls[0][0].data.roleTag).toBeUndefined();
+	});
+
+	it("returns the role-tag conflict message when the write hits P2002 in a race", async () => {
+		const { db } = await import("@repo/database");
+		const { githubOAuthProcedures } = await import(
+			"../procedures/github-oauth"
+		);
+		process.env.FABRIC_GITHUB_CLIENT_ID = "client-id";
+		process.env.FABRIC_GITHUB_CLIENT_SECRET = "client-secret";
+		verifyGitHubState.mockReturnValue({
+			...projectState(),
+			provider: "github",
+			roleTag: "Legacy",
+		});
+		exchangeGitHubCode.mockResolvedValue(tokenResponse());
+		fetchGitHubUser.mockResolvedValue({
+			id: 1,
+			login: "u",
+			name: "U",
+			avatar_url: "",
+		});
+		vi.mocked(db.projectRepositoryIntegration.findFirst)
+			.mockResolvedValueOnce(null) // pre-check
+			.mockResolvedValueOnce({ id: "pri_existing" } as any) // existing row inside handleProjectTargetCallback
+			.mockResolvedValueOnce({
+				id: "pri_other",
+				repositoryOwner: "example-org",
+				repositoryName: "other-repo",
+			} as any); // holder lookup on P2002
+		updateProjectRepo.mockRejectedValueOnce(
+			Object.assign(new Error("Unique constraint failed"), {
+				code: "P2002",
+			}),
+		);
+
+		const callbackHandler = (
+			githubOAuthProcedures.callback as unknown as {
+				handler: (args: unknown) => Promise<{
+					success: boolean;
+					message?: string;
+				}>;
+			}
+		).handler;
+		const result = await callbackHandler({
+			input: { code: "oauth-code", state: "signed-state" },
+			context: { user: { id: "u1" } },
+		});
+
+		expect(result).toEqual({
+			success: false,
+			message:
+				'The role tag "Legacy" is already assigned to example-org/other-repo',
+		});
 	});
 });

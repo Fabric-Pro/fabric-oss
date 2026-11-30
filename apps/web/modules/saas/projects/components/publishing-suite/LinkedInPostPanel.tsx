@@ -654,6 +654,11 @@ export function LinkedInPostPanel({
 							<DraftDownloadDropdown
 								markdown={bodyValue}
 								filename="linkedin-post"
+								supportingAssetScope={{
+									projectId,
+									topicId,
+									organizationId,
+								}}
 							/>
 						</div>
 						{/* Which AI does what, said where the two meet.

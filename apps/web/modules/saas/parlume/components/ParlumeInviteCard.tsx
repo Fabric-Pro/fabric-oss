@@ -3,6 +3,11 @@
 import { ORPCError } from "@orpc/client";
 import { isTeamsMeetingUrl } from "@repo/api/modules/projects/lib/parlume-meeting-url";
 import type { ParlumeSuggestionAudience } from "@repo/api/modules/projects/lib/parlume-suggestion-audience";
+import {
+	type ParlumeOperatingMode,
+	parlumeModeAllows,
+	parlumeReadyFor,
+} from "@repo/utils/parlume-mode";
 import { orpcClient } from "@shared/lib/orpc-client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@ui/components/button";
@@ -33,6 +38,7 @@ import {
 	ParlumeAgentPicker,
 } from "./ParlumeAgentPicker";
 import { ParlumeModePicker } from "./ParlumeModePicker";
+import { ParlumeOperatingModePicker } from "./ParlumeOperatingModePicker";
 import { ParlumeReadinessChecklist } from "./ParlumeReadinessChecklist";
 import { ParlumeSuggestionAudiencePicker } from "./ParlumeSuggestionAudiencePicker";
 import { ParlumeSuggestionsToggle } from "./ParlumeSuggestionsToggle";
@@ -76,6 +82,7 @@ export function ParlumeInviteCard({
 	const queryClient = useQueryClient();
 	const [agentSelection, setAgentSelection] = useState(FABRIC_AGENT_KIND);
 	const [meetingUrl, setMeetingUrl] = useState("");
+	const [mode, setMode] = useState<ParlumeOperatingMode>("NOTES");
 	const [toolsReadOnly, setToolsReadOnly] = useState(true);
 	const [suggestionsEnabled, setSuggestionsEnabled] = useState(true);
 	const [suggestionAudience, setSuggestionAudience] =
@@ -92,11 +99,19 @@ export function ParlumeInviteCard({
 		retry: false,
 	});
 	const agents = agentsQuery.data?.agents ?? [];
-	const operatorReady = agentsQuery.data?.operatorReady !== false;
 	const readiness = agentsQuery.data?.readiness;
+	// Only a mode that speaks needs a voice provider.
+	const operatorReady = readiness
+		? parlumeReadyFor(readiness, mode)
+		: agentsQuery.data?.operatorReady !== false;
 	const selectedAgent = agents.find(
 		(agent) => agentKey(agent) === agentSelection,
 	);
+
+	// Notes only answers nothing, so it proposes no change and makes no
+	// suggestion: those choices are offered only where the mode uses them.
+	const answers = parlumeModeAllows(mode, "answers");
+	const suggests = parlumeModeAllows(mode, "suggestions");
 
 	const url = meetingUrl.trim();
 	const urlValid = isTeamsMeetingUrl(url);
@@ -122,11 +137,13 @@ export function ParlumeInviteCard({
 					? { agentInstanceSId: selectedAgent.agentInstanceSId }
 					: {}),
 				meetingUrl: url,
-				toolsReadOnly,
-				suggestionsEnabled,
+				mode,
+				toolsReadOnly: answers ? toolsReadOnly : true,
+				suggestionsEnabled: suggests && suggestionsEnabled,
 				suggestionAudience,
 			});
 			setMeetingUrl("");
+			setMode("NOTES");
 			setToolsReadOnly(true);
 			setSuggestionsEnabled(true);
 			setSuggestionAudience("TEAM");
@@ -166,6 +183,7 @@ export function ParlumeInviteCard({
 				{readiness && (
 					<ParlumeReadinessChecklist
 						readiness={readiness}
+						mode={mode}
 						settingsBasePath={settingsBasePath}
 					/>
 				)}
@@ -235,6 +253,12 @@ export function ParlumeInviteCard({
 					</div>
 				</div>
 
+				<ParlumeOperatingModePicker
+					mode={mode}
+					onChange={setMode}
+					disabled={isInviting}
+				/>
+
 				<div className="flex flex-wrap gap-5">
 					<ParlumeAgentPicker
 						agents={agents}
@@ -245,29 +269,33 @@ export function ParlumeInviteCard({
 						onSelect={setAgentSelection}
 						disabled={isInviting}
 					/>
-					<ParlumeModePicker
-						toolsReadOnly={toolsReadOnly}
-						onChange={setToolsReadOnly}
-						disabled={isInviting}
-					/>
-				</div>
-
-				<div className="space-y-4">
-					<ParlumeSuggestionsToggle
-						checked={suggestionsEnabled}
-						onChange={setSuggestionsEnabled}
-						disabled={isInviting}
-					/>
-					{suggestionsEnabled && (
-						<div className="sm:pl-12">
-							<ParlumeSuggestionAudiencePicker
-								audience={suggestionAudience}
-								onChange={setSuggestionAudience}
-								disabled={isInviting}
-							/>
-						</div>
+					{answers && (
+						<ParlumeModePicker
+							toolsReadOnly={toolsReadOnly}
+							onChange={setToolsReadOnly}
+							disabled={isInviting}
+						/>
 					)}
 				</div>
+
+				{suggests && (
+					<div className="space-y-4">
+						<ParlumeSuggestionsToggle
+							checked={suggestionsEnabled}
+							onChange={setSuggestionsEnabled}
+							disabled={isInviting}
+						/>
+						{suggestionsEnabled && (
+							<div className="sm:pl-12">
+								<ParlumeSuggestionAudiencePicker
+									audience={suggestionAudience}
+									onChange={setSuggestionAudience}
+									disabled={isInviting}
+								/>
+							</div>
+						)}
+					</div>
+				)}
 
 				<div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-5">
 					<p className="text-sm leading-5 text-muted-foreground">

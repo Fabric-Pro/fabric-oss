@@ -31,18 +31,15 @@ vi.mock("../../../../orpc/procedures", () => ({
 	Permissions: { PROJECT_MEMBERS_MANAGE: "project:members:manage" },
 }));
 
-vi.mock("../parlume-readiness", () => ({
-	getParlumeReadiness: mocks.readiness,
-	isParlumeReady: (readiness: {
-		meetingBot: { ready: boolean };
-		voice: { ready: boolean };
-		platform: { ready: boolean };
-	}) =>
-		readiness.meetingBot.ready &&
-		readiness.voice.ready &&
-		readiness.platform.ready,
-	PARLUME_VOICE_REQUIRED: "Add a voice provider in Settings → AI Providers.",
-}));
+vi.mock("../parlume-readiness", async () => {
+	const { parlumeReadyFor } = await import("@repo/utils/parlume-mode");
+	return {
+		getParlumeReadiness: mocks.readiness,
+		isParlumeReady: parlumeReadyFor,
+		PARLUME_VOICE_REQUIRED:
+			"Add a voice provider in Settings → AI Providers.",
+	};
+});
 
 vi.mock("../parlume-start", () => ({
 	FABRIC_AGENT_KIND: "FABRIC_AGENT",
@@ -62,6 +59,7 @@ vi.mock("@repo/logs", () => ({
 	logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 
+const { PARLUME_SELECTION_WITHDRAWN } = await import("../parlume-selection");
 const {
 	PARLUME_AUTO_JOIN_EXTERNAL_GUESTS,
 	PARLUME_AUTO_JOIN_LATE,
@@ -95,6 +93,8 @@ function series(overrides: Record<string, unknown> = {}) {
 		deactivatedAt: null,
 		parlumeAutoJoin: true,
 		parlumeAutoJoinUserId: "user-1",
+		// Not the default, so a dropped field shows.
+		parlumeAutoJoinMode: "LISTEN",
 		parlumeAutoJoinToolsReadOnly: false,
 		parlumeAutoJoinSuggestions: false,
 		parlumeAutoJoinSuggestionAudience: "MEETING",
@@ -152,6 +152,7 @@ describe("runParlumeAutoJoin", () => {
 				userId: "user-1",
 				meetingUrl: JOIN_URL,
 				agentKind: "FABRIC_AGENT",
+				mode: "LISTEN",
 				toolsReadOnly: false,
 				suggestionsEnabled: false,
 				suggestionAudience: "MEETING",
@@ -353,6 +354,21 @@ describe("runParlumeAutoJoin", () => {
 		expect(errorWrite()).toBeUndefined();
 	});
 
+	// A retry of the scheduler's request re-runs this whole check, so a
+	// withdrawal that lands while the start is under way is a decision too.
+	it("skips as withdrawn, without recording an error, when the series is turned off during the start", async () => {
+		mocks.start.mockRejectedValue(
+			new ORPCError("CONFLICT", { message: PARLUME_SELECTION_WITHDRAWN }),
+		);
+
+		await expect(runParlumeAutoJoin(input)).resolves.toEqual({
+			outcome: "skipped",
+			reason: "withdrawn",
+		});
+		expect(errorWrite()).toBeUndefined();
+		expect(mocks.seriesUpdateMany).not.toHaveBeenCalled();
+	});
+
 	it("skips, without recording an error, when another project's Parlume joined since the check", async () => {
 		mocks.start.mockRejectedValue(
 			new ORPCError("CONFLICT", {
@@ -457,6 +473,47 @@ describe("runParlumeAutoJoin", () => {
 		});
 		expect(errorWrite()?.data.parlumeAutoJoinError).toContain(
 			"Settings → Meeting assistant",
+		);
+		expect(mocks.start).not.toHaveBeenCalled();
+	});
+
+	// Transcription is the bridge's own: only a mode that speaks needs a voice.
+	it("joins a Notes series while no provider can voice Parlume", async () => {
+		mocks.seriesFindFirst.mockResolvedValue(
+			series({ parlumeAutoJoinMode: "NOTES" }),
+		);
+		mocks.readiness.mockResolvedValue({
+			...ready,
+			voice: { ready: false, engine: null },
+		});
+
+		await expect(runParlumeAutoJoin(input)).resolves.toEqual({
+			outcome: "started",
+			sessionId: "session-1",
+		});
+		expect(mocks.start).toHaveBeenCalledWith(
+			expect.objectContaining({ mode: "NOTES" }),
+			{},
+		);
+		expect(errorWrite()).toBeUndefined();
+	});
+
+	it("refuses a Voice series, naming the voice provider, while no provider can voice Parlume", async () => {
+		mocks.seriesFindFirst.mockResolvedValue(
+			series({ parlumeAutoJoinMode: "VOICE" }),
+		);
+		mocks.readiness.mockResolvedValue({
+			...ready,
+			voice: { ready: false, engine: null },
+		});
+
+		await expect(runParlumeAutoJoin(input)).resolves.toEqual({
+			outcome: "refused",
+			reason: "not_ready",
+			message: "Add a voice provider in Settings → AI Providers.",
+		});
+		expect(errorWrite()?.data.parlumeAutoJoinError).toBe(
+			"Add a voice provider in Settings → AI Providers.",
 		);
 		expect(mocks.start).not.toHaveBeenCalled();
 	});

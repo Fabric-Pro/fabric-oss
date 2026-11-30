@@ -13,8 +13,8 @@
  */
 
 import type {
-	ConnectorConfig,
 	ConnectorProvider,
+	FederatedSearchConfig,
 	FederatedSearchOptions,
 	FederatedSearchResult,
 	IFederatedConnector,
@@ -112,7 +112,7 @@ export function listFederatedConnectors(): ConnectorProvider[] {
  */
 export async function searchAllFederated(
 	query: string,
-	configs: Map<ConnectorProvider, ConnectorConfig>,
+	configs: ReadonlyMap<ConnectorProvider, FederatedSearchConfig>,
 	maxResultsPerProvider = 5,
 ): Promise<FederatedSearchResult[]> {
 	const providers = listFederatedConnectors();

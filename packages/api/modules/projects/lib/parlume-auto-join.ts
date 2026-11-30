@@ -1,5 +1,9 @@
 import { ORPCError } from "@orpc/server";
 import { db, isFeatureEnabled, isProjectReadOnly } from "@repo/database";
+import {
+	type ParlumeOperatingMode,
+	parlumeModeAllows,
+} from "@repo/utils/parlume-mode";
 import { assertProjectPermission, Permissions } from "../../../orpc/procedures";
 import {
 	hasParlumeExternalInvitees,
@@ -13,6 +17,11 @@ import {
 	PARLUME_VOICE_REQUIRED,
 	type ParlumeReadiness,
 } from "./parlume-readiness";
+import {
+	isParlumeSeriesSelected,
+	PARLUME_SELECTION_WITHDRAWN,
+	parlumeSeriesSelectionSelect,
+} from "./parlume-selection";
 import {
 	FABRIC_AGENT_KIND,
 	findLiveParlumeSession,
@@ -52,16 +61,17 @@ export const PARLUME_AUTO_JOIN_LATE =
 	"Parlume did not join a meeting of this series because its join came more than 10 minutes after the meeting started.";
 
 /**
- * The first readiness item that is missing, as the reason an automatic join
- * was refused. Each names the settings page that fixes it.
+ * The first readiness item that `mode` needs and is missing, as the reason an
+ * automatic join was refused. Each names the settings page that fixes it.
  */
 export function parlumeReadinessRefusal(
 	readiness: ParlumeReadiness,
+	mode: ParlumeOperatingMode,
 ): string | null {
 	if (!readiness.meetingBot.ready) {
 		return PARLUME_MEETING_BOT_REQUIRED;
 	}
-	if (!readiness.voice.ready) {
+	if (!readiness.voice.ready && parlumeModeAllows(mode, "speech")) {
 		return PARLUME_VOICE_REQUIRED;
 	}
 	if (!readiness.platform.ready) {
@@ -79,7 +89,8 @@ export type ParlumeAutoJoinOutcome =
 				| "disabled"
 				| "flag_off"
 				| "duplicate"
-				| "already_in_meeting";
+				| "already_in_meeting"
+				| "withdrawn";
 	  }
 	| {
 			outcome: "skipped";
@@ -120,7 +131,8 @@ async function recordAutoJoinError(
  * here, because time has passed since: the series is still on and linked,
  * both flags are on, the project is not in Read-only mode (a bot joining is a
  * write to a connected source), the person who turned it on can still invite
- * Parlume to the project, Parlume is ready, this occurrence has no session yet,
+ * Parlume to the project, Parlume is ready for the series' mode, this
+ * occurrence has no session yet,
  * no session of the series, manual or automatic, is in the meeting, where
  * the organization keeps Parlume to internal meetings the invitation names
  * nobody outside it, and the occurrence began no more than ten minutes ago.
@@ -149,9 +161,8 @@ export async function runParlumeAutoJoin(input: {
 			id: true,
 			projectId: true,
 			joinUrl: true,
-			deactivatedAt: true,
-			parlumeAutoJoin: true,
-			parlumeAutoJoinUserId: true,
+			...parlumeSeriesSelectionSelect,
+			parlumeAutoJoinMode: true,
 			parlumeAutoJoinToolsReadOnly: true,
 			parlumeAutoJoinSuggestions: true,
 			parlumeAutoJoinSuggestionAudience: true,
@@ -172,10 +183,9 @@ export async function runParlumeAutoJoin(input: {
 	const userId = series.parlumeAutoJoinUserId;
 	const organizationId = series.project.organizationId;
 	if (
-		!series.parlumeAutoJoin ||
-		series.deactivatedAt ||
 		!userId ||
-		!organizationId
+		!organizationId ||
+		!isParlumeSeriesSelected(series, userId)
 	) {
 		log("skipped", { reason: "disabled" });
 		return { outcome: "skipped", reason: "disabled" };
@@ -240,10 +250,11 @@ export async function runParlumeAutoJoin(input: {
 	}
 
 	const readiness = await getParlumeReadiness({ userId, organizationId });
-	if (!isParlumeReady(readiness)) {
+	if (!isParlumeReady(readiness, series.parlumeAutoJoinMode)) {
 		return refuse(
 			"not_ready",
-			parlumeReadinessRefusal(readiness) ?? PARLUME_PLATFORM_REQUIRED,
+			parlumeReadinessRefusal(readiness, series.parlumeAutoJoinMode) ??
+				PARLUME_PLATFORM_REQUIRED,
 		);
 	}
 
@@ -286,6 +297,7 @@ export async function runParlumeAutoJoin(input: {
 				userId,
 				meetingUrl: series.joinUrl,
 				agentKind: FABRIC_AGENT_KIND,
+				mode: series.parlumeAutoJoinMode,
 				toolsReadOnly: series.parlumeAutoJoinToolsReadOnly,
 				suggestionsEnabled: series.parlumeAutoJoinSuggestions,
 				suggestionAudience: series.parlumeAutoJoinSuggestionAudience,
@@ -323,6 +335,12 @@ export async function runParlumeAutoJoin(input: {
 		}
 		if (!(error instanceof ORPCError)) {
 			throw error;
+		}
+		if (error.message === PARLUME_SELECTION_WITHDRAWN) {
+			// The series was turned off, or passed to someone else, since the
+			// check above. Not an error for its admins: no bot was sent.
+			log("skipped", { reason: "withdrawn" });
+			return { outcome: "skipped", reason: "withdrawn" };
 		}
 		if (error.message.startsWith(PARLUME_ALREADY_IN_MEETING)) {
 			// Someone invited Parlume to this meeting since the check above.

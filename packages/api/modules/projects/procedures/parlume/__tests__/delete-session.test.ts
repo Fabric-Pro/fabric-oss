@@ -7,12 +7,12 @@ const { handlers, mocks, permissions } = vi.hoisted(() => {
 		requireProject: vi.fn(),
 		sessionFindFirst: vi.fn(),
 		sessionFindUniqueOrThrow: vi.fn(),
+		sessionUpdate: vi.fn(),
 		contextFindFirst: vi.fn(),
 		purge: vi.fn(),
-		drain: vi.fn(),
+		purgeCopies: vi.fn(),
 		canDelete: vi.fn(),
 		mayRead: vi.fn(),
-		purgeBridge: vi.fn(),
 		recordAudit: vi.fn(),
 	};
 	return { handlers, mocks, permissions };
@@ -24,6 +24,7 @@ vi.mock("@repo/database", () => ({
 			findFirst: (...args: unknown[]) => mocks.sessionFindFirst(...args),
 			findUniqueOrThrow: (...args: unknown[]) =>
 				mocks.sessionFindUniqueOrThrow(...args),
+			update: (...args: unknown[]) => mocks.sessionUpdate(...args),
 		},
 		projectContext: {
 			findFirst: (...args: unknown[]) => mocks.contextFindFirst(...args),
@@ -45,8 +46,10 @@ vi.mock("../../../lib/parlume-log", () => ({
 	parlumeLog: () => undefined,
 }));
 
-vi.mock("../../../lib/delete-synced-context", () => ({
-	drainSyncedContextCleanupOnce: (...args: unknown[]) => mocks.drain(...args),
+vi.mock("../../../lib/parlume-session-deletion", () => ({
+	PARLUME_DELETION_TARGETS: ["bridge", "meeting_bot", "search_index"],
+	purgeParlumeSessionCopies: (...args: unknown[]) =>
+		mocks.purgeCopies(...args),
 }));
 
 vi.mock("../../../lib/parlume-transcript-access", () => ({
@@ -56,11 +59,6 @@ vi.mock("../../../lib/parlume-transcript-access", () => ({
 vi.mock("../../../lib/parlume-confidential", () => ({
 	mayReadParlumeSessionContent: (...args: unknown[]) =>
 		mocks.mayRead(...args),
-}));
-
-vi.mock("../../../lib/parlume-bridge-purge", () => ({
-	requestParlumeBridgePurge: (...args: unknown[]) =>
-		mocks.purgeBridge(...args),
 }));
 
 vi.mock("../../../../../lib/audit", () => ({
@@ -95,10 +93,14 @@ const context = {
 	session: {},
 };
 const input = { projectId: "project-1", sessionId: "session-1" };
-const cleanup = {
-	id: "cleanup-1",
+const storedSession = {
+	id: "session-1",
 	projectId: "project-1",
-	contextIds: ["context-1"],
+	organizationId: "org-1",
+	userId: "inviter-1",
+	transcriptContextId: "context-1",
+	confidential: false,
+	attendeeUserIds: [],
 };
 
 function deleteSession() {
@@ -111,21 +113,14 @@ beforeEach(() => {
 		id: "project-1",
 		organizationId: "org-1",
 	});
-	mocks.sessionFindFirst.mockResolvedValue({
-		id: "session-1",
-		userId: "inviter-1",
-		transcriptContextId: "context-1",
-		confidential: false,
-		attendeeUserIds: [],
-	});
+	mocks.sessionFindFirst.mockResolvedValue(storedSession);
 	mocks.contextFindFirst.mockResolvedValue({
 		metadata: { parlumeNotesStatus: "READY", parlumeNotes: "Decided." },
 	});
 	mocks.canDelete.mockResolvedValue(true);
 	mocks.mayRead.mockResolvedValue(true);
-	mocks.purgeBridge.mockResolvedValue(undefined);
-	mocks.purge.mockResolvedValue({ purged: true, vectorCleanup: cleanup });
-	mocks.drain.mockResolvedValue(undefined);
+	mocks.purge.mockResolvedValue({ purged: true, vectorCleanup: null });
+	mocks.purgeCopies.mockResolvedValue([]);
 	mocks.sessionFindUniqueOrThrow.mockResolvedValue({
 		id: "session-1",
 		transcriptDeletedAt: new Date("2026-10-01T10:00:00Z"),
@@ -137,7 +132,7 @@ describe("deleteParlumeSessionProcedure", () => {
 		expect(permissions).toEqual(["read"]);
 	});
 
-	it("deletes the session's content for the inviter or a manager, empties the bridge, and audits it", async () => {
+	it("deletes the session's content and every copy outside the database, and reports it complete", async () => {
 		const result = await deleteSession();
 
 		expect(mocks.canDelete).toHaveBeenCalledWith({
@@ -150,19 +145,33 @@ describe("deleteParlumeSessionProcedure", () => {
 			projectId: "project-1",
 			scope: "SESSION",
 		});
-		expect(mocks.purgeBridge).toHaveBeenCalledExactlyOnceWith(
-			"session-1",
-			"deleted",
+		expect(mocks.purgeCopies).toHaveBeenCalledExactlyOnceWith(
+			storedSession,
 		);
-		expect(mocks.drain).toHaveBeenCalledWith(cleanup);
+		// Marked incomplete before any copy is purged, cleared after.
+		expect(mocks.sessionUpdate).toHaveBeenNthCalledWith(1, {
+			where: { id: "session-1" },
+			data: {
+				deletionPending: ["bridge", "meeting_bot", "search_index"],
+			},
+		});
+		expect(mocks.sessionUpdate.mock.invocationCallOrder[0]).toBeLessThan(
+			mocks.purgeCopies.mock.invocationCallOrder[0] ?? 0,
+		);
+		expect(mocks.sessionUpdate).toHaveBeenNthCalledWith(2, {
+			where: { id: "session-1" },
+			data: { deletionPending: [] },
+		});
 		expect(mocks.recordAudit).toHaveBeenCalledWith(context, {
 			action: "project.parlume.session_deleted",
 			category: "project",
 			organizationId: "org-1",
 			projectId: "project-1",
 			resource: { type: "parlume_meeting_session", id: "session-1" },
+			metadata: { complete: true, pending: [] },
 		});
 		expect(result).toEqual({
+			complete: true,
 			session: {
 				id: "session-1",
 				transcriptDeletedAt: new Date("2026-10-01T10:00:00Z"),
@@ -170,31 +179,68 @@ describe("deleteParlumeSessionProcedure", () => {
 		});
 	});
 
-	it("does not drain when there was no transcript vector to clean", async () => {
-		mocks.purge.mockResolvedValue({ purged: true, vectorCleanup: null });
+	it("does not report the delete complete while a copy outside the database is unconfirmed, and records which", async () => {
+		mocks.purgeCopies.mockResolvedValue(["bridge", "meeting_bot"]);
 
-		await deleteSession();
+		const result = await deleteSession();
 
-		expect(mocks.drain).not.toHaveBeenCalled();
-		expect(mocks.recordAudit).toHaveBeenCalledTimes(1);
+		expect(result).toMatchObject({ complete: false });
+		expect(mocks.sessionUpdate).toHaveBeenCalledWith({
+			where: { id: "session-1" },
+			data: { deletionPending: ["bridge", "meeting_bot"] },
+		});
+		expect(mocks.recordAudit).toHaveBeenCalledWith(
+			context,
+			expect.objectContaining({
+				metadata: {
+					complete: false,
+					pending: ["bridge", "meeting_bot"],
+				},
+			}),
+		);
 	});
 
-	it("refuses a project reader, invited to the meeting or not, who did not invite Parlume and does not manage the project", async () => {
+	it("leaves the session marked incomplete, and records no completed delete, when purging a copy throws", async () => {
+		mocks.purgeCopies.mockRejectedValue(new Error("worker restarted"));
+
+		await expect(deleteSession()).rejects.toThrow("worker restarted");
+		expect(mocks.sessionUpdate).toHaveBeenCalledExactlyOnceWith({
+			where: { id: "session-1" },
+			data: {
+				deletionPending: ["bridge", "meeting_bot", "search_index"],
+			},
+		});
+		expect(mocks.recordAudit).not.toHaveBeenCalled();
+	});
+
+	it("clears what an earlier, incomplete delete left once a retry removes it", async () => {
+		mocks.purgeCopies.mockResolvedValue([]);
+
+		await expect(deleteSession()).resolves.toMatchObject({
+			complete: true,
+		});
+		expect(mocks.sessionUpdate).toHaveBeenCalledWith({
+			where: { id: "session-1" },
+			data: { deletionPending: [] },
+		});
+	});
+
+	it("refuses a project reader who did not invite Parlume and does not manage the project, and removes nothing", async () => {
 		mocks.canDelete.mockResolvedValue(false);
 
 		await expect(deleteSession()).rejects.toMatchObject({
 			code: "FORBIDDEN",
 		});
 		expect(mocks.purge).not.toHaveBeenCalled();
-		expect(mocks.purgeBridge).not.toHaveBeenCalled();
+		expect(mocks.purgeCopies).not.toHaveBeenCalled();
+		expect(mocks.sessionUpdate).not.toHaveBeenCalled();
 		expect(mocks.recordAudit).not.toHaveBeenCalled();
 	});
 
 	it("refuses an inviter who may not read the confidential meeting they invited Parlume to", async () => {
 		mocks.sessionFindFirst.mockResolvedValue({
-			id: "session-1",
+			...storedSession,
 			userId: "user-1",
-			transcriptContextId: "context-1",
 			confidential: true,
 			attendeeUserIds: ["someone-else"],
 		});
@@ -212,6 +258,7 @@ describe("deleteParlumeSessionProcedure", () => {
 			}),
 		});
 		expect(mocks.purge).not.toHaveBeenCalled();
+		expect(mocks.purgeCopies).not.toHaveBeenCalled();
 	});
 
 	it("says the session is not found when it belongs to another project", async () => {
@@ -254,8 +301,8 @@ describe("deleteParlumeSessionProcedure", () => {
 			code: "CONFLICT",
 			message: expect.stringContaining("Stop Parlume"),
 		});
-		expect(mocks.drain).not.toHaveBeenCalled();
-		expect(mocks.purgeBridge).not.toHaveBeenCalled();
+		expect(mocks.purgeCopies).not.toHaveBeenCalled();
+		expect(mocks.sessionUpdate).not.toHaveBeenCalled();
 		expect(mocks.recordAudit).not.toHaveBeenCalled();
 	});
 });

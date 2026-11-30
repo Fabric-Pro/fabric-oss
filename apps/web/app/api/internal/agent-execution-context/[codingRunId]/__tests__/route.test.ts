@@ -11,6 +11,7 @@ const h = vi.hoisted(() => ({
 	documents: vi.fn(),
 	contexts: vi.fn(),
 	folderGuidance: vi.fn(),
+	confidential: vi.fn(),
 }));
 
 vi.mock("@repo/database", () => ({
@@ -23,6 +24,7 @@ vi.mock("@repo/database", () => ({
 		throw new Error("no provider");
 	}),
 	withInheritedSourceGuidance: h.folderGuidance,
+	findConfidentialTranscriptContextIds: h.confidential,
 }));
 vi.mock("@repo/database/prisma/ai-model-catalog", () => ({
 	DEFAULT_FABRIC_AI_MODEL: "example-model",
@@ -88,6 +90,7 @@ beforeEach(() => {
 	});
 	h.documents.mockResolvedValue([]);
 	h.contexts.mockResolvedValue([]);
+	h.confidential.mockResolvedValue(new Set());
 	h.folderGuidance.mockImplementation(
 		async ({
 			rows,
@@ -148,5 +151,23 @@ describe("GET /api/internal/agent-execution-context/[codingRunId]", () => {
 			id: true,
 			metadata: true,
 		});
+	});
+
+	it("never puts a Parlume or confidential-series transcript into the coding agent's snippets", async () => {
+		h.contexts.mockResolvedValue([
+			row("parlume-transcript", {}, null),
+			row("own-guidance", {}, null),
+		]);
+		h.confidential.mockResolvedValue(new Set(["parlume-transcript"]));
+
+		const body = await (await call()).json();
+
+		expect(h.confidential).toHaveBeenCalledWith({
+			projectId: "project-1",
+			contextIds: ["parlume-transcript", "own-guidance"],
+		});
+		expect(body.rag.snippets.map((s: { text: string }) => s.text)).toEqual([
+			"Checkout redesign notes from own-guidance",
+		]);
 	});
 });

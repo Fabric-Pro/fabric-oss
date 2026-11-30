@@ -42,7 +42,7 @@ async function resetToDefaults() {
 				sync: false,
 				size: true,
 				source: false,
-				tags: false,
+				tags: true,
 				flags: false,
 			}}
 			onColumnsChange={onColumnsChange}
@@ -67,7 +67,7 @@ describe("RoadmapSettingsMenu — reset to defaults", () => {
 		expect(onModeChange).toHaveBeenCalledWith("plain");
 	});
 
-	it("hides the size field and shows every other card field", async () => {
+	it("hides the size and tags fields", async () => {
 		const { onColumnsChange } = await resetToDefaults();
 
 		expect(onColumnsChange).toHaveBeenCalledWith({
@@ -75,7 +75,7 @@ describe("RoadmapSettingsMenu — reset to defaults", () => {
 			sync: true,
 			size: false,
 			source: true,
-			tags: true,
+			tags: false,
 			flags: true,
 		});
 	});

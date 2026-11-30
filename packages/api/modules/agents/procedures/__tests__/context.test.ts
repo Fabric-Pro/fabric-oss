@@ -387,6 +387,7 @@ describe("getAgentProjectContext — architecture decisions risk signal", () => 
 
 		expect(mockListDecisionLogThreads).toHaveBeenCalledWith({
 			tenantFilter: { userId: "user_1", organizationId: null },
+			projectId: "project_1",
 			userStoryId: "story_1",
 			excludeSuperseded: true,
 		});
@@ -439,6 +440,7 @@ describe("getAgentProjectContext — architecture decisions risk signal", () => 
 
 		expect(mockListDecisionLogThreads).toHaveBeenCalledWith({
 			tenantFilter: { userId: "user_1", organizationId: "org_1" },
+			projectId: "project_1",
 			userStoryId: "story_1",
 			excludeSuperseded: true,
 		});

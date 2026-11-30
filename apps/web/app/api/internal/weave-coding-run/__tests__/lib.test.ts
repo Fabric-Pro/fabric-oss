@@ -144,6 +144,8 @@ describe("executeWeaveCodingRun", () => {
 			expect.objectContaining({
 				data: expect.objectContaining({
 					weaveExecutionId: "weave_exec_1",
+					implementationScopeHash:
+						expect.stringMatching(/^[a-f0-9]{64}$/),
 					provider: "BACKGROUND_AGENTS",
 				}),
 			}),

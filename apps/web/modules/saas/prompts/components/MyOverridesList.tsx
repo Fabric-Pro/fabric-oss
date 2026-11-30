@@ -1,5 +1,6 @@
 "use client";
 
+import { useOrganizationContext } from "@saas/organizations/hooks/use-organization-context";
 import { useConfirmationAlert } from "@saas/shared/components/ConfirmationAlertProvider";
 import { orpcClient } from "@shared/lib/orpc-client";
 import { orpc } from "@shared/lib/orpc-query-utils";
@@ -14,7 +15,7 @@ import { useOfferedPromptActions } from "../hooks/use-offered-prompt-actions";
 type Row = {
 	targetKey: string;
 	documentType: string;
-	storyKind: "BUG" | "FEATURE" | null;
+	storyKind: "BUG" | "FEATURE" | "INITIATIVE" | null;
 	actionLabel: string;
 	promptId: string;
 	promptName: string;
@@ -39,14 +40,23 @@ type Row = {
 export function MyOverridesList({ basePath }: { basePath: string }) {
 	const { confirm } = useConfirmationAlert();
 	const queryClient = useQueryClient();
+	const {
+		organizationId,
+		organizationName,
+		userRole,
+		loaded,
+		isResolvingOrganization,
+	} = useOrganizationContext();
+	const isOrganizationAdmin = userRole === "owner" || userRole === "admin";
 	const { isSuperseded } = useOfferedPromptActions();
 	const tSuperseded = useTranslations(
 		"projects.proposalArtifact.supersededAction",
 	);
 
-	const query = useQuery(
-		orpc.prompts.bindings.listMine.queryOptions({ input: {} }),
-	);
+	const myOverrides = orpc.prompts.bindings.listMine.queryOptions({
+		input: {},
+	});
+	const query = useQuery(myOverrides);
 
 	const clear = useMutation({
 		mutationFn: async (row: Row) =>
@@ -56,14 +66,11 @@ export function MyOverridesList({ basePath }: { basePath: string }) {
 				documentType: row.documentType,
 				storyKind: row.storyKind,
 				scope: "USER",
+				organizationId: null,
 			}),
 		onSuccess: () => {
 			toast.success("Override cleared — the tier beneath now applies");
-			queryClient.invalidateQueries({
-				queryKey: orpc.prompts.bindings.listMine.queryOptions({
-					input: {},
-				}).queryKey,
-			});
+			queryClient.invalidateQueries({ queryKey: myOverrides.queryKey });
 		},
 		onError: (error) => {
 			toast.error("Could not clear the override", {
@@ -72,6 +79,57 @@ export function MyOverridesList({ basePath }: { basePath: string }) {
 			});
 		},
 	});
+
+	const clearAll = useMutation({
+		mutationFn: (input: {
+			organizationId: string;
+			confirmOrganization: boolean;
+		}) => orpcClient.prompts.bindings.clearAll(input),
+		onSuccess: async ({ personalCleared, organizationCleared }) => {
+			await Promise.all([
+				queryClient.invalidateQueries({
+					queryKey: myOverrides.queryKey,
+				}),
+				queryClient.invalidateQueries({ queryKey: ["prompt-catalog"] }),
+				queryClient.invalidateQueries({
+					queryKey: ["prompt-bound-actions"],
+				}),
+				queryClient.invalidateQueries({
+					queryKey: orpc.prompts.list.key(),
+				}),
+			]);
+			if (personalCleared + organizationCleared > 0) {
+				toast.success("Prompt overrides cleared");
+			} else {
+				toast.info("There are no active overrides to clear");
+			}
+		},
+		onError: (error) => {
+			toast.error("Could not clear prompt overrides", {
+				description: error.message,
+			});
+		},
+	});
+
+	const confirmClearAll = () => {
+		if (!organizationId) {
+			return;
+		}
+		confirm({
+			title: "Clear all overrides?",
+			message: isOrganizationAdmin
+				? `This clears organization defaults for ${organizationName ?? "this organization"} and your personal defaults across all organizations. Saved prompts and project defaults stay available.`
+				: "This clears your personal defaults across all organizations. Your saved prompts stay available.",
+			confirmLabel: "Clear all overrides",
+			destructive: true,
+			onConfirm: async () => {
+				await clearAll.mutateAsync({
+					organizationId,
+					confirmOrganization: isOrganizationAdmin,
+				});
+			},
+		});
+	};
 
 	const handBack = (row: Row) => {
 		confirm({
@@ -103,64 +161,83 @@ export function MyOverridesList({ basePath }: { basePath: string }) {
 	}
 
 	const rows: Row[] = query.data ?? [];
+	const busy = clear.isPending || clearAll.isPending;
+	const clearAllButton = (
+		<Button
+			variant="outline"
+			size="sm"
+			disabled={
+				!loaded || isResolvingOrganization || !organizationId || busy
+			}
+			aria-busy={clearAll.isPending}
+			onClick={confirmClearAll}
+		>
+			Clear all overrides
+		</Button>
+	);
 
 	if (rows.length === 0) {
 		return (
-			<p className="text-muted-foreground text-sm">
-				No personal overrides. You are running the System or
-				organization default everywhere. Set one from any action in the{" "}
-				<Link
-					href={`${basePath}/prompts/catalog`}
-					className="underline"
-				>
-					catalog
-				</Link>
-				.
-			</p>
+			<div className="space-y-3">
+				{clearAllButton}
+				<p className="text-muted-foreground text-sm">
+					No personal overrides. Set one from any action in the{" "}
+					<Link
+						href={`${basePath}/prompts/catalog`}
+						className="underline"
+					>
+						catalog
+					</Link>
+					.
+				</p>
+			</div>
 		);
 	}
 
 	return (
-		<ul
-			className="divide-y rounded-md border"
-			aria-label="My personal default overrides"
-		>
-			{rows.map((row) => (
-				<li
-					key={`${row.targetKey}:${row.documentType}:${row.storyKind ?? "any"}`}
-					className="flex flex-wrap items-center justify-between gap-2 px-3 py-2"
-				>
-					<div className="min-w-0">
-						<p className="truncate text-sm font-medium">
-							{row.actionLabel}
-						</p>
-						<p className="truncate text-muted-foreground text-xs">
-							<Link
-								href={`${basePath}/prompts/${row.promptId}`}
-								className="hover:underline"
-							>
-								{row.promptName}
-							</Link>
-						</p>
-						{isSuperseded(row.targetKey, row.documentType) && (
-							<p
-								data-testid="my-override-superseded-note"
-								className="text-muted-foreground text-xs"
-							>
-								{tSuperseded("actionNote")}
-							</p>
-						)}
-					</div>
-					<Button
-						variant="ghost"
-						size="sm"
-						disabled={clear.isPending}
-						onClick={() => handBack(row)}
+		<div className="space-y-3">
+			{clearAllButton}
+			<ul
+				className="divide-y rounded-md border"
+				aria-label="My personal default overrides"
+			>
+				{rows.map((row) => (
+					<li
+						key={`${row.targetKey}:${row.documentType}:${row.storyKind ?? "any"}`}
+						className="flex flex-wrap items-center justify-between gap-2 px-3 py-2"
 					>
-						Hand back
-					</Button>
-				</li>
-			))}
-		</ul>
+						<div className="min-w-0">
+							<p className="truncate text-sm font-medium">
+								{row.actionLabel}
+							</p>
+							<p className="truncate text-muted-foreground text-xs">
+								<Link
+									href={`${basePath}/prompts/${row.promptId}`}
+									className="hover:underline"
+								>
+									{row.promptName}
+								</Link>
+							</p>
+							{isSuperseded(row.targetKey, row.documentType) && (
+								<p
+									data-testid="my-override-superseded-note"
+									className="text-muted-foreground text-xs"
+								>
+									{tSuperseded("actionNote")}
+								</p>
+							)}
+						</div>
+						<Button
+							variant="ghost"
+							size="sm"
+							disabled={busy}
+							onClick={() => handBack(row)}
+						>
+							Hand back
+						</Button>
+					</li>
+				))}
+			</ul>
+		</div>
 	);
 }

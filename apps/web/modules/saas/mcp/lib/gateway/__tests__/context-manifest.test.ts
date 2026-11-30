@@ -11,6 +11,7 @@ vi.mock("@repo/database", () => ({
 	// The gateway project gates refuse an organization being deleted.
 	isOrganizationLive: async () => true,
 	resolveInheritedSourceGuidance: async () => new Map(),
+	findConfidentialTranscriptContextIds: async () => new Set(),
 	getProjectAccessContext: m.access,
 	isProjectSoftDeleted: m.deleted,
 	listProjectContextSummaries: m.legacy,

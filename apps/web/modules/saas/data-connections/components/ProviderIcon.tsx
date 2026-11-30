@@ -23,7 +23,7 @@ function GoogleDriveBrandIcon({ className }: { className?: string }) {
 	);
 }
 
-function DropboxBrandIcon({ className }: { className?: string }) {
+export function DropboxBrandIcon({ className }: { className?: string }) {
 	return (
 		<svg
 			aria-hidden="true"

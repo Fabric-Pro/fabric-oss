@@ -18,6 +18,7 @@ import { useActiveOrganization } from "@saas/organizations/hooks/use-active-orga
 import { useOrganizationContext } from "@saas/organizations/hooks/use-organization-context";
 import { describeGenerationRefusal } from "@saas/projects/components/proposal-artifact/generation-feedback";
 import { orpcClient } from "@shared/lib/orpc-client";
+import { orpc } from "@shared/lib/orpc-query-utils";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@ui/components/button";
 import {
@@ -42,6 +43,10 @@ import { useTranslations } from "next-intl";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useOfferedPromptActions } from "../hooks/use-offered-prompt-actions";
+import {
+	personalDefaultCopiesPrompt,
+	resolvePersonalDefaultVersion,
+} from "../lib/personal-default-version";
 import { ActionMultiSelect } from "./ActionMultiSelect";
 
 const AGENTS = PROMPT_AGENT_TARGETS;
@@ -76,6 +81,9 @@ type SetAsDefaultDialogProps = {
 	/** The prompt this version belongs to. Used to pre-populate the action set
 	 *  when proposing (FR22) with the actions this prompt already serves. */
 	promptId?: string;
+	/** The prompt's own tier. A personal default for an organization prompt
+	 *  binds a personal copy of it, and the dialog says so. */
+	promptScope?: BindingScope;
 	/** Pre-select a document type when opened from a filtered tab */
 	initialDocumentType?: string;
 	/** When set, scopes the binding to this story kind and restricts the
@@ -93,6 +101,7 @@ export function SetAsDefaultDialog({
 	promptName,
 	promptVersionId,
 	promptId,
+	promptScope,
 	initialDocumentType,
 	storyKind,
 	onSuccess,
@@ -312,6 +321,10 @@ export function SetAsDefaultDialog({
 	const mustPropose =
 		(scope === "ORG" && !isOrganizationAdmin) ||
 		(scope === "SYSTEM" && !canSetSystemDefault);
+	const copiesToPersonal =
+		scope === "USER" &&
+		Boolean(promptId) &&
+		personalDefaultCopiesPrompt(promptScope);
 
 	const bindMutation = useMutation({
 		mutationFn: async () => {
@@ -354,6 +367,17 @@ export function SetAsDefaultDialog({
 
 			const organizationIdForScope =
 				scope === "ORG" ? (organizationId ?? null) : null;
+			// An organization prompt cannot back a personal default, so that
+			// choice binds a personal copy of this exact version.
+			const versionToBind =
+				copiesToPersonal && promptId
+					? await resolvePersonalDefaultVersion({
+							promptId,
+							promptVersionId,
+							promptScope,
+							organizationId: organizationId ?? null,
+						})
+					: promptVersionId;
 
 			// One call for one action so the common case keeps the simpler
 			// endpoint; the batch is a transaction, so several actions either
@@ -365,7 +389,7 @@ export function SetAsDefaultDialog({
 					storyKind: nonStageAgent ? undefined : storyKind,
 					scope,
 					organizationId: organizationIdForScope,
-					promptVersionId,
+					promptVersionId: versionToBind,
 					isDefault: true,
 				});
 			}
@@ -377,7 +401,7 @@ export function SetAsDefaultDialog({
 				})),
 				scope,
 				organizationId: organizationIdForScope,
-				promptVersionId,
+				promptVersionId: versionToBind,
 				isDefault: true,
 			});
 		},
@@ -385,12 +409,20 @@ export function SetAsDefaultDialog({
 			toast.success(
 				mustPropose
 					? `"${promptName}" proposed as the default — an admin will review it`
-					: `"${promptName}" set as default`,
+					: copiesToPersonal
+						? `"${promptName}" copied to My prompts and set as your default`
+						: `"${promptName}" set as default`,
 			);
 			onOpenChange(false);
 			queryClient.invalidateQueries({
 				queryKey: ["prompt-bound-actions", promptId],
 			});
+			if (copiesToPersonal) {
+				// The copy is a new prompt in the library.
+				queryClient.invalidateQueries({
+					queryKey: orpc.prompts.list.key(),
+				});
+			}
 			onSuccess?.();
 		},
 		onError: (error) => {
@@ -536,6 +568,16 @@ export function SetAsDefaultDialog({
 										? "This will affect all organization members"
 										: "This becomes the default for every organization that has not set its own"}
 						</p>
+						{copiesToPersonal && (
+							<p
+								data-testid="set-default-copy-note"
+								className="text-xs text-muted-foreground"
+							>
+								This is an organization prompt. A copy is saved
+								to My prompts, and the copy becomes your
+								default.
+							</p>
+						)}
 						{personalScopeRefused && (
 							<p
 								data-testid="set-default-personal-refused"
@@ -620,7 +662,11 @@ export function SetAsDefaultDialog({
 						{bindMutation.isPending && (
 							<Loader2Icon className="mr-2 h-4 w-4 animate-spin" />
 						)}
-						{mustPropose ? "Propose as Default" : "Set as Default"}
+						{mustPropose
+							? "Propose as Default"
+							: copiesToPersonal
+								? "Copy and Set as Default"
+								: "Set as Default"}
 					</Button>
 				</DialogFooter>
 			</DialogContent>

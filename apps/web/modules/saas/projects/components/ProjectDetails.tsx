@@ -137,6 +137,14 @@ const ProjectContextsList = dynamic(
 	{ loading: () => <TabContentSkeleton />, ssr: false },
 );
 
+const ProtectedDashboardContext = dynamic(
+	() =>
+		import("./ProtectedDashboardContext").then(
+			(m) => m.ProtectedDashboardContext,
+		),
+	{ loading: () => null, ssr: false },
+);
+
 // Fizzy #3507. Loaded with the Context tab rather than with every project
 // page, since the actions carry the meeting settings cards with them.
 const ContextMeetingActions = dynamic(
@@ -1632,6 +1640,16 @@ function ProjectDetailsTabs({ projectId, organizationSlug }: Props) {
 								canEdit={project.canPublish ?? false}
 							/>
 						)}
+						{activeTab === "context" &&
+							organizationId &&
+							user?.id && (
+								<ProtectedDashboardContext
+									key={`${projectId}:${organizationId}:${user.id}`}
+									projectId={projectId}
+									organizationId={organizationId}
+									userId={user.id}
+								/>
+							)}
 						{activeTab === "context" && (
 							<ProjectContextsList
 								projectId={projectId}

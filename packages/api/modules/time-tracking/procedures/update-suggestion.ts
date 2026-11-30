@@ -20,6 +20,7 @@ import {
 	snapshotStory,
 } from "../lib/save-entry";
 import {
+	loadMeetingSubjects,
 	requireOwnSuggestion,
 	serializeTimeSuggestion,
 } from "../lib/suggestions";
@@ -125,5 +126,14 @@ export const updateTimeSuggestionProcedure = tenantProtectedProcedure
 					"Only a suggestion waiting for confirmation can be changed",
 			});
 		}
-		return { suggestion: serializeTimeSuggestion(updated, project.policy) };
+		const subjects = await loadMeetingSubjects(updated.organizationId, [
+			updated,
+		]);
+		return {
+			suggestion: serializeTimeSuggestion(
+				updated,
+				project.policy,
+				subjects,
+			),
+		};
 	});

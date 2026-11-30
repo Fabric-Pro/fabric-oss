@@ -46,6 +46,7 @@ import {
 import { APIError } from "better-auth/api";
 import { parse as parseCookies } from "cookie";
 import { authorizeOAuthAgentScopes } from "./oauth-agent-scopes";
+import { authorizeOAuthDashboardScope } from "./oauth-dashboard-scope";
 import { PROJECT_ACCESS_DENIED_DESCRIPTION } from "./oauth-project-binding";
 import {
 	OAUTH_DEFAULT_SCOPES,
@@ -214,29 +215,21 @@ async function resolveConsentReferenceId(
 	activeOrganizationId: unknown,
 ): Promise<string> {
 	const binding = await liveProjectBinding();
+	const query = (await getOAuthProviderState())?.query;
+	const scopes =
+		new URLSearchParams(query ?? "").get("scope")?.split(/\s+/) ?? [];
+	authorizeOAuthDashboardScope(scopes, binding !== null);
 	if (!binding) {
 		const organizationId = await resolveConsentOrganizationId(
 			userId,
 			activeOrganizationId,
 		);
-		const query = (await getOAuthProviderState())?.query;
-		await authorizeOAuthAgentScopes(
-			userId,
-			organizationId,
-			new URLSearchParams(query ?? "").get("scope")?.split(/\s+/) ?? [],
-			false,
-		);
+		await authorizeOAuthAgentScopes(userId, organizationId, scopes, false);
 		return organizationId;
 	}
 
 	await refuseUntilPasswordChanged(userId);
-	const query = (await getOAuthProviderState())?.query;
-	await authorizeOAuthAgentScopes(
-		userId,
-		"",
-		new URLSearchParams(query ?? "").get("scope")?.split(/\s+/) ?? [],
-		true,
-	);
+	await authorizeOAuthAgentScopes(userId, "", scopes, true);
 	const target = await resolveOAuthProjectGrantTarget(
 		userId,
 		binding.projectId,

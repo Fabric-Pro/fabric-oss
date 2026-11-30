@@ -13,6 +13,11 @@ export interface TimeSuggestionCandidateEvidence {
 	occurredAt: string;
 	startAt: string | null;
 	endAt: string | null;
+	/**
+	 * The linked Teams series of a meeting: an id, never its subject. Absent
+	 * in histories from before it was recorded.
+	 */
+	linkedMeetingId?: string | null;
 }
 
 /** One block of time to suggest, before it is described. */

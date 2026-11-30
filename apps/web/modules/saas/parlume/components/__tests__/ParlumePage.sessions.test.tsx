@@ -104,7 +104,7 @@ const rowOf = (text: RegExp | string) =>
 	screen.getByText(text).closest("tr") as HTMLElement;
 
 describe("ParlumePage sessions table", () => {
-	it("marks a session auto-join started with its series", async () => {
+	it("marks a session a selected series started with its series, not as joined", async () => {
 		mocks.listSessions.mockResolvedValue(
 			page([
 				session({
@@ -119,11 +119,12 @@ describe("ParlumePage sessions table", () => {
 		await sessionsTable();
 
 		expect(
-			await screen.findByText("Auto-joined · Weekly sync"),
+			await screen.findByText("Selected series · Weekly sync"),
 		).toBeInTheDocument();
 		expect(
-			within(rowOf("Invited by hand")).queryByText(/Auto-joined/),
+			within(rowOf("Invited by hand")).queryByText(/Selected series/),
 		).not.toBeInTheDocument();
+		expect(screen.queryByText(/Auto-joined/)).not.toBeInTheDocument();
 	});
 
 	it.each([
@@ -138,6 +139,7 @@ describe("ParlumePage sessions table", () => {
 		["NOT_ADMITTED", "Not admitted from the lobby"],
 		["EXTERNAL_GUEST", "Left when a guest joined"],
 		["ATTENDEE_NOT_AUTHORIZED", "Left for an unconfirmed attendee"],
+		["SELECTION_WITHDRAWN", "Selection withdrawn before it joined"],
 	])("labels end reason %s as the outcome", async (endReason, label) => {
 		mocks.listSessions.mockResolvedValue(
 			page([session({ endReason: endReason as "STOPPED" })]),
@@ -195,6 +197,7 @@ describe("ParlumePage sessions table", () => {
 			table.getAllByRole("columnheader").map((cell) => cell.textContent),
 		).toEqual(["Session", "Mode", "Length", "Outcome", "Cost", "Details"]);
 		const first = within(rowOf("Assistant A"));
+		expect(first.getByText("Voice")).toBeInTheDocument();
 		expect(first.getByText("Actions")).toBeInTheDocument();
 		expect(first.getByText("30 min")).toBeInTheDocument();
 		expect(first.getByText("Stopped by admin")).toBeInTheDocument();
@@ -203,6 +206,18 @@ describe("ParlumePage sessions table", () => {
 		expect(second.getByText("Read-only")).toBeInTheDocument();
 		expect(second.getByText("Failed")).toBeInTheDocument();
 		expect(second.getByText("—", { selector: "td" })).toBeInTheDocument();
+	});
+
+	it("shows a notes-only session's mode without the read-only or actions choice it never used", async () => {
+		mocks.listSessions.mockResolvedValue(
+			page([session({ agentLabel: "Note taker", mode: "NOTES" })]),
+		);
+		showPage();
+		await sessionsTable();
+
+		const row = within(rowOf("Note taker"));
+		expect(row.getByText("Notes only")).toBeInTheDocument();
+		expect(row.queryByText("Read-only")).not.toBeInTheDocument();
 	});
 
 	it("shows a viewer who cannot invite Parlume the sessions without any spend", async () => {
@@ -678,7 +693,7 @@ describe("ParlumePage sessions table", () => {
 		).toBeNull();
 		expect(
 			screen.getByText(
-				"Only the people invited to this meeting, the person who invited Parlume and project managers can open the transcript.",
+				"Only the people who were in this meeting can open the transcript.",
 			),
 		).toBeInTheDocument();
 		expect(
@@ -686,7 +701,36 @@ describe("ParlumePage sessions table", () => {
 		).toBeNull();
 	});
 
-	it("lets a member the meeting invited open the transcript, but not delete it for everyone", async () => {
+	it("says a deletion is not complete, names what was not confirmed, and offers to delete again", async () => {
+		const user = userEvent.setup();
+		mocks.listSessions.mockResolvedValue(
+			page([
+				session({
+					id: "a",
+					agentLabel: "Assistant A",
+					transcriptContextId: "ctx1",
+					transcriptDeletedAt: new Date("2026-10-01T10:00:00Z"),
+					deletionPending: ["bridge", "meeting_bot"],
+					canDeleteSession: true,
+				}),
+			]),
+		);
+		showPage();
+		await sessionsTable();
+
+		await user.click(within(rowOf("Assistant A")).getByRole("button"));
+
+		expect(
+			screen.getByText(
+				"The deletion is not complete: Fabric could not confirm that the meeting bridge and the meeting bot provider removed this meeting's data. Delete the session again to retry.",
+			),
+		).toBeInTheDocument();
+		expect(
+			screen.getByRole("button", { name: "Delete session" }),
+		).toBeInTheDocument();
+	});
+
+	it("lets an attendee open the transcript, but not delete it for everyone", async () => {
 		const user = userEvent.setup();
 		mocks.listSessions.mockResolvedValue(
 			page([

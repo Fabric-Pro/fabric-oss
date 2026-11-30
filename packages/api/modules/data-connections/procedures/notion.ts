@@ -9,11 +9,12 @@ import { getDataConnectionById } from "@repo/database";
 import { z } from "zod";
 import {
 	Permissions,
-	requirePermission,
+	requireInputOrgPermission,
 	resolveOrganizationId,
 	tenantProtectedProcedure,
 } from "../../../orpc/procedures";
 import { verifyOrganizationMembership } from "../../organizations/lib/membership";
+import { resolveNotionDataConnectionToken } from "../lib/bound-sign-in";
 import { fetchNotionBlocksAsText } from "../lib/notion-content";
 
 interface NotionSearchResult {
@@ -120,7 +121,11 @@ async function fetchNotionPages(
  * AUTHORIZATION: Verifies connection belongs to the tenant.
  */
 const listNotionPagesProcedure = tenantProtectedProcedure
-	.use(requirePermission(Permissions.ORG_DATA_CONNECTIONS_READ))
+	.use(
+		requireInputOrgPermission(Permissions.ORG_DATA_CONNECTIONS_READ, {
+			requireOrganization: true,
+		}),
+	)
 	.route({
 		method: "GET",
 		path: "/data-connections/:id/notion/pages",
@@ -175,14 +180,10 @@ const listNotionPagesProcedure = tenantProtectedProcedure
 			});
 		}
 
-		if (!connection.accessToken) {
-			throw new ORPCError("BAD_REQUEST", {
-				message: "Notion connection is missing an access token",
-			});
-		}
+		const accessToken = await resolveNotionDataConnectionToken(connection);
 
 		const { results: rawPages, nextCursor } = await fetchNotionPages(
-			connection.accessToken,
+			accessToken,
 			input.query ?? "",
 			input.cursor,
 		);
@@ -206,7 +207,11 @@ const listNotionPagesProcedure = tenantProtectedProcedure
  * AUTHORIZATION: Verifies connection belongs to the tenant.
  */
 const getNotionPageContentProcedure = tenantProtectedProcedure
-	.use(requirePermission(Permissions.ORG_DATA_CONNECTIONS_READ))
+	.use(
+		requireInputOrgPermission(Permissions.ORG_DATA_CONNECTIONS_READ, {
+			requireOrganization: true,
+		}),
+	)
 	.route({
 		method: "GET",
 		path: "/data-connections/:id/notion/pages/:pageId/content",
@@ -260,15 +265,11 @@ const getNotionPageContentProcedure = tenantProtectedProcedure
 			});
 		}
 
-		if (!connection.accessToken) {
-			throw new ORPCError("BAD_REQUEST", {
-				message: "Notion connection is missing an access token",
-			});
-		}
+		const accessToken = await resolveNotionDataConnectionToken(connection);
 
 		const content = await fetchNotionBlocksAsText(
 			input.pageId,
-			connection.accessToken,
+			accessToken,
 		);
 
 		return { content };

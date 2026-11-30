@@ -229,6 +229,7 @@ async function loadAgentContext(
 						userId: input.userId,
 						organizationId: input.organizationId ?? null,
 					},
+					projectId: input.projectId,
 					userStoryId: input.storyId,
 					// Feeds an AI prompt — a retracted answer must not reach the model (#1910).
 					excludeSuperseded: true,

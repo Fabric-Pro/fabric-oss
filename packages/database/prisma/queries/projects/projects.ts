@@ -121,6 +121,10 @@ export function withFavoriteFlag<
 	return { ...rest, isFavorite: userPreferences[0]?.favoritedAt != null };
 }
 
+function isNonEmptyId(id: unknown): boolean {
+	return typeof id === "string" && id.length > 0;
+}
+
 function buildProjectAccessWhere(
 	projectId: string,
 	userId: string,
@@ -158,6 +162,10 @@ export async function getProjectAccessById(
 	userId: string,
 	organizationId?: string,
 ): Promise<Pick<Project, "id" | "organizationId"> | null> {
+	if (!isNonEmptyId(projectId) || !isNonEmptyId(userId)) {
+		return null;
+	}
+
 	return await db.project.findFirst({
 		where: buildProjectAccessWhere(projectId, userId, organizationId),
 		select: {
@@ -182,6 +190,10 @@ export async function getProjectSummaryById(
 	| "createdAt"
 	| "updatedAt"
 > | null> {
+	if (!isNonEmptyId(projectId) || !isNonEmptyId(userId)) {
+		return null;
+	}
+
 	return await db.project.findFirst({
 		where: buildProjectAccessWhere(projectId, userId, organizationId),
 		select: {
@@ -209,6 +221,10 @@ export async function getProjectById(
 	userId: string,
 	organizationId?: string,
 ) {
+	if (!isNonEmptyId(projectId) || !isNonEmptyId(userId)) {
+		return null;
+	}
+
 	const project = await db.project.findFirst({
 		where: buildProjectAccessWhere(projectId, userId, organizationId),
 		include: {
@@ -422,6 +438,10 @@ export async function getProjectByIdForExternalApi(
 	userId: string,
 	organizationId?: string,
 ) {
+	if (!isNonEmptyId(projectId) || !isNonEmptyId(userId)) {
+		return null;
+	}
+
 	const project = await db.project.findFirst({
 		where: buildProjectAccessWhere(projectId, userId, organizationId),
 		include: {
@@ -472,6 +492,10 @@ export async function getProjectNameById(
 	userId: string,
 	organizationId?: string,
 ): Promise<string | null> {
+	if (!isNonEmptyId(projectId) || !isNonEmptyId(userId)) {
+		return null;
+	}
+
 	const project = await db.project.findFirst({
 		where: buildProjectAccessWhere(projectId, userId, organizationId),
 		select: { name: true },
@@ -1273,6 +1297,10 @@ export async function getProjectAccessContext(
 	userId: string,
 	client: Prisma.TransactionClient = db,
 ): Promise<{ organizationId: string | null } | null> {
+	if (!isNonEmptyId(projectId) || !isNonEmptyId(userId)) {
+		return null;
+	}
+
 	const project = await client.project.findFirst({
 		where: {
 			id: projectId,
@@ -1382,6 +1410,10 @@ export async function isProjectSoftDeleted(
 	projectId: string,
 	client: Prisma.TransactionClient = db,
 ): Promise<boolean> {
+	if (!isNonEmptyId(projectId)) {
+		return false;
+	}
+
 	const project = await client.project.findFirst({
 		where: { id: projectId, deletedAt: { not: null } },
 		select: { id: true },
@@ -1418,6 +1450,10 @@ export async function getProjectRole(
 	projectId: string,
 	userId: string,
 ): Promise<LegacyProjectRole | null> {
+	if (!isNonEmptyId(projectId) || !isNonEmptyId(userId)) {
+		return null;
+	}
+
 	const project = await db.project.findFirst({
 		where: { id: projectId },
 		select: { userId: true, organizationId: true },
@@ -1506,6 +1542,10 @@ export async function getProjectMemberRole(
 	projectId: string,
 	userId: string,
 ): Promise<ProjectMemberRole | null> {
+	if (!isNonEmptyId(projectId) || !isNonEmptyId(userId)) {
+		return null;
+	}
+
 	const project = await db.project.findFirst({
 		where: { id: projectId },
 		select: { userId: true, organizationId: true },
@@ -1618,6 +1658,10 @@ export async function resolveProjectAccess(
 	userId: string,
 	client: Prisma.TransactionClient = db,
 ): Promise<ProjectAccess | null> {
+	if (!isNonEmptyId(projectId) || !isNonEmptyId(userId)) {
+		return null;
+	}
+
 	const project = await client.project.findUnique({
 		where: { id: projectId },
 		select: { userId: true, organizationId: true },
@@ -1781,6 +1825,10 @@ export async function authorMaySettleDecisions(
 	projectId: string,
 	organizationId: string,
 ): Promise<boolean> {
+	if (!isNonEmptyId(projectId) || !isNonEmptyId(userId)) {
+		return false;
+	}
+
 	if (!(await isOrganizationMember(userId, organizationId))) {
 		return false;
 	}

@@ -618,13 +618,23 @@ jobs:
       # the generate task first and fail if the result differs from what is
       # committed. Also repo-wide, so also on one shard only.
       - name: Committed Prisma zod barrel matches the generate pipeline
+        id: prisma_zod_check
         if: matrix.checks == 'true'
         run: |
           pnpm turbo run generate --filter=@repo/database
           if ! git diff --exit-code --stat -- packages/database/prisma/zod; then
+            git diff --binary -- packages/database/prisma/zod > "$RUNNER_TEMP/prisma-zod-drift.patch"
             echo "::error::packages/database/prisma/zod is not the output of 'pnpm --filter @repo/database generate'. Run it and commit the result; never commit raw 'prisma generate' output."
             exit 1
           fi
+
+      - name: Upload the generated Prisma Zod patch
+        if: failure() && steps.prisma_zod_check.outcome == 'failure'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: prisma-zod-drift
+          path: ${{ runner.temp }}/prisma-zod-drift.patch
+          if-no-files-found: ignore
 
       # `^generate` runs as a `test` task dependency in turbo.json, so
       # @repo/database (Prisma client + Zod schemas) is generated before any

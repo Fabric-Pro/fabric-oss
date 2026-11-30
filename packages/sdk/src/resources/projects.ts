@@ -100,6 +100,35 @@ export interface ListProjectsOptions extends ListOptions {
 	status?: "DRAFT" | "ACTIVE" | "COMPLETED" | "ARCHIVED";
 }
 
+export interface ProjectSettingsSearchResult {
+	results: Array<{ id: string; label: string }>;
+}
+
+export interface ImplementationCandidate {
+	id: string;
+	storyId: string;
+	repositoryOwner: string;
+	repositoryName: string;
+	integrationBranch: string;
+	pullRequestNumber: number;
+	pullRequestUrl: string;
+	mergeCommitSha: string;
+	mergedAt: string;
+	story: {
+		id: string;
+		identifier: string;
+		title: string;
+		kind: FabricWorkItemKind;
+	};
+}
+
+export interface DismissImplementationCandidateOptions {
+	mergeCommitSha: string;
+	/** Exact ISO timestamp returned with the reviewed candidate. */
+	mergedAt: string;
+	org?: string;
+}
+
 export interface ListFeaturesOptions extends ListOptions {
 	priority?: "P0_CRITICAL" | "P1_HIGH" | "P2_MEDIUM" | "P3_LOW";
 	kind?: FabricWorkItemKind;
@@ -286,6 +315,24 @@ export class ProjectsResource {
 		return this.http.get<FabricProject[]>(`/projects${q}`);
 	}
 
+	/** Find accessible settings sections with AI. Requires projects:read. */
+	searchSettings(
+		projectId: string,
+		query: string,
+		options: { org?: string; signal?: AbortSignal } = {},
+	): Promise<ProjectSettingsSearchResult> {
+		const q = options.org ? `?org=${encodeURIComponent(options.org)}` : "";
+		return this.http.request<ProjectSettingsSearchResult>(
+			"POST",
+			`/projects/${encodeURIComponent(projectId)}/settings/search${q}`,
+			{
+				body: { query },
+				signal: options.signal,
+				retry: { maxRetries: 0 },
+			},
+		);
+	}
+
 	get(
 		id: string,
 		options: { org?: string; personal?: boolean } = {},
@@ -308,6 +355,29 @@ export class ProjectsResource {
 		const q = buildQuery(options);
 		return this.http.get<FabricFeature[]>(
 			`/projects/${projectId}/features${q}`,
+		);
+	}
+
+	listImplementationCandidates(
+		projectId: string,
+		options: { org?: string } = {},
+	): Promise<{ candidates: ImplementationCandidate[] }> {
+		const q = buildQuery(options);
+		return this.http.get<{ candidates: ImplementationCandidate[] }>(
+			`/projects/${encodeURIComponent(projectId)}/implementation-candidates${q}`,
+		);
+	}
+
+	dismissImplementationCandidate(
+		projectId: string,
+		candidateId: string,
+		options: DismissImplementationCandidateOptions,
+	): Promise<{ dismissed: boolean }> {
+		const { org, ...evidence } = options;
+		const q = buildQuery({ org });
+		return this.http.post<{ dismissed: boolean }>(
+			`/projects/${encodeURIComponent(projectId)}/implementation-candidates/${encodeURIComponent(candidateId)}/dismiss${q}`,
+			evidence,
 		);
 	}
 

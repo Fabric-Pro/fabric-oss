@@ -14,6 +14,10 @@ import {
 	ORG_SCOPABLE_FLAG_KEYS,
 } from "@repo/utils/feature-flag-registry";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+	readActivityCaptureMeta,
+	shouldCapture,
+} from "../../../../orpc/middleware/audit-activity-middleware";
 
 const mocks = vi.hoisted(() => ({
 	getOrgScopableFlagsDetailed: vi.fn(),
@@ -22,6 +26,7 @@ const mocks = vi.hoisted(() => ({
 	clearOrgFlagOverride: vi.fn(),
 	getOrganizationById: vi.fn(),
 	getFlagEnrolment: vi.fn(),
+	getFeatureFlagRetentionState: vi.fn(),
 	recordAuditDurable: vi.fn(),
 	markCuratedAuditWritten: vi.fn(),
 }));
@@ -36,6 +41,7 @@ vi.mock("@repo/database", async (importOriginal) => {
 		clearOrgFlagOverride: mocks.clearOrgFlagOverride,
 		getOrganizationById: mocks.getOrganizationById,
 		getFlagEnrolment: mocks.getFlagEnrolment,
+		getFeatureFlagRetentionState: mocks.getFeatureFlagRetentionState,
 		recordAuditDurable: mocks.recordAuditDurable,
 	};
 });
@@ -127,9 +133,30 @@ function state(overrides: Record<string, unknown> = {}) {
 beforeEach(() => {
 	vi.clearAllMocks();
 	mocks.getOrganizationById.mockResolvedValue({ id: ORG_ID });
+	mocks.getFeatureFlagRetentionState.mockResolvedValue({
+		enabled: false,
+		source: "default",
+	});
+	mocks.setOrgFlagOverride.mockResolvedValue(undefined);
+	mocks.clearOrgFlagOverride.mockResolvedValue(undefined);
 });
 
 describe("registry preconditions", () => {
+	it("uses curated mutation audits without generic success rows for challenges", () => {
+		for (const [procedure, method] of [
+			[setOrgFeatureFlagProcedure, "PUT"],
+			[clearOrgFeatureFlagProcedure, "DELETE"],
+		] as const) {
+			expect(
+				shouldCapture({
+					method,
+					readShapedName: false,
+					metaOverride: readActivityCaptureMeta(procedure),
+				}),
+			).toBe(false);
+		}
+	});
+
 	// Guards the two constants above. Without this, a registry where every
 	// flag became org-scopable would leave `NON_SCOPABLE_KEY` undefined and
 	// the refusal tests below would assert against a malformed input instead
@@ -194,6 +221,53 @@ describe("admin.featureFlags.listForOrg", () => {
 });
 
 describe("admin.featureFlags.setForOrg", () => {
+	it("challenges an aged disable without auditing a mutation", async () => {
+		const enabledSince = "a".repeat(64);
+		mocks.getFeatureFlagRetentionState.mockResolvedValue({ enabled: true });
+		mocks.getOrgFlagStateUncached.mockResolvedValue(
+			state({ enabled: true, orgOverride: true }),
+		);
+		mocks.setOrgFlagOverride.mockResolvedValueOnce({
+			kind: "confirm",
+			enabledSince,
+		});
+		expect(
+			await callHandler(setOrgFeatureFlagProcedure, {
+				organizationId: ORG_ID,
+				key: SCOPABLE_KEY,
+				enabled: false,
+			}),
+		).toMatchObject({ success: false, confirmDisableSince: enabledSince });
+		expect(mocks.setOrgFlagOverride).toHaveBeenCalledWith(
+			expect.objectContaining({
+				organizationId: ORG_ID,
+				confirmation: { enabledSince: undefined },
+			}),
+		);
+		expect(mocks.recordAuditDurable).not.toHaveBeenCalled();
+		expect(mocks.markCuratedAuditWritten).not.toHaveBeenCalled();
+	});
+
+	it("rechecks a supplied confirmation even after retention is switched off", async () => {
+		const confirmedSince = "a".repeat(64);
+		mocks.getOrgFlagStateUncached.mockResolvedValue(state());
+		mocks.setOrgFlagOverride.mockResolvedValueOnce({ kind: "stale" });
+		await expect(
+			callHandler(setOrgFeatureFlagProcedure, {
+				organizationId: ORG_ID,
+				key: SCOPABLE_KEY,
+				enabled: false,
+				confirmedSince,
+			}),
+		).rejects.toThrow(/changed while you were confirming/);
+		expect(mocks.setOrgFlagOverride).toHaveBeenCalledWith(
+			expect.objectContaining({
+				confirmation: { enabledSince: confirmedSince },
+			}),
+		);
+		expect(mocks.recordAuditDurable).not.toHaveBeenCalled();
+	});
+
 	it("rejects a key that is not in the registry, without writing", async () => {
 		await expect(
 			callHandler(setOrgFeatureFlagProcedure, {
@@ -376,6 +450,46 @@ describe("admin.featureFlags.setForOrg", () => {
 });
 
 describe("admin.featureFlags.clearForOrg", () => {
+	it("returns a disable challenge before clearing or recording an audit mutation", async () => {
+		const enabledSince = "b".repeat(64);
+		mocks.getFeatureFlagRetentionState.mockResolvedValue({ enabled: true });
+		mocks.getOrgFlagStateUncached.mockResolvedValue(
+			state({ enabled: true, orgOverride: true }),
+		);
+		mocks.clearOrgFlagOverride.mockResolvedValueOnce({
+			kind: "confirm",
+			enabledSince,
+		});
+		expect(
+			await callHandler(clearOrgFeatureFlagProcedure, {
+				organizationId: ORG_ID,
+				key: SCOPABLE_KEY,
+			}),
+		).toMatchObject({ success: false, confirmDisableSince: enabledSince });
+		expect(mocks.recordAuditDurable).not.toHaveBeenCalled();
+		expect(mocks.markCuratedAuditWritten).not.toHaveBeenCalled();
+	});
+
+	it("forwards the exact confirmation and audits an accepted clear", async () => {
+		const confirmedSince = "b".repeat(64);
+		mocks.getOrgFlagStateUncached
+			.mockResolvedValueOnce(state({ enabled: true, orgOverride: true }))
+			.mockResolvedValueOnce(state());
+		expect(
+			await callHandler(clearOrgFeatureFlagProcedure, {
+				organizationId: ORG_ID,
+				key: SCOPABLE_KEY,
+				confirmedSince,
+			}),
+		).toMatchObject({ success: true, orgOverride: null });
+		expect(mocks.clearOrgFlagOverride).toHaveBeenCalledWith({
+			organizationId: ORG_ID,
+			key: SCOPABLE_KEY,
+			confirmation: { enabledSince: confirmedSince },
+		});
+		expect(mocks.recordAuditDurable).toHaveBeenCalledOnce();
+	});
+
 	it("rejects a non-scopable key, without deleting", async () => {
 		await expect(
 			callHandler(clearOrgFeatureFlagProcedure, {

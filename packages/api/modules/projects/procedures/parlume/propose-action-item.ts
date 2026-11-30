@@ -49,8 +49,6 @@ export const proposeParlumeActionItemProcedure = tenantProtectedProcedure
 			where: { id: input.sessionId, projectId: input.projectId },
 			select: {
 				id: true,
-				userId: true,
-				inviteeEmails: true,
 				confidential: true,
 				attendeeUserIds: true,
 				transcriptContextId: true,
@@ -75,15 +73,12 @@ export const proposeParlumeActionItemProcedure = tenantProtectedProcedure
 			!(await canReadParlumeTranscript({
 				projectId: input.projectId,
 				userId: context.user.id,
-				inviterId: session.userId,
-				inviteeEmails: session.inviteeEmails,
-				confidential: session.confidential,
 				attendeeUserIds: session.attendeeUserIds,
 			}))
 		) {
 			throw new ORPCError("FORBIDDEN", {
 				message:
-					"Only the people who may read this meeting's transcript can propose its action items.",
+					"Only the people who were in this meeting can propose its action items.",
 			});
 		}
 		if (!session.transcriptContextId || session.transcriptDeletedAt) {

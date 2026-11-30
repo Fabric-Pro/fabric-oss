@@ -1951,6 +1951,88 @@ export async function getGitHubAccessToken(
 	}
 }
 
+/** Resolve live search credentials from the searcher's own account sign-in. */
+export async function getOwnGitHubSearchToken(
+	userId: string,
+	organizationId: string,
+): Promise<string | null> {
+	const account = {
+		userId,
+		organizationId,
+		provider: "GITHUB" as const,
+		workflowId: null,
+		isActive: true,
+		NOT: { name: "GITHUB_OAUTH_APP" },
+	};
+	const select = { id: true, credentials: true, settings: true } as const;
+	const readToken = (credentials: string) => {
+		const json = decryptApiKey(credentials);
+		const parsed = safeParseCredentials(json);
+		const expired =
+			parsed &&
+			(isTokenExpired(parsed) ||
+				(parsed.expires_in &&
+					!Number.isFinite(
+						Date.parse(parsed.token_obtained_at ?? ""),
+					)));
+		return {
+			token: expired ? null : extractAccessToken(json).trim() || null,
+			refreshToken: expired ? parsed?.refresh_token : undefined,
+		};
+	};
+
+	try {
+		const integration = await db.workflowIntegration.findFirst({
+			where: account,
+			select,
+			orderBy: { createdAt: "desc" },
+		});
+		if (!integration?.credentials) {
+			return null;
+		}
+		const { token, refreshToken } = readToken(integration.credentials);
+		if (!refreshToken) {
+			return token;
+		}
+		const app = await getGitHubClientCredentials(userId, organizationId);
+		if (!app) {
+			return null;
+		}
+		return await withRefreshLock(
+			`wfint:${integration.id}`,
+			async (tx, assertBudget) => {
+				const current = await tx.workflowIntegration.findFirst({
+					where: { ...account, id: integration.id },
+					select,
+				});
+				if (!current?.credentials) {
+					return null;
+				}
+				const latest = readToken(current.credentials);
+				if (!latest.refreshToken) {
+					return latest.token;
+				}
+				assertBudget(GITHUB_TOKEN_EXCHANGE_TIMEOUT_MS);
+				return performTokenRefresh(
+					current,
+					latest.refreshToken,
+					userId,
+					organizationId,
+					tx,
+					app,
+					{
+						userId,
+						organizationId,
+						credentials: current.credentials,
+					},
+				);
+			},
+		);
+	} catch {
+		return null;
+	}
+}
+
 /**
  * The caller's stored GitHub workflow credential, together with the credential
  * type the repository picker and the connect path both need.

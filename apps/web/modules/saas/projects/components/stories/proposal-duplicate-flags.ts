@@ -9,31 +9,25 @@
  * own proposed content, exactly what a routed row carries as captured.
  */
 
+import type { orpcClient } from "@shared/lib/orpc-client";
 import type {
 	RoutingAnnotation,
 	RoutingOverride,
 } from "./ProposalRoutingControl";
 
-export type ProposalDuplicateStoryMatch = {
-	kind: "story";
-	storyId: string;
-	identifier: string;
-	title: string;
-	similarity: number;
-};
+export type ProposalDuplicateMatch = Awaited<
+	ReturnType<typeof orpcClient.projects.backlog.proposals.duplicateFlags>
+>["flags"][number]["matches"][number];
 
-/** An unreviewed item of a pending proposal, this one or another. */
-export type ProposalDuplicateItemMatch = {
-	kind: "proposal_item";
-	proposalId: string;
-	matchChangeIndex: number;
-	title: string;
-	similarity: number;
-};
+export type ProposalDuplicateStoryMatch = Extract<
+	ProposalDuplicateMatch,
+	{ kind: "story" }
+>;
 
-export type ProposalDuplicateMatch =
-	| ProposalDuplicateStoryMatch
-	| ProposalDuplicateItemMatch;
+export type ProposalDuplicateItemMatch = Extract<
+	ProposalDuplicateMatch,
+	{ kind: "proposal_item" }
+>;
 
 /** Matches by item index; only flagged items have an entry. */
 export type ProposalDuplicateFlags = ReadonlyMap<

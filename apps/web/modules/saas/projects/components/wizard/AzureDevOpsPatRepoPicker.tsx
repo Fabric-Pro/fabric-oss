@@ -62,6 +62,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
+import { hasRoleTagErrors, RepoRoleTagFields } from "./RepoRoleTagFields";
 
 export type { AzureDevOpsRepo } from "@repo/connectors";
 
@@ -93,6 +94,10 @@ export interface AzureDevOpsPatRepoPickerProps {
 	 *  creates one `ProjectRepositoryIntegration` per selected repo on confirm. */
 	projectId?: string;
 	initialRepos?: AzureDevOpsRepo[];
+	/** Role tags already used by repositories selected in other providers' pickers. */
+	otherTags?: string[];
+	/** Show per-repository description fields (only when the caller persists them). */
+	withDescriptions?: boolean;
 	onConfirm: (
 		repos: AzureDevOpsRepo[],
 		creds?: {
@@ -148,6 +153,8 @@ export function AzureDevOpsPatRepoPicker({
 	organizationId,
 	projectId,
 	initialRepos,
+	otherTags,
+	withDescriptions = false,
 	onConfirm,
 }: AzureDevOpsPatRepoPickerProps) {
 	// ── Connect-step state ───────────────────────────────────────────
@@ -157,7 +164,10 @@ export function AzureDevOpsPatRepoPicker({
 	// The org actually used for discovery + emitted in `onConfirm` creds.
 	const [azureOrganization, setAzureOrganization] = useState("");
 	const [connectError, setConnectError] = useState<string | null>(null);
-	const [roleTagInput, setRoleTagInput] = useState("");
+	const [roleTags, setRoleTags] = useState<Record<string, string>>({});
+	const [descriptions, setDescriptions] = useState<Record<string, string>>(
+		{},
+	);
 
 	// ── Discovery + list-step state ──────────────────────────────────
 	const [isLoading, setIsLoading] = useState(false);
@@ -191,6 +201,23 @@ export function AzureDevOpsPatRepoPicker({
 			// Pre-select any initial repos by their canonical URL.
 			setSelectedRepos(
 				new Set((initialRepos ?? []).map((repo) => repo.fullName)),
+			);
+			setRoleTags(
+				Object.fromEntries(
+					(initialRepos ?? [])
+						.filter((repo) => repo.roleTag)
+						.map((repo) => [repo.fullName, repo.roleTag as string]),
+				),
+			);
+			setDescriptions(
+				Object.fromEntries(
+					(initialRepos ?? [])
+						.filter((repo) => repo.repoDescription)
+						.map((repo) => [
+							repo.fullName,
+							repo.repoDescription as string,
+						]),
+				),
 			);
 		}
 	}, [open, initialRepos]);
@@ -292,12 +319,40 @@ export function AzureDevOpsPatRepoPicker({
 	const selectedCountForGroup = (group: RepoGroup): number =>
 		group.repos.filter((repo) => selectedRepos.has(repo.fullName)).length;
 
+	const lockedKeys = useMemo(
+		() =>
+			new Set(
+				projectId ? (initialRepos ?? []).map((r) => r.fullName) : [],
+			),
+		[projectId, initialRepos],
+	);
+
+	const selectedRepoItems = useMemo(
+		() =>
+			groups
+				.flatMap((group) => group.repos)
+				.filter((repo) => selectedRepos.has(repo.fullName))
+				.map((repo) => ({
+					key: repo.fullName,
+					label: `${repo.projectName}/${repo.name}`,
+				})),
+		[groups, selectedRepos],
+	);
+
+	const tagHasErrors = hasRoleTagErrors(
+		selectedRepoItems,
+		roleTags,
+		otherTags,
+		lockedKeys,
+		withDescriptions ? descriptions : undefined,
+	);
+
 	const handleConfirm = async () => {
 		const allRepos = groups.flatMap((group) => group.repos);
 		const selected = allRepos.filter((repo) =>
 			selectedRepos.has(repo.fullName),
 		);
-		if (selected.length === 0) {
+		if (selected.length === 0 || tagHasErrors) {
 			return;
 		}
 
@@ -306,11 +361,15 @@ export function AzureDevOpsPatRepoPicker({
 			azureOrganization,
 		};
 
-		const tag = roleTagInput.trim() || undefined;
-		const selectedWithTag = selected.map((r) => ({
-			...r,
-			...(tag ? { roleTag: tag } : {}),
-		}));
+		const selectedWithTag = selected.map((r) => {
+			const tag = roleTags[r.fullName]?.trim();
+			const repoDescription = descriptions[r.fullName]?.trim();
+			return {
+				...r,
+				roleTag: tag || undefined,
+				repoDescription: repoDescription || undefined,
+			};
+		});
 
 		// Pre-create new-flow (no projectId): defer `connect` to the wizard.
 		if (!projectId) {
@@ -324,7 +383,7 @@ export function AzureDevOpsPatRepoPicker({
 		setIsConnecting(true);
 		setConfirmError(null);
 		const failed: Array<{ name: string; reason: string }> = [];
-		for (const repo of selected) {
+		for (const repo of selectedWithTag) {
 			try {
 				await orpcClient.projects.repositoryIntegrations.connect({
 					projectId,
@@ -337,10 +396,14 @@ export function AzureDevOpsPatRepoPicker({
 					defaultBranch: repo.defaultBranch,
 					pat,
 					azureOrganization,
-					roleTag: tag,
+					roleTag: repo.roleTag,
+					description: repo.repoDescription,
 				});
 			} catch (err: unknown) {
-				if ((err as { code?: string })?.code === "CONFLICT") {
+				if (
+					(err as { code?: string })?.code === "CONFLICT" &&
+					!/role tag/i.test((err as Error).message ?? "")
+				) {
 					// Already connected is considered a success — keep in selection
 					continue;
 				}
@@ -359,7 +422,9 @@ export function AzureDevOpsPatRepoPicker({
 			const errorMsg = `Could not connect: ${details}. The other repositories were connected.`;
 			const failedNames = new Set(failed.map((f) => f.name));
 			const connected = selectedWithTag.filter(
-				(repo) => !failedNames.has(repo.name),
+				(repo) =>
+					!failedNames.has(repo.name) ||
+					lockedKeys.has(repo.fullName),
 			);
 			if (connected.length === 0) {
 				// Nothing connected — keep the dialog open so the user can retry.
@@ -670,57 +735,71 @@ export function AzureDevOpsPatRepoPicker({
 					</div>
 				)}
 
-				<DialogFooter className="shrink-0 border-foreground/10 border-t pt-4 flex items-center justify-between gap-3">
-					{step === "repos" && (
-						<Input
-							type="text"
-							placeholder="Role tag (e.g. Legacy)"
-							className="h-9 text-xs w-48"
-							maxLength={50}
-							value={roleTagInput}
-							onChange={(e) => setRoleTagInput(e.target.value)}
-						/>
-					)}
-					<div className="flex items-center gap-2 ml-auto">
+				{step === "repos" && selectedRepoItems.length > 0 && (
+					<RepoRoleTagFields
+						repos={selectedRepoItems}
+						tags={roleTags}
+						onChange={(key, tag) =>
+							setRoleTags((prev) => ({ ...prev, [key]: tag }))
+						}
+						descriptions={
+							withDescriptions ? descriptions : undefined
+						}
+						onDescriptionChange={
+							withDescriptions
+								? (key, desc) =>
+										setDescriptions((prev) => ({
+											...prev,
+											[key]: desc,
+										}))
+								: undefined
+						}
+						otherTags={otherTags}
+						lockedKeys={lockedKeys}
+					/>
+				)}
+
+				<DialogFooter className="shrink-0 border-foreground/10 border-t pt-4 flex items-center justify-end gap-2">
+					<Button
+						variant="outline"
+						onClick={() => onOpenChange(false)}
+						disabled={isConnecting}
+					>
+						Cancel
+					</Button>
+					{step === "connect" ? (
 						<Button
-							variant="outline"
-							onClick={() => onOpenChange(false)}
-							disabled={isConnecting}
+							onClick={handleConnect}
+							disabled={
+								isLoading ||
+								!pat.trim() ||
+								!organizationInput.trim()
+							}
+							className="gap-2"
 						>
-							Cancel
+							<AzureDevOpsIcon className="size-4" />
+							Connect
 						</Button>
-						{step === "connect" ? (
-							<Button
-								onClick={handleConnect}
-								disabled={
-									isLoading ||
-									!pat.trim() ||
-									!organizationInput.trim()
-								}
-								className="gap-2"
-							>
+					) : (
+						<Button
+							onClick={handleConfirm}
+							disabled={
+								selectedRepos.size === 0 ||
+								isConnecting ||
+								tagHasErrors
+							}
+							className="gap-2"
+						>
+							{isConnecting ? (
+								<Loader2Icon className="size-4 motion-safe:animate-spin" />
+							) : (
 								<AzureDevOpsIcon className="size-4" />
-								Connect
-							</Button>
-						) : (
-							<Button
-								onClick={handleConfirm}
-								disabled={
-									selectedRepos.size === 0 || isConnecting
-								}
-								className="gap-2"
-							>
-								{isConnecting ? (
-									<Loader2Icon className="size-4 motion-safe:animate-spin" />
-								) : (
-									<AzureDevOpsIcon className="size-4" />
-								)}
-								{selectedRepos.size > 0
-									? `Add ${selectedRepos.size} Repo${selectedRepos.size !== 1 ? "s" : ""}`
-									: "Select Repositories"}
-							</Button>
-						)}
-					</div>
+							)}
+							{selectedRepos.size > 0
+								? `Add ${selectedRepos.size} Repo${selectedRepos.size !== 1 ? "s" : ""}`
+								: "Select Repositories"}
+						</Button>
+					)}
 				</DialogFooter>
 			</DialogContent>
 		</Dialog>

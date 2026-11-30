@@ -127,9 +127,84 @@ describe("ProposalDuplicateNote", () => {
 		expect(container).toBeEmptyDOMElement();
 	});
 
+	it("names the roadmap ticket to keep and shows its rationale", () => {
+		renderNote(
+			<ProposalDuplicateNote
+				matches={[
+					{
+						...MATCH,
+						recommendation: {
+							action: "retain",
+							foundation: "match",
+							rationale:
+								"The matched candidate adds acceptance criteria.",
+						},
+					},
+				]}
+				itemTitle="Queue exports"
+			/>,
+		);
+
+		expect(within(note()).getByText("Suggested resolution")).toBeVisible();
+		expect(
+			within(note()).getByText("Keep F-12 “Export throttling”"),
+		).toBeVisible();
+		expect(
+			within(note()).getByText(
+				"The matched candidate adds acceptance criteria.",
+			),
+		).toBeVisible();
+	});
+
+	it("shows both ends of a merge and allows a reviewer to reject instead", async () => {
+		const user = userEvent.setup();
+		renderNote(
+			<ProposalDuplicateNote
+				matches={[
+					{
+						...SIBLING,
+						title: "Queue exports",
+						recommendation: {
+							action: "merge",
+							foundation: "item",
+							rationale:
+								"Each candidate contributes a different requirement section.",
+						},
+					},
+				]}
+				itemTitle="Queue exports"
+				projectId="project_1"
+				proposalId="prop-open"
+				changeIndex={3}
+			/>,
+		);
+
+		expect(
+			within(note()).getByText(
+				"Merge item 5 of this proposal (“Queue exports”) into this item (“Queue exports”)",
+			),
+		).toBeVisible();
+		expect(h.mergeIntoItem).not.toHaveBeenCalled();
+		expect(h.rejectItem).not.toHaveBeenCalled();
+
+		await user.click(
+			within(note()).getByRole("button", {
+				name: "Move the matched item Queue exports to Rejected",
+			}),
+		);
+		expect(h.rejectItem).toHaveBeenCalledExactlyOnceWith({
+			projectId: "project_1",
+			organizationId: null,
+			proposalId: "prop-open",
+			changeIndex: 4,
+		});
+		expect(h.mergeIntoItem).not.toHaveBeenCalled();
+	});
+
 	it("offers merge and Move to Rejected for a sibling, and runs neither until one is chosen", () => {
 		renderSiblingNote();
 
+		expect(within(note()).queryByText("Suggested resolution")).toBeNull();
 		expect(
 			within(note()).getByText("Item 5 of this proposal"),
 		).toBeInTheDocument();
@@ -141,6 +216,38 @@ describe("ProposalDuplicateNote", () => {
 		// Proceeding leaves both items in review: nothing was called.
 		expect(h.mergeIntoItem).not.toHaveBeenCalled();
 		expect(h.rejectItem).not.toHaveBeenCalled();
+	});
+
+	it("distinguishes pending matches with identical visible proposal and item titles", async () => {
+		const user = userEvent.setup();
+		const onOpenProposal = vi.fn();
+		const match: ProposalDuplicateItemMatch = {
+			...SIBLING,
+			proposalId: "prop-first",
+			proposalSummary: "Exports",
+			recommendation: {
+				action: "retain",
+				foundation: "match",
+				rationale: "The matched candidate adds acceptance criteria.",
+			},
+		};
+		renderNote(
+			<ProposalDuplicateNote
+				matches={[match, { ...match, proposalId: "prop-second" }]}
+				itemTitle="Queue exports"
+				proposalId="prop-open"
+				onOpenProposal={onOpenProposal}
+			/>,
+		);
+
+		const labels = within(note()).getAllByText(
+			/Keep item 5 of proposal “Exports” \(“Queue large exports”\), match [12]/,
+		);
+		expect(labels).toHaveLength(2);
+		await user.click(
+			within(note()).getByRole("button", { name: /Open .* match 2$/ }),
+		);
+		expect(onOpenProposal).toHaveBeenCalledExactlyOnceWith("prop-second");
 	});
 
 	it("merges the sibling into this item of the same proposal", async () => {

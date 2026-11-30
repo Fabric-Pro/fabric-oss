@@ -11,6 +11,8 @@
  * pipeline results.
  */
 
+import { BITBUCKET_API_BASE, bitbucketHeaders } from "./repository-address";
+
 export interface ValidateRepoPatResult {
 	ok: boolean;
 	status?: number;
@@ -156,6 +158,28 @@ export async function validateGitLabPat({
 	const project = encodeURIComponent(projectPath);
 	const response = await fetch(`${base}/api/v4/projects/${project}`, {
 		headers: { "PRIVATE-TOKEN": pat },
+	});
+	return response.ok ? { ok: true } : { ok: false, status: response.status };
+}
+
+/**
+ * Validate a Bitbucket API token against a specific repository on Bitbucket Cloud.
+ */
+export async function validateBitbucketToken({
+	email,
+	token,
+	workspace,
+	repo,
+}: {
+	email: string;
+	token: string;
+	workspace: string;
+	repo: string;
+}): Promise<ValidateRepoPatResult> {
+	const endpoint = `${BITBUCKET_API_BASE}/repositories/${encodeURIComponent(workspace)}/${encodeURIComponent(repo)}`;
+	const response = await fetch(endpoint, {
+		headers: bitbucketHeaders({ email, token }),
+		signal: AbortSignal.timeout(5000),
 	});
 	return response.ok ? { ok: true } : { ok: false, status: response.status };
 }

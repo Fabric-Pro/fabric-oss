@@ -2,7 +2,7 @@
 
 /**
  * The Document folders section of the Context tab (Fizzy #2808): each
- * connected OneDrive, SharePoint or Google Drive folder with its place,
+ * connected OneDrive, SharePoint, Google Drive or Dropbox folder with its place,
  * description, counts, one state and the next step.
  *
  * Editors also see who the folder is read as, the files that need attention,
@@ -62,16 +62,15 @@ import {
 	accountFor,
 	connectAccount,
 	connectionName,
+	connectNeeded,
 	DESCRIPTION_MAX,
 	type DocumentFolder,
 	type FolderState,
-	errorCode,
 	filesLabel,
 	folderPlace,
 	folderState,
-	googleDriveConnectNeeded,
 	isEditorFolder,
-	isMicrosoftNotConnected,
+	isFolderUnreadable,
 	messageOf,
 	providerName,
 	useDocumentFolders,
@@ -106,7 +105,9 @@ function problemCopy(
 			return {
 				label: `No access to this folder in ${place}`,
 				editorNext:
-					"Its reader can no longer open it. Reconnect with an account that can, or disconnect it.",
+					provider === "dropbox"
+						? "Its reader can no longer open it. Reconnect with an account that can, or disconnect it. If its reader's Dropbox account or team changed, connect the folder again."
+						: "Its reader can no longer open it. Reconnect with an account that can, or disconnect it.",
 				viewerNext: "A project editor needs to reconnect it.",
 			};
 		case "FOLDER_GONE":
@@ -761,10 +762,10 @@ function DocumentFolderSection({
 			});
 		const failed = `${folder.name} could not be reconnected.`;
 		const account = connectionName(folder.provider);
-		// A Google Drive folder the editor cannot open is said on its card,
-		// where Reconnect stays; any other refusal is a toast.
+		// A Google Drive or Dropbox folder the editor cannot open is said on
+		// its card, where Reconnect stays; any other refusal is a toast.
 		const refuse = (error: unknown) => {
-			if (errorCode(error) === "GOOGLE_DRIVE_FOLDER_UNREADABLE") {
+			if (isFolderUnreadable(error)) {
 				setRefusal(folder.id, messageOf(error, failed));
 			} else {
 				toast.error(messageOf(error, failed));
@@ -774,10 +775,7 @@ function DocumentFolderSection({
 		try {
 			result = await call();
 		} catch (error) {
-			const needsConnect =
-				folder.provider === "googledrive"
-					? googleDriveConnectNeeded(error) !== null
-					: isMicrosoftNotConnected(error);
+			const needsConnect = connectNeeded(folder.provider, error) !== null;
 			if (!needsConnect) {
 				refuse(error);
 				return;
@@ -945,9 +943,9 @@ function DocumentFolderSection({
 					Document folders
 				</h2>
 				<p className="text-muted-foreground text-sm">
-					Supported files in these OneDrive, SharePoint and Google
-					Drive folders are imported as project context and kept in
-					step with the folder.
+					Supported files in these OneDrive, SharePoint, Google Drive
+					and Dropbox folders are imported as project context and kept
+					in step with the folder.
 				</p>
 			</div>
 			<output aria-live="polite" className="sr-only">

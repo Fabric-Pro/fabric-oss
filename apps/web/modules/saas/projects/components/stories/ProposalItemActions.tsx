@@ -1,18 +1,20 @@
 "use client";
 
 /**
- * Per-item decisions on a pending inbox proposal: approve one item, or move
- * it to Rejected, while its siblings stay in review. Each button commits at
- * once; the multi-select "Apply Selected" flow is unchanged.
+ * Inbox decisions on a proposal: approve one item, or move it to Rejected,
+ * while its siblings stay in review, or decide every open item at once with
+ * Approve all / Reject all. Each button commits at once; nothing is selected.
  */
 
 import { Badge } from "@ui/components/badge";
 import { Button } from "@ui/components/button";
+import { Switch } from "@ui/components/switch";
 import {
 	ArchiveIcon,
 	CheckIcon,
 	ListChecksIcon,
 	Loader2Icon,
+	XIcon,
 } from "lucide-react";
 import { useId } from "react";
 import type { BacklogProposalPanel } from "../../../../analytics/events/backlog-open-existing";
@@ -23,7 +25,11 @@ import {
 	type RoutingOverride,
 	routingBlocker,
 } from "./ProposalRoutingControl";
-import { LOCKED_REASON_COPY, type LockedReason } from "./proposal-item-state";
+import {
+	LOCKED_REASON_COPY,
+	type LockedReason,
+	type PendingItemAction,
+} from "./proposal-item-state";
 import { StoryNewTabLink } from "./StoryNewTabLink";
 
 /**
@@ -138,15 +144,123 @@ function rejectsAProposedField(
 	});
 }
 
+/**
+ * The inbox's decisions on every open item of a proposal at once: one switch
+ * that sets each item's own PM-sync choice, Approve all, and Reject all.
+ * Nothing is selected first.
+ */
+export function ProposalBulkActions({
+	pmSync,
+	approveCount,
+	onApproveAll,
+	approveAllNote,
+	onRejectAll,
+	onDeleteAll,
+	disabled,
+}: {
+	/** Offered when the project has a PM tool and an item is open. */
+	pmSync?: {
+		toolName: string;
+		syncingCount: number;
+		openCount: number;
+		onCheckedChange: (checked: boolean) => void;
+	};
+	/** The open items Approve all applies. */
+	approveCount: number;
+	onApproveAll: () => void;
+	/** Which open items Approve all leaves in review, if any. */
+	approveAllNote: string;
+	/** Moves the whole proposal to Rejected (a pending proposal). */
+	onRejectAll?: () => void;
+	/** Rejects every proposed change for good (a failed proposal). */
+	onDeleteAll?: () => void;
+	/** A decision on this proposal is pending, or a draft is running. */
+	disabled: boolean;
+}) {
+	const syncId = useId();
+	return (
+		<>
+			{pmSync && (
+				<div className="flex items-center gap-2 pt-1">
+					<Switch
+						id={syncId}
+						checked={pmSync.syncingCount === pmSync.openCount}
+						onCheckedChange={pmSync.onCheckedChange}
+						disabled={disabled}
+					/>
+					<label
+						htmlFor={syncId}
+						className="cursor-pointer text-muted-foreground text-xs"
+					>
+						Sync approved items to {pmSync.toolName}
+						{pmSync.syncingCount > 0 &&
+							pmSync.syncingCount < pmSync.openCount &&
+							` (${pmSync.syncingCount} of ${pmSync.openCount} items)`}
+					</label>
+				</div>
+			)}
+			<div className="flex flex-wrap items-center gap-2 pt-1">
+				<Button
+					size="sm"
+					onClick={onApproveAll}
+					disabled={disabled || approveCount === 0}
+					aria-label={`Approve all ${approveCount} open items in this proposal`}
+				>
+					<CheckIcon className="mr-1.5 size-3.5" aria-hidden="true" />
+					Approve all ({approveCount})
+				</Button>
+				{onRejectAll && (
+					<Button
+						size="sm"
+						variant="ghost"
+						onClick={onRejectAll}
+						disabled={disabled}
+						aria-label="Move every open item in this proposal to Rejected proposals"
+					>
+						<ArchiveIcon
+							className="mr-1.5 size-3.5"
+							aria-hidden="true"
+						/>
+						Reject all
+					</Button>
+				)}
+				{onDeleteAll && (
+					<Button
+						size="sm"
+						variant="outline"
+						onClick={onDeleteAll}
+						disabled={disabled}
+						aria-label="Reject all proposed changes"
+					>
+						<XIcon className="mr-1.5 size-3.5" aria-hidden="true" />
+						Reject All
+					</Button>
+				)}
+				{/* Mounted with the actions so screen readers announce it. */}
+				<output className="basis-full text-muted-foreground text-xs">
+					{approveAllNote}
+				</output>
+			</div>
+		</>
+	);
+}
+
+/** The item's own PM-sync choice, offered when the project has a PM tool. */
+export type ItemPmSync = {
+	toolName: string;
+	checked: boolean;
+	onCheckedChange: (checked: boolean) => void;
+};
+
 type Props = {
 	itemTitle: string;
 	onApprove: () => void;
 	onMoveToRejected: () => void;
-	/** Another proposal action is in flight. */
+	/** This item has a decision pending, or the whole proposal has. */
 	disabled: boolean;
 	approveBlockedReason: string | null;
-	/** The action in flight for this item, if any. */
-	pendingAction: "approve" | "reject" | null;
+	/** This item's decision not answered yet, if any. */
+	pendingAction: PendingItemAction | null;
 	/** The Approve button's text, from `itemApproveLabel`. */
 	approveLabel: string;
 	/**
@@ -154,6 +268,7 @@ type Props = {
 	 * line-by-line review (Thorough).
 	 */
 	onReviewLineByLine?: () => void;
+	pmSync?: ItemPmSync;
 };
 
 export function ProposalItemActions({
@@ -165,8 +280,11 @@ export function ProposalItemActions({
 	pendingAction,
 	approveLabel,
 	onReviewLineByLine,
+	pmSync,
 }: Props) {
 	const reasonId = useId();
+	const syncId = useId();
+	const pending = pendingAction?.action ?? null;
 	return (
 		<div className="mt-2 flex flex-wrap items-center gap-2">
 			<Button
@@ -184,7 +302,7 @@ export function ProposalItemActions({
 				}
 				aria-describedby={approveBlockedReason ? reasonId : undefined}
 			>
-				{pendingAction === "approve" ? (
+				{pending === "approve" ? (
 					<Loader2Icon
 						className="size-3.5 motion-safe:animate-spin"
 						aria-hidden="true"
@@ -220,7 +338,7 @@ export function ProposalItemActions({
 				disabled={disabled}
 				aria-label={`Move ${itemTitle} to Rejected`}
 			>
-				{pendingAction === "reject" ? (
+				{pending === "reject" ? (
 					<Loader2Icon
 						className="size-3.5 motion-safe:animate-spin"
 						aria-hidden="true"
@@ -230,6 +348,29 @@ export function ProposalItemActions({
 				)}
 				Move to Rejected
 			</Button>
+			{pmSync && (
+				<span className="inline-flex items-center gap-1.5">
+					<Switch
+						id={syncId}
+						checked={pmSync.checked}
+						onCheckedChange={pmSync.onCheckedChange}
+						disabled={disabled}
+						aria-label={`Sync ${itemTitle} to ${pmSync.toolName} when approved`}
+					/>
+					<label
+						htmlFor={syncId}
+						className="cursor-pointer text-muted-foreground text-xs"
+					>
+						Sync to {pmSync.toolName}
+					</label>
+				</span>
+			)}
+			{/* Mounted with the row so screen readers announce the change. */}
+			<output className="text-muted-foreground text-xs">
+				{pendingAction?.state === "queued"
+					? "Queued: runs when this proposal's current apply finishes."
+					: ""}
+			</output>
 			{approveBlockedReason && (
 				<p id={reasonId} className="text-muted-foreground text-xs">
 					{approveBlockedReason}

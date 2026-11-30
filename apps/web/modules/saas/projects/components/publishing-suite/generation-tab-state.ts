@@ -106,6 +106,7 @@ export const GENERATION_TAB_POST_TYPES: readonly PostType[] = [
 	"STAKEHOLDER_EMAIL",
 	"WEBINAR_SCRIPT",
 	"NEWSLETTER_BLURB",
+	"VIDEO_WALKTHROUGH_SCRIPT",
 ];
 
 /**
@@ -114,9 +115,7 @@ export const GENERATION_TAB_POST_TYPES: readonly PostType[] = [
  * `contentTypes.*[].type` is a free string BY DESIGN — 2A's schema comment is
  * explicit that narrowing it to the enum would make the model drop legitimate
  * answers it cannot map. FR32's supported set has nine; the enum covers
- * seven, leaving two that still are not in it (Video Walkthrough Script and
- * AI-assisted Video Walkthrough). So this maps what it can and ignores the
- * rest, which is the correct answer rather than a gap.
+ * eight. AI-assisted Video Walkthrough is a separate future media workflow.
  *
  * Matching is EXACT against the normalized form, never a substring: "post"
  * appears in "Blog Post" as well as "Short Post", and a substring rule would
@@ -211,6 +210,7 @@ const SYNONYMS: Record<PostType, readonly string[]> = {
 	// own phrasings are the grounded entries, and a guess only adds a way to
 	// claim another product's row.
 	NEWSLETTER_BLURB: ["newsletterblurb"],
+	VIDEO_WALKTHROUGH_SCRIPT: ["videowalkthroughscript"],
 };
 
 const BY_NORMALIZED: ReadonlyMap<string, PostType> = new Map(

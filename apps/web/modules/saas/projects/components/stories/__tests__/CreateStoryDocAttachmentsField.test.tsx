@@ -1,24 +1,18 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type React from "react";
 import { describe, expect, it, vi } from "vitest";
 
-// Resolve the `projects.stories.create.docAttachments.*` keys to English so
-// assertions match the rendered strings. Mirrors the AttachmentsField test.
-vi.mock("next-intl", () => {
+// Resolve the `projects.stories.create.docAttachments.*` keys from the shipped
+// English file, so the caption and the refusal tested are the ones users read.
+vi.mock("next-intl", async () => {
+	const { default: en } = await import("@repo/i18n/translations/en.json");
+	const { validationToast, ...labels } =
+		en.projects.stories.create.docAttachments;
 	const dictionary: Record<string, string> = {
-		dropHint: "Drop documents here",
-		attachButton: "Attach documents",
-		limitsCaption: "DOCX · XLSX · MD · TXT · EXCALIDRAW · up to 25 MB each",
-		removeAriaLabel: "Remove attachment {name}",
-		dropzoneAriaLabel:
-			"Attach documents — drop here or press Enter to browse",
-		designationAriaLabel: "Designation for {name}",
-		designationAsset: "Asset (protected)",
-		designationContextOnly: "Context only",
-		"validationToast.unsupportedType":
-			"Unsupported file type — use DOCX, XLSX, MD, TXT, or EXCALIDRAW.",
-		"validationToast.tooLarge": "File too large — maximum size is 25 MB.",
+		...labels,
+		"validationToast.unsupportedType": validationToast.unsupportedType,
+		"validationToast.tooLarge": validationToast.tooLarge,
 	};
 	const interpolate = (t: string, p?: Record<string, unknown>) =>
 		!p
@@ -59,7 +53,45 @@ describe("CreateStoryDocAttachmentsField", () => {
 		render(
 			<CreateStoryDocAttachmentsField items={[]} onChange={vi.fn()} />,
 		);
-		expect(screen.getByText(/DOCX · XLSX · MD · TXT/i)).toBeInTheDocument();
+		expect(
+			screen.getByText(/PDF · DOCX · XLSX · MD · TXT · EXCALIDRAW/),
+		).toBeInTheDocument();
+	});
+
+	it("adds a picked .pdf with the default Context only designation", async () => {
+		const onChange = vi.fn();
+		const onValidationError = vi.fn();
+		render(
+			<CreateStoryDocAttachmentsField
+				items={[]}
+				onChange={onChange}
+				onValidationError={onValidationError}
+			/>,
+		);
+		await userEvent.upload(
+			screen.getByTestId("doc-attachments-field-input"),
+			makeFile("brief.pdf", "application/pdf"),
+		);
+		expect(onValidationError).not.toHaveBeenCalled();
+		const next = onChange.mock.calls[0][0] as PendingDocAttachment[];
+		expect(next.map((p) => [p.file.name, p.designation])).toEqual([
+			["brief.pdf", "UNLOCKED"],
+		]);
+	});
+
+	it("adds a dropped .pdf", () => {
+		const onChange = vi.fn();
+		render(
+			<CreateStoryDocAttachmentsField items={[]} onChange={onChange} />,
+		);
+		fireEvent.drop(screen.getByTestId("doc-attachments-field-dropzone"), {
+			dataTransfer: {
+				files: [makeFile("brief.pdf", "application/pdf")],
+				types: ["Files"],
+			},
+		});
+		const next = onChange.mock.calls[0][0] as PendingDocAttachment[];
+		expect(next.map((p) => p.file.name)).toEqual(["brief.pdf"]);
 	});
 
 	it("adds a picked .docx with the default Context only designation", async () => {
@@ -102,7 +134,7 @@ describe("CreateStoryDocAttachmentsField", () => {
 		expect(next[0].designation).toBe("UNLOCKED");
 	});
 
-	it("rejects an unsupported type (pdf) without calling onChange", async () => {
+	it("rejects an unsupported type (csv) without calling onChange", async () => {
 		const onChange = vi.fn();
 		const onValidationError = vi.fn();
 		render(
@@ -115,12 +147,12 @@ describe("CreateStoryDocAttachmentsField", () => {
 		const input = screen.getByTestId(
 			"doc-attachments-field-input",
 		) as HTMLInputElement;
-		await userEvent.upload(input, makeFile("a.pdf", "application/pdf"), {
+		await userEvent.upload(input, makeFile("a.csv", "text/csv"), {
 			applyAccept: false,
 		});
 		expect(onChange).not.toHaveBeenCalled();
 		expect(onValidationError).toHaveBeenCalledWith(
-			expect.stringMatching(/Unsupported file type/),
+			"Unsupported file type — use PDF, DOCX, XLSX, MD, TXT, or EXCALIDRAW.",
 		);
 	});
 

@@ -37,13 +37,7 @@ export const listParlumeLiveTranscriptProcedure = tenantProtectedProcedure
 				projectId: project.id,
 				organizationId: project.organizationId,
 			},
-			select: {
-				userId: true,
-				inviteeEmails: true,
-				confidential: true,
-				attendeeUserIds: true,
-				transcriptDeletedAt: true,
-			},
+			select: { attendeeUserIds: true, transcriptDeletedAt: true },
 		});
 		if (
 			!session ||
@@ -51,9 +45,6 @@ export const listParlumeLiveTranscriptProcedure = tenantProtectedProcedure
 			!(await canReadParlumeTranscript({
 				projectId: project.id,
 				userId: context.user.id,
-				inviterId: session.userId,
-				inviteeEmails: session.inviteeEmails,
-				confidential: session.confidential,
 				attendeeUserIds: session.attendeeUserIds,
 			}))
 		) {

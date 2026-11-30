@@ -24,16 +24,26 @@ import {
 	fireEvent,
 	screen,
 } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@saas/organizations/hooks/use-organization-context", () => ({
 	useContextPath: (path: string) => `/app/example-org/${path}`,
-	useOrganizationContext: () => ({ organizationId: null }),
+	useOrganizationContext: () => fixture.organizationContext,
 }));
 
 const fixture = vi.hoisted(() => ({
 	connection: null as unknown,
+	organizationContext: {
+		organizationId: null as string | null,
+		userRole: null as string | null,
+	},
 	query: {} as { queryFn?: () => unknown },
+	mutations: [] as Array<{ onError?: (error: unknown) => void }>,
+	toastError: vi.fn(),
+}));
+
+vi.mock("sonner", () => ({
+	toast: { error: fixture.toastError, success: vi.fn() },
 }));
 // No connection and not loading -- the not-found card.
 vi.mock("../../hooks/useConnection", () => ({
@@ -83,12 +93,15 @@ vi.mock("@tanstack/react-query", () => ({
 			isError: false,
 		};
 	},
-	useMutation: () => ({
-		mutate: vi.fn(),
-		mutateAsync: vi.fn().mockResolvedValue(undefined),
-		isPending: false,
-		reset: vi.fn(),
-	}),
+	useMutation: (options: { onError?: (error: unknown) => void }) => {
+		fixture.mutations.push(options);
+		return {
+			mutate: vi.fn(),
+			mutateAsync: vi.fn().mockResolvedValue(undefined),
+			isPending: false,
+			reset: vi.fn(),
+		};
+	},
 	useQueryClient: () => ({ invalidateQueries: vi.fn() }),
 }));
 
@@ -138,3 +151,82 @@ it("jumps to the requested resource offset", () => {
 });
 
 import { orpcClient } from "@shared/lib/orpc-client";
+
+describe("ConnectionDetailPageContent — expired credentials", () => {
+	function renderExpired(
+		userRole: string,
+		provider = "NOTION",
+		organizationId: string | null = "org-example",
+	) {
+		fixture.organizationContext = { organizationId, userRole };
+		fixture.connection = {
+			id: "conn-expired",
+			name: "Example connection",
+			provider,
+			status: "EXPIRED",
+			config: {},
+			syncJobs: [],
+			schedules: [],
+			_count: { syncedResources: 0, syncJobs: 0 },
+		};
+		render(<ConnectionDetailPageContent connectionId="conn-expired" />);
+	}
+
+	afterEach(() => {
+		fixture.connection = null;
+		fixture.organizationContext = { organizationId: null, userRole: null };
+	});
+
+	it("points a manager to the re-link action", () => {
+		renderExpired("admin");
+		expect(
+			screen.getByText(
+				"Re-link uses your current Notion sign-in from Actions. If you disconnected it there, reconnect it first.",
+			),
+		).toBeInTheDocument();
+		expect(
+			screen.getByRole("button", { name: "Re-link from Actions" }),
+		).toBeEnabled();
+		expect(screen.queryByText(/Reconnect via/)).not.toBeInTheDocument();
+	});
+
+	it("shows why a re-link was refused", () => {
+		fixture.mutations = [];
+		fixture.toastError.mockClear();
+		renderExpired("admin");
+		const message =
+			"No active NOTION workflow integration found. Connect NOTION for actions first.";
+		for (const mutation of fixture.mutations) {
+			mutation.onError?.(new Error(message));
+		}
+		expect(fixture.toastError).toHaveBeenCalledWith(message);
+	});
+
+	it.each([
+		["member", "org-example"],
+		["admin", null],
+	])(
+		"shows contact instructions without a re-link action for %s in %s",
+		(role, organizationId) => {
+			renderExpired(role, "NOTION", organizationId);
+			expect(
+				screen.getByText(
+					"Ask someone who can manage data connections to re-link it.",
+				),
+			).toBeInTheDocument();
+			expect(
+				screen.queryByRole("button", { name: "Re-link from Actions" }),
+			).not.toBeInTheDocument();
+		},
+	);
+
+	it("does not offer re-linking for a provider the procedure cannot link", () => {
+		renderExpired("admin", "S3");
+		expect(
+			screen.getByText("This connection needs a new credential."),
+		).toBeInTheDocument();
+		expect(
+			screen.queryByRole("button", { name: "Re-link from Actions" }),
+		).not.toBeInTheDocument();
+	});
+});

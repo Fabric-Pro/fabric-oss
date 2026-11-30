@@ -26,6 +26,7 @@ vi.mock("../../hooks/use-meeting-digest", () => ({
 				lastMeetingDate: null,
 				parlumeAutoJoin: {
 					enabled: false,
+					mode: "NOTES",
 					toolsReadOnly: true,
 					suggestionsEnabled: true,
 					suggestionAudience: "TEAM",
@@ -34,6 +35,7 @@ vi.mock("../../hooks/use-meeting-digest", () => ({
 					error: null,
 					errorAt: null,
 					syncStopped: false,
+					lastAttempt: null,
 				},
 			},
 		],
@@ -117,16 +119,17 @@ beforeEach(() => {
 	mocks.setConfidential.mockResolvedValue(undefined);
 });
 
-describe("MeetingDigestTab — Parlume auto-join", () => {
+describe("MeetingDigestTab — Parlume series selection", () => {
 	it("offers the switch on each series while both flags are on", async () => {
 		renderTab({ parlume: true, agenda: true });
 		await openConfigure();
 
 		expect(
 			screen.getByRole("switch", {
-				name: /Parlume joins automatically/,
+				name: /Select this series for Parlume/,
 			}),
 		).not.toBeChecked();
+		expect(screen.getByText("No join attempt yet")).toBeInTheDocument();
 	});
 
 	it.each([
@@ -139,17 +142,20 @@ describe("MeetingDigestTab — Parlume auto-join", () => {
 		expect(screen.getByText("Weekly sync")).toBeInTheDocument();
 		expect(
 			screen.queryByRole("switch", {
-				name: /Parlume joins automatically/,
+				name: /Select this series for Parlume/,
 			}),
 		).not.toBeInTheDocument();
 	});
 
-	it("turns auto-join on with the default read-only mode and suggestions", async () => {
+	// No mode is sent: the server gives a newly selected series Notes only.
+	it("selects the series with the default read-only and suggestion settings, leaving the mode to the server", async () => {
 		renderTab({ parlume: true, agenda: true });
 		await openConfigure();
 
 		await userEvent.click(
-			screen.getByRole("switch", { name: /Parlume joins automatically/ }),
+			screen.getByRole("switch", {
+				name: /Select this series for Parlume/,
+			}),
 		);
 
 		expect(mocks.setParlumeAutoJoin).toHaveBeenCalledWith("lm-1", {
@@ -171,12 +177,14 @@ describe("MeetingDigestTab — Parlume auto-join", () => {
 		await openConfigure();
 
 		await userEvent.click(
-			screen.getByRole("switch", { name: /Parlume joins automatically/ }),
+			screen.getByRole("switch", {
+				name: /Select this series for Parlume/,
+			}),
 		);
 
 		await waitFor(() =>
 			expect(mocks.toastError).toHaveBeenCalledWith(
-				"Parlume auto-join was not changed",
+				"Parlume's selection was not changed",
 				{
 					description:
 						"Connect your Microsoft account in Settings → Integrations first.",

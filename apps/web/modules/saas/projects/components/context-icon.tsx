@@ -1,3 +1,4 @@
+import { DropboxBrandIcon } from "@saas/data-connections/components/ProviderIcon";
 import { GoogleDriveIcon } from "@saas/workflows/lib/plugins/google-drive/icon";
 import { MicrosoftTeamsIcon } from "@saas/workflows/lib/plugins/microsoft-teams/icon";
 import { NotionIcon } from "@saas/workflows/lib/plugins/notion/icon";
@@ -26,14 +27,15 @@ export type ContextIconComponent = ComponentType<{ className?: string }>;
  * Resolve the display icon for a context row so the wizard pending list and the
  * in-project context list mirror the Add Context dialog's per-source icons.
  * Plain types (file/link/text/image/...) use lucide glyphs; INTEGRATION rows
- * resolve to their provider's brand logo (Teams/Slack/Notion/Google Docs) or
+ * resolve to their provider's brand logo (Teams/Slack/Notion/Google
+ * Docs/Dropbox) or
  * the shared PM-tool brand icon (Azure DevOps/Jira/GitLab/...). Unknown
  * integrations fall back to a generic "blocks" glyph rather than a chat bubble
  * so non-chat sources don't masquerade as messaging.
  *
  * Provider matching is case-insensitive + substring-based because the raw
  * `metadata.provider` value varies by source: `MICROSOFT_TEAMS`, `SLACK`,
- * `notion`, `google-drive`, `AZURE_DEVOPS`, `JIRA`, etc.
+ * `notion`, `google-drive`, `dropbox-documents`, `AZURE_DEVOPS`, `JIRA`, etc.
  */
 export function getContextIcon(
 	type: string | null | undefined,
@@ -71,6 +73,9 @@ export function getContextIcon(
 	}
 	if (normalized.includes("google")) {
 		return GoogleDriveIcon;
+	}
+	if (normalized.includes("dropbox")) {
+		return DropboxBrandIcon;
 	}
 	// PM-backlog providers (azure-devops, jira, gitlab, linear, ...). The shared
 	// helper expects the lowercase-dashed token; normalize underscores.

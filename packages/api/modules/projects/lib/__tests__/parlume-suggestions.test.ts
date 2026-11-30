@@ -61,6 +61,7 @@ beforeEach(() => {
 		projectId: "project-1",
 		organizationId: "org-1",
 		userId: "user-1",
+		mode: "LISTEN",
 		suggestionsEnabled: true,
 		suggestionAudience: "MEETING",
 		linkedMeetingId: null,
@@ -404,6 +405,7 @@ describe("suggestParlumeMeetingContribution", () => {
 			projectId: "project-1",
 			organizationId: "org-1",
 			userId: "user-1",
+			mode: "LISTEN",
 			suggestionsEnabled: true,
 			suggestionAudience: "MEETING",
 			linkedMeetingId: "series-1",
@@ -461,6 +463,7 @@ describe("suggestParlumeMeetingContribution", () => {
 			projectId: "project-1",
 			organizationId: "org-1",
 			userId: "user-1",
+			mode: "LISTEN",
 			suggestionsEnabled: true,
 			suggestionAudience: "MEETING",
 			linkedMeetingId: "series-1",
@@ -481,6 +484,7 @@ describe("suggestParlumeMeetingContribution", () => {
 			projectId: "project-1",
 			organizationId: "org-1",
 			userId: "user-1",
+			mode: "LISTEN",
 			suggestionsEnabled: true,
 			suggestionAudience: "TEAM",
 			linkedMeetingId: null,
@@ -501,6 +505,7 @@ describe("suggestParlumeMeetingContribution", () => {
 			projectId: "project-1",
 			organizationId: "org-1",
 			userId: "user-1",
+			mode: "LISTEN",
 			suggestionsEnabled: true,
 			suggestionAudience: "TEAM",
 			linkedMeetingId: null,
@@ -584,7 +589,15 @@ describe("suggestParlumeMeetingContribution", () => {
 	});
 
 	it.each([
-		["the session turned suggestions off", { suggestionsEnabled: false }],
+		[
+			"the session turned suggestions off",
+			{ mode: "VOICE", suggestionsEnabled: false },
+		],
+		// Suggestions on, but the mode has none: no model is asked.
+		[
+			"the session only keeps notes",
+			{ mode: "NOTES", suggestionsEnabled: true },
+		],
 		["the session is not live", null],
 	])("offers nothing when %s", async (_label, session) => {
 		mocks.session.mockResolvedValue(

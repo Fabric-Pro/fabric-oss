@@ -1,5 +1,9 @@
 import { ORPCError } from "@orpc/server";
 import { db } from "@repo/database";
+import {
+	PARLUME_MODE_REFUSALS,
+	parlumeModeAllows,
+} from "@repo/utils/parlume-mode";
 import { z } from "zod";
 import { recordAuditFromRequest } from "../../../../lib/audit";
 import {
@@ -64,12 +68,7 @@ export const listParlumeSuggestionsProcedure = tenantProtectedProcedure
 					projectId: project.id,
 					organizationId: project.organizationId,
 				},
-				select: {
-					userId: true,
-					inviteeEmails: true,
-					confidential: true,
-					attendeeUserIds: true,
-				},
+				select: { confidential: true, attendeeUserIds: true },
 			}),
 		]);
 		// A confidential meeting's suggestions are made from what it said.
@@ -86,9 +85,6 @@ export const listParlumeSuggestionsProcedure = tenantProtectedProcedure
 		const readsTranscript = await canReadParlumeTranscript({
 			projectId: project.id,
 			userId: context.user.id,
-			inviterId: session.userId,
-			inviteeEmails: session.inviteeEmails,
-			confidential: session.confidential,
 			attendeeUserIds: session.attendeeUserIds,
 		});
 		return {
@@ -138,6 +134,7 @@ async function requireSuggestion(
 				select: {
 					id: true,
 					status: true,
+					mode: true,
 					confidential: true,
 					attendeeUserIds: true,
 					externalInvitees: true,
@@ -183,6 +180,11 @@ export const sayParlumeSuggestionProcedure = suggestionControlProcedure
 		if (session.status !== "ACTIVE") {
 			throw new ORPCError("NOT_FOUND", {
 				message: "Parlume is not in this meeting.",
+			});
+		}
+		if (!parlumeModeAllows(session.mode, "speech")) {
+			throw new ORPCError("CONFLICT", {
+				message: PARLUME_MODE_REFUSALS.speech,
 			});
 		}
 		if (!SAYABLE_KINDS.has(suggestion.kind)) {

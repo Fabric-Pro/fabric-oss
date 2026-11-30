@@ -291,6 +291,25 @@ describe("GenerationTabs — state is in the accessible name (FR5)", () => {
 		).toBeInTheDocument();
 	});
 
+	it("shows an accessible recommendation star before a walkthrough is generated", () => {
+		renderTabs({
+			analysis: analysisWith({
+				recommended: [
+					{
+						type: "Video Walkthrough Script",
+						rationale:
+							"The documented flow can be shown step by step.",
+					},
+				],
+			}),
+		});
+
+		const tab = within(tablist()).getByRole("tab", {
+			name: /^video walkthrough script recommended$/i,
+		});
+		expect(tab.querySelector("svg.lucide-star")).toBeVisible();
+	});
+
 	it("announces Generated for a type with a READY draft", () => {
 		renderTabs({
 			drafts: [
@@ -1241,7 +1260,7 @@ describe("GenerationTabs — naming an unresolved approval (Fizzy #1988)", () =>
 	});
 });
 
-it("marks only the type with a type-specific question and preserves Changed beside its caution", async () => {
+it("marks tabs affected by a type-specific question and preserves Changed on the updated draft", () => {
 	const model = buildGenerationTabModel({
 		analysis: null,
 		drafts: [],
@@ -1281,14 +1300,28 @@ it("marks only the type with a type-specific question and preserves Changed besi
 			},
 		],
 	});
-	const tab = within(tablist()).getByRole("tab", {
+	const tabs = within(tablist());
+	const caseStudy = tabs.getByRole("tab", {
 		name: /case study.*needs confirmation/i,
 	});
-	expect(tab).toHaveAccessibleName(/changed since your last visit/i);
-	expect(within(tab).getByText("Changed")).toBeVisible();
+	expect(caseStudy).toHaveAccessibleName(/changed since your last visit/i);
+	expect(within(caseStudy).getByText("Changed")).toBeVisible();
 	expect(
-		within(tablist()).getAllByRole("tab", { name: /needs confirmation/i }),
-	).toHaveLength(2);
+		tabs.getByRole("tab", {
+			name: /webinar \/ demo script.*needs confirmation/i,
+		}),
+	).toBeVisible();
+	expect(
+		tabs.getByRole("tab", {
+			name: /video walkthrough script.*needs confirmation/i,
+		}),
+	).toBeVisible();
+	expect(
+		tabs.getAllByRole("tab", { name: /needs confirmation/i }),
+	).toHaveLength(3);
+	expect(
+		tabs.getAllByRole("tab", { name: /changed since your last visit/i }),
+	).toEqual([caseStudy]);
 });
 
 it("places the Advanced caution paragraph at the top of the content panel", async () => {

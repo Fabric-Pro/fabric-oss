@@ -137,7 +137,7 @@ describe("federated connectors", () => {
 			config: {
 				id: "conn-2",
 				provider: "SLACK",
-				credentials: { accessToken: "xoxb-token" },
+				credentials: { userAccessToken: "xoxp-example" },
 				providerConfig: {},
 				syncConfig: {
 					fullSyncIntervalHours: 1,
@@ -164,6 +164,23 @@ describe("federated connectors", () => {
 		);
 	});
 
+	it("does not send a Slack search with only a bot token", async () => {
+		const fetchMock = vi
+			.spyOn(globalThis, "fetch")
+			.mockResolvedValue(new Response(JSON.stringify({ ok: true })));
+
+		await expect(
+			new SlackFederatedConnector().federatedSearch({
+				query: "launch",
+				config: {
+					credentials: { accessToken: "xoxb-example" },
+					providerConfig: {},
+				},
+			}),
+		).rejects.toThrow("Slack user access token required");
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
 	it("surfaces Slack API failures", async () => {
 		vi.spyOn(globalThis, "fetch").mockResolvedValue({
 			ok: true,
@@ -181,7 +198,7 @@ describe("federated connectors", () => {
 				config: {
 					id: "conn-2",
 					provider: "SLACK",
-					credentials: { accessToken: "bad-token" },
+					credentials: { userAccessToken: "bad-token" },
 					providerConfig: {},
 					syncConfig: {
 						fullSyncIntervalHours: 1,

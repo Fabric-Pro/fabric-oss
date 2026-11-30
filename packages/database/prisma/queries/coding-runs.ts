@@ -12,6 +12,7 @@ import {
 	StageTransitionBlockedError,
 	StageTransitionConflictError,
 } from "../../src/delivery/transition-story";
+import { implementationScopeHash } from "../../src/implementation-scope";
 import { db } from "../client";
 import type {
 	CodingRunExecutionChannel,
@@ -56,6 +57,22 @@ export async function createCodingRun(params: {
 	kind?: CodingRunKind;
 	spikeQuestion?: string;
 }) {
+	const scope =
+		!params.storyTaskId && (params.kind ?? "IMPLEMENT") === "IMPLEMENT"
+			? await db.userStory.findFirst({
+					where: {
+						id: params.storyId,
+						projectId: params.projectId,
+						project: getTenantFilter(params),
+					},
+					select: {
+						title: true,
+						description: true,
+						acceptanceCriteria: true,
+						kind: true,
+					},
+				})
+			: null;
 	return db.codingRun.create({
 		data: {
 			projectId: params.projectId,
@@ -77,6 +94,9 @@ export async function createCodingRun(params: {
 			promptText: params.promptText,
 			workflowId: params.workflowId,
 			kind: params.kind ?? "IMPLEMENT",
+			implementationScopeHash: scope
+				? implementationScopeHash(scope)
+				: null,
 			spikeQuestion: params.spikeQuestion,
 		},
 	});

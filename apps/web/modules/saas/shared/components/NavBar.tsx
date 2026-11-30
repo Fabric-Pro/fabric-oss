@@ -1046,9 +1046,15 @@ function SidebarControlsFooter({ collapsed }: { collapsed: boolean }) {
 	const contrastAvailable = useContrastPreference() !== null;
 	const inner = (
 		<div
+			data-testid="sidebar-footer-controls"
 			className={cn(
 				"flex items-center",
-				collapsed ? "flex-col gap-2" : "justify-between gap-2",
+				// The wide sidebar is 232px and clips what overflows it. With
+				// the incident triangle shown, the controls do not fit on one
+				// line, so the appearance controls move to the next.
+				collapsed
+					? "flex-col gap-2"
+					: "flex-wrap justify-between gap-2",
 			)}
 		>
 			{/* Bell + incident indicator travel together as one cluster so
@@ -1058,7 +1064,7 @@ function SidebarControlsFooter({ collapsed }: { collapsed: boolean }) {
 			<div
 				className={cn(
 					"flex items-center",
-					collapsed ? "flex-col gap-2" : "gap-0.5",
+					collapsed ? "flex-col gap-2" : "flex-wrap gap-0.5",
 				)}
 			>
 				{collapsed ? (
@@ -1080,7 +1086,7 @@ function SidebarControlsFooter({ collapsed }: { collapsed: boolean }) {
 			<div
 				className={cn(
 					"flex items-center",
-					collapsed ? "flex-col gap-2" : "gap-0.5",
+					collapsed ? "flex-col gap-2" : "flex-wrap gap-0.5",
 				)}
 			>
 				{collapsed ? (

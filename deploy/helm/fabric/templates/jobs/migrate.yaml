@@ -101,17 +101,11 @@ spec:
           #
           # We invoke the script directly (not via `pnpm apply:rls`) because
           # the package.json alias is `dotenv -c -e ../../.env.local -- tsx ...`,
-          # which fails in-cluster (no .env.local file). The envFrom block
-          # already exposes DATABASE_URL / DIRECT_URL from fabric-app-secrets.
+          # which expects local configuration. The hook instead uses the URLs
+          # from fabric-migrate-secrets and validates both before running Prisma.
           args:
-            - "cd /app/packages/database && pnpm exec prisma migrate deploy && pnpm exec tsx ./scripts/apply-rls-direct.ts"
+            - "node /etc/fabric/rds/check-database-tls.cjs --migrate && cd /app/packages/database && pnpm exec prisma migrate deploy && pnpm exec tsx ./scripts/apply-rls-direct.ts"
           env:
-            # Fallback only for a database secret written before the Terraform
-            # URLs carried sslmode (see config-map.yaml): a URL's own sslmode
-            # always wins over PGSSLMODE. `prisma migrate deploy` ignores
-            # PGSSLMODE and verifies via DIRECT_URL's sslcert/sslaccept.
-            - name: PGSSLMODE
-              value: "no-verify"
             # WORKER_RLS_MODE selects bypassrls vs policy for apply-rls-direct.ts.
             # Sourced directly from values, NOT the runtime ConfigMap — this
             # pre-install/pre-upgrade hook runs before normal resources (incl. the

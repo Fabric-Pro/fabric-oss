@@ -124,6 +124,11 @@ const AI_WORKFLOWS: Array<{
 		aiProxies: 1,
 	},
 	{
+		name: "generate-publishing-walkthrough-script",
+		load: () => import("../generate-publishing-walkthrough-script"),
+		aiProxies: 1,
+	},
+	{
 		name: "generate-publishing-planning-analysis",
 		load: () => import("../generate-publishing-planning-analysis"),
 		aiProxies: 1,

@@ -3,6 +3,7 @@ import {
 	db,
 	isFeatureEnabled,
 	listOrganizationSharedIntegrations,
+	PARLUME_TRANSCRIPT_RETENTION_DAYS,
 } from "@repo/database";
 import { PARLUME_REALTIME_MODEL } from "@repo/temporal/parlume-realtime-usage";
 import { decryptApiKey } from "@repo/utils";
@@ -44,6 +45,10 @@ export const parlumeSettingsViewSchema = z.object({
 	}),
 	guests: z.object({
 		policy: guestPolicySchema,
+	}),
+	/** Days a meeting's transcript is kept after the meeting. */
+	retention: z.object({
+		transcriptDays: z.number().int(),
 	}),
 	channel: z.object({
 		/** The shared Microsoft connection Parlume replies in channels with. */
@@ -167,6 +172,11 @@ export async function loadParlumeSettingsView(
 		},
 		voice: { realtimeDeployment: row?.realtimeDeployment ?? null },
 		guests: { policy: row?.guestPolicy ?? "NOTES_ONLY" },
+		retention: {
+			transcriptDays:
+				row?.transcriptRetentionDays ??
+				PARLUME_TRANSCRIPT_RETENTION_DAYS,
+		},
 		// A chosen connection that is no longer shared or active is not used,
 		// so it shows as no choice.
 		channel: {

@@ -23,6 +23,22 @@ profiles in the local CLI config. Run `fabric config path` to locate the file.
 Use `--agent-runs` or `--agent-schedules` to request additional grants during
 an organization browser sign-in.
 
+Use `fabric auth login --project <id> --dashboard` to explicitly authorize
+private dashboard metrics and drafts for that project. The dashboard
+commands require this grant. If `FABRIC_API_KEY` is set, remove it for the
+dashboard invocation so the CLI can select the project's browser sign-in.
+
+Choose a private preview from the current authorized metrics.
+
+```sh
+fabric context dashboard draft --project example-project --kind report
+fabric context dashboard draft --project example-project --kind requirements
+```
+
+Omitting `--kind` keeps the summary default. Each invocation reads the source
+again and prints the private draft with its source timestamp. Requirements are
+proposals for review.
+
 REST commands using the shared client prefer `FABRIC_API_KEY`, then a matching
 project sign-in when the caller supplies a project, then the deployment's saved
 key or organization sign-in. `fabric mcp tools` and `fabric mcp call` require
@@ -56,7 +72,7 @@ format (`json`, `yaml`, `csv`, `plain`, or `quiet`). Color output also honors
 | Command | Purpose | Options |
 | --- | --- | --- |
 | `auth` | Authenticate and manage API keys | — |
-| `auth login` | Sign in through your browser, or store an API key with --key | `-k, --key <api-key>`, `--base-url <url>`, `--project <id>`, `--agent-runs`, `--agent-schedules` |
+| `auth login` | Sign in through your browser, or store an API key with --key | `-k, --key <api-key>`, `--base-url <url>`, `--project <id>`, `--dashboard`, `--agent-runs`, `--agent-schedules` |
 | `auth logout` | Revoke a browser sign-in or remove a stored key. Use the project flag for a project sign-in. | `--project <id>`, `--base-url <url>` |
 | `auth whoami` | Show current authentication and identity | `--format <format>`, `--base-url <url>`, `--project <id>` |
 | `auth keys` | Manage API keys | — |
@@ -135,6 +151,7 @@ format (`json`, `yaml`, `csv`, `plain`, or `quiet`). Color output also honors
 | `prompts get <id>` | Get a prompt (prints latest version content by default) | `--org <slug>`, `--format <format>` |
 | `prompts create` | Create a new prompt | `--org <slug>`, `--key <key>` **required**, `--name <name>` **required**, `-d, --description <text>`, `--content <text>`, `--category <cat>`, `--format <format>` |
 | `prompts update <id>` | Update a prompt | `--org <slug>`, `--name <name>`, `-d, --description <text>`, `--category <cat>`, `--format <format>` |
+| `prompts clear-all-overrides` | Clear prompt defaults using a personal API key with `prompts:write` | Required `--org <slug>` and `--scope personal\|organization`. Organization scope includes your personal defaults. |
 
 ### `agents`
 
@@ -191,6 +208,8 @@ format (`json`, `yaml`, `csv`, `plain`, or `quiet`). Color output also honors
 | `context reset [dir]` | Delete synced Living Memory files for a project or folder. | `--project <id>` **required**, `--org <slug>`, `--folder <path>`, `--yes`, `--format <format>` |
 | `context manifest` | Inspect one live page of project context metadata, readiness and read references; no source bodies | `--project <id>` **required**, `--org <slug>`, `--limit <n>`, `--offset <n>`, `--include-code-contexts` |
 | `context assemble` | Read selected Project or Workspace sources with citations and revision checks. | `--project <id>` **required**, `--selection-file <path>` **required**, `--org <slug>` |
+| `context cross-project list` | List eligible projects in an enrolled organization. | `--org <slug>`, `--search <text>`, `--offset <number>` |
+| `context cross-project draft` | Generate a read-only draft from two to six eligible projects. | `--project <id...>` **required**, `--prompt <text>` **required**, `--org <slug>` |
 | `context documents` | Link original Workspace documents to project context without copying or sharing them | — |
 | `context documents list` | List authorized linked documents and freshness | `--project <id>` **required**, `--org <slug>`, `--limit <n>`, `--offset <n>` |
 | `context documents add <document-id>` | Link a ready original Workspace document. | `--project <id>` **required**, `--org <slug>`, `--workspace <id>` **required**, `--revision <sha256>` **required** |

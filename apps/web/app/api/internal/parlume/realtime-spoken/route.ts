@@ -1,5 +1,9 @@
 import { parlumeLog } from "@repo/api/modules/projects/lib/parlume-log";
 import { db } from "@repo/database";
+import {
+	PARLUME_MODE_REFUSALS,
+	parlumeModeAllows,
+} from "@repo/utils/parlume-mode";
 import { type NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { isParlumeServiceRequestAuthorized } from "../lib";
@@ -37,10 +41,17 @@ export async function POST(request: NextRequest) {
 		parsed.data;
 	const session = await db.parlumeMeetingSession.findFirst({
 		where: { id: sessionId, providerBotId: botId },
-		select: { id: true },
+		select: { id: true, mode: true },
 	});
 	if (!session) {
 		return NextResponse.json({ error: "Unknown session" }, { status: 404 });
+	}
+	// Only a session that may speak has a realtime voice to report on.
+	if (!parlumeModeAllows(session.mode, "speech")) {
+		return NextResponse.json(
+			{ error: PARLUME_MODE_REFUSALS.speech },
+			{ status: 403 },
+		);
 	}
 	const updated = await db.parlumeMeetingTurn.updateMany({
 		where: { id: turnId, sessionId: session.id },

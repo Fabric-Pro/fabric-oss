@@ -22,16 +22,20 @@ vi.mock("@saas/shared/components/FeatureFlagProvider", () => ({
 		key === "PROPOSAL_ARTIFACT" ? flags.proposalArtifact : false,
 }));
 
-const { getById, bindSet, bindSetMany } = vi.hoisted(() => ({
+const { getById, bindSet, bindSetMany, forkPrompt } = vi.hoisted(() => ({
 	getById: vi.fn(),
 	bindSet: vi.fn(),
 	bindSetMany: vi.fn(),
+	// The gate tests render an organization prompt at the default personal
+	// scope, which binds a personal copy of it first.
+	forkPrompt: vi.fn().mockResolvedValue({ versionId: "pv-copy" }),
 }));
 
 vi.mock("@shared/lib/orpc-client", () => ({
 	orpcClient: {
 		prompts: {
 			get: { byId: (i: unknown) => getById(i) },
+			fork: { fork: (i: unknown) => forkPrompt(i) },
 			bindings: {
 				set: (i: unknown) => bindSet(i),
 				setMany: (i: unknown) => bindSetMany(i),
@@ -100,6 +104,39 @@ describe("PromptBindingManager — binding to several actions", () => {
 
 		expect(bindSet).toHaveBeenCalledTimes(1);
 		expect(bindSetMany).not.toHaveBeenCalled();
+	});
+
+	it("binds a personal copy of an organization prompt", async () => {
+		wrap(
+			<PromptBindingManager
+				promptId="prompt-1"
+				promptName="Test prompt"
+				promptScope="ORG"
+				promptKey="test_case_drafter"
+				organizationId="org-1"
+			/>,
+		);
+
+		const user = await openAndPickGeneral();
+		expect(screen.getByTestId("prompt-binding-copy-note")).toBeVisible();
+		await user.click(
+			screen.getByRole("button", { name: /^set as default$/i }),
+		);
+
+		await vi.waitFor(() => expect(bindSet).toHaveBeenCalledTimes(1));
+		expect(forkPrompt).toHaveBeenCalledWith({
+			sourcePromptId: "prompt-1",
+			sourceVersionId: "pv-1",
+			targetScope: "USER",
+			organizationId: "org-1",
+		});
+		expect(bindSet).toHaveBeenCalledWith(
+			expect.objectContaining({
+				scope: "USER",
+				organizationId: null,
+				promptVersionId: "pv-copy",
+			}),
+		);
 	});
 
 	it("offers other actions to apply the same prompt to", async () => {

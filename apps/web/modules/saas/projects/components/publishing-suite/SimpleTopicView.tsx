@@ -111,6 +111,8 @@ const generators = {
 	NEWSLETTER_BLURB: suite.generateNewsletterBlurb,
 };
 
+type SimplePostType = keyof typeof generators;
+
 interface Props {
 	projectId: string;
 	topicId: string;
@@ -133,9 +135,13 @@ interface Props {
 
 export function SimpleTopicView(props: Props) {
 	const generation = useSimpleGeneration(props);
-	const [visitedTypes, setVisitedTypes] = useState<PostType[]>([]);
-	if (props.selectedType && !visitedTypes.includes(props.selectedType)) {
-		setVisitedTypes([...visitedTypes, props.selectedType]);
+	const [visitedTypes, setVisitedTypes] = useState<SimplePostType[]>([]);
+	const selectedType =
+		props.selectedType === "VIDEO_WALKTHROUGH_SCRIPT"
+			? null
+			: props.selectedType;
+	if (selectedType && !visitedTypes.includes(selectedType)) {
+		setVisitedTypes([...visitedTypes, selectedType]);
 	}
 	const [more, setMore] = useState(false);
 	return (
@@ -174,6 +180,10 @@ export function SimpleTopicView(props: Props) {
 									} catch {
 										return;
 									}
+								}
+								if (t.value === "VIDEO_WALKTHROUGH_SCRIPT") {
+									props.onAdvanced(t.value);
+									return;
 								}
 								if (
 									props.canEdit &&
@@ -243,14 +253,14 @@ export function SimpleTopicView(props: Props) {
 
 function useSimpleGeneration(props: Props) {
 	const queryClient = useQueryClient();
-	const [inProgress, setInProgress] = useState<PostType | null>(null);
+	const [inProgress, setInProgress] = useState<SimplePostType | null>(null);
 	const input = {
 		projectId: props.projectId,
 		topicId: props.topicId,
 		organizationId: props.organizationId,
 	};
 	const generate = useMutation({
-		mutationFn: ({ postType }: { postType: PostType }, context) =>
+		mutationFn: ({ postType }: { postType: SimplePostType }, context) =>
 			generators[postType].mutationOptions().mutationFn!(
 				{
 					...input,
@@ -278,7 +288,7 @@ function useSimpleGeneration(props: Props) {
 		},
 		onError: () => toast.error("Could not start generation."),
 	});
-	const start = (postType: PostType) => {
+	const start = (postType: SimplePostType) => {
 		if (!props.canEdit || props.isLoading || generate.isPending) {
 			return;
 		}
@@ -289,7 +299,7 @@ function useSimpleGeneration(props: Props) {
 
 function SimpleDraft(
 	props: Props & {
-		postType: PostType;
+		postType: SimplePostType;
 		generation: ReturnType<typeof useSimpleGeneration>;
 	},
 ) {

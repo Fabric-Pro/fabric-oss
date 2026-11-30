@@ -18,16 +18,21 @@ import {
 import { z } from "zod";
 import {
 	Permissions,
-	requirePermission,
+	requireInputOrgPermission,
 	resolveOrganizationId,
 	tenantProtectedProcedure,
 } from "../../../orpc/procedures";
 import { verifyOrganizationMembership } from "../../organizations/lib/membership";
 import { assertNoGitLabCredentialInput } from "../lib/gitlab-data-connection";
 import { toClientConnection } from "../lib/serialize-connection";
+import { validateWorkspaceTargets } from "../lib/workspace-targets";
 
 export const createProcedure = tenantProtectedProcedure
-	.use(requirePermission(Permissions.ORG_DATA_CONNECTIONS_MANAGE))
+	.use(
+		requireInputOrgPermission(Permissions.ORG_DATA_CONNECTIONS_MANAGE, {
+			requireOrganization: true,
+		}),
+	)
 	.route({
 		method: "POST",
 		path: "/data-connections",
@@ -65,6 +70,8 @@ export const createProcedure = tenantProtectedProcedure
 				});
 			}
 		}
+
+		await validateWorkspaceTargets(input.config, organizationId, user.id);
 
 		// A GitLab Data Connection holds no credential (each sync uses the
 		// starting person's own GitLab connection).

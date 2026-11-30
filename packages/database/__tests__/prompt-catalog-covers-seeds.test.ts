@@ -41,6 +41,7 @@ import { PUBLISHING_BLOG_POST_AGENT_KEY } from "@repo/utils/publishing-blog-post
 import { PUBLISHING_CASE_STUDY_AGENT_KEY } from "@repo/utils/publishing-case-study-prompt";
 import { PUBLISHING_LINKEDIN_POST_AGENT_KEY } from "@repo/utils/publishing-linkedin-post-prompt";
 import { PUBLISHING_NEWSLETTER_BLURB_AGENT_KEY } from "@repo/utils/publishing-newsletter-blurb-prompt";
+import { PUBLISHING_WALKTHROUGH_SCRIPT_AGENT_KEY } from "@repo/utils/publishing-walkthrough-script";
 import { PUBLISHING_PLANNING_ANALYSIS_AGENT_KEY } from "@repo/utils/publishing-planning-prompt";
 import { PUBLISHING_REFINE_AGENT_KEY } from "@repo/utils/publishing-refine-prompt";
 import { PUBLISHING_SHORT_POST_AGENT_KEY } from "@repo/utils/publishing-short-post-prompt";
@@ -50,6 +51,7 @@ import { PUBLISHING_WEBINAR_SCRIPT_AGENT_KEY } from "@repo/utils/publishing-webi
 import { RECURRING_ERROR_BUG_PROMPT_AGENT_KEY } from "@repo/utils/recurring-error-bug-prompt";
 import { REPORT_PARAMETER_DEFAULTS_PROMPT_AGENT_KEY } from "@repo/utils/report-parameter-defaults-prompt";
 import { REPORT_SAMPLE_PROMPT_AGENT_KEY } from "@repo/utils/report-sample-prompt";
+import { ROADMAP_SEARCH_PROMPT_AGENT_KEY } from "@repo/utils/roadmap-search-prompt";
 import { TIME_SUGGESTION_PROMPT_AGENT_KEY } from "@repo/utils/time-suggestion-prompt";
 import { describe, expect, it } from "vitest";
 
@@ -94,6 +96,7 @@ const KEY_CONSTANTS: Record<string, string> = {
 	COMPLETION_CLAIM_CORRECTION_AGENT_KEY,
 	LIVING_MEMORY_DECISIONS_PROMPT_AGENT_KEY,
 	PAGE_ASK_PROMPT_AGENT_KEY,
+	ROADMAP_SEARCH_PROMPT_AGENT_KEY,
 	PARLUME_SUGGESTION_PROMPT_AGENT_KEY,
 	PARLUME_REALTIME_VOICE_PROMPT_AGENT_KEY,
 	PARLUME_RECAP_PROMPT_AGENT_KEY,
@@ -108,6 +111,7 @@ const KEY_CONSTANTS: Record<string, string> = {
 	PUBLISHING_STAKEHOLDER_EMAIL_AGENT_KEY,
 	PUBLISHING_WEBINAR_SCRIPT_AGENT_KEY,
 	PUBLISHING_NEWSLETTER_BLURB_AGENT_KEY,
+	PUBLISHING_WALKTHROUGH_SCRIPT_AGENT_KEY,
 	RECURRING_ERROR_BUG_PROMPT_AGENT_KEY,
 	REPORT_SAMPLE_PROMPT_AGENT_KEY,
 	REPORT_PARAMETER_DEFAULTS_PROMPT_AGENT_KEY,
@@ -370,8 +374,8 @@ describe("every PUBLISHING catalog target is fully seeded", () => {
 	});
 
 	it("finds the targets it is supposed to find", () => {
-		// Guard-the-guard: there are nine PUBLISHING targets today. A floor
-		// of 8 would be satisfied by the pre-existing eight alone and would
+		// Guard-the-guard: there are eleven PUBLISHING targets today. A floor
+		// of 10 would be satisfied by the pre-existing ten alone and would
 		// tolerate losing exactly the target this slice added. The same
 		// argument applies to the assertions that name a key, so each slice
 		// adds one BESIDE its predecessor rather than replacing it.
@@ -381,7 +385,10 @@ describe("every PUBLISHING catalog target is fully seeded", () => {
 		expect(publishingTargets.map((t) => t.key)).toContain(
 			PUBLISHING_NEWSLETTER_BLURB_AGENT_KEY,
 		);
-		expect(publishingTargets.length).toBeGreaterThanOrEqual(9);
+		expect(publishingTargets.map((t) => t.key)).toContain(
+			PUBLISHING_WALKTHROUGH_SCRIPT_AGENT_KEY,
+		);
+		expect(publishingTargets.length).toBeGreaterThanOrEqual(11);
 	});
 
 	for (const target of publishingTargets) {

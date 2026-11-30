@@ -76,7 +76,7 @@ Version compatibility: Fabric's SDK is pinned at `~1.16.3`. Run a server version
 
 ## 5. Task queues (the contract)
 
-Fabric's worker declares **25 task queues** in `TASK_QUEUE_WORKERS` in `packages/temporal/src/worker.ts`. Clients and workflows use these names to route their work. Each operational queue needs a poller. By default one process polls all queues; `WORKER_TASK_QUEUES` and `WORKER_EXCLUDED_TASK_QUEUES` select a subset for separate processes.
+Fabric's worker declares **26 task queues** in `TASK_QUEUE_WORKERS` in `packages/temporal/src/worker.ts`. Clients and workflows use these names to route their work. Each operational queue needs a poller. By default one process polls all queues. `WORKER_TASK_QUEUES` and `WORKER_EXCLUDED_TASK_QUEUES` select a subset for separate processes.
 
 | # | Task queue | Purpose | Concurrency (activity / workflow) | Source |
 |---|---|---|---|---|
@@ -89,7 +89,7 @@ Fabric's worker declares **25 task queues** in `TASK_QUEUE_WORKERS` in `packages
 | 7 | `fabric-worker` | General-purpose / misc workflows | 5 / 5 | `worker.ts` |
 | 8 | `fabric-orchestrator` | CUGA-inspired agent orchestrator (long-running) | 10 / 5 | `worker.ts` |
 | 9 | `agents` | Shared agent workflows | 10 / 5 | `worker.ts` |
-| 10 | `code-indexing` | AST-aware code indexing (tree-sitter + embeddings) | 3 / 3 | `worker.ts` |
+| 10 | `code-indexing` | Code-indexing workflows, status updates and previously scheduled checkout activities | 3 / 3 | `worker.ts` |
 | 11 | `atlas` | Repo "Atlas" analysis — **must match `ATLAS_TASK_QUEUE` in `@repo/atlas`** | 2 / 2 | `worker.ts` |
 | 12 | `trigger-system` | Webhooks, schedules, Slack mentions | 10 / 10 | `worker.ts` |
 | 13 | `publishing-reconcile` | Publishing reconciliation sweep — name imported from `PUBLISHING_RECONCILE_TASK_QUEUE`, never copied | 2 / 2 | `worker.ts` |
@@ -105,8 +105,11 @@ Fabric's worker declares **25 task queues** in `TASK_QUEUE_WORKERS` in `packages
 | 23 | `url-source-scraper` | Project URL scrape, map and crawl activities | 3 / — | `worker.ts` |
 | 24 | `company-url-source-scraper` | Company URL scrape, map and crawl activities | 3 / — | `worker.ts` |
 | 25 | `connector-sync` | Connector configuration, authentication, discovery, fetching and garbage collection activities | 3 / — | `worker.ts` |
+| 26 | `code-indexing-repository` | Credential availability, checkout preparation and checkout-backed symbol, embedding, summary and finalize activities | 3 / — | `worker.ts` |
 
-The dash marks an activity-only queue. With all queues selected, the worker has **125 activity slots and 108 workflow slots**. The shared database pool uses half the selected activity slots that can reach the database, rounded up. `DATABASE_FREE_TASK_QUEUES` excludes the ten `agui-runs` slots, which yields **58 connections** for an all-queue worker. In the usual process split, the general worker excludes `atlas,code-indexing` and has 120 activity slots, 110 of which count toward its **55 connections**. The heavy worker's five slots count toward **three connections**.
+The dash marks an activity-only queue. With all queues selected, the worker has **128 activity slots and 108 workflow slots**. The shared database pool uses half the selected activity slots that can reach the database, rounded up. `DATABASE_FREE_TASK_QUEUES` excludes the ten `agui-runs` slots, which yields **59 connections** for an all-queue worker. In the usual process split, the general worker excludes `atlas,code-indexing` and has 120 activity slots, 110 of which count toward its **55 connections**. The heavy worker's eight slots count toward **four connections**.
+
+`selectTaskQueueWorkers` includes or excludes `code-indexing-repository` with `code-indexing`. Pre-change workers can drain commands on `code-indexing` but do not poll the new activity queue. Keep an updated worker polling both queues until runs using worker-side repository authentication have finished. Checkout activities and credential checks can wait for a slot within the workflow execution timeout. Their activity execution timeouts start when a worker picks them up. The rollback environment switch changes subsequent legacy API starts.
 
 Document-generation workflow starts and children keep their existing workflow queue. Their foreground activity commands explicitly use `project-document-generation`, including the document embedding they await before completing. Sequential setup keeps that embedding in the foreground so the next document can retrieve its vectors without waiting behind background indexing or exhausting the generation child's 20-minute timeout. Independent document embedding workflows use `project-embeddings`. Context embedding starts from the API, repository sync, meeting/Slack ingestion and deletion recovery all use the same workflow definition, which routes project embedding activities to `project-embeddings`; company owners keep `company-context`. Existing vector-cleanup schedules keep their action queue and route their activities separately, so no schedule migration is required.
 

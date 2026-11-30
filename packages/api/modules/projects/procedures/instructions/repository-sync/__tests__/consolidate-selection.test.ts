@@ -350,6 +350,26 @@ describe("startConsolidation", () => {
 		expect(m.createGitHubRepository).not.toHaveBeenCalled();
 		expect(m.createInstructionConsolidation).not.toHaveBeenCalled();
 	});
+
+	it("leaves roleTag null when another repository already holds 'AI instructions'", async () => {
+		m.createProjectRepoIntegration
+			.mockRejectedValueOnce({ code: "P2002" })
+			.mockResolvedValueOnce({ id: "int-target" });
+
+		await call(
+			startConsolidationProcedure,
+			startInput([".claude/rules/git.md"]),
+		);
+
+		expect(m.createProjectRepoIntegration).toHaveBeenNthCalledWith(
+			1,
+			expect.objectContaining({ roleTag: "AI instructions" }),
+		);
+		expect(m.createProjectRepoIntegration).toHaveBeenNthCalledWith(
+			2,
+			expect.objectContaining({ roleTag: null }),
+		);
+	});
 });
 
 describe("chooseConsolidationFiles", () => {

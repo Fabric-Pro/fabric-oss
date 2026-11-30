@@ -80,6 +80,59 @@ describe("decodeOAuthState", () => {
 		).toBeNull();
 	});
 
+	it("round-trips the document-folders purpose", () => {
+		const state = encodeOAuthState({
+			userId: "user-1",
+			organizationId: "org-1",
+			provider: "DROPBOX",
+			purpose: "document-folders",
+		});
+		expect(decodeOAuthState(state)).toMatchObject({
+			provider: "DROPBOX",
+			purpose: "document-folders",
+		});
+	});
+
+	it("decodes a state without a purpose, as minted before it existed", () => {
+		const state = signRaw({
+			userId: "user-1",
+			organizationId: "org-1",
+			provider: "DROPBOX",
+		});
+		const decoded = decodeOAuthState(state);
+		expect(decoded).toMatchObject({ provider: "DROPBOX" });
+		expect(decoded).not.toHaveProperty("purpose");
+	});
+
+	it("refuses a state with an unknown purpose", () => {
+		const state = signRaw({
+			userId: "user-1",
+			organizationId: "org-1",
+			provider: "DROPBOX",
+			purpose: "knowledge",
+		});
+		expect(decodeOAuthState(state)).toBeNull();
+	});
+
+	it.each([
+		{ kind: "other", provider: "TEAMS" },
+		{ kind: "data-connection", provider: "UNKNOWN" },
+	])(
+		"refuses a signed state with malformed data-connection purpose %j",
+		(purpose) => {
+			expect(
+				decodeOAuthState(
+					signRaw({
+						userId: "user-1",
+						organizationId: "org-1",
+						provider: "MICROSOFT_GRAPH",
+						purpose,
+					}),
+				),
+			).toBeNull();
+		},
+	);
+
 	it("refuses a state without a user", () => {
 		const state = signRaw({
 			organizationId: "org-1",

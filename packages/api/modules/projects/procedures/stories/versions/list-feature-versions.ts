@@ -55,7 +55,7 @@ export const listFeatureVersionsProcedure = tenantProtectedProcedure
 			});
 		}
 
-		const result = await getFeatureVersions(input.storyId);
+		const result = await getFeatureVersions(story.id, input.projectId);
 
 		return { versions: result.versions };
 	});

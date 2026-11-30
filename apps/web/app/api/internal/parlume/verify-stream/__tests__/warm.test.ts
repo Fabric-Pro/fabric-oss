@@ -53,9 +53,14 @@ function request() {
 	);
 }
 
-function sessionIn(status: string, linkedMeetingId: string | null = null) {
+function sessionIn(
+	status: string,
+	linkedMeetingId: string | null = null,
+	mode = "VOICE",
+) {
 	mocks.findUnique.mockResolvedValue({
 		linkedMeetingId,
+		mode,
 		id: "s1",
 		providerBotId: "b1",
 		streamTokenDigest: createHash("sha256")
@@ -144,6 +149,28 @@ describe("Parlume stream verification: warm-up", () => {
 			expect(mocks.afterCallbacks).toHaveLength(0);
 		},
 	);
+
+	it("neither warms nor starts a recap in a meeting Parlume only keeps notes in", async () => {
+		sessionIn("JOINING", "lm1", "NOTES");
+
+		const response = await POST(request());
+
+		expect(response.status).toBe(200);
+		expect(await response.json()).toMatchObject({ mode: "NOTES" });
+		expect(mocks.afterCallbacks).toHaveLength(0);
+		expect(mocks.warm).not.toHaveBeenCalled();
+		expect(mocks.recap).not.toHaveBeenCalled();
+	});
+
+	it("warms and starts the recap in a meeting Parlume answers in text", async () => {
+		sessionIn("JOINING", "lm1", "LISTEN");
+
+		await POST(request());
+
+		await Promise.all(mocks.afterCallbacks.map((callback) => callback()));
+		expect(mocks.warm).toHaveBeenCalledOnce();
+		expect(mocks.recap).toHaveBeenCalledExactlyOnceWith("s1");
+	});
 
 	it("does not warm a stream that was refused", async () => {
 		sessionIn("JOINING");

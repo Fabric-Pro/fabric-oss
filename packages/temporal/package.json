@@ -90,7 +90,8 @@
 		"./report-diagnostics": "./src/activities/template-instance/mcp-diagnostics.ts",
 		"./approval-rollout": "./src/lib/approval-rollout.ts",
 		"./coding-execution-rollout": "./src/lib/coding-execution/bridge-rollout.ts",
-		"./task-queues": "./src/task-queues.ts"
+		"./task-queues": "./src/task-queues.ts",
+		"./code-indexing-repository": "./src/code-indexing-repository.ts"
 	},
 	"scripts": {
 		"dev": "tsx src/worker.ts",

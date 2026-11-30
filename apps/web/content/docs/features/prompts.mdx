@@ -230,6 +230,28 @@ Alice's personal default does not affect Bob or Carol. If the organization admin
 When you set a new organization default, your own personal default for that document type is cleared automatically so the new organization default takes effect for you right away.
 </Callout>
 
+### Clear prompt overrides
+
+To clear one organization default, open **Prompts → Catalog** and expand the action’s prompt details. If the organization default is the only prompt, select **View default**. An organization owner or admin can select **Clear override** on the organization default. To clear one personal default, open **My Overrides** and select **Hand back** next to the action.
+
+To clear multiple defaults, open **My Overrides** and select **Clear all overrides**. Review the scope in the confirmation dialog before you continue.
+
+- **Organization owner or admin** — Clears the selected organization's defaults and your personal defaults across workspaces.
+- **Organization member** — Clears your personal defaults across workspaces.
+
+Clearing an override keeps the saved prompt available to select again. Project defaults use their own project settings. Fabric uses the next available default for each affected action.
+
+#### Clear overrides from the API, CLI, or MCP
+
+Use a personal API key with `prompts:write`. The operation reaches your own defaults across workspaces, so organization keys and delegated OAuth credentials are unsupported. Fabric checks your current membership and role in the selected organization.
+
+- **REST** — Send `POST /api/v1/prompts/bind/clear-all?org=example-org` with `{ "confirmOrganization": false }` for your personal defaults. An organization owner or admin must send `true` to clear both scopes. A disagreement with the current role returns `409` before clearing.
+- **SDK** — Call `fabric.prompts.clearAllOverrides({ org: "example-org", confirmOrganization: false })`.
+- **CLI** — Run `fabric prompts clear-all-overrides --org example-org --scope personal`. Use `--scope organization` to confirm both scopes as an organization owner or admin.
+- **MCP** — Use `fabric_clear_prompt_overrides` through `fabric mcp serve` with the same `org` and `confirmOrganization` values. The hosted MCP gateway does not expose this operation.
+
+The response reports the number of defaults cleared at each scope.
+
 ## Versioning
 
 Every prompt maintains a version history.

@@ -73,7 +73,7 @@ import {
 } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
-import { Fragment, memo, useEffect, useRef, useState } from "react";
+import { Fragment, memo, useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
 	BACKLOG_CONTEXT_MENU_EVENT,
@@ -148,6 +148,7 @@ import { useStoryDownloadActions } from "./StoryDownloadDropdown";
 import { StoryKindIcon } from "./StoryKindIcon";
 import { StoryKindRegenerationBadge } from "./StoryKindRegenerationBadge";
 import { STORY_LIST_GRID } from "./StoryList";
+import { StoryQuickPreview } from "./StoryQuickPreview";
 import {
 	type SecondaryKind,
 	selectSecondaryMetadata,
@@ -360,6 +361,7 @@ function StoryCardImpl({
 	const locale = useLocale();
 	const tRow = useTranslations("projects.stories.listRow");
 	const tStories = useTranslations("tooltips.stories");
+	const quickPreviewId = useId();
 	const tCommon = useTranslations("tooltips.common");
 	const tDownload = useTranslations("projects.stories.download");
 	const tDuplicates = useTranslations("projects.stories.duplicates");
@@ -2127,7 +2129,17 @@ function StoryCardImpl({
 										{tStories("storyMoreActions")}
 									</TooltipContent>
 								</Tooltip>
-								<DropdownMenuContent align="end">
+								<DropdownMenuContent
+									align="end"
+									aria-describedby={quickPreviewId}
+								>
+									<StoryQuickPreview
+										id={quickPreviewId}
+										story={story}
+										projectId={projectId}
+										organizationId={organizationId ?? null}
+									/>
+									<DropdownMenuSeparator />
 									<DropdownMenuItem
 										onClick={openStoryDetails}
 									>

@@ -1,3 +1,4 @@
+import type { ParlumeOperatingMode } from "@repo/utils/parlume-mode";
 import type { orpcClient } from "@shared/lib/orpc-client";
 
 export type ParlumeSession = Awaited<
@@ -76,9 +77,16 @@ export function isSessionChanging(
 	return now - since < NOTES_WAIT_MS;
 }
 
-export function modeLabel(toolsReadOnly: boolean): string {
+/** Whether attendees can only ask, or can also ask Parlume for changes. */
+export function changesLabel(toolsReadOnly: boolean): string {
 	return toolsReadOnly ? "Read-only" : "Actions";
 }
+
+export const OPERATING_MODE_LABELS: Record<ParlumeOperatingMode, string> = {
+	NOTES: "Notes only",
+	LISTEN: "Listen",
+	VOICE: "Voice",
+};
 
 function statusLabel(status: string): string {
 	const text = status.toLowerCase().replaceAll("_", " ");
@@ -111,6 +119,8 @@ export function endReasonLabel(endReason: string | null): string | null {
 			return "Left when a guest joined";
 		case "ATTENDEE_NOT_AUTHORIZED":
 			return "Left for an unconfirmed attendee";
+		case "SELECTION_WITHDRAWN":
+			return "Selection withdrawn before it joined";
 		default:
 			return statusLabel(endReason);
 	}

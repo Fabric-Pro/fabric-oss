@@ -223,3 +223,85 @@ describe("GitLabProjectPicker — the connection notice", () => {
 		).toBeInTheDocument();
 	});
 });
+
+describe("GitLabProjectPicker — per-repository role tags", () => {
+	const makeProject = (name: string, roleTag?: string) => ({
+		name,
+		fullName: `example-org/${name}`,
+		description: null,
+		isPrivate: true,
+		htmlUrl: `https://gitlab.com/example-org/${name}`,
+		language: "TypeScript",
+		defaultBranch: "main",
+		updatedAt: "2026-01-01T00:00:00Z",
+		stars: 0,
+		isFork: false,
+		owner: "example-org",
+		...(roleTag ? { roleTag } : {}),
+	});
+
+	const twoProjectsResponse = {
+		configured: true,
+		connectionState: "connected" as const,
+		username: "dev",
+		groups: [
+			{
+				owner: "example-org",
+				ownerType: "org" as const,
+				repos: [makeProject("legacy-shop"), makeProject("new-shop")],
+			},
+		],
+	};
+
+	it("applies per-repository tags on confirm and blocks duplicates or clashes with otherTags", async () => {
+		listReposMock.mockResolvedValue(twoProjectsResponse);
+		const onConfirm = vi.fn();
+		const user = userEvent.setup();
+
+		render(
+			<GitLabProjectPicker
+				open
+				onOpenChange={() => {}}
+				organizationId="example-org"
+				initialRepos={[makeProject("legacy-shop", "Legacy")]}
+				otherTags={["Shared"]}
+				onConfirm={onConfirm}
+			/>,
+		);
+
+		const legacyInput = await screen.findByLabelText(
+			"Role tag for example-org/legacy-shop",
+		);
+		expect(legacyInput).toHaveValue("Legacy");
+
+		await user.click(screen.getByText("new-shop"));
+		const newInput = screen.getByLabelText(
+			"Role tag for example-org/new-shop",
+		);
+
+		await user.type(newInput, "shared");
+		expect(
+			screen.getByText("Already used by another repository"),
+		).toBeInTheDocument();
+		expect(
+			screen.getByRole("button", { name: /add 2 projects/i }),
+		).toBeDisabled();
+
+		await user.clear(newInput);
+		await user.type(newInput, "New");
+		await user.click(
+			screen.getByRole("button", { name: /add 2 projects/i }),
+		);
+
+		expect(onConfirm).toHaveBeenCalledWith([
+			expect.objectContaining({
+				fullName: "example-org/legacy-shop",
+				roleTag: "Legacy",
+			}),
+			expect.objectContaining({
+				fullName: "example-org/new-shop",
+				roleTag: "New",
+			}),
+		]);
+	});
+});

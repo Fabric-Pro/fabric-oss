@@ -606,6 +606,14 @@ describe("retrieval outage", () => {
 			expect.objectContaining({ failOnRetrievalError: true }),
 		);
 	});
+
+	it("keeps repository code out of an unattended refresh", async () => {
+		await runDocumentRefreshActivity(DUE);
+
+		expect(fetchSourcesMock).toHaveBeenCalledWith(
+			expect.objectContaining({ includeRepositoryCode: false }),
+		);
+	});
 });
 
 describe("empty document", () => {

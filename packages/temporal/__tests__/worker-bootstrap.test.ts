@@ -252,8 +252,20 @@ describe("worker bootstrap", () => {
 		expect(connector?.[0]).not.toHaveProperty("workflowBundle");
 	});
 
+	it("polls code-indexing checkouts with three activity slots and no workflow bundle", () => {
+		const options = mocks.create.mock.calls.find(
+			([options]) => options.taskQueue === "code-indexing-repository",
+		)?.[0];
+		expect(options).toMatchObject({
+			maxConcurrentActivityTaskExecutions: 3,
+			activities: mocks.create.mock.calls[0][0].activities,
+		});
+		expect(options).not.toHaveProperty("workflowBundle");
+	});
+
 	it("gives every queue a workflow bundle except the activity-only ones", () => {
 		const activityOnly = [
+			"code-indexing-repository",
 			"connector-sync",
 			"url-source-scraper",
 			"company-url-source-scraper",
@@ -339,18 +351,18 @@ describe("activity slots and the database pool", () => {
 	});
 
 	it("sizes the pool at half the slots that can touch the database, rounded up", () => {
-		expect(total()).toBe(125);
+		expect(total()).toBe(128);
 		// The assistant-run slots never open a database connection, so they
 		// add no pool connections.
 		const databaseSlots = total() - worker.ACTIVITY_SLOTS.aguiRuns;
-		expect(databaseSlots).toBe(115);
+		expect(databaseSlots).toBe(118);
 		expect(
 			worker.databaseSlotTotal(worker.selectTaskQueueWorkers({})),
 		).toBe(databaseSlots);
 		expect(process.env.DATABASE_POOL_MAX).toBe(
 			String(Math.ceil(databaseSlots / 2)),
 		);
-		expect(process.env.DATABASE_POOL_MAX).toBe("58");
+		expect(process.env.DATABASE_POOL_MAX).toBe("59");
 	});
 
 	it("gives every slot entry to exactly one created worker", () => {
@@ -368,7 +380,7 @@ describe("task queue selection (Fizzy #2730)", () => {
 		Object.values(worker.ACTIVITY_SLOTS).reduce((sum, n) => sum + n, 0);
 
 	it("polls every queue when no selection is set", () => {
-		expect(createdQueues()).toHaveLength(25);
+		expect(createdQueues()).toHaveLength(26);
 		expect(
 			worker.selectTaskQueueWorkers({}).map((queue) => queue.taskQueue),
 		).toEqual(createdQueues());
@@ -381,10 +393,15 @@ describe("task queue selection (Fizzy #2730)", () => {
 		const general = worker
 			.selectTaskQueueWorkers({ WORKER_EXCLUDED_TASK_QUEUES: HEAVY })
 			.map((queue) => queue.taskQueue);
-		expect(heavy).toEqual(["code-indexing", "atlas"]);
+		expect(heavy).toEqual([
+			"code-indexing",
+			"code-indexing-repository",
+			"atlas",
+		]);
 		expect(general).toContain("connector-sync");
 		expect(general).not.toContain("atlas");
 		expect(general).not.toContain("code-indexing");
+		expect(general).not.toContain("code-indexing-repository");
 		expect([...heavy, ...general].sort()).toEqual(
 			[...createdQueues()].sort(),
 		);
@@ -398,7 +415,9 @@ describe("task queue selection (Fizzy #2730)", () => {
 			WORKER_EXCLUDED_TASK_QUEUES: HEAVY,
 		});
 		expect(worker.activitySlotTotal(heavy)).toBe(
-			worker.ACTIVITY_SLOTS.atlas + worker.ACTIVITY_SLOTS.codeIndexing,
+			worker.ACTIVITY_SLOTS.atlas +
+				worker.ACTIVITY_SLOTS.codeIndexing +
+				worker.ACTIVITY_SLOTS.codeIndexRepository,
 		);
 		expect(
 			worker.activitySlotTotal(heavy) + worker.activitySlotTotal(general),
@@ -443,8 +462,12 @@ describe("booting the CPU-bound copy (WORKER_TASK_QUEUES=atlas,code-indexing)", 
 		}
 	});
 
-	it("creates and runs workers for those two queues only", async () => {
-		expect(createdQueues()).toEqual(["code-indexing", "atlas"]);
+	it("creates and runs workers for the selected queues and checkout companion", async () => {
+		expect(createdQueues()).toEqual([
+			"code-indexing",
+			"code-indexing-repository",
+			"atlas",
+		]);
 		const created = await Promise.all(
 			mocks.create.mock.results.map((result) => result.value),
 		);
@@ -454,8 +477,8 @@ describe("booting the CPU-bound copy (WORKER_TASK_QUEUES=atlas,code-indexing)", 
 		expect(new Set(active)).toEqual(new Set(created));
 	});
 
-	it("sizes the pool from those queues' five slots", () => {
-		expect(process.env.DATABASE_POOL_MAX).toBe("3");
+	it("sizes the pool from the heavy worker's eight slots", () => {
+		expect(process.env.DATABASE_POOL_MAX).toBe("4");
 	});
 
 	it("never exits during startup", () => {

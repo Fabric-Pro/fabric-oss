@@ -163,9 +163,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # forces npx to fetch from the registry rather than resolve the unusable local
 # copy. It does not: npm exec treats a locally-installed package that satisfies
 # the spec as already present, skips the fetch, then cannot exec a bin pnpm never
-# linked. The wrapper only gets away with it because the version it asks for
-# (@playwright/mcp's pinned playwright-core) differs from the one in the copied
-# workspace tree, so the spec misses locally and the fetch does happen. Here the
+# linked. The wrapper image, which no longer installs a browser, only got away
+# with it because the version it asked for (@playwright/mcp's pinned
+# playwright-core) differed from the one in the copied workspace tree, so the
+# spec missed locally and the fetch did happen. Here the
 # version is derived from the very package.json that produced the local install,
 # so it always matches, and the fetch never happens. Exit 127, every build.
 #
@@ -181,8 +182,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 #
 # PLAYWRIGHT_BROWSERS_PATH puts the browser in a shared, world-readable location
 # instead of root's HOME — the worker runs as the unprivileged `appuser` created
-# below and could not otherwise read it. This differs from the wrapper image,
-# which installs into its runtime user's home; one shared copy is simpler here
+# below and could not otherwise read it. One shared copy is simpler here
 # because only one user ever launches it.
 #
 # Cost: roughly 400 MB (a chromium build plus its apt dependencies) — estimated

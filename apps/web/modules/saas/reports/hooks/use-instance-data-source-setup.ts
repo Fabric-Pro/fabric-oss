@@ -395,12 +395,27 @@ export function useInstanceDataSourceSetup({
 		enabled: projectDefaultsEnabled,
 	});
 	const waitingForProject = projectDefaultsEnabled && !projectFetched;
+	const reportProject = useMemo(() => {
+		const project = projectData?.project;
+		if (!project) {
+			return null;
+		}
+		return {
+			...project,
+			repositoryIntegrations: project.repositoryIntegrations?.flatMap(
+				(repo) =>
+					repo.provider === "BITBUCKET"
+						? []
+						: [{ ...repo, provider: repo.provider }],
+			),
+		};
+	}, [projectData]);
+
 	const suggestedRef = useRef(new Set<string>());
 	const projectDefaultsAppliedRef = useRef(false);
 	useEffect(() => {
-		const project = projectData?.project;
 		if (
-			!project ||
+			!reportProject ||
 			projectDefaultsAppliedRef.current ||
 			userMcpConfigs.length === 0
 		) {
@@ -408,7 +423,7 @@ export function useInstanceDataSourceSetup({
 		}
 		const defaults = projectConnectionDefaults(
 			dataSources,
-			project,
+			reportProject,
 			userMcpConfigs,
 			isBoardSelectableProvider,
 		);
@@ -426,7 +441,7 @@ export function useInstanceDataSourceSetup({
 			offerContextValue(key, value);
 		}
 	}, [
-		projectData,
+		reportProject,
 		userMcpConfigs,
 		dataSources,
 		selectMcpConfig,
@@ -526,21 +541,20 @@ export function useInstanceDataSourceSetup({
 	// yet: shown read-only with a prompt to connect, never bound through someone
 	// else's config.
 	const projectBoard = useMemo(() => {
-		const project = projectData?.project;
-		const name = project?.projectManagementContainerName?.trim();
+		const name = reportProject?.projectManagementContainerName?.trim();
 		if (
-			!project ||
+			!reportProject ||
 			!name ||
 			mcpConfigsData === undefined ||
-			ownProjectPmConfig(project, userMcpConfigs)
+			ownProjectPmConfig(reportProject, userMcpConfigs)
 		) {
 			return null;
 		}
 		return {
 			name,
-			mcpServerId: project.projectManagementMcpServerId ?? null,
+			mcpServerId: reportProject.projectManagementMcpServerId ?? null,
 		};
-	}, [projectData, mcpConfigsData, userMcpConfigs]);
+	}, [reportProject, mcpConfigsData, userMcpConfigs]);
 
 	/** The `connections` fields `reports.instances.create` takes from this setup. */
 	const buildConnections = useCallback(() => {

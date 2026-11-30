@@ -53,7 +53,10 @@ vi.mock("@saas/organizations/hooks/use-organization-context", () => ({
 const { isOrgAdmin } = vi.hoisted(() => ({ isOrgAdmin: { current: false } }));
 
 vi.mock("@saas/organizations/hooks/use-active-organization", () => ({
-	useActiveOrganization: () => ({ isOrganizationAdmin: isOrgAdmin.current }),
+	useActiveOrganization: () => ({
+		isOrganizationAdmin: isOrgAdmin.current,
+		activeOrganizationUserRole: isOrgAdmin.current ? "admin" : "member",
+	}),
 }));
 
 const { searchParams } = vi.hoisted(() => ({
@@ -83,6 +86,7 @@ describe("PromptCatalog", () => {
 		catalogList.mockReset();
 		catalogList.mockResolvedValue({ entries: [] });
 		searchParams.current = new URLSearchParams();
+		isOrgAdmin.current = false;
 	});
 
 	it("groups actions under their feature type", async () => {
@@ -240,6 +244,29 @@ describe("PromptCatalog", () => {
 			},
 		],
 	};
+
+	it.each([
+		{ role: "admin", canClear: true },
+		{ role: "member", canClear: false },
+	])("opens a sole default for $role", async ({ canClear }) => {
+		isOrgAdmin.current = canClear;
+		catalogList.mockResolvedValue({
+			entries: [sharedPromptEntries.entries[0]],
+		});
+
+		const user = userEvent.setup();
+		wrap(<PromptCatalog />);
+		await user.click(await screen.findByText(/quality & testing/i));
+
+		const disclosure = await screen.findByRole("button", {
+			name: /view default/i,
+		});
+		await user.click(disclosure);
+		expect(disclosure).toHaveAttribute("aria-expanded", "true");
+		expect(
+			screen.queryByRole("button", { name: /clear override/i }) !== null,
+		).toBe(canClear);
+	});
 
 	it("says which other actions a shared prompt is also used for", async () => {
 		catalogList.mockResolvedValue(sharedPromptEntries);

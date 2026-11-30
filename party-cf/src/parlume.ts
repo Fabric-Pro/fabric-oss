@@ -13,6 +13,7 @@ import { purgeParlumeBridge } from "./parlume-bridge-purge";
 import {
 	type ParlumeBridgeState,
 	type ParlumeJoinNotice,
+	parlumeBridgeMode,
 	parlumeHardStopMs,
 	parlumeOpenUntil,
 	parseParlumeVerifiedStream,
@@ -43,6 +44,12 @@ import {
 	isSpokenParlumePause,
 	ParlumeLiveControls,
 } from "./parlume-live-controls";
+import {
+	PARLUME_NOTES_ONLY_LINE,
+	type ParlumeCapability,
+	type ParlumeOperatingMode,
+	parlumeModeAllows,
+} from "./parlume-mode";
 import {
 	PARLUME_SPEECH_SAMPLE_RATE,
 	parlumeBotOutputMessage,
@@ -272,6 +279,9 @@ export class Parlume extends Server<Env> {
 	private lastActivityAt = Date.now();
 	// When the meeting's hard stop comes; null while the bridge has none.
 	private openUntil: number | null = null;
+	// What Parlume does in this meeting, fixed when it joined: no answer,
+	// speech or suggestion the mode leaves out is started.
+	private mode: ParlumeOperatingMode = "VOICE";
 	private guests = new ParlumeGuests(this.ctx.storage);
 	// What the voices log about their speech also counts in the meeting's
 	// speech telemetry, which the alarm reports to Fabric.
@@ -341,6 +351,7 @@ export class Parlume extends Server<Env> {
 		meetingOpen: () =>
 			this.openUntil !== null && Date.now() < this.openUntil,
 		paused: () => this.controls.paused,
+		speechAllowed: () => this.allows("speech"),
 		guestPresent: () => !this.guests.open,
 		// A request still being heard out to wait in the queue is not the
 		// answer being stopped.
@@ -374,6 +385,7 @@ export class Parlume extends Server<Env> {
 		// A request the realtime voice was armed for or still holds goes to
 		// the chat too.
 		onClosing: () => this.realtime?.closeForCap(),
+		answers: () => this.allows("answers"),
 		log,
 		now: () => Date.now(),
 	});
@@ -428,6 +440,7 @@ export class Parlume extends Server<Env> {
 		// counts as restarted.
 		const bridge = await this.ctx.storage.get<BridgeState>("bridge");
 		this.openUntil = parlumeOpenUntil(bridge);
+		this.mode = parlumeBridgeMode(bridge);
 		if (bridge && storedActivityAt !== undefined) {
 			log("info", "bridge.restarted", {
 				sessionId: bridge.sessionId,
@@ -1280,6 +1293,14 @@ export class Parlume extends Server<Env> {
 	}
 
 	/**
+	 * Every request is answered in the chat: in the cap's last two minutes,
+	 * and in a meeting whose mode leaves speech out (LISTEN).
+	 */
+	private answersInChat(): boolean {
+		return this.capClosing() || !this.allows("speech");
+	}
+
+	/**
 	 * The realtime voice, while it may take a new request: in the last two
 	 * minutes the classic route answers it in the chat instead.
 	 */
@@ -1291,10 +1312,16 @@ export class Parlume extends Server<Env> {
 	 * Chooses the meeting's voice once its stream is verified: realtime when
 	 * Fabric can mint a session on the realtime deployment the organization
 	 * named, classic otherwise, and classic for good once realtime cannot be
-	 * started or kept up, or a guest is in.
+	 * started or kept up, or a guest is in. A meeting whose mode leaves speech
+	 * out asks Fabric for no realtime session at all.
 	 */
 	private async startRealtime(sessionId: string, botId: string) {
-		if (this.realtime || this.realtimeGaveUp || this.guests.present) {
+		if (
+			this.realtime ||
+			this.realtimeGaveUp ||
+			this.guests.present ||
+			!this.allows("speech")
+		) {
 			return;
 		}
 		const engine = createParlumeRealtimeEngine({
@@ -1382,6 +1409,13 @@ export class Parlume extends Server<Env> {
 		if (!bot || this.controls.paused) {
 			return;
 		}
+		// Taking notes only, Parlume answers no request; the chat commands
+		// (stop, pause, continue) never come here and work in every mode.
+		if (!this.allows("answers")) {
+			log("info", "chat.turn_refused", { ...bot, mode: this.mode });
+			await this.chat.postNotice(PARLUME_NOTES_ONLY_LINE, false);
+			return;
+		}
 		const realtime = this.answeringRealtime();
 		if (realtime && request.replyChannel === "VOICE") {
 			log("info", "chat.turn", {
@@ -1432,11 +1466,12 @@ export class Parlume extends Server<Env> {
 	 * and supersedes nothing; a spoken reply begins its own, for its asker,
 	 * and one that waited opens with their name (`greet`). Fabric runs one
 	 * turn at a time, so a turn it still holds sends this one back to wait,
-	 * as any other. In the last two minutes before the cap, every request is
-	 * answered in the chat, those that waited included.
+	 * as any other. In the last two minutes before the cap, and in a meeting
+	 * Parlume may not speak in, every request is answered in the chat, those
+	 * that waited included.
 	 */
 	private async startTurn(turn: PendingTurn, greet: boolean): Promise<void> {
-		const replyChannel = this.capClosing() ? "CHAT" : turn.replyChannel;
+		const replyChannel = this.answersInChat() ? "CHAT" : turn.replyChannel;
 		const generation =
 			replyChannel === "CHAT"
 				? this.floor.generation
@@ -1631,8 +1666,14 @@ export class Parlume extends Server<Env> {
 		return Response.json({ purged: true });
 	}
 
+	// Fabric already sends false for a mode without suggestions; the bridge
+	// checks the mode as well.
 	private suggestionsEnabled(bridge: BridgeState): boolean {
-		return bridge.suggestionsEnabled === true && this.liveStream() !== null;
+		return (
+			bridge.suggestionsEnabled === true &&
+			this.allows("suggestions") &&
+			this.liveStream() !== null
+		);
 	}
 
 	// The alarm otherwise runs on the access-check cadence, which would leave a
@@ -1787,6 +1828,12 @@ export class Parlume extends Server<Env> {
 	private async saveBridge(bridge: BridgeState): Promise<void> {
 		await this.ctx.storage.put<BridgeState>("bridge", bridge);
 		this.openUntil = parlumeOpenUntil(bridge);
+		this.mode = parlumeBridgeMode(bridge);
+	}
+
+	/** Whether the meeting's operating mode lets Parlume use `capability`. */
+	private allows(capability: ParlumeCapability): boolean {
+		return parlumeModeAllows(this.mode, capability);
 	}
 
 	/** When a pending welcome is due whatever the audio; never without one. */
@@ -2012,6 +2059,11 @@ export class Parlume extends Server<Env> {
 		speakerKey: string,
 		resolved?: { text: string; armed: boolean },
 	): Promise<void> {
+		// Taking notes only, Parlume starts no turn and arms no wake phrase:
+		// what was said is kept in the transcript, and nothing else.
+		if (!this.allows("answers")) {
+			return;
+		}
 		const wake = resolved ?? (await this.resolveWakeTurn(segment));
 		if (!wake) {
 			return;
@@ -2048,9 +2100,11 @@ export class Parlume extends Server<Env> {
 		// first. Parlume is answering: the request waits for that answer,
 		// once its speaker has finished it.
 		this.turnEndpoint.complete();
-		// In the last two minutes before the cap, the request takes no new
-		// voice generation: it starts from the queue, answered in the chat.
-		const queued = this.floor.requests.mustWait || this.capClosing();
+		// In the last two minutes before the cap, and in a meeting Parlume may
+		// not speak in, the request takes no new voice generation: it starts
+		// from the queue, answered in the chat.
+		const inChat = this.answersInChat();
+		const queued = this.floor.requests.mustWait || inChat;
 		const turnText = action?.kind === "ask" ? action.text : wake.text;
 		const generation = queued
 			? this.floor.generation
@@ -2079,7 +2133,7 @@ export class Parlume extends Server<Env> {
 				speakerId: segment.speakerId,
 				utteranceStartMs: segment.utteranceStartMs,
 				utteranceEndMs: segment.utteranceEndMs,
-				replyChannel: "VOICE",
+				replyChannel: inChat ? "CHAT" : "VOICE",
 				queued: queued || undefined,
 			},
 			// A request that came with its wake phrase ended on Flux's own
@@ -2123,8 +2177,11 @@ export class Parlume extends Server<Env> {
 			return;
 		}
 		const request = parseParlumeWake(segment.text);
+		// Only a spoken answer starts early: one answered in the chat waits
+		// for the final transcript.
 		if (
 			!request ||
+			!this.allows("speech") ||
 			classifyParlumeStop(segment.text, true) !== "none" ||
 			isSpokenParlumePause(segment.text) ||
 			segment.speakerName?.toLowerCase().includes("parlume") ||
@@ -2264,6 +2321,14 @@ export class Parlume extends Server<Env> {
 
 	private async dispatchTurn(turn: PendingTurn): Promise<void> {
 		const endpointedAt = Date.now();
+		if (!this.allows("answers")) {
+			log("info", "turn.refused", {
+				sessionId: turn.sessionId,
+				botId: turn.botId,
+				mode: this.mode,
+			});
+			return;
+		}
 		if (turn.queued) {
 			await this.floor.requests.turn(turn, {
 				name: turn.speakerName,

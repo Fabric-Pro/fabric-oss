@@ -280,6 +280,9 @@ async function azureDevOpsPage(
 export async function compareRepositoryRefs(
 	input: CompareRepositoryRefsInput,
 ): Promise<CompareRepositoryRefsResult> {
+	if (input.provider === "BITBUCKET") {
+		return { ok: false, outcome: "unreachable" };
+	}
 	const collected: RepositoryCompareFile[] = [];
 	let truncated = false;
 	for (let page = 1; page <= MAX_PAGES; page++) {
@@ -400,6 +403,8 @@ export async function isCommitOnBranch(
 				? { ok: true, onBranch: answer.data.aheadCount === 0 }
 				: { ok: false, outcome: "unreachable" };
 		}
+		case "BITBUCKET":
+			return { ok: false, outcome: "unreachable" };
 		default: {
 			const unreachable: never = input.provider;
 			return unreachable;

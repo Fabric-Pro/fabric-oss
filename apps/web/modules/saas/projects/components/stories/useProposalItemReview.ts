@@ -2,9 +2,8 @@
  * Per-item review of an inbox proposal, which stays open while any item is
  * undecided: which items are resolved (locked) and why, and the decisions
  * one item takes on its own — approve it, move it to Rejected, or review an
- * update line by line on its ticket. The proposal view keeps the
- * multi-select "Apply Selected" flow; this hook owns everything a single
- * item decides.
+ * update line by line on its ticket. The proposal view owns Approve all /
+ * Reject all; this hook owns everything a single item decides.
  */
 
 import type { UpdateBodies } from "@repo/utils/proposal-update-edits";
@@ -32,6 +31,7 @@ import {
 	type LockedReason,
 	type PendingItemAction,
 } from "./proposal-item-state";
+import { isApplyInFlight } from "./proposal-status";
 
 type PmSyncOverride = { pushAnyway?: boolean; skip?: boolean };
 
@@ -70,8 +70,8 @@ export type ProposalItemReview = {
 	 * `onApproveItem`, pending a line-by-line review there.
 	 */
 	onReviewOnTicket?: ItemCommit;
-	/** The per-item action in flight, for its spinner. */
-	pendingItemAction?: PendingItemAction | null;
+	/** Per-item decisions not answered yet, each for its own row's status. */
+	pendingItemActions?: readonly PendingItemAction[];
 	/** Possible duplicates of each unresolved item, by index. */
 	duplicateFlags?: ProposalDuplicateFlags;
 	/** Items whose duplicate check has no final answer yet. */
@@ -105,10 +105,11 @@ export function useProposalItemReview(params: {
 	changes: readonly ChangeItem[];
 	proposalStatus: string | undefined;
 	routingOverridesByIndex: ReadonlyMap<number, RoutingOverride>;
-	/** The parent has a proposal action in flight. */
+	/** The parent has a whole-proposal action in flight. */
 	actionsBusy: boolean;
 	reformattingIndex: number | null;
-	syncToPM: boolean;
+	/** Whether the item, once approved, is pushed to the PM tool. */
+	syncToPMOf: (index: number) => boolean;
 	/** The change as the reviewer left it, ready to submit. */
 	buildApprovedChange: (index: number) => ChangeItem;
 	pmSyncOverrideFor: (index: number) => PmSyncOverride | undefined;
@@ -134,12 +135,18 @@ export function useProposalItemReview(params: {
 	// parent refreshes the proposal, the item locks, and its siblings keep
 	// every piece of review state. A failed proposal stays in review: the
 	// server takes per-item decisions on it as it does on a pending one.
+	// While an earlier item applies, a decision is taken and waits in the
+	// parent's queue until the proposal is back in review.
 	const actionsEnabled =
 		(params.proposalStatus === "PENDING" ||
-			params.proposalStatus === "FAILED") &&
+			params.proposalStatus === "FAILED" ||
+			isApplyInFlight(params.proposalStatus)) &&
 		!!onApproveItem &&
 		!!onRejectItem;
 
+	const pendingActionOf = (index: number): PendingItemAction | null =>
+		review?.pendingItemActions?.find((a) => a.changeIndex === index) ??
+		null;
 	const blockedReasonOf = (index: number): string | null =>
 		itemApproveBlockedReason(
 			changes[index]?.routing,
@@ -148,7 +155,8 @@ export function useProposalItemReview(params: {
 	const isActionDisabled = (index: number): boolean =>
 		params.actionsBusy ||
 		lockedReasons.has(index) ||
-		params.reformattingIndex === index;
+		params.reformattingIndex === index ||
+		pendingActionOf(index) !== null;
 	const effectiveRoutingOf = (index: number) =>
 		resolveEffectiveRouting(
 			changes[index]?.routing ?? undefined,
@@ -169,7 +177,7 @@ export function useProposalItemReview(params: {
 		const entry = params.pmSyncOverrideFor(index);
 		commit(
 			params.buildApprovedChange(index),
-			params.syncToPM,
+			params.syncToPMOf(index),
 			entry ? { 0: entry } : undefined,
 			index,
 		);
@@ -241,10 +249,7 @@ export function useProposalItemReview(params: {
 			review?.updateTargetBodies?.get(index),
 		reviewOnTicketOf,
 		approveLabelOf,
-		pendingActionOf: (index: number): PendingItemAction["action"] | null =>
-			review?.pendingItemAction?.changeIndex === index
-				? review.pendingItemAction.action
-				: null,
+		pendingActionOf,
 		duplicateMatchesOf: (index: number): ProposalDuplicateMatch[] =>
 			(review?.duplicateFlags ?? NO_DUPLICATE_FLAGS).get(index) ?? [],
 		/** Whether the item's duplicate check has no final answer yet. */

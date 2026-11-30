@@ -431,6 +431,9 @@ export async function backlogApplyChangesWorkflow(
 			// edits don't silently diverge from the PM tool (the per-row gate
 			// at `[[project_pm_sync_gate]]` short-circuits otherwise).
 			syncToPM,
+			// A change the reviewer kept out of the PM tool gets no stamp.
+			// (Activity input-only; same command sequence → replay-safe.)
+			pmSyncOverrides,
 			// Bug 1429 — when dispatched from a channel-monitor approval, any
 			// `epic`-typed change is normalized to a feature on apply.
 			forbidEpics,
@@ -608,13 +611,17 @@ export async function backlogApplyChangesWorkflow(
 						break;
 					}
 
-					// User-requested skip from the AI Update conflict review.
-					// Fabric write still applied; PM sync omitted entirely.
+					// User-requested skip from the AI Update conflict review or
+					// a per-item sync opt-out. Fabric write still applied; PM
+					// sync omitted entirely, so the change needs no PM sync to
+					// count as applied. A position whose Fabric apply failed is
+					// not in `fabricSucceededPositions`, so it stays unapplied.
 					if (pmSyncOverrides?.[changeIndex]?.skip) {
 						log.info("Skipping PM sync per user override", {
 							changeType: change.type,
 							title: change.title.to,
 						});
+						pmNotNeededPositions.add(changeIndex);
 						continue;
 					}
 

@@ -1,4 +1,5 @@
 import { db } from "@repo/database";
+import { parlumeModeAllows } from "@repo/utils/parlume-mode";
 import { parlumeLog } from "./parlume-log";
 import type { ParlumeSuggestionKind } from "./parlume-suggestions";
 
@@ -39,10 +40,12 @@ export async function recordParlumeSuggestion(
 			projectId: true,
 			organizationId: true,
 			userId: true,
+			mode: true,
 			suggestionAudience: true,
 		},
 	});
-	if (!session) {
+	// A session whose mode has no suggestions records none.
+	if (!session || !parlumeModeAllows(session.mode, "suggestions")) {
 		parlumeLog("warn", "suggestion.record_refused", {
 			sessionId: input.sessionId,
 			botId: input.botId,

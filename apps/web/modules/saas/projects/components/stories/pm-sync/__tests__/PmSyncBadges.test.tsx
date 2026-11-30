@@ -152,6 +152,16 @@ describe("isPmTicketMissingError", () => {
 		expect(isPmTicketMissingError("401 Unauthorized")).toBe(false);
 	});
 
+	it("does not treat an unreachable PM project as a deleted card", () => {
+		expect(isPmTicketMissingError("404 Project Not Found")).toBe(false);
+		expect(
+			isPmTicketMissingError(
+				"The project linked in the PM tool could not be found. Open the project's Settings → Project Management, check the linked project, then retry. (Original error: 404 Project Not Found)",
+			),
+		).toBe(false);
+		expect(isPmTicketMissingError("404 Issue Not Found")).toBe(true);
+	});
+
 	it("does not match generic failures or empty errors", () => {
 		expect(isPmTicketMissingError("Connection refused")).toBe(false);
 		expect(isPmTicketMissingError(null)).toBe(false);

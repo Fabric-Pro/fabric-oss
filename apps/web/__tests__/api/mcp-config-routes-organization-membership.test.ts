@@ -22,6 +22,8 @@ import { StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamable
 import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+const recordRefusalAudit = vi.hoisted(() => vi.fn());
+
 const mocks = vi.hoisted(() => ({
 	getSaasSession: vi.fn(),
 	getAuthSession: vi.fn(),
@@ -56,6 +58,7 @@ vi.mock("@repo/database", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("@repo/database")>();
 	return {
 		...actual,
+		recordAuditForPlatformArgumentRefusal: recordRefusalAudit,
 		canReadOrganizationMcpConfigs: mocks.canReadOrganizationMcpConfigs,
 		canConnectOrganizationMcpConfigs:
 			mocks.canConnectOrganizationMcpConfigs,
@@ -279,6 +282,50 @@ describe("POST /api/mcp-app/call-tool", () => {
 		});
 		expect(mocks.getMcpConfigById).not.toHaveBeenCalled();
 	});
+
+	it.each([false, true])(
+		"records one page platform argument refusal (durable=%s)",
+		async (durable) => {
+			using warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+			asRole("member");
+			const response = await callTool(
+				post("/api/mcp-app/call-tool", {
+					configId: "platform",
+					toolName: durable
+						? "fabric_get_project_statuses"
+						: "fabric_list_projects",
+					args: durable ? { projectId: false } : { limit: false },
+					durable,
+				}),
+			);
+			expect(await response.json()).toMatchObject({ isError: true });
+			await vi.waitFor(() =>
+				expect(recordRefusalAudit).toHaveBeenCalledTimes(1),
+			);
+			expect(
+				warn.mock.calls.filter(
+					([message]) =>
+						typeof message === "string" &&
+						message.startsWith(
+							"[Fabric MCP] Platform tool argument type refused ",
+						),
+				),
+			).toHaveLength(1);
+			expect(recordRefusalAudit).toHaveBeenCalledWith(
+				expect.objectContaining({
+					action: "mcp.tool.argument_type_denied",
+					organizationId: ORG_ID,
+					actor: expect.objectContaining({ userId: USER_ID }),
+					metadata: expect.objectContaining({
+						transport: "mcp-app",
+						authKind: "session",
+					}),
+				}),
+			);
+			expect(mocks.claimMcpDurableToolCall).not.toHaveBeenCalled();
+		},
+	);
 
 	it("executes and replays a platform call through the real durable helper", async () => {
 		asRole("member");

@@ -7,6 +7,7 @@ const listFn = vi.fn();
 const githubStatusFn = vi.fn();
 const gitlabStatusFn = vi.fn();
 const githubStartFn = vi.fn();
+const updateDescriptionFn = vi.fn();
 
 vi.mock("@saas/shared/components/FeatureFlagProvider", () => ({
 	useFeatureFlag: () => false,
@@ -18,6 +19,8 @@ vi.mock("@shared/lib/orpc-client", () => ({
 			repositoryIntegrations: {
 				list: (...a: unknown[]) => listFn(...a),
 				updateBranch: vi.fn().mockResolvedValue({}),
+				updateDescription: (...a: unknown[]) =>
+					updateDescriptionFn(...a),
 			},
 			github: {
 				listRepos: vi.fn().mockResolvedValue({ configured: false }),
@@ -224,5 +227,113 @@ describe("ProjectRepositoryIntegrationSettings — Reconnect preserves config", 
 		expect(
 			screen.getByRole("menuitem", { name: /disconnect/i }),
 		).toBeInTheDocument();
+	});
+
+	it("shows Edit Tag on a legacy GitHub placeholder row and saves via github.start with roleTag", async () => {
+		const user = userEvent.setup({ pointerEventsCheck: 0 });
+		listFn.mockResolvedValue({ integrations: [] });
+		const legacyGitHubProject = {
+			...project,
+			repositoryUrl: "https://github.com/example-org/legacy-app",
+			repositoryOwner: "example-org",
+			repositoryName: "legacy-app",
+		} as unknown as React.ComponentProps<
+			typeof ProjectRepositoryIntegrationSettings
+		>["project"];
+
+		renderSettings(legacyGitHubProject);
+
+		const editTagBtn = await screen.findByRole("button", {
+			name: /edit tag/i,
+		});
+		await user.click(editTagBtn);
+
+		const input = screen.getByPlaceholderText(/role tag/i);
+		await user.clear(input);
+		await user.type(input, "Legacy");
+		await user.click(screen.getByRole("button", { name: /^save$/i }));
+
+		await waitFor(() => {
+			expect(githubStartFn).toHaveBeenCalledWith(
+				expect.objectContaining({
+					projectId: "proj-1",
+					repositoryOwner: "example-org",
+					repositoryName: "legacy-app",
+					roleTag: "Legacy",
+				}),
+			);
+		});
+	});
+
+	it("hides Edit Tag on a legacy Azure DevOps placeholder row", async () => {
+		listFn.mockResolvedValue({ integrations: [] });
+		const legacyAdoProject = {
+			...project,
+			repositoryUrl: "https://dev.azure.com/example-org/Proj/_git/repo",
+			repositoryOwner: "example-org",
+			repositoryName: "repo",
+		} as unknown as React.ComponentProps<
+			typeof ProjectRepositoryIntegrationSettings
+		>["project"];
+
+		renderSettings(legacyAdoProject);
+
+		await screen.findByText(/example-org\/repo/i);
+		expect(screen.queryByRole("button", { name: /edit tag/i })).toBeNull();
+		expect(
+			screen.queryByRole("button", { name: /edit description/i }),
+		).toBeNull();
+	});
+
+	it("shows Edit Description on connected rows, displays character counter, and saves via updateDescription", async () => {
+		updateDescriptionFn.mockReset();
+		updateDescriptionFn.mockResolvedValue({
+			integration: { id: "int-1", description: "Checkout API service" },
+		});
+		listFn.mockResolvedValue({
+			integrations: [
+				{
+					id: "int-1",
+					provider: "GITHUB",
+					authMethod: "OAUTH",
+					repositoryOwner: "example-org",
+					repositoryName: "checkout",
+					defaultBranch: "main",
+					status: "ACTIVE",
+					roleTag: "Checkout",
+					description: "Old checkout",
+				},
+			],
+		});
+
+		const user = userEvent.setup();
+		renderSettings();
+
+		expect(await screen.findByText("Old checkout")).toBeInTheDocument();
+		await user.click(
+			screen.getByRole("button", { name: /edit description/i }),
+		);
+
+		const input = screen.getByLabelText(
+			"Description for example-org/checkout",
+		);
+		expect(screen.getByText("12/200")).toBeInTheDocument();
+
+		await user.clear(input);
+		await user.type(input, "Checkout API service");
+		expect(screen.getByText("20/200")).toBeInTheDocument();
+
+		await user.click(screen.getByRole("button", { name: /^save$/i }));
+
+		await waitFor(() => {
+			expect(updateDescriptionFn).toHaveBeenCalledWith(
+				expect.objectContaining({
+					projectId: "proj-1",
+					integrationId: "int-1",
+					description: "Checkout API service",
+					expectedPreviousDescription: "Old checkout",
+				}),
+			);
+		});
 	});
 });

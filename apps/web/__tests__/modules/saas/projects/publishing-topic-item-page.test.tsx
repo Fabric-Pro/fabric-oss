@@ -117,6 +117,7 @@ const {
 		// every case in this file at once.
 		drafts: [] as Record<string, unknown>[],
 		workingDrafts: [] as Record<string, unknown>[],
+		supportingAssets: [] as Record<string, unknown>[],
 		draftsError: false,
 		decisionsError: false,
 		// Task 6: the project's members, for the contributors picker.
@@ -291,6 +292,14 @@ vi.mock("@tanstack/react-query", () => ({
 				isPending: false,
 				isLoading: false,
 				isError: state.draftsError,
+			};
+		}
+		if (procedure === "projects.publishingSuite.listSupportingAssets") {
+			return {
+				data: { assets: state.supportingAssets },
+				isPending: false,
+				isLoading: false,
+				isError: false,
 			};
 		}
 		if (procedure === "projects.publishingSuite.listTopicDecisions") {
@@ -561,6 +570,30 @@ vi.mock("@shared/lib/orpc-query-utils", () => {
 					),
 					listTopicDrafts: q(
 						"projects.publishingSuite.listTopicDrafts",
+					),
+					listSupportingAssets: q(
+						"projects.publishingSuite.listSupportingAssets",
+					),
+					discoverSupportingAssets: m(
+						"projects.publishingSuite.discoverSupportingAssets",
+					),
+					attachSupportingAsset: m(
+						"projects.publishingSuite.attachSupportingAsset",
+					),
+					reviewSupportingAsset: m(
+						"projects.publishingSuite.reviewSupportingAsset",
+					),
+					captureSupportingStill: m(
+						"projects.publishingSuite.captureSupportingStill",
+					),
+					generateWalkthroughScript: m(
+						"projects.publishingSuite.generateWalkthroughScript",
+					),
+					adoptWalkthroughScriptDraft: m(
+						"projects.publishingSuite.adoptWalkthroughScriptDraft",
+					),
+					saveWalkthroughScriptBody: m(
+						"projects.publishingSuite.saveWalkthroughScriptBody",
 					),
 					// The per-content-type read marker behind the "Changed"
 					// badge. Same obligation as every entry around it: a
@@ -886,6 +919,7 @@ beforeEach(() => {
 	state.decisionsFetching = false;
 	state.drafts = [];
 	state.workingDrafts = [];
+	state.supportingAssets = [];
 	state.draftsError = false;
 	state.decisionsError = false;
 	state.members = [];
@@ -2067,13 +2101,337 @@ describe("TopicItemPage — two-row tab strip", () => {
 		state.topic = topic({ suggestedPostTypes: [], userPostTypes: null });
 		renderPage();
 
-		// Seven since Newsletter Blurb joined the enum (Fizzy #1988, Phase
-		// 2D-2); six of them since Webinar / Demo Script did (Phase 2D-1). A
-		// literal rather than a derived count on purpose: the number here is
-		// the claim that EVERY type falls back, so deriving it from the same
-		// list the page renders from would make the case agree with the page
-		// by construction.
-		expect(within(contentTabs()).getAllByRole("tab")).toHaveLength(7);
+		expect(within(contentTabs()).getAllByRole("tab")).toHaveLength(8);
+	});
+
+	it("starts a walkthrough only after the author chooses Generate and passes their guidance", async () => {
+		state.topic = topic({
+			suggestedPostTypes: ["VIDEO_WALKTHROUGH_SCRIPT"],
+		});
+		const user = userEvent.setup();
+		renderPage();
+
+		await user.click(
+			within(contentTabs()).getByRole("tab", {
+				name: /video walkthrough script/i,
+			}),
+		);
+		expect(navigation.mutations).not.toHaveBeenCalledWith(
+			"projects.publishingSuite.generateWalkthroughScript",
+			expect.anything(),
+		);
+		await user.type(
+			screen.getByLabelText("Guidance (optional)"),
+			"Use a two-minute preview.",
+		);
+		await user.click(
+			screen.getByRole("button", {
+				name: "Generate Video Walkthrough Script",
+			}),
+		);
+		expect(navigation.mutations).toHaveBeenCalledWith(
+			"projects.publishingSuite.generateWalkthroughScript",
+			expect.objectContaining({ guidance: "Use a two-minute preview." }),
+		);
+	});
+
+	it("shows unavailable attachment context and marks an unattributed transcript quote", () => {
+		state.supportingAssets = [
+			{
+				id: "missing-image",
+				status: "CONFIRMED",
+				label: "Missing synthetic preview",
+				type: "ATTACHMENT",
+				workItem: "F-001",
+				hasAttachment: true,
+				attachmentUnavailable: true,
+				canConfirm: false,
+				canCapture: false,
+			},
+			{
+				id: "transcript-quote",
+				status: "CANDIDATE",
+				label: "Meeting transcript quote",
+				type: "QUOTE",
+				context: "Synthetic fixture · Transcript line 7",
+				speakerAttributionUnknown: true,
+			},
+		];
+		renderPage();
+
+		const assets = within(
+			screen.getByRole("region", { name: "Supporting Assets" }),
+		);
+		const missing = assets.getByText("Missing synthetic preview");
+		expect(missing).toBeVisible();
+		expect(missing).toHaveAttribute("id", "confirmed-asset-missing-image");
+		expect(assets.getByText("F-001")).toBeVisible();
+		expect(assets.getByText("Attachment unavailable.")).toBeVisible();
+		expect(assets.getByText("Speaker attribution unknown")).toBeVisible();
+		expect(assets.getByText(/Transcript line 7/)).toBeVisible();
+		expect(
+			assets.queryByRole("button", { name: "Open attachment" }),
+		).toBeNull();
+		expect(
+			assets.queryByRole("button", { name: "Copy draft reference" }),
+		).toBeNull();
+	});
+
+	it("offers a planned mockup as a still opportunity with its rationale", async () => {
+		state.effective = {
+			prose: "",
+			data: {
+				supportingAssets: {
+					requiresApproval: [
+						{
+							type: "Synthetic dashboard mockup",
+							rationale: "Show the date filter after approval.",
+						},
+						{
+							type: "Release notes",
+							rationale:
+								"Use the notes to verify the screenshot caption.",
+						},
+					],
+				},
+			},
+			overridden: false,
+		};
+		state.supportingAssets = [
+			{
+				id: "image-source",
+				status: "CANDIDATE",
+				label: "qa-synthetic-dashboard.png",
+				type: "ATTACHMENT",
+				notes: "",
+				reviewedAt: null,
+				canCapture: true,
+			},
+		];
+		const user = userEvent.setup();
+		renderPage();
+
+		const assets = within(
+			screen.getByRole("region", { name: "Supporting Assets" }),
+		);
+		expect(
+			assets.getByText(/show the date filter after approval/i),
+		).toBeVisible();
+		const opportunity = assets.getByLabelText("Opportunity (optional)");
+		expect(
+			within(opportunity).queryByRole("option", {
+				name: "Release notes",
+			}),
+		).toBeNull();
+		await user.selectOptions(opportunity, "Synthetic dashboard mockup");
+		await user.selectOptions(
+			assets.getByLabelText("Source image"),
+			"image-source",
+		);
+		await user.click(
+			assets.getByRole("button", { name: "Create candidate still" }),
+		);
+		expect(navigation.mutations).toHaveBeenCalledWith(
+			"projects.publishingSuite.captureSupportingStill",
+			expect.objectContaining({
+				opportunity: "Synthetic dashboard mockup",
+				sourceAssetId: "image-source",
+			}),
+		);
+	});
+
+	it("offers structured still needs from ready drafts through existing capture", async () => {
+		state.effective = {
+			prose: "",
+			data: {
+				supportingAssets: {
+					recommended: [
+						{
+							type: "Filter mockup",
+							rationale: "Show the agreed date filter.",
+						},
+					],
+				},
+			},
+			overridden: false,
+		};
+		state.drafts = [
+			{
+				postType: "NEWSLETTER_BLURB",
+				id: "ready-newsletter",
+				content: {
+					headline: "Sample dashboard filter",
+					blurb: "The synthetic topic has a documented filter.",
+					suggestedAssets: {
+						confirmed: ["Filter  Mockup"],
+						needsConfirmation: [
+							"Date picker screenshot",
+							"Restricted admin screenshot",
+							"Release notes",
+						],
+					},
+					generation: {
+						clamped: { assets: ["Restricted admin screenshot"] },
+					},
+				},
+			},
+			{
+				postType: "CASE_STUDY",
+				id: "ready-case-study",
+				content: {
+					title: "Sample dashboard",
+					body: "The sample dashboard can filter events.",
+					assetsNeedingConfirmation: ["Example date range image"],
+				},
+			},
+			{
+				postType: "WEBINAR_SCRIPT",
+				id: "ready-webinar",
+				content: {
+					title: "Sample dashboard",
+					sessionPurpose: "Show the documented workflow.",
+					recommendedAudience: "Contributors",
+					suggestedLength: "Five minutes",
+					openingTalkTrack: "Open the sample dashboard.",
+					keyMessage: "Choose a date range.",
+					closingTalkTrack: "Check the sample dates.",
+					suggestedCta: "Try the sample.",
+					suggestedAssets: {
+						confirmed: ["Graph screenshot"],
+					},
+				},
+			},
+		].map(({ postType, id, content }) => ({
+			postType,
+			versions: [],
+			latestAttempt: null,
+			latestReady: {
+				id,
+				postType,
+				status: "READY",
+				version: 1,
+				content,
+			},
+		}));
+		state.supportingAssets = [
+			{
+				id: "eligible-image",
+				status: "CANDIDATE",
+				label: "qa-synthetic-dashboard.png",
+				type: "ATTACHMENT",
+				notes: "",
+				reviewedAt: null,
+				canCapture: true,
+			},
+		];
+		const user = userEvent.setup();
+		renderPage();
+
+		const assets = within(
+			screen.getByRole("region", { name: "Supporting Assets" }),
+		);
+		expect(assets.getByText(/show the agreed date filter/i)).toBeVisible();
+		expect(
+			assets.getByText(/suggested for the newsletter blurb draft/i),
+		).toBeVisible();
+		const opportunity = assets.getByLabelText("Opportunity (optional)");
+		expect(
+			within(opportunity)
+				.getAllByRole("option")
+				.map((option) => option.textContent),
+		).toEqual([
+			"Choose an opportunity",
+			"Filter mockup",
+			"Date picker screenshot",
+			"Example date range image",
+			"Graph screenshot",
+		]);
+		await user.selectOptions(opportunity, "Date picker screenshot");
+		await user.selectOptions(
+			assets.getByLabelText("Source image"),
+			"eligible-image",
+		);
+		await user.click(
+			assets.getByRole("button", { name: "Create candidate still" }),
+		);
+		expect(navigation.mutations).toHaveBeenCalledWith(
+			"projects.publishingSuite.captureSupportingStill",
+			expect.objectContaining({
+				opportunity: "Date picker screenshot",
+				sourceAssetId: "eligible-image",
+			}),
+		);
+	});
+
+	it("offers restricted asset review choices and inserts confirmed assets only", async () => {
+		state.topic = topic({
+			suggestedPostTypes: ["VIDEO_WALKTHROUGH_SCRIPT"],
+		});
+		state.workingDrafts = [
+			{
+				postType: "VIDEO_WALKTHROUGH_SCRIPT",
+				hasBody: true,
+				body: "Example working script",
+				updatedAt: new Date("2026-01-01"),
+				sourceDraftId: null,
+				sourceOptionLabel: null,
+			},
+		];
+		state.supportingAssets = [
+			{ status: "CONTEXT_ONLY", label: "Context reference" },
+			{ status: "NEEDS_CLEANUP", label: "Image to clean up" },
+			{ status: "DO_NOT_USE_EXTERNALLY", label: "Restricted reference" },
+			{ status: "CONFIRMED", label: "Approved reference" },
+		].map(({ status, label }) => ({
+			id: status,
+			status,
+			label,
+			type: "LINK",
+			notes: "",
+			reviewedAt: null,
+			canConfirm: true,
+		}));
+		const user = userEvent.setup();
+		renderPage();
+
+		await user.click(
+			within(contentTabs()).getByRole("tab", {
+				name: /video walkthrough script/i,
+			}),
+		);
+		const assets = within(
+			screen.getByRole("region", { name: "Supporting Assets" }),
+		);
+		const contextAsset = within(assets.getAllByRole("listitem")[0]);
+		await user.click(contextAsset.getByText("Review", { exact: true }));
+		const reviewStatus = contextAsset.getByLabelText("Review status");
+		for (const name of [
+			"Context only",
+			"Needs cleanup / crop / annotation",
+			"Do not use externally",
+		]) {
+			expect(
+				within(reviewStatus).getByRole("option", { name }),
+			).toBeEnabled();
+		}
+		await user.selectOptions(reviewStatus, "NEEDS_CLEANUP");
+		await user.click(
+			contextAsset.getByRole("button", { name: "Save review" }),
+		);
+		expect(navigation.mutations).toHaveBeenCalledWith(
+			"projects.publishingSuite.reviewSupportingAsset",
+			expect.objectContaining({
+				assetId: "CONTEXT_ONLY",
+				status: "NEEDS_CLEANUP",
+			}),
+		);
+		expect(
+			assets.getAllByRole("button", { name: "Copy draft reference" }),
+		).toHaveLength(1);
+		const picker = within(screen.getByLabelText("Confirmed asset"));
+		expect(
+			picker.getAllByRole("option").map((option) => option.textContent),
+		).toEqual(["Choose an asset", "Approved reference"]);
 	});
 
 	it("treats a content type as a peer of a review tab, not a tab inside a tab", async () => {

@@ -80,7 +80,7 @@ Alternatively, create OAuth roles from the Lakebase UI or the REST API. OAuth ro
 | Consumer | Endpoint | Auth | Notes |
 |---|---|---|---|
 | App runtime (`DATABASE_URL`) | Pooled (PgBouncer) endpoint | Native password | PgBouncer **requires** a native password role — OAuth roles cannot authenticate through the pooler |
-| Migrations / RLS scripts (`DIRECT_URL`) | Direct (unpooled) endpoint | Native password (recommended) | Password role avoids token-expiry risk during long migration runs; see OAuth alternative in §2.4 |
+| Prisma migrations (`DIRECT_URL`) | Direct (unpooled) endpoint | Native password (recommended) | Use `sslmode=require&sslaccept=strict` for the Helm migration hook. The RLS script uses `DATABASE_URL`. See the OAuth alternative in §2.4. |
 | Temporal worker (`WORKER_DATABASE_URL` → `DATABASE_URL` at deploy) | Pooled or direct | Native password | Helm sets `DATABASE_URL` from `WORKER_DATABASE_URL` when `temporalWorker.bypassRlsRole=true`; the `fabric_worker` role is a plain password role |
 
 Connection strings for Lakebase follow the standard format:
@@ -101,7 +101,7 @@ When `DATABASE_AUTH_PROVIDER=databricks-oauth`, the `@repo/databricks` package f
   ```bash
   # CI: mint a 1h token and inject it into DIRECT_URL
   TOKEN=$(databricks auth token --host "$DATABRICKS_HOST" | jq -r .access_token)
-  export DIRECT_URL="postgresql://fabric_oauth_role:${TOKEN}@<host>:5432/<db>?sslmode=require"
+  export DIRECT_URL="postgresql://fabric_oauth_role:${TOKEN}@<host>:5432/<db>?sslmode=require&sslaccept=strict"
   ```
 
 ### 2.5 WORKER_RLS_MODE

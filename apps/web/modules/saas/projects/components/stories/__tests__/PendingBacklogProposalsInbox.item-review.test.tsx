@@ -6,7 +6,9 @@
  * In the detail view each unresolved item is approved, or moved to
  * Rejected, on its own: the inbox sends only that index and stays on the
  * proposal until nothing is left to review. A background refresh of the
- * open proposal never disables those actions.
+ * open proposal never disables those actions. Decisions run in the
+ * background, after a read of the proposal's status: in order on one
+ * proposal, independently across proposals.
  */
 
 import {
@@ -42,7 +44,11 @@ vi.mock("@shared/lib/orpc-client", () => ({
 		projects: {
 			teamsChannelMonitor: {
 				pendingProposals: {
-					list: (...args: unknown[]) => pendingProposalsList(...args),
+					list: async (input: ProposalInboxListInput) =>
+						serveProposalInboxPage(
+							await pendingProposalsList(input),
+							input,
+						),
 					get: (...args: unknown[]) => pendingProposalsGet(...args),
 					approve: (...args: unknown[]) => otherSourceWrite(...args),
 					reject: (...args: unknown[]) => otherSourceWrite(...args),
@@ -99,7 +105,11 @@ vi.mock("../../../../../shared/lib/orpc-client", () => ({
 		projects: {
 			teamsChannelMonitor: {
 				pendingProposals: {
-					list: (...args: unknown[]) => pendingProposalsList(...args),
+					list: async (input: ProposalInboxListInput) =>
+						serveProposalInboxPage(
+							await pendingProposalsList(input),
+							input,
+						),
 					get: (...args: unknown[]) => pendingProposalsGet(...args),
 					approve: (...args: unknown[]) => otherSourceWrite(...args),
 					reject: (...args: unknown[]) => otherSourceWrite(...args),
@@ -215,6 +225,10 @@ import {
 	endProposalTicketReview,
 	pendingProposalTicketReview,
 } from "../proposal-ticket-review";
+import {
+	type ProposalInboxListInput,
+	serveProposalInboxPage,
+} from "./proposal-inbox-list-mock";
 
 const PROJECT_ID = "project_1";
 const PROPOSAL_ID = "proposal_1";
@@ -422,10 +436,15 @@ describe("PendingBacklogProposalsInbox — list search", () => {
 			"EXPORT",
 		);
 
+		expect(
+			await screen.findByText("2 proposals match"),
+		).toBeInTheDocument();
 		expect(screen.getByText(SUMMARY)).toBeInTheDocument();
 		expect(screen.getByText("Retry me later")).toBeInTheDocument();
 		expect(screen.queryByText("Billing tweaks")).not.toBeInTheDocument();
-		expect(screen.getByText("2 proposals match")).toBeInTheDocument();
+		expect(pendingProposalsList).toHaveBeenCalledWith(
+			expect.objectContaining({ status: ["FAILED"], query: "EXPORT" }),
+		);
 	});
 
 	it("matches a ticket ID and treats regex characters as plain text", async () => {
@@ -437,14 +456,19 @@ describe("PendingBacklogProposalsInbox — list search", () => {
 		});
 
 		await user.type(search, "abc-40");
+		expect(
+			await screen.findByText("1 proposal matches"),
+		).toBeInTheDocument();
 		expect(screen.getByText("Billing tweaks")).toBeInTheDocument();
 		expect(screen.queryByText(SUMMARY)).not.toBeInTheDocument();
-		expect(screen.getByText("1 proposal matches")).toBeInTheDocument();
 
 		await user.clear(search);
+		expect(await screen.findByText(SUMMARY)).toBeInTheDocument();
 		await user.type(search, "(beta)");
+		await waitFor(() =>
+			expect(screen.queryByText(SUMMARY)).not.toBeInTheDocument(),
+		);
 		expect(screen.getByText("Billing tweaks")).toBeInTheDocument();
-		expect(screen.queryByText(SUMMARY)).not.toBeInTheDocument();
 	});
 
 	it("shows a no-match state that is not “All caught up”, and clears it", async () => {
@@ -457,13 +481,13 @@ describe("PendingBacklogProposalsInbox — list search", () => {
 			"zzz",
 		);
 
-		const noMatch = screen.getByText("No proposals match “zzz”");
+		const noMatch = await screen.findByText("No proposals match “zzz”");
 		expect(noMatch).toBeInTheDocument();
 		expect(screen.queryByText("All caught up")).not.toBeInTheDocument();
 		expect(screen.getByText("0 proposals match")).toBeInTheDocument();
 
 		await user.click(screen.getByRole("button", { name: "Clear search" }));
-		expect(screen.getByText(SUMMARY)).toBeInTheDocument();
+		expect(await screen.findByText(SUMMARY)).toBeInTheDocument();
 		expect(screen.getByText("Billing tweaks")).toBeInTheDocument();
 	});
 
@@ -479,8 +503,12 @@ describe("PendingBacklogProposalsInbox — list search", () => {
 			"welcome",
 		);
 
+		await waitFor(() =>
+			expect(
+				screen.queryByText("Dark mode ideas"),
+			).not.toBeInTheDocument(),
+		);
 		expect(screen.getByText("Onboarding copy")).toBeInTheDocument();
-		expect(screen.queryByText("Dark mode ideas")).not.toBeInTheDocument();
 	});
 
 	it("keeps the query across list and detail, and clears it when the drawer closes", async () => {
@@ -508,20 +536,21 @@ describe("PendingBacklogProposalsInbox — list search", () => {
 	});
 });
 
-describe("PendingBacklogProposalsInbox — per-item review", () => {
-	async function openDetail() {
-		const user = setupUser();
-		const utils = renderInbox();
-		await user.click(await screen.findByText(SUMMARY));
-		const approve = await screen.findByRole("button", {
-			name: "Approve Alpha item",
-		});
-		await waitFor(() => {
-			expect(approve).toBeEnabled();
-		});
-		return { user, ...utils };
-	}
+/** Opens the first proposal, once its first item can be decided. */
+async function openDetail() {
+	const user = setupUser();
+	const utils = renderInbox();
+	await user.click(await screen.findByText(SUMMARY));
+	const approve = await screen.findByRole("button", {
+		name: "Approve Alpha item",
+	});
+	await waitFor(() => {
+		expect(approve).toBeEnabled();
+	});
+	return { user, ...utils };
+}
 
+describe("PendingBacklogProposalsInbox — per-item review", () => {
 	it("approves one item by its index and stays on the proposal", async () => {
 		slackChannelApprove.mockResolvedValue({
 			status: "pending",
@@ -773,7 +802,9 @@ describe("PendingBacklogProposalsInbox — per-item review", () => {
 		const { user } = await openDetail();
 
 		await user.click(
-			screen.getByRole("button", { name: /Apply Selected/ }),
+			screen.getByRole("button", {
+				name: "Approve all 2 open items in this proposal",
+			}),
 		);
 
 		await waitFor(() => {
@@ -980,5 +1011,181 @@ describe("PendingBacklogProposalsInbox — actions during a background refresh",
 		expect(handed?.change.existingId).toBe("story-7");
 		expect(proposalsRejectItem).not.toHaveBeenCalled();
 		endProposalTicketReview();
+	});
+});
+
+describe("PendingBacklogProposalsInbox — decisions in the background", () => {
+	const OTHER_ID = "proposal_2";
+	const OTHER_ITEM = "Invoice (beta) flag";
+
+	/** The list's second proposal, as its detail. */
+	function otherDetail() {
+		const base = makeDetail();
+		return {
+			...base,
+			id: OTHER_ID,
+			summary: "Billing tweaks",
+			changeCount: 1,
+			remainingCount: 1,
+			items: [{ title: OTHER_ITEM, identifier: null }],
+			proposal: {
+				summary: "Billing tweaks",
+				contextSummary: "Discussed in #billing",
+				changes: [feature(OTHER_ITEM)],
+			},
+		};
+	}
+
+	it("keeps another proposal open, with its actions enabled, when an earlier decision answers", async () => {
+		// Bravo was moved to Rejected, so approving Alpha finishes the
+		// first proposal: its answer closes that proposal's detail only.
+		const first = makeDetail({ rejectedChangeIndexes: [1] });
+		const other = otherDetail();
+		pendingProposalsGet.mockImplementation(
+			async (input: { proposalId: string }) =>
+				input.proposalId === OTHER_ID ? other : first,
+		);
+		let answer: (value: unknown) => void = () => {};
+		slackChannelApprove.mockImplementation(
+			() =>
+				new Promise((resolve) => {
+					answer = resolve;
+				}),
+		);
+		const user = setupUser();
+		renderInbox();
+		await user.click(await screen.findByText(SUMMARY));
+		const approve = await screen.findByRole("button", {
+			name: "Approve Alpha item",
+		});
+		await waitFor(() => {
+			expect(approve).toBeEnabled();
+		});
+		await user.click(approve);
+		await waitFor(() => {
+			expect(slackChannelApprove).toHaveBeenCalledTimes(1);
+		});
+
+		await user.click(screen.getByRole("button", { name: "Back to inbox" }));
+		await user.click(await screen.findByText("Billing tweaks"));
+		const otherApprove = await screen.findByRole("button", {
+			name: `Approve ${OTHER_ITEM}`,
+		});
+		// The first proposal's decision never disables this one's actions.
+		await waitFor(() => {
+			expect(otherApprove).toBeEnabled();
+		});
+
+		await act(async () => {
+			answer({ status: "applied", remainingChangeCount: 0, skipped: [] });
+		});
+
+		await waitFor(() => {
+			expect(toast.success).toHaveBeenCalledWith(
+				"Approved “Alpha item”",
+				expect.objectContaining({
+					description: "That was the last item in this proposal.",
+				}),
+			);
+		});
+		expect(
+			screen.getByRole("button", { name: "Back to inbox" }),
+		).toBeInTheDocument();
+		expect(
+			screen.getByRole("button", { name: `Approve ${OTHER_ITEM}` }),
+		).toBeEnabled();
+		expect(slackChannelApprove).toHaveBeenCalledTimes(1);
+	});
+
+	it("sends a second item's approve on the same proposal only after the first answers", async () => {
+		let answerFirst: (value: unknown) => void = () => {};
+		slackChannelApprove
+			.mockImplementationOnce(
+				() =>
+					new Promise((resolve) => {
+						answerFirst = resolve;
+					}),
+			)
+			.mockResolvedValue({
+				status: "pending",
+				remainingChangeCount: 1,
+				skipped: [],
+			});
+		const { user } = await openDetail();
+
+		await user.click(
+			screen.getByRole("button", { name: "Approve Alpha item" }),
+		);
+		await waitFor(() => {
+			expect(slackChannelApprove).toHaveBeenCalledTimes(1);
+		});
+		// Only the decided item waits; its sibling can be decided now.
+		expect(
+			screen.getByRole("button", { name: "Approve Alpha item" }),
+		).toBeDisabled();
+		const bravo = screen.getByRole("button", {
+			name: "Approve Bravo item",
+		});
+		expect(bravo).toBeEnabled();
+
+		await user.click(bravo);
+
+		expect(
+			await screen.findByText(
+				"Queued: runs when this proposal's current apply finishes.",
+			),
+		).toBeInTheDocument();
+		expect(
+			screen.getByRole("button", { name: "Approve Bravo item" }),
+		).toBeDisabled();
+		expect(slackChannelApprove).toHaveBeenCalledTimes(1);
+
+		await act(async () => {
+			answerFirst({
+				status: "pending",
+				remainingChangeCount: 1,
+				skipped: [],
+			});
+		});
+
+		await waitFor(() => {
+			expect(slackChannelApprove).toHaveBeenCalledTimes(2);
+		});
+		expect(slackChannelApprove.mock.calls[0]?.[0]).toEqual(
+			expect.objectContaining({ approvedChangeIndexes: [0] }),
+		);
+		expect(slackChannelApprove.mock.calls[1]?.[0]).toEqual(
+			expect.objectContaining({ approvedChangeIndexes: [1] }),
+		);
+	});
+
+	it("sends the first decision on an open proposal in review without reading its status first", async () => {
+		let readsAtSend = 0;
+		proposalsRejectItem.mockImplementation(async () => {
+			readsAtSend = pendingProposalsGet.mock.calls.length;
+			return { success: true, updated: true };
+		});
+		const { user } = await openDetail();
+		const readsBeforeClick = pendingProposalsGet.mock.calls.length;
+
+		await user.click(
+			screen.getByRole("button", { name: "Move Bravo item to Rejected" }),
+		);
+
+		await waitFor(() => {
+			expect(proposalsRejectItem).toHaveBeenCalledTimes(1);
+		});
+		expect(readsAtSend).toBe(readsBeforeClick);
+		// After the answer it reads the status to see the apply has ended.
+		await waitFor(() => {
+			expect(pendingProposalsGet.mock.calls.length).toBeGreaterThan(
+				readsBeforeClick,
+			);
+		});
+		expect(pendingProposalsGet.mock.calls[readsBeforeClick]?.[0]).toEqual({
+			projectId: PROJECT_ID,
+			organizationId: null,
+			proposalId: PROPOSAL_ID,
+		});
 	});
 });

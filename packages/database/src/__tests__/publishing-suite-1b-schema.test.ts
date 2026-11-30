@@ -20,6 +20,7 @@ describe("Publishing Suite 1B schema", () => {
 				"NEWSLETTER_BLURB",
 				"STAKEHOLDER_EMAIL",
 				"TWEET",
+				"VIDEO_WALKTHROUGH_SCRIPT",
 				"WEBINAR_SCRIPT",
 			].sort(),
 		);

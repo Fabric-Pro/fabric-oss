@@ -147,7 +147,7 @@ describe("useRoadmapView — defaults with no saved view", () => {
 		expect(result.current.mode).toBe("plain");
 	});
 
-	it("hides the size field and shows every other card field", async () => {
+	it("hides the size and tags fields in a fresh view", async () => {
 		const { result } = await renderWithNothingSaved();
 
 		expect(result.current.columns).toEqual({
@@ -155,7 +155,7 @@ describe("useRoadmapView — defaults with no saved view", () => {
 			sync: true,
 			size: false,
 			source: true,
-			tags: true,
+			tags: false,
 			flags: true,
 		});
 	});
@@ -188,6 +188,7 @@ describe("useRoadmapView — defaults with no saved view", () => {
 			direction: "asc",
 		});
 		expect(result.current.columns.size).toBe(true);
+		expect(result.current.columns.tags).toBe(true);
 	});
 });
 

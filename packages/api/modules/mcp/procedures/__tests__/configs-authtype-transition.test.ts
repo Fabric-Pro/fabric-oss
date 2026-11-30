@@ -185,6 +185,9 @@ vi.mock("@orpc/server", () => ({
 	},
 }));
 
+import { ORPCError } from "@orpc/server";
+import { updateMcpConfigEnabled } from "@repo/database";
+import { McpConfigInputError } from "@repo/database/prisma/mcp-command-args";
 import {
 	buildMcpOAuthBinding,
 	withCredentialFingerprint,
@@ -962,6 +965,151 @@ describe("mcp.configs.upsert — GitLab tool ingestion follows the person's conn
 					context: { user: { id: "user_1" } },
 				}),
 			).rejects.toThrow("This MCP server is not available to configure.");
+		});
+
+		it.each(["playwright", "memory", "everything"])(
+			"refuses creating a %s connection",
+			async (key) => {
+				const server = {
+					id: "srv_retired",
+					key,
+					isSystemProvided: true,
+					transport: "STDIO",
+					command: "npx -y example-server@1.0.0",
+				};
+				serverFindUniqueMock.mockResolvedValue(server);
+				getMcpServerByIdMock.mockResolvedValue(server);
+				getMcpConfigForTenantAndServerMock.mockResolvedValue(null);
+				await expect(
+					handler({
+						input: {
+							mcpServerId: server.id,
+							forceCreate: true,
+							authType: "NONE",
+							enabled: false,
+						},
+						context: { user: { id: "user_example" } },
+					}),
+				).rejects.toMatchObject({
+					code: "BAD_REQUEST",
+					message: "This MCP server is not available to configure.",
+				});
+				expect(createMcpConfigMock).not.toHaveBeenCalled();
+			},
+		);
+
+		it.each(["playwright", "memory", "everything"])(
+			"refuses enabling a disabled %s connection through settings",
+			async (key) => {
+				const server = {
+					id: "srv_retired",
+					key,
+					isSystemProvided: true,
+					transport: "STDIO",
+					command: "npx -y example-server@1.0.0",
+				};
+				serverFindUniqueMock.mockResolvedValue(server);
+				getMcpServerByIdMock.mockResolvedValue(server);
+				getMcpConfigByIdMock.mockResolvedValue({
+					id: "cfg_retired",
+					mcpServerId: server.id,
+					authType: "NONE",
+					enabled: false,
+				});
+				await expect(
+					handler({
+						input: { configId: "cfg_retired", enabled: true },
+						context: { user: { id: "user_example" } },
+					}),
+				).rejects.toMatchObject({
+					code: "BAD_REQUEST",
+					message: "This MCP server is not available to enable.",
+				});
+				expect(updateManyMock).not.toHaveBeenCalled();
+			},
+		);
+
+		it.each([
+			{
+				label: "edits",
+				key: "playwright",
+				current: true,
+				requested: true,
+				written: undefined,
+			},
+			{
+				label: "disables",
+				key: "playwright",
+				current: false,
+				requested: false,
+				written: false,
+			},
+			{
+				label: "enables a supported server",
+				key: "example-provider",
+				current: false,
+				requested: true,
+				written: true,
+			},
+		])(
+			"$label through settings",
+			async ({ key, current, requested, written }) => {
+				const server = {
+					id: "srv_retired",
+					key,
+					isSystemProvided: true,
+					transport: "STDIO",
+					command: "npx -y example-server@1.0.0",
+				};
+				const existing = {
+					id: "cfg_retired",
+					mcpServerId: server.id,
+					authType: "NONE",
+					enabled: current,
+				};
+				serverFindUniqueMock.mockResolvedValue(server);
+				getMcpServerByIdMock.mockResolvedValue(server);
+				getMcpConfigByIdMock.mockResolvedValue(existing);
+				findUniqueOrThrowMock.mockResolvedValue(existing);
+				updateManyMock.mockResolvedValue({ count: 1 });
+				await handler({
+					input: {
+						configId: existing.id,
+						displayName: "Retired connection",
+						enabled: requested,
+					},
+					context: { user: { id: "user_example" } },
+				});
+				expect(writtenData().enabled).toBe(written);
+			},
+		);
+
+		it("returns the database's retired-server error on toggle", async () => {
+			const toggleHandler = (
+				configProcedures.toggle as unknown as {
+					_handler: typeof handler;
+				}
+			)._handler;
+			getMcpConfigByIdMock.mockResolvedValue({
+				id: "cfg_retired",
+				mcpServerId: "srv_retired",
+				enabled: false,
+			});
+			vi.mocked(updateMcpConfigEnabled).mockRejectedValueOnce(
+				new McpConfigInputError(
+					"This MCP server is not available to enable.",
+				),
+			);
+			const toggle = toggleHandler({
+				input: { id: "cfg_retired", enabled: true },
+				context: { user: { id: "user_example" } },
+			});
+			await expect(toggle).rejects.toBeInstanceOf(ORPCError);
+			await expect(toggle).rejects.toMatchObject({
+				code: "BAD_REQUEST",
+				message: "This MCP server is not available to enable.",
+			});
+			expect(triggerMcpToolIngestionMock).not.toHaveBeenCalled();
 		});
 
 		it("allows updating an existing config even when the target MCP server is hidden", async () => {

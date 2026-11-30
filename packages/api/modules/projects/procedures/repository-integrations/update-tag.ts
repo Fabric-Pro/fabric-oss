@@ -20,6 +20,12 @@ import {
 	resolveOrganizationId,
 	tenantProtectedProcedure,
 } from "../../../../orpc/procedures";
+import {
+	findRoleTagHolder,
+	normalizeRoleTag,
+	roleTagConflictMessage,
+	roleTagTakenMessage,
+} from "../../lib/repository-role-tag";
 
 export const updateRepoIntegrationTagProcedure = tenantProtectedProcedure
 	.use(requireInputOrgPermission(Permissions.PROJECT_SETTINGS_EDIT))
@@ -84,34 +90,43 @@ export const updateRepoIntegrationTagProcedure = tenantProtectedProcedure
 			});
 		}
 
-		const newRoleTag = input.roleTag?.trim() || null;
+		const newRoleTag = normalizeRoleTag(input.roleTag);
 
 		if (newRoleTag) {
-			const duplicate = await db.projectRepositoryIntegration.findFirst({
-				where: {
-					projectId: input.projectId,
-					id: { not: input.integrationId },
-					roleTag: { equals: newRoleTag, mode: "insensitive" },
-				},
-				select: {
-					id: true,
-					repositoryOwner: true,
-					repositoryName: true,
-				},
+			const holder = await findRoleTagHolder({
+				projectId: input.projectId,
+				roleTag: newRoleTag,
+				excludeIntegrationId: input.integrationId,
 			});
 
-			if (duplicate) {
+			if (holder) {
 				throw new ORPCError("CONFLICT", {
-					message: `The role tag "${newRoleTag}" is already assigned to ${duplicate.repositoryOwner}/${duplicate.repositoryName}`,
+					message: roleTagTakenMessage(newRoleTag, holder),
 				});
 			}
 		}
 
-		const updated = await db.projectRepositoryIntegration.update({
-			where: { id: input.integrationId },
-			data: { roleTag: newRoleTag },
-			select: { id: true, roleTag: true },
-		});
+		let updated: { id: string; roleTag: string | null };
+		try {
+			updated = await db.projectRepositoryIntegration.update({
+				where: { id: input.integrationId },
+				data: { roleTag: newRoleTag },
+				select: { id: true, roleTag: true },
+			});
+		} catch (err: any) {
+			if (err?.code === "P2002") {
+				throw new ORPCError("CONFLICT", {
+					message:
+						(await roleTagConflictMessage(err, {
+							projectId: input.projectId,
+							roleTag: newRoleTag,
+							excludeIntegrationId: input.integrationId,
+						})) ??
+						"Role tag is already assigned to another repository in this project",
+				});
+			}
+			throw err;
+		}
 
 		await logRepoIntegrationActivity({
 			projectId: input.projectId,

@@ -57,6 +57,7 @@ import {
 	FABRIC_TOOL_UI_RESOURCE_MAP,
 	isDurableMcpToolRequest,
 	isStatelessMcpRequest,
+	platformToolPersistenceAllowed,
 	readFabricMcpAppResource,
 } from "../../modules/saas/mcp/lib/gateway/mcp-apps";
 import {
@@ -66,6 +67,7 @@ import {
 	PLATFORM_TOOL_DEFINITIONS,
 	platformToolReplayAllowed,
 } from "../../modules/saas/mcp/lib/gateway/platform-tools";
+import { crossProjectDraftToolVisible } from "../../modules/saas/mcp/lib/gateway/tools/cross-project-draft-policy";
 import {
 	credentialSubject,
 	scopeSatisfied,
@@ -1551,8 +1553,11 @@ function buildToolsForSession(
 		? [...CONFORMANCE_TOOL_DEFINITIONS]
 		: [];
 
-	if (session.gatewaySession) {
-		const platformWithUi = PLATFORM_TOOL_DEFINITIONS.map((tool) => {
+	const gatewaySession = session.gatewaySession;
+	if (gatewaySession) {
+		const platformWithUi = PLATFORM_TOOL_DEFINITIONS.filter((tool) =>
+			crossProjectDraftToolVisible(tool.name, gatewaySession),
+		).map((tool) => {
 			const uiResourceUri = FABRIC_TOOL_UI_RESOURCE_MAP[tool.name];
 			if (!uiResourceUri) {
 				return tool;
@@ -2717,7 +2722,12 @@ function createRequestSession(
 				const runPlatform = async () =>
 					attachFabricMcpAppMeta(
 						name,
-						await executePlatformTool(name, args, gatewaySession),
+						await executePlatformTool(
+							name,
+							args,
+							gatewaySession,
+							"mcp-http",
+						),
 					);
 				const result = (
 					durable
@@ -2740,6 +2750,7 @@ function createRequestSession(
 										name,
 										args,
 										gatewaySession,
+										"mcp-http",
 									),
 								execute: async (authorized) =>
 									attachFabricMcpAppMeta(
@@ -2748,6 +2759,8 @@ function createRequestSession(
 											authorized,
 										),
 									),
+								persistAllowed:
+									platformToolPersistenceAllowed(name),
 								replayAllowed: platformToolReplayAllowed(name),
 							})
 						: await runPlatform()

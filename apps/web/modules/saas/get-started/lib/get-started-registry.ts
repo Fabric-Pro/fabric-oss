@@ -152,8 +152,8 @@ export type GsRuntimeGates = {
 	reportSuite: boolean;
 	/**
 	 * `CLOUD_DRIVE_FOLDERS`, resolved for the viewer's organization (Fizzy
-	 * #2808). Hides nothing: it adds OneDrive, SharePoint and Google Drive folders to what
-	 * the Add Context component says (`gatedCopy`).
+	 * #2808). Hides nothing: it adds OneDrive, SharePoint, Google Drive and
+	 * Dropbox folders to what the Add Context component says (`gatedCopy`).
 	 */
 	cloudDriveFolders: boolean;
 };
@@ -1012,6 +1012,12 @@ export const GET_STARTED_PAGES: readonly GsPage[] = [
 				body: "Use Add work item beside AI Update in the header. You don't pre-sort work — an AI classifier reads what you type and decides Bug vs Feature for you. (Backend still models these as features and tasks, shown as F-XXX.)",
 			},
 			{
+				id: "roadmap-implementation-review",
+				anchor: "roadmap-implementation-review",
+				title: "Review implementation evidence",
+				body: "Review implementation lists work items with a linked GitHub implementation pull request merged into the repository's monitored branch. Check the evidence, then open the current work item and confirm Hide if its requirements are met. Dismiss clears the flag. A later qualifying merge can raise a new flag.",
+			},
+			{
 				id: "roadmap-priority",
 				anchor: "roadmap-priority",
 				title: "Priority — what to work on next",
@@ -1085,7 +1091,7 @@ export const GET_STARTED_PAGES: readonly GsPage[] = [
 				gatedCopy: {
 					runtimeGate: "cloudDriveFolders",
 					title: "This is the AI's memory",
-					body: "Not just file uploads — pull from Teams, Slack, Notion, Confluence and Google Docs, connect OneDrive and SharePoint folders or Google Drive folders that stay in step as files change (each with a description the AI reads as guidance), or point the Link tab at a docs site and crawl the whole thing (up to 500 pages) on a refresh cadence. Everything here is what the AI retrieves and cites.",
+					body: "Not just file uploads — pull from Teams, Slack, Notion, Confluence and Google Docs, connect OneDrive and SharePoint folders, Google Drive folders or Dropbox folders that stay in step as files change (each with a description the AI reads as guidance), or point the Link tab at a docs site and crawl the whole thing (up to 500 pages) on a refresh cadence. Everything here is what the AI retrieves and cites.",
 				},
 			},
 			{
@@ -1100,6 +1106,13 @@ export const GET_STARTED_PAGES: readonly GsPage[] = [
 				anchor: "context-readiness",
 				title: "Watch for 'Embedded'",
 				body: "A source only helps the AI once it's been extracted and embedded — not the moment it's uploaded. These counts track that pipeline live and self-refresh, so wait for Ready before expecting grounded output.",
+			},
+			{
+				id: "context-protected-dashboard",
+				anchor: "context-protected-dashboard",
+				title: "Read protected dashboard metrics",
+				body: "When your organization enables a dashboard pilot for you, draft a private summary from current authorized metrics. Each request checks your access again. Ask the pilot operator to reconnect your credential through the Credential Manager API when access expires.",
+				conditional: true,
 			},
 			{
 				id: "context-workspace-documents",
@@ -1268,7 +1281,7 @@ export const GET_STARTED_PAGES: readonly GsPage[] = [
 				id: "parlume-history",
 				anchor: "parlume-history",
 				title: "Open Parlume",
-				body: "Open Parlume to invite the voice agent into a Teams meeting, follow the live transcript, ask it questions only the page answers, have it say a suggestion, and review past sessions, requests, suggestions and spend. Invitations are read-only by default; with actions on, Parlume makes the changes attendees ask for, with your permissions.",
+				body: "Open Parlume to invite the voice agent into a Teams meeting, follow the live transcript, ask it questions only the page answers, have it say a suggestion, and review past sessions, requests, suggestions and spend. Invitations take notes only by default; Listen also answers in the meeting chat and Voice also answers aloud. With actions on, Parlume makes the changes attendees ask for, with your permissions.",
 				conditional: true,
 			},
 			{
@@ -1287,7 +1300,7 @@ export const GET_STARTED_PAGES: readonly GsPage[] = [
 				gatedCopy: {
 					runtimeGate: "parlumeMeetings",
 					title: "Choose what's analyzed, and where Parlume joins",
-					body: "Pick which meeting series feed the digest — inclusion waits for Fabric's scheduled sync to pull a transcript. Where meeting agendas are on, each series can also have Parlume join every occurrence on its own, about a minute before it starts, using your Teams calendar and your permissions.",
+					body: "Pick which meeting series feed the digest — inclusion waits for Fabric's scheduled sync to pull a transcript. Where meeting agendas are on, a series can also be selected for Parlume, which then tries to join each of its meetings about a minute before it starts, using your Teams calendar and your permissions. Each series shows whether Parlume attended its last meeting.",
 				},
 			},
 			{
@@ -1673,6 +1686,12 @@ export const GET_STARTED_PAGES: readonly GsPage[] = [
 		label: "Project Settings",
 		icon: SettingsIcon,
 		components: [
+			{
+				id: "project-settings-search",
+				anchor: "project-settings-search",
+				title: "Find a setting",
+				body: "Describe what you want to configure. Select a result to open its section in this project.",
+			},
 			{
 				id: "project-settings-nav",
 				anchor: "project-settings-nav",

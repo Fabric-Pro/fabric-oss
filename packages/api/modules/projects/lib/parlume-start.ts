@@ -6,7 +6,10 @@ import {
 	type Prisma,
 	resolveWorkflowIntegrationForProvider,
 } from "@repo/database";
-import type { ParlumeMeetingSessionStatus } from "@repo/database/prisma/generated/enums";
+import type {
+	ParlumeMeetingSessionStatus,
+	ParlumeOperatingMode,
+} from "@repo/database/prisma/generated/enums";
 import {
 	executeMicrosoftTeamsTool,
 	extractChannelThreadId,
@@ -14,6 +17,7 @@ import {
 	teamsMeetingIdentity,
 	teamsMeetingJoinUrl,
 } from "@repo/integrations/microsoft";
+import { parlumeModeAllows } from "@repo/utils/parlume-mode";
 import { z } from "zod";
 import {
 	type AuditRequestContext,
@@ -43,6 +47,11 @@ import {
 	PARLUME_VOICE_REQUIRED,
 	resolveParlumeVoiceEngine,
 } from "./parlume-readiness";
+import {
+	isParlumeSeriesSelected,
+	PARLUME_SELECTION_WITHDRAWN,
+	parlumeSeriesSelectionSelect,
+} from "./parlume-selection";
 import type { ParlumeSuggestionAudience } from "./parlume-suggestion-audience";
 
 const PARLUME_MAX_DURATION_MS = 4 * 60 * 60 * 1000;
@@ -292,6 +301,34 @@ async function findLiveSessionUnderLock(
 	);
 }
 
+/**
+ * Whether an automatic join's series is still selected by the person it runs
+ * as, read under the series' row lock. Turning the series off takes the same
+ * lock, so of the two, whichever commits second sees the other's change.
+ */
+async function isSeriesSelectedUnderLock(
+	tx: Prisma.TransactionClient,
+	linkedMeetingId: string | null,
+	userId: string,
+): Promise<boolean> {
+	if (!linkedMeetingId) {
+		return false;
+	}
+	await tx.$queryRaw`SELECT id FROM project_linked_meeting WHERE id = ${linkedMeetingId} FOR UPDATE`;
+	const series = await tx.projectLinkedMeeting.findUnique({
+		where: { id: linkedMeetingId },
+		select: parlumeSeriesSelectionSelect,
+	});
+	return isParlumeSeriesSelected(series, userId);
+}
+
+/**
+ * An automatic join found its series withdrawn after its session was created:
+ * before the meeting provider was asked for a bot, or while it was creating
+ * one, which has then left.
+ */
+class ParlumeSelectionWithdrawnError extends Error {}
+
 function digestSessionToken(token: string): string {
 	return createHash("sha256").update(token).digest("hex");
 }
@@ -303,6 +340,7 @@ export const sessionSelect = {
 	agentInstanceSId: true,
 	status: true,
 	wakePhrase: true,
+	mode: true,
 	toolsReadOnly: true,
 	suggestionsEnabled: true,
 	suggestionAudience: true,
@@ -321,6 +359,7 @@ export const sessionSelect = {
 	endedAt: true,
 	transcriptContextId: true,
 	transcriptDeletedAt: true,
+	deletionPending: true,
 	trigger: true,
 	linkedMeeting: { select: { subject: true } },
 	createdAt: true,
@@ -415,6 +454,63 @@ async function resolveParlumeAgentSelection(input: {
 	}
 }
 
+/**
+ * The last check before an automatic join asks the meeting provider for a
+ * bot, once the bridge is armed: the session is still PENDING and its series
+ * still selected by the person it runs as. Null lets the join go ahead.
+ *
+ * A series withdrawn since ends a session still PENDING as
+ * SELECTION_WITHDRAWN (turning the series off may have ended it already) and
+ * throws `ParlumeSelectionWithdrawnError`. A session someone stopped
+ * meanwhile has no bot yet, so its stop is finished here and the session
+ * returned. Either way no bot is asked for.
+ */
+async function abandonWithdrawnAutoStart(input: {
+	sessionId: string;
+	userId: string;
+}) {
+	const current = await db.parlumeMeetingSession.findUnique({
+		where: { id: input.sessionId },
+		select: {
+			status: true,
+			endReason: true,
+			linkedMeeting: { select: parlumeSeriesSelectionSelect },
+		},
+	});
+	const selected = isParlumeSeriesSelected(
+		current?.linkedMeeting,
+		input.userId,
+	);
+	if (selected && current?.status === "PENDING") {
+		return null;
+	}
+	if (!selected || current?.endReason === "SELECTION_WITHDRAWN") {
+		await db.parlumeMeetingSession.updateMany({
+			where: { id: input.sessionId, status: "PENDING" },
+			data: {
+				status: "ENDED",
+				endReason: "SELECTION_WITHDRAWN",
+				endedAt: new Date(),
+			},
+		});
+		parlumeLog("info", "start.selection_withdrawn", {
+			sessionId: input.sessionId,
+		});
+		throw new ParlumeSelectionWithdrawnError();
+	}
+	await db.parlumeMeetingSession.updateMany({
+		where: { id: input.sessionId, status: "LEAVING" },
+		data: { status: "ENDED", endedAt: new Date() },
+	});
+	parlumeLog("info", "start.stopped_before_join", {
+		sessionId: input.sessionId,
+	});
+	return db.parlumeMeetingSession.findUniqueOrThrow({
+		where: { id: input.sessionId },
+		select: sessionSelect,
+	});
+}
+
 export interface StartParlumeMeetingSessionInput {
 	projectId: string;
 	/** The project's organization, already resolved and authorized by the caller. */
@@ -424,6 +520,8 @@ export interface StartParlumeMeetingSessionInput {
 	meetingUrl: string;
 	agentKind?: ParlumeAgentKind;
 	agentInstanceSId?: string;
+	/** What Parlume does in the meeting; the server refuses what it leaves out. */
+	mode: ParlumeOperatingMode;
 	toolsReadOnly: boolean;
 	suggestionsEnabled: boolean;
 	/** Where suggestions and the recap go; MEETING means every participant sees them. */
@@ -456,6 +554,15 @@ export interface StartParlumeMeetingSessionInput {
  * says what to fix; a refusal happens before any session row exists, a
  * failure after the row was created and marked FAILED. Anything else that
  * escapes (a database outage) is not a decision about the meeting.
+ *
+ * An automatic join runs only while its series is selected by the person it
+ * runs as, checked under the series' lock before the row is created and
+ * again just before the provider is asked for a bot. A withdrawal between
+ * the two ends the row as SELECTION_WITHDRAWN; both refusals are a CONFLICT
+ * with `PARLUME_SELECTION_WITHDRAWN`, and no bot is sent. A withdrawal while
+ * the provider is creating the bot keeps the row ENDED and has the new bot
+ * leave; once it has left, that is the same CONFLICT. A manual invitation is
+ * itself the selection of its meeting.
  *
  * An automatic join's session row carries its series and occurrence, which a
  * unique index makes one per occurrence: a second start for the same
@@ -535,7 +642,9 @@ export async function startParlumeMeetingSession(
 		agentInstanceSId: input.agentInstanceSId,
 		userId: input.userId,
 	});
+	// Only a mode that speaks needs a voice; transcription is the bridge's own.
 	if (
+		parlumeModeAllows(input.mode, "speech") &&
 		!(await resolveParlumeVoiceEngine({
 			userId: input.userId,
 			organizationId: input.organizationId,
@@ -563,6 +672,18 @@ export async function startParlumeMeetingSession(
 		: null;
 	const hardStopAt = new Date(Date.now() + PARLUME_MAX_DURATION_MS);
 	const claim = await db.$transaction(async (tx) => {
+		if (
+			input.trigger === "AUTO" &&
+			!(await isSeriesSelectedUnderLock(
+				tx,
+				linkedMeetingId,
+				input.userId,
+			))
+		) {
+			throw new ORPCError("CONFLICT", {
+				message: PARLUME_SELECTION_WITHDRAWN,
+			});
+		}
 		const live = await findLiveSessionUnderLock(tx, {
 			organizationId: input.organizationId,
 			meetingKey,
@@ -589,6 +710,7 @@ export async function startParlumeMeetingSession(
 				streamTokenDigest: digestSessionToken(streamToken),
 				callbackTokenDigest: digestSessionToken(callbackToken),
 				attendeeSource: attendeeSourceToStored(attendee.source),
+				mode: input.mode,
 				toolsReadOnly: input.toolsReadOnly,
 				suggestionsEnabled: input.suggestionsEnabled,
 				suggestionAudience: input.suggestionAudience,
@@ -639,6 +761,15 @@ export async function startParlumeMeetingSession(
 			hardStopAt,
 			chatTagStart,
 		});
+		if (input.trigger === "AUTO") {
+			const stopped = await abandonWithdrawnAutoStart({
+				sessionId: session.id,
+				userId: input.userId,
+			});
+			if (stopped) {
+				return { session: stopped, alreadyInMeeting: false };
+			}
+		}
 		providerBotId = await startParlumeMeetingBot({
 			settings,
 			attendee,
@@ -656,15 +787,27 @@ export async function startParlumeMeetingSession(
 			data: { providerBotId, status: "JOINING" },
 		});
 		if (claimed.count === 0) {
+			// A Stop moved the row to LEAVING, or turning the series off ended
+			// it as SELECTION_WITHDRAWN while the provider was creating the
+			// bot. Either way the new bot leaves at once; a withdrawn row stays
+			// ENDED and only records the bot, unless it could not leave.
+			const current = await db.parlumeMeetingSession.findUnique({
+				where: { id: session.id },
+				select: { status: true, endReason: true },
+			});
+			const withdrawn =
+				current?.status === "ENDED" &&
+				current.endReason === "SELECTION_WITHDRAWN";
+			let leftWithdrawn = false;
 			try {
 				await leaveParlumeMeetingBot({ attendee, providerBotId });
 				await db.parlumeMeetingSession.update({
 					where: { id: session.id },
-					data: {
-						providerBotId,
-						status: "LEAVING",
-					},
+					data: withdrawn
+						? { providerBotId }
+						: { providerBotId, status: "LEAVING" },
 				});
+				leftWithdrawn = withdrawn;
 			} catch {
 				await db.parlumeMeetingSession.update({
 					where: { id: session.id },
@@ -675,6 +818,9 @@ export async function startParlumeMeetingSession(
 							"Parlume could not leave the meeting. Retry stop.",
 					},
 				});
+			}
+			if (leftWithdrawn && input.trigger === "AUTO") {
+				throw new ParlumeSelectionWithdrawnError();
 			}
 			return {
 				session: await db.parlumeMeetingSession.findUniqueOrThrow({
@@ -703,6 +849,7 @@ export async function startParlumeMeetingSession(
 							agentInstanceVersion: agent.agentInstanceVersion,
 						}
 					: {}),
+				mode: input.mode,
 				toolsReadOnly: input.toolsReadOnly,
 				suggestionsEnabled: input.suggestionsEnabled,
 				suggestionAudience: input.suggestionAudience,
@@ -722,12 +869,18 @@ export async function startParlumeMeetingSession(
 			sessionId: session.id,
 			botId: providerBotId,
 			agentKind: agent.agentKind,
+			mode: input.mode,
 			toolsReadOnly: input.toolsReadOnly,
 			trigger: input.trigger,
 			hardStopAt: hardStopAt.toISOString(),
 		});
 		return { session: started, alreadyInMeeting: false };
 	} catch (error) {
+		if (error instanceof ParlumeSelectionWithdrawnError) {
+			throw new ORPCError("CONFLICT", {
+				message: PARLUME_SELECTION_WITHDRAWN,
+			});
+		}
 		parlumeLog("error", "start.failed", {
 			sessionId: session.id,
 			botId: providerBotId,

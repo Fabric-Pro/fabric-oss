@@ -1,6 +1,12 @@
 import { db } from "@repo/database";
 import { decryptApiKey, encryptApiKey } from "@repo/utils";
 import {
+	assertOAuthRefreshResponse,
+	connectionLabel,
+	resolveExpiryMs,
+	resolveOAuthAppClient,
+} from "../oauth-token-shared";
+import {
 	GoogleDriveNotConnectedError,
 	GoogleDriveTokenExpiredError,
 } from "./connection-errors";
@@ -45,6 +51,8 @@ interface StoredCreds {
 	scope?: string;
 	expires_in?: number;
 	token_obtained_at?: string;
+	/** The OAuth client that issued the grant; absent on older rows. */
+	client_id?: string;
 }
 
 /** Mirror of the bits of `WorkflowIntegration.settings` we read for expiry. */
@@ -71,6 +79,7 @@ export async function refreshGoogleAccessToken(
 	refreshToken: string,
 	clientId: string,
 	clientSecret: string,
+	timeoutMs?: number,
 ): Promise<GoogleTokenResponse> {
 	const response = await fetch(GOOGLE_TOKEN_URL, {
 		method: "POST",
@@ -81,45 +90,13 @@ export async function refreshGoogleAccessToken(
 			refresh_token: refreshToken,
 			grant_type: "refresh_token",
 		}),
+		...(timeoutMs !== undefined && {
+			signal: AbortSignal.timeout(timeoutMs),
+		}),
 	});
 
-	if (!response.ok) {
-		throw new Error(`Failed to refresh Google token: ${response.status}`);
-	}
-
+	await assertOAuthRefreshResponse(response, "Google");
 	return response.json() as Promise<GoogleTokenResponse>;
-}
-
-/**
- * Compute the absolute expiry instant (epoch ms) for the stored token, or
- * `null` when expiry is unknown. Prefers `token_obtained_at + expires_in`
- * from the credentials blob; falls back to the ISO `settings.tokenExpiresAt`
- * mirror the callback also writes.
- */
-function resolveExpiryMs(
-	creds: StoredCreds,
-	settings: IntegrationSettings,
-): number | null {
-	if (creds.expires_in && creds.token_obtained_at) {
-		const obtainedAt = Date.parse(creds.token_obtained_at);
-		if (!Number.isNaN(obtainedAt)) {
-			return obtainedAt + creds.expires_in * 1000;
-		}
-	}
-	if (settings.tokenExpiresAt) {
-		const parsed = Date.parse(settings.tokenExpiresAt);
-		if (!Number.isNaN(parsed)) {
-			return parsed;
-		}
-	}
-	return null;
-}
-
-function connectionLabel(
-	input: GoogleDriveConnectionInput,
-	rowId: string,
-): string {
-	return `integration ${rowId} (user=${input.userId}, org=${input.organizationId ?? "personal"})`;
 }
 
 /**
@@ -216,58 +193,6 @@ export async function hasGoogleDriveReadonlyScope(
  * credentials, and `GoogleDriveTokenExpiredError` when the token expired with
  * no usable refresh.
  */
-/**
- * The OAuth client that issued the token, needed to refresh it: the
- * environment's, or else the tenant's own `GOOGLE_DRIVE_OAUTH_APP` row, in
- * the same order the OAuth flow uses (`getOAuthCredentialsWithDb`):
- * the organization's row, then the person's own. Never an unscoped row,
- * which could be another tenant's app.
- */
-async function resolveGoogleClient(
-	input: GoogleDriveConnectionInput,
-): Promise<{ clientId: string; clientSecret: string } | null> {
-	const envId = process.env.GOOGLE_CLIENT_ID;
-	const envSecret = process.env.GOOGLE_CLIENT_SECRET;
-	if (envId && envSecret) {
-		return { clientId: envId, clientSecret: envSecret };
-	}
-	const app = {
-		provider: "GOOGLE_DRIVE" as const,
-		name: OAUTH_APP_NAME,
-		isActive: true,
-	};
-	const scopes = [
-		...(input.organizationId
-			? [{ organizationId: input.organizationId, ...app }]
-			: []),
-		{ userId: input.userId, organizationId: null, ...app },
-	];
-	for (const where of scopes) {
-		const row = await db.workflowIntegration.findFirst({
-			where,
-			select: { credentials: true },
-		});
-		if (!row?.credentials) {
-			continue;
-		}
-		try {
-			const parsed = JSON.parse(decryptApiKey(row.credentials)) as {
-				client_id?: string;
-				client_secret?: string;
-			};
-			if (parsed.client_id && parsed.client_secret) {
-				return {
-					clientId: parsed.client_id,
-					clientSecret: parsed.client_secret,
-				};
-			}
-		} catch {
-			// An unreadable app row is no client; try the next scope.
-		}
-	}
-	return null;
-}
-
 export async function getGoogleDriveAccessToken(
 	input: GoogleDriveConnectionInput,
 ): Promise<string> {
@@ -286,7 +211,16 @@ export async function getGoogleDriveAccessToken(
 		throw new GoogleDriveTokenExpiredError();
 	}
 
-	const client = await resolveGoogleClient(input);
+	const client = await resolveOAuthAppClient(
+		input,
+		{
+			provider: "GOOGLE_DRIVE",
+			name: OAUTH_APP_NAME,
+			envClientId: "GOOGLE_CLIENT_ID",
+			envClientSecret: "GOOGLE_CLIENT_SECRET",
+		},
+		creds.client_id,
+	);
 	if (!client) {
 		throw new GoogleDriveTokenExpiredError();
 	}
@@ -308,6 +242,7 @@ export async function getGoogleDriveAccessToken(
 			scope: refreshed.scope ?? creds.scope,
 			expires_in: refreshed.expires_in,
 			token_obtained_at: obtainedAt.toISOString(),
+			client_id: creds.client_id,
 		};
 		// Keep the `settings.tokenExpiresAt` mirror consistent with the
 		// credentials blob (matches the callback and oauth.ts refresh path);

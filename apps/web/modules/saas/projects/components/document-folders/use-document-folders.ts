@@ -1,12 +1,12 @@
 "use client";
 
 /**
- * A project's OneDrive, SharePoint and Google Drive document folders (Fizzy
- * #2808): the list, read again while a folder is busy, and what each folder's
- * card says.
+ * A project's OneDrive, SharePoint, Google Drive and Dropbox document folders
+ * (Fizzy #2808): the list, read again while a folder is busy, and what each
+ * folder's card says.
  *
  * Every state and reason is worked out from the fixed codes the list returns,
- * never from Graph's or Google's own error text.
+ * never from Graph's, Google's or Dropbox's own error text.
  */
 
 import { ORPCError } from "@orpc/client";
@@ -29,10 +29,14 @@ export type EditorDocumentFolder = Extract<
 	{ view: "editor" }
 >["folders"][number];
 
-type DocumentFolderProviderId = "onedrive" | "sharepoint" | "googledrive";
+type DocumentFolderProviderId =
+	| "onedrive"
+	| "sharepoint"
+	| "googledrive"
+	| "dropbox";
 
-/** Which drives a picker browses: Microsoft's, or Google Drive. */
-export type DocumentFolderSource = "microsoft" | "googledrive";
+/** Which drives a picker browses: Microsoft's, Google Drive, or Dropbox. */
+export type DocumentFolderSource = "microsoft" | "googledrive" | "dropbox";
 
 export function isEditorFolder(
 	folder: DocumentFolder,
@@ -80,25 +84,36 @@ export function messageOf(error: unknown, fallback: string): string {
 
 export function providerName(
 	provider: string,
-): "OneDrive" | "SharePoint" | "Google Drive" {
+): "OneDrive" | "SharePoint" | "Google Drive" | "Dropbox" {
 	switch (provider) {
 		case "sharepoint":
 			return "SharePoint";
 		case "googledrive":
 			return "Google Drive";
+		case "dropbox":
+			return "Dropbox";
 		default:
 			return "OneDrive";
 	}
 }
 
-/** The account a folder is read with: Microsoft, or Google Drive. */
-export function connectionName(provider: string): "Microsoft" | "Google Drive" {
-	return provider === "googledrive" ? "Google Drive" : "Microsoft";
+/** The account a folder is read with: Microsoft, Google Drive or Dropbox. */
+export function connectionName(
+	provider: string,
+): "Microsoft" | "Google Drive" | "Dropbox" {
+	switch (provider) {
+		case "googledrive":
+			return "Google Drive";
+		case "dropbox":
+			return "Dropbox";
+		default:
+			return "Microsoft";
+	}
 }
 
 /**
- * Where a folder lives: OneDrive, Google Drive, or the SharePoint site and
- * library.
+ * Where a folder lives: OneDrive, Google Drive, Dropbox, or the SharePoint
+ * site and library.
  */
 export function folderPlace(folder: {
 	provider: string;
@@ -234,6 +249,7 @@ const CONTEXT_PROVIDERS: Record<string, DocumentFolderProviderId> = {
 	"onedrive-documents": "onedrive",
 	"sharepoint-documents": "sharepoint",
 	"googledrive-documents": "googledrive",
+	"dropbox-documents": "dropbox",
 };
 
 /** The drive a context was imported from, or null for any other context. */
@@ -308,7 +324,7 @@ export function useDocumentFolders({
 }
 
 /** The fixed code a procedure's refusal carries, if any. */
-export function errorCode(error: unknown): string | undefined {
+function errorCode(error: unknown): string | undefined {
 	return error instanceof ORPCError
 		? (error.data as { code?: string } | undefined)?.code
 		: undefined;
@@ -324,7 +340,7 @@ export function isMicrosoftNotConnected(error: unknown): boolean {
  * (no connection, or one that expired or was revoked), or to reconnect it to
  * grant folder access. Null for any other refusal.
  */
-export function googleDriveConnectNeeded(
+function googleDriveConnectNeeded(
 	error: unknown,
 ): "connect" | "reconnect" | null {
 	switch (errorCode(error)) {
@@ -337,21 +353,72 @@ export function googleDriveConnectNeeded(
 	}
 }
 
-/** The connect flows a document folder can be read with. */
-type DocumentFolderAccount = "MICROSOFT_GRAPH" | "GOOGLE_DRIVE";
-
-/** The connect flow that reads a folder of this provider. */
-export function accountFor(provider: string): DocumentFolderAccount {
-	return provider === "googledrive" ? "GOOGLE_DRIVE" : "MICROSOFT_GRAPH";
+/**
+ * What a Dropbox refusal asks of the caller: to connect Dropbox. Dropbox has
+ * no reconnect-to-grant-access refusal. Null for any other refusal.
+ */
+function dropboxConnectNeeded(error: unknown): "connect" | null {
+	return errorCode(error) === "DROPBOX_NOT_CONNECTED" ? "connect" : null;
 }
 
 /**
- * Runs the Microsoft or Google Drive connect flow Settings → Integrations
- * uses, in a popup. Resolves once the popup reports success or is closed, so
- * the caller can try again and let the server say whether a connection now
- * exists; false when the popup reported a failure. Once `signal` aborts, as
- * when the calling screen goes away, it stops listening and resolves false;
- * the caller checks the signal before acting on the answer.
+ * What a refusal for a folder of this provider (or picker source) asks of the
+ * caller: to connect its account, to reconnect it, or nothing it can fix by
+ * connecting.
+ */
+export function connectNeeded(
+	provider: string,
+	error: unknown,
+): "connect" | "reconnect" | null {
+	switch (provider) {
+		case "googledrive":
+			return googleDriveConnectNeeded(error);
+		case "dropbox":
+			return dropboxConnectNeeded(error);
+		default:
+			return isMicrosoftNotConnected(error) ? "connect" : null;
+	}
+}
+
+/**
+ * A folder the caller's own account cannot open, which a Google Drive or
+ * Dropbox connect or reconnect refuses with a message for the folder's card.
+ */
+export function isFolderUnreadable(error: unknown): boolean {
+	const code = errorCode(error);
+	return (
+		code === "GOOGLE_DRIVE_FOLDER_UNREADABLE" ||
+		code === "DROPBOX_FOLDER_UNREADABLE"
+	);
+}
+
+/** The connect flows a document folder can be read with. */
+type DocumentFolderAccount = "MICROSOFT_GRAPH" | "GOOGLE_DRIVE" | "DROPBOX";
+
+/** The connect flow that reads a folder of this provider. */
+export function accountFor(provider: string): DocumentFolderAccount {
+	switch (provider) {
+		case "googledrive":
+			return "GOOGLE_DRIVE";
+		case "dropbox":
+			return "DROPBOX";
+		default:
+			return "MICROSOFT_GRAPH";
+	}
+}
+
+/**
+ * Runs the Microsoft, Google Drive or Dropbox connect flow Settings →
+ * Integrations uses, in a popup. Resolves once the popup reports success or
+ * is closed, so the caller can try again and let the server say whether a
+ * connection now exists; false when the popup reported a failure. Once
+ * `signal` aborts, as when the calling screen goes away, it stops listening
+ * and resolves false; the caller checks the signal before acting on the
+ * answer.
+ *
+ * The sign-in is marked as one for document folders, so it writes only the
+ * caller's own connection and never repoints the organization's knowledge
+ * connector.
  */
 export async function connectAccount(
 	account: DocumentFolderAccount,
@@ -367,6 +434,7 @@ export async function connectAccount(
 			window.location.search +
 			window.location.hash,
 		organizationId,
+		purpose: "document-folders",
 	});
 	if (signal?.aborted) {
 		return false;

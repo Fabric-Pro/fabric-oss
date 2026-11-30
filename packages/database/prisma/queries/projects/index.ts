@@ -107,6 +107,7 @@ export * from "./publishing-decisions";
 export * from "./publishing-draft-refusal";
 export * from "./publishing-draft-timeline";
 export * from "./publishing-drafts";
+export * from "./publishing-supporting-assets";
 export * from "./publishing-generation-actor";
 export * from "./publishing-last-run";
 export * from "./publishing-notification-delivery";

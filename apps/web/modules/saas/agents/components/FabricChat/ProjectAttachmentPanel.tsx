@@ -19,7 +19,7 @@ import { SearchInput } from "@ui/components/search-input";
 import { Skeleton } from "@ui/components/skeleton";
 import { cn } from "@ui/lib";
 import { Code2, FileText, FolderKanban, Layers, Search, X } from "lucide-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
 
 interface ProjectAttachmentPanelProps {
@@ -35,6 +35,7 @@ interface ProjectAttachmentPanelProps {
 	onProjectChange?: (projectId: string | null) => void;
 	/** Client-side selected project ID (for pre-conversation state) */
 	selectedProjectId?: string | null;
+	crossProjectPicker?: ReactNode;
 }
 
 export function ProjectAttachmentPanel({
@@ -42,6 +43,7 @@ export function ProjectAttachmentPanel({
 	organizationId: propOrgId,
 	onProjectChange,
 	selectedProjectId,
+	crossProjectPicker,
 }: ProjectAttachmentPanelProps) {
 	const queryClient = useQueryClient();
 	const organizationId = useEffectiveOrganizationId(propOrgId);
@@ -178,6 +180,7 @@ export function ProjectAttachmentPanel({
 
 	return (
 		<div className="p-3 space-y-4">
+			{crossProjectPicker}
 			{/* Attached Project Section */}
 			{attachedProject && (
 				<div>

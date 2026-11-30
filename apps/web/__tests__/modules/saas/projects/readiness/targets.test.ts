@@ -3,15 +3,13 @@
  * (Fizzy #2165, Checklist AC-4).
  *
  * The panel routes a gap to `target` — either a top-level project tab or a
- * Project Settings sub-tab. Both are plain string ids living in `apps/web`,
- * while the rules that name them live in `packages/api`, so nothing in the type
- * system connects the two. Rename a tab and the CTA silently becomes a link to
- * nowhere: `?tab=` ignores an unrecognised value by design, and the settings
- * event fires with a sub-tab nobody handles. Neither throws.
+ * Project Settings sub-tab. The rules name those destinations as strings,
+ * so the type system cannot catch a removed tab. If a tab is renamed,
+ * `?tab=` ignores the old id and the settings event cannot open the sub-tab.
  *
  * A test that asserts the click handler calls `router.push` cannot catch that —
- * it passes forever while pushing a dead id. This checks the ids themselves,
- * parsed from the live sources the same way the get-started drift test does.
+ * it passes forever while pushing a dead id. This checks the ids from the
+ * project tabs source and the shared settings catalog.
  */
 
 import { readFileSync } from "node:fs";
@@ -19,6 +17,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { READINESS_RULES } from "@repo/api/modules/projects/lib/readiness/registry";
 import { KNOWLEDGE_BASE_SOURCE_CATEGORIES } from "@repo/api/modules/projects/procedures/contexts/knowledge-base-category.types";
+import { PROJECT_SETTINGS_SECTIONS } from "@repo/config/project-settings";
 import { KNOWLEDGE_BASE_CATEGORY_OPTIONS } from "@saas/projects/lib/knowledge-base-categories";
 import { describe, expect, it } from "vitest";
 
@@ -28,9 +27,6 @@ const read = (rel: string) => readFileSync(path.resolve(repoRoot, rel), "utf8");
 
 const projectDetailsSource = read(
 	"apps/web/modules/saas/projects/lib/project-tabs.ts",
-);
-const settingsNavSource = read(
-	"apps/web/modules/saas/projects/components/ProjectSettingsNav.tsx",
 );
 
 /** Live top-level project tab ids, from `ProjectDetails`' `tabs` array. */
@@ -50,26 +46,17 @@ function liveProjectTabIds(): string[] {
 	return ids;
 }
 
-/** Live settings sub-tab ids, from the `SettingsTab` union. */
-function liveSettingsTabIds(): string[] {
-	const start = settingsNavSource.indexOf("export type SettingsTab =");
-	const end = settingsNavSource.indexOf(";", start);
-	return [
-		...settingsNavSource.slice(start, end).matchAll(/"([a-z-]+)"/g),
-	].map((m) => m[1]);
-}
-
 describe("readiness item targets", () => {
-	// Both extractors read source text, so a parsing change would make every
-	// assertion below pass vacuously. Pin a floor first.
-	it("the extractors actually find the live ids (guards itself)", () => {
+	it("finds the live project and settings tab IDs", () => {
 		expect(liveProjectTabIds().length).toBeGreaterThanOrEqual(15);
-		expect(liveSettingsTabIds().length).toBeGreaterThanOrEqual(8);
+		expect(PROJECT_SETTINGS_SECTIONS.length).toBeGreaterThanOrEqual(8);
 	});
 
 	it("every rule targets a project tab or settings sub-tab that still exists", () => {
 		const tabs = new Set(liveProjectTabIds());
-		const settingsTabs = new Set(liveSettingsTabIds());
+		const settingsTabs = new Set<string>(
+			PROJECT_SETTINGS_SECTIONS.map(({ id }) => id),
+		);
 
 		for (const rule of READINESS_RULES) {
 			if (rule.target.kind === "tab") {
@@ -80,7 +67,7 @@ describe("readiness item targets", () => {
 			} else {
 				expect(
 					settingsTabs.has(rule.target.subTab),
-					`readiness item "${rule.key}" targets settings sub-tab "${rule.target.subTab}", which is no longer in the SettingsTab union`,
+					`readiness item "${rule.key}" targets settings sub-tab "${rule.target.subTab}", which is no longer in the settings catalog`,
 				).toBe(true);
 			}
 		}

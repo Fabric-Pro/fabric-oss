@@ -50,6 +50,8 @@ type ParlumeSuggestionControls = {
 	projectId: string;
 	sessionId: string;
 	guestsPresent: boolean;
+	/** The session's mode lets Parlume speak, so a suggestion can be said. */
+	speaks: boolean;
 	/** The tag a "Say it" link in the meeting chat opened the page on. */
 	highlightTag: string | null;
 };
@@ -120,6 +122,7 @@ function SuggestionItem({
 					sessionId={controls.sessionId}
 					suggestionId={suggestion.id}
 					guestsPresent={controls.guestsPresent}
+					speaks={controls.speaks}
 				/>
 			)}
 		</li>

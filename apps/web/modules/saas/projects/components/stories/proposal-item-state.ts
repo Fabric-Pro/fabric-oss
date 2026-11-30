@@ -40,10 +40,12 @@ export const LOCKED_REASON_COPY: Record<
 	},
 };
 
-/** A single-item decision still in flight, for that row's spinner. */
+/** A single-item decision not answered yet, for that row's status. */
 export type PendingItemAction = {
 	changeIndex: number;
 	action: "approve" | "reject";
+	/** Waiting for the proposal to be back in review, or sent. */
+	state: "queued" | "running";
 };
 
 export type ProposalApplication = {

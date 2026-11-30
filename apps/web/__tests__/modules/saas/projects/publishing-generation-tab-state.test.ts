@@ -117,15 +117,10 @@ describe("normalizePostType", () => {
 		expect(normalizePostType("linkedin-update")).toBe("LINKEDIN_POST");
 	});
 
-	it("returns null for the content types this phase does not own", () => {
-		// 2A's schema keeps `type` a free string on purpose: FR32's supported set
-		// has nine types. #1988 brought Webinar / Demo Script into the owned set
-		// (Phase 2D-1) and then Newsletter Blurb (Phase 2D-2) — each has a
-		// describe block of its own below — leaving TWO, Video Walkthrough
-		// Script and AI-assisted Video Walkthrough, that this phase still does
-		// not own. Narrowing the schema to the enum would make the model drop
-		// them, so ignoring them here is the correct answer, not a gap.
-		expect(normalizePostType("Video Walkthrough Script")).toBeNull();
+	it("maps a text walkthrough and leaves media generation unrecognized", () => {
+		expect(normalizePostType("Video Walkthrough Script")).toBe(
+			"VIDEO_WALKTHROUGH_SCRIPT",
+		);
 		expect(normalizePostType("AI-assisted Video Walkthrough")).toBeNull();
 		expect(normalizePostType("")).toBeNull();
 	});

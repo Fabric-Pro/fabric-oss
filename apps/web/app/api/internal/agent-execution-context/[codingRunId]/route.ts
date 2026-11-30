@@ -10,7 +10,12 @@
  */
 
 import { createHash, timingSafeEqual } from "node:crypto";
-import { db, resolveModel, withInheritedSourceGuidance } from "@repo/database";
+import {
+	db,
+	findConfidentialTranscriptContextIds,
+	resolveModel,
+	withInheritedSourceGuidance,
+} from "@repo/database";
 import { DEFAULT_FABRIC_AI_MODEL } from "@repo/database/prisma/ai-model-catalog";
 import { contextMetaHeader } from "@repo/rag";
 import { type NextRequest, NextResponse } from "next/server";
@@ -222,11 +227,19 @@ export async function GET(
 			.split(/\W+/)
 			.filter((t) => t.length > 3);
 
-		const scored = contextRecords.map((ctx) => {
-			const text = ctx.content.toLowerCase();
-			const score = queryTerms.filter((t) => text.includes(t)).length;
-			return { ctx, score };
+		// A confidential series' transcript or a Parlume transcript never
+		// enters a prompt, as in project search.
+		const confidential = await findConfidentialTranscriptContextIds({
+			projectId: project.id,
+			contextIds: contextRecords.map((ctx) => ctx.id),
 		});
+		const scored = contextRecords
+			.filter((ctx) => !confidential.has(ctx.id))
+			.map((ctx) => {
+				const text = ctx.content.toLowerCase();
+				const score = queryTerms.filter((t) => text.includes(t)).length;
+				return { ctx, score };
+			});
 
 		const selected = scored
 			.filter(({ score }) => score > 0)

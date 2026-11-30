@@ -60,6 +60,16 @@ vi.mock("@repo/database", async (importOriginal) => {
 	};
 	return {
 		...actual,
+		db: {
+			projectRepositoryIntegration: {
+				findUnique: async () => ({
+					projectId: KEY.projectId,
+					repositoryUrl: REPOSITORY_URL,
+					provider: "GITHUB",
+					project: { organizationId: KEY.organizationId },
+				}),
+			},
+		},
 		setBackgroundJobStep: async (
 			key: Key,
 			step: string,
@@ -148,6 +158,11 @@ vi.mock("@repo/database", async (importOriginal) => {
 	};
 });
 
+vi.mock("@repo/integrations/repo-auth", async (original) => ({
+	...(await original<typeof import("@repo/integrations/repo-auth")>()),
+	resolveFreshRepoToken: async () => ({ token: "example-token" }),
+}));
+
 vi.mock("@repo/logs", () => ({
 	logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
@@ -215,15 +230,17 @@ const KEY = {
 	userId: "user-1",
 	organizationId: "org-1",
 };
+const REPOSITORY_URL = "https://github.com/example-org/example-repo";
 
 let seq = 0;
 
 /** Every Job Hub-writing activity, as one chain would run them. */
 async function runEveryActivity(owner: typeof OLD): Promise<void> {
 	const prepared = await run(prepareRepositoryActivity, {
-		repositoryUrl: "https://github.com/example-org/example-repo",
+		...KEY,
+		integrationId: KEY.repositoryIntegrationId,
+		repositoryUrl: REPOSITORY_URL,
 		branch: "main",
-		token: "example-token",
 		provider: "GITHUB",
 		workflowRunId: `fence-test-${process.pid}-${seq++}`,
 		owner,

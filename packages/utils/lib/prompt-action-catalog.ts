@@ -51,9 +51,11 @@ import { PUBLISHING_SHORT_POST_AGENT_KEY } from "./publishing-short-post-prompt"
 import { PUBLISHING_STAKEHOLDER_EMAIL_AGENT_KEY } from "./publishing-stakeholder-email-prompt";
 import { PUBLISHING_TOPIC_SUGGESTION_AGENT_KEY } from "./publishing-suggestion-prompt";
 import { PUBLISHING_WEBINAR_SCRIPT_AGENT_KEY } from "./publishing-webinar-script-prompt";
+import { PUBLISHING_WALKTHROUGH_SCRIPT_AGENT_KEY } from "./publishing-walkthrough-script";
 import { RECURRING_ERROR_BUG_PROMPT_AGENT_KEY } from "./recurring-error-bug-prompt";
 import { REPORT_PARAMETER_DEFAULTS_PROMPT_AGENT_KEY } from "./report-parameter-defaults-prompt";
 import { REPORT_SAMPLE_PROMPT_AGENT_KEY } from "./report-sample-prompt";
+import { ROADMAP_SEARCH_PROMPT_AGENT_KEY } from "./roadmap-search-prompt";
 import { TIME_SUGGESTION_PROMPT_AGENT_KEY } from "./time-suggestion-prompt";
 
 export type PromptStoryKind = "FEATURE" | "BUG" | "INITIATIVE" | null;
@@ -159,7 +161,7 @@ export const PROMPT_FEATURE_TYPES = {
 	ROADMAP: {
 		label: "Roadmap",
 		description:
-			"Re-prioritising features and bugs across the roadmap's priority bands.",
+			"Re-prioritising features and bugs across the roadmap's priority bands, and searching the roadmap with AI.",
 	},
 	WORK_ITEMS: {
 		label: "Work Items",
@@ -342,6 +344,16 @@ export const PROMPT_AGENT_TARGETS: readonly PromptAgentTarget[] = [
 		// The single-item variant of the above.
 		key: "priority_reprioritization_single",
 		label: "Priority Reprioritization — single item",
+		featureType: "ROADMAP",
+		actions: nonStage("GENERAL"),
+	},
+	{
+		// The roadmap's AI search thread. Editing it changes how readily the
+		// search asks a clarifying question and how it ranks title matches and
+		// recent items. Which items it may pick from, the output fields and the
+		// fencing of work-item text as untrusted data are decided code-side.
+		key: ROADMAP_SEARCH_PROMPT_AGENT_KEY,
+		label: "Roadmap AI Search",
 		featureType: "ROADMAP",
 		actions: nonStage("GENERAL"),
 	},
@@ -816,6 +828,12 @@ export const PROMPT_AGENT_TARGETS: readonly PromptAgentTarget[] = [
 		// appended code-side.
 		key: PUBLISHING_NEWSLETTER_BLURB_AGENT_KEY,
 		label: "Topic Newsletter Blurb",
+		featureType: "PUBLISHING",
+		actions: nonStage("GENERAL"),
+	},
+	{
+		key: PUBLISHING_WALKTHROUGH_SCRIPT_AGENT_KEY,
+		label: "Topic Video Walkthrough Script",
 		featureType: "PUBLISHING",
 		actions: nonStage("GENERAL"),
 	},

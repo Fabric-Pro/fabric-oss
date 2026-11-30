@@ -1,12 +1,13 @@
 {
 	"$schema": "https://unpkg.com/knip@6/schema.json",
-	"ignoreBinaries": ["fabric-kanban"],
+	"ignoreBinaries": ["fabric-kanban", "helm"],
 	"ignore": [".claude/**", ".agents/**", "ag-ui-demo/**"],
 	"workspaces": {
 		".": {
 			"entry": [
 				"scripts/*.{js,mjs,ts}",
 				"scripts/__tests__/*.test.mjs",
+				"deploy/helm/fabric/files/*.cjs",
 				"tooling/docs-screenshots/render.mjs",
 				"tooling/identifier-guard/__tests__/*.test.mjs",
 				"tooling/pr-review-checks/__tests__/*.test.mjs",
@@ -108,9 +109,11 @@
 				"components/ai-elements/queue.tsx",
 				"content-collections.ts",
 				"modules/i18n/request.ts",
+				"playwright.feature-flag-retention.config.ts",
 				"playwright.qa-2104.config.ts",
 				"playwright.report-live.config.ts",
-				"tests/*.setup.ts"
+				"tests/*.setup.ts",
+				"tests/e2e/admin-feature-flags/retention.acceptance.ts"
 			],
 			"ignoreDependencies": [
 				"sharp",

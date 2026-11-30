@@ -20,13 +20,12 @@ export class SlackFederatedConnector extends FederatedConnector {
 		options: FederatedSearchOptions,
 	): Promise<FederatedSearchResult[]> {
 		const { query, config, maxResults = 10 } = options;
-		// Prefer user token for search.messages (requires user-scoped search:read)
-		const token =
-			config.credentials.userAccessToken ||
-			config.credentials.accessToken;
+		const token = config.credentials.userAccessToken;
 
 		if (!token) {
-			throw new Error("Slack access token required for federated search");
+			throw new Error(
+				"Slack user access token required for federated search",
+			);
 		}
 
 		// Use Slack's search.messages API for real-time search

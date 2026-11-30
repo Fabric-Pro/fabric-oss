@@ -35,7 +35,7 @@ vi.mock("../../../../orpc/procedures", () => {
 	return {
 		tenantProtectedProcedure: chainable,
 		Permissions: new Proxy({}, { get: (_t, p) => String(p) }),
-		requirePermission: () => (c: unknown) => c,
+		requireInputOrgPermission: () => (c: unknown) => c,
 		// The real resolver's rule for the organization a request names (the
 		// input's, else the session's; an explicit null suppresses the session
 		// fallback; none refused when required). Membership and role are
@@ -170,7 +170,7 @@ describe("linkWorkflow — GitLab", () => {
 		expect(written).toMatchObject({
 			provider: "GITLAB",
 			status: "CONNECTED",
-			config: {},
+			config: { includeIssues: true, includeMergeRequests: true },
 		});
 		expect(written.accessToken).toBeUndefined();
 		expect(written.refreshToken).toBeUndefined();
@@ -198,12 +198,13 @@ describe("linkWorkflow — GitLab", () => {
 	});
 });
 
-describe("linkWorkflow — other providers keep the token copy", () => {
-	it("copies the GitHub workflow token as before", async () => {
+describe("linkWorkflow — OAuth credential storage", () => {
+	it("binds GitHub to the caller’s account-level sign-in without copying credentials", async () => {
 		vi.clearAllMocks();
 		vi.mocked(db.workflowIntegration.findFirst).mockResolvedValue({
 			credentials: JSON.stringify({ access_token: "gh-token" }),
-			settings: { login: "example" },
+			id: "example-sign-in",
+			settings: { login: "example", githubUserId: 123 },
 		} as any);
 		vi.mocked(getDataConnectionByProvider).mockResolvedValue(null);
 		vi.mocked(createDataConnection).mockImplementation(
@@ -222,9 +223,187 @@ describe("linkWorkflow — other providers keep the token copy", () => {
 		expect(createDataConnection).toHaveBeenCalledWith(
 			expect.objectContaining({
 				provider: "GITHUB",
-				accessToken: "gh-token",
+				signIn: {
+					boundWorkflowIntegrationId: "example-sign-in",
+					boundProviderAccountId: "123",
+				},
+			}),
+		);
+		expect(createDataConnection).toHaveBeenCalledWith(
+			expect.not.objectContaining({ accessToken: expect.anything() }),
+		);
+		expect(db.workflowIntegration.findFirst).toHaveBeenCalledWith(
+			expect.objectContaining({
+				where: expect.objectContaining({
+					userId: "user-1",
+					organizationId: "org-1",
+					workflowId: null,
+				}),
 			}),
 		);
 		expect(findUsableGitLabConnection).not.toHaveBeenCalled();
 	});
+
+	it("keeps legacy copying for a provider outside the bound sign-in list", async () => {
+		vi.clearAllMocks();
+		vi.mocked(db.workflowIntegration.findFirst).mockResolvedValue({
+			credentials: JSON.stringify({
+				access_token: "example-legacy-access",
+			}),
+			settings: {},
+		} as Awaited<ReturnType<typeof db.workflowIntegration.findFirst>>);
+		vi.mocked(getDataConnectionByProvider).mockResolvedValue(null);
+		await handlers.link({
+			input: {
+				provider: "ASANA",
+				name: "Example Asana connection",
+				organizationId: "org-1",
+			},
+			context,
+		});
+		const written = vi.mocked(createDataConnection).mock.calls[0]?.[0];
+		expect(written).toMatchObject({
+			provider: "ASANA",
+			accessToken: "example-legacy-access",
+		});
+		expect(written).not.toHaveProperty("signIn");
+	});
+});
+
+describe("linkWorkflow — provider config", () => {
+	function link(provider: string, config?: Record<string, unknown>) {
+		return handlers.link({
+			input: {
+				provider,
+				name: "Example connection",
+				organizationId: "org-1",
+				config,
+			},
+			context,
+		});
+	}
+
+	function seedWorkflowGrant(settings: Record<string, unknown>) {
+		vi.mocked(db.workflowIntegration.findFirst).mockResolvedValue({
+			credentials: JSON.stringify({ access_token: "example-token" }),
+			id: "example-sign-in",
+			settings: { oderId: "123", ...settings },
+		} as Awaited<ReturnType<typeof db.workflowIntegration.findFirst>>);
+	}
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		seedWorkflowGrant({});
+		vi.mocked(updateDataConnection).mockResolvedValue({ count: 1 });
+		vi.mocked(getDataConnectionByProvider).mockResolvedValue(null);
+		vi.mocked(createDataConnection).mockImplementation(
+			async (input) =>
+				({ id: "conn-new", ...input }) as Awaited<
+					ReturnType<typeof createDataConnection>
+				>,
+		);
+	});
+
+	it.each([
+		["GMAIL", { labelIds: ["INBOX"], includeSpamTrash: false }],
+		[
+			"GITHUB",
+			{
+				owner: "example-account",
+				includeIssues: true,
+				includePullRequests: true,
+				includeDiscussions: false,
+				includeCode: false,
+			},
+		],
+		[
+			"MICROSOFT_365",
+			{
+				includeSharePoint: true,
+				includeOneDrive: true,
+				includeTeams: false,
+			},
+		],
+		["GOOGLE_DRIVE", { includeSharedDrives: true }],
+	])(
+		"creates %s with the OAuth setup defaults when config is omitted",
+		async (provider, defaults) => {
+			if (provider === "GITHUB") {
+				seedWorkflowGrant({ login: "example-account" });
+			}
+			await link(provider);
+
+			expect(createDataConnection).toHaveBeenCalledExactlyOnceWith(
+				expect.objectContaining({ provider, config: defaults }),
+			);
+		},
+	);
+
+	it("uses githubLogin from a dedicated GitHub sign-in", async () => {
+		seedWorkflowGrant({ githubLogin: "dedicated-account" });
+
+		await link("GITHUB");
+
+		expect(createDataConnection).toHaveBeenCalledWith(
+			expect.objectContaining({
+				config: expect.objectContaining({ owner: "dedicated-account" }),
+			}),
+		);
+	});
+
+	it.each([{}, { login: " ", githubLogin: "" }])(
+		"refuses default GitHub creation without a known login (%j)",
+		async (settings) => {
+			seedWorkflowGrant(settings);
+			await expect(link("GITHUB")).rejects.toMatchObject({
+				code: "BAD_REQUEST",
+			});
+			expect(createDataConnection).not.toHaveBeenCalled();
+		},
+	);
+
+	it("accepts explicit config instead of defaults on create", async () => {
+		seedWorkflowGrant({});
+		await link("GITHUB", { owner: "selected-owner" });
+
+		expect(createDataConnection).toHaveBeenCalledWith(
+			expect.objectContaining({ config: { owner: "selected-owner" } }),
+		);
+	});
+
+	it.each([undefined, {}, { labelIds: ["IMPORTANT"] }])(
+		"relinks without resetting stored config when config is %j",
+		async (config) => {
+			const existing = {
+				id: "conn-existing",
+				provider: "GMAIL",
+				config: { labelIds: ["STARRED"] },
+			};
+			vi.mocked(getDataConnectionByProvider).mockResolvedValue(
+				existing as Awaited<
+					ReturnType<typeof getDataConnectionByProvider>
+				>,
+			);
+
+			await link("GMAIL", config);
+
+			expect(updateDataConnection).toHaveBeenCalledExactlyOnceWith({
+				id: existing.id,
+				userId: "user-1",
+				organizationId: "org-1",
+				signIn: {
+					boundWorkflowIntegrationId: "example-sign-in",
+					boundProviderAccountId: "123",
+				},
+				expectedSignInId: null,
+				data: {
+					name: "Example connection",
+					status: "CONNECTED",
+					lastSyncError: null,
+					...(config !== undefined && { config }),
+				},
+			});
+			expect(createDataConnection).not.toHaveBeenCalled();
+		},
+	);
 });

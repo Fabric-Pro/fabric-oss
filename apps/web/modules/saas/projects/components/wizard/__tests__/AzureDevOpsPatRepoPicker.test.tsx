@@ -432,4 +432,155 @@ describe("AzureDevOpsPatRepoPicker", () => {
 			),
 		).toBeInTheDocument();
 	});
+
+	it("sends each repository's own roleTag to connect when projectId is present", async () => {
+		listReposMock.mockResolvedValue(GROUPED_RESULT);
+		connectMock.mockResolvedValue({
+			integration: { id: "int_1" },
+			success: true,
+		});
+		const onConfirm = vi.fn();
+		const user = userEvent.setup();
+
+		render(
+			<AzureDevOpsPatRepoPicker
+				open
+				projectId="proj_1"
+				withDescriptions
+				onOpenChange={vi.fn()}
+				onConfirm={onConfirm}
+			/>,
+		);
+
+		await connectWith(user);
+		await user.click(await screen.findByLabelText("Select api"));
+		await user.click(screen.getByLabelText("Select web"));
+
+		await user.type(
+			screen.getByLabelText("Role tag for Platform/api"),
+			"Legacy",
+		);
+		await user.type(
+			screen.getByLabelText("Description for Platform/api"),
+			"Legacy billing API",
+		);
+		await user.type(
+			screen.getByLabelText("Role tag for Platform/web"),
+			"New",
+		);
+
+		await user.click(screen.getByRole("button", { name: /add 2 repos/i }));
+
+		await waitFor(() => {
+			expect(connectMock).toHaveBeenCalledTimes(2);
+		});
+		expect(connectMock).toHaveBeenCalledWith(
+			expect.objectContaining({
+				repositoryName: "api",
+				roleTag: "Legacy",
+				description: "Legacy billing API",
+			}),
+		);
+		expect(connectMock).toHaveBeenCalledWith(
+			expect.objectContaining({
+				repositoryName: "web",
+				roleTag: "New",
+			}),
+		);
+	});
+
+	it("reports a CONFLICT whose message mentions role tag as a failure instead of already connected", async () => {
+		listReposMock.mockResolvedValue(GROUPED_RESULT);
+		const tagConflict = Object.assign(
+			new Error(
+				'The role tag "Legacy" is already assigned to example-org/other',
+			),
+			{ code: "CONFLICT" },
+		);
+		connectMock.mockRejectedValueOnce(tagConflict);
+		const onConfirm = vi.fn();
+		const user = userEvent.setup();
+
+		render(
+			<AzureDevOpsPatRepoPicker
+				open
+				projectId="proj_1"
+				withDescriptions
+				onOpenChange={vi.fn()}
+				onConfirm={onConfirm}
+			/>,
+		);
+
+		await connectWith(user);
+		await user.click(await screen.findByLabelText("Select api"));
+		await user.type(
+			screen.getByLabelText("Role tag for Platform/api"),
+			"Legacy",
+		);
+		await user.click(screen.getByRole("button", { name: /add 1 repo/i }));
+
+		expect(
+			await screen.findByText(/Could not connect: api \(.*role tag/i),
+		).toBeInTheDocument();
+		expect(onConfirm).not.toHaveBeenCalled();
+	});
+
+	it("keeps an already-connected initialRepo with its tag when reopening to add another repository", async () => {
+		listReposMock.mockResolvedValue(GROUPED_RESULT);
+		connectMock
+			.mockRejectedValueOnce({
+				code: "CONFLICT",
+				message: "Repository is already connected to this project",
+			})
+			.mockResolvedValueOnce({
+				integration: { id: "int_2" },
+				success: true,
+			});
+		const onConfirm = vi.fn();
+		const onOpenChange = vi.fn();
+		const user = userEvent.setup();
+
+		render(
+			<AzureDevOpsPatRepoPicker
+				open
+				projectId="proj_1"
+				initialRepos={[makeRepo("api", "Platform", { roleTag: "api" })]}
+				withDescriptions
+				onOpenChange={onOpenChange}
+				onConfirm={onConfirm}
+			/>,
+		);
+
+		await connectWith(user);
+		const apiTagInput = await screen.findByLabelText(
+			"Role tag for Platform/api",
+		);
+		expect(apiTagInput).toHaveValue("api");
+		expect(apiTagInput).toHaveAttribute("readonly");
+		expect(apiTagInput).toHaveAccessibleDescription(
+			"Connected. Change the tag and description in Project Settings.",
+		);
+		expect(
+			screen.getByText(
+				"Connected. Change the tag and description in Project Settings.",
+			),
+		).toBeInTheDocument();
+		expect(
+			screen.getByLabelText("Description for Platform/api"),
+		).toHaveAttribute("readonly");
+
+		await user.click(screen.getByLabelText("Select web"));
+		await user.click(screen.getByRole("button", { name: /add 2 repos/i }));
+
+		await waitFor(() => {
+			expect(onConfirm).toHaveBeenCalledTimes(1);
+		});
+		const [emittedRepos] = onConfirm.mock.calls[0];
+		expect(emittedRepos).toEqual([
+			expect.objectContaining({ name: "api", roleTag: "api" }),
+			expect.objectContaining({ name: "web", roleTag: undefined }),
+		]);
+		expect(screen.queryByText(/could not connect/i)).toBeNull();
+		expect(onOpenChange).toHaveBeenCalledWith(false);
+	});
 });

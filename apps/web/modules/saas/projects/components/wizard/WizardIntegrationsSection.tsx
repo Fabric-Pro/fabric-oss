@@ -43,6 +43,7 @@ import {
 } from "./AzureDevOpsPatRepoPicker";
 import { type GitHubRepo, GitHubRepoPicker } from "./GitHubRepoPicker";
 import { type GitLabProject, GitLabProjectPicker } from "./GitLabProjectPicker";
+import { collectRoleTags, duplicateRoleTags } from "./role-tags";
 
 // Types for integration selections.
 //
@@ -150,6 +151,17 @@ export function WizardIntegrationsSection({
 	const [githubDialogOpen, setGithubDialogOpen] = useState(false);
 	const [gitlabDialogOpen, setGitlabDialogOpen] = useState(false);
 	const [azureDevOpsDialogOpen, setAzureDevOpsDialogOpen] = useState(false);
+
+	const githubTags = collectRoleTags(selectedGitHubRepos);
+	const gitlabTags = collectRoleTags(selectedGitLabRepos);
+	const adoTags = collectRoleTags(selectedAzureDevOpsRepos);
+
+	const allTags = [...githubTags, ...gitlabTags, ...adoTags];
+	const dupes = duplicateRoleTags(allTags);
+	const duplicateTagLabel =
+		dupes.size > 0
+			? allTags.find((t) => dupes.has(t.toLowerCase()))
+			: undefined;
 
 	return (
 		<div className="space-y-4">
@@ -443,6 +455,15 @@ export function WizardIntegrationsSection({
 				)}
 			</div>
 
+			<div aria-live="polite">
+				{duplicateTagLabel && (
+					<p className="text-xs text-destructive">
+						Two repositories share the tag &ldquo;
+						{duplicateTagLabel}&rdquo;. Give each a different tag.
+					</p>
+				)}
+			</div>
+
 			{/* GitHub repo picker */}
 			{onGitHubReposChange && (
 				<GitHubRepoPicker
@@ -450,6 +471,8 @@ export function WizardIntegrationsSection({
 					onOpenChange={setGithubDialogOpen}
 					organizationId={organizationId}
 					initialRepos={selectedGitHubRepos ?? []}
+					otherTags={[...gitlabTags, ...adoTags]}
+					withDescriptions
 					onConfirm={(repos) => onGitHubReposChange(repos)}
 					projectId={projectId}
 				/>
@@ -462,6 +485,8 @@ export function WizardIntegrationsSection({
 					onOpenChange={setGitlabDialogOpen}
 					organizationId={organizationId}
 					initialRepos={selectedGitLabRepos ?? []}
+					otherTags={[...githubTags, ...adoTags]}
+					withDescriptions
 					onConfirm={(repos) => onGitLabReposChange(repos)}
 					projectId={projectId}
 				/>
@@ -477,6 +502,8 @@ export function WizardIntegrationsSection({
 					onOpenChange={setAzureDevOpsDialogOpen}
 					organizationId={organizationId}
 					initialRepos={selectedAzureDevOpsRepos ?? []}
+					otherTags={[...githubTags, ...gitlabTags]}
+					withDescriptions
 					onConfirm={(repos, creds) =>
 						onAzureDevOpsReposChange(repos, creds)
 					}

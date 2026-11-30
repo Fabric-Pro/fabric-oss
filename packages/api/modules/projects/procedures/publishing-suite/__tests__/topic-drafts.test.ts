@@ -31,6 +31,7 @@ const postTypeMocks = vi.hoisted(() => ({
 		"STAKEHOLDER_EMAIL",
 		"WEBINAR_SCRIPT",
 		"NEWSLETTER_BLURB",
+		"VIDEO_WALKTHROUGH_SCRIPT",
 	],
 }));
 vi.mock("@repo/database", () => ({

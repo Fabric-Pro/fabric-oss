@@ -1,5 +1,9 @@
 import { ORPCError } from "@orpc/server";
-import { db } from "@repo/database";
+import {
+	db,
+	PARLUME_TRANSCRIPT_RETENTION_DAYS,
+	PARLUME_TRANSCRIPT_RETENTION_MIN_DAYS,
+} from "@repo/database";
 import { encryptApiKey } from "@repo/utils";
 import { z } from "zod";
 import { recordAuditFromRequest } from "../../../lib/audit";
@@ -70,6 +74,12 @@ export const updateParlumeSettings = tenantProtectedProcedure
 			teamsLoginGroup: z.string().max(120).nullable().optional(),
 			realtimeDeployment: z.string().max(64).nullable().optional(),
 			guestPolicy: guestPolicySchema.optional(),
+			transcriptRetentionDays: z
+				.number()
+				.int()
+				.min(PARLUME_TRANSCRIPT_RETENTION_MIN_DAYS)
+				.max(PARLUME_TRANSCRIPT_RETENTION_DAYS)
+				.optional(),
 			channelIntegrationId: z.string().max(128).nullable().optional(),
 		}),
 	)
@@ -230,6 +240,9 @@ export const updateParlumeSettings = tenantProtectedProcedure
 				? {}
 				: { realtimeDeployment: deployment }),
 			...(input.guestPolicy ? { guestPolicy: input.guestPolicy } : {}),
+			...(input.transcriptRetentionDays === undefined
+				? {}
+				: { transcriptRetentionDays: input.transcriptRetentionDays }),
 			...(channelIntegrationId === undefined
 				? {}
 				: { channelIntegrationId }),
@@ -271,6 +284,10 @@ export const updateParlumeSettings = tenantProtectedProcedure
 						: deployment !== null,
 				guestPolicy:
 					input.guestPolicy ?? stored?.guestPolicy ?? "NOTES_ONLY",
+				transcriptRetentionDays:
+					input.transcriptRetentionDays ??
+					stored?.transcriptRetentionDays ??
+					PARLUME_TRANSCRIPT_RETENTION_DAYS,
 			},
 		});
 

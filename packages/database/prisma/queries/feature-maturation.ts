@@ -595,14 +595,16 @@ export interface DecisionLogThread {
 
 export interface ListDecisionLogThreadsInput {
 	tenantFilter: MaturationTenantFilter;
-	userStoryId: string /**
+	userStoryId: string;
+	projectId: string;
+	/**
 	 * Drop answer turns that a later amendment superseded (#1910).
 	 *
 	 * Default `false` keeps every turn, which is what the Decisions tab needs — it
 	 * renders the superseded answer as collapsed history. Pass `true` from any AI
 	 * surface: a retracted answer handed to a model reads as a second, equally
 	 * authoritative decision for the same question.
-	 */;
+	 */
 	excludeSuperseded?: boolean;
 }
 
@@ -615,12 +617,14 @@ export interface ListDecisionLogThreadsInput {
 export async function listDecisionLogThreads({
 	tenantFilter,
 	userStoryId,
+	projectId,
 	excludeSuperseded = false,
 }: ListDecisionLogThreadsInput): Promise<DecisionLogThread[]> {
 	const rows = await db.decisionLogEntry.findMany({
 		where: {
 			...buildDecisionLogTenantWhere(tenantFilter),
 			userStoryId,
+			story: { projectId },
 			deletedAt: null,
 		},
 		orderBy: { createdAt: "asc" },

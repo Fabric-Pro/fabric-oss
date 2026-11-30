@@ -13,7 +13,10 @@ import {
 	tenantProtectedProcedure,
 } from "../../../orpc/procedures";
 import { projectsWithPermission } from "../lib/project-access";
-import { serializeTimeSuggestion } from "../lib/suggestions";
+import {
+	loadMeetingSubjects,
+	serializeTimeSuggestion,
+} from "../lib/suggestions";
 
 export const listTimeSuggestionsInputSchema = z.object({
 	organizationId: z.string().min(1).max(INPUT_BOUNDS.name),
@@ -40,7 +43,7 @@ export const listTimeSuggestionsProcedure = tenantProtectedProcedure
 		tags: ["Time tracking"],
 		summary: "List the caller's time suggestions",
 		description:
-			"The caller's own pending, unexpired time suggestions on projects they can log time on now, each with the project's current start/stop and billable defaults and a count of its evidence per kind.",
+			"The caller's own pending, unexpired time suggestions on projects they can log time on now, each with the project's current start/stop and billable defaults, a count of its evidence per kind, and its meetings with their times, the source of their length and the subject of their linked series on the same project.",
 	})
 	.input(listTimeSuggestionsInputSchema)
 	.handler(async ({ input, context }) => {
@@ -82,11 +85,15 @@ export const listTimeSuggestionsProcedure = tenantProtectedProcedure
 			),
 		);
 
+		const listed = suggestions.filter((suggestion) =>
+			policies.has(suggestion.projectId),
+		);
+		const subjects = await loadMeetingSubjects(organizationId, listed);
 		return {
-			suggestions: suggestions.flatMap((suggestion) => {
+			suggestions: listed.flatMap((suggestion) => {
 				const policy = policies.get(suggestion.projectId);
 				return policy
-					? [serializeTimeSuggestion(suggestion, policy)]
+					? [serializeTimeSuggestion(suggestion, policy, subjects)]
 					: [];
 			}),
 		};

@@ -441,15 +441,16 @@ export function layOutPdfTable(
  * Much faster than creating an HTMLImageElement (avoids full decode).
  * Returns { width, height } or null if parsing fails.
  */
-function readImageDimensions(
+export function readImageDimensions(
 	dataUrl: string,
+	headerCharacters = 400,
 ): { width: number; height: number } | null {
 	try {
 		const base64 = dataUrl.split(",")[1];
 		if (!base64) {
 			return null;
 		}
-		const binary = atob(base64.slice(0, 400)); // only need first bytes
+		const binary = atob(base64.slice(0, headerCharacters));
 		const bytes = new Uint8Array(binary.length);
 		for (let i = 0; i < binary.length; i++) {
 			bytes[i] = binary.charCodeAt(i);
@@ -501,24 +502,37 @@ function readImageDimensions(
 			}
 		}
 
-		// WebP: RIFF header, VP8 chunk
-		if (
-			bytes[0] === 0x52 &&
-			bytes[1] === 0x49 && // "RI"
-			bytes[8] === 0x57 &&
-			bytes[9] === 0x45 // "WE"
-		) {
-			// VP8 lossy
-			if (
-				bytes[12] === 0x56 &&
-				bytes[13] === 0x50 &&
-				bytes[14] === 0x38 &&
-				bytes[15] === 0x20
-			) {
-				const w = (bytes[26] | (bytes[27] << 8)) & 0x3fff;
-				const h = (bytes[28] | (bytes[29] << 8)) & 0x3fff;
-				if (w > 0 && h > 0) {
-					return { width: w, height: h };
+		if (binary.startsWith("RIFF") && binary.slice(8, 12) === "WEBP") {
+			switch (binary.slice(12, 16)) {
+				case "VP8 ": {
+					if (bytes.length < 30) {
+						return null;
+					}
+					const width = (bytes[26] | (bytes[27] << 8)) & 0x3fff;
+					const height = (bytes[28] | (bytes[29] << 8)) & 0x3fff;
+					return width > 0 && height > 0 ? { width, height } : null;
+				}
+				case "VP8L": {
+					if (bytes.length < 25 || bytes[20] !== 0x2f) {
+						return null;
+					}
+					const width = 1 + (bytes[21] | ((bytes[22] & 0x3f) << 8));
+					const height =
+						1 +
+						((bytes[22] >> 6) |
+							(bytes[23] << 2) |
+							((bytes[24] & 0x0f) << 10));
+					return { width, height };
+				}
+				case "VP8X": {
+					if (bytes.length < 30) {
+						return null;
+					}
+					const width =
+						1 + (bytes[24] | (bytes[25] << 8) | (bytes[26] << 16));
+					const height =
+						1 + (bytes[27] | (bytes[28] << 8) | (bytes[29] << 16));
+					return { width, height };
 				}
 			}
 		}

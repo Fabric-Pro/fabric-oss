@@ -42,6 +42,9 @@ export async function getDirectRepositoryState(input: {
 	if (state.availability !== "READY") {
 		return state;
 	}
+	if (state.source.repository.provider === "BITBUCKET") {
+		return { availability: "DISCONNECTED", readState: "DIRECT" };
+	}
 	const identity = repositoryIdentity({
 		provider: state.source.repository.provider,
 		repositoryUrl: state.source.repository.repositoryUrl,

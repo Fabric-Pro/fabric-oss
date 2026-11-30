@@ -62,6 +62,7 @@ type RepoSource = Awaited<
  */
 const PROVIDER_TAG: Record<RepoSource["provider"], string> = {
 	AZURE_DEVOPS: "azure-devops",
+	BITBUCKET: "bitbucket-pipelines",
 	GITHUB: "github-actions",
 	GITLAB: "gitlab-ci",
 };
@@ -283,6 +284,11 @@ function derivePlan(
 				},
 			};
 		}
+		case "BITBUCKET":
+			return {
+				ok: false,
+				error: "Pipeline results aren't supported for Bitbucket sources yet.",
+			};
 		default: {
 			// FR6: a connected source whose provider we don't fetch is surfaced as
 			// unsupported, never silently dropped. PROVIDER_TAG's enum typing already

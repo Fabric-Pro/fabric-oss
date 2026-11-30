@@ -16,6 +16,10 @@ import { db } from "@repo/database";
 // yet, and that instance loads whatever this file imports before answering.
 import { getTemporalClient } from "@repo/temporal/client";
 import { parseParlumeConfidentialRequest } from "@repo/utils/parlume-confidential";
+import {
+	PARLUME_MODE_REFUSALS,
+	parlumeModeAllows,
+} from "@repo/utils/parlume-mode";
 import { type NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import {
@@ -101,6 +105,7 @@ export async function POST(request: NextRequest) {
 		},
 		select: {
 			...confidentialRangeSelect,
+			mode: true,
 			activeTurnId: true,
 			voiceGeneration: true,
 			streamGeneration: true,
@@ -111,6 +116,23 @@ export async function POST(request: NextRequest) {
 	if (!session) {
 		return NextResponse.json({ accepted: false });
 	}
+	// A meeting Parlume only keeps notes in has no turns: its confidential
+	// command still applies from the request's segment. One where it may not
+	// speak answers in the chat, and its realtime voice never asks.
+	if (!parlumeModeAllows(session.mode, "answers")) {
+		return NextResponse.json(
+			{ error: PARLUME_MODE_REFUSALS.answers, mode: session.mode },
+			{ status: 403 },
+		);
+	}
+	const speaks = parlumeModeAllows(session.mode, "speech");
+	if (parsed.data.delivery === "realtime" && !speaks) {
+		return NextResponse.json(
+			{ error: PARLUME_MODE_REFUSALS.speech, mode: session.mode },
+			{ status: 403 },
+		);
+	}
+	const replyChannel = speaks ? parsed.data.replyChannel : "CHAT";
 	if (parsed.data.voiceGeneration < session.voiceGeneration) {
 		return NextResponse.json({ accepted: false });
 	}
@@ -169,7 +191,7 @@ export async function POST(request: NextRequest) {
 			speakerName: parsed.data.speakerName,
 			speakerId: parsed.data.speakerId,
 			voiceGeneration: parsed.data.voiceGeneration,
-			replyChannel: parsed.data.replyChannel,
+			replyChannel,
 		},
 		skipDuplicates: true,
 	});

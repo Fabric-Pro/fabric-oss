@@ -177,6 +177,7 @@ export async function readRepositoryBlobSizes(
 			case "AZURE_DEVOPS":
 				return await readAzureDevOpsBlobSizes(input);
 			case "GITLAB":
+			case "BITBUCKET":
 				return FAILED;
 			default: {
 				const unreachable: never = input.provider;

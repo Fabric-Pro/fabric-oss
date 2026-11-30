@@ -13,11 +13,12 @@ import {
 import { z } from "zod";
 import {
 	Permissions,
-	requirePermission,
+	requireInputOrgPermission,
 	resolveOrganizationId,
 	tenantProtectedProcedure,
 } from "../../../orpc/procedures";
 import { verifyOrganizationMembership } from "../../organizations/lib/membership";
+import { assertDataConnectionSchedulable } from "../lib/bound-sign-in";
 
 // Calculate next run time based on frequency
 function calculateNextRunAt(frequency: string): Date {
@@ -46,7 +47,11 @@ function calculateNextRunAt(frequency: string): Date {
  * Update sync schedule for a connection.
  */
 const updateScheduleProcedure = tenantProtectedProcedure
-	.use(requirePermission(Permissions.ORG_DATA_CONNECTIONS_MANAGE))
+	.use(
+		requireInputOrgPermission(Permissions.ORG_DATA_CONNECTIONS_MANAGE, {
+			requireOrganization: true,
+		}),
+	)
 	.route({
 		method: "PUT",
 		path: "/data-connections/:id/schedule",
@@ -96,6 +101,8 @@ const updateScheduleProcedure = tenantProtectedProcedure
 			});
 		}
 
+		assertDataConnectionSchedulable(connection);
+
 		// Validate cron expression if CUSTOM frequency
 		if (input.frequency === "CUSTOM" && !input.cronExpression) {
 			throw new ORPCError("BAD_REQUEST", {
@@ -123,7 +130,11 @@ const updateScheduleProcedure = tenantProtectedProcedure
  * Pause sync schedule.
  */
 const pauseScheduleProcedure = tenantProtectedProcedure
-	.use(requirePermission(Permissions.ORG_DATA_CONNECTIONS_MANAGE))
+	.use(
+		requireInputOrgPermission(Permissions.ORG_DATA_CONNECTIONS_MANAGE, {
+			requireOrganization: true,
+		}),
+	)
 	.route({
 		method: "POST",
 		path: "/data-connections/:id/schedule/pause",
@@ -190,7 +201,11 @@ const pauseScheduleProcedure = tenantProtectedProcedure
  * Resume sync schedule.
  */
 const resumeScheduleProcedure = tenantProtectedProcedure
-	.use(requirePermission(Permissions.ORG_DATA_CONNECTIONS_MANAGE))
+	.use(
+		requireInputOrgPermission(Permissions.ORG_DATA_CONNECTIONS_MANAGE, {
+			requireOrganization: true,
+		}),
+	)
 	.route({
 		method: "POST",
 		path: "/data-connections/:id/schedule/resume",
@@ -236,6 +251,8 @@ const resumeScheduleProcedure = tenantProtectedProcedure
 				message: "Connection not found",
 			});
 		}
+
+		assertDataConnectionSchedulable(connection);
 
 		if (!connection.schedules || connection.schedules.length === 0) {
 			throw new ORPCError("NOT_FOUND", {

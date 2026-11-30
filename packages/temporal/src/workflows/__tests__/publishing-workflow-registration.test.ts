@@ -62,6 +62,7 @@ const WORKFLOW_FILE_BY_POST_TYPE: Record<PublishingTopicPostType, string> = {
 	LINKEDIN_POST: "generate-publishing-linkedin-post.ts",
 	WEBINAR_SCRIPT: "generate-publishing-webinar-script.ts",
 	NEWSLETTER_BLURB: "generate-publishing-newsletter-blurb.ts",
+	VIDEO_WALKTHROUGH_SCRIPT: "generate-publishing-walkthrough-script.ts",
 };
 
 /**

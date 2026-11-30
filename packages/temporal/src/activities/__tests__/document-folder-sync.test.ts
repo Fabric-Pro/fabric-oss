@@ -1,6 +1,6 @@
 /**
- * Reading, confirming, deleting and importing OneDrive, SharePoint and
- * Google Drive document folders (Fizzy #2808).
+ * Reading, confirming, deleting and importing OneDrive, SharePoint, Google
+ * Drive and Dropbox document folders (Fizzy #2808).
  *
  * What these pin: a folder is read only with its reader's own connection,
  * while the feature is on, the reader may still add context and the project's
@@ -44,6 +44,10 @@ const mocks = vi.hoisted(() => ({
 	googleTree: vi.fn(),
 	googleLookup: vi.fn(),
 	googleDownload: vi.fn(),
+	dropboxDetails: vi.fn(),
+	dropboxTree: vi.fn(),
+	dropboxLookup: vi.fn(),
+	dropboxDownload: vi.fn(),
 }));
 
 vi.mock("@repo/database", () => ({
@@ -138,6 +142,23 @@ vi.mock("../../../../integrations/src/google/drive-folder", () => ({
 	downloadGoogleDriveFile: mocks.googleDownload,
 	listGoogleDriveFolderChildren: vi.fn(),
 	listGoogleDrivePlaces: vi.fn(),
+}));
+
+// Dropbox's reads and its token, below the real Dropbox adapter.
+vi.mock("../../../../integrations/src/dropbox/token", async () => ({
+	...(await vi.importActual<
+		typeof import("../../../../integrations/src/dropbox/connection-errors")
+	>("../../../../integrations/src/dropbox/connection-errors")),
+	getDropboxAccessToken: vi.fn(async () => "token"),
+}));
+
+vi.mock("../../../../integrations/src/dropbox/drive-folder", () => ({
+	getDropboxItemDetails: mocks.dropboxDetails,
+	listDropboxFolderTree: mocks.dropboxTree,
+	lookupDropboxItemsInFolder: mocks.dropboxLookup,
+	downloadDropboxFile: mocks.dropboxDownload,
+	getDropboxAccountRoot: vi.fn(),
+	listDropboxFolderChildren: vi.fn(),
 }));
 
 vi.mock("@repo/rag", () => ({
@@ -1721,6 +1742,338 @@ describe("Google Drive folders", () => {
 		expect(reconciled).toEqual([
 			{ folderId: "folder-1", files: ["drive-item-1"] },
 			{ folderId: "folder-g", files: ["gfile-1"] },
+		]);
+	});
+});
+
+describe("Dropbox folders", () => {
+	const DROPBOX_FOLDER = {
+		...FOLDER,
+		id: "folder-d",
+		provider: "dropbox",
+		driveId: "3235641",
+		itemId: "id:plans",
+		name: "Plans",
+		drivePath: "/Work/Plans",
+	};
+
+	const DROPBOX_ROOT = {
+		status: "ok",
+		item: {
+			id: "id:plans",
+			name: "Plans",
+			driveId: "3235641",
+			driveType: null,
+			provider: "dropbox",
+			isFolder: true,
+			webUrl: "https://www.dropbox.com/home/Work/Plans",
+			parentPath: "/Work",
+			drivePath: "/Work/Plans",
+		},
+	};
+
+	const DROPBOX_FILE = {
+		id: "id:brief",
+		name: "Brief.pdf",
+		relativePath: "Q3/Brief.pdf",
+		size: 2048,
+		mimeType: null,
+		quickXorHash: null,
+		lastModified: "2026-11-03T00:00:00.000Z",
+		contentVersion: "dropbox:0123abcd",
+	};
+
+	const readDropbox = () =>
+		readDocumentFolder({ folderId: "folder-d", passId: "pass-1" });
+
+	beforeEach(() => {
+		mocks.startRead.mockResolvedValue(DROPBOX_FOLDER);
+		mocks.folderFindUnique.mockResolvedValue({
+			...DROPBOX_FOLDER,
+			disconnectedAt: null,
+		});
+		mocks.dropboxDetails.mockResolvedValue(DROPBOX_ROOT);
+		mocks.dropboxTree.mockResolvedValue({
+			status: "complete",
+			files: [DROPBOX_FILE],
+		});
+	});
+
+	it("lists through the Dropbox adapter under the root namespace and records the root's path", async () => {
+		mocks.dropboxTree.mockResolvedValue({
+			status: "complete",
+			files: [
+				DROPBOX_FILE,
+				{
+					...DROPBOX_FILE,
+					id: "id:locked",
+					name: "Locked.pdf",
+					relativePath: "Locked.pdf",
+					contentVersion: "rev:015",
+					notDownloadable: true,
+				},
+			],
+		});
+
+		await expect(readDropbox()).resolves.toMatchObject({ complete: true });
+		expect(mocks.ownConnection).toHaveBeenCalledWith(
+			"DROPBOX",
+			"user-1",
+			"org-1",
+		);
+		expect(mocks.executeTool).not.toHaveBeenCalled();
+		expect(mocks.googleTree).not.toHaveBeenCalled();
+		expect(mocks.dropboxDetails).toHaveBeenCalledWith(expect.anything(), {
+			driveId: "3235641",
+			itemId: "id:plans",
+		});
+		expect(mocks.dropboxTree).toHaveBeenCalledWith(expect.anything(), {
+			driveId: "3235641",
+			itemId: "id:plans",
+			onProgress: expect.any(Function),
+		});
+		expect(mocks.reconcile).toHaveBeenCalledWith({
+			folderId: "folder-d",
+			passId: "pass-1",
+			readerEpoch: 3,
+			root: {
+				name: "Plans",
+				webUrl: "https://www.dropbox.com/home/Work/Plans",
+				drivePath: "/Work/Plans",
+			},
+			files: [
+				{
+					driveItemId: "id:brief",
+					name: "Brief.pdf",
+					relativePath: "Q3/Brief.pdf",
+					size: 2048,
+					mimeType: null,
+					lastModified: "2026-11-03T00:00:00.000Z",
+					contentVersion: "dropbox:0123abcd",
+				},
+				{
+					driveItemId: "id:locked",
+					name: "Locked.pdf",
+					relativePath: "Locked.pdf",
+					size: 2048,
+					mimeType: null,
+					lastModified: "2026-11-03T00:00:00.000Z",
+					contentVersion: "rev:015",
+					notDownloadable: true,
+				},
+			],
+			complete: true,
+		});
+	});
+
+	it("keeps the stored path when Dropbox reports the root without one", async () => {
+		mocks.dropboxDetails.mockResolvedValue({
+			...DROPBOX_ROOT,
+			item: {
+				...DROPBOX_ROOT.item,
+				webUrl: null,
+				parentPath: null,
+				drivePath: null,
+			},
+		});
+
+		await readDropbox();
+
+		expect(mocks.reconcile).toHaveBeenCalledWith(
+			expect.objectContaining({
+				root: expect.objectContaining({ drivePath: "/Work/Plans" }),
+			}),
+		);
+	});
+
+	it("records a root that Dropbox refuses with 422 as no access, and removes nothing", async () => {
+		const actual = await vi.importActual<
+			typeof import("../../../../integrations/src/dropbox/drive-folder")
+		>("../../../../integrations/src/dropbox/drive-folder");
+		mocks.dropboxDetails.mockImplementation(actual.getDropboxItemDetails);
+		const fetchMock = vi.fn(
+			async () =>
+				new Response(
+					JSON.stringify({
+						error_summary: "path_root/invalid_root/..",
+					}),
+					{
+						status: 422,
+						headers: { "Content-Type": "application/json" },
+					},
+				),
+		);
+		vi.stubGlobal("fetch", fetchMock);
+		try {
+			await expect(readDropbox()).resolves.toMatchObject({
+				complete: false,
+			});
+		} finally {
+			vi.unstubAllGlobals();
+		}
+
+		expect(fetchMock).toHaveBeenCalledWith(
+			"https://api.dropboxapi.com/2/files/get_metadata",
+			expect.anything(),
+		);
+		expect(mocks.dropboxTree).not.toHaveBeenCalled();
+		expect(mocks.reconcile).not.toHaveBeenCalled();
+		expect(mocks.tombstone).not.toHaveBeenCalled();
+		expect(mocks.finishRead).toHaveBeenCalledWith(
+			expect.objectContaining({ problemCode: "NO_ACCESS" }),
+		);
+	});
+
+	it("gives an expired Dropbox session the reconnect problem, and lists nothing", async () => {
+		const { DropboxTokenExpiredError } = await vi.importActual<
+			typeof import("../../../../integrations/src/dropbox/connection-errors")
+		>("../../../../integrations/src/dropbox/connection-errors");
+		mocks.dropboxDetails.mockRejectedValue(new DropboxTokenExpiredError());
+
+		await expect(readDropbox()).resolves.toMatchObject({ complete: false });
+		expect(mocks.reconcile).not.toHaveBeenCalled();
+		expect(mocks.finishRead).toHaveBeenCalledWith(
+			expect.objectContaining({ problemCode: "RECONNECT" }),
+		);
+	});
+
+	it("leaves a candidate whose Dropbox lookup did not answer", async () => {
+		mocks.dropboxLookup.mockResolvedValue({
+			items: [
+				{
+					itemId: "id:brief",
+					state: "unknown",
+					httpStatus: 403,
+					retryAfterSeconds: null,
+				},
+			],
+		});
+
+		await expect(
+			confirmDocumentFolderCandidates({
+				folderId: "folder-d",
+				candidates: [{ fileId: "file-d", driveItemId: "id:brief" }],
+			}),
+		).resolves.toEqual({ status: "skipped" });
+		expect(mocks.dropboxLookup).toHaveBeenCalledWith(expect.anything(), {
+			driveId: "3235641",
+			folderItemId: "id:plans",
+			itemIds: ["id:brief"],
+			onProgress: expect.any(Function),
+		});
+		expect(mocks.tombstone).not.toHaveBeenCalled();
+	});
+
+	it("skips a file Dropbox will not hand over as not downloadable, storing nothing", async () => {
+		mocks.claim.mockResolvedValue(true);
+		mocks.getFile.mockResolvedValue(
+			importFile({
+				driveItemId: "id:locked",
+				name: "Locked.pdf",
+				latestVersion: "rev:015",
+				folder: {
+					id: "folder-d",
+					provider: "dropbox",
+					driveId: "3235641",
+					userId: "user-1",
+					organizationId: "org-1",
+					disconnectedAt: null,
+				},
+			}),
+		);
+		mocks.dropboxDownload.mockResolvedValue({
+			status: "not_downloadable",
+			name: "Locked.pdf",
+		});
+
+		await expect(
+			importDocumentFolderFile({ fileId: "file-1" }),
+		).resolves.toEqual({ outcome: "done" });
+		expect(mocks.dropboxDownload).toHaveBeenCalledWith(expect.anything(), {
+			driveId: "3235641",
+			itemId: "id:locked",
+			maxBytes: 20 * 1024 * 1024,
+		});
+		expect(mocks.uploadFile).not.toHaveBeenCalled();
+		expect(mocks.createContext).not.toHaveBeenCalled();
+		expect(mocks.recordOutcome).toHaveBeenCalledWith({
+			fileId: "file-1",
+			contextId: null,
+			outcome: "SKIPPED",
+			skipCode: "NOT_DOWNLOADABLE",
+		});
+	});
+
+	it("reads a OneDrive, a Google and a Dropbox folder of one project each through its own drive", async () => {
+		const GOOGLE_FOLDER = {
+			...FOLDER,
+			id: "folder-g",
+			provider: "googledrive",
+			driveId: "root-g",
+			itemId: "gfolder-1",
+			drivePath: "/Briefs",
+		};
+		const folders: Record<string, unknown> = {
+			"folder-1": FOLDER,
+			"folder-g": GOOGLE_FOLDER,
+			"folder-d": DROPBOX_FOLDER,
+		};
+		mocks.startRead.mockImplementation(
+			async (input: { folderId: string }) => folders[input.folderId],
+		);
+		graph({
+			get_drive_item: ROOT,
+			list_drive_tree: { status: "complete", files: [TREE_FILE] },
+		});
+		mocks.googleDetails.mockResolvedValue({
+			status: "ok",
+			item: {
+				id: "gfolder-1",
+				name: "Briefs",
+				driveId: "root-g",
+				driveType: null,
+				provider: "googledrive",
+				isFolder: true,
+				webUrl: null,
+				parentPath: "/",
+				drivePath: "/Briefs",
+				ancestorIds: ["root-g"],
+			},
+		});
+		mocks.googleTree.mockResolvedValue({
+			status: "complete",
+			files: [{ ...TREE_FILE, id: "gfile-1" }],
+		});
+
+		for (const folderId of ["folder-1", "folder-g", "folder-d"]) {
+			await readDocumentFolder({ folderId, passId: "pass-1" });
+		}
+
+		expect(mocks.ownConnection.mock.calls.map((call) => call[0])).toEqual([
+			"MICROSOFT_GRAPH",
+			"GOOGLE_DRIVE",
+			"DROPBOX",
+		]);
+		expect(mocks.executeTool).toHaveBeenCalledWith(
+			"list_drive_tree",
+			expect.objectContaining({ driveId: "drive-1", itemId: "item-1" }),
+			"user-1",
+			"org-1",
+			"connection-1",
+			expect.anything(),
+		);
+		expect(mocks.googleTree).toHaveBeenCalledTimes(1);
+		expect(mocks.dropboxTree).toHaveBeenCalledTimes(1);
+		const reconciled = mocks.reconcile.mock.calls.map((call) => ({
+			folderId: call[0].folderId,
+			files: call[0].files.map(
+				(file: { driveItemId: string }) => file.driveItemId,
+			),
+		}));
+		expect(reconciled).toEqual([
+			{ folderId: "folder-1", files: ["drive-item-1"] },
+			{ folderId: "folder-g", files: ["gfile-1"] },
+			{ folderId: "folder-d", files: ["id:brief"] },
 		]);
 	});
 });

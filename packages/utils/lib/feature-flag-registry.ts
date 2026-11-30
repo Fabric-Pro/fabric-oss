@@ -34,6 +34,14 @@ export interface FeatureFlagDefinition {
 }
 
 export const FEATURE_FLAG_REGISTRY = {
+	FEATURE_FLAG_RETENTION: {
+		label: "Feature flag retention",
+		description:
+			"Shows cleanup prompts and disable warnings for long-lived feature flags.",
+		envVar: "FABRIC_FEATURE_FLAG_RETENTION",
+		default: false,
+		note: "Fabric keeps tracking deployment-wide overrides while this switch is off.",
+	},
 	OPENAPI_SPEC_CONTEXT: {
 		label: "OpenAPI/Swagger specs as project context",
 		description:
@@ -452,11 +460,20 @@ export const FEATURE_FLAG_REGISTRY = {
 	CLOUD_DRIVE_FOLDERS: {
 		label: "Cloud drive document folders",
 		description:
-			"Lets a project editor connect OneDrive and SharePoint folders, each with a description, whose files Fabric imports as project context and keeps in step with the drive.",
+			"Lets a project editor connect OneDrive, SharePoint and Google Drive folders, each with a description, whose files Fabric imports as project context and keeps in step with the drive.",
 		envVar: "FABRIC_FEATURE_CLOUD_DRIVE_FOLDERS",
 		default: false,
 		orgScopable: true,
 		note: "Fizzy #2808. One gate for the document folder entry points and their Get Started copy, the document folder procedures (which answer NOT_FOUND while it is off) and the document folder sync. Enable an organization only after the Temporal worker that registers documentFolderSyncWorkflow is live. Off, the sync's listing activity reports that nothing is due, so the workflow waits rather than ends, and turning it back on resumes reads; connected folders and imported files are kept. Transcript folders are unaffected. Resolve it in API code and activities, never in workflow code.",
+	},
+	CROSS_PROJECT_AI_CONTEXT: {
+		label: "Cross-project AI drafting",
+		description:
+			"Enables read-only drafting from two to six projects in the same organization in Fabric AI and Document Generator.",
+		envVar: null,
+		default: false,
+		orgScopable: true,
+		note: "Fizzy #2405. To enroll a test organization, open its Admin organization details, find Feature flags, and set Cross-project AI drafting to Enabled. The picker and draft route require an explicit organization override and ignore the deployment-wide value. The flag grants no project access.",
 	},
 } as const satisfies Record<string, FeatureFlagDefinition>;
 

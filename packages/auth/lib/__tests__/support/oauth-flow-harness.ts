@@ -147,7 +147,10 @@ export async function authorizeUrl(
 		response_type: "code",
 		client_id: clientId,
 		redirect_uri: REDIRECT_URI,
-		scope: (options.scopes ?? OAUTH_SCOPES).join(" "),
+		scope: (
+			options.scopes ??
+			OAUTH_SCOPES.filter((scope) => scope !== "dashboard:read")
+		).join(" "),
 		state: "state-example",
 	});
 	if (options.withChallenge !== false) {

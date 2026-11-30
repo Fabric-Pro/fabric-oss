@@ -215,12 +215,16 @@ export class ParlumeVoiceFloor<C, T> {
 		if (this.host.paused()) {
 			return "pause";
 		}
+		if (!this.host.speechAllowed()) {
+			return "mode";
+		}
 		return this.host.guestPresent() ? "guest" : null;
 	}
 
 	/**
 	 * The one gate every way of speaking checks, in both voices: the meeting
-	 * is open, Parlume is not paused, and no external guest is in.
+	 * is open, Parlume is not paused, its mode lets it speak, and no external
+	 * guest is in.
 	 */
 	maySpeak(): boolean {
 		return this.stopCause() === null;
@@ -250,11 +254,12 @@ export class ParlumeVoiceFloor<C, T> {
 
 	/**
 	 * The join notice tells everyone, guests included, that an AI assistant
-	 * transcribes the meeting, so only the cap and a pause keep it unsaid.
+	 * transcribes the meeting, so only the cap and a pause keep it unsaid. It
+	 * is no answer, so it is said in every operating mode.
 	 */
 	private mayGiveJoinNotice(): boolean {
 		const cause = this.stopCause();
-		return cause === null || cause === "guest";
+		return cause === null || cause === "mode" || cause === "guest";
 	}
 
 	/**

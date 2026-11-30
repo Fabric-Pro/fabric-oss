@@ -51,6 +51,10 @@ import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import {
+	personalDefaultCopiesPrompt,
+	resolvePersonalDefaultVersion,
+} from "../lib/personal-default-version";
 import { PromptPreviewSheet } from "./PromptPreviewSheet";
 
 interface PromptSelectorProps {
@@ -214,6 +218,12 @@ export function PromptSelector({
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [isLoading]);
 
+	// An organization prompt cannot back a personal default, so that choice
+	// binds a personal copy of the listed version instead.
+	const bindCopiesToPersonal =
+		selectedScope === "USER" &&
+		personalDefaultCopiesPrompt(selectedPrompt?.scope);
+
 	// Bind mutation
 	const bindMutation = useMutation({
 		mutationFn: async () => {
@@ -225,6 +235,15 @@ export function PromptSelector({
 				throw new Error("Document type is required for binding");
 			}
 
+			const promptVersionId = bindCopiesToPersonal
+				? await resolvePersonalDefaultVersion({
+						promptId: selectedPrompt.id,
+						promptVersionId: selectedPrompt.latestVersion.id,
+						promptScope: selectedPrompt.scope,
+						organizationId: organizationId ?? null,
+					})
+				: selectedPrompt.latestVersion.id;
+
 			return await orpcClient.prompts.bindings.set({
 				targetType: "AGENT",
 				targetKey: agentName,
@@ -234,7 +253,7 @@ export function PromptSelector({
 				organizationId:
 					selectedScope === "USER" ? null : (organizationId ?? null),
 				projectId: selectedScope === "PROJECT" ? projectId : null,
-				promptVersionId: selectedPrompt.latestVersion.id,
+				promptVersionId,
 				isDefault: true, // "Bind as Default" always sets as default
 			});
 		},
@@ -784,6 +803,16 @@ export function PromptSelector({
 											? "This binding becomes the default inside this project, overriding the organization's"
 											: "This binding will affect all organization members"}
 								</p>
+								{bindCopiesToPersonal && (
+									<p
+										data-testid="bind-default-copy-note"
+										className="text-muted-foreground text-xs"
+									>
+										This is an organization prompt. A copy
+										is saved to My prompts, and the copy
+										becomes your default.
+									</p>
+								)}
 							</div>
 						</div>
 

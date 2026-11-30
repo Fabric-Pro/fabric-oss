@@ -392,7 +392,11 @@ describe("audit.taxonomy handler", () => {
 		// connected as a project document folder, its reader changed, its
 		// description edited, held removals confirmed, or the folder
 		// disconnected; ids and counts only, never the description) = 288.
-		expect(result.actions).toHaveLength(288);
+		// + 1 mcp.tool.argument_type_denied (a platform tool rejected a supplied JSON type) = 289.
+		// + 1 featureFlag.cleanupExemptionUpdated = 290.
+		// + 1 featureFlag.retentionPolicyUpdated = 291.
+		expect(result.actions).toHaveLength(291);
+		expect(result.actions).toContain("mcp.tool.argument_type_denied");
 		expect(result.actions).toContain(
 			"project.meeting_digest.confidentiality_changed",
 		);
@@ -697,6 +701,8 @@ describe("audit.taxonomy handler", () => {
 		// Instance-admin global feature-flag toggle (DB-backed override).
 		expect(result.actions).toContain("featureFlag.updated");
 		expect(result.actions).toContain("featureFlag.reset");
+		expect(result.actions).toContain("featureFlag.cleanupExemptionUpdated");
+		expect(result.actions).toContain("featureFlag.retentionPolicyUpdated");
 		expect(result.actions).toContain("featureFlag.orgUpdated");
 		expect(result.actions).toContain("featureFlag.orgReset");
 

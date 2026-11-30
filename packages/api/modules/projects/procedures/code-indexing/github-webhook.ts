@@ -28,6 +28,7 @@ import {
 	seedSteps,
 } from "@repo/database";
 import { getTemporalClient } from "@repo/temporal";
+import { isCodeIndexRepositoryUrl } from "@repo/temporal/code-indexing-repository";
 import { z } from "zod";
 import { withCorrelationMemo } from "../../../../lib/temporal-correlation";
 import { publicProcedure } from "../../../../orpc/procedures";
@@ -171,6 +172,11 @@ export async function handleGitHubPushWebhook(params: {
 	if (!rawRepoUrl) {
 		throw new ORPCError("BAD_REQUEST", {
 			message: "Missing repository URL in payload",
+		});
+	}
+	if (!isCodeIndexRepositoryUrl(rawRepoUrl)) {
+		throw new ORPCError("BAD_REQUEST", {
+			message: "Invalid repository URL in payload",
 		});
 	}
 

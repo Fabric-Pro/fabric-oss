@@ -526,6 +526,7 @@ export function PromptCard({
 					promptName={prompt.name}
 					promptVersionId={latestVersionId}
 					promptId={prompt.id}
+					promptScope={prompt.scope}
 					storyKind={storyKindContext}
 					onSuccess={onUpdate}
 				/>

@@ -58,7 +58,7 @@ vi.mock("../../../../orpc/procedures", () => {
 			...inner,
 		},
 		Permissions: new Proxy({}, { get: (_t, p) => String(p) }),
-		requirePermission: () => (c: unknown) => c,
+		requireInputOrgPermission: () => (c: unknown) => c,
 		requireProjectPermission: () => (c: unknown) => c,
 		resolveOrganizationId: vi.fn(
 			(organizationId: string | null) => organizationId,
@@ -84,6 +84,7 @@ describe("credentialsProcedures", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		vi.mocked(getDataConnectionCredentials).mockResolvedValue([]);
+		vi.mocked(updateDataConnection).mockResolvedValue({ count: 1 });
 		vi.mocked(createDataConnectionCredential).mockImplementation(
 			async (input: any) => ({
 				id: "cred-1",
@@ -141,6 +142,30 @@ describe("credentialsProcedures", () => {
 			}),
 		);
 		expect(result.credential.id).toBe("cred-1");
+	});
+
+	it("refuses assigning a reusable credential to a bound connection", async () => {
+		vi.mocked(getDataConnectionById).mockResolvedValueOnce({
+			id: "example-connection",
+			provider: "NOTION",
+			boundWorkflowIntegrationId: "example-sign-in",
+			boundProviderAccountId: "123",
+		} as Awaited<ReturnType<typeof getDataConnectionById>>);
+		await expect(
+			handlers.assignToConnection({
+				input: {
+					id: "example-connection",
+					organizationId: "example-org",
+					credentialId: "example-credential",
+				},
+				context: {
+					user: { id: "example-manager" },
+					session: { activeOrganizationId: "example-org" },
+				},
+			}),
+		).rejects.toMatchObject({ code: "BAD_REQUEST" });
+		expect(getDataConnectionCredentialById).not.toHaveBeenCalled();
+		expect(updateDataConnection).not.toHaveBeenCalled();
 	});
 
 	it("assigns a saved credential to an existing connection", async () => {

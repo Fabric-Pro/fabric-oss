@@ -121,34 +121,8 @@ COPY LICENSE NOTICE THIRD_PARTY_NOTICES.md ./
 RUN npm install -g \
     @azure-devops/mcp@2.8.0 \
     @modelcontextprotocol/server-gdrive@2025.1.14 \
-    @playwright/mcp@0.0.76 \
     @twilio-alpha/mcp@0.7.0 \
     && npm cache clean --force
-
-# Install Playwright OS dependencies (apt packages — must run before the USER
-# switch below, while we are still root).
-#
-# The version specifier is load-bearing. A bare `npx playwright-core` fails here
-# with exit 127 ("sh: 1: playwright-core: not found"), because:
-#   - `playwright-core` IS present in the workspace node_modules copied from the
-#     builder above (it is a transitive of the repo's Playwright dependency), so
-#     npx resolves it locally and never fetches it;
-#   - but pnpm's isolated layout only links DIRECT dependencies' bins into
-#     node_modules/.bin, and playwright-core is transitive — so there is no
-#     binary on PATH for npx to exec.
-# Passing an explicit `playwright-core@<version>` forces npx to resolve from the
-# registry instead of that unusable local copy.
-#
-# This is why it worked for months and then stopped: nothing here changed. The
-# layer was cached, and the local resolution only starts biting once
-# playwright-core appears in the copied node_modules. Reproduced both ways
-# before changing it (old: 127, this: 0).
-#
-# Pinning to the version @playwright/mcp itself depends on also keeps the OS
-# deps and the browser build below on one playwright-core, rather than letting
-# this line drift independently.
-RUN PW_VER=$(node -p "require('$(npm root -g)/@playwright/mcp/package.json').dependencies['playwright-core']") \
-    && npx -y playwright-core@${PW_VER} install-deps chromium
 
 # Create directory for dynamic MCP server installations
 RUN mkdir -p /app/mcp-servers && chown mcpwrapper:mcpwrapper /app/mcp-servers
@@ -170,10 +144,6 @@ EXPOSE 3100
 
 # Switch to non-root user
 USER mcpwrapper
-
-# Install the Chromium build @playwright/mcp's own playwright-core expects
-RUN PW_VER=$(node -p "require('$(npm root -g)/@playwright/mcp/package.json').dependencies['playwright-core']") \
-    && npx -y playwright-core@${PW_VER} install chromium
 
 # Health check
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \

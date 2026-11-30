@@ -1,5 +1,9 @@
 "use client";
 
+import {
+	PROJECT_SETTINGS_SECTIONS,
+	type SettingsTab,
+} from "@repo/config/project-settings";
 import { cn } from "@ui/lib";
 import {
 	AlertTriangleIcon,
@@ -21,131 +25,26 @@ import {
 } from "lucide-react";
 import type { ComponentType } from "react";
 
-export type SettingsTab =
-	| "general"
-	| "engagement"
-	| "ai-assistant"
-	| "navigation"
-	| "knowledge"
-	| "development"
-	| "project-management"
-	| "agent-runtime"
-	| "members"
-	| "time-tracking"
-	| "retrieval"
-	| "environments"
-	| "testing"
-	| "newsletter"
-	| "publishing"
-	| "danger";
+export type { SettingsTab };
 
-type TabItem = {
-	id: SettingsTab;
-	label: string;
-	icon: ComponentType<{ className?: string }>;
-	description: string;
-	destructive?: boolean;
+const TAB_ICONS: Record<SettingsTab, ComponentType<{ className?: string }>> = {
+	general: SettingsIcon,
+	engagement: CompassIcon,
+	"ai-assistant": SparklesIcon,
+	navigation: LayoutListIcon,
+	knowledge: BookOpenIcon,
+	development: WorkflowIcon,
+	"project-management": ListTodoIcon,
+	"agent-runtime": ServerCogIcon,
+	members: UsersIcon,
+	"time-tracking": ClockIcon,
+	retrieval: BrainIcon,
+	environments: GlobeIcon,
+	testing: FlaskConicalIcon,
+	newsletter: MailIcon,
+	publishing: MegaphoneIcon,
+	danger: AlertTriangleIcon,
 };
-
-const TABS: TabItem[] = [
-	{
-		id: "general",
-		label: "General",
-		icon: SettingsIcon,
-		description: "Name, phase, retention",
-	},
-	{
-		id: "engagement",
-		label: "Engagement",
-		icon: CompassIcon,
-		description: "Profile, gates, approvers, vision",
-	},
-	{
-		id: "ai-assistant",
-		label: "AI assistant",
-		icon: SparklesIcon,
-		description: "Questions, testing depth, read-only",
-	},
-	{
-		id: "navigation",
-		label: "Navigation",
-		icon: LayoutListIcon,
-		description: "Project tabs",
-	},
-	{
-		id: "knowledge",
-		label: "Knowledge",
-		icon: BookOpenIcon,
-		description: "PRD sources, transcripts",
-	},
-	{
-		id: "development",
-		label: "Development",
-		icon: WorkflowIcon,
-		description: "Repositories & Git",
-	},
-	{
-		id: "project-management",
-		label: "Project Management",
-		icon: ListTodoIcon,
-		description: "PM tool, feature stages, work item types",
-	},
-	{
-		id: "agent-runtime",
-		label: "Agent Runtime",
-		icon: ServerCogIcon,
-		description: "Desktop, remote servers, harness",
-	},
-	{
-		id: "members",
-		label: "Members",
-		icon: UsersIcon,
-		description: "Team access & invitations",
-	},
-	{
-		id: "time-tracking",
-		label: "Time tracking",
-		icon: ClockIcon,
-		description: "Project type, entry rules",
-	},
-	{
-		id: "retrieval",
-		label: "Retrieval",
-		icon: BrainIcon,
-		description: "RAG config & chunking",
-	},
-	{
-		id: "environments",
-		label: "Environments",
-		icon: GlobeIcon,
-		description: "Deployment targets",
-	},
-	{
-		id: "testing",
-		label: "Testing",
-		icon: FlaskConicalIcon,
-		description: "Policy, depth, CI, sceptics",
-	},
-	{
-		id: "newsletter",
-		label: "Newsletter",
-		icon: MailIcon,
-		description: "External release notes & subscribers",
-	},
-	{
-		id: "publishing",
-		label: "Publishing Suite",
-		icon: MegaphoneIcon,
-		description: "Suggestion cadence & lookback",
-	},
-	{
-		id: "danger",
-		label: "Danger Zone",
-		icon: AlertTriangleIcon,
-		description: "Delete project",
-		destructive: true,
-	},
-];
 
 type StatusMap = Partial<Record<SettingsTab, boolean>>;
 
@@ -180,7 +79,7 @@ export function ProjectSettingsNav({
 	showPublishing = false,
 	showTimeTracking = false,
 }: Props) {
-	const visibleTabs = TABS.filter((tab) => {
+	const visibleTabs = PROJECT_SETTINGS_SECTIONS.filter((tab) => {
 		if (tab.id === "danger") {
 			return showDanger;
 		}
@@ -203,7 +102,8 @@ export function ProjectSettingsNav({
 			aria-label="Settings sections"
 		>
 			{visibleTabs.map((tab) => {
-				const Icon = tab.icon;
+				const Icon = TAB_ICONS[tab.id];
+				const isDestructive = tab.id === "danger";
 				const isActive = activeTab === tab.id;
 				const isConfigured = status?.[tab.id];
 				const attentionLabel = attention?.[tab.id];
@@ -218,10 +118,10 @@ export function ProjectSettingsNav({
 							isActive
 								? "bg-primary/[0.12] dark:bg-primary/[0.20] font-semibold text-primary-active"
 								: "text-foreground hover:bg-foreground/[0.06]",
-							tab.destructive &&
+							isDestructive &&
 								isActive &&
 								"bg-destructive/10 text-destructive",
-							tab.destructive &&
+							isDestructive &&
 								!isActive &&
 								"hover:bg-destructive/5 hover:text-destructive",
 						)}
@@ -229,10 +129,10 @@ export function ProjectSettingsNav({
 						<Icon
 							className={cn(
 								"size-4 shrink-0",
-								isActive && !tab.destructive
+								isActive && !isDestructive
 									? "text-primary"
 									: "text-foreground",
-								tab.destructive && "text-destructive/70",
+								isDestructive && "text-destructive/70",
 							)}
 						/>
 						<div className="hidden min-w-0 lg:block">
@@ -243,14 +143,14 @@ export function ProjectSettingsNav({
 										isActive
 											? "font-semibold text-primary"
 											: "font-normal text-foreground",
-										tab.destructive &&
+										isDestructive &&
 											isActive &&
 											"text-destructive",
 									)}
 								>
 									{tab.label}
 								</span>
-								{isConfigured && !tab.destructive && (
+								{isConfigured && !isDestructive && (
 									<span className="size-1.5 rounded-full bg-emerald-500" />
 								)}
 								{attentionLabel && (
@@ -270,7 +170,7 @@ export function ProjectSettingsNav({
 							</p>
 						</div>
 						{/* Mobile: show dot inline */}
-						{isConfigured && !tab.destructive && (
+						{isConfigured && !isDestructive && (
 							<span className="size-1.5 rounded-full bg-emerald-500 lg:hidden" />
 						)}
 						{attentionLabel && (

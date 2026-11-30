@@ -10,7 +10,14 @@
  *   - cancel reads the INDEXING row's workflowId and cancels it
  */
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const legacyCredential = vi.hoisted(() => vi.fn());
+
+vi.mock("@repo/integrations/repo-auth", async (original) => ({
+	...(await original<typeof import("@repo/integrations/repo-auth")>()),
+	resolveLegacyCodeIndexCredential: legacyCredential,
+}));
 
 // `workflow.start` resolves to a WorkflowHandle; the Job Hub row records
 // its firstExecutionRunId.
@@ -24,7 +31,6 @@ const mockGetTemporalClient = vi.fn(async () => ({
 
 const mockRagFindUnique = vi.fn();
 const mockProjectFindUnique = vi.fn();
-const mockWorkflowIntegrationFindFirst = vi.fn();
 const mockGetProjectReposForCodeSearch = vi.fn();
 const mockGetProjectCodeIndexes = vi.fn();
 const mockParseRepoUrl = vi.fn();
@@ -45,10 +51,6 @@ vi.mock("@repo/database", () => ({
 		},
 		project: {
 			findUnique: (...a: unknown[]) => mockProjectFindUnique(...a),
-		},
-		workflowIntegration: {
-			findFirst: (...a: unknown[]) =>
-				mockWorkflowIntegrationFindFirst(...a),
 		},
 	},
 	getProjectReposForCodeSearch: (...a: unknown[]) =>
@@ -101,6 +103,10 @@ beforeEach(() => {
 	mockProjectFindUnique.mockResolvedValue({ organizationId: null });
 });
 
+afterEach(() => {
+	vi.unstubAllEnvs();
+});
+
 describe("startCodeIndexingForProject", () => {
 	it.each(["OFF", "CODE_SEARCH"])(
 		"no-ops when the code search mode is %s",
@@ -138,6 +144,7 @@ describe("startCodeIndexingForProject", () => {
 	});
 
 	it("starts one workflow per ACTIVE integration (multi-repo)", async () => {
+		vi.stubEnv("CODE_INDEXING_OMIT_REPO_TOKEN", "false");
 		mockGetProjectReposForCodeSearch.mockResolvedValue([
 			repo("a"),
 			repo("b"),
@@ -149,6 +156,9 @@ describe("startCodeIndexingForProject", () => {
 		// Each start carries its own integrationId + workflowId.
 		const ids = mockStart.mock.calls.map((c) => c[1].args[0].integrationId);
 		expect(ids).toEqual(["a", "b"]);
+		for (const [, options] of mockStart.mock.calls) {
+			expect(options.args[0]).not.toHaveProperty("token");
+		}
 		// Stable per-repo workflow id (no timestamp) + supersede policy.
 		const wfIds = mockStart.mock.calls.map((c) => c[1].workflowId);
 		expect(wfIds).toEqual(["code-index-proj-1-a", "code-index-proj-1-b"]);
@@ -185,6 +195,29 @@ describe("startCodeIndexingForProject", () => {
 		]);
 	});
 
+	it("skips a per-repo start whose URL carries credentials", async () => {
+		const repositoryUrl = new URL(
+			"https://github.com/example-org/example-repo",
+		);
+		repositoryUrl.username = "example-user";
+		mockGetProjectReposForCodeSearch.mockResolvedValue([
+			repo("a", {
+				repositoryUrl: repositoryUrl.href,
+			}),
+		]);
+		const { startCodeIndexingForProject } = await load();
+		expect(await startCodeIndexingForProject(baseOpts)).toEqual({
+			started: 0,
+			skipped: [
+				{
+					repositoryIntegrationId: "a",
+					reason: "invalid-repository-url",
+				},
+			],
+		});
+		expect(mockStart).not.toHaveBeenCalled();
+	});
+
 	it("does not fall back to legacy when a missing integration is targeted", async () => {
 		mockGetProjectReposForCodeSearch.mockResolvedValue([repo("a")]);
 		const { startCodeIndexingForProject } = await load();
@@ -195,33 +228,98 @@ describe("startCodeIndexingForProject", () => {
 		expect(result.started).toBe(0);
 		// No workflow started, and the legacy fallback is not entered.
 		expect(mockStart).not.toHaveBeenCalled();
-		expect(mockWorkflowIntegrationFindFirst).not.toHaveBeenCalled();
+		expect(legacyCredential).not.toHaveBeenCalled();
 	});
 
-	it("falls back to legacy OAuth (null-integration row) when no integrations exist", async () => {
+	function setLegacyProject(
+		repositoryUrl = "https://github.com/acme/legacy",
+	) {
 		mockGetProjectReposForCodeSearch.mockResolvedValue([]);
 		mockProjectFindUnique.mockResolvedValue({
-			organizationId: null,
-			repositoryUrl: "https://github.com/acme/legacy",
+			organizationId: "org-1",
+			repositoryUrl,
 		});
 		mockParseRepoUrl.mockReturnValue({
 			provider: "GITHUB",
 			owner: "acme",
 			name: "legacy",
 		});
-		mockWorkflowIntegrationFindFirst.mockResolvedValue({
-			credentials: '{"access_token":"legacy-token"}',
+		legacyCredential.mockResolvedValue({
+			status: "resolved",
+			token: "legacy-token",
 		});
-		mockDecryptApiKey.mockImplementation((v: string) => v);
+	}
+
+	it.each([undefined, "false", "true", "FALSE"])(
+		"starts legacy OAuth with rollback value %s",
+		async (value) => {
+			vi.stubEnv("CODE_INDEXING_OMIT_REPO_TOKEN", value);
+			setLegacyProject();
+			const { startCodeIndexingForProject } = await load();
+			const result = await startCodeIndexingForProject(baseOpts);
+			expect(result.started).toBe(1);
+			const arg = mockStart.mock.calls[0][1].args[0];
+			// Legacy row = no integrationId.
+			expect(arg.integrationId).toBeUndefined();
+			if (value === "false") {
+				expect(arg.token).toBe("legacy-token");
+			} else {
+				expect(arg).not.toHaveProperty("token");
+			}
+			expect(mockStart.mock.calls[0][1].workflowId).toBe(
+				"code-index-proj-1-legacy",
+			);
+		},
+	);
+
+	it.each(["missing", "not-member"])(
+		"does not start a legacy repo with credential status %s",
+		async (status) => {
+			setLegacyProject();
+			legacyCredential.mockResolvedValue({ status });
+			const { startCodeIndexingForProject } = await load();
+			expect(await startCodeIndexingForProject(baseOpts)).toEqual({
+				started: 0,
+				skipped: [],
+			});
+			expect(mockStart).not.toHaveBeenCalled();
+		},
+	);
+
+	it("does not start a legacy repo whose stored URL carries credentials", async () => {
+		setLegacyProject("https://example-user@example.com/example-repo");
 		const { startCodeIndexingForProject } = await load();
-		const result = await startCodeIndexingForProject(baseOpts);
-		expect(result.started).toBe(1);
-		const arg = mockStart.mock.calls[0][1].args[0];
-		// Legacy row = no integrationId.
-		expect(arg.integrationId).toBeUndefined();
-		expect(mockStart.mock.calls[0][1].workflowId).toBe(
-			"code-index-proj-1-legacy",
-		);
+		expect((await startCodeIndexingForProject(baseOpts)).started).toBe(0);
+		expect(legacyCredential).not.toHaveBeenCalled();
+		expect(mockStart).not.toHaveBeenCalled();
+	});
+
+	it("does not start a legacy repo without an organization", async () => {
+		setLegacyProject();
+		mockProjectFindUnique.mockResolvedValue({
+			organizationId: null,
+			repositoryUrl: "https://github.com/example-org/example-repo",
+		});
+		const { startCodeIndexingForProject } = await load();
+		expect((await startCodeIndexingForProject(baseOpts)).started).toBe(0);
+		expect(legacyCredential).not.toHaveBeenCalled();
+	});
+
+	it("does not start a legacy repo whose organization changed during the request", async () => {
+		setLegacyProject();
+		mockProjectFindUnique.mockResolvedValueOnce({
+			organizationId: "other-org",
+		});
+		const { startCodeIndexingForProject } = await load();
+		expect((await startCodeIndexingForProject(baseOpts)).started).toBe(0);
+		expect(legacyCredential).not.toHaveBeenCalled();
+	});
+
+	it("does not start a legacy project with no saved URL", async () => {
+		setLegacyProject("");
+		const { startCodeIndexingForProject } = await load();
+		expect((await startCodeIndexingForProject(baseOpts)).started).toBe(0);
+		expect(legacyCredential).not.toHaveBeenCalled();
 	});
 });
 

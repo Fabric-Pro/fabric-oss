@@ -69,4 +69,22 @@ describe("humanizePmSyncError", () => {
 		const raw = "Work item not found: access denied (403)";
 		expect(humanizePmSyncError(raw)).toBe(raw);
 	});
+
+	it("translates an unreachable PM project into project guidance, not a missing card", () => {
+		const raw = "404 Project Not Found";
+		const out = humanizePmSyncError(raw);
+		expect(out).toMatch(
+			/project linked in the PM tool could not be found/i,
+		);
+		expect(out).toMatch(/Settings → Project Management/i);
+		expect(out).not.toMatch(/no longer exists/i);
+		expect(out).not.toMatch(/Review Center/i);
+		expect(out).toContain(raw);
+	});
+
+	it("still treats a deleted GitLab issue as a missing card", () => {
+		expect(humanizePmSyncError("404 Issue Not Found")).toMatch(
+			/no longer exists/i,
+		);
+	});
 });

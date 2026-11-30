@@ -260,6 +260,13 @@ export {
 	PageAskInputError,
 	type PageAskInputProblem,
 } from "./lib/prompts/page-ask";
+// --- Roadmap search thread (from lib/prompts/roadmap-search) ---
+export {
+	answerRoadmapSearchTurn,
+	type RoadmapSearchCandidate,
+	type RoadmapSearchMessage,
+	type RoadmapSearchOutcome,
+} from "./lib/prompts/roadmap-search";
 // --- PR review, QA lens (from lib/prompts/pr-review-qa) ---
 export {
 	diffAddedLines,

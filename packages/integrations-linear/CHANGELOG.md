@@ -1,5 +1,19 @@
 # @fabricorg/integrations-linear
 
+## 0.1.21
+
+### Patch Changes
+
+- Updated dependencies [be69283]
+- Updated dependencies [be69283]
+- Updated dependencies [be69283]
+- Updated dependencies [be69283]
+- Updated dependencies [be69283]
+- Updated dependencies [be69283]
+- Updated dependencies [be69283]
+- Updated dependencies [be69283]
+  - @fabricorg/sdk@0.9.0
+
 ## 0.1.20
 
 ### Patch Changes

@@ -11,6 +11,18 @@ import type { FabricHttpClient } from "../client.js";
 import { FabricError } from "../types.js";
 import type { WorkspaceDocumentContentPage } from "./workspaces.js";
 
+export type DashboardPilotResult =
+	| {
+			status:
+				| "disabled"
+				| "available"
+				| "reconnect"
+				| "access_removed"
+				| "unavailable"
+				| "empty";
+	  }
+	| { status: "ready"; asOf: string; draft: string };
+
 interface SyncedContextFileOutcomeBase {
 	/** The context row the outcome is about. */
 	contextId: string;
@@ -422,8 +434,96 @@ export type LinkedWorkspaceDocumentContent = WorkspaceDocumentContentPage & {
 	contentRole: "reference_data";
 	sharingGranted: false;
 };
+export interface CrossProjectDraftSourcePage {
+	projects: Array<{ id: string; name: string }>;
+	nextOffset: number | null;
+	maxProjects: number;
+}
+
+export interface CrossProjectDraftInput {
+	projectIds: string[];
+	prompt: string;
+}
+
+export interface CrossProjectDraftResult {
+	text: string;
+	sources: Array<{
+		projectId: string;
+		projectName: string;
+		status: "available" | "empty" | "unavailable";
+	}>;
+}
+
+export type DashboardDraftKind = "summary" | "report" | "requirements";
+
 export class ContextsResource {
 	constructor(private readonly http: FabricHttpClient) {}
+
+	/** Read the caller's dashboard connection state. Requires project-bound OAuth with explicit dashboard:read consent. */
+	dashboardStatus(
+		projectId: string,
+		options: { org?: string } = {},
+	): Promise<DashboardPilotResult> {
+		const query = options.org
+			? `?org=${encodeURIComponent(options.org)}`
+			: "";
+		return this.http.get(
+			`/projects/${encodeURIComponent(projectId)}/contexts/dashboard${query}`,
+		);
+	}
+
+	/** Draft once from fresh metrics. Requires project-bound OAuth with explicit dashboard:read consent. */
+	dashboardDraft(
+		projectId: string,
+		options: { org?: string; kind?: DashboardDraftKind } = {},
+	): Promise<DashboardPilotResult> {
+		const query = options.org
+			? `?org=${encodeURIComponent(options.org)}`
+			: "";
+		return this.http.post(
+			`/projects/${encodeURIComponent(projectId)}/contexts/dashboard/draft${query}`,
+			options.kind === undefined ? {} : { kind: options.kind },
+			{ retry: { maxRetries: 0 } },
+		);
+	}
+
+	/** List draft-eligible projects in the enrolled organization. Requires projects:read. */
+	listCrossProjectDraftSources(
+		options: {
+			org?: string;
+			search?: string;
+			offset?: number;
+			signal?: AbortSignal;
+		} = {},
+	): Promise<CrossProjectDraftSourcePage> {
+		const { signal, ...filters } = options;
+		const query = new URLSearchParams();
+		for (const [key, value] of Object.entries(filters)) {
+			if (value !== undefined) {
+				query.set(key, String(value));
+			}
+		}
+		return this.http.request(
+			"GET",
+			`/contexts/cross-project-draft/sources${query.size ? `?${query}` : ""}`,
+			{ signal },
+		);
+	}
+
+	/** Generate a private draft using current project access. Requires projects:read and workspaces:read. */
+	generateCrossProjectDraft(
+		input: CrossProjectDraftInput,
+		options: { org?: string; signal?: AbortSignal } = {},
+	): Promise<CrossProjectDraftResult> {
+		const query = options.org
+			? `?org=${encodeURIComponent(options.org)}`
+			: "";
+		return this.http.request(
+			"POST",
+			`/contexts/cross-project-draft${query}`,
+			{ body: input, signal: options.signal, retry: { maxRetries: 0 } },
+		);
+	}
 	/** Links retain original Workspace rights and do not index/copy content into project search. */
 	linkedDocuments(
 		projectId: string,

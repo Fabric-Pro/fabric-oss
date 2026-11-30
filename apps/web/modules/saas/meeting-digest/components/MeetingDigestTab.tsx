@@ -257,7 +257,7 @@ export function MeetingDigestTab({
 			try {
 				await setParlumeAutoJoin(linkedMeetingId, settings);
 			} catch (error) {
-				toast.error("Parlume auto-join was not changed", {
+				toast.error("Parlume's selection was not changed", {
 					description:
 						error instanceof ORPCError && error.message
 							? error.message

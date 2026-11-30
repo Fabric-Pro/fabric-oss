@@ -16,6 +16,19 @@
 
 import crypto from "node:crypto";
 
+import { DataConnectionProviderSchema } from "@repo/database/prisma/zod";
+import { z } from "zod";
+
+export const oauthStartPurposeSchema = z.union([
+	// Preserve the folder-picker marker on older and current starts.
+	z.literal("document-folders"),
+	z.object({
+		kind: z.literal("data-connection"),
+		provider: DataConnectionProviderSchema,
+	}),
+]);
+export type OAuthStartPurpose = z.infer<typeof oauthStartPurposeSchema>;
+
 export interface OAuthStatePayload {
 	userId: string;
 	/** The organization the flow was started from; never absent (ADR-018). */
@@ -42,6 +55,8 @@ export interface OAuthStatePayload {
 	 * states from before PKCE rollout will not have it either.
 	 */
 	codeVerifier?: string;
+	/** Only the data-connection purpose can authorize a data-connection write. */
+	purpose?: OAuthStartPurpose;
 }
 
 export const STATE_MAX_AGE_MS = 10 * 60 * 1000; // 10 minutes
@@ -101,6 +116,7 @@ export function encodeOAuthState(payload: {
 	roleTag?: string;
 	/** PKCE code_verifier (S256). See OAuthStatePayload for details. */
 	codeVerifier?: string;
+	purpose?: OAuthStartPurpose;
 }): string {
 	const secretKey = getSecretKey();
 
@@ -179,6 +195,12 @@ export function decodeOAuthState(
 			return null;
 		}
 		if (!isNonEmptyString(payload.organizationId)) {
+			return null;
+		}
+		if (
+			payload.purpose !== undefined &&
+			!oauthStartPurposeSchema.safeParse(payload.purpose).success
+		) {
 			return null;
 		}
 

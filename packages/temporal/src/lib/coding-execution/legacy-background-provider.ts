@@ -278,7 +278,7 @@ export class LegacyBackgroundAdapter implements CodingExecutionProvider {
 			branchName: session.branchName ?? null,
 			artifacts: artifacts.map((a) => ({
 				id: a.id,
-				type: a.type,
+				type: a.type === "pr" ? "pull_request" : a.type,
 				url: a.url ?? null,
 				metadata: a.metadata ?? null,
 				createdAt: a.createdAt,

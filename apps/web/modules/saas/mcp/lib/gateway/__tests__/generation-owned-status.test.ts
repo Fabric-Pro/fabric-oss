@@ -5,9 +5,8 @@
  * id and start time. A document an MCP caller puts in either status has
  * neither: the run guard then refuses every later write to it, and the
  * stale-generation watchdog, which needs those fields, can never move it on.
- * The tool enums leave both out, but nothing checks a call against its schema
- * before the handler runs, so `fabric_create_document` and
- * `fabric_update_document` refuse them themselves, for every document type.
+ * The create and update handlers refuse both statuses with the shared
+ * generation-owned status message and code.
  *
  * `@repo/database` is mocked the way platform-tool-write-permissions.test.ts
  * mocks it, because the handlers reach it through dynamic `await import(...)`.

@@ -49,7 +49,7 @@ export function AgentChatDocument({
 	);
 
 	return (
-		<div className="h-full w-full">
+		<div className="relative h-full w-full">
 			<CopilotKit
 				runtimeUrl={runtimeUrl}
 				useSingleEndpoint

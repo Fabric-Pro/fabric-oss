@@ -118,6 +118,7 @@ env:
   # `master` run may still be building all 14 images (up to 90 minutes, plus
   # its aggregate job). A timeout is fail-closed: the release stays a draft.
   BOM_WAIT_TIMEOUT_MINUTES: '120'
+  BOM_SNAPSHOT_RETRY_GRACE_MINUTES: '20'
   BOM_POLL_SECONDS: '30'
 
   # The draft is created by the step immediately AFTER the tag push that
@@ -235,7 +236,7 @@ jobs:
             EXISTING=$(find_release)
             [ -n "$EXISTING" ] && break
             if [ "$(date +%s)" -ge "$DEADLINE" ]; then
-              echo "::error::No VISIBLE GitHub Release for $TAG appeared within ${WAIT_SECONDS}s. First verify this job still has contents: write: GitHub omits drafts from release listings for callers without push access. If that permission is intact, check release.yml for a failure between 'Auto-tag' and 'Create draft GitHub Release'. If the tag was pushed by hand, create the draft first, then re-run this workflow — see docs/deployment/release-bom.md § Publishing by hand, when the gate itself is wrong."
+              echo "::error::No VISIBLE GitHub Release for $TAG appeared within ${WAIT_SECONDS}s. First verify this job still has contents: write: GitHub omits drafts from release listings for callers without push access. If that permission is intact, check release.yml for a failure between 'Auto-tag' and 'Create draft GitHub Release'. If the tag was pushed by hand, create the draft first, then run \`gh workflow run release-bom.yml --repo $REPO --ref $TAG -f tag=$TAG\`. See docs/deployment/release-bom.md § Publishing by hand, when the gate itself is wrong."
               exit 1
             fi
             echo "Release $TAG does not exist yet — release.yml is probably still creating the draft. Waiting..."
@@ -274,6 +275,7 @@ jobs:
           SHA: ${{ needs.resolve.outputs.sha }}
           WORKFLOWS: ${{ env.ARTIFACT_RUN_WORKFLOWS }}
           TIMEOUT_MINUTES: ${{ env.BOM_WAIT_TIMEOUT_MINUTES }}
+          RETRY_GRACE_MINUTES: ${{ env.BOM_SNAPSHOT_RETRY_GRACE_MINUTES }}
           POLL_SECONDS: ${{ env.BOM_POLL_SECONDS }}
         run: |
           set -euo pipefail
@@ -313,7 +315,7 @@ jobs:
           # means a dispatched run simply does not participate.
           latest_run() { # $1 = workflow file -> newest PUSH run, or empty
             gh api "repos/$REPO/actions/workflows/$1/runs?head_sha=$SHA&per_page=100" \
-              --jq '.workflow_runs[] | {id, run_attempt, event, head_branch, head_sha, status, conclusion, html_url}' \
+              --jq '.workflow_runs[] | {id, run_attempt, event, head_branch, head_sha, status, conclusion, html_url, updated_at}' \
               | jq -s --arg b "$(expected_branch "$1")" --arg s "$SHA" \
                   'map(select(.head_sha == $s and .head_branch == $b and .event == "push"))
                    | sort_by(.id) | last // empty'
@@ -364,7 +366,19 @@ jobs:
                 continue
               fi
               if [ "$CONCLUSION" != "success" ]; then
-                echo "::error::$WF for $TAG concluded '$CONCLUSION' — $URL. The release stays a DRAFT and nothing is published. Fix the build, re-run that workflow, then re-run this one (workflow_dispatch, tag=$TAG)."
+                # Match oss-snapshot-retry.yml. latest_run already selected
+                # a push on master for the snapshot workflow.
+                if [[ "$WF" == oss-snapshot-images.yml && "${REPO,,}" == fabric-pro/fabric-oss && "$CONCLUSION" == failure ]] \
+                  && jq -e --argjson now "$(date +%s)" --argjson grace "$(( RETRY_GRACE_MINUTES * 60 ))" '
+                       .run_attempt == 1 and
+                       ((.updated_at | fromdateiso8601) as $finished
+                        | $finished <= $now and $now < ($finished + $grace))
+                     ' <<< "$RUN" >/dev/null 2>&1; then
+                  echo "  $WF — attempt 1 failed, waiting for the automatic retry ($URL)"
+                  STILL+=("$WF")
+                  continue
+                fi
+                echo "::error::$WF for $TAG concluded '$CONCLUSION' — $URL. The release stays a DRAFT and nothing is published. Fix the build, re-run that workflow, then run \`gh workflow run release-bom.yml --repo $REPO --ref $TAG -f tag=$TAG\`."
                 exit 1
               fi
               echo "  $WF — success ($URL)"
@@ -532,6 +546,7 @@ jobs:
       # ---- npm packages ------------------------------------------------------
       - name: Collect npm package integrity
         env:
+          REPO: ${{ github.repository }}
           TAG: ${{ needs.resolve.outputs.tag }}
           INTEGRITY_RE: ${{ env.NPM_INTEGRITY_RE }}
           SHASUM_RE: ${{ env.NPM_SHASUM_RE }}
@@ -648,11 +663,11 @@ jobs:
           done
 
           if [ ${#MISSING[@]} -gt 0 ]; then
-            echo "::error::These packages are declared at $TAG but are not on the npm registry at that version: ${MISSING[*]}. npm publish did not complete — the release stays a DRAFT. Check the changesets step in release.yml (trusted publishing is configured per package on npmjs.com), then re-run this workflow."
+            echo "::error::These packages are declared at $TAG but are not on the npm registry at that version: ${MISSING[*]}. npm publish did not complete — the release stays a DRAFT. Check the changesets step in release.yml (trusted publishing is configured per package on npmjs.com), then run \`gh workflow run release-bom.yml --repo $REPO --ref $TAG -f tag=$TAG\`."
             exit 1
           fi
           if [ ${#MALFORMED[@]} -gt 0 ]; then
-            echo "::error::These packages ARE on the npm registry but returned digest metadata this release cannot record as an identity: ${MALFORMED[*]}. The publish itself succeeded, so do not re-publish — re-run this workflow, and if the registry keeps returning the same value, raise it rather than weakening the check."
+            echo "::error::These packages ARE on the npm registry but returned digest metadata this release cannot record as an identity: ${MALFORMED[*]}. The publish itself succeeded, so do not re-publish — run \`gh workflow run release-bom.yml --repo $REPO --ref $TAG -f tag=$TAG\`. If the registry keeps returning the same value, raise it rather than weakening the check."
             exit 1
           fi
           printf '%s' "$ENTRIES" > bom-parts/npm.json
@@ -692,7 +707,7 @@ jobs:
           rm -rf collab-artifact && mkdir -p collab-artifact
           if ! gh run download "$RUN_ID" --repo "$REPO" \
                  --name "$ARTIFACT_NAME" --dir collab-artifact; then
-            echo "::error::Could not download the '$ARTIFACT_NAME' artifact from release-artifacts.yml run $RUN_ID. It is retained for 90 days; past that, re-run that workflow at $TAG before re-running this one."
+            echo "::error::Could not download the '$ARTIFACT_NAME' artifact from release-artifacts.yml run $RUN_ID. It is retained for 90 days; past that, re-run that workflow at $TAG before running \`gh workflow run release-bom.yml --repo $REPO --ref $TAG -f tag=$TAG\`."
             exit 1
           fi
           BUNDLE=collab-artifact/collab-worker.tgz
@@ -1278,9 +1293,9 @@ jobs:
           # its bypass actor.
           if ! REF_JSON=$(gh api "repos/$REPO/git/ref/tags/$TAG" 2>/dev/null); then
             if api_is_up; then
-              fail "TAG DELETED: $TAG no longer exists; it resolved to $SHA when this run started. Publishing now could recreate the tag at the release's target_commitish and ship a release whose manifest describes a different commit. Restore the tag at $SHA, then re-run this workflow."
+              fail "TAG DELETED: $TAG no longer exists; it resolved to $SHA when this run started. Publishing now could recreate the tag at the release's target_commitish and ship a release whose manifest describes a different commit. Restore the tag at $SHA, then run \`gh workflow run release-bom.yml --repo $REPO --ref $TAG -f tag=$TAG\`."
             else
-              fail "TAG LOOKUP FAILED: the GitHub API did not answer when resolving $TAG, so it could not be confirmed to still point at $SHA. This is NOT evidence that the tag was deleted — nothing is known either way. Re-run this workflow once the API is healthy."
+              fail "TAG LOOKUP FAILED: the GitHub API did not answer when resolving $TAG, so it could not be confirmed to still point at $SHA. This is NOT evidence that the tag was deleted — nothing is known either way. Once the API is healthy, run \`gh workflow run release-bom.yml --repo $REPO --ref $TAG -f tag=$TAG\`."
             fi
           else
             OBJ_TYPE=$(printf '%s' "$REF_JSON" | jq -r '.object.type')
@@ -1323,14 +1338,14 @@ jobs:
             WANT_ID=$(printf '%s' "$ROW" | jq -r '.runId')
             WANT_ATTEMPT=$(printf '%s' "$ROW" | jq -r '.runAttempt // ""')
             if [ -z "$WANT_ATTEMPT" ] || [ "$WANT_ATTEMPT" = "null" ]; then
-              fail "MANIFEST INCOMPLETE: producer $WF records no runAttempt, so a re-run since assembly cannot be detected. Re-run this workflow to regenerate the manifest."
+              fail "MANIFEST INCOMPLETE: producer $WF records no runAttempt, so a re-run since assembly cannot be detected. To regenerate the manifest, run \`gh workflow run release-bom.yml --repo $REPO --ref $TAG -f tag=$TAG\`."
               continue
             fi
             if ! RUNS_JSON=$(gh api "repos/$REPO/actions/workflows/$WF/runs?head_sha=$SHA&per_page=100" 2>/dev/null); then
               if api_is_up; then
                 fail "PRODUCER LOOKUP REFUSED: the runs of $WF could not be listed, though the API is answering. Check that this job still has actions: read."
               else
-                fail "PRODUCER LOOKUP FAILED: the GitHub API did not answer when re-checking $WF run $WANT_ID, so it could not be confirmed still green. Nothing is known either way. Re-run this workflow once the API is healthy."
+                fail "PRODUCER LOOKUP FAILED: the GitHub API did not answer when re-checking $WF run $WANT_ID, so it could not be confirmed still green. Nothing is known either way. Once the API is healthy, run \`gh workflow run release-bom.yml --repo $REPO --ref $TAG -f tag=$TAG\`."
               fi
               continue
             fi
@@ -1349,7 +1364,7 @@ jobs:
               if [ "${NON_PUSH:-0}" -gt 0 ]; then
                 fail "PRODUCER NOT FROM A PUSH: $WF no longer has a push run on $WANT_BRANCH at this commit — only ${NON_PUSH} non-push run(s), which are ignored because a dispatched run decides for itself what it checks out. The manifest records run $WANT_ID; if that run was deleted, this release cannot be verified without re-creating it. See docs/deployment/release-bom.md § No push run exists."
               else
-                fail "PRODUCER GONE: no push run of $WF on $WANT_BRANCH at $SHA is visible any more, though the manifest records run $WANT_ID. Re-run $WF at that commit, then re-run this workflow."
+                fail "PRODUCER GONE: no push run of $WF on $WANT_BRANCH at $SHA is visible any more, though the manifest records run $WANT_ID. Re-run $WF at that commit, then run \`gh workflow run release-bom.yml --repo $REPO --ref $TAG -f tag=$TAG\`."
               fi
               continue
             fi
@@ -1367,11 +1382,11 @@ jobs:
               continue
             fi
             if [ "$NOW_ID" != "$WANT_ID" ]; then
-              fail "PRODUCER SUPERSEDED: $WF was recorded as run $WANT_ID, but a newer run ($NOW_ID, $NOW_STATUS) now exists for $TAG — $NOW_URL. The manifest describes artifacts that newer run may have replaced. Re-run this workflow once it has settled."
+              fail "PRODUCER SUPERSEDED: $WF was recorded as run $WANT_ID, but a newer run ($NOW_ID, $NOW_STATUS) now exists for $TAG — $NOW_URL. The manifest describes artifacts that newer run may have replaced. Once it has settled, run \`gh workflow run release-bom.yml --repo $REPO --ref $TAG -f tag=$TAG\`."
               continue
             fi
             if [ "$NOW_ATTEMPT" != "$WANT_ATTEMPT" ]; then
-              fail "PRODUCER RE-RUN: $WF run $WANT_ID was recorded at attempt $WANT_ATTEMPT and is now on attempt $NOW_ATTEMPT ($NOW_STATUS) — $NOW_URL. The recorded success is stale. Re-run this workflow once that attempt has settled."
+              fail "PRODUCER RE-RUN: $WF run $WANT_ID was recorded at attempt $WANT_ATTEMPT and is now on attempt $NOW_ATTEMPT ($NOW_STATUS) — $NOW_URL. The recorded success is stale. Once that attempt has settled, run \`gh workflow run release-bom.yml --repo $REPO --ref $TAG -f tag=$TAG\`."
               continue
             fi
             if [ "$NOW_STATUS" != "completed" ] || [ "$NOW_CONCLUSION" != "success" ]; then
@@ -1435,11 +1450,11 @@ jobs:
           # for the same window-shrinking reason.
           EXPECTED_COLLAB=$(jq -r '.components[] | select(.component == "collab-worker") | .digest // ""' "$MANIFEST_FILE")
           if [ -z "$EXPECTED_COLLAB" ]; then
-            fail "MANIFEST INCOMPLETE: the verified manifest records no digest for collab-worker, so the attached $COLLAB_ASSET cannot be bound to it. Re-run this workflow to regenerate the manifest."
+            fail "MANIFEST INCOMPLETE: the verified manifest records no digest for collab-worker, so the attached $COLLAB_ASSET cannot be bound to it. To regenerate the manifest, run \`gh workflow run release-bom.yml --repo $REPO --ref $TAG -f tag=$TAG\`."
           else
             rm -rf publish-collab && mkdir -p publish-collab
             if ! gh release download "$TAG" --repo "$REPO" --pattern "$COLLAB_ASSET" --dir publish-collab --clobber 2>/dev/null; then
-              fail "PLATFORM ARTIFACT MISSING: $COLLAB_ASSET is not attached to release $TAG, though the manifest records collab-worker as a platform artifact at $EXPECTED_COLLAB. The deployer downloads this asset by name, so publishing now would ship a release that cannot be deployed. Re-run this workflow to re-attach it."
+              fail "PLATFORM ARTIFACT MISSING: $COLLAB_ASSET is not attached to release $TAG, though the manifest records collab-worker as a platform artifact at $EXPECTED_COLLAB. The deployer downloads this asset by name, so publishing now would ship a release that cannot be deployed. To re-attach it, run \`gh workflow run release-bom.yml --repo $REPO --ref $TAG -f tag=$TAG\`."
             else
               ATTACHED_COLLAB="sha256:$(sha256sum "publish-collab/$COLLAB_ASSET" | cut -d' ' -f1)"
               if [ "$ATTACHED_COLLAB" != "$EXPECTED_COLLAB" ]; then
@@ -1460,7 +1475,7 @@ jobs:
           # it returns 0 the release IS published, and a later non-zero exit
           # would report a draft that does not exist.
           if ! GH_TOKEN="$APP_TOKEN" gh release edit "$TAG" --repo "$REPO" --draft=false --latest; then
-            echo "::error::PUBLISH FAILED: \`gh release edit\` did not succeed for $TAG, so the release STAYS A DRAFT. Nothing is half-published — the manifest is attached and every check above passed, so re-running this workflow is safe once the cause is fixed."
+            echo "::error::PUBLISH FAILED: \`gh release edit\` did not succeed for $TAG, so the release STAYS A DRAFT. Nothing is half-published — the manifest is attached and every check above passed, so once the cause is fixed, run \`gh workflow run release-bom.yml --repo $REPO --ref $TAG -f tag=$TAG\`."
             exit 1
           fi
           echo "Published $TAG."

@@ -17,6 +17,7 @@ const LOCAL_MODULES = new Set([
 	"./parlume-guests",
 	"./parlume-live-controls",
 	"./parlume-meeting-outlet",
+	"./parlume-mode",
 	"./parlume-pcm",
 	"./parlume-post-templates",
 	"./parlume-realtime",

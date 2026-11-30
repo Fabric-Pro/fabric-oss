@@ -1,17 +1,23 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import type { ParlumeAutoJoinState } from "../../hooks/use-meeting-digest";
+import type {
+	ParlumeAttendanceSummary,
+	ParlumeAutoJoinState,
+} from "../../hooks/use-meeting-digest";
 import {
 	autoJoinFixLink,
 	ParlumeAutoJoinControl,
+	parlumeAttendanceLine,
 } from "../ParlumeAutoJoinControl";
 
 const SETTINGS = "/app/example-org/settings";
 
+// Listen: the cheapest mode that offers the read-only and suggestion choices.
 function state(overrides: Partial<ParlumeAutoJoinState> = {}) {
 	return {
 		enabled: true,
+		mode: "LISTEN" as const,
 		toolsReadOnly: true,
 		suggestionsEnabled: true,
 		suggestionAudience: "MEETING" as const,
@@ -20,6 +26,22 @@ function state(overrides: Partial<ParlumeAutoJoinState> = {}) {
 		error: null,
 		errorAt: null,
 		syncStopped: false,
+		lastAttempt: null,
+		...overrides,
+	};
+}
+
+function attempt(
+	overrides: Partial<ParlumeAttendanceSummary> = {},
+): ParlumeAttendanceSummary {
+	return {
+		sessionId: "session-1",
+		trigger: "AUTO",
+		status: "ENDED",
+		endReason: null,
+		occurrenceStart: "2026-11-20T12:00:00.000Z",
+		createdAt: "2026-11-20T11:59:00.000Z",
+		joinedAt: null,
 		...overrides,
 	};
 }
@@ -42,25 +64,38 @@ function renderControl(
 	return onChange;
 }
 
+const selectSwitch = () =>
+	screen.getByRole("switch", { name: /Select this series for Parlume/ });
+
 describe("ParlumeAutoJoinControl", () => {
-	it("is a labelled switch, off with no choices shown, for a series never set", () => {
+	it("is a labelled selection switch, off with no choices shown, for a series never set", () => {
 		renderControl(null);
 
 		const toggle = screen.getByRole("switch", {
-			name: "Parlume joins automatically for Weekly sync",
+			name: "Select this series for Parlume (Weekly sync)",
 		});
 		expect(toggle).not.toBeChecked();
 		expect(
-			screen.queryByText("What Parlume can do"),
+			screen.queryByText("What Parlume does in the meeting"),
+		).not.toBeInTheDocument();
+		expect(
+			screen.queryByText("What Parlume can change"),
 		).not.toBeInTheDocument();
 	});
 
-	it("is keyboard operable", async () => {
+	it("says selecting is not attending, and how to withdraw", () => {
+		renderControl(null);
+
+		expect(selectSwitch()).toHaveAccessibleDescription(
+			/Selecting it does not mean Parlume attended.*Turn it off to withdraw the selection\./,
+		);
+	});
+
+	// The server gives a newly selected series Notes only.
+	it("is keyboard operable, and selecting sends no mode", async () => {
 		const onChange = renderControl(null);
 
-		screen
-			.getByRole("switch", { name: /Parlume joins automatically/ })
-			.focus();
+		selectSwitch().focus();
 		await userEvent.keyboard(" ");
 
 		expect(onChange).toHaveBeenCalledWith({
@@ -71,7 +106,7 @@ describe("ParlumeAutoJoinControl", () => {
 		});
 	});
 
-	it("shows the join notice Parlume posts, word for word, before anyone turns it on", () => {
+	it("shows the join notice Parlume posts, word for word, before anyone selects the series", () => {
 		renderControl(null);
 
 		expect(
@@ -81,7 +116,7 @@ describe("ParlumeAutoJoinControl", () => {
 		).toBeInTheDocument();
 		expect(
 			screen.getByText(
-				"I transcribe the meeting and write notes. I keep transcripts for 90 days, and notes until someone deletes them.",
+				"I transcribe the meeting and write notes. I keep transcripts for up to 90 days, and notes until someone deletes them.",
 			),
 		).toBeInTheDocument();
 		expect(
@@ -89,12 +124,13 @@ describe("ParlumeAutoJoinControl", () => {
 		).toBeInTheDocument();
 	});
 
-	it("shows who turned it on and when, and the invite card's mode and suggestion choices while on", () => {
+	it("shows who selected it and when, and the invite card's choices while selected", () => {
 		renderControl(state());
 
 		expect(
-			screen.getByText(/Turned on by Dev Example on Oct 20, 2026\./),
+			screen.getByText(/Selected by Dev Example on Oct 20, 2026\./),
 		).toBeInTheDocument();
+		expect(screen.getByRole("radio", { name: "Listen" })).toBeChecked();
 		expect(screen.getByRole("radio", { name: "Read-only" })).toBeChecked();
 		expect(
 			screen.getByRole("radio", { name: "Actions" }),
@@ -102,7 +138,30 @@ describe("ParlumeAutoJoinControl", () => {
 		expect(screen.getByRole("switch", { name: "label" })).toBeChecked();
 	});
 
-	it("saves a new mode without changing the rest", async () => {
+	it("offers neither changes nor suggestions for a notes-only series", () => {
+		renderControl(state({ mode: "NOTES" }));
+
+		expect(screen.getByRole("radio", { name: "Notes only" })).toBeChecked();
+		expect(screen.queryByRole("radio", { name: "Read-only" })).toBeNull();
+		expect(screen.queryByRole("switch", { name: "label" })).toBeNull();
+		expect(screen.queryByText("Who sees suggestions")).toBeNull();
+	});
+
+	it("saves a new operating mode without changing the rest", async () => {
+		const onChange = renderControl(state({ mode: "NOTES" }));
+
+		await userEvent.click(screen.getByRole("radio", { name: "Voice" }));
+
+		expect(onChange).toHaveBeenCalledWith({
+			enabled: true,
+			mode: "VOICE",
+			toolsReadOnly: true,
+			suggestionsEnabled: true,
+			suggestionAudience: "MEETING",
+		});
+	});
+
+	it("saves read-only or actions without changing the rest, the mode included", async () => {
 		const onChange = renderControl(state({ suggestionsEnabled: false }));
 
 		await userEvent.click(screen.getByRole("radio", { name: "Actions" }));
@@ -167,36 +226,31 @@ describe("ParlumeAutoJoinControl", () => {
 	it("disables every control while a change is saving", () => {
 		renderControl(state(), { pending: true });
 
-		expect(
-			screen.getByRole("switch", { name: /Parlume joins automatically/ }),
-		).toBeDisabled();
+		expect(selectSwitch()).toBeDisabled();
+		expect(screen.getByRole("radio", { name: "Voice" })).toBeDisabled();
 		expect(screen.getByRole("radio", { name: "Actions" })).toBeDisabled();
 	});
 
-	it("cannot be turned on for a series whose syncing is stopped, and says why", () => {
+	it("cannot be selected for a series whose syncing is stopped, and says why", () => {
 		renderControl(state({ enabled: false, syncStopped: true }));
 
-		expect(
-			screen.getByRole("switch", { name: /Parlume joins automatically/ }),
-		).toBeDisabled();
+		expect(selectSwitch()).toBeDisabled();
 		expect(
 			screen.getByText(/Resume syncing in the project's Settings/),
 		).toBeInTheDocument();
 	});
 
-	it("can still be turned off after the series' syncing stopped", async () => {
+	it("can still be withdrawn after the series' syncing stopped", async () => {
 		const onChange = renderControl(state({ syncStopped: true }));
 
-		await userEvent.click(
-			screen.getByRole("switch", { name: /Parlume joins automatically/ }),
-		);
+		await userEvent.click(selectSwitch());
 
 		expect(onChange).toHaveBeenCalledWith(
 			expect.objectContaining({ enabled: false }),
 		);
 	});
 
-	it("says when the enabler's account is gone", () => {
+	it("says when the selector's account is gone", () => {
 		renderControl(state({ enabledBy: null }));
 
 		expect(
@@ -220,6 +274,56 @@ describe("ParlumeAutoJoinControl", () => {
 			"href",
 			expect.stringContaining(`${SETTINGS}/integrations`),
 		);
+	});
+
+	it("never reads a selected series as attended: with no attempt it says so", () => {
+		renderControl(state());
+
+		expect(selectSwitch()).toBeChecked();
+		expect(
+			screen.getByTestId("parlume-auto-join-lm-1-attendance"),
+		).toHaveTextContent("No join attempt yet");
+	});
+
+	it("shows the last meeting's attendance apart from the selection, even once withdrawn", () => {
+		renderControl(
+			state({
+				enabled: false,
+				lastAttempt: attempt({
+					joinedAt: "2026-11-20T12:01:00.000Z",
+				}),
+			}),
+		);
+
+		expect(selectSwitch()).not.toBeChecked();
+		expect(
+			screen.getByTestId("parlume-auto-join-lm-1-attendance"),
+		).toHaveTextContent("Last meeting: joined Nov 20, 2026");
+	});
+});
+
+describe("parlumeAttendanceLine", () => {
+	it.each([
+		[null, "No join attempt yet"],
+		[
+			attempt({ joinedAt: "2026-11-20T12:01:00.000Z" }),
+			"Last meeting: joined Nov 20, 2026",
+		],
+		[
+			attempt({ endReason: "SELECTION_WITHDRAWN" }),
+			"Last meeting: did not join — selection withdrawn before it joined",
+		],
+		[
+			attempt({ status: "FAILED", endReason: "NOT_ADMITTED" }),
+			"Last meeting: did not join — not admitted from the lobby",
+		],
+		[
+			attempt({ status: "FAILED", endReason: "START_FAILED" }),
+			"Last meeting: did not join — the join request failed",
+		],
+		[attempt({ status: "JOINING" }), "Last meeting: trying to join"],
+	])("says %o as %s", (value, line) => {
+		expect(parlumeAttendanceLine(value)).toBe(line);
 	});
 });
 

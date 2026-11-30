@@ -37,6 +37,7 @@
  * the panel forever.
  */
 
+import type { ApiRouterClient } from "@repo/api/orpc/router";
 import { orpc } from "@shared/lib/orpc-query-utils";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@ui/components/button";
@@ -47,7 +48,10 @@ import type {
 	TopicWorkingDraftState,
 } from "./GenerationTabs";
 import { RefinedDraftReview } from "./RefinedDraftReview";
-import type { PostType } from "./topic-shared";
+
+type RefinementPostType = Parameters<
+	ApiRouterClient["projects"]["publishingSuite"]["refineDraft"]
+>[0]["postType"];
 
 /**
  * What a panel needs to drive one content type's refinement.
@@ -60,7 +64,7 @@ export interface DraftRefinementInput {
 	projectId: string;
 	topicId: string;
 	organizationId: string | null;
-	postType: PostType;
+	postType: RefinementPostType;
 	/** The working draft this proposal revises, as the read returned it. */
 	working: TopicWorkingDraftState | null;
 	/** The content type in prose — "blog post", "LinkedIn post". For copy. */

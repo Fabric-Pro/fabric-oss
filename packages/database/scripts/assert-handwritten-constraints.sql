@@ -19,7 +19,9 @@ DECLARE
     ['project_context_conversation_bundle_owner_fkey', 'MATCH FULL'],
     ['project_context_conversation_claim_owner_fkey', 'MATCH FULL'],
     ['publishing_topic_working_draft_source_draft_fkey', 'ON DELETE SET NULL ("sourceDraftId")'],
-    ['parlume_meeting_session_agent_selection', 'CHECK']
+    ['parlume_meeting_session_agent_selection', 'CHECK'],
+    ['feature_flag_retention_policy_singleton', 'CHECK'],
+    ['feature_flag_retention_policy_days', 'CHECK']
   ];
   definition text;
 BEGIN

@@ -1,5 +1,6 @@
 "use client";
 
+import { PROJECT_SETTINGS_SECTIONS } from "@repo/config/project-settings";
 import type { Prisma } from "@repo/database";
 import type { EngagementProfile } from "@repo/database/prisma/generated/enums";
 import { PageTourButton } from "@saas/get-started/components/PageTourButton";
@@ -22,7 +23,7 @@ import {
 import { AlertTriangleIcon } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
 	type ProjectTabMeta,
@@ -49,6 +50,7 @@ import { ProjectMembersSettings } from "./ProjectMembersSettings";
 import { ProjectNewsletterSettings } from "./ProjectNewsletterSettings";
 import { ProjectRepositoryIntegrationSettings } from "./ProjectRepositoryIntegrationSettings";
 import { ProjectSettingsNav, type SettingsTab } from "./ProjectSettingsNav";
+import { ProjectSettingsSearch } from "./ProjectSettingsSearch";
 import { ProjectStageVisibilitySettings } from "./ProjectStageVisibilitySettings";
 import { ProjectTabVisibilitySettings } from "./ProjectTabVisibilitySettings";
 import { PublishingSuiteSettings } from "./PublishingSuiteSettings";
@@ -173,6 +175,10 @@ type Props = {
 // `navigateToProjectSettingsTab` — both must stay on sessionStorage so in-app
 // deep links still work (same tab) without leaking sub-tab state across browser tabs.
 const STORAGE_KEY_PREFIX = "fabric-project-settings-tab-";
+
+function settingsSectionId(projectId: string, tab: SettingsTab) {
+	return `project-settings-section-${projectId}-${tab}`;
+}
 
 // Non-destructive sub-tabs are deep-linkable from Readiness CTAs and notifications
 // (never route a deep link into a role-gated destructive tab like `danger`).
@@ -312,6 +318,7 @@ export function ProjectSettings({
 		[publishingSuiteEnabled, timeTrackingEnabled],
 	);
 	const [settingsTab, setSettingsTab] = useSettingsTab(project.id, gates);
+	const navigationRevision = useRef(0);
 	// Honor a `?settingsTab=<id>` (and optional `?settingsAnchor=<id>`) deep link
 	// so notifications and Readiness CTAs land directly on the target sub-tab and
 	// scroll to the matching card. Wait until `?tab=` has been stripped by
@@ -459,11 +466,42 @@ export function ProjectSettings({
 		project.canUpdateProject ??
 		(canEditSettings || project.userRole === "editor");
 
+	const activeSection = PROJECT_SETTINGS_SECTIONS.find(
+		({ id }) => id === settingsTab,
+	);
+
 	return (
-		<div className="flex flex-col gap-6 lg:flex-row">
+		<div className="grid grid-cols-1 gap-6 lg:grid-cols-[200px_minmax(0,1fr)]">
+			{project.organizationId && (
+				<ProjectSettingsSearch
+					key={`${project.id}:${project.organizationId}`}
+					projectId={project.id}
+					organizationId={project.organizationId}
+					getNavigationRevision={() => navigationRevision.current}
+					onOpenSection={(tab) => {
+						if (
+							tab === "danger" ||
+							resolveStoredSettingsTab(tab, gates) !== tab
+						) {
+							return false;
+						}
+						setSettingsTab(tab);
+						scrollToWhenRendered(
+							settingsSectionId(project.id, tab),
+							{
+								focus: true,
+							},
+						);
+						return true;
+					}}
+				/>
+			)}
 			<ProjectSettingsNav
 				activeTab={settingsTab}
-				onTabChange={setSettingsTab}
+				onTabChange={(tab) => {
+					navigationRevision.current += 1;
+					setSettingsTab(tab);
+				}}
 				status={navStatus}
 				attention={
 					project.readOnlyMode
@@ -476,9 +514,12 @@ export function ProjectSettings({
 				showTimeTracking={timeTrackingEnabled}
 			/>
 
-			<div
+			<section
+				id={settingsSectionId(project.id, settingsTab)}
+				aria-label={activeSection?.label}
+				tabIndex={-1}
 				data-onboarding-target="project-settings-content"
-				className="min-w-0 flex-1"
+				className="min-w-0"
 			>
 				<div className="mb-4 flex justify-end">
 					<PageTourButton pageId="settings" />
@@ -872,7 +913,7 @@ export function ProjectSettings({
 						</div>
 					</Card>
 				)}
-			</div>
+			</section>
 		</div>
 	);
 }

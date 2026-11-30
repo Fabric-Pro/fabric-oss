@@ -628,7 +628,16 @@ export async function executeInitializationPhase(
 						patched("orchestrator-repository-role-prompt-v1")
 							? projectMetadata.repositoryRoles?.length
 								? formatRepositoryRoleMap(
-										projectMetadata.repositoryRoles,
+										patched(
+											"orchestrator-repository-description-v1",
+										)
+											? projectMetadata.repositoryRoles
+											: projectMetadata.repositoryRoles.map(
+													(r) => ({
+														...r,
+														description: null,
+													}),
+												),
 									)
 								: projectMetadata.repositoryUrls?.length
 									? `Repositories: ${projectMetadata.repositoryUrls.join(", ")}`

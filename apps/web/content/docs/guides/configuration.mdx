@@ -91,6 +91,24 @@ Track usage with your preferred analytics platform:
 
 If you're running a self-hosted instance, you'll need to configure your database, storage, and other infrastructure components. Detailed setup instructions are available in the [project repository](https://github.com/fabric-ai/fabric-portal).
 
+### Feature flag cleanup
+
+Instance administrators can enable **Feature flag retention** in the admin **Feature Flags** console. Self-hosted instances can also set `FABRIC_FEATURE_FLAG_RETENTION=true`.
+
+Set **Retention period in days** and choose **Save retention period** to apply one cleanup and disable-warning threshold across the deployment. The default is 60 days. Administrators can enter an integer from 1 to 3,650 days. Changing the period applies to current intervals on the next check. Existing cleanup prompts stay available, and a confirmation opened under an earlier policy must be reviewed again.
+
+Fabric tracks when deployment-wide and explicit organization database overrides turn on. For overrides already on when tracking begins, the window starts at that point. A daily check offers a cleanup draft once an eligible deployment-wide override has stayed on for the configured period.
+
+Use **Do Not Auto-Remove** to suppress a flag's cleanup prompt. Clearing the exemption starts a new cleanup window using the configured period. Publishing Suite, its beta-label flag, and the retention switch are exempt from automatic cleanup prompts.
+
+A flag that supports organization settings can produce a cleanup draft when its deployment-wide override qualifies. Fabric suppresses the draft while any organization has an explicit override for that flag. Review organization settings again before removing a flag or its code.
+
+Choose **Prepare cleanup ticket** and copy the draft into your team's tracker. Review the flag and its associated code before filing the ticket. The console asks you to confirm before turning off an override that has been on for the configured period. This includes clearing a long-lived organization override when the inherited value is off.
+
+Environment and default values have no recorded enable interval. Before choosing **Adopt current value**, verify that the web app and each serving worker agree on the flag's inherited value. Select the confirmation checkbox to attest to your worker check. The audit records your attestation. Adoption records that same value as a deployment-wide database override and starts observation at adoption. Future environment changes then sit below that override. Adoption preserves organization overrides and rejects a concurrent operator override. Resetting the deployment override ends its known interval and returns the flag to inheritance. The Living Documents refresh sweep emergency brake keeps its deployment-controlled environment source.
+
+Cleanup drafting, retention settings, adoption and manual exemptions use the session-authenticated instance-admin API. Public API keys, the public SDK, Fabric CLI, and MCP cannot change these deployment-wide operator controls.
+
 ---
 
 ## Next Steps

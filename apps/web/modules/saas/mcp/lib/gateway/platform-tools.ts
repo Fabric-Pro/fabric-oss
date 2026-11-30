@@ -16,8 +16,10 @@
  */
 
 import { createHash } from "node:crypto";
+import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
 // Leaf module: zod and constants, no database.
 import { INPUT_BOUNDS } from "@repo/api/lib/zod-bounds";
+import { PROJECT_SETTINGS_SEARCH_MAX_QUERY_LENGTH } from "@repo/config/project-settings";
 // The audit row for a context metadata edit, shared with the oRPC procedure
 // that makes the same edit so the two surfaces write identical rows. Also a
 // pure leaf: its only `@repo/database` import is type-only.
@@ -135,6 +137,10 @@ import {
 	sessionMayReachProject,
 } from "./project-binding";
 import { createProjectRagTools } from "./project-rag-tools";
+import {
+	type PlatformRefusalTransport,
+	recordPlatformArgumentRefusal,
+} from "./record-platform-argument-refusal";
 import { createRulesTools } from "./rules-tools";
 import {
 	selectionAllowsTool,
@@ -150,11 +156,15 @@ import { createAgentResultQualityTools } from "./tools/agent-result-quality-tool
 import { createAgentRunTools } from "./tools/agent-run-tools";
 import { createContextQualityTools } from "./tools/context-quality-tools";
 import { createContextSelectionTools } from "./tools/context-selection-tools";
+import { createDashboardPilotTools } from "./tools/dashboard-pilot-tools";
+import { CROSS_PROJECT_DRAFT_TOOLS } from "./tools/cross-project-draft-tools";
 import { createFrameTools } from "./tools/frame-tools";
 import { createFrameVersionTools } from "./tools/frame-version-tools";
 import { createPageTools } from "./tools/page-tools";
 import { createProjectPmTools } from "./tools/project-pm-tools";
+import { createImplementationCandidateTools } from "./tools/implementation-candidate-tools";
 import { createReportTools } from "./tools/report-tools";
+import { createPublishingTools } from "./tools/publishing-tools";
 import { type PlatformToolHandler, toolFamily } from "./tools/tool-family";
 import { WORKFLOW_TOOL_HANDLERS } from "./tools/workflow-tools";
 import { createWorkspaceDocumentLinkTools } from "./tools/workspace-document-link-tools";
@@ -175,6 +185,9 @@ const AGENT_RUN_TOOLS = createAgentRunTools();
 const CONTEXT_SELECTION_TOOLS = createContextSelectionTools(
 	resolveGatewayProjectReadAccess,
 );
+const DASHBOARD_PILOT_TOOLS = createDashboardPilotTools(
+	resolveGatewayProjectReadAccess,
+);
 const WORKFLOW_TOOLS = toolFamily(
 	FABRIC_WORKFLOW_TOOL_DEFINITIONS,
 	WORKFLOW_TOOL_HANDLERS,
@@ -187,7 +200,25 @@ const FRAME_VERSION_TOOLS = createFrameVersionTools((name) =>
 );
 const PAGE_TOOLS = createPageTools();
 const PROJECT_PM_TOOLS = createProjectPmTools(resolveGatewayProjectReadAccess);
+const IMPLEMENTATION_CANDIDATE_TOOLS = createImplementationCandidateTools(
+	resolveGatewayProjectReadAccess,
+	(session) => ({
+		request: gatewayAuditRequest(session),
+		actor: parlumeAuditActor(session) ?? {
+			type:
+				session.credential === "session"
+					? "user"
+					: session.credential === "oauth"
+						? "agent"
+						: "api_key",
+			userId: session.userId,
+		},
+	}),
+);
 const REPORT_TOOLS = createReportTools(resolveGatewayReportProjectAccess);
+const PUBLISHING_TOOLS = createPublishingTools(
+	resolveGatewayProjectWriteAccessWithHost,
+);
 const AGENT_RESULT_QUALITY_TOOLS = createAgentResultQualityTools(
 	resolveGatewayProjectReadAccess,
 );
@@ -256,7 +287,9 @@ const RULES_TOOLS = createRulesTools({
 export const PLATFORM_TOOL_DEFINITIONS: GatewayToolDefinition[] = [
 	...PROJECT_READ_TOOLS.definitions,
 	...PROJECT_PM_TOOLS.definitions,
+	...IMPLEMENTATION_CANDIDATE_TOOLS.definitions,
 	...REPORT_TOOLS.definitions,
+	...PUBLISHING_TOOLS.definitions,
 	...CONTEXT_QUALITY_TOOLS.definitions,
 	...AGENT_RESULT_QUALITY_TOOLS.definitions,
 	...PAGE_DISCOVERY_TOOLS.definitions,
@@ -705,6 +738,27 @@ export const PLATFORM_TOOL_DEFINITIONS: GatewayToolDefinition[] = [
 				},
 			},
 			required: ["projectId", "query"],
+		},
+		annotations: { readOnlyHint: true },
+		_gateway_source: "platform",
+	},
+
+	{
+		name: "fabric_search_project_settings",
+		description:
+			"Find accessible project settings sections by configuration intent. Uses AI. Returns section IDs and labels.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				projectId: { type: "string", minLength: 1, maxLength: 128 },
+				query: {
+					type: "string",
+					minLength: 1,
+					maxLength: PROJECT_SETTINGS_SEARCH_MAX_QUERY_LENGTH,
+				},
+			},
+			required: ["projectId", "query"],
+			additionalProperties: false,
 		},
 		annotations: { readOnlyHint: true },
 		_gateway_source: "platform",
@@ -1275,6 +1329,8 @@ export const PLATFORM_TOOL_DEFINITIONS: GatewayToolDefinition[] = [
 	...WORKFLOW_TOOLS.definitions,
 	...AGENT_RUN_TOOLS.definitions,
 	...CONTEXT_SELECTION_TOOLS.definitions,
+	...DASHBOARD_PILOT_TOOLS.definitions,
+	...CROSS_PROJECT_DRAFT_TOOLS.definitions,
 	...WORKSPACE_DOCUMENT_LINK_TOOLS.writes.definitions,
 
 	// ── AI Chats ──
@@ -1384,6 +1440,341 @@ const PLATFORM_TOOL_NAMES: ReadonlySet<string> = new Set(
 	PLATFORM_TOOL_DEFINITIONS.map((tool) => tool.name),
 );
 
+// Historical null values handled as omissions, or explicitly refused before lookup.
+const NULLABLE_TOOL_ARGUMENTS: Readonly<Record<string, readonly string[]>> = {
+	fabric_switch_organization: ["organizationId"],
+	fabric_list_projects: ["limit", "offset", "status", "search"],
+	fabric_create_project: ["description"],
+	fabric_create_document: ["status"],
+	fabric_list_features: [
+		"assigneeId",
+		"assignedToMe",
+		"draftingStage",
+		"limit",
+		"offset",
+		"priority",
+		"search",
+		"statusId",
+	],
+	fabric_get_feature_decisions: ["status"],
+	fabric_get_feature_versions: ["limit", "offset"],
+	fabric_complete_task: ["completed"],
+	fabric_list_documents: ["limit", "offset"],
+	fabric_update_document: ["expectedVersion", "expectedContentHash"],
+	fabric_list_project_contexts: [
+		"limit",
+		"offset",
+		"includeCodeContexts",
+		"type",
+	],
+	fabric_get_project_context: ["offset", "maxLength"],
+	fabric_upsert_project_context: [
+		"title",
+		"expectedContentHash",
+		"movedFromSourcePath",
+	],
+	fabric_list_project_instructions: ["sinceDigest"],
+	fabric_get_project_instruction: ["offset", "maxLength"],
+	fabric_propose_project_instruction_change: ["note"],
+	fabric_change_instructions: ["note"],
+	fabric_list_workspaces: ["limit", "offset", "search"],
+	fabric_query_workspace: ["limit"],
+	fabric_list_chats: ["limit"],
+	fabric_request_authority: ["ttlMinutes"],
+	fabric_list_page_tools: ["query", "limit"],
+	fabric_semantic_search: ["limit"],
+	fabric_list_frame_versions: ["frameId", "limit"],
+	fabric_list_frames: ["projectId"],
+	fabric_create_frame: ["projectId"],
+	fabric_get_frame: ["frameId"],
+	fabric_edit_frame_block: ["frameId"],
+	fabric_restore_frame_version: ["frameId"],
+	fabric_duplicate_frame: ["frameId"],
+	fabric_page_data_list: ["scope", "since", "cursor", "limit"],
+	fabric_page_data_get: ["scope"],
+	fabric_page_data_set: ["records[].scope"],
+	fabric_page_comment_list: ["cursor", "limit"],
+	fabric_rules_for: ["task", "limit"],
+	fabric_page_read_connected: ["args"],
+	fabric_instruction_checks: [
+		"checkout.branch",
+		"checkout.containsPublished",
+	],
+};
+
+type InputTypeSchema = {
+	type?: unknown;
+	const?: unknown;
+	enum?: readonly unknown[];
+	properties?: Record<string, InputTypeSchema>;
+	items?: InputTypeSchema;
+	additionalProperties?: boolean | InputTypeSchema;
+	oneOf?: InputTypeSchema[];
+	anyOf?: InputTypeSchema[];
+	allOf?: InputTypeSchema[];
+};
+
+function literalJsonType(value: unknown) {
+	if (value === null) return "null";
+	if (Array.isArray(value)) return "array";
+	return typeof value;
+}
+
+/** Keep the type of supplied values. Handlers own defaults and semantic checks. */
+function toolArgumentTypes(
+	schema: InputTypeSchema,
+	nullableProperties: readonly string[] = [],
+	path = "",
+): InputTypeSchema {
+	const type =
+		schema.type ??
+		(schema.enum && [...new Set(schema.enum.map(literalJsonType))]) ??
+		(Object.hasOwn(schema, "const")
+			? literalJsonType(schema.const)
+			: undefined);
+	return {
+		...(type === undefined ? {} : { type }),
+		...(schema.properties && {
+			properties: Object.fromEntries(
+				Object.entries(schema.properties).map(([name, property]) => {
+					const propertyPath = path ? `${path}.${name}` : name;
+					const projected = toolArgumentTypes(
+						property,
+						nullableProperties,
+						propertyPath,
+					);
+					return [
+						name,
+						nullableProperties.includes(propertyPath)
+							? { anyOf: [{ type: "null" }, projected] }
+							: projected,
+					];
+				}),
+			),
+		}),
+		...(schema.items && {
+			items: toolArgumentTypes(
+				schema.items,
+				nullableProperties,
+				`${path}[]`,
+			),
+		}),
+		...(typeof schema.additionalProperties === "object" && {
+			additionalProperties: toolArgumentTypes(
+				schema.additionalProperties,
+			),
+		}),
+		...((schema.oneOf || schema.anyOf) &&
+			unionArgumentTypes([
+				...(schema.oneOf ?? []),
+				...(schema.anyOf ?? []),
+			])),
+		...(schema.allOf && {
+			allOf: schema.allOf.map((branch) => toolArgumentTypes(branch)),
+		}),
+	};
+}
+
+function unionArgumentTypes(branches: InputTypeSchema[]): InputTypeSchema {
+	const objectBranches = branches.filter(
+		(branch) => branch.type === "object" || branch.properties,
+	);
+	const alternatives = branches
+		.filter((branch) => !objectBranches.includes(branch))
+		.map((branch) => toolArgumentTypes(branch))
+		.filter((branch) => Object.keys(branch).length > 0);
+	if (objectBranches.length > 0) {
+		// Check the supplied properties from each object variant even when
+		// the discriminator is absent or the property belongs to another variant.
+		alternatives.push({
+			type: "object",
+			allOf: objectBranches.map((branch) => toolArgumentTypes(branch)),
+		});
+	}
+	return alternatives.length > 0 ? { anyOf: alternatives } : {};
+}
+
+const argumentValidator = new AjvJsonSchemaValidator();
+type CompiledArgumentSchema = {
+	schema: InputTypeSchema;
+	validate: ReturnType<AjvJsonSchemaValidator["getValidator"]>;
+};
+const platformToolArgumentValidators = new Map<
+	string,
+	CompiledArgumentSchema | null
+>();
+
+function platformToolArgumentValidator(toolName: string) {
+	const cached = platformToolArgumentValidators.get(toolName);
+	if (cached !== undefined) {
+		return cached;
+	}
+
+	const inputSchema = PLATFORM_TOOL_DEFINITIONS.find(
+		(tool) => tool.name === toolName,
+	)?.inputSchema;
+	let compiled: CompiledArgumentSchema | null = null;
+	if (inputSchema?.type === "object") {
+		try {
+			const schema = toolArgumentTypes(
+				inputSchema,
+				toolName.startsWith("fabric_page_")
+					? ["frameId", ...(NULLABLE_TOOL_ARGUMENTS[toolName] ?? [])]
+					: NULLABLE_TOOL_ARGUMENTS[toolName],
+			);
+			compiled = {
+				schema,
+				validate: argumentValidator.getValidator(
+					schema as Record<string, unknown>,
+				),
+			};
+		} catch (error) {
+			console.error(
+				"[MCP Gateway] Invalid platform tool schema:",
+				toolName,
+				error,
+			);
+		}
+	}
+	if (PLATFORM_TOOL_NAMES.has(toolName)) {
+		platformToolArgumentValidators.set(toolName, compiled);
+	}
+	return compiled;
+}
+
+type ArgumentTypeIssue = {
+	argumentPath: string;
+	expectedType: string;
+	receivedType: string;
+};
+
+// The SDK validator owns the refusal and client error text. Walk its
+// projected schema for diagnostics because the formatted text can include
+// caller-chosen map keys.
+function findArgumentTypeIssue(
+	schema: InputTypeSchema,
+	value: unknown,
+	path = "",
+): ArgumentTypeIssue | undefined {
+	const receivedType = literalJsonType(value);
+	const expected = Array.isArray(schema.type) ? schema.type : [schema.type];
+	if (
+		schema.type !== undefined &&
+		!expected.includes(receivedType) &&
+		!(expected.includes("integer") && Number.isInteger(value))
+	) {
+		return {
+			argumentPath: path || "$",
+			expectedType: expected.join(" | "),
+			receivedType,
+		};
+	}
+
+	for (const branch of schema.allOf ?? []) {
+		const issue = findArgumentTypeIssue(branch, value, path);
+		if (issue) {
+			return issue;
+		}
+	}
+
+	if (schema.anyOf) {
+		const issues = schema.anyOf.map((branch) =>
+			findArgumentTypeIssue(branch, value, path),
+		);
+		if (issues.every((issue) => issue !== undefined)) {
+			// Prefer a field mismatch from a matching container over a sibling
+			// alternative that rejects the container itself.
+			const nested = issues.find(
+				(issue) => issue.argumentPath !== (path || "$"),
+			);
+			return (
+				nested ?? {
+					...issues[0],
+					expectedType: [
+						...new Set(issues.map((issue) => issue.expectedType)),
+					].join(" | "),
+				}
+			);
+		}
+	}
+
+	if (Array.isArray(value) && schema.items) {
+		for (const item of value) {
+			const issue = findArgumentTypeIssue(
+				schema.items,
+				item,
+				`${path}[]`,
+			);
+			if (issue) {
+				return issue;
+			}
+		}
+	}
+
+	if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+		for (const [key, item] of Object.entries(value)) {
+			if (schema.properties && Object.hasOwn(schema.properties, key)) {
+				const issue = findArgumentTypeIssue(
+					schema.properties[key],
+					item,
+					path ? `${path}.${key}` : key,
+				);
+				if (issue) {
+					return issue;
+				}
+			} else if (typeof schema.additionalProperties === "object") {
+				const issue = findArgumentTypeIssue(
+					schema.additionalProperties,
+					item,
+					`${path}[*]`,
+				);
+				if (issue) {
+					return issue;
+				}
+			}
+		}
+	}
+}
+
+function validatePlatformToolArguments(
+	toolName: string,
+	args: unknown,
+	session: GatewaySession,
+	transport: PlatformRefusalTransport,
+): (() => { ok: false; result: ToolCallResult }) | undefined {
+	const compiled = platformToolArgumentValidator(toolName);
+	if (!compiled) {
+		return () => ({
+			ok: false,
+			result: errorResult(
+				PLATFORM_TOOL_NAMES.has(toolName)
+					? "Invalid arguments: no usable argument schema"
+					: `Unknown platform tool: ${toolName}`,
+			),
+		});
+	}
+
+	const parsed = compiled.validate(args);
+	if (!parsed.valid) {
+		return () => {
+			const issue = findArgumentTypeIssue(compiled.schema, args);
+			if (issue) {
+				recordPlatformArgumentRefusal(session, {
+					toolName,
+					transport,
+					...issue,
+				});
+			}
+			return {
+				ok: false,
+				result: errorResult(
+					`Invalid arguments: ${parsed.errorMessage}`,
+				),
+			};
+		};
+	}
+}
+
 // ─── Tool Handlers ──────────────────────────────────────────────────────────
 
 // ─── Scope Enforcement ──────────────────────────────────────────────────────
@@ -1416,6 +1807,7 @@ export const TOOL_SCOPES: Record<string, ToolScope> = {
 	fabric_get_project_statuses: { scope: "projects:read", kind: "read" },
 	fabric_list_documents: { scope: "projects:read", kind: "read" },
 	fabric_search_project_knowledge: { scope: "projects:read", kind: "read" },
+	fabric_search_project_settings: { scope: "projects:read", kind: "read" },
 	fabric_get_document: { scope: "projects:read", kind: "read" },
 	fabric_list_project_contexts: { scope: "projects:read", kind: "read" },
 	fabric_get_project_context: { scope: "projects:read", kind: "read" },
@@ -1480,13 +1872,17 @@ export const TOOL_SCOPES: Record<string, ToolScope> = {
 	// Workflows and frames: each tool's scope is part of its definition
 	...PROJECT_READ_TOOLS.scopes,
 	...PROJECT_PM_TOOLS.scopes,
+	...IMPLEMENTATION_CANDIDATE_TOOLS.scopes,
 	...REPORT_TOOLS.scopes,
+	...PUBLISHING_TOOLS.scopes,
 	...CONTEXT_QUALITY_TOOLS.scopes,
 	...AGENT_RESULT_QUALITY_TOOLS.scopes,
 	...PAGE_DISCOVERY_TOOLS.scopes,
 	...WORKFLOW_TOOLS.scopes,
 	...AGENT_RUN_TOOLS.scopes,
 	...CONTEXT_SELECTION_TOOLS.scopes,
+	...DASHBOARD_PILOT_TOOLS.scopes,
+	...CROSS_PROJECT_DRAFT_TOOLS.scopes,
 	...WORKSPACE_DOCUMENT_LINK_TOOLS.writes.scopes,
 	...FRAME_TOOLS.scopes,
 	...FRAME_VERSION_TOOLS.scopes,
@@ -1532,13 +1928,17 @@ export function platformToolScope(toolName: string): ToolScope {
 const FAMILY_HANDLERS: ReadonlyMap<string, PlatformToolHandler> = new Map([
 	...PROJECT_READ_TOOLS.handlers,
 	...PROJECT_PM_TOOLS.handlers,
+	...IMPLEMENTATION_CANDIDATE_TOOLS.handlers,
 	...REPORT_TOOLS.handlers,
+	...PUBLISHING_TOOLS.handlers,
 	...CONTEXT_QUALITY_TOOLS.handlers,
 	...AGENT_RESULT_QUALITY_TOOLS.handlers,
 	...PAGE_DISCOVERY_TOOLS.handlers,
 	...WORKFLOW_TOOLS.handlers,
 	...AGENT_RUN_TOOLS.handlers,
 	...CONTEXT_SELECTION_TOOLS.handlers,
+	...DASHBOARD_PILOT_TOOLS.handlers,
+	...CROSS_PROJECT_DRAFT_TOOLS.handlers,
 	...WORKSPACE_DOCUMENT_LINK_TOOLS.writes.handlers,
 	...FRAME_TOOLS.handlers,
 	...FRAME_VERSION_TOOLS.handlers,
@@ -1562,13 +1962,14 @@ export type PlatformToolAuthorization =
 	| { ok: false; result: ToolCallResult };
 
 /**
- * Run every platform check that precedes the tool handler. Durable replay asks
+ * Validate and authorize a platform call before the tool handler. Durable replay asks
  * this same function before it claims or returns a receipt.
  */
 export async function authorizePlatformToolCall(
 	toolName: string,
 	requestedArgs: Record<string, unknown>,
 	session: GatewaySession,
+	transport: PlatformRefusalTransport = "mcp-gateway",
 ): Promise<PlatformToolAuthorization> {
 	if (
 		session.credential === "service" &&
@@ -1583,8 +1984,31 @@ export async function authorizePlatformToolCall(
 	}
 	// A session opened from a project's URL has the project's tools, on the
 	// project: see ./project-binding.
-	const bound = bindToolCall(toolName, requestedArgs, session);
+	const bound = bindToolCall(toolName, requestedArgs ?? {}, session);
+	// Binding can supply a project for omitted or null IDs. Preserve the
+	// input's root type when binding would spread a non-object into a record.
+	const argsToValidate =
+		bound.ok &&
+		requestedArgs &&
+		typeof requestedArgs === "object" &&
+		!Array.isArray(requestedArgs)
+			? bound.args
+			: requestedArgs;
+	// Only emit if the chosen result is the argument refusal.
+	const invalid = validatePlatformToolArguments(
+		toolName,
+		argsToValidate,
+		session,
+		transport,
+	);
 	if (!bound.ok) {
+		if (
+			invalid &&
+			requestedArgs?.projectId !== undefined &&
+			typeof requestedArgs.projectId !== "string"
+		) {
+			return invalid();
+		}
 		return { ok: false, result: errorResult(bound.message) };
 	}
 
@@ -1606,6 +2030,9 @@ export async function authorizePlatformToolCall(
 			required.kind === "write" &&
 			!required.scope.startsWith("chats:")
 		) {
+			if (invalid) {
+				return invalid();
+			}
 			try {
 				const {
 					authorityRequestFingerprint,
@@ -1665,7 +2092,13 @@ export async function authorizePlatformToolCall(
 		}
 	}
 
-	return { ok: true, context: { toolName, args: bound.args, session } };
+	if (invalid) {
+		return invalid();
+	}
+
+	// The durable envelope reads these from the original request.
+	const { _durable, _idempotencyKey, ...args } = bound.args;
+	return { ok: true, context: { toolName, args, session } };
 }
 
 /**
@@ -1713,6 +2146,8 @@ export async function executeAuthorizedPlatformToolCall({
 				return await handleUpdateTask(args, session);
 			case "fabric_search_project_knowledge":
 				return await handleSearchProjectKnowledge(args, session);
+			case "fabric_search_project_settings":
+				return await handleSearchProjectSettings(args, session);
 			case "fabric_list_documents":
 				return await handleListDocuments(args, session);
 			case "fabric_get_document":
@@ -1790,11 +2225,13 @@ export async function executePlatformTool(
 	toolName: string,
 	requestedArgs: Record<string, unknown>,
 	session: GatewaySession,
+	transport: PlatformRefusalTransport = "mcp-gateway",
 ): Promise<ToolCallResult> {
 	const authorization = await authorizePlatformToolCall(
 		toolName,
 		requestedArgs,
 		session,
+		transport,
 	);
 	return authorization.ok
 		? executeAuthorizedPlatformToolCall(authorization.context)
@@ -2399,12 +2836,7 @@ async function handleListFeatures(
 		return errorResult("Project not found or access denied");
 	}
 
-	// Validate before this reaches Prisma: the gateway routes pass `arguments`
-	// through unvalidated, and an unrecognised enum value would surface as a
-	// raw Prisma validation error rather than something an agent can act on.
-	// (This handler needs no tenant-context check of its own beyond
-	// hasGatewayProjectAccess — it is a read whose every row is already scoped
-	// by `projectId`, so a cross-org session cannot widen what it returns.)
+	// The query below is scoped to the project checked above.
 	if (
 		args.kind !== undefined &&
 		!STORY_KINDS.includes(args.kind as StoryKindValue)
@@ -2677,6 +3109,8 @@ async function resolveGatewayProjectWriteAccess(
 
 type GatewayWritePermission =
 	| "PROJECT_UPDATE"
+	| "PUBLISHING_TOPIC_READ"
+	| "PUBLISHING_TOPIC_UPDATE"
 	| "STORY_UPDATE"
 	| "CONTEXT_READ"
 	| "CONTEXT_CREATE"
@@ -2890,7 +3324,8 @@ async function handleGetFeatureDecisions(
 			organizationId: access.organizationId || null,
 			userId: session.userId,
 		},
-		userStoryId: featureId,
+		projectId,
+		userStoryId: story.id,
 		excludeSuperseded: true,
 	});
 
@@ -2968,7 +3403,7 @@ async function handleGetFeatureVersions(
 
 	if (args.version !== undefined) {
 		const requested = Number(args.version);
-		const full = await getFeatureVersion(featureId, requested);
+		const full = await getFeatureVersion(story.id, requested, projectId);
 		if (!full) {
 			return errorResult(
 				`Version ${requested} not found for this feature`,
@@ -2993,7 +3428,8 @@ async function handleGetFeatureVersions(
 	}
 
 	const { versions, total, hasMore } = await getFeatureVersions(
-		featureId,
+		story.id,
+		projectId,
 		Math.min((args.limit as number) ?? 20, 50),
 		(args.offset as number) ?? 0,
 	);
@@ -3699,10 +4135,7 @@ async function handleCreateBug(
 		);
 	}
 
-	// Reject an unrecognised priority rather than coercing it: the gateway
-	// routes hand `arguments` straight through with no schema validation, so
-	// silently downgrading "P1" or "critical" to P2_MEDIUM would file a P0
-	// outage at medium severity and tell the agent it succeeded.
+	// A default priority applies when the caller omits it.
 	if (
 		args.priority !== undefined &&
 		!STORY_PRIORITIES.includes(args.priority as StoryPriorityValue)
@@ -4164,6 +4597,48 @@ async function handleCreateFeature(
 
 // ─── Document Handlers ──────────────────────────────────────────────────────
 
+async function handleSearchProjectSettings(
+	args: Record<string, unknown>,
+	session: GatewaySession,
+): Promise<ToolCallResult> {
+	if (
+		typeof args.projectId !== "string" ||
+		!args.projectId.trim() ||
+		args.projectId.length > 128 ||
+		typeof args.query !== "string" ||
+		!args.query.trim() ||
+		args.query.length > PROJECT_SETTINGS_SEARCH_MAX_QUERY_LENGTH
+	) {
+		return errorResult(
+			"Provide a projectId and a settings query of 1–500 characters.",
+		);
+	}
+	const projectId = args.projectId.trim();
+	const access = await resolveGatewayProjectReadAccess(projectId, session);
+	if (!access?.organizationId) {
+		return errorResult("Project not found or access denied");
+	}
+	try {
+		const { searchProjectSettings } = await import(
+			"@repo/api/modules/projects/procedures/search-settings"
+		);
+		return jsonResult(
+			await searchProjectSettings(
+				{
+					projectId,
+					organizationId: access.organizationId,
+					query: args.query,
+				},
+				session.userId,
+			),
+		);
+	} catch {
+		return errorResult(
+			"Settings search is unavailable or access was denied.",
+		);
+	}
+}
+
 async function handleSearchProjectKnowledge(
 	args: Record<string, unknown>,
 	session: GatewaySession,
@@ -4454,9 +4929,8 @@ const DOCUMENT_CHANGED_DURING_UPDATE =
 	"The document changed while it was being updated. Read it again with fabric_get_document and retry.";
 
 /**
- * Refusal text for a status only a generation run may set. The tool enums
- * leave both out, but nothing checks a call against its schema before it
- * gets here, so the handlers refuse them too.
+ * The create and update handlers share the refusal for generation-owned
+ * statuses, including the code clients use to identify it.
  */
 function generationOwnedStatus(status: "QUEUED" | "GENERATING"): string {
 	return `${generationOwnedStatusMessage(status)} (${DOCUMENT_STATUS_GENERATION_OWNED})`;
@@ -4779,8 +5253,11 @@ async function handleListProjectContexts(
 			code: "INVALID_INPUT",
 		});
 
-	const { listProjectContextSummaries, resolveInheritedSourceGuidance } =
-		await import("@repo/database");
+	const {
+		findConfidentialTranscriptContextIds,
+		listProjectContextSummaries,
+		resolveInheritedSourceGuidance,
+	} = await import("@repo/database");
 
 	const projectId = args.projectId as string;
 	if (!projectId) {
@@ -4800,10 +5277,18 @@ async function handleListProjectContexts(
 		limit: Math.min((args.limit as number) ?? 50, 200),
 		offset: (args.offset as number) ?? 0,
 	});
-	const inheritedGuidance = await resolveInheritedSourceGuidance({
-		projectId,
-		rows: result.contexts,
-	});
+	const [inheritedGuidance, confidential] = await Promise.all([
+		resolveInheritedSourceGuidance({
+			projectId,
+			rows: result.contexts,
+		}),
+		// As fabric_get_project_context: a Parlume or confidential-series
+		// transcript stays listed, but nothing derived from its words.
+		findConfidentialTranscriptContextIds({
+			projectId,
+			contextIds: result.contexts.map((ctx) => ctx.id),
+		}),
+	]);
 
 	return jsonResult({
 		projectId,
@@ -4838,7 +5323,7 @@ async function handleListProjectContexts(
 			// `sourcePath` is null on sources that were not pushed by path;
 			// `contentHash` is set on every source holding content (Fizzy #2619).
 			sourcePath: ctx.sourcePath,
-			contentHash: ctx.contentHash,
+			contentHash: confidential.has(ctx.id) ? null : ctx.contentHash,
 			contentUpdatedAt: ctx.contentUpdatedAt,
 			contentUpdatedByUserId: ctx.contentUpdatedByUserId,
 			createdAt: ctx.createdAt,
@@ -5706,10 +6191,6 @@ const NO_INSTRUCTION_CHANGES: InstructionChanges = {
 
 /**
  * Reads `sinceDigest` off the arguments, or reports why it is unusable.
- *
- * The gateway does not enforce a tool definition's `inputSchema` (see the
- * `kind` check in `handleListProjectInstructions`), so the bounds the schema
- * advertises are checked here — this value reaches a query.
  */
 function readSinceDigest(
 	args: Record<string, unknown>,
@@ -5890,10 +6371,7 @@ async function handleListProjectInstructions(
 		}
 	}
 	const { listInstructionFiles } = await import("@repo/database");
-	// The gateway does not enforce a tool definition's `inputSchema` enum, so
-	// an out-of-enum `kind` used to travel straight into Prisma and come back
-	// as a driver-level enum error rather than a tool-level message. The oRPC
-	// twin validates against this same list (`list-files.ts`).
+	// The oRPC twin uses this same list (`list-files.ts`).
 	const kind = args.kind as string | undefined;
 	if (
 		kind !== undefined &&
@@ -6124,7 +6602,7 @@ async function handleGetProjectInstructionBundle(
 
 // ─── Instruction checks (`fabric_instruction_checks`) ───────────────────────
 
-/** Bounds on the caller's arguments, checked here because the gateway does not enforce `inputSchema`. */
+/** Bounds on instruction check arguments. */
 const INSTRUCTION_CHECKS_PROJECT_ID_MAX_LENGTH = 128;
 const INSTRUCTION_CHECKS_MAX_PRESENT_VARIABLES = 500;
 /** Snapshot digests are lowercase SHA-256 hex (`computeSnapshotDigest`); case is folded on compare. */
@@ -6615,6 +7093,11 @@ async function handleGetInstructionChecks(
 
 	const snapshot = resolved.snapshot;
 	if (!snapshot) {
+		const rawNullRepo = await nullSnapshotRepository(resolved);
+		const nullRepo =
+			rawNullRepo && rawNullRepo.provider !== "BITBUCKET"
+				? { ...rawNullRepo, provider: rawNullRepo.provider }
+				: null;
 		checks.push(
 			instructionCheck(
 				"published",
@@ -6626,7 +7109,7 @@ async function handleGetInstructionChecks(
 						description:
 							"publish a version from the project's Coding Instructions tab",
 					},
-					repository: await nullSnapshotRepository(resolved),
+					repository: nullRepo,
 				},
 			),
 			instructionCheck(
@@ -6662,6 +7145,10 @@ async function handleGetInstructionChecks(
 		snapshot.organizationId,
 		snapshot,
 	);
+	const checkRepository =
+		repository && repository.provider !== "BITBUCKET"
+			? { ...repository, provider: repository.provider }
+			: null;
 	const publishedSourceDetail =
 		publishedSource.kind === "REPOSITORY"
 			? `, from ${sanitizeDisplayText(publishedSource.commitSha.slice(0, 12), 12)}… on ${sanitizeDisplayText(publishedSource.ref, 200)}`
@@ -6672,7 +7159,7 @@ async function handleGetInstructionChecks(
 			"pass",
 			"server",
 			`version ${snapshot.version} (digest ${(snapshot.digest ?? "").slice(0, 12)}…, ${snapshot.fileCount} file(s))${publishedSourceDetail}`,
-			{ source: publishedSource, repository },
+			{ source: publishedSource, repository: checkRepository },
 		),
 	);
 
@@ -6681,7 +7168,7 @@ async function handleGetInstructionChecks(
 		instructionCheckoutCheck({
 			facts: checkout,
 			sourceOfTruth,
-			repository,
+			repository: checkRepository,
 			source: publishedSource,
 		}),
 	);
@@ -6818,10 +7305,6 @@ const MAX_PROPOSED_INSTRUCTION_CHANGES = 50;
 
 /**
  * Read the `changes` argument, or say why it is not one.
- *
- * The gateway does not enforce a tool definition's `inputSchema` (see the
- * `kind` check in `handleListProjectInstructions`), so everything the schema
- * advertises is checked here — this value reaches a database write.
  */
 function readProposedChanges(
 	args: Record<string, unknown>,
@@ -7006,10 +7489,8 @@ function proposalOutcomeMessage(result: {
 }
 
 /**
- * The optional `note` both proposal tools accept (Fizzy #2563 spec §12): its
- * SHAPE only, since the gateway does not enforce a tool's `inputSchema`. The
- * length, line and credential rules are the shared admission's, which refuses
- * a bad note as UNPROCESSABLE_CONTENT naming the field.
+ * Read the optional note. Shared admission checks its length, line and
+ * credential rules.
  */
 function readProposalNote(
 	args: Record<string, unknown>,
@@ -7337,10 +7818,7 @@ const MAX_LESSON_RELATED_PATH_LENGTH = 512;
 const LESSON_TITLE_CONTROL_CHAR = /[\p{Cc}\p{Zl}\p{Zp}]/u;
 
 /**
- * Read and validate `fabric_add_instruction_lesson`'s arguments, the way
- * {@link readProposedChanges} does for the proposal tool: the gateway does
- * not enforce a tool definition's `inputSchema`, so everything the schema
- * advertises is re-checked here — these values reach a database write.
+ * Check the lesson content before recording it.
  */
 function readAddInstructionLessonArgs(
 	args: Record<string, unknown>,

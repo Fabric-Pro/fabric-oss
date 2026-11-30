@@ -15,10 +15,50 @@ import {
 	printOutput,
 	printRecord,
 	printSuccess,
+	resolveOutputFormat,
 } from "../../lib/output.js";
 
 export function buildProjectsCommand(): Command {
 	const projects = new Command("projects").description("Manage projects");
+
+	projects
+		.command("search-settings <id> <query>")
+		.description(
+			"Find project settings sections by describing what to configure",
+		)
+		.option("--org <slug>", "Organization context")
+		.option(
+			"--format <format>",
+			"Output format: table|json|yaml|csv",
+			"table",
+		)
+		.action(
+			async (
+				id: string,
+				query: string,
+				opts: { org?: string; format: string },
+			) => {
+				const context = resolveContext(false, opts.org, false);
+				try {
+					const result = await getClient().projects.searchSettings(
+						id,
+						query,
+						{ org: context?.slug },
+					);
+					printOutput(result.results, {
+						format: resolveOutputFormat(opts.format),
+						columns: ["id", "label"],
+					});
+				} catch (error) {
+					printError(
+						error instanceof Error
+							? error.message
+							: "Settings search failed",
+						1,
+					);
+				}
+			},
+		);
 
 	// -- list ----------------------------------------------------------------
 	projects

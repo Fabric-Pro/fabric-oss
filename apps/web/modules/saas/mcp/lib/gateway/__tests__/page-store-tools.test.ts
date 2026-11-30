@@ -449,10 +449,29 @@ describe("fabric_page_data_set", () => {
 		});
 	});
 
+	it("uses shared scope when a record scope is null", async () => {
+		const result = await set({
+			records: [{ key: "example-key", value: 1, scope: null }],
+		});
+		expect(result.isError).toBeFalsy();
+		expect(mocks.setPageRecords.mock.calls[0][0].records[0]).toMatchObject({
+			key: "example-key",
+			scope: "shared",
+		});
+	});
+
 	it.each([
-		["records that are not a list", { records: "x" }, "records"],
+		[
+			"records that are not a list",
+			{ records: "x" },
+			/Invalid arguments:.*records must be array/,
+		],
 		["no records", { records: [] }, "records"],
-		["a record that is not an object", { records: [3] }, "records"],
+		[
+			"a record that is not an object",
+			{ records: [3] },
+			/Invalid arguments:.*records\/0 must be object/,
+		],
 		["a record with no key", { records: [{ value: 1 }] }, "key"],
 		["a record with no value", { records: [{ key: "a" }] }, "value"],
 		[
@@ -463,7 +482,7 @@ describe("fabric_page_data_set", () => {
 		[
 			"an expectedVersion that is not a number",
 			{ records: [{ key: "a", value: 1, expectedVersion: "2" }] },
-			"expected_version",
+			/Invalid arguments:.*expectedVersion/,
 		],
 		[
 			"more than 25 records",
@@ -479,7 +498,11 @@ describe("fabric_page_data_set", () => {
 		const result = await set(args);
 
 		expect(result.isError).toBe(true);
-		expect(payload(result).reason).toBe(reason);
+		if (typeof reason === "string") {
+			expect(payload(result).reason).toBe(reason);
+		} else {
+			expect(payload(result).error).toMatch(reason);
+		}
 		expect(mocks.setPageRecords).not.toHaveBeenCalled();
 	});
 
@@ -627,8 +650,16 @@ describe("fabric_page_data_delete", () => {
 
 	it.each([
 		["no keys", { keys: [] }, "key"],
-		["keys that are not a list", { keys: "lee" }, "key"],
-		["a key that is not a string", { keys: ["lee", 7] }, "key"],
+		[
+			"keys that are not a list",
+			{ keys: "lee" },
+			/Invalid arguments:.*keys must be array/,
+		],
+		[
+			"a key that is not a string",
+			{ keys: ["lee", 7] },
+			/Invalid arguments:.*keys\/1 must be string/,
+		],
 		[
 			"more than 25 keys",
 			{ keys: Array.from({ length: 26 }, (_, index) => `k${index}`) },
@@ -637,7 +668,11 @@ describe("fabric_page_data_delete", () => {
 	])("refuses %s, without deleting", async (_, args, reason) => {
 		const result = await remove(args);
 
-		expect(payload(result).reason).toBe(reason);
+		if (typeof reason === "string") {
+			expect(payload(result).reason).toBe(reason);
+		} else {
+			expect(payload(result).error).toMatch(reason);
+		}
 		expect(mocks.deletePageRecords).not.toHaveBeenCalled();
 	});
 

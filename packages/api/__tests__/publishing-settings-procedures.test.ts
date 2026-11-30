@@ -20,6 +20,7 @@ const postTypeMocks = vi.hoisted(() => ({
 		"STAKEHOLDER_EMAIL",
 		"WEBINAR_SCRIPT",
 		"NEWSLETTER_BLURB",
+		"VIDEO_WALKTHROUGH_SCRIPT",
 	],
 }));
 
@@ -56,7 +57,17 @@ vi.mock("../lib/notification-service", () => ({
 	fanOut: { publishingTopicAssigned: vi.fn() },
 }));
 
-vi.mock("@repo/database", () => ({
+vi.mock("@repo/database", async () => ({
+	publishingAssetStatusSchema: (await import("zod")).z.enum([
+		"CANDIDATE",
+		"NEEDS_APPROVAL",
+		"INTERNAL_ONLY",
+		"CONTEXT_ONLY",
+		"NEEDS_CLEANUP",
+		"DO_NOT_USE_EXTERNALLY",
+		"CONFIRMED",
+		"REJECTED",
+	]),
 	db: { project: { findUnique: dbMocks.projectFindUnique } },
 	isFeatureEnabled: flagMocks.isFeatureEnabled,
 	resolveProjectTenant: flagMocks.resolveProjectTenant,
@@ -137,7 +148,7 @@ vi.mock("@repo/temporal", () => ({
 
 vi.mock("../orpc/procedures", () => {
 	const chain: Record<string, unknown> = {};
-	for (const m of ["use", "route", "output"]) {
+	for (const m of ["use", "route", "output", "meta"]) {
 		chain[m] = () => chain;
 	}
 	// Unlike the other passthrough links, `.input()` records its argument (the

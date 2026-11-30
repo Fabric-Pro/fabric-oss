@@ -424,13 +424,15 @@ async function scoredTickets(
 			createdAt: story.createdAt,
 			focusVectors: focusVectors.get(story.id),
 		};
+		const subject = storySubject(story);
 		return [
 			{
 				storyId: story.id,
 				identifier: story.identifier,
 				title: story.title,
 				detection,
-				verdictHash: detectionVerdictHash(storySubject(story)),
+				focusTexts: subject.focusTexts,
+				verdictHash: detectionVerdictHash(subject),
 			},
 		];
 	});
@@ -457,8 +459,10 @@ function scoredInboxItems(
 	return entries.map(({ item }, index) => ({
 		proposalId: item.proposalId,
 		changeIndex: item.changeIndex,
+		proposalSummary: item.proposalSummary,
 		title: item.title,
 		detection: inboxDetection(item, vectors[index]),
+		focusTexts: item.focusTexts,
 		verdictHash: detectionVerdictHash(inboxItemSubject(item)),
 	}));
 }

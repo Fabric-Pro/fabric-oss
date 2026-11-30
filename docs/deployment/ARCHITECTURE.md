@@ -170,9 +170,8 @@ A logged-in user opens the dashboard:
    ↓ React Server Component renders, calls server actions / oRPC procedures
 4a. RDS Postgres
        ↑ Prisma query for tenant data (DATABASE_URL from fabric-app-secrets)
-       (the app + migrate Postgres connections set `PGSSLMODE=no-verify` because node-postgres
-        defaults to no SSL and RDS rejects unencrypted connections — SQLSTATE 28000; prod follow-up
-        is `verify-full` + the RDS CA bundle)
+       (the RDS URL specifies sslmode=verify-full and the mounted RDS CA bundle)
+       (the production Prisma client checks the URL at first database use)
 4b. ElastiCache Redis
        ↑ Better Auth session lookup, caching (REDIS_URL from fabric-app-secrets — Terraform-managed `redis` group, rediss:// + AUTH)
        (rate-limit counters + MCP route use Upstash REST, not this — UPSTASH_REDIS_REST_* from the `upstash` group)
@@ -277,7 +276,7 @@ Helm runs migrations as a `pre-install`/`pre-upgrade` hook — the migrate Job c
 
 Every Fabric service is rendered from one chart at `deploy/helm/fabric/`. The Helm "release" wraps all 14 Deployments + the migrate hook + the cluster-side controllers' wiring in a single object.
 
-**Why.** Helm rollback semantics are *per release*. If the web rollout succeeds but `task-planner` flaps, `--atomic` reverts the entire release together, including the migration hook (subject to the database-rollback caveat noted earlier). An umbrella chart with sub-charts would let `helm rollback` only revert the failing sub-chart, which is sometimes what you want but is dangerous when services share a schema and need to move in lock-step. The MVP picks the safer default.
+**Why.** Helm rollback semantics are *per release*. If the web rollout succeeds but `task-planner` flaps, `--atomic` reverts the release manifests together. A migration applied by the pre-upgrade hook remains in the database. An umbrella chart with sub-charts would let `helm rollback` only revert the failing sub-chart, which is sometimes what you want but is dangerous when services share a schema and need to move in lock-step. The MVP picks the safer default.
 
 Counter-argument: an umbrella chart makes it easier for downstream teams to subclass individual services. If you hit that limitation, fork the chart and extract sub-charts incrementally — the templates are organized by directory (`agents/`, `platform/`, `jobs/`, `observability/`) to make this straightforward.
 

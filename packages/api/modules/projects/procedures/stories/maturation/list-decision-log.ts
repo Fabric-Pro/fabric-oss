@@ -77,6 +77,7 @@ export const listDecisionLogProcedure = tenantProtectedProcedure
 		const [threads, recommendationsEnabled] = await Promise.all([
 			listDecisionLogThreads({
 				tenantFilter,
+				projectId: input.projectId,
 				userStoryId: input.storyId,
 			}),
 			// #2300: the same gate as the editor — true only when this request's

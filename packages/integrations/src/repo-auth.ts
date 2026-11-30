@@ -17,10 +17,8 @@
  *  - `daily-brief/resolve-repo-auth.ts` routes its GitLab OAuth branch straight
  *    to `getValidGitLabAccessToken` (correctly locked) rather than through
  *    here, so it can hand callers a lazy `getToken`.
- *  - The personal-connection (`WorkflowIntegration`) paths in
- *    `code-search-handler.ts` Strategy 2 and `code-indexing-trigger.ts`'s
- *    legacy indexing refresh GitHub only; their GitLab fallbacks still read
- *    the stored credential directly.
+ *  - The personal-connection (`WorkflowIntegration`) path in
+ *    `code-search-handler.ts` Strategy 2 has its own credential selection.
  *  - `MCPConfig` credentials are a separate store with no cross-process lock
  *    at all. Known gap, tracked separately.
  *
@@ -76,6 +74,7 @@ import {
 	createRepoIntegrationCredentialNotification,
 	db,
 	isFeatureEnabled,
+	isOrganizationMember,
 	setIntegrationStatus,
 } from "@repo/database";
 import type {
@@ -83,19 +82,49 @@ import type {
 	RepositoryProvider,
 } from "@repo/database/prisma/zod";
 import { decryptApiKey } from "@repo/utils";
+import { resolveBitbucketRepoCredential } from "./bitbucket-credential";
 import { resolveCredential } from "./credential-manager";
 import {
 	type BeforeExchange,
 	isExchangeRefusal,
 	runExchangeGate,
 } from "./exchange-gate";
-import { refreshProjectRepoGitHubTokenWithOutcome } from "./github/index";
+import {
+	getGitHubAccessToken,
+	refreshProjectRepoGitHubTokenWithOutcome,
+} from "./github/index";
 import {
 	GitLabReauthRequiredError,
+	getGitLabAccessToken,
 	getValidGitLabAccessToken,
 	refreshGitLabToken,
 } from "./gitlab/index";
 import type { RepoTokenRefreshFault } from "./repo-token-refresh-fault";
+
+/** Resolve the starting member's connection for a legacy project repository. */
+export async function resolveLegacyCodeIndexCredential(input: {
+	userId: string;
+	organizationId: string;
+	provider: RepositoryProvider;
+}): Promise<
+	{ status: "not-member" | "missing" } | { status: "resolved"; token: string }
+> {
+	const { userId, organizationId, provider } = input;
+	if (!(await isOrganizationMember(userId, organizationId))) {
+		return { status: "not-member" };
+	}
+	if (provider === "AZURE_DEVOPS") {
+		// Legacy Azure DevOps indexing has no credential because WorkflowIntegrationProvider lacks AZURE_DEVOPS.
+		return { status: "missing" };
+	}
+	const token =
+		provider === "GITHUB"
+			? await getGitHubAccessToken(userId, organizationId)
+			: await getGitLabAccessToken(userId, organizationId);
+	return typeof token === "string" && token
+		? { status: "resolved", token }
+		: { status: "missing" };
+}
 
 /** The HTTPS basic-auth username each provider expects beside a token. */
 export function gitUsernameFor(provider: string): string {
@@ -563,6 +592,28 @@ export async function resolveFreshRepoTokenForRow(
 ): Promise<ResolvedRepoToken> {
 	const { provider, authMethod } = row;
 
+	if (provider === "BITBUCKET") {
+		stopIfAborted(ctx?.signal);
+		const bitbucket = await resolveBitbucketRepoCredential({
+			integrationId: row.integrationId,
+			credentialId: row.credentialId,
+			organizationId: ctx?.organizationId ?? null,
+		});
+		if (!bitbucket) {
+			return {
+				token: null,
+				authMethod: null,
+				provider,
+				credentialFault: "ABSENT",
+			};
+		}
+		return {
+			token: bitbucket.token,
+			authMethod,
+			provider,
+		};
+	}
+
 	if (row.credentialId) {
 		stopIfAborted(ctx?.signal);
 		return resolveBoundRepoCredential({
@@ -669,6 +720,8 @@ export async function resolveFreshRepoToken(input: {
 	projectId: string;
 	userId?: string | null;
 	organizationId?: string | null;
+	/** Pin the credential read to the destination authorized by the caller. */
+	expectedRepository?: { url: string; organizationId: string };
 	/** Checked between steps; its reason is thrown once it has aborted. */
 	signal?: AbortSignal;
 	/** Consulted immediately before an exchange; see `BeforeExchange`. */
@@ -676,7 +729,16 @@ export async function resolveFreshRepoToken(input: {
 }): Promise<ResolvedRepoToken> {
 	stopIfAborted(input.signal);
 	const row = await db.projectRepositoryIntegration.findFirst({
-		where: { id: input.integrationId, projectId: input.projectId },
+		where: {
+			id: input.integrationId,
+			projectId: input.projectId,
+			...(input.expectedRepository && {
+				repositoryUrl: input.expectedRepository.url,
+				project: {
+					organizationId: input.expectedRepository.organizationId,
+				},
+			}),
+		},
 		select: {
 			provider: true,
 			authMethod: true,

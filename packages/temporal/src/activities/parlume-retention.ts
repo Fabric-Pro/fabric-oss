@@ -19,7 +19,8 @@ export interface ParlumeRetentionResult {
 
 /**
  * The retention sweep (decision D5): a settled session's raw meeting content
- * goes 90 days after the meeting, and any Parlume transcript still in the
+ * goes once its organization's retention period (1 to 90 days, 90 unless
+ * set) has passed after the meeting, and any Parlume transcript still in the
  * vector index leaves it. Session rows, requests, suggestions and notes stay.
  *
  * Safe to run again: a purged session is not listed twice, and a drain that

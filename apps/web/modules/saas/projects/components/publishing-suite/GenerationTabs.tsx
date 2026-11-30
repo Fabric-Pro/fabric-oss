@@ -26,6 +26,7 @@ import {
 	type PostType,
 } from "./topic-shared";
 import { WebinarScriptPanel } from "./WebinarScriptPanel";
+import { WalkthroughScriptPanel } from "./WalkthroughScriptPanel";
 
 /**
  * One draft attempt as `listTopicDrafts` returns it (content excluded).
@@ -949,6 +950,15 @@ function GenerationPanel({
 				/>
 			) : postType === "NEWSLETTER_BLURB" ? (
 				<NewsletterBlurbPanel
+					projectId={projectId}
+					organizationId={organizationId}
+					topicId={topicId}
+					draft={draft}
+					working={working}
+					canEdit={canEdit}
+				/>
+			) : postType === "VIDEO_WALKTHROUGH_SCRIPT" ? (
+				<WalkthroughScriptPanel
 					projectId={projectId}
 					organizationId={organizationId}
 					topicId={topicId}

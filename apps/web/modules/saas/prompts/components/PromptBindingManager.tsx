@@ -42,6 +42,10 @@ import { useTranslations } from "next-intl";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { useOfferedPromptActions } from "../hooks/use-offered-prompt-actions";
+import {
+	personalDefaultCopiesPrompt,
+	resolvePersonalDefaultVersion,
+} from "../lib/personal-default-version";
 import { ActionMultiSelect } from "./ActionMultiSelect";
 import { PromptFormatBadge } from "./PromptFormatBadge";
 import { PromptScopeBadge } from "./PromptScopeBadge";
@@ -119,6 +123,8 @@ export function PromptBindingManager({
 		resolveInitialAgentKey(promptKey),
 	);
 	const [selectedScope, setSelectedScope] = useState<BindingScope>("USER");
+	const copiesToPersonal =
+		selectedScope === "USER" && personalDefaultCopiesPrompt(promptScope);
 	// Document type is now REQUIRED - no default value, user must select
 	const [selectedDocumentType, setSelectedDocumentType] =
 		useState<string>("");
@@ -247,6 +253,16 @@ export function PromptBindingManager({
 
 			const organizationIdForScope =
 				selectedScope === "ORG" ? (organizationId ?? null) : null;
+			// An organization prompt cannot back a personal binding, so that
+			// choice binds a personal copy of the latest version instead.
+			const promptVersionId = copiesToPersonal
+				? await resolvePersonalDefaultVersion({
+						promptId,
+						promptVersionId: latestVersion.id,
+						promptScope,
+						organizationId: organizationId ?? null,
+					})
+				: latestVersion.id;
 
 			// One call when there is one action, so the common case keeps the
 			// simpler endpoint; the batch is a transaction, so several actions
@@ -256,7 +272,7 @@ export function PromptBindingManager({
 					...primary,
 					scope: selectedScope,
 					organizationId: organizationIdForScope,
-					promptVersionId: latestVersion.id,
+					promptVersionId,
 					isDefault,
 				});
 			}
@@ -265,15 +281,17 @@ export function PromptBindingManager({
 				targets: [primary, ...extras],
 				scope: selectedScope,
 				organizationId: organizationIdForScope,
-				promptVersionId: latestVersion.id,
+				promptVersionId,
 				isDefault,
 			});
 		},
 		onSuccess: () => {
 			toast.success(
-				alsoApplyTo.length > 0
-					? `Prompt bound to ${alsoApplyTo.length + 1} actions`
-					: "Prompt bound successfully",
+				copiesToPersonal
+					? "Prompt copied to My prompts and the copy bound"
+					: alsoApplyTo.length > 0
+						? `Prompt bound to ${alsoApplyTo.length + 1} actions`
+						: "Prompt bound successfully",
 			);
 			setOpen(false);
 			// Invalidate relevant queries
@@ -549,6 +567,16 @@ export function PromptBindingManager({
 										? "This will affect all organization members who have not set their own default."
 										: "This becomes the default for every organization that has not set its own."}
 							</p>
+							{copiesToPersonal && (
+								<p
+									data-testid="prompt-binding-copy-note"
+									className="text-xs text-muted-foreground"
+								>
+									This is an organization prompt. A copy is
+									saved to My prompts, and the copy is what
+									gets bound.
+								</p>
+							)}
 						</div>
 
 						{/* FR19: bind this same prompt to other actions too */}

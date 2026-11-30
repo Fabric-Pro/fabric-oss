@@ -117,6 +117,7 @@ async function loginInBrowser(opts: {
 	project?: string;
 	agentRuns?: boolean;
 	agentSchedules?: boolean;
+	dashboard?: boolean;
 }): Promise<void> {
 	const baseUrl = opts.baseUrl ?? getBaseUrl() ?? DEFAULT_BASE_URL;
 	const effectiveBaseUrl = displayBaseUrl(baseUrl);
@@ -134,13 +135,15 @@ async function loginInBrowser(opts: {
 			origin,
 			explicit: chosenBaseUrl(opts) !== undefined,
 			project: opts.project,
-			...(opts.agentRuns || opts.agentSchedules
+			...(opts.agentRuns || opts.agentSchedules || opts.dashboard
 				? {
 						scopes: [
 							...REQUESTED_SCOPES,
-							"agents:read",
-							"agents:execute",
+							...(opts.agentRuns || opts.agentSchedules
+								? ["agents:read", "agents:execute"]
+								: []),
 							...(opts.agentSchedules ? ["agents:schedule"] : []),
+							...(opts.dashboard ? ["dashboard:read"] : []),
 						],
 					}
 				: {}),
@@ -178,6 +181,10 @@ export function buildLoginCommand(): Command {
 			"Sign in for this one project only: the sign-in reaches that project and nothing else (browser sign-in only)",
 		)
 		.option(
+			"--dashboard",
+			"Explicitly authorize private dashboard metrics and summaries for --project",
+		)
+		.option(
 			"--agent-runs",
 			"Explicitly authorize reading, invoking API-enabled saved agents and cancelling your runs",
 		)
@@ -192,7 +199,17 @@ export function buildLoginCommand(): Command {
 				project?: string;
 				agentRuns?: boolean;
 				agentSchedules?: boolean;
+				dashboard?: boolean;
 			}) => {
+				if (
+					opts.dashboard &&
+					(!opts.project || opts.key !== undefined)
+				) {
+					printError(
+						"--dashboard requires --project and a browser sign-in.",
+						2,
+					);
+				}
 				if (
 					(opts.agentRuns || opts.agentSchedules) &&
 					(opts.project || opts.key !== undefined)

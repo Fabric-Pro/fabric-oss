@@ -505,9 +505,9 @@ describe("fabric_get_project_context", () => {
 	});
 
 	it.each([
-		[{ offset: 0.5 }, /offset must be an integer/i],
+		[{ offset: 0.5 }, /Invalid arguments:.*offset must be integer/],
 		[{ offset: 2_147_483_647 }, /offset must be an integer/i],
-		[{ maxLength: 1.5 }, /maxLength must be an integer/i],
+		[{ maxLength: 1.5 }, /Invalid arguments:.*maxLength must be integer/],
 		[{ maxLength: 200_001 }, /maxLength must be an integer/i],
 	])("rejects invalid pagination values: %o", async (pagination, message) => {
 		const result = await executePlatformTool(
@@ -1344,7 +1344,10 @@ describe("fabric_update_project_context", () => {
 	it.each([
 		[{}, /expected is required/i],
 		[{ expected: { sourceType: "Client Chat" } }, /expected is required/i],
-		[{ expected: "Client Chat" }, /expected is required/i],
+		[
+			{ expected: "Client Chat" },
+			/Invalid arguments:.*expected must be object/,
+		],
 		[
 			{
 				expected: {
@@ -1386,7 +1389,7 @@ describe("fabric_update_project_context", () => {
 	it.each([
 		[{ sourceType: "   " }, /sourceType must be 1-80/],
 		[{ sourceType: "x".repeat(81) }, /sourceType must be 1-80/],
-		[{ sourceType: 42 }, /sourceType must be a string/],
+		[{ sourceType: 42 }, /Invalid arguments:.*sourceType/],
 		[{ aiInstructions: "x".repeat(501) }, /at most 500/],
 	])("rejects an out-of-bounds value: %o", async (field, message) => {
 		const result = await update({
@@ -1745,6 +1748,28 @@ describe("a synced file's version is readable, so a caller can fill 'expectedCon
 			contentUpdatedAt: "2026-09-22T12:00:00.000Z",
 			contentUpdatedByUserId: "user-2",
 		});
+
+		// A Parlume transcript stays listed, without a digest of its words.
+		mocks.findConfidentialTranscriptContextIds.mockResolvedValue(
+			new Set(["ctx-synced"]),
+		);
+		const withheld = payload(
+			await executePlatformTool(
+				"fabric_list_project_contexts",
+				{ projectId: "proj-1" },
+				session,
+			),
+		);
+		expect(withheld.contexts[0]).toMatchObject({
+			id: "ctx-synced",
+			contentHash: null,
+		});
+		expect(
+			mocks.findConfidentialTranscriptContextIds,
+		).toHaveBeenLastCalledWith({
+			projectId: "proj-1",
+			contextIds: ["ctx-synced"],
+		});
 	});
 
 	it("returns them from the single read too, and null for a source not pushed by path", async () => {
@@ -1935,7 +1960,7 @@ describe("fabric_upsert_project_context", () => {
 		// 512-character stored-path bound, and the message says which.
 		[{ sourcePath: "a".repeat(2049) }, /longer than 2048 characters/],
 		[{ content: undefined }, /content is required/],
-		[{ title: 42 }, /title must be a string/],
+		[{ title: 42 }, /Invalid arguments:.*title must be string/],
 		[{ expectedContentHash: 7 }, /expectedContentHash must be/],
 	])(
 		"refuses malformed arguments before any lookup: %o",

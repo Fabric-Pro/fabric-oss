@@ -705,6 +705,7 @@ export const AUDIT_ACTIONS = [
 	// null, because the caller has no standing in it and the row must not appear
 	// in that organization's log.
 	"mcp.session.organization_denied",
+	"mcp.tool.argument_type_denied",
 	// decision (1) — AI decision pre-check override. Written server-side when a
 	// user accepts AI output that contradicts a logged architecture decision
 	// (backlog "Apply Selected", or the document "Keep anyway" acknowledge).
@@ -712,7 +713,7 @@ export const AUDIT_ACTIONS = [
 	// maps 1:1 to decisions; all rows for one accept share `metadata.artifactId`.
 	// Category derives from the `decision.` prefix.
 	"decision.override_accepted",
-	// featureFlag (4) — instance-admin feature-flag changes (DB-backed
+	// featureFlag (5) — instance-admin feature-flag changes (DB-backed
 	// override replacing env-var-only flags). `updated` is one row per set-flag
 	// call; `reset` is one row per clear-override call (returning a flag to its
 	// env/registry default). `metadata` carries the before/after value and
@@ -720,6 +721,8 @@ export const AUDIT_ACTIONS = [
 	// was coming from.
 	"featureFlag.updated",
 	"featureFlag.reset",
+	"featureFlag.cleanupExemptionUpdated",
+	"featureFlag.retentionPolicyUpdated",
 	// The `org` pair is the per-organization override that outranks the global
 	// row: `orgUpdated` enrols or explicitly excludes one organization,
 	// `orgReset` deletes its row so it inherits again. Unlike the global pair
@@ -1448,6 +1451,71 @@ export async function recordAuditTx(
 		input.action,
 		input.category ?? deriveCategoryFromAction(input.action),
 		input.outcome ?? "success",
+	);
+}
+
+const PLATFORM_ARGUMENT_REFUSAL_WINDOW_MS = 60_000;
+
+type PlatformArgumentRefusalAudit = RecordAuditInput & {
+	action: "mcp.tool.argument_type_denied";
+	organizationId: string | null;
+	actor: AuditActor & { userId: string };
+	metadata: { toolName: string; argumentPath: string };
+};
+
+/** Record a refusal for a caller, tool and schema path within a short window. */
+export async function recordAuditForPlatformArgumentRefusal(
+	input: PlatformArgumentRefusalAudit,
+): Promise<void> {
+	const {
+		action,
+		organizationId,
+		actor: { userId },
+		metadata: { toolName, argumentPath },
+	} = input;
+	const lockKey = JSON.stringify([
+		action,
+		organizationId,
+		userId,
+		toolName,
+		argumentPath,
+	]);
+
+	await db.$transaction(
+		async (tx) => {
+			const [{ acquired }] = await tx.$queryRaw<
+				{ acquired: boolean }[]
+			>`SELECT pg_try_advisory_xact_lock(hashtextextended(${lockKey}, 0)) AS acquired`;
+			if (!acquired) {
+				return;
+			}
+			const recent = await tx.auditLog.findFirst({
+				where: {
+					action,
+					organizationId,
+					userId,
+					createdAt: {
+						gte: new Date(
+							Date.now() - PLATFORM_ARGUMENT_REFUSAL_WINDOW_MS,
+						),
+					},
+					AND: [
+						{ metadata: { path: ["toolName"], equals: toolName } },
+						{
+							metadata: {
+								path: ["argumentPath"],
+								equals: argumentPath,
+							},
+						},
+					],
+				},
+				select: { id: true },
+			});
+			if (!recent) {
+				await recordAuditTx(tx, input);
+			}
+		},
+		{ isolationLevel: "ReadCommitted" },
 	);
 }
 

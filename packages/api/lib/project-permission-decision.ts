@@ -52,6 +52,7 @@ export async function getProjectPermissionDecision(
 
 export async function userHasProjectPermission(
 	input: ProjectPermissionInput,
+	client?: Prisma.TransactionClient,
 ): Promise<boolean> {
-	return (await getProjectPermissionDecision(input)).allowed;
+	return (await getProjectPermissionDecision(input, client)).allowed;
 }

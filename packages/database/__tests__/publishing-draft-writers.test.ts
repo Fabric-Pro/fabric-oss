@@ -946,6 +946,19 @@ const EDIT = {
 };
 
 describe("updateWorkingDraftBody — the editor's writer", () => {
+	it("stops the draft write if the locked reference check rejects it", async () => {
+		h.workingFindFirst.mockResolvedValue({ id: "working-1" });
+		const failure = new Error("Unavailable draft reference");
+		const checkBody = vi.fn().mockRejectedValue(failure);
+
+		await expect(
+			updateWorkingDraftBody({ ...EDIT, checkBody }),
+		).rejects.toBe(failure);
+
+		expect(checkBody).toHaveBeenCalledOnce();
+		expect(h.workingUpdateMany).not.toHaveBeenCalled();
+	});
+
 	it("writes the body when the caller's expectation still holds", async () => {
 		h.workingFindFirst.mockResolvedValue({
 			id: "working-1",

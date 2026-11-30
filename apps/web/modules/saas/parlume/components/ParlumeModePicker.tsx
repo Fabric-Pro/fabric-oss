@@ -38,7 +38,7 @@ export function ParlumeModePicker({
 				id={labelId}
 				className="block text-sm font-medium leading-none"
 			>
-				What Parlume can do
+				What Parlume can change
 			</span>
 			<RadioGroup
 				aria-labelledby={labelId}

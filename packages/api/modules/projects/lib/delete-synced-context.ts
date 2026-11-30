@@ -181,12 +181,13 @@ function syncedContextTitle(
 
 /**
  * One bounded attempt to drain the cleanup record the delete queued. Never
- * throws: a failure or a timeout leaves the record to the sweep. Shared
- * with the Living Memory reset (`reset-synced-contexts.ts`).
+ * throws: a failure or a timeout leaves the record to the sweep. True once
+ * the store confirmed the vectors gone. Shared with the Living Memory reset
+ * (`reset-synced-contexts.ts`) and the Parlume session delete.
  */
 export async function drainSyncedContextCleanupOnce(
 	record: PendingVectorCleanupRecord,
-): Promise<void> {
+): Promise<boolean> {
 	const where = `cleanup ${record.id} (context ${record.contextIds.join(", ")}, project ${record.projectId})`;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const drain = drainPendingVectorCleanup(record);
@@ -208,10 +209,12 @@ export async function drainSyncedContextCleanupOnce(
 				`[DeleteSyncedContext] Draining ${where} took longer than ${SYNCED_CONTEXT_CLEANUP_DRAIN_MS} ms; leaving it to the pending-vector-cleanup sweep`,
 			);
 		}
+		return outcome === "drained";
 	} catch (error) {
 		logger.warn(
 			`[DeleteSyncedContext] Could not drain ${where}; leaving it to the pending-vector-cleanup sweep: ${error instanceof Error ? error.message : String(error)}`,
 		);
+		return false;
 	} finally {
 		clearTimeout(timer);
 	}

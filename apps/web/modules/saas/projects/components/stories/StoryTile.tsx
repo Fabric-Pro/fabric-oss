@@ -218,7 +218,7 @@ function StoryTileImpl({
 							basePath={basePath}
 							onOpenDetails={onOpenDetails}
 							onDelete={onDelete}
-							triggerClassName="-mr-1 opacity-0 transition-opacity group-hover:opacity-60 hover:!opacity-100"
+							triggerClassName="-mr-1"
 						/>
 					</div>
 					{(() => {

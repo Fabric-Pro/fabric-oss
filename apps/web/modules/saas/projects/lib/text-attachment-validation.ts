@@ -38,7 +38,7 @@ export interface TextAttachmentValidationResult {
 }
 
 /**
- * Validate a single pending file against the create-flow docx/md/txt + 25 MB
+ * Validate a single pending file against the create-flow document types + 25 MB
  * rules. There is no client-side count cap (the server's 20-per-story default
  * is authoritative). Uses `resolveAttachmentMime` so empty/ambiguous browser
  * mimes (e.g. `.md` reported as "") are rescued via the filename extension.

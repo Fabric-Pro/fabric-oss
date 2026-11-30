@@ -17,6 +17,9 @@ const {
 	decryptApiKey,
 	isFeatureEnabled,
 	resolveCredential,
+	isOrganizationMember,
+	getGitHubAccessToken,
+	getGitLabAccessToken,
 } = vi.hoisted(() => ({
 	findFirst: vi.fn(),
 	findUnique: vi.fn(),
@@ -37,6 +40,9 @@ const {
 	decryptApiKey: vi.fn((v: string) => `dec:${v}`),
 	isFeatureEnabled: vi.fn(),
 	resolveCredential: vi.fn(),
+	isOrganizationMember: vi.fn(),
+	getGitHubAccessToken: vi.fn(),
+	getGitLabAccessToken: vi.fn(),
 }));
 
 vi.mock("@repo/database", () => ({
@@ -45,6 +51,7 @@ vi.mock("@repo/database", () => ({
 		$transaction: transaction,
 	},
 	isFeatureEnabled,
+	isOrganizationMember,
 	setIntegrationStatus,
 	createRepoIntegrationCredentialNotification,
 }));
@@ -56,10 +63,12 @@ vi.mock("@repo/utils", () => ({
 }));
 
 vi.mock("../github/index", () => ({
+	getGitHubAccessToken,
 	refreshProjectRepoGitHubTokenWithOutcome: refreshGh,
 }));
 
 vi.mock("../gitlab/index", () => ({
+	getGitLabAccessToken,
 	GitLabReauthRequiredError,
 	getValidGitLabAccessToken,
 	refreshGitLabToken: vi.fn(),
@@ -76,6 +85,7 @@ import {
 	REPO_REAUTH_WRITE_BOUND_MS,
 	resolveFreshRepoToken,
 	resolveFreshRepoTokenForRow,
+	resolveLegacyCodeIndexCredential,
 } from "../repo-auth";
 
 /** The transaction client the reauth status write runs on. */
@@ -232,6 +242,60 @@ describe("gitAuthForClone", () => {
 	});
 });
 
+describe("resolveLegacyCodeIndexCredential", () => {
+	const actor = { userId: "example-user", organizationId: "example-org" };
+
+	it.each([
+		["GITHUB", getGitHubAccessToken],
+		["GITLAB", getGitLabAccessToken],
+	] as const)(
+		"uses the starting member's %s connection",
+		async (provider, getToken) => {
+			isOrganizationMember.mockResolvedValue(true);
+			getToken.mockResolvedValue("example-fresh-token");
+			await expect(
+				resolveLegacyCodeIndexCredential({ ...actor, provider }),
+			).resolves.toEqual({
+				status: "resolved",
+				token: "example-fresh-token",
+			});
+			expect(getToken).toHaveBeenCalledWith(
+				actor.userId,
+				actor.organizationId,
+			);
+		},
+	);
+
+	it("does not read a disconnected member's credential", async () => {
+		isOrganizationMember.mockResolvedValue(false);
+		await expect(
+			resolveLegacyCodeIndexCredential({ ...actor, provider: "GITLAB" }),
+		).resolves.toEqual({
+			status: "not-member",
+		});
+		expect(getGitLabAccessToken).not.toHaveBeenCalled();
+	});
+
+	it("reports a missing legacy Azure DevOps credential", async () => {
+		isOrganizationMember.mockResolvedValue(true);
+		await expect(
+			resolveLegacyCodeIndexCredential({
+				...actor,
+				provider: "AZURE_DEVOPS",
+			}),
+		).resolves.toEqual({ status: "missing" });
+		expect(decryptApiKey).not.toHaveBeenCalled();
+	});
+
+	it("rejects an empty token from the member's GitHub connection", async () => {
+		isOrganizationMember.mockResolvedValue(true);
+		getGitHubAccessToken.mockResolvedValue("");
+		await expect(
+			resolveLegacyCodeIndexCredential({ ...actor, provider: "GITHUB" }),
+		).resolves.toEqual({ status: "missing" });
+	});
+});
+
 describe("resolveFreshRepoToken", () => {
 	const input = { integrationId: "i1", projectId: "p1" };
 
@@ -242,6 +306,31 @@ describe("resolveFreshRepoToken", () => {
 			authMethod: null,
 			provider: null,
 		});
+	});
+
+	it("pins a credential read to the authorized project, organization and URL", async () => {
+		const repositoryUrl = "https://github.com/example-org/example-repo";
+		findFirst.mockResolvedValue(null);
+		await expect(
+			resolveFreshRepoToken({
+				...input,
+				expectedRepository: {
+					url: repositoryUrl,
+					organizationId: "example-org",
+				},
+			}),
+		).resolves.toMatchObject({ token: null });
+		expect(findFirst).toHaveBeenCalledWith(
+			expect.objectContaining({
+				where: {
+					id: input.integrationId,
+					projectId: input.projectId,
+					project: { organizationId: "example-org" },
+					repositoryUrl,
+				},
+			}),
+		);
+		expect(decryptApiKey).not.toHaveBeenCalled();
 	});
 
 	it("decrypts the PAT for PAT rows", async () => {

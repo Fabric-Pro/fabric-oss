@@ -16,23 +16,21 @@
  * Steps 1-3 run as one activity (`prepareRepositoryActivity`) so the host-local
  * clone is only read on the worker host that made it. New runs reconstruct the
  * pinned commit and redact it inside each symbol/embed/summary/finalize activity,
- * then dispose its private checkout. Only batch offsets cross workflow history.
+ * then dispose its private checkout. The history records repository references
+ * and batch offsets for those activities.
  *
  * continueAsNew strategy: pass only a lightweight cursor (batchIndex,
  * accumulated stats). On resumption, re-clone and re-walk to reconstruct
  * file paths — avoids serializing the full file list and depending on
  * host-local temp directories that may not survive across workers.
  *
- * NOTE: This workflow is currently triggered manually only — when a project's
- * repository URL is set/updated (see `update-project.ts`). There is no
- * GitHub push webhook that re-runs indexing on commit, so the index goes
- * stale until a user manually re-runs it. Adding a push-event webhook is
- * tracked separately (requires GitHub App install flow + per-repo branch
- * policy + push-debounce). Until then, `code_search` may return results
- * from an older commit than what's currently on the default branch.
+ * Repository connections and manual reindexing can start this workflow.
+ * The GitHub push webhook can start an incremental run for the indexed branch.
  */
 
 import {
+	ActivityFailure,
+	ApplicationFailure,
 	ContinueAsNew,
 	continueAsNew,
 	isCancellation,
@@ -53,12 +51,19 @@ import type {
 } from "../activities/code-indexing";
 import type { ExtractedSymbol } from "../activities/code-indexing/extract-symbols";
 import {
+	CODE_INDEX_REPOSITORY_NOT_AUTHORIZED,
+	CODE_INDEX_REPOSITORY_TOKEN_MISSING,
+	isCodeIndexRepositoryUrl,
+	NO_CODE_INDEX_REPOSITORY_TOKEN,
+} from "../code-indexing-repository";
+import { CODE_INDEX_REPOSITORY_ACTIVITY_TASK_QUEUE } from "../task-queues";
+import {
 	isIncrementalRun,
 	selectChangedFiles,
 } from "./code-indexing-incremental";
 
 // Long-running activities (clone, chunk+embed) get generous timeouts
-const longRunning = proxyActivities<typeof activities>({
+const longRunningOptions = {
 	startToCloseTimeout: "10 minutes",
 	heartbeatTimeout: "2 minutes",
 	retry: {
@@ -67,12 +72,28 @@ const longRunning = proxyActivities<typeof activities>({
 		backoffCoefficient: 2,
 		maximumAttempts: 3,
 	},
+} as const;
+const longRunning = proxyActivities<typeof activities>(longRunningOptions);
+
+// A pre-change poller cannot serve a legacy checkout without an inline token.
+// Keep checkout commands on the activity queue that resolves stored credentials.
+// Let queued activities wait for a slot within the workflow execution timeout.
+const checkoutQueue = {
+	taskQueue: CODE_INDEX_REPOSITORY_ACTIVITY_TASK_QUEUE,
+} as const;
+
+const legacyClone = proxyActivities<
+	Pick<typeof activities, "cloneRepositoryActivity">
+>({
+	...longRunningOptions,
+	...checkoutQueue,
 });
 
 // Clone + secret scan + walk in one activity (`prepareRepositoryActivity`), so
 // the host-local clone is only ever read on the host that made it. Longer
 // start-to-close than `longRunning` because it covers all three steps.
 const preparing = proxyActivities<typeof activities>({
+	...checkoutQueue,
 	startToCloseTimeout: "30 minutes",
 	heartbeatTimeout: "2 minutes",
 	retry: {
@@ -85,6 +106,7 @@ const preparing = proxyActivities<typeof activities>({
 
 // New consumers include a pinned clone and scan before their existing work.
 const materializing = proxyActivities<typeof activities>({
+	...checkoutQueue,
 	startToCloseTimeout: "30 minutes",
 	heartbeatTimeout: "2 minutes",
 	retry: {
@@ -95,6 +117,7 @@ const materializing = proxyActivities<typeof activities>({
 	},
 });
 const materializingEmbeddings = proxyActivities<typeof activities>({
+	...checkoutQueue,
 	startToCloseTimeout: "30 minutes",
 	heartbeatTimeout: "3 minutes",
 	retry: {
@@ -106,7 +129,7 @@ const materializingEmbeddings = proxyActivities<typeof activities>({
 });
 
 // Short activities (DB updates, cleanup)
-const shortRunning = proxyActivities<typeof activities>({
+const shortRunningOptions = {
 	startToCloseTimeout: "30 seconds",
 	retry: {
 		initialInterval: "1s",
@@ -114,6 +137,14 @@ const shortRunning = proxyActivities<typeof activities>({
 		backoffCoefficient: 2,
 		maximumAttempts: 5,
 	},
+} as const;
+const shortRunning = proxyActivities<typeof activities>(shortRunningOptions);
+
+const credentialCheck = proxyActivities<
+	Pick<typeof activities, "checkCodeIndexRepositoryCredentialActivity">
+>({
+	...shortRunningOptions,
+	...checkoutQueue,
 });
 
 // Embedding activities get rate-limit-aware retry
@@ -134,6 +165,7 @@ export interface CodeIndexingWorkflowInput {
 	organizationId?: string | null;
 	repositoryUrl: string;
 	branch?: string;
+	/** Legacy workflow input and API rollback field. */
 	token?: string;
 	integrationId?: string;
 	provider: "GITHUB" | "AZURE_DEVOPS" | "GITLAB";
@@ -202,6 +234,22 @@ function failureMessage(error: unknown): string {
 		current = current instanceof Error ? current.cause : undefined;
 	}
 	return best ?? String(error);
+}
+
+function throwRepositoryAuthFailure(error: unknown): void {
+	if (
+		error instanceof ActivityFailure &&
+		error.cause instanceof ApplicationFailure &&
+		[
+			CODE_INDEX_REPOSITORY_NOT_AUTHORIZED,
+			CODE_INDEX_REPOSITORY_TOKEN_MISSING,
+			"AUTH_FAILURE",
+			"REAUTH_REQUIRED",
+		].includes(error.cause.type ?? "") &&
+		patched("code-index-terminal-repository-auth-v1")
+	) {
+		throw error;
+	}
 }
 
 export async function codeIndexingWorkflow(
@@ -311,24 +359,40 @@ async function runCodeIndexing(
 		};
 	}
 
-	// =========================================================================
-	// Resolve token if not provided directly (backward-compatible with integrationId)
-	// =========================================================================
-	let token = input.token;
-	if (!token && input.integrationId) {
+	const { token: legacyToken, ...continuationInput } = input;
+	const repositoryUrl = isCodeIndexRepositoryUrl(input.repositoryUrl)
+		? input.repositoryUrl
+		: "";
+	continuationInput.repositoryUrl = repositoryUrl;
+	const repositoryRef = {
+		projectId: input.projectId,
+		userId: input.userId,
+		organizationId: input.organizationId,
+		integrationId: input.integrationId,
+		repositoryUrl,
+	};
+
+	let credentialAvailable = Boolean(legacyToken);
+	if (patched("code-index-activity-repository-credentials-v1")) {
+		credentialAvailable =
+			await credentialCheck.checkCodeIndexRepositoryCredentialActivity(
+				repositoryRef,
+			);
+	} else if (!credentialAvailable && input.integrationId) {
+		// Replay histories that scheduled this command before the credential check.
 		const resolved = await shortRunning.resolveRepoTokenActivity({
 			integrationId: input.integrationId,
 			projectId: input.projectId,
 		});
-		token = resolved.token ?? undefined;
+		credentialAvailable = Boolean(resolved.token);
 	}
 
-	if (!token) {
+	if (!credentialAvailable) {
 		await shortRunning.failCodeIndexActivity({
 			projectId: input.projectId,
 			repositoryIntegrationId,
 			branch,
-			error: "No repository token available",
+			error: NO_CODE_INDEX_REPOSITORY_TOKEN,
 			owner,
 		});
 		return {
@@ -338,7 +402,7 @@ async function runCodeIndexing(
 			summariesCreated: 0,
 			totalSymbols: 0,
 			indexDurationMs: 0,
-			error: "No repository token available",
+			error: NO_CODE_INDEX_REPOSITORY_TOKEN,
 		};
 	}
 
@@ -396,16 +460,11 @@ async function runCodeIndexing(
 	// clone → scan → walk activities.
 	// =========================================================================
 	const cloneInput: CloneRepositoryInput = {
-		repositoryUrl: input.repositoryUrl,
+		...repositoryRef,
 		branch: input.branch,
-		token,
 		provider: input.provider,
 		workflowRunId: wfInfo.runId,
 		commitSha: input._cursor?.commitSha,
-		integrationId: input.integrationId,
-		projectId: input.projectId,
-		userId: input.userId,
-		organizationId: input.organizationId,
 		owner,
 	};
 	const workerLocalRepository =
@@ -424,12 +483,12 @@ async function runCodeIndexing(
 			});
 			cloneResult = prepared.clone;
 		} else {
-			cloneResult = await longRunning.cloneRepositoryActivity(cloneInput);
+			cloneResult = await legacyClone.cloneRepositoryActivity(cloneInput);
 		}
 	} catch (error) {
 		const failure = prepareRepo
 			? `Repository preparation failed: ${failureMessage(error)}`
-			: `Clone failed: ${error instanceof Error ? error.message : String(error)}`;
+			: `Clone failed: ${failureMessage(error)}`;
 		await shortRunning.failCodeIndexActivity({
 			projectId: input.projectId,
 			repositoryIntegrationId,
@@ -649,11 +708,13 @@ async function runCodeIndexing(
 							owner,
 						});
 						totalSymbols += persisted.insertedCount;
-					} catch (_error) {
+					} catch (error) {
+						throwRepositoryAuthFailure(error);
 						errorCount++;
 					}
 				}
-			} catch (_error) {
+			} catch (error) {
+				throwRepositoryAuthFailure(error);
 				errorCount++;
 			}
 		}
@@ -710,6 +771,7 @@ async function runCodeIndexing(
 					owner,
 				});
 			} catch (error) {
+				throwRepositoryAuthFailure(error);
 				// The clone-read + embed activities already exhausted their own
 				// Temporal retries. The likeliest reason they still failed on this
 				// worker is a lost clone/manifest — a redeploy or crash wiped
@@ -723,7 +785,7 @@ async function runCodeIndexing(
 				if (durableResume && recoveryAttempts < MAX_RECOVERY_ATTEMPTS) {
 					await shortRunning.cleanupCloneDirActivity({ clonePath });
 					await continueAsNew<typeof codeIndexingWorkflow>({
-						...input,
+						...continuationInput,
 						_cursor: {
 							batchIndex,
 							totalChunks,
@@ -757,7 +819,7 @@ async function runCodeIndexing(
 			) {
 				await shortRunning.cleanupCloneDirActivity({ clonePath });
 				await continueAsNew<typeof codeIndexingWorkflow>({
-					...input,
+					...continuationInput,
 					_cursor: {
 						batchIndex,
 						totalChunks,
@@ -825,7 +887,8 @@ async function runCodeIndexing(
 					if (failed > 0) {
 						retry.push(i);
 					}
-				} catch (_error) {
+				} catch (error) {
+					throwRepositoryAuthFailure(error);
 					retry.push(i);
 				}
 			}
@@ -836,7 +899,8 @@ async function runCodeIndexing(
 						created: result.summariesCreated,
 						failed: result.failedFiles ?? result.errors.length,
 					});
-				} catch (_error) {
+				} catch (error) {
+					throwRepositoryAuthFailure(error);
 					// A batch that also returned the first time keeps that result;
 					// one that threw both times summarized nothing.
 					if (!outcomes.has(i)) {
@@ -875,7 +939,8 @@ async function runCodeIndexing(
 					});
 					summariesCreated += summaryResult.summariesCreated;
 				}
-			} catch (_error) {
+			} catch (error) {
+				throwRepositoryAuthFailure(error);
 				errorCount++;
 			}
 		}
@@ -912,6 +977,7 @@ async function runCodeIndexing(
 					: {}),
 			});
 		} catch (error) {
+			throwRepositoryAuthFailure(error);
 			errorCount++;
 			// The stats write is what moves the row out of INDEXING; when it
 			// exhausts its retries, mark the row FAILED instead of leaving it
@@ -1115,7 +1181,7 @@ async function runCodeIndexing(
 			});
 
 			await continueAsNew<typeof codeIndexingWorkflow>({
-				...input,
+				...continuationInput,
 				_cursor: {
 					batchIndex,
 					totalChunks,

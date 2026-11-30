@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { bitbucketHeaders } from "../repository-address";
 import {
 	canGitHubTokenListRepositories,
 	readGitHubTokenAccount,
+	validateBitbucketToken,
 	validateGitHubPat,
 	validateGitLabPat,
 } from "../repository-pat";
@@ -183,5 +185,67 @@ describe("validateGitLabPat", () => {
 				projectPath: "group/app",
 			}),
 		).toEqual({ ok: false, status: 403 });
+	});
+});
+
+describe("bitbucketHeaders & validateBitbucketToken", () => {
+	it("builds the exact Basic auth header from email and token", () => {
+		const headers = bitbucketHeaders({
+			email: "dev@example.com",
+			token: "bb_token_123",
+		});
+		const expectedBase64 = Buffer.from(
+			"dev@example.com:bb_token_123",
+		).toString("base64");
+		expect(headers).toEqual({
+			Authorization: `Basic ${expectedBase64}`,
+			Accept: "application/json",
+		});
+	});
+
+	it("validates against GET https://api.bitbucket.org/2.0/repositories/{workspace}/{repo} with Basic auth", async () => {
+		mockFetch.mockResolvedValue(response(200));
+		const result = await validateBitbucketToken({
+			email: "dev@example.com",
+			token: "bb_token_123",
+			workspace: "example-org",
+			repo: "my-repo",
+		});
+
+		const [url, init] = mockFetch.mock.calls[0];
+		expect(url).toBe(
+			"https://api.bitbucket.org/2.0/repositories/example-org/my-repo",
+		);
+		expect(new URL(url).hostname).toBe("api.bitbucket.org");
+		const expectedBase64 = Buffer.from(
+			"dev@example.com:bb_token_123",
+		).toString("base64");
+		expect(init.headers).toEqual({
+			Authorization: `Basic ${expectedBase64}`,
+			Accept: "application/json",
+		});
+		expect(result).toEqual({ ok: true });
+	});
+
+	it("returns { ok: false, status } when Bitbucket rejects or hides the repo", async () => {
+		mockFetch.mockResolvedValue(response(401));
+		expect(
+			await validateBitbucketToken({
+				email: "dev@example.com",
+				token: "bad_token",
+				workspace: "example-org",
+				repo: "my-repo",
+			}),
+		).toEqual({ ok: false, status: 401 });
+
+		mockFetch.mockResolvedValue(response(404));
+		expect(
+			await validateBitbucketToken({
+				email: "dev@example.com",
+				token: "bb_token_123",
+				workspace: "example-org",
+				repo: "hidden-repo",
+			}),
+		).toEqual({ ok: false, status: 404 });
 	});
 });

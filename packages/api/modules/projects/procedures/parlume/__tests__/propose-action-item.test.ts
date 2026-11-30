@@ -161,9 +161,6 @@ describe("proposeParlumeActionItemProcedure", () => {
 		expect(mocks.canRead).toHaveBeenCalledWith({
 			projectId: "project-1",
 			userId: "user-1",
-			inviterId: "inviter-1",
-			inviteeEmails: ["dev@example.com"],
-			confidential: false,
 			attendeeUserIds: [],
 		});
 		expect(mocks.contextFindFirst).toHaveBeenCalledWith({

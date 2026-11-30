@@ -69,6 +69,17 @@ describe("Parlume realtime session", () => {
 		});
 	});
 
+	it("refuses a session whose mode does not speak, so the bridge opens no voice at all", async () => {
+		mocks.create.mockResolvedValue({ engine: "none", reason: "mode" });
+		const response = await POST(ask());
+		expect(response.status).toBe(403);
+		expect(await response.json()).toEqual({
+			engine: "none",
+			reason: "mode",
+			error: expect.stringContaining("does not speak"),
+		});
+	});
+
 	it("rejects a caller without the service token", async () => {
 		const response = await POST(ask(undefined, "wrong"));
 		expect(response.status).toBe(401);

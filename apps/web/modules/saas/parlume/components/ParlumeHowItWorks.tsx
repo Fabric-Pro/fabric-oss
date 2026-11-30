@@ -16,7 +16,7 @@ const CAPABILITIES = [
 	},
 	{
 		icon: AudioLinesIcon,
-		text: "Replies in an AI-generated voice. Another speaker can interrupt it.",
+		text: "In Voice, replies in an AI-generated voice that another speaker can interrupt. In Listen, replies in the meeting chat. In Notes only, it does not reply.",
 	},
 	{
 		icon: NotebookTabsIcon,

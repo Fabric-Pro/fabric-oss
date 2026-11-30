@@ -32,6 +32,7 @@ const PROVIDER_LABEL = {
 	GITHUB: "GitHub",
 	GITLAB: "GitLab",
 	AZURE_DEVOPS: "Azure DevOps",
+	BITBUCKET: "Bitbucket",
 } as const;
 
 /**

@@ -49,6 +49,26 @@ vi.mock("@repo/database", async () =>
 	(await import("./support/oauth-database-mock")).createDatabaseMock(),
 );
 
+const organizationScopes = OAUTH_SCOPES.filter(
+	(scope) => scope !== "dashboard:read",
+);
+
+describe("project-only dashboard consent", () => {
+	it("refuses dashboard scope on an organization authorization", async () => {
+		const ctx = await boot();
+		const { body: client } = await register(ctx.call);
+		const response = await ctx.call(
+			await authorizeUrl(client.client_id, {
+				scopes: ["dashboard:read"],
+			}),
+			{ redirect: "manual", headers: { accept: "text/html" } },
+		);
+		expect(response.status).toBe(403);
+		expect(await rowsOf(ctx, "oauthConsent")).toHaveLength(0);
+		expect(await rowsOf(ctx, "oauthAccessToken")).toHaveLength(0);
+	});
+});
+
 beforeEach(() => {
 	resetOAuthFixtures();
 });
@@ -284,7 +304,7 @@ describe("the OAuth authorization server as configured for Fabric", () => {
 		});
 		expect(refreshed.status).toBe(200);
 		expect(await refreshed.json()).toMatchObject({
-			scope: OAUTH_SCOPES.join(" "),
+			scope: organizationScopes.join(" "),
 		});
 	});
 	it("publishes metadata whose issuer is the path-inserted /api/auth issuer", async () => {
@@ -319,7 +339,7 @@ describe("the OAuth authorization server as configured for Fabric", () => {
 		expect(flow.consentLocation).toContain("/auth/oauth/consent");
 		expect(flow.consentStatus).toBe(200);
 		expect(flow.tokenResponse.status).toBe(200);
-		expect(flow.tokens.scope.split(" ")).toEqual([...OAUTH_SCOPES]);
+		expect(flow.tokens.scope.split(" ")).toEqual(organizationScopes);
 		expect(flow.tokens.expires_in).toBe(3600);
 
 		const consents = await rowsOf(ctx, "oauthConsent");
@@ -351,7 +371,7 @@ describe("the OAuth authorization server as configured for Fabric", () => {
 		);
 		expect(accessRows[0].token).not.toContain(tokens.access_token);
 		expect(accessRows[0].referenceId).toBe(ORGANIZATION_ID);
-		expect(accessRows[0].scopes).toEqual([...OAUTH_SCOPES]);
+		expect(accessRows[0].scopes).toEqual(organizationScopes);
 
 		const refreshRows = await rowsOf(ctx, "oauthRefreshToken");
 		expect(refreshRows[0].token).toBe(

@@ -18,18 +18,21 @@ function errorMessage(error: unknown): string {
 /**
  * Say in meeting and Dismiss for one live suggestion, for project members.
  * Say in meeting is off while a guest is or was expected in the meeting:
- * what the team keeps to itself is never said in front of one.
+ * what the team keeps to itself is never said in front of one. It is not
+ * offered at all in a session whose mode leaves speech out.
  */
 export function ParlumeSuggestionActions({
 	projectId,
 	sessionId,
 	suggestionId,
 	guestsPresent,
+	speaks,
 }: {
 	projectId: string;
 	sessionId: string;
 	suggestionId: string;
 	guestsPresent: boolean;
+	speaks: boolean;
 }) {
 	const queryClient = useQueryClient();
 	const [pending, setPending] = useState<SuggestionControl | null>(null);
@@ -82,17 +85,19 @@ export function ParlumeSuggestionActions({
 	return (
 		<div className="space-y-1.5 pt-1">
 			<div className="flex flex-wrap gap-2">
-				<Button
-					type="button"
-					variant="outline"
-					size="sm"
-					disabled={pending !== null || guestsPresent}
-					aria-describedby={guestsPresent ? hintId : undefined}
-					onClick={() => run("say")}
-				>
-					<Volume2Icon aria-hidden="true" />
-					Say in meeting
-				</Button>
+				{speaks && (
+					<Button
+						type="button"
+						variant="outline"
+						size="sm"
+						disabled={pending !== null || guestsPresent}
+						aria-describedby={guestsPresent ? hintId : undefined}
+						onClick={() => run("say")}
+					>
+						<Volume2Icon aria-hidden="true" />
+						Say in meeting
+					</Button>
+				)}
 				<Button
 					type="button"
 					variant="ghost"
@@ -104,7 +109,7 @@ export function ParlumeSuggestionActions({
 					Dismiss
 				</Button>
 			</div>
-			{guestsPresent && (
+			{speaks && guestsPresent && (
 				<p id={hintId} className="text-xs text-muted-foreground">
 					A guest is in this meeting, so Parlume says nothing from
 					this page.

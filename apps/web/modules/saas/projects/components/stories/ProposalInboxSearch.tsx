@@ -45,8 +45,13 @@ export function ProposalSearchNoMatches({
 type Props = {
 	value: string;
 	onChange: (value: string) => void;
-	/** Rows the query keeps, across every visible group. */
-	matchCount: number;
+	/**
+	 * Rows the query keeps that are loaded, across every visible group; null
+	 * while the server has not answered the current query.
+	 */
+	matchCount: number | null;
+	/** Whether more matching rows can be loaded. */
+	moreMatches?: boolean;
 	label: string;
 };
 
@@ -54,10 +59,11 @@ export function ProposalInboxSearch({
 	value,
 	onChange,
 	matchCount,
+	moreMatches = false,
 	label,
 }: Props) {
 	const inputId = useId();
-	const searching = value.trim().length > 0;
+	const answered = value.trim().length > 0 && matchCount !== null;
 	return (
 		<div className="space-y-1">
 			<label htmlFor={inputId} className="sr-only">
@@ -74,14 +80,18 @@ export function ProposalInboxSearch({
 					onChange={(event) => onChange(event.target.value)}
 					// Short enough to stay whole on a phone.
 					placeholder="Search proposals and items"
+					// The server searches at most this many characters.
+					maxLength={200}
 					className="h-9 pl-8"
 				/>
 			</div>
 			<output aria-live="polite" className="sr-only">
-				{searching
-					? matchCount === 1
-						? "1 proposal matches"
-						: `${matchCount} proposals match`
+				{answered
+					? moreMatches
+						? `${matchCount} or more proposals match`
+						: matchCount === 1
+							? "1 proposal matches"
+							: `${matchCount} proposals match`
 					: ""}
 			</output>
 		</div>

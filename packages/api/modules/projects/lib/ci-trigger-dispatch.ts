@@ -156,6 +156,12 @@ export function deriveCiTriggerPlan(
 			};
 		}
 
+		case "BITBUCKET":
+			return {
+				ok: false,
+				error: "Starting a run isn't supported for Bitbucket repositories yet.",
+			};
+
 		default: {
 			// RepositoryProvider is a closed enum, so a new provider fails to compile
 			// here until it is handled — the same exhaustiveness tie the sync path

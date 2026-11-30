@@ -25,6 +25,9 @@ const mocks = vi.hoisted(() => ({
 	loggerWarnMock: vi.fn(),
 	logAuditEventMock: vi.fn().mockResolvedValue(undefined),
 	auditLogCreateMock: vi.fn(),
+	auditLogFindFirstMock: vi.fn(),
+	auditLockMock: vi.fn(),
+	auditTransactionMock: vi.fn(),
 }));
 
 vi.mock("@repo/logs", () => ({
@@ -46,6 +49,7 @@ vi.mock("@repo/utils/correlation-id", () => ({
 
 vi.mock("../prisma/client", () => ({
 	db: {
+		$transaction: mocks.auditTransactionMock,
 		auditLog: {
 			create: (args: unknown) => mocks.auditLogCreateMock(args),
 		},
@@ -60,6 +64,7 @@ import {
 	mapToLegacyEventType,
 	onAuditWriteFailure,
 	recordAudit,
+	recordAuditForPlatformArgumentRefusal,
 	recordAuditTx,
 	setAuditWriteScheduler,
 } from "../prisma/queries/audit-log";
@@ -103,6 +108,130 @@ async function flush(): Promise<void> {
 	await new Promise((resolve) => setImmediate(resolve));
 	await new Promise((resolve) => setImmediate(resolve));
 }
+
+describe("recordAuditForPlatformArgumentRefusal", () => {
+	const input = {
+		action: "mcp.tool.argument_type_denied",
+		severity: "warning",
+		outcome: "failure",
+		organizationId: "example-org",
+		actor: { type: "api_key", userId: "example-user" },
+		metadata: {
+			toolName: "fabric_get_project_statuses",
+			argumentPath: "projectId",
+			authKind: "personal-key",
+		},
+	} as const;
+
+	beforeEach(() => {
+		mocks.auditLogFindFirstMock.mockReset().mockResolvedValue(null);
+		mocks.auditLockMock.mockReset().mockResolvedValue([{ acquired: true }]);
+		mocks.auditTransactionMock.mockReset().mockImplementation((run) =>
+			run({
+				$executeRaw: mocks.auditLockMock,
+				$queryRaw: mocks.auditLockMock,
+				auditLog: {
+					create: mocks.auditLogCreateMock,
+					findFirst: mocks.auditLogFindFirstMock,
+				},
+			}),
+		);
+	});
+
+	it("locks the refusal identity before checking for a recent matching row", async () => {
+		using now = vi.spyOn(Date, "now").mockReturnValue(1_800_000_060_000);
+		await recordAuditForPlatformArgumentRefusal(input);
+		expect(mocks.auditTransactionMock).toHaveBeenCalledWith(
+			expect.any(Function),
+			{ isolationLevel: "ReadCommitted" },
+		);
+		expect(mocks.auditLockMock).toHaveBeenCalledWith(
+			expect.arrayContaining([
+				expect.stringContaining(
+					"pg_try_advisory_xact_lock(hashtextextended(",
+				),
+			]),
+			JSON.stringify([
+				input.action,
+				input.organizationId,
+				input.actor.userId,
+				input.metadata.toolName,
+				input.metadata.argumentPath,
+			]),
+		);
+		expect(mocks.auditLockMock.mock.invocationCallOrder[0]).toBeLessThan(
+			mocks.auditLogFindFirstMock.mock.invocationCallOrder[0],
+		);
+		expect(mocks.auditLogFindFirstMock).toHaveBeenCalledExactlyOnceWith({
+			where: {
+				action: input.action,
+				organizationId: input.organizationId,
+				userId: input.actor.userId,
+				createdAt: { gte: new Date(now() - 60_000) },
+				AND: [
+					{
+						metadata: {
+							path: ["toolName"],
+							equals: input.metadata.toolName,
+						},
+					},
+					{
+						metadata: {
+							path: ["argumentPath"],
+							equals: input.metadata.argumentPath,
+						},
+					},
+				],
+			},
+			select: { id: true },
+		});
+		expect(mocks.auditLogCreateMock).toHaveBeenCalledExactlyOnceWith({
+			data: expect.objectContaining({
+				action: input.action,
+				category: "mcp",
+				severity: "warning",
+				outcome: "failure",
+				organization: { connect: { id: input.organizationId } },
+				user: { connect: { id: input.actor.userId } },
+				metadata: input.metadata,
+			}),
+		});
+	});
+
+	it("skips the lookup and insert when the refusal lock is held", async () => {
+		mocks.auditLockMock.mockResolvedValue([{ acquired: false }]);
+		await expect(
+			recordAuditForPlatformArgumentRefusal(input),
+		).resolves.toBeUndefined();
+		expect(mocks.auditLogFindFirstMock).not.toHaveBeenCalled();
+		expect(mocks.auditLogCreateMock).not.toHaveBeenCalled();
+	});
+
+	it("collapses a repeat and records the same caller's refusal on a different tool", async () => {
+		const secondTool = "fabric_list_documents";
+		const toolNames: string[] = [];
+		mocks.auditLogCreateMock.mockImplementation(({ data }) => {
+			toolNames.push(data.metadata.toolName);
+		});
+		mocks.auditLogFindFirstMock.mockImplementation(({ where }) =>
+			toolNames.includes(
+				where.AND?.find(
+					({ metadata }: { metadata: { path: string[] } }) =>
+						metadata.path[0] === "toolName",
+				)?.metadata.equals,
+			)
+				? { id: "example-existing" }
+				: null,
+		);
+		await recordAuditForPlatformArgumentRefusal(input);
+		await recordAuditForPlatformArgumentRefusal(input);
+		await recordAuditForPlatformArgumentRefusal({
+			...input,
+			metadata: { ...input.metadata, toolName: secondTool },
+		});
+		expect(toolNames).toEqual([input.metadata.toolName, secondTool]);
+	});
+});
 
 describe("recordAudit (fire-and-forget)", () => {
 	it("inserts a row with snapshot fields populated", async () => {

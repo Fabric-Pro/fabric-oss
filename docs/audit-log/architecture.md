@@ -75,6 +75,7 @@ an `as const` array of 56+ action keys grouped by category prefix:
 - `project.*`, `story.*` — project + feature management
 - `audit.*` — viewer + export + retention + REST API requests
 - `admin.*` — staff-only actions (e.g. `admin.auditLog.viaApiKey`)
+- `mcp.*` — MCP configuration, organization selection refusals, and platform tool argument type refusals
 - `incident.*` — bridge from `IncidentEvent` lifecycle (state transitions only)
 - `error.*` — open-namespace, populated by the automatic error-capture middleware
 
@@ -325,6 +326,17 @@ The REST verifier derives the scope from the API key itself
 parameters are NOT accepted on the public surface. RLS policies
 applied via `pnpm --filter @repo/database apply:rls` enforce isolation
 at the database layer as a defense in depth.
+
+The hosted MCP routes share `recordPlatformArgumentRefusal` in
+`apps/web/modules/saas/mcp/lib/gateway/record-platform-argument-refusal.ts`.
+Its `mcp.tool.argument_type_denied` event belongs to the authenticated session
+organization. An `mcp.session.organization_denied` event has no organization
+because the requested organization's membership check failed.
+
+The gateway schedules the insert in the background. The audit ledger collapses
+repeated refusals from the same user in the same organization for the same tool
+and schema argument path within a short window. Each type refusal emits a
+console warning.
 
 ## Performance characteristics
 

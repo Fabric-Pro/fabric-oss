@@ -294,6 +294,27 @@ describe("prompts.bindings.set authorization by scope", () => {
 				expect.objectContaining({ scope: "USER", userId: "user-1" }),
 			);
 		});
+
+		// Reachability passes when the request names the owning organization,
+		// so only the tier rule keeps organization content out of a default
+		// that follows its owner everywhere.
+		it("refuses an organization prompt even when the request names its organization", async () => {
+			promptVersionFindUnique.mockResolvedValue({
+				scope: "ORG",
+				userId: null,
+				organizationId: "org-1",
+				content: "org prompt",
+			});
+
+			await expect(
+				callSet({
+					scope: "USER",
+					organizationId: "org-1",
+					role: null,
+				}),
+			).rejects.toThrow(/copy it to My prompts/);
+			expect(bindPromptVersion).not.toHaveBeenCalled();
+		});
 	});
 
 	// Fizzy #2250: a body saved before the length limit existed keeps working

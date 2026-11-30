@@ -15,7 +15,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // The prompt actions offered depend on the Proposal artifact gate (Fizzy
 // #2946), read through `useFeatureFlag`, which throws without a provider.
-const flags = vi.hoisted(() => ({ proposalArtifact: false }));
+const { flags, organization } = vi.hoisted(() => ({
+	flags: { proposalArtifact: false },
+	organization: {
+		organizationId: "org-acme",
+		organizationName: "Acme",
+		userRole: "member",
+		isOrganizationAdmin: true,
+		loaded: true,
+		isResolvingOrganization: false,
+	},
+}));
 vi.mock("@saas/shared/components/FeatureFlagProvider", () => ({
 	useFeatureFlag: (key: string) =>
 		key === "PROPOSAL_ARTIFACT" ? flags.proposalArtifact : false,
@@ -23,11 +33,13 @@ vi.mock("@saas/shared/components/FeatureFlagProvider", () => ({
 
 const listMineMock = vi.fn();
 const clearMock = vi.fn();
+const clearAllMock = vi.fn();
 const confirmMock = vi.fn();
 
 vi.mock("@shared/lib/orpc-query-utils", () => ({
 	orpc: {
 		prompts: {
+			list: { key: () => ["prompts", "list"] },
 			bindings: {
 				listMine: {
 					queryOptions: () => ({
@@ -45,6 +57,7 @@ vi.mock("@shared/lib/orpc-client", () => ({
 		prompts: {
 			bindings: {
 				clear: (...args: unknown[]) => clearMock(...args),
+				clearAll: (...args: unknown[]) => clearAllMock(...args),
 			},
 		},
 	},
@@ -52,6 +65,10 @@ vi.mock("@shared/lib/orpc-client", () => ({
 
 vi.mock("@saas/shared/components/ConfirmationAlertProvider", () => ({
 	useConfirmationAlert: () => ({ confirm: confirmMock }),
+}));
+
+vi.mock("@saas/organizations/hooks/use-organization-context", () => ({
+	useOrganizationContext: () => organization,
 }));
 
 vi.mock("next/link", () => ({
@@ -64,7 +81,9 @@ vi.mock("next/link", () => ({
 	}) => <a href={href}>{children}</a>,
 }));
 
-vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock("sonner", () => ({
+	toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
+}));
 
 const ROW = {
 	targetKey: "test_case_drafter",
@@ -91,6 +110,11 @@ function renderList() {
 beforeEach(() => {
 	listMineMock.mockReset();
 	clearMock.mockReset().mockResolvedValue({});
+	clearAllMock.mockReset().mockResolvedValue({
+		personalCleared: 1,
+		organizationCleared: 0,
+	});
+	organization.userRole = "member";
 	// `confirm` is callback-based and returns void: it never resolves to a
 	// boolean. Confirming means the provider invoking `onConfirm`.
 	confirmMock
@@ -132,6 +156,7 @@ describe("MyOverridesList", () => {
 				documentType: "GENERAL",
 				storyKind: null,
 				scope: "USER",
+				organizationId: null,
 			});
 		});
 		expect(confirmMock).toHaveBeenCalledTimes(1);
@@ -163,6 +188,63 @@ describe("MyOverridesList", () => {
 		const link = await screen.findByRole("link", { name: "catalog" });
 		expect(link).toHaveAttribute("href", "/app/acme/prompts/catalog");
 		expect(screen.getByText(/No personal overrides/)).toBeInTheDocument();
+	});
+
+	it("offers a member only their own defaults, even with platform admin access", async () => {
+		listMineMock.mockResolvedValue([ROW]);
+		renderList();
+
+		await userEvent.click(
+			await screen.findByRole("button", { name: "Clear all overrides" }),
+		);
+
+		await waitFor(() => {
+			expect(clearAllMock).toHaveBeenCalledWith({
+				organizationId: "org-acme",
+				confirmOrganization: false,
+			});
+		});
+		expect(confirmMock).toHaveBeenCalledWith(
+			expect.objectContaining({
+				message: expect.stringMatching(/your personal defaults/),
+			}),
+		);
+	});
+
+	it("offers an owner both scopes when their personal list is empty", async () => {
+		organization.userRole = "owner";
+		listMineMock.mockResolvedValue([]);
+		renderList();
+
+		await userEvent.click(
+			await screen.findByRole("button", { name: "Clear all overrides" }),
+		);
+
+		await waitFor(() => {
+			expect(clearAllMock).toHaveBeenCalledWith({
+				organizationId: "org-acme",
+				confirmOrganization: true,
+			});
+		});
+		expect(confirmMock).toHaveBeenCalledWith(
+			expect.objectContaining({
+				message: expect.stringMatching(
+					/organization defaults for Acme/,
+				),
+			}),
+		);
+	});
+
+	it("does not clear all when the confirmation is dismissed", async () => {
+		listMineMock.mockResolvedValue([ROW]);
+		confirmMock.mockImplementation(() => undefined);
+		renderList();
+
+		await userEvent.click(
+			await screen.findByRole("button", { name: "Clear all overrides" }),
+		);
+
+		expect(clearAllMock).not.toHaveBeenCalled();
 	});
 });
 
@@ -213,6 +295,7 @@ describe("MyOverridesList — a personal default at a legacy Proposal action (Fi
 				documentType: "PROPOSAL",
 				storyKind: null,
 				scope: "USER",
+				organizationId: null,
 			}),
 		);
 	});

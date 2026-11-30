@@ -56,6 +56,7 @@ vi.mock("@repo/rag", async () => ({
 	embedProjectDocument: vi.fn(),
 	reembedProjectDocument: vi.fn(),
 	deleteStaleDocumentEmbeddingChunks: vi.fn(),
+	listCodebaseOverviewForSpec: vi.fn().mockResolvedValue(""),
 	searchSimilarEpisodes: mocks.searchSimilarEpisodes,
 }));
 

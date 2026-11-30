@@ -66,6 +66,15 @@ export {
 } from "./stakeholder-email";
 export { summarizeAnalysisChangesProcedure } from "./summarize-analysis-changes";
 export {
+	attachSupportingAssetProcedure,
+	captureSupportingStillProcedure,
+	discoverSupportingAssetsProcedure,
+	listSupportingAssetsProcedure,
+	openSupportingAssetProcedure,
+	referenceSupportingAssetProcedure,
+	reviewSupportingAssetProcedure,
+} from "./supporting-assets";
+export {
 	amendTopicQuestionProcedure,
 	answerTopicQuestionProcedure,
 	listTopicDecisionsProcedure,
@@ -80,6 +89,11 @@ export { updatePublishingTopicContributorsProcedure } from "./update-topic-contr
 export { updatePublishingTopicPostTypesProcedure } from "./update-topic-post-types";
 export { updatePublishingTopicStatusProcedure } from "./update-topic-status";
 export { updatePublishingTopicSummaryProcedure } from "./update-topic-summary";
+export {
+	adoptWalkthroughScriptDraftProcedure,
+	generateWalkthroughScriptProcedure,
+	saveWalkthroughScriptBodyProcedure,
+} from "./walkthrough-script";
 export {
 	adoptWebinarScriptDraftProcedure,
 	generateWebinarScriptProcedure,

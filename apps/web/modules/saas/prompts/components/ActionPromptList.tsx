@@ -9,6 +9,10 @@ import { Button } from "@ui/components/button";
 import { Loader2Icon } from "lucide-react";
 import Link from "next/link";
 import { toast } from "sonner";
+import {
+	personalDefaultCopiesPrompt,
+	resolvePersonalDefaultVersion,
+} from "../lib/personal-default-version";
 import { PromptScopeBadge } from "./PromptScopeBadge";
 
 /**
@@ -35,6 +39,9 @@ import { PromptScopeBadge } from "./PromptScopeBadge";
 export type ActionPromptVariant = {
 	promptId: string;
 	promptName: string;
+	/** The prompt's own tier, which an organization default pointing at a
+	 *  system prompt does not share with its binding. */
+	promptScope: "SYSTEM" | "ORG" | "USER";
 	promptVersionId: string;
 	scope: "SYSTEM" | "ORG" | "USER";
 	/** Set when this ORG binding is narrowed to one project (PROJECT tier). */
@@ -80,7 +87,11 @@ export function ActionPromptList({
 	allowSwitching = true,
 }: Props) {
 	const { organizationId, isOrgContext } = useOrganizationContext();
-	const { isOrganizationAdmin } = useActiveOrganization();
+	const { isOrganizationAdmin, activeOrganizationUserRole } =
+		useActiveOrganization();
+	const canClearOrganization =
+		activeOrganizationUserRole === "owner" ||
+		activeOrganizationUserRole === "admin";
 
 	// Two separate acts, and they stopped being interchangeable once a personal
 	// default started winning inside an organization (FR3):
@@ -96,6 +107,8 @@ export function ActionPromptList({
 
 	const target = { targetKey, documentType, storyKind };
 
+	// An organization prompt cannot back a personal default, so "Use this" on
+	// one binds a personal copy of the listed version instead.
 	const useForMe = useMutation({
 		mutationFn: async (variant: ActionPromptVariant) =>
 			await orpcClient.prompts.bindings.set({
@@ -103,11 +116,20 @@ export function ActionPromptList({
 				...target,
 				scope: "USER",
 				organizationId: null,
-				promptVersionId: variant.promptVersionId,
+				promptVersionId: await resolvePersonalDefaultVersion({
+					promptId: variant.promptId,
+					promptVersionId: variant.promptVersionId,
+					promptScope: variant.promptScope,
+					organizationId: organizationId ?? null,
+				}),
 				isDefault: true,
 			}),
 		onSuccess: (_result, variant) => {
-			toast.success(`"${variant.promptName}" is now your default here`);
+			toast.success(
+				personalDefaultCopiesPrompt(variant.promptScope)
+					? `"${variant.promptName}" copied to My prompts and is now your default here`
+					: `"${variant.promptName}" is now your default here`,
+			);
 			onChanged();
 		},
 		onError: (error) => {
@@ -181,7 +203,7 @@ export function ActionPromptList({
 						: null,
 			}),
 		onSuccess: () => {
-			toast.success("Override cleared — the tier below now applies");
+			toast.success("Override cleared");
 			onChanged();
 		},
 		onError: (error) => {
@@ -196,20 +218,18 @@ export function ActionPromptList({
 		if (!variant.isDefault || variant.scope === "SYSTEM") {
 			return false;
 		}
+		if (variant.scope === "ORG") {
+			if (!canClearOrganization) {
+				return false;
+			}
+			if (!variant.projectId) {
+				return true;
+			}
+		}
 		const tier = tierOf(variant);
-		// An override only means something if something sits beneath it.
-		const hasLowerTier = prompts.some(
+		return prompts.some(
 			(p) => (TIER_RANK[tierOf(p)] ?? 9) > (TIER_RANK[tier] ?? 9),
 		);
-		if (!hasLowerTier) {
-			return false;
-		}
-		// An organization's override — org-wide or project-narrowed — is its
-		// admins' to stand down. A personal one is always its owner's, in either
-		// context — the catalog only ever returns the caller's own USER
-		// bindings, so any personal variant shown here belongs to the person
-		// looking at it.
-		return variant.scope === "ORG" ? isOrganizationAdmin : true;
 	};
 
 	if (prompts.length === 0) {
@@ -233,6 +253,9 @@ export function ActionPromptList({
 					useForMe.variables?.promptVersionId ===
 						variant.promptVersionId;
 				const busy = useForMe.isPending || switchTo.isPending;
+				const copiesToPersonal = personalDefaultCopiesPrompt(
+					variant.promptScope,
+				);
 				// Up to three buttons share a row (a shadowed org default carries
 				// Use this, Set for org and Clear override). On a phone they wrap
 				// instead of running off the card; from sm up they hold one line.
@@ -292,7 +315,9 @@ export function ActionPromptList({
 										{pending && (
 											<Loader2Icon className="mr-1.5 size-3 animate-spin" />
 										)}
-										Use this
+										{copiesToPersonal
+											? "Copy and use"
+											: "Use this"}
 									</Button>
 								)}
 								{allowSwitching && isOrgContext && (
