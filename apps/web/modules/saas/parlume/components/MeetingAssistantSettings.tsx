@@ -8,6 +8,7 @@ import { SETTINGS_QUERY_KEY } from "../lib/query-keys";
 import { ChannelRepliesSettingsCard } from "./ChannelRepliesSettingsCard";
 import { GuestSettingsCard } from "./GuestSettingsCard";
 import { MeetingBotSettingsCard } from "./MeetingBotSettingsCard";
+import { RetentionSettingsCard } from "./RetentionSettingsCard";
 import { VoiceSettingsCard } from "./VoiceSettingsCard";
 
 /**
@@ -86,6 +87,11 @@ export function MeetingAssistantSettings({
 				readOnly={readOnly}
 			/>
 			<ChannelRepliesSettingsCard
+				organizationId={organizationId}
+				settings={query.data}
+				readOnly={readOnly}
+			/>
+			<RetentionSettingsCard
 				organizationId={organizationId}
 				settings={query.data}
 				readOnly={readOnly}

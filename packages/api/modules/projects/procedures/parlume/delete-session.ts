@@ -7,10 +7,12 @@ import {
 	requireProjectPermission,
 	tenantProtectedProcedure,
 } from "../../../../orpc/procedures";
-import { drainSyncedContextCleanupOnce } from "../../lib/delete-synced-context";
-import { requestParlumeBridgePurge } from "../../lib/parlume-bridge-purge";
 import { mayReadParlumeSessionContent } from "../../lib/parlume-confidential";
 import { parlumeLog } from "../../lib/parlume-log";
+import {
+	PARLUME_DELETION_TARGETS,
+	purgeParlumeSessionCopies,
+} from "../../lib/parlume-session-deletion";
 import { sessionSelect } from "../../lib/parlume-start";
 import { canDeleteParlumeSession } from "../../lib/parlume-transcript-access";
 import { requireParlumeProject } from "./sessions";
@@ -22,12 +24,17 @@ import { requireParlumeProject } from "./sessions";
  * someone deletes the transcript context in the Context tab.
  *
  * Only the person who invited Parlume and project managers may delete it; the
- * meeting's other invitees may read the transcript but not delete it for
- * everyone. The bridge is then asked to drop what it still holds of the
- * meeting, best effort. A session Parlume is
- * still in, or is still saving, is refused rather than stopped: a live bridge
- * would keep writing to it, and finalization would save a transcript again.
- * So is one whose notes are still being written from the transcript.
+ * meeting's attendees may read the transcript but not delete it for
+ * everyone. A session Parlume is still in, or is still saving, is refused
+ * rather than stopped: a live bridge would keep writing to it, and
+ * finalization would save a transcript again. So is one whose notes are
+ * still being written from the transcript.
+ *
+ * The delete is complete only once the copies outside the database are gone
+ * too: the bridge's storage, the meeting bot provider's data and the
+ * transcript's vectors (`purgeParlumeSessionCopies`). Those it cannot confirm
+ * are recorded on the session (`deletionPending`) and the result says the
+ * delete is not complete; deleting again retries them.
  */
 export const deleteParlumeSessionProcedure = tenantProtectedProcedure
 	.use(requireProjectPermission(Permissions.PROJECT_READ))
@@ -45,6 +52,8 @@ export const deleteParlumeSessionProcedure = tenantProtectedProcedure
 			where: { id: input.sessionId, projectId: input.projectId },
 			select: {
 				id: true,
+				projectId: true,
+				organizationId: true,
 				userId: true,
 				transcriptContextId: true,
 				confidential: true,
@@ -86,7 +95,7 @@ export const deleteParlumeSessionProcedure = tenantProtectedProcedure
 					"Parlume is still writing the notes of this meeting. Delete the session when they are ready.",
 			});
 		}
-		const { purged, vectorCleanup } = await purgeParlumeSessionContent({
+		const { purged } = await purgeParlumeSessionContent({
 			sessionId: session.id,
 			projectId: input.projectId,
 			scope: "SESSION",
@@ -97,19 +106,34 @@ export const deleteParlumeSessionProcedure = tenantProtectedProcedure
 					"Parlume is still in this meeting or still saving it. Stop Parlume, wait until it has left, then delete the session.",
 			});
 		}
-		if (vectorCleanup) {
-			await drainSyncedContextCleanupOnce(vectorCleanup);
-		}
-		parlumeLog("info", "session.deleted", { sessionId: session.id });
-		await requestParlumeBridgePurge(session.id, "deleted");
+		// Every copy counts as pending until a purge confirms it gone, so a
+		// purge that throws, or a request cut off mid-way, leaves the delete
+		// recorded as incomplete rather than as done.
+		await db.parlumeMeetingSession.update({
+			where: { id: session.id },
+			data: { deletionPending: [...PARLUME_DELETION_TARGETS] },
+		});
+		const pending = await purgeParlumeSessionCopies(session);
+		await db.parlumeMeetingSession.update({
+			where: { id: session.id },
+			data: { deletionPending: pending },
+		});
+		const complete = pending.length === 0;
+		parlumeLog(
+			complete ? "info" : "warn",
+			complete ? "session.deleted" : "session.delete_incomplete",
+			{ sessionId: session.id, pending },
+		);
 		recordAuditFromRequest(context, {
 			action: "project.parlume.session_deleted",
 			category: "project",
 			organizationId: project.organizationId,
 			projectId: input.projectId,
 			resource: { type: "parlume_meeting_session", id: session.id },
+			metadata: { complete, pending },
 		});
 		return {
+			complete,
 			session: await db.parlumeMeetingSession.findUniqueOrThrow({
 				where: { id: session.id },
 				select: sessionSelect,

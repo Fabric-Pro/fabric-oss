@@ -7,6 +7,7 @@ const { handlers } = vi.hoisted(() => {
 });
 
 vi.mock("@repo/database", () => ({
+	db: { workspace: { findMany: vi.fn().mockResolvedValue([]) } },
 	DataConnectionStatusSchema: { optional: () => ({}) },
 	getDataConnectionById: vi.fn(),
 	getDataConnectionCredentialById: vi.fn(),
@@ -27,7 +28,7 @@ vi.mock("../../../../orpc/procedures", () => {
 	return {
 		tenantProtectedProcedure: chainable,
 		Permissions: new Proxy({}, { get: (_t, p) => String(p) }),
-		requirePermission: () => (c: unknown) => c,
+		requireInputOrgPermission: () => (c: unknown) => c,
 		resolveOrganizationId: vi.fn(
 			(organizationId: string | null) => organizationId,
 		),
@@ -59,6 +60,23 @@ describe("updateProcedure", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		vi.mocked(updateDataConnection).mockResolvedValue({ count: 1 } as any);
+	});
+
+	it("refuses a foreign workspace in the submitted config before writing", async () => {
+		vi.mocked(getDataConnectionById).mockResolvedValue(
+			connection("CLICKUP"),
+		);
+		await expect(
+			handlers.update({
+				input: {
+					id: "conn-1",
+					organizationId: "org-1",
+					config: { workspaceIds: ["foreign"] },
+				},
+				context,
+			}),
+		).rejects.toThrow("Workspace targets must belong");
+		expect(updateDataConnection).not.toHaveBeenCalled();
 	});
 
 	it("refuses token credentials for a GitLab connection", async () => {

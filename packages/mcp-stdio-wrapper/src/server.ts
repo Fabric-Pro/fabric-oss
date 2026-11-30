@@ -18,10 +18,10 @@
 import { serve } from "@hono/node-server";
 import { registerHttpServerShutdown } from "@repo/observability/http-server";
 import { Hono } from "hono";
-import { logger } from "hono/logger";
 import { z } from "zod/v4";
 
 import { CatalogLaunchError, validateCatalogLaunch } from "./catalog-command";
+import { formatLogEvent } from "./log-event";
 import { internalOnlyMiddleware } from "./middleware/internal-only";
 import {
 	getProcessPool,
@@ -29,7 +29,11 @@ import {
 	type ProcessPoolConfig,
 	shutdownProcessPool,
 } from "./process-pool";
-import { createStdioTransport, StdioRpcError } from "./stdio-transport";
+import {
+	createStdioTransport,
+	StdioRpcError,
+	StdioTransportError,
+} from "./stdio-transport";
 
 // =============================================================================
 // Request Schemas
@@ -104,19 +108,6 @@ export function createServer(config: ServerConfig = {}): Hono {
 	// Middleware
 	// ==========================================================================
 
-	// Request logging (but redact credentials)
-	app.use(
-		"*",
-		logger((message: string) => {
-			// Redact anything that looks like a credential
-			const redacted = message.replace(
-				/(key|token|secret|password|pat)["']?\s*[:=]\s*["']?[^"'\s,}]+/gi,
-				"$1=[REDACTED]",
-			);
-			console.log(redacted);
-		}),
-	);
-
 	// Protect the MCP route subtree and pool statistics with the same middleware.
 	const requireInternalAccess = internalOnlyMiddleware(config.internalApiKey);
 	app.use("/mcp/*", requireInternalAccess);
@@ -160,47 +151,51 @@ export function createServer(config: ServerConfig = {}): Hono {
 	// ==========================================================================
 
 	app.post("/mcp/call", async (c) => {
-		let request: McpCallRequest;
-
-		try {
-			const body = await c.req.json();
-			request = McpCallRequestSchema.parse(body);
-		} catch (error) {
-			return c.json(
-				{
-					error: "Invalid request",
-					message:
-						error instanceof Error
-							? error.message
-							: "Unknown error",
-				},
-				400,
-			);
-		}
-
-		const {
-			command,
-			args,
-			method,
-			params,
-			userId,
-			organizationId,
-			configId,
-			credentials,
-			credentialsVersion,
-		} = request;
-
-		console.log(
-			`[MCP Call] method=${method}, configId=${configId}, userId=${userId.slice(0, 8)}...`,
-		);
-
-		// Set once the pool hands back a process, so a failure removes that
-		// process only (not a replacement started with newer credentials).
+		const startedAt = performance.now();
+		let request: McpCallRequest | undefined;
+		let catalog: ReturnType<typeof validateCatalogLaunch> | undefined;
 		let transport: Awaited<ReturnType<typeof pool.getOrCreate>> | undefined;
+		let errorCode: string | null = "UnexpectedError";
+		let toolCount: number | null = null;
+
 		try {
+			try {
+				request = McpCallRequestSchema.parse(await c.req.json());
+			} catch (error) {
+				errorCode = "InvalidRequest";
+				console.warn(
+					formatLogEvent("[MCP Validation Refusal]", {
+						reason: errorCode,
+					}),
+				);
+				return c.json(
+					{
+						error: "Invalid request",
+						message:
+							error instanceof Error
+								? error.message
+								: "Unknown error",
+					},
+					400,
+				);
+			}
+
+			const {
+				command,
+				args,
+				method,
+				params,
+				userId,
+				organizationId,
+				configId,
+				credentials,
+				credentialsVersion,
+			} = request;
+			const connection = { configId, userId, organizationId };
+
 			const launch = { command, args, credentials };
 			// Validate before pool lookup so a warm process cannot serve an invalid request.
-			validateCatalogLaunch(launch);
+			catalog = validateCatalogLaunch(launch);
 			// Changes to the catalog command or arguments also require a new child.
 			const launchHash = hashCredentials({
 				...credentials,
@@ -211,20 +206,19 @@ export function createServer(config: ServerConfig = {}): Hono {
 			// Get or create transport using the pool's race-condition-safe
 			// method. A pooled process started with other credentials (a
 			// refreshed token, a revoke or a reconnect) is replaced.
+			errorCode = "StartupUnexpectedError";
 			transport = await pool.getOrCreate(
 				userId,
 				organizationId ?? undefined,
 				configId,
 				async () => {
-					console.log(
-						`[MCP Call] Creating new transport for config: ${configId}`,
-					);
-
-					const newTransport = await createStdioTransport(launch);
+					const newTransport = await createStdioTransport({
+						...launch,
+						connection,
+					});
 					try {
 						// MCP connections must initialize successfully before use.
-						await newTransport.request(
-							"initialize",
+						await newTransport.initialize(
 							{
 								protocolVersion: "2025-03-26",
 								capabilities: {
@@ -238,7 +232,6 @@ export function createServer(config: ServerConfig = {}): Hono {
 							},
 							INITIALIZE_TIMEOUT_MS,
 						);
-						await newTransport.notify("notifications/initialized");
 					} catch (error) {
 						await newTransport.close().catch(() => {});
 						throw error;
@@ -251,47 +244,55 @@ export function createServer(config: ServerConfig = {}): Hono {
 			);
 
 			// Execute the MCP method
+			errorCode = "RequestUnexpectedError";
 			const result = await transport.request(method, params);
 
-			// Log tool names when listing tools
-			if (
-				method === "tools/list" &&
-				result &&
-				typeof result === "object"
-			) {
-				const toolsResult = result as {
-					tools?: Array<{ name: string }>;
-				};
-				if (toolsResult.tools && Array.isArray(toolsResult.tools)) {
-					console.log(
-						`[MCP Call] tools/list returned ${toolsResult.tools.length} tools:`,
-						toolsResult.tools.map((t) => t.name).join(", "),
-					);
-				}
+			const toolResult = result as
+				| { tools?: unknown; isError?: unknown }
+				| null
+				| undefined;
+			if (method === "tools/list" && Array.isArray(toolResult?.tools)) {
+				toolCount = toolResult.tools.length;
 			}
 
-			return c.json({
-				success: true,
-				result,
-			});
+			const response = c.json({ success: true, result });
+			errorCode =
+				method === "tools/call" && toolResult?.isError === true
+					? "ToolError"
+					: null;
+			return response;
 		} catch (error) {
 			if (error instanceof CatalogLaunchError) {
+				errorCode = "CatalogLaunchError";
+				console.warn(
+					formatLogEvent("[MCP Catalog Refusal]", {
+						reason: error.message,
+						packageName: error.packageName,
+						configId: request?.configId,
+						userId: request?.userId,
+						organizationId: request?.organizationId,
+					}),
+				);
 				return c.json({ success: false, error: error.message }, 400);
 			}
-			console.error("[MCP Call] Error:", error);
 			if (error instanceof StdioRpcError) {
+				errorCode = error.logCode;
 				return c.json({ success: false, error: error.message });
+			}
+
+			if (error instanceof StdioTransportError) {
+				errorCode = error.code;
 			}
 
 			// If the transport failed, remove it from pool so next request
 			// creates a fresh one. A failed creation pooled nothing: the factory
 			// already closed its process and deleted its files.
-			if (transport) {
+			if (transport && request) {
 				await pool
 					.remove(
-						userId,
-						organizationId ?? undefined,
-						configId,
+						request.userId,
+						request.organizationId ?? undefined,
+						request.configId,
 						transport,
 					)
 					.catch(() => {});
@@ -313,6 +314,26 @@ export function createServer(config: ServerConfig = {}): Hono {
 			if (transport) {
 				await pool.release(transport).catch(() => {});
 			}
+			const toolName: unknown = request?.params?.name;
+			console.log(
+				formatLogEvent("[MCP Completion]", {
+					method: request?.method,
+					toolName:
+						request?.method === "tools/call" &&
+						typeof toolName === "string"
+							? toolName
+							: null,
+					configId: request?.configId,
+					userId: request?.userId,
+					organizationId: request?.organizationId,
+					packageName: catalog?.packageName,
+					packageVersion: catalog?.version,
+					durationMs: Math.round(performance.now() - startedAt),
+					outcome: errorCode === null ? "ok" : "error",
+					errorCode,
+					toolCount,
+				}),
+			);
 		}
 	});
 
@@ -321,7 +342,11 @@ export function createServer(config: ServerConfig = {}): Hono {
 	// ==========================================================================
 
 	app.onError((err, c) => {
-		console.error("[Server Error]", err);
+		console.error(
+			formatLogEvent("[Server Error]", {
+				errorClass: err.constructor.name,
+			}),
+		);
 		return c.json(
 			{
 				error: "Internal server error",

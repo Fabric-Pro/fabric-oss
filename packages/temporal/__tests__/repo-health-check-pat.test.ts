@@ -52,10 +52,14 @@ vi.mock("@repo/integrations/gitlab", async () => {
 	};
 });
 
+const mockResolveBitbucketRepoCredential = vi.fn();
+
 vi.mock("@repo/integrations", () => ({
 	refreshProjectRepoGitHubTokenWithOutcome: vi
 		.fn()
 		.mockResolvedValue({ token: null, platformFault: "INTERNAL" }),
+	resolveBitbucketRepoCredential: (...args: unknown[]) =>
+		mockResolveBitbucketRepoCredential(...args),
 }));
 
 vi.mock("@repo/utils", () => ({
@@ -150,6 +154,143 @@ describe("checkRepoIntegrationHealth — PAT-connected repositories", () => {
 				"PRIVATE-TOKEN"
 			],
 		).toBe("decrypted:enc-pat");
+	});
+
+	it("BITBUCKET with a valid credential stays ACTIVE and authenticates with Basic(email:token)", async () => {
+		mockProjectRepositoryIntegrationFindUnique.mockResolvedValueOnce({
+			status: "ACTIVE",
+			credentialId: null,
+		});
+		mockResolveBitbucketRepoCredential.mockResolvedValueOnce({
+			email: "dev@example.com",
+			token: "bb-live-token",
+		});
+		mockFetch.mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			headers: new Headers(),
+			json: async () => ({ mainbranch: { name: "main" } }),
+		});
+
+		const result = await checkRepoIntegrationHealth(
+			buildInput({ provider: "BITBUCKET", encryptedPat: null }),
+		);
+
+		expect(result.healthy).toBe(true);
+		expect(mockSetIntegrationStatus).not.toHaveBeenCalled();
+		expect(mockResolveBitbucketRepoCredential).toHaveBeenCalledWith({
+			integrationId: "int-pat-1",
+			credentialId: null,
+			configuredByUserId: "user-1",
+			organizationId: "org-1",
+		});
+		const [url, init] = mockFetch.mock.calls[0];
+		expect(url).toBe(
+			"https://api.bitbucket.org/2.0/repositories/owner/repo",
+		);
+		const expectedBase64 = Buffer.from(
+			"dev@example.com:bb-live-token",
+		).toString("base64");
+		expect(
+			(init as { headers: Record<string, string> }).headers.Authorization,
+		).toBe(`Basic ${expectedBase64}`);
+	});
+
+	it("BITBUCKET moves to TOKEN_EXPIRED when no credential is available", async () => {
+		mockProjectRepositoryIntegrationFindUnique.mockResolvedValueOnce({
+			status: "ACTIVE",
+			credentialId: null,
+		});
+		mockResolveBitbucketRepoCredential.mockResolvedValueOnce(null);
+
+		const result = await checkRepoIntegrationHealth(
+			buildInput({ provider: "BITBUCKET", encryptedPat: null }),
+		);
+
+		expect(result.healthy).toBe(false);
+		expect(mockFetch).not.toHaveBeenCalled();
+		expect(mockSetIntegrationStatus).toHaveBeenCalledWith(
+			"int-pat-1",
+			"TOKEN_EXPIRED",
+			"No Bitbucket credentials configured",
+		);
+	});
+
+	it("BITBUCKET moves to TOKEN_EXPIRED on 401", async () => {
+		mockProjectRepositoryIntegrationFindUnique.mockResolvedValueOnce({
+			status: "ACTIVE",
+			credentialId: null,
+		});
+		mockResolveBitbucketRepoCredential.mockResolvedValueOnce({
+			email: "dev@example.com",
+			token: "bb-expired-token",
+		});
+		mockSetIntegrationStatus.mockResolvedValueOnce({
+			written: true,
+			status: "TOKEN_EXPIRED",
+			statusChanged: true,
+			previousStatus: "ACTIVE",
+		});
+		mockFetch.mockResolvedValueOnce({
+			ok: false,
+			status: 401,
+			headers: new Headers(),
+		});
+
+		const result = await checkRepoIntegrationHealth(
+			buildInput({ provider: "BITBUCKET", encryptedPat: null }),
+		);
+
+		expect(result.healthy).toBe(false);
+		expect(result.newStatus).toBe("TOKEN_EXPIRED");
+		expect(mockSetIntegrationStatus).toHaveBeenCalledWith(
+			"int-pat-1",
+			"TOKEN_EXPIRED",
+			expect.stringContaining("rejected the connected credentials"),
+			undefined,
+			expect.any(Date),
+		);
+	});
+
+	it("BITBUCKET moves to REPO_UNAVAILABLE on 403 or 404", async () => {
+		for (const status of [403, 404]) {
+			vi.clearAllMocks();
+			mockUserFindUnique.mockResolvedValue({ name: "Test User" });
+			mockProjectRepositoryIntegrationUpdate.mockResolvedValue({});
+			mockProjectRepositoryIntegrationFindUnique.mockResolvedValueOnce({
+				status: "ACTIVE",
+				credentialId: null,
+			});
+			mockResolveBitbucketRepoCredential.mockResolvedValueOnce({
+				email: "dev@example.com",
+				token: "bb-no-access-token",
+			});
+			mockSetIntegrationStatus.mockResolvedValueOnce({
+				written: true,
+				status: "REPO_UNAVAILABLE",
+				statusChanged: true,
+				previousStatus: "ACTIVE",
+			});
+			mockFetch.mockResolvedValueOnce({
+				ok: false,
+				status,
+				headers: new Headers(),
+			});
+
+			const result = await checkRepoIntegrationHealth(
+				buildInput({ provider: "BITBUCKET", encryptedPat: null }),
+			);
+
+			expect(result.healthy).toBe(false);
+			expect(result.newStatus).toBe("REPO_UNAVAILABLE");
+			expect(mockSetIntegrationStatus).toHaveBeenCalledWith(
+				"int-pat-1",
+				"REPO_UNAVAILABLE",
+				expect.any(String),
+				undefined,
+				expect.any(Date),
+			);
+		}
 	});
 
 	it("a revoked PAT is reported as TOKEN_EXPIRED, not a generic error", async () => {

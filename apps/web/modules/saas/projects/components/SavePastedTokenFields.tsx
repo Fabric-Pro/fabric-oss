@@ -27,12 +27,17 @@ export function SaveInCredentialManagerFields({
 	onSaveChange,
 	label,
 	onLabelChange,
+	labelPlaceholder,
+	labelHint,
 	disabled = false,
 }: {
 	save: boolean;
 	onSaveChange: (save: boolean) => void;
 	label: string;
 	onLabelChange: (label: string) => void;
+	/** How the default name is shown; GitHub's account when omitted. */
+	labelPlaceholder?: string;
+	labelHint?: string;
 	disabled?: boolean;
 }) {
 	const t = useTranslations("projects.savePastedToken");
@@ -75,7 +80,7 @@ export function SaveInCredentialManagerFields({
 						value={label}
 						maxLength={120}
 						disabled={disabled}
-						placeholder={t("labelPlaceholder")}
+						placeholder={labelPlaceholder ?? t("labelPlaceholder")}
 						onChange={(e) => onLabelChange(e.target.value)}
 						aria-describedby={ids.labelHint}
 						className="text-sm"
@@ -84,7 +89,7 @@ export function SaveInCredentialManagerFields({
 						id={ids.labelHint}
 						className="text-muted-foreground text-xs"
 					>
-						{t("labelHint")}
+						{labelHint ?? t("labelHint")}
 					</p>
 				</div>
 			) : null}

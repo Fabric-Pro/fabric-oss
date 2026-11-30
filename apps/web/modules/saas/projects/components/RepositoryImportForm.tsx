@@ -23,6 +23,22 @@
  * reaches the analysis with its role (`repoRoles`), so the instructions and
  * the documentation are not read as product code.
  *
+ * The repositories can be on GitHub, GitLab (gitlab.com) or Azure DevOps.
+ * GitHub takes `owner/name` or its URL; the others are named by their URL or
+ * chosen in that provider's picker. GitLab reads and connects with the
+ * person's GitLab connection. Azure DevOps has no stored connection: the form
+ * asks for a PAT, reads with it, and connects each Azure DevOps repository
+ * with it (`repositoryIntegrations.connect`) before the analysis starts, as
+ * the project wizard does.
+ *
+ * While the credential manager is on, both use it (ADR-026). Azure DevOps
+ * offers the person's saved Azure DevOps PATs, or a pasted PAT that is saved
+ * there by default ("Save in the credential manager"): the first Azure DevOps
+ * repository connected saves it, and the others are connected with that same
+ * credential, so no token lands in a repository's own column. GitLab offers
+ * the person's saved GitLab credentials beside their GitLab connection; with
+ * one chosen, its repositories are read and connected with it.
+ *
  * A pasted token, while the credential manager is on, is saved there by
  * default ("Save in the credential manager", `credentialManager.saveGitHubToken`)
  * instead of as the person's GitHub connection. The saved credential reads
@@ -32,6 +48,7 @@
  * with that one, "Save as new" saves the token once more.
  */
 
+import { CredentialPicker } from "@saas/credential-manager/components/CredentialPicker";
 import {
 	GitHubTokenChecklist,
 	type GitHubTokenRefusal,
@@ -74,7 +91,9 @@ import {
 	SavedTokenReusePrompt,
 	SaveInCredentialManagerFields,
 } from "./SavePastedTokenFields";
+import { AzureDevOpsPatRepoPicker } from "./wizard/AzureDevOpsPatRepoPicker";
 import { type GitHubRepo, GitHubRepoPicker } from "./wizard/GitHubRepoPicker";
+import { GitLabProjectPicker } from "./wizard/GitLabProjectPicker";
 
 type ImportedRepository = {
 	owner: string;
@@ -83,7 +102,20 @@ type ImportedRepository = {
 	defaultBranch: string;
 };
 
-type RepositoryReference = { owner: string; repo: string };
+type RepositoryProvider = "GITHUB" | "GITLAB" | "AZURE_DEVOPS";
+
+/** One repository as typed or picked: its provider, owner, name and URL. */
+type RepositoryReference = {
+	provider: RepositoryProvider;
+	/** GitHub owner, GitLab namespace path, or Azure DevOps organization. */
+	owner: string;
+	repo: string;
+	/** Canonical https address: what is connected and sent to the analysis. */
+	url: string;
+};
+
+const GITHUB_REFERENCE =
+	/^(?:(?:https?:\/\/)?(?:www\.)?github\.com\/)?([A-Za-z0-9-]{1,100})\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?\/?$/;
 
 type ProjectPhase = "DISCOVERY_PLANNING" | "DEVELOPMENT_EXECUTION";
 
@@ -92,14 +124,93 @@ function todayIsoDate(): string {
 	return new Date().toLocaleDateString("en-CA");
 }
 
-/** `owner/name`, `github.com/owner/name`, or its https / .git address. */
-function parseRepositoryReference(value: string): RepositoryReference | null {
-	const match = value
-		.trim()
-		.match(
-			/^(?:(?:https?:\/\/)?(?:www\.)?github\.com\/)?([A-Za-z0-9-]{1,100})\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?\/?$/,
+/**
+ * A repository as typed: GitHub's `owner/name` or `github.com/owner/name`, or
+ * the https (or .git) address of a GitHub, gitlab.com or Azure DevOps
+ * (`dev.azure.com/{org}/{project}/_git/{repo}`, `{org}.visualstudio.com/…`)
+ * repository. The same shapes the server's `parseRepoUrl` accepts, so what
+ * the form sends is what the server connects.
+ */
+export function parseRepositoryReference(
+	value: string,
+): RepositoryReference | null {
+	const trimmed = value.trim();
+	const github = trimmed.match(GITHUB_REFERENCE);
+	if (github?.[1] && github[2]) {
+		return {
+			provider: "GITHUB",
+			owner: github[1],
+			repo: github[2],
+			url: `https://github.com/${github[1]}/${github[2]}`,
+		};
+	}
+	let address: URL;
+	try {
+		address = new URL(
+			/^[a-z][a-z\d+.-]*:\/\//i.test(trimmed)
+				? trimmed
+				: `https://${trimmed}`,
 		);
-	return match?.[1] && match[2] ? { owner: match[1], repo: match[2] } : null;
+	} catch {
+		return null;
+	}
+	if (
+		address.protocol !== "https:" ||
+		address.search !== "" ||
+		address.hash !== "" ||
+		address.port !== ""
+	) {
+		return null;
+	}
+	const host = address.hostname.toLowerCase();
+	const path = address.pathname.split("/").filter(Boolean);
+	const name = path.at(-1)?.replace(/\.git$/i, "");
+	if (!name || !path[0]) {
+		return null;
+	}
+	const rest = [...path.slice(0, -1), name].join("/");
+	if (host === "gitlab.com" && path.length >= 2) {
+		return {
+			provider: "GITLAB",
+			owner: path.slice(0, -1).join("/"),
+			repo: name,
+			url: `https://gitlab.com/${rest}`,
+		};
+	}
+	const gitIndex = path.findIndex((part) => part.toLowerCase() === "_git");
+	if (
+		host === "dev.azure.com" &&
+		(path.length === 3 || path.length === 4) &&
+		(gitIndex === 1 || gitIndex === 2)
+	) {
+		return {
+			provider: "AZURE_DEVOPS",
+			owner: path[0],
+			repo: name,
+			url: `https://dev.azure.com/${rest}`,
+		};
+	}
+	const legacy = host.match(/^([^.]+)\.visualstudio\.com$/)?.[1];
+	if (
+		legacy &&
+		(path.length === 2 || path.length === 3) &&
+		(gitIndex === 0 || gitIndex === 1)
+	) {
+		return {
+			provider: "AZURE_DEVOPS",
+			owner: legacy,
+			repo: name,
+			url: `https://${host}/${rest}`,
+		};
+	}
+	return null;
+}
+
+/** How a chosen repository is listed: GitHub's `owner/name`, else its URL. */
+function displayName(reference: RepositoryReference): string {
+	return reference.provider === "GITHUB"
+		? `${reference.owner}/${reference.repo}`
+		: reference.url;
 }
 
 /** "React, Vite" → ["React", "Vite"]: trimmed, without blanks or repeats. */
@@ -115,22 +226,21 @@ export function parseTechStack(value: string): string[] {
 }
 
 function sameRepository(
-	a: { owner: string; name: string },
-	b: { repositoryOwner: string; repositoryName: string },
+	a: { owner: string; name: string; provider?: RepositoryProvider },
+	b: { repositoryOwner: string; repositoryName: string; provider?: string },
 ): boolean {
 	return (
+		(a.provider === undefined ||
+			b.provider === undefined ||
+			a.provider === b.provider) &&
 		a.owner.toLowerCase() === b.repositoryOwner.toLowerCase() &&
 		a.name.toLowerCase() === b.repositoryName.toLowerCase()
 	);
 }
 
-/** `owner/name`, lower-cased: one repository however it was typed. */
+/** Provider, owner and name, lower-cased: one repository however it was typed. */
 function repositoryKey(reference: RepositoryReference): string {
-	return `${reference.owner}/${reference.repo}`.toLowerCase();
-}
-
-function githubUrl(reference: RepositoryReference): string {
-	return `https://github.com/${reference.owner}/${reference.repo}`;
+	return `${reference.provider}:${reference.owner}/${reference.repo}`.toLowerCase();
 }
 
 /**
@@ -167,6 +277,9 @@ export function RepositoryImportForm({
 	const router = useRouter();
 	/** The repository the preview resolved; set once GitHub has answered. */
 	const [repo, setRepo] = useState<ImportedRepository | null>(null);
+	/** The same repository with its provider, for comparing and connecting. */
+	const [productReference, setProductReference] =
+		useState<RepositoryReference | null>(null);
 	const [source, setSource] = useState(initialSource);
 	/** GitHub could not be reached with the saved connection: offer one here. */
 	const [needsAccess, setNeedsAccess] = useState(false);
@@ -192,6 +305,26 @@ export function RepositoryImportForm({
 	const [pickerFor, setPickerFor] = useState<
 		"product" | "instructions" | "code" | "memory" | null
 	>(null);
+	/** Whose repositories the open picker lists. */
+	const [pickerProvider, setPickerProvider] =
+		useState<RepositoryProvider>("GITHUB");
+	/**
+	 * The PAT every Azure DevOps repository of the import is read and
+	 * connected with. Held in this form only: never stored by it, and sent
+	 * once per repository to `repositoryIntegrations.connect`, which keeps it
+	 * encrypted on that connection.
+	 */
+	const [azureDevOpsPat, setAzureDevOpsPat] = useState("");
+	/** A saved Azure DevOps PAT chosen instead of pasting one. */
+	const [azureDevOpsCredentialId, setAzureDevOpsCredentialId] = useState<
+		string | null
+	>(null);
+	const [saveAzureDevOpsPat, setSaveAzureDevOpsPat] = useState(true);
+	const [azureDevOpsPatLabel, setAzureDevOpsPatLabel] = useState("");
+	/** A saved GitLab credential chosen instead of the person's connection. */
+	const [gitlabCredentialId, setGitLabCredentialId] = useState<string | null>(
+		null,
+	);
 	/** More of the product's code, as `owner/name`, beside the product repository. */
 	const [codeRepositories, setCodeRepositories] = useState<string[]>([]);
 	const [codeSource, setCodeSource] = useState("");
@@ -228,25 +361,69 @@ export function RepositoryImportForm({
 			: t("errors.generic");
 	}
 
-	async function read(input: {
-		owner: string;
-		repo: string;
-		defaultBranch?: string;
-		description?: string | null;
-		language?: string | null;
-	}) {
+	async function read(
+		reference: RepositoryReference,
+		picked: {
+			defaultBranch?: string;
+			description?: string | null;
+			language?: string | null;
+		} = {},
+	) {
 		setProblem(null);
 		setNeedsAccess(false);
 		setRepo(null);
+		setProductReference(null);
+		const savedForProvider =
+			reference.provider === "AZURE_DEVOPS"
+				? azureDevOpsCredentialIdRef.current
+				: reference.provider === "GITLAB"
+					? gitlabCredentialIdRef.current
+					: null;
+		if (
+			reference.provider === "AZURE_DEVOPS" &&
+			!savedForProvider &&
+			azureDevOpsPatRef.current.trim() === ""
+		) {
+			setProblem(t("errors.azureDevOpsPatRequired"));
+			return;
+		}
 		try {
-			const proposed = await preview.mutateAsync({
-				organizationId,
-				...input,
-				...(credentialIdRef.current
-					? { credentialId: credentialIdRef.current }
-					: {}),
-			});
+			const proposed = await preview.mutateAsync(
+				reference.provider === "GITHUB"
+					? {
+							organizationId,
+							owner: reference.owner,
+							repo: reference.repo,
+							...picked,
+							...(credentialIdRef.current
+								? { credentialId: credentialIdRef.current }
+								: {}),
+						}
+					: {
+							organizationId,
+							provider: reference.provider,
+							repositoryUrl: reference.url,
+							...(savedForProvider
+								? { credentialId: savedForProvider }
+								: reference.provider === "AZURE_DEVOPS"
+									? {
+											azureDevOpsPat:
+												azureDevOpsPatRef.current.trim(),
+										}
+									: {}),
+						},
+			);
 			setRepo(proposed.repository);
+			setProductReference(
+				reference.provider === "GITHUB"
+					? {
+							provider: "GITHUB",
+							owner: proposed.repository.owner,
+							repo: proposed.repository.name,
+							url: `https://github.com/${proposed.repository.owner}/${proposed.repository.name}`,
+						}
+					: reference,
+			);
 			setName(proposed.name);
 			setDescription(proposed.description);
 			setTechStack(proposed.techStack.join(", "));
@@ -256,9 +433,13 @@ export function RepositoryImportForm({
 		} catch (error) {
 			setProblem(errorMessage(error));
 			const code = (error as { data?: { code?: string } }).data?.code;
+			// Signing in or pasting a token here is GitHub's; GitLab is
+			// connected in the integrations, and Azure DevOps reads with the
+			// PAT field above.
 			setNeedsAccess(
-				code === "REPOSITORY_UNREADABLE" ||
-					code === "GITHUB_NOT_CONNECTED",
+				reference.provider === "GITHUB" &&
+					(code === "REPOSITORY_UNREADABLE" ||
+						code === "GITHUB_NOT_CONNECTED"),
 			);
 		}
 	}
@@ -406,19 +587,43 @@ export function RepositoryImportForm({
 		}
 		void read(parsed);
 	}
+	// A PAT picked in the Azure DevOps picker is read in the same tick.
+	const azureDevOpsPatRef = useRef(azureDevOpsPat);
+	azureDevOpsPatRef.current = azureDevOpsPat;
+	const azureDevOpsCredentialIdRef = useRef(azureDevOpsCredentialId);
+	azureDevOpsCredentialIdRef.current = azureDevOpsCredentialId;
+	const gitlabCredentialIdRef = useRef(gitlabCredentialId);
+	gitlabCredentialIdRef.current = gitlabCredentialId;
 	// The popup's message arrives after renders; read with the latest field.
 	const readTypedRef = useRef(readTyped);
 	readTypedRef.current = readTyped;
 
 	function choose(next: GitHubRepo) {
 		setSource(next.fullName);
-		void read({
-			owner: next.owner,
-			repo: next.name,
-			defaultBranch: next.defaultBranch,
-			description: next.description,
-			language: next.language,
-		});
+		void read(
+			{
+				provider: "GITHUB",
+				owner: next.owner,
+				repo: next.name,
+				url: `https://github.com/${next.owner}/${next.name}`,
+			},
+			{
+				defaultBranch: next.defaultBranch,
+				description: next.description,
+				language: next.language,
+			},
+		);
+	}
+
+	/** A GitLab or Azure DevOps repository the picker returned, by its URL. */
+	function chooseUrl(url: string) {
+		setSource(url);
+		const parsed = parseRepositoryReference(url);
+		if (!parsed) {
+			setProblem(t("errors.repositoryFormat"));
+			return;
+		}
+		void read(parsed);
 	}
 
 	const instructionsRepo = separateInstructions
@@ -434,14 +639,8 @@ export function RepositoryImportForm({
 			return t("errors.repositoryFormat");
 		}
 		if (
-			repo &&
-			sameRepository(
-				{ owner: instructionsRepo.owner, name: instructionsRepo.repo },
-				{
-					repositoryOwner: repo.owner,
-					repositoryName: repo.name,
-				},
-			)
+			productReference &&
+			repositoryKey(productReference) === repositoryKey(instructionsRepo)
 		) {
 			return t("errors.instructionsSameRepository");
 		}
@@ -467,8 +666,8 @@ export function RepositoryImportForm({
 				return parsed ? [repositoryKey(parsed)] : [];
 			}),
 		);
-		if (repo) {
-			keys.add(repositoryKey({ owner: repo.owner, repo: repo.name }));
+		if (productReference) {
+			keys.add(repositoryKey(productReference));
 		}
 		return keys;
 	}
@@ -491,10 +690,7 @@ export function RepositoryImportForm({
 			setCodeProblem(t("errors.codeRepositoryIsInstructions"));
 			return;
 		}
-		setCodeRepositories((list) => [
-			...list,
-			`${parsed.owner}/${parsed.repo}`,
-		]);
+		setCodeRepositories((list) => [...list, displayName(parsed)]);
 		setCodeSource("");
 		setCodeProblem(null);
 	}
@@ -506,6 +702,134 @@ export function RepositoryImportForm({
 	const memoryRepo = livingMemory
 		? parseRepositoryReference(memorySource)
 		: null;
+
+	/**
+	 * Every repository of one provider the import connects, once each. Azure
+	 * DevOps ones (and GitLab ones with a saved credential) are connected
+	 * before the analysis starts.
+	 */
+	function repositoriesOn(
+		provider: RepositoryProvider,
+	): RepositoryReference[] {
+		const seen = new Set<string>();
+		const all = [
+			productReference,
+			...extraCodeRepos,
+			instructionsRepo,
+			memoryRepo,
+		];
+		return all.filter((reference): reference is RepositoryReference => {
+			if (reference?.provider !== provider) {
+				return false;
+			}
+			const key = repositoryKey(reference);
+			if (seen.has(key)) {
+				return false;
+			}
+			seen.add(key);
+			return true;
+		});
+	}
+	const typedReference = parseRepositoryReference(source);
+	/** Whether any repository chosen so far is on Azure DevOps. */
+	const usesAzureDevOps =
+		typedReference?.provider === "AZURE_DEVOPS" ||
+		repositoriesOn("AZURE_DEVOPS").length > 0;
+	/** Whether any repository chosen so far is on GitLab. */
+	const usesGitLab =
+		typedReference?.provider === "GITLAB" ||
+		repositoriesOn("GITLAB").length > 0;
+
+	/**
+	 * Connects each Azure DevOps repository, as the wizard does: the analysis
+	 * cannot create these connections itself. With the credential manager on,
+	 * a chosen saved PAT binds them all; a pasted PAT is saved there by the
+	 * first connection (unless the person cleared "Save in the credential
+	 * manager") and that credential binds the rest. One already connected is
+	 * fine. Returns the ones that could not be connected.
+	 */
+	async function connectAzureDevOps(projectId: string): Promise<string[]> {
+		const failed: string[] = [];
+		let credentialId = credentialManagerEnabled
+			? azureDevOpsCredentialId
+			: null;
+		const saveFirst =
+			credentialManagerEnabled && !credentialId && saveAzureDevOpsPat;
+		for (const reference of repositoriesOn("AZURE_DEVOPS")) {
+			try {
+				const connected =
+					await orpcClient.projects.repositoryIntegrations.connect({
+						projectId,
+						organizationId,
+						provider: "AZURE_DEVOPS",
+						authMethod: "PAT",
+						repositoryUrl: reference.url,
+						repositoryOwner: reference.owner,
+						repositoryName: reference.repo,
+						azureOrganization: reference.owner,
+						...(credentialId
+							? { credentialId }
+							: {
+									pat: azureDevOpsPat.trim(),
+									...(saveFirst
+										? {
+												saveCredential: {
+													label:
+														azureDevOpsPatLabel.trim() ||
+														undefined,
+													saveAsNew: false,
+													confirmFineGrainedPermissions: false,
+												},
+											}
+										: {}),
+								}),
+					});
+				const saved = (
+					connected as
+						| { savedCredential?: { id: string } }
+						| undefined
+				)?.savedCredential;
+				if (saved) {
+					credentialId = saved.id;
+				}
+			} catch (error) {
+				if ((error as { code?: string })?.code !== "CONFLICT") {
+					failed.push(displayName(reference));
+				}
+			}
+		}
+		return failed;
+	}
+
+	/**
+	 * Connects each GitLab repository with the chosen saved credential; with
+	 * none, the analysis connects them with the person's GitLab connection.
+	 */
+	async function connectGitLab(projectId: string): Promise<string[]> {
+		if (!credentialManagerEnabled || !gitlabCredentialId) {
+			return [];
+		}
+		const failed: string[] = [];
+		for (const reference of repositoriesOn("GITLAB")) {
+			try {
+				await orpcClient.projects.repositoryIntegrations.connect({
+					projectId,
+					organizationId,
+					provider: "GITLAB",
+					authMethod: "PAT",
+					repositoryUrl: reference.url,
+					repositoryOwner: reference.owner,
+					repositoryName: reference.repo,
+					credentialId: gitlabCredentialId,
+				});
+			} catch (error) {
+				if ((error as { code?: string })?.code !== "CONFLICT") {
+					failed.push(displayName(reference));
+				}
+			}
+		}
+		return failed;
+	}
 
 	/** Why the Living Memory repository cannot be used, if it cannot. */
 	function memoryRefusal(): string | null {
@@ -544,7 +868,14 @@ export function RepositoryImportForm({
 		integrations: Awaited<ReturnType<typeof connectedRepositories>>,
 	) {
 		const integration = integrations.find((i) =>
-			sameRepository({ owner: memory.owner, name: memory.repo }, i),
+			sameRepository(
+				{
+					owner: memory.owner,
+					name: memory.repo,
+					provider: memory.provider,
+				},
+				i,
+			),
 		);
 		if (!integration) {
 			toast.error(t("errors.memoryNotConnected"));
@@ -598,7 +929,11 @@ export function RepositoryImportForm({
 	): Promise<void> {
 		const instructionsIntegration = integrations.find((i) =>
 			sameRepository(
-				{ owner: instructions.owner, name: instructions.repo },
+				{
+					owner: instructions.owner,
+					name: instructions.repo,
+					provider: instructions.provider,
+				},
 				i,
 			),
 		);
@@ -653,6 +988,14 @@ export function RepositoryImportForm({
 		if (phaseIssue || refusal || memoryIssue || phase === "") {
 			return;
 		}
+		if (
+			usesAzureDevOps &&
+			!(credentialManagerEnabled && azureDevOpsCredentialId) &&
+			azureDevOpsPat.trim() === ""
+		) {
+			setProblem(t("errors.azureDevOpsPatRequired"));
+			return;
+		}
 		setProblem(null);
 		setImporting(true);
 		try {
@@ -672,14 +1015,14 @@ export function RepositoryImportForm({
 				defaultBranch: repo.defaultBranch,
 			});
 			const instructionsUrl = instructionsRepo
-				? githubUrl(instructionsRepo)
+				? instructionsRepo.url
 				: null;
 			// The Living Memory repository is connected here only when it is
 			// not one of the code repositories already listed.
 			const memoryUrl =
 				memoryRepo &&
 				!chosenRepositoryKeys().has(repositoryKey(memoryRepo))
-					? githubUrl(memoryRepo)
+					? memoryRepo.url
 					: null;
 			const repoRoles: Record<string, "instructions" | "knowledge"> = {
 				...(instructionsUrl
@@ -688,12 +1031,31 @@ export function RepositoryImportForm({
 				...(memoryUrl ? { [memoryUrl]: "knowledge" } : {}),
 			};
 			try {
+				// Azure DevOps repositories (and GitLab ones with a saved
+				// credential) are connected first; the analysis then finds them
+				// connected.
+				const notConnected = await connectAzureDevOps(project.id);
+				if (notConnected.length > 0) {
+					toast.error(
+						t("errors.azureDevOpsNotConnected", {
+							repositories: notConnected.join(", "),
+						}),
+					);
+				}
+				const gitlabNotConnected = await connectGitLab(project.id);
+				if (gitlabNotConnected.length > 0) {
+					toast.error(
+						t("errors.gitlabNotConnected", {
+							repositories: gitlabNotConnected.join(", "),
+						}),
+					);
+				}
 				const setup = await orpcClient.projects.existingSetup.start({
 					projectId: project.id,
 					organizationId,
 					repoUrls: [
 						repo.htmlUrl,
-						...extraCodeRepos.map(githubUrl),
+						...extraCodeRepos.map((reference) => reference.url),
 						...(instructionsUrl ? [instructionsUrl] : []),
 						...(memoryUrl ? [memoryUrl] : []),
 					],
@@ -718,7 +1080,10 @@ export function RepositoryImportForm({
 				// With more than one repository connected, the import is told
 				// which one is the product's.
 				const integrations =
-					instructionsRepo || memoryRepo || extraCodeRepos.length > 0
+					instructionsRepo ||
+					memoryRepo ||
+					extraCodeRepos.length > 0 ||
+					productReference?.provider !== "GITHUB"
 						? await connectedRepositories(project.id)
 						: [];
 				if (instructionsRepo) {
@@ -736,7 +1101,14 @@ export function RepositoryImportForm({
 					);
 				}
 				const repositoryIntegrationId = integrations.find((i) =>
-					sameRepository(repo, i),
+					sameRepository(
+						{
+							owner: repo.owner,
+							name: repo.name,
+							provider: productReference?.provider,
+						},
+						i,
+					),
 				)?.id;
 				await orpcClient.projects.repositoryImport.start({
 					projectId: project.id,
@@ -759,11 +1131,67 @@ export function RepositoryImportForm({
 		}
 	}
 
+	/** Fills the field the picker was opened for with what it returned. */
+	function applyPicked(picked: { source: string; defaultBranch: string }[]) {
+		const target = pickerFor;
+		setPickerFor(null);
+		const last = picked[picked.length - 1];
+		if (!last) {
+			return;
+		}
+		if (target === "instructions") {
+			setInstructionsSource(last.source);
+			setInstructionsBranch(last.defaultBranch);
+			setInstructionsProblem(null);
+		} else if (target === "code") {
+			for (const one of picked) {
+				addCodeRepository(one.source);
+			}
+		} else if (target === "memory") {
+			setMemorySource(last.source);
+			setMemoryBranch(last.defaultBranch);
+			setMemoryProblem(null);
+		} else {
+			chooseUrl(last.source);
+		}
+	}
+
+	/** "Or browse repositories on GitHub · GitLab · Azure DevOps", for one field. */
+	function browseLinks(target: NonNullable<typeof pickerFor>) {
+		return (
+			<p className="flex flex-wrap items-center gap-x-2 text-muted-foreground text-xs">
+				<span>{t("browseOn")}</span>
+				{(
+					[
+						["GITHUB", "GitHub"],
+						["GITLAB", "GitLab"],
+						["AZURE_DEVOPS", "Azure DevOps"],
+					] as const
+				).map(([provider, label]) => (
+					<button
+						key={provider}
+						type="button"
+						className="underline"
+						disabled={pending}
+						onClick={() => {
+							setPickerProvider(provider);
+							setPickerFor(target);
+						}}
+					>
+						{label}
+					</button>
+				))}
+			</p>
+		);
+	}
+
 	const aiFileCount = preview.data?.aiFileCount ?? 0;
 	const pending = preview.isPending || importing;
 	const ids = {
 		source: `${id}-source`,
 		token: `${id}-token`,
+		azureDevOpsPat: `${id}-azure-devops-pat`,
+		azureDevOpsPatHint: `${id}-azure-devops-pat-hint`,
 		tokenHint: `${id}-token-hint`,
 		name: `${id}-name`,
 		description: `${id}-description`,
@@ -794,7 +1222,7 @@ export function RepositoryImportForm({
 	return (
 		<div className="mx-auto w-full max-w-2xl">
 			<GitHubRepoPicker
-				open={pickerFor !== null}
+				open={pickerFor !== null && pickerProvider === "GITHUB"}
 				onOpenChange={(next) => {
 					if (!next) {
 						setPickerFor(null);
@@ -802,27 +1230,60 @@ export function RepositoryImportForm({
 				}}
 				organizationId={organizationId}
 				onConfirm={(repos) => {
-					const target = pickerFor;
-					setPickerFor(null);
 					const last = repos[repos.length - 1];
-					if (!last) {
+					if (pickerFor === "product" && last) {
+						setPickerFor(null);
+						choose(last);
 						return;
 					}
-					if (target === "instructions") {
-						setInstructionsSource(last.fullName);
-						setInstructionsBranch(last.defaultBranch);
-						setInstructionsProblem(null);
-					} else if (target === "code") {
-						for (const picked of repos) {
-							addCodeRepository(picked.fullName);
-						}
-					} else if (target === "memory") {
-						setMemorySource(last.fullName);
-						setMemoryBranch(last.defaultBranch);
-						setMemoryProblem(null);
-					} else {
-						choose(last);
+					applyPicked(
+						repos.map((picked) => ({
+							source: picked.fullName,
+							defaultBranch: picked.defaultBranch,
+						})),
+					);
+				}}
+			/>
+			<GitLabProjectPicker
+				open={pickerFor !== null && pickerProvider === "GITLAB"}
+				onOpenChange={(next) => {
+					if (!next) {
+						setPickerFor(null);
 					}
+				}}
+				organizationId={organizationId}
+				onConfirm={(repos) =>
+					applyPicked(
+						repos.map((picked) => ({
+							source: picked.htmlUrl,
+							defaultBranch: picked.defaultBranch,
+						})),
+					)
+				}
+			/>
+			<AzureDevOpsPatRepoPicker
+				open={pickerFor !== null && pickerProvider === "AZURE_DEVOPS"}
+				onOpenChange={(next) => {
+					if (!next) {
+						setPickerFor(null);
+					}
+				}}
+				organizationId={organizationId}
+				onConfirm={(repos, creds) => {
+					if (creds?.pat) {
+						// Read in this same tick, before the state has rendered:
+						// the PAT typed in the picker, not a saved one.
+						azureDevOpsPatRef.current = creds.pat;
+						setAzureDevOpsPat(creds.pat);
+						azureDevOpsCredentialIdRef.current = null;
+						setAzureDevOpsCredentialId(null);
+					}
+					applyPicked(
+						repos.map((picked) => ({
+							source: picked.htmlUrl,
+							defaultBranch: picked.defaultBranch ?? "",
+						})),
+					);
 				}}
 			/>
 			<div className="flex flex-col gap-6">
@@ -852,15 +1313,77 @@ export function RepositoryImportForm({
 							{t("read")}
 						</Button>
 					</div>
-					<button
-						type="button"
-						className="self-start text-muted-foreground text-xs underline"
-						disabled={pending}
-						onClick={() => setPickerFor("product")}
-					>
-						{t("browse")}
-					</button>
+					{browseLinks("product")}
 				</form>
+				{usesAzureDevOps ? (
+					<div className="flex flex-col gap-3">
+						{credentialManagerEnabled ? (
+							<CredentialPicker
+								organizationId={organizationId}
+								provider="AZURE_DEVOPS"
+								kinds={["PAT"]}
+								label={t("azureDevOpsPat.credentialLabel")}
+								connectionLabel={t("azureDevOpsPat.pasteOne")}
+								value={azureDevOpsCredentialId}
+								onChange={setAzureDevOpsCredentialId}
+								disabled={pending}
+							/>
+						) : null}
+						{credentialManagerEnabled &&
+						azureDevOpsCredentialId ? null : (
+							<div className="flex flex-col gap-1.5">
+								<Label htmlFor={ids.azureDevOpsPat}>
+									{t("azureDevOpsPat.label")}
+								</Label>
+								<Input
+									id={ids.azureDevOpsPat}
+									type="password"
+									autoComplete="off"
+									value={azureDevOpsPat}
+									disabled={pending}
+									aria-describedby={ids.azureDevOpsPatHint}
+									onChange={(e) =>
+										setAzureDevOpsPat(e.target.value)
+									}
+								/>
+								<p
+									id={ids.azureDevOpsPatHint}
+									className="text-muted-foreground text-xs"
+								>
+									{credentialManagerEnabled &&
+									saveAzureDevOpsPat
+										? t("azureDevOpsPat.hintSaved")
+										: t("azureDevOpsPat.hint")}
+								</p>
+								{credentialManagerEnabled ? (
+									<SaveInCredentialManagerFields
+										save={saveAzureDevOpsPat}
+										onSaveChange={setSaveAzureDevOpsPat}
+										label={azureDevOpsPatLabel}
+										onLabelChange={setAzureDevOpsPatLabel}
+										labelPlaceholder={t(
+											"azureDevOpsPat.namePlaceholder",
+										)}
+										labelHint={t("azureDevOpsPat.nameHint")}
+										disabled={pending}
+									/>
+								) : null}
+							</div>
+						)}
+					</div>
+				) : null}
+				{usesGitLab && credentialManagerEnabled ? (
+					<CredentialPicker
+						organizationId={organizationId}
+						provider="GITLAB"
+						kinds={["PAT", "OAUTH"]}
+						label={t("gitlabCredential.label")}
+						connectionLabel={t("gitlabCredential.connection")}
+						value={gitlabCredentialId}
+						onChange={setGitLabCredentialId}
+						disabled={pending}
+					/>
+				) : null}
 				{preview.isPending ? (
 					<p
 						className="flex items-center gap-2 text-muted-foreground text-sm"
@@ -1203,16 +1726,7 @@ export function RepositoryImportForm({
 												setInstructionsProblem(null);
 											}}
 										/>
-										<button
-											type="button"
-											className="self-start text-muted-foreground text-xs underline"
-											disabled={pending}
-											onClick={() =>
-												setPickerFor("instructions")
-											}
-										>
-											{t("browse")}
-										</button>
+										{browseLinks("instructions")}
 									</div>
 									<div className="grid gap-4 sm:grid-cols-2">
 										<div className="flex flex-col gap-1.5">
@@ -1366,14 +1880,7 @@ export function RepositoryImportForm({
 										{t("code.add")}
 									</Button>
 								</div>
-								<button
-									type="button"
-									className="self-start text-muted-foreground text-xs underline"
-									disabled={pending}
-									onClick={() => setPickerFor("code")}
-								>
-									{t("browse")}
-								</button>
+								{browseLinks("code")}
 								{codeProblem ? (
 									<p
 										id={ids.codeError}
@@ -1433,16 +1940,7 @@ export function RepositoryImportForm({
 												setMemoryProblem(null);
 											}}
 										/>
-										<button
-											type="button"
-											className="self-start text-muted-foreground text-xs underline"
-											disabled={pending}
-											onClick={() =>
-												setPickerFor("memory")
-											}
-										>
-											{t("browse")}
-										</button>
+										{browseLinks("memory")}
 									</div>
 									<div className="grid gap-4 sm:grid-cols-2">
 										<div className="flex flex-col gap-1.5">

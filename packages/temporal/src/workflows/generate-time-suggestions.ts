@@ -98,7 +98,10 @@ export async function generateTimeSuggestionsWorkflow(
 	input: GenerateTimeSuggestionsWorkflowInput,
 ): Promise<GenerateTimeSuggestionsWorkflowOutput> {
 	try {
+		// Replay-safe: an activity's input is not part of the command
+		// sequence replay compares.
 		const candidates = await collectTimeSuggestionCandidatesActivity({
+			runId: input.runId,
 			organizationId: input.organizationId,
 			userId: input.userId,
 			fromDate: input.fromDate,

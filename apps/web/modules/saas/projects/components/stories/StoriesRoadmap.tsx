@@ -197,11 +197,13 @@ import {
 } from "./CreateStoryDuplicateWarning";
 import { pullLifecycleSuffix } from "./lib/pull-lifecycle-suffix";
 import { PendingBacklogProposalsInbox } from "./PendingBacklogProposalsInbox";
+import { ImplementationCandidatesReview } from "./ImplementationCandidatesReview";
 import { PullFromPMDialog } from "./PullFromPMDialog";
 import { ReviewCenterPanel } from "./pm-sync/review-center/ReviewCenterPanel";
 import { PriorityRankedList } from "./priority/PriorityRankedList";
 import { proposalDuplicateFlagsQueryKey } from "./proposal-inbox-client";
 import { RoadmapActionsMenu } from "./RoadmapActionsMenu";
+import type { RoadmapAiSearchSeed } from "./RoadmapAiSearchSheet";
 import type { RoadmapStats } from "./RoadmapContextStrip";
 import { RoadmapEmptyState } from "./RoadmapEmptyState";
 import { RoadmapFilterToolbar } from "./RoadmapFilterToolbar";
@@ -252,6 +254,12 @@ const BacklogChatPanel = dynamic(
 	},
 );
 
+// The AI search thread renders Markdown; load it on first use.
+const RoadmapAiSearchSheet = dynamic(
+	() => import("./RoadmapAiSearchSheet").then((m) => m.RoadmapAiSearchSheet),
+	{ ssr: false },
+);
+
 // Smooth settle: the overlay eases back into the slot while the placeholder it
 // leaves behind fades, instead of the item snapping into place.
 const DRAG_DROP_ANIMATION: DropAnimation = {
@@ -288,10 +296,6 @@ const STAGE_SECTIONS: { key: MaturationStatus; label: string }[] = [
 	{ key: "DISCOVERY", label: "Discovery" },
 	{ key: "DONE", label: "Requirements Complete" },
 ];
-
-// Below this length an embedded query carries no usable semantic signal and
-// would only cost a paid model call per debounced keystroke.
-const ROADMAP_AI_SEARCH_MIN_QUERY_LENGTH = 3;
 
 // ---- Priority order for flat list sorting ----
 const PRIORITY_ORDER: Record<string, number> = {
@@ -462,8 +466,6 @@ export function StoriesRoadmap({ projectId, organizationSlug }: Props) {
 		clearAll: clearRoadmapFilters,
 		removeFilter: removeRoadmapFilter,
 		isActive: hasActiveRoadmapFilters,
-		aiSearch,
-		setAiSearch,
 	} = useRoadmapFilters(projectId);
 	const handleViewDuplicates = useCallback(() => {
 		setRoadmapFilters({ duplicatesOnly: true });
@@ -783,50 +785,15 @@ export function StoriesRoadmap({ projectId, organizationSlug }: Props) {
 		onViewDuplicates: handleViewDuplicates,
 	});
 
-	// ---- AI (semantic) search mode (Fizzy #1937) ----
-	// While the toggle is on and the debounced query clears the minimum
-	// length, ranking comes from embedding similarity instead of the keyword
-	// sort. The `q` URL value is already debounce-written by the toolbar, so
-	// no second debounce here.
-	const trimmedSearchQuery = roadmapFilters.q.trim();
-	const aiSearchActive =
-		aiSearch &&
-		trimmedSearchQuery.length >= ROADMAP_AI_SEARCH_MIN_QUERY_LENGTH;
-	const semanticSearch = useQuery({
-		...orpc.projects.stories.semanticSearch.queryOptions({
-			input: {
-				projectId,
-				query: trimmedSearchQuery,
-			},
-		}),
-		enabled: aiSearchActive,
-		refetchOnWindowFocus: false,
-		// Each query's ranking stays fresh briefly so toggling modes or editing
-		// back to an earlier query doesn't re-pay the embedding call.
-		staleTime: 60_000,
-	});
-	// storyId → similarity score; present only once results are in hand. Until
-	// then the roadmap keeps its keyword-ranked list and the toggle's spinner
-	// signals that AI ranking is on its way.
-	const semanticRankById = useMemo(() => {
-		if (!aiSearchActive || !semanticSearch.data) {
-			return null;
-		}
-		return new Map<string, number>(
-			semanticSearch.data.results.map((r) => [r.storyId, r.score]),
-		);
-	}, [aiSearchActive, semanticSearch.data]);
-
-	// Cold-backfill transparency: when the per-request embed cap left part of
-	// the backlog unwarmed, say so instead of presenting partial ranking as
-	// complete. Repeated searches warm more (most-recently-updated first).
-	const aiCoverageNote = (() => {
-		const coverage = semanticSearch.data?.coverage;
-		if (!aiSearchActive || !coverage || coverage.skipped <= 0) {
-			return null;
-		}
-		return `AI search warmed ${coverage.total - coverage.skipped} of ${coverage.total} work items — run it again to cover the rest`;
-	})();
+	// ---- AI search thread ----
+	// The Sparkles button beside the search box opens a chat seeded with the
+	// box's text; the roadmap list itself always shows the keyword search.
+	// A new key per click starts a fresh thread, even with the same words.
+	const [aiSearchSeed, setAiSearchSeed] =
+		useState<RoadmapAiSearchSeed | null>(null);
+	const openAiSearch = useCallback((query: string) => {
+		setAiSearchSeed({ query, key: Date.now() });
+	}, []);
 
 	// Scroll the deep-linked story (e.g. arrived from the PM-sync conflict
 	// overlay → `?storyId=<id>`) into view and pulse a highlight ring so the
@@ -1269,13 +1236,9 @@ export function StoriesRoadmap({ projectId, organizationSlug }: Props) {
 	const showBodyMatches = bodyMatchesRevealedFor === roadmapFilters.q;
 
 	const searchResult = useMemo(() => {
-		// AI mode drops the keyword tokens from filtering (FR6: semantic, not
-		// keyword matching); every other facet still applies as usual.
-		let filtered = applyRoadmapFilters(
-			visibleStories,
-			semanticRankById ? { ...roadmapFilters, q: "" } : roadmapFilters,
-			{ descriptionMatches },
-		);
+		let filtered = applyRoadmapFilters(visibleStories, roadmapFilters, {
+			descriptionMatches,
+		});
 		// The "Possible duplicates" facet is applied here rather than inside the
 		// pure `applyRoadmapFilters` because the duplicate-link data lives in the
 		// `useDuplicateScan` hook (client-only), not on the story rows. A story
@@ -1299,41 +1262,7 @@ export function StoriesRoadmap({ projectId, organizationSlug }: Props) {
 		};
 		// A search query replaces the active sort with title-weighted relevance;
 		// equal scores fall back through the active sort. Clearing the query
-		// restores the plain sort (FR9). Loaded AI results override both — and
-		// narrow the list to what semantic matching surfaced. When semantic
-		// matching surfaces NOTHING, fall back to the keyword-ranked list with
-		// an honest notice rather than an empty roadmap: embeddings miss
-		// complaint-style queries that vocabulary overlap would have caught.
-		if (semanticRankById) {
-			const semanticHits = filtered.filter((s) =>
-				semanticRankById.has(s.id),
-			);
-			// AI ranking is never narrowed by name: it exists to find items
-			// whose titles share no words with the query, so name-gating it
-			// would defeat the mode.
-			if (semanticHits.length > 0) {
-				return {
-					stories: semanticHits.sort(
-						(a, b) =>
-							(semanticRankById.get(b.id) ?? 0) -
-							(semanticRankById.get(a.id) ?? 0),
-					),
-					collapsedCount: 0,
-					narrowed: false,
-				};
-			}
-			// Semantic matched nothing and the list fell back to KEYWORD
-			// ranking — so it narrows like any other keyword ranking.
-			return narrow(
-				filtered.sort(
-					compareStoriesByRelevance(
-						roadmapFilters.q,
-						fallbackSort,
-						descriptionMatches,
-					),
-				),
-			);
-		}
+		// restores the plain sort (FR9).
 		if (roadmapFilters.q.trim().length === 0) {
 			return {
 				stories: filtered.sort(fallbackSort),
@@ -1359,33 +1288,18 @@ export function StoriesRoadmap({ projectId, organizationSlug }: Props) {
 		sortsGroups,
 		getDuplicateInfo,
 		roadmapOrderMap,
-		semanticRankById,
 		showBodyMatches,
 		descriptionMatches,
 	]);
 	const sortedStories = searchResult.stories;
 	const bodyMatchCount = searchResult.collapsedCount;
 
-	// True when AI mode ran, matched nothing above the floor, and the list
-	// fell back to keyword ranking — the notice says so instead of silently
-	// mixing modes.
-	const semanticEmptyFallback = useMemo(() => {
-		if (!semanticRankById) {
-			return false;
-		}
-		return !visibleStories.some((s) => semanticRankById.has(s.id));
-	}, [semanticRankById, visibleStories]);
-
-	// Relative match strength (best result = 100) for the active search, in
-	// either mode: raw scores are meaningless to users (keyword scores are
-	// small integers, embedding scores are cosine similarities), but "how
-	// strong is this hit vs the top hit" is honest in both.
+	// Relative match strength (best result = 100) for the active search: raw
+	// keyword scores are small integers that mean nothing to users, but "how
+	// strong is this hit vs the top hit" is honest.
 	const matchPercentById = useMemo(() => {
 		if (roadmapFilters.q.trim().length === 0) {
 			return new Map<string, number>();
-		}
-		if (semanticRankById) {
-			return computeMatchPercentById(sortedStories, semanticRankById);
 		}
 		const scoreById = new Map<string, number>();
 		const score = scoreStoryAgainstQuery(
@@ -1399,7 +1313,7 @@ export function StoriesRoadmap({ projectId, organizationSlug }: Props) {
 			}
 		}
 		return computeMatchPercentById(sortedStories, scoreById);
-	}, [roadmapFilters.q, semanticRankById, sortedStories, descriptionMatches]);
+	}, [roadmapFilters.q, sortedStories, descriptionMatches]);
 
 	const groupedByTrack = useMemo(
 		() => groupStoriesByTrack(sortedStories, showClosed),
@@ -1436,30 +1350,6 @@ export function StoriesRoadmap({ projectId, organizationSlug }: Props) {
 		) {
 			return [];
 		}
-		// AI mode: hidden hits are CLOSED items among the semantic results,
-		// facet-filtered WITHOUT the keyword tokens — the same rule the visible
-		// list applies.
-		if (semanticRankById) {
-			const closedRanked = applyRoadmapFilters(
-				stories.filter(
-					(s) =>
-						s.draftingStage === "CLOSED" &&
-						semanticRankById.has(s.id),
-				),
-				{ ...roadmapFilters, q: "" },
-				{ allowClosedInStageFilter: true },
-			);
-			const deduped = roadmapFilters.duplicatesOnly
-				? closedRanked.filter(
-						(s) => getDuplicateInfo(s.id) !== undefined,
-					)
-				: closedRanked;
-			return [...deduped].sort(
-				(a, b) =>
-					(semanticRankById.get(b.id) ?? 0) -
-					(semanticRankById.get(a.id) ?? 0),
-			);
-		}
 		const matched = selectHiddenMatches(
 			stories,
 			roadmapFilters,
@@ -1479,7 +1369,6 @@ export function StoriesRoadmap({ projectId, organizationSlug }: Props) {
 		showClosed,
 		roadmapFilters,
 		getDuplicateInfo,
-		semanticRankById,
 		searchResult.narrowed,
 		showBodyMatches,
 		descriptionMatches,
@@ -3171,6 +3060,16 @@ export function StoriesRoadmap({ projectId, organizationSlug }: Props) {
 						</TooltipContent>
 					</Tooltip>
 
+					{organizationId && (
+						<ImplementationCandidatesReview
+							projectId={projectId}
+							organizationId={organizationId}
+							basePath={basePath}
+							canUpdateStories={
+								roadmapBlock?.canUpdateStories === true
+							}
+						/>
+					)}
 					<RoadmapActionsMenu
 						items={roadmapActions.items}
 						actions={{
@@ -3238,18 +3137,7 @@ export function StoriesRoadmap({ projectId, organizationSlug }: Props) {
 					onFiltersChange={setRoadmapFilters}
 					onClearAll={clearRoadmapFilters}
 					onRemoveFilter={removeRoadmapFilter}
-					aiMode={aiSearch}
-					onToggleAiMode={() => setAiSearch(!aiSearch)}
-					aiSearching={aiSearchActive && semanticSearch.isFetching}
-					aiSearchError={aiSearchActive && semanticSearch.isError}
-					aiCoverageNote={aiCoverageNote}
-					aiFallbackNote={
-						semanticEmptyFallback
-							? "No semantic matches — showing keyword results."
-							: null
-					}
-					aiQueryTooShort={aiSearch && !aiSearchActive}
-					aiMinQueryLength={ROADMAP_AI_SEARCH_MIN_QUERY_LENGTH}
+					onOpenAiSearch={openAiSearch}
 					totalCount={visibleStories.length}
 					filteredCount={sortedStories.length}
 					hiddenMatchCount={
@@ -3370,12 +3258,6 @@ export function StoriesRoadmap({ projectId, organizationSlug }: Props) {
 									<RoadmapEmptyState
 										filters={roadmapFilters}
 										onClearFilters={clearRoadmapFilters}
-										aiMode={aiSearchActive}
-										onDisableAiMode={
-											aiSearch
-												? () => setAiSearch(false)
-												: undefined
-										}
 									/>
 								)
 							) : !showClosed && closedFeatureCount > 0 ? (
@@ -4314,6 +4196,17 @@ export function StoriesRoadmap({ projectId, organizationSlug }: Props) {
 					organizationId={organizationId ?? null}
 					focusSessionId={sessionFocusId}
 				/>
+
+				{/* AI search thread */}
+				{aiSearchSeed && (
+					<RoadmapAiSearchSheet
+						key={aiSearchSeed.key}
+						projectId={projectId}
+						basePath={basePath}
+						seed={aiSearchSeed}
+						onClose={() => setAiSearchSeed(null)}
+					/>
+				)}
 
 				{/* AI Backlog Update */}
 				{chatOpen && (

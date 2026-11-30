@@ -79,7 +79,10 @@ const connectorQueue = {
 const connectorConfigActivities = proxyActivities<
 	Pick<
 		typeof connectorActivities,
-		"loadConnectorConfig" | "testConnection" | "discoverResources"
+		| "loadConnectorConfig"
+		| "testConnection"
+		| "discoverResources"
+		| "validateConnectorWorkspaceTargets"
 	>
 >({ ...activityOptions, ...connectorQueue });
 
@@ -197,6 +200,18 @@ export async function connectorSyncWorkflow(
 
 		if (!connectorConfig) {
 			throw new Error(`Connector ${input.connectorId} not found`);
+		}
+
+		if (
+			input.workspaceIds?.length &&
+			patched("connector-sync-workspace-preflight-2026-11")
+		) {
+			await connectorConfigActivities.validateConnectorWorkspaceTargets({
+				connectorId: input.connectorId,
+				workspaceIds: input.workspaceIds,
+				userId: input.userId,
+				organizationId: input.organizationId,
+			});
 		}
 
 		// Test connection

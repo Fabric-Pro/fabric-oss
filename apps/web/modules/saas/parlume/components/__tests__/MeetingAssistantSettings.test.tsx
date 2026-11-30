@@ -29,6 +29,7 @@ function settings(
 		voice?: object;
 		guests?: object;
 		channel?: object;
+		retention?: object;
 	} = {},
 ) {
 	return {
@@ -44,6 +45,7 @@ function settings(
 		voice: { realtimeDeployment: null, ...overrides.voice },
 		guests: { policy: "NOTES_ONLY", ...overrides.guests },
 		channel: { integrationId: null, connections: [], ...overrides.channel },
+		retention: { transcriptDays: 90, ...overrides.retention },
 		defaults: {
 			attendeeBaseUrl: "https://app.attendee.dev",
 			realtimeDeployment: "gpt-realtime-2.1",
@@ -374,6 +376,25 @@ describe("MeetingAssistantSettings", () => {
 			organizationId: "org-1",
 			guestPolicy: "INTERNAL_ONLY",
 		});
+	});
+
+	it("saves how long the organization keeps meeting transcripts", async () => {
+		const user = userEvent.setup();
+		mocks.update.mockResolvedValue(
+			settings({ retention: { transcriptDays: 7 } }),
+		);
+		showSettings();
+		await keyField();
+
+		expect(screen.getByLabelText("90 days")).toBeChecked();
+		await user.click(screen.getByLabelText("7 days"));
+		await user.click(saveButtons()[4]);
+
+		expect(mocks.update).toHaveBeenCalledWith({
+			organizationId: "org-1",
+			transcriptRetentionDays: 7,
+		});
+		expect(screen.getByLabelText("7 days")).toBeChecked();
 	});
 
 	// The bare model name in an empty field read as a deployment already set.

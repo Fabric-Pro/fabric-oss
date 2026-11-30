@@ -22,8 +22,17 @@
  *    is no integration to choose a credential for yet.
  *  - "Save as new": the same input with `saveCredential.saveAsNew: true`.
  * With the credential manager off, `saveCredential` is ignored and the token
- * is stored as before; `credentialId` is refused. GitHub only: GitLab's
- * `/user` needs a permission a least-privilege repository token lacks.
+ * is stored as before; `credentialId` is refused. Saving reads the account
+ * on GitHub only: GitLab's `/user` needs a permission a least-privilege
+ * repository token lacks, and is not saved here.
+ *
+ * Azure DevOps (spec 2026-11-26, the repository import): `saveCredential`
+ * saves the pasted PAT as the caller's private `PAT` credential, without an
+ * account and without the "existing" question (Azure DevOps names no account
+ * a repository PAT can read), and binds it. `credentialId` connects a GitHub,
+ * GitLab or Azure DevOps repository with a saved credential; Azure DevOps
+ * takes a saved `PAT` only. A saved credential is probed against the
+ * repository itself, so the token checks below are not repeated for it.
  *
  * Note: PAT validation uses the synchronous connectors helpers (request path) —
  * NOT the Temporal health-check activities. This keeps the handler thin per
@@ -34,6 +43,7 @@ import { ORPCError } from "@orpc/client";
 import {
 	resolveDefaultBranch,
 	validateAzureDevOpsPat,
+	validateBitbucketToken,
 	validateGitHubPat,
 	validateGitLabPat,
 } from "@repo/connectors";
@@ -45,6 +55,7 @@ import {
 	parseRepoUrl,
 	syncLegacyProjectRepoOnConnect,
 } from "@repo/database";
+import { resolveBitbucketRepoCredential } from "@repo/integrations/bitbucket-credential";
 import { getGitHubWorkflowCredential } from "@repo/integrations/github";
 import { decryptApiKey, encryptApiKey } from "@repo/utils";
 import { z } from "zod";
@@ -58,10 +69,21 @@ import {
 import { resolveCredentialActor } from "../../../credential-manager/lib/context";
 import {
 	saveCredentialInputSchema,
+	savePastedAzureDevOpsToken,
 	savePastedGitHubToken,
 	toPastedTokenCredential,
 } from "../../../credential-manager/lib/pasted-token";
 import { startCodeIndexingForProject } from "../../lib/code-indexing-trigger";
+import {
+	normalizeRepositoryDescription,
+	repositoryDescriptionSchema,
+} from "../../lib/repository-description";
+import {
+	findRoleTagHolder,
+	normalizeRoleTag,
+	roleTagConflictMessage,
+	roleTagTakenMessage,
+} from "../../lib/repository-role-tag";
 import {
 	gitHubPatValidationMessage,
 	gitLabPatValidationMessage,
@@ -93,7 +115,7 @@ async function projectOrganizationId(projectId: string): Promise<string> {
 export const connectRepoIntegrationInputSchema = z.object({
 	projectId: z.string(),
 	organizationId: z.string().nullable().optional(),
-	provider: z.enum(["GITHUB", "GITLAB", "AZURE_DEVOPS"]),
+	provider: z.enum(["GITHUB", "GITLAB", "AZURE_DEVOPS", "BITBUCKET"]),
 	authMethod: z.enum(["OAUTH", "PAT"]),
 	// Bounded span: js/polynomial-redos — this value is stored and later
 	// re-parsed by parseAdoRepositoryUrl's legacy-URL regex (update-branch);
@@ -112,6 +134,7 @@ export const connectRepoIntegrationInputSchema = z.object({
 		})
 		.nullable()
 		.optional(),
+	description: repositoryDescriptionSchema.nullable().optional(),
 	// For PAT-based auth. Azure DevOps also needs `azureOrganization`;
 	// GitHub / GitLab need only `pat`.
 	pat: z.string().optional(),
@@ -168,18 +191,225 @@ export const connectRepoIntegrationProcedure = tenantProtectedProcedure
 		const repositoryOwner = parsed.owner;
 		const repositoryName = parsed.name;
 
+		// Separate Bitbucket Cloud branch: never stores a token or encryptedPat on
+		// the repository row; resolves credentials from a chosen saved BASIC
+		// credential or the caller's Bitbucket connection on the Connections page.
+		if (provider === "BITBUCKET") {
+			if (input.authMethod !== "PAT") {
+				throw new ORPCError("BAD_REQUEST", {
+					message:
+						"Bitbucket OAuth is not supported yet; connect using your Bitbucket connection or a saved credential.",
+				});
+			}
+			if (input.pat !== undefined) {
+				throw new ORPCError("BAD_REQUEST", {
+					message:
+						"Bitbucket connections do not accept a pasted PAT. Connect Bitbucket in Connections or choose a saved Bitbucket credential.",
+				});
+			}
+
+			let hostname: string;
+			try {
+				hostname = new URL(parsed.url).hostname.toLowerCase();
+			} catch {
+				throw new ORPCError("BAD_REQUEST", {
+					message: "Invalid Bitbucket repository URL",
+				});
+			}
+			if (hostname !== "bitbucket.org") {
+				throw new ORPCError("BAD_REQUEST", {
+					message:
+						"Only bitbucket.org repositories are supported for Bitbucket connections",
+				});
+			}
+
+			let email: string;
+			let token: string;
+			let boundCredentialId: string | undefined;
+
+			if (input.credentialId) {
+				const actor = await resolveCredentialActor(
+					await projectOrganizationId(input.projectId),
+					user.id,
+				);
+				const resolved = await resolveSavedCredentialForRepository({
+					credentialId: input.credentialId,
+					actor,
+					provider: "BITBUCKET",
+					repositoryUrl: parsed.url,
+					owner: repositoryOwner,
+					repo: repositoryName,
+				});
+				email = resolved.username?.trim() ?? "";
+				token = resolved.token;
+				boundCredentialId = input.credentialId;
+			} else {
+				const creds = await resolveBitbucketRepoCredential({
+					configuredByUserId: user.id,
+					organizationId,
+				});
+				if (!creds) {
+					throw new ORPCError("NOT_FOUND", {
+						message: "Connect Bitbucket in Connections",
+					});
+				}
+				const validation = await validateBitbucketToken({
+					email: creds.email,
+					token: creds.token,
+					workspace: repositoryOwner,
+					repo: repositoryName,
+				});
+				if (!validation.ok) {
+					throw new ORPCError("BAD_REQUEST", {
+						message:
+							validation.status === 401
+								? "Bitbucket token invalid"
+								: validation.status === 403 ||
+										validation.status === 404
+									? "Bitbucket token can't read this repository"
+									: `Bitbucket returned status ${validation.status}`,
+					});
+				}
+				email = creds.email;
+				token = creds.token;
+			}
+
+			const resolvedBranch = await resolveDefaultBranch({
+				providedBranch: input.defaultBranch,
+				provider: "BITBUCKET",
+				token,
+				email,
+				repositoryUrl: parsed.url,
+				owner: repositoryOwner,
+				repo: repositoryName,
+			});
+
+			const sameRepository = {
+				provider: "BITBUCKET" as const,
+				repositoryOwner,
+				repositoryNames: [repositoryName],
+			};
+
+			const normalizedRoleTag = normalizeRoleTag(input.roleTag);
+			if (normalizedRoleTag) {
+				const holder = await findRoleTagHolder({
+					projectId: input.projectId,
+					roleTag: normalizedRoleTag,
+					excludeRepository: sameRepository,
+				});
+				if (holder) {
+					throw new ORPCError("CONFLICT", {
+						message: roleTagTakenMessage(normalizedRoleTag, holder),
+					});
+				}
+			}
+
+			let integration: Awaited<
+				ReturnType<typeof createProjectRepoIntegration>
+			>;
+			try {
+				integration = await createProjectRepoIntegration({
+					projectId: input.projectId,
+					provider: "BITBUCKET",
+					authMethod: "PAT",
+					repositoryUrl: parsed.url,
+					repositoryOwner,
+					repositoryName,
+					defaultBranch: resolvedBranch,
+					roleTag: normalizedRoleTag,
+					description: normalizeRepositoryDescription(
+						input.description,
+					),
+					credentialId: boundCredentialId,
+					configuredByUserId: user.id,
+				});
+			} catch (err: any) {
+				if (err?.code === "P2002") {
+					throw new ORPCError("CONFLICT", {
+						message:
+							(await roleTagConflictMessage(err, {
+								projectId: input.projectId,
+								roleTag: normalizedRoleTag,
+								excludeRepository: sameRepository,
+							})) ??
+							"Repository is already connected to this project",
+					});
+				}
+				throw err;
+			}
+
+			await syncLegacyProjectRepoOnConnect(
+				input.projectId,
+				parsed.url,
+				repositoryOwner,
+				repositoryName,
+				resolvedBranch,
+			);
+
+			await startCodeIndexingForProject({
+				projectId: input.projectId,
+				userId: user.id,
+				organizationId,
+				repositoryIntegrationId: integration.id,
+			}).catch((error) => {
+				console.error(
+					"[connect] Failed to auto-start code indexing:",
+					error,
+				);
+			});
+
+			await logRepoIntegrationActivity({
+				projectId: input.projectId,
+				userId: user.id,
+				userName: user.name || "Unknown",
+				organizationId,
+				activityType: "repo_integration_configured",
+				integrationId: integration.id,
+				repositoryName: `${repositoryOwner}/${repositoryName}`,
+				metadata: {
+					provider: "BITBUCKET",
+					authMethod: "PAT",
+					...(boundCredentialId ? { source: "saved" } : {}),
+				},
+			});
+
+			recordAuditFromRequest(context, {
+				action: "org.integration.connected",
+				category: "org",
+				organizationId,
+				projectId: input.projectId,
+				resource: {
+					type: "repository_integration",
+					id: integration.id,
+					name: `${repositoryOwner}/${repositoryName}`,
+				},
+				metadata: {
+					provider: "BITBUCKET",
+					authMethod: "PAT",
+					...(boundCredentialId ? { source: "saved" } : {}),
+				},
+			});
+
+			return {
+				integration: { id: integration.id },
+				success: true,
+			};
+		}
+
 		// For PAT-based auth, validate the PAT before storing (or reuse stored PAT for GITHUB)
 		if (input.authMethod === "PAT") {
 			let patToUse = input.pat;
 			let encryptedPat = input.pat ? encryptApiKey(input.pat) : null;
 			let validatedAgainstRepo = false;
 			let boundCredentialId: string | undefined;
+			/** How GitLab is sent the token: a saved OAuth grant is a Bearer token. */
+			let gitlabAuth: "bearer" | "private-token" = "private-token";
 
 			if (input.credentialId) {
-				if (provider !== "GITHUB") {
+				if (provider === "AZURE_DEVOPS" && !input.azureOrganization) {
 					throw new ORPCError("BAD_REQUEST", {
 						message:
-							"Only GitHub repositories can be connected with a saved token here.",
+							"Azure organization is required for Azure DevOps PAT",
 					});
 				}
 				// Refuses while the credential manager is off.
@@ -199,6 +429,9 @@ export const connectRepoIntegrationProcedure = tenantProtectedProcedure
 				encryptedPat = null;
 				validatedAgainstRepo = true;
 				boundCredentialId = input.credentialId;
+				if (resolved.credential.kind !== "PAT") {
+					gitlabAuth = "bearer";
+				}
 			} else if (!patToUse || !patToUse.trim()) {
 				// If pat is empty or whitespace-only:
 				// - If explicitly provided (e.g. "" or "   ") or provider is not GITHUB, reject immediately.
@@ -376,10 +609,12 @@ export const connectRepoIntegrationProcedure = tenantProtectedProcedure
 							"Azure organization is required for Azure DevOps PAT",
 					});
 				}
-				const validation = await validateAzureDevOpsPat({
-					organization: input.azureOrganization,
-					pat: patToUse,
-				});
+				const validation = validatedAgainstRepo
+					? { ok: true as const }
+					: await validateAzureDevOpsPat({
+							organization: input.azureOrganization,
+							pat: patToUse,
+						});
 				if (!validation.ok) {
 					throw new ORPCError("BAD_REQUEST", {
 						message:
@@ -431,11 +666,14 @@ export const connectRepoIntegrationProcedure = tenantProtectedProcedure
 							"Only gitlab.com repositories are supported for GitLab connections",
 					});
 				}
-				const validation = await validateGitLabPat({
-					pat: patToUse,
-					host: "https://gitlab.com",
-					projectPath: `${repositoryOwner}/${repositoryName}`,
-				});
+				// A saved credential was already probed against this repository.
+				const validation = validatedAgainstRepo
+					? { ok: true as const }
+					: await validateGitLabPat({
+							pat: patToUse,
+							host: "https://gitlab.com",
+							projectPath: `${repositoryOwner}/${repositoryName}`,
+						});
 				if (!validation.ok) {
 					throw new ORPCError("BAD_REQUEST", {
 						message: gitLabPatValidationMessage(validation.status),
@@ -451,32 +689,34 @@ export const connectRepoIntegrationProcedure = tenantProtectedProcedure
 				owner: repositoryOwner,
 				repo: repositoryName,
 				azureOrganization: input.azureOrganization,
-				// GitLab PATs authenticate with PRIVATE-TOKEN, not Bearer.
-				...(provider === "GITLAB"
-					? { gitlabAuth: "private-token" as const }
-					: {}),
+				// GitLab PATs authenticate with PRIVATE-TOKEN, a saved OAuth
+				// grant with Bearer.
+				...(provider === "GITLAB" ? { gitlabAuth } : {}),
 			});
 
-			const normalizedRoleTag = input.roleTag?.trim() || null;
+			// Reconnecting the same repository with its own tag is not a conflict.
+			const sameRepository = {
+				provider,
+				repositoryOwner,
+				repositoryNames:
+					provider === "GITLAB"
+						? [
+								repositoryName,
+								`${repositoryOwner}/${repositoryName}`,
+							]
+						: [repositoryName],
+			};
+
+			const normalizedRoleTag = normalizeRoleTag(input.roleTag);
 			if (normalizedRoleTag) {
-				const duplicate =
-					await db.projectRepositoryIntegration.findFirst({
-						where: {
-							projectId: input.projectId,
-							roleTag: {
-								equals: normalizedRoleTag,
-								mode: "insensitive",
-							},
-						},
-						select: {
-							id: true,
-							repositoryOwner: true,
-							repositoryName: true,
-						},
-					});
-				if (duplicate) {
+				const holder = await findRoleTagHolder({
+					projectId: input.projectId,
+					roleTag: normalizedRoleTag,
+					excludeRepository: sameRepository,
+				});
+				if (holder) {
 					throw new ORPCError("CONFLICT", {
-						message: `The role tag "${normalizedRoleTag}" is already assigned to ${duplicate.repositoryOwner}/${duplicate.repositoryName}`,
+						message: roleTagTakenMessage(normalizedRoleTag, holder),
 					});
 				}
 			}
@@ -544,6 +784,57 @@ export const connectRepoIntegrationProcedure = tenantProtectedProcedure
 					encryptedPat = null;
 				}
 			}
+			// A pasted Azure DevOps PAT, to be saved in the credential manager.
+			if (
+				!boundCredentialId &&
+				input.saveCredential &&
+				provider === "AZURE_DEVOPS" &&
+				input.azureOrganization &&
+				input.pat?.trim()
+			) {
+				const credentialOrganizationId = await projectOrganizationId(
+					input.projectId,
+				);
+				if (
+					await isFeatureEnabled(
+						"CREDENTIAL_MANAGER",
+						credentialOrganizationId,
+					)
+				) {
+					const actor = await resolveCredentialActor(
+						credentialOrganizationId,
+						user.id,
+					);
+					// Refuse a repository already connected before saving
+					// anything, so a refused connect leaves no credential.
+					const alreadyConnected =
+						await db.projectRepositoryIntegration.findFirst({
+							where: {
+								projectId: input.projectId,
+								provider,
+								repositoryOwner,
+								repositoryName,
+							},
+							select: { id: true },
+						});
+					if (alreadyConnected) {
+						throw new ORPCError("CONFLICT", {
+							message:
+								"Repository is already connected to this project",
+						});
+					}
+					const saved = await savePastedAzureDevOpsToken({
+						actor,
+						user,
+						token: patToUse,
+						azureOrganization: input.azureOrganization,
+						label: input.saveCredential.label,
+					});
+					boundCredentialId = saved.id;
+					savedCredential = toPastedTokenCredential(saved);
+					encryptedPat = null;
+				}
+			}
 
 			let integration: Awaited<
 				ReturnType<typeof createProjectRepoIntegration>
@@ -558,6 +849,9 @@ export const connectRepoIntegrationProcedure = tenantProtectedProcedure
 					repositoryName,
 					defaultBranch: resolvedBranch,
 					roleTag: normalizedRoleTag,
+					description: normalizeRepositoryDescription(
+						input.description,
+					),
 					encryptedPat: encryptedPat ?? undefined,
 					credentialId: boundCredentialId,
 					azureOrganization: input.azureOrganization,
@@ -567,6 +861,11 @@ export const connectRepoIntegrationProcedure = tenantProtectedProcedure
 				if (err?.code === "P2002") {
 					throw new ORPCError("CONFLICT", {
 						message:
+							(await roleTagConflictMessage(err, {
+								projectId: input.projectId,
+								roleTag: normalizedRoleTag,
+								excludeRepository: sameRepository,
+							})) ??
 							"Repository is already connected to this project",
 					});
 				}

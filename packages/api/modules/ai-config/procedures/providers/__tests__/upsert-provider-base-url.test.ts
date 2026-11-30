@@ -482,7 +482,7 @@ describe("upsertUserProviderProcedure — base URL validation", () => {
 				).rejects.toMatchObject({
 					code: "BAD_REQUEST",
 					message: expect.stringContaining(
-						"Invalid Custom / Remote Server URL:",
+						"Invalid OpenAI-Compatible Endpoint URL:",
 					),
 				});
 
@@ -508,7 +508,7 @@ describe("upsertUserProviderProcedure — base URL validation", () => {
 				).rejects.toMatchObject({
 					code: "BAD_REQUEST",
 					message: expect.stringContaining(
-						"Invalid Custom / Remote Server URL:",
+						"Invalid OpenAI-Compatible Endpoint URL:",
 					),
 				});
 				expect(mockEncryptApiKey).not.toHaveBeenCalled();

@@ -1,8 +1,8 @@
 import { resolve } from "node:path";
 import {
+	canManageDataConnections,
 	db,
 	getDataConnectionSyncMetadata,
-	isOrganizationMember,
 } from "@repo/database";
 import { decryptApiKey, encryptApiKey } from "@repo/utils";
 import { ApplicationFailure } from "@temporalio/common";
@@ -40,7 +40,7 @@ vi.mock("@repo/database", () => ({
 	db: { dataConnection: { findFirst: vi.fn() } },
 	getConnectionWithCredentials: vi.fn(),
 	getDataConnectionSyncMetadata: vi.fn(),
-	isOrganizationMember: vi.fn(),
+	canManageDataConnections: vi.fn(),
 }));
 vi.mock("@repo/ai", () => ({}));
 vi.mock("@repo/rag", () => ({}));
@@ -141,7 +141,7 @@ beforeEach(() => {
 		JSON.stringify({ example: "example-local-encryption-key" }),
 	);
 	vi.stubEnv("ENCRYPTION_ACTIVE_KEY_VERSION", "example");
-	vi.mocked(isOrganizationMember).mockResolvedValue(true);
+	vi.mocked(canManageDataConnections).mockResolvedValue(true);
 	vi.mocked(getDataConnectionSyncMetadata).mockResolvedValue({
 		id: ref.connectorId,
 		provider: "NOTION",
@@ -192,19 +192,19 @@ describe("connector sync connection resolution", () => {
 			type: CONNECTOR_SYNC_ORGANIZATION_REQUIRED,
 			nonRetryable: true,
 		});
-		expect(isOrganizationMember).not.toHaveBeenCalled();
+		expect(canManageDataConnections).not.toHaveBeenCalled();
 		expect(db.dataConnection.findFirst).not.toHaveBeenCalled();
 		expect(decryptApiKey).not.toHaveBeenCalled();
 		expect(testNotionConnection).not.toHaveBeenCalled();
 	});
 
-	it("refuses a starting actor who no longer belongs to the organization", async () => {
+	it("refuses a starting actor who no longer manages data connections in the organization", async () => {
 		rows(storedRow());
-		vi.mocked(isOrganizationMember).mockResolvedValue(false);
+		vi.mocked(canManageDataConnections).mockResolvedValue(false);
 		await expectTestRefusal(CONNECTOR_SYNC_CONNECTION_NOT_AUTHORIZED);
-		expect(isOrganizationMember).toHaveBeenCalledWith(
-			ref.userId,
+		expect(canManageDataConnections).toHaveBeenCalledWith(
 			ref.organizationId,
+			ref.userId,
 		);
 		expect(db.dataConnection.findFirst).not.toHaveBeenCalled();
 		expect(decryptApiKey).not.toHaveBeenCalled();

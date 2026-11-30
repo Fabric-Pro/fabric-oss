@@ -41,7 +41,11 @@ vi.mock("@shared/lib/orpc-client", () => ({
 		projects: {
 			teamsChannelMonitor: {
 				pendingProposals: {
-					list: (...args: unknown[]) => pendingProposalsList(...args),
+					list: async (input: ProposalInboxListInput) =>
+						serveProposalInboxPage(
+							await pendingProposalsList(input),
+							input,
+						),
 					get: (...args: unknown[]) => pendingProposalsGet(...args),
 					approve: (...args: unknown[]) =>
 						teamsChannelApprove(...args),
@@ -90,7 +94,11 @@ vi.mock("../../../../../shared/lib/orpc-client", () => ({
 		projects: {
 			teamsChannelMonitor: {
 				pendingProposals: {
-					list: (...args: unknown[]) => pendingProposalsList(...args),
+					list: async (input: ProposalInboxListInput) =>
+						serveProposalInboxPage(
+							await pendingProposalsList(input),
+							input,
+						),
 					get: (...args: unknown[]) => pendingProposalsGet(...args),
 					approve: (...args: unknown[]) =>
 						teamsChannelApprove(...args),
@@ -180,6 +188,10 @@ if (!Element.prototype.hasPointerCapture) {
 }
 
 import { PendingBacklogProposalsInbox } from "../PendingBacklogProposalsInbox";
+import {
+	type ProposalInboxListInput,
+	serveProposalInboxPage,
+} from "./proposal-inbox-list-mock";
 
 const PROJECT_ID = "project_1";
 

@@ -8,7 +8,7 @@ export const PARLUME_JOIN_NOTICE_TITLE =
 	"Fabric Parlume (AI assistant) is in this meeting";
 
 export const PARLUME_JOIN_NOTICE_BODY =
-	"I transcribe the meeting and write notes. I keep transcripts for 90 days, and notes until someone deletes them.";
+	"I transcribe the meeting and write notes. I keep transcripts for up to 90 days, and notes until someone deletes them.";
 
 export const PARLUME_JOIN_NOTICE_PAUSE =
 	'To pause me, say or type "Parlume, pause".';
@@ -27,4 +27,4 @@ export function parlumeJoinNoticeText(pageUrl: string): string {
  * chat.
  */
 export const PARLUME_JOIN_NOTICE_SPOKEN =
-	'Fabric Parlume, an AI assistant, is in this meeting to transcribe it and write notes, keeps transcripts for 90 days, cannot write in this meeting\'s chat, and pauses when you say "Parlume, pause".';
+	'Fabric Parlume, an AI assistant, is in this meeting to transcribe it and write notes, keeps transcripts for up to 90 days, cannot write in this meeting\'s chat, and pauses when you say "Parlume, pause".';

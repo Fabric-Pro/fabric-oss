@@ -34,6 +34,7 @@ beforeEach(() => {
 		projectId: "project-1",
 		organizationId: "org-1",
 		userId: "user-1",
+		mode: "LISTEN",
 		suggestionAudience: "TEAM",
 	});
 	mocks.create.mockResolvedValue({ id: "suggestion-1" });
@@ -78,6 +79,7 @@ describe("recordParlumeSuggestion", () => {
 			projectId: "project-1",
 			organizationId: "org-1",
 			userId: "user-1",
+			mode: "VOICE",
 			suggestionAudience: "MEETING",
 		});
 
@@ -110,6 +112,22 @@ describe("recordParlumeSuggestion", () => {
 				data: expect.objectContaining({ audience: "TEAM" }),
 			}),
 		);
+	});
+
+	it("records nothing for a session that only keeps notes", async () => {
+		mocks.session.mockResolvedValue({
+			id: "session-1",
+			projectId: "project-1",
+			organizationId: "org-1",
+			userId: "user-1",
+			mode: "NOTES",
+			suggestionAudience: "TEAM",
+		});
+
+		await expect(recordParlumeSuggestion(missedForTeam)).resolves.toBe(
+			false,
+		);
+		expect(mocks.create).not.toHaveBeenCalled();
 	});
 
 	it("records nothing for a session that is not live or a bot that is not its own", async () => {

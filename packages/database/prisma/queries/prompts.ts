@@ -1286,27 +1286,44 @@ export async function getPromptTags({
 	return Array.from(allTags).sort();
 }
 
+/**
+ * Copy a prompt into a new USER or ORG prompt.
+ *
+ * Copies the latest version, or `sourceVersionId` when given: a copy made to
+ * stand in for one particular version (a personal default chosen from an
+ * organization prompt) must carry that version's body, not whatever is newest.
+ * The version must belong to the source prompt.
+ */
 export async function forkPrompt({
 	sourcePromptId,
+	sourceVersionId,
 	targetScope,
 	userId,
 	organizationId,
 }: {
 	sourcePromptId: string;
+	sourceVersionId?: string;
 	targetScope: "USER" | "ORG";
 	userId?: string;
 	organizationId?: string;
 }) {
 	const source = await db.prompt.findUnique({
 		where: { id: sourcePromptId },
-		include: { versions: { orderBy: { version: "desc" }, take: 1 } },
+		include: {
+			versions: sourceVersionId
+				? { where: { id: sourceVersionId }, take: 1 }
+				: { orderBy: { version: "desc" }, take: 1 },
+		},
 	});
 
 	if (!source) {
 		throw new Error("Source prompt not found");
 	}
 
-	const latest = source.versions[0];
+	const copied = source.versions[0];
+	if (sourceVersionId && !copied) {
+		throw new Error("Source version not found on the source prompt");
+	}
 	const prompt = await db.prompt.create({
 		data: {
 			key: `${source.key}-fork-${Date.now()}`,
@@ -1327,26 +1344,29 @@ export async function forkPrompt({
 
 	// TENANT ISOLATION: version row mirrors parent Prompt's tenancy (XOR).
 	// For an ORG fork that means userId=null even though the caller is a user.
-	if (latest) {
+	let versionId: string | null = null;
+	if (copied) {
 		if (!userId) {
 			throw new Error("userId is required to create a prompt version");
 		}
-		await db.promptVersion.create({
+		const version = await db.promptVersion.create({
 			data: {
 				promptId: prompt.id,
 				version: 1,
-				content: latest.content,
-				variables: (latest.variables ?? undefined) as any,
+				content: copied.content,
+				variables: (copied.variables ?? undefined) as any,
 				createdBy: userId,
 				scope: targetScope,
 				userId: targetScope === "USER" ? userId : null,
 				organizationId:
 					targetScope === "ORG" ? (organizationId ?? null) : null,
 			},
+			select: { id: true },
 		});
+		versionId = version.id;
 	}
 
-	return prompt;
+	return { ...prompt, versionId };
 }
 
 /** The parent-row tenancy columns a new version must mirror exactly (XOR). */
@@ -1722,6 +1742,9 @@ export async function bindPromptVersion({
 export type PromptCatalogBinding = {
 	promptId: string;
 	promptName: string;
+	/** The bound prompt's own tier, which can differ from the binding's: an
+	 *  organization default can point at a system prompt. */
+	promptScope: PromptScope;
 	promptVersionId: string;
 	version: number;
 	scope: "SYSTEM" | "ORG" | "USER";
@@ -1766,6 +1789,7 @@ export function groupPromptCatalogBindings(
 		version: number;
 		promptId: string;
 		promptName: string;
+		promptScope: PromptScope;
 	}>,
 ): PromptCatalogEntry[] {
 	const entries = new Map<string, PromptCatalogEntry>();
@@ -1791,6 +1815,7 @@ export function groupPromptCatalogBindings(
 		entry.prompts.push({
 			promptId: row.promptId,
 			promptName: row.promptName,
+			promptScope: row.promptScope,
 			promptVersionId: row.promptVersionId,
 			version: row.version,
 			scope: row.scope as "SYSTEM" | "ORG" | "USER",
@@ -1946,7 +1971,7 @@ export async function listPromptCatalog({
 				select: {
 					id: true,
 					version: true,
-					prompt: { select: { id: true, name: true } },
+					prompt: { select: { id: true, name: true, scope: true } },
 				},
 			},
 		},
@@ -1964,6 +1989,7 @@ export async function listPromptCatalog({
 			version: b.promptVersion.version,
 			promptId: b.promptVersion.prompt.id,
 			promptName: b.promptVersion.prompt.name,
+			promptScope: b.promptVersion.prompt.scope,
 		})),
 	);
 }
@@ -2299,6 +2325,45 @@ export async function clearPromptBinding({
 	});
 
 	return { cleared: count > 0 };
+}
+
+/** Clear active defaults for the caller and, when authorized, one organization. */
+export async function clearAllPromptOverrides({
+	userId,
+	organizationId,
+}: {
+	userId: string;
+	organizationId?: string;
+}) {
+	return db.$transaction(async (tx) => {
+		const personal = await tx.promptBinding.updateMany({
+			where: {
+				scope: "USER",
+				userId,
+				organizationId: null,
+				projectId: null,
+				isDefault: true,
+			},
+			data: { isDefault: false },
+		});
+		const organization = organizationId
+			? await tx.promptBinding.updateMany({
+					where: {
+						scope: "ORG",
+						userId: null,
+						organizationId,
+						projectId: null,
+						isDefault: true,
+					},
+					data: { isDefault: false },
+				})
+			: null;
+
+		return {
+			personalCleared: personal.count,
+			organizationCleared: organization?.count ?? 0,
+		};
+	});
 }
 
 export async function getBoundPromptVersion({

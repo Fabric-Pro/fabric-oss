@@ -111,7 +111,6 @@ const SHOTS = {
 		["#shot-server-picker", "fabric-agents-server-picker.png"],
 		["#shot-start-run", "fabric-agents-start-run-dialog.png"],
 		["#shot-live-webui", "fabric-agents-live-portal-webui.png"],
-		["#shot-ai-providers", "fabric-agents-ai-providers.png"],
 	],
 	"newsletter-images": [
 		["#shot-settings", "newsletter-images-setting.png"],

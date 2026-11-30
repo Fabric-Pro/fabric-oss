@@ -86,6 +86,7 @@ const inPageSource = [
 	"apps/web/modules/saas/projects/components/ProjectOverview.tsx",
 	"apps/web/modules/saas/projects/components/DocumentsList.tsx",
 	"apps/web/modules/saas/projects/components/stories/StoriesRoadmap.tsx",
+	"apps/web/modules/saas/projects/components/stories/ImplementationCandidatesReview.tsx",
 	"apps/web/modules/saas/projects/components/stories/RoadmapStartBuilding.tsx",
 	"apps/web/modules/saas/projects/components/stories/RoadmapActionsMenu.tsx",
 	"apps/web/modules/saas/projects/components/stories/RoadmapSectionSwitcher.tsx",
@@ -93,6 +94,7 @@ const inPageSource = [
 	"apps/web/modules/saas/projects/components/security/SecurityAccessibilityPage.tsx",
 	"apps/web/modules/saas/projects/components/security/ScanConfigCard.tsx",
 	"apps/web/modules/saas/projects/components/ProjectContextsList.tsx",
+	"apps/web/modules/saas/projects/components/ProtectedDashboardContext.tsx",
 	"apps/web/modules/saas/projects/components/ProjectWorkspaceDocuments.tsx",
 	"apps/web/modules/saas/projects/components/ContextSummaryPanel.tsx",
 	// The repository-sync entry point / status carries its own two page-tour
@@ -179,6 +181,7 @@ const inPageSource = [
 	"apps/web/modules/saas/projects/components/atlas/ProjectAtlas.tsx",
 	"apps/web/modules/saas/projects/components/ProjectSettingsNav.tsx",
 	"apps/web/modules/saas/projects/components/ProjectSettings.tsx",
+	"apps/web/modules/saas/projects/components/ProjectSettingsSearch.tsx",
 	"apps/web/modules/saas/projects/components/ProjectDatabricksKnowledgeSettings.tsx",
 	// Kanban ("Coding Agents") chrome is rendered inline by ProjectDetails.
 	"apps/web/modules/saas/projects/components/ProjectDetails.tsx",

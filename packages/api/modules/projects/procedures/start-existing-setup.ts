@@ -54,6 +54,10 @@ import {
 	projectSetupIsPaused,
 } from "../lib/paused-setup";
 import { requireProjectOrganization } from "../lib/project-organization";
+import {
+	normalizeRepositoryDescription,
+	repositoryDescriptionSchema,
+} from "../lib/repository-description";
 
 function outboundRepositoryUrl(repositoryUrl: string): string {
 	const trimmed = repositoryUrl.trim();
@@ -70,9 +74,15 @@ async function assertSafeRepositoryUrls(
 	repositoryUrls: string[],
 ): Promise<void> {
 	for (const repositoryUrl of repositoryUrls) {
-		if (!parseRepoUrl(repositoryUrl)) {
+		const parsed = parseRepoUrl(repositoryUrl);
+		if (!parsed) {
 			throw new ORPCError("BAD_REQUEST", {
 				message: `Unsupported repository URL: ${repositoryUrl}`,
+			});
+		}
+		if (parsed.provider === "BITBUCKET") {
+			throw new ORPCError("BAD_REQUEST", {
+				message: "Bitbucket isn't supported here yet",
 			});
 		}
 		try {
@@ -123,6 +133,9 @@ const existingSetupInputSchema = z.object({
 						"Role tag can only contain letters, numbers, spaces, hyphens, underscores, dots, and slashes (and cannot contain '---')",
 				}),
 		)
+		.optional(),
+	repoDescriptions: z
+		.record(z.string(), repositoryDescriptionSchema)
 		.optional(),
 	// What each repository is to the project, keyed like `repoTags` by
 	// the caller's URL: the product's code (the default), its coding
@@ -274,14 +287,23 @@ export async function startExistingProjectSetup({
 				},
 				select: {
 					roleTag: true,
+					repositoryUrl: true,
 					repositoryOwner: true,
 					repositoryName: true,
 				},
 			},
 		);
-		for (const tag of nonNullTags) {
+		for (const [url, rawTag] of Object.entries(input.repoTags)) {
+			const tag = rawTag.trim();
+			if (!tag) {
+				continue;
+			}
+			// A repository already connected with its own tag is not a conflict.
+			const ownUrl = (parseRepoUrl(url)?.url ?? url).toLowerCase();
 			const collision = existingWithTags.find(
-				(e) => e.roleTag?.toLowerCase() === tag.toLowerCase(),
+				(e) =>
+					e.roleTag?.toLowerCase() === tag.toLowerCase() &&
+					e.repositoryUrl.toLowerCase() !== ownUrl,
 			);
 			if (collision) {
 				throw new ORPCError("CONFLICT", {
@@ -531,6 +553,9 @@ export async function startExistingProjectSetup({
 								: [],
 						configuredByUserId: user.id,
 						roleTag: input.repoTags?.[raw] ?? null,
+						description: normalizeRepositoryDescription(
+							input.repoDescriptions?.[raw],
+						),
 					});
 					created = true;
 					stagedRepos.add(repoKey);
@@ -690,6 +715,9 @@ export async function startExistingProjectSetup({
 						tokenScopes: [],
 						configuredByUserId: user.id,
 						roleTag: input.repoTags?.[raw] ?? null,
+						description: normalizeRepositoryDescription(
+							input.repoDescriptions?.[raw],
+						),
 					});
 					created = true;
 					stagedRepos.add(repoKey);

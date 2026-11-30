@@ -201,19 +201,78 @@ describe("setRepoIntegrationCredentialProcedure", () => {
 		expect(mockUpdate).not.toHaveBeenCalled();
 	});
 
-	it("refuses an Azure DevOps repository", async () => {
+	it("binds a saved PAT to an Azure DevOps repository, probing it in its organization", async () => {
 		mockGetProjectRepoIntegration.mockResolvedValue({
 			...baseRow,
 			provider: "AZURE_DEVOPS",
+			repositoryUrl:
+				"https://dev.azure.com/example-org/Example/_git/widgets",
+		});
+		const handler = await loadHandler();
+		await handler({
+			projectId: "p1",
+			integrationId: "int-1",
+			credentialId: "cred-1",
+		});
+
+		expect(mockResolveCredential).toHaveBeenCalledWith(
+			expect.objectContaining({
+				requirement: { provider: "AZURE_DEVOPS", kinds: ["PAT"] },
+			}),
+		);
+		expect(mockVerifyRepositoryAccess).toHaveBeenCalledWith(
+			expect.objectContaining({
+				provider: "AZURE_DEVOPS",
+				azureOrganization: "example-org",
+				token: "cred-token",
+			}),
+		);
+		expect(mockUpdate).toHaveBeenCalledWith(
+			expect.objectContaining({
+				data: expect.objectContaining({ credentialId: "cred-1" }),
+			}),
+		);
+	});
+
+	it("asks a GitLab credential for gitlab.com, the only host the reads go to", async () => {
+		mockGetProjectRepoIntegration.mockResolvedValue({
+			...baseRow,
+			provider: "GITLAB",
+			repositoryUrl: "https://gitlab.com/example-group/widgets",
+			repositoryOwner: "example-group",
+		});
+		const handler = await loadHandler();
+		await handler({
+			projectId: "p1",
+			integrationId: "int-1",
+			credentialId: "cred-1",
+		});
+		expect(mockResolveCredential).toHaveBeenCalledWith(
+			expect.objectContaining({
+				requirement: expect.objectContaining({
+					provider: "GITLAB",
+					origin: "https://gitlab.com",
+				}),
+			}),
+		);
+	});
+
+	it("refuses to clear the credential of a repository that has no stored token", async () => {
+		mockGetProjectRepoIntegration.mockResolvedValue({
+			...baseRow,
+			provider: "AZURE_DEVOPS",
+			credentialId: "cred-1",
+			encryptedPat: null,
+			encryptedAccessToken: null,
 		});
 		const handler = await loadHandler();
 		await expect(
 			handler({
 				projectId: "p1",
 				integrationId: "int-1",
-				credentialId: "cred-1",
+				credentialId: null,
 			}),
-		).rejects.toThrow(/Only GitHub and GitLab/);
+		).rejects.toThrow(/no stored token to return to/);
 		expect(mockUpdate).not.toHaveBeenCalled();
 	});
 

@@ -6,7 +6,7 @@
  */
 
 import type { FabricPrompt } from "@fabricorg/sdk";
-import { Command } from "commander";
+import { Command, Option } from "commander";
 import { getClient } from "../../lib/client.js";
 import { resolveContext } from "../../lib/context.js";
 import {
@@ -244,6 +244,38 @@ export function buildPromptsCommand(): Command {
 					Scope: prompt.scope,
 					Updated: prompt.updatedAt.slice(0, 10),
 				});
+			},
+		);
+
+	prompts
+		.command("clear-all-overrides")
+		.description("Clear prompt defaults using a personal API key")
+		.requiredOption("--org <slug>", "Organization to confirm")
+		.addOption(
+			new Option(
+				"--scope <scope>",
+				"Confirm personal defaults, or organization and personal defaults",
+			)
+				.choices(["personal", "organization"])
+				.makeOptionMandatory(),
+		)
+		.action(
+			async (opts: {
+				org: string;
+				scope: "personal" | "organization";
+			}) => {
+				try {
+					const result = await getClient().prompts.clearAllOverrides({
+						org: opts.org,
+						confirmOrganization: opts.scope === "organization",
+					});
+					printOutput(result, { format: "json" });
+				} catch (error) {
+					printError(
+						error instanceof Error ? error.message : String(error),
+						1,
+					);
+				}
 			},
 		);
 

@@ -64,9 +64,24 @@ helm upgrade --install fabric . -f values-dev.yaml -n fabric \
   --atomic --timeout 15m
 ```
 
-`--atomic` rolls back automatically if any resource fails to become ready
-within `--timeout`. Both commands above still need the environment wiring
-below — the values files carry sizing only.
+`--atomic` rolls back a failed upgrade, including a failed migration hook or
+a readiness timeout for resources Helm waits for. Both commands above require
+the environment wiring below.
+
+### Database TLS on upgrade
+
+Before upgrading an existing release, check the database Secret URLs. For RDS,
+set `sslmode=verify-full&sslrootcert=/etc/fabric/rds/global-bundle.pem` on
+`DATABASE_URL` and on `WORKER_DATABASE_URL` when using the dedicated worker.
+Set `sslmode=require&sslaccept=strict&sslcert=/etc/fabric/rds/global-bundle.pem`
+on `DIRECT_URL`. See the
+[database Secret format](../../../docs/deployment/ENVIRONMENT-VARIABLES.md#31-database-auto-populated).
+
+Run the [database URL preflight](../../../docs/deployment/TROUBLESHOOTING.md#24-migrate-hook-failed) before upgrading. The migration hook rejects missing URLs and URLs that fail its TLS checks before Prisma starts. The optional seed Job checks `DATABASE_URL` before seeding. Helm can delete a failed migration Job before you can read its logs, so run the preflight again if Helm reports a failed hook.
+
+When using External Secrets Operator, [force a re-sync](../../../docs/deployment/TROUBLESHOOTING.md#53-force-a-re-sync) of `fabric-app-secrets` and, if the dedicated worker is enabled, `fabric-worker-secrets` after editing the source secrets. Confirm they have refreshed before running `helm upgrade`. If you manage the Kubernetes Secrets directly, update them before upgrading.
+
+The production application guard still requires a TLS mode on the runtime URL. Setting `FABRIC_ALLOW_INSECURE_DB=true` explicitly bypasses that application check and logs a warning. The migrate and seed Jobs enforce their own TLS checks regardless of that setting.
 
 ## Change approval and production promotion
 
@@ -90,8 +105,7 @@ values leave this setting disabled.
 With the setting enabled, the secret store must hold a
 `fabric/<environment>/database-worker` entry with `WORKER_DATABASE_URL` and
 `WORKER_DB_PASSWORD`. The Terraform environments create it; if you provision the
-database another way, create that entry before installing, or the worker
-ExternalSecret never syncs and the migrate hook fails.
+database another way, create that entry before installing, so the worker and migration ExternalSecrets can sync.
 
 `values-dev.yaml` and `values-prod.yaml` carry **sizing and profile only**. The
 account-bound values live outside the chart so one chart serves every cluster,

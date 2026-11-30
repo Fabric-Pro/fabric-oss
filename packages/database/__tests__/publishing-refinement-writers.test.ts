@@ -361,6 +361,33 @@ describe("acceptRefinement", () => {
 		refinementInstruction: "Remove the last line.",
 	};
 
+	it.each([undefined, "A partly revised draft."])(
+		"keeps the proposal intact when checking the accepted body %s fails",
+		async (body) => {
+			h.workingFindFirst.mockResolvedValue(READY);
+			const failure = new Error("Unavailable draft reference");
+			const checkBody = vi.fn().mockRejectedValue(failure);
+
+			await expect(
+				acceptRefinement({
+					...SCOPE,
+					acceptedById: "user-1",
+					expectedUpdatedAt: SEEN,
+					body,
+					checkBody,
+				}),
+			).rejects.toBe(failure);
+
+			expect(checkBody).toHaveBeenCalledWith(
+				expect.anything(),
+				body ?? READY.refinedBody,
+				expect.anything(),
+			);
+			expect(h.workingUpdateMany).not.toHaveBeenCalled();
+			expect(h.revisionCreate).not.toHaveBeenCalled();
+		},
+	);
+
 	it("adopts the proposal and clears it in ONE write", async () => {
 		h.workingFindFirst.mockResolvedValue(READY);
 		const result = await acceptRefinement({

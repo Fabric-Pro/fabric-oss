@@ -635,6 +635,23 @@ var gitLabEnv = [
   { name: 'GITLAB_CLIENT_SECRET', secretRef: 'gitlab-client-secret' }
 ]
 
+// Google OAuth client. The temporal-worker refreshes Google Drive access
+// tokens itself for document folder sync (refreshGoogleAccessToken in
+// @repo/integrations), so without these a Google folder turns to RECONNECT
+// about an hour after the last picker use. Wired unconditionally; the
+// ensure_secret placeholder keeps the Key Vault reference resolvable where the
+// Google client is not configured, and resolveOAuthAppClient treats
+// "placeholder" as unset so the organization's app row still applies.
+var googleOAuthSecrets = [
+  { name: 'google-client-id', keyVaultUrl: '${kvBaseUrl}/google-client-id', identity: managedIdentity.id }
+  { name: 'google-client-secret', keyVaultUrl: '${kvBaseUrl}/google-client-secret', identity: managedIdentity.id }
+]
+
+var googleOAuthEnv = [
+  { name: 'GOOGLE_CLIENT_ID', secretRef: 'google-client-id' }
+  { name: 'GOOGLE_CLIENT_SECRET', secretRef: 'google-client-secret' }
+]
+
 // Atlassian Cloud OAuth — hybrid 3LO chained off the primary Rovo MCP
 // OAuth. Used by `mcp.atlassianCloud.start` + `callback` (Next.js route)
 // and `refreshAtlassianCloudToken` (temporal-worker). Wired
@@ -792,9 +809,9 @@ var mailEnv = [
 
 // Combine all secrets and env vars for temporal worker
 // Note: mcpWrapperSecrets is included so temporal-worker can authenticate with the standalone MCP STDIO wrapper
-var allTemporalSecrets = concat(temporalWorkerBaseSecrets, sandboxWorkerSecrets, agentUrlSecrets, enableRag ? ragSecrets : [], lettaSecrets, databricksSecrets, partykitSecrets, backgroundAgentsSecrets, microsoftGraphSecrets, fabricGitHubSecrets, gitLabSecrets, atlassianCloudSecrets, mcpWrapperSecrets, enableRedis ? redisSecrets : [], seedUserSecrets, mailSecrets)
+var allTemporalSecrets = concat(temporalWorkerBaseSecrets, sandboxWorkerSecrets, agentUrlSecrets, enableRag ? ragSecrets : [], lettaSecrets, databricksSecrets, partykitSecrets, backgroundAgentsSecrets, microsoftGraphSecrets, fabricGitHubSecrets, gitLabSecrets, googleOAuthSecrets, atlassianCloudSecrets, mcpWrapperSecrets, enableRedis ? redisSecrets : [], seedUserSecrets, mailSecrets)
 
-var allTemporalEnv = concat(temporalWorkerBaseEnv, sandboxWorkerEnv, agentUrlEnv, enableRag ? ragEnv : [], lettaEnv, databricksEnv, partykitEnv, backgroundAgentsEnv, microsoftGraphEnv, fabricGitHubEnv, livingDocsRefreshEnv, livingDocsRefreshRolloutEnv, publishingSuiteEnv, testCasesEnv, openApiSpecContextEnv, bugAnalysisLogContextEnv, bugAnalysisLogSharedWorkspaceEnv, statusAnnouncementNotificationsEnv, gitLabEnv, atlassianCloudEnv, enableRedis ? redisEnv : [], seedUserEnv, mailEnv)
+var allTemporalEnv = concat(temporalWorkerBaseEnv, sandboxWorkerEnv, agentUrlEnv, enableRag ? ragEnv : [], lettaEnv, databricksEnv, partykitEnv, backgroundAgentsEnv, microsoftGraphEnv, fabricGitHubEnv, livingDocsRefreshEnv, livingDocsRefreshRolloutEnv, publishingSuiteEnv, testCasesEnv, openApiSpecContextEnv, bugAnalysisLogContextEnv, bugAnalysisLogSharedWorkspaceEnv, statusAnnouncementNotificationsEnv, gitLabEnv, googleOAuthEnv, atlassianCloudEnv, enableRedis ? redisEnv : [], seedUserEnv, mailEnv)
 
 module temporalWorker 'modules/container-app-sidecar.bicep' = {
   name: 'temporal-worker'

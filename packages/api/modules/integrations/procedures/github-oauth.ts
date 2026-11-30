@@ -30,6 +30,12 @@ import {
 } from "../../../orpc/procedures";
 import { startCodeIndexingForProject } from "../../projects/lib/code-indexing-trigger";
 import {
+	findRoleTagHolder,
+	normalizeRoleTag,
+	roleTagConflictMessage,
+	roleTagTakenMessage,
+} from "../../projects/lib/repository-role-tag";
+import {
 	type SavedGrant,
 	saveGitHubGrantAsCredential,
 } from "../lib/github-grant-credential";
@@ -357,8 +363,30 @@ export const githubOAuthProcedures = {
 				// information (targetType, projectId), and (3) the token exchange logic is
 				// identical regardless of where the credentials are stored.
 				if (projectTarget) {
-					const { connectedStatus } =
-						await handleProjectTargetCallback({
+					const roleTag = normalizeRoleTag(state.roleTag);
+					if (roleTag) {
+						const holder = await findRoleTagHolder({
+							projectId: projectTarget.projectId,
+							roleTag,
+							excludeRepository: {
+								provider: "GITHUB",
+								repositoryOwner: projectTarget.repositoryOwner,
+								repositoryNames: [projectTarget.repositoryName],
+							},
+						});
+						if (holder) {
+							return {
+								success: false,
+								message: roleTagTakenMessage(roleTag, holder),
+							};
+						}
+					}
+
+					let callbackResult: Awaited<
+						ReturnType<typeof handleProjectTargetCallback>
+					>;
+					try {
+						callbackResult = await handleProjectTargetCallback({
 							state: {
 								...projectTarget,
 								userId: state.userId,
@@ -371,6 +399,17 @@ export const githubOAuthProcedures = {
 							githubUser,
 							saveGrant,
 						});
+					} catch (err) {
+						const message = await roleTagConflictMessage(err, {
+							projectId: projectTarget.projectId,
+							roleTag,
+						});
+						if (message) {
+							return { success: false, message };
+						}
+						throw err;
+					}
+					const { connectedStatus } = callbackResult;
 
 					// AC1's "told at connect time": the popup and toast carry the
 					// verdict, not just the success — the badge only appears once
@@ -475,28 +514,6 @@ export const githubOAuthProcedures = {
 						},
 					});
 				}
-
-				// Auto-heal any EXPIRED DataConnection for this provider.
-				// When actions are disconnected the DataConnection is set to EXPIRED,
-				// so reconnecting actions should restore the search connection too.
-				// The schema documents `accessToken` as encrypted-at-rest (SOC 2
-				// CC6.1); store ciphertext to match — readers decrypt-with-passthrough
-				// via the data-connections query layer. Mirrors the GitLab auto-heal
-				// in `gitlab-oauth.ts`, which was already consistent.
-				await db.dataConnection.updateMany({
-					where: {
-						userId: state.userId,
-						provider: "GITHUB",
-						status: "EXPIRED",
-						...(orgIdForQuery
-							? { organizationId: orgIdForQuery }
-							: { organizationId: null }),
-					},
-					data: {
-						accessToken: encryptApiKey(tokenResponse.access_token),
-						status: "CONNECTED",
-					},
-				});
 
 				return {
 					success: true,
@@ -1002,11 +1019,16 @@ export async function handleProjectTargetCallback(args: {
 	const organizationId = await assertOAuthProjectBinding(state);
 
 	let integrationId: string;
+	const roleTag = normalizeRoleTag(state.roleTag);
 
 	if (existing) {
 		await db.projectRepositoryIntegration.update({
 			where: { id: existing.id },
-			data: { ...integrationData, ...credentialBinding },
+			data: {
+				...integrationData,
+				...credentialBinding,
+				...(roleTag ? { roleTag } : {}),
+			},
 		});
 		integrationId = existing.id;
 	} else {
@@ -1018,7 +1040,7 @@ export async function handleProjectTargetCallback(args: {
 			repositoryOwner,
 			repositoryName,
 			defaultBranch: resolvedBranch,
-			roleTag: state.roleTag ?? null,
+			roleTag,
 			encryptedAccessToken: integrationData.encryptedAccessToken,
 			encryptedRefreshToken:
 				integrationData.encryptedRefreshToken ?? undefined,

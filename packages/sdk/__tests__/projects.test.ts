@@ -51,3 +51,52 @@ describe("projects SDK — initiatives", () => {
 		);
 	});
 });
+
+describe("projects SDK settings search", () => {
+	it("encodes the project, forwards only the query and preserves org context", async () => {
+		const { client, fetch } = fixture();
+		await client.projects.searchSettings(
+			"project/one",
+			"  invite a teammate  ",
+			{
+				org: "other org",
+			},
+		);
+		const [url, init] = fetch.mock.calls[0];
+		expect(String(url)).toBe(
+			"https://example.com/api/v1/projects/project%2Fone/settings/search?org=other%20org",
+		);
+		expect(init?.method).toBe("POST");
+		expect(JSON.parse(String(init?.body))).toEqual({
+			query: "  invite a teammate  ",
+		});
+	});
+
+	it("never automatically repeats a metered search after a server failure", async () => {
+		const fetch = vi.fn<typeof globalThis.fetch>(
+			async () =>
+				new Response(
+					JSON.stringify({
+						error: { message: "Settings search is unavailable." },
+					}),
+					{
+						status: 503,
+						headers: { "Content-Type": "application/json" },
+					},
+				),
+		);
+		const client = createFabric({
+			apiKey: "example-key",
+			baseUrl: "https://example.com",
+			retry: { maxRetries: 3 },
+			fetch,
+		});
+		await expect(
+			client.projects.searchSettings(
+				"project_example",
+				"invite a teammate",
+			),
+		).rejects.toThrow("Settings search is unavailable.");
+		expect(fetch).toHaveBeenCalledOnce();
+	});
+});

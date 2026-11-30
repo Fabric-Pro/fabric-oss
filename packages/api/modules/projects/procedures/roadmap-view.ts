@@ -22,6 +22,7 @@ const roadmapViewSchema = z
 				sync: z.boolean(),
 				size: z.boolean(),
 				source: z.boolean(),
+				tags: z.boolean(),
 				flags: z.boolean(),
 			})
 			.partial()

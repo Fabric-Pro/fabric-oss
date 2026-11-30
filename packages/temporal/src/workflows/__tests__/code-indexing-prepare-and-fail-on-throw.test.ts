@@ -16,13 +16,19 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { ApplicationFailure } from "@temporalio/common";
+import { historyToJSON } from "@temporalio/common/lib/proto-utils";
 import { TestWorkflowEnvironment } from "@temporalio/testing";
 import {
 	bundleWorkflowCode,
 	Worker,
 	type WorkflowBundleWithSourceMap,
 } from "@temporalio/worker";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+	checkCodeIndexRepositoryCredentialActivity,
+	resolveRepoTokenActivity,
+} from "../../activities/code-indexing";
+import { CODE_INDEX_REPOSITORY_ACTIVITY_TASK_QUEUE } from "../../task-queues";
 import type {
 	CodeIndexingWorkflowInput,
 	CodeIndexingWorkflowOutput,
@@ -30,6 +36,43 @@ import type {
 
 const WORKFLOWS_PATH = resolve(__dirname, "..");
 const WORKFLOW_NAME = "codeIndexingWorkflow";
+
+const storedCredential = vi.hoisted(() => ({
+	token: "example-credential-store-sentinel",
+	read: vi.fn(async () => ({
+		token: "example-credential-store-sentinel",
+		authMethod: "pat",
+	})),
+}));
+
+vi.mock("@repo/integrations/repo-auth", () => ({
+	resolveFreshRepoToken: storedCredential.read,
+	resolveLegacyCodeIndexCredential: async () => ({
+		status: "resolved",
+		token: (await storedCredential.read()).token,
+	}),
+}));
+vi.mock("@repo/database", () => ({
+	db: {
+		projectRepositoryIntegration: {
+			findFirst: async () => ({
+				project: { organizationId: "org-1" },
+			}),
+			findUnique: async () => ({
+				projectId: "proj-1",
+				project: { organizationId: "org-1" },
+				repositoryUrl: "https://github.com/example-org/example-repo",
+			}),
+		},
+		project: {
+			findUnique: async () => ({
+				organizationId: "org-1",
+				repositoryUrl: "https://github.com/example-org/example-repo",
+			}),
+		},
+	},
+	parseRepoUrl: () => ({ provider: "GITHUB" }),
+}));
 
 let env: TestWorkflowEnvironment;
 let workflowBundle: WorkflowBundleWithSourceMap;
@@ -58,7 +101,12 @@ beforeAll(async () => {
 				.replace(
 					'"./code-indexing-incremental"',
 					'"../code-indexing-incremental"',
-				);
+				)
+				.replace(
+					'"../code-indexing-repository"',
+					'"../../code-indexing-repository"',
+				)
+				.replace('"../task-queues"', '"../../task-queues"');
 			if (source.includes(`patched("${patchId}")`)) {
 				throw new Error(`${patchId} is evaluated more than once`);
 			}
@@ -89,6 +137,17 @@ interface Call {
 	args: unknown[];
 }
 
+const checkoutActivities = new Set([
+	"checkCodeIndexRepositoryCredentialActivity",
+	"cloneRepositoryActivity",
+	"prepareRepositoryActivity",
+	"prepareRepositoryMetadataActivity",
+	"chunkAndEmbedMaterializedBatchActivity",
+	"generateMaterializedFileSummariesActivity",
+	"extractAndPersistMaterializedSymbolsActivity",
+	"updateMaterializedCodeIndexActivity",
+]);
+
 type Overrides = Record<string, (...args: unknown[]) => Promise<unknown>>;
 
 function fail(message: string): never {
@@ -114,6 +173,7 @@ async function runWorkflow(
 	const calls: Call[] = [];
 	const base: Overrides = {
 		checkCodeIndexingEnabledActivity: async () => true,
+		checkCodeIndexRepositoryCredentialActivity: async () => true,
 		resolveRepoTokenActivity: async () => ({
 			token: "example-token",
 			authMethod: "pat",
@@ -252,7 +312,20 @@ async function runWorkflow(
 		connection: env.nativeConnection,
 		taskQueue,
 		workflowBundle: bundle,
-		activities,
+		activities: Object.fromEntries(
+			Object.entries(activities).filter(
+				([name]) => !checkoutActivities.has(name),
+			),
+		),
+	});
+	const repositoryWorker = await Worker.create({
+		connection: env.nativeConnection,
+		taskQueue: CODE_INDEX_REPOSITORY_ACTIVITY_TASK_QUEUE,
+		activities: Object.fromEntries(
+			Object.entries(activities).filter(([name]) =>
+				checkoutActivities.has(name),
+			),
+		),
 	});
 
 	const workflowId = `${taskQueue}-wf`;
@@ -263,8 +336,8 @@ async function runWorkflow(
 	});
 	const ids = { workflowId, firstExecutionRunId: handle.firstExecutionRunId };
 	try {
-		const result = (await worker.runUntil(
-			handle.result(),
+		const result = (await worker.runUntil(() =>
+			repositoryWorker.runUntil(handle.result()),
 		)) as CodeIndexingWorkflowOutput;
 		const history = await handle.fetchHistory();
 		return { calls, result, history, ...ids };
@@ -284,6 +357,120 @@ const SPLIT_ACTIVITIES = [
 ];
 
 describe("codeIndexingWorkflow — one prepare activity", () => {
+	it.each([false, true])(
+		"keeps stored credentials out of both histories across continue-as-new (legacy repo: %s)",
+		async (legacyRepo) => {
+			storedCredential.read.mockClear();
+			const inlineToken = "example-inline-rollback-sentinel";
+			let attempts = 0;
+			const { result, workflowId, firstExecutionRunId } =
+				await runWorkflow(
+					{
+						resolveRepoTokenActivity: async (input) =>
+							resolveRepoTokenActivity(
+								input as Parameters<
+									typeof resolveRepoTokenActivity
+								>[0],
+							),
+						checkCodeIndexRepositoryCredentialActivity: async (
+							input,
+						) =>
+							checkCodeIndexRepositoryCredentialActivity(
+								input as Parameters<
+									typeof checkCodeIndexRepositoryCredentialActivity
+								>[0],
+							),
+						chunkAndEmbedMaterializedBatchActivity: async () => {
+							if (++attempts === 1) {
+								fail("temporary embedding outage");
+							}
+							return {
+								chunksCreated: 2,
+								filesProcessed: 2,
+								errors: [],
+							};
+						},
+					},
+					legacyRepo
+						? { token: inlineToken, integrationId: undefined }
+						: { token: undefined },
+				);
+			expect(result?.success).toBe(true);
+			const first = await env.client.workflow
+				.getHandle(workflowId, firstExecutionRunId)
+				.fetchHistory();
+			const continued = first.events?.find(
+				(event) => event.workflowExecutionContinuedAsNewEventAttributes,
+			)?.workflowExecutionContinuedAsNewEventAttributes
+				?.newExecutionRunId;
+			expect(continued).toBeTruthy();
+			const last = await env.client.workflow
+				.getHandle(workflowId, continued ?? undefined)
+				.fetchHistory();
+			expect(storedCredential.read).toHaveBeenCalledTimes(2);
+			for (const history of [first, last]) {
+				const decoded = JSON.parse(
+					historyToJSON(history),
+					(key, value) =>
+						key === "data" && typeof value === "string"
+							? Buffer.from(value, "base64").toString("utf8")
+							: value,
+				);
+				expect(
+					JSON.stringify(decoded).includes(storedCredential.token),
+				).toBe(false);
+				const relevantEvents =
+					history === first
+						? decoded.events.slice(1)
+						: decoded.events;
+				expect(
+					JSON.stringify(relevantEvents).includes(inlineToken),
+				).toBe(false);
+				for (const event of history.events ?? []) {
+					const activity = event.activityTaskScheduledEventAttributes;
+					if (
+						activity?.activityType?.name &&
+						checkoutActivities.has(activity.activityType.name)
+					) {
+						expect(activity.taskQueue?.name).toBe(
+							CODE_INDEX_REPOSITORY_ACTIVITY_TASK_QUEUE,
+						);
+						// Temporal records the schedule-to-close limit as the
+						// default schedule-to-start limit.
+						expect(activity.scheduleToStartTimeout).toEqual(
+							activity.scheduleToCloseTimeout,
+						);
+					}
+				}
+			}
+		},
+		60_000,
+	);
+
+	it.each([
+		"extractAndPersistMaterializedSymbolsActivity",
+		"chunkAndEmbedMaterializedBatchActivity",
+		"generateMaterializedFileSummariesActivity",
+		"updateMaterializedCodeIndexActivity",
+	])(
+		"fails the index if a repository credential disappears during %s",
+		async (name) => {
+			const { calls, error } = await runWorkflow({
+				[name]: async () => {
+					throw ApplicationFailure.nonRetryable(
+						"No repository token available",
+						"CODE_INDEX_REPOSITORY_TOKEN_MISSING",
+					);
+				},
+			});
+			expect(error).toBeDefined();
+			expect(named(calls, name)).toHaveLength(1);
+			expect(named(calls, "failCodeIndexActivity")).toMatchObject([
+				{ args: [{ error: "No repository token available" }] },
+			]);
+		},
+	);
+
 	it("prepares the repository in one activity and never schedules the split clone/scan/walk", async () => {
 		const { calls, result, error } = await runWorkflow();
 
@@ -329,6 +516,25 @@ describe("codeIndexingWorkflow — one prepare activity", () => {
 				repository: { commitSha: "abc123", branch: "main" },
 			});
 		}
+	});
+
+	it("keeps an unsafe URL from an old API out of activity inputs", async () => {
+		const url = new URL("https://github.com/example-org/example-repo");
+		url.username = "example-user";
+		const repositoryUrl = url.href;
+		const { calls, result } = await runWorkflow(
+			{
+				checkCodeIndexRepositoryCredentialActivity: async (reference) =>
+					(reference as { repositoryUrl: string }).repositoryUrl !==
+					"",
+			},
+			{ repositoryUrl },
+		);
+		expect(result?.error).toBe("No repository token available");
+		expect(JSON.stringify(calls)).not.toContain(repositoryUrl);
+		expect(named(calls, "prepareRepositoryMetadataActivity")).toHaveLength(
+			0,
+		);
 	});
 
 	it("an incremental run gets its changed subset from prepare, not a separate activity", async () => {
@@ -528,16 +734,23 @@ describe("codeIndexingWorkflow — the chain owns its writes", () => {
 	});
 
 	it("the no-token failure carries the owner", async () => {
-		const { calls, firstExecutionRunId } = await runWorkflow(
+		const { calls, firstExecutionRunId, result } = await runWorkflow(
 			{
-				resolveRepoTokenActivity: async () => ({
-					token: null,
-					authMethod: null,
-				}),
+				checkCodeIndexRepositoryCredentialActivity: async () => false,
 			},
 			{ token: undefined },
 		);
 
+		expect(result).toMatchObject({
+			success: false,
+			error: "No repository token available",
+		});
+		expect(named(calls, "failCodeIndexActivity")).toMatchObject([
+			{ args: [{ error: "No repository token available" }] },
+		]);
+		expect(named(calls, "prepareRepositoryMetadataActivity")).toHaveLength(
+			0,
+		);
 		expectChainOwner(calls, firstExecutionRunId, ["failCodeIndexActivity"]);
 	});
 

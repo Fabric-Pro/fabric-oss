@@ -223,6 +223,40 @@ describe("Project Repository Integrations", () => {
 			});
 		});
 
+		it("parses Bitbucket HTTPS URL and its .git form", () => {
+			expect(parseRepoUrl("https://bitbucket.org/ws/repo")).toEqual({
+				provider: "BITBUCKET",
+				owner: "ws",
+				name: "repo",
+				url: "https://bitbucket.org/ws/repo",
+			});
+			expect(parseRepoUrl("https://bitbucket.org/ws/repo.git")).toEqual({
+				provider: "BITBUCKET",
+				owner: "ws",
+				name: "repo",
+				url: "https://bitbucket.org/ws/repo",
+			});
+		});
+
+		it("rejects Bitbucket URLs with three path parts", () => {
+			expect(
+				parseRepoUrl("https://bitbucket.org/ws/repo/extra"),
+			).toBeNull();
+		});
+
+		it("rejects non-bitbucket.org hosts with bitbucket.org in the path", () => {
+			expect(
+				parseRepoUrl("https://evil.example/bitbucket.org/a/b"),
+			).toBeNull();
+			expect(
+				parseRepoUrl("https://bitbucket.org.evil.com/ws/repo"),
+			).toBeNull();
+			expect(
+				parseRepoUrl("https://bitbucket.org:8443/ws/repo"),
+			).toBeNull();
+			expect(parseRepoUrl("https://bitbucket.org/ws")).toBeNull();
+		});
+
 		it("returns null for unsupported URL", () => {
 			expect(parseRepoUrl("not-a-url")).toBeNull();
 			expect(parseRepoUrl("")).toBeNull();

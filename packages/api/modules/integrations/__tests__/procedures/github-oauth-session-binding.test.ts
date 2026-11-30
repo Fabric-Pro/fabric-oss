@@ -433,14 +433,7 @@ describe("integrations.github.callback", () => {
 			provider: "GITHUB",
 			credentials: expect.stringMatching(/^enc_/),
 		});
-		expect(mockDataConnectionUpdateMany).toHaveBeenCalledWith(
-			expect.objectContaining({
-				where: expect.objectContaining({
-					userId: "user-1",
-					organizationId: "org-1",
-				}),
-			}),
-		);
+		expect(mockDataConnectionUpdateMany).not.toHaveBeenCalled();
 	});
 
 	it("refuses a replayed state before the exchange, so the token is not written twice", async () => {

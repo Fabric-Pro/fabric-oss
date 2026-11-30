@@ -12,8 +12,9 @@ import { forwardRef } from "react";
  * It is used only to decide, under the hood, whether the panel's Retry should
  * re-create the card (unlink + fresh push) rather than run a plain retry that
  * would just hit the same 404. Vetoes permission shapes ("not found: access
- * denied" is a permission problem, not a deleted card), mirroring the backend
- * humanizer + classifier. Presentation-only — no schema/data change.
+ * denied" is a permission problem, not a deleted card) and an unreachable PM
+ * project ("404 Project Not Found": the card was never the problem), mirroring
+ * the backend humanizer + classifier. Presentation-only — no schema/data change.
  */
 export function isPmTicketMissingError(
 	error: string | null | undefined,
@@ -23,6 +24,13 @@ export function isPmTicketMissingError(
 	}
 	if (
 		/permission|forbidden|unauthor|\b401\b|\b403\b|access denied/i.test(
+			error,
+		)
+	) {
+		return false;
+	}
+	if (
+		/\b(?:project|repository)\s+not\s+found\b|project linked in the PM tool/i.test(
 			error,
 		)
 	) {

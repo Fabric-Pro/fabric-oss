@@ -155,6 +155,7 @@ const POST_TYPE_LABEL: Record<DraftPostType, string> = {
 	STAKEHOLDER_EMAIL: "stakeholder email",
 	WEBINAR_SCRIPT: "webinar / demo script",
 	NEWSLETTER_BLURB: "newsletter blurb",
+	VIDEO_WALKTHROUGH_SCRIPT: "video walkthrough script",
 };
 
 /**

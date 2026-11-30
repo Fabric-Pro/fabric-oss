@@ -1084,15 +1084,24 @@ describe("fabric_create_bug — validation and permissions", () => {
 		[{ title: "Some failure" }, "projectId is required"],
 		[{ projectId: "", title: "Some failure" }, "projectId is required"],
 		[{ projectId: "   ", title: "Some failure" }, "projectId is required"],
-		[{ projectId: 42, title: "Some failure" }, "projectId is required"],
-		[{ projectId: null, title: "Some failure" }, "projectId is required"],
+		[
+			{ projectId: 42, title: "Some failure" },
+			"Invalid arguments: data/projectId must be string",
+		],
+		[
+			{ projectId: null, title: "Some failure" },
+			"Invalid arguments: data/projectId must be string",
+		],
 		[
 			{ projectId: { id: "proj-1" }, title: "Some failure" },
-			"projectId is required",
+			"Invalid arguments: data/projectId must be string",
 		],
 		[{ projectId: "proj-1" }, "title is required"],
 		[{ projectId: "proj-1", title: "   " }, "title is required"],
-		[{ projectId: "proj-1", title: 42 }, "title is required"],
+		[
+			{ projectId: "proj-1", title: 42 },
+			"Invalid arguments: data/title must be string",
+		],
 	])("rejects %j", async (args, expected) => {
 		const result = await executePlatformTool(
 			"fabric_create_bug",
@@ -1153,15 +1162,20 @@ describe("fabric_create_bug — validation and permissions", () => {
 		expect(mocks.createStoryFromProposal).not.toHaveBeenCalled();
 	});
 
-	// The gateway routes hand `arguments` through with no schema validation
-	// (app/mcp/route.ts, api/mcp-gateway/route.ts), so the handler is the only
-	// place a bad type is caught.
 	it.each([
 		["priority", "P1", "priority must be one of"],
-		["priority", 1, "priority must be one of"],
+		["priority", 1, "Invalid arguments: data/priority must be string"],
 		["priority", "critical", "priority must be one of"],
-		["fingerprint", 12345, "fingerprint must be a string"],
-		["description", { text: "boom" }, "description must be a string"],
+		[
+			"fingerprint",
+			12345,
+			"Invalid arguments: data/fingerprint must be string",
+		],
+		[
+			"description",
+			{ text: "boom" },
+			"Invalid arguments: data/description must be string",
+		],
 	])("rejects %s=%j instead of coercing it", async (key, value, expected) => {
 		const result = await executePlatformTool(
 			"fabric_create_bug",
@@ -1391,9 +1405,6 @@ describe("fabric_list_features — work-item kind", () => {
 		);
 	});
 
-	// Caught in the handler, not by Prisma — the routes pass `arguments`
-	// through unvalidated, and a raw Prisma validation error is not something
-	// an autonomous agent can act on.
 	it.each([undefined, "", "   ", 42, null, { id: "proj-1" }])(
 		"rejects projectId=%j before it reaches Prisma",
 		async (projectId) => {
@@ -1403,7 +1414,11 @@ describe("fabric_list_features — work-item kind", () => {
 				session,
 			);
 			expect(result.isError).toBe(true);
-			expect(payload(result).error).toContain("projectId is required");
+			expect(payload(result).error).toContain(
+				projectId === undefined || typeof projectId === "string"
+					? "projectId is required"
+					: "Invalid arguments: data/projectId must be string",
+			);
 			expect(mocks.getProjectAccessContext).not.toHaveBeenCalled();
 			expect(mocks.listStorySummaries).not.toHaveBeenCalled();
 		},
@@ -1418,7 +1433,11 @@ describe("fabric_list_features — work-item kind", () => {
 				session,
 			);
 			expect(result.isError).toBe(true);
-			expect(payload(result).error).toContain("kind must be one of");
+			expect(payload(result).error).toContain(
+				typeof kind === "string"
+					? "kind must be one of"
+					: "Invalid arguments: data/kind must be string",
+			);
 			expect(mocks.listStorySummaries).not.toHaveBeenCalled();
 		},
 	);

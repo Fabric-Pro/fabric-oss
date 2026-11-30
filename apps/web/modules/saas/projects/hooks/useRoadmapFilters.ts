@@ -34,11 +34,6 @@ import { computeTagsRemovalPatch } from "./tags-filter-patch";
 
 const filterParsers = {
 	q: parseAsString.withDefault(""),
-	// AI search mode toggle (Fizzy #1937) — a MODE, not a filter facet: it
-	// changes how `q` is matched (semantic vs keyword), so it deliberately
-	// stays OUT of `RoadmapFilters` and the pure filter/sort functions. Exposed
-	// separately below; `clearAll` resets it like every other control.
-	aiSearch: parseAsBoolean.withDefault(false),
 	kind: parseAsArrayOf(
 		parseAsStringEnum<StoryKind>([...FILTERABLE_KINDS]),
 	).withDefault([]),
@@ -173,7 +168,6 @@ export function useRoadmapFilters(projectId: string) {
 	const clearAll = useCallback(() => {
 		setState({
 			q: "",
-			aiSearch: false,
 			kind: [],
 			priority: [],
 			stage: [],
@@ -319,20 +313,11 @@ export function useRoadmapFilters(projectId: string) {
 
 	const isActive = useMemo(() => hasActiveRoadmapFilters(filters), [filters]);
 
-	const setAiSearch = useCallback(
-		(on: boolean) => {
-			setState({ aiSearch: on });
-		},
-		[setState],
-	);
-
 	return {
 		filters,
 		setFilters,
 		clearAll,
 		removeFilter,
 		isActive,
-		aiSearch: state.aiSearch,
-		setAiSearch,
 	};
 }

@@ -3,9 +3,11 @@
 import { cn } from "@ui/lib";
 import { ArrowLeftIcon, Trash2Icon } from "lucide-react";
 import { useTranslations } from "next-intl";
+import { useMemo } from "react";
 import { formatDuration } from "../../lib/format-duration";
 import { getNodeAppearance } from "../../lib/node-appearance";
-import type { ViewedRun } from "../../lib/run-steps";
+import { useViewedExecution } from "../../lib/run-queries";
+import { buildViewedRun, type ViewedRun } from "../../lib/run-steps";
 import type { WorkflowNode, WorkflowNodeData } from "../../lib/types";
 import { NodeConfigEditor } from "../NodeConfigEditor";
 import { DatabricksRunResult } from "./DatabricksRunResult";
@@ -23,13 +25,22 @@ function StepRunOutput({
 	nodeId,
 	nodeType,
 	viewedRun,
+	isPriorRun = false,
+	missingRunStatus = "ready",
 }: {
 	nodeId: string;
 	nodeType?: string;
-	viewedRun: ViewedRun;
+	viewedRun: ViewedRun | null;
+	isPriorRun?: boolean;
+	missingRunStatus?: ViewedRun["outputStatus"];
 }) {
 	const t = useTranslations("workflows.results");
-	const step = viewedRun.steps.get(nodeId);
+	const outputStatus = viewedRun?.outputStatus ?? missingRunStatus;
+	const recordedStep = viewedRun?.steps.get(nodeId);
+	const step =
+		recordedStep?.nodeType && nodeType && recordedStep.nodeType !== nodeType
+			? undefined
+			: recordedStep;
 	const textOutput =
 		typeof step?.output === "string"
 			? step.output
@@ -42,11 +53,27 @@ function StepRunOutput({
 				: null;
 	return (
 		<div className="flex flex-col gap-1.5">
-			<p className="text-xs text-muted-foreground">
-				Output from run{" "}
-				<span className="font-mono">{viewedRun.shortId}</span>
-			</p>
-			{step ? (
+			{viewedRun && (
+				<p className="text-xs text-muted-foreground">
+					{t(isPriorRun ? "priorRunOutput" : "recordedRunOutput", {
+						runId: viewedRun.shortId,
+					})}
+				</p>
+			)}
+			{step && step.output !== null && (
+				<p className="text-xs text-muted-foreground">
+					{t("recordedRunOutputHint")}
+				</p>
+			)}
+			{outputStatus === "loading" ? (
+				<p role="status" className="text-xs text-muted-foreground">
+					{t("loadingRunOutput")}
+				</p>
+			) : outputStatus === "unavailable" ? (
+				<p role="alert" className="text-xs text-muted-foreground">
+					{t("runOutputUnavailable")}
+				</p>
+			) : step ? (
 				<div className="rounded-lg border bg-muted p-2.5 text-xs leading-relaxed">
 					<p className="flex items-center gap-1.5 text-muted-foreground">
 						<RunStatusIcon
@@ -99,20 +126,49 @@ function StepRunOutput({
 								{JSON.stringify(step.output, null, 2)}
 							</pre>
 						</section>
-					) : null}
+					) : (
+						<p className="mt-2 text-muted-foreground">
+							{t("noStepOutput")}
+						</p>
+					)}
 				</div>
 			) : (
 				<p className="text-xs text-muted-foreground">
-					This step did not run.
+					{t("noStepOutput")}
 				</p>
 			)}
 		</div>
 	);
 }
 
+function LatestStepRunOutput({
+	node,
+	executionId,
+	organizationId,
+}: {
+	node: WorkflowNode;
+	executionId: string;
+	organizationId?: string | null;
+}) {
+	const { data, isError } = useViewedExecution(executionId, organizationId);
+	const execution = data?.execution;
+	const viewedRun = useMemo(
+		() => buildViewedRun(executionId, execution, isError),
+		[executionId, execution, isError],
+	);
+	return (
+		<StepRunOutput
+			nodeId={node.id}
+			nodeType={node.type}
+			viewedRun={viewedRun}
+			isPriorRun
+		/>
+	);
+}
+
 /**
- * Editing shows configuration. Viewing a run puts its result first and
- * distinguishes the current draft configuration from the recorded output.
+ * Editing keeps configuration open with output from the latest run.
+ * Selecting a run puts that run's result first above draft configuration.
  */
 export function StepInspector({
 	node,
@@ -120,12 +176,18 @@ export function StepInspector({
 	onUpdate,
 	onDelete,
 	viewedRun,
+	latestRunId,
+	latestRunStatus,
+	organizationId,
 }: {
 	node: WorkflowNode;
 	onBack: () => void;
 	onUpdate: (nodeId: string, data: Partial<WorkflowNodeData>) => void;
 	onDelete: (nodeId: string) => void;
 	viewedRun: ViewedRun | null;
+	latestRunId?: string;
+	latestRunStatus?: ViewedRun["outputStatus"];
+	organizationId?: string | null;
 }) {
 	const t = useTranslations("workflows.results");
 	const { Icon, tileClass, kind } = getNodeAppearance(
@@ -180,7 +242,22 @@ export function StepInspector({
 					</details>
 				</>
 			) : (
-				<NodeConfigEditor node={node} onUpdate={onUpdate} />
+				<>
+					{latestRunId ? (
+						<LatestStepRunOutput
+							node={node}
+							executionId={latestRunId}
+							organizationId={organizationId}
+						/>
+					) : (
+						<StepRunOutput
+							nodeId={node.id}
+							viewedRun={null}
+							missingRunStatus={latestRunStatus}
+						/>
+					)}
+					<NodeConfigEditor node={node} onUpdate={onUpdate} />
+				</>
 			)}
 
 			<div className="flex-1" />

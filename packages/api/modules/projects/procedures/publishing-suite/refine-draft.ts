@@ -48,6 +48,7 @@ import {
 } from "../../../../orpc/procedures";
 import { recordEditedWorkingDraft } from "../../lib/publishing-outcome";
 import { assertPublishingSuiteFeatureEnabled } from "../../lib/publishing-suite-feature";
+import { checkWorkingDraftAssetReferences } from "../../lib/publishing-supporting-asset-access";
 import { requireEligibleProjectForTopic } from "../../lib/publishing-topic-project";
 
 /**
@@ -331,6 +332,14 @@ export const acceptRefinementProcedure = tenantProtectedProcedure
 			acceptedById: context.user.id,
 			expectedUpdatedAt: input.expectedUpdatedAt,
 			body: input.body,
+			checkBody: checkWorkingDraftAssetReferences(
+				{
+					projectId: project.id,
+					topicId: input.topicId,
+					organizationId: project.organizationId,
+				},
+				context.user.id,
+			),
 		});
 
 		if (accepted.status === "project_ineligible") {

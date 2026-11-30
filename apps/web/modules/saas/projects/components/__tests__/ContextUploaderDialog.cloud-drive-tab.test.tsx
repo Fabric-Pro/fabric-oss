@@ -160,6 +160,9 @@ describe("ContextUploaderDialog — OneDrive / SharePoint entry", () => {
 		expect(
 			screen.queryByRole("tab", { name: "Google Drive folders" }),
 		).not.toBeInTheDocument();
+		expect(
+			screen.queryByRole("tab", { name: "Dropbox folders" }),
+		).not.toBeInTheDocument();
 	});
 
 	it("is hidden in the project wizard", () => {
@@ -234,6 +237,53 @@ describe("ContextUploaderDialog — Google Drive folders entry", () => {
 		);
 		expect(screen.getByTestId("document-folder-picker")).toHaveTextContent(
 			"proj-1/org-1/googledrive",
+		);
+
+		fireEvent.click(
+			screen.getByRole("button", {
+				name: "Finish connecting",
+				hidden: true,
+			}),
+		);
+		expect(onOpenChange).toHaveBeenCalledWith(false);
+	});
+});
+
+describe("ContextUploaderDialog — Dropbox folders entry", () => {
+	it("sits beside the other folder tabs while the feature is on", () => {
+		mocks.flags.add("CLOUD_DRIVE_FOLDERS");
+		renderDialog();
+		const names = screen
+			.getAllByRole("tab")
+			.map((tab) => tab.textContent?.trim());
+		const google = names.indexOf("Google Drive folders");
+		expect(google).toBeGreaterThan(-1);
+		expect(names[google + 1]).toBe("Dropbox folders");
+	});
+
+	it("is hidden in the project wizard", () => {
+		mocks.flags.add("CLOUD_DRIVE_FOLDERS");
+		renderDialog("wizard");
+		expect(
+			screen.queryByRole("tab", { name: "Dropbox folders" }),
+		).not.toBeInTheDocument();
+	});
+
+	it("opens the folder picker in Dropbox mode, and closes the dialog once folders are connected", async () => {
+		mocks.flags.add("CLOUD_DRIVE_FOLDERS");
+		const { onOpenChange } = renderDialog();
+
+		await userEvent.click(
+			screen.getByRole("tab", { name: "Dropbox folders" }),
+		);
+		expect(
+			screen.getByText(/Dropbox Paper docs are skipped/),
+		).toBeInTheDocument();
+		await userEvent.click(
+			screen.getByRole("button", { name: "Choose Dropbox folders" }),
+		);
+		expect(screen.getByTestId("document-folder-picker")).toHaveTextContent(
+			"proj-1/org-1/dropbox",
 		);
 
 		fireEvent.click(

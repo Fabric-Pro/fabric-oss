@@ -352,6 +352,7 @@ describe("every publishing generation workflow unwraps the wrapper", () => {
 		"generate-publishing-case-study.ts",
 		"generate-publishing-linkedin-post.ts",
 		"generate-publishing-newsletter-blurb.ts",
+		"generate-publishing-walkthrough-script.ts",
 		"generate-publishing-planning-analysis.ts",
 		"generate-publishing-short-post.ts",
 		"generate-publishing-stakeholder-email.ts",

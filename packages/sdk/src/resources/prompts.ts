@@ -25,8 +25,32 @@ export interface UpdatePromptOptions {
 	personal?: boolean;
 }
 
+export interface ClearPromptOverridesOptions {
+	/** Organization slug. A client configured with an organization can supply it. */
+	org?: string;
+	/** True confirms the selected organization and the caller's own defaults. */
+	confirmOrganization: boolean;
+}
+
+export interface ClearPromptOverridesResult {
+	personalCleared: number;
+	organizationCleared: number;
+}
+
 export class PromptsResource {
 	constructor(private readonly http: FabricHttpClient) {}
+
+	clearAllOverrides({
+		org,
+		confirmOrganization,
+	}: ClearPromptOverridesOptions): Promise<ClearPromptOverridesResult> {
+		return this.http.post<ClearPromptOverridesResult>(
+			`/prompts/bind/clear-all${buildQuery({ org })}`,
+			{ confirmOrganization },
+			// A retry could clear a default set after the first request committed.
+			{ retry: { maxRetries: 0 } },
+		);
+	}
 
 	list(options: ListPromptsOptions = {}): Promise<FabricPrompt[]> {
 		const q = buildQuery(options);

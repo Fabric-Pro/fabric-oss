@@ -1779,7 +1779,9 @@
 					"updated": "Feature flag updated",
 					"reset": "Feature flag reset",
 					"orgUpdated": "Feature flag set for an organization",
-					"orgReset": "Organization feature flag override cleared"
+					"orgReset": "Organization feature flag override cleared",
+					"cleanupExemptionUpdated": "Ausnahme für die Bereinigung des Feature-Flags geändert",
+					"retentionPolicyUpdated": "Aufbewahrungsdauer für Feature-Flags geändert"
 				},
 				"statusUpdate": {
 					"published": "Statusmeldung veröffentlicht",
@@ -3083,7 +3085,13 @@
 			"stepOutput": "Schrittergebnis",
 			"rawOutput": "Rohausgabe",
 			"rawStepOutput": "Rohausgabe des Schritts",
-			"draftConfiguration": "Konfiguration des aktuellen Entwurfs"
+			"draftConfiguration": "Konfiguration des aktuellen Entwurfs",
+			"loadingRunOutput": "Ausgabe des Laufs wird geladen …",
+			"runOutputUnavailable": "Die Ausgabe des Laufs konnte nicht geladen werden.",
+			"noStepOutput": "Für diesen Schritt ist keine Ausgabe verfügbar.",
+			"recordedRunOutput": "Aufgezeichnete Ausgabe aus Lauf {runId}",
+			"priorRunOutput": "Ausgabe aus dem vorherigen Lauf {runId}",
+			"recordedRunOutputHint": "Diese Ausgabe kann frühere Einstellungen widerspiegeln. Führen Sie den Workflow aus, um eine Ausgabe für den aktuellen Entwurf zu erhalten."
 		},
 		"list": {
 			"scheduled": "Geplant",
@@ -3112,6 +3120,19 @@
 		"description": "Um weiterzumachen, wähle bitte einen Plan aus."
 	},
 	"projects": {
+		"settingsSearch": {
+			"label": "Projekteinstellungen durchsuchen",
+			"placeholder": "Beschreibe, was du konfigurieren möchtest",
+			"submit": "Suchen",
+			"searching": "Einstellungen werden durchsucht…",
+			"opening": "Zugriff auf den Abschnitt wird geprüft…",
+			"noResults": "Keine passenden Einstellungen. Beschreibe, was du konfigurieren möchtest.",
+			"resultCount": "{count, plural, one {# passender Abschnitt} other {# passende Abschnitte}}",
+			"results": "Passende Einstellungsabschnitte",
+			"location": "Projekteinstellungen",
+			"unavailable": "Die Einstellungssuche ist nicht verfügbar. Nutze die Einstellungsnavigation oder versuche es erneut.",
+			"destinationUnavailable": "Dieser Einstellungsabschnitt konnte nicht geöffnet werden."
+		},
 		"livingMemoryDecisions": {
 			"badge": "Aus Living Memory",
 			"badgeTooltip": "– von der KI in einer Living-Memory-Datei gefunden. Prüfe und ergänze die Details.",
@@ -4216,6 +4237,15 @@
 			}
 		},
 		"stories": {
+			"quickPreview": {
+				"summary": "Kurzfassung",
+				"noSummary": "Keine Zusammenfassung verfügbar.",
+				"descriptionExcerptNotice": "Noch keine generierte Zusammenfassung. Auszug aus der gespeicherten Beschreibung.",
+				"loadingDescription": "Beschreibung wird geladen…",
+				"descriptionLoadFailed": "Die Vorschau der Beschreibung konnte nicht angezeigt werden.",
+				"tags": "Tags",
+				"noTags": "Keine Tags."
+			},
 			"listRow": {
 				"hiddenMetadata": "Ausgeblendet: {items}",
 				"tagCount": "{count, plural, one {# Tag} other {# Tags}}",
@@ -4574,14 +4604,14 @@
 				"docAttachments": {
 					"dropHint": "Dokumente hier ablegen",
 					"attachButton": "Dokumente anhängen",
-					"limitsCaption": "DOCX · MD · TXT · EXCALIDRAW · bis zu 25 MB pro Datei",
+					"limitsCaption": "PDF · DOCX · XLSX · MD · TXT · EXCALIDRAW · bis zu 25 MB pro Datei",
 					"removeAriaLabel": "Anhang {name} entfernen",
 					"dropzoneAriaLabel": "Dokumente anhängen — hier ablegen oder Enter drücken zum Durchsuchen",
 					"designationAriaLabel": "Kennzeichnung für {name}",
 					"designationAsset": "Asset (geschützt)",
 					"designationContextOnly": "Nur Kontext",
 					"validationToast": {
-						"unsupportedType": "Nicht unterstützter Dateityp — DOCX, MD, TXT oder EXCALIDRAW verwenden.",
+						"unsupportedType": "Nicht unterstützter Dateityp — PDF, DOCX, XLSX, MD, TXT oder EXCALIDRAW verwenden.",
 						"tooLarge": "Datei zu groß — maximale Größe ist 25 MB."
 					}
 				},
@@ -7838,7 +7868,16 @@
 				"alreadyChecking": "Ihre Aktivität wird bereits geprüft",
 				"unavailable": "Die Prüfung ist gerade nicht verfügbar. Versuchen Sie es später erneut.",
 				"failed": "Ihre Aktivität konnte nicht geprüft werden.",
+				"calendarUnavailable": "Ihr Microsoft 365-Kalender konnte nicht gelesen werden, daher fehlen möglicherweise seine Meetings. Versuchen Sie es später erneut.",
 				"nothingNew": "Nichts Neues zu bestätigen"
+			},
+			"meetings": {
+				"label": "Meetings für {project}, {date}",
+				"untitled": "Teams-Meeting ohne Titel",
+				"calendarLength": "Die Zeit ist die geplante Meetingdauer, nicht die Zeit, die Sie teilgenommen haben. Ändern Sie sie vor dem Bestätigen.",
+				"agentLength": "Die Zeit ist die Dauer, die der Meeting-Agent im Meeting war, nicht die Zeit, die Sie teilgenommen haben. Ändern Sie sie vor dem Bestätigen.",
+				"mixedLength": "Die Zeit setzt sich aus geplanten Meetingdauern und der Dauer zusammen, die der Meeting-Agent in Meetings war, nicht aus der Zeit, die Sie teilgenommen haben. Ändern Sie sie vor dem Bestätigen.",
+				"noLength": "Der Kalender enthält keine Endzeit für dieses Meeting. Geben Sie die aufgewendete Zeit ein."
 			},
 			"evidence": {
 				"meetings": "{count, plural, one {# Meeting} other {# Meetings}}",

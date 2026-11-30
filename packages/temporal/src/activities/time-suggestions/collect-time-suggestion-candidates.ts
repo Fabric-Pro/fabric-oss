@@ -6,9 +6,11 @@
  * Besides the database, the member's own Microsoft 365 calendar is read here
  * for Teams meetings on linked series (`calendar-evidence.ts`). The calendar
  * is read with the member's own connection only, within a deadline; when it
- * cannot be read, the run goes on with the database evidence. Nothing of a
- * meeting but a hash of its event id, its project and its times leaves this
- * activity, whose result the workflow history records.
+ * cannot be read, the run goes on with the database evidence and records
+ * that the calendar was unavailable, so the member is not told there was
+ * nothing to find. Nothing of a meeting but a hash of its event id, its
+ * project, its linked series' id and its times leaves this activity, whose
+ * result the workflow history records.
  */
 
 import {
@@ -20,6 +22,7 @@ import {
 	listEndedAutoJoinSessions,
 	listMemberManualMeetingSessions,
 	resolveOwnWorkflowIntegrationForProvider,
+	setTimeSuggestionRunCalendarUnavailable,
 } from "@repo/database";
 import {
 	type CalendarTimeEvidenceEvent,
@@ -50,6 +53,11 @@ export const MAX_TIME_SUGGESTION_CANDIDATES = 100;
 export const CALENDAR_READ_TIMEOUT_MS = 20_000;
 
 export interface CollectTimeSuggestionCandidatesInput {
+	/**
+	 * The run collecting, which records whether the calendar was read. Absent
+	 * for a workflow scheduled before it was passed.
+	 */
+	runId?: string;
 	organizationId: string;
 	userId: string;
 	fromDate: string;
@@ -97,6 +105,16 @@ async function readOwnCalendar(params: {
 }
 
 /**
+ * What reading the member's calendar gave: its unclaimed evidence, and
+ * whether it was read. `read` is null when it was not tried: no linked Teams
+ * series, or no Microsoft connection of the member's own.
+ */
+interface CalendarEvidenceResult {
+	evidence: CollectedTimeEvidence[];
+	read: boolean | null;
+}
+
+/**
  * The member's unclaimed evidence from their calendar meetings on `projectIds`
  * that started in `[from, to)`. Empty without a linked Teams series, without
  * their own Microsoft connection, or when the calendar cannot be read.
@@ -107,13 +125,13 @@ async function collectUnclaimedCalendarEvidence(params: {
 	projectIds: string[];
 	from: Date;
 	to: Date;
-}): Promise<CollectedTimeEvidence[]> {
+}): Promise<CalendarEvidenceResult> {
 	const linkedMeetings = await listActiveLinkedTeamsMeetings({
 		organizationId: params.organizationId,
 		projectIds: params.projectIds,
 	});
 	if (linkedMeetings.length === 0) {
-		return [];
+		return { evidence: [], read: null };
 	}
 	// Never a connection shared with the organization: that would read a
 	// teammate's calendar as the member's.
@@ -123,7 +141,7 @@ async function collectUnclaimedCalendarEvidence(params: {
 		params.organizationId,
 	);
 	if (!own) {
-		return [];
+		return { evidence: [], read: null };
 	}
 
 	let events: CalendarTimeEvidenceEvent[];
@@ -142,7 +160,7 @@ async function collectUnclaimedCalendarEvidence(params: {
 				detail: message,
 			},
 		);
-		return [];
+		return { evidence: [], read: false };
 	}
 
 	const meetings = qualifyCalendarMeetings({
@@ -150,12 +168,17 @@ async function collectUnclaimedCalendarEvidence(params: {
 		linkedMeetings,
 		from: params.from,
 		to: params.to,
+		now: new Date(),
 	});
 	if (meetings.length === 0) {
-		return [];
+		return { evidence: [], read: true };
 	}
 	const starts = meetings.map((meeting) => meeting.startAt.getTime());
-	const ends = meetings.map((meeting) => meeting.endAt.getTime());
+	const ends = meetings.map(
+		(meeting) =>
+			meeting.endAt?.getTime() ??
+			meeting.startAt.getTime() + CALENDAR_OCCURRENCE_TOLERANCE_MS,
+	);
 	const earliest = new Date(
 		Math.min(...starts) - CALENDAR_OCCURRENCE_TOLERANCE_MS,
 	);
@@ -181,10 +204,17 @@ async function collectUnclaimedCalendarEvidence(params: {
 		}),
 	]);
 
-	return filterUnclaimedTimeEvidence(
-		params.userId,
-		buildCalendarTimeEvidence({ meetings, autoSessions, manualSessions }),
-	);
+	return {
+		evidence: await filterUnclaimedTimeEvidence(
+			params.userId,
+			buildCalendarTimeEvidence({
+				meetings,
+				autoSessions,
+				manualSessions,
+			}),
+		),
+		read: true,
+	};
 }
 
 export async function collectTimeSuggestionCandidatesActivity(
@@ -221,7 +251,15 @@ export async function collectTimeSuggestionCandidatesActivity(
 			toDate: input.toDate,
 		}),
 	]);
-	const evidence = [...stored, ...calendar];
+	if (input.runId && calendar.read !== null) {
+		await setTimeSuggestionRunCalendarUnavailable({
+			runId: input.runId,
+			organizationId: input.organizationId,
+			userId: input.userId,
+			calendarUnavailable: !calendar.read,
+		});
+	}
+	const evidence = [...stored, ...calendar.evidence];
 	if (evidence.length === 0) {
 		return [];
 	}
@@ -270,6 +308,7 @@ export async function collectTimeSuggestionCandidatesActivity(
 					occurredAt: item.occurredAt.toISOString(),
 					startAt: item.startAt?.toISOString() ?? null,
 					endAt: item.endAt?.toISOString() ?? null,
+					linkedMeetingId: item.linkedMeetingId,
 				})),
 			};
 		});

@@ -5,7 +5,8 @@
  * member's own calendar, which is read there and never stored; see
  * `time-evidence.ts` for what each source means.
  *
- * Only ids, project ids and times are read.
+ * Only ids, project ids and times are read for collection. The suggestion
+ * list alone reads a linked series' subject, to name a meeting to the member.
  */
 
 import { db } from "../../client";
@@ -100,5 +101,33 @@ export async function listMemberManualMeetingSessions(params: {
 		},
 		select: { id: true, projectId: true, joinedAt: true },
 		orderBy: { joinedAt: "asc" },
+	});
+}
+
+/**
+ * The subjects of the linked Teams series `ids` in the organization, with the
+ * project each is linked to. The subject is the one the project's meetings
+ * page shows its members; the caller keeps a subject only for a suggestion on
+ * that same project. A series without a subject is left out.
+ */
+export async function listLinkedMeetingSubjects(params: {
+	organizationId: string;
+	ids: readonly string[];
+}): Promise<{ id: string; projectId: string; subject: string }[]> {
+	if (params.ids.length === 0) {
+		return [];
+	}
+	const rows = await db.projectLinkedMeeting.findMany({
+		where: {
+			id: { in: [...params.ids] },
+			project: { organizationId: params.organizationId },
+			source: "TEAMS",
+			subject: { not: null },
+		},
+		select: { id: true, projectId: true, subject: true },
+	});
+	return rows.flatMap(({ id, projectId, subject }) => {
+		const text = subject?.trim();
+		return text ? [{ id, projectId, subject: text }] : [];
 	});
 }

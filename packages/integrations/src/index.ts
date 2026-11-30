@@ -5,6 +5,7 @@
  * Used by both API layer and Temporal activities.
  */
 
+export * from "./bitbucket-credential";
 // Channel abstraction (Slice 5a) — uniform interface across Telegram, ...
 // Side-effect import below also registers built-in adapters.
 export * from "./channels/index";

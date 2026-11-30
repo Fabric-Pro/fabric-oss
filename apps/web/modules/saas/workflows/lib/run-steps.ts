@@ -7,6 +7,7 @@
 type StepRunStatus = "PENDING" | "RUNNING" | "COMPLETED" | "FAILED" | "SKIPPED";
 
 export interface StepRun {
+	nodeType?: string;
 	status: StepRunStatus;
 	duration: number | null;
 	output: unknown;
@@ -16,11 +17,13 @@ export interface StepRun {
 /** The run being viewed on the canvas. */
 export interface ViewedRun {
 	shortId: string;
+	outputStatus: "loading" | "ready" | "unavailable";
 	steps: ReadonlyMap<string, StepRun>;
 }
 
 interface StepLog {
 	nodeId: string;
+	nodeType?: string;
 	status: string;
 	duration?: number | null;
 	output?: unknown;
@@ -43,12 +46,11 @@ function toStepStatus(status: string): StepRunStatus {
  * One entry per node. Logs arrive oldest first, so a node that ran more than
  * once is shown with its latest attempt.
  */
-export function buildStepRuns(
-	logs: ReadonlyArray<StepLog>,
-): Map<string, StepRun> {
+function buildStepRuns(logs: ReadonlyArray<StepLog>): Map<string, StepRun> {
 	const steps = new Map<string, StepRun>();
 	for (const log of logs) {
 		steps.set(log.nodeId, {
+			nodeType: log.nodeType,
 			status: toStepStatus(log.status),
 			duration: log.duration ?? null,
 			output: log.output ?? null,
@@ -56,6 +58,24 @@ export function buildStepRuns(
 		});
 	}
 	return steps;
+}
+
+export function buildViewedRun(
+	executionId: string,
+	execution: { id: string; logs: ReadonlyArray<StepLog> } | undefined,
+	loadFailed: boolean,
+): ViewedRun {
+	const loadedExecution =
+		execution?.id === executionId ? execution : undefined;
+	return {
+		shortId: shortRunId(executionId),
+		outputStatus: loadedExecution
+			? "ready"
+			: loadFailed
+				? "unavailable"
+				: "loading",
+		steps: buildStepRuns(loadedExecution?.logs ?? []),
+	};
 }
 
 /** The first characters of a run id, enough to tell runs apart in a list. */

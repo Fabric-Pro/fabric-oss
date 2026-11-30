@@ -127,6 +127,12 @@ export const AI_FEATURE_KEYS = [
 	/** Query embeddings that retrieve from the knowledge indexes (RAG, search). */
 	"knowledge-search",
 	/**
+	 * The model turns of the roadmap's AI search thread. Its candidate
+	 * ranking embeddings stay under `knowledge-search`, like the one-shot
+	 * semantic search they share.
+	 */
+	"roadmap-search",
+	/**
 	 * The decision pre-check judge: whether a document, backlog proposal or
 	 * channel proposal contradicts a decision the project already logged.
 	 */

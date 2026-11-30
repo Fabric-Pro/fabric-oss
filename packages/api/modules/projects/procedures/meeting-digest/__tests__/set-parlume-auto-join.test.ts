@@ -10,18 +10,29 @@ const { captured, mocks } = vi.hoisted(() => ({
 		isFeatureEnabled: vi.fn(),
 		findFirst: vi.fn(),
 		update: vi.fn(),
+		sessionUpdateMany: vi.fn(),
+		transaction: vi.fn(),
 		connection: vi.fn(),
 		readiness: vi.fn(),
+		isReady: vi.fn(
+			(readiness: { ready: boolean }, _mode: string) => readiness.ready,
+		),
+		refusal: vi.fn(
+			(_readiness: unknown, _mode: string) =>
+				"Parlume has no meeting bot configured. Add an Attendee API key in Settings → Meeting assistant.",
+		),
 		recordAudit: vi.fn(),
 	},
 }));
 
 vi.mock("@repo/database", () => ({
 	db: {
+		$transaction: mocks.transaction,
 		projectLinkedMeeting: {
 			findFirst: mocks.findFirst,
 			update: mocks.update,
 		},
+		parlumeMeetingSession: { updateMany: mocks.sessionUpdateMany },
 	},
 	isFeatureEnabled: mocks.isFeatureEnabled,
 	resolveWorkflowIntegrationForProvider: mocks.connection,
@@ -60,12 +71,11 @@ vi.mock("../../parlume/sessions", () => ({
 
 vi.mock("../../../lib/parlume-readiness", () => ({
 	getParlumeReadiness: mocks.readiness,
-	isParlumeReady: (readiness: { ready: boolean }) => readiness.ready,
+	isParlumeReady: mocks.isReady,
 }));
 
 vi.mock("../../../lib/parlume-auto-join", () => ({
-	parlumeReadinessRefusal: () =>
-		"Parlume has no meeting bot configured. Add an Attendee API key in Settings → Meeting assistant.",
+	parlumeReadinessRefusal: mocks.refusal,
 }));
 
 const { PARLUME_AUTO_JOIN_MICROSOFT_REQUIRED, PARLUME_AUTO_JOIN_SYNC_STOPPED } =
@@ -84,6 +94,7 @@ const input = {
 	suggestionsEnabled: false,
 	// Not the default, so a dropped field shows.
 	suggestionAudience: "TEAM" as "MEETING" | "TEAM",
+	mode: undefined as "NOTES" | "LISTEN" | "VOICE" | undefined,
 };
 
 function run(overrides: Partial<typeof input> = {}) {
@@ -101,11 +112,25 @@ beforeEach(() => {
 		organizationId: "org-1",
 	});
 	mocks.isFeatureEnabled.mockResolvedValue(true);
-	mocks.findFirst.mockResolvedValue({ id: "lm-1", subject: "Weekly sync" });
+	mocks.findFirst.mockResolvedValue({
+		id: "lm-1",
+		subject: "Weekly sync",
+		deactivatedAt: null,
+		parlumeAutoJoin: false,
+	});
 	mocks.connection.mockResolvedValue({ id: "conn-1", credentials: "sealed" });
 	mocks.readiness.mockResolvedValue({ ready: true });
+	mocks.transaction.mockImplementation(
+		async (work: (tx: unknown) => Promise<unknown>) =>
+			work({
+				projectLinkedMeeting: { update: mocks.update },
+				parlumeMeetingSession: { updateMany: mocks.sessionUpdateMany },
+			}),
+	);
+	mocks.sessionUpdateMany.mockResolvedValue({ count: 0 });
 	mocks.update.mockImplementation(async ({ data }) => ({
 		parlumeAutoJoin: data.parlumeAutoJoin,
+		parlumeAutoJoinMode: data.parlumeAutoJoinMode ?? "VOICE",
 		parlumeAutoJoinToolsReadOnly: data.parlumeAutoJoinToolsReadOnly ?? true,
 		parlumeAutoJoinSuggestions: data.parlumeAutoJoinSuggestions ?? true,
 		parlumeAutoJoinSuggestionAudience:
@@ -119,9 +144,10 @@ describe("setParlumeAutoJoin", () => {
 	});
 
 	it("records the caller as the enabler and when, with the chosen mode and suggestions, and clears the last error", async () => {
-		await expect(run()).resolves.toEqual({
+		await expect(run({ mode: "LISTEN" })).resolves.toEqual({
 			linkedMeetingId: "lm-1",
 			enabled: true,
+			mode: "LISTEN",
 			toolsReadOnly: false,
 			suggestionsEnabled: false,
 			suggestionAudience: "TEAM",
@@ -135,11 +161,40 @@ describe("setParlumeAutoJoin", () => {
 				parlumeAutoJoinToolsReadOnly: false,
 				parlumeAutoJoinSuggestions: false,
 				parlumeAutoJoinSuggestionAudience: "TEAM",
+				parlumeAutoJoinMode: "LISTEN",
 				parlumeAutoJoinError: null,
 				parlumeAutoJoinErrorAt: null,
 			},
 			select: expect.any(Object),
 		});
+		// Turning a series on withdraws nothing.
+		expect(mocks.sessionUpdateMany).not.toHaveBeenCalled();
+	});
+
+	it("takes notes only when a series is turned on without a mode", async () => {
+		await run();
+
+		expect(mocks.update.mock.calls[0]?.[0].data).toMatchObject({
+			parlumeAutoJoin: true,
+			parlumeAutoJoinMode: "NOTES",
+		});
+	});
+
+	// A client that does not know about modes must not change a series that
+	// is already on.
+	it("leaves the mode of a series already on as it is when the caller does not send one", async () => {
+		mocks.findFirst.mockResolvedValue({
+			id: "lm-1",
+			subject: "Weekly sync",
+			deactivatedAt: null,
+			parlumeAutoJoin: true,
+		});
+
+		await run();
+
+		expect(mocks.update.mock.calls[0]?.[0].data).not.toHaveProperty(
+			"parlumeAutoJoinMode",
+		);
 	});
 
 	// A stale client that does not know about audiences must not turn a
@@ -205,6 +260,38 @@ describe("setParlumeAutoJoin", () => {
 		expect(mocks.update).not.toHaveBeenCalled();
 	});
 
+	// Only a mode that speaks needs a voice provider, so readiness is checked
+	// for the mode the series' joins will use.
+	it.each([
+		["notes when turning on without a mode", false, undefined, "NOTES"],
+		["the stored mode when already on", true, undefined, "LISTEN"],
+		["the mode the caller sends", true, "VOICE", "VOICE"],
+	] as const)(
+		"checks readiness for %s",
+		async (_label, alreadyOn, mode, checked) => {
+			mocks.findFirst.mockResolvedValue({
+				id: "lm-1",
+				subject: "Weekly sync",
+				deactivatedAt: null,
+				parlumeAutoJoin: alreadyOn,
+				parlumeAutoJoinMode: "LISTEN",
+			});
+			mocks.readiness.mockResolvedValue({ ready: false });
+
+			await expect(run({ mode })).rejects.toMatchObject({
+				code: "CONFLICT",
+			});
+			expect(mocks.isReady).toHaveBeenCalledWith(
+				{ ready: false },
+				checked,
+			);
+			expect(mocks.refusal).toHaveBeenCalledWith(
+				{ ready: false },
+				checked,
+			);
+		},
+	);
+
 	it("turns off without needing a connection or readiness", async () => {
 		mocks.connection.mockResolvedValue(null);
 		mocks.readiness.mockResolvedValue({ ready: false });
@@ -224,8 +311,53 @@ describe("setParlumeAutoJoin", () => {
 		);
 	});
 
+	it("withdraws the series: its automatic joins that have not asked for a bot yet end, in the same transaction", async () => {
+		const order: string[] = [];
+		mocks.update.mockImplementation(async ({ data }) => {
+			order.push("series");
+			return {
+				parlumeAutoJoin: data.parlumeAutoJoin,
+				parlumeAutoJoinMode: "VOICE",
+				parlumeAutoJoinToolsReadOnly: true,
+				parlumeAutoJoinSuggestions: true,
+				parlumeAutoJoinSuggestionAudience: "TEAM",
+			};
+		});
+		mocks.sessionUpdateMany.mockImplementation(async () => {
+			order.push("sessions");
+			return { count: 1 };
+		});
+
+		await run({ enabled: false });
+
+		expect(mocks.transaction).toHaveBeenCalledOnce();
+		// The series row is locked first, as an automatic join's start locks it.
+		expect(order).toEqual(["series", "sessions"]);
+		expect(mocks.sessionUpdateMany).toHaveBeenCalledWith({
+			where: {
+				linkedMeetingId: "lm-1",
+				trigger: "AUTO",
+				status: "PENDING",
+			},
+			data: {
+				status: "ENDED",
+				endReason: "SELECTION_WITHDRAWN",
+				endedAt: expect.any(Date),
+			},
+		});
+		expect(mocks.recordAudit).toHaveBeenCalledWith(
+			context,
+			expect.objectContaining({
+				metadata: expect.objectContaining({
+					enabled: false,
+					withdrawnSessions: 1,
+				}),
+			}),
+		);
+	});
+
 	it("audits the change on the series", async () => {
-		await run();
+		await run({ mode: "VOICE" });
 
 		expect(mocks.recordAudit).toHaveBeenCalledWith(context, {
 			action: "project.parlume.auto_join_changed",
@@ -239,6 +371,7 @@ describe("setParlumeAutoJoin", () => {
 			},
 			metadata: {
 				enabled: true,
+				mode: "VOICE",
 				toolsReadOnly: false,
 				suggestionsEnabled: false,
 				suggestionAudience: "TEAM",
@@ -252,7 +385,13 @@ describe("setParlumeAutoJoin", () => {
 		await expect(run()).rejects.toMatchObject({ code: "NOT_FOUND" });
 		expect(mocks.findFirst).toHaveBeenCalledWith({
 			where: { id: "lm-1", projectId: "project-1" },
-			select: { id: true, subject: true, deactivatedAt: true },
+			select: {
+				id: true,
+				subject: true,
+				deactivatedAt: true,
+				parlumeAutoJoin: true,
+				parlumeAutoJoinMode: true,
+			},
 		});
 	});
 

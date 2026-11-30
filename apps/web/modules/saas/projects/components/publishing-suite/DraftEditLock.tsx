@@ -1,10 +1,14 @@
 "use client";
 
+import type { ApiRouterClient } from "@repo/api/orpc/router";
 import { orpc } from "@shared/lib/orpc-query-utils";
 import { useMutation } from "@tanstack/react-query";
 import { Button } from "@ui/components/button";
 import { useEffect, useRef, useState } from "react";
-import type { PostType } from "./topic-shared";
+
+type LockPostType = Parameters<
+	ApiRouterClient["projects"]["publishingSuite"]["claimDraftLock"]
+>[0]["postType"];
 
 /**
  * Who else is in this draft, and a way to take it anyway.
@@ -33,7 +37,7 @@ export function useDraftEditLock({
 	projectId: string;
 	topicId: string;
 	organizationId: string | null;
-	postType: PostType;
+	postType: LockPostType;
 	canEdit: boolean;
 	/** No draft, nothing to claim. */
 	hasDraft: boolean;

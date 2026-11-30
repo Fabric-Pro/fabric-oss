@@ -153,6 +153,7 @@ function suggestion(
 		session: {
 			id: "session-1",
 			status: "ACTIVE",
+			mode: "VOICE",
 			confidential: false,
 			attendeeUserIds: [],
 			externalInvitees: false,
@@ -247,6 +248,22 @@ describe("Parlume suggestion buttons", () => {
 				code: "CONFLICT",
 			});
 			expect(mocks.readAloud).not.toHaveBeenCalled();
+		},
+	);
+
+	it.each(["NOTES", "LISTEN"])(
+		"says nothing from the page in a %s meeting, where Parlume does not speak",
+		async (mode) => {
+			mocks.suggestionFindFirst.mockResolvedValue(
+				suggestion({ session: { mode } }),
+			);
+
+			await expect(call("say")).rejects.toMatchObject({
+				code: "CONFLICT",
+				message: expect.stringContaining("does not speak"),
+			});
+			expect(mocks.readAloud).not.toHaveBeenCalled();
+			expect(mocks.recordAudit).not.toHaveBeenCalled();
 		},
 	);
 

@@ -222,8 +222,8 @@ export const ATTACHMENT_ACCEPT_ATTR: string = Object.keys(EXTENSION_MIME)
 
 /**
  * Narrowed allowlist for the feature-creation attachment flow (#1702 v1):
- * reference documents — .docx, .md, .txt, .xlsx — plus .excalidraw diagrams
- * (#1942). This is a client-flow UX guardrail; the server stays authoritative
+ * reference documents — .pdf, .docx, .md, .txt, .xlsx — plus .excalidraw
+ * diagrams (#1942). This is a client-flow UX guardrail; the server stays authoritative
  * against DEFAULT_ATTACHMENT_MIME_ALLOWLIST, so a type outside this set is still
  * rejected server-side even if it slips past.
  *
@@ -232,6 +232,7 @@ export const ATTACHMENT_ACCEPT_ATTR: string = Object.keys(EXTENSION_MIME)
  * OOXML, not BIFF, so it would attach but never extract.
  */
 export const TEXT_ATTACHMENT_MIME_ALLOWLIST: readonly string[] = [
+	"application/pdf",
 	"application/vnd.openxmlformats-officedocument.wordprocessingml.document",
 	"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 	"text/markdown",
@@ -239,8 +240,9 @@ export const TEXT_ATTACHMENT_MIME_ALLOWLIST: readonly string[] = [
 	EXCALIDRAW_MIME,
 ];
 
-/** `accept` value for the create-flow attachment picker: .docx, .xlsx, .md, .txt, .excalidraw. */
-export const TEXT_ATTACHMENT_ACCEPT_ATTR = ".docx,.xlsx,.md,.txt,.excalidraw";
+/** `accept` value for the create-flow attachment picker: .pdf, .docx, .xlsx, .md, .txt, .excalidraw. */
+export const TEXT_ATTACHMENT_ACCEPT_ATTR =
+	".pdf,.docx,.xlsx,.md,.txt,.excalidraw";
 
 /** Attachment designation: LOCKED (Asset, protected) vs UNLOCKED (Context only). */
 export type StoryAttachmentDesignation = "LOCKED" | "UNLOCKED";

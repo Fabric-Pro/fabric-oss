@@ -205,11 +205,12 @@ kubectl logs -n fabric deploy/web --previous --tail=200   # if the current pod h
 | `Missing environment variable: ANTHROPIC_API_KEY` / similar | ExternalSecret not synced | See §5 |
 | `connect ECONNREFUSED` to RDS endpoint | RDS SG not allowing EKS SG, or `DATABASE_URL` malformed | Verify the RDS SG allows ingress from `module.eks.node_security_group_id` on 5432 (NOT the cluster/control-plane SG — pods egress from the node ENIs). Check `kubectl get secret fabric-app-secrets -n fabric -o json \| jq '.data.DATABASE_URL \| @base64d'` looks right. |
 | `Error: P1001: Can't reach database server` | Same as above, Prisma-specific | Same fix. |
-| `no pg_hba.conf entry for host ..., no encryption` (SQLSTATE 28000) | The connection went out without TLS; RDS rejects that | `DATABASE_URL` should carry `sslmode=verify-full&sslrootcert=/etc/fabric/rds/global-bundle.pem` (see `ENVIRONMENT-VARIABLES.md` §3.1). The chart's `PGSSLMODE=no-verify` only covers a URL with no `sslmode`. |
-| `[security] Refusing to start: production DATABASE_URL must require TLS` | The database secret predates the verify-full URLs (`?schema=public` only) | Update `DATABASE_URL` / `DIRECT_URL` / `WORKER_DATABASE_URL` to the §3.1 forms, then `helm upgrade`. |
+| `no pg_hba.conf entry for host ..., no encryption` (SQLSTATE 28000) | The connection went out without TLS; RDS rejects that | `DATABASE_URL` should carry `sslmode=verify-full&sslrootcert=/etc/fabric/rds/global-bundle.pem` (see `ENVIRONMENT-VARIABLES.md` §3.1). |
+| `DATABASE_URL is not set` | The application received no database URL | Populate `DATABASE_URL` or the dedicated worker's `WORKER_DATABASE_URL`. Check the key names and Secret sync in §5. |
+| `[security] Refusing to start: production DATABASE_URL must require TLS` | The application URL lacks a required TLS mode | Update `DATABASE_URL` or `WORKER_DATABASE_URL` to the runtime form in `ENVIRONMENT-VARIABLES.md` §3.1, then follow §5.3 before upgrading. |
 | `unable to verify the first certificate` / `self-signed certificate in certificate chain` / `P1011: Error opening a TLS connection` | The RDS CA bundle is not mounted, or the URL points at a different path | Check the pod mounts `fabric-rds-ca` at `/etc/fabric/rds` (`kubectl get configmap fabric-rds-ca -n fabric`) and that the URL's `sslrootcert` / `sslcert` path is `/etc/fabric/rds/global-bundle.pem`. |
 | `Invalid better-auth secret` | `BETTER_AUTH_SECRET` is empty | The `auth` Secrets Manager group is empty or doesn't have that key. Re-run the `put-secret-value` for that group. |
-| `Cannot find module @repo/database` | Migrate Job ran the wrong image | The migrate Job must use the `temporal-worker` image (it ships the workspace). Check `kubectl get job/fabric-migrate-XXX -n fabric -o yaml` — the container image. |
+| `Cannot find module @repo/database` | Migrate Job ran the wrong image | The migrate Job must use the `temporal-worker` image (it ships the workspace). Check the container image in the rendered migrate Job manifest. |
 | Pod log mentions `wrong tag/digest` | `global.imageTag` mismatch | Confirm CI's `$CI_COMMIT_SHA` and the helm release's resolved tag match. |
 
 > **temporal-worker has no readiness probe** (only a `pgrep` liveness check) — a bad Temporal Cloud connection can crash-loop silently while `helm --wait` and smoke tests still report success. Always check `kubectl logs -n fabric deploy/temporal-worker` after a deploy. The worker reads the API key from env var `TEMPORAL_CLOUD_API_KEY` (`packages/temporal/src/client.ts:21`); a wrong/empty value is a common cause.
@@ -240,29 +241,39 @@ Events:
 - Scale the node group via `aws eks update-nodegroup-config` (or edit the EKS module's `desired_size`).
 - Add Karpenter / Cluster Autoscaler (not in MVP).
 
-### 2.4 Migrate Job init container failed
+### 2.4 Migrate hook failed
 
-**Symptom.** The pre-upgrade hook Job fails:
+Helm reports a hook failure before applying the release workloads. The chart's
+`hook-failed` policy removes a failed migration Job and its pod, so
+`kubectl logs` might already be unavailable. Use cluster logs if the pod output
+was collected. On a fresh install, Helm applies the chart's log collector
+after the migration hook when the collector is enabled.
 
-```
-$ kubectl get jobs -n fabric
-NAME                COMPLETIONS   DURATION   AGE
-fabric-migrate-XXX  0/1           45s        45s
-```
-
-`helm upgrade --atomic` then rolls back the entire release.
-
-**Diagnosis.**
+From the chart checkout, run the packaged guard with Node.js 24 and the same
+URLs supplied by the migration Secret. This checks the URL settings without
+connecting to the database. Bash reads the values without echo and the
+subshell keeps them out of shell history and command arguments.
 
 ```bash
-kubectl logs -n fabric job/fabric-migrate-XXX
+(
+  IFS= read -rs -p 'DATABASE_URL: ' DATABASE_URL
+  printf '\n'
+  IFS= read -rs -p 'DIRECT_URL: ' DIRECT_URL
+  printf '\n'
+  export DATABASE_URL DIRECT_URL
+  node deploy/helm/fabric/files/check-database-tls.cjs --migrate
+)
 ```
 
-**Common causes & fixes.**
+For the seed Job, run the same script without `--migrate` and supply the
+`DATABASE_URL` that seed receives from `fabric-app-secrets`.
 
-| Log signature | Cause | Fix |
+| Message | Cause | Fix |
 |---|---|---|
-| `Environment variable not found: DATABASE_URL` | `aws_secretsmanager_secret_version.database` didn't apply | `terraform apply -target=aws_secretsmanager_secret_version.database` |
+| `pre-upgrade hooks failed` or `failed pre-install` for `fabric-migrate-…` | The migration hook failed. Helm's message can omit the guard's reason. | Run the preflight above. If it passes, check cluster logs or events for a Prisma or pod scheduling error. |
+| `Fabric database: DATABASE_URL is not set` or `Fabric database: DIRECT_URL is not set` | The database Secret was present but the key was absent or empty | Populate both keys in the source database secret or in the operator-managed `fabric-migrate-secrets` Secret. For AWS, check that `aws_secretsmanager_secret_version.database` populated the source. If the Kubernetes Secret itself is missing, the container cannot start. Check pod events and ExternalSecret status. |
+| `Fabric database TLS: update DATABASE_URL` or `Fabric database TLS: update DIRECT_URL` | The URL failed the job's TLS check | Set the RDS options from `ENVIRONMENT-VARIABLES.md` §3.1, rerun the preflight, and follow §5.3 before retrying the upgrade. |
+| `Fabric database TLS: unset NODE_TLS_REJECT_UNAUTHORIZED` | Node certificate verification is disabled for the job | Remove the setting from the job environment or set it to `1`, then rerun the preflight. |
 | `Error: P3009: migrate found failed migrations in the target database` | Previous failed migration left the DB in a bad state | `kubectl exec -it deploy/temporal-worker -n fabric -- pnpm --filter @repo/database exec prisma migrate resolve --rolled-back <name> --schema=./prisma/schema.prisma` then re-deploy |
 | `Schema engine error: column does not exist` | A migration assumes a column from a later migration | Migrations were applied out of order. `prisma migrate status` to inspect, then `migrate resolve` selectively. |
 | `Connection terminated unexpectedly` | DB is mid-failover (multi-AZ) or restart | Wait 60s, re-run the deploy. |
@@ -280,20 +291,17 @@ Error: UPGRADE FAILED: release fabric failed, and has been rolled back due to at
   timed out waiting for the condition
 ```
 
-**What happened.** `--atomic` deletes the new ReplicaSets and reverts to the previous release. The pods that *did* run during the failed upgrade are still in the cluster's history — you can still inspect them.
-
-**Diagnosis.**
+**What happened.** Helm reverts the release manifests to the previous revision.
+Pods from the failed rollout may already have been removed. Check recent events:
 
 ```bash
-# Pods are GONE (rolled back), but events are still there for ~1 hour
 kubectl get events -n fabric --sort-by=.lastTimestamp | tail -30
-
-# Or look at the failed Job (migrate hook) which is preserved
-kubectl get jobs -n fabric
-kubectl logs job/fabric-migrate-XXX -n fabric
 ```
 
-**Fix.** Find the reason a pod went unhealthy (or a Job failed), fix it, push, retry the deploy.
+If Helm reports a migration hook failure, follow the
+[database URL preflight](#24-migrate-hook-failed). Helm may have removed the Job.
+For a rollout failure, use the events and any retained pod logs to identify the
+cause before retrying.
 
 ### 3.2 Finding the last good revision
 
@@ -495,13 +503,25 @@ kubectl rollout restart deployment/web -n fabric
 
 ### 5.3 Force a re-sync
 
-The `refreshInterval` in `values.yaml` defaults to `1h`. After an out-of-band edit (CLI `put-secret-value`), you can either wait for the interval, restart the controller, or annotate the ExternalSecret:
+The default refresh interval is `1h`. After updating the database values in
+Secrets Manager, record each relevant ExternalSecret's `.status.refreshTime`
+and request an immediate sync before running `helm upgrade`:
 
 ```bash
-kubectl annotate externalsecret/fabric-app-secrets force-sync=$(date +%s) -n fabric --overwrite
+kubectl annotate externalsecret/fabric-app-secrets force-sync="$(date +%s)" -n fabric --overwrite
+# Run this only if temporalWorker.bypassRlsRole is enabled:
+kubectl annotate externalsecret/fabric-worker-secrets force-sync="$(date +%s)" -n fabric --overwrite
 ```
 
-The annotation change triggers an immediate reconcile.
+Wait for each annotated ExternalSecret to report `Ready=True` and a newer refresh time. You can
+inspect both fields with `kubectl get externalsecret fabric-app-secrets -n fabric -o yaml`
+and repeat for the worker when applicable. A pod reads the Kubernetes Secret
+when its container starts. If the upgrade leaves an affected Deployment's
+pods in place, use `kubectl rollout restart deployment/<name> -n fabric` after
+the upgrade so its containers pick up the new values. If you manage the
+Secrets directly, update those Secrets before upgrading. With External Secrets
+Operator enabled, the migration hook creates its own ExternalSecret on each
+install or upgrade.
 
 ### 5.4 Secret has stale values after Terraform overwrites `fabric/dev/database`
 

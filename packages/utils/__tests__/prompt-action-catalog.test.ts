@@ -37,11 +37,13 @@ import { PUBLISHING_BLOG_POST_AGENT_KEY } from "../lib/publishing-blog-post-prom
 import { PUBLISHING_CASE_STUDY_AGENT_KEY } from "../lib/publishing-case-study-prompt";
 import { PUBLISHING_LINKEDIN_POST_AGENT_KEY } from "../lib/publishing-linkedin-post-prompt";
 import { PUBLISHING_NEWSLETTER_BLURB_AGENT_KEY } from "../lib/publishing-newsletter-blurb-prompt";
+import { PUBLISHING_WALKTHROUGH_SCRIPT_AGENT_KEY } from "../lib/publishing-walkthrough-script";
 import { PUBLISHING_PLANNING_ANALYSIS_AGENT_KEY } from "../lib/publishing-planning-prompt";
 import { PUBLISHING_SHORT_POST_AGENT_KEY } from "../lib/publishing-short-post-prompt";
 import { PUBLISHING_STAKEHOLDER_EMAIL_AGENT_KEY } from "../lib/publishing-stakeholder-email-prompt";
 import { PUBLISHING_TOPIC_SUGGESTION_AGENT_KEY } from "../lib/publishing-suggestion-prompt";
 import { PUBLISHING_WEBINAR_SCRIPT_AGENT_KEY } from "../lib/publishing-webinar-script-prompt";
+import { ROADMAP_SEARCH_PROMPT_AGENT_KEY } from "../lib/roadmap-search-prompt";
 import { TIME_SUGGESTION_PROMPT_AGENT_KEY } from "../lib/time-suggestion-prompt";
 
 const actions = listPromptActions();
@@ -390,6 +392,7 @@ describe("Publishing Suite prompts (#1851, #1853, #1854)", () => {
 			PUBLISHING_STAKEHOLDER_EMAIL_AGENT_KEY,
 			PUBLISHING_WEBINAR_SCRIPT_AGENT_KEY,
 			PUBLISHING_NEWSLETTER_BLURB_AGENT_KEY,
+			PUBLISHING_WALKTHROUGH_SCRIPT_AGENT_KEY,
 		];
 		expect(new Set(keys).size).toBe(keys.length);
 	});
@@ -482,6 +485,32 @@ describe("Workspace Page Ask prompt", () => {
 		expect(
 			byId(promptActionId(PAGE_ASK_PROMPT_AGENT_KEY, "GENERAL", null)),
 		).toMatchObject({ featureType: "WORKSPACES" });
+	});
+});
+
+describe("Roadmap AI Search prompt", () => {
+	// A prompt the seed binds and the catalog omits is one nobody can find or
+	// re-bind from the UI.
+	it("is bindable from the prompt library under Roadmap", () => {
+		const target = findPromptAgentTarget(ROADMAP_SEARCH_PROMPT_AGENT_KEY);
+
+		expect(target?.label).toBe("Roadmap AI Search");
+		expect(target?.featureType).toBe("ROADMAP");
+	});
+
+	it("is bound for GENERAL with no story kind, where the service resolves it", () => {
+		expect(
+			findPromptAgentTarget(ROADMAP_SEARCH_PROMPT_AGENT_KEY)?.actions,
+		).toEqual([{ documentType: "GENERAL", storyKind: null }]);
+		expect(
+			byId(
+				promptActionId(
+					ROADMAP_SEARCH_PROMPT_AGENT_KEY,
+					"GENERAL",
+					null,
+				),
+			),
+		).toMatchObject({ featureType: "ROADMAP" });
 	});
 });
 

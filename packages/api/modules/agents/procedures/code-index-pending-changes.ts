@@ -94,7 +94,7 @@ export const getCodeIndexPendingChanges = tenantProtectedProcedure
 				azureOrganization: true,
 			},
 		});
-		if (!integration) {
+		if (!integration || integration.provider === "BITBUCKET") {
 			return UNKNOWN;
 		}
 
@@ -112,7 +112,7 @@ export const getCodeIndexPendingChanges = tenantProtectedProcedure
 		// helper never throws — a force-pushed-away base or transient API error
 		// degrades to `status: "unknown"`.
 		const compare = await compareIndexedCommitToHead({
-			repo: integration,
+			repo: { ...integration, provider: integration.provider },
 			token,
 			base: index.commitSha,
 			head: index.branch,

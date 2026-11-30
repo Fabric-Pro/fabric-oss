@@ -26,6 +26,7 @@ describe("toParlumeAutoJoinState", () => {
 	const row = {
 		deactivatedAt: null,
 		parlumeAutoJoin: true,
+		parlumeAutoJoinMode: "LISTEN" as const,
 		parlumeAutoJoinToolsReadOnly: false,
 		parlumeAutoJoinSuggestions: true,
 		parlumeAutoJoinSuggestionAudience: "TEAM" as const,
@@ -33,11 +34,13 @@ describe("toParlumeAutoJoinState", () => {
 		parlumeAutoJoinErrorAt: new Date("2026-10-27T09:00:00Z"),
 		parlumeAutoJoinUser: { id: "user-1", name: "Dev Example" },
 		parlumeAutoJoinEnabledAt: new Date("2026-10-20T08:00:00Z"),
+		parlumeSessions: [],
 	};
 
 	it("names who turned auto-join on and when, and carries its last error", () => {
 		expect(toParlumeAutoJoinState(row)).toEqual({
 			enabled: true,
+			mode: "LISTEN",
 			toolsReadOnly: false,
 			suggestionsEnabled: true,
 			suggestionAudience: "TEAM",
@@ -46,6 +49,38 @@ describe("toParlumeAutoJoinState", () => {
 			error: "Reconnect Microsoft in Settings → Integrations.",
 			errorAt: new Date("2026-10-27T09:00:00Z"),
 			syncStopped: false,
+			lastAttempt: null,
+		});
+	});
+
+	// Selected and attended are separate facts: a series turned off still
+	// shows what became of its last join.
+	it("reports the series' latest session apart from whether it is selected", () => {
+		const state = toParlumeAutoJoinState({
+			...row,
+			parlumeAutoJoin: false,
+			parlumeSessions: [
+				{
+					id: "session-2",
+					trigger: "AUTO",
+					status: "ENDED",
+					endReason: "SELECTION_WITHDRAWN",
+					occurrenceStart: new Date("2026-10-28T09:00:00Z"),
+					createdAt: new Date("2026-10-28T08:59:00Z"),
+					joinedAt: null,
+				},
+			],
+		});
+
+		expect(state.enabled).toBe(false);
+		expect(state.lastAttempt).toEqual({
+			sessionId: "session-2",
+			trigger: "AUTO",
+			status: "ENDED",
+			endReason: "SELECTION_WITHDRAWN",
+			occurrenceStart: new Date("2026-10-28T09:00:00Z"),
+			createdAt: new Date("2026-10-28T08:59:00Z"),
+			joinedAt: null,
 		});
 	});
 

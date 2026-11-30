@@ -38,6 +38,44 @@ import {
 // Resolved from the vitest root (`apps/web`) rather than from `import.meta.url`,
 // which this runner does not give as a file URL.
 const GATEWAY_DIRECTORY = "modules/saas/mcp/lib/gateway";
+const PUBLISHING_FAMILY_SOURCE = readFileSync(
+	resolve(process.cwd(), GATEWAY_DIRECTORY, "tools/publishing-tools.ts"),
+	"utf8",
+);
+const PUBLISHING_HANDLER_BODY =
+	PUBLISHING_FAMILY_SOURCE.match(
+		/function handler\(write: boolean\): PlatformToolHandler \{([\s\S]*?)\n\t\}\n\treturn toolFamily/,
+	)?.[1] ?? "";
+const PUBLISHING_TOOLS = [
+	"fabric_read_publishing_topic",
+	"fabric_update_publishing_topic",
+] as const;
+
+const IMPLEMENTATION_FAMILY_SOURCE = readFileSync(
+	resolve(
+		process.cwd(),
+		GATEWAY_DIRECTORY,
+		"tools/implementation-candidate-tools.ts",
+	),
+	"utf8",
+);
+const IMPLEMENTATION_HANDLERS = [
+	["fabric_list_implementation_candidates", "listImplementationCandidates"],
+	[
+		"fabric_dismiss_implementation_candidate",
+		"dismissImplementationCandidate",
+	],
+].map(([tool, command]) => ({
+	tool,
+	command,
+	body:
+		IMPLEMENTATION_FAMILY_SOURCE.match(
+			new RegExp(
+				`handlers\\.set\\(\\s*"${tool}",\\s*async \\(args, session\\) => \\{([\\s\\S]*?)\\n\\t\\t\\},`,
+			),
+		)?.[1] ?? "",
+}));
+
 const PM_FAMILY_SOURCE = readFileSync(
 	resolve(process.cwd(), GATEWAY_DIRECTORY, "tools/project-pm-tools.ts"),
 	"utf8",
@@ -113,6 +151,20 @@ const CONTEXT_SELECTION_HANDLER_BODY =
 		/const handler: PlatformToolHandler = async \(args, session\) => \{([\s\S]*?)\n\t\};/,
 	)?.[1] ?? "";
 const CONTEXT_SELECTION_TOOLS = ["fabric_assemble_project_context"] as const;
+
+const DASHBOARD_PILOT_FAMILY_SOURCE = readFileSync(
+	resolve(process.cwd(), GATEWAY_DIRECTORY, "tools/dashboard-pilot-tools.ts"),
+	"utf8",
+);
+const DASHBOARD_PILOT_HANDLER_BODY =
+	DASHBOARD_PILOT_FAMILY_SOURCE.match(
+		/function handler\([\s\S]*?\): PlatformToolHandler \{([\s\S]*?)\n\t\}\n\treturn toolFamily/,
+	)?.[1] ?? "";
+const DASHBOARD_PILOT_TOOLS = [
+	"fabric_get_project_dashboard_status",
+	"fabric_draft_project_dashboard_summary",
+	"fabric_draft_project_dashboard",
+] as const;
 
 const WORKSPACE_DOCUMENT_LINK_FAMILY_SOURCE = readFileSync(
 	resolve(
@@ -383,6 +435,10 @@ function handlerBodies(): Array<{ name: string; body: string }> {
 			name: handlerOf(tool),
 			body: CONTEXT_SELECTION_HANDLER_BODY,
 		})),
+		...DASHBOARD_PILOT_TOOLS.map((tool) => ({
+			name: handlerOf(tool),
+			body: DASHBOARD_PILOT_HANDLER_BODY,
+		})),
 		...WORKSPACE_DOCUMENT_LINK_TOOLS.map((tool) => ({
 			name: handlerOf(tool),
 			body: WORKSPACE_DOCUMENT_LINK_HANDLER_BODY,
@@ -399,6 +455,41 @@ const isWrite = (name: string) =>
 	WRITE_PREFIXES.some((prefix) => name.startsWith(prefix));
 
 describe("platform tool authorization coverage", () => {
+	it("holds private dashboard operations behind the current project and caller boundary", () => {
+		const platform = readFileSync(SOURCES[0], "utf8");
+		expect(platform).toMatch(
+			/const DASHBOARD_PILOT_TOOLS = createDashboardPilotTools\(\s*resolveGatewayProjectReadAccess,?\s*\);/,
+		);
+		expect(DASHBOARD_PILOT_HANDLER_BODY.length).toBeGreaterThan(100);
+		expect(DASHBOARD_PILOT_HANDLER_BODY).toContain(
+			"dashboardPilotSessionAllowed(session, projectId)",
+		);
+		const policy = readFileSync(
+			resolve(
+				process.cwd(),
+				GATEWAY_DIRECTORY,
+				"tools/dashboard-pilot-policy.ts",
+			),
+			"utf8",
+		);
+		expect(policy).toContain("sessionMayReachProject(session, projectId)");
+		expect(policy).toContain('session.credential === "session"');
+		expect(policy).toContain('session.credential === "oauth"');
+		expect(policy).toContain("session.projectId === projectId");
+		expect(policy).toContain('session.scopes.includes("dashboard:read")');
+		const gate = DASHBOARD_PILOT_HANDLER_BODY.indexOf(
+			"await authorize(projectId, session)",
+		);
+		expect(gate).toBeGreaterThan(-1);
+		for (const command of [
+			"generateDashboardPilotDraft",
+			"getDashboardPilotStatus",
+		]) {
+			expect(
+				DASHBOARD_PILOT_HANDLER_BODY.indexOf(`commands.${command}(`),
+			).toBeGreaterThan(gate);
+		}
+	});
 	it("wires both context-quality handlers through the canonical project guard before source/scoring access", () => {
 		const platform = readFileSync(SOURCES[0], "utf8");
 		expect(platform).toMatch(
@@ -710,6 +801,48 @@ describe("platform tools classified for a project-bound session", () => {
 	const hidden: readonly string[] = PROJECT_BOUND_HIDDEN_TOOL_NAMES;
 	const defined = PLATFORM_TOOL_DEFINITIONS.map((tool) => tool.name);
 
+	it("wires publishing and implementation review through project authorization", () => {
+		const platform = readFileSync(SOURCES[0], "utf8");
+		expect(platform).toMatch(
+			/createPublishingTools\(\s*resolveGatewayProjectWriteAccessWithHost,?\s*\)/,
+		);
+		expect(platform).toMatch(
+			/createImplementationCandidateTools\(\s*resolveGatewayProjectReadAccess,/,
+		);
+		expect(PUBLISHING_FAMILY_SOURCE).toMatch(
+			/\[READ_TOOL, handler\(false\)\]/,
+		);
+		expect(PUBLISHING_FAMILY_SOURCE).toMatch(
+			/\[WRITE_TOOL, handler\(true\)\]/,
+		);
+		expect(PUBLISHING_HANDLER_BODY).toMatch(
+			/await authorize\(\s*projectId,\s*session,\s*write \? "PUBLISHING_TOPIC_UPDATE" : "PUBLISHING_TOPIC_READ",?\s*\)/,
+		);
+		const publishingGate = PUBLISHING_HANDLER_BODY.indexOf(
+			'if (access.status !== "allowed" || !access.organizationId)',
+		);
+		expect(publishingGate).toBeGreaterThan(-1);
+		for (const command of [
+			"readPublishingAction",
+			"writePublishingAction",
+		]) {
+			const position = PUBLISHING_HANDLER_BODY.indexOf(
+				`await ${command}(`,
+			);
+			expect(position).toBeGreaterThan(publishingGate);
+		}
+		for (const { tool, command, body } of IMPLEMENTATION_HANDLERS) {
+			expect(body, tool).toContain(
+				"await authorize(parsed.data.projectId, session)",
+			);
+			const gate = body.indexOf("if (!project?.organizationId)");
+			expect(gate, tool).toBeGreaterThan(-1);
+			expect(body.indexOf(`await ${command}(`), tool).toBeGreaterThan(
+				gate,
+			);
+		}
+	});
+
 	it("classifies every platform tool as allowed or hidden", () => {
 		const unclassified = defined
 			.filter((name) => !allowed.includes(name) && !hidden.includes(name))
@@ -766,6 +899,12 @@ describe("platform tools classified for a project-bound session", () => {
 		const bodies = new Map(
 			handlerBodies().map(({ name, body }) => [name, body]),
 		);
+		for (const tool of PUBLISHING_TOOLS) {
+			bodies.set(handlerOf(tool), PUBLISHING_HANDLER_BODY);
+		}
+		for (const { tool, body } of IMPLEMENTATION_HANDLERS) {
+			bodies.set(handlerOf(tool), body);
+		}
 		// Handlers whose name is not the tool's in PascalCase.
 		const renamed = new Map([
 			["fabric_instruction_checks", "handleGetInstructionChecks"],

@@ -23,6 +23,7 @@
  * raw provider response bodies are never surfaced. The helper never throws.
  */
 
+import { BITBUCKET_API_BASE, bitbucketHeaders } from "./repository-address";
 import { parseAdoRepositoryUrl } from "./repository-branch";
 
 export type RepoAccessOutcome =
@@ -44,7 +45,7 @@ export interface RepoAccessResult {
 }
 
 export interface VerifyRepositoryAccessInput {
-	provider: "GITHUB" | "GITLAB" | "AZURE_DEVOPS";
+	provider: "GITHUB" | "GITLAB" | "AZURE_DEVOPS" | "BITBUCKET";
 	/** Decrypted access token or PAT (request-scoped, never logged). */
 	token: string;
 	/** Canonical repository URL — the ADO org/project come from it. */
@@ -52,6 +53,7 @@ export interface VerifyRepositoryAccessInput {
 	owner: string;
 	repo: string;
 	azureOrganization?: string | null;
+	email?: string | null;
 	/**
 	 * GitLab authenticates OAuth tokens with `Authorization: Bearer` and PATs
 	 * with `PRIVATE-TOKEN`; the wrong one reads as a rejected credential.
@@ -193,6 +195,32 @@ async function probeAzureDevOps(
 	return { outcome: accessFromStatus(response.status, response.headers) };
 }
 
+async function probeBitbucket(
+	input: VerifyRepositoryAccessInput,
+): Promise<RepoAccessResult> {
+	const email = input.email?.trim();
+	if (!email) {
+		return { outcome: "unauthorized" };
+	}
+	const url = `${BITBUCKET_API_BASE}/repositories/${encodeURIComponent(
+		input.owner,
+	)}/${encodeURIComponent(input.repo)}`;
+	const response = await fetch(url, {
+		headers: bitbucketHeaders({ email, token: input.token }),
+		signal: AbortSignal.timeout(5000),
+	});
+	if (response.ok) {
+		const body = (await response.json().catch(() => null)) as {
+			mainbranch?: { name?: string };
+		} | null;
+		return {
+			outcome: "accessible",
+			defaultBranch: body?.mainbranch?.name,
+		};
+	}
+	return { outcome: accessFromStatus(response.status, response.headers) };
+}
+
 /**
  * Probe whether `token` can read the repository at `owner`/`repo`. Never
  * throws — network and parse failures resolve as `"unreachable"`.
@@ -208,6 +236,8 @@ export async function verifyRepositoryAccess(
 				return await probeGitLab(input);
 			case "AZURE_DEVOPS":
 				return await probeAzureDevOps(input);
+			case "BITBUCKET":
+				return await probeBitbucket(input);
 			default:
 				return { outcome: "unreachable" };
 		}

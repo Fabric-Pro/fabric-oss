@@ -1,8 +1,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render as testingRender } from "@testing-library/react";
+import {
+	act,
+	fireEvent,
+	render as testingRender,
+	screen,
+} from "@testing-library/react";
 import type { ReactElement } from "react";
 import * as React from "react";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
 	action: null as null | {
@@ -14,6 +19,9 @@ const mocks = vi.hoisted(() => ({
 	loading: false,
 	extract: vi.fn(),
 	setState: vi.fn(),
+	ordinarySend: vi.fn(),
+	renderSidebar: false,
+	selectProjects: vi.fn<(projects: { id: string; name: string }[]) => void>(),
 }));
 vi.mock("@shared/lib/orpc-client", () => ({
 	orpcClient: { ai: { feedback: { confirmDraft: mocks.confirmDraft } } },
@@ -38,7 +46,66 @@ vi.mock("@copilotkit/react-core", () => ({
 		fake.renders++;
 	},
 }));
-vi.mock("@copilotkit/react-ui", () => ({ CopilotSidebar: () => null }));
+vi.mock("@copilotkit/react-ui", () => ({
+	CopilotSidebar: ({
+		Input,
+		Messages,
+	}: {
+		Input: React.ComponentType<{ inProgress: boolean; onSend: () => void }>;
+		Messages?: React.ComponentType;
+	}) =>
+		mocks.renderSidebar ? (
+			<>
+				<Input inProgress={false} onSend={mocks.ordinarySend} />
+				{Messages && <Messages />}
+			</>
+		) : null,
+}));
+vi.mock("@saas/auth/lib/session-context", async () => {
+	const { createContext } = await import("react");
+	return { SessionContext: createContext({ user: { id: "example-user" } }) };
+});
+vi.mock(
+	"@saas/agents/components/FabricChat/CrossProjectDraft",
+	async (importOriginal) => {
+		const actual =
+			await importOriginal<
+				typeof import("@saas/agents/components/FabricChat/CrossProjectDraft")
+			>();
+		return {
+			...actual,
+			useCrossProjectDraftSession: (
+				...args: Parameters<typeof actual.useCrossProjectDraftSession>
+			) => {
+				const session = actual.useCrossProjectDraftSession(...args);
+				mocks.selectProjects.mockImplementation(session.select);
+				return session;
+			},
+		};
+	},
+);
+vi.mock("@saas/agents/components/FabricChat/shared/ChatInput", () => ({
+	ChatInput: ({
+		value,
+		onChange,
+		onSend,
+	}: {
+		value: string;
+		onChange: (value: string) => void;
+		onSend: () => void;
+	}) => (
+		<>
+			<input
+				aria-label="Draft prompt"
+				value={value}
+				onChange={(event) => onChange(event.target.value)}
+			/>
+			<button type="button" onClick={onSend}>
+				Send draft
+			</button>
+		</>
+	),
+}));
 vi.mock("@tiptap/react", () => ({
 	useEditor: () => editor,
 	EditorContent: () => null,
@@ -62,7 +129,14 @@ vi.mock("@saas/agents/components/DocumentGeneratorHistoryDrawer", () => ({
 	DocumentGeneratorHistoryDrawer: () => null,
 }));
 vi.mock("@saas/shared/components/copilot/CopilotSidebarInput", () => ({
-	createCopilotSidebarInput: () => () => null,
+	createCopilotSidebarInput: () =>
+		function OrdinaryInput({ onSend }: { onSend: () => void }) {
+			return (
+				<button type="button" onClick={onSend}>
+					Send editor request
+				</button>
+			);
+		},
 }));
 vi.mock("@saas/shared/components/copilot/CopilotAssistantMessage", () => ({
 	CopilotAssistantMessageForDocumentGenerator: () => null,
@@ -135,9 +209,13 @@ beforeEach(() => {
 	fake.agent.state = {};
 	fake.renders = 0;
 	mocks.loading = true;
+	mocks.renderSidebar = false;
+	mocks.ordinarySend.mockClear();
+	mocks.setState.mockClear();
 	mocks.extract.mockReturnValue("");
 	editor.commands.setContent.mockClear();
 });
+afterEach(() => vi.unstubAllGlobals());
 it("ignores unrelated agent updates but applies document updates for a custom agent", () => {
 	render(<DocumentGeneratorEditor agentId="example-agent" />);
 	const before = fake.renders;
@@ -176,6 +254,58 @@ it("seeds an empty custom-agent run with document and attachment context", () =>
 			reasoningByTurn: {},
 		}),
 	);
+});
+
+it("uses the assistant sidebar for attributed drafts without sending to the editor agent", async () => {
+	mocks.loading = false;
+	mocks.renderSidebar = true;
+	const fetchDraft = vi.fn().mockResolvedValue(
+		Response.json({
+			text: "Read-only draft",
+			sources: [
+				{
+					projectId: "project-a",
+					projectName: "Alpha",
+					status: "available",
+				},
+			],
+		}),
+	);
+	vi.stubGlobal("fetch", fetchDraft);
+	render(<DocumentGeneratorEditor agentId="example-agent" />);
+	expect(
+		screen.getByRole("button", { name: "Send editor request" }),
+	).toBeTruthy();
+
+	act(() =>
+		mocks.selectProjects([
+			{ id: "project-a", name: "Alpha" },
+			{ id: "project-b", name: "Beta" },
+		]),
+	);
+	expect(
+		screen.queryByRole("button", { name: "Send editor request" }),
+	).toBeNull();
+	fireEvent.change(screen.getByRole("textbox", { name: "Draft prompt" }), {
+		target: { value: "Compare these projects" },
+	});
+	fireEvent.click(screen.getByRole("button", { name: "Send draft" }));
+
+	await screen.findByText("Read-only draft");
+	expect(screen.getByText("Alpha · Context included")).toBeTruthy();
+	expect(mocks.ordinarySend).not.toHaveBeenCalled();
+	expect(mocks.setState).not.toHaveBeenCalled();
+	expect(editor.commands.setContent).not.toHaveBeenCalled();
+
+	fireEvent.click(
+		screen.getByRole("button", { name: "Clear multi-project context" }),
+	);
+	fireEvent.click(
+		screen.getByRole("button", { name: "Send editor request" }),
+	);
+	expect(mocks.ordinarySend).toHaveBeenCalledOnce();
+	expect(fetchDraft).toHaveBeenCalledOnce();
+	expect(screen.queryByText("Read-only draft")).toBeNull();
 });
 
 function render(ui: ReactElement) {

@@ -102,6 +102,10 @@ export type {
 	RepoAccessVerdictFor,
 } from "./repository-access-status";
 export { integrationStatusForRepoAccess } from "./repository-access-status";
+export {
+	BITBUCKET_API_BASE,
+	bitbucketHeaders,
+} from "./repository-address";
 export type { RepositoryApiInput } from "./repository-api";
 export type {
 	ReadRepositoryBlobSizesInput,
@@ -172,7 +176,7 @@ export type {
 	ReadRepositoryFileResult,
 } from "./repository-file";
 export { readRepositoryFile } from "./repository-file";
-// GitHub / GitLab PAT validation (request-path helpers)
+// GitHub / GitLab / Bitbucket PAT validation (request-path helpers)
 export type {
 	GitHubTokenAccount,
 	ValidateRepoPatResult,
@@ -180,12 +184,14 @@ export type {
 export {
 	canGitHubTokenListRepositories,
 	readGitHubTokenAccount,
+	validateBitbucketToken,
 	validateGitHubPat,
 	validateGitLabPat,
 } from "./repository-pat";
 // Slack connector
 export {
 	listRepositoryPullRequests,
+	readGitHubPullRequestMerge,
 	type RepositoryPullRequest,
 } from "./repository-pull-requests";
 // Repository tree listing (request-path helper)

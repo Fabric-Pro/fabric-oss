@@ -224,7 +224,7 @@ describe("Microsoft document-folder adapter", () => {
 
 describe("documentFolderDriveAdapter", () => {
 	it("throws for a provider it has no adapter for", () => {
-		expect(() => documentFolderDriveAdapter("dropbox")).toThrow(
+		expect(() => documentFolderDriveAdapter("not-a-drive")).toThrow(
 			/No document-folder adapter/,
 		);
 		expect(() => documentFolderDriveAdapter("toString")).toThrow(
@@ -237,6 +237,7 @@ describe("documentFolderDriveAdapter", () => {
 			"onedrive",
 			"sharepoint",
 			"googledrive",
+			"dropbox",
 		];
 		expect(Object.keys(DOCUMENT_FOLDER_CONTEXT_PROVIDER).sort()).toEqual(
 			[...providers].sort(),

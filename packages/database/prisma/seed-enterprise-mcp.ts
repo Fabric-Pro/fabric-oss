@@ -246,23 +246,6 @@ export const enterpriseServers = [
 		eagerToolName: "create_view",
 		suppressOnEager: ["fabric_create_frame", "fabric_create_slideshow"],
 	},
-	{
-		key: "playwright",
-		name: "Playwright",
-		description:
-			"Automate browser testing and UI interactions. Run end-to-end tests against deployed environments using natural language.",
-		command:
-			"npx -y @playwright/mcp@0.0.76 --browser chromium --headless --no-sandbox --isolated",
-		transport: "STDIO" as const,
-		authMethods: ["NONE"] as ("NONE" | "API_KEY" | "OAUTH2")[],
-		iconUrl: "https://playwright.dev/img/playwright-logo.svg",
-		author: "Microsoft",
-		category: "QA & Testing",
-		tags: ["playwright", "testing", "e2e", "browser", "automation"],
-		isSystemProvided: true,
-		defaultEnabled: false,
-		isImplemented: true,
-	},
 ];
 
 async function seedEnterpriseMcpServers() {

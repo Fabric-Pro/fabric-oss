@@ -528,6 +528,7 @@ const FEATURE_LABELS: Record<string, string> = {
 	workflow: "Workflow model steps",
 	"knowledge-index": "Knowledge indexing (embeddings)",
 	"knowledge-search": "Knowledge search (embeddings)",
+	"roadmap-search": "Roadmap AI search",
 	"decision-precheck": "Decision pre-check",
 	// Embeddings recorded before their call sites named a feature carry no
 	// key, and they are usually the bulk of those rows. Naming them keeps the

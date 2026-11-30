@@ -7,7 +7,6 @@ import { join } from "node:path";
 import { after, before, describe, it, mock } from "node:test";
 import {
 	createStdioTransport,
-	redactUrlCredentials,
 	StdioRpcError,
 	StdioTransport,
 	stderrLogLevel,
@@ -20,7 +19,8 @@ import {
 	writePackageBin,
 } from "./launch-fixtures";
 
-const MEMORY_COMMAND = "npx -y @modelcontextprotocol/server-memory@1.0.0";
+const THINKING_COMMAND =
+	"npx -y @modelcontextprotocol/server-sequential-thinking@1.0.0";
 const GDRIVE_COMMAND = "npx -y @modelcontextprotocol/server-gdrive@2025.1.14";
 const ADO_COMMAND = "npx -y @azure-devops/mcp@2.8.0";
 let globalRoot: string;
@@ -38,12 +38,12 @@ after(async () => {
 async function startFixture(script: string, requestTimeoutMs?: number) {
 	await writePackageBin(
 		globalRoot,
-		"@modelcontextprotocol/server-memory",
+		"@modelcontextprotocol/server-sequential-thinking",
 		"1.0.0",
 		script,
 	);
 	return createStdioTransport({
-		command: MEMORY_COMMAND,
+		command: THINKING_COMMAND,
 		args: [],
 		requestTimeoutMs,
 	});
@@ -187,27 +187,6 @@ describe("StdioTransport unexpected exits (Fizzy #3457)", () => {
 	});
 });
 
-describe("redactUrlCredentials", () => {
-	it("masks the user and password of a URL argument", () => {
-		assert.equal(
-			redactUrlCredentials("postgresql://dev:hunter2@db.example.com/app"),
-			"postgresql://[REDACTED]@db.example.com/app",
-		);
-	});
-
-	it("leaves arguments without URL credentials alone", () => {
-		for (const arg of [
-			"-y",
-			"@modelcontextprotocol/server-postgres",
-			"postgresql://db.example.com/app",
-			"example-org",
-			"dev@example.com",
-		]) {
-			assert.equal(redactUrlCredentials(arg), arg);
-		}
-	});
-});
-
 describe("StdioTransport stderr logging", () => {
 	it("logs a JSON info startup line as info and keeps real failures as errors", async () => {
 		const startup = JSON.stringify({
@@ -310,12 +289,12 @@ describe("StdioTransport catalog launch", () => {
 					/is not available/,
 				],
 				[
-					{ command: MEMORY_COMMAND, args: ["example-org"] },
+					{ command: THINKING_COMMAND, args: ["example-org"] },
 					/does not accept command arguments/,
 				],
 				[
 					{
-						command: MEMORY_COMMAND,
+						command: THINKING_COMMAND,
 						args: [],
 						credentials: { PATH: "example" },
 					},
@@ -337,12 +316,12 @@ describe("StdioTransport catalog launch", () => {
 	it("refuses a second start while the first launch is being prepared", async () => {
 		await writePackageBin(
 			globalRoot,
-			"@modelcontextprotocol/server-memory",
+			"@modelcontextprotocol/server-sequential-thinking",
 			"1.0.0",
 			"setTimeout(() => process.exit(0), 300)",
 		);
 		const transport = new StdioTransport({
-			command: MEMORY_COMMAND,
+			command: THINKING_COMMAND,
 			args: [],
 		});
 		const first = transport.start();
@@ -359,7 +338,7 @@ describe("StdioTransport catalog launch", () => {
 
 	it("refuses to start a closed transport", async () => {
 		const transport = new StdioTransport({
-			command: MEMORY_COMMAND,
+			command: THINKING_COMMAND,
 			args: [],
 		});
 		await transport.close();
@@ -372,7 +351,7 @@ describe("StdioTransport catalog launch", () => {
 	it("does not spawn when the transport closes during launch preparation", async (t) => {
 		await writePackageBin(
 			globalRoot,
-			"@modelcontextprotocol/server-memory",
+			"@modelcontextprotocol/server-sequential-thinking",
 			"1.0.0",
 			"setInterval(() => {}, 1000)",
 		);
@@ -381,12 +360,15 @@ describe("StdioTransport catalog launch", () => {
 		});
 		try {
 			const transport = new StdioTransport({
-				command: MEMORY_COMMAND,
+				command: THINKING_COMMAND,
 				args: [],
 			});
 			const launched = transport.start();
 			await transport.close();
-			await assert.rejects(launched, /Transport closed during startup/);
+			await assert.rejects(launched, {
+				message: "Transport closed during startup",
+				code: "StartupTransportClosed",
+			});
 			assert.equal(spawn.mock.callCount(), 0);
 		} finally {
 			spawn.restore();

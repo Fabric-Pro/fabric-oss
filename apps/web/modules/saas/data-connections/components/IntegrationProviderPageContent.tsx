@@ -1,5 +1,12 @@
 "use client";
 
+import { getLinkableProviderInfo } from "@repo/api/modules/data-connections/lib/linkable-workflow-providers";
+import {
+	hasPermission,
+	Permissions,
+	resolveOrgPermissions,
+} from "@repo/permissions";
+
 import { useOrganizationContext } from "@saas/organizations/hooks/use-organization-context";
 import { useMonitoringFeatureFlag } from "@saas/shared/lib/use-monitoring-feature-flag";
 import { IntegrationBrandIcon } from "@saas/workflows/components/integrations/IntegrationBrandIcon";
@@ -28,12 +35,14 @@ import {
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
+import { useConnections } from "../hooks/useConnections";
 import { useProviderHealth } from "../hooks/useProviderHealth";
 import { mapDataConnectionProviderToActionProvider } from "../lib/action-provider-mapping";
 import {
 	GITLAB_STATUS_QUERY_KEY,
 	gitlabStatusQueryOptions,
 } from "../lib/gitlab-status-query";
+import { toFriendlyPermissionError } from "../lib/permission-error-copy";
 import { gitlabStateFromIntegrationList } from "../lib/provider-connection-state";
 import {
 	type DataConnectionProvider,
@@ -57,7 +66,7 @@ export function IntegrationProviderPageContent({
 	provider: DataConnectionProvider;
 	settingsBasePath: string;
 }) {
-	const { organizationId } = useOrganizationContext();
+	const { organizationId, userRole } = useOrganizationContext();
 	const metadata = getProviderMetadata(provider);
 	const actionProvider = mapDataConnectionProviderToActionProvider(provider);
 	const actionPlugin = actionProvider ? getIntegration(actionProvider) : null;
@@ -184,6 +193,50 @@ export function IntegrationProviderPageContent({
 	const hasActionConnection = isGitLab
 		? gitlabConnectionState === "connected"
 		: Boolean(actionIntegration?.hasCredentials);
+	const linkableProvider = getLinkableProviderInfo(provider);
+	const hasReusableAction = isGitLab
+		? hasActionConnection
+		: actionIntegrations?.some(
+				(integration) =>
+					integration.provider ===
+						linkableProvider?.workflowProvider &&
+					integration.credentialKeys.includes("access_token"),
+			);
+	const linkOrganizationId =
+		hasReusableAction &&
+		hasPermission(
+			resolveOrgPermissions(userRole),
+			Permissions.ORG_DATA_CONNECTIONS_MANAGE,
+		)
+			? organizationId
+			: null;
+	const {
+		data: connections,
+		isSuccess: connectionsLoaded,
+		isFetching: connectionsFetching,
+	} = useConnections({ enabled: Boolean(linkOrganizationId) });
+	const linkWorkflow = useMutation({
+		mutationFn: (organizationId: string) =>
+			orpcClient.dataConnections.linkWorkflow({
+				provider,
+				organizationId,
+				name: metadata.name,
+			}),
+		onSuccess: async (_result, organizationId) => {
+			await queryClient.invalidateQueries({
+				queryKey: ["data-connections", organizationId],
+			});
+			toast.success("Search and sync connection added");
+		},
+		onError: (error) => {
+			toast.error(
+				toFriendlyPermissionError(
+					error,
+					"Could not add the search and sync connection",
+				),
+			);
+		},
+	});
 	// Distinct from "never connected" — there's a stored credential but it
 	// stopped working, so the user needs to reauth, not start from scratch.
 	// Surfaced as its own callout because the generic "Set up runtime
@@ -420,6 +473,25 @@ export function IntegrationProviderPageContent({
 									</p>
 								</div>
 							)}
+
+							{linkOrganizationId &&
+							connectionsLoaded &&
+							!connectionsFetching &&
+							!connections?.some(
+								(connection) =>
+									connection.provider === provider,
+							) ? (
+								<Button
+									type="button"
+									variant="outline"
+									loading={linkWorkflow.isPending}
+									onClick={() =>
+										linkWorkflow.mutate(linkOrganizationId)
+									}
+								>
+									Use for search and sync
+								</Button>
+							) : null}
 
 							{isLoading ? (
 								<div className="rounded-lg border border-dashed p-6 text-sm text-muted-foreground">

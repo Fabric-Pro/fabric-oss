@@ -6,8 +6,6 @@ const CURATED_SYSTEM_MCP_SERVER_KEYS = [
 	// delete it — the availablePmTools picker then degrades to key-sentinel
 	// ids (issue #2824).
 	"gitlab-official",
-	"playwright",
-	"memory",
 	"google-drive",
 	"brave-search",
 	"context7",
@@ -24,7 +22,6 @@ const CURATED_SYSTEM_MCP_SERVER_KEYS = [
 	"todoist",
 	"axiom",
 	"sequential-thinking",
-	"everything",
 	"fabric",
 	"fizzy",
 	"azure-devops",
@@ -48,6 +45,9 @@ export const CURATED_SYSTEM_MCP_SERVER_KEY_SET: ReadonlySet<string> = new Set(
 // availability is determined by the unrunnable key list.
 export const RETIRED_SYSTEM_MCP_SERVER_KEYS = [
 	"filesystem",
+	"playwright",
+	"memory",
+	"everything",
 	"sqlite",
 	"fetch",
 	"time",

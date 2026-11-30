@@ -62,6 +62,10 @@ import {
 	PUBLISHING_NEWSLETTER_BLURB_FALLBACK_BODY,
 } from "@repo/utils/publishing-newsletter-blurb-prompt";
 import {
+	PUBLISHING_WALKTHROUGH_SCRIPT_AGENT_KEY,
+	PUBLISHING_WALKTHROUGH_SCRIPT_FALLBACK,
+} from "@repo/utils/publishing-walkthrough-script";
+import {
 	PUBLISHING_PLANNING_ANALYSIS_AGENT_KEY,
 	PUBLISHING_PLANNING_ANALYSIS_FALLBACK_BODY,
 } from "@repo/utils/publishing-planning-prompt";
@@ -97,6 +101,10 @@ import {
 	REPORT_SAMPLE_FALLBACK_BODY,
 	REPORT_SAMPLE_PROMPT_AGENT_KEY,
 } from "@repo/utils/report-sample-prompt";
+import {
+	ROADMAP_SEARCH_FALLBACK_BODY,
+	ROADMAP_SEARCH_PROMPT_AGENT_KEY,
+} from "@repo/utils/roadmap-search-prompt";
 import {
 	TIME_SUGGESTION_FALLBACK_BODY,
 	TIME_SUGGESTION_PROMPT_AGENT_KEY,
@@ -478,6 +486,17 @@ const PROMPT_DOCUMENT_TYPE_BINDINGS: Record<string, SeedBindingSpec> = {
 		storyKind: null as null,
 		targetKey: PAGE_ASK_PROMPT_AGENT_KEY,
 	},
+	// roadmap_search: the roadmap's AI search thread. Dedicated agent key so
+	// the service resolves a prompt distinct from every document prompt at the
+	// same documentType/storyKind. GENERAL + null: one prompt per tenant covers
+	// every project. The service passes the turn, the turn limit and whether
+	// this is the final turn as HANDLEBARS variables; the output contract, the
+	// candidate-only rule and the untrusted-data fencing are appended code-side.
+	[ROADMAP_SEARCH_PROMPT_AGENT_KEY]: {
+		documentTypes: ["GENERAL"],
+		storyKind: null as null,
+		targetKey: ROADMAP_SEARCH_PROMPT_AGENT_KEY,
+	},
 	// parlume_meeting_suggestion: whether Parlume offers an unprompted
 	// suggestion in a live meeting's chat. Dedicated agent key so the service
 	// resolves a prompt distinct from every document prompt at the same
@@ -719,6 +738,11 @@ const PROMPT_DOCUMENT_TYPE_BINDINGS: Record<string, SeedBindingSpec> = {
 		documentTypes: ["GENERAL"],
 		storyKind: null as null,
 		targetKey: PUBLISHING_NEWSLETTER_BLURB_AGENT_KEY,
+	},
+	[PUBLISHING_WALKTHROUGH_SCRIPT_AGENT_KEY]: {
+		documentTypes: ["GENERAL"],
+		storyKind: null,
+		targetKey: PUBLISHING_WALKTHROUGH_SCRIPT_AGENT_KEY,
 	},
 	// test_case_step_reviser: re-drafts ONE existing case whose feature has since
 	// changed. Kept separate from `test_case_drafter` because the contract is
@@ -7174,6 +7198,23 @@ Rules:
 		content: PUBLISHING_NEWSLETTER_BLURB_FALLBACK_BODY,
 	},
 	{
+		key: PUBLISHING_WALKTHROUGH_SCRIPT_AGENT_KEY,
+		name: "Topic Video Walkthrough Script",
+		description:
+			"Drafts a scene-by-scene text walkthrough from a reviewed Publishing Suite topic.",
+		category: "publishing",
+		tags: [
+			"publishing",
+			"publishing-suite",
+			"walkthrough-script",
+			"ai-generation",
+		],
+		format: "HANDLEBARS" as const,
+		promptType: "TEXT" as const,
+		isPublic: true,
+		content: PUBLISHING_WALKTHROUGH_SCRIPT_FALLBACK,
+	},
+	{
 		// workflow_agent_task: the standing orders for a workflow's Agent Task
 		// step, which runs an agent turn with nobody watching.
 		//
@@ -7224,6 +7265,33 @@ Rules:
 		format: "HANDLEBARS" as const,
 		isPublic: true,
 		content: PAGE_ASK_FALLBACK_BODY,
+	},
+	{
+		// roadmap_search: the roadmap's AI search thread. Each turn the model
+		// reads the conversation and a bounded list of candidate work items, and
+		// answers with matches, one clarifying question, or both.
+		//
+		// The body lives in @repo/utils (ROADMAP_SEARCH_FALLBACK_BODY) so this
+		// seed and the service that resolves the binding share ONE definition.
+		// It takes the turn, the turn limit and a final-turn flag as HANDLEBARS
+		// variables. The structured output contract (reply, storyIds, outcome),
+		// the candidate-only rule and the untrusted-data fencing are the
+		// service's.
+		//
+		// INSERT-ONLY: once this seeds, changing the text does nothing on an
+		// environment that already ran the seed. Ship wording changes as an
+		// explicit UPDATE migration.
+		key: ROADMAP_SEARCH_PROMPT_AGENT_KEY,
+		name: "Roadmap AI Search",
+		description:
+			"How the roadmap's AI search thread finds work items: when it returns matches and when it asks one clarifying question, and how it ranks title matches and recent items unless the person says otherwise.",
+		category: "story-generation",
+		tags: ["roadmap", "search", "ai-generation"],
+		format: "HANDLEBARS" as const,
+		promptType: "STRUCTURED" as const,
+		structuredFormat: "JSON" as const,
+		isPublic: true,
+		content: ROADMAP_SEARCH_FALLBACK_BODY,
 	},
 	{
 		// parlume_meeting_suggestion: Parlume's passive suggestions. Every pass,

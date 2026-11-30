@@ -1121,13 +1121,13 @@ export function getModel(
 				const rawBaseUrl = context.baseUrl?.trim();
 				if (!rawBaseUrl) {
 					throw new Error(
-						"Custom / Remote Server requires a base URL. Please configure your endpoint URL in Settings → AI Providers.",
+						"OpenAI-Compatible Endpoint requires a base URL. Please configure your endpoint URL in Settings → AI Providers.",
 					);
 				}
 				const urlError = validateCustomProviderUrl(rawBaseUrl);
 				if (urlError) {
 					throw new Error(
-						`Invalid Custom / Remote Server URL: ${urlError}`,
+						`Invalid OpenAI-Compatible Endpoint URL: ${urlError}`,
 					);
 				}
 				const normalizedBaseUrl = stripTrailingSlashes(rawBaseUrl);
@@ -1139,7 +1139,7 @@ export function getModel(
 					configuredDeploymentName !== modelWithoutPrefix
 				) {
 					console.log(
-						`[AI] Custom / Remote Server: Using configured model/deployment "${configuredDeploymentName}" ` +
+						`[AI] OpenAI-Compatible Endpoint: Using configured model/deployment "${configuredDeploymentName}" ` +
 							`(requested model was "${modelWithoutPrefix}")`,
 					);
 				}

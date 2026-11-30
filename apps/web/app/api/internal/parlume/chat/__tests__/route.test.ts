@@ -79,6 +79,7 @@ beforeEach(() => {
 		id: "session-1",
 		providerBotId: "bot-1",
 		organizationId: "org-1",
+		mode: "VOICE",
 	});
 	mocks.settings.mockResolvedValue(attendee);
 	mocks.send.mockResolvedValue(undefined);
@@ -90,6 +91,7 @@ describe("Parlume meeting chat fallback", () => {
 			id: "session-1",
 			providerBotId: "bot-1",
 			organizationId: "org-1",
+			mode: "VOICE",
 			channelChatStatus: "READY",
 		});
 		const response = await POST(
@@ -118,6 +120,7 @@ describe("Parlume meeting chat fallback", () => {
 			id: "session-1",
 			providerBotId: "bot-1",
 			organizationId: "org-1",
+			mode: "VOICE",
 			channelChatStatus: "READY",
 		});
 		await POST(request({ ...message, message: "[P2] Recap", plain: true }));
@@ -134,6 +137,7 @@ describe("Parlume meeting chat fallback", () => {
 				id: "session-1",
 				providerBotId: "bot-1",
 				organizationId: "org-1",
+				mode: "VOICE",
 				channelChatStatus,
 			});
 			const response = await POST(request(message));
@@ -152,6 +156,7 @@ describe("Parlume meeting chat fallback", () => {
 				id: "session-1",
 				providerBotId: "bot-1",
 				organizationId: "org-1",
+				mode: "VOICE",
 				channelChatStatus,
 				channelChatError: "Channel thread unavailable",
 			});
@@ -167,6 +172,7 @@ describe("Parlume meeting chat fallback", () => {
 				id: "session-1",
 				providerBotId: "bot-1",
 				organizationId: "org-1",
+				mode: "VOICE",
 				channelChatStatus,
 				channelId: "19:example@thread.tacv2",
 				channelRootMessageId: "1700000000000",
@@ -189,6 +195,7 @@ describe("Parlume meeting chat fallback", () => {
 				id: "session-1",
 				providerBotId: "bot-1",
 				organizationId: "org-1",
+				mode: "VOICE",
 				channelChatStatus: "READY",
 			});
 			mocks.channelSend.mockRejectedValue(error);
@@ -300,6 +307,7 @@ describe("Parlume meeting chat fallback", () => {
 			id: "session-1",
 			providerBotId: "bot-1",
 			organizationId: "org-1",
+			mode: "VOICE",
 			channelChatStatus: "READY",
 		});
 		const response = await POST(
@@ -382,6 +390,79 @@ describe("Parlume meeting chat fallback", () => {
 
 		expect(response.status).toBe(409);
 		expect(mocks.send).not.toHaveBeenCalled();
+	});
+
+	// The chat controls' replies and Parlume's notices carry no request and
+	// are no recap, so they go out whatever the mode.
+	it.each([
+		["the reply to a pause", { message: "[P7] Paused by Dana." }],
+		[
+			"the departure notice",
+			{ message: "Parlume is leaving.", plain: true },
+		],
+	])(
+		"posts %s in a meeting Parlume only keeps notes in",
+		async (_label, post) => {
+			mocks.findFirst.mockResolvedValue({
+				id: "session-1",
+				providerBotId: "bot-1",
+				organizationId: "org-1",
+				mode: "NOTES",
+			});
+
+			const response = await POST(request({ ...message, ...post }));
+
+			expect(await response.json()).toEqual({
+				sent: true,
+				delivery: "queued",
+			});
+			expect(mocks.send).toHaveBeenCalledOnce();
+		},
+	);
+
+	it.each([
+		["a request's answer", { turnId: "turn-1" }],
+		["the recap", { recap: true, plain: true }],
+	])(
+		"refuses %s in a meeting Parlume only keeps notes in, before its tag is counted",
+		async (_label, post) => {
+			mocks.findFirst.mockResolvedValue({
+				id: "session-1",
+				providerBotId: "bot-1",
+				organizationId: "org-1",
+				mode: "NOTES",
+			});
+
+			const response = await POST(request({ ...message, ...post }));
+
+			expect(response.status).toBe(403);
+			expect(mocks.recordTag).not.toHaveBeenCalled();
+			expect(mocks.turnFindFirst).not.toHaveBeenCalled();
+			expect(mocks.send).not.toHaveBeenCalled();
+		},
+	);
+
+	it("posts a request's answer in a meeting Parlume listens in", async () => {
+		mocks.findFirst.mockResolvedValue({
+			id: "session-1",
+			providerBotId: "bot-1",
+			organizationId: "org-1",
+			mode: "LISTEN",
+		});
+		mocks.turnFindFirst.mockResolvedValue({ status: "RUNNING" });
+
+		const response = await POST(
+			request({
+				...message,
+				message: "[P8] The plan.",
+				turnId: "turn-1",
+			}),
+		);
+
+		expect(await response.json()).toEqual({
+			sent: true,
+			delivery: "queued",
+		});
 	});
 
 	it("still reports a sent recap as sent when its tag cannot be recorded", async () => {

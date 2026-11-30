@@ -6,6 +6,10 @@ import {
 	parseParlumeConfidentialCommand,
 	parseParlumeConfidentialRequest,
 } from "@repo/utils/parlume-confidential";
+import {
+	PARLUME_MODE_REFUSALS,
+	parlumeModeAllows,
+} from "@repo/utils/parlume-mode";
 import { z } from "zod";
 import { mintParlumeActingGrantForTurn } from "../../../../lib/agent-service-auth";
 import {
@@ -13,8 +17,8 @@ import {
 	requireProjectPermission,
 	tenantProtectedProcedure,
 } from "../../../../orpc/procedures";
-import { mayReadParlumeSessionContent } from "../../lib/parlume-confidential";
 import { parlumeLog } from "../../lib/parlume-log";
+import { canReadParlumeTranscript } from "../../lib/parlume-transcript-access";
 import { requireParlumeProject } from "./sessions";
 
 /** About a page of text: a question, not a document. */
@@ -64,8 +68,8 @@ export const askParlumeProcedure = tenantProtectedProcedure
 			select: {
 				id: true,
 				userId: true,
+				mode: true,
 				voiceGeneration: true,
-				confidential: true,
 				attendeeUserIds: true,
 			},
 		});
@@ -74,18 +78,23 @@ export const askParlumeProcedure = tenantProtectedProcedure
 				message: "Parlume is not in this meeting.",
 			});
 		}
-		// The answer may draw on the meeting's confidential part, so only its
-		// readers ask while the meeting is confidential.
+		if (!parlumeModeAllows(session.mode, "answers")) {
+			throw new ORPCError("CONFLICT", {
+				message: PARLUME_MODE_REFUSALS.answers,
+			});
+		}
+		// The answer draws on what the meeting said, its confidential part
+		// included, so only the people in it, its transcript's readers, ask.
 		if (
-			!(await mayReadParlumeSessionContent({
+			!(await canReadParlumeTranscript({
 				projectId: project.id,
 				userId: context.user.id,
-				session,
+				attendeeUserIds: session.attendeeUserIds,
 			}))
 		) {
 			throw new ORPCError("FORBIDDEN", {
 				message:
-					"Only the people in this confidential meeting and project managers can ask Parlume about it.",
+					"Only the people in this meeting can ask Parlume about it.",
 			});
 		}
 		// Typed here, the command would only be answered, never applied.

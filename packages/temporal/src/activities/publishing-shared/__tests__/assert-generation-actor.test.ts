@@ -5,8 +5,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { databaseValueImports, firstCallPosition } from "./_ast-guards";
 
 /**
- * The shared point-of-use authorization re-check, and the guard that stops a
- * sixth content type shipping without it.
+ * The shared point-of-use authorization re-check and its generation activity
+ * coverage guard.
  *
  * The defect this file exists for: the five generation activities re-checked
  * `isCurrentOrgMember`, while the API gate that authorized the run had checked
@@ -268,7 +268,7 @@ function generationActivityFiles(): string[] {
 }
 
 describe("every publishing generation activity re-checks before it spends", () => {
-	it("finds all eight generation activities", () => {
+	it("finds exactly the nine registered generation activities", () => {
 		const found = generationActivityFiles().map((file) =>
 			relative(ACTIVITIES_DIR, file).replace(/\\/g, "/"),
 		);
@@ -281,6 +281,7 @@ describe("every publishing generation activity re-checks before it spends", () =
 			"publishing-planning/generate-planning-analysis.ts",
 			"publishing-short-post/generate-short-post.ts",
 			"publishing-stakeholder-email/generate-stakeholder-email.ts",
+			"publishing-walkthrough-script/generate-walkthrough-script.ts",
 			"publishing-webinar-script/generate-webinar-script.ts",
 		]);
 	});

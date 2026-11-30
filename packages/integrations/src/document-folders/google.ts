@@ -11,6 +11,7 @@
  */
 
 import { resolveOwnWorkflowIntegrationForProvider } from "@repo/database";
+import { createCachedTokenClient } from "../drive-shared";
 import {
 	downloadGoogleDriveFile,
 	type GoogleDriveClient,
@@ -32,29 +33,14 @@ import type {
 	DocumentFolderDriveAdapter,
 } from "./adapter";
 
-/**
- * How long one client reuses a token. The token helper refreshes any token
- * with less than a minute left, so one it returned outlives this.
- */
-const TOKEN_REUSE_MS = 50_000;
-
 function driveClient(connection: DocumentFolderConnection): GoogleDriveClient {
-	let cached: { token: string; fetchedAt: number } | null = null;
-	return {
-		async getAccessToken() {
-			const now = Date.now();
-			if (cached && now - cached.fetchedAt < TOKEN_REUSE_MS) {
-				return cached.token;
-			}
-			const token = await getGoogleDriveAccessToken({
-				userId: connection.userId,
-				organizationId: connection.organizationId,
-				connectionId: connection.connectionId,
-			});
-			cached = { token, fetchedAt: now };
-			return token;
-		},
-	};
+	return createCachedTokenClient(() =>
+		getGoogleDriveAccessToken({
+			userId: connection.userId,
+			organizationId: connection.organizationId,
+			connectionId: connection.connectionId,
+		}),
+	);
 }
 
 export const googleDriveDocumentFolderAdapter: DocumentFolderDriveAdapter = {

@@ -1,5 +1,6 @@
 "use client";
 
+import { orpcClient } from "@shared/lib/orpc-client";
 import { Button } from "@ui/components/button";
 import {
 	DropdownMenu,
@@ -21,6 +22,8 @@ import {
 	toSlug,
 	triggerBlobDownload,
 } from "../../lib/markdown-to-document";
+import { embedPublishingAssetImages } from "./publishing-export-images";
+import type { SupportingAssetScope } from "./SupportingAssets";
 
 /**
  * Markdown / PDF / DOCX download for a publishing WORKING DRAFT (Fizzy #1854,
@@ -30,10 +33,8 @@ import {
  * about inputs rather than styling. That component takes a `documentId`, fetches
  * the project document through oRPC and re-signs its S3 image URLs before
  * exporting. A publishing draft has neither: its text is already in the page —
- * the panel is rendering it in a textarea — and it carries no media. Passing a
- * draft through the document path would mean inventing a document id for a row
- * that has none, and re-fetching text the reader can see would export something
- * other than what is on screen.
+ * the panel is rendering it in a textarea. Passing a draft through the
+ * document path would mean inventing a document id for a row that has none.
  *
  * So this takes `(markdown, filename)`. The caller owns the string, which is
  * also what lets the Case Study panel prefix its caveat block: the safety
@@ -47,12 +48,14 @@ export function DraftDownloadDropdown({
 	markdown,
 	filename,
 	disabled = false,
+	supportingAssetScope,
 }: {
-	/** Exactly what should land in the file, caveats included. */
+	/** The draft text and its caveats. */
 	markdown: string;
 	/** Base name, slugified here. The extension is added per format. */
 	filename: string;
 	disabled?: boolean;
+	supportingAssetScope?: SupportingAssetScope;
 }) {
 	const [isBusy, setIsBusy] = useState(false);
 	const slug = toSlug(filename);
@@ -88,10 +91,31 @@ export function DraftDownloadDropdown({
 			triggerBlobDownload(blob, `${slug}.md`);
 		});
 
+	const documentMarkdown = () => {
+		if (!supportingAssetScope) {
+			return markdown;
+		}
+		return embedPublishingAssetImages(
+			markdown,
+			window.location,
+			async (assetId) => {
+				const result =
+					await orpcClient.projects.publishingSuite.openSupportingAsset(
+						{
+							...supportingAssetScope,
+							assetId,
+							purpose: "export-image",
+						},
+					);
+				return result.imageDataUrl;
+			},
+		);
+	};
+
 	const downloadPdf = () =>
 		run("PDF", async () => {
 			triggerBlobDownload(
-				await renderMarkdownToPdf(markdown),
+				await renderMarkdownToPdf(await documentMarkdown()),
 				`${slug}.pdf`,
 			);
 		});
@@ -99,7 +123,7 @@ export function DraftDownloadDropdown({
 	const downloadDocx = () =>
 		run("Word", async () => {
 			triggerBlobDownload(
-				await renderMarkdownToDocx(markdown, filename),
+				await renderMarkdownToDocx(await documentMarkdown(), filename),
 				`${slug}.docx`,
 			);
 		});

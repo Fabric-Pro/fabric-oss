@@ -1,5 +1,24 @@
 # @fabricorg/cli
 
+## 0.10.0
+
+### Minor Changes
+
+- be69283: Clear prompt overrides in bulk from the Portal, API, SDK, CLI, and MCP with explicit scope confirmation.
+- be69283: Review linked implementation merges and dismiss exact evidence through the Roadmap, API, SDK, CLI and MCP.
+- be69283: Add an opt-in private dashboard summary with scoped credentials and on-demand source checks.
+- be69283: Preview private reports and proposed requirements from current authorized dashboard metrics.
+- be69283: Find project settings by describing what you want to configure, then open the matching section.
+- be69283: Expose Publishing Suite walkthrough and supporting asset operations through the API, SDK, CLI, and MCP gateway.
+- be69283: Preview read-only drafting from multiple projects in Fabric AI, Document Generator, API, SDK, CLI, and MCP.
+
+### Patch Changes
+
+- Updated dependencies [be69283]
+- Updated dependencies [be69283]
+- Updated dependencies [be69283]
+  - @fabricorg/sdk-mcp@0.3.0
+
 ## 0.9.7
 
 ### Patch Changes

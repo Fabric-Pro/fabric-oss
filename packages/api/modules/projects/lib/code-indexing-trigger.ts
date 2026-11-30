@@ -22,10 +22,11 @@ import {
 	parseRepoUrl,
 	seedSteps,
 } from "@repo/database";
-import { getGitHubAccessToken } from "@repo/integrations/github";
-import { getGitLabAccessToken } from "@repo/integrations/gitlab";
-import { resolveFreshRepoTokenForRow } from "@repo/integrations/repo-auth";
-import { decryptApiKey } from "@repo/utils";
+import {
+	resolveFreshRepoTokenForRow,
+	resolveLegacyCodeIndexCredential,
+} from "@repo/integrations/repo-auth";
+import { isCodeIndexRepositoryUrl } from "@repo/temporal/code-indexing-repository";
 import { withCorrelationMemo } from "../../../lib/temporal-correlation";
 import { isCodeIndexingEnabled } from "./code-indexing-enabled";
 
@@ -50,6 +51,10 @@ const CODE_INDEXING_STEPS = [
 // Started by string name — not part of the typed Temporal client registry.
 // biome-ignore lint/suspicious/noExplicitAny: untyped workflow start by name
 const CODE_INDEXING_WORKFLOW = "codeIndexingWorkflow" as any;
+
+function isLegacyRepositoryTokenOmitted(): boolean {
+	return process.env.CODE_INDEXING_OMIT_REPO_TOKEN !== "false";
+}
 
 /**
  * Stable Temporal workflow id for one repo's index run — one per
@@ -84,7 +89,7 @@ export interface StartCodeIndexingOptions {
 
 export interface StartCodeIndexingResult {
 	started: number;
-	/** Repos skipped for want of a usable token, keyed by integration id. */
+	/** Repos skipped for an unusable URL or credential, keyed by integration id. */
 	skipped: Array<{ repositoryIntegrationId: string | null; reason: string }>;
 	disabledReason?: "code-search-disabled";
 }
@@ -153,6 +158,20 @@ export async function startCodeIndexingForProject(
 	const client = await getTemporalClient();
 	let started = 0;
 	for (const repo of repos) {
+		if (!isCodeIndexRepositoryUrl(repo.repositoryUrl)) {
+			skipped.push({
+				repositoryIntegrationId: repo.integrationId,
+				reason: "invalid-repository-url",
+			});
+			continue;
+		}
+		if (repo.provider === "BITBUCKET") {
+			skipped.push({
+				repositoryIntegrationId: repo.integrationId,
+				reason: "unsupported-provider",
+			});
+			continue;
+		}
 		const { token } = await resolveFreshRepoTokenForRow(repo, {
 			userId,
 			organizationId,
@@ -184,7 +203,6 @@ export async function startCodeIndexingForProject(
 						organizationId,
 						repositoryUrl: repo.repositoryUrl,
 						branch: repo.branch ?? "main",
-						token,
 						provider: repo.provider as RepoProvider,
 						integrationId: repo.integrationId,
 						repoName,
@@ -237,60 +255,28 @@ async function startLegacyOAuthIndexing(opts: {
 
 	const project = await db.project.findUnique({
 		where: { id: projectId },
-		select: { repositoryUrl: true },
+		select: { repositoryUrl: true, organizationId: true },
 	});
-	if (!project?.repositoryUrl) {
+	const repositoryUrl = project?.repositoryUrl ?? "";
+	if (
+		!organizationId ||
+		project?.organizationId !== organizationId ||
+		!isCodeIndexRepositoryUrl(repositoryUrl)
+	) {
 		return 0;
 	}
 
-	const parsed = parseRepoUrl(project.repositoryUrl);
-	if (!parsed) {
+	const parsed = parseRepoUrl(repositoryUrl);
+	if (!parsed || parsed.provider === "BITBUCKET") {
 		return 0;
 	}
 
-	// Refresh-aware. This token is handed to a workflow whose execution timeout
-	// is 12 HOURS and which carries `...input` forward across every
-	// continueAsNew — so a raw decrypt here shipped a credential that a GitHub
-	// App expires after 8h into a run that can outlive it, with no
-	// integrationId to drive the clone path's self-heal. Resolving through the
-	// refresh-aware getter at least guarantees a fresh token at start.
-	let token: string | null = null;
-	if (parsed.provider === "GITHUB") {
-		token = await getGitHubAccessToken(userId, organizationId ?? undefined);
-	} else if (parsed.provider === "GITLAB") {
-		// The person's one GitLab connection, refreshed with its issuing
-		// client — never a raw read of whichever row was touched last.
-		token = await getGitLabAccessToken(userId, organizationId ?? undefined);
-	} else {
-		const integration = await db.workflowIntegration.findFirst({
-			where: {
-				userId,
-				...(organizationId
-					? { organizationId }
-					: { organizationId: null }),
-				// biome-ignore lint/suspicious/noExplicitAny: provider enum from parseRepoUrl
-				provider: parsed.provider as any,
-				NOT: { name: `${parsed.provider}_OAUTH_APP` },
-				isActive: true,
-			},
-			select: { credentials: true },
-			orderBy: { updatedAt: "desc" },
-		});
-		if (!integration?.credentials) {
-			return 0;
-		}
-		try {
-			const credString =
-				typeof integration.credentials === "string"
-					? integration.credentials
-					: JSON.stringify(integration.credentials);
-			const creds = JSON.parse(decryptApiKey(credString));
-			token = creds.access_token || creds.token || null;
-		} catch {
-			return 0;
-		}
-	}
-	if (!token) {
+	const credential = await resolveLegacyCodeIndexCredential({
+		userId,
+		organizationId,
+		provider: parsed.provider,
+	});
+	if (credential.status !== "resolved") {
 		return 0;
 	}
 
@@ -310,9 +296,11 @@ async function startLegacyOAuthIndexing(opts: {
 					projectId,
 					userId,
 					organizationId,
-					repositoryUrl: project.repositoryUrl,
+					repositoryUrl,
 					branch: "main",
-					token,
+					...(isLegacyRepositoryTokenOmitted()
+						? {}
+						: { token: credential.token }),
 					provider: parsed.provider as RepoProvider,
 					repoName,
 					incremental: opts.incremental,

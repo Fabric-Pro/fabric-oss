@@ -108,6 +108,23 @@ beforeEach(() => {
 });
 
 describe("handleGitHubPushWebhook — per-repo", () => {
+	it("refuses a credential-bearing URL before lookup or scheduling", async () => {
+		const repositoryUrl = new URL(
+			"https://github.com/example-org/example-repo",
+		);
+		repositoryUrl.username = "example-user";
+		await expect(
+			call({
+				repository: {
+					html_url: repositoryUrl.href,
+				},
+				ref: "refs/heads/main",
+			}),
+		).rejects.toMatchObject({ code: "BAD_REQUEST" });
+		expect(mockFindByRepoUrl).not.toHaveBeenCalled();
+		expect(mockStart).not.toHaveBeenCalled();
+	});
+
 	it("ignores a push to a non-default branch", async () => {
 		const result = await call({
 			repository: { html_url: "https://github.com/acme/repo" },
@@ -180,6 +197,7 @@ describe("handleGitHubPushWebhook — per-repo", () => {
 		expect(opts.workflowId).toBe("code-index-proj-1-integ-1");
 		expect(opts.workflowIdConflictPolicy).toBe("TERMINATE_EXISTING");
 		expect(opts.args[0].integrationId).toBe("integ-1");
+		expect(opts.args[0]).not.toHaveProperty("token");
 		expect(opts.args[0].branch).toBe("main");
 		expect(opts.args[0].incremental).toBe(true);
 		expect(opts.args[0].changedFiles).toEqual(["src/a.ts"]);

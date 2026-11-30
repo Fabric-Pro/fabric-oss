@@ -114,7 +114,7 @@ const CASES: SyncCase[] = [
 	},
 	{
 		label: "topic suggestion",
-		folderSuffix: "_sync_topic_suggestion_newsletter_blurb_type",
+		folderSuffix: "_sync_topic_suggestion_walkthrough_script_type",
 		agentKey: PUBLISHING_TOPIC_SUGGESTION_AGENT_KEY,
 		constant: PUBLISHING_TOPIC_SUGGESTION_FALLBACK_BODY,
 	},

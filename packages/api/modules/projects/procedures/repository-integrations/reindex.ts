@@ -62,6 +62,11 @@ export const reindexRepoIntegrationProcedure = tenantProtectedProcedure
 				message: "Repository integration not found",
 			});
 		}
+		if (integration.provider === "BITBUCKET") {
+			throw new ORPCError("BAD_REQUEST", {
+				message: "Code indexing is not supported for Bitbucket yet.",
+			});
+		}
 		if (!integration.includedInCodeSearch) {
 			throw new ORPCError("PRECONDITION_FAILED", {
 				message:
@@ -77,7 +82,7 @@ export const reindexRepoIntegrationProcedure = tenantProtectedProcedure
 			const plan = await planIncrementalReindex({
 				projectId: input.projectId,
 				integrationId: input.integrationId,
-				repo: integration,
+				repo: { ...integration, provider: integration.provider },
 				userId: context.user.id,
 				organizationId,
 			});

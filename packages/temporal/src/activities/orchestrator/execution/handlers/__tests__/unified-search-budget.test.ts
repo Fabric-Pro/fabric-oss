@@ -8,9 +8,13 @@ vi.mock("@repo/rag", async () => ({
 }));
 vi.mock("@repo/connectors", () => ({ searchAllFederated: vi.fn() }));
 vi.mock("@repo/database", () => ({
-	getDataConnections: vi.fn(async () => []),
+	canUseWorkflowIntegrations: vi.fn(),
+	getFederatedGitHubSearchScope: vi.fn(),
+	getFederatedSearchConnections: vi.fn(async () => []),
 }));
-vi.mock("@repo/integrations/github", () => ({ getGitHubAccessToken: vi.fn() }));
+vi.mock("@repo/integrations/github", () => ({
+	getOwnGitHubSearchToken: vi.fn(),
+}));
 
 import { UnifiedSearchHandler } from "../unified-search-handler";
 

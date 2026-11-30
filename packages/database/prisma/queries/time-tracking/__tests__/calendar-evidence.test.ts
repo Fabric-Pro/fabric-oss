@@ -3,8 +3,9 @@
  *
  * Prisma's delegates are mocked, so this pins the WHERE each read uses: only
  * active Teams series on the allowed projects of the organization; only ended
- * meetings the agent joined on its own, for the given series and window; and
- * the member's own meeting-agent sessions, claimed or not.
+ * meetings the agent joined on its own, for the given series and window; the
+ * member's own meeting-agent sessions, claimed or not; and the subjects of
+ * the given Teams series of the organization, for display.
  *
  * Run with:
  *   pnpm --filter @repo/database test calendar-evidence
@@ -25,6 +26,7 @@ vi.mock("../../../client", async (importOriginal) => {
 const {
 	listActiveLinkedTeamsMeetings,
 	listEndedAutoJoinSessions,
+	listLinkedMeetingSubjects,
 	listMemberManualMeetingSessions,
 } = await import("../calendar-evidence");
 
@@ -135,5 +137,52 @@ describe("listMemberManualMeetingSessions", () => {
 			}),
 		).resolves.toEqual([]);
 		expect(mocks.parlumeMeetingSession.findMany).not.toHaveBeenCalled();
+	});
+});
+
+describe("listLinkedMeetingSubjects", () => {
+	it("reads the subjects of the given Teams series in the organization only", async () => {
+		await listLinkedMeetingSubjects({
+			organizationId: "org-1",
+			ids: ["series-1", "series-2"],
+		});
+
+		expect(mocks.projectLinkedMeeting.findMany).toHaveBeenCalledWith({
+			where: {
+				id: { in: ["series-1", "series-2"] },
+				project: { organizationId: "org-1" },
+				source: "TEAMS",
+				subject: { not: null },
+			},
+			select: { id: true, projectId: true, subject: true },
+		});
+	});
+
+	it("trims each subject and leaves out a series whose subject is blank", async () => {
+		mocks.projectLinkedMeeting.findMany.mockResolvedValue([
+			{
+				id: "series-1",
+				projectId: "project-a",
+				subject: "  Weekly sync ",
+			},
+			{ id: "series-2", projectId: "project-a", subject: "   " },
+			{ id: "series-3", projectId: "project-b", subject: null },
+		]);
+
+		await expect(
+			listLinkedMeetingSubjects({
+				organizationId: "org-1",
+				ids: ["series-1", "series-2", "series-3"],
+			}),
+		).resolves.toEqual([
+			{ id: "series-1", projectId: "project-a", subject: "Weekly sync" },
+		]);
+	});
+
+	it("reads nothing without a series", async () => {
+		await expect(
+			listLinkedMeetingSubjects({ organizationId: "org-1", ids: [] }),
+		).resolves.toEqual([]);
+		expect(mocks.projectLinkedMeeting.findMany).not.toHaveBeenCalled();
 	});
 });

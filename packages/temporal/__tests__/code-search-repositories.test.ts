@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import {
 	buildUnindexedRepositories,
 	type CodeSearchRepository,
+	describeCodeSearchRepositories,
 	resolveCodeSearchRepository,
 } from "../src/activities/direct-chat/code-search-repositories";
 
@@ -102,5 +103,23 @@ describe("buildUnindexedRepositories", () => {
 				},
 			).map((r) => [r.label, r.status]),
 		).toEqual([["acme/billing", "missing"]]);
+	});
+});
+
+describe("describeCodeSearchRepositories", () => {
+	it("appends JSON-quoted descriptions when present", () => {
+		const clause = describeCodeSearchRepositories(
+			[
+				{
+					...portal,
+					roleTag: "Portal",
+					description: "Customer portal",
+				},
+				{ ...billing, description: "Invoicing service" },
+			],
+			null,
+		);
+		expect(clause).toContain('acme/portal [Portal]: "Customer portal"');
+		expect(clause).toContain('acme/billing: "Invoicing service"');
 	});
 });

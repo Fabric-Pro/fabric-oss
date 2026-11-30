@@ -48,6 +48,9 @@ const EXEMPT: Record<string, string> = {
 	"stories/reprioritize-stories.ts":
 		"Writes priority. Selects the stage only to label features for the " +
 		"prioritisation prompt.",
+	"stories/search-chat.ts":
+		"Read-only AI search — reads the stage only to mark closed candidates " +
+		"for the model, persisting nothing.",
 	"stories/reevaluate-bug.ts":
 		"Bug-only flow, and it passes the story's existing stage through " +
 		"unchanged. Bugs are ineligible for drafting regardless of stage.",

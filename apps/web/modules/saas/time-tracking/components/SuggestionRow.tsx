@@ -31,6 +31,8 @@ import { DRAFT_PROBLEM_KEYS, type DraftProblem } from "../lib/entry-draft";
 import {
 	draftIntervalMinutes,
 	evidenceTimeRange,
+	meetingLengthNote,
+	meetingTimeRange,
 	type SuggestionDraft,
 	type TimeSuggestion,
 } from "../lib/suggestion-model";
@@ -49,12 +51,22 @@ const EVIDENCE_KEYS: Record<TimeEvidenceKind, string> = {
 	CALENDAR_EVENT: "evidence.calendarMeetings",
 };
 
+const MEETING_LENGTH_NOTE_KEYS = {
+	calendar: "meetings.calendarLength",
+	agent: "meetings.agentLength",
+	mixed: "meetings.mixedLength",
+} as const;
+
 /**
  * One suggestion on one line: date, project, activity and work item in
  * words, one duration slot, Confirm and "Not work time". A project that
  * requires start and stop swaps the slot for two times. Enter in the slot
  * confirms. The chevron opens the rest (note, billable, activity, work item,
  * and what the suggestion came from); changes there go out with the confirm.
+ *
+ * A suggestion built from meetings names each one under the line, by its
+ * series' subject when there is one and always by its time, and says that
+ * the proposed length is the meeting's, not the time the member attended.
  */
 export function SuggestionRow({
 	suggestion,
@@ -112,6 +124,12 @@ export function SuggestionRow({
 		),
 		...(timeRange ? [timeRange] : []),
 	].join(", ");
+	const lengthNote = meetingLengthNote(suggestion.meetings);
+	const lengthNoteKey = lengthNote
+		? MEETING_LENGTH_NOTE_KEYS[lengthNote]
+		: suggestion.meetings.length > 0 && suggestion.durationMinutes === null
+			? "meetings.noLength"
+			: null;
 
 	return (
 		<li className="py-3">
@@ -276,6 +294,46 @@ export function SuggestionRow({
 						</Button>
 					</div>
 				</div>
+
+				{suggestion.meetings.length > 0 ? (
+					<div className="space-y-0.5 pl-10 text-sm">
+						<ul
+							aria-label={t("meetings.label", {
+								project: suggestion.projectName,
+								date: dateLabel,
+							})}
+						>
+							{suggestion.meetings.map((meeting) => (
+								<li
+									key={`${meeting.source}-${meeting.startAt}-${meeting.title ?? ""}`}
+									className="flex flex-wrap items-baseline gap-x-2"
+								>
+									{meeting.title ? (
+										<span className="min-w-0 break-words">
+											{meeting.title}
+										</span>
+									) : (
+										<span className="text-muted-foreground">
+											{t("meetings.untitled")}
+										</span>
+									)}
+									<span className="text-muted-foreground tabular-nums">
+										{dateLabel},{" "}
+										{meetingTimeRange(
+											meeting,
+											suggestion.timezone,
+										)}
+									</span>
+								</li>
+							))}
+						</ul>
+						{lengthNoteKey ? (
+							<p className="text-muted-foreground text-xs">
+								{t(lengthNoteKey)}
+							</p>
+						) : null}
+					</div>
+				) : null}
 
 				{problem ? (
 					<p role="alert" className="pl-10 text-destructive text-xs">

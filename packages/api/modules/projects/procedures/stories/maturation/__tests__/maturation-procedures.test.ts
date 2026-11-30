@@ -371,6 +371,7 @@ describe("getEditorState", () => {
 		await getEditorState({ input: base, context: ctx });
 		expect(mocks.listDecisionLogThreads).toHaveBeenCalledWith({
 			tenantFilter: { organizationId: null, userId: "user-1" },
+			projectId: base.projectId,
 			userStoryId: "story-1",
 		});
 	});

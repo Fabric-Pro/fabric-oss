@@ -93,7 +93,7 @@ The timer settings on My time turn the widget back on and turn on **Reminders**.
 **Check my activity** on My time collects evidence of your own work from the last few days and proposes entries under **To confirm**:
 
 - meetings you started and had the meeting agent join;
-- Teams meetings in your own calendar that you organized, accepted or marked tentative, when the meeting is linked to a project;
+- Teams meetings in your own calendar that you organized or were invited to and did not decline, when the meeting is linked to a project;
 - test runs, test results and test case work;
 - edits to a work item's description and acceptance criteria;
 - pull requests you authored on github.com.
@@ -114,14 +114,19 @@ A suggestion that nobody confirms expires at the end of the following week.
 
 Fabric reads your own calendar through your own Microsoft 365 connection ([Microsoft Teams](/docs/integrations/teams)). It never uses a connection a teammate shared with the organization. A meeting counts when all of these hold:
 
-- you organized it, accepted it or marked it tentative, and it is not cancelled, all-day or shown as free;
+- you organized it, or you were invited and did not decline it. An invitation you accepted, marked tentative or have not answered yet all count. A declined meeting doesn't;
+- it is not cancelled, all-day or shown as free;
 - it is a Teams meeting whose series is [linked to a project](/docs/features/channel-context#teams-meeting-transcripts) you can log time on. A meeting linked to none of your projects, or to more than one, is skipped.
 
-The row takes the meeting's scheduled start and end. Your calendar shows that you were invited and accepted, not that you joined, so check the time before you confirm.
+The row lists each meeting under it, by the title of its linked series and its date and time. A series without a title shows as a Teams meeting without a title, with its date and time.
 
-When the meeting agent was in the meeting, the agent's real join and end times are used instead. That also applies when the agent joined a recurring series on its own: every member whose calendar has that meeting as organized, accepted or tentative gets the row.
+The row takes the meeting's scheduled start and end, and says that this is the meeting's length. Your calendar shows that you were invited, not that you joined or how long you stayed, so change the time before you confirm if you joined late or left early. When the calendar gives no end time, the row stays blank and you type how long you spent.
 
-Fabric keeps only the meeting's start and end times and a one-way fingerprint of its calendar id, so it doesn't propose the meeting again. It never keeps the meeting's title, organizer, attendees or link, and doesn't send them to AI. Without a Microsoft 365 connection, calendar meetings are left out and everything else works as before.
+When the meeting agent was in the meeting, the agent's real join and end times are used instead, and the row says that this is how long the agent was in the meeting, not how long you were. That also applies when the agent joined a recurring series on its own: every member whose calendar has that meeting, and who did not decline it, gets the row.
+
+Fabric keeps only the meeting's start and end times, the id of the linked series and a one-way fingerprint of its calendar id, so it doesn't propose the meeting again. It never keeps the meeting's calendar title, organizer, attendees or link, and doesn't send them to AI. The title on the row comes from the linked series, which members of the project can already see, and is read only to show the row to you.
+
+Without a Microsoft 365 connection, calendar meetings are left out and everything else works as before. When Fabric has your connection but can't read your calendar, **Check my activity** still proposes the rest and says that your calendar couldn't be read, so its meetings may be missing.
 
 ### Pull requests
 

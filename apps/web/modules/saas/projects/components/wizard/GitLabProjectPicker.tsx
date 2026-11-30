@@ -42,6 +42,7 @@ function GitLabIconSvg({ className }: { className?: string }) {
 }
 
 import { useEffect, useMemo, useState } from "react";
+import { hasRoleTagErrors, RepoRoleTagFields } from "./RepoRoleTagFields";
 
 /** The person's GitLab connection, as the server's connection service says. */
 type GitLabConnectionState = "connected" | "needs-reconnect" | "not-connected";
@@ -74,6 +75,7 @@ export interface GitLabProject {
 	isFork: boolean;
 	owner: string;
 	roleTag?: string | null;
+	repoDescription?: string | null;
 }
 
 interface RepoGroup {
@@ -90,6 +92,10 @@ interface GitLabProjectPickerProps {
 	initialRepos?: GitLabProject[];
 	/** When provided, uses project-level shared credentials if the user has no personal GitLab connection */
 	projectId?: string;
+	/** Role tags already used by repositories selected in other providers' pickers. */
+	otherTags?: string[];
+	/** Show per-repository description fields (only when the caller persists them). */
+	withDescriptions?: boolean;
 }
 
 const LANGUAGE_COLORS: Record<string, string> = {
@@ -137,6 +143,8 @@ export function GitLabProjectPicker({
 	onConfirm,
 	initialRepos,
 	projectId,
+	otherTags,
+	withDescriptions = false,
 }: GitLabProjectPickerProps) {
 	const mcpSettingsPathRaw = useContextPath("settings/mcp");
 	const buildReturnUrl = useSettingsReturnUrl();
@@ -154,7 +162,10 @@ export function GitLabProjectPicker({
 	const [isReconnecting, setIsReconnecting] = useState(false);
 	const isConfigured = connectionState === "connected";
 	const [searchQuery, setSearchQuery] = useState("");
-	const [roleTagInput, setRoleTagInput] = useState("");
+	const [roleTags, setRoleTags] = useState<Record<string, string>>({});
+	const [descriptions, setDescriptions] = useState<Record<string, string>>(
+		{},
+	);
 	const [selectedRepos, setSelectedRepos] = useState<Set<string>>(new Set());
 	const [expandedGroups, setExpandedGroups] = useState<Set<string>>(
 		new Set(),
@@ -331,13 +342,26 @@ export function GitLabProjectPicker({
 			setSearchQuery("");
 			setGroupSearchValue("");
 			setGroupSearchError(null);
-			setRoleTagInput("");
 			setHasLoaded(false);
 			// Initialize selection from initialRepos
 			const initial = new Set(
 				(initialRepos ?? []).map((r) => r.fullName),
 			);
 			setSelectedRepos(initial);
+			setRoleTags(
+				Object.fromEntries(
+					(initialRepos ?? [])
+						.filter((r) => r.roleTag)
+						.map((r) => [r.fullName, r.roleTag as string]),
+				),
+			);
+			setDescriptions(
+				Object.fromEntries(
+					(initialRepos ?? [])
+						.filter((r) => r.repoDescription)
+						.map((r) => [r.fullName, r.repoDescription as string]),
+				),
+			);
 			fetchRepos();
 		}
 	}, [open]);
@@ -388,15 +412,36 @@ export function GitLabProjectPicker({
 		return group.repos.filter((r) => selectedRepos.has(r.fullName)).length;
 	};
 
+	const selectedRepoItems = useMemo(
+		() =>
+			groups
+				.flatMap((g) => g.repos)
+				.filter((r) => selectedRepos.has(r.fullName))
+				.map((r) => ({ key: r.fullName, label: r.fullName })),
+		[groups, selectedRepos],
+	);
+
+	const tagHasErrors = hasRoleTagErrors(
+		selectedRepoItems,
+		roleTags,
+		otherTags,
+		undefined,
+		withDescriptions ? descriptions : undefined,
+	);
+
 	const handleConfirm = () => {
 		const allRepos = groups.flatMap((g) => g.repos);
 		const selected = allRepos.filter((r) => selectedRepos.has(r.fullName));
-		if (selected.length > 0) {
-			const tag = roleTagInput.trim() || undefined;
-			const selectedWithTag = selected.map((p) => ({
-				...p,
-				...(tag ? { roleTag: tag } : {}),
-			}));
+		if (selected.length > 0 && !tagHasErrors) {
+			const selectedWithTag = selected.map((p) => {
+				const tag = roleTags[p.fullName]?.trim();
+				const repoDescription = descriptions[p.fullName]?.trim();
+				return {
+					...p,
+					roleTag: tag || undefined,
+					repoDescription: repoDescription || undefined,
+				};
+			});
 			onConfirm(selectedWithTag);
 			onOpenChange(false);
 		}
@@ -833,33 +878,46 @@ export function GitLabProjectPicker({
 						</div>
 					)}
 
-				<DialogFooter className="shrink-0 border-t pt-4 flex items-center justify-between gap-3">
-					<Input
-						type="text"
-						placeholder="Role tag (e.g. Legacy)"
-						className="h-9 text-xs w-48"
-						maxLength={50}
-						value={roleTagInput}
-						onChange={(e) => setRoleTagInput(e.target.value)}
+				{selectedRepoItems.length > 0 && (
+					<RepoRoleTagFields
+						repos={selectedRepoItems}
+						tags={roleTags}
+						onChange={(key, tag) =>
+							setRoleTags((prev) => ({ ...prev, [key]: tag }))
+						}
+						descriptions={
+							withDescriptions ? descriptions : undefined
+						}
+						onDescriptionChange={
+							withDescriptions
+								? (key, desc) =>
+										setDescriptions((prev) => ({
+											...prev,
+											[key]: desc,
+										}))
+								: undefined
+						}
+						otherTags={otherTags}
 					/>
-					<div className="flex items-center gap-2">
-						<Button
-							variant="outline"
-							onClick={() => onOpenChange(false)}
-						>
-							Cancel
-						</Button>
-						<Button
-							onClick={handleConfirm}
-							disabled={selectedRepos.size === 0}
-							className="gap-2"
-						>
-							<GitLabIconSvg className="size-4" />
-							{selectedRepos.size > 0
-								? `Add ${selectedRepos.size} Project${selectedRepos.size !== 1 ? "s" : ""}`
-								: "Select Projects"}
-						</Button>
-					</div>
+				)}
+
+				<DialogFooter className="shrink-0 border-t pt-4 flex items-center justify-end gap-2">
+					<Button
+						variant="outline"
+						onClick={() => onOpenChange(false)}
+					>
+						Cancel
+					</Button>
+					<Button
+						onClick={handleConfirm}
+						disabled={selectedRepos.size === 0 || tagHasErrors}
+						className="gap-2"
+					>
+						<GitLabIconSvg className="size-4" />
+						{selectedRepos.size > 0
+							? `Add ${selectedRepos.size} Project${selectedRepos.size !== 1 ? "s" : ""}`
+							: "Select Projects"}
+					</Button>
 				</DialogFooter>
 			</DialogContent>
 		</Dialog>

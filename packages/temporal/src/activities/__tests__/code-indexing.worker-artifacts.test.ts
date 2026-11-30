@@ -47,6 +47,16 @@ vi.mock("../lib/job-progress", async (original) => ({
 }));
 vi.mock("@repo/database", async (original) => ({
 	...(await original<typeof import("@repo/database")>()),
+	db: {
+		projectRepositoryIntegration: {
+			findUnique: async () => ({
+				projectId: repository.projectId,
+				repositoryUrl: repository.repositoryUrl,
+				provider: repository.provider,
+				project: { organizationId: repository.organizationId },
+			}),
+		},
+	},
 	updateCodeIndexStats: state.updateCodeIndexStats,
 	createCodeSymbols: state.createCodeSymbols,
 	deleteCodeSymbolsByProjectAndFilePaths:
@@ -145,7 +155,6 @@ const repository = {
 	repositoryUrl: "https://github.com/example-org/example-repo",
 	branch: "main",
 	provider: "GITHUB" as const,
-	token: "example-token",
 	workflowRunId: "example-run",
 	commitSha: PINNED_COMMIT,
 };

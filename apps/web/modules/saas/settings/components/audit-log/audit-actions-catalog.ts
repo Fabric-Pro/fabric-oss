@@ -1968,6 +1968,13 @@ export const AUDIT_ACTIONS: AuditActionEntry[] = [
 			"A protocol request named an organization its caller does not belong to, and was refused. The row records the attempt, since a refused request never reaches a tenant-scoped query and would otherwise leave no trace.",
 	},
 	{
+		key: "mcp.tool.argument_type_denied",
+		categoryId: "org",
+		labelKey: "settings.auditLog.actions.mcp.tool.argument_type_denied",
+		description:
+			"A platform tool refused an argument with the wrong JSON type. The record identifies the tool, argument path, types, entry point, and credential kind.",
+	},
+	{
 		key: "decision.override_accepted",
 		categoryId: "project",
 		labelKey: "settings.auditLog.actions.decision.override_accepted",
@@ -1987,6 +1994,22 @@ export const AUDIT_ACTIONS: AuditActionEntry[] = [
 		labelKey: "settings.auditLog.actions.featureFlag.reset",
 		description:
 			"An administrator reset a feature flag to its default value.",
+	},
+	{
+		key: "featureFlag.cleanupExemptionUpdated",
+		categoryId: "admin",
+		labelKey:
+			"settings.auditLog.actions.featureFlag.cleanupExemptionUpdated",
+		description:
+			"An instance administrator exempted a feature flag from cleanup review or ended its exemption.",
+	},
+	{
+		key: "featureFlag.retentionPolicyUpdated",
+		categoryId: "admin",
+		labelKey:
+			"settings.auditLog.actions.featureFlag.retentionPolicyUpdated",
+		description:
+			"An instance administrator changed the deployment-wide feature flag retention period.",
 	},
 	{
 		key: "featureFlag.orgUpdated",

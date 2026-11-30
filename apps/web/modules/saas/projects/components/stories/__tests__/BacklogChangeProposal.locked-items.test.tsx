@@ -174,31 +174,7 @@ describe("BacklogChangeProposal — locked (already accepted) rows", () => {
 		).toBeChecked();
 	});
 
-	it("selects and deselects every unlocked row at once", async () => {
-		const user = userEvent.setup();
-		const { onApprove } = renderBatch({ showSelectAll: true });
-		expect(screen.getByText("2 of 2 selected")).toBeInTheDocument();
-
-		await user.click(screen.getByRole("button", { name: "Deselect all" }));
-		expect(
-			screen.getByRole("checkbox", { name: "Toggle Alpha" }),
-		).not.toBeChecked();
-		expect(
-			screen.getByRole("checkbox", { name: "Toggle Charlie" }),
-		).not.toBeChecked();
-		expect(screen.getByText("0 of 2 selected")).toBeInTheDocument();
-
-		await user.click(screen.getByRole("button", { name: "Select all" }));
-		await user.click(
-			screen.getByRole("button", { name: /Apply Selected/ }),
-		);
-		await waitFor(() => expect(onApprove).toHaveBeenCalledTimes(1));
-		const submitted = onApprove.mock.calls[0]?.[0] as ChangeItem[];
-		expect(submitted.map((c) => c.title.to)).toEqual(["Alpha", "Charlie"]);
-		expect(onApprove.mock.calls[0]?.[3]).toEqual([0, 2]);
-	});
-
-	it("shows no select-all control unless asked", () => {
+	it("shows no select-all control", () => {
 		renderBatch();
 		expect(
 			screen.queryByRole("button", { name: /Select all|Deselect all/ }),
@@ -242,6 +218,50 @@ describe("BacklogChangeProposal — locked (already accepted) rows", () => {
 			);
 		},
 	);
+});
+
+describe("BacklogChangeProposal — locked rows in the inbox", () => {
+	function renderInboxBatch() {
+		return renderBatch({
+			proposalStatus: "PENDING",
+			itemReview: {
+				...acceptedAt(1),
+				onApproveItem: vi.fn(),
+				onRejectItem: vi.fn(),
+			},
+		});
+	}
+
+	it("offers no checkbox and no select-all, and decides the open rows on their own", () => {
+		renderInboxBatch();
+		expect(screen.queryByRole("checkbox")).toBeNull();
+		expect(
+			screen.queryByRole("button", { name: /Select all|Deselect all/ }),
+		).toBeNull();
+		expect(screen.getByText("Accepted")).toBeInTheDocument();
+		expect(
+			screen.queryByRole("button", { name: "Approve Bravo" }),
+		).toBeNull();
+		expect(
+			screen.getByRole("button", { name: "Approve Alpha" }),
+		).toBeEnabled();
+	});
+
+	it("approves every unlocked row at once and never submits a locked one", async () => {
+		const user = userEvent.setup();
+		const { onApprove } = renderInboxBatch();
+
+		await user.click(
+			screen.getByRole("button", {
+				name: "Approve all 2 open items in this proposal",
+			}),
+		);
+
+		await waitFor(() => expect(onApprove).toHaveBeenCalledTimes(1));
+		const submitted = onApprove.mock.calls[0]?.[0] as ChangeItem[];
+		expect(submitted.map((c) => c.title.to)).toEqual(["Alpha", "Charlie"]);
+		expect(onApprove.mock.calls[0]?.[3]).toEqual([0, 2]);
+	});
 });
 
 describe("BacklogChangeProposal — in-flight actions", () => {

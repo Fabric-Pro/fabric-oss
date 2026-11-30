@@ -389,11 +389,16 @@ describe("CLI clig.dev compliance, Agent Delegation & MCP commands", () => {
 	});
 
 	it("registers truthful SDK metadata and uses the sdk-mcp package version", async () => {
+		const clearAllOverrides = vi.fn(async () => ({
+			personalCleared: 1,
+			organizationCleared: 0,
+		}));
 		const mcpServer = createFabricMcpServer({
 			fabric: {
 				integrations: {
 					list: async () => [],
 				},
+				prompts: { clearAllOverrides },
 				auth: {
 					whoami: async () => ({
 						user: {
@@ -496,6 +501,23 @@ describe("CLI clig.dev compliance, Agent Delegation & MCP commands", () => {
 				) => Promise<{ structuredContent?: Record<string, unknown> }>;
 			}
 		>;
+		const overrides =
+			await toolsWithHandlers.fabric_clear_prompt_overrides.handler(
+				{ org: "example-org", confirmOrganization: false },
+				{},
+			);
+		expect(clearAllOverrides).toHaveBeenCalledExactlyOnceWith({
+			org: "example-org",
+			confirmOrganization: false,
+		});
+		expect(overrides).toMatchObject({
+			content: [
+				{
+					type: "text",
+					text: '{"personalCleared":1,"organizationCleared":0}',
+				},
+			],
+		});
 		const delegation =
 			await toolsWithHandlers.fabric_delegate_agent.handler(
 				{ target: "remote", prompt: "Example task", durable: true },

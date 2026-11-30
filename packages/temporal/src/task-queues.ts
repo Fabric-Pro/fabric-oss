@@ -72,6 +72,10 @@ export const URL_SOURCE_SCRAPER_ACTIVITY_TASK_QUEUE =
 /** Connector sync activities that load configuration or call providers. */
 export const CONNECTOR_SYNC_ACTIVITY_TASK_QUEUE = "connector-sync" as const;
 
+/** Checkout and credential check activities poll alongside code indexing. */
+export const CODE_INDEX_REPOSITORY_ACTIVITY_TASK_QUEUE =
+	"code-indexing-repository" as const;
+
 /** Reference-based company URL scraping has its own activity slots. */
 export const COMPANY_URL_SOURCE_SCRAPER_ACTIVITY_TASK_QUEUE =
 	"company-url-source-scraper" as const;

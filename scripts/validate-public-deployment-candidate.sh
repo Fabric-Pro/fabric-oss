@@ -57,6 +57,7 @@ require_command docker
 require_command helm
 require_command bicep
 require_command jq
+require_command node
 require_command timeout
 
 echo '== Validation tool versions =='
@@ -88,17 +89,7 @@ docker compose --project-name "$COMPOSE_PROJECT_NAME" -f "$COMPOSE_FILE" ps
 
 echo '== Helm chart =='
 helm lint "$CHART_DIR"
-for profile in values-dev.yaml values-prod.yaml; do
-  echo "Rendering Helm profile: $profile"
-  helm template fabric "$CHART_DIR" \
-    --namespace fabric \
-    --values "$CHART_DIR/values.yaml" \
-    --values "$CHART_DIR/$profile" \
-    --set global.imageRegistry=registry.example.invalid \
-    --set global.imageTag=validation \
-    --set ingress.certificateArn=arn:aws:acm:us-east-1:000000000000:certificate/00000000-0000-0000-0000-000000000000 \
-    >/dev/null
-done
+node --test scripts/__tests__/helm-database-tls-render.test.mjs
 
 echo '== Bicep templates =='
 mapfile -t bicep_files < <(find "$BICEP_DIR" -type f -name '*.bicep' -print | LC_ALL=C sort)

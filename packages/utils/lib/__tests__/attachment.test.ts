@@ -171,9 +171,10 @@ describe("EXTENSION_MIME / ATTACHMENT_ACCEPT_ATTR", () => {
 });
 
 describe("TEXT_ATTACHMENT_MIME_ALLOWLIST (create-flow narrowed set)", () => {
-	it("contains docx, xlsx, markdown, plain text, and excalidraw", () => {
+	it("contains pdf, docx, xlsx, markdown, plain text, and excalidraw", () => {
 		expect([...TEXT_ATTACHMENT_MIME_ALLOWLIST].sort()).toEqual(
 			[
+				"application/pdf",
 				"application/vnd.openxmlformats-officedocument.wordprocessingml.document",
 				"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 				"text/markdown",
@@ -220,14 +221,18 @@ describe("TEXT_ATTACHMENT_MIME_ALLOWLIST (create-flow narrowed set)", () => {
 			"application/vnd.openxmlformats-officedocument.wordprocessingml.document",
 		);
 	});
-	it("rejects types outside the narrowed set (pdf, csv, png)", () => {
-		expect(
-			resolveAttachmentMime(
-				"a.pdf",
-				"application/pdf",
-				TEXT_ATTACHMENT_MIME_ALLOWLIST,
-			),
-		).toBeNull();
+	it("resolves a .pdf, also when the browser reports no mime", () => {
+		for (const reported of ["application/pdf", ""]) {
+			expect(
+				resolveAttachmentMime(
+					"brief.pdf",
+					reported,
+					TEXT_ATTACHMENT_MIME_ALLOWLIST,
+				),
+			).toBe("application/pdf");
+		}
+	});
+	it("rejects types outside the narrowed set (csv, png)", () => {
 		expect(
 			resolveAttachmentMime(
 				"a.csv",
@@ -246,9 +251,17 @@ describe("TEXT_ATTACHMENT_MIME_ALLOWLIST (create-flow narrowed set)", () => {
 });
 
 describe("TEXT_ATTACHMENT_ACCEPT_ATTR", () => {
-	it("is the docx/xlsx/md/txt extensions plus .excalidraw", () => {
+	it("is the pdf/docx/xlsx/md/txt extensions plus .excalidraw", () => {
 		expect(TEXT_ATTACHMENT_ACCEPT_ATTR).toBe(
-			".docx,.xlsx,.md,.txt,.excalidraw",
+			".pdf,.docx,.xlsx,.md,.txt,.excalidraw",
+		);
+	});
+	it("offers exactly the types the create-flow check admits", () => {
+		const offered = TEXT_ATTACHMENT_ACCEPT_ATTR.split(",").map(
+			(extension) => EXTENSION_MIME[extension.slice(1)],
+		);
+		expect(offered.sort()).toEqual(
+			[...TEXT_ATTACHMENT_MIME_ALLOWLIST].sort(),
 		);
 	});
 });

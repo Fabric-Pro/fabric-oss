@@ -100,6 +100,8 @@ function upstreamGitUrl(source: DirectRepositorySource): URL | null {
 				return null;
 			}
 		}
+		case "BITBUCKET":
+			return null;
 		default:
 			return provider satisfies never;
 	}
@@ -130,6 +132,10 @@ function upstreamHeaders(source: DirectRepositorySource): Headers {
 					: `Basic ${Buffer.from(`:${source.repository.token}`).toString("base64")}`,
 			);
 			break;
+		case "BITBUCKET":
+			throw new Error(
+				"Direct repository Git transport is not supported for Bitbucket yet.",
+			);
 		default:
 			source.repository.provider satisfies never;
 	}

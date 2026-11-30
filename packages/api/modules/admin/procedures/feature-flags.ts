@@ -1,21 +1,67 @@
 import { ORPCError } from "@orpc/server";
 import {
+	adoptInheritedFlag,
+	canAdoptInheritedFlag,
 	clearFlagOverride,
+	getFeatureFlagRetentionPolicy,
 	getAllFlagsDetailed,
+	getFeatureFlagLifecycleStates,
+	getFeatureFlagRetentionState,
+	isFeatureFlagCleanupExemptByDesign,
 	recordAuditDurable,
+	setFeatureFlagCleanupExemption,
 	setFlagOverride,
+	setFeatureFlagRetentionPolicy,
 } from "@repo/database";
 import {
 	FEATURE_FLAG_REGISTRY,
+	type FeatureFlagKey,
 	isFeatureFlagKey,
 	isOrgScopableFlag,
 } from "@repo/utils/feature-flag-registry";
 import { z } from "zod";
+import { markCuratedAuditWritten } from "../../../orpc/middleware/audit-timing-middleware";
 import {
 	adminProcedure,
 	Permissions,
 	requirePermission,
 } from "../../../orpc/procedures";
+
+const FLAG_CHANGED =
+	"The flag or retention policy changed while you were confirming. Reload and try again.";
+
+/** AUTHORIZATION: deployment policy is available only to instance admins. */
+export const setFeatureFlagRetentionPolicyProcedure = adminProcedure
+	.use(requirePermission(Permissions.ORG_SETTINGS_EDIT))
+	.meta({ auditActivity: "never" })
+	.route({
+		method: "PUT",
+		path: "/admin/feature-flag-retention-policy",
+		tags: ["Admin"],
+		summary: "Set the deployment feature flag retention period",
+	})
+	.input(z.object({ retentionDays: z.number().int().min(1).max(3650) }))
+	.handler(async ({ input, context: { user } }) => {
+		const policy = await setFeatureFlagRetentionPolicy(
+			input.retentionDays,
+			user.id,
+		);
+		markCuratedAuditWritten();
+		return policy;
+	});
+
+function cleanupTicketDraft(
+	key: FeatureFlagKey,
+	retentionDays: number,
+): string {
+	return [
+		`Review removal of ${key}`,
+		"",
+		`This deployment-wide database override was marked for cleanup review. The current retention period is ${retentionDays} days.`,
+		"Review any organization overrides and confirm that no supported deployment still needs the off path.",
+		"Remove the flag and identify and remove or archive the associated dead code.",
+	].join("\n");
+}
 
 /**
  * List every UI-editable flag with its resolved value and where that value
@@ -42,26 +88,66 @@ export const listFeatureFlagsProcedure = adminProcedure
 	})
 	.input(z.object({}))
 	.handler(async () => {
-		const resolved = await getAllFlagsDetailed();
+		const [resolved, retention, retentionPolicy] = await Promise.all([
+			getAllFlagsDetailed(),
+			getFeatureFlagRetentionState().catch(() => null),
+			getFeatureFlagRetentionPolicy(),
+		]);
+		const trackingEnabled = retention?.enabled ?? false;
+		const lifecycle = new Map(
+			trackingEnabled
+				? (await getFeatureFlagLifecycleStates()).map((row) => [
+						row.key,
+						row,
+					])
+				: [],
+		);
 
 		return {
+			retentionPolicy,
 			// Resolved values (`enabled`, `source`) must win over registry
 			// metadata: registry fields are spread first so a future
 			// registry field accidentally named `enabled` or `source` can
 			// never silently overwrite the real resolved value shown in
 			// the UI.
-			flags: resolved.map((flag) => ({
-				...FEATURE_FLAG_REGISTRY[flag.key],
-				...flag,
-				// Normalized to a real boolean, and stated LAST so it wins
-				// over the spread above. In the registry `orgScopable` is an
-				// optional `true`, so only the one entry that declares it
-				// carries the property at all — across the union of every
-				// entry the field does not exist, and a client asking "is
-				// this flag org-scopable" would have to know that shape to
-				// ask. The wire answer should be a boolean for every flag.
-				orgScopable: isOrgScopableFlag(flag.key),
-			})),
+			flags: resolved.map((state) => {
+				const flag =
+					state.key === "FEATURE_FLAG_RETENTION" && retention
+						? { ...state, ...retention }
+						: state;
+				const managed = lifecycle.get(flag.key);
+				const exemptByDesign = isFeatureFlagCleanupExemptByDesign(
+					flag.key,
+				);
+				const cleanupDraft =
+					!exemptByDesign &&
+					flag.source === "override" &&
+					flag.enabled &&
+					managed?.enabledSince &&
+					!managed.doNotAutoRemove &&
+					!managed.hasOrganizationOverrides &&
+					managed.cleanupPromptedAt
+						? cleanupTicketDraft(
+								flag.key,
+								retentionPolicy.retentionDays,
+							)
+						: null;
+				return {
+					...FEATURE_FLAG_REGISTRY[flag.key],
+					...flag,
+					orgScopable: isOrgScopableFlag(flag.key),
+					cleanupExemptByDesign: exemptByDesign,
+					canAdoptInherited: canAdoptInheritedFlag(flag.key),
+					lifecycle: trackingEnabled
+						? {
+								doNotAutoRemove:
+									managed?.doNotAutoRemove ?? false,
+								exemptByDesign,
+								cleanupDraft,
+							}
+						: null,
+				};
+			}),
 		};
 	});
 
@@ -75,6 +161,7 @@ export const listFeatureFlagsProcedure = adminProcedure
  */
 export const setFeatureFlagProcedure = adminProcedure
 	.use(requirePermission(Permissions.ORG_SETTINGS_EDIT))
+	.meta({ auditActivity: "never" })
 	.route({
 		method: "PUT",
 		path: "/admin/feature-flags/{key}",
@@ -83,8 +170,25 @@ export const setFeatureFlagProcedure = adminProcedure
 		description:
 			"Enable or disable a feature flag for the whole deployment.",
 	})
-	.input(z.object({ key: z.string(), enabled: z.boolean() }))
-	.output(z.object({ success: z.boolean(), enabled: z.boolean() }))
+	.input(
+		z.object({
+			key: z.string(),
+			enabled: z.boolean(),
+			confirmedSince: z.iso.datetime().optional(),
+			confirmedPolicyRevision: z.number().int().nonnegative().optional(),
+			adoptInherited: z.boolean().optional(),
+			verifiedWorkerEnabled: z.boolean().optional(),
+		}),
+	)
+	.output(
+		z.object({
+			success: z.boolean(),
+			enabled: z.boolean(),
+			confirmDisableSince: z.string().optional(),
+			retentionDays: z.number().optional(),
+			policyRevision: z.number().optional(),
+		}),
+	)
 	.handler(async ({ input, context: { user } }) => {
 		if (!isFeatureFlagKey(input.key)) {
 			throw new ORPCError("BAD_REQUEST", {
@@ -92,15 +196,64 @@ export const setFeatureFlagProcedure = adminProcedure
 			});
 		}
 
+		if (input.adoptInherited) {
+			if (
+				typeof input.verifiedWorkerEnabled !== "boolean" ||
+				input.verifiedWorkerEnabled !== input.enabled
+			) {
+				throw new ORPCError("BAD_REQUEST", {
+					message:
+						"Confirm the value you checked on every serving worker before adopting this flag.",
+				});
+			}
+			if (
+				!(await adoptInheritedFlag(
+					input.key,
+					input.enabled,
+					user.id,
+					input.verifiedWorkerEnabled,
+				))
+			) {
+				throw new ORPCError("CONFLICT", {
+					message:
+						"The inherited flag value cannot be adopted. Review its current value and source.",
+				});
+			}
+			markCuratedAuditWritten();
+			return { success: true, enabled: input.enabled };
+		}
+
 		const before = (await getAllFlagsDetailed()).find(
 			(f) => f.key === input.key,
 		);
 
-		await setFlagOverride({
+		const confirmation =
+			!input.enabled &&
+			(input.confirmedSince ||
+				(await getFeatureFlagRetentionState()).enabled)
+				? { enabledSince: input.confirmedSince }
+				: undefined;
+		const required = await setFlagOverride({
 			key: input.key,
 			enabled: input.enabled,
 			updatedBy: user.id,
+			...(input.confirmedPolicyRevision === undefined
+				? {}
+				: { confirmedPolicyRevision: input.confirmedPolicyRevision }),
+			...(confirmation ? { confirmation } : {}),
 		});
+		if (required?.kind === "stale") {
+			throw new ORPCError("CONFLICT", { message: FLAG_CHANGED });
+		}
+		if (required?.kind === "confirm") {
+			return {
+				success: false,
+				enabled: true,
+				confirmDisableSince: required.enabledSince,
+				retentionDays: required.retentionDays,
+				policyRevision: required.policyRevision,
+			};
+		}
 
 		// Durable rather than fire-and-forget so a caller awaiting this
 		// handler observes the audit write's outcome. This does NOT make the
@@ -138,6 +291,7 @@ export const setFeatureFlagProcedure = adminProcedure
  */
 export const resetFeatureFlagProcedure = adminProcedure
 	.use(requirePermission(Permissions.ORG_SETTINGS_EDIT))
+	.meta({ auditActivity: "never" })
 	.route({
 		method: "DELETE",
 		path: "/admin/feature-flags/{key}",
@@ -146,12 +300,21 @@ export const resetFeatureFlagProcedure = adminProcedure
 		description:
 			"Delete a feature flag's override, returning it to its environment/registry-resolved value.",
 	})
-	.input(z.object({ key: z.string() }))
+	.input(
+		z.object({
+			key: z.string(),
+			confirmedSince: z.iso.datetime().optional(),
+			confirmedPolicyRevision: z.number().int().nonnegative().optional(),
+		}),
+	)
 	.output(
 		z.object({
 			success: z.boolean(),
 			enabled: z.boolean(),
 			source: z.enum(["org-override", "override", "env", "default"]),
+			confirmDisableSince: z.string().optional(),
+			retentionDays: z.number().optional(),
+			policyRevision: z.number().optional(),
 		}),
 	)
 	.handler(async ({ input, context: { user } }) => {
@@ -165,7 +328,30 @@ export const resetFeatureFlagProcedure = adminProcedure
 			(f) => f.key === input.key,
 		);
 
-		await clearFlagOverride(input.key);
+		const required =
+			input.confirmedSince ||
+			(await getFeatureFlagRetentionState()).enabled
+				? await clearFlagOverride(
+						input.key,
+						{
+							enabledSince: input.confirmedSince,
+						},
+						input.confirmedPolicyRevision,
+					)
+				: await clearFlagOverride(input.key);
+		if (required?.kind === "stale") {
+			throw new ORPCError("CONFLICT", { message: FLAG_CHANGED });
+		}
+		if (required?.kind === "confirm") {
+			return {
+				success: false,
+				enabled: true,
+				source: "override" as const,
+				confirmDisableSince: required.enabledSince,
+				retentionDays: required.retentionDays,
+				policyRevision: required.policyRevision,
+			};
+		}
 
 		// Re-resolve AFTER the clear (clearFlagOverride busts the cache) so the
 		// caller gets the authoritative post-reset value and source to patch
@@ -198,4 +384,32 @@ export const resetFeatureFlagProcedure = adminProcedure
 			enabled: after?.enabled ?? false,
 			source: after?.source ?? "default",
 		};
+	});
+
+/** AUTHORIZATION: only instance admins can change global cleanup policy. */
+export const setFeatureFlagCleanupExemptionProcedure = adminProcedure
+	.use(requirePermission(Permissions.ORG_SETTINGS_EDIT))
+	.route({
+		method: "PUT",
+		path: "/admin/feature-flags/{key}/cleanup-exemption",
+		tags: ["Admin"],
+		summary: "Set a feature flag cleanup exemption",
+	})
+	.input(z.object({ key: z.string(), exempt: z.boolean() }))
+	.handler(async ({ input, context: { user } }) => {
+		if (!(await getFeatureFlagRetentionState()).enabled) {
+			throw new ORPCError("NOT_FOUND");
+		}
+		if (
+			!isFeatureFlagKey(input.key) ||
+			isFeatureFlagCleanupExemptByDesign(input.key)
+		) {
+			throw new ORPCError("BAD_REQUEST", {
+				message:
+					"This flag does not have configurable cleanup prompts.",
+			});
+		}
+		await setFeatureFlagCleanupExemption(input.key, input.exempt, user.id);
+		markCuratedAuditWritten();
+		return { doNotAutoRemove: input.exempt };
 	});

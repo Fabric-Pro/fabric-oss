@@ -119,6 +119,8 @@ const REVIEWED: Record<string, string> = {
 		"Stakeholder email draft a person generates",
 	"packages/api/modules/projects/procedures/publishing-suite/webinar-script.ts":
 		"Webinar script draft a person generates",
+	"packages/api/modules/projects/procedures/publishing-suite/walkthrough-script.ts":
+		"Walkthrough script draft a person generates",
 	"packages/api/modules/projects/procedures/publishing-suite/refine-draft.ts":
 		"A person refines a draft with an instruction",
 	"packages/api/modules/projects/procedures/publishing-suite/planning-analysis.ts":
@@ -147,6 +149,10 @@ const REVIEWED: Record<string, string> = {
 		"Asks whether the member's interactive work has a plan left before a chat turn (Fizzy #2770); marks none",
 	"packages/ai/lib/chatgpt-plan/pool.ts":
 		"Routing gate for shared plans (Fizzy #2770); asks for the member's own work, marks none",
+	"packages/api/modules/agents/lib/cross-project-draft.ts":
+		"Forces external drafts onto public API routing. Portal drafts inherit the authenticated browser request marker.",
+	"packages/api/modules/projects/lib/dashboard-pilot.ts":
+		"Uses the authenticated browser request marker for Portal drafts and forces REST and MCP drafts onto public API routing.",
 	"packages/temporal/src/lib/ai-interactive-interceptor.ts":
 		"Stamps the header for a start whose input sets the flag, naming `userId` or `planUserId`",
 	"packages/temporal/src/types.ts": "Workflow input types",
@@ -165,6 +171,8 @@ const REVIEWED: Record<string, string> = {
 		"Passes its input's flag",
 	"packages/temporal/src/activities/project-document-generation.ts":
 		"Passes its input's flag",
+	"packages/temporal/src/activities/publishing-walkthrough-script/generate-walkthrough-script.ts":
+		"Passes the flag from the walkthrough draft request",
 	"packages/temporal/src/activities/proposal-artifact/analysis.ts":
 		"Passes its input's flag (Fizzy #2801)",
 	"packages/temporal/src/activities/proposal-artifact/visuals.ts":

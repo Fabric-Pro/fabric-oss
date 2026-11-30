@@ -8,6 +8,12 @@ const { handlers, mockWorkflowStart } = vi.hoisted(() => {
 });
 
 vi.mock("@repo/database", () => ({
+	canEditWorkspace: vi.fn().mockResolvedValue(true),
+	db: {
+		workflowIntegration: { findUnique: vi.fn() },
+		member: { findUnique: vi.fn() },
+		workspace: { findMany: vi.fn().mockResolvedValue([{ id: "ws-1" }]) },
+	},
 	getDataConnectionById: vi.fn(),
 	createSyncJob: vi.fn(),
 	getSyncJobs: vi.fn(),
@@ -45,7 +51,7 @@ vi.mock("../../../../orpc/procedures", () => {
 	return {
 		tenantProtectedProcedure: chainable,
 		Permissions: new Proxy({}, { get: (_t, p) => String(p) }),
-		requirePermission: () => (c: unknown) => c,
+		requireInputOrgPermission: () => (c: unknown) => c,
 		requireProjectPermission: () => (c: unknown) => c,
 		resolveOrganizationId: vi.fn(
 			(organizationId: string | null) => organizationId,
@@ -58,7 +64,9 @@ vi.mock("../../../organizations/lib/membership", () => ({
 }));
 
 import {
+	canEditWorkspace,
 	createSyncJob,
+	db,
 	getDataConnectionById,
 	getSyncJobs,
 	updateDataConnection,
@@ -73,7 +81,22 @@ describe("startSyncProcedure", () => {
 			id: "conn-1",
 			provider: "GITHUB",
 			status: "CONNECTED",
+			organizationId: "org-1",
+			boundWorkflowIntegrationId: "example-sign-in",
+			boundProviderAccountId: "123",
 			config: { workspaceIds: ["ws-1"] },
+		} as any);
+		vi.mocked(db.workflowIntegration.findUnique).mockResolvedValue({
+			organizationId: "org-1",
+			userId: "user-1",
+			provider: "GITHUB",
+			workflowId: null,
+			isActive: true,
+			name: "Example sign-in",
+			settings: { githubUserId: 123 },
+		} as any);
+		vi.mocked(db.member.findUnique).mockResolvedValue({
+			organization: { deletedAt: null },
 		} as any);
 		vi.mocked(getSyncJobs).mockResolvedValue([]);
 		vi.mocked(createSyncJob).mockResolvedValue({
@@ -87,12 +110,12 @@ describe("startSyncProcedure", () => {
 		const result = await handlers.start({
 			input: {
 				id: "conn-1",
-				organizationId: null,
+				organizationId: "org-1",
 				type: "INCREMENTAL",
 			},
 			context: {
 				user: { id: "user-1" },
-				session: { activeOrganizationId: null },
+				session: { activeOrganizationId: "org-1" },
 			},
 		});
 
@@ -100,7 +123,7 @@ describe("startSyncProcedure", () => {
 		expect(updateDataConnection).toHaveBeenCalledWith(
 			expect.objectContaining({
 				id: "conn-1",
-				organizationId: null,
+				organizationId: "org-1",
 				userId: "user-1",
 				data: { status: "SYNCING" },
 			}),
@@ -122,6 +145,51 @@ describe("startSyncProcedure", () => {
 		expect(result.workflowId).toContain("data-sync-conn-1-");
 	});
 
+	it("refuses a stakeholder before writing a job or starting a workflow", async () => {
+		// The connection's sign-in owner passes the owner check but is only a
+		// stakeholder of the target workspace, so the workspace check refuses.
+		vi.mocked(canEditWorkspace).mockResolvedValueOnce(false);
+		await expect(
+			handlers.start({
+				input: {
+					id: "conn-1",
+					organizationId: "org-1",
+					type: "INCREMENTAL",
+				},
+				context: {
+					user: { id: "user-1" },
+					session: { activeOrganizationId: "org-1" },
+				},
+			}),
+		).rejects.toMatchObject({ code: "FORBIDDEN" });
+		expect(canEditWorkspace).toHaveBeenCalledWith("ws-1", "user-1");
+		expect(createSyncJob).not.toHaveBeenCalled();
+		expect(updateDataConnection).not.toHaveBeenCalled();
+		expect(mockWorkflowStart).not.toHaveBeenCalled();
+	});
+
+	it("refuses a workspace outside the connection organization before writing a job", async () => {
+		vi.mocked(db.workspace.findMany).mockResolvedValueOnce([]);
+		await expect(
+			handlers.start({
+				input: {
+					id: "conn-1",
+					organizationId: "org-1",
+					type: "INCREMENTAL",
+				},
+				context: {
+					user: { id: "user-1" },
+					session: { activeOrganizationId: "org-1" },
+				},
+			}),
+		).rejects.toThrow(
+			"Workspace targets must belong to the connection organization",
+		);
+		expect(createSyncJob).not.toHaveBeenCalled();
+		expect(updateDataConnection).not.toHaveBeenCalled();
+		expect(mockWorkflowStart).not.toHaveBeenCalled();
+	});
+
 	it("rejects when a sync is already running", async () => {
 		vi.mocked(getSyncJobs).mockResolvedValueOnce([
 			{ id: "job-running", status: "RUNNING" },
@@ -131,12 +199,12 @@ describe("startSyncProcedure", () => {
 			handlers.start({
 				input: {
 					id: "conn-1",
-					organizationId: null,
+					organizationId: "org-1",
 					type: "INCREMENTAL",
 				},
 				context: {
 					user: { id: "user-1" },
-					session: { activeOrganizationId: null },
+					session: { activeOrganizationId: "org-1" },
 				},
 			}),
 		).rejects.toThrow(ORPCError);

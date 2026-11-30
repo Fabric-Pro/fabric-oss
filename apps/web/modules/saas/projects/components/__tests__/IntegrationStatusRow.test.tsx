@@ -79,10 +79,23 @@ describe("IntegrationStatusRow actions menu", () => {
 		).toBeNull();
 	});
 
-	it("keeps Reconnect and the PAT dialog for Azure DevOps when the credential manager is on", async () => {
+	it("offers Choose credential for Azure DevOps too when the credential manager is on, instead of a token stored on the row", async () => {
 		renderRow({
 			credentialManagerEnabled: true,
 			organizationId: "org-1",
+			integration: { ...baseIntegration, provider: "AZURE_DEVOPS" },
+		});
+		await openMenu();
+		expect(
+			screen.getByRole("menuitem", { name: /choose credential/i }),
+		).toBeInTheDocument();
+		expect(
+			screen.queryByRole("menuitem", { name: /connect with a token/i }),
+		).toBeNull();
+	});
+
+	it("keeps the PAT dialog for Azure DevOps while the credential manager is off", async () => {
+		renderRow({
 			integration: { ...baseIntegration, provider: "AZURE_DEVOPS" },
 		});
 		await openMenu();

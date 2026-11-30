@@ -70,8 +70,7 @@ vi.mock("../../lib/gitlab-recheck", () => ({
 
 // Stub heavy barrel imports so the procedure file loads without real DB /
 // Temporal / permissions wiring. Reconcile reads only the finders; the
-// callback describe additionally reaches `mCPConfig.findMany` (tool ingestion)
-// and `dataConnection.updateMany` (auto-heal).
+// callback describe additionally reaches `mCPConfig.findMany` (tool ingestion).
 // Stub heavy barrel imports so the procedure file loads without real DB /
 // Temporal / permissions wiring.
 vi.mock("@repo/database", () => ({
@@ -472,25 +471,9 @@ describe("integrations.gitlab.callback — the path that DOES hold a fresh grant
 		).toBeLessThan(mockExchangeCodeForToken.mock.invocationCallOrder[0]);
 	});
 
-	it("heals an EXPIRED GitLab Data Connection's status without copying the token onto it", async () => {
+	it("leaves expired data connections untouched on a personal sign-in", async () => {
 		await expect(runCallback()).resolves.toMatchObject({ success: true });
-
-		expect(mockDataConnectionUpdateMany).toHaveBeenCalledOnce();
-		const [args] = mockDataConnectionUpdateMany.mock.calls[0]!;
-		expect(args.where).toMatchObject({
-			userId: "user-1",
-			organizationId: "org-1",
-			provider: "GITLAB",
-			status: "EXPIRED",
-		});
-		expect(args.data).toEqual({
-			accessToken: null,
-			refreshToken: null,
-			tokenExpiresAt: null,
-			credentialId: null,
-			status: "CONNECTED",
-		});
-		expect(JSON.stringify(args)).not.toContain("brand-new");
+		expect(mockDataConnectionUpdateMany).not.toHaveBeenCalled();
 	});
 
 	it("reports failure (and writes nothing further) when a disconnect landed during the exchange", async () => {

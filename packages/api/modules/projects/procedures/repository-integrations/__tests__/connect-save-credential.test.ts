@@ -11,6 +11,11 @@
  *   - `saveAsNew` saves a second one;
  *   - "Use it" (`credentialId`) binds the saved one;
  *   - the match is looked up in the project's organization for the caller.
+ *
+ * And Azure DevOps and GitLab (the repository import, 2026-11-26): a pasted
+ * Azure DevOps PAT is saved without an account and bound; a saved Azure
+ * DevOps PAT or GitLab credential is bound after the repository probe, which
+ * replaces the token checks.
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -36,12 +41,14 @@ const m = vi.hoisted(() => ({
 	resolveCredential: vi.fn(),
 	encryptApiKey: vi.fn(),
 	startIndexing: vi.fn(),
+	validateAzureDevOpsPat: vi.fn(),
+	validateGitLabPat: vi.fn(),
 }));
 
 vi.mock("@repo/connectors", () => ({
 	validateGitHubPat: m.validateGitHubPat,
-	validateGitLabPat: vi.fn(),
-	validateAzureDevOpsPat: vi.fn(),
+	validateGitLabPat: m.validateGitLabPat,
+	validateAzureDevOpsPat: m.validateAzureDevOpsPat,
 	resolveDefaultBranch: m.resolveDefaultBranch,
 	readGitHubTokenAccount: m.readGitHubTokenAccount,
 	canGitHubTokenListRepositories: m.canGitHubTokenListRepositories,
@@ -512,6 +519,243 @@ describe("connect: save a pasted GitHub token in the credential manager", () => 
 			}),
 		).rejects.toMatchObject({ code: "NOT_FOUND" });
 		expect(m.resolveCredential).not.toHaveBeenCalled();
+		expect(m.createProjectRepoIntegration).not.toHaveBeenCalled();
+	});
+});
+
+describe("connect: Azure DevOps and GitLab with the credential manager", () => {
+	const ADO_URL =
+		"https://dev.azure.com/example-org/Example/_git/booking-app";
+	const adoInput = {
+		projectId: "p1",
+		organizationId: "org-1",
+		provider: "AZURE_DEVOPS",
+		authMethod: "PAT",
+		repositoryUrl: ADO_URL,
+		repositoryOwner: "example-org",
+		repositoryName: "booking-app",
+		azureOrganization: "example-org",
+		pat: "ado-pat",
+	};
+
+	beforeEach(() => {
+		m.parseRepoUrl.mockReturnValue({
+			provider: "AZURE_DEVOPS",
+			owner: "example-org",
+			name: "booking-app",
+			url: ADO_URL,
+		});
+		m.validateAzureDevOpsPat.mockResolvedValue({ ok: true });
+		m.validateGitLabPat.mockResolvedValue({ ok: true });
+		m.createCredential.mockImplementation(
+			async (input: Record<string, unknown>) =>
+				savedCredential({
+					id: "cred-ado",
+					provider: "AZURE_DEVOPS",
+					label: input.label,
+					externalAccountId: null,
+					externalAccountLogin: null,
+				}),
+		);
+	});
+
+	it("saves a pasted Azure DevOps PAT as a private PAT credential and binds it, never encryptedPat", async () => {
+		const handler = await loadHandler();
+		const result = await handler({
+			input: { ...adoInput, saveCredential: { saveAsNew: false } },
+			context,
+		});
+
+		expect(m.validateAzureDevOpsPat).toHaveBeenCalledWith({
+			organization: "example-org",
+			pat: "ado-pat",
+		});
+		expect(m.createCredential).toHaveBeenCalledWith(
+			expect.objectContaining({
+				organizationId: "org-1",
+				userId: "user-1",
+				sharing: "PRIVATE",
+				provider: "AZURE_DEVOPS",
+				kind: "PAT",
+				label: "Azure DevOps token · example-org",
+				origin: "https://dev.azure.com",
+				externalAccountId: null,
+				secret: { token: "ado-pat" },
+			}),
+			expect.anything(),
+		);
+		expect(m.readGitHubTokenAccount).not.toHaveBeenCalled();
+		expect(m.findOwnPat).not.toHaveBeenCalled();
+		const created = m.createProjectRepoIntegration.mock.calls[0]?.[0];
+		expect(created.credentialId).toBe("cred-ado");
+		expect(created.encryptedPat).toBeUndefined();
+		expect(result).toMatchObject({
+			savedCredential: { id: "cred-ado" },
+		});
+		const audit = m.recordAuditTx.mock.calls[0]?.[1];
+		expect(audit.action).toBe("account.credential.created");
+		expect(JSON.stringify(audit)).not.toContain("ado-pat");
+	});
+
+	it("flag off: a pasted Azure DevOps PAT is stored on the connection as before", async () => {
+		m.isFeatureEnabled.mockResolvedValue(false);
+		const handler = await loadHandler();
+		await handler({
+			input: { ...adoInput, saveCredential: { saveAsNew: false } },
+			context,
+		});
+		expect(m.createCredential).not.toHaveBeenCalled();
+		expect(m.createProjectRepoIntegration).toHaveBeenCalledWith(
+			expect.objectContaining({
+				encryptedPat: "enc_ado-pat",
+				credentialId: undefined,
+			}),
+		);
+	});
+
+	it("an invalid Azure DevOps PAT is refused before anything is saved", async () => {
+		m.validateAzureDevOpsPat.mockResolvedValue({ ok: false, status: 401 });
+		const handler = await loadHandler();
+		await expect(
+			handler({
+				input: { ...adoInput, saveCredential: { saveAsNew: false } },
+				context,
+			}),
+		).rejects.toMatchObject({ code: "BAD_REQUEST" });
+		expect(m.createCredential).not.toHaveBeenCalled();
+		expect(m.createProjectRepoIntegration).not.toHaveBeenCalled();
+	});
+
+	it("binds a saved Azure DevOps PAT after probing the repository in its organization", async () => {
+		m.resolveCredential.mockResolvedValue({
+			ok: true,
+			value: {
+				credential: savedCredential({
+					id: "cred-ado-old",
+					provider: "AZURE_DEVOPS",
+				}),
+				token: "saved-ado-pat",
+				expiresAt: null,
+			},
+		});
+		m.verifyRepositoryAccess.mockResolvedValue({ outcome: "accessible" });
+		const handler = await loadHandler();
+		const { pat: _pat, ...withoutPat } = adoInput;
+		await handler({
+			input: { ...withoutPat, credentialId: "cred-ado-old" },
+			context,
+		});
+
+		expect(m.resolveCredential).toHaveBeenCalledWith(
+			expect.objectContaining({
+				credentialId: "cred-ado-old",
+				requirement: { provider: "AZURE_DEVOPS", kinds: ["PAT"] },
+			}),
+		);
+		expect(m.verifyRepositoryAccess).toHaveBeenCalledWith(
+			expect.objectContaining({
+				provider: "AZURE_DEVOPS",
+				azureOrganization: "example-org",
+				token: "saved-ado-pat",
+			}),
+		);
+		expect(m.validateAzureDevOpsPat).not.toHaveBeenCalled();
+		const created = m.createProjectRepoIntegration.mock.calls[0]?.[0];
+		expect(created.credentialId).toBe("cred-ado-old");
+		expect(created.encryptedPat).toBeUndefined();
+	});
+
+	it("binds a saved GitLab OAuth credential, reading its branch with a Bearer token", async () => {
+		m.parseRepoUrl.mockReturnValue({
+			provider: "GITLAB",
+			owner: "example-group",
+			name: "booking-app",
+			url: "https://gitlab.com/example-group/booking-app",
+		});
+		m.resolveCredential.mockResolvedValue({
+			ok: true,
+			value: {
+				credential: savedCredential({
+					id: "cred-gl",
+					provider: "GITLAB",
+					kind: "OAUTH",
+				}),
+				token: "gitlab-oauth",
+				expiresAt: null,
+			},
+		});
+		m.verifyRepositoryAccess.mockResolvedValue({ outcome: "accessible" });
+		const handler = await loadHandler();
+		await handler({
+			input: {
+				projectId: "p1",
+				organizationId: "org-1",
+				provider: "GITLAB",
+				authMethod: "PAT",
+				repositoryUrl: "https://gitlab.com/example-group/booking-app",
+				repositoryOwner: "example-group",
+				repositoryName: "booking-app",
+				credentialId: "cred-gl",
+			},
+			context,
+		});
+
+		expect(m.resolveCredential).toHaveBeenCalledWith(
+			expect.objectContaining({
+				requirement: expect.objectContaining({
+					provider: "GITLAB",
+					origin: "https://gitlab.com",
+				}),
+			}),
+		);
+		expect(m.validateGitLabPat).not.toHaveBeenCalled();
+		expect(m.resolveDefaultBranch).toHaveBeenCalledWith(
+			expect.objectContaining({
+				gitlabAuth: "bearer",
+				token: "gitlab-oauth",
+			}),
+		);
+		expect(
+			m.createProjectRepoIntegration.mock.calls[0]?.[0].credentialId,
+		).toBe("cred-gl");
+	});
+
+	it("a saved credential for a GitLab host other than gitlab.com is still refused by the host check", async () => {
+		m.parseRepoUrl.mockReturnValue({
+			provider: "GITLAB",
+			owner: "example-group",
+			name: "booking-app",
+			url: "https://gitlab.example.com/gitlab.com/booking-app",
+		});
+		m.resolveCredential.mockResolvedValue({
+			ok: true,
+			value: {
+				credential: savedCredential({
+					id: "cred-gl",
+					provider: "GITLAB",
+				}),
+				token: "gitlab-pat",
+				expiresAt: null,
+			},
+		});
+		m.verifyRepositoryAccess.mockResolvedValue({ outcome: "accessible" });
+		const handler = await loadHandler();
+		await expect(
+			handler({
+				input: {
+					projectId: "p1",
+					organizationId: "org-1",
+					provider: "GITLAB",
+					authMethod: "PAT",
+					repositoryUrl:
+						"https://gitlab.example.com/gitlab.com/booking-app",
+					repositoryOwner: "example-group",
+					repositoryName: "booking-app",
+					credentialId: "cred-gl",
+				},
+				context,
+			}),
+		).rejects.toMatchObject({ code: "BAD_REQUEST" });
 		expect(m.createProjectRepoIntegration).not.toHaveBeenCalled();
 	});
 });

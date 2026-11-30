@@ -159,6 +159,9 @@ export async function requestProposalApproval(
 		// `undefined` as "sync if a PM tool is configured", so an explicit
 		// `false` is required to honor an unchecked box.
 		syncToPM: request.syncToPM,
+		// Each item's own opt-out, keyed by position in `approvedChanges`:
+		// an item with `skip` is approved in Fabric only.
+		pmSyncOverrides: request.pmSyncOverrides,
 		// Lets the checkbox govern UPDATE-change sync too (CREATE resolves
 		// the config server-side). Undefined when no PM tool.
 		pmConfig,

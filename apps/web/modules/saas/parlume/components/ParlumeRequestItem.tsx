@@ -7,10 +7,10 @@ import { Markdown } from "@ui/components/markdown";
 import { ZapIcon } from "lucide-react";
 import Link from "next/link";
 import {
+	changesLabel,
 	formatClock,
 	formatTimestamp,
 	initialsOf,
-	modeLabel,
 	type ParlumeAction,
 	type ParlumeRequest,
 } from "../lib/parlume-format";
@@ -128,7 +128,7 @@ export function ParlumeRequestItem({
 						>
 							{formatTimestamp(request.createdAt)}
 						</time>{" "}
-						· {modeLabel(request.session.toolsReadOnly)}
+						· {changesLabel(request.session.toolsReadOnly)}
 						{request.replyChannel === "PAGE"
 							? " · asked on this page, not in the meeting"
 							: ""}

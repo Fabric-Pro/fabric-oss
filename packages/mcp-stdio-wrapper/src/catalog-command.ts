@@ -7,7 +7,6 @@ interface CatalogServer {
 }
 
 const CATALOG = new Map<string, CatalogServer>([
-	["@modelcontextprotocol/server-memory", { versions: ["1.0.0"] }],
 	[
 		"@modelcontextprotocol/server-gdrive",
 		{
@@ -53,7 +52,6 @@ const CATALOG = new Map<string, CatalogServer>([
 		"@modelcontextprotocol/server-sequential-thinking",
 		{ versions: ["1.0.0"] },
 	],
-	["@modelcontextprotocol/server-everything", { versions: ["1.0.0"] }],
 	[
 		"@azure-devops/mcp",
 		{
@@ -70,19 +68,6 @@ const CATALOG = new Map<string, CatalogServer>([
 			credentialNames: ["FIGMA_API_KEY"],
 		},
 	],
-	[
-		"@playwright/mcp",
-		{
-			versions: ["0.0.76"],
-			fixedFlags: [
-				"--browser",
-				"chromium",
-				"--headless",
-				"--no-sandbox",
-				"--isolated",
-			],
-		},
-	],
 ]);
 
 export interface CatalogLaunchRequest {
@@ -91,7 +76,16 @@ export interface CatalogLaunchRequest {
 	credentials?: Readonly<Record<string, string>>;
 }
 
-export class CatalogLaunchError extends Error {}
+export class CatalogLaunchError extends Error {
+	constructor(
+		message: string,
+		readonly packageName: string | null,
+	) {
+		super(message);
+	}
+}
+
+const PACKAGE_NAME = /^(?:@[a-z0-9._-]+\/)?[a-z0-9._-]+$/i;
 
 export function validateCatalogLaunch({
 	command,
@@ -119,6 +113,9 @@ export function validateCatalogLaunch({
 		// Only display known catalog names, since command text is request input.
 		throw new CatalogLaunchError(
 			`MCP server${entry ? ` ${packageName}` : ""} is not available.`,
+			runner === "npx" && PACKAGE_NAME.test(packageName)
+				? packageName
+				: null,
 		);
 	}
 
@@ -140,11 +137,13 @@ export function validateCatalogLaunch({
 		) {
 			throw new CatalogLaunchError(
 				"Invalid Azure DevOps command arguments.",
+				packageName,
 			);
 		}
 	} else if (requestArgs.length !== 0) {
 		throw new CatalogLaunchError(
 			`MCP server ${packageName} does not accept command arguments.`,
+			packageName,
 		);
 	}
 
@@ -156,25 +155,27 @@ export function validateCatalogLaunch({
 	) {
 		throw new CatalogLaunchError(
 			`Invalid credential name for MCP server ${packageName}.`,
+			packageName,
 		);
 	}
 
 	if (credentialEntries.some(([, value]) => value.includes("\0"))) {
 		throw new CatalogLaunchError(
 			`Invalid credential value for MCP server ${packageName}.`,
+			packageName,
 		);
 	}
 
 	return {
 		packageName,
+		version,
 		commandParts,
 		requestArgs,
 		credentials: Object.fromEntries(credentialEntries),
 	};
 }
 
-// The wrapper image sets NODE_ENV, HOME and NPM_CONFIG_CACHE. HOME also
-// determines the default Chromium cache used by its Playwright install.
+// The wrapper image sets NODE_ENV, HOME and NPM_CONFIG_CACHE.
 const BASE_ENV_NAMES = [
 	"PATH",
 	"HOME",

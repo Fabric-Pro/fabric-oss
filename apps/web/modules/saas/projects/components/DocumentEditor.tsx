@@ -2377,6 +2377,21 @@ function DocumentEditorInner({
 			staleTime: 300000, // Cache for 5 minutes (transcripts sync infrequently)
 		});
 
+	// Fetch project repository integrations
+	const { data: repoIntegrationsData } = useQuery({
+		...orpc.projects.repositoryIntegrations.list.queryOptions({
+			input: {
+				projectId,
+				organizationId: organizationId ?? null,
+			},
+		}),
+		enabled: !!projectId,
+		staleTime: 60000,
+	});
+	const hasActiveRepoIntegration = Boolean(
+		repoIntegrationsData?.integrations?.some((i) => i.status === "ACTIVE"),
+	);
+
 	// Track if auto-generation has been triggered (prevents duplicates).
 	// Held with the run's state, so a remount does not start it twice.
 	const hasTriggeredAutoGeneration = runState.autoGenerationStartedRef;
@@ -4506,8 +4521,10 @@ function DocumentEditorInner({
 			// can be `false` (not undefined) from useCoAgent's initialState when this
 			// component renders before the `ragSettings` query resolves, and `??`
 			// would strand that stale `false` even after the toggle/URL are known.
-			const repoUrlPresent = !!(project as Record<string, unknown>)
-				?.repositoryUrl;
+			const repoUrlPresent = Boolean(
+				(project as Record<string, unknown>)?.repositoryUrl ||
+					hasActiveRepoIntegration,
+			);
 			setAgentState((prev) => ({
 				document: prev?.document ?? "",
 				streamingContent: prev?.streamingContent ?? "",
@@ -4569,7 +4586,9 @@ function DocumentEditorInner({
 	const repoUrlForSync = (project as Record<string, unknown>)
 		?.repositoryUrl as string | undefined;
 	useEffect(() => {
-		const repoUrlPresent = !!repoUrlForSync;
+		const repoUrlPresent = Boolean(
+			repoUrlForSync || hasActiveRepoIntegration,
+		);
 		setAgentStateRef.current({
 			hasTeamsIntegration: !!teamsMessagesData?.hasTeamsIntegration,
 			hasSlackIntegration: !!slackMessagesData?.hasSlackIntegration,
@@ -4580,6 +4599,7 @@ function DocumentEditorInner({
 		teamsMessagesData?.hasTeamsIntegration,
 		slackMessagesData?.hasSlackIntegration,
 		repoUrlForSync,
+		hasActiveRepoIntegration,
 		codeSearchEnabled,
 	]);
 
@@ -8757,7 +8777,10 @@ function DocumentEditorInner({
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [chatAttachmentContexts]);
 
-	const hasRepoUrl = !!(project as Record<string, unknown>)?.repositoryUrl;
+	const hasRepoUrl = Boolean(
+		(project as Record<string, unknown>)?.repositoryUrl ||
+			hasActiveRepoIntegration,
+	);
 	const projectContextReadableValue = useMemo(
 		() => ({
 			projectContext: localProjectContext,

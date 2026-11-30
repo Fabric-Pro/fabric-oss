@@ -44,7 +44,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { db } from "../../client";
+import { db, type Prisma } from "../../client";
 import {
 	type DraftCommitOutcome,
 	lockProjectTenant,
@@ -76,6 +76,7 @@ export const PUBLISHING_DRAFT_POST_TYPES_DISPLAY_ORDER = [
 	"STAKEHOLDER_EMAIL",
 	"WEBINAR_SCRIPT",
 	"NEWSLETTER_BLURB",
+	"VIDEO_WALKTHROUGH_SCRIPT",
 ] as const;
 
 export type DraftPostType =
@@ -1252,6 +1253,12 @@ export type UpdateWorkingDraftBodyResult =
 	| { status: "not_found" }
 	| { status: "stale" };
 
+export type CheckWorkingDraftBody = (
+	tx: Prisma.TransactionClient,
+	body: string,
+	organizationId: string | null,
+) => Promise<void>;
+
 /**
  * Replace the text of an existing working draft (FR21).
  *
@@ -1280,6 +1287,7 @@ export async function updateWorkingDraftBody(input: {
 	updatedById: string;
 	/** The row's `updatedAt` as the editor last saw it. */
 	expectedUpdatedAt: Date;
+	checkBody?: CheckWorkingDraftBody;
 }): Promise<UpdateWorkingDraftBodyResult> {
 	return db.$transaction(async (tx) => {
 		const tenant = await lockProjectTenant(
@@ -1313,6 +1321,8 @@ export async function updateWorkingDraftBody(input: {
 		if (!current) {
 			return { status: "not_found" as const };
 		}
+
+		await input.checkBody?.(tx, input.body, tenant.organizationId);
 
 		// The compare-and-set is the WRITE, not a comparison before it.
 		//
@@ -1893,6 +1903,7 @@ export async function acceptRefinement(input: {
 	 * READY proposal: the guard below runs first either way.
 	 */
 	body?: string | null;
+	checkBody?: CheckWorkingDraftBody;
 }): Promise<AcceptRefinementResult> {
 	return db.$transaction(async (tx) => {
 		const tenant = await lockProjectTenant(
@@ -1947,6 +1958,8 @@ export async function acceptRefinement(input: {
 			input.body != null && input.body.trim() !== ""
 				? input.body
 				: proposed;
+
+		await input.checkBody?.(tx, accepted, tenant.organizationId);
 
 		const written = await tx.publishingTopicWorkingDraft.updateMany({
 			where: { id: current.id, updatedAt: input.expectedUpdatedAt },

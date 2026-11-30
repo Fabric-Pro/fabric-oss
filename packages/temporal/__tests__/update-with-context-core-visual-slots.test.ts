@@ -39,7 +39,10 @@ vi.mock("@repo/ai", async () => {
 		zodSchema: (s: unknown) => s,
 	};
 });
-vi.mock("@repo/rag", () => ({ retrieveRelevantContextsForSpec: vi.fn() }));
+vi.mock("@repo/rag", () => ({
+	retrieveRelevantContextsForSpec: vi.fn(),
+	listUnreadableCodebasesForSpec: vi.fn().mockResolvedValue([]),
+}));
 vi.mock("@repo/rag/lib/project-contexts/live-integration-context", () => ({
 	fetchLiveIntegrationContext: vi.fn(),
 }));

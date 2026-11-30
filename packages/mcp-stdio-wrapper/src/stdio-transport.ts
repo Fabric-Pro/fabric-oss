@@ -25,9 +25,11 @@ import {
 	createBaseChildEnv,
 	validateCatalogLaunch,
 } from "./catalog-command";
+import { formatLogEvent, type LogConnection } from "./log-event";
 import { resolvePreinstalledCommand } from "./preinstalled-command";
 
 export interface StdioTransportConfig extends CatalogLaunchRequest {
+	connection?: LogConnection;
 	/** Timeout for process startup in milliseconds (default: 30000) */
 	startupTimeoutMs?: number;
 	/** Timeout for requests in milliseconds (default: 30000) */
@@ -119,18 +121,6 @@ function redactStderrLine(line: string): string {
 		: line.slice(0, STDERR_LINE_MAX_CHARS);
 }
 
-/**
- * An argument with the user and password of any URL in it masked: a server
- * that takes its database URL in argv (Postgres) would otherwise put that
- * password in the start log.
- */
-export function redactUrlCredentials(arg: string): string {
-	return arg.replace(
-		/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi,
-		"$1[REDACTED]@",
-	);
-}
-
 /** Console level for a child's stderr line: a JSON `level` is honoured, anything else stays an error. */
 export function stderrLogLevel(line: string): "info" | "warn" | "error" {
 	if (!line.startsWith("{")) {
@@ -210,10 +200,47 @@ function describeExit(
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 30 * 1000; // 30 seconds
 
+const PHASE_ERROR_CODES = {
+	startup: {
+		timeout: "StartupInitializeTimeout",
+		processError: "SpawnFailure",
+		closed: "StartupTransportClosed",
+		notConnected: "StartupTransportNotConnected",
+		childExit: "StartupChildExit",
+		rpc: "StartupRpcError",
+		send: "StartupSendFailure",
+	},
+	request: {
+		timeout: "RequestTimeout",
+		processError: "RequestProcessError",
+		closed: "RequestTransportClosed",
+		notConnected: "RequestTransportNotConnected",
+		childExit: "RequestChildExit",
+		rpc: "RequestRpcError",
+		send: "RequestSendFailure",
+	},
+} as const;
+
+type TransportPhase = keyof typeof PHASE_ERROR_CODES;
+type PhaseErrorCodes = (typeof PHASE_ERROR_CODES)[TransportPhase];
+type StdioTransportErrorCode =
+	| "StartupTimeout"
+	| PhaseErrorCodes[Exclude<keyof PhaseErrorCodes, "rpc">];
+
+export class StdioTransportError extends Error {
+	constructor(
+		readonly code: StdioTransportErrorCode,
+		message: string,
+	) {
+		super(message);
+	}
+}
+
 export class StdioRpcError extends Error {
 	constructor(
 		public readonly code: number,
 		message: string,
+		readonly logCode: PhaseErrorCodes["rpc"] = "RequestRpcError",
 	) {
 		super(`MCP error ${code}: ${message}`);
 		this.name = "StdioRpcError";
@@ -226,6 +253,7 @@ export class StdioTransport {
 	private requestId = 0;
 	private pendingRequests = new Map<number | string, PendingRequest>();
 	private started = false;
+	private phase: TransportPhase = "startup";
 	private isClosing = false;
 	private credentialDirectory?: string;
 	/** Recent stderr lines (redacted), to explain a failed exit. */
@@ -240,6 +268,18 @@ export class StdioTransport {
 			config.startupTimeoutMs ?? DEFAULT_STARTUP_TIMEOUT_MS;
 		this.requestTimeoutMs =
 			config.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+	}
+
+	private get errorCodes(): PhaseErrorCodes {
+		return PHASE_ERROR_CODES[this.phase];
+	}
+
+	/** Complete the MCP handshake before the transport can serve pooled calls. */
+	async initialize(params: unknown, timeoutMs: number): Promise<void> {
+		await this.request("initialize", params, timeoutMs);
+		await this.notify("notifications/initialized");
+		this.connectedProcess();
+		this.phase = "request";
 	}
 
 	/**
@@ -263,15 +303,13 @@ export class StdioTransport {
 			if (preinstalled) {
 				executable = preinstalled.executable;
 				args = preinstalled.args;
-				console.log(
-					`[StdioTransport] Running preinstalled ${preinstalled.packageName}@${preinstalled.version} instead of npx`,
-				);
 			}
 			if (launch.packageName === TWILIO_PACKAGE) {
 				// Twilio reads credential arguments from argv inside the launcher.
 				if (!preinstalled) {
 					throw new CatalogLaunchError(
 						`MCP server ${TWILIO_PACKAGE} is not available.`,
+						TWILIO_PACKAGE,
 					);
 				}
 				args = [TWILIO_LAUNCHER, ...args];
@@ -282,9 +320,23 @@ export class StdioTransport {
 			);
 			if (this.isClosing) {
 				await removeCredentialDirectory(materialized.directory);
-				throw new Error("Transport closed during startup");
+				throw new StdioTransportError(
+					PHASE_ERROR_CODES.startup.closed,
+					"Transport closed during startup",
+				);
 			}
 			this.credentialDirectory = materialized.directory;
+			const connection = this.config.connection;
+			console.log(
+				formatLogEvent("[MCP Launch]", {
+					packageName: launch.packageName,
+					packageVersion: launch.version,
+					launcher: preinstalled ? "preinstalled" : "npx",
+					configId: connection?.configId,
+					userId: connection?.userId,
+					organizationId: connection?.organizationId,
+				}),
+			);
 			await this.#spawnProcess(
 				executable,
 				[...args, ...launch.requestArgs],
@@ -304,13 +356,11 @@ export class StdioTransport {
 		args: string[],
 		env: NodeJS.ProcessEnv,
 	): Promise<void> {
-		console.log(
-			`[StdioTransport] Starting: ${executable} ${args.map(redactUrlCredentials).join(" ")}`,
-		);
 		return new Promise((resolve, reject) => {
 			const startupTimeout = setTimeout(() => {
 				reject(
-					new Error(
+					new StdioTransportError(
+						"StartupTimeout",
 						`Process startup timeout after ${this.startupTimeoutMs}ms`,
 					),
 				);
@@ -322,15 +372,29 @@ export class StdioTransport {
 					env,
 					stdio: ["pipe", "pipe", "pipe"],
 				});
+			} catch (error) {
+				clearTimeout(startupTimeout);
+				reject(
+					new StdioTransportError(
+						PHASE_ERROR_CODES.startup.processError,
+						error instanceof Error
+							? error.message
+							: "Unknown error",
+					),
+				);
+				return;
+			}
 
+			try {
 				// Handle process errors
 				this.process.on("error", (error) => {
 					clearTimeout(startupTimeout);
-					console.error("[StdioTransport] Process error:", error);
-					reject(
-						new Error(`Failed to start process: ${error.message}`),
+					const failure = new StdioTransportError(
+						this.errorCodes.processError,
+						`Failed to start process: ${error.message}`,
 					);
-					this.handleProcessExit();
+					reject(failure);
+					this.handleProcessEnd(failure);
 				});
 
 				// Handle process exit
@@ -349,7 +413,16 @@ export class StdioTransport {
 							`[StdioTransport] npm failed (exit ${code}): ${npmFailure}`,
 						);
 					}
-					this.handleProcessExit(npmFailure, code, signal);
+					const detail = describeExit(npmFailure, code, signal);
+					const failure = new StdioTransportError(
+						this.errorCodes.childExit,
+						detail
+							? `Process exited unexpectedly (${detail})`
+							: "Process exited unexpectedly",
+					);
+					clearTimeout(startupTimeout);
+					reject(failure);
+					this.handleProcessEnd(failure);
 				});
 
 				// Handle stderr for debugging. `npm error` lines are kept for
@@ -388,12 +461,7 @@ export class StdioTransport {
 					this.handleLine(line);
 				});
 
-				this.readline.on("close", () => {
-					console.log("[StdioTransport] Readline closed");
-				});
-
-				// Consider the process started once we have stdin/stdout ready
-				// In production, you might want to send an initialize request first
+				// This delay only covers spawning. initialize() handles MCP readiness.
 				setTimeout(() => {
 					clearTimeout(startupTimeout);
 					resolve();
@@ -405,6 +473,16 @@ export class StdioTransport {
 		});
 	}
 
+	private connectedProcess(): ChildProcess {
+		if (!this.process || this.isClosing) {
+			throw new StdioTransportError(
+				this.errorCodes.notConnected,
+				"Transport not connected",
+			);
+		}
+		return this.process;
+	}
+
 	/**
 	 * Send a JSON-RPC request to the MCP server and wait for response.
 	 */
@@ -413,9 +491,7 @@ export class StdioTransport {
 		params?: unknown,
 		timeoutMs = this.requestTimeoutMs,
 	): Promise<unknown> {
-		if (!this.process || this.isClosing) {
-			throw new Error("Transport not connected");
-		}
+		const process = this.connectedProcess();
 
 		const id = ++this.requestId;
 		const request: JsonRpcRequest = {
@@ -428,20 +504,27 @@ export class StdioTransport {
 		return new Promise((resolve, reject) => {
 			const timeout = setTimeout(() => {
 				this.pendingRequests.delete(id);
-				reject(new Error(`Request timeout after ${timeoutMs}ms`));
+				reject(
+					new StdioTransportError(
+						this.errorCodes.timeout,
+						`Request timeout after ${timeoutMs}ms`,
+					),
+				);
 			}, timeoutMs);
 
 			this.pendingRequests.set(id, { resolve, reject, timeout });
 
 			const message = JSON.stringify(request);
-			console.log(`[StdioTransport] Sending request: ${method}`);
 
-			this.process?.stdin?.write(`${message}\n`, (error) => {
+			process.stdin?.write(`${message}\n`, (error) => {
 				if (error) {
 					clearTimeout(timeout);
 					this.pendingRequests.delete(id);
 					reject(
-						new Error(`Failed to send request: ${error.message}`),
+						new StdioTransportError(
+							this.errorCodes.send,
+							`Failed to send request: ${error.message}`,
+						),
 					);
 				}
 			});
@@ -452,9 +535,7 @@ export class StdioTransport {
 	 * Send a JSON-RPC notification (no response expected).
 	 */
 	async notify(method: string, params?: unknown): Promise<void> {
-		if (!this.process || this.isClosing) {
-			throw new Error("Transport not connected");
-		}
+		const process = this.connectedProcess();
 
 		const notification = {
 			jsonrpc: "2.0",
@@ -464,12 +545,12 @@ export class StdioTransport {
 
 		return new Promise((resolve, reject) => {
 			const message = JSON.stringify(notification);
-			console.log(`[StdioTransport] Sending notification: ${method}`);
 
-			this.process?.stdin?.write(`${message}\n`, (error) => {
+			process.stdin?.write(`${message}\n`, (error) => {
 				if (error) {
 					reject(
-						new Error(
+						new StdioTransportError(
+							this.errorCodes.send,
 							`Failed to send notification: ${error.message}`,
 						),
 					);
@@ -501,12 +582,16 @@ export class StdioTransport {
 		}
 
 		this.isClosing = true;
-		console.log("[StdioTransport] Closing transport");
 
 		// Clear all pending requests
 		for (const [id, pending] of this.pendingRequests) {
 			clearTimeout(pending.timeout);
-			pending.reject(new Error("Transport closed"));
+			pending.reject(
+				new StdioTransportError(
+					this.errorCodes.closed,
+					"Transport closed",
+				),
+			);
 			this.pendingRequests.delete(id);
 		}
 
@@ -549,7 +634,6 @@ export class StdioTransport {
 		}
 
 		await removeCredentialDirectory(this.credentialDirectory);
-		console.log("[StdioTransport] Transport closed");
 	}
 
 	/**
@@ -589,31 +673,20 @@ export class StdioTransport {
 							new StdioRpcError(
 								response.error.code,
 								response.error.message,
+								this.errorCodes.rpc,
 							),
 						);
 					} else {
 						pending.resolve(response.result);
 					}
 				}
-			} else {
-				console.log(
-					"[StdioTransport] Received notification:",
-					response,
-				);
 			}
 		} catch {
-			if (
-				!line.toLowerCase().includes("key") &&
-				!line.toLowerCase().includes("token")
-			) {
-				console.log("[StdioTransport] Non-JSON output:", line);
-			}
+			// Output outside the JSON-RPC protocol is ignored.
 		}
 	}
 
 	private handleServerRequest(id: string | number, method: string): void {
-		console.log(`[StdioTransport] Server request: ${method} (id=${id})`);
-
 		let result: unknown;
 		if (method === "elicitation/create") {
 			result = { action: "cancel" };
@@ -630,32 +703,17 @@ export class StdioTransport {
 		this.process?.stdin?.write(`${reply}\n`, (error) => {
 			if (error) {
 				console.error(
-					`[StdioTransport] Failed to reply to server request ${method}:`,
-					error.message,
+					"[StdioTransport] Failed to reply to server request",
 				);
 			}
 		});
 	}
 
-	/**
-	 * Handle process exit.
-	 */
-	private handleProcessExit(
-		npmFailure: string | null = null,
-		code: number | null = null,
-		signal: NodeJS.Signals | null = null,
-	): void {
-		// Reject all pending requests. The reason names how the process ended:
-		// the summarised npm error when npm failed, otherwise the exit code or
-		// signal. Other stderr lines stay out of it: the reason reaches the
-		// caller, and a line can hold a connection string the redaction misses.
-		const detail = describeExit(npmFailure, code, signal);
-		const reason = detail
-			? `Process exited unexpectedly (${detail})`
-			: "Process exited unexpectedly";
+	/** Reject pending work when the child fails to start or exits. */
+	private handleProcessEnd(failure: StdioTransportError): void {
 		for (const [id, pending] of this.pendingRequests) {
 			clearTimeout(pending.timeout);
-			pending.reject(new Error(reason));
+			pending.reject(failure);
 			this.pendingRequests.delete(id);
 		}
 

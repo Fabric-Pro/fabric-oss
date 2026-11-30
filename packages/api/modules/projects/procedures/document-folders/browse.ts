@@ -1,10 +1,16 @@
 import { ORPCError } from "@orpc/server";
 import { classifyDocumentFolderFile } from "@repo/database";
 import {
+	browseDropboxFolder,
+	browseDropboxRoot,
 	browseGoogleDriveFolder,
 	browseGoogleDrivePlaces,
 	DOCUMENT_FOLDER_BROWSE_MAX_ITEMS,
 	type DocumentFolderConnection,
+	DROPBOX_ITEM_ID,
+	DROPBOX_NAMESPACE_ID,
+	type DropboxFolderEntry,
+	type GoogleDriveFolderEntry,
 } from "@repo/integrations/document-folders";
 import type {
 	DriveFolderItem,
@@ -22,6 +28,7 @@ import {
 } from "../../../../orpc/procedures";
 import {
 	callGraph,
+	dropboxReader,
 	folderSourceInput,
 	type GraphCaller,
 	googleDriveReader,
@@ -29,6 +36,7 @@ import {
 	LOG,
 	loadEnabledProject,
 	projectInput,
+	readDropbox,
 	readGoogleDrive,
 	readGraph,
 } from "./shared";
@@ -52,7 +60,7 @@ interface DocumentFolderBrowseFolder {
 	driveId: string;
 	itemId: string;
 	name: string;
-	/** Absent for Google Drive, which does not count a folder's children. */
+	/** Absent for Google Drive and Dropbox, which do not count a folder's children. */
 	childCount?: number;
 	webUrl: string | null;
 }
@@ -102,9 +110,16 @@ type DocumentFolderBrowseResult =
 			sharedDrives: DocumentFolderBrowsePlace[];
 	  }
 	| {
+			level: "roots";
+			provider: "dropbox";
+			/** The caller's root namespace, named after their team or "Dropbox". */
+			root: DocumentFolderBrowsePlace;
+	  }
+	| {
 			level: "folders";
 			/** Null for My OneDrive's root. */
 			driveId: string | null;
+			/** Null for My OneDrive's root and the Dropbox root. */
 			itemId: string | null;
 			folders: DocumentFolderBrowseFolder[];
 			/** Files directly at this level the upload vocabulary would import. */
@@ -168,6 +183,35 @@ function supportedFileCount(
 }
 
 /**
+ * A Google Drive or Dropbox folder level: the folders listed, each in the
+ * level's drive, and the files directly in it that would be imported.
+ */
+function foldersLevel(
+	driveId: string,
+	itemId: string | null,
+	listing: {
+		items: Array<GoogleDriveFolderEntry | DropboxFolderEntry>;
+		truncated: boolean;
+	},
+): DocumentFolderBrowseResult {
+	return {
+		level: "folders",
+		driveId,
+		itemId,
+		folders: listing.items
+			.filter((item) => item.isFolder)
+			.map((item) => ({
+				driveId,
+				itemId: item.id,
+				name: item.name,
+				webUrl: item.webUrl,
+			})),
+		supportedFileCount: supportedFileCount(listing.items),
+		truncated: listing.truncated,
+	};
+}
+
+/**
  * One level of the Google Drive picker: My Drive and the shared drives, or
  * a folder's folders. A level opens at its place's root, whose id is the
  * place's, unless a folder inside it is named.
@@ -204,21 +248,47 @@ async function browseGoogleDrive(
 			maxItems: DOCUMENT_FOLDER_BROWSE_MAX_ITEMS,
 		}),
 	);
-	return {
-		level: "folders",
-		driveId,
-		itemId: folderId,
-		folders: listing.items
-			.filter((item) => item.isFolder)
-			.map((item) => ({
-				driveId,
-				itemId: item.id,
-				name: item.name,
-				webUrl: item.webUrl,
-			})),
-		supportedFileCount: supportedFileCount(listing.items),
-		truncated: listing.truncated,
-	};
+	return foldersLevel(driveId, folderId, listing);
+}
+
+/**
+ * One level of the Dropbox picker: the caller's root namespace, or a
+ * folder's folders. A level opens at the root unless a folder inside it is
+ * named by its Dropbox id. The root's folders can be chosen; the root cannot.
+ */
+async function browseDropbox(
+	reader: DocumentFolderConnection,
+	level: z.infer<typeof levelInput>,
+): Promise<DocumentFolderBrowseResult> {
+	if (level.kind === "roots") {
+		const root = await readDropbox("root", () => browseDropboxRoot(reader));
+		return {
+			level: "roots",
+			provider: "dropbox",
+			root: { driveId: root.driveId, name: root.name },
+		};
+	}
+	if (
+		level.kind !== "folders" ||
+		!level.driveId ||
+		!DROPBOX_NAMESPACE_ID.test(level.driveId) ||
+		(level.itemId !== undefined && !DROPBOX_ITEM_ID.test(level.itemId))
+	) {
+		throw new ORPCError("BAD_REQUEST", {
+			message:
+				"Dropbox folders are opened from your Dropbox, by their id.",
+		});
+	}
+	const driveId = level.driveId;
+	const itemId = level.itemId ?? null;
+	const listing = await readDropbox("folder", () =>
+		browseDropboxFolder(reader, {
+			driveId,
+			folderId: itemId ?? "",
+			maxItems: DOCUMENT_FOLDER_BROWSE_MAX_ITEMS,
+		}),
+	);
+	return foldersLevel(driveId, itemId, listing);
 }
 
 const levelInput = z.discriminatedUnion("kind", [
@@ -243,9 +313,10 @@ export const browseDocumentFoldersProcedure = tenantProtectedProcedure
 		method: "POST",
 		path: "/projects/{projectId}/document-folders/browse",
 		tags: ["Projects", "Document Folders"],
-		summary: "Browse OneDrive, SharePoint and Google Drive folders",
+		summary:
+			"Browse OneDrive, SharePoint, Google Drive and Dropbox folders",
 		description:
-			"One level of the document-folder picker, read with the caller's own connection. For Microsoft (the default): the top level (My OneDrive and followed SharePoint sites), a SharePoint site search, a site's document libraries, or the folders inside a folder. For Google Drive: My Drive and the caller's shared drives, or the folders inside a folder. A folder level also says how many files at that level would be imported.",
+			"One level of the document-folder picker, read with the caller's own connection. For Microsoft (the default): the top level (My OneDrive and followed SharePoint sites), a SharePoint site search, a site's document libraries, or the folders inside a folder. For Google Drive: My Drive and the caller's shared drives, or the folders inside a folder. For Dropbox: the caller's Dropbox, or the folders inside a folder. A folder level also says how many files at that level would be imported.",
 	})
 	.input(
 		projectInput.extend({
@@ -266,6 +337,15 @@ export const browseDocumentFoldersProcedure = tenantProtectedProcedure
 			if (input.provider === "googledrive") {
 				return browseGoogleDrive(
 					await googleDriveReader(
+						context.user.id,
+						project.organizationId,
+					),
+					level,
+				);
+			}
+			if (input.provider === "dropbox") {
+				return browseDropbox(
+					await dropboxReader(
 						context.user.id,
 						project.organizationId,
 					),

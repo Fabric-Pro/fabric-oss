@@ -561,6 +561,10 @@ const PARENT_SCOPED_TABLES: Record<
 	ProjectRemoteAgentServer: { relation: "project", projectPath: "projectId" },
 	// project_stage_approver.userId is the *approver*, not a tenant column.
 	ProjectStageApprover: { relation: "project", projectPath: "projectId" },
+	StoryImplementationCandidate: {
+		relation: "project",
+		projectPath: "projectId",
+	},
 	PendingBacklogProposalDuplicateResolution: {
 		relation: "proposal",
 		projectPath: "proposal.projectId",

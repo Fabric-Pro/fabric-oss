@@ -1,5 +1,6 @@
 /**
- * Every scope the platform and browser tools demand can actually be granted.
+ * Every API-key tool scope can be granted through the API-key vocabulary.
+ * Caller-private dashboard tools use explicit project-bound OAuth consent.
  *
  * Three lists have to agree and none of them knows about the others: what the
  * MCP tools require, what the create procedure accepts, and what the settings
@@ -22,6 +23,7 @@
 
 import { ORG_API_KEY_SCOPES } from "@repo/api/modules/organizations/procedures/api-keys/create";
 import { API_KEY_SCOPES } from "@repo/api/modules/users/procedures/api-keys/create";
+import { OAUTH_SCOPES } from "@repo/auth/lib/oauth-scopes";
 import { describe, expect, it } from "vitest";
 import { AVAILABLE_SCOPES } from "../../../../organizations/components/OrganizationApiKeysSettings";
 import { BROWSER_TOOL_SCOPES } from "../browser-tool-scope";
@@ -29,6 +31,11 @@ import { TOOL_SCOPES } from "../platform-tools";
 
 const accepted = new Set<string>(ORG_API_KEY_SCOPES);
 const offered = new Set(AVAILABLE_SCOPES.map((scope) => scope.id));
+const oauthOnlyTools = new Set([
+	"fabric_get_project_dashboard_status",
+	"fabric_draft_project_dashboard_summary",
+	"fabric_draft_project_dashboard",
+]);
 
 describe("the scope vocabularies agree", () => {
 	it("every browser tool scope can be minted on both key types and selected for organization keys", () => {
@@ -41,9 +48,13 @@ describe("the scope vocabularies agree", () => {
 			expect(offered).toContain(scope);
 		}
 	});
-	it("every scope a tool requires can be granted to an organization key", () => {
+	it("every API-key tool scope can be granted to an organization key", () => {
 		const ungrantable = [
-			...new Set(Object.values(TOOL_SCOPES).map((s) => s.scope)),
+			...new Set(
+				Object.entries(TOOL_SCOPES)
+					.filter(([name]) => !oauthOnlyTools.has(name))
+					.map(([, policy]) => policy.scope),
+			),
 		]
 			.filter((scope) => !accepted.has(scope))
 			.sort();
@@ -51,14 +62,30 @@ describe("the scope vocabularies agree", () => {
 		expect(ungrantable).toEqual([]);
 	});
 
-	it("every scope a tool requires is offered in the settings picker", () => {
+	it("every API-key tool scope is offered in the settings picker", () => {
 		const unofferable = [
-			...new Set(Object.values(TOOL_SCOPES).map((s) => s.scope)),
+			...new Set(
+				Object.entries(TOOL_SCOPES)
+					.filter(([name]) => !oauthOnlyTools.has(name))
+					.map(([, policy]) => policy.scope),
+			),
 		]
 			.filter((scope) => !offered.has(scope))
 			.sort();
 
 		expect(unofferable).toEqual([]);
+	});
+
+	it("grants dashboard tools through OAuth and excludes their scope from API keys", () => {
+		for (const name of oauthOnlyTools) {
+			expect(TOOL_SCOPES[name]).toMatchObject({
+				scope: "dashboard:read",
+			});
+		}
+		expect(OAUTH_SCOPES).toContain("dashboard:read");
+		expect(API_KEY_SCOPES).not.toContain("dashboard:read");
+		expect(accepted.has("dashboard:read")).toBe(false);
+		expect(offered.has("dashboard:read")).toBe(false);
 	});
 
 	it("the picker offers everything the procedure accepts", () => {

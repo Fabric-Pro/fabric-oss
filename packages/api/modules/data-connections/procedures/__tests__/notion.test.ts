@@ -8,6 +8,10 @@ const { handlers } = vi.hoisted(() => {
 
 vi.mock("@repo/database", () => ({
 	getDataConnectionById: vi.fn(),
+	db: {
+		workflowIntegration: { findUnique: vi.fn() },
+		member: { findUnique: vi.fn() },
+	},
 }));
 
 vi.mock("../../../../orpc/procedures", () => {
@@ -41,7 +45,7 @@ vi.mock("../../../../orpc/procedures", () => {
 			}),
 		},
 		Permissions: new Proxy({}, { get: (_t, p) => String(p) }),
-		requirePermission: () => (c: unknown) => c,
+		requireInputOrgPermission: () => (c: unknown) => c,
 		resolveOrganizationId: vi.fn(
 			(organizationId: string | null | undefined) =>
 				organizationId ?? undefined,
@@ -57,7 +61,9 @@ vi.mock("../../lib/notion-content", () => ({
 	fetchNotionBlocksAsText: vi.fn(),
 }));
 
-import { getDataConnectionById } from "@repo/database";
+vi.mock("@repo/utils", () => ({ decryptApiKey: (value: string) => value }));
+
+import { db, getDataConnectionById } from "@repo/database";
 import { verifyOrganizationMembership } from "../../../organizations/lib/membership";
 import { fetchNotionBlocksAsText } from "../../lib/notion-content";
 import "../notion";
@@ -73,6 +79,79 @@ describe("notion procedures", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		global.fetch = originalFetch;
+	});
+
+	it("uses the bound sign-in for page browsing and content by another organization member", async () => {
+		vi.mocked(getDataConnectionById).mockResolvedValue({
+			id: "conn-1",
+			provider: "NOTION",
+			organizationId: "org-1",
+			boundWorkflowIntegrationId: "example-sign-in",
+			boundProviderAccountId: "example-notion-bot",
+			accessToken: "example-stale-copy",
+		} as Awaited<ReturnType<typeof getDataConnectionById>>);
+		vi.mocked(db.workflowIntegration.findUnique).mockResolvedValue({
+			id: "example-sign-in",
+			provider: "NOTION",
+			organizationId: "org-1",
+			userId: "other-member",
+			workflowId: null,
+			isActive: true,
+			name: "Example Notion sign-in",
+			settings: { oderId: "example-notion-bot" },
+			credentials: '{"access_token":"example-live-notion-token"}',
+		} as Awaited<ReturnType<typeof db.workflowIntegration.findUnique>>);
+		vi.mocked(db.member.findUnique).mockResolvedValue({
+			organization: { deletedAt: null },
+		} as never);
+		const providerFetch = vi.fn(async () =>
+			Response.json({ results: [], has_more: false, next_cursor: null }),
+		);
+		global.fetch = providerFetch;
+		const input = {
+			id: "conn-1",
+			organizationId: "org-1",
+			pageId: "12345678-1234-1234-1234-123456789abc",
+		};
+		vi.mocked(fetchNotionBlocksAsText).mockResolvedValue("Example page");
+
+		await handlers.pages({ input, context });
+		await handlers.pageContent({ input, context });
+
+		expect(providerFetch).toHaveBeenCalledWith(
+			"https://api.notion.com/v1/search",
+			expect.objectContaining({
+				headers: expect.objectContaining({
+					Authorization: "Bearer example-live-notion-token",
+				}),
+			}),
+		);
+		expect(fetchNotionBlocksAsText).toHaveBeenCalledWith(
+			input.pageId,
+			"example-live-notion-token",
+		);
+		expect(db.workflowIntegration.findUnique).toHaveBeenCalledTimes(2);
+	});
+
+	it("refuses a missing bound sign-in before fetching instead of using a legacy copy", async () => {
+		vi.mocked(getDataConnectionById).mockResolvedValue({
+			id: "conn-1",
+			provider: "NOTION",
+			organizationId: "org-1",
+			boundWorkflowIntegrationId: "example-sign-in",
+			boundProviderAccountId: "example-notion-bot",
+			accessToken: "example-stale-copy",
+		} as Awaited<ReturnType<typeof getDataConnectionById>>);
+		vi.mocked(db.workflowIntegration.findUnique).mockResolvedValue(null);
+		const providerFetch = vi.fn();
+		global.fetch = providerFetch;
+		await expect(
+			handlers.pages({
+				input: { id: "conn-1", organizationId: "org-1" },
+				context,
+			}),
+		).rejects.toMatchObject({ data: { reason: "MISSING_SIGN_IN" } });
+		expect(providerFetch).not.toHaveBeenCalled();
 	});
 
 	describe("notion.pages", () => {

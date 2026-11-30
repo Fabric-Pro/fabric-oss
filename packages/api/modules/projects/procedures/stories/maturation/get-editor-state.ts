@@ -189,6 +189,7 @@ export const getEditorStateProcedure = tenantProtectedProcedure
 		] = await Promise.all([
 			listDecisionLogThreads({
 				tenantFilter,
+				projectId: input.projectId,
 				userStoryId: input.storyId,
 			}),
 			getLatestRunChangeSummary(input.storyId),

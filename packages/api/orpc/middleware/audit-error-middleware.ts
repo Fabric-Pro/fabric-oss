@@ -234,6 +234,7 @@ const ARCHITECTURE_DECISION_BODY_FIELDS = [
  * `redactBodyFields`).
  */
 const REDACTED_BODY_FIELDS: ReadonlyMap<string, readonly string[]> = new Map([
+	["projects.searchSettings", ["query"]],
 	// The editor's save, autosave and AI accept. A throw here is ROUTINE:
 	// CONFLICT answers every save from a stale base, and a refused AI accept
 	// (a SCOPED_REVISION_REFUSAL such as RESPONSE_ECHOED) is refused precisely
@@ -295,6 +296,17 @@ const REDACTED_BODY_FIELDS: ReadonlyMap<string, readonly string[]> = new Map([
 	["projects.publishingSuite.saveStakeholderEmailBody", ["body"]],
 	["projects.publishingSuite.saveWebinarScriptBody", ["body"]],
 	["projects.publishingSuite.saveNewsletterBlurbBody", ["body"]],
+	["projects.publishingSuite.saveWalkthroughScriptBody", ["body"]],
+	["projects.publishingSuite.generateWalkthroughScript", ["guidance"]],
+	[
+		"projects.publishingSuite.attachSupportingAsset",
+		["label", "notes", "source"],
+	],
+	["projects.publishingSuite.reviewSupportingAsset", ["label", "notes"]],
+	[
+		"projects.publishingSuite.captureSupportingStill",
+		["opportunity", "guidance"],
+	],
 	["projects.publishingSuite.saveAnalysisRevision", ["body"]],
 	["projects.publishingSuite.acceptRefinement", ["body"]],
 	["projects.publishingSuite.summarizeAnalysisChanges", ["before", "after"]],

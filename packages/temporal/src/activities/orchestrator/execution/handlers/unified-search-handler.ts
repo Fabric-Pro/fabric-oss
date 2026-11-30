@@ -14,11 +14,15 @@
  */
 
 import { findAiUsageLimitError } from "@repo/ai/lib/find-usage-limit-error";
-import type { ConnectorConfig } from "@repo/connectors";
+import type {
+	ConnectorProvider,
+	FederatedSearchConfig,
+} from "@repo/connectors";
 // Static, not `await import(...)`: under the worker's tsx runtime a dynamic
 // import of this ES-module package fails to link its named imports from
 // @repo/database. See src/__tests__/worker-dynamic-imports.test.ts.
-import { getGitHubAccessToken } from "@repo/integrations/github";
+import { getOwnGitHubSearchToken } from "@repo/integrations/github";
+import { getOwnSlackSearchSignIn } from "@repo/integrations/slack";
 import { rethrowIfDispatchStopped } from "@repo/utils/dispatch-guard";
 import type { ExecuteStepInput, ExecuteStepOutput } from "../../types";
 import type {
@@ -169,7 +173,11 @@ export class UnifiedSearchHandler implements StepHandler {
 			const { projectSearch, formatUnifiedResultsForPrompt } =
 				await import("@repo/rag");
 			const { searchAllFederated } = await import("@repo/connectors");
-			const { getDataConnections } = await import("@repo/database");
+			const {
+				canUseWorkflowIntegrations,
+				getFederatedSearchConnections,
+				getFederatedGitHubSearchScope,
+			} = await import("@repo/database");
 
 			const explicitSources = stepInputs?.sources as
 				| Array<
@@ -193,97 +201,75 @@ export class UnifiedSearchHandler implements StepHandler {
 									: []),
 							] as const));
 
-			const federatedConnections = requestedSources.includes("connector")
-				? await getDataConnections({
-						userId: input.userId,
-						organizationId: input.organizationId ?? null,
-					})
-				: [];
-
-			const federatedConfigMap = new Map<string, ConnectorConfig>();
-			for (const connection of federatedConnections) {
-				if (
-					connection.status !== "CONNECTED" &&
-					connection.status !== "SYNCING"
-				) {
-					continue;
+			const { userId, organizationId } = input;
+			const federatedConfigMap = new Map<
+				ConnectorProvider,
+				FederatedSearchConfig
+			>();
+			if (
+				organizationId &&
+				requestedSources.includes("connector") &&
+				(await canUseWorkflowIntegrations(userId, organizationId))
+			) {
+				const connections =
+					await getFederatedSearchConnections(organizationId);
+				for (const connection of connections) {
+					if (connection.provider === "SLACK") {
+						const signIn = await getOwnSlackSearchSignIn(
+							userId,
+							organizationId,
+						);
+						if (!signIn) {
+							console.warn(
+								"[UnifiedSearchHandler] Slack search skipped because the searcher has no usable Slack sign-in.",
+							);
+							continue;
+						}
+						// The OAuth callback stores the connecting person's Slack user
+						// ID (U…/W…) here, not the team ID (Fizzy #3704), so this check
+						// applies only to rows that carry a team ID; a user ID leaves
+						// the connection's workspace unknown and the search proceeds
+						// with the searcher's own token.
+						const workspaceId = connection.externalWorkspaceId;
+						if (
+							workspaceId &&
+							!/^[UW][A-Z0-9]+$/.test(workspaceId) &&
+							signIn.teamId &&
+							workspaceId !== signIn.teamId
+						) {
+							console.warn(
+								"[UnifiedSearchHandler] Slack search skipped because the sign-in belongs to a different workspace.",
+							);
+							continue;
+						}
+						federatedConfigMap.set("SLACK", {
+							credentials: { userAccessToken: signIn.token },
+							providerConfig: {},
+						});
+					} else if (connection.provider === "GITHUB") {
+						const token = await getOwnGitHubSearchToken(
+							userId,
+							organizationId,
+						);
+						if (!token) {
+							console.warn(
+								"[UnifiedSearchHandler] GitHub search skipped because the searcher has no usable GitHub sign-in.",
+							);
+							continue;
+						}
+						const scope = await getFederatedGitHubSearchScope(
+							connection.id,
+							organizationId,
+						);
+						if (!scope) {
+							continue;
+						}
+						federatedConfigMap.set("GITHUB", {
+							credentials: { accessToken: token },
+							providerConfig: { owner: scope.owner ?? undefined },
+						});
+					}
 				}
-				if (
-					connection.provider !== "SLACK" &&
-					connection.provider !== "GITHUB"
-				) {
-					continue;
-				}
-
-				// GitHub App user tokens expire after 8h, and `DataConnection`
-				// holds a COPY taken at link time that nothing ever refreshes —
-				// so federated GitHub search silently returned zero results
-				// forever, roughly 8h after the connection was linked. Resolve
-				// from the WorkflowIntegration that owns the credential instead,
-				// which refreshes; fall back to the stored copy for any provider
-				// without such an owner.
-				let resolvedAccessToken =
-					connection.accessToken ||
-					((connection.credentials as Record<string, unknown> | null)
-						?.accessToken as string | undefined);
-				if (connection.provider === "GITHUB") {
-					resolvedAccessToken =
-						(await getGitHubAccessToken(
-							input.userId,
-							input.organizationId,
-						)) ?? resolvedAccessToken;
-				}
-
-				federatedConfigMap.set(connection.provider, {
-					id: connection.id,
-					provider: connection.provider,
-					name: connection.name,
-					credentials: {
-						accessToken: resolvedAccessToken,
-						// Slack user token for search:read scope (stored as user_access_token in credentials JSON)
-						userAccessToken: (
-							connection.credentials as Record<
-								string,
-								unknown
-							> | null
-						)?.user_access_token as string | undefined,
-						refreshToken:
-							connection.refreshToken ||
-							((
-								connection.credentials as Record<
-									string,
-									unknown
-								> | null
-							)?.refreshToken as string | undefined),
-						expiresAt: connection.tokenExpiresAt ?? undefined,
-						apiKey: (
-							connection.credentials as Record<
-								string,
-								unknown
-							> | null
-						)?.apiKey as string | undefined,
-					},
-					providerConfig: ((connection.config as Record<
-						string,
-						unknown
-					> | null) ?? {}) as Record<string, unknown>,
-					syncConfig: {
-						autoSync: true,
-						fullSyncIntervalHours: 24,
-						incrementalSyncIntervalMinutes: 60,
-						gcIntervalHours: 24,
-					},
-					status:
-						connection.status === "CONNECTED" ||
-						connection.status === "SYNCING"
-							? "ACTIVE"
-							: "ERROR",
-					userId: input.userId,
-					organizationId: input.organizationId ?? undefined,
-					lastSyncAt: connection.lastSyncAt ?? undefined,
-					createdAt: connection.createdAt,
-					updatedAt: connection.updatedAt,
-				});
 			}
 
 			const searchResponse = await projectSearch({
@@ -301,10 +287,7 @@ export class UnifiedSearchHandler implements StepHandler {
 						? async (searchQuery, maxResults) => {
 								const results = await searchAllFederated(
 									searchQuery,
-									federatedConfigMap as Map<
-										"SLACK" | "GITHUB",
-										ConnectorConfig
-									>,
+									federatedConfigMap,
 									maxResults,
 								);
 								return results.map((result) => ({

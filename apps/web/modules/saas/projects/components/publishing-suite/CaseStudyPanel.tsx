@@ -156,7 +156,9 @@ interface CaseStudyDocument {
  * turn a storage defect into a claim that a customer approved being named —
  * the one direction in which being wrong is expensive.
  */
-function readCaseStudyDocument(content: unknown): CaseStudyDocument | null {
+export function readCaseStudyDocument(
+	content: unknown,
+): CaseStudyDocument | null {
 	if (content == null || typeof content !== "object") {
 		return null;
 	}
@@ -900,6 +902,11 @@ export function CaseStudyPanel({
 								bodyIsFromLatest,
 							})}
 							filename={doc?.title ?? "case-study"}
+							supportingAssetScope={{
+								projectId,
+								topicId,
+								organizationId,
+							}}
 						/>
 					</div>
 					{/* Which AI does what, said where the two meet.

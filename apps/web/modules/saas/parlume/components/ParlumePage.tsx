@@ -1,5 +1,9 @@
 "use client";
 
+import {
+	PARLUME_MODE_REFUSALS,
+	parlumeModeAllows,
+} from "@repo/utils/parlume-mode";
 import { orpcClient } from "@shared/lib/orpc-client";
 import {
 	useInfiniteQuery,
@@ -215,16 +219,23 @@ export function ParlumePage({
 					) : (
 						<ParlumeLockedCard />
 					)}
-					{liveSession?.joinedAt && canAct && (
-						<ParlumeAskComposer
-							projectId={projectId}
-							sessionId={liveSession.id}
-							projectBasePath={projectBasePath}
-							requests={liveActivityQuery.data?.items ?? []}
-						/>
-					)}
 					{liveSession?.joinedAt &&
-						liveSession.suggestionsEnabled && (
+						canAct &&
+						(parlumeModeAllows(liveSession.mode, "answers") ? (
+							<ParlumeAskComposer
+								projectId={projectId}
+								sessionId={liveSession.id}
+								projectBasePath={projectBasePath}
+								requests={liveActivityQuery.data?.items ?? []}
+							/>
+						) : (
+							<p className="text-sm text-muted-foreground">
+								{PARLUME_MODE_REFUSALS.answers}
+							</p>
+						))}
+					{liveSession?.joinedAt &&
+						liveSession.suggestionsEnabled &&
+						parlumeModeAllows(liveSession.mode, "suggestions") && (
 							<Card className="p-6">
 								<ParlumeSuggestionsList
 									projectId={projectId}
@@ -237,6 +248,10 @@ export function ParlumePage({
 											? {
 													guestsPresent:
 														liveSession.guestsPresent,
+													speaks: parlumeModeAllows(
+														liveSession.mode,
+														"speech",
+													),
 													highlightTag,
 												}
 											: null

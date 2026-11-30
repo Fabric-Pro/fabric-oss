@@ -11,6 +11,7 @@ import {
 import {
 	HIDDEN_SYSTEM_MCP_SERVER_KEYS,
 	isHiddenSystemMcpServerKey,
+	isUnrunnableSystemMcpServer,
 } from "../hidden-mcp-server-keys";
 import {
 	McpConfigInputError,
@@ -1272,8 +1273,9 @@ export async function resolveReportMcpConfig({
 
 async function assertMcpConfigCommandArgs(
 	mcpServerId: string,
-	args: readonly string[],
+	args: readonly string[] | undefined,
 	creating: boolean,
+	enabled?: boolean,
 ) {
 	const server = await db.mCPServer.findUnique({
 		where: { id: mcpServerId },
@@ -1288,9 +1290,14 @@ async function assertMcpConfigCommandArgs(
 			"This MCP server is not available to configure.",
 		);
 	}
-	const result = validateMcpCommandArgs(server, args);
-	if (!result.ok) {
-		throw new McpConfigInputError(result.reason);
+	if (enabled) {
+		assertMcpServerCanBeEnabled(server);
+	}
+	if (args !== undefined) {
+		const result = validateMcpCommandArgs(server, args);
+		if (!result.ok) {
+			throw new McpConfigInputError(result.reason);
+		}
 	}
 }
 
@@ -1401,11 +1408,12 @@ export async function upsertMcpConfig({
 
 	const existing = await db.mCPConfig.findFirst({ where: tenantFilter });
 	if (existing) {
-		if (data.commandArgs !== undefined) {
+		if (data.commandArgs !== undefined || data.enabled) {
 			await assertMcpConfigCommandArgs(
 				mcpServerId,
 				data.commandArgs,
 				false,
+				data.enabled,
 			);
 		}
 		// Filter out null apiKeyMethod since it's not a valid update value
@@ -1431,6 +1439,16 @@ export async function deleteMcpConfig(id: string) {
 	return { success: true };
 }
 
+function assertMcpServerCanBeEnabled(
+	server: Parameters<typeof isUnrunnableSystemMcpServer>[0],
+) {
+	if (isUnrunnableSystemMcpServer(server)) {
+		throw new McpConfigInputError(
+			"This MCP server is not available to enable.",
+		);
+	}
+}
+
 export async function updateMcpConfigEnabled({
 	id,
 	enabled,
@@ -1438,6 +1456,15 @@ export async function updateMcpConfigEnabled({
 	id: string;
 	enabled: boolean;
 }) {
+	if (enabled) {
+		const config = await db.mCPConfig.findUnique({
+			where: { id },
+			select: {
+				mcpServer: { select: { key: true, isSystemProvided: true } },
+			},
+		});
+		assertMcpServerCanBeEnabled(config?.mcpServer);
+	}
 	return db.mCPConfig.update({
 		where: { id },
 		data: { enabled },

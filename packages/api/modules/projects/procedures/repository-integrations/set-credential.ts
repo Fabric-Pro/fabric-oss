@@ -6,8 +6,10 @@
  * may not use is refused, and probed against THE REPOSITORY before it is
  * bound. While bound it is the only credential the repository is read with;
  * the stored token columns stay untouched, and clearing the choice
- * (`credentialId: null`) returns the repository to them. Available only while
- * the credential manager is on for the organization.
+ * (`credentialId: null`) returns the repository to them; a repository with
+ * no stored token cannot be cleared. GitHub, GitLab and Azure DevOps (a saved
+ * `PAT` only). Available only while the credential manager is on for the
+ * organization.
  */
 
 import { ORPCError } from "@orpc/client";
@@ -74,11 +76,27 @@ export const setRepoIntegrationCredentialProcedure = tenantProtectedProcedure
 		}
 		if (
 			integration.provider !== "GITHUB" &&
-			integration.provider !== "GITLAB"
+			integration.provider !== "GITLAB" &&
+			integration.provider !== "AZURE_DEVOPS"
 		) {
 			throw new ORPCError("BAD_REQUEST", {
 				message:
-					"Only GitHub and GitLab repositories can run with a saved credential.",
+					"Only GitHub, GitLab and Azure DevOps repositories can run with a saved credential.",
+			});
+		}
+
+		// A repository connected with a saved credential alone (the import's
+		// Azure DevOps and GitLab repositories) has no stored token to return
+		// to: clearing the choice would leave it unable to read anything.
+		if (
+			!input.credentialId &&
+			integration.credentialId &&
+			!integration.encryptedPat &&
+			!integration.encryptedAccessToken
+		) {
+			throw new ORPCError("BAD_REQUEST", {
+				message:
+					"This repository has no stored token to return to. Choose another saved credential instead.",
 			});
 		}
 

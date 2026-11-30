@@ -26,6 +26,7 @@ import {
 	updateMcpConfigEnabled,
 	upsertMcpConfig,
 } from "@repo/database";
+import { isUnrunnableSystemMcpServer } from "@repo/database/prisma/hidden-mcp-server-keys";
 import {
 	McpConfigInputError,
 	validateMcpCommandArgs,
@@ -477,6 +478,17 @@ export const configProcedures = {
 						});
 					}
 				}
+			}
+
+			if (rest.enabled && isUnrunnableSystemMcpServer(serverKey)) {
+				if (!existingConfig?.enabled) {
+					throw new ORPCError("BAD_REQUEST", {
+						message: "This MCP server is not available to enable.",
+					});
+				}
+				// Editing an enabled legacy connection must preserve its state.
+				// Omit the write so a concurrent disable also stays in effect.
+				delete rest.enabled;
 			}
 
 			// Phase 1: Auto-populate semantic routing metadata for OAuth providers
@@ -1284,7 +1296,16 @@ export const configProcedures = {
 				});
 			}
 
-			const updated = await updateMcpConfigEnabled({ id, enabled });
+			const updated = await updateMcpConfigEnabled({ id, enabled }).catch(
+				(error: unknown) => {
+					if (error instanceof McpConfigInputError) {
+						throw new ORPCError(error.code, {
+							message: error.message,
+						});
+					}
+					throw error;
+				},
+			);
 
 			// Trigger tool ingestion when enabling, or deletion when disabling
 			// AI credentials are fetched inside the workflow activities for proper tenant isolation

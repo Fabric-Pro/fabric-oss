@@ -25,7 +25,6 @@ import {
 	ChevronDownIcon,
 	ChevronUpIcon,
 	EyeIcon,
-	Loader2Icon,
 	SearchIcon,
 	SparklesIcon,
 } from "lucide-react";
@@ -185,26 +184,9 @@ export type RoadmapFilterToolbarViewProps = {
 	/** Controlled search text + setter (the container debounces writes). */
 	searchValue: string;
 	onSearchValueChange: (value: string) => void;
-	/** AI (semantic) search mode — rendered as a Sparkles toggle beside the
-	 * input. Absent when the feature flag is off. */
-	aiMode?: boolean;
-	onToggleAiMode?: () => void;
-	/** A semantic search request is in flight (spinner on the toggle). */
-	aiSearching?: boolean;
-	/** The last semantic search failed — surfaced next to the result count
-	 * instead of silently falling back to keyword results. */
-	aiSearchError?: boolean;
-	/** Partial-warm coverage note (AI search covered only part of the
-	 * backlog this request) — shown next to the result count. */
-	aiCoverageNote?: string | null;
-	/** AI mode matched nothing semantic — keyword results are shown and the
-	 * notice says so, instead of silently mixing modes. */
-	aiFallbackNote?: string | null;
-	/** AI mode is toggled on but the query is still below the minimum length,
-	 * so nothing semantic happens yet — the tooltip says so instead of
-	 * leaving an inert-looking control. */
-	aiQueryTooShort?: boolean;
-	aiMinQueryLength?: number;
+	/** Opens the AI search thread seeded with the text in the search box —
+	 * rendered as a Sparkles button beside the input. */
+	onOpenAiSearch?: (query: string) => void;
 	/** "More filters" disclosure state (owned by the container). */
 	moreExpanded: boolean;
 	onToggleMore: () => void;
@@ -235,14 +217,7 @@ export function RoadmapFilterToolbarView({
 	onShowHidden,
 	searchValue,
 	onSearchValueChange,
-	aiMode,
-	onToggleAiMode,
-	aiSearching = false,
-	aiSearchError = false,
-	aiCoverageNote = null,
-	aiFallbackNote = null,
-	aiQueryTooShort = false,
-	aiMinQueryLength = 3,
+	onOpenAiSearch,
 	moreExpanded,
 	onToggleMore,
 	moreCount,
@@ -279,39 +254,28 @@ export function RoadmapFilterToolbarView({
 							className="h-8 pl-8"
 						/>
 					</div>
-					{onToggleAiMode && (
+					{onOpenAiSearch && (
 						<Tooltip>
 							<TooltipTrigger asChild>
 								<Button
 									type="button"
 									variant="ghost"
 									size="icon"
-									className={cn(
-										"size-8 shrink-0",
-										aiMode &&
-											"border border-success/40 bg-success/10 text-success hover:bg-success/20",
-									)}
-									aria-pressed={aiMode}
-									aria-label="AI semantic search"
-									onClick={onToggleAiMode}
+									className="size-8 shrink-0"
+									aria-label="Search with AI"
+									onClick={() =>
+										onOpenAiSearch(searchValue.trim())
+									}
 								>
-									{aiSearching ? (
-										<Loader2Icon
-											aria-hidden
-											className="size-4 motion-safe:animate-spin"
-										/>
-									) : (
-										<SparklesIcon
-											aria-hidden
-											className="size-4"
-										/>
-									)}
+									<SparklesIcon
+										aria-hidden
+										className="size-4"
+									/>
 								</Button>
 							</TooltipTrigger>
 							<TooltipContent>
-								{aiQueryTooShort
-									? `Type at least ${aiMinQueryLength} characters for AI search to kick in`
-									: "AI search — find work items by meaning, not exact words"}
+								AI search — opens a chat with your search text
+								to find the work item
 							</TooltipContent>
 						</Tooltip>
 					)}
@@ -378,13 +342,6 @@ export function RoadmapFilterToolbarView({
 				className="flex flex-wrap items-center justify-between gap-2"
 			>
 				<div className="flex flex-wrap items-center gap-x-3">
-					{/* Announces search progress to screen readers. Persistent on
-					    purpose: a live region that mounts only when loading starts
-					    is missed by most screen readers — the text CHANGE is what
-					    gets announced. */}
-					<span aria-live="polite" className="sr-only">
-						{aiSearching ? "Searching results…" : ""}
-					</span>
 					<ResultCount
 						lanesCount={lanesCount}
 						totalCount={totalCount}
@@ -396,24 +353,6 @@ export function RoadmapFilterToolbarView({
 						onToggleBodyMatches={onToggleBodyMatches}
 						onShowHidden={onShowHidden}
 					/>
-					{/* Announced to screen readers (4.1.3 Status Messages); amber
-					    token needs its -foreground pair for AA contrast in light
-					    theme (mirrors AiUsageLimitBanner). */}
-					{aiSearchError && (
-						<output className="text-highlight-ink text-xs normal-case tracking-normal">
-							AI search failed — showing keyword results.
-						</output>
-					)}
-					{aiCoverageNote && !aiSearchError && (
-						<span className="text-muted-foreground text-xs normal-case tracking-normal">
-							{aiCoverageNote}
-						</span>
-					)}
-					{aiFallbackNote && !aiSearchError && !aiCoverageNote && (
-						<output className="text-muted-foreground text-xs normal-case tracking-normal">
-							{aiFallbackNote}
-						</output>
-					)}
 				</div>
 				<div className="ml-auto flex flex-wrap items-center gap-2">
 					{trailing}

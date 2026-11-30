@@ -103,6 +103,10 @@ async function readyToInvite() {
 	fireEvent.change(linkField(), { target: { value: `  ${meetingUrl}  ` } });
 }
 
+/** Listen: the cheapest mode that answers, so it offers changes and suggestions. */
+const chooseListen = () =>
+	fireEvent.click(screen.getByRole("radio", { name: "Listen" }));
+
 describe("ParlumePage header", () => {
 	it("opens with the editorial label, the page title and what Parlume is", async () => {
 		showPage();
@@ -121,7 +125,7 @@ describe("ParlumePage header", () => {
 });
 
 describe("ParlumePage invitation", () => {
-	it("invites with read-only tools by default and trims the link", async () => {
+	it("invites to take notes only by default, read-only and without suggestions, and trims the link", async () => {
 		showPage();
 		await readyToInvite();
 		fireEvent.click(inviteButton());
@@ -130,11 +134,52 @@ describe("ParlumePage invitation", () => {
 				projectId: "example-project",
 				agentKind: "FABRIC_AGENT",
 				meetingUrl,
+				mode: "NOTES",
 				toolsReadOnly: true,
-				suggestionsEnabled: true,
+				suggestionsEnabled: false,
 				suggestionAudience: "TEAM",
 			}),
 		);
+	});
+
+	it("offers the three operating modes, notes only first and chosen, and sends the one picked", async () => {
+		showPage();
+		await readyToInvite();
+		const notes = screen.getByRole("radio", { name: "Notes only" });
+		expect(notes).toBeChecked();
+		expect(screen.getByRole("radio", { name: "Listen" })).not.toBeChecked();
+		expect(screen.getByRole("radio", { name: "Voice" })).not.toBeChecked();
+		expect(
+			screen.getByText(
+				"Joins, transcribes and writes notes. Never answers or speaks.",
+			),
+		).toBeInTheDocument();
+
+		fireEvent.click(screen.getByRole("radio", { name: "Voice" }));
+		fireEvent.click(inviteButton());
+
+		await waitFor(() =>
+			expect(mocks.start).toHaveBeenCalledWith(
+				expect.objectContaining({ mode: "VOICE" }),
+			),
+		);
+	});
+
+	it("offers neither changes nor suggestions for notes only, and both for listen", async () => {
+		showPage();
+		await readyToInvite();
+		expect(screen.queryByRole("radio", { name: "Read-only" })).toBeNull();
+		expect(screen.queryByRole("switch", { name: "label" })).toBeNull();
+
+		chooseListen();
+
+		expect(
+			screen.getByRole("radio", { name: "Read-only" }),
+		).toBeInTheDocument();
+		expect(
+			screen.getByRole("switch", { name: "label" }),
+		).toBeInTheDocument();
+		expect(screen.getByText("What Parlume can change")).toBeInTheDocument();
 	});
 
 	it("enables Invite as soon as there is a meeting link, with no acknowledgement to tick", async () => {
@@ -208,9 +253,10 @@ describe("ParlumePage invitation", () => {
 		).toBeInTheDocument();
 	});
 
-	it("offers the two modes as radios and sends the chosen one", async () => {
+	it("offers read-only or actions as radios and sends the chosen one", async () => {
 		showPage();
 		await readyToInvite();
+		chooseListen();
 		const readOnly = screen.getByRole("radio", { name: "Read-only" });
 		const actions = screen.getByRole("radio", { name: "Actions" });
 		expect(readOnly).toBeChecked();
@@ -259,8 +305,9 @@ describe("ParlumePage invitation", () => {
 				agentKind: "TEMPLATE_INSTANCE",
 				agentInstanceSId: "agent-stable-1",
 				meetingUrl,
+				mode: "NOTES",
 				toolsReadOnly: true,
-				suggestionsEnabled: true,
+				suggestionsEnabled: false,
 				suggestionAudience: "TEAM",
 			}),
 		);
@@ -306,11 +353,11 @@ describe("ParlumePage invitation", () => {
 		notReady({ meetingBot: false, voice: false, platform: false });
 		showPage();
 
-		const checklist = (
-			await screen.findByText(
-				"Parlume is not ready to join meetings yet.",
-			)
-		).closest("[role='alert']") as HTMLElement;
+		await screen.findByText("Parlume is not ready to join meetings yet.");
+		fireEvent.click(screen.getByRole("radio", { name: "Voice" }));
+		const checklist = screen
+			.getByText("Parlume is not ready to join meetings yet.")
+			.closest("[role='alert']") as HTMLElement;
 		expect(
 			within(checklist).getByRole("link", {
 				name: "Set up the meeting bot",
@@ -335,6 +382,8 @@ describe("ParlumePage invitation", () => {
 	it("names only what is missing", async () => {
 		notReady({ voice: false });
 		showPage();
+		await screen.findByRole("combobox", { name: "Agent" });
+		fireEvent.click(screen.getByRole("radio", { name: "Voice" }));
 
 		await screen.findByTestId("parlume-missing-voice");
 		expect(
@@ -343,6 +392,35 @@ describe("ParlumePage invitation", () => {
 		expect(
 			screen.queryByTestId("parlume-missing-platform"),
 		).not.toBeInTheDocument();
+	});
+
+	// Transcription is the bridge's own: only a mode that speaks needs a voice.
+	it("asks for a voice provider only for Voice, and invites in Notes only without one", async () => {
+		notReady({ voice: false });
+		showPage();
+		await readyToInvite();
+
+		expect(
+			screen.queryByTestId("parlume-missing-voice"),
+		).not.toBeInTheDocument();
+		expect(
+			screen.queryByText("Parlume is not ready to join meetings yet."),
+		).not.toBeInTheDocument();
+		expect(inviteButton()).toBeEnabled();
+
+		fireEvent.click(screen.getByRole("radio", { name: "Voice" }));
+
+		const item = screen.getByTestId("parlume-missing-voice");
+		expect(item).toHaveTextContent(
+			"Voice mode needs an AI provider that can speak",
+		);
+		expect(
+			within(item).getByRole("link", { name: "Add an AI provider" }),
+		).toHaveAttribute(
+			"href",
+			"/app/example-org/settings/ai-providers?returnTo=%2F",
+		);
+		expect(inviteButton()).toBeDisabled();
 	});
 
 	it("advises on a missing webhook secret without blocking invitations", async () => {
@@ -399,6 +477,7 @@ describe("ParlumePage invitation", () => {
 	it("invites without suggestions and recap when the inviter turns them off", async () => {
 		showPage();
 		await readyToInvite();
+		chooseListen();
 		fireEvent.click(screen.getByRole("switch", { name: "label" }));
 		fireEvent.click(inviteButton());
 		await waitFor(() =>
@@ -411,6 +490,7 @@ describe("ParlumePage invitation", () => {
 	it("offers suggestions for the team only by default, and says who sees each choice", async () => {
 		showPage();
 		await readyToInvite();
+		chooseListen();
 		expect(
 			screen.getByText(/external guests included/),
 		).toBeInTheDocument();
@@ -438,6 +518,7 @@ describe("ParlumePage invitation", () => {
 	it("hides the audience choice while suggestions are off", async () => {
 		showPage();
 		await readyToInvite();
+		chooseListen();
 		expect(screen.getByText("Who sees suggestions")).toBeInTheDocument();
 
 		fireEvent.click(screen.getByRole("switch", { name: "label" }));

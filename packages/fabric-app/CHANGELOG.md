@@ -1,5 +1,81 @@
 # fabric-app
 
+## 1.17.0
+
+### Minor Changes
+
+- be69283: Track enabled feature flags and surface cleanup prompts, exemptions, and disable warnings for instance administrators.
+- be69283: Review linked implementation merges and dismiss exact evidence through the Roadmap, API, SDK, CLI and MCP.
+- be69283: Add an opt-in private dashboard summary with scoped credentials and on-demand source checks.
+- be69283: Find project settings by describing what you want to configure, then open the matching section.
+- be69283: Draft video walkthrough scripts and review supporting asset and still candidates in Publishing Suite topics.
+- be69283: Preview read-only drafting from multiple projects in Fabric AI, Document Generator, API, SDK, CLI, and MCP.
+
+### Patch Changes
+
+- be69283: AI Providers settings now present the custom provider as a generic OpenAI-compatible endpoint and drop the unsupported remote-server subscription bridge.
+- be69283: Read protected dashboard request counts from Azure Monitor with a scoped, expiring grant.
+- be69283: Allow project members to connect Bitbucket Cloud repositories from Project Settings with repository access verification, default branch detection, and scheduled health checks, and make Bitbucket available in Connections.
+- be69283: GitHub, Gmail, Google Drive, Microsoft 365, Teams, Slack, and Notion data connections use the connecting person's live sign-in after setup or relinking, and only that person can sync or reconfigure connections that read their own mail, files, chats, or repositories.
+- be69283: Check my activity no longer suggests a calendar meeting before it is over, and says when a row mixes scheduled and agent-measured meeting time.
+- be69283: Check my activity now suggests Teams meetings you were invited to and did not decline, names each meeting, and says when your calendar could not be read.
+- be69283: Clear prompt overrides in bulk from the Portal, API, SDK, CLI, and MCP with explicit scope confirmation.
+- be69283: Show supported retain and merge recommendations with explanations in Proposal Inbox duplicate review.
+- be69283: The hosted MCP gateway now rejects platform tool arguments with the wrong JSON type before running the tool.
+- be69283: Show recorded workflow step output beside its settings with the source run and a distinct no-output state.
+- be69283: Let users close the Document Generator assistant from its header on narrow screens.
+- be69283: The Add Context dialog keeps every source tab's label on one line and wraps the tabs onto another row when they do not fit, so Google Docs is no longer split over two lines or cut off at the dialog's edge.
+- be69283: Route external dashboard drafts through the organization's public API model policy.
+- be69283: Data connection actions now check the caller's role in the organization that owns the connection, and syncs only write into that organization's workspaces.
+- be69283: Keep the Document Generator formatting toolbar clear of the AI Assistant panel.
+- be69283: Project editors can connect Dropbox folders, including team-space folders, as document folders that stay in step with the drive like OneDrive and Google Drive folders, and connecting a drive from a folder picker no longer changes the organization's knowledge connectors.
+- be69283: Include eligible deployment-wide feature flag overrides in cleanup review while protecting beta flags and explicit organization settings.
+- be69283: Apply the standard feature flag cleanup window to the project readiness checklist, AI-recommended item lifecycle, and roadmap recommendations.
+- be69283: Federated search now queries Slack and GitHub with the searching member's own sign-in, so it no longer returns messages or repositories that only the person who connected the data connection can see, and it skips a source the member has not signed in to.
+- be69283: Only authorized data connection setup can create or reconnect an organization's data connection during OAuth sign-in.
+- be69283: The Google Drive folder prompts now ask you to connect or reconnect Google Drive from the folder picker instead of pointing to Settings, where the Google Drive card is a different connection.
+- be69283: The Proposal Inbox now lists, groups and searches every open proposal its badge counts, not only the newest 200, so older and Failed proposals are no longer missing.
+- be69283: By default, code indexing keeps repository tokens out of new Temporal workflow histories by resolving credentials in the worker when it clones.
+- be69283: Restore pull request links from legacy coding sessions so they can provide evidence for implementation review.
+- be69283: The Feature Assistant now searches every connected GitHub and Azure DevOps repository and labels each answer with the repository's role tag, and Update Full Spec draws on indexed code from all included repositories.
+- be69283: A Parlume session delete that fails part-way now stays marked as incomplete, so the session page asks for a retry instead of showing the delete as done.
+- be69283: Parlume now joins in Notes only, Listen or Voice mode, and each selected meeting series shows whether Parlume attended its last meeting.
+- be69283: Parlume transcripts open only for meeting attendees, retention is configurable, and a delete is complete only when every copy is gone.
+- be69283: Configure deployment-wide flag retention and adopt inherited values with an observed lifecycle.
+- be69283: Improve AI project settings search for requests that no available settings section can fulfill.
+- be69283: GitLab projects connected through their token now push approved and edited tickets to GitLab when the project stores its GitLab server by catalog id.
+- be69283: PM sync failures caused by an unreachable PM project now say to check the linked project, not that the card was deleted.
+- be69283: Preview private reports and proposed requirements from current authorized dashboard metrics.
+- be69283: Choosing an organization prompt as your personal default now copies it to My prompts and sets the copy, instead of failing with "You cannot use this prompt version".
+- be69283: Show prompt details and the authorized clear action when an organization default is the only prompt for an action.
+- be69283: Proposal Inbox: Approve all and Reject all replace checkboxes, items sync to the PM tool by default, and decisions no longer block each other.
+- be69283: The Proposal Inbox loads each group a page at a time and searches on the server, so every proposal the badge counts can be reached.
+- be69283: Proposal Inbox: approving an item with "Sync to GitLab" on now pushes it when GitLab is connected through its token, and decisions start without a status round trip.
+- be69283: Show eligible still opportunities from generated Publishing Suite drafts.
+- be69283: Show planned mockups as selectable still opportunities on Publishing Suite topics.
+- be69283: Expose Publishing Suite walkthrough and supporting asset operations through the API, SDK, CLI, and MCP gateway.
+- be69283: Track when explicit organization flag overrides turn on and warn before disabling a long-lived override.
+- be69283: Show unavailable Publishing attachments and identify transcript quotes without known speaker attribution.
+- be69283: The MCP STDIO wrapper now writes one structured log line per tool call (tool name, connection, user, organization, duration and a specific failure code that separates startup from request failures), one per server launch and one per refused request, and no longer logs tool-name lists or health-check requests.
+- be69283: Record hosted MCP platform tool argument type refusals in the organization audit log with the acting user and type details.
+- be69283: Creating a project by importing a repository now works with GitLab and Azure DevOps repositories as well as GitHub, for the product repository and for the instructions, code and Living Memory repositories beside it, and keeps their tokens in the credential manager.
+- be69283: Retire the Playwright, Memory, and Everything MCP servers from the shared STDIO wrapper: they are no longer offered, new connections are refused, and existing connections no longer run and should be removed. A Playwright MCP server you host yourself can still be connected by URL as a custom server.
+- be69283: Roadmap AI search keeps long work item titles inside the chat panel, and New search puts the cursor back in the message box.
+- be69283: Roadmap AI search now opens a chat seeded with your search text. It links matching work items, asks when it needs detail, and lets you refine.
+- be69283: Hide inline Roadmap tags in fresh views and preserve saved column choices.
+- be69283: Show a saved description excerpt when a Roadmap item has no summary.
+- be69283: Preserve Roadmap Tags visibility after saving and reloading a personal view.
+- be69283: Show saved work item summaries and tags in the Roadmap list and board action menus.
+- be69283: Label Roadmap description excerpts when a generated summary is unavailable.
+- be69283: The self-hosted Helm chart removes its PostgreSQL TLS fallback and checks migration and seed database URLs for verifying TLS settings before either job connects.
+- be69283: The sidebar's footer controls wrap onto a second line when they do not fit, so the high-contrast toggle is no longer cut off while the incident indicator is shown.
+- be69283: Attach multiple projects to Fabric AI and Document Generator sessions for read-only drafting.
+- be69283: Apply the dashboard OAuth scope to the existing staging resource policies.
+- be69283: Restore the Document Generator editor for system agent records without editor metadata.
+- be69283: Discover anchored transcript quotes and check supporting-asset eligibility across Publishing Suite draft saves.
+- be69283: The Create work item dialog now accepts PDF files under Attach documents, next to DOCX, XLSX, MD, TXT and EXCALIDRAW.
+- be69283: Google Drive document folders keep syncing after the first access token expires, because the background worker now receives the Google OAuth client credentials.
+
 ## 1.16.50
 
 ### Patch Changes

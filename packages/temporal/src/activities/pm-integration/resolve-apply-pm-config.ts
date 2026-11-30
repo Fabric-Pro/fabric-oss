@@ -1,6 +1,8 @@
 import { db } from "@repo/database";
 import {
 	GitLabPmOriginMismatchError,
+	getProjectPMServerKey,
+	isGitLabOfficialKey,
 	resolveProjectPMConfigForUser,
 } from "@repo/integrations/gitlab";
 import { logger } from "@repo/logs";
@@ -73,8 +75,12 @@ export async function resolveApplyPmConfig(
 		return { resolved: false, reason: "no-pm-config" };
 	}
 
-	const isGitLabProject =
-		project.projectManagementMcpServerId === "key:gitlab-official";
+	// The server id is a catalog row id or a `key:` sentinel. Read only when
+	// the REST path is in question.
+	const isGitLabProject = async () =>
+		isGitLabOfficialKey(
+			await getProjectPMServerKey(project.projectManagementMcpServerId),
+		);
 	const base = {
 		mcpServerId: project.projectManagementMcpServerId ?? undefined,
 		containerId: project.projectManagementContainerId,
@@ -89,7 +95,7 @@ export async function resolveApplyPmConfig(
 	if (!project.projectManagementMcpConfigId) {
 		// No per-user MCP was ever wired. GitLab → REST fallback; anything else
 		// is an unconfigured PM tool.
-		if (isGitLabProject) {
+		if (await isGitLabProject()) {
 			return { resolved: true, mcpConfigId: null, ...base };
 		}
 		return { resolved: false, reason: "no-pm-config" };
@@ -119,7 +125,7 @@ export async function resolveApplyPmConfig(
 		return { resolved: true, mcpConfigId: userMcpConfig.id, ...base };
 	}
 
-	if (isGitLabProject) {
+	if (await isGitLabProject()) {
 		// Caller has no own GitLab MCP, but the project does have GitLab
 		// configured — route through REST so the sync still reaches GitLab.
 		logger.info("resolveApplyPmConfig GitLab REST fallback", {

@@ -60,6 +60,18 @@ const PM_ERROR_RULES: PmErrorRule[] = [
 			"The description is too large for Jira's content limit. Enable image attachments (Settings → MCP Servers → Atlassian → Connect image attachments) so large images upload as files instead of inline data.",
 	},
 	{
+		// The PM project itself is unreachable (GitLab answers "404 Project Not
+		// Found" for a wrong path/id or a token without access). It must run
+		// before the deleted-card rule: a create has no linked card, and
+		// unlinking would not help. The phrase "project linked in the PM tool"
+		// is vetoed by `isPmTicketMissingError` so Retry stays a plain retry.
+		match: /\b(?:project|repository)\s+not\s+found\b/i,
+		notMatch:
+			/permission|forbidden|unauthor|\b401\b|\b403\b|access denied|access[\s_-]?token/i,
+		guidance:
+			"The project linked in the PM tool could not be found. It may have been moved, renamed or deleted, or the connected account may have lost access to it. Open the project's Settings → Project Management, check the linked project, then retry.",
+	},
+	{
 		// The linked PM card was deleted on its server (or its id no longer
 		// resolves). On a push this surfaces as "Resource not found" / 404 /
 		// "does not exist". Vetoed for permission shapes (401/403/forbidden/

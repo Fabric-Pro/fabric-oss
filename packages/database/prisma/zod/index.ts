@@ -744,7 +744,7 @@ export type AtlasEdgeOverrideHistoryScalarFieldEnum = z.infer<typeof AtlasEdgeOv
 
 // File: ProjectLinkedMeetingScalarFieldEnum.schema.ts
 
-export const ProjectLinkedMeetingScalarFieldEnumSchema = z.enum(['id', 'projectId', 'joinUrl', 'source', 'subject', 'organizer', 'includedInDigest', 'linkedAt', 'deactivatedAt', 'deactivatedById', 'consecutiveFailures', 'lastErrorMessage', 'lastErrorAt', 'userId', 'organizationId', 'parlumeAutoJoin', 'parlumeAutoJoinUserId', 'parlumeAutoJoinEnabledAt', 'parlumeAutoJoinToolsReadOnly', 'parlumeAutoJoinSuggestions', 'parlumeAutoJoinSuggestionAudience', 'parlumeAutoJoinError', 'parlumeAutoJoinErrorAt', 'confidential'])
+export const ProjectLinkedMeetingScalarFieldEnumSchema = z.enum(['id', 'projectId', 'joinUrl', 'source', 'subject', 'organizer', 'includedInDigest', 'linkedAt', 'deactivatedAt', 'deactivatedById', 'consecutiveFailures', 'lastErrorMessage', 'lastErrorAt', 'userId', 'organizationId', 'parlumeAutoJoin', 'parlumeAutoJoinUserId', 'parlumeAutoJoinEnabledAt', 'parlumeAutoJoinToolsReadOnly', 'parlumeAutoJoinSuggestions', 'parlumeAutoJoinSuggestionAudience', 'parlumeAutoJoinMode', 'parlumeAutoJoinError', 'parlumeAutoJoinErrorAt', 'confidential'])
 
 export type ProjectLinkedMeetingScalarFieldEnum = z.infer<typeof ProjectLinkedMeetingScalarFieldEnumSchema>;
 
@@ -786,13 +786,13 @@ export type TimeSuggestionScalarFieldEnum = z.infer<typeof TimeSuggestionScalarF
 
 // File: TimeSuggestionEvidenceScalarFieldEnum.schema.ts
 
-export const TimeSuggestionEvidenceScalarFieldEnumSchema = z.enum(['id', 'suggestionId', 'organizationId', 'userId', 'kind', 'sourceId', 'projectId', 'occurredAt', 'startAt', 'endAt', 'createdAt'])
+export const TimeSuggestionEvidenceScalarFieldEnumSchema = z.enum(['id', 'suggestionId', 'organizationId', 'userId', 'kind', 'sourceId', 'projectId', 'occurredAt', 'startAt', 'endAt', 'linkedMeetingId', 'createdAt'])
 
 export type TimeSuggestionEvidenceScalarFieldEnum = z.infer<typeof TimeSuggestionEvidenceScalarFieldEnumSchema>;
 
 // File: TimeSuggestionRunScalarFieldEnum.schema.ts
 
-export const TimeSuggestionRunScalarFieldEnumSchema = z.enum(['id', 'organizationId', 'userId', 'status', 'automatic', 'fromDate', 'toDate', 'timezone', 'createdCount', 'error', 'startedAt', 'finishedAt'])
+export const TimeSuggestionRunScalarFieldEnumSchema = z.enum(['id', 'organizationId', 'userId', 'status', 'automatic', 'fromDate', 'toDate', 'timezone', 'createdCount', 'calendarUnavailable', 'error', 'startedAt', 'finishedAt'])
 
 export type TimeSuggestionRunScalarFieldEnum = z.infer<typeof TimeSuggestionRunScalarFieldEnumSchema>;
 
@@ -822,13 +822,13 @@ export type TimeTrackingPreferenceScalarFieldEnum = z.infer<typeof TimeTrackingP
 
 // File: OrganizationParlumeSettingsScalarFieldEnum.schema.ts
 
-export const OrganizationParlumeSettingsScalarFieldEnumSchema = z.enum(['id', 'organizationId', 'encryptedAttendeeApiKey', 'encryptedAttendeeWebhookSecret', 'attendeeBaseUrl', 'teamsLoginMode', 'teamsLoginGroup', 'realtimeDeployment', 'guestPolicy', 'channelIntegrationId', 'updatedById', 'createdAt', 'updatedAt'])
+export const OrganizationParlumeSettingsScalarFieldEnumSchema = z.enum(['id', 'organizationId', 'encryptedAttendeeApiKey', 'encryptedAttendeeWebhookSecret', 'attendeeBaseUrl', 'teamsLoginMode', 'teamsLoginGroup', 'realtimeDeployment', 'guestPolicy', 'transcriptRetentionDays', 'channelIntegrationId', 'updatedById', 'createdAt', 'updatedAt'])
 
 export type OrganizationParlumeSettingsScalarFieldEnum = z.infer<typeof OrganizationParlumeSettingsScalarFieldEnumSchema>;
 
 // File: ParlumeMeetingSessionScalarFieldEnum.schema.ts
 
-export const ParlumeMeetingSessionScalarFieldEnumSchema = z.enum(['id', 'projectId', 'organizationId', 'userId', 'agentKind', 'agentLabel', 'agentInstanceSId', 'agentInstanceVersionId', 'agentInstanceVersion', 'providerBotId', 'streamTokenDigest', 'callbackTokenDigest', 'attendeeSource', 'status', 'wakePhrase', 'toolsReadOnly', 'suggestionsEnabled', 'suggestionAudience', 'endReason', 'lastError', 'joinedAt', 'hardStopAt', 'leaveRequestedAt', 'captureStoppedAt', 'terminalCallbackAt', 'streamClosedAt', 'streamGeneration', 'voiceGeneration', 'finalizationStartedAt', 'finalizedAt', 'transcriptContextId', 'providerDataDeletedAt', 'activeTurnId', 'endedAt', 'trigger', 'linkedMeetingId', 'occurrenceStart', 'joinNoticeAt', 'joinNoticeTag', 'lastChatTag', 'externalInvitees', 'inviteeEmails', 'attendeeUserIds', 'memberSpeakerIds', 'guestSpeakerIds', 'confidential', 'confidentialSince', 'confidentialBy', 'guestJoinedAt', 'pausedAt', 'pausedBy', 'speechHealth', 'transcriptDeletedAt', 'notesNotifiedAt', 'meetingUrl', 'meetingKey', 'channelChatStatus', 'channelChatError', 'channelIntegrationId', 'channelTeamId', 'channelId', 'channelRootMessageId', 'channelTenantId', 'channelSubscriptionId', 'channelSubscriptionExpiresAt', 'createdAt', 'updatedAt'])
+export const ParlumeMeetingSessionScalarFieldEnumSchema = z.enum(['id', 'projectId', 'organizationId', 'userId', 'agentKind', 'agentLabel', 'agentInstanceSId', 'agentInstanceVersionId', 'agentInstanceVersion', 'providerBotId', 'streamTokenDigest', 'callbackTokenDigest', 'attendeeSource', 'status', 'wakePhrase', 'mode', 'toolsReadOnly', 'suggestionsEnabled', 'suggestionAudience', 'endReason', 'lastError', 'joinedAt', 'hardStopAt', 'leaveRequestedAt', 'captureStoppedAt', 'terminalCallbackAt', 'streamClosedAt', 'streamGeneration', 'voiceGeneration', 'finalizationStartedAt', 'finalizedAt', 'transcriptContextId', 'providerDataDeletedAt', 'activeTurnId', 'endedAt', 'trigger', 'linkedMeetingId', 'occurrenceStart', 'joinNoticeAt', 'joinNoticeTag', 'lastChatTag', 'externalInvitees', 'inviteeEmails', 'attendeeUserIds', 'memberSpeakerIds', 'guestSpeakerIds', 'confidential', 'confidentialSince', 'confidentialBy', 'guestJoinedAt', 'pausedAt', 'pausedBy', 'speechHealth', 'transcriptDeletedAt', 'deletionPending', 'notesNotifiedAt', 'meetingUrl', 'meetingKey', 'channelChatStatus', 'channelChatError', 'channelIntegrationId', 'channelTeamId', 'channelId', 'channelRootMessageId', 'channelTenantId', 'channelSubscriptionId', 'channelSubscriptionExpiresAt', 'createdAt', 'updatedAt'])
 
 export type ParlumeMeetingSessionScalarFieldEnum = z.infer<typeof ParlumeMeetingSessionScalarFieldEnumSchema>;
 
@@ -1222,6 +1222,12 @@ export const StoryRoutingEmbeddingScalarFieldEnumSchema = z.enum(['id', 'storyId
 
 export type StoryRoutingEmbeddingScalarFieldEnum = z.infer<typeof StoryRoutingEmbeddingScalarFieldEnumSchema>;
 
+// File: StoryImplementationCandidateScalarFieldEnum.schema.ts
+
+export const StoryImplementationCandidateScalarFieldEnumSchema = z.enum(['id', 'projectId', 'storyId', 'codingRunId', 'integrationId', 'repositoryOwner', 'repositoryName', 'integrationBranch', 'pullRequestNumber', 'pullRequestUrl', 'mergeCommitSha', 'mergedAt', 'scopeHash', 'scopeEditedAt', 'dismissedAt', 'createdAt', 'updatedAt'])
+
+export type StoryImplementationCandidateScalarFieldEnum = z.infer<typeof StoryImplementationCandidateScalarFieldEnumSchema>;
+
 // File: FeatureVersionScalarFieldEnum.schema.ts
 
 export const FeatureVersionScalarFieldEnumSchema = z.enum(['id', 'storyId', 'version', 'description', 'acceptanceCriteria', 'draftingStage', 'changeDescription', 'changedBy', 'createdAt', 'userId', 'organizationId', 'summaryDigestSnapshot', 'workingNotesSnapshot', 'changeSummary'])
@@ -1302,7 +1308,7 @@ export type PublishingListPreferenceScalarFieldEnum = z.infer<typeof PublishingL
 
 // File: PublishingTopicScalarFieldEnum.schema.ts
 
-export const PublishingTopicScalarFieldEnumSchema = z.enum(['id', 'projectId', 'organizationId', 'userId', 'cycleId', 'title', 'pitch', 'pitchUpdatedAt', 'notes', 'status', 'origin', 'createdById', 'declineReason', 'snoozedUntil', 'snoozeReason', 'publishedUrl', 'provenance', 'suggestedPostTypes', 'contributorUserIds', 'contributorsOverridden', 'userContributorUserIds', 'assigneeUserIds', 'relevantFunctionTags', 'postTypeRecommendations', 'postTypesOverridden', 'userPostTypes', 'highlightReason', 'angle', 'subject', 'subjectKey', 'dedupeKey', 'createdAt', 'updatedAt'])
+export const PublishingTopicScalarFieldEnumSchema = z.enum(['id', 'projectId', 'organizationId', 'userId', 'cycleId', 'title', 'pitch', 'pitchUpdatedAt', 'notes', 'supportingAssets', 'status', 'origin', 'createdById', 'declineReason', 'snoozedUntil', 'snoozeReason', 'publishedUrl', 'provenance', 'suggestedPostTypes', 'contributorUserIds', 'contributorsOverridden', 'userContributorUserIds', 'assigneeUserIds', 'relevantFunctionTags', 'postTypeRecommendations', 'postTypesOverridden', 'userPostTypes', 'highlightReason', 'angle', 'subject', 'subjectKey', 'dedupeKey', 'createdAt', 'updatedAt'])
 
 export type PublishingTopicScalarFieldEnum = z.infer<typeof PublishingTopicScalarFieldEnumSchema>;
 
@@ -2316,7 +2322,7 @@ export type DynamicAgentFavoriteScalarFieldEnum = z.infer<typeof DynamicAgentFav
 
 // File: DataConnectionScalarFieldEnum.schema.ts
 
-export const DataConnectionScalarFieldEnumSchema = z.enum(['id', 'userId', 'organizationId', 'provider', 'name', 'status', 'credentialId', 'externalWorkspaceId', 'externalWorkspaceName', 'accessToken', 'refreshToken', 'tokenExpiresAt', 'credentials', 'config', 'lastSyncAt', 'lastSyncError', 'createdAt', 'updatedAt', 'createdBy'])
+export const DataConnectionScalarFieldEnumSchema = z.enum(['id', 'userId', 'organizationId', 'provider', 'name', 'status', 'credentialId', 'boundWorkflowIntegrationId', 'boundProviderAccountId', 'externalWorkspaceId', 'externalWorkspaceName', 'accessToken', 'refreshToken', 'tokenExpiresAt', 'credentials', 'config', 'lastSyncAt', 'lastSyncError', 'createdAt', 'updatedAt', 'createdBy'])
 
 export type DataConnectionScalarFieldEnum = z.infer<typeof DataConnectionScalarFieldEnumSchema>;
 
@@ -2412,7 +2418,7 @@ export type KanbanQueueScalarFieldEnum = z.infer<typeof KanbanQueueScalarFieldEn
 
 // File: CodingRunScalarFieldEnum.schema.ts
 
-export const CodingRunScalarFieldEnumSchema = z.enum(['id', 'projectId', 'storyId', 'storyTaskId', 'userId', 'organizationId', 'weaveExecutionId', 'executionChannel', 'provider', 'providerSessionId', 'providerMetadata', 'externalUrl', 'externalStatus', 'status', 'repositoryUrl', 'repositoryOwner', 'repositoryName', 'targetBranch', 'workingDirectory', 'pullRequestUrl', 'pullRequestNumber', 'pullRequestBranch', 'mergedAt', 'kind', 'spikeQuestion', 'spikeBranch', 'findings', 'playNotes', 'demoFrameId', 'demoUrl', 'promptText', 'workflowId', 'lastProviderEventAt', 'startedAt', 'lastError', 'createdAt', 'updatedAt'])
+export const CodingRunScalarFieldEnumSchema = z.enum(['id', 'projectId', 'storyId', 'storyTaskId', 'userId', 'organizationId', 'weaveExecutionId', 'executionChannel', 'provider', 'providerSessionId', 'providerMetadata', 'externalUrl', 'externalStatus', 'status', 'repositoryUrl', 'repositoryOwner', 'repositoryName', 'targetBranch', 'workingDirectory', 'pullRequestUrl', 'pullRequestNumber', 'pullRequestBranch', 'mergedAt', 'implementationScopeHash', 'kind', 'spikeQuestion', 'spikeBranch', 'findings', 'playNotes', 'demoFrameId', 'demoUrl', 'promptText', 'workflowId', 'lastProviderEventAt', 'startedAt', 'lastError', 'createdAt', 'updatedAt'])
 
 export type CodingRunScalarFieldEnum = z.infer<typeof CodingRunScalarFieldEnumSchema>;
 
@@ -2508,7 +2514,7 @@ export type ProjectInstructionRepositorySyncRunScalarFieldEnum = z.infer<typeof 
 
 // File: ProjectRepositoryIntegrationScalarFieldEnum.schema.ts
 
-export const ProjectRepositoryIntegrationScalarFieldEnumSchema = z.enum(['id', 'projectId', 'provider', 'authMethod', 'repositoryUrl', 'repositoryOwner', 'repositoryName', 'defaultBranch', 'roleTag', 'includedInCodeSearch', 'qaBranch', 'pinnedBranches', 'encryptedAccessToken', 'encryptedRefreshToken', 'tokenExpiresAt', 'tokenScopes', 'encryptedPat', 'azureOrganization', 'credentialId', 'status', 'lastHealthCheck', 'lastError', 'probeFailCount', 'refreshTokenRejectedAt', 'configuredByUserId', 'createdAt', 'updatedAt'])
+export const ProjectRepositoryIntegrationScalarFieldEnumSchema = z.enum(['id', 'projectId', 'provider', 'authMethod', 'repositoryUrl', 'repositoryOwner', 'repositoryName', 'defaultBranch', 'roleTag', 'description', 'includedInCodeSearch', 'qaBranch', 'pinnedBranches', 'encryptedAccessToken', 'encryptedRefreshToken', 'tokenExpiresAt', 'tokenScopes', 'encryptedPat', 'azureOrganization', 'credentialId', 'status', 'lastHealthCheck', 'lastError', 'probeFailCount', 'refreshTokenRejectedAt', 'configuredByUserId', 'createdAt', 'updatedAt'])
 
 export type ProjectRepositoryIntegrationScalarFieldEnum = z.infer<typeof ProjectRepositoryIntegrationScalarFieldEnumSchema>;
 
@@ -2578,9 +2584,21 @@ export const FeatureFlagOverrideScalarFieldEnumSchema = z.enum(['key', 'enabled'
 
 export type FeatureFlagOverrideScalarFieldEnum = z.infer<typeof FeatureFlagOverrideScalarFieldEnumSchema>;
 
+// File: FeatureFlagLifecycleScalarFieldEnum.schema.ts
+
+export const FeatureFlagLifecycleScalarFieldEnumSchema = z.enum(['key', 'enabledSince', 'doNotAutoRemove', 'exemptionClearedAt', 'cleanupPromptedAt'])
+
+export type FeatureFlagLifecycleScalarFieldEnum = z.infer<typeof FeatureFlagLifecycleScalarFieldEnumSchema>;
+
+// File: FeatureFlagRetentionPolicyScalarFieldEnum.schema.ts
+
+export const FeatureFlagRetentionPolicyScalarFieldEnumSchema = z.enum(['id', 'retentionDays', 'revision', 'createdAt', 'updatedAt'])
+
+export type FeatureFlagRetentionPolicyScalarFieldEnum = z.infer<typeof FeatureFlagRetentionPolicyScalarFieldEnumSchema>;
+
 // File: OrganizationFeatureFlagOverrideScalarFieldEnum.schema.ts
 
-export const OrganizationFeatureFlagOverrideScalarFieldEnumSchema = z.enum(['key', 'organizationId', 'enabled', 'updatedAt', 'updatedBy'])
+export const OrganizationFeatureFlagOverrideScalarFieldEnumSchema = z.enum(['key', 'organizationId', 'enabled', 'enabledSince', 'updatedAt', 'updatedBy'])
 
 export type OrganizationFeatureFlagOverrideScalarFieldEnum = z.infer<typeof OrganizationFeatureFlagOverrideScalarFieldEnumSchema>;
 
@@ -3160,6 +3178,12 @@ export const ParlumeSuggestionAudienceSchema = z.enum(['MEETING', 'TEAM'])
 
 export type ParlumeSuggestionAudience = z.infer<typeof ParlumeSuggestionAudienceSchema>;
 
+// File: ParlumeOperatingMode.schema.ts
+
+export const ParlumeOperatingModeSchema = z.enum(['NOTES', 'LISTEN', 'VOICE'])
+
+export type ParlumeOperatingMode = z.infer<typeof ParlumeOperatingModeSchema>;
+
 // File: TimeActivity.schema.ts
 
 export const TimeActivitySchema = z.enum(['PLANNING_REQUIREMENTS', 'DESIGN_UX', 'DEVELOPMENT', 'CODE_REVIEW', 'TESTING', 'MEETINGS_COLLABORATION', 'OTHER'])
@@ -3234,7 +3258,7 @@ export type ParlumeMeetingSessionStatus = z.infer<typeof ParlumeMeetingSessionSt
 
 // File: ParlumeMeetingEndReason.schema.ts
 
-export const ParlumeMeetingEndReasonSchema = z.enum(['STOPPED', 'REMOVED', 'IDLE', 'ACCESS_REVOKED', 'STREAM_ERROR', 'MAX_DURATION', 'PROVIDER_FAILED', 'START_FAILED', 'NOT_ADMITTED', 'EXTERNAL_GUEST', 'ATTENDEE_NOT_AUTHORIZED'])
+export const ParlumeMeetingEndReasonSchema = z.enum(['STOPPED', 'REMOVED', 'IDLE', 'ACCESS_REVOKED', 'STREAM_ERROR', 'MAX_DURATION', 'PROVIDER_FAILED', 'START_FAILED', 'NOT_ADMITTED', 'EXTERNAL_GUEST', 'ATTENDEE_NOT_AUTHORIZED', 'SELECTION_WITHDRAWN'])
 
 export type ParlumeMeetingEndReason = z.infer<typeof ParlumeMeetingEndReasonSchema>;
 
@@ -3606,7 +3630,7 @@ export type PublishingTopicOrigin = z.infer<typeof PublishingTopicOriginSchema>;
 
 // File: PublishingTopicPostType.schema.ts
 
-export const PublishingTopicPostTypeSchema = z.enum(['TWEET', 'BLOG_POST', 'CASE_STUDY', 'STAKEHOLDER_EMAIL', 'LINKEDIN_POST', 'WEBINAR_SCRIPT', 'NEWSLETTER_BLURB'])
+export const PublishingTopicPostTypeSchema = z.enum(['TWEET', 'BLOG_POST', 'CASE_STUDY', 'STAKEHOLDER_EMAIL', 'LINKEDIN_POST', 'WEBINAR_SCRIPT', 'NEWSLETTER_BLURB', 'VIDEO_WALKTHROUGH_SCRIPT'])
 
 export type PublishingTopicPostType = z.infer<typeof PublishingTopicPostTypeSchema>;
 
@@ -3954,7 +3978,7 @@ export type WorkflowNodeStatus = z.infer<typeof WorkflowNodeStatusSchema>;
 
 // File: WorkflowIntegrationProvider.schema.ts
 
-export const WorkflowIntegrationProviderSchema = z.enum(['AI_GATEWAY', 'ASANA', 'ATTIO', 'BITBUCKET', 'BLOB', 'CANVA', 'CLERK', 'CLICKUP', 'CONFLUENCE', 'CUSTOM_WEBHOOK', 'DATABASE', 'DATABRICKS_PLATFORM', 'DATABRICKS_SQL', 'DATABRICKS_VECTOR_SEARCH', 'FAL', 'FIRECRAWL', 'FRESHSERVICE', 'FRONT', 'GITHUB', 'GITLAB', 'GMAIL', 'GOOGLE_DRIVE', 'HUBSPOT', 'INTERCOM', 'JIRA', 'LINEAR', 'MCP', 'MICROSOFT_GRAPH', 'NHTSA_VPIC', 'NOTION', 'PERPLEXITY', 'RESEND', 'SALESFORCE', 'SLACK', 'STRIPE', 'SUPERAGENT', 'TELEGRAM', 'WEBFLOW', 'ZENDESK'])
+export const WorkflowIntegrationProviderSchema = z.enum(['AI_GATEWAY', 'ASANA', 'ATTIO', 'BITBUCKET', 'BLOB', 'CANVA', 'CLERK', 'CLICKUP', 'CONFLUENCE', 'CUSTOM_WEBHOOK', 'DATABASE', 'DATABRICKS_PLATFORM', 'DATABRICKS_SQL', 'DATABRICKS_VECTOR_SEARCH', 'DROPBOX', 'FAL', 'FIRECRAWL', 'FRESHSERVICE', 'FRONT', 'GITHUB', 'GITLAB', 'GMAIL', 'GOOGLE_DRIVE', 'HUBSPOT', 'INTERCOM', 'JIRA', 'LINEAR', 'MCP', 'MICROSOFT_GRAPH', 'NHTSA_VPIC', 'NOTION', 'PERPLEXITY', 'RESEND', 'SALESFORCE', 'SLACK', 'STRIPE', 'SUPERAGENT', 'TELEGRAM', 'WEBFLOW', 'ZENDESK'])
 
 export type WorkflowIntegrationProvider = z.infer<typeof WorkflowIntegrationProviderSchema>;
 
@@ -4260,7 +4284,7 @@ export type CredentialSharing = z.infer<typeof CredentialSharingSchema>;
 
 // File: CredentialProvider.schema.ts
 
-export const CredentialProviderSchema = z.enum(['GITHUB', 'GITLAB', 'AZURE_DEVOPS', 'ATLASSIAN', 'SLACK', 'MICROSOFT', 'GOOGLE', 'NOTION', 'LINEAR', 'OPENAI', 'ANTHROPIC', 'AZURE_OPENAI', 'CUSTOM'])
+export const CredentialProviderSchema = z.enum(['GITHUB', 'GITLAB', 'AZURE_DEVOPS', 'BITBUCKET', 'ATLASSIAN', 'SLACK', 'MICROSOFT', 'GOOGLE', 'NOTION', 'LINEAR', 'OPENAI', 'ANTHROPIC', 'AZURE_OPENAI', 'CUSTOM'])
 
 export type CredentialProvider = z.infer<typeof CredentialProviderSchema>;
 
@@ -4494,7 +4518,7 @@ export type ProjectInstructionSyncProgressPhase = z.infer<typeof ProjectInstruct
 
 // File: RepositoryProvider.schema.ts
 
-export const RepositoryProviderSchema = z.enum(['GITHUB', 'GITLAB', 'AZURE_DEVOPS'])
+export const RepositoryProviderSchema = z.enum(['GITHUB', 'GITLAB', 'AZURE_DEVOPS', 'BITBUCKET'])
 
 export type RepositoryProvider = z.infer<typeof RepositoryProviderSchema>;
 
@@ -7584,6 +7608,7 @@ export const ProjectLinkedMeetingSchema = z.object({
   parlumeAutoJoinToolsReadOnly: z.boolean().default(true),
   parlumeAutoJoinSuggestions: z.boolean().default(true),
   parlumeAutoJoinSuggestionAudience: ParlumeSuggestionAudienceSchema.default("TEAM"),
+  parlumeAutoJoinMode: ParlumeOperatingModeSchema.default("NOTES"),
   parlumeAutoJoinError: z.string().nullish(),
   parlumeAutoJoinErrorAt: z.date().nullish(),
   confidential: z.boolean(),
@@ -7775,6 +7800,7 @@ export const TimeSuggestionEvidenceSchema = z.object({
   occurredAt: z.date(),
   startAt: z.date().nullish(),
   endAt: z.date().nullish(),
+  linkedMeetingId: z.string().nullish(),
   createdAt: z.date(),
 });
 
@@ -7793,6 +7819,7 @@ export const TimeSuggestionRunSchema = z.object({
   toDate: z.date(),
   timezone: z.string(),
   createdCount: z.number().int(),
+  calendarUnavailable: z.boolean(),
   error: z.string().nullish(),
   startedAt: z.date(),
   finishedAt: z.date().nullish(),
@@ -7880,6 +7907,7 @@ export const OrganizationParlumeSettingsSchema = z.object({
   teamsLoginGroup: z.string().nullish(),
   realtimeDeployment: z.string().nullish(),
   guestPolicy: ParlumeGuestPolicySchema.default("NOTES_ONLY"),
+  transcriptRetentionDays: z.number().int().default(90),
   channelIntegrationId: z.string().nullish(),
   updatedById: z.string().nullish(),
   createdAt: z.date(),
@@ -7907,6 +7935,7 @@ export const ParlumeMeetingSessionSchema = z.object({
   attendeeSource: ParlumeAttendeeSourceSchema.nullish(),
   status: ParlumeMeetingSessionStatusSchema.default("PENDING"),
   wakePhrase: z.string().default("Hey Fabric"),
+  mode: ParlumeOperatingModeSchema.default("NOTES"),
   toolsReadOnly: z.boolean().default(true),
   suggestionsEnabled: z.boolean().default(true),
   suggestionAudience: ParlumeSuggestionAudienceSchema.default("TEAM"),
@@ -7945,6 +7974,7 @@ export const ParlumeMeetingSessionSchema = z.object({
   pausedBy: z.string().nullish(),
   speechHealth: z.unknown().refine((val) => { const getDepth = (obj: unknown, depth: number = 0): number => { if (depth > 10) return depth; if (obj === null || typeof obj !== 'object') return depth; const values = Object.values(obj as Record<string, unknown>); if (values.length === 0) return depth; return Math.max(...values.map(v => getDepth(v, depth + 1))); }; return getDepth(val) <= 10; }, "JSON nesting depth exceeds maximum of 10").nullish(),
   transcriptDeletedAt: z.date().nullish(),
+  deletionPending: z.array(z.string()),
   notesNotifiedAt: z.date().nullish(),
   meetingUrl: z.string().nullish(),
   meetingKey: z.string().nullish(),
@@ -9486,6 +9516,31 @@ export const StoryRoutingEmbeddingSchema = z.object({
 export type StoryRoutingEmbeddingType = z.infer<typeof StoryRoutingEmbeddingSchema>;
 
 
+// File: StoryImplementationCandidate.schema.ts
+
+export const StoryImplementationCandidateSchema = z.object({
+  id: z.string(),
+  projectId: z.string(),
+  storyId: z.string(),
+  codingRunId: z.string(),
+  integrationId: z.string(),
+  repositoryOwner: z.string(),
+  repositoryName: z.string(),
+  integrationBranch: z.string(),
+  pullRequestNumber: z.number().int(),
+  pullRequestUrl: z.string(),
+  mergeCommitSha: z.string(),
+  mergedAt: z.date(),
+  scopeHash: z.string(),
+  scopeEditedAt: z.date(),
+  dismissedAt: z.date().nullish(),
+  createdAt: z.date(),
+  updatedAt: z.date(),
+});
+
+export type StoryImplementationCandidateType = z.infer<typeof StoryImplementationCandidateSchema>;
+
+
 // File: FeatureVersion.schema.ts
 
 export const FeatureVersionSchema = z.object({
@@ -9814,6 +9869,7 @@ export const PublishingTopicSchema = z.object({
   pitch: z.string().nullish(),
   pitchUpdatedAt: z.date().nullish(),
   notes: z.string().nullish(),
+  supportingAssets: z.unknown().refine((val) => { const getDepth = (obj: unknown, depth: number = 0): number => { if (depth > 10) return depth; if (obj === null || typeof obj !== 'object') return depth; const values = Object.values(obj as Record<string, unknown>); if (values.length === 0) return depth; return Math.max(...values.map(v => getDepth(v, depth + 1))); }; return getDepth(val) <= 10; }, "JSON nesting depth exceeds maximum of 10").default("[]"),
   status: PublishingTopicStatusSchema.default("SUGGESTION"),
   origin: PublishingTopicOriginSchema,
   createdById: z.string().nullish(),
@@ -13659,6 +13715,8 @@ export const DataConnectionSchema = z.object({
   name: z.string(),
   status: DataConnectionStatusSchema.default("PENDING"),
   credentialId: z.string().nullish(),
+  boundWorkflowIntegrationId: z.string().nullish(),
+  boundProviderAccountId: z.string().nullish(),
   externalWorkspaceId: z.string().nullish(),
   externalWorkspaceName: z.string().nullish(),
   accessToken: z.string().nullish(),
@@ -14043,6 +14101,7 @@ export const CodingRunSchema = z.object({
   pullRequestNumber: z.number().int().nullish(),
   pullRequestBranch: z.string().nullish(),
   mergedAt: z.date().nullish(),
+  implementationScopeHash: z.string().nullish(),
   kind: CodingRunKindSchema.default("IMPLEMENT"),
   spikeQuestion: z.string().nullish(),
   spikeBranch: z.string().nullish(),
@@ -14477,6 +14536,7 @@ export const ProjectRepositoryIntegrationSchema = z.object({
   repositoryName: z.string(),
   defaultBranch: z.string().default("main"),
   roleTag: z.string().nullish(),
+  description: z.string().nullish(),
   includedInCodeSearch: z.boolean().default(true),
   qaBranch: z.string().nullish(),
   pinnedBranches: z.array(z.string()),
@@ -14727,12 +14787,39 @@ export const FeatureFlagOverrideSchema = z.object({
 export type FeatureFlagOverrideType = z.infer<typeof FeatureFlagOverrideSchema>;
 
 
+// File: FeatureFlagLifecycle.schema.ts
+
+export const FeatureFlagLifecycleSchema = z.object({
+  key: z.string(),
+  enabledSince: z.date().nullish(),
+  doNotAutoRemove: z.boolean(),
+  exemptionClearedAt: z.date().nullish(),
+  cleanupPromptedAt: z.date().nullish(),
+});
+
+export type FeatureFlagLifecycleType = z.infer<typeof FeatureFlagLifecycleSchema>;
+
+
+// File: FeatureFlagRetentionPolicy.schema.ts
+
+export const FeatureFlagRetentionPolicySchema = z.object({
+  id: z.string(),
+  retentionDays: z.number().int().default(60),
+  revision: z.number().int(),
+  createdAt: z.date(),
+  updatedAt: z.date(),
+});
+
+export type FeatureFlagRetentionPolicyType = z.infer<typeof FeatureFlagRetentionPolicySchema>;
+
+
 // File: OrganizationFeatureFlagOverride.schema.ts
 
 export const OrganizationFeatureFlagOverrideSchema = z.object({
   key: z.string(),
   organizationId: z.string(),
   enabled: z.boolean(),
+  enabledSince: z.date().nullish(),
   updatedAt: z.date(),
   updatedBy: z.string(),
 });

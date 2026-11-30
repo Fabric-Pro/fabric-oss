@@ -78,10 +78,24 @@ export type FabricLike = {
 			}>
 		>;
 		get(id: string, options?: Record<string, unknown>): Promise<object>;
+		searchSettings?(
+			projectId: string,
+			query: string,
+			options?: { org?: string },
+		): Promise<{ results: Array<{ id: string; label: string }> }>;
 		listFeatures(
 			projectId: string,
 			options?: Record<string, unknown>,
 		): Promise<Array<object>>;
+		listImplementationCandidates?(
+			projectId: string,
+			options?: { org?: string },
+		): Promise<{ candidates: object[] }>;
+		dismissImplementationCandidate?(
+			projectId: string,
+			candidateId: string,
+			options: { mergeCommitSha: string; mergedAt: string; org?: string },
+		): Promise<{ dismissed: boolean }>;
 		getFeature?(
 			projectId: string,
 			featureId: string,
@@ -99,6 +113,13 @@ export type FabricLike = {
 	frames?: {
 		list(options?: Record<string, unknown>): Promise<Array<object>>;
 		get(id: string, options?: Record<string, unknown>): Promise<object>;
+	};
+	prompts?: {
+		list?(): Promise<unknown[]>;
+		clearAllOverrides?(options: {
+			org: string;
+			confirmOrganization: boolean;
+		}): Promise<{ personalCleared: number; organizationCleared: number }>;
 	};
 	workspaces?: {
 		list(options?: Record<string, unknown>): Promise<Array<object>>;
@@ -129,6 +150,38 @@ export function createFabricMcpServer(
 		name: options.name ?? "fabric",
 		version: options.version ?? packageJson.version,
 	});
+
+	const clearPromptOverrides = fabric.prompts?.clearAllOverrides?.bind(
+		fabric.prompts,
+	);
+	if (clearPromptOverrides) {
+		server.registerTool(
+			"fabric_clear_prompt_overrides",
+			{
+				title: "Clear Fabric Prompt Overrides",
+				description:
+					"Clear prompt defaults using a personal API key with prompts:write. Confirm the scope with the user before calling. Members clear their own defaults. Organization owners and admins clear the selected organization's defaults and their own.",
+				inputSchema: {
+					org: z.string().min(1).describe("Organization slug"),
+					confirmOrganization: z
+						.boolean()
+						.describe(
+							"True confirms both organization and personal defaults",
+						),
+				},
+				annotations: { destructiveHint: true },
+			},
+			async ({ org, confirmOrganization }) => {
+				const result = await clearPromptOverrides({
+					org,
+					confirmOrganization,
+				});
+				return {
+					content: [{ type: "text", text: JSON.stringify(result) }],
+				};
+			},
+		);
+	}
 
 	// Register all built-in Fabric MCP App resources (`ui://fabric/*`)
 	for (const appResource of FABRIC_MCP_APP_RESOURCES) {
@@ -681,6 +734,49 @@ export function createFabricMcpServer(
 		},
 	);
 
+	const searchSettings = fabric.projects?.searchSettings?.bind(
+		fabric.projects,
+	);
+	if (searchSettings) {
+		server.registerTool(
+			"fabric_search_project_settings",
+			{
+				title: "Search Project Settings",
+				description:
+					"Find accessible project settings sections by configuration intent using AI.",
+				inputSchema: {
+					projectId: z.string().min(1).max(128),
+					query: z.string().trim().min(1).max(500),
+					org: z.string().min(1).optional(),
+				},
+				annotations: { readOnlyHint: true },
+			},
+			async ({ projectId, query, org }) => {
+				try {
+					const result = await searchSettings(projectId, query, {
+						org,
+					});
+					return {
+						structuredContent: result,
+						content: [
+							{ type: "text", text: JSON.stringify(result) },
+						],
+					};
+				} catch {
+					return {
+						isError: true,
+						content: [
+							{
+								type: "text",
+								text: "Settings search is unavailable or access was denied.",
+							},
+						],
+					};
+				}
+			},
+		);
+	}
+
 	server.registerTool(
 		"fabric_get_project",
 		{
@@ -1062,5 +1158,68 @@ export function createFabricMcpServer(
 		},
 	);
 
+	const listImplementationCandidates =
+		fabric.projects?.listImplementationCandidates?.bind(fabric.projects);
+	if (listImplementationCandidates) {
+		server.registerTool(
+			"fabric_list_implementation_candidates",
+			{
+				description:
+					"Lists current work-item implementation flags and their linked GitHub merge evidence.",
+				inputSchema: {
+					projectId: z.string().min(1),
+					org: z.string().optional(),
+				},
+				annotations: { readOnlyHint: true },
+			},
+			async ({ projectId, org }) => {
+				const result = await listImplementationCandidates(projectId, {
+					org,
+				});
+				return {
+					content: [{ type: "text", text: JSON.stringify(result) }],
+				};
+			},
+		);
+	}
+	const dismissImplementationCandidate =
+		fabric.projects?.dismissImplementationCandidate?.bind(fabric.projects);
+	if (dismissImplementationCandidate) {
+		server.registerTool(
+			"fabric_dismiss_implementation_candidate",
+			{
+				description:
+					"Dismisses exact evidence copied from the implementation candidate list.",
+				inputSchema: {
+					projectId: z.string().min(1),
+					candidateId: z.string().min(1),
+					mergeCommitSha: z.string().regex(/^[a-f0-9]{40,64}$/i),
+					mergedAt: z.iso.datetime({ offset: true }),
+					org: z.string().optional(),
+				},
+				annotations: {
+					readOnlyHint: false,
+					destructiveHint: false,
+					idempotentHint: true,
+				},
+			},
+			async ({
+				projectId,
+				candidateId,
+				mergeCommitSha,
+				mergedAt,
+				org,
+			}) => {
+				const result = await dismissImplementationCandidate(
+					projectId,
+					candidateId,
+					{ mergeCommitSha, mergedAt, org },
+				);
+				return {
+					content: [{ type: "text", text: JSON.stringify(result) }],
+				};
+			},
+		);
+	}
 	return server;
 }

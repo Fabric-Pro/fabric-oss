@@ -11,14 +11,17 @@ const { handlers, mocks } = vi.hoisted(() => {
 		sessionFindMany: vi.fn(),
 		transaction: vi.fn(),
 		executeRaw: vi.fn(),
+		queryRaw: vi.fn(),
 		sessionCount: vi.fn(),
 		sessionFindFirst: vi.fn(),
+		sessionFindUnique: vi.fn(),
 		sessionFindUniqueOrThrow: vi.fn(),
 		sessionCreate: vi.fn(),
 		sessionUpdate: vi.fn(),
 		sessionUpdateMany: vi.fn(),
 		linkedFindFirst: vi.fn(),
 		linkedFindMany: vi.fn(),
+		linkedFindUnique: vi.fn(),
 		integration: vi.fn(),
 		graph: vi.fn(),
 		isFeatureEnabled: vi.fn(),
@@ -38,7 +41,6 @@ const { handlers, mocks } = vi.hoisted(() => {
 		attendee: vi.fn(),
 		membership: vi.fn(),
 		managesTranscripts: vi.fn(),
-		readerEmail: vi.fn(),
 		mayPropose: vi.fn(),
 		notifyJoinFailure: vi.fn(),
 	};
@@ -49,6 +51,7 @@ vi.mock("@repo/database", () => ({
 	db: {
 		$transaction: (...args: unknown[]) => mocks.transaction(...args),
 		$executeRaw: (...args: unknown[]) => mocks.executeRaw(...args),
+		$queryRaw: (...args: unknown[]) => mocks.queryRaw(...args),
 		project: {
 			findFirst: (...args: unknown[]) => mocks.projectFindFirst(...args),
 		},
@@ -60,6 +63,8 @@ vi.mock("@repo/database", () => ({
 			findMany: (...args: unknown[]) => mocks.sessionFindMany(...args),
 			count: (...args: unknown[]) => mocks.sessionCount(...args),
 			findFirst: (...args: unknown[]) => mocks.sessionFindFirst(...args),
+			findUnique: (...args: unknown[]) =>
+				mocks.sessionFindUnique(...args),
 			findUniqueOrThrow: (...args: unknown[]) =>
 				mocks.sessionFindUniqueOrThrow(...args),
 			create: (...args: unknown[]) => mocks.sessionCreate(...args),
@@ -73,6 +78,7 @@ vi.mock("@repo/database", () => ({
 		projectLinkedMeeting: {
 			findFirst: (...args: unknown[]) => mocks.linkedFindFirst(...args),
 			findMany: (...args: unknown[]) => mocks.linkedFindMany(...args),
+			findUnique: (...args: unknown[]) => mocks.linkedFindUnique(...args),
 		},
 	},
 	isFeatureEnabled: (...args: unknown[]) => mocks.isFeatureEnabled(...args),
@@ -136,7 +142,6 @@ vi.mock("../../../lib/parlume-transcript-access", async (importOriginal) => ({
 	>()),
 	managesParlumeTranscripts: (...args: unknown[]) =>
 		mocks.managesTranscripts(...args),
-	parlumeReaderEmail: (...args: unknown[]) => mocks.readerEmail(...args),
 }));
 
 vi.mock("../../../lib/parlume-note-proposals", () => ({
@@ -175,6 +180,9 @@ const { ParlumeProviderError } = await import("../../../lib/parlume-attendee");
 const { startParlumeMeetingSession } = await import(
 	"../../../lib/parlume-start"
 );
+const { PARLUME_SELECTION_WITHDRAWN } = await import(
+	"../../../lib/parlume-selection"
+);
 const { db } = await import("@repo/database");
 
 const context = {
@@ -204,6 +212,36 @@ const session = {
 	createdAt: new Date(),
 	updatedAt: new Date(),
 };
+
+const selectedSeries = {
+	parlumeAutoJoin: true,
+	parlumeAutoJoinUserId: "user-1",
+	deactivatedAt: null,
+};
+
+/** An automatic join of occurrence 09:00 of series lm-1, run as user-1. */
+function autoStart(
+	overrides: Partial<Parameters<typeof startParlumeMeetingSession>[0]> = {},
+) {
+	return startParlumeMeetingSession(
+		{
+			projectId: "project-1",
+			organizationId: "org-1",
+			userId: "user-1",
+			meetingUrl: "https://teams.microsoft.com/l/meetup-join/example",
+			agentKind: "FABRIC_AGENT",
+			mode: "LISTEN",
+			toolsReadOnly: true,
+			suggestionsEnabled: true,
+			suggestionAudience: "TEAM",
+			trigger: "AUTO",
+			linkedMeetingId: "lm-1",
+			occurrenceStart: new Date("2026-10-27T09:00:00.000Z"),
+			...overrides,
+		},
+		{},
+	);
+}
 
 const attendee = {
 	apiKey: "org-key",
@@ -241,6 +279,14 @@ beforeEach(() => {
 	mocks.sessionCreate.mockResolvedValue({ id: "session-1" });
 	mocks.sessionFindMany.mockResolvedValue([]);
 	mocks.executeRaw.mockResolvedValue(1);
+	// An automatic join's series, still selected by the person it runs as.
+	mocks.queryRaw.mockResolvedValue([{ id: "lm-1" }]);
+	mocks.linkedFindUnique.mockResolvedValue(selectedSeries);
+	mocks.sessionFindUnique.mockResolvedValue({
+		status: "PENDING",
+		endReason: null,
+		linkedMeeting: selectedSeries,
+	});
 	mocks.transaction.mockImplementation(
 		(run: (tx: unknown) => Promise<unknown>) => run(db),
 	);
@@ -258,7 +304,6 @@ beforeEach(() => {
 	mocks.leaveBot.mockResolvedValue({ kind: "LEAVE_REQUESTED" });
 	mocks.noteLeaving.mockResolvedValue(undefined);
 	mocks.managesTranscripts.mockResolvedValue(false);
-	mocks.readerEmail.mockResolvedValue(null);
 	mocks.notifyJoinFailure.mockResolvedValue(undefined);
 });
 
@@ -841,22 +886,22 @@ describe("Parlume session procedures", () => {
 		expect((await list())[0]).toEqual(["open", false]);
 	});
 
-	it("lets the inviter and a project manager read a session's transcript, and no other reader", async () => {
+	it("lets only the people who were in the meeting read its transcript, not its inviter or a manager who was not", async () => {
 		const rows = [
 			{
-				id: "invited-by-viewer",
-				userId: "user-1",
+				id: "attended",
+				userId: "user-2",
 				createdAt: new Date("2026-09-30T12:00:00Z"),
 				transcriptContextId: "ctx-1",
-				attendeeUserIds: [],
+				attendeeUserIds: ["user-1", "user-2"],
 				_count: { turns: 0, suggestions: 0 },
 			},
 			{
-				id: "invited-by-someone-else",
-				userId: "user-2",
+				id: "invited-by-viewer-not-attended",
+				userId: "user-1",
 				createdAt: new Date("2026-09-30T11:00:00Z"),
 				transcriptContextId: "ctx-2",
-				attendeeUserIds: [],
+				attendeeUserIds: ["user-2"],
 				_count: { turns: 0, suggestions: 0 },
 			},
 		];
@@ -879,41 +924,40 @@ describe("Parlume session procedures", () => {
 				canReadTranscript,
 			]),
 		).toEqual([
-			["invited-by-viewer", true],
-			["invited-by-someone-else", false],
+			["attended", true],
+			["invited-by-viewer-not-attended", false],
 		]);
 		expect(reader.sessions[0]).not.toHaveProperty("userId");
-		expect(mocks.managesTranscripts).toHaveBeenCalledWith({
-			projectId: "project-1",
-			userId: "user-1",
-		});
 
 		mocks.managesTranscripts.mockResolvedValue(true);
 		const manager = await list();
-		expect(manager.sessions.every((entry) => entry.canReadTranscript)).toBe(
-			true,
-		);
+		expect(
+			manager.sessions.map(({ id, canReadTranscript }) => [
+				id,
+				canReadTranscript,
+			]),
+		).toEqual([
+			["attended", true],
+			["invited-by-viewer-not-attended", false],
+		]);
 	});
 
-	it("lets a member the meeting's invitation named read its transcript, but not delete it", async () => {
-		mocks.readerEmail.mockResolvedValue("dev@example.com");
+	it("lets an attendee who did not invite Parlume read the transcript, but not delete it", async () => {
 		const rows = [
 			{
-				id: "invited-to-meeting",
+				id: "attended-not-invited",
 				userId: "user-2",
-				inviteeEmails: ["dev@example.com"],
 				createdAt: new Date("2026-09-30T12:00:00Z"),
 				transcriptContextId: "ctx-1",
-				attendeeUserIds: [],
+				attendeeUserIds: ["user-1"],
 				_count: { turns: 0, suggestions: 0 },
 			},
 			{
-				id: "not-invited",
+				id: "not-attended",
 				userId: "user-2",
-				inviteeEmails: ["dev.two@example.com"],
 				createdAt: new Date("2026-09-30T11:00:00Z"),
 				transcriptContextId: "ctx-2",
-				attendeeUserIds: [],
+				attendeeUserIds: ["user-2"],
 				_count: { turns: 0, suggestions: 0 },
 			},
 		];
@@ -934,22 +978,20 @@ describe("Parlume session procedures", () => {
 
 		expect(page.sessions).toMatchObject([
 			{
-				id: "invited-to-meeting",
+				id: "attended-not-invited",
 				canReadTranscript: true,
 				canDeleteSession: false,
 			},
 			{
-				id: "not-invited",
+				id: "not-attended",
 				canReadTranscript: false,
 				canDeleteSession: false,
 			},
 		]);
 		expect(page.sessions[0]).not.toHaveProperty("inviteeEmails");
-		expect(mocks.readerEmail).toHaveBeenCalledWith("user-1");
 	});
 
 	it("shows a confidential meeting the viewer was not in only as having taken place, even to its inviter", async () => {
-		mocks.readerEmail.mockResolvedValue("dev@example.com");
 		const rows = [
 			{
 				id: "confidential-not-attended",
@@ -1132,7 +1174,7 @@ describe("Parlume session procedures", () => {
 		expect(mocks.startBot).not.toHaveBeenCalled();
 	});
 
-	it("does not start a billable bot when voice is unconfigured", async () => {
+	it("does not start a billable bot in Voice mode when voice is unconfigured", async () => {
 		// No gateway and no organization OpenAI key: the platform key is
 		// never a fallback, so the join is refused with the provider message.
 		mocks.resolveVoiceKey.mockResolvedValue("");
@@ -1143,6 +1185,7 @@ describe("Parlume session procedures", () => {
 					agentInstanceSId: "agent-stable-1",
 					meetingUrl:
 						"https://teams.microsoft.com/l/meetup-join/example",
+					mode: "VOICE",
 				},
 				context,
 			}),
@@ -1152,6 +1195,30 @@ describe("Parlume session procedures", () => {
 		});
 		expect(mocks.sessionCreate).not.toHaveBeenCalled();
 		expect(mocks.startBot).not.toHaveBeenCalled();
+	});
+
+	// Transcription is the bridge's own: a mode that never speaks needs no
+	// voice provider.
+	it("invites in Notes mode when no provider can voice Parlume", async () => {
+		mocks.resolveVoiceKey.mockResolvedValue("");
+
+		await handlers.start({
+			input: {
+				projectId: "project-1",
+				agentKind: "FABRIC_AGENT",
+				meetingUrl: "https://teams.microsoft.com/l/meetup-join/example",
+				mode: "NOTES",
+			},
+			context,
+		});
+
+		expect(mocks.resolveVoiceKey).not.toHaveBeenCalled();
+		expect(mocks.sessionCreate).toHaveBeenCalledWith(
+			expect.objectContaining({
+				data: expect.objectContaining({ mode: "NOTES" }),
+			}),
+		);
+		expect(mocks.startBot).toHaveBeenCalledOnce();
 	});
 
 	it("invites with only an Azure AI Foundry resource for voice", async () => {
@@ -1166,6 +1233,7 @@ describe("Parlume session procedures", () => {
 				projectId: "project-1",
 				agentKind: "FABRIC_AGENT",
 				meetingUrl: "https://teams.microsoft.com/l/meetup-join/example",
+				mode: "VOICE",
 			},
 			context,
 		});
@@ -1552,27 +1620,172 @@ describe("Parlume session procedures", () => {
 		mocks.sessionFindFirst.mockResolvedValue(null);
 		mocks.startBot.mockRejectedValue(new ParlumeProviderError(400, null));
 
-		await expect(
-			startParlumeMeetingSession(
-				{
-					projectId: "project-1",
-					organizationId: "org-1",
-					userId: "user-1",
-					meetingUrl:
-						"https://teams.microsoft.com/l/meetup-join/example",
-					agentKind: "FABRIC_AGENT",
-					toolsReadOnly: true,
-					suggestionsEnabled: true,
-					suggestionAudience: "TEAM",
-					trigger: "AUTO",
-					linkedMeetingId: "lm-1",
-					occurrenceStart: new Date("2026-10-27T09:00:00.000Z"),
-				},
-				{},
-			),
-		).rejects.toMatchObject({ code: "BAD_GATEWAY" });
+		await expect(autoStart()).rejects.toMatchObject({
+			code: "BAD_GATEWAY",
+		});
 		expect(mocks.notifyJoinFailure).toHaveBeenCalledOnce();
 		expect(mocks.notifyJoinFailure).toHaveBeenCalledWith("session-1");
+	});
+
+	it("stores an automatic join's mode, checking its series under the series' lock before the session exists", async () => {
+		mocks.sessionFindFirst.mockResolvedValue(null);
+		const order: string[] = [];
+		mocks.queryRaw.mockImplementation(async () => {
+			order.push("lock-series");
+			return [{ id: "lm-1" }];
+		});
+		mocks.linkedFindUnique.mockImplementation(async () => {
+			order.push("read-series");
+			return selectedSeries;
+		});
+		mocks.sessionCreate.mockImplementation(async () => {
+			order.push("create");
+			return { id: "session-1" };
+		});
+
+		await autoStart();
+
+		expect(order).toEqual(["lock-series", "read-series", "create"]);
+		const [strings, id] = mocks.queryRaw.mock.calls[0] ?? [];
+		expect(String(strings)).toContain("FOR UPDATE");
+		expect(id).toBe("lm-1");
+		expect(mocks.sessionCreate).toHaveBeenCalledWith(
+			expect.objectContaining({
+				data: expect.objectContaining({
+					mode: "LISTEN",
+					trigger: "AUTO",
+				}),
+			}),
+		);
+		expect(mocks.startBot).toHaveBeenCalledOnce();
+		expect(mocks.recordAudit).toHaveBeenCalledWith(
+			{},
+			expect.objectContaining({
+				metadata: expect.objectContaining({ mode: "LISTEN" }),
+			}),
+		);
+	});
+
+	it.each([
+		["turned off", { parlumeAutoJoin: false }],
+		["no longer syncing", { deactivatedAt: new Date() }],
+		[
+			"turned on by someone else since",
+			{ parlumeAutoJoinUserId: "user-2" },
+		],
+	])(
+		"refuses an automatic join whose series was %s before its session exists, and sends no bot",
+		async (_label, change) => {
+			mocks.sessionFindFirst.mockResolvedValue(null);
+			mocks.linkedFindUnique.mockResolvedValue({
+				...selectedSeries,
+				...change,
+			});
+
+			await expect(autoStart()).rejects.toMatchObject({
+				code: "CONFLICT",
+				message: PARLUME_SELECTION_WITHDRAWN,
+			});
+			expect(mocks.sessionCreate).not.toHaveBeenCalled();
+			expect(mocks.armBridge).not.toHaveBeenCalled();
+			expect(mocks.startBot).not.toHaveBeenCalled();
+			expect(mocks.notifyJoinFailure).not.toHaveBeenCalled();
+		},
+	);
+
+	it("ends an automatic join withdrawn after its session was created, without asking the provider for a bot", async () => {
+		mocks.sessionFindFirst.mockResolvedValue(null);
+		mocks.sessionFindUnique.mockResolvedValue({
+			status: "PENDING",
+			endReason: null,
+			linkedMeeting: { ...selectedSeries, parlumeAutoJoin: false },
+		});
+
+		await expect(autoStart()).rejects.toMatchObject({
+			code: "CONFLICT",
+			message: PARLUME_SELECTION_WITHDRAWN,
+		});
+		expect(mocks.armBridge).toHaveBeenCalledOnce();
+		expect(mocks.startBot).not.toHaveBeenCalled();
+		expect(mocks.sessionUpdateMany).toHaveBeenCalledWith({
+			where: { id: "session-1", status: "PENDING" },
+			data: {
+				status: "ENDED",
+				endReason: "SELECTION_WITHDRAWN",
+				endedAt: expect.any(Date),
+			},
+		});
+		// Withdrawal is not a failure: nothing is marked FAILED, nobody is told.
+		expect(mocks.sessionUpdateMany).not.toHaveBeenCalledWith(
+			expect.objectContaining({
+				data: expect.objectContaining({ status: "FAILED" }),
+			}),
+		);
+		expect(mocks.notifyJoinFailure).not.toHaveBeenCalled();
+		expect(mocks.recordAudit).not.toHaveBeenCalled();
+	});
+
+	it("sends no bot for an automatic join that turning the series off already ended", async () => {
+		mocks.sessionFindFirst.mockResolvedValue(null);
+		mocks.sessionFindUnique.mockResolvedValue({
+			status: "ENDED",
+			endReason: "SELECTION_WITHDRAWN",
+			linkedMeeting: { ...selectedSeries, parlumeAutoJoin: false },
+		});
+
+		await expect(autoStart()).rejects.toMatchObject({
+			code: "CONFLICT",
+			message: PARLUME_SELECTION_WITHDRAWN,
+		});
+		expect(mocks.startBot).not.toHaveBeenCalled();
+	});
+
+	it("finishes a stop that arrived before an automatic join asked for its bot, and sends none", async () => {
+		mocks.sessionFindFirst.mockResolvedValue(null);
+		mocks.sessionFindUnique.mockResolvedValue({
+			status: "LEAVING",
+			endReason: "STOPPED",
+			linkedMeeting: selectedSeries,
+		});
+		mocks.sessionFindUniqueOrThrow.mockResolvedValue({
+			...session,
+			status: "ENDED",
+		});
+
+		await expect(autoStart()).resolves.toMatchObject({
+			session: { status: "ENDED" },
+			alreadyInMeeting: false,
+		});
+		expect(mocks.startBot).not.toHaveBeenCalled();
+		expect(mocks.sessionUpdateMany).toHaveBeenCalledWith({
+			where: { id: "session-1", status: "LEAVING" },
+			data: { status: "ENDED", endedAt: expect.any(Date) },
+		});
+	});
+
+	it("checks no series selection for a manual invitation, which is itself the selection", async () => {
+		await handlers.start({
+			input: {
+				projectId: "project-1",
+				agentKind: "FABRIC_AGENT",
+				meetingUrl: "https://teams.microsoft.com/l/meetup-join/example",
+				mode: "VOICE",
+			},
+			context,
+		});
+
+		expect(mocks.queryRaw).not.toHaveBeenCalled();
+		expect(mocks.linkedFindUnique).not.toHaveBeenCalled();
+		expect(mocks.sessionFindUnique).not.toHaveBeenCalled();
+		expect(mocks.sessionCreate).toHaveBeenCalledWith(
+			expect.objectContaining({
+				data: expect.objectContaining({
+					mode: "VOICE",
+					trigger: "MANUAL",
+				}),
+			}),
+		);
+		expect(mocks.startBot).toHaveBeenCalledOnce();
 	});
 
 	it("leaves a manual invitation's failure to the page that shows it", async () => {
@@ -2126,6 +2339,11 @@ describe("Parlume session procedures", () => {
 
 	it("leaves a bot created after a concurrent stop before awaiting its callback", async () => {
 		mocks.sessionUpdateMany.mockResolvedValueOnce({ count: 0 });
+		mocks.sessionFindUnique.mockResolvedValue({
+			status: "LEAVING",
+			endReason: "STOPPED",
+			linkedMeeting: null,
+		});
 		mocks.sessionFindUniqueOrThrow.mockResolvedValue({
 			...session,
 			status: "LEAVING",
@@ -2149,5 +2367,71 @@ describe("Parlume session procedures", () => {
 			}),
 		);
 		expect(result.session.status).toBe("LEAVING");
+	});
+
+	it("has a bot created while its series was turned off leave, keeping the withdrawn session ended", async () => {
+		mocks.sessionFindFirst.mockResolvedValue(null);
+		// Selected at the last check before the provider call, withdrawn by
+		// the time the bot exists.
+		mocks.sessionFindUnique
+			.mockResolvedValueOnce({
+				status: "PENDING",
+				endReason: null,
+				linkedMeeting: selectedSeries,
+			})
+			.mockResolvedValueOnce({
+				status: "ENDED",
+				endReason: "SELECTION_WITHDRAWN",
+			});
+		mocks.sessionUpdateMany.mockResolvedValueOnce({ count: 0 });
+
+		await expect(autoStart()).rejects.toMatchObject({
+			code: "CONFLICT",
+			message: PARLUME_SELECTION_WITHDRAWN,
+		});
+		expect(mocks.startBot).toHaveBeenCalledOnce();
+		expect(mocks.leaveBot).toHaveBeenCalledWith(
+			expect.objectContaining({ providerBotId: "provider-bot-1" }),
+		);
+		expect(mocks.sessionUpdate).toHaveBeenCalledExactlyOnceWith({
+			where: { id: "session-1" },
+			data: { providerBotId: "provider-bot-1" },
+		});
+		expect(mocks.notifyJoinFailure).not.toHaveBeenCalled();
+		expect(mocks.recordAudit).not.toHaveBeenCalled();
+	});
+
+	it("marks a withdrawn session stop-failed when its new bot could not leave", async () => {
+		mocks.sessionFindFirst.mockResolvedValue(null);
+		mocks.sessionFindUnique
+			.mockResolvedValueOnce({
+				status: "PENDING",
+				endReason: null,
+				linkedMeeting: selectedSeries,
+			})
+			.mockResolvedValueOnce({
+				status: "ENDED",
+				endReason: "SELECTION_WITHDRAWN",
+			});
+		mocks.sessionUpdateMany.mockResolvedValueOnce({ count: 0 });
+		mocks.leaveBot.mockRejectedValue(new Error("provider down"));
+		mocks.sessionFindUniqueOrThrow.mockResolvedValue({
+			...session,
+			status: "STOP_FAILED",
+		});
+
+		// The bot may still be in the meeting: the session says so, and the
+		// join is not reported as withdrawn.
+		await expect(autoStart()).resolves.toMatchObject({
+			session: { status: "STOP_FAILED" },
+		});
+		expect(mocks.sessionUpdate).toHaveBeenCalledExactlyOnceWith({
+			where: { id: "session-1" },
+			data: {
+				providerBotId: "provider-bot-1",
+				status: "STOP_FAILED",
+				lastError: "Parlume could not leave the meeting. Retry stop.",
+			},
+		});
 	});
 });

@@ -36,7 +36,10 @@ vi.mock("@repo/ai", async () => {
 		zodSchema: (s: unknown) => s,
 	};
 });
-vi.mock("@repo/rag", () => ({ retrieveRelevantContextsForSpec: vi.fn() }));
+vi.mock("@repo/rag", () => ({
+	retrieveRelevantContextsForSpec: vi.fn(),
+	listUnreadableCodebasesForSpec: vi.fn().mockResolvedValue([]),
+}));
 vi.mock("@repo/rag/lib/project-contexts/live-integration-context", () => ({
 	fetchLiveIntegrationContext: vi.fn(),
 }));
@@ -712,5 +715,110 @@ describe("runContextUpdate — kind-scoped instruction addendum (Fizzy #2048)", 
 		const system = mocks.generateText.mock.calls[0][0]
 			.instructions as string;
 		expect(system).toContain(catalogText);
+	});
+});
+
+describe("runContextUpdate — unreadable codebase notices", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		mocks.getProjectFunctionTagClause.mockResolvedValue("");
+		mocks.getAIModelWithMetadata.mockResolvedValue({
+			model: {},
+			metadata: { provider: "OPENAI", modelString: "gpt-4o" },
+			trackUsage: vi.fn(),
+		});
+	});
+
+	const noticeArgs = {
+		title: "Feature Spec",
+		documentMarkdown: "# Spec\n\nOriginal body.",
+		baselineDate: new Date("2026-06-01T00:00:00Z"),
+		userId: "u1",
+		organizationId: "org1",
+		projectId: "p1",
+	};
+
+	it("skips the model call when only unavailable notices are present and names them in the summary", async () => {
+		const res = await runContextUpdate({
+			...noticeArgs,
+			contextItems: [
+				{
+					sourceLabel: "[Role: Legacy] example-org/legacy",
+					sourceType: "CODE",
+					sourceDate: "",
+					sourceLinkOrId: "example-org/legacy",
+					content:
+						"This connected codebase could not be read for this update (connection status: TOKEN_EXPIRED).",
+					unavailable: true,
+				},
+			],
+		});
+
+		expect(mocks.generateText).not.toHaveBeenCalled();
+		expect(mocks.getAIModelWithMetadata).not.toHaveBeenCalled();
+		expect(res?.hasRelevantContext).toBe(false);
+		expect(res?.summary).toContain(
+			"Could not read: [Role: Legacy] example-org/legacy.",
+		);
+	});
+
+	it("skips the model call when only a Connected codebases overview item is present", async () => {
+		const res = await runContextUpdate({
+			...noticeArgs,
+			contextItems: [
+				{
+					sourceLabel: "Connected codebases",
+					sourceType: "CODE",
+					sourceDate: "",
+					sourceLinkOrId: "connected-codebases",
+					content:
+						'Connected repositories:\n- example-org/legacy [Role: Legacy]: "Old app"',
+					overview: true,
+				},
+			],
+		});
+
+		expect(mocks.generateText).not.toHaveBeenCalled();
+		expect(res?.hasRelevantContext).toBe(false);
+		expect(res?.summary).toBe("No context sources found for this project.");
+	});
+
+	it("appends the unreadable-codebase note to the summary when real context is also present", async () => {
+		mocks.generateText.mockResolvedValue({
+			output: {
+				hasRelevantContext: true,
+				updatedDocument: "# Spec\n\nUpdated body.",
+				needsHumanResolution: false,
+				summary: "Updated spec from meeting notes.",
+			},
+			usage: { inputTokens: 10, outputTokens: 10 },
+		});
+
+		const res = await runContextUpdate({
+			...noticeArgs,
+			contextItems: [
+				{
+					sourceLabel: "Meeting Notes",
+					sourceType: "MEETING",
+					sourceDate: "2026-06-02",
+					sourceLinkOrId: "m1",
+					content: "Confirmed new scope.",
+				},
+				{
+					sourceLabel: "[Role: Legacy] example-org/legacy",
+					sourceType: "CODE",
+					sourceDate: "",
+					sourceLinkOrId: "example-org/legacy",
+					content:
+						"This connected codebase could not be read for this update (connection status: TOKEN_EXPIRED).",
+					unavailable: true,
+				},
+			],
+		});
+
+		expect(mocks.generateText).toHaveBeenCalledTimes(1);
+		expect(res?.summary).toBe(
+			"Updated spec from meeting notes. Could not read: [Role: Legacy] example-org/legacy.",
+		);
 	});
 });

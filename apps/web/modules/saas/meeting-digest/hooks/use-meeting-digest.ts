@@ -1,6 +1,7 @@
 "use client";
 
 import type { ParlumeSuggestionAudience } from "@repo/api/modules/projects/lib/parlume-suggestion-audience";
+import type { ParlumeOperatingMode } from "@repo/utils/parlume-mode";
 import { orpcClient } from "@shared/lib/orpc-client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { endOfMonth, format, startOfMonth } from "date-fns";
@@ -15,9 +16,33 @@ import { LINKED_MEETINGS_QUERY_KEY } from "./use-linked-meeting-join-urls";
 
 export interface ParlumeAutoJoinSettings {
 	enabled: boolean;
+	/** Left out, a series already on keeps its mode; one turned on takes NOTES. */
+	mode?: ParlumeOperatingMode;
 	toolsReadOnly: boolean;
 	suggestionsEnabled: boolean;
 	suggestionAudience: ParlumeSuggestionAudience;
+}
+
+/**
+ * The series' latest Parlume session, manual or automatic: whether Parlume
+ * attended, shown apart from whether the series is selected.
+ */
+export interface ParlumeAttendanceSummary {
+	sessionId: string;
+	trigger: "MANUAL" | "AUTO";
+	status:
+		| "PENDING"
+		| "JOINING"
+		| "ACTIVE"
+		| "FINALIZING"
+		| "LEAVING"
+		| "STOP_FAILED"
+		| "ENDED"
+		| "FAILED";
+	endReason: string | null;
+	occurrenceStart: Date | string | null;
+	createdAt: Date | string;
+	joinedAt: Date | string | null;
 }
 
 export interface ConfigMeeting {
@@ -31,11 +56,14 @@ export interface ConfigMeeting {
 
 /** A series' Parlume auto-join switch, as listConfigurable returns it. */
 export interface ParlumeAutoJoinState extends ParlumeAutoJoinSettings {
+	mode: ParlumeOperatingMode;
 	enabledBy: { id: string; name: string } | null;
 	enabledAt: Date | string | null;
 	error: string | null;
 	errorAt: Date | string | null;
 	syncStopped: boolean;
+	/** Null when Parlume was never asked to join the series. */
+	lastAttempt: ParlumeAttendanceSummary | null;
 }
 
 export function useMeetingDigest({

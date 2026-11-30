@@ -34,6 +34,15 @@ import {
 	scopeSatisfied,
 	serviceSessionScopes,
 } from "./tool-scope";
+import {
+	crossProjectDraftGenerateTool,
+	crossProjectDraftListTool,
+	crossProjectDraftToolVisible,
+} from "./tools/cross-project-draft-policy";
+import {
+	dashboardPilotToolVisible,
+	dashboardStatusTool,
+} from "./tools/dashboard-pilot-policy";
 import type {
 	ConnectedServerInfo,
 	GatewaySession,
@@ -81,6 +90,60 @@ const toolListCache = new Map<
 	}
 >();
 
+interface DraftToolViews {
+	listOnly?: GatewayToolDefinition[];
+	noDraftTools?: GatewayToolDefinition[];
+}
+
+// The visibility variants expire with the full list they were built from.
+const draftToolViews = new WeakMap<GatewayToolDefinition[], DraftToolViews>();
+const dashboardToolViews = new WeakMap<
+	GatewayToolDefinition[],
+	GatewayToolDefinition[]
+>();
+
+function dashboardToolsVisibleToSession(
+	tools: GatewayToolDefinition[],
+	session: GatewaySession,
+): GatewayToolDefinition[] {
+	if (dashboardPilotToolVisible(dashboardStatusTool, session)) return tools;
+	const cached = dashboardToolViews.get(tools);
+	if (cached) return cached;
+	const visible = tools.filter((tool) =>
+		dashboardPilotToolVisible(tool.name, session),
+	);
+	const result = visible.length === tools.length ? tools : visible;
+	dashboardToolViews.set(tools, result);
+	return result;
+}
+
+function toolsVisibleToSession(
+	tools: GatewayToolDefinition[],
+	session: GatewaySession,
+): GatewayToolDefinition[] {
+	if (crossProjectDraftToolVisible(crossProjectDraftGenerateTool, session)) {
+		return tools;
+	}
+	const view = crossProjectDraftToolVisible(
+		crossProjectDraftListTool,
+		session,
+	)
+		? "listOnly"
+		: "noDraftTools";
+	const views: DraftToolViews = draftToolViews.get(tools) ?? {};
+	const cached = views[view];
+	if (cached) {
+		return cached;
+	}
+	const visible = tools.filter((tool) =>
+		crossProjectDraftToolVisible(tool.name, session),
+	);
+	const result = visible.length === tools.length ? tools : visible;
+	views[view] = result;
+	draftToolViews.set(tools, views);
+	return result;
+}
+
 function getCacheKey(userId: string, organizationId: string | null): string {
 	return `${userId}:${organizationId ?? "personal"}`;
 }
@@ -115,7 +178,10 @@ export async function getAggregatedTools(
 	if (boundProjectId(session) !== null) {
 		const { PLATFORM_TOOL_DEFINITIONS } = await import("./platform-tools");
 		return {
-			tools: projectBoundTools(PLATFORM_TOOL_DEFINITIONS),
+			tools: dashboardToolsVisibleToSession(
+				projectBoundTools(PLATFORM_TOOL_DEFINITIONS),
+				session,
+			),
 			servers: [],
 		};
 	}
@@ -156,7 +222,17 @@ export async function getAggregatedTools(
 		};
 	}
 
-	return applyServerSelection(await getFullToolList(session), session);
+	const full = await getFullToolList(session);
+	return applyServerSelection(
+		{
+			...full,
+			tools: dashboardToolsVisibleToSession(
+				toolsVisibleToSession(full.tools, session),
+				session,
+			),
+		},
+		session,
+	);
 }
 
 /**

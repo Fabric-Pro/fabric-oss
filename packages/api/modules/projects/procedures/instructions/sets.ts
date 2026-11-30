@@ -101,6 +101,7 @@ export const listInstructionSetsProcedure = tenantProtectedProcedure
 				name: r.name,
 				provider: r.provider,
 				roleTag: r.roleTag,
+				description: r.description,
 			})),
 		};
 	});

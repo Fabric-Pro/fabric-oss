@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isCrossProjectDraftTool } from "./tools/cross-project-draft-policy";
 import type { GatewaySession, ToolCallResult } from "./types";
 import {
 	buildFabricVisualizePayload,
@@ -952,7 +953,11 @@ export interface DurableExecutionMetadata {
 	startedAt: string;
 	completedAt: string | null;
 	resultWithheld?: boolean;
-	reason?: "no_idempotency_key" | "storage_failed" | "authorization_refused";
+	reason?:
+		| "no_idempotency_key"
+		| "storage_failed"
+		| "authorization_refused"
+		| "transient_tool";
 	retryable?: boolean;
 }
 
@@ -1044,6 +1049,14 @@ const databaseDurableToolCallStore: DurableToolCallStore = {
 		});
 	},
 };
+
+/** Draft text and signed asset URLs belong only in the current response. */
+export function platformToolPersistenceAllowed(toolName: string): boolean {
+	return (
+		!isCrossProjectDraftTool(toolName) &&
+		toolName !== "fabric_read_publishing_topic"
+	);
+}
 
 /**
  * Checks whether a tool call request asks for durable execution via headers,
@@ -1157,8 +1170,8 @@ function jsonRecord(value: unknown): Record<string, unknown> {
 
 /**
  * Claims and completes a tenant- and user-bound durable execution receipt around
- * an MCP tool call. Calls without an explicit key still execute, but are not
- * represented as deduplicated or stored.
+ * an MCP tool call. Unkeyed calls and tools with transient results execute
+ * inline without a receipt.
  */
 export async function executeWithDurableEnvelope<Context>(options: {
 	toolName: string;
@@ -1174,6 +1187,7 @@ export async function executeWithDurableEnvelope<Context>(options: {
 	idempotencyKey?: string;
 	authorize: () => Promise<DurableToolAuthorization<Context>>;
 	execute: (context: Context) => Promise<ToolCallResult>;
+	persistAllowed?: boolean | ((context: Context) => boolean);
 	replayAllowed?: boolean | ((context: Context) => boolean);
 	store?: DurableToolCallStore;
 }): Promise<
@@ -1237,27 +1251,31 @@ export async function executeWithDurableEnvelope<Context>(options: {
 		});
 	}
 
-	const replayAllowed =
-		typeof options.replayAllowed === "function"
-			? options.replayAllowed(authorization.context)
-			: options.replayAllowed !== false;
-	if (!idempotencyKey) {
+	const persistAllowed =
+		typeof options.persistAllowed === "function"
+			? options.persistAllowed(authorization.context)
+			: options.persistAllowed !== false;
+	if (!idempotencyKey || !persistAllowed) {
 		const result = await options.execute(authorization.context);
 		return withMetadata(result, {
 			durable: true,
 			engine: "inline",
 			executionId: null,
-			idempotencyKey: null,
+			idempotencyKey,
 			status: result.isError ? "FAILED" : "COMPLETED",
 			replayed: false,
 			deduplicated: false,
 			stored: false,
-			reason: "no_idempotency_key",
+			reason: persistAllowed ? "no_idempotency_key" : "transient_tool",
 			startedAt: requestedAt.toISOString(),
 			completedAt: new Date().toISOString(),
 		});
 	}
 
+	const replayAllowed =
+		typeof options.replayAllowed === "function"
+			? options.replayAllowed(authorization.context)
+			: options.replayAllowed !== false;
 	const store = options.store ?? databaseDurableToolCallStore;
 	const identity =
 		typeof options.identity === "function"

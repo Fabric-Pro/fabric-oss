@@ -57,6 +57,8 @@ export interface AzureDevOpsRepo {
 	language: null;
 	/** Optional role tag (e.g. "Legacy", "Primary"). */
 	roleTag?: string | null;
+	/** Optional short description for AI context (≤200 chars). */
+	repoDescription?: string | null;
 }
 
 /** Repos grouped by their owning Azure DevOps project (parity with GitHub owner-grouping). */

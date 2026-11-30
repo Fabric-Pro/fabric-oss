@@ -9,14 +9,18 @@ import { deleteDataConnection, getDataConnectionById } from "@repo/database";
 import { z } from "zod";
 import {
 	Permissions,
-	requirePermission,
+	requireInputOrgPermission,
 	resolveOrganizationId,
 	tenantProtectedProcedure,
 } from "../../../orpc/procedures";
 import { verifyOrganizationMembership } from "../../organizations/lib/membership";
 
 export const deleteProcedure = tenantProtectedProcedure
-	.use(requirePermission(Permissions.ORG_DATA_CONNECTIONS_MANAGE))
+	.use(
+		requireInputOrgPermission(Permissions.ORG_DATA_CONNECTIONS_MANAGE, {
+			requireOrganization: true,
+		}),
+	)
 	.route({
 		method: "DELETE",
 		path: "/data-connections/:id",

@@ -45,11 +45,29 @@ describe("validateTextAttachmentFile", () => {
 		).toEqual({ valid: true });
 	});
 
-	it("rejects an unsupported type (pdf)", () => {
+	it("accepts a .pdf within the size limit", () => {
 		expect(
 			validateTextAttachmentFile(
-				makeFile("a.pdf", "application/pdf", 10),
+				makeFile("brief.pdf", "application/pdf", 10),
 			),
+		).toEqual({ valid: true });
+	});
+
+	it("rejects a .pdf over the size limit", () => {
+		expect(
+			validateTextAttachmentFile(
+				makeFile(
+					"big.pdf",
+					"application/pdf",
+					MAX_TEXT_ATTACHMENT_BYTES + 1,
+				),
+			),
+		).toEqual({ valid: false, errorCode: "too-large" });
+	});
+
+	it("rejects an unsupported type (csv)", () => {
+		expect(
+			validateTextAttachmentFile(makeFile("a.csv", "text/csv", 10)),
 		).toEqual({ valid: false, errorCode: "unsupported-type" });
 	});
 

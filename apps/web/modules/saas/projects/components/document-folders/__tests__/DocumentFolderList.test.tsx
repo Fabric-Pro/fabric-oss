@@ -751,6 +751,7 @@ describe("DocumentFolderList — editor actions", () => {
 				expect.objectContaining({
 					provider: "MICROSOFT_GRAPH",
 					organizationId: "org-1",
+					purpose: "document-folders",
 				}),
 			),
 		);
@@ -978,6 +979,7 @@ describe("DocumentFolderList — Google Drive", () => {
 				expect.objectContaining({
 					provider: "GOOGLE_DRIVE",
 					organizationId: "org-1",
+					purpose: "document-folders",
 				}),
 			),
 		);
@@ -1014,6 +1016,130 @@ describe("DocumentFolderList — Google Drive", () => {
 		const c = await card("Specs");
 		expect(await c.findByRole("alert")).toHaveTextContent(
 			"You cannot open this folder in Google Drive.",
+		);
+		expect(c.getByRole("button", { name: "Reconnect" })).toBeEnabled();
+		expect(mocks.oauthStart).not.toHaveBeenCalled();
+	});
+});
+
+describe("DocumentFolderList — Dropbox", () => {
+	function dropboxFolder(overrides: Record<string, unknown> = {}) {
+		return folder({
+			provider: "dropbox",
+			name: "Q3",
+			drivePath: "/Plans/Q3",
+			siteName: null,
+			libraryName: null,
+			siteId: null,
+			driveId: "ns:1234",
+			itemId: "id:q3",
+			ancestorIds: [],
+			webUrl: "https://www.example.com/home/Plans/Q3",
+			...overrides,
+		});
+	}
+
+	async function reconnectFromCard() {
+		const c = await card("Q3");
+		fireEvent.click(c.getByRole("button", { name: "Reconnect" }));
+		const dialog = await screen.findByRole("alertdialog");
+		expect(dialog).toHaveTextContent("Dropbox connection");
+		fireEvent.click(
+			within(dialog).getByRole("button", { name: "Reconnect" }),
+		);
+	}
+
+	beforeEach(() => {
+		mocks.list.mockResolvedValue({
+			view: "editor",
+			folders: [dropboxFolder()],
+		});
+	});
+
+	it("shows the folder's place as Dropbox with its path", async () => {
+		renderSection();
+		const c = await card("Q3");
+		expect(c.getByText("Dropbox · /Plans/Q3")).toBeInTheDocument();
+		expect(
+			c.getByRole("link", { name: "Open Q3 in Dropbox" }),
+		).toBeInTheDocument();
+	});
+
+	it("says a changed Dropbox account or team needs the folder connected again", async () => {
+		mocks.list.mockResolvedValue({
+			view: "editor",
+			folders: [dropboxFolder({ problemCode: "NO_ACCESS" })],
+		});
+		renderSection();
+		const c = await card("Q3");
+		expect(
+			c.getByText("No access to this folder in Dropbox"),
+		).toBeInTheDocument();
+		expect(
+			c.getByText(
+				/Dropbox account or team changed, connect the folder again/,
+			),
+		).toBeInTheDocument();
+	});
+
+	it("connects Dropbox in a popup first when the editor has no connection, then reconnects", async () => {
+		mocks.reconnect
+			.mockRejectedValueOnce(
+				new ORPCError("PRECONDITION_FAILED", {
+					message:
+						"Connect your Dropbox account to choose Dropbox folders.",
+					data: { code: "DROPBOX_NOT_CONNECTED" },
+				}),
+			)
+			.mockResolvedValueOnce({
+				folderId: "folder-1",
+				importStarted: true,
+			});
+		mocks.oauthStart.mockResolvedValue({
+			authorizationUrl: "https://www.example.com/oauth2/authorize",
+		});
+		mocks.openPopup.mockReturnValue({ closed: false });
+
+		renderSection();
+		await reconnectFromCard();
+
+		await waitFor(() =>
+			expect(mocks.oauthStart).toHaveBeenCalledWith(
+				expect.objectContaining({
+					provider: "DROPBOX",
+					organizationId: "org-1",
+					purpose: "document-folders",
+				}),
+			),
+		);
+		await waitFor(() => expect(mocks.openPopup).toHaveBeenCalled());
+		window.dispatchEvent(
+			new MessageEvent("message", {
+				origin: window.location.origin,
+				data: { type: "oauth_success" },
+			}),
+		);
+		await waitFor(() => expect(mocks.reconnect).toHaveBeenCalledTimes(2));
+		await waitFor(() =>
+			expect(mocks.toastSuccess).toHaveBeenCalledWith(
+				"Q3 reconnected. Reading it now.",
+			),
+		);
+	});
+
+	it("shows on the card why a refused reconnect could not open the folder, and keeps Reconnect", async () => {
+		mocks.reconnect.mockRejectedValue(
+			new ORPCError("BAD_REQUEST", {
+				message: "You cannot open this folder in Dropbox.",
+				data: { code: "DROPBOX_FOLDER_UNREADABLE" },
+			}),
+		);
+		renderSection();
+		await reconnectFromCard();
+
+		const c = await card("Q3");
+		expect(await c.findByRole("alert")).toHaveTextContent(
+			"You cannot open this folder in Dropbox.",
 		);
 		expect(c.getByRole("button", { name: "Reconnect" })).toBeEnabled();
 		expect(mocks.oauthStart).not.toHaveBeenCalled();

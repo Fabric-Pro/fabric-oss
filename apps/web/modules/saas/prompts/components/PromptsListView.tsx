@@ -323,6 +323,7 @@ function PromptListItem({
 					promptName={prompt.name}
 					promptVersionId={latestVersionId}
 					promptId={prompt.id}
+					promptScope={prompt.scope}
 					onSuccess={onUpdate}
 				/>
 			)}

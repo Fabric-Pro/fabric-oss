@@ -53,7 +53,7 @@ describe("searchAvailableIntegrations tenant scoping", () => {
 					{ userId: "member-b" },
 					{
 						usageScope: "ORGANIZATION_SHARED",
-						NOT: { provider: { in: ["GITLAB"] } },
+						NOT: { provider: { in: ["GITLAB", "DROPBOX"] } },
 					},
 				],
 				isActive: true,

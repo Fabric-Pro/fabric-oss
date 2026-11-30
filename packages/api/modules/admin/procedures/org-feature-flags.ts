@@ -1,6 +1,7 @@
 import { ORPCError } from "@orpc/server";
 import {
 	clearOrgFlagOverride,
+	getFeatureFlagRetentionState,
 	getFlagEnrolment,
 	getOrganizationById,
 	getOrgFlagStateUncached,
@@ -43,6 +44,15 @@ const FLAG_STATE = z.object({
 	/** `null` on the wire for "no row"; the client renders it as "Inherit". */
 	orgOverride: z.boolean().nullable(),
 });
+
+const FLAG_MUTATION_RESULT = FLAG_STATE.extend({
+	success: z.boolean(),
+	confirmDisableSince: z.string().optional(),
+	retentionDays: z.number().optional(),
+});
+
+const FLAG_CHANGED =
+	"This flag or retention policy changed while you were confirming. Review its current value and try again.";
 
 /**
  * Validate the two things a caller can get wrong about a key, in the order
@@ -141,6 +151,7 @@ export const listOrgFeatureFlagsProcedure = adminProcedure
  */
 export const setOrgFeatureFlagProcedure = adminProcedure
 	.use(requirePermission(Permissions.ORG_SETTINGS_EDIT))
+	.meta({ auditActivity: "never" })
 	.route({
 		method: "PUT",
 		path: "/admin/organizations/{organizationId}/feature-flags/{key}",
@@ -154,9 +165,13 @@ export const setOrgFeatureFlagProcedure = adminProcedure
 			organizationId: z.string(),
 			key: z.string(),
 			enabled: z.boolean(),
+			confirmedSince: z
+				.string()
+				.regex(/^[a-f0-9]{64}$/)
+				.optional(),
 		}),
 	)
-	.output(FLAG_STATE.extend({ success: z.boolean() }))
+	.output(FLAG_MUTATION_RESULT)
 	.handler(async ({ input, context: { user } }) => {
 		assertOrgScopableKey(input.key);
 		await assertOrganizationExists(input.organizationId);
@@ -166,12 +181,32 @@ export const setOrgFeatureFlagProcedure = adminProcedure
 			input.organizationId,
 		);
 
-		await setOrgFlagOverride({
+		const confirmation =
+			!input.enabled &&
+			(input.confirmedSince ||
+				(await getFeatureFlagRetentionState()).enabled)
+				? { enabledSince: input.confirmedSince }
+				: undefined;
+		const required = await setOrgFlagOverride({
 			key: input.key,
 			organizationId: input.organizationId,
 			enabled: input.enabled,
 			updatedBy: user.id,
+			...(confirmation ? { confirmation } : {}),
 		});
+		if (required?.kind === "stale") {
+			throw new ORPCError("CONFLICT", { message: FLAG_CHANGED });
+		}
+		if (required?.kind === "confirm") {
+			return {
+				success: false,
+				enabled: true,
+				source: "org-override" as const,
+				orgOverride: true,
+				confirmDisableSince: required.enabledSince,
+				retentionDays: required.retentionDays,
+			};
+		}
 
 		// Re-resolve AFTER the write, and UNCACHED on both levels. The panel
 		// patches its query cache from this response and never refetches — the
@@ -240,6 +275,7 @@ export const setOrgFeatureFlagProcedure = adminProcedure
  */
 export const clearOrgFeatureFlagProcedure = adminProcedure
 	.use(requirePermission(Permissions.ORG_SETTINGS_EDIT))
+	.meta({ auditActivity: "never" })
 	.route({
 		method: "DELETE",
 		path: "/admin/organizations/{organizationId}/feature-flags/{key}",
@@ -248,8 +284,17 @@ export const clearOrgFeatureFlagProcedure = adminProcedure
 		description:
 			"Delete one organization's feature-flag override so it inherits the deployment-wide value again.",
 	})
-	.input(z.object({ organizationId: z.string(), key: z.string() }))
-	.output(FLAG_STATE.extend({ success: z.boolean() }))
+	.input(
+		z.object({
+			organizationId: z.string(),
+			key: z.string(),
+			confirmedSince: z
+				.string()
+				.regex(/^[a-f0-9]{64}$/)
+				.optional(),
+		}),
+	)
+	.output(FLAG_MUTATION_RESULT)
 	.handler(async ({ input, context: { user } }) => {
 		assertOrgScopableKey(input.key);
 		await assertOrganizationExists(input.organizationId);
@@ -259,10 +304,29 @@ export const clearOrgFeatureFlagProcedure = adminProcedure
 			input.organizationId,
 		);
 
-		await clearOrgFlagOverride({
+		const confirmation =
+			input.confirmedSince ||
+			(await getFeatureFlagRetentionState()).enabled
+				? { enabledSince: input.confirmedSince }
+				: undefined;
+		const required = await clearOrgFlagOverride({
 			key: input.key,
 			organizationId: input.organizationId,
+			...(confirmation ? { confirmation } : {}),
 		});
+		if (required?.kind === "stale") {
+			throw new ORPCError("CONFLICT", { message: FLAG_CHANGED });
+		}
+		if (required?.kind === "confirm") {
+			return {
+				success: false,
+				enabled: true,
+				source: "org-override" as const,
+				orgOverride: true,
+				confirmDisableSince: required.enabledSince,
+				retentionDays: required.retentionDays,
+			};
+		}
 
 		// Uncached for the same reason `set` is, and here it matters more: the
 		// post-clear source is decided by the GLOBAL row, which an org write

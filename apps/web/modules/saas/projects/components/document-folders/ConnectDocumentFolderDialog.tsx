@@ -1,14 +1,15 @@
 "use client";
 
 /**
- * Choosing OneDrive, SharePoint or Google Drive folders whose files a project
- * imports as context (Fizzy #2808).
+ * Choosing OneDrive, SharePoint, Google Drive or Dropbox folders whose files a
+ * project imports as context (Fizzy #2808).
  *
- * Browsed with the caller's own Microsoft or Google Drive connection, which
- * also reads the folders from then on. Microsoft: My OneDrive, or SharePoint
- * through followed sites and site search, then a site's document libraries,
- * then their folders. Google Drive: My Drive or a shared drive, then their
- * folders, whose overlap is judged by folder id. Folders
+ * Browsed with the caller's own Microsoft, Google Drive or Dropbox connection,
+ * which also reads the folders from then on. Microsoft: My OneDrive, or
+ * SharePoint through followed sites and site search, then a site's document
+ * libraries, then their folders. Google Drive: My Drive or a shared drive, then
+ * their folders, whose overlap is judged by folder id. Dropbox: the reader's
+ * root, whose folders (never the root itself) can be chosen. Folders
  * from any place are chosen together, each with an optional description. A
  * folder inside or holding one already chosen or connected cannot be chosen,
  * and says why. The disclosure is on screen before the button that connects.
@@ -42,6 +43,7 @@ import { Label } from "@ui/components/label";
 import { Textarea } from "@ui/components/textarea";
 import { cn } from "@ui/lib";
 import {
+	type ComponentProps,
 	Fragment,
 	type RefObject,
 	useEffect,
@@ -52,9 +54,7 @@ import {
 import { toast } from "sonner";
 import {
 	FolderLevel,
-	GooglePlacesLevel,
 	PlacesLevel,
-	SharedDrivesLevel,
 	SharePointLevel,
 	SiteLevel,
 } from "./folder-picker/FolderPicker";
@@ -68,6 +68,11 @@ import {
 	levelTitle,
 	PLACES,
 } from "./folder-picker/folder-picker-paths";
+import {
+	DropboxPlacesLevel,
+	GooglePlacesLevel,
+	SharedDrivesLevel,
+} from "./folder-picker/ProviderLevels";
 import {
 	DESCRIPTION_MAX,
 	DOCUMENT_FOLDER_IMPORT_LIMIT,
@@ -84,6 +89,35 @@ const DISCLOSURE = `Fabric reads each folder and its subfolders down to ${DOCUME
 const GOOGLE_EXPORT_LIMIT_MB = 10;
 
 const GOOGLE_DISCLOSURE = `Fabric reads each folder and its subfolders down to ${DOCUMENT_FOLDER_READ_DEPTH} levels, and imports the ${DOCUMENT_FOLDER_IMPORT_LIMIT} most recently modified supported files (${CONTEXT_UPLOAD_FORMAT_LABELS.join(", ")}). Google Docs, Sheets and Slides are exported as DOCX, XLSX and PDF, up to ${GOOGLE_EXPORT_LIMIT_MB} MB each; shortcuts are not followed. Imported files become visible to everyone with access to this project, whatever their access in Google Drive.`;
+
+const DROPBOX_DISCLOSURE = `Fabric reads each folder and its subfolders down to ${DOCUMENT_FOLDER_READ_DEPTH} levels, and imports the ${DOCUMENT_FOLDER_IMPORT_LIMIT} most recently modified supported files (${CONTEXT_UPLOAD_FORMAT_LABELS.join(", ")}). Dropbox Paper docs are skipped. Imported files become visible to everyone with access to this project, whatever their access in Dropbox.`;
+
+const TITLES: Record<DocumentFolderSource, string> = {
+	microsoft: "Connect OneDrive or SharePoint folders",
+	googledrive: "Connect Google Drive folders",
+	dropbox: "Connect Dropbox folders",
+};
+
+const DISCLOSURES: Record<DocumentFolderSource, string> = {
+	microsoft: DISCLOSURE,
+	googledrive: GOOGLE_DISCLOSURE,
+	dropbox: DROPBOX_DISCLOSURE,
+};
+
+/** The picker's top level for a provider, as TITLES and DISCLOSURES name it. */
+function PlacesLevelFor({
+	provider,
+	...props
+}: { provider: DocumentFolderSource } & ComponentProps<typeof PlacesLevel>) {
+	switch (provider) {
+		case "googledrive":
+			return <GooglePlacesLevel {...props} />;
+		case "dropbox":
+			return <DropboxPlacesLevel {...props} />;
+		case "microsoft":
+			return <PlacesLevel {...props} />;
+	}
+}
 
 function ChosenRow({
 	chosen,
@@ -180,7 +214,6 @@ export function ConnectDocumentFolderDialog({
 	const { folders } = useDocumentFolders(scope);
 	const connected = folders.filter(isEditorFolder);
 	const crumb = trail[trail.length - 1] ?? PLACES;
-	const google = provider === "googledrive";
 
 	useEffect(() => {
 		if (focusTarget === "heading") {
@@ -261,7 +294,7 @@ export function ConnectDocumentFolderDialog({
 			const result = await orpcClient.projects.documentFolders.connect({
 				...scope,
 				// A Microsoft connect sends no provider, as before Google Drive.
-				...(google ? { provider } : {}),
+				...(provider !== "microsoft" ? { provider } : {}),
 				folders: entries.map((entry) => {
 					const description = entry.description.trim();
 					return {
@@ -337,11 +370,7 @@ export function ConnectDocumentFolderDialog({
 				}}
 			>
 				<DialogHeader>
-					<DialogTitle>
-						{google
-							? "Connect Google Drive folders"
-							: "Connect OneDrive or SharePoint folders"}
-					</DialogTitle>
+					<DialogTitle>{TITLES[provider]}</DialogTitle>
 					<DialogDescription>
 						Choose folders whose files become project context.
 						Fabric keeps them in step with each folder.
@@ -386,18 +415,13 @@ export function ConnectDocumentFolderDialog({
 					>
 						{levelTitle(crumb)}
 					</h3>
-					{crumb.kind === "places" &&
-						(google ? (
-							<GooglePlacesLevel
-								scope={scope}
-								onOpen={(next) => arriveAt([...trail, next])}
-							/>
-						) : (
-							<PlacesLevel
-								scope={scope}
-								onOpen={(next) => arriveAt([...trail, next])}
-							/>
-						))}
+					{crumb.kind === "places" && (
+						<PlacesLevelFor
+							provider={provider}
+							scope={scope}
+							onOpen={(next) => arriveAt([...trail, next])}
+						/>
+					)}
 					{crumb.kind === "sharedDrives" && (
 						<SharedDrivesLevel
 							scope={scope}
@@ -479,7 +503,7 @@ export function ConnectDocumentFolderDialog({
 				</output>
 
 				<p className="rounded-md border bg-muted/50 px-3 py-2 text-sm">
-					{google ? GOOGLE_DISCLOSURE : DISCLOSURE}
+					{DISCLOSURES[provider]}
 				</p>
 
 				{refusal && (

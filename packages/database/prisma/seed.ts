@@ -406,22 +406,6 @@ async function seedMcpServers() {
 		},
 
 		{
-			key: "memory",
-			name: "Memory",
-			description:
-				"Knowledge graph-based persistent memory system. Runs locally via npx.",
-			defaultUrl: null,
-			command: "npx -y @modelcontextprotocol/server-memory@1.0.0",
-			docsUrl:
-				"https://github.com/modelcontextprotocol/servers/tree/main/src/memory",
-			transport: "STDIO" as any,
-			authMethods: ["NONE"] as any,
-			iconUrl: "https://cdn-icons-png.flaticon.com/512/2920/2920277.png",
-			author: "Anthropic",
-			repositoryUrl: "https://github.com/modelcontextprotocol/servers",
-			category: "AI & ML",
-		},
-		{
 			key: "google-drive",
 			name: "Google Drive",
 			description:
@@ -684,23 +668,6 @@ async function seedMcpServers() {
 			repositoryUrl: "https://github.com/modelcontextprotocol/servers",
 			category: "AI & ML",
 			tags: ["reasoning", "problem-solving", "thinking", "ai"],
-		},
-		{
-			key: "everything",
-			name: "Everything (MCP Test Server)",
-			description:
-				"Reference MCP server for testing. Demonstrates all MCP features including tools, prompts, and resources.",
-			defaultUrl: null,
-			command: "npx -y @modelcontextprotocol/server-everything@1.0.0",
-			docsUrl:
-				"https://github.com/modelcontextprotocol/servers/tree/main/src/everything",
-			transport: "STDIO" as any,
-			authMethods: ["NONE"] as any,
-			iconUrl: null,
-			author: "Anthropic",
-			repositoryUrl: "https://github.com/modelcontextprotocol/servers",
-			category: "Developer Tools",
-			tags: ["testing", "reference", "mcp", "demo"],
 		},
 		{
 			key: "azure-devops",
@@ -2681,23 +2648,6 @@ async function seedEnterpriseMcpServers() {
 			eagerKeywords: ["excalidraw"],
 			eagerToolName: "create_view",
 			suppressOnEager: ["fabric_create_frame", "fabric_create_slideshow"],
-		},
-		{
-			key: "playwright",
-			name: "Playwright",
-			description:
-				"Automate browser testing and UI interactions. Run end-to-end tests against deployed environments using natural language.",
-			command:
-				"npx -y @playwright/mcp@0.0.76 --browser chromium --headless --no-sandbox --isolated",
-			transport: "STDIO" as const,
-			authMethods: ["NONE"] as ("NONE" | "API_KEY" | "OAUTH2")[],
-			iconUrl: "https://playwright.dev/img/playwright-logo.svg",
-			author: "Microsoft",
-			category: "QA & Testing",
-			tags: ["playwright", "testing", "e2e", "browser", "automation"],
-			isSystemProvided: true,
-			defaultEnabled: false,
-			isImplemented: true,
 		},
 	];
 

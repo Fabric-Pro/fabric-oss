@@ -12,6 +12,7 @@ import { authorizeMcpConfigRequest } from "@saas/mcp/lib/authorize-mcp-config-re
 import {
 	executeWithDurableEnvelope,
 	isDurableMcpToolRequest,
+	platformToolPersistenceAllowed,
 } from "@saas/mcp/lib/gateway/mcp-apps";
 import {
 	authorizePlatformToolCall,
@@ -149,6 +150,7 @@ export async function POST(request: NextRequest) {
 								toolName,
 								toolArgs,
 								gatewaySession,
+								"mcp-app",
 							),
 					}),
 				);
@@ -185,10 +187,13 @@ export async function POST(request: NextRequest) {
 										toolName,
 										toolArgs,
 										gatewaySession,
+										"mcp-app",
 									);
 						},
 						execute: (authorized) =>
 							executeAuthorizedPlatformToolCall(authorized),
+						persistAllowed:
+							platformToolPersistenceAllowed(toolName),
 						replayAllowed: platformToolReplayAllowed(toolName),
 					})
 				: await runPlatform();

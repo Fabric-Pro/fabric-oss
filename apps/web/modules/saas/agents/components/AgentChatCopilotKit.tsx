@@ -159,6 +159,16 @@ export function AgentChatCopilotKit({
 		}
 	}, [agent, useOrchestrator]);
 
+	// Older system catalog records do not declare editor capabilities.
+	const isLegacySystemDocumentGenerator =
+		!useOrchestrator &&
+		agent?.scope === "SYSTEM" &&
+		(agent.agentId === "document_generator" ||
+			agent.agentId === "project_document_generator") &&
+		capabilities?.requiresEditor === undefined &&
+		capabilities?.editorType === undefined &&
+		!capabilities?.usesOpenAPI;
+
 	if (!useOrchestrator && isLoading) {
 		return <AgentChatLoading />;
 	}
@@ -202,8 +212,9 @@ export function AgentChatCopilotKit({
 		}
 		// Document generators: split-pane with TipTap editor
 		if (
-			capabilities?.requiresEditor &&
-			capabilities?.editorType === "document"
+			isLegacySystemDocumentGenerator ||
+			(capabilities?.requiresEditor &&
+				capabilities.editorType === "document")
 		) {
 			return (
 				<AgentChatDocument

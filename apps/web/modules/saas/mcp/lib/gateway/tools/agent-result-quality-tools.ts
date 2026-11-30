@@ -29,7 +29,9 @@ export function createAgentResultQualityTools(
 				? inspectAgentResultSchema
 				: evaluateAgentResultSchema
 		).safeExtend({ projectId: z.string().trim().min(1).max(128) });
-		const { $schema: _, ...inputSchema } = z.toJSONSchema(schema);
+		const { $schema: _, ...inputSchema } = z.toJSONSchema(schema, {
+			io: "input",
+		});
 		definitions.push({
 			name,
 			description:

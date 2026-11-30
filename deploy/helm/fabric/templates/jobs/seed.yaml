@@ -30,7 +30,7 @@ spec:
           # the command back to: ["pnpm", "--filter", "@repo/database", "deploy:seeds"].
           command: ["sh", "-c"]
           args:
-            - "cd /app/packages/database && pnpm exec tsx ./prisma/seed-ai-models.ts && pnpm exec tsx ./prisma/seed-prompts-only.ts"
+            - "node /etc/fabric/rds/check-database-tls.cjs && cd /app/packages/database && pnpm exec tsx ./prisma/seed-ai-models.ts && pnpm exec tsx ./prisma/seed-prompts-only.ts"
           envFrom:
             - configMapRef:
                 name: {{ .Release.Name }}-config

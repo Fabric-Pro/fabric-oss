@@ -9,6 +9,7 @@
 
 import { describe, expect, it } from "vitest";
 import {
+	CODE_INDEX_REPOSITORY_ACTIVITY_TASK_QUEUE,
 	COMPANY_CONTEXT_TASK_QUEUE,
 	COMPANY_URL_SOURCE_SCRAPER_ACTIVITY_TASK_QUEUE,
 	CONNECTOR_SYNC_ACTIVITY_TASK_QUEUE,
@@ -19,6 +20,12 @@ import {
 	PROPOSAL_EXPORT_TASK_QUEUE,
 	URL_SOURCE_SCRAPER_ACTIVITY_TASK_QUEUE,
 } from "../src/task-queues";
+
+it("names the activity-only code-indexing checkout queue", () => {
+	expect(CODE_INDEX_REPOSITORY_ACTIVITY_TASK_QUEUE).toBe(
+		"code-indexing-repository",
+	);
+});
 
 describe("ORCHESTRATOR_TASK_QUEUE", () => {
 	it("names the queue the orchestrator worker polls", () => {

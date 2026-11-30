@@ -1,7 +1,6 @@
 "use client";
 
 import { useOrganizationContext } from "@saas/organizations/hooks/use-organization-context";
-import { buildFabricDesktopViewUrl } from "@saas/projects/lib/implementation-session-labels";
 import { AnthropicCapabilityNotice } from "@saas/settings/components/AnthropicCapabilityNotice";
 import { LocalModelsNotice } from "@saas/settings/components/LocalModelsNotice";
 import { aiProviderSiteUrl } from "@saas/settings/lib/provider-sites";
@@ -38,7 +37,6 @@ import {
 	EyeOffIcon,
 	HelpCircleIcon,
 	InfoIcon,
-	LaptopIcon,
 	LoaderIcon,
 	PlayIcon,
 	ServerIcon,
@@ -64,7 +62,6 @@ import {
 	isServicePrincipalMode,
 	type ProviderWithIcon,
 } from "../lib/ai-providers";
-import { ChatgptConnectCommand } from "./chatgpt-plan/ChatgptConnectCommand";
 import { useEmbeddingsChangeConfirmation } from "./EmbeddingsChangeConfirmDialog";
 import {
 	EmbeddingsBadge,
@@ -119,8 +116,6 @@ export function OrgAiProvidersSettingsForm({
 	const [testingProviderId, setTestingProviderId] = useState<string | null>(
 		null,
 	);
-	const [subscriptionBridgeDialogOpen, setSubscriptionBridgeDialogOpen] =
-		useState(false);
 
 	// Query AI configuration status for organization
 	const { data: configStatus, isLoading: isLoadingStatus } = useQuery({
@@ -488,7 +483,7 @@ export function OrgAiProvidersSettingsForm({
 			: { apiKey };
 
 	/**
-	 * Azure AI Foundry's deployment name or CUSTOM remote bridge's optional
+	 * Azure AI Foundry's deployment name or the CUSTOM endpoint's optional
 	 * default model / deployment ID. Test Connection and Save both send this
 	 * value, so a passing test exercised the deployment that is saved.
 	 * For CUSTOM, an empty string on Save explicitly clears a previously saved
@@ -1034,21 +1029,21 @@ export function OrgAiProvidersSettingsForm({
 							</div>
 						)}
 
-					{/* Fabric Agents Remote Server & Desktop Section */}
+					{/* Self-Hosted Providers Section */}
 					<div>
 						<div className="mb-3 flex flex-wrap items-center gap-2">
 							<h4 className="app-editorial-label">
-								Fabric Agents Remote Server &amp; Desktop
+								Self-Hosted Providers
 							</h4>
 							<TooltipProvider delayDuration={150}>
 								<Tooltip>
 									<TooltipTrigger asChild>
 										<a
-											href="/docs/features/ai-providers#remote--subscription-agent-bridges"
+											href="/docs/features/ai-providers#openai-compatible-endpoint"
 											target="_blank"
 											rel="noopener noreferrer"
 											data-testid="org-ai-providers-bridges-docs-link"
-											aria-label="Organization Fabric Agents Remote Server and Desktop AI bridge documentation"
+											aria-label="OpenAI-compatible endpoint documentation"
 											className="inline-flex items-center gap-1 rounded-full border border-border/70 bg-muted/40 px-2 py-0.5 text-[10px] font-medium text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
 										>
 											<HelpCircleIcon className="size-3" />
@@ -1057,21 +1052,18 @@ export function OrgAiProvidersSettingsForm({
 									</TooltipTrigger>
 									<TooltipContent className="max-w-xs space-y-1 text-xs leading-relaxed">
 										<p className="font-semibold">
-											Organization Remote &amp;
-											Subscription Bridges
+											OpenAI-Compatible Endpoint
 										</p>
 										<p>
-											Configure a shared Organization
-											Fabric Agents Remote Server or
-											Fabric Agents Desktop bridge for
-											your team.
+											Connect a self-hosted /v1 endpoint,
+											such as Ollama, vLLM or LM Studio,
+											for your organization.
 										</p>
 									</TooltipContent>
 								</Tooltip>
 							</TooltipProvider>
 						</div>
 						<div className="grid auto-rows-fr gap-4 md:grid-cols-2">
-							{/* Card 1: Fabric Agents Remote Server (CUSTOM) */}
 							{(() => {
 								const provider = customRemoteProvider;
 								const isConfigured = isProviderConfigured(
@@ -1102,13 +1094,6 @@ export function OrgAiProvidersSettingsForm({
 														>
 															{provider.name}
 														</h4>
-														<Badge
-															variant="secondary"
-															className="shrink-0 text-xs"
-														>
-															Personal or Org
-															Server
-														</Badge>
 														{isDefault && (
 															<Badge
 																variant="success"
@@ -1151,8 +1136,8 @@ export function OrgAiProvidersSettingsForm({
 													{readOnly
 														? "View"
 														: isConfigured
-															? "Reconfigure Fabric Agents Remote Server"
-															: "Configure Fabric Agents Remote Server"}
+															? "Reconfigure"
+															: "Configure"}
 												</Button>
 												{isConfigured && (
 													<Tooltip>
@@ -1220,63 +1205,6 @@ export function OrgAiProvidersSettingsForm({
 									</Card>
 								);
 							})()}
-
-							{/* Card 2: Fabric Agents Desktop & Subscription Bridges */}
-							<Card
-								className={`relative flex h-full min-h-[210px] flex-col justify-between p-4 transition-all hover:shadow-xs ${!readOnly ? "hover:border-primary/50" : ""}`}
-							>
-								<div className="flex flex-1 flex-col justify-between gap-3">
-									<div className="flex items-start gap-3">
-										<div className="flex size-9 shrink-0 items-center justify-center rounded-md border border-border/60 bg-muted/40">
-											<LaptopIcon className="size-4 text-primary" />
-										</div>
-										<div className="min-w-0 flex-1">
-											<div className="flex min-w-0 flex-wrap items-center gap-1.5">
-												<h4
-													className="font-semibold text-sm leading-snug"
-													title="Fabric Agents Desktop"
-												>
-													Fabric Agents Desktop
-												</h4>
-												<Badge
-													variant="secondary"
-													className="shrink-0 text-xs"
-												>
-													Zero API Cost
-												</Badge>
-											</div>
-											<p className="mt-1 text-muted-foreground text-xs leading-relaxed">
-												Route AI requests and coding
-												tasks through Fabric Agents
-												Desktop or your ChatGPT
-												Plus/Pro, Claude, Codex, Droid,
-												Grok, Kimi, and Cursor
-												subscriptions without paying
-												per-token API fees.
-											</p>
-										</div>
-									</div>
-
-									<div className="mt-auto flex flex-wrap items-center gap-2 border-t border-border/40 pt-3">
-										<Button
-											variant="outline"
-											size="sm"
-											className="flex-1"
-											onClick={() =>
-												setSubscriptionBridgeDialogOpen(
-													true,
-												)
-											}
-											disabled={readOnly}
-										>
-											<LaptopIcon className="mr-2 size-4" />
-											{readOnly
-												? "View"
-												: "Configure Fabric Agents Desktop"}
-										</Button>
-									</div>
-								</div>
-							</Card>
 						</div>
 					</div>
 
@@ -2307,54 +2235,6 @@ export function OrgAiProvidersSettingsForm({
 										"Enter gateway URL"
 									}
 								/>
-								{selectedProvider.id === "CUSTOM" && (
-									<div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-										<span className="text-muted-foreground text-xs">
-											Quick presets:
-										</span>
-										<Button
-											type="button"
-											variant="outline"
-											size="sm"
-											className="h-6 px-2 text-xs"
-											onClick={() =>
-												handleBaseUrlChange(
-													"http://127.0.0.1:9100/v1",
-												)
-											}
-										>
-											Personal / Local Remote Server
-											(127.0.0.1:9100/v1)
-										</Button>
-										<Button
-											type="button"
-											variant="outline"
-											size="sm"
-											className="h-6 px-2 text-xs"
-											onClick={() =>
-												handleBaseUrlChange(
-													"http://127.0.0.1:4100/v1",
-												)
-											}
-										>
-											Fabric Agents Desktop
-											(127.0.0.1:4100/v1)
-										</Button>
-										<Button
-											type="button"
-											variant="outline"
-											size="sm"
-											className="h-6 px-2 text-xs"
-											onClick={() =>
-												handleBaseUrlChange(
-													"https://agents.example.com/v1",
-												)
-											}
-										>
-											Organization Remote Server
-										</Button>
-									</div>
-								)}
 								{selectedProvider.baseUrlHelp && (
 									<p className="text-muted-foreground text-xs">
 										{selectedProvider.baseUrlHelp}
@@ -2620,159 +2500,6 @@ export function OrgAiProvidersSettingsForm({
 							) : (
 								"Save Changes"
 							)}
-						</Button>
-					</DialogFooter>
-				</DialogContent>
-			</Dialog>
-
-			{/* Fabric Agents Desktop & Subscription Bridges Dialog */}
-			<Dialog
-				open={subscriptionBridgeDialogOpen && !readOnly}
-				onOpenChange={setSubscriptionBridgeDialogOpen}
-			>
-				<DialogContent className="max-w-lg">
-					<DialogHeader>
-						<DialogTitle>
-							Configure Fabric Agents Desktop &amp; Subscription
-							Bridges
-						</DialogTitle>
-						<DialogDescription>
-							Use your existing ChatGPT Plus/Pro, Claude, Codex,
-							Droid, Grok, Kimi, or Cursor subscription with
-							Fabric Agents Desktop or a Fabric Agents Remote
-							Server without per-token API charges.
-						</DialogDescription>
-					</DialogHeader>
-
-					<div className="space-y-4">
-						<div className="space-y-2 rounded-lg border border-border p-3.5">
-							<div className="flex items-center justify-between gap-2">
-								<p className="font-medium text-sm">
-									1. Fabric Agents Desktop (Local App &amp;
-									OpenAI Proxy)
-								</p>
-								<Badge variant="outline" className="text-xs">
-									Fabric Agents Desktop
-								</Badge>
-							</div>
-							<p className="text-muted-foreground text-xs leading-relaxed">
-								Open Fabric Agents Desktop Settings to enable
-								the local OpenAI-compatible proxy (default{" "}
-								<code>http://127.0.0.1:4100/v1</code>) or assign
-								coding tasks directly from any feature card.
-							</p>
-							<div className="flex flex-wrap items-center gap-2 pt-1">
-								<Button variant="outline" size="sm" asChild>
-									<a
-										href={buildFabricDesktopViewUrl(
-											"settings",
-										)}
-									>
-										<LaptopIcon className="mr-1.5 size-3.5" />
-										Open Fabric Agents Desktop Settings
-									</a>
-								</Button>
-								<Button
-									variant="secondary"
-									size="sm"
-									type="button"
-									onClick={() => {
-										setSubscriptionBridgeDialogOpen(false);
-										handleConfigureProvider(
-											customRemoteProvider,
-										);
-										handleBaseUrlChange(
-											"http://127.0.0.1:4100/v1",
-										);
-									}}
-								>
-									<ServerIcon className="mr-1.5 size-3.5" />
-									Configure Fabric Agents Desktop Endpoint
-								</Button>
-							</div>
-						</div>
-
-						<div className="space-y-2 rounded-lg border border-border p-3.5">
-							<div className="flex items-center justify-between gap-2">
-								<p className="font-medium text-sm">
-									2. Fabric Agents Remote Server (Personal or
-									Organization)
-								</p>
-								<Badge variant="secondary" className="text-xs">
-									Fabric Agents Remote Server
-								</Badge>
-							</div>
-							<p className="text-muted-foreground text-xs leading-relaxed">
-								Connect your Personal Fabric Agents Remote
-								Server (<code>http://127.0.0.1:9100/v1</code>)
-								or your Organization Fabric Agents Remote Server
-								(<code>https://agents.example.com/v1</code>)
-								backed by your subscription tokens.
-							</p>
-							<div className="flex flex-wrap items-center gap-2 pt-1">
-								<Button
-									variant="outline"
-									size="sm"
-									type="button"
-									onClick={() => {
-										setSubscriptionBridgeDialogOpen(false);
-										handleConfigureProvider(
-											customRemoteProvider,
-										);
-										handleBaseUrlChange(
-											"http://127.0.0.1:9100/v1",
-										);
-									}}
-								>
-									<ServerIcon className="mr-1.5 size-3.5" />
-									Personal Remote Server (:9100/v1)
-								</Button>
-								<Button
-									variant="outline"
-									size="sm"
-									type="button"
-									onClick={() => {
-										setSubscriptionBridgeDialogOpen(false);
-										handleConfigureProvider(
-											customRemoteProvider,
-										);
-										handleBaseUrlChange(
-											"https://agents.example.com/v1",
-										);
-									}}
-								>
-									<ServerIcon className="mr-1.5 size-3.5" />
-									Organization Remote Server
-								</Button>
-							</div>
-						</div>
-
-						<div className="space-y-2 rounded-lg border border-border p-3.5">
-							<div className="flex items-center justify-between gap-2">
-								<p className="font-medium text-sm">
-									3. ChatGPT Plus / Pro Subscription Bridge
-								</p>
-								<Badge variant="secondary" className="text-xs">
-									CLI Bridge
-								</Badge>
-							</div>
-							<p className="text-muted-foreground text-xs leading-relaxed">
-								Run this command in your terminal to link your
-								ChatGPT Plus or Pro account to Fabric:
-							</p>
-							<ChatgptConnectCommand />
-						</div>
-					</div>
-
-					<DialogFooter>
-						<Button
-							variant="outline"
-							type="button"
-							onClick={() =>
-								setSubscriptionBridgeDialogOpen(false)
-							}
-						>
-							Close
 						</Button>
 					</DialogFooter>
 				</DialogContent>

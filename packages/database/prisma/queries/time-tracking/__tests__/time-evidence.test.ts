@@ -128,6 +128,7 @@ describe("collectUnclaimedTimeEvidence", () => {
 				occurredAt: startedAt,
 				startAt: null,
 				endAt: null,
+				linkedMeetingId: null,
 			},
 		]);
 	});
@@ -178,7 +179,13 @@ describe("collectUnclaimedTimeEvidence", () => {
 		const endedAt = new Date("2026-11-03T10:00:00.000Z");
 		const editedAt = new Date("2026-11-03T11:00:00.000Z");
 		mocks.parlumeMeetingSession.findMany.mockResolvedValue([
-			{ id: "meeting-1", projectId: "project-a", joinedAt, endedAt },
+			{
+				id: "meeting-1",
+				projectId: "project-a",
+				joinedAt,
+				endedAt,
+				linkedMeetingId: "series-1",
+			},
 		]);
 		mocks.featureVersion.findMany.mockResolvedValue([
 			{
@@ -206,6 +213,7 @@ describe("collectUnclaimedTimeEvidence", () => {
 				occurredAt: joinedAt,
 				startAt: joinedAt,
 				endAt: endedAt,
+				linkedMeetingId: "series-1",
 			},
 			{
 				kind: "FEATURE_EDIT",
@@ -217,7 +225,41 @@ describe("collectUnclaimedTimeEvidence", () => {
 				occurredAt: editedAt,
 				startAt: null,
 				endAt: null,
+				linkedMeetingId: null,
 			},
+		]);
+	});
+
+	it("reads the linked series of each meeting, and keeps none for a meeting on no linked series", async () => {
+		const joinedAt = new Date("2026-11-03T09:00:00.000Z");
+		const endedAt = new Date("2026-11-03T09:30:00.000Z");
+		mocks.parlumeMeetingSession.findMany.mockResolvedValue([
+			{
+				id: "meeting-1",
+				projectId: "project-a",
+				joinedAt,
+				endedAt,
+				linkedMeetingId: null,
+			},
+		]);
+
+		const evidence = await collectUnclaimedTimeEvidence(params);
+
+		expect(
+			mocks.parlumeMeetingSession.findMany.mock.calls[0][0].select,
+		).toEqual({
+			id: true,
+			projectId: true,
+			joinedAt: true,
+			endedAt: true,
+			linkedMeetingId: true,
+		});
+		expect(evidence).toEqual([
+			expect.objectContaining({
+				kind: "MEETING_SESSION",
+				sourceId: "meeting-1",
+				linkedMeetingId: null,
+			}),
 		]);
 	});
 
@@ -354,6 +396,7 @@ describe("collectUnclaimedTimeEvidence", () => {
 					occurredAt: readAt,
 					startAt: null,
 					endAt: null,
+					linkedMeetingId: null,
 				},
 			]);
 		});

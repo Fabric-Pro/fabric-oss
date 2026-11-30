@@ -34,6 +34,7 @@ import { buildMcpCommand } from "../commands/mcp/index.js";
 import { buildMemoryCommand } from "../commands/memory/index.js";
 import { buildOrgsCommand } from "../commands/orgs/index.js";
 import { buildProjectsCommand } from "../commands/projects/index.js";
+import { buildPublishingCommand } from "../commands/publishing.js";
 import { buildPromptsCommand } from "../commands/prompts/index.js";
 import { buildReportsCommand } from "../commands/reports/index.js";
 import { buildReposCommand } from "../commands/repos/index.js";
@@ -133,6 +134,7 @@ program.addCommand(buildOrgsCommand());
 // fabric projects
 // ---------------------------------------------------------------------------
 program.addCommand(buildProjectsCommand());
+program.addCommand(buildPublishingCommand());
 
 // ---------------------------------------------------------------------------
 // fabric repos

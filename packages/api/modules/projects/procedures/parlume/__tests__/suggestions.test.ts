@@ -125,9 +125,6 @@ describe("Parlume session suggestions", () => {
 		expect(mocks.canRead).toHaveBeenCalledWith({
 			projectId: "project",
 			userId: "inviter",
-			inviterId: "inviter",
-			inviteeEmails: ["dev@example.com"],
-			confidential: false,
 			attendeeUserIds: [],
 		});
 	});
@@ -163,9 +160,6 @@ describe("Parlume session suggestions", () => {
 		expect(mocks.canRead).toHaveBeenCalledWith({
 			projectId: "project",
 			userId: "reader",
-			inviterId: "inviter",
-			inviteeEmails: ["dev@example.com"],
-			confidential: false,
 			attendeeUserIds: [],
 		});
 	});

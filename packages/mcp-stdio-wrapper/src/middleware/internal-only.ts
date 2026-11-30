@@ -1,5 +1,19 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import type { MiddlewareHandler } from "hono";
+import type { HttpBindings } from "@hono/node-server";
+import type { Context, MiddlewareHandler } from "hono";
+import { formatLogEvent } from "../log-event";
+
+function logKeyRefusal(c: Context, reason: string): void {
+	const env: HttpBindings | undefined = c.env;
+	console.warn(
+		formatLogEvent("[MCP Key Refusal]", {
+			path: c.req.path,
+			reason,
+			remoteAddress: env?.incoming?.socket.remoteAddress,
+			clientSuppliedForwardedFor: c.req.header("x-forwarded-for"),
+		}),
+	);
+}
 
 /**
  * Hash both values to fixed-length digests for the timing-safe comparison.
@@ -21,7 +35,7 @@ export function internalOnlyMiddleware(
 		return async (c, next) => {
 			const providedKey = c.req.header("x-internal-api-key") ?? "";
 			if (!constantTimeEqual(providedKey, apiKey)) {
-				console.warn("[Internal-API-Key] Invalid or missing API key");
+				logKeyRefusal(c, providedKey ? "wrong_key" : "missing_key");
 				return c.json(
 					{
 						error: "Unauthorized",
@@ -36,17 +50,16 @@ export function internalOnlyMiddleware(
 	}
 
 	if (process.env.NODE_ENV === "production") {
-		console.error(
-			"[Internal-API-Key] MCP_WRAPPER_API_KEY is missing in production. Protected routes are unavailable.",
-		);
-		return async (c) =>
-			c.json(
+		return async (c) => {
+			logKeyRefusal(c, "no_production_key");
+			return c.json(
 				{
 					error: "Service unavailable",
 					message: "MCP STDIO wrapper is not configured",
 				},
 				503,
 			);
+		};
 	}
 
 	return (_c, next) => next();

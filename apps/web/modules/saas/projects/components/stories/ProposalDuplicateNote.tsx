@@ -3,7 +3,8 @@
 /**
  * "Possible duplicate" note on one inbox proposal item: what it may duplicate
  * (a roadmap ticket, another pending item, or a sibling in the same
- * proposal) and how similar it is. Advisory only; the reviewer still
+ * proposal) and how similar it is, with a recommendation when the pair
+ * supports one. Advisory only; the reviewer still
  * approves, moves to Rejected, or merges by choosing an Enrich target. A
  * matched inbox item, of another proposal or of this one, can be merged into
  * this item or moved to Rejected from here, as the manual create dialog
@@ -42,6 +43,7 @@ type Props = {
 	 * waits for the verifier, or the item is still to be compared. */
 	checking?: boolean;
 	itemTitle: string;
+	showRecommendations?: boolean;
 	projectId?: string;
 	organizationId?: string | null;
 	/** The open proposal, to tell a sibling item from another proposal's. */
@@ -62,6 +64,52 @@ const matchKey = (match: ProposalDuplicateMatch) =>
 	match.kind === "story"
 		? `story:${match.storyId}`
 		: `item:${match.proposalId}:${match.matchChangeIndex}`;
+
+function pendingMatchLabel(
+	match: ProposalDuplicateItemMatch,
+	proposalId?: string,
+) {
+	const summary = match.proposalSummary?.trim();
+	const proposal =
+		match.proposalId === proposalId
+			? "this proposal"
+			: summary
+				? `proposal “${summary}”`
+				: "the matched proposal";
+	return `item ${match.matchChangeIndex + 1} of ${proposal} (“${match.title}”)`;
+}
+
+function DuplicateRecommendation({
+	match,
+	itemTitle,
+	counterpart,
+}: {
+	match: ProposalDuplicateMatch;
+	itemTitle: string;
+	counterpart: string;
+}) {
+	const recommendation = match.recommendation;
+	if (!recommendation?.rationale.trim()) {
+		return null;
+	}
+
+	const current = `this item (“${itemTitle}”)`;
+	const retainCurrent = recommendation.foundation === "item";
+	const foundation = retainCurrent ? current : counterpart;
+	const source = retainCurrent ? counterpart : current;
+	const resolution =
+		recommendation.action === "retain"
+			? `Keep ${foundation}`
+			: `Merge ${source} into ${foundation}`;
+
+	return (
+		<div className="basis-full space-y-0.5 break-words">
+			<p className="font-medium">Suggested resolution</p>
+			<p>{resolution}</p>
+			<p className="text-muted-foreground">{recommendation.rationale}</p>
+		</div>
+	);
+}
 
 /**
  * One action on a matched inbox item, run at once and without a
@@ -149,6 +197,7 @@ function MatchedItemActionButton({
 function MatchedItemActions({
 	match,
 	itemTitle,
+	openLabel,
 	projectId,
 	organizationId,
 	proposalId,
@@ -159,6 +208,7 @@ function MatchedItemActions({
 }: {
 	match: ProposalDuplicateItemMatch;
 	itemTitle: string;
+	openLabel: string;
 	projectId?: string;
 	organizationId: string | null;
 	proposalId?: string;
@@ -176,7 +226,7 @@ function MatchedItemActions({
 					size="sm"
 					variant="ghost"
 					className="h-6 px-2 text-xs"
-					aria-label={`Open the proposal with ${match.title}`}
+					aria-label={openLabel}
 					onClick={() => onOpenProposal(match.proposalId)}
 				>
 					Open proposal
@@ -259,6 +309,7 @@ export function ProposalDuplicateNote({
 	matches,
 	checking = false,
 	itemTitle,
+	showRecommendations = true,
 	projectId,
 	organizationId = null,
 	proposalId,
@@ -275,10 +326,29 @@ export function ProposalDuplicateNote({
 	);
 	const hide = (match: ProposalDuplicateItemMatch) =>
 		setHiddenKeys((prev) => new Set(prev).add(matchKey(match)));
-	const visible = matches.filter((match) => !hiddenKeys.has(matchKey(match)));
-	if (visible.length === 0) {
+	const visibleMatches = matches
+		.filter((match) => !hiddenKeys.has(matchKey(match)))
+		.map((match) => ({
+			match,
+			label:
+				match.kind === "story"
+					? `${match.identifier} “${match.title}”`
+					: pendingMatchLabel(match, proposalId),
+		}));
+	if (visibleMatches.length === 0) {
 		return checking ? <StillCheckingNote className="mt-2" /> : null;
 	}
+	const labelCounts = new Map<string, number>();
+	for (const { label } of visibleMatches) {
+		labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
+	}
+	const visible = visibleMatches.map(({ match, label }, index) => ({
+		match,
+		label:
+			(labelCounts.get(label) ?? 0) > 1
+				? `${label}, match ${index + 1}`
+				: label,
+	}));
 	return (
 		<section
 			aria-labelledby={headingId}
@@ -295,7 +365,7 @@ export function ProposalDuplicateNote({
 				</span>
 			</p>
 			<ul className="space-y-1">
-				{visible.map((match) => (
+				{visible.map(({ match, label }) => (
 					<li
 						key={matchKey(match)}
 						className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1"
@@ -323,6 +393,13 @@ export function ProposalDuplicateNote({
 						<Badge variant="outline">
 							{similarityPercent(match.similarity)}% similar
 						</Badge>
+						{showRecommendations && (
+							<DuplicateRecommendation
+								match={match}
+								itemTitle={itemTitle}
+								counterpart={label}
+							/>
+						)}
 						{match.kind === "story" ? (
 							<>
 								{projectId && (
@@ -365,6 +442,7 @@ export function ProposalDuplicateNote({
 							<MatchedItemActions
 								match={match}
 								itemTitle={itemTitle}
+								openLabel={`Open the proposal with ${label}`}
 								projectId={projectId}
 								organizationId={organizationId}
 								proposalId={proposalId}

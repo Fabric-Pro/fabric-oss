@@ -41,6 +41,10 @@ import {
 	executeConnectedServerTool,
 	getAggregatedTools,
 } from "../tool-aggregator";
+import {
+	crossProjectDraftGenerateTool,
+	crossProjectDraftListTool,
+} from "../tools/cross-project-draft-policy";
 import type { GatewaySession } from "../types";
 
 function session(n: string): GatewaySession {
@@ -294,6 +298,37 @@ describe("an unchanged mapping inside the cache lifetime", () => {
 			userId: s.userId,
 			organizationId: s.organizationId,
 		});
+	});
+
+	it("keeps each credential's draft tool visibility on a shared cache entry", async () => {
+		const s = session("draft-scope");
+		const allScopes = { ...s, scopes: ["*"] };
+		const projectRead = { ...s, scopes: ["projects:read"] };
+		setRows([connection("config-a", "Alpha", "one")]);
+
+		const first = await getAggregatedTools(allScopes);
+		const limited = await getAggregatedTools(projectRead);
+		const basic = await getAggregatedTools(s);
+		expect(toolNames(first.tools)).toEqual(
+			expect.arrayContaining([
+				crossProjectDraftListTool,
+				crossProjectDraftGenerateTool,
+			]),
+		);
+		expect(toolNames(limited.tools)).toContain(crossProjectDraftListTool);
+		expect(toolNames(limited.tools)).not.toContain(
+			crossProjectDraftGenerateTool,
+		);
+		expect(toolNames(basic.tools)).not.toContain(crossProjectDraftListTool);
+		expect(toolNames(basic.tools)).not.toContain(
+			crossProjectDraftGenerateTool,
+		);
+		expect((await getAggregatedTools(allScopes)).tools).toBe(first.tools);
+		expect((await getAggregatedTools(projectRead)).tools).toBe(
+			limited.tools,
+		);
+		expect((await getAggregatedTools(s)).tools).toBe(basic.tools);
+		expect(mocks.listMcpConfigsForTenant).toHaveBeenCalledOnce();
 	});
 });
 

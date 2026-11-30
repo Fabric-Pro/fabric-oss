@@ -294,6 +294,9 @@ describe("ParlumePage live session", () => {
 		).toHaveTextContent("Fabric Agent — this project");
 		expect(
 			definitions.getByText("Mode").nextElementSibling,
+		).toHaveTextContent(/^Voice$/);
+		expect(
+			definitions.getByText("Changes").nextElementSibling,
 		).toHaveTextContent(/^Actions$/);
 		await waitFor(() =>
 			expect(
@@ -343,6 +346,37 @@ describe("ParlumePage live session", () => {
 			await within(live).findByText("P2 · Completed, P6 · Dismissed"),
 		).toBeInTheDocument();
 		expect(within(live).queryByText(/waits for a member/)).toBeNull();
+	});
+
+	it("shows a notes-only session as taking notes, with no changes choice and no speech controls", async () => {
+		mocks.listSessions.mockResolvedValue(
+			sessionsPage([liveSession({ mode: "NOTES" })]),
+		);
+		showPage();
+
+		const live = (
+			await screen.findByRole("heading", { name: "Live in meeting" })
+		).closest("div[class*=rounded]") as HTMLElement;
+		const card = within(live);
+		expect(card.getByText("Mode").nextElementSibling).toHaveTextContent(
+			/^Notes only$/,
+		);
+		expect(card.queryByText("Changes")).toBeNull();
+		expect(card.getByText("Taking notes")).toBeInTheDocument();
+		expect(
+			await card.findByText(
+				"Parlume keeps the transcript and writes notes when the meeting ends.",
+			),
+		).toBeInTheDocument();
+		expect(
+			card.queryByRole("button", { name: "Stop speaking" }),
+		).toBeNull();
+		expect(
+			card.queryByRole("button", { name: "Continue reading" }),
+		).toBeNull();
+		expect(
+			card.getByRole("button", { name: "Pause listening" }),
+		).toBeInTheDocument();
 	});
 
 	it("invites any attendee to ask while nothing has been asked yet", async () => {

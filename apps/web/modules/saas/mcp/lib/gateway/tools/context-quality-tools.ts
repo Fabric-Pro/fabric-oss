@@ -40,7 +40,9 @@ const compareRunsSchema = scope.extend({
 
 /** MCP already supplies the schema dialect; retain every validation keyword. */
 function toolInputSchema(schema: z.ZodType) {
-	const { $schema: _dialect, ...inputSchema } = z.toJSONSchema(schema);
+	const { $schema: _dialect, ...inputSchema } = z.toJSONSchema(schema, {
+		io: "input",
+	});
 	return inputSchema;
 }
 

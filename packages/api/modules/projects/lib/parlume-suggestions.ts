@@ -21,6 +21,7 @@ import {
 	findPriorSeriesTranscripts,
 	readTextItems,
 } from "@repo/temporal/prior-series-transcripts";
+import { parlumeModeAllows } from "@repo/utils/parlume-mode";
 import {
 	PARLUME_SUGGESTION_FALLBACK_BODY,
 	PARLUME_SUGGESTION_PROMPT_AGENT_KEY,
@@ -482,6 +483,7 @@ export async function suggestParlumeMeetingContribution(input: {
 			projectId: true,
 			organizationId: true,
 			userId: true,
+			mode: true,
 			suggestionsEnabled: true,
 			suggestionAudience: true,
 			linkedMeetingId: true,
@@ -491,6 +493,7 @@ export async function suggestParlumeMeetingContribution(input: {
 	});
 	if (
 		!session?.suggestionsEnabled ||
+		!parlumeModeAllows(session.mode, "suggestions") ||
 		!(await hasProjectAccess(
 			session.projectId,
 			session.userId,

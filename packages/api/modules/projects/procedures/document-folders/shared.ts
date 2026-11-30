@@ -7,6 +7,7 @@ import {
 } from "@repo/database";
 import {
 	type DocumentFolderConnection,
+	type DocumentFolderDriveAdapter,
 	documentFolderDriveAdapter,
 } from "@repo/integrations/document-folders";
 import {
@@ -20,13 +21,14 @@ import { withCorrelationMemo } from "../../../../lib/temporal-correlation";
 import { assertCloudDriveFoldersEnabled } from "../../lib/cloud-drive-folders-feature";
 
 /**
- * OneDrive, SharePoint and Google Drive document folders (Fizzy #2808).
+ * OneDrive, SharePoint, Google Drive and Dropbox document folders (Fizzy
+ * #2808).
  *
  * Every procedure loads the project row, refuses an input organization that
  * is not the project's, and answers NOT_FOUND while the feature is off for
  * the project's organization. A folder is browsed and connected with the
- * caller's own Microsoft or Google Drive connection, and is read with it
- * from then on.
+ * caller's own Microsoft, Google Drive or Dropbox connection, and is read
+ * with it from then on.
  */
 
 export const LOG = "[DocumentFolders]";
@@ -35,10 +37,13 @@ const MICROSOFT_NOT_CONNECTED =
 	"Connect your Microsoft account in Settings → Integrations to choose OneDrive or SharePoint folders.";
 
 const GOOGLE_DRIVE_NOT_CONNECTED =
-	"Connect your Google Drive account in Settings → Integrations to choose Google Drive folders.";
+	"Connect your Google Drive account to choose Google Drive folders.";
+
+const DROPBOX_NOT_CONNECTED =
+	"Connect your Dropbox account to choose Dropbox folders.";
 
 const GOOGLE_DRIVE_RECONNECT_REQUIRED =
-	"Reconnect your Google Drive account in Settings → Integrations to give Fabric read access to your folders.";
+	"Reconnect your Google Drive account to give Fabric read access to your folders.";
 
 export const projectInput = z.object({
 	projectId: z.string(),
@@ -47,10 +52,11 @@ export const projectInput = z.object({
 
 /**
  * Which drive a browse or connect reads: Microsoft (OneDrive and SharePoint,
- * told apart by Graph) or Google Drive. Left out, Microsoft, as before.
+ * told apart by Graph), Google Drive or Dropbox. Left out, Microsoft, as
+ * before.
  */
 export const folderSourceInput = z
-	.enum(["microsoft", "googledrive"])
+	.enum(["microsoft", "googledrive", "dropbox"])
 	.default("microsoft");
 
 /**
@@ -207,11 +213,17 @@ export async function googleDriveReader(
 }
 
 /**
- * One Google Drive read as the caller. A connection that can no longer be
- * used becomes the connect prompt; any other thrown failure a fixed
- * try-again, so Google's own error text never reaches the client.
+ * One drive read as the caller. A connection that can no longer be used
+ * becomes the connect prompt; any other thrown failure a fixed try-again, so
+ * the drive's own error text never reaches the client.
  */
-export async function readGoogleDrive<T>(
+async function readDrive<T>(
+	drive: {
+		adapter: () => DocumentFolderDriveAdapter;
+		label: string;
+		notConnected: () => ORPCError<string, unknown>;
+		unreachable: () => ORPCError<string, unknown>;
+	},
 	what: string,
 	read: () => Promise<T>,
 ): Promise<T> {
@@ -219,18 +231,88 @@ export async function readGoogleDrive<T>(
 		return await read();
 	} catch (error) {
 		if (
-			googleDrive().isNotConnectedError(
-				error instanceof Error ? error.message : String(error),
-			)
+			drive
+				.adapter()
+				.isNotConnectedError(
+					error instanceof Error ? error.message : String(error),
+				)
 		) {
-			throw googleDriveNotConnected();
+			throw drive.notConnected();
 		}
-		logger.warn(`${LOG} Google Drive read failed`, {
+		logger.warn(`${LOG} ${drive.label} read failed`, {
 			what,
 			errorName: error instanceof Error ? error.name : typeof error,
 		});
-		throw googleDriveUnreachable();
+		throw drive.unreachable();
 	}
+}
+
+/** One Google Drive read as the caller, as `readDrive` describes. */
+export function readGoogleDrive<T>(
+	what: string,
+	read: () => Promise<T>,
+): Promise<T> {
+	return readDrive(
+		{
+			adapter: googleDrive,
+			label: "Google Drive",
+			notConnected: googleDriveNotConnected,
+			unreachable: googleDriveUnreachable,
+		},
+		what,
+		read,
+	);
+}
+
+export function dropboxNotConnected(): ORPCError<string, unknown> {
+	return new ORPCError("PRECONDITION_FAILED", {
+		message: DROPBOX_NOT_CONNECTED,
+		data: { code: "DROPBOX_NOT_CONNECTED" },
+	});
+}
+
+export function dropboxUnreachable(): ORPCError<string, unknown> {
+	return new ORPCError("BAD_GATEWAY", {
+		message: "Dropbox could not be reached. Try again in a moment.",
+	});
+}
+
+export const dropbox = () => documentFolderDriveAdapter("dropbox");
+
+/**
+ * The caller's own Dropbox connection, never one shared with the
+ * organization. Dropbox has no scope check to fail: a token without the read
+ * scopes is refused with a 401, which reads as the connect prompt.
+ */
+export async function dropboxReader(
+	userId: string,
+	organizationId: string,
+): Promise<DocumentFolderConnection> {
+	const resolved = await dropbox().resolveOwnConnection({
+		userId,
+		organizationId,
+	});
+	if (resolved.status !== "connected") {
+		throw dropboxNotConnected();
+	}
+	return resolved.connection;
+}
+
+/** One Dropbox read as the caller, as `readDrive` describes. */
+export function readDropbox<T>(
+	what: string,
+	read: () => Promise<T>,
+): Promise<T> {
+	return readDrive(
+		{
+			adapter: dropbox,
+			label: "Dropbox",
+			notConnected: dropboxNotConnected,
+			unreachable: dropboxUnreachable,
+		},
+		what,
+		read,
+	);
 }
 
 /**

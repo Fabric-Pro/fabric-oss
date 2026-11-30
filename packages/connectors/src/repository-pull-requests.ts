@@ -10,6 +10,74 @@ import {
 
 const PAGE_SIZE = 30;
 
+interface GitHubPullRequestMerge {
+	pullRequestNumber: number;
+	pullRequestUrl: string;
+	baseBranch: string;
+	mergeCommitSha: string;
+	mergedAt: string;
+}
+
+/** An exact PR read. Body URLs and head-repository identities never select the target. */
+export async function readGitHubPullRequestMerge(
+	input: Omit<RepositoryApiInput, "provider"> & { pullRequestNumber: number },
+): Promise<
+	| { ok: true; merge: GitHubPullRequestMerge | null }
+	| { ok: false; outcome: RepositoryFailure }
+> {
+	if (
+		!Number.isSafeInteger(input.pullRequestNumber) ||
+		input.pullRequestNumber < 1
+	) {
+		return { ok: false, outcome: "unreachable" };
+	}
+	const target = repositoryApiTarget({ ...input, provider: "GITHUB" });
+	if (!target) {
+		return { ok: false, outcome: "unreachable" };
+	}
+	const answer = await getRepositoryJson(
+		target,
+		`/pulls/${input.pullRequestNumber}`,
+	);
+	if (!answer.ok) {
+		return answer;
+	}
+	const pr = answer.data;
+	if (!isRecord(pr) || pr.number !== input.pullRequestNumber) {
+		return { ok: false, outcome: "unreachable" };
+	}
+	if (pr.merged !== true) {
+		return { ok: true, merge: null };
+	}
+	const base = isRecord(pr.base) ? pr.base : null;
+	const repository = base && isRecord(base.repo) ? base.repo : null;
+	const fullName = repository ? stringField(repository, "full_name") : null;
+	const baseBranch = base ? stringField(base, "ref") : null;
+	const mergedAt = stringField(pr, "merged_at");
+	const mergeCommitSha = stringField(pr, "merge_commit_sha");
+	if (
+		fullName?.toLowerCase() !==
+			`${input.owner}/${input.repo}`.toLowerCase() ||
+		!baseBranch ||
+		!mergedAt ||
+		!Number.isFinite(Date.parse(mergedAt)) ||
+		!mergeCommitSha ||
+		!/^[a-f0-9]{40,64}$/i.test(mergeCommitSha)
+	) {
+		return { ok: false, outcome: "unreachable" };
+	}
+	return {
+		ok: true,
+		merge: {
+			pullRequestNumber: input.pullRequestNumber,
+			pullRequestUrl: target.pullRequestUrl(input.pullRequestNumber),
+			baseBranch,
+			mergedAt,
+			mergeCommitSha,
+		},
+	};
+}
+
 export type RepositoryPullRequest = {
 	number: number;
 	title: string;
@@ -51,6 +119,8 @@ export async function listRepositoryPullRequests(
 		case "AZURE_DEVOPS":
 			suffix = `/pullrequests?${new URLSearchParams({ "searchCriteria.status": "active", "searchCriteria.targetRefName": `refs/heads/${input.branch}`, $top: String(PAGE_SIZE), $skip: String((input.page - 1) * PAGE_SIZE), "api-version": AZURE_DEVOPS_API_VERSION })}`;
 			break;
+		case "BITBUCKET":
+			return { ok: false, outcome: "unreachable" };
 		default: {
 			const unreachable: never = input.provider;
 			return unreachable;

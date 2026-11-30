@@ -133,3 +133,60 @@ export async function savePastedGitHubToken(input: {
 	});
 	return { outcome: "created", credential };
 }
+
+/**
+ * An Azure DevOps PAT pasted into a repository form, saved as the caller's
+ * private `PAT` credential. The caller has already read the repository with
+ * it. Azure DevOps names no account a repository-scoped PAT can read, so the
+ * credential is saved without one (as the credential manager's own form does)
+ * and nothing is matched against earlier saves: reusing one is choosing it.
+ */
+export async function savePastedAzureDevOpsToken(input: {
+	actor: CredentialActor;
+	user: { id: string; email?: string | null; name?: string | null };
+	token: string;
+	/** The Azure DevOps organization the token was read against. */
+	azureOrganization: string;
+	label?: string;
+}): Promise<CredentialMetadata> {
+	const label =
+		input.label?.trim() ||
+		`Azure DevOps token · ${input.azureOrganization}`;
+	return db.$transaction(async (tx) => {
+		const created = await createCredential(
+			{
+				organizationId: input.actor.organizationId,
+				userId: input.actor.userId,
+				sharing: "PRIVATE",
+				provider: "AZURE_DEVOPS",
+				kind: "PAT",
+				principal: "USER",
+				label,
+				origin: DEFAULT_PROVIDER_ORIGIN.AZURE_DEVOPS as string,
+				externalAccountId: null,
+				externalAccountLogin: null,
+				// The shape `resolveCredential` reads.
+				secret: { token: input.token },
+				createdByUserId: input.user.id,
+			},
+			tx,
+		);
+		await recordAuditTx(tx, {
+			action: "account.credential.created",
+			actor: {
+				type: "user",
+				userId: input.user.id,
+				emailSnapshot: input.user.email,
+				nameSnapshot: input.user.name,
+			},
+			organizationId: input.actor.organizationId,
+			resource: {
+				type: "credential",
+				id: created.id,
+				name: created.label,
+			},
+			metadata: credentialAuditMetadata(created, { source: "pasted" }),
+		});
+		return created;
+	});
+}

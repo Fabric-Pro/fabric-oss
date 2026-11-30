@@ -1,13 +1,13 @@
 # Document Folders
 
-How a project editor connects OneDrive, SharePoint and Google Drive folders whose files Fabric imports as project context, how each read keeps them in step with the drive, who sees what, and how to roll the feature out.
+How a project editor connects OneDrive, SharePoint, Google Drive and Dropbox folders whose files Fabric imports as project context, how each read keeps them in step with the drive, who sees what, and how to roll the feature out.
 
 - **Audience**: Developers extending document folders or project context ingestion; operators enabling the feature for an organization
 - **Owner**: Projects / Platform team
 
 ## What it is
 
-A project editor (`PROJECT_UPDATE` on the project, with their own Microsoft or Google Drive connection) picks folders from their own OneDrive, from SharePoint document libraries, or from Google Drive (My Drive and shared drives) on the project's **Context** tab, and may give each a description of up to 500 characters. Fabric imports the supported files in each folder and its subfolders as ordinary project context, re-reads the folders every 30 minutes and on demand, and follows the drive: new files are imported, renamed and moved files keep their context, edited files are imported again, and files that leave the folder are removed from context. The folder's description reaches the model as the source guidance of its files. The terms are defined in [CONCEPTS.md](../../CONCEPTS.md): Document folder, Format vocabulary.
+A project editor (`PROJECT_UPDATE` on the project, with their own Microsoft, Google Drive or Dropbox connection) picks folders from their own OneDrive, from SharePoint document libraries, from Google Drive (My Drive and shared drives), or from their Dropbox (including a team space) on the project's **Context** tab, and may give each a description of up to 500 characters. Fabric imports the supported files in each folder and its subfolders as ordinary project context, re-reads the folders every 30 minutes and on demand, and follows the drive: new files are imported, renamed and moved files keep their context, edited files are imported again, and files that leave the folder are removed from context. The folder's description reaches the model as the source guidance of its files. The terms are defined in [CONCEPTS.md](../../CONCEPTS.md): Document folder, Format vocabulary.
 
 The SharePoint side of the picker finds sites by search and by the sites the person follows, then lists each site's document libraries, then their folders. When `/sites` answers with any 4xx, as it does for a personal Microsoft account, the picker says SharePoint is not available for the account. Files shared with the person from other drives are not browsable.
 
@@ -26,7 +26,7 @@ A transcript folder connect is refused the same way when it overlaps a document 
 | Tables | `ProjectDocumentFolder`, `ProjectDocumentFolderFile` in `packages/database/prisma/schema.prisma` |
 | Queries | `packages/database/prisma/queries/projects/document-folders/` (connect, list, reconciliation, removals, imports, read lifecycle) |
 | Guidance inheritance | `packages/database/prisma/queries/projects/folder-guidance.ts` |
-| Drive adapters | `packages/integrations/src/document-folders/` picks the adapter by the folder's `provider`; Graph helpers in `packages/integrations/src/microsoft/drive-folder.ts`, Drive API v3 helpers in `packages/integrations/src/google/drive-folder.ts`, the Google token helper in `packages/integrations/src/google/token.ts` |
+| Drive adapters | `packages/integrations/src/document-folders/` picks the adapter by the folder's `provider`; Graph helpers in `packages/integrations/src/microsoft/drive-folder.ts`, Drive API v3 helpers in `packages/integrations/src/google/drive-folder.ts`, the Google token helper in `packages/integrations/src/google/token.ts`, Dropbox helpers in `packages/integrations/src/dropbox/drive-folder.ts` and its token helper in `packages/integrations/src/dropbox/token.ts` |
 | API | `projects.documentFolders.*` in `packages/api/modules/projects/procedures/document-folders/`; the flag gate in `packages/api/modules/projects/lib/cloud-drive-folders-feature.ts`; refusal messages in `packages/api/modules/projects/lib/folder-connect-refusal.ts` |
 | Sync | `packages/temporal/src/workflows/document-folder-sync.ts`, `packages/temporal/src/activities/document-folder-sync.ts` |
 | Context tab | `apps/web/modules/saas/projects/components/document-folders/` (picker, folder cards, file list) |
@@ -35,7 +35,7 @@ A transcript folder connect is refused the same way when it overlaps a document 
 
 Both tables carry a NOT NULL `organizationId`, use the `user_owned` RLS policy like transcript folders, and are registered with the tenant extension by `projectId`. Every procedure loads the project row, refuses an input organization that is not the project's, and answers NOT_FOUND while the flag is off for the project's organization. Listing takes `PROJECT_READ`; every other procedure takes `PROJECT_UPDATE`.
 
-A folder is read only with its **reader's** own Microsoft or Google Drive connection, never one shared with the organization. The reader is the person who last connected or reconnected it. Before every read, removal lookup and import, the sync checks again that the project has an organization, that it is the folder's, that the flag is on for it, and that the reader may still add context to the project. The organization always comes from the project row; the one in the workflow input is only a hint. Microsoft scopes stay read-only: the connection already holds `Files.Read.All` and `Sites.Read.All`, so connecting needs no new consent.
+A folder is read only with its **reader's** own Microsoft, Google Drive or Dropbox connection, never one shared with the organization. The reader is the person who last connected or reconnected it. Before every read, removal lookup and import, the sync checks again that the project has an organization, that it is the folder's, that the flag is on for it, and that the reader may still add context to the project. The organization always comes from the project row; the one in the workflow input is only a hint. Microsoft scopes stay read-only: the connection already holds `Files.Read.All` and `Sites.Read.All`, so connecting needs no new consent.
 
 Connecting, reconnecting, editing the description, confirming held removals and disconnecting each write an audit row (`project.document_folder.*`). The description's text never goes into the audit row.
 
@@ -51,7 +51,7 @@ Connecting, reconnecting, editing the description, confirming held removals and 
 
 A file the vocabulary does not admit is recorded as skipped (unsupported). One over its type's limit, by the listed size or by the downloaded size, is skipped as too big; a download is cut off at the largest limit, so an oversized file is never held whole. Items that are neither a file nor a folder, such as shortcuts to another drive, are skipped by the listing.
 
-Each imported file becomes a `ProjectContext` of the type the vocabulary assigns (FILE, DOCUMENT, SPREADSHEET or IMAGE), never INTEGRATION. Its `metadata.provider` is `onedrive-documents` or `sharepoint-documents`, apart from the transcript folders' `onedrive-folder`, and its metadata also holds the folder id, the drive item id and the file's path below the folder. The context belongs to the reader. It is processed by `projectContextProcessingWorkflow` as a child with the id `project-context-processing-{contextId}`.
+Each imported file becomes a `ProjectContext` of the type the vocabulary assigns (FILE, DOCUMENT, SPREADSHEET or IMAGE), never INTEGRATION. Its `metadata.provider` is `onedrive-documents`, `sharepoint-documents`, `googledrive-documents` or `dropbox-documents`, apart from the transcript folders' `onedrive-folder`, and its metadata also holds the folder id, the drive item id and the file's path below the folder. The context belongs to the reader. It is processed by `projectContextProcessingWorkflow` as a child with the id `project-context-processing-{contextId}`.
 
 ## How files stay in step
 
@@ -135,7 +135,7 @@ The readers that apply it are `getRetrievableContextById`, semantic search hydra
 
 Google Drive folders follow every rule above. Only the way the drive is read differs.
 
-- **Connection.** The reader's own `GOOGLE_DRIVE` workflow integration, the one the Google Docs tab uses. Its OAuth already asks for `drive.readonly`, so connecting needs no new consent. A connection whose stored grant lacks `drive.readonly` would list folders as empty, so it is refused up front: the picker asks to reconnect Google (`GOOGLE_DRIVE_RECONNECT_REQUIRED`) and a connected folder shows `RECONNECT`.
+- **Connection.** The reader's own `GOOGLE_DRIVE` workflow integration, the one the Google Docs tab uses. Its OAuth already asks for `drive.readonly`, so connecting needs no new consent. The **Google Drive** card under Connections is the knowledge connector, a separate `DataConnection`: a person connected there still connects Google from the folder picker. While the Google OAuth client is in testing, only its listed test users can complete that consent. A connection whose stored grant lacks `drive.readonly` would list folders as empty, so it is refused up front: the picker asks to reconnect Google (`GOOGLE_DRIVE_RECONNECT_REQUIRED`) and a connected folder shows `RECONNECT`.
 - **Places.** My Drive and the shared drives the reader belongs to. Folders shared with the reader ("Shared with me") are not offered, and shortcuts inside a folder are neither followed nor listed. A My Drive folder's drive id is the connecting reader's My Drive root id; a shared drive's is the drive id.
 - **Native files.** Google Docs, Sheets and Slides are exported as DOCX, XLSX and PDF and typed as those formats. Google refuses an export over 10 MB, which is skipped as too big. Forms, Sites and other Google types without an export are not listed.
 - **Versions.** A binary file's version is its `md5Checksum`, so a rename does not import it again. A native file has no checksum and uses Drive's `version`, which also moves on some metadata changes; the seen-twice rule bounds that to one extra import.
@@ -144,6 +144,20 @@ Google Drive folders follow every rule above. Only the way the drive is read dif
 - **Removal lookup.** A file missing from two complete listings is looked up with `files.get` and its parents walked towards the folder. Gone means a 404 or `trashed`; outside means the walk reached a drive root, a parent the reader cannot see, another drive, or more than 5 levels without meeting the folder. A 403, 429 or 5xx removes nothing.
 - **Reconnect.** Any editor who can open the folder in Google Drive may reconnect it; the stored drive and item ids stay. One who cannot is refused before anything changes (`GOOGLE_DRIVE_FOLDER_UNREADABLE`). A reader who cannot open the folder's parents keeps the stored path and ancestor ids.
 - **Errors.** Google reports rate limits as a 403 with a reason as well as a 429; both read as throttling, a daily limit with an hour's wait. Other 403s mean no access. The access token is only ever sent to `www.googleapis.com`; a download redirect is followed by hand without it.
+
+## Dropbox
+
+Dropbox folders follow every rule above. Only the way the drive is read differs.
+
+- **Connection.** The reader's own `DROPBOX` workflow integration, written by the Dropbox sign-in with `files.metadata.read` and `files.content.read`. It is personal-only: it is never shared with the organization or resolved for another member. The knowledge connector's Dropbox data connection is a separate, organization-level record and is never read for folders. A sign-in started from a folder picker writes only the person's own integration and leaves the organization's data connections as they are; this holds for the Microsoft and Google pickers too. A token without the read scopes is refused by Dropbox with a 401, which shows as `RECONNECT`, so there is no separate scope check.
+- **Drive.** A folder's drive id is the reader's root namespace (`root_info.root_namespace_id`). Every files request sends it as `Dropbox-API-Path-Root` in root mode, so paths are relative to the root for personal and team-space accounts alike, and team folders are reachable. When the reader's root changes (they join or leave a team), Dropbox answers 422 and the folder shows `NO_ACCESS`: another editor with the same root may reconnect it, or it has to be disconnected and connected again. Disconnecting keeps the imported files.
+- **Places.** The picker opens at the root and lists its folders. The root itself cannot be connected, since Dropbox reports no metadata for it.
+- **Not downloadable.** Paper docs and other files Dropbox will not hand over (`is_downloadable: false`, `unsupported_file`, `restricted_content`) are skipped with `NOT_DOWNLOADABLE` and tried again only on a new version. Dropbox sends no MIME type, so files are typed by name.
+- **Versions.** A file's version is its `content_hash`, so a rename or move does not import it again.
+- **Overlap.** Dropbox paths are unique within a root regardless of case, so the path check decides, as for OneDrive. A shared folder mounted in two members' personal Dropboxes sits under two different roots and is not recognised as the same folder.
+- **Tree.** Each folder is listed on its own with `files/list_folder` and `list_folder/continue`, so the depth cap stays the folder's scope. A recursive listing would count items below the depth cap against the scan cap.
+- **Removal lookup.** A file missing from two complete listings is looked up by id with `files/get_metadata`, and its `path_lower` is compared, by segment, with the folder's current one. Gone means `path/not_found`; outside means a path elsewhere, deeper than 5 levels, or none. A 429, 5xx or other failure removes nothing.
+- **Errors.** Any 401 needs a reconnect. A 409 `path/not_found` or wrong item type reads as gone, `restricted_content` and 422 as no access, and 429 as throttling with Dropbox's wait. The access token is only ever sent to `api.dropboxapi.com` and `content.dropboxapi.com`, and a download that answers with a redirect is refused.
 
 ## Microsoft Graph notes
 
@@ -163,4 +177,9 @@ The feature is behind one org-scopable flag, `CLOUD_DRIVE_FOLDERS` (`FABRIC_FEAT
 2. Roll out the web deployment and the Temporal worker, and wait until a worker that registers `documentFolderSyncWorkflow` is live.
 3. Only then enable `CLOUD_DRIVE_FOLDERS` for an organization through the admin organization override (`admin.featureFlags.setForOrg`), so the web tier and the worker read the same value.
 
-The Temporal worker refreshes Google access tokens itself, so it needs `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in its environment, as it has `MICROSOFT_GRAPH_CLIENT_ID` and `MICROSOFT_GRAPH_CLIENT_SECRET`. Without them a Google folder turns to `RECONNECT` about an hour after the last time someone used the picker. The Google OAuth client must also be published (not in Testing), or its refresh tokens expire after seven days.
+The Temporal worker refreshes Google access tokens itself, so it needs `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in its environment, as it has `MICROSOFT_GRAPH_CLIENT_ID` and `MICROSOFT_GRAPH_CLIENT_SECRET`. The Azure deployment maps them from the `google-client-id` and `google-client-secret` Key Vault secrets, so both secrets must exist in every environment's vault, with the value `placeholder` where no Google client is configured. A placeholder counts as unset, and the organization's `GOOGLE_DRIVE_OAUTH_APP` credentials apply instead. Without them a Google folder turns to `RECONNECT` about an hour after the last time someone used the picker. The Google OAuth client must also be published (not in Testing), or its refresh tokens expire after seven days.
+
+Dropbox folders need two more things before the flag is turned on for anyone who connects Dropbox:
+
+- The migration that adds `DROPBOX` to the workflow integration providers runs before the web tier and the worker roll out.
+- The worker refreshes Dropbox access tokens, which last about four hours, itself. It needs `DROPBOX_CLIENT_ID` and `DROPBOX_CLIENT_SECRET` in its environment, or the organization's own `DROPBOX_OAUTH_APP` app credentials. Without either, every Dropbox folder turns to `RECONNECT` about four hours after it was connected.

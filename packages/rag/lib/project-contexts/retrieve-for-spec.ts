@@ -15,17 +15,23 @@ import { getEmbeddingRAGProviderConfig } from "@repo/ai";
 import { AI_CALL_PURPOSES } from "@repo/ai/lib/call-purpose";
 import { runWithAiCallPurpose } from "@repo/ai/lib/call-purpose-context";
 import {
+	db,
 	fetchCredentialsByIdInTenant,
+	formatRepositoryOverview,
+	getProjectUnhealthyRepos,
 	getRetrievableContextById,
 	loadProjectDatabricksKnowledgeBinding,
 	withInheritedSourceGuidance,
 } from "@repo/database";
 import { logger } from "@repo/logs";
+import { hasPermission, Permissions } from "@repo/permissions";
 import { isProjectDatabricksKnowledgeEnabled } from "@repo/utils/feature-flag";
 import { chunkText } from "../chunking";
+import { resolveEffectiveProjectPermissions } from "../context-quality/project-access";
 import { generateEmbeddings } from "../embedding";
 import { generateSparseVector } from "../embedding/sparse";
-import type { RetrievedContext } from "./retrieval";
+import { searchProjectCodeIndex } from "./code-search";
+import { enrichContextsWithRoleTags, type RetrievedContext } from "./retrieval";
 import { withoutConfidentialTranscripts } from "./search-hits";
 import { searchSimilarProjectContexts } from "./store";
 import { applyContextSummary } from "./summary-injection";
@@ -89,6 +95,13 @@ export interface RetrieveForSpecOptions {
 	 * path — retrieves exactly as before.
 	 */
 	unseenQuota?: { since: Date; slots: number };
+	/**
+	 * Opt in to querying the project's AST-aware repository code index
+	 * alongside project contexts. Defaults off so callers that only expect
+	 * non-code knowledge (such as v1 knowledge search) keep their exact
+	 * behavior; Update Full Spec enables it.
+	 */
+	includeRepositoryCode?: boolean;
 }
 
 /**
@@ -175,6 +188,258 @@ const DATABRICKS_RELATIVE_SCORE_FLOOR = 0.5;
  * hits compete on score for at most ⌊topK/3⌋ slots.
  */
 const DATABRICKS_SHARE_DIVISOR = 3;
+
+/**
+ * Cap on the recovered code chunks share of the final merged topK.
+ * Prevents code hits from crowding out PRDs, architecture decisions,
+ * and customer transcripts during spec updates.
+ */
+const CODE_SHARE_DIVISOR = 2;
+
+/**
+ * Indexed code is repository content, so only a caller with REPOSITORY_READ
+ * receives it, as on the code-search route. Viewers and Commenters lack it.
+ */
+async function mayReadRepositoryCode(
+	projectId: string,
+	userId: string,
+): Promise<boolean> {
+	const access = await resolveEffectiveProjectPermissions(projectId, userId);
+	return (
+		access !== null &&
+		hasPermission(access.permissions, Permissions.REPOSITORY_READ)
+	);
+}
+
+export async function listUnreadableCodebasesForSpec(
+	projectId: string,
+	userId: string,
+): Promise<
+	Array<{ repository: string; roleTag: string | null; status: string }>
+> {
+	try {
+		if (!(await mayReadRepositoryCode(projectId, userId))) {
+			return [];
+		}
+		const ragSettings = await db.projectRagSettings.findUnique({
+			where: { projectId },
+			select: { codeSearchMode: true },
+		});
+		if (ragSettings?.codeSearchMode !== "RAG") {
+			return [];
+		}
+		const unhealthy = await getProjectUnhealthyRepos(projectId);
+		return unhealthy.map((r) => ({
+			repository: `${r.repositoryOwner}/${r.repositoryName}`,
+			roleTag: r.roleTag,
+			status: r.status,
+		}));
+	} catch (error) {
+		logger.warn(
+			`[SpecRetrieval] Unreadable-codebase lookup failed for project=${projectId}: ${error instanceof Error ? error.message : String(error)}`,
+		);
+		return [];
+	}
+}
+
+export async function listCodebaseOverviewForSpec(
+	projectId: string,
+	userId: string,
+): Promise<string> {
+	try {
+		if (!(await mayReadRepositoryCode(projectId, userId))) {
+			return "";
+		}
+		const integrations = await db.projectRepositoryIntegration.findMany({
+			where: {
+				projectId,
+				status: "ACTIVE",
+				includedInCodeSearch: true,
+			},
+			select: {
+				repositoryOwner: true,
+				repositoryName: true,
+				roleTag: true,
+				description: true,
+			},
+			orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+		});
+		return formatRepositoryOverview(
+			integrations.map((r) => ({
+				label: `${r.repositoryOwner}/${r.repositoryName}`,
+				roleTag: r.roleTag,
+				description: r.description,
+			})),
+		);
+	} catch (error) {
+		logger.warn(
+			`[SpecRetrieval] Codebase overview lookup failed for project=${projectId}: ${error instanceof Error ? error.message : String(error)}`,
+		);
+		return "";
+	}
+}
+
+/**
+ * Search the project's AST-aware code index for spec-relevant implementation
+ * excerpts, enforcing:
+ * 1. Caller permission (`REPOSITORY_READ`) — Viewers and Commenters get `[]`.
+ * 2. Repository code-search opt-in (`includedInCodeSearch`) — repositories
+ *    switched off by an admin are excluded.
+ * 3. Fair per-repository quota and overall 50% cap (`⌊topK / CODE_SHARE_DIVISOR⌋`)
+ *    so code never crowds out PRDs, decisions, or transcripts, and no single
+ *    repository starves sibling codebases.
+ *
+ * Best-effort: fails closed to `[]` on unexpected errors so non-code spec
+ * retrieval continues unaffected.
+ */
+async function retrieveCodeIndexContextsForSpec(params: {
+	projectId: string;
+	userId: string;
+	organizationId?: string;
+	specMarkdown: string;
+	topK: number;
+}): Promise<RetrievedContext[]> {
+	const { projectId, userId, organizationId, specMarkdown, topK } = params;
+	try {
+		if (!(await mayReadRepositoryCode(projectId, userId))) {
+			return [];
+		}
+
+		// Only RAG mode builds a code index (`isCodeIndexingEnabled` in
+		// @repo/api); after a switch away the old vectors stay, so check here.
+		const ragSettings = await db.projectRagSettings.findUnique({
+			where: { projectId },
+			select: { codeSearchMode: true },
+		});
+		if (ragSettings?.codeSearchMode !== "RAG") {
+			return [];
+		}
+
+		// Any connected repository restricts the search to ACTIVE, included
+		// ones; only a project with none falls back to its legacy index.
+		const integrations = await db.projectRepositoryIntegration.findMany({
+			where: { projectId, status: { not: "DISCONNECTED" } },
+			select: { id: true, status: true, includedInCodeSearch: true },
+		});
+
+		let repositoryIntegrationIds: string[] | undefined;
+		if (integrations.length > 0) {
+			repositoryIntegrationIds = integrations
+				.filter(
+					(r) =>
+						r.status === "ACTIVE" &&
+						r.includedInCodeSearch !== false,
+				)
+				.map((r) => r.id);
+			if (repositoryIntegrationIds.length === 0) {
+				return [];
+			}
+		}
+
+		const maxCodeChunks = Math.max(
+			1,
+			Math.floor(topK / CODE_SHARE_DIVISOR),
+		);
+		const hits = await searchProjectCodeIndex({
+			projectId,
+			query: specMarkdown,
+			userId,
+			organizationId,
+			limit: Math.min(Math.max(maxCodeChunks * 3, 8), 20),
+			repositoryIntegrationIds,
+		});
+		if (hits.length === 0) {
+			return [];
+		}
+
+		const distinctRepoIds = new Set<string>();
+		for (const hit of hits) {
+			if (hit.repositoryIntegrationId) {
+				distinctRepoIds.add(hit.repositoryIntegrationId);
+			}
+		}
+		const repoCount = distinctRepoIds.size;
+		const maxCodeChunksPerRepo =
+			repoCount > 1
+				? Math.max(1, Math.floor(maxCodeChunks / repoCount))
+				: maxCodeChunks;
+
+		const recovered: RetrievedContext[] = [];
+		const recoveredByRepo = new Map<string, number>();
+
+		for (let i = 0; i < hits.length; i++) {
+			if (recovered.length >= maxCodeChunks) {
+				break;
+			}
+			const hit = hits[i];
+			if (!hit) {
+				continue;
+			}
+			const repositoryIntegrationId =
+				hit.repositoryIntegrationId ?? undefined;
+			if (repositoryIntegrationId && repoCount > 1) {
+				const currentForRepo =
+					recoveredByRepo.get(repositoryIntegrationId) ?? 0;
+				if (currentForRepo >= maxCodeChunksPerRepo) {
+					continue;
+				}
+				recoveredByRepo.set(
+					repositoryIntegrationId,
+					currentForRepo + 1,
+				);
+			}
+
+			recovered.push({
+				id: `code:${projectId}:${repositoryIntegrationId ?? "legacy"}:${hit.filePath}:${i}`,
+				type: hit.contextType || "CODE_FILE",
+				content: hit.content,
+				score: hit.score,
+				metadata: repositoryIntegrationId
+					? { repositoryIntegrationId }
+					: undefined,
+				filename: hit.filePath,
+				sourceType:
+					hit.contextType === "CODE_FILE_SUMMARY"
+						? "Code Summary"
+						: "Code File",
+			});
+		}
+
+		return recovered;
+	} catch (error) {
+		logger.warn(
+			`[SpecRetrieval] Code index search failed for project=${projectId}: ${error instanceof Error ? error.message : String(error)}`,
+		);
+		return [];
+	}
+}
+
+/**
+ * Merge capped code-index hits into the non-code result list while respecting
+ * both `topK` and `reservedIds` (unseen-context quota items are never displaced).
+ */
+function mergeCodeIndexHits(
+	nonCode: RetrievedContext[],
+	codeHits: RetrievedContext[],
+	topK: number,
+	reservedIds: ReadonlySet<string>,
+): RetrievedContext[] {
+	if (codeHits.length === 0) {
+		return nonCode;
+	}
+	if (nonCode.length + codeHits.length <= topK) {
+		return [...nonCode, ...codeHits];
+	}
+	const reserved = nonCode.filter((c) => reservedIds.has(c.id));
+	const unreserved = nonCode.filter((c) => !reservedIds.has(c.id));
+	const unreservedBudget = Math.max(
+		0,
+		topK - codeHits.length - reserved.length,
+	);
+	const keptNonCode = [...reserved, ...unreserved.slice(0, unreservedBudget)];
+	const codeBudget = Math.max(0, topK - keptNonCode.length);
+	return [...keptNonCode, ...codeHits.slice(0, codeBudget)];
+}
 
 /**
  * Wall-clock budget for the whole Databricks branch. A slow or unresponsive
@@ -536,6 +801,7 @@ export async function retrieveRelevantContextsForSpec(
 		excludeDocumentChunks = false,
 		throwOnRetrievalError = false,
 		unseenQuota,
+		includeRepositoryCode = false,
 	} = options;
 	// Defensive normalization: `topK` reaches this function from a public API
 	// surface (v1 knowledge search validates too, but this function must not
@@ -662,8 +928,18 @@ export async function retrieveRelevantContextsForSpec(
 			return applySummary([]);
 		}
 
-		// Fan out searches in parallel, one per spec chunk. Each search returns
-		// its own ranked list; we RRF-merge them below.
+		// Fan out non-code context searches in parallel with the dedicated
+		// code-index search (`searchSimilarProjectContexts` deliberately
+		// excludes code-index points so code cannot crowd out every slot).
+		const codeIndexPromise = includeRepositoryCode
+			? retrieveCodeIndexContextsForSpec({
+					projectId,
+					userId,
+					organizationId,
+					specMarkdown: trimmedSpec,
+					topK,
+				})
+			: Promise.resolve([]);
 		const searches = await Promise.allSettled(
 			embeddings.map((emb, i) =>
 				searchSimilarProjectContexts({
@@ -727,12 +1003,15 @@ export async function retrieveRelevantContextsForSpec(
 				});
 		}
 
-		// Await the external branch before assembling results. Sources are
-		// PARTITIONED before hydration: the Postgres hydration loop below relies
-		// on positional alignment between `rankedContextIds[i]` and `fetched[i]`,
-		// so Databricks entries (which have no Postgres row) never enter it —
-		// they were populated directly from the search response.
-		const databricks = await databricksPromise;
+		// Await the external and code-index branches before assembling results.
+		// Sources are PARTITIONED before hydration: the Postgres hydration loop
+		// below relies on positional alignment between `rankedContextIds[i]` and
+		// `fetched[i]`, so Databricks entries (which have no Postgres row) never
+		// enter it — they were populated directly from the search response.
+		const [databricks, codeIndexResults] = await Promise.all([
+			databricksPromise,
+			codeIndexPromise,
+		]);
 		if (
 			throwOnRetrievalError &&
 			databricks.attempted &&
@@ -748,7 +1027,11 @@ export async function retrieveRelevantContextsForSpec(
 			);
 		}
 
-		if (rrfScores.size === 0 && databricks.results.length === 0) {
+		if (
+			rrfScores.size === 0 &&
+			databricks.results.length === 0 &&
+			codeIndexResults.length === 0
+		) {
 			return applySummary([]);
 		}
 
@@ -863,7 +1146,7 @@ export async function retrieveRelevantContextsForSpec(
 		// Merge the two sources by RRF score. The Databricks list is already
 		// quota-capped (⌊topK/3⌋), so external hits can displace at most that
 		// many internal ones — and only when they out-score them.
-		const merged =
+		const withExternal =
 			databricks.results.length > 0
 				? mergeExternalHits(
 						results,
@@ -872,12 +1155,28 @@ export async function retrieveRelevantContextsForSpec(
 						reservedIds,
 					)
 				: results;
-
-		logger.info(
-			`[SpecRetrieval] project=${projectId} spec_chunks=${chunks.length} candidates=${rrfScores.size} databricks=${databricks.results.length} returned=${merged.length}`,
+		const merged = mergeCodeIndexHits(
+			withExternal,
+			codeIndexResults,
+			topK,
+			reservedIds,
 		);
 
-		return applySummary(merged);
+		logger.info(
+			`[SpecRetrieval] project=${projectId} spec_chunks=${chunks.length} candidates=${rrfScores.size} databricks=${databricks.results.length} code=${codeIndexResults.length} returned=${merged.length}`,
+		);
+
+		// Enrich code contexts with live repository role tags (Legacy, New, etc.)
+		let enriched = merged;
+		try {
+			enriched = await enrichContextsWithRoleTags(merged, projectId);
+		} catch (error) {
+			logger.warn(
+				`[SpecRetrieval] Role-tag enrichment failed for project=${projectId}: ${error instanceof Error ? error.message : String(error)}`,
+			);
+		}
+
+		return applySummary(enriched);
 	} finally {
 		// Every exit — the normal merge, an early return, or a throw — tears
 		// down whatever the Databricks branch still has in flight. After the

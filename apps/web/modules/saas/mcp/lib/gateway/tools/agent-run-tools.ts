@@ -32,7 +32,9 @@ export function createAgentRunTools() {
 			audit: RunCommandAudit,
 		) => Promise<unknown>,
 	) {
-		const { $schema: _, ...inputSchema } = z.toJSONSchema(schema);
+		const { $schema: _, ...inputSchema } = z.toJSONSchema(schema, {
+			io: "input",
+		});
 		definitions.push({
 			name,
 			description,

@@ -30,6 +30,7 @@ export * from "./src/document-refresh-cadence";
 export * from "./src/engagement-profiles";
 // PM custom-field read-mapping shared schema
 export * from "./src/field-mapping-schema";
+export * from "./src/implementation-scope";
 export * from "./src/function-tags";
 // Kanban column templates (shared with the web layer)
 export * from "./src/kanban-column-templates";

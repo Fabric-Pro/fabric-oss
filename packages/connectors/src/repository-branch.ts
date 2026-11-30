@@ -1,6 +1,8 @@
 import { shortBranchName } from "./azure-devops/discovery";
 import {
 	azureDevOpsHeaders,
+	BITBUCKET_API_BASE,
+	bitbucketHeaders,
 	gitlabHeaders,
 	gitlabHost,
 	parseAdoRepositoryUrl,
@@ -45,7 +47,7 @@ export type BranchVerifyOutcome =
 	| "unreachable";
 
 export interface VerifyRepositoryBranchInput {
-	provider: "GITHUB" | "GITLAB" | "AZURE_DEVOPS";
+	provider: "GITHUB" | "GITLAB" | "AZURE_DEVOPS" | "BITBUCKET";
 	/** Decrypted access token or PAT (request-scoped, never logged). */
 	token: string;
 	/** Canonical repository URL — ADO org/project come from it. */
@@ -53,6 +55,7 @@ export interface VerifyRepositoryBranchInput {
 	owner: string;
 	repo: string;
 	azureOrganization?: string | null;
+	email?: string | null;
 	/**
 	 * GitLab authenticates OAuth tokens with `Authorization: Bearer` and PATs
 	 * with `PRIVATE-TOKEN`; the wrong one reads as a rejected credential and
@@ -285,6 +288,8 @@ export async function resolveRepositoryBranchHead(
 					? { ok: true, commitSha: ref.objectId }
 					: missingBranchHead();
 			}
+			case "BITBUCKET":
+				return missingBranchHead();
 			default: {
 				const unreachable: never = input.provider;
 				return unreachable;
@@ -480,12 +485,13 @@ export async function listRepositoryBranches(
 
 export interface ResolveDefaultBranchInput {
 	providedBranch?: string | null;
-	provider: "GITHUB" | "GITLAB" | "AZURE_DEVOPS";
+	provider: "GITHUB" | "GITLAB" | "AZURE_DEVOPS" | "BITBUCKET";
 	token: string;
 	repositoryUrl: string;
 	owner: string;
 	repo: string;
 	azureOrganization?: string | null;
+	email?: string | null;
 	gitlabAuth?: "bearer" | "private-token";
 	azureDevOpsAuth?: "basic" | "bearer";
 }
@@ -572,6 +578,29 @@ export type FetchProviderDefaultBranchInput = Omit<
 	"providedBranch"
 >;
 
+async function resolveBitbucketDefaultBranch(
+	input: FetchProviderDefaultBranchInput,
+): Promise<string | null> {
+	const email = input.email?.trim();
+	if (!email) {
+		return null;
+	}
+	const url = `${BITBUCKET_API_BASE}/repositories/${encodeURIComponent(
+		input.owner,
+	)}/${encodeURIComponent(input.repo)}`;
+	const response = await fetch(url, {
+		headers: bitbucketHeaders({ email, token: input.token }),
+		signal: AbortSignal.timeout(5000),
+	});
+	if (response.ok) {
+		const data = (await response.json()) as {
+			mainbranch?: { name?: string };
+		};
+		return data.mainbranch?.name || null;
+	}
+	return null;
+}
+
 /**
  * The repository's own default branch as the provider reports it (GitHub and
  * GitLab `default_branch`, Azure DevOps `defaultBranch`), or `null` when the
@@ -590,6 +619,8 @@ export async function fetchProviderDefaultBranch(
 				return await resolveGitLabDefaultBranch(input);
 			case "AZURE_DEVOPS":
 				return await resolveAzureDevOpsDefaultBranch(input);
+			case "BITBUCKET":
+				return await resolveBitbucketDefaultBranch(input);
 			default:
 				return null;
 		}

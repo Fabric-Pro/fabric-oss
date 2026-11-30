@@ -17,6 +17,8 @@ import { requireStructuredOutput } from "@repo/ai/lib/structured-output";
 import { listDecisionLogThreads } from "@repo/database/prisma/queries/feature-maturation";
 import {
 	EXTERNAL_INDEX_CONTEXT_TYPE,
+	listCodebaseOverviewForSpec,
+	listUnreadableCodebasesForSpec,
 	retrieveRelevantContextsForSpec,
 } from "@repo/rag";
 import {
@@ -95,7 +97,8 @@ Conflict precedence (only use if it clearly resolves ambiguity):
   2) PM tool records explicitly marked as decisions/approvals
   3) Meeting notes/transcripts with explicit decisions
   4) Team chats/messages
-  5) External indexed knowledge (source_type EXTERNAL_INDEX) — supplementary reference material from a connected external corpus, ranked below every internal artifact
+  5) Current implementation excerpts (source_type CODE) — use to describe behavior, endpoints, and data contracts in prose; cite the codebase tag in the Source Index. If multiple codebases are connected (e.g. Legacy vs New) and one codebase has no code excerpts in the context below, it means no matching code was found for this specific section; do not assume that codebase is empty or does not exist. If a codebase item states that it could not be read, note that it was unavailable, and do not describe its behavior as absent or unchanged. Do not paste raw source code into the document, and do not treat code as overriding an approved decision.
+  6) External indexed knowledge (source_type EXTERNAL_INDEX) — supplementary reference material from a connected external corpus, ranked below every internal artifact
 - If two sources at the same precedence conflict, prefer the more recent item and still flag ambiguity if resolution remains unclear.
 
 Output requirements:
@@ -136,6 +139,10 @@ export interface ContextItem {
 	sourceDate: string;
 	sourceLinkOrId: string;
 	content: string;
+	/** Set on notices for connected codebases that could not be read. */
+	unavailable?: boolean;
+	/** Set on synthetic "Connected codebases" overview items. */
+	overview?: boolean;
 }
 
 /**
@@ -267,12 +274,35 @@ export async function runContextUpdate({
 		| Awaited<ReturnType<typeof getAIModelWithMetadata>>["metadata"]
 		| undefined;
 	try {
-		if (contextItems.length === 0) {
+		// Unreadable codebases are named in the summary, so it never relies on the model.
+		const unreadable = contextItems
+			.filter((item) => item.unavailable)
+			.map((item) => item.sourceLabel);
+		const unreadableNote =
+			unreadable.length > 0
+				? ` Could not read: ${unreadable.join(", ")}.`
+				: "";
+		const withUnreadableNote = (summary: string) => {
+			if (!unreadableNote) {
+				return summary;
+			}
+			const base = summary.trimEnd();
+			if (!base) {
+				return unreadableNote.trimStart();
+			}
+			return `${base}${/[.!?]$/.test(base) ? "" : "."}${unreadableNote}`;
+		};
+		const substantiveCount = contextItems.filter(
+			(item) => !item.unavailable && !item.overview,
+		).length;
+		if (substantiveCount === 0) {
 			return {
 				hasRelevantContext: false,
 				updatedDocument: documentMarkdown,
 				needsHumanResolution: false,
-				summary: "No context sources found for this project.",
+				summary: withUnreadableNote(
+					"No context sources found for this project.",
+				),
 			};
 		}
 
@@ -397,14 +427,15 @@ ${formatContextItems(contextItems)}`;
 				...object,
 				hasRelevantContext: false,
 				updatedDocument: documentMarkdown,
-				summary:
+				summary: withUnreadableNote(
 					object.summary.trim().length > 0
 						? object.summary
 						: "No updates found — the document already reflects the available context.",
+				),
 			};
 		}
 
-		return result;
+		return { ...result, summary: withUnreadableNote(result.summary) };
 	} catch (error) {
 		if (
 			NoObjectGeneratedError.isInstance(error) &&
@@ -553,6 +584,9 @@ function labelForContextType(type: string): string {
 	if (type === EXTERNAL_INDEX_CONTEXT_TYPE) {
 		return "EXTERNAL_INDEX";
 	}
+	if (type === "CODE_FILE" || type === "CODE_FILE_SUMMARY") {
+		return "CODE";
+	}
 	if (type.startsWith("DOCUMENT_")) {
 		return "DOC";
 	}
@@ -581,9 +615,18 @@ function sourceLabelForContext(ctx: {
 	if (ctx.type === EXTERNAL_INDEX_CONTEXT_TYPE) {
 		return ctx.sourceTitle || "External knowledge index";
 	}
-	return (
-		ctx.sourcePath || ctx.sourceTitle || ctx.filename || "Project Document"
-	);
+	const isCode =
+		ctx.type === "CODE_FILE" ||
+		ctx.type === "CODE_FILE_SUMMARY" ||
+		ctx.metadata?.provider === "CODE_ANALYSIS";
+	const roleTag =
+		isCode &&
+		typeof ctx.metadata?.roleTag === "string" &&
+		ctx.metadata.roleTag.trim().length > 0
+			? ctx.metadata.roleTag.trim()
+			: undefined;
+	const prefix = roleTag ? `[Role: ${roleTag}] ` : "";
+	return `${prefix}${ctx.sourcePath || ctx.sourceTitle || ctx.filename || "Project Document"}`;
 }
 
 /**
@@ -609,6 +652,7 @@ export async function fetchProjectContextSources({
 	slackLimit = 30,
 	excludeDocumentChunks = false,
 	failOnRetrievalError = false,
+	includeRepositoryCode = true,
 	unseenSince,
 }: {
 	projectId: string;
@@ -634,6 +678,8 @@ export async function fetchProjectContextSources({
 	 * on its own and must not record an outage as a completed no-change cycle.
 	 */
 	failOnRetrievalError?: boolean;
+	/** Indexed repository code. Off for the unattended refresh: no person reviews what it writes. */
+	includeRepositoryCode?: boolean;
 	/**
 	 * Hold {@link UNSEEN_CONTEXT_SLOTS} of the retrieval slots for context created
 	 * at or after this moment — normally the document's own last content change,
@@ -653,6 +699,7 @@ export async function fetchProjectContextSources({
 				specMarkdown,
 				excludeDocumentChunks,
 				throwOnRetrievalError: failOnRetrievalError,
+				includeRepositoryCode,
 				baselineDate,
 				topK,
 				...(unseenSince
@@ -677,6 +724,7 @@ export async function fetchProjectContextSources({
 							userId,
 							organizationId: organizationId ?? null,
 						},
+						projectId,
 						userStoryId: storyId,
 						// Feeds an AI prompt — a retracted answer must not reach the model (#1910).
 						excludeSuperseded: true,
@@ -752,7 +800,12 @@ export async function fetchProjectContextSources({
 				ctx.type === EXTERNAL_INDEX_CONTEXT_TYPE
 					? "undated (external index)"
 					: (meetingDate ?? ""),
-			sourceLinkOrId: meetingId ?? ctx.id,
+			// Code ids are internal (`code:<project>:<integration>:…`); cite the file.
+			sourceLinkOrId:
+				meetingId ??
+				(ctx.id.startsWith("code:")
+					? (ctx.filename ?? ctx.id)
+					: ctx.id),
 			content: ctx.content,
 		});
 	}
@@ -779,6 +832,35 @@ export async function fetchProjectContextSources({
 
 	for (const thread of decisionThreads) {
 		contextItems.push(formatDecisionThreadForContext(thread));
+	}
+
+	if (includeRepositoryCode) {
+		const [overview, unreadableCodebases] = await Promise.all([
+			listCodebaseOverviewForSpec(projectId, userId),
+			listUnreadableCodebasesForSpec(projectId, userId),
+		]);
+		if (overview) {
+			contextItems.push({
+				sourceLabel: "Connected codebases",
+				sourceType: "CODE",
+				sourceDate: "",
+				sourceLinkOrId: "connected-codebases",
+				content: overview,
+				overview: true,
+			});
+		}
+		for (const codebase of unreadableCodebases) {
+			contextItems.push({
+				sourceLabel: codebase.roleTag
+					? `[Role: ${codebase.roleTag}] ${codebase.repository}`
+					: codebase.repository,
+				sourceType: "CODE",
+				sourceDate: "",
+				sourceLinkOrId: codebase.repository,
+				content: `This connected codebase could not be read for this update (connection status: ${codebase.status}). None of its code is reflected in these context items.`,
+				unavailable: true,
+			});
+		}
 	}
 
 	return {

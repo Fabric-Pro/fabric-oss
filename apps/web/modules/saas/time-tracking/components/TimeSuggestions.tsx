@@ -24,6 +24,7 @@ const NOTICE_KEYS: Record<SuggestionRunNotice, string> = {
 	alreadyChecking: "notices.alreadyChecking",
 	unavailable: "notices.unavailable",
 	failed: "notices.failed",
+	calendarUnavailable: "notices.calendarUnavailable",
 	nothingNew: "notices.nothingNew",
 };
 

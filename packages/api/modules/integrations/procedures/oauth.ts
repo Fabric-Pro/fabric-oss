@@ -11,11 +11,13 @@ import {
 	type DataConnectionProvider,
 	db,
 	getDataConnectionByProvider,
+	getOrganizationMembership,
 	type Prisma,
 	updateDataConnection,
 	type WorkflowIntegrationProvider,
 } from "@repo/database";
 import { OAUTH_APP_PROVIDERS } from "@repo/database/prisma/queries/lib/oauth-app-row";
+import { dataConnectionSignInProvider } from "@repo/integrations/data-connection-sign-in";
 import {
 	findUsableGitLabConnection,
 	GITLAB_DEFAULT_ORIGIN,
@@ -25,6 +27,7 @@ import {
 	readGitLabPersonalConnection,
 } from "@repo/integrations/gitlab";
 import { logger } from "@repo/logs";
+import { hasPermission, resolveOrgPermissions } from "@repo/permissions";
 import {
 	triggerOAuthServerIngestion,
 	triggerOAuthToolIngestion,
@@ -41,6 +44,8 @@ import {
 	resolveOrganizationIdForCaller,
 	tenantProtectedProcedure,
 } from "../../../orpc/procedures";
+import { saveBoundDataConnection } from "../../data-connections/lib/bound-sign-in";
+import { buildDefaultDataConnectionConfig } from "../../data-connections/lib/default-config";
 import { GITLAB_DATA_CONNECTION_CLEARED_TOKENS } from "../../data-connections/lib/gitlab-data-connection";
 import { disconnectPersonalGitLab } from "../lib/gitlab-personal-disconnect";
 import { authorizeGitLabTenant } from "../lib/gitlab-request-tenant";
@@ -59,16 +64,27 @@ import {
 	type OAuthProviderType,
 } from "../lib/oauth-providers";
 import { assertOAuthStartOrganization } from "../lib/oauth-start-organization";
-import { decodeOAuthState, encodeOAuthState } from "../lib/oauth-state";
+import {
+	decodeOAuthState,
+	encodeOAuthState,
+	oauthStartPurposeSchema,
+} from "../lib/oauth-state";
 
 // The providers `saveAppCredentials` accepts are exactly the ones whose
 // `<PROVIDER>_OAUTH_APP` names the shared list reserves, so selectors in other
 // packages exclude every app row this procedure can create.
 const OAuthProviderEnum = z.enum(OAUTH_APP_PROVIDERS);
 
+export const oauthStartInputSchema = z.object({
+	provider: OAuthProviderEnum,
+	redirectUri: z.string().url(),
+	returnUrl: z.string().optional(),
+	organizationId: z.string().nullable().optional(),
+	purpose: oauthStartPurposeSchema.optional(),
+});
+
 function mapOAuthToDataConnectionProvider(
 	provider: OAuthProviderType,
-	returnUrl?: string,
 ): DataConnectionProvider | null {
 	switch (provider) {
 		case "AIRTABLE":
@@ -94,10 +110,7 @@ function mapOAuthToDataConnectionProvider(
 		case "LINEAR":
 			return "LINEAR";
 		case "MICROSOFT_GRAPH":
-			return returnUrl?.includes("/TEAMS") ||
-				returnUrl?.includes("provider=TEAMS")
-				? "TEAMS"
-				: "MICROSOFT_365";
+			return "MICROSOFT_365";
 		case "SLACK":
 			return "SLACK";
 		case "NOTION":
@@ -107,80 +120,30 @@ function mapOAuthToDataConnectionProvider(
 	}
 }
 
-function buildDefaultDataConnectionConfig(input: {
-	provider: OAuthProviderType;
-	login: string;
-	returnUrl?: string;
-}): Record<string, unknown> {
-	switch (input.provider) {
-		case "AIRTABLE":
-			return {};
-		case "ASANA":
-			return {};
-		case "BITBUCKET":
-			return {
-				includeIssues: true,
-				includePullRequests: true,
-			};
-		case "DROPBOX":
-			return {
-				includePaperDocs: true,
-			};
-		case "GITHUB":
-			return {
-				owner: input.login,
-				includeIssues: true,
-				includePullRequests: true,
-				includeDiscussions: false,
-				includeCode: false,
-			};
-		case "SLACK":
-			return {
-				includePublicChannels: true,
-				includePrivateChannels: false,
-				includeThreads: true,
-			};
-		case "NOTION":
-			return {
-				includePages: true,
-			};
-		case "GOOGLE_DRIVE":
-			return {
-				includeSharedDrives: true,
-			};
-		case "HUBSPOT":
-			return {
-				objectTypes: ["tickets", "companies", "deals", "contacts"],
-			};
-		case "LINEAR":
-			return {};
-		case "GMAIL":
-			return {
-				labelIds: ["INBOX"],
-				includeSpamTrash: false,
-			};
-		case "GITLAB":
-			return {
-				includeIssues: true,
-				includeMergeRequests: true,
-			};
-		case "INTERCOM":
-			return {
-				includeArticles: true,
-				includeConversations: true,
-			};
-		case "MICROSOFT_GRAPH":
-			if (input.returnUrl?.includes("provider=TEAMS")) {
-				return {};
-			}
-			return {
-				includeSharePoint: true,
-				includeOneDrive: true,
-				includeTeams: false,
-			};
-		default:
-			return {};
-	}
+function supportsDataConnectionPurpose(
+	provider: OAuthProviderType,
+	target: DataConnectionProvider,
+): boolean {
+	return (
+		mapOAuthToDataConnectionProvider(provider) === target ||
+		(provider === "MICROSOFT_GRAPH" && target === "TEAMS")
+	);
+}
+
+async function canManageOAuthDataConnection(
+	organizationId: string,
+	userId: string,
+): Promise<boolean> {
+	const membership = await getOrganizationMembership(organizationId, userId);
+	// An OAuth grant can replace a shared credential, so enforce this
+	// permission even when RBAC is in dry-run mode.
+	return (
+		!membership?.organization?.deletedAt &&
+		hasPermission(
+			resolveOrgPermissions(membership?.role),
+			Permissions.ORG_DATA_CONNECTIONS_MANAGE,
+		)
+	);
 }
 
 export const genericOAuthProcedures = {
@@ -246,14 +209,7 @@ export const genericOAuthProcedures = {
 			tags: ["Integrations", "OAuth"],
 			summary: "Start OAuth flow",
 		})
-		.input(
-			z.object({
-				provider: OAuthProviderEnum,
-				redirectUri: z.string().url(),
-				returnUrl: z.string().optional(),
-				organizationId: z.string().nullable().optional(),
-			}),
-		)
+		.input(oauthStartInputSchema)
 		.output(z.object({ authorizationUrl: z.string().url() }))
 		.handler(async ({ input, context }) => {
 			const provider = getOAuthProvider(input.provider);
@@ -280,6 +236,30 @@ export const genericOAuthProcedures = {
 			// it narrows the type so no state is ever minted without one.
 			assertOAuthStartOrganization(organizationId);
 
+			if (typeof input.purpose === "object") {
+				if (
+					!supportsDataConnectionPurpose(
+						input.provider,
+						input.purpose.provider,
+					)
+				) {
+					throw new ORPCError("BAD_REQUEST", {
+						message:
+							"This OAuth provider does not support the requested data connection",
+					});
+				}
+				if (
+					!(await canManageOAuthDataConnection(
+						organizationId,
+						userId,
+					))
+				) {
+					throw new ORPCError("FORBIDDEN", {
+						message: `Missing required permission: ${Permissions.ORG_DATA_CONNECTIONS_MANAGE}`,
+					});
+				}
+			}
+
 			const { clientId } = await getOAuthCredentialsWithDb(
 				provider,
 				userId,
@@ -298,6 +278,7 @@ export const genericOAuthProcedures = {
 				provider: input.provider,
 				returnUrl: input.returnUrl,
 				redirectUri: input.redirectUri,
+				purpose: input.purpose,
 			});
 
 			// Generate authorization URL
@@ -442,6 +423,16 @@ export const genericOAuthProcedures = {
 					refresh_token: tokenResponse.refresh_token,
 					expires_in: tokenResponse.expires_in,
 					token_obtained_at: new Date().toISOString(),
+					// The client that issued the grant, so a refresh uses the
+					// same one even when another client is configured later.
+					// A client id is public; the secret is never stored here.
+					...((providerType === "DROPBOX" ||
+						providerType === "GOOGLE_DRIVE" ||
+						providerType === "GMAIL" ||
+						providerType === "MICROSOFT_GRAPH" ||
+						providerType === "GITHUB") && {
+						client_id: clientId,
+					}),
 					// Slack v2 OAuth: store user token separately for search:read scope
 					...(tokenResponse.authed_user?.access_token && {
 						user_access_token:
@@ -460,10 +451,6 @@ export const genericOAuthProcedures = {
 
 				const workflowProvider =
 					mapOAuthToWorkflowProvider(providerType);
-				const dataConnectionProvider = mapOAuthToDataConnectionProvider(
-					providerType,
-					state.returnUrl,
-				);
 
 				// IMPORTANT: Explicitly use null for personal context (not undefined)
 				// Prisma treats undefined as "skip field" which can cause issues
@@ -528,12 +515,15 @@ export const genericOAuthProcedures = {
 						await db.workflowIntegration.findFirst({
 							where: {
 								userId: state.userId,
-								provider: workflowProvider as any,
+								provider:
+									workflowProvider as WorkflowIntegrationProvider,
+								workflowId: null,
 								NOT: { name: `${providerType}_OAUTH_APP` },
 								...(orgIdForQuery
 									? { organizationId: orgIdForQuery }
 									: { organizationId: null }),
 							},
+							orderBy: { createdAt: "desc" },
 						});
 
 					const integrationData = {
@@ -576,40 +566,62 @@ export const genericOAuthProcedures = {
 					}
 				}
 
-				if (dataConnectionProvider) {
-					const existingConnection =
-						await getDataConnectionByProvider({
+				const dataConnectionProvider =
+					typeof state.purpose === "object"
+						? state.purpose.provider
+						: null;
+				const existingConnection = dataConnectionProvider
+					? await getDataConnectionByProvider({
 							provider: dataConnectionProvider,
 							userId: state.userId,
 							organizationId: orgIdForQuery,
-						});
+						})
+					: null;
 
-					const tokenExpiresAt = tokenResponse.expires_in
-						? new Date(Date.now() + tokenResponse.expires_in * 1000)
-						: null;
+				if (
+					dataConnectionProvider &&
+					(await canManageOAuthDataConnection(
+						state.organizationId,
+						state.userId,
+					))
+				) {
 					const connectionConfig = buildDefaultDataConnectionConfig({
-						provider: providerType,
+						provider: dataConnectionProvider,
 						login: userInfo.login,
-						returnUrl: state.returnUrl,
 					});
-					const connectionCredentials = {
-						access_token: tokenResponse.access_token,
-						refresh_token: tokenResponse.refresh_token ?? null,
-						scope: tokenResponse.scope,
-						token_type: tokenResponse.token_type,
-						token_obtained_at: new Date().toISOString(),
-						// Slack v2 OAuth: store user token for search:read scope
-						...(tokenResponse.authed_user?.access_token && {
-							user_access_token:
-								tokenResponse.authed_user.access_token,
-						}),
-					};
-					const connectionCredentialsJson =
-						connectionCredentials as Prisma.InputJsonValue;
 					const connectionConfigJson =
 						connectionConfig as Prisma.InputJsonValue;
+					const boundProvider = dataConnectionSignInProvider(
+						dataConnectionProvider,
+					);
 
-					if (dataConnectionProvider === "GITLAB") {
+					if (boundProvider) {
+						if (
+							!integration ||
+							boundProvider !== workflowProvider
+						) {
+							throw new Error(
+								"The data connection sign-in could not be saved.",
+							);
+						}
+						await saveBoundDataConnection({
+							audit: context,
+							existing: existingConnection,
+							provider: dataConnectionProvider,
+							// Not a Prisma filter: the purpose check above requires the
+							// state's organization, and the helper takes it as a string.
+							organizationId: state.organizationId, // tenant-isolation:allow
+							userId: state.userId,
+							signInId: integration.id,
+							credentials: integration.credentials,
+							accountId: userInfo.id,
+							name: `${provider.name}: ${userInfo.login}`,
+							config: undefined,
+							defaultConfig: connectionConfigJson,
+							externalWorkspaceId: userInfo.id,
+							externalWorkspaceName: userInfo.login,
+						});
+					} else if (dataConnectionProvider === "GITLAB") {
 						// A GitLab Data Connection holds no token: a sync uses
 						// the GitLab connection (written above by the connection
 						// service) of the person who starts it. An existing row
@@ -640,39 +652,55 @@ export const genericOAuthProcedures = {
 								status: "CONNECTED",
 							});
 						}
-					} else if (existingConnection) {
-						await updateDataConnection({
-							id: existingConnection.id,
-							userId: state.userId,
-							organizationId: orgIdForQuery,
-							data: {
+					} else {
+						const tokenExpiresAt = tokenResponse.expires_in
+							? new Date(
+									Date.now() +
+										tokenResponse.expires_in * 1000,
+								)
+							: null;
+						const connectionCredentials = {
+							access_token: tokenResponse.access_token,
+							refresh_token: tokenResponse.refresh_token ?? null,
+							scope: tokenResponse.scope,
+							token_type: tokenResponse.token_type,
+							token_obtained_at: new Date().toISOString(),
+						};
+						const connectionCredentialsJson =
+							connectionCredentials as Prisma.InputJsonValue;
+						if (existingConnection) {
+							await updateDataConnection({
+								id: existingConnection.id,
+								userId: state.userId,
+								organizationId: orgIdForQuery,
+								data: {
+									name: `${provider.name}: ${userInfo.login}`,
+									status: "CONNECTED",
+									accessToken: tokenResponse.access_token,
+									refreshToken:
+										tokenResponse.refresh_token ?? null,
+									tokenExpiresAt,
+									credentials: connectionCredentialsJson,
+									lastSyncError: null,
+								},
+							});
+						} else {
+							await createDataConnection({
+								userId: state.userId,
+								organizationId: orgIdForQuery,
+								provider: dataConnectionProvider,
 								name: `${provider.name}: ${userInfo.login}`,
-								status: "CONNECTED",
+								createdBy: state.userId,
+								externalWorkspaceId: userInfo.id,
+								externalWorkspaceName: userInfo.login,
 								accessToken: tokenResponse.access_token,
-								refreshToken:
-									tokenResponse.refresh_token ?? null,
-								tokenExpiresAt,
+								refreshToken: tokenResponse.refresh_token,
+								tokenExpiresAt: tokenExpiresAt ?? undefined,
 								credentials: connectionCredentialsJson,
 								config: connectionConfigJson,
-								lastSyncError: null,
-							},
-						});
-					} else {
-						await createDataConnection({
-							userId: state.userId,
-							organizationId: orgIdForQuery,
-							provider: dataConnectionProvider,
-							name: `${provider.name}: ${userInfo.login}`,
-							createdBy: state.userId,
-							externalWorkspaceId: userInfo.id,
-							externalWorkspaceName: userInfo.login,
-							accessToken: tokenResponse.access_token,
-							refreshToken: tokenResponse.refresh_token,
-							tokenExpiresAt: tokenExpiresAt ?? undefined,
-							credentials: connectionCredentialsJson,
-							config: connectionConfigJson,
-							status: "CONNECTED",
-						});
+								status: "CONNECTED",
+							});
+						}
 					}
 				}
 
@@ -1152,6 +1180,7 @@ export const genericOAuthProcedures = {
 					refresh_token?: string;
 					expires_in?: number;
 					token_obtained_at?: string;
+					client_id?: string;
 				};
 
 				// Check if token is expired and needs refresh
@@ -1206,6 +1235,8 @@ export const genericOAuthProcedures = {
 									credentials.refresh_token,
 								expires_in: refreshed.expires_in,
 								token_obtained_at: new Date().toISOString(),
+								// Kept so the token helpers refresh with the issuing client.
+								client_id: credentials.client_id,
 							});
 
 							await db.workflowIntegration.update({

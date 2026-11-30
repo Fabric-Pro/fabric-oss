@@ -19,7 +19,9 @@
 
 import {
 	type DetectionItem,
+	type FocusTexts,
 	type InboxDuplicatePair,
+	type InboxDuplicateVerdict,
 	type InboxItemRef,
 	type InboxPairCounterpart,
 	type InboxVerdictRow,
@@ -30,6 +32,10 @@ import {
 	scoreDetectionPair,
 	storedInboxVerdictKey,
 } from "@repo/database";
+import {
+	type ProposalDuplicateRecommendation,
+	recommendProposalDuplicate,
+} from "./proposal-duplicate-recommendation";
 
 /** Inbox matches shown for one manual entry. */
 export const MAX_MANUAL_ENTRY_MATCHES = 5;
@@ -54,15 +60,17 @@ interface StoryMatchEntry {
 	similarity: number;
 }
 
-export type ProposalDuplicateMatch =
+export type ProposalDuplicateMatch = (
 	| ({ kind: "story" } & StoryMatchEntry)
 	| {
 			kind: "proposal_item";
 			proposalId: string;
 			matchChangeIndex: number;
+			proposalSummary?: string;
 			title: string;
 			similarity: number;
-	  };
+	  }
+) & { recommendation?: ProposalDuplicateRecommendation };
 
 /** A pending inbox item and what it may duplicate. */
 export interface ProposalDuplicateFlag {
@@ -75,8 +83,10 @@ export interface ProposalDuplicateFlag {
 export interface ScoredInboxItem {
 	proposalId: string;
 	changeIndex: number;
+	proposalSummary: string;
 	title: string;
 	detection: DetectionItem;
+	focusTexts: FocusTexts | null;
 	/** `detectionVerdictHash` of the item's verdict subject. */
 	verdictHash: string;
 }
@@ -87,6 +97,7 @@ export interface ScoredTicket {
 	identifier: string;
 	title: string;
 	detection: DetectionItem;
+	focusTexts: FocusTexts | null;
 	/** `detectionVerdictHash` of the ticket's verdict subject. */
 	verdictHash: string;
 }
@@ -145,6 +156,7 @@ export interface CandidateMatch {
 	match: ProposalDuplicateMatch;
 	pair: InboxDuplicatePair;
 	hashes: { item: string; counterpart: string };
+	focusTexts: { item: FocusTexts | null; counterpart: FocusTexts | null };
 }
 
 /** A stored verdict on an inbox pair, with the keys of its row. */
@@ -152,6 +164,7 @@ type StoredInboxVerdict = InboxVerdictRow & {
 	proposalId: string;
 	changeIndex: number;
 	counterpartKey: string;
+	linkType: InboxDuplicateVerdict["linkType"];
 };
 
 /**
@@ -182,7 +195,7 @@ export function candidateMatches(params: {
 		};
 		const pairWith = (
 			counterpart: InboxPairCounterpart,
-			other: { detection: DetectionItem; verdictHash: string },
+			other: ScoredInboxItem | ScoredTicket,
 		): Omit<CandidateMatch, "match"> | null => {
 			const { found, selected } = rulePair(
 				item.detection,
@@ -207,6 +220,10 @@ export function candidateMatches(params: {
 					item: item.verdictHash,
 					counterpart: other.verdictHash,
 				},
+				focusTexts: {
+					item: item.focusTexts,
+					counterpart: other.focusTexts,
+				},
 			};
 		};
 		const itemMatches = params.items.flatMap(
@@ -227,6 +244,7 @@ export function candidateMatches(params: {
 					kind: "proposal_item",
 					proposalId: other.proposalId,
 					matchChangeIndex: other.changeIndex,
+					proposalSummary: other.proposalSummary,
 					title: other.title,
 					similarity: found.pair.similarity,
 				};
@@ -291,21 +309,28 @@ export function settleCandidates(
 	for (const itemCandidates of candidates) {
 		const shown: ProposalDuplicateMatch[] = [];
 		let waits = false;
-		for (const { match, pair, hashes } of itemCandidates) {
+		for (const { match, pair, hashes, focusTexts } of itemCandidates) {
 			const ordered = orderInboxPair(pair.item, pair.counterpart);
 			const key = inboxVerdictKey(ordered.item, ordered.counterpart);
 			const storedHashes = ordered.swapped
 				? { item: hashes.counterpart, counterpart: hashes.item }
 				: hashes;
-			const state = inboxVerdictState(
-				byKey.get(key) ?? null,
-				storedHashes,
-				now,
-			);
+			const verdict = byKey.get(key) ?? null;
+			const state = inboxVerdictState(verdict, storedHashes, now);
 			switch (state) {
-				case "flagged":
-					shown.push(match);
+				case "flagged": {
+					const recommendation = verdict
+						? recommendProposalDuplicate({
+								linkType: verdict.linkType,
+								isRoadmapMatch: match.kind === "story",
+								...focusTexts,
+							})
+						: undefined;
+					shown.push(
+						recommendation ? { ...match, recommendation } : match,
+					);
 					break;
+				}
 				case "clear":
 				case "backing_off":
 					break;

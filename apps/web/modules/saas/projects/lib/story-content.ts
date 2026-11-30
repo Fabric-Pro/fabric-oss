@@ -100,7 +100,7 @@ const SECTION_HEADING_RE = /^\s{0,3}#{1,2}\s/;
 const FABRIC_BACK_LINK_LINE_RE =
 	/^(?:<p><a href="[^"]{1,2000}">View in Fabric<\/a><\/p>|\[View in Fabric\]\([^)\s]{1,2000}\))$/;
 
-function isFabricBackLink(line: string): boolean {
+export function isFabricBackLink(line: string): boolean {
 	return FABRIC_BACK_LINK_LINE_RE.test(line.trim());
 }
 

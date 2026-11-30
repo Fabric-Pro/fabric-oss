@@ -66,7 +66,7 @@ export async function resolveFailureDiff(input: {
 			azureOrganization: true,
 		},
 	});
-	if (!integration) {
+	if (!integration || integration.provider === "BITBUCKET") {
 		return null;
 	}
 
@@ -84,7 +84,7 @@ export async function resolveFailureDiff(input: {
 			return null;
 		}
 		compared = await compareIndexedCommitToHead({
-			repo: integration,
+			repo: { ...integration, provider: integration.provider },
 			token,
 			base: range.range.baseSha,
 			head: range.range.headSha,

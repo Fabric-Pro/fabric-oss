@@ -1,4 +1,5 @@
 import { createParlumeRealtimeSession } from "@repo/api/modules/projects/lib/parlume-realtime-session";
+import { PARLUME_MODE_REFUSALS } from "@repo/utils/parlume-mode";
 import { type NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { isParlumeServiceRequestAuthorized } from "../lib";
@@ -12,6 +13,8 @@ const bodySchema = z.object({
  * A short-lived client secret for Parlume's realtime voice, asked for by the
  * bridge once a meeting's stream is verified. `404 { engine: "classic" }`
  * whenever realtime is not available, and the meeting keeps the classic voice.
+ * `403 { engine: "none" }` when the session's mode is not VOICE: Parlume does
+ * not speak in that meeting at all.
  */
 export async function POST(request: NextRequest) {
 	if (
@@ -38,6 +41,15 @@ export async function POST(request: NextRequest) {
 			return NextResponse.json(
 				{ engine: "classic", reason: session.reason },
 				{ status: 404 },
+			);
+		case "none":
+			return NextResponse.json(
+				{
+					engine: "none",
+					reason: session.reason,
+					error: PARLUME_MODE_REFUSALS.speech,
+				},
+				{ status: 403 },
 			);
 		default: {
 			const unreachable: never = session;

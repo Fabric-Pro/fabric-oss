@@ -788,7 +788,7 @@ function getProviderTester(
 					return {
 						success: false,
 						message:
-							"Custom / Remote Server requires an endpoint base URL",
+							"OpenAI-Compatible Endpoint requires an endpoint base URL",
 					};
 				}
 				const urlError = validateCustomProviderUrl(rawBaseUrl);
@@ -801,7 +801,7 @@ function getProviderTester(
 				return await testOpenAICompatible(
 					apiKey,
 					rawBaseUrl.replace(/\/+$/, ""),
-					"Custom / Remote Server",
+					"OpenAI-Compatible Endpoint",
 					fetchAgentEndpoint,
 				);
 			};

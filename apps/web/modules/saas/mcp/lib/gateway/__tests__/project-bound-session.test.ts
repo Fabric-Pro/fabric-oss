@@ -247,7 +247,7 @@ describe("the project a call names", () => {
 		["an id of the wrong type", 7],
 		["an object", { id: BOUND }],
 	])(
-		"is refused as a project that does not exist when it is %s",
+		"refuses a foreign or invalid project ID (%s)",
 		async (_label, projectId) => {
 			const result = await executePlatformTool(
 				"fabric_get_feature",
@@ -256,9 +256,17 @@ describe("the project a call names", () => {
 			);
 
 			expect(result.isError).toBe(true);
-			expect(text(result)).toBe(
-				JSON.stringify({ error: "Project not found or access denied" }),
-			);
+			if (typeof projectId === "string") {
+				expect(text(result)).toBe(
+					JSON.stringify({
+						error: "Project not found or access denied",
+					}),
+				);
+			} else {
+				expect(JSON.parse(text(result)).error).toMatch(
+					/Invalid arguments:.*projectId/,
+				);
+			}
 			expect(mocks.getStoryById).not.toHaveBeenCalled();
 			expect(mocks.getProjectAccessContext).not.toHaveBeenCalled();
 		},

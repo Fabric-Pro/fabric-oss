@@ -17,6 +17,109 @@ def workflow(name):
     return yaml.load((ROOT / '.github/workflows' / name).read_text(), Loader=yaml.BaseLoader)
 
 class StagingWorkflowContracts(unittest.TestCase):
+    def test_release_bom_waits_for_snapshot_retry(self):
+        bom = workflow('release-bom.yml')
+        step = bom['jobs']['await-artifact-runs']['steps'][0]
+        snapshot = 'oss-snapshot-images.yml'
+        tag = 'v1.2.3'
+        sha = 'a' * 40
+        repo = 'Fabric-Pro/fabric-oss'
+        failed = {
+            'id': 123, 'run_attempt': 1, 'event': 'push', 'head_branch': 'master',
+            'head_sha': sha, 'status': 'completed', 'conclusion': 'failure',
+            'html_url': 'https://example.com/runs/123',
+            'updated_at': '2026-01-01T00:00:00Z',
+        }
+        queued = {**failed, 'run_attempt': 2, 'status': 'queued', 'conclusion': None}
+        in_progress = {**failed, 'run_attempt': 2, 'status': 'in_progress', 'conclusion': None}
+        succeeded = {**failed, 'run_attempt': 2, 'conclusion': 'success'}
+
+        # Advance the fake clock on sleep and use it to change the listed run.
+        # gh applies the workflow's own --jq projection to mock API responses.
+        stubs = """
+date() { cat clock; }
+sleep() { echo "$(( $(cat clock) + $1 ))" > clock; }
+gh() {
+  local tick
+  tick=$(( ($(cat clock) - START) / POLL_SECONDS ))
+  if [ "$#" -eq 4 ]; then
+    jq -r --argjson tick "$tick" '. as $polls | $polls[[$tick, (length - 1)] | min]' responses |
+      jq -c -r "$4"
+  else
+    return 1
+  fi
+}
+"""
+
+        def poll(*runs, producer=snapshot, repository=repo, age=60, timeout=None):
+            start = 1767225600 + age  # 2026-01-01T00:00:00Z plus age
+            with tempfile.TemporaryDirectory() as directory:
+                root = pathlib.Path(directory)
+                (root / 'clock').write_text(str(start))
+                (root / 'responses').write_text(json.dumps([{'workflow_runs': [run]} for run in runs]))
+                output = root / 'output'
+                output.touch()
+                result = subprocess.run(['bash', '-e', '-c', stubs + step['run']], cwd=root, env={
+                    **os.environ, 'REPO': repository, 'TAG': tag, 'SHA': sha, 'WORKFLOWS': producer,
+                    'START': str(start), 'GITHUB_OUTPUT': str(output),
+                    'TIMEOUT_MINUTES': timeout or bom['env']['BOM_WAIT_TIMEOUT_MINUTES'],
+                    'RETRY_GRACE_MINUTES': bom['env']['BOM_SNAPSHOT_RETRY_GRACE_MINUTES'],
+                    'POLL_SECONDS': bom['env']['BOM_POLL_SECONDS'],
+                }, capture_output=True, text=True, timeout=10)
+                return result, output.read_text()
+
+        with self.subTest(case='failed first attempt is pending until retry succeeds'):
+            result, output = poll(failed, queued, in_progress, succeeded)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn('waiting for the automatic retry', result.stdout)
+            self.assertIn('— queued (', result.stdout)
+            self.assertIn('— in_progress (', result.stdout)
+            accepted = json.loads(output.removeprefix('runs='))[snapshot]
+            self.assertEqual((accepted['id'], accepted['run_attempt'], accepted['conclusion']),
+                             (123, 2, 'success'))
+
+        grace = int(bom['env']['BOM_SNAPSHOT_RETRY_GRACE_MINUTES']) * 60
+        for case, run, options in [
+            ('second attempt failed', {**failed, 'run_attempt': 2}, {}),
+            ('grace expired', failed, {'age': grace}),
+            ('other producer failed', {**failed, 'head_branch': tag}, {'producer': 'release-artifacts.yml'}),
+            ('other repository', failed, {'repository': 'example-org/example'}),
+            ('cancelled', {**failed, 'conclusion': 'cancelled'}, {}),
+            ('timed out', {**failed, 'conclusion': 'timed_out'}, {}),
+            ('invalid timestamp', {**failed, 'updated_at': 'invalid'}, {}),
+            ('missing timestamp', {**failed, 'updated_at': None}, {}),
+            ('future timestamp', failed, {'age': -1}),
+        ]:
+            with self.subTest(case=case):
+                result, output = poll(run, timeout='1', **options)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertNotIn('waiting for the automatic retry', result.stdout)
+                self.assertIn(f"concluded '{run['conclusion']}'", result.stdout)
+                self.assertIn(f"gh workflow run release-bom.yml --repo {options.get('repository', repo)} "
+                              f"--ref {tag} -f tag={tag}", result.stdout)
+                self.assertEqual(output, '')
+
+        with self.subTest(case='pending first attempt expires at the same deadline on later polls'):
+            result, output = poll(failed, age=grace - 1)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertEqual(result.stdout.count('waiting for the automatic retry'), 1)
+            self.assertIn("concluded 'failure'", result.stdout)
+            self.assertEqual(output, '')
+
+        with self.subTest(case='overall deadline overrides retry grace'):
+            result, output = poll(failed, timeout='1')
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn('waiting for the automatic retry', result.stdout)
+            self.assertIn(f'Timed out after 1m waiting for: {snapshot}', result.stdout)
+            self.assertEqual(output, '')
+
+        with self.subTest(case='success first observed at the overall deadline is accepted'):
+            result, output = poll(failed, in_progress, succeeded, timeout='1')
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertNotIn('Timed out', result.stdout)
+            accepted = json.loads(output.removeprefix('runs='))[snapshot]
+            self.assertEqual((accepted['id'], accepted['run_attempt']), (123, 2))
+
     def test_prisma_cache_producer_matches_both_consumers(self):
         unit = workflow('unit-tests.yml')
         warmer = unit['jobs']['warm-caches']
@@ -1555,12 +1658,12 @@ esac
                     suffix = expression.split("(needs.promotion_policy.result != 'success' or needs.promotion_policy.outputs.reduced != 'true') and ", 1)[1]
                     outputs = SimpleNamespace(has_shards='true', code='true', workflows='true',
                         secret_eligible='true', migrations='true', db='true', temporal='true', reason='',
-                        filter_result='success')
+                        filter_result='success', feature_flag_retention='true')
                     needs = SimpleNamespace(**{dependency.replace('-', '_'): SimpleNamespace(result='success', outputs=outputs)
                         for dependency in job['needs'] if dependency != 'promotion_policy'})
                     context = {
                         'github': SimpleNamespace(event_name='pull_request_target' if name == 'temporal-replay-validation'
-                                                  else 'pull_request', repository='Fabric-Pro/fabric-dev'),
+                                                  else 'pull_request', repository='Fabric-Pro/fabric-dev', base_ref='staging'),
                         'needs': needs, 'always': lambda: True, 'cancelled': lambda: False,
                         'success': lambda: True, 'failure': lambda: False, 'true': True, 'false': False,
                     }

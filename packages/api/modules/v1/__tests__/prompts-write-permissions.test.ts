@@ -11,6 +11,10 @@
  */
 import { Hono } from "hono";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type {
+	ExternalApiContext,
+	ExternalApiVariables,
+} from "../../external-api/types";
 
 const { mocks } = vi.hoisted(() => ({
 	mocks: {
@@ -18,6 +22,9 @@ const { mocks } = vi.hoisted(() => ({
 		updatePrompt: vi.fn(),
 		findPrompt: vi.fn(),
 		verifyOrganizationMembership: vi.fn(),
+		clearAllPromptOverrides: vi.fn(),
+		recordAuditFromRequest: vi.fn(),
+		resolveV1Context: vi.fn(),
 		scopes: ["prompts:write"] as string[],
 		role: "member" as string | null,
 	},
@@ -27,11 +34,16 @@ vi.mock("@repo/database", () => ({
 	createPrompt: mocks.createPrompt,
 	updatePrompt: mocks.updatePrompt,
 	listPrompts: vi.fn(),
+	clearAllPromptOverrides: mocks.clearAllPromptOverrides,
 	db: { prompt: { findFirst: mocks.findPrompt } },
 }));
 
 vi.mock("../../organizations/lib/membership", () => ({
 	verifyOrganizationMembership: mocks.verifyOrganizationMembership,
+}));
+
+vi.mock("../../../lib/audit", () => ({
+	recordAuditFromRequest: mocks.recordAuditFromRequest,
 }));
 
 // A faithful stand-in for the real middleware: the scope refusal is the other
@@ -72,10 +84,7 @@ vi.mock("../../external-api/middleware/api-key-auth", () => ({
 
 vi.mock("../helpers", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../helpers")>()),
-	resolveV1Context: async () => ({
-		userId: "user-1",
-		organizationId: "org-1",
-	}),
+	resolveV1Context: mocks.resolveV1Context,
 }));
 
 const { registerPromptRoutes } = await import("../prompts");
@@ -96,20 +105,25 @@ const ROW = {
 	updatedAt: new Date("2026-09-26T00:00:00Z"),
 };
 
-function request(method: "POST" | "PATCH", path: string, body: unknown) {
-	const app = new Hono();
+function request(
+	method: "POST" | "PATCH",
+	path: string,
+	body: unknown,
+	keyType: ExternalApiContext["keyType"] = "personal",
+) {
+	const app = new Hono<{ Variables: ExternalApiVariables }>();
 	app.use("*", async (c, next) => {
 		c.set("externalApiContext", {
-			keyType: "personal",
+			keyType,
+			keyId: "key-1",
+			keyPrefix: "example",
 			userId: "user-1",
 			organizationId: undefined,
 			scopes: mocks.scopes,
 		});
 		await next();
 	});
-	registerPromptRoutes(
-		app as unknown as Parameters<typeof registerPromptRoutes>[0],
-	);
+	registerPromptRoutes(app);
 	return app.request(path, {
 		method,
 		headers: { "content-type": "application/json" },
@@ -133,6 +147,17 @@ const asRole = (role: string | null) => {
 };
 
 beforeEach(() => {
+	mocks.clearAllPromptOverrides.mockReset().mockResolvedValue({
+		personalCleared: 2,
+		organizationCleared: 0,
+	});
+	mocks.recordAuditFromRequest.mockReset();
+	mocks.resolveV1Context
+		.mockReset()
+		.mockImplementation(async (actor: ExternalApiContext) => ({
+			userId: actor.userId,
+			organizationId: "org-1",
+		}));
 	mocks.createPrompt.mockReset().mockResolvedValue(ROW);
 	mocks.updatePrompt
 		.mockReset()
@@ -141,6 +166,114 @@ beforeEach(() => {
 	mocks.verifyOrganizationMembership.mockReset();
 	mocks.scopes = ["prompts:write"];
 	mocks.role = "member";
+});
+
+describe("v1 POST /prompts/bind/clear-all", () => {
+	const path = "/prompts/bind/clear-all?org=example-org";
+
+	it.each(["organization", "oauth"] as const)(
+		"refuses a %s credential before using its owner as a personal actor",
+		async (keyType) => {
+			mocks.scopes = ["*"];
+			const response = await request(
+				"POST",
+				path,
+				{ confirmOrganization: true },
+				keyType,
+			);
+			expect(response.status).toBe(403);
+			expect(mocks.resolveV1Context).not.toHaveBeenCalled();
+			expect(mocks.clearAllPromptOverrides).not.toHaveBeenCalled();
+		},
+	);
+
+	it("requires both credential write scope and the owner's current membership", async () => {
+		asRole("admin");
+		mocks.scopes = ["prompts:read"];
+		expect(
+			(await request("POST", path, { confirmOrganization: true })).status,
+		).toBe(403);
+		mocks.scopes = ["*"];
+		asRole(null);
+		expect(
+			(await request("POST", path, { confirmOrganization: false }))
+				.status,
+		).toBe(403);
+		expect(mocks.clearAllPromptOverrides).not.toHaveBeenCalled();
+		expect(mocks.recordAuditFromRequest).not.toHaveBeenCalled();
+	});
+
+	it("requires an explicit workspace before resolving the actor", async () => {
+		asRole("owner");
+		const response = await request("POST", "/prompts/bind/clear-all", {
+			confirmOrganization: true,
+		});
+		expect(response.status).toBe(400);
+		expect(mocks.resolveV1Context).not.toHaveBeenCalled();
+		expect(mocks.clearAllPromptOverrides).not.toHaveBeenCalled();
+	});
+
+	it("refuses a workspace outside the resolved actor context", async () => {
+		mocks.resolveV1Context.mockResolvedValue({
+			error: "You are not a member of this organization",
+			status: 403,
+		});
+		expect(
+			(await request("POST", path, { confirmOrganization: true })).status,
+		).toBe(403);
+		expect(mocks.clearAllPromptOverrides).not.toHaveBeenCalled();
+	});
+
+	it("checks the confirmation against the current role before clearing", async () => {
+		asRole("member");
+		const response = await request("POST", path, {
+			confirmOrganization: true,
+		});
+		expect(response.status).toBe(409);
+		expect(mocks.clearAllPromptOverrides).not.toHaveBeenCalled();
+		expect(mocks.recordAuditFromRequest).not.toHaveBeenCalled();
+	});
+
+	it.each([null, {}, { confirmOrganization: false, userId: "other-user" }])(
+		"rejects malformed or actor-bearing confirmation %j",
+		async (body) => {
+			asRole("member");
+			expect((await request("POST", path, body)).status).toBe(400);
+			expect(mocks.clearAllPromptOverrides).not.toHaveBeenCalled();
+		},
+	);
+
+	it("allows a viewer to clear their own defaults and audits the selected organization", async () => {
+		asRole("viewer");
+		const response = await request("POST", path, {
+			confirmOrganization: false,
+		});
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({
+			data: { personalCleared: 2, organizationCleared: 0 },
+		});
+		expect(mocks.resolveV1Context).toHaveBeenCalledWith(
+			expect.objectContaining({ userId: "user-1" }),
+			"example-org",
+		);
+		expect(mocks.clearAllPromptOverrides).toHaveBeenCalledWith({
+			userId: "user-1",
+			organizationId: undefined,
+		});
+		expect(mocks.recordAuditFromRequest).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ headers: expect.any(Headers) }),
+			expect.objectContaining({
+				action: "activity.prompts.bindings.clearAll",
+				actor: { type: "api_key", userId: "user-1" },
+				organizationId: "org-1",
+				metadata: {
+					procedure: "prompts.bindings.clearAll",
+					confirmOrganization: false,
+					organizationCleared: 0,
+				},
+			}),
+		);
+	});
 });
 
 describe("v1 POST /prompts — the key owner's live role", () => {

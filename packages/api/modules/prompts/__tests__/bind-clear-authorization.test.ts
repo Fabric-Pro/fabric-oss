@@ -7,11 +7,21 @@
  * instead of replacing it.
  */
 
+import { call } from "@orpc/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { clearPromptBinding, requireOrganizationAdmin } = vi.hoisted(() => ({
+const {
+	clearAllPromptOverrides,
+	clearPromptBinding,
+	requireOrganizationAdmin,
+	verifyOrganizationMembership,
+	recordAuditFromRequest,
+} = vi.hoisted(() => ({
+	clearAllPromptOverrides: vi.fn(),
 	clearPromptBinding: vi.fn(),
 	requireOrganizationAdmin: vi.fn(),
+	verifyOrganizationMembership: vi.fn(),
+	recordAuditFromRequest: vi.fn(),
 }));
 
 vi.mock("@repo/database", () => ({
@@ -19,6 +29,7 @@ vi.mock("@repo/database", () => ({
 	isProposalArtifactEnabledForOrganization: vi.fn(async () => false),
 	listPromptDefaultAudience: vi.fn().mockResolvedValue([]),
 	markOwnOverrides: vi.fn().mockResolvedValue([]),
+	clearAllPromptOverrides,
 	clearPromptBinding,
 	bindPromptVersion: vi.fn(),
 	listPromptsForStages: vi.fn(),
@@ -26,43 +37,49 @@ vi.mock("@repo/database", () => ({
 }));
 
 vi.mock("../../organizations/lib/membership", () => ({
-	verifyOrganizationMembership: vi.fn(),
+	verifyOrganizationMembership,
 }));
+
+vi.mock("../../../lib/audit", () => ({ recordAuditFromRequest }));
 
 // Binding announces the change to whoever is subject to it; not under test here.
 vi.mock("../../../lib/notification-service", () => ({
 	fanOut: { promptDefaultUpdated: vi.fn() },
 }));
 
-vi.mock("../../../orpc/procedures", () => ({
-	Permissions: { PROMPT_READ: "prompt:read", PROMPT_UPDATE: "prompt:update" },
-	requirePermission: () => (next: unknown) => next,
-	requireInputOrgPermission: () => (next: unknown) => next,
-	requireOrganizationAdmin,
-	resolveOrganizationId: (
-		input: string | null | undefined,
-		_session: unknown,
-	) => input ?? null,
-	tenantProtectedProcedure: {
-		use: () => ({
-			route: () => ({
-				input: () => ({
-					output: () => ({ handler: (fn: unknown) => fn }),
-				}),
-			}),
-		}),
-	},
-}));
+vi.mock("../../../orpc/procedures", async () => {
+	const { os } = await import("@orpc/server");
+	const passThrough = () => os.middleware(({ next }) => next());
+	return {
+		Permissions: {
+			PROMPT_READ: "prompt:read",
+			PROMPT_UPDATE: "prompt:update",
+		},
+		requirePermission: passThrough,
+		requireInputOrgPermission: passThrough,
+		requireOrganizationAdmin,
+		resolveOrganizationId: (input: string | null | undefined) =>
+			input ?? null,
+		tenantProtectedProcedure: os,
+	};
+});
 
 import { bindProcedures } from "../procedures/bind";
+
+const contextFor = (role: string | null = null) => ({
+	headers: new Headers(),
+	user: { id: "user-1", role },
+	session: { activeOrganizationId: "session-org" },
+});
 
 const callClear = (args: {
 	scope: "SYSTEM" | "ORG" | "USER";
 	organizationId?: string | null;
 	role?: string | null;
 }) =>
-	(bindProcedures.clear as (a: unknown) => Promise<unknown>)({
-		input: {
+	call(
+		bindProcedures.clear,
+		{
 			targetType: "AGENT",
 			targetKey: "test_case_drafter",
 			documentType: "GENERAL",
@@ -70,11 +87,8 @@ const callClear = (args: {
 			scope: args.scope,
 			organizationId: args.organizationId ?? null,
 		},
-		context: {
-			user: { id: "user-1", role: args.role ?? null },
-			session: {},
-		},
-	});
+		{ context: contextFor(args.role) },
+	);
 
 describe("prompts.bindings.clear authorization by scope", () => {
 	beforeEach(() => {
@@ -141,5 +155,146 @@ describe("prompts.bindings.clear authorization by scope", () => {
 			cleared: boolean;
 		};
 		expect(result.cleared).toBe(false);
+	});
+});
+
+describe("prompts.bindings.clearAll authorization by role", () => {
+	beforeEach(() => {
+		clearAllPromptOverrides.mockReset().mockResolvedValue({
+			personalCleared: 1,
+			organizationCleared: 0,
+		});
+		verifyOrganizationMembership.mockReset();
+		recordAuditFromRequest.mockReset();
+	});
+
+	it.each(["owner", "admin"])(
+		"clears the selected organization and caller for an organization %s",
+		async (role) => {
+			verifyOrganizationMembership.mockResolvedValue({
+				role,
+				organization: { deletedAt: null },
+			});
+			await call(
+				bindProcedures.clearAll,
+				{ organizationId: "target-org", confirmOrganization: true },
+				{ context: contextFor() },
+			);
+
+			expect(verifyOrganizationMembership).toHaveBeenCalledWith(
+				"target-org",
+				"user-1",
+			);
+			expect(clearAllPromptOverrides).toHaveBeenCalledWith({
+				userId: "user-1",
+				organizationId: "target-org",
+			});
+			expect(recordAuditFromRequest).toHaveBeenCalledOnce();
+			expect(recordAuditFromRequest).toHaveBeenCalledWith(
+				expect.any(Object),
+				expect.objectContaining({
+					action: "activity.prompts.bindings.clearAll",
+					actor: { type: "user", userId: "user-1" },
+					organizationId: "target-org",
+					metadata: {
+						procedure: "prompts.bindings.clearAll",
+						confirmOrganization: true,
+						organizationCleared: 0,
+					},
+				}),
+			);
+		},
+	);
+
+	it.each(["member", "viewer"])(
+		"clears only the caller for an organization %s with platform admin role",
+		async (role) => {
+			verifyOrganizationMembership.mockResolvedValue({
+				role,
+				organization: { deletedAt: null },
+			});
+			await call(
+				bindProcedures.clearAll,
+				{ organizationId: "target-org", confirmOrganization: false },
+				{ context: contextFor("admin") },
+			);
+			expect(clearAllPromptOverrides).toHaveBeenCalledWith({
+				userId: "user-1",
+				organizationId: undefined,
+			});
+		},
+	);
+
+	it("requires an explicit target organization before writing", async () => {
+		await expect(
+			call(
+				bindProcedures.clearAll,
+				{ organizationId: "", confirmOrganization: false },
+				{ context: contextFor("admin") },
+			),
+		).rejects.toMatchObject({ code: "BAD_REQUEST" });
+		expect(verifyOrganizationMembership).not.toHaveBeenCalled();
+		expect(clearAllPromptOverrides).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		{ role: "member", confirmOrganization: true },
+		{ role: "admin", confirmOrganization: false },
+	])(
+		"refuses a stale or unauthorized $role confirmation before writing",
+		async ({ role, confirmOrganization }) => {
+			verifyOrganizationMembership.mockResolvedValue({
+				role,
+				organization: { deletedAt: null },
+			});
+			await expect(
+				call(
+					bindProcedures.clearAll,
+					{ organizationId: "target-org", confirmOrganization },
+					{ context: contextFor() },
+				),
+			).rejects.toMatchObject({ code: "CONFLICT" });
+			expect(clearAllPromptOverrides).not.toHaveBeenCalled();
+			expect(recordAuditFromRequest).not.toHaveBeenCalled();
+		},
+	);
+
+	it("refuses a deleted organization at the final membership check", async () => {
+		verifyOrganizationMembership.mockResolvedValue({
+			role: "admin",
+			organization: { deletedAt: new Date("2026-11-28") },
+		});
+		await expect(
+			call(
+				bindProcedures.clearAll,
+				{ organizationId: "target-org", confirmOrganization: true },
+				{ context: contextFor() },
+			),
+		).rejects.toMatchObject({ code: "FORBIDDEN" });
+		expect(clearAllPromptOverrides).not.toHaveBeenCalled();
+	});
+
+	it("refuses an organization the caller does not belong to before writing", async () => {
+		verifyOrganizationMembership.mockResolvedValue(null);
+		await expect(
+			call(
+				bindProcedures.clearAll,
+				{ organizationId: "other-org", confirmOrganization: true },
+				{ context: contextFor("admin") },
+			),
+		).rejects.toMatchObject({ code: "FORBIDDEN" });
+		expect(clearAllPromptOverrides).not.toHaveBeenCalled();
+	});
+
+	it("rejects a caller-supplied personal identity", async () => {
+		const input = {
+			organizationId: "target-org",
+			confirmOrganization: false,
+			userId: "another-user",
+		};
+		await expect(
+			call(bindProcedures.clearAll, input, { context: contextFor() }),
+		).rejects.toMatchObject({ code: "BAD_REQUEST" });
+		expect(clearAllPromptOverrides).not.toHaveBeenCalled();
 	});
 });

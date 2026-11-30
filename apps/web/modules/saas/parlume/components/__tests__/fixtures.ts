@@ -18,6 +18,8 @@ export function session(
 		agentInstanceSId: null,
 		status: "ENDED",
 		wakePhrase: "Hey Fabric",
+		// What a session from before modes keeps: everything.
+		mode: "VOICE",
 		toolsReadOnly: true,
 		suggestionsEnabled: false,
 		suggestionAudience: "MEETING",
@@ -32,6 +34,7 @@ export function session(
 		confidentialSince: null,
 		confidentialBy: null,
 		transcriptDeletedAt: null,
+		deletionPending: [],
 		hardStopAt: null,
 		leaveRequestedAt: null,
 		endedAt: new Date("2026-09-30T10:30:00Z"),

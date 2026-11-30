@@ -290,6 +290,131 @@ describe("getGoogleDriveAccessToken", () => {
 		});
 	});
 
+	it("treats a Key Vault placeholder in the environment as no client", async () => {
+		process.env.GOOGLE_CLIENT_ID = "placeholder";
+		process.env.GOOGLE_CLIENT_SECRET = "placeholder";
+		state.decryptedPayload = creds(expired);
+		const { decryptApiKey } = await import("@repo/utils");
+		(decryptApiKey as ReturnType<typeof vi.fn>).mockImplementation(
+			(value: string) =>
+				value === "app-encrypted"
+					? JSON.stringify({
+							client_id: "org-client",
+							client_secret: "org-secret",
+						})
+					: state.decryptedPayload,
+		);
+		findFirst
+			.mockResolvedValueOnce(row())
+			.mockResolvedValueOnce({ credentials: "app-encrypted" });
+		fetchMock.mockResolvedValue(
+			tokenAnswer(200, { access_token: "fresh-token", expires_in: 3600 }),
+		);
+		update.mockResolvedValue({});
+
+		const token = await getGoogleDriveAccessToken({
+			userId: "u1",
+			organizationId: "org1",
+			connectionId: "i1",
+		});
+
+		expect(token).toBe("fresh-token");
+		const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+		expect(Object.fromEntries(init.body as URLSearchParams)).toMatchObject({
+			client_id: "org-client",
+			client_secret: "org-secret",
+		});
+	});
+
+	describe("with the grant's issuing client recorded", () => {
+		const orgInput = {
+			userId: "u1",
+			organizationId: "org1",
+			connectionId: "i1",
+		};
+
+		/** The connection decrypts to `payload`, each app row to its own client. */
+		async function decryptAs(payload: string) {
+			state.decryptedPayload = payload;
+			const { decryptApiKey } = await import("@repo/utils");
+			(decryptApiKey as ReturnType<typeof vi.fn>).mockImplementation(
+				(value: string) =>
+					value.startsWith("app:")
+						? JSON.stringify({
+								client_id: value.slice(4),
+								client_secret: `${value.slice(4)}-secret`,
+							})
+						: state.decryptedPayload,
+			);
+		}
+
+		it("refreshes with the app row that issued it even when the environment has a client", async () => {
+			await decryptAs(creds({ ...expired, client_id: "org-client" }));
+			findFirst
+				.mockResolvedValueOnce(row())
+				.mockResolvedValueOnce({ credentials: "app:org-client" });
+			fetchMock.mockResolvedValue(
+				tokenAnswer(200, {
+					access_token: "fresh-token",
+					expires_in: 3600,
+				}),
+			);
+			update.mockResolvedValue({});
+
+			await expect(getGoogleDriveAccessToken(orgInput)).resolves.toBe(
+				"fresh-token",
+			);
+			const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+			expect(
+				Object.fromEntries(init.body as URLSearchParams),
+			).toMatchObject({
+				client_id: "org-client",
+				client_secret: "org-client-secret",
+			});
+			// The issuing client is kept on the refreshed row.
+			const stored = JSON.parse(
+				(
+					update.mock.calls[0][0] as { data: { credentials: string } }
+				).data.credentials.replace(/^enc:/, ""),
+			);
+			expect(stored.client_id).toBe("org-client");
+		});
+
+		it("is expired, without a refresh, when no configured client issued it", async () => {
+			await decryptAs(creds({ ...expired, client_id: "retired-client" }));
+			findFirst
+				.mockResolvedValueOnce(row())
+				.mockResolvedValueOnce({ credentials: "app:org-client" })
+				.mockResolvedValueOnce({ credentials: "app:own-client" });
+
+			await expect(
+				getGoogleDriveAccessToken(orgInput),
+			).rejects.toBeInstanceOf(GoogleDriveTokenExpiredError);
+			expect(fetchMock).not.toHaveBeenCalled();
+		});
+
+		it("keeps the environment-first order for a grant stored without its client", async () => {
+			await decryptAs(creds(expired));
+			findFirst
+				.mockResolvedValueOnce(row())
+				.mockResolvedValue({ credentials: "app:org-client" });
+			fetchMock.mockResolvedValue(
+				tokenAnswer(200, {
+					access_token: "fresh-token",
+					expires_in: 3600,
+				}),
+			);
+			update.mockResolvedValue({});
+
+			await getGoogleDriveAccessToken(orgInput);
+			const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+			expect(
+				Object.fromEntries(init.body as URLSearchParams),
+			).toMatchObject({ client_id: "client-id" });
+			expect(findFirst).toHaveBeenCalledTimes(1);
+		});
+	});
+
 	it("does not borrow another tenant's app: with no env and no own app row the token is expired", async () => {
 		delete process.env.GOOGLE_CLIENT_ID;
 		delete process.env.GOOGLE_CLIENT_SECRET;

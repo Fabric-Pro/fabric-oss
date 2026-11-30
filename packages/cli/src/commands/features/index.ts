@@ -15,6 +15,7 @@ import {
 	printOutput,
 	printRecord,
 	printSuccess,
+	resolveOutputFormat,
 } from "../../lib/output.js";
 
 const LIST_KINDS = ["FEATURE", "BUG", "INITIATIVE"] as const;
@@ -41,6 +42,95 @@ export function buildFeaturesCommand(): Command {
 	const features = new Command("features").description(
 		"Manage project features",
 	);
+
+	features
+		.command("implementation-candidates")
+		.description("Review linked implementation merge evidence")
+		.requiredOption("-p, --project <id>", "Project ID")
+		.option("--org <slug>", "Organization context")
+		.option(
+			"--format <format>",
+			"Output format: table|json|yaml|csv",
+			"table",
+		)
+		.action(
+			async (opts: { project: string; org?: string; format: string }) => {
+				try {
+					const result = await getClient({ project: opts.project })
+						.withoutContext()
+						.projects.listImplementationCandidates(opts.project, {
+							org: opts.org,
+						});
+					printOutput(result.candidates, {
+						format: resolveOutputFormat(opts.format),
+						columns: [
+							"id",
+							"storyId",
+							"pullRequestUrl",
+							"integrationBranch",
+							"mergeCommitSha",
+							"mergedAt",
+						],
+					});
+				} catch (error) {
+					printError(
+						error instanceof Error
+							? error.message
+							: "Implementation evidence could not be read",
+						1,
+					);
+				}
+			},
+		);
+
+	features
+		.command("dismiss-implementation-candidate <id>")
+		.description("Dismiss the exact reviewed implementation evidence")
+		.requiredOption("-p, --project <id>", "Project ID")
+		.requiredOption("--merge-commit-sha <sha>", "Reviewed merge SHA")
+		.requiredOption("--merged-at <ISO>", "Reviewed ISO merge timestamp")
+		.option("--org <slug>", "Organization context")
+		.option(
+			"--format <format>",
+			"Output format: table|json|yaml|csv",
+			"json",
+		)
+		.action(
+			async (
+				id: string,
+				opts: {
+					project: string;
+					mergeCommitSha: string;
+					mergedAt: string;
+					org?: string;
+					format: string;
+				},
+			) => {
+				try {
+					const result = await getClient({ project: opts.project })
+						.withoutContext()
+						.projects.dismissImplementationCandidate(
+							opts.project,
+							id,
+							{
+								org: opts.org,
+								mergeCommitSha: opts.mergeCommitSha,
+								mergedAt: opts.mergedAt,
+							},
+						);
+					printOutput(result, {
+						format: resolveOutputFormat(opts.format),
+					});
+				} catch (error) {
+					printError(
+						error instanceof Error
+							? error.message
+							: "Implementation evidence could not be dismissed",
+						1,
+					);
+				}
+			},
+		);
 
 	// -- list ----------------------------------------------------------------
 	features

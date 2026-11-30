@@ -8,8 +8,10 @@
  *     with `targetStage: "CLOSED"` (or `"DRAFT"` when unhiding).
  */
 
+import en from "@repo/i18n/translations/en.json";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+	act,
 	fireEvent,
 	render,
 	screen,
@@ -19,6 +21,9 @@ import {
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { UserStory } from "../../../lib/stories/types";
+
+const excerptNotice =
+	"No generated summary yet. Showing an excerpt from the saved description.";
 
 // jsdom doesn't implement ResizeObserver; Radix UI relies on it.
 class ResizeObserverStub {
@@ -34,6 +39,7 @@ class ResizeObserverStub {
 const updateDraftingStage = vi.fn();
 const updateStory = vi.fn();
 const reprioritizeStory = vi.fn();
+const readStory = vi.fn();
 const listQueryKey = vi.fn(() => ["stories-list"]);
 
 vi.mock("../../../../../shared/lib/orpc-client", () => ({
@@ -75,12 +81,7 @@ vi.mock("@shared/lib/orpc-query-utils", () => ({
 				get: {
 					queryOptions: (o: { input: unknown }) => ({
 						queryKey: ["stories-get", o.input],
-						queryFn: async () => ({
-							story: {
-								description:
-									"Fabric-side description with extra local detail.",
-							},
-						}),
+						queryFn: () => readStory(o.input),
 					}),
 					queryKey: () => ["stories-get"],
 				},
@@ -158,11 +159,15 @@ vi.mock("@saas/shared/components/FabricLogo", () => ({
 	FabricLogo: () => null,
 }));
 
-// next-intl translations — return the key itself.
+// Use the English copy for the description notice and echo other keys.
 vi.mock("next-intl", () => ({
 	useLocale: () => "en",
-	useTranslations: () => {
-		const t = (k: string) => k;
+	useTranslations: (namespace?: string) => {
+		const t = (k: string) =>
+			namespace === "projects.stories.quickPreview" &&
+			k === "descriptionExcerptNotice"
+				? en.projects.stories.quickPreview.descriptionExcerptNotice
+				: k;
 		// PmSyncCloudToggle (mounted via Task 4.3) calls `t.rich(...)` for the
 		// Not-configured and Conflict tooltip bodies. Stub returns the key.
 		(t as unknown as { rich: (k: string) => string }).rich = (k: string) =>
@@ -206,7 +211,7 @@ function makeStory(overrides: Partial<UserStory> = {}): UserStory {
 		storyPoints: null,
 		order: 1,
 		roadmapOrder: 1,
-		labels: [],
+		tags: [],
 		tasks: [],
 		assigneeId: null,
 		createdById: "user-1",
@@ -222,7 +227,11 @@ function makeStory(overrides: Partial<UserStory> = {}): UserStory {
 	} as UserStory;
 }
 
-function renderCard(story: UserStory) {
+function renderCard(
+	story: UserStory,
+	onSelect: (id: string) => void = () => undefined,
+	disableInlineRename = false,
+) {
 	const client = new QueryClient({
 		defaultOptions: {
 			queries: { retry: false },
@@ -236,8 +245,9 @@ function renderCard(story: UserStory) {
 				story={story}
 				projectId="proj-1"
 				organizationId={null}
-				onSelect={() => undefined}
+				onSelect={onSelect}
 				onDelete={() => undefined}
+				disableInlineRename={disableInlineRename}
 			/>
 		</QueryClientProvider>,
 	);
@@ -251,6 +261,139 @@ beforeEach(() => {
 		story: { id: "story-1", draftingStage: "CLOSED" },
 	});
 	updateStory.mockReset();
+	readStory.mockReset();
+	readStory.mockResolvedValue({
+		story: {
+			description: "Fabric-side description with extra local detail.",
+		},
+	});
+});
+
+it("previews the saved summary and tags from the keyboard without opening the item", async () => {
+	const user = userEvent.setup();
+	const onSelect = vi.fn();
+	const summary = "Export the weekly report as a CSV.";
+	renderCard(
+		makeStory({
+			summaryDigest: "**Export** the weekly report as a CSV.",
+			hasDescription: true,
+			tags: [{ id: "tag-1", value: "reporting", createdById: null }],
+		}),
+		onSelect,
+		true,
+	);
+
+	const trigger = screen.getByRole("button", { name: "Story actions" });
+	expect(screen.queryByText(summary)).not.toBeInTheDocument();
+	trigger.focus();
+	await user.keyboard("{Enter}");
+
+	const menu = await screen.findByRole("menu");
+	const preview = within(menu);
+	const excerpt = preview.getByText(summary);
+	expect(excerpt).toBeInTheDocument();
+	expect(preview.getByText("reporting")).toBeInTheDocument();
+	expect(preview.queryByText(excerptNotice)).not.toBeInTheDocument();
+	expect(menu).toHaveAccessibleDescription(
+		/Export the weekly report as a CSV.*reporting/,
+	);
+	await user.click(excerpt);
+	const openTab = vi.spyOn(window, "open").mockReturnValue(null);
+	fireEvent.mouseDown(excerpt, { button: 1 });
+	const openedTabs = openTab.mock.calls.length;
+	openTab.mockRestore();
+	expect(openedTabs).toBe(0);
+	expect(onSelect).not.toHaveBeenCalled();
+	expect(readStory).not.toHaveBeenCalled();
+
+	await user.keyboard("{Escape}");
+	await waitFor(() => expect(trigger).toHaveFocus());
+});
+
+it.each([
+	{
+		name: "saved TipTap text with a generated footer",
+		description: `${JSON.stringify({
+			type: "doc",
+			content: [
+				{
+					type: "paragraph",
+					content: [{ type: "text", text: "Show next bill date." }],
+				},
+			],
+		})}\n<p><a href="/projects/example">View in Fabric</a></p>`,
+		message: "Show next bill date.",
+		hasExcerpt: true,
+	},
+	{
+		name: "saved Markdown with an inline code token",
+		description: "Render literal `<status>` in the export.",
+		message: "Render literal <status> in the export.",
+		hasExcerpt: true,
+	},
+	{
+		name: "saved Markdown with an inline story image",
+		description:
+			'Show <img src="https://example.com/image" data-s3-key="story-media/example.png"> beside the total.',
+		message: "Show beside the total.",
+		hasExcerpt: true,
+	},
+	{
+		name: "an empty HTML body",
+		description: "<br/>",
+		message: "noSummary",
+	},
+	{
+		name: "a saved body containing only a generated link",
+		description: '<p><a href="/projects/example">View in Fabric</a></p>',
+		message: "noSummary",
+	},
+	{
+		name: "an attachment warning without saved prose",
+		description:
+			"## Attachments\n\n_⚠ 1 image couldn't be attached from Slack — open the thread to view._",
+		message: "noSummary",
+	},
+	{
+		name: "a read failure",
+		description: null,
+		message: "descriptionLoadFailed",
+	},
+])("loads the legacy preview on open and handles $name", async (test) => {
+	const user = userEvent.setup();
+	const pending = Promise.withResolvers<{ story: { description: string } }>();
+	readStory.mockReturnValueOnce(pending.promise);
+	renderCard(makeStory({ summaryDigest: null, hasDescription: true }));
+	expect(readStory).not.toHaveBeenCalled();
+
+	screen.getByRole("button", { name: "Story actions" }).focus();
+	await user.keyboard("{Enter}");
+	const menu = await screen.findByRole("menu");
+	const preview = within(menu);
+	expect(preview.getByText("loadingDescription")).toBeInTheDocument();
+	expect(preview.queryByText(excerptNotice)).not.toBeInTheDocument();
+	expect(readStory).toHaveBeenCalledExactlyOnceWith({
+		projectId: "proj-1",
+		storyId: "story-1",
+		organizationId: null,
+	});
+
+	const { description } = test;
+	await act(async () => {
+		if (description === null) {
+			pending.reject(new Error("offline"));
+		} else {
+			pending.resolve({ story: { description } });
+		}
+	});
+	expect(await preview.findByText(test.message)).toBeInTheDocument();
+	const notice = preview.queryByText(excerptNotice);
+	if (test.hasExcerpt) {
+		expect(notice).toBeVisible();
+		expect(menu).toHaveAccessibleDescription(/No generated summary yet\./);
+	} else {
+		expect(notice).not.toBeInTheDocument();
+	}
 });
 
 describe("StoryCard kebab — Hide / Unhide feature", () => {

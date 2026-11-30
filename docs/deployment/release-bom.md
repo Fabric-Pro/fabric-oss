@@ -115,12 +115,16 @@ errors in the SBOM, attestation or verification steps after the image was pushed
 attempt clears them without rebuilding the components that already succeeded. A run that is still
 red at attempt 2 is not retried again; read it and re-run or fix forward by hand.
 
-The retry does not restart an assembler that has already given up. The BOM polls the snapshot run
-every 30 seconds and fails as soon as it sees attempt 1 `completed` with `failure`; if that poll
-lands before the retry workflow has registered the re-run, the BOM fails even though attempt 2
-then goes green. Re-dispatch the assembler with `--ref <tag>` once the build is green (§ Re-running
-the assembler against a tag); only an assembler that was still waiting when the re-run registered
-picks it up on its own.
+The assembler waits for that retry. When it sees the snapshot run's attempt 1 `completed` with
+`failure`, it keeps polling for `BOM_SNAPSHOT_RETRY_GRACE_MINUTES` (20) from when that attempt
+finished, and accepts attempt 2 if it goes green within the overall `BOM_WAIT_TIMEOUT_MINUTES`.
+It fails at once for any other conclusion, for a failed attempt 2 or later, and for producers
+other than `oss-snapshot-images.yml`, which have no automatic retry. If the grace expires before
+attempt 2 starts, the release stays a draft: re-run the build, then re-dispatch the assembler with
+`--ref <tag>` (§ Re-running the assembler against a tag). Every failure message prints the exact
+command, `gh workflow run release-bom.yml --repo <repo> --ref <tag> -f tag=<tag>`. Earlier
+assemblers failed on attempt 1 at once and needed that re-dispatch every time; v1.16.50 was the
+last release to stay a draft that way.
 
 **Dispatching a fresh run of a producer workflow does not help.** The assembler only ever
 considers runs triggered by a `push` event; a `workflow_dispatch` run is ignored — never

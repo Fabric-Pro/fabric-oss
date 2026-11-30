@@ -68,6 +68,7 @@ const m = vi.hoisted(() => ({
 	credentialManager: false,
 	saveGitHubToken: vi.fn(),
 	saveConnection: vi.fn(),
+	connectRepository: vi.fn(),
 }));
 
 vi.mock("@saas/shared/components/FeatureFlagProvider", () => ({
@@ -89,6 +90,41 @@ vi.mock("@shared/lib/oauth-popup", () => ({
 vi.mock("../wizard/GitHubRepoPicker", () => ({
 	GitHubRepoPicker: () => null,
 }));
+vi.mock("../wizard/GitLabProjectPicker", () => ({
+	GitLabProjectPicker: () => null,
+}));
+vi.mock("../wizard/AzureDevOpsPatRepoPicker", () => ({
+	AzureDevOpsPatRepoPicker: () => null,
+}));
+// The saved credentials a picker offers: one per provider.
+vi.mock("@saas/credential-manager/components/CredentialPicker", () => ({
+	CredentialPicker: ({
+		provider,
+		label,
+		connectionLabel,
+		value,
+		onChange,
+	}: {
+		provider: string;
+		label: string;
+		connectionLabel: string;
+		value: string | null;
+		onChange: (id: string | null) => void;
+	}) => (
+		<label>
+			{label}
+			<select
+				value={value ?? ""}
+				onChange={(e) => onChange(e.target.value || null)}
+			>
+				<option value="">{connectionLabel}</option>
+				<option value={`cred-${provider.toLowerCase()}`}>
+					{`Saved ${provider} token`}
+				</option>
+			</select>
+		</label>
+	),
+}));
 vi.mock("@shared/lib/orpc-query-utils", () => ({
 	orpc: {
 		projects: {
@@ -103,6 +139,7 @@ vi.mock("@shared/lib/orpc-client", () => ({
 		projects: {
 			create: m.create,
 			existingSetup: { start: m.existingSetup },
+			repositoryIntegrations: { connect: m.connectRepository },
 			repositoryImport: { start: m.importStart },
 			instructions: {
 				repositorySync: { get: m.syncGet, configure: m.configure },
@@ -123,6 +160,7 @@ vi.mock("@shared/lib/orpc-client", () => ({
 import { NewProjectStart } from "../NewProjectStart";
 import {
 	parseMemoryFolders,
+	parseRepositoryReference,
 	parseTechStack,
 	RepositoryImportForm,
 } from "../RepositoryImportForm";
@@ -150,7 +188,7 @@ function renderForm() {
 
 async function readProduct(user: ReturnType<typeof userEvent.setup>) {
 	await user.type(
-		screen.getByLabelText("GitHub repository"),
+		screen.getByLabelText("Repository"),
 		"example-org/booking-app",
 	);
 	await user.click(screen.getByRole("button", { name: "Read" }));
@@ -242,10 +280,7 @@ describe("other code repositories and Living Memory", () => {
 		const group = screen.getByRole("group", {
 			name: "Other code repositories",
 		});
-		await user.type(
-			within(group).getByLabelText("GitHub repository"),
-			value,
-		);
+		await user.type(within(group).getByLabelText("Repository"), value);
 		await user.click(within(group).getByRole("button", { name: "Add" }));
 	}
 
@@ -318,7 +353,7 @@ describe("other code repositories and Living Memory", () => {
 			name: "Living Memory repository",
 		});
 		await user.type(
-			within(group).getByLabelText("GitHub repository"),
+			within(group).getByLabelText("Repository"),
 			"example-org/handbook",
 		);
 		await user.type(within(group).getByLabelText("Folders"), "docs, adr/");
@@ -361,7 +396,7 @@ describe("other code repositories and Living Memory", () => {
 			name: "Living Memory repository",
 		});
 		await user.type(
-			within(group).getByLabelText("GitHub repository"),
+			within(group).getByLabelText("Repository"),
 			"example-org/booking-app",
 		);
 		await user.click(
@@ -392,7 +427,7 @@ describe("other code repositories and Living Memory", () => {
 			name: "Coding instructions repository",
 		});
 		await user.type(
-			within(instructions).getByLabelText("GitHub repository"),
+			within(instructions).getByLabelText("Repository"),
 			"example-org/ai-rules",
 		);
 		await user.click(
@@ -404,7 +439,7 @@ describe("other code repositories and Living Memory", () => {
 			name: "Living Memory repository",
 		});
 		await user.type(
-			within(memory).getByLabelText("GitHub repository"),
+			within(memory).getByLabelText("Repository"),
 			"example-org/ai-rules",
 		);
 		await user.click(
@@ -509,8 +544,7 @@ describe("RepositoryImportForm", () => {
 		expect(
 			screen.getByText(/does not offer to move them/),
 		).toBeInTheDocument();
-		const [, instructionsField] =
-			screen.getAllByLabelText("GitHub repository");
+		const [, instructionsField] = screen.getAllByLabelText("Repository");
 		await user.type(
 			instructionsField as HTMLElement,
 			"https://github.com/example-org/ai-rules.git",
@@ -572,8 +606,7 @@ describe("RepositoryImportForm", () => {
 				name: "My coding instructions live in a separate repository",
 			}),
 		);
-		const [, instructionsField] =
-			screen.getAllByLabelText("GitHub repository");
+		const [, instructionsField] = screen.getAllByLabelText("Repository");
 		await user.type(
 			instructionsField as HTMLElement,
 			"Example-Org/booking-app",
@@ -599,8 +632,7 @@ describe("RepositoryImportForm", () => {
 				name: "My coding instructions live in a separate repository",
 			}),
 		);
-		const [, instructionsField] =
-			screen.getAllByLabelText("GitHub repository");
+		const [, instructionsField] = screen.getAllByLabelText("Repository");
 		await user.type(
 			instructionsField as HTMLElement,
 			"example-org/ai-rules",
@@ -621,7 +653,7 @@ describe("RepositoryImportForm", () => {
 	it("says what format a typed repository needs", async () => {
 		const user = userEvent.setup();
 		renderForm();
-		await user.type(screen.getByLabelText("GitHub repository"), "nope");
+		await user.type(screen.getByLabelText("Repository"), "nope");
 		await user.click(screen.getByRole("button", { name: "Read" }));
 		expect(await screen.findByRole("alert")).toHaveTextContent(
 			"Enter a GitHub repository as owner/name",
@@ -643,7 +675,7 @@ describe("RepositoryImportForm", () => {
 		const user = userEvent.setup();
 		renderForm();
 		await user.type(
-			screen.getByLabelText("GitHub repository"),
+			screen.getByLabelText("Repository"),
 			"example-org/booking-app",
 		);
 		await user.click(screen.getByRole("button", { name: "Read" }));
@@ -794,7 +826,7 @@ describe("NewProjectStart", () => {
 			screen.getByRole("radio", { name: /Import from a repository/ }),
 		);
 		expect(screen.queryByText("scratch form")).not.toBeInTheDocument();
-		expect(screen.getByLabelText("GitHub repository")).toBeInTheDocument();
+		expect(screen.getByLabelText("Repository")).toBeInTheDocument();
 		// One page heading above the choice, whichever way the user starts.
 		expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
 		expect(
@@ -826,7 +858,7 @@ describe("a pasted token saved in the credential manager", () => {
 		);
 		renderForm();
 		await user.type(
-			screen.getByLabelText("GitHub repository"),
+			screen.getByLabelText("Repository"),
 			"example-org/booking-app",
 		);
 		await user.click(screen.getByRole("button", { name: "Read" }));
@@ -1026,5 +1058,445 @@ describe("a pasted token saved in the credential manager", () => {
 
 		await waitFor(() => expect(m.saveConnection).toHaveBeenCalled());
 		expect(m.saveGitHubToken).not.toHaveBeenCalled();
+	});
+});
+
+describe("parseRepositoryReference", () => {
+	it("reads GitHub's owner/name and its addresses", () => {
+		for (const typed of [
+			"example-org/booking-app",
+			"github.com/example-org/booking-app",
+			"https://github.com/example-org/booking-app.git",
+		]) {
+			expect(parseRepositoryReference(typed)).toEqual({
+				provider: "GITHUB",
+				owner: "example-org",
+				repo: "booking-app",
+				url: "https://github.com/example-org/booking-app",
+			});
+		}
+	});
+
+	it("reads a gitlab.com repository, its namespace with subgroups as the owner", () => {
+		expect(
+			parseRepositoryReference(
+				"https://gitlab.com/example-group/sub/booking-app.git",
+			),
+		).toEqual({
+			provider: "GITLAB",
+			owner: "example-group/sub",
+			repo: "booking-app",
+			url: "https://gitlab.com/example-group/sub/booking-app",
+		});
+	});
+
+	it("reads both Azure DevOps addresses, the organization as the owner", () => {
+		expect(
+			parseRepositoryReference(
+				"https://dev.azure.com/example-org/Example/_git/booking-app",
+			),
+		).toEqual({
+			provider: "AZURE_DEVOPS",
+			owner: "example-org",
+			repo: "booking-app",
+			url: "https://dev.azure.com/example-org/Example/_git/booking-app",
+		});
+		expect(
+			parseRepositoryReference(
+				"https://example-org.visualstudio.com/Example/_git/booking-app",
+			),
+		).toMatchObject({ provider: "AZURE_DEVOPS", owner: "example-org" });
+	});
+
+	it("refuses other hosts, plain http, and addresses with a query", () => {
+		expect(
+			parseRepositoryReference("https://git.example.com/a/b"),
+		).toBeNull();
+		expect(
+			parseRepositoryReference("http://gitlab.com/example-group/app"),
+		).toBeNull();
+		expect(
+			parseRepositoryReference(
+				"https://gitlab.com/example-group/app?private_token=x",
+			),
+		).toBeNull();
+	});
+});
+
+describe("RepositoryImportForm — GitLab and Azure DevOps", () => {
+	const ADO_URL =
+		"https://dev.azure.com/example-org/Example/_git/booking-app";
+	const GITLAB_URL = "https://gitlab.com/example-group/booking-app";
+
+	function previewOf(owner: string, htmlUrl: string) {
+		return {
+			repository: {
+				owner,
+				name: "booking-app",
+				htmlUrl,
+				defaultBranch: "main",
+			},
+			name: "booking-app",
+			description: "A booking app.",
+			descriptionGenerated: false,
+			techStack: [],
+			projectPhase: "DEVELOPMENT_EXECUTION",
+			aiFileCount: 0,
+		};
+	}
+
+	it("asks for a PAT before reading an Azure DevOps repository", async () => {
+		const user = userEvent.setup();
+		renderForm();
+		await user.type(screen.getByLabelText("Repository"), ADO_URL);
+		await user.click(screen.getByRole("button", { name: "Read" }));
+
+		expect(
+			await screen.findByText(
+				/Enter an Azure DevOps personal access token/,
+			),
+		).toBeInTheDocument();
+		expect(m.preview).not.toHaveBeenCalled();
+	});
+
+	it("reads an Azure DevOps repository with the PAT, connects it with the PAT, then starts the analysis", async () => {
+		m.preview.mockResolvedValue(previewOf("example-org", ADO_URL));
+		m.connectRepository.mockResolvedValue({});
+		m.syncGet.mockResolvedValue({
+			availableIntegrations: [
+				{
+					id: "int-ado",
+					provider: "AZURE_DEVOPS",
+					repositoryOwner: "example-org",
+					repositoryName: "booking-app",
+					defaultBranch: "main",
+				},
+			],
+		});
+		const user = userEvent.setup();
+		renderForm();
+		await user.type(screen.getByLabelText("Repository"), ADO_URL);
+		await user.type(
+			screen.getByLabelText("Azure DevOps personal access token"),
+			"ado-pat",
+		);
+		await user.click(screen.getByRole("button", { name: "Read" }));
+		await screen.findByLabelText("Project title");
+
+		expect(m.preview.mock.calls[0]?.[0]).toEqual({
+			organizationId: "org_1",
+			provider: "AZURE_DEVOPS",
+			repositoryUrl: ADO_URL,
+			azureDevOpsPat: "ado-pat",
+		});
+		await user.click(
+			screen.getByRole("button", { name: "Create project" }),
+		);
+		await waitFor(() => expect(m.push).toHaveBeenCalled());
+
+		expect(m.connectRepository.mock.calls[0]?.[0]).toEqual({
+			projectId: "p1",
+			organizationId: "org_1",
+			provider: "AZURE_DEVOPS",
+			authMethod: "PAT",
+			repositoryUrl: ADO_URL,
+			repositoryOwner: "example-org",
+			repositoryName: "booking-app",
+			pat: "ado-pat",
+			azureOrganization: "example-org",
+		});
+		expect(m.connectRepository.mock.invocationCallOrder[0]).toBeLessThan(
+			m.existingSetup.mock.invocationCallOrder[0] ?? 0,
+		);
+		expect(m.existingSetup.mock.calls[0]?.[0]).toMatchObject({
+			repoUrls: [ADO_URL],
+		});
+		expect(m.importStart.mock.calls[0]?.[0]).toEqual({
+			projectId: "p1",
+			organizationId: "org_1",
+			repositoryIntegrationId: "int-ado",
+		});
+	});
+
+	it("reads a GitLab repository with the GitLab connection, without asking for a token", async () => {
+		m.preview.mockResolvedValue(previewOf("example-group", GITLAB_URL));
+		const user = userEvent.setup();
+		renderForm();
+		await user.type(screen.getByLabelText("Repository"), GITLAB_URL);
+		await user.click(screen.getByRole("button", { name: "Read" }));
+		await screen.findByLabelText("Project title");
+
+		expect(m.preview.mock.calls[0]?.[0]).toEqual({
+			organizationId: "org_1",
+			provider: "GITLAB",
+			repositoryUrl: GITLAB_URL,
+		});
+		expect(
+			screen.queryByLabelText("Azure DevOps personal access token"),
+		).toBeNull();
+		await user.click(
+			screen.getByRole("button", { name: "Create project" }),
+		);
+		await waitFor(() => expect(m.push).toHaveBeenCalled());
+		expect(m.connectRepository).not.toHaveBeenCalled();
+		expect(m.existingSetup.mock.calls[0]?.[0]).toMatchObject({
+			repoUrls: [GITLAB_URL],
+		});
+	});
+
+	it("offers GitHub's sign-in only for a GitHub repository", async () => {
+		m.preview.mockRejectedValue(
+			Object.assign(new Error("Connect GitLab in your integrations."), {
+				data: { code: "GITLAB_NOT_CONNECTED" },
+			}),
+		);
+		const user = userEvent.setup();
+		renderForm();
+		await user.type(screen.getByLabelText("Repository"), GITLAB_URL);
+		await user.click(screen.getByRole("button", { name: "Read" }));
+
+		expect(
+			await screen.findByText("Connect GitLab in your integrations."),
+		).toBeInTheDocument();
+		expect(
+			screen.queryByRole("button", { name: "Sign in with GitHub" }),
+		).toBeNull();
+	});
+
+	it("adds an Azure DevOps code repository beside a GitHub product and connects only it with the PAT", async () => {
+		m.connectRepository.mockResolvedValue({});
+		const user = userEvent.setup();
+		renderForm();
+		await readProduct(user);
+		const group = screen.getByRole("group", {
+			name: "Other code repositories",
+		});
+		await user.type(within(group).getByLabelText("Repository"), ADO_URL);
+		await user.click(within(group).getByRole("button", { name: "Add" }));
+		await user.type(
+			screen.getByLabelText("Azure DevOps personal access token"),
+			"ado-pat",
+		);
+		await user.click(
+			screen.getByRole("button", { name: "Create project" }),
+		);
+		await waitFor(() => expect(m.push).toHaveBeenCalled());
+
+		expect(m.connectRepository).toHaveBeenCalledTimes(1);
+		expect(m.connectRepository.mock.calls[0]?.[0]).toMatchObject({
+			repositoryUrl: ADO_URL,
+			pat: "ado-pat",
+		});
+		expect(m.existingSetup.mock.calls[0]?.[0]).toMatchObject({
+			repoUrls: [PRODUCT_URL, ADO_URL],
+		});
+	});
+});
+
+describe("RepositoryImportForm — the credential manager for GitLab and Azure DevOps", () => {
+	const ADO_URL =
+		"https://dev.azure.com/example-org/Example/_git/booking-app";
+	const ADO_API_URL =
+		"https://dev.azure.com/example-org/Example/_git/booking-api";
+	const GITLAB_URL = "https://gitlab.com/example-group/booking-app";
+
+	function previewOf(owner: string, htmlUrl: string) {
+		return {
+			repository: {
+				owner,
+				name: "booking-app",
+				htmlUrl,
+				defaultBranch: "main",
+			},
+			name: "booking-app",
+			description: "A booking app.",
+			descriptionGenerated: false,
+			techStack: [],
+			projectPhase: "DEVELOPMENT_EXECUTION",
+			aiFileCount: 0,
+		};
+	}
+
+	beforeEach(() => {
+		m.credentialManager = true;
+		m.syncGet.mockResolvedValue({ availableIntegrations: [] });
+	});
+
+	async function readAdo(user: ReturnType<typeof userEvent.setup>) {
+		await user.type(screen.getByLabelText("Repository"), ADO_URL);
+	}
+
+	it("saves a pasted Azure DevOps PAT once and connects every Azure DevOps repository with that credential", async () => {
+		m.preview.mockResolvedValue(previewOf("example-org", ADO_URL));
+		m.connectRepository
+			.mockResolvedValueOnce({
+				integration: { id: "int-1" },
+				success: true,
+				savedCredential: {
+					id: "cred-saved",
+					label: "Azure DevOps token · example-org",
+				},
+			})
+			.mockResolvedValue({ integration: { id: "int-2" }, success: true });
+		const user = userEvent.setup();
+		renderForm();
+		await readAdo(user);
+		expect(
+			screen.getByRole("checkbox", {
+				name: "Save in the credential manager",
+			}),
+		).toBeChecked();
+		await user.type(
+			screen.getByLabelText("Azure DevOps personal access token"),
+			"ado-pat",
+		);
+		await user.click(screen.getByRole("button", { name: "Read" }));
+		await screen.findByLabelText("Project title");
+		expect(m.preview.mock.calls[0]?.[0]).toMatchObject({
+			provider: "AZURE_DEVOPS",
+			azureDevOpsPat: "ado-pat",
+		});
+
+		const group = screen.getByRole("group", {
+			name: "Other code repositories",
+		});
+		await user.type(
+			within(group).getByLabelText("Repository"),
+			ADO_API_URL,
+		);
+		await user.click(within(group).getByRole("button", { name: "Add" }));
+		await user.click(
+			screen.getByRole("button", { name: "Create project" }),
+		);
+		await waitFor(() => expect(m.push).toHaveBeenCalled());
+
+		expect(m.connectRepository).toHaveBeenCalledTimes(2);
+		expect(m.connectRepository.mock.calls[0]?.[0]).toMatchObject({
+			repositoryUrl: ADO_URL,
+			pat: "ado-pat",
+			saveCredential: { saveAsNew: false },
+		});
+		expect(m.connectRepository.mock.calls[0]?.[0]).not.toHaveProperty(
+			"credentialId",
+		);
+		const second = m.connectRepository.mock.calls[1]?.[0];
+		expect(second).toMatchObject({
+			repositoryUrl: ADO_API_URL,
+			credentialId: "cred-saved",
+		});
+		expect(second).not.toHaveProperty("pat");
+	});
+
+	it("with the box cleared, connects with the pasted PAT and saves nothing", async () => {
+		m.preview.mockResolvedValue(previewOf("example-org", ADO_URL));
+		m.connectRepository.mockResolvedValue({ integration: { id: "int-1" } });
+		const user = userEvent.setup();
+		renderForm();
+		await readAdo(user);
+		await user.type(
+			screen.getByLabelText("Azure DevOps personal access token"),
+			"ado-pat",
+		);
+		await user.click(
+			screen.getByRole("checkbox", {
+				name: "Save in the credential manager",
+			}),
+		);
+		await user.click(screen.getByRole("button", { name: "Read" }));
+		await screen.findByLabelText("Project title");
+		await user.click(
+			screen.getByRole("button", { name: "Create project" }),
+		);
+		await waitFor(() => expect(m.push).toHaveBeenCalled());
+
+		expect(m.connectRepository.mock.calls[0]?.[0]).toMatchObject({
+			pat: "ado-pat",
+		});
+		expect(m.connectRepository.mock.calls[0]?.[0]).not.toHaveProperty(
+			"saveCredential",
+		);
+	});
+
+	it("reads and connects with a saved Azure DevOps token, asking for no PAT", async () => {
+		m.preview.mockResolvedValue(previewOf("example-org", ADO_URL));
+		m.connectRepository.mockResolvedValue({ integration: { id: "int-1" } });
+		const user = userEvent.setup();
+		renderForm();
+		await readAdo(user);
+		await user.selectOptions(
+			screen.getByLabelText("Azure DevOps token"),
+			"cred-azure_devops",
+		);
+		expect(
+			screen.queryByLabelText("Azure DevOps personal access token"),
+		).toBeNull();
+		await user.click(screen.getByRole("button", { name: "Read" }));
+		await screen.findByLabelText("Project title");
+
+		expect(m.preview.mock.calls[0]?.[0]).toEqual({
+			organizationId: "org_1",
+			provider: "AZURE_DEVOPS",
+			repositoryUrl: ADO_URL,
+			credentialId: "cred-azure_devops",
+		});
+		await user.click(
+			screen.getByRole("button", { name: "Create project" }),
+		);
+		await waitFor(() => expect(m.push).toHaveBeenCalled());
+		const connected = m.connectRepository.mock.calls[0]?.[0];
+		expect(connected).toMatchObject({
+			provider: "AZURE_DEVOPS",
+			credentialId: "cred-azure_devops",
+			azureOrganization: "example-org",
+		});
+		expect(connected).not.toHaveProperty("pat");
+	});
+
+	it("reads and connects GitLab with a saved credential before the analysis starts", async () => {
+		m.preview.mockResolvedValue(previewOf("example-group", GITLAB_URL));
+		m.connectRepository.mockResolvedValue({ integration: { id: "int-1" } });
+		const user = userEvent.setup();
+		renderForm();
+		await user.type(screen.getByLabelText("Repository"), GITLAB_URL);
+		await user.selectOptions(
+			screen.getByLabelText("GitLab credential"),
+			"cred-gitlab",
+		);
+		await user.click(screen.getByRole("button", { name: "Read" }));
+		await screen.findByLabelText("Project title");
+
+		expect(m.preview.mock.calls[0]?.[0]).toEqual({
+			organizationId: "org_1",
+			provider: "GITLAB",
+			repositoryUrl: GITLAB_URL,
+			credentialId: "cred-gitlab",
+		});
+		await user.click(
+			screen.getByRole("button", { name: "Create project" }),
+		);
+		await waitFor(() => expect(m.push).toHaveBeenCalled());
+		expect(m.connectRepository.mock.calls[0]?.[0]).toMatchObject({
+			provider: "GITLAB",
+			repositoryUrl: GITLAB_URL,
+			credentialId: "cred-gitlab",
+		});
+		expect(m.connectRepository.mock.invocationCallOrder[0]).toBeLessThan(
+			m.existingSetup.mock.invocationCallOrder[0] ?? 0,
+		);
+	});
+
+	it("leaves GitLab to the person's connection when no saved credential is chosen", async () => {
+		m.preview.mockResolvedValue(previewOf("example-group", GITLAB_URL));
+		const user = userEvent.setup();
+		renderForm();
+		await user.type(screen.getByLabelText("Repository"), GITLAB_URL);
+		await user.click(screen.getByRole("button", { name: "Read" }));
+		await screen.findByLabelText("Project title");
+		expect(m.preview.mock.calls[0]?.[0]).not.toHaveProperty("credentialId");
+		await user.click(
+			screen.getByRole("button", { name: "Create project" }),
+		);
+		await waitFor(() => expect(m.push).toHaveBeenCalled());
+		expect(m.connectRepository).not.toHaveBeenCalled();
 	});
 });

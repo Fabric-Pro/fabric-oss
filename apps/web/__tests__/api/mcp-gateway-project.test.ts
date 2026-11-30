@@ -366,12 +366,12 @@ describe("a project's token at its own URL", () => {
 		});
 	});
 
-	it("hands the tool executor the bound session", async () => {
+	it("hands the executor the bound session and keeps tool responses private", async () => {
 		const { sessionId } = await postProject(PROJECT_ONE, initializeBody, {
 			authorization: PROJECT_TOKEN,
 		});
 
-		await postProject(
+		const { response } = await postProject(
 			PROJECT_ONE,
 			rpc("tools/call", { name: "fabric_get_project", arguments: {} }),
 			{
@@ -380,6 +380,7 @@ describe("a project's token at its own URL", () => {
 			},
 		);
 
+		expect(response.headers.get("cache-control")).toBe("private, no-store");
 		expect(lastToolSession()).toMatchObject({
 			projectId: PROJECT_ONE,
 			organizationId: ALPHA,

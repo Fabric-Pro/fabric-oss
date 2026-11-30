@@ -98,7 +98,8 @@ interface WorkflowBuilderProps {
 	canvasOverlay?: ReactNode;
 	/** The run being viewed: the canvas and inspector show its step results. */
 	viewedRun?: ViewedRun | null;
-	lastRun?: LastRun | null;
+	lastRun?: (LastRun & { id: string }) | null;
+	latestRunStatus?: ViewedRun["outputStatus"];
 }
 
 /**
@@ -155,6 +156,7 @@ function WorkflowBuilderInner({
 	canvasOverlay,
 	viewedRun = null,
 	lastRun,
+	latestRunStatus,
 }: WorkflowBuilderProps) {
 	// Get React Flow instance for proper coordinate conversion
 	const reactFlowInstance = useReactFlow();
@@ -776,6 +778,9 @@ function WorkflowBuilderInner({
 				onUpdate={handleUpdateNode}
 				onDelete={handleDeleteNode}
 				viewedRun={viewedRun}
+				latestRunId={lastRun?.id}
+				latestRunStatus={latestRunStatus}
+				organizationId={organizationId}
 			/>
 		) : (
 			<WorkflowOverview

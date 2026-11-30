@@ -117,6 +117,7 @@ import {
 	FABRIC_TOOL_UI_RESOURCE_MAP,
 	isDurableMcpToolRequest,
 	isStatelessMcpRequest,
+	platformToolPersistenceAllowed,
 	readFabricMcpAppResource,
 } from "@saas/mcp/lib/gateway/mcp-apps";
 import {
@@ -1377,6 +1378,7 @@ export async function handleGatewayPost(
 				),
 				request,
 			);
+			response.headers.set("Cache-Control", "private, no-store");
 			break;
 
 		case "resources/list":
@@ -2131,6 +2133,12 @@ async function handleToolsCall(
 					executeAuthorizedGatewayRequestToolCall(
 						authorized,
 						callSession,
+					),
+				persistAllowed: (authorized) =>
+					authorized.kind !== "dispatch" ||
+					authorized.call.kind !== "platform" ||
+					platformToolPersistenceAllowed(
+						authorized.call.call.toolName,
 					),
 				// Connected servers may perform authorization inside callTool, after
 				// discovery succeeds. Replaying would bypass that remote check.

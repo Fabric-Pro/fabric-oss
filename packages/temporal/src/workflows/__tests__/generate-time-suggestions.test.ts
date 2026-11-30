@@ -65,6 +65,7 @@ describe("generateTimeSuggestionsWorkflow", () => {
 		expect(
 			activityStubs.collectTimeSuggestionCandidatesActivity,
 		).toHaveBeenCalledWith({
+			runId: "run-1",
 			organizationId: "org-1",
 			userId: "user-1",
 			fromDate: "2026-11-04",

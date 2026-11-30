@@ -354,6 +354,103 @@ vi.mock("next/dynamic", () => ({
 						>
 							connect gitlab repo
 						</button>
+						<button
+							type="button"
+							data-testid="connect-two-tagged-github-repos"
+							onClick={() =>
+								update({
+									selectedGitHubRepos: [
+										{
+											name: "legacy-shop",
+											fullName: "example-org/legacy-shop",
+											description: null,
+											isPrivate: true,
+											htmlUrl:
+												"https://github.com/example-org/legacy-shop",
+											language: "TypeScript",
+											defaultBranch: "main",
+											updatedAt: new Date().toISOString(),
+											stars: 0,
+											isFork: false,
+											owner: "example-org",
+											roleTag: "Legacy",
+											repoDescription:
+												"Legacy storefront",
+										},
+										{
+											name: "new-shop",
+											fullName: "example-org/new-shop",
+											description: null,
+											isPrivate: true,
+											htmlUrl:
+												"https://github.com/example-org/new-shop",
+											language: "TypeScript",
+											defaultBranch: "main",
+											updatedAt: new Date().toISOString(),
+											stars: 0,
+											isFork: false,
+											owner: "example-org",
+											roleTag: "New",
+											repoDescription: "New storefront",
+										},
+									],
+									codebaseRepoUrls: [
+										"https://github.com/example-org/legacy-shop",
+										"https://github.com/example-org/new-shop",
+									],
+								})
+							}
+						>
+							connect two tagged github repos
+						</button>
+						<button
+							type="button"
+							data-testid="connect-cross-provider-duplicate-tags"
+							onClick={() =>
+								update({
+									selectedGitHubRepos: [
+										{
+											name: "legacy-shop",
+											fullName: "example-org/legacy-shop",
+											description: null,
+											isPrivate: true,
+											htmlUrl:
+												"https://github.com/example-org/legacy-shop",
+											language: "TypeScript",
+											defaultBranch: "main",
+											updatedAt: new Date().toISOString(),
+											stars: 0,
+											isFork: false,
+											owner: "example-org",
+											roleTag: "Legacy",
+										},
+									],
+									selectedGitLabRepos: [
+										{
+											name: "mirror-shop",
+											fullName: "example-org/mirror-shop",
+											description: null,
+											isPrivate: true,
+											htmlUrl:
+												"https://gitlab.com/example-org/mirror-shop",
+											language: "TypeScript",
+											defaultBranch: "main",
+											updatedAt: new Date().toISOString(),
+											stars: 0,
+											isFork: false,
+											owner: "example-org",
+											roleTag: "legacy",
+										},
+									],
+									codebaseRepoUrls: [
+										"https://github.com/example-org/legacy-shop",
+										"https://gitlab.com/example-org/mirror-shop",
+									],
+								})
+							}
+						>
+							connect cross-provider duplicate tags
+						</button>
 						{/* Repo: ADO connected via the DRAFT-projectId path — the
 						    PAT picker already created the integrations itself, so
 						    only the URL lands in codebaseRepoUrls (no creds held,
@@ -998,5 +1095,55 @@ describe("ProjectCreationWizard — O1 post-create workflow routing (TG3)", () =
 		await waitFor(() => {
 			expect(pushMock).toHaveBeenCalledWith("/app/projects/proj_new_1");
 		});
+	});
+
+	it("maps each repository URL to its own roleTag in existingSetup.start", async () => {
+		const user = userEvent.setup();
+		wrap(<ProjectCreationWizard />);
+
+		await typeName(user, "Per Repo Role Tags Project");
+		await user.click(screen.getByTestId("connect-two-tagged-github-repos"));
+		await gotoReviewAndCreate(user);
+
+		await waitFor(() => {
+			expect(startExistingSetupMock).toHaveBeenCalledTimes(1);
+		});
+		expect(startExistingSetupMock).toHaveBeenCalledWith(
+			expect.objectContaining({
+				repoTags: {
+					"https://github.com/example-org/legacy-shop": "Legacy",
+					"https://github.com/example-org/new-shop": "New",
+				},
+				repoDescriptions: {
+					"https://github.com/example-org/legacy-shop":
+						"Legacy storefront",
+					"https://github.com/example-org/new-shop": "New storefront",
+				},
+			}),
+		);
+	});
+
+	it("disables the create button when repositories across providers share a role tag", async () => {
+		const user = userEvent.setup();
+		wrap(<ProjectCreationWizard />);
+
+		await typeName(user, "Duplicate Cross Provider Tags Project");
+		await user.click(
+			screen.getByTestId("connect-cross-provider-duplicate-tags"),
+		);
+
+		const reviewStepButton = await screen.findByRole("button", {
+			name: /Review/i,
+		});
+		await user.click(reviewStepButton);
+
+		const createButton = await screen.findByRole("button", {
+			name: /^(Create Project|Create & Analyze)$/i,
+		});
+		expect(createButton).toBeDisabled();
+		expect(createButton).toHaveAttribute(
+			"title",
+			"Give each repository a different role tag",
+		);
 	});
 });

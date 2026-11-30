@@ -14,6 +14,8 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+const recordRefusalAudit = vi.hoisted(() => vi.fn());
+
 const verifyUserApiKey = vi.fn();
 vi.mock("@repo/api/modules/users/procedures/api-keys", () => ({
 	verifyUserApiKey: (rawKey: string) => verifyUserApiKey(rawKey),
@@ -85,6 +87,7 @@ const consumeRequestGrant = vi.fn();
 const userUpdate = vi.fn();
 const getActiveAuthoritySessionForRun = vi.fn();
 vi.mock("@repo/database", () => ({
+	recordAuditForPlatformArgumentRefusal: recordRefusalAudit,
 	isOrganizationLive: vi.fn().mockResolvedValue(true),
 	verifyOAuthAccessToken: vi.fn(),
 	resolveOAuthProjectGrantTarget: (...args: unknown[]) =>
@@ -357,6 +360,53 @@ beforeEach(() => {
 		},
 	});
 });
+
+it.each(["direct", "discovery", "durable", "durable discovery"] as const)(
+	"records one platform argument refusal through the %s gateway path",
+	async (path) => {
+		using warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+		const discovery = path.includes("discovery");
+		const sessionId = await open(discovery ? "?mode=discovery" : "");
+		const name = "fabric_get_project_statuses";
+		const args = { projectId: { example: "example-argument-value" } };
+		const { payload } = await post(
+			"",
+			rpc("tools/call", {
+				name: discovery ? "call_tool" : name,
+				arguments: discovery ? { name, arguments: args } : args,
+				...(path.startsWith("durable") && {
+					_meta: { durable: true, idempotencyKey: "example-refusal" },
+				}),
+			}),
+			sessionId,
+		);
+		expect(payload.result).toMatchObject({ isError: true });
+		await vi.waitFor(() =>
+			expect(recordRefusalAudit).toHaveBeenCalledTimes(1),
+		);
+		expect(
+			warn.mock.calls.filter(
+				([message]) =>
+					typeof message === "string" &&
+					message.startsWith(
+						"[Fabric MCP] Platform tool argument type refused ",
+					),
+			),
+		).toHaveLength(1);
+		expect(recordRefusalAudit).toHaveBeenCalledWith(
+			expect.objectContaining({
+				action: "mcp.tool.argument_type_denied",
+				organizationId: ALPHA,
+				actor: expect.objectContaining({ userId }),
+				metadata: expect.objectContaining({
+					transport: "mcp-gateway",
+					authKind: "personal-key",
+				}),
+			}),
+		);
+	},
+);
 
 describe("tools/list", () => {
 	it("is unchanged without the parameter: every tool, with authority metadata on connected tools", async () => {

@@ -62,6 +62,9 @@ const FORM = { "content-type": "application/x-www-form-urlencoded" };
 
 /** A second PKCE verifier, so one client can run a second authorization. */
 const OTHER_VERIFIER = "w".repeat(43);
+const codingScopes = OAUTH_SCOPES.filter(
+	(scope) => !scope.startsWith("agents:") && scope !== "dashboard:read",
+);
 
 interface TokenBody {
 	access_token?: string;
@@ -77,9 +80,7 @@ async function authorize(
 ) {
 	return ctx.call(
 		await authorizeUrl(clientId, {
-			scopes: OAUTH_SCOPES.filter(
-				(scope) => !scope.startsWith("agents:"),
-			),
+			scopes: codingScopes,
 			...options,
 		}),
 		{
@@ -223,9 +224,7 @@ describe("authorizing an agent for one project", () => {
 			(
 				await authorizeUrl(client.client_id, {
 					resource: PROJECT_ONE,
-					scopes: OAUTH_SCOPES.filter(
-						(scope) => !scope.startsWith("agents:"),
-					),
+					scopes: codingScopes,
 				})
 			).split("?")[1],
 		);
@@ -329,9 +328,7 @@ describe("authorizing an agent for one project", () => {
 			(
 				await authorizeUrl(client.client_id, {
 					resource: PROJECT_ONE,
-					scopes: OAUTH_SCOPES.filter(
-						(scope) => !scope.startsWith("agents:"),
-					),
+					scopes: codingScopes,
 				})
 			).split("?")[1],
 		);
@@ -1500,5 +1497,60 @@ describe("organization-only agent grants on a project authorization", () => {
 		expect(response.status).toBe(403);
 		expect(await rowsOf(ctx, "oauthConsent")).toHaveLength(0);
 		expect(await rowsOf(ctx, "oauthAccessToken")).toHaveLength(0);
+	});
+});
+
+describe("explicit project dashboard token grants", () => {
+	it.each([
+		[PROJECT_ONE, REFERENCE_ONE],
+		[API_PROJECT_ONE, "project:api:project-example-one"],
+	])(
+		"issues dashboard access only for the consented project resource %s",
+		async (resource, referenceId) => {
+			const ctx = await boot();
+			const { body: client } = await register(ctx.call);
+			const authorization = await authorize(ctx, client.client_id, {
+				resource,
+				scopes: ["dashboard:read", "offline_access"],
+			});
+			expect(authorization.headers.get("location")).toContain(
+				"/auth/oauth/consent",
+			);
+			const code = await consentTo(ctx, authorization);
+			const token = await exchange(ctx, client.client_id, code, {
+				resource,
+			});
+			expect(token.response.status).toBe(200);
+			expect(token.body.access_token).toEqual(expect.any(String));
+			expect(await rowsOf(ctx, "oauthAccessToken")).toEqual([
+				expect.objectContaining({
+					referenceId,
+					scopes: ["dashboard:read", "offline_access"],
+				}),
+			]);
+		},
+	);
+
+	it("refuses dashboard scope for an organization resource before issuing consent or tokens", async () => {
+		const ctx = await boot();
+		const { body: client } = await register(ctx.call);
+		const response = await authorize(ctx, client.client_id, {
+			resource: ORGANIZATION_WIDE,
+			scopes: ["dashboard:read"],
+		});
+		expect(response.status).toBe(403);
+		expect(await rowsOf(ctx, "oauthConsent")).toHaveLength(0);
+		expect(await rowsOf(ctx, "oauthAccessToken")).toHaveLength(0);
+	});
+
+	it("keeps ordinary project token grants free of dashboard access", async () => {
+		const ctx = await boot();
+		const grant = await authorizedFor(ctx, PROJECT_ONE);
+		expect(
+			(await exchange(ctx, grant.clientId, grant.code)).response.status,
+		).toBe(200);
+		const [token] = await rowsOf(ctx, "oauthAccessToken");
+		expect(token.scopes).toEqual(codingScopes);
+		expect(token.scopes).not.toContain("dashboard:read");
 	});
 });

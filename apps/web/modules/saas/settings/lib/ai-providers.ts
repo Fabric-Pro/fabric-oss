@@ -337,21 +337,20 @@ const AI_PROVIDER_METADATA: Record<AIProvider, ProviderMetadata> = {
 	},
 	CUSTOM: {
 		id: "CUSTOM",
-		name: "Fabric Agents Remote Server",
-		displayName: "Fabric Agents Remote Server",
+		name: "OpenAI-Compatible Endpoint",
+		displayName: "OpenAI-Compatible Endpoint",
 		category: "direct",
 		description:
-			"Connect to a Personal or Organization Fabric Agents Remote Server, or any OpenAI-compatible /v1 endpoint (Ollama, vLLM, LM Studio).",
+			"Any self-hosted OpenAI-compatible /v1 endpoint, such as Ollama, vLLM or LM Studio.",
 		baseUrl: "",
 		keyPrefix: "",
-		keyPlaceholder: "Bearer token or shared secret (e.g., local-proxy)",
+		keyPlaceholder: "API key or bearer token (any value if none is needed)",
 		docsUrl: "",
 		requiresBaseUrl: true,
-		baseUrlLabel:
-			"Fabric Agents Remote Server or OpenAI-Compatible URL (/v1)",
-		baseUrlPlaceholder: "https://agents.example.com/v1",
+		baseUrlLabel: "Endpoint URL (/v1)",
+		baseUrlPlaceholder: "http://localhost:11434/v1",
 		baseUrlHelp:
-			"Enter your Personal or Organization Fabric Agents Remote Server /v1 endpoint (or http://127.0.0.1:9100/v1 / http://127.0.0.1:4100/v1 when Fabric runs locally or loopback is allowlisted in AGENT_DISCOVERY_ALLOWED_HOSTS).",
+			"The base /v1 URL of your endpoint. It must be reachable from the Fabric server. Plain HTTP is accepted only for hosts in AGENT_DISCOVERY_ALLOWED_HOSTS.",
 	},
 	// Cloud Providers
 	AZURE_AI_FOUNDRY: {

@@ -1,5 +1,12 @@
 "use client";
 
+import { getLinkableProviderInfo } from "@repo/api/modules/data-connections/lib/linkable-workflow-providers";
+import {
+	hasPermission,
+	Permissions,
+	resolveOrgPermissions,
+} from "@repo/permissions";
+
 import {
 	useContextPath,
 	useOrganizationContext,
@@ -49,6 +56,7 @@ import {
 import Link from "next/link";
 import { parseAsInteger, useQueryState } from "nuqs";
 import { useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 import { useConnection } from "../hooks/useConnection";
 import {
 	useDeleteConnection,
@@ -56,6 +64,7 @@ import {
 } from "../hooks/useConnections";
 import { useSyncProgress } from "../hooks/useSyncProgress";
 import { mapDataConnectionProviderToActionProvider } from "../lib/action-provider-mapping";
+import { toFriendlyPermissionError } from "../lib/permission-error-copy";
 import { getProviderMetadata, isConnectionStale } from "../lib/providers";
 import { ConnectionModeBadge } from "./ConnectionModeBadge";
 import { ProviderIcon } from "./ProviderIcon";
@@ -96,7 +105,7 @@ export function ConnectionDetailPageContent({
 	connectionId: string;
 }) {
 	const integrationsPath = useContextPath("settings/integrations");
-	const { organizationId } = useOrganizationContext();
+	const { organizationId, userRole } = useOrganizationContext();
 	const { data: syncJobs } = useSyncProgress(connectionId);
 
 	const latestJob = syncJobs?.[0] ?? null;
@@ -188,6 +197,17 @@ export function ConnectionDetailPageContent({
 			queryClient.invalidateQueries({ queryKey: ["data-connections"] });
 			refetch();
 		},
+		// A disconnect expires the connection and deactivates the person's
+		// Actions sign-in together, so the most common refusal is "connect it
+		// for actions first"; show the server's reason instead of nothing.
+		onError: (error) => {
+			toast.error(
+				toFriendlyPermissionError(
+					error,
+					"Could not re-link this connection from Actions",
+				),
+			);
+		},
 	});
 
 	if (isLoading) {
@@ -221,6 +241,20 @@ export function ConnectionDetailPageContent({
 	const actionsSetupHref = actionProvider
 		? `${integrationsPath}/actions/${actionProvider}`
 		: null;
+	const canManageDataConnections =
+		Boolean(organizationId) &&
+		hasPermission(
+			resolveOrgPermissions(userRole),
+			Permissions.ORG_DATA_CONNECTIONS_MANAGE,
+		);
+	const canRelinkFromActions =
+		canManageDataConnections &&
+		Boolean(getLinkableProviderInfo(connection.provider));
+	const expiredCredentialHelp = canRelinkFromActions
+		? `Re-link uses your current ${metadata.name} sign-in from Actions. If you disconnected it there, reconnect it first.`
+		: canManageDataConnections
+			? "This connection needs a new credential."
+			: "Ask someone who can manage data connections to re-link it.";
 	const isSyncing = connection.status === "SYNCING";
 	const stale = isConnectionStale(connection.lastSyncAt, connection.provider);
 	const lastSyncTime = connection.lastSyncAt
@@ -262,27 +296,21 @@ export function ConnectionDetailPageContent({
 							Credential expired
 						</p>
 						<p className="mt-0.5 text-muted-foreground">
-							The access token for this connection has expired.
-							Reconnect via{" "}
-							<Link
-								href={`${integrationsPath}/actions/${connection.provider}`}
-								className="underline underline-offset-2"
-							>
-								{metadata.name} Actions
-							</Link>{" "}
-							to restore search sync.
+							{expiredCredentialHelp}
 						</p>
 					</div>
-					<Button
-						size="sm"
-						variant="outline"
-						className="shrink-0 border-highlight/30 text-highlight hover:bg-highlight/10"
-						disabled={relinkFromActions.isPending}
-						onClick={() => relinkFromActions.mutate()}
-					>
-						<LinkIcon className="mr-2 h-3.5 w-3.5" />
-						Re-link from Actions
-					</Button>
+					{canRelinkFromActions ? (
+						<Button
+							size="sm"
+							variant="outline"
+							className="shrink-0 border-highlight/30 text-highlight hover:bg-highlight/10"
+							disabled={relinkFromActions.isPending}
+							onClick={() => relinkFromActions.mutate()}
+						>
+							<LinkIcon className="mr-2 h-3.5 w-3.5" />
+							Re-link from Actions
+						</Button>
+					) : null}
 				</div>
 			) : null}
 

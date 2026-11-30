@@ -230,6 +230,28 @@ Alices persönlicher Standard beeinflusst Bob oder Carol nicht. Wenn der Organis
 Wenn Sie einen neuen Organisations-Standard festlegen, wird Ihr eigener persönlicher Standard für diesen Dokumenttyp automatisch entfernt, damit der neue Organisations-Standard sofort für Sie wirksam wird.
 </Callout>
 
+### Prompt-Standards zurücksetzen
+
+Um einen einzelnen Organisations-Standard zurückzusetzen, öffnen Sie **Prompts → Catalog** und klappen Sie die Prompt-Details der Aktion auf. Wenn der Organisations-Standard der einzige Prompt ist, wählen Sie **View default**. Eigentümer und Administratoren der Organisation können beim Organisations-Standard **Clear override** wählen. Für einen persönlichen Standard öffnen Sie **My Overrides** und wählen neben der Aktion **Hand back**.
+
+Um mehrere Standards zurückzusetzen, öffnen Sie **My Overrides** und wählen Sie **Clear all overrides**. Prüfen Sie vor der Bestätigung, welche Standards die Aktion betrifft.
+
+- **Eigentümer oder Administrator der Organisation** — Setzt die Standards der ausgewählten Organisation und Ihre persönlichen Standards in allen Arbeitsbereichen zurück.
+- **Organisationsmitglied** — Setzt Ihre persönlichen Standards in allen Arbeitsbereichen zurück.
+
+Gespeicherte Prompts bleiben zur erneuten Auswahl verfügbar. Projekt-Standards verwalten Sie in den jeweiligen Projekteinstellungen. Fabric verwendet für jede betroffene Aktion den nächsten verfügbaren Standard.
+
+#### Standards über die API, CLI oder MCP zurücksetzen
+
+Verwenden Sie einen persönlichen API-Schlüssel mit `prompts:write`. Die Aktion betrifft Ihre eigenen Standards in allen Arbeitsbereichen. Organisationsschlüssel und delegierte OAuth-Zugangsdaten werden hier nicht unterstützt. Fabric prüft Ihre aktuelle Mitgliedschaft und Rolle in der ausgewählten Organisation.
+
+- **REST** — Senden Sie `POST /api/v1/prompts/bind/clear-all?org=example-org` mit `{ "confirmOrganization": false }` für Ihre persönlichen Standards. Eigentümer und Administratoren bestätigen beide Bereiche mit `true`. Stimmt die Bestätigung nicht mit Ihrer aktuellen Rolle überein, gibt Fabric vor der Änderung `409` zurück.
+- **SDK** — Rufen Sie `fabric.prompts.clearAllOverrides({ org: "example-org", confirmOrganization: false })` auf.
+- **CLI** — Verwenden Sie `fabric prompts clear-all-overrides --org example-org --scope personal`. Mit `--scope organization` bestätigen Eigentümer und Administratoren beide Bereiche.
+- **MCP** — Verwenden Sie `fabric_clear_prompt_overrides` über `fabric mcp serve` mit denselben Werten für `org` und `confirmOrganization`. Das gehostete MCP-Gateway stellt diese Aktion nicht bereit.
+
+Die Antwort enthält für jeden Bereich die Anzahl der zurückgesetzten Standards.
+
 ## Versionierung
 
 Jeder Prompt führt einen Versionsverlauf.

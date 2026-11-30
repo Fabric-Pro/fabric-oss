@@ -184,7 +184,7 @@ describe("DigestConfigPanel", () => {
 			).not.toBeChecked();
 			expect(
 				screen.queryByRole("switch", {
-					name: /Parlume joins automatically/,
+					name: /Select this series for Parlume/,
 				}),
 			).not.toBeInTheDocument();
 		});

@@ -27,6 +27,8 @@ vi.mock("@repo/database", () => ({
 	},
 	isFeatureEnabled: mocks.isFeatureEnabled,
 	listOrganizationSharedIntegrations: mocks.sharedConnections,
+	PARLUME_TRANSCRIPT_RETENTION_DAYS: 90,
+	PARLUME_TRANSCRIPT_RETENTION_MIN_DAYS: 1,
 }));
 
 vi.mock("@repo/utils", () => ({
@@ -252,6 +254,7 @@ describe("updateParlumeSettings", () => {
 					channelConnectionSet: false,
 					realtimeDeploymentSet: false,
 					guestPolicy: "NOTES_ONLY",
+					transcriptRetentionDays: 90,
 				},
 			}),
 		);

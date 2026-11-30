@@ -14,6 +14,7 @@ export type SuggestionRunNotice =
 	| "alreadyChecking"
 	| "unavailable"
 	| "failed"
+	| "calendarUnavailable"
 	| "nothingNew";
 
 /** How long "Nothing new to confirm" stays before the section settles. */
@@ -65,6 +66,9 @@ export function useSuggestionRun(params: {
 		switch (step.ended) {
 			case "failed":
 				setNotice("failed");
+				break;
+			case "calendarUnavailable":
+				setNotice("calendarUnavailable");
 				break;
 			case "empty":
 				setNotice("nothingNew");

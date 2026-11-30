@@ -52,9 +52,12 @@ import {
 	recordDecisionOverridesAccepted,
 } from "../../lib/decision-override-audit";
 import { enqueuePmSync } from "../../lib/enqueue-pm-sync";
+import { canPushNewItemToPm } from "../../lib/pm-push-target";
 import {
 	type ChangeItem,
 	changeItemSchema,
+	pmSyncOverridesSchema,
+	remapPmSyncOverrides,
 } from "../backlog/change-item-schema";
 import {
 	APPROVABLE_PROPOSAL_STATUSES,
@@ -396,6 +399,9 @@ export const approvePendingProposalProcedure = tenantProtectedProcedure
 						.optional(),
 				})
 				.optional(),
+			// Per-item opt-out keyed by position in `approvedChanges`: an item
+			// with `skip` is applied in Fabric but never pushed to the PM tool.
+			pmSyncOverrides: pmSyncOverridesSchema.optional(),
 		}),
 	)
 	.handler(async ({ input, context }) => {
@@ -445,9 +451,11 @@ export const approvePendingProposalProcedure = tenantProtectedProcedure
 				id: true,
 				organizationId: true,
 				projectManagementContainerName: true,
-				// Read PM config to gate the auto-push enqueue below — when
-				// either is null the project simply has no PM tool wired up.
+				// Read PM config to gate the auto-push enqueue below — with
+				// no container, or no MCP config outside GitLab's REST
+				// routine, there's nowhere to sync to.
 				projectManagementMcpConfigId: true,
+				projectManagementMcpServerId: true,
 				projectManagementContainerId: true,
 			},
 		});
@@ -639,6 +647,12 @@ export const approvePendingProposalProcedure = tenantProtectedProcedure
 				proposalChanges,
 				approved.map(({ position }) => submittedChanges[position]!),
 				approved.map(({ index }) => index),
+				input.pmSyncOverrides
+					? remapPmSyncOverrides(
+							input.pmSyncOverrides,
+							approved.map(({ position }) => position),
+						)
+					: undefined,
 			),
 		});
 		if (!claimed) {
@@ -672,8 +686,17 @@ export const approvePendingProposalProcedure = tenantProtectedProcedure
 		);
 		let slackAccessToken: string | null = null;
 		let slackCredentialResolutionError: Error | null = null;
+		const projectTakesPmPush = await canPushNewItemToPm(project);
 
-		for (const { change, index } of creates) {
+		for (const { change, index, position } of creates) {
+			// Gate for the initial PM push and the per-row auto-sync stamp:
+			// the project's PM tool can take a push, the caller did not opt
+			// out via `syncToPM: false`, and this item's own override does
+			// not skip it.
+			const syncsToPm =
+				input.syncToPM !== false &&
+				!input.pmSyncOverrides?.[position]?.skip &&
+				projectTakesPmPush;
 			try {
 				// Title-collision dedup. Family inference mirrors the
 				// kind-hint logic below so the guard checks the same family
@@ -814,12 +837,7 @@ export const approvePendingProposalProcedure = tenantProtectedProcedure
 					// also push to the PM tool (see `[[project_pm_sync_gate]]`).
 					// Match the enqueue gate: stamp on whenever the row will
 					// actually be PM-pushed (PM configured + not opted out).
-					enablePmAutoSync:
-						input.syncToPM !== false &&
-						!!project.projectManagementMcpConfigId &&
-						!!project.projectManagementContainerId
-							? true
-							: undefined,
+					enablePmAutoSync: syncsToPm ? true : undefined,
 				});
 				try {
 					await recordProposalApplication(
@@ -1073,15 +1091,12 @@ export const approvePendingProposalProcedure = tenantProtectedProcedure
 				}
 
 				// Wire the initial PM push for newly-approved stories — mirrors
-				// the Teams handler. Sync when the project has PM configured
-				// AND the caller hasn't opted out via `syncToPM: false`.
-				// `undefined` defaults to sync — matches the user's promise
-				// that approvals on PM-configured projects reach the PM tool.
-				const shouldEnqueueSync =
-					input.syncToPM !== false &&
-					project.projectManagementMcpConfigId &&
-					project.projectManagementContainerId;
-				if (shouldEnqueueSync) {
+				// the Teams handler. Sync when `syncsToPm`: PM configured, the
+				// caller hasn't opted out via `syncToPM: false`, and this item
+				// is not skipped. `undefined` defaults to sync — matches the
+				// user's promise that approvals on PM-configured projects reach
+				// the PM tool.
+				if (syncsToPm) {
 					const itemTypeForEnqueue =
 						story.kind === "BUG" ? "bug" : "story";
 					try {
@@ -1223,6 +1238,14 @@ export const approvePendingProposalProcedure = tenantProtectedProcedure
 
 		let updateWorkflowId: string | null = null;
 		if (updates.length > 0) {
+			// The workflow reads overrides by position in the `approvedChanges`
+			// it receives, so move each from its submitted position.
+			const updatePmSyncOverrides = input.pmSyncOverrides
+				? remapPmSyncOverrides(
+						input.pmSyncOverrides,
+						updates.map(({ position }) => position),
+					)
+				: {};
 			try {
 				const { getTemporalClient } = await import("@repo/temporal");
 				const client = await getTemporalClient();
@@ -1251,6 +1274,10 @@ export const approvePendingProposalProcedure = tenantProtectedProcedure
 								),
 								pendingProposalId: input.proposalId,
 								syncToPM: input.syncToPM,
+								...(Object.keys(updatePmSyncOverrides).length >
+								0
+									? { pmSyncOverrides: updatePmSyncOverrides }
+									: {}),
 								// Bug 1429 / Codex round 4: gated on proposal.source
 								// (computed above). Always true for Slack's own
 								// endpoint (SLACK_CHANNEL only), but gated for

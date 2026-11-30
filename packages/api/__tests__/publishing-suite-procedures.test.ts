@@ -48,6 +48,7 @@ const postTypeMocks = vi.hoisted(() => ({
 		"STAKEHOLDER_EMAIL",
 		"WEBINAR_SCRIPT",
 		"NEWSLETTER_BLURB",
+		"VIDEO_WALKTHROUGH_SCRIPT",
 	],
 }));
 
@@ -143,7 +144,17 @@ vi.mock("../lib/notification-service", () => ({
 	fanOut: { publishingTopicAssigned: vi.fn() },
 }));
 
-vi.mock("@repo/database", () => ({
+vi.mock("@repo/database", async () => ({
+	publishingAssetStatusSchema: (await import("zod")).z.enum([
+		"CANDIDATE",
+		"NEEDS_APPROVAL",
+		"INTERNAL_ONLY",
+		"CONTEXT_ONLY",
+		"NEEDS_CLEANUP",
+		"DO_NOT_USE_EXTERNALLY",
+		"CONFIRMED",
+		"REJECTED",
+	]),
 	db: {
 		// generate-now.ts looks up the project via `findFirst` (it adds a
 		// status/deletedAt eligibility filter alongside the id, so it is not a
@@ -309,7 +320,7 @@ vi.mock("../modules/weave/lib/run-in-background", () => ({
 
 vi.mock("../orpc/procedures", () => {
 	const chain: Record<string, unknown> = {};
-	for (const m of ["use", "route", "output"]) {
+	for (const m of ["use", "route", "output", "meta"]) {
 		chain[m] = () => chain;
 	}
 	chain.input = (schema: unknown) => {

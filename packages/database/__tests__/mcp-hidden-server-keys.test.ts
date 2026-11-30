@@ -179,12 +179,16 @@ describe("MCP Hidden Server Keys & Config Resolution", () => {
 			).toEqual([custom]);
 		});
 
-		it("drops a system server whose key is memory", () => {
-			const servers = [
-				{ key: "memory", isSystemProvided: true, name: "Memory" },
-			];
-			expect(withoutHiddenSystemMcpServers(servers)).toEqual([]);
-		});
+		it.each(["playwright", "memory", "everything"])(
+			"drops legacy %s system rows from cached listings",
+			(key) => {
+				expect(
+					withoutHiddenSystemMcpServers([
+						{ key, isSystemProvided: true, isImplemented: true },
+					]),
+				).toEqual([]);
+			},
+		);
 
 		it("drops newly hidden system servers such as sqlite and fetch", () => {
 			const servers = [
@@ -278,7 +282,7 @@ describe("isUnrunnableSystemMcpServer", () => {
 	it("permits a hidden catalog server that was not retired", () => {
 		expect(
 			isUnrunnableSystemMcpServer({
-				key: "memory",
+				key: "sequential-thinking",
 				isSystemProvided: true,
 			}),
 		).toBe(false);

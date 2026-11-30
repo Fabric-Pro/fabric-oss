@@ -14,6 +14,10 @@ import { parlumeLog } from "@repo/api/modules/projects/lib/parlume-log";
 import { resolveParlumeAttendeeSettings } from "@repo/api/modules/projects/lib/parlume-provider-settings";
 import { db } from "@repo/database";
 import type { ParlumeMeetingTurnStatus } from "@repo/database/prisma/zod";
+import {
+	PARLUME_MODE_REFUSALS,
+	parlumeModeAllows,
+} from "@repo/utils/parlume-mode";
 import { type NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { isParlumeServiceRequestAuthorized } from "../lib";
@@ -100,6 +104,7 @@ export async function POST(request: NextRequest) {
 			id: true,
 			providerBotId: true,
 			organizationId: true,
+			mode: true,
 			channelChatStatus: true,
 			channelChatError: true,
 			channelId: true,
@@ -113,6 +118,20 @@ export async function POST(request: NextRequest) {
 		);
 	}
 	const { turnId } = parsed.data;
+	// The join notice, the replies to chat controls (pause, resume,
+	// confidential, stop) and the departure notice go out in every mode; an
+	// answer and the recap only in a mode that has them.
+	const capability = turnId
+		? "answers"
+		: parsed.data.recap
+			? "suggestions"
+			: null;
+	if (capability && !parlumeModeAllows(session.mode, capability)) {
+		return NextResponse.json(
+			{ error: PARLUME_MODE_REFUSALS[capability] },
+			{ status: 403 },
+		);
+	}
 	if (turnId) {
 		const turn = await db.parlumeMeetingTurn.findFirst({
 			where: { id: turnId, sessionId: session.id },

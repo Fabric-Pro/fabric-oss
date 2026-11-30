@@ -187,6 +187,17 @@ who hit which endpoint, when, with what filters, and what came back.
 The key prefix is captured for forensic identification; the secret is
 never persisted anywhere.
 
+### Hosted MCP platform tool refusals
+
+The authenticated session's organization audit log can include
+`mcp.tool.argument_type_denied` with category `mcp`, severity `warning`, and
+outcome `failure`. Alongside the actor, its metadata gives the tool name,
+schema argument path, declared type, received JSON type, entry point, and
+credential kind. Paths use `[]` for array elements and `[*]` for dynamic
+property names. Argument values are excluded. Repeated refusals from the same
+user in the same organization for the same tool and argument are collapsed
+within a short window.
+
 ### Rejected calls, and which of them you can see
 
 Rejected calls are audited too — a key being probed, replayed after revocation,

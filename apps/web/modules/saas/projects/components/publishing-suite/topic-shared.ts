@@ -115,6 +115,11 @@ export const POST_TYPE_LABELS: ReadonlyArray<{
 		shortLabel: "Newsletter",
 		label: "Newsletter Blurb",
 	},
+	{
+		value: "VIDEO_WALKTHROUGH_SCRIPT",
+		shortLabel: "Walkthrough",
+		label: "Video Walkthrough Script",
+	},
 ];
 
 /**
@@ -180,6 +185,7 @@ export const GENERATION_ACTIVE_POST_TYPES: ReadonlySet<PostType> =
 		"STAKEHOLDER_EMAIL",
 		"WEBINAR_SCRIPT",
 		"NEWSLETTER_BLURB",
+		"VIDEO_WALKTHROUGH_SCRIPT",
 	]);
 
 export type WhySuggested = NonNullable<PublishingTopic["whySuggested"]>;

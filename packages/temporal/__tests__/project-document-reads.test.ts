@@ -43,6 +43,7 @@ vi.mock("@repo/database", () => ({
 	getContextById: h.getContextById,
 	readProjectContextBodyPage: (...args: unknown[]) =>
 		bodyReader.read?.(...args),
+	findConfidentialTranscriptContextIds: async () => new Set<string>(),
 	db: { projectDocument: { findMany: h.documentFindMany } },
 }));
 

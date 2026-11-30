@@ -27,6 +27,7 @@ const mocks = vi.hoisted(() => ({
 	loadTimeTrackingProject: vi.fn(),
 	listAuthorTimeEntriesOnWorkDate: vi.fn(),
 	findStoryForTimeEntry: vi.fn(),
+	listLinkedMeetingSubjects: vi.fn(),
 	hasProjectAccess: vi.fn(),
 	assertProjectPermission: vi.fn(),
 	isTemporalAvailable: vi.fn(),
@@ -52,6 +53,7 @@ vi.mock("@repo/database", async (importOriginal) => {
 		loadTimeTrackingProject: mocks.loadTimeTrackingProject,
 		listAuthorTimeEntriesOnWorkDate: mocks.listAuthorTimeEntriesOnWorkDate,
 		findStoryForTimeEntry: mocks.findStoryForTimeEntry,
+		listLinkedMeetingSubjects: mocks.listLinkedMeetingSubjects,
 		hasProjectAccess: mocks.hasProjectAccess,
 		TIME_SUGGESTION_RUN_TIMEOUT_MS: 10 * 60 * 1000,
 	};
@@ -213,6 +215,7 @@ function suggestionRow(overrides: Record<string, unknown> = {}) {
 				occurredAt: new Date("2026-11-10T09:00:00Z"),
 				startAt: new Date("2026-11-10T09:00:00Z"),
 				endAt: new Date("2026-11-10T10:00:00Z"),
+				linkedMeetingId: "series-1",
 			},
 		],
 		...overrides,
@@ -249,6 +252,7 @@ beforeEach(() => {
 	mocks.loadTimeTrackingProject.mockResolvedValue(project());
 	mocks.listAuthorTimeEntriesOnWorkDate.mockResolvedValue([]);
 	mocks.findStoryForTimeEntry.mockResolvedValue(null);
+	mocks.listLinkedMeetingSubjects.mockResolvedValue([]);
 	mocks.hasProjectAccess.mockResolvedValue(true);
 	mocks.assertProjectPermission.mockResolvedValue({
 		projectId: "project-a",
@@ -665,6 +669,7 @@ describe("suggestionStatus", () => {
 			id: "run-1",
 			status: "GENERATING",
 			createdCount: 0,
+			calendarUnavailable: false,
 			startedAt: new Date(Date.now() - 11 * 60 * 1000),
 			finishedAt: null,
 		});
@@ -684,6 +689,7 @@ describe("suggestionStatus", () => {
 			id: "run-1",
 			status: "DONE",
 			createdCount: 3,
+			calendarUnavailable: false,
 			startedAt: new Date("2026-11-10T12:00:00Z"),
 			finishedAt,
 		});
@@ -700,8 +706,32 @@ describe("suggestionStatus", () => {
 			runId: "run-1",
 			status: "DONE",
 			createdCount: 3,
+			calendarUnavailable: false,
 			startedAt: "2026-11-10T12:00:00.000Z",
 			finishedAt: "2026-11-10T12:00:30.000Z",
+		});
+	});
+
+	it("reports a run that could not read the member's calendar", async () => {
+		mocks.getLatestTimeSuggestionRun.mockResolvedValue({
+			id: "run-1",
+			status: "DONE",
+			createdCount: 0,
+			calendarUnavailable: true,
+			startedAt: new Date("2026-11-10T12:00:00Z"),
+			finishedAt: new Date("2026-11-10T12:00:30Z"),
+		});
+
+		const result = await call(
+			timeSuggestionStatusProcedure,
+			timeSuggestionStatusInputSchema,
+			{ organizationId: ORG_ID },
+		);
+
+		expect(result).toMatchObject({
+			status: "DONE",
+			createdCount: 0,
+			calendarUnavailable: true,
 		});
 	});
 });
@@ -758,6 +788,179 @@ describe("listSuggestions", () => {
 					latestAt: "2026-11-10T10:00:00.000Z",
 				},
 			],
+		});
+	});
+
+	describe("meetings", () => {
+		const calendarMeeting = {
+			kind: "CALENDAR_EVENT",
+			occurredAt: new Date("2026-11-10T09:00:00Z"),
+			startAt: new Date("2026-11-10T09:00:00Z"),
+			endAt: new Date("2026-11-10T09:30:00Z"),
+			linkedMeetingId: "series-1",
+		};
+		const agentMeeting = {
+			kind: "MEETING_SESSION",
+			occurredAt: new Date("2026-11-10T10:00:00Z"),
+			startAt: new Date("2026-11-10T10:00:00Z"),
+			endAt: new Date("2026-11-10T10:40:00Z"),
+			linkedMeetingId: "series-2",
+		};
+
+		async function listMeetings(evidence: unknown[]) {
+			mocks.listPendingTimeSuggestions.mockResolvedValue([
+				suggestionRow({ evidence }),
+			]);
+			const result = await call(
+				listTimeSuggestionsProcedure,
+				listTimeSuggestionsInputSchema,
+				{ organizationId: ORG_ID },
+			);
+			return result.suggestions[0].meetings;
+		}
+
+		it("lists each meeting with its times, the source of its length and its series' subject", async () => {
+			mocks.listLinkedMeetingSubjects.mockResolvedValue([
+				{
+					id: "series-1",
+					projectId: "project-a",
+					subject: "Weekly sync",
+				},
+				{
+					id: "series-2",
+					projectId: "project-a",
+					subject: "Design review",
+				},
+			]);
+
+			const meetings = await listMeetings([
+				calendarMeeting,
+				agentMeeting,
+				{
+					kind: "FEATURE_EDIT",
+					occurredAt: new Date("2026-11-10T11:00:00Z"),
+					startAt: null,
+					endAt: null,
+					linkedMeetingId: null,
+				},
+			]);
+
+			expect(mocks.listLinkedMeetingSubjects).toHaveBeenCalledWith({
+				organizationId: ORG_ID,
+				ids: ["series-1", "series-2"],
+			});
+			expect(meetings).toEqual([
+				{
+					source: "CALENDAR",
+					title: "Weekly sync",
+					startAt: "2026-11-10T09:00:00.000Z",
+					endAt: "2026-11-10T09:30:00.000Z",
+				},
+				{
+					source: "AGENT",
+					title: "Design review",
+					startAt: "2026-11-10T10:00:00.000Z",
+					endAt: "2026-11-10T10:40:00.000Z",
+				},
+			]);
+		});
+
+		it("gives no title from a series linked to another project", async () => {
+			mocks.listLinkedMeetingSubjects.mockResolvedValue([
+				{
+					id: "series-1",
+					projectId: "project-b",
+					subject: "Another project's sync",
+				},
+			]);
+
+			const meetings = await listMeetings([calendarMeeting]);
+
+			expect(meetings).toEqual([
+				expect.objectContaining({ source: "CALENDAR", title: null }),
+			]);
+			expect(JSON.stringify(meetings)).not.toContain(
+				"Another project's sync",
+			);
+		});
+
+		it("gives no title to a meeting whose series has no subject, or that has no series", async () => {
+			const meetings = await listMeetings([
+				calendarMeeting,
+				{ ...agentMeeting, linkedMeetingId: null },
+			]);
+
+			expect(mocks.listLinkedMeetingSubjects).toHaveBeenCalledWith({
+				organizationId: ORG_ID,
+				ids: ["series-1"],
+			});
+			expect(meetings.map((m: { title: unknown }) => m.title)).toEqual([
+				null,
+				null,
+			]);
+		});
+
+		it("gives a meeting without an end its start alone", async () => {
+			const meetings = await listMeetings([
+				{ ...calendarMeeting, startAt: null, endAt: null },
+			]);
+
+			expect(meetings).toEqual([
+				{
+					source: "CALENDAR",
+					title: null,
+					startAt: "2026-11-10T09:00:00.000Z",
+					endAt: null,
+				},
+			]);
+		});
+
+		it("lists no meetings for a suggestion built from other work", async () => {
+			const meetings = await listMeetings([
+				{
+					kind: "TEST_RESULT",
+					occurredAt: new Date("2026-11-10T11:00:00Z"),
+					startAt: null,
+					endAt: null,
+					linkedMeetingId: null,
+				},
+			]);
+
+			expect(meetings).toEqual([]);
+			expect(mocks.listLinkedMeetingSubjects).toHaveBeenCalledWith({
+				organizationId: ORG_ID,
+				ids: [],
+			});
+		});
+
+		it("reads no subject for a suggestion on a project the caller can no longer log on", async () => {
+			mocks.listPendingTimeSuggestions.mockResolvedValue([
+				suggestionRow({ evidence: [calendarMeeting] }),
+				suggestionRow({
+					id: "suggestion-2",
+					projectId: "project-b",
+					evidence: [
+						{ ...agentMeeting, linkedMeetingId: "series-9" },
+					],
+				}),
+			]);
+			mocks.listTimeAccessRows.mockResolvedValue(
+				accessRows([
+					{ id: "project-a", member: activeMember },
+					{ id: "project-b", member: null },
+				]),
+			);
+
+			await call(
+				listTimeSuggestionsProcedure,
+				listTimeSuggestionsInputSchema,
+				{ organizationId: ORG_ID },
+			);
+
+			expect(mocks.listLinkedMeetingSubjects).toHaveBeenCalledWith({
+				organizationId: ORG_ID,
+				ids: ["series-1"],
+			});
 		});
 	});
 
@@ -907,6 +1110,32 @@ describe("updateSuggestion", () => {
 				stopAt: null,
 			},
 		});
+	});
+
+	it("returns the changed suggestion with its meetings", async () => {
+		mocks.updatePendingTimeSuggestion.mockResolvedValue(suggestionRow());
+		mocks.listLinkedMeetingSubjects.mockResolvedValue([
+			{ id: "series-1", projectId: "project-a", subject: "Sprint sync" },
+		]);
+
+		const result = await call(
+			updateTimeSuggestionProcedure,
+			updateTimeSuggestionInputSchema,
+			{ ...input, storyId: null },
+		);
+
+		expect(mocks.listLinkedMeetingSubjects).toHaveBeenCalledWith({
+			organizationId: ORG_ID,
+			ids: ["series-1"],
+		});
+		expect(result.suggestion.meetings).toEqual([
+			{
+				source: "AGENT",
+				title: "Sprint sync",
+				startAt: "2026-11-10T09:00:00.000Z",
+				endAt: "2026-11-10T10:00:00.000Z",
+			},
+		]);
 	});
 
 	it("refuses a work item from another project", async () => {

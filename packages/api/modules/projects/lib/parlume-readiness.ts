@@ -10,6 +10,10 @@ import {
 	resolveOrgPermissions,
 } from "@repo/permissions";
 import {
+	type ParlumeOperatingMode,
+	parlumeReadyFor,
+} from "@repo/utils/parlume-mode";
+import {
 	getParlumeBridgeSettings,
 	type ParlumeAttendeeSettings,
 	type ParlumeSettingSource,
@@ -52,12 +56,11 @@ export interface ParlumeReadiness {
 	canConfigure: boolean;
 }
 
-export function isParlumeReady(readiness: ParlumeReadiness): boolean {
-	return (
-		readiness.meetingBot.ready &&
-		readiness.voice.ready &&
-		readiness.platform.ready
-	);
+export function isParlumeReady(
+	readiness: ParlumeReadiness,
+	mode: ParlumeOperatingMode,
+): boolean {
+	return parlumeReadyFor(readiness, mode);
 }
 
 /**

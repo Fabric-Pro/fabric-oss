@@ -19,6 +19,7 @@ import { PAT_INVALID_REASON } from "../lib/pat-validation-errors";
 // Hoisted mock factories
 // ---------------------------------------------------------------------------
 const mockValidateAzureDevOpsPat = vi.fn();
+const mockValidateBitbucketToken = vi.fn();
 const mockValidateGitHubPat = vi.fn();
 const mockValidateGitLabPat = vi.fn();
 const mockResolveDefaultBranch = vi.fn();
@@ -29,10 +30,13 @@ const mockParseRepoUrl = vi.fn();
 const mockEncryptApiKey = vi.fn();
 const mockDecryptApiKey = vi.fn();
 const mockRecordAuditFromRequest = vi.fn();
+const mockResolveBitbucketRepoCredential = vi.fn();
 
 vi.mock("@repo/connectors", () => ({
 	validateAzureDevOpsPat: (...args: unknown[]) =>
 		mockValidateAzureDevOpsPat(...args),
+	validateBitbucketToken: (...args: unknown[]) =>
+		mockValidateBitbucketToken(...args),
 	validateGitHubPat: (...args: unknown[]) => mockValidateGitHubPat(...args),
 	validateGitLabPat: (...args: unknown[]) => mockValidateGitLabPat(...args),
 	resolveDefaultBranch: (...args: unknown[]) =>
@@ -41,10 +45,16 @@ vi.mock("@repo/connectors", () => ({
 
 const mockRepoFindFirst = vi.fn();
 const mockRepoFindMany = vi.fn();
+const mockProjectFindUnique = vi.fn();
 const mockGetGitHubWorkflowCredential = vi.fn();
+const mockResolveCredentialActor = vi.fn();
+const mockResolveSavedCredentialForRepository = vi.fn();
 
 vi.mock("@repo/database", () => ({
 	db: {
+		project: {
+			findUnique: (...args: unknown[]) => mockProjectFindUnique(...args),
+		},
 		projectRepositoryIntegration: {
 			findFirst: (...args: unknown[]) => mockRepoFindFirst(...args),
 			findMany: (...args: unknown[]) => mockRepoFindMany(...args),
@@ -57,6 +67,21 @@ vi.mock("@repo/database", () => ({
 	logRepoIntegrationActivity: (...args: unknown[]) =>
 		mockLogRepoIntegrationActivity(...args),
 	parseRepoUrl: (...args: unknown[]) => mockParseRepoUrl(...args),
+}));
+
+vi.mock("../../../../credential-manager/lib/context", () => ({
+	resolveCredentialActor: (...args: unknown[]) =>
+		mockResolveCredentialActor(...args),
+}));
+
+vi.mock("../lib/saved-credential", () => ({
+	resolveSavedCredentialForRepository: (...args: unknown[]) =>
+		mockResolveSavedCredentialForRepository(...args),
+}));
+
+vi.mock("@repo/integrations/bitbucket-credential", () => ({
+	resolveBitbucketRepoCredential: (...args: unknown[]) =>
+		mockResolveBitbucketRepoCredential(...args),
 }));
 
 vi.mock("@repo/integrations/github", () => ({
@@ -138,6 +163,7 @@ beforeEach(() => {
 	});
 	mockEncryptApiKey.mockReturnValue("encrypted:secret-pat");
 	mockValidateAzureDevOpsPat.mockResolvedValue({ ok: true });
+	mockValidateBitbucketToken.mockResolvedValue({ ok: true });
 	mockValidateGitHubPat.mockResolvedValue({ ok: true });
 	mockValidateGitLabPat.mockResolvedValue({ ok: true });
 	mockResolveDefaultBranch.mockResolvedValue("main");
@@ -1120,6 +1146,120 @@ describe("connectRepoIntegrationProcedure — GitHub / GitLab PAT connect", () =
 		// cannot read the repository.
 		expect(error.data?.reason).toBeUndefined();
 	});
+
+	it("returns the role-tag conflict message when createProjectRepoIntegration hits P2002 on a racing tag", async () => {
+		const handler = await loadHandler();
+		mockParseRepoUrl.mockReturnValue({
+			provider: "AZURE_DEVOPS",
+			url: adoInput.repositoryUrl,
+			owner: adoInput.repositoryOwner,
+			repo: adoInput.repositoryName,
+		});
+		mockValidateAzureDevOpsPat.mockResolvedValue({ ok: true });
+		mockResolveDefaultBranch.mockResolvedValue("main");
+		mockEncryptApiKey.mockReturnValue("enc-pat");
+		mockRepoFindFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({
+			id: "other-1",
+			repositoryOwner: "example-org",
+			repositoryName: "existing-repo",
+		});
+		mockCreateProjectRepoIntegration.mockRejectedValue(
+			Object.assign(new Error("Unique constraint failed"), {
+				code: "P2002",
+			}),
+		);
+
+		await expect(
+			handler({
+				input: { ...adoInput, roleTag: "Legacy" },
+				context: baseContext,
+			}),
+		).rejects.toMatchObject({
+			code: "CONFLICT",
+			message:
+				'The role tag "Legacy" is already assigned to example-org/existing-repo',
+		});
+	});
+
+	it("keeps the already-connected message when P2002 occurs with no role-tag holder", async () => {
+		const handler = await loadHandler();
+		mockParseRepoUrl.mockReturnValue({
+			provider: "AZURE_DEVOPS",
+			url: adoInput.repositoryUrl,
+			owner: adoInput.repositoryOwner,
+			repo: adoInput.repositoryName,
+		});
+		mockValidateAzureDevOpsPat.mockResolvedValue({ ok: true });
+		mockResolveDefaultBranch.mockResolvedValue("main");
+		mockEncryptApiKey.mockReturnValue("enc-pat");
+		mockRepoFindFirst.mockResolvedValue(null);
+		mockCreateProjectRepoIntegration.mockRejectedValue(
+			Object.assign(new Error("Unique constraint failed"), {
+				code: "P2002",
+			}),
+		);
+
+		await expect(
+			handler({
+				input: { ...adoInput, roleTag: "Legacy" },
+				context: baseContext,
+			}),
+		).rejects.toMatchObject({
+			code: "CONFLICT",
+			message: "Repository is already connected to this project",
+		});
+	});
+
+	it("excludes the same repository when checking roleTag conflicts so reconnecting returns already-connected", async () => {
+		const handler = await loadHandler();
+		mockParseRepoUrl.mockReturnValue({
+			provider: "AZURE_DEVOPS",
+			url: adoInput.repositoryUrl,
+			owner: adoInput.repositoryOwner,
+			name: adoInput.repositoryName,
+		});
+		mockValidateAzureDevOpsPat.mockResolvedValue({ ok: true });
+		mockResolveDefaultBranch.mockResolvedValue("main");
+		mockEncryptApiKey.mockReturnValue("enc-pat");
+		mockRepoFindFirst.mockResolvedValue(null);
+		mockCreateProjectRepoIntegration.mockRejectedValue(
+			Object.assign(new Error("Unique constraint failed"), {
+				code: "P2002",
+			}),
+		);
+
+		await expect(
+			handler({
+				input: { ...adoInput, roleTag: "api" },
+				context: baseContext,
+			}),
+		).rejects.toMatchObject({
+			code: "CONFLICT",
+			message: "Repository is already connected to this project",
+		});
+
+		const expectedExclusion = expect.objectContaining({
+			where: expect.objectContaining({
+				NOT: expect.objectContaining({
+					provider: "AZURE_DEVOPS",
+					repositoryOwner: {
+						equals: adoInput.repositoryOwner,
+						mode: "insensitive",
+					},
+					OR: [
+						{
+							repositoryName: {
+								equals: adoInput.repositoryName,
+								mode: "insensitive",
+							},
+						},
+					],
+				}),
+			}),
+		});
+		expect(mockRepoFindFirst).toHaveBeenNthCalledWith(1, expectedExclusion);
+		expect(mockRepoFindFirst).toHaveBeenNthCalledWith(2, expectedExclusion);
+	});
 });
 
 describe("connectRepoIntegrationInputSchema validation", () => {
@@ -1173,5 +1313,241 @@ describe("connectRepoIntegrationInputSchema validation", () => {
 			repositoryName: "repo",
 		});
 		expect(parsed.success).toBe(false);
+	});
+});
+
+describe("connectRepoIntegrationProcedure — Bitbucket connect", () => {
+	const bitbucketInput = {
+		projectId: "p1",
+		organizationId: "org-1",
+		provider: "BITBUCKET",
+		authMethod: "PAT",
+		repositoryUrl: "https://bitbucket.org/example-org/store",
+		repositoryOwner: "example-org",
+		repositoryName: "store",
+	};
+
+	beforeEach(() => {
+		mockParseRepoUrl.mockReturnValue({
+			provider: "BITBUCKET",
+			owner: "example-org",
+			name: "store",
+			url: "https://bitbucket.org/example-org/store",
+		});
+		mockResolveBitbucketRepoCredential.mockResolvedValue({
+			email: "dev@example.com",
+			token: "bb_secret_token",
+		});
+		mockCreateProjectRepoIntegration.mockResolvedValue({ id: "int-bb-1" });
+	});
+
+	it("connects a Bitbucket repo without storing any token or encryptedPat on the row", async () => {
+		const handler = await loadHandler();
+		const result = await handler({
+			input: bitbucketInput,
+			context: baseContext,
+		});
+
+		expect(mockResolveBitbucketRepoCredential).toHaveBeenCalledWith({
+			configuredByUserId: "user-1",
+			organizationId: "org-1",
+		});
+		expect(mockValidateBitbucketToken).toHaveBeenCalledWith({
+			email: "dev@example.com",
+			token: "bb_secret_token",
+			workspace: "example-org",
+			repo: "store",
+		});
+		expect(mockResolveDefaultBranch).toHaveBeenCalledWith(
+			expect.objectContaining({
+				provider: "BITBUCKET",
+				token: "bb_secret_token",
+				email: "dev@example.com",
+				owner: "example-org",
+				repo: "store",
+			}),
+		);
+		expect(mockEncryptApiKey).not.toHaveBeenCalled();
+		expect(mockCreateProjectRepoIntegration).toHaveBeenCalledTimes(1);
+		const createArg = mockCreateProjectRepoIntegration.mock.calls[0][0];
+		expect(createArg).toMatchObject({
+			provider: "BITBUCKET",
+			authMethod: "PAT",
+			repositoryOwner: "example-org",
+			repositoryName: "store",
+			repositoryUrl: "https://bitbucket.org/example-org/store",
+			configuredByUserId: "user-1",
+		});
+		expect(createArg.encryptedPat).toBeUndefined();
+		expect(createArg.encryptedAccessToken).toBeUndefined();
+		expect(createArg.credentialId).toBeUndefined();
+		expect(result).toEqual({
+			integration: { id: "int-bb-1" },
+			success: true,
+		});
+		expect(JSON.stringify(result)).not.toContain("bb_secret_token");
+	});
+
+	it("throws NOT_FOUND when no Bitbucket connection is configured", async () => {
+		mockResolveBitbucketRepoCredential.mockResolvedValueOnce(null);
+
+		const handler = await loadHandler();
+		await expect(
+			handler({ input: bitbucketInput, context: baseContext }),
+		).rejects.toMatchObject({
+			code: "NOT_FOUND",
+			message: "Connect Bitbucket in Connections",
+		});
+
+		expect(mockValidateBitbucketToken).not.toHaveBeenCalled();
+		expect(mockCreateProjectRepoIntegration).not.toHaveBeenCalled();
+	});
+
+	it("maps 401 from Bitbucket to 'Bitbucket token invalid'", async () => {
+		mockValidateBitbucketToken.mockResolvedValueOnce({
+			ok: false,
+			status: 401,
+		});
+
+		const handler = await loadHandler();
+		await expect(
+			handler({ input: bitbucketInput, context: baseContext }),
+		).rejects.toMatchObject({
+			code: "BAD_REQUEST",
+			message: "Bitbucket token invalid",
+		});
+
+		expect(mockCreateProjectRepoIntegration).not.toHaveBeenCalled();
+	});
+
+	it("rejects a token that cannot see the repo (403/404)", async () => {
+		mockValidateBitbucketToken.mockResolvedValueOnce({
+			ok: false,
+			status: 404,
+		});
+
+		const handler = await loadHandler();
+		await expect(
+			handler({ input: bitbucketInput, context: baseContext }),
+		).rejects.toMatchObject({
+			code: "BAD_REQUEST",
+			message: "Bitbucket token can't read this repository",
+		});
+
+		expect(mockCreateProjectRepoIntegration).not.toHaveBeenCalled();
+	});
+
+	it("rejects a pasted PAT supplied for Bitbucket", async () => {
+		const handler = await loadHandler();
+		await expect(
+			handler({
+				input: {
+					...bitbucketInput,
+					pat: "caller-supplied-token",
+				},
+				context: baseContext,
+			}),
+		).rejects.toMatchObject({
+			code: "BAD_REQUEST",
+		});
+
+		expect(mockResolveBitbucketRepoCredential).not.toHaveBeenCalled();
+		expect(mockValidateBitbucketToken).not.toHaveBeenCalled();
+		expect(mockCreateProjectRepoIntegration).not.toHaveBeenCalled();
+	});
+
+	it("refuses a forbidden saved Bitbucket credential without creating an integration", async () => {
+		const { ORPCError } = await import("@orpc/client");
+		mockProjectFindUnique.mockResolvedValueOnce({
+			organizationId: "org-1",
+		});
+		mockResolveCredentialActor.mockResolvedValueOnce({
+			userId: "user-1",
+			organizationId: "org-1",
+			canManageOrganizationIntegrations: false,
+		});
+		mockResolveSavedCredentialForRepository.mockRejectedValueOnce(
+			new ORPCError("BAD_REQUEST", {
+				message: "This credential cannot be used for this repository.",
+			}),
+		);
+
+		const handler = await loadHandler();
+		await expect(
+			handler({
+				input: {
+					...bitbucketInput,
+					credentialId: "cred-colleague-private",
+				},
+				context: baseContext,
+			}),
+		).rejects.toMatchObject({
+			code: "BAD_REQUEST",
+			message: "This credential cannot be used for this repository.",
+		});
+
+		expect(mockResolveCredentialActor).toHaveBeenCalledWith(
+			"org-1",
+			"user-1",
+		);
+		expect(mockResolveSavedCredentialForRepository).toHaveBeenCalledWith(
+			expect.objectContaining({
+				credentialId: "cred-colleague-private",
+				provider: "BITBUCKET",
+			}),
+		);
+		expect(mockResolveBitbucketRepoCredential).not.toHaveBeenCalled();
+		expect(mockCreateProjectRepoIntegration).not.toHaveBeenCalled();
+	});
+
+	it("connects a Bitbucket repo with a saved BASIC credential and binds credentialId without encryptedPat", async () => {
+		mockProjectFindUnique.mockResolvedValueOnce({
+			organizationId: "org-1",
+		});
+		mockResolveCredentialActor.mockResolvedValueOnce({
+			userId: "user-1",
+			organizationId: "org-1",
+			canManageOrganizationIntegrations: false,
+		});
+		mockResolveSavedCredentialForRepository.mockResolvedValueOnce({
+			token: "bb-saved-token",
+			username: "saved@example.com",
+			expiresAt: null,
+			credential: { id: "cred-bb-1", kind: "BASIC" },
+		});
+
+		const handler = await loadHandler();
+		const result = await handler({
+			input: {
+				...bitbucketInput,
+				credentialId: "cred-bb-1",
+			},
+			context: baseContext,
+		});
+
+		expect(mockResolveSavedCredentialForRepository).toHaveBeenCalledWith(
+			expect.objectContaining({
+				credentialId: "cred-bb-1",
+				provider: "BITBUCKET",
+				owner: "example-org",
+				repo: "store",
+			}),
+		);
+		expect(mockResolveBitbucketRepoCredential).not.toHaveBeenCalled();
+		expect(mockValidateBitbucketToken).not.toHaveBeenCalled();
+		expect(mockResolveDefaultBranch).toHaveBeenCalledWith(
+			expect.objectContaining({
+				provider: "BITBUCKET",
+				token: "bb-saved-token",
+				email: "saved@example.com",
+			}),
+		);
+		const createArg = mockCreateProjectRepoIntegration.mock.calls[0][0];
+		expect(createArg.credentialId).toBe("cred-bb-1");
+		expect(createArg.encryptedPat).toBeUndefined();
+		expect(result).toEqual({
+			integration: { id: "int-bb-1" },
+			success: true,
+		});
 	});
 });

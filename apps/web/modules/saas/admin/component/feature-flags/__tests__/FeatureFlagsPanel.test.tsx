@@ -4,7 +4,13 @@ import {
 	QueryClient,
 	QueryClientProvider,
 } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import {
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+	within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FeatureFlagsPanel } from "../FeatureFlagsPanel";
@@ -12,6 +18,7 @@ import { OrgFeatureFlagsPanel } from "../OrgFeatureFlagsPanel";
 
 const setMutate = vi.fn();
 const resetMutate = vi.fn();
+const policyMutate = vi.fn();
 
 const flagRow = (over = {}) => ({
 	key: "PERSONAL_MEETINGS",
@@ -55,14 +62,20 @@ afterEach(() => {
 	toastErrorMock.mockClear();
 	setMutate.mockReset();
 	resetMutate.mockReset();
+	policyMutate.mockReset();
 });
 
-const { toastErrorMock, LIST_PATH } = vi.hoisted(() => ({
+const { confirmMock, toastErrorMock, LIST_PATH } = vi.hoisted(() => ({
+	confirmMock: vi.fn(),
 	toastErrorMock: vi.fn(),
 	LIST_PATH: ["admin", "featureFlags", "list"],
 }));
 
 vi.mock("sonner", () => ({ toast: { error: toastErrorMock } }));
+
+vi.mock("@saas/shared/components/ConfirmationAlertProvider", () => ({
+	useConfirmationAlert: () => ({ confirm: confirmMock }),
+}));
 
 // Stubbed: the disclosure fetches its own enrolment data, and this file's orpc
 // mock deliberately models only the three instance-wide procedures. What the
@@ -95,6 +108,9 @@ vi.mock("@shared/lib/orpc-query-utils", () => ({
 	orpc: {
 		admin: {
 			featureFlags: {
+				setRetentionPolicy: {
+					mutationOptions: () => ({ mutationFn: policyMutate }),
+				},
 				listForOrg: {
 					queryKey: () => ["example-org-flags"],
 					queryOptions: () => ({
@@ -125,6 +141,9 @@ vi.mock("@shared/lib/orpc-query-utils", () => ({
 				reset: {
 					mutationOptions: () => ({ mutationFn: resetMutate }),
 				},
+				setCleanupExemption: {
+					mutationOptions: () => ({ mutationFn: vi.fn() }),
+				},
 			},
 		},
 	},
@@ -146,6 +165,169 @@ function renderPanel(org = false) {
 }
 
 describe("FeatureFlagsPanel", () => {
+	it("saves the deployment retention period while rollout is off", async () => {
+		policyMutate.mockResolvedValue({ retentionDays: 90, revision: 1 });
+		renderPanel();
+		const input = await screen.findByRole("spinbutton", {
+			name: "Retention period in days",
+		});
+		expect(input).toHaveValue(60);
+		fireEvent.change(input, { target: { value: "90" } });
+		await userEvent.click(
+			screen.getByRole("button", { name: "Save retention period" }),
+		);
+		await waitFor(() =>
+			expect(policyMutate).toHaveBeenCalledWith(
+				{ retentionDays: 90 },
+				expect.anything(),
+			),
+		);
+	});
+
+	it("requires a new worker-value attestation when adoption is reopened", async () => {
+		listQueryFn = async () => ({
+			flags: [
+				flagRow({
+					key: "NEWSLETTER_APPROVAL_CHAT",
+					enabled: true,
+					source: "default",
+					canAdoptInherited: true,
+				}),
+			],
+		});
+		setMutate.mockResolvedValue({ success: true, enabled: true });
+		renderPanel();
+		await userEvent.click(
+			await screen.findByRole("button", { name: "Adopt current value" }),
+		);
+		const dialog = await screen.findByRole("alertdialog");
+		const action = within(dialog).getByRole("button", {
+			name: "Adopt current value",
+		});
+		expect(action).toBeDisabled();
+		expect(setMutate).not.toHaveBeenCalled();
+		await userEvent.click(
+			within(dialog).getByRole("checkbox", {
+				name: /I checked the web app and every serving worker/,
+			}),
+		);
+		expect(action).toBeEnabled();
+		await userEvent.click(
+			within(dialog).getByRole("button", { name: "Cancel" }),
+		);
+		await userEvent.click(
+			screen.getByRole("button", { name: "Adopt current value" }),
+		);
+		const reopened = await screen.findByRole("alertdialog");
+		expect(
+			within(reopened).getByRole("button", {
+				name: "Adopt current value",
+			}),
+		).toBeDisabled();
+		await userEvent.click(
+			within(reopened).getByRole("checkbox", {
+				name: /I checked the web app and every serving worker/,
+			}),
+		);
+		await userEvent.click(
+			within(reopened).getByRole("button", {
+				name: "Adopt current value",
+			}),
+		);
+		await waitFor(() =>
+			expect(setMutate.mock.calls[0][0]).toEqual({
+				key: "NEWSLETTER_APPROVAL_CHAT",
+				enabled: true,
+				adoptInherited: true,
+				verifiedWorkerEnabled: true,
+			}),
+		);
+	});
+	it("warns before retrying a disable and leaves the switch on while the operator decides", async () => {
+		const since = "2026-01-01T00:00:00.000Z";
+		listQueryFn = overriddenListQueryFn;
+		confirmMock.mockClear();
+		setMutate.mockResolvedValueOnce({
+			success: false,
+			enabled: true,
+			confirmDisableSince: since,
+			retentionDays: 90,
+			policyRevision: 3,
+		});
+		setMutate.mockResolvedValueOnce({ success: true, enabled: false });
+		renderPanel();
+		const toggle = await screen.findByRole("switch", {
+			name: "Personal meetings in Meeting Digest",
+		});
+		await userEvent.click(toggle);
+		await waitFor(() => expect(confirmMock).toHaveBeenCalledOnce());
+		expect(toggle).toBeChecked();
+		expect(setMutate).toHaveBeenCalledOnce();
+		const dialog = confirmMock.mock.calls[0][0];
+		expect(dialog.message).toContain(
+			"off state has not been tested recently",
+		);
+		expect(dialog.message).toContain("at least 90 days");
+		dialog.onConfirm();
+		await waitFor(() => expect(toggle).not.toBeChecked());
+		expect(setMutate.mock.calls[1][0]).toEqual({
+			key: "PERSONAL_MEETINGS",
+			enabled: false,
+			confirmedSince: since,
+			confirmedPolicyRevision: 3,
+		});
+	});
+
+	it("refreshes cleanup controls after changing the retention rollout flag", async () => {
+		const cleanupDraft = "Review the flag and associated dead code.";
+		let enabled = false;
+		listQueryFn = async () => ({
+			flags: [
+				flagRow({
+					key: "FEATURE_FLAG_RETENTION",
+					label: "Feature flag retention",
+					enabled,
+				}),
+				flagRow({
+					lifecycle: enabled
+						? {
+								doNotAutoRemove: false,
+								exemptByDesign: false,
+								cleanupDraft,
+							}
+						: null,
+				}),
+			],
+		});
+		setMutate.mockImplementation(async (input: { enabled: boolean }) => {
+			enabled = input.enabled;
+			return { success: true, enabled };
+		});
+		renderPanel();
+
+		const rollout = await screen.findByRole("switch", {
+			name: "Feature flag retention",
+		});
+		expect(
+			screen.queryByText("Prepare cleanup ticket"),
+		).not.toBeInTheDocument();
+		await userEvent.click(rollout);
+		await userEvent.click(
+			await screen.findByText("Prepare cleanup ticket"),
+		);
+		expect(
+			screen.getByRole("textbox", {
+				name: "Cleanup ticket for PERSONAL_MEETINGS",
+			}),
+		).toHaveValue(cleanupDraft);
+		await userEvent.click(rollout);
+		await waitFor(() =>
+			expect(
+				screen.queryByText("Prepare cleanup ticket"),
+			).not.toBeInTheDocument(),
+		);
+	});
+
 	it("lists each registered flag with its label and resolution source", async () => {
 		renderPanel();
 		expect(
@@ -502,6 +684,62 @@ describe("override-only flag explanation", () => {
 });
 
 describe("OrgFeatureFlagsPanel search", () => {
+	it.each(["Disabled", "Inherit"])(
+		"confirms %s before changing an aged organization override",
+		async (choice) => {
+			Element.prototype.scrollIntoView ??= () => undefined;
+			confirmMock.mockClear();
+			const since = "a".repeat(64);
+			orgListQueryFn = async () => ({
+				flags: [
+					flagRow({
+						enabled: true,
+						source: "org-override",
+						orgOverride: true,
+					}),
+				],
+			});
+			const mutate = choice === "Disabled" ? setMutate : resetMutate;
+			mutate.mockResolvedValueOnce({
+				success: false,
+				confirmDisableSince: since,
+				retentionDays: 90,
+			});
+			mutate.mockResolvedValueOnce({
+				success: true,
+				enabled: false,
+				source: choice === "Disabled" ? "org-override" : "default",
+				orgOverride: choice === "Disabled" ? false : null,
+			});
+			renderPanel(true);
+			const control = await screen.findByRole("combobox", {
+				name: "Personal meetings in Meeting Digest for this organization",
+			});
+			fireEvent.keyDown(control, { key: "Enter" });
+			fireEvent.keyDown(
+				await screen.findByRole("option", { name: choice }),
+				{
+					key: "Enter",
+				},
+			);
+			await waitFor(() => expect(confirmMock).toHaveBeenCalledOnce());
+			expect(control).toHaveTextContent("Enabled");
+			expect(mutate).toHaveBeenCalledOnce();
+			const dialog = confirmMock.mock.calls[0][0];
+			expect(dialog.message).toContain(
+				"off state has not been tested recently",
+			);
+			expect(dialog.message).toContain("at least 90 days");
+			dialog.onConfirm();
+			await waitFor(() => expect(control).toHaveTextContent(choice));
+			expect(mutate.mock.calls[1][0]).toMatchObject({
+				organizationId: "example-org",
+				key: "PERSONAL_MEETINGS",
+				confirmedSince: since,
+			});
+		},
+	);
+
 	it("narrows the organization's flags to those matching the search", async () => {
 		orgListQueryFn = async () => ({
 			flags: [
@@ -534,5 +772,53 @@ describe("OrgFeatureFlagsPanel search", () => {
 		expect(
 			screen.getByText(/no feature flags match “nothing-like-this”/i),
 		).toBeInTheDocument();
+	});
+});
+
+it("drops the cached global cleanup draft after an organization override", async () => {
+	Element.prototype.scrollIntoView ??= () => undefined;
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false, staleTime: 60_000 } },
+	});
+	const globalKey = [LIST_PATH, { input: {}, type: "query" }];
+	const flag = flagRow({
+		key: "CLI_CONNECTION_NUDGE",
+		label: "CLI connection nudge",
+		enabled: true,
+		source: "override",
+		orgScopable: true,
+	});
+	orgListQueryFn = async () => ({ flags: [{ ...flag, orgOverride: null }] });
+	client.setQueryData(globalKey, {
+		flags: [{ ...flag, lifecycle: { cleanupDraft: "Review cleanup" } }],
+	});
+	setMutate.mockResolvedValue({
+		success: true,
+		enabled: false,
+		source: "org-override",
+		orgOverride: false,
+	});
+	render(
+		<QueryClientProvider client={client}>
+			<OrgFeatureFlagsPanel organizationId="example-org" />
+		</QueryClientProvider>,
+	);
+
+	const control = await screen.findByRole("combobox", {
+		name: "CLI connection nudge for this organization",
+	});
+	fireEvent.keyDown(control, { key: "Enter" });
+	fireEvent.keyDown(await screen.findByRole("option", { name: "Disabled" }), {
+		key: "Enter",
+	});
+
+	await waitFor(() => {
+		expect(client.getQueryData(globalKey)).toBeUndefined();
+		expect(control).toHaveTextContent("Disabled");
+	});
+	expect(setMutate.mock.calls[0]?.[0]).toEqual({
+		organizationId: "example-org",
+		key: "CLI_CONNECTION_NUDGE",
+		enabled: false,
 	});
 });

@@ -575,6 +575,10 @@ async function applyRLS() {
 			// of its own — inherits the parent project's tenancy, same EXISTS
 			// shape as story_priority_change.
 			{ name: "qa_analysis_version", policy: "project_scoped" },
+			{
+				name: "story_implementation_candidate",
+				policy: "project_scoped",
+			},
 			// Project-level Databricks Vector Search knowledge binding. Carries
 			// projectId, no tenant columns of its own — inherits the parent
 			// project's tenancy, same EXISTS shape as qa_analysis_version.

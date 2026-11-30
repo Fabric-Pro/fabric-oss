@@ -16,7 +16,7 @@ import {
 	useWorkflowRunStats,
 	useWorkflowRuns,
 } from "../lib/run-queries";
-import { buildStepRuns, shortRunId, type ViewedRun } from "../lib/run-steps";
+import { buildViewedRun } from "../lib/run-steps";
 import { describeSaveFailure } from "../lib/save-error";
 import type { WorkflowEdge, WorkflowNode } from "../lib/types";
 import type { WorkflowStatus } from "../lib/workflow-status-display";
@@ -292,22 +292,25 @@ export function WorkflowEditor({
 	);
 
 	const execution = viewedExecution.data?.execution;
-	const viewedRun = useMemo<ViewedRun | null>(
+	const executionLoadFailed = viewedExecution.isError;
+	const viewedRun = useMemo(
 		() =>
 			currentExecutionId
-				? {
-						shortId: shortRunId(currentExecutionId),
-						steps: buildStepRuns(
-							execution?.id === currentExecutionId
-								? execution.logs
-								: [],
-						),
-					}
+				? buildViewedRun(
+						currentExecutionId,
+						execution,
+						executionLoadFailed,
+					)
 				: null,
-		[currentExecutionId, execution],
+		[currentExecutionId, execution, executionLoadFailed],
 	);
 
 	const latestRun = recentRuns.data?.executions?.[0];
+	const latestRunStatus = recentRuns.isError
+		? "unavailable"
+		: recentRuns.isPending
+			? "loading"
+			: "ready";
 	const runCount = runStats.data?.total;
 
 	if (isLoading) {
@@ -469,6 +472,7 @@ export function WorkflowEditor({
 						canvasOverlay={canvasOverlay}
 						viewedRun={viewedRun}
 						lastRun={latestRun ?? null}
+						latestRunStatus={latestRunStatus}
 					/>
 				</WorkflowErrorBoundary>
 

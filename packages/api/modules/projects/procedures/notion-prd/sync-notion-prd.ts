@@ -20,6 +20,7 @@ import {
 	resolveOrganizationId,
 	tenantProtectedProcedure,
 } from "../../../../orpc/procedures";
+import { resolveNotionDataConnectionToken } from "../../../data-connections/lib/bound-sign-in";
 import { fetchNotionBlocksAsText } from "../../../data-connections/lib/notion-content";
 
 function getMetadataString(metadata: unknown, keys: string[]): string | null {
@@ -575,15 +576,11 @@ export const bindNotionPageProcedure = tenantProtectedProcedure
 			});
 		}
 
-		if (!connection.accessToken) {
-			throw new ORPCError("BAD_REQUEST", {
-				message: "Notion connection is missing an access token",
-			});
-		}
+		const accessToken = await resolveNotionDataConnectionToken(connection);
 
 		const content = await fetchNotionBlocksAsText(
 			input.notionPageId,
-			connection.accessToken,
+			accessToken,
 		);
 
 		if (!content.trim()) {

@@ -1,7 +1,10 @@
 // What stops Parlume, who asked, and what the meeting chat says about it.
 
-/** Why Parlume may not speak: past the meeting's cap, paused, or a guest is in. */
-export type ParlumeSpeechGate = "cap" | "pause" | "guest";
+/**
+ * Why Parlume may not speak: past the meeting's cap, paused, its operating
+ * mode leaves speech out, or a guest is in.
+ */
+export type ParlumeSpeechGate = "cap" | "pause" | "mode" | "guest";
 
 /**
  * Why Parlume stopped: a gate closed, or someone asked, by saying a stop
@@ -54,6 +57,7 @@ export function parlumeTurnStop(
 	const by = actor?.name ?? null;
 	switch (cause) {
 		case "cap":
+		case "mode":
 		case "guest":
 			return null;
 		case "voice":

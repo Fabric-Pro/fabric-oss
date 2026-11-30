@@ -34,6 +34,7 @@ export function mapDataConnectionProviderToActionProvider(
 			return "JIRA";
 		case "LINEAR":
 			return "LINEAR";
+		case "MICROSOFT_365":
 		case "TEAMS":
 			return "MICROSOFT_GRAPH";
 		case "NOTION":

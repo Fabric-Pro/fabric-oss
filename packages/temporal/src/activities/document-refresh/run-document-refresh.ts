@@ -186,9 +186,11 @@ async function refreshDocument(due: DueDocument): Promise<RefreshOutcome> {
 				organizationId,
 				baselineDate: document.createdAt,
 				specMarkdown: documentMarkdown,
-				// Transcripts, features, code, human contexts and chat — never a
-				// document a previous refresh generated.
+				// Transcripts, features, code analysis summaries, human contexts
+				// and chat — never a document a previous refresh generated.
 				excludeDocumentChunks: true,
+				// Unreviewed output that Viewers can read: no repository code.
+				includeRepositoryCode: false,
 				// An outage must not masquerade as "nothing changed".
 				failOnRetrievalError: true,
 				// Reserve slots for what the document cannot already reflect.

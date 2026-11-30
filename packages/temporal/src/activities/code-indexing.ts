@@ -11,7 +11,9 @@ import * as os from "node:os";
 import * as path from "node:path";
 import {
 	type CodeIndexFailOutcome,
+	db,
 	failCodeIndexUnlessOwnReady,
+	parseRepoUrl,
 	updateCodeIndexProgress,
 	updateCodeIndexStats,
 	updateCodeIndexStatus,
@@ -24,12 +26,19 @@ import {
 	isGitAuthError,
 	markRepoReauthRequired,
 	resolveFreshRepoToken,
+	resolveLegacyCodeIndexCredential,
 } from "@repo/integrations/repo-auth";
 import { logger } from "@repo/logs";
 import type { TenantContext } from "@repo/rag/lib/embedding/types";
 import { Context } from "@temporalio/activity";
 import { ApplicationFailure } from "@temporalio/common";
 import type { SimpleGit } from "simple-git";
+import {
+	CODE_INDEX_REPOSITORY_NOT_AUTHORIZED,
+	CODE_INDEX_REPOSITORY_TOKEN_MISSING,
+	isCodeIndexRepositoryUrl,
+	NO_CODE_INDEX_REPOSITORY_TOKEN,
+} from "../code-indexing-repository";
 import {
 	JOB_SOURCE,
 	JOB_STEPS,
@@ -69,10 +78,7 @@ export function redactCloneUrl(message: string): string {
 /**
  * Classify git clone errors as retryable or non-retryable.
  */
-function classifyCloneError(error: unknown): never {
-	const msg = redactCloneUrl(
-		error instanceof Error ? error.message : String(error),
-	);
+function classifyCloneError(msg: string): never {
 	// Auth failures
 	if (
 		msg.includes("Authentication failed") ||
@@ -100,7 +106,7 @@ function classifyCloneError(error: unknown): never {
 		nonRetryable(`Invalid repository URL: ${msg}`, "INVALID_INPUT");
 	}
 	// Everything else is retryable (network timeouts, transient failures)
-	throw error;
+	throw new Error(msg);
 }
 
 /** True when a clone failed because the requested branch does not exist. */
@@ -166,7 +172,8 @@ async function cloneBranch(
 export interface CloneRepositoryInput {
 	repositoryUrl: string;
 	branch?: string;
-	token: string;
+	/** Legacy activity payload field. Credential resolution ignores it. */
+	token?: string;
 	provider: "GITHUB" | "AZURE_DEVOPS" | "GITLAB";
 	workflowRunId: string;
 	/** Pin clone to a specific commit (for continuation consistency) */
@@ -182,6 +189,150 @@ export interface CloneRepositoryInput {
 	organizationId?: string | null;
 	/** Chain that owns this run's writes; fences its Job Hub writes. */
 	owner?: CodeIndexRunOwner;
+}
+
+type CodeIndexRepositoryReference = Pick<
+	CloneRepositoryInput,
+	| "repositoryUrl"
+	| "integrationId"
+	| "projectId"
+	| "userId"
+	| "organizationId"
+>;
+
+type AuthorizedCodeIndexRepository = {
+	repositoryUrl: string;
+	projectId: string;
+	organizationId: string;
+	provider: CloneRepositoryInput["provider"];
+} & (
+	| { integrationId: string; userId: string | null }
+	| { integrationId?: undefined; userId: string }
+);
+
+function refuseCodeIndexRepository(): never {
+	nonRetryable(
+		"Repository is no longer connected to this project or the starting user no longer has access.",
+		CODE_INDEX_REPOSITORY_NOT_AUTHORIZED,
+	);
+}
+
+async function authorizeCodeIndexRepository(
+	input: CodeIndexRepositoryReference,
+): Promise<AuthorizedCodeIndexRepository> {
+	const { projectId, organizationId, repositoryUrl, integrationId } = input;
+	if (
+		!projectId ||
+		!organizationId ||
+		!isCodeIndexRepositoryUrl(repositoryUrl)
+	) {
+		refuseCodeIndexRepository();
+	}
+	if (integrationId !== undefined) {
+		const repo = await db.projectRepositoryIntegration.findUnique({
+			where: { id: integrationId },
+			select: {
+				projectId: true,
+				repositoryUrl: true,
+				provider: true,
+				configuredByUserId: true,
+				project: { select: { organizationId: true } },
+			},
+		});
+		if (
+			!repo ||
+			repo.projectId !== projectId ||
+			repo.project.organizationId !== organizationId ||
+			repo.repositoryUrl !== repositoryUrl
+		) {
+			refuseCodeIndexRepository();
+		}
+		if (repo.provider === "BITBUCKET") {
+			nonRetryable(
+				"Code indexing is not supported for Bitbucket yet.",
+				CODE_INDEX_REPOSITORY_NOT_AUTHORIZED,
+			);
+		}
+		return {
+			projectId,
+			organizationId,
+			integrationId,
+			repositoryUrl: repo.repositoryUrl,
+			provider: repo.provider,
+			userId: input.userId ?? repo.configuredByUserId,
+		};
+	}
+
+	const project = await db.project.findUnique({
+		where: { id: projectId },
+		select: { organizationId: true, repositoryUrl: true },
+	});
+	if (
+		!project ||
+		project.organizationId !== organizationId ||
+		project.repositoryUrl !== repositoryUrl ||
+		!input.userId
+	) {
+		refuseCodeIndexRepository();
+	}
+	const parsed = parseRepoUrl(project.repositoryUrl);
+	if (!parsed) {
+		refuseCodeIndexRepository();
+	}
+	if (parsed.provider === "BITBUCKET") {
+		nonRetryable(
+			"Code indexing is not supported for Bitbucket yet.",
+			CODE_INDEX_REPOSITORY_NOT_AUTHORIZED,
+		);
+	}
+	return {
+		projectId,
+		organizationId,
+		repositoryUrl: project.repositoryUrl,
+		provider: parsed.provider,
+		userId: input.userId,
+	};
+}
+
+async function readCodeIndexRepositoryToken(
+	repo: AuthorizedCodeIndexRepository,
+): Promise<string | null> {
+	let credential: Awaited<
+		ReturnType<typeof resolveLegacyCodeIndexCredential>
+	>;
+	try {
+		if (repo.integrationId !== undefined) {
+			const { token } = await resolveFreshRepoToken({
+				integrationId: repo.integrationId,
+				projectId: repo.projectId,
+				userId: repo.userId,
+				organizationId: repo.organizationId,
+				expectedRepository: {
+					url: repo.repositoryUrl,
+					organizationId: repo.organizationId,
+				},
+			});
+			return token;
+		}
+		credential = await resolveLegacyCodeIndexCredential(repo);
+	} catch {
+		// Credential/provider errors may contain request details. Leave transient
+		// lookup errors retryable without serializing the original error or cause.
+		throw new Error(
+			"Could not read the code indexing repository credential",
+		);
+	}
+	if (credential.status === "not-member") {
+		refuseCodeIndexRepository();
+	}
+	return credential.status === "resolved" ? credential.token : null;
+}
+
+export async function checkCodeIndexRepositoryCredentialActivity(
+	input: CodeIndexRepositoryReference,
+): Promise<boolean> {
+	const repository = await authorizeCodeIndexRepository(input);
+	return Boolean(await readCodeIndexRepositoryToken(repository));
 }
 
 /** Reconstruct a sanitized pinned checkout inside the consuming activity. */
@@ -721,7 +872,7 @@ async function cloneRepository(
 	clonePath: string,
 	reportProgress = true,
 ): Promise<CloneRepositoryOutput> {
-	const { repositoryUrl, branch, provider } = input;
+	const { branch } = input;
 	const { simpleGit } = await import("simple-git");
 
 	// Job Hub step tracking. Every code-indexing activity targets "the open row
@@ -737,7 +888,11 @@ async function cloneRepository(
 	// One clone attempt with a given plaintext token. Re-invoked once with a
 	// freshly re-exchanged token when the first attempt fails with a git auth
 	// error, so a token that died since it was minted can self-heal in place.
-	const doClone = async (token: string): Promise<CloneRepositoryOutput> => {
+	const doClone = async (
+		repository: AuthorizedCodeIndexRepository,
+		token: string,
+	): Promise<CloneRepositoryOutput> => {
+		const { repositoryUrl, provider } = repository;
 		if (fs.existsSync(clonePath)) {
 			fs.rmSync(clonePath, { recursive: true, force: true });
 		}
@@ -745,23 +900,36 @@ async function cloneRepository(
 		// The token rides in git's environment, never in the URL, so it is not
 		// in argv, the clone's `.git/config` or a git error.
 		const auth = gitAuthForClone(provider, repositoryUrl, token);
+		const basic = auth.env.GIT_CONFIG_VALUE_1?.replace(
+			"Authorization: Basic ",
+			"",
+		);
+		const redact = (message: string) => {
+			const urlRedacted = redactCloneUrl(message);
+			const headerRedacted = basic
+				? urlRedacted.replaceAll(basic, "[REDACTED]")
+				: urlRedacted;
+			return headerRedacted.replaceAll(token, "[REDACTED]");
+		};
 		const gitAt = (baseDir?: string) =>
 			simpleGit({ baseDir, ...GIT_AUTH_OPTIONS }).env(auth.env);
 
-		const git = gitAt();
+		try {
+			const git = gitAt();
 
-		// Resolve the repo's real default branch when none was given, instead of
-		// assuming "main" (a master-default repo would 404 on `--branch main`).
-		const targetBranch =
-			branch || (await resolveDefaultBranch(git, auth.url));
+			// Resolve the repo's real default branch when none was given, instead of
+			// assuming "main" (a master-default repo would 404 on `--branch main`).
+			const targetBranch =
+				branch || (await resolveDefaultBranch(git, auth.url));
 
-		logger.info(
-			`[CodeIndexing] Cloning ${repositoryUrl} (branch: ${targetBranch}) to ${clonePath}`,
-		);
+			logger.info(
+				redact(
+					`[CodeIndexing] Cloning ${repositoryUrl} (branch: ${targetBranch}) to ${clonePath}`,
+				),
+			);
 
-		if (input.commitSha) {
-			// Continuation: fetch the exact commit to ensure all batches index the same revision
-			try {
+			if (input.commitSha) {
+				// Continuation: fetch the exact commit to ensure all batches index the same revision
 				Context.current().heartbeat(
 					`fetching commit ${input.commitSha.slice(0, 8)}`,
 				);
@@ -776,91 +944,80 @@ async function cloneRepository(
 					input.commitSha,
 				]);
 				await localGit.checkout("FETCH_HEAD");
-			} catch (error) {
-				classifyCloneError(error);
+
+				logger.info(
+					`[CodeIndexing] Fetched pinned commit ${input.commitSha.slice(0, 8)} to ${clonePath}`,
+				);
+				return {
+					clonePath,
+					commitSha: input.commitSha,
+					branch: targetBranch,
+				};
 			}
+
+			// First run: shallow clone the branch head. If the requested branch doesn't
+			// exist (e.g. a stale "main" stored for a master-default repo), fall back to
+			// the repo's real default branch and retry once.
+			let effectiveBranch = targetBranch;
+			try {
+				Context.current().heartbeat("cloning");
+				await cloneBranch(git, auth.url, clonePath, effectiveBranch);
+			} catch (error) {
+				// Only a missing branch is worth retrying — auth/network/not-found
+				// surface immediately (classifyCloneError throws).
+				if (!isBranchNotFoundError(error)) {
+					throw error;
+				}
+				// Stale stored branch (e.g. "main" for a master-default repo): resolve
+				// the repo's real default and retry once.
+				const fallback = await resolveDefaultBranch(git, auth.url);
+				if (fallback === effectiveBranch) {
+					throw error;
+				}
+				logger.warn(
+					redact(
+						`[CodeIndexing] Branch '${effectiveBranch}' not found; retrying with default '${fallback}'`,
+					),
+				);
+				if (fs.existsSync(clonePath)) {
+					fs.rmSync(clonePath, { recursive: true, force: true });
+				}
+				effectiveBranch = fallback;
+				await cloneBranch(git, auth.url, clonePath, effectiveBranch);
+			}
+
+			Context.current().heartbeat("reading commit");
+			const localGit = gitAt(clonePath);
+			const log = await localGit.log({ maxCount: 1 });
+			const resolvedCommitSha = log.latest?.hash ?? "unknown";
 
 			logger.info(
-				`[CodeIndexing] Fetched pinned commit ${input.commitSha.slice(0, 8)} to ${clonePath}`,
+				`[CodeIndexing] Cloned successfully. Commit: ${resolvedCommitSha.slice(0, 8)}`,
 			);
+
 			return {
 				clonePath,
-				commitSha: input.commitSha,
-				branch: targetBranch,
+				commitSha: resolvedCommitSha,
+				branch: effectiveBranch,
 			};
-		}
-
-		// First run: shallow clone the branch head. If the requested branch doesn't
-		// exist (e.g. a stale "main" stored for a master-default repo), fall back to
-		// the repo's real default branch and retry once.
-		let effectiveBranch = targetBranch;
-		try {
-			Context.current().heartbeat("cloning");
-			await cloneBranch(git, auth.url, clonePath, effectiveBranch);
 		} catch (error) {
-			// Only a missing branch is worth retrying — auth/network/not-found
-			// surface immediately (classifyCloneError throws).
-			if (!isBranchNotFoundError(error)) {
-				classifyCloneError(error);
-			}
-			// Stale stored branch (e.g. "main" for a master-default repo): resolve
-			// the repo's real default and retry once.
-			const fallback = await resolveDefaultBranch(git, auth.url);
-			if (fallback === effectiveBranch) {
-				classifyCloneError(error);
-			}
-			logger.warn(
-				`[CodeIndexing] Branch '${effectiveBranch}' not found; retrying with default '${fallback}'`,
+			classifyCloneError(
+				redact(error instanceof Error ? error.message : String(error)),
 			);
-			if (fs.existsSync(clonePath)) {
-				fs.rmSync(clonePath, { recursive: true, force: true });
-			}
-			effectiveBranch = fallback;
-			try {
-				await cloneBranch(git, auth.url, clonePath, effectiveBranch);
-			} catch (retryError) {
-				classifyCloneError(retryError);
-			}
 		}
-
-		Context.current().heartbeat("reading commit");
-		const localGit = gitAt(clonePath);
-		const log = await localGit.log({ maxCount: 1 });
-		const resolvedCommitSha = log.latest?.hash ?? "unknown";
-
-		logger.info(
-			`[CodeIndexing] Cloned successfully. Commit: ${resolvedCommitSha.slice(0, 8)}`,
-		);
-
-		return {
-			clonePath,
-			commitSha: resolvedCommitSha,
-			branch: effectiveBranch,
-		};
 	};
 
-	// Proactively resolve a fresh token before cloning: a GitHub/GitLab OAuth
-	// token can lapse between when the workflow captured it and when the clone
-	// actually runs. `resolveFreshRepoToken` refreshes a near-expiry token (or
-	// returns the current one) and is scoped to the project.
-	let token = input.token;
-	if (input.integrationId && input.projectId) {
-		const fresh = await resolveFreshRepoToken({
-			integrationId: input.integrationId,
-			projectId: input.projectId,
-			userId: input.userId,
-			organizationId: input.organizationId,
-		});
-		if (fresh.token) {
-			token = fresh.token;
-		}
-	}
+	const repository = await authorizeCodeIndexRepository(input);
+	const token = await readCodeIndexRepositoryToken(repository);
 	if (!token) {
-		nonRetryable("No repository token available", "AUTH_FAILURE");
+		nonRetryable(
+			NO_CODE_INDEX_REPOSITORY_TOKEN,
+			CODE_INDEX_REPOSITORY_TOKEN_MISSING,
+		);
 	}
 
 	try {
-		const cloned = await doClone(token);
+		const cloned = await doClone(repository, token);
 		if (reportProgress) {
 			await jobStep("clone", "completed", fence);
 		}
@@ -870,22 +1027,19 @@ async function cloneRepository(
 		// Force a real OAuth re-exchange, then retry the clone once with the fresh
 		// token. If it still fails (or can't refresh), flag reconnect-required and
 		// surface a clean, actionable error instead of a raw git failure.
-		if (input.integrationId && input.projectId && isGitAuthError(error)) {
+		if (repository.integrationId !== undefined && isGitAuthError(error)) {
+			const current = await authorizeCodeIndexRepository(input);
 			const { refreshed } = await forceReExchangeRepoCredentials({
-				integrationId: input.integrationId,
-				userId: input.userId ?? "",
-				organizationId: input.organizationId,
+				integrationId: repository.integrationId,
+				userId: current.userId ?? "",
+				organizationId: current.organizationId,
 			});
 			if (refreshed) {
-				const fresh = await resolveFreshRepoToken({
-					integrationId: input.integrationId,
-					projectId: input.projectId,
-					userId: input.userId,
-					organizationId: input.organizationId,
-				});
-				if (fresh.token) {
+				const reauthorized = await authorizeCodeIndexRepository(input);
+				const fresh = await readCodeIndexRepositoryToken(reauthorized);
+				if (fresh) {
 					try {
-						const cloned = await doClone(fresh.token);
+						const cloned = await doClone(reauthorized, fresh);
 						if (reportProgress) {
 							await jobStep("clone", "completed", fence);
 						}
@@ -897,7 +1051,7 @@ async function cloneRepository(
 				}
 			}
 			await markRepoReauthRequired({
-				integrationId: input.integrationId,
+				integrationId: repository.integrationId,
 				reason: "Repository authentication failed during code indexing; reconnect required.",
 			});
 			if (reportProgress) {
@@ -2688,6 +2842,7 @@ export interface ResolveRepoTokenOutput {
 	authMethod: string | null;
 }
 
+/** Legacy command. Keep its result shape for pre-change workflows and replay. */
 export async function resolveRepoTokenActivity(
 	input: ResolveRepoTokenInput,
 ): Promise<ResolveRepoTokenOutput> {

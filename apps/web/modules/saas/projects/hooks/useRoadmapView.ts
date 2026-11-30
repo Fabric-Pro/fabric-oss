@@ -95,14 +95,13 @@ export const DEFAULT_ROADMAP_COLUMN_ORDER: RoadmapFieldKey[] = [
 	"sync",
 ];
 
-/** Card-field visibility until a user saves their own, and what Reset returns
- * to: everything but Size. */
+/** Card-field visibility for new views and Reset. Saved choices override it. */
 export const DEFAULT_ROADMAP_COLUMNS: RoadmapColumns = {
 	stage: true,
 	sync: true,
 	size: false,
 	source: true,
-	tags: true,
+	tags: false,
 	flags: true,
 };
 

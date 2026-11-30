@@ -65,17 +65,19 @@ export async function createFeatureVersion(
  */
 export async function getFeatureVersions(
 	storyId: string,
+	projectId: string,
 	limit = 20,
 	offset = 0,
 ) {
+	const where = { storyId, story: { projectId } };
 	const [versions, total] = await Promise.all([
 		db.featureVersion.findMany({
-			where: { storyId },
+			where,
 			orderBy: { version: "desc" },
 			take: limit,
 			skip: offset,
 		}),
-		db.featureVersion.count({ where: { storyId } }),
+		db.featureVersion.count({ where }),
 	]);
 
 	return {
@@ -114,9 +116,13 @@ export async function getLatestRunChangeSummary(storyId: string): Promise<{
 /**
  * Get specific version of a feature
  */
-export async function getFeatureVersion(storyId: string, version: number) {
+export async function getFeatureVersion(
+	storyId: string,
+	version: number,
+	projectId: string,
+) {
 	return await db.featureVersion.findFirst({
-		where: { storyId, version },
+		where: { storyId, version, story: { projectId } },
 	});
 }
 
@@ -137,7 +143,7 @@ export async function restoreFeatureVersion(
 		lastEditedByName?: string | null;
 	},
 ) {
-	const versionData = await getFeatureVersion(storyId, version);
+	const versionData = await getFeatureVersion(storyId, version, projectId);
 
 	if (!versionData) {
 		throw new Error("Version not found");

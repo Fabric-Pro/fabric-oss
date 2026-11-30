@@ -383,9 +383,11 @@
 					"agents:read": "Read your saved agents' background runs, results and recurring schedules in this organization.",
 					"agents:execute": "Run API-enabled saved agents and request cancellation of your background runs. Completed actions are not undone.",
 					"agents:schedule": "Create and change recurring runs for your API-enabled agents, or pause an existing schedule. Also requires Agents Execute.",
+					"dashboard:read": "Read your protected dashboard metrics and generate private summaries for the project selected at sign-in.",
 					"offline_access": "Stay signed in until you revoke it."
 				},
 				"scopesProject": {
+					"dashboard:read": "Read your protected dashboard metrics and generate private summaries for this project.",
 					"mcp:read": "Read this project and its features, decisions, revisions, documents and context, and search its knowledge.",
 					"instructions:read": "Read this project's coding instructions.",
 					"instructions:write": "Suggest changes to this project's coding instructions. Suggestions are held for review and are never published by the agent.",
@@ -2126,6 +2128,9 @@
 					},
 					"session": {
 						"organization_denied": "MCP organization access denied"
+					},
+					"tool": {
+						"argument_type_denied": "MCP tool argument type refused"
 					}
 				},
 				"decision": {
@@ -2135,7 +2140,9 @@
 					"updated": "Feature flag updated",
 					"reset": "Feature flag reset",
 					"orgUpdated": "Feature flag set for an organization",
-					"orgReset": "Organization feature flag override cleared"
+					"orgReset": "Organization feature flag override cleared",
+					"cleanupExemptionUpdated": "Feature flag cleanup exemption changed",
+					"retentionPolicyUpdated": "Feature flag retention period changed"
 				},
 				"statusUpdate": {
 					"published": "Status announcement published",
@@ -3426,6 +3433,19 @@
 		"welcome": "Welcome {name}!"
 	},
 	"projects": {
+		"settingsSearch": {
+			"label": "Search project settings",
+			"placeholder": "Describe what you want to configure",
+			"submit": "Search",
+			"searching": "Searching settings…",
+			"opening": "Checking section access…",
+			"noResults": "No matching settings. Try describing what you want to configure.",
+			"resultCount": "{count, plural, one {# matching section} other {# matching sections}}",
+			"results": "Matching settings sections",
+			"location": "Project settings",
+			"unavailable": "Settings search is unavailable. Browse the settings sections or try again.",
+			"destinationUnavailable": "This settings section could not be opened."
+		},
 		"remoteAgents": {
 			"recoveryWarning": "The remote outcome is unknown. Check the original server for an orphaned session and stop it before starting another run. Closing this record does not stop remote work.",
 			"orphanCheck": "I checked the original server for orphaned work.",
@@ -3636,10 +3656,10 @@
 			"import": {
 				"title": "Import from a repository",
 				"description": "Fabric connects the repository, reads all of it and proposes what the project should hold.",
-				"repositoryLabel": "GitHub repository",
-				"repositoryPlaceholder": "owner/name or https://github.com/owner/name",
+				"repositoryLabel": "Repository",
+				"repositoryPlaceholder": "owner/name, or a GitHub, GitLab or Azure DevOps URL",
 				"read": "Read",
-				"browse": "Or browse an organization's repositories",
+				"browseOn": "Or browse repositories on",
 				"reading": "Reading the repository…",
 				"access": {
 					"title": "Give Fabric access to the repository",
@@ -3681,7 +3701,7 @@
 				"memory": {
 					"toggle": "Keep documentation from a repository in Living Memory",
 					"legend": "Living Memory repository",
-					"repositoryPlaceholder": "owner/name: a docs repository, or one of the repositories above",
+					"repositoryPlaceholder": "A docs repository (owner/name or its URL), or one of the repositories above",
 					"foldersLabel": "Folders",
 					"foldersHint": "Separate folders with commas, for example docs, adr. Fabric keeps their files in the project's Context, in step with the branch, and reads them as documentation, not code. Change it later in Living Memory, where you can browse the repository."
 				},
@@ -3692,13 +3712,13 @@
 				"created": "Project created. Reading the repository.",
 				"errors": {
 					"generic": "Something went wrong. Try again.",
-					"repositoryFormat": "Enter a GitHub repository as owner/name or its https://github.com/… address.",
+					"repositoryFormat": "Enter a GitHub repository as owner/name, or the address of a GitHub, gitlab.com or Azure DevOps repository.",
 					"signInIncomplete": "GitHub sign-in did not complete. Try again.",
 					"instructionsSameRepository": "Choose a repository other than the product repository, or clear the checkbox.",
 					"instructionsNotConnected": "The instructions repository could not be connected. Set it up in Coding Instructions.",
 					"instructionsNotConfigured": "The instructions repository was connected, but its sync was not saved: {reason} Set it up in Coding Instructions.",
 					"createdNotRead": "The project was created, but the repository could not be read: {reason}",
-					"notConnected": "Your GitHub connection could not read {repositories}, so it was not connected. Give the connection access, then add it under Settings → Repositories.",
+					"notConnected": "Fabric could not read {repositories} with your connection, so it was not connected. Give the connection access, then add it under Settings → Repositories.",
 					"phaseRequired": "Choose which phase this project is in.",
 					"expectedStartRequired": "Choose when development is expected to start.",
 					"expectedStartPast": "Expected development start can't be in the past — pick today or later.",
@@ -3708,7 +3728,23 @@
 					"memoryIsInstructions": "Choose a repository other than the coding instructions repository.",
 					"memoryNotConnected": "The Living Memory repository could not be connected. Set it up in Living Memory.",
 					"memoryNotConfigured": "The Living Memory repository was connected, but its sync was not saved: {reason} Set it up in Living Memory.",
-					"memoryNotSynced": "Living Memory was set up, but its first sync did not start. Start it in Living Memory."
+					"memoryNotSynced": "Living Memory was set up, but its first sync did not start. Start it in Living Memory.",
+					"azureDevOpsPatRequired": "Enter an Azure DevOps personal access token to read the Azure DevOps repositories.",
+					"azureDevOpsNotConnected": "The Azure DevOps token could not connect {repositories}. Check its access, then add them under Settings → Repositories.",
+					"gitlabNotConnected": "The chosen GitLab credential could not connect {repositories}. Check its access, then add them under Settings → Repositories."
+				},
+				"azureDevOpsPat": {
+					"credentialLabel": "Azure DevOps token",
+					"pasteOne": "Paste a new token",
+					"label": "Azure DevOps personal access token",
+					"hint": "Needed for Azure DevOps repositories, with Code (Read) scope in their organization. Fabric reads the repositories with it and saves it encrypted on each Azure DevOps repository it connects.",
+					"hintSaved": "Needed for Azure DevOps repositories, with Code (Read) scope in their organization. Fabric reads the repositories with it.",
+					"namePlaceholder": "Azure DevOps token · organization",
+					"nameHint": "Left empty, it is named after the Azure DevOps organization of the repository."
+				},
+				"gitlabCredential": {
+					"label": "GitLab credential",
+					"connection": "Your GitLab connection"
 				}
 			}
 		},
@@ -4025,7 +4061,8 @@
 			"documentFolderSource": {
 				"onedrive": "OneDrive · folder",
 				"sharepoint": "SharePoint · folder",
-				"googledrive": "Google Drive · folder"
+				"googledrive": "Google Drive · folder",
+				"dropbox": "Dropbox · folder"
 			},
 			"contextRetry": {
 				"action": "Retry",
@@ -4714,6 +4751,15 @@
 			}
 		},
 		"stories": {
+			"quickPreview": {
+				"summary": "Summary",
+				"noSummary": "No summary available.",
+				"descriptionExcerptNotice": "No generated summary yet. Showing an excerpt from the saved description.",
+				"loadingDescription": "Loading description…",
+				"descriptionLoadFailed": "Could not show a preview of the description.",
+				"tags": "Tags",
+				"noTags": "No tags."
+			},
 			"listRow": {
 				"hiddenMetadata": "Hidden: {items}",
 				"tagCount": "{count, plural, one {# tag} other {# tags}}",
@@ -5113,14 +5159,14 @@
 				"docAttachments": {
 					"dropHint": "Drop documents here",
 					"attachButton": "Attach documents",
-					"limitsCaption": "DOCX · XLSX · MD · TXT · EXCALIDRAW · up to 25 MB each",
+					"limitsCaption": "PDF · DOCX · XLSX · MD · TXT · EXCALIDRAW · up to 25 MB each",
 					"removeAriaLabel": "Remove attachment {name}",
 					"dropzoneAriaLabel": "Attach documents — drop here or press Enter to browse",
 					"designationAriaLabel": "Designation for {name}",
 					"designationAsset": "Asset (protected)",
 					"designationContextOnly": "Context only",
 					"validationToast": {
-						"unsupportedType": "Unsupported file type — use DOCX, XLSX, MD, TXT, or EXCALIDRAW.",
+						"unsupportedType": "Unsupported file type — use PDF, DOCX, XLSX, MD, TXT, or EXCALIDRAW.",
 						"tooLarge": "File too large — maximum size is 25 MB."
 					}
 				}
@@ -10304,7 +10350,13 @@
 			"stepOutput": "Step output",
 			"rawOutput": "Raw output",
 			"rawStepOutput": "Raw step output",
-			"draftConfiguration": "Current draft configuration"
+			"draftConfiguration": "Current draft configuration",
+			"loadingRunOutput": "Loading run output…",
+			"runOutputUnavailable": "Could not load run output.",
+			"noStepOutput": "No output is available for this step.",
+			"recordedRunOutput": "Recorded output from run {runId}",
+			"priorRunOutput": "Output from prior run {runId}",
+			"recordedRunOutputHint": "This output can reflect earlier settings. Run the workflow to get output for your current draft."
 		},
 		"list": {
 			"scheduled": "Scheduled",
@@ -10584,7 +10636,8 @@
 			"deleteContextFolderNote": {
 				"onedrive": "It won't be imported again until the file changes in OneDrive.",
 				"sharepoint": "It won't be imported again until the file changes in SharePoint.",
-				"googledrive": "It won't be imported again until the file changes in Google Drive."
+				"googledrive": "It won't be imported again until the file changes in Google Drive.",
+				"dropbox": "It won't be imported again until the file changes in Dropbox."
 			},
 			"browseFiles": "Open your system file picker to choose a file to upload.",
 			"removeSelectedFile": "Remove this file from the upload queue. Nothing is uploaded until you submit.",
@@ -11604,7 +11657,16 @@
 				"alreadyChecking": "Already checking your activity",
 				"unavailable": "Checking is not available now. Try again later.",
 				"failed": "Could not check your activity.",
+				"calendarUnavailable": "Could not read your Microsoft 365 calendar, so its meetings may be missing. Try again later.",
 				"nothingNew": "Nothing new to confirm"
+			},
+			"meetings": {
+				"label": "Meetings for {project}, {date}",
+				"untitled": "Teams meeting without a title",
+				"calendarLength": "The time is the scheduled meeting length, not the time you attended. Change it before you confirm.",
+				"agentLength": "The time is how long the meeting agent was in the meeting, not the time you attended. Change it before you confirm.",
+				"mixedLength": "The time adds up scheduled meeting lengths and how long the meeting agent was in meetings, not the time you attended. Change it before you confirm.",
+				"noLength": "The calendar gave no end time for this meeting. Enter the time you spent."
 			},
 			"evidence": {
 				"meetings": "{count, plural, one {# meeting} other {# meetings}}",

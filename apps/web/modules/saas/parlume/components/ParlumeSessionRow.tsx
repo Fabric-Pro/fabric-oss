@@ -1,16 +1,18 @@
 "use client";
 
+import { parlumeModeAllows } from "@repo/utils/parlume-mode";
 import { Button } from "@ui/components/button";
 import { TableCell, TableRow } from "@ui/components/table";
 import { ArrowRightIcon, ChevronRightIcon, FileTextIcon } from "lucide-react";
 import Link from "next/link";
 import { Fragment } from "react";
 import {
+	changesLabel,
 	formatCost,
 	formatDuration,
 	formatTimestamp,
 	isLiveSession,
-	modeLabel,
+	OPERATING_MODE_LABELS,
 	type ParlumeSession,
 } from "../lib/parlume-format";
 import { sessionOutcome, TONE_DOT, TONE_TEXT } from "../lib/parlume-view";
@@ -18,6 +20,22 @@ import { ParlumeConfidentialControl } from "./ParlumeConfidentialControl";
 import { ParlumeDeleteSession } from "./ParlumeDeleteSession";
 import { ParlumeSessionNotes } from "./ParlumeSessionNotes";
 import { ParlumeSuggestionsList } from "./ParlumeSuggestionsList";
+
+const DELETION_TARGET_LABELS: Record<string, string> = {
+	bridge: "the meeting bridge",
+	meeting_bot: "the meeting bot provider",
+	search_index: "the search index",
+};
+
+/** Why a delete is not complete: the copies it could not confirm removed. */
+function deletionPendingNotice(pending: string[]): string {
+	const names = pending.map(
+		(target) => DELETION_TARGET_LABELS[target] ?? "a copy outside Fabric",
+	);
+	const last = names.pop();
+	const listed = names.length > 0 ? `${names.join(", ")} and ${last}` : last;
+	return `The deletion is not complete: Fabric could not confirm that ${listed} removed this meeting's data. Delete the session again to retry.`;
+}
 
 function hasNotesBlock(session: ParlumeSession): boolean {
 	return Boolean(session.notes || session.transcriptContextId);
@@ -48,12 +66,14 @@ function SessionDetails({
 }) {
 	const transcriptReadable =
 		session.canReadTranscript && !session.transcriptDeletedAt;
+	const deletionUnfinished = session.deletionPending.length > 0;
 	const deletable =
 		session.canDeleteSession &&
 		((session.transcriptContextId !== null &&
 			!session.transcriptDeletedAt) ||
 			session.requestCount > 0 ||
-			session.suggestionCount > 0);
+			session.suggestionCount > 0 ||
+			deletionUnfinished);
 	return (
 		<div className="space-y-3.5 px-6 pt-1 pb-5">
 			{session.lastError && (
@@ -81,9 +101,14 @@ function SessionDetails({
 					<p className="text-sm text-muted-foreground">
 						{session.transcriptDeletedAt
 							? "The transcript was deleted. The notes stay."
-							: "Only the people invited to this meeting, the person who invited Parlume and project managers can open the transcript."}
+							: "Only the people who were in this meeting can open the transcript."}
 					</p>
 				)}
+			{deletionUnfinished && (
+				<p role="status" className="max-w-2xl text-sm text-destructive">
+					{deletionPendingNotice(session.deletionPending)}
+				</p>
+			)}
 			{((session.transcriptContextId && transcriptReadable) ||
 				session.requestCount > 0) && (
 				<div className="flex flex-wrap gap-2">
@@ -152,11 +177,14 @@ function Outcome({ session }: { session: ParlumeSession }) {
 	);
 }
 
-/** A session the series' auto-join started rather than a person's invite. */
+/**
+ * A session a selected series started rather than a person's invite. It
+ * names where the session came from; whether Parlume got in is the outcome.
+ */
 function autoJoinedLabel(
 	session: Pick<ParlumeSession, "linkedMeeting">,
 ): string {
-	return `Auto-joined · ${session.linkedMeeting?.subject ?? "linked meeting series"}`;
+	return `Selected series · ${session.linkedMeeting?.subject ?? "linked meeting series"}`;
 }
 
 function lengthOf(session: ParlumeSession, now: number): string {
@@ -231,7 +259,12 @@ export function ParlumeSessionRow({
 					)}
 				</TableCell>
 				<TableCell className="py-3.5 text-[13px] text-muted-foreground max-sm:hidden">
-					{modeLabel(session.toolsReadOnly)}
+					{OPERATING_MODE_LABELS[session.mode]}
+					{parlumeModeAllows(session.mode, "answers") && (
+						<span className="block text-xs">
+							{changesLabel(session.toolsReadOnly)}
+						</span>
+					)}
 				</TableCell>
 				<TableCell className="py-3.5 tabular-nums max-sm:hidden">
 					{lengthOf(session, now)}

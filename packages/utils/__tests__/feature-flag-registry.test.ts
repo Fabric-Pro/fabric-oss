@@ -1555,3 +1555,24 @@ describe("CLOUD_DRIVE_FOLDERS (#2808)", () => {
 		).toEqual({ enabled: true, source: "org-override" });
 	});
 });
+
+describe("CROSS_PROJECT_AI_CONTEXT (#2405)", () => {
+	it("defaults off and can enable one organization without a deployment setting", () => {
+		const key = "CROSS_PROJECT_AI_CONTEXT";
+		expect(FEATURE_FLAG_REGISTRY[key]).toMatchObject({
+			default: false,
+			envVar: null,
+			orgScopable: true,
+		});
+		expect(ORG_SCOPABLE_FLAG_KEYS).toContain(key);
+		const env = { FEATURE_CROSS_PROJECT_AI_CONTEXT: "true" };
+		expect(resolveFlag(key, { global: false, org: true }, env)).toEqual({
+			enabled: true,
+			source: "org-override",
+		});
+		expect(resolveFlag(key, {}, env)).toEqual({
+			enabled: false,
+			source: "default",
+		});
+	});
+});

@@ -32,6 +32,8 @@ export interface ParlumeCapWarningsHost {
 	postNotice(text: string): Promise<unknown>;
 	/** The last two minutes began: requests are answered in the chat. */
 	onClosing(): void;
+	/** Whether the meeting's operating mode lets Parlume answer requests. */
+	answers(): boolean;
 	log(
 		level: "info" | "warn" | "error",
 		event: string,
@@ -56,9 +58,13 @@ function minutesText(minutes: number): string {
 	return minutes === 1 ? "1 minute" : `${minutes} minutes`;
 }
 
-function chatLine(id: ParlumeCapWarning, minutes: number): string {
+function chatLine(
+	id: ParlumeCapWarning,
+	minutes: number,
+	answers: boolean,
+): string {
 	const line = `**Leaving in ${minutesText(minutes)}** · This meeting reaches Parlume's four-hour limit, and I leave then.`;
-	return id === "two"
+	return id === "two" && answers
 		? `${line}\nI answer new requests here in the chat until I leave.`
 		: line;
 }
@@ -125,7 +131,9 @@ export class ParlumeCapWarnings {
 		if (warning.id === "two") {
 			this.host.onClosing();
 		}
-		await this.host.postNotice(chatLine(warning.id, minutes));
+		await this.host.postNotice(
+			chatLine(warning.id, minutes, this.host.answers()),
+		);
 		void this.host.speak(spokenLine(warning.id, minutes));
 	}
 

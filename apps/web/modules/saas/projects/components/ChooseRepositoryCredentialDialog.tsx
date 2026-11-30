@@ -18,6 +18,8 @@ import { toast } from "sonner";
 
 /** Kinds a repository can run with; matches the server's requirement. */
 const REPOSITORY_CREDENTIAL_KINDS = ["PAT", "OAUTH", "GITHUB_APP_USER"];
+/** Azure DevOps reads a repository with a PAT (Basic auth) only. */
+const AZURE_DEVOPS_CREDENTIAL_KINDS = ["PAT"];
 
 export interface ChooseRepositoryCredentialDialogProps {
 	open: boolean;
@@ -26,7 +28,7 @@ export interface ChooseRepositoryCredentialDialogProps {
 		id: string;
 		repositoryOwner: string;
 		repositoryName: string;
-		provider: "GITHUB" | "GITLAB";
+		provider: "GITHUB" | "GITLAB" | "AZURE_DEVOPS";
 		credentialId: string | null;
 	};
 	projectId: string;
@@ -93,7 +95,11 @@ export function ChooseRepositoryCredentialDialog({
 					<CredentialPicker
 						organizationId={organizationId}
 						provider={integration.provider}
-						kinds={REPOSITORY_CREDENTIAL_KINDS}
+						kinds={
+							integration.provider === "AZURE_DEVOPS"
+								? AZURE_DEVOPS_CREDENTIAL_KINDS
+								: REPOSITORY_CREDENTIAL_KINDS
+						}
 						connectionLabel="Stored connection"
 						value={credentialId}
 						onChange={(next) => {

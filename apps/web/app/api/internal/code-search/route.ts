@@ -19,9 +19,11 @@ import {
 } from "@repo/api/orpc/procedures";
 import {
 	type CodeSearchResponse,
+	type CodeSearchResult,
 	type FileContentResult,
 	getRepositoryFile,
 	listRepositoryStructure,
+	type RepositoryReadError,
 	type RepositoryStructure,
 	searchRepositoryCode,
 } from "@repo/connectors";
@@ -29,14 +31,97 @@ import {
 	db,
 	getProjectAccessContext,
 	getProjectReposForCodeSearch,
+	getProjectUnhealthyRepos,
 	parseRepoUrl,
 } from "@repo/database";
 import type { WorkflowIntegrationProvider } from "@repo/database/prisma/zod";
 import { getGitHubAccessToken } from "@repo/integrations";
 import { resolveFreshRepoTokenForRow } from "@repo/integrations/repo-auth";
+import { logger } from "@repo/logs";
 import { decryptApiKey } from "@repo/utils";
 import { NextResponse } from "next/server";
 import { extractAdoProject } from "./ado-project";
+
+/**
+ * Concurrency is strictly capped at 2 to prevent triggering GitHub Code Search
+ * secondary rate limits (10 req/min quota and aggressive 403 abuse detection
+ * on concurrent bursts) while still providing parallel speedup across repositories.
+ */
+const MAX_CONCURRENT_REPO_REQUESTS = 2;
+
+async function settledWithConcurrency<T, R>(
+	items: T[],
+	concurrency: number,
+	worker: (item: T) => Promise<R>,
+): Promise<PromiseSettledResult<R>[]> {
+	if (items.length === 0) {
+		return [];
+	}
+	const results = new Array<PromiseSettledResult<R>>(items.length);
+	let nextIndex = 0;
+	const runner = async () => {
+		while (nextIndex < items.length) {
+			const index = nextIndex++;
+			const item = items[index];
+			if (item === undefined) {
+				continue;
+			}
+			try {
+				const value = await worker(item);
+				results[index] = { status: "fulfilled", value };
+			} catch (reason) {
+				results[index] = { status: "rejected", reason };
+			}
+		}
+	};
+	const pool = Array.from(
+		{ length: Math.min(concurrency, items.length) },
+		() => runner(),
+	);
+	await Promise.all(pool);
+	return results;
+}
+
+function curatedUnhealthyReason(status: string): string {
+	switch (status) {
+		case "TOKEN_EXPIRED":
+			return "Repository connection status is TOKEN_EXPIRED — reconnect required";
+		case "REPO_UNAVAILABLE":
+			return "Repository connection status is REPO_UNAVAILABLE — repository not found or access denied";
+		default:
+			return `Repository connection status is ${status} — check repository settings or reconnect`;
+	}
+}
+
+function curateFailureError(err: unknown): string {
+	const msg = err instanceof Error ? err.message : String(err);
+	if (/certificate|tls|ssl/i.test(msg)) {
+		return "Network or TLS certificate verification failed";
+	}
+	if (
+		/ENOTFOUND|ECONNREFUSED|ETIMEDOUT|ECONNRESET|fetch failed|socket/i.test(
+			msg,
+		)
+	) {
+		return "Failed to connect to repository endpoint";
+	}
+	if (/not valid JSON|Unexpected token/i.test(msg)) {
+		return "Repository returned an unreadable response";
+	}
+	return "Repository request failed";
+}
+
+/** A connector-reported read or search failure, as text for the model. */
+function describeReadError(error: RepositoryReadError): string {
+	return (
+		error.message ??
+		`Repository read failed (${error.kind}${error.status ? `, HTTP ${error.status}` : ""})`
+	);
+}
+
+function formatRepoLabel(repo: string, roleTag?: string | null): string {
+	return `${repo}${roleTag ? ` [Role: ${roleTag}]` : ""}`;
+}
 
 export const runtime = "nodejs";
 
@@ -48,18 +133,136 @@ interface ResolvedCredentials {
 	/** Undefined when the default branch is unknown — the connector then lets
 	 * the provider resolve its own default (never a hardcoded "main"). */
 	branch?: string;
+	roleTag?: string | null;
+	description?: string | null;
 	azureProject?: string;
 }
 
+interface UnavailableRepository {
+	repository: string;
+	roleTag?: string;
+	reason: string;
+}
+
+interface FailedRepository {
+	repository: string;
+	roleTag?: string;
+	error: string;
+}
+
+function withCoverage<T extends Record<string, unknown>>(
+	body: T,
+	unavailableRepos?: UnavailableRepository[],
+	failedRepositories?: FailedRepository[],
+) {
+	return {
+		...body,
+		failedRepositories:
+			failedRepositories && failedRepositories.length > 0
+				? failedRepositories
+				: undefined,
+		unavailableRepositories:
+			unavailableRepos && unavailableRepos.length > 0
+				? unavailableRepos
+				: undefined,
+	};
+}
+
+interface CredentialsResolutionResult {
+	credentials: ResolvedCredentials[];
+	unavailable: UnavailableRepository[];
+}
+
 /**
- * Resolve credentials for code search with fallback chain:
- * 1. Project-level integration (ProjectRepositoryIntegration — team shared credentials)
- * 2. User's OAuth integration (WorkflowIntegration — personal GitHub/ADO OAuth)
+ * Fetch personal OAuth token for a provider from user's WorkflowIntegration.
+ */
+async function getUserOAuthToken(
+	provider: "GITHUB" | "AZURE_DEVOPS",
+	userId: string,
+	organizationId: string | undefined,
+): Promise<string | null> {
+	if (provider === "GITHUB") {
+		return await getGitHubAccessToken(userId, organizationId);
+	}
+	if (provider === "AZURE_DEVOPS") {
+		const orgFilter = organizationId
+			? { organizationId }
+			: { organizationId: null };
+
+		const integration = await db.workflowIntegration.findFirst({
+			where: {
+				userId,
+				...orgFilter,
+				provider: "AZURE_DEVOPS" as WorkflowIntegrationProvider,
+				isActive: true,
+				NOT: { name: "AZURE_DEVOPS_OAUTH_APP" },
+			},
+			select: { credentials: true },
+			orderBy: { updatedAt: "desc" },
+		});
+
+		if (!integration?.credentials) {
+			return null;
+		}
+
+		let creds: Record<string, unknown>;
+		try {
+			const credString =
+				typeof integration.credentials === "string"
+					? integration.credentials
+					: JSON.stringify(integration.credentials);
+			const decrypted = decryptApiKey(credString);
+			creds = JSON.parse(decrypted) as Record<string, unknown>;
+		} catch {
+			try {
+				creds = (
+					typeof integration.credentials === "object"
+						? integration.credentials
+						: JSON.parse(integration.credentials as string)
+				) as Record<string, unknown>;
+			} catch {
+				return null;
+			}
+		}
+
+		const token =
+			(creds.access_token as string) ||
+			(creds.token as string) ||
+			(creds.apiKey as string);
+
+		return token || null;
+	}
+	return null;
+}
+
+function dropResolved(
+	unavailable: UnavailableRepository[],
+	credentials: ResolvedCredentials[],
+): UnavailableRepository[] {
+	if (unavailable.length === 0 || credentials.length === 0) {
+		return unavailable;
+	}
+	const resolvedKeys = new Set(
+		credentials.map(
+			(c) => `${c.owner.toLowerCase()}/${c.repo.toLowerCase()}`,
+		),
+	);
+	return unavailable.filter(
+		(u) => !resolvedKeys.has(u.repository.toLowerCase()),
+	);
+}
+
+/**
+ * Resolve credentials for all connected repositories with fallback chain:
+ * 1. Project-level integrations (ProjectRepositoryIntegration — team shared credentials)
+ * 2. User's OAuth integration (WorkflowIntegration — personal GitHub/ADO OAuth fallback)
  *
  * Both branches refresh expired GitHub access tokens on demand so a day-old
  * connection does not silently 401 the next time the AI Assistant runs.
+ * If a repo's project-level token is stale, attempts Strategy 2 fallback for that repo.
+ * Repositories that cannot be resolved are tracked in `unavailable`.
  */
-async function resolveCodeSearchCredentials(
+async function resolveAllCodeSearchCredentials(
 	projectId: string,
 	project: {
 		repositoryUrl: string | null;
@@ -69,128 +272,145 @@ async function resolveCodeSearchCredentials(
 	},
 	userId: string,
 	organizationId: string | undefined,
-): Promise<ResolvedCredentials | null> {
-	// Strategy 1: Project-level integration (shared team credentials)
-	const repos = await getProjectReposForCodeSearch(projectId);
-	if (repos.length > 0) {
-		const repo = repos[0];
-		const { token, stale } = await resolveFreshRepoTokenForRow(repo, {
-			userId,
-			organizationId,
+): Promise<CredentialsResolutionResult> {
+	const results: ResolvedCredentials[] = [];
+	const unavailable: UnavailableRepository[] = [];
+
+	// Capture any non-disconnected integrations that are in an unhealthy state
+	// (e.g. TOKEN_EXPIRED, ERROR, REPO_UNAVAILABLE) so coverage reporting never omits them,
+	// even when NO integrations are currently in ACTIVE status.
+	const unhealthyIntegrations = await getProjectUnhealthyRepos(projectId);
+	for (const unh of unhealthyIntegrations) {
+		unavailable.push({
+			repository: `${unh.repositoryOwner}/${unh.repositoryName}`,
+			roleTag: unh.roleTag ?? undefined,
+			reason: curatedUnhealthyReason(unh.status),
 		});
-		// `stale` means refresh failed AND the stored token is already past
-		// expiry. Using it would 401; fall through to Strategy 2, where the
-		// caller's own GitHub OAuth may still be good.
-		if (token && !stale) {
-			return {
-				provider: repo.provider as "GITHUB" | "AZURE_DEVOPS",
-				token,
-				owner: repo.owner,
-				repo: repo.repo,
-				branch: repo.branch,
-				azureProject:
-					extractAdoProject(repo.repositoryUrl) ??
-					repo.azureOrganization ??
-					undefined,
-			};
+	}
+
+	// Strategy 1: Project-level integrations (all active connections included in code search)
+	const allRepos = await getProjectReposForCodeSearch(projectId);
+
+	if (allRepos.length > 0) {
+		const repos = allRepos.filter((r) => r.includedInCodeSearch !== false);
+		// Every connected repository is switched off for code search: do not
+		// fall back to legacy project.repositoryUrl (mirrors code-indexing-trigger).
+		if (repos.length === 0) {
+			return { credentials: [], unavailable };
 		}
-	}
+		const userTokens: Partial<
+			Record<"GITHUB" | "AZURE_DEVOPS", string | null>
+		> = {};
 
-	// Strategy 2: User's OAuth integration (WorkflowIntegration)
-	if (
-		!project.repositoryUrl ||
-		!project.repositoryOwner ||
-		!project.repositoryName
-	) {
-		return null;
-	}
+		for (const repo of repos) {
+			const repoDesc = `${repo.owner}/${repo.repo}`;
+			if (
+				repo.provider !== "GITHUB" &&
+				repo.provider !== "AZURE_DEVOPS"
+			) {
+				unavailable.push({
+					repository: repoDesc,
+					roleTag: repo.roleTag ?? undefined,
+					reason: `Provider ${repo.provider} not supported for code search`,
+				});
+				continue;
+			}
+			const provider = repo.provider as "GITHUB" | "AZURE_DEVOPS";
 
-	const parsed = parseRepoUrl(project.repositoryUrl);
-	if (!parsed) {
-		return null;
-	}
+			const { token, stale } = await resolveFreshRepoTokenForRow(repo, {
+				userId,
+				organizationId,
+			});
+			let resolvedToken = token && !stale ? token : null;
 
-	const provider = parsed.provider;
+			if (!resolvedToken) {
+				// Strategy 2 fallback: Try user's OAuth integration for this repo
+				if (userTokens[provider] === undefined) {
+					userTokens[provider] = await getUserOAuthToken(
+						provider,
+						userId,
+						organizationId,
+					);
+				}
+				resolvedToken = userTokens[provider] ?? null;
+			}
 
-	// GitHub: delegate to the shared helper, which handles decrypt + expiry
-	// check + refresh through the per-integration concurrent-refresh lock.
-	if (provider === "GITHUB") {
-		const token = await getGitHubAccessToken(userId, organizationId);
-		if (!token) {
-			return null;
+			if (resolvedToken) {
+				results.push({
+					provider,
+					token: resolvedToken,
+					owner: repo.owner,
+					repo: repo.repo,
+					branch: repo.branch,
+					roleTag: repo.roleTag,
+					description: repo.description ?? null,
+					azureProject:
+						extractAdoProject(repo.repositoryUrl) ??
+						repo.azureOrganization ??
+						undefined,
+				});
+			} else {
+				unavailable.push({
+					repository: repoDesc,
+					roleTag: repo.roleTag ?? undefined,
+					reason: stale
+						? "Repository token expired and refresh failed; user OAuth fallback unavailable"
+						: "No repository token found and user OAuth fallback unavailable",
+				});
+			}
 		}
+
 		return {
-			provider: "GITHUB",
-			token,
-			owner: project.repositoryOwner,
-			repo: project.repositoryName,
-			branch: project.defaultBranch ?? undefined,
+			credentials: results,
+			unavailable: dropResolved(unavailable, results),
 		};
 	}
 
-	// Azure DevOps OAuth: no on-demand refresh yet.
-	const orgFilter = organizationId
-		? { organizationId }
-		: { organizationId: null };
+	const repoUrl = project.repositoryUrl;
+	const repoOwner = project.repositoryOwner;
+	const repoName = project.repositoryName;
+	if (!repoUrl || !repoOwner || !repoName) {
+		return { credentials: [], unavailable };
+	}
 
-	const integration = await db.workflowIntegration.findFirst({
-		where: {
-			userId,
-			...orgFilter,
-			provider: provider as WorkflowIntegrationProvider,
-			isActive: true,
-			NOT: { name: `${provider}_OAUTH_APP` },
+	const parsed = parseRepoUrl(repoUrl);
+	if (!parsed) {
+		return { credentials: [], unavailable };
+	}
+
+	const provider = parsed.provider;
+	const userToken = await getUserOAuthToken(
+		provider as "GITHUB" | "AZURE_DEVOPS",
+		userId,
+		organizationId,
+	);
+	const repoDesc = `${repoOwner}/${repoName}`;
+
+	if (!userToken) {
+		unavailable.push({
+			repository: repoDesc,
+			reason: "No credentials found for legacy repository in project settings or user OAuth",
+		});
+		return { credentials: [], unavailable };
+	}
+
+	const credentials: ResolvedCredentials[] = [
+		{
+			provider: provider as "GITHUB" | "AZURE_DEVOPS",
+			token: userToken,
+			owner: repoOwner,
+			repo: repoName,
+			branch: project.defaultBranch ?? undefined,
+			azureProject:
+				provider === "AZURE_DEVOPS"
+					? (extractAdoProject(repoUrl) ?? undefined)
+					: undefined,
 		},
-		select: { credentials: true },
-		orderBy: { updatedAt: "desc" },
-	});
-
-	if (!integration?.credentials) {
-		return null;
-	}
-
-	// Credentials are stored encrypted — decrypt then parse as JSON
-	let creds: Record<string, unknown>;
-	try {
-		const credString =
-			typeof integration.credentials === "string"
-				? integration.credentials
-				: JSON.stringify(integration.credentials);
-		const decrypted = decryptApiKey(credString);
-		creds = JSON.parse(decrypted) as Record<string, unknown>;
-	} catch {
-		// If decryption fails, try parsing as plain JSON (dev/test scenarios)
-		try {
-			creds = (
-				typeof integration.credentials === "object"
-					? integration.credentials
-					: JSON.parse(integration.credentials as string)
-			) as Record<string, unknown>;
-		} catch {
-			return null;
-		}
-	}
-
-	const token =
-		(creds.access_token as string) ||
-		(creds.token as string) ||
-		(creds.GITHUB_TOKEN as string) ||
-		(creds.apiKey as string);
-
-	if (!token) {
-		return null;
-	}
+	];
 
 	return {
-		provider: provider as "GITHUB" | "AZURE_DEVOPS",
-		token,
-		owner: project.repositoryOwner,
-		repo: project.repositoryName,
-		branch: project.defaultBranch ?? undefined,
-		azureProject:
-			provider === "AZURE_DEVOPS"
-				? (extractAdoProject(project.repositoryUrl!) ?? undefined)
-				: undefined,
+		credentials,
+		unavailable: dropResolved(unavailable, credentials),
 	};
 }
 
@@ -208,6 +428,7 @@ export async function POST(req: Request) {
 			directory?: string;
 			maxResults?: number;
 			branch?: string;
+			repository?: string;
 		};
 
 		if (!projectId || !action) {
@@ -301,25 +522,74 @@ export async function POST(req: Request) {
 			);
 		}
 
-		// Resolve repo credentials with fallback chain:
-		// 1. Project-level integration (shared team credentials)
+		// Resolve repo credentials for all connected repositories:
+		// 1. Project-level integrations (shared team credentials)
 		// 2. User's GitHub/ADO OAuth integration (workflow_integration)
-		const resolved = await resolveCodeSearchCredentials(
-			projectId,
-			project,
-			userId,
-			organizationId,
-		);
-		if (!resolved) {
+		const { credentials: allResolved, unavailable: unavailableRepos } =
+			await resolveAllCodeSearchCredentials(
+				projectId,
+				project,
+				userId,
+				organizationId,
+			);
+		if (allResolved.length === 0) {
+			const unavailableMsg =
+				unavailableRepos.length > 0
+					? ` Unavailable repositories: ${unavailableRepos.map((u) => `${formatRepoLabel(u.repository, u.roleTag)} (${u.reason})`).join(", ")}.`
+					: "";
 			return NextResponse.json(
 				{
-					error: "No repository credentials found. Connect a repository in project settings or set up a GitHub integration.",
+					error: `No repository credentials found.${unavailableMsg} Connect a repository in project settings or set up a GitHub integration.`,
+					unavailableRepositories:
+						unavailableRepos.length > 0
+							? unavailableRepos
+							: undefined,
 				},
 				{ status: 404 },
 			);
 		}
 
-		const baseParams = resolved;
+		// Filter by requested repository or roleTag if provided
+		let targets = allResolved;
+		if (params.repository) {
+			const target = params.repository.toLowerCase().trim();
+			const matched = allResolved.filter(
+				(c) =>
+					`${c.owner}/${c.repo}`.toLowerCase() === target ||
+					c.repo.toLowerCase() === target ||
+					c.roleTag?.toLowerCase() === target,
+			);
+			if (matched.length === 0) {
+				const unavailableMatch = unavailableRepos.find(
+					(u) =>
+						u.repository.toLowerCase() === target ||
+						u.repository.split("/").pop()?.toLowerCase() ===
+							target ||
+						u.roleTag?.toLowerCase() === target,
+				);
+				if (unavailableMatch) {
+					return NextResponse.json(
+						{
+							error: `Repository "${params.repository}" is connected but currently unavailable: ${unavailableMatch.reason}`,
+							unavailableRepositories: [unavailableMatch],
+						},
+						{ status: 404 },
+					);
+				}
+				const available = allResolved
+					.map((c) =>
+						formatRepoLabel(`${c.owner}/${c.repo}`, c.roleTag),
+					)
+					.join(", ");
+				return NextResponse.json(
+					{
+						error: `No connected repository matches "${params.repository}". Connected repositories: ${available}`,
+					},
+					{ status: 404 },
+				);
+			}
+			targets = matched;
+		}
 
 		switch (action) {
 			case "search": {
@@ -329,24 +599,134 @@ export async function POST(req: Request) {
 						{ status: 400 },
 					);
 				}
-				// A failed search is still HTTP 200 with the connector's
-				// `error` passed through (as get-file and list-structure do):
-				// route-level failures keep their own 4xx, whose body is
-				// `{ error: string }`, and a caller that ignores the field sees
-				// the empty results it always did.
-				const { results, error }: CodeSearchResponse =
-					await searchRepositoryCode({
-						...baseParams,
-						query: params.query,
-						path: params.path,
-						language: params.language,
-						maxResults: Math.min(params.maxResults ?? 10, 30),
-					});
-				return NextResponse.json({
-					results,
-					totalCount: results.length,
-					...(error ? { error } : {}),
-				});
+				const requestedMax = Math.min(params.maxResults ?? 10, 30);
+
+				const settled = await settledWithConcurrency(
+					targets,
+					MAX_CONCURRENT_REPO_REQUESTS,
+					async (creds) => {
+						const { results, error }: CodeSearchResponse =
+							await searchRepositoryCode({
+								...creds,
+								query: params.query as string,
+								path: params.path,
+								language: params.language,
+								maxResults: requestedMax,
+							});
+						return {
+							error,
+							hits: results.map((hit) => ({
+								...hit,
+								repository: `${creds.owner}/${creds.repo}`,
+								roleTag: creds.roleTag ?? undefined,
+							})),
+						};
+					},
+				);
+
+				const perRepoHits: Array<
+					Array<
+						CodeSearchResult & {
+							repository: string;
+							roleTag?: string;
+						}
+					>
+				> = [];
+				const repositoriesSearched: Array<{
+					repository: string;
+					roleTag?: string;
+					matchesFound: number;
+				}> = [];
+				const failedRepositories: FailedRepository[] = [];
+				// The first connector-reported failure, kept so a search that
+				// could not run anywhere still answers with the connector's `error`.
+				let firstSearchError: RepositoryReadError | undefined;
+
+				for (let i = 0; i < settled.length; i++) {
+					const outcome = settled[i];
+					const creds = targets[i];
+					if (!outcome || !creds) {
+						continue;
+					}
+					const repoDesc = {
+						repository: `${creds.owner}/${creds.repo}`,
+						roleTag: creds.roleTag ?? undefined,
+					};
+					if (outcome.status === "fulfilled" && outcome.value.error) {
+						// Every kind is a failure, `not_found` included (#2916).
+						firstSearchError ??= outcome.value.error;
+						failedRepositories.push({
+							...repoDesc,
+							error: describeReadError(outcome.value.error),
+						});
+					} else if (outcome.status === "fulfilled") {
+						const repoHits = outcome.value.hits;
+						perRepoHits.push(repoHits);
+						repositoriesSearched.push({
+							...repoDesc,
+							...(creds.description
+								? { description: creds.description }
+								: {}),
+							matchesFound: repoHits.length,
+						});
+					} else {
+						logger.warn(
+							"[Internal Code Search] Search failed on target repo",
+							{
+								repository: repoDesc.repository,
+								roleTag: repoDesc.roleTag,
+								error:
+									outcome.reason instanceof Error
+										? outcome.reason.message
+										: String(outcome.reason),
+							},
+						);
+						failedRepositories.push({
+							...repoDesc,
+							error: curateFailureError(outcome.reason),
+						});
+					}
+				}
+
+				// Fair round-robin interleave across repositories with results, so no
+				// single repository or provider (e.g. GitHub scored vs ADO unscored) starves siblings.
+				const queues = perRepoHits.filter((q) => q.length > 0);
+
+				const trimmedResults: Array<
+					CodeSearchResult & { repository: string; roleTag?: string }
+				> = [];
+
+				while (
+					trimmedResults.length < requestedMax &&
+					queues.some((q) => q.length > 0)
+				) {
+					for (const queue of queues) {
+						if (trimmedResults.length >= requestedMax) {
+							break;
+						}
+						const nextHit = queue.shift();
+						if (nextHit) {
+							trimmedResults.push(nextHit);
+						}
+					}
+				}
+
+				return NextResponse.json(
+					withCoverage(
+						{
+							results: trimmedResults,
+							totalCount: trimmedResults.length,
+							repositoriesSearched,
+							// No repository could be searched: HTTP 200 with the connector's `error`, as for one repository.
+							...(repositoriesSearched.length === 0 &&
+							firstSearchError
+								? { error: firstSearchError }
+								: {}),
+						},
+						unavailableRepos,
+						failedRepositories,
+					),
+				);
 			}
 
 			case "get-file": {
@@ -356,24 +736,200 @@ export async function POST(req: Request) {
 						{ status: 400 },
 					);
 				}
-				const file: FileContentResult = await getRepositoryFile({
-					...baseParams,
-					path: params.path,
-				});
-				return NextResponse.json({ file });
+				const settled = await settledWithConcurrency(
+					targets,
+					MAX_CONCURRENT_REPO_REQUESTS,
+					async (creds) => {
+						const file: FileContentResult = await getRepositoryFile(
+							{
+								...creds,
+								path: params.path as string,
+							},
+						);
+						return {
+							...file,
+							repository: `${creds.owner}/${creds.repo}`,
+							roleTag: creds.roleTag ?? undefined,
+						};
+					},
+				);
+
+				const resolvedFiles: Array<
+					FileContentResult & {
+						repository: string;
+						roleTag?: string;
+					}
+				> = [];
+				const failedRepositories: FailedRepository[] = [];
+
+				for (let i = 0; i < settled.length; i++) {
+					const outcome = settled[i];
+					const creds = targets[i];
+					if (!outcome || !creds) {
+						continue;
+					}
+					if (outcome.status === "fulfilled") {
+						const file = outcome.value;
+						// No error means the repository answered, including a
+						// binary or too-large file; only `error` means it failed.
+						const fetchSucceeded = Boolean(file && !file.error);
+						if (fetchSucceeded || targets.length === 1) {
+							// One repository: pass the connector's result through,
+							// `error` included (#2917).
+							resolvedFiles.push(file);
+						} else if (
+							file?.error &&
+							file.error.kind !== "not_found"
+						) {
+							// A denied or failed read is not "file absent here".
+							failedRepositories.push({
+								repository: file.repository,
+								roleTag: file.roleTag,
+								error: describeReadError(file.error),
+							});
+						}
+					} else {
+						logger.warn(
+							"[Internal Code Search] get-file failed on target repo",
+							{
+								repository: `${creds.owner}/${creds.repo}`,
+								roleTag: creds.roleTag ?? undefined,
+								path: params.path,
+								error:
+									outcome.reason instanceof Error
+										? outcome.reason.message
+										: String(outcome.reason),
+							},
+						);
+						failedRepositories.push({
+							repository: `${creds.owner}/${creds.repo}`,
+							roleTag: creds.roleTag ?? undefined,
+							error: curateFailureError(outcome.reason),
+						});
+					}
+				}
+
+				if (resolvedFiles.length > 0) {
+					return NextResponse.json(
+						withCoverage(
+							{
+								file: resolvedFiles[0],
+								files: resolvedFiles,
+							},
+							unavailableRepos,
+							failedRepositories,
+						),
+					);
+				}
+
+				const checkedRepos = targets
+					.map((t) =>
+						formatRepoLabel(`${t.owner}/${t.repo}`, t.roleTag),
+					)
+					.join(", ");
+				return NextResponse.json(
+					withCoverage(
+						{
+							error: `File not found: ${params.path} across connected repositories: ${checkedRepos}`,
+						},
+						unavailableRepos,
+						failedRepositories,
+					),
+					{ status: 404 },
+				);
 			}
 
 			case "list-structure": {
-				const structure: RepositoryStructure =
-					await listRepositoryStructure({
-						...baseParams,
-						directory: params.directory,
-					});
-				return NextResponse.json({
-					structure,
-					totalFiles: structure.totalFiles,
-					totalDirectories: structure.totalDirectories,
-				});
+				const settled = await settledWithConcurrency(
+					targets,
+					MAX_CONCURRENT_REPO_REQUESTS,
+					async (creds) => ({
+						repository: `${creds.owner}/${creds.repo}`,
+						roleTag: creds.roleTag ?? undefined,
+						...(creds.description
+							? { description: creds.description }
+							: {}),
+						structure: await listRepositoryStructure({
+							...creds,
+							directory: params.directory,
+						}),
+					}),
+				);
+
+				const structures: Array<{
+					repository: string;
+					roleTag?: string;
+					description?: string;
+					structure: RepositoryStructure;
+				}> = [];
+				const failedRepositories: FailedRepository[] = [];
+
+				for (let i = 0; i < settled.length; i++) {
+					const outcome = settled[i];
+					const creds = targets[i];
+					if (!outcome || !creds) {
+						continue;
+					}
+					if (outcome.status === "fulfilled") {
+						structures.push(outcome.value);
+					} else {
+						logger.warn(
+							"[Internal Code Search] list-structure failed on target repo",
+							{
+								repository: `${creds.owner}/${creds.repo}`,
+								roleTag: creds.roleTag ?? undefined,
+								directory: params.directory,
+								error:
+									outcome.reason instanceof Error
+										? outcome.reason.message
+										: String(outcome.reason),
+							},
+						);
+						failedRepositories.push({
+							repository: `${creds.owner}/${creds.repo}`,
+							roleTag: creds.roleTag ?? undefined,
+							error: curateFailureError(outcome.reason),
+						});
+					}
+				}
+
+				if (structures.length === 0 && failedRepositories.length > 0) {
+					return NextResponse.json(
+						{
+							error: `Failed to list repository structure: ${failedRepositories.map((f) => `${f.repository} (${f.error})`).join(", ")}`,
+							failedRepositories,
+						},
+						{ status: 502 },
+					);
+				}
+
+				return NextResponse.json(
+					withCoverage(
+						{
+							structures,
+							structure: structures[0]?.structure,
+							totalFiles: structures.reduce(
+								(sum, s) =>
+									sum + (s.structure?.totalFiles ?? 0),
+								0,
+							),
+							totalDirectories: structures.reduce(
+								(sum, s) =>
+									sum + (s.structure?.totalDirectories ?? 0),
+								0,
+							),
+							repositoriesSearched: structures.map((s) => ({
+								repository: s.repository,
+								roleTag: s.roleTag,
+								...(s.description
+									? { description: s.description }
+									: {}),
+							})),
+						},
+						unavailableRepos,
+						failedRepositories,
+					),
+				);
 			}
 
 			default:
@@ -387,8 +943,13 @@ export async function POST(req: Request) {
 	} catch (error) {
 		const errorMessage =
 			error instanceof Error ? error.message : "Unknown error";
-		console.error("[Internal Code Search] Error:", errorMessage);
+		logger.error("[Internal Code Search] Handler error", {
+			error: errorMessage,
+		});
 
-		return NextResponse.json({ error: errorMessage }, { status: 500 });
+		return NextResponse.json(
+			{ error: "Internal server error" },
+			{ status: 500 },
+		);
 	}
 }

@@ -1,9 +1,9 @@
 # MCP CLI Integration
 
+This guide covers Fabric Portal's MCP CLI integration, agent handoff links, and interactive MCP Apps.
+
 - **Audience**: Developers and operators
 - **Owner**: Platform engineering
-
-This document describes the integration of `mcp-cli` and the official `@fabricorg/cli` / `@fabricorg/sdk-mcp` packages with Fabric Portal for AI agent delegation, stateless/durable MCP tool execution, and interactive MCP Apps (`ui://fabric/*`).
 
 ## Overview
 
@@ -293,20 +293,32 @@ The published `@fabricorg/cli` and `@fabricorg/sdk-mcp` packages expose first-cl
 
 ### Agent Delegation & Subscriptions (`fabric agents`)
 
+`fabric agents delegate` and `fabric agents desktop` generate handoff links. Replace the example project ID and server URL with values from your configured environment.
+
 ```bash
-# Delegate a coding task to a remote Fabric Agents server or local harness
+# Print a link to your configured Fabric Agents server
 fabric agents delegate \
-  --project <project-id> \
-  --prompt "Audit tenant isolation across project procedures" \
-  --target fabric-remote \
-  --harness claude
+  --project "your-project-id" \
+  --prompt "Summarize the tests for this component" \
+  --target remote \
+  --server-url "https://agents.example.com" \
+  --harness claude-max \
+  --quiet
 
-# Generate or open a deep link for Fabric Agents Desktop (fabric-agents://handoff?...)
-fabric agents desktop --project <project-id> --harness claude --print-url
+# Print a Fabric Agents Desktop link (fabricagents://allSessions?...)
+fabric agents desktop --project "your-project-id" --quiet
 
-# List known subscription harness choices (availability is not checked)
-fabric agents subscriptions --json
+# List recognized subscription harnesses
+fabric agents subscriptions --format json
 ```
+
+Open the remote link in a browser that can reach the configured server. If you start a coding task there, check its session for execution status, provider, and usage.
+
+To open the Desktop link, install [Fabric Agents Desktop](https://agents.fabric.pro) on that machine and confirm it is registered to handle `fabricagents://`. The example targets the All Sessions view.
+
+The harness list describes CLI options. Check provider availability on the execution host.
+
+For terminal execution on an existing Fabric Agents server, use the separate `fabric-cli` client with that server's authenticated connection and workspace. Follow the [Fabric Agents CLI reference](https://github.com/Fabric-Pro/fabric-agents/blob/fabric-main/apps/docs/content/docs/reference/cli.mdx) to create a session, send a prompt, and inspect the messages.
 
 ### MCP Gateway, Durable Tool Execution & MCP Apps (`fabric mcp`)
 

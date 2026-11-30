@@ -287,6 +287,7 @@ export {
 	type CloneRepositoryOutput,
 	type CodeIndexBatchInput,
 	checkCodeIndexingEnabledActivity,
+	checkCodeIndexRepositoryCredentialActivity,
 	chunkAndEmbedBatchActivity,
 	chunkAndEmbedMaterializedBatchActivity,
 	cleanupCloneDirActivity,
@@ -382,6 +383,7 @@ export {
 	testConnection,
 	updateConnectorStatus,
 	updateSyncJobActivity,
+	validateConnectorWorkspaceTargets,
 } from "./connector-sync";
 // Context deletion activities (single context deletion for Notion pages, uploads, etc.)
 export {
@@ -476,6 +478,7 @@ export * from "./publishing-blog-post";
 export * from "./publishing-case-study";
 export * from "./publishing-linkedin-post";
 export * from "./publishing-newsletter-blurb";
+export * from "./publishing-walkthrough-script/generate-walkthrough-script";
 export * from "./publishing-planning";
 export * from "./publishing-refine";
 // Time suggestions a member generates for their own timesheet: collect and
@@ -488,7 +491,9 @@ export * from "./parlume-notes";
 export * from "./parlume-notes-ready";
 export * from "./parlume-recap";
 export * from "./parlume-retention";
+export * from "./feature-flag-retention";
 export * from "./parlume-sweep";
+export * from "./implementation-candidates";
 export * from "./parlume-channel-chat";
 export * from "./parlume-confirmed-action";
 export * from "./parlume-warmup";

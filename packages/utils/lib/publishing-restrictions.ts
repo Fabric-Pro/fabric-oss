@@ -176,6 +176,12 @@ export const EXTRA_RESTRICTING_KINDS_BY_POST_TYPE: Readonly<
 	// run — and a warning that fires where it does not apply is how a reader
 	// learns to skip the two that do.
 	NEWSLETTER_BLURB: new Set(["AUDIENCE_SCOPE", "CLAIM_STRENGTH"]),
+	VIDEO_WALKTHROUGH_SCRIPT: new Set([
+		"AUDIENCE_SCOPE",
+		"CLAIM_STRENGTH",
+		"CODEBASE_DETAIL",
+		"VIDEO_WALKTHROUGH",
+	]),
 };
 
 /**

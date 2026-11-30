@@ -61,7 +61,7 @@ const ALLOWLIST: ReadonlyMap<string, string> = new Map([
 	],
 	[
 		"packages/temporal/src/activities/document-folder-sync.ts",
-		"OneDrive, SharePoint and Google Drive READS only, through the document-folder drive adapters (Graph get_drive_item / list_drive_tree / lookup_drive_items / download_drive_item; Drive files.get / files.list / files.export) — copies files into Fabric, never writes to the drive (#2808)",
+		"OneDrive, SharePoint, Google Drive and Dropbox READS only, through the document-folder drive adapters (Graph get_drive_item / list_drive_tree / lookup_drive_items / download_drive_item; Drive files.get / files.list / files.export; Dropbox users/get_current_account / files/list_folder / files/list_folder/continue / files/get_metadata / files/download) — copies files into Fabric, never writes to the drive (#2808)",
 	],
 	[
 		"packages/temporal/src/activities/meeting-transcript-sync.ts",

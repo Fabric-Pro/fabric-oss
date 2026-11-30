@@ -9,8 +9,12 @@
  * case; imported contexts are recognised by their provider.
  */
 
+import { ORPCError } from "@orpc/client";
 import { describe, expect, it } from "vitest";
 import {
+	accountFor,
+	connectionName,
+	connectNeeded,
 	type DocumentFolder,
 	documentFolderPollInterval,
 	documentFolderProvenance,
@@ -255,6 +259,10 @@ describe("folderPlace", () => {
 			"Google Drive",
 		);
 	});
+
+	it("names Dropbox", () => {
+		expect(folderPlace(folder({ provider: "dropbox" }))).toBe("Dropbox");
+	});
 });
 
 describe("documentFolderProvenance", () => {
@@ -268,6 +276,9 @@ describe("documentFolderProvenance", () => {
 		expect(
 			documentFolderProvenance({ provider: "googledrive-documents" }),
 		).toBe("googledrive");
+		expect(
+			documentFolderProvenance({ provider: "dropbox-documents" }),
+		).toBe("dropbox");
 	});
 
 	it("leaves every other context alone", () => {
@@ -276,5 +287,35 @@ describe("documentFolderProvenance", () => {
 		);
 		expect(documentFolderProvenance(null)).toBeNull();
 		expect(documentFolderProvenance({})).toBeNull();
+	});
+});
+
+describe("Dropbox accounts", () => {
+	const refusal = (code: string) =>
+		new ORPCError("PRECONDITION_FAILED", { message: "x", data: { code } });
+
+	it("reads a Dropbox folder with the Dropbox connection", () => {
+		expect(accountFor("dropbox")).toBe("DROPBOX");
+		expect(connectionName("dropbox")).toBe("Dropbox");
+		expect(accountFor("googledrive")).toBe("GOOGLE_DRIVE");
+		expect(accountFor("onedrive")).toBe("MICROSOFT_GRAPH");
+	});
+
+	it("asks to connect Dropbox only for its own not-connected refusal", () => {
+		expect(connectNeeded("dropbox", refusal("DROPBOX_NOT_CONNECTED"))).toBe(
+			"connect",
+		);
+		expect(
+			connectNeeded("dropbox", refusal("DROPBOX_FOLDER_UNREADABLE")),
+		).toBeNull();
+		expect(
+			connectNeeded("dropbox", refusal("GOOGLE_DRIVE_NOT_CONNECTED")),
+		).toBeNull();
+		expect(
+			connectNeeded("onedrive", refusal("DROPBOX_NOT_CONNECTED")),
+		).toBeNull();
+		expect(
+			connectNeeded("sharepoint", refusal("MICROSOFT_NOT_CONNECTED")),
+		).toBe("connect");
 	});
 });

@@ -446,7 +446,9 @@ describe("context quality MCP tools", () => {
 			const schema = schemas[tool.name];
 			if (!schema)
 				throw new Error(`Missing canonical schema: ${tool.name}`);
-			const { $schema: _dialect, ...expected } = z.toJSONSchema(schema);
+			const { $schema: _dialect, ...expected } = z.toJSONSchema(schema, {
+				io: "input",
+			});
 			expect(tool.inputSchema, tool.name).toEqual(expected);
 		}
 	});

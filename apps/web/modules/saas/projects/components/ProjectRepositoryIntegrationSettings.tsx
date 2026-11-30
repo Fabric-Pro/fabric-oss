@@ -28,6 +28,7 @@ import {
 } from "@saas/jobs/hooks/use-project-job-progress";
 import { useContextPath } from "@saas/organizations/hooks/use-organization-context";
 import { AttachRepositoryPatDialog } from "@saas/projects/components/AttachRepositoryPatDialog";
+import { BitbucketRepoPicker } from "@saas/projects/components/BitbucketRepoPicker";
 import { ChooseRepositoryCredentialDialog } from "@saas/projects/components/ChooseRepositoryCredentialDialog";
 import {
 	type ExistingSavedToken,
@@ -38,6 +39,7 @@ import { timeAgo } from "@saas/projects/components/test-cases/pipeline/pipeline-
 import { repositoryProviderSupportsReconnect } from "@saas/projects/lib/repo-reconnect-capability";
 import { getRepoStatusMeta } from "@saas/projects/lib/repo-status-meta";
 import { useFeatureFlag } from "@saas/shared/components/FeatureFlagProvider";
+import { BitbucketIcon } from "@saas/workflows/lib/plugins/bitbucket/icon";
 import { orpcClient } from "@shared/lib/orpc-client";
 import { orpc } from "@shared/lib/orpc-query-utils";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -98,7 +100,7 @@ import {
 	XIcon,
 } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
 	type CodeIndexDetails,
@@ -119,6 +121,10 @@ import {
 	type GitLabProject,
 	GitLabProjectPicker,
 } from "./wizard/GitLabProjectPicker";
+import {
+	REPOSITORY_DESCRIPTION_MAX,
+	repositoryDescriptionError,
+} from "./wizard/role-tags";
 
 // ─────────────────────────────────────────────────────────────────────
 // Icons
@@ -152,13 +158,16 @@ function GitLabIcon({ className }: { className?: string }) {
 /** Detect provider from a repo URL */
 function detectProvider(
 	url: string,
-): "GITHUB" | "GITLAB" | "AZURE_DEVOPS" | null {
+): "GITHUB" | "GITLAB" | "AZURE_DEVOPS" | "BITBUCKET" | null {
 	const trimmed = url.trim().toLowerCase();
 	if (trimmed.includes("github.com")) {
 		return "GITHUB";
 	}
 	if (trimmed.includes("gitlab.com")) {
 		return "GITLAB";
+	}
+	if (trimmed.includes("bitbucket.org")) {
+		return "BITBUCKET";
 	}
 	if (
 		trimmed.includes("dev.azure.com") ||
@@ -185,6 +194,13 @@ function parseRepoFromUrl(url: string): { owner: string; name: string } | null {
 		}
 	} else if (provider === "GITLAB") {
 		const m = url.match(/gitlab\.com\/(.+?)\/([^/]+?)(?:\.git)?\/?$/i);
+		if (m) {
+			return { owner: m[1], name: m[2] };
+		}
+	} else if (provider === "BITBUCKET") {
+		const m = url.match(
+			/bitbucket\.org[/:]([^/]+)\/([^/]+?)(?:\.git)?\/?$/i,
+		);
 		if (m) {
 			return { owner: m[1], name: m[2] };
 		}
@@ -553,6 +569,7 @@ export function ProjectRepositoryIntegrationSettings({
 		useState(false);
 	const [showGitLabPicker, setShowGitLabPicker] = useState(false);
 	const [showAdoPicker, setShowAdoPicker] = useState(false);
+	const [showBitbucketPicker, setShowBitbucketPicker] = useState(false);
 
 	// Reset form state when project changes
 	useEffect(() => {
@@ -563,6 +580,7 @@ export function ProjectRepositoryIntegrationSettings({
 		setRoleTagInput("");
 		setShowGitLabPicker(false);
 		setShowAdoPicker(false);
+		setShowBitbucketPicker(false);
 	}, [project.id]);
 
 	// ── Mutations ────────────────────────────────────────────────────
@@ -1119,6 +1137,11 @@ export function ProjectRepositoryIntegrationSettings({
 		invalidateAll();
 	}, [invalidateAll]);
 
+	const handleBitbucketPickerConfirm = useCallback(() => {
+		setShowBitbucketPicker(false);
+		invalidateAll();
+	}, [invalidateAll]);
+
 	const handleAddFromManualUrl = useCallback(() => {
 		const url = manualRepoUrl.trim();
 		if (!url) {
@@ -1128,7 +1151,7 @@ export function ProjectRepositoryIntegrationSettings({
 		const parsed = parseRepoFromUrl(url);
 		if (!parsed) {
 			toast.error(
-				"Could not parse repository URL. Use format: https://github.com/owner/repo, https://gitlab.com/owner/repo, or https://dev.azure.com/org/project/_git/repo",
+				"Could not parse repository URL. Use format: https://github.com/owner/repo, https://gitlab.com/owner/repo, https://bitbucket.org/workspace/repo, or https://dev.azure.com/org/project/_git/repo",
 			);
 			return;
 		}
@@ -1152,6 +1175,9 @@ export function ProjectRepositoryIntegrationSettings({
 			setAdoRepoUrl(url);
 			setAdoOrganization(parsed.owner);
 			setShowPatForm(true);
+			setManualRepoUrl("");
+		} else if (provider === "BITBUCKET") {
+			setShowBitbucketPicker(true);
 			setManualRepoUrl("");
 		} else {
 			toast.error("Unsupported repository provider");
@@ -1378,6 +1404,24 @@ export function ProjectRepositoryIntegrationSettings({
 										canManageIntegrations
 									}
 									isLegacy={isLegacy}
+									onTagLegacy={
+										isLegacy &&
+										project.repositoryUrl &&
+										(integration.provider === "GITHUB" ||
+											integration.provider === "GITLAB")
+											? (roleTag) =>
+													(integration.provider ===
+														"GITHUB"
+														? handleAddGitHubRepo
+														: handleAddGitLabRepo)(
+														project.repositoryUrl as string,
+														integration.repositoryOwner,
+														integration.repositoryName,
+														undefined,
+														roleTag,
+													)
+											: undefined
+									}
 									branchKnown={branchKnown}
 									hasLegacyIndexRecord={hasLegacyIndexRecord}
 									codeSearchMode={codeSearchMode}
@@ -1732,6 +1776,25 @@ export function ProjectRepositoryIntegrationSettings({
 							</div>
 						</div>
 
+						<div className="rounded-lg border p-3 bg-card">
+							<div className="flex items-center justify-between">
+								<div className="flex items-center gap-2">
+									<BitbucketIcon className="h-4 w-4 text-muted-foreground" />
+									<Label className="text-xs font-medium">
+										Browse Bitbucket Repositories
+									</Label>
+								</div>
+								<Button
+									variant="outline"
+									size="sm"
+									onClick={() => setShowBitbucketPicker(true)}
+									disabled={isConnectingOAuth}
+								>
+									Browse
+								</Button>
+							</div>
+						</div>
+
 						{/* Divider */}
 						<div
 							className="flex items-center gap-3"
@@ -2046,6 +2109,17 @@ export function ProjectRepositoryIntegrationSettings({
 				projectId={project.id}
 				onConfirm={handleAdoPickerConfirm}
 			/>
+
+			<BitbucketRepoPicker
+				open={showBitbucketPicker}
+				onOpenChange={setShowBitbucketPicker}
+				organizationId={project.organizationId ?? null}
+				projectId={project.id}
+				otherTags={(integrations?.integrations ?? [])
+					.map((i) => i.roleTag)
+					.filter((tag): tag is string => Boolean(tag))}
+				onConfirm={handleBitbucketPickerConfirm}
+			/>
 		</Card>
 	);
 }
@@ -2065,6 +2139,7 @@ export function IntegrationStatusRow({
 	onDisconnect,
 	isDisconnecting,
 	isLegacy,
+	onTagLegacy,
 	hasLegacyIndexRecord,
 	branchKnown = true,
 	codeSearchMode = "OFF",
@@ -2091,6 +2166,7 @@ export function IntegrationStatusRow({
 		 */
 		lastError?: string | null;
 		roleTag?: string | null;
+		description?: string | null;
 		codeIndex?: (CodeIndexDetails & { filesIndexed: number }) | null;
 		/**
 		 * Whether AI code search may search, read and index this repository.
@@ -2110,6 +2186,7 @@ export function IntegrationStatusRow({
 	onDisconnect: () => void;
 	isDisconnecting: boolean;
 	isLegacy?: boolean;
+	onTagLegacy?: (roleTag: string) => void;
 	hasLegacyIndexRecord?: boolean;
 	/**
 	 * Whether the row's configured branch is known. Project-payload fallback
@@ -2176,8 +2253,11 @@ export function IntegrationStatusRow({
 			? GithubIcon
 			: integration.provider === "GITLAB"
 				? GitLabIcon
-				: AzureDevOpsIcon;
+				: integration.provider === "BITBUCKET"
+					? BitbucketIcon
+					: AzureDevOpsIcon;
 
+	const isBitbucket = integration.provider === "BITBUCKET";
 	const canReconnect =
 		!isLegacy &&
 		branchKnown &&
@@ -2188,7 +2268,7 @@ export function IntegrationStatusRow({
 	// hint names the real fix).
 	const rowMenuReconnect =
 		canReconnect && integration.status !== "REPO_UNAVAILABLE";
-	const canEdit = !isLegacy && branchKnown;
+	const canEdit = !isLegacy && branchKnown && !isBitbucket;
 	const [credentialDialogOpen, setCredentialDialogOpen] = useState(false);
 	const credentialOrganizationId = organizationId;
 	const choosesCredential =
@@ -2196,15 +2276,63 @@ export function IntegrationStatusRow({
 		!isLegacy &&
 		credentialOrganizationId !== null &&
 		(integration.provider === "GITHUB" ||
-			integration.provider === "GITLAB");
+			integration.provider === "GITLAB" ||
+			integration.provider === "AZURE_DEVOPS");
 	const repoLabel = `${integration.repositoryOwner}/${integration.repositoryName}`;
 
 	const [isEditingTag, setIsEditingTag] = useState(false);
 	const [editingRoleTagValue, setEditingRoleTagValue] = useState(
 		integration.roleTag || "",
 	);
+	const [isEditingDescription, setIsEditingDescription] = useState(false);
+	const [editingDescriptionValue, setEditingDescriptionValue] = useState(
+		integration.description || "",
+	);
+	const descErrorId = useId();
+	const editDescriptionRef = useRef<HTMLButtonElement>(null);
+	const wasEditingDescription = useRef(false);
+	useEffect(() => {
+		if (wasEditingDescription.current && !isEditingDescription) {
+			editDescriptionRef.current?.focus();
+		}
+		wasEditingDescription.current = isEditingDescription;
+	}, [isEditingDescription]);
 
 	const queryClient = useQueryClient();
+	const updateDescriptionMutation = useMutation({
+		mutationFn: async ({ description }: { description: string | null }) =>
+			orpcClient.projects.repositoryIntegrations.updateDescription({
+				integrationId: integration.id,
+				projectId,
+				description,
+				expectedPreviousDescription: integration.description ?? null,
+				organizationId: organizationId ?? null,
+			}),
+		onSuccess: () => {
+			toast.success("Repository description updated");
+			setIsEditingDescription(false);
+			queryClient.invalidateQueries({
+				queryKey: ["projects", "repositoryIntegrations"],
+			});
+		},
+		onError: (error) => {
+			toast.error(
+				error instanceof Error
+					? error.message
+					: "Failed to update repository description",
+			);
+		},
+	});
+	const descriptionError = repositoryDescriptionError(
+		editingDescriptionValue,
+	);
+	const saveDescription = () => {
+		if (descriptionError || updateDescriptionMutation.isPending) {
+			return;
+		}
+		const description = editingDescriptionValue.trim() || null;
+		updateDescriptionMutation.mutate({ description });
+	};
 	const updateTagMutation = useMutation({
 		mutationFn: async ({ roleTag }: { roleTag: string | null }) =>
 			orpcClient.projects.repositoryIntegrations.updateTag({
@@ -2230,12 +2358,27 @@ export function IntegrationStatusRow({
 		},
 	});
 
+	const saveRoleTag = () => {
+		const roleTag = editingRoleTagValue.trim() || null;
+		if (isLegacy) {
+			setIsEditingTag(false);
+			if (roleTag && onTagLegacy) {
+				onTagLegacy(roleTag);
+			}
+			return;
+		}
+		updateTagMutation.mutate({ roleTag });
+	};
+
 	const isIncludedInCodeSearch = integration.includedInCodeSearch ?? true;
 	const showCodeSearchInclusion = codeSearchMode !== "OFF" && !isLegacy;
 	// The code index exists only in RAG mode, and an excluded repository is
 	// never indexed — so its index panel and re-index controls go with it.
 	const canIndex =
-		codeSearchMode === "RAG" && !isLegacy && isIncludedInCodeSearch;
+		codeSearchMode === "RAG" &&
+		!isLegacy &&
+		!isBitbucket &&
+		isIncludedInCodeSearch;
 	const integrationListQueryKey = [
 		"projects",
 		"repositoryIntegrations",
@@ -2350,7 +2493,9 @@ export function IntegrationStatusRow({
 									? "GitHub"
 									: integration.provider === "GITLAB"
 										? "GitLab"
-										: "Azure DevOps"}
+										: integration.provider === "BITBUCKET"
+											? "Bitbucket"
+											: "Azure DevOps"}
 							</Badge>
 							{isEditingTag ? (
 								<div className="flex items-center gap-1.5">
@@ -2367,11 +2512,7 @@ export function IntegrationStatusRow({
 										}
 										onKeyDown={(e) => {
 											if (e.key === "Enter") {
-												updateTagMutation.mutate({
-													roleTag:
-														editingRoleTagValue.trim() ||
-														null,
-												});
+												saveRoleTag();
 											} else if (e.key === "Escape") {
 												setIsEditingTag(false);
 											}
@@ -2380,13 +2521,7 @@ export function IntegrationStatusRow({
 									<Button
 										size="sm"
 										className="h-6 px-2 text-xs"
-										onClick={() =>
-											updateTagMutation.mutate({
-												roleTag:
-													editingRoleTagValue.trim() ||
-													null,
-											})
-										}
+										onClick={saveRoleTag}
 										disabled={updateTagMutation.isPending}
 									>
 										Save
@@ -2412,27 +2547,125 @@ export function IntegrationStatusRow({
 									>
 										{integration.roleTag || "Untagged"}
 									</Badge>
-									{canManageIntegrations && !isLegacy && (
-										<Button
-											variant="ghost"
-											size="sm"
-											className="h-5 px-1.5 text-[10px] text-muted-foreground hover:text-foreground"
-											onClick={() => {
-												setIsEditingTag(true);
-												setEditingRoleTagValue(
-													integration.roleTag || "",
-												);
-											}}
-										>
-											Edit Tag
-										</Button>
-									)}
+									{canManageIntegrations &&
+										!isEditingDescription &&
+										(!isLegacy || onTagLegacy) && (
+											<Button
+												variant="ghost"
+												size="sm"
+												className="h-5 px-1.5 text-[10px] text-muted-foreground hover:text-foreground"
+												onClick={() => {
+													setIsEditingTag(true);
+													setEditingRoleTagValue(
+														integration.roleTag ||
+															"",
+													);
+												}}
+											>
+												Edit Tag
+											</Button>
+										)}
+									{canManageIntegrations &&
+										!isLegacy &&
+										!isEditingDescription && (
+											<Button
+												ref={editDescriptionRef}
+												variant="ghost"
+												size="sm"
+												className="h-5 px-1.5 text-[10px] text-muted-foreground hover:text-foreground"
+												onClick={() => {
+													setIsEditingDescription(
+														true,
+													);
+													setEditingDescriptionValue(
+														integration.description ||
+															"",
+													);
+												}}
+											>
+												Edit Description
+											</Button>
+										)}
 								</div>
 							)}
 							<span className="text-xs text-muted-foreground">
 								{meta.label}
 							</span>
 						</div>
+						{isEditingDescription ? (
+							<div className="mt-1.5 space-y-1">
+								<div className="flex items-center gap-1.5">
+									<Input
+										type="text"
+										autoFocus
+										placeholder="Short description for AI (optional)"
+										aria-label={`Description for ${repoLabel}`}
+										aria-invalid={
+											descriptionError ? true : undefined
+										}
+										aria-describedby={
+											descriptionError
+												? descErrorId
+												: undefined
+										}
+										className="h-7 text-xs flex-1"
+										maxLength={REPOSITORY_DESCRIPTION_MAX}
+										value={editingDescriptionValue}
+										onChange={(e) =>
+											setEditingDescriptionValue(
+												e.target.value,
+											)
+										}
+										onKeyDown={(e) => {
+											if (e.key === "Enter") {
+												saveDescription();
+											} else if (e.key === "Escape") {
+												setIsEditingDescription(false);
+											}
+										}}
+									/>
+									<span className="text-xs text-muted-foreground shrink-0">
+										{editingDescriptionValue.length}/
+										{REPOSITORY_DESCRIPTION_MAX}
+									</span>
+									<Button
+										size="sm"
+										className="h-7 px-2 text-xs"
+										onClick={saveDescription}
+										disabled={
+											updateDescriptionMutation.isPending ||
+											Boolean(descriptionError)
+										}
+									>
+										Save
+									</Button>
+									<Button
+										size="sm"
+										variant="ghost"
+										className="h-7 px-1.5 text-xs"
+										onClick={() =>
+											setIsEditingDescription(false)
+										}
+									>
+										Cancel
+									</Button>
+								</div>
+								{descriptionError && (
+									<p
+										id={descErrorId}
+										className="text-xs text-destructive"
+									>
+										{descriptionError}
+									</p>
+								)}
+							</div>
+						) : (
+							integration.description && (
+								<p className="text-xs text-muted-foreground break-words mt-0.5">
+									{integration.description}
+								</p>
+							)
+						)}
 						{meta.hint && (
 							<p className="text-xs text-muted-foreground mt-0.5">
 								{meta.hint}
@@ -2614,17 +2847,19 @@ export function IntegrationStatusRow({
 									Edit branch
 								</DropdownMenuItem>
 							)}
-							{!isLegacy && !choosesCredential && (
-								// AC5 (Fizzy #2252): swap this row's credential for a
-								// validated PAT without disconnecting — THE remedy for
-								// a No-access row.
-								<DropdownMenuItem
-									onClick={() => setPatDialogOpen(true)}
-								>
-									<KeyIcon className="mr-2 size-4" />
-									Connect with a token (PAT)
-								</DropdownMenuItem>
-							)}
+							{!isLegacy &&
+								!isBitbucket &&
+								!choosesCredential && (
+									// AC5 (Fizzy #2252): swap this row's credential for a
+									// validated PAT without disconnecting — THE remedy for
+									// a No-access row.
+									<DropdownMenuItem
+										onClick={() => setPatDialogOpen(true)}
+									>
+										<KeyIcon className="mr-2 size-4" />
+										Connect with a token (PAT)
+									</DropdownMenuItem>
+								)}
 							{canIndex && (
 								<>
 									{(canReconnect || canEdit) && (
@@ -2696,7 +2931,8 @@ export function IntegrationStatusRow({
 			{credentialDialogOpen &&
 				credentialOrganizationId !== null &&
 				(integration.provider === "GITHUB" ||
-					integration.provider === "GITLAB") && (
+					integration.provider === "GITLAB" ||
+					integration.provider === "AZURE_DEVOPS") && (
 					<ChooseRepositoryCredentialDialog
 						open
 						onOpenChange={setCredentialDialogOpen}

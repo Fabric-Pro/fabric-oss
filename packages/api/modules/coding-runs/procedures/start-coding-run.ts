@@ -10,6 +10,7 @@
 
 import { ORPCError } from "@orpc/client";
 import { db, getProjectRepositoryBranch } from "@repo/database";
+import { implementationScopeHash } from "@repo/database/src/implementation-scope";
 import { logger, logWorkflowEvent } from "@repo/logs";
 import { getTemporalClient } from "@repo/temporal";
 import { isFabricAgentsBridgeEnabled } from "@repo/temporal/coding-execution-rollout";
@@ -485,6 +486,10 @@ export const startCodingRunProcedure = tenantProtectedProcedure
 					targetBranch: targetBranch,
 					status: "QUEUED",
 					kind,
+					implementationScopeHash:
+						kind === "IMPLEMENT" && !selectedTask
+							? implementationScopeHash(story)
+							: null,
 					spikeQuestion,
 				},
 			});

@@ -31,6 +31,7 @@ const {
 	mockResolveOrganizationIdForCaller,
 	startMiddlewareCalls,
 	mockWorkflowIntegrationFindFirst,
+	mockBoundSignInFindUnique,
 	mockWorkflowIntegrationCreate,
 	mockWorkflowIntegrationUpdate,
 	mockGetDataConnectionByProvider,
@@ -49,6 +50,7 @@ const {
 		// `vi.clearAllMocks()` in `beforeEach` would wipe a mock's calls.
 		startMiddlewareCalls: [] as unknown[][],
 		mockWorkflowIntegrationFindFirst: vi.fn(),
+		mockBoundSignInFindUnique: vi.fn(),
 		mockWorkflowIntegrationCreate: vi.fn(),
 		mockWorkflowIntegrationUpdate: vi.fn(),
 		mockGetDataConnectionByProvider: vi.fn(),
@@ -61,6 +63,7 @@ vi.mock("@repo/database", () => ({
 	db: {
 		workflowIntegration: {
 			findFirst: mockWorkflowIntegrationFindFirst,
+			findUnique: mockBoundSignInFindUnique,
 			create: mockWorkflowIntegrationCreate,
 			update: mockWorkflowIntegrationUpdate,
 		},
@@ -97,11 +100,31 @@ vi.mock("../../lib/oauth-providers", () => ({
 	getOAuthCredentials: vi.fn(),
 	getOAuthCredentialsWithDb: mockGetOAuthCredentialsWithDb,
 	getOAuthProvider: (type: string) =>
-		type === "SLACK"
-			? { id: "SLACK", name: "Slack", getUserInfo: mockGetUserInfo }
+		[
+			"SLACK",
+			"MICROSOFT_GRAPH",
+			"GOOGLE_DRIVE",
+			"NOTION",
+			"GITHUB",
+			"GMAIL",
+		].includes(type)
+			? {
+					id: type,
+					name: type === "SLACK" ? "Slack" : type,
+					getUserInfo: mockGetUserInfo,
+				}
 			: null,
 	mapOAuthToWorkflowProvider: (type: string) =>
-		type === "SLACK" ? "SLACK" : null,
+		[
+			"SLACK",
+			"MICROSOFT_GRAPH",
+			"GOOGLE_DRIVE",
+			"NOTION",
+			"GITHUB",
+			"GMAIL",
+		].includes(type)
+			? type
+			: null,
 }));
 
 vi.mock("../../../../orpc/procedures", () => {
@@ -134,15 +157,23 @@ vi.mock("../../../../orpc/procedures", () => {
 		Permissions: {
 			INTEGRATION_USE: "integration:use",
 			INTEGRATION_READ: "integration:read",
+			ORG_DATA_CONNECTIONS_MANAGE: "org:data_connections:manage",
 			INTEGRATION_DISCONNECT: "integration:disconnect",
 		},
 	};
 });
 
 import { MISSING_ORGANIZATION_CONTEXT_ERROR_CODE } from "../../../../lib/missing-organization-context";
-import { decodeOAuthState, encodeOAuthState } from "../../lib/oauth-state";
+import {
+	decodeOAuthState,
+	encodeOAuthState,
+	type OAuthStartPurpose,
+} from "../../lib/oauth-state";
 import { __resetInMemoryOAuthStateStoreForTests } from "../../lib/oauth-state-store";
-import { genericOAuthProcedures } from "../../procedures/oauth";
+import {
+	genericOAuthProcedures,
+	oauthStartInputSchema,
+} from "../../procedures/oauth";
 
 type Handler<I, O> = {
 	handler: (args: {
@@ -164,6 +195,8 @@ const start = genericOAuthProcedures.start as unknown as Handler<
 		provider: string;
 		redirectUri: string;
 		organizationId?: string | null;
+		returnUrl?: string;
+		purpose?: OAuthStartPurpose;
 	},
 	{ authorizationUrl: string }
 >;
@@ -219,6 +252,7 @@ function mintOrganizationlessState() {
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	mockUpdateDataConnection.mockReset().mockResolvedValue({ count: 1 });
 	__resetInMemoryOAuthStateStoreForTests();
 	memberOf({ "org-1": "member" });
 	mockGetOAuthCredentialsWithDb.mockResolvedValue({
@@ -238,7 +272,10 @@ beforeEach(() => {
 		avatarUrl: null,
 	});
 	mockWorkflowIntegrationFindFirst.mockResolvedValue(null);
-	mockWorkflowIntegrationCreate.mockResolvedValue({ id: "wi-1" });
+	mockWorkflowIntegrationCreate.mockImplementation(async ({ data }) => ({
+		id: "wi-1",
+		credentials: data.credentials,
+	}));
 	mockGetDataConnectionByProvider.mockResolvedValue(null);
 	mockCreateDataConnection.mockResolvedValue({ id: "dc-1" });
 });
@@ -385,13 +422,7 @@ describe("integrations.oauth.callback — session binding", () => {
 			provider: "SLACK",
 			credentials: expect.stringMatching(/^enc_/),
 		});
-		expect(mockCreateDataConnection).toHaveBeenCalledWith(
-			expect.objectContaining({
-				userId: "user-1",
-				organizationId: "org-1",
-				provider: "SLACK",
-			}),
-		);
+		expect(mockCreateDataConnection).not.toHaveBeenCalled();
 	});
 });
 
@@ -418,7 +449,7 @@ describe("integrations.oauth.callback — single-use state", () => {
 
 		expect(mockExchangeCodeForTokens).toHaveBeenCalledTimes(1);
 		expect(mockWorkflowIntegrationCreate).toHaveBeenCalledTimes(1);
-		expect(mockCreateDataConnection).toHaveBeenCalledTimes(1);
+		expect(mockCreateDataConnection).not.toHaveBeenCalled();
 	});
 
 	it("does not spend the nonce on a refused principal, so the real user can still complete the flow", async () => {
@@ -529,5 +560,375 @@ describe("integrations.oauth.start — organization resolution", () => {
 			organizationId: "org-1",
 			provider: "SLACK",
 		});
+	});
+});
+
+describe("organization data-connection OAuth setup", () => {
+	const setup = { kind: "data-connection", provider: "TEAMS" } as const;
+
+	function startSetup(
+		sessionOrg: string,
+		purpose: OAuthStartPurpose = setup,
+	) {
+		return start.handler({
+			input: {
+				provider: "MICROSOFT_GRAPH",
+				redirectUri: REDIRECT_URI,
+				returnUrl: "/example-org/connections/providers/MICROSOFT_365",
+				organizationId: "org-1",
+				purpose,
+			},
+			context: contextFor("user-1", sessionOrg),
+		});
+	}
+
+	function complete(state: string, sessionOrg = "org-1") {
+		return callback.handler({
+			input: { code: "code", state },
+			context: contextFor("user-1", sessionOrg),
+		});
+	}
+
+	beforeEach(() => {
+		mockResolveOrganizationIdForCaller.mockResolvedValue("org-1");
+		mockGenerateAuthorizationUrl.mockReturnValue(
+			"https://example.com/authorize",
+		);
+	});
+
+	it.each([
+		["MICROSOFT_GRAPH", "member"],
+		["GOOGLE_DRIVE", "member"],
+		["SLACK", "member"],
+		["NOTION", "member"],
+		["MICROSOFT_GRAPH", "owner"],
+	])(
+		"keeps the %s sign-in for an org %s and leaves the data connection intact without a signed purpose",
+		async (provider, role) => {
+			memberOf({ "org-1": role });
+			const existing = {
+				id: "dc-1",
+				name: "Shared connection",
+				accessToken: "existing-access",
+				refreshToken: "existing-refresh",
+				config: { selected: ["example-resource"] },
+			};
+			const snapshot = structuredClone(existing);
+			mockGetDataConnectionByProvider.mockResolvedValue(existing);
+			mockUpdateDataConnection.mockImplementation(async ({ data }) => {
+				Object.assign(existing, data);
+				return { count: 1 };
+			});
+
+			await expect(
+				complete(
+					encodeOAuthState({
+						userId: "user-1",
+						organizationId: "org-1",
+						provider,
+						returnUrl: "/example-org/connections?provider=TEAMS",
+					}),
+				),
+			).resolves.toMatchObject({ success: true });
+			expect(mockWorkflowIntegrationCreate).toHaveBeenCalledWith({
+				data: expect.objectContaining({
+					userId: "user-1",
+					organizationId: "org-1",
+					provider,
+					isActive: true,
+					credentials: expect.stringContaining("fresh-access"),
+				}),
+			});
+			expect(mockCreateDataConnection).not.toHaveBeenCalled();
+			expect(mockUpdateDataConnection).not.toHaveBeenCalled();
+			expect(existing).toEqual(snapshot);
+		},
+	);
+
+	it.each(["org-1", "session-org"])(
+		"refuses setup when the target role is a member (session organization %s)",
+		async (sessionOrg) => {
+			memberOf({ "org-1": "member", "session-org": "owner" });
+			await expect(startSetup(sessionOrg)).rejects.toMatchObject({
+				code: "FORBIDDEN",
+			});
+			expect(mockGenerateAuthorizationUrl).not.toHaveBeenCalled();
+		},
+	);
+
+	it("refuses a purpose that the OAuth provider cannot produce", async () => {
+		memberOf({ "org-1": "owner" });
+		await expect(
+			startSetup("org-1", {
+				kind: "data-connection",
+				provider: "NOTION",
+			}),
+		).rejects.toMatchObject({ code: "BAD_REQUEST" });
+		expect(mockGenerateAuthorizationUrl).not.toHaveBeenCalled();
+	});
+
+	it("refuses Teams setup from a non-Microsoft OAuth provider", async () => {
+		memberOf({ "org-1": "owner" });
+		await expect(
+			start.handler({
+				input: {
+					provider: "SLACK",
+					redirectUri: REDIRECT_URI,
+					purpose: setup,
+				},
+				context: contextFor("user-1", "org-1"),
+			}),
+		).rejects.toMatchObject({ code: "BAD_REQUEST" });
+		expect(mockGenerateAuthorizationUrl).not.toHaveBeenCalled();
+	});
+
+	it("refuses setup in a deleted target organization even for its owner", async () => {
+		mockGetOrganizationMembership.mockResolvedValue({
+			organization: { id: "org-1", deletedAt: new Date() },
+			role: "owner",
+		});
+		await expect(startSetup("org-1")).rejects.toMatchObject({
+			code: "FORBIDDEN",
+		});
+		expect(mockGenerateAuthorizationUrl).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		{ kind: "other", provider: "TEAMS" },
+		{ kind: "data-connection", provider: "UNKNOWN" },
+	])("refuses malformed start purpose %j", (purpose) => {
+		expect(
+			oauthStartInputSchema.safeParse({
+				provider: "MICROSOFT_GRAPH",
+				redirectUri: REDIRECT_URI,
+				purpose,
+			}).success,
+		).toBe(false);
+	});
+
+	it("rechecks the target role after the exchange, so revoking manage prevents the write", async () => {
+		memberOf({ "org-1": "owner", "session-org": "owner" });
+		await startSetup("session-org");
+		const state = mockGenerateAuthorizationUrl.mock.calls[0]?.[3];
+		mockGetDataConnectionByProvider.mockImplementationOnce(async () => {
+			memberOf({ "org-1": "member", "session-org": "owner" });
+			return { id: "dc-1" };
+		});
+
+		await expect(complete(state, "session-org")).resolves.toMatchObject({
+			success: true,
+		});
+		expect(mockWorkflowIntegrationCreate).toHaveBeenCalledOnce();
+		expect(mockGetDataConnectionByProvider).toHaveBeenCalledOnce();
+		expect(mockCreateDataConnection).not.toHaveBeenCalled();
+		expect(mockUpdateDataConnection).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		["TEAMS", "/example-org/connections/providers/MICROSOFT_365"],
+		["MICROSOFT_365", "/example-org/connections?provider=TEAMS"],
+	] as const)(
+		"creates %s from the signed purpose regardless of the return URL",
+		async (provider, returnUrl) => {
+			memberOf({ "org-1": "owner", "session-org": "member" });
+			await start.handler({
+				input: {
+					provider: "MICROSOFT_GRAPH",
+					redirectUri: REDIRECT_URI,
+					organizationId: "org-1",
+					returnUrl,
+					purpose: { kind: "data-connection", provider },
+				},
+				context: contextFor("user-1", "session-org"),
+			});
+			const state = mockGenerateAuthorizationUrl.mock.calls[0]?.[3];
+			expect(decodeOAuthState(state)).toMatchObject({
+				organizationId: "org-1",
+				purpose: { kind: "data-connection", provider },
+			});
+
+			await expect(complete(state, "session-org")).resolves.toMatchObject(
+				{ success: true },
+			);
+			expect(mockCreateDataConnection).toHaveBeenCalledWith(
+				expect.objectContaining({
+					provider,
+					organizationId: "org-1",
+					signIn: {
+						boundWorkflowIntegrationId: "wi-1",
+						boundProviderAccountId: "U1",
+					},
+					status: "CONNECTED",
+					config:
+						provider === "TEAMS"
+							? {}
+							: {
+									includeSharePoint: true,
+									includeOneDrive: true,
+									includeTeams: false,
+								},
+				}),
+			);
+		},
+	);
+
+	it.each([
+		["GITHUB", "GITHUB"],
+		["GMAIL", "GMAIL"],
+		["GOOGLE_DRIVE", "GOOGLE_DRIVE"],
+		["NOTION", "NOTION"],
+		["SLACK", "SLACK"],
+	] as const)(
+		"saves the %s sign-in id and account without copying token material",
+		async (provider, target) => {
+			memberOf({ "org-1": "owner" });
+			const state = encodeOAuthState({
+				userId: "user-1",
+				organizationId: "org-1",
+				provider,
+				redirectUri: REDIRECT_URI,
+				purpose: { kind: "data-connection", provider: target },
+			});
+			await expect(complete(state)).resolves.toMatchObject({
+				success: true,
+			});
+
+			expect(mockWorkflowIntegrationFindFirst).toHaveBeenCalledWith(
+				expect.objectContaining({
+					where: expect.objectContaining({
+						userId: "user-1",
+						organizationId: "org-1",
+						workflowId: null,
+						provider,
+					}),
+				}),
+			);
+			expect(mockCreateDataConnection).toHaveBeenCalledWith(
+				expect.objectContaining({
+					provider: target,
+					signIn: {
+						boundWorkflowIntegrationId: "wi-1",
+						boundProviderAccountId: "U1",
+					},
+				}),
+			);
+			const written = mockCreateDataConnection.mock.calls[0]?.[0];
+			for (const key of [
+				"accessToken",
+				"refreshToken",
+				"tokenExpiresAt",
+				"credentials",
+				"credentialId",
+			]) {
+				expect(written).not.toHaveProperty(key);
+			}
+		},
+	);
+
+	it("refuses to bind when the saved OAuth credentials lack an access token", async () => {
+		memberOf({ "org-1": "owner" });
+		mockWorkflowIntegrationCreate.mockResolvedValueOnce({
+			id: "wi-1",
+			credentials: 'enc_{"GITHUB_TOKEN":"example-pat"}',
+		});
+		const state = encodeOAuthState({
+			userId: "user-1",
+			organizationId: "org-1",
+			provider: "GITHUB",
+			redirectUri: REDIRECT_URI,
+			purpose: { kind: "data-connection", provider: "GITHUB" },
+		});
+
+		await expect(complete(state)).resolves.toMatchObject({
+			success: false,
+			message:
+				"This sign-in cannot be used for search and sync. Reconnect through OAuth.",
+		});
+		expect(mockCreateDataConnection).not.toHaveBeenCalled();
+		expect(mockUpdateDataConnection).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		"GITHUB",
+		"GMAIL",
+		"GOOGLE_DRIVE",
+		"MICROSOFT_365",
+		"TEAMS",
+	] as const)(
+		"refuses a %s purpose callback from a manager who does not own the recorded sign-in",
+		async (target) => {
+			memberOf({ "org-1": "owner" });
+			const provider =
+				target === "MICROSOFT_365" || target === "TEAMS"
+					? "MICROSOFT_GRAPH"
+					: target;
+			mockGetDataConnectionByProvider.mockResolvedValue({
+				id: "dc-1",
+				provider: target,
+				organizationId: "org-1",
+				boundWorkflowIntegrationId: "example-bound-sign-in",
+				boundProviderAccountId: "U1",
+			});
+			mockBoundSignInFindUnique.mockResolvedValue({
+				provider,
+				id: "example-bound-sign-in",
+				organizationId: "org-1",
+				userId: "other-member",
+				workflowId: null,
+				name: "Example sign-in",
+			});
+			const state = encodeOAuthState({
+				userId: "user-1",
+				organizationId: "org-1",
+				provider,
+				redirectUri: REDIRECT_URI,
+				purpose: { kind: "data-connection", provider: target },
+			});
+			await expect(complete(state)).resolves.toMatchObject({
+				success: false,
+				message: "Only the sign-in owner can perform this operation.",
+			});
+			expect(mockCreateDataConnection).not.toHaveBeenCalled();
+			expect(mockUpdateDataConnection).not.toHaveBeenCalled();
+		},
+	);
+
+	it("reconnects the selected provider and keeps its existing config", async () => {
+		memberOf({ "org-1": "owner" });
+		const config = { selected: ["example-channel"] };
+		mockGetDataConnectionByProvider.mockResolvedValue({
+			id: "dc-1",
+			provider: "TEAMS",
+			organizationId: "org-1",
+			accessToken: "example-legacy-token",
+			config,
+		});
+		await startSetup("org-1");
+		const state = mockGenerateAuthorizationUrl.mock.calls[0]?.[3];
+
+		await expect(complete(state)).resolves.toMatchObject({ success: true });
+		expect(mockGetDataConnectionByProvider).toHaveBeenCalledWith({
+			provider: "TEAMS",
+			userId: "user-1",
+			organizationId: "org-1",
+		});
+		expect(mockUpdateDataConnection).toHaveBeenCalledWith(
+			expect.objectContaining({
+				id: "dc-1",
+				expectedSignInId: null,
+				signIn: {
+					boundWorkflowIntegrationId: "wi-1",
+					boundProviderAccountId: "U1",
+				},
+				data: expect.objectContaining({
+					status: "CONNECTED",
+					lastSyncError: null,
+				}),
+			}),
+		);
+		expect(
+			mockUpdateDataConnection.mock.calls[0]?.[0].data,
+		).not.toHaveProperty("config");
+		expect(mockCreateDataConnection).not.toHaveBeenCalled();
 	});
 });

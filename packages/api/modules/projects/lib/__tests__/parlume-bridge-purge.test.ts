@@ -30,8 +30,10 @@ beforeEach(() => {
 });
 
 describe("requestParlumeBridgePurge", () => {
-	it("asks the session's bridge to purge its storage", async () => {
-		await requestParlumeBridgePurge("session-1", "finalized");
+	it("asks the session's bridge to purge its storage, and confirms it", async () => {
+		await expect(
+			requestParlumeBridgePurge("session-1", "finalized"),
+		).resolves.toBe(true);
 
 		expect(mocks.purge).toHaveBeenCalledWith({
 			settings: bridge,
@@ -40,12 +42,12 @@ describe("requestParlumeBridgePurge", () => {
 		expect(mocks.log).not.toHaveBeenCalled();
 	});
 
-	it("never fails its caller when the bridge cannot be reached, and logs it", async () => {
+	it("never fails its caller when the bridge cannot be reached, logs it and confirms nothing", async () => {
 		mocks.purge.mockRejectedValue(new Error("bridge unavailable"));
 
 		await expect(
 			requestParlumeBridgePurge("session-1", "deleted"),
-		).resolves.toBeUndefined();
+		).resolves.toBe(false);
 		expect(mocks.log).toHaveBeenCalledWith("warn", "bridge.purge_failed", {
 			sessionId: "session-1",
 			reason: "deleted",
@@ -56,7 +58,9 @@ describe("requestParlumeBridgePurge", () => {
 	it("logs a purge the bridge refused while a stream is still connected", async () => {
 		mocks.purge.mockResolvedValue({ purged: false });
 
-		await requestParlumeBridgePurge("session-1", "finalized");
+		await expect(
+			requestParlumeBridgePurge("session-1", "finalized"),
+		).resolves.toBe(false);
 
 		expect(mocks.log).toHaveBeenCalledWith(
 			"info",
@@ -65,10 +69,12 @@ describe("requestParlumeBridgePurge", () => {
 		);
 	});
 
-	it("asks nothing when no bridge is configured", async () => {
+	it("asks nothing when no bridge is configured, where none holds anything", async () => {
 		mocks.settings.mockReturnValue(null);
 
-		await requestParlumeBridgePurge("session-1", "finalized");
+		await expect(
+			requestParlumeBridgePurge("session-1", "finalized"),
+		).resolves.toBe(true);
 
 		expect(mocks.purge).not.toHaveBeenCalled();
 	});

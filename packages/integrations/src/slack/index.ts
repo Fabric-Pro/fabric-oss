@@ -48,6 +48,7 @@ export {
 	SLACK_DOCS_MIMETYPE,
 } from "./huddle-canvas";
 // Export message sending
+export { getOwnSlackSearchSignIn } from "./search-sign-in";
 export { sendSlackMessage } from "./send-message";
 // Export specific verification utilities for Events API
 export {

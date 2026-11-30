@@ -1,0 +1,62 @@
+---
+title: "Publishing Suite"
+description: "Review a project topic, draft content, and manage supporting assets."
+---
+
+Use the Publishing Suite to prepare content from a project topic. Review Planning & Analysis and answer open questions before drafting.
+
+- **Audience**: Fabric project contributors and reviewers
+- **Owner**: Fabric Product
+
+## Draft a video walkthrough script
+
+1. Open a topic in the Publishing Suite.
+2. Choose **Video Walkthrough Script**. In Simple view, this opens the format in Advanced view.
+3. Review the recommendation and approval warnings.
+4. Add guidance about the audience, length, speaker, or visuals if useful.
+5. Select **Generate Video Walkthrough Script**.
+
+The result is an editable text draft. It can include scenes, suggested visuals, a talk track, and inputs you still need. Use **Generate new version** to request another draft. Review that version before you choose to replace the working script. You can copy or download the text.
+
+## Review supporting assets
+
+Open **Supporting Assets** on the topic. Attach a link or quote, or choose **Find candidates** to look for supporting material in the topic's related features, documents, and meeting transcripts. Accessible feature comments and attachments can appear as candidates. The comment preview shows available text and source details. Choose **Open transcript summary** to review a linked transcript's stored summary. Fabric checks your current source access each time you open it.
+
+Open an asset, review its source and intended audience, and save a review status. Select **Confirmed for use** only when you have the necessary permissions. Use **Context only** for background material, **Needs cleanup / crop / annotation** for material that needs edits, **Internal only** for material intended for project readers, or **Do not use externally** to record an external-use restriction. Confirmed assets alone can supply draft references. Rejected items are hidden by default.
+
+When a readable, topic-linked transcript has a verified excerpt in Meeting Digest, **Find candidates** can include the quote with its meeting and transcript line. If the excerpt has no speaker attribution, the row says **Speaker attribution unknown**. A discovered quote needs explicit confirmation before it can be referenced.
+
+If an attachment is missing, the asset row keeps its source details and shows **Attachment unavailable**. It stays out of the draft and still capture pickers while unavailable.
+
+Use **Copy draft reference** on a confirmed asset to paste its Fabric link into a draft. In the walkthrough editor you can also use **Insert reference**. Readers need access to the project and source in Fabric. If an asset loses confirmation or you lose access to its source record, remove the reference or review the asset before saving the draft. Keep each image reference on its own line. PDF and Word downloads of working drafts can include eligible images that are still confirmed and readable at download time. The saved draft, copied text, and Markdown download keep the Fabric references.
+
+## Create a candidate still
+
+Review screenshot and still opportunities from Planning & Analysis and from asset suggestions in generated case studies, webinar scripts, and newsletter blurbs. Check the source and permissions before using a suggestion. Choose an accessible image attachment and select **Create candidate still**. You can add guidance about what the image should illustrate.
+
+The candidate uses the existing image and retains a link to its source. Review it in Supporting Assets before using it. This flow uses existing image attachments. Live capture, image edits, and video production are unavailable in the topic workspace.
+
+## Use the API, SDK, CLI, or MCP
+
+Start with a project ID and an existing Publishing Suite topic ID. Use a scoped Fabric API key with `projects:read` to read or `projects:write` to make changes. Fabric also checks the key owner's current publishing permissions and source access. Browser CLI sign-in tokens do not carry these API scopes.
+
+- API requests use `/api/v1/projects/{projectId}/publishing-topics/{topicId}/operations/{action}`.
+- The SDK uses `fabric.publishing.read(projectId, topicId, action, options)` and `fabric.publishing.write(projectId, topicId, action, input)`.
+- The CLI uses `fabric publishing <action> <projectId> <topicId>`. Use `--asset-id` to open an asset and `--export-image` to read confirmed raster bytes. Use `--input-file` for long Markdown bodies or other JSON fields.
+- The Fabric MCP gateway provides `fabric_read_publishing_topic` and `fabric_update_publishing_topic`. Supply `projectId`, `topicId`, `action`, and any action fields in `input`.
+
+| Action | Method | Fields |
+| --- | --- | --- |
+| `status` | GET | Returns the latest attempt, ready versions, and saved script. |
+| `list-assets` | GET | Returns visible assets and their review state. |
+| `open-asset` | GET | Send `assetId` as a query parameter. Returns an attachment download link or transcript summary when allowed. Optional `purpose=export-image` returns bounded raster bytes for a confirmed image as `imageDataUrl`. |
+| `generate` | POST | `guidance` is optional. Poll `status` for the result. |
+| `adopt` | POST | `draftId` and `expectedUpdatedAt` from the current status. Use null when there is no saved draft. |
+| `save` | POST | Markdown `body` and the current `expectedUpdatedAt`. |
+| `discover-assets` | POST | Send an empty object. |
+| `attach-asset` | POST | `label`, `notes`, and a `source` with `type` and either `url` for `LINK` or `quote` for `QUOTE`. |
+| `review-asset` | POST | `assetId`, `label`, `notes`, `status`, and the current `expectedReviewedAt`. Use null before the first review. |
+| `reference-asset` | POST | `assetId`. Returns the confirmed asset's anchor in the authorized topic page. |
+| `capture-still` | POST | `sourceAssetId`. `opportunity` and `guidance` are optional. |
+
+Pass timestamps as ISO 8601 strings. Use the status and asset responses to obtain current versions and review timestamps. Walkthrough generation has no cancellation or scheduling action.

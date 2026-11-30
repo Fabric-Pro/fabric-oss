@@ -252,6 +252,7 @@ async function loadCodeSearchRepositories(projectId: string): Promise<{
 				repositoryOwner: true,
 				repositoryName: true,
 				roleTag: true,
+				description: true,
 			},
 		}),
 	]);

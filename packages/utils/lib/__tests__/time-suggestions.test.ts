@@ -6,6 +6,7 @@ import {
 	type LoggedTimeEntry,
 	localDateOf,
 	localTimeOf,
+	meetingLengthSource,
 	mergeIntervals,
 	normalizeSuggestionDescription,
 	subtractIntervals,
@@ -499,6 +500,33 @@ describe("activityForEvidenceKind", () => {
 			"DEVELOPMENT",
 			"MEETINGS_COLLABORATION",
 		]);
+	});
+});
+
+describe("groupTimeEvidence keeps the caller's evidence", () => {
+	it("returns each piece as given, with the fields of its own", () => {
+		const meeting = {
+			...span("m-1", "2026-11-03T09:00:00Z", "2026-11-03T09:30:00Z"),
+			linkedMeetingId: "series-1",
+		};
+
+		const [group] = groupTimeEvidence({
+			evidence: [meeting],
+			timeZone: "UTC",
+			loggedIntervals: [],
+			loggedEntries: [],
+		});
+
+		expect(group.evidence).toEqual([meeting]);
+		expect(group.evidence[0].linkedMeetingId).toBe("series-1");
+	});
+});
+
+describe("meetingLengthSource", () => {
+	it("names where a meeting's length comes from, and nothing for other evidence", () => {
+		expect(
+			TIME_EVIDENCE_KIND_VALUES.map((kind) => meetingLengthSource(kind)),
+		).toEqual(["AGENT", null, null, null, null, null, "CALENDAR"]);
 	});
 });
 

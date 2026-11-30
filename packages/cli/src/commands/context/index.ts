@@ -87,6 +87,8 @@ import { resolveExistingRoot } from "../../lib/instructions/safe-write.js";
 import { fabricCommand } from "../../lib/launcher.js";
 import { printOutput } from "../../lib/output.js";
 import { registerContextAssembleCommand } from "./assemble.js";
+import { registerCrossProjectDraftCommands } from "./cross-project.js";
+import { registerDashboardCommands } from "./dashboard.js";
 import { registerContextDocumentCommands } from "./documents.js";
 import { registerContextManifestCommand } from "./manifest.js";
 import { registerContextQualityCommands } from "./quality.js";
@@ -195,6 +197,8 @@ export function buildContextCommand(): Command {
 	});
 	registerContextManifestCommand(context);
 	registerContextAssembleCommand(context);
+	registerCrossProjectDraftCommands(context);
+	registerDashboardCommands(context);
 	registerContextDocumentCommands(context);
 	registerContextQualityCommands(context);
 	return context;

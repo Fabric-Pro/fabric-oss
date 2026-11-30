@@ -274,6 +274,7 @@ describe("fabric_get_feature_decisions", () => {
 
 		expect(mocks.listDecisionLogThreads).toHaveBeenCalledWith({
 			tenantFilter: { organizationId: "org-1", userId: "user-1" },
+			projectId: "proj-1",
 			userStoryId: "story-1",
 			excludeSuperseded: true,
 		});
@@ -295,6 +296,7 @@ describe("fabric_get_feature_decisions", () => {
 
 		expect(mocks.listDecisionLogThreads).toHaveBeenCalledWith({
 			tenantFilter: { organizationId: "org-host", userId: "user-1" },
+			projectId: "proj-1",
 			userStoryId: "story-1",
 			excludeSuperseded: true,
 		});
@@ -319,6 +321,7 @@ describe("fabric_get_feature_decisions", () => {
 
 			expect(mocks.listDecisionLogThreads).toHaveBeenCalledWith({
 				tenantFilter: { organizationId: null, userId: "user-1" },
+				projectId: "proj-1",
 				userStoryId: "story-1",
 				excludeSuperseded: true,
 			});
@@ -413,7 +416,11 @@ describe("fabric_get_feature_versions", () => {
 			),
 		);
 
-		expect(mocks.getFeatureVersion).toHaveBeenCalledWith("story-1", 1);
+		expect(mocks.getFeatureVersion).toHaveBeenCalledWith(
+			"story-1",
+			1,
+			"proj-1",
+		);
 		expect(body.version.version).toBe(1);
 		expect(body.version.description).toHaveLength(20_000);
 		expect(body.version.workingNotesSnapshot).toBe("notes");
@@ -427,7 +434,12 @@ describe("fabric_get_feature_versions", () => {
 			session,
 		);
 
-		expect(mocks.getFeatureVersions).toHaveBeenCalledWith("story-1", 50, 0);
+		expect(mocks.getFeatureVersions).toHaveBeenCalledWith(
+			"story-1",
+			"proj-1",
+			50,
+			0,
+		);
 	});
 
 	it("errors on a version that does not exist", async () => {

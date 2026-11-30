@@ -111,6 +111,18 @@ export const FABRIC_MEETING_WITHHELD_TOOL_NAMES: readonly string[] = [
  * the gateway adds belongs in this list or in the two above.
  */
 export const FABRIC_PORTAL_EXCLUDED_TOOL_NAMES: readonly string[] = [
+	// Settings search spends AI credits on an explicit user's configuration query.
+	"fabric_search_project_settings",
+	"fabric_read_publishing_topic",
+	"fabric_update_publishing_topic",
+	"fabric_list_implementation_candidates",
+	"fabric_dismiss_implementation_candidate",
+	"fabric_list_cross_project_draft_sources",
+	"fabric_generate_cross_project_draft",
+	// Dashboard reads use the caller's private grant and explicit user consent.
+	"fabric_get_project_dashboard_status",
+	"fabric_draft_project_dashboard_summary",
+	"fabric_draft_project_dashboard",
 	// The inviter's own AI chats and connected servers: anyone who can speak in
 	// the meeting would hear them, and the meeting needs neither.
 	"fabric_list_chats",

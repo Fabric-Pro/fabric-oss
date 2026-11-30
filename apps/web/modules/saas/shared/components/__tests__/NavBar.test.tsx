@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -1015,5 +1015,47 @@ describe("NavBar — fullscreen edge handle and shared rail state", () => {
 		expect(
 			screen.getByRole("button", { name: "Collapse sidebar" }),
 		).toBeInTheDocument();
+	});
+});
+
+// The wide sidebar is 232px and clips what overflows it. With the incident
+// triangle shown, its footer controls need 234px on one line and the
+// high-contrast toggle was cut off (Fizzy #3620). jsdom has no layout, so the
+// wrapping that keeps them inside is pinned by class.
+describe("NavBar — footer controls stay inside the sidebar", () => {
+	function renderFooter({ collapsed }: { collapsed: boolean }) {
+		sessionMock.mockReturnValue({
+			user: { id: "u-1", email: "admin@example.test", role: "admin" },
+		});
+		orgContextMock.mockReturnValue({
+			basePath: "/app/org-1",
+			isOrgContext: true,
+			organizationId: "org-1",
+		});
+		guestMock.mockReturnValue(false);
+		getOnboardingState.mockResolvedValue(makeOnboardingStateData());
+		mockIsCollapsed = collapsed;
+		renderNavBar();
+		return within(
+			screen.getByRole("navigation", { name: "Main navigation" }),
+		).getByTestId("sidebar-footer-controls");
+	}
+
+	it("wraps the expanded sidebar's controls onto another line when they do not fit", () => {
+		const controls = renderFooter({ collapsed: false });
+		expect(controls).toHaveClass("flex-wrap");
+		for (const cluster of controls.children) {
+			expect(cluster).toHaveClass("flex-wrap");
+		}
+	});
+
+	it("keeps the collapsed rail a single column", () => {
+		const controls = renderFooter({ collapsed: true });
+		expect(controls).toHaveClass("flex-col");
+		expect(controls).not.toHaveClass("flex-wrap");
+		for (const cluster of controls.children) {
+			expect(cluster).toHaveClass("flex-col");
+			expect(cluster).not.toHaveClass("flex-wrap");
+		}
 	});
 });

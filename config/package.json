@@ -1,6 +1,7 @@
 {
 	"exports": {
-		".": "./index.ts"
+		".": "./index.ts",
+		"./project-settings": "./project-settings.ts"
 	},
 	"main": "./index.ts",
 	"types": "./index.ts",
@@ -9,6 +10,7 @@
 	},
 	"files": [
 		"index.ts",
+		"project-settings.ts",
 		"types.ts"
 	],
 	"name": "@repo/config",

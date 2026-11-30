@@ -1,5 +1,6 @@
 import { resolveAzureOpenAiResource } from "@repo/ai";
 import { db, getBoundPromptForAgent, hasProjectAccess } from "@repo/database";
+import { parlumeModeAllows } from "@repo/utils/parlume-mode";
 import {
 	PARLUME_REALTIME_VOICE_FALLBACK_BODY,
 	PARLUME_REALTIME_VOICE_PROMPT_AGENT_KEY,
@@ -187,7 +188,9 @@ export type ParlumeRealtimeSession =
 	| {
 			engine: "classic";
 			reason: "no_session" | "guests" | "not_configured" | "mint_failed";
-	  };
+	  }
+	/** The session's mode keeps Parlume from speaking at all. */
+	| { engine: "none"; reason: "mode" };
 
 /** The project, the meeting's mode and who has spoken, as fenced meeting data. */
 function parlumeRealtimeMeetingData(input: {
@@ -215,8 +218,9 @@ function parlumeRealtimeMeetingData(input: {
  * ever holds the short-lived secret and the host it opens. Answers `classic`
  * whenever there is no live meeting, an external guest was invited or seen,
  * no deployment is named, or the host refuses, so the meeting keeps the
- * classic voice. Records nothing billable: the session reports its usage per
- * response.
+ * classic voice; `none` when the session's mode is not VOICE, so Parlume
+ * does not speak at all. Records nothing billable: the session reports its
+ * usage per response.
  */
 export async function createParlumeRealtimeSession(input: {
 	sessionId: string;
@@ -234,12 +238,16 @@ export async function createParlumeRealtimeSession(input: {
 			projectId: true,
 			organizationId: true,
 			userId: true,
+			mode: true,
 			toolsReadOnly: true,
 			externalInvitees: true,
 			guestJoinedAt: true,
 			project: { select: { name: true } },
 		},
 	});
+	if (session && !parlumeModeAllows(session.mode, "speech")) {
+		return { engine: "none", reason: "mode" };
+	}
 	if (
 		!session ||
 		!(await hasProjectAccess(

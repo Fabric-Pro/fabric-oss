@@ -2898,6 +2898,7 @@ model Project {
   deletedMeetingArchives     DeletedMeetingArchive[]
 
   remoteAgentServers ProjectRemoteAgentServer[]
+  implementationCandidates StoryImplementationCandidate[]
 
   reportInstances         TemplateInstance[]
   reportTemplateOverrides ReportTemplateOverride[]
@@ -6746,6 +6747,9 @@ model ProjectLinkedMeeting {
   parlumeAutoJoinToolsReadOnly      Boolean                   @default(true)
   parlumeAutoJoinSuggestions        Boolean                   @default(true)
   parlumeAutoJoinSuggestionAudience ParlumeSuggestionAudience @default(TEAM)
+  /// What Parlume does in each occurrence it joins: keep notes, also answer
+  /// in text, or also speak.
+  parlumeAutoJoinMode               ParlumeOperatingMode      @default(NOTES)
   /// Why the last automatic join could not happen, in words for the series' admins.
   parlumeAutoJoinError              String?
   parlumeAutoJoinErrorAt            DateTime?
@@ -6839,7 +6843,7 @@ model ProjectTranscriptFolderFile {
 model ProjectDocumentFolder {
   id                  String    @id @default(cuid())
   projectId           String
-  /// onedrive | sharepoint | googledrive
+  /// onedrive | sharepoint | googledrive | dropbox
   provider            String
   driveId             String
   itemId              String
@@ -7118,18 +7122,22 @@ model TimeSuggestion {
 /// whatever became of that suggestion, so confirmed or dismissed evidence is
 /// never suggested again.
 model TimeSuggestionEvidence {
-  id             String           @id @default(cuid())
-  suggestionId   String
-  organizationId String
-  userId         String
-  kind           TimeEvidenceKind
+  id              String           @id @default(cuid())
+  suggestionId    String
+  organizationId  String
+  userId          String
+  kind            TimeEvidenceKind
   /// The id of the source row (a meeting session, a test run, ...).
-  sourceId       String
-  projectId      String
-  occurredAt     DateTime         @db.Timestamptz(3)
-  startAt        DateTime?        @db.Timestamptz(3)
-  endAt          DateTime?        @db.Timestamptz(3)
-  createdAt      DateTime         @default(now())
+  sourceId        String
+  projectId       String
+  occurredAt      DateTime         @db.Timestamptz(3)
+  startAt         DateTime?        @db.Timestamptz(3)
+  endAt           DateTime?        @db.Timestamptz(3)
+  /// The project's linked Teams series a meeting belongs to, for showing the
+  /// series' subject to the member. Never the calendar's subject itself. No
+  /// foreign key: the evidence outlives an unlinked series.
+  linkedMeetingId String?
+  createdAt       DateTime         @default(now())
 
   suggestion TimeSuggestion @relation(fields: [suggestionId], references: [id], onDelete: Cascade)
 
@@ -7142,19 +7150,22 @@ model TimeSuggestionEvidence {
 /// GENERATING run per member and organization (partial unique index in the
 /// migration).
 model TimeSuggestionRun {
-  id             String                  @id @default(cuid())
-  organizationId String
-  userId         String
-  status         TimeSuggestionRunStatus @default(GENERATING)
+  id                  String                  @id @default(cuid())
+  organizationId      String
+  userId              String
+  status              TimeSuggestionRunStatus @default(GENERATING)
   /// True when Fabric started the run itself, false when the member asked.
-  automatic      Boolean                 @default(false)
-  fromDate       DateTime                @db.Date
-  toDate         DateTime                @db.Date
-  timezone       String
-  createdCount   Int                     @default(0)
-  error          String?
-  startedAt      DateTime                @default(now()) @db.Timestamptz(3)
-  finishedAt     DateTime?               @db.Timestamptz(3)
+  automatic           Boolean                 @default(false)
+  fromDate            DateTime                @db.Date
+  toDate              DateTime                @db.Date
+  timezone            String
+  createdCount        Int                     @default(0)
+  /// True when the member's own Microsoft 365 calendar could not be read, so
+  /// the run went on without their calendar meetings.
+  calendarUnavailable Boolean                 @default(false)
+  error               String?
+  startedAt           DateTime                @default(now()) @db.Timestamptz(3)
+  finishedAt          DateTime?               @db.Timestamptz(3)
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -7329,8 +7340,26 @@ enum ParlumeMeetingEndReason {
   /// Someone in the meeting could not be confirmed as able to read the
   /// project, or its chat was a Teams channel's.
   ATTENDEE_NOT_AUTHORIZED
+  /// Its series' selection was withdrawn before Parlume asked to join; no bot
+  /// was sent.
+  SELECTION_WITHDRAWN
 
   @@map("parlume_meeting_end_reason")
+}
+
+/// What Parlume does in a meeting, fixed when it joins. Each mode adds to the
+/// one before it; the server refuses what the mode leaves out, so its
+/// processing never starts.
+enum ParlumeOperatingMode {
+  /// Keep notes only: transcribe, take chat controls and write the notes.
+  /// No answers, suggestions, recap or project-context warm-up.
+  NOTES
+  /// Also answer requests, in text only. Nothing is spoken.
+  LISTEN
+  /// Also speak its answers in the meeting.
+  VOICE
+
+  @@map("parlume_operating_mode")
 }
 
 /// How the meeting bot signs in to Teams: with the Microsoft 365 account set
@@ -7366,6 +7395,9 @@ model OrganizationParlumeSettings {
   realtimeDeployment             String?
   /// What Parlume does in a meeting with an external guest.
   guestPolicy                    ParlumeGuestPolicy     @default(NOTES_ONLY)
+  /// Days a meeting's transcript is kept after the meeting, 1 to 90. The
+  /// hourly retention sweep deletes it once they have passed.
+  transcriptRetentionDays        Int                    @default(90)
   /// The organization-shared Microsoft connection Parlume replies in a Teams
   /// channel meeting with, before the inviter's own. Checked again on every
   /// use; a connection that is no longer shared or active is skipped.
@@ -7528,6 +7560,8 @@ model ParlumeMeetingSession {
   attendeeSource               ParlumeAttendeeSource?
   status                       ParlumeMeetingSessionStatus @default(PENDING)
   wakePhrase                   String                      @default("Hey Fabric")
+  /// What Parlume does in the meeting, fixed when it joins.
+  mode                         ParlumeOperatingMode        @default(NOTES)
   toolsReadOnly                Boolean                     @default(true)
   /// Parlume may offer unprompted suggestions in the meeting chat.
   suggestionsEnabled           Boolean                     @default(true)
@@ -7566,12 +7600,14 @@ model ParlumeMeetingSession {
   /// organization, so the meeting counts as having a guest from the start.
   externalInvitees             Boolean                     @default(false)
   /// The lower-cased addresses of an automatic join's invitees from inside
-  /// the organization, as its calendar invitation named them. They may read
-  /// the transcript. Empty for a manual invitation.
+  /// the organization, as its calendar invitation named them. Told when the
+  /// notes are ready; being named does not let them read the transcript.
+  /// Empty for a manual invitation.
   inviteeEmails                String[]                    @default([])
   /// The Fabric accounts Fabric confirmed in the meeting as able to read the
-  /// project, each once. They are the meeting's verified attendees: with the
-  /// project's managers, the only readers of its confidential discussion.
+  /// project, each once. They are the meeting's verified attendees: the only
+  /// readers of its transcript, and, with the project's managers, of its
+  /// confidential discussion.
   attendeeUserIds              String[]                    @default([])
   /// The Teams ids of the participants Fabric checked in the meeting, by how
   /// it marked them: a member it confirmed as able to read the project, or a
@@ -7605,10 +7641,16 @@ model ParlumeMeetingSession {
   /// When what the meeting said was deleted: its segments, the transcript
   /// context's text and vectors, and its webhook receipts. Set by a member's
   /// delete, which also removes the requests, proposed changes and
-  /// suggestions, or by the retention sweep 90 days after the meeting, which
-  /// clears the requests' text and the suggestions' quotes. The notes, kept
-  /// on the transcript context, stay until someone deletes that context.
+  /// suggestions, or by the retention sweep once the organization's retention
+  /// period has passed, which clears the requests' text and the suggestions'
+  /// quotes. The notes, kept on the transcript context, stay until someone
+  /// deletes that context.
   transcriptDeletedAt          DateTime?
+  /// The copies outside Fabric's database that a member's delete could not
+  /// confirm were removed (`bridge`, `meeting_bot`, `search_index`). Empty
+  /// when the last delete removed them all, or before any delete. A delete
+  /// with any left is not complete; deleting again retries them.
+  deletionPending              String[]                    @default([])
   /// When the meeting's internal invitees were told its notes are ready, in
   /// Fabric and by email. Claimed once.
   notesNotifiedAt              DateTime?
@@ -10351,6 +10393,7 @@ enum PublishingTopicPostType {
   LINKEDIN_POST
   WEBINAR_SCRIPT
   NEWSLETTER_BLURB
+  VIDEO_WALKTHROUGH_SCRIPT
 }
 
 // Custom Kanban columns per project
@@ -10652,6 +10695,7 @@ model UserStory {
   versions                FeatureVersion[]
   qaAnalysisVersions      QaAnalysisVersion[]
   codingRuns              CodingRun[]
+  implementationCandidates StoryImplementationCandidate[]
   kanbanQueue             KanbanQueue[]
   comments                UserStoryComment[]
   tags                    StoryTag[]
@@ -10715,6 +10759,7 @@ model UserStory {
   // primary guarantee; this constraint guards against bugs in the allocator or
   // out-of-band data writes.
   @@unique([projectId, identifier])
+  @@unique([id, projectId])
   @@index([projectId])
   @@index([statusId])
   @@index([createdById])
@@ -11074,6 +11119,32 @@ model StoryRoutingEmbedding {
 
   @@index([projectId])
   @@map("story_routing_embedding")
+}
+
+model StoryImplementationCandidate {
+  id                      String   @id @default(cuid())
+  projectId               String
+  storyId                 String   @unique
+  codingRunId             String
+  integrationId           String
+  repositoryOwner         String
+  repositoryName          String
+  integrationBranch       String
+  pullRequestNumber       Int
+  pullRequestUrl          String
+  mergeCommitSha          String
+  mergedAt                DateTime
+  scopeHash               String
+  scopeEditedAt           DateTime
+  dismissedAt             DateTime?
+  createdAt               DateTime @default(now())
+  updatedAt               DateTime @updatedAt
+
+  project Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  story   UserStory @relation(fields: [storyId, projectId], references: [id, projectId], onDelete: Cascade)
+
+  @@index([projectId, dismissedAt])
+  @@map("story_implementation_candidate")
 }
 
 model FeatureVersion {
@@ -11831,6 +11902,8 @@ model PublishingTopic {
   /// as many words that this column does not, which makes it a contract rather
   /// than a current fact. No generation select lists it — keep it that way.
   notes                   String?                   @db.Text
+  /// Topic asset review records. Source bytes stay in their owning project surface.
+  supportingAssets        Json                      @default("[]")
   status                  PublishingTopicStatus     @default(SUGGESTION)
   origin                  PublishingTopicOrigin
   createdById             String? // creating user (manual topics)
@@ -16410,6 +16483,7 @@ enum WorkflowIntegrationProvider {
   DATABRICKS_PLATFORM
   DATABRICKS_SQL
   DATABRICKS_VECTOR_SEARCH
+  DROPBOX
   FAL
   FIRECRAWL
   FRESHSERVICE
@@ -20665,6 +20739,10 @@ model DataConnection {
   status       DataConnectionStatus   @default(PENDING)
   credentialId String?
 
+  // Keep the reference after a sign-in is deleted so reads refuse the binding.
+  boundWorkflowIntegrationId String?
+  boundProviderAccountId     String?
+
   // External workspace/instance identification (allows multiple per provider)
   externalWorkspaceId   String? // Workspace ID from the provider (e.g., Notion workspace ID)
   externalWorkspaceName String? // Human-readable workspace name
@@ -20703,6 +20781,7 @@ model DataConnection {
   @@index([status])
   @@index([createdBy])
   @@index([credentialId])
+  @@index([boundWorkflowIntegrationId])
   @@map("data_connection")
 }
 
@@ -20738,6 +20817,7 @@ enum CredentialProvider {
   GITHUB
   GITLAB
   AZURE_DEVOPS
+  BITBUCKET
   ATLASSIAN
   SLACK
   MICROSOFT
@@ -21709,6 +21789,9 @@ model CodingRun {
   pullRequestBranch String?
   // Set by the Daily Brief GitHub collector when the PR is observed merged (Slice 8 "shipped" evidence)
   mergedAt          DateTime?
+  // Whole-story IMPLEMENT scope captured at run creation. Legacy/task/spike
+  // runs have no scope proof and cannot create implementation candidates.
+  implementationScopeHash String?
 
   // Spike runs (Slice 3): question, throwaway branch, artifacts, and what a human decided
   kind          CodingRunKind @default(IMPLEMENT)
@@ -22807,6 +22890,7 @@ enum RepositoryProvider {
   GITHUB
   GITLAB
   AZURE_DEVOPS
+  BITBUCKET
 }
 
 enum RepositoryAuthMethod {
@@ -22840,6 +22924,7 @@ model ProjectRepositoryIntegration {
   repositoryName       String
   defaultBranch        String   @default("main")
   roleTag              String? // Role tag/label (e.g., "Legacy", "New", "V1 Reference")
+  description          String? // What the repository is, for the AI (≤200 chars)
   // Whether AI code search (live or RAG, per the project's codeSearchMode)
   // reads and indexes this repository.
   includedInCodeSearch Boolean  @default(true)
@@ -22909,6 +22994,7 @@ model ProjectRepositoryIntegration {
   @@unique([id, projectId])
   @@unique([projectId, provider, repositoryOwner, repositoryName])
   @@index([projectId])
+  // Partial unique index: project_repository_integration_projectId_roleTag_ci_uq on ("projectId", lower("roleTag")) WHERE "roleTag" IS NOT NULL.
   @@index([status])
   @@index([repositoryUrl])
   @@index([credentialId])
@@ -23565,6 +23651,30 @@ model FeatureFlagOverride {
   @@map("feature_flag_override")
 }
 
+/// Instance-wide lifecycle information for a registered feature flag.
+/// Reset can delete the override without deleting the cleanup policy.
+model FeatureFlagLifecycle {
+  key                String    @id
+  enabledSince       DateTime?
+  doNotAutoRemove    Boolean   @default(false)
+  exemptionClearedAt DateTime?
+  cleanupPromptedAt  DateTime?
+
+  @@map("feature_flag_lifecycle")
+}
+
+/// Deployment-wide operator policy. CHECK constraints restrict id and retentionDays.
+/// RLS-exempt like FeatureFlagOverride because this table has no tenant owner.
+model FeatureFlagRetentionPolicy {
+  id            String   @id @default("deployment")
+  retentionDays Int      @default(60)
+  revision      Int      @default(0)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@map("feature_flag_retention_policy")
+}
+
 /// Per-organization override of a registry feature flag. Sits ABOVE
 /// FeatureFlagOverride in the resolution chain (org > global > env > default).
 ///
@@ -23585,6 +23695,8 @@ model OrganizationFeatureFlagOverride {
   /// false is meaningful: it excludes this organization from a globally
   /// enabled flag. Absence of a row means "inherit", which is different.
   enabled        Boolean
+  /// Observed start of the current explicit on interval. Older history is unknown.
+  enabledSince   DateTime?
   updatedAt      DateTime     @updatedAt
   /// user.id of the instance admin who last flipped this flag for this org.
   updatedBy      String

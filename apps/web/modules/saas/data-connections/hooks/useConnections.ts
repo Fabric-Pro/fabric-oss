@@ -19,6 +19,7 @@ import type {
 interface UseConnectionsOptions {
 	provider?: DataConnectionProvider;
 	status?: DataConnectionStatus;
+	enabled?: boolean;
 }
 
 export function useConnections(options: UseConnectionsOptions = {}) {
@@ -39,6 +40,7 @@ export function useConnections(options: UseConnectionsOptions = {}) {
 			});
 			return result.connections;
 		},
+		enabled: options.enabled,
 		refetchOnMount: "always",
 	});
 }

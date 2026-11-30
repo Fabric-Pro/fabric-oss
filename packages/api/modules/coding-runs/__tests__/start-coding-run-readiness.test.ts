@@ -6,6 +6,7 @@
  */
 
 import { ORPCError } from "@orpc/client";
+import { implementationScopeHash } from "@repo/database/src/implementation-scope";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const {
@@ -128,6 +129,9 @@ const storyRow = {
 	id: "story-1",
 	identifier: "F-001",
 	title: "Export report",
+	description: "Export the current report",
+	acceptanceCriteria: "The export contains the current rows",
+	kind: "FEATURE",
 	tasks: [],
 	project: {
 		name: "Project",
@@ -308,6 +312,13 @@ describe("startCodingRun — happy path", () => {
 		expect(result.workflowId).toBe("coding-run-run-1");
 		expect(result.status).toBe("started");
 		expect(mockDb.codingRun.create).toHaveBeenCalledTimes(1);
+		expect(mockDb.codingRun.create).toHaveBeenCalledWith(
+			expect.objectContaining({
+				data: expect.objectContaining({
+					implementationScopeHash: implementationScopeHash(storyRow),
+				}),
+			}),
+		);
 		expect(workflowStart).toHaveBeenCalledTimes(1);
 		expect(workflowStart).toHaveBeenCalledWith(
 			"codingRunWorkflow",

@@ -9,7 +9,8 @@
  *
  * A duration only ever comes from evidence that carries a time span: a meeting
  * the meeting agent joined, or a Teams meeting in the member's own calendar
- * that they organized, accepted or marked tentative. A suggestion built only from single
+ * that they did not decline. Either is how long the meeting ran, not how long
+ * the member was in it, which they confirm. A suggestion built only from single
  * instants (an edit, a recorded result, a pull request push, a test run they
  * started, whose length is the machine's runtime) has no duration, and the
  * member enters one.
@@ -248,6 +249,34 @@ export function activityForEvidenceKind(kind: TimeEvidenceKind): TimeActivity {
 	}
 }
 
+/**
+ * Where a meeting's length comes from: the member's calendar (the scheduled
+ * span) or the meeting agent (how long it was in the meeting). Neither is how
+ * long the member attended. Null for evidence that is not a meeting.
+ */
+export type MeetingLengthSource = "CALENDAR" | "AGENT";
+
+export function meetingLengthSource(
+	kind: TimeEvidenceKind,
+): MeetingLengthSource | null {
+	switch (kind) {
+		case "CALENDAR_EVENT":
+			return "CALENDAR";
+		case "MEETING_SESSION":
+			return "AGENT";
+		case "TEST_RUN":
+		case "TEST_RESULT":
+		case "TEST_CASE_ACTIVITY":
+		case "FEATURE_EDIT":
+		case "PULL_REQUEST":
+			return null;
+		default: {
+			const unreachable: never = kind;
+			throw new Error(`Unhandled evidence kind: ${String(unreachable)}`);
+		}
+	}
+}
+
 /** One piece of a member's own activity, as the collectors read it. */
 export interface TimeEvidence {
 	kind: TimeEvidenceKind;
@@ -263,12 +292,12 @@ export interface TimeEvidence {
 }
 
 /** The evidence one suggestion is built from, with its time. */
-export interface TimeEvidenceGroup {
+export interface TimeEvidenceGroup<T extends TimeEvidence = TimeEvidence> {
 	workDate: string;
 	projectId: string;
 	storyId: string | null;
 	activity: TimeActivity;
-	evidence: TimeEvidence[];
+	evidence: T[];
 	/** Null when no evidence carried a span, or none of it is left to log. */
 	durationMinutes: number | null;
 	/** Set only when what is left is one unbroken span. */
@@ -328,20 +357,18 @@ function evidenceSpan(evidence: TimeEvidence): TimeInterval | null {
  * work item). Instants have no position in the day, so that entry is what
  * represents them, whether it was saved with times or a duration only.
  */
-export function groupTimeEvidence(params: {
-	evidence: readonly TimeEvidence[];
+export function groupTimeEvidence<T extends TimeEvidence>(params: {
+	evidence: readonly T[];
 	timeZone: string;
 	loggedIntervals: readonly TimeInterval[];
 	loggedEntries: readonly LoggedTimeEntry[];
-}): TimeEvidenceGroup[] {
+}): TimeEvidenceGroup<T>[] {
 	const groups = new Map<
 		string,
 		Pick<
-			TimeEvidenceGroup,
-			"workDate" | "projectId" | "storyId" | "activity"
-		> & {
-			evidence: TimeEvidence[];
-		}
+			TimeEvidenceGroup<T>,
+			"workDate" | "projectId" | "storyId" | "activity" | "evidence"
+		>
 	>();
 	for (const evidence of params.evidence) {
 		const workDate = localDateOf(evidence.occurredAt, params.timeZone);
@@ -367,7 +394,7 @@ export function groupTimeEvidence(params: {
 	}
 
 	const logged = mergeIntervals(params.loggedIntervals);
-	const result: TimeEvidenceGroup[] = [];
+	const result: TimeEvidenceGroup<T>[] = [];
 	for (const group of groups.values()) {
 		const day: TimeInterval = {
 			startAt: zonedMidnight(group.workDate, params.timeZone),

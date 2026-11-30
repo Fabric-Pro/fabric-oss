@@ -270,13 +270,13 @@ describe("fabric_page_read_connected", () => {
 		expect(mocks.readConnectedTool).not.toHaveBeenCalled();
 	});
 
-	it("sends no arguments when the page gives none that are an object", async () => {
+	it("defaults omitted or null arguments and rejects other non-objects", async () => {
 		mocks.getAccessibleFrameById.mockResolvedValue(
 			pageRecord({ runtimeTools: ["connected:github/list_issues"] }),
 		);
 		mocks.readConnectedTool.mockResolvedValue({ content: [] });
 
-		for (const bad of [undefined, null, "x", ["a"]]) {
+		for (const bad of [undefined, null]) {
 			mocks.readConnectedTool.mockClear();
 			await executePlatformTool(
 				"fabric_page_read_connected",
@@ -287,6 +287,21 @@ describe("fabric_page_read_connected", () => {
 			expect(mocks.readConnectedTool.mock.calls[0][0].args).toEqual({});
 		}
 	});
+
+	it.each(["x", ["a"]].map((args) => ({ args })))(
+		"refuses non-object connected arguments ($args)",
+		async ({ args: bad }) => {
+			const result = await executePlatformTool(
+				"fabric_page_read_connected",
+				{ ...args, args: bad },
+				session,
+			);
+			expect(payload(result).error).toMatch(
+				/Invalid arguments:.*args must be object/,
+			);
+			expect(mocks.readConnectedTool).not.toHaveBeenCalled();
+		},
+	);
 
 	it("asks for a provider and a tool", async () => {
 		const result = await executePlatformTool(
@@ -412,7 +427,6 @@ describe("fabric_list_frame_versions", () => {
 			[0, 1],
 			[9_999, 200],
 			[undefined, 50],
-			["7", 50],
 		] as const) {
 			mocks.getFrameEditHistory.mockClear();
 
@@ -427,6 +441,16 @@ describe("fabric_list_frame_versions", () => {
 				expected,
 			);
 		}
+	});
+
+	it("refuses a string limit before reading frame history", async () => {
+		const result = await executePlatformTool(
+			"fabric_list_frame_versions",
+			{ frameId: "example-frame", limit: "7" },
+			session,
+		);
+		expect(payload(result).error).toMatch(/Invalid arguments:.*limit/);
+		expect(mocks.getFrameEditHistory).not.toHaveBeenCalled();
 	});
 
 	it("answers not found, and reads no history, for a page the caller cannot open", async () => {

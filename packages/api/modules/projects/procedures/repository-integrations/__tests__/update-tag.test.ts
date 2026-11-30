@@ -280,6 +280,40 @@ describe("updateRepoIntegrationTagProcedure", () => {
 		);
 	});
 
+	it("returns CONFLICT with the holder named when update hits P2002 in a race", async () => {
+		const handler = await loadHandler();
+		mockGetProjectRepoIntegration.mockResolvedValue(
+			makeIntegration({ roleTag: "New" }),
+		);
+		mockIntegrationFindFirst
+			.mockResolvedValueOnce(null)
+			.mockResolvedValueOnce({
+				id: "int-2",
+				repositoryOwner: "example-org",
+				repositoryName: "other-repo",
+			});
+		mockIntegrationUpdate.mockRejectedValue(
+			Object.assign(new Error("Unique constraint failed"), {
+				code: "P2002",
+			}),
+		);
+
+		await expect(
+			handler({
+				input: {
+					projectId: "p1",
+					integrationId: "int-1",
+					roleTag: "Legacy",
+				},
+				context: { user: dummyUser, session: dummySession },
+			}),
+		).rejects.toMatchObject({
+			code: "CONFLICT",
+			message:
+				'The role tag "Legacy" is already assigned to example-org/other-repo',
+		});
+	});
+
 	describe("roleTag input schema regex & length validation", () => {
 		it("accepts valid alphanumeric, hyphens, underscores, dots, slashes, and spaces", async () => {
 			await loadHandler();

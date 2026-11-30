@@ -8,8 +8,10 @@ import {
 	type TranscriptFolderDrivePath,
 } from "@repo/database";
 import {
+	browseDropboxRoot,
 	browseGoogleDrivePlaces,
 	type DocumentFolderConnection,
+	DROPBOX_ITEM_ID,
 } from "@repo/integrations/document-folders";
 import type {
 	DriveItemDetailsResult,
@@ -30,6 +32,10 @@ import {
 } from "../../lib/folder-connect-refusal";
 import {
 	callGraph,
+	dropbox,
+	dropboxNotConnected,
+	dropboxReader,
+	dropboxUnreachable,
 	folderNotFound,
 	folderResource,
 	folderSourceInput,
@@ -43,6 +49,7 @@ import {
 	loadEnabledProject,
 	microsoftNotConnected,
 	projectInput,
+	readDropbox,
 	readGoogleDrive,
 	readGraph,
 	recordSyncNotStarted,
@@ -284,6 +291,93 @@ async function googlePlaceOf(
 }
 
 /**
+ * Where a chosen Dropbox folder is, read as the caller: which proves they can
+ * open it now, as the sync will. `driveId` must be the caller's current root
+ * namespace, the one every read of the folder is resolved against, and the
+ * folder is named by its Dropbox id. Its name, path and web address come from
+ * Dropbox; the path alone decides overlap, so no ancestor ids are kept.
+ *
+ * The root is not connectable, and neither is a folder Dropbox reports
+ * without a path, unless a stored path is being kept on a reconnect.
+ *
+ * `rootDriveId` reads the caller's root namespace, once per request: it is
+ * asked for only after the folder's id passes, so an id that is not a
+ * Dropbox id is refused before any Dropbox read.
+ */
+async function dropboxPlaceOf(
+	reader: DocumentFolderConnection,
+	rootDriveId: () => Promise<string>,
+	choice: { driveId: string; itemId: string },
+	stored?: { drivePath: string | null; webUrl: string | null },
+): Promise<FolderPlace> {
+	const unreadable = () =>
+		new ORPCError("BAD_REQUEST", {
+			message:
+				"You cannot open this folder in Dropbox. It may have been moved or deleted, or it is not in your Dropbox.",
+			data: {
+				code: "DROPBOX_FOLDER_UNREADABLE",
+				driveId: choice.driveId,
+				itemId: choice.itemId,
+			},
+		});
+	if (!DROPBOX_ITEM_ID.test(choice.itemId)) {
+		throw unreadable();
+	}
+	if ((await rootDriveId()) !== choice.driveId) {
+		throw unreadable();
+	}
+	const found = await readDropbox("folder details", () =>
+		dropbox().getItemDetails(reader, {
+			driveId: choice.driveId,
+			itemId: choice.itemId,
+		}),
+	);
+	if (found.status === "failed") {
+		if (found.httpStatus === 401) {
+			throw dropboxNotConnected();
+		}
+		if (found.httpStatus === 429 || found.httpStatus >= 500) {
+			throw dropboxUnreachable();
+		}
+		throw unreadable();
+	}
+	const item = found.item;
+	const drivePath = item.drivePath ?? stored?.drivePath ?? null;
+	const path = drivePath?.trim();
+	if (!item.isFolder || !path || path === "/") {
+		throw unreadable();
+	}
+	return {
+		provider: "dropbox",
+		driveId: choice.driveId,
+		itemId: item.id,
+		webUrl: item.webUrl ?? stored?.webUrl ?? null,
+		drivePath,
+		ancestorIds: [],
+		name: item.name,
+		siteId: null,
+		siteName: null,
+		libraryName: null,
+	};
+}
+
+/**
+ * The caller's Dropbox root namespace id, read the first time it is asked
+ * for and reused for the rest of the request.
+ */
+function dropboxRootOnce(
+	reader: DocumentFolderConnection,
+): () => Promise<string> {
+	let root: Promise<string> | undefined;
+	return () => {
+		root ??= readDropbox("root", () => browseDropboxRoot(reader)).then(
+			(found) => found.driveId,
+		);
+		return root;
+	};
+}
+
+/**
  * The drive paths of the project's connected transcript folders in the given
  * drives, which only Graph knows, so the overlap refusal can compare them. A
  * transcript folder gone from its drive overlaps nothing; one that cannot be
@@ -336,7 +430,7 @@ interface ConnectRequest {
 	folders: DocumentFolderSelection[];
 	/**
 	 * The paths of connected transcript folders in the folders' drives.
-	 * Empty for Google Drive: transcript folders are OneDrive only.
+	 * Empty for Google Drive and Dropbox: transcript folders are OneDrive only.
 	 */
 	transcriptPaths: TranscriptFolderDrivePath[];
 	context: Parameters<typeof recordAuditFromRequest>[0];
@@ -408,9 +502,9 @@ export const connectDocumentFoldersProcedure = tenantProtectedProcedure
 		path: "/projects/{projectId}/document-folders/connect",
 		tags: TAGS,
 		summary:
-			"Connect OneDrive, SharePoint or Google Drive document folders",
+			"Connect OneDrive, SharePoint, Google Drive or Dropbox document folders",
 		description:
-			"Connects folders to a project, each with an optional description. Their supported files, subfolders included, are imported as project context and kept in step with the drive, read with the caller's own Microsoft (the default) or Google Drive connection. A folder that is, holds or lies inside another connected folder is refused.",
+			"Connects folders to a project, each with an optional description. Their supported files, subfolders included, are imported as project context and kept in step with the drive, read with the caller's own Microsoft (the default), Google Drive or Dropbox connection. A folder that is, holds or lies inside another connected folder is refused.",
 	})
 	.input(
 		projectInput.extend({
@@ -446,6 +540,16 @@ export const connectDocumentFoldersProcedure = tenantProtectedProcedure
 			);
 			for (const choice of input.folders) {
 				const place = await googlePlaceOf(reader, choice);
+				folders.push(withDescription(place, choice));
+			}
+		} else if (input.provider === "dropbox") {
+			const reader = await dropboxReader(
+				context.user.id,
+				project.organizationId,
+			);
+			const rootDriveId = dropboxRootOnce(reader);
+			for (const choice of input.folders) {
+				const place = await dropboxPlaceOf(reader, rootDriveId, choice);
 				folders.push(withDescription(place, choice));
 			}
 		} else {
@@ -489,7 +593,7 @@ export const reconnectDocumentFolderProcedure = tenantProtectedProcedure
 		tags: TAGS,
 		summary: "Reconnect a document folder",
 		description:
-			"Makes the caller the folder's reader: it is read with their own Microsoft or Google Drive connection from then on, and its imported files become theirs. Its description stays. A Google Drive folder the caller cannot open is refused, and its reader stays.",
+			"Makes the caller the folder's reader: it is read with their own Microsoft, Google Drive or Dropbox connection from then on, and its imported files become theirs. Its description stays. A Google Drive or Dropbox folder the caller cannot open is refused, and its reader stays.",
 	})
 	.input(projectInput.extend({ folderId: z.string().min(1) }))
 	.handler(async ({ input, context }) => {
@@ -509,6 +613,7 @@ export const reconnectDocumentFolderProcedure = tenantProtectedProcedure
 				siteName: true,
 				drivePath: true,
 				ancestorIds: true,
+				webUrl: true,
 			},
 		});
 		if (!stored) {
@@ -533,6 +638,22 @@ export const reconnectDocumentFolderProcedure = tenantProtectedProcedure
 					driveId: stored.driveId,
 					itemId: stored.itemId,
 				},
+			];
+		} else if (stored.provider === "dropbox") {
+			const reader = await dropboxReader(
+				context.user.id,
+				project.organizationId,
+			);
+			// Refused here when the caller's root is not the folder's, or they
+			// cannot open it, before the reader changes.
+			const place = await dropboxPlaceOf(
+				reader,
+				dropboxRootOnce(reader),
+				stored,
+				stored,
+			);
+			folders = [
+				{ ...place, driveId: stored.driveId, itemId: stored.itemId },
 			];
 		} else {
 			const caller = await graphCaller(

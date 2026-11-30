@@ -511,21 +511,29 @@ export const startConsolidationProcedure = tenantProtectedProcedure
 			);
 		}
 		const repository = created.repository;
-		const target = await createProjectRepoIntegration({
-			projectId: input.projectId,
-			provider: "GITHUB",
-			repositoryUrl: repository.url,
-			repositoryOwner: repository.owner,
-			repositoryName: repository.name,
-			defaultBranch: repository.defaultBranch,
-			roleTag: "AI instructions",
-			...(signedIn
-				? await signedInCredential(context.user.id, organizationId)
-				: {
-						authMethod: "PAT" as const,
-						encryptedPat: encryptApiKey(token),
-					}),
-			configuredByUserId: context.user.id,
+		const createTarget = async (tag: string | null) =>
+			createProjectRepoIntegration({
+				projectId: input.projectId,
+				provider: "GITHUB",
+				repositoryUrl: repository.url,
+				repositoryOwner: repository.owner,
+				repositoryName: repository.name,
+				defaultBranch: repository.defaultBranch,
+				roleTag: tag,
+				...(signedIn
+					? await signedInCredential(context.user.id, organizationId)
+					: {
+							authMethod: "PAT" as const,
+							encryptedPat: encryptApiKey(token),
+						}),
+				configuredByUserId: context.user.id,
+			});
+		// The tag is only a label: if another repository already holds it, connect untagged.
+		const target = await createTarget("AI instructions").catch((err) => {
+			if ((err as { code?: string })?.code === "P2002") {
+				return createTarget(null);
+			}
+			throw err;
 		});
 		const run = await createInstructionConsolidation({
 			projectId: input.projectId,

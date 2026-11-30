@@ -2,6 +2,7 @@ export const CREDENTIAL_PROVIDER_LABELS = {
 	GITHUB: "GitHub",
 	GITLAB: "GitLab",
 	AZURE_DEVOPS: "Azure DevOps",
+	BITBUCKET: "Bitbucket",
 	ATLASSIAN: "Atlassian",
 	SLACK: "Slack",
 	MICROSOFT: "Microsoft",

@@ -31,7 +31,7 @@ import {
 	Trash2Icon,
 } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { toast } from "sonner";
 import { orpcClient } from "../../../../shared/lib/orpc-client";
 import { STORY_KIND_LABELS, storyKindNoun } from "../../lib/roadmap-filters";
@@ -42,6 +42,7 @@ import { isConvertKindBlockedByDefer } from "./lib/convert-kind-availability";
 import { useAiReassessEligibility } from "./priority/useAiReassessEligibility";
 import { useAiReprioritizeStory } from "./priority/useAiReprioritizeStory";
 import { StoryKindRegenerationBadge } from "./StoryKindRegenerationBadge";
+import { StoryQuickPreview } from "./StoryQuickPreview";
 import {
 	useInvalidateStoryAfterRegeneration,
 	useStoryKindRegeneration,
@@ -79,6 +80,7 @@ export function StoryActionsMenu({
 }) {
 	const queryClient = useQueryClient();
 	const tConvert = useTranslations("projects.stories.convertKind");
+	const quickPreviewId = useId();
 	const isClosed = story.draftingStage === "CLOSED";
 	const convertBlockedByDefer = isConvertKindBlockedByDefer(story);
 	const targetKind: "BUG" | "FEATURE" =
@@ -279,7 +281,17 @@ export function StoryActionsMenu({
 					</TooltipTrigger>
 					<TooltipContent>More actions</TooltipContent>
 				</Tooltip>
-				<DropdownMenuContent align={align}>
+				<DropdownMenuContent
+					align={align}
+					aria-describedby={quickPreviewId}
+				>
+					<StoryQuickPreview
+						id={quickPreviewId}
+						story={story}
+						projectId={projectId}
+						organizationId={organizationId ?? null}
+					/>
+					<DropdownMenuSeparator />
 					{onOpenDetails && (
 						<DropdownMenuItem
 							onClick={() => onOpenDetails(story.id)}

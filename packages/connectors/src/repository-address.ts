@@ -26,6 +26,18 @@ export function azureDevOpsHeaders(input: {
 	};
 }
 
+/** Bitbucket Cloud only; tokens never reach another host. */
+export const BITBUCKET_API_BASE = "https://api.bitbucket.org/2.0";
+export function bitbucketHeaders(input: {
+	email: string;
+	token: string;
+}): Record<string, string> {
+	return {
+		Authorization: `Basic ${Buffer.from(`${input.email}:${input.token}`).toString("base64")}`,
+		Accept: "application/json",
+	};
+}
+
 export function parseAdoRepositoryUrl(repositoryUrl: string): {
 	organization: string;
 	project: string;

@@ -191,27 +191,24 @@ export const listTopicDraftsProcedure = tenantProtectedProcedure
 			),
 		}),
 	)
-	.handler(async ({ input, context }) => {
-		await assertPublishingSuiteFeatureEnabled(input.projectId);
+	.handler(({ input, context }) =>
+		readPublishingTopicDrafts(
+			{ projectId: input.projectId, topicId: input.topicId },
+			context.user.id,
+		),
+	);
 
-		// Scoped by BOTH ids inside the helpers. `input.organizationId` is a
-		// guard the middleware already used, never a scoping key here.
-		//
-		// The markers are the CALLER's, always — the input carries no userId,
-		// so nobody can read when a colleague last opened a draft.
-		const [drafts, readMarkers] = await Promise.all([
-			listTopicDrafts({
-				projectId: input.projectId,
-				topicId: input.topicId,
-			}),
-			getTopicDraftReadMarkers({
-				projectId: input.projectId,
-				topicId: input.topicId,
-				userId: context.user.id,
-			}),
-		]);
-		return { ...drafts, readMarkers };
-	});
+export async function readPublishingTopicDrafts(
+	{ projectId, topicId }: { projectId: string; topicId: string },
+	userId: string,
+) {
+	await assertPublishingSuiteFeatureEnabled(projectId);
+	const [drafts, readMarkers] = await Promise.all([
+		listTopicDrafts({ projectId, topicId }),
+		getTopicDraftReadMarkers({ projectId, topicId, userId }),
+	]);
+	return { ...drafts, readMarkers };
+}
 
 /**
  * Record that the caller has looked at one content type on a topic.

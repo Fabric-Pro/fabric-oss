@@ -64,7 +64,7 @@ describe("fetchCredentialsByIdAndProviderInTenant predicates", () => {
 					// A shared connection — never a personal-only (GitLab) one.
 					{
 						usageScope: "ORGANIZATION_SHARED",
-						NOT: { provider: { in: ["GITLAB"] } },
+						NOT: { provider: { in: ["GITLAB", "DROPBOX"] } },
 					},
 				],
 				NOT: { name: { in: OAUTH_APP_ROW_NAMES } },
@@ -105,7 +105,7 @@ describe("fetchCredentialsByIdAndProviderInTenant predicates", () => {
 			{ userId: "member-b" },
 			{
 				usageScope: "ORGANIZATION_SHARED",
-				NOT: { provider: { in: ["GITLAB"] } },
+				NOT: { provider: { in: ["GITLAB", "DROPBOX"] } },
 			},
 		]);
 	});

@@ -2,9 +2,11 @@
  * BacklogChangeProposal — per-item decisions in the Proposal Inbox.
  *
  * Each unresolved item of a pending proposal can be approved, or moved to
- * Rejected, on its own, from its row or from its detail dialog. Resolved
- * items are locked: they show what happened to them, link to their ticket,
- * leave the selection and offer no further action.
+ * Rejected, on its own, from its row or from its detail dialog, or all of
+ * them at once with Approve all / Reject all; nothing is selected first.
+ * With a PM tool, each item carries its own sync switch, on by default.
+ * Resolved items are locked: they show what happened to them, link to
+ * their ticket, leave Approve all and offer no further action.
  */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -164,13 +166,34 @@ describe("BacklogChangeProposal — per-item actions", () => {
 		).toBeNull();
 	});
 
-	it.each(["BACKLOG", "APPLYING"] as const)(
-		"offers no per-item action on a %s proposal",
+	it("offers no per-item action on a BACKLOG proposal", () => {
+		renderInboxProposal({ proposalStatus: "BACKLOG" });
+		expect(
+			screen.queryByRole("button", { name: "Approve Alpha" }),
+		).toBeNull();
+	});
+
+	it.each(["APPROVED", "APPLYING"] as const)(
+		"offers per-item actions while a %s proposal applies, but no whole-proposal action",
 		(proposalStatus) => {
 			renderInboxProposal({ proposalStatus });
 			expect(
-				screen.queryByRole("button", { name: "Approve Alpha" }),
+				screen.getByRole("button", { name: "Approve Alpha" }),
+			).toBeEnabled();
+			expect(
+				screen.getByRole("button", {
+					name: "Move Charlie to Rejected",
+				}),
+			).toBeEnabled();
+			expect(
+				screen.queryByRole("button", { name: /^Approve all/ }),
 			).toBeNull();
+			expect(
+				screen.queryByRole("button", {
+					name: "Move every open item in this proposal to Rejected proposals",
+				}),
+			).toBeNull();
+			expect(screen.queryByRole("checkbox")).toBeNull();
 		},
 	);
 
@@ -245,11 +268,8 @@ describe("BacklogChangeProposal — per-item actions", () => {
 		).toBeEnabled();
 	});
 
-	it("disables every action while the parent has one in flight", () => {
-		renderInboxProposal(
-			{ actionsBusy: true },
-			{ pendingItemAction: { changeIndex: 0, action: "approve" } },
-		);
+	it("disables every action while the parent has a whole-proposal action in flight", () => {
+		renderInboxProposal({ actionsBusy: true });
 		expect(
 			screen.getByRole("button", { name: "Approve Alpha" }),
 		).toBeDisabled();
@@ -257,8 +277,407 @@ describe("BacklogChangeProposal — per-item actions", () => {
 			screen.getByRole("button", { name: "Move Bravo to Rejected" }),
 		).toBeDisabled();
 		expect(
-			screen.getByRole("button", { name: /Apply Selected/ }),
+			screen.getByRole("button", { name: /^Approve all/ }),
 		).toBeDisabled();
+		expect(
+			screen.getByRole("button", {
+				name: "Move every open item in this proposal to Rejected proposals",
+			}),
+		).toBeDisabled();
+	});
+
+	it("disables only the item whose decision is pending, and the whole-proposal actions", () => {
+		renderInboxProposal(
+			{},
+			{
+				pendingItemActions: [
+					{ changeIndex: 0, action: "approve", state: "running" },
+				],
+			},
+		);
+		expect(
+			screen.getByRole("button", { name: "Approve Alpha" }),
+		).toBeDisabled();
+		expect(
+			screen.getByRole("button", { name: "Move Alpha to Rejected" }),
+		).toBeDisabled();
+		for (const title of ["Bravo", "Charlie"]) {
+			expect(
+				screen.getByRole("button", { name: `Approve ${title}` }),
+			).toBeEnabled();
+			expect(
+				screen.getByRole("button", {
+					name: `Move ${title} to Rejected`,
+				}),
+			).toBeEnabled();
+		}
+		expect(
+			screen.getByRole("button", { name: /^Approve all/ }),
+		).toBeDisabled();
+		expect(
+			screen.getByRole("button", {
+				name: "Move every open item in this proposal to Rejected proposals",
+			}),
+		).toBeDisabled();
+		// A running decision is not queued.
+		expect(
+			screen.queryByText(
+				"Queued: runs when this proposal's current apply finishes.",
+			),
+		).toBeNull();
+	});
+
+	it("says on its row that a decision is queued behind the proposal's apply", () => {
+		renderInboxProposal(
+			{},
+			{
+				pendingItemActions: [
+					{ changeIndex: 0, action: "approve", state: "running" },
+					{ changeIndex: 2, action: "reject", state: "queued" },
+				],
+			},
+		);
+		expect(
+			screen.getAllByText(
+				"Queued: runs when this proposal's current apply finishes.",
+			),
+		).toHaveLength(1);
+		expect(
+			screen.getByRole("button", { name: "Move Charlie to Rejected" }),
+		).toBeDisabled();
+		expect(
+			screen.getByRole("button", { name: "Approve Bravo" }),
+		).toBeEnabled();
+	});
+
+	it("offers no item checkboxes and no Select all: every open item is in play", () => {
+		renderInboxProposal({}, { lockedReasons: locked(1, "applied") });
+		expect(screen.queryByRole("checkbox")).toBeNull();
+		expect(
+			screen.queryByRole("button", { name: /Select all|Deselect all/ }),
+		).toBeNull();
+		expect(
+			screen.queryByRole("button", { name: /Apply Selected/ }),
+		).toBeNull();
+		expect(
+			screen.getByRole("button", {
+				name: "Approve all 2 open items in this proposal",
+			}),
+		).toBeEnabled();
+	});
+});
+
+describe("BacklogChangeProposal — Approve all and Reject all", () => {
+	it("approves every open item ready to be approved, by index", async () => {
+		const user = userEvent.setup();
+		const { onApprove, onApproveItem } = renderInboxProposal(
+			{},
+			{ lockedReasons: locked(1, "applied") },
+		);
+
+		await user.click(
+			screen.getByRole("button", {
+				name: "Approve all 2 open items in this proposal",
+			}),
+		);
+
+		expect(onApproveItem).not.toHaveBeenCalled();
+		expect(onApprove).toHaveBeenCalledOnce();
+		const [submitted, syncToPM, overrides, indexes] = onApprove.mock
+			.calls[0] as [ChangeItem[], boolean, unknown, number[]];
+		expect(submitted.map((c) => c.title.to)).toEqual(["Alpha", "Charlie"]);
+		expect(syncToPM).toBe(false);
+		expect(overrides).toBeUndefined();
+		expect(indexes).toEqual([0, 2]);
+	});
+
+	it("leaves an item whose routing is unfinished in review, and names it", async () => {
+		const user = userEvent.setup();
+		const { onApprove } = renderInboxProposal({
+			changes: [
+				feature("Alpha", {
+					routing: {
+						decision: "create",
+						confidence: 0.9,
+						proposedTitle: "Alpha",
+						alternatives: [],
+					},
+				}),
+				feature("Bravo"),
+			],
+		});
+		await user.click(
+			screen.getByRole("button", { name: "Enrich existing" }),
+		);
+
+		const approveAll = screen.getByRole("button", {
+			name: "Approve all 1 open items in this proposal",
+		});
+		expect(approveAll).toHaveTextContent("Approve all (1)");
+		expect(
+			screen.getByText(
+				'Approve all leaves "Alpha" in review: its row says what it still needs.',
+			),
+		).toBeInTheDocument();
+
+		await user.click(approveAll);
+
+		expect(onApprove).toHaveBeenCalledOnce();
+		const [submitted, , , indexes] = onApprove.mock.calls[0] as [
+			ChangeItem[],
+			boolean,
+			unknown,
+			number[],
+		];
+		expect(submitted.map((c) => c.title.to)).toEqual(["Bravo"]);
+		expect(indexes).toEqual([1]);
+	});
+
+	it("says nothing about Approve all when every open item is ready", () => {
+		renderInboxProposal();
+		expect(screen.queryByText(/^Approve all leaves/)).toBeNull();
+	});
+
+	it("moves the whole pending proposal to Rejected with Reject all", async () => {
+		const user = userEvent.setup();
+		const onBacklog = vi.fn();
+		const onReject = vi.fn();
+		renderInboxProposal({ onBacklog, onReject });
+		expect(
+			screen.queryByRole("button", {
+				name: "Reject all proposed changes",
+			}),
+		).toBeNull();
+
+		await user.click(
+			screen.getByRole("button", {
+				name: "Move every open item in this proposal to Rejected proposals",
+			}),
+		);
+
+		expect(onBacklog).toHaveBeenCalledOnce();
+		expect(onReject).not.toHaveBeenCalled();
+		expect(
+			await screen.findByText("Moved to Rejected"),
+		).toBeInTheDocument();
+	});
+
+	it("keeps the permanent Reject All on a FAILED proposal, with no Reject all to Rejected", async () => {
+		const user = userEvent.setup();
+		const onBacklog = vi.fn();
+		const onReject = vi.fn();
+		renderInboxProposal({ proposalStatus: "FAILED", onBacklog, onReject });
+		expect(
+			screen.queryByRole("button", {
+				name: "Move every open item in this proposal to Rejected proposals",
+			}),
+		).toBeNull();
+
+		await user.click(
+			screen.getByRole("button", { name: "Reject all proposed changes" }),
+		);
+
+		expect(onReject).toHaveBeenCalledOnce();
+		expect(onBacklog).not.toHaveBeenCalled();
+	});
+});
+
+describe("BacklogChangeProposal — each item's PM sync in the inbox", () => {
+	const withPmTool = { hasPMTool: true, pmToolName: "Fizzy" } as const;
+
+	it("offers each open item its own sync switch, on by default, and no whole-proposal checkbox", () => {
+		renderInboxProposal(withPmTool, {
+			lockedReasons: locked(1, "applied"),
+		});
+		for (const title of ["Alpha", "Charlie"]) {
+			expect(
+				screen.getByRole("switch", {
+					name: `Sync ${title} to Fizzy when approved`,
+				}),
+			).toBeChecked();
+		}
+		expect(
+			screen.queryByRole("switch", {
+				name: "Sync Bravo to Fizzy when approved",
+			}),
+		).toBeNull();
+		expect(
+			screen.getByRole("switch", {
+				name: "Sync approved items to Fizzy",
+			}),
+		).toBeChecked();
+		expect(screen.queryByText(/Also sync to/)).toBeNull();
+		expect(screen.queryByRole("checkbox")).toBeNull();
+	});
+
+	it("offers no sync switch without a PM tool", () => {
+		renderInboxProposal();
+		expect(screen.queryByRole("switch")).toBeNull();
+	});
+
+	it("approves an item with PM sync unless its switch is off", async () => {
+		const user = userEvent.setup();
+		const { onApproveItem } = renderInboxProposal(withPmTool);
+
+		await user.click(screen.getByRole("button", { name: "Approve Alpha" }));
+		const [, alphaSyncs, alphaOverrides] = onApproveItem.mock.calls[0] as [
+			ChangeItem,
+			boolean,
+			unknown,
+			number,
+		];
+		expect(alphaSyncs).toBe(true);
+		expect(alphaOverrides).toBeUndefined();
+
+		const bravoSwitch = screen.getByRole("switch", {
+			name: "Sync Bravo to Fizzy when approved",
+		});
+		await user.click(bravoSwitch);
+		expect(bravoSwitch).not.toBeChecked();
+		// The row says it on its switch, not with a second badge.
+		expect(screen.queryByText("PM sync skipped")).toBeNull();
+		await user.click(screen.getByRole("button", { name: "Approve Bravo" }));
+
+		const [change, bravoSyncs, bravoOverrides, index] = onApproveItem.mock
+			.calls[1] as [ChangeItem, boolean, unknown, number];
+		expect(change.title.to).toBe("Bravo");
+		expect(bravoSyncs).toBe(false);
+		expect(bravoOverrides).toEqual({ 0: { skip: true } });
+		expect(index).toBe(1);
+	});
+
+	it("sets every open item with the whole-proposal switch, and Approve all then syncs none", async () => {
+		const user = userEvent.setup();
+		const { onApprove } = renderInboxProposal(withPmTool);
+
+		await user.click(
+			screen.getByRole("switch", {
+				name: "Sync approved items to Fizzy",
+			}),
+		);
+
+		for (const title of ["Alpha", "Bravo", "Charlie"]) {
+			expect(
+				screen.getByRole("switch", {
+					name: `Sync ${title} to Fizzy when approved`,
+				}),
+			).not.toBeChecked();
+		}
+		await user.click(
+			screen.getByRole("button", {
+				name: "Approve all 3 open items in this proposal",
+			}),
+		);
+
+		expect(onApprove).toHaveBeenCalledOnce();
+		const [, syncToPM, overrides, indexes] = onApprove.mock.calls[0] as [
+			ChangeItem[],
+			boolean,
+			unknown,
+			number[],
+		];
+		expect(syncToPM).toBe(false);
+		expect(overrides).toEqual({
+			0: { skip: true },
+			1: { skip: true },
+			2: { skip: true },
+		});
+		expect(indexes).toEqual([0, 1, 2]);
+		expect(
+			await screen.findByText("Approved 3 of 3 proposed changes"),
+		).toBeInTheDocument();
+	});
+
+	it("counts a mixed choice and skips only the items switched off", async () => {
+		const user = userEvent.setup();
+		const { onApprove } = renderInboxProposal(withPmTool);
+
+		await user.click(
+			screen.getByRole("switch", {
+				name: "Sync Bravo to Fizzy when approved",
+			}),
+		);
+
+		const bulk = screen.getByRole("switch", {
+			name: "Sync approved items to Fizzy (2 of 3 items)",
+		});
+		expect(bulk).not.toBeChecked();
+		await user.click(
+			screen.getByRole("button", {
+				name: "Approve all 3 open items in this proposal",
+			}),
+		);
+
+		const [, syncToPM, overrides, indexes] = onApprove.mock.calls[0] as [
+			ChangeItem[],
+			boolean,
+			unknown,
+			number[],
+		];
+		expect(syncToPM).toBe(true);
+		expect(overrides).toEqual({ 1: { skip: true } });
+		expect(indexes).toEqual([0, 1, 2]);
+		expect(
+			await screen.findByText(
+				"Approved 3 of 3 proposed changes (syncing to Fizzy)",
+			),
+		).toBeInTheDocument();
+	});
+
+	it("keys a skipped item by its position among the submitted changes", async () => {
+		const user = userEvent.setup();
+		const { onApprove } = renderInboxProposal(withPmTool, {
+			lockedReasons: locked(0, "applied"),
+		});
+
+		await user.click(
+			screen.getByRole("switch", {
+				name: "Sync Charlie to Fizzy when approved",
+			}),
+		);
+		await user.click(
+			screen.getByRole("button", {
+				name: "Approve all 2 open items in this proposal",
+			}),
+		);
+
+		const [, syncToPM, overrides, indexes] = onApprove.mock.calls[0] as [
+			ChangeItem[],
+			boolean,
+			unknown,
+			number[],
+		];
+		expect(indexes).toEqual([1, 2]);
+		expect(syncToPM).toBe(true);
+		// Charlie is change 2, the second submitted.
+		expect(overrides).toEqual({ 1: { skip: true } });
+	});
+
+	it("turns every item back on with the whole-proposal switch", async () => {
+		const user = userEvent.setup();
+		renderInboxProposal(withPmTool);
+		await user.click(
+			screen.getByRole("switch", {
+				name: "Sync Alpha to Fizzy when approved",
+			}),
+		);
+
+		await user.click(
+			screen.getByRole("switch", {
+				name: "Sync approved items to Fizzy (2 of 3 items)",
+			}),
+		);
+
+		expect(
+			screen.getByRole("switch", {
+				name: "Sync approved items to Fizzy",
+			}),
+		).toBeChecked();
+		expect(
+			screen.getByRole("switch", {
+				name: "Sync Alpha to Fizzy when approved",
+			}),
+		).toBeChecked();
 	});
 });
 
@@ -282,18 +701,18 @@ describe("BacklogChangeProposal — resolved items", () => {
 		expect(link).toHaveAttribute("target", "_blank");
 		expect(link).toHaveAttribute("rel", "noopener noreferrer");
 		expect(
-			screen.getByRole("checkbox", { name: "Alpha (already applied)" }),
-		).toBeDisabled();
+			screen.queryByRole("button", { name: "Approve Alpha" }),
+		).toBeNull();
+		expect(screen.queryByRole("checkbox")).toBeNull();
 	});
 
 	it("shows an item moved to Rejected without a link", () => {
 		renderInboxProposal({}, { lockedReasons: locked(2, "rejected") });
 		expect(screen.getByText("Moved to Rejected")).toBeInTheDocument();
 		expect(
-			screen.getByRole("checkbox", {
-				name: "Charlie (moved to Rejected)",
-			}),
-		).toBeDisabled();
+			screen.queryByRole("button", { name: "Move Charlie to Rejected" }),
+		).toBeNull();
+		expect(screen.queryByRole("checkbox")).toBeNull();
 		expect(
 			screen.queryByRole("link", { name: /Open the ticket for Charlie/ }),
 		).toBeNull();
@@ -310,10 +729,9 @@ describe("BacklogChangeProposal — resolved items", () => {
 		expect(screen.getByText("Restored from Rejected")).toBeInTheDocument();
 		expect(screen.queryByText("Moved to Rejected")).toBeNull();
 		expect(
-			screen.getByRole("checkbox", {
-				name: "Charlie (restored from Rejected)",
-			}),
-		).toBeDisabled();
+			screen.queryByRole("button", { name: "Approve Charlie" }),
+		).toBeNull();
+		expect(screen.queryByRole("checkbox")).toBeNull();
 		expect(
 			screen.getByRole("link", {
 				name: "Open the ticket for Charlie in a new tab",
@@ -353,28 +771,46 @@ describe("BacklogChangeProposal — resolved items", () => {
 		).toBeNull();
 	});
 
-	it("drops an item resolved while open from the selection, keeping its siblings' choices", async () => {
+	it("drops an item resolved while open from Approve all, keeping its siblings' choices", async () => {
 		const user = userEvent.setup();
-		const { rerenderWith } = renderInboxProposal();
-		// The reviewer unchecks Charlie, then approves Alpha on its own.
+		const { rerenderWith } = renderInboxProposal({
+			hasPMTool: true,
+			pmToolName: "Fizzy",
+		});
+		// The reviewer turns off Charlie's sync, then approves Alpha on its own.
 		await user.click(
-			screen.getByRole("checkbox", { name: "Toggle Charlie" }),
+			screen.getByRole("switch", {
+				name: "Sync Charlie to Fizzy when approved",
+			}),
 		);
 		expect(
-			screen.getByRole("button", { name: "Apply Selected (2/3)" }),
+			screen.getByRole("button", {
+				name: "Approve all 3 open items in this proposal",
+			}),
 		).toBeInTheDocument();
 
 		rerenderWith({ lockedReasons: locked(0, "applied") });
 
 		expect(
-			await screen.findByRole("button", { name: "Apply Selected (1/3)" }),
+			await screen.findByRole("button", {
+				name: "Approve all 2 open items in this proposal",
+			}),
 		).toBeInTheDocument();
 		expect(
-			screen.getByRole("checkbox", { name: "Toggle Bravo" }),
+			screen.getByRole("switch", {
+				name: "Sync Bravo to Fizzy when approved",
+			}),
 		).toBeChecked();
 		expect(
-			screen.getByRole("checkbox", { name: "Toggle Charlie" }),
+			screen.getByRole("switch", {
+				name: "Sync Charlie to Fizzy when approved",
+			}),
 		).not.toBeChecked();
+		expect(
+			screen.getByRole("switch", {
+				name: "Sync approved items to Fizzy (1 of 2 items)",
+			}),
+		).toBeInTheDocument();
 	});
 
 	it("moves focus to the next open item's Approve after a keyboard approve", async () => {
@@ -695,23 +1131,37 @@ describe("BacklogChangeProposal — reviewing an update", () => {
 		expect(screen.queryByText("ticketNotFound")).toBeNull();
 	});
 
-	it("counts an update the server would hold back out of Apply Selected's approved changes", async () => {
+	it("leaves an update the server would hold back in review when approving all", async () => {
 		const user = userEvent.setup();
 		const { onApprove } = renderInboxProposal(
 			{ changes: [UPDATE, feature("Echo")] },
 			{ heldBackUpdateIndexes: new Set([0]) },
 		);
+		expect(
+			screen.getByText(
+				'Approve all leaves "Delta" in review: its row says what it still needs.',
+			),
+		).toBeInTheDocument();
 
 		await user.click(
-			screen.getByRole("button", { name: /Apply Selected/ }),
+			screen.getByRole("button", {
+				name: "Approve all 1 open items in this proposal",
+			}),
 		);
 
 		expect(onApprove).toHaveBeenCalledOnce();
+		const [submitted, , , indexes] = onApprove.mock.calls[0] as [
+			ChangeItem[],
+			boolean,
+			unknown,
+			number[],
+		];
+		expect(submitted.map((c) => c.title.to)).toEqual(["Echo"]);
+		expect(indexes).toEqual([1]);
 		expect(
-			await screen.findByText(
-				/Approved 1 of 2 proposed changes\. 1 held back: its target ticket is not in this project\./,
-			),
+			await screen.findByText("Approved 1 of 2 proposed changes"),
 		).toBeInTheDocument();
+		expect(screen.queryByText(/held back/)).toBeNull();
 	});
 
 	it("titles an applied update 'As proposed' and links the ticket's Decision Log", () => {
@@ -804,12 +1254,10 @@ describe("BacklogChangeProposal — routing an item approved on its own", () => 
 		},
 	});
 
-	it("keeps the routing picker usable on an unselected unresolved item", async () => {
-		const user = userEvent.setup();
+	it("keeps the routing picker usable on an unresolved item, with no selection to make", () => {
 		renderInboxProposal({ changes: [ROUTED] });
 
-		await user.click(screen.getByRole("checkbox", { name: "Toggle Echo" }));
-
+		expect(screen.queryByRole("checkbox")).toBeNull();
 		expect(
 			screen.getByRole("button", { name: "Enrich existing" }),
 		).toBeEnabled();

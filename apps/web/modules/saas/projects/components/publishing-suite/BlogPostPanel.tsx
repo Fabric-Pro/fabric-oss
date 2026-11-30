@@ -665,6 +665,11 @@ export function BlogPostPanel({
 						<DraftDownloadDropdown
 							markdown={bodyValue}
 							filename="blog-post"
+							supportingAssetScope={{
+								projectId,
+								topicId,
+								organizationId,
+							}}
 						/>
 					</div>
 					{/* Which AI does what, said where the two meet.

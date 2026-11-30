@@ -47,6 +47,7 @@ function liveSession(overrides: Record<string, unknown> = {}) {
 		projectId: "project-1",
 		organizationId: "org-1",
 		userId: "user-1",
+		mode: "VOICE",
 		toolsReadOnly: true,
 		externalInvitees: false,
 		guestJoinedAt: null,
@@ -92,6 +93,20 @@ function mintRequest(call = 0) {
 }
 
 describe("createParlumeRealtimeSession", () => {
+	it.each(["NOTES", "LISTEN"])(
+		"mints nothing for a %s session, which does not speak at all",
+		async (mode) => {
+			mocks.session.mockResolvedValue(liveSession({ mode }));
+
+			await expect(createParlumeRealtimeSession(input)).resolves.toEqual({
+				engine: "none",
+				reason: "mode",
+			});
+			expect(mocks.fetch).not.toHaveBeenCalled();
+			expect(mocks.deployment).not.toHaveBeenCalled();
+		},
+	);
+
 	it("mints a client secret on the organization's Azure deployment with the whole session", async () => {
 		const result = await createParlumeRealtimeSession(input);
 

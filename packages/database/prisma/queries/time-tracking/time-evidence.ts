@@ -38,16 +38,19 @@
  * own Microsoft 365 calendar, never a connection shared with the organization
  * (`calendar-evidence.ts` holds their database reads):
  *
- *  - CALENDAR_EVENT: a Teams meeting the member organized, accepted or marked
- *    tentative, whose join URL is the series linked to exactly one of the
- *    member's projects, from its start to its end. Only a SHA-256 of the
- *    calendar event id is kept as the source id; the subject, organizer,
- *    attendees and join URL never leave the worker's read.
+ *  - CALENDAR_EVENT: a Teams meeting the member organized or was invited to
+ *    and did not decline, whose join URL is the series linked to exactly one
+ *    of the member's projects, from its start to its end. Only a SHA-256 of
+ *    the calendar event id and the linked series' id are kept; the subject,
+ *    organizer, attendees and join URL never leave the worker's read.
  *  - MEETING_SESSION of a session the agent joined on its own (trigger AUTO):
- *    credited to each member whose calendar shows they organized or accepted
- *    that occurrence, from the agent's join to its end, in place of the
- *    calendar meeting. The member who enabled automatic joining is treated
- *    like everyone else.
+ *    credited to each member whose calendar holds that occurrence, from the
+ *    agent's join to its end, in place of the calendar meeting. The member
+ *    who enabled automatic joining is treated like everyone else.
+ *
+ * A meeting keeps the id of the linked series it belongs to
+ * (`linkedMeetingId`), so the suggestion list can show that series' subject,
+ * which the project's members can already read. Every other kind has none.
  *
  * Document versions are not a source: a `DocumentVersion` row snapshots the
  * content that was live before an edit, so its `changedBy` names the author
@@ -81,6 +84,8 @@ export interface CollectedTimeEvidence {
 	occurredAt: Date;
 	startAt: Date | null;
 	endAt: Date | null;
+	/** The linked Teams series of a meeting; null for everything else. */
+	linkedMeetingId: string | null;
 }
 
 function instant(params: {
@@ -100,6 +105,7 @@ function instant(params: {
 		occurredAt: params.occurredAt,
 		startAt: null,
 		endAt: null,
+		linkedMeetingId: null,
 	};
 }
 
@@ -109,6 +115,7 @@ function span(params: {
 	projectId: string;
 	startAt: Date | null;
 	endAt: Date | null;
+	linkedMeetingId: string | null;
 }): CollectedTimeEvidence[] {
 	if (!params.startAt || !params.endAt) {
 		return [];
@@ -124,6 +131,7 @@ function span(params: {
 			occurredAt: params.startAt,
 			startAt: params.startAt,
 			endAt: params.endAt,
+			linkedMeetingId: params.linkedMeetingId,
 		},
 	];
 }
@@ -201,6 +209,7 @@ export async function collectUnclaimedTimeEvidence(params: {
 				projectId: true,
 				joinedAt: true,
 				endedAt: true,
+				linkedMeetingId: true,
 			},
 			orderBy: { joinedAt: "asc" },
 			take: TIME_EVIDENCE_PER_SOURCE_LIMIT,
@@ -299,6 +308,7 @@ export async function collectUnclaimedTimeEvidence(params: {
 				projectId: meeting.projectId,
 				startAt: meeting.joinedAt,
 				endAt: meeting.endedAt,
+				linkedMeetingId: meeting.linkedMeetingId,
 			}),
 		),
 		...testRuns.flatMap((run) =>

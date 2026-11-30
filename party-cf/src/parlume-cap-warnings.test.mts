@@ -32,7 +32,7 @@ const MINUTE = 60_000;
 const HARD_STOP = 100 * MINUTE;
 const CLOSING = 2 * MINUTE;
 
-function warnings(data = new Map<string, unknown>()) {
+function warnings(data = new Map<string, unknown>(), answers = true) {
 	let now = 0;
 	const notices: string[] = [];
 	const spoken: string[] = [];
@@ -53,6 +53,7 @@ function warnings(data = new Map<string, unknown>()) {
 		onClosing: () => {
 			closings++;
 		},
+		answers: () => answers,
 		log: () => {},
 		now: () => now,
 	});
@@ -103,6 +104,17 @@ test("warns ten and two minutes before the cap, once each, and only then", async
 	);
 	assert.equal(closings(), 1);
 	assert.equal(capWarnings.nextAt(HARD_STOP), null);
+});
+
+test("in a meeting Parlume only takes notes in, the two-minute line promises no answers", async () => {
+	const { capWarnings, notices, at } = warnings(new Map(), false);
+	await capWarnings.load();
+
+	at(HARD_STOP - 2 * MINUTE);
+	await capWarnings.run(HARD_STOP);
+	assert.deepEqual(notices, [
+		"**Leaving in 2 minutes** · This meeting reaches Parlume's four-hour limit, and I leave then.",
+	]);
 });
 
 test("a restarted bridge gives no warning twice", async () => {

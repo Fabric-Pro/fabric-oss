@@ -164,6 +164,17 @@ it("replays a synthetic connector sync recorded before worker-side credential re
 	await replay(workflowType, histories);
 }, 120_000);
 
+it("replays synthetic code indexing recorded before worker-side repository authentication", async () => {
+	const workflowType = "codeIndexingWorkflow";
+	const histories = await loadHistoriesForType(
+		join(__dirname, "__fixtures__", "code-indexing-synthetic-histories"),
+		workflowType,
+		true,
+	);
+	expect(histories).toHaveLength(1);
+	await replay(workflowType, histories);
+}, 120_000);
+
 describe("Replay validation", () => {
 	const typeDirs = listTypeDirs();
 

@@ -146,6 +146,15 @@ export function readProposalChanges(raw: unknown): ChangeItem[] {
 /** Per-change PM-sync override as sent by the review UI. */
 export type PmSyncOverride = { pushAnyway?: boolean; skip?: boolean };
 
+/** Wire shape of `pmSyncOverrides`, keyed by position in the submitted `approvedChanges`. */
+export const pmSyncOverridesSchema = z.record(
+	z.string(),
+	z.object({
+		pushAnyway: z.boolean().optional(),
+		skip: z.boolean().optional(),
+	}),
+);
+
 /**
  * Re-key `pmSyncOverrides` after already-applied changes are filtered out
  * of `approvedChanges`.

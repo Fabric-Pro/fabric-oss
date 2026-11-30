@@ -1,3 +1,7 @@
+import {
+	checkSettingsDestinationProcedure,
+	searchSettingsProcedure,
+} from "./procedures/search-settings";
 import { boardStoriesProcedure } from "./procedures/stories/board-stories";
 import { searchDescriptionsProcedure } from "./procedures/stories/search-descriptions";
 // Backlog analysis procedures
@@ -82,6 +86,7 @@ import { retryFailedProposalProcedure } from "./procedures/backlog/retry-failed-
 import { startAnalysisProcedure } from "./procedures/backlog/start-analysis";
 import { startProposalDraftProcedure } from "./procedures/backlog/start-proposal-draft";
 import { startScopeIntakeProcedure } from "./procedures/backlog/start-scope-intake";
+import { listBitbucketReposProcedure } from "./procedures/bitbucket";
 import { bulkDeleteProjectsProcedure } from "./procedures/bulk-delete-projects";
 import { bulkReviewPendingStateChangesProcedure } from "./procedures/bulk-review-pending-state-changes";
 import { githubPushWebhookProcedure } from "./procedures/code-indexing/github-webhook";
@@ -94,6 +99,10 @@ import { createContextProcedure } from "./procedures/contexts/create-context";
 import { createContextDownloadUrlProcedure } from "./procedures/contexts/create-context-download-url";
 import { createContextUploadUrlProcedure } from "./procedures/contexts/create-context-upload-url";
 import { createContextsBatchDownloadUrlProcedure } from "./procedures/contexts/create-contexts-batch-download-url";
+import {
+	dashboardDraftProcedure,
+	dashboardStatusProcedure,
+} from "./procedures/contexts/dashboard-pilot";
 import { deleteContextProcedure } from "./procedures/contexts/delete-context";
 import { deleteSyncedFileProcedure } from "./procedures/contexts/delete-synced-file";
 import { embedProjectContextsProcedure } from "./procedures/contexts/embed-contexts";
@@ -566,6 +575,10 @@ import {
 	adoptBlogPostDraftProcedure,
 	adoptCaseStudyDraftProcedure,
 	adoptNewsletterBlurbDraftProcedure,
+	adoptWalkthroughScriptDraftProcedure,
+	attachSupportingAssetProcedure,
+	captureSupportingStillProcedure,
+	discoverSupportingAssetsProcedure,
 	adoptStakeholderEmailDraftProcedure,
 	adoptWebinarScriptDraftProcedure,
 	amendTopicQuestionProcedure,
@@ -576,6 +589,11 @@ import {
 	generateCaseStudyProcedure,
 	generateLinkedInPostProcedure,
 	generateNewsletterBlurbProcedure,
+	generateWalkthroughScriptProcedure,
+	listSupportingAssetsProcedure,
+	openSupportingAssetProcedure,
+	referenceSupportingAssetProcedure,
+	reviewSupportingAssetProcedure,
 	generatePlanningAnalysisProcedure,
 	generatePublishingTopicsNowProcedure,
 	generateShortPostProcedure,
@@ -604,6 +622,7 @@ import {
 	saveCaseStudyBodyProcedure,
 	saveLinkedinPostBodyProcedure,
 	saveNewsletterBlurbBodyProcedure,
+	saveWalkthroughScriptBodyProcedure,
 	saveStakeholderEmailBodyProcedure,
 	saveTweetBodyProcedure,
 	saveWebinarScriptBodyProcedure,
@@ -688,6 +707,7 @@ import { reindexRepoIntegrationProcedure } from "./procedures/repository-integra
 import { setRepoIntegrationCredentialProcedure } from "./procedures/repository-integrations/set-credential";
 import { updateRepoIntegrationBranchProcedure } from "./procedures/repository-integrations/update-branch";
 import { updateRepoCodeSearchInclusionProcedure } from "./procedures/repository-integrations/update-code-search-inclusion";
+import { updateRepoIntegrationDescriptionProcedure } from "./procedures/repository-integrations/update-description";
 import { updateRepoIntegrationTagProcedure } from "./procedures/repository-integrations/update-tag";
 import { resolveActiveMentionsProcedure } from "./procedures/resolve-active-mentions";
 import { resolveContentDriftProcedure } from "./procedures/resolve-content-drift";
@@ -785,6 +805,10 @@ import { getStoryRegenerationStatusProcedure } from "./procedures/stories/get-re
 import { getStoryProcedure } from "./procedures/stories/get-story";
 import { linkStoryPmItemProcedure } from "./procedures/stories/link-pm-item";
 import { listDuplicatesProcedure } from "./procedures/stories/list-duplicates";
+import {
+	dismissImplementationCandidateProcedure,
+	listImplementationCandidatesProcedure,
+} from "./procedures/stories/implementation-candidates";
 import { listMeetingReferencesProcedure } from "./procedures/stories/list-meeting-references";
 import { listStoriesProcedure } from "./procedures/stories/list-stories";
 // Feature Maturation V2 — three-tab editor backend (spec 2026-06-09 §12)
@@ -833,6 +857,7 @@ import { resolveStoryPromptProcedure } from "./procedures/stories/resolve-story-
 import { retryPmSyncProcedure } from "./procedures/stories/retry-pm-sync";
 import { retryPmSyncBatchProcedure } from "./procedures/stories/retry-pm-sync-batch";
 import { scanDuplicatesProcedure } from "./procedures/stories/scan-duplicates";
+import { searchChatProcedure } from "./procedures/stories/search-chat";
 import { semanticSearchProcedure } from "./procedures/stories/semantic-search";
 import { setBlockedProcedure } from "./procedures/stories/set-blocked";
 import { setDeliveryTrackProcedure } from "./procedures/stories/set-delivery-track";
@@ -994,6 +1019,8 @@ import { listVersionsProcedure } from "./procedures/versions/list-versions";
 import { restoreVersionProcedure } from "./procedures/versions/restore-version";
 
 export const projectsRouter = {
+	searchSettings: searchSettingsProcedure,
+	checkSettingsDestination: checkSettingsDestinationProcedure,
 	// Project operations
 	list: listProjectsProcedure,
 	get: getProjectProcedure,
@@ -1146,6 +1173,8 @@ export const projectsRouter = {
 	},
 	contexts: {
 		assemble: assembleContextProcedure,
+		dashboardStatus: dashboardStatusProcedure,
+		dashboardDraft: dashboardDraftProcedure,
 		workspaceDocuments: {
 			list: listWorkspaceDocumentLinksProcedure,
 			add: addWorkspaceDocumentLinkProcedure,
@@ -1564,6 +1593,7 @@ export const projectsRouter = {
 		attachPat: attachPatToRepoIntegrationProcedure,
 		setCredential: setRepoIntegrationCredentialProcedure,
 		updateTag: updateRepoIntegrationTagProcedure,
+		updateDescription: updateRepoIntegrationDescriptionProcedure,
 		updateCodeSearchInclusion: updateRepoCodeSearchInclusionProcedure,
 		reindex: reindexRepoIntegrationProcedure,
 		cancelReindex: cancelReindexRepoIntegrationProcedure,
@@ -1603,6 +1633,11 @@ export const projectsRouter = {
 	azureDevOps: {
 		listRepos: listAzureDevOpsReposProcedure,
 		startCodeSetup: startAzureDevOpsCodeSetupProcedure,
+	},
+
+	// Bitbucket
+	bitbucket: {
+		listRepos: listBitbucketReposProcedure,
 	},
 
 	// Epics & Features (Hierarchy)
@@ -2133,6 +2168,16 @@ export const projectsRouter = {
 		generateNewsletterBlurb: generateNewsletterBlurbProcedure,
 		adoptNewsletterBlurbDraft: adoptNewsletterBlurbDraftProcedure,
 		saveNewsletterBlurbBody: saveNewsletterBlurbBodyProcedure,
+		generateWalkthroughScript: generateWalkthroughScriptProcedure,
+		adoptWalkthroughScriptDraft: adoptWalkthroughScriptDraftProcedure,
+		saveWalkthroughScriptBody: saveWalkthroughScriptBodyProcedure,
+		attachSupportingAsset: attachSupportingAssetProcedure,
+		captureSupportingStill: captureSupportingStillProcedure,
+		discoverSupportingAssets: discoverSupportingAssetsProcedure,
+		listSupportingAssets: listSupportingAssetsProcedure,
+		openSupportingAsset: openSupportingAssetProcedure,
+		referenceSupportingAsset: referenceSupportingAssetProcedure,
+		reviewSupportingAsset: reviewSupportingAssetProcedure,
 	},
 
 	// User Stories & Tasks (Kanban)
@@ -2143,12 +2188,17 @@ export const projectsRouter = {
 		// #1902 — meetings whose action items reference this work item (FR5/FR6).
 		listMeetingReferences: listMeetingReferencesProcedure,
 		listDuplicates: listDuplicatesProcedure,
+		listImplementationCandidates: listImplementationCandidatesProcedure,
+		dismissImplementationCandidate: dismissImplementationCandidateProcedure,
 		scanDuplicates: scanDuplicatesProcedure,
 		// Fizzy #2180: the same duplicate-detection engine the feature-proposal
 		// review flow uses, run against one manually typed description before
 		// the roadmap "Add" dialog creates it.
 		checkDuplicate: checkDuplicateProcedure,
 		semanticSearch: semanticSearchProcedure,
+		// The roadmap's AI search thread: matches or one clarifying question
+		// per turn, picked from a bounded candidate list.
+		searchChat: searchChatProcedure,
 		proposeDuplicateMerge: proposeDuplicateMergeProcedure,
 		mergeDuplicate: mergeDuplicateProcedure,
 		dismissDuplicate: dismissDuplicateProcedure,

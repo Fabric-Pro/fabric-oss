@@ -394,6 +394,40 @@ describe("RoadmapFilterToolbar — search input autofill guard", () => {
 	});
 });
 
+describe("RoadmapFilterToolbar — AI search", () => {
+	it("opens the AI search thread with the text typed in the search box", async () => {
+		const user = userEvent.setup();
+		const onOpenAiSearch = vi.fn();
+		renderToolbar({ onOpenAiSearch });
+
+		await user.type(
+			screen.getByLabelText("Search work items"),
+			"  code base  ",
+		);
+		await user.click(
+			screen.getByRole("button", { name: "Search with AI" }),
+		);
+
+		expect(onOpenAiSearch).toHaveBeenCalledWith("code base");
+	});
+
+	it("is a plain button, not a mode toggle", () => {
+		renderToolbar({ onOpenAiSearch: vi.fn() });
+
+		expect(
+			screen.getByRole("button", { name: "Search with AI" }),
+		).not.toHaveAttribute("aria-pressed");
+	});
+
+	it("is absent when the roadmap offers no AI search", () => {
+		renderToolbar();
+
+		expect(
+			screen.queryByRole("button", { name: "Search with AI" }),
+		).not.toBeInTheDocument();
+	});
+});
+
 vi.mock("next-intl", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("next-intl")>();
 	const { default: en } = await import("@repo/i18n/translations/en.json");

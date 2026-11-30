@@ -155,6 +155,7 @@ describe("Parlume stream verification", () => {
 				.digest("hex"),
 			status: "ACTIVE",
 			hardStopAt: new Date("2030-01-01T00:00:00.000Z"),
+			mode: "LISTEN",
 			suggestionsEnabled: true,
 			suggestionAudience: "TEAM",
 		});
@@ -168,12 +169,47 @@ describe("Parlume stream verification", () => {
 
 		expect(await response.json()).toMatchObject({
 			valid: true,
+			mode: "LISTEN",
 			suggestionsEnabled: true,
 			suggestionAudience: "TEAM",
 		});
 		expect(mocks.findUnique).toHaveBeenCalledWith(
 			expect.objectContaining({
 				select: expect.objectContaining({ suggestionAudience: true }),
+			}),
+		);
+	});
+
+	// A bridge that predates modes still stops its suggestion timer.
+	it("tells the bridge a session that only keeps notes has its mode and no suggestions", async () => {
+		mocks.findUnique.mockResolvedValue({
+			id: "s1",
+			providerBotId: "b1",
+			streamTokenDigest: createHash("sha256")
+				.update("a".repeat(32))
+				.digest("hex"),
+			status: "ACTIVE",
+			hardStopAt: new Date("2030-01-01T00:00:00.000Z"),
+			mode: "NOTES",
+			suggestionsEnabled: true,
+			suggestionAudience: "TEAM",
+		});
+
+		const response = await POST(
+			request(
+				{ sessionId: "s1", streamToken: "a".repeat(32), botId: "b1" },
+				"service-secret",
+			),
+		);
+
+		expect(await response.json()).toMatchObject({
+			valid: true,
+			mode: "NOTES",
+			suggestionsEnabled: false,
+		});
+		expect(mocks.findUnique).toHaveBeenCalledWith(
+			expect.objectContaining({
+				select: expect.objectContaining({ mode: true }),
 			}),
 		);
 	});
@@ -203,7 +239,7 @@ describe("Parlume stream verification", () => {
 		expect(body.joinNotice.text).toBe(
 			[
 				"**Fabric Parlume (AI assistant) is in this meeting**",
-				"I transcribe the meeting and write notes. I keep transcripts for 90 days, and notes until someone deletes them.",
+				"I transcribe the meeting and write notes. I keep transcripts for up to 90 days, and notes until someone deletes them.",
 				'To pause me, say or type "Parlume, pause". [Parlume page](https://fabric.example/app/example-org/projects/p1/parlume)',
 			].join("\n"),
 		);

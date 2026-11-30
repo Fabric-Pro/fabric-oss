@@ -5,9 +5,13 @@ import {
 	PARLUME_JOIN_NOTICE_PAUSE,
 	PARLUME_JOIN_NOTICE_TITLE,
 } from "@repo/utils/parlume-join-notice";
+import { parlumeModeAllows } from "@repo/utils/parlume-mode";
 import { ParlumeModePicker } from "@saas/parlume/components/ParlumeModePicker";
+import { ParlumeOperatingModePicker } from "@saas/parlume/components/ParlumeOperatingModePicker";
 import { ParlumeSuggestionAudiencePicker } from "@saas/parlume/components/ParlumeSuggestionAudiencePicker";
 import { ParlumeSuggestionsToggle } from "@saas/parlume/components/ParlumeSuggestionsToggle";
+import { endReasonLabel } from "@saas/parlume/lib/parlume-format";
+import { MONO_LABEL } from "@saas/parlume/lib/parlume-styles";
 import { useSettingsReturnUrl } from "@saas/settings/hooks/use-settings-return-url";
 import { Label } from "@ui/components/label";
 import { Switch } from "@ui/components/switch";
@@ -15,6 +19,7 @@ import { format } from "date-fns";
 import { CircleAlertIcon } from "lucide-react";
 import Link from "next/link";
 import type {
+	ParlumeAttendanceSummary,
 	ParlumeAutoJoinSettings,
 	ParlumeAutoJoinState,
 } from "../hooks/use-meeting-digest";
@@ -51,8 +56,56 @@ export function autoJoinFixLink(
 		: null;
 }
 
+/** Why Parlume did not join a meeting, as the attendance line says it. */
+function notJoinedReason(endReason: string | null): string {
+	switch (endReason) {
+		case null:
+		case "START_FAILED":
+			return "the join request failed";
+		case "SELECTION_WITHDRAWN":
+			return "selection withdrawn before it joined";
+		default: {
+			const label = endReasonLabel(endReason) ?? "";
+			return label.charAt(0).toLowerCase() + label.slice(1);
+		}
+	}
+}
+
+/**
+ * Whether Parlume attended the series' latest meeting it was asked to join.
+ * This is attendance, never the selection: a selected series can show a
+ * meeting Parlume did not get into.
+ */
+export function parlumeAttendanceLine(
+	attempt: ParlumeAttendanceSummary | null,
+): string {
+	if (!attempt) {
+		return "No join attempt yet";
+	}
+	if (attempt.joinedAt) {
+		return `Last meeting: joined ${format(new Date(attempt.joinedAt), "MMM d, yyyy")}`;
+	}
+	switch (attempt.status) {
+		case "PENDING":
+		case "JOINING":
+			return "Last meeting: trying to join";
+		case "ACTIVE":
+		case "FINALIZING":
+		case "LEAVING":
+		case "STOP_FAILED":
+		case "ENDED":
+		case "FAILED":
+			return `Last meeting: did not join — ${notJoinedReason(attempt.endReason)}`;
+		default: {
+			const unreachable: never = attempt.status;
+			return unreachable;
+		}
+	}
+}
+
 const DEFAULT_STATE: ParlumeAutoJoinState = {
 	enabled: false,
+	mode: "NOTES",
 	toolsReadOnly: true,
 	suggestionsEnabled: true,
 	suggestionAudience: "TEAM",
@@ -61,11 +114,14 @@ const DEFAULT_STATE: ParlumeAutoJoinState = {
 	error: null,
 	errorAt: null,
 	syncStopped: false,
+	lastAttempt: null,
 };
 
 /**
- * One linked series' "Parlume joins automatically" switch and, while it is
- * on, the mode, chat-suggestion and suggestion-audience choices its joins use.
+ * One linked series' Parlume selection switch and, while it is selected,
+ * the operating mode, read-only, chat-suggestion and suggestion-audience
+ * choices its joins use. Below it, apart from the selection, whether
+ * Parlume attended the series' latest meeting.
  */
 export function ParlumeAutoJoinControl({
 	linkedMeetingId,
@@ -87,12 +143,16 @@ export function ParlumeAutoJoinControl({
 	const current = state ?? DEFAULT_STATE;
 	const idPrefix = `parlume-auto-join-${linkedMeetingId}`;
 	const switchId = `${idPrefix}-switch`;
+	// The mode is sent only when it is changed: a series being selected
+	// takes Notes only, and one already selected keeps its own.
 	const settings: ParlumeAutoJoinSettings = {
 		enabled: current.enabled,
 		toolsReadOnly: current.toolsReadOnly,
 		suggestionsEnabled: current.suggestionsEnabled,
 		suggestionAudience: current.suggestionAudience,
 	};
+	const answers = parlumeModeAllows(current.mode, "answers");
+	const suggests = parlumeModeAllows(current.mode, "suggestions");
 	const fix = current.error
 		? autoJoinFixLink(current.error, settingsBasePath)
 		: null;
@@ -114,10 +174,10 @@ export function ParlumeAutoJoinControl({
 				/>
 				<div className="space-y-0.5">
 					<Label htmlFor={switchId} className="text-sm font-medium">
-						Parlume joins automatically
+						Select this series for Parlume
 						<span className="sr-only">
 							{" "}
-							for {subject ?? "this meeting"}
+							({subject ?? "this meeting"})
 						</span>
 					</Label>
 					<p
@@ -125,8 +185,8 @@ export function ParlumeAutoJoinControl({
 						className="text-xs text-muted-foreground"
 					>
 						{current.syncStopped
-							? "Syncing is stopped for this series, so Parlume cannot join it automatically. Resume syncing in the project's Settings → Meeting Transcript Sync first."
-							: "Parlume joins each meeting in this series about a minute before it starts, with no invite needed. The organizer may need to admit it from the lobby. When it is admitted, it posts this notice in the meeting chat:"}
+							? "Syncing is stopped for this series, so Parlume cannot try to join it. Resume syncing in the project's Settings → Meeting Transcript Sync first."
+							: "When the series is selected, Parlume tries to join each of its meetings about a minute before it starts, with no invite needed. Selecting it does not mean Parlume attended: the organizer may need to admit it from the lobby. Turn it off to withdraw the selection. When Parlume is admitted, it posts this notice in the meeting chat:"}
 					</p>
 					{!current.syncStopped && (
 						<blockquote className="mt-1.5 space-y-0.5 border-l-2 border-border pl-3 text-xs text-muted-foreground">
@@ -144,26 +204,36 @@ export function ParlumeAutoJoinControl({
 				<div className="space-y-3 sm:pl-12">
 					<p className="text-xs text-muted-foreground">
 						{current.enabledBy
-							? `Turned on by ${current.enabledBy.name}${current.enabledAt ? ` on ${format(new Date(current.enabledAt), "MMM d, yyyy")}` : ""}. Joins use their Teams calendar and their permissions.`
-							: "The person who turned this on no longer has an account. Turn it off and on again to keep it working."}
+							? `Selected by ${current.enabledBy.name}${current.enabledAt ? ` on ${format(new Date(current.enabledAt), "MMM d, yyyy")}` : ""}. Joins use their Teams calendar and their permissions.`
+							: "The person who selected this series no longer has an account. Turn it off and on again to keep it working."}
 					</p>
-					<ParlumeModePicker
-						toolsReadOnly={current.toolsReadOnly}
-						onChange={(toolsReadOnly) =>
-							onChange({ ...settings, toolsReadOnly })
-						}
+					<ParlumeOperatingModePicker
+						mode={current.mode}
+						onChange={(mode) => onChange({ ...settings, mode })}
 						disabled={pending}
 						idPrefix={idPrefix}
 					/>
-					<ParlumeSuggestionsToggle
-						checked={current.suggestionsEnabled}
-						onChange={(suggestionsEnabled) =>
-							onChange({ ...settings, suggestionsEnabled })
-						}
-						disabled={pending}
-						idPrefix={idPrefix}
-					/>
-					{current.suggestionsEnabled && (
+					{answers && (
+						<ParlumeModePicker
+							toolsReadOnly={current.toolsReadOnly}
+							onChange={(toolsReadOnly) =>
+								onChange({ ...settings, toolsReadOnly })
+							}
+							disabled={pending}
+							idPrefix={idPrefix}
+						/>
+					)}
+					{suggests && (
+						<ParlumeSuggestionsToggle
+							checked={current.suggestionsEnabled}
+							onChange={(suggestionsEnabled) =>
+								onChange({ ...settings, suggestionsEnabled })
+							}
+							disabled={pending}
+							idPrefix={idPrefix}
+						/>
+					)}
+					{suggests && current.suggestionsEnabled && (
 						<div className="sm:pl-12">
 							<ParlumeSuggestionAudiencePicker
 								audience={current.suggestionAudience}
@@ -180,6 +250,13 @@ export function ParlumeAutoJoinControl({
 					)}
 				</div>
 			)}
+
+			<div className="space-y-0.5 border-t border-border pt-3">
+				<span className={`block ${MONO_LABEL}`}>Attendance</span>
+				<p className="text-sm" data-testid={`${idPrefix}-attendance`}>
+					{parlumeAttendanceLine(current.lastAttempt)}
+				</p>
+			</div>
 
 			{current.error && (
 				<p className="flex gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm">

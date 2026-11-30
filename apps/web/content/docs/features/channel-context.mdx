@@ -63,12 +63,22 @@ Type in **Search proposals and items** to narrow the lists. Search looks at each
 
 ### Decide one item at a time
 
-A proposal can hold several items. You decide each one on its own, from its row or from its full-detail view:
+A proposal can hold several items. You decide each one on its own, from its row or from its full-detail view. There is nothing to select first:
 
 - **Approve** applies that item now. The other items stay in review.
 - **Move to Rejected** takes the item out of the proposal. It is listed under **Rejected proposals**, where **Restore & Apply** brings it back if you change your mind.
 
+To decide every open item at once, use **Approve all** or **Reject all** below the items. **Approve all** leaves an item that is not ready yet, such as an Enrich item with no target, in review and names it. **Reject all** moves the open items to **Rejected proposals**.
+
 Decided items stay in the proposal, marked with their outcome. The proposal leaves the inbox when no item is left to decide.
+
+You don't have to wait for one decision to finish before the next. Decisions on other proposals start at once. A decision on an item of a proposal that is still being applied shows **Queued** and runs when that apply finishes.
+
+### Sync to your PM tool
+
+When the project has a PM tool connected, each item has a `Sync to {PM tool}` switch, on by default. An approved item is created in Fabric and pushed to the PM tool. Turn the switch off to approve the item in Fabric only. `Sync approved items to {PM tool}`, below the items, turns the switch on or off for every open item at once.
+
+If the push to the PM tool fails for a new ticket, the ticket stays in Fabric. Its sync status shows the failure, and **Retry sync** pushes it again. If the push fails for a change to an existing ticket, the proposal moves to the inbox's **Failed** list, where you can review it and try again.
 
 ### Review an update: Fast or Thorough
 
@@ -81,7 +91,11 @@ The review shows the changes as they apply to the ticket as it is now, so it is 
 
 ### Possible duplicates
 
-When a new item looks like a ticket already on your roadmap, or like another item waiting in the inbox, it shows a **Possible duplicate** note with how similar the two are. The inbox uses the same similarity bar as the roadmap's duplicate detection, and compares two features mainly on their Scope sections. From the note you can:
+When a new item looks like a ticket already on your roadmap, or like another item waiting in the inbox, it shows a **Possible duplicate** note with how similar the two are. The inbox uses the same similarity bar as the roadmap's duplicate detection, and compares two features mainly on their Scope sections.
+
+When the recorded requirements support a choice, **Suggested resolution** identifies the item to keep or the source and destination of a merge. The explanation points to details such as scope and acceptance criteria in the captured proposal text. If you switch item type or review a draft with different text, the duplicate note remains available and the suggestion is hidden. If you want to merge into another pending item, open that item and use its merge action. You can choose any available action.
+
+From the note you can:
 
 - open the matching ticket, or choose **Use as Enrich target** to add this item's content to that ticket instead of creating a new one;
 - open the proposal that holds a matching inbox item, choose **Merge into this proposal** to add that item's content to this one and move it to Rejected, where it shows the item it was merged into, or move that item to Rejected.
@@ -108,7 +122,7 @@ Link recurring **Teams meetings** to a project and Fabric syncs their **transcri
 
 Synced transcripts become part of your project's knowledge, so they're available to [RAG retrieval](/docs/core-concepts/rag) the same way uploaded documents are.
 
-Where your organization uses Parlume, a series linked from the project's Meeting Digest can also have Parlume [join each of its meetings automatically](/docs/features/parlume-meetings#join-a-recurring-meeting-automatically).
+Where your organization uses Parlume, a series linked from the project's Meeting Digest can also be [selected for Parlume](/docs/features/parlume-meetings#select-a-recurring-series), which then tries to join each of its meetings.
 
 <Callout type="info">
 Meeting transcripts require that transcription is enabled and available for the meeting in Microsoft Teams. Channel/chat monitoring and meeting-transcript sync are configured separately, both under **Settings → Knowledge**.

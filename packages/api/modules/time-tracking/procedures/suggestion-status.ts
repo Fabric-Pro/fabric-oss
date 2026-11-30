@@ -36,7 +36,7 @@ export const timeSuggestionStatusProcedure = tenantProtectedProcedure
 		tags: ["Time tracking"],
 		summary: "Get the caller's latest time-suggestion run",
 		description:
-			"The status (GENERATING, DONE or FAILED), the number of suggestions created and the start and finish times of the caller's newest run, or null before their first.",
+			"The status (GENERATING, DONE or FAILED), the number of suggestions created, whether the caller's own Microsoft 365 calendar could not be read, and the start and finish times of the caller's newest run, or null before their first.",
 	})
 	.input(timeSuggestionStatusInputSchema)
 	.handler(async ({ input, context }) => {
@@ -65,6 +65,7 @@ export const timeSuggestionStatusProcedure = tenantProtectedProcedure
 			runId: run.id,
 			status: timedOut ? ("FAILED" as const) : run.status,
 			createdCount: run.createdCount,
+			calendarUnavailable: run.calendarUnavailable,
 			startedAt: run.startedAt.toISOString(),
 			finishedAt: run.finishedAt?.toISOString() ?? null,
 		};

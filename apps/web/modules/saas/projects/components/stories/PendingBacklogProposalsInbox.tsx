@@ -74,6 +74,7 @@ import {
 import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { useDebounceValue } from "usehooks-ts";
 import { SlackIcon } from "../../../workflows/lib/plugins/slack/icon";
 import {
 	buildStoryCleanSpecRoute,
@@ -81,6 +82,10 @@ import {
 } from "../../lib/stories/routes";
 import { BacklogChangeProposal } from "./BacklogChangeProposal";
 import { failureClassToCopy } from "./lib/failure-class-copy";
+import {
+	groupCountLabel,
+	ProposalGroupLoadMore,
+} from "./ProposalGroupLoadMore";
 import {
 	ProposalInboxSearch,
 	ProposalSearchNoMatches,
@@ -104,10 +109,6 @@ import {
 	requestProposalApproval,
 } from "./proposal-inbox-client";
 import {
-	filterProposalsByQuery,
-	type ProposalInboxItem,
-} from "./proposal-inbox-search";
-import {
 	changeCountLabel,
 	deriveProposalItemState,
 	type PendingItemAction,
@@ -124,7 +125,12 @@ import {
 	RecurringErrorSourcePanel,
 } from "./RecurringErrorSource";
 import { useBoardStoryIds } from "./useBoardStoryIds";
+import { useProposalActionQueue } from "./useProposalActionQueue";
 import { useProposalDuplicateFlags } from "./useProposalDuplicateFlags";
+import {
+	findCachedProposalRow,
+	useProposalInboxGroups,
+} from "./useProposalInboxGroups";
 
 type Props = {
 	projectId: string;
@@ -232,8 +238,8 @@ type PendingProposalRow = {
 	createdAt: string | Date;
 	reviewedAt: string | Date | null;
 	appliedAt: string | Date | null;
-	/** Each unresolved item's title and identifier, for search (list only). */
-	items?: ProposalInboxItem[];
+	/** Each unresolved item's title and identifier (list only). */
+	items?: { title: string; identifier: string | null }[];
 	/** The server's resolved items, each with its reason. */
 	resolvedItems: ResolvedProposalItem[];
 	/** Items still waiting for a decision. */
@@ -658,13 +664,12 @@ export function PendingBacklogProposalsInbox({
 	);
 	// List search. Kept across list <-> detail navigation, cleared on close.
 	const [searchQuery, setSearchQuery] = useState("");
-	// Existing tickets the last approve matched instead of creating a
-	// duplicate. The detail payload records no ticket for such an item, so
-	// the result link comes from the approve response.
-	const [skippedTargets, setSkippedTargets] = useState<{
-		proposalId: string;
-		byIndex: Map<number, string>;
-	} | null>(null);
+	// Existing tickets an approve matched instead of creating a duplicate,
+	// by proposal and item. The detail payload records no ticket for such an
+	// item, so the result link comes from the approve response.
+	const [skippedTargets, setSkippedTargets] = useState<
+		ReadonlyMap<string, ReadonlyMap<number, string>>
+	>(new Map());
 	// Confirm-dismiss dialog state — holds the proposal currently being
 	// dismissed (after Retry, dismiss is the second action surfaced on
 	// each FAILED row). `null` = closed.
@@ -697,59 +702,19 @@ export function PendingBacklogProposalsInbox({
 		}
 	}, [open, initialProposalId]);
 
-	const listQueryKey = useMemo(
-		() => [
-			"teams-channel-monitor-pending-proposals",
-			projectId,
-			organizationId,
-		],
-		[projectId, organizationId],
-	);
-	// Rejected rows are fetched separately (stored as status ["BACKLOG"]) so the
-	// active list stays lean; this backs the dedicated "Rejected proposals" list
-	// and is keyed distinctly by the trailing "backlog" segment.
-	const backlogQueryKey = useMemo(
-		() => [
-			"teams-channel-monitor-pending-proposals",
-			projectId,
-			organizationId,
-			"backlog",
-		],
-		[projectId, organizationId],
-	);
-
-	const listQuery = useQuery({
-		queryKey: listQueryKey,
-		queryFn: async () => {
-			// Use the server review-inbox default so the list matches the badge count.
-			const result =
-				await orpcClient.projects.teamsChannelMonitor.pendingProposals.list(
-					{
-						projectId,
-						organizationId,
-					},
-				);
-			return (result ?? []) as PendingProposalRow[];
-		},
-		enabled: open,
-	});
-
-	// Rejected proposals list (stored as status ["BACKLOG"]). Same
-	// source-agnostic list endpoint; only fetched while the drawer is open.
-	const backlogQuery = useQuery({
-		queryKey: backlogQueryKey,
-		queryFn: async () => {
-			const result =
-				await orpcClient.projects.teamsChannelMonitor.pendingProposals.list(
-					{
-						projectId,
-						organizationId,
-						status: ["BACKLOG"],
-					},
-				);
-			return (result ?? []) as PendingProposalRow[];
-		},
-		enabled: open,
+	// Opened from the Roadmap archive icon: this drawer becomes a dedicated
+	// Rejected list (stored as BACKLOG), not the active review queue.
+	const isBacklogView = defaultFilter === "backlog";
+	// The search runs on the server, across every proposal of each group.
+	const [serverQuery] = useDebounceValue(searchQuery.trim(), 250);
+	// Each group (Pending, Applying, Failed, Rejected) pages on its own; the
+	// review groups' totals add up to the badge count.
+	const groups = useProposalInboxGroups<PendingProposalRow>({
+		projectId,
+		organizationId,
+		open,
+		rejectedView: isBacklogView,
+		query: serverQuery,
 	});
 
 	const detailQuery = useQuery({
@@ -912,6 +877,56 @@ export function PendingBacklogProposalsInbox({
 		[queryClient, projectId, organizationId],
 	);
 
+	// A decision runs in the background, so by the time it answers the
+	// reviewer may be on another proposal: only the decided one closes.
+	const closeProposal = useCallback((proposalId: string) => {
+		setSelectedProposalId((current) =>
+			current === proposalId ? null : current,
+		);
+	}, []);
+
+	// Decisions on one proposal run in order and wait while it is being
+	// applied; decisions on different proposals never wait for each other.
+	const readProposalStatus = useCallback(
+		async (proposalId: string) =>
+			(
+				await orpcClient.projects.teamsChannelMonitor.pendingProposals.get(
+					{ projectId, organizationId, proposalId },
+				)
+			)?.status,
+		[projectId, organizationId],
+	);
+	const notifyQueueExpired = useCallback(() => {
+		toast.error("Your decision was not sent", {
+			description:
+				"The proposal was still being applied after 10 minutes. Open it and decide again.",
+		});
+	}, []);
+	// The open proposal's detail, else its list row: reading the detail from
+	// the server takes seconds, and the first decision does not need it.
+	const cachedProposalStatus = useCallback(
+		(proposalId: string) =>
+			queryClient.getQueryData<PendingProposalDetail | null>([
+				"teams-channel-monitor-pending-proposal",
+				projectId,
+				organizationId,
+				proposalId,
+			])?.status ??
+			findCachedProposalRow<PendingProposalRow>(
+				queryClient,
+				projectId,
+				organizationId,
+				proposalId,
+			)?.status,
+		[queryClient, projectId, organizationId],
+	);
+	const actionQueue = useProposalActionQueue({
+		readStatus: readProposalStatus,
+		cachedStatus: cachedProposalStatus,
+		pollIntervalMs: APPLY_WATCH_INTERVAL_MS,
+		onWaitExpired: notifyQueueExpired,
+	});
+
 	// Close the detail once the open proposal leaves the review queue while
 	// it is on screen (its last item resolved, or a running apply finished
 	// it), and refresh the lists when a running apply settles. A proposal that
@@ -1003,13 +1018,11 @@ export function PendingBacklogProposalsInbox({
 			return;
 		}
 		setSkippedTargets((prev) => {
-			const byIndex = new Map<number, string>(
-				prev && prev.proposalId === proposalId ? prev.byIndex : [],
-			);
+			const byIndex = new Map<number, string>(prev.get(proposalId) ?? []);
 			for (const s of matched) {
 				byIndex.set(s.changeIndex, s.existingId);
 			}
-			return { proposalId, byIndex };
+			return new Map(prev).set(proposalId, byIndex);
 		});
 	};
 
@@ -1102,9 +1115,10 @@ export function PendingBacklogProposalsInbox({
 			// Stay on the proposal while it is still open (items left, or its
 			// apply still running); the refreshed detail closes itself once
 			// the proposal leaves the queue. A proposal that is done, or
-			// whose last item was just approved, returns to the list.
+			// whose last item was just approved, returns to the list — unless
+			// the reviewer has moved on to another proposal meanwhile.
 			if (approveClosesDetail(result, variables)) {
-				setSelectedProposalId(null);
+				closeProposal(variables.proposalId);
 				return;
 			}
 			await refreshOpenProposal();
@@ -1144,19 +1158,19 @@ export function PendingBacklogProposalsInbox({
 				proposalId: payload.proposalId,
 			});
 		},
-		onSuccess: () => {
+		onSuccess: (_result, variables) => {
 			toast.success("Proposal rejected");
 			invalidateAll();
-			setSelectedProposalId(null);
+			closeProposal(variables.proposalId);
 		},
-		onError: (error) => {
+		onError: (error, variables) => {
 			const conflict = proposalConflictMessage(error);
 			if (conflict) {
 				// A second reviewer raced us — refresh the now-stale row and
 				// tell the PM why nothing changed (DEC-09 / FR-13).
 				toast.error(conflict);
 				invalidateAll();
-				setSelectedProposalId(null);
+				closeProposal(variables.proposalId);
 				return;
 			}
 			toast.error("Failed to reject proposal", {
@@ -1207,7 +1221,7 @@ export function PendingBacklogProposalsInbox({
 			// A single item leaves the rest of the proposal in review; the
 			// refreshed detail closes itself if nothing is left.
 			if (variables.changeIndex === undefined) {
-				setSelectedProposalId(null);
+				closeProposal(variables.proposalId);
 				return;
 			}
 			await refreshOpenProposal();
@@ -1300,20 +1314,27 @@ export function PendingBacklogProposalsInbox({
 		},
 	});
 
-	const proposals = listQuery.data ?? [];
-	// The search narrows every group the list shows; counts in the group
-	// headings follow it.
-	const visibleProposals = filterProposalsByQuery(proposals, searchQuery);
-	const pendingRows = visibleProposals.filter((p) => p.status === "PENDING");
-	const inFlightRows = visibleProposals.filter(
-		(p) => p.status === "APPROVED" || p.status === "APPLYING",
-	);
-	const failedRows = visibleProposals.filter((p) => p.status === "FAILED");
+	const pendingRows = groups.pending.rows;
+	const inFlightRows = groups.inFlight.rows;
+	const failedRows = groups.failed.rows;
 	// Rejected rows (stored as BACKLOG) come from their own query and are never
-	// mixed into the active `proposals` list, so the Pending/Failed groups and
-	// every active count exclude rejected proposals.
-	const allBacklogRows = backlogQuery.data ?? [];
-	const backlogRows = filterProposalsByQuery(allBacklogRows, searchQuery);
+	// mixed into the review groups, so the Pending/Failed groups and every
+	// active count exclude rejected proposals.
+	const backlogRows = groups.backlog.rows;
+	const proposals = [...pendingRows, ...inFlightRows, ...failedRows];
+	const shownGroups = isBacklogView
+		? [groups.backlog]
+		: [groups.pending, groups.inFlight, groups.failed];
+	// While a search is typed or answered, the rows on screen are the previous
+	// search's: its empty state waits for the answer.
+	const searching = searchQuery.trim() !== "";
+	const searchSettled =
+		serverQuery === searchQuery.trim() &&
+		!shownGroups.some((group) => group.isFetching);
+	// Group headings count the search's matches only once it has answered.
+	const countMatches = searching && searchSettled;
+	const groupsLoading = shownGroups.some((group) => group.isLoading);
+	const moreMatches = shownGroups.some((group) => group.hasMore);
 	const clearSearch = () => setSearchQuery("");
 
 	// Source-aware sheet header. This inbox is a unified review/retry surface
@@ -1322,8 +1343,13 @@ export function PendingBacklogProposalsInbox({
 	// feature proposals" framing mislabels AI Update runs — the reported
 	// confusion — so derive the header from the source(s) actually shown: the
 	// selected proposal in detail view, or the union of sources in list view.
+	// A selected proposal on a page not loaded yet (a deep link) is framed by
+	// its detail read.
 	const headerSelectedProposal = selectedProposalId
-		? proposals.find((p) => p.id === selectedProposalId)
+		? (proposals.find((p) => p.id === selectedProposalId) ??
+			(detailQuery.data?.id === selectedProposalId
+				? detailQuery.data
+				: undefined))
 		: undefined;
 	const headerSources = headerSelectedProposal
 		? [headerSelectedProposal.source]
@@ -1337,9 +1363,6 @@ export function PendingBacklogProposalsInbox({
 	const headerHasChannel = headerSources.some(
 		(s) => s !== "AI_UPDATE_SIDEBAR" && s !== ROADMAP_RECOMMENDATION_SOURCE,
 	);
-	// Opened from the Roadmap archive icon: this drawer becomes a dedicated
-	// Rejected list (stored as BACKLOG), not the active review queue.
-	const isBacklogView = defaultFilter === "backlog";
 	const headerContent = isBacklogView
 		? {
 				eyebrow: "Review archive",
@@ -1398,7 +1421,7 @@ export function PendingBacklogProposalsInbox({
 		if (autoScrolledRef.current) {
 			return;
 		}
-		if (listQuery.isLoading) {
+		if (groupsLoading) {
 			return;
 		}
 		if (failedRows.length === 0) {
@@ -1413,13 +1436,13 @@ export function PendingBacklogProposalsInbox({
 			autoScrolledRef.current = true;
 		});
 		return () => cancelAnimationFrame(raf);
-	}, [open, defaultFilter, listQuery.isLoading, failedRows.length]);
+	}, [open, defaultFilter, groupsLoading, failedRows.length]);
 
 	const renderList = () => {
 		// Dedicated Rejected list — opened from the Roadmap archive icon. Shows
 		// only dismissed proposals as a clean list (no Pending/Failed sections).
 		if (isBacklogView) {
-			if (backlogQuery.isLoading) {
+			if (groupsLoading) {
 				return (
 					<div className="flex items-center justify-center py-12 text-muted-foreground">
 						<Loader2Icon className="mr-2 size-5 animate-spin" />
@@ -1427,7 +1450,7 @@ export function PendingBacklogProposalsInbox({
 					</div>
 				);
 			}
-			if (allBacklogRows.length === 0) {
+			if (!searching && groups.backlog.total === 0) {
 				return (
 					<div
 						className="relative overflow-hidden rounded-lg border bg-muted p-10 text-center"
@@ -1456,14 +1479,17 @@ export function PendingBacklogProposalsInbox({
 					<ProposalInboxSearch
 						value={searchQuery}
 						onChange={setSearchQuery}
-						matchCount={backlogRows.length}
+						matchCount={searchSettled ? backlogRows.length : null}
+						moreMatches={moreMatches}
 						label="Search rejected proposals"
 					/>
 					{backlogRows.length === 0 ? (
-						<ProposalSearchNoMatches
-							query={searchQuery}
-							onClear={clearSearch}
-						/>
+						searchSettled && (
+							<ProposalSearchNoMatches
+								query={searchQuery}
+								onClear={clearSearch}
+							/>
+						)
 					) : (
 						<div className="space-y-2">
 							{backlogRows.map((proposal) => (
@@ -1475,13 +1501,17 @@ export function PendingBacklogProposalsInbox({
 									}
 								/>
 							))}
+							<ProposalGroupLoadMore
+								group={groups.backlog}
+								label="rejected proposals"
+							/>
 						</div>
 					)}
 				</div>
 			);
 		}
 
-		if (listQuery.isLoading) {
+		if (groupsLoading) {
 			return (
 				<div className="flex items-center justify-center py-12 text-muted-foreground">
 					<Loader2Icon className="mr-2 size-5 animate-spin" />
@@ -1493,7 +1523,7 @@ export function PendingBacklogProposalsInbox({
 		// "All caught up" when the active review queue is empty. Rejected proposals
 		// have their own dedicated list (opened from the Roadmap archive icon), so
 		// they no longer factor into this active-queue empty state.
-		if (proposals.length === 0) {
+		if (!searching && shownGroups.every((group) => group.total === 0)) {
 			return (
 				<div
 					className="relative overflow-hidden rounded-lg border bg-muted p-10 text-center"
@@ -1518,17 +1548,17 @@ export function PendingBacklogProposalsInbox({
 			);
 		}
 
-		const visibleCount =
-			pendingRows.length + inFlightRows.length + failedRows.length;
+		const visibleCount = proposals.length;
 		return (
 			<div className="space-y-6">
 				<ProposalInboxSearch
 					value={searchQuery}
 					onChange={setSearchQuery}
-					matchCount={visibleCount}
+					matchCount={searchSettled ? visibleCount : null}
+					moreMatches={moreMatches}
 					label="Search proposals"
 				/>
-				{visibleCount === 0 && searchQuery.trim() !== "" && (
+				{visibleCount === 0 && searching && searchSettled && (
 					<ProposalSearchNoMatches
 						query={searchQuery}
 						onClear={clearSearch}
@@ -1537,7 +1567,8 @@ export function PendingBacklogProposalsInbox({
 				{pendingRows.length > 0 && (
 					<section>
 						<span className="editorial-label">
-							Pending ({pendingRows.length})
+							Pending (
+							{groupCountLabel(groups.pending, countMatches)})
 						</span>
 						<div className="mt-3 space-y-2">
 							{pendingRows.map((proposal) => (
@@ -1549,13 +1580,18 @@ export function PendingBacklogProposalsInbox({
 									}
 								/>
 							))}
+							<ProposalGroupLoadMore
+								group={groups.pending}
+								label="pending proposals"
+							/>
 						</div>
 					</section>
 				)}
 				{inFlightRows.length > 0 && (
 					<section>
 						<span className="editorial-label">
-							Applying ({inFlightRows.length})
+							Applying (
+							{groupCountLabel(groups.inFlight, countMatches)})
 						</span>
 						<div className="mt-3 space-y-2">
 							{inFlightRows.map((proposal) => (
@@ -1567,6 +1603,10 @@ export function PendingBacklogProposalsInbox({
 									}
 								/>
 							))}
+							<ProposalGroupLoadMore
+								group={groups.inFlight}
+								label="applying proposals"
+							/>
 						</div>
 					</section>
 				)}
@@ -1576,7 +1616,8 @@ export function PendingBacklogProposalsInbox({
 						aria-label="Failed proposals"
 					>
 						<span className="editorial-label">
-							Failed ({failedRows.length})
+							Failed (
+							{groupCountLabel(groups.failed, countMatches)})
 						</span>
 						<div className="mt-3 space-y-2">
 							{failedRows.map((proposal) => (
@@ -1609,6 +1650,10 @@ export function PendingBacklogProposalsInbox({
 									}
 								/>
 							))}
+							<ProposalGroupLoadMore
+								group={groups.failed}
+								label="failed proposals"
+							/>
 						</div>
 					</section>
 				)}
@@ -1692,51 +1737,36 @@ export function PendingBacklogProposalsInbox({
 			duplicateResolutions: detail.duplicateResolutions,
 			restoredItems: detail.restoredItems,
 			appliedReason: isRecommendation ? "accepted" : "applied",
-			skippedTargets:
-				skippedTargets?.proposalId === detail.id
-					? skippedTargets.byIndex
-					: undefined,
+			skippedTargets: skippedTargets.get(detail.id),
 		});
 		const acceptedCount = itemState.appliedCount;
 		const alreadyOnRoadmapCount = itemState.alreadyOnRoadmapCount;
 		// Items the proposal had already created before this approve.
 		const createdBefore = detail.createdChangeIndexes.length;
-		const approving = approveMutation.isPending
-			? approveMutation.variables
-			: undefined;
-		const backlogging = backlogMutation.isPending
-			? backlogMutation.variables
-			: undefined;
-		// The single-item action in flight on this proposal, if any.
-		let pendingItemAction: PendingItemAction | null = null;
-		if (
-			approving?.proposalId === detail.id &&
-			approving.changeIndex !== undefined
-		) {
-			pendingItemAction = {
-				changeIndex: approving.changeIndex,
-				action: "approve",
-			};
-		} else if (
-			backlogging?.proposalId === detail.id &&
-			backlogging.changeIndex !== undefined
-		) {
-			pendingItemAction = {
-				changeIndex: backlogging.changeIndex,
-				action: "reject",
-			};
-		}
+		// This proposal's decisions not answered yet. Another proposal's
+		// never disable this one's actions.
+		const pendingActions = actionQueue.actionsFor(detail.id);
+		const pendingItemActions: PendingItemAction[] = pendingActions.flatMap(
+			(a) =>
+				a.changeIndex === undefined
+					? []
+					: [
+							{
+								changeIndex: a.changeIndex,
+								action: a.action,
+								state: a.state,
+							},
+						],
+		);
+		const wholeAction = pendingActions.find(
+			(a) => a.changeIndex === undefined,
+		);
 		// A whole-proposal approve is collapsed to its "Approved N of M"
 		// summary while it runs; once it answers, the view returns to the
 		// (refreshed) items if the proposal is still open.
-		const wholeApprovePending =
-			approving?.proposalId === detail.id &&
-			approving.changeIndex === undefined;
-		const wholeApproveCount = approving?.approvedChangeIndexes?.length ?? 0;
-		const actionsBusy =
-			approveMutation.isPending ||
-			backlogMutation.isPending ||
-			rejectMutation.isPending;
+		const wholeApprovePending = wholeAction?.action === "approve";
+		const wholeApproveCount = wholeAction?.itemCount ?? 0;
+		const actionsBusy = wholeAction !== undefined;
 		const entryPointLabel =
 			typeof metadata?.entryPoint === "string"
 				? (RECOMMENDATION_ENTRY_POINT_LABELS[metadata.entryPoint] ??
@@ -1834,7 +1864,7 @@ export function PendingBacklogProposalsInbox({
 						/>
 						<p>
 							Some features from your last accept weren't created:{" "}
-							{lastAcceptError}. They are still selectable below —
+							{lastAcceptError}. They are still open below —
 							accept them again.
 						</p>
 					</div>
@@ -1998,13 +2028,12 @@ export function PendingBacklogProposalsInbox({
 					// "Draft with AI"; either way the ticket is created through the
 					// kind prompt at apply.
 					proposalId={detail.id}
-					// Show the "Also sync to {PM Tool}" checkbox when the
-					// project has a PM tool configured, mirroring AI Update —
-					// but default it OFF (below) so channel-monitor approvals
-					// stay Fabric-only unless the reviewer opts in.
-					hasPMTool={hasPMTool}
+					// With a PM tool configured each item offers its own sync
+					// switch, on by default; turning it off approves the item
+					// in Fabric only. A scope document is always imported to
+					// Fabric only, so it offers no sync choice.
+					hasPMTool={hasPMTool && !isScopeDocument}
 					pmToolName={pmToolName}
-					defaultSyncToPM={false}
 					visionSuggestions={visionSuggestions}
 					// Scope persisted review state to the proposal id so a
 					// PM who walks away mid-review and comes back to the
@@ -2037,7 +2066,7 @@ export function PendingBacklogProposalsInbox({
 					itemReview={{
 						lockedReasons: itemState.lockedReasons,
 						lockedTargets: itemState.lockedTargets,
-						pendingItemAction,
+						pendingItemActions,
 						duplicateFlags: duplicateReview.flags,
 						duplicateChecking: duplicateReview.checking,
 						duplicateLoading: duplicateReview.loading,
@@ -2060,32 +2089,48 @@ export function PendingBacklogProposalsInbox({
 							pmSyncOverrides,
 							changeIndex,
 						) => {
-							approveMutation.mutate({
-								proposalId: detail.id,
-								source: detail.source,
-								approvedChanges: [approvedChange],
-								approvedChangeIndexes: [changeIndex],
-								pmSyncOverrides,
-								syncToPM,
-								expectedProposalRevision:
-									detail.proposalRevision,
-								createdBefore,
-								changeIndex,
-								itemTitle: approvedChange.title.to,
-								lastItem: detail.remainingCount === 1,
-								targetStoryId:
-									approvedChange.action === "update"
-										? approvedChange.existingId
-										: undefined,
-							});
+							actionQueue.enqueue(
+								{
+									proposalId: detail.id,
+									changeIndex,
+									action: "approve",
+								},
+								() =>
+									approveMutation.mutateAsync({
+										proposalId: detail.id,
+										source: detail.source,
+										approvedChanges: [approvedChange],
+										approvedChangeIndexes: [changeIndex],
+										pmSyncOverrides,
+										syncToPM,
+										expectedProposalRevision:
+											detail.proposalRevision,
+										createdBefore,
+										changeIndex,
+										itemTitle: approvedChange.title.to,
+										lastItem: detail.remainingCount === 1,
+										targetStoryId:
+											approvedChange.action === "update"
+												? approvedChange.existingId
+												: undefined,
+									}),
+							);
 						},
 						onRejectItem: (changeIndex, itemTitle) => {
-							backlogMutation.mutate({
-								proposalId: detail.id,
-								source: detail.source,
-								changeIndex,
-								itemTitle,
-							});
+							actionQueue.enqueue(
+								{
+									proposalId: detail.id,
+									changeIndex,
+									action: "reject",
+								},
+								() =>
+									backlogMutation.mutateAsync({
+										proposalId: detail.id,
+										source: detail.source,
+										changeIndex,
+										itemTitle,
+									}),
+							);
 						},
 						onReviewOnTicket: navigate
 							? (
@@ -2124,7 +2169,6 @@ export function PendingBacklogProposalsInbox({
 								}
 							: undefined,
 					}}
-					showSelectAll={isRecommendation}
 					allowKindOverride={!isRecommendation}
 					allowInReviewDrafting={!isRecommendation}
 					approval={{
@@ -2133,9 +2177,11 @@ export function PendingBacklogProposalsInbox({
 					}}
 					actionsBusy={actionsBusy}
 					applyProgressMsg={
-						approveMutation.isPending
+						wholeAction?.state === "running"
 							? "Submitting proposal..."
-							: undefined
+							: wholeApprovePending
+								? "Waiting for this proposal's current apply to finish..."
+								: undefined
 					}
 					onApprove={(
 						approvedChanges,
@@ -2143,31 +2189,48 @@ export function PendingBacklogProposalsInbox({
 						pmSyncOverrides,
 						approvedChangeIndexes,
 					) => {
-						approveMutation.mutate({
-							proposalId: detail.id,
-							source: detail.source,
-							approvedChanges,
-							approvedChangeIndexes,
-							pmSyncOverrides,
-							syncToPM,
-							expectedProposalRevision: detail.proposalRevision,
-							createdBefore,
-						});
+						actionQueue.enqueue(
+							{
+								proposalId: detail.id,
+								action: "approve",
+								itemCount: approvedChanges.length,
+							},
+							() =>
+								approveMutation.mutateAsync({
+									proposalId: detail.id,
+									source: detail.source,
+									approvedChanges,
+									approvedChangeIndexes,
+									pmSyncOverrides,
+									syncToPM,
+									expectedProposalRevision:
+										detail.proposalRevision,
+									createdBefore,
+								}),
+						);
 					}}
 					onReject={() => {
-						rejectMutation.mutate({
-							proposalId: detail.id,
-							source: detail.source,
-						});
+						actionQueue.enqueue(
+							{ proposalId: detail.id, action: "reject" },
+							() =>
+								rejectMutation.mutateAsync({
+									proposalId: detail.id,
+									source: detail.source,
+								}),
+						);
 					}}
-					// Move to Rejected. The button is gated internally on
-					// `proposalStatus === "PENDING"`, so a backlogged/failed row
-					// opened here won't show it (approve/reject still do).
+					// Reject all: the whole proposal to Rejected. Offered on a
+					// PENDING proposal only, so a backlogged/failed row opened
+					// here won't show it (approve/reject still do).
 					onBacklog={() => {
-						backlogMutation.mutate({
-							proposalId: detail.id,
-							source: detail.source,
-						});
+						actionQueue.enqueue(
+							{ proposalId: detail.id, action: "reject" },
+							() =>
+								backlogMutation.mutateAsync({
+									proposalId: detail.id,
+									source: detail.source,
+								}),
+						);
 					}}
 				/>
 

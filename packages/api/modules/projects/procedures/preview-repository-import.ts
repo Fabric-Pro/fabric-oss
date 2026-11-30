@@ -18,13 +18,31 @@
  * refused while the credential manager is off. Without it the person's
  * GitHub connection is used, as before.
  *
+ * GitLab and Azure DevOps repositories are named by `repositoryUrl`. With
+ * `credentialId` they are read with that credential-manager credential,
+ * resolved as the caller and probed against the repository (the same check
+ * `repositoryIntegrations.connect` makes before binding it). Without one,
+ * GitLab reads with the person's GitLab connection in the organization, and
+ * Azure DevOps, which has no stored connection, with the PAT the form sends
+ * (`azureDevOpsPat`), used for this read only and never stored here. Both are
+ * read at the default branch's current commit.
+ *
  * AUTHORIZATION: tenantProtectedProcedure + PROJECT_CREATE in the resolved
  * organization (as `projects.create`), membership verified.
  */
 import { ORPCError } from "@orpc/client";
 import { generateText, getAIModelWithMetadata } from "@repo/ai";
 import { isManifestPath, parseTechStack } from "@repo/atlas";
-import { listRepositoryTree, readRepositoryFile } from "@repo/connectors";
+import {
+	fetchProviderDefaultBranch,
+	listRepositoryTree,
+	listRepositoryTreeAtCommit,
+	type RepositoryTreeEntry,
+	readRepositoryFile,
+	readRepositoryFileAtCommit,
+	resolveRepositoryBranchHead,
+} from "@repo/connectors";
+import { parseRepoUrl } from "@repo/database";
 import {
 	planConsolidation,
 	type RepositoryProfile,
@@ -32,6 +50,7 @@ import {
 } from "@repo/instructions";
 import { resolveCredential } from "@repo/integrations/credential-manager";
 import { getGitHubWorkflowCredential } from "@repo/integrations/github";
+import { getGitLabConnectionToken } from "@repo/integrations/gitlab";
 import { REPOSITORY_CREDENTIAL_KINDS } from "@repo/integrations/repo-auth";
 import { logger } from "@repo/logs";
 import { z } from "zod";
@@ -43,6 +62,7 @@ import {
 } from "../../../orpc/procedures";
 import { resolveCredentialActor } from "../../credential-manager/lib/context";
 import { verifyOrganizationMembership } from "../../organizations/lib/membership";
+import { resolveSavedCredentialForRepository } from "./repository-integrations/lib/saved-credential";
 
 const MAX_MANIFESTS = 20;
 const MAX_FILE_BYTES = 256 * 1024;
@@ -194,6 +214,317 @@ async function savedImportCredential(
 	};
 }
 
+type ProposalInput = {
+	userId: string;
+	organizationId: string | null | undefined;
+	owner: string;
+	repoName: string;
+	htmlUrl: string;
+	defaultBranch: string;
+	repoDescription: string | null;
+	language: string | null;
+	/** How the prompt names the repository's own description ("GitHub", ...). */
+	providerName: string;
+	listTree: () => Promise<
+		| { ok: true; entries: RepositoryTreeEntry[] }
+		| { ok: false; outcome: string }
+	>;
+	readFile: (
+		path: string,
+	) => Promise<
+		| { ok: true; state: "found"; bytes: Uint8Array }
+		| { ok: true; state: string }
+		| { ok: false }
+	>;
+};
+
+/**
+ * The proposal from a repository the caller could read: its file list, README
+ * and manifests, the same for every provider.
+ */
+async function proposeProject(input: ProposalInput) {
+	const { owner, repoName, repoDescription, language } = input;
+	// The repository itself was read already, so a tree that does not come
+	// back in time (a large repository, a slow answer) only costs the
+	// proposal its stack and file count: the README is read by name.
+	const tree = await input.listTree();
+	if (!tree.ok) {
+		logger.warn("[projects.import] repository tree read failed", {
+			outcome: tree.outcome,
+			provider: input.providerName,
+		});
+	}
+	const files: Pick<
+		RepositoryTreeEntry,
+		"path" | "type" | "blobId" | "mode"
+	>[] = tree.ok
+		? tree.entries.filter((entry) => entry.type === "file")
+		: [{ path: "README.md", type: "file" as const }];
+	const read = async (path: string) => {
+		const result = await input.readFile(path);
+		return result.ok && result.state === "found" && "bytes" in result
+			? Buffer.from(result.bytes).toString("utf8")
+			: null;
+	};
+
+	const readmePath =
+		files.find((f) => /^readme(\.md|\.markdown|\.txt)?$/i.test(f.path))
+			?.path ?? null;
+	const manifestPaths = files
+		.map((f) => f.path)
+		.filter(
+			(path) =>
+				isManifestPath(path) &&
+				path.split("/").length <= 4 &&
+				!/(^|\/)(node_modules|vendor|dist|build|test|tests|examples?)\//i.test(
+					path,
+				),
+		)
+		.sort((a, b) => a.split("/").length - b.split("/").length)
+		.slice(0, MAX_MANIFESTS);
+	const [readme, ...manifestContents] = await Promise.all([
+		readmePath ? read(readmePath) : Promise.resolve(null),
+		...manifestPaths.map(read),
+	]);
+	const manifests = manifestPaths
+		.map((path, i) => ({ path, content: manifestContents[i] ?? null }))
+		.filter(
+			(m): m is { path: string; content: string } => m.content !== null,
+		);
+
+	const techStack = techNames(manifests);
+	if (language && !techStack.includes(language)) {
+		techStack.unshift(language);
+	}
+
+	const fallback = [
+		repoDescription?.trim(),
+		readme ? readmeBrief(readme) : "",
+	]
+		.filter((part): part is string => !!part)
+		.join("\n\n");
+	let description = fallback;
+	let generated = false;
+	if (readme || manifests.length > 0) {
+		try {
+			const { model, trackUsage } = await getAIModelWithMetadata(
+				{ taskType: "SIMPLE", complexity: "medium" },
+				{
+					userId: input.userId,
+					organizationId: input.organizationId ?? undefined,
+					jobType: "context-summarization",
+				},
+			);
+			const result = await generateText({
+				model,
+				instructions: SYSTEM_PROMPT,
+				prompt: [
+					`Repository: ${owner}/${repoName}`,
+					repoDescription
+						? `${input.providerName} description: ${repoDescription}`
+						: "",
+					`Detected technologies: ${techStack.join(", ") || "unknown"}`,
+					readme
+						? `README:\n${readme.slice(0, MAX_README_CHARS)}`
+						: "",
+					...manifests
+						.slice(0, 5)
+						.map(
+							(m) =>
+								`Manifest ${m.path}:\n${m.content.slice(0, 2000)}`,
+						),
+				]
+					.filter(Boolean)
+					.join("\n\n"),
+			});
+			trackUsage();
+			if (result.text.trim().length > 0) {
+				description = result.text.trim();
+				generated = true;
+			}
+		} catch (error) {
+			logger.warn(
+				"[projects.import] brief generation failed; using README",
+				{
+					error: error instanceof Error ? error.name : typeof error,
+				},
+			);
+		}
+	}
+
+	const plan = planConsolidation(
+		files.map((f) => ({
+			path: f.path,
+			...(f.blobId ? { oid: f.blobId } : {}),
+			...(f.mode ? { mode: f.mode } : {}),
+		})),
+	);
+	const projectPhase = proposedPhaseOf(
+		tree.ok ? repositoryProfile(files.map((f) => f.path)) : null,
+	);
+	return {
+		repository: {
+			owner,
+			name: repoName,
+			htmlUrl: input.htmlUrl,
+			defaultBranch: input.defaultBranch,
+		},
+		name: repoName,
+		description,
+		descriptionGenerated: generated,
+		techStack,
+		projectPhase,
+		aiFileCount: plan.items.filter((item) => item.defaultIncluded).length,
+	};
+}
+
+const PROVIDER_NAMES = { GITLAB: "GitLab", AZURE_DEVOPS: "Azure DevOps" };
+
+function unreadable(message: string): ORPCError<"BAD_REQUEST", unknown> {
+	return new ORPCError("BAD_REQUEST", {
+		message,
+		data: { code: "REPOSITORY_UNREADABLE" },
+	});
+}
+
+/**
+ * A GitLab or Azure DevOps repository, read at its default branch's current
+ * commit. The token only ever goes to the provider's own API: GitLab's
+ * configured host, Azure DevOps's `dev.azure.com` or `*.visualstudio.com`
+ * (the URL must parse as that provider's, so a lookalike host is refused).
+ */
+async function previewHostedRepository(input: {
+	provider: "GITLAB" | "AZURE_DEVOPS";
+	repositoryUrl: string;
+	azureDevOpsPat?: string;
+	credentialId?: string;
+	userId: string;
+	organizationId: string | null;
+}) {
+	const providerName = PROVIDER_NAMES[input.provider];
+	const parsed = parseRepoUrl(input.repositoryUrl);
+	if (!parsed || parsed.provider !== input.provider) {
+		throw new ORPCError("BAD_REQUEST", {
+			message: `That is not a ${providerName} repository URL.`,
+			data: { code: "REPOSITORY_URL_INVALID" },
+		});
+	}
+	let token: string;
+	let gitlabAuth: "bearer" | "private-token" | undefined;
+	if (input.credentialId) {
+		if (!input.organizationId) {
+			throw new ORPCError("BAD_REQUEST", {
+				message: "A saved credential needs an organization.",
+			});
+		}
+		// Refuses while the credential manager is off, and a credential the
+		// caller may not use or that cannot read this repository.
+		const actor = await resolveCredentialActor(
+			input.organizationId,
+			input.userId,
+		);
+		const resolved = await resolveSavedCredentialForRepository({
+			credentialId: input.credentialId,
+			actor,
+			provider: input.provider,
+			repositoryUrl: parsed.url,
+			owner: parsed.owner,
+			repo: parsed.name,
+		}).catch((error: unknown) => {
+			throw unreadable(
+				error instanceof Error && error.message
+					? error.message
+					: `This saved credential cannot read ${parsed.owner}/${parsed.name}.`,
+			);
+		});
+		token = resolved.token;
+		gitlabAuth =
+			resolved.credential.kind === "PAT" ? "private-token" : "bearer";
+	} else if (input.provider === "GITLAB") {
+		const connection = input.organizationId
+			? await getGitLabConnectionToken(
+					{
+						userId: input.userId,
+						organizationId: input.organizationId,
+					},
+					{ mode: "strict" },
+				)
+			: null;
+		if (!connection?.ok) {
+			throw new ORPCError("PRECONDITION_FAILED", {
+				message:
+					"Connect GitLab in your integrations to import a GitLab repository.",
+				data: { code: "GITLAB_NOT_CONNECTED" },
+			});
+		}
+		// The connectors read gitlab.com only; a connection to another GitLab
+		// host must not send its token there.
+		if (connection.origin !== "https://gitlab.com") {
+			throw unreadable(
+				"Only gitlab.com repositories can be imported for now.",
+			);
+		}
+		token = connection.accessToken;
+		gitlabAuth =
+			connection.issuer?.kind === "pat" ? "private-token" : "bearer";
+	} else {
+		token = input.azureDevOpsPat ?? "";
+	}
+	const repository = {
+		provider: input.provider,
+		token,
+		repositoryUrl: parsed.url,
+		owner: parsed.owner,
+		repo: parsed.name,
+		...(input.provider === "AZURE_DEVOPS"
+			? {
+					azureOrganization: parsed.owner,
+					azureDevOpsAuth: "basic" as const,
+				}
+			: { gitlabAuth }),
+	};
+	const defaultBranch = await fetchProviderDefaultBranch(repository);
+	if (!defaultBranch) {
+		logger.warn("[projects.import] repository metadata read failed", {
+			provider: input.provider,
+		});
+		throw unreadable(
+			`Your ${providerName} ${input.provider === "GITLAB" ? "connection" : "token"} cannot see ${parsed.owner}/${parsed.name}. Check the URL, or give the ${input.provider === "GITLAB" ? "connection" : "token"} access to it.`,
+		);
+	}
+	const head = await resolveRepositoryBranchHead({
+		...repository,
+		branch: defaultBranch,
+	});
+	if (!head.ok) {
+		throw unreadable(
+			head.outcome === "unauthorized" || head.outcome === "not-found"
+				? `Your ${providerName} access cannot read ${parsed.owner}/${parsed.name}.`
+				: `Couldn't reach ${providerName} to read the repository. Try again.`,
+		);
+	}
+	return proposeProject({
+		userId: input.userId,
+		organizationId: input.organizationId,
+		owner: parsed.owner,
+		repoName: parsed.name,
+		htmlUrl: parsed.url,
+		defaultBranch,
+		repoDescription: null,
+		language: null,
+		providerName,
+		listTree: () =>
+			listRepositoryTreeAtCommit({ ...repository, sha: head.commitSha }),
+		readFile: (path) =>
+			readRepositoryFileAtCommit({
+				...repository,
+				sha: head.commitSha,
+				path,
+				maxBytes: MAX_FILE_BYTES,
+			}),
+	});
+}
+
 export const previewRepositoryImportProcedure = tenantProtectedProcedure
 	.use(requirePermission(Permissions.PROJECT_CREATE))
 	.route({
@@ -204,18 +535,64 @@ export const previewRepositoryImportProcedure = tenantProtectedProcedure
 			"Propose a project's name, brief, tech stack and phase from a repository",
 	})
 	.input(
-		z.object({
-			organizationId: z.string().nullable().optional(),
-			owner: z.string().regex(/^[A-Za-z0-9-]{1,100}$/),
-			repo: z.string().regex(/^[A-Za-z0-9._-]{1,100}$/),
-			/** Omitted for a pasted URL: read from GitHub. */
-			defaultBranch: z.string().min(1).max(255).optional(),
-			/** The repository's own description and main language, from the picker. */
-			description: z.string().max(1000).nullable().optional(),
-			language: z.string().max(100).nullable().optional(),
-			/** A saved GitHub credential to read with (see above). */
-			credentialId: z.string().min(1).optional(),
-		}),
+		z
+			.object({
+				organizationId: z.string().nullable().optional(),
+				/** Where the repository lives; GitHub when omitted. */
+				provider: z
+					.enum(["GITHUB", "GITLAB", "AZURE_DEVOPS"])
+					.optional(),
+				/** GitHub: the repository by owner and name. */
+				owner: z
+					.string()
+					.regex(/^[A-Za-z0-9-]{1,100}$/)
+					.optional(),
+				repo: z
+					.string()
+					.regex(/^[A-Za-z0-9._-]{1,100}$/)
+					.optional(),
+				/** GitLab and Azure DevOps: the repository's web or clone URL. */
+				repositoryUrl: z.string().min(1).max(500).optional(),
+				/** Azure DevOps: the PAT the repository will be connected with. */
+				azureDevOpsPat: z.string().min(1).max(500).optional(),
+				/** Omitted for a pasted URL: read from GitHub. */
+				defaultBranch: z.string().min(1).max(255).optional(),
+				/** The repository's own description and main language, from the picker. */
+				description: z.string().max(1000).nullable().optional(),
+				language: z.string().max(100).nullable().optional(),
+				/** A saved GitHub credential to read with (see above). */
+				credentialId: z.string().min(1).optional(),
+			})
+			.superRefine((value, ctx) => {
+				const provider = value.provider ?? "GITHUB";
+				if (provider === "GITHUB") {
+					if (!value.owner || !value.repo) {
+						ctx.addIssue({
+							code: "custom",
+							message:
+								"A GitHub repository needs its owner and name.",
+						});
+					}
+					return;
+				}
+				if (!value.repositoryUrl) {
+					ctx.addIssue({
+						code: "custom",
+						message: "Give the repository's URL.",
+					});
+				}
+				if (
+					provider === "AZURE_DEVOPS" &&
+					!value.azureDevOpsPat &&
+					!value.credentialId
+				) {
+					ctx.addIssue({
+						code: "custom",
+						message:
+							"An Azure DevOps repository needs a PAT or a saved credential to read it.",
+					});
+				}
+			}),
 	)
 	.handler(async ({ input, context }) => {
 		const organizationId = resolveOrganizationId(
@@ -233,6 +610,18 @@ export const previewRepositoryImportProcedure = tenantProtectedProcedure
 				message: "You are not a member of this organization",
 			});
 		}
+		if (input.provider === "GITLAB" || input.provider === "AZURE_DEVOPS") {
+			return previewHostedRepository({
+				provider: input.provider,
+				repositoryUrl: input.repositoryUrl ?? "",
+				azureDevOpsPat: input.azureDevOpsPat,
+				credentialId: input.credentialId,
+				userId: context.user.id,
+				organizationId: organizationId ?? null,
+			});
+		}
+		const githubOwner = input.owner ?? "";
+		const githubRepo = input.repo ?? "";
 		const credential = input.credentialId
 			? await savedImportCredential(
 					input.credentialId,
@@ -253,7 +642,7 @@ export const previewRepositoryImportProcedure = tenantProtectedProcedure
 		// The repository itself: its canonical name, default branch, and the
 		// description and language a pasted URL does not carry.
 		const meta = await fetch(
-			`https://api.github.com/repos/${encodeURIComponent(input.owner)}/${encodeURIComponent(input.repo)}`,
+			`https://api.github.com/repos/${encodeURIComponent(githubOwner)}/${encodeURIComponent(githubRepo)}`,
 			{
 				headers: {
 					Authorization: `Bearer ${credential.token}`,
@@ -274,7 +663,7 @@ export const previewRepositoryImportProcedure = tenantProtectedProcedure
 					(meta.status === 404 ||
 						meta.status === 403 ||
 						meta.status === 401)
-						? `Your GitHub connection (${credential.kind === "pat" ? "token" : "sign-in"}) cannot see ${input.owner}/${input.repo}. Check the name, or give the token access to it.`
+						? `Your GitHub connection (${credential.kind === "pat" ? "token" : "sign-in"}) cannot see ${githubOwner}/${githubRepo}. Check the name, or give the token access to it.`
 						: "Couldn't reach GitHub to read the repository. Try again.",
 				data: { code: "REPOSITORY_UNREADABLE" },
 			});
@@ -287,8 +676,8 @@ export const previewRepositoryImportProcedure = tenantProtectedProcedure
 			description?: string | null;
 			language?: string | null;
 		};
-		const owner = info.owner?.login ?? input.owner;
-		const repoName = info.name ?? input.repo;
+		const owner = info.owner?.login ?? githubOwner;
+		const repoName = info.name ?? githubRepo;
 		const defaultBranch =
 			input.defaultBranch ?? info.default_branch ?? "main";
 		const repoDescription = input.description ?? info.description ?? null;
@@ -301,140 +690,22 @@ export const previewRepositoryImportProcedure = tenantProtectedProcedure
 			repo: repoName,
 			branch: defaultBranch,
 		};
-		// The repository itself was read above, so a tree that does not come
-		// back in time (a large repository, a slow answer) only costs the
-		// proposal its stack and file count: the README is read by name.
-		const tree = await listRepositoryTree(repository);
-		if (!tree.ok) {
-			logger.warn("[projects.import] repository tree read failed", {
-				outcome: tree.outcome,
-				sizeKb: (info as { size?: number }).size ?? null,
-			});
-		}
-		const files = tree.ok
-			? tree.entries.filter((entry) => entry.type === "file")
-			: [{ path: "README.md", type: "file" as const }];
-		const read = async (path: string) => {
-			const result = await readRepositoryFile({
-				...repository,
-				path,
-				maxBytes: MAX_FILE_BYTES,
-			});
-			return result.ok && result.state === "found"
-				? Buffer.from(result.bytes).toString("utf8")
-				: null;
-		};
-
-		const readmePath =
-			files.find((f) => /^readme(\.md|\.markdown|\.txt)?$/i.test(f.path))
-				?.path ?? null;
-		const manifestPaths = files
-			.map((f) => f.path)
-			.filter(
-				(path) =>
-					isManifestPath(path) &&
-					path.split("/").length <= 4 &&
-					!/(^|\/)(node_modules|vendor|dist|build|test|tests|examples?)\//i.test(
-						path,
-					),
-			)
-			.sort((a, b) => a.split("/").length - b.split("/").length)
-			.slice(0, MAX_MANIFESTS);
-		const [readme, ...manifestContents] = await Promise.all([
-			readmePath ? read(readmePath) : Promise.resolve(null),
-			...manifestPaths.map(read),
-		]);
-		const manifests = manifestPaths
-			.map((path, i) => ({ path, content: manifestContents[i] ?? null }))
-			.filter(
-				(m): m is { path: string; content: string } =>
-					m.content !== null,
-			);
-
-		const techStack = techNames(manifests);
-		if (language && !techStack.includes(language)) {
-			techStack.unshift(language);
-		}
-
-		const fallback = [
-			repoDescription?.trim(),
-			readme ? readmeBrief(readme) : "",
-		]
-			.filter((part): part is string => !!part)
-			.join("\n\n");
-		let description = fallback;
-		let generated = false;
-		if (readme || manifests.length > 0) {
-			try {
-				const { model, trackUsage } = await getAIModelWithMetadata(
-					{ taskType: "SIMPLE", complexity: "medium" },
-					{
-						userId: context.user.id,
-						organizationId: organizationId ?? undefined,
-						jobType: "context-summarization",
-					},
-				);
-				const result = await generateText({
-					model,
-					instructions: SYSTEM_PROMPT,
-					prompt: [
-						`Repository: ${owner}/${repoName}`,
-						repoDescription
-							? `GitHub description: ${repoDescription}`
-							: "",
-						`Detected technologies: ${techStack.join(", ") || "unknown"}`,
-						readme
-							? `README:\n${readme.slice(0, MAX_README_CHARS)}`
-							: "",
-						...manifests
-							.slice(0, 5)
-							.map(
-								(m) =>
-									`Manifest ${m.path}:\n${m.content.slice(0, 2000)}`,
-							),
-					]
-						.filter(Boolean)
-						.join("\n\n"),
-				});
-				trackUsage();
-				if (result.text.trim().length > 0) {
-					description = result.text.trim();
-					generated = true;
-				}
-			} catch (error) {
-				logger.warn(
-					"[projects.import] brief generation failed; using README",
-					{
-						error:
-							error instanceof Error ? error.name : typeof error,
-					},
-				);
-			}
-		}
-
-		const plan = planConsolidation(
-			files.map((f) => ({
-				path: f.path,
-				...(f.blobId ? { oid: f.blobId } : {}),
-				...(f.mode ? { mode: f.mode } : {}),
-			})),
-		);
-		const projectPhase = proposedPhaseOf(
-			tree.ok ? repositoryProfile(files.map((f) => f.path)) : null,
-		);
-		return {
-			repository: {
-				owner,
-				name: repoName,
-				htmlUrl: info.html_url ?? repository.repositoryUrl,
-				defaultBranch,
-			},
-			name: repoName,
-			description,
-			descriptionGenerated: generated,
-			techStack,
-			projectPhase,
-			aiFileCount: plan.items.filter((item) => item.defaultIncluded)
-				.length,
-		};
+		return proposeProject({
+			userId: context.user.id,
+			organizationId,
+			owner,
+			repoName,
+			htmlUrl: info.html_url ?? repository.repositoryUrl,
+			defaultBranch,
+			repoDescription,
+			language,
+			providerName: "GitHub",
+			listTree: () => listRepositoryTree(repository),
+			readFile: (path) =>
+				readRepositoryFile({
+					...repository,
+					path,
+					maxBytes: MAX_FILE_BYTES,
+				}),
+		});
 	});

@@ -1,25 +1,12 @@
-import type { SettingsTab } from "./ProjectSettingsNav";
+import {
+	PROJECT_SETTINGS_SECTIONS,
+	type SettingsTab,
+} from "@repo/config/project-settings";
 
 // Every known settings-tab id. Used by the storage-migration read path to reject
 // stale/unknown persisted values (e.g. the pre-rename `"execution"` string).
-export const KNOWN_SETTINGS_TABS: readonly SettingsTab[] = [
-	"general",
-	"engagement",
-	"ai-assistant",
-	"navigation",
-	"knowledge",
-	"development",
-	"project-management",
-	"agent-runtime",
-	"members",
-	"time-tracking",
-	"retrieval",
-	"environments",
-	"testing",
-	"newsletter",
-	"publishing",
-	"danger",
-];
+export const KNOWN_SETTINGS_TABS: readonly SettingsTab[] =
+	PROJECT_SETTINGS_SECTIONS.map(({ id }) => id);
 
 /** Which flag-gated sub-tabs the current viewer may actually land on. */
 export type SettingsTabGates = {
@@ -43,8 +30,7 @@ export type SettingsTabGates = {
  * `boolean` parameters accept each other silently, and getting them the wrong way
  * round would strand someone on a hidden tab with no visible cause.
  *
- * Kept in its own module (with only a type-only import) so it can be unit-tested
- * without evaluating the `"use client"` `ProjectSettings` module graph.
+ * Uses only shared section metadata, so tests do not evaluate the Settings UI.
  */
 export function resolveStoredSettingsTab(
 	stored: string | null,
@@ -53,7 +39,8 @@ export function resolveStoredSettingsTab(
 	if (!stored) {
 		return null;
 	}
-	if ((KNOWN_SETTINGS_TABS as readonly string[]).includes(stored)) {
+	const knownTab = KNOWN_SETTINGS_TABS.find((tab) => tab === stored);
+	if (knownTab) {
 		// Never land on the QA pair when the flag is off. Both render a full
 		// configuration surface for a page the flag hides and an API that
 		// refuses the caller server-side, so a stale sessionStorage value must
@@ -73,7 +60,7 @@ export function resolveStoredSettingsTab(
 		if (stored === "time-tracking" && !gates.timeTrackingEnabled) {
 			return "general";
 		}
-		return stored as SettingsTab;
+		return knownTab;
 	}
 	// Stale/unknown persisted value (incl. the renamed `"execution"`) → Development.
 	return "development";

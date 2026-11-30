@@ -423,13 +423,26 @@ export async function getProjectSource(
 		return NO_ACCESS;
 	}
 
-	const { getContextById, readProjectContextBodyPage } = await import(
-		"@repo/database"
-	);
+	const {
+		findConfidentialTranscriptContextIds,
+		getContextById,
+		readProjectContextBodyPage,
+	} = await import("@repo/database");
 	const ctx = await getContextById(ref);
 	if (!ctx || ctx.projectId !== projectId) {
 		return {
 			error: `No source "${ref}" in this project. Use fabric_list_project_sources to find it.`,
+		};
+	}
+	// As in project search and the agents' source reader: a confidential
+	// series' transcript or a Parlume transcript never enters an answer.
+	const confidential = await findConfidentialTranscriptContextIds({
+		projectId,
+		contextIds: [ctx.id],
+	});
+	if (confidential.size > 0) {
+		return {
+			error: "This transcript is kept out of answers: it belongs to a confidential meeting series, or it is a Parlume meeting transcript.",
 		};
 	}
 

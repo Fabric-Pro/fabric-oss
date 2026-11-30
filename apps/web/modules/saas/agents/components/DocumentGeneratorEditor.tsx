@@ -34,6 +34,13 @@ import type { DocumentType } from "@repo/agent-types";
 import { CompactDocumentTypeSelector } from "@saas/agents/components/CompactDocumentTypeSelector";
 import { createDocumentGeneratorChatHeader } from "@saas/agents/components/DocumentGeneratorChatHeader";
 import { DocumentGeneratorHistoryDrawer } from "@saas/agents/components/DocumentGeneratorHistoryDrawer";
+import {
+	CrossProjectAttachmentPicker,
+	CrossProjectSidebarContext,
+	CrossProjectSidebarInput,
+	CrossProjectSidebarMessages,
+	useCrossProjectDraftSession,
+} from "@saas/agents/components/FabricChat/CrossProjectDraft";
 import type { ConversationMessage } from "@saas/agents/hooks/useConversationHistory";
 import { useOrganizationContext } from "@saas/organizations/hooks/use-organization-context";
 import { EditorBubbleMenu } from "@saas/projects/components/EditorBubbleMenu";
@@ -48,6 +55,7 @@ import {
 	resetScrollTracking,
 } from "@saas/projects/lib/diff-utils";
 import { advancedExtensions } from "@saas/projects/lib/tiptap-extensions-advanced";
+import { AI_SIDEBAR_CONTENT_SHIFT_CLASS } from "@saas/shared/components/copilot/ai-sidebar-layout";
 import { CopilotAssistantMessageForDocumentGenerator } from "@saas/shared/components/copilot/CopilotAssistantMessage";
 import {
 	useCopilotChatSessionActions,
@@ -69,6 +77,7 @@ import {
 	TooltipProvider,
 	TooltipTrigger,
 } from "@ui/components/tooltip";
+import { cn } from "@ui/lib";
 import { Code2Icon, EyeIcon } from "lucide-react";
 import {
 	type ComponentType,
@@ -319,6 +328,11 @@ export function DocumentGeneratorEditor({
 	// mirrors FabricDirectChat's persist-on-stream-complete pattern, adapted to
 	// the CopilotKit message store the sidebar reads from.
 	const [conversationId, setConversationId] = useState<string | null>(null);
+	const [attachmentSession, setAttachmentSession] = useState(0);
+	const crossProject = useCrossProjectDraftSession(
+		organizationId ?? null,
+		JSON.stringify([agentId, conversationId, attachmentSession]),
+	);
 	const [historyDrawerOpen, setHistoryDrawerOpen] = useState(false);
 	// Idempotency guard — stores a signature of the last persisted turn so an
 	// effect re-run (CopilotKit re-renders frequently) never double-persists the
@@ -432,6 +446,7 @@ export function DocumentGeneratorEditor({
 	// "New conversation": clear the live transcript and reset persistence state
 	// so the next turn lazy-creates a fresh AgentConversation row.
 	const handleNewConversation = useCallback(() => {
+		setAttachmentSession((session) => session + 1);
 		setCopilotMessages([]);
 		setConversationId(null);
 		conversationIdRef.current = null;
@@ -479,6 +494,7 @@ export function DocumentGeneratorEditor({
 				// this loaded history.
 				hydratedIdsRef.current = new Set(hydrated.map((m) => m.id));
 				lastPersistedRef.current = null;
+				setAttachmentSession((session) => session + 1);
 				setCopilotMessages(hydrated);
 				setConversationId(id);
 				conversationIdRef.current = id;
@@ -818,23 +834,36 @@ export function DocumentGeneratorEditor({
 		}),
 		[title, initialMessage],
 	);
-	return (
+	const [isAssistantOpen, setIsAssistantOpen] = useState(true);
+	const sidebar = (
 		<CopilotSidebar
 			AssistantMessage={AssistantMessage}
 			UserMessage={CopilotUserMessage}
 			Header={CustomSidebarHeader}
 			defaultOpen={true}
+			onSetOpen={setIsAssistantOpen}
 			clickOutsideToClose={false}
-			Input={CustomSidebarInput}
+			Input={
+				crossProject.active
+					? CrossProjectSidebarInput
+					: CustomSidebarInput
+			}
+			Messages={
+				crossProject.active ? CrossProjectSidebarMessages : undefined
+			}
 			labels={chatLabels}
-			suggestions={suggestions}
+			suggestions={crossProject.active ? [] : suggestions}
 		>
-			{/* h-full (not h-screen): the page bounds this flex region below
-			    the breadcrumb. A viewport-height editor overflows that region
-			    and lets its toolbar bleed through the AI Assistant panel. */}
-			<div className="flex h-full min-h-0 flex-col">
+			{/* Keep sticky editor controls below the assistant when it overlays
+			    the editor on narrow screens. */}
+			<div
+				className={cn(
+					"absolute inset-0 isolate flex min-h-0 min-w-0 flex-col",
+					isAssistantOpen && AI_SIDEBAR_CONTENT_SHIFT_CLASS,
+				)}
+			>
 				{/* Header */}
-				<div className="flex items-center justify-between px-6 py-3 border-b bg-background gap-4">
+				<div className="flex min-w-0 shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 overflow-x-auto border-b bg-background px-6 py-3">
 					{isLoading ? (
 						<div className="flex-1 flex justify-center">
 							<div className="relative flex items-center gap-3 px-5 py-2 rounded-full bg-gradient-to-r from-violet-500/20 via-purple-500/20 to-fuchsia-500/20 border border-purple-500/40 shadow-lg shadow-purple-500/20">
@@ -859,7 +888,7 @@ export function DocumentGeneratorEditor({
 						</div>
 					) : (
 						<>
-							<div className="flex items-center gap-3 min-w-0 flex-1">
+							<div className="flex min-w-0 flex-1 basis-40 items-center gap-3">
 								<h2 className="text-lg font-semibold truncate">
 									Document Generator
 								</h2>
@@ -869,12 +898,20 @@ export function DocumentGeneratorEditor({
 									disabled={isLoading}
 								/>
 							</div>
-							<div className="flex items-center gap-2 shrink-0">
+							<div className="flex min-w-0 flex-wrap items-center gap-2">
+								<CrossProjectAttachmentPicker
+									session={crossProject}
+								/>
 								<TooltipProvider>
 									<Tooltip>
 										<TooltipTrigger asChild>
 											<Button
 												type="button"
+												aria-label={
+													viewMode === "rich"
+														? "Switch to raw markdown view"
+														: "Switch to rich editor"
+												}
 												variant={
 													viewMode === "raw"
 														? "default"
@@ -970,6 +1007,11 @@ export function DocumentGeneratorEditor({
 				onSelectConversation={handleSelectConversation}
 			/>
 		</CopilotSidebar>
+	);
+	return (
+		<CrossProjectSidebarContext.Provider value={crossProject}>
+			{sidebar}
+		</CrossProjectSidebarContext.Provider>
 	);
 }
 

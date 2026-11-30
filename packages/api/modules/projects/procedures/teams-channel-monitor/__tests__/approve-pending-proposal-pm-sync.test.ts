@@ -36,6 +36,7 @@ const { handlers, mocks, schemas } = vi.hoisted(() => {
 		setPendingProposalAttachmentResult: vi.fn(),
 		markPendingProposalRejected: vi.fn(),
 		projectFindUnique: vi.fn(),
+		mcpServerFindUnique: vi.fn(async () => null),
 		featureFindFirst: vi.fn(),
 		// External services
 		createStoryFromProposal: vi.fn(),
@@ -75,8 +76,11 @@ vi.mock("@repo/database", () => ({
 	markPendingProposalRejected: mocks.markPendingProposalRejected,
 	getLinkedTeamsChatGraphId: mocks.getLinkedTeamsChatGraphId,
 	updateStory: vi.fn().mockResolvedValue(undefined),
+	isPmServerIdKeySentinel: (id: string) => id.startsWith("key:"),
+	readPmServerIdKeySentinel: (id: string) => id.slice("key:".length),
 	db: {
 		project: { findUnique: mocks.projectFindUnique },
+		mCPServer: { findUnique: mocks.mcpServerFindUnique },
 		feature: { findFirst: mocks.featureFindFirst },
 		// Every update target is a ticket of the project.
 		userStory: {
@@ -476,6 +480,105 @@ describe("approvePendingProposal (Teams) — PM sync auto-enqueue on CREATE", ()
 		expect(mocks.enqueuePmSync).not.toHaveBeenCalled();
 	});
 
+	it("enqueues PM sync for a GitLab project reached through REST, with no MCP config", async () => {
+		mocks.projectFindUnique.mockResolvedValueOnce({
+			id: PROJECT_ID,
+			organizationId: ORG_ID,
+			projectManagementContainerName: "example-group/example-project",
+			projectManagementMcpConfigId: null,
+			projectManagementMcpServerId: "key:gitlab-official",
+			projectManagementContainerId: PM_CONTAINER_ID,
+		});
+		mocks.getPendingBacklogProposal.mockResolvedValueOnce(
+			makeProposalRow({ changes: [CHANGE_BUG] }),
+		);
+
+		await handlers.approve?.({
+			input: {
+				projectId: PROJECT_ID,
+				organizationId: ORG_ID,
+				proposalId: PROPOSAL_ID,
+				approvedChanges: [CHANGE_BUG],
+				syncToPM: true,
+			},
+			context: APPROVAL_CTX,
+		});
+
+		expect(mocks.enqueuePmSync).toHaveBeenCalledTimes(1);
+		const csfpArg = mocks.createStoryFromProposal.mock.calls[0]?.[0] as {
+			enablePmAutoSync?: boolean;
+		};
+		expect(csfpArg.enablePmAutoSync).toBe(true);
+	});
+
+	it("enqueues PM sync for a GitLab project whose server is stored as a catalog row id", async () => {
+		mocks.projectFindUnique.mockResolvedValueOnce({
+			id: PROJECT_ID,
+			organizationId: ORG_ID,
+			projectManagementContainerName: "example-group/example-project",
+			projectManagementMcpConfigId: null,
+			projectManagementMcpServerId: "server-row-gitlab",
+			projectManagementContainerId: PM_CONTAINER_ID,
+		});
+		mocks.mcpServerFindUnique.mockResolvedValueOnce({
+			key: "gitlab-official",
+		});
+		mocks.getPendingBacklogProposal.mockResolvedValueOnce(
+			makeProposalRow({ changes: [CHANGE_BUG] }),
+		);
+
+		await handlers.approve?.({
+			input: {
+				projectId: PROJECT_ID,
+				organizationId: ORG_ID,
+				proposalId: PROPOSAL_ID,
+				approvedChanges: [CHANGE_BUG],
+				syncToPM: true,
+			},
+			context: APPROVAL_CTX,
+		});
+
+		expect(mocks.enqueuePmSync).toHaveBeenCalledTimes(1);
+		const csfpArg = mocks.createStoryFromProposal.mock.calls[0]?.[0] as {
+			enablePmAutoSync?: boolean;
+		};
+		expect(csfpArg.enablePmAutoSync).toBe(true);
+	});
+
+	it("does NOT enqueue for a selected container with no MCP config outside GitLab", async () => {
+		mocks.projectFindUnique.mockResolvedValueOnce({
+			id: PROJECT_ID,
+			organizationId: ORG_ID,
+			projectManagementContainerName: "Sprint 12",
+			projectManagementMcpConfigId: null,
+			projectManagementMcpServerId: "server-row-github",
+			projectManagementContainerId: PM_CONTAINER_ID,
+		});
+		mocks.mcpServerFindUnique.mockResolvedValueOnce({
+			key: "github-remote",
+		});
+		mocks.getPendingBacklogProposal.mockResolvedValueOnce(
+			makeProposalRow({ changes: [CHANGE_BUG] }),
+		);
+
+		await handlers.approve?.({
+			input: {
+				projectId: PROJECT_ID,
+				organizationId: ORG_ID,
+				proposalId: PROPOSAL_ID,
+				approvedChanges: [CHANGE_BUG],
+				syncToPM: true,
+			},
+			context: APPROVAL_CTX,
+		});
+
+		expect(mocks.enqueuePmSync).not.toHaveBeenCalled();
+		const csfpArg = mocks.createStoryFromProposal.mock.calls[0]?.[0] as {
+			enablePmAutoSync?: boolean;
+		};
+		expect(csfpArg.enablePmAutoSync).toBeUndefined();
+	});
+
 	it("logs and continues when enqueuePmSync throws — story is still persisted, approval still succeeds", async () => {
 		mocks.getPendingBacklogProposal.mockResolvedValueOnce(
 			makeProposalRow({ changes: [CHANGE_BUG] }),
@@ -514,6 +617,139 @@ describe("approvePendingProposal (Teams) — PM sync auto-enqueue on CREATE", ()
 			);
 		});
 		expect(warnedAboutEnqueue).toBe(true);
+	});
+});
+
+// `pmSyncOverrides` is keyed by position in the submitted `approvedChanges`.
+describe("approvePendingProposal (Teams) — per-item PM sync overrides", () => {
+	const SECOND_BUG = { ...CHANGE_BUG, title: { to: "Second bug" } };
+	const FIRST_UPDATE = {
+		...CHANGE_BUG,
+		action: "update" as const,
+		existingId: TARGET_STORY_ID,
+		title: { to: "First update" },
+	};
+	const SECOND_UPDATE = {
+		...CHANGE_BUG,
+		action: "update" as const,
+		existingId: "c0000000000000000000000002",
+		title: { to: "Second update" },
+	};
+
+	it("skips the initial PM push and the auto-sync stamp only for the skipped create", async () => {
+		mocks.getPendingBacklogProposal.mockResolvedValueOnce(
+			makeProposalRow({ changes: [CHANGE_BUG, SECOND_BUG] }),
+		);
+
+		const result = (await handlers.approve?.({
+			input: {
+				projectId: PROJECT_ID,
+				organizationId: ORG_ID,
+				proposalId: PROPOSAL_ID,
+				approvedChanges: [CHANGE_BUG, SECOND_BUG],
+				approvedChangeIndexes: [0, 1],
+				syncToPM: true,
+				pmSyncOverrides: { "1": { skip: true } },
+			},
+			context: APPROVAL_CTX,
+		})) as { status: string; createdStoryIds: string[] };
+
+		expect(result.createdStoryIds).toEqual([
+			"story-cannot-upload-screenshots",
+			"story-second-bug",
+		]);
+		const stamps = mocks.createStoryFromProposal.mock.calls.map((call) => {
+			const arg = call[0] as {
+				title: string;
+				enablePmAutoSync?: boolean;
+			};
+			return [arg.title, arg.enablePmAutoSync];
+		});
+		expect(stamps).toEqual([
+			["Cannot upload screenshots", true],
+			["Second bug", undefined],
+		]);
+		expect(mocks.enqueuePmSync).toHaveBeenCalledTimes(1);
+		expect(mocks.enqueuePmSync).toHaveBeenCalledWith(
+			expect.objectContaining({
+				itemId: "story-cannot-upload-screenshots",
+			}),
+		);
+		// The review keeps the skip, so a retry of a failed apply honours it.
+		const entries = mocks.claim.mock.calls[0]?.[0].entries as {
+			pmSyncOverride?: unknown;
+		}[];
+		expect(entries.map((entry) => entry.pmSyncOverride)).toEqual([
+			undefined,
+			{ skip: true },
+		]);
+	});
+
+	it("re-keys an update's override to its position in the workflow's approvedChanges", async () => {
+		mocks.getPendingBacklogProposal.mockResolvedValueOnce(
+			makeProposalRow({
+				changes: [
+					CHANGE_BUG,
+					FIRST_UPDATE,
+					SECOND_UPDATE,
+				] as unknown as (typeof CHANGE_BUG)[],
+			}),
+		);
+		mocks.workflowStart.mockImplementationOnce(async (_name, options) => ({
+			workflowId: options.workflowId,
+		}));
+
+		await handlers.approve?.({
+			input: {
+				projectId: PROJECT_ID,
+				organizationId: ORG_ID,
+				proposalId: PROPOSAL_ID,
+				approvedChanges: [CHANGE_BUG, FIRST_UPDATE, SECOND_UPDATE],
+				approvedChangeIndexes: [0, 1, 2],
+				syncToPM: true,
+				pmSyncOverrides: { "0": { skip: true }, "2": { skip: true } },
+			},
+			context: APPROVAL_CTX,
+		});
+
+		expect(mocks.enqueuePmSync).not.toHaveBeenCalled();
+		const workflowInput = mocks.workflowStart.mock.calls[0]?.[1].args[0];
+		expect(workflowInput).toMatchObject({
+			approvedChanges: [FIRST_UPDATE, SECOND_UPDATE],
+			approvedChangeIndexes: [1, 2],
+		});
+		expect(workflowInput.pmSyncOverrides).toEqual({ 1: { skip: true } });
+	});
+
+	it("sends no pmSyncOverrides to the workflow when no update is overridden", async () => {
+		mocks.getPendingBacklogProposal.mockResolvedValueOnce(
+			makeProposalRow({
+				changes: [
+					CHANGE_BUG,
+					FIRST_UPDATE,
+				] as unknown as (typeof CHANGE_BUG)[],
+			}),
+		);
+		mocks.workflowStart.mockImplementationOnce(async (_name, options) => ({
+			workflowId: options.workflowId,
+		}));
+
+		await handlers.approve?.({
+			input: {
+				projectId: PROJECT_ID,
+				organizationId: ORG_ID,
+				proposalId: PROPOSAL_ID,
+				approvedChanges: [CHANGE_BUG, FIRST_UPDATE],
+				approvedChangeIndexes: [0, 1],
+				syncToPM: true,
+				pmSyncOverrides: { "0": { skip: true } },
+			},
+			context: APPROVAL_CTX,
+		});
+
+		expect(
+			mocks.workflowStart.mock.calls[0]?.[1].args[0],
+		).not.toHaveProperty("pmSyncOverrides");
 	});
 });
 

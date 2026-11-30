@@ -358,6 +358,7 @@ export {
 	type GeneratePublishingNewsletterBlurbWorkflowOutput,
 	generatePublishingNewsletterBlurbWorkflow,
 } from "./generate-publishing-newsletter-blurb";
+export { generatePublishingWalkthroughScriptWorkflow } from "./generate-publishing-walkthrough-script";
 // Publishing Suite Planning & Analysis (fire-and-forget — one topic's planning
 // worksheet, from its own provenance). #1851
 export {
@@ -581,7 +582,9 @@ export { parlumeMeetingTurnWorkflow } from "./parlume-meeting-turn";
 export { parlumeNotesWorkflow } from "./parlume-notes";
 export { parlumeRecapWorkflow } from "./parlume-recap";
 export { parlumeTranscriptRetentionWorkflow } from "./parlume-retention";
+export { featureFlagRetentionWorkflow } from "./feature-flag-retention";
 export { parlumeSessionSweepWorkflow } from "./parlume-sweep";
+export { implementationCandidateScanWorkflow } from "./implementation-candidates";
 export { parlumeWarmupWorkflow } from "./parlume-warmup";
 // QA pipeline-results sync (cards 1834/1688) — live pull of CI Test Runs into the
 // ingestion engine + RCA→BUG.

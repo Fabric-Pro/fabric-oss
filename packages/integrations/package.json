@@ -9,9 +9,17 @@
 			"types": "./src/index.ts",
 			"default": "./src/index.ts"
 		},
+		"./data-connection-sign-in": {
+			"types": "./src/data-connection-sign-in.ts",
+			"default": "./src/data-connection-sign-in.ts"
+		},
 		"./credential-manager": {
 			"types": "./src/credential-manager/index.ts",
 			"default": "./src/credential-manager/index.ts"
+		},
+		"./dropbox": {
+			"types": "./src/dropbox/token.ts",
+			"default": "./src/dropbox/token.ts"
 		},
 		"./document-folders": {
 			"types": "./src/document-folders/adapter.ts",
@@ -56,6 +64,10 @@
 		"./repo-auth": {
 			"types": "./src/repo-auth.ts",
 			"default": "./src/repo-auth.ts"
+		},
+		"./bitbucket-credential": {
+			"types": "./src/bitbucket-credential.ts",
+			"default": "./src/bitbucket-credential.ts"
 		},
 		"./ci-trigger": {
 			"types": "./src/ci-trigger/index.ts",

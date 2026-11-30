@@ -61,6 +61,7 @@ vi.mock("@repo/rag", async () => ({
 	).selectProjectContexts,
 	applyContextSummary: async (contexts: unknown) => contexts,
 	enrichContextsWithRoleTags: async (contexts: unknown) => contexts,
+	listCodebaseOverviewForSpec: vi.fn().mockResolvedValue(""),
 	contextMetaHeader: () => "",
 }));
 

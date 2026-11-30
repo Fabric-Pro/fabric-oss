@@ -757,6 +757,7 @@ export async function listPipelineSyncStates(input: { projectId: string }) {
  */
 const PIPELINE_SYNC_PROVIDER_TAG: Record<RepositoryProvider, string> = {
 	AZURE_DEVOPS: "azure-devops",
+	BITBUCKET: "bitbucket-pipelines",
 	GITHUB: "github-actions",
 	GITLAB: "gitlab-ci",
 };
@@ -810,6 +811,8 @@ function derivePipelineSyncKey(source: {
 						pipelineKey: `${source.owner}/${source.repo}`,
 					}
 				: null;
+		case "BITBUCKET":
+			return null;
 		default: {
 			// FR6-style exhaustiveness tie: a new provider fails to compile here
 			// until it's handled above.

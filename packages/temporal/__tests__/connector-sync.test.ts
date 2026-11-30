@@ -25,9 +25,18 @@ vi.mock("@aws-sdk/client-s3", () => ({
 
 vi.mock("@repo/database", () => ({
 	setAiUsageRecorder: vi.fn(),
+	hasWorkspaceAccess: vi.fn().mockResolvedValue(true),
+	canEditWorkspace: vi.fn().mockResolvedValue(true),
 	createDocumentChunks: vi.fn(),
 	db: {
 		dataConnection: { findFirst: vi.fn() },
+		workflowIntegration: { findUnique: vi.fn() },
+		member: {
+			findUnique: vi
+				.fn()
+				.mockResolvedValue({ organization: { deletedAt: null } }),
+		},
+		workspace: { findFirst: vi.fn() },
 		workspaceDocument: {
 			findFirst: vi.fn().mockResolvedValue(null),
 			deleteMany: vi.fn(),
@@ -37,7 +46,7 @@ vi.mock("@repo/database", () => ({
 			deleteMany: vi.fn(),
 		},
 	},
-	isOrganizationMember: vi.fn().mockResolvedValue(true),
+	canManageDataConnections: vi.fn().mockResolvedValue(true),
 	getDataConnectionSyncMetadata: vi.fn(),
 	getSyncedResourceByExternalId: vi.fn(),
 	getSyncedResources: vi.fn(),
@@ -95,6 +104,11 @@ vi.mock("@repo/integrations/gitlab", async () => ({
 	getGitLabConnectionToken: vi.fn(),
 }));
 
+vi.mock("@temporalio/activity", async (original) => ({
+	...(await original<typeof import("@temporalio/activity")>()),
+	activityInfo: () => ({ workflowType: "connectorSyncWorkflow" }),
+}));
+
 import {
 	AIProviderNotConfiguredError,
 	assertEmbeddingModelUsable,
@@ -102,11 +116,15 @@ import {
 } from "@repo/ai";
 import { UnsupportedEmbeddingModelError } from "@repo/ai/lib/embedding-dimensions";
 import {
+	canEditWorkspace,
 	db,
 	getDataConnectionSyncMetadata,
 	getSyncedResourceByExternalId,
+	hasWorkspaceAccess,
 	updateWorkspaceDocument,
+	upsertSyncedResource,
 } from "@repo/database";
+import { dataConnectionSignInProvider } from "@repo/integrations/data-connection-sign-in";
 import { getGitLabConnectionToken } from "@repo/integrations/gitlab";
 import {
 	deleteWorkspaceDocumentChunks,
@@ -122,6 +140,7 @@ import {
 	discoverResources as discoverSyncResources,
 	fetchResourceDocuments as fetchSyncDocuments,
 	generateEmbeddings,
+	validateConnectorWorkspaceTargets,
 } from "../src/activities/connector-sync";
 
 // Keep provider behavior expectations while putting each fixture on its database row.
@@ -137,15 +156,46 @@ function connectionFixture(input: Parameters<typeof discoverSyncResources>[0]) {
 			lastSyncAt: null,
 		});
 	} else {
-		vi.mocked(db.dataConnection.findFirst).mockResolvedValueOnce({
-			provider: input.provider,
-			config,
-			accessToken: null,
-			refreshToken: null,
-			credentials: input.credentials ?? null,
-			credentialId: null,
-			credential: null,
-		} as never);
+		const provider = dataConnectionSignInProvider(input.provider);
+		const token = input.credentials?.accessToken;
+		if (provider && token) {
+			vi.mocked(db.dataConnection.findFirst).mockResolvedValueOnce({
+				id: input.connectorId,
+				provider: input.provider,
+				config,
+				boundWorkflowIntegrationId: "example-sign-in",
+				boundProviderAccountId: "123",
+			} as never);
+			vi.mocked(db.workflowIntegration.findUnique).mockResolvedValueOnce({
+				id: "example-sign-in",
+				organizationId: input.organizationId ?? "example-org",
+				userId: input.userId ?? "example-user",
+				isActive: true,
+				workflowId: null,
+				provider,
+				name: "Example sign-in",
+				settings: { oderId: "123" },
+				credentials: JSON.stringify({
+					access_token: token,
+					expires_in: 3600,
+					token_obtained_at: new Date().toISOString(),
+				}),
+			} as never);
+		} else {
+			const row = {
+				id: input.connectorId,
+				provider: input.provider,
+				config,
+				accessToken: null,
+				refreshToken: null,
+				credentials: input.credentials ?? null,
+				credentialId: null,
+				credential: null,
+			} as never;
+			vi.mocked(db.dataConnection.findFirst)
+				.mockResolvedValueOnce(row)
+				.mockResolvedValueOnce(row);
+		}
 	}
 	return {
 		connectorId: input.connectorId,
@@ -3553,6 +3603,19 @@ describe("connector embedding configuration verdicts", () => {
 	};
 	beforeEach(() => {
 		vi.clearAllMocks();
+		vi.mocked(canEditWorkspace).mockReset().mockResolvedValue(true);
+		vi.mocked(db.dataConnection.findFirst).mockResolvedValue({
+			id: "conn-1",
+		} as never);
+		vi.mocked(db.workspace.findFirst).mockResolvedValue({
+			id: "workspace-1",
+		} as never);
+		vi.mocked(db.workspaceDocument.findFirst).mockImplementation((async (
+			args: any,
+		) =>
+			args.where.id
+				? { id: args.where.id, workspaceId: "workspace-1" }
+				: null) as never);
 		vi.mocked(assertEmbeddingModelUsable)
 			.mockReset()
 			.mockResolvedValue(undefined);
@@ -3567,6 +3630,158 @@ describe("connector embedding configuration verdicts", () => {
 			id: "doc-1",
 		} as never);
 	});
+	it("preflight uses the connection tenant and starter access", async () => {
+		await validateConnectorWorkspaceTargets(input);
+		expect(db.dataConnection.findFirst).toHaveBeenCalledWith({
+			where: { id: "conn-1", organizationId: "org-1" },
+			select: { id: true },
+		});
+		expect(db.workspace.findFirst).toHaveBeenCalledWith({
+			where: { id: "workspace-1", organizationId: "org-1" },
+			select: { id: true },
+		});
+		expect(canEditWorkspace).toHaveBeenCalledWith("workspace-1", "user-1");
+	});
+	it("refuses a stakeholder who can read the target workspace", async () => {
+		vi.mocked(hasWorkspaceAccess).mockResolvedValue(true);
+		vi.mocked(canEditWorkspace).mockResolvedValue(false);
+		await expect(
+			generateEmbeddings({ ...input, userId: "stakeholder" }),
+		).rejects.toMatchObject({
+			nonRetryable: true,
+			type: "CONNECTOR_SYNC_CONNECTION_NOT_AUTHORIZED",
+		});
+		expect(canEditWorkspace).toHaveBeenCalledWith(
+			"workspace-1",
+			"stakeholder",
+		);
+		expect(embedTexts).not.toHaveBeenCalled();
+		expect(db.workspaceDocument.create).not.toHaveBeenCalled();
+	});
+	it("allows a contributor to write the target workspace", async () => {
+		vi.mocked(canEditWorkspace).mockResolvedValue(true);
+		await expect(
+			generateEmbeddings({ ...input, userId: "contributor" }),
+		).resolves.toEqual({ created: 1, updated: 0 });
+		expect(canEditWorkspace).toHaveBeenCalledWith(
+			"workspace-1",
+			"contributor",
+		);
+		expect(db.workspaceDocument.create).toHaveBeenCalled();
+	});
+	it("refuses an inaccessible workspace before embeddings or writes", async () => {
+		vi.mocked(canEditWorkspace).mockResolvedValueOnce(false);
+		await expect(generateEmbeddings(input)).rejects.toMatchObject({
+			nonRetryable: true,
+			type: "CONNECTOR_SYNC_CONNECTION_NOT_AUTHORIZED",
+		});
+		expect(embedTexts).not.toHaveBeenCalled();
+		expect(db.workspaceDocument.create).not.toHaveBeenCalled();
+	});
+	it("retargets a resource to a new workspace even when its content is unchanged", async () => {
+		vi.mocked(getSyncedResourceByExternalId).mockResolvedValue({
+			documentId: "old-doc",
+			workspaceId: "old-workspace",
+			contentHash: "same",
+		} as never);
+		vi.mocked(db.workspaceDocument.findFirst).mockImplementation((async (
+			args: any,
+		) => {
+			if (
+				args.where.id === "doc-1" &&
+				args.where.workspaceId === "workspace-1"
+			) {
+				return { id: "doc-1", workspaceId: "workspace-1" };
+			}
+			if (
+				args.where.id === "old-doc" &&
+				args.where.workspace?.organizationId === "org-1"
+			) {
+				return { id: "old-doc", workspaceId: "old-workspace" };
+			}
+			return null;
+		}) as never);
+		await expect(
+			generateEmbeddings({
+				...input,
+				documents: [{ ...input.documents[0], contentHash: "same" }],
+			}),
+		).resolves.toEqual({ created: 1, updated: 0 });
+		expect(db.workspaceDocument.create).toHaveBeenCalledWith(
+			expect.objectContaining({
+				data: expect.objectContaining({ workspaceId: "workspace-1" }),
+			}),
+		);
+		expect(upsertSyncedResource).toHaveBeenCalledWith(
+			expect.objectContaining({
+				data: expect.objectContaining({
+					workspaceId: "workspace-1",
+					documentId: "doc-1",
+				}),
+			}),
+		);
+		expect(updateWorkspaceDocument).not.toHaveBeenCalledWith(
+			"old-doc",
+			expect.anything(),
+		);
+		expect(db.workspaceDocument.findFirst).toHaveBeenCalledWith({
+			where: { id: "old-doc", workspace: { organizationId: "org-1" } },
+			select: { id: true, workspaceId: true },
+		});
+	});
+	it("refuses when edit permission is revoked before the first document write", async () => {
+		vi.mocked(canEditWorkspace)
+			.mockResolvedValueOnce(true)
+			.mockResolvedValueOnce(false);
+		await expect(generateEmbeddings(input)).rejects.toMatchObject({
+			nonRetryable: true,
+			type: "CONNECTOR_SYNC_CONNECTION_NOT_AUTHORIZED",
+		});
+		expect(db.workspaceDocument.create).not.toHaveBeenCalled();
+		expect(updateWorkspaceDocument).not.toHaveBeenCalled();
+	});
+	it("rechecks workspace access before marking a document ready", async () => {
+		vi.mocked(canEditWorkspace)
+			.mockResolvedValueOnce(true)
+			.mockResolvedValueOnce(true)
+			.mockResolvedValueOnce(false);
+		await expect(generateEmbeddings(input)).rejects.toMatchObject({
+			nonRetryable: true,
+			type: "CONNECTOR_SYNC_CONNECTION_NOT_AUTHORIZED",
+		});
+		expect(updateWorkspaceDocument).not.toHaveBeenCalled();
+	});
+	it("refuses when the connection is not in the supplied organization", async () => {
+		vi.mocked(db.dataConnection.findFirst).mockResolvedValueOnce(null);
+		await expect(generateEmbeddings(input)).rejects.toMatchObject({
+			nonRetryable: true,
+			type: "CONNECTOR_SYNC_CONNECTION_NOT_AUTHORIZED",
+		});
+		expect(db.workspaceDocument.create).not.toHaveBeenCalled();
+	});
+	it("refuses an existing document outside the target workspace", async () => {
+		vi.mocked(getSyncedResourceByExternalId).mockResolvedValue({
+			documentId: "foreign-doc",
+			contentHash: "old",
+		} as never);
+		vi.mocked(db.workspaceDocument.findFirst).mockResolvedValueOnce(null);
+		await expect(generateEmbeddings(input)).rejects.toMatchObject({
+			nonRetryable: true,
+			type: "CONNECTOR_SYNC_CONNECTION_NOT_AUTHORIZED",
+		});
+		expect(updateWorkspaceDocument).not.toHaveBeenCalled();
+		expect(db.workspaceDocument.deleteMany).not.toHaveBeenCalled();
+	});
+	it("refuses a workspace outside the connection organization without writing documents", async () => {
+		vi.mocked(db.workspace.findFirst).mockResolvedValueOnce(null);
+		await expect(generateEmbeddings(input)).rejects.toMatchObject({
+			nonRetryable: true,
+			type: "CONNECTOR_SYNC_CONNECTION_NOT_AUTHORIZED",
+		});
+		expect(db.workspaceDocument.create).not.toHaveBeenCalled();
+		expect(updateWorkspaceDocument).not.toHaveBeenCalled();
+	});
+
 	for (const stage of ["precheck", "provider", "embed"] as const) {
 		it.each([
 			new UnsupportedEmbeddingModelError("text-embedding-3-large"),
@@ -3721,6 +3936,10 @@ describe("connector embedding configuration verdicts", () => {
 		await expect(generateEmbeddings(input)).resolves.toEqual({
 			created: 0,
 			updated: 1,
+		});
+		expect(db.workspaceDocument.findFirst).toHaveBeenCalledWith({
+			where: { id: "existing-doc", workspaceId: "workspace-1" },
+			select: { id: true },
 		});
 		expect(deleteWorkspaceDocumentChunks).toHaveBeenCalledTimes(1);
 		expect(

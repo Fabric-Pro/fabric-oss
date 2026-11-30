@@ -1,5 +1,25 @@
 # @fabricorg/sdk-mcp
 
+## 0.3.0
+
+### Minor Changes
+
+- be69283: Clear prompt overrides in bulk from the Portal, API, SDK, CLI, and MCP with explicit scope confirmation.
+- be69283: Review linked implementation merges and dismiss exact evidence through the Roadmap, API, SDK, CLI and MCP.
+- be69283: Find project settings by describing what you want to configure, then open the matching section.
+
+### Patch Changes
+
+- Updated dependencies [be69283]
+- Updated dependencies [be69283]
+- Updated dependencies [be69283]
+- Updated dependencies [be69283]
+- Updated dependencies [be69283]
+- Updated dependencies [be69283]
+- Updated dependencies [be69283]
+- Updated dependencies [be69283]
+  - @fabricorg/sdk@0.9.0
+
 ## 0.2.6
 
 ### Patch Changes

@@ -7,10 +7,20 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { requestProposalApproval } from "../proposal-inbox-client";
 
-const h = vi.hoisted(() => ({ applyChanges: vi.fn() }));
+const h = vi.hoisted(() => ({
+	applyChanges: vi.fn(),
+	slackApprove: vi.fn(),
+}));
 
 vi.mock("@shared/lib/orpc-client", () => ({
-	orpcClient: { projects: { backlog: { applyChanges: h.applyChanges } } },
+	orpcClient: {
+		projects: {
+			backlog: { applyChanges: h.applyChanges },
+			slackChannelMonitor: {
+				pendingProposals: { approve: h.slackApprove },
+			},
+		},
+	},
 }));
 
 const HELD_BACK = [
@@ -61,5 +71,25 @@ describe("requestProposalApproval through the backlog apply door", () => {
 			status: "dispatched",
 			heldBack: HELD_BACK,
 		});
+	});
+});
+
+describe("requestProposalApproval through a channel monitor's door", () => {
+	it("passes each item's PM-sync opt-out, so a switched-off item stays in Fabric", async () => {
+		h.slackApprove.mockResolvedValue({ status: "applied" });
+
+		await requestProposalApproval({
+			...request,
+			source: "SLACK_CHANNEL",
+			syncToPM: true,
+			pmSyncOverrides: { 1: { skip: true } },
+		});
+
+		expect(h.slackApprove).toHaveBeenCalledWith(
+			expect.objectContaining({
+				syncToPM: true,
+				pmSyncOverrides: { 1: { skip: true } },
+			}),
+		);
 	});
 });

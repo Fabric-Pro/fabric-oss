@@ -20,6 +20,11 @@ import type {
 	DriveTreeListing,
 } from "../microsoft/drive-folder";
 import {
+	browseDropboxFolder,
+	browseDropboxRoot,
+	dropboxDocumentFolderAdapter,
+} from "./dropbox";
+import {
 	browseGoogleDriveFolder,
 	browseGoogleDrivePlaces,
 	googleDriveDocumentFolderAdapter,
@@ -38,7 +43,15 @@ export type {
 } from "../google/drive-folder";
 /** The Google Drive picker's reads: its places, and one folder's children. */
 export { browseGoogleDriveFolder, browseGoogleDrivePlaces };
+export type { DropboxFolderEntry, DropboxRoot } from "../dropbox/drive-folder";
+/** The Dropbox picker's reads: the reader's root, and one folder's children. */
+export { browseDropboxFolder, browseDropboxRoot };
 export { DOCUMENT_FOLDER_BROWSE_MAX_ITEMS } from "../drive-shared";
+/** The only forms a Dropbox folder and its drive are named by. */
+export {
+	DROPBOX_ITEM_ID,
+	DROPBOX_NAMESPACE_ID,
+} from "../dropbox/drive-folder";
 
 type DriveTreeFile = Extract<
 	DriveTreeListing,
@@ -48,8 +61,9 @@ type DriveTreeFile = Extract<
 /** A file a folder tree read found. */
 export interface DocumentFolderTreeFile extends DriveTreeFile {
 	/**
-	 * The drive will not hand the file over (Google: `canDownload: false`),
-	 * so it is skipped without a download. Absent for a file it will.
+	 * The drive will not hand the file over (Google: `canDownload: false`;
+	 * Dropbox: `is_downloadable: false`), so it is skipped without a
+	 * download. Absent for a file it will.
 	 */
 	notDownloadable?: true;
 }
@@ -167,6 +181,7 @@ const ADAPTERS = {
 	onedrive: microsoftDocumentFolderAdapter,
 	sharepoint: microsoftDocumentFolderAdapter,
 	googledrive: googleDriveDocumentFolderAdapter,
+	dropbox: dropboxDocumentFolderAdapter,
 } as const satisfies Record<DocumentFolderProvider, DocumentFolderDriveAdapter>;
 
 /**

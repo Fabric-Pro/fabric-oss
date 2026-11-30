@@ -229,7 +229,7 @@ type NewsletterBlurbPanelDocument = NewsletterBlurbDocument & {
  * none is the one direction in which being wrong costs a reader a send. Tested
  * on the TRIMMED string, since a whitespace-only CTA is not one.
  */
-function readNewsletterBlurbDocument(
+export function readNewsletterBlurbDocument(
 	content: unknown,
 ): NewsletterBlurbPanelDocument | null {
 	if (content == null || typeof content !== "object") {
@@ -1047,6 +1047,11 @@ export function NewsletterBlurbPanel({
 								bodyIsFromLatest,
 							})}
 							filename={doc?.headline ?? "newsletter-blurb"}
+							supportingAssetScope={{
+								projectId,
+								topicId,
+								organizationId,
+							}}
 						/>
 					</div>
 					{/* Which AI does what, said where the two meet.

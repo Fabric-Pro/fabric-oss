@@ -36,6 +36,7 @@ import {
 } from "../lib/create-integration-contexts";
 import type { SlackChannelSelection } from "../lib/integration-selection-types";
 import { ReviewPromptsStep } from "./wizard/ReviewPromptsStep";
+import { collectRoleTags, duplicateRoleTags } from "./wizard/role-tags";
 import type {
 	AzureDevOpsRepo,
 	GitHubRepo,
@@ -1471,19 +1472,17 @@ export function ProjectCreationWizard({
 	const startExistingProjectSetup = async (projectId: string) => {
 		try {
 			const repoTags: Record<string, string> = {};
-			for (const r of formData.selectedGitHubRepos) {
+			const repoDescriptions: Record<string, string> = {};
+			for (const r of [
+				...formData.selectedGitHubRepos,
+				...formData.selectedGitLabRepos,
+				...formData.selectedAzureDevOpsRepos,
+			]) {
 				if (r.roleTag?.trim()) {
 					repoTags[r.htmlUrl] = r.roleTag.trim();
 				}
-			}
-			for (const r of formData.selectedGitLabRepos) {
-				if (r.roleTag?.trim()) {
-					repoTags[r.htmlUrl] = r.roleTag.trim();
-				}
-			}
-			for (const r of formData.selectedAzureDevOpsRepos) {
-				if (r.roleTag?.trim()) {
-					repoTags[r.htmlUrl] = r.roleTag.trim();
+				if (r.repoDescription?.trim()) {
+					repoDescriptions[r.htmlUrl] = r.repoDescription.trim();
 				}
 			}
 
@@ -1493,6 +1492,10 @@ export function ProjectCreationWizard({
 				repoUrls: buildRepoUrls(),
 				repoTags:
 					Object.keys(repoTags).length > 0 ? repoTags : undefined,
+				repoDescriptions:
+					Object.keys(repoDescriptions).length > 0
+						? repoDescriptions
+						: undefined,
 				selectedDocumentTypes: formData.documents,
 				projectTypes: formData.projectTypes,
 				projectName: formData.name.trim(),
@@ -1605,10 +1608,14 @@ export function ProjectCreationWizard({
 					roleTag: repo.roleTag
 						? repo.roleTag.trim() || undefined
 						: undefined,
+					description: repo.repoDescription
+						? repo.repoDescription.trim() || undefined
+						: undefined,
 				});
 			} catch (err: unknown) {
 				const isAlreadyConnected =
-					(err as { code?: string })?.code === "CONFLICT";
+					(err as { code?: string })?.code === "CONFLICT" &&
+					!/role tag/i.test((err as Error).message ?? "");
 				if (!isAlreadyConnected) {
 					console.error(
 						"[UnifiedSetup] Failed to connect Azure DevOps repo:",
@@ -2201,6 +2208,15 @@ export function ProjectCreationWizard({
 	// progress + Next/Back nav (it is a terminal view, like the doc-gen step).
 	const isFinishStep = currentStep === FINISH_STEP_ID;
 
+	const hasDuplicateRepoRoleTags =
+		duplicateRoleTags(
+			collectRoleTags(
+				formData.selectedGitHubRepos,
+				formData.selectedGitLabRepos,
+				formData.selectedAzureDevOpsRepos,
+			),
+		).size > 0;
+
 	return (
 		<div className="mx-auto max-w-5xl space-y-8">
 			{/* Header — plain page title, not a card. */}
@@ -2594,19 +2610,43 @@ export function ProjectCreationWizard({
 												</button>
 											</p>
 										)}
+									{hasDuplicateRepoRoleTags &&
+										!createMutation.isPending &&
+										!updateMutation.isPending && (
+											<p className="text-sm text-destructive">
+												Two repositories share a role
+												tag.{" "}
+												<button
+													type="button"
+													onClick={() => {
+														setCurrentStep(1);
+														updateUrlStep(
+															1,
+															effectiveProjectId,
+														);
+													}}
+													className="font-medium underline underline-offset-2 hover:no-underline cursor-pointer"
+												>
+													Go to Basic Info
+												</button>
+											</p>
+										)}
 									<Button
 										onClick={handleCreateOrUpdate}
 										disabled={
 											createMutation.isPending ||
 											updateMutation.isPending ||
-											!formData.name.trim()
+											!formData.name.trim() ||
+											hasDuplicateRepoRoleTags
 										}
 										size="lg"
 										className="cursor-pointer"
 										title={
 											!formData.name.trim()
 												? "Enter a project name in Basic Info first"
-												: undefined
+												: hasDuplicateRepoRoleTags
+													? "Give each repository a different role tag"
+													: undefined
 										}
 									>
 										{createMutation.isPending ||

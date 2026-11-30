@@ -40,7 +40,10 @@ export function buildGatewayProtectedResourceMetadata(params: {
 			? buildProjectResource(params.appUrl, "mcp", params.projectId)
 			: `${params.appUrl.replace(/\/+$/, "")}${OAUTH_GATEWAY_RESOURCE_PATH}`,
 		authorization_servers: [params.issuer],
-		scopes_supported: [...OAUTH_DEFAULT_SCOPES],
+		scopes_supported: [
+			...OAUTH_DEFAULT_SCOPES,
+			...(params.projectId ? ["dashboard:read"] : []),
+		],
 		bearer_methods_supported: ["header"],
 		resource_name: "Fabric",
 	};

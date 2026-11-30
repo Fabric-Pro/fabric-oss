@@ -6,7 +6,6 @@
 
 import { describe, expect, it } from "vitest";
 import {
-	filterProposalsByQuery,
 	normalizeProposalQuery,
 	proposalMatchesQuery,
 } from "../proposal-inbox-search";
@@ -28,29 +27,23 @@ const ROWS = [
 	{ id: "c", summary: "A row from an older list payload" },
 ];
 
-const ids = (rows: { id: string }[]) => rows.map((row) => row.id);
+const matching = (query: string) =>
+	ROWS.filter((row) =>
+		proposalMatchesQuery(row, normalizeProposalQuery(query)),
+	).map((row) => row.id);
 
 describe("proposal inbox search", () => {
-	it("keeps every row, in order, for a blank query", () => {
-		expect(ids(filterProposalsByQuery(ROWS, ""))).toEqual(["a", "b", "c"]);
-		expect(ids(filterProposalsByQuery(ROWS, "   "))).toEqual([
-			"a",
-			"b",
-			"c",
-		]);
-	});
-
 	it("matches the summary ignoring case", () => {
-		expect(ids(filterProposalsByQuery(ROWS, "LOGIN"))).toEqual(["b"]);
+		expect(matching("LOGIN")).toEqual(["b"]);
 	});
 
 	it("keeps a row whose summary does not match but one item's title does", () => {
-		expect(ids(filterProposalsByQuery(ROWS, "rate limit"))).toEqual(["a"]);
+		expect(matching("rate limit")).toEqual(["a"]);
 	});
 
 	it("keeps a row whose item identifier matches", () => {
-		expect(ids(filterProposalsByQuery(ROWS, "f-12"))).toEqual(["a"]);
-		expect(ids(filterProposalsByQuery(ROWS, "B-7"))).toEqual(["b"]);
+		expect(matching("f-12")).toEqual(["a"]);
+		expect(matching("B-7")).toEqual(["b"]);
 	});
 
 	it.each([
@@ -61,15 +54,16 @@ describe("proposal inbox search", () => {
 		[".*", []],
 		["\\", []],
 	])("treats %s as literal text without throwing", (query, expected) => {
-		expect(ids(filterProposalsByQuery(ROWS, query))).toEqual(expected);
+		expect(matching(query)).toEqual(expected);
 	});
 
 	it("finds nothing for a query no row contains", () => {
-		expect(filterProposalsByQuery(ROWS, "no such text")).toEqual([]);
+		expect(matching("no such text")).toEqual([]);
 	});
 
 	it("trims and lower-cases the query once", () => {
 		expect(normalizeProposalQuery("  Export ")).toBe("export");
+		expect(normalizeProposalQuery("   ")).toBe("");
 		expect(
 			proposalMatchesQuery(
 				{ summary: "x", items: [{ title: "y", identifier: null }] },

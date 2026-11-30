@@ -116,6 +116,7 @@ vi.mock("@repo/rag", async (importOriginal) => {
 		...actual,
 		searchSimilarProjectContexts: (...args: unknown[]) =>
 			mocks.searchSimilarProjectContexts(...args),
+		listCodebaseOverviewForSpec: async () => "",
 		applyContextSummary: (...args: unknown[]) =>
 			mocks.applyContextSummary(...args),
 		selectProjectContexts: (

@@ -88,6 +88,18 @@ const CONTEXT_QUALITY_BUDGETS: Readonly<Record<string, number>> = {
 	fabric_inspect_context_quality_source: 501,
 	fabric_evaluate_context_quality: 1_969,
 };
+// Cross-project source list (368) and draft (504) prerequisite schemas.
+const CROSS_PROJECT_DRAFT_BUDGET = 872;
+// Private dashboard access needs the project ID and explicit user-consent
+// contract before a call. Compact definitions cap the status at 347 and draft
+// at 393 characters. CI measured 81,282 before the 121-character wording cut.
+// Keep this allowance separate so existing tool budgets retain their limits.
+const DASHBOARD_PILOT_BUDGETS: Readonly<Record<string, number>> = {
+	fabric_get_project_dashboard_status: 347,
+	fabric_draft_project_dashboard_summary: 393,
+	fabric_draft_project_dashboard: 466,
+};
+const DASHBOARD_PILOT_BUDGET = 347 + 393 + 466;
 const TOTAL_BUDGET =
 	53_244 +
 	2_118 +
@@ -109,7 +121,11 @@ const TOTAL_BUDGET =
 	1_492 +
 	81 +
 	69 +
-	256;
+	256 +
+	390 + // Settings search query and intent description
+	544 + // Publishing Suite status and supporting asset reads
+	862 + // Publishing Suite commands and their action-specific fields
+	827; // Implementation candidate review
 // The complete bounded sprint config makes configure-story-review the largest
 // pre-call schema at 2,334 characters. Other tools retain the original cap below.
 const PER_TOOL_BUDGET = 2_190;
@@ -137,7 +153,9 @@ describe("platform tool definition size", () => {
 			(sum, tool) => sum + serializedSize(tool),
 			0,
 		);
-		expect(total).toBeLessThanOrEqual(TOTAL_BUDGET);
+		expect(total).toBeLessThanOrEqual(
+			TOTAL_BUDGET + CROSS_PROJECT_DRAFT_BUDGET + DASHBOARD_PILOT_BUDGET,
+		);
 	});
 
 	it("keeps each tool within its cap", () => {
@@ -150,7 +168,9 @@ describe("platform tool definition size", () => {
 					size >
 					(name === "fabric_page_configure_story_review"
 						? SPRINT_CONFIG_BUDGET
-						: (CONTEXT_QUALITY_BUDGETS[name] ?? PER_TOOL_BUDGET)),
+						: (DASHBOARD_PILOT_BUDGETS[name] ??
+							CONTEXT_QUALITY_BUDGETS[name] ??
+							PER_TOOL_BUDGET)),
 			)
 			.map(({ name, size }) => `${name}: ${size}`);
 		expect(over).toEqual([]);

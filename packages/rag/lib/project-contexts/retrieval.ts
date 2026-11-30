@@ -50,6 +50,8 @@ const DIVERSE_CANDIDATE_CHUNKS = 120;
 export interface ProjectContextRetrievalOptions {
 	/** Retain matching chunk text and scores alongside the full body (opt-in). */
 	includeMatchedPassages?: boolean;
+	/** Recheck SQL project and tenant scope before loading vector hit bodies. */
+	scopeHydratedContext?: boolean;
 	conversationId?: string;
 	usageOrigin?: Pick<
 		TenantContext,
@@ -284,6 +286,9 @@ export async function retrieveProjectContexts(
 			projectId,
 			userId,
 			organizationId,
+			...(options.scopeHydratedContext
+				? { lookup: "project-scoped-batch" }
+				: {}),
 		});
 		const passagesById = new Map<
 			string,
@@ -540,6 +545,17 @@ export async function getProjectRoleTagMaps(
 	return { byIntegrationId, byRepoKey };
 }
 
+function isCodeContext(ctx: {
+	type: string;
+	metadata?: Record<string, unknown> | null;
+}): boolean {
+	return (
+		ctx.type === "CODE_FILE" ||
+		ctx.type === "CODE_FILE_SUMMARY" ||
+		ctx.metadata?.provider === "CODE_ANALYSIS"
+	);
+}
+
 /**
  * Enrich retrieved contexts with live repository role tags (scoped by projectId).
  *
@@ -556,23 +572,16 @@ export async function enrichContextsWithRoleTags(
 
 	// Defer querying repo integrations until we confirm candidate chunks include code resources.
 	// NON-code searches (PRDs, transcripts, notes) skip this query to avoid unnecessary DB lookups.
-	const hasCodeContexts = contexts.some((ctx) => {
-		const meta = ctx.metadata as Record<string, unknown> | null;
-		return (
-			ctx.type === "CODE_FILE" ||
-			ctx.type === "CODE_FILE_SUMMARY" ||
-			meta?.provider === "CODE_ANALYSIS" ||
-			Boolean(meta?.repositoryIntegrationId || meta?.repo)
-		);
-	});
-
-	if (!hasCodeContexts) {
+	if (!contexts.some(isCodeContext)) {
 		return contexts;
 	}
 
 	const roleTagMaps = await getProjectRoleTagMaps(projectId);
 
 	return contexts.map((ctx) => {
+		if (!isCodeContext(ctx)) {
+			return ctx;
+		}
 		const meta = (ctx.metadata as Record<string, unknown> | null) ?? {};
 		const resolvedRoleTag = resolveRoleTag(roleTagMaps, {
 			repositoryIntegrationId: meta.repositoryIntegrationId as

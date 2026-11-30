@@ -7,11 +7,16 @@
  * (CLOSED), DECLINED and completed (final-status) items offer no AI entries.
  */
 
+import en from "@repo/i18n/translations/en.json";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const excerptNotice =
+	"No generated summary yet. Showing an excerpt from the saved description.";
+const readStory = vi.hoisted(() => vi.fn());
 
 class ResizeObserverStub {
 	observe() {}
@@ -29,7 +34,13 @@ vi.mock("@shared/lib/orpc-query-utils", () => ({
 					queryKey: () => ["stories-list"],
 					key: () => ["stories-list"],
 				},
-				get: { key: () => ["stories-get"] },
+				get: {
+					key: () => ["stories-get"],
+					queryOptions: ({ input }: { input: unknown }) => ({
+						queryKey: ["stories-get", input],
+						queryFn: () => readStory(input),
+					}),
+				},
 				priorityHistory: { key: () => ["priority-history"] },
 				// Fizzy #2048: the menu follows the body redraft a type change
 				// starts. Nothing here converts anything, so it stays idle.
@@ -54,6 +65,21 @@ vi.mock("@shared/lib/orpc-query-utils", () => ({
 				},
 			},
 		},
+	},
+}));
+
+vi.mock("next-intl", () => ({
+	useLocale: () => "en",
+	useTranslations: (namespace?: string) => {
+		const t = (key: string) =>
+			namespace === "projects.stories.quickPreview" &&
+			key === "descriptionExcerptNotice"
+				? en.projects.stories.quickPreview.descriptionExcerptNotice
+				: key;
+		return Object.assign(t, {
+			raw: (key: string) => key,
+			has: () => false,
+		});
 	},
 }));
 
@@ -182,6 +208,72 @@ async function renderAndOpenMenu(
 	);
 	await user.click(screen.getByRole("button"));
 }
+
+describe("StoryActionsMenu — quick preview", () => {
+	beforeEach(() => {
+		readStory.mockReset();
+	});
+
+	it("shows empty states for an item without a saved digest or tags", async () => {
+		await renderAndOpenMenu(
+			story({ summaryDigest: null, hasDescription: false }),
+		);
+
+		const menu = within(await screen.findByRole("menu"));
+		expect(menu.getByText("noSummary")).toBeInTheDocument();
+		expect(menu.getByText("noTags")).toBeInTheDocument();
+		expect(menu.queryByText(excerptNotice)).not.toBeInTheDocument();
+		expect(readStory).not.toHaveBeenCalled();
+	});
+
+	it("shows a bounded excerpt of a long digest alongside the saved tags", async () => {
+		await renderAndOpenMenu(
+			story({
+				summaryDigest: "Export activity history. ".repeat(20),
+				hasDescription: true,
+				tags: [{ id: "tag-1", value: "exports", createdById: null }],
+			}),
+		);
+
+		const menu = within(await screen.findByRole("menu"));
+		const excerpt = menu.getByText(/^Export activity history.*…$/);
+		expect(excerpt.textContent?.length).toBeLessThanOrEqual(240);
+		expect(menu.getByText("exports")).toBeInTheDocument();
+		expect(menu.queryByText(excerptNotice)).not.toBeInTheDocument();
+		expect(readStory).not.toHaveBeenCalled();
+	});
+
+	it("identifies a usable excerpt from the saved description", async () => {
+		readStory.mockResolvedValueOnce({
+			story: { description: "**Show** next bill date." },
+		});
+		await renderAndOpenMenu(
+			story({ summaryDigest: null, hasDescription: true }),
+		);
+
+		const menu = await screen.findByRole("menu");
+		const preview = within(menu);
+		expect(await preview.findByText("Show next bill date.")).toBeVisible();
+		expect(preview.getByText(excerptNotice)).toBeVisible();
+		expect(menu).toHaveAccessibleDescription(/No generated summary yet\./);
+		expect(readStory).toHaveBeenCalledExactlyOnceWith({
+			projectId: "p-1",
+			storyId: "s-1",
+			organizationId: null,
+		});
+	});
+
+	it("shows the empty state when a saved description has no usable text", async () => {
+		readStory.mockResolvedValueOnce({ story: { description: "<br/>" } });
+		await renderAndOpenMenu(
+			story({ summaryDigest: null, hasDescription: true }),
+		);
+
+		const menu = within(await screen.findByRole("menu"));
+		expect(await menu.findByText("noSummary")).toBeInTheDocument();
+		expect(menu.queryByText(excerptNotice)).not.toBeInTheDocument();
+	});
+});
 
 /**
  * The type conversion snaps the stage to DRAFT, which a deferred item may not

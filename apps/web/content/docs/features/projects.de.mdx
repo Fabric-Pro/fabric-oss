@@ -5,6 +5,70 @@ description: Ihre Arbeit in Projekten mit Dokumenten, Bibliotheken und Teamzusam
 
 Projekte sind die primäre Methode, Ihre Arbeit in Fabric AI zu organisieren. Sie bringen Dokumente, Bibliotheken, Agenten und Teamzusammenarbeit an einem Ort zusammen.
 
+## Implementierung prüfen
+
+Unter **Roadmap → Review implementation** erscheinen Arbeitspakete, deren
+verknüpfter GitHub-Pull-Request in den überwachten Repository-Branch gemergt
+wurde. Prüfen Sie den Link, den Merge-Commit und die aktuellen Anforderungen.
+**Review and hide** öffnet das aktuelle Arbeitspaket. Dort können Sie im
+Statusfeld **Hidden** wählen. Die Freigaberegeln des Projekts gelten weiterhin.
+**Dismiss** entfernt ausschließlich den Hinweis.
+
+Der tägliche Lauf startet um **03:20 UTC**. Pro Deployment prüft er höchstens
+**50 Pull-Requests** aus Implementierungsläufen der letzten **90 Tage**.
+Bei mehr Läufen wechselt die ausgewählte Seite täglich. Diese Grenzen schränken
+die Abdeckung ein. Überlappende Läufe werden übersprungen. Verpasste Läufe
+werden höchstens eine Stunde lang nachgeholt.
+
+Nur neue Implementierungsläufe für ein vollständiges Arbeitspaket mit einer
+gespeicherten Momentaufnahme des Titels, der Beschreibung, der Akzeptanzkriterien
+und des Typs kommen infrage. Task-Läufe, Spikes und ältere Läufe ohne diese
+Momentaufnahme werden ausgelassen. Der Inhalt muss weiterhin übereinstimmen.
+Auch Änderungen an Priorität, Zuweisung oder Status können einen Lauf durch
+den geänderten Bearbeitungszeitpunkt vorsorglich ausschließen.
+
+Ein Merge ist ein Anlass zur Prüfung. Er belegt weder ein Deployment noch die
+vollständige Erfüllung aller Anforderungen. Allgemeine Ticket-Links, ähnliche
+Texte und externe Ticket-Status erzeugen diese Hinweise nicht.
+
+Ein verworfener Hinweis bleibt für denselben Merge verworfen. Ein späterer
+geeigneter Merge kann einen neuen Hinweis erzeugen. Geänderter Inhalt,
+abgeschlossene oder ausgeblendete Arbeitspakete, getrennte Repositorys und
+geänderte überwachte Branches entfernen alte Hinweise aus der Liste. Der Lauf
+ändert, schließt oder löscht keine Arbeitspakete und schreibt nicht in externe
+PM-Systeme.
+
+### API, SDK, CLI und MCP
+
+Die API bietet `GET /api/v1/projects/{projectId}/implementation-candidates`
+und `POST /api/v1/projects/{projectId}/implementation-candidates/{candidateId}/dismiss`.
+Zum Lesen ist `features:read` nötig, zum Verwerfen `features:write`.
+Beide Vorgänge prüfen zusätzlich den aktuellen Projektzugriff der handelnden
+Person. Verwerfen erfordert die Berechtigung zum Ändern von Arbeitselementen.
+
+Im SDK verwenden Sie `client.projects.listImplementationCandidates(projectId)`
+und `client.projects.dismissImplementationCandidate(projectId, candidateId, evidence)`.
+Übernehmen Sie `mergeCommitSha` und den ISO-Zeitstempel `mergedAt` genau aus
+dem angezeigten Eintrag. Eine veraltete oder wiederholte Anfrage liefert
+`{ dismissed: false }`.
+
+REST, SDK, CLI und der SDK-basierte MCP-Server benötigen einen API-Schlüssel mit
+den genannten Feature-Berechtigungen. Die OAuth-Browseranmeldung enthält diese
+Scopes nicht. Setzen Sie `FABRIC_API_KEY` auf den passenden Schlüssel, wenn die
+CLI zusätzlich eine gespeicherte Browseranmeldung hat.
+
+```bash
+fabric features implementation-candidates --project example-project --format json
+fabric features dismiss-implementation-candidate example-candidate --project example-project --merge-commit-sha aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --merged-at 2026-11-20T12:00:00.123Z
+```
+
+Die MCP-Werkzeuge heißen `fabric_list_implementation_candidates` und
+`fabric_dismiss_implementation_candidate`. Sie sind über normale
+Projektverbindungen und den aktuellen SDK-basierten MCP-Server verfügbar.
+Ältere eingebundene SDK-Clients bieten diese Werkzeuge nur bei vorhandener
+Unterstützung an. Meeting-Servicefreigaben enthalten diese PM-Prüfung nicht.
+Der Scan-Zeitplan wird für die gesamte Bereitstellung verwaltet.
+
 ## Was ist ein Projekt?
 
 Ein Projekt ist ein Container für verwandte Arbeit:
@@ -204,6 +268,19 @@ Zum Verwalten öffnen Sie im Bereich Living Memory das Menü neben *Sync now* un
 
 Mitglieder, die keinen Kontext hinzufügen dürfen, können die Liste öffnen, aber nicht ändern.
 
+## Vorschau für Arbeitselemente in der Roadmap
+
+Öffnen Sie in der Liste oder auf dem Board das Menü **…** eines Arbeitselements. Dort sehen Sie die Kurzfassung und die Tags. Die Vorschau verwendet zuerst die gespeicherte Zusammenfassung. Fehlt die generierte Zusammenfassung, zeigt das Menü einen gekennzeichneten Auszug aus der gespeicherten Beschreibung, sofern diese verwendbaren Text enthält. Wenn keine der beiden Quellen verwendbaren Text enthält, steht im Menü **Keine Zusammenfassung verfügbar**. Um verwandte Arbeitselemente zu finden, wählen Sie im Roadmap-Filter **Tags** einen Tag aus.
+
+## Arbeitselemente mit der KI-Suche finden
+
+Das Suchfeld der Roadmap vergleicht Wörter und zeigt Treffer im Titel zuerst. Wenn Sie die Wörter nicht genau kennen, wählen Sie neben dem Suchfeld die Schaltfläche **Search with AI** (das Funken-Symbol). Ein Chat öffnet sich, und Ihr eingegebener Text ist seine erste Nachricht.
+
+- **Antworten**: Jede Antwort listet die passenden Arbeitselemente als Links auf. Wählen Sie eines aus, um es zu öffnen. Passen Ihre Worte zu mehreren Elementen oder zu keinem eindeutig, stellt die Suche eine Frage, um die Auswahl einzugrenzen.
+- **Verfeinern**: Antworten Sie mit mehr Details, zum Beispiel „ein altes Ticket zu Datenbankmigrationen“. Standardmäßig bevorzugt die Suche Treffer im Titel und neuere Arbeitselemente; Ihre Angaben ändern das.
+- **Ende**: Eine Suche nimmt bis zu vier Nachrichten von Ihnen an. Die letzte Antwort nennt die besten Treffer oder sagt klar, dass kein sicherer Treffer gefunden wurde. Wählen Sie **New search**, um neu zu beginnen, oder schließen Sie das Panel jederzeit.
+- **Prompt**: Die Anweisungen sind der Prompt **Roadmap AI Search**. Ihre Organisation, ein Projekt oder Sie selbst können ihn wie jeden anderen Prompt überschreiben.
+
 ## Teamzusammenarbeit
 
 ### Projekte teilen
@@ -265,6 +342,14 @@ Vorlagen aus bestehenden Projekten erstellen:
 4. Vorlage speichern
 
 ## Projekteinstellungen
+
+### Eine Einstellung finden
+
+Öffnen Sie den Tab **Einstellungen** eines Projekts. Beschreiben Sie unter **Projekteinstellungen durchsuchen**, was Sie konfigurieren möchten. Suchen Sie zum Beispiel nach „einem Teammitglied Zugriff geben“. Wählen Sie ein Ergebnis aus, um den Abschnitt im aktuellen Projekt zu öffnen.
+
+Die KI sucht in den Abschnitten, auf die Sie Zugriff haben. Beim Öffnen eines Ergebnisses bleiben die Einstellungswerte unverändert. Ist die Suche nicht verfügbar, verwenden Sie die Einstellungsnavigation.
+
+In der CLI können Sie `fabric projects search-settings example-project "einem Teammitglied Zugriff geben"` ausführen. Im SDK verwenden Sie `projects.searchSettings`, in MCP `fabric_search_project_settings`. API-Zugangsdaten benötigen `projects:read`. Der Inhaber muss die Projekteinstellungen einsehen dürfen.
 
 ### Allgemeine Einstellungen
 

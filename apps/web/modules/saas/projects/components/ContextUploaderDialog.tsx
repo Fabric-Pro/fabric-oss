@@ -12,6 +12,7 @@ import type {
 	ContextSourceAdded,
 	ContextSourceSubmitAdapter,
 } from "@saas/context-sources/lib/submit-adapter";
+import { DropboxBrandIcon } from "@saas/data-connections/components/ProviderIcon";
 import { useOrganizationContext } from "@saas/organizations/hooks/use-organization-context";
 import { useSettingsReturnUrl } from "@saas/settings/hooks/use-settings-return-url";
 import { useFeatureFlag } from "@saas/shared/components/FeatureFlagProvider";
@@ -160,6 +161,7 @@ const allTabs = [
 		label: "Google Drive folders",
 		icon: FolderSyncIcon,
 	},
+	{ id: "dropbox-folders", label: "Dropbox folders", icon: DropboxBrandIcon },
 ] as const;
 
 type TabId = (typeof allTabs)[number]["id"];
@@ -168,6 +170,7 @@ type TabId = (typeof allTabs)[number]["id"];
 const CLOUD_DRIVE_TABS: ReadonlySet<TabId> = new Set([
 	"cloud-drive",
 	"google-drive-folders",
+	"dropbox-folders",
 ]);
 
 export function ContextUploaderDialog({
@@ -180,7 +183,7 @@ export function ContextUploaderDialog({
 	const t = useTranslations("tooltips.contextSources");
 	const queryClient = useQueryClient();
 
-	// OneDrive, SharePoint and Google Drive document folders (Fizzy #2808),
+	// OneDrive, SharePoint, Google Drive and Dropbox document folders (#2808),
 	// per organization. Not offered in the project wizard: a draft project has no
 	// Context tab yet to follow the folders' reads on.
 	const cloudDriveFolders =
@@ -208,6 +211,8 @@ export function ContextUploaderDialog({
 	const cloudDriveTrigger = useRef<HTMLButtonElement>(null);
 	const [googleDrivePickerOpen, setGoogleDrivePickerOpen] = useState(false);
 	const googleDriveTrigger = useRef<HTMLButtonElement>(null);
+	const [dropboxPickerOpen, setDropboxPickerOpen] = useState(false);
+	const dropboxTrigger = useRef<HTMLButtonElement>(null);
 
 	// "Tag as Document" — project-only. Applies to every queued file (per
 	// spec §7.1 — multi-file is "drop a batch", not a per-file editor), and
@@ -596,16 +601,12 @@ export function ContextUploaderDialog({
 				</DialogHeader>
 
 				{/* Custom Tabs */}
-				<div
-					className="relative"
-					role="tablist"
-					aria-label="Context source"
-				>
-					{/* `min-w-0 overflow-x-auto` lets the seven-tab row scroll
-					    horizontally instead of forcing the dialog wider than its
-					    container; `no-scrollbar` keeps the editorial look (matches
-					    the ProjectDetails tab row). */}
-					<div className="no-scrollbar flex min-w-0 items-center gap-1 overflow-x-auto rounded-lg border border-border bg-card p-1.5">
+				<div role="tablist" aria-label="Context source">
+					{/* The tabs wrap onto another row when they do not fit, and
+					    no label breaks or is cut. The row used to scroll behind
+					    a hidden scrollbar, which left the last tab past the
+					    dialog's edge with nothing to show it was there. */}
+					<div className="flex min-w-0 flex-wrap items-center gap-1 rounded-lg border border-border bg-card p-1.5">
 						{tabs.map((tab) => {
 							const Icon = tab.icon;
 							const isActive = activeTab === tab.id;
@@ -621,7 +622,7 @@ export function ContextUploaderDialog({
 									onClick={() => setActiveTab(tab.id)}
 									disabled={isLoading}
 									className={cn(
-										"relative flex flex-1 items-center justify-center gap-2 rounded-lg px-4 py-2.5 font-medium text-sm transition-colors",
+										"relative flex flex-auto items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-2.5 font-medium text-sm transition-colors",
 										isActive
 											? "bg-accent text-foreground"
 											: "text-muted-foreground hover:text-foreground",
@@ -631,25 +632,24 @@ export function ContextUploaderDialog({
 								>
 									<Icon
 										className={cn(
-											"size-4",
+											"size-4 shrink-0",
 											isActive && "text-primary",
 										)}
 									/>
 									<span>{tab.label}</span>
+									{/* Editorial underline — single primary token,
+									    no gradient. On the tab, because tabs differ
+									    in width and can be on any row. */}
+									{isActive && (
+										<span
+											aria-hidden="true"
+											data-tab-indicator=""
+											className="absolute inset-x-2 bottom-0.5 h-0.5 rounded-full bg-primary"
+										/>
+									)}
 								</button>
 							);
 						})}
-					</div>
-
-					{/* Editorial underline — single primary token, no gradient */}
-					<div className="relative mt-1 h-0.5 w-full overflow-hidden rounded-full bg-border">
-						<div
-							className="absolute h-full rounded-full bg-primary motion-safe:transition-[left] motion-safe:duration-300 motion-safe:ease-out"
-							style={{
-								width: `${100 / tabs.length}%`,
-								left: `${(tabs.findIndex((t) => t.id === activeTab) / tabs.length) * 100}%`,
-							}}
-						/>
 					</div>
 				</div>
 
@@ -882,6 +882,40 @@ export function ContextUploaderDialog({
 								</Button>
 							</div>
 						)}
+
+					{/* Dropbox folders tab — the folder picker in Dropbox mode */}
+					{activeTab === "dropbox-folders" && cloudDriveFolders && (
+						<div
+							className="flex flex-col items-center justify-center py-8 motion-safe:animate-stagger"
+							role="tabpanel"
+							id="context-tabpanel-dropbox-folders"
+							aria-labelledby="context-tab-dropbox-folders"
+						>
+							<div className="mb-4 rounded-lg border border-border bg-card p-4 text-foreground">
+								<DropboxBrandIcon className="size-8" />
+							</div>
+							<h3 className="mb-2 font-medium text-foreground">
+								Dropbox folders
+							</h3>
+							<p className="mb-6 max-w-sm text-center text-muted-foreground text-sm">
+								Connect folders from your Dropbox or your team's
+								space. Their files are imported as project
+								context and kept in step with each folder.
+								Dropbox Paper docs are skipped.
+							</p>
+							<Button
+								ref={dropboxTrigger}
+								onClick={() => setDropboxPickerOpen(true)}
+								className="gap-2"
+							>
+								<FolderSyncIcon
+									aria-hidden="true"
+									className="size-4"
+								/>
+								Choose Dropbox folders
+							</Button>
+						</div>
+					)}
 
 					{/* Notion tab */}
 					{activeTab === "notion" && (
@@ -1199,6 +1233,19 @@ export function ContextUploaderDialog({
 					open
 					onOpenChange={setGoogleDrivePickerOpen}
 					returnFocusTo={googleDriveTrigger}
+					onConnected={() => onOpenChange(false)}
+				/>
+			)}
+
+			{/* Dropbox folder picker, mounted only while open. */}
+			{cloudDriveFolders && dropboxPickerOpen && (
+				<ConnectDocumentFolderDialog
+					projectId={projectId}
+					organizationId={organizationId ?? null}
+					provider="dropbox"
+					open
+					onOpenChange={setDropboxPickerOpen}
+					returnFocusTo={dropboxTrigger}
 					onConnected={() => onOpenChange(false)}
 				/>
 			)}

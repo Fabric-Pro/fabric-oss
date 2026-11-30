@@ -8,7 +8,14 @@ import {
 	ORG_SCOPABLE_FLAG_KEYS,
 	resolveFlag,
 } from "@repo/utils/feature-flag-registry";
-import { db } from "../client";
+import { db, type Prisma } from "../client";
+import {
+	confirmFeatureFlagDisable,
+	confirmOrgFeatureFlagDisable,
+	type FeatureFlagDisableChallenge,
+	isFeatureFlagCleanupExemptByDesign,
+} from "./feature-flag-lifecycle";
+import { recordAuditTx } from "./audit-log";
 
 /**
  * DB-backed feature-flag reads.
@@ -429,21 +436,102 @@ export async function getGlobalFlagOverride(
 	return row?.enabled;
 }
 
+export async function getFeatureFlagRetentionState(): Promise<{
+	enabled: boolean;
+	source: FlagSource;
+}> {
+	const global = await getGlobalFlagOverride("FEATURE_FLAG_RETENTION");
+	return resolveFlag("FEATURE_FLAG_RETENTION", { global }, process.env);
+}
+
 export async function setFlagOverride(input: {
 	key: FeatureFlagKey;
 	enabled: boolean;
 	updatedBy: string;
-}): Promise<void> {
-	await db.featureFlagOverride.upsert({
-		where: { key: input.key },
-		create: {
-			key: input.key,
-			enabled: input.enabled,
-			updatedBy: input.updatedBy,
-		},
-		update: { enabled: input.enabled, updatedBy: input.updatedBy },
-	});
+	confirmation?: { enabledSince?: string };
+	confirmedPolicyRevision?: number;
+}): Promise<FeatureFlagDisableChallenge | undefined> {
+	const write = async (client: Prisma.TransactionClient) => {
+		await client.featureFlagOverride.upsert({
+			where: { key: input.key },
+			create: {
+				key: input.key,
+				enabled: input.enabled,
+				updatedBy: input.updatedBy,
+			},
+			update: { enabled: input.enabled, updatedBy: input.updatedBy },
+		});
+	};
+	if (input.confirmation && !input.enabled) {
+		const required = await confirmFeatureFlagDisable(
+			input.key,
+			input.confirmation.enabledSince,
+			write,
+			input.confirmedPolicyRevision,
+		);
+		if (required) {
+			return required;
+		}
+	} else {
+		await write(db);
+	}
 	cache = null;
+	return undefined;
+}
+
+/** Deployment-owned emergency brakes retain their environment source. */
+export function canAdoptInheritedFlag(key: FeatureFlagKey): boolean {
+	return (
+		!isFeatureFlagCleanupExemptByDesign(key) &&
+		key !== "LIVING_DOCS_REFRESH_SWEEP"
+	);
+}
+
+/** Adopt only the inherited value and never replace a concurrent operator write. */
+export async function adoptInheritedFlag(
+	key: FeatureFlagKey,
+	enabled: boolean,
+	actorId: string,
+	verifiedWorkerEnabled: boolean,
+): Promise<boolean> {
+	if (!canAdoptInheritedFlag(key)) {
+		return false;
+	}
+	const inherited = resolveFlag(key, {}, process.env);
+	if (
+		inherited.enabled !== enabled ||
+		inherited.enabled !== verifiedWorkerEnabled
+	) {
+		return false;
+	}
+	const adopted = await db.$transaction(async (tx) => {
+		const result = await tx.featureFlagOverride.createMany({
+			data: [{ key, enabled, updatedBy: actorId }],
+			skipDuplicates: true,
+		});
+		if (result.count === 0) {
+			return false;
+		}
+		await recordAuditTx(tx, {
+			action: "featureFlag.updated",
+			severity: "warning",
+			actor: { type: "user", userId: actorId },
+			resource: { type: "featureFlag", id: key },
+			metadata: {
+				previousValue: inherited.enabled,
+				previousSource: inherited.source,
+				newValue: enabled,
+				adoptedInherited: true,
+				workerValueAttestation: verifiedWorkerEnabled,
+				verificationSource: "operator-attestation",
+			},
+		});
+		return true;
+	});
+	if (adopted) {
+		cache = null;
+	}
+	return adopted;
 }
 
 /**
@@ -456,9 +544,33 @@ export async function setFlagOverride(input: {
  * console surfaces it rather than silently reporting success. Busts the cache
  * so the admin who cleared it sees the resolved value immediately.
  */
-export async function clearFlagOverride(key: FeatureFlagKey): Promise<void> {
-	await db.featureFlagOverride.deleteMany({ where: { key } });
+export async function clearFlagOverride(
+	key: FeatureFlagKey,
+	confirmation?: { enabledSince?: string },
+	confirmedPolicyRevision?: number,
+): Promise<FeatureFlagDisableChallenge | undefined> {
+	const write = async (client: Prisma.TransactionClient) => {
+		await client.featureFlagOverride.deleteMany({ where: { key } });
+	};
+	if (
+		confirmation &&
+		(confirmation.enabledSince ||
+			!resolveFlag(key, {}, process.env).enabled)
+	) {
+		const required = await confirmFeatureFlagDisable(
+			key,
+			confirmation.enabledSince,
+			write,
+			confirmedPolicyRevision,
+		);
+		if (required) {
+			return required;
+		}
+	} else {
+		await write(db);
+	}
 	cache = null;
+	return undefined;
 }
 
 /**
@@ -578,25 +690,43 @@ export async function setOrgFlagOverride(input: {
 	organizationId: string;
 	enabled: boolean;
 	updatedBy: string;
-}): Promise<void> {
+	confirmation?: { enabledSince?: string };
+}): Promise<FeatureFlagDisableChallenge | undefined> {
 	assertOrgScopable(input.key);
 
-	await db.organizationFeatureFlagOverride.upsert({
-		where: {
-			key_organizationId: {
+	const write = async (client: Prisma.TransactionClient) => {
+		await client.organizationFeatureFlagOverride.upsert({
+			where: {
+				key_organizationId: {
+					key: input.key,
+					organizationId: input.organizationId,
+				},
+			},
+			create: {
 				key: input.key,
 				organizationId: input.organizationId,
+				enabled: input.enabled,
+				updatedBy: input.updatedBy,
 			},
-		},
-		create: {
-			key: input.key,
-			organizationId: input.organizationId,
-			enabled: input.enabled,
-			updatedBy: input.updatedBy,
-		},
-		update: { enabled: input.enabled, updatedBy: input.updatedBy },
-	});
+			update: { enabled: input.enabled, updatedBy: input.updatedBy },
+		});
+	};
+	if (input.confirmation && !input.enabled) {
+		const required = await confirmOrgFeatureFlagDisable(
+			input.key,
+			input.organizationId,
+			input.confirmation.enabledSince,
+			false,
+			write,
+		);
+		if (required) {
+			return required;
+		}
+	} else {
+		await write(db);
+	}
 	orgCache.delete(input.organizationId);
+	return undefined;
 }
 
 /**
@@ -616,11 +746,29 @@ export async function setOrgFlagOverride(input: {
 export async function clearOrgFlagOverride(input: {
 	key: FeatureFlagKey;
 	organizationId: string;
-}): Promise<void> {
-	await db.organizationFeatureFlagOverride.deleteMany({
-		where: { key: input.key, organizationId: input.organizationId },
-	});
+	confirmation?: { enabledSince?: string };
+}): Promise<FeatureFlagDisableChallenge | undefined> {
+	const write = async (client: Prisma.TransactionClient) => {
+		await client.organizationFeatureFlagOverride.deleteMany({
+			where: { key: input.key, organizationId: input.organizationId },
+		});
+	};
+	if (input.confirmation) {
+		const required = await confirmOrgFeatureFlagDisable(
+			input.key,
+			input.organizationId,
+			input.confirmation.enabledSince,
+			true,
+			write,
+		);
+		if (required) {
+			return required;
+		}
+	} else {
+		await write(db);
+	}
 	orgCache.delete(input.organizationId);
+	return undefined;
 }
 
 /** One organization that carries an explicit override row for a flag. */

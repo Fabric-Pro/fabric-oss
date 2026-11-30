@@ -149,6 +149,9 @@ describe("Security — URL Parsing Safety", () => {
 		expect(
 			parseRepoUrl("https://github.com@evil.example/owner/repo"),
 		).toBeNull();
+		expect(
+			parseRepoUrl("https://evil.example/bitbucket.org/a/b"),
+		).toBeNull();
 	});
 
 	it("handles extremely long URLs gracefully", () => {

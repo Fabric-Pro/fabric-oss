@@ -22,6 +22,7 @@ export interface ProjectCodeRepository {
 	cloneUrl: string;
 	defaultBranch: string | null;
 	roleTag: string | null;
+	description: string | null;
 	folder: string;
 }
 
@@ -45,6 +46,7 @@ export async function listProjectCodeRepositories(
 				repositoryName: true,
 				defaultBranch: true,
 				roleTag: true,
+				description: true,
 			},
 			orderBy: { createdAt: "asc" },
 		}),
@@ -77,6 +79,7 @@ export async function listProjectCodeRepositories(
 					cloneUrl: url,
 					defaultBranch: row.defaultBranch,
 					roleTag: row.roleTag,
+					description: row.description,
 					folder,
 				},
 			];

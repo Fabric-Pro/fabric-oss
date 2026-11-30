@@ -5,6 +5,8 @@ import { AgentChatCopilotKit } from "../AgentChatCopilotKit";
 const m = vi.hoisted(() => ({
 	enabled: false,
 	agentId: "data_analyst",
+	scope: "SYSTEM",
+	metadata: vi.fn<() => object | null>(),
 	configured: true,
 	apiLoad: vi.fn(),
 	documentLoad: vi.fn(),
@@ -33,7 +35,8 @@ vi.mock("@tanstack/react-query", () => ({
 					data: {
 						agentId: m.agentId,
 						displayName: "Example agent",
-						metadata: null,
+						scope: m.scope,
+						metadata: m.metadata(),
 					},
 					isLoading: false,
 				},
@@ -62,6 +65,8 @@ vi.mock("../data-analyst/DataAnalystChat", () => ({
 beforeEach(() => {
 	m.enabled = false;
 	m.agentId = "data_analyst";
+	m.scope = "SYSTEM";
+	m.metadata.mockReturnValue(null);
 	m.configured = true;
 });
 
@@ -147,5 +152,59 @@ describe("Data Analyst chat rollout", () => {
 			screen.getByText("AI Provider Not Configured"),
 		).toBeInTheDocument();
 		expect(screen.queryByTestId("runtime")).toBeNull();
+	});
+});
+
+describe("Document Generator routing", () => {
+	it.each([
+		["document-generator", "document_generator"],
+		["project-document-generator", "project_document_generator"],
+	])(
+		"opens the editor for the legacy system record at %s",
+		async (slug, id) => {
+			m.agentId = id;
+			m.metadata.mockReturnValue({ category: "Document Generation" });
+
+			render(<AgentChatCopilotKit agentId={slug} />);
+
+			expect(
+				await screen.findByText("Document chat"),
+			).toBeInTheDocument();
+		},
+	);
+
+	it("keeps metadata-based routing for custom document editors", async () => {
+		m.agentId = "custom_document_agent";
+		m.scope = "ORGANIZATION";
+		m.metadata.mockReturnValue({
+			capabilities: { requiresEditor: true, editorType: "document" },
+		});
+
+		render(<AgentChatCopilotKit agentId="custom-document-agent" />);
+
+		expect(await screen.findByText("Document chat")).toBeInTheDocument();
+	});
+
+	it.each([
+		["another_agent", "SYSTEM"],
+		["document_generator", "ORGANIZATION"],
+	])("keeps generic chat for %s with %s scope", async (id, scope) => {
+		m.agentId = id;
+		m.scope = scope;
+
+		render(<AgentChatCopilotKit agentId="document-generator" />);
+
+		expect(await screen.findByTestId("legacy")).toBeInTheDocument();
+	});
+
+	it("keeps an explicit editor opt-out on a system record", async () => {
+		m.agentId = "document_generator";
+		m.metadata.mockReturnValue({
+			capabilities: { requiresEditor: false },
+		});
+
+		render(<AgentChatCopilotKit agentId="document-generator" />);
+
+		expect(await screen.findByTestId("legacy")).toBeInTheDocument();
 	});
 });

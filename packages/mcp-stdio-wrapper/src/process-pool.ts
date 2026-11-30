@@ -212,7 +212,6 @@ export class ProcessPool {
 
 		// Check if process is still healthy
 		if (!entry.transport.isAlive()) {
-			console.log(`[ProcessPool] Removing dead process for key: ${key}`);
 			this.remove(userId, organizationId, configId);
 			return null;
 		}
@@ -266,24 +265,12 @@ export class ProcessPool {
 			this.lease(existing);
 			return existing;
 		}
-		if (existing) {
-			const order = compareCredentialsVersions(
-				credentialsVersion,
-				this.processes.get(key)?.credentialsVersion,
-			);
-			console.log(
-				order !== null && order < 0
-					? `[ProcessPool] Request carries older credentials; serving it with an unpooled process for key: ${key}`
-					: `[ProcessPool] Credentials changed; replacing process for key: ${key}`,
-			);
-		}
 
 		// 2. Check if a creation is already in progress for this key and
 		// these credentials
 		const pendingKey = `${key}#${credentialsHash}`;
 		const pending = this.pendingCreations.get(pendingKey);
 		if (pending) {
-			console.log(`[ProcessPool] Waiting for pending creation: ${key}`);
 			if (pending.state.transport) {
 				this.lease(pending.state.transport);
 			} else {
@@ -293,7 +280,6 @@ export class ProcessPool {
 		}
 
 		// 3. Create a new transport - we're the first request for this key
-		console.log(`[ProcessPool] Starting new creation for: ${key}`);
 
 		const creationSeq = this.nextCreationSeq++;
 		const state: PendingCreation["state"] = { waiters: 0 };
@@ -483,9 +469,7 @@ export class ProcessPool {
 				? order < 0
 				: existing.creationSeq > creationSeq);
 		if (existingIsNewer) {
-			console.log(
-				`[ProcessPool] A newer process is already pooled; not pooling this one for key: ${key}`,
-			);
+			console.log("[ProcessPool] Keeping the newer pooled process");
 			this.retire(transport, cleanupPaths);
 			return;
 		}
@@ -517,10 +501,6 @@ export class ProcessPool {
 			credentialsVersion,
 		});
 
-		console.log(
-			`[ProcessPool] Added process for key: ${key}, total: ${this.processes.size}`,
-		);
-
 		for (const entry of toRetire) {
 			this.retire(entry.transport, entry.cleanupPaths);
 		}
@@ -545,9 +525,6 @@ export class ProcessPool {
 
 		if (entry && (!transport || entry.transport === transport)) {
 			this.processes.delete(key);
-			console.log(
-				`[ProcessPool] Removed process for key: ${key}, total: ${this.processes.size}`,
-			);
 			this.retire(entry.transport, entry.cleanupPaths);
 		}
 	}
@@ -657,18 +634,12 @@ export class ProcessPool {
 
 			// Check if process is dead
 			if (!entry.transport.isAlive()) {
-				console.log(
-					`[ProcessPool] Marking dead process for removal: ${key}`,
-				);
 				keysToRemove.push(key);
 				continue;
 			}
 
 			// Check idle TTL
 			if (idleTime > this.idleTtlMs) {
-				console.log(
-					`[ProcessPool] Marking idle process for removal: ${key} (idle ${Math.round(idleTime / 1000)}s)`,
-				);
 				keysToRemove.push(key);
 			}
 		}
@@ -714,7 +685,6 @@ export class ProcessPool {
 		}
 		const entry = this.processes.get(oldestKey);
 		this.processes.delete(oldestKey);
-		console.log(`[ProcessPool] Evicting LRU process: ${oldestKey}`);
 		return entry;
 	}
 }

@@ -14,6 +14,7 @@ import {
 	promptDocumentTypeLabel,
 } from "@repo/utils/prompt-action-catalog";
 import { z } from "zod";
+import { markCuratedAuditWritten } from "../../../orpc/middleware/audit-timing-middleware";
 import {
 	Permissions,
 	requireInputOrgPermission,
@@ -26,6 +27,10 @@ import { verifyOrganizationMembership } from "../../organizations/lib/membership
 import { announceDefaultChange } from "../lib/announce-default-change";
 import { assertNotSupersededAction } from "../lib/assert-not-superseded-action";
 import { assertWithinPromptContentLimit } from "../lib/assert-valid-template";
+import {
+	clearPromptOverridesCommand,
+	promptOverrideConfirmationSchema,
+} from "../lib/clear-overrides";
 import { assertPromptVersionReachable } from "../lib/prompt-version-access";
 import { resolveProjectForOrg } from "../lib/resolve-project-for-org";
 
@@ -134,6 +139,11 @@ function assertPersonalBindingAllowed(
  * Otherwise the default rests on a prompt one person can edit or delete, and
  * `assertPromptVersionReachable` permits exactly that for the caller's own.
  * Promoting a personal prompt upward is what the nomination flow is for.
+ *
+ * A personal default is the other way round: it carries no organization and
+ * applies wherever its owner works, so organization content must not back it —
+ * reachability alone would allow it whenever the request names the owning
+ * organization. The client copies the version to the user's own prompts first.
  */
 function assertVersionSuitsScope(
 	scope: "SYSTEM" | "ORG" | "USER",
@@ -155,6 +165,13 @@ function assertVersionSuitsScope(
 		throw new ORPCError("BAD_REQUEST", {
 			message:
 				"An organization default must use an organization or system prompt — fork this prompt to the organization first",
+		});
+	}
+
+	if (scope === "USER" && versionScope === "ORG") {
+		throw new ORPCError("BAD_REQUEST", {
+			message:
+				"A personal default cannot use an organization prompt — copy it to My prompts first",
 		});
 	}
 }
@@ -383,6 +400,44 @@ export const bindProcedures = {
 				projectId:
 					input.scope === "ORG" ? (projectId ?? null) : undefined,
 			});
+		}),
+
+	clearAll: tenantProtectedProcedure
+		.use(
+			requireInputOrgPermission(Permissions.PROMPT_READ, {
+				requireOrganization: true,
+			}),
+		)
+		.route({
+			method: "POST",
+			path: "/prompts/bind/clear-all",
+			tags: ["Prompts"],
+			summary: "Clear the caller's active prompt overrides by role",
+		})
+		.input(
+			promptOverrideConfirmationSchema.extend({
+				organizationId: z.string().min(1),
+			}),
+		)
+		.output(
+			z.object({
+				personalCleared: z.number().int().nonnegative(),
+				organizationCleared: z.number().int().nonnegative(),
+			}),
+		)
+		.handler(async ({ input, context }) => {
+			const result = await clearPromptOverridesCommand(
+				{
+					organizationId: input.organizationId,
+					userId: context.user.id,
+				},
+				{ confirmOrganization: input.confirmOrganization },
+				context,
+				"user",
+			);
+			// The shared command already emitted the binding activity.
+			markCuratedAuditWritten();
+			return result;
 		}),
 
 	/**

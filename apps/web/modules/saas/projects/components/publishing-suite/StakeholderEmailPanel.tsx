@@ -823,6 +823,11 @@ export function StakeholderEmailPanel({
 								bodyIsFromLatest,
 							})}
 							filename={doc?.subject ?? "stakeholder-email"}
+							supportingAssetScope={{
+								projectId,
+								topicId,
+								organizationId,
+							}}
 						/>
 					</div>
 					{/* Which AI does what, said where the two meet.

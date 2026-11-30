@@ -20,6 +20,7 @@ const h = vi.hoisted(() => ({
 	memberFindFirst: vi.fn(),
 	workflowIntegrationFindFirst: vi.fn(),
 	repos: vi.fn(),
+	unhealthyRepos: vi.fn(),
 	freshToken: vi.fn(),
 	githubToken: vi.fn(),
 	search: vi.fn(),
@@ -40,6 +41,7 @@ vi.mock("@repo/database", () => ({
 	},
 	getProjectAccessContext: h.access,
 	getProjectReposForCodeSearch: h.repos,
+	getProjectUnhealthyRepos: h.unhealthyRepos,
 	parseRepoUrl: vi.fn(),
 }));
 // The real helper, so the role tables decide. `@repo/permissions` is not a
@@ -94,6 +96,7 @@ function projectRole(role: string, expiresAt: Date | null = null) {
 
 function expectNoCredentialResolved() {
 	expect(h.repos).not.toHaveBeenCalled();
+	expect(h.unhealthyRepos).not.toHaveBeenCalled();
 	expect(h.freshToken).not.toHaveBeenCalled();
 	expect(h.githubToken).not.toHaveBeenCalled();
 	expect(h.workflowIntegrationFindFirst).not.toHaveBeenCalled();
@@ -132,6 +135,7 @@ describe("POST /api/internal/code-search", () => {
 		});
 		h.memberFindFirst.mockResolvedValue({ role: "member" });
 		h.projectMemberFindUnique.mockResolvedValue(projectRole("EDITOR"));
+		h.unhealthyRepos.mockResolvedValue([]);
 		h.repos.mockResolvedValue([
 			{
 				provider: "GITHUB",
@@ -327,6 +331,76 @@ describe("POST /api/internal/code-search", () => {
 			});
 			expect(h.projectMemberFindUnique).not.toHaveBeenCalled();
 			expectNoCredentialResolved();
+		});
+	});
+
+	describe("includedInCodeSearch and error redaction", () => {
+		it("skips repositories with includedInCodeSearch=false and does not fall back to legacy repo when all are excluded", async () => {
+			h.repos.mockResolvedValue([
+				{
+					provider: "GITHUB",
+					owner: "example-org",
+					repo: "excluded-repo",
+					branch: "main",
+					includedInCodeSearch: false,
+					repositoryUrl:
+						"https://github.com/example-org/excluded-repo",
+					azureOrganization: null,
+				},
+			]);
+
+			const response = await POST(request());
+
+			expect(response.status).toBe(404);
+			expect(h.freshToken).not.toHaveBeenCalled();
+			expect(h.githubToken).not.toHaveBeenCalled();
+			expect(h.search).not.toHaveBeenCalled();
+		});
+
+		it("returns a generic 500 error body instead of raw exception messages", async () => {
+			h.repos.mockRejectedValue(
+				new Error("PrismaClientKnownRequestError: decryption key xyz"),
+			);
+
+			const response = await POST(request());
+
+			expect(response.status).toBe(500);
+			const body = await response.json();
+			expect(body).toEqual({ error: "Internal server error" });
+		});
+
+		it("includes repository descriptions on repositoriesSearched entries", async () => {
+			h.repos.mockResolvedValue([
+				{
+					provider: "GITHUB",
+					owner: "example-org",
+					repo: "checkout",
+					branch: "main",
+					roleTag: "Checkout",
+					description: "Handles cart and payment flows",
+					includedInCodeSearch: true,
+					repositoryUrl: "https://github.com/example-org/checkout",
+					azureOrganization: null,
+				},
+			]);
+			h.freshToken.mockResolvedValue({
+				token: "ghp_test",
+				stale: false,
+			});
+			h.search.mockResolvedValue({ results: [] });
+
+			const response = await POST(request());
+
+			expect(response.status).toBe(200);
+			const body = await response.json();
+			expect(body.repositoriesSearched).toEqual([
+				{
+					repository: "example-org/checkout",
+					roleTag: "Checkout",
+					description: "Handles cart and payment flows",
+					matchesFound: 0,
+				},
+			]);
 		});
 	});
 });

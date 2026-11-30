@@ -153,4 +153,29 @@ describe("QaPipelineSourcesSettings", () => {
 			screen.queryByText(/no repositories are connected/i),
 		).not.toBeInTheDocument();
 	});
+
+	it("renders a Bitbucket repository as not supported yet without branch controls", () => {
+		useQueryMock.mockReturnValue(
+			loaded([
+				{
+					integrationId: "int-bb-1",
+					provider: "BITBUCKET",
+					owner: "example-ws",
+					repo: "api-service",
+					defaultBranch: "main",
+					qaBranch: null,
+					effectiveBranch: "main",
+				},
+			]),
+		);
+		render(<QaPipelineSourcesSettings {...props} />);
+
+		expect(screen.getByText("example-ws/api-service")).toBeInTheDocument();
+		expect(
+			screen.getByText(/not supported for Bitbucket yet/i),
+		).toBeInTheDocument();
+		expect(
+			screen.queryByLabelText(/QA branch for example-ws\/api-service/i),
+		).not.toBeInTheDocument();
+	});
 });

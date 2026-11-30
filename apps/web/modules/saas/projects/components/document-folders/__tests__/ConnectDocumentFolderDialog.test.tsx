@@ -31,6 +31,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
 	browse: vi.fn(),
 	googleBrowse: vi.fn(),
+	dropboxBrowse: vi.fn(),
 	oauthStart: vi.fn(),
 	openPopup: vi.fn(),
 	list: vi.fn(),
@@ -80,7 +81,9 @@ vi.mock("@shared/lib/orpc-query-utils", () => ({
 						queryFn: () =>
 							input.provider === "googledrive"
 								? mocks.googleBrowse(input.level)
-								: mocks.browse(input.level),
+								: input.provider === "dropbox"
+									? mocks.dropboxBrowse(input.level)
+									: mocks.browse(input.level),
 					}),
 				},
 				list: {
@@ -210,7 +213,7 @@ function client() {
 
 function renderDialog(
 	onOpenChange = vi.fn(),
-	provider?: "microsoft" | "googledrive",
+	provider?: "microsoft" | "googledrive" | "dropbox",
 ) {
 	const queryClient = client();
 	render(
@@ -248,6 +251,9 @@ beforeEach(() => {
 	mocks.browse.mockImplementation(async (level: Level) => browseFor(level));
 	mocks.googleBrowse.mockImplementation(async (level: Level) =>
 		googleBrowseFor(level),
+	);
+	mocks.dropboxBrowse.mockImplementation(async (level: Level) =>
+		dropboxBrowseFor(level),
 	);
 	mocks.list.mockResolvedValue({ view: "editor", folders: [] });
 	mocks.connect.mockResolvedValue({
@@ -876,6 +882,7 @@ describe("ConnectDocumentFolderDialog — Google Drive connection", () => {
 				expect.objectContaining({
 					provider: "GOOGLE_DRIVE",
 					organizationId: "org-1",
+					purpose: "document-folders",
 				}),
 			),
 		);
@@ -1003,5 +1010,278 @@ describe("ConnectDocumentFolderDialog — Google Drive overlap by id", () => {
 			),
 		);
 		expect(year).toHaveAttribute("aria-disabled", "true");
+	});
+});
+
+const DROPBOX_ROOT = "ns:1234";
+
+function dropboxFolder(itemId: string, name: string) {
+	return { driveId: DROPBOX_ROOT, itemId, name, webUrl: null };
+}
+
+function dropboxBrowseFor(level: Level) {
+	if (level.kind === "roots") {
+		return {
+			level: "roots",
+			provider: "dropbox",
+			root: { driveId: DROPBOX_ROOT, name: "Example Team" },
+		};
+	}
+	if (level.kind !== "folders" || level.driveId !== DROPBOX_ROOT) {
+		throw new Error(`Unexpected Dropbox level ${level.kind}`);
+	}
+	const children: Record<string, ReturnType<typeof dropboxFolder>[]> = {
+		"": [
+			dropboxFolder("id:plans", "Plans"),
+			dropboxFolder("id:notes", "Notes"),
+		],
+		"id:plans": [dropboxFolder("id:q3", "Q3")],
+	};
+	return {
+		level: "folders",
+		driveId: DROPBOX_ROOT,
+		itemId: level.itemId ?? null,
+		folders: children[level.itemId ?? ""] ?? [],
+		supportedFileCount: 4,
+		truncated: false,
+	};
+}
+
+function dropboxConnected(overrides: Record<string, unknown> = {}) {
+	return connectedFolder({
+		provider: "dropbox",
+		driveId: DROPBOX_ROOT,
+		ancestorIds: [],
+		...overrides,
+	});
+}
+
+function renderDropbox(onOpenChange = vi.fn()) {
+	return renderDialog(onOpenChange, "dropbox");
+}
+
+describe("ConnectDocumentFolderDialog — Dropbox", () => {
+	it("lists the root's folders, opens one and connects it with a description", async () => {
+		const { onOpenChange } = renderDropbox();
+		expect(
+			await screen.findByRole("heading", {
+				name: "Connect Dropbox folders",
+			}),
+		).toBeInTheDocument();
+		fireEvent.click(
+			await screen.findByRole("button", { name: "Example Team" }),
+		);
+		press(await treeItem("Plans"), "Enter");
+		fireEvent.click(
+			await screen.findByRole("checkbox", { name: "Use Plans" }),
+		);
+		expect(
+			screen.getByText("Dropbox · Example Team · /Plans"),
+		).toBeInTheDocument();
+		fireEvent.change(
+			screen.getByLabelText("Description for Plans (optional)"),
+			{ target: { value: " Roadmaps. " } },
+		);
+		fireEvent.click(screen.getByRole("button", { name: "Connect folder" }));
+
+		await waitFor(() =>
+			expect(mocks.connect).toHaveBeenCalledWith({
+				projectId: "project-1",
+				organizationId: "org-1",
+				provider: "dropbox",
+				folders: [
+					{
+						driveId: DROPBOX_ROOT,
+						itemId: "id:plans",
+						description: "Roadmaps.",
+					},
+				],
+			}),
+		);
+		expect(mocks.dropboxBrowse).toHaveBeenCalledWith({
+			kind: "folders",
+			driveId: DROPBOX_ROOT,
+			itemId: "id:plans",
+		});
+		expect(mocks.browse).not.toHaveBeenCalled();
+		expect(mocks.googleBrowse).not.toHaveBeenCalled();
+		await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+	});
+
+	it("offers no Connect for the root itself, only its folders", async () => {
+		renderDropbox();
+		fireEvent.click(
+			await screen.findByRole("button", { name: "Example Team" }),
+		);
+		await treeItem("Plans");
+		expect(mocks.dropboxBrowse).toHaveBeenCalledWith({
+			kind: "folders",
+			driveId: DROPBOX_ROOT,
+		});
+		expect(
+			screen.queryByRole("checkbox", { name: /^Use / }),
+		).not.toBeInTheDocument();
+		press(await treeItem("Notes"), " ");
+		expect(await treeItem("Notes")).toHaveAttribute("aria-checked", "true");
+	});
+
+	it("says Dropbox Paper docs are skipped", async () => {
+		renderDropbox();
+		await screen.findByRole("button", { name: "Example Team" });
+		const disclosure = screen.getByText(/subfolders down to 5 levels/);
+		expect(disclosure).toHaveTextContent("Dropbox Paper docs are skipped");
+		expect(disclosure).toHaveTextContent(
+			"whatever their access in Dropbox",
+		);
+	});
+});
+
+describe("ConnectDocumentFolderDialog — Dropbox connection", () => {
+	it("shows the connect prompt without a Dropbox connection, and connects in a popup", async () => {
+		mocks.dropboxBrowse
+			.mockRejectedValueOnce(
+				new ORPCError("PRECONDITION_FAILED", {
+					message: "Server text",
+					data: { code: "DROPBOX_NOT_CONNECTED" },
+				}),
+			)
+			.mockImplementation(async (level: Level) =>
+				dropboxBrowseFor(level),
+			);
+		mocks.oauthStart.mockResolvedValue({
+			authorizationUrl: "https://www.example.com/oauth2/authorize",
+		});
+		mocks.openPopup.mockReturnValue({ closed: false });
+		renderDropbox();
+
+		expect(await screen.findByRole("alert")).toHaveTextContent(
+			"Connect your Dropbox account to choose Dropbox folders.",
+		);
+		fireEvent.click(
+			screen.getByRole("button", { name: "Connect Dropbox" }),
+		);
+		await waitFor(() =>
+			expect(mocks.oauthStart).toHaveBeenCalledWith(
+				expect.objectContaining({
+					provider: "DROPBOX",
+					organizationId: "org-1",
+					purpose: "document-folders",
+				}),
+			),
+		);
+		await waitFor(() => expect(mocks.openPopup).toHaveBeenCalled());
+		window.dispatchEvent(
+			new MessageEvent("message", {
+				origin: window.location.origin,
+				data: { type: "oauth_success" },
+			}),
+		);
+		expect(
+			await screen.findByRole("button", { name: "Example Team" }),
+		).toBeInTheDocument();
+	});
+
+	it("offers Retry, not the connect prompt, when Dropbox could not be reached", async () => {
+		mocks.dropboxBrowse
+			.mockRejectedValueOnce(
+				new ORPCError("BAD_GATEWAY", {
+					message:
+						"Dropbox could not be reached. Try again in a moment.",
+				}),
+			)
+			.mockImplementation(async (level: Level) =>
+				dropboxBrowseFor(level),
+			);
+		renderDropbox();
+
+		expect(await screen.findByRole("alert")).toHaveTextContent(
+			"Dropbox could not be reached.",
+		);
+		expect(
+			screen.queryByRole("button", { name: "Connect Dropbox" }),
+		).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+		expect(
+			await screen.findByRole("button", { name: "Example Team" }),
+		).toBeInTheDocument();
+		expect(mocks.oauthStart).not.toHaveBeenCalled();
+	});
+});
+
+describe("ConnectDocumentFolderDialog — Dropbox overlap by path", () => {
+	async function openRoot() {
+		fireEvent.click(
+			await screen.findByRole("button", { name: "Example Team" }),
+		);
+	}
+
+	it("disables a connected folder whatever the case of its path", async () => {
+		mocks.list.mockResolvedValue({
+			view: "editor",
+			folders: [
+				dropboxConnected({
+					name: "Plans",
+					drivePath: "/plans",
+					itemId: "id:plans",
+				}),
+			],
+		});
+		renderDropbox();
+		await openRoot();
+		const plans = await treeItem("Plans");
+		await waitFor(() =>
+			expect(plans).toHaveAccessibleDescription(/Already connected/),
+		);
+		expect(plans).toHaveAttribute("aria-disabled", "true");
+		expect(await treeItem("Notes")).not.toHaveAttribute("aria-disabled");
+	});
+
+	it("disables a folder that holds a connected one, and the folders inside one", async () => {
+		mocks.list.mockResolvedValue({
+			view: "editor",
+			folders: [
+				dropboxConnected({
+					id: "folder-2",
+					name: "Q3",
+					drivePath: "/Plans/Q3",
+					itemId: "id:q3",
+				}),
+			],
+		});
+		renderDropbox();
+		await openRoot();
+		const plans = await treeItem("Plans");
+		await waitFor(() =>
+			expect(plans).toHaveAccessibleDescription(
+				/Holds "Q3", which is already connected/,
+			),
+		);
+		expect(plans).toHaveAttribute("aria-disabled", "true");
+	});
+
+	it("disables a folder inside one already selected", async () => {
+		renderDropbox();
+		await openRoot();
+		press(await treeItem("Plans"), "Enter");
+		fireEvent.click(
+			await screen.findByRole("checkbox", { name: "Use Plans" }),
+		);
+		const q3 = await treeItem("Q3");
+		expect(q3).toHaveAccessibleDescription(
+			/Inside "Plans", which you selected/,
+		);
+		expect(q3).toHaveAttribute("aria-disabled", "true");
+	});
+
+	it("is not blocked by a Microsoft folder at the same path", async () => {
+		mocks.list.mockResolvedValue({
+			view: "editor",
+			folders: [connectedFolder({ name: "Plans", drivePath: "/Plans" })],
+		});
+		renderDropbox();
+		await openRoot();
+		const plans = await treeItem("Plans");
+		await waitFor(() => expect(mocks.list).toHaveBeenCalled());
+		expect(plans).not.toHaveAttribute("aria-disabled");
 	});
 });

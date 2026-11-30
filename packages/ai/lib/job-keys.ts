@@ -140,6 +140,8 @@ export const AI_JOB_TYPES = [
 	 * list exists to answer.
 	 */
 	"publishing-newsletter-blurb",
+	/** Publishing Suite Video Walkthrough Script drafting (#1989). */
+	"publishing-walkthrough-script",
 	/**
 	 * Publishing-suite working-draft refinement (#1851 follow-up).
 	 *

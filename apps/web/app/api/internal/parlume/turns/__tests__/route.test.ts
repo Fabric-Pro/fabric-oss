@@ -99,6 +99,7 @@ beforeEach(() => {
 		projectId: "project-1",
 		organizationId: "org-1",
 		userId: "user-1",
+		mode: "VOICE",
 		activeTurnId: null,
 		streamGeneration: 3,
 		toolsReadOnly: false,
@@ -192,6 +193,7 @@ describe("Parlume acting grant", () => {
 			projectId: "project-1",
 			organizationId: "org-1",
 			userId: "user-1",
+			mode: "VOICE",
 			activeTurnId: null,
 			streamGeneration: 3,
 			attendeeUserIds: ["user-1", "user-2"],
@@ -276,6 +278,7 @@ describe("Parlume acting grant", () => {
 			projectId: "project-1",
 			organizationId: "org-1",
 			userId: "user-1",
+			mode: "VOICE",
 			activeTurnId: null,
 			streamGeneration: 3,
 			attendeeUserIds: ["user-1"],
@@ -363,6 +366,7 @@ describe("Parlume acting grant", () => {
 				projectId: "project-1",
 				organizationId: "org-1",
 				userId: "user-1",
+				mode: "VOICE",
 				activeTurnId: null,
 				toolsReadOnly,
 			});
@@ -422,6 +426,7 @@ describe("Parlume interrupted turn dispatch", () => {
 	it("asks the bridge to retry while a first spoken turn is active", async () => {
 		mocks.sessionFindFirst.mockResolvedValueOnce({
 			id: "session-1",
+			mode: "VOICE",
 			activeTurnId: "first-turn",
 		});
 
@@ -660,5 +665,92 @@ describe("Parlume confidential requests", () => {
 
 		expect(mocks.setRange).not.toHaveBeenCalled();
 		expect(mocks.postNotice).not.toHaveBeenCalled();
+	});
+});
+
+describe("Parlume operating modes", () => {
+	function sessionInMode(mode: "NOTES" | "LISTEN" | "VOICE") {
+		mocks.sessionFindFirst.mockResolvedValue({
+			id: "session-1",
+			projectId: "project-1",
+			organizationId: "org-1",
+			userId: "user-1",
+			mode,
+			activeTurnId: null,
+			streamGeneration: 3,
+			attendeeUserIds: ["user-1"],
+			confidentialSince: null,
+			externalInvitees: false,
+			guestJoinedAt: null,
+		});
+	}
+
+	beforeEach(() => {
+		mocks.turnCreateMany.mockResolvedValue({ count: 1 });
+		mocks.turnFindUnique.mockResolvedValue({
+			id: "turn-1",
+			status: "PENDING",
+			error: null,
+		});
+	});
+
+	it.each([
+		["a spoken request", {}],
+		[
+			"a request typed in the chat",
+			{ replyChannel: "CHAT", chatMessageId: "msg_1" },
+		],
+		[
+			"a realtime voice job",
+			{ delivery: "realtime", job: "J1", speakerId: null },
+		],
+	])(
+		"runs no turn for %s in a meeting Parlume only keeps notes in",
+		async (_label, overrides) => {
+			sessionInMode("NOTES");
+
+			const response = await POST(request(overrides));
+
+			expect(response.status).toBe(403);
+			expect(await response.json()).toMatchObject({ mode: "NOTES" });
+			expect(mocks.turnCreateMany).not.toHaveBeenCalled();
+			expect(mocks.sessionUpdateMany).not.toHaveBeenCalled();
+			expect(mocks.workflowStart).not.toHaveBeenCalled();
+			expect(mocks.mintGrant).not.toHaveBeenCalled();
+		},
+	);
+
+	it("answers a spoken request in the chat, never aloud, in a meeting Parlume listens in", async () => {
+		sessionInMode("LISTEN");
+
+		const response = await POST(request());
+
+		expect(response.status).toBe(200);
+		expect(mocks.turnCreateMany.mock.calls[0]?.[0].data).toMatchObject({
+			replyChannel: "CHAT",
+		});
+		expect(mocks.workflowStart).toHaveBeenCalledOnce();
+	});
+
+	it("refuses a realtime voice job in a meeting Parlume listens in", async () => {
+		sessionInMode("LISTEN");
+
+		const response = await POST(
+			request({ delivery: "realtime", job: "J1", speakerId: null }),
+		);
+
+		expect(response.status).toBe(403);
+		expect(mocks.turnCreateMany).not.toHaveBeenCalled();
+		expect(mocks.workflowStart).not.toHaveBeenCalled();
+	});
+
+	it("keeps a spoken reply spoken in a meeting Parlume may speak in", async () => {
+		sessionInMode("VOICE");
+
+		await POST(request());
+
+		expect(mocks.turnCreateMany.mock.calls[0]?.[0].data).toMatchObject({
+			replyChannel: "VOICE",
+		});
 	});
 });

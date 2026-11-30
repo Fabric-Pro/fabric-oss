@@ -1556,7 +1556,7 @@ export function mapOAuthToWorkflowProvider(
 		AIRTABLE: null,
 		ASANA: "ASANA",
 		BITBUCKET: null,
-		DROPBOX: null,
+		DROPBOX: "DROPBOX",
 		GITHUB: "GITHUB",
 		GMAIL: "GMAIL",
 		GITLAB: "GITLAB",

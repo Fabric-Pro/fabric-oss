@@ -3,6 +3,9 @@
  * one repository before anything binds it (ADR-026). Shared by choosing a
  * credential for a connected repository (`setCredential`) and by connecting
  * a new repository with a saved one (`connect`).
+ *
+ * Azure DevOps runs with a saved PAT only: its repository reads send the
+ * token as Basic auth, which an OAuth access token is not.
  */
 
 import { ORPCError } from "@orpc/client";
@@ -13,6 +16,12 @@ import {
 	resolveCredential,
 } from "@repo/integrations/credential-manager";
 import { REPOSITORY_CREDENTIAL_KINDS } from "@repo/integrations/repo-auth";
+
+/** Kinds an Azure DevOps repository can run with. */
+const AZURE_DEVOPS_CREDENTIAL_KINDS = ["PAT"] as const;
+
+/** Kinds a Bitbucket Cloud repository can run with (email + API token). */
+const BITBUCKET_CREDENTIAL_KINDS = ["BASIC"] as const;
 
 const ACCESS_MESSAGES: Record<string, string> = {
 	unauthorized:
@@ -27,17 +36,32 @@ const ACCESS_MESSAGES: Record<string, string> = {
 export async function resolveSavedCredentialForRepository(input: {
 	credentialId: string;
 	actor: CredentialActor;
-	provider: "GITHUB" | "GITLAB";
+	provider: "GITHUB" | "GITLAB" | "AZURE_DEVOPS" | "BITBUCKET";
 	repositoryUrl: string;
 	owner: string;
 	repo: string;
 }): Promise<ResolvedCredential> {
+	const kinds =
+		input.provider === "AZURE_DEVOPS"
+			? AZURE_DEVOPS_CREDENTIAL_KINDS
+			: input.provider === "BITBUCKET"
+				? BITBUCKET_CREDENTIAL_KINDS
+				: REPOSITORY_CREDENTIAL_KINDS;
+	const origin =
+		input.provider === "GITLAB"
+			? "https://gitlab.com"
+			: input.provider === "BITBUCKET"
+				? "https://bitbucket.org"
+				: undefined;
 	const resolved = await resolveCredential({
 		credentialId: input.credentialId,
 		actor: { type: "user", ...input.actor },
 		requirement: {
 			provider: input.provider,
-			kinds: REPOSITORY_CREDENTIAL_KINDS,
+			kinds,
+			// The repository reads go to gitlab.com / bitbucket.org only: a
+			// credential for another instance must not have its token sent there.
+			...(origin ? { origin } : {}),
 		},
 	});
 	if (!resolved.ok) {
@@ -48,12 +72,24 @@ export async function resolveSavedCredentialForRepository(input: {
 					: "This credential cannot be used for this repository.",
 		});
 	}
+	if (input.provider === "BITBUCKET" && !resolved.value.username?.trim()) {
+		throw new ORPCError("BAD_REQUEST", {
+			message:
+				"This Bitbucket credential is missing an Atlassian account email.",
+		});
+	}
 	const access = await verifyRepositoryAccess({
 		provider: input.provider,
 		token: resolved.value.token,
 		repositoryUrl: input.repositoryUrl,
 		owner: input.owner,
 		repo: input.repo,
+		...(input.provider === "AZURE_DEVOPS"
+			? { azureOrganization: input.owner }
+			: {}),
+		...(input.provider === "BITBUCKET"
+			? { email: resolved.value.username?.trim() }
+			: {}),
 		gitlabAuth:
 			resolved.value.credential.kind === "PAT"
 				? "private-token"

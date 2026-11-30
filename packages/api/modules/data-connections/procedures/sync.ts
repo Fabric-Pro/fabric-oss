@@ -20,17 +20,23 @@ import { z } from "zod";
 import { withCorrelationMemo } from "../../../lib/temporal-correlation";
 import {
 	Permissions,
-	requirePermission,
+	requireInputOrgPermission,
 	resolveOrganizationId,
 	tenantProtectedProcedure,
 } from "../../../orpc/procedures";
 import { verifyOrganizationMembership } from "../../organizations/lib/membership";
+import { requireDataConnectionOwner } from "../lib/bound-sign-in";
+import { validateWorkspaceTargets } from "../lib/workspace-targets";
 
 /**
  * Start a sync job for a connection.
  */
 const startSyncProcedure = tenantProtectedProcedure
-	.use(requirePermission(Permissions.ORG_DATA_CONNECTIONS_MANAGE))
+	.use(
+		requireInputOrgPermission(Permissions.ORG_DATA_CONNECTIONS_MANAGE, {
+			requireOrganization: true,
+		}),
+	)
 	.route({
 		method: "POST",
 		path: "/data-connections/:id/sync",
@@ -78,6 +84,8 @@ const startSyncProcedure = tenantProtectedProcedure
 			});
 		}
 
+		await requireDataConnectionOwner(connection, user.id);
+
 		// Allow retries from ERROR and EXPIRED. Only block statuses that are not usable.
 		if (
 			connection.status !== "CONNECTED" &&
@@ -102,6 +110,16 @@ const startSyncProcedure = tenantProtectedProcedure
 			});
 		}
 
+		const connectionConfig =
+			connection.config && typeof connection.config === "object"
+				? (connection.config as Record<string, unknown>)
+				: {};
+		const workspaceIds = await validateWorkspaceTargets(
+			connectionConfig,
+			organizationId,
+			user.id,
+		);
+
 		// Create the sync job
 		const workflowId = `data-sync-${connection.id}-${Date.now()}`;
 		const syncJob = await createSyncJob({
@@ -123,16 +141,6 @@ const startSyncProcedure = tenantProtectedProcedure
 				message: "Temporal is not available to run sync jobs",
 			});
 		}
-
-		const connectionConfig =
-			connection.config && typeof connection.config === "object"
-				? (connection.config as Record<string, unknown>)
-				: {};
-		const workspaceIds = Array.isArray(connectionConfig.workspaceIds)
-			? connectionConfig.workspaceIds.filter(
-					(value): value is string => typeof value === "string",
-				)
-			: undefined;
 
 		const client = await getTemporalClient();
 		await client.workflow.start(
@@ -166,7 +174,11 @@ const startSyncProcedure = tenantProtectedProcedure
  * Get sync job status.
  */
 const getSyncStatusProcedure = tenantProtectedProcedure
-	.use(requirePermission(Permissions.ORG_DATA_CONNECTIONS_READ))
+	.use(
+		requireInputOrgPermission(Permissions.ORG_DATA_CONNECTIONS_READ, {
+			requireOrganization: true,
+		}),
+	)
 	.route({
 		method: "GET",
 		path: "/data-connections/:id/sync/status",
@@ -226,7 +238,11 @@ const getSyncStatusProcedure = tenantProtectedProcedure
  * Cancel a running sync job.
  */
 const cancelSyncProcedure = tenantProtectedProcedure
-	.use(requirePermission(Permissions.ORG_DATA_CONNECTIONS_MANAGE))
+	.use(
+		requireInputOrgPermission(Permissions.ORG_DATA_CONNECTIONS_MANAGE, {
+			requireOrganization: true,
+		}),
+	)
 	.route({
 		method: "POST",
 		path: "/data-connections/:id/sync/cancel",
@@ -337,7 +353,11 @@ const cancelSyncProcedure = tenantProtectedProcedure
  * Clear all indexed/embedded content for a connection without deleting the connection itself.
  */
 const clearIndexedDataProcedure = tenantProtectedProcedure
-	.use(requirePermission(Permissions.ORG_DATA_CONNECTIONS_MANAGE))
+	.use(
+		requireInputOrgPermission(Permissions.ORG_DATA_CONNECTIONS_MANAGE, {
+			requireOrganization: true,
+		}),
+	)
 	.route({
 		method: "POST",
 		path: "/data-connections/:id/sync/clear",
@@ -438,7 +458,11 @@ const clearIndexedDataProcedure = tenantProtectedProcedure
  * Safe to run at any time; does not touch linked documents or SyncedResource rows.
  */
 const purgeOrphanDocumentsProcedure = tenantProtectedProcedure
-	.use(requirePermission(Permissions.ORG_DATA_CONNECTIONS_MANAGE))
+	.use(
+		requireInputOrgPermission(Permissions.ORG_DATA_CONNECTIONS_MANAGE, {
+			requireOrganization: true,
+		}),
+	)
 	.route({
 		method: "POST",
 		path: "/data-connections/:id/sync/purge-orphans",

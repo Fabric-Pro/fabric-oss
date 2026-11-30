@@ -105,6 +105,7 @@ async function runSync(
 	provider: string,
 	mocks: Record<string, ReturnType<typeof vi.fn<Activity>>>,
 	syncType: "full" | "incremental" | "gc" = "full",
+	workspaceIds?: string[],
 ): Promise<ConnectorSyncOutput> {
 	const taskQueue = `connector-sync-gitlab-${seq++}`;
 	const worker = await Worker.create({
@@ -125,6 +126,7 @@ async function runSync(
 						syncType,
 						userId: "user-1",
 						organizationId: "org-1",
+						workspaceIds,
 					},
 				],
 				taskQueue,
@@ -411,4 +413,27 @@ describe("connectorScheduledSyncWorkflow", () => {
 		expect(mocks.loadConnectorConfig).toHaveBeenCalled();
 		expect(mocks.fetchResourceDocuments).toHaveBeenCalled();
 	});
+});
+
+it("fails the sync job before provider calls when workspace preflight refuses", async () => {
+	const reason =
+		"The sync cannot edit a workspace in the connection organization.";
+	const mocks = activities("NOTION", {
+		validateConnectorWorkspaceTargets: async () => {
+			throw ApplicationFailure.nonRetryable(
+				reason,
+				CONNECTOR_SYNC_CONNECTION_NOT_AUTHORIZED,
+			);
+		},
+	});
+	const result = await runSync("NOTION", mocks, "full", ["workspace-1"]);
+	expect(result).toMatchObject({ success: false, error: reason });
+	expect(mocks.testConnection).not.toHaveBeenCalled();
+	expect(mocks.discoverResources).not.toHaveBeenCalled();
+	expect(mocks.fetchResourceDocuments).not.toHaveBeenCalled();
+	expect(mocks.storeDocuments).not.toHaveBeenCalled();
+	expect(mocks.generateEmbeddings).not.toHaveBeenCalled();
+	expect(mocks.updateSyncJobActivity).toHaveBeenCalledWith(
+		expect.objectContaining({ status: "FAILED", error: reason }),
+	);
 });

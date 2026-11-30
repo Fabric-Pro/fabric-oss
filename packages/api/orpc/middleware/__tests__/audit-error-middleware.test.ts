@@ -267,6 +267,21 @@ describe("REDACTED_BODY_FIELDS (Fizzy #2946)", () => {
 		expect(__shouldSkipForTest(path)).toBe(false);
 	});
 
+	it("summarizes a failed settings-search query while keeping project scope", async () => {
+		const input = {
+			projectId: "project_example",
+			organizationId: "org_example",
+			query: BODY,
+		};
+		const arg = await captureAt("projects.searchSettings", input);
+		expect(arg.metadata.input).toEqual({
+			...input,
+			query: expectedSummary(BODY),
+		});
+		expect(JSON.stringify(arg)).not.toContain("internal answer");
+		expect(input.query).toBe(BODY);
+	});
+
 	it("records a thrown projects.documents.update body as its size and hash, keeping the other fields", async () => {
 		const input = {
 			projectId: "proj-1",
@@ -870,6 +885,28 @@ describe("REDACTED_BODY_FIELDS (Fizzy #2946)", () => {
 				"messages[].parts[].data",
 			],
 		});
+	});
+
+	it("keeps a failed asset attachment's private source out of the audit", async () => {
+		const input = {
+			projectId: "proj-1",
+			topicId: "topic-1",
+			label: BODY,
+			notes: BODY,
+			source: { type: "QUOTE", quote: BODY },
+		};
+		const arg = await captureAt(
+			"projects.publishingSuite.attachSupportingAsset",
+			input,
+		);
+		expect(arg.metadata.input).toEqual({
+			projectId: "proj-1",
+			topicId: "topic-1",
+			label: expectedSummary(BODY),
+			notes: expectedSummary(BODY),
+			source: { redacted: true },
+		});
+		expect(JSON.stringify(arg)).not.toContain("internal answer");
 	});
 
 	it("records a test case's steps and Playwright script as summaries, keeping its title and state", async () => {

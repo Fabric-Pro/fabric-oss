@@ -15,6 +15,8 @@ import { createConnection, getTemporalConfig } from "./client";
 import { retireAgentExecutionReceiptRecoverySchedule } from "./schedules/agent-execution-receipt-recovery";
 import { ensureAiUsageSchedules } from "./scripts/ensure-ai-usage-schedules";
 import { ensureContextSummarizationSchedules } from "./scripts/ensure-context-summarization-schedules";
+import { ensureFeatureFlagRetentionSchedule } from "./scripts/ensure-feature-flag-retention-schedule";
+import { ensureImplementationCandidateSchedule } from "./scripts/ensure-implementation-candidate-schedule";
 import { ensureMonitoringSchedules } from "./scripts/ensure-monitoring-schedules";
 import { ensureParlumeAutoJoinSchedule } from "./scripts/ensure-parlume-auto-join-schedule";
 import { ensureParlumeRetentionSchedule } from "./scripts/ensure-parlume-retention-schedule";
@@ -525,6 +527,7 @@ export async function registerSystemSchedules(): Promise<void> {
 		await registerProposalExportCleanupSchedule(scheduleClient);
 		await registerChatGptPlanSourceSweepSchedule(scheduleClient);
 		await ensureContextSummarizationSchedules(scheduleClient);
+		await ensureImplementationCandidateSchedule(scheduleClient);
 		// Monitoring schedules
 		await ensureMonitoringSchedules(scheduleClient);
 		await ensureAiUsageSchedules(scheduleClient);
@@ -532,6 +535,7 @@ export async function registerSystemSchedules(): Promise<void> {
 		await ensureParlumeAutoJoinSchedule(scheduleClient);
 		await ensureParlumeRetentionSchedule(scheduleClient);
 		await ensureParlumeSweepSchedule(scheduleClient);
+		await ensureFeatureFlagRetentionSchedule(scheduleClient);
 	} finally {
 		await connection.close();
 	}

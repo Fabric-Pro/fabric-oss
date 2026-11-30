@@ -12,11 +12,12 @@ import { encryptApiKey } from "@repo/utils";
 import { z } from "zod";
 import {
 	Permissions,
-	requirePermission,
+	requireInputOrgPermission,
 	resolveOrganizationId,
 	tenantProtectedProcedure,
 } from "../../../orpc/procedures";
 import { verifyOrganizationMembership } from "../../organizations/lib/membership";
+import { assertNoBoundCredentialInput } from "../lib/bound-sign-in";
 import {
 	assertNoGitLabCredentialInput,
 	GITLAB_DATA_CONNECTION_CREDENTIAL_REFUSED,
@@ -44,7 +45,11 @@ async function ensureTenantAccess(params: {
 
 export const credentialsProcedures = {
 	list: tenantProtectedProcedure
-		.use(requirePermission(Permissions.ORG_DATA_CONNECTIONS_READ))
+		.use(
+			requireInputOrgPermission(Permissions.ORG_DATA_CONNECTIONS_READ, {
+				requireOrganization: true,
+			}),
+		)
 		.route({
 			method: "GET",
 			path: "/data-connections/credentials",
@@ -77,7 +82,11 @@ export const credentialsProcedures = {
 		}),
 
 	create: tenantProtectedProcedure
-		.use(requirePermission(Permissions.ORG_DATA_CONNECTIONS_MANAGE))
+		.use(
+			requireInputOrgPermission(Permissions.ORG_DATA_CONNECTIONS_MANAGE, {
+				requireOrganization: true,
+			}),
+		)
 		.route({
 			method: "POST",
 			path: "/data-connections/credentials",
@@ -124,7 +133,11 @@ export const credentialsProcedures = {
 		}),
 
 	get: tenantProtectedProcedure
-		.use(requirePermission(Permissions.ORG_DATA_CONNECTIONS_READ))
+		.use(
+			requireInputOrgPermission(Permissions.ORG_DATA_CONNECTIONS_READ, {
+				requireOrganization: true,
+			}),
+		)
 		.route({
 			method: "GET",
 			path: "/data-connections/credentials/:id",
@@ -163,7 +176,11 @@ export const credentialsProcedures = {
 		}),
 
 	assignToConnection: tenantProtectedProcedure
-		.use(requirePermission(Permissions.ORG_DATA_CONNECTIONS_MANAGE))
+		.use(
+			requireInputOrgPermission(Permissions.ORG_DATA_CONNECTIONS_MANAGE, {
+				requireOrganization: true,
+			}),
+		)
 		.route({
 			method: "POST",
 			path: "/data-connections/:id/credential",
@@ -197,6 +214,7 @@ export const credentialsProcedures = {
 					message: "Connection not found",
 				});
 			}
+			assertNoBoundCredentialInput(connection);
 			assertNoGitLabCredentialInput({
 				provider: connection.provider,
 				credentialId: input.credentialId,
@@ -220,7 +238,7 @@ export const credentialsProcedures = {
 				});
 			}
 
-			await updateDataConnection({
+			const result = await updateDataConnection({
 				id: connection.id,
 				userId: context.user.id,
 				organizationId,
@@ -230,6 +248,11 @@ export const credentialsProcedures = {
 				},
 			});
 
+			if (result.count !== 1) {
+				throw new ORPCError("CONFLICT", {
+					message: "The data connection changed. Try again.",
+				});
+			}
 			return { ok: true, credentialId: credential.id };
 		}),
 };

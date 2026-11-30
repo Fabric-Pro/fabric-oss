@@ -324,13 +324,17 @@ describe("fabric_create_frame", () => {
 		);
 	});
 
-	it("leaves the shape of the tool list to the service", async () => {
-		await executePlatformTool(
+	it("refuses a tool list that is not an array", async () => {
+		const result = await executePlatformTool(
 			"fabric_create_frame",
 			{ title: "Page", blocks, runtimeTools: "fabric_get_frame" },
 			session,
 		);
-		expect(mocks.createFirstClassFrame).toHaveBeenCalledTimes(1);
+		expect(result.isError).toBe(true);
+		expect(result.content[0].text).toMatch(
+			/Invalid arguments:.*runtimeTools/,
+		);
+		expect(mocks.createFirstClassFrame).not.toHaveBeenCalled();
 	});
 
 	it("places the page in the project the user is in when none is named", async () => {

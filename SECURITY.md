@@ -42,16 +42,20 @@ Security updates are provided for the latest release. We recommend always runnin
 
 ## Security Practices
 
+The [security assurance case](docs/security/assurance-case.md) describes
+Fabric's security requirements, threat model, control evidence, and operator
+responsibilities.
+
 Fabric AI implements the following security measures:
 
-- **Data isolation**: Multi-tenant architecture with PostgreSQL Row-Level Security (RLS)
-- **Encryption**: API keys encrypted at rest; all traffic encrypted in transit (TLS)
+- **Data isolation**: Organization-scoped authorization and database queries, with PostgreSQL Row-Level Security (RLS) for covered tables and roles. [Tenant queries](packages/database/src/tenant-db.ts) and [RLS policies](packages/database/scripts/apply-rls-direct.ts)
+- **Encryption**: Application-layer encryption for stored outbound credentials and production TLS defaults for database and Temporal connections. [Credential store](packages/database/prisma/queries/credential-store.ts), [database client](packages/database/prisma/client.ts), and [Temporal connection policy](packages/temporal/src/client.ts)
 - **Authentication**: Session-based auth via Better Auth with support for 2FA, passkeys, and OAuth
 - **Authorization**: Procedure-level access control with tenant validation
-- **Input validation**: Zod schema validation on all API inputs
+- **Input validation**: Zod schemas on oRPC procedure inputs. [Project creation procedure](packages/api/modules/projects/procedures/create-project.ts)
 - **SQL injection prevention**: Prisma ORM with parameterized queries
-- **XSS risk reduction**: React's default output escaping and explicit sanitization of untrusted HTML before rendering
-- **Rate limiting**: Token bucket algorithm for API endpoints
+- **XSS risk reduction**: Output escaping, sanitization at selected rendering sinks, and sandboxing for project frames. [Diagram sanitizer](apps/web/modules/saas/projects/lib/tiptap-mermaid-extension.tsx) and [frame sandbox](apps/web/modules/saas/frames/components/FrameRenderer.tsx)
+- **Rate limiting**: Configurable per-user request limits for protected oRPC procedures. [Procedure chain](packages/api/orpc/procedures.ts) and [rate-limit middleware](packages/api/orpc/middleware/rpc-rate-limit-middleware.ts)
 - **Audit logging**: Operation tracking for compliance
 
 ## Scope

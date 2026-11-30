@@ -217,6 +217,8 @@ function query(input: ListRepositoryCommitsInput): string {
 			}
 			return `/commits?${params.toString()}`;
 		}
+		case "BITBUCKET":
+			return "";
 		default: {
 			const unreachable: never = input.provider;
 			return unreachable;
@@ -233,6 +235,7 @@ export async function listRepositoryCommits(
 	input: ListRepositoryCommitsInput,
 ): Promise<ListRepositoryCommitsResult> {
 	if (
+		input.provider === "BITBUCKET" ||
 		!Number.isInteger(input.page) ||
 		input.page < 1 ||
 		(input.commitSha !== undefined && !OBJECT_ID.test(input.commitSha))
@@ -364,6 +367,8 @@ export async function readRepositoryCommitParent(
 			return readGitLabParent(target, input.sha);
 		case "AZURE_DEVOPS":
 			return readAzureDevOpsParent(target, input.sha);
+		case "BITBUCKET":
+			return { ok: false, outcome: "unreachable" };
 		default: {
 			const unreachable: never = input.provider;
 			return unreachable;

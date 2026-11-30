@@ -30,8 +30,8 @@ export interface CreateStoryDocAttachmentsFieldProps {
 }
 
 /**
- * Create-flow section for attaching .docx/.md/.txt reference documents and
- * .excalidraw diagrams (#1942) to a feature. Files are buffered client-side
+ * Create-flow section for attaching reference documents (.pdf, .docx, .xlsx,
+ * .md, .txt) and .excalidraw diagrams (#1942) to a feature. Files are buffered client-side
  * (the attachment API needs a saved feature id); the parent uploads them after
  * the feature is created — that upload path re-validates Excalidraw content and
  * the server stays authoritative. Each file carries a designation — Context

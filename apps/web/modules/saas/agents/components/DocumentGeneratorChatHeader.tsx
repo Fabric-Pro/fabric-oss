@@ -19,11 +19,10 @@
  * The Document Generator persists into the generic **AgentConversation** model,
  * which has no document ref and no per-conversation visibility, so those props
  * have no meaning here. This header therefore reproduces the SAME visual design
- * (title on the left; ghost icon-sm "New conversation" + "Chat history" buttons
- * on the right; `bg-card` surface with `border-b border-border`; `transition-
- * colors` only) minus the visibility chip.
+ * with its title on the left and conversation and close controls on the right.
  */
 
+import { useChatContext } from "@copilotkit/react-ui";
 import { Button } from "@ui/components/button";
 import {
 	Tooltip,
@@ -31,7 +30,7 @@ import {
 	TooltipProvider,
 	TooltipTrigger,
 } from "@ui/components/tooltip";
-import { HistoryIcon, PlusIcon } from "lucide-react";
+import { HistoryIcon, PlusIcon, XIcon } from "lucide-react";
 
 export interface DocumentGeneratorChatHeaderConfig {
 	title?: string;
@@ -47,6 +46,7 @@ function DocumentGeneratorChatHeader({
 	config,
 }: DocumentGeneratorChatHeaderProps) {
 	const { title = "AI Assistant", onNewConversation, onOpenHistory } = config;
+	const { setOpen } = useChatContext();
 
 	return (
 		<TooltipProvider delayDuration={300}>
@@ -93,6 +93,24 @@ function DocumentGeneratorChatHeader({
 					</TooltipTrigger>
 					<TooltipContent>
 						<p>Chat history</p>
+					</TooltipContent>
+				</Tooltip>
+
+				<Tooltip>
+					<TooltipTrigger asChild>
+						<Button
+							type="button"
+							variant="ghost"
+							size="icon-sm"
+							onClick={() => setOpen(false)}
+							aria-label="Close the AI Assistant panel"
+							className="text-muted-foreground transition-colors duration-150 hover:text-foreground"
+						>
+							<XIcon className="size-4" aria-hidden="true" />
+						</Button>
+					</TooltipTrigger>
+					<TooltipContent>
+						<p>Close assistant</p>
 					</TooltipContent>
 				</Tooltip>
 			</div>
