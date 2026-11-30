@@ -1,5 +1,11 @@
 # fabric-app
 
+## 1.17.1
+
+### Patch Changes
+
+- 0dca45c: A connected OneDrive transcript folder with files that could not be copied now offers a Reconnect button next to them, which tries those files again.
+
 ## 1.17.0
 
 ### Minor Changes
