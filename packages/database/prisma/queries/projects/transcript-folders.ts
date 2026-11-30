@@ -51,6 +51,18 @@ export interface TranscriptFolderSelection {
 }
 
 /**
+ * Files that could not be copied from OneDrive, the ones a reconnect offers
+ * again. A file that was copied has a context, which says why it failed.
+ */
+function uncopiedFilesOf(folderIds: string[]) {
+	return {
+		folderId: { in: folderIds },
+		status: TRANSCRIPT_FOLDER_FILE_STATUS.FAILED,
+		contextId: null,
+	};
+}
+
+/**
  * Connect folders to a project, or reconnect them.
  *
  * A folder connected before keeps its file rows, so reconnecting does not
@@ -140,11 +152,7 @@ export async function connectTranscriptFolders(params: {
 		return saved;
 	}, FOLDER_CONNECT_TRANSACTION);
 	await db.projectTranscriptFolderFile.updateMany({
-		where: {
-			folderId: { in: connected.map((folder) => folder.id) },
-			status: TRANSCRIPT_FOLDER_FILE_STATUS.FAILED,
-			contextId: null,
-		},
+		where: uncopiedFilesOf(connected.map((folder) => folder.id)),
 		data: {
 			status: TRANSCRIPT_FOLDER_FILE_STATUS.PENDING,
 			reason: null,
@@ -196,10 +204,15 @@ export async function listTranscriptFolders(projectId: string) {
 	}
 
 	const folderIds = folders.map((folder) => folder.id);
-	const [counts, problems] = await Promise.all([
+	const [counts, uncopied, problems] = await Promise.all([
 		db.projectTranscriptFolderFile.groupBy({
 			by: ["folderId", "status"],
 			where: { folderId: { in: folderIds } },
+			_count: { _all: true },
+		}),
+		db.projectTranscriptFolderFile.groupBy({
+			by: ["folderId"],
+			where: uncopiedFilesOf(folderIds),
 			_count: { _all: true },
 		}),
 		db.projectTranscriptFolderFile.findMany({
@@ -255,6 +268,10 @@ export async function listTranscriptFolders(projectId: string) {
 				// A file the project already had is not imported twice, and says so.
 				skipped: skipped + duplicate,
 				failed,
+				/** The failed files a reconnect tries again. */
+				uncopied:
+					uncopied.find((row) => row.folderId === folder.id)?._count
+						._all ?? 0,
 				inProgress,
 			},
 			problems: problems

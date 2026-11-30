@@ -47,6 +47,8 @@ export interface TranscriptFolderRow {
 		imported: number;
 		skipped: number;
 		failed: number;
+		/** The failed files a reconnect tries again. */
+		uncopied: number;
 		inProgress: number;
 	};
 	problems: Array<{ name: string; status: string; reason: string | null }>;
@@ -110,9 +112,11 @@ function FolderRow({
 	onReconnect: (folder: TranscriptFolderRow) => void;
 	onDisconnect: (folder: TranscriptFolderRow) => void;
 }) {
-	const { discovered, imported, skipped, failed } = folder.counts;
+	const { discovered, imported, skipped, failed, uncopied } = folder.counts;
 	const settled = imported + skipped + failed;
 	const empty = folder.discoveryComplete && discovered === 0;
+	// A stopped folder already offers the reconnect with its reason.
+	const offerRetry = canEdit && uncopied > 0 && !folder.lastSyncError;
 
 	return (
 		<li className="space-y-2 p-3">
@@ -200,6 +204,23 @@ function FolderRow({
 						</li>
 					))}
 				</ul>
+			)}
+
+			{offerRetry && (
+				<div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+					<p className="min-w-0 grow">
+						{uncopied === 1
+							? "1 file could not be copied. Reconnect to read this folder as you and try it again."
+							: `${uncopied} files could not be copied. Reconnect to read this folder as you and try them again.`}
+					</p>
+					<Button
+						variant="outline"
+						size="sm"
+						onClick={() => onReconnect(folder)}
+					>
+						Reconnect
+					</Button>
+				</div>
 			)}
 
 			<p className="text-muted-foreground text-xs">

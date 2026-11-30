@@ -302,14 +302,18 @@ describe("listTranscriptFolders", () => {
 			status,
 			_count: { _all: n },
 		});
-		db.fileGroupBy.mockResolvedValue([
-			group("IMPORTED", 5),
-			group("DUPLICATE", 1),
-			group("SKIPPED", 2),
-			group("FAILED", 1),
-			group("PENDING", 3),
-			group("IMPORTING", 1),
-		]);
+		db.fileGroupBy.mockImplementation(async ({ by }: { by: string[] }) =>
+			by.includes("status")
+				? [
+						group("IMPORTED", 5),
+						group("DUPLICATE", 1),
+						group("SKIPPED", 2),
+						group("FAILED", 3),
+						group("PENDING", 3),
+						group("IMPORTING", 1),
+					]
+				: [{ folderId: "folder-1", _count: { _all: 2 } }],
+		);
 		db.fileFindMany.mockResolvedValue([
 			{
 				folderId: "folder-1",
@@ -322,10 +326,11 @@ describe("listTranscriptFolders", () => {
 		const [folder] = await listTranscriptFolders("project-1");
 
 		expect(folder?.counts).toEqual({
-			discovered: 13,
+			discovered: 15,
 			imported: 5,
 			skipped: 3,
-			failed: 1,
+			failed: 3,
+			uncopied: 2,
 			inProgress: 4,
 		});
 		expect(folder?.discoveryComplete).toBe(false);
@@ -337,6 +342,31 @@ describe("listTranscriptFolders", () => {
 				reason: "Not a supported transcript format.",
 			},
 		]);
+	});
+
+	it("counts as uncopied exactly the files a reconnect offers again", async () => {
+		db.folderFindMany.mockResolvedValue([
+			{ id: "folder-1", discoveredAt: null, user: { name: null } },
+		]);
+		db.fileGroupBy.mockResolvedValue([]);
+		db.fileFindMany.mockResolvedValue([]);
+
+		const [folder] = await listTranscriptFolders("project-1");
+		await connectTranscriptFolders({
+			projectId: "project-1",
+			userId: "user-1",
+			folders: [
+				{ driveId: "drive-1", itemId: "item-1", name: "Transcripts" },
+			],
+		});
+
+		const counted = db.fileGroupBy.mock.calls
+			.map(([args]) => args)
+			.find((args) => !args.by.includes("status"));
+		expect(counted?.where).toEqual(
+			db.fileUpdateMany.mock.calls[0]?.[0].where,
+		);
+		expect(folder?.counts.uncopied).toBe(0);
 	});
 
 	it("lists no disconnected folder", async () => {

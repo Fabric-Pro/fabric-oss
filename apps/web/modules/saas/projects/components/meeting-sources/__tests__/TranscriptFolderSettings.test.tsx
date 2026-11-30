@@ -89,6 +89,7 @@ function folder(overrides: Record<string, unknown> = {}) {
 			imported: 6,
 			skipped: 2,
 			failed: 1,
+			uncopied: 0,
 			inProgress: 1,
 		},
 		problems: [
@@ -211,6 +212,90 @@ describe("TranscriptFolderSettings", () => {
 				],
 			}),
 		);
+	});
+
+	describe("files that could not be copied", () => {
+		const counts = {
+			discovered: 1,
+			imported: 0,
+			skipped: 0,
+			failed: 1,
+			uncopied: 1,
+			inProgress: 0,
+		};
+		const listing = (overrides: Record<string, unknown> = {}) =>
+			mocks.list.mockResolvedValue({
+				folders: [folder({ counts, problems: [], ...overrides })],
+			});
+
+		it("offers to reconnect the folder, which tries them again", async () => {
+			listing();
+			renderSettings();
+
+			expect(
+				await screen.findByText(
+					"1 file could not be copied. Reconnect to read this folder as you and try it again.",
+				),
+			).toBeInTheDocument();
+			fireEvent.click(screen.getByRole("button", { name: "Reconnect" }));
+
+			await waitFor(() =>
+				expect(mocks.connect).toHaveBeenCalledWith({
+					projectId: "project-1",
+					organizationId: "org-1",
+					folders: [
+						{
+							driveId: "drive-1",
+							itemId: "item-1",
+							name: "Transcripts",
+							webUrl: "https://example-my.sharepoint.com/Transcripts",
+						},
+					],
+				}),
+			);
+		});
+
+		it("counts several files", async () => {
+			listing({ counts: { ...counts, failed: 3, uncopied: 2 } });
+			renderSettings();
+
+			expect(
+				await screen.findByText(
+					"2 files could not be copied. Reconnect to read this folder as you and try them again.",
+				),
+			).toBeInTheDocument();
+		});
+
+		it("offers nothing for files that were copied but not read: a reconnect does not retry them", async () => {
+			listing({ counts: { ...counts, uncopied: 0 } });
+			renderSettings();
+			await screen.findByText("Transcripts");
+
+			expect(
+				screen.queryByRole("button", { name: "Reconnect" }),
+			).toBeNull();
+		});
+
+		it("offers one reconnect when the folder has stopped as well", async () => {
+			listing({ lastSyncError: "The connection has stopped working." });
+			renderSettings();
+			await screen.findByRole("alert");
+
+			expect(
+				screen.getAllByRole("button", { name: "Reconnect" }),
+			).toHaveLength(1);
+		});
+
+		it("offers nothing to someone who cannot edit", async () => {
+			listing();
+			renderSettings(false);
+			await screen.findByText("Transcripts");
+
+			expect(
+				screen.queryByRole("button", { name: "Reconnect" }),
+			).toBeNull();
+			expect(screen.queryByText(/Reconnect to read/)).toBeNull();
+		});
 	});
 
 	it("disconnects only after saying that imported transcripts stay", async () => {
