@@ -668,13 +668,6 @@ function WorkflowBuilderInner({
 	// Keyboard shortcuts for common actions
 	useEffect(() => {
 		const handleKeyDown = (e: KeyboardEvent) => {
-			// AI input toggle (⌘K or Ctrl+K)
-			if ((e.metaKey || e.ctrlKey) && e.key === "k") {
-				e.preventDefault();
-				setShowAIInput((prev) => !prev);
-				return;
-			}
-
 			// Undo (⌘Z or Ctrl+Z)
 			if ((e.metaKey || e.ctrlKey) && e.key === "z" && !e.shiftKey) {
 				e.preventDefault();

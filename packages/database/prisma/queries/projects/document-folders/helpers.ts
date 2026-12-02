@@ -35,8 +35,9 @@ export function normalizeDocumentFolderDescription(
 
 /**
  * What the upload vocabulary makes of a file: pending import, or skipped as
- * unsupported or too big. The same rule reads a listing and creates the
- * context, so the two cannot disagree.
+ * unsupported, empty or too big. An unsupported type wins over everything
+ * else, so its reason is the one shown. The same rule reads a listing and
+ * creates the context, so the two cannot disagree.
  */
 export function classifyDocumentFolderFile(file: {
 	name: string;
@@ -46,13 +47,16 @@ export function classifyDocumentFolderFile(file: {
 	| { status: "PENDING"; skipCode: null }
 	| {
 			status: "SKIPPED";
-			skipCode: "UNSUPPORTED" | "TOO_BIG";
+			skipCode: "UNSUPPORTED" | "EMPTY" | "TOO_BIG";
 	  } {
 	const config = contextUploadConfigFor(
 		resolveContextUploadMime(file.mimeType ?? "", file.name),
 	);
 	if (!config) {
 		return { status: "SKIPPED", skipCode: "UNSUPPORTED" };
+	}
+	if (file.size === 0) {
+		return { status: "SKIPPED", skipCode: "EMPTY" };
 	}
 	if (file.size !== null && file.size > UPLOAD_SIZE_LIMITS[config.type]) {
 		return { status: "SKIPPED", skipCode: "TOO_BIG" };

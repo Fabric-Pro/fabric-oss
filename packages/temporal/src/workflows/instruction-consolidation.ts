@@ -13,7 +13,10 @@
  * instructions repository's default branch), CONFIGURING (Coding
  * Instructions read from that repository), CLEANUP (a pull request removing
  * the files from the code repository), DONE. The cleanup comes last, so the
- * code repository loses nothing until the copy is in place.
+ * code repository loses nothing until the copy is in place. A COPY run
+ * (specs/2026-12-01-copy-ai-files) stops after CONFIGURING: the code
+ * repository is never changed. Histories from before COPY carry no `mode`
+ * and replay as MOVE.
  *
  * Imports only the SDK, the task-queue constant and type-only activity
  * signatures, as the workflow sandbox requires.
@@ -75,6 +78,15 @@ export async function instructionConsolidationWorkflow(
 			step: "CONFIGURING",
 		});
 		await git.configureConsolidationSyncActivity(step);
+		if (input.mode === "COPY") {
+			await record.recordConsolidationStepActivity({
+				...ids,
+				step: "DONE",
+				status: "COMPLETED",
+				error: null,
+			});
+			return { pullRequestUrl: null };
+		}
 		await record.recordConsolidationStepActivity({
 			...ids,
 			step: "CLEANUP",

@@ -1,6 +1,7 @@
 import { ORPCError } from "@orpc/client";
 import {
 	type CheckWorkingDraftBody,
+	db,
 	type Prisma,
 	type PublishingSupportingAsset,
 	readPublishingSupportingAssets,
@@ -14,6 +15,7 @@ import {
 	isPublishingStillSource,
 	readPublishingAssetSources,
 } from "./publishing-asset-sources";
+import { readPublishingPmComments } from "./publishing-pm-comments";
 import { assertPublishingSuiteFeatureEnabled } from "./publishing-suite-feature";
 import { requireEligibleProjectForTopic } from "./publishing-topic-project";
 
@@ -101,6 +103,47 @@ export type SupportingAssetTopic = Awaited<
 	ReturnType<typeof loadSupportingAssetTopic>
 >;
 
+export async function listAvailableSupportingAttachments(
+	topic: SupportingAssetTopic,
+	transaction?: Prisma.TransactionClient,
+	attachmentId?: string,
+) {
+	const current = transaction
+		? await readSupportingAssetTopic(topic.scope, topic.userId, transaction)
+		: topic;
+	const provenance = TopicProvenanceSchema.safeParse(
+		current.topic.provenance,
+	);
+	const storyIds = provenance.success ? (provenance.data.storyIds ?? []) : [];
+	if (!current.canReadStories || storyIds.length === 0) {
+		return [];
+	}
+	if (transaction && attachmentId) {
+		await transaction.$queryRaw`SELECT attachment.id FROM story_attachment attachment
+			JOIN user_story story ON story.id = attachment."storyId"
+			WHERE attachment.id = ${attachmentId} AND story."projectId" = ${current.scope.projectId}
+			FOR SHARE OF attachment`;
+	}
+	const attachedIds = current.topic.assets.flatMap(({ source }) =>
+		source.type === "ATTACHMENT" ? [source.id] : [],
+	);
+	return (transaction ?? db).storyAttachment.findMany({
+		where: {
+			id: attachmentId ?? { notIn: attachedIds },
+			storyId: { in: storyIds },
+			story: { projectId: current.scope.projectId },
+			deletedAt: null,
+		},
+		select: {
+			id: true,
+			filename: true,
+			story: { select: { identifier: true } },
+		},
+		orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+		take: 100,
+	});
+}
+
 export async function resolveSupportingAssetSources(
 	topic: SupportingAssetTopic,
 	discover = false,
@@ -111,36 +154,56 @@ export async function resolveSupportingAssetSources(
 			source.type === type ? [source.id] : [],
 		);
 	const provenance = TopicProvenanceSchema.safeParse(topic.topic.provenance);
-	return readPublishingAssetSources({
-		...topic.scope,
-		userId: topic.userId,
-		canReadStories: topic.canReadStories,
-		canReadDocuments: topic.canReadDocuments,
-		provenance:
-			discover && provenance.success ? provenance.data : undefined,
-		linkedTranscriptIds: provenance.success
-			? provenance.data.transcriptIds
-			: undefined,
-		transcriptIds: discover
-			? undefined
-			: [
-					...new Set(
-						topic.topic.assets.flatMap(({ source }) =>
-							source.type === "TRANSCRIPT"
-								? [
-										transcriptQuoteSource.exec(
-											source.id,
-										)?.[1] ?? source.id,
-									]
-								: [],
+	const pmReferences = assetIds("COMMENT").filter((id) =>
+		id.startsWith("pm:"),
+	);
+	const [sources, pmComments] = await Promise.all([
+		readPublishingAssetSources({
+			...topic.scope,
+			userId: topic.userId,
+			canReadStories: topic.canReadStories,
+			canReadDocuments: topic.canReadDocuments,
+			provenance:
+				discover && provenance.success ? provenance.data : undefined,
+			linkedTranscriptIds: provenance.success
+				? provenance.data.transcriptIds
+				: undefined,
+			transcriptIds: discover
+				? undefined
+				: [
+						...new Set(
+							topic.topic.assets.flatMap(({ source }) =>
+								source.type === "TRANSCRIPT"
+									? [
+											transcriptQuoteSource.exec(
+												source.id,
+											)?.[1] ?? source.id,
+										]
+									: [],
+							),
 						),
-					),
-				],
-		attachmentIds: discover ? [] : assetIds("ATTACHMENT"),
-		commentIds: discover ? [] : assetIds("COMMENT"),
-		documentIds: discover ? [] : assetIds("DOCUMENT"),
-		...(transaction ? { transaction } : {}),
-	});
+					],
+			attachmentIds: discover ? [] : assetIds("ATTACHMENT"),
+			commentIds: discover
+				? []
+				: assetIds("COMMENT").filter((id) => !id.startsWith("pm:")),
+			documentIds: discover ? [] : assetIds("DOCUMENT"),
+			...(transaction ? { transaction } : {}),
+		}),
+		!transaction &&
+		topic.canReadStories &&
+		(discover || pmReferences.length > 0)
+			? readPublishingPmComments({
+					...topic.scope,
+					userId: topic.userId,
+					linkedStoryIds: provenance.success
+						? (provenance.data.storyIds ?? [])
+						: [],
+					references: discover ? undefined : pmReferences,
+				})
+			: null,
+	]);
+	return { ...sources, pmComments };
 }
 
 type Sources = Awaited<ReturnType<typeof resolveSupportingAssetSources>>;
@@ -179,11 +242,23 @@ export function visibleAssetSource(
 				workItem: attachment.story.identifier,
 				context: null,
 				sourceUrl: null,
+				sourceSystem: attachment.sourceTool ?? null,
 				canConfirm: attachment.designation !== "UNLOCKED",
 				canCapture: !parent && isPublishingStillSource(attachment),
 			};
 		}
 		case "COMMENT": {
+			if (source.id.startsWith("pm:")) {
+				const comment = sources.pmComments?.get(source.id);
+				return comment
+					? {
+							...comment,
+							attachment: null,
+							canConfirm: false,
+							canCapture: false,
+						}
+					: null;
+			}
 			const comment = sources.comments.get(source.id);
 			return comment
 				? {

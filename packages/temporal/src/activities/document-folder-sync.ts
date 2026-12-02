@@ -822,6 +822,17 @@ export async function importDocumentFolderFile(input: {
 		});
 		return { outcome: "done" };
 	}
+	if (download.size === 0) {
+		// Nothing to read, such as a new document never opened in an editor; a
+		// later version with content is imported.
+		await recordDocumentFolderFileOutcome({
+			fileId: file.id,
+			contextId: null,
+			outcome: "SKIPPED",
+			skipCode: DOCUMENT_FOLDER_SKIP_CODE.EMPTY,
+		});
+		return { outcome: "done" };
+	}
 
 	const s3Path = documentFolderStorageKey({
 		organizationId: check.organizationId,

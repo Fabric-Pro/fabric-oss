@@ -16,6 +16,7 @@ import { SNAPSHOT_IMAGES } from "./oss-snapshot-manifest.mjs";
 // beyond what Docker itself leaves out.
 
 export const INPUTS_LABEL = "pro.fabric.snapshot.inputs";
+export const BUILT_AT_LABEL = "pro.fabric.snapshot.built-at";
 const INPUTS_SCHEMA = "fabric-snapshot-inputs/v2";
 const PLATFORM = "linux/amd64";
 // Every reuse adds two attestations to the reused digest, and admission reads
@@ -474,7 +475,7 @@ export function componentInputs(tree, readBlob, resolved) {
 
 // `previous` describes the newest complete staging snapshot: its source SHA
 // and run, and per component the digest its full-SHA tag resolved to with that
-// image's labels and creation time.
+// image's labels, including the time its build job produced it.
 export function planSnapshots(
 	components,
 	previous,
@@ -485,8 +486,8 @@ export function planSnapshots(
 	const reuse = [];
 	for (const entry of components) {
 		const image = previous?.images?.[entry.component];
-		const created = Date.parse(image?.created ?? "");
-		const ageHours = (now - created) / 3_600_000;
+		const builtAt = Date.parse(image?.labels?.[BUILT_AT_LABEL] ?? "");
+		const ageHours = (now - builtAt) / 3_600_000;
 		let reason = entry.reason ?? "";
 		if (!reason && !DIGEST_RE.test(entry.inputs ?? "")) {
 			reason = "inputs are unknown";
@@ -511,7 +512,9 @@ export function planSnapshots(
 			)
 		) {
 			reason = "previous snapshot has no revision label";
-		} else if (!reason && !(ageHours > -1 && ageHours < maxAgeHours)) {
+		} else if (!reason && (!Number.isFinite(ageHours) || ageHours <= -1)) {
+			reason = "previous image has a missing or invalid build time";
+		} else if (!reason && ageHours >= maxAgeHours) {
 			reason = `previous image was not built within the last ${maxAgeHours} hours`;
 		}
 		if (reason) {

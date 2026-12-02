@@ -1,5 +1,23 @@
 # fabric-app
 
+## 1.17.2
+
+### Patch Changes
+
+- 30cf9a4: The Add Context dialog names its folder tabs "Google Drive" and "Dropbox", and a wrapped row of tabs keeps the same spacing as the row above instead of stretching across the dialog.
+- 30cf9a4: A code repository's AI tool files can now be copied into Coding Instructions without changing the code repository, and the copy can be synced one way from the code repository later; copying, moving, syncing and the move's cleanup pull request are also available through the v1 API, the SDK (`instructions.*AiFiles*`), the CLI (`fabric instructions ai-files`) and the MCP gateway.
+- 30cf9a4: Updated cross-spawn to 7.1 and engine.io to 6.6.13 to pick up fixes for a Windows command-injection advisory and a WebSocket upgrade crash.
+- 30cf9a4: Document folders skip empty files instead of reporting them as failed, and explain a skipped Dropbox Paper doc as a Paper doc rather than as a file whose owner blocked downloading.
+- 30cf9a4: Add explicit System prompt enforcement with scoped organization-default cleanup and an atomic activity trail.
+- 30cf9a4: Find Fabric pages, settings, and roadmap items with Command or Control+K.
+- 30cf9a4: Opening the sidebar on a work item, the prompt enhancer or a full-screen Genie conversation now moves the page over instead of covering it.
+- 30cf9a4: Updated minimatch to 11.0.9 and ws to 8.23 to pick up fixes for a slow wildcard pattern compile and a WebSocket memory exhaustion advisory.
+- 30cf9a4: Improve Publishing Suite walkthrough safeguards, still suggestions, and supporting asset review and export.
+- 30cf9a4: Meeting transcript folders can now be chosen from SharePoint as well as OneDrive: pick a site you follow or search for, then one of its document libraries or a folder inside it.
+- 30cf9a4: Keep Search Fabric results in place while work item matches load so clicks open the intended destination.
+- 30cf9a4: An open question in Summary & Questions no longer shows its text twice when the question body only repeats its title.
+- 30cf9a4: When a transcript folder's import ends with files that could not be copied, the Meeting Digest and the Context tab now say how many and link to the folder settings, where they can be tried again.
+
 ## 1.17.1
 
 ### Patch Changes

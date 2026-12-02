@@ -13,6 +13,8 @@ export type InstructionConsolidationStart = {
 	userId: string;
 	author: { name: string; email: string };
 	committer: { name: string; email: string };
+	/** COPY skips the cleanup pull request; absent means MOVE. */
+	mode?: "MOVE" | "COPY";
 };
 
 export function instructionConsolidationWorkflowId(
@@ -40,6 +42,52 @@ export async function startInstructionConsolidationWorkflow(
 	};
 	await client.workflow.start(
 		"instructionConsolidationWorkflow",
+		options.decorateStartOptions
+			? options.decorateStartOptions(startOptions)
+			: startOptions,
+	);
+	return { workflowId };
+}
+
+export type InstructionConsolidationSyncStart = {
+	consolidationId: string;
+	projectId: string;
+	organizationId: string;
+	userId: string;
+	/** The claimed sync's number: one start is one run, and a retried start finds it. */
+	syncNumber: number;
+	author: { name: string; email: string };
+	committer: { name: string; email: string };
+};
+
+export function instructionConsolidationSyncWorkflowId(
+	consolidationId: string,
+	syncNumber: number,
+): string {
+	return `instruction-consolidation-sync-${consolidationId}-${syncNumber}`;
+}
+
+/** Starts the one-way sync of a COPY run (specs/2026-12-01-copy-ai-files). */
+export async function startInstructionConsolidationSyncWorkflow(
+	client: Client,
+	input: InstructionConsolidationSyncStart,
+	options: {
+		decorateStartOptions?: <T extends object>(options: T) => T;
+	} = {},
+): Promise<{ workflowId: string }> {
+	const workflowId = instructionConsolidationSyncWorkflowId(
+		input.consolidationId,
+		input.syncNumber,
+	);
+	const startOptions = {
+		taskQueue: "project-instructions",
+		workflowId,
+		args: [input],
+		workflowIdConflictPolicy: "FAIL" as const,
+		workflowExecutionTimeout: "1 hour" as const,
+	};
+	await client.workflow.start(
+		"instructionConsolidationSyncWorkflow",
 		options.decorateStartOptions
 			? options.decorateStartOptions(startOptions)
 			: startOptions,

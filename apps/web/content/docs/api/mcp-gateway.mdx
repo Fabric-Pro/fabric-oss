@@ -208,6 +208,13 @@ error naming the scope, and the `codingInstructions` field on `fabric_list_proje
 | `fabric_create_instruction_set` | `projects:write` | write | Create a named set for chosen code repositories; needs edit rights on Coding Instructions |
 | `fabric_update_instruction_set` | `projects:write` | write | Rename a set or replace its code repositories; needs edit rights on Coding Instructions |
 | `fabric_delete_instruction_set` | `projects:write` | write | Delete a set from Fabric (not the default set); its files stay in git |
+| `fabric_get_instruction_ai_files` | `instructions:read` | read | The project's newest move or copy of a code repository's AI files into an instructions repository, and a copy's last sync |
+| `fabric_preview_instruction_ai_files` | `projects:write` | read | List a connected code repository's AI files, each with where it goes and whether it is selected by default |
+| `fabric_start_instruction_ai_files` | `projects:write` | write | Create a GitHub instructions repository and copy (`COPY`, the code repository is not changed) or move (`MOVE`, a cleanup pull request removes them) the chosen files there; uses the caller's stored GitHub credential, never a token argument |
+| `fabric_sync_instruction_ai_files` | `projects:write` | write | Sync a completed copy one way from its code repository: changed files are overwritten, removed ones deleted, in one commit |
+| `fabric_retry_instruction_ai_files` | `projects:write` | write | Run a failed move or copy again on the repository it created |
+| `fabric_get_instruction_ai_files_cleanup_pr` | `instructions:read` | read | A move's cleanup pull request, read live |
+| `fabric_merge_instruction_ai_files_cleanup_pr` | `projects:write` | write | Merge a move's cleanup pull request by the number the person confirmed, only while its head is the commit Fabric pushed |
 | `fabric_semantic_search` | `projects:read` | read | Semantic (RAG) search over the project's Context; ranked passages. Not the code index |
 
 `instructions:write` reaches only the proposal path, which is what a project reader can

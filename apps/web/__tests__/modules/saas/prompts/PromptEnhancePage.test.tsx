@@ -14,17 +14,26 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { getById, setIsFullscreen, listForPrompt, confirmMock } = vi.hoisted(
-	() => ({
-		getById: vi.fn(),
-		setIsFullscreen: vi.fn(),
-		listForPrompt: vi.fn(),
-		confirmMock: vi.fn(),
-	}),
-);
+const {
+	getById,
+	setIsFullscreen,
+	listForPrompt,
+	confirmMock,
+	fullscreenState,
+} = vi.hoisted(() => ({
+	getById: vi.fn(),
+	setIsFullscreen: vi.fn(),
+	listForPrompt: vi.fn(),
+	confirmMock: vi.fn(),
+	fullscreenState: { isRailExpanded: false },
+}));
 
 vi.mock("@saas/shared/contexts/FullscreenContext", () => ({
-	useFullscreen: () => ({ isFullscreen: false, setIsFullscreen }),
+	useFullscreen: () => ({
+		isFullscreen: false,
+		setIsFullscreen,
+		isRailExpanded: fullscreenState.isRailExpanded,
+	}),
 }));
 
 vi.mock("@shared/lib/orpc-query-utils", () => ({
@@ -191,23 +200,36 @@ describe("PromptEnhancePage — full-bleed CopilotSidebar host", () => {
 		expect(setIsFullscreen).toHaveBeenLastCalledWith(false);
 	});
 
-	it("starts its fixed chrome at the collapsed rail instead of the viewport edge", async () => {
-		getById.mockResolvedValue({
-			id: "p-1",
-			name: "Meeting summary",
-			format: "PLAIN_TEXT",
-			tags: [],
-			versions: [{ content: "Summarise the notes." }],
-		});
+	it.each([
+		[false, "md:left-[72px]"],
+		[true, "md:left-[232px]"],
+	])(
+		"starts its fixed chrome at the rail edge (rail expanded: %s)",
+		async (isRailExpanded, leftClass) => {
+			fullscreenState.isRailExpanded = isRailExpanded;
+			getById.mockResolvedValue({
+				id: "p-1",
+				name: "Meeting summary",
+				format: "PLAIN_TEXT",
+				tags: [],
+				versions: [{ content: "Summarise the notes." }],
+			});
 
-		const { container } = wrap(<PromptEnhancePage promptId="p-1" />);
-		await screen.findByText("Enhance Content");
+			try {
+				const { container } = wrap(
+					<PromptEnhancePage promptId="p-1" />,
+				);
+				await screen.findByText("Enhance Content");
 
-		const shell = container.querySelector("div.fixed");
-		expect(shell?.className).toContain("md:left-[72px]");
-		expect(shell?.className).not.toContain("inset-0");
-		expect(shell?.className).toContain("transition-[right]");
-	});
+				const shell = container.querySelector("div.fixed");
+				expect(shell?.className).toContain(leftClass);
+				expect(shell?.className).not.toContain("inset-0");
+				expect(shell?.className).toContain("transition-[left,right]");
+			} finally {
+				fullscreenState.isRailExpanded = false;
+			}
+		},
+	);
 });
 
 describe("PromptEnhancePage — shared-content save warning", () => {

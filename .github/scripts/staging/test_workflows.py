@@ -434,6 +434,24 @@ gh() {
         build = next(step for step in data['jobs']['build']['steps'] if step.get('id') == 'build')
         self.assertIn("${{ matrix.inputs != '' && format('{0}={1}', env.INPUTS_LABEL, matrix.inputs) || '' }}", build['with']['labels'])
 
+    def test_snapshot_build_time_label_is_set_before_the_build(self):
+        data = workflow('private-staging-images.yml')
+        steps = data['jobs']['build']['steps']
+        stamp = next(step for step in steps if step.get('id') == 'build_time')
+        build = next(step for step in steps if step.get('id') == 'build')
+        self.assertLess(steps.index(stamp), steps.index(build))
+        module_label = subprocess.check_output(['node', '--input-type=module', '-e',
+            "import { BUILT_AT_LABEL } from './.github/actions/oss-snapshot/snapshot-reuse.mjs'; console.log(BUILT_AT_LABEL)"],
+            cwd=ROOT, text=True).strip()
+        self.assertEqual(data['env']['BUILT_AT_LABEL'], module_label)
+        self.assertIn("${{ format('{0}={1}', env.BUILT_AT_LABEL, steps.build_time.outputs.value) }}", build['with']['labels'])
+        with tempfile.TemporaryDirectory() as directory:
+            output = pathlib.Path(directory) / 'output'
+            result = subprocess.run(['bash', '-e', '-c', stamp['run']],
+                env={**os.environ, 'GITHUB_OUTPUT': str(output), 'TZ': 'Pacific/Honolulu'}, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertRegex(output.read_text(), r'^value=\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\n$')
+
     def test_reuse_plan_reads_the_previous_snapshot_tags_at_once(self):
         plan = next(step for step in workflow('private-staging-images.yml')['jobs']['plan']['steps']
                      if step.get('id') == 'plan')
@@ -442,7 +460,7 @@ gh() {
         base_digest = 'sha256:' + '4' * 64
         image = lambda digest: json.dumps({'manifest': {'digest': digest}, 'image': {
             'created': '2026-10-23T10:00:00Z', 'config': {'Labels': {'example.inputs': 'sha256:' + '1' * 64}}}})
-        expected_image = lambda digest: {'digest': digest, 'created': '2026-10-23T10:00:00Z',
+        expected_image = lambda digest: {'digest': digest,
                                          'labels': {'example.inputs': 'sha256:' + '1' * 64}}
         run = lambda run_id, sha, created, branch='staging', path='.github/workflows/private-staging-images.yml': {
             'id': run_id, 'head_sha': sha, 'created_at': created, 'head_branch': branch,

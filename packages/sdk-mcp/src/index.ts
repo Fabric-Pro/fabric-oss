@@ -116,6 +116,15 @@ export type FabricLike = {
 	};
 	prompts?: {
 		list?(): Promise<unknown[]>;
+		listSystemEnforcement?(): Promise<object[]>;
+		setSystemEnforcement?(input: {
+			bindingId: string;
+			expectedPromptVersionId: string;
+			expectedUpdatedAt: string;
+			enabled: boolean;
+			confirm: true;
+			expectedClearedOrganizationBindings?: number;
+		}): Promise<object>;
 		clearAllOverrides?(options: {
 			org: string;
 			confirmOrganization: boolean;
@@ -154,6 +163,63 @@ export function createFabricMcpServer(
 	const clearPromptOverrides = fabric.prompts?.clearAllOverrides?.bind(
 		fabric.prompts,
 	);
+	const listSystemEnforcement = fabric.prompts?.listSystemEnforcement?.bind(
+		fabric.prompts,
+	);
+	if (listSystemEnforcement) {
+		server.registerTool(
+			"fabric_list_system_prompt_enforcement",
+			{
+				title: "Inspect System Prompt Enforcement",
+				description:
+					"List current Catalog AGENT System bindings, enforcement state and freshness. Requires a personal prompts:read key and current platform admin.",
+				inputSchema: {},
+				annotations: { readOnlyHint: true },
+			},
+			async () => ({
+				content: [
+					{
+						type: "text",
+						text: JSON.stringify(await listSystemEnforcement()),
+					},
+				],
+			}),
+		);
+	}
+	const setSystemEnforcement = fabric.prompts?.setSystemEnforcement?.bind(
+		fabric.prompts,
+	);
+	if (setSystemEnforcement) {
+		server.registerTool(
+			"fabric_set_system_prompt_enforcement",
+			{
+				title: "Change System Prompt Enforcement",
+				description:
+					"Explicitly enable or disable enforcement for one current Catalog AGENT System default. Enabling soft-clears only matching org-wide defaults of that prompt or its fork descendants across organizations. Never clears personal or project defaults. Confirm this scope with the user first. Requires a personal prompts:write key and current platform admin. Disabling does not restore cleared defaults.",
+				inputSchema: {
+					bindingId: z.string().min(1),
+					expectedPromptVersionId: z.string().min(1),
+					expectedUpdatedAt: z.string().datetime(),
+					enabled: z.boolean(),
+					confirm: z.literal(true),
+					expectedClearedOrganizationBindings: z
+						.number()
+						.int()
+						.nonnegative()
+						.optional(),
+				},
+				annotations: { destructiveHint: true },
+			},
+			async (input) => ({
+				content: [
+					{
+						type: "text",
+						text: JSON.stringify(await setSystemEnforcement(input)),
+					},
+				],
+			}),
+		);
+	}
 	if (clearPromptOverrides) {
 		server.registerTool(
 			"fabric_clear_prompt_overrides",

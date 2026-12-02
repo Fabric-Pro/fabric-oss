@@ -24,6 +24,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const {
 	bindToTargets,
 	claimUpdateMany,
+	findOriginal,
 	txFindUnique,
 	txFindMany,
 	txUpdateMany,
@@ -37,6 +38,15 @@ const {
 		// The claim runs OUTSIDE the transaction, before binding — kept as its
 		// own mock so a test can tell the claim apart from the supersede.
 		claimUpdateMany: vi.fn(),
+		findOriginal: vi.fn(async () => ({
+			targets: [
+				{
+					targetKey: "test_case_drafter",
+					documentType: "GENERAL",
+					storyKind: null,
+				},
+			],
+		})),
 		txFindUnique,
 		txFindMany,
 		txUpdateMany,
@@ -60,7 +70,7 @@ vi.mock("../prisma/client", () => ({
 			update: vi.fn(),
 			updateMany: claimUpdateMany,
 			findMany: vi.fn(),
-			findUnique: vi.fn(),
+			findUnique: findOriginal,
 		},
 	},
 	Prisma: {},
@@ -94,6 +104,7 @@ const approve = (targets = [DRAFTER]) =>
 
 describe("approvePromptNomination", () => {
 	beforeEach(() => {
+		findOriginal.mockReset().mockResolvedValue({ targets: [DRAFTER] });
 		bindToTargets.mockReset();
 		bindToTargets.mockResolvedValue({ bound: 1 });
 		claimUpdateMany.mockReset();
@@ -228,6 +239,7 @@ describe("approvePromptNomination", () => {
 
 describe("two admins approving at once", () => {
 	beforeEach(() => {
+		findOriginal.mockReset().mockResolvedValue({ targets: [DRAFTER] });
 		// `transaction` is asserted on below, so its call history has to start
 		// empty here rather than carrying over from the suite above.
 		transaction.mockClear();
@@ -277,8 +289,16 @@ describe("two admins approving at once", () => {
 
 		expect(claimUpdateMany).toHaveBeenLastCalledWith(
 			expect.objectContaining({
-				where: { id: "nom-1", status: "APPROVED" },
-				data: expect.objectContaining({ status: "PENDING" }),
+				where: expect.objectContaining({
+					id: "nom-1",
+					status: "APPROVED",
+					reviewedById: "admin-1",
+					reviewedAt: expect.any(Date),
+				}),
+				data: expect.objectContaining({
+					status: "PENDING",
+					targets: [DRAFTER],
+				}),
 			}),
 		);
 	});

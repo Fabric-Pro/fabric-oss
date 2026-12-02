@@ -13,6 +13,7 @@ import {
 import { getUserByEmail } from "../prisma/queries/users";
 import { isDirectRun } from "./lib/is-direct-run";
 import { addOperatorMembershipForAdmin } from "./queries/platform-admin";
+import { advanceSeededPromptBinding } from "./queries/prompt-enforcement";
 
 /**
  * Document type bindings for system prompts
@@ -2068,11 +2069,11 @@ Continue with F-003, F-004, etc. for 15-25 total features.
 			});
 
 			for (const binding of existingBindings) {
-				await db.promptBinding.update({
-					where: { id: binding.id },
-					data: { promptVersionId: newVersion.id },
-				});
-				bindingsUpdated++;
+				if (
+					await advanceSeededPromptBinding(binding.id, newVersion.id)
+				) {
+					bindingsUpdated++;
+				}
 			}
 		} else {
 			// Content unchanged - use existing version
@@ -2119,11 +2120,18 @@ Continue with F-003, F-004, etc. for 15-25 total features.
 					existingBinding.promptVersionId !== currentVersionId
 				) {
 					// Update existing binding if it points to a different version/prompt
-					await db.promptBinding.update({
-						where: { id: existingBinding.id },
-						data: { promptVersionId: currentVersionId },
-					});
-					bindingsUpdated++;
+					if (
+						await advanceSeededPromptBinding(
+							existingBinding.id,
+							currentVersionId,
+						)
+					) {
+						bindingsUpdated++;
+					} else {
+						logger.warn(
+							`Skipped System binding update for ${documentType}: the binding is missing or enforcement retains a different prompt.`,
+						);
+					}
 				}
 			}
 		}

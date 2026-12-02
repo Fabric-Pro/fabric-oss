@@ -393,6 +393,38 @@ describe("completeTopicDraft", () => {
 		});
 	});
 
+	it.each([false, true])(
+		"checks the database clock after locking a bounded attempt (%s)",
+		async (allowed) => {
+			const notAfter = new Date("2026-11-30T12:00:00Z");
+			h.queryRaw
+				.mockResolvedValueOnce(ORG_PROJECT)
+				.mockResolvedValueOnce([{ allowed }]);
+			const result = await completeTopicDraft({
+				id: "d1",
+				projectId: "project-1",
+				content: { body: "Script" },
+				sourceRefs: {},
+				model: "test-model",
+				promptSource: "BOUND",
+				promptId: null,
+				promptVersion: null,
+				notAfter,
+			});
+			const [sql, ...parameters] = h.queryRaw.mock.calls[1];
+			expect(sql.join("?")).toContain("WITH attempt AS MATERIALIZED");
+			expect(sql.join("?")).toContain("FOR UPDATE");
+			expect(sql.join("?")).toContain("clock_timestamp()");
+			expect(parameters).toEqual(["d1", "project-1", notAfter]);
+			expect(result).toEqual(
+				allowed
+					? { persisted: true }
+					: { persisted: false, reason: "deadline_elapsed" },
+			);
+			expect(h.draftUpdateMany).toHaveBeenCalledTimes(allowed ? 1 : 0);
+		},
+	);
+
 	it("CASes on GENERATING", async () => {
 		await completeTopicDraft({
 			id: "d1",

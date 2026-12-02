@@ -86,6 +86,19 @@ When a project has sets, a code repository gets only the instructions of the set
 
 When you connect your coding tool inside a code repository, setup picks the set that repository belongs to. If it belongs to several, choose one, or pass `--set <folder name>` to the setup command. Each set gets its own plugin, which also lists the set's code repositories in `REPOSITORIES.md`.
 
+### Copy or move AI files from a code repository
+
+When a code repository already holds AI tool files (`CLAUDE.md`, `AGENTS.md`, `.claude/`, `.cursor/rules`, Copilot instructions and similar), Fabric can bring them into Coding Instructions. Open **Copy or move AI files** on the Coding Instructions tab, choose the code repository and review the files Fabric found. Files that ship with your product, such as the skills of the repository's own plugin, start unselected and say why.
+
+Fabric then creates a separate GitHub repository for the instructions, copies the selected files there in the layout Coding Instructions uses, and reads Coding Instructions from it. Choose how the code repository is treated:
+
+- **Copy** leaves the code repository exactly as it is. Use it when the files must stay where your developers keep them.
+- **Move** also opens a pull request that removes the files from the code repository. Nothing is removed until someone merges it.
+
+After a copy, **Sync from the code repository** brings later changes over, one way only: the copied files are read from the code repository's default branch, a changed file is updated and a file removed there is removed from the instructions repository, in one commit. The code repository is never changed. It is the source, so a copied file edited in the instructions repository is overwritten by the next sync; files you add in Fabric are left alone. Files that appear in the code repository after the copy are not added by a sync.
+
+The same actions are available outside the tab. The v1 API serves them under `/api/v1/projects/<id>/instructions/consolidation` (`/preview`, `/retry`, `/sync`, `/cleanup-pull-request` and `/cleanup-pull-request/merge`); the SDK calls them `instructions.previewAiFiles`, `startAiFiles`, `syncAiFilesCopy`, `retryAiFiles`, `getAiFilesRun`, `getAiFilesCleanupPullRequest` and `mergeAiFilesCleanupPullRequest`; the CLI runs `fabric instructions ai-files status | preview | copy | move | sync | retry | cleanup-pr | merge-cleanup`; and the MCP gateway has the `fabric_*_instruction_ai_files` tools. Reading needs the `instructions:read` scope; everything else needs `projects:write`, plus edit rights on Coding Instructions and on project settings, checked on every call. A GitHub token for creating the repository can be passed to the API or, through an environment variable named with `--github-token-env`, to the CLI; the MCP tools never take one and use your stored GitHub credential.
+
 ## Connect your coding tool
 
 Open **Connect your agent** from the Coding Instructions tab. The dialog is called **Connect your coding tool**. Choose the tool you actually use; the instructions and setup line change with that choice.

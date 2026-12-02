@@ -146,6 +146,235 @@ beforeEach(() => {
 	mocks.documentFolderCount.mockResolvedValue(0);
 });
 
+describe("browseFolders in SharePoint", () => {
+	const SITE = {
+		id: "example.sharepoint.com,site-1,web-1",
+		name: "Delivery",
+		webUrl: "https://example.sharepoint.com/sites/delivery",
+	};
+	const browseSharePoint = (sharePoint: Record<string, unknown>) =>
+		browse({
+			input: { projectId: "project-1", sharePoint },
+			context: CONTEXT,
+		});
+	const toolCall = () => mocks.executeTool.mock.calls[0];
+
+	it("lists the sites the caller follows, read with their own connection", async () => {
+		mocks.executeTool.mockResolvedValue({ status: "ok", sites: [SITE] });
+
+		const result = await browseSharePoint({ kind: "sites" });
+
+		expect(toolCall()).toEqual([
+			"list_followed_sharepoint_sites",
+			{},
+			"user-1",
+			"org-1",
+			"conn-1",
+		]);
+		expect(result).toEqual({
+			folders: [],
+			transcriptFileCount: 0,
+			truncated: false,
+			sharePoint: {
+				status: "available",
+				sites: [
+					{ siteId: SITE.id, name: "Delivery", webUrl: SITE.webUrl },
+				],
+				libraries: [],
+			},
+		});
+	});
+
+	it("searches sites by name", async () => {
+		mocks.executeTool.mockResolvedValue({ status: "ok", sites: [SITE] });
+
+		await browseSharePoint({ kind: "sites", search: "deliv" });
+
+		expect(toolCall()?.slice(0, 2)).toEqual([
+			"search_sharepoint_sites",
+			{ query: "deliv" },
+		]);
+	});
+
+	it("lists a site's document libraries, and nothing that is not one", async () => {
+		mocks.executeTool.mockResolvedValue({
+			status: "ok",
+			drives: [
+				{
+					id: "lib-1",
+					name: "Documents",
+					provider: "sharepoint",
+					webUrl: null,
+				},
+				{ id: "x", name: "Other", provider: null, webUrl: null },
+			],
+		});
+
+		const result = await browseSharePoint({
+			kind: "libraries",
+			siteId: SITE.id,
+		});
+
+		expect(toolCall()?.slice(0, 2)).toEqual([
+			"list_sharepoint_site_drives",
+			{ siteId: SITE.id },
+		]);
+		expect(result.sharePoint).toEqual({
+			status: "available",
+			sites: [],
+			libraries: [{ driveId: "lib-1", name: "Documents", webUrl: null }],
+		});
+	});
+
+	it.each([
+		[{ kind: "sites" }],
+		[{ kind: "sites", search: "deliv" }],
+		[{ kind: "libraries", siteId: "site-1" }],
+	])("says SharePoint is unavailable to the account: %j", async (place) => {
+		mocks.executeTool.mockResolvedValue({ status: "unavailable" });
+
+		expect((await browseSharePoint(place)).sharePoint).toEqual({
+			status: "unavailable",
+		});
+	});
+
+	it("answers a missing Microsoft connection with a connect prompt", async () => {
+		mocks.executeTool.mockRejectedValue(
+			new Error("Microsoft not connected"),
+		);
+
+		await expect(browseSharePoint({ kind: "sites" })).rejects.toMatchObject(
+			{
+				code: "PRECONDITION_FAILED",
+				data: { code: "MICROSOFT_NOT_CONNECTED" },
+			},
+		);
+	});
+
+	it("keeps Graph's own error text out of the answer", async () => {
+		mocks.executeTool.mockRejectedValue(new Error("Graph said secret-id"));
+
+		await expect(browseSharePoint({ kind: "sites" })).rejects.toMatchObject(
+			{
+				code: "BAD_GATEWAY",
+				message: expect.not.stringContaining("secret-id"),
+			},
+		);
+	});
+
+	it.each([
+		["SharePoint", { sharePoint: { kind: "sites" } }],
+		["SharePoint", { sharePoint: { kind: "libraries", siteId: "s" } }],
+		["OneDrive", {}],
+		// An opened folder can be in either, and its ids do not say which.
+		["This folder", { driveId: "lib-1", itemId: "root" }],
+		["This folder", { driveId: "drive-1", itemId: "folder-1" }],
+	])(
+		"says %s could not be read when that is what was being read: %j",
+		async (what, place) => {
+			mocks.executeTool.mockRejectedValue(new Error("Graph 503"));
+
+			await expect(
+				browse({
+					input: { projectId: "project-1", ...place },
+					context: CONTEXT,
+				}),
+			).rejects.toMatchObject({
+				code: "BAD_GATEWAY",
+				message: `${what} could not be read. Try again in a moment.`,
+			});
+		},
+	);
+
+	it("refuses an organization that is not the project's", async () => {
+		await expect(
+			browse({
+				input: {
+					projectId: "project-1",
+					organizationId: "org-2",
+					sharePoint: { kind: "sites" },
+				},
+				context: CONTEXT,
+			}),
+		).rejects.toThrow();
+		expect(mocks.executeTool).not.toHaveBeenCalled();
+	});
+});
+
+describe("connectFolders at a library's root", () => {
+	const ROOT = { driveId: "lib-1", itemId: "root", name: "Documents" };
+	const connectRoot = () =>
+		connect({
+			input: { projectId: "project-1", folders: [ROOT] },
+			context: CONTEXT,
+		});
+	const answering = (details: unknown) =>
+		mocks.executeTool.mockImplementation(async (method: string) =>
+			method === "get_drive_item"
+				? details
+				: { items: [], truncated: false },
+		);
+
+	it("stores the root by its own id, so it is the same folder however it was reached", async () => {
+		answering({
+			status: "ok",
+			item: { id: "item-root", driveId: "lib-1", isFolder: true },
+		});
+
+		await connectRoot();
+
+		expect(mocks.connectFolders.mock.calls[0]?.[0].folders).toEqual([
+			{ driveId: "lib-1", itemId: "item-root", name: "Documents" },
+		]);
+	});
+
+	it.each([
+		["BAD_REQUEST", 404],
+		["BAD_GATEWAY", 503],
+		["BAD_GATEWAY", 429],
+	])(
+		"answers %s and connects nothing when the lookup fails with %s",
+		async (code, httpStatus) => {
+			answering({
+				status: "failed",
+				httpStatus,
+				retryAfterSeconds: null,
+			});
+
+			await expect(connectRoot()).rejects.toMatchObject({ code });
+			expect(mocks.connectFolders).not.toHaveBeenCalled();
+		},
+	);
+
+	it("asks to try again, without Graph's text, when the lookup itself fails", async () => {
+		mocks.executeTool.mockImplementation(async (method: string) => {
+			if (method === "get_drive_item") {
+				throw new Error("Graph said secret-id");
+			}
+			return { items: [], truncated: false };
+		});
+
+		await expect(connectRoot()).rejects.toMatchObject({
+			code: "BAD_GATEWAY",
+			message: expect.not.stringContaining("secret-id"),
+		});
+		expect(mocks.connectFolders).not.toHaveBeenCalled();
+	});
+
+	it("looks nothing up for a folder that names its own id", async () => {
+		await connect({
+			input: { projectId: "project-1", folders: [FOLDER] },
+			context: CONTEXT,
+		});
+
+		expect(
+			mocks.executeTool.mock.calls.some(
+				([method]) => method === "get_drive_item",
+			),
+		).toBe(false);
+	});
+});
+
 describe("browseFolders", () => {
 	it("lists the folders of the caller's own OneDrive, and what this level would import", async () => {
 		mocks.executeTool.mockResolvedValue({

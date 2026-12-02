@@ -21,6 +21,8 @@ export const DOCUMENT_FOLDER_SKIP_CODE = {
 	CAP_REACHED: "CAP_REACHED",
 	/** The drive refuses to hand the file over (Google: `canDownload: false`; Dropbox: `is_downloadable: false`). */
 	NOT_DOWNLOADABLE: "NOT_DOWNLOADABLE",
+	/** The file has no bytes, such as a new document never opened in an editor. */
+	EMPTY: "EMPTY",
 } as const;
 
 export type DocumentFolderSkipCode =

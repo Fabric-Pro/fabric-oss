@@ -10,6 +10,7 @@
  * message the Coding Instructions tab shows as is.
  */
 import {
+	finishInstructionConsolidationSync,
 	getInstructionConsolidation,
 	getProjectRepoIntegration,
 	type InstructionConsolidationFile,
@@ -25,6 +26,7 @@ import {
 	ConsolidationStepError,
 	runConsolidationCleanup,
 	runConsolidationCopy,
+	runConsolidationSync,
 } from "./lib/instruction-consolidation-git";
 
 export type InstructionConsolidationWorkflowInput = {
@@ -34,6 +36,8 @@ export type InstructionConsolidationWorkflowInput = {
 	userId: string;
 	author: CommitIdentity;
 	committer: CommitIdentity;
+	/** COPY skips the cleanup pull request. Histories from before it carry none: MOVE. */
+	mode?: "MOVE" | "COPY";
 };
 
 export type ConsolidationStepInput = InstructionConsolidationWorkflowInput & {
@@ -110,6 +114,7 @@ export async function copyConsolidationFilesActivity(
 			committer: input.committer,
 			date: input.date,
 			signal: Context.current().cancellationSignal,
+			mode: run.mode,
 		});
 		await updateInstructionConsolidation(run.id, input.projectId, {
 			sourceCommitSha: copied.sourceCommitSha,
@@ -203,4 +208,77 @@ export async function openConsolidationCleanupActivity(
 	} catch (error) {
 		stepFailure(error);
 	}
+}
+
+export type InstructionConsolidationSyncWorkflowInput = {
+	consolidationId: string;
+	projectId: string;
+	organizationId: string;
+	userId: string;
+	syncNumber: number;
+	author: CommitIdentity;
+	committer: CommitIdentity;
+};
+
+/**
+ * The one-way sync of a COPY run (specs/2026-12-01-copy-ai-files): the
+ * recorded files, from the code repository's default branch into the
+ * instructions repository, as one commit. Records the outcome on the run.
+ */
+export async function syncConsolidationCopyActivity(
+	input: InstructionConsolidationSyncWorkflowInput & { date: string },
+): Promise<{
+	syncedCommitSha: string | null;
+	changed: number;
+	deleted: number;
+}> {
+	const run = await loadRun({ ...input });
+	if (run.mode !== "COPY") {
+		throw ApplicationFailure.nonRetryable(
+			"Only a copy can be synced from its code repository.",
+			"NOT_A_COPY",
+		);
+	}
+	try {
+		const synced = await runConsolidationSync({
+			projectId: input.projectId,
+			userId: input.userId,
+			organizationId: input.organizationId,
+			sourceIntegrationId: run.sourceIntegrationId,
+			targetIntegrationId: run.targetIntegrationId,
+			files: run.files,
+			author: input.author,
+			committer: input.committer,
+			date: input.date,
+			signal: Context.current().cancellationSignal,
+		});
+		await finishInstructionConsolidationSync(run.id, input.projectId, {
+			status: "COMPLETED",
+			sourceSha: synced.sourceCommitSha,
+			commitSha: synced.syncedCommitSha,
+			changed: synced.changed,
+			deleted: synced.deleted,
+			at: new Date(),
+		});
+		return {
+			syncedCommitSha: synced.syncedCommitSha,
+			changed: synced.changed,
+			deleted: synced.deleted,
+		};
+	} catch (error) {
+		stepFailure(error);
+	}
+}
+
+/** Records a sync that stopped, with the message the tab shows. */
+export async function failConsolidationSyncActivity(input: {
+	consolidationId: string;
+	projectId: string;
+	error: string;
+}): Promise<void> {
+	await finishInstructionConsolidationSync(
+		input.consolidationId,
+		input.projectId,
+		{ status: "FAILED", error: input.error },
+	);
 }

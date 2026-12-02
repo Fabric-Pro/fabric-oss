@@ -275,6 +275,7 @@ import {
 	REPOS_FOLDER,
 	syncCodeRepositories,
 } from "../../lib/workspace/code-repos.js";
+import { registerAiFilesCommand } from "./ai-files.js";
 import { runPluginInit, toolDisplayName } from "./init-plugin.js";
 import { registerOverrideCommand } from "./override.js";
 import { registerRenderCommand } from "./render.js";
@@ -381,6 +382,7 @@ export function buildInstructionsCommand(): Command {
 	registerRenderCommand(instructions);
 	registerRulesCommand(instructions);
 	registerOverrideCommand(instructions);
+	registerAiFilesCommand(instructions);
 
 	// Started by the session hook, detached, when it had no time left for
 	// the kept copy's daily update (`startBackgroundSelfUpdate`). Not for

@@ -206,6 +206,21 @@ describe("AuditLogMetadataDrawer - exception", () => {
 });
 
 describe("AuditLogMetadataDrawer - new sections", () => {
+	it("explains automatic org override cleanup separately from raw metadata", () => {
+		renderWithClient({
+			...FIXTURE_ROW_NO_ERROR,
+			action: "activity.prompts.systemEnforcement.organizationOverrideCleared",
+			actorType: "system",
+			userId: null,
+			actorEmailSnapshot: null,
+			actorNameSnapshot: null,
+		});
+		expect(
+			screen.getByText(
+				"settings.auditLog.metadataDrawer.systemPromptEnforcementReason",
+			),
+		).toBeInTheDocument();
+	});
 	it("renders the humanized action label in the title", () => {
 		renderWithClient(FIXTURE_ROW_NO_ERROR);
 		// next-intl mock returns the key, so the fallback to the catalog

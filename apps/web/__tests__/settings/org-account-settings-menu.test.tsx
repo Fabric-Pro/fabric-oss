@@ -16,9 +16,15 @@ import { render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+let organizationBillingEnabled = false;
 vi.mock("@repo/config", () => ({
 	config: {
-		organizations: { enable: true, enableBilling: false },
+		organizations: {
+			enable: true,
+			get enableBilling() {
+				return organizationBillingEnabled;
+			},
+		},
 		users: { enableBilling: false },
 		storage: { bucketNames: { avatars: "avatars" } },
 		auth: { enableTwoFactor: true },
@@ -116,6 +122,7 @@ vi.mock("next/link", () => ({
 }));
 
 import OrgSettingsLayout from "../../app/(saas)/app/(organizations)/[organizationSlug]/settings/layout";
+import { getSettingsSearchDestinations } from "../../modules/saas/settings/lib/workspace-settings-menu";
 
 type MenuGroup = {
 	title: string;
@@ -153,6 +160,7 @@ describe("organization settings menu — account group", () => {
 		});
 		isGuestInOrg.mockResolvedValue(false);
 		isFeatureEnabled.mockResolvedValue(false);
+		organizationBillingEnabled = false;
 	});
 
 	it("offers security and notifications from organization context", async () => {
@@ -165,6 +173,43 @@ describe("organization settings menu — account group", () => {
 		expect(hrefs).toContain(
 			"/app/example-org/settings/account/notifications",
 		);
+	});
+
+	it("omits restricted settings from search for a system admin with a member seat", async () => {
+		isOrganizationAdmin.mockReturnValueOnce(true);
+		organizationBillingEnabled = true;
+		const organization = await getActiveOrganization("example-org");
+		const { user } = await getSession();
+		const results = await getSettingsSearchDestinations({
+			organization: {
+				...organization,
+				members: [{ userId: user.id, role: "member" }],
+			},
+			user: { ...user, role: "admin" },
+			companyContextEnabled: false,
+			parlumeEnabled: false,
+		});
+		expect(results).toContainEqual({
+			title: "Members",
+			href: "/app/example-org/settings/members",
+			scope: "organization",
+			scopeName: "Example Org",
+		});
+		const hrefs = results.map(({ href }) => href);
+		expect(hrefs).not.toContain("/app/example-org/settings/usage");
+		expect(hrefs).not.toContain("/app/example-org/settings/audit-log");
+		expect(hrefs).not.toContain("/app/example-org/settings/billing");
+		expect(hrefs).not.toContain("/app/example-org/settings/time-reports");
+	});
+
+	it("provides account-only settings when there is no organization settings scope", async () => {
+		const results = await getSettingsSearchDestinations();
+		expect(results).toContainEqual({
+			title: "Security",
+			href: "/app/settings/account/security",
+			scope: "account",
+		});
+		expect(results.every(({ scope }) => scope === "account")).toBe(true);
 	});
 
 	it("reaches the member's own AI keys through AI Providers, which every member sees", async () => {

@@ -266,6 +266,12 @@ export type {
 	ReadDirectInstructionRepositoryFilesInput,
 } from "./resources/instruction-repository-files.js";
 export type {
+	AiFilesCleanupPullRequest,
+	AiFilesPlan,
+	AiFilesPlanFile,
+	AiFilesProjectOptions,
+	AiFilesRun,
+	AiFilesSync,
 	CreateInstructionDownloadOptions,
 	CreateInstructionFileDownloadsInput,
 	DirectInstructionRepositoryAvailability,
@@ -308,6 +314,8 @@ export type {
 	PublishedInstructionSyncRun,
 	PublishedInstructions,
 	ResolvedInstructionCheckouts,
+	StartAiFilesInput,
+	StartedAiFiles,
 	SubmitInstructionChangeOptions,
 	SubmitInstructionProposalOptions,
 	SubmittedInstructionChange,
@@ -371,6 +379,9 @@ export type {
 	ClearPromptOverridesResult,
 	CreatePromptOptions,
 	ListPromptsOptions,
+	SetSystemPromptEnforcementOptions,
+	SystemPromptEnforcementBinding,
+	SystemPromptEnforcementResult,
 	UpdatePromptOptions,
 } from "./resources/prompts.js";
 export type {

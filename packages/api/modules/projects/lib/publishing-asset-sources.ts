@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { addAbortSignal } from "node:stream";
 import { config } from "@repo/config";
 import {
 	db,
@@ -17,6 +18,7 @@ const MAX_SOURCES = 30;
 const MAX_TRANSCRIPT_PREVIEW_CHARS = 500;
 const MAX_TRANSCRIPT_QUOTES = 5;
 const MAX_EXPORT_IMAGE_BYTES = 3 * 1024 * 1024;
+const EXPORT_IMAGE_TIMEOUT_MS = 3_000;
 const PNG_SIGNATURE = Buffer.from([
 	0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
 ]);
@@ -260,6 +262,7 @@ export async function readPublishingAssetSources({
 						mimeType: true,
 						designation: true,
 						storageKey: true,
+						sourceTool: true,
 						externalAuthor: true,
 						externalCreatedAt: true,
 						story: { select: { identifier: true } },
@@ -402,6 +405,7 @@ function matchesRasterSignature(bytes: Buffer, mimeType: string) {
 export async function readPublishingAttachmentImageForExport(
 	projectId: string,
 	attachment: Attachment,
+	abortSignal = AbortSignal.timeout(EXPORT_IMAGE_TIMEOUT_MS),
 ): Promise<string | null> {
 	const { mimeType, storageKey, storyId } = attachment;
 	const prefix = `story-attachments/${projectId}/${storyId}/`;
@@ -416,11 +420,15 @@ export async function readPublishingAttachmentImageForExport(
 	try {
 		const meta = await getStorageProvider().getFileMetadata(storageKey, {
 			bucket,
+			abortSignal,
 		});
 		if (!meta || !(meta.size > 0 && meta.size <= MAX_EXPORT_IMAGE_BYTES)) {
 			return null;
 		}
-		const stream = await getObjectStream(storageKey, { bucket });
+		const stream = addAbortSignal(
+			abortSignal,
+			await getObjectStream(storageKey, { bucket, abortSignal }),
+		);
 		const chunks: Buffer[] = [];
 		let length = 0;
 		try {

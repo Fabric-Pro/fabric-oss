@@ -1,6 +1,12 @@
 /**
- * Move a code repository's AI files into a separate instructions repository
- * that Fabric creates (specs/2026-10-21-ai-artifacts-hub §5.2, P4).
+ * Move or copy a code repository's AI files into a separate instructions
+ * repository that Fabric creates (specs/2026-10-21-ai-artifacts-hub §5.2, P4;
+ * copy and its one-way sync: specs/2026-12-01-copy-ai-files).
+ *
+ * Every operation is a `…Command(input, actor)` that checks the actor's live
+ * project permissions itself; the oRPC procedures below, the v1 REST routes
+ * (`modules/v1/instruction-consolidation-routes.ts`) and the MCP tools call
+ * the same commands.
  *
  * - `previewConsolidation` lists the code repository's default branch and
  *   returns the plan: each AI file and where it goes in the canonical layout,
@@ -37,12 +43,14 @@ import {
 	readRepositoryFile,
 } from "@repo/connectors";
 import {
+	claimInstructionConsolidationSync,
 	createInstructionConsolidation,
 	createProjectRepoIntegration,
 	db,
 	getKeptInstructionConsolidationPaths,
 	getLatestInstructionConsolidation,
 	getRunningInstructionConsolidation,
+	releaseInstructionConsolidationSync,
 	updateInstructionConsolidation,
 } from "@repo/database";
 import {
@@ -56,10 +64,12 @@ import {
 } from "@repo/instructions";
 import { getGitHubWorkflowCredential } from "@repo/integrations/github";
 import { getTemporalClient } from "@repo/temporal";
-import { startInstructionConsolidationWorkflow } from "@repo/temporal/instruction-consolidation-start";
+import {
+	startInstructionConsolidationSyncWorkflow,
+	startInstructionConsolidationWorkflow,
+} from "@repo/temporal/instruction-consolidation-start";
 import { decryptApiKey, encryptApiKey } from "@repo/utils";
 import { z } from "zod";
-import { recordAuditFromRequest } from "../../../../../lib/audit";
 import { withCorrelationMemo } from "../../../../../lib/temporal-correlation";
 import { projectNotFoundUnlessVisible } from "../../../../../orpc/middleware/project-visibility";
 import {
@@ -70,6 +80,11 @@ import {
 } from "../../../../../orpc/procedures";
 import { requireHostingOrganizationId } from "../hosting-organization";
 import { assertNoOpenMigration } from "../migration-freeze";
+import {
+	auditConsolidation,
+	type ConsolidationActor,
+	consolidationPortalActor,
+} from "./consolidation-actor";
 import {
 	loadInstructionSyncIntegration,
 	repositoryReadError,
@@ -271,7 +286,10 @@ async function signedInCredential(userId: string, organizationId: string) {
 	};
 }
 
-function runView(
+export type ConsolidationRunView = ReturnType<typeof runView>;
+
+/** A run as every transport shows it. */
+export function runView(
 	run: Awaited<ReturnType<typeof getLatestInstructionConsolidation>>,
 ) {
 	if (!run) {
@@ -279,79 +297,121 @@ function runView(
 	}
 	return {
 		id: run.id,
+		/** MOVE removes the files from the code repository; COPY leaves it as it is. */
+		mode: run.mode,
 		status: run.status,
 		step: run.step,
 		fileCount: run.fileCount,
 		targetRepositoryUrl: run.targetRepositoryUrl,
 		cleanupPullRequestUrl: run.cleanupPullRequestUrl,
 		error: run.error,
+		/** The newest one-way sync of a COPY run; null before the first. */
+		sync:
+			run.mode === "COPY" && run.syncStatus
+				? {
+						status: run.syncStatus,
+						sourceCommitSha: run.lastSyncedSourceSha,
+						commitSha: run.lastSyncedCommitSha,
+						changed: run.lastSyncChanged,
+						deleted: run.lastSyncDeleted,
+						at: run.lastSyncedAt,
+						error: run.syncError,
+					}
+				: null,
 		createdAt: run.createdAt,
 		updatedAt: run.updatedAt,
 	};
 }
 
-export const getConsolidationProcedure = tenantProtectedProcedure
-	.use(projectNotFoundUnlessVisible)
-	.use(requireProjectPermission(Permissions.INSTRUCTION_READ))
-	.route({
-		method: "GET",
-		path: "/projects/:projectId/instructions/consolidation",
-		tags: ["Projects", "Instructions"],
-		summary: "The newest move of AI files into an instructions repository",
-	})
-	.input(projectInput)
-	.handler(async ({ input }) => ({
-		run: runView(await getLatestInstructionConsolidation(input.projectId)),
-	}));
+/** The same gates as the Portal's: the caller's live project permissions, every transport. */
+async function assertMayChange(projectId: string, userId: string) {
+	await assertProjectPermission(
+		projectId,
+		userId,
+		Permissions.INSTRUCTION_CREATE,
+	);
+	await assertProjectPermission(
+		projectId,
+		userId,
+		Permissions.PROJECT_SETTINGS_EDIT,
+	);
+}
 
-export const previewConsolidationProcedure = tenantProtectedProcedure
-	.use(projectNotFoundUnlessVisible)
-	.use(requireProjectPermission(Permissions.INSTRUCTION_CREATE))
-	.route({
-		method: "POST",
-		path: "/projects/:projectId/instructions/consolidation/preview",
-		tags: ["Projects", "Instructions"],
-		summary: "Plan moving a code repository's AI files out",
-	})
-	.input(projectInput.extend({ repositoryIntegrationId: z.string().min(1) }))
-	.handler(async ({ input, context }) => {
-		const organizationId = await requireHostingOrganizationId(
-			input.projectId,
-			context.user.id,
-		);
-		const { integration, plan, review, truncated } = await planFor({
-			projectId: input.projectId,
-			repositoryIntegrationId: input.repositoryIntegrationId,
-			userId: context.user.id,
-			organizationId,
-		});
-		const credential = await getGitHubWorkflowCredential(
-			context.user.id,
-			organizationId,
-		);
-		return {
-			repository: {
-				owner: integration.repositoryOwner,
-				name: integration.repositoryName,
-				defaultBranch: integration.defaultBranch,
-			},
-			/** Each plan file, grouped: "product" files are unselected by default. */
-			files: review,
-			skipped: plan.skipped,
-			truncated,
-			suggested: {
-				owner: integration.repositoryOwner,
-				name: `${integration.repositoryName}-ai-instructions`.slice(
-					0,
-					100,
-				),
-			},
-			/** A stored GitHub PAT can create the repository; otherwise the dialog asks for one. */
-			// A saved PAT or GitHub sign-in is tried first; the dialog asks
-			// for a token only when GitHub refuses it.
-			storedTokenAvailable: credential !== null,
-		};
+function commitIdentityFor(actor: ConsolidationActor, message: string) {
+	const rendered = renderDirectCommitText({
+		message,
+		proposerName: actor.userName,
+		mailFrom: config.mails.from,
 	});
+	if (!rendered.ok) {
+		throw new ORPCError("PRECONDITION_FAILED", {
+			message:
+				"Fabric's commit identity is not configured, so it cannot write commits.",
+			data: { code: "ATTRIBUTION_UNAVAILABLE" },
+		});
+	}
+	return rendered;
+}
+
+/** The newest move or copy of the project. Needs INSTRUCTION_READ. */
+export async function getConsolidationCommand(
+	input: { projectId: string },
+	actor: ConsolidationActor,
+) {
+	await assertProjectPermission(
+		input.projectId,
+		actor.userId,
+		Permissions.INSTRUCTION_READ,
+	);
+	return {
+		run: runView(await getLatestInstructionConsolidation(input.projectId)),
+	};
+}
+
+/** The plan for moving or copying a code repository's AI files. Needs INSTRUCTION_CREATE. */
+export async function previewConsolidationCommand(
+	input: { projectId: string; repositoryIntegrationId: string },
+	actor: ConsolidationActor,
+) {
+	await assertProjectPermission(
+		input.projectId,
+		actor.userId,
+		Permissions.INSTRUCTION_CREATE,
+	);
+	const organizationId = await requireHostingOrganizationId(
+		input.projectId,
+		actor.userId,
+	);
+	const { integration, plan, review, truncated } = await planFor({
+		projectId: input.projectId,
+		repositoryIntegrationId: input.repositoryIntegrationId,
+		userId: actor.userId,
+		organizationId,
+	});
+	const credential = await getGitHubWorkflowCredential(
+		actor.userId,
+		organizationId,
+	);
+	return {
+		repository: {
+			owner: integration.repositoryOwner,
+			name: integration.repositoryName,
+			defaultBranch: integration.defaultBranch,
+		},
+		/** Each plan file, grouped: "product" files are unselected by default. */
+		files: review,
+		skipped: plan.skipped,
+		truncated,
+		suggested: {
+			owner: integration.repositoryOwner,
+			name: `${integration.repositoryName}-ai-instructions`.slice(0, 100),
+		},
+		/** A stored GitHub PAT can create the repository; otherwise the dialog asks for one. */
+		// A saved PAT or GitHub sign-in is tried first; the dialog asks
+		// for a token only when GitHub refuses it.
+		storedTokenAvailable: credential !== null,
+	};
+}
 
 /**
  * The person's selection against the live plan: the selected items move,
@@ -390,6 +450,395 @@ const CREATE_REFUSALS: Record<string, string> = {
 	unreachable: "Couldn't reach GitHub to create the repository. Try again.",
 };
 
+export const startConsolidationInput = z.object({
+	repositoryIntegrationId: z.string().min(1),
+	/** MOVE (the default) removes the files from the code repository; COPY never changes it. */
+	mode: z.enum(["MOVE", "COPY"]).default("MOVE"),
+	repository: z.object({
+		/** An organization login, or null for the token's own account. */
+		owner: z.string().min(1).max(100).nullable(),
+		name: z.string().regex(GITHUB_REPOSITORY_NAME_PATTERN),
+		private: z.boolean().default(true),
+	}),
+	/** A GitHub PAT; omitted when the person's stored GitHub PAT should be used. */
+	token: z.string().min(1).max(500).optional(),
+	/** The `from` paths the person confirmed. */
+	include: z.array(z.string().min(1).max(1024)).min(1).max(5000),
+});
+
+/**
+ * Creates the instructions repository, connects it, records the run and
+ * starts the workflow: MOVE also opens the cleanup pull request in the code
+ * repository, COPY leaves the code repository untouched. Needs
+ * INSTRUCTION_CREATE and PROJECT_SETTINGS_EDIT.
+ */
+export async function startConsolidationCommand(
+	input: z.output<typeof startConsolidationInput> & { projectId: string },
+	actor: ConsolidationActor,
+) {
+	await assertMayChange(input.projectId, actor.userId);
+	const organizationId = await requireHostingOrganizationId(
+		input.projectId,
+		actor.userId,
+	);
+	await assertNoOpenMigration({
+		projectId: input.projectId,
+		organizationId,
+	});
+	if (await getRunningInstructionConsolidation(input.projectId)) {
+		throw new ORPCError("CONFLICT", {
+			message:
+				"AI files are already being moved or copied for this project.",
+			data: { code: "CONSOLIDATION_RUNNING" },
+		});
+	}
+	const copying = input.mode === "COPY";
+
+	// Re-planned from the live tree: the preview is advisory.
+	const { integration, plan } = await planFor({
+		projectId: input.projectId,
+		repositoryIntegrationId: input.repositoryIntegrationId,
+		userId: actor.userId,
+		organizationId,
+	});
+	const { chosen, kept } = chooseConsolidationFiles(
+		plan.items,
+		input.include,
+	);
+	if (!chosen.some((item) => item.to !== null)) {
+		throw new ORPCError("BAD_REQUEST", {
+			message:
+				"None of the selected files are AI files on the default branch any more. Refresh the list.",
+			data: { code: "NOTHING_SELECTED" },
+		});
+	}
+
+	const rendered = commitIdentityFor(
+		actor,
+		copying ? "Copy AI instructions" : "Move AI instructions",
+	);
+
+	let token = input.token?.trim() ?? "";
+	let signedIn = false;
+	if (token === "") {
+		const stored = await getGitHubWorkflowCredential(
+			actor.userId,
+			organizationId,
+		);
+		if (!stored) {
+			throw new ORPCError("BAD_REQUEST", {
+				message:
+					"Sign in with GitHub or add a personal access token that may create repositories.",
+				data: { code: "TOKEN_REQUIRED" },
+			});
+		}
+		token = stored.token;
+		signedIn = stored.kind === "oauth";
+	}
+	const created = await createGitHubRepository({
+		token,
+		owner: input.repository.owner,
+		name: input.repository.name,
+		private: input.repository.private,
+		description: `AI instructions for ${integration.repositoryOwner}/${integration.repositoryName}, managed by Fabric`,
+	});
+	if (!created.ok && signedIn && created.outcome === "forbidden") {
+		throw new ORPCError("BAD_REQUEST", {
+			message:
+				"Your GitHub sign-in may not create repositories (the Fabric GitHub App has no Administration permission there). Paste a personal access token that may create them.",
+			data: { code: "TOKEN_REQUIRED" },
+		});
+	}
+	if (!created.ok) {
+		throw new ORPCError(
+			created.outcome === "exists" ? "CONFLICT" : "BAD_REQUEST",
+			{
+				message: CREATE_REFUSALS[created.outcome],
+				data: {
+					code: `REPOSITORY_${created.outcome.toUpperCase()}`,
+				},
+			},
+		);
+	}
+	const repository = created.repository;
+	const createTarget = async (tag: string | null) =>
+		createProjectRepoIntegration({
+			projectId: input.projectId,
+			provider: "GITHUB",
+			repositoryUrl: repository.url,
+			repositoryOwner: repository.owner,
+			repositoryName: repository.name,
+			defaultBranch: repository.defaultBranch,
+			roleTag: tag,
+			...(signedIn
+				? await signedInCredential(actor.userId, organizationId)
+				: {
+						authMethod: "PAT" as const,
+						encryptedPat: encryptApiKey(token),
+					}),
+			configuredByUserId: actor.userId,
+		});
+	// The tag is only a label: if another repository already holds it, connect untagged.
+	const target = await createTarget("AI instructions").catch((err) => {
+		if ((err as { code?: string })?.code === "P2002") {
+			return createTarget(null);
+		}
+		throw err;
+	});
+	const run = await createInstructionConsolidation({
+		projectId: input.projectId,
+		userId: actor.userId,
+		organizationId,
+		sourceIntegrationId: integration.id,
+		targetIntegrationId: target.id,
+		targetRepositoryUrl: repository.url,
+		files: chosen.map((item) => ({
+			from: item.from,
+			to: item.to,
+			...(item.transform ? { transform: item.transform } : {}),
+		})),
+		keptPaths: kept,
+		mode: input.mode,
+	});
+	try {
+		const client = await getTemporalClient();
+		await startInstructionConsolidationWorkflow(
+			client,
+			{
+				consolidationId: run.id,
+				projectId: input.projectId,
+				organizationId,
+				userId: actor.userId,
+				author: rendered.author,
+				committer: rendered.committer,
+				...(copying ? { mode: "COPY" as const } : {}),
+			},
+			{ decorateStartOptions: withCorrelationMemo },
+		);
+	} catch (error) {
+		await updateInstructionConsolidation(run.id, input.projectId, {
+			status: "FAILED",
+			error: copying
+				? "The copy could not be started. Try again."
+				: "The move could not be started. Try again.",
+		});
+		throw error;
+	}
+
+	auditConsolidation(actor, {
+		action: "project.instructions.consolidation_started",
+		category: "project",
+		organizationId,
+		projectId: input.projectId,
+		resource: {
+			type: "project_repository_integration",
+			id: target.id,
+			name: `${repository.owner}/${repository.name}`,
+		},
+		metadata: {
+			mode: input.mode,
+			sourceRepository: `${integration.repositoryOwner}/${integration.repositoryName}`,
+			fileCount: chosen.length,
+			keptCount: kept.length,
+			private: input.repository.private,
+		},
+	});
+	return {
+		run: runView(run),
+		repository,
+	};
+}
+
+/**
+ * Runs a failed move or copy again on the repository it already created and
+ * connected: every step is idempotent, so a retry continues where the run
+ * stopped. Same gates as starting one.
+ */
+export async function retryConsolidationCommand(
+	input: { projectId: string },
+	actor: ConsolidationActor,
+) {
+	await assertMayChange(input.projectId, actor.userId);
+	const organizationId = await requireHostingOrganizationId(
+		input.projectId,
+		actor.userId,
+	);
+	const run = await getLatestInstructionConsolidation(input.projectId);
+	if (!run || run.status !== "FAILED" || !run.targetIntegrationId) {
+		throw new ORPCError("CONFLICT", {
+			message: "There is no failed move or copy to retry.",
+			data: { code: "NOTHING_TO_RETRY" },
+		});
+	}
+	const copying = run.mode === "COPY";
+	const rendered = commitIdentityFor(
+		actor,
+		copying ? "Copy AI instructions" : "Move AI instructions",
+	);
+	await updateInstructionConsolidation(run.id, input.projectId, {
+		status: "RUNNING",
+		error: null,
+	});
+	try {
+		const client = await getTemporalClient();
+		await startInstructionConsolidationWorkflow(
+			client,
+			{
+				consolidationId: run.id,
+				projectId: input.projectId,
+				organizationId,
+				userId: actor.userId,
+				author: rendered.author,
+				committer: rendered.committer,
+				...(copying ? { mode: "COPY" as const } : {}),
+			},
+			{ decorateStartOptions: withCorrelationMemo },
+		);
+	} catch (error) {
+		await updateInstructionConsolidation(run.id, input.projectId, {
+			status: "FAILED",
+			error: copying
+				? "The copy could not be started. Try again."
+				: "The move could not be started. Try again.",
+		});
+		throw error;
+	}
+	auditConsolidation(actor, {
+		action: "project.instructions.consolidation_retried",
+		category: "project",
+		organizationId,
+		projectId: input.projectId,
+		resource: {
+			type: "project_repository_integration",
+			id: run.targetIntegrationId,
+			name: run.targetRepositoryUrl,
+		},
+		metadata: { mode: run.mode },
+	});
+	return {
+		run: runView(await getLatestInstructionConsolidation(input.projectId)),
+	};
+}
+
+/**
+ * One-way sync of the project's completed COPY run
+ * (specs/2026-12-01-copy-ai-files): the copied files, from the code
+ * repository's default branch into the instructions repository. The code
+ * repository is only read. One sync at a time. Same gates as starting one.
+ */
+export async function syncConsolidationCommand(
+	input: { projectId: string },
+	actor: ConsolidationActor,
+) {
+	await assertMayChange(input.projectId, actor.userId);
+	const organizationId = await requireHostingOrganizationId(
+		input.projectId,
+		actor.userId,
+	);
+	const run = await getLatestInstructionConsolidation(input.projectId);
+	if (!run || run.mode !== "COPY" || run.status !== "COMPLETED") {
+		throw new ORPCError("CONFLICT", {
+			message:
+				"There is no completed copy to sync. Copy the code repository's AI files first.",
+			data: { code: "NOTHING_TO_SYNC" },
+		});
+	}
+	if (!run.targetIntegrationId) {
+		throw new ORPCError("CONFLICT", {
+			message:
+				"The copy's instructions repository is no longer connected.",
+			data: { code: "REPOSITORY_UNAVAILABLE" },
+		});
+	}
+	const rendered = commitIdentityFor(actor, "Sync AI instructions");
+	const syncNumber = await claimInstructionConsolidationSync(
+		run.id,
+		input.projectId,
+	);
+	if (syncNumber === null) {
+		throw new ORPCError("CONFLICT", {
+			message: "A sync of this copy is already running.",
+			data: { code: "SYNC_RUNNING" },
+		});
+	}
+	try {
+		const client = await getTemporalClient();
+		await startInstructionConsolidationSyncWorkflow(
+			client,
+			{
+				consolidationId: run.id,
+				projectId: input.projectId,
+				organizationId,
+				userId: actor.userId,
+				syncNumber,
+				author: rendered.author,
+				committer: rendered.committer,
+			},
+			{ decorateStartOptions: withCorrelationMemo },
+		);
+	} catch (error) {
+		await releaseInstructionConsolidationSync(
+			run.id,
+			input.projectId,
+			"The sync could not be started. Try again.",
+		);
+		throw error;
+	}
+	auditConsolidation(actor, {
+		action: "project.instructions.consolidation_synced",
+		category: "project",
+		organizationId,
+		projectId: input.projectId,
+		resource: {
+			type: "project_repository_integration",
+			id: run.targetIntegrationId,
+			name: run.targetRepositoryUrl,
+		},
+		metadata: { syncNumber, fileCount: run.fileCount },
+	});
+	return {
+		run: runView(await getLatestInstructionConsolidation(input.projectId)),
+	};
+}
+
+export const getConsolidationProcedure = tenantProtectedProcedure
+	.use(projectNotFoundUnlessVisible)
+	.use(requireProjectPermission(Permissions.INSTRUCTION_READ))
+	.route({
+		method: "GET",
+		path: "/projects/:projectId/instructions/consolidation",
+		tags: ["Projects", "Instructions"],
+		summary:
+			"The newest move or copy of AI files into an instructions repository",
+	})
+	.input(projectInput)
+	.handler(({ input, context }) =>
+		getConsolidationCommand(
+			{ projectId: input.projectId },
+			consolidationPortalActor(context),
+		),
+	);
+
+export const previewConsolidationProcedure = tenantProtectedProcedure
+	.use(projectNotFoundUnlessVisible)
+	.use(requireProjectPermission(Permissions.INSTRUCTION_CREATE))
+	.route({
+		method: "POST",
+		path: "/projects/:projectId/instructions/consolidation/preview",
+		tags: ["Projects", "Instructions"],
+		summary: "Plan moving or copying a code repository's AI files",
+	})
+	.input(projectInput.extend({ repositoryIntegrationId: z.string().min(1) }))
+	.handler(({ input, context }) =>
+		previewConsolidationCommand(
+			{
+				projectId: input.projectId,
+				repositoryIntegrationId: input.repositoryIntegrationId,
+			},
+			consolidationPortalActor(context),
+		),
+	);
+
 export const startConsolidationProcedure = tenantProtectedProcedure
 	.use(projectNotFoundUnlessVisible)
 	.use(requireProjectPermission(Permissions.INSTRUCTION_CREATE))
@@ -398,207 +847,23 @@ export const startConsolidationProcedure = tenantProtectedProcedure
 		path: "/projects/:projectId/instructions/consolidation",
 		tags: ["Projects", "Instructions"],
 		summary:
-			"Create an instructions repository and move the code repository's AI files there",
+			"Create an instructions repository and move or copy the code repository's AI files there",
 	})
-	.input(
-		projectInput.extend({
-			repositoryIntegrationId: z.string().min(1),
-			repository: z.object({
-				/** An organization login, or null for the token's own account. */
-				owner: z.string().min(1).max(100).nullable(),
-				name: z.string().regex(GITHUB_REPOSITORY_NAME_PATTERN),
-				private: z.boolean().default(true),
-			}),
-			/** A GitHub PAT; omitted when the person's stored GitHub PAT should be used. */
-			token: z.string().min(1).max(500).optional(),
-			/** The `from` paths the person confirmed. */
-			include: z.array(z.string().min(1).max(1024)).min(1).max(5000),
-		}),
-	)
-	.handler(async ({ input, context }) => {
-		await assertProjectPermission(
-			input.projectId,
-			context.user.id,
-			Permissions.PROJECT_SETTINGS_EDIT,
-		);
-		const organizationId = await requireHostingOrganizationId(
-			input.projectId,
-			context.user.id,
-		);
-		await assertNoOpenMigration({
-			projectId: input.projectId,
-			organizationId,
-		});
-		if (await getRunningInstructionConsolidation(input.projectId)) {
-			throw new ORPCError("CONFLICT", {
-				message: "AI files are already being moved for this project.",
-				data: { code: "CONSOLIDATION_RUNNING" },
-			});
-		}
-
-		// Re-planned from the live tree: the preview is advisory.
-		const { integration, plan } = await planFor({
-			projectId: input.projectId,
-			repositoryIntegrationId: input.repositoryIntegrationId,
-			userId: context.user.id,
-			organizationId,
-		});
-		const { chosen, kept } = chooseConsolidationFiles(
-			plan.items,
-			input.include,
-		);
-		if (!chosen.some((item) => item.to !== null)) {
-			throw new ORPCError("BAD_REQUEST", {
-				message:
-					"None of the selected files are AI files on the default branch any more. Refresh the list.",
-				data: { code: "NOTHING_SELECTED" },
-			});
-		}
-
-		const rendered = renderDirectCommitText({
-			message: "Move AI instructions",
-			proposerName: context.user.name ?? "",
-			mailFrom: config.mails.from,
-		});
-		if (!rendered.ok) {
-			throw new ORPCError("PRECONDITION_FAILED", {
-				message:
-					"Fabric's commit identity is not configured, so it cannot write commits.",
-				data: { code: "ATTRIBUTION_UNAVAILABLE" },
-			});
-		}
-
-		let token = input.token?.trim() ?? "";
-		let signedIn = false;
-		if (token === "") {
-			const stored = await getGitHubWorkflowCredential(
-				context.user.id,
-				organizationId,
-			);
-			if (!stored) {
-				throw new ORPCError("BAD_REQUEST", {
-					message:
-						"Sign in with GitHub or add a personal access token that may create repositories.",
-					data: { code: "TOKEN_REQUIRED" },
-				});
-			}
-			token = stored.token;
-			signedIn = stored.kind === "oauth";
-		}
-		const created = await createGitHubRepository({
-			token,
-			owner: input.repository.owner,
-			name: input.repository.name,
-			private: input.repository.private,
-			description: `AI instructions for ${integration.repositoryOwner}/${integration.repositoryName}, managed by Fabric`,
-		});
-		if (!created.ok && signedIn && created.outcome === "forbidden") {
-			throw new ORPCError("BAD_REQUEST", {
-				message:
-					"Your GitHub sign-in may not create repositories (the Fabric GitHub App has no Administration permission there). Paste a personal access token that may create them.",
-				data: { code: "TOKEN_REQUIRED" },
-			});
-		}
-		if (!created.ok) {
-			throw new ORPCError(
-				created.outcome === "exists" ? "CONFLICT" : "BAD_REQUEST",
-				{
-					message: CREATE_REFUSALS[created.outcome],
-					data: {
-						code: `REPOSITORY_${created.outcome.toUpperCase()}`,
-					},
-				},
-			);
-		}
-		const repository = created.repository;
-		const createTarget = async (tag: string | null) =>
-			createProjectRepoIntegration({
+	.input(projectInput.merge(startConsolidationInput))
+	.handler(({ input, context }) =>
+		startConsolidationCommand(
+			{
 				projectId: input.projectId,
-				provider: "GITHUB",
-				repositoryUrl: repository.url,
-				repositoryOwner: repository.owner,
-				repositoryName: repository.name,
-				defaultBranch: repository.defaultBranch,
-				roleTag: tag,
-				...(signedIn
-					? await signedInCredential(context.user.id, organizationId)
-					: {
-							authMethod: "PAT" as const,
-							encryptedPat: encryptApiKey(token),
-						}),
-				configuredByUserId: context.user.id,
-			});
-		// The tag is only a label: if another repository already holds it, connect untagged.
-		const target = await createTarget("AI instructions").catch((err) => {
-			if ((err as { code?: string })?.code === "P2002") {
-				return createTarget(null);
-			}
-			throw err;
-		});
-		const run = await createInstructionConsolidation({
-			projectId: input.projectId,
-			userId: context.user.id,
-			organizationId,
-			sourceIntegrationId: integration.id,
-			targetIntegrationId: target.id,
-			targetRepositoryUrl: repository.url,
-			files: chosen.map((item) => ({
-				from: item.from,
-				to: item.to,
-				...(item.transform ? { transform: item.transform } : {}),
-			})),
-			keptPaths: kept,
-		});
-		try {
-			const client = await getTemporalClient();
-			await startInstructionConsolidationWorkflow(
-				client,
-				{
-					consolidationId: run.id,
-					projectId: input.projectId,
-					organizationId,
-					userId: context.user.id,
-					author: rendered.author,
-					committer: rendered.committer,
-				},
-				{ decorateStartOptions: withCorrelationMemo },
-			);
-		} catch (error) {
-			await updateInstructionConsolidation(run.id, input.projectId, {
-				status: "FAILED",
-				error: "The move could not be started. Try again.",
-			});
-			throw error;
-		}
-
-		recordAuditFromRequest(context, {
-			action: "project.instructions.consolidation_started",
-			category: "project",
-			organizationId,
-			projectId: input.projectId,
-			resource: {
-				type: "project_repository_integration",
-				id: target.id,
-				name: `${repository.owner}/${repository.name}`,
+				repositoryIntegrationId: input.repositoryIntegrationId,
+				mode: input.mode,
+				repository: input.repository,
+				token: input.token,
+				include: input.include,
 			},
-			metadata: {
-				sourceRepository: `${integration.repositoryOwner}/${integration.repositoryName}`,
-				fileCount: chosen.length,
-				keptCount: kept.length,
-				private: input.repository.private,
-			},
-		});
-		return {
-			run: runView(run),
-			repository,
-		};
-	});
+			consolidationPortalActor(context),
+		),
+	);
 
-/**
- * Runs a failed move again on the repository it already created and
- * connected: every step is idempotent, so a retry continues where the run
- * stopped. Same gates as `startConsolidation`.
- */
 export const retryConsolidationProcedure = tenantProtectedProcedure
 	.use(projectNotFoundUnlessVisible)
 	.use(requireProjectPermission(Permissions.INSTRUCTION_CREATE))
@@ -607,66 +872,30 @@ export const retryConsolidationProcedure = tenantProtectedProcedure
 		path: "/projects/:projectId/instructions/consolidation/retry",
 		tags: ["Projects", "Instructions"],
 		summary:
-			"Retry a failed move of AI files into the instructions repository",
+			"Retry a failed move or copy of AI files into the instructions repository",
 	})
 	.input(projectInput)
-	.handler(async ({ input, context }) => {
-		await assertProjectPermission(
-			input.projectId,
-			context.user.id,
-			Permissions.PROJECT_SETTINGS_EDIT,
-		);
-		const organizationId = await requireHostingOrganizationId(
-			input.projectId,
-			context.user.id,
-		);
-		const run = await getLatestInstructionConsolidation(input.projectId);
-		if (!run || run.status !== "FAILED" || !run.targetIntegrationId) {
-			throw new ORPCError("CONFLICT", {
-				message: "There is no failed move to retry.",
-				data: { code: "NOTHING_TO_RETRY" },
-			});
-		}
-		const rendered = renderDirectCommitText({
-			message: "Move AI instructions",
-			proposerName: context.user.name ?? "",
-			mailFrom: config.mails.from,
-		});
-		if (!rendered.ok) {
-			throw new ORPCError("PRECONDITION_FAILED", {
-				message:
-					"Fabric's commit identity is not configured, so it cannot write commits.",
-				data: { code: "ATTRIBUTION_UNAVAILABLE" },
-			});
-		}
-		await updateInstructionConsolidation(run.id, input.projectId, {
-			status: "RUNNING",
-			error: null,
-		});
-		try {
-			const client = await getTemporalClient();
-			await startInstructionConsolidationWorkflow(
-				client,
-				{
-					consolidationId: run.id,
-					projectId: input.projectId,
-					organizationId,
-					userId: context.user.id,
-					author: rendered.author,
-					committer: rendered.committer,
-				},
-				{ decorateStartOptions: withCorrelationMemo },
-			);
-		} catch (error) {
-			await updateInstructionConsolidation(run.id, input.projectId, {
-				status: "FAILED",
-				error: "The move could not be started. Try again.",
-			});
-			throw error;
-		}
-		return {
-			run: runView(
-				await getLatestInstructionConsolidation(input.projectId),
-			),
-		};
-	});
+	.handler(({ input, context }) =>
+		retryConsolidationCommand(
+			{ projectId: input.projectId },
+			consolidationPortalActor(context),
+		),
+	);
+
+export const syncConsolidationProcedure = tenantProtectedProcedure
+	.use(projectNotFoundUnlessVisible)
+	.use(requireProjectPermission(Permissions.INSTRUCTION_CREATE))
+	.route({
+		method: "POST",
+		path: "/projects/:projectId/instructions/consolidation/sync",
+		tags: ["Projects", "Instructions"],
+		summary:
+			"Sync copied AI files one way from the code repository into the instructions repository",
+	})
+	.input(projectInput)
+	.handler(({ input, context }) =>
+		syncConsolidationCommand(
+			{ projectId: input.projectId },
+			consolidationPortalActor(context),
+		),
+	);

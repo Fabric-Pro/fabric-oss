@@ -38,7 +38,7 @@
  *     change, tracked separately.
  */
 
-import { db, getProjectReposForCodeSearch } from "@repo/database";
+import { db, getProjectReposForCodeSearch, tenantWhere } from "@repo/database";
 import { logger } from "@repo/logs";
 import { repoForgeFromUrl } from "../../lib/repo-forge";
 import {
@@ -317,7 +317,7 @@ export async function collectPlanningContext(input: {
 	// every mutation in this feature re-scopes to `{ id, projectId }`.
 	const scope = { projectId: input.projectId };
 
-	const [stories, documents, transcripts] = await Promise.all([
+	const [stories, documents, transcriptRows] = await Promise.all([
 		storyIds.length > 0
 			? db.userStory
 					.findMany({
@@ -348,8 +348,24 @@ export async function collectPlanningContext(input: {
 		transcriptIds.length > 0
 			? db.projectMeetingTranscript
 					.findMany({
-						where: { ...scope, id: { in: transcriptIds } },
-						select: { id: true, summary: true },
+						where: {
+							...scope,
+							id: { in: transcriptIds },
+							project: {
+								...tenantWhere(
+									input.userId,
+									input.organizationId,
+								),
+								status: "ACTIVE",
+								deletedAt: null,
+							},
+							linkedMeeting: {
+								projectId: input.projectId,
+								confidential: false,
+							},
+							contextId: { not: null },
+						},
+						select: { id: true, summary: true, contextId: true },
 					})
 					.catch((error) => {
 						failures.transcripts = errorMessage(error);
@@ -357,6 +373,56 @@ export async function collectPlanningContext(input: {
 					})
 			: Promise.resolve([]),
 	]);
+	const contextIds = transcriptRows.flatMap(
+		({ contextId }) => contextId ?? [],
+	);
+	const [contexts, sessions] =
+		contextIds.length > 0
+			? await Promise.all([
+					db.projectContext.findMany({
+						where: {
+							...scope,
+							...tenantWhere(input.userId, input.organizationId),
+							id: { in: contextIds },
+							type: "MEETING_TRANSCRIPT",
+						},
+						select: { id: true },
+					}),
+					input.organizationId
+						? db.parlumeMeetingSession.findMany({
+								where: {
+									...scope,
+									organizationId: input.organizationId,
+									transcriptContextId: { in: contextIds },
+								},
+								select: {
+									transcriptContextId: true,
+									confidential: true,
+									transcriptDeletedAt: true,
+									attendeeUserIds: true,
+								},
+							})
+						: Promise.resolve([]),
+				])
+			: [[], []];
+	const existingContexts = new Set(contexts.map(({ id }) => id));
+	const restrictedContexts = new Set(
+		sessions.flatMap((session) =>
+			session.confidential ||
+			session.transcriptDeletedAt ||
+			!session.attendeeUserIds.includes(input.userId)
+				? (session.transcriptContextId ?? [])
+				: [],
+		),
+	);
+	const transcripts = transcriptRows.filter(
+		({ summary, contextId }) =>
+			contextId &&
+			existingContexts.has(contextId) &&
+			!restrictedContexts.has(contextId) &&
+			summary?.trim() &&
+			!summary.trimStart().startsWith("## Meeting Transcript:"),
+	);
 
 	let activeRepoCount: number | null = null;
 	let bodies = new Map<string, string>();

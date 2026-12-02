@@ -13,7 +13,7 @@
  * without an anchor.
  */
 
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { KeyIcon } from "lucide-react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -36,9 +36,10 @@ vi.mock("@saas/organizations/hooks/use-organization-context", () => ({
 }));
 
 const push = vi.fn();
+const router = { push };
 vi.mock("next/navigation", () => ({
 	usePathname: () => "/app/example-org",
-	useRouter: () => ({ push }),
+	useRouter: () => router,
 }));
 
 /** Only reached by project-scoped steps; centered steps never call it. */
@@ -152,4 +153,37 @@ describe("GetStartedSpotlight — centered step CTA", () => {
 		expect(await screen.findByText(CTA)).toBeInTheDocument();
 		expect(listProjects).not.toHaveBeenCalled();
 	});
+});
+
+it("spotlights the visible search trigger when a hidden trigger shares its anchor", async () => {
+	render(
+		<>
+			<button type="button" data-onboarding-target="nav-global-search">
+				Mobile search
+			</button>
+			<button type="button" data-onboarding-target="nav-global-search">
+				Desktop search
+			</button>
+		</>,
+	);
+	const mobile = screen.getByRole("button", { name: "Mobile search" });
+	const desktop = screen.getByRole("button", { name: "Desktop search" });
+	mobile.scrollIntoView = vi.fn();
+	desktop.scrollIntoView = vi.fn();
+	vi.spyOn(desktop, "getBoundingClientRect").mockReturnValue(
+		new DOMRect(20, 40, 160, 40),
+	);
+
+	renderStep({
+		id: "show-global-search",
+		area: "welcome",
+		icon: KeyIcon,
+		target: {
+			kind: "anchor",
+			anchorId: "nav-global-search",
+			side: "bottom",
+		},
+	});
+	await waitFor(() => expect(desktop.scrollIntoView).toHaveBeenCalledOnce());
+	expect(mobile.scrollIntoView).not.toHaveBeenCalled();
 });

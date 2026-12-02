@@ -22,6 +22,7 @@ import { announceNomination } from "../lib/announce-nomination";
 import { assertNotSupersededAction } from "../lib/assert-not-superseded-action";
 import { assertWithinPromptContentLimit } from "../lib/assert-valid-template";
 import { summariseNominationChange } from "../lib/nomination-summary";
+import { promptBindingCommand } from "../lib/system-enforcement";
 import {
 	assertNominatedVersionReachable,
 	assertPromptVersionReachable,
@@ -367,14 +368,16 @@ export const nominateProcedures = {
 			);
 
 			const targetScope = nomination.targetScope;
-			const result = await approvePromptNomination({
-				nominationId: input.nominationId,
-				reviewedById: user.id,
-				targets,
-				promptVersionId: nomination.promptVersionId,
-				targetScope,
-				organizationId: nomination.organizationId,
-			});
+			const result = await promptBindingCommand(() =>
+				approvePromptNomination({
+					nominationId: input.nominationId,
+					reviewedById: user.id,
+					targets,
+					promptVersionId: nomination.promptVersionId,
+					targetScope,
+					organizationId: nomination.organizationId,
+				}),
+			);
 
 			// FR6 again: the tier's default just changed, and the people it
 			// changed for did not ask for it. Same announcement as setting one

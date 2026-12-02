@@ -1,5 +1,18 @@
 # @fabricorg/sdk-mcp
 
+## 0.4.0
+
+### Minor Changes
+
+- 30cf9a4: Add explicit System prompt enforcement with scoped organization-default cleanup and an atomic activity trail.
+
+### Patch Changes
+
+- Updated dependencies [30cf9a4]
+- Updated dependencies [30cf9a4]
+- Updated dependencies [30cf9a4]
+  - @fabricorg/sdk@0.10.0
+
 ## 0.3.0
 
 ### Minor Changes

@@ -8,10 +8,11 @@ import {
 	DialogFooter,
 	DialogHeader,
 	DialogTitle,
+	DialogTrigger,
 } from "@ui/components/dialog";
 import { formatDistanceToNowStrict } from "date-fns";
 import { HistoryIcon } from "lucide-react";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { readCandidateRefinement } from "./DraftComparison";
 
 /**
@@ -83,6 +84,7 @@ export function DraftVersions({
 }) {
 	const [openId, setOpenId] = useState<string | null>(null);
 	const [listOpen, setListOpen] = useState(false);
+	const viewTrigger = useRef<HTMLButtonElement | null>(null);
 	// One id for the component, suffixed per version below. Each card's
 	// "Version N" label is what gives its two same-named buttons their context
 	// for a screen reader, via `aria-describedby` — description rather than
@@ -112,17 +114,6 @@ export function DraftVersions({
 			    one small `v{N}` control in a toolbar, and that is the shape
 			    this asks for: out of the way until wanted, one click away when
 			    it is. */}
-			<Button
-				type="button"
-				variant="ghost"
-				size="sm"
-				className="w-fit"
-				onClick={() => setListOpen(true)}
-			>
-				<HistoryIcon className="mr-1 size-4" aria-hidden="true" />
-				{`${versions.length} versions`}
-			</Button>
-
 			<Dialog
 				open={listOpen}
 				onOpenChange={(next) => {
@@ -132,6 +123,20 @@ export function DraftVersions({
 					}
 				}}
 			>
+				<DialogTrigger asChild>
+					<Button
+						type="button"
+						variant="ghost"
+						size="sm"
+						className="w-fit"
+					>
+						<HistoryIcon
+							className="mr-1 size-4"
+							aria-hidden="true"
+						/>
+						{`${versions.length} versions`}
+					</Button>
+				</DialogTrigger>
 				{/* Wider than the default 2xl ONLY here.
 
 				    Eight runs stacked one per row read as a page that had gone
@@ -204,7 +209,11 @@ export function DraftVersions({
 											variant="ghost"
 											size="sm"
 											aria-describedby={labelId}
-											onClick={() => setOpenId(v.id)}
+											onClick={(event) => {
+												viewTrigger.current =
+													event.currentTarget;
+												setOpenId(v.id);
+											}}
 										>
 											View
 										</Button>
@@ -272,7 +281,16 @@ export function DraftVersions({
 					}
 				}}
 			>
-				<DialogContent className="max-h-[85vh] max-w-2xl overflow-y-auto">
+				<DialogContent
+					className="max-h-[85vh] max-w-2xl overflow-y-auto"
+					onCloseAutoFocus={(event) => {
+						const trigger = viewTrigger.current;
+						if (trigger?.isConnected) {
+							event.preventDefault();
+							trigger.focus();
+						}
+					}}
+				>
 					<DialogHeader>
 						<DialogTitle>Version {open?.version}</DialogTitle>
 						{/* A refinement is not an alternative draft, so the

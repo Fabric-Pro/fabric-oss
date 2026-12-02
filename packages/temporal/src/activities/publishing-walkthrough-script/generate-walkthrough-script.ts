@@ -17,14 +17,19 @@ import {
 } from "@repo/utils/publishing-restrictions";
 import { neutralizeSourceDataMarkers } from "@repo/utils/publishing-source-data-markers";
 import {
+	generatedWalkthroughScriptBodySchema,
+	isWalkthroughBlockingDecision,
 	PUBLISHING_WALKTHROUGH_SCRIPT_AGENT_KEY,
 	PUBLISHING_WALKTHROUGH_SCRIPT_FALLBACK,
 	WALKTHROUGH_SCRIPT_RULES,
 	WALKTHROUGH_SCRIPT_SCAFFOLD,
-	walkthroughScriptBodySchema,
 } from "@repo/utils/publishing-walkthrough-script";
-import { heartbeat } from "@temporalio/activity";
 import { ApplicationFailure } from "@temporalio/common";
+import {
+	currentActivityAttemptDeadline,
+	requestAbortSignal,
+	withHeartbeatTicker,
+} from "../lib/activity-liveness";
 import { buildPlanningAnalysisVariables } from "../publishing-planning/build-planning-analysis-prompt";
 import { collectPlanningContext } from "../publishing-planning/collect-planning-context";
 import {
@@ -57,6 +62,26 @@ export interface GenerateWalkthroughScriptInput {
 export async function generateWalkthroughScriptActivity(
 	input: GenerateWalkthroughScriptInput,
 ) {
+	return withHeartbeatTicker(() => generateWalkthroughScript(input), {
+		details: input.draftId,
+	});
+}
+
+async function generateWalkthroughScript(
+	input: GenerateWalkthroughScriptInput,
+) {
+	const attemptDeadline = currentActivityAttemptDeadline();
+	const abortSignal = requestAbortSignal(
+		Math.max(
+			1,
+			Math.min(
+				7.5 * 60_000,
+				(attemptDeadline?.getTime() ?? Number.POSITIVE_INFINITY) -
+					Date.now() -
+					15_000,
+			),
+		),
+	);
 	const { topicId, projectId, draftId, organizationId, actorUserId } = input;
 	await assertGenerationActorAuthorized({
 		projectId,
@@ -111,7 +136,7 @@ export async function generateWalkthroughScriptActivity(
 				contributorUserIds: effectiveContributorUserIds(topic),
 			}),
 		]);
-	heartbeat(draftId);
+	abortSignal.throwIfAborted();
 
 	const source = buildPlanningAnalysisVariables({
 		topic: { ...topic, contributors },
@@ -163,7 +188,12 @@ export async function generateWalkthroughScriptActivity(
 	let body = WALKTHROUGH_SCRIPT_SCAFFOLD;
 	let modelName: string | null = null;
 	const hasRestrictions =
-		threads.some((thread) => restrictsPostType(thread, postType)) ||
+		sourceRefs.unresolved.transcriptIds.length > 0 ||
+		threads.some(
+			(thread) =>
+				restrictsPostType(thread, postType) ||
+				isWalkthroughBlockingDecision(thread),
+		) ||
 		refusedAssetSubjects(threads).length > 0;
 	if (
 		!hasRestrictions &&
@@ -179,6 +209,19 @@ export async function generateWalkthroughScriptActivity(
 		const prompt = [
 			instructions,
 			`<<<SOURCE DATA: Reviewed context>>>\n${sourceBrief}\n<<<END SOURCE DATA>>>`,
+			`<<<SOURCE DATA: Unsettled context>>>\n${threads
+				.filter(
+					({ root }) =>
+						root.kind === "BLOCKER" &&
+						(root.status === "OPEN" ||
+							root.status === "POSSIBLY_RESOLVED"),
+				)
+				.map(({ root }) =>
+					neutralizeSourceDataMarkers(
+						root.summary ?? root.subject ?? "",
+					),
+				)
+				.join("\n")}\n<<<END SOURCE DATA>>>`,
 			WALKTHROUGH_SCRIPT_RULES,
 			approvals,
 		].join("\n\n");
@@ -195,24 +238,24 @@ export async function generateWalkthroughScriptActivity(
 		const maxOutputTokens = computeMaxOutputTokenBudget(metadata, {
 			promptChars: prompt.length,
 		});
-		const beat = setInterval(() => heartbeat(), 10_000);
-		try {
-			const result = await generateText({
-				model,
-				prompt,
-				...(maxOutputTokens === undefined ? {} : { maxOutputTokens }),
-			});
-			trackUsage();
-			const parsed = walkthroughScriptBodySchema.safeParse(result.text);
-			if (parsed.success && result.finishReason !== "length") {
-				body = parsed.data;
-			}
-			modelName = metadata?.modelString ?? null;
-		} finally {
-			clearInterval(beat);
+		const result = await generateText({
+			model,
+			prompt,
+			abortSignal,
+			...(maxOutputTokens === undefined ? {} : { maxOutputTokens }),
+		});
+		trackUsage();
+		abortSignal.throwIfAborted();
+		const parsed = generatedWalkthroughScriptBodySchema.safeParse(
+			result.text,
+		);
+		if (parsed.success && result.finishReason !== "length") {
+			body = parsed.data;
 		}
+		modelName = metadata?.modelString ?? null;
 	}
 
+	abortSignal.throwIfAborted();
 	const commit = await completeTopicDraft({
 		id: draftId,
 		projectId,
@@ -222,6 +265,7 @@ export async function generateWalkthroughScriptActivity(
 		promptSource,
 		promptId: binding?.id ?? null,
 		promptVersion: binding?.version?.version ?? null,
+		...(attemptDeadline ? { notAfter: attemptDeadline } : {}),
 	});
 	if (!commit.persisted) {
 		logDraftRefusal(`[${subject}] draft not committed`, commit.reason, {

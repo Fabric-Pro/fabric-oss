@@ -603,6 +603,13 @@ With Codex the steps are the same, except that the setup also installs the plugi
 | `fabric_create_instruction_set` | Create a named set of instructions for chosen code repositories. Needs edit rights on Coding Instructions, checked on every call |
 | `fabric_update_instruction_set` | Rename a set or replace its code repositories. The set's slug, which names its folders, never changes |
 | `fabric_delete_instruction_set` | Delete a set from Fabric. The default set cannot be deleted; a deleted set's files stay in the instructions repository |
+| `fabric_get_instruction_ai_files` | The project's newest move or copy of a code repository's AI files into an instructions repository, and a copy's last sync |
+| `fabric_preview_instruction_ai_files` | List a connected code repository's AI files as a move or copy would take them |
+| `fabric_start_instruction_ai_files` | Copy or move the chosen AI files into a new GitHub instructions repository. A copy leaves the code repository as it is; a move also opens a cleanup pull request. Needs edit rights on Coding Instructions and project settings, and the caller's stored GitHub credential; the agent asks the person first |
+| `fabric_sync_instruction_ai_files` | Sync a completed copy one way from its code repository. The code repository is the source: a copied file changed in the instructions repository is overwritten |
+| `fabric_retry_instruction_ai_files` | Run a failed move or copy again |
+| `fabric_get_instruction_ai_files_cleanup_pr` | A move's cleanup pull request, read live |
+| `fabric_merge_instruction_ai_files_cleanup_pr` | Merge a move's cleanup pull request by the number the person confirmed |
 | `fabric_semantic_search` | Semantic (RAG) search over the project's Context (documents, transcripts, notes, synced files), the same retrieval the Fabric chat answers from. Returns ranked matched passages under the project's RAG settings, each with how to read the source in full. It does not search the code index; search the code itself for that |
 
 The writing tools are held for review: the agent reports a suggestion as awaiting
@@ -909,6 +916,13 @@ These give the AI direct access to your Fabric data — no extra setup needed:
 | `fabric_create_instruction_set` | Create a named set of instructions for chosen code repositories. Needs edit rights on Coding Instructions, checked on every call |
 | `fabric_update_instruction_set` | Rename a set or replace its code repositories. The set's slug, which names its folders, never changes |
 | `fabric_delete_instruction_set` | Delete a set from Fabric. The default set cannot be deleted; a deleted set's files stay in the instructions repository |
+| `fabric_get_instruction_ai_files` | The project's newest move or copy of a code repository's AI files into an instructions repository, and a copy's last sync |
+| `fabric_preview_instruction_ai_files` | List a connected code repository's AI files as a move or copy would take them |
+| `fabric_start_instruction_ai_files` | Copy or move the chosen AI files into a new GitHub instructions repository. A copy leaves the code repository as it is; a move also opens a cleanup pull request. Needs edit rights on Coding Instructions and project settings, and the caller's stored GitHub credential; the agent asks the person first |
+| `fabric_sync_instruction_ai_files` | Sync a completed copy one way from its code repository. The code repository is the source: a copied file changed in the instructions repository is overwritten |
+| `fabric_retry_instruction_ai_files` | Run a failed move or copy again |
+| `fabric_get_instruction_ai_files_cleanup_pr` | A move's cleanup pull request, read live |
+| `fabric_merge_instruction_ai_files_cleanup_pr` | Merge a move's cleanup pull request by the number the person confirmed |
 | `fabric_semantic_search` | Semantic (RAG) search over the project's Context; ranked passages. Not the code index |
 | `fabric_memory_targets` | List a project's Living Memory write folders and where their files land |
 | `fabric_memory_read` | List the files under a Living Memory write folder, or read one file's text a page at a time; works with a coding tool's default sign-in |

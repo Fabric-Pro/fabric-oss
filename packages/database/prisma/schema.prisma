@@ -4475,6 +4475,21 @@ enum InstructionConsolidationStatus {
   FAILED
 }
 
+/// MOVE removes the files from the code repository with a cleanup pull
+/// request; COPY leaves the code repository untouched and can be synced from
+/// it one way (specs/2026-12-01-copy-ai-files).
+enum InstructionConsolidationMode {
+  MOVE
+  COPY
+}
+
+/// A one-way sync of a COPY consolidation from its code repository.
+enum InstructionConsolidationSyncStatus {
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
 enum KnowledgeTopicSummaryStatus {
   PENDING
   RUNNING
@@ -4698,6 +4713,20 @@ model InstructionConsolidation {
   /// product's own plugin skills); a later move does not offer them again.
   keptPaths             String[]                       @default([])
   error                 String?                        @db.Text
+  mode                  InstructionConsolidationMode   @default(MOVE)
+  /// The newest one-way sync of a COPY run (null until the first one).
+  syncStatus            InstructionConsolidationSyncStatus?
+  /// Bumped by every sync start: names the sync's workflow, so one start is one run.
+  syncCount             Int                            @default(0)
+  /// The code repository commit the newest completed sync read.
+  lastSyncedSourceSha   String?
+  /// The instructions repository commit it pushed; null when nothing changed.
+  lastSyncedCommitSha   String?
+  lastSyncedAt          DateTime?
+  /// Recorded files the newest completed sync changed and deleted.
+  lastSyncChanged       Int?
+  lastSyncDeleted       Int?
+  syncError             String?                        @db.Text
 
   // Tenant isolation (copied from the parent Project)
   userId         String
@@ -15274,6 +15303,9 @@ model PromptBinding {
   projectId       String?
   promptVersionId String
   isDefault       Boolean          @default(false)
+  // Explicit Catalog AGENT System enforcement; ordinary defaults never enable it.
+  // Scope/default invariants are enforced by prompt_binding_system_enforced_scope_check.
+  systemEnforced  Boolean          @default(false)
   createdAt       DateTime         @default(now())
   updatedAt       DateTime         @default(now()) @updatedAt
   promptVersion   PromptVersion    @relation(fields: [promptVersionId], references: [id], onDelete: Cascade)

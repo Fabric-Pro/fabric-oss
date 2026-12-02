@@ -329,7 +329,15 @@ function tableCellMarkdown(cell: string | undefined): string {
  * draw only Windows-1252, and anything else (`≥`, `→`) came out as wrong,
  * letter-spaced glyphs that ran past the margin or out of a table cell.
  */
-export async function renderMarkdownToPdf(content: string): Promise<Blob> {
+interface DocumentRenderOptions {
+	/** Restricts rendered imagery to verified sources and displays diagrams as code. */
+	allowedImageSources?: ReadonlySet<string>;
+}
+
+export async function renderMarkdownToPdf(
+	content: string,
+	{ allowedImageSources }: DocumentRenderOptions = {},
+): Promise<Blob> {
 	const { default: jsPDF } = await import("jspdf");
 
 	const doc = new jsPDF({
@@ -590,7 +598,7 @@ export async function renderMarkdownToPdf(content: string): Promise<Blob> {
 			drawHeading(line.slice(3), 16, 26, 24);
 		} else if (/^# /.test(line)) {
 			drawHeading(line.slice(2), 20, 30, 28);
-		} else if (line.startsWith("```mermaid")) {
+		} else if (!allowedImageSources && line.startsWith("```mermaid")) {
 			// Mermaid diagram block: render to PNG and embed
 			const mermaidLines: string[] = [];
 			i++;
@@ -666,18 +674,21 @@ export async function renderMarkdownToPdf(content: string): Promise<Blob> {
 			const widthStr = parsed?.width ?? "";
 			const caption = parsed?.caption ?? "";
 			const targetW = widthFraction(widthStr, contentWidth);
-			const added = await tryAddPdfImage(
-				doc,
-				src,
-				margin,
-				contentWidth,
-				targetW,
-				() => y,
-				(v) => {
-					y = v;
-				},
-				pageHeight,
-			);
+			const added =
+				allowedImageSources && !allowedImageSources.has(src)
+					? 0
+					: await tryAddPdfImage(
+							doc,
+							src,
+							margin,
+							contentWidth,
+							targetW,
+							() => y,
+							(v) => {
+								y = v;
+							},
+							pageHeight,
+						);
 			if (added > 0) {
 				y += added;
 			} else {
@@ -752,6 +763,7 @@ export async function renderMarkdownToPdf(content: string): Promise<Blob> {
 export async function renderMarkdownToDocx(
 	content: string,
 	_title: string,
+	{ allowedImageSources }: DocumentRenderOptions = {},
 ): Promise<Blob> {
 	const {
 		Document,
@@ -946,7 +958,7 @@ export async function renderMarkdownToDocx(
 					numbering: { reference: "default-numbering", level: 0 },
 				}),
 			);
-		} else if (line.startsWith("```mermaid")) {
+		} else if (!allowedImageSources && line.startsWith("```mermaid")) {
 			// Mermaid diagram: render to PNG and embed as image
 			const mermaidLines: string[] = [];
 			i++;
@@ -1040,7 +1052,10 @@ export async function renderMarkdownToDocx(
 			const caption = parsed?.caption ?? "";
 			const docxMaxW = 576; // ~6 inches at 96dpi
 			const targetW = widthFraction(widthStr, docxMaxW);
-			const imgData = await tryLoadImageBytes(src);
+			const imgData =
+				allowedImageSources && !allowedImageSources.has(src)
+					? null
+					: await tryLoadImageBytes(src);
 			if (imgData) {
 				const aspect = imgData.width / imgData.height;
 				const w = targetW;

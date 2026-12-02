@@ -6,7 +6,7 @@
  */
 
 import type { FabricPrompt } from "@fabricorg/sdk";
-import { Command, Option } from "commander";
+import { Command, InvalidArgumentError, Option } from "commander";
 import { getClient } from "../../lib/client.js";
 import { resolveContext } from "../../lib/context.js";
 import {
@@ -279,5 +279,83 @@ export function buildPromptsCommand(): Command {
 			},
 		);
 
+	const enforcement = prompts
+		.command("system-enforcement")
+		.description(
+			"Inspect or change one System default's enforcement (platform admins only)",
+		);
+	enforcement.command("list").action(async () => {
+		try {
+			printOutput(await getClient().prompts.listSystemEnforcement(), {
+				format: "json",
+			});
+		} catch (error) {
+			printError(
+				error instanceof Error ? error.message : String(error),
+				1,
+			);
+		}
+	});
+	enforcement
+		.command("set <binding-id>")
+		.requiredOption("--version <id>", "Expected current prompt version ID")
+		.requiredOption(
+			"--updated-at <timestamp>",
+			"Expected current binding timestamp",
+		)
+		.addOption(
+			new Option("--state <state>", "Enforcement state")
+				.choices(["enabled", "disabled"])
+				.makeOptionMandatory(),
+		)
+		.requiredOption(
+			"--confirm",
+			"Confirm matching org-wide defaults across organizations may be cleared",
+		)
+		.option(
+			"--expected-cleared <count>",
+			"Refuse if the matching org-wide default count differs",
+			(value: string) => {
+				const count = Number(value);
+				if (!/^\d+$/.test(value) || !Number.isSafeInteger(count)) {
+					throw new InvalidArgumentError(
+						"Expected a nonnegative integer.",
+					);
+				}
+				return count;
+			},
+		)
+		.action(
+			async (
+				bindingId: string,
+				opts: {
+					version: string;
+					updatedAt: string;
+					state: string;
+					confirm: boolean;
+					expectedCleared?: number;
+				},
+			) => {
+				try {
+					printOutput(
+						await getClient().prompts.setSystemEnforcement({
+							bindingId,
+							expectedPromptVersionId: opts.version,
+							expectedUpdatedAt: opts.updatedAt,
+							enabled: opts.state === "enabled",
+							confirm: true,
+							expectedClearedOrganizationBindings:
+								opts.expectedCleared,
+						}),
+						{ format: "json" },
+					);
+				} catch (error) {
+					printError(
+						error instanceof Error ? error.message : String(error),
+						1,
+					);
+				}
+			},
+		);
 	return prompts;
 }

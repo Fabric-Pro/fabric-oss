@@ -252,6 +252,33 @@ Verwenden Sie einen persönlichen API-Schlüssel mit `prompts:write`. Die Aktion
 
 Die Antwort enthält für jeden Bereich die Anzahl der zurückgesetzten Standards.
 
+### Explizite Durchsetzung des System-Standards
+
+Ein Plattformadministrator kann in **Prompts → Catalog** beim aktuellen System-Standard **Enforce System default** wählen. Die Bestätigung benennt die genaue Aktion und den organisationsübergreifenden Umfang. Normales Speichern, Bearbeiten, Initialisieren oder Auflösen eines System-Standards aktiviert die Durchsetzung nicht und löst keine Bereinigung aus.
+
+Die Aktivierung entfernt nur aktive organisationsweite Standardzuordnungen für dieselbe Agent-Aktion im Katalog, Dokumenttyp und Feature-Art, wenn sie auf diesen System-Prompt oder einen davon abstammenden Fork verweisen. Andere Versionen desselben Prompts zählen ebenfalls. Andere Bindungszieltypen werden von diesem Vorgang nicht unterstützt. Andere Prompts, Aktionen und Arten sowie persönliche und projektbezogene Standards bleiben unverändert. Die bestehende Rangfolge bleibt erhalten; manuelle Auswahl, persönliche Standards und Projektstandards können weiterhin Vorrang haben. Gespeicherte Prompts, Versionen und deaktivierte Zuordnungen bleiben erhalten.
+
+Im Audit Log jeder betroffenen Organisation erscheint **Prompts · System enforcement · Organization override cleared**, mit der Ursache `enforced_system_prompt_supersedes_organization_override`. Bereinigung und Protokolleinträge werden gemeinsam gespeichert. Passende Organisationsstandards können während der Durchsetzung nicht erneut aktiviert werden. **Disable enforcement** hebt diese Einschränkung auf, stellt entfernte Standards aber nicht automatisch wieder her. Vor dem Ändern, Entfernen oder Löschen der durchgesetzten Systemzuordnung muss die Durchsetzung deaktiviert werden. Inhaltsänderungen am selben System-Prompt behalten den Zustand bei.
+
+Plattformadministratoren können mit einem persönlichen API-Schlüssel und `prompts:read` über `GET /api/v1/prompts/bind/system-enforcement` aktuelle Zuordnungen lesen. `POST` auf dieselbe Route benötigt `prompts:write`. Organisationsschlüssel und delegierte OAuth-Anmeldedaten unterstützen diesen Plattformvorgang nicht. Die aktuelle Plattformrolle und gegebenenfalls die Mitgliedschaft in der Betreiberorganisation werden geprüft.
+
+```json
+{
+  "bindingId": "example-system-binding",
+  "expectedPromptVersionId": "example-version",
+  "expectedUpdatedAt": "2026-11-30T12:00:00.000Z",
+  "enabled": true,
+  "confirm": true,
+  "expectedClearedOrganizationBindings": 1
+}
+```
+
+IDs und Zeitstempel stammen aus dem aktuellen Leseergebnis. Veraltete Werte oder eine abweichende optionale Anzahl führen zu `409`, ohne etwas zu ändern. Zum Deaktivieren `enabled: false` mit aktuellen Werten senden. Wiederholte Anfragen erzeugen keine doppelten Bereinigungseinträge.
+
+- **SDK** — `fabric.prompts.listSystemEnforcement()` und `fabric.prompts.setSystemEnforcement(input)`.
+- **CLI** — `fabric prompts system-enforcement list`, danach `fabric prompts system-enforcement set example-system-binding --version example-version --updated-at 2026-11-30T12:00:00.000Z --state enabled --confirm --expected-cleared 1`. Zum Deaktivieren `--state disabled` mit aktuellen Werten verwenden.
+- **MCP** — `fabric_list_system_prompt_enforcement` und `fabric_set_system_prompt_enforcement` über `fabric mcp serve`, mit denselben Feldern. Das gehostete MCP-Gateway bietet diesen Plattformvorgang nicht an.
+
 ## Versionierung
 
 Jeder Prompt führt einen Versionsverlauf.

@@ -1376,7 +1376,7 @@ export const AUDIT_ACTIONS: AuditActionEntry[] = [
 		labelKey:
 			"settings.auditLog.actions.project.instructions.consolidation_started",
 		description:
-			"Created a separate instructions repository for a project and started moving the AI tool files of its code repository there: one commit on the new repository, Coding Instructions read from it, and a pull request removing the files from the code repository. The resource names the new repository; `metadata.sourceRepository` names the code repository and `metadata.fileCount` how many files. Never a file path or file content.",
+			"Created a separate instructions repository for a project and started moving or copying the AI tool files of its code repository there: one commit on the new repository and Coding Instructions read from it. A move (`metadata.mode` MOVE) also opens a pull request removing the files from the code repository; a copy (COPY) leaves the code repository untouched. The resource names the new repository; `metadata.sourceRepository` names the code repository and `metadata.fileCount` how many files. Never a file path or file content.",
 	},
 	{
 		key: "project.instructions.consolidation_cleanup_merged",
@@ -1385,6 +1385,22 @@ export const AUDIT_ACTIONS: AuditActionEntry[] = [
 			"settings.auditLog.actions.project.instructions.consolidation_cleanup_merged",
 		description:
 			"Merged, from Fabric and after a confirmation, the pull request that removes the AI tool files from a project's code repository once they moved to its instructions repository. The resource names the code repository; `metadata.pullRequest` is the pull request number, `metadata.mergeMethod` how it merged and `metadata.fileCount` how many files it removes. Never a file path, file content or a token.",
+	},
+	{
+		key: "project.instructions.consolidation_retried",
+		categoryId: "project",
+		labelKey:
+			"settings.auditLog.actions.project.instructions.consolidation_retried",
+		description:
+			"Started a failed move or copy of a code repository's AI tool files again, on the instructions repository it already created. The resource names that repository; `metadata.mode` is MOVE or COPY. Never a file path or file content.",
+	},
+	{
+		key: "project.instructions.consolidation_synced",
+		categoryId: "project",
+		labelKey:
+			"settings.auditLog.actions.project.instructions.consolidation_synced",
+		description:
+			"Started a one-way sync of copied AI tool files from a project's code repository into its instructions repository: the copied files are updated or removed there in one commit, and the code repository is only read. The resource names the instructions repository; `metadata.syncNumber` counts the copy's syncs and `metadata.fileCount` how many files the copy tracks. Never a file path or file content.",
 	},
 	{
 		key: "project.instructions_access.granted",

@@ -11,6 +11,7 @@ import {
 import { CopilotChatSessionProvider } from "@saas/shared/components/copilot/CopilotChatSessionProvider";
 import { useCopilotErrorHandler } from "@saas/shared/components/copilot/use-copilot-error-handler";
 import { useFullscreen } from "@saas/shared/contexts/FullscreenContext";
+import { shellDockOffsetClass } from "@saas/shared/lib/shell-layout";
 import { orpcClient } from "@shared/lib/orpc-client";
 import { orpc } from "@shared/lib/orpc-query-utils";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -52,7 +53,7 @@ export function PromptEnhancePage({ promptId, organizationId }: Props) {
 	// under the sidebar on the left and under the panel on the right, hiding the
 	// title and the inline reason Save is disabled. See
 	// docs/solutions/ui-bugs/copilotkit-sidebar-editor-overlap.md.
-	const { setIsFullscreen } = useFullscreen();
+	const { setIsFullscreen, isRailExpanded } = useFullscreen();
 	useEffect(() => {
 		setIsFullscreen(true);
 		return () => setIsFullscreen(false);
@@ -198,7 +199,7 @@ export function PromptEnhancePage({ promptId, organizationId }: Props) {
 
 	return (
 		<div
-			className={`fixed inset-y-0 left-0 right-0 md:left-[72px] bg-background flex flex-col transition-[right] duration-300 ${
+			className={`fixed inset-y-0 left-0 right-0 ${shellDockOffsetClass(!isRailExpanded)} bg-background flex flex-col transition-[left,right] duration-300 ${
 				isAiSidebarExpanded ? AI_SIDEBAR_CONTENT_SHIFT_CLASS : ""
 			}`}
 		>

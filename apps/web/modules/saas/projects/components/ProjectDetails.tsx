@@ -1673,6 +1673,11 @@ function ProjectDetailsTabs({ projectId, organizationSlug }: Props) {
 									<ContextMeetingPlaceholders
 										projectId={projectId}
 										organizationId={organizationId ?? null}
+										project={
+											canManageMeetingSources
+												? project
+												: undefined
+										}
 									/>
 								}
 								documentFolders={

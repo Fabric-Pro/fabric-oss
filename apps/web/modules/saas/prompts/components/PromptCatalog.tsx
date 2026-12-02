@@ -24,6 +24,7 @@ import { useOfferedPromptActions } from "../hooks/use-offered-prompt-actions";
 import { ActionPromptList } from "./ActionPromptList";
 import { LoadFailure } from "./LoadFailure";
 import { PromptDefaultBadge } from "./PromptDefaultBadge";
+import { SystemPromptEnforcementControl } from "./SystemPromptEnforcementControl";
 
 /**
  * Browse prompts by the action they are for, rather than by their name.
@@ -49,6 +50,9 @@ type CatalogEntry = {
 	storyKind: "FEATURE" | "BUG" | "INITIATIVE" | null;
 	effectiveScope: "SYSTEM" | "ORG" | "USER" | null;
 	prompts: Array<{
+		bindingId?: string;
+		bindingUpdatedAt?: Date | string;
+		systemEnforced?: boolean;
 		promptId: string;
 		promptName: string;
 		/** The prompt's own tier, beside the binding's `scope` below. */
@@ -80,8 +84,9 @@ type RowAction = Pick<
  * The action list is static, so a binding written at a slot that has since
  * been retired or moved — the Feature Clean Spec default used to be saved at
  * DRAFT before it moved to CLEAN_SPEC, where the runtime reads it — has no row
- * to clear it from. Only a tier's live override qualifies: a SYSTEM binding is
- * Fabric's own, and a cleared one is already nobody's default.
+ * to clear it from. Live overrides remain reviewable. Platform administrators
+ * also retain System rows for management, and everyone can see an enforced
+ * System row after its last organization override has been cleared.
  *
  * The listed set is per render: an action the Proposal artifact supersedes is
  * listed while the gate is off and lands here while it is on, labelled from
@@ -91,12 +96,21 @@ function unlistedOverrides(
 	entries: Iterable<[string, CatalogEntry]>,
 	listedIds: ReadonlySet<string>,
 	isSuperseded: (targetKey: string, documentType: string) => boolean,
+	canManageSystemEnforcement: boolean,
 ) {
 	const rows: RowAction[] = [];
 	for (const [id, entry] of entries) {
+		const system = entry.prompts.find(
+			(p) => p.scope === "SYSTEM" && p.isDefault,
+		);
+		const hasOverride = entry.prompts.some(
+			(p) => p.scope !== "SYSTEM" && p.isDefault,
+		);
 		if (
 			listedIds.has(id) ||
-			!entry.prompts.some((p) => p.scope !== "SYSTEM" && p.isDefault)
+			(!hasOverride &&
+				!system?.systemEnforced &&
+				!(canManageSystemEnforcement && system))
 		) {
 			continue;
 		}
@@ -204,8 +218,9 @@ export function PromptCatalog() {
 				bindingsByAction,
 				offered.actionIds,
 				offered.isSuperseded,
+				data?.canManageSystemEnforcement === true,
 			).filter((a) => !query || a.label.toLowerCase().includes(query)),
-		[bindingsByAction, query, offered],
+		[bindingsByAction, query, offered, data?.canManageSystemEnforcement],
 	);
 
 	const byFeatureType = useMemo(() => {
@@ -307,6 +322,10 @@ export function PromptCatalog() {
 									{actions.map((action) => (
 										<li key={action.id}>
 											<ActionRow
+												canManageSystemEnforcement={
+													data?.canManageSystemEnforcement ===
+													true
+												}
 												action={action}
 												entry={bindingsByAction.get(
 													action.id,
@@ -346,13 +365,17 @@ export function PromptCatalog() {
 						No longer listed
 					</p>
 					<p className="text-muted-foreground text-sm">
-						Overrides saved for actions Fabric no longer lists here.
-						They may no longer take effect; clear them to tidy up.
+						Actions Fabric no longer lists here. Review existing
+						defaults and clear overrides that no longer apply.
 					</p>
 					<ul className="space-y-2">
 						{unlisted.map((action) => (
 							<li key={action.id}>
 								<ActionRow
+									canManageSystemEnforcement={
+										data?.canManageSystemEnforcement ===
+										true
+									}
 									action={action}
 									entry={bindingsByAction.get(action.id)}
 									basePath={basePath}
@@ -379,6 +402,7 @@ export function PromptCatalog() {
 }
 
 function ActionRow({
+	canManageSystemEnforcement,
 	action,
 	entry,
 	basePath,
@@ -389,6 +413,7 @@ function ActionRow({
 	allowSwitching = true,
 	note,
 }: {
+	canManageSystemEnforcement: boolean;
 	action: RowAction;
 	entry?: CatalogEntry;
 	basePath: string;
@@ -401,6 +426,9 @@ function ActionRow({
 	note?: string;
 }) {
 	const effective = entry?.prompts.find((p) => p.isEffective);
+	const system = entry?.prompts.find(
+		(p) => p.scope === "SYSTEM" && p.isDefault,
+	);
 	const others = (entry?.prompts.length ?? 0) - (effective ? 1 : 0);
 	const showDefaultDetails =
 		allowSwitching && effective?.scope === "ORG" && !effective.projectId;
@@ -523,6 +551,20 @@ function ActionRow({
 						isDefault={Boolean(effective)}
 						isBound={Boolean(entry?.prompts.length)}
 						defaultScope={entry?.effectiveScope ?? null}
+					/>
+				)}
+
+				{system?.bindingId && system.bindingUpdatedAt && (
+					<SystemPromptEnforcementControl
+						actionLabel={action.label}
+						binding={{
+							bindingId: system.bindingId,
+							bindingUpdatedAt: system.bindingUpdatedAt,
+							promptVersionId: system.promptVersionId,
+							systemEnforced: system.systemEnforced === true,
+						}}
+						canManage={canManageSystemEnforcement}
+						onChanged={onChanged}
 					/>
 				)}
 

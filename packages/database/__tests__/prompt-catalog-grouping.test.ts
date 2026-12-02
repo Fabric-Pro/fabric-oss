@@ -27,6 +27,9 @@ const row = (
 ) => {
 	seq += 1;
 	return {
+		bindingId: `binding-${seq}`,
+		bindingUpdatedAt: new Date("2026-11-30T12:00:00.000Z"),
+		systemEnforced: false,
 		targetKey: overrides.targetKey ?? "test_case_drafter",
 		documentType: overrides.documentType ?? "GENERAL",
 		storyKind: (overrides.storyKind ?? null) as any,

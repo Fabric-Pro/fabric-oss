@@ -16,6 +16,7 @@ export * from "./prisma/queries/lib/owner-scoped-schedule";
 // Report instance scheduling (pure: normalization + next-run math)
 export * from "./prisma/queries/lib/report-schedule";
 export * from "./prisma/queries/platform-admin";
+export * from "./prisma/queries/prompt-enforcement";
 export * from "./prisma/queries/projects/knowledge-search";
 export * from "./prisma/queries/projects/remote-agent-servers";
 // Code index cancel marker (pure: shared by the cancel writer and the list)

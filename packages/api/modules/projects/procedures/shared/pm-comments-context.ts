@@ -6,6 +6,7 @@ import {
 import { logger } from "@repo/logs";
 import type { ContextItem } from "@repo/temporal";
 import { pmServerKeyToDetectedType } from "@repo/utils";
+import { buildExternalPmTarget } from "@repo/utils/pm-target";
 import { resolveProjectPmConfig } from "../../lib/gitlab-pm-source";
 
 /** Common structural comment shape (matches `PmComment` / `GitLabPMComment`). */
@@ -40,21 +41,39 @@ const TOOL_LABELS: Record<string, string> = {
 	trello: "Trello",
 };
 
+interface StoryPmCommentsInput {
+	projectId: string;
+	story: { externalId: string | null; externalUrl?: string | null };
+	userId: string;
+	organizationId?: string;
+}
+
+interface StoryPmCommentSource {
+	comments: PmCommentLike[];
+	toolLabel: string;
+	linkOrId: string;
+}
+
 /**
  * Resolve the project's PM connection, fetch the linked ticket's comments, and
  * return them as `PM_COMMENT` context items. Supplemental + non-blocking:
  * returns `[]` on any miss (no link, no capability, fetch failure).
  */
-export async function fetchStoryPmComments(args: {
-	projectId: string;
-	story: { externalId: string | null; externalUrl?: string | null };
-	userId: string;
-	organizationId?: string;
-}): Promise<ContextItem[]> {
+export async function fetchStoryPmComments(
+	args: StoryPmCommentsInput,
+): Promise<ContextItem[]> {
+	const source = await readStoryPmCommentSource(args);
+	return source ? pmCommentsToContextItems(source.comments, source) : [];
+}
+
+export async function readStoryPmCommentSource(
+	args: StoryPmCommentsInput,
+	expectedTarget?: string,
+): Promise<StoryPmCommentSource | null> {
 	const { projectId, story, userId } = args;
 	const externalId = story.externalId;
 	if (!externalId) {
-		return [];
+		return null;
 	}
 
 	try {
@@ -70,7 +89,13 @@ export async function fetchStoryPmComments(args: {
 			},
 		});
 		if (!project || !project.projectManagementContainerId) {
-			return [];
+			return null;
+		}
+		if (
+			expectedTarget &&
+			project.organizationId !== (args.organizationId ?? null)
+		) {
+			return null;
 		}
 
 		const additionalContext =
@@ -100,10 +125,29 @@ export async function fetchStoryPmComments(args: {
 		const detectedFromKey =
 			pmServerKeyToDetectedType(serverKey) ?? undefined;
 		const linkOrId = story.externalUrl ?? externalId;
+		const matchesTarget = (
+			pmTool: string | undefined,
+			config?: NonNullable<
+				Parameters<typeof buildExternalPmTarget>[0]["config"]
+			> & {
+				mcpServerId: string;
+			},
+		) =>
+			!expectedTarget ||
+			buildExternalPmTarget({
+				mcpServerId: config?.mcpServerId ?? sid,
+				pmTool,
+				config,
+				containerId: project.projectManagementContainerId,
+				additionalContext,
+			}) === expectedTarget;
 
 		// GitHub Projects: issue comments through the caller's own GitHub
 		// connection (drafts have none). Never MCP.
 		if (detectedFromKey === "github") {
+			if (!matchesTarget(detectedFromKey)) {
+				return null;
+			}
 			const { getGitHubWorkflowCredential } = await import(
 				"@repo/integrations/github"
 			);
@@ -116,7 +160,7 @@ export async function fetchStoryPmComments(args: {
 				project.organizationId ?? undefined,
 			);
 			if (!credential) {
-				return [];
+				return null;
 			}
 			const comments = await getGitHubIssueCommentsForPM({
 				source: {
@@ -128,14 +172,18 @@ export async function fetchStoryPmComments(args: {
 				},
 				externalId,
 			});
-			return pmCommentsToContextItems(comments, {
+			return {
+				comments,
 				toolLabel: TOOL_LABELS.github,
 				linkOrId,
-			});
+			};
 		}
 
 		// GitLab: REST Notes path (no MCP comments tool, no RAG coverage).
 		if (detectedFromKey === "gitlab") {
+			if (!matchesTarget(detectedFromKey)) {
+				return null;
+			}
 			const { resolveGitLabPMSource, getGitLabIssueNotesForPM } =
 				await import("@repo/integrations/gitlab");
 			// A connection on another GitLab instance than the container's
@@ -147,7 +195,7 @@ export async function fetchStoryPmComments(args: {
 				pmAdditionalContext: project.projectManagementAdditionalContext,
 			});
 			if (!source) {
-				return [];
+				return null;
 			}
 			const comments = await getGitLabIssueNotesForPM({
 				source,
@@ -156,10 +204,11 @@ export async function fetchStoryPmComments(args: {
 				userId,
 				organizationId: project.organizationId,
 			});
-			return pmCommentsToContextItems(comments, {
+			return {
+				comments,
 				toolLabel: TOOL_LABELS.gitlab,
 				linkOrId,
-			});
+			};
 		}
 
 		// Generic MCP path.
@@ -171,7 +220,7 @@ export async function fetchStoryPmComments(args: {
 			organizationId: project.organizationId || undefined,
 		});
 		if (!userMcpConfig || !userMcpConfig.enabled) {
-			return [];
+			return null;
 		}
 
 		const { discoverPMToolCapabilities, fetchPmComments } = await import(
@@ -182,8 +231,14 @@ export async function fetchStoryPmComments(args: {
 			userId,
 			organizationId: project.organizationId || undefined,
 		});
-		if (!capabilities?.taskComments) {
-			return [];
+		if (
+			!capabilities?.taskComments ||
+			!matchesTarget(
+				capabilities.detectedType ?? detectedFromKey,
+				userMcpConfig,
+			)
+		) {
+			return null;
 		}
 
 		const comments = await fetchPmComments({
@@ -200,13 +255,13 @@ export async function fetchStoryPmComments(args: {
 		const toolLabel =
 			TOOL_LABELS[capabilities.detectedType ?? detectedFromKey ?? ""] ??
 			"PM tool";
-		return pmCommentsToContextItems(comments, { toolLabel, linkOrId });
+		return { comments, toolLabel, linkOrId };
 	} catch (error) {
-		logger.warn("[UpdateWithContext] PM comment fetch failed; skipping", {
+		logger.warn("PM comment fetch failed; skipping", {
 			projectId,
 			externalId,
 			err: error instanceof Error ? error.message : String(error),
 		});
-		return [];
+		return null;
 	}
 }

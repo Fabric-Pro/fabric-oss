@@ -317,7 +317,7 @@ export default function FabricAIPage({
 	// Full-screen chat: the rail folds to its icon strip, the breadcrumb bar
 	// goes, and the chat takes the viewport. Esc or the same button brings
 	// it back. Reset on unmount so other pages never inherit it.
-	const { isFullscreen, setIsFullscreen } = useFullscreen();
+	const { isFullscreen, setIsFullscreen, isRailExpanded } = useFullscreen();
 	const toggleFullscreen = useCallback(
 		() => setIsFullscreen(!isFullscreen),
 		[isFullscreen, setIsFullscreen],
@@ -967,8 +967,9 @@ export default function FabricAIPage({
 			className={cn(
 				"fixed inset-y-0 right-0 top-16 left-0 md:top-0",
 				// The page pins itself to the viewport, so it has to step
-				// past the rail itself: 232px expanded, 72px collapsed.
-				isFullscreen || sidebarCollapsed
+				// past the rail itself: 232px expanded, 72px collapsed. In
+				// fullscreen the rail is collapsed unless its edge handle opened it.
+				(isFullscreen ? !isRailExpanded : sidebarCollapsed)
 					? "md:left-[72px]"
 					: "md:left-[232px]",
 				"bg-background",

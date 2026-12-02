@@ -4,8 +4,10 @@
  * "Move AI files out of the code repository" (specs/2026-10-21-ai-artifacts-hub
  * §5.2, P4). Fabric scans a connected code repository for AI tool files,
  * creates a separate instructions repository, copies the files there in the
- * canonical layout, reads Coding Instructions from it, and opens a pull
- * request removing the files from the code repository.
+ * canonical layout and reads Coding Instructions from it. A move also opens a
+ * pull request removing the files from the code repository; a copy leaves the
+ * code repository as it is and offers a one-way sync from it
+ * (specs/2026-12-01-copy-ai-files).
  *
  * The panel shows the newest run (polled while it runs) and opens the dialog:
  * pick the code repository, review the scanned files, name the new
@@ -82,10 +84,16 @@ export function ConsolidationPanel({
 			{ input: { projectId } },
 		),
 		refetchInterval: (query) =>
-			query.state.data?.run?.status === "RUNNING" ? 3000 : false,
+			query.state.data?.run?.status === "RUNNING" ||
+			query.state.data?.run?.sync?.status === "RUNNING"
+				? 3000
+				: false,
 	});
 	const retry = useMutation(
 		orpc.projects.instructions.repositorySync.retryConsolidation.mutationOptions(),
+	);
+	const syncCopy = useMutation(
+		orpc.projects.instructions.repositorySync.syncConsolidation.mutationOptions(),
 	);
 	const sync = useQuery(
 		orpc.projects.instructions.repositorySync.get.queryOptions({
@@ -128,12 +136,15 @@ export function ConsolidationPanel({
 			<div className="flex flex-wrap items-center justify-between gap-2">
 				<div className="flex flex-col gap-0.5">
 					<p className="font-medium text-sm">
-						Keep AI files out of the code repository
+						Bring the code repository's AI files into Coding
+						Instructions
 					</p>
 					<p className="text-muted-foreground text-xs">
-						Fabric moves the code repository's AI tool files into a
-						separate instructions repository and delivers them to
-						coding tools through its plugin and MCP server.
+						Fabric copies or moves the code repository's AI tool
+						files into a separate instructions repository and
+						delivers them to coding tools through its plugin and MCP
+						server. A copy leaves the code repository as it is and
+						can be synced from it.
 					</p>
 				</div>
 				{canEdit && run?.status !== "RUNNING" ? (
@@ -145,7 +156,7 @@ export function ConsolidationPanel({
 						disabled={integrations.length === 0}
 						onClick={() => setOpen(true)}
 					>
-						Move AI files out
+						Copy or move AI files
 					</Button>
 				) : null}
 			</div>
@@ -155,6 +166,31 @@ export function ConsolidationPanel({
 				</p>
 			) : null}
 			{run ? <RunStatus run={run} /> : null}
+			{run?.mode === "COPY" && run.status === "COMPLETED" ? (
+				<CopySync
+					sync={run.sync}
+					canEdit={canEdit === true}
+					pending={syncCopy.isPending}
+					onSync={() =>
+						syncCopy.mutate(
+							{ projectId },
+							{
+								onSuccess: () =>
+									void queryClient.invalidateQueries({
+										queryKey:
+											orpc.projects.instructions.repositorySync.key(),
+									}),
+								onError: (error) =>
+									toast.error(
+										error instanceof Error
+											? error.message
+											: "The sync could not start.",
+									),
+							},
+						)
+					}
+				/>
+			) : null}
 			{run?.status === "COMPLETED" && run.cleanupPullRequestUrl ? (
 				<CleanupPullRequest
 					projectId={projectId}
@@ -209,7 +245,18 @@ export function ConsolidationPanel({
 	);
 }
 
+type SyncView = {
+	status: "RUNNING" | "COMPLETED" | "FAILED";
+	sourceCommitSha: string | null;
+	commitSha: string | null;
+	changed: number | null;
+	deleted: number | null;
+	at: Date | string | null;
+	error: string | null;
+};
+
 type RunView = {
+	mode: "MOVE" | "COPY";
 	status: "RUNNING" | "COMPLETED" | "FAILED";
 	step: string;
 	fileCount: number;
@@ -231,9 +278,14 @@ function RunStatus({ run }: { run: RunView }) {
 						{STEP_LABELS[run.step] ?? run.step}
 					</Badge>
 				) : run.status === "COMPLETED" ? (
-					<Badge status="success">Moved {run.fileCount} files</Badge>
+					<Badge status="success">
+						{run.mode === "COPY" ? "Copied" : "Moved"}{" "}
+						{run.fileCount} files
+					</Badge>
 				) : (
-					<Badge status="error">Move failed</Badge>
+					<Badge status="error">
+						{run.mode === "COPY" ? "Copy failed" : "Move failed"}
+					</Badge>
 				)}
 				{run.targetRepositoryUrl ? (
 					<a
@@ -278,6 +330,74 @@ function RunStatus({ run }: { run: RunView }) {
 
 const NEXT_STEP =
 	"Connect your coding tool to Fabric (the Coding Instructions plugin) to keep working with the instructions.";
+
+/**
+ * A completed copy's one-way sync from its code repository: the last result
+ * and the button. The code repository is the source: a copied file changed
+ * in the instructions repository is overwritten by the next sync, which the
+ * note says before anyone presses it.
+ */
+function CopySync({
+	sync,
+	canEdit,
+	pending,
+	onSync,
+}: {
+	sync: SyncView | null;
+	canEdit: boolean;
+	pending: boolean;
+	onSync: () => void;
+}) {
+	const running = sync?.status === "RUNNING";
+	return (
+		<div className="flex flex-col gap-1 text-sm" aria-live="polite">
+			<div className="flex flex-wrap items-center gap-2">
+				{running ? (
+					<Badge status="info">
+						<Loader2Icon
+							className="mr-1 size-3 motion-safe:animate-spin"
+							aria-hidden="true"
+						/>
+						Syncing from the code repository
+					</Badge>
+				) : sync?.status === "COMPLETED" ? (
+					<span className="text-muted-foreground text-xs">
+						{sync.commitSha
+							? `Last sync: ${sync.changed ?? 0} changed, ${sync.deleted ?? 0} removed`
+							: "Last sync: already up to date"}
+						{sync.at
+							? ` · ${new Date(sync.at).toLocaleString()}`
+							: ""}
+					</span>
+				) : null}
+				{canEdit ? (
+					<Button
+						size="sm"
+						variant="outline"
+						disabled={pending || running}
+						onClick={onSync}
+					>
+						Sync from the code repository
+					</Button>
+				) : null}
+			</div>
+			{sync?.status === "FAILED" && sync.error ? (
+				<p role="alert" className="text-destructive text-xs">
+					{sync.error}
+				</p>
+			) : null}
+			{canEdit ? (
+				<p className="text-muted-foreground text-xs">
+					One way only: the copied files are updated from the code
+					repository's default branch, and a file removed there is
+					removed here. Changes made to those files in the
+					instructions repository are overwritten. The code repository
+					is never changed.
+				</p>
+			) : null}
+		</div>
+	);
+}
 
 /**
  * The cleanup pull request, read live from the code repository: merge it
@@ -540,7 +660,7 @@ function ConsolidationDialog({
 		}
 	}
 
-	async function submit() {
+	async function submit(mode: "COPY" | "MOVE") {
 		if (!selected) {
 			return;
 		}
@@ -548,6 +668,7 @@ function ConsolidationDialog({
 		try {
 			await start.mutateAsync({
 				projectId,
+				mode,
 				repositoryIntegrationId: integrationId,
 				repository: {
 					owner: owner.trim() === "" ? null : owner.trim(),
@@ -561,7 +682,11 @@ function ConsolidationDialog({
 			setProblem(errorMessage(error));
 			return;
 		}
-		toast.success("Moving the AI files. This takes a minute.");
+		toast.success(
+			mode === "COPY"
+				? "Copying the AI files. This takes a minute."
+				: "Moving the AI files. This takes a minute.",
+		);
 		onStarted();
 		onOpenChange(false);
 	}
@@ -608,15 +733,15 @@ function ConsolidationDialog({
 		>
 			<DialogContent className="max-h-[90vh] max-w-2xl grid-cols-[minmax(0,1fr)] overflow-y-auto">
 				<DialogHeader>
-					<DialogTitle>
-						Move AI files out of the code repository
-					</DialogTitle>
+					<DialogTitle>Copy or move AI files</DialogTitle>
 					<DialogDescription>
 						Fabric creates a separate GitHub repository for the AI
-						instructions, copies the selected files there, reads
-						Coding Instructions from it, and opens a pull request
-						that removes them from the code repository. Nothing is
-						removed until you merge that pull request.
+						instructions, copies the selected files there and reads
+						Coding Instructions from it. <strong>Copy</strong>{" "}
+						leaves the code repository as it is; you can sync the
+						copy from it later. <strong>Move</strong> also opens a
+						pull request that removes the files from the code
+						repository; nothing is removed until you merge it.
 					</DialogDescription>
 				</DialogHeader>
 				<div className="flex flex-col gap-4">
@@ -671,7 +796,7 @@ function ConsolidationDialog({
 									aria-describedby={`${id}-development-hint`}
 								>
 									<legend className="mb-1 font-medium text-sm">
-										Development instructions (move) ·{" "}
+										Development instructions ·{" "}
 										{countSelected(
 											development.flatMap(
 												([, list]) => list,
@@ -684,8 +809,8 @@ function ConsolidationDialog({
 										className="text-muted-foreground text-xs"
 									>
 										Instructions for working on this
-										repository. They move to the
-										instructions repository.
+										repository. They go to the instructions
+										repository.
 									</p>
 									{development.map(([target, list]) => (
 										<div
@@ -822,8 +947,16 @@ function ConsolidationDialog({
 					</Button>
 					<Button
 						type="button"
+						variant="outline"
 						disabled={pending || blocked}
-						onClick={() => void submit()}
+						onClick={() => void submit("MOVE")}
+					>
+						Move {chosen} {chosen === 1 ? "file" : "files"}
+					</Button>
+					<Button
+						type="button"
+						disabled={pending || blocked}
+						onClick={() => void submit("COPY")}
 					>
 						{start.isPending ? (
 							<Loader2Icon
@@ -831,7 +964,7 @@ function ConsolidationDialog({
 								aria-hidden="true"
 							/>
 						) : null}
-						Move {chosen} {chosen === 1 ? "file" : "files"}
+						Copy {chosen} {chosen === 1 ? "file" : "files"}
 					</Button>
 				</DialogFooter>
 			</DialogContent>

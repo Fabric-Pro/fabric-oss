@@ -7,14 +7,18 @@ const mocks = vi.hoisted(() => ({
 	sources: vi.fn(),
 	available: vi.fn(),
 	exportImage: vi.fn(),
+	pmComments: vi.fn(),
 	hasPermission: vi.fn(),
 	audit: vi.fn(),
 	updateWorkingDraftBody: vi.fn(),
+	attachmentChoices: vi.fn(),
+	lockAttachment: vi.fn(),
 }));
 
 vi.mock("@repo/database", async () => {
 	const { z } = await import("zod");
 	return {
+		db: { storyAttachment: { findMany: mocks.attachmentChoices } },
 		MAX_PUBLISHING_SUPPORTING_ASSETS: 100,
 		publishingAssetStatusSchema: z.enum([
 			"CANDIDATE",
@@ -52,6 +56,9 @@ vi.mock("../../../lib/publishing-asset-sources", () => ({
 	readPublishingAssetSources: mocks.sources,
 	readPublishingAttachmentImageForExport: mocks.exportImage,
 }));
+vi.mock("../../../lib/publishing-pm-comments", () => ({
+	readPublishingPmComments: mocks.pmComments,
+}));
 vi.mock("../../../../../lib/project-permission-decision", () => ({
 	resolveProjectPermissionDecision: mocks.hasPermission,
 }));
@@ -87,6 +94,7 @@ import {
 	saveWorkingDraftWithSupportingAssetReferences,
 } from "../../../lib/publishing-supporting-asset-access";
 import {
+	attachSupportingAssetProcedure,
 	captureSupportingStillProcedure,
 	discoverSupportingAssetsProcedure,
 	listSupportingAssetsProcedure,
@@ -116,6 +124,10 @@ const original: PublishingSupportingAsset = {
 };
 
 let assets: PublishingSupportingAsset[];
+const transaction = {
+	storyAttachment: { findMany: mocks.attachmentChoices },
+	$queryRaw: mocks.lockAttachment,
+};
 
 function callHandler(procedure: object, input: object) {
 	const handler = Reflect.get(procedure, "handler");
@@ -139,14 +151,25 @@ beforeEach(() => {
 			_scope,
 			apply: (
 				rows: PublishingSupportingAsset[],
-			) => PublishingSupportingAsset[],
+				client: typeof transaction,
+			) =>
+				| PublishingSupportingAsset[]
+				| Promise<PublishingSupportingAsset[]>,
 		) => {
-			assets = apply(assets);
+			assets = await apply(assets, transaction);
 			return true;
 		},
 	);
 	mocks.available.mockResolvedValue(true);
+	mocks.attachmentChoices.mockResolvedValue([
+		{
+			id: "attachment-1",
+			filename: "synthetic-preview.png",
+			story: { identifier: "F-001" },
+		},
+	]);
 	mocks.exportImage.mockResolvedValue(null);
+	mocks.pmComments.mockResolvedValue(new Map());
 	mocks.hasPermission.mockResolvedValue({
 		allowed: true,
 		organizationId: "org-1",
@@ -177,6 +200,188 @@ beforeEach(() => {
 });
 
 describe("Publishing Suite asset review", () => {
+	it("lists linked files only when requested and attaches the selected file once", async () => {
+		assets = [];
+		await expect(
+			callHandler(listSupportingAssetsProcedure, scope),
+		).resolves.toEqual({ assets: [] });
+		expect(mocks.attachmentChoices).not.toHaveBeenCalled();
+		await expect(
+			callHandler(listSupportingAssetsProcedure, {
+				...scope,
+				includeAvailableAttachments: true,
+			}),
+		).resolves.toMatchObject({
+			availableAttachments: [
+				{
+					id: "attachment-1",
+					filename: "synthetic-preview.png",
+					workItem: "F-001",
+				},
+			],
+		});
+		expect(mocks.attachmentChoices).toHaveBeenCalledWith(
+			expect.objectContaining({
+				where: expect.objectContaining({
+					storyId: { in: ["story-1"] },
+					story: { projectId: scope.projectId },
+					deletedAt: null,
+				}),
+			}),
+		);
+		const input = {
+			...scope,
+			source: { type: "ATTACHMENT", id: "attachment-1" },
+			label: "Selected screenshot",
+			notes: "",
+		};
+		const first = await callHandler(attachSupportingAssetProcedure, input);
+		expect(assets).toHaveLength(1);
+		expect(assets[0]).toMatchObject({
+			source: input.source,
+			status: "CANDIDATE",
+		});
+		await expect(
+			callHandler(attachSupportingAssetProcedure, input),
+		).resolves.toEqual(first);
+		expect(assets).toHaveLength(1);
+		expect(mocks.lockAttachment).toHaveBeenCalled();
+		expect(mocks.audit).toHaveBeenCalledTimes(1);
+	});
+
+	it("refuses an attachment removed after selection without changing topic assets", async () => {
+		mocks.attachmentChoices.mockResolvedValue([]);
+		await expect(
+			callHandler(attachSupportingAssetProcedure, {
+				...scope,
+				source: { type: "ATTACHMENT", id: "removed-or-foreign" },
+				label: "Selected",
+				notes: "",
+			}),
+		).rejects.toMatchObject({ code: "NOT_FOUND" });
+		expect(assets).toEqual([original]);
+		expect(mocks.audit).not.toHaveBeenCalled();
+	});
+
+	it("omits files already associated with the topic from the manual chooser", async () => {
+		mocks.attachmentChoices.mockResolvedValueOnce([]);
+		await expect(
+			callHandler(listSupportingAssetsProcedure, {
+				...scope,
+				includeAvailableAttachments: true,
+			}),
+		).resolves.toMatchObject({
+			availableAttachments: [],
+		});
+		expect(mocks.attachmentChoices).toHaveBeenCalledWith(
+			expect.objectContaining({
+				where: expect.objectContaining({
+					id: { notIn: ["attachment-1"] },
+				}),
+			}),
+		);
+		await expect(
+			callHandler(attachSupportingAssetProcedure, {
+				...scope,
+				source: { type: "ATTACHMENT", id: "attachment-1" },
+				label: "Same file",
+				notes: "",
+			}),
+		).resolves.toEqual({ id: original.id });
+		expect(assets).toEqual([original]);
+	});
+
+	it("rechecks the topic's linked Feature Items inside the attachment transaction", async () => {
+		mocks.read
+			.mockResolvedValueOnce({
+				assets,
+				provenance: { storyIds: ["story-1"] },
+			})
+			.mockResolvedValueOnce({ assets, provenance: { storyIds: [] } });
+		await expect(
+			callHandler(attachSupportingAssetProcedure, {
+				...scope,
+				source: { type: "ATTACHMENT", id: "attachment-1" },
+				label: "Selected",
+				notes: "",
+			}),
+		).rejects.toMatchObject({ code: "NOT_FOUND" });
+		expect(mocks.attachmentChoices).not.toHaveBeenCalled();
+		expect(assets).toEqual([original]);
+	});
+
+	it("withholds attachment choices and attachment writes when Feature Item access is absent", async () => {
+		mocks.hasPermission.mockResolvedValue({
+			allowed: false,
+			organizationId: scope.organizationId,
+		});
+		await expect(
+			callHandler(listSupportingAssetsProcedure, {
+				...scope,
+				includeAvailableAttachments: true,
+			}),
+		).resolves.toMatchObject({ availableAttachments: [] });
+		await expect(
+			callHandler(attachSupportingAssetProcedure, {
+				...scope,
+				source: { type: "ATTACHMENT", id: "attachment-1" },
+				label: "Selected",
+				notes: "",
+			}),
+		).rejects.toMatchObject({ code: "NOT_FOUND" });
+		expect(mocks.attachmentChoices).not.toHaveBeenCalled();
+		expect(assets).toEqual([original]);
+	});
+	it("discovers PM comment references without persisting or exposing the preview after access is lost", async () => {
+		const reference = `pm:story-1:${"a".repeat(64)}`;
+		const sources = new Map([
+			[
+				reference,
+				{
+					context: "Read this preview in the connector.",
+					author: "Synthetic author",
+					timestamp: new Date(timestamp),
+					workItem: "F-001",
+					sourceUrl: "https://example.com/work/1",
+					sourceSystem: "A PM tool",
+				},
+			],
+		]);
+		mocks.pmComments.mockResolvedValue(sources);
+		await expect(
+			callHandler(discoverSupportingAssetsProcedure, scope),
+		).resolves.toEqual({ added: 1 });
+		await expect(
+			callHandler(discoverSupportingAssetsProcedure, scope),
+		).resolves.toEqual({ added: 0 });
+		expect(assets).toContainEqual(
+			expect.objectContaining({
+				source: { type: "COMMENT", id: reference },
+				status: "CANDIDATE",
+				label: "PM ticket comment",
+			}),
+		);
+		expect(JSON.stringify(assets)).not.toContain(
+			"Read this preview in the connector.",
+		);
+		await expect(
+			callHandler(listSupportingAssetsProcedure, scope),
+		).resolves.toMatchObject({
+			assets: expect.arrayContaining([
+				expect.objectContaining({
+					sourceSystem: "A PM tool",
+					canConfirm: false,
+				}),
+			]),
+		});
+		mocks.pmComments.mockResolvedValue(new Map());
+		await expect(
+			callHandler(listSupportingAssetsProcedure, scope),
+		).resolves.toMatchObject({
+			assets: [expect.objectContaining({ id: assetId })],
+		});
+	});
+
 	it("omits source-backed asset metadata without source access", async () => {
 		mocks.hasPermission.mockResolvedValue({
 			allowed: true,

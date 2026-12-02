@@ -12,12 +12,13 @@
  */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
 	listLinkedMeetings: vi.fn(),
+	openSeries: vi.fn(),
 }));
 
 vi.mock("@shared/lib/orpc-client", () => ({
@@ -39,11 +40,20 @@ vi.mock("@saas/meetings/components", () => ({
 }));
 
 vi.mock("../TranscriptFolderProgress", () => ({
-	TranscriptFolderProgress: () => null,
+	TranscriptFolderProgress: ({ onReview }: { onReview?: () => void }) =>
+		onReview ? (
+			<button type="button" onClick={onReview}>
+				Review folders
+			</button>
+		) : null,
 }));
 
 vi.mock("../AddMeetingMenu", () => ({
 	AddMeetingMenu: () => null,
+	useMeetingSourceDialogs: ({ project }: { project?: unknown }) => ({
+		openSeries: mocks.openSeries,
+		dialogs: project ? <p>source dialogs</p> : null,
+	}),
 }));
 
 import {
@@ -62,7 +72,7 @@ function linked(id: string, overrides: Record<string, unknown> = {}) {
 	};
 }
 
-function renderPlaceholders() {
+function renderPlaceholders(project?: { id: string }) {
 	const client = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
 	});
@@ -73,6 +83,7 @@ function renderPlaceholders() {
 		<ContextMeetingPlaceholders
 			projectId="project-1"
 			organizationId="org-1"
+			project={project as never}
 		/>,
 		{ wrapper },
 	);
@@ -80,6 +91,7 @@ function renderPlaceholders() {
 
 beforeEach(() => {
 	mocks.listLinkedMeetings.mockReset();
+	mocks.openSeries.mockReset();
 });
 
 afterEach(() => {
@@ -100,6 +112,26 @@ describe("meetingsAwaitingFirstTranscript", () => {
 });
 
 describe("ContextMeetingPlaceholders", () => {
+	it("opens the folder settings from a folder that needs attention", async () => {
+		mocks.listLinkedMeetings.mockResolvedValue([]);
+		renderPlaceholders({ id: "project-1" });
+
+		expect(await screen.findByText("source dialogs")).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Review folders" }));
+		expect(mocks.openSeries).toHaveBeenCalledTimes(1);
+	});
+
+	it("offers no folder settings to someone who may not change sources", async () => {
+		mocks.listLinkedMeetings.mockResolvedValue([linked("a")]);
+		renderPlaceholders();
+		await screen.findByRole("region");
+
+		expect(screen.queryByText("source dialogs")).toBeNull();
+		expect(
+			screen.queryByRole("button", { name: "Review folders" }),
+		).toBeNull();
+	});
+
 	it("lists a newly linked meeting as waiting for its first transcript", async () => {
 		mocks.listLinkedMeetings.mockResolvedValue([
 			linked("a"),

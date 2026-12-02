@@ -1,5 +1,5 @@
 import { ORPCError } from "@orpc/client";
-import { listPromptCatalog } from "@repo/database";
+import { isPlatformAdmin, listPromptCatalog } from "@repo/database";
 import { z } from "zod";
 import {
 	Permissions,
@@ -69,6 +69,9 @@ export const catalogProcedures = {
 				projectId,
 			});
 
-			return { entries };
+			return {
+				entries,
+				canManageSystemEnforcement: await isPlatformAdmin(user),
+			};
 		}),
 };

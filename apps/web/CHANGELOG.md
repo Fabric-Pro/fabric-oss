@@ -1,5 +1,11 @@
 # @repo/web
 
+## 0.0.28
+
+### Patch Changes
+
+- @repo/api@0.0.27
+
 ## 0.0.27
 
 ### Patch Changes

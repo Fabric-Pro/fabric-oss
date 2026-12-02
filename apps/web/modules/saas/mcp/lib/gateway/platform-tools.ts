@@ -19,12 +19,12 @@ import { createHash } from "node:crypto";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
 // Leaf module: zod and constants, no database.
 import { INPUT_BOUNDS } from "@repo/api/lib/zod-bounds";
-import { PROJECT_SETTINGS_SEARCH_MAX_QUERY_LENGTH } from "@repo/config/project-settings";
 // The audit row for a context metadata edit, shared with the oRPC procedure
 // that makes the same edit so the two surfaces write identical rows. Also a
 // pure leaf: its only `@repo/database` import is type-only.
 import { buildContextMetadataAuditEvent } from "@repo/api/modules/projects/lib/context-metadata-audit";
 import { instructionChangeBaseSchema } from "@repo/api/modules/projects/procedures/instructions/change-base";
+import { PROJECT_SETTINGS_SEARCH_MAX_QUERY_LENGTH } from "@repo/config/project-settings";
 // Type-only: erased at compile time, so this does not pull `@repo/database`
 // (and Prisma) into module scope the way a value import would. The runtime
 // binding is always the dynamic `await import("@repo/database")` used inside
@@ -82,6 +82,7 @@ import {
 } from "@repo/utils/glossy/visual-slots";
 import { preserveVisualMarkers } from "@repo/utils/proposal-artifact/visual-identity";
 import { createCodeRepositoriesTools } from "./code-repositories-tools";
+import { createInstructionAiFilesTools } from "./instruction-ai-files-tools";
 import {
 	CHECKOUT_INPUT_SCHEMA,
 	instructionCheckoutCheck,
@@ -156,15 +157,15 @@ import { createAgentResultQualityTools } from "./tools/agent-result-quality-tool
 import { createAgentRunTools } from "./tools/agent-run-tools";
 import { createContextQualityTools } from "./tools/context-quality-tools";
 import { createContextSelectionTools } from "./tools/context-selection-tools";
-import { createDashboardPilotTools } from "./tools/dashboard-pilot-tools";
 import { CROSS_PROJECT_DRAFT_TOOLS } from "./tools/cross-project-draft-tools";
+import { createDashboardPilotTools } from "./tools/dashboard-pilot-tools";
 import { createFrameTools } from "./tools/frame-tools";
 import { createFrameVersionTools } from "./tools/frame-version-tools";
+import { createImplementationCandidateTools } from "./tools/implementation-candidate-tools";
 import { createPageTools } from "./tools/page-tools";
 import { createProjectPmTools } from "./tools/project-pm-tools";
-import { createImplementationCandidateTools } from "./tools/implementation-candidate-tools";
-import { createReportTools } from "./tools/report-tools";
 import { createPublishingTools } from "./tools/publishing-tools";
+import { createReportTools } from "./tools/report-tools";
 import { type PlatformToolHandler, toolFamily } from "./tools/tool-family";
 import { WORKFLOW_TOOL_HANDLERS } from "./tools/workflow-tools";
 import { createWorkspaceDocumentLinkTools } from "./tools/workspace-document-link-tools";
@@ -271,6 +272,9 @@ const CODE_REPOSITORIES_TOOLS = createCodeRepositoriesTools({
 	resolveGatewayProjectWriteAccessWithHost,
 });
 const INSTRUCTION_SET_TOOLS = createInstructionSetTools({
+	resolveGatewayProjectWriteAccessWithHost,
+});
+const INSTRUCTION_AI_FILES_TOOLS = createInstructionAiFilesTools({
 	resolveGatewayProjectWriteAccessWithHost,
 });
 const PROJECT_RAG_TOOLS = createProjectRagTools({
@@ -1362,6 +1366,7 @@ export const PLATFORM_TOOL_DEFINITIONS: GatewayToolDefinition[] = [
 	...RULES_TOOLS.definitions,
 	...CODE_REPOSITORIES_TOOLS.definitions,
 	...INSTRUCTION_SET_TOOLS.definitions,
+	...INSTRUCTION_AI_FILES_TOOLS.definitions,
 	...PROJECT_RAG_TOOLS.definitions,
 
 	// ── Connected MCP Servers ──
@@ -1892,6 +1897,7 @@ export const TOOL_SCOPES: Record<string, ToolScope> = {
 	...RULES_TOOLS.scopes,
 	...CODE_REPOSITORIES_TOOLS.scopes,
 	...INSTRUCTION_SET_TOOLS.scopes,
+	...INSTRUCTION_AI_FILES_TOOLS.scopes,
 	...PROJECT_RAG_TOOLS.scopes,
 
 	// Chats
@@ -1948,6 +1954,7 @@ const FAMILY_HANDLERS: ReadonlyMap<string, PlatformToolHandler> = new Map([
 	...RULES_TOOLS.handlers,
 	...CODE_REPOSITORIES_TOOLS.handlers,
 	...INSTRUCTION_SET_TOOLS.handlers,
+	...INSTRUCTION_AI_FILES_TOOLS.handlers,
 	...PROJECT_RAG_TOOLS.handlers,
 ]);
 

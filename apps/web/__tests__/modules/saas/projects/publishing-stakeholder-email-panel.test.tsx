@@ -1015,7 +1015,9 @@ describe("StakeholderEmailPanel — downloading the draft", () => {
 
 		await user.click(screen.getByRole("button", { name: /pdf/i }));
 
-		expect(mutate.renderPdf).toHaveBeenCalledWith(BODY);
+		expect(mutate.renderPdf).toHaveBeenCalledWith(BODY, {
+			allowedImageSources: new Set(),
+		});
 	});
 
 	it("exports a correctly hedged in-progress draft clean too", async () => {
@@ -1032,7 +1034,9 @@ describe("StakeholderEmailPanel — downloading the draft", () => {
 
 		await user.click(screen.getByRole("button", { name: /pdf/i }));
 
-		expect(mutate.renderPdf).toHaveBeenCalledWith(BODY);
+		expect(mutate.renderPdf).toHaveBeenCalledWith(BODY, {
+			allowedImageSources: new Set(),
+		});
 	});
 
 	it("says the notes describe a version this text did not come from", async () => {
@@ -1060,7 +1064,9 @@ describe("StakeholderEmailPanel — downloading the draft", () => {
 
 		await user.click(screen.getByRole("button", { name: /word/i }));
 
-		expect(mutate.renderDocx).toHaveBeenCalledWith(BODY, DOCUMENT.subject);
+		expect(mutate.renderDocx).toHaveBeenCalledWith(BODY, DOCUMENT.subject, {
+			allowedImageSources: new Set(),
+		});
 		expect(mutate.triggerDownload).toHaveBeenCalledWith(
 			expect.anything(),
 			"release-lead-time-is-down-by-half.docx",

@@ -51,6 +51,43 @@ describe("DocumentFolderFiles", () => {
 		expect(container).toBeEmptyDOMElement();
 	});
 
+	it("explains a skipped Dropbox Paper doc and an empty file", () => {
+		render(
+			<DocumentFolderFiles
+				provider="dropbox"
+				attention={[
+					{
+						id: "p",
+						name: "Notes.paper",
+						relativePath: "Notes.paper",
+						status: "SKIPPED",
+						skipCode: "UNSUPPORTED",
+						failureCode: null,
+					},
+					{
+						id: "e",
+						name: "Document.docx",
+						relativePath: "Document.docx",
+						status: "SKIPPED",
+						skipCode: "EMPTY",
+						failureCode: null,
+					},
+				]}
+				counts={{ ...counts, skipped: 2 }}
+			/>,
+		);
+		fireEvent.click(
+			screen.getByRole("button", {
+				name: "Files that need attention (2)",
+			}),
+		);
+
+		expect(
+			screen.getByText("Dropbox Paper docs are skipped."),
+		).toBeInTheDocument();
+		expect(screen.getByText("The file is empty.")).toBeInTheDocument();
+	});
+
 	it("expands to list each file with its reason", () => {
 		render(
 			<DocumentFolderFiles

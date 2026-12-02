@@ -186,6 +186,22 @@
 		},
 		"description": "Manage your application."
 	},
+	"globalSearch": {
+		"trigger": "Search Fabric",
+		"input": "Search pages, settings, or roadmap items",
+		"navigation": "Navigation",
+		"results": "Search results",
+		"settings": "Settings",
+		"roadmap": "Roadmap",
+		"roadmapKeywords": "Project work items, issues, and tickets",
+		"roadmapItems": "Roadmap items",
+		"account": "Account settings",
+		"organization": "Organization settings",
+		"project": "Project settings",
+		"searching": "Searching…",
+		"empty": "No results found",
+		"unavailable": "Roadmap item search is unavailable. Try again."
+	},
 	"app": {
 		"agentLabels": {
 			"fabricAi": "Fabric AI",
@@ -1613,6 +1629,7 @@
 				"resource": "Resource",
 				"openResource": "Open resource",
 				"metadata": "Metadata",
+				"systemPromptEnforcementReason": "An enforced System prompt superseded this organization's matching default. Fabric cleared only that organization-wide association and kept the saved prompt and versions.",
 				"rawMetadata": "All metadata",
 				"noMetadata": "No metadata captured for this event.",
 				"utcTooltip": "UTC: {iso}",
@@ -1975,7 +1992,9 @@
 						"committed": "Coding-instructions commit pushed to the synced branch",
 						"commit_fell_back_to_pull_request": "Coding-instructions commit opened as a pull request instead",
 						"repository_migration_started": "Coding-instructions move into a repository started",
-						"consolidation_started": "AI files moved into a new instructions repository",
+						"consolidation_started": "AI files moved or copied into a new instructions repository",
+						"consolidation_retried": "Move or copy of AI files retried",
+						"consolidation_synced": "Copied AI files synced from the code repository",
 						"consolidation_cleanup_merged": "AI files cleanup pull request merged",
 						"repository_migration_canceled": "Coding-instructions move into a repository ended without merging",
 						"repository_migration_completed": "Coding-instructions move into a repository finished"

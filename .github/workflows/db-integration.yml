@@ -662,6 +662,7 @@ jobs:
             __tests__/prompt-tier-resolution.integration.test.ts \
             __tests__/prompt-retirement.integration.test.ts \
             __tests__/prompt-clear-soft.integration.test.ts \
+            __tests__/system-prompt-enforcement.integration.test.ts \
             --passWithNoTests=false \
             --reporter=dot \
             --reporter=json --outputFile=prompt-nominations-results.json
@@ -679,12 +680,20 @@ jobs:
           );
           const skipped = r.numPendingTests ?? 0;
           const passed = r.numPassedTests ?? 0;
+          const files = r.testResults ?? [];
+          const enforcement = files.find((f) =>
+            f.name.endsWith("system-prompt-enforcement.integration.test.ts"),
+          );
+          if (files.length !== 5 || !enforcement || enforcement.assertionResults.length < 8) {
+            console.error("::error::expected all five prompt integration files, including eight enforcement cases.");
+            process.exit(1);
+          }
           if (skipped > 0) {
             console.error(`::error::${skipped} prompt integration test(s) skipped — the DB gate did not open.`);
             process.exit(1);
           }
-          if (passed < 20) {
-            console.error(`::error::expected at least 20 prompt integration tests, saw ${passed}.`);
+          if (passed < 28) {
+            console.error(`::error::expected at least 28 prompt integration tests, saw ${passed}.`);
             process.exit(1);
           }
           console.log(`prompt integration suites: ${passed} passed, 0 skipped`);

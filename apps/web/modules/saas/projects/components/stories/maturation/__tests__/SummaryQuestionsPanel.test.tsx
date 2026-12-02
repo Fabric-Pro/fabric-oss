@@ -182,6 +182,60 @@ describe("SummaryQuestionsPanel — topic grouping", () => {
 	});
 });
 
+describe("SummaryQuestionsPanel — question body", () => {
+	function withContent(summary: string, content: string): DecisionLogThread {
+		const thread = openQuestion("a", summary, null);
+		return { ...thread, root: { ...thread.root, content } };
+	}
+
+	function count(text: string): number {
+		return (document.body.textContent ?? "").split(text).length - 1;
+	}
+
+	it("shows the question once when the body repeats the title", () => {
+		renderPanel({
+			openQuestions: [
+				withContent(
+					"Should the change roll out to all projects at once?",
+					"Should the change roll out to all projects at once?",
+				),
+			],
+		});
+		expect(count("roll out to all projects at once")).toBe(1);
+	});
+
+	it("treats a body that differs only by markdown, a Q: prefix, spacing or case as a repeat", () => {
+		renderPanel({
+			openQuestions: [
+				withContent(
+					"Should the change roll out to all projects at once?",
+					"- Q: **Should the change roll out**  to all projects\nat once?",
+				),
+			],
+		});
+		expect(count("to all projects")).toBe(1);
+	});
+
+	it("still shows a body that adds detail under the title", () => {
+		renderPanel({
+			openQuestions: [
+				withContent(
+					"Which projects get the change first?",
+					"A pilot limits risk; a full rollout is simpler to support.",
+				),
+			],
+		});
+		expect(
+			screen.getByText("Which projects get the change first?"),
+		).toBeInTheDocument();
+		expect(
+			screen.getByText(
+				"A pilot limits risk; a full rollout is simpler to support.",
+			),
+		).toBeInTheDocument();
+	});
+});
+
 describe("SummaryQuestionsPanel — AI answer recommendations (#7)", () => {
 	function withSuggestions(
 		id: string,

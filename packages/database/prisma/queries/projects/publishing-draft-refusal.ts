@@ -30,6 +30,8 @@ import type { DraftCommitRefusal } from "./publishing-tenant-lock";
  */
 const DRAFT_REFUSAL_REASON: Record<DraftCommitRefusal, string> = {
 	superseded: "a newer attempt owns this content type",
+	deadline_elapsed:
+		"the generation deadline passed before the draft could be saved",
 	project_ineligible:
 		"the project was archived or deleted while the attempt ran",
 	tenant_changed:
@@ -62,7 +64,7 @@ export function logDraftRefusal(
 	const line = `${prefix}: ${DRAFT_REFUSAL_REASON[reason]}`;
 	const bag = { ...detail, reason };
 
-	if (reason === "superseded") {
+	if (reason === "superseded" || reason === "deadline_elapsed") {
 		logger.info(line, bag);
 		return;
 	}

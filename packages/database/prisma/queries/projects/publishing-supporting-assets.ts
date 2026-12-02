@@ -76,7 +76,8 @@ export async function updatePublishingSupportingAssets(
 	scope: Scope,
 	update: (
 		assets: PublishingSupportingAsset[],
-	) => PublishingSupportingAsset[],
+		transaction: Prisma.TransactionClient,
+	) => PublishingSupportingAsset[] | Promise<PublishingSupportingAsset[]>,
 ) {
 	return db.$transaction(async (tx) => {
 		const tenant = await lockProjectTenant(tx, scope.projectId);
@@ -96,7 +97,7 @@ export async function updatePublishingSupportingAssets(
 			return false;
 		}
 		const previous = supportingAssetsSchema.parse(topic.supportingAssets);
-		const supportingAssets = update(previous);
+		const supportingAssets = await update(previous, tx);
 		if (supportingAssets === previous) {
 			return true;
 		}

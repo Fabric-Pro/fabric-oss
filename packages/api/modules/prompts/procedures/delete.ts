@@ -1,5 +1,9 @@
 import { ORPCError } from "@orpc/server";
-import { deletePrompt, getPromptById } from "@repo/database";
+import {
+	deletePrompt,
+	getPromptById,
+	PromptEnforcementError,
+} from "@repo/database";
 import { logger } from "@repo/logs";
 import { z } from "zod";
 import { recordAuditFromRequest } from "../../../lib/audit";
@@ -187,6 +191,9 @@ export const deleteProcedure = tenantProtectedProcedure
 			// confirmation dialog showed (R15).
 			return { success: true, ...removed };
 		} catch (error) {
+			if (error instanceof PromptEnforcementError) {
+				throw new ORPCError(error.code, { message: error.message });
+			}
 			if (error instanceof ORPCError) {
 				throw error;
 			}

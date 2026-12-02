@@ -498,7 +498,7 @@ export type ProjectImportRunScalarFieldEnum = z.infer<typeof ProjectImportRunSca
 
 // File: InstructionConsolidationScalarFieldEnum.schema.ts
 
-export const InstructionConsolidationScalarFieldEnumSchema = z.enum(['id', 'projectId', 'status', 'step', 'sourceIntegrationId', 'targetIntegrationId', 'targetRepositoryUrl', 'sourceCommitSha', 'copiedCommitSha', 'cleanupPullRequestUrl', 'cleanupPullRequestId', 'cleanupHeadSha', 'cleanupMergedAt', 'files', 'fileCount', 'keptPaths', 'error', 'userId', 'organizationId', 'createdAt', 'updatedAt'])
+export const InstructionConsolidationScalarFieldEnumSchema = z.enum(['id', 'projectId', 'status', 'step', 'sourceIntegrationId', 'targetIntegrationId', 'targetRepositoryUrl', 'sourceCommitSha', 'copiedCommitSha', 'cleanupPullRequestUrl', 'cleanupPullRequestId', 'cleanupHeadSha', 'cleanupMergedAt', 'files', 'fileCount', 'keptPaths', 'error', 'mode', 'syncStatus', 'syncCount', 'lastSyncedSourceSha', 'lastSyncedCommitSha', 'lastSyncedAt', 'lastSyncChanged', 'lastSyncDeleted', 'syncError', 'userId', 'organizationId', 'createdAt', 'updatedAt'])
 
 export type InstructionConsolidationScalarFieldEnum = z.infer<typeof InstructionConsolidationScalarFieldEnumSchema>;
 
@@ -1638,7 +1638,7 @@ export type PromptVersionScalarFieldEnum = z.infer<typeof PromptVersionScalarFie
 
 // File: PromptBindingScalarFieldEnum.schema.ts
 
-export const PromptBindingScalarFieldEnumSchema = z.enum(['id', 'targetType', 'targetKey', 'documentType', 'storyKind', 'scope', 'userId', 'organizationId', 'projectId', 'promptVersionId', 'isDefault', 'createdAt', 'updatedAt'])
+export const PromptBindingScalarFieldEnumSchema = z.enum(['id', 'targetType', 'targetKey', 'documentType', 'storyKind', 'scope', 'userId', 'organizationId', 'projectId', 'promptVersionId', 'isDefault', 'systemEnforced', 'createdAt', 'updatedAt'])
 
 export type PromptBindingScalarFieldEnum = z.infer<typeof PromptBindingScalarFieldEnumSchema>;
 
@@ -3021,6 +3021,18 @@ export type ProjectImportRunStatus = z.infer<typeof ProjectImportRunStatusSchema
 export const InstructionConsolidationStatusSchema = z.enum(['RUNNING', 'COMPLETED', 'FAILED'])
 
 export type InstructionConsolidationStatus = z.infer<typeof InstructionConsolidationStatusSchema>;
+
+// File: InstructionConsolidationMode.schema.ts
+
+export const InstructionConsolidationModeSchema = z.enum(['MOVE', 'COPY'])
+
+export type InstructionConsolidationMode = z.infer<typeof InstructionConsolidationModeSchema>;
+
+// File: InstructionConsolidationSyncStatus.schema.ts
+
+export const InstructionConsolidationSyncStatusSchema = z.enum(['RUNNING', 'COMPLETED', 'FAILED'])
+
+export type InstructionConsolidationSyncStatus = z.infer<typeof InstructionConsolidationSyncStatusSchema>;
 
 // File: ProjectChunkingRunKind.schema.ts
 
@@ -6552,6 +6564,15 @@ export const InstructionConsolidationSchema = z.object({
   fileCount: z.number().int(),
   keptPaths: z.array(z.string()),
   error: z.string().nullish(),
+  mode: InstructionConsolidationModeSchema.default("MOVE"),
+  syncStatus: InstructionConsolidationSyncStatusSchema.nullish(),
+  syncCount: z.number().int(),
+  lastSyncedSourceSha: z.string().nullish(),
+  lastSyncedCommitSha: z.string().nullish(),
+  lastSyncedAt: z.date().nullish(),
+  lastSyncChanged: z.number().int().nullish(),
+  lastSyncDeleted: z.number().int().nullish(),
+  syncError: z.string().nullish(),
   userId: z.string(),
   organizationId: z.string().nullish(),
   createdAt: z.date(),
@@ -11186,6 +11207,7 @@ export const PromptBindingSchema = z.object({
   projectId: z.string().nullish(),
   promptVersionId: z.string(),
   isDefault: z.boolean(),
+  systemEnforced: z.boolean(),
   createdAt: z.date(),
   updatedAt: z.date(),
 });

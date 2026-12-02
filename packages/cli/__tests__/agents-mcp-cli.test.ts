@@ -393,12 +393,22 @@ describe("CLI clig.dev compliance, Agent Delegation & MCP commands", () => {
 			personalCleared: 1,
 			organizationCleared: 0,
 		}));
+		const listSystemEnforcement = vi.fn(async () => []);
+		const setSystemEnforcement = vi.fn(async () => ({
+			enabled: true,
+			changed: true,
+			clearedOrganizationBindings: 1,
+		}));
 		const mcpServer = createFabricMcpServer({
 			fabric: {
 				integrations: {
 					list: async () => [],
 				},
-				prompts: { clearAllOverrides },
+				prompts: {
+					clearAllOverrides,
+					listSystemEnforcement,
+					setSystemEnforcement,
+				},
 				auth: {
 					whoami: async () => ({
 						user: {
@@ -506,6 +516,24 @@ describe("CLI clig.dev compliance, Agent Delegation & MCP commands", () => {
 				{ org: "example-org", confirmOrganization: false },
 				{},
 			);
+		await toolsWithHandlers.fabric_list_system_prompt_enforcement.handler(
+			{},
+			{},
+		);
+		expect(listSystemEnforcement).toHaveBeenCalledOnce();
+		const enforcementInput = {
+			bindingId: "example-binding",
+			expectedPromptVersionId: "example-version",
+			expectedUpdatedAt: "2026-11-30T12:00:00.000Z",
+			enabled: true,
+			confirm: true,
+			expectedClearedOrganizationBindings: 1,
+		};
+		await toolsWithHandlers.fabric_set_system_prompt_enforcement.handler(
+			enforcementInput,
+			{},
+		);
+		expect(setSystemEnforcement).toHaveBeenCalledWith(enforcementInput);
 		expect(clearAllOverrides).toHaveBeenCalledExactlyOnceWith({
 			org: "example-org",
 			confirmOrganization: false,

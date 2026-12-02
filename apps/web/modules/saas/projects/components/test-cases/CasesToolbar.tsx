@@ -98,37 +98,6 @@ export function CasesToolbar({
 
 	// The field stays fully responsive; only the PREDICATE waits.
 	const [searchDraft, setSearchDraft] = useState(filters.search);
-	const searchRef = useRef<HTMLInputElement>(null);
-
-	/**
-	 * ⌘K / Ctrl-K focuses the search.
-	 *
-	 * Scoped to this component, so it only binds while the Cases segment is on
-	 * screen. Ignored while the reader is already typing somewhere else — a
-	 * shortcut that steals focus out of a textarea is worse than no shortcut —
-	 * and `preventDefault` stops Firefox opening its own quick-find.
-	 */
-	useEffect(() => {
-		const onKey = (e: KeyboardEvent) => {
-			if (e.key !== "k" || !(e.metaKey || e.ctrlKey)) {
-				return;
-			}
-			const el = document.activeElement;
-			const typing =
-				el instanceof HTMLElement &&
-				(el.tagName === "INPUT" ||
-					el.tagName === "TEXTAREA" ||
-					el.isContentEditable);
-			if (typing && el !== searchRef.current) {
-				return;
-			}
-			e.preventDefault();
-			searchRef.current?.focus();
-			searchRef.current?.select();
-		};
-		window.addEventListener("keydown", onKey);
-		return () => window.removeEventListener("keydown", onKey);
-	}, []);
 	const [debouncedSearch] = useDebounceValue(searchDraft, SEARCH_DEBOUNCE_MS);
 
 	useEffect(() => {
@@ -224,7 +193,6 @@ export function CasesToolbar({
 					<Tooltip>
 						<TooltipTrigger asChild>
 							<SearchInput
-								ref={searchRef}
 								value={searchDraft}
 								onChange={(e) => setSearchDraft(e.target.value)}
 								placeholder={t("filters.searchPlaceholder")}

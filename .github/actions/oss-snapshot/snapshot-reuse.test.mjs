@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { SNAPSHOT_IMAGES } from "./oss-snapshot-manifest.mjs";
 import {
+	BUILT_AT_LABEL,
 	componentInputs,
 	dockerignore,
 	fingerprint,
@@ -358,6 +359,7 @@ const previousImage = (overrides = {}) => ({
 			created: "2026-10-15T09:00:00.123456789Z",
 			labels: {
 				[INPUTS_LABEL]: INPUTS,
+				[BUILT_AT_LABEL]: "2026-10-15T09:00:00Z",
 				"org.opencontainers.image.revision": BUILT,
 			},
 			...overrides,
@@ -378,6 +380,51 @@ test("reuses an unchanged component from the previous complete snapshot", () => 
 			},
 		],
 	});
+});
+
+test("uses the build label even when cached image layers are old", () => {
+	const previous = previousImage({ created: "2020-01-01T00:00:00Z" });
+	assert.equal(planSnapshots([component], previous, NOW).reuse.length, 1);
+});
+
+for (const [description, builtAt] of [
+	["missing", undefined],
+	["unparseable", "not a date"],
+	["implausibly future", "2026-10-15T14:00:00Z"],
+]) {
+	test(`rejects a ${description} build time`, () => {
+		const labels = {
+			...previousImage().images[component.component].labels,
+		};
+		if (builtAt === undefined) {
+			delete labels[BUILT_AT_LABEL];
+		} else {
+			labels[BUILT_AT_LABEL] = builtAt;
+		}
+		const plan = planSnapshots([component], previousImage({ labels }), NOW);
+		assert.equal(plan.reuse.length, 0);
+		assert.equal(
+			plan.build[0].reason,
+			"previous image has a missing or invalid build time",
+		);
+	});
+}
+
+test("rebuilds at and beyond the 24-hour build-time boundary", () => {
+	for (const extraMs of [0, 3_600_000]) {
+		const labels = {
+			...previousImage().images[component.component].labels,
+			[BUILT_AT_LABEL]: new Date(
+				NOW - MAX_REUSE_AGE_HOURS * 3_600_000 - extraMs,
+			).toISOString(),
+		};
+		const plan = planSnapshots([component], previousImage({ labels }), NOW);
+		assert.equal(plan.build.length, 1);
+		assert.match(
+			plan.build[0].reason,
+			/not built within the last 24 hours/,
+		);
+	}
 });
 
 test("files the ignore file excludes are not inputs: changing only them reuses, changing a source rebuilds", () => {
@@ -415,6 +462,7 @@ test("files the ignore file excludes are not inputs: changing only them reuses, 
 				created: "2026-10-15T09:00:00Z",
 				labels: {
 					[INPUTS_LABEL]: atBase.inputs,
+					[BUILT_AT_LABEL]: "2026-10-15T09:00:00Z",
 					"org.opencontainers.image.revision": BUILT,
 				},
 			},
@@ -517,16 +565,6 @@ test("rebuilds whenever reuse cannot be shown to be safe", () => {
 			"inputs changed",
 		],
 		[previousImage({ labels: { [INPUTS_LABEL]: INPUTS } }), "revision"],
-		[
-			previousImage({
-				created: new Date(
-					NOW - MAX_REUSE_AGE_HOURS * 3_600_000,
-				).toISOString(),
-			}),
-			"hours",
-		],
-		[previousImage({ created: "2026-10-15T14:00:00Z" }), "hours"],
-		[previousImage({ created: "not a date" }), "hours"],
 	];
 	for (const [previous, reason] of cases) {
 		const plan = planSnapshots([component], previous, NOW);

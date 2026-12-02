@@ -46,6 +46,7 @@
  */
 export type DraftCommitRefusal =
 	| "superseded"
+	| "deadline_elapsed"
 	| "project_ineligible"
 	| "tenant_changed"
 	| "attempt_missing";

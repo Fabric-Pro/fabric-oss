@@ -10,6 +10,8 @@ import {
 } from "react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+const fullscreenState = vi.hoisted(() => ({ isRailExpanded: false }));
+
 const fakePage = vi.hoisted(() => {
 	const events = new Set<() => void>();
 	const agentListeners = new Set<Record<string, (args: any) => void>>();
@@ -216,7 +218,10 @@ vi.mock("@saas/organizations/hooks/use-organization-context", () => ({
 	}),
 }));
 vi.mock("@saas/shared/contexts/FullscreenContext", () => ({
-	useFullscreen: () => ({ setIsFullscreen: vi.fn() }),
+	useFullscreen: () => ({
+		setIsFullscreen: vi.fn(),
+		isRailExpanded: fullscreenState.isRailExpanded,
+	}),
 }));
 vi.mock("@saas/shared/components/copilot/use-copilot-error-handler", () => ({
 	useCopilotErrorHandler: () => vi.fn(),
@@ -337,6 +342,7 @@ describe("StoryWorkspacePage Focus Mode Integration", () => {
 
 	beforeEach(() => {
 		localStorage.clear();
+		fullscreenState.isRailExpanded = false;
 		runSignal.active = false;
 		fakePage.agent.state = {};
 		fakePage.agent.isRunning = false;
@@ -353,6 +359,33 @@ describe("StoryWorkspacePage Focus Mode Integration", () => {
 			</QueryClientProvider>
 		);
 	}
+
+	// Fizzy: opening the sidebar from the edge handle left the work item under
+	// it. The page pins itself to the viewport, so it must step past the
+	// expanded rail itself, as the document editor does (#1855).
+	it.each([
+		[false, "md:left-[72px]"],
+		[true, "md:left-[232px]"],
+	])(
+		"clears the sidebar rail when it is expanded=%s",
+		async (expanded, offset) => {
+			fullscreenState.isRailExpanded = expanded;
+			const { container } = render(
+				<StoryWorkspacePage
+					projectId="p1"
+					storyId="s1"
+					organizationSlug="acme"
+				/>,
+				{ wrapper: Wrapper },
+			);
+			await screen.findByTestId("engagement-profile-metadata-row");
+			const shell = container.querySelector(".fixed.inset-y-0");
+			expect(shell?.className).toContain(offset);
+			expect(shell?.className).not.toContain(
+				expanded ? "md:left-[72px]" : "md:left-[232px]",
+			);
+		},
+	);
 
 	it("real StoryWorkspace ignores unread agent/session events and receives streamed documents through real hooks", async () => {
 		render(

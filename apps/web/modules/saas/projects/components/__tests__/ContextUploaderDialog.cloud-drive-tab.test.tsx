@@ -158,10 +158,10 @@ describe("ContextUploaderDialog — OneDrive / SharePoint entry", () => {
 			screen.queryByRole("tab", { name: /OneDrive/ }),
 		).not.toBeInTheDocument();
 		expect(
-			screen.queryByRole("tab", { name: "Google Drive folders" }),
+			screen.queryByRole("tab", { name: "Google Drive" }),
 		).not.toBeInTheDocument();
 		expect(
-			screen.queryByRole("tab", { name: "Dropbox folders" }),
+			screen.queryByRole("tab", { name: "Dropbox" }),
 		).not.toBeInTheDocument();
 	});
 
@@ -210,7 +210,7 @@ describe("ContextUploaderDialog — Google Drive folders entry", () => {
 			screen.getByRole("tab", { name: "OneDrive / SharePoint" }),
 		).toBeInTheDocument();
 		expect(
-			screen.getByRole("tab", { name: "Google Drive folders" }),
+			screen.getByRole("tab", { name: "Google Drive" }),
 		).toBeInTheDocument();
 	});
 
@@ -218,7 +218,7 @@ describe("ContextUploaderDialog — Google Drive folders entry", () => {
 		mocks.flags.add("CLOUD_DRIVE_FOLDERS");
 		renderDialog("wizard");
 		expect(
-			screen.queryByRole("tab", { name: "Google Drive folders" }),
+			screen.queryByRole("tab", { name: "Google Drive" }),
 		).not.toBeInTheDocument();
 	});
 
@@ -227,7 +227,7 @@ describe("ContextUploaderDialog — Google Drive folders entry", () => {
 		const { onOpenChange } = renderDialog();
 
 		await userEvent.click(
-			screen.getByRole("tab", { name: "Google Drive folders" }),
+			screen.getByRole("tab", { name: "Google Drive" }),
 		);
 		expect(
 			screen.getByText(/separate from picking single Google Docs/),
@@ -256,16 +256,16 @@ describe("ContextUploaderDialog — Dropbox folders entry", () => {
 		const names = screen
 			.getAllByRole("tab")
 			.map((tab) => tab.textContent?.trim());
-		const google = names.indexOf("Google Drive folders");
+		const google = names.indexOf("Google Drive");
 		expect(google).toBeGreaterThan(-1);
-		expect(names[google + 1]).toBe("Dropbox folders");
+		expect(names[google + 1]).toBe("Dropbox");
 	});
 
 	it("is hidden in the project wizard", () => {
 		mocks.flags.add("CLOUD_DRIVE_FOLDERS");
 		renderDialog("wizard");
 		expect(
-			screen.queryByRole("tab", { name: "Dropbox folders" }),
+			screen.queryByRole("tab", { name: "Dropbox" }),
 		).not.toBeInTheDocument();
 	});
 
@@ -273,9 +273,7 @@ describe("ContextUploaderDialog — Dropbox folders entry", () => {
 		mocks.flags.add("CLOUD_DRIVE_FOLDERS");
 		const { onOpenChange } = renderDialog();
 
-		await userEvent.click(
-			screen.getByRole("tab", { name: "Dropbox folders" }),
-		);
+		await userEvent.click(screen.getByRole("tab", { name: "Dropbox" }));
 		expect(
 			screen.getByText(/Dropbox Paper docs are skipped/),
 		).toBeInTheDocument();

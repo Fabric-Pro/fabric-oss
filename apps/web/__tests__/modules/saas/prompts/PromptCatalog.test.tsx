@@ -543,12 +543,82 @@ describe("PromptCatalog — the Proposal artifact gate (Fizzy #2946)", () => {
 		isDefault,
 		isEffective,
 	});
-	const legacySlot = (prompts: ReturnType<typeof binding>[]) => ({
+	const legacySlot = (
+		prompts: Array<
+			ReturnType<typeof binding> & {
+				bindingId?: string;
+				bindingUpdatedAt?: string;
+				systemEnforced?: boolean;
+			}
+		>,
+	) => ({
 		targetKey: "project_document_generator",
 		documentType: "PROPOSAL",
 		storyKind: null,
 		effectiveScope: prompts.find((p) => p.isEffective)?.scope ?? null,
 		prompts,
+	});
+
+	it.each([true, false])(
+		"keeps an enforced legacy System row discoverable after its final override clears (operator: %s)",
+		async (operator) => {
+			catalogList.mockResolvedValue({
+				canManageSystemEnforcement: operator,
+				entries: [
+					legacySlot([
+						{
+							...binding("Enforced legacy", "SYSTEM", true, true),
+							bindingId: "example-binding",
+							bindingUpdatedAt: "2026-11-30T12:00:00.000Z",
+							systemEnforced: true,
+						},
+					]),
+				],
+			});
+			wrap(<PromptCatalog />);
+			expect(
+				await screen.findByText("System enforced"),
+			).toBeInTheDocument();
+			const links = screen.getAllByRole("link", {
+				name: "Enforced legacy",
+			});
+			expect(links).toHaveLength(2);
+			for (const link of links) {
+				expect(link).toHaveAttribute(
+					"href",
+					"/app/acme/prompts/p-Enforced legacy",
+				);
+			}
+			expect(
+				Boolean(
+					screen.queryByRole("button", {
+						name: "Disable enforcement",
+					}),
+				),
+			).toBe(operator);
+		},
+	);
+
+	it("offers an unlisted disabled System row for operator management", async () => {
+		catalogList.mockResolvedValue({
+			canManageSystemEnforcement: true,
+			entries: [
+				legacySlot([
+					{
+						...binding("Legacy system", "SYSTEM", true, true),
+						bindingId: "example-binding",
+						bindingUpdatedAt: "2026-11-30T12:00:00.000Z",
+						systemEnforced: false,
+					},
+				]),
+			],
+		});
+		wrap(<PromptCatalog />);
+		expect(
+			await screen.findByRole("button", {
+				name: "Enforce System default",
+			}),
+		).toBeInTheDocument();
 	});
 
 	beforeEach(() => {

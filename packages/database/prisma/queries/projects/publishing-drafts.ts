@@ -708,6 +708,7 @@ export async function completeTopicDraft(input: {
 	promptSource: TopicDraftPromptSource;
 	promptId: string | null;
 	promptVersion: number | null;
+	notAfter?: Date;
 }): Promise<DraftCommitOutcome> {
 	return db.$transaction(async (tx) => {
 		const tenant = await lockProjectTenant(
@@ -733,6 +734,24 @@ export async function completeTopicDraft(input: {
 		}
 		if (!sameTenant(stored, tenant)) {
 			return { persisted: false, reason: "tenant_changed" };
+		}
+
+		if (input.notAfter) {
+			const [deadline] = await tx.$queryRaw<{ allowed: boolean }[]>`
+				WITH attempt AS MATERIALIZED (
+					SELECT "executionTimeoutAt"
+					FROM publishing_topic_draft
+					WHERE id = ${input.id} AND "projectId" = ${input.projectId}
+						AND status = 'GENERATING'
+					FOR UPDATE
+				)
+				SELECT "executionTimeoutAt" > (clock_timestamp() AT TIME ZONE 'UTC')
+					AND ${input.notAfter}::timestamp > (clock_timestamp() AT TIME ZONE 'UTC')
+					AS allowed
+				FROM attempt`;
+			if (deadline && !deadline.allowed) {
+				return { persisted: false, reason: "deadline_elapsed" };
+			}
 		}
 
 		const updated = await tx.publishingTopicDraft.updateMany({

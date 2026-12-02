@@ -12,7 +12,10 @@ export function getOperatorOrganizationId(): string | undefined {
 	return process.env.OPERATOR_ORGANIZATION_ID || undefined;
 }
 
-export async function hasOperatorMembership(userId?: string): Promise<boolean> {
+export async function hasOperatorMembership(
+	userId?: string,
+	client: Pick<Prisma.TransactionClient, "member"> = db,
+): Promise<boolean> {
 	const organizationId = getOperatorOrganizationId();
 	if (!organizationId) {
 		return true;
@@ -21,7 +24,7 @@ export async function hasOperatorMembership(userId?: string): Promise<boolean> {
 		return false;
 	}
 	return Boolean(
-		await db.member.findUnique({
+		await client.member.findUnique({
 			where: { organizationId_userId: { organizationId, userId } },
 			select: { id: true },
 		}),
@@ -30,9 +33,12 @@ export async function hasOperatorMembership(userId?: string): Promise<boolean> {
 
 export async function isPlatformAdmin(
 	user: { id: string; role?: string | null } | null | undefined,
+	client: Pick<Prisma.TransactionClient, "member"> = db,
 ): Promise<boolean> {
 	return Boolean(
-		user && user.role === "admin" && (await hasOperatorMembership(user.id)),
+		user &&
+			user.role === "admin" &&
+			(await hasOperatorMembership(user.id, client)),
 	);
 }
 

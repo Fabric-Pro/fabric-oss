@@ -253,6 +253,7 @@ async function persistSpans(
 	organizationId: string | null,
 	userId: string | null,
 	buffer: RequestSpanInit[],
+	omitDbErrorMessages: boolean,
 ): Promise<void> {
 	try {
 		await db.requestSpan.createMany({
@@ -270,9 +271,10 @@ async function persistSpans(
 						? Math.round(s.durationMs)
 						: null,
 				status: s.status,
-				errorMessage: s.errorMessage
-					? s.errorMessage.slice(0, MAX_ERROR_MESSAGE_LENGTH)
-					: null,
+				errorMessage:
+					s.errorMessage && (!omitDbErrorMessages || s.kind !== "db")
+						? s.errorMessage.slice(0, MAX_ERROR_MESSAGE_LENGTH)
+						: null,
 				// Redact sensitive keys before persisting (SOC 2 C1.1/C1.2).
 				// Span attributes are free-form and future producers (e.g.
 				// `http_outbound`) may carry URLs, headers, or tokens — run them
@@ -308,6 +310,7 @@ async function persistSpans(
 export async function flushSpansOnFailure(
 	overrideCorrelationId?: string,
 	overrideTenant?: { organizationId: string | null; userId: string | null },
+	options?: { omitDbErrorMessages?: boolean },
 ): Promise<void> {
 	let frame: SpanFrame | undefined;
 	try {
@@ -334,6 +337,7 @@ export async function flushSpansOnFailure(
 			overrideTenant?.organizationId ?? null,
 			overrideTenant?.userId ?? null,
 			parked,
+			options?.omitDbErrorMessages ?? false,
 		);
 		return;
 	}
@@ -356,7 +360,13 @@ export async function flushSpansOnFailure(
 	frame.buffer.length = 0;
 	frame.drained = true;
 
-	await persistSpans(correlationId, organizationId, userId, buffer);
+	await persistSpans(
+		correlationId,
+		organizationId,
+		userId,
+		buffer,
+		options?.omitDbErrorMessages ?? false,
+	);
 }
 
 /**

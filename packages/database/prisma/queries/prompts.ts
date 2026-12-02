@@ -3,6 +3,14 @@ import { promptDocumentTypeLabel } from "@repo/utils/prompt-action-catalog";
 import { db, Prisma } from "../client";
 import type { PromptFormat, PromptScope, StoryKind } from "../generated/client";
 import { advisoryObjectKey } from "./lib/refresh-lock-key";
+import {
+	assertPromptBindingNotEnforced,
+	lockPromptBindingAction,
+	lockPromptBindingActions,
+	lockSystemPromptMutations,
+	lockSystemPromptVersion,
+	PromptEnforcementError,
+} from "./prompt-enforcement";
 
 /**
  * Normalize a tag for case-insensitive comparison
@@ -1094,6 +1102,37 @@ export async function deletePrompt({
 					).map((row) => row.id)
 				: [prompt.id];
 
+			if (isSystem) {
+				await lockSystemPromptMutations(tx, promptIds);
+				const systemBindings = await tx.promptBinding.findMany({
+					where: {
+						scope: "SYSTEM",
+						promptVersion: { promptId: { in: promptIds } },
+					},
+					select: {
+						targetType: true,
+						targetKey: true,
+						documentType: true,
+						storyKind: true,
+					},
+				});
+				await lockPromptBindingActions(tx, systemBindings);
+				if (
+					await tx.promptBinding.findFirst({
+						where: {
+							systemEnforced: true,
+							promptVersion: { promptId: { in: promptIds } },
+						},
+						select: { id: true },
+					})
+				) {
+					throw new PromptEnforcementError(
+						"CONFLICT",
+						"Disable System enforcement before deleting this prompt.",
+					);
+				}
+			}
+
 			// A SYSTEM deletion that cannot record its retirement is refused,
 			// and refused HERE — before the locks and the cascade — so a
 			// database missing the table costs one probe rather than a full
@@ -1409,6 +1448,22 @@ async function insertPromptVersionAndAdvanceBindings(
 		createdBy: string;
 	},
 ) {
+	if (parent.scope === "SYSTEM") {
+		await lockSystemPromptMutations(tx, [parent.id]);
+		const bindings = await tx.promptBinding.findMany({
+			where: {
+				scope: parent.scope,
+				promptVersion: { promptId: parent.id },
+			},
+			select: {
+				targetType: true,
+				targetKey: true,
+				documentType: true,
+				storyKind: true,
+			},
+		});
+		await lockPromptBindingActions(tx, bindings);
+	}
 	const latest = await tx.promptVersion.findFirst({
 		where: { promptId: parent.id },
 		orderBy: { version: "desc" },
@@ -1536,6 +1591,28 @@ export async function updatePromptWithVersion({
 	for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
 		try {
 			return await db.$transaction(async (tx) => {
+				if (content !== undefined) {
+					const parent = await tx.prompt.findUnique({
+						where: { id },
+						select: { id: true, scope: true },
+					});
+					if (parent?.scope === "SYSTEM") {
+						await lockSystemPromptMutations(tx, [parent.id]);
+						const bindings = await tx.promptBinding.findMany({
+							where: {
+								scope: "SYSTEM",
+								promptVersion: { promptId: parent.id },
+							},
+							select: {
+								targetType: true,
+								targetKey: true,
+								documentType: true,
+								storyKind: true,
+							},
+						});
+						await lockPromptBindingActions(tx, bindings);
+					}
+				}
 				const prompt = await tx.prompt.update({
 					where: { id },
 					data: {
@@ -1576,11 +1653,9 @@ export async function updatePromptWithVersion({
 }
 
 /**
- * The ordinary client or a transaction client — structurally, anything that can
- * reach `promptBinding`. Typed by what is used rather than by which client it
- * is, so a caller inside `$transaction` needs no cast.
+ * Binding changes share their transaction with the enforcement locks.
  */
-type PromptBindingClient = Pick<typeof db, "promptBinding">;
+type PromptBindingClient = Prisma.TransactionClient;
 
 export async function bindPromptVersion({
 	targetType,
@@ -1635,6 +1710,30 @@ export async function bindPromptVersion({
 	};
 
 	const run = async (tx: PromptBindingClient) => {
+		if (scope === "SYSTEM") {
+			await lockSystemPromptVersion(tx, promptVersionId);
+		}
+		await lockPromptBindingAction(tx, {
+			targetType,
+			targetKey,
+			documentType,
+			storyKind: storyKindFilter,
+		});
+		if (
+			scope === "SYSTEM" ||
+			(scope === "ORG" && isDefault && !projectId)
+		) {
+			await assertPromptBindingNotEnforced(
+				tx,
+				{
+					targetType,
+					targetKey,
+					documentType,
+					storyKind: storyKindFilter,
+				},
+				{ scope, projectId, promptVersionId },
+			);
+		}
 		// If setting as default, unset any existing default for this combination
 		if (isDefault) {
 			await tx.promptBinding.updateMany({
@@ -1740,6 +1839,9 @@ export async function bindPromptVersion({
 }
 
 export type PromptCatalogBinding = {
+	bindingId: string;
+	bindingUpdatedAt: Date;
+	systemEnforced: boolean;
 	promptId: string;
 	promptName: string;
 	/** The bound prompt's own tier, which can differ from the binding's: an
@@ -1779,6 +1881,9 @@ export type PromptCatalogEntry = {
  */
 export function groupPromptCatalogBindings(
 	rows: ReadonlyArray<{
+		bindingId: string;
+		bindingUpdatedAt: Date;
+		systemEnforced: boolean;
 		targetKey: string;
 		documentType: string;
 		storyKind: StoryKind | null;
@@ -1813,6 +1918,9 @@ export function groupPromptCatalogBindings(
 		};
 
 		entry.prompts.push({
+			bindingId: row.bindingId,
+			bindingUpdatedAt: row.bindingUpdatedAt,
+			systemEnforced: row.systemEnforced,
 			promptId: row.promptId,
 			promptName: row.promptName,
 			promptScope: row.promptScope,
@@ -1979,6 +2087,9 @@ export async function listPromptCatalog({
 
 	return groupPromptCatalogBindings(
 		bindings.map((b) => ({
+			bindingId: b.id,
+			bindingUpdatedAt: b.updatedAt,
+			systemEnforced: b.systemEnforced,
 			targetKey: b.targetKey,
 			documentType: b.documentType,
 			storyKind: b.storyKind,
@@ -2035,6 +2146,16 @@ export async function bindPromptVersionToTargets({
 	}
 
 	await db.$transaction(async (tx) => {
+		if (scope === "SYSTEM") {
+			await lockSystemPromptVersion(tx, promptVersionId);
+		}
+		await lockPromptBindingActions(
+			tx,
+			targets.map((target) => ({
+				...target,
+				storyKind: target.storyKind ?? null,
+			})),
+		);
 		for (const target of targets) {
 			await bindPromptVersion({
 				targetType: target.targetType,
@@ -2304,27 +2425,35 @@ export async function clearPromptBinding({
 	 *  one beside it. */
 	projectId?: string | null;
 }): Promise<{ cleared: boolean }> {
-	const { count } = await db.promptBinding.updateMany({
-		where: {
-			targetType: targetType as any,
+	return db.$transaction(async (tx) => {
+		const action = {
+			targetType,
 			targetKey,
 			documentType,
 			storyKind: storyKind ?? null,
-			scope: scope as any,
-			userId: userId ?? null,
-			organizationId: organizationId ?? null,
-			projectId: projectId ?? null,
-			// Only a row that is actually in force counts as cleared; asking to
-			// clear an already-cleared tier reports nothing to clear rather
-			// than claiming success twice.
-			isDefault: true,
-		},
-		data: {
-			isDefault: false,
-		},
-	});
+		};
+		await lockPromptBindingAction(tx, action);
+		if (scope === "SYSTEM") {
+			await assertPromptBindingNotEnforced(tx, action, { scope });
+		}
+		const { count } = await tx.promptBinding.updateMany({
+			where: {
+				targetType,
+				targetKey,
+				documentType,
+				storyKind: storyKind ?? null,
+				scope,
+				userId: userId ?? null,
+				organizationId: organizationId ?? null,
+				projectId: projectId ?? null,
+				// An already-cleared tier reports nothing to clear.
+				isDefault: true,
+			},
+			data: { isDefault: false },
+		});
 
-	return { cleared: count > 0 };
+		return { cleared: count > 0 };
+	});
 }
 
 /** Clear active defaults for the caller and, when authorized, one organization. */

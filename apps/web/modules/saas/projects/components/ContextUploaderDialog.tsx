@@ -156,12 +156,9 @@ const allTabs = [
 	{ id: "google-docs", label: "Google Docs", icon: GoogleDriveIcon },
 	{ id: "cloud-drive", label: "OneDrive / SharePoint", icon: CloudIcon },
 	// Folders kept in step, not the Google Docs tab's single-document picks.
-	{
-		id: "google-drive-folders",
-		label: "Google Drive folders",
-		icon: FolderSyncIcon,
-	},
-	{ id: "dropbox-folders", label: "Dropbox folders", icon: DropboxBrandIcon },
+	// The panels say "folders"; the tab names only the drive.
+	{ id: "google-drive-folders", label: "Google Drive", icon: FolderSyncIcon },
+	{ id: "dropbox-folders", label: "Dropbox", icon: DropboxBrandIcon },
 ] as const;
 
 type TabId = (typeof allTabs)[number]["id"];
@@ -605,8 +602,10 @@ export function ContextUploaderDialog({
 					{/* The tabs wrap onto another row when they do not fit, and
 					    no label breaks or is cut. The row used to scroll behind
 					    a hidden scrollbar, which left the last tab past the
-					    dialog's edge with nothing to show it was there. */}
-					<div className="flex min-w-0 flex-wrap items-center gap-1 rounded-lg border border-border bg-card p-1.5">
+					    dialog's edge with nothing to show it was there. Each tab
+					    keeps its own width, so a short last row is spaced like
+					    the full one instead of stretched across the dialog. */}
+					<div className="flex min-w-0 flex-wrap items-center justify-center gap-1 rounded-lg border border-border bg-card p-1.5">
 						{tabs.map((tab) => {
 							const Icon = tab.icon;
 							const isActive = activeTab === tab.id;
@@ -622,7 +621,7 @@ export function ContextUploaderDialog({
 									onClick={() => setActiveTab(tab.id)}
 									disabled={isLoading}
 									className={cn(
-										"relative flex flex-auto items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-2.5 font-medium text-sm transition-colors",
+										"relative flex flex-none items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-2.5 font-medium text-sm transition-colors",
 										isActive
 											? "bg-accent text-foreground"
 											: "text-muted-foreground hover:text-foreground",

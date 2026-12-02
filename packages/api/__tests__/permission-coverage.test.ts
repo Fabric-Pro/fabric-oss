@@ -85,6 +85,12 @@ const COVERAGE_EXEMPTIONS: ReadonlyMap<string, string> = new Map([
 		"guest project list — rows scoped to caller's own accepted memberships in DB helper",
 	],
 	[
+		"packages/api/modules/projects/procedures/global-search.ts",
+		// The handler verifies an organization or active guest project membership.
+		// searchRoadmapItems also applies project and roadmap read grants per result.
+		"handler verifies the tenant and the database query verifies each roadmap result",
+	],
+	[
 		"packages/api/modules/auth/procedures/get-backup-codes-status.ts",
 		// Self-info: returns whether the caller has 2FA backup codes.
 		// `protectedProcedure` already requires authentication; the data is
@@ -300,6 +306,10 @@ const COVERAGE_EXEMPTIONS: ReadonlyMap<string, string> = new Map([
 	[
 		"packages/api/modules/system-health/procedures/admin/list.ts",
 		"admin-only — gated by adminProcedure; global table",
+	],
+	[
+		"packages/api/modules/prompts/procedures/system-enforcement.ts",
+		"list and set require adminProcedure with configured operator-organization membership; set rechecks the live role and membership after locking in the shared command; System bindings are global, so no tenant permission applies",
 	],
 	// =============================================================================
 	// Monitoring procedures. All are gated by `adminProcedure` — the role

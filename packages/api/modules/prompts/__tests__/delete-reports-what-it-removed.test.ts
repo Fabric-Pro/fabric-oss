@@ -70,7 +70,11 @@ function chainableProcedure<TTerminal extends object>(terminal: TTerminal) {
 	return builder;
 }
 
-vi.mock("@repo/database", () => ({ deletePrompt, getPromptById }));
+vi.mock("@repo/database", () => ({
+	deletePrompt,
+	getPromptById,
+	PromptEnforcementError: class extends Error {},
+}));
 vi.mock("@repo/logs", () => ({ logger: { error: loggerError } }));
 vi.mock("../../../lib/audit", () => ({ recordAuditFromRequest }));
 vi.mock("../lib/scope-authority", () => ({ assertPromptDeleteAuthority }));

@@ -195,7 +195,7 @@ export function TextToWorkflow({
 					onChange={(e) => setPrompt(e.target.value)}
 					onKeyPress={handleKeyPress}
 					disabled={isGenerating}
-					// biome-ignore lint/a11y/noAutofocus: the bar opens on an explicit click or ⌘K to type into it
+					// biome-ignore lint/a11y/noAutofocus: the bar opens on an explicit click to type into it
 					autoFocus
 					className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
 				/>

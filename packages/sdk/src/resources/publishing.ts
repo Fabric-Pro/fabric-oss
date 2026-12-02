@@ -65,6 +65,7 @@ export interface PublishingAsset {
 	reviewedAt: string | null;
 	author: string | null;
 	speakerAttributionUnknown?: boolean;
+	sourceSystem?: string | null;
 	timestamp: string | null;
 	workItem: string | null;
 	context: string | null;

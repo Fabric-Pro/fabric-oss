@@ -273,6 +273,7 @@ describe("Publishing attachment image export", () => {
 		mimeType: "image/png",
 		designation: "LOCKED",
 		storageKey: "story-attachments/project-1/story-1/sample.png",
+		sourceTool: null,
 		externalAuthor: null,
 		externalCreatedAt: null,
 		story: { identifier: "F-001" },
@@ -291,7 +292,24 @@ describe("Publishing attachment image export", () => {
 		).resolves.toBe(`data:image/png;base64,${image.toString("base64")}`);
 		expect(mocks.objectStream).toHaveBeenCalledWith(attachment.storageKey, {
 			bucket: "test-contexts",
+			abortSignal: expect.any(AbortSignal),
 		});
+	});
+
+	it("releases a stalled image stream when the export deadline expires", async () => {
+		const controller = new AbortController();
+		const stream = new Readable({ read: () => controller.abort() });
+		mocks.metadata.mockResolvedValue({ size: image.length });
+		mocks.objectStream.mockResolvedValue(stream);
+
+		await expect(
+			readPublishingAttachmentImageForExport(
+				input.projectId,
+				attachment,
+				controller.signal,
+			),
+		).resolves.toBeNull();
+		expect(stream.destroyed).toBe(true);
 	});
 
 	it("refuses disallowed and foreign keys before checking storage", async () => {

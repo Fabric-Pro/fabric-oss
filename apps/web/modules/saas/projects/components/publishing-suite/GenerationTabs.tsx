@@ -1,5 +1,6 @@
 "use client";
 
+import { isWalkthroughBlockingDecision } from "@repo/utils/publishing-walkthrough-script";
 import { Button } from "@ui/components/button";
 import { TabsContent, TabsTrigger } from "@ui/components/tabs";
 import { cn } from "@ui/lib";
@@ -25,8 +26,8 @@ import {
 	POST_TYPE_LABELS,
 	type PostType,
 } from "./topic-shared";
-import { WebinarScriptPanel } from "./WebinarScriptPanel";
 import { WalkthroughScriptPanel } from "./WalkthroughScriptPanel";
+import { WebinarScriptPanel } from "./WebinarScriptPanel";
 
 /**
  * One draft attempt as `listTopicDrafts` returns it (content excluded).
@@ -609,6 +610,12 @@ function StateBadge({
 	if (unresolvedCount > 0 || cautious) {
 		return (
 			<span className="ml-1 inline-flex items-center gap-1">
+				{info.state === "GENERATED" && (
+					<CheckCircle2Icon
+						className="size-3 text-success"
+						aria-hidden="true"
+					/>
+				)}
 				<span
 					aria-hidden="true"
 					className="size-2 rounded-full bg-highlight"
@@ -779,6 +786,12 @@ function GenerationPanel({
 	const openQuestionSubjects = restrictingThreads
 		.filter((t) => !isRestrictingThread(t))
 		.map(asSubject);
+	const walkthroughBlockers =
+		postType === "VIDEO_WALKTHROUGH_SCRIPT"
+			? decisionThreads
+					.filter(isWalkthroughBlockingDecision)
+					.map(asSubject)
+			: [];
 
 	if (isLoading) {
 		return (
@@ -815,6 +828,20 @@ function GenerationPanel({
 					</p>
 				)}
 			</Section>
+
+			{walkthroughBlockers.length > 0 && (
+				<Section label="Inputs needed for the walkthrough">
+					<p className="text-muted-foreground text-sm">
+						Generation will provide a scaffold until these blockers
+						are resolved.
+					</p>
+					<ul className="list-disc space-y-1 pl-5 text-sm">
+						{walkthroughBlockers.map(({ id, label }) => (
+							<li key={id}>{label}</li>
+						))}
+					</ul>
+				</Section>
+			)}
 
 			{unapprovedSubjects.length > 0 ? (
 				/* A WARNING with a way to act on it, not a grey list.
