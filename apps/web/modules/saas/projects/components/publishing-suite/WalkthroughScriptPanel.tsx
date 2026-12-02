@@ -1,5 +1,6 @@
 "use client";
 
+import { ORPCError } from "@orpc/client";
 import { walkthroughScriptDraftSchema } from "@repo/utils/publishing-walkthrough-script";
 import { WORKING_DRAFT_BODY_MAX } from "@repo/utils/publishing-working-draft-limits";
 import { orpc } from "@shared/lib/orpc-query-utils";
@@ -36,6 +37,7 @@ export function WalkthroughScriptPanel({
 	const guidanceId = useId();
 	const bodyId = useId();
 	const [guidance, setGuidance] = useState("");
+	const [saveConflict, setSaveConflict] = useState(false);
 	const [edit, setEdit] = useState<{
 		body: string;
 		expectedUpdatedAt: Date;
@@ -70,8 +72,16 @@ export function WalkthroughScriptPanel({
 			onSuccess: async () => {
 				await refresh();
 				setEdit(null);
+				setSaveConflict(false);
 			},
-			onError: showError,
+			onError: (error) => {
+				if (error instanceof ORPCError && error.code === "CONFLICT") {
+					setSaveConflict(true);
+					void refresh();
+					return;
+				}
+				showError(error);
+			},
 		}),
 	);
 	const generating =
@@ -87,6 +97,11 @@ export function WalkthroughScriptPanel({
 		latest && latest.id !== working?.sourceDraftId
 			? walkthroughScriptDraftSchema.safeParse(latest.content)
 			: null;
+	const latestSavedAt = working ? new Date(working.updatedAt) : null;
+	const changedWhileEditing =
+		edit &&
+		latestSavedAt &&
+		edit.expectedUpdatedAt.getTime() !== latestSavedAt.getTime();
 	const adoptCandidate = (draftId: string) =>
 		adopt.mutate({
 			...scope,
@@ -166,12 +181,51 @@ export function WalkthroughScriptPanel({
 							}
 						/>
 					)}
+					{edit && (saveConflict || changedWhileEditing) && (
+						<div className="space-y-2 rounded-lg border p-3 text-sm">
+							<p role="status">
+								The saved script changed. Your edits are still
+								in the editor.
+							</p>
+							{changedWhileEditing && latestSavedAt && (
+								<>
+									<details>
+										<summary className="cursor-pointer underline">
+											Read latest saved script
+										</summary>
+										<p className="whitespace-pre-wrap break-words">
+											{working.body}
+										</p>
+									</details>
+									<Button
+										type="button"
+										variant="outline"
+										onClick={() => {
+											setEdit({
+												...edit,
+												expectedUpdatedAt:
+													latestSavedAt,
+											});
+											setSaveConflict(false);
+										}}
+									>
+										Keep my edits for the next save
+									</Button>
+								</>
+							)}
+						</div>
+					)}
 					<div className="flex flex-wrap items-center gap-2">
 						{canEdit && edit && (
 							<>
 								<Button
 									type="button"
-									disabled={!body.trim() || save.isPending}
+									disabled={
+										!body.trim() ||
+										save.isPending ||
+										saveConflict ||
+										!!changedWhileEditing
+									}
 									onClick={() =>
 										save.mutate({ ...scope, ...edit })
 									}
@@ -182,7 +236,10 @@ export function WalkthroughScriptPanel({
 									type="button"
 									variant="outline"
 									disabled={save.isPending}
-									onClick={() => setEdit(null)}
+									onClick={() => {
+										setEdit(null);
+										setSaveConflict(false);
+									}}
 								>
 									Discard edits
 								</Button>

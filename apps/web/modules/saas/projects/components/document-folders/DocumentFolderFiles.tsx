@@ -28,7 +28,12 @@ type AttentionFile = EditorDocumentFolder["attention"][number];
 function reasonFor(file: AttentionFile, provider: string): string {
 	switch (file.skipCode) {
 		case "UNSUPPORTED":
-			return "This file type is not supported.";
+			return provider === "dropbox" &&
+				file.name.toLowerCase().endsWith(".paper")
+				? "Dropbox Paper docs are skipped."
+				: "This file type is not supported.";
+		case "EMPTY":
+			return "The file is empty.";
 		case "TOO_BIG":
 			return "Larger than the upload limit for its type.";
 		case "CAP_REACHED":

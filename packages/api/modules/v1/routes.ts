@@ -16,6 +16,7 @@
  *   POST /projects/:id/instructions/changes  → Propose a coding-instructions change, for review
  *   POST /projects/:id/instructions/versions → Publish a coding-instructions change directly
  *   GET  /projects/:id/instructions/proposals/:snapshotId/pull-request → A repository proposal's pull request
+ *   GET|POST /projects/:id/instructions/consolidation[/preview|/retry|/sync|/cleanup-pull-request[/merge]] → Move or copy a code repository's AI files into an instructions repository
  *   GET  /projects/:id/instructions/proposals/open → The caller's open proposals' hashes
  *   PUT  /projects/:id/contexts/synced-files → Push one knowledge file into the project's Context by path
  *   DELETE /projects/:id/contexts/synced-files → Delete one synced knowledge file by path, in the version named
@@ -23,7 +24,6 @@
  */
 
 import { createHash, randomBytes } from "node:crypto";
-import { registerImplementationCandidateRoutes } from "./implementation-candidates";
 import { createUserApiKey, db, listUserApiKeys } from "@repo/database";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
@@ -44,7 +44,9 @@ import { registerDashboardPilotHeaders } from "./dashboard-pilot-headers";
 import { registerDocumentRoutes } from "./documents";
 import { registerFeatureRoutes } from "./features";
 import { registerFrameRoutes } from "./frames";
+import { registerImplementationCandidateRoutes } from "./implementation-candidates";
 import { registerInstructionCheckoutRoutes } from "./instruction-checkouts";
+import { registerInstructionConsolidationRoutes } from "./instruction-consolidation-routes";
 import { registerInstructionSetRoutes } from "./instruction-sets-routes";
 import { registerInstructionRoutes } from "./instructions";
 import { registerIntegrationRoutes } from "./integrations";
@@ -474,6 +476,7 @@ export function createPublicV1Routes() {
 	registerKnowledgeHubRoutes(app);
 	registerProjectCodeRepositoryRoutes(app);
 	registerInstructionSetRoutes(app);
+	registerInstructionConsolidationRoutes(app);
 
 	return app;
 }

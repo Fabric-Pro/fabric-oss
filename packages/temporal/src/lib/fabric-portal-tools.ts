@@ -168,6 +168,16 @@ export const FABRIC_PORTAL_EXCLUDED_TOOL_NAMES: readonly string[] = [
 	"fabric_change_instructions",
 	"fabric_rules_for",
 	"fabric_list_code_repositories",
+	// Copying or moving a code repository's AI files into a new repository, a
+	// copy's sync and a move's cleanup pull request (specs/2026-12-01-copy-
+	// ai-files): repository administration a person starts, never a meeting turn.
+	"fabric_get_instruction_ai_files",
+	"fabric_preview_instruction_ai_files",
+	"fabric_start_instruction_ai_files",
+	"fabric_sync_instruction_ai_files",
+	"fabric_retry_instruction_ai_files",
+	"fabric_get_instruction_ai_files_cleanup_pr",
+	"fabric_merge_instruction_ai_files_cleanup_pr",
 	"fabric_semantic_search",
 	"fabric_knowledge_types",
 	"fabric_knowledge_add",

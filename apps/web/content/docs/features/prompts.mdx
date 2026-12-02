@@ -252,6 +252,33 @@ Use a personal API key with `prompts:write`. The operation reaches your own defa
 
 The response reports the number of defaults cleared at each scope.
 
+### Explicit System enforcement
+
+A platform administrator can select **Enforce System default** on a current System row in **Prompts → Catalog**. The confirmation names the exact action and explains that matching organization-wide defaults across organizations can be cleared. Ordinary default saves, prompt edits, seeds and runtime resolution do not enable enforcement or trigger cleanup.
+
+Enabling enforcement clears only active organization-wide defaults for the exact Catalog agent action, document type and feature kind when they point to that System prompt or one of its fork descendants. Different versions of the same prompt also match. Other binding target types are unsupported by this operation. Unrelated prompts, other actions and kinds, personal defaults and project defaults remain unchanged. Existing precedence still applies: manual selection, personal defaults and project defaults can continue to take priority. The Catalog shows the System fallback for users without a higher default. Saved prompts, versions and cleared associations remain available in the library.
+
+Each affected organization's Audit Log records **Prompts · System enforcement · Organization override cleared**, with the cause `enforced_system_prompt_supersedes_organization_override`. Cleanup and those activity entries commit together. Matching organization defaults cannot be reactivated while enforcement is enabled. **Disable enforcement** stops that restriction; it does not restore cleared defaults. Disable enforcement before changing, clearing or deleting the enforced System binding. Editing the same System prompt's content preserves its enforcement state.
+
+Platform administrators can use a personal API key with `prompts:read` for `GET /api/v1/prompts/bind/system-enforcement` and `prompts:write` for `POST` to the same route. Organization keys and delegated OAuth credentials cannot perform this platform operation. Fabric checks the key owner's current platform role and operator-organization membership where configured.
+
+```json
+{
+  "bindingId": "example-system-binding",
+  "expectedPromptVersionId": "example-version",
+  "expectedUpdatedAt": "2026-11-30T12:00:00.000Z",
+  "enabled": true,
+  "confirm": true,
+  "expectedClearedOrganizationBindings": 1
+}
+```
+
+Copy the binding ID, version ID and timestamp from the inspection result. A stale version, timestamp or different optional expected count returns `409` without changing anything. Use `enabled: false` with fresh fields to disable. Repeated requests cannot create duplicate cleanup entries; refresh after a stale response.
+
+- **SDK** — `fabric.prompts.listSystemEnforcement()` and `fabric.prompts.setSystemEnforcement(input)`.
+- **CLI** — `fabric prompts system-enforcement list`, then `fabric prompts system-enforcement set example-system-binding --version example-version --updated-at 2026-11-30T12:00:00.000Z --state enabled --confirm --expected-cleared 1`. Use `--state disabled` and fresh fields to disable.
+- **MCP** — `fabric_list_system_prompt_enforcement` and `fabric_set_system_prompt_enforcement` through `fabric mcp serve`, with the same fields. The hosted MCP gateway does not expose this platform operation.
+
 ## Versioning
 
 Every prompt maintains a version history.

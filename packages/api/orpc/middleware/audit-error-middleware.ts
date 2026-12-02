@@ -56,6 +56,7 @@ import {
 
 const SKIP_PATHS_ENV = "FABRIC_AUDIT_ERROR_CAPTURE_SKIP_PATHS";
 const DISABLED_ENV = "FABRIC_AUDIT_ERROR_CAPTURE_DISABLED";
+const GLOBAL_SEARCH_PATH = "projects.globalSearch";
 
 /**
  * Procedure paths whose error captures are ALWAYS suppressed, regardless of
@@ -234,6 +235,7 @@ const ARCHITECTURE_DECISION_BODY_FIELDS = [
  * `redactBodyFields`).
  */
 const REDACTED_BODY_FIELDS: ReadonlyMap<string, readonly string[]> = new Map([
+	[GLOBAL_SEARCH_PATH, ["query"]],
 	["projects.searchSettings", ["query"]],
 	// The editor's save, autosave and AI accept. A throw here is ROUTINE:
 	// CONFLICT answers every save from a stale base, and a refused AI accept
@@ -1041,7 +1043,9 @@ export async function recordProcedureFailure(
 			organizationId,
 			userId: context.user?.id ?? null,
 		};
-		await flushSpansOnFailure(correlationId || undefined, spanTenant);
+		await flushSpansOnFailure(correlationId || undefined, spanTenant, {
+			omitDbErrorMessages: renderedPath === GLOBAL_SEARCH_PATH,
+		});
 
 		// Mark so any downstream hand-rolled emit can opt out via
 		// `context._auditFailureEmitted = true` (idempotence flag).

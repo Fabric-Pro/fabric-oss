@@ -15,22 +15,25 @@ import {
 import { classifyDocumentFolderFile } from "./helpers";
 
 /**
- * What a listed file is: one the drive will not hand over is skipped as not
- * downloadable, like a file too big, until a new version is listed.
- * Otherwise the upload vocabulary decides.
+ * What a listed file is. The upload vocabulary decides first, so an
+ * unsupported type (such as a Dropbox Paper doc, which Dropbox also refuses
+ * to hand over) reports its type. A supported file the drive will not hand
+ * over is skipped as not downloadable, like a file too big, until a new
+ * version is listed.
  */
 function classifyListedFile(
 	file: DocumentFolderListedFile,
 ):
 	| { status: "PENDING"; skipCode: null }
 	| { status: "SKIPPED"; skipCode: DocumentFolderSkipCode } {
-	if (file.notDownloadable) {
-		return {
-			status: "SKIPPED",
-			skipCode: DOCUMENT_FOLDER_SKIP_CODE.NOT_DOWNLOADABLE,
-		};
+	const classified = classifyDocumentFolderFile(file);
+	if (classified.status === "SKIPPED" || !file.notDownloadable) {
+		return classified;
 	}
-	return classifyDocumentFolderFile(file);
+	return {
+		status: "SKIPPED",
+		skipCode: DOCUMENT_FOLDER_SKIP_CODE.NOT_DOWNLOADABLE,
+	};
 }
 
 /** One file in a listing, as a drive's tree read reports it. */

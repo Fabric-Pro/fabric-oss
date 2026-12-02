@@ -185,8 +185,11 @@ overrides:
   "lodash@^4.0.0": "^4.18.0"
   "lodash-es@^4.0.0": "^4.18.0"
   "minimatch@^3.0.0": "^3.1.4"
-  "minimatch@^9.0.0": "11.0.1"
-  "minimatch@^10.0.0": "11.0.1"
+  # GHSA-cf2h-pxjq-68xw (minimatch 11.0.0-11.0.6: quadratic compile time for
+  # long wildcard patterns); fixed in 11.0.7.
+  "minimatch@^9.0.0": "11.0.9"
+  "minimatch@^10.0.0": "11.0.9"
+  "minimatch@^11.0.0": "^11.0.7"
   "@azure/monitor-opentelemetry@1.20.1>@azure/identity": "^4.14.1"
   "applicationinsights@3.17.0>@azure/identity": "^4.14.1"
   # GHSA-x8rm-f576-gq67: the PhoneNumber ReDoS affects graphql-scalars
@@ -208,7 +211,9 @@ overrides:
   "fast-uri@^3.0.0": "^3.1.9"
   "fast-xml-builder@^1.0.0": "^1.1.7"
   "fastify@^5.0.0": "^5.8.5"
-  "tar@^7.0.0": "^7.5.21"
+  # ONNX Runtime 1.22 ships the Intel macOS binding and uses ZIP for optional binaries.
+  "@huggingface/transformers@3.8.1>onnxruntime-node": "1.22.0"
+  "onnxruntime-node@1.22.0>adm-zip": "0.6.1"
   "undici@^5.0.0": "^6.29.1"
   "undici@^6.0.0": "^6.29.1"
   "undici@^7.0.0": "^7.30.1"
@@ -228,7 +233,9 @@ overrides:
   "langsmith": ">=0.6.0 <1.0.0"
   "shell-quote": "^1.11.0"
   "form-data": "^4.0.6"
-  "ws": "^8.21.0"
+  # GHSA-37g9-w4hg-h9qr (ws < 8.23.0: memory exhaustion via unbounded
+  # automatic pong responses).
+  "ws": "^8.23.0"
   "@grpc/grpc-js": "^1.14.5"
   "tmp": "^0.2.6"
   "toml": "^5.0.1"
@@ -237,7 +244,14 @@ overrides:
   "brace-expansion@^1.0.0": "^1.1.20"
   "brace-expansion@^2.0.0": "^2.1.6"
   "brace-expansion@^5.0.0": "^5.0.11"
-  "engine.io@^6.0.0": "^6.6.10"
+  # GHSA-v775-f652-7rv6 (engine.io < 6.6.12: an unhandled upgrade error
+  # crashes the server).
+  "engine.io@^6.0.0": "^6.6.12"
+  # GHSA-ghv9-86vm-4v8m (cross-spawn < 7.1.0: command injection when spawning
+  # a batch file on Windows). Every consumer declares ^7, through build and
+  # CLI tooling (execa, foreground-child, eslint, …), so a floor is simpler
+  # than chasing each parent.
+  "cross-spawn@^7.0.0": "^7.1.0"
   # GHSA-86w9-cpqp-85rv (node-forge <= 1.4.0, no patched release). node-forge
   # reaches the tree only through gtoken 6's optional `google-p12-pem`
   # (@copilotkit/runtime -> @langchain/google-gauth 0.1 -> google-auth-library 8

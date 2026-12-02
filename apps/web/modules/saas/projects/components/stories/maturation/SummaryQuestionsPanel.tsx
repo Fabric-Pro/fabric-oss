@@ -38,6 +38,24 @@ import type {
 } from "./types";
 import { useScrollToQuestion } from "./use-scroll-to-question";
 
+/**
+ * Plain wording of a question for comparison: no markdown emphasis or list
+ * marker, no leading "Q:", whitespace collapsed, case ignored.
+ */
+function normalizeQuestionText(text: string): string {
+	return text
+		.replace(/[*_`]/g, "")
+		.replace(/^\s*(?:[-+]\s+)?(?:q\s*:\s*)?/i, "")
+		.replace(/\s+/g, " ")
+		.trim()
+		.toLowerCase();
+}
+
+/** True when a question's body only repeats its title. */
+function isSameQuestionText(summary: string, content: string): boolean {
+	return normalizeQuestionText(summary) === normalizeQuestionText(content);
+}
+
 /** Max suggested options to render per question (FR-3: 1–4; mirrors the API cap). */
 const MAX_SUGGESTED_OPTIONS = 4;
 
@@ -402,11 +420,19 @@ export function SummaryQuestionsPanel({
 				<p className="text-sm font-medium text-foreground">
 					{thread.root.summary ?? thread.root.content ?? ""}
 				</p>
-				{thread.root.content && thread.root.summary && (
-					<Markdown className="mt-1 leading-relaxed text-muted-foreground">
-						{thread.root.content}
-					</Markdown>
-				)}
+				{/* The body is extra detail under the title. Questions parsed from
+				    the spec often store the same sentence as both, and showing it
+				    twice reads as a rendering bug. */}
+				{thread.root.content &&
+					thread.root.summary &&
+					!isSameQuestionText(
+						thread.root.summary,
+						thread.root.content,
+					) && (
+						<Markdown className="mt-1 leading-relaxed text-muted-foreground">
+							{thread.root.content}
+						</Markdown>
+					)}
 
 				{assignmentEnabled && (
 					<div className="mt-2 flex items-center gap-1">

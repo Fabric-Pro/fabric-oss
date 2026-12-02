@@ -1,10 +1,12 @@
 "use client";
 
+import { ORPCError } from "@orpc/client";
 import type { ApiRouterClient } from "@repo/api/orpc/router";
 import {
 	assetIsRestricted,
 	normalizeAssetLabel,
 } from "@repo/utils/publishing-asset-clamp";
+import { walkthroughScriptDraftSchema } from "@repo/utils/publishing-walkthrough-script";
 import { orpcClient } from "@shared/lib/orpc-client";
 import { orpc } from "@shared/lib/orpc-query-utils";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -17,6 +19,7 @@ import { readCaseStudyDocument } from "./CaseStudyPanel";
 import type { TopicDraftState } from "./GenerationTabs";
 import { readNewsletterBlurbDocument } from "./NewsletterBlurbPanel";
 import type { PlanningAnalysisDocument } from "./planning-analysis-content";
+import { readWalkthroughStillLabels } from "./still-opportunities";
 import { POST_TYPE_LABELS } from "./topic-shared";
 import { readWebinarScriptDocument } from "./WebinarScriptPanel";
 
@@ -27,6 +30,13 @@ type Asset = Awaited<
 		ApiRouterClient["projects"]["publishingSuite"]["listSupportingAssets"]
 	>
 >["assets"][number];
+type AvailableAttachment = NonNullable<
+	Awaited<
+		ReturnType<
+			ApiRouterClient["projects"]["publishingSuite"]["listSupportingAssets"]
+		>
+	>["availableAttachments"]
+>[number];
 const statusLabels: Record<Asset["status"], string> = {
 	CANDIDATE: "Candidate",
 	NEEDS_APPROVAL: "Needs approval",
@@ -63,7 +73,7 @@ async function getReference(scope: SupportingAssetScope, assetId: string) {
 	const url = new URL(window.location.pathname, window.location.origin);
 	url.hash = asset.anchor;
 	const label = asset.label
-		.replace(/[\\\[\]<>]/g, "")
+		.replace(/[\\[\]<>]/g, "")
 		.replace(/\s+/g, " ")
 		.trim();
 	return `[${label || "Supporting asset"}](${url.href})`;
@@ -90,6 +100,7 @@ export function SupportingAssetPicker({
 		options.data?.assets.filter(
 			(asset) => asset.status === "CONFIRMED" && asset.canConfirm,
 		) ?? [];
+	const activeSelection = confirmed.find((asset) => asset.id === selected);
 	if (confirmed.length === 0) {
 		return null;
 	}
@@ -100,7 +111,7 @@ export function SupportingAssetPicker({
 			</label>
 			<select
 				id={selectId}
-				value={selected}
+				value={activeSelection?.id ?? ""}
 				onChange={(event) => setSelected(event.target.value)}
 				className="rounded-md border bg-background px-2 py-1 text-sm"
 			>
@@ -114,8 +125,10 @@ export function SupportingAssetPicker({
 			<Button
 				type="button"
 				variant="outline"
-				disabled={!selected || insert.isPending}
-				onClick={() => insert.mutate(selected)}
+				disabled={!activeSelection || insert.isPending}
+				onClick={() =>
+					activeSelection && insert.mutate(activeSelection.id)
+				}
 			>
 				Insert reference
 			</Button>
@@ -137,11 +150,13 @@ export function SupportingAssets({
 	const queryClient = useQueryClient();
 	const [showRejected, setShowRejected] = useState(false);
 	const assetsQuery = useQuery(
-		suite.listSupportingAssets.queryOptions({ input: scope }),
+		suite.listSupportingAssets.queryOptions({
+			input: { ...scope, includeAvailableAttachments: canEdit },
+		}),
 	);
 	const refresh = () =>
 		queryClient.invalidateQueries({
-			queryKey: suite.listSupportingAssets.queryKey({ input: scope }),
+			queryKey: suite.listSupportingAssets.key(),
 		});
 	const discover = useMutation(
 		suite.discoverSupportingAssets.mutationOptions({
@@ -192,6 +207,13 @@ export function SupportingAssets({
 							: "Find candidates"}
 					</Button>
 					<AttachAsset scope={scope} onAttached={refresh} />
+					<AttachExistingFile
+						scope={scope}
+						attachments={
+							assetsQuery.data?.availableAttachments ?? []
+						}
+						onAttached={refresh}
+					/>
 				</div>
 			)}
 			{assetsQuery.isError ? (
@@ -237,9 +259,93 @@ export function SupportingAssets({
 				analysis={analysis}
 				drafts={drafts}
 				assets={assets}
+				assetsReady={!!assetsQuery.data && !assetsQuery.isError}
 				onCaptured={refresh}
 			/>
 		</section>
+	);
+}
+
+function AttachExistingFile({
+	scope,
+	attachments,
+	onAttached,
+}: {
+	scope: SupportingAssetScope;
+	attachments: AvailableAttachment[];
+	onAttached: () => Promise<void>;
+}) {
+	const id = useId();
+	const [selected, setSelected] = useState("");
+	const selectedAttachment = attachments.find(
+		(attachment) => attachment.id === selected,
+	);
+	const attach = useMutation(
+		suite.attachSupportingAsset.mutationOptions({
+			onSuccess: async () => {
+				await onAttached();
+				setSelected("");
+				toast.success("File attached for review.");
+			},
+			onError: async (error) => {
+				if (error instanceof ORPCError && error.code === "NOT_FOUND") {
+					setSelected("");
+					await onAttached();
+				}
+				errorToast(error);
+			},
+		}),
+	);
+	return (
+		<details className="rounded-md border px-3 py-2 text-sm">
+			<summary className="cursor-pointer font-medium">
+				Attach existing file
+			</summary>
+			<form
+				className="mt-3 grid gap-2"
+				onSubmit={(event) => {
+					event.preventDefault();
+					if (selectedAttachment) {
+						attach.mutate({
+							...scope,
+							label: selectedAttachment.filename.slice(0, 180),
+							notes: "",
+							source: {
+								type: "ATTACHMENT",
+								id: selectedAttachment.id,
+							},
+						});
+					}
+				}}
+			>
+				<label htmlFor={`${id}-file`}>Feature Item file</label>
+				<select
+					id={`${id}-file`}
+					value={selectedAttachment?.id ?? ""}
+					onChange={(event) => setSelected(event.target.value)}
+					className="max-w-full rounded-md border bg-background p-2"
+					required
+				>
+					<option value="">
+						Choose a file from a linked Feature Item
+					</option>
+					{attachments.map((attachment) => (
+						<option key={attachment.id} value={attachment.id}>
+							{attachment.workItem} · {attachment.filename}
+						</option>
+					))}
+				</select>
+				<p className="text-muted-foreground">
+					To add a new file, upload it on a linked Feature Item first.
+				</p>
+				<Button
+					type="submit"
+					disabled={!selectedAttachment || attach.isPending}
+				>
+					Attach selected file
+				</Button>
+			</form>
+		</details>
 	);
 }
 
@@ -369,6 +475,7 @@ function AssetRow({
 		asset.status === "CONFIRMED" &&
 		(asset.canConfirm || asset.attachmentUnavailable);
 	const sourceDetails = [
+		asset.sourceSystem,
 		asset.workItem,
 		asset.speakerAttributionUnknown
 			? "Speaker attribution unknown"
@@ -392,7 +499,10 @@ function AssetRow({
 					{asset.label}
 				</strong>
 				<span className="text-muted-foreground">
-					{typeLabels[asset.type]} · {reviewedStatus}
+					{asset.type === "COMMENT" && asset.sourceSystem
+						? "PM comment"
+						: typeLabels[asset.type]}{" "}
+					· {reviewedStatus}
 				</span>
 			</div>
 			{sourceDetails.length > 0 && (
@@ -583,6 +693,15 @@ const STILL_OPPORTUNITY_LABEL =
 
 function readDraftAssetLabels({ postType, latestReady }: TopicDraftState) {
 	const content = latestReady?.content;
+	if (postType === "VIDEO_WALKTHROUGH_SCRIPT") {
+		const script = walkthroughScriptDraftSchema.safeParse(content);
+		return script.success
+			? {
+					labels: readWalkthroughStillLabels(script.data.body),
+					restrictions: [],
+				}
+			: null;
+	}
 	if (postType === "CASE_STUDY") {
 		const draft = readCaseStudyDocument(content);
 		return (
@@ -617,14 +736,22 @@ function readStillOpportunities(
 	drafts: readonly TopicDraftState[],
 ) {
 	const planned =
-		analysis?.buckets
-			.find((bucket) => bucket.key === "supportingAssets")
-			?.buckets.flatMap((bucket) => bucket.items) ?? [];
+		analysis?.buckets.find((bucket) => bucket.key === "supportingAssets")
+			?.buckets ?? [];
+	const deferred = new Set(
+		planned
+			.filter(({ key }) => key === "deferred")
+			.flatMap(({ items }) =>
+				items.map(({ type }) => normalizeAssetLabel(type)),
+			),
+	);
 	const opportunities = new Map<
 		string,
 		{ type: string; rationale: string }
 	>();
-	for (const entry of planned) {
+	for (const entry of planned
+		.filter(({ key }) => key !== "deferred")
+		.flatMap(({ items }) => items)) {
 		if (STILL_OPPORTUNITY_LABEL.test(entry.type)) {
 			opportunities.set(normalizeAssetLabel(entry.type), entry);
 		}
@@ -641,12 +768,13 @@ function readStillOpportunities(
 			const key = normalizeAssetLabel(type);
 			if (
 				STILL_OPPORTUNITY_LABEL.test(type) &&
+				!deferred.has(key) &&
 				!opportunities.has(key) &&
 				!assetIsRestricted(type, assets.restrictions)
 			) {
 				opportunities.set(key, {
 					type,
-					rationale: `Suggested for the ${format?.label ?? "generated"} draft. Check the source and permissions before use.`,
+					rationale: `Suggested for the ${format?.label ?? "generated"} draft to help readers see the subject described here. Check the source and permissions before use.`,
 				});
 			}
 		}
@@ -660,6 +788,7 @@ function StillCapture({
 	analysis,
 	drafts,
 	assets,
+	assetsReady,
 	onCaptured,
 }: {
 	scope: SupportingAssetScope;
@@ -667,6 +796,7 @@ function StillCapture({
 	analysis: PlanningAnalysisDocument | null;
 	drafts: readonly TopicDraftState[];
 	assets: Asset[];
+	assetsReady: boolean;
 	onCaptured: () => Promise<void>;
 }) {
 	const id = useId();
@@ -701,6 +831,7 @@ function StillCapture({
 				</p>
 			)}
 			{canEdit &&
+				assetsReady &&
 				(eligible.length ? (
 					<form
 						className="grid max-w-md gap-2 text-sm"

@@ -13,6 +13,7 @@ import { OrganizationThemeProvider } from "@saas/organizations/components/Organi
 import { activeOrganizationQueryKey } from "@saas/organizations/lib/api";
 import { shouldEnforceOrgTwoFactor } from "@saas/organizations/lib/mfa-enforcement";
 import { OrganizationGuestProvider } from "@saas/organizations/lib/organization-guest-context";
+import { getSettingsSearchDestinations } from "@saas/settings/lib/workspace-settings-menu";
 import { AppWrapper } from "@saas/shared/components/AppWrapper";
 import { FeatureFlagProvider } from "@saas/shared/components/FeatureFlagProvider";
 import { measureCatalogRequestPhase } from "@saas/shared/lib/catalog-request-timing";
@@ -196,6 +197,18 @@ export default async function OrganizationLayout({
 	// A frame's embed view is drawn inside the Artifacts tab, a Workspace or
 	// the frame viewer, which already show the app around it.
 	const isEmbed = (await headers()).get("x-embed-route") === "1";
+	const searchSettings = isEmbed
+		? []
+		: await getSettingsSearchDestinations(
+				guest
+					? undefined
+					: {
+							organization,
+							user: session?.user,
+							companyContextEnabled: featureFlags.COMPANY_CONTEXT,
+							parlumeEnabled: featureFlags.PARLUME_MEETINGS,
+						},
+			);
 
 	// Hand the prefetches above to the browser.
 	//
@@ -223,7 +236,9 @@ export default async function OrganizationLayout({
 						{isEmbed ? (
 							children
 						) : (
-							<AppWrapper>{children}</AppWrapper>
+							<AppWrapper searchSettings={searchSettings}>
+								{children}
+							</AppWrapper>
 						)}
 					</OrganizationGuestProvider>
 				</OrganizationThemeProvider>

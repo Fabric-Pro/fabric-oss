@@ -23,6 +23,7 @@ import {
 	restrictsPostType,
 	SAFETY_CRITICAL_KINDS,
 } from "@repo/utils/publishing-restrictions";
+import { isWalkthroughBlockingDecision } from "@repo/utils/publishing-walkthrough-script";
 import type { PlanningAnalysisDocument } from "./planning-analysis-content";
 import type { PostType } from "./topic-shared";
 
@@ -341,6 +342,10 @@ export function resolveRestrictions(
 		// — globally and through a type's extra kinds — is still counted once
 		// for that type.
 		const restrictedHere = new Set<string>();
+		if (isWalkthroughBlockingDecision(thread)) {
+			byPostType.add("VIDEO_WALKTHROUGH_SCRIPT");
+			restrictedHere.add("VIDEO_WALKTHROUGH_SCRIPT");
+		}
 		// The per-type extras first, and NOT as an `else` — a thread can be
 		// restricting for every type by its kind and named by a type's extra
 		// set at the same time, and the shared branches below `continue`.

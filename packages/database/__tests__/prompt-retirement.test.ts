@@ -169,6 +169,7 @@ const h = vi.hoisted(() => {
 				}),
 			},
 			promptBinding: {
+				findFirst: vi.fn(async () => null),
 				count: vi.fn(
 					async ({ where }: any) =>
 						bindingsOf(where.promptVersion.promptId.in).length,

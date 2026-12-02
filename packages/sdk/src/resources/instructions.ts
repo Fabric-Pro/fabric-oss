@@ -664,6 +664,106 @@ export interface SubmittedRepositoryInstructionChange {
 	proposalStatus: "PENDING";
 }
 
+/**
+ * A move or copy of a code repository's AI files into a separate
+ * instructions repository Fabric creates (`instructions.getAiFilesRun`).
+ * MOVE also opens a pull request removing the files from the code
+ * repository; COPY leaves the code repository as it is and can be synced
+ * from it one way (`instructions.syncAiFilesCopy`).
+ */
+export interface AiFilesRun {
+	id: string;
+	mode: "MOVE" | "COPY";
+	status: "RUNNING" | "COMPLETED" | "FAILED";
+	/** CREATED | COPYING | CONFIGURING | CLEANUP | DONE */
+	step: string;
+	fileCount: number;
+	targetRepositoryUrl: string | null;
+	cleanupPullRequestUrl: string | null;
+	error: string | null;
+	/** The newest one-way sync of a COPY run; null before the first. */
+	sync: AiFilesSync | null;
+	createdAt: string;
+	updatedAt: string;
+}
+
+export interface AiFilesSync {
+	status: "RUNNING" | "COMPLETED" | "FAILED";
+	sourceCommitSha: string | null;
+	/** The instructions repository commit it pushed; null when nothing changed. */
+	commitSha: string | null;
+	changed: number | null;
+	deleted: number | null;
+	at: string | null;
+	error: string | null;
+}
+
+/** One AI file of the code repository as the plan proposes it. */
+export interface AiFilesPlanFile {
+	/** The path in the code repository. */
+	from: string;
+	/** The path in the instructions repository; null for an identical duplicate. */
+	to: string | null;
+	path: string;
+	target: string;
+	tool: string;
+	/** "product" files ship with the product and are unselected by default. */
+	group: "development" | "product";
+	reason?: string;
+	selected: boolean;
+}
+
+export interface AiFilesPlan {
+	repository: {
+		owner: string | null;
+		name: string | null;
+		defaultBranch: string;
+	};
+	files: AiFilesPlanFile[];
+	skipped: { path: string; reason: string }[];
+	truncated: boolean;
+	suggested: { owner: string | null; name: string };
+	/** A stored GitHub credential can create the repository without a token. */
+	storedTokenAvailable: boolean;
+}
+
+export interface StartAiFilesInput {
+	repositoryIntegrationId: string;
+	/** MOVE (the default) removes the files from the code repository; COPY never changes it. */
+	mode?: "MOVE" | "COPY";
+	repository: { owner: string | null; name: string; private?: boolean };
+	/** A GitHub PAT that may create the repository; omit to use the stored one. */
+	token?: string;
+	/** The `from` paths to move or copy, out of `previewAiFiles(...).files`. */
+	include: string[];
+}
+
+export interface StartedAiFiles {
+	run: AiFilesRun | null;
+	repository: {
+		url: string;
+		owner: string;
+		name: string;
+		defaultBranch: string;
+	};
+}
+
+export interface AiFilesCleanupPullRequest {
+	state: "OPEN" | "MERGED" | "CLOSED" | "UNKNOWN";
+	url: string;
+	number: string | null;
+	provider: string;
+	repository: string;
+	defaultBranch: string;
+	fileCount: number;
+	mergedAt: string | null;
+	canMerge: boolean;
+}
+
+export interface AiFilesProjectOptions {
+	org?: string;
+}
+
 export class InstructionsResource {
 	constructor(private readonly http: FabricHttpClient) {}
 
@@ -1012,6 +1112,114 @@ export class InstructionsResource {
 		return this.http.post<SubmittedInstructionChange>(
 			`/projects/${encodeURIComponent(projectId)}/instructions/versions${buildQuery(options)}`,
 			{ baseSnapshotId, changes },
+			{ retry: { maxRetries: 0 } },
+		);
+	}
+	/**
+	 * The project's newest move or copy of a code repository's AI files, or
+	 * `null`. `instructions:read` and live INSTRUCTION_READ.
+	 */
+	getAiFilesRun(
+		projectId: string,
+		options: AiFilesProjectOptions = {},
+	): Promise<{ run: AiFilesRun | null }> {
+		return this.http.get<{ run: AiFilesRun | null }>(
+			`/projects/${encodeURIComponent(projectId)}/instructions/consolidation${buildQuery(options)}`,
+		);
+	}
+
+	/**
+	 * Plans moving or copying a connected code repository's AI files: every
+	 * file, where it goes, and whether it is selected by default.
+	 * `projects:write` and live INSTRUCTION_CREATE.
+	 */
+	previewAiFiles(
+		projectId: string,
+		repositoryIntegrationId: string,
+		options: AiFilesProjectOptions = {},
+	): Promise<AiFilesPlan> {
+		return this.http.post<AiFilesPlan>(
+			`/projects/${encodeURIComponent(projectId)}/instructions/consolidation/preview${buildQuery(options)}`,
+			{ repositoryIntegrationId },
+		);
+	}
+
+	/**
+	 * Creates an instructions repository on GitHub, moves or copies the
+	 * selected AI files there and points Coding Instructions at it. MOVE also
+	 * opens a pull request removing the files from the code repository; COPY
+	 * never changes the code repository. Runs in the background: poll
+	 * `getAiFilesRun`. `projects:write`, live INSTRUCTION_CREATE and
+	 * PROJECT_SETTINGS_EDIT. Codes: `CONSOLIDATION_RUNNING`,
+	 * `TOKEN_REQUIRED`, `REPOSITORY_EXISTS`, `SELECTION_NOT_IN_PLAN`,
+	 * `NOTHING_SELECTED`. **Sent once**: it creates a repository.
+	 */
+	startAiFiles(
+		projectId: string,
+		input: StartAiFilesInput,
+		options: AiFilesProjectOptions = {},
+	): Promise<StartedAiFiles> {
+		return this.http.post<StartedAiFiles>(
+			`/projects/${encodeURIComponent(projectId)}/instructions/consolidation${buildQuery(options)}`,
+			input,
+			{ retry: { maxRetries: 0 } },
+		);
+	}
+
+	/** Runs a failed move or copy again. Same scope and permissions as `startAiFiles`. Code: `NOTHING_TO_RETRY`. */
+	retryAiFiles(
+		projectId: string,
+		options: AiFilesProjectOptions = {},
+	): Promise<{ run: AiFilesRun | null }> {
+		return this.http.post<{ run: AiFilesRun | null }>(
+			`/projects/${encodeURIComponent(projectId)}/instructions/consolidation/retry${buildQuery(options)}`,
+			{},
+			{ retry: { maxRetries: 0 } },
+		);
+	}
+
+	/**
+	 * Syncs a completed COPY one way: the copied files are read from the code
+	 * repository's default branch and written to the instructions repository
+	 * in one commit (changed ones updated, removed ones deleted). The code
+	 * repository is only read. Runs in the background: poll `getAiFilesRun`
+	 * and read `run.sync`. Same scope and permissions as `startAiFiles`.
+	 * Codes: `NOTHING_TO_SYNC`, `SYNC_RUNNING`.
+	 */
+	syncAiFilesCopy(
+		projectId: string,
+		options: AiFilesProjectOptions = {},
+	): Promise<{ run: AiFilesRun | null }> {
+		return this.http.post<{ run: AiFilesRun | null }>(
+			`/projects/${encodeURIComponent(projectId)}/instructions/consolidation/sync${buildQuery(options)}`,
+			{},
+			{ retry: { maxRetries: 0 } },
+		);
+	}
+
+	/** A move's cleanup pull request, read live. `instructions:read` and live INSTRUCTION_READ. */
+	getAiFilesCleanupPullRequest(
+		projectId: string,
+		options: AiFilesProjectOptions = {},
+	): Promise<{ pullRequest: AiFilesCleanupPullRequest | null }> {
+		return this.http.get<{ pullRequest: AiFilesCleanupPullRequest | null }>(
+			`/projects/${encodeURIComponent(projectId)}/instructions/consolidation/cleanup-pull-request${buildQuery(options)}`,
+		);
+	}
+
+	/**
+	 * Merges a move's cleanup pull request, only while it is open and its head
+	 * is the commit Fabric pushed. Pass the number you confirmed.
+	 * `projects:write`, live INSTRUCTION_CREATE and PROJECT_SETTINGS_EDIT.
+	 */
+	mergeAiFilesCleanupPullRequest(
+		projectId: string,
+		pullRequestNumber: string,
+		options: AiFilesProjectOptions = {},
+	): Promise<{ pullRequest: AiFilesCleanupPullRequest }> {
+		return this.http.post<{ pullRequest: AiFilesCleanupPullRequest }>(
+			`/projects/${encodeURIComponent(projectId)}/instructions/consolidation/cleanup-pull-request/merge${buildQuery(options)}`,
+			{ pullRequestNumber },
 			{ retry: { maxRetries: 0 } },
 		);
 	}

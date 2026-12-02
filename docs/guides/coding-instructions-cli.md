@@ -2026,6 +2026,35 @@ interface InstructionChecksReport {
 }
 ```
 
+### `fabric instructions ai-files <status|preview|copy|move|sync|retry|cleanup-pr|merge-cleanup> --project <id>`
+
+Brings a connected code repository's AI tool files into Coding Instructions,
+the same actions as **Copy or move AI files** on the Coding Instructions tab.
+Every subcommand takes `--project <id>`, `--org <slug>` and `--base-url
+<origin>`, and prints the API's answer as JSON.
+
+- `status`: the newest move or copy, and a copy's last sync.
+- `preview <repositoryIntegrationId>`: the code repository's AI files, each
+  with where it goes and whether it is selected by default.
+- `copy <repositoryIntegrationId>` and `move <repositoryIntegrationId>`:
+  create a GitHub instructions repository (`--name`, `--owner`, `--public`)
+  with the files named by `--include <path>` (repeatable) or, with `--all`,
+  every file the plan selects. `copy` never changes the code repository;
+  `move` also opens a pull request removing the files from it. A GitHub token
+  that may create the repository is read from the environment variable
+  `--github-token-env <name>` names, never from the command line; without it
+  your stored GitHub credential in Fabric is used.
+- `sync`: syncs a completed copy one way from the code repository's default
+  branch. Changed copied files are overwritten and removed ones deleted in the
+  instructions repository; the code repository is only read.
+- `retry`: runs a failed move or copy again.
+- `cleanup-pr` and `merge-cleanup <number>`: a move's cleanup pull request,
+  and merging it after you checked it.
+
+Reading needs `instructions:read`; the rest needs `projects:write` and edit
+rights on Coding Instructions and project settings. A usage error exits 2,
+any other failure 1.
+
 ## What each command says
 
 A run ends in one of a closed set of states, and each has one fixed line and,

@@ -118,6 +118,11 @@ const {
 		drafts: [] as Record<string, unknown>[],
 		workingDrafts: [] as Record<string, unknown>[],
 		supportingAssets: [] as Record<string, unknown>[],
+		availableAttachments: [] as {
+			id: string;
+			filename: string;
+			workItem: string;
+		}[],
 		draftsError: false,
 		decisionsError: false,
 		// Task 6: the project's members, for the contributors picker.
@@ -296,7 +301,10 @@ vi.mock("@tanstack/react-query", () => ({
 		}
 		if (procedure === "projects.publishingSuite.listSupportingAssets") {
 			return {
-				data: { assets: state.supportingAssets },
+				data: {
+					assets: state.supportingAssets,
+					availableAttachments: state.availableAttachments,
+				},
 				isPending: false,
 				isLoading: false,
 				isError: false,
@@ -920,6 +928,7 @@ beforeEach(() => {
 	state.drafts = [];
 	state.workingDrafts = [];
 	state.supportingAssets = [];
+	state.availableAttachments = [];
 	state.draftsError = false;
 	state.decisionsError = false;
 	state.members = [];
@@ -2177,6 +2186,36 @@ describe("TopicItemPage — two-row tab strip", () => {
 		).toBeNull();
 	});
 
+	it("attaches only the selected linked Feature Item file as a candidate", async () => {
+		state.availableAttachments = [
+			{ id: "chosen-file", filename: "diagram.png", workItem: "F-001" },
+			{ id: "other-file", filename: "other.pdf", workItem: "F-002" },
+		];
+		const user = userEvent.setup();
+		renderPage();
+		await user.click(
+			screen.getByText("Attach existing file", { exact: true }),
+		);
+		await user.selectOptions(
+			screen.getByLabelText("Feature Item file"),
+			"chosen-file",
+		);
+		await user.click(
+			screen.getByRole("button", { name: "Attach selected file" }),
+		);
+		expect(navigation.mutations).toHaveBeenCalledWith(
+			"projects.publishingSuite.attachSupportingAsset",
+			expect.objectContaining({
+				source: { type: "ATTACHMENT", id: "chosen-file" },
+				label: "diagram.png",
+			}),
+		);
+		expect(navigation.mutations).not.toHaveBeenCalledWith(
+			"projects.publishingSuite.discoverSupportingAssets",
+			expect.anything(),
+		);
+	});
+
 	it("offers a planned mockup as a still opportunity with its rationale", async () => {
 		state.effective = {
 			prose: "",
@@ -2363,6 +2402,83 @@ describe("TopicItemPage — two-row tab strip", () => {
 		);
 	});
 
+	it("offers stills from a walkthrough checklist without promoting deferred or placeholder text", async () => {
+		state.effective = {
+			prose: "",
+			data: {
+				supportingAssets: {
+					deferred: [
+						{
+							type: "Admin screenshot",
+							rationale: "Wait for approval.",
+						},
+					],
+				},
+			},
+			overridden: false,
+		};
+		const body = [
+			"# Script",
+			"## Visual Asset Checklist",
+			"### Needs Confirmation",
+			"- Dashboard filter screenshot",
+			"- Admin screenshot",
+			"- [screenshot placeholder]",
+			"```md",
+			"- Screenshot inside an example fence",
+			"```",
+			"## Inputs Needed",
+			"- An unpublished metrics screenshot",
+		].join("\n");
+		state.drafts = [
+			{
+				postType: "VIDEO_WALKTHROUGH_SCRIPT",
+				latestAttempt: null,
+				latestReady: {
+					id: "walkthrough",
+					status: "READY",
+					content: { body },
+				},
+				versions: [],
+			},
+		];
+		state.supportingAssets = [
+			{
+				id: "image-source",
+				status: "CANDIDATE",
+				label: "Sample preview",
+				type: "ATTACHMENT",
+				canCapture: true,
+			},
+		];
+		const user = userEvent.setup();
+		renderPage();
+		const assets = within(
+			screen.getByRole("region", { name: "Supporting Assets" }),
+		);
+		const opportunity = assets.getByLabelText("Opportunity (optional)");
+		expect(
+			within(opportunity)
+				.getAllByRole("option")
+				.map((option) => option.textContent),
+		).toEqual(["Choose an opportunity", "Dashboard filter screenshot"]);
+		await user.selectOptions(opportunity, "Dashboard filter screenshot");
+		await user.selectOptions(
+			assets.getByLabelText("Source image"),
+			"image-source",
+		);
+		await user.click(
+			assets.getByRole("button", { name: "Create candidate still" }),
+		);
+		expect(navigation.mutations).toHaveBeenCalledWith(
+			"projects.publishingSuite.captureSupportingStill",
+			expect.objectContaining({
+				sourceAssetId: "image-source",
+				opportunity: "Dashboard filter screenshot",
+			}),
+		);
+	});
+
 	it("offers restricted asset review choices and inserts confirmed assets only", async () => {
 		state.topic = topic({
 			suggestedPostTypes: ["VIDEO_WALKTHROUGH_SCRIPT"],
@@ -2432,6 +2548,61 @@ describe("TopicItemPage — two-row tab strip", () => {
 		expect(
 			picker.getAllByRole("option").map((option) => option.textContent),
 		).toEqual(["Choose an asset", "Approved reference"]);
+	});
+
+	it("keeps edited walkthrough text and requires an explicit choice after a concurrent save", async () => {
+		state.topic = topic({
+			suggestedPostTypes: ["VIDEO_WALKTHROUGH_SCRIPT"],
+		});
+		const working = {
+			postType: "VIDEO_WALKTHROUGH_SCRIPT",
+			hasBody: true,
+			body: "Earlier script",
+			updatedAt: new Date("2026-01-01"),
+			sourceDraftId: null,
+			sourceOptionLabel: null,
+		};
+		state.workingDrafts = [working];
+		const user = userEvent.setup();
+		const { rerender } = renderPage();
+		await user.click(
+			within(contentTabs()).getByRole("tab", {
+				name: /video walkthrough script/i,
+			}),
+		);
+		const editor = screen.getByRole("textbox", { name: "Working script" });
+		await user.clear(editor);
+		await user.type(editor, "My edits");
+		const updatedAt = new Date("2026-01-02");
+		state.workingDrafts = [
+			{ ...working, body: "Other editor's script", updatedAt },
+		];
+		rerender(
+			<TopicItemPage
+				projectId="proj-1"
+				topicId="topic-1"
+				organizationId={null}
+				canEdit
+			/>,
+		);
+		expect(editor).toHaveValue("My edits");
+		const save = screen.getByRole("button", { name: "Save script" });
+		expect(save).toBeDisabled();
+		await user.click(screen.getByText("Read latest saved script"));
+		expect(screen.getByText("Other editor's script")).toBeVisible();
+		await user.click(
+			screen.getByRole("button", {
+				name: "Keep my edits for the next save",
+			}),
+		);
+		await user.click(save);
+		expect(navigation.mutations).toHaveBeenCalledWith(
+			"projects.publishingSuite.saveWalkthroughScriptBody",
+			expect.objectContaining({
+				body: "My edits",
+				expectedUpdatedAt: updatedAt,
+			}),
+		);
 	});
 
 	it("treats a content type as a peer of a review tab, not a tab inside a tab", async () => {

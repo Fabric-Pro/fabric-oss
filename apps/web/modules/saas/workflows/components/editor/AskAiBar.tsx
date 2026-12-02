@@ -23,17 +23,9 @@ interface AskAiBarProps
 const BAR_CLASS =
 	"pointer-events-auto flex h-11 w-full max-w-[520px] items-center gap-2.5 rounded-lg border border-input bg-card pl-3.5 pr-2";
 
-function ShortcutHint() {
-	return (
-		<kbd className="pointer-events-none shrink-0 rounded border border-input px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
-			⌘K
-		</kbd>
-	);
-}
-
 /**
  * The canvas's "Ask AI" bar, centred at the bottom. Closed, it is a button
- * that opens the prompt (as ⌘K does); open, it holds the inline
+ * that opens the prompt. Open, it holds the inline
  * TextToWorkflow prompt.
  */
 export function AskAiBar({
@@ -66,7 +58,6 @@ export function AskAiBar({
 				<button
 					type="button"
 					onClick={() => onOpenChange(true)}
-					aria-keyshortcuts="Meta+K Control+K"
 					className={cn(
 						BAR_CLASS,
 						"cursor-text text-left hover:border-muted-foreground focus-visible:outline-2 focus-visible:outline-ring motion-safe:transition-colors",
@@ -81,7 +72,6 @@ export function AskAiBar({
 							? "Ask AI to change this workflow…"
 							: "Ask AI to build a workflow…"}
 					</span>
-					<ShortcutHint />
 				</button>
 			)}
 		</div>

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { ORPCError } from "@orpc/client";
 import {
 	MAX_PUBLISHING_SUPPORTING_ASSETS,
+	type Prisma,
 	type PublishingSupportingAsset,
 	publishingAssetStatusSchema,
 	updatePublishingSupportingAssets,
@@ -26,10 +27,11 @@ import {
 } from "../../lib/publishing-command-actor";
 import {
 	isTranscriptQuote,
+	listAvailableSupportingAttachments,
 	loadSupportingAssetTopic as loadTopic,
+	supportingAssetNotFound as notFound,
 	resolveSupportingAssetSources as resolveSources,
 	type SupportingAssetTopic,
-	supportingAssetNotFound as notFound,
 	visibleAssetSource,
 } from "../../lib/publishing-supporting-asset-access";
 
@@ -76,7 +78,10 @@ function makeAsset(
 
 async function save(
 	topic: SupportingAssetTopic,
-	change: (assets: Asset[]) => Asset[],
+	change: (
+		assets: Asset[],
+		transaction: Prisma.TransactionClient,
+	) => Asset[] | Promise<Asset[]>,
 ) {
 	if (!(await updatePublishingSupportingAssets(topic.scope, change))) {
 		throw notFound();
@@ -92,7 +97,9 @@ function appendAsset(assets: Asset[], asset: Asset) {
 	return [...assets, asset];
 }
 
-export const listSupportingAssetsInput = scopeSchema;
+export const listSupportingAssetsInput = scopeSchema.extend({
+	includeAvailableAttachments: z.boolean().optional(),
+});
 
 export async function executeListSupportingAssets(
 	input: z.infer<typeof listSupportingAssetsInput>,
@@ -152,6 +159,8 @@ export async function executeListSupportingAssets(
 				workItem: source.workItem,
 				context: source.context,
 				sourceUrl: source.sourceUrl,
+				sourceSystem:
+					"sourceSystem" in source ? source.sourceSystem : null,
 				hasAttachment: Boolean(source.attachment),
 				attachmentUnavailable,
 				canConfirm: source.canConfirm && !attachmentUnavailable,
@@ -163,7 +172,21 @@ export async function executeListSupportingAssets(
 			},
 		];
 	});
-	return { assets };
+	const attachmentChoices = input.includeAvailableAttachments
+		? (await listAvailableSupportingAttachments(topic)).map(
+				(attachment) => ({
+					id: attachment.id,
+					filename: attachment.filename,
+					workItem: attachment.story.identifier,
+				}),
+			)
+		: undefined;
+	return {
+		assets,
+		...(attachmentChoices
+			? { availableAttachments: attachmentChoices }
+			: {}),
+	};
 }
 
 export const listSupportingAssetsProcedure = readProcedure
@@ -174,15 +197,16 @@ export const listSupportingAssetsProcedure = readProcedure
 		summary: "List visible topic supporting assets",
 	})
 	.input(listSupportingAssetsInput)
-	.handler(({ input, context }) =>
-		executeListSupportingAssets(
+	.handler(({ input, context }) => {
+		context.resHeaders?.set("Cache-Control", "private, no-store");
+		return executeListSupportingAssets(
 			{
 				...input,
 				organizationId: peekAuthorizedProject()?.organizationId,
 			},
 			publishingPortalActor(context),
-		),
-	);
+		);
+	});
 
 export const discoverSupportingAssetsInput = scopeSchema;
 
@@ -191,7 +215,7 @@ export async function executeDiscoverSupportingAssets(
 	actor: PublishingCommandActor,
 ) {
 	const topic = await loadTopic(input, actor.userId);
-	const { attachments, comments, documents, transcripts } =
+	const { attachments, comments, documents, transcripts, pmComments } =
 		await resolveSources(topic, true);
 	const userId = actor.userId;
 	const found = [
@@ -210,6 +234,9 @@ export async function executeDiscoverSupportingAssets(
 				"",
 				userId,
 			),
+		),
+		...Array.from(pmComments?.keys() ?? [], (id) =>
+			makeAsset({ type: "COMMENT", id }, "PM ticket comment", "", userId),
 		),
 		...Array.from(documents.values(), (item) =>
 			makeAsset(
@@ -289,6 +316,7 @@ export const attachSupportingAssetInput = scopeSchema.extend({
 			type: z.literal("QUOTE"),
 			quote: z.string().trim().min(1).max(1500),
 		}),
+		z.object({ type: z.literal("ATTACHMENT"), id: z.string().min(1) }),
 	]),
 });
 
@@ -303,7 +331,33 @@ export async function executeAttachSupportingAsset(
 		input.notes,
 		actor.userId,
 	);
-	await save(topic, (assets) => appendAsset(assets, asset));
+	let savedId = asset.id;
+	let added = false;
+	await save(topic, async (assets, transaction) => {
+		if (input.source.type === "ATTACHMENT") {
+			const [attachment] = await listAvailableSupportingAttachments(
+				topic,
+				transaction,
+				input.source.id,
+			);
+			if (!attachment) {
+				throw notFound();
+			}
+			const existing = assets.find(
+				({ source }) =>
+					source.type === "ATTACHMENT" && source.id === attachment.id,
+			);
+			if (existing) {
+				savedId = existing.id;
+				return assets;
+			}
+		}
+		added = true;
+		return appendAsset(assets, asset);
+	});
+	if (!added) {
+		return { id: savedId };
+	}
 	auditPublishingCommand(
 		actor,
 		topic.scope,
@@ -318,7 +372,8 @@ export const attachSupportingAssetProcedure = writeProcedure
 		method: "POST",
 		path: route,
 		tags,
-		summary: "Attach a link or quote to a topic",
+		summary:
+			"Attach a link, quote, or related Feature Item file to a topic",
 	})
 	.meta({ auditActivity: "never" })
 	.input(attachSupportingAssetInput)

@@ -9,7 +9,7 @@ const MAX_CANVAS_DIMENSION = 1600;
 const PNG_PREFIX = "data:image/png;base64,";
 const RASTER_DATA_URL =
 	/^data:image\/(?:png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/;
-const REFERENCE_LINE = /^\[([^\[\]<>\\]+)\]\((https?:\/\/\S+)\)$/;
+const REFERENCE_LINE = /^\[([^[\]<>\\]+)\]\((https?:\/\/\S+)\)$/;
 const ASSET_HASH =
 	/^#confirmed-asset-([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i;
 const FENCE_LINE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
@@ -84,6 +84,7 @@ export async function embedPublishingAssetImages(
 	markdown: string,
 	topic: Pick<Location, "origin" | "pathname">,
 	loadImage: (assetId: string) => Promise<string | undefined>,
+	allowedImageSources?: Set<string>,
 ) {
 	const topicUrl = `${topic.origin}${topic.pathname}`;
 	const lines = markdown.split(/(\r?\n)/);
@@ -115,6 +116,7 @@ export async function embedPublishingAssetImages(
 			const image = await loadImage(reference.id);
 			const png = image ? await asPng(image) : undefined;
 			if (png) {
+				allowedImageSources?.add(png);
 				const newline = lines[index + 1] ?? "\n";
 				lines[index] =
 					`${line}${newline}${newline}![${reference.label}](${png})`;

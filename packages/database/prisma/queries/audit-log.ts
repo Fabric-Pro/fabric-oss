@@ -519,6 +519,11 @@ export const AUDIT_ACTIONS = [
 	// Its cleanup pull request merged from Fabric after the person confirmed.
 	// Repository, pull request number and file count only.
 	"project.instructions.consolidation_cleanup_merged",
+	// A failed move or copy started again on the repository it created.
+	"project.instructions.consolidation_retried",
+	// A one-way sync of a copy from its code repository started
+	// (specs/2026-12-01-copy-ai-files). Repository, sync number and file count only.
+	"project.instructions.consolidation_synced",
 	// Members' read access to the instructions repository (spec 2026-11-04
 	// §4.4): Fabric granted it (team membership or collaborator invitation),
 	// revoked a grant it had made, or a grant failed. GitHub login and

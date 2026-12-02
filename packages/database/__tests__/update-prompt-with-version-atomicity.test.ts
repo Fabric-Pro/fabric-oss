@@ -32,7 +32,10 @@ const {
 
 vi.mock("../prisma/client", () => {
 	const tx = {
-		prompt: { update: promptUpdate },
+		prompt: {
+			update: promptUpdate,
+			findUnique: vi.fn(async () => ({ id: "p-1", scope: "ORG" })),
+		},
 		promptVersion: { findFirst: versionFindFirst, create: versionCreate },
 		promptBinding: { updateMany: bindingUpdateMany },
 	};

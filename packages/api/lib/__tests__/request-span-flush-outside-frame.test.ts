@@ -86,6 +86,28 @@ describe("flushing from outside the frame", () => {
 		expect(createMany.mock.calls[0]?.[0].data).toHaveLength(2);
 	});
 
+	it.each([undefined, { omitDbErrorMessages: true }])(
+		"applies database error message omission only when requested (%j)",
+		async (options) => {
+			const errorMessage = "Private query details";
+			await runWithRequestSpanContext(
+				{ correlationId: CID, organizationId: null, userId: null },
+				async () => {
+					bufferSpan({ ...aSpan("raw.$queryRaw"), errorMessage });
+					detachSpansForFlush(CID);
+				},
+			);
+			await flushSpansOnFailure(CID, undefined, options);
+			expect(createMany.mock.calls[0]?.[0].data).toMatchObject([
+				{
+					name: "raw.$queryRaw",
+					status: "error",
+					errorMessage: options ? null : errorMessage,
+				},
+			]);
+		},
+	);
+
 	it("stamps the tenant the outer caller resolved, not the frame's nulls", async () => {
 		// The frame opens before auth, so its userId is null. Persisting that made
 		// rows unreadable by the only surface that reads them.

@@ -116,13 +116,24 @@ function observeForAnchor(
 	onFound: (el: HTMLElement) => void,
 ): () => void {
 	const selector = `[data-onboarding-target="${anchorId}"]`;
-	const existing = document.querySelector<HTMLElement>(selector);
+	const findAnchor = () => {
+		const matches = Array.from(
+			document.querySelectorAll<HTMLElement>(selector),
+		);
+		return (
+			matches.find((node) => {
+				const { width, height } = node.getBoundingClientRect();
+				return width > 0 || height > 0;
+			}) ?? matches[0]
+		);
+	};
+	const existing = findAnchor();
 	if (existing) {
 		onFound(existing);
 		return () => {};
 	}
 	const observer = new MutationObserver(() => {
-		const el = document.querySelector<HTMLElement>(selector);
+		const el = findAnchor();
 		if (el) {
 			observer.disconnect();
 			onFound(el);

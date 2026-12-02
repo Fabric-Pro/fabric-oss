@@ -22,6 +22,14 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+vi.mock("../prisma/queries/prompt-enforcement", () => ({
+	lockPromptBindingAction: vi.fn(),
+	lockPromptBindingActions: vi.fn(),
+	lockSystemPromptMutations: vi.fn(),
+	lockSystemPromptVersion: vi.fn(),
+	assertPromptBindingNotEnforced: vi.fn(),
+}));
+
 const {
 	findFirst,
 	create,

@@ -78,10 +78,21 @@ import { usePathname, useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { type ComponentType, type ReactNode, useState } from "react";
 import { OrganzationSelect } from "../../organizations/components/OrganizationSelect";
+import {
+	GlobalSearchDialog,
+	GlobalSearchTrigger,
+} from "./global-search/GlobalSearch";
+import type { SearchDestination } from "./global-search/search-destination";
 
 // Onboarding "Get started" tour: default-ON kill switch. Gates the persistent
 // launcher entry in the sidebar footer (the overlay itself is gated too).
 const GET_STARTED_ENABLED = isMonitoringFeatureEnabled("feature-get-started");
+
+const SEARCH_KEYWORDS: Record<string, string> = {
+	"nav-home": "home dashboard",
+	"nav-projects": "roadmap tickets work items",
+	"nav-integrations": "integrations tools",
+};
 
 type BaseNavItem = {
 	label: string;
@@ -172,8 +183,12 @@ function AccountUtilityRow({
 
 export function NavBar({
 	forceCollapsed = false,
+	showNavigation = true,
+	searchSettings = [],
 }: {
 	forceCollapsed?: boolean;
+	showNavigation?: boolean;
+	searchSettings?: readonly SearchDestination[];
 }) {
 	const t = useTranslations();
 	const pathname = usePathname();
@@ -574,9 +589,53 @@ export function NavBar({
 			item.children ? [item, ...item.children] : [item],
 		),
 	);
+	const workspaceSearchLinks = isGuest
+		? []
+		: [
+				...navSections
+					.flatMap(({ items }) => items)
+					.filter((item) => !item.disabled)
+					.map(({ label, href, onboardingId }) => ({
+						title: label,
+						href,
+						description: onboardingId
+							? SEARCH_KEYWORDS[onboardingId]
+							: undefined,
+					})),
+				{
+					title: "New project",
+					href: `${effectiveBasePath}/projects/new`,
+				},
+			];
+	const searchDialog = (
+		<GlobalSearchDialog
+			navigation={[
+				...workspaceSearchLinks,
+				...accountUtilities.flatMap(({ label, href }) =>
+					href && (!isGuest || href === accountSettingsPath)
+						? [{ title: label, href }]
+						: [],
+				),
+			]}
+			settings={searchSettings.map((destination) =>
+				destination.href.startsWith("/app/settings/account/")
+					? {
+							...destination,
+							href:
+								ownBasePath +
+								destination.href.slice("/app".length),
+						}
+					: destination,
+			)}
+		/>
+	);
+	if (!showNavigation) {
+		return searchDialog;
+	}
 
 	return (
 		<>
+			{searchDialog}
 			{/* ── MOBILE DRAWER ─────────────────────────────────── */}
 			{useSidebarLayout && (
 				<Sheet
@@ -824,6 +883,10 @@ export function NavBar({
 						>
 							{useSidebarLayout && (
 								<>
+									<GlobalSearchTrigger
+										compact
+										onboardingTarget="nav-global-search"
+									/>
 									<NotificationBell variant="mobile" />
 									<JobHubButton variant="mobile" />
 									<IncidentRailIndicator />
@@ -887,6 +950,17 @@ export function NavBar({
 					{/* ── SIDEBAR NAV (desktop) ── */}
 					{useSidebarLayout && (
 						<TooltipProvider delayDuration={500}>
+							<div className="mt-3 hidden shrink-0 justify-center md:flex">
+								<GlobalSearchTrigger
+									compact={!showLabels}
+									onboardingTarget="nav-global-search"
+									className={
+										showLabels
+											? "w-full justify-start"
+											: undefined
+									}
+								/>
+							</div>
 							<div className="mt-3 hidden shrink-0 md:flex md:w-full md:items-center md:justify-center">
 								{showLabels ? (
 									<Link

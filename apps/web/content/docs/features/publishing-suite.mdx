@@ -10,31 +10,37 @@ Use the Publishing Suite to prepare content from a project topic. Review Plannin
 
 ## Draft a video walkthrough script
 
-1. Open a topic in the Publishing Suite.
+1. Open your project and select **Publishing Suite**. Open a topic.
 2. Choose **Video Walkthrough Script**. In Simple view, this opens the format in Advanced view.
-3. Review the recommendation and approval warnings.
+3. Review the recommendation, approval warnings, and any open inputs for the walkthrough.
 4. Add guidance about the audience, length, speaker, or visuals if useful.
 5. Select **Generate Video Walkthrough Script**.
 
-The result is an editable text draft. It can include scenes, suggested visuals, a talk track, and inputs you still need. Use **Generate new version** to request another draft. Review that version before you choose to replace the working script. You can copy or download the text.
+The text draft includes a scene plan, what to show and say, and a visual asset checklist. If key details or approvals are missing, review the placeholders in **Inputs Needed** before you rely on the script.
+
+Edit the **Working script** and select **Save script**. If a generated version is separate from the working script, review it and select **Use as working script** or **Replace working script with this version**. **Generate new version** preserves a saved working script. Readers with topic access can copy or download accessible scripts as Markdown, PDF, or Word. The walkthrough script prepares text for a future recording.
 
 ## Review supporting assets
 
-Open **Supporting Assets** on the topic. Attach a link or quote, or choose **Find candidates** to look for supporting material in the topic's related features, documents, and meeting transcripts. Accessible feature comments and attachments can appear as candidates. The comment preview shows available text and source details. Choose **Open transcript summary** to review a linked transcript's stored summary. Fabric checks your current source access each time you open it.
+Open **Supporting Assets** on the topic. Select **Attach link or quote** to add a source directly. In the topic workspace, select **Attach existing file**, choose a **Feature Item file**, and select **Attach selected file** to add one file as a Candidate. This chooser lists readable files from the topic's linked Feature Items that are not already associated with the topic. To add a new file, upload it on a linked Feature Item first. **Find candidates** also checks related documents, meeting transcripts, and accessible Feature Item comments.
 
-Open an asset, review its source and intended audience, and save a review status. Select **Confirmed for use** only when you have the necessary permissions. Use **Context only** for background material, **Needs cleanup / crop / annotation** for material that needs edits, **Internal only** for material intended for project readers, or **Do not use externally** to record an external-use restriction. Confirmed assets alone can supply draft references. Rejected items are hidden by default.
+For a supported PM connection and a linked ticket that matches the project's current PM source, **Find candidates** can show recent ticket comments as context. The preview includes the author, date, and work item when available. You need current access through your own connection to see the comment. Open the ticket link to inspect media in the source. Choose **Open transcript summary** to review a linked transcript's stored summary.
+
+Select **Review** on an asset. Check its source and intended audience, select a status, and select **Save review**. Select **Confirmed for use** only when you have permission for the intended use. Use **Context only** for background material, **Needs cleanup / crop / annotation** for material that needs edits, **Internal only** for material intended for project readers, or **Do not use externally** to record an external-use restriction. Confirmed assets can supply draft references. Select **Show rejected assets** to inspect rejected items.
 
 When a readable, topic-linked transcript has a verified excerpt in Meeting Digest, **Find candidates** can include the quote with its meeting and transcript line. If the excerpt has no speaker attribution, the row says **Speaker attribution unknown**. A discovered quote needs explicit confirmation before it can be referenced.
 
 If an attachment is missing, the asset row keeps its source details and shows **Attachment unavailable**. It stays out of the draft and still capture pickers while unavailable.
 
-Use **Copy draft reference** on a confirmed asset to paste its Fabric link into a draft. In the walkthrough editor you can also use **Insert reference**. Readers need access to the project and source in Fabric. If an asset loses confirmation or you lose access to its source record, remove the reference or review the asset before saving the draft. Keep each image reference on its own line. PDF and Word downloads of working drafts can include eligible images that are still confirmed and readable at download time. The saved draft, copied text, and Markdown download keep the Fabric references.
+Use **Copy draft reference** on a confirmed asset to paste its Fabric link into a draft. In the walkthrough editor you can also use **Insert reference**. Readers need access to the project and source in Fabric. If an asset loses confirmation or you lose access to its source record, remove the reference or review the asset before saving the draft. Keep each image reference on its own line. PDF and Word downloads can embed up to six eligible confirmed images from working draft references. Images above 3 MiB and unavailable sources remain links. The saved draft, copied text, and Markdown download keep the Fabric references.
 
 ## Create a candidate still
 
-Review screenshot and still opportunities from Planning & Analysis and from asset suggestions in generated case studies, webinar scripts, and newsletter blurbs. Check the source and permissions before using a suggestion. Choose an accessible image attachment and select **Create candidate still**. You can add guidance about what the image should illustrate.
+1. Under **Screenshot and still opportunities**, review suggestions from Planning & Analysis and generated case studies, webinar scripts, newsletter blurbs, or video walkthrough scripts.
+2. In **Source image**, choose an accessible PNG, JPEG, or WebP attachment from the topic. Feature Item attachments marked **Context only** are excluded.
+3. Select an **Opportunity** and add **Capture guidance** if useful. Select **Create candidate still**.
 
-The candidate uses the existing image and retains a link to its source. Review it in Supporting Assets before using it. This flow uses existing image attachments. Live capture, image edits, and video production are unavailable in the topic workspace.
+The candidate keeps a link to the original image. The working draft stays as it was. Review the candidate in **Supporting Assets** and confirm it before inserting a reference. Creating a still uses an existing attachment. Live capture, image edits, and video production are unavailable in the topic workspace.
 
 ## Use the API, SDK, CLI, or MCP
 
@@ -54,7 +60,7 @@ Start with a project ID and an existing Publishing Suite topic ID. Use a scoped 
 | `adopt` | POST | `draftId` and `expectedUpdatedAt` from the current status. Use null when there is no saved draft. |
 | `save` | POST | Markdown `body` and the current `expectedUpdatedAt`. |
 | `discover-assets` | POST | Send an empty object. |
-| `attach-asset` | POST | `label`, `notes`, and a `source` with `type` and either `url` for `LINK` or `quote` for `QUOTE`. |
+| `attach-asset` | POST | `label`, `notes`, and a `source` with `type` and either `url` for `LINK`, `quote` for `QUOTE`, or the related Feature Item attachment `id` for `ATTACHMENT`. |
 | `review-asset` | POST | `assetId`, `label`, `notes`, `status`, and the current `expectedReviewedAt`. Use null before the first review. |
 | `reference-asset` | POST | `assetId`. Returns the confirmed asset's anchor in the authorized topic page. |
 | `capture-still` | POST | `sourceAssetId`. `opportunity` and `guidance` are optional. |

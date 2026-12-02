@@ -267,20 +267,26 @@ describe("REDACTED_BODY_FIELDS (Fizzy #2946)", () => {
 		expect(__shouldSkipForTest(path)).toBe(false);
 	});
 
-	it("summarizes a failed settings-search query while keeping project scope", async () => {
-		const input = {
-			projectId: "project_example",
-			organizationId: "org_example",
-			query: BODY,
-		};
-		const arg = await captureAt("projects.searchSettings", input);
-		expect(arg.metadata.input).toEqual({
-			...input,
-			query: expectedSummary(BODY),
-		});
-		expect(JSON.stringify(arg)).not.toContain("internal answer");
-		expect(input.query).toBe(BODY);
-	});
+	it.each([
+		["projects.searchSettings", "projectId"],
+		["projects.globalSearch", "currentProjectId"],
+	])(
+		"summarizes a failed %s query while keeping scope fields",
+		async (path, projectIdKey) => {
+			const input = {
+				[projectIdKey]: "project_example",
+				organizationId: "org_example",
+				query: BODY,
+			};
+			const arg = await captureAt(path, input);
+			expect(arg.metadata.input).toEqual({
+				...input,
+				query: expectedSummary(BODY),
+			});
+			expect(JSON.stringify(arg)).not.toContain("internal answer");
+			expect(input.query).toBe(BODY);
+		},
+	);
 
 	it("records a thrown projects.documents.update body as its size and hash, keeping the other fields", async () => {
 		const input = {
@@ -1977,6 +1983,24 @@ describe("auditErrorMiddleware — span flush (v2 item 4)", () => {
 		// Passes the resolved correlationId so spans share the same trace key.
 		expect(mocks.flushSpansOnFailureMock.mock.calls[0]?.[0]).toBe(
 			"req_flush",
+		);
+		expect(mocks.flushSpansOnFailureMock.mock.calls[0]?.[2]).toEqual({
+			omitDbErrorMessages: false,
+		});
+	});
+
+	it("omits raw database error messages from a failed global search trace", async () => {
+		const context = buildContext({ "x-correlation-id": "req_search" });
+		await __captureErrorForTest(
+			new ORPCError("INTERNAL_SERVER_ERROR"),
+			context,
+			{ query: "private project search" },
+			["projects", "globalSearch"],
+		);
+		expect(mocks.flushSpansOnFailureMock).toHaveBeenCalledWith(
+			"req_search",
+			{ organizationId: "org-1", userId: "user-1" },
+			{ omitDbErrorMessages: true },
 		);
 	});
 

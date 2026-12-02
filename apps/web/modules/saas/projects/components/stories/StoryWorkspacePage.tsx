@@ -19,6 +19,7 @@ import { useCopilotErrorHandler } from "@saas/shared/components/copilot/use-copi
 import { PortalAiGate } from "@saas/shared/components/PortalAiGate";
 import { useFocusMode } from "@saas/shared/contexts/FocusModeContext";
 import { useFullscreen } from "@saas/shared/contexts/FullscreenContext";
+import { shellDockOffsetClass } from "@saas/shared/lib/shell-layout";
 import { orpc } from "@shared/lib/orpc-query-utils";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -122,7 +123,7 @@ export function StoryWorkspacePage({
 	initialAssistantVisibilityLockedAt = null,
 }: Props) {
 	const tRemote = useTranslations("projects.remoteAgents");
-	const { setIsFullscreen } = useFullscreen();
+	const { setIsFullscreen, isRailExpanded } = useFullscreen();
 	const { isFocusMode, registerFocusModeAvailable } = useFocusMode();
 	const router = useRouter();
 	const { organizationId, basePath } = useOrganizationContext();
@@ -372,7 +373,9 @@ export function StoryWorkspacePage({
 
 	if (isLoading) {
 		return (
-			<div className="fixed inset-y-0 right-0 left-0 bg-background flex items-center justify-center md:left-[72px]">
+			<div
+				className={`fixed inset-y-0 right-0 left-0 bg-background flex items-center justify-center ${shellDockOffsetClass(!isRailExpanded)}`}
+			>
 				<div className="space-y-6 w-full max-w-4xl p-6">
 					<Skeleton className="h-8 w-full" />
 					<Skeleton className="h-96 w-full" />
@@ -383,7 +386,9 @@ export function StoryWorkspacePage({
 
 	if (!story || !project) {
 		return (
-			<div className="fixed inset-y-0 right-0 left-0 bg-background flex items-center justify-center md:left-[72px]">
+			<div
+				className={`fixed inset-y-0 right-0 left-0 bg-background flex items-center justify-center ${shellDockOffsetClass(!isRailExpanded)}`}
+			>
 				<p className="text-muted-foreground">
 					{!story ? "Feature not found" : "Project not found"}
 				</p>
@@ -443,7 +448,7 @@ export function StoryWorkspacePage({
 		// wrapper-margin is neutralised globally so this shift doesn't
 		// double-apply.
 		<div
-			className={`fixed inset-y-0 left-0 right-0 md:left-[72px] bg-background flex flex-col transition-[right] duration-300 ${
+			className={`fixed inset-y-0 left-0 right-0 ${shellDockOffsetClass(!isRailExpanded)} bg-background flex flex-col transition-[left,right] duration-300 ${
 				isAiSidebarExpanded ? AI_SIDEBAR_CONTENT_SHIFT_CLASS : ""
 			}`}
 		>

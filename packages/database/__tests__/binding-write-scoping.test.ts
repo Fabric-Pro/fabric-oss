@@ -22,25 +22,35 @@ const {
 	bindingUpdateMany,
 	bindingDeleteMany,
 	bindingFindFirst,
+	bindingLock,
 	nominationUpdateMany,
 } = vi.hoisted(() => ({
 	bindingUpdateMany: vi.fn(),
 	bindingDeleteMany: vi.fn(),
 	bindingFindFirst: vi.fn(),
+	bindingLock: vi.fn(),
 	nominationUpdateMany: vi.fn(),
 }));
 
-vi.mock("../prisma/client", () => ({
-	db: {
+vi.mock("../prisma/client", () => {
+	const client = {
+		$executeRaw: bindingLock,
 		promptBinding: {
 			updateMany: bindingUpdateMany,
 			deleteMany: bindingDeleteMany,
 			findFirst: bindingFindFirst,
 		},
 		promptNomination: { updateMany: nominationUpdateMany },
-	},
-	Prisma: {},
-}));
+	};
+	return {
+		db: {
+			...client,
+			$transaction: (run: (tx: typeof client) => Promise<unknown>) =>
+				run(client),
+		},
+		Prisma: {},
+	};
+});
 
 import { withdrawPromptNomination } from "../prisma/queries/prompt-nominations";
 import {
@@ -55,6 +65,7 @@ beforeEach(() => {
 	bindingDeleteMany.mockResolvedValue({ count: 1 });
 	bindingFindFirst.mockReset();
 	bindingFindFirst.mockResolvedValue(null);
+	bindingLock.mockReset().mockResolvedValue(1);
 	nominationUpdateMany.mockReset();
 	nominationUpdateMany.mockResolvedValue({ count: 1 });
 });
@@ -99,6 +110,13 @@ describe("clearPromptBinding clears exactly one tier's default", () => {
 			scope: "ORG",
 			organizationId: "org-a",
 		});
+		expect(bindingLock).toHaveBeenCalledOnce();
+		expect(bindingLock).toHaveBeenCalledWith(
+			expect.arrayContaining([
+				expect.stringContaining("pg_advisory_xact_lock(5263941::int"),
+			]),
+			expect.any(Number),
+		);
 
 		expect(bindingUpdateMany).toHaveBeenCalledWith(
 			expect.objectContaining({

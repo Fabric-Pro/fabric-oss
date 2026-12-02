@@ -54,6 +54,9 @@ vi.mock("@shared/lib/orpc-query-utils", () => {
 						retryConsolidation: {
 							mutationOptions: () => ({ mutationFn: vi.fn() }),
 						},
+						syncConsolidation: {
+							mutationOptions: () => ({ mutationFn: vi.fn() }),
+						},
 						previewConsolidation: {
 							mutationOptions: () => ({ mutationFn: vi.fn() }),
 						},
@@ -220,7 +223,7 @@ describe("ConsolidationPanel cleanup pull request", () => {
 		).not.toBeInTheDocument();
 		// The move can be started again.
 		expect(
-			screen.getByRole("button", { name: "Move AI files out" }),
+			screen.getByRole("button", { name: "Copy or move AI files" }),
 		).toBeInTheDocument();
 	});
 

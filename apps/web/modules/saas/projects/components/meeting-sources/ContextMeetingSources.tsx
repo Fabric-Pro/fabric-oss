@@ -114,9 +114,12 @@ export function ContextMeetingActions({
 export function ContextMeetingPlaceholders({
 	projectId,
 	organizationId,
+	project,
 }: {
 	projectId: string;
 	organizationId: string | null;
+	/** Absent when the viewer may not change meeting sources. */
+	project?: MeetingSourcesProject;
 }) {
 	const queryClient = useQueryClient();
 	// The Knowledge settings and the calendar picker read this same query, so a
@@ -145,6 +148,12 @@ export function ContextMeetingPlaceholders({
 			queryKey: orpc.projects.contexts.list.key(),
 		});
 	}, [queryClient]);
+	const sourceDialogs = useMeetingSourceDialogs({
+		projectId,
+		organizationId,
+		project,
+		onSourcesChanged: refreshContexts,
+	});
 	const waiting = meetingsAwaitingFirstTranscript(
 		(data ?? []) as LinkedMeetingRow[],
 	);
@@ -158,7 +167,9 @@ export function ContextMeetingPlaceholders({
 				organizationId={organizationId}
 				onFinished={refreshContexts}
 				onImported={refreshContexts}
+				onReview={project ? sourceDialogs.openSeries : undefined}
 			/>
+			{sourceDialogs.dialogs}
 			{waiting.length > 0 && (
 				<section
 					aria-label="Meetings waiting for a transcript"

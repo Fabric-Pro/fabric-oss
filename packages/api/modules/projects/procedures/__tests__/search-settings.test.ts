@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
 	access: vi.fn<() => Promise<EffectiveProjectAccess | null>>(),
 	projectOrganization: vi.fn(),
 	liveProject: vi.fn(),
+	tabPreference: vi.fn(),
 	featureEnabled: vi.fn(),
 	getModel: vi.fn(),
 	generateText: vi.fn(),
@@ -30,6 +31,7 @@ vi.mock("@repo/database", () => ({
 			findFirst: mocks.liveProject,
 			findUnique: mocks.projectOrganization,
 		},
+		projectUserPreference: { findUnique: mocks.tabPreference },
 	},
 	isFeatureEnabled: mocks.featureEnabled,
 }));
@@ -65,6 +67,7 @@ vi.mock("../../../../orpc/procedures", async () => {
 
 import {
 	checkSettingsDestinationProcedure,
+	listSearchableSettingsProcedure,
 	searchProjectSettings,
 	searchSettingsProcedure,
 } from "../search-settings";
@@ -114,7 +117,11 @@ beforeEach(() => {
 	mocks.projectOrganization.mockResolvedValue({
 		organizationId: input.organizationId,
 	});
-	mocks.liveProject.mockResolvedValue({ id: input.projectId });
+	mocks.liveProject.mockResolvedValue({
+		name: "Example project",
+		projectTabConfig: null,
+	});
+	mocks.tabPreference.mockResolvedValue(null);
 	mocks.featureEnabled.mockResolvedValue(false);
 	mocks.getModel.mockResolvedValue({
 		model: "model_example",
@@ -126,6 +133,101 @@ beforeEach(() => {
 });
 
 afterEach(() => vi.unstubAllEnvs());
+
+describe("searchable project settings", () => {
+	it("returns scoped settings and the project name without calling AI", async () => {
+		const sections = () =>
+			call(listSearchableSettingsProcedure, input, { context });
+		const reader = await sections();
+		expect(reader.projectName).toBe("Example project");
+		expect(reader.roadmapVisible).toBe(false);
+		expect(mocks.tabPreference).not.toHaveBeenCalled();
+		expect(reader.sections.map(({ id }) => id)).not.toContain("members");
+		expect(reader.sections.map(({ id }) => id)).not.toContain("publishing");
+
+		mocks.access.mockResolvedValue(
+			projectAccess({
+				permissions: [
+					Permissions.PROJECT_READ,
+					Permissions.PROJECT_SETTINGS_READ,
+					Permissions.PROJECT_MEMBERS_READ,
+					Permissions.STORY_READ,
+				],
+			}),
+		);
+		mocks.featureEnabled.mockResolvedValue(true);
+		const member = await sections();
+		expect(member.roadmapVisible).toBe(true);
+		expect(member.sections.map(({ id }) => id)).toEqual(
+			expect.arrayContaining(["members", "publishing"]),
+		);
+		expect(mocks.tabPreference).toHaveBeenCalledWith({
+			where: {
+				projectId_userId: {
+					projectId: input.projectId,
+					userId: "user_example",
+				},
+			},
+			select: { projectTabPrefs: true },
+		});
+		expect(mocks.getModel).not.toHaveBeenCalled();
+		expect(mocks.rateLimit).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		{
+			source: "project",
+			projectTabConfig: { overrides: { stories: false } },
+			projectTabPrefs: null,
+		},
+		{
+			source: "viewer",
+			projectTabConfig: { overrides: { stories: true } },
+			projectTabPrefs: { hidden: ["stories"] },
+		},
+	])(
+		"hides a Roadmap destination disabled by the $source",
+		async ({ projectTabConfig, projectTabPrefs }) => {
+			mocks.access.mockResolvedValue(
+				projectAccess({
+					permissions: [
+						Permissions.PROJECT_READ,
+						Permissions.PROJECT_SETTINGS_READ,
+						Permissions.STORY_READ,
+					],
+				}),
+			);
+			mocks.liveProject.mockResolvedValue({
+				name: "Example project",
+				projectTabConfig,
+			});
+			mocks.tabPreference.mockResolvedValue({ projectTabPrefs });
+			await expect(
+				call(listSearchableSettingsProcedure, input, { context }),
+			).resolves.toMatchObject({ roadmapVisible: false });
+		},
+	);
+
+	it("refuses a reachable project without settings-read permission", async () => {
+		mocks.access.mockResolvedValue(projectAccess({ permissions: [] }));
+		await expect(
+			call(listSearchableSettingsProcedure, input, { context }),
+		).rejects.toMatchObject({ code: "FORBIDDEN" });
+		expect(mocks.liveProject).not.toHaveBeenCalled();
+	});
+
+	it("refuses a different organization before reading project settings", async () => {
+		await expect(
+			call(
+				listSearchableSettingsProcedure,
+				{ ...input, organizationId: "other-org" },
+				{ context },
+			),
+		).rejects.toMatchObject({ code: "BAD_REQUEST" });
+		expect(mocks.liveProject).not.toHaveBeenCalled();
+		expect(mocks.tabPreference).not.toHaveBeenCalled();
+	});
+});
 
 describe("project settings search", () => {
 	it("ranks only static authorized metadata and uses canonical result labels", async () => {
@@ -211,7 +313,7 @@ describe("project settings search", () => {
 				organizationId: input.organizationId,
 				deletedAt: null,
 			},
-			select: { id: true },
+			select: { name: true, projectTabConfig: true },
 		});
 		expect(mocks.featureEnabled).not.toHaveBeenCalled();
 		expect(mocks.getModel).not.toHaveBeenCalled();

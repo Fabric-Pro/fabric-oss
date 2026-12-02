@@ -307,6 +307,7 @@ export {
 	type FabricMentionReplyWorkflowOutput,
 	fabricMentionReplyWorkflow,
 } from "./fabric-mention-reply";
+export { featureFlagRetentionWorkflow } from "./feature-flag-retention";
 // Frame Export workflow (PDF generation)
 export {
 	type ExportFramePDFArgs,
@@ -358,7 +359,6 @@ export {
 	type GeneratePublishingNewsletterBlurbWorkflowOutput,
 	generatePublishingNewsletterBlurbWorkflow,
 } from "./generate-publishing-newsletter-blurb";
-export { generatePublishingWalkthroughScriptWorkflow } from "./generate-publishing-walkthrough-script";
 // Publishing Suite Planning & Analysis (fire-and-forget — one topic's planning
 // worksheet, from its own provenance). #1851
 export {
@@ -381,6 +381,7 @@ export {
 	type GeneratePublishingStakeholderEmailWorkflowOutput,
 	generatePublishingStakeholderEmailWorkflow,
 } from "./generate-publishing-stakeholder-email";
+export { generatePublishingWalkthroughScriptWorkflow } from "./generate-publishing-walkthrough-script";
 // Publishing Suite Webinar / Demo Script (fire-and-forget — one editable
 // webinar/demo script for one topic, from its planning analysis and its own
 // provenance). #1988
@@ -414,8 +415,10 @@ export {
 	statusQuery as goalOrientedStatusQuery,
 } from "./goal-oriented-agent";
 export * from "./hybrid-execution";
+export { implementationCandidateScanWorkflow } from "./implementation-candidates";
 // Knowledge hub: debounced topic summary (specs/2026-10-21-ai-artifacts-hub)
 export { instructionConsolidationWorkflow } from "./instruction-consolidation";
+export { instructionConsolidationSyncWorkflow } from "./instruction-consolidation-sync";
 // Coding Instructions direct commit (Fizzy #2878 §10): one workflow per
 // snapshot, waiting for its validation and then pushing one commit. Named,
 // like the sync: only the workflow function belongs in the bundle's registry.
@@ -582,9 +585,7 @@ export { parlumeMeetingTurnWorkflow } from "./parlume-meeting-turn";
 export { parlumeNotesWorkflow } from "./parlume-notes";
 export { parlumeRecapWorkflow } from "./parlume-recap";
 export { parlumeTranscriptRetentionWorkflow } from "./parlume-retention";
-export { featureFlagRetentionWorkflow } from "./feature-flag-retention";
 export { parlumeSessionSweepWorkflow } from "./parlume-sweep";
-export { implementationCandidateScanWorkflow } from "./implementation-candidates";
 export { parlumeWarmupWorkflow } from "./parlume-warmup";
 // QA pipeline-results sync (cards 1834/1688) — live pull of CI Test Runs into the
 // ingestion engine + RCA→BUG.

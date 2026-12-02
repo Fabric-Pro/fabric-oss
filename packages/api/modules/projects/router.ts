@@ -1,5 +1,7 @@
+import { globalSearchProcedure } from "./procedures/global-search";
 import {
 	checkSettingsDestinationProcedure,
+	listSearchableSettingsProcedure,
 	searchSettingsProcedure,
 } from "./procedures/search-settings";
 import { boardStoriesProcedure } from "./procedures/stories/board-stories";
@@ -340,6 +342,7 @@ import {
 	previewConsolidationProcedure,
 	retryConsolidationProcedure,
 	startConsolidationProcedure,
+	syncConsolidationProcedure,
 } from "./procedures/instructions/repository-sync/consolidate";
 import {
 	getConsolidationCleanupPullRequestProcedure,
@@ -575,29 +578,25 @@ import {
 	adoptBlogPostDraftProcedure,
 	adoptCaseStudyDraftProcedure,
 	adoptNewsletterBlurbDraftProcedure,
-	adoptWalkthroughScriptDraftProcedure,
-	attachSupportingAssetProcedure,
-	captureSupportingStillProcedure,
-	discoverSupportingAssetsProcedure,
 	adoptStakeholderEmailDraftProcedure,
+	adoptWalkthroughScriptDraftProcedure,
 	adoptWebinarScriptDraftProcedure,
 	amendTopicQuestionProcedure,
 	answerTopicQuestionProcedure,
+	attachSupportingAssetProcedure,
+	captureSupportingStillProcedure,
 	claimDraftLockProcedure,
 	createPublishingTopicProcedure,
+	discoverSupportingAssetsProcedure,
 	generateBlogPostProcedure,
 	generateCaseStudyProcedure,
 	generateLinkedInPostProcedure,
 	generateNewsletterBlurbProcedure,
-	generateWalkthroughScriptProcedure,
-	listSupportingAssetsProcedure,
-	openSupportingAssetProcedure,
-	referenceSupportingAssetProcedure,
-	reviewSupportingAssetProcedure,
 	generatePlanningAnalysisProcedure,
 	generatePublishingTopicsNowProcedure,
 	generateShortPostProcedure,
 	generateStakeholderEmailProcedure,
+	generateWalkthroughScriptProcedure,
 	generateWebinarScriptProcedure,
 	getPlanningAnalysisProcedure,
 	getPublishingListPreferenceProcedure,
@@ -610,21 +609,25 @@ import {
 	listDraftTimelineProcedure,
 	listPublishingCyclesProcedure,
 	listPublishingTopicsProcedure,
+	listSupportingAssetsProcedure,
 	listTopicDecisionsProcedure,
 	listTopicDraftsProcedure,
 	markTopicDraftReadProcedure,
+	openSupportingAssetProcedure,
+	referenceSupportingAssetProcedure,
 	refineDraftProcedure,
 	rejectRefinementProcedure,
 	releaseDraftLockProcedure,
 	restorePublishingQuestionProcedure,
+	reviewSupportingAssetProcedure,
 	saveAnalysisRevisionProcedure,
 	saveBlogPostBodyProcedure,
 	saveCaseStudyBodyProcedure,
 	saveLinkedinPostBodyProcedure,
 	saveNewsletterBlurbBodyProcedure,
-	saveWalkthroughScriptBodyProcedure,
 	saveStakeholderEmailBodyProcedure,
 	saveTweetBodyProcedure,
+	saveWalkthroughScriptBodyProcedure,
 	saveWebinarScriptBodyProcedure,
 	selectLinkedInPostOptionProcedure,
 	selectShortPostOptionProcedure,
@@ -803,12 +806,12 @@ import { exportScopeEstimateProcedure } from "./procedures/stories/export-scope-
 import { generateTasksProcedure } from "./procedures/stories/generate-tasks";
 import { getStoryRegenerationStatusProcedure } from "./procedures/stories/get-regeneration-status";
 import { getStoryProcedure } from "./procedures/stories/get-story";
-import { linkStoryPmItemProcedure } from "./procedures/stories/link-pm-item";
-import { listDuplicatesProcedure } from "./procedures/stories/list-duplicates";
 import {
 	dismissImplementationCandidateProcedure,
 	listImplementationCandidatesProcedure,
 } from "./procedures/stories/implementation-candidates";
+import { linkStoryPmItemProcedure } from "./procedures/stories/link-pm-item";
+import { listDuplicatesProcedure } from "./procedures/stories/list-duplicates";
 import { listMeetingReferencesProcedure } from "./procedures/stories/list-meeting-references";
 import { listStoriesProcedure } from "./procedures/stories/list-stories";
 // Feature Maturation V2 — three-tab editor backend (spec 2026-06-09 §12)
@@ -1019,6 +1022,8 @@ import { listVersionsProcedure } from "./procedures/versions/list-versions";
 import { restoreVersionProcedure } from "./procedures/versions/restore-version";
 
 export const projectsRouter = {
+	globalSearch: globalSearchProcedure,
+	listSearchableSettings: listSearchableSettingsProcedure,
 	searchSettings: searchSettingsProcedure,
 	checkSettingsDestination: checkSettingsDestinationProcedure,
 	// Project operations
@@ -2518,6 +2523,7 @@ export const projectsRouter = {
 			startConsolidation: startConsolidationProcedure,
 			getConsolidation: getConsolidationProcedure,
 			retryConsolidation: retryConsolidationProcedure,
+			syncConsolidation: syncConsolidationProcedure,
 			// Its cleanup pull request: live state, and a merge from Fabric
 			// after the person confirms.
 			getConsolidationCleanupPullRequest:

@@ -108,6 +108,15 @@ export const PROJECT_BOUND_TOOL_NAMES = [
 	"fabric_create_instruction_set",
 	"fabric_update_instruction_set",
 	"fabric_delete_instruction_set",
+	// Moving or copying a code repository's AI files, and syncing a copy
+	// (specs/2026-12-01-copy-ai-files): all about the one project.
+	"fabric_get_instruction_ai_files",
+	"fabric_preview_instruction_ai_files",
+	"fabric_start_instruction_ai_files",
+	"fabric_sync_instruction_ai_files",
+	"fabric_retry_instruction_ai_files",
+	"fabric_get_instruction_ai_files_cleanup_pr",
+	"fabric_merge_instruction_ai_files_cleanup_pr",
 	"fabric_semantic_search",
 	"fabric_knowledge_types",
 	"fabric_knowledge_add",

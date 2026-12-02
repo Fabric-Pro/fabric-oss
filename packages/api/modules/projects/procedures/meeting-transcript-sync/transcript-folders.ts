@@ -12,6 +12,8 @@ import {
 	type DriveItemDetailsResult,
 	executeMicrosoftTeamsTool,
 	isMicrosoftNotConnectedError,
+	type SharePointDriveList,
+	type SharePointSiteList,
 } from "@repo/integrations/microsoft";
 import { logger } from "@repo/logs";
 import { getTemporalClient } from "@repo/temporal";
@@ -33,16 +35,17 @@ import {
 } from "../../lib/folder-connect-refusal";
 
 /**
- * OneDrive transcript folders (Fizzy #3507).
+ * OneDrive and SharePoint transcript folders (Fizzy #3507).
  *
  * Connecting, listing and disconnecting take the same permission as linking a
  * Teams meeting, PROJECT_UPDATE, since a folder is one more meeting source.
  * The folder is read with the Microsoft connection of whoever connects it, so
- * browsing reads the caller's own OneDrive.
+ * browsing reads the caller's own OneDrive and the SharePoint sites they can
+ * open, inside the permissions the Microsoft connection already has.
  */
 
 const MICROSOFT_NOT_CONNECTED =
-	"Connect your Microsoft account in Settings → Integrations to choose OneDrive folders.";
+	"Connect your Microsoft account in Settings → Integrations to choose OneDrive or SharePoint folders.";
 
 /** A folder's path could not be looked up now; Graph's text stays out. */
 function pathLookupFailed() {
@@ -112,23 +115,142 @@ const projectInput = z.object({
 	organizationId: z.string().nullable().optional(),
 });
 
+/** Graph's name for a drive's top folder, where a library is opened. */
+const DRIVE_ROOT = "root";
+
+/** A level of SharePoint above its folders. */
+const sharePointInput = z.discriminatedUnion("kind", [
+	z.object({
+		kind: z.literal("sites"),
+		/** Left out for the sites the caller follows. */
+		search: z.string().trim().min(1).max(200).optional(),
+	}),
+	z.object({ kind: z.literal("libraries"), siteId: z.string().min(1) }),
+]);
+
+/** Unavailable for an account without SharePoint, such as a personal one. */
+type SharePointLevel =
+	| {
+			status: "available";
+			sites: Array<{
+				siteId: string;
+				name: string;
+				webUrl: string | null;
+			}>;
+			libraries: Array<{
+				driveId: string;
+				name: string;
+				webUrl: string | null;
+			}>;
+	  }
+	| { status: "unavailable" };
+
+interface BrowsedFolder {
+	driveId: string;
+	itemId: string;
+	name: string;
+	childCount: number;
+	webUrl: string | null;
+}
+
+/** One level of the picker. Only a SharePoint level above folders has `sharePoint`. */
+interface BrowsedLevel {
+	folders: BrowsedFolder[];
+	transcriptFileCount: number;
+	truncated: boolean;
+	sharePoint?: SharePointLevel;
+}
+
+/** One Graph read as the caller. */
+type ReadGraph = <T>(
+	method: string,
+	args: Record<string, unknown>,
+) => Promise<T>;
+
+async function browseSharePoint(
+	read: ReadGraph,
+	place: z.infer<typeof sharePointInput>,
+): Promise<SharePointLevel> {
+	if (place.kind === "libraries") {
+		const found = await read<SharePointDriveList>(
+			"list_sharepoint_site_drives",
+			{ siteId: place.siteId },
+		);
+		return found.status === "unavailable"
+			? found
+			: {
+					status: "available",
+					sites: [],
+					libraries: found.drives
+						.filter((drive) => drive.provider === "sharepoint")
+						.map((drive) => ({
+							driveId: drive.id,
+							name: drive.name,
+							webUrl: drive.webUrl,
+						})),
+				};
+	}
+	const found = place.search
+		? await read<SharePointSiteList>("search_sharepoint_sites", {
+				query: place.search,
+			})
+		: await read<SharePointSiteList>("list_followed_sharepoint_sites", {});
+	return found.status === "unavailable"
+		? found
+		: {
+				status: "available",
+				sites: found.sites.map((site) => ({
+					siteId: site.id,
+					name: site.name,
+					webUrl: site.webUrl,
+				})),
+				libraries: [],
+			};
+}
+
+/**
+ * A library chosen whole, by its top folder's own id. Stored as "root" it
+ * would be a second folder to the project when reached by that id.
+ */
+async function withRootItemId<
+	T extends { driveId: string; itemId: string; name: string },
+>(
+	folder: T,
+	lookUp: (folder: T) => Promise<DriveItemDetailsResult>,
+): Promise<T> {
+	if (folder.itemId !== DRIVE_ROOT) {
+		return folder;
+	}
+	const found = await lookUp(folder);
+	if (found.status === "ok") {
+		return { ...folder, itemId: found.item.id };
+	}
+	if (found.httpStatus === 429 || found.httpStatus >= 500) {
+		throw pathLookupFailed();
+	}
+	throw new ORPCError("BAD_REQUEST", {
+		message: `${folder.name} could not be read. It may have been deleted, or your Microsoft account cannot open it.`,
+	});
+}
+
 export const browseTranscriptFoldersProcedure = tenantProtectedProcedure
 	.use(requireProjectPermission(Permissions.PROJECT_UPDATE))
 	.route({
 		method: "POST",
 		path: "/projects/{projectId}/meeting-transcript-sync/folders/browse",
 		tags: ["Projects", "Meeting Transcript Sync"],
-		summary: "Browse OneDrive folders",
+		summary: "Browse OneDrive and SharePoint folders",
 		description:
-			"Lists the folders inside a OneDrive folder, or the caller's OneDrive root, with how many supported transcript files each level holds.",
+			"Lists the folders inside a OneDrive or SharePoint folder, or the caller's OneDrive root, with how many supported transcript files each level holds. With sharePoint, lists the sites the caller follows or a site search instead, or a site's document libraries; a library is then opened with its driveId and the itemId \"root\".",
 	})
 	.input(
 		projectInput.extend({
 			driveId: z.string().min(1).optional(),
 			itemId: z.string().min(1).optional(),
+			sharePoint: sharePointInput.optional(),
 		}),
 	)
-	.handler(async ({ input, context }) => {
+	.handler(async ({ input, context }): Promise<BrowsedLevel> => {
 		const project = await loadProject(input.projectId);
 		assertInputOrgMatchesProject(input.organizationId, project);
 		const organizationId = project.organizationId ?? undefined;
@@ -137,36 +259,60 @@ export const browseTranscriptFoldersProcedure = tenantProtectedProcedure
 			organizationId,
 		);
 
-		let listing: { items: DriveFolderItem[]; truncated: boolean };
-		try {
-			listing = (await executeMicrosoftTeamsTool(
-				"list_drive_children",
-				{
-					driveId: input.driveId,
-					itemId: input.itemId,
-					maxItems: 1000,
-				},
-				context.user.id,
-				organizationId,
-				connectionId,
-			)) as { items: DriveFolderItem[]; truncated: boolean };
-		} catch (error) {
-			const message =
-				error instanceof Error ? error.message : String(error);
-			if (isMicrosoftNotConnectedError(message)) {
-				throw new ORPCError("PRECONDITION_FAILED", {
-					message: MICROSOFT_NOT_CONNECTED,
-					data: { code: "MICROSOFT_NOT_CONNECTED" },
+		// An opened folder can be in either place, and its ids do not say which.
+		const what = input.sharePoint
+			? "SharePoint"
+			: input.driveId
+				? "This folder"
+				: "OneDrive";
+		const read: ReadGraph = async <T>(
+			method: string,
+			args: Record<string, unknown>,
+		) => {
+			try {
+				return (await executeMicrosoftTeamsTool(
+					method,
+					args,
+					context.user.id,
+					organizationId,
+					connectionId,
+				)) as T;
+			} catch (error) {
+				const message =
+					error instanceof Error ? error.message : String(error);
+				if (isMicrosoftNotConnectedError(message)) {
+					throw new ORPCError("PRECONDITION_FAILED", {
+						message: MICROSOFT_NOT_CONNECTED,
+						data: { code: "MICROSOFT_NOT_CONNECTED" },
+					});
+				}
+				logger.warn(
+					"[TranscriptFolders] Microsoft could not be browsed",
+					{ projectId: input.projectId, method, error: message },
+				);
+				throw new ORPCError("BAD_GATEWAY", {
+					message: `${what} could not be read. Try again in a moment.`,
 				});
 			}
-			logger.warn("[TranscriptFolders] OneDrive could not be browsed", {
-				projectId: input.projectId,
-				error: message,
-			});
-			throw new ORPCError("BAD_GATEWAY", {
-				message: "OneDrive could not be read. Try again in a moment.",
-			});
+		};
+
+		if (input.sharePoint) {
+			return {
+				folders: [],
+				transcriptFileCount: 0,
+				truncated: false,
+				sharePoint: await browseSharePoint(read, input.sharePoint),
+			};
 		}
+
+		const listing = await read<{
+			items: DriveFolderItem[];
+			truncated: boolean;
+		}>("list_drive_children", {
+			driveId: input.driveId,
+			itemId: input.itemId,
+			maxItems: 1000,
+		});
 
 		return {
 			folders: listing.items
@@ -195,9 +341,9 @@ export const connectTranscriptFoldersProcedure = tenantProtectedProcedure
 		method: "POST",
 		path: "/projects/{projectId}/meeting-transcript-sync/folders/connect",
 		tags: ["Projects", "Meeting Transcript Sync"],
-		summary: "Connect OneDrive transcript folders",
+		summary: "Connect OneDrive or SharePoint transcript folders",
 		description:
-			"Connects OneDrive folders to a project. Existing and future supported transcript files directly in each folder are imported, read with the caller's Microsoft connection.",
+			"Connects OneDrive or SharePoint folders to a project. Existing and future supported transcript files directly in each folder are imported, read with the caller's Microsoft connection.",
 	})
 	.input(
 		projectInput.extend({
@@ -254,6 +400,34 @@ export const connectTranscriptFoldersProcedure = tenantProtectedProcedure
 			}
 		}
 
+		const chosen = await Promise.all(
+			input.folders.map((folder) =>
+				withRootItemId(
+					folder,
+					async ({ driveId, itemId }) =>
+						(await executeMicrosoftTeamsTool(
+							"get_drive_item",
+							{ driveId, itemId },
+							context.user.id,
+							organizationId,
+							connectionId,
+						).catch((error: unknown) => {
+							logger.warn(
+								"[TranscriptFolders] Library root lookup failed",
+								{
+									projectId: input.projectId,
+									errorName:
+										error instanceof Error
+											? error.name
+											: typeof error,
+								},
+							);
+							throw pathLookupFailed();
+						})) as DriveItemDetailsResult,
+				),
+			),
+		);
+
 		// Beside connected document folders, each folder's drive path lets the
 		// connect refuse one that holds or lies inside one of them. A lookup
 		// that finds nothing connects without a path, so only the same folder
@@ -264,9 +438,9 @@ export const connectTranscriptFoldersProcedure = tenantProtectedProcedure
 		});
 		const folders =
 			documentFolders === 0
-				? input.folders
+				? chosen
 				: await Promise.all(
-						input.folders.map(async (folder) => {
+						chosen.map(async (folder) => {
 							const found = (await executeMicrosoftTeamsTool(
 								"get_drive_item",
 								{

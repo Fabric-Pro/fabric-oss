@@ -40,6 +40,8 @@ env:
   # The image label that records a build's input fingerprint; see
   # .github/actions/oss-snapshot/snapshot-reuse.mjs.
   INPUTS_LABEL: pro.fabric.snapshot.inputs
+  # The build-job time survives cached layers and digest reuse.
+  BUILT_AT_LABEL: pro.fabric.snapshot.built-at
   # Reused components per reuse job; see the reuse job.
   REUSE_SLOTS: 4
 
@@ -172,7 +174,7 @@ jobs:
               jq -n --arg sha "$PREVIOUS_SHA" --arg run "$(jq -r '.id' <<<"$RUN")" '
                   {sourceSha: $sha, run: $run, images: (reduce inputs as $image ({};
                     .[input_filename | split("/") | last | rtrimstr(".json")] =
-                      {digest: $image.manifest.digest, labels: ($image.image.config.Labels // {}), created: $image.image.created}))}' \
+                      {digest: $image.manifest.digest, labels: ($image.image.config.Labels // {})}))}' \
                 "$INSPECTED"/*.json </dev/null >"$PREVIOUS"
             fi
             PLAN=$(node "$MODULE" plan --reuse true --sha "$GITHUB_SHA" --images "$IMAGES" --previous "$PREVIOUS")
@@ -326,6 +328,10 @@ jobs:
             exit 1
           fi
 
+      - name: Record build time
+        id: build_time
+        run: echo "value=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >>"$GITHUB_OUTPUT"
+
       - name: Build and push full-SHA snapshot
         id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -341,6 +347,7 @@ jobs:
           labels: |
             org.opencontainers.image.source=${{ env.SOURCE_URL }}
             org.opencontainers.image.revision=${{ github.sha }}
+            ${{ format('{0}={1}', env.BUILT_AT_LABEL, steps.build_time.outputs.value) }}
             ${{ matrix.inputs != '' && format('{0}={1}', env.INPUTS_LABEL, matrix.inputs) || '' }}
           # GitHub's attestation actions below own both predicates. Disabling
           # BuildKit predicates avoids a second, differently shaped claim.

@@ -8,6 +8,9 @@
  * moved on should find out where it stands from either page. The totals stay
  * marked as found-so-far until the whole folder has been listed. A folder that
  * stopped says why, since its admins otherwise see only that nothing arrives.
+ * One whose import ended with files that could not be copied says how many, to
+ * people who can have them tried again. A file that was copied and could not be
+ * read is not among them: its own row on the Context tab says why.
  */
 
 import { Loader2Icon } from "lucide-react";
@@ -26,6 +29,12 @@ function describeImport(folder: TranscriptFolderRow): string {
 		: `${folder.name}: ${settled} of ${discovered} found so far done, still looking for more`;
 }
 
+function describeUncopied(folder: TranscriptFolderRow): string {
+	return folder.counts.uncopied === 1
+		? `${folder.name}: 1 file could not be copied. Reconnect the folder to try it again.`
+		: `${folder.name}: ${folder.counts.uncopied} files could not be copied. Reconnect the folder to try them again.`;
+}
+
 export function TranscriptFolderProgress({
 	projectId,
 	organizationId,
@@ -42,12 +51,33 @@ export function TranscriptFolderProgress({
 	 * show each as it lands rather than only when a large folder is done.
 	 */
 	onImported?: () => void;
-	/** Opens the folder settings, where a stopped folder can be reconnected. */
+	/**
+	 * Opens the folder settings, where a folder can be reconnected. Left out
+	 * for someone who may not.
+	 */
 	onReview?: () => void;
 }) {
 	const { folders } = useTranscriptFolders({ projectId, organizationId });
 	const importing = folders.filter(isFolderImporting);
 	const stopped = folders.filter((folder) => folder.lastSyncError);
+	const uncopied = onReview
+		? folders.filter(
+				(folder) =>
+					folder.counts.uncopied > 0 &&
+					!folder.lastSyncError &&
+					!isFolderImporting(folder),
+			)
+		: [];
+	const attention = [
+		...stopped.map((folder) => ({
+			id: folder.id,
+			text: `${folder.name}: ${folder.lastSyncError}`,
+		})),
+		...uncopied.map((folder) => ({
+			id: folder.id,
+			text: describeUncopied(folder),
+		})),
+	];
 
 	const imported = folders.reduce(
 		(sum, folder) => sum + folder.counts.imported,
@@ -69,7 +99,7 @@ export function TranscriptFolderProgress({
 		wasImporting.current = importing.length > 0;
 	}, [importing.length, onFinished]);
 
-	if (importing.length === 0 && stopped.length === 0) {
+	if (importing.length === 0 && attention.length === 0) {
 		return null;
 	}
 
@@ -87,15 +117,13 @@ export function TranscriptFolderProgress({
 					</span>
 				</output>
 			)}
-			{stopped.map((folder) => (
+			{attention.map(({ id, text }) => (
 				<div
-					key={folder.id}
+					key={id}
 					role="alert"
 					className="flex flex-wrap items-center justify-between gap-2 rounded border border-highlight/50 bg-highlight/10 px-3 py-2 text-sm"
 				>
-					<p>
-						{folder.name}: {folder.lastSyncError}
-					</p>
+					<p>{text}</p>
 					{onReview && (
 						<button
 							type="button"

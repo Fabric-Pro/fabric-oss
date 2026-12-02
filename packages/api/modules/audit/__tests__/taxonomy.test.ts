@@ -395,7 +395,16 @@ describe("audit.taxonomy handler", () => {
 		// + 1 mcp.tool.argument_type_denied (a platform tool rejected a supplied JSON type) = 289.
 		// + 1 featureFlag.cleanupExemptionUpdated = 290.
 		// + 1 featureFlag.retentionPolicyUpdated = 291.
-		expect(result.actions).toHaveLength(291);
+		// + 2 project.instructions.consolidation_{retried, synced} (a failed
+		// move or copy started again, and a copy's one-way sync from its code
+		// repository; repositories and counts only) = 293.
+		expect(result.actions).toHaveLength(293);
+		expect(result.actions).toContain(
+			"project.instructions.consolidation_retried",
+		);
+		expect(result.actions).toContain(
+			"project.instructions.consolidation_synced",
+		);
 		expect(result.actions).toContain("mcp.tool.argument_type_denied");
 		expect(result.actions).toContain(
 			"project.meeting_digest.confidentiality_changed",

@@ -75,6 +75,9 @@ vi.mock("@saas/shared/components/AppWrapper", () => ({
 		</>
 	),
 }));
+vi.mock("@saas/settings/lib/workspace-settings-menu", () => ({
+	getSettingsSearchDestinations: async () => [],
+}));
 // An ordinary page request unless a test marks it as a frame's embed view.
 let requestHeaders = new Headers();
 vi.mock("next/headers", () => ({ headers: async () => requestHeaders }));

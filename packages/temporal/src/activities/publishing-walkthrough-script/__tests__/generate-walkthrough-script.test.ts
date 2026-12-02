@@ -15,6 +15,8 @@ const mocks = vi.hoisted(() => ({
 	getModel: vi.fn(),
 	generateText: vi.fn(),
 	seed: vi.fn(),
+	signal: vi.fn(),
+	deadline: vi.fn(),
 }));
 
 vi.mock("@repo/ai", () => ({
@@ -35,6 +37,11 @@ vi.mock("@repo/database", () => ({
 	logDraftRefusal: vi.fn(),
 }));
 vi.mock("@temporalio/activity", () => ({ heartbeat: vi.fn() }));
+vi.mock("../../lib/activity-liveness", () => ({
+	requestAbortSignal: mocks.signal,
+	currentActivityAttemptDeadline: mocks.deadline,
+	withHeartbeatTicker: (run: () => Promise<unknown>) => run(),
+}));
 vi.mock("../../publishing-planning/collect-planning-context", () => ({
 	collectPlanningContext: mocks.collect,
 }));
@@ -79,6 +86,7 @@ function answer(decisionKind: string, subject: string, content: string) {
 
 beforeEach(() => {
 	vi.resetAllMocks();
+	mocks.signal.mockReturnValue(new AbortController().signal);
 	mocks.topic.mockResolvedValue({
 		title: "Synthetic queue review",
 		pitch: null,
@@ -119,7 +127,10 @@ beforeEach(() => {
 			transcripts: [],
 			repoPrs: [],
 		},
-		sourceRefs: { documents: ["document-1"] },
+		sourceRefs: {
+			documents: ["document-1"],
+			unresolved: { transcriptIds: [] },
+		},
 	});
 	mocks.getModel.mockResolvedValue({
 		model: "test-model",
@@ -134,6 +145,87 @@ beforeEach(() => {
 });
 
 describe("Video Walkthrough Script generation", () => {
+	it("withholds stale Planning prose when a linked transcript is no longer readable", async () => {
+		mocks.collect.mockResolvedValue({
+			context: {
+				stories: [],
+				documents: [],
+				transcripts: [],
+				repoPrs: [],
+			},
+			sourceRefs: {
+				unresolved: { transcriptIds: ["withheld-transcript"] },
+			},
+		});
+		await generateWalkthroughScriptActivity(request);
+		expect(mocks.generateText).not.toHaveBeenCalled();
+		expect(mocks.complete).toHaveBeenCalledWith(
+			expect.objectContaining({
+				content: { body: WALKTHROUGH_SCRIPT_SCAFFOLD },
+			}),
+		);
+	});
+
+	it("replaces incomplete model output with the safe structured scaffold", async () => {
+		mocks.generateText.mockResolvedValue({
+			text: "A paragraph with no scenes.",
+			finishReason: "stop",
+		});
+		await generateWalkthroughScriptActivity(request);
+		expect(mocks.complete).toHaveBeenCalledWith(
+			expect.objectContaining({
+				content: { body: WALKTHROUGH_SCRIPT_SCAFFOLD },
+			}),
+		);
+	});
+
+	it("does not commit a provider result after cancellation", async () => {
+		const controller = new AbortController();
+		mocks.signal.mockReturnValue(controller.signal);
+		mocks.generateText.mockImplementation(async () => {
+			controller.abort();
+			return { text: WALKTHROUGH_SCRIPT_SCAFFOLD, finishReason: "stop" };
+		});
+		await expect(
+			generateWalkthroughScriptActivity(request),
+		).rejects.toThrow();
+		expect(mocks.generateText).toHaveBeenCalledWith(
+			expect.objectContaining({ abortSignal: controller.signal }),
+		);
+		expect(mocks.complete).not.toHaveBeenCalled();
+		expect(mocks.seed).not.toHaveBeenCalled();
+	});
+
+	it("passes the activity deadline to the durable completion fence", async () => {
+		const deadline = new Date(Date.now() + 60_000);
+		mocks.deadline.mockReturnValue(deadline);
+		await generateWalkthroughScriptActivity(request);
+		expect(mocks.complete).toHaveBeenCalledWith(
+			expect.objectContaining({ notAfter: deadline }),
+		);
+	});
+
+	it("uses a scaffold for an unresolved visual blocker", async () => {
+		mocks.decisions.mockResolvedValue([
+			{
+				root: {
+					kind: "BLOCKER",
+					status: "OPEN",
+					decisionKind: "MISSING_ASSET",
+					subject: "Queue screenshot",
+				},
+				replies: [],
+			},
+		]);
+		await generateWalkthroughScriptActivity(request);
+		expect(mocks.generateText).not.toHaveBeenCalled();
+		expect(mocks.complete).toHaveBeenCalledWith(
+			expect.objectContaining({
+				content: { body: WALKTHROUGH_SCRIPT_SCAFFOLD },
+			}),
+		);
+	});
+
 	it("passes the bound prompt and each reviewed input to the model invocation", async () => {
 		await generateWalkthroughScriptActivity(request);
 

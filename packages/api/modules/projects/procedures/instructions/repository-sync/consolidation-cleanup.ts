@@ -11,6 +11,10 @@
  *   pushed (the provider's `sha` guard), so a branch someone changed is
  *   never merged blindly.
  *
+ * Both are `…Command(input, actor)` functions that the oRPC procedures, the
+ * v1 REST routes and the MCP tools share; each checks the actor's live
+ * project permissions itself.
+ *
  * The token never leaves this module: it reaches the adapter as an argument,
  * and every provider refusal arrives sanitized (`MergeResult`), without a
  * URL, a header other than the accepted-permissions one, or a body.
@@ -37,7 +41,6 @@ import {
 } from "@repo/integrations/instruction-pull-requests";
 import { resolveFreshRepoToken } from "@repo/integrations/repo-auth";
 import { z } from "zod";
-import { recordAuditFromRequest } from "../../../../../lib/audit";
 import { projectNotFoundUnlessVisible } from "../../../../../orpc/middleware/project-visibility";
 import {
 	assertProjectPermission,
@@ -46,6 +49,11 @@ import {
 	tenantProtectedProcedure,
 } from "../../../../../orpc/procedures";
 import { resolveHostingOrganizationAccess } from "../hosting-organization";
+import {
+	auditConsolidation,
+	type ConsolidationActor,
+	consolidationPortalActor,
+} from "./consolidation-actor";
 
 const projectInput = z.object({
 	projectId: z.string(),
@@ -247,6 +255,33 @@ const MAY_MERGE = [
 	Permissions.PROJECT_SETTINGS_EDIT,
 ] as const;
 
+/** The cleanup pull request's live state. Needs INSTRUCTION_READ. */
+export async function getConsolidationCleanupPullRequestCommand(
+	input: { projectId: string },
+	actor: ConsolidationActor,
+) {
+	await assertProjectPermission(
+		input.projectId,
+		actor.userId,
+		Permissions.INSTRUCTION_READ,
+	);
+	const access = await resolveHostingOrganizationAccess(
+		input.projectId,
+		actor.userId,
+	);
+	const loaded = await loadCleanup({
+		projectId: input.projectId,
+		userId: actor.userId,
+		organizationId: access.organizationId,
+	});
+	if (!loaded) {
+		return { pullRequest: null };
+	}
+	await recordMergedIfSeen(loaded, input.projectId);
+	const canMerge = MAY_MERGE.every((p) => access.permissions.includes(p));
+	return { pullRequest: view(loaded, canMerge) };
+}
+
 export const getConsolidationCleanupPullRequestProcedure =
 	tenantProtectedProcedure
 		.use(projectNotFoundUnlessVisible)
@@ -259,25 +294,12 @@ export const getConsolidationCleanupPullRequestProcedure =
 				"The live state of the pull request removing AI files from the code repository",
 		})
 		.input(projectInput)
-		.handler(async ({ input, context }) => {
-			const access = await resolveHostingOrganizationAccess(
-				input.projectId,
-				context.user.id,
-			);
-			const loaded = await loadCleanup({
-				projectId: input.projectId,
-				userId: context.user.id,
-				organizationId: access.organizationId,
-			});
-			if (!loaded) {
-				return { pullRequest: null };
-			}
-			await recordMergedIfSeen(loaded, input.projectId);
-			const canMerge = MAY_MERGE.every((p) =>
-				access.permissions.includes(p),
-			);
-			return { pullRequest: view(loaded, canMerge) };
-		});
+		.handler(({ input, context }) =>
+			getConsolidationCleanupPullRequestCommand(
+				{ projectId: input.projectId },
+				consolidationPortalActor(context),
+			),
+		);
 
 type Refused = Extract<MergeResult, { kind: "REFUSED" }>;
 
@@ -345,6 +367,139 @@ function mergeRefusalError(
 	}
 }
 
+/**
+ * Merges the cleanup pull request after the person confirmed its number.
+ * Needs INSTRUCTION_CREATE and PROJECT_SETTINGS_EDIT.
+ */
+export async function mergeConsolidationCleanupPullRequestCommand(
+	input: { projectId: string; pullRequestNumber: string },
+	actor: ConsolidationActor,
+) {
+	for (const permission of MAY_MERGE) {
+		await assertProjectPermission(
+			input.projectId,
+			actor.userId,
+			permission,
+		);
+	}
+	const { organizationId } = await resolveHostingOrganizationAccess(
+		input.projectId,
+		actor.userId,
+	);
+	const loaded = await loadCleanup({
+		projectId: input.projectId,
+		userId: actor.userId,
+		organizationId,
+	});
+	if (!loaded) {
+		throw new ORPCError("NOT_FOUND", {
+			message: "There is no cleanup pull request to merge.",
+			data: { code: "NO_CLEANUP_PULL_REQUEST" },
+		});
+	}
+	const { run, observation, target } = loaded;
+	if (!target) {
+		throw new ORPCError("BAD_REQUEST", {
+			message:
+				"The code repository's credential is missing or expired. Reconnect it in the project's integrations.",
+			data: { code: "AUTHENTICATION_FAILED" },
+		});
+	}
+	if (!observation) {
+		throw new ORPCError("SERVICE_UNAVAILABLE", {
+			message:
+				"Couldn't read the cleanup pull request from the code repository. Try again.",
+			data: { code: "PROVIDER_UNAVAILABLE" },
+		});
+	}
+	if (observation.externalId !== input.pullRequestNumber) {
+		throw new ORPCError("CONFLICT", {
+			message:
+				"That pull request is not this move's cleanup pull request. Refresh the page.",
+			data: { code: "WRONG_PULL_REQUEST" },
+		});
+	}
+	await recordMergedIfSeen(loaded, input.projectId);
+	if (observation.state !== "OPEN") {
+		throw new ORPCError("CONFLICT", {
+			message:
+				observation.state === "MERGED"
+					? `Pull request #${observation.externalId} is already merged.`
+					: `Pull request #${observation.externalId} was closed without merging.`,
+			data: {
+				code:
+					observation.state === "MERGED"
+						? "ALREADY_MERGED"
+						: "PULL_REQUEST_CLOSED",
+			},
+		});
+	}
+	if (!run.cleanupHeadSha) {
+		throw new ORPCError("PRECONDITION_FAILED", {
+			message: `Fabric didn't record the commit it pushed for pull request #${observation.externalId}, so it won't merge it. Merge it yourself.`,
+			data: { code: "HEAD_UNKNOWN" },
+		});
+	}
+	if (observation.headSha !== run.cleanupHeadSha) {
+		throw mergeRefusalError(
+			{ kind: "REFUSED", reason: "head_moved" },
+			{
+				provider: loaded.provider,
+				number: observation.externalId,
+			},
+		);
+	}
+	const result = await adapterFor(target.repository.provider).merge({
+		...target,
+		externalId: observation.externalId,
+		expectedHeadSha: run.cleanupHeadSha,
+		method: MERGE_METHOD,
+		commitTitle: "Move AI instructions out of the code repository",
+	});
+	if (result.kind === "REFUSED") {
+		throw mergeRefusalError(result, {
+			provider: loaded.provider,
+			number: observation.externalId,
+		});
+	}
+	const mergedAt = new Date();
+	await markInstructionConsolidationCleanupMerged(
+		run.id,
+		input.projectId,
+		mergedAt,
+	);
+	auditConsolidation(actor, {
+		action: "project.instructions.consolidation_cleanup_merged",
+		category: "project",
+		organizationId,
+		projectId: input.projectId,
+		resource: {
+			type: "project_repository_integration",
+			id: run.sourceIntegrationId,
+			name: loaded.repository,
+		},
+		metadata: {
+			pullRequest: Number(observation.externalId),
+			mergeMethod: MERGE_METHOD,
+			fileCount: run.fileCount,
+		},
+	});
+	return {
+		pullRequest: view(
+			{
+				...loaded,
+				run: { ...run, cleanupMergedAt: mergedAt },
+			},
+			true,
+		),
+	};
+}
+
+export const mergeConsolidationCleanupPullRequestInput = z.object({
+	/** The pull request number the person confirmed. */
+	pullRequestNumber: z.string().regex(/^[1-9][0-9]{0,9}$/),
+});
+
 export const mergeConsolidationCleanupPullRequestProcedure =
 	tenantProtectedProcedure
 		.use(projectNotFoundUnlessVisible)
@@ -356,127 +511,13 @@ export const mergeConsolidationCleanupPullRequestProcedure =
 			summary:
 				"Merge the pull request removing AI files from the code repository",
 		})
-		.input(
-			projectInput.extend({
-				/** The pull request number the person confirmed. */
-				pullRequestNumber: z.string().regex(/^[1-9][0-9]{0,9}$/),
-			}),
-		)
-		.handler(async ({ input, context }) => {
-			await assertProjectPermission(
-				input.projectId,
-				context.user.id,
-				Permissions.PROJECT_SETTINGS_EDIT,
-			);
-			const { organizationId } = await resolveHostingOrganizationAccess(
-				input.projectId,
-				context.user.id,
-			);
-			const loaded = await loadCleanup({
-				projectId: input.projectId,
-				userId: context.user.id,
-				organizationId,
-			});
-			if (!loaded) {
-				throw new ORPCError("NOT_FOUND", {
-					message: "There is no cleanup pull request to merge.",
-					data: { code: "NO_CLEANUP_PULL_REQUEST" },
-				});
-			}
-			const { run, observation, target } = loaded;
-			if (!target) {
-				throw new ORPCError("BAD_REQUEST", {
-					message:
-						"The code repository's credential is missing or expired. Reconnect it in the project's integrations.",
-					data: { code: "AUTHENTICATION_FAILED" },
-				});
-			}
-			if (!observation) {
-				throw new ORPCError("SERVICE_UNAVAILABLE", {
-					message:
-						"Couldn't read the cleanup pull request from the code repository. Try again.",
-					data: { code: "PROVIDER_UNAVAILABLE" },
-				});
-			}
-			if (observation.externalId !== input.pullRequestNumber) {
-				throw new ORPCError("CONFLICT", {
-					message:
-						"That pull request is not this move's cleanup pull request. Refresh the page.",
-					data: { code: "WRONG_PULL_REQUEST" },
-				});
-			}
-			await recordMergedIfSeen(loaded, input.projectId);
-			if (observation.state !== "OPEN") {
-				throw new ORPCError("CONFLICT", {
-					message:
-						observation.state === "MERGED"
-							? `Pull request #${observation.externalId} is already merged.`
-							: `Pull request #${observation.externalId} was closed without merging.`,
-					data: {
-						code:
-							observation.state === "MERGED"
-								? "ALREADY_MERGED"
-								: "PULL_REQUEST_CLOSED",
-					},
-				});
-			}
-			if (!run.cleanupHeadSha) {
-				throw new ORPCError("PRECONDITION_FAILED", {
-					message: `Fabric didn't record the commit it pushed for pull request #${observation.externalId}, so it won't merge it. Merge it yourself.`,
-					data: { code: "HEAD_UNKNOWN" },
-				});
-			}
-			if (observation.headSha !== run.cleanupHeadSha) {
-				throw mergeRefusalError(
-					{ kind: "REFUSED", reason: "head_moved" },
-					{
-						provider: loaded.provider,
-						number: observation.externalId,
-					},
-				);
-			}
-			const result = await adapterFor(target.repository.provider).merge({
-				...target,
-				externalId: observation.externalId,
-				expectedHeadSha: run.cleanupHeadSha,
-				method: MERGE_METHOD,
-				commitTitle: "Move AI instructions out of the code repository",
-			});
-			if (result.kind === "REFUSED") {
-				throw mergeRefusalError(result, {
-					provider: loaded.provider,
-					number: observation.externalId,
-				});
-			}
-			const mergedAt = new Date();
-			await markInstructionConsolidationCleanupMerged(
-				run.id,
-				input.projectId,
-				mergedAt,
-			);
-			recordAuditFromRequest(context, {
-				action: "project.instructions.consolidation_cleanup_merged",
-				category: "project",
-				organizationId,
-				projectId: input.projectId,
-				resource: {
-					type: "project_repository_integration",
-					id: run.sourceIntegrationId,
-					name: loaded.repository,
+		.input(projectInput.merge(mergeConsolidationCleanupPullRequestInput))
+		.handler(({ input, context }) =>
+			mergeConsolidationCleanupPullRequestCommand(
+				{
+					projectId: input.projectId,
+					pullRequestNumber: input.pullRequestNumber,
 				},
-				metadata: {
-					pullRequest: Number(observation.externalId),
-					mergeMethod: MERGE_METHOD,
-					fileCount: run.fileCount,
-				},
-			});
-			return {
-				pullRequest: view(
-					{
-						...loaded,
-						run: { ...run, cleanupMergedAt: mergedAt },
-					},
-					true,
-				),
-			};
-		});
+				consolidationPortalActor(context),
+			),
+		);

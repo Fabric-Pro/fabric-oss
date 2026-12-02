@@ -38,6 +38,7 @@ import {
 	ReceiptIcon,
 	RocketIcon,
 	ScrollTextIcon,
+	SearchIcon,
 	ServerIcon,
 	SettingsIcon,
 	ShieldCheckIcon,
@@ -205,6 +206,8 @@ export type GsItem = {
 	scope?: GsScope;
 	/** `data-onboarding-target` to spotlight for "Show me" (workspace items). */
 	anchor?: string;
+	/** Whether mobile Show me refers to the navigation drawer. Defaults to true. */
+	inMobileNav?: boolean;
 	/** Project tab id — deep-links + spotlights the tab (project items). */
 	projectTab?: ProjectTabId;
 	/** Builds the "Open / Configure" destination. */
@@ -228,6 +231,15 @@ const WORKSPACE_GROUP: GsGroup = {
 	label: "Get around Fabric",
 	intro: "The main areas in the sidebar — what each one is for.",
 	items: [
+		{
+			id: "global-search",
+			label: "Search Fabric",
+			description:
+				"Select Search Fabric beside the navigation, or press Command+K or Ctrl+K. Try searching for Members or Roadmap.",
+			icon: SearchIcon,
+			anchor: "nav-global-search",
+			inMobileNav: false,
+		},
 		{
 			id: "home",
 			label: "Home",

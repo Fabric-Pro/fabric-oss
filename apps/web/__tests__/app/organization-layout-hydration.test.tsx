@@ -65,6 +65,9 @@ vi.mock("@saas/shared/components/AppWrapper", () => ({
 		<>{children}</>
 	),
 }));
+vi.mock("@saas/settings/lib/workspace-settings-menu", () => ({
+	getSettingsSearchDestinations: async () => [],
+}));
 // An ordinary page request: no `x-embed-route`, so the layout draws AppWrapper.
 vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
 vi.mock("@saas/shared/components/FeatureFlagProvider", () => ({

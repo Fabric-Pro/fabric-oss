@@ -15,8 +15,12 @@ vi.mock("@repo/database", () => ({
 		userStory: { findMany: vi.fn() },
 		projectDocument: { findMany: vi.fn() },
 		projectMeetingTranscript: { findMany: vi.fn() },
+		projectContext: { findMany: vi.fn() },
+		parlumeMeetingSession: { findMany: vi.fn() },
 	},
 	getProjectReposForCodeSearch: vi.fn(),
+	tenantWhere: (userId: string, organizationId: string | null) =>
+		organizationId ? { organizationId } : { organizationId: null, userId },
 }));
 vi.mock("@repo/logs", () => ({
 	logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -35,6 +39,8 @@ import {
 const storyFindMany = vi.mocked(db.userStory.findMany);
 const docFindMany = vi.mocked(db.projectDocument.findMany);
 const transcriptFindMany = vi.mocked(db.projectMeetingTranscript.findMany);
+const contextFindMany = vi.mocked(db.projectContext.findMany);
+const sessionFindMany = vi.mocked(db.parlumeMeetingSession.findMany);
 const reposMock = vi.mocked(getProjectReposForCodeSearch);
 const authMock = vi.mocked(resolveRepoAuth);
 
@@ -77,8 +83,14 @@ beforeEach(() => {
 		{ id: "doc-1", title: "Retry design note", content: "why we bounded" },
 	] as never);
 	transcriptFindMany.mockResolvedValue([
-		{ id: "tr-1", summary: "Agreed to bound retries" },
+		{
+			id: "tr-1",
+			contextId: "context-1",
+			summary: "Agreed to bound retries",
+		},
 	] as never);
+	contextFindMany.mockResolvedValue([{ id: "context-1" }] as never);
+	sessionFindMany.mockResolvedValue([]);
 	reposMock.mockResolvedValue([
 		{ repositoryUrl: "https://github.com/example-org/example-repo" },
 	] as never);
@@ -97,6 +109,78 @@ const collect = (overrides: Record<string, unknown> = {}) =>
 	});
 
 describe("collectPlanningContext — what it reads", () => {
+	it("rechecks current transcript confidentiality, tenancy, and source existence", async () => {
+		await collect();
+
+		expect(transcriptFindMany).toHaveBeenCalledWith(
+			expect.objectContaining({
+				where: expect.objectContaining({
+					project: {
+						organizationId: "org-1",
+						status: "ACTIVE",
+						deletedAt: null,
+					},
+					linkedMeeting: { projectId: "proj-1", confidential: false },
+					contextId: { not: null },
+				}),
+			}),
+		);
+		expect(contextFindMany).toHaveBeenCalledWith(
+			expect.objectContaining({
+				where: expect.objectContaining({
+					projectId: "proj-1",
+					organizationId: "org-1",
+					type: "MEETING_TRANSCRIPT",
+					id: { in: ["context-1"] },
+				}),
+			}),
+		);
+	});
+
+	it.each([
+		{
+			confidential: true,
+			transcriptDeletedAt: null,
+			attendeeUserIds: ["user-1"],
+		},
+		{
+			confidential: false,
+			transcriptDeletedAt: new Date(),
+			attendeeUserIds: ["user-1"],
+		},
+		{
+			confidential: false,
+			transcriptDeletedAt: null,
+			attendeeUserIds: ["someone-else"],
+		},
+	])(
+		"withholds protected Parlume transcript summaries %#",
+		async (access) => {
+			sessionFindMany.mockResolvedValue([
+				{ transcriptContextId: "context-1", ...access },
+			] as never);
+			const { context, sourceRefs } = await collect();
+			expect(context.transcripts).toEqual([]);
+			expect(sourceRefs.unresolved.transcriptIds).toEqual(["tr-1"]);
+		},
+	);
+
+	it("withholds a summary whose transcript context was removed", async () => {
+		contextFindMany.mockResolvedValue([]);
+		expect((await collect()).context.transcripts).toEqual([]);
+	});
+
+	it("withholds legacy raw transcript previews", async () => {
+		transcriptFindMany.mockResolvedValue([
+			{
+				id: "tr-1",
+				contextId: "context-1",
+				summary: "## Meeting Transcript: private words",
+			},
+		] as never);
+		expect((await collect()).context.transcripts).toEqual([]);
+	});
+
 	it("resolves exactly the rows provenance names", async () => {
 		const { context } = await collect();
 

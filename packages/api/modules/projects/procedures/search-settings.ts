@@ -7,6 +7,11 @@ import {
 	type SettingsTab,
 } from "@repo/config/project-settings";
 import { db, isFeatureEnabled } from "@repo/database";
+import {
+	isProjectTabAllowedByPreferences,
+	normalizeProjectTabConfig,
+	normalizeProjectTabPrefs,
+} from "@repo/database/src/project-tabs";
 import { logger } from "@repo/logs";
 import { fenceUntrusted } from "@repo/utils/untrusted-fence";
 import { z } from "zod";
@@ -87,7 +92,7 @@ async function authorizedSettings(
 			organizationId: access.organizationId,
 			deletedAt: null,
 		},
-		select: { id: true },
+		select: { name: true, projectTabConfig: true },
 	});
 	if (!liveProject) {
 		throw new ORPCError("NOT_FOUND", { message: "Project not found" });
@@ -132,7 +137,14 @@ async function authorizedSettings(
 		label: section.label,
 		description: searchDescriptions[section.id] ?? section.description,
 	}));
-	return { sections, organizationId: access.organizationId };
+	return {
+		sections,
+		organizationId: access.organizationId,
+		project: liveProject,
+		canReadRoadmap:
+			access.permissions.includes(Permissions.PROJECT_READ) &&
+			access.permissions.includes(Permissions.STORY_READ),
+	};
 }
 
 export async function searchProjectSettings(
@@ -215,6 +227,53 @@ export const searchSettingsProcedure = tenantProtectedProcedure
 			{ projectId, organizationId, query },
 			context.user.id,
 		);
+	});
+
+/** AUTHORIZATION: Current project visibility and effective settings-read permission. */
+export const listSearchableSettingsProcedure = tenantProtectedProcedure
+	.use(projectNotFoundUnlessVisible)
+	.use(requireProjectPermission(Permissions.PROJECT_SETTINGS_READ))
+	.route({
+		method: "GET",
+		path: "/projects/{projectId}/settings/searchable",
+		tags: ["Projects"],
+		summary: "List accessible project settings destinations",
+	})
+	.input(projectInput)
+	.handler(async ({ input, context }) => {
+		const { projectId } = input;
+		const organizationId = await resolveProjectOrganizationId(
+			input.organizationId,
+			projectId,
+		);
+		const { sections, project, canReadRoadmap } = await authorizedSettings(
+			{ projectId, organizationId },
+			context.user.id,
+		);
+		const preference = canReadRoadmap
+			? await db.projectUserPreference.findUnique({
+					where: {
+						projectId_userId: {
+							projectId,
+							userId: context.user.id,
+						},
+					},
+					select: { projectTabPrefs: true },
+				})
+			: null;
+		return {
+			sections,
+			projectName: project.name,
+			// Roadmap has no feature flag. Match the project tab bar's admin and
+			// personal visibility settings so its deep link opens the right tab.
+			roadmapVisible:
+				canReadRoadmap &&
+				isProjectTabAllowedByPreferences(
+					"stories",
+					normalizeProjectTabConfig(project.projectTabConfig),
+					normalizeProjectTabPrefs(preference?.projectTabPrefs),
+				),
+		};
 	});
 
 /** AUTHORIZATION: Recheck current project and section access before navigation. */

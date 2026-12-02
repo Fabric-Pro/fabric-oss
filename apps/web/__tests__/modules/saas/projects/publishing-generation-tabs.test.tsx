@@ -336,6 +336,42 @@ describe("GenerationTabs — state is in the accessible name (FR5)", () => {
 		).toBeInTheDocument();
 	});
 
+	it("keeps the walkthrough Generated indicator visible with a blocker", () => {
+		renderTabs({
+			decisionThreads: [
+				thread({
+					kind: "BLOCKER",
+					decisionKind: "MISSING_ASSET",
+					subject: "Dashboard screenshot",
+				}),
+			],
+			drafts: [
+				{
+					postType: "VIDEO_WALKTHROUGH_SCRIPT",
+					latestAttempt: null,
+					latestReady: {
+						id: "d1",
+						postType: "VIDEO_WALKTHROUGH_SCRIPT",
+						version: 1,
+						status: "READY",
+						error: null,
+						createdAt: new Date(),
+						updatedAt: new Date(),
+					},
+					versions: [],
+				},
+			],
+		});
+		const tab = within(tablist()).getByRole("tab", {
+			name: /video walkthrough script.*generated.*needs confirmation/i,
+		});
+		expect(
+			tab.querySelector(
+				"svg.lucide-circle-check, svg.lucide-circle-check-big",
+			),
+		).toBeVisible();
+	});
+
 	it("does not repeat topic-wide questions on content tabs", () => {
 		// The strip used to stack a state chip, a caution chip and a changed
 		// chip -- four 10px uppercase pills on one row, louder than the tabs

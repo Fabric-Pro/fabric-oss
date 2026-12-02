@@ -2035,6 +2035,23 @@ describe("classifyDocumentFolderFile", () => {
 		).toEqual({ status: "SKIPPED", skipCode: "UNSUPPORTED" });
 	});
 
+	it("skips an empty file, whatever its type", () => {
+		expect(
+			classifyDocumentFolderFile({
+				name: "Document.docx",
+				mimeType: null,
+				size: 0,
+			}),
+		).toEqual({ status: "SKIPPED", skipCode: "EMPTY" });
+		expect(
+			classifyDocumentFolderFile({
+				name: "Notes.paper",
+				mimeType: null,
+				size: 0,
+			}),
+		).toEqual({ status: "SKIPPED", skipCode: "UNSUPPORTED" });
+	});
+
 	it("skips a file over its type's size limit", () => {
 		expect(
 			classifyDocumentFolderFile({
@@ -2342,6 +2359,25 @@ describe("planDocumentFolderReconcile", () => {
 				["a", "SKIPPED", "NOT_DOWNLOADABLE"],
 				["b", "PENDING", null],
 			]);
+		});
+
+		it("reports an unsupported type, such as a Dropbox Paper doc, as unsupported", () => {
+			const result = plan(
+				[],
+				[
+					listed("p", {
+						...locked,
+						name: "Notes.paper",
+						relativePath: "Notes.paper",
+						mimeType: null,
+					}),
+				],
+			);
+
+			expect(result.inserts[0]).toMatchObject({
+				status: "SKIPPED",
+				skipCode: "UNSUPPORTED",
+			});
 		});
 
 		it("keeps it skipped until a new version is listed", () => {

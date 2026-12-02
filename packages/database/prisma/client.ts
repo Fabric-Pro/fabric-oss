@@ -291,7 +291,9 @@ export {
 	FunctionTag,
 	// Document Eval enums
 	GoldenReferenceScope,
+	InstructionConsolidationMode,
 	InstructionConsolidationStatus,
+	InstructionConsolidationSyncStatus,
 	// What a LINK context source actually is (Fizzy #2165) — re-exported so
 	// @repo/api and the context queries can type the classification without a
 	// deep-import into the generated client.

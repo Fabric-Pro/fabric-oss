@@ -100,7 +100,7 @@ function adHocStepFor(item: GsItem, gates: GsRuntimeGates): OnboardingStep {
 			target: {
 				kind: "anchor",
 				anchorId: item.anchor,
-				inMobileNav: true,
+				inMobileNav: item.inMobileNav ?? true,
 				side: "bottom",
 				navigate: item.href
 					? (basePath) => item.href?.({ basePath }) ?? basePath

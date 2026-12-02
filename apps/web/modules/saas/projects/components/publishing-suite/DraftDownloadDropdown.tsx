@@ -91,39 +91,45 @@ export function DraftDownloadDropdown({
 			triggerBlobDownload(blob, `${slug}.md`);
 		});
 
-	const documentMarkdown = () => {
-		if (!supportingAssetScope) {
-			return markdown;
-		}
-		return embedPublishingAssetImages(
-			markdown,
-			window.location,
-			async (assetId) => {
-				const result =
-					await orpcClient.projects.publishingSuite.openSupportingAsset(
-						{
-							...supportingAssetScope,
-							assetId,
-							purpose: "export-image",
-						},
-					);
-				return result.imageDataUrl;
-			},
-		);
+	const documentInput = async () => {
+		const allowedImageSources = new Set<string>();
+		const body = supportingAssetScope
+			? await embedPublishingAssetImages(
+					markdown,
+					window.location,
+					async (assetId) => {
+						const result =
+							await orpcClient.projects.publishingSuite.openSupportingAsset(
+								{
+									...supportingAssetScope,
+									assetId,
+									purpose: "export-image",
+								},
+							);
+						return result.imageDataUrl;
+					},
+					allowedImageSources,
+				)
+			: markdown;
+		return { body, allowedImageSources };
 	};
 
 	const downloadPdf = () =>
 		run("PDF", async () => {
+			const { body, allowedImageSources } = await documentInput();
 			triggerBlobDownload(
-				await renderMarkdownToPdf(await documentMarkdown()),
+				await renderMarkdownToPdf(body, { allowedImageSources }),
 				`${slug}.pdf`,
 			);
 		});
 
 	const downloadDocx = () =>
 		run("Word", async () => {
+			const { body, allowedImageSources } = await documentInput();
 			triggerBlobDownload(
-				await renderMarkdownToDocx(await documentMarkdown(), filename),
+				await renderMarkdownToDocx(body, filename, {
+					allowedImageSources,
+				}),
 				`${slug}.docx`,
 			);
 		});

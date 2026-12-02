@@ -1,5 +1,13 @@
 # @fabricorg/sdk
 
+## 0.10.0
+
+### Minor Changes
+
+- 30cf9a4: A code repository's AI tool files can now be copied into Coding Instructions without changing the code repository, and the copy can be synced one way from the code repository later; copying, moving, syncing and the move's cleanup pull request are also available through the v1 API, the SDK (`instructions.*AiFiles*`), the CLI (`fabric instructions ai-files`) and the MCP gateway.
+- 30cf9a4: Add explicit System prompt enforcement with scoped organization-default cleanup and an atomic activity trail.
+- 30cf9a4: Improve Publishing Suite walkthrough safeguards, still suggestions, and supporting asset review and export.
+
 ## 0.9.0
 
 ### Minor Changes

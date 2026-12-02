@@ -1258,6 +1258,7 @@
 				"resource": "Ressource",
 				"openResource": "Ressource öffnen",
 				"metadata": "Metadaten",
+				"systemPromptEnforcementReason": "Ein durchgesetzter System-Prompt hat den passenden Organisationsstandard ersetzt. Fabric hat nur diese organisationsweite Zuordnung deaktiviert. Der gespeicherte Prompt und seine Versionen bleiben erhalten.",
 				"rawMetadata": "Alle Metadaten",
 				"noMetadata": "Für dieses Ereignis wurden keine Metadaten erfasst.",
 				"utcTooltip": "UTC: {iso}",
@@ -1620,7 +1621,9 @@
 						"committed": "Commit für Coding-Instructions in den synchronisierten Branch gepusht",
 						"commit_fell_back_to_pull_request": "Commit für Coding-Instructions stattdessen als Pull Request geöffnet",
 						"repository_migration_started": "Verschieben der Coding-Instructions in ein Repository gestartet",
-						"consolidation_started": "KI-Dateien in ein neues Instructions-Repository verschoben",
+						"consolidation_started": "KI-Dateien in ein neues Instructions-Repository verschoben oder kopiert",
+						"consolidation_retried": "Verschieben oder Kopieren der KI-Dateien wiederholt",
+						"consolidation_synced": "Kopierte KI-Dateien aus dem Code-Repository synchronisiert",
 						"consolidation_cleanup_merged": "Pull Request zum Aufräumen der KI-Dateien gemergt",
 						"repository_migration_canceled": "Verschieben der Coding-Instructions in ein Repository ohne Merge beendet",
 						"repository_migration_completed": "Verschieben der Coding-Instructions in ein Repository abgeschlossen"

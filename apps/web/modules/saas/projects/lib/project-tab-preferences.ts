@@ -1,4 +1,5 @@
 import {
+	isProjectTabAllowedByPreferences,
 	isProtectedProjectTab,
 	normalizeProjectTabConfig,
 	normalizeProjectTabPrefs,
@@ -163,9 +164,11 @@ export function isProjectTabVisibleToViewer(
 	if (!isProjectTabFeatureEnabled(tabId, gates)) {
 		return false;
 	}
-	const overrides = normalizeProjectTabConfig(config)?.overrides ?? {};
-	const hidden = new Set(normalizeProjectTabPrefs(prefs)?.hidden ?? []);
-	return (overrides[tabId] ?? true) && !hidden.has(tabId);
+	return isProjectTabAllowedByPreferences(
+		tabId,
+		normalizeProjectTabConfig(config),
+		normalizeProjectTabPrefs(prefs),
+	);
 }
 
 /** What a tab paints for this viewer: its icon, its title, or both. */
@@ -214,22 +217,11 @@ export function resolveProjectTabs<T extends { id: string }>(
 ): T[] {
 	const config = normalizeProjectTabConfig(input.config);
 	const prefs = normalizeProjectTabPrefs(input.prefs);
-	const overrides = config?.overrides ?? {};
-	const personallyHidden = new Set(prefs?.hidden ?? []);
-
-	const visible = tabs.filter((tab) => {
-		// Layer 0: a ceiling that doesn't offer the tab hides it from
-		// everyone, ahead of every other layer.
-		if (!isProjectTabFeatureEnabled(tab.id, input.gates)) {
-			return false;
-		}
-		if (isProtectedProjectTab(tab.id)) {
-			return true;
-		}
-		// An admin-disabled tab beats any personal preference; a personal
-		// hidden entry applies within whatever the project allows.
-		return (overrides[tab.id] ?? true) && !personallyHidden.has(tab.id);
-	});
+	const visible = tabs.filter(
+		(tab) =>
+			isProjectTabFeatureEnabled(tab.id, input.gates) &&
+			isProjectTabAllowedByPreferences(tab.id, config, prefs),
+	);
 
 	const savedOrder = prefs?.order;
 	if (!savedOrder || savedOrder.length === 0) {

@@ -21,6 +21,11 @@ import {
 	promptOverrideConfirmationSchema,
 } from "../prompts/lib/clear-overrides";
 import {
+	systemPromptEnforcementCommand,
+	systemPromptEnforcementQuery,
+	systemPromptEnforcementSchema,
+} from "../prompts/lib/system-enforcement";
+import {
 	badRequest,
 	forbidden,
 	notFound,
@@ -43,6 +48,74 @@ async function isOrganizationPromptAdmin(
 export function registerPromptRoutes(
 	app: Hono<{ Variables: ExternalApiVariables }>,
 ) {
+	app.get(
+		"/prompts/bind/system-enforcement",
+		requireScope("prompts:read"),
+		async (c) => {
+			const actor = c.get("externalApiContext");
+			if (actor.keyType !== "personal") {
+				return c.json(
+					forbidden(
+						"System enforcement requires a personal API key and a current platform admin.",
+					),
+					403,
+				);
+			}
+			try {
+				return c.json(
+					ok(await systemPromptEnforcementQuery(actor.userId)),
+				);
+			} catch (error) {
+				if (error instanceof ORPCError && error.code === "FORBIDDEN") {
+					return c.json(forbidden(error.message), 403);
+				}
+				throw error;
+			}
+		},
+	);
+	app.post(
+		"/prompts/bind/system-enforcement",
+		requireScope("prompts:write"),
+		async (c) => {
+			const actor = c.get("externalApiContext");
+			if (actor.keyType !== "personal") {
+				return c.json(
+					forbidden(
+						"System enforcement requires a personal API key and a current platform admin.",
+					),
+					403,
+				);
+			}
+			const body: unknown = await c.req.json().catch(() => null);
+			const input = systemPromptEnforcementSchema.safeParse(body);
+			if (!input.success) {
+				return c.json(
+					badRequest(
+						"Supply a current System binding, expected version and timestamp, enabled state, and confirm: true.",
+					),
+					400,
+				);
+			}
+			try {
+				return c.json(
+					ok(
+						await systemPromptEnforcementCommand(input.data, {
+							userId: actor.userId,
+							type: "api_key",
+						}),
+					),
+				);
+			} catch (error) {
+				if (error instanceof ORPCError && error.code === "FORBIDDEN") {
+					return c.json(forbidden(error.message), 403);
+				}
+				if (error instanceof ORPCError && error.code === "CONFLICT") {
+					return c.json({ error: { message: error.message } }, 409);
+				}
+				throw error;
+			}
+		},
+	);
 	app.post(
 		"/prompts/bind/clear-all",
 		requireScope("prompts:write"),

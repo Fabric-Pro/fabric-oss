@@ -12,6 +12,7 @@
  */
 
 import { db } from "../prisma/client";
+import { advanceSeededPromptBinding } from "../prisma/queries/prompt-enforcement";
 
 const PRD_TEMPLATE_V2_CONTENT = `## **PRD**
 
@@ -336,10 +337,16 @@ async function main() {
 		);
 
 		for (const binding of bindings) {
-			await db.promptBinding.update({
-				where: { id: binding.id },
-				data: { promptVersionId: createdVersion.id },
-			});
+			const advanced = await advanceSeededPromptBinding(
+				binding.id,
+				createdVersion.id,
+			);
+			if (!advanced) {
+				console.warn(
+					`Skipped missing or protected binding: ${binding.targetKey} / ${binding.documentType}`,
+				);
+				continue;
+			}
 			console.log(
 				`  ✓ Updated binding: ${binding.targetKey} / ${binding.documentType}`,
 			);

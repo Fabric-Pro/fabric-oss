@@ -248,13 +248,13 @@ export type DocumentFolderFileOutcome =
 			failureCode: DocumentFolderFailureCode;
 	  }
 	/**
-	 * Found unsupported, over the byte cap mid-download, or refused by the
-	 * drive: before a context.
+	 * Found unsupported, empty, over the byte cap mid-download, or refused
+	 * by the drive: before a context.
 	 */
 	| {
 			contextId: null;
 			outcome: "SKIPPED";
-			skipCode: "TOO_BIG" | "UNSUPPORTED" | "NOT_DOWNLOADABLE";
+			skipCode: "TOO_BIG" | "UNSUPPORTED" | "NOT_DOWNLOADABLE" | "EMPTY";
 	  };
 
 /**

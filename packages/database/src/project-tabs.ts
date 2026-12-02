@@ -134,3 +134,16 @@ export function normalizeProjectTabPrefs(
 	const parsed = projectTabPrefsSchema.safeParse(value);
 	return parsed.success ? parsed.data : null;
 }
+
+/** Apply project overrides and personal preferences to a tab the deployment offers. */
+export function isProjectTabAllowedByPreferences(
+	tabId: string,
+	config: ProjectTabConfig | null,
+	prefs: ProjectTabPrefs | null,
+): boolean {
+	return (
+		isProtectedProjectTab(tabId) ||
+		((config?.overrides?.[tabId] ?? true) &&
+			!prefs?.hidden?.includes(tabId))
+	);
+}

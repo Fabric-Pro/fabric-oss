@@ -365,6 +365,14 @@ export function AuditLogMetadataDrawer({
 				</SheetHeader>
 				{row ? (
 					<div className="mt-4 flex flex-col gap-4 text-sm">
+						{row.action ===
+							"activity.prompts.systemEnforcement.organizationOverrideCleared" && (
+							<p className="rounded-md border bg-muted/30 p-3">
+								{t(
+									"settings.auditLog.metadataDrawer.systemPromptEnforcementReason",
+								)}
+							</p>
+						)}
 						{correlationId ? (
 							<div className="flex flex-col gap-2 rounded-md border border-border/60 bg-muted/30 p-3">
 								<div className="text-xs uppercase tracking-wider text-muted-foreground">

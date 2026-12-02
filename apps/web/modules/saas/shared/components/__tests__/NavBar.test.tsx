@@ -7,6 +7,21 @@ import {
 	FullscreenProvider,
 	useFullscreen,
 } from "../../contexts/FullscreenContext";
+import type { SearchDestination } from "../global-search/search-destination";
+
+const captureSearchDestinations =
+	vi.fn<(destinations: readonly SearchDestination[]) => void>();
+vi.mock("../global-search/GlobalSearch", () => ({
+	GlobalSearchTrigger: () => null,
+	GlobalSearchDialog: ({
+		navigation,
+	}: {
+		navigation: readonly SearchDestination[];
+	}) => {
+		captureSearchDestinations(navigation);
+		return null;
+	},
+}));
 
 beforeAll(() => {
 	if (typeof globalThis.ResizeObserver === "undefined") {
@@ -323,6 +338,17 @@ describe("NavBar — guest sidebar hygiene", () => {
 		});
 		guestMock.mockReturnValue(false);
 	}
+
+	it("limits guest search links to account settings while visiting a host workspace", () => {
+		setupGuestOrgContext();
+		renderNavBar({ TODO_LIST: true });
+		expect(captureSearchDestinations.mock.lastCall?.[0]).toEqual([
+			{
+				title: "app.userMenu.accountSettings",
+				href: "/app/own-org/settings/account/profile",
+			},
+		]);
+	});
 
 	// Guests get the SAME nav as their personal workspace — the switcher
 	// names their OWN organization for them, so every item below it must be

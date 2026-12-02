@@ -24,7 +24,7 @@
  */
 
 import { DraftVersions } from "@saas/projects/components/publishing-suite/DraftVersions";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -52,6 +52,19 @@ async function openList(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe("DraftVersions — the list reads as a list", () => {
+	it("returns focus to the matching version and then to the history trigger", async () => {
+		const user = userEvent.setup();
+		renderVersions();
+		const history = screen.getByRole("button", { name: "3 versions" });
+		await user.click(history);
+		const view = screen.getAllByRole("button", { name: "View" })[1];
+		await user.click(view);
+		await user.keyboard("{Escape}");
+		await waitFor(() => expect(view).toHaveFocus());
+		await user.keyboard("{Escape}");
+		await waitFor(() => expect(history).toHaveFocus());
+	});
+
 	it("lays the versions out in columns that degrade to one on a phone", async () => {
 		const user = userEvent.setup();
 		renderVersions();

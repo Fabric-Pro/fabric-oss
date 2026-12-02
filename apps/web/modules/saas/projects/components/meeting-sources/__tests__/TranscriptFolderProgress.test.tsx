@@ -118,6 +118,100 @@ describe("TranscriptFolderProgress", () => {
 		expect(onReview).toHaveBeenCalledTimes(1);
 	});
 
+	describe("files that could not be copied", () => {
+		const done = (more: Record<string, unknown> = {}) => ({
+			discovered: 3,
+			imported: 1,
+			skipped: 0,
+			failed: 2,
+			uncopied: 2,
+			inProgress: 0,
+			...more,
+		});
+		const show = (onReview?: () => void) =>
+			render(
+				<TranscriptFolderProgress
+					projectId="p1"
+					organizationId="o1"
+					onReview={onReview}
+				/>,
+			);
+
+		it("says so once the import has ended, with a way to try them again", () => {
+			const onReview = vi.fn();
+			mocks.folders = [folder({ counts: done() })];
+			show(onReview);
+
+			expect(screen.getByRole("alert")).toHaveTextContent(
+				"Transcripts: 2 files could not be copied. Reconnect the folder to try them again.",
+			);
+			expect(screen.queryByRole("status")).toBeNull();
+			fireEvent.click(
+				screen.getByRole("button", { name: "Review folders" }),
+			);
+			expect(onReview).toHaveBeenCalledTimes(1);
+		});
+
+		it("names one file as one", () => {
+			mocks.folders = [folder({ counts: done({ uncopied: 1 }) })];
+			show(vi.fn());
+
+			expect(screen.getByRole("alert")).toHaveTextContent(
+				"Transcripts: 1 file could not be copied. Reconnect the folder to try it again.",
+			);
+		});
+
+		it("waits for the folder's import to end", () => {
+			mocks.folders = [folder({ counts: done({ inProgress: 1 }) })];
+			show(vi.fn());
+
+			expect(screen.getByRole("status")).toBeInTheDocument();
+			expect(screen.queryByRole("alert")).toBeNull();
+		});
+
+		it("says it for one folder while another is importing", () => {
+			mocks.folders = [
+				folder({ id: "a", name: "Done", counts: done() }),
+				folder({ id: "b", name: "Busy" }),
+			];
+			show(vi.fn());
+
+			expect(screen.getByRole("status")).toHaveTextContent("Busy");
+			expect(screen.getByRole("alert")).toHaveTextContent(
+				"Done: 2 files",
+			);
+		});
+
+		it("says a stopped folder's reason only", () => {
+			mocks.folders = [
+				folder({ counts: done(), lastSyncError: "It has stopped." }),
+			];
+			show(vi.fn());
+
+			expect(screen.getAllByRole("alert")).toHaveLength(1);
+			expect(screen.getByRole("alert")).toHaveTextContent(
+				"Transcripts: It has stopped.",
+			);
+		});
+
+		it.each([
+			["copied but could not be read: their own rows say why", 0],
+			["listed by a server without the count", undefined],
+		])("says nothing of files that were %s", (_, uncopied) => {
+			mocks.folders = [folder({ counts: done({ uncopied }) })];
+			const { container } = show(vi.fn());
+
+			expect(container).toBeEmptyDOMElement();
+		});
+
+		it("says nothing to someone who cannot reconnect the folder", () => {
+			mocks.folders = [folder({ counts: done() })];
+			const { container } = show();
+
+			expect(container).toBeEmptyDOMElement();
+		});
+	});
+
 	it("tells the page when the last import finishes", () => {
 		const onFinished = vi.fn();
 		mocks.folders = [folder()];

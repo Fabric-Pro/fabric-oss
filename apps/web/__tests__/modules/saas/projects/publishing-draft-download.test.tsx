@@ -92,15 +92,36 @@ afterEach(() => {
 });
 
 describe("Publishing working draft image export", () => {
+	it("renders an unreviewed direct image as text without fetching it", async () => {
+		const renderer = await vi.importActual<
+			typeof import("@saas/projects/lib/markdown-to-document")
+		>("@saas/projects/lib/markdown-to-document");
+		const network = vi.fn();
+		vi.stubGlobal("fetch", network);
+		const markdown =
+			"# Draft\n\n![Outside image](https://example.com/unreviewed.png)";
+		const policy = { allowedImageSources: new Set<string>() };
+		await expect(
+			renderer.renderMarkdownToPdf(markdown, policy),
+		).resolves.toBeInstanceOf(Blob);
+		await expect(
+			renderer.renderMarkdownToDocx(markdown, "Draft", policy),
+		).resolves.toBeInstanceOf(Blob);
+		expect(network).not.toHaveBeenCalled();
+	});
+
 	it("resolves confirmed image bytes only for PDF and Word", async () => {
 		const image = reference("Approved screenshot", imageId);
 		const missing = reference("Unavailable screenshot", missingId);
-		const markdown = `# Script\n\n${image}\n\n${missing}`;
+		const unreviewed =
+			"![Direct image](https://example.com/unreviewed.png)";
+		const markdown = `# Script\n\n${image}\n\n${missing}\n\n${unreviewed}`;
 		const rendered = [
 			"# Script",
 			image,
 			`![Approved screenshot](${png})`,
 			missing,
+			unreviewed,
 		].join("\n\n");
 		mocks.openAsset.mockImplementation(async ({ assetId }) => {
 			if (assetId === missingId) {
@@ -127,7 +148,9 @@ describe("Publishing working draft image export", () => {
 
 		await user.click(screen.getByRole("button", { name: "PDF (.pdf)" }));
 		await waitFor(() =>
-			expect(mocks.renderPdf).toHaveBeenCalledExactlyOnceWith(rendered),
+			expect(mocks.renderPdf).toHaveBeenCalledExactlyOnceWith(rendered, {
+				allowedImageSources: new Set([png]),
+			}),
 		);
 		expect(mocks.openAsset).toHaveBeenNthCalledWith(1, {
 			...scope,
@@ -145,6 +168,7 @@ describe("Publishing working draft image export", () => {
 			expect(mocks.renderDocx).toHaveBeenCalledExactlyOnceWith(
 				rendered,
 				"walkthrough",
+				{ allowedImageSources: new Set([png]) },
 			),
 		);
 		expect(mocks.openAsset).toHaveBeenCalledTimes(4);

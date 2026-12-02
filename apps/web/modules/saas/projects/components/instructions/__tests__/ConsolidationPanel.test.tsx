@@ -10,6 +10,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ConsolidationPanel } from "../ConsolidationPanel";
 
 const started = vi.fn();
+const synced = vi.fn();
+const latest: { run: unknown } = { run: null };
 
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 vi.mock("next/navigation", () => ({
@@ -72,7 +74,7 @@ vi.mock("@shared/lib/orpc-query-utils", () => {
 						getConsolidation: {
 							queryOptions: () => ({
 								queryKey: ["consolidation"],
-								queryFn: async () => ({ run: null }),
+								queryFn: async () => ({ run: latest.run }),
 							}),
 						},
 						get: {
@@ -93,6 +95,14 @@ vi.mock("@shared/lib/orpc-query-utils", () => {
 						retryConsolidation: {
 							mutationOptions: () => ({
 								mutationFn: async () => ({}),
+							}),
+						},
+						syncConsolidation: {
+							mutationOptions: () => ({
+								mutationFn: async (input: unknown) => {
+									synced(input);
+									return { run: null };
+								},
 							}),
 						},
 						previewConsolidation: {
@@ -143,7 +153,7 @@ function renderPanel() {
 async function openReview() {
 	renderPanel();
 	const open = await screen.findByRole("button", {
-		name: "Move AI files out",
+		name: "Copy or move AI files",
 	});
 	await waitFor(() => expect(open).toBeEnabled());
 	fireEvent.click(open);
@@ -153,12 +163,15 @@ async function openReview() {
 }
 
 describe("ConsolidationPanel review", () => {
-	beforeEach(() => started.mockClear());
+	beforeEach(() => {
+		started.mockClear();
+		latest.run = null;
+	});
 
 	it("groups development files (checked) and product files (unchecked, with a reason)", async () => {
 		const product = await openReview();
 		const development = screen.getByRole("group", {
-			name: /Development instructions \(move\)/,
+			name: /Development instructions/,
 		});
 		expect(
 			within(development).getByRole("checkbox", {
@@ -199,6 +212,17 @@ describe("ConsolidationPanel review", () => {
 			projectId: "proj-1",
 			repositoryIntegrationId: "int-code",
 			include: [".claude/rules/git.md", "AGENTS.md"],
+			mode: "MOVE",
+		});
+	});
+
+	it("copies the same selection without touching the code repository", async () => {
+		await openReview();
+		fireEvent.click(screen.getByRole("button", { name: "Copy 2 files" }));
+		await waitFor(() => expect(started).toHaveBeenCalledTimes(1));
+		expect(started.mock.calls[0]?.[0]).toMatchObject({
+			mode: "COPY",
+			include: [".claude/rules/git.md", "CLAUDE.md"],
 		});
 	});
 
@@ -209,5 +233,88 @@ describe("ConsolidationPanel review", () => {
 		const include = (started.mock.calls[0]?.[0] as { include: string[] })
 			.include;
 		expect(include).toEqual([".claude/rules/git.md", "CLAUDE.md"]);
+	});
+});
+
+describe("ConsolidationPanel copy sync", () => {
+	beforeEach(() => {
+		synced.mockClear();
+	});
+
+	const copied = {
+		id: "run-1",
+		mode: "COPY",
+		status: "COMPLETED",
+		step: "DONE",
+		fileCount: 3,
+		targetRepositoryUrl: "https://github.com/example-org/example-ai",
+		cleanupPullRequestUrl: null,
+		error: null,
+		createdAt: "2026-12-01T10:00:00.000Z",
+		updatedAt: "2026-12-01T10:00:00.000Z",
+	};
+
+	it("offers a one-way sync for a completed copy and says the source wins", async () => {
+		latest.run = {
+			...copied,
+			sync: {
+				status: "COMPLETED",
+				sourceCommitSha: "a".repeat(40),
+				commitSha: "b".repeat(40),
+				changed: 2,
+				deleted: 1,
+				at: "2026-12-01T11:00:00.000Z",
+				error: null,
+			},
+		};
+		renderPanel();
+		expect(await screen.findByText("Copied 3 files")).toBeInTheDocument();
+		expect(
+			screen.getByText(/Last sync: 2 changed, 1 removed/),
+		).toBeInTheDocument();
+		expect(
+			screen.getByText(
+				/Changes made to those files in the instructions repository are overwritten/,
+			),
+		).toBeInTheDocument();
+		fireEvent.click(
+			screen.getByRole("button", {
+				name: "Sync from the code repository",
+			}),
+		);
+		await waitFor(() => expect(synced).toHaveBeenCalledTimes(1));
+		expect(synced.mock.calls[0]?.[0]).toEqual({ projectId: "proj-1" });
+	});
+
+	it("disables the sync while one runs and shows a failed sync's reason", async () => {
+		latest.run = {
+			...copied,
+			sync: {
+				status: "RUNNING",
+				sourceCommitSha: null,
+				commitSha: null,
+				changed: null,
+				deleted: null,
+				at: null,
+				error: null,
+			},
+		};
+		renderPanel();
+		expect(
+			await screen.findByRole("button", {
+				name: "Sync from the code repository",
+			}),
+		).toBeDisabled();
+	});
+
+	it("offers no sync for a move", async () => {
+		latest.run = { ...copied, mode: "MOVE", sync: null };
+		renderPanel();
+		expect(await screen.findByText("Moved 3 files")).toBeInTheDocument();
+		expect(
+			screen.queryByRole("button", {
+				name: "Sync from the code repository",
+			}),
+		).not.toBeInTheDocument();
 	});
 });

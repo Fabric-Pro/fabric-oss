@@ -1,9 +1,11 @@
 "use client";
 
 /**
- * Choosing OneDrive folders whose transcripts a project imports (Fizzy #3507).
+ * Choosing OneDrive or SharePoint folders whose transcripts a project imports
+ * (Fizzy #3507).
  *
- * The folders shown are the viewer's own OneDrive, read with their Microsoft
+ * The folders shown are the viewer's own OneDrive, or the libraries of the
+ * SharePoint sites they follow or search for, read with their Microsoft
  * connection, which is also what the sync will read them with. Folders from
  * different places can be chosen in one go. The card's disclosure is shown
  * before the button that completes the connection, and there is no choice to
@@ -25,8 +27,14 @@ import {
 	DialogHeader,
 	DialogTitle,
 } from "@ui/components/dialog";
-import { ChevronRightIcon, FolderIcon, Loader2Icon } from "lucide-react";
-import { useId, useState } from "react";
+import { Input } from "@ui/components/input";
+import {
+	ChevronRightIcon,
+	FolderIcon,
+	LibraryIcon,
+	Loader2Icon,
+} from "lucide-react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
 
 interface FolderRef {
@@ -36,14 +44,96 @@ interface FolderRef {
 	webUrl?: string | null;
 }
 
-/** Where the browser is: the OneDrive root, then each folder opened. */
-interface Level {
-	name: string;
-	driveId?: string;
-	itemId?: string;
+/**
+ * Where the browser is: the OneDrive root, or SharePoint's sites and then a
+ * site's libraries, then each folder opened. A library opens at its top folder.
+ */
+type Level =
+	| { kind: "onedrive"; name: string }
+	| { kind: "sites"; name: string }
+	| { kind: "libraries"; name: string; siteId: string }
+	| { kind: "folder"; name: string; driveId: string; itemId: string };
+
+const ONEDRIVE: Level = { kind: "onedrive", name: "My OneDrive" };
+const SHAREPOINT: Level = { kind: "sites", name: "SharePoint sites" };
+/** Graph's name for a drive's top folder. */
+const LIBRARY_ROOT = "root";
+
+/** Names a level's row in the level above it, so going back can return to it. */
+function rowOf(level: Level): string {
+	switch (level.kind) {
+		case "libraries":
+			return `site:${level.siteId}`;
+		case "folder":
+			return level.itemId === LIBRARY_ROOT
+				? `library:${level.driveId}`
+				: keyOf(level);
+		default:
+			return level.kind;
+	}
 }
 
-const ROOT: Level = { name: "My OneDrive" };
+type RowRef = (row: string) => (element: HTMLButtonElement | null) => void;
+
+/** What a level asks the server for. */
+function browseInputOf(level: Level, siteSearch: string) {
+	switch (level.kind) {
+		case "onedrive":
+			return {};
+		case "sites":
+			return {
+				sharePoint: siteSearch
+					? { kind: "sites" as const, search: siteSearch }
+					: { kind: "sites" as const },
+			};
+		case "libraries":
+			return {
+				sharePoint: {
+					kind: "libraries" as const,
+					siteId: level.siteId,
+				},
+			};
+		case "folder":
+			return { driveId: level.driveId, itemId: level.itemId };
+	}
+}
+
+/** A site or a library: opened, never chosen itself at this level. */
+function PlaceList({
+	places,
+	empty,
+	rowRef,
+	onOpen,
+}: {
+	places: Array<{ name: string; level: Level }>;
+	empty: ReactNode;
+	rowRef: RowRef;
+	onOpen: (level: Level) => void;
+}) {
+	if (places.length === 0) {
+		return <p className="text-muted-foreground text-sm">{empty}</p>;
+	}
+	return (
+		<ul className="divide-y rounded-lg border">
+			{places.map((place) => (
+				<li key={rowOf(place.level)}>
+					<button
+						ref={rowRef(rowOf(place.level))}
+						type="button"
+						className="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left text-sm"
+						onClick={() => onOpen(place.level)}
+					>
+						<LibraryIcon
+							aria-hidden="true"
+							className="size-4 shrink-0 text-muted-foreground"
+						/>
+						<span className="truncate">{place.name}</span>
+					</button>
+				</li>
+			))}
+		</ul>
+	);
+}
 
 function keyOf(folder: { driveId: string; itemId: string }): string {
 	return `${folder.driveId}:${folder.itemId}`;
@@ -63,21 +153,23 @@ export function ConnectTranscriptFolderDialog({
 	onConnected?: () => void;
 }) {
 	const queryClient = useQueryClient();
-	const [path, setPath] = useState<Level[]>([ROOT]);
+	const [path, setPath] = useState<Level[]>([ONEDRIVE]);
+	const [siteField, setSiteField] = useState("");
+	const [siteSearch, setSiteSearch] = useState("");
 	const [selected, setSelected] = useState<Map<string, FolderRef>>(
 		() => new Map(),
 	);
 	const [connecting, setConnecting] = useState(false);
 	const currentCheckboxId = useId();
-	const level = path[path.length - 1] ?? ROOT;
+	const level = path[path.length - 1] ?? ONEDRIVE;
+	const inSharePoint = path[0]?.kind === "sites";
 
 	const { data, isLoading, error } = useQuery({
 		...orpc.projects.meetingTranscriptSync.browseFolders.queryOptions({
 			input: {
 				projectId,
 				organizationId,
-				driveId: level.driveId,
-				itemId: level.itemId,
+				...browseInputOf(level, siteSearch),
 			},
 		}),
 		enabled: open,
@@ -89,7 +181,9 @@ export function ConnectTranscriptFolderDialog({
 			"MICROSOFT_NOT_CONNECTED";
 
 	const reset = () => {
-		setPath([ROOT]);
+		setPath([ONEDRIVE]);
+		setSiteField("");
+		setSiteSearch("");
 		setSelected(new Map());
 	};
 
@@ -151,9 +245,63 @@ export function ConnectTranscriptFolderDialog({
 
 	const folders = data?.folders ?? [];
 	const currentFolder: FolderRef | null =
-		level.driveId && level.itemId
+		level.kind === "folder"
 			? { driveId: level.driveId, itemId: level.itemId, name: level.name }
 			: null;
+	const sharePoint = data?.sharePoint;
+
+	// The row that was pressed goes away with its level, and focus with it.
+	// Opening a level moves focus to its name; going back returns it to the row
+	// that was opened, once that level has loaded.
+	const levelName = useRef<HTMLHeadingElement>(null);
+	const rows = useRef(new Map<string, HTMLButtonElement>());
+	const [focus, setFocus] = useState<{ row: string | null } | null>(null);
+	const returnedTo = useRef<string | null>(null);
+	const rowRef: RowRef = (row) => (element) => {
+		if (element) {
+			rows.current.set(row, element);
+		} else {
+			rows.current.delete(row);
+		}
+	};
+	const openLevel = (next: Level) => {
+		setPath([...path, next]);
+		setFocus({ row: null });
+	};
+	const goBackTo = (index: number) => {
+		const left = path[index + 1];
+		setPath(path.slice(0, index + 1));
+		setFocus({ row: left ? rowOf(left) : null });
+	};
+	useEffect(() => {
+		if (!focus) {
+			return;
+		}
+		const row = focus.row ? rows.current.get(focus.row) : undefined;
+		(row ?? levelName.current)?.focus();
+		returnedTo.current = row ? focus.row : null;
+		// Still loading: the row may be on its way.
+		if (row || !focus.row || !isLoading) {
+			setFocus(null);
+		}
+	}, [focus, isLoading]);
+	// A level shown from cache can lose that row when its fresh list arrives.
+	useEffect(() => {
+		const row = returnedTo.current;
+		if (!data || !row || rows.current.has(row)) {
+			return;
+		}
+		returnedTo.current = null;
+		const active = document.activeElement;
+		// The dialog takes focus itself when the element that had it goes away.
+		if (
+			!active ||
+			active === document.body ||
+			active.getAttribute("role") === "dialog"
+		) {
+			levelName.current?.focus();
+		}
+	}, [data]);
 
 	return (
 		<Dialog
@@ -169,11 +317,57 @@ export function ConnectTranscriptFolderDialog({
 				<DialogHeader>
 					<DialogTitle>Connect transcript folder</DialogTitle>
 					<DialogDescription>
-						Choose OneDrive folders that hold meeting transcripts.
-						Only files directly in a folder are imported, not its
-						subfolders.
+						Choose OneDrive or SharePoint folders that hold meeting
+						transcripts. Only files directly in a folder are
+						imported, not its subfolders.
 					</DialogDescription>
 				</DialogHeader>
+
+				<fieldset className="flex gap-2">
+					<legend className="sr-only">Where to look</legend>
+					{[
+						{ label: "OneDrive", root: ONEDRIVE },
+						{ label: "SharePoint", root: SHAREPOINT },
+					].map(({ label, root }) => {
+						const pressed =
+							inSharePoint === (root.kind === "sites");
+						return (
+							<Button
+								key={label}
+								type="button"
+								size="sm"
+								variant={pressed ? "secondary" : "outline"}
+								aria-pressed={pressed}
+								onClick={() => setPath([root])}
+							>
+								{label}
+							</Button>
+						);
+					})}
+				</fieldset>
+
+				{level.kind === "sites" && (
+					<form
+						className="flex gap-2"
+						onSubmit={(event) => {
+							event.preventDefault();
+							setSiteSearch(siteField.trim());
+						}}
+					>
+						<Input
+							aria-label="Search SharePoint sites"
+							placeholder="Search sites by name"
+							maxLength={200}
+							value={siteField}
+							onChange={(event) =>
+								setSiteField(event.target.value)
+							}
+						/>
+						<Button type="submit" variant="outline">
+							Search
+						</Button>
+					</form>
+				)}
 
 				<nav
 					aria-label="Folder path"
@@ -181,7 +375,7 @@ export function ConnectTranscriptFolderDialog({
 				>
 					{path.map((step, index) => (
 						<span
-							key={`${step.itemId ?? "root"}-${index}`}
+							key={`${step.kind}-${step.name}-${index}`}
 							className="flex items-center gap-1"
 						>
 							{index > 0 && (
@@ -191,14 +385,18 @@ export function ConnectTranscriptFolderDialog({
 								/>
 							)}
 							{index === path.length - 1 ? (
-								<span className="font-medium">{step.name}</span>
+								<h3
+									ref={levelName}
+									tabIndex={-1}
+									className="font-medium"
+								>
+									{step.name}
+								</h3>
 							) : (
 								<button
 									type="button"
 									className="underline"
-									onClick={() =>
-										setPath(path.slice(0, index + 1))
-									}
+									onClick={() => goBackTo(index)}
 								>
 									{step.name}
 								</button>
@@ -213,11 +411,12 @@ export function ConnectTranscriptFolderDialog({
 						className="rounded border px-3 py-2 text-sm"
 					>
 						Connect your Microsoft account in Settings →
-						Integrations to choose OneDrive folders.
+						Integrations to choose OneDrive or SharePoint folders.
 					</p>
 				) : error ? (
 					<p role="alert" className="text-destructive text-sm">
-						{error.message || "OneDrive could not be read."}
+						{error.message ||
+							`${inSharePoint ? "SharePoint" : "OneDrive"} could not be read.`}
 					</p>
 				) : isLoading ? (
 					<p className="flex items-center gap-2 text-muted-foreground text-sm">
@@ -225,8 +424,49 @@ export function ConnectTranscriptFolderDialog({
 							aria-hidden="true"
 							className="size-4 animate-spin"
 						/>
-						Reading OneDrive…
+						{inSharePoint
+							? "Reading SharePoint…"
+							: "Reading OneDrive…"}
 					</p>
+				) : sharePoint?.status === "unavailable" ? (
+					<p className="text-muted-foreground text-sm">
+						SharePoint is not available to this Microsoft account.
+					</p>
+				) : level.kind === "sites" ? (
+					<PlaceList
+						places={(sharePoint?.sites ?? []).map((site) => ({
+							name: site.name,
+							level: {
+								kind: "libraries",
+								name: site.name,
+								siteId: site.siteId,
+							},
+						}))}
+						empty={
+							siteSearch
+								? "No SharePoint site matches."
+								: "You follow no SharePoint sites. Search for one by name."
+						}
+						rowRef={rowRef}
+						onOpen={openLevel}
+					/>
+				) : level.kind === "libraries" ? (
+					<PlaceList
+						places={(sharePoint?.libraries ?? []).map(
+							(library) => ({
+								name: library.name,
+								level: {
+									kind: "folder",
+									name: library.name,
+									driveId: library.driveId,
+									itemId: LIBRARY_ROOT,
+								},
+							}),
+						)}
+						empty="No document libraries in this site."
+						rowRef={rowRef}
+						onOpen={openLevel}
+					/>
 				) : (
 					<div className="space-y-3">
 						{currentFolder && (
@@ -267,17 +507,16 @@ export function ConnectTranscriptFolderDialog({
 											}
 										/>
 										<button
+											ref={rowRef(keyOf(folder))}
 											type="button"
 											className="flex min-w-0 grow items-center gap-2 text-left text-sm"
 											onClick={() =>
-												setPath([
-													...path,
-													{
-														name: folder.name,
-														driveId: folder.driveId,
-														itemId: folder.itemId,
-													},
-												])
+												openLevel({
+													kind: "folder",
+													name: folder.name,
+													driveId: folder.driveId,
+													itemId: folder.itemId,
+												})
 											}
 										>
 											<FolderIcon

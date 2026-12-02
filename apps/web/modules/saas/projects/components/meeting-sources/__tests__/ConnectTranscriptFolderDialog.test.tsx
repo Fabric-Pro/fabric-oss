@@ -180,6 +180,24 @@ describe("ConnectTranscriptFolderDialog", () => {
 		expect(mocks.toastSuccess).toHaveBeenCalled();
 	});
 
+	it("moves keyboard focus into an opened folder, and back to it", async () => {
+		renderDialog();
+		fireEvent.click(
+			await screen.findByRole("button", { name: /Meetings/ }),
+		);
+		expect(
+			screen.getByRole("heading", { name: "Meetings", level: 3 }),
+		).toHaveFocus();
+		await screen.findByText("2026");
+
+		fireEvent.click(screen.getByRole("button", { name: "My OneDrive" }));
+		await waitFor(() =>
+			expect(
+				screen.getByRole("button", { name: /Meetings/ }),
+			).toHaveFocus(),
+		);
+	});
+
 	it("walks back up from the folder path", async () => {
 		renderDialog();
 		fireEvent.click(
@@ -190,6 +208,343 @@ describe("ConnectTranscriptFolderDialog", () => {
 		fireEvent.click(screen.getByRole("button", { name: "My OneDrive" }));
 
 		expect(await screen.findByText("Notes")).toBeInTheDocument();
+	});
+
+	describe("in SharePoint", () => {
+		const level = (more: Record<string, unknown>) => ({
+			folders: [],
+			transcriptFileCount: 0,
+			truncated: false,
+			sharePoint: null,
+			...more,
+		});
+		const site = (name: string) => ({
+			siteId: `site-${name}`,
+			name,
+			webUrl: null,
+		});
+
+		beforeEach(() => {
+			mocks.browse.mockImplementation(
+				async (input: {
+					driveId?: string;
+					itemId?: string;
+					sharePoint?: { kind: string; search?: string };
+				}) => {
+					if (input.sharePoint?.kind === "sites") {
+						return level({
+							sharePoint: {
+								status: "available",
+								sites: [
+									site(
+										input.sharePoint.search
+											? "Found"
+											: "Delivery",
+									),
+								],
+								libraries: [],
+							},
+						});
+					}
+					if (input.sharePoint?.kind === "libraries") {
+						return level({
+							sharePoint: {
+								status: "available",
+								sites: [],
+								libraries: [
+									{
+										driveId: "lib-1",
+										name: "Documents",
+										webUrl: null,
+									},
+								],
+							},
+						});
+					}
+					return level({
+						transcriptFileCount: 2,
+						folders: [
+							{
+								driveId: input.driveId ?? "drive-1",
+								itemId: input.driveId ? "recordings" : "notes",
+								name: input.driveId ? "Recordings" : "Notes",
+								childCount: 1,
+								webUrl: null,
+							},
+						],
+					});
+				},
+			);
+		});
+
+		const openLibrary = async () => {
+			fireEvent.click(
+				await screen.findByRole("button", { name: "SharePoint" }),
+			);
+			fireEvent.click(
+				await screen.findByRole("button", { name: "Delivery" }),
+			);
+			fireEvent.click(
+				await screen.findByRole("button", { name: "Documents" }),
+			);
+		};
+
+		it("starts in OneDrive, asking nothing of SharePoint", async () => {
+			renderDialog();
+			await screen.findByText("Notes");
+
+			expect(
+				mocks.browse.mock.calls.every(([input]) => !input.sharePoint),
+			).toBe(true);
+			expect(
+				screen.getByRole("button", { name: "OneDrive" }),
+			).toHaveAttribute("aria-pressed", "true");
+		});
+
+		it("walks a site and its library to a folder, and connects it with a OneDrive one", async () => {
+			renderDialog();
+			fireEvent.click(
+				await screen.findByRole("checkbox", { name: "Select Notes" }),
+			);
+			await openLibrary();
+			fireEvent.click(
+				await screen.findByRole("checkbox", {
+					name: "Select Recordings",
+				}),
+			);
+			fireEvent.click(
+				screen.getByRole("button", { name: "Connect 2 folders" }),
+			);
+
+			await waitFor(() =>
+				expect(mocks.connect).toHaveBeenCalledWith({
+					projectId: "project-1",
+					organizationId: "org-1",
+					folders: [
+						{
+							driveId: "drive-1",
+							itemId: "notes",
+							name: "Notes",
+							webUrl: null,
+						},
+						{
+							driveId: "lib-1",
+							itemId: "recordings",
+							name: "Recordings",
+							webUrl: null,
+						},
+					],
+				}),
+			);
+			expect(mocks.browse).toHaveBeenCalledWith(
+				expect.objectContaining({ driveId: "lib-1", itemId: "root" }),
+			);
+		});
+
+		it("can choose the library itself", async () => {
+			renderDialog();
+			await openLibrary();
+			fireEvent.click(
+				await screen.findByRole("checkbox", {
+					name: /use this folder/i,
+				}),
+			);
+			fireEvent.click(
+				screen.getByRole("button", { name: "Connect folder" }),
+			);
+
+			await waitFor(() =>
+				expect(mocks.connect.mock.calls[0]?.[0].folders).toEqual([
+					{ driveId: "lib-1", itemId: "root", name: "Documents" },
+				]),
+			);
+		});
+
+		it("offers no folder to choose among sites and libraries", async () => {
+			renderDialog();
+			fireEvent.click(
+				await screen.findByRole("button", { name: "SharePoint" }),
+			);
+			await screen.findByRole("button", { name: "Delivery" });
+			expect(screen.queryByRole("checkbox")).toBeNull();
+
+			fireEvent.click(screen.getByRole("button", { name: "Delivery" }));
+			await screen.findByRole("button", { name: "Documents" });
+			expect(screen.queryByRole("checkbox")).toBeNull();
+		});
+
+		it("searches sites by name", async () => {
+			renderDialog();
+			fireEvent.click(
+				await screen.findByRole("button", { name: "SharePoint" }),
+			);
+			fireEvent.change(
+				await screen.findByRole("textbox", {
+					name: "Search SharePoint sites",
+				}),
+				{ target: { value: "  deliv " } },
+			);
+			fireEvent.click(screen.getByRole("button", { name: "Search" }));
+
+			expect(
+				await screen.findByRole("button", { name: "Found" }),
+			).toBeInTheDocument();
+			expect(mocks.browse).toHaveBeenCalledWith(
+				expect.objectContaining({
+					sharePoint: { kind: "sites", search: "deliv" },
+				}),
+			);
+		});
+
+		it("walks back to the sites", async () => {
+			renderDialog();
+			await openLibrary();
+			await screen.findByText("Recordings");
+			fireEvent.click(
+				screen.getByRole("button", { name: "SharePoint sites" }),
+			);
+
+			expect(
+				await screen.findByRole("button", { name: "Delivery" }),
+			).toBeInTheDocument();
+		});
+
+		describe("keyboard focus", () => {
+			const heading = (name: string) =>
+				screen.getByRole("heading", { name, level: 3 });
+
+			it("moves to each level as it opens, before it has loaded", async () => {
+				renderDialog();
+				fireEvent.click(
+					await screen.findByRole("button", { name: "SharePoint" }),
+				);
+				const site = await screen.findByRole("button", {
+					name: "Delivery",
+				});
+				site.focus();
+				fireEvent.click(site);
+				expect(heading("Delivery")).toHaveFocus();
+
+				const library = await screen.findByRole("button", {
+					name: "Documents",
+				});
+				expect(heading("Delivery")).toHaveFocus();
+				fireEvent.click(library);
+				expect(heading("Documents")).toHaveFocus();
+			});
+
+			it("returns to the site or library that was opened", async () => {
+				renderDialog();
+				await openLibrary();
+				await screen.findByText("Recordings");
+				fireEvent.click(
+					screen.getByRole("button", { name: "Delivery" }),
+				);
+				await waitFor(() =>
+					expect(
+						screen.getByRole("button", { name: "Documents" }),
+					).toHaveFocus(),
+				);
+
+				fireEvent.click(
+					screen.getByRole("button", { name: "SharePoint sites" }),
+				);
+				await waitFor(() =>
+					expect(
+						screen.getByRole("button", { name: "Delivery" }),
+					).toHaveFocus(),
+				);
+			});
+
+			it("stays on the level when what was opened is no longer listed", async () => {
+				renderDialog();
+				await openLibrary();
+				await screen.findByText("Recordings");
+				mocks.browse.mockResolvedValue(
+					level({
+						sharePoint: {
+							status: "available",
+							sites: [],
+							libraries: [],
+						},
+					}),
+				);
+				fireEvent.click(
+					screen.getByRole("button", { name: "Delivery" }),
+				);
+				expect(
+					await screen.findByText(
+						"No document libraries in this site.",
+					),
+				).toBeInTheDocument();
+				await waitFor(() => expect(heading("Delivery")).toHaveFocus());
+			});
+
+			it("leaves the switch focused when it changes place", async () => {
+				renderDialog();
+				const toSharePoint = await screen.findByRole("button", {
+					name: "SharePoint",
+				});
+				toSharePoint.focus();
+				fireEvent.click(toSharePoint);
+				await screen.findByRole("button", { name: "Delivery" });
+
+				expect(toSharePoint).toHaveFocus();
+			});
+		});
+
+		it("says when the account has no SharePoint, and OneDrive still works", async () => {
+			const oneDrive = mocks.browse.getMockImplementation();
+			mocks.browse.mockImplementation(
+				async (input: { sharePoint?: unknown }) =>
+					input.sharePoint
+						? level({ sharePoint: { status: "unavailable" } })
+						: oneDrive?.(input),
+			);
+			renderDialog();
+			fireEvent.click(
+				await screen.findByRole("button", { name: "SharePoint" }),
+			);
+
+			expect(
+				await screen.findByText(
+					"SharePoint is not available to this Microsoft account.",
+				),
+			).toBeInTheDocument();
+			fireEvent.click(screen.getByRole("button", { name: "OneDrive" }));
+			expect(await screen.findByText("Notes")).toBeInTheDocument();
+		});
+
+		it("says when no site is followed or found", async () => {
+			mocks.browse.mockImplementation(
+				async (input: { sharePoint?: unknown }) =>
+					level({
+						sharePoint: input.sharePoint
+							? { status: "available", sites: [], libraries: [] }
+							: null,
+					}),
+			);
+			renderDialog();
+			fireEvent.click(
+				await screen.findByRole("button", { name: "SharePoint" }),
+			);
+			expect(
+				await screen.findByText(
+					"You follow no SharePoint sites. Search for one by name.",
+				),
+			).toBeInTheDocument();
+
+			fireEvent.change(
+				screen.getByRole("textbox", {
+					name: "Search SharePoint sites",
+				}),
+				{ target: { value: "none" } },
+			);
+			fireEvent.click(screen.getByRole("button", { name: "Search" }));
+			expect(
+				await screen.findByText("No SharePoint site matches."),
+			).toBeInTheDocument();
+		});
 	});
 
 	it("asks for a Microsoft connection when there is none", async () => {

@@ -2,7 +2,8 @@
  * Git steps of an instructions consolidation (specs/2026-10-21-ai-artifacts-hub
  * §5.2, P4): copy the confirmed AI files from the code repository into the
  * instructions repository Fabric created, and remove them from the code
- * repository in a pull request.
+ * repository in a pull request. A COPY run skips the removal and can later be
+ * synced one way from the code repository (specs/2026-12-01-copy-ai-files).
  *
  * Every command runs through the sync's bounded runner, safe config, askpass
  * env and redaction (`instruction-sync-git.ts`). Each repository gets its own
@@ -53,6 +54,7 @@ import {
 	revParseHead,
 	runGit,
 	runPush,
+	type TreeDeltaEntry,
 	writeProposalTree,
 	writeResolvedTree,
 } from "./instruction-sync-git";
@@ -402,6 +404,8 @@ export async function runConsolidationCopy(input: {
 	committer: CommitIdentity;
 	date: string;
 	signal: AbortSignal;
+	/** COPY leaves the code repository as it is; the commit says so. */
+	mode?: "MOVE" | "COPY";
 }): Promise<CopyResult> {
 	const runDir = await createSyncRunDir();
 	try {
@@ -522,7 +526,10 @@ export async function runConsolidationCopy(input: {
 			author: input.author,
 			committer: input.committer,
 			date: input.date,
-			message: `Move AI instructions from ${sourceName}\n\n${delta.length - 2} files consolidated from ${sourceName}@${sourceSha.slice(0, 12)}.`,
+			message:
+				input.mode === "COPY"
+					? `Copy AI instructions from ${sourceName}\n\n${delta.length - 2} files copied from ${sourceName}@${sourceSha.slice(0, 12)}; the code repository keeps its own.`
+					: `Move AI instructions from ${sourceName}\n\n${delta.length - 2} files consolidated from ${sourceName}@${sourceSha.slice(0, 12)}.`,
 		});
 		const copiedCommitSha = await pushCopiedCommit(
 			target,
@@ -530,6 +537,166 @@ export async function runConsolidationCopy(input: {
 			input.signal,
 		);
 		return { sourceCommitSha: sourceSha, copiedCommitSha };
+	} finally {
+		await removeSyncRunDir(runDir).catch(() => {});
+	}
+}
+
+export type SyncResult = {
+	sourceCommitSha: string;
+	/** The instructions repository commit pushed; null when nothing changed. */
+	syncedCommitSha: string | null;
+	changed: number;
+	deleted: number;
+};
+
+/**
+ * One-way sync of a COPY run (specs/2026-12-01-copy-ai-files): reads the
+ * recorded files from the code repository's default-branch head and writes
+ * them to the instructions repository's default branch as one commit. A
+ * recorded file whose bytes differ is overwritten (the code repository is the
+ * source), one gone from the code repository is deleted, and every other file
+ * of the instructions repository is left alone. The code repository is only
+ * read. Equal trees push nothing.
+ */
+export async function runConsolidationSync(input: {
+	projectId: string;
+	userId: string;
+	organizationId: string | null;
+	sourceIntegrationId: string;
+	targetIntegrationId: string;
+	files: readonly ConsolidationFile[];
+	author: CommitIdentity;
+	committer: CommitIdentity;
+	date: string;
+	signal: AbortSignal;
+}): Promise<SyncResult> {
+	const runDir = await createSyncRunDir();
+	try {
+		const common = {
+			projectId: input.projectId,
+			userId: input.userId,
+			organizationId: input.organizationId,
+			runDir,
+			signal: input.signal,
+		};
+		const source = await openWorkspace({
+			...common,
+			integrationId: input.sourceIntegrationId,
+			name: "source",
+		});
+		const target = await openWorkspace({
+			...common,
+			integrationId: input.targetIntegrationId,
+			name: "target",
+		});
+		const sourceSha = await revParseHead({
+			dir: source.dir,
+			env: source.env,
+			signal: input.signal,
+		});
+		const targetSha = await revParseHead({
+			dir: target.dir,
+			env: target.env,
+			signal: input.signal,
+		});
+		const sourceTree = await treeOf(source, sourceSha, input.signal);
+		const targetTree = await treeOf(target, targetSha, input.signal);
+
+		const delta: TreeDeltaEntry[] = [];
+		const written = new Set<string>();
+		let deleted = 0;
+		for (const file of input.files) {
+			if (file.to === null || written.has(file.to)) {
+				continue;
+			}
+			const entry = sourceTree.get(file.from);
+			const bytes =
+				entry && (entry.mode === "100644" || entry.mode === "100755")
+					? await readBlobCapped({
+							dir: source.dir,
+							env: source.env,
+							signal: input.signal,
+							oid: entry.oid,
+							maxBytes: MAX_FILE_BYTES,
+						})
+					: null;
+			if (!entry || bytes === null) {
+				// Gone from the code repository (or no longer a readable file).
+				if (targetTree.has(file.to)) {
+					delta.push({ path: file.to, delete: true });
+					deleted++;
+				}
+				written.add(file.to);
+				continue;
+			}
+			delta.push({
+				path: file.to,
+				mode: entry.mode as "100644" | "100755",
+				bytes:
+					file.transform === "scope-header"
+						? Buffer.concat([
+								Buffer.from(scopeHeader(file.from), "utf8"),
+								bytes,
+							])
+						: bytes,
+			});
+			written.add(file.to);
+		}
+
+		const indexFile = path.join(runDir, "target.index");
+		await readBaseTree({
+			dir: target.dir,
+			env: target.env,
+			signal: input.signal,
+			sha: targetSha,
+			indexFile,
+		});
+		const { tree, blobIds } = await writeProposalTree({
+			dir: target.dir,
+			env: target.env,
+			signal: input.signal,
+			indexFile,
+			delta,
+		});
+		let changed = 0;
+		for (const [filePath, blob] of blobIds) {
+			const before = targetTree.get(filePath);
+			if (!before || before.oid !== blob) {
+				changed++;
+			}
+		}
+		if (tree === (await headTree(target, input.signal))) {
+			return {
+				sourceCommitSha: sourceSha,
+				syncedCommitSha: null,
+				changed: 0,
+				deleted: 0,
+			};
+		}
+		const sourceName = `${source.target.repository.provider === "GITHUB" ? `${source.target.repository.owner}/${source.target.repository.repo}` : source.url}`;
+		const sha = await commitTree({
+			dir: target.dir,
+			env: target.env,
+			signal: input.signal,
+			tree,
+			parent: targetSha,
+			author: input.author,
+			committer: input.committer,
+			date: input.date,
+			message: `Sync AI instructions from ${sourceName}\n\n${changed} changed and ${deleted} removed, from ${sourceName}@${sourceSha.slice(0, 12)}.`,
+		});
+		const syncedCommitSha = await pushCopiedCommit(
+			target,
+			{ sha, tree, expected: targetSha, branch: target.defaultBranch },
+			input.signal,
+		);
+		return {
+			sourceCommitSha: sourceSha,
+			syncedCommitSha,
+			changed,
+			deleted,
+		};
 	} finally {
 		await removeSyncRunDir(runDir).catch(() => {});
 	}

@@ -86,6 +86,7 @@ vi.mock("@repo/database", () => ({
 		TOO_BIG: "TOO_BIG",
 		CAP_REACHED: "CAP_REACHED",
 		NOT_DOWNLOADABLE: "NOT_DOWNLOADABLE",
+		EMPTY: "EMPTY",
 	},
 	db: {
 		project: { findUnique: mocks.projectFindUnique },
@@ -1002,6 +1003,32 @@ describe("importDocumentFolderFile", () => {
 			contextId: null,
 			outcome: "SKIPPED",
 			skipCode: "TOO_BIG",
+		});
+	});
+
+	it("skips an empty download as empty, and stores nothing", async () => {
+		mocks.getFile.mockResolvedValue(importFile({ name: "Document.docx" }));
+		graph({
+			download_drive_item: {
+				status: "ok",
+				name: "Document.docx",
+				size: 0,
+				mimeType:
+					"application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+				bytes: Buffer.alloc(0),
+			},
+		});
+
+		await expect(
+			importDocumentFolderFile({ fileId: "file-1" }),
+		).resolves.toEqual({ outcome: "done" });
+		expect(mocks.uploadFile).not.toHaveBeenCalled();
+		expect(mocks.createContext).not.toHaveBeenCalled();
+		expect(mocks.recordOutcome).toHaveBeenCalledWith({
+			fileId: "file-1",
+			contextId: null,
+			outcome: "SKIPPED",
+			skipCode: "EMPTY",
 		});
 	});
 

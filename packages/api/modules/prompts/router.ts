@@ -14,6 +14,7 @@ import {
 } from "./procedures/list";
 import { nominateProcedures } from "./procedures/nominate";
 import { renderProcedure } from "./procedures/render";
+import { systemEnforcementProcedures } from "./procedures/system-enforcement";
 import { testProcedures } from "./procedures/test";
 import { updateProcedure } from "./procedures/update";
 import { versionProcedures } from "./procedures/version";
@@ -32,6 +33,7 @@ export const promptsRouter = {
 	// unaffected, so the public HTTP surface still reads `/prompts/bind`.
 	bindings: bindProcedures,
 	catalog: catalogProcedures,
+	systemEnforcement: systemEnforcementProcedures,
 	nominations: nominateProcedures,
 	test: testProcedures,
 	get: getProcedures,

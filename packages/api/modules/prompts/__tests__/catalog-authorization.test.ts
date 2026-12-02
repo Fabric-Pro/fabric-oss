@@ -22,7 +22,10 @@ const { listPromptCatalog, verifyOrganizationMembership } = vi.hoisted(() => ({
 	verifyOrganizationMembership: vi.fn(),
 }));
 
-vi.mock("@repo/database", () => ({ listPromptCatalog }));
+vi.mock("@repo/database", () => ({
+	listPromptCatalog,
+	isPlatformAdmin: vi.fn(async () => false),
+}));
 
 vi.mock("../../organizations/lib/membership", () => ({
 	verifyOrganizationMembership,

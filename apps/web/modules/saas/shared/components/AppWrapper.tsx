@@ -38,13 +38,23 @@ import {
 	FullscreenProvider,
 	useFullscreen,
 } from "../contexts/FullscreenContext";
+import {
+	GlobalSearchProvider,
+	GlobalSearchTrigger,
+} from "./global-search/GlobalSearch";
+import type { SearchDestination } from "./global-search/search-destination";
 
-function AppWrapperContent({ children }: PropsWithChildren) {
+type AppWrapperProps = PropsWithChildren<{
+	searchSettings?: readonly SearchDestination[];
+}>;
+
+function AppWrapperContent({ children, searchSettings }: AppWrapperProps) {
 	const { isFullscreen } = useFullscreen();
 	const { isCollapsed } = useSidebarCollapse();
 	const pathname = usePathname();
 	const isFullHeightRoute = isFullHeightPath(pathname ?? "");
 	const isAgentBuilder = isAgentBuilderPath(pathname ?? "");
+	const showNavigation = config.ui.saas.useSidebarLayout && !isAgentBuilder;
 	const [timerDock, setTimerDock] = useState<HTMLDivElement | null>(null);
 
 	// All routes use full-width layout — no card wrapper or outer padding
@@ -99,9 +109,16 @@ function AppWrapperContent({ children }: PropsWithChildren) {
 			>
 				Skip to main content
 			</a>
-			{config.ui.saas.useSidebarLayout &&
-				!isAgentBuilder &&
-				(isFullscreen ? <NavBar forceCollapsed /> : <NavBar />)}
+			<NavBar
+				forceCollapsed={isFullscreen}
+				showNavigation={showNavigation}
+				searchSettings={searchSettings}
+			/>
+			{!showNavigation && (
+				<div className="flex shrink-0 justify-end border-b border-border px-4 py-1">
+					<GlobalSearchTrigger onboardingTarget="nav-global-search" />
+				</div>
+			)}
 			<div
 				className={cn(
 					"flex min-h-0 flex-col transition-[margin] duration-200 ease-in-out",
@@ -225,7 +242,7 @@ function AppWrapperContent({ children }: PropsWithChildren) {
 	);
 }
 
-export function AppWrapper({ children }: PropsWithChildren) {
+export function AppWrapper({ children, searchSettings }: AppWrapperProps) {
 	return (
 		<FullscreenProvider>
 			<SidebarCollapseProvider>
@@ -243,7 +260,13 @@ export function AppWrapper({ children }: PropsWithChildren) {
 					 * lookups are impossible. */}
 					<TiptapEditorRegistryProvider>
 						<FabricAgentLauncherProvider>
-							<AppWrapperContent>{children}</AppWrapperContent>
+							<GlobalSearchProvider>
+								<AppWrapperContent
+									searchSettings={searchSettings}
+								>
+									{children}
+								</AppWrapperContent>
+							</GlobalSearchProvider>
 						</FabricAgentLauncherProvider>
 					</TiptapEditorRegistryProvider>
 				</FocusModeProvider>

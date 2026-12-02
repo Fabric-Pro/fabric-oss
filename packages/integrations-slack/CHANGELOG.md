@@ -1,5 +1,14 @@
 # @fabricorg/integrations-slack
 
+## 0.1.22
+
+### Patch Changes
+
+- Updated dependencies [30cf9a4]
+- Updated dependencies [30cf9a4]
+- Updated dependencies [30cf9a4]
+  - @fabricorg/sdk@0.10.0
+
 ## 0.1.21
 
 ### Patch Changes

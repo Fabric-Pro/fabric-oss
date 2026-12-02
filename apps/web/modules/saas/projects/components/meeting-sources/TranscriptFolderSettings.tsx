@@ -134,7 +134,7 @@ function FolderRow({
 							href={folder.webUrl}
 							target="_blank"
 							rel="noopener noreferrer"
-							aria-label={`Open ${folder.name} in OneDrive`}
+							aria-label={`Open ${folder.name} in Microsoft 365`}
 							className="text-muted-foreground hover:text-foreground"
 						>
 							<ExternalLinkIcon
@@ -311,7 +311,7 @@ export function TranscriptFolderSettings({
 			<div className="flex flex-wrap items-start justify-between gap-3">
 				<div className="min-w-0">
 					<p className="font-medium text-foreground">
-						OneDrive transcript folders
+						OneDrive and SharePoint transcript folders
 					</p>
 					<p className="text-muted-foreground text-sm">
 						Transcripts in a connected folder are imported, and so

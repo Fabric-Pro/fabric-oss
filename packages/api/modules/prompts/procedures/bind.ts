@@ -33,6 +33,7 @@ import {
 } from "../lib/clear-overrides";
 import { assertPromptVersionReachable } from "../lib/prompt-version-access";
 import { resolveProjectForOrg } from "../lib/resolve-project-for-org";
+import { promptBindingCommand } from "../lib/system-enforcement";
 
 /**
  * May this caller write a binding at this tier?
@@ -245,21 +246,23 @@ export const bindProcedures = {
 			assertVersionSuitsScope(input.scope, pv.scope);
 			assertWithinPromptContentLimit(pv.content);
 
-			const record = await bindPromptVersion({
-				targetType: input.targetType,
-				targetKey: input.targetKey,
-				documentType: input.documentType,
-				storyKind: input.storyKind ?? null,
-				scope: input.scope,
-				userId: input.scope === "USER" ? user.id : undefined,
-				organizationId:
-					input.scope === "ORG" ? organizationId : undefined,
-				projectId:
-					input.scope === "ORG" ? (projectId ?? null) : undefined,
-				promptVersionId: input.promptVersionId,
-				isDefault: input.isDefault,
-				callerUserId: user.id,
-			});
+			const record = await promptBindingCommand(() =>
+				bindPromptVersion({
+					targetType: input.targetType,
+					targetKey: input.targetKey,
+					documentType: input.documentType,
+					storyKind: input.storyKind ?? null,
+					scope: input.scope,
+					userId: input.scope === "USER" ? user.id : undefined,
+					organizationId:
+						input.scope === "ORG" ? organizationId : undefined,
+					projectId:
+						input.scope === "ORG" ? (projectId ?? null) : undefined,
+					promptVersionId: input.promptVersionId,
+					isDefault: input.isDefault,
+					callerUserId: user.id,
+				}),
+			);
 
 			if (input.isDefault) {
 				await announceDefaultChange({
@@ -388,18 +391,20 @@ export const bindProcedures = {
 
 			// The personal identity comes from the session, never the input, so
 			// nothing here can point at somebody else's override.
-			return await clearPromptBinding({
-				targetType: input.targetType,
-				targetKey: input.targetKey,
-				documentType: input.documentType,
-				storyKind: input.storyKind ?? null,
-				scope: input.scope,
-				userId: input.scope === "USER" ? user.id : undefined,
-				organizationId:
-					input.scope === "ORG" ? organizationId : undefined,
-				projectId:
-					input.scope === "ORG" ? (projectId ?? null) : undefined,
-			});
+			return await promptBindingCommand(() =>
+				clearPromptBinding({
+					targetType: input.targetType,
+					targetKey: input.targetKey,
+					documentType: input.documentType,
+					storyKind: input.storyKind ?? null,
+					scope: input.scope,
+					userId: input.scope === "USER" ? user.id : undefined,
+					organizationId:
+						input.scope === "ORG" ? organizationId : undefined,
+					projectId:
+						input.scope === "ORG" ? (projectId ?? null) : undefined,
+				}),
+			);
 		}),
 
 	clearAll: tenantProtectedProcedure
@@ -527,23 +532,25 @@ export const bindProcedures = {
 			assertVersionSuitsScope(input.scope, pv.scope);
 			assertWithinPromptContentLimit(pv.content);
 
-			const result = await bindPromptVersionToTargets({
-				targets: input.targets.map((t) => ({
-					targetType: t.targetType,
-					targetKey: t.targetKey,
-					documentType: t.documentType,
-					storyKind: t.storyKind ?? null,
-				})),
-				scope: input.scope,
-				userId: input.scope === "USER" ? user.id : undefined,
-				organizationId:
-					input.scope === "ORG" ? organizationId : undefined,
-				projectId:
-					input.scope === "ORG" ? (projectId ?? null) : undefined,
-				promptVersionId: input.promptVersionId,
-				isDefault: input.isDefault,
-				callerUserId: user.id,
-			});
+			const result = await promptBindingCommand(() =>
+				bindPromptVersionToTargets({
+					targets: input.targets.map((t) => ({
+						targetType: t.targetType,
+						targetKey: t.targetKey,
+						documentType: t.documentType,
+						storyKind: t.storyKind ?? null,
+					})),
+					scope: input.scope,
+					userId: input.scope === "USER" ? user.id : undefined,
+					organizationId:
+						input.scope === "ORG" ? organizationId : undefined,
+					projectId:
+						input.scope === "ORG" ? (projectId ?? null) : undefined,
+					promptVersionId: input.promptVersionId,
+					isDefault: input.isDefault,
+					callerUserId: user.id,
+				}),
+			);
 
 			if (input.isDefault) {
 				// One announcement per action. Each is a separate thing a reader

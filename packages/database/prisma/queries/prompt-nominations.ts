@@ -1,4 +1,4 @@
-import { db } from "../client";
+import { db, Prisma } from "../client";
 import type { StoryKind } from "../generated/client";
 import { bindPromptVersionToTargets } from "./prompts";
 
@@ -163,12 +163,20 @@ export async function approvePromptNomination({
 	// writing — which is what the procedure's own guard does — leaves a window
 	// where both readers pass, both bind, and the live default is decided by
 	// whichever write happened to land last.
+	const previous = await db.promptNomination.findUnique({
+		where: { id: nominationId },
+		select: { targets: true },
+	});
+	if (!previous) {
+		throw new Error("This nomination was already decided");
+	}
+	const reviewedAt = new Date();
 	const { count } = await db.promptNomination.updateMany({
 		where: { id: nominationId, status: "PENDING" },
 		data: {
 			status: "APPROVED",
 			reviewedById,
-			reviewedAt: new Date(),
+			reviewedAt,
 			targets,
 		},
 	});
@@ -196,8 +204,18 @@ export async function approvePromptNomination({
 		// worse than a failed approval: it leaves the queue, so nobody sees
 		// that the default was not actually changed.
 		await db.promptNomination.updateMany({
-			where: { id: nominationId, status: "APPROVED" },
-			data: { status: "PENDING", reviewedById: null, reviewedAt: null },
+			where: {
+				id: nominationId,
+				status: "APPROVED",
+				reviewedById,
+				reviewedAt,
+			},
+			data: {
+				status: "PENDING",
+				reviewedById: null,
+				reviewedAt: null,
+				targets: previous.targets ?? Prisma.JsonNull,
+			},
 		});
 		throw error;
 	}

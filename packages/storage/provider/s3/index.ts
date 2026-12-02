@@ -660,17 +660,20 @@ export const downloadFile: DownloadFileHandler = async (path, { bucket }) => {
  */
 export const getObjectStream = async (
 	path: string,
-	options: { bucket: string },
+	options: { bucket: string; abortSignal?: AbortSignal },
 ): Promise<Readable> => {
 	const client = getS3Client();
-	const response = await withProviderBreaker("aws_s3", "get_object", () =>
+	const getObject = () =>
 		client.send(
 			new GetObjectCommand({
 				Bucket: options.bucket,
 				Key: path,
 			}),
-		),
-	);
+			{ abortSignal: options.abortSignal },
+		);
+	const response = options.abortSignal
+		? await getObject()
+		: await withProviderBreaker("aws_s3", "get_object", getObject);
 	if (!response.Body) {
 		throw new Error(`Empty response body for ${options.bucket}/${path}`);
 	}

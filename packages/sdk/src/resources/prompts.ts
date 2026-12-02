@@ -37,8 +37,52 @@ export interface ClearPromptOverridesResult {
 	organizationCleared: number;
 }
 
+export interface SystemPromptEnforcementBinding {
+	id: string;
+	targetType: "AGENT";
+	targetKey: string;
+	documentType: string;
+	storyKind: "FEATURE" | "BUG" | "INITIATIVE" | null;
+	promptVersionId: string;
+	promptVersion: { promptId: string };
+	systemEnforced: boolean;
+	updatedAt: string;
+}
+
+export interface SetSystemPromptEnforcementOptions {
+	bindingId: string;
+	expectedPromptVersionId: string;
+	expectedUpdatedAt: string;
+	enabled: boolean;
+	confirm: true;
+	expectedClearedOrganizationBindings?: number;
+}
+
+export interface SystemPromptEnforcementResult {
+	enabled: boolean;
+	changed: boolean;
+	clearedOrganizationBindings: number;
+	updatedAt: string;
+}
+
 export class PromptsResource {
 	constructor(private readonly http: FabricHttpClient) {}
+
+	listSystemEnforcement(): Promise<SystemPromptEnforcementBinding[]> {
+		return this.http.get<SystemPromptEnforcementBinding[]>(
+			"/prompts/bind/system-enforcement",
+		);
+	}
+
+	setSystemEnforcement(
+		input: SetSystemPromptEnforcementOptions,
+	): Promise<SystemPromptEnforcementResult> {
+		return this.http.post<SystemPromptEnforcementResult>(
+			"/prompts/bind/system-enforcement",
+			input,
+			{ retry: { maxRetries: 0 } },
+		);
+	}
 
 	clearAllOverrides({
 		org,
