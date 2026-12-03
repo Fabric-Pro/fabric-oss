@@ -945,7 +945,7 @@ describe("Roadmap list row contract", () => {
 			card({
 				count: 1,
 				overlapOnly: false,
-				partnerTitles: ["Example item"],
+				partners: [{ id: "example-partner", title: "Example item" }],
 				onResolve: vi.fn(),
 			}),
 		);
@@ -1039,7 +1039,7 @@ describe("Roadmap list row contract", () => {
 				duplicateInfo: {
 					count: 1,
 					overlapOnly: false,
-					partnerTitles: [],
+					partners: [],
 					onResolve: vi.fn(),
 				},
 			},

@@ -91,6 +91,10 @@ Verfolgen Sie die Nutzung mit Ihrer bevorzugten Analyseplattform:
 
 Wenn Sie eine selbstgehostete Instanz betreiben, müssen Sie Ihre Datenbank, Ihren Speicher und andere Infrastrukturkomponenten konfigurieren. Detaillierte Einrichtungsanleitungen sind im [Projekt-Repository](https://github.com/fabric-ai/fabric-portal) verfügbar.
 
+### Bereinigungsvorschläge für Feature-Flags
+
+Wenn **Feature flag retention** aktiv ist, wählen Sie in der Admin-Konsole **Feature Flags** unter **Cleanup proposals project** das Projekt, das Bereinigungsvorschläge erhält. Sobald die tägliche Prüfung ein Flag zur Bereinigung markiert, durchsucht eine KI-Prüfung die verbundenen Repositorys des Projekts nach dem Flag und legt genau einen Vorschlag in der **Proposal Inbox** des Projekts an. Der Vorschlag nennt das Flag und die betroffenen Dateien, beschreibt die Schritte zum Entfernen und erinnert daran, nicht mehr genutzte Codepfade zu entfernen oder zu archivieren. Ist die Repository-Suche nicht verfügbar, steht das im Vorschlag. Pro Aktivierungszeitraum entsteht nur ein Vorschlag. Die Konsole zeigt **Cleanup proposal in review** mit einem Link zum Vorschlag. Fabric entfernt nie automatisch ein Flag oder Code und sendet nichts automatisch an Ihr PM-Tool; die Entscheidung trifft eine prüfende Person in der Inbox. Ohne Projekt bleibt der kopierbare Entwurf über **Prepare cleanup ticket** verfügbar.
+
 ---
 
 ## Nächste Schritte

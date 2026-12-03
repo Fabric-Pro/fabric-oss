@@ -172,6 +172,11 @@ const DISCOVERY: Record<FabricChatToolName, Discovery> = {
 		keywords:
 			"runtime tools frame fabric call list sources project, page compatible tools, runtimeTools schema, dashboard live data, Fabric page tools",
 	},
+	fabric_search_docs: {
+		when: "When someone asks how to use Fabric itself (its documentation, organization settings, members and invitations, or any feature): search the public product docs and cite the matching section.",
+		keywords:
+			"how do I, how to, in Fabric, where do I, documentation, user guide, invite members, add members, feature help",
+	},
 	fabric_list_workflows: {
 		when: "To find a workflow or routine the person already has, or to see what is scheduled.",
 		keywords:

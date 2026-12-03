@@ -2586,15 +2586,27 @@ export type FeatureFlagOverrideScalarFieldEnum = z.infer<typeof FeatureFlagOverr
 
 // File: FeatureFlagLifecycleScalarFieldEnum.schema.ts
 
-export const FeatureFlagLifecycleScalarFieldEnumSchema = z.enum(['key', 'enabledSince', 'doNotAutoRemove', 'exemptionClearedAt', 'cleanupPromptedAt'])
+export const FeatureFlagLifecycleScalarFieldEnumSchema = z.enum(['key', 'enabledSince', 'doNotAutoRemove', 'exemptionClearedAt', 'cleanupPromptedAt', 'cleanupProposalId'])
 
 export type FeatureFlagLifecycleScalarFieldEnum = z.infer<typeof FeatureFlagLifecycleScalarFieldEnumSchema>;
 
+// File: FeatureFlagInventoryScalarFieldEnum.schema.ts
+
+export const FeatureFlagInventoryScalarFieldEnumSchema = z.enum(['key', 'firstSeenAt', 'introducedAfterBaseline', 'reviewedAt', 'reviewedBy'])
+
+export type FeatureFlagInventoryScalarFieldEnum = z.infer<typeof FeatureFlagInventoryScalarFieldEnumSchema>;
+
 // File: FeatureFlagRetentionPolicyScalarFieldEnum.schema.ts
 
-export const FeatureFlagRetentionPolicyScalarFieldEnumSchema = z.enum(['id', 'retentionDays', 'revision', 'createdAt', 'updatedAt'])
+export const FeatureFlagRetentionPolicyScalarFieldEnumSchema = z.enum(['id', 'retentionDays', 'revision', 'createdAt', 'updatedAt', 'cleanupProposalProjectId'])
 
 export type FeatureFlagRetentionPolicyScalarFieldEnum = z.infer<typeof FeatureFlagRetentionPolicyScalarFieldEnumSchema>;
+
+// File: FeatureDefaultsInstallationScalarFieldEnum.schema.ts
+
+export const FeatureDefaultsInstallationScalarFieldEnumSchema = z.enum(['id', 'generation', 'createdAt'])
+
+export type FeatureDefaultsInstallationScalarFieldEnum = z.infer<typeof FeatureDefaultsInstallationScalarFieldEnumSchema>;
 
 // File: OrganizationFeatureFlagOverrideScalarFieldEnum.schema.ts
 
@@ -3354,7 +3366,7 @@ export type MeetingAgendaStatus = z.infer<typeof MeetingAgendaStatusSchema>;
 
 // File: PendingBacklogProposalSource.schema.ts
 
-export const PendingBacklogProposalSourceSchema = z.enum(['TEAMS_CHANNEL', 'TEAMS_CHAT', 'SLACK_CHANNEL', 'AI_UPDATE_SIDEBAR', 'MONITORED_MEETING', 'SCOPE_DOCUMENT', 'ROADMAP_RECOMMENDATION', 'LOG_MONITOR', 'INCIDENT_CLUSTER'])
+export const PendingBacklogProposalSourceSchema = z.enum(['TEAMS_CHANNEL', 'TEAMS_CHAT', 'SLACK_CHANNEL', 'AI_UPDATE_SIDEBAR', 'MONITORED_MEETING', 'SCOPE_DOCUMENT', 'ROADMAP_RECOMMENDATION', 'LOG_MONITOR', 'INCIDENT_CLUSTER', 'FEATURE_FLAG_CLEANUP'])
 
 export type PendingBacklogProposalSource = z.infer<typeof PendingBacklogProposalSourceSchema>;
 
@@ -14817,9 +14829,23 @@ export const FeatureFlagLifecycleSchema = z.object({
   doNotAutoRemove: z.boolean(),
   exemptionClearedAt: z.date().nullish(),
   cleanupPromptedAt: z.date().nullish(),
+  cleanupProposalId: z.string().nullish(),
 });
 
 export type FeatureFlagLifecycleType = z.infer<typeof FeatureFlagLifecycleSchema>;
+
+
+// File: FeatureFlagInventory.schema.ts
+
+export const FeatureFlagInventorySchema = z.object({
+  key: z.string(),
+  firstSeenAt: z.date(),
+  introducedAfterBaseline: z.boolean(),
+  reviewedAt: z.date().nullish(),
+  reviewedBy: z.string().nullish(),
+});
+
+export type FeatureFlagInventoryType = z.infer<typeof FeatureFlagInventorySchema>;
 
 
 // File: FeatureFlagRetentionPolicy.schema.ts
@@ -14830,9 +14856,21 @@ export const FeatureFlagRetentionPolicySchema = z.object({
   revision: z.number().int(),
   createdAt: z.date(),
   updatedAt: z.date(),
+  cleanupProposalProjectId: z.string().nullish(),
 });
 
 export type FeatureFlagRetentionPolicyType = z.infer<typeof FeatureFlagRetentionPolicySchema>;
+
+
+// File: FeatureDefaultsInstallation.schema.ts
+
+export const FeatureDefaultsInstallationSchema = z.object({
+  id: z.string(),
+  generation: z.number().int(),
+  createdAt: z.date(),
+});
+
+export type FeatureDefaultsInstallationType = z.infer<typeof FeatureDefaultsInstallationSchema>;
 
 
 // File: OrganizationFeatureFlagOverride.schema.ts

@@ -638,6 +638,8 @@ function providerLabel(source: ProposalSource): string {
 			return "the application logs";
 		case "INCIDENT_CLUSTER":
 			return "the related bug reports";
+		case "FEATURE_FLAG_CLEANUP":
+			return "the feature flag retention check";
 		default:
 			return "the source channel";
 	}

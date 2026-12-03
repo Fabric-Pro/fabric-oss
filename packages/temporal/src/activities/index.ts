@@ -492,6 +492,7 @@ export * from "./parlume-notes-ready";
 export * from "./parlume-recap";
 export * from "./parlume-retention";
 export * from "./feature-flag-retention";
+export { fileFeatureFlagCleanupProposals } from "./feature-flag-cleanup-proposals";
 export * from "./parlume-sweep";
 export * from "./implementation-candidates";
 export * from "./parlume-channel-chat";

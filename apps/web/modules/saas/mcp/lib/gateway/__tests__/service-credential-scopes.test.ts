@@ -73,6 +73,7 @@ describe("the service credential's scope ceiling", () => {
 		"fabric_get_project_instruction_bundle",
 		"fabric_list_connected_servers",
 		"fabric_list_page_tools",
+		"fabric_search_docs",
 	])("allows the selected read %s", (name) => {
 		expect(serviceSessionHasTool(serviceSession(), name)).toBe(true);
 		expect(

@@ -25,6 +25,7 @@ import {
 	COMPLETION_CLAIM_JUDGE_AGENT_KEY,
 } from "@repo/utils/completion-claim-prompts";
 import { DIRECT_CHAT_MEMORY_PROMPT_AGENT_KEY } from "@repo/utils/direct-chat-memory-prompt";
+import { FEATURE_FLAG_CLEANUP_PROMPT_AGENT_KEY } from "@repo/utils/feature-flag-cleanup-prompt";
 import { LIVING_MEMORY_DECISIONS_PROMPT_AGENT_KEY } from "@repo/utils/living-memory-decisions-prompt";
 import { ORCHESTRATOR_MEMORY_PROMPT_AGENT_KEY } from "@repo/utils/orchestrator-memory-prompt";
 import { PAGE_ASK_PROMPT_AGENT_KEY } from "@repo/utils/page-ask-prompt";
@@ -113,6 +114,7 @@ const KEY_CONSTANTS: Record<string, string> = {
 	PUBLISHING_NEWSLETTER_BLURB_AGENT_KEY,
 	PUBLISHING_WALKTHROUGH_SCRIPT_AGENT_KEY,
 	RECURRING_ERROR_BUG_PROMPT_AGENT_KEY,
+	FEATURE_FLAG_CLEANUP_PROMPT_AGENT_KEY,
 	REPORT_SAMPLE_PROMPT_AGENT_KEY,
 	REPORT_PARAMETER_DEFAULTS_PROMPT_AGENT_KEY,
 	TIME_SUGGESTION_PROMPT_AGENT_KEY,

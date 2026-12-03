@@ -33,6 +33,7 @@ vi.mock("@repo/database", () => ({
 	// §C), which exists precisely because that fallback is easy to lose (e.g.
 	// a `globalOverride === true` shortcut) without any test noticing.
 	getGlobalFlagOverride: (...a: unknown[]) => mockGetGlobalFlagOverride(...a),
+	getFeatureDefaultsInstallGeneration: async () => 0,
 	getEnabledOrganizationIds: (...a: unknown[]) =>
 		mockGetEnabledOrganizationIds(...a),
 	getDisabledOrganizationIds: (...a: unknown[]) =>

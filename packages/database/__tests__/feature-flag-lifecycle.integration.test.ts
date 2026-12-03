@@ -4,6 +4,8 @@ import { db } from "../prisma/client";
 import {
 	FEATURE_FLAG_RETENTION_DAYS,
 	getFeatureFlagLifecycleStates,
+	linkFeatureFlagCleanupProposal,
+	listFeatureFlagCleanupsAwaitingProposal,
 	markDueFeatureFlagCleanupPrompts,
 	setFeatureFlagCleanupExemption,
 } from "../prisma/queries/feature-flag-lifecycle";
@@ -137,6 +139,7 @@ describe.skipIf(process.env.RUN_DB_INTEGRATION !== "1")(
 			});
 			expect(await markDueFeatureFlagCleanupPrompts()).toEqual({
 				count: 0,
+				marked: [],
 			});
 			const policy = await setFeatureFlagRetentionPolicy(30, actor);
 			expect(await setFeatureFlagRetentionPolicy(30, actor)).toEqual(
@@ -144,7 +147,29 @@ describe.skipIf(process.env.RUN_DB_INTEGRATION !== "1")(
 			);
 			expect(await markDueFeatureFlagCleanupPrompts()).toEqual({
 				count: 1,
+				marked: [{ key, enabledSince }],
 			});
+			expect(await listFeatureFlagCleanupsAwaitingProposal(10)).toEqual([
+				{ key, enabledSince },
+			]);
+			expect(
+				await linkFeatureFlagCleanupProposal(
+					{ key, enabledSince },
+					"example_proposal",
+				),
+			).toBe(true);
+			expect(
+				await linkFeatureFlagCleanupProposal(
+					{ key, enabledSince },
+					"example_duplicate",
+				),
+			).toBe(false);
+			expect(await listFeatureFlagCleanupsAwaitingProposal(10)).toEqual(
+				[],
+			);
+			expect((await readState()).cleanupProposalId).toBe(
+				"example_proposal",
+			);
 			const prompted = (await readState()).cleanupPromptedAt;
 			const challenge = await setFlagOverride({
 				key,
@@ -262,8 +287,13 @@ describe.skipIf(process.env.RUN_DB_INTEGRATION !== "1")(
 				cleanupPromptedAt: dueAt,
 			});
 
+			await db.featureFlagLifecycle.update({
+				where: { key },
+				data: { cleanupProposalId: "example_proposal" },
+			});
 			const actorId = await createOperator();
 			await setFeatureFlagCleanupExemption(key, true, actorId);
+			expect((await readState()).cleanupProposalId).toBeNull();
 			const events = await db.auditLog.findMany({
 				where: {
 					action: "featureFlag.cleanupExemptionUpdated",

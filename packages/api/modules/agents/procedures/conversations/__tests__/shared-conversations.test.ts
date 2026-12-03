@@ -315,6 +315,38 @@ describe("agents.conversations.list: the last-message preview", () => {
 			]),
 		).toBe("The only record of the answer.");
 	});
+
+	it("does not preview a shared Orchestrator draft or an internal message in search results", async () => {
+		mocks.listAgentConversationsForViewer.mockResolvedValue({
+			items: [
+				{
+					...row({
+						visibility: "ORGANIZATION",
+						messages: [
+							question,
+							{
+								id: "m2",
+								role: "assistant",
+								content: "Unconfirmed browser draft",
+								timestamp: "2026-10-01T10:00:05.000Z",
+								metadata: { executionId: "turn-1" },
+							},
+							operationResult("Internal operation text"),
+						],
+					}),
+					isOwn: false,
+					owner: OTHER,
+				},
+			],
+		});
+		const result = (await invoke(LIST, {
+			agentId: AGENT,
+			scope: "shared",
+			search: "architecture",
+			includeMessageContent: true,
+		})) as { conversations: Array<{ lastMessage: string | null }> };
+		expect(result.conversations[0]?.lastMessage).toBe(question.content);
+	});
 });
 
 describe("agents.conversations.list: scope, search and cursor paging", () => {
@@ -342,6 +374,7 @@ describe("agents.conversations.list: scope, search and cursor paging", () => {
 			agentId: AGENT,
 			scope: "shared",
 			search: "plan",
+			includeMessageContent: true,
 			status: "ACTIVE",
 			cursor: "cursor-1",
 			limit: 20,
@@ -358,10 +391,17 @@ describe("agents.conversations.list: scope, search and cursor paging", () => {
 			agentId: AGENT,
 			scope: "shared",
 			search: "plan",
+			includeMessageContent: true,
 			status: "ACTIVE",
 			cursor: "cursor-1",
 			limit: 20,
 		});
+		expect(mocks.countAgentConversationsForViewer).toHaveBeenCalledWith(
+			expect.objectContaining({
+				search: "plan",
+				includeMessageContent: true,
+			}),
+		);
 		expect(result.hasMore).toBe(true);
 		expect(result.nextCursor).toBe("cursor-2");
 	});
@@ -547,13 +587,20 @@ describe("agents.conversations.list: scope, search and cursor paging", () => {
 		const error = await refusal(
 			invoke(
 				LIST,
-				{ agentId: AGENT, scope: "mine", limit: 50 },
+				{
+					agentId: AGENT,
+					scope: "mine",
+					search: "private",
+					includeMessageContent: true,
+					limit: 50,
+				},
 				{ activeOrganizationId: null },
 			),
 		);
 
 		expect(error.code).toBe("FORBIDDEN");
 		expect(mocks.listAgentConversationsForViewer).not.toHaveBeenCalled();
+		expect(mocks.countAgentConversationsForViewer).not.toHaveBeenCalled();
 	});
 
 	it("refuses an organization the caller is not a member of, before any query", async () => {
@@ -561,6 +608,8 @@ describe("agents.conversations.list: scope, search and cursor paging", () => {
 			invoke(LIST, {
 				agentId: AGENT,
 				scope: "shared",
+				search: "private",
+				includeMessageContent: true,
 				organizationId: OTHER_ORG,
 				limit: 50,
 			}),
@@ -568,6 +617,7 @@ describe("agents.conversations.list: scope, search and cursor paging", () => {
 
 		expect(error.code).toBe("FORBIDDEN");
 		expect(mocks.listAgentConversationsForViewer).not.toHaveBeenCalled();
+		expect(mocks.countAgentConversationsForViewer).not.toHaveBeenCalled();
 	});
 });
 

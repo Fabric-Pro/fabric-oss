@@ -16,6 +16,7 @@ import {
 	isFeatureFlagCleanupExemptByDesign,
 } from "./feature-flag-lifecycle";
 import { recordAuditTx } from "./audit-log";
+import { getFeatureDefaultsInstallGeneration } from "./feature-defaults-installation";
 
 /**
  * DB-backed feature-flag reads.
@@ -142,10 +143,17 @@ export async function getFlagOverrides(): Promise<
 export async function getAllFlagsDetailed(): Promise<
 	Array<{ key: FeatureFlagKey; enabled: boolean; source: FlagSource }>
 > {
-	const overrides = await getFlagOverrides();
+	const [overrides, installGeneration] = await Promise.all([
+		getFlagOverrides(),
+		getFeatureDefaultsInstallGeneration(),
+	]);
 	return FEATURE_FLAG_KEYS.map((key) => ({
 		key,
-		...resolveFlag(key, { global: overrides.get(key) }, process.env),
+		...resolveFlag(
+			key,
+			{ global: overrides.get(key), installGeneration },
+			process.env,
+		),
 	}));
 }
 
@@ -245,10 +253,12 @@ export async function getOrgFlagOverrides(
 export async function getAllFlagsForOrganization(
 	organizationId: string,
 ): Promise<Record<FeatureFlagKey, boolean>> {
-	const [globalOverrides, orgOverrides] = await Promise.all([
-		getFlagOverrides(),
-		getOrgFlagOverrides(organizationId),
-	]);
+	const [globalOverrides, orgOverrides, installGeneration] =
+		await Promise.all([
+			getFlagOverrides(),
+			getOrgFlagOverrides(organizationId),
+			getFeatureDefaultsInstallGeneration(),
+		]);
 
 	return Object.fromEntries(
 		FEATURE_FLAG_KEYS.map((key) => [
@@ -258,6 +268,7 @@ export async function getAllFlagsForOrganization(
 				{
 					org: orgOverrides.get(key),
 					global: globalOverrides.get(key),
+					installGeneration,
 				},
 				process.env,
 			).enabled,
@@ -276,7 +287,11 @@ export async function isFeatureEnabled(
 
 	return resolveFlag(
 		key,
-		{ org, global: globalOverrides.get(key) },
+		{
+			org,
+			global: globalOverrides.get(key),
+			installGeneration: await getFeatureDefaultsInstallGeneration(),
+		},
 		process.env,
 	).enabled;
 }
@@ -320,8 +335,14 @@ export async function isKillSwitchArmed(key: FeatureFlagKey): Promise<boolean> {
 	if (degraded) {
 		return false;
 	}
-	return resolveFlag(key, { global: overrides.get(key) }, process.env)
-		.enabled;
+	return resolveFlag(
+		key,
+		{
+			global: overrides.get(key),
+			installGeneration: await getFeatureDefaultsInstallGeneration(),
+		},
+		process.env,
+	).enabled;
 }
 
 /**
@@ -441,7 +462,14 @@ export async function getFeatureFlagRetentionState(): Promise<{
 	source: FlagSource;
 }> {
 	const global = await getGlobalFlagOverride("FEATURE_FLAG_RETENTION");
-	return resolveFlag("FEATURE_FLAG_RETENTION", { global }, process.env);
+	return resolveFlag(
+		"FEATURE_FLAG_RETENTION",
+		{
+			global,
+			installGeneration: await getFeatureDefaultsInstallGeneration(),
+		},
+		process.env,
+	);
 }
 
 export async function setFlagOverride(input: {
@@ -497,7 +525,11 @@ export async function adoptInheritedFlag(
 	if (!canAdoptInheritedFlag(key)) {
 		return false;
 	}
-	const inherited = resolveFlag(key, {}, process.env);
+	const inherited = resolveFlag(
+		key,
+		{ installGeneration: await getFeatureDefaultsInstallGeneration() },
+		process.env,
+	);
 	if (
 		inherited.enabled !== enabled ||
 		inherited.enabled !== verifiedWorkerEnabled
@@ -555,7 +587,14 @@ export async function clearFlagOverride(
 	if (
 		confirmation &&
 		(confirmation.enabledSince ||
-			!resolveFlag(key, {}, process.env).enabled)
+			!resolveFlag(
+				key,
+				{
+					installGeneration:
+						await getFeatureDefaultsInstallGeneration(),
+				},
+				process.env,
+			).enabled)
 	) {
 		const required = await confirmFeatureFlagDisable(
 			key,
@@ -610,16 +649,17 @@ export async function getOrgFlagStateUncached(
 	source: FlagSource;
 	orgOverride: boolean | undefined;
 }> {
-	const [orgOverride, globalOverride] = await Promise.all([
+	const [orgOverride, globalOverride, installGeneration] = await Promise.all([
 		getOrganizationFlagOverrideUncached(key, organizationId),
 		getGlobalFlagOverride(key),
+		getFeatureDefaultsInstallGeneration(),
 	]);
 
 	return {
 		orgOverride,
 		...resolveFlag(
 			key,
-			{ org: orgOverride, global: globalOverride },
+			{ org: orgOverride, global: globalOverride, installGeneration },
 			process.env,
 		),
 	};
@@ -650,17 +690,23 @@ export async function getOrgScopableFlagsDetailed(
 		orgOverride: boolean | undefined;
 	}>
 > {
-	const [globalOverrides, orgOverrides] = await Promise.all([
-		getFlagOverrides(),
-		getOrgFlagOverrides(organizationId),
-	]);
+	const [globalOverrides, orgOverrides, installGeneration] =
+		await Promise.all([
+			getFlagOverrides(),
+			getOrgFlagOverrides(organizationId),
+			getFeatureDefaultsInstallGeneration(),
+		]);
 
 	return ORG_SCOPABLE_FLAG_KEYS.map((key) => ({
 		key,
 		orgOverride: orgOverrides.get(key),
 		...resolveFlag(
 			key,
-			{ org: orgOverrides.get(key), global: globalOverrides.get(key) },
+			{
+				org: orgOverrides.get(key),
+				global: globalOverrides.get(key),
+				installGeneration,
+			},
 			process.env,
 		),
 	}));

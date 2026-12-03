@@ -110,4 +110,20 @@ describe("PM state-poll additional context", () => {
 			}),
 		);
 	});
+
+	it("reports the activity's own reason, not Temporal's generic wrapper", async () => {
+		const reason =
+			"Azure DevOps rejected the connection's credential. Reconnect the Azure DevOps integration with an active, authorized account.";
+		activities.fetchAdoWorkItemStates.mockRejectedValue(
+			Object.assign(new Error("Activity task failed"), {
+				cause: Object.assign(new Error(reason), {
+					type: "AdoCredentialRejected",
+				}),
+			}),
+		);
+
+		const result = await adoStatePollProjectWorkflow(childInput);
+
+		expect(result).toMatchObject({ success: false, error: reason });
+	});
 });

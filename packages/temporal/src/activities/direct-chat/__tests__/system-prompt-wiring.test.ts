@@ -358,6 +358,22 @@ describe("direct chat web search and skills wiring", () => {
 		expect(text).not.toContain("WEB SEARCH GUIDELINES:");
 	});
 
+	it("sends Fabric product questions to the docs before the web", async () => {
+		state.builtInTools = { fabric_web_search: {}, fabric_search_docs: {} };
+		const text = await runTurn();
+		expect(text).toContain("FABRIC PRODUCT QUESTIONS:");
+		expect(text).toContain("call fabric_search_docs before any web search");
+		expect(text.indexOf("FABRIC PRODUCT QUESTIONS:")).toBeLessThan(
+			text.indexOf("WEB SEARCH GUIDELINES:"),
+		);
+	});
+
+	it("names fabric_search_docs nowhere when the tool is not registered", async () => {
+		state.builtInTools = { fabric_web_search: {} };
+		const text = await runTurn();
+		expect(text).not.toContain("fabric_search_docs");
+	});
+
 	it("names list_skills only when the skill tools are registered", async () => {
 		state.skills = [{ slug: "example-skill" }];
 		expect(await runTurn()).toContain(

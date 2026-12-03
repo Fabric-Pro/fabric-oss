@@ -26,8 +26,9 @@ import { resolvedOrganizationId } from "./resolved-organization";
  * agent in the organization, as the Execution History does.
  *
  * This is a public route, so what it answered before keeps working: `offset`
- * (deprecated, and refused together with a `cursor`) pages the way it did, and
- * `total` is the count under the same filter.
+ * (deprecated, and refused together with a `cursor`) pages the way it did,
+ * `total` is the count under the same filter, and search is title-only by
+ * default. `includeMessageContent` also matches the transcript.
  *
  * Authorized in the organization the request names, for `AGENT_READ`: ADR-018
  * leaves no personal list.
@@ -44,7 +45,7 @@ export const listConversations = tenantProtectedProcedure
 		tags: ["Agent Conversations"],
 		summary: "List agent conversations",
 		description:
-			"List the caller's agent conversations, or the ones shared in the organization",
+			"List the caller's agent conversations, or the ones shared in the organization. Search titles and optionally message text.",
 	})
 	.input(
 		z.object({
@@ -53,6 +54,7 @@ export const listConversations = tenantProtectedProcedure
 			scope: z.enum(["mine", "shared"]).default("mine"),
 			status: z.enum(["ACTIVE", "ARCHIVED"]).optional(),
 			search: z.string().max(100).optional(),
+			includeMessageContent: z.boolean().optional(),
 			cursor: z.string().max(512).optional(),
 			/** Deprecated: page by `cursor`. */
 			offset: z.number().int().min(0).optional(),
@@ -72,6 +74,9 @@ export const listConversations = tenantProtectedProcedure
 			agentId: input.agentId,
 			scope: input.scope,
 			search: input.search,
+			...(input.includeMessageContent
+				? { includeMessageContent: true }
+				: {}),
 			status: input.status,
 		};
 

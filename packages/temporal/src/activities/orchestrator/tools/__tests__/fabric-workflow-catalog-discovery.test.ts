@@ -90,6 +90,7 @@ describe("the catalogue's gateway tools", () => {
 			"runtime tools frame fabric call list sources project",
 			"fabric_list_page_tools",
 		],
+		["how do I add members", "fabric_search_docs"],
 		["connected servers integrations", "fabric_list_connected_servers"],
 		["bind workspace workflow", "fabric_bind_workspace_workflow"],
 		["unbind workspace workflow", "fabric_bind_workspace_workflow"],

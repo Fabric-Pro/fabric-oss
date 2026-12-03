@@ -126,6 +126,7 @@ const TOTAL_BUDGET =
 	544 + // Publishing Suite status and supporting asset reads
 	862 + // Publishing Suite commands and their action-specific fields
 	827 + // Implementation candidate review
+	353 + // fabric_search_docs: Fabric's public product docs, cited by URL
 	2_061; // Moving or copying a code repository's AI files, a copy's sync and a move's cleanup pull request (seven tools)
 // The complete bounded sprint config makes configure-story-review the largest
 // pre-call schema at 2,334 characters. Other tools retain the original cap below.

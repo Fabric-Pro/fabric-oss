@@ -1,6 +1,8 @@
 ---
 title: Projekte
 description: Ihre Arbeit in Projekten mit Dokumenten, Bibliotheken und Teamzusammenarbeit organisieren.
+audience: Projektmitglieder, Entwickler und Organisationsadministratoren
+owner: Projects / Platform team
 ---
 
 Projekte sind die primäre Methode, Ihre Arbeit in Fabric AI zu organisieren. Sie bringen Dokumente, Bibliotheken, Agenten und Teamzusammenarbeit an einem Ort zusammen.
@@ -14,6 +16,29 @@ wurde. Prüfen Sie den Link, den Merge-Commit und die aktuellen Anforderungen.
 Statusfeld **Hidden** wählen. Die Freigaberegeln des Projekts gelten weiterhin.
 **Dismiss** entfernt ausschließlich den Hinweis.
 
+### Überwachten Branch ablesen
+
+Der überwachte Branch wird pro verbundenem Repository konfiguriert. Um ihn
+einzusehen, öffnen Sie **Einstellungen → Entwicklung → Repositorys**, suchen
+Sie das Repository und klicken Sie auf **Branch bearbeiten**. Das Feld
+**Überwachter Branch** zeigt den genauen Branch-Namen, den der Scan verwendet.
+Änderungen wirken sich beim nächsten täglichen Scan aus.
+
+### PR-Verknüpfung und Routing-Anforderungen
+
+Der verknüpfte Pull-Request muss direkt in den überwachten Branch des verbundenen
+Repositorys gemergt werden. Ein nachgelagerter Release-Merge, der die Änderungen
+aus einem anderen Branch übernimmt, ein Spiegel-Merge, der den Commit in ein
+anderes Repository kopiert, oder jeder andere indirekte Weg erfüllt diese
+Anforderung nicht und erzeugt keinen Hinweis – selbst wenn der Code anderweitig
+in einem Release erreichbar ist. Es muss genau der PR sein, den Fabric mit dem
+Implementierungslauf verknüpft hat, und er muss direkt in den überwachten Branch
+desselben verbundenen Repositorys gemergt worden sein.
+
+Ein Merge ist ein Anlass zur Prüfung. Er belegt weder ein Deployment noch die
+vollständige Erfüllung aller Anforderungen. Allgemeine Ticket-Links, ähnliche
+Texte und externe Ticket-Status erzeugen diese Hinweise nicht.
+
 Der tägliche Lauf startet um **03:20 UTC**. Pro Deployment prüft er höchstens
 **50 Pull-Requests** aus Implementierungsläufen der letzten **90 Tage**.
 Bei mehr Läufen wechselt die ausgewählte Seite täglich. Diese Grenzen schränken
@@ -26,10 +51,6 @@ und des Typs kommen infrage. Task-Läufe, Spikes und ältere Läufe ohne diese
 Momentaufnahme werden ausgelassen. Der Inhalt muss weiterhin übereinstimmen.
 Auch Änderungen an Priorität, Zuweisung oder Status können einen Lauf durch
 den geänderten Bearbeitungszeitpunkt vorsorglich ausschließen.
-
-Ein Merge ist ein Anlass zur Prüfung. Er belegt weder ein Deployment noch die
-vollständige Erfüllung aller Anforderungen. Allgemeine Ticket-Links, ähnliche
-Texte und externe Ticket-Status erzeugen diese Hinweise nicht.
 
 Ein verworfener Hinweis bleibt für denselben Merge verworfen. Ein späterer
 geeigneter Merge kann einen neuen Hinweis erzeugen. Geänderter Inhalt,

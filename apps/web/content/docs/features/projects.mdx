@@ -101,6 +101,29 @@ the current requirements. **Review and hide** opens the current work item,
 where you can choose **Hidden** in its stage control. Project readiness and
 approval rules still apply. **Dismiss** clears only the advisory flag.
 
+### Reading the monitored branch
+
+The monitored branch is configured per connected repository. To see it, open
+**Settings → Development → Repositories**, find the repository, and click
+**Edit branch**. The **Monitored branch** field shows the exact branch name
+the scan uses. Changes take effect on the next daily scan.
+
+### PR linkage and routing requirements
+
+The provider must confirm that the exact linked pull request merged into the
+connected repository's monitored branch. A flag suggests review. It does not
+establish deployment, complete acceptance coverage or the absence of a later
+revert. Generic issue links, text similarity and external ticket status do not
+create these flags. A missing flag does not establish that work remains undone.
+
+The PR that raises a flag must be the same PR Fabric linked to the
+implementation run, and it must merge directly into the monitored branch of
+that same connected repository. A downstream release merge that picks up
+the work from a different branch, a mirror merge that copies the commit into
+another repository, or any other indirect route does not satisfy this
+requirement and will not raise a flag, even when the code is otherwise
+reachable in a release.
+
 The daily scan runs at **03:20 UTC**. It reads up to **50 GitHub pull requests**
 per deployment from whole-work-item implementation runs created in the last
 **90 days**. When there are more runs, it rotates the selected page each UTC
@@ -113,12 +136,6 @@ without that snapshot stay outside detection. The work item's scope must still
 match the snapshot, and its last edit must precede the implementation run.
 Changes to priority, assignment or stage can also update that edit timestamp
 and conservatively exclude a run.
-
-The provider must confirm that the exact linked pull request merged into the
-connected repository's monitored branch. A flag suggests review. It does not
-establish deployment, complete acceptance coverage or the absence of a later
-revert. Generic issue links, text similarity and external ticket status do not
-create these flags. A missing flag does not establish that work remains undone.
 
 A dismissed flag stays dismissed when the same evidence appears again. A
 strictly later qualifying merge can raise a new flag. A scope edit, hidden or
@@ -314,12 +331,41 @@ and Linux. Search for a page, setting, or roadmap item by name. Try **Members**
 or **Roadmap** to see destinations in your current context. Use the
 arrow keys to move through the results and press **Enter** to open one.
 
+Inside a project, search also lists the project tabs you can see, such as
+**Decisions**, **Meeting Digest**, or **Release Notes**. A tab that an admin
+turned off, or that you hid, is not listed.
+
+Inside a project, search also looks for your words in the text of the
+project's documents, such as a PRD. Matching documents are listed in the
+**Content** group, below the pages and settings. Each one shows its type and a
+short passage of the text that matches. Select it to open the document. Search
+only looks in the project you have open, and only in documents you can read.
+
 Settings results identify their account, organization, or project scope.
 Organization and project settings also show the name of the organization or
 project.
 Search for a ticket by number with or without a leading `#`. When several
 projects have a matching ticket, the current project appears first. Roadmap
 items come from projects you can access in the current organization.
+
+### Search within a project
+
+Type part of a project name to see it in the **Projects** section. Choose
+**Open project** to go to the project, or **Use as scope** to keep search open
+and look for a page, setting, or roadmap item in that project only. The
+project name appears above the search field while the scope applies.
+
+When you open search inside a project, that project is already the scope. To
+remove the scope, clear the search field, press **Backspace** to select the
+project name, and then press **Enter**. You can also select the project name.
+
+Without a scope, results are grouped by project. The projects you opened most
+recently come first. Search covers only the projects you can access in the
+active organization, so select an organization before you search projects.
+
+Closed roadmap items stay hidden, as they do on the roadmap. When closed items
+match, search shows how many there are. Select **Show hidden matches** to
+include them.
 
 Open the **Get started** guide for search examples.
 

@@ -65,6 +65,10 @@ vi.mock("../prisma/client", () => ({
 			deleteMany: (...args: unknown[]) => deleteManyOrg(...args),
 			groupBy: (...args: unknown[]) => groupByOrg(...args),
 		},
+		featureDefaultsInstallation: {
+			createMany: async () => ({ count: 0 }),
+			findUnique: async () => ({ generation: 0 }),
+		},
 	},
 }));
 

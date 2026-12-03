@@ -29,6 +29,7 @@ import {
 	shellContentOffsetClass,
 	shellDockOffsetClass,
 } from "@saas/shared/lib/shell-layout";
+import { LogTimeDialog } from "@saas/time-tracking/components/SearchTimeActions";
 import { TimerWidget } from "@saas/time-tracking/components/TimerWidget";
 import { BuildVersionWatcher } from "@shared/components/BuildVersionWatcher";
 import { cn } from "@ui/lib";
@@ -224,6 +225,7 @@ function AppWrapperContent({ children, searchSettings }: AppWrapperProps) {
 						 * survive navigation. Its chip renders into the dock
 						 * above. Organization context only. */}
 						<TimerWidget dockSlot={timerDock} />
+						<LogTimeDialog />
 						{children}
 					</div>
 				</main>

@@ -141,6 +141,8 @@ async function authorizedSettings(
 		sections,
 		organizationId: access.organizationId,
 		project: liveProject,
+		publishingEnabled,
+		canReadProject: access.permissions.includes(Permissions.PROJECT_READ),
 		canReadRoadmap:
 			access.permissions.includes(Permissions.PROJECT_READ) &&
 			access.permissions.includes(Permissions.STORY_READ),
@@ -246,11 +248,17 @@ export const listSearchableSettingsProcedure = tenantProtectedProcedure
 			input.organizationId,
 			projectId,
 		);
-		const { sections, project, canReadRoadmap } = await authorizedSettings(
+		const {
+			sections,
+			project,
+			publishingEnabled,
+			canReadProject,
+			canReadRoadmap,
+		} = await authorizedSettings(
 			{ projectId, organizationId },
 			context.user.id,
 		);
-		const preference = canReadRoadmap
+		const preference = canReadProject
 			? await db.projectUserPreference.findUnique({
 					where: {
 						projectId_userId: {
@@ -261,17 +269,27 @@ export const listSearchableSettingsProcedure = tenantProtectedProcedure
 					select: { projectTabPrefs: true },
 				})
 			: null;
+		const tabConfig = normalizeProjectTabConfig(project.projectTabConfig);
+		const tabPrefs = normalizeProjectTabPrefs(preference?.projectTabPrefs);
 		return {
 			sections,
 			projectName: project.name,
-			// Roadmap has no feature flag. Match the project tab bar's admin and
-			// personal visibility settings so its deep link opens the right tab.
+			// Match the project tab bar's admin and personal visibility settings
+			// so each tab deep link opens the tab instead of falling back to
+			// Overview. The web client applies its tab catalog and build gates.
+			tabs: canReadProject
+				? {
+						config: tabConfig,
+						prefs: tabPrefs,
+						publishingSuiteEnabled: publishingEnabled,
+					}
+				: null,
 			roadmapVisible:
 				canReadRoadmap &&
 				isProjectTabAllowedByPreferences(
 					"stories",
-					normalizeProjectTabConfig(project.projectTabConfig),
-					normalizeProjectTabPrefs(preference?.projectTabPrefs),
+					tabConfig,
+					tabPrefs,
 				),
 		};
 	});

@@ -80,6 +80,7 @@ import {
 	type BacklogContextMenuPayload,
 } from "../../../../analytics/events/backlog-context-menu";
 import { orpcClient } from "../../../../shared/lib/orpc-client";
+import type { DuplicateInfo } from "../../hooks/useDuplicateScan";
 import {
 	DEFAULT_ROADMAP_COLUMN_ORDER,
 	type RoadmapColumnKey,
@@ -277,12 +278,7 @@ type Props = {
 	 * "possible duplicate" chip is shown; clicking it opens the resolve dialog.
 	 * `overlapOnly` = every link is an OVERLAP (overlapping scope, not a true
 	 * duplicate) — the chip label reflects the softer relationship. */
-	duplicateInfo?: {
-		count: number;
-		partnerTitles: string[];
-		overlapOnly?: boolean;
-		onResolve: () => void;
-	};
+	duplicateInfo?: DuplicateInfo;
 	/** Identifier of the survivor a declined-duplicate was merged into (e.g.
 	 * "F-098"), for the "Declined duplicate" chip tooltip. Resolved by the
 	 * roadmap from the loaded stories; omitted → a generic tooltip. */
@@ -364,7 +360,6 @@ function StoryCardImpl({
 	const quickPreviewId = useId();
 	const tCommon = useTranslations("tooltips.common");
 	const tDownload = useTranslations("projects.stories.download");
-	const tDuplicates = useTranslations("projects.stories.duplicates");
 	const tConvert = useTranslations("projects.stories.convertKind");
 	const tReadiness = useTranslations("projects.stories.readiness");
 	const queryClient = useQueryClient();
@@ -1202,24 +1197,7 @@ function StoryCardImpl({
 						variant={
 							duplicateInfo.overlapOnly ? "overlap" : "duplicate"
 						}
-						tooltip={
-							duplicateInfo.partnerTitles.length > 0
-								? tDuplicates(
-										duplicateInfo.overlapOnly
-											? "chipTooltipOverlapKnown"
-											: "chipTooltipKnown",
-										{
-											titles: duplicateInfo.partnerTitles.join(
-												"; ",
-											),
-										},
-									)
-								: tDuplicates(
-										duplicateInfo.overlapOnly
-											? "chipTooltipOverlapGeneric"
-											: "chipTooltipGeneric",
-									)
-						}
+						partners={duplicateInfo.partners}
 						onClick={duplicateInfo.onResolve}
 					/>
 				)}

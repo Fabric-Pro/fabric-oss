@@ -37,6 +37,29 @@ it("parameterizes the project, host organization, literal needle and continuatio
 	expect(sql.text).toContain('COLLATE "C"');
 	expect(sql.values).toContain(11);
 });
+it("narrows the search to the requested source kinds as parameters", async () => {
+	raw.mockClear();
+	await searchProjectKnowledge({
+		projectId: "example-project",
+		organizationId: "example-org",
+		query: "needle",
+		limit: 10,
+		sourceKinds: ["document"],
+	});
+	const sql = raw.mock.calls[0][0];
+	expect(sql.text).toMatch(/AND "sourceKind" IN \(\$\d+\)/);
+	expect(sql.values).toContain("document");
+});
+it("searches every source kind when none is requested", async () => {
+	raw.mockClear();
+	await searchProjectKnowledge({
+		projectId: "example-project",
+		organizationId: "example-org",
+		query: "needle",
+		limit: 10,
+	});
+	expect(raw.mock.calls[0][0].text).not.toMatch(/AND "sourceKind" IN/);
+});
 it("leaves Store only rows out of the context source", async () => {
 	raw.mockClear();
 	await searchProjectKnowledge({

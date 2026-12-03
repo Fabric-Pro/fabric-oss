@@ -454,6 +454,10 @@ interface FabricDirectChatProps {
 	instanceId?: string;
 	/** Optional initial draft text for contextual launches */
 	initialInput?: string;
+	/** A first message sent once on mount, e.g. a global search query. */
+	autoSendPrompt?: string;
+	/** Called when `autoSendPrompt` is sent, so the owner can clear it. */
+	onAutoSendConsumed?: () => void;
 	/**
 	 * Files already in the composer when the chat mounts — the drawer's
 	 * attachments carried over by Expand (#2040).
@@ -601,6 +605,8 @@ export const FabricDirectChat = forwardRef<
 		systemPrompt,
 		instanceId,
 		initialInput,
+		autoSendPrompt,
+		onAutoSendConsumed,
 		initialAttachedFiles,
 		onDraftChange,
 		onAttachmentsChange,
@@ -2622,6 +2628,16 @@ export const FabricDirectChat = forwardRef<
 			}
 		}
 	};
+
+	const autoSentRef = useRef(false);
+	useEffect(() => {
+		if (!autoSendPrompt || autoSentRef.current) {
+			return;
+		}
+		autoSentRef.current = true;
+		onAutoSendConsumed?.();
+		void sendMessage(autoSendPrompt);
+	}, [autoSendPrompt]);
 
 	const performSendMessage = async (
 		prompt: unknown,

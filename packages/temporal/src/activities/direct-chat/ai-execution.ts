@@ -1508,7 +1508,14 @@ ${toolsEnabled ? `- Your own recent sessions, the workspace's agents and its con
 
 ${DIAGRAM_RENDERING_GUIDANCE}`;
 
-	const webSearchInstructions =
+	const fabricDocsInstructions =
+		toolsEnabled && "fabric_search_docs" in builtInTools
+			? `FABRIC PRODUCT QUESTIONS:
+- When the user asks how to use Fabric itself (a feature, setting or page), call fabric_search_docs before any web search and answer from the sections it returns
+- Cite the docs section you used inline as [Title](URL), with the URL exactly as returned
+- Search the web for a Fabric question only when the docs return nothing`
+			: "";
+	const webSearchGuidelines =
 		toolsEnabled && hasBuiltInWebSearch
 			? `WEB SEARCH GUIDELINES:
 - Use ${webSearchToolName} for questions about current events, recent information, or facts you're uncertain about
@@ -1516,6 +1523,9 @@ ${DIAGRAM_RENDERING_GUIDANCE}`;
 - After searching, cite sources using [Title](URL) format inline with the text
 - Never put citations at the end - cite immediately after the relevant information`
 			: "";
+	const webSearchInstructions = [fabricDocsInstructions, webSearchGuidelines]
+		.filter(Boolean)
+		.join("\n\n");
 
 	const frameOutputInstructions =
 		hasFrameTool && requestedFrameOutput

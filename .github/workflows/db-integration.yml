@@ -181,6 +181,7 @@ jobs:
               - 'apps/web/app/**/admin/organizations/**/page.tsx'
               - 'apps/web/modules/saas/admin/component/feature-flags/**'
               - 'apps/web/playwright.feature-flag-retention.config.ts'
+              - 'apps/web/playwright.mature-defaults.config.ts'
               - 'apps/web/tests/e2e/admin-feature-flags/**'
               - '.github/workflows/db-integration.yml'
 
@@ -240,6 +241,10 @@ jobs:
           pnpm --filter @repo/database generate
           pnpm --filter @repo/database exec prisma migrate deploy --schema=./prisma/schema.prisma
           pnpm --filter @repo/database exec tsx scripts/apply-rls-direct.ts
+          # The flow exercises an existing deployment, so pin it before mature
+          # defaults (generation 0) instead of letting the app stamp a fresh install.
+          echo "INSERT INTO feature_defaults_installation (generation) VALUES (0);" \
+            | pnpm --filter @repo/database exec prisma db execute --stdin
           pnpm --filter '@repo/web^...' build
           pnpm --filter @repo/web exec playwright install --with-deps chromium
       - name: Check the enabled admin flow
@@ -257,6 +262,77 @@ jobs:
         with:
           name: feature-flag-retention-browser-${{ github.sha }}
           path: apps/web/test-results/feature-flag-retention/**/*.png
+          if-no-files-found: ${{ job.status == 'success' && 'error' || 'ignore' }}
+          retention-days: 14
+
+  mature-defaults-browser:
+    name: Mature defaults (fresh installation, signed-in browser)
+    needs: [changes, promotion_policy]
+    if: >-
+      always() && !cancelled() && (needs.promotion_policy.result != 'success' || needs.promotion_policy.outputs.reduced != 'true') &&
+      needs.changes.result == 'success' &&
+      github.repository == 'Fabric-Pro/fabric-dev' && (
+        (github.event_name == 'pull_request' && github.base_ref == 'staging' && needs.changes.outputs.feature_flag_retention == 'true') ||
+        (github.event_name == 'workflow_dispatch' && inputs.feature_flag_retention_browser &&
+          (github.ref == 'refs/heads/staging' || startsWith(github.ref, 'refs/heads/fix/')))
+      )
+    runs-on: ${{ github.event_name == 'pull_request' && 'namespace-profile-vitest-amd8' || 'ubuntu-8core' }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: public.ecr.aws/docker/library/postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: example_mature_defaults
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -h 127.0.0.1 -p 5432"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+          --health-start-period 15s
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/example_mature_defaults
+      DIRECT_URL: postgresql://postgres:postgres@127.0.0.1:5432/example_mature_defaults
+      NEXT_PUBLIC_SITE_URL: http://127.0.0.1:3001
+      NEXT_PUBLIC_APP_VERSION: ${{ github.sha }}
+      # An administrator's explicit off for one promoted flag must win.
+      FABRIC_FEATURE_PROJECT_FAVORITES: 'false'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        env:
+          npm_config_audit: 'false'
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+      - name: Install dependencies
+        uses: ./.github/actions/pnpm-install
+      - name: Prepare a fresh installation
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          printf 'BETTER_AUTH_SECRET=%s\n' "$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+          pnpm --filter @repo/database generate
+          pnpm --filter @repo/database exec prisma migrate deploy --schema=./prisma/schema.prisma
+          pnpm --filter @repo/database exec tsx scripts/apply-rls-direct.ts
+          pnpm --filter '@repo/web^...' build
+          pnpm --filter @repo/web exec playwright install --with-deps chromium
+      - name: Check mature defaults on a fresh installation
+        env:
+          NODE_OPTIONS: '--max-old-space-size=8192'
+        run: pnpm --filter @repo/web exec playwright test --config=playwright.mature-defaults.config.ts
+      - name: Keep operator evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: mature-defaults-browser-${{ github.sha }}
+          path: apps/web/test-results/mature-defaults/**/*.png
           if-no-files-found: ${{ job.status == 'success' && 'error' || 'ignore' }}
           retention-days: 14
 
@@ -925,9 +1001,9 @@ jobs:
         run: |
           node <<'EOF'
           const fs = require("node:fs");
-          // 42: 16 page-record cases, 8 bound workflow-data cases,
-          // 15 conversation-sharing cases, 3 organization-purge cases.
-          const EXPECTED = 42;
+          // 47: 16 page-record cases, 8 bound workflow-data cases,
+          // 20 conversation-sharing cases, 3 organization-purge cases.
+          const EXPECTED = 47;
           const report = JSON.parse(fs.readFileSync("packages/database/workspace-pages-results.json","utf8"));
           const files = report.testResults?.length ?? 0;
           const total = report.numTotalTests ?? 0;

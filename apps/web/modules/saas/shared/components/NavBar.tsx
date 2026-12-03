@@ -2,6 +2,7 @@
 
 import { authClient } from "@repo/auth/client";
 import { config } from "@repo/config";
+import { NewFeatureFlagsBadge } from "@saas/admin/component/feature-flags/NewFeatureFlagsBadge";
 import { useOptionalFabricAgentLauncher } from "@saas/agents/components/FabricAgentLauncher";
 import { buildFabricAgentHref } from "@saas/agents/lib/fabric-agent-links";
 import { useSession } from "@saas/auth/hooks/use-session";
@@ -126,6 +127,8 @@ type SubNavItem = BaseNavItem;
 
 type NavItem = BaseNavItem & {
 	children?: SubNavItem[];
+	/** A create control right-aligned on the item's row (expanded only). */
+	action?: { href: string; label: string; onboardingId: string };
 };
 
 type NavSection = {
@@ -141,6 +144,7 @@ type UtilityItem = {
 	isActive?: boolean;
 	destructive?: boolean;
 	onboardingId?: string;
+	showsNewFeatureFlags?: boolean;
 };
 
 /**
@@ -160,15 +164,24 @@ function AccountUtilityRow({
 	/** False inside the mobile sheet — see GetStartedPointer's `calloutEnabled`. */
 	calloutEnabled?: boolean;
 }) {
+	const { showsNewFeatureFlags, ...rowItem } = item;
 	const row = (adornment?: ReactNode, adornmentLabel?: string) => (
 		<SidebarUtilityItem
-			{...item}
+			{...rowItem}
 			collapsed={collapsed}
 			onClick={onClick ?? item.onClick}
 			adornment={adornment}
 			adornmentLabel={adornmentLabel}
 		/>
 	);
+
+	if (showsNewFeatureFlags) {
+		return (
+			<NewFeatureFlagsBadge>
+				{(badge, badgeLabel) => row(badge, badgeLabel)}
+			</NewFeatureFlagsBadge>
+		);
+	}
 
 	if (item.onboardingId !== ONBOARDING_ANCHORS.launcher) {
 		return row();
@@ -374,6 +387,7 @@ export function NavBar({
 								href: `${effectiveBasePath}/admin`,
 								icon: ShieldCheckIcon,
 								isActive: pathname.includes("/admin"),
+								showsNewFeatureFlags: true,
 							},
 						]
 					: []),
@@ -461,6 +475,11 @@ export function NavBar({
 						),
 					onboardingId: "nav-projects",
 					children: projectShortcutItems,
+					action: {
+						href: `${effectiveBasePath}/projects/new`,
+						label: t("projects.newProject"),
+						onboardingId: "nav-new",
+					},
 				},
 				...(todoList
 					? [
@@ -662,23 +681,6 @@ export function NavBar({
 								)}
 						</div>
 
-						{/* Pinned + New CTA */}
-						<div className="shrink-0 px-3 pt-3">
-							<Link
-								data-onboarding-target="nav-new"
-								href={`${effectiveBasePath}/projects/new`}
-								onClick={() => setIsMobileMenuOpen(false)}
-								className="flex h-9 min-h-[36px] shrink-0 w-full items-center gap-2.5 rounded-[6px] border border-[#E5C5C0] bg-[#F3E2E0] px-3 text-sm font-semibold text-foreground transition-colors duration-150 hover:bg-[#EBD3D0] dark:border-[#FF5C4D]/25 dark:bg-[#FF3621]/[0.16] dark:hover:bg-[#FF3621]/[0.24] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-							>
-								<PlusIcon
-									className="size-4 shrink-0 text-[#C82210] dark:text-[#FF6B5B]"
-									strokeWidth={1.75}
-									aria-hidden="true"
-								/>
-								<span>New</span>
-							</Link>
-						</div>
-
 						{/* Drawer nav sections */}
 						<div className="no-scrollbar flex flex-1 flex-col gap-3.5 overflow-y-auto px-3 py-3">
 							{navSections.map((section) => (
@@ -691,7 +693,7 @@ export function NavBar({
 									<ul className="flex list-none flex-col gap-0.5">
 										{section.items.map((item) => (
 											<li key={item.label}>
-												<SidebarNavItem
+												<NavItemRow
 													item={item}
 													collapsed={false}
 													onNavigate={() =>
@@ -961,37 +963,6 @@ export function NavBar({
 									}
 								/>
 							</div>
-							<div className="mt-3 hidden shrink-0 md:flex md:w-full md:items-center md:justify-center">
-								{showLabels ? (
-									<Link
-										data-onboarding-target="nav-new"
-										href={`${effectiveBasePath}/projects/new`}
-										className="flex h-9 min-h-[36px] shrink-0 w-full items-center gap-2.5 rounded-[6px] border border-[#F2CEBD] bg-[#FDF1EB] px-3 text-sm font-semibold text-foreground transition-colors duration-150 hover:bg-[#F9E3D8] dark:border-[#FF8547]/30 dark:bg-[#EA580C]/[0.16] dark:hover:bg-[#EA580C]/[0.24] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-									>
-										<PlusIcon
-											className="size-4 shrink-0 text-[#D94E14] dark:text-[#FF8547]"
-											strokeWidth={1.75}
-											aria-hidden="true"
-										/>
-										<span>New</span>
-									</Link>
-								) : (
-									<RailTooltip label="New">
-										<Link
-											data-onboarding-target="nav-new"
-											href={`${effectiveBasePath}/projects/new`}
-											aria-label="New"
-											className="mx-auto flex size-9 min-h-[36px] min-w-[36px] shrink-0 items-center justify-center rounded-[8px] border border-[#F2CEBD] bg-[#FDF1EB] text-foreground transition-colors duration-150 hover:bg-[#F9E3D8] dark:border-[#FF8547]/30 dark:bg-[#EA580C]/[0.16] dark:hover:bg-[#EA580C]/[0.24] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-										>
-											<PlusIcon
-												className="size-4 shrink-0 text-[#D94E14] dark:text-[#FF8547]"
-												strokeWidth={1.75}
-												aria-hidden="true"
-											/>
-										</Link>
-									</RailTooltip>
-								)}
-							</div>
 							<div className="no-scrollbar mt-2.5 hidden flex-1 flex-col gap-3.5 overflow-y-auto pb-4 md:flex">
 								{navSections.map((section) => (
 									<div key={section.label ?? "main"}>
@@ -1010,7 +981,7 @@ export function NavBar({
 											{section.items.map((item) => (
 												<li key={item.label}>
 													{/* Parent nav item */}
-													<SidebarNavItem
+													<NavItemRow
 														item={item}
 														collapsed={!showLabels}
 													/>
@@ -1342,6 +1313,54 @@ function SidebarUtilityItem({
 	}
 
 	return element;
+}
+
+/**
+ * A parent nav row, with its create control (if any) right-aligned beside it.
+ * The control lives only where the row's label is visible; in the collapsed
+ * rail there is no room beside a centred icon.
+ */
+function NavItemRow({
+	item,
+	collapsed,
+	onNavigate,
+}: {
+	item: NavItem;
+	collapsed: boolean;
+	onNavigate?: () => void;
+}) {
+	const { action } = item;
+	const navItem = (
+		<SidebarNavItem
+			item={item}
+			collapsed={collapsed}
+			onNavigate={onNavigate}
+		/>
+	);
+
+	if (!action || collapsed) {
+		return navItem;
+	}
+
+	return (
+		<div className="flex items-center gap-1">
+			<div className="min-w-0 flex-1">{navItem}</div>
+			<Link
+				data-onboarding-target={action.onboardingId}
+				href={action.href}
+				onClick={onNavigate}
+				aria-label={action.label}
+				title={action.label}
+				className="mr-1 flex size-6 shrink-0 items-center justify-center rounded-md border border-[var(--mkt-red)] bg-[var(--mkt-red)] text-white dark:text-background transition-colors duration-150 hover:border-[var(--mkt-red-dk)] hover:bg-[var(--mkt-red-dk)] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background"
+			>
+				<PlusIcon
+					className="size-3.5"
+					strokeWidth={2.25}
+					aria-hidden="true"
+				/>
+			</Link>
+		</div>
+	);
 }
 
 function SidebarNavItem({

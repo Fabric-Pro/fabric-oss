@@ -12,6 +12,7 @@ import {
 	PARLUME_GRANT_SCOPES,
 	PARLUME_READ_ONLY_GRANT_SCOPES,
 } from "@repo/api/lib/agent-service-auth";
+import { FABRIC_DOCS_TOOL_DEFINITIONS } from "@repo/temporal/fabric-docs-tool-definitions";
 import { FABRIC_FRAME_TOOL_DEFINITIONS } from "@repo/temporal/fabric-frame-tool-definitions";
 import { FABRIC_FRAME_VERSION_TOOL_DEFINITIONS } from "@repo/temporal/fabric-frame-version-tool-definitions";
 import { FABRIC_PAGE_DISCOVERY_TOOL_DEFINITIONS } from "@repo/temporal/fabric-page-discovery-tool-definitions";
@@ -199,6 +200,7 @@ describe("the scopes a service session holds", () => {
 				...FABRIC_FRAME_VERSION_TOOL_DEFINITIONS,
 				...FABRIC_PAGE_TOOL_DEFINITIONS,
 				...FABRIC_PAGE_DISCOVERY_TOOL_DEFINITIONS,
+				...FABRIC_DOCS_TOOL_DEFINITIONS,
 			].map((tool) => platformToolScope(tool.name).scope),
 		);
 		const ceiling = new Set(SERVICE_GRANT_MAX_SCOPES);
@@ -238,6 +240,7 @@ describe("which gateway tools Parlume gets", () => {
 			...FABRIC_FRAME_VERSION_TOOL_DEFINITIONS,
 			...FABRIC_PAGE_TOOL_DEFINITIONS,
 			...FABRIC_PAGE_DISCOVERY_TOOL_DEFINITIONS,
+			...FABRIC_DOCS_TOOL_DEFINITIONS,
 		].map((tool) => tool.name),
 	);
 	const gatewayPlatformTools = PLATFORM_TOOL_DEFINITIONS.map(

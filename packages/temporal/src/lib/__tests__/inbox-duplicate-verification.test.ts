@@ -57,8 +57,10 @@ import {
 	INBOX_VERIFY_FAILURE_LIMIT,
 	type InboxDuplicatePair,
 	inboxItemSubject,
+	MAX_LLM_VERIFICATIONS,
 	storySubject,
 } from "@repo/database";
+import { RUN_TIME_BUDGET_MS } from "../duplicate-scan-core";
 import { verifyInboxDuplicatePairs } from "../inbox-duplicate-verification";
 
 const item = (
@@ -240,6 +242,95 @@ describe("verifyInboxDuplicatePairs", () => {
 
 		expect(mocks.generateText).not.toHaveBeenCalled();
 		expect(result.current).toBe(1);
+	});
+
+	it("keeps a current verdict written while the model was running", async () => {
+		mocks.getVerdict.mockResolvedValueOnce(null).mockResolvedValueOnce(
+			row({
+				contentHash: hashOf(alpha),
+				counterpartHash: hashOf(beta),
+				flagged: false,
+			}),
+		);
+		verifierSays("same_work_item");
+
+		const result = await run([itemPair]);
+
+		expect(mocks.generateText).toHaveBeenCalledTimes(1);
+		expect(mocks.upsertVerdict).not.toHaveBeenCalled();
+		expect(mocks.stampVerdict).not.toHaveBeenCalled();
+		expect(result).toMatchObject({ attempted: 1, current: 1, flagged: 0 });
+	});
+
+	it("leaves candidates beyond the per-run limit untouched", async () => {
+		const items = Array.from(
+			{ length: MAX_LLM_VERIFICATIONS + 1 },
+			(_, i) => item(`proposal-${i}`, 0, `Export request ${i}`),
+		);
+		const pairs = items.map(({ proposalId, changeIndex }) => ({
+			...ticketPair,
+			item: { proposalId, changeIndex },
+		}));
+		mocks.listItems.mockResolvedValue(items);
+		verifierSays(...items.map(() => "distinct"));
+
+		const result = await run(pairs);
+
+		expect(result).toMatchObject({
+			attempted: MAX_LLM_VERIFICATIONS,
+			failed: 0,
+			leftOver: 1,
+		});
+		expect(mocks.generateText).toHaveBeenCalledTimes(MAX_LLM_VERIFICATIONS);
+		expect(mocks.getVerdict).not.toHaveBeenCalledWith(
+			{ proposalId: `proposal-${MAX_LLM_VERIFICATIONS}`, changeIndex: 0 },
+			ticketPair.counterpart,
+		);
+	});
+
+	it("defers work at the time budget and verifies it on a later call", async () => {
+		const pendingPair = {
+			...ticketPair,
+			item: {
+				proposalId: beta.proposalId,
+				changeIndex: beta.changeIndex,
+			},
+		};
+		const clock = vi.spyOn(Date, "now").mockReturnValue(0);
+		try {
+			mocks.getVerdict.mockImplementationOnce(async () => {
+				clock.mockReturnValue(RUN_TIME_BUDGET_MS);
+				return null;
+			});
+			verifierSays("distinct", "distinct");
+
+			const result = await run([ticketPair, pendingPair]);
+
+			expect(result).toMatchObject({
+				attempted: 1,
+				failed: 0,
+				leftOver: 1,
+			});
+			expect(mocks.generateText).toHaveBeenCalledTimes(1);
+			expect(mocks.getVerdict).not.toHaveBeenCalledWith(
+				pendingPair.item,
+				pendingPair.counterpart,
+			);
+
+			await expect(run([pendingPair])).resolves.toMatchObject({
+				attempted: 1,
+				failed: 0,
+				leftOver: 0,
+			});
+			expect(mocks.upsertVerdict).toHaveBeenLastCalledWith(
+				expect.objectContaining({
+					item: pendingPair.item,
+					flagged: false,
+				}),
+			);
+		} finally {
+			clock.mockRestore();
+		}
 	});
 
 	it("does not fail the run when the one pair it tried failed and another was already verified", async () => {

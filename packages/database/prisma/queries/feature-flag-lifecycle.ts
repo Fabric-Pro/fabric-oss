@@ -8,6 +8,7 @@ import {
 import { db, Prisma } from "../client";
 import type { FeatureFlagLifecycle } from "../generated/client";
 import { recordAuditTx } from "./audit-log";
+import { getFeatureDefaultsInstallGeneration } from "./feature-defaults-installation";
 import { getFeatureFlagRetentionPolicy } from "./feature-flag-retention-policy";
 export { FEATURE_FLAG_RETENTION_DAYS } from "./feature-flag-retention-policy";
 
@@ -56,7 +57,8 @@ export async function setFeatureFlagCleanupExemption(
 					WHEN NOT EXCLUDED."doNotAutoRemove" THEN timezone('UTC', clock_timestamp())
 					ELSE "feature_flag_lifecycle"."exemptionClearedAt"
 				END,
-				"cleanupPromptedAt" = NULL
+				"cleanupPromptedAt" = NULL,
+				"cleanupProposalId" = NULL
 			WHERE "feature_flag_lifecycle"."doNotAutoRemove" IS DISTINCT FROM EXCLUDED."doNotAutoRemove"
 		`;
 		if (changed > 0) {
@@ -79,7 +81,7 @@ export async function markDueFeatureFlagCleanupPrompts(now = new Date()) {
 		const eligibleKeys = FEATURE_FLAG_KEYS.filter(
 			(key) => !isFeatureFlagCleanupExemptByDesign(key),
 		);
-		const count = await tx.$executeRaw`
+		const marked = await tx.$queryRaw<FeatureFlagCleanupCandidate[]>`
 			UPDATE "feature_flag_lifecycle" AS lifecycle
 			SET "cleanupPromptedAt" = timezone('UTC', ${now}::timestamptz)
 			WHERE lifecycle."key" IN (${Prisma.join(eligibleKeys)})
@@ -91,9 +93,54 @@ export async function markDueFeatureFlagCleanupPrompts(now = new Date()) {
 			  )
 			  AND lifecycle."cleanupPromptedAt" IS NULL
 			  AND NOT ${organizationOverrideExists()}
+			RETURNING lifecycle."key", lifecycle."enabledSince"
 		`;
-		return { count };
+		return { count: marked.length, marked };
 	});
+}
+
+export interface FeatureFlagCleanupCandidate {
+	key: string;
+	enabledSince: Date;
+}
+
+/**
+ * Prompted flags still waiting for their cleanup proposal, oldest first: the
+ * ones marked this run and any an earlier run marked but could not file.
+ */
+export async function listFeatureFlagCleanupsAwaitingProposal(limit: number) {
+	return db.$queryRaw<FeatureFlagCleanupCandidate[]>`
+		SELECT lifecycle."key", lifecycle."enabledSince"
+		FROM "feature_flag_lifecycle" AS lifecycle
+		WHERE lifecycle."key" IN (${Prisma.join(FEATURE_FLAG_KEYS)})
+		  AND lifecycle."cleanupPromptedAt" IS NOT NULL
+		  AND lifecycle."cleanupProposalId" IS NULL
+		  AND lifecycle."enabledSince" IS NOT NULL
+		  AND NOT lifecycle."doNotAutoRemove"
+		ORDER BY lifecycle."cleanupPromptedAt" ASC, lifecycle."key" ASC
+		LIMIT ${limit}
+	`;
+}
+
+/**
+ * Link the proposal to the prompt it was filed for. Matches only while the
+ * flag is still in the same enabled interval and unlinked, so a rerun or a
+ * concurrent attempt cannot attach a second proposal. Returns whether it linked.
+ */
+export async function linkFeatureFlagCleanupProposal(
+	candidate: FeatureFlagCleanupCandidate,
+	proposalId: string,
+	client: Prisma.TransactionClient = db,
+): Promise<boolean> {
+	const changed = await client.$executeRaw`
+		UPDATE "feature_flag_lifecycle"
+		SET "cleanupProposalId" = ${proposalId}
+		WHERE "key" = ${candidate.key}
+		  AND "enabledSince" = ${candidate.enabledSince}
+		  AND "cleanupPromptedAt" IS NOT NULL
+		  AND "cleanupProposalId" IS NULL
+	`;
+	return changed > 0;
 }
 
 export type FeatureFlagDisableChallenge =
@@ -224,7 +271,11 @@ export async function confirmOrgFeatureFlagDisable(
 				`;
 					disables = !resolveFlag(
 						key,
-						{ global: global?.enabled },
+						{
+							global: global?.enabled,
+							installGeneration:
+								await getFeatureDefaultsInstallGeneration(),
+						},
 						process.env,
 					).enabled;
 				}

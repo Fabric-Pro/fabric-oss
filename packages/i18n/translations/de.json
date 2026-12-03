@@ -1784,7 +1784,8 @@
 					"orgUpdated": "Feature flag set for an organization",
 					"orgReset": "Organization feature flag override cleared",
 					"cleanupExemptionUpdated": "Ausnahme für die Bereinigung des Feature-Flags geändert",
-					"retentionPolicyUpdated": "Aufbewahrungsdauer für Feature-Flags geändert"
+					"retentionPolicyUpdated": "Aufbewahrungsdauer für Feature-Flags geändert",
+					"newFlagsReviewed": "Neue Feature-Flags geprüft"
 				},
 				"statusUpdate": {
 					"published": "Statusmeldung veröffentlicht",
@@ -4312,10 +4313,6 @@
 				"overlapPillLabel": "Überschneidender Umfang",
 				"overlapPillHelp": "Diese beiden Einträge sind nicht austauschbar, decken aber im Wesentlichen dasselbe Problem oder dieselbe Fähigkeit mit unterschiedlicher Ausrichtung ab. Prüfen Sie, ob sie zusammengeführt werden sollen, einer vom anderen abhängen soll, oder verwerfen Sie, falls sie bewusst getrennt sind.",
 				"chipAria": "{label} – prüfen und auflösen",
-				"chipTooltipKnown": "Mögliches Duplikat von: {titles}",
-				"chipTooltipGeneric": "Dieses mögliche Duplikat prüfen und auflösen.",
-				"chipTooltipOverlapKnown": "Überschneidender Umfang mit: {titles}",
-				"chipTooltipOverlapGeneric": "Diesen überschneidenden Eintrag prüfen – zusammenführen, verknüpfen oder getrennt lassen.",
 				"dialogTitleOverlap": "Überschneidender Umfang",
 				"dialogDescriptionOverlap": "Diese beiden Einträge sind nicht austauschbar, decken aber im Wesentlichen dasselbe Problem oder dieselbe Fähigkeit mit unterschiedlicher Ausrichtung ab. Führen Sie sie zusammen, lassen Sie einen vom anderen abhängen, oder verwerfen Sie, falls sie bewusst getrennt sind.",
 				"dialogTitle": "Mögliches Duplikat",
@@ -7478,6 +7475,10 @@
 		},
 		"stories": {
 			"groupBy": "Wähle die Spuren, in die die Roadmap gruppiert wird.",
+			"possibleDuplicates": "Mögliche Duplikate",
+			"overlappingScope": "Überschneidender Umfang",
+			"reviewPossibleDuplicate": "Dieses mögliche Duplikat prüfen und auflösen.",
+			"reviewOverlappingScope": "Diesen überschneidenden Eintrag prüfen – zusammenführen, verknüpfen oder getrennt lassen.",
 			"groupByPriority": "Eine Spur je Priorität (Kritisch, Hoch, Mittel, Niedrig).",
 			"groupByTrack": "Eine Spur je Delivery-Track (Spike, Discovery, Specify, Defer, Nicht klassifiziert). Karten lassen sich nicht in eine andere Spur ziehen; der Track wird am Feature geändert.",
 			"groupByPhase": "Eine Spur je Track innerhalb jeder angebotenen Phase, mit der Punktesumme der Phase (eine Spanne bei Elementen niedriger Sicherheit). Ziehen über Spuren hinweg ist deaktiviert; Phasen kommen aus phase:N-Tags.",

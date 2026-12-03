@@ -235,7 +235,7 @@ const WORKSPACE_GROUP: GsGroup = {
 			id: "global-search",
 			label: "Search Fabric",
 			description:
-				"Select Search Fabric beside the navigation, or press Command+K or Ctrl+K. Try searching for Members or Roadmap.",
+				"Select Search Fabric beside the navigation, or press Command+K or Ctrl+K. Try searching for Members or Roadmap. Inside a project, it also finds documents by their text. To ask Genie instead, choose Ask Genie at the end of the list or press Command+0 or Ctrl+0.",
 			icon: SearchIcon,
 			anchor: "nav-global-search",
 			inMobileNav: false,

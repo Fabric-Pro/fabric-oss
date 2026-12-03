@@ -31,6 +31,8 @@ interface KnowledgeSearchInput {
 	query: string;
 	limit: number;
 	after?: KnowledgeSearchPosition;
+	/** Search only these sources; all of them when omitted. */
+	sourceKinds?: readonly KnowledgeSourceKind[];
 }
 
 // PostgreSQL 15-compatible JSON string grammar. Only these complete tokens are
@@ -56,7 +58,11 @@ export function buildProjectKnowledgeSearchQuery(
 			"organizationId must resolve to the project's hosting organization",
 		);
 	}
-	const { projectId, organizationId, query, limit, after } = input;
+	const { projectId, organizationId, query, limit, after, sourceKinds } =
+		input;
+	const sourceFilter = sourceKinds?.length
+		? Prisma.sql`AND "sourceKind" IN (${Prisma.join(sourceKinds)})`
+		: Prisma.empty;
 	// Match the shared presentation helper: only nonempty string metadata values
 	// are titles. An object containing the keyword must not become a title hit.
 	const contextTitle = Prisma.sql`COALESCE(NULLIF(c."sourceTitle", ''),
@@ -156,7 +162,7 @@ export function buildProjectKnowledgeSearchQuery(
   SELECT *, strpos(lower(title), lower(${query}::text)) AS title_match,
    strpos(lower(body), lower(${query}::text)) AS body_match
   FROM sources
-  WHERE "sourceKind" IN ('feature', 'document') OR body ~ '[^[:space:]]'
+  WHERE ("sourceKind" IN ('feature', 'document') OR body ~ '[^[:space:]]') ${sourceFilter}
  ), ranked AS (
   SELECT *, CASE WHEN lower(title) = lower(${query}::text) OR lower(identifier) = lower(${query}::text) THEN 3
    WHEN title_match > 0 THEN 2 ELSE 1 END AS rank

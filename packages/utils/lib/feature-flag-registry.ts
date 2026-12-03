@@ -31,6 +31,13 @@ export interface FeatureFlagDefinition {
 	 * would be actively misleading about what the switch does.
 	 */
 	orgScopable?: true;
+	/**
+	 * Feature-defaults generation in which this default-OFF flag was promoted
+	 * to ON for new installations, per docs/deployment/feature-flag-maturity.md.
+	 * An installation resolves it ON only when it was first initialized at this
+	 * generation or later, so an upgrade never changes an existing deployment.
+	 */
+	matureSince?: number;
 }
 
 export const FEATURE_FLAG_REGISTRY = {
@@ -43,6 +50,7 @@ export const FEATURE_FLAG_REGISTRY = {
 		note: "Fabric keeps tracking deployment-wide overrides while this switch is off.",
 	},
 	OPENAPI_SPEC_CONTEXT: {
+		matureSince: 2,
 		label: "OpenAPI/Swagger specs as project context",
 		description:
 			"Indexes an uploaded API spec by endpoint and model, so the assistant knows the API's contract when planning an integration against it.",
@@ -52,6 +60,7 @@ export const FEATURE_FLAG_REGISTRY = {
 	},
 
 	PROJECT_READINESS: {
+		matureSince: 2,
 		label: "Project readiness checklist",
 		description:
 			"Shows a phase-aware readiness panel on every project page, listing the setup items a project still needs before Fabric can work well on it.",
@@ -84,6 +93,7 @@ export const FEATURE_FLAG_REGISTRY = {
 		note: "Privacy-sensitive (#2170). This is the ONLY path that stores personal meeting content server-side, and it does so only on an explicit, confirmed user action — everything else in the personal lane stays never-persisted (#1899). Separate from PERSONAL_MEETINGS so it can be withdrawn without taking the read-only personal lane down with it. Turning it off blocks new imports; contexts already imported remain, and are deleted from the project's Context tab like any other source.",
 	},
 	MEETING_AGENDA: {
+		matureSince: 2,
 		label: "Pre-meeting agenda generation",
 		description:
 			"Shows upcoming meetings in the Meeting Digest and lets project admins generate an AI agenda for them.",
@@ -92,6 +102,7 @@ export const FEATURE_FLAG_REGISTRY = {
 		note: "Gates both the upcoming-meetings list (#1901a) and agenda generation (#1901). An upcoming list with no agenda button is a half-feature, so they share one flag.",
 	},
 	MEETING_ACTION_ITEM_LINKING: {
+		matureSince: 2,
 		label: "Link meeting action items to work items",
 		description:
 			"Matches action items in a meeting digest to related features and bugs, and shows the links on both sides.",
@@ -100,6 +111,7 @@ export const FEATURE_FLAG_REGISTRY = {
 		note: "Spends embedding + LLM tokens the first time each meeting is opened (#1902). Off means no matching runs and nothing renders; links already stored are left untouched, so re-enabling restores them.",
 	},
 	PROJECT_SHORTCUTS: {
+		matureSince: 2,
 		label: "Quick-access project shortcuts in navigation",
 		description:
 			"Shows up to three project shortcuts under the Projects nav item — favorites first, remaining slots filled by most recently visited.",
@@ -108,6 +120,7 @@ export const FEATURE_FLAG_REGISTRY = {
 		note: "Nav-level change (#1694). Visit timestamps are recorded whether or not this is on, so flipping it reveals a populated list rather than an empty one. A visit timestamp is one overwritten marker per user-project pair, not a history of opens; it is retained for as long as both the user and the project exist and is removed when either is deleted. Turning this off leaves the stored columns untouched and re-enabling restores the feature intact.",
 	},
 	PROJECT_FAVORITES: {
+		matureSince: 2,
 		label: "Favorite a project",
 		description:
 			"Adds the star control on the projects list and the project header, letting a user pin projects to the top of their shortcuts.",
@@ -164,6 +177,7 @@ export const FEATURE_FLAG_REGISTRY = {
 		note: "Fizzy #2210. Carries the ORIGINAL env var and the original meaning: TRUE in every environment, prod included, because it is the kill switch rather than the rollout. The sweep re-reads it immediately before it writes, so setting it false stops an unattended AI mid-run without a redeploy (ADR-009 consequence 2). Registered here so that stop is now also reachable from the admin console instead of only a redeploy. Kept separate from LIVING_DOCS_REFRESH so an operator can hold 'not rolled out' and 'brakes armed' at the same time — collapsing them would mean enabling the rollout also arms every enrolled document's sweep in the same action. The registry default is false; deployments that want the brakes armed set the env var, which every current environment already does.",
 	},
 	QUESTION_ASSIGNMENT: {
+		matureSince: 2,
 		label: "Assign people to open maturation questions",
 		description:
 			"Adds a people-picker, @mentions and an assignee status tally to a feature's open questions, so a question that needs someone else's input can be routed to them and they are notified.",
@@ -197,6 +211,7 @@ export const FEATURE_FLAG_REGISTRY = {
 		note: "Fizzy #2355. This flag gates a capability REMOVAL, which is why it is registered here rather than read from the env: with it on, an EDITOR can no longer unlink a meeting or a monitored channel, and a kill switch that needs a redeploy is not a kill switch. Off restores today's floor exactly — unlink stays on PROJECT_UPDATE and the row renders the single unlink button — and any meeting already stopped keeps its deactivatedAt untouched, so flipping it back on restores that state. Linking is deliberately NOT gated either way: a team member may need to add a meeting the owner was not in.",
 	},
 	SIMPLIFIED_PROJECT_CREATION: {
+		matureSince: 2,
 		label: "Simplified project creation",
 		description:
 			"Serves a single-step new-project form — title, description, phase and, for Discovery/Planning, an expected development start date — in place of the five-step setup wizard.",
@@ -206,6 +221,7 @@ export const FEATURE_FLAG_REGISTRY = {
 		note: 'Fizzy #2247. A rollback lever, not a phased migration: the five-step wizard is left intact behind this switch, so off restores it exactly, with no redeploy and no migration. Deliberately NOT ANDed with PROJECT_READINESS even though the readiness checklist is what replaces the removed steps as the guidance surface — nothing in the simplified path reads readiness (the panel mounts above the project tab bar on its own), so the dependency is one of rollout order rather than of code, and a code AND would make this switch read "on" while the behaviour was off because readiness had been toggled for an unrelated reason. Turn readiness on first; a deployment that turns this on without it gets a form whose follow-up guidance is missing, which is degraded rather than broken, because every field the wizard collected has a post-creation home in project settings. Drafts are unaffected in both directions: the simplified form autosaves through the same saveDraft procedure and resumes an existing DRAFT by its stored draftKey, so a draft started under either path is resumable under the other. What this switch does NOT reach: the wizard remains the only way to run codebase analysis or generate a document set at creation time, so while it is on those two actions are unavailable to a new project — deliberate, and the reason the wizard is not deleted here.',
 	},
 	CLI_CONNECTION_NUDGE: {
+		matureSince: 2,
 		label: "CLI connection nudge",
 		description:
 			'Shows the CLI-connection prompt on a project, and the "Organization connected over MCP" readiness row, when nothing in the project\'s organization is reaching Fabric over MCP.',
@@ -215,6 +231,7 @@ export const FEATURE_FLAG_REGISTRY = {
 		note: 'Fizzy #2457. A rollout gate, not a kill switch: it decides whether the two CLI-connection surfaces — the project prompt and the "Organization connected over MCP" readiness row — exist at all, and it is how they roll out one organization at a time. Off means absent rather than present-and-failing, and an unreadable override table degrades to the env/default value rather than on. The env var is a new name on purpose, shared with no other entry: LIVING_DOCS_REFRESH records what reusing one costs, since inheriting a name that is true in every environment would have launched that feature on deploy. orgScopable so a named organization can be enabled ahead of the rest; an organization with no row inherits rather than being denied. Deliberately NOT ANDed with PROJECT_READINESS, on the grounds SIMPLIFIED_PROJECT_CREATION already gives: both surfaces read the readiness payload, which is empty when readiness is off, so the coupling is structural and a code AND would only make this switch read "on" while the behaviour was off. The dependency is rollout order — readiness first, then this. PROJECT_READINESS is not itself orgScopable, so enabling one organization here presupposes readiness being on deployment-wide. No env template, deployment parameter or NEXT_PUBLIC_ mirror: a build-time mirror would put a runtime switch behind a redeploy.',
 	},
 	AI_ANSWER_RECOMMENDATIONS: {
+		matureSince: 2,
 		label: "AI-recommended answers to open questions",
 		description:
 			"Suggests up to four justified answers for each new open question in a feature's Summary & Questions tab, which a member can pick as-is or edit before saving.",
@@ -233,6 +250,7 @@ export const FEATURE_FLAG_REGISTRY = {
 		note: "Fizzy #1930. Gates the server-side gate resolution AND the fail-closed assert every mutating procedure makes before it acts — deliberately not the client render alone. That pairing is what makes rollback work: a flag that gated only rendering would leave an action blocked while it was on still blocked after it was turned off, because the assert would go on refusing what nothing on the page was left to explain. Off means every gated surface behaves exactly as it does today — no gate is resolved, no assert is thrown, nothing is hidden or disabled. Deliberately NOT tied to PROJECT_READINESS, and the independence is stronger than the one SIMPLIFIED_PROJECT_CREATION and CLI_CONNECTION_NUDGE record: those two read the readiness payload, so their coupling is structural and only a code AND was rejected. This feature never reads readiness at all — not an item state, not a level, not its evidence — because a snoozed item is a person saying 'stop asking', not the dependency appearing, and it must never unlock anything. The two answer different questions: readiness asks whether a project has been set up, gating asks whether a capability can run right now, and either ships without the other. Nothing about a gate is stored; the one persisted thing is a warning suppression, which is left untouched when this goes off, so flipping it back on restores them exactly.",
 	},
 	ROADMAP_RECOMMENDATIONS: {
+		matureSince: 2,
 		label: "Roadmap feature recommendations",
 		description:
 			"Lets a member ask Fabric to recommend a batch of Features from the project's context and live Roadmap, reviewed in the proposal inbox before anything is created.",
@@ -242,6 +260,7 @@ export const FEATURE_FLAG_REGISTRY = {
 		note: "Fizzy #2204 and #2208. One flag for every recommendation entry point: the empty-state Recommend and Do Both cards, the mature Roadmap's Recommend menu item, and the server door that starts a recommendation run. Off means the entries are not rendered and the door answers NOT_FOUND, rather than present and failing. Always resolved with the organization that owns the project, and only in API code, never in workflow code. It is not capability-gating evidence: the gate says whether a recommendation can run well, this says whether the feature exists at all, and folding one into the other would make a rollback look like a missing dependency. Rollback: turn it off. Features already accepted from a batch stay, with their AI Recommended source.",
 	},
 	AI_RECOMMENDED_LIFECYCLE: {
+		matureSince: 2,
 		label: "AI-recommended item lifecycle",
 		description:
 			"Lets an editor protect a Feature accepted from a recommendation batch, or remove the batch's unprotected, untouched items in one step.",
@@ -251,6 +270,7 @@ export const FEATURE_FLAG_REGISTRY = {
 		note: "Fizzy #2211. The rollback lever for Protect, Remove, the provisional-item guidance, the post-accept notice and the projects.aiRecommended.* procedures, which answer NOT_FOUND when it is off. Stamping an item's source and batch at creation is NOT gated, so turning this off and on again loses no durable fact. Resolved with the organization that owns the project, and only in API code. Hiding the Remove entry when no batch is eligible also needs CAPABILITY_GATING; with gating off the entry shows to anyone who may update work items, and the door refuses an empty batch on its own.",
 	},
 	TODO_LIST: {
+		matureSince: 2,
 		label: "Consolidated To Do list",
 		description:
 			"Adds a workspace-level To Do page that gathers meeting action items and manually created to-dos into one list, with snooze, an Unassigned bucket and assignment to people who have no account.",
@@ -269,6 +289,7 @@ export const FEATURE_FLAG_REGISTRY = {
 		note: "Fizzy #2628. Hides Linear from integration catalogs and pickers while keeping underlying code and configurations intact.",
 	},
 	GLOSSY_EDITION: {
+		matureSince: 2,
 		label: "Glossy Version Export",
 		description:
 			"Lets a project editor turn a Proposal or Business Case into a stakeholder-ready Glossy edition — internal scaffolding relocated, executive text, branded data-faithful visuals — without changing the source document.",
@@ -518,12 +539,30 @@ export function isOrgScopableFlag(key: FeatureFlagKey): boolean {
 export const ORG_SCOPABLE_FLAG_KEYS =
 	FEATURE_FLAG_KEYS.filter(isOrgScopableFlag);
 
+/**
+ * Feature-defaults generation stamped on a new installation. Generation 0 is
+ * every installation initialized before mature defaults existed. Derived from
+ * the registry so a promotion cannot ship without advancing it.
+ */
+export const FEATURE_DEFAULTS_GENERATION = Math.max(
+	1,
+	...FEATURE_FLAG_KEYS.map((key) => {
+		const definition: FeatureFlagDefinition = FEATURE_FLAG_REGISTRY[key];
+		return definition.matureSince ?? 0;
+	}),
+);
+
 /** The override levels, named rather than positional. */
 export interface FlagOverrides {
 	/** Per-organization row. `undefined` means "no row", not "disabled". */
 	org?: boolean;
 	/** Instance-wide row. `undefined` means "no row", not "disabled". */
 	global?: boolean;
+	/**
+	 * Feature-defaults generation this installation was initialized at.
+	 * `undefined` (unknown) never applies a mature default.
+	 */
+	installGeneration?: number;
 }
 
 /**
@@ -575,5 +614,27 @@ export function resolveFlag(
 		return { enabled: parseOptInFlag(raw), source: "env" };
 	}
 
-	return { enabled: definition.default, source: "default" };
+	return {
+		enabled: resolveDefault(definition, overrides.installGeneration),
+		source: "default",
+	};
+}
+
+/**
+ * The registry default for an installation: a flag promoted under the
+ * maturity policy is ON only for installations initialized at or after its
+ * promotion generation. An unknown generation applies no mature default.
+ */
+export function resolveDefault(
+	definition: FeatureFlagDefinition,
+	installGeneration: number | undefined,
+): boolean {
+	if (definition.default) {
+		return true;
+	}
+	return (
+		definition.matureSince !== undefined &&
+		installGeneration !== undefined &&
+		installGeneration >= definition.matureSince
+	);
 }

@@ -398,7 +398,9 @@ describe("audit.taxonomy handler", () => {
 		// + 2 project.instructions.consolidation_{retried, synced} (a failed
 		// move or copy started again, and a copy's one-way sync from its code
 		// repository; repositories and counts only) = 293.
-		expect(result.actions).toHaveLength(293);
+		// + 1 featureFlag.newFlagsReviewed (an instance admin acknowledged
+		// flags an upgrade added in the off state; keys only) = 294.
+		expect(result.actions).toHaveLength(294);
 		expect(result.actions).toContain(
 			"project.instructions.consolidation_retried",
 		);
@@ -712,6 +714,7 @@ describe("audit.taxonomy handler", () => {
 		expect(result.actions).toContain("featureFlag.reset");
 		expect(result.actions).toContain("featureFlag.cleanupExemptionUpdated");
 		expect(result.actions).toContain("featureFlag.retentionPolicyUpdated");
+		expect(result.actions).toContain("featureFlag.newFlagsReviewed");
 		expect(result.actions).toContain("featureFlag.orgUpdated");
 		expect(result.actions).toContain("featureFlag.orgReset");
 

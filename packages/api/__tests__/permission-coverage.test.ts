@@ -87,7 +87,8 @@ const COVERAGE_EXEMPTIONS: ReadonlyMap<string, string> = new Map([
 	[
 		"packages/api/modules/projects/procedures/global-search.ts",
 		// The handler verifies an organization or active guest project membership.
-		// searchRoadmapItems also applies project and roadmap read grants per result.
+		// searchRoadmapItems and findAccessibleRecent also apply project and
+		// roadmap read grants per result.
 		"handler verifies the tenant and the database query verifies each roadmap result",
 	],
 	[

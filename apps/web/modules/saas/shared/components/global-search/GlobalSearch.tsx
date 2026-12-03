@@ -1,13 +1,20 @@
 "use client";
 
+import { useOptionalFabricAgentLauncher } from "@saas/agents/components/FabricAgentLauncher";
+import { useSession } from "@saas/auth/hooks/use-session";
 import { useOrganizationContext } from "@saas/organizations/hooks/use-organization-context";
 import { useSettledValue } from "@saas/projects/hooks/use-settled-value";
+import { resolveProjectTabs } from "@saas/projects/lib/project-tab-preferences";
+import { tabs as projectTabs } from "@saas/projects/lib/project-tabs";
 import {
 	buildProjectSettingsRoute,
 	buildStoryDetailsRoute,
 } from "@saas/projects/lib/stories/routes";
+import { SparklesIcon } from "@saas/shared/components/icons/SparklesIcon";
+import { useSearchTimeActions } from "@saas/time-tracking/components/SearchTimeActions";
+import { orpcClient } from "@shared/lib/orpc-client";
 import { orpc } from "@shared/lib/orpc-query-utils";
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import { Button } from "@ui/components/button";
 import {
 	Command,
@@ -20,30 +27,66 @@ import { Dialog, DialogContent, DialogTitle } from "@ui/components/dialog";
 import { cn } from "@ui/lib";
 import {
 	ArrowUpRightIcon,
+	ClockIcon,
+	EyeIcon,
+	FileTextIcon,
+	FolderIcon,
+	HistoryIcon,
+	ListFilterIcon,
+	type LucideIcon,
 	SearchIcon,
 	SettingsIcon,
 	TicketIcon,
+	XIcon,
 } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import {
 	createContext,
 	type PropsWithChildren,
+	type KeyboardEvent as ReactKeyboardEvent,
 	type RefObject,
 	useCallback,
 	useContext,
 	useEffect,
 	useRef,
 	useState,
+	useSyncExternalStore,
 } from "react";
+import { contentSnippet, sourceTypeLabel } from "./content-snippet";
+import { readRecentLocations, recordRecentLocation } from "./recent-locations";
 import {
 	findSearchDestinations,
+	orderProjectGroups,
 	projectIdForPath,
 	type SearchDestination,
+	type SearchMatch,
 } from "./search-destination";
+import { useRecentLocations } from "./use-recent-locations";
 
 const MAX_QUERY_LENGTH = 500;
 const SEARCH_DELAY_MS = 250;
+const MAX_NUMBERED = 9;
+const MAX_PROJECT_PAGE_GROUPS = 5;
+
+const subscribeToNothing = () => () => {};
+
+/** The platform's shortcut modifier; the server render assumes Ctrl. */
+function useModifierLabel() {
+	const isMac = useSyncExternalStore(
+		subscribeToNothing,
+		() => navigator.platform.toLowerCase().includes("mac"),
+		() => false,
+	);
+	return isMac ? "⌘" : "Ctrl+";
+}
+
+/** A project anchored as the search scope, tied to its organization. */
+interface SearchScope {
+	projectId: string;
+	organizationId: string;
+	name?: string;
+}
 
 type SearchControls = {
 	open: boolean;
@@ -53,11 +96,30 @@ type SearchControls = {
 	restoreFocus: RefObject<HTMLElement | null>;
 };
 
+type SearchGroup = {
+	id: string;
+	label: string;
+	options: {
+		title: string;
+		href: string;
+		Icon: LucideIcon;
+		subtitle?: string;
+		/** Matching source text, rendered as plain text. */
+		snippet?: string;
+		/** An action to run in place of navigating to `href`. */
+		run?: () => void;
+		/** The action opens a window, which takes focus instead of the trigger. */
+		opensWindow?: boolean;
+		/** The action changes the search itself, so search stays open. */
+		keepsOpen?: boolean;
+	}[];
+};
+
 const SearchContext = createContext<SearchControls | null>(null);
 
-function isSearchShortcut(event: KeyboardEvent) {
+function isShortcut(event: KeyboardEvent, key: string) {
 	return (
-		event.key.toLowerCase() === "k" &&
+		event.key.toLowerCase() === key &&
 		(event.metaKey || event.ctrlKey) &&
 		!event.altKey &&
 		!event.shiftKey &&
@@ -80,7 +142,7 @@ export function GlobalSearchProvider({ children }: PropsWithChildren) {
 
 	useEffect(() => {
 		const handleKeyDown = (event: KeyboardEvent) => {
-			if (!isSearchShortcut(event)) {
+			if (!isShortcut(event, "k")) {
 				return;
 			}
 			event.preventDefault();
@@ -120,6 +182,7 @@ export function GlobalSearchTrigger({
 }) {
 	const controls = useContext(SearchContext);
 	const t = useTranslations("globalSearch");
+	const modifierLabel = useModifierLabel();
 	if (!controls) {
 		return null;
 	}
@@ -139,9 +202,11 @@ export function GlobalSearchTrigger({
 			<SearchIcon className="size-4" aria-hidden="true" />
 			{!compact && <span>{t("trigger")}</span>}
 			{!compact && (
-				<kbd className="ml-auto text-xs text-muted-foreground">
-					⌘/Ctrl K
-				</kbd>
+				<span aria-hidden="true" className="ml-auto">
+					<kbd className="text-xs text-muted-foreground">
+						{modifierLabel}K
+					</kbd>
+				</span>
 			)}
 		</Button>
 	);
@@ -155,6 +220,13 @@ export function GlobalSearchDialog({
 	settings: readonly SearchDestination[];
 }) {
 	const controls = useContext(SearchContext);
+	const pathname = usePathname();
+	const userId = useSession().user?.id;
+	useEffect(() => {
+		if (userId) {
+			recordRecentLocation(userId, pathname + window.location.search);
+		}
+	}, [userId, pathname]);
 	if (!controls) {
 		return null;
 	}
@@ -172,6 +244,7 @@ export function GlobalSearchDialog({
 					navigation={navigation}
 					settings={settings}
 					controls={controls}
+					userId={userId}
 				/>
 			)}
 		</Dialog>
@@ -182,10 +255,12 @@ function SearchDialogContent({
 	navigation,
 	settings,
 	controls,
+	userId,
 }: {
 	navigation: readonly SearchDestination[];
 	settings: readonly SearchDestination[];
 	controls: SearchControls;
+	userId: string | undefined;
 }) {
 	const t = useTranslations("globalSearch");
 	const pathname = usePathname();
@@ -194,149 +269,613 @@ function SearchDialogContent({
 		useOrganizationContext();
 	const currentProjectId = projectIdForPath(pathname, basePath);
 	const [input, setInput] = useState("");
+	const [recentHrefs] = useState(() =>
+		userId ? readRecentLocations(userId) : [],
+	);
+	// `undefined` until the user changes it: search starts in the project the
+	// user is in.
+	const [chosenScope, setChosenScope] = useState<SearchScope | null>();
+	const [scopeHighlighted, setScopeHighlighted] = useState(false);
+	const [includeHidden, setIncludeHidden] = useState(false);
+	const isMac = navigator.platform.toLowerCase().includes("mac");
 	const query = input.trim();
 	const settledQuery = useSettledValue(query, SEARCH_DELAY_MS);
 	const canSearchProjects =
 		Boolean(organizationId) && !isResolvingOrganization;
+	const candidateScope =
+		chosenScope === undefined
+			? currentProjectId && organizationId
+				? { projectId: currentProjectId, organizationId }
+				: null
+			: chosenScope;
+	// A scope from another organization stops applying once it changes.
+	const scope =
+		canSearchProjects && candidateScope?.organizationId === organizationId
+			? candidateScope
+			: null;
+	const scopeProjectId = scope?.projectId;
 	const remoteEnabled = canSearchProjects && Boolean(query);
 	const projectSettings = useQuery(
 		orpc.projects.listSearchableSettings.queryOptions({
 			input: {
 				organizationId: organizationId ?? "",
-				projectId: currentProjectId ?? "",
+				projectId: scopeProjectId ?? "",
 			},
-			enabled: canSearchProjects && Boolean(currentProjectId),
+			enabled: canSearchProjects && Boolean(scopeProjectId),
 			retry: false,
 			gcTime: 0,
 		}),
 	);
 	const roadmapItems = useQuery(
 		orpc.projects.globalSearch.queryOptions({
-			input: { organizationId, currentProjectId, query: settledQuery },
+			input: {
+				organizationId,
+				currentProjectId,
+				scopeProjectId,
+				includeHidden,
+				query: settledQuery,
+			},
 			enabled: remoteEnabled && settledQuery === query,
 			retry: false,
 			gcTime: 0,
 		}),
 	);
+	const project =
+		scopeProjectId && projectSettings.isSuccess
+			? projectSettings.data
+			: undefined;
+	// The tabs the project tab bar shows this viewer.
+	const visibleTabs = project?.tabs
+		? resolveProjectTabs(projectTabs, {
+				config: project.tabs.config,
+				prefs: project.tabs.prefs,
+				gates: {
+					publishingSuiteEnabled: project.tabs.publishingSuiteEnabled,
+				},
+			})
+		: [];
+	// Content results are documents, so a hidden Documents tab hides them.
+	const searchesContent =
+		remoteEnabled &&
+		Boolean(scopeProjectId) &&
+		visibleTabs.some(({ id }) => id === "documents");
+	const contentItems = useQuery(
+		orpc.projects.searchContent.queryOptions({
+			input: {
+				projectId: scopeProjectId ?? "",
+				organizationId: organizationId ?? null,
+				query: settledQuery,
+			},
+			enabled: searchesContent && settledQuery === query,
+			retry: false,
+			gcTime: 0,
+		}),
+	);
 	const isLoadingProjectDestinations =
-		Boolean(currentProjectId) &&
-		(isResolvingOrganization ||
-			(canSearchProjects && projectSettings.isPending));
+		Boolean(scopeProjectId) && projectSettings.isPending;
 	const isLoadingRoadmap =
 		Boolean(query) &&
 		(isResolvingOrganization ||
 			(remoteEnabled &&
 				(settledQuery !== query || roadmapItems.isPending)));
-	const isSearching = isLoadingProjectDestinations || isLoadingRoadmap;
+	const isLoadingContent = searchesContent && contentItems.isPending;
+	const isSearching =
+		isLoadingProjectDestinations || isLoadingRoadmap || isLoadingContent;
 
-	const project =
-		currentProjectId &&
-		projectSettings.isSuccess &&
-		!isResolvingOrganization
-			? projectSettings.data
-			: undefined;
-	const projectNavigation: SearchDestination[] =
-		currentProjectId && project?.roadmapVisible
+	const scopeName = scope?.name ?? project?.projectName ?? t("thisProject");
+	const projectHref = (tabId: string) =>
+		`${basePath}/projects/${scopeProjectId}?tab=${tabId}`;
+	const roadmapNavigation: SearchDestination[] =
+		scopeProjectId && project?.roadmapVisible
 			? [
 					{
 						title: t("roadmap"),
 						description: t("roadmapKeywords"),
 						scopeName: project.projectName,
-						href: `${basePath}/projects/${currentProjectId}?tab=stories`,
+						href: projectHref("stories"),
 					},
 				]
 			: [];
-	const destinations = [...projectNavigation, ...navigation];
-	const navigationResults = query
-		? findSearchDestinations(destinations, query)
-		: destinations.slice(0, 4);
+	// Every other visible tab. Settings sections are listed as their own
+	// results, and Outcomes depends on the project's engagement profile,
+	// which this list does not load.
+	const tabNavigation: SearchDestination[] =
+		scopeProjectId && project
+			? visibleTabs
+					.filter(
+						({ id }) =>
+							id !== "stories" &&
+							id !== "settings" &&
+							id !== "outcomes",
+					)
+					.map((tab) => ({
+						title: tab.label,
+						scopeName: project.projectName,
+						href: projectHref(tab.id),
+					}))
+			: [];
+	// A scoped search shows only the scoped project's destinations.
+	const destinations = [
+		...roadmapNavigation,
+		...(scopeProjectId ? [] : navigation),
+		...tabNavigation,
+	];
 	const projectDestinations: SearchDestination[] =
-		currentProjectId && project
+		scopeProjectId && project
 			? project.sections.map((section) => ({
 					title: section.label,
 					description: section.description,
 					scope: "project",
 					scopeName: project.projectName,
-					href: `${buildProjectSettingsRoute(basePath, currentProjectId)}&settingsTab=${section.id}`,
+					href: `${buildProjectSettingsRoute(basePath, scopeProjectId)}&settingsTab=${section.id}`,
 				}))
 			: [];
-	const settingsResults = findSearchDestinations(
-		[...settings, ...projectDestinations],
-		query,
+	const searchableSettings = scopeProjectId
+		? projectDestinations
+		: [...settings, ...projectDestinations];
+	// Recents resolve against destinations the user can reach right now, so a
+	// page that was deleted or lost its access drops out on its own.
+	const reachable = new Map(
+		[
+			...destinations,
+			...navigation,
+			...settings,
+			...projectDestinations,
+		].map((destination) => [destination.href, destination]),
 	);
-	const resultRows =
+	const recentResults = useRecentLocations({
+		// The page on screen is always the newest visit; listing it is noise.
+		hrefs: recentHrefs.filter((href) => href.split("?")[0] !== pathname),
+		basePath,
+		organizationId,
+		enabled: canSearchProjects && !query,
+		reachable,
+	});
+	const showRecent = !query && recentResults.length > 0;
+	const navigationResults: SearchMatch[] = query
+		? findSearchDestinations(destinations, query)
+		: showRecent
+			? []
+			: destinations.slice(0, 4);
+	const settingsResults = findSearchDestinations(searchableSettings, query);
+	const remote =
 		remoteEnabled && settledQuery === query && roadmapItems.isSuccess
-			? roadmapItems.data.results
-			: [];
-	const roadmapError =
-		remoteEnabled && settledQuery === query && roadmapItems.isError;
+			? roadmapItems.data
+			: undefined;
+	const resultRows = remote?.results ?? [];
+	// Any failed request makes the results incomplete, so say so instead of
+	// reporting no matches.
+	const searchError =
+		(remoteEnabled && settledQuery === query && roadmapItems.isError) ||
+		(searchesContent && settledQuery === query && contentItems.isError) ||
+		(Boolean(query) && Boolean(scopeProjectId) && projectSettings.isError);
 	const exactTicketQuery = /^#?\d+$/.test(query);
+	const timeActions = useSearchTimeActions();
 
+	const aliasSubtitle = (
+		matchedAlias: string | undefined,
+		subtitle: string | undefined,
+	) =>
+		[
+			matchedAlias ? t("aliasMatch", { alias: matchedAlias }) : undefined,
+			subtitle,
+		]
+			.filter(Boolean)
+			.join(" · ");
+	const recentGroup = {
+		id: "recent",
+		label: t("recent"),
+		options: (showRecent ? recentResults : []).map(
+			({ title, href, scope, scopeName }) => ({
+				title,
+				href,
+				Icon: HistoryIcon,
+				subtitle: [scope ? t(scope) : undefined, scopeName]
+					.filter(Boolean)
+					.join(" · "),
+			}),
+		),
+	};
 	const navigationGroup = {
 		id: "navigation",
 		label: t("navigation"),
-		options: navigationResults.map(({ title, href, scopeName }) => ({
-			title,
-			href,
-			Icon: ArrowUpRightIcon,
-			subtitle: scopeName,
-		})),
+		options: navigationResults.map(
+			({ title, href, scopeName, matchedAlias }) => ({
+				title,
+				href,
+				Icon: ArrowUpRightIcon,
+				subtitle: aliasSubtitle(matchedAlias, scopeName),
+			}),
+		),
 	};
+	const settingsOption = ({
+		title,
+		href,
+		scope,
+		scopeName,
+		matchedAlias,
+	}: SearchMatch) => ({
+		title,
+		href,
+		Icon: SettingsIcon,
+		subtitle: aliasSubtitle(
+			matchedAlias,
+			[scope ? t(scope) : undefined, scopeName]
+				.filter(Boolean)
+				.join(" · "),
+		),
+	});
 	const settingsGroup = {
 		id: "settings",
 		label: t("settings"),
-		options: settingsResults.map(({ title, href, scope, scopeName }) => ({
-			title,
-			href,
-			Icon: SettingsIcon,
-			subtitle: [scope ? t(scope) : undefined, scopeName]
+		options: settingsResults.map(settingsOption),
+	};
+	// Organization and account settings are not project data, so a scoped
+	// search still lists them, after the project's own settings.
+	const outsideScopeSettingsGroup = {
+		id: "outside-scope-settings",
+		label: t("outsideScopeSettings"),
+		options: scopeProjectId
+			? findSearchDestinations(settings, query).map(settingsOption)
+			: [],
+	};
+	const workItemOption = (result: (typeof resultRows)[number]) => {
+		const identifier = result.ticketNumber
+			? `#${result.ticketNumber}`
+			: result.identifier;
+		return {
+			title: result.title,
+			href: buildStoryDetailsRoute(basePath, result.projectId, result.id),
+			Icon: TicketIcon,
+			subtitle: [
+				identifier,
+				result.projectName,
+				result.hidden ? t("hidden") : undefined,
+			]
 				.filter(Boolean)
 				.join(" · "),
-		})),
+		};
 	};
-	const roadmapGroup = {
+	const roadmapGroup: SearchGroup = {
 		id: "roadmap",
 		label: t("roadmapItems"),
-		options: resultRows.map((result) => {
-			const identifier = result.ticketNumber
-				? `#${result.ticketNumber}`
-				: result.identifier;
-			return {
-				title: result.title,
-				href: buildStoryDetailsRoute(
-					basePath,
-					result.projectId,
-					result.id,
+		options: resultRows.map(workItemOption),
+	};
+	const anchorScope = (projectId: string, name: string) => {
+		if (!organizationId) {
+			return;
+		}
+		setChosenScope({ projectId, organizationId, name });
+		setScopeHighlighted(false);
+		setIncludeHidden(false);
+		setInput("");
+		controls.searchInput.current?.focus();
+	};
+	const removeScope = () => {
+		setChosenScope(null);
+		setScopeHighlighted(false);
+		setIncludeHidden(false);
+		controls.searchInput.current?.focus();
+	};
+	const projectsGroup: SearchGroup = {
+		id: "projects",
+		label: t("projects"),
+		options: (remote?.projects ?? []).flatMap(({ id, name }) => [
+			{
+				title: name,
+				href: `${basePath}/projects/${id}`,
+				Icon: FolderIcon,
+				subtitle: t("openProject"),
+			},
+			{
+				title: name,
+				href: `scope:${id}`,
+				Icon: ListFilterIcon,
+				subtitle: t("useAsScope"),
+				run: () => anchorScope(id, name),
+				keepsOpen: true,
+			},
+		]),
+	};
+	// Without a scope, work items group by project, most recently visited
+	// project first, and the few most recent projects offer their Roadmap.
+	const recentProjects = remote?.recentProjects ?? [];
+	const pageProjects = scopeProjectId
+		? []
+		: recentProjects.slice(0, MAX_PROJECT_PAGE_GROUPS);
+	const pageProjectSettings = useQueries({
+		queries: pageProjects.map(({ id }) =>
+			orpc.projects.listSearchableSettings.queryOptions({
+				input: { organizationId: organizationId ?? "", projectId: id },
+				enabled: Boolean(organizationId),
+				retry: false,
+			}),
+		),
+	});
+	const projectGroups = orderProjectGroups(
+		recentProjects.map(({ id }) => id),
+		resultRows,
+	).map(({ projectId, projectName, results }): SearchGroup => {
+		const recentIndex = recentProjects.findIndex(
+			({ id }) => id === projectId,
+		);
+		const recent = recentProjects[recentIndex];
+		const name = recent?.name ?? projectName ?? "";
+		const pages =
+			recent?.roadmapVisible && recentIndex < MAX_PROJECT_PAGE_GROUPS
+				? findSearchDestinations(
+						[
+							{
+								title: t("roadmap"),
+								description: t("roadmapKeywords"),
+								scopeName: name,
+								href: `${basePath}/projects/${projectId}?tab=stories`,
+							},
+						],
+						query,
+					)
+				: [];
+		const sections =
+			recentIndex >= 0 && recentIndex < MAX_PROJECT_PAGE_GROUPS
+				? (pageProjectSettings[recentIndex]?.data?.sections ?? [])
+				: [];
+		const settingsMatches = findSearchDestinations(
+			sections.map((section) => ({
+				title: section.label,
+				description: section.description,
+				scopeName: name,
+				href: `${buildProjectSettingsRoute(basePath, projectId)}&settingsTab=${section.id}`,
+			})),
+			query,
+		);
+		return {
+			id: `project:${projectId}`,
+			label: name,
+			options: [
+				...pages.map(({ title, href, scopeName, matchedAlias }) => ({
+					title,
+					href,
+					Icon: ArrowUpRightIcon,
+					subtitle: aliasSubtitle(matchedAlias, scopeName),
+				})),
+				...settingsMatches.map(
+					({ title, href, scopeName, matchedAlias }) => ({
+						title,
+						href,
+						Icon: SettingsIcon,
+						subtitle: aliasSubtitle(
+							matchedAlias,
+							[t("project"), scopeName].join(" · "),
+						),
+					}),
 				),
-				Icon: TicketIcon,
-				subtitle: [identifier, result.projectName]
-					.filter(Boolean)
-					.join(" · "),
-			};
-		}),
+				...results.map(workItemOption),
+			],
+		};
+	});
+	const hiddenGroup: SearchGroup = {
+		id: "hidden",
+		label: t("hiddenMatches"),
+		options:
+			remote && remote.hiddenCount > 0 && !includeHidden
+				? [
+						{
+							title: t("showHidden", {
+								count: remote.hiddenCount,
+							}),
+							href: "hidden:include",
+							Icon: EyeIcon,
+							run: () => setIncludeHidden(true),
+							keepsOpen: true,
+						},
+					]
+				: [],
+	};
+	const needsOrganization =
+		Boolean(query) && !organizationId && !isResolvingOrganization;
+	const contentRows =
+		remoteEnabled &&
+		scopeProjectId &&
+		settledQuery === query &&
+		contentItems.isSuccess
+			? contentItems.data.results
+			: [];
+	const contentGroup: SearchGroup = {
+		id: "content",
+		label: t("content"),
+		options: contentRows.map((result) => ({
+			title: result.title,
+			href: `${basePath}/projects/${scopeProjectId}/documents/${result.id}`,
+			Icon: FileTextIcon,
+			subtitle: [sourceTypeLabel(result.sourceType), project?.projectName]
+				.filter(Boolean)
+				.join(" · "),
+			snippet: contentSnippet(result.snippet, query),
+		})),
+	};
+	const actionsGroup = {
+		id: "actions",
+		label: t("actions"),
+		options: findSearchDestinations(
+			timeActions.map(({ id, title, keywords }) => ({
+				title,
+				description: keywords,
+				href: id,
+			})),
+			query,
+		).flatMap(({ href }) =>
+			timeActions
+				.filter(({ id }) => id === href)
+				.map(({ id, title, run, opensWindow }) => ({
+					title,
+					href: id,
+					Icon: ClockIcon,
+					run,
+					opensWindow,
+				})),
+		),
 	};
 	// Show each group only once the groups that can precede it have settled.
-	const destinationGroups = [navigationGroup, settingsGroup];
-	const groups = exactTicketQuery
-		? [
-				roadmapGroup,
-				...(isLoadingProjectDestinations || isLoadingRoadmap
-					? []
-					: destinationGroups),
-			]
-		: isLoadingProjectDestinations
-			? []
-			: [...destinationGroups, roadmapGroup];
-	const hasResults = groups.some(({ options }) => options.length > 0);
-	const select = (href: string) => {
+	// Scoped: the project's pages, settings, organization and account
+	// settings, then roadmap items. Unscoped: matching projects, then each
+	// project's destinations by recent visit. A query that names an action,
+	// such as "log time", puts the actions first so Enter runs it.
+	const phrase = query.trim().toLowerCase();
+	const actionNamed = actionsGroup.options.some(({ title }) =>
+		title.toLowerCase().includes(phrase),
+	);
+	const leadingActions = actionNamed ? [actionsGroup] : [];
+	const trailingActions = actionNamed ? [] : [actionsGroup];
+	const scopedGroups: SearchGroup[] = [
+		recentGroup,
+		...leadingActions,
+		{ ...navigationGroup, label: t("pages") },
+		settingsGroup,
+		outsideScopeSettingsGroup,
+		...trailingActions,
+	];
+	const unscopedGroups: SearchGroup[] = [
+		recentGroup,
+		...leadingActions,
+		projectsGroup,
+		...projectGroups,
+		hiddenGroup,
+		navigationGroup,
+		settingsGroup,
+		...trailingActions,
+	];
+	// Unscoped remote groups come first, so local matches wait for them
+	// rather than shifting down (and renumbering) when they arrive.
+	const groups: SearchGroup[] = !scopeProjectId
+		? isLoadingRoadmap
+			? [recentGroup]
+			: unscopedGroups
+		: exactTicketQuery
+			? [
+					roadmapGroup,
+					hiddenGroup,
+					...(isLoadingProjectDestinations || isLoadingRoadmap
+						? []
+						: scopedGroups),
+				]
+			: isLoadingProjectDestinations
+				? []
+				: [...scopedGroups, roadmapGroup, hiddenGroup, contentGroup];
+	const resultCount = groups.reduce(
+		(count, { options }) => count + options.length,
+		0,
+	);
+	const hasResults = resultCount > 0;
+	const showStatus =
+		Boolean(isSearching || query) &&
+		(searchError || needsOrganization || !hasResults);
+	const select = (
+		href: string,
+		run?: () => void,
+		opensWindow = false,
+		keepsOpen = false,
+	) => {
+		if (keepsOpen && run) {
+			run();
+			return;
+		}
+		if (userId && !run) {
+			recordRecentLocation(userId, href);
+		}
+		// Opening any destination inside a project counts as a visit to it.
+		const projectId = run
+			? undefined
+			: projectIdForPath(href.split("?")[0] ?? href, basePath);
+		if (projectId) {
+			// Fire-and-forget, like the project page's own visit record; the
+			// server re-checks access before writing.
+			void orpcClient.projects
+				.recordVisit({ projectId, organizationId })
+				.catch(() => {});
+		}
+		if (opensWindow) {
+			// Handing focus back to the trigger would pull it out of the
+			// window the action opens.
+			controls.restoreFocus.current = null;
+		}
 		controls.closeSearch();
-		router.push(href);
+		if (run) {
+			run();
+		} else {
+			router.push(href);
+		}
+	};
+	// Shortcuts follow the rows as displayed, across groups, so a label and
+	// the result it opens always come from the same render.
+	const numberedOptions = groups
+		.flatMap(({ options }) => options)
+		.slice(0, MAX_NUMBERED);
+	const numbered = numberedOptions.map(({ href }) => href);
+	const modifierLabel = useModifierLabel();
+	const modifierKey = isMac ? "Meta" : "Control";
+	const launcher = useOptionalFabricAgentLauncher();
+	const canAskGenie = Boolean(launcher && query);
+	// Hands the typed query, never a result, to Genie with the page's usual
+	// Genie context, and sends it at once.
+	const askGenie = () => {
+		if (!launcher || !query) {
+			return;
+		}
+		controls.closeSearch();
+		launcher.openLauncher(
+			{ ...launcher.ambientContext, prompt: query },
+			{ send: true },
+		);
+	};
+
+	// With an empty field, the first Backspace highlights the scope; Enter or a
+	// second Backspace removes it.
+	const handleScopeKey = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+		if (!scope || input) {
+			setScopeHighlighted(false);
+			return;
+		}
+		if (event.key === "Backspace") {
+			event.preventDefault();
+			if (scopeHighlighted) {
+				removeScope();
+			} else {
+				setScopeHighlighted(true);
+			}
+		} else if (event.key === "Enter" && scopeHighlighted) {
+			event.preventDefault();
+			removeScope();
+		} else {
+			setScopeHighlighted(false);
+		}
 	};
 
 	return (
 		<DialogContent
 			className="top-[min(15dvh,6rem)] w-[calc(100%_-_2rem)] max-w-xl translate-y-0 animate-none! gap-0 overflow-hidden p-0 pr-12"
 			aria-describedby={undefined}
+			onKeyDown={(event) => {
+				if (
+					!/^[0-9]$/.test(event.key) ||
+					!isShortcut(event.nativeEvent, event.key)
+				) {
+					return;
+				}
+				event.preventDefault();
+				if (event.key === "0") {
+					askGenie();
+					return;
+				}
+				const option = numberedOptions[Number(event.key) - 1];
+				if (option) {
+					select(
+						option.href,
+						option.run,
+						option.opensWindow,
+						option.keepsOpen,
+					);
+				}
+			}}
 			onOpenAutoFocus={(event) => {
 				event.preventDefault();
 				controls.searchInput.current?.focus();
@@ -349,13 +888,47 @@ function SearchDialogContent({
 			}}
 		>
 			<DialogTitle className="sr-only">{t("trigger")}</DialogTitle>
+			{scope && (
+				<div className="flex items-center gap-2 border-b px-3 py-2 text-sm">
+					<span className="text-muted-foreground">{t("scope")}</span>
+					<Button
+						type="button"
+						variant="secondary"
+						size="sm"
+						className={cn(
+							// The pseudo-element widens the hit area to 44px
+							// without changing the chip's size.
+							"relative h-7 max-w-[70%] gap-1 px-2 after:absolute after:-inset-2",
+							scopeHighlighted && "ring-2 ring-primary",
+						)}
+						aria-label={t("removeScope", { project: scopeName })}
+						onClick={removeScope}
+					>
+						<span className="truncate">{scopeName}</span>
+						<XIcon className="size-3.5" aria-hidden="true" />
+					</Button>
+				</div>
+			)}
+			<span className="sr-only" aria-live="polite">
+				{scopeHighlighted
+					? t("scopeHighlighted", { project: scopeName })
+					: ""}
+			</span>
 			<Command label={t("input")} shouldFilter={false} loop>
 				<CommandInput
 					ref={controls.searchInput}
 					value={input}
-					onValueChange={setInput}
+					onValueChange={(value) => {
+						setInput(value);
+						setIncludeHidden(false);
+					}}
+					onKeyDown={handleScopeKey}
 					maxLength={MAX_QUERY_LENGTH}
-					placeholder={t("input")}
+					placeholder={
+						scope
+							? t("inputScoped", { project: scopeName })
+							: t("input")
+					}
 				/>
 				<CommandList
 					label={t("results")}
@@ -365,11 +938,32 @@ function SearchDialogContent({
 						options.length > 0 ? (
 							<CommandGroup key={id} heading={label}>
 								{options.map(
-									({ title, href, Icon, subtitle }) => (
+									({
+										title,
+										href,
+										Icon,
+										subtitle,
+										snippet,
+										run,
+										opensWindow,
+										keepsOpen,
+									}) => (
 										<CommandItem
 											key={href}
 											value={`${id}:${href}`}
-											onSelect={() => select(href)}
+											onSelect={() =>
+												select(
+													href,
+													run,
+													opensWindow,
+													keepsOpen,
+												)
+											}
+											aria-keyshortcuts={
+												numbered.includes(href)
+													? `${modifierKey}+${numbered.indexOf(href) + 1}`
+													: undefined
+											}
 										>
 											<Icon aria-hidden="true" />
 											<span className="min-w-0">
@@ -381,24 +975,78 @@ function SearchDialogContent({
 														{subtitle}
 													</span>
 												)}
+												{snippet && (
+													<span className="line-clamp-2 text-xs text-muted-foreground">
+														{snippet}
+													</span>
+												)}
 											</span>
+											{numbered.includes(href) && (
+												<span
+													aria-hidden="true"
+													className="ml-auto shrink-0"
+												>
+													<kbd className="text-xs text-muted-foreground">
+														{modifierLabel}
+														{numbered.indexOf(
+															href,
+														) + 1}
+													</kbd>
+												</span>
+											)}
 										</CommandItem>
 									),
 								)}
 							</CommandGroup>
 						) : null,
 					)}
+					{/* Shown once results settle: alone in the list mid-search, cmdk
+					    would select it and keep it selected, so Enter would ask
+					    Genie instead of opening the top result. Cmd/Ctrl+0 works
+					    throughout. */}
+					{canAskGenie && !isSearching && (
+						<CommandGroup heading={t("genie")}>
+							<CommandItem
+								value="genie:ask"
+								onSelect={askGenie}
+								aria-keyshortcuts="Meta+0 Control+0"
+							>
+								<SparklesIcon aria-hidden="true" />
+								<span className="min-w-0 flex-1 truncate">
+									{t("askGenie", { query })}
+								</span>
+								<span
+									aria-hidden="true"
+									className="ml-auto shrink-0"
+								>
+									<kbd className="text-xs text-muted-foreground">
+										{modifierLabel}0
+									</kbd>
+								</span>
+							</CommandItem>
+						</CommandGroup>
+					)}
 				</CommandList>
 			</Command>
-			{(isSearching || query) && (roadmapError || !hasResults) && (
-				<output className="px-4 py-5 text-sm text-muted-foreground">
-					{roadmapError
+			{/* Stays mounted so screen readers announce each status change. */}
+			<output
+				className={cn(
+					"px-4 text-sm text-muted-foreground",
+					showStatus ? "py-5" : "sr-only",
+				)}
+			>
+				{showStatus
+					? searchError
 						? t("unavailable")
-						: isSearching
-							? t("searching")
-							: t("empty")}
-				</output>
-			)}
+						: needsOrganization
+							? t("selectOrganization")
+							: isSearching
+								? t("searching")
+								: t("empty")
+					: query && !isSearching
+						? t("resultCount", { count: resultCount })
+						: ""}
+			</output>
 		</DialogContent>
 	);
 }

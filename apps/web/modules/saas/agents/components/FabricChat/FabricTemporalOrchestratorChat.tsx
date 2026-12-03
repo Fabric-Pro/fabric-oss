@@ -334,6 +334,8 @@ export function FabricTemporalOrchestratorChat({
 	multiAgentOffered = false,
 	starterMessages: agentStarterMessages,
 	initialInput,
+	autoSendPrompt,
+	onAutoSendConsumed,
 	initialAttachedDocuments,
 	onDraftChange,
 	onAttachmentsChange,
@@ -2911,6 +2913,16 @@ export function FabricTemporalOrchestratorChat({
 			}
 		}
 	};
+
+	const autoSentRef = useRef(false);
+	useEffect(() => {
+		if (!autoSendPrompt || autoSentRef.current) {
+			return;
+		}
+		autoSentRef.current = true;
+		onAutoSendConsumed?.();
+		void handleSendMessage(autoSendPrompt);
+	}, [autoSendPrompt]);
 
 	const performSendMessage = async (
 		prompt: unknown,

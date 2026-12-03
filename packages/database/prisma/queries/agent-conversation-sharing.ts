@@ -1,14 +1,14 @@
-import { db } from "../client";
+import { db, Prisma } from "../client";
 import type {
 	AgentConversation,
 	AgentConversationStatus,
 	AgentConversationVisibility,
-	Prisma,
 } from "../generated/client";
 import {
 	ConversationNotFoundError,
 	withConversationTurnResults,
 } from "./agent-conversations";
+import { sharedOrchestratorTextMatches } from "./shared-orchestrator-history-search";
 
 /**
  * Who may read a Fabric Agent session. The owner always can; every member of
@@ -136,6 +136,7 @@ interface ListFilter {
 	agentId?: string;
 	scope: AgentConversationListScope;
 	search?: string;
+	includeMessageContent?: boolean;
 	status?: AgentConversationStatus;
 }
 
@@ -158,11 +159,111 @@ function listFilter({
 	};
 }
 
+function messageSearchFilter(filter: ListFilter): Prisma.Sql | undefined {
+	const { userId, organizationId, agentId, scope, status } = filter;
+	const term = filter.search?.trim().slice(0, MAX_SEARCH_LENGTH);
+	if (!filter.includeMessageContent || !term) {
+		return undefined;
+	}
+
+	const visibility =
+		scope === "mine"
+			? Prisma.sql`c."userId" = ${userId}`
+			: Prisma.sql`c.visibility = 'ORGANIZATION'`;
+	const agent = agentId
+		? Prisma.sql`AND c."agentId" = ${agentId}`
+		: Prisma.empty;
+	const state = status
+		? Prisma.sql`AND c.status = ${status}::"AgentConversationStatus"`
+		: Prisma.empty;
+
+	// Search the transcript text, without matching tool data or reasoning.
+	// Orchestrator can also recover an owner's question and reply from a turn
+	// the browser did not save. A teammate's transcript omits that turn metadata.
+	return Prisma.sql`
+		c."organizationId" = ${organizationId} AND ${visibility}
+		${agent} ${state}
+		AND (
+			strpos(lower(c.title), lower(${term})) > 0
+			OR CASE
+				WHEN c."userId" <> ${userId} AND c.metadata->>'mode' = 'orchestrator'
+				THEN ${sharedOrchestratorTextMatches(term)}
+				ELSE EXISTS (
+					SELECT 1
+					FROM jsonb_array_elements(
+						CASE WHEN jsonb_typeof(c.messages) = 'array'
+							THEN c.messages ELSE '[]'::jsonb END
+					) AS message(value)
+					WHERE message.value->>'role' IN ('user', 'assistant')
+						AND jsonb_typeof(message.value->'id') = 'string'
+						AND jsonb_typeof(message.value->'timestamp') = 'string'
+						AND jsonb_typeof(message.value->'content') = 'string'
+						AND strpos(lower(message.value->>'content'), lower(${term})) > 0
+				)
+			END
+			OR (
+				c."userId" = ${userId} AND c.metadata->>'mode' = 'orchestrator'
+				AND EXISTS (
+					SELECT 1
+					FROM conversation_turn AS turn
+					WHERE turn."conversationId" = c.id
+						AND turn."organizationId" = c."organizationId"
+						AND turn."userId" = c."userId"
+						AND turn."executionId" IS NOT NULL
+						AND (
+							strpos(lower(turn."questionText"), lower(${term})) > 0
+							OR (
+								turn."terminalAt" IS NOT NULL
+								AND turn.status IN ('COMPLETED', 'FAILED', 'LIMITED', 'CANCELLED')
+								AND strpos(lower(turn."responseText"), lower(${term})) > 0
+							)
+						)
+				)
+			)
+		)
+	`;
+}
+
+function searchConversations(
+	where: Prisma.Sql,
+	scope: AgentConversationListScope,
+	after: ListCursor | undefined,
+	skip: number | undefined,
+	take: number,
+) {
+	const own = scope === "mine";
+	const pinnedOrder = own ? Prisma.sql`c.pinned DESC,` : Prisma.empty;
+	const cursorPinned = own ? Prisma.sql`c.pinned,` : Prisma.empty;
+	const cursorValue =
+		own && after ? Prisma.sql`${after.pinned},` : Prisma.empty;
+	const cursorFilter = after
+		? Prisma.sql`AND (${cursorPinned} c."updatedAt", c.id)
+			< (${cursorValue} ${after.updatedAt}, ${after.id})`
+		: Prisma.empty;
+
+	return db.$queryRaw<
+		Array<
+			Omit<AgentConversationListForViewer, "isOwn" | "owner"> & {
+				user: AgentConversationOwner;
+			}
+		>
+	>`
+		SELECT c.id, c."agentId", c."userId", c.title, c.pinned,
+			c.status::text, c.visibility::text, c."createdAt", c."updatedAt",
+			c.metadata, c.messages, jsonb_build_object('id', u.id, 'name', u.name) AS "user"
+		FROM agent_conversation AS c
+		JOIN "user" AS u ON u.id = c."userId"
+		WHERE ${where} ${cursorFilter}
+		ORDER BY ${pinnedOrder} c."updatedAt" DESC, c.id DESC
+		LIMIT ${take} OFFSET ${skip ?? 0}
+	`;
+}
+
 /**
  * A page of the sessions the viewer can list: their own ("mine"), or every
  * session in the organization set to ORGANIZATION ("shared"), their own
- * included. `search` matches the title. The own list keeps pinned sessions
- * first; the shared list ignores pins, which belong to each owner. With an
+ * included. Search can also include message text. The own list keeps pinned
+ * sessions first; the shared list ignores pins, which belong to each owner. With an
  * `agentId` the list is that agent's; without one it spans every agent in the
  * organization (still the viewer's own, or the shared ones, so another
  * member's private sessions never appear).
@@ -189,32 +290,39 @@ export async function listAgentConversationsForViewer({
 	const after = cursor ? decodeCursor(cursor) : undefined;
 	const skip = !after && offset ? Math.max(Math.trunc(offset), 0) : undefined;
 
-	const rows = await db.agentConversation.findMany({
-		where: {
-			...listFilter(filter),
-			...(after ? afterCursor(after, scope) : {}),
-		},
-		select: {
-			id: true,
-			agentId: true,
-			userId: true,
-			title: true,
-			pinned: true,
-			status: true,
-			visibility: true,
-			createdAt: true,
-			updatedAt: true,
-			metadata: true,
-			messages: true,
-			user: { select: { id: true, name: true } },
-		},
-		orderBy:
-			scope === "mine"
-				? [{ pinned: "desc" }, { updatedAt: "desc" }, { id: "desc" }]
-				: [{ updatedAt: "desc" }, { id: "desc" }],
-		...(skip ? { skip } : {}),
-		take: take + 1,
-	});
+	const messageFilter = messageSearchFilter(filter);
+	const rows = messageFilter
+		? await searchConversations(messageFilter, scope, after, skip, take + 1)
+		: await db.agentConversation.findMany({
+				where: {
+					...listFilter(filter),
+					...(after ? afterCursor(after, scope) : {}),
+				},
+				select: {
+					id: true,
+					agentId: true,
+					userId: true,
+					title: true,
+					pinned: true,
+					status: true,
+					visibility: true,
+					createdAt: true,
+					updatedAt: true,
+					metadata: true,
+					messages: true,
+					user: { select: { id: true, name: true } },
+				},
+				orderBy:
+					scope === "mine"
+						? [
+								{ pinned: "desc" },
+								{ updatedAt: "desc" },
+								{ id: "desc" },
+							]
+						: [{ updatedAt: "desc" }, { id: "desc" }],
+				...(skip ? { skip } : {}),
+				take: take + 1,
+			});
 
 	const page = rows.slice(0, take);
 	const last = page.at(-1);
@@ -235,6 +343,15 @@ export async function countAgentConversationsForViewer(
 	filter: ListFilter,
 ): Promise<number> {
 	assertOrganization(filter.organizationId);
+	const messageFilter = messageSearchFilter(filter);
+	if (messageFilter) {
+		const [result] = await db.$queryRaw<[{ count: bigint }]>`
+			SELECT count(*) AS count
+			FROM agent_conversation AS c
+			WHERE ${messageFilter}
+		`;
+		return Number(result.count);
+	}
 	return db.agentConversation.count({ where: listFilter(filter) });
 }
 

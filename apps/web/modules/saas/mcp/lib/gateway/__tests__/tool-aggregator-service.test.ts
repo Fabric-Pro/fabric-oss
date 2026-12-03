@@ -1,3 +1,4 @@
+import { FABRIC_DOCS_TOOL_DEFINITIONS } from "@repo/temporal/fabric-docs-tool-definitions";
 import { FABRIC_WORKSPACE_TOOL_DEFINITIONS } from "@repo/temporal/fabric-gateway-tools";
 /**
  * What Fabric's own agent runtime is offered through the gateway: the platform
@@ -83,6 +84,7 @@ describe("tools offered to the service credential", () => {
 			...FABRIC_FRAME_VERSION_TOOL_DEFINITIONS,
 			...FABRIC_PAGE_TOOL_DEFINITIONS,
 			...FABRIC_PAGE_DISCOVERY_TOOL_DEFINITIONS,
+			...FABRIC_DOCS_TOOL_DEFINITIONS,
 			...FABRIC_PROJECT_READ_TOOL_DEFINITIONS,
 			...FABRIC_PROJECT_PM_TOOL_DEFINITIONS,
 			...FABRIC_REPORT_TOOL_DEFINITIONS,

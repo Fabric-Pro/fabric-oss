@@ -1,5 +1,42 @@
 # fabric-app
 
+## 1.17.3
+
+### Patch Changes
+
+- 76c55d1: The Azure DevOps state poll now stops with a clear "reconnect the integration" failure when Azure DevOps rejects a disabled or unauthorized account.
+- 76c55d1: A failed Azure DevOps state poll now records the activity's real reason on its scan job instead of Temporal's generic "Activity task failed".
+- 76c55d1: The feature flag admin panel shows the chosen cleanup proposals project as soon as it is saved, without a page reload.
+- 76c55d1: Feature flags due for cleanup now get an AI-reviewed removal proposal in a chosen project's Proposal Inbox for human review.
+- 76c55d1: Genie now reaches for the Fabric docs, not a web search, when asked how to use Fabric.
+- 76c55d1: Find Genie conversations by title or message text and give past chats names you can find again.
+- 76c55d1: Genie can answer how-to questions about Fabric from the public product docs and links the docs section it used.
+- 76c55d1: Global search now ends with an Ask Genie action (Enter, or Cmd/Ctrl+0) that opens Genie and sends the typed query at once.
+- 76c55d1: Global search finds documents in the open project by their text and shows the matching passage in a new Content group.
+- 76c55d1: Global search no longer pre-selects Ask Genie while results load, so Enter after typing opens the top result again.
+- 76c55d1: Showing hidden matches in global search now lists the closed work items first, so they are never cut off by the result limit.
+- 76c55d1: Global search shows readable text for documents stored as JSON instead of raw JSON in the Content group.
+- 76c55d1: Log time opened from global search now takes keyboard focus instead of leaving it on the search button behind the window.
+- 76c55d1: Global search finds projects, lets you search within one project as a scope, and groups results by the projects you opened most recently.
+- 76c55d1: Global search without a project scope now lists matching project settings inside each recent project's group, between its pages and work items.
+- 76c55d1: Global search's recent list now includes projects and work items you opened, rechecked against your current access each time it opens.
+- 76c55d1: Global search no longer lists the page you are on as a recent location.
+- 76c55d1: Global search opens the first nine results with Cmd/Ctrl+1–9, finds pages by familiar terms such as "backlog", and lists recent pages when empty.
+- 76c55d1: Global search content snippets keep the match in view when the search or text uses Markdown marks, and keep underscores such as `__init__`.
+- 76c55d1: Start the timer or log time in a compact window straight from global search, without leaving the current page.
+- 76c55d1: Global search shows organization settings in a project scope, names the release-notes alias for Newsletter, and shows content snippets as plain text.
+- 76c55d1: New self-hosted installations turn on 14 mature features by default, while existing installations keep their flag values.
+- 76c55d1: Administrators now see feature flags that an upgrade introduced and that are still off, with a link to each flag's control and an Admin nav count.
+- 76c55d1: Project creation now sits beside Projects in the sidebar as a red plus control, replacing the standalone New button.
+- 76c55d1: The plus control beside Projects in the sidebar now uses the brand red instead of the orange primary colour.
+- 76c55d1: Keep Genie history accessible when cross-project context is disabled.
+- 76c55d1: Show possible duplicate titles as separate, readable bullets in the Roadmap tooltip.
+- 76c55d1: Search Fabric now opens every project tab you can see, such as Decisions, Meeting Digest and Release Notes.
+- 76c55d1: Global search content results show link text instead of Markdown link syntax and no longer list documents whose only match is inside their markup.
+- 76c55d1: Global search runs "Log time" on Enter when the query names it, and content snippets no longer show escaped Markdown such as "\##".
+- 76c55d1: Global search content passages show link text for Markdown links whose text wraps a line or whose URL ends with a space.
+- 76c55d1: The AI Configuration docs now explain how to connect and share ChatGPT plans and what happens when every plan is spent.
+
 ## 1.17.2
 
 ### Patch Changes

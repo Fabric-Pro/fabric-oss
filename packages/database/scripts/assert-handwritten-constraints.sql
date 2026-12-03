@@ -21,7 +21,9 @@ DECLARE
     ['publishing_topic_working_draft_source_draft_fkey', 'ON DELETE SET NULL ("sourceDraftId")'],
     ['parlume_meeting_session_agent_selection', 'CHECK'],
     ['feature_flag_retention_policy_singleton', 'CHECK'],
-    ['feature_flag_retention_policy_days', 'CHECK']
+    ['feature_flag_retention_policy_days', 'CHECK'],
+    ['feature_defaults_installation_singleton', 'CHECK'],
+    ['feature_defaults_installation_generation', 'CHECK']
   ];
   definition text;
 BEGIN

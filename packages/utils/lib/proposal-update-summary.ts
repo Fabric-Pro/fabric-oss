@@ -410,6 +410,7 @@ const PROPOSAL_SOURCE_LABELS: Record<string, string> = {
 	ROADMAP_RECOMMENDATION: "a Roadmap recommendation",
 	LOG_MONITOR: "application logs",
 	INCIDENT_CLUSTER: "a group of bug reports",
+	FEATURE_FLAG_CLEANUP: "a feature flag retention check",
 };
 
 type ProposalNoteContext = {
