@@ -110,10 +110,12 @@
 				"content-collections.ts",
 				"modules/i18n/request.ts",
 				"playwright.feature-flag-retention.config.ts",
+				"playwright.mature-defaults.config.ts",
 				"playwright.qa-2104.config.ts",
 				"playwright.report-live.config.ts",
 				"tests/*.setup.ts",
-				"tests/e2e/admin-feature-flags/retention.acceptance.ts"
+				"tests/e2e/admin-feature-flags/retention.acceptance.ts",
+				"tests/e2e/admin-feature-flags/mature-defaults.acceptance.ts"
 			],
 			"ignoreDependencies": [
 				"sharp",

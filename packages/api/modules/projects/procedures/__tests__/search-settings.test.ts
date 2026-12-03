@@ -141,6 +141,7 @@ describe("searchable project settings", () => {
 		const reader = await sections();
 		expect(reader.projectName).toBe("Example project");
 		expect(reader.roadmapVisible).toBe(false);
+		expect(reader.tabs).toBeNull();
 		expect(mocks.tabPreference).not.toHaveBeenCalled();
 		expect(reader.sections.map(({ id }) => id)).not.toContain("members");
 		expect(reader.sections.map(({ id }) => id)).not.toContain("publishing");
@@ -158,6 +159,11 @@ describe("searchable project settings", () => {
 		mocks.featureEnabled.mockResolvedValue(true);
 		const member = await sections();
 		expect(member.roadmapVisible).toBe(true);
+		expect(member.tabs).toEqual({
+			config: null,
+			prefs: null,
+			publishingSuiteEnabled: true,
+		});
 		expect(member.sections.map(({ id }) => id)).toEqual(
 			expect.arrayContaining(["members", "publishing"]),
 		);

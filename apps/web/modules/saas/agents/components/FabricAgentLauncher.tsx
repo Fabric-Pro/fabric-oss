@@ -244,10 +244,18 @@ export interface FabricAgentLaunchContext {
 
 export type ApplyToDocumentFn = (content: string) => void;
 
+export interface FabricAgentLaunchOptions {
+	/** Send the context's `prompt` as the first message instead of a draft. */
+	send?: boolean;
+}
+
 interface FabricAgentLauncherContextValue {
 	isOpen: boolean;
 	launchContext: FabricAgentLaunchContext | null;
-	openLauncher: (context?: FabricAgentLaunchContext | null) => void;
+	openLauncher: (
+		context?: FabricAgentLaunchContext | null,
+		options?: FabricAgentLaunchOptions,
+	) => void;
 	closeLauncher: () => void;
 	clearContext: () => void;
 	registerAmbientContext: (
@@ -557,6 +565,8 @@ function FabricAgentLauncherSheet({
 	onPrefillInput,
 	launcherKey,
 	draftInput,
+	autoSendInput,
+	onAutoSendConsumed,
 	isMobile,
 	onExpandHandoff,
 }: {
@@ -569,6 +579,8 @@ function FabricAgentLauncherSheet({
 	onPrefillInput: (value: string) => void;
 	launcherKey: number;
 	draftInput?: string;
+	autoSendInput?: string;
+	onAutoSendConsumed: () => void;
 	isMobile: boolean;
 	onExpandHandoff: (handoff: ExpandHandoff | null) => void;
 }) {
@@ -1302,6 +1314,8 @@ function FabricAgentLauncherSheet({
 									launchContext?.repositoryUrl ?? undefined
 								}
 								initialInput={initialInput}
+								autoSendPrompt={autoSendInput}
+								onAutoSendConsumed={onAutoSendConsumed}
 								onDraftChange={handleComposerDraftChange}
 								onAttachmentsChange={
 									handleComposerAttachmentsChange
@@ -1349,6 +1363,8 @@ function FabricAgentLauncherSheet({
 								}
 								onProjectRemove={onRemoveProject}
 								initialInput={initialInput}
+								autoSendPrompt={autoSendInput}
+								onAutoSendConsumed={onAutoSendConsumed}
 								onDraftChange={handleComposerDraftChange}
 								onAttachmentsChange={
 									handleComposerAttachmentsChange
@@ -1376,6 +1392,14 @@ export function FabricAgentLauncherProvider({ children }: PropsWithChildren) {
 	>([]);
 	const [launcherKey, setLauncherKey] = useState(0);
 	const [draftInput, setDraftInput] = useState<string | undefined>(undefined);
+	// Sent once by the next chat to mount, then cleared so a remount (a
+	// resumed conversation) never sends it again.
+	const [autoSendInput, setAutoSendInput] = useState<string | undefined>(
+		undefined,
+	);
+	const clearAutoSendInput = useCallback(() => {
+		setAutoSendInput(undefined);
+	}, []);
 	const [pendingExpandHandoff, setPendingExpandHandoff] =
 		useState<ExpandHandoff | null>(null);
 	const clearExpandHandoff = useCallback(() => {
@@ -1398,7 +1422,10 @@ export function FabricAgentLauncherProvider({ children }: PropsWithChildren) {
 		null;
 
 	const openLauncher = useCallback(
-		(context?: FabricAgentLaunchContext | null) => {
+		(
+			context?: FabricAgentLaunchContext | null,
+			options?: FabricAgentLaunchOptions,
+		) => {
 			const normalized = normalizeContext(context) ?? ambientContext;
 			// Only reset the conversation when explicit new context is provided
 			// (e.g., user clicked "Ask Fabric Agent" on a specific feature).
@@ -1407,8 +1434,10 @@ export function FabricAgentLauncherProvider({ children }: PropsWithChildren) {
 			const hasExplicitContext =
 				context !== undefined && context !== null;
 			if (hasExplicitContext) {
+				const prompt = normalized?.prompt ?? undefined;
 				setLaunchContext(normalized);
-				setDraftInput(normalized?.prompt ?? undefined);
+				setDraftInput(options?.send ? undefined : prompt);
+				setAutoSendInput(options?.send ? prompt : undefined);
 				setLauncherKey((current) => current + 1);
 			} else if (!isOpen) {
 				// Re-opening without new context: apply ambient but don't reset chat
@@ -1616,6 +1645,8 @@ export function FabricAgentLauncherProvider({ children }: PropsWithChildren) {
 					}}
 					launcherKey={launcherKey}
 					draftInput={draftInput}
+					autoSendInput={autoSendInput}
+					onAutoSendConsumed={clearAutoSendInput}
 					isMobile={isMobile}
 					onExpandHandoff={setPendingExpandHandoff}
 				/>

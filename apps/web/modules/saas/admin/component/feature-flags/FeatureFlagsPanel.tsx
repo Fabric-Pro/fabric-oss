@@ -35,8 +35,16 @@ import { Switch } from "@ui/components/switch";
 import { Textarea } from "@ui/components/textarea";
 import { useState } from "react";
 import { toast } from "sonner";
+import {
+	CleanupProposalLink,
+	CleanupProposalProjectSetting,
+} from "./CleanupProposalProject";
 import { FlagEnrolmentDisclosure } from "./FlagEnrolmentDisclosure";
 import { filterFlags } from "./flag-search";
+import {
+	featureFlagRowId,
+	NewDisabledFlagsSection,
+} from "./NewDisabledFlagsSection";
 
 const SOURCE_LABEL: Record<string, string> = {
 	override: "Set here",
@@ -182,6 +190,10 @@ export function FeatureFlagsPanel() {
 	const listQueryKey = orpc.admin.featureFlags.list.queryKey({
 		input: LIST_INPUT,
 	});
+	const refreshNewDisabled = () =>
+		queryClient.invalidateQueries({
+			queryKey: orpc.admin.featureFlags.newDisabled.key(),
+		});
 
 	const setFlag = useMutation({
 		...orpc.admin.featureFlags.set.mutationOptions(),
@@ -222,6 +234,7 @@ export function FeatureFlagsPanel() {
 						),
 					},
 			);
+			void refreshNewDisabled();
 			if (variables.key === "FEATURE_FLAG_RETENTION") {
 				void queryClient.invalidateQueries({ queryKey: listQueryKey });
 			}
@@ -265,6 +278,7 @@ export function FeatureFlagsPanel() {
 						),
 					},
 			);
+			void refreshNewDisabled();
 			if (variables.key === "FEATURE_FLAG_RETENTION") {
 				void queryClient.invalidateQueries({ queryKey: listQueryKey });
 			}
@@ -430,6 +444,7 @@ export function FeatureFlagsPanel() {
 
 	return (
 		<div className="space-y-3">
+			<NewDisabledFlagsSection onGoToControl={() => setSearchTerm("")} />
 			<form
 				key={data.retentionPolicy?.revision ?? 0}
 				className="flex flex-wrap items-end gap-3 rounded-lg border p-4"
@@ -472,6 +487,18 @@ export function FeatureFlagsPanel() {
 					deployment. Existing prompts stay available.
 				</p>
 			</form>
+			{showLifecycle && (
+				<CleanupProposalProjectSetting
+					project={data.cleanupProposalProject}
+					onSaved={(cleanupProposalProject) =>
+						queryClient.setQueryData(
+							listQueryKey,
+							(prev: FeatureFlagListResult | undefined) =>
+								prev && { ...prev, cleanupProposalProject },
+						)
+					}
+				/>
+			)}
 			<p className="text-muted-foreground text-sm">
 				Takes effect server-side within ~10 seconds. Open tabs pick up
 				the change on their next page load.
@@ -491,7 +518,9 @@ export function FeatureFlagsPanel() {
 			{visibleFlags.map((flag) => (
 				<div
 					key={flag.key}
-					className="flex flex-row items-center justify-between rounded-lg border p-4"
+					id={featureFlagRowId(flag.key)}
+					tabIndex={-1}
+					className="flex scroll-mt-24 flex-row items-center justify-between rounded-lg border p-4 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
 				>
 					<div className="flex-1 space-y-0.5">
 						<span className="font-medium text-base">
@@ -560,6 +589,17 @@ export function FeatureFlagsPanel() {
 									/>
 									Do Not Auto-Remove
 								</label>
+							)}
+						{showLifecycle &&
+							flag.lifecycle?.cleanupProposalId &&
+							data.cleanupProposalProject && (
+								<CleanupProposalLink
+									project={data.cleanupProposalProject}
+									proposalId={
+										flag.lifecycle.cleanupProposalId
+									}
+									flagLabel={flag.label}
+								/>
 							)}
 						{showLifecycle && flag.lifecycle?.cleanupDraft && (
 							<CleanupTicket

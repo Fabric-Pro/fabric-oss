@@ -6,6 +6,7 @@ export const PROPOSAL_SOURCE_LABELS: Record<string, string> = {
 	MONITORED_MEETING: "Monitored meeting",
 	LOG_MONITOR: "Log monitoring",
 	INCIDENT_CLUSTER: "Incident cluster",
+	FEATURE_FLAG_CLEANUP: "Feature flag cleanup",
 	SCOPE_DOCUMENT: "Scope document",
 	ROADMAP_RECOMMENDATION: "Recommended from project context",
 };

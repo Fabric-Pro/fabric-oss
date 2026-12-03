@@ -22,6 +22,129 @@ export async function getFeatureFlagRetentionPolicy(
 	return policy;
 }
 
+export async function getFeatureFlagCleanupProposalProjectId(): Promise<
+	string | null
+> {
+	const policy = await db.featureFlagRetentionPolicy.findUnique({
+		where: { id: "deployment" },
+		select: { cleanupProposalProjectId: true },
+	});
+	return policy?.cleanupProposalProjectId ?? null;
+}
+
+export interface FeatureFlagCleanupProjectOption {
+	id: string;
+	name: string;
+	organizationName: string | null;
+	organizationSlug: string | null;
+}
+
+const cleanupProjectSelect = {
+	id: true,
+	name: true,
+	organization: { select: { name: true, slug: true } },
+} as const;
+
+function toCleanupProjectOption(project: {
+	id: string;
+	name: string;
+	organization: { name: string; slug: string | null } | null;
+}): FeatureFlagCleanupProjectOption {
+	return {
+		id: project.id,
+		name: project.name,
+		organizationName: project.organization?.name ?? null,
+		organizationSlug: project.organization?.slug ?? null,
+	};
+}
+
+/**
+ * The configured cleanup proposals project, for the instance-admin panel.
+ * Deployment-wide on purpose: the instance admin picks one project in any
+ * organization (or a personal one) to receive the proposals.
+ */
+export async function getFeatureFlagCleanupProposalProject(): Promise<FeatureFlagCleanupProjectOption | null> {
+	const policy = await db.featureFlagRetentionPolicy.findUnique({
+		where: { id: "deployment" },
+		select: { cleanupProposalProject: { select: cleanupProjectSelect } },
+	});
+	return policy?.cleanupProposalProject
+		? toCleanupProjectOption(policy.cleanupProposalProject)
+		: null;
+}
+
+/** Instance-admin project search for the cleanup proposals project picker. */
+export async function searchFeatureFlagCleanupProjects(
+	search: string,
+	limit = 20,
+): Promise<FeatureFlagCleanupProjectOption[]> {
+	const term = search.trim();
+	const projects = await db.project.findMany({
+		where: {
+			status: { in: ["ACTIVE", "COMPLETED"] },
+			...(term
+				? {
+						OR: [
+							{ name: { contains: term, mode: "insensitive" } },
+							{
+								organization: {
+									name: {
+										contains: term,
+										mode: "insensitive",
+									},
+								},
+							},
+						],
+					}
+				: {}),
+		},
+		select: cleanupProjectSelect,
+		orderBy: { name: "asc" },
+		take: limit,
+	});
+	return projects.map(toCleanupProjectOption);
+}
+
+/** Returns false when the project does not exist. */
+export async function setFeatureFlagCleanupProposalProject(
+	projectId: string | null,
+	actorId: string,
+): Promise<boolean> {
+	return db.$transaction(async (tx) => {
+		if (
+			projectId &&
+			!(await tx.project.findUnique({
+				where: { id: projectId },
+				select: { id: true },
+			}))
+		) {
+			return false;
+		}
+		const previous = await tx.featureFlagRetentionPolicy.findUniqueOrThrow({
+			where: { id: "deployment" },
+			select: { cleanupProposalProjectId: true },
+		});
+		if (previous.cleanupProposalProjectId === projectId) {
+			return true;
+		}
+		await tx.featureFlagRetentionPolicy.update({
+			where: { id: "deployment" },
+			data: { cleanupProposalProjectId: projectId },
+		});
+		await recordAuditTx(tx, {
+			action: "featureFlag.retentionPolicyUpdated",
+			actor: { type: "user", userId: actorId },
+			resource: { type: "featureFlagRetentionPolicy", id: "deployment" },
+			metadata: {
+				previousCleanupProposalProjectId:
+					previous.cleanupProposalProjectId,
+				cleanupProposalProjectId: projectId,
+			},
+		});
+		return true;
+	});
+}
+
 export async function setFeatureFlagRetentionPolicy(
 	retentionDays: number,
 	actorId: string,

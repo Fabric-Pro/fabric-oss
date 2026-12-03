@@ -52,6 +52,7 @@ import {
 	db,
 	getDisabledOrganizationIds,
 	getEnabledOrganizationIds,
+	getFeatureDefaultsInstallGeneration,
 	getGlobalFlagOverride,
 	getLastCountedPublishingRuns,
 	getOrganizationFlagOverrideUncached,
@@ -89,9 +90,15 @@ const MAX_PROJECTS = 20_000;
  * would, for up to 10 seconds, act on the old value instead.
  */
 async function resolvePublishingSuiteGlobalUncached(): Promise<boolean> {
-	const globalOverride = await getGlobalFlagOverride(FLAG_KEY);
-	return resolveFlag(FLAG_KEY, { global: globalOverride }, process.env)
-		.enabled;
+	const [globalOverride, installGeneration] = await Promise.all([
+		getGlobalFlagOverride(FLAG_KEY),
+		getFeatureDefaultsInstallGeneration(),
+	]);
+	return resolveFlag(
+		FLAG_KEY,
+		{ global: globalOverride, installGeneration },
+		process.env,
+	).enabled;
 }
 
 /**

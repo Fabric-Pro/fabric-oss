@@ -21,6 +21,7 @@
  * person's and the organization's, with no tie to a project and no scope check.
  */
 
+import { FABRIC_DOCS_TOOL_DEFINITIONS } from "@repo/temporal/fabric-docs-tool-definitions";
 import { FABRIC_FRAME_TOOL_DEFINITIONS } from "@repo/temporal/fabric-frame-tool-definitions";
 import { FABRIC_FRAME_VERSION_TOOL_DEFINITIONS } from "@repo/temporal/fabric-frame-version-tool-definitions";
 import { isFabricChatTool } from "@repo/temporal/fabric-gateway-tools";
@@ -167,6 +168,8 @@ export const PROJECT_BOUND_HIDDEN_TOOL_NAMES: readonly string[] = [
 	...FABRIC_FRAME_VERSION_TOOL_DEFINITIONS.map((tool) => tool.name),
 	...FABRIC_PAGE_TOOL_DEFINITIONS.map((tool) => tool.name),
 	...FABRIC_PAGE_DISCOVERY_TOOL_DEFINITIONS.map((tool) => tool.name),
+	// Fabric's public product docs answer for no project; a project connection keeps to its project.
+	...FABRIC_DOCS_TOOL_DEFINITIONS.map((tool) => tool.name),
 	"fabric_list_chats",
 	"fabric_list_connected_servers",
 	"fabric_request_authority",
@@ -243,6 +246,7 @@ export function sessionMayReachProject(
  * into a read of the inviter's connected servers.
  */
 const PINNED_RUNTIME_FAMILY_TOOLS: ReadonlySet<string> = new Set([
+	...FABRIC_DOCS_TOOL_DEFINITIONS.map((tool) => tool.name),
 	...FABRIC_PAGE_DISCOVERY_TOOL_DEFINITIONS.map((tool) => tool.name),
 	...FABRIC_WORKFLOW_TOOL_DEFINITIONS.map((tool) => tool.name),
 	...FABRIC_FRAME_TOOL_DEFINITIONS.map((tool) => tool.name),

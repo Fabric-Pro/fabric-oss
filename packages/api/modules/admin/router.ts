@@ -7,8 +7,12 @@ import { listChatGptPlanHealthProcedure } from "./procedures/chatgpt-plan-health
 import { adminDeleteOrganizationProcedure } from "./procedures/delete-organization";
 import {
 	listFeatureFlagsProcedure,
+	listNewDisabledFeatureFlagsProcedure,
+	markNewFeatureFlagsReviewedProcedure,
 	resetFeatureFlagProcedure,
+	searchFeatureFlagCleanupProjectsProcedure,
 	setFeatureFlagCleanupExemptionProcedure,
+	setFeatureFlagCleanupProposalProjectProcedure,
 	setFeatureFlagProcedure,
 	setFeatureFlagRetentionPolicyProcedure,
 } from "./procedures/feature-flags";
@@ -52,6 +56,12 @@ export const adminRouter = {
 		reset: resetFeatureFlagProcedure,
 		setCleanupExemption: setFeatureFlagCleanupExemptionProcedure,
 		setRetentionPolicy: setFeatureFlagRetentionPolicyProcedure,
+		newDisabled: listNewDisabledFeatureFlagsProcedure,
+		markReviewed: markNewFeatureFlagsReviewedProcedure,
+		setCleanupProposalProject:
+			setFeatureFlagCleanupProposalProjectProcedure,
+		searchCleanupProposalProjects:
+			searchFeatureFlagCleanupProjectsProcedure,
 		// Per-organization overrides. Grouped under the same namespace as the
 		// instance-wide trio because they are two levels of one mechanism —
 		// an operator reasoning about "who has this flag" needs both.

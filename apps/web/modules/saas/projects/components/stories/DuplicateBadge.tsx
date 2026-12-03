@@ -8,7 +8,7 @@ import {
 } from "@ui/components/tooltip";
 import { CopyIcon } from "lucide-react";
 import { useTranslations } from "next-intl";
-import type { ReactNode } from "react";
+import type { DuplicateInfo } from "../../hooks/useDuplicateScan";
 
 interface DuplicateBadgeProps {
 	/** "card" matches the compact sizing on roadmap/kanban cards; "detail" is
@@ -20,7 +20,7 @@ interface DuplicateBadgeProps {
 	variant?: "duplicate" | "overlap";
 	/** Number of potential-duplicate partners this story has. */
 	count: number;
-	tooltip: ReactNode;
+	partners: DuplicateInfo["partners"];
 	onClick: () => void;
 }
 
@@ -35,10 +35,18 @@ export function DuplicateBadge({
 	size = "card",
 	variant = "duplicate",
 	count,
-	tooltip,
+	partners,
 	onClick,
 }: DuplicateBadgeProps) {
 	const t = useTranslations("projects.stories.duplicates");
+	const tTooltip = useTranslations("tooltips.stories");
+	const heading = tTooltip(
+		variant === "overlap" ? "overlappingScope" : "possibleDuplicates",
+	);
+	const hasPartners = partners.length > 0;
+	const description = hasPartners
+		? [heading, ...partners.map(({ title }) => title)].join(". ")
+		: undefined;
 	const sizing =
 		size === "detail"
 			? "px-2 py-0.5 text-[11px]"
@@ -69,7 +77,26 @@ export function DuplicateBadge({
 						{label}
 					</button>
 				</TooltipTrigger>
-				<TooltipContent>{tooltip}</TooltipContent>
+				<TooltipContent aria-label={description}>
+					{hasPartners ? (
+						<>
+							<p className="font-semibold">{heading}</p>
+							<ul className="mt-1.5 list-disc space-y-1.5 ps-4">
+								{partners.map(({ id, title }) => (
+									<li key={id} className="wrap-anywhere">
+										{title}
+									</li>
+								))}
+							</ul>
+						</>
+					) : (
+						tTooltip(
+							variant === "overlap"
+								? "reviewOverlappingScope"
+								: "reviewPossibleDuplicate",
+						)
+					)}
+				</TooltipContent>
 			</Tooltip>
 		</TooltipProvider>
 	);

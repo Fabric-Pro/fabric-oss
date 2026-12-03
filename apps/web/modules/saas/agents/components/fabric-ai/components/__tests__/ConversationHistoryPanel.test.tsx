@@ -1,6 +1,6 @@
 /**
  * Fabric Agent's conversation history as a person uses it: which conversations
- * to list, searching by title, a page at a time, and the changes a person makes
+ * to list, searching titles and messages, and the changes a person makes
  * to their own conversations. Listing, renaming, archiving and deleting go
  * through the real list hook against a stand-in for the procedures.
  */
@@ -54,7 +54,7 @@ function renderPanel(
 		defaultOptions: { queries: { retry: false } },
 	});
 	const handlers = { onSelect: vi.fn(), onDeleted: vi.fn() };
-	render(
+	const { unmount } = render(
 		<QueryClientProvider client={client}>
 			<ConversationHistoryPanel
 				organizationId="org-1"
@@ -64,7 +64,7 @@ function renderPanel(
 			/>
 		</QueryClientProvider>,
 	);
-	return handlers;
+	return { ...handlers, unmount };
 }
 
 const lastRequest = () =>
@@ -150,20 +150,23 @@ describe("which conversations are listed", () => {
 		).toBeInTheDocument();
 	});
 
-	it("searches titles once the person has stopped typing, and says so when nothing matches", async () => {
+	it("searches titles and messages once typing stops and shows the empty result", async () => {
 		renderPanel();
 		await screen.findByText("Conversation 1");
 		mocks.conversations.list.mockResolvedValue({ conversations: [] });
 
 		await userEvent.type(
 			screen.getByRole("searchbox", {
-				name: "Search conversations by title",
+				name: "Search conversation titles and messages",
 			}),
 			"plan",
 		);
 
 		await waitFor(() =>
-			expect(lastRequest()).toMatchObject({ search: "plan" }),
+			expect(lastRequest()).toMatchObject({
+				search: "plan",
+				includeMessageContent: true,
+			}),
 		);
 		expect(
 			mocks.conversations.list.mock.calls.filter(
@@ -359,9 +362,14 @@ describe("pinning a conversation", () => {
 });
 
 describe("changing a conversation", () => {
-	it("renames it", async () => {
-		mocks.conversations.update.mockResolvedValue({ id: "1" });
-		renderPanel();
+	it("keeps the renamed item and opens the same conversation after history remounts", async () => {
+		mocks.conversations.update.mockImplementationOnce(async ({ title }) => {
+			mocks.conversations.list.mockResolvedValue({
+				conversations: [item("1", { title })],
+			});
+			return { id: "1", title };
+		});
+		const beforeReload = renderPanel();
 
 		await openMenuFor("Conversation 1");
 		await userEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
@@ -382,6 +390,18 @@ describe("changing a conversation", () => {
 		);
 		expect(mocks.toast.success).toHaveBeenCalledWith(
 			"Conversation renamed",
+		);
+		await screen.findByText("Quarterly plan");
+		beforeReload.unmount();
+
+		const afterReload = renderPanel();
+		await userEvent.click(await screen.findByText("Quarterly plan"));
+		expect(afterReload.onSelect).toHaveBeenCalledWith(
+			expect.objectContaining({
+				id: "1",
+				title: "Quarterly plan",
+				lastMessage: "last of 1",
+			}),
 		);
 	});
 

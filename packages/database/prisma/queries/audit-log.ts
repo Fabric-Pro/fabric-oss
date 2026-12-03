@@ -728,6 +728,7 @@ export const AUDIT_ACTIONS = [
 	"featureFlag.reset",
 	"featureFlag.cleanupExemptionUpdated",
 	"featureFlag.retentionPolicyUpdated",
+	"featureFlag.newFlagsReviewed",
 	// The `org` pair is the per-organization override that outranks the global
 	// row: `orgUpdated` enrols or explicitly excludes one organization,
 	// `orgReset` deletes its row so it inherits again. Unlike the global pair

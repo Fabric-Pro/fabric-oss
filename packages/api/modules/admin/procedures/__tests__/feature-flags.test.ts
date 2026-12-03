@@ -19,11 +19,16 @@ const mocks = vi.hoisted(() => ({
 	getFeatureFlagRetentionState: vi.fn(),
 	getFeatureFlagRetentionPolicy: vi.fn(),
 	setFeatureFlagRetentionPolicy: vi.fn(),
+	getFeatureFlagCleanupProposalProject: vi.fn(),
+	setFeatureFlagCleanupProposalProject: vi.fn(),
+	searchFeatureFlagCleanupProjects: vi.fn(),
 	adoptInheritedFlag: vi.fn(),
 	setFeatureFlagCleanupExemption: vi.fn(),
 	setFlagOverride: vi.fn(),
 	clearFlagOverride: vi.fn(),
 	recordAuditDurable: vi.fn(),
+	getNewDisabledFeatureFlags: vi.fn(),
+	markNewFeatureFlagsReviewed: vi.fn(),
 }));
 
 // `importOriginal` lets the procedures' transitive dependencies (tenant
@@ -38,11 +43,19 @@ vi.mock("@repo/database", async (importOriginal) => {
 		getFeatureFlagRetentionState: mocks.getFeatureFlagRetentionState,
 		getFeatureFlagRetentionPolicy: mocks.getFeatureFlagRetentionPolicy,
 		setFeatureFlagRetentionPolicy: mocks.setFeatureFlagRetentionPolicy,
+		getFeatureFlagCleanupProposalProject:
+			mocks.getFeatureFlagCleanupProposalProject,
+		setFeatureFlagCleanupProposalProject:
+			mocks.setFeatureFlagCleanupProposalProject,
+		searchFeatureFlagCleanupProjects:
+			mocks.searchFeatureFlagCleanupProjects,
 		adoptInheritedFlag: mocks.adoptInheritedFlag,
 		setFeatureFlagCleanupExemption: mocks.setFeatureFlagCleanupExemption,
 		setFlagOverride: mocks.setFlagOverride,
 		clearFlagOverride: mocks.clearFlagOverride,
 		recordAuditDurable: mocks.recordAuditDurable,
+		getNewDisabledFeatureFlags: mocks.getNewDisabledFeatureFlags,
+		markNewFeatureFlagsReviewed: mocks.markNewFeatureFlagsReviewed,
 	};
 });
 
@@ -79,8 +92,11 @@ vi.mock("../../../../orpc/middleware/audit-activity-middleware", async () => ({
 
 import {
 	listFeatureFlagsProcedure,
+	listNewDisabledFeatureFlagsProcedure,
+	markNewFeatureFlagsReviewedProcedure,
 	resetFeatureFlagProcedure,
 	setFeatureFlagCleanupExemptionProcedure,
+	setFeatureFlagCleanupProposalProjectProcedure,
 	setFeatureFlagProcedure,
 	setFeatureFlagRetentionPolicyProcedure,
 } from "../feature-flags";
@@ -111,6 +127,113 @@ beforeEach(() => {
 	mocks.getFeatureFlagRetentionState.mockResolvedValue({
 		enabled: false,
 		source: "default",
+	});
+	mocks.getFeatureFlagCleanupProposalProject.mockResolvedValue(null);
+});
+
+const cleanupProject = {
+	id: "project_example",
+	name: "Example project",
+	organizationName: "Example Org",
+	organizationSlug: "example-org",
+};
+
+describe("admin.featureFlags.setCleanupProposalProject", () => {
+	it("saves an existing project and returns it", async () => {
+		mocks.setFeatureFlagCleanupProposalProject.mockResolvedValue(true);
+		mocks.getFeatureFlagCleanupProposalProject.mockResolvedValue(
+			cleanupProject,
+		);
+		await expect(
+			callHandler(setFeatureFlagCleanupProposalProjectProcedure, {
+				projectId: cleanupProject.id,
+			}),
+		).resolves.toEqual({ cleanupProposalProject: cleanupProject });
+		expect(mocks.setFeatureFlagCleanupProposalProject).toHaveBeenCalledWith(
+			cleanupProject.id,
+			admin.id,
+		);
+	});
+
+	it("rejects a project that does not exist", async () => {
+		mocks.setFeatureFlagCleanupProposalProject.mockResolvedValue(false);
+		await expect(
+			callHandler(setFeatureFlagCleanupProposalProjectProcedure, {
+				projectId: "missing",
+			}),
+		).rejects.toMatchObject({ code: "NOT_FOUND" });
+	});
+});
+
+describe("admin.featureFlags.list cleanup proposals", () => {
+	const key = "PERSONAL_MEETINGS";
+	beforeEach(() => {
+		mocks.getFeatureFlagRetentionState.mockResolvedValue({
+			enabled: true,
+			source: "override",
+		});
+		mocks.getAllFlagsDetailed.mockResolvedValue([
+			{ key, enabled: true, source: "override" },
+		]);
+	});
+
+	it("links the filed proposal and drops the copyable draft when a project is configured", async () => {
+		mocks.getFeatureFlagCleanupProposalProject.mockResolvedValue(
+			cleanupProject,
+		);
+		mocks.getFeatureFlagLifecycleStates.mockResolvedValue([
+			{
+				key,
+				enabledSince: new Date("2026-01-01"),
+				doNotAutoRemove: false,
+				cleanupPromptedAt: new Date("2026-03-03"),
+				cleanupProposalId: "proposal_example",
+				hasOrganizationOverrides: false,
+			},
+		]);
+		await expect(
+			callHandler(listFeatureFlagsProcedure, {}),
+		).resolves.toMatchObject({
+			cleanupProposalProject: cleanupProject,
+			flags: [
+				{
+					lifecycle: {
+						cleanupPrompted: true,
+						cleanupProposalId: "proposal_example",
+						cleanupDraft: null,
+					},
+				},
+			],
+		});
+	});
+
+	it("reports no proposal for a flag that is not prompted", async () => {
+		mocks.getFeatureFlagCleanupProposalProject.mockResolvedValue(
+			cleanupProject,
+		);
+		mocks.getFeatureFlagLifecycleStates.mockResolvedValue([
+			{
+				key,
+				enabledSince: new Date(),
+				doNotAutoRemove: false,
+				cleanupPromptedAt: null,
+				cleanupProposalId: null,
+				hasOrganizationOverrides: false,
+			},
+		]);
+		await expect(
+			callHandler(listFeatureFlagsProcedure, {}),
+		).resolves.toMatchObject({
+			flags: [
+				{
+					lifecycle: {
+						cleanupPrompted: false,
+						cleanupProposalId: null,
+						cleanupDraft: null,
+					},
+				},
+			],
+		});
 	});
 });
 
@@ -617,5 +740,66 @@ describe("admin.featureFlags.reset", () => {
 				}),
 			}),
 		);
+	});
+});
+
+describe("admin.featureFlags.newDisabled and markReviewed", () => {
+	const flag = {
+		key: "PERSONAL_MEETINGS",
+		label: "Personal meetings",
+		description: "Example description",
+		firstSeenAt: new Date("2026-12-01T00:00:00Z"),
+	};
+
+	it("returns the new disabled flags without changing any flag", async () => {
+		mocks.getNewDisabledFeatureFlags.mockResolvedValue([flag]);
+
+		await expect(
+			callHandler(listNewDisabledFeatureFlagsProcedure, {}),
+		).resolves.toEqual({ flags: [flag] });
+		expect(mocks.setFlagOverride).not.toHaveBeenCalled();
+		expect(mocks.clearFlagOverride).not.toHaveBeenCalled();
+	});
+
+	it("marks the given flags reviewed and records an audit entry", async () => {
+		mocks.markNewFeatureFlagsReviewed.mockResolvedValue(1);
+
+		await expect(
+			callHandler(markNewFeatureFlagsReviewedProcedure, {
+				keys: [flag.key],
+			}),
+		).resolves.toEqual({ reviewed: 1 });
+		expect(mocks.markNewFeatureFlagsReviewed).toHaveBeenCalledWith(
+			[flag.key],
+			admin.id,
+		);
+		expect(mocks.recordAuditDurable).toHaveBeenCalledWith(
+			expect.objectContaining({
+				action: "featureFlag.newFlagsReviewed",
+				actor: { type: "user", userId: admin.id },
+				metadata: { keys: [flag.key], reviewed: 1 },
+			}),
+		);
+		expect(mocks.setFlagOverride).not.toHaveBeenCalled();
+	});
+
+	it("rejects a signed-in user without platform authority", async () => {
+		mocks.getSession.mockResolvedValue({
+			session: { activeOrganizationId: "example-org" },
+			user: { id: "example-org-admin", role: "user" },
+		});
+		const context = { headers: new Headers() };
+		await expect(
+			call(listNewDisabledFeatureFlagsProcedure, {}, { context }),
+		).rejects.toMatchObject({ code: "FORBIDDEN" });
+		await expect(
+			call(
+				markNewFeatureFlagsReviewedProcedure,
+				{ keys: [flag.key] },
+				{ context },
+			),
+		).rejects.toMatchObject({ code: "FORBIDDEN" });
+		expect(mocks.getNewDisabledFeatureFlags).not.toHaveBeenCalled();
+		expect(mocks.markNewFeatureFlagsReviewed).not.toHaveBeenCalled();
 	});
 });

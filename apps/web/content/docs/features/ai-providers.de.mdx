@@ -89,28 +89,152 @@ Enterprise-Cloud-KI-Dienste:
 
 **Einstellungen → KI-Anbieter** hat zwei Tabs:
 
-- **Organisation** – die Schlüssel, mit denen die ganze Organisation arbeitet. Organisations-Admins konfigurieren sie; alle anderen sehen sie schreibgeschützt.
+- **Organisation** – die Schlüssel, mit denen die ganze Organisation arbeitet, und ihre [gemeinsamen ChatGPT-Pläne](#chatgpt-pläne-mit-der-organisation-teilen). Organisations-Admins konfigurieren sie; alle anderen sehen die Schlüssel schreibgeschützt.
 - **Persönlich** – Ihre eigenen Schlüssel und Ihr eigener ChatGPT-Plan. Jedes Mitglied kann diesen Tab verwalten.
 
-Ein persönlicher Schlüssel ist ein Fallback. Fabric verwendet ihn nur, wenn die Organisation keinen eigenen nutzbaren Schlüssel hat, und die damit erledigte Arbeit wird Ihnen berechnet. Solange das so ist, zeigt Fabric einen Hinweis, dass Ihre Arbeit in dieser Organisation über Ihren persönlichen Schlüssel läuft. Ein ChatGPT-Plan, den Sie auf dem Tab Persönlich verbinden, dient Ihrer eigenen Arbeit und hat Vorrang vor jedem Schlüssel.
+Ein persönlicher Schlüssel ist ein Fallback. Fabric verwendet ihn nur, wenn die Organisation keinen eigenen nutzbaren Schlüssel hat, und die damit erledigte Arbeit wird Ihnen berechnet. Solange das so ist, zeigt Fabric einen Hinweis, dass Ihre Arbeit in dieser Organisation über Ihren persönlichen Schlüssel läuft. Ein ChatGPT-Plan, den Sie auf dem Tab Persönlich verbinden, dient Ihrer eigenen Arbeit und hat Vorrang vor jedem Schlüssel; siehe [ChatGPT-Pläne](#chatgpt-pläne).
+
+## ChatGPT-Pläne
+
+Neben API-Schlüsseln kann Fabric KI-Arbeit über ChatGPT-Abonnements ausführen. Es gibt zwei Arten:
+
+- **Ihr eigener ChatGPT-Plan** – ein Mitglied verbindet ihn auf dem Tab **Persönlich**. Er dient der eigenen Arbeit dieses Mitglieds.
+- **Gemeinsame ChatGPT-Pläne** – Konten, die die Admins der Organisation auf dem Tab **Organisation** verbinden. Sie übernehmen Hintergrundarbeit und die Arbeit von Mitgliedern, die keinen eigenen Plan verbunden haben.
+
+ChatGPT-Pläne sind eine Organisationsfunktion, die Ihr Fabric-Administrator einschaltet. Solange sie aus ist, sind die folgenden Einstellungen ausgeblendet und nichts läuft über einen Plan.
+
+<Callout type="warning">
+Für die Nutzung eines ChatGPT-Plans gelten die Bedingungen von OpenAI für diesen Plan. Fabric entscheidet nicht, ob diese Bedingungen das Teilen eines Plans in einer Organisation erlauben; prüfen Sie sie, bevor Sie ein Konto teilen. Arbeit, die über einen API-Anbieter läuft, rechnet dieser Anbieter ab, nicht ein ChatGPT-Plan.
+</Callout>
+
+Embeddings, Dokumentsuche, Sprachausgabe und Transkription laufen immer über einen API-Anbieter. Eine Organisation, die ChatGPT-Pläne nutzt, braucht für diese Arbeit also weiterhin einen.
+
+### Voraussetzungen
+
+- **Die Fabric CLI** mit Node.js 22 oder neuer. ChatGPT erlaubt die Anmeldung nur Werkzeugen auf Ihrem eigenen Rechner, daher braucht das Verbinden einen Terminalbefehl. Die Karte ChatGPT-Plan zeigt unter **So installierst du die Fabric CLI** den genauen Befehl für Ihre Installation; mit `fabric --version` prüfen Sie, ob sie installiert ist.
+- **Ein ChatGPT-Konto** zum Verbinden. Kostenlose Pläne funktionieren, haben aber sehr kleine Limits.
+- **Die passende Rolle.** Jedes Mitglied kann seinen eigenen Plan verbinden. Nur Admins und Owner der Organisation können gemeinsame Konten verbinden und die Weiterleitung der KI-Arbeit ändern, und nur ein Owner kann die Bedingungen für gemeinsame ChatGPT-Pläne akzeptieren.
+
+### Den eigenen Plan verbinden
+
+<Steps>
+  <Step>
+    ### Tab Persönlich öffnen
+
+    Gehen Sie zu **Einstellungen → KI-Anbieter** und öffnen Sie den Tab **Persönlich**. Die Karte **ChatGPT-Plan** zeigt den auszuführenden Befehl.
+  </Step>
+
+  <Step>
+    ### Befehl ausführen
+
+    Kopieren Sie den Befehl (`fabric connect chatgpt`) und führen Sie ihn in einem Terminal aus.
+  </Step>
+
+  <Step>
+    ### In Fabric bestätigen
+
+    Fabric öffnet **ChatGPT mit Fabric verbinden**. Wählen Sie unter **Meinen Plan für meine eigene Arbeit nutzen in** die Organisationen und dann **Verbinden**.
+  </Step>
+
+  <Step>
+    ### Bei ChatGPT anmelden
+
+    Melden Sie sich im sich öffnenden Browserfenster bei ChatGPT an. Ihr Terminal bestätigt, wenn der Plan verbunden ist.
+  </Step>
+
+  <Step>
+    ### Verbindung prüfen
+
+    Zurück auf dem Tab **Persönlich** zeigt die Karte **Verbunden als** mit Ihrem ChatGPT-Konto und den Status **Aktiv**. Wählen Sie **Testen**: Ein funktionierender Plan antwortet mit **Funktioniert**, dem Modell und der Antwortzeit.
+  </Step>
+</Steps>
+
+**Meinen ChatGPT-Plan in dieser Organisation nutzen** schaltet den Plan für die aktuelle Organisation ein oder aus. Standardmäßig dient er nur Ihrer interaktiven Arbeit: Chat, Genie und die Generierung, die Sie starten. Schalten Sie **Auch für Hintergrundarbeit und Agenten nutzen** ein, damit auch Ihre Hintergrundarbeit darüber läuft, etwa geplante Berichte, tägliche Briefings und Veröffentlichungsvorschläge für Projekte, die Ihnen gehören. Diese Arbeit läuft, während Sie abwesend sind, und zählt gegen die Limits Ihres Plans.
+
+**Trennen** löscht die bei Fabric gespeicherte Anmeldung für Ihren Plan, und Ihre Arbeit geht in jeder Organisation zurück an den Anbieter der Organisation. Fabric speichert die Anmeldung verschlüsselt.
+
+### ChatGPT-Pläne mit der Organisation teilen
+
+<Steps>
+  <Step>
+    ### Bedingungen akzeptieren (Owner)
+
+    Ein Owner der Organisation öffnet **Einstellungen → KI-Modelle**, prüft **Bedingungen für gemeinsame ChatGPT-Pläne** und wählt **Bedingungen akzeptieren**. Bis dahin lassen sich gemeinsame Konten verbinden und testen, sie übernehmen aber keine Arbeit: Der Abschnitt **Gemeinsame ChatGPT-Pläne** zeigt **Diese Konten bedienen noch keine Arbeit**.
+  </Step>
+
+  <Step>
+    ### Ein gemeinsames Konto verbinden (Admin)
+
+    Führen Sie dies in einem Terminal aus, mit dem Slug Ihrer Organisation:
+
+    ```bash
+    fabric connect chatgpt --org <your-org-slug> --shared
+    ```
+
+    Bestätigen Sie die Verbindung in Fabric und melden Sie sich dann **mit dem ChatGPT-Konto der Organisation an, nicht mit Ihrem eigenen**.
+
+    Haben Sie Ihren eigenen Plan bereits verbunden, können Sie stattdessen auf Ihrer Karte ChatGPT-Plan **Organisationsweit teilen** wählen. Er ist dann in keiner Organisation mehr Ihr eigener Plan, sondern eines der gemeinsamen Konten der Organisation, ohne neue Anmeldung. Nur Sie können mit **Teilen beenden** ihn wieder persönlich machen. Teilen ist erst möglich, nachdem ein Owner die Bedingungen akzeptiert hat.
+  </Step>
+
+  <Step>
+    ### Das Konto prüfen
+
+    Gehen Sie zu **Einstellungen → KI-Anbieter**, Tab **Organisation**, Abschnitt **Gemeinsame ChatGPT-Pläne**. Jedes Konto zeigt, wer es verbunden hat, und einen Status: **Aktiv**, **Erneut verbinden** oder **Pausiert bis** zu einem Zeitpunkt, wenn sein Fenster aufgebraucht ist. Mit **Testen** senden Sie ihm eine Anfrage. **Einstellungen → KI-Modelle** zeigt, wie viele gemeinsame Konten aktiv sind.
+  </Step>
+</Steps>
+
+<Callout type="info">
+Ein erfolgreicher **Test** beweist, dass die Anmeldung funktioniert, nicht dass das Konto Arbeit übernimmt. Ist ein Konto **Aktiv**, aber nichts läuft darüber, prüfen Sie, ob ein Owner die Bedingungen akzeptiert hat.
+</Callout>
+
+Jedes gemeinsame Konto hat eigene Einstellungen:
+
+| Einstellung | Wirkung |
+|---|---|
+| **Übernimmt** | **Alles**: Mitglieder ohne eigenen Plan und Hintergrundarbeit (Standard). **Nur Hintergrund**: nur Hintergrundarbeit. **Pausiert**: nichts, bis Sie neu wählen. |
+| **Plantyp** | Der ChatGPT-Plan des Kontos. OpenAI meldet ihn nicht; setzen Sie ihn, damit die Nutzungsschätzung passt. |
+| **Jedes Mitglied darf nutzen** | Unter **Erweitert**, solange das Konto **Alles** übernimmt. Der größte Teil des Fünf-Stunden-Fensters dieses Kontos, den die eigene Arbeit eines Mitglieds nutzen darf. 100 % (Standard) heißt kein Limit pro Mitglied; darüber hinaus wechselt die Arbeit dieses Mitglieds zu den anderen gemeinsamen Konten. |
+| **Trennen** | Meldet das Konto bei OpenAI ab und entfernt es aus Fabric. |
+
+### Wie KI-Arbeit weitergeleitet wird
+
+Admins und Owner legen den Rest unter **Einstellungen → KI-Modelle** fest, im Bereich **So läuft KI-Arbeit in dieser Organisation**. Für jede Anfrage versucht Fabric der Reihe nach:
+
+1. den eigenen ChatGPT-Plan des Mitglieds, für dessen eigene Arbeit;
+2. die gemeinsamen Konten der Organisation, für Mitglieder ohne Plan und für Hintergrundarbeit;
+3. die API-Abrechnung der Organisation, wenn kein Plan die Anfrage übernehmen kann;
+4. den persönlichen Schlüssel eines Mitglieds, falls es einen freigegeben hat (siehe unten). Jedes Mitglied sieht hier nur seinen eigenen Schlüssel.
+
+Diese Einstellungen steuern, wie die gemeinsamen Pläne genutzt werden:
+
+- **Fabric darf nutzen** – wie viel vom Fünf-Stunden-Fenster jedes gemeinsamen Kontos Hintergrundarbeit nutzen darf. 100 % heißt kein Limit; alles darunter bleibt für die eigene Arbeit von Menschen frei. Die eigene Arbeit von Menschen wird dadurch nie zurückgehalten.
+- **Wenn der Plan ein gewähltes Modell nicht mehr anbietet** – das **Ersatzmodell**, mit dem Fabric es einmal erneut versucht, oder **Kein Ersatzmodell**, um mit einem Fehler anzuhalten, der einen Admin bittet, ein anderes Modell zu wählen.
+
+Diese Einstellungen entscheiden, was passiert, wenn jeder Plan aufgebraucht ist:
+
+- **Hintergrundarbeit** – **Auf Zurücksetzen warten** (Standard) oder **API-Abrechnung nutzen**.
+- **Eigene Arbeit von Menschen** – **Anhalten und Rücksetzzeit zeigen** (Standard) oder **API-Abrechnung nutzen**.
+
+**API-Abrechnung nutzen** ist nur wählbar, wenn die Organisation einen API-Anbieter für Chat und Generierung hat; ein Schlüssel **Nur Embeddings** zählt nicht.
 
 ### Wenn der ChatGPT-Plan aufgebraucht ist
 
-Wo Ihre Organisation ChatGPT-Pläne nutzt, versucht Ihre eigene Arbeit diese Quellen der Reihe nach, wie **Einstellungen → KI-Modelle** zeigt:
+**Mit API-Abrechnung nutzen.** Die Arbeit läuft über den API-Anbieter der Organisation weiter und wird von diesem Anbieter abgerechnet, es können also API-Kosten entstehen. Jeder Wechsel wird im Audit-Log festgehalten. Wechselt die eigene Arbeit von Menschen, sehen sie unter jeder Antwort einen Hinweis, dass sie der Organisation berechnet wurde.
 
-1. Ihren eigenen ChatGPT-Plan;
-2. die geteilten ChatGPT-Konten der Organisation;
-3. die API-Abrechnung der Organisation, also deren eigenen Schlüssel;
-4. Ihren persönlichen Schlüssel, falls Sie einen freigegeben haben.
+**Mit Auf Zurücksetzen warten.** Ein Hintergrundjob behält die bereits erledigten Schritte, wartet auf das früheste erwartete Zurücksetzen des Plans und versucht den aufgebrauchten Schritt dann noch einmal. Er wartet höchstens sechs Stunden, manche Jobs kürzer, etwa Veröffentlichungsvorschläge und Dokumentaktualisierungen. Ist der Plan nach der Wartezeit noch aufgebraucht oder schlägt der zweite Versuch fehl, schlägt der Job sichtbar fehl. Ohne API-Anbieter wartet alle Arbeit auf das Zurücksetzen des Fensters.
 
-Der vierte Schritt ist pro Schlüssel freiwillig. Aktivieren Sie auf dem Tab **Persönlich** bei einem Ihrer Schlüssel **Verwenden, wenn der ChatGPT-Plan aufgebraucht ist**. Sobald jeder Plan für Ihre Arbeit aufgebraucht ist, laufen Ihre Chats, der Advisor und die von Ihnen gestartete Generierung über diesen Schlüssel, statt anzuhalten, und werden Ihnen berechnet. Das gilt nur dort, wo die Organisation Ihre Arbeit sonst anhalten würde: Ihre Einstellung für die eigene Arbeit von Personen ist **Anhalten und Rücksetzzeit zeigen**, oder sie hat keinen Schlüssel für Chat und Generierung. Bei **API-Abrechnung nutzen** mit eigenem Schlüssel wird wie bisher der Schlüssel der Organisation verwendet.
+**Mit Anhalten und Rücksetzzeit zeigen.** Die eigene Arbeit von Menschen hält an, und die Meldung sagt, wann der Plan zurückgesetzt wird. Ist der eigene Plan eines Mitglieds aufgebraucht, wechselt seine Arbeit bis zum Zurücksetzen zu den gemeinsamen Konten der Organisation, und Fabric teilt ihm das mit.
+
+Die Nutzungsprozente in Fabric sind Schätzungen auf Basis der Aufrufe, die Fabric gemacht hat; OpenAI meldet die verbleibende Nutzung nicht, und Nutzung außerhalb von Fabric wird nicht gezählt. Die tatsächliche Nutzung Ihres Plans sehen Sie in ChatGPT unter **Einstellungen → Nutzung**.
+
+### Ihr persönlicher Schlüssel als letzte Stufe
+
+Ein Mitglied kann einen persönlichen Schlüssel freigeben, der seine eigene Arbeit übernimmt, sobald jeder Plan dafür aufgebraucht ist. Aktivieren Sie auf dem Tab **Persönlich** bei einem Ihrer Schlüssel **Verwenden, wenn der ChatGPT-Plan aufgebraucht ist**. Ihre Chats, Genie und die von Ihnen gestartete Generierung laufen dann über diesen Schlüssel, statt anzuhalten, und werden Ihnen berechnet. Das gilt nur dort, wo die Organisation Ihre Arbeit sonst anhalten würde: Ihre Einstellung für die eigene Arbeit von Menschen ist **Anhalten und Rücksetzzeit zeigen**, oder sie hat keinen Schlüssel für Chat und Generierung. Bei **API-Abrechnung nutzen** mit eigenem Schlüssel wird wie bisher der Schlüssel der Organisation verwendet.
 
 - Hintergrund-, geplante und Massenarbeit läuft nie über einen persönlichen Schlüssel.
 - Ein Schlüssel **Nur Embeddings** kann nicht freigegeben werden.
 - Sind mehrere Schlüssel freigegeben, wird der Standardschlüssel verwendet, sonst der zuletzt aktualisierte.
 - Eine Antwort, die Ihren Schlüssel verwendet hat, sagt das darunter, mit der Rücksetzzeit der Pläne. Hält Ihre Arbeit an, weil der Plan aufgebraucht ist, und ist kein Schlüssel freigegeben, verlinkt die Meldung auf den Tab Persönlich.
-
-KI-Modelle zeigt für diesen Schritt nur Ihren eigenen Schlüssel, nie den eines anderen Mitglieds.
 
 ## Modellpräferenzen
 

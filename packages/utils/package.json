@@ -208,6 +208,11 @@
 			"import": "./lib/direct-chat-memory-prompt.ts",
 			"default": "./lib/direct-chat-memory-prompt.ts"
 		},
+		"./feature-flag-cleanup-prompt": {
+			"types": "./lib/feature-flag-cleanup-prompt.ts",
+			"import": "./lib/feature-flag-cleanup-prompt.ts",
+			"default": "./lib/feature-flag-cleanup-prompt.ts"
+		},
 		"./recurring-error-bug-prompt": {
 			"types": "./lib/recurring-error-bug-prompt.ts",
 			"import": "./lib/recurring-error-bug-prompt.ts",

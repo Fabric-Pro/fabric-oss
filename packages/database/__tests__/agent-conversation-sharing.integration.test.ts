@@ -15,6 +15,7 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { PrismaClient } from "../prisma/generated/client";
 import {
+	countAgentConversationsForViewer,
 	getAgentConversationForViewer,
 	listAgentConversationsForViewer,
 	setAgentConversationVisibility,
@@ -24,6 +25,7 @@ import {
 	continueConversationInNewChat,
 	ParentConversationNotFoundError,
 	saveConversationTurn,
+	updateAgentConversation,
 } from "../prisma/queries/agent-conversations";
 import { hasReachableDatabaseUrl } from "./_helpers/db-availability";
 import { asRlsRole, ensureRlsTestRole } from "./_helpers/rls-role";
@@ -34,11 +36,19 @@ const IDS = {
 	me: "acshare-me",
 	ana: "acshare-ana",
 	mine: "acshare-c-mine",
+	second: "acshare-c-second",
 	anaPrivate: "acshare-c-ana-private",
 	anaShared: "acshare-c-ana-shared",
 	elsewhere: "acshare-c-elsewhere",
 };
 const AGENT = "fabric-workspace-assistant";
+const OLDER_DATE = new Date("2026-10-01T09:00:00.000Z");
+const message = (id: string, content: string) => ({
+	id,
+	role: "user" as const,
+	content,
+	timestamp: OLDER_DATE.toISOString(),
+});
 
 function client(): PrismaClient {
 	return new PrismaClient({
@@ -108,6 +118,30 @@ describe.skipIf(!hasReachableDatabaseUrl())(
 						organizationId: IDS.org,
 						agentId: AGENT,
 						title: "My session",
+						createdAt: OLDER_DATE,
+						messages: [
+							{
+								...message(
+									"mine-question",
+									"Inspect the amber lantern at 100% brightness.",
+								),
+								toolCalls: [
+									{
+										id: "tool",
+										name: "example",
+										args: {},
+										result: "Internal tool marker",
+									},
+								],
+							},
+							{
+								...message(
+									"mine-answer",
+									"The light will stay on.",
+								),
+								role: "assistant",
+							},
+						],
 					},
 					{
 						id: IDS.anaPrivate,
@@ -115,6 +149,12 @@ describe.skipIf(!hasReachableDatabaseUrl())(
 						organizationId: IDS.org,
 						agentId: AGENT,
 						title: "Ana private",
+						messages: [
+							message(
+								"private",
+								"Amber lantern kept in a private closet.",
+							),
+						],
 					},
 					{
 						id: IDS.anaShared,
@@ -123,6 +163,12 @@ describe.skipIf(!hasReachableDatabaseUrl())(
 						agentId: AGENT,
 						title: "Ana shared",
 						visibility: "ORGANIZATION",
+						messages: [
+							message(
+								"shared",
+								"Amber lantern moved to the shared shelf.",
+							),
+						],
 					},
 					{
 						id: IDS.elsewhere,
@@ -131,6 +177,12 @@ describe.skipIf(!hasReachableDatabaseUrl())(
 						agentId: AGENT,
 						title: "Ana in another organization",
 						visibility: "ORGANIZATION",
+						messages: [
+							message(
+								"elsewhere",
+								"Amber lantern moved to a different organization.",
+							),
+						],
 					},
 				],
 			});
@@ -155,6 +207,280 @@ describe.skipIf(!hasReachableDatabaseUrl())(
 		}, HOOK_TIMEOUT_MS);
 
 		describe("the queries", () => {
+			const viewer = {
+				userId: IDS.me,
+				organizationId: IDS.org,
+				agentId: AGENT,
+			};
+			const mine = { ...viewer, scope: "mine" as const };
+			const shared = { ...viewer, scope: "shared" as const };
+			const searchMine = (search: string) =>
+				listAgentConversationsForViewer({
+					...mine,
+					search,
+					includeMessageContent: true,
+					limit: 50,
+				});
+
+			it("finds title-only and earlier message-only matches in existing sessions", async () => {
+				expect((await searchMine("MY SESSION")).items).toMatchObject([
+					{ id: IDS.mine },
+				]);
+				expect((await searchMine("AMBER LANTERN")).items).toMatchObject(
+					[
+						{
+							id: IDS.mine,
+							title: "My session",
+							createdAt: OLDER_DATE,
+						},
+					],
+				);
+				for (const term of ["light will stay", "100% brightness"]) {
+					expect((await searchMine(term)).items).toMatchObject([
+						{ id: IDS.mine },
+					]);
+				}
+				for (const term of [
+					"internal tool marker",
+					"not in history",
+					"%_",
+				]) {
+					expect(await searchMine(term)).toEqual({ items: [] });
+				}
+				expect(
+					await listAgentConversationsForViewer({
+						...mine,
+						search: "amber lantern",
+						limit: 50,
+					}),
+				).toEqual({ items: [] });
+			});
+
+			it("limits content results and counts to the current organization and selected view", async () => {
+				const filter = {
+					...shared,
+					search: "amber lantern",
+					includeMessageContent: true,
+					status: "ACTIVE" as const,
+				};
+				const result = await listAgentConversationsForViewer({
+					...filter,
+					limit: 50,
+				});
+				expect(result.items).toMatchObject([
+					{ id: IDS.anaShared, isOwn: false },
+				]);
+				expect(await countAgentConversationsForViewer(filter)).toBe(1);
+				for (const term of [
+					"private closet",
+					"different organization",
+				]) {
+					const hidden = { ...filter, search: term };
+					expect(
+						await listAgentConversationsForViewer({
+							...hidden,
+							limit: 50,
+						}),
+					).toEqual({ items: [] });
+					expect(await countAgentConversationsForViewer(hidden)).toBe(
+						0,
+					);
+				}
+				expect(
+					await countAgentConversationsForViewer({
+						...filter,
+						agentId: "another-agent",
+					}),
+				).toBe(0);
+				expect(
+					await countAgentConversationsForViewer({
+						...filter,
+						status: "ARCHIVED",
+					}),
+				).toBe(0);
+			});
+
+			it("pages matching sessions in pinned order and counts matches across pages", async () => {
+				await fixtures.agentConversation.update({
+					where: { id: IDS.mine },
+					data: { pinned: true, updatedAt: OLDER_DATE },
+				});
+				await fixtures.agentConversation.create({
+					data: {
+						id: IDS.second,
+						...viewer,
+						title: "Amber lantern in the title",
+						updatedAt: OLDER_DATE,
+					},
+				});
+				const filter = {
+					...mine,
+					search: "amber lantern",
+					includeMessageContent: true,
+					limit: 1,
+				};
+				const first = await listAgentConversationsForViewer(filter);
+				expect(first.items.map((item) => item.id)).toEqual([IDS.mine]);
+				expect(first.nextCursor).toBeDefined();
+				const second = await listAgentConversationsForViewer({
+					...filter,
+					cursor: first.nextCursor,
+				});
+				expect(second.items.map((item) => item.id)).toEqual([
+					IDS.second,
+				]);
+				expect(second.nextCursor).toBeUndefined();
+				expect(await countAgentConversationsForViewer(filter)).toBe(2);
+			});
+
+			it("matches the shared Orchestrator transcript and omits owner-only turn text", async () => {
+				const replacedExecution = "acshare-replaced-execution";
+				const recoveredExecution = "acshare-recovered-execution";
+				const hiddenExecution = "acshare-hidden-execution";
+				await fixtures.agentConversation.update({
+					where: { id: IDS.anaShared },
+					data: {
+						messages: [
+							{
+								...message(
+									"draft-reply",
+									"A withdrawn draft marker.",
+								),
+								role: "assistant",
+								metadata: { executionId: replacedExecution },
+							},
+							message(
+								"unrelated-later-message",
+								"Thanks for checking.",
+							),
+						],
+						metadata: {
+							mode: "orchestrator",
+							executions: [
+								{
+									id: hiddenExecution,
+									finalResponse:
+										"The concealed shelf has two brackets.",
+								},
+							],
+						},
+					},
+				});
+				await fixtures.conversationTurn.createMany({
+					data: [
+						{
+							executionId: replacedExecution,
+							questionText: "Where is the indigo crate?",
+							responseText: "The authoritative reply.",
+						},
+						{
+							executionId: recoveredExecution,
+							responseText: "Beside the cerulean window.",
+						},
+						{
+							executionId: hiddenExecution,
+							responseText: "The concealed shelf",
+						},
+					].map((turn, index) => ({
+						...turn,
+						conversationId: IDS.anaShared,
+						organizationId: IDS.org,
+						userId: IDS.ana,
+						clientRequestKey: turn.executionId,
+						generation: index + 1,
+						status: "COMPLETED",
+						terminalAt: OLDER_DATE,
+					})),
+				});
+				const opened = await getAgentConversationForViewer({
+					...viewer,
+					id: IDS.anaShared,
+				});
+				expect(opened?.messages).toMatchObject([
+					{ content: "The authoritative reply." },
+					{ content: "Thanks for checking." },
+					{ content: "Beside the cerulean window." },
+				]);
+				const searchAsReader = (search: string) =>
+					listAgentConversationsForViewer({
+						...shared,
+						search,
+						includeMessageContent: true,
+						limit: 50,
+					});
+
+				for (const term of ["authoritative reply", "cerulean window"]) {
+					expect((await searchAsReader(term)).items).toMatchObject([
+						{ id: IDS.anaShared },
+					]);
+				}
+				for (const term of [
+					"indigo crate",
+					"withdrawn draft marker",
+					"concealed shelf",
+				]) {
+					expect(await searchAsReader(term)).toEqual({
+						items: [],
+					});
+					expect(
+						await countAgentConversationsForViewer({
+							...shared,
+							search: term,
+							includeMessageContent: true,
+						}),
+					).toBe(0);
+				}
+				for (const term of ["indigo crate", "withdrawn draft marker"]) {
+					const owned = await listAgentConversationsForViewer({
+						...shared,
+						userId: IDS.ana,
+						scope: "mine",
+						search: term,
+						includeMessageContent: true,
+						limit: 50,
+					});
+					expect(owned.items).toMatchObject([{ id: IDS.anaShared }]);
+				}
+			});
+
+			it("persists the owner's rename on the original session and refuses other owners and tenants", async () => {
+				const open = () =>
+					getAgentConversationForViewer({ ...viewer, id: IDS.mine });
+				const before = await open();
+				expect(before?.messages).toMatchObject([
+					{ id: "mine-question" },
+					{ id: "mine-answer" },
+				]);
+				const rename = {
+					id: IDS.mine,
+					userId: IDS.me,
+					organizationId: IDS.org,
+					title: "Quarterly briefing",
+				};
+				await expect(
+					updateAgentConversation({ ...rename, userId: IDS.ana }),
+				).rejects.toThrow("access denied");
+				await expect(
+					updateAgentConversation({
+						...rename,
+						organizationId: IDS.otherOrg,
+					}),
+				).rejects.toThrow("access denied");
+				expect(await open()).toMatchObject({
+					id: IDS.mine,
+					title: "My session",
+				});
+				await updateAgentConversation(rename);
+				expect(await open()).toMatchObject({
+					id: IDS.mine,
+					title: rename.title,
+					messages: before?.messages,
+				});
+				expect((await searchMine(rename.title)).items).toMatchObject([
+					{ id: IDS.mine, title: rename.title },
+				]);
+			});
+
 			it("lists the viewer's own sessions as mine and the organization's shared ones as shared", async () => {
 				const mine = await listAgentConversationsForViewer({
 					userId: IDS.me,
@@ -456,7 +782,11 @@ describe.skipIf(!hasReachableDatabaseUrl())(
 
 				expect(saved.addedMessages).toBe(2);
 				const { messages } = await storedOf(IDS.anaShared);
-				expect(Array.isArray(messages) ? messages : []).toHaveLength(2);
+				expect(messages).toMatchObject([
+					{ id: "shared" },
+					{ role: "user", content: "A question from the teammate" },
+					{ role: "assistant", content: "An answer" },
+				]);
 			});
 		});
 	},

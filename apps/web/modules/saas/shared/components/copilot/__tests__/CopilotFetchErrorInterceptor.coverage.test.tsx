@@ -225,6 +225,43 @@ describe("deliberate exclusions stay silent", () => {
 	});
 });
 
+describe("cross-project context availability", () => {
+	const availabilityUrl =
+		"/api/agents/fabric-ai/cross-project-context?search=&offset=0";
+	const disabled = { error: "Not found", code: "FEATURE_DISABLED" };
+
+	it("returns the disabled GET response intact without a toast", async () => {
+		const response = Response.json(disabled, { status: 404 });
+		window.fetch = vi.fn(async () => response);
+		render(<CopilotFetchErrorInterceptor />);
+
+		const delivered = await window.fetch(availabilityUrl);
+
+		expect(delivered).toBe(response);
+		expect(delivered.status).toBe(404);
+		expect(await delivered.json()).toEqual(disabled);
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(toast.error).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		["GET", availabilityUrl, 404, { error: "Missing endpoint" }],
+		["GET", availabilityUrl, 500, { error: "Server error" }],
+		["POST", availabilityUrl, 404, disabled],
+		["GET", "/api/agents/fabric-ai/stream", 404, disabled],
+	])(
+		"still surfaces %s %s returning %i",
+		async (method, url, status, body) => {
+			window.fetch = vi.fn(async () => Response.json(body, { status }));
+			render(<CopilotFetchErrorInterceptor />);
+
+			await window.fetch(url, { method });
+
+			await waitFor(() => expect(toast.error).toHaveBeenCalledOnce());
+		},
+	);
+});
+
 describe("an expired approval is handled by its caller", () => {
 	const approveUrl = "/api/agents/fabric-ai/orchestrator-temporal/approve";
 	const staleApproval = {

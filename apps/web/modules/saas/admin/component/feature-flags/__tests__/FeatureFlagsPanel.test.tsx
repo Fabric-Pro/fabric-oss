@@ -81,6 +81,11 @@ vi.mock("@saas/shared/components/ConfirmationAlertProvider", () => ({
 // mock deliberately models only the three instance-wide procedures. What the
 // panel owns is WHETHER the child is mounted, which the stub answers exactly;
 // what the child renders has its own test file.
+vi.mock("../NewDisabledFlagsSection", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../NewDisabledFlagsSection")>()),
+	NewDisabledFlagsSection: () => null,
+}));
+
 vi.mock("../FlagEnrolmentDisclosure", () => ({
 	FlagEnrolmentDisclosure: ({ flagKey }: { flagKey: string }) => (
 		<span data-testid="flag-enrolment">{flagKey}</span>
@@ -108,6 +113,9 @@ vi.mock("@shared/lib/orpc-query-utils", () => ({
 	orpc: {
 		admin: {
 			featureFlags: {
+				newDisabled: {
+					key: () => [["admin", "featureFlags", "newDisabled"], {}],
+				},
 				setRetentionPolicy: {
 					mutationOptions: () => ({ mutationFn: policyMutate }),
 				},
@@ -143,6 +151,15 @@ vi.mock("@shared/lib/orpc-query-utils", () => ({
 				},
 				setCleanupExemption: {
 					mutationOptions: () => ({ mutationFn: vi.fn() }),
+				},
+				setCleanupProposalProject: {
+					mutationOptions: () => ({ mutationFn: vi.fn() }),
+				},
+				searchCleanupProposalProjects: {
+					queryOptions: () => ({
+						queryKey: ["cleanup-proposal-projects"],
+						queryFn: async () => ({ projects: [] }),
+					}),
 				},
 			},
 		},
@@ -276,6 +293,48 @@ describe("FeatureFlagsPanel", () => {
 			confirmedSince: since,
 			confirmedPolicyRevision: 3,
 		});
+	});
+
+	it("links a filed cleanup proposal in the configured project's inbox", async () => {
+		listQueryFn = async () => ({
+			cleanupProposalProject: {
+				id: "project_example",
+				name: "Example project",
+				organizationName: "Example Org",
+				organizationSlug: "example-org",
+			},
+			flags: [
+				flagRow({
+					key: "FEATURE_FLAG_RETENTION",
+					label: "Feature flag retention",
+					enabled: true,
+				}),
+				flagRow({
+					lifecycle: {
+						doNotAutoRemove: false,
+						exemptByDesign: false,
+						cleanupPrompted: true,
+						cleanupDraft: null,
+						cleanupProposalId: "proposal_example",
+					},
+				}),
+			],
+		});
+		renderPanel();
+
+		const link = await screen.findByRole("link", {
+			name: /Cleanup proposal in review/,
+		});
+		expect(link).toHaveAttribute(
+			"href",
+			"/app/example-org/projects/project_example?tab=stories&proposal=proposal_example",
+		);
+		expect(
+			screen.getByText("Example project (Example Org)"),
+		).toBeInTheDocument();
+		expect(
+			screen.queryByText("Prepare cleanup ticket"),
+		).not.toBeInTheDocument();
 	});
 
 	it("refreshes cleanup controls after changing the retention rollout flag", async () => {

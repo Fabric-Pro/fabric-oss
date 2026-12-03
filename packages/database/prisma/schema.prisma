@@ -2635,6 +2635,7 @@ model Project {
   recurringErrorLastScanAt          DateTime?
   recurringErrorLastScanError       String?
   recurringErrorSignatures          RecurringErrorSignature[]
+  featureFlagCleanupPolicies        FeatureFlagRetentionPolicy[]
   billingModel                      ProjectBillingModel                  @default(FIXED_BID)
   /// Time entries must carry start and stop times. Adds to the organization's
   /// requirement; it cannot lift it.
@@ -8647,6 +8648,10 @@ enum PendingBacklogProposalSource {
   // A BUG consolidating several open bug reports the recurring-error scan
   // found to describe the same problem.
   INCIDENT_CLUSTER
+  // A proposal to remove a deployment-wide feature flag the retention check
+  // marked due for cleanup. One per flag per eligibility interval through
+  // `FeatureFlagLifecycle.cleanupProposalId`.
+  FEATURE_FLAG_CLEANUP
 }
 
 enum PendingBacklogProposalStatus {
@@ -23691,20 +23696,53 @@ model FeatureFlagLifecycle {
   doNotAutoRemove    Boolean   @default(false)
   exemptionClearedAt DateTime?
   cleanupPromptedAt  DateTime?
+  /// The PendingBacklogProposal filed for the current cleanup prompt.
+  cleanupProposalId  String?
 
   @@map("feature_flag_lifecycle")
+}
+
+/// Registry keys this installation has seen. The first sync records a
+/// baseline; keys added after it are introduced by an upgrade and surface to
+/// administrators while they stay disabled and unreviewed.
+/// RLS-exempt like FeatureFlagOverride because this table has no tenant owner.
+model FeatureFlagInventory {
+  key                     String    @id
+  firstSeenAt             DateTime  @default(now())
+  introducedAfterBaseline Boolean   @default(false)
+  reviewedAt              DateTime?
+  /// user.id of the instance admin who reviewed this flag.
+  reviewedBy              String?
+
+  @@map("feature_flag_inventory")
 }
 
 /// Deployment-wide operator policy. CHECK constraints restrict id and retentionDays.
 /// RLS-exempt like FeatureFlagOverride because this table has no tenant owner.
 model FeatureFlagRetentionPolicy {
-  id            String   @id @default("deployment")
-  retentionDays Int      @default(60)
-  revision      Int      @default(0)
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  id                       String   @id @default("deployment")
+  retentionDays            Int      @default(60)
+  revision                 Int      @default(0)
+  createdAt                DateTime @default(now())
+  updatedAt                DateTime @updatedAt
+  /// Project whose Proposal Inbox receives flag cleanup proposals; none filed when NULL.
+  cleanupProposalProjectId String?
+  cleanupProposalProject   Project? @relation(fields: [cleanupProposalProjectId], references: [id], onDelete: SetNull)
 
   @@map("feature_flag_retention_policy")
+}
+
+/// Feature-defaults generation this deployment was first initialized at.
+/// Generation 0 marks a deployment that predates mature defaults; a fresh
+/// installation stamps the release's generation on first flag read. Never
+/// rewritten afterwards, so upgrades keep the defaults the deployment started
+/// with. RLS-exempt singleton like FeatureFlagRetentionPolicy.
+model FeatureDefaultsInstallation {
+  id         String   @id @default("deployment")
+  generation Int
+  createdAt  DateTime @default(now())
+
+  @@map("feature_defaults_installation")
 }
 
 /// Per-organization override of a registry feature flag. Sits ABOVE

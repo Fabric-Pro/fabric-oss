@@ -42,7 +42,7 @@ function emptyCopy(
 	if (search) {
 		return {
 			title: `No conversations match "${search}"`,
-			hint: "Search looks at titles only.",
+			hint: "Try a different word or phrase.",
 		};
 	}
 	switch (view) {
@@ -71,8 +71,8 @@ function emptyCopy(
 /**
  * Fabric Agent's conversation history, one list wherever it is shown (the full
  * page and the drawer): the viewer's own conversations, those shared with the
- * organization, and the viewer's archived ones, searchable by title, a page at
- * a time. A change to a conversation (rename, share, archive, restore, delete)
+ * organization, and the viewer's archived ones, searchable by title or message
+ * text. A change to a conversation (rename, share, archive, restore, delete)
  * is made here and refreshes every list; opening one is left to whoever shows
  * the panel, which knows what opening means there.
  */
@@ -180,8 +180,9 @@ export function ConversationHistoryPanel({
 				<SearchInput
 					value={searchText}
 					onChange={(event) => setSearchText(event.target.value)}
-					placeholder="Search by title"
-					aria-label="Search conversations by title"
+					placeholder="Search titles and messages"
+					aria-label="Search conversation titles and messages"
+					maxLength={100}
 					className="h-8 text-sm"
 				/>
 			</div>

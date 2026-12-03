@@ -2028,6 +2028,13 @@ export const AUDIT_ACTIONS: AuditActionEntry[] = [
 			"An instance administrator changed the deployment-wide feature flag retention period.",
 	},
 	{
+		key: "featureFlag.newFlagsReviewed",
+		categoryId: "admin",
+		labelKey: "settings.auditLog.actions.featureFlag.newFlagsReviewed",
+		description:
+			"An instance administrator acknowledged feature flags that an upgrade added in the off state. Their state did not change.",
+	},
+	{
 		key: "featureFlag.orgUpdated",
 		categoryId: "admin",
 		labelKey: "settings.auditLog.actions.featureFlag.orgUpdated",

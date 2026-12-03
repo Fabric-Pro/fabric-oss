@@ -1,4 +1,8 @@
-import { globalSearchProcedure } from "./procedures/global-search";
+import {
+	globalSearchProcedure,
+	resolveRecentSearchLocationsProcedure,
+} from "./procedures/global-search";
+import { searchProjectContentProcedure } from "./procedures/search-content";
 import {
 	checkSettingsDestinationProcedure,
 	listSearchableSettingsProcedure,
@@ -1023,6 +1027,8 @@ import { restoreVersionProcedure } from "./procedures/versions/restore-version";
 
 export const projectsRouter = {
 	globalSearch: globalSearchProcedure,
+	resolveRecentSearchLocations: resolveRecentSearchLocationsProcedure,
+	searchContent: searchProjectContentProcedure,
 	listSearchableSettings: listSearchableSettingsProcedure,
 	searchSettings: searchSettingsProcedure,
 	checkSettingsDestination: checkSettingsDestinationProcedure,

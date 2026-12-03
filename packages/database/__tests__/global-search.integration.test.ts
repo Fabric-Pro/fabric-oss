@@ -14,7 +14,11 @@ vi.mock("../prisma/client", async (original) => ({
 	},
 }));
 
-import { searchRoadmapItems } from "../prisma/queries/projects/global-search";
+import {
+	countHiddenRoadmapItems,
+	findAccessibleRecent,
+	searchRoadmapItems,
+} from "../prisma/queries/projects/global-search";
 
 describe.skipIf(process.env.RUN_DB_INTEGRATION !== "1")(
 	"global project search against Postgres",
@@ -38,12 +42,16 @@ describe.skipIf(process.env.RUN_DB_INTEGRATION !== "1")(
 			await client.query(`
 				CREATE TEMP TABLE organization (id text, "deletedAt" timestamp);
 				CREATE TEMP TABLE project (id text, name text, "organizationId" text, "userId" text,
-					"deletedAt" timestamp, status text, "initiativesEnabled" boolean);
+					"deletedAt" timestamp, status text, "initiativesEnabled" boolean,
+					"projectTabConfig" jsonb);
+				CREATE TEMP TABLE project_user_preference ("projectId" text, "userId" text,
+					"projectTabPrefs" jsonb);
 				CREATE TEMP TABLE project_member (id text, "projectId" text, "userId" text,
 					role text, "acceptedAt" timestamp, "expiresAt" timestamp);
 				CREATE TEMP TABLE member (id text, "organizationId" text, "userId" text, role text);
 				CREATE TEMP TABLE user_story (id text, "projectId" text, title text, identifier text,
-					kind text, "externalId" text, "externalUrl" text, description text);
+					kind text, "externalId" text, "externalUrl" text, description text,
+					"draftingStage" text DEFAULT 'DRAFT');
 
 				INSERT INTO organization VALUES ('org', NULL), ('foreign-org', NULL), ('deleted-org', NOW());
 				INSERT INTO member VALUES ('org-reader', 'org', 'reader', 'admin'),
@@ -83,6 +91,21 @@ describe.skipIf(process.env.RUN_DB_INTEGRATION !== "1")(
 				INSERT INTO user_story
 					SELECT id, id, 'Search design', '42', 'FEATURE', NULL, NULL, NULL
 					FROM project WHERE id IN ('unshared', 'trash', 'draft', 'foreign', 'deactivated');
+				INSERT INTO user_story VALUES
+					('closed', 'mine', 'Zebra search design', '16', 'FEATURE', NULL, NULL, NULL, 'CLOSED');
+				-- Projects whose Roadmap tab the reader cannot see: hidden by the
+				-- admin override, or by the reader's own preferences.
+				INSERT INTO project VALUES
+					('admin-hidden', 'Admin hidden roadmap', 'org', 'reader', NULL, 'ACTIVE', true,
+						'{"overrides":{"stories":false}}'),
+					('pref-hidden', 'Personally hidden roadmap', 'org', 'reader', NULL, 'ACTIVE', true, NULL);
+				INSERT INTO project_user_preference VALUES
+					('pref-hidden', 'reader', '{"hidden":["stories"]}'),
+					('mine', 'reader', '{"hidden":["documents"]}');
+				INSERT INTO user_story VALUES
+					('admin-hidden-item', 'admin-hidden', 'Search design', '17', 'FEATURE', NULL, NULL, NULL),
+					('admin-hidden-closed', 'admin-hidden', 'Search design', '18', 'FEATURE', NULL, NULL, NULL, 'CLOSED'),
+					('pref-hidden-item', 'pref-hidden', 'Search design', '19', 'FEATURE', NULL, NULL, NULL);
 			`);
 		});
 
@@ -104,10 +127,55 @@ describe.skipIf(process.env.RUN_DB_INTEGRATION !== "1")(
 					projectName: "Current project",
 					title: "Imported card",
 					identifier: "11",
+					hidden: false,
 					ticketNumber: "42",
 				});
 			},
 		);
+
+		it("hides closed matches until asked, then lists them first", async () => {
+			const query = "Search design";
+			const visible = await searchRoadmapItems({ ...input, query });
+			expect(visible.map(({ id }) => id)).not.toContain("closed");
+			const hiddenCount = await countHiddenRoadmapItems({
+				...input,
+				query,
+			});
+			expect(hiddenCount).toBe(1);
+			const included = await searchRoadmapItems({
+				...input,
+				query,
+				includeHidden: true,
+			});
+			expect(included[0]).toMatchObject({ id: "closed", hidden: true });
+		});
+
+		it("leaves out work items and hidden counts of projects whose Roadmap tab is hidden", async () => {
+			const query = "Search design";
+			const hits = await searchRoadmapItems({
+				...input,
+				query,
+				includeHidden: true,
+			});
+			const projects = hits.map(({ projectId }) => projectId);
+			expect(projects).not.toContain("admin-hidden");
+			expect(projects).not.toContain("pref-hidden");
+			// Hiding another tab leaves the project's work items in place.
+			expect(projects).toContain("mine");
+			// The closed match in the admin-hidden project is not counted.
+			expect(await countHiddenRoadmapItems({ ...input, query })).toBe(1);
+		});
+
+		it("limits matches to the scoped project", async () => {
+			const hits = await searchRoadmapItems({
+				...input,
+				query: "Search design",
+				scopeProjectId: "mine",
+			});
+			expect(hits.map(({ id }) => id)).toEqual([
+				"other-project-title-match",
+			]);
+		});
 
 		it("ranks project context first, then title relevance over body matches", async () => {
 			const hits = await searchRoadmapItems({
@@ -157,6 +225,54 @@ describe.skipIf(process.env.RUN_DB_INTEGRATION !== "1")(
 				const hits = await searchRoadmapItems({ ...input, query });
 				expect(hits.map(({ id }) => id)).toEqual(["literal"]);
 			}
+		});
+
+		it("keeps only recent projects and work items the caller can still open", async () => {
+			const recent = await findAccessibleRecent({
+				organizationId: "org",
+				userId: "reader",
+				projectIds: [
+					"current",
+					"mine",
+					"unshared",
+					"trash",
+					"draft",
+					"foreign",
+				],
+				storyIds: [
+					"imported",
+					"legacy",
+					"initiative",
+					"unshared",
+					"foreign",
+				],
+			});
+			expect(recent.projects.map(({ id }) => id).sort()).toEqual([
+				"current",
+				"mine",
+			]);
+			expect(recent.stories.map(({ id }) => id).sort()).toEqual([
+				"imported",
+				"legacy",
+			]);
+			// A work item on a hidden Roadmap tab no longer resolves.
+			const hiddenRoadmap = await findAccessibleRecent({
+				organizationId: "org",
+				userId: "reader",
+				projectIds: [],
+				storyIds: ["admin-hidden-item", "pref-hidden-item", "legacy"],
+			});
+			expect(hiddenRoadmap.stories.map(({ id }) => id)).toEqual([
+				"legacy",
+			]);
+			const guest = await findAccessibleRecent({
+				organizationId: "org",
+				userId: "guest",
+				projectIds: ["current", "mine"],
+				storyIds: ["imported", "legacy"],
+			});
+			expect(guest.projects.map(({ id }) => id)).toEqual(["current"]);
+			expect(guest.stories.map(({ id }) => id)).toEqual(["imported"]);
 		});
 	},
 );

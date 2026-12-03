@@ -20,7 +20,7 @@ interface UseConversationListOptions {
 	organizationId: string | null | undefined;
 	agentId: string;
 	view: ConversationView;
-	/** The title to look for; empty for every conversation. */
+	/** Text to find in a title or message. */
 	search: string;
 	enabled?: boolean;
 }
@@ -57,7 +57,7 @@ export function useConversationList({
 				status,
 				scope,
 				limit: PAGE_SIZE,
-				...(term ? { search: term } : {}),
+				...(term ? { search: term, includeMessageContent: true } : {}),
 				...(pageParam ? { cursor: pageParam } : {}),
 			};
 			return conversationListPageOf(

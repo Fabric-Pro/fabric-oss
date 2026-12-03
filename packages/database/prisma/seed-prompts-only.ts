@@ -94,6 +94,10 @@ import {
 	RECURRING_ERROR_BUG_PROMPT_AGENT_KEY,
 } from "@repo/utils/recurring-error-bug-prompt";
 import {
+	FEATURE_FLAG_CLEANUP_FALLBACK_BODY,
+	FEATURE_FLAG_CLEANUP_PROMPT_AGENT_KEY,
+} from "@repo/utils/feature-flag-cleanup-prompt";
+import {
 	REPORT_PARAMETER_DEFAULTS_FALLBACK_BODY,
 	REPORT_PARAMETER_DEFAULTS_PROMPT_AGENT_KEY,
 } from "@repo/utils/report-parameter-defaults-prompt";
@@ -557,6 +561,15 @@ const PROMPT_DOCUMENT_TYPE_BINDINGS: Record<string, SeedBindingSpec> = {
 		documentTypes: ["GENERAL"],
 		storyKind: null as null,
 		targetKey: RECURRING_ERROR_BUG_PROMPT_AGENT_KEY,
+	},
+	// feature_flag_cleanup_reviewer: the cleanup proposal the feature-flag
+	// retention check files for a flag due for removal. GENERAL + null: one
+	// prompt per tenant. Repository usage is fenced as untrusted data
+	// code-side, so an override cannot drop that.
+	[FEATURE_FLAG_CLEANUP_PROMPT_AGENT_KEY]: {
+		documentTypes: ["GENERAL"],
+		storyKind: null as null,
+		targetKey: FEATURE_FLAG_CLEANUP_PROMPT_AGENT_KEY,
 	},
 	// report_sample_preview: the sample a report template shows before it has
 	// a successful run. Dedicated agent key, GENERAL + null: one prompt per
@@ -7447,6 +7460,29 @@ Rules:
 		structuredFormat: "JSON" as const,
 		isPublic: true,
 		content: RECURRING_ERROR_BUG_FALLBACK_BODY,
+	},
+	{
+		// feature_flag_cleanup_reviewer: the cleanup proposal the feature-flag
+		// retention check files in the Proposal Inbox for a flag due for
+		// removal.
+		//
+		// The body lives in @repo/utils (FEATURE_FLAG_CLEANUP_FALLBACK_BODY) so
+		// this seed and the activity share ONE definition.
+		//
+		// INSERT-ONLY: once this seeds, changing the text does nothing on an
+		// environment that already ran the seed. Ship wording changes as an
+		// explicit UPDATE migration.
+		key: FEATURE_FLAG_CLEANUP_PROMPT_AGENT_KEY,
+		name: "Feature Flag Cleanup Proposal",
+		description:
+			"Writes the proposal Fabric files when a deployment-wide feature flag has been on past its retention period: the flag, the files that use it, removal steps and dead code to remove.",
+		category: "bug-lifecycle",
+		tags: ["feature-flags", "cleanup", "ai-generation"],
+		format: "HANDLEBARS" as const,
+		promptType: "STRUCTURED" as const,
+		structuredFormat: "JSON" as const,
+		isPublic: true,
+		content: FEATURE_FLAG_CLEANUP_FALLBACK_BODY,
 	},
 	{
 		// report_sample_preview: the sample a report template shows, labelled

@@ -102,28 +102,152 @@ For delegating repository coding tasks and viewing the live embedded Fabric Agen
 
 **Settings → AI Providers** has two tabs:
 
-- **Organization** — the keys the whole organization runs on. Organization admins configure them; everyone else sees them read-only.
+- **Organization** — the keys the whole organization runs on, and its [shared ChatGPT plans](#share-chatgpt-plans-with-your-organization). Organization admins configure them; everyone else sees the keys read-only.
 - **Personal** — your own keys, and your own ChatGPT plan. Every member can manage this tab.
 
-A personal key is a fallback. Fabric uses it only when the organization has no usable key of its own, and the work it serves is billed to you. While that is the case, Fabric shows a notice saying your work in that organization runs on your personal key. A ChatGPT plan you connect on the Personal tab serves your own work and takes precedence over any key.
+A personal key is a fallback. Fabric uses it only when the organization has no usable key of its own, and the work it serves is billed to you. While that is the case, Fabric shows a notice saying your work in that organization runs on your personal key. A ChatGPT plan you connect on the Personal tab serves your own work and takes precedence over any key; see [ChatGPT Plans](#chatgpt-plans).
 
-### When the ChatGPT plan is spent
+## ChatGPT Plans
 
-Where your organization uses ChatGPT plans, your own work tries these in order, as **Settings → AI Models** shows:
+Besides API keys, Fabric can run AI work on ChatGPT subscriptions. There are two kinds:
 
-1. your own ChatGPT plan;
-2. the organization's shared ChatGPT accounts;
-3. organization API billing, the organization's own key;
-4. your personal key, if you opted one in.
+- **Your own ChatGPT plan** — a member connects it on the **Personal** tab. It serves that member's own work.
+- **Shared ChatGPT plans** — accounts the organization's admins connect on the **Organization** tab. They serve background work and members who have not connected a plan of their own.
 
-The fourth step is opt-in, per key. On the **Personal** tab, turn on **Use when the ChatGPT plan is spent** on one of your keys. Once every plan serving your work is spent, your chats, the Advisor and the generation you start run on that key instead of stopping, billed to you. It applies only where the organization would otherwise stop your work: its setting for people's own work is **Stop and show the reset time**, or it has no key for chat and generation. Under **Use API billing** with a key of its own, the organization's key is used as before.
+ChatGPT plans are an organization feature that your Fabric administrator turns on. While it is off, the settings below are hidden and nothing runs on a plan.
+
+<Callout type="warning">
+Your use of a ChatGPT plan is governed by OpenAI's terms for that plan. Fabric does not decide whether those terms allow a plan to be shared across an organization; check them before you share an account. Work that runs on an API provider is billed by that provider, not to a ChatGPT plan.
+</Callout>
+
+Embeddings, document search, text-to-speech and transcription always run on an API provider, so an organization that uses ChatGPT plans still needs one for that work.
+
+### Before You Start
+
+- **The Fabric CLI**, with Node.js 22 or later. ChatGPT lets only tools on your own computer sign in, so connecting takes one terminal command. The ChatGPT plan card shows the exact command for your deployment under **How to install the Fabric CLI**; run `fabric --version` to check that it is installed.
+- **A ChatGPT account** to connect. Free plans work, but their limits are very small.
+- **The right role.** Any member can connect their own plan. Only organization admins and owners can connect shared accounts and change how AI work is routed, and only an organization owner can accept the terms for sharing ChatGPT plans.
+
+### Connect Your Own Plan
+
+<Steps>
+  <Step>
+    ### Open the Personal tab
+
+    Go to **Settings → AI Providers** and open the **Personal** tab. The **ChatGPT plan** card shows the command to run.
+  </Step>
+
+  <Step>
+    ### Run the command
+
+    Copy the command (`fabric connect chatgpt`) and run it in a terminal.
+  </Step>
+
+  <Step>
+    ### Approve in Fabric
+
+    Fabric opens **Connect ChatGPT to Fabric**. Under **Use my plan for my own work in**, choose the organizations, then select **Connect**.
+  </Step>
+
+  <Step>
+    ### Sign in to ChatGPT
+
+    Sign in to ChatGPT in the browser window that opens. Your terminal confirms when the plan is connected.
+  </Step>
+
+  <Step>
+    ### Check the connection
+
+    Back on the **Personal** tab, the card reads **Connected as** with your ChatGPT account and the status **Active**. Select **Test**: a working plan answers **Works**, with the model and the response time.
+  </Step>
+</Steps>
+
+**Use my ChatGPT plan in this organization** turns the plan on or off for the organization you are in. By default it serves only your interactive work: chat, Genie, and the generation you start. Turn on **Also use it for background work and agents** to run your background work there too, such as scheduled reports, daily briefs and publishing suggestions for projects you own. That work runs while you are away and counts against your plan's limits.
+
+**Disconnect** deletes Fabric's stored sign-in for your plan, and your work goes back to the organization's provider in every organization. Fabric stores the sign-in encrypted.
+
+### Share ChatGPT Plans With Your Organization
+
+<Steps>
+  <Step>
+    ### Accept the terms (owner)
+
+    An organization owner opens **Settings → AI Models**, reviews **Terms for sharing ChatGPT plans** and selects **Accept terms**. Until then, shared accounts can be connected and tested, but they serve no work: the **Shared ChatGPT plans** section says **These accounts aren't serving any work yet**.
+  </Step>
+
+  <Step>
+    ### Connect a shared account (admin)
+
+    Run this in a terminal, with your organization's slug:
+
+    ```bash
+    fabric connect chatgpt --org <your-org-slug> --shared
+    ```
+
+    Approve the connection in Fabric, then sign in with **the organization's ChatGPT account, not your own**.
+
+    If you have already connected your own plan, you can instead select **Share organization-wide** on your ChatGPT plan card. It stops being your own plan in every organization and becomes one of the organization's shared accounts, with no new sign-in. Only you can select **Stop sharing** to make it personal again. Sharing is available only after an owner has accepted the terms.
+  </Step>
+
+  <Step>
+    ### Check the account
+
+    Go to **Settings → AI Providers**, **Organization** tab, section **Shared ChatGPT plans**. Each account shows who connected it and a status: **Active**, **Needs reconnect**, or **Cooling until** a time when its window is spent. Select **Test** to send it one request. **Settings → AI Models** shows how many shared accounts are active.
+  </Step>
+</Steps>
+
+<Callout type="info">
+A passing **Test** proves that the sign-in works, not that the account serves work. If an account is **Active** but nothing runs on it, check that an owner has accepted the terms.
+</Callout>
+
+Each shared account has its own controls:
+
+| Control | What it does |
+|---|---|
+| **Serves** | **Everything**: members without their own plan, and background work (the default). **Background only**: background work only. **Paused**: nothing until you choose again. |
+| **Plan type** | The account's ChatGPT plan. OpenAI does not report it, so set it to size the usage estimate. |
+| **Each member may use** | Under **Advanced**, while the account serves **Everything**. The most of this account's five-hour window one member's own work may use. 100% (the default) means no per-member limit; past it, that member's work moves to the other shared accounts. |
+| **Disconnect** | Signs the account out at OpenAI and removes it from Fabric. |
+
+### How AI Work Is Routed
+
+Admins and owners set the rest on **Settings → AI Models**, under **How AI work runs in this organization**. For each request Fabric tries, in order:
+
+1. the member's own ChatGPT plan, for that member's own work;
+2. the organization's shared accounts, for members without a plan and for background work;
+3. organization API billing, when no plan can serve the request;
+4. a member's own personal key, if they opted one in (see below). Each member sees only their own key here.
+
+These settings control how the shared plans are used:
+
+- **Allow Fabric to use** — how much of each shared account's five-hour window background work may use. 100% means no limit; anything less is kept free for people's own work. People's own work is never held back by it.
+- **If the plan stops serving a chosen model** — the **Fallback model** Fabric retries once on, or **No fallback** to stop with an error that asks an admin to choose another model.
+
+These settings decide what happens when every plan is spent:
+
+- **Background work** — **Wait for reset** (the default) or **Use API billing**.
+- **People's own work** — **Stop and show the reset time** (the default) or **Use API billing**.
+
+**Use API billing** can be chosen only when the organization has an API provider for chat and generation; an **Embeddings only** key does not count.
+
+### When the ChatGPT Plan Is Spent
+
+**With Use API billing.** The work continues on the organization's API provider and is billed by that provider, so it can incur API charges. Each switch is recorded in the audit log. When people's own work switches, they see a note under each reply saying it was billed to the organization.
+
+**With Wait for reset.** A background job keeps the steps it has already finished and waits for the earliest expected plan reset, then tries the spent step once more. It waits at most six hours, and some jobs wait less, such as publishing suggestions and document refreshes. If the plan is still spent after the wait, or the retry fails, the job fails and says so. Without an API provider, all work waits for the window to reset.
+
+**With Stop and show the reset time.** People's own work stops, and the message says when the plan resets. If a member's own plan is spent, their work moves to the organization's shared accounts until their plan resets, and Fabric tells them so.
+
+Fabric's usage percentages are estimates based on the calls Fabric made; OpenAI does not report remaining usage, and use outside Fabric is not counted. Your plan's real usage is in ChatGPT under **Settings → Usage**.
+
+### Your Personal Key as a Last Resort
+
+A member can opt one personal key in to carry their own work once every plan serving it is spent. On the **Personal** tab, turn on **Use when the ChatGPT plan is spent** on one of your keys. Your chats, Genie and the generation you start then run on that key instead of stopping, billed to you. It applies only where the organization would otherwise stop your work: its setting for people's own work is **Stop and show the reset time**, or it has no key for chat and generation. Under **Use API billing** with a key of its own, the organization's key is used as before.
 
 - Background, scheduled and bulk work never runs on a personal key.
 - An **Embeddings only** key cannot be opted in.
 - With several keys opted in, the Default key is used, otherwise the most recently updated one.
 - A reply that used your key says so under it, with the plans' reset time. When your work stops because the plan is spent and no key is opted in, the message links to the Personal tab.
-
-AI Models shows only your own key for this step, never another member's.
 
 ## Model Preferences
 

@@ -3,17 +3,23 @@ import {
 	adoptInheritedFlag,
 	canAdoptInheritedFlag,
 	clearFlagOverride,
+	getFeatureFlagCleanupProposalProject,
 	getFeatureFlagRetentionPolicy,
 	getAllFlagsDetailed,
 	getFeatureFlagLifecycleStates,
 	getFeatureFlagRetentionState,
+	getNewDisabledFeatureFlags,
 	isFeatureFlagCleanupExemptByDesign,
+	markNewFeatureFlagsReviewed,
 	recordAuditDurable,
+	searchFeatureFlagCleanupProjects,
 	setFeatureFlagCleanupExemption,
+	setFeatureFlagCleanupProposalProject,
 	setFlagOverride,
 	setFeatureFlagRetentionPolicy,
 } from "@repo/database";
 import {
+	FEATURE_FLAG_KEYS,
 	FEATURE_FLAG_REGISTRY,
 	type FeatureFlagKey,
 	isFeatureFlagKey,
@@ -49,6 +55,51 @@ export const setFeatureFlagRetentionPolicyProcedure = adminProcedure
 		markCuratedAuditWritten();
 		return policy;
 	});
+
+/**
+ * AUTHORIZATION: instance admins only. The project receives cleanup proposals
+ * for deployment-wide flags, so it may be in any organization.
+ */
+export const setFeatureFlagCleanupProposalProjectProcedure = adminProcedure
+	.use(requirePermission(Permissions.ORG_SETTINGS_EDIT))
+	.meta({ auditActivity: "never" })
+	.route({
+		method: "PUT",
+		path: "/admin/feature-flag-retention-policy/cleanup-proposal-project",
+		tags: ["Admin"],
+		summary: "Set the project that receives feature flag cleanup proposals",
+	})
+	.input(z.object({ projectId: z.string().min(1).nullable() }))
+	.handler(async ({ input, context: { user } }) => {
+		const saved = await setFeatureFlagCleanupProposalProject(
+			input.projectId,
+			user.id,
+		);
+		if (!saved) {
+			throw new ORPCError("NOT_FOUND", {
+				message: "Project not found.",
+			});
+		}
+		markCuratedAuditWritten();
+		return {
+			cleanupProposalProject:
+				await getFeatureFlagCleanupProposalProject(),
+		};
+	});
+
+/** AUTHORIZATION: instance admins only; lists projects across the deployment. */
+export const searchFeatureFlagCleanupProjectsProcedure = adminProcedure
+	.use(requirePermission(Permissions.ORG_SETTINGS_READ))
+	.route({
+		method: "GET",
+		path: "/admin/feature-flag-retention-policy/cleanup-proposal-projects",
+		tags: ["Admin"],
+		summary: "Search projects for feature flag cleanup proposals",
+	})
+	.input(z.object({ search: z.string().max(200).default("") }))
+	.handler(async ({ input }) => ({
+		projects: await searchFeatureFlagCleanupProjects(input.search),
+	}));
 
 function cleanupTicketDraft(
 	key: FeatureFlagKey,
@@ -88,11 +139,13 @@ export const listFeatureFlagsProcedure = adminProcedure
 	})
 	.input(z.object({}))
 	.handler(async () => {
-		const [resolved, retention, retentionPolicy] = await Promise.all([
-			getAllFlagsDetailed(),
-			getFeatureFlagRetentionState().catch(() => null),
-			getFeatureFlagRetentionPolicy(),
-		]);
+		const [resolved, retention, retentionPolicy, cleanupProposalProject] =
+			await Promise.all([
+				getAllFlagsDetailed(),
+				getFeatureFlagRetentionState().catch(() => null),
+				getFeatureFlagRetentionPolicy(),
+				getFeatureFlagCleanupProposalProject(),
+			]);
 		const trackingEnabled = retention?.enabled ?? false;
 		const lifecycle = new Map(
 			trackingEnabled
@@ -105,6 +158,7 @@ export const listFeatureFlagsProcedure = adminProcedure
 
 		return {
 			retentionPolicy,
+			cleanupProposalProject,
 			// Resolved values (`enabled`, `source`) must win over registry
 			// metadata: registry fields are spread first so a future
 			// registry field accidentally named `enabled` or `source` can
@@ -119,14 +173,20 @@ export const listFeatureFlagsProcedure = adminProcedure
 				const exemptByDesign = isFeatureFlagCleanupExemptByDesign(
 					flag.key,
 				);
-				const cleanupDraft =
+				const prompted = Boolean(
 					!exemptByDesign &&
-					flag.source === "override" &&
-					flag.enabled &&
-					managed?.enabledSince &&
-					!managed.doNotAutoRemove &&
-					!managed.hasOrganizationOverrides &&
-					managed.cleanupPromptedAt
+						flag.source === "override" &&
+						flag.enabled &&
+						managed?.enabledSince &&
+						!managed.doNotAutoRemove &&
+						!managed.hasOrganizationOverrides &&
+						managed.cleanupPromptedAt,
+				);
+				const cleanupProposalId = prompted
+					? (managed?.cleanupProposalId ?? null)
+					: null;
+				const cleanupDraft =
+					prompted && !cleanupProposalProject
 						? cleanupTicketDraft(
 								flag.key,
 								retentionPolicy.retentionDays,
@@ -143,7 +203,9 @@ export const listFeatureFlagsProcedure = adminProcedure
 								doNotAutoRemove:
 									managed?.doNotAutoRemove ?? false,
 								exemptByDesign,
+								cleanupPrompted: prompted,
 								cleanupDraft,
+								cleanupProposalId,
 							}
 						: null,
 				};
@@ -412,4 +474,60 @@ export const setFeatureFlagCleanupExemptionProcedure = adminProcedure
 		await setFeatureFlagCleanupExemption(input.key, input.exempt, user.id);
 		markCuratedAuditWritten();
 		return { doNotAutoRemove: input.exempt };
+	});
+
+/**
+ * Flags an upgrade added that are still off and unreviewed. Reading never
+ * changes a flag's state; it only records registry keys the installation has
+ * not seen before.
+ *
+ * AUTHORIZATION: instance admin only (adminProcedure).
+ */
+export const listNewDisabledFeatureFlagsProcedure = adminProcedure
+	.use(requirePermission(Permissions.ORG_SETTINGS_READ))
+	.route({
+		method: "GET",
+		path: "/admin/feature-flags/new-disabled",
+		tags: ["Admin"],
+		summary: "List new disabled feature flags",
+		description:
+			"List feature flags added by an upgrade that are still disabled and not yet reviewed.",
+	})
+	.input(z.object({}))
+	.handler(async () => ({ flags: await getNewDisabledFeatureFlags() }));
+
+/** AUTHORIZATION: instance admin only. Marks flags reviewed for the installation. */
+export const markNewFeatureFlagsReviewedProcedure = adminProcedure
+	.use(requirePermission(Permissions.ORG_SETTINGS_EDIT))
+	.meta({ auditActivity: "never" })
+	.route({
+		method: "POST",
+		path: "/admin/feature-flags/new-disabled/review",
+		tags: ["Admin"],
+		summary: "Mark new feature flags as reviewed",
+	})
+	.input(
+		z.object({
+			keys: z
+				.array(
+					z.custom<FeatureFlagKey>(
+						(value) =>
+							typeof value === "string" &&
+							isFeatureFlagKey(value),
+						{ message: "Unknown feature flag" },
+					),
+				)
+				.min(1)
+				.max(FEATURE_FLAG_KEYS.length),
+		}),
+	)
+	.handler(async ({ input, context: { user } }) => {
+		const reviewed = await markNewFeatureFlagsReviewed(input.keys, user.id);
+		await recordAuditDurable({
+			action: "featureFlag.newFlagsReviewed",
+			actor: { type: "user", userId: user.id },
+			resource: { type: "featureFlag", id: "new-disabled" },
+			metadata: { keys: input.keys, reviewed },
+		});
+		return { reviewed };
 	});

@@ -511,6 +511,19 @@ export function CopilotFetchErrorInterceptor() {
 					) {
 						return response;
 					}
+					// The project picker treats this response as unavailable and hides itself.
+					const method =
+						init?.method ??
+						(input instanceof Request ? input.method : "GET");
+					if (
+						response.status === 404 &&
+						body?.code === "FEATURE_DISABLED" &&
+						method.toUpperCase() === "GET" &&
+						new URL(url, window.location.origin).pathname ===
+							"/api/agents/fabric-ai/cross-project-context"
+					) {
+						return response;
+					}
 					// A spent plan is not rate limiting: retrying sooner
 					// cannot help, so it never arms the backoff below.
 					if (isChatGptPlanSpentCode(body?.code)) {

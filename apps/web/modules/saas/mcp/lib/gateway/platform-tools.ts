@@ -56,6 +56,7 @@ import {
 	type InstructionFileKind,
 	validateRelativePath,
 } from "@repo/instructions";
+import { FABRIC_DOCS_TOOL_DEFINITIONS } from "@repo/temporal/fabric-docs-tool-definitions";
 import { FABRIC_WORKSPACE_TOOL_DEFINITIONS } from "@repo/temporal/fabric-gateway-tools";
 import { FABRIC_PAGE_DISCOVERY_TOOL_DEFINITIONS } from "@repo/temporal/fabric-page-discovery-tool-definitions";
 import { pageMayDeclareTool } from "@repo/temporal/fabric-page-tool-definitions";
@@ -159,6 +160,7 @@ import { createContextQualityTools } from "./tools/context-quality-tools";
 import { createContextSelectionTools } from "./tools/context-selection-tools";
 import { CROSS_PROJECT_DRAFT_TOOLS } from "./tools/cross-project-draft-tools";
 import { createDashboardPilotTools } from "./tools/dashboard-pilot-tools";
+import { handleSearchDocs } from "./tools/docs-search-tools";
 import { createFrameTools } from "./tools/frame-tools";
 import { createFrameVersionTools } from "./tools/frame-version-tools";
 import { createImplementationCandidateTools } from "./tools/implementation-candidate-tools";
@@ -262,6 +264,10 @@ const PAGE_DISCOVERY_TOOLS = toolFamily(
 		],
 	]),
 );
+const DOCS_TOOLS = toolFamily(
+	FABRIC_DOCS_TOOL_DEFINITIONS,
+	new Map([["fabric_search_docs", handleSearchDocs]]),
+);
 const MEMORY_WRITE_TOOLS = createMemoryWriteTools({
 	resolveGatewayProjectWriteAccessWithHost,
 });
@@ -297,6 +303,7 @@ export const PLATFORM_TOOL_DEFINITIONS: GatewayToolDefinition[] = [
 	...CONTEXT_QUALITY_TOOLS.definitions,
 	...AGENT_RESULT_QUALITY_TOOLS.definitions,
 	...PAGE_DISCOVERY_TOOLS.definitions,
+	...DOCS_TOOLS.definitions,
 	// ── Identity ──
 	{
 		name: "fabric_get_identity",
@@ -1883,6 +1890,7 @@ export const TOOL_SCOPES: Record<string, ToolScope> = {
 	...CONTEXT_QUALITY_TOOLS.scopes,
 	...AGENT_RESULT_QUALITY_TOOLS.scopes,
 	...PAGE_DISCOVERY_TOOLS.scopes,
+	...DOCS_TOOLS.scopes,
 	...WORKFLOW_TOOLS.scopes,
 	...AGENT_RUN_TOOLS.scopes,
 	...CONTEXT_SELECTION_TOOLS.scopes,
@@ -1940,6 +1948,7 @@ const FAMILY_HANDLERS: ReadonlyMap<string, PlatformToolHandler> = new Map([
 	...CONTEXT_QUALITY_TOOLS.handlers,
 	...AGENT_RESULT_QUALITY_TOOLS.handlers,
 	...PAGE_DISCOVERY_TOOLS.handlers,
+	...DOCS_TOOLS.handlers,
 	...WORKFLOW_TOOLS.handlers,
 	...AGENT_RUN_TOOLS.handlers,
 	...CONTEXT_SELECTION_TOOLS.handlers,

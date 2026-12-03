@@ -230,6 +230,7 @@ const SOURCES = [
 	resolve(process.cwd(), GATEWAY_DIRECTORY, "tools/page-comment-tools.ts"),
 	resolve(process.cwd(), GATEWAY_DIRECTORY, "tools/page-ask-tool.ts"),
 	resolve(process.cwd(), GATEWAY_DIRECTORY, "tools/report-tools.ts"),
+	resolve(process.cwd(), GATEWAY_DIRECTORY, "tools/docs-search-tools.ts"),
 ];
 
 /** Resolves what the caller may *do*. */
@@ -367,6 +368,10 @@ const WRITE_EXEMPT = new Map<string, string>([
 
 /** Reads that consult nothing, each with the reason. */
 const READ_EXEMPT = new Map<string, string>([
+	[
+		"handleSearchDocs",
+		"reads only Fabric's public product docs, compiled into the build; no organization, project or user data",
+	],
 	[
 		"handleGetIdentity",
 		"reports the session's own identity; there is no other subject",

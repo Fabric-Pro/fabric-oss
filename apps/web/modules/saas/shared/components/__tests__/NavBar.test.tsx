@@ -158,6 +158,14 @@ vi.mock("@saas/shared/components/icons/PuzzleIcon", () => ({
 	PuzzleIcon: () => null,
 }));
 
+vi.mock("@saas/admin/component/feature-flags/NewFeatureFlagsBadge", () => ({
+	NewFeatureFlagsBadge: ({
+		children,
+	}: {
+		children: (badge: null) => ReactNode;
+	}) => children(null),
+}));
+
 vi.mock("@saas/shared/components/icons/RobotIcon", () => ({
 	RobotIcon: () => null,
 }));
@@ -205,12 +213,21 @@ vi.mock("next/link", () => ({
 		children,
 		href,
 		"aria-label": ariaLabel,
+		className,
+		"data-onboarding-target": onboardingTarget,
 	}: {
 		children: ReactNode;
 		href: string;
 		"aria-label"?: string;
+		className?: string;
+		"data-onboarding-target"?: string;
 	}) => (
-		<a href={href} aria-label={ariaLabel}>
+		<a
+			href={href}
+			aria-label={ariaLabel}
+			className={className}
+			data-onboarding-target={onboardingTarget}
+		>
 			{children}
 		</a>
 	),
@@ -749,6 +766,43 @@ describe("NavBar — where the pointer's badge sits", () => {
 });
 
 // #1694 — quick-access project shortcuts beneath the Projects item.
+describe("NavBar — project creation beside the Projects item", () => {
+	function setupMember() {
+		sessionMock.mockReturnValue({
+			user: { id: "u-1", email: "member@example.test", role: "user" },
+		});
+		orgContextMock.mockReturnValue({
+			basePath: "/app/org-1",
+			isOrgContext: true,
+			organizationId: "org-1",
+		});
+		guestMock.mockReturnValue(false);
+		getOnboardingState.mockResolvedValue(makeOnboardingStateData());
+	}
+
+	it("puts the create control on the Projects row and drops the standalone New", async () => {
+		setupMember();
+
+		renderNavBar();
+
+		const creates = await screen.findAllByRole("link", {
+			name: "projects.newProject",
+		});
+		for (const create of creates) {
+			expect(create).toHaveAttribute("href", "/app/org-1/projects/new");
+			expect(create).toHaveAttribute("data-onboarding-target", "nav-new");
+			expect(create.className).toContain("bg-[var(--mkt-red)]");
+			expect(create.className).toContain("border-[var(--mkt-red)]");
+			expect(create.className).toContain("focus-visible:ring-2");
+			const row = create.parentElement;
+			expect(
+				row?.querySelector('[data-onboarding-target="nav-projects"]'),
+			).not.toBeNull();
+		}
+		expect(screen.queryByText("New")).toBeNull();
+	});
+});
+
 describe("NavBar — project shortcuts sub-nav", () => {
 	function setupMember() {
 		sessionMock.mockReturnValue({
@@ -1037,7 +1091,9 @@ describe("NavBar — fullscreen edge handle and shared rail state", () => {
 		expect(screen.getByTestId("probe-is-rail-expanded")).toHaveTextContent(
 			"true",
 		);
-		expect(screen.getByText("New")).toBeInTheDocument();
+		expect(
+			screen.getAllByRole("link", { name: "projects.newProject" }).length,
+		).toBeGreaterThan(0);
 		expect(
 			screen.getByRole("button", { name: "Collapse sidebar" }),
 		).toBeInTheDocument();

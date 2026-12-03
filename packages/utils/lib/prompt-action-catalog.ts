@@ -34,6 +34,7 @@ import {
 } from "./completion-claim-prompts";
 import { DIRECT_CHAT_MEMORY_PROMPT_AGENT_KEY } from "./direct-chat-memory-prompt";
 import { documentTypeShortLabel } from "./document-type-catalog";
+import { FEATURE_FLAG_CLEANUP_PROMPT_AGENT_KEY } from "./feature-flag-cleanup-prompt";
 import { LIVING_MEMORY_DECISIONS_PROMPT_AGENT_KEY } from "./living-memory-decisions-prompt";
 import { ORCHESTRATOR_MEMORY_PROMPT_AGENT_KEY } from "./orchestrator-memory-prompt";
 import { PAGE_ASK_PROMPT_AGENT_KEY } from "./page-ask-prompt";
@@ -548,6 +549,15 @@ export const PROMPT_AGENT_TARGETS: readonly PromptAgentTarget[] = [
 		// code-side, so it cannot be edited to follow what a log line says.
 		key: RECURRING_ERROR_BUG_PROMPT_AGENT_KEY,
 		label: "Recurring error — bug report",
+		featureType: "QUALITY",
+		actions: nonStage("GENERAL"),
+	},
+	{
+		// The cleanup proposal the feature-flag retention check files for a
+		// flag due for removal. Repository usage is fenced as untrusted data
+		// code-side, so an edit cannot make it follow what the code says.
+		key: FEATURE_FLAG_CLEANUP_PROMPT_AGENT_KEY,
+		label: "Feature flag — cleanup proposal",
 		featureType: "QUALITY",
 		actions: nonStage("GENERAL"),
 	},

@@ -203,13 +203,25 @@ function fieldsOf(conversation: AgentConversationListForViewer) {
 export function listItemOf(
 	conversation: AgentConversationListForViewer,
 ): z.infer<typeof ConversationListItemSchema> {
+	const fields = fieldsOf(conversation);
 	const messages = messagesOf(conversation.messages);
+	const orchestrator = fields.metadata?.mode === "orchestrator";
+	// A shared Orchestrator reply may be replaced by its durable turn when
+	// opened. The list has only the raw messages and cannot preview that reply.
+	const previewMessages = conversation.isOwn
+		? messages
+		: messages.filter(
+				(message) =>
+					message.role === "user" ||
+					(message.role === "assistant" &&
+						(!orchestrator || !message.metadata?.executionId)),
+			);
 	return {
-		...fieldsOf(conversation),
+		...fields,
 		messageCount: Array.isArray(conversation.messages)
 			? conversation.messages.length
 			: 0,
-		lastMessage: lastMessagePreview(messages),
+		lastMessage: lastMessagePreview(previewMessages),
 	};
 }
 

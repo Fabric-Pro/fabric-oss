@@ -144,6 +144,7 @@ vi.mock("@repo/database", async () => {
 		// against a leftover mock.
 		getGlobalFlagOverride: (...a: unknown[]) =>
 			mockGetGlobalFlagOverride(...a),
+		getFeatureDefaultsInstallGeneration: async () => 0,
 		getEnabledOrganizationIds: (...a: unknown[]) =>
 			mockGetEnabledOrgIds(...a),
 		getDisabledOrganizationIds: (...a: unknown[]) =>

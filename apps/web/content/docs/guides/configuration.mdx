@@ -91,6 +91,10 @@ Track usage with your preferred analytics platform:
 
 If you're running a self-hosted instance, you'll need to configure your database, storage, and other infrastructure components. Detailed setup instructions are available in the [project repository](https://github.com/fabric-ai/fabric-portal).
 
+### New feature flags after an upgrade
+
+When an upgrade adds feature flags that are off on your instance, the admin **Feature Flags** console lists them under **New since your last upgrade**, and the **Admin** navigation entry shows how many are waiting. Each entry shows the flag's name and description and links to its control. The list does not change any flag: new flags stay off until an administrator enables them. Choose **Mark as reviewed** to remove the listed flags for every administrator. The first time an instance runs a version with this list, Fabric records its current flags as known and lists none of them.
+
 ### Feature flag cleanup
 
 Instance administrators can enable **Feature flag retention** in the admin **Feature Flags** console. Self-hosted instances can also set `FABRIC_FEATURE_FLAG_RETENTION=true`.
@@ -103,11 +107,13 @@ Use **Do Not Auto-Remove** to suppress a flag's cleanup prompt. Clearing the exe
 
 A flag that supports organization settings can produce a cleanup draft when its deployment-wide override qualifies. Fabric suppresses the draft while any organization has an explicit override for that flag. Review organization settings again before removing a flag or its code.
 
-Choose **Prepare cleanup ticket** and copy the draft into your team's tracker. Review the flag and its associated code before filing the ticket. The console asks you to confirm before turning off an override that has been on for the configured period. This includes clearing a long-lived organization override when the inherited value is off.
+Under **Cleanup proposals project**, search for and choose the project that receives cleanup proposals. When the daily check marks a flag due for cleanup, an AI review searches that project's connected repositories for the flag and files one proposal in the project's **Proposal Inbox**. The proposal names the flag and the files that use it, lists removal steps, and reminds you to remove or archive the code paths that only ran while the flag was off. When repository search is unavailable, the proposal says so. A flag gets one proposal per enabled interval: later checks do not file it again. The console shows **Cleanup proposal in review** with a link to the proposal. Fabric never removes a flag or its code automatically and never sends a proposal to your PM tool; a reviewer decides in the inbox.
+
+Without a cleanup proposals project, choose **Prepare cleanup ticket** and copy the draft into your team's tracker. Review the flag and its associated code before filing the ticket. The console asks you to confirm before turning off an override that has been on for the configured period. This includes clearing a long-lived organization override when the inherited value is off.
 
 Environment and default values have no recorded enable interval. Before choosing **Adopt current value**, verify that the web app and each serving worker agree on the flag's inherited value. Select the confirmation checkbox to attest to your worker check. The audit records your attestation. Adoption records that same value as a deployment-wide database override and starts observation at adoption. Future environment changes then sit below that override. Adoption preserves organization overrides and rejects a concurrent operator override. Resetting the deployment override ends its known interval and returns the flag to inheritance. The Living Documents refresh sweep emergency brake keeps its deployment-controlled environment source.
 
-Cleanup drafting, retention settings, adoption and manual exemptions use the session-authenticated instance-admin API. Public API keys, the public SDK, Fabric CLI, and MCP cannot change these deployment-wide operator controls.
+Cleanup drafting, the cleanup proposals project, retention settings, adoption and manual exemptions use the session-authenticated instance-admin API. Public API keys, the public SDK, Fabric CLI, and MCP cannot change these deployment-wide operator controls.
 
 ---
 

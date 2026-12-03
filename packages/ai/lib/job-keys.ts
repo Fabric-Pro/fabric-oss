@@ -166,6 +166,8 @@ export const AI_JOB_TYPES = [
 	"security-scan",
 	/** Scheduled recurring-error scan drafting bug reports from error groups. */
 	"recurring-error-scan",
+	/** Daily feature-flag retention check reviewing a flag due for cleanup. */
+	"feature-flag-cleanup-review",
 	/** Weave reader agents (Thread, Spindle, Weft, Warp). */
 	"weave-reader",
 	/** Living Documents scheduled auto-refresh. */

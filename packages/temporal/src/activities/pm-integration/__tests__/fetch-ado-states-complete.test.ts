@@ -116,4 +116,33 @@ describe("fetchAdoWorkItemStates.complete", () => {
 		expect(res.complete).toBe(true);
 		expect(story.fetchPMItemsByIds).not.toHaveBeenCalled();
 	});
+
+	const adoInput = { ...baseInput, pmTool: "azure-devops" };
+
+	it("stops without retry when Azure DevOps rejects a disabled Entra identity", async () => {
+		story.getWorkItemsByIdsFromPM.mockRejectedValue(
+			new Error(
+				'Error retrieving work items batch: {"message":"According to Microsoft Entra, your Identity 00000000-0000-0000-0000-000000000000 is currently Disabled within the following Microsoft Entra tenant: 00000000-0000-0000-0000-000000000001.","typeName":"Microsoft.TeamFoundation.Framework.Server.AadUserStateException"}',
+			),
+		);
+		const { fetchAdoWorkItemStates } = await import("../pm-state-poll");
+		await expect(fetchAdoWorkItemStates(adoInput)).rejects.toMatchObject({
+			type: "AdoCredentialRejected",
+			nonRetryable: true,
+			message: expect.stringContaining(
+				"Reconnect the Azure DevOps integration",
+			),
+		});
+		expect(story.getWorkItemsByIdsFromPM).toHaveBeenCalledTimes(1);
+	});
+
+	it("keeps a transient batch failure as an incomplete fetch", async () => {
+		story.getWorkItemsByIdsFromPM.mockRejectedValue(
+			new Error("socket hang up"),
+		);
+		const { fetchAdoWorkItemStates } = await import("../pm-state-poll");
+		const res = await fetchAdoWorkItemStates(adoInput);
+		expect(res.complete).toBe(false);
+		expect(res.failedIds).toEqual(["1", "2", "3"]);
+	});
 });

@@ -1,6 +1,8 @@
 ---
 title: KI-Chat
 description: Konversationelle KI-Oberfläche mit Dokumentenkontext, Tool-Integration und mehreren Reasoning-Modi.
+audience: Organisationsmitglieder, die Genie verwenden
+owner: Platform team
 ---
 
 Der KI-Chat ist die primäre Möglichkeit, mit Fabrics KI-Fähigkeiten zu interagieren. Er unterstützt Echtzeit-Streaming, Dokument-Uploads für Kontext, MCP-Tool-Ausführung und mehrere Reasoning-Tiefen.
@@ -41,7 +43,7 @@ Konfigurieren Sie Modellpräferenzen pro Aufgabentyp unter **Einstellungen → K
   <Step>
     ### KI-Chat öffnen
 
-    Klicken Sie in der linken Seitenleiste auf **Chat**, um die KI-Chat-Oberfläche zu öffnen.
+    Wählen Sie in der linken Seitenleiste **Genie**, um den KI-Chat zu öffnen.
   </Step>
 
   <Step>
@@ -109,17 +111,21 @@ Während eines Gesprächs kann die KI MCP-Tools aufrufen, um Aufgaben zu erledig
 - Einige Tools benötigen **Bestätigung** vor der Ausführung
 - Ergebnisse werden in die Antwort der KI integriert
 
+### Fragen zu Fabric
+
+Fragen Sie den Agenten, wie Sie Fabric selbst verwenden, zum Beispiel „Wie füge ich Mitglieder hinzu?“. Er durchsucht diese öffentliche Dokumentation und verlinkt den verwendeten Abschnitt. Diese Suche liest nur die öffentliche Dokumentation, nie Ihre Projekte, und gibt die aktuell veröffentlichte Fassung wieder.
+
 ## Gesprächsverwaltung
 
 ### Verlauf
 
-Vergangene Gespräche stehen unter **History**: in der Seitenleiste der Vollseite und im Fabric-Agent-Drawer hinter der Schaltfläche **Conversation history** in dessen Kopfzeile. Beide zeigen dieselbe Liste.
+Öffnen Sie auf der Genie-Seite **History** in der Seitenleiste. Wählen Sie im Genie-Drawer **Conversation history** in der Kopfzeile. Beide Ansichten zeigen dieselbe Liste.
 
 - **Mine**, **Shared with your organization** und **Archived** wechseln, welche Gespräche aufgelistet werden.
-- Die **Suche** durchsucht Titel. Sie durchsucht nicht, was in einem Gespräch gesagt wurde.
+- Die **Suche** findet Wörter oder Wortgruppen in Titeln und Nachrichten der Gespräche in der ausgewählten Ansicht.
 - **Load more** lädt die nächste Seite, wenn die Liste lang ist. Lässt sich eine Seite nicht laden, bleiben die bereits angezeigten Gespräche stehen, und **Try again** lädt sie erneut.
 - Ein Gespräch **anheften** (**Pin**), damit es oben in Ihrer Liste bleibt. Die Schaltfläche behält ihren Namen und zeigt, ob das Gespräch angeheftet ist.
-- **Rename** ändert den Titel, den Fabric erzeugt hat.
+- Öffnen Sie das Menü **More actions** eines eigenen Gesprächs und wählen Sie **Rename**. Geben Sie einen Namen ein und wählen Sie erneut **Rename**, um ihn zu speichern. Der neue Name erscheint im Verlauf und öffnet dasselbe Gespräch.
 - **Archive** räumt ein Gespräch aus dem Weg. Öffnen Sie **Archived** und wählen Sie **Restore**, um es zurückzuholen. **Delete** entfernt es endgültig und fragt vorher nach.
 
 Ein geöffnetes Gespräch läuft wieder auf der Engine, auf der es entstanden ist, Direct oder Orchestrator. Im Drawer setzt sich ein wieder geöffnetes Gespräch mit dem Kontext der Seite fort, auf der Sie jetzt sind, nicht der Seite, auf der es begann; ein Hinweis darüber sagt das. Solange noch eine Antwort geschrieben wird, behält der Drawer den aktuellen Chat und öffnet keinen anderen. Ist ein Gespräch nicht mehr vorhanden, sagt der Drawer das; lässt es sich nur nicht laden, sagt er das stattdessen und bietet **Try again** an.
@@ -168,13 +174,7 @@ Die KI kann während eines Gesprächs Workflows vorschlagen und ausführen:
 
 ## Mandantenfähige Unterstützung
 
-Der KI-Chat funktioniert sowohl in persönlichen als auch in Organisationskontexten:
-
-- **Persönlich** (`/app/nexus`) — Ihre privaten Gespräche
-- **Organisation** (`/app/{org}/nexus`) — Organisationsbereichsbezogene Gespräche
-- Jeder Kontext hat einen separaten Gesprächsverlauf
-- KI-Modellpräferenzen werden pro Kontext aufgelöst (persönlich oder auf Organisationsebene)
-- Dokument-Uploads sind nach Kontext isoliert
+Genie führt für jede Organisation einen eigenen Verlauf. Unter **Mine** sehen Sie die Gespräche, die Sie in der aktuellen Organisation begonnen haben. Diese Gespräche bleiben privat, solange Sie sie nicht für die Organisation freigeben.
 
 ---
 

@@ -46,6 +46,10 @@ import {
 	resolvePmServerKey,
 	resolvePmSource,
 } from "../pm-source";
+import {
+	adoCredentialRejectedFailure,
+	isAdoCredentialRejected,
+} from "./ado-credential-rejected";
 import { resolveExternalPmTarget } from "./external-pm-target";
 import {
 	type NormalizedPmState,
@@ -765,6 +769,9 @@ async function fetchViaAdoBatch(
 				)
 			) {
 				throw err;
+			}
+			if (isAdoCredentialRejected(err)) {
+				throw adoCredentialRejectedFailure(err);
 			}
 			// Any other throw (transient / auth / strict-malformed) → this chunk is
 			// transient, NOT deletion.

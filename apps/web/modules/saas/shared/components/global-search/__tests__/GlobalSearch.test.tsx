@@ -5,6 +5,7 @@ import {
 	render,
 	screen,
 	waitFor,
+	within,
 } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -16,19 +17,39 @@ import {
 const mocks = vi.hoisted(() => ({
 	push: vi.fn(),
 	globalSearch: vi.fn(),
+	searchContent: vi.fn(),
 	projectSettings: vi.fn(),
+	resolveRecent: vi.fn(),
+	openLauncher: vi.fn(),
+	launcher: null as null | {
+		openLauncher: (...args: unknown[]) => void;
+		ambientContext: { projectId: string } | null;
+	},
 	pathname: "/app/example/projects/current/stories/story",
+	startTimer: vi.fn(),
+	logTime: vi.fn(),
+	recordVisit: vi.fn(),
+	organizationId: "org" as string | null,
 }));
 
 const projectSettings = {
 	sections: [{ id: "members", label: "Members", description: "Team access" }],
 	projectName: "Current project",
 	roadmapVisible: true,
+	tabs: {
+		config: { overrides: { "release-notes": false } },
+		prefs: { hidden: ["meeting-digest"] },
+		publishingSuiteEnabled: false,
+	},
 };
 
 vi.mock("next/navigation", () => ({
 	usePathname: () => mocks.pathname,
 	useRouter: () => ({ push: mocks.push }),
+}));
+
+vi.mock("@saas/auth/hooks/use-session", () => ({
+	useSession: () => ({ user: { id: "user-1" } }),
 }));
 
 vi.mock("next-intl", () => ({
@@ -38,9 +59,36 @@ vi.mock("next-intl", () => ({
 vi.mock("@saas/organizations/hooks/use-organization-context", () => ({
 	useOrganizationContext: () => ({
 		basePath: "/app/example",
-		organizationId: "org",
+		organizationId: mocks.organizationId,
 		isResolvingOrganization: false,
 	}),
+}));
+
+vi.mock("@shared/lib/orpc-client", () => ({
+	orpcClient: { projects: { recordVisit: mocks.recordVisit } },
+}));
+
+vi.mock("@saas/agents/components/FabricAgentLauncher", () => ({
+	useOptionalFabricAgentLauncher: () => mocks.launcher,
+}));
+
+vi.mock("@saas/time-tracking/components/SearchTimeActions", () => ({
+	useSearchTimeActions: () => [
+		{
+			id: "start-timer",
+			title: "Start timer",
+			keywords: "time tracking timer",
+			opensWindow: false,
+			run: mocks.startTimer,
+		},
+		{
+			id: "log-time",
+			title: "Log time",
+			keywords: "time tracking timer",
+			opensWindow: true,
+			run: mocks.logTime,
+		},
+	],
 }));
 
 vi.mock("@shared/lib/orpc-query-utils", () => ({
@@ -53,11 +101,25 @@ vi.mock("@shared/lib/orpc-query-utils", () => ({
 					queryFn: () => mocks.globalSearch(input),
 				}),
 			},
+			searchContent: {
+				queryOptions: ({ input, ...options }: { input: object }) => ({
+					...options,
+					queryKey: ["content-search", input],
+					queryFn: () => mocks.searchContent(input),
+				}),
+			},
+			resolveRecentSearchLocations: {
+				queryOptions: ({ input, ...options }: { input: object }) => ({
+					...options,
+					queryKey: ["recent-search-locations", input],
+					queryFn: () => mocks.resolveRecent(input),
+				}),
+			},
 			listSearchableSettings: {
 				queryOptions: ({ input, ...options }: { input: object }) => ({
 					...options,
 					queryKey: ["project-settings-search", input],
-					queryFn: () => mocks.projectSettings(),
+					queryFn: () => mocks.projectSettings(input),
 				}),
 			},
 		},
@@ -94,9 +156,20 @@ function renderSearch() {
 
 beforeEach(() => {
 	mocks.push.mockReset();
+	mocks.openLauncher.mockReset();
+	mocks.launcher = null;
+	mocks.startTimer.mockReset();
+	mocks.logTime.mockReset();
 	mocks.globalSearch.mockReset().mockResolvedValue({ results: [] });
+	mocks.searchContent.mockReset().mockResolvedValue({ results: [] });
 	mocks.projectSettings.mockReset().mockResolvedValue(projectSettings);
+	mocks.resolveRecent
+		.mockReset()
+		.mockResolvedValue({ projects: [], stories: [] });
 	mocks.pathname = "/app/example/projects/current/stories/story";
+	mocks.organizationId = "org";
+	mocks.recordVisit.mockReset().mockResolvedValue({});
+	window.localStorage.clear();
 	Element.prototype.scrollIntoView ??= () => undefined;
 	if (typeof ResizeObserver === "undefined") {
 		vi.stubGlobal(
@@ -111,7 +184,77 @@ beforeEach(() => {
 });
 
 describe("global search", () => {
+	it("runs the time tracking actions in place of navigating", async () => {
+		renderSearch();
+		fireEvent.click(screen.getByRole("button", { name: "trigger" }));
+		const search = await screen.findByRole("combobox", { name: "input" });
+		fireEvent.change(search, { target: { value: "timer" } });
+		fireEvent.click(
+			await screen.findByRole("option", { name: "Start timer" }),
+		);
+		expect(mocks.startTimer).toHaveBeenCalledOnce();
+		expect(mocks.push).not.toHaveBeenCalled();
+		await waitFor(() =>
+			expect(screen.queryByRole("combobox")).not.toBeInTheDocument(),
+		);
+
+		fireEvent.click(screen.getByRole("button", { name: "trigger" }));
+		fireEvent.change(
+			await screen.findByRole("combobox", { name: "input" }),
+			{ target: { value: "log time" } },
+		);
+		const logTime = await screen.findByRole("option", { name: "Log time" });
+		// A query naming an action lists it first, so Enter runs it.
+		expect(screen.getAllByRole("option")[0]).toBe(logTime);
+		fireEvent.click(logTime);
+		expect(mocks.logTime).toHaveBeenCalledOnce();
+		expect(mocks.push).not.toHaveBeenCalled();
+	});
+
+	it("lists a document whose body matches in its own Content group, as text, and opens it", async () => {
+		mocks.searchContent.mockResolvedValue({
+			results: [
+				{
+					id: "example-doc",
+					title: "Product requirements",
+					sourceType: "PRD",
+					snippet: "Keep <b>retention</b> rules for 90 days",
+				},
+			],
+		});
+		renderSearch();
+		fireEvent.click(screen.getByRole("button", { name: "trigger" }));
+		const search = await screen.findByRole("combobox", { name: "input" });
+		fireEvent.change(search, { target: { value: "retention" } });
+		const result = await screen.findByRole("option", {
+			name: /Product requirements PRD · Current project/,
+		});
+		expect(mocks.searchContent).toHaveBeenCalledWith({
+			projectId: "current",
+			organizationId: "org",
+			query: "retention",
+		});
+		expect(screen.getByText("content")).toBeVisible();
+		expect(result).toHaveTextContent("Keep <b>retention</b> rules");
+		expect(result.querySelector("b")).toBeNull();
+		fireEvent.click(result);
+		expect(mocks.push).toHaveBeenCalledWith(
+			"/app/example/projects/current/documents/example-doc",
+		);
+	});
+
+	it("does not search content outside a project", async () => {
+		mocks.pathname = "/app/example/settings";
+		renderSearch();
+		fireEvent.click(screen.getByRole("button", { name: "trigger" }));
+		const search = await screen.findByRole("combobox", { name: "input" });
+		fireEvent.change(search, { target: { value: "retention" } });
+		await waitFor(() => expect(mocks.globalSearch).toHaveBeenCalled());
+		expect(mocks.searchContent).not.toHaveBeenCalled();
+	});
+
 	it("opens from the shortcut, focuses the field, and selects a destination", async () => {
+		mocks.pathname = "/app/example";
 		renderSearch();
 		fireEvent.keyDown(window, { key: "k", ctrlKey: true });
 		const search = await screen.findByRole("combobox", { name: "input" });
@@ -125,7 +268,38 @@ describe("global search", () => {
 		expect(mocks.push).toHaveBeenCalledWith("/app/example/projects");
 	});
 
-	it("labels the organization and project Members destinations", async () => {
+	it("lists the scoped project's Members first, then the organization's, each labelled", async () => {
+		renderSearch();
+		fireEvent.click(screen.getByRole("button", { name: "trigger" }));
+		const search = await screen.findByRole("combobox", { name: "input" });
+		fireEvent.change(search, { target: { value: "members" } });
+		const projectMembers = await screen.findByRole("option", {
+			name: /Members project.*Current project/,
+		});
+		const organizationMembers = screen.getByRole("option", {
+			name: /Members organization.*Example organization/,
+		});
+		expect(
+			within(
+				screen.getByRole("group", { name: "outsideScopeSettings" }),
+			).getByRole("option"),
+		).toBe(organizationMembers);
+		expect(
+			projectMembers.compareDocumentPosition(organizationMembers) &
+				Node.DOCUMENT_POSITION_FOLLOWING,
+		).toBeTruthy();
+		fireEvent.click(projectMembers);
+		expect(mocks.push).toHaveBeenCalledWith(
+			"/app/example/projects/current?tab=settings&settingsTab=members",
+		);
+		expect(mocks.recordVisit).toHaveBeenCalledWith({
+			projectId: "current",
+			organizationId: "org",
+		});
+	});
+
+	it("labels the organization Members destination without a scope", async () => {
+		mocks.pathname = "/app/example";
 		renderSearch();
 		fireEvent.click(screen.getByRole("button", { name: "trigger" }));
 		const search = await screen.findByRole("combobox", { name: "input" });
@@ -135,14 +309,6 @@ describe("global search", () => {
 				name: /Members organization.*Example organization/,
 			}),
 		).toBeVisible();
-		fireEvent.click(
-			await screen.findByRole("option", {
-				name: /Members project.*Current project/,
-			}),
-		);
-		expect(mocks.push).toHaveBeenCalledWith(
-			"/app/example/projects/current?tab=settings&settingsTab=members",
-		);
 	});
 
 	it("suggests the current Roadmap and opens it without requiring a query", async () => {
@@ -158,7 +324,44 @@ describe("global search", () => {
 		);
 	});
 
-	it("offers Projects for the roadmap keyword when the current Roadmap is hidden", async () => {
+	it("opens a project tab such as Decisions from its name", async () => {
+		renderSearch();
+		fireEvent.click(screen.getByRole("button", { name: "trigger" }));
+		const search = await screen.findByRole("combobox", { name: "input" });
+		fireEvent.change(search, { target: { value: "decisi" } });
+		fireEvent.click(
+			await screen.findByRole("option", {
+				name: "Decisions Current project",
+			}),
+		);
+		expect(mocks.push).toHaveBeenCalledWith(
+			"/app/example/projects/current?tab=decisions",
+		);
+	});
+
+	it.each([
+		["release notes", "Release Notes"],
+		["meeting digest", "Meeting Digest"],
+		["publishing", "Publishing Suite"],
+	])(
+		"omits the %s tab the tab bar hides from this viewer",
+		async (query, label) => {
+			renderSearch();
+			fireEvent.click(screen.getByRole("button", { name: "trigger" }));
+			const search = await screen.findByRole("combobox", {
+				name: "input",
+			});
+			fireEvent.change(search, { target: { value: query } });
+			await waitFor(() => expect(mocks.globalSearch).toHaveBeenCalled());
+			expect(
+				screen.queryByRole("option", {
+					name: `${label} Current project`,
+				}),
+			).toBeNull();
+		},
+	);
+
+	it("omits the scoped Roadmap when the tab bar hides it", async () => {
 		mocks.projectSettings.mockResolvedValue({
 			...projectSettings,
 			roadmapVisible: false,
@@ -167,15 +370,13 @@ describe("global search", () => {
 		fireEvent.click(screen.getByRole("button", { name: "trigger" }));
 		const search = await screen.findByRole("combobox", { name: "input" });
 		fireEvent.change(search, { target: { value: "roadmap" } });
-		expect(
-			await screen.findByRole("option", { name: "Projects" }),
-		).toBeVisible();
+		expect(await screen.findByText("empty")).toBeVisible();
 		expect(
 			screen.queryByRole("option", { name: "roadmap Current project" }),
 		).toBeNull();
 	});
 
-	it("offers navigation in its final order after project access loads", async () => {
+	it("shows scoped pages only after project access loads", async () => {
 		const request = Promise.withResolvers<typeof projectSettings>();
 		mocks.projectSettings.mockReturnValue(request.promise);
 		renderSearch();
@@ -183,19 +384,20 @@ describe("global search", () => {
 		const search = await screen.findByRole("combobox", { name: "input" });
 		fireEvent.change(search, { target: { value: "roadmap" } });
 		expect(screen.getByText("searching")).toBeVisible();
-		expect(screen.queryByRole("option", { name: "Projects" })).toBeNull();
+		expect(screen.queryAllByRole("option")).toHaveLength(0);
 
 		await act(async () => {
 			request.resolve(projectSettings);
 		});
-		const [roadmap, projects] = await screen.findAllByRole("option");
+		const [roadmap] = await screen.findAllByRole("option");
 		expect(roadmap).toHaveAccessibleName("roadmap Current project");
-		expect(projects).toHaveAccessibleName("Projects");
-		fireEvent.click(projects);
-		expect(mocks.push).toHaveBeenCalledWith("/app/example/projects");
+		fireEvent.click(roadmap);
+		expect(mocks.push).toHaveBeenCalledWith(
+			"/app/example/projects/current?tab=stories",
+		);
 	});
 
-	it("keeps the Projects fallback selectable while organization roadmap matches load", async () => {
+	it("lists the Projects fallback after organization roadmap matches load", async () => {
 		mocks.pathname = "/app/example";
 		const matches = {
 			results: [
@@ -214,28 +416,45 @@ describe("global search", () => {
 		const search = await screen.findByRole("combobox", { name: "input" });
 		fireEvent.change(search, { target: { value: "roadmap" } });
 		await waitFor(() => expect(mocks.globalSearch).toHaveBeenCalledOnce());
-		const projects = screen.getByRole("option", { name: "Projects" });
+		// Held back while loading, so it does not move when matches arrive.
+		expect(screen.queryByRole("option", { name: "Projects" })).toBeNull();
 		await act(async () => {
 			request.resolve(matches);
 		});
 		await screen.findByRole("option", {
 			name: "Roadmap work item Current project",
 		});
-		expect(screen.getAllByRole("option")[0]).toBe(projects);
+		const projects = screen.getByRole("option", { name: "Projects" });
+		// Project groups come before the general navigation.
+		expect(screen.getAllByRole("option").at(-1)).toBe(projects);
 		fireEvent.click(projects);
 		expect(mocks.push).toHaveBeenCalledWith("/app/example/projects");
 	});
 
-	it("offers navigation after the project settings request fails", async () => {
+	it("still lists scoped roadmap items after the project settings request fails", async () => {
 		mocks.projectSettings.mockRejectedValue(new Error("Request failed"));
+		mocks.globalSearch.mockResolvedValue({
+			results: [
+				{
+					id: "item",
+					projectId: "current",
+					projectName: "Current project",
+					title: "Roadmap work item",
+				},
+			],
+		});
 		renderSearch();
 		fireEvent.click(screen.getByRole("button", { name: "trigger" }));
 		const search = await screen.findByRole("combobox", { name: "input" });
 		fireEvent.change(search, { target: { value: "roadmap" } });
 		fireEvent.click(
-			await screen.findByRole("option", { name: "Projects" }),
+			await screen.findByRole("option", {
+				name: "Roadmap work item Current project",
+			}),
 		);
-		expect(mocks.push).toHaveBeenCalledWith("/app/example/projects");
+		expect(mocks.push).toHaveBeenCalledWith(
+			"/app/example/projects/current/stories/item",
+		);
 	});
 
 	it("keeps exact ticket matches ahead of destinations as they load", async () => {
@@ -267,17 +486,17 @@ describe("global search", () => {
 			expect(mocks.globalSearch).toHaveBeenCalledWith({
 				organizationId: "org",
 				currentProjectId: "current",
+				scopeProjectId: "current",
+				includeHidden: false,
 				query: "#42",
 			}),
 		);
-		expect(screen.queryByRole("option", { name: "Projects" })).toBeNull();
 		await act(async () => {
 			request.resolve(exactMatches);
 		});
-		const [first, second, projects] = await screen.findAllByRole("option");
+		const [first, second] = await screen.findAllByRole("option");
 		expect(first).toHaveTextContent("Current ticket");
 		expect(second).toHaveTextContent("Other ticket");
-		expect(projects).toHaveAccessibleName("Projects");
 		fireEvent.keyDown(search, { key: "ArrowDown" });
 		await waitFor(() =>
 			expect(second).toHaveAttribute("aria-selected", "true"),
@@ -350,5 +569,662 @@ describe("global search", () => {
 		expect(screen.queryAllByRole("option")).toHaveLength(0);
 		fireEvent.keyDown(search, { key: "Escape" });
 		await waitFor(() => expect(trigger).toHaveFocus());
+	});
+
+	it("opens the displayed result for Ctrl plus its number and ignores unused numbers", async () => {
+		renderSearch();
+		fireEvent.click(screen.getByRole("button", { name: "trigger" }));
+		const search = await screen.findByRole("combobox", { name: "input" });
+		fireEvent.change(search, { target: { value: "members" } });
+		const options = await screen.findAllByRole("option");
+		expect(options[0]).toHaveAttribute("aria-keyshortcuts", "Control+1");
+		fireEvent.keyDown(search, { key: "9", ctrlKey: true });
+		expect(mocks.push).not.toHaveBeenCalled();
+		fireEvent.keyDown(search, { key: "1", ctrlKey: true });
+		expect(mocks.push).toHaveBeenCalledWith(
+			"/app/example/projects/current?tab=settings&settingsTab=members",
+		);
+	});
+
+	it("does not open a result for a number shortcut while closed", () => {
+		renderSearch();
+		fireEvent.keyDown(window, { key: "1", ctrlKey: true });
+		expect(mocks.push).not.toHaveBeenCalled();
+	});
+
+	it("finds the Roadmap through the backlog alias and says so", async () => {
+		renderSearch();
+		fireEvent.click(screen.getByRole("button", { name: "trigger" }));
+		const search = await screen.findByRole("combobox", { name: "input" });
+		fireEvent.change(search, { target: { value: "backlog" } });
+		expect(
+			await screen.findByRole("option", {
+				name: /roadmap.*aliasMatch.*Current project/,
+			}),
+		).toBeVisible();
+	});
+
+	describe("project scope", () => {
+		const noMatches = {
+			results: [],
+			hiddenCount: 0,
+			projects: [],
+			recentProjects: [],
+		};
+		const fabricMain = {
+			id: "main",
+			name: "Fabric-Main",
+			roadmapVisible: true,
+		};
+		function workItem(id: string, projectId: string, hidden = false) {
+			return {
+				id,
+				projectId,
+				projectName: `Project ${projectId}`,
+				title: `Item ${id}`,
+				identifier: `F-${id}`,
+				hidden,
+			};
+		}
+		async function openSearch() {
+			fireEvent.click(screen.getByRole("button", { name: "trigger" }));
+			return screen.findByRole("combobox", { name: "input" });
+		}
+
+		it("anchors the current project and sends it as the search scope", async () => {
+			renderSearch();
+			const search = await openSearch();
+			const chip = await screen.findByRole("button", {
+				name: "removeScope",
+			});
+			await waitFor(() =>
+				expect(chip).toHaveTextContent("Current project"),
+			);
+			fireEvent.change(search, { target: { value: "anything" } });
+			await waitFor(() =>
+				expect(mocks.globalSearch).toHaveBeenCalledWith(
+					expect.objectContaining({ scopeProjectId: "current" }),
+				),
+			);
+		});
+
+		it("starts without a scope outside a project", async () => {
+			mocks.pathname = "/app/example";
+			renderSearch();
+			await openSearch();
+			expect(
+				screen.queryByRole("button", { name: "removeScope" }),
+			).toBeNull();
+		});
+
+		it("highlights the scope on the first Backspace and removes it on Enter", async () => {
+			renderSearch();
+			const search = await openSearch();
+			await screen.findByRole("button", { name: "removeScope" });
+			fireEvent.keyDown(search, { key: "Backspace" });
+			expect(screen.getByText("scopeHighlighted")).toBeInTheDocument();
+			expect(
+				screen.getByRole("button", { name: "removeScope" }),
+			).toBeVisible();
+			fireEvent.keyDown(search, { key: "Enter" });
+			expect(
+				screen.queryByRole("button", { name: "removeScope" }),
+			).toBeNull();
+			expect(mocks.push).not.toHaveBeenCalled();
+			expect(search).toHaveFocus();
+		});
+
+		it("edits a nonempty query on Backspace and keeps the scope", async () => {
+			renderSearch();
+			const search = await openSearch();
+			await screen.findByRole("button", { name: "removeScope" });
+			fireEvent.change(search, { target: { value: "ab" } });
+			fireEvent.keyDown(search, { key: "Backspace" });
+			expect(screen.queryByText("scopeHighlighted")).toBeNull();
+			expect(
+				screen.getByRole("button", { name: "removeScope" }),
+			).toBeVisible();
+		});
+
+		it("offers Open project and Use as scope for a partial project name", async () => {
+			mocks.pathname = "/app/example";
+			mocks.globalSearch.mockResolvedValue({
+				...noMatches,
+				projects: [fabricMain],
+			});
+			renderSearch();
+			const search = await openSearch();
+			fireEvent.change(search, { target: { value: "Fabri" } });
+			const open = await screen.findByRole("option", {
+				name: "Fabric-Main openProject",
+			});
+			const options = screen.getAllByRole("option");
+			expect(options[0]).toBe(open);
+			expect(options[1]).toHaveAccessibleName("Fabric-Main useAsScope");
+
+			fireEvent.click(options[1]);
+			expect(mocks.push).not.toHaveBeenCalled();
+			expect(mocks.recordVisit).not.toHaveBeenCalled();
+			expect(search).toHaveValue("");
+			expect(
+				screen.getByRole("button", { name: "removeScope" }),
+			).toHaveTextContent("Fabric-Main");
+			await waitFor(() =>
+				expect(mocks.projectSettings).toHaveBeenCalledWith({
+					organizationId: "org",
+					projectId: "main",
+				}),
+			);
+		});
+
+		it("opens a matching project and records the visit", async () => {
+			mocks.pathname = "/app/example";
+			mocks.globalSearch.mockResolvedValue({
+				...noMatches,
+				projects: [fabricMain],
+			});
+			renderSearch();
+			const search = await openSearch();
+			fireEvent.change(search, { target: { value: "Fabri" } });
+			fireEvent.click(
+				await screen.findByRole("option", {
+					name: "Fabric-Main openProject",
+				}),
+			);
+			expect(mocks.push).toHaveBeenCalledWith(
+				"/app/example/projects/main",
+			);
+			expect(mocks.recordVisit).toHaveBeenCalledWith({
+				projectId: "main",
+				organizationId: "org",
+			});
+		});
+
+		it("groups unscoped destinations by project, most recently visited first", async () => {
+			mocks.pathname = "/app/example";
+			mocks.globalSearch.mockResolvedValue({
+				...noMatches,
+				results: [workItem("1", "older"), workItem("2", "recent")],
+				recentProjects: [
+					{
+						id: "recent",
+						name: "Project recent",
+						roadmapVisible: true,
+					},
+					{
+						id: "older",
+						name: "Project older",
+						roadmapVisible: true,
+					},
+				],
+			});
+			renderSearch();
+			const search = await openSearch();
+			fireEvent.change(search, { target: { value: "roadmap" } });
+			await screen.findByRole("option", { name: /Item 1/ });
+			const recent = screen.getByRole("group", {
+				name: "Project recent",
+			});
+			const older = screen.getByRole("group", {
+				name: "Project older",
+			});
+			expect(
+				recent.compareDocumentPosition(older) &
+					Node.DOCUMENT_POSITION_FOLLOWING,
+			).toBeTruthy();
+			expect(
+				within(recent)
+					.getAllByRole("option")
+					.map((option) => option.textContent),
+			).toEqual([
+				expect.stringContaining("roadmap"),
+				expect.stringContaining("Item 2"),
+			]);
+		});
+
+		it("lists a recent project's settings between its pages and work items", async () => {
+			mocks.pathname = "/app/example";
+			mocks.globalSearch.mockResolvedValue({
+				...noMatches,
+				results: [workItem("1", "recent")],
+				recentProjects: [
+					{
+						id: "recent",
+						name: "Project recent",
+						roadmapVisible: true,
+					},
+				],
+			});
+			mocks.projectSettings.mockResolvedValue({
+				...projectSettings,
+				sections: [
+					{
+						id: "members",
+						label: "Members",
+						description: "Team access roadmap",
+					},
+				],
+			});
+			renderSearch();
+			const search = await openSearch();
+			fireEvent.change(search, { target: { value: "roadmap" } });
+			const group = await screen.findByRole("group", {
+				name: "Project recent",
+			});
+			await within(group).findByRole("option", { name: /Members/ });
+			expect(mocks.projectSettings).toHaveBeenCalledWith({
+				organizationId: "org",
+				projectId: "recent",
+			});
+			expect(
+				within(group)
+					.getAllByRole("option")
+					.map((option) => option.textContent),
+			).toEqual([
+				expect.stringContaining("roadmap"),
+				expect.stringMatching(/Members.*project.*Project recent/),
+				expect.stringContaining("Item 1"),
+			]);
+			fireEvent.click(
+				within(group).getByRole("option", { name: /Members/ }),
+			);
+			expect(mocks.push).toHaveBeenCalledWith(
+				expect.stringContaining("settingsTab=members"),
+			);
+		});
+
+		it.each([
+			[
+				"release notes",
+				/Newsletter.*aliasMatch.*project.*Project recent/,
+			],
+			["newsletter", /Newsletter.*project.*Project recent/],
+		])(
+			"finds a recent project's Newsletter for %s without a scope",
+			async (query, name) => {
+				mocks.pathname = "/app/example";
+				mocks.globalSearch.mockResolvedValue({
+					...noMatches,
+					recentProjects: [
+						{
+							id: "recent",
+							name: "Project recent",
+							roadmapVisible: true,
+						},
+					],
+				});
+				mocks.projectSettings.mockResolvedValue({
+					...projectSettings,
+					sections: [
+						{
+							id: "newsletter",
+							label: "Newsletter",
+							description: "External release notes & subscribers",
+						},
+					],
+				});
+				renderSearch();
+				const search = await openSearch();
+				fireEvent.change(search, { target: { value: query } });
+				const group = await screen.findByRole("group", {
+					name: "Project recent",
+				});
+				fireEvent.click(
+					await within(group).findByRole("option", { name }),
+				);
+				expect(mocks.push).toHaveBeenCalledWith(
+					"/app/example/projects/recent?tab=settings&settingsTab=newsletter",
+				);
+			},
+		);
+
+		it("reports hidden matches and includes them on request", async () => {
+			mocks.pathname = "/app/example";
+			mocks.globalSearch.mockImplementation(
+				async ({ includeHidden }: { includeHidden: boolean }) =>
+					includeHidden
+						? {
+								...noMatches,
+								results: [workItem("9", "p", true)],
+							}
+						: { ...noMatches, hiddenCount: 1 },
+			);
+			renderSearch();
+			const search = await openSearch();
+			fireEvent.change(search, { target: { value: "closed" } });
+			fireEvent.click(
+				await screen.findByRole("option", { name: "showHidden" }),
+			);
+			expect(
+				await screen.findByRole("option", { name: /Item 9.*hidden/ }),
+			).toBeVisible();
+		});
+
+		it("asks for an organization before searching projects", async () => {
+			mocks.pathname = "/app";
+			mocks.organizationId = null;
+			renderSearch();
+			const search = await openSearch();
+			fireEvent.change(search, { target: { value: "roadmap" } });
+			expect(await screen.findByText("selectOrganization")).toBeVisible();
+			expect(mocks.globalSearch).not.toHaveBeenCalled();
+		});
+
+		it("reports a failed search instead of no matches", async () => {
+			mocks.pathname = "/app/example";
+			mocks.globalSearch.mockRejectedValue(new Error("Request failed"));
+			renderSearch();
+			const search = await openSearch();
+			fireEvent.change(search, { target: { value: "anything" } });
+			expect(await screen.findByText("unavailable")).toBeVisible();
+		});
+
+		it.each([
+			[
+				"content",
+				() =>
+					mocks.searchContent.mockRejectedValue(
+						new Error("Request failed"),
+					),
+			],
+			[
+				"project settings",
+				() =>
+					mocks.projectSettings.mockRejectedValue(
+						new Error("Request failed"),
+					),
+			],
+		])(
+			"reports a failed %s request instead of no matches",
+			async (_, fail) => {
+				fail();
+				renderSearch();
+				const search = await openSearch();
+				fireEvent.change(search, { target: { value: "zzz" } });
+				expect(await screen.findByText("unavailable")).toBeVisible();
+				expect(screen.queryByText("empty")).toBeNull();
+			},
+		);
+
+		it("does not search documents when the Documents tab is hidden", async () => {
+			mocks.projectSettings.mockResolvedValue({
+				...projectSettings,
+				tabs: {
+					...projectSettings.tabs,
+					prefs: { hidden: ["documents"] },
+				},
+			});
+			renderSearch();
+			const search = await openSearch();
+			fireEvent.change(search, { target: { value: "zzz" } });
+			expect(await screen.findByText("empty")).toBeVisible();
+			expect(mocks.searchContent).not.toHaveBeenCalled();
+		});
+
+		it("holds local matches until project results arrive, so nothing moves", async () => {
+			mocks.pathname = "/app/example";
+			let respond: (value: object) => void = () => undefined;
+			mocks.globalSearch.mockReturnValue(
+				new Promise((resolve) => {
+					respond = resolve;
+				}),
+			);
+			renderSearch();
+			const search = await openSearch();
+			fireEvent.change(search, { target: { value: "members" } });
+			await waitFor(() => expect(mocks.globalSearch).toHaveBeenCalled());
+			expect(
+				screen.queryByRole("option", { name: /Members/ }),
+			).toBeNull();
+			expect(screen.getByText("searching")).toBeInTheDocument();
+
+			await act(async () => {
+				respond({ ...noMatches, projects: [fabricMain] });
+			});
+			// React Query notifies on a later tick than the resolved promise.
+			await screen.findByRole("option", {
+				name: "Fabric-Main openProject",
+			});
+			const options = screen.getAllByRole("option");
+			expect(options[0]).toHaveAccessibleName("Fabric-Main openProject");
+			expect(
+				options.indexOf(
+					screen.getByRole("option", {
+						name: /Members organization/,
+					}),
+				),
+			).toBeGreaterThan(0);
+		});
+
+		it("announces the result count once searching settles", async () => {
+			mocks.pathname = "/app/example";
+			mocks.globalSearch.mockResolvedValue(noMatches);
+			renderSearch();
+			const search = await openSearch();
+			fireEvent.change(search, { target: { value: "members" } });
+			await screen.findByRole("option", { name: /Members/ });
+			expect(screen.getByText("resultCount")).toHaveClass("sr-only");
+		});
+	});
+
+	it("lists visited projects and work items the server still allows", async () => {
+		mocks.pathname = "/app/example/time";
+		window.localStorage.setItem(
+			"fabric.globalSearch.recent.user-1",
+			JSON.stringify([
+				"/app/example/projects/current/stories/story",
+				"/app/example/projects/mine",
+				"/app/example/projects/revoked",
+			]),
+		);
+		mocks.resolveRecent.mockResolvedValue({
+			projects: [{ id: "mine", name: "Another project" }],
+			stories: [
+				{
+					id: "story",
+					projectId: "current",
+					projectName: "Current project",
+					title: "Visited item",
+					identifier: "F-7",
+				},
+			],
+		});
+		renderSearch();
+		fireEvent.click(screen.getByRole("button", { name: "trigger" }));
+		const recent = await screen.findByRole("group", { name: "recent" });
+		await waitFor(() =>
+			expect(
+				within(recent)
+					.getAllByRole("option")
+					.map((option) => option.textContent),
+			).toEqual([
+				expect.stringContaining("Visited item"),
+				expect.stringContaining("Another project"),
+			]),
+		);
+		expect(mocks.resolveRecent).toHaveBeenCalledWith({
+			organizationId: "org",
+			projectIds: ["mine", "revoked"],
+			storyIds: ["story"],
+		});
+	});
+
+	it("leaves out the page on screen and invents nothing without other history", async () => {
+		mocks.pathname = "/app/example/settings/members";
+		window.localStorage.setItem(
+			"fabric.globalSearch.recent.user-1",
+			JSON.stringify(["/app/example/settings/members"]),
+		);
+		renderSearch();
+		fireEvent.click(screen.getByRole("button", { name: "trigger" }));
+		expect(
+			await screen.findByRole("option", { name: "Projects" }),
+		).toBeVisible();
+		expect(screen.queryByRole("group", { name: "recent" })).toBeNull();
+	});
+
+	it("labels and handles Command plus a number on macOS", async () => {
+		mocks.pathname = "/app/example";
+		Object.defineProperty(window.navigator, "platform", {
+			value: "MacIntel",
+			configurable: true,
+		});
+		try {
+			renderSearch();
+			fireEvent.click(screen.getByRole("button", { name: "trigger" }));
+			const search = await screen.findByRole("combobox", {
+				name: "input",
+			});
+			fireEvent.change(search, { target: { value: "members" } });
+			const options = await screen.findAllByRole("option");
+			expect(options[0]).toHaveAttribute("aria-keyshortcuts", "Meta+1");
+			expect(options[0]).toHaveTextContent("⌘1");
+			fireEvent.keyDown(search, { key: "1", metaKey: true });
+			expect(mocks.push).toHaveBeenCalledWith(
+				"/app/example/settings/members",
+			);
+		} finally {
+			// Drop the own property so the jsdom default applies again.
+			Reflect.deleteProperty(window.navigator, "platform");
+		}
+	});
+
+	it("shows reachable recent pages for an empty query and hides them while typing", async () => {
+		mocks.pathname = "/app/example";
+		window.localStorage.setItem(
+			"fabric.globalSearch.recent.user-1",
+			JSON.stringify([
+				"/app/example/settings/members",
+				"/app/example/deleted-page",
+			]),
+		);
+		renderSearch();
+		fireEvent.click(screen.getByRole("button", { name: "trigger" }));
+		const search = await screen.findByRole("combobox", { name: "input" });
+		expect(
+			await screen.findByRole("group", { name: "recent" }),
+		).toBeVisible();
+		expect(screen.getAllByRole("option")).toHaveLength(1);
+		fireEvent.change(search, { target: { value: "Projects" } });
+		await screen.findByRole("option", { name: "Projects" });
+		expect(screen.queryByRole("group", { name: "recent" })).toBeNull();
+		fireEvent.change(search, { target: { value: "   " } });
+		fireEvent.click(
+			await screen.findByRole("option", {
+				name: /Members.*organization.*Example organization/,
+			}),
+		);
+		expect(mocks.push).toHaveBeenCalledWith(
+			"/app/example/settings/members",
+		);
+	});
+
+	describe("Ask Genie", () => {
+		beforeEach(() => {
+			mocks.pathname = "/app/example";
+			mocks.launcher = {
+				openLauncher: mocks.openLauncher,
+				ambientContext: { projectId: "current" },
+			};
+		});
+
+		async function typeQuery(value: string) {
+			renderSearch();
+			fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+			const search = await screen.findByRole("combobox", {
+				name: "input",
+			});
+			fireEvent.change(search, { target: { value } });
+			return search;
+		}
+
+		it("is the last option whether or not there are results", async () => {
+			await typeQuery("Projects");
+			await screen.findByRole("option", { name: /askGenie/ });
+			let options = screen.getAllByRole("option");
+			expect(options.at(-1)).toHaveAccessibleName(/askGenie/);
+
+			fireEvent.change(screen.getByRole("combobox", { name: "input" }), {
+				target: { value: "unmatched" },
+			});
+			await screen.findByText("empty");
+			options = screen.getAllByRole("option");
+			expect(options).toHaveLength(1);
+			expect(options[0]).toHaveAccessibleName(/askGenie/);
+		});
+
+		it("is hidden until a query is typed", async () => {
+			await typeQuery("   ");
+			expect(
+				screen.queryByRole("option", { name: /askGenie/ }),
+			).toBeNull();
+		});
+
+		it("sends the typed query once, with the page's Genie context", async () => {
+			await typeQuery("  where do I connect a repository  ");
+			fireEvent.click(
+				await screen.findByRole("option", { name: /askGenie/ }),
+			);
+			expect(mocks.openLauncher).toHaveBeenCalledTimes(1);
+			expect(mocks.openLauncher).toHaveBeenCalledWith(
+				{
+					projectId: "current",
+					prompt: "where do I connect a repository",
+				},
+				{ send: true },
+			);
+			expect(mocks.push).not.toHaveBeenCalled();
+		});
+
+		it("Ctrl+0 asks Genie even while a result is selected", async () => {
+			const search = await typeQuery("Projects");
+			const result = await screen.findByRole("option", {
+				name: "Projects",
+			});
+			await waitFor(() =>
+				expect(result).toHaveAttribute("aria-selected", "true"),
+			);
+			fireEvent.keyDown(search, { key: "0", ctrlKey: true });
+			expect(mocks.openLauncher).toHaveBeenCalledTimes(1);
+			expect(mocks.openLauncher.mock.calls[0]?.[0]).toMatchObject({
+				prompt: "Projects",
+			});
+			expect(mocks.push).not.toHaveBeenCalled();
+		});
+
+		it("Enter on a result navigates without asking Genie", async () => {
+			const search = await typeQuery("Projects");
+			const result = await screen.findByRole("option", {
+				name: "Projects",
+			});
+			await waitFor(() =>
+				expect(result).toHaveAttribute("aria-selected", "true"),
+			);
+			fireEvent.keyDown(search, { key: "Enter" });
+			expect(mocks.push).toHaveBeenCalledWith("/app/example/projects");
+			expect(mocks.openLauncher).not.toHaveBeenCalled();
+		});
+
+		it("waits for results, so a slow search does not leave it selected", async () => {
+			let finishSearch: (value: { results: [] }) => void = () => {};
+			mocks.globalSearch.mockReturnValue(
+				new Promise((resolve) => {
+					finishSearch = resolve;
+				}),
+			);
+			const search = await typeQuery("Projects");
+			await waitFor(() => expect(mocks.globalSearch).toHaveBeenCalled());
+			// Unscoped local matches wait for the project results too, so
+			// nothing is listed, and Genie is not offered, mid-search.
+			expect(screen.queryByRole("option")).toBeNull();
+			await act(async () => {
+				finishSearch({ results: [] });
+			});
+			await screen.findByRole("option", { name: "Projects" });
+			await screen.findByRole("option", { name: /askGenie/ });
+			fireEvent.keyDown(search, { key: "Enter" });
+			expect(mocks.push).toHaveBeenCalledWith("/app/example/projects");
+			expect(mocks.openLauncher).not.toHaveBeenCalled();
+		});
 	});
 });

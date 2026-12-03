@@ -239,8 +239,9 @@ export async function adoStatePollProjectWorkflow(
 			storiesAutoHidden,
 		};
 	} catch (error) {
-		const errorMessage =
-			error instanceof Error ? error.message : String(error);
+		// The activity's own reason sits under Temporal's generic
+		// "Activity task failed" wrapper.
+		const { message: errorMessage, errorClass } = unwrapPmSyncError(error);
 		log.error("ADO state poll failed for project", {
 			projectId,
 			error: errorMessage,
@@ -254,20 +255,14 @@ export async function adoStatePollProjectWorkflow(
 			// for a scan that had already stopped.
 			await reportPmScanJobClosed({
 				projectId,
-				error: redactDatabaseErrorText(
-					errorMessage,
-					unwrapPmSyncError(error).errorClass,
-				),
+				error: redactDatabaseErrorText(errorMessage, errorClass),
 			});
 		}
 
 		return {
 			projectId,
 			success: false,
-			error: redactDatabaseErrorText(
-				errorMessage,
-				unwrapPmSyncError(error).errorClass,
-			),
+			error: redactDatabaseErrorText(errorMessage, errorClass),
 		};
 	}
 }

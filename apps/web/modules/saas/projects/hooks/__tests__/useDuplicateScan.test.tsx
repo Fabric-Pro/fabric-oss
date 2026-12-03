@@ -469,7 +469,7 @@ describe("useDuplicateScan — scan completion", () => {
 		).toBeInTheDocument();
 	});
 
-	it("marks a story overlapOnly only when EVERY link is an OVERLAP", async () => {
+	it("returns both sides' partners and marks only all-overlap stories", async () => {
 		const linkWith = (
 			id: string,
 			linkType: string,
@@ -514,8 +514,19 @@ describe("useDuplicateScan — scan completion", () => {
 		);
 
 		await waitFor(() => expect(infos.s1).toBeDefined());
-		expect(infos.s1).toMatchObject({ count: 2, overlapOnly: false });
-		expect(infos.s2).toMatchObject({ count: 1, overlapOnly: true });
+		expect(infos.s1).toMatchObject({
+			count: 2,
+			overlapOnly: false,
+			partners: [
+				{ id: "s2", title: "title-s2" },
+				{ id: "s3", title: "title-s3" },
+			],
+		});
+		expect(infos.s2).toMatchObject({
+			count: 1,
+			overlapOnly: true,
+			partners: [{ id: "s1", title: "title-s1" }],
+		});
 		expect(infos.s3).toMatchObject({ count: 1, overlapOnly: false });
 	});
 

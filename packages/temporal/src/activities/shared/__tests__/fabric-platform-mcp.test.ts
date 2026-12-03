@@ -138,6 +138,7 @@ describe("which tools the model gets", () => {
 		"fabric_get_project_instruction_bundle",
 		"fabric_list_connected_servers",
 		"fabric_list_page_tools",
+		"fabric_search_docs",
 		"fabric_get_project_pm_connection",
 		"fabric_list_project_pm_members",
 		"fabric_get_project_work_item_counts",

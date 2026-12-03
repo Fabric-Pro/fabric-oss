@@ -374,6 +374,24 @@ export const ALWAYS_AVAILABLE_CAPABILITIES: CapabilityWithKeywords[] = [
 			"search documents",
 		],
 	},
+	// Fabric product docs - "how do I" questions about Fabric itself
+	{
+		id: "fabric_search_docs",
+		type: "mcp_tool",
+		name: "Fabric Docs Search",
+		description:
+			"Fabric's public product docs. KEYWORDS: how do i, how to, in fabric, where do i, documentation, user guide, invite members, add members",
+		keywords: [
+			"how do i",
+			"how to",
+			"in fabric",
+			"where do i",
+			"documentation",
+			"user guide",
+			"invite members",
+			"add members",
+		],
+	},
 	// YouTube Transcript - frequently misrouted
 	{
 		id: "fabric_youtube_transcript",

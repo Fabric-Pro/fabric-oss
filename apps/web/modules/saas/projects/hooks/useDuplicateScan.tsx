@@ -23,7 +23,7 @@ const MAX_SCAN_ROUNDS = 10;
  * duplicate), so the card shows the softer chip label. */
 export type DuplicateInfo = {
 	count: number;
-	partnerTitles: string[];
+	partners: { id: string; title: string }[];
 	overlapOnly: boolean;
 	onResolve: () => void;
 };
@@ -185,14 +185,14 @@ export function useDuplicateScan(
 			if (!links || links.length === 0) {
 				continue;
 			}
-			const partnerTitles = links.map((link) =>
-				link.storyA.id === storyId
-					? link.storyB.title
-					: link.storyA.title,
-			);
+			const partners = links.map((link) => {
+				const { id, title } =
+					link.storyA.id === storyId ? link.storyB : link.storyA;
+				return { id, title };
+			});
 			map.set(storyId, {
 				count: links.length,
-				partnerTitles,
+				partners,
 				overlapOnly: links.every((link) => link.linkType === "OVERLAP"),
 				onResolve: () => {
 					setDialogLink(links[0]);

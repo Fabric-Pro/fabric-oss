@@ -166,6 +166,10 @@ export interface FabricTemporalOrchestratorChatProps {
 	starterMessages?: Array<{ label: string; emoji: string; prompt: string }>;
 	/** Optional initial draft text for contextual launches */
 	initialInput?: string;
+	/** A first message sent once on mount, e.g. a global search query. */
+	autoSendPrompt?: string;
+	/** Called when `autoSendPrompt` is sent, so the owner can clear it. */
+	onAutoSendConsumed?: () => void;
 	/**
 	 * Files already in the composer when the chat mounts — the drawer's
 	 * attachments carried over by Expand (#2040).
