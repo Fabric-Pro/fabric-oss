@@ -557,12 +557,21 @@ const FLAG_OPTIONS: ToggleOption<FlagKey>[] = [
 	},
 ];
 
+/** A work item category offered as a filter facet. */
+export type RoadmapCategoryFacet = {
+	key: string;
+	name: string;
+	options: { value: string; label: string }[];
+};
+
 export type RoadmapFiltersPanelProps = {
 	filters: RoadmapFilters;
 	onChange: (next: Partial<RoadmapFilters>) => void;
 	tier: "primary" | "more";
 	/** Distinct project tags for the tag facet (empty until loaded / flag off). */
 	tagOptions?: string[];
+	/** One facet per work item category (Area first); values filter by tag. */
+	categoryFacets?: RoadmapCategoryFacet[];
 	initiativesEnabled?: boolean;
 	/** Distinct PM-tool statuses across the loaded work items. */
 	pmStatusOptions?: string[];
@@ -573,6 +582,7 @@ export function RoadmapFiltersPanel({
 	onChange,
 	tier,
 	tagOptions = [],
+	categoryFacets = [],
 	initiativesEnabled = false,
 	pmStatusOptions = [],
 }: RoadmapFiltersPanelProps) {
@@ -698,13 +708,46 @@ export function RoadmapFiltersPanel({
 				selected={selectedFlags}
 				onChange={handleFlagsChange}
 			/>
+			{categoryFacets.map((facet) => {
+				const prefix = `${facet.key}:`;
+				return facet.options.length > 0 ? (
+					<FacetMultiSelect
+						key={facet.key}
+						label={facet.name}
+						options={facet.options}
+						selected={filters.tags.filter((tag) =>
+							tag.startsWith(prefix),
+						)}
+						onChange={(selected) => {
+							const tags = [
+								...filters.tags.filter(
+									(tag) => !tag.startsWith(prefix),
+								),
+								...selected,
+							];
+							onChange({
+								tags,
+								...(tags.length < 2 ? { tagsLogic: "OR" } : {}),
+							});
+						}}
+					/>
+				) : null;
+			})}
 			{(tagOptions.length > 0 || filters.tags.length > 0) && (
 				<FacetMultiSelect
 					label={t("tags")}
 					options={[
 						// union(options, currently-selected) so a URL-supplied
 						// value not in tagOptions still appears as checked.
-						...new Set([...tagOptions, ...filters.tags]),
+						...new Set([
+							...tagOptions,
+							...filters.tags.filter(
+								(tag) =>
+									!categoryFacets.some((f) =>
+										tag.startsWith(`${f.key}:`),
+									),
+							),
+						]),
 					].map((value) => ({ value, label: value }))}
 					selected={filters.tags}
 					onChange={(tags) =>

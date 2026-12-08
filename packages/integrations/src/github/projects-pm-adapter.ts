@@ -750,6 +750,33 @@ function typeFromLabels(labels: readonly string[]): string | null {
 		: null;
 }
 
+/** Plain labels people put on a bug when the repository has no Issue Types. */
+const BUG_LABELS = new Set(["bug", "defect", "kind:bug", "kind/bug"]);
+/** A title that names itself a bug: "BUG-12: …", "[Bug] …", "Defect: …". */
+const BUG_TITLE = /^\s*[[(]?\s*(?:bug|defect)\b/i;
+
+/**
+ * The work-item type of a GitHub issue: its Issue Type, else its `type:` label,
+ * else "Bug" when a plain bug label or the title says so, else "Issue".
+ * Repositories without Issue Types rarely carry `type:` labels, so without the
+ * last two checks every bug filed there arrived as a feature.
+ */
+export function githubIssueWorkItemType(issue: {
+	title: string;
+	issueType?: { name: string } | null;
+	labels?: RawIssueContent["labels"];
+}): string {
+	const labels = realLabels(issue.labels);
+	return (
+		issue.issueType?.name ??
+		typeFromLabels(labels) ??
+		(labels.some((label) => BUG_LABELS.has(label.toLowerCase())) ||
+		BUG_TITLE.test(issue.title)
+			? "Bug"
+			: "Issue")
+	);
+}
+
 /**
  * The repository's Issue Type named `wanted` (case-insensitive), or null when
  * it has none by that name — then the type travels as a `type:` label. A
@@ -788,10 +815,7 @@ function toListItem(item: RawItem): GitHubPMListItem | null {
 			id,
 			displayId: id,
 			title: issue.title,
-			workItemType:
-				issue.issueType?.name ??
-				typeFromLabels(realLabels(issue.labels)) ??
-				"Issue",
+			workItemType: githubIssueWorkItemType(issue),
 			state: issueState(issue.state),
 			status,
 			labels: withStatusLabel(realLabels(issue.labels), status),
@@ -830,7 +854,10 @@ export async function listGitHubProjectItemsForPM(input: {
 	signal?: AbortSignal;
 }): Promise<{ items: GitHubPMListItem[] }> {
 	const page = Math.max(1, input.page ?? 1);
-	const pageSize = Math.max(1, Math.min(input.pageSize ?? 100, 100));
+	const pageSize = Math.max(
+		1,
+		Math.min(input.pageSize ?? 100, MAX_BOARD_ITEMS),
+	);
 	const wanted = page * pageSize;
 	const all: GitHubPMListItem[] = [];
 	let after: string | null = null;
@@ -878,6 +905,30 @@ export async function listGitHubProjectItemsForPM(input: {
 		after = info.hasNextPage ? info.endCursor : null;
 	} while (after && all.length < wanted && fetched < MAX_BOARD_ITEMS);
 	return { items: all.slice((page - 1) * pageSize, page * pageSize) };
+}
+
+/**
+ * Every issue and draft item on the board in one cursor walk (newest board
+ * order), up to `maxItems`. Use this instead of asking
+ * `listGitHubProjectItemsForPM` page by page: each of its pages re-walks the
+ * board from the start, so reading N pages that way costs N²/2 requests.
+ */
+export async function listAllGitHubProjectItemsForPM(input: {
+	source: GitHubProjectsSource;
+	maxItems?: number;
+	signal?: AbortSignal;
+}): Promise<{ items: GitHubPMListItem[] }> {
+	const maxItems = Math.max(
+		1,
+		Math.min(input.maxItems ?? MAX_BOARD_ITEMS, MAX_BOARD_ITEMS),
+	);
+	const { items } = await listGitHubProjectItemsForPM({
+		source: input.source,
+		page: 1,
+		pageSize: maxItems,
+		signal: input.signal,
+	});
+	return { items };
 }
 
 const ISSUE_DETAIL_FIELDS = `
@@ -1017,10 +1068,7 @@ export async function getGitHubProjectItemForPM(input: {
 		labels: withStatusLabel(realLabels(issue.labels), status),
 		state: issueState(issue.state),
 		updatedAt: issue.updatedAt,
-		workItemType:
-			issue.issueType?.name ??
-			typeFromLabels(realLabels(issue.labels)) ??
-			"Issue",
+		workItemType: githubIssueWorkItemType(issue),
 		parentExternalId: issue.parent
 			? formatGitHubIssueExternalId(
 					issue.parent.repository.nameWithOwner,

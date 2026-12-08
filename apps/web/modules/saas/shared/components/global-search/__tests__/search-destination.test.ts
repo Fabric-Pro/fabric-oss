@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { findSearchDestinations, storyIdForPath } from "../search-destination";
+import {
+	destinationHref,
+	findSearchDestinations,
+	matchedKeyword,
+	type SearchDestination,
+	storyIdForPath,
+} from "../search-destination";
 
 const roadmap = { title: "Roadmap", href: "/roadmap" };
 const newsletter = { title: "Newsletter", href: "/newsletter" };
@@ -88,5 +94,72 @@ describe("storyIdForPath", () => {
 		expect(
 			storyIdForPath("/app/example/time", "/app/example"),
 		).toBeUndefined();
+	});
+});
+
+const development: SearchDestination = {
+	title: "Development",
+	href: "/settings/development",
+	keywords: "repositories, branches, code index",
+	scope: "project",
+	scopeName: "Example project",
+};
+const codingInstructions: SearchDestination = {
+	title: "Coding Instructions",
+	href: "/coding-instructions",
+	description: "Rules agents follow, synced from a repository.",
+};
+const reports: SearchDestination = { title: "Reports", href: "/reports" };
+
+describe("findSearchDestinations", () => {
+	it("drops matches found only in a description when one is named", () => {
+		expect(
+			findSearchDestinations(
+				[codingInstructions, development],
+				"repositor",
+			),
+		).toEqual([development]);
+	});
+
+	it("falls back to description matches when nothing is named", () => {
+		expect(
+			findSearchDestinations([codingInstructions, reports], "synced"),
+		).toEqual([codingInstructions]);
+	});
+
+	it("matches the start of a word, not its middle", () => {
+		expect(findSearchDestinations([reports], "port")).toEqual([]);
+		expect(findSearchDestinations([reports], "rep")).toEqual([reports]);
+	});
+
+	it("finds a project's page by project name and page name", () => {
+		expect(
+			findSearchDestinations([development, reports], "example dev"),
+		).toEqual([development]);
+	});
+
+	it("names the keyword a section was found by", () => {
+		expect(matchedKeyword(development, "branch")).toBe("branches");
+		expect(matchedKeyword(development, "develop")).toBeUndefined();
+	});
+});
+
+describe("destinationHref", () => {
+	const management: SearchDestination = {
+		title: "Project Management",
+		href: "/projects/p1?tab=settings&settingsTab=project-management",
+		keywords: "PM tool, categories",
+		anchors: { categories: "project-categories-settings" },
+	};
+
+	it("leads to the card holding the keyword", () => {
+		expect(destinationHref(management, "categories")).toBe(
+			"/projects/p1?tab=settings&settingsTab=project-management&settingsAnchor=project-categories-settings",
+		);
+	});
+
+	it("leads to the section when the keyword has no card", () => {
+		expect(destinationHref(management, "PM tool")).toBe(management.href);
+		expect(destinationHref(management, undefined)).toBe(management.href);
 	});
 });

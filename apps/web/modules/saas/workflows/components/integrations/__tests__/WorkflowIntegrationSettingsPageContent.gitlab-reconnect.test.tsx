@@ -53,7 +53,10 @@ vi.mock("@shared/lib/orpc-client", () => ({
 vi.mock("../../../lib/plugins", async () => {
 	await import("../../../lib/plugins/gitlab");
 	const registry = await import("../../../lib/plugins/registry");
-	return { getAllIntegrations: () => registry.getAllIntegrations() };
+	return {
+		getAllIntegrations: () => registry.getAllIntegrations(),
+		getVisibleActions: registry.getVisibleActions,
+	};
 });
 
 import type { FeatureFlagKey } from "@repo/utils/feature-flag-registry";

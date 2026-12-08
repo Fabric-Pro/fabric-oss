@@ -20,6 +20,7 @@ import {
 } from "../../lib/instructions-poll";
 import { instructionsFreshness } from "../../lib/instructions-query-freshness";
 import {
+	instructionSyncIntegrations,
 	latestSyncRunChanged,
 	localSetupRouteFor,
 	offersMoveIntoRepository,
@@ -802,7 +803,9 @@ function SnapshotCodingInstructionsTab({
 				projectId={projectId}
 				open
 				onOpenChange={setConfigureOpen}
-				integrations={syncState.availableIntegrations}
+				integrations={instructionSyncIntegrations(
+					syncState.availableIntegrations,
+				)}
 				current={syncState.configured}
 				onSaved={() => syncControls?.onChanged()}
 			/>
@@ -814,7 +817,9 @@ function SnapshotCodingInstructionsTab({
 				projectId={projectId}
 				open
 				onOpenChange={setMoveOpen}
-				integrations={syncState.availableIntegrations}
+				integrations={instructionSyncIntegrations(
+					syncState.availableIntegrations,
+				)}
 				onStarted={() => void rereadSync()}
 			/>
 		) : null;

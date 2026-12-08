@@ -204,6 +204,7 @@ const sync = {
 };
 let siblings: Array<{ id: string; folder: string }> = [];
 let instructionRoots: string[] = [];
+let provider: string | null = "GITHUB";
 let stored = storedTarget();
 const REINDEX = {
 	excluded: 2,
@@ -241,12 +242,18 @@ beforeEach(() => {
 	vi.clearAllMocks();
 	siblings = [];
 	instructionRoots = [];
+	provider = "GITHUB";
 	stored = storedTarget();
 	m.hasProjectAccess.mockResolvedValue(true);
 	grant(EDITOR);
 	m.createContextWriteTarget.mockImplementation(
 		async (input: { userId: string }, decide: Decide) => {
-			const decision = decide({ sync, siblings, instructionRoots });
+			const decision = decide({
+				sync,
+				siblings,
+				instructionRoots,
+				provider,
+			});
 			if (!decision.accept) {
 				return { status: "refused", refusal: decision.refusal };
 			}
@@ -265,7 +272,7 @@ beforeEach(() => {
 	m.updateContextWriteTarget.mockImplementation(
 		async (input: { userId: string }, decide: Decide) => {
 			const decision = decide(
-				{ sync, siblings, instructionRoots },
+				{ sync, siblings, instructionRoots, provider },
 				stored,
 			);
 			if (!decision.accept) {
@@ -430,6 +437,18 @@ describe("create", () => {
 				},
 			},
 		);
+	});
+
+	it("refuses a write folder on a Bitbucket repository, which agents can't write to yet", async () => {
+		provider = "BITBUCKET";
+
+		await expect(call("create", createInput)).rejects.toMatchObject({
+			code: "BAD_REQUEST",
+			data: { code: "PROVIDER_UNSUPPORTED" },
+		});
+
+		expect(m.recordAuditFromRequest).not.toHaveBeenCalled();
+		expect(m.settleIndexingChange).not.toHaveBeenCalled();
 	});
 
 	it("refuses DIRECT_PUSH without PROJECT_SETTINGS_EDIT, writes nothing and audits nothing", async () => {
@@ -624,6 +643,45 @@ describe("create", () => {
 // =============================================================================
 
 describe("update", () => {
+	it.each([
+		["moving the folder", { folder: "docs/elsewhere" }],
+		["turning on direct push", { mode: "DIRECT_PUSH" }],
+	])(
+		"refuses %s once the sync reads a Bitbucket repository",
+		async (_name, change) => {
+			provider = "BITBUCKET";
+			grant(ADMIN);
+
+			await expect(
+				call("update", { ...updateInput, ...change }),
+			).rejects.toMatchObject({
+				code: "BAD_REQUEST",
+				data: { code: "PROVIDER_UNSUPPORTED" },
+			});
+
+			expect(m.recordAuditFromRequest).not.toHaveBeenCalled();
+		},
+	);
+
+	it("still lets a Bitbucket sync's folder change indexing or turn direct push off", async () => {
+		provider = "BITBUCKET";
+		stored = storedTarget({
+			mode: "DIRECT_PUSH",
+			directPushEnabledById: "user-admin",
+		});
+
+		const updated = await call("update", {
+			...updateInput,
+			mode: "PULL_REQUEST",
+			indexMode: "STORE_ONLY",
+		});
+
+		expect(updated).toMatchObject({
+			mode: "PULL_REQUEST",
+			indexMode: "STORE_ONLY",
+		});
+	});
+
 	it("switches to PULL_REQUEST with only CONTEXT_CREATE, even from DIRECT_PUSH", async () => {
 		stored = storedTarget({
 			mode: "DIRECT_PUSH",

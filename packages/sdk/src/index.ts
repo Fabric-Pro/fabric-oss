@@ -40,6 +40,7 @@ import { MemoryResource } from "./resources/memory.js";
 import { OrgsResource } from "./resources/orgs.js";
 import { ProjectsResource } from "./resources/projects.js";
 import { PromptsResource } from "./resources/prompts.js";
+import { PrototypesResource } from "./resources/prototypes.js";
 import { PublishingResource } from "./resources/publishing.js";
 import { ReportsResource } from "./resources/reports.js";
 import { SkillsResource } from "./resources/skills.js";
@@ -81,6 +82,7 @@ export class FabricClient {
 	readonly skills: SkillsResource;
 	readonly mcp: McpResource;
 	readonly frames: FramesResource;
+	readonly prototypes: PrototypesResource;
 	readonly instructions: InstructionsResource;
 	readonly contexts: ContextsResource;
 	readonly contextQuality: ContextQualityResource;
@@ -119,6 +121,7 @@ export class FabricClient {
 		this.skills = new SkillsResource(this.http);
 		this.mcp = new McpResource(this.http);
 		this.frames = new FramesResource(this.http);
+		this.prototypes = new PrototypesResource(this.http);
 		this.instructions = new InstructionsResource(this.http);
 		this.contexts = new ContextsResource(this.http);
 		this.contextQuality = new ContextQualityResource(this.http);
@@ -384,6 +387,7 @@ export type {
 	SystemPromptEnforcementResult,
 	UpdatePromptOptions,
 } from "./resources/prompts.js";
+export type { GeneratePrototypeInput } from "./resources/prototypes.js";
 export type {
 	ListReportExecutionsOptions,
 	ListReportTemplatesOptions,
@@ -412,6 +416,14 @@ export type {
 	FabricAgentInstanceInvocation,
 	FabricApiKey,
 	FabricApiKeyCreated,
+	FabricCategory,
+	FabricCategoryFillResult,
+	FabricCategoryInstructionSuggestion,
+	FabricCategoryRefillJob,
+	FabricCategorySettingsUpdate,
+	FabricCategoryValue,
+	FabricCategoryValueRef,
+	FabricChangeInvestigation,
 	FabricChat,
 	FabricClientOptions,
 	FabricContext,
@@ -420,12 +432,17 @@ export type {
 	FabricExecution,
 	FabricFeature,
 	FabricFrame,
+	FabricInvestigationEvidence,
 	FabricMcpConfig,
 	FabricMcpConfigDetail,
 	FabricMcpServer,
 	FabricOrg,
 	FabricProject,
 	FabricPrompt,
+	FabricProposalInvestigation,
+	FabricPrototypeRun,
+	FabricPrototypeRunStart,
+	FabricPrototypeRunStatus,
 	FabricReportExecution,
 	FabricReportTemplate,
 	FabricRetryOptions,

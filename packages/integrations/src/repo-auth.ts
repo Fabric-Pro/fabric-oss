@@ -131,6 +131,10 @@ export function gitUsernameFor(provider: string): string {
 	if (provider === "AZURE_DEVOPS") {
 		return "pat";
 	}
+	// Bitbucket Cloud API tokens use this fixed Git username.
+	if (provider === "BITBUCKET") {
+		return "x-bitbucket-api-token-auth";
+	}
 	if (provider === "GITLAB") {
 		return "oauth2";
 	}
@@ -475,6 +479,8 @@ export interface RepoCredentialRow {
 
 export interface ResolvedRepoToken {
 	token: string | null;
+	/** Basic-auth username when the provider needs one alongside the token (Bitbucket Cloud email). */
+	username?: string;
 	authMethod: RepositoryAuthMethod | null;
 	provider: RepositoryProvider | null;
 	/**
@@ -609,6 +615,7 @@ export async function resolveFreshRepoTokenForRow(
 		}
 		return {
 			token: bitbucket.token,
+			username: bitbucket.email,
 			authMethod,
 			provider,
 		};

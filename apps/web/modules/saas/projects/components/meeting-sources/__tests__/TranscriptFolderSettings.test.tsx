@@ -6,7 +6,9 @@
  * A project's connected OneDrive transcript folders (Fizzy #3507): counts that
  * stay marked as found-so-far until the folder is fully listed, the reason a
  * file was skipped, an empty folder said as such, a stopped folder with its
- * reconnect, and a disconnect that keeps what was imported.
+ * reconnect, and a disconnect that keeps what was imported. MP4 recordings
+ * (Fizzy #3634): how many were found, and the folder's switch that turns their
+ * transcription on and off.
  */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -24,6 +26,7 @@ const mocks = vi.hoisted(() => ({
 	list: vi.fn(),
 	connect: vi.fn(),
 	disconnect: vi.fn(),
+	setRecordings: vi.fn(),
 	confirm: vi.fn(),
 	toastSuccess: vi.fn(),
 	toastError: vi.fn(),
@@ -47,6 +50,7 @@ vi.mock("@shared/lib/orpc-client", () => ({
 			meetingTranscriptSync: {
 				connectFolders: mocks.connect,
 				disconnectFolder: mocks.disconnect,
+				setFolderRecordings: mocks.setRecordings,
 			},
 		},
 	},
@@ -70,6 +74,7 @@ vi.mock("@shared/lib/orpc-query-utils", () => ({
 
 import {
 	describeFolderCounts,
+	describeRecordings,
 	TranscriptFolderSettings,
 } from "../TranscriptFolderSettings";
 
@@ -84,6 +89,7 @@ function folder(overrides: Record<string, unknown> = {}) {
 		lastSyncAt: null,
 		lastSyncError: null,
 		discoveryComplete: true,
+		transcribeRecordings: false,
 		counts: {
 			discovered: 10,
 			imported: 6,
@@ -91,6 +97,7 @@ function folder(overrides: Record<string, unknown> = {}) {
 			failed: 1,
 			uncopied: 0,
 			inProgress: 1,
+			recordings: 0,
 		},
 		problems: [
 			{
@@ -125,6 +132,10 @@ beforeEach(() => {
 	mocks.list.mockResolvedValue({ folders: [folder()] });
 	mocks.connect.mockResolvedValue({ connected: 1 });
 	mocks.disconnect.mockResolvedValue({ disconnected: true });
+	mocks.setRecordings.mockResolvedValue({
+		transcribeRecordings: true,
+		importStarted: true,
+	});
 });
 
 afterEach(() => {
@@ -141,6 +152,28 @@ describe("describeFolderCounts", () => {
 		expect(describeFolderCounts(folder() as never)).toBe(
 			"10 files · 6 imported · 1 in progress · 2 skipped · 1 failed",
 		);
+	});
+});
+
+describe("describeRecordings", () => {
+	const withRecordings = (recordings: number, transcribeRecordings = true) =>
+		folder({
+			transcribeRecordings,
+			counts: { ...folder().counts, recordings },
+		}) as never;
+
+	it("counts the recordings that will be transcribed", () => {
+		expect(describeRecordings(withRecordings(3))).toBe(
+			"3 recordings found. Transcripts will be generated from these MP4 files.",
+		);
+		expect(describeRecordings(withRecordings(1))).toBe(
+			"1 recording found. Transcripts will be generated from these MP4 files.",
+		);
+	});
+
+	it("says nothing when the switch is off or there are none", () => {
+		expect(describeRecordings(withRecordings(3, false))).toBeNull();
+		expect(describeRecordings(withRecordings(0))).toBeNull();
 	});
 });
 
@@ -214,7 +247,7 @@ describe("TranscriptFolderSettings", () => {
 		);
 	});
 
-	describe("files that could not be copied", () => {
+	describe("files that could not be imported", () => {
 		const counts = {
 			discovered: 1,
 			imported: 0,
@@ -234,7 +267,7 @@ describe("TranscriptFolderSettings", () => {
 
 			expect(
 				await screen.findByText(
-					"1 file could not be copied. Reconnect to read this folder as you and try it again.",
+					"1 file could not be imported. Reconnect to read this folder as you and try it again.",
 				),
 			).toBeInTheDocument();
 			fireEvent.click(screen.getByRole("button", { name: "Reconnect" }));
@@ -261,7 +294,7 @@ describe("TranscriptFolderSettings", () => {
 
 			expect(
 				await screen.findByText(
-					"2 files could not be copied. Reconnect to read this folder as you and try them again.",
+					"2 files could not be imported. Reconnect to read this folder as you and try them again.",
 				),
 			).toBeInTheDocument();
 		});
@@ -295,6 +328,108 @@ describe("TranscriptFolderSettings", () => {
 				screen.queryByRole("button", { name: "Reconnect" }),
 			).toBeNull();
 			expect(screen.queryByText(/Reconnect to read/)).toBeNull();
+		});
+	});
+
+	describe("MP4 recordings", () => {
+		const listing = (overrides: Record<string, unknown> = {}) =>
+			mocks.list.mockResolvedValue({ folders: [folder(overrides)] });
+
+		it("says how many recordings will be transcribed", async () => {
+			listing({
+				transcribeRecordings: true,
+				counts: { ...folder().counts, recordings: 2 },
+			});
+			renderSettings();
+
+			expect(
+				await screen.findByText(
+					"2 recordings found. Transcripts will be generated from these MP4 files.",
+				),
+			).toBeInTheDocument();
+			expect(
+				screen.getByRole("switch", {
+					name: "Transcribe MP4 recordings",
+				}),
+			).toBeChecked();
+		});
+
+		it("turns transcription on for the folder and reads the folders again", async () => {
+			listing();
+			renderSettings();
+
+			const toggle = await screen.findByRole("switch", {
+				name: "Transcribe MP4 recordings",
+			});
+			expect(toggle).not.toBeChecked();
+			const reads = mocks.list.mock.calls.length;
+			fireEvent.click(toggle);
+
+			await waitFor(() =>
+				expect(mocks.setRecordings).toHaveBeenCalledWith({
+					projectId: "project-1",
+					organizationId: "org-1",
+					folderId: "folder-1",
+					enabled: true,
+				}),
+			);
+			await waitFor(() =>
+				expect(mocks.list.mock.calls.length).toBeGreaterThan(reads),
+			);
+			expect(mocks.toastError).not.toHaveBeenCalled();
+		});
+
+		it("turns it off", async () => {
+			listing({ transcribeRecordings: true });
+			renderSettings();
+
+			fireEvent.click(
+				await screen.findByRole("switch", {
+					name: "Transcribe MP4 recordings",
+				}),
+			);
+
+			await waitFor(() =>
+				expect(mocks.setRecordings).toHaveBeenCalledWith(
+					expect.objectContaining({
+						folderId: "folder-1",
+						enabled: false,
+					}),
+				),
+			);
+		});
+
+		it("says so when the switch could not be changed", async () => {
+			listing();
+			mocks.setRecordings.mockRejectedValue(new Error("offline"));
+			renderSettings();
+
+			fireEvent.click(
+				await screen.findByRole("switch", {
+					name: "Transcribe MP4 recordings",
+				}),
+			);
+
+			await waitFor(() =>
+				expect(mocks.toastError).toHaveBeenCalledWith(
+					"Recording transcription could not be changed for Transcripts.",
+				),
+			);
+		});
+
+		it("offers no switch to someone who cannot edit, and still says what is found", async () => {
+			listing({
+				transcribeRecordings: true,
+				counts: { ...folder().counts, recordings: 1 },
+			});
+			renderSettings(false);
+
+			expect(
+				await screen.findByText(
+					"1 recording found. Transcripts will be generated from these MP4 files.",
+				),
+			).toBeInTheDocument();
+			expect(screen.queryByRole("switch")).toBeNull();
 		});
 	});
 

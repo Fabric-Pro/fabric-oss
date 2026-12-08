@@ -4,7 +4,12 @@
  * Updates an existing file in the user's workspace.
  */
 
-import { getWorkspaceFileById, updateWorkspaceFile } from "@repo/database";
+import { ORPCError } from "@orpc/client";
+import {
+	getWorkspaceFileById,
+	PrototypeFrameToolsRefusedError,
+	updateWorkspaceFile,
+} from "@repo/database";
 import { z } from "zod";
 import {
 	Permissions,
@@ -41,6 +46,11 @@ export const updateFileProcedure = tenantProtectedProcedure
 		const file = await updateWorkspaceFile(input.id, {
 			content: input.content,
 			name: input.name,
+		}).catch((error: unknown) => {
+			if (error instanceof PrototypeFrameToolsRefusedError) {
+				throw new ORPCError("BAD_REQUEST", { message: error.message });
+			}
+			throw error;
 		});
 
 		return {

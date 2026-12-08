@@ -168,7 +168,7 @@ export interface CodeIndexingWorkflowInput {
 	/** Legacy workflow input and API rollback field. */
 	token?: string;
 	integrationId?: string;
-	provider: "GITHUB" | "AZURE_DEVOPS" | "GITLAB";
+	provider: "GITHUB" | "AZURE_DEVOPS" | "GITLAB" | "BITBUCKET";
 	repoName: string;
 	/** For incremental: only process changed files */
 	incremental?: boolean;

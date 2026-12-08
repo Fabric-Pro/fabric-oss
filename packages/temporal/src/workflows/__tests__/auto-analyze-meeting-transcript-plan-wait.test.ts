@@ -60,11 +60,16 @@ type Outcome = {
 async function run(
 	attempts: Array<() => Outcome>,
 	input: Record<string, unknown> = INPUT,
+	investigate: (input: unknown) => Promise<unknown> = async () => ({
+		status: "done",
+		investigatedChanges: 0,
+	}),
 ) {
 	const taskQueue = `meeting-plan-wait-${++taskQueueSeq}`;
 	let calls = 0;
 	const estimates: unknown[] = [];
 	const failed: unknown[] = [];
+	const investigated: unknown[] = [];
 	const worker = await Worker.create({
 		connection: env.nativeConnection,
 		taskQueue,
@@ -86,6 +91,10 @@ async function run(
 				estimates.push(input);
 				return { waitMs: 3 * HOUR, jitterMs: 0 };
 			},
+			investigateBacklogProposalActivity: async (input: unknown) => {
+				investigated.push(input);
+				return investigate(input);
+			},
 		},
 	});
 	const handle = await env.client.workflow.start(
@@ -97,7 +106,14 @@ async function run(
 		skippedReason?: string;
 	};
 	const elapsedMs = (await env.currentTimeMs()) - startedAt;
-	return { output, calls: () => calls, estimates, failed, elapsedMs };
+	return {
+		output,
+		calls: () => calls,
+		estimates,
+		failed,
+		investigated,
+		elapsedMs,
+	};
 }
 
 const spent = (): Outcome => {
@@ -217,5 +233,50 @@ describe("autoAnalyzeMeetingTranscriptWorkflow — the stored failure reason", (
 				error: "Every ChatGPT plan this work may use has no usage left in this window.",
 			},
 		]);
+	}, 60_000);
+});
+
+describe("autoAnalyzeMeetingTranscriptWorkflow — investigation of the created proposal", () => {
+	const created = (): Outcome => ({
+		success: true,
+		changeCount: 1,
+		pendingProposalId: "pbp-1",
+	});
+
+	it("investigates the proposal the analysis created", async () => {
+		const { output, investigated, failed } = await run([created]);
+		expect(output).toMatchObject({
+			success: true,
+			pendingProposalId: "pbp-1",
+		});
+		expect(investigated).toEqual([
+			{
+				pendingProposalId: "pbp-1",
+				projectId: "proj-1",
+				userId: "user-1",
+				organizationId: "org-1",
+				automatic: true,
+				jobType: "meeting-transcript-sync",
+			},
+		]);
+		expect(failed).toEqual([]);
+	}, 60_000);
+
+	it("does not investigate when no proposal was created", async () => {
+		const { investigated } = await run([
+			() => ({ success: true, changeCount: 0 }),
+		]);
+		expect(investigated).toEqual([]);
+	}, 60_000);
+
+	it("keeps the run successful when the investigation fails", async () => {
+		const { output, failed } = await run([created], INPUT, async () => {
+			throw ApplicationFailure.nonRetryable("agent broke", "Error");
+		});
+		expect(output).toMatchObject({
+			success: true,
+			pendingProposalId: "pbp-1",
+		});
+		expect(failed).toEqual([]);
 	}, 60_000);
 });

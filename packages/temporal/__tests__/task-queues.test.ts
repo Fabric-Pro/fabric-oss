@@ -18,6 +18,7 @@ import {
 	GLOSSY_EDITION_TASK_QUEUE,
 	ORCHESTRATOR_TASK_QUEUE,
 	PROPOSAL_EXPORT_TASK_QUEUE,
+	TRANSCRIPT_RECORDINGS_ACTIVITY_TASK_QUEUE,
 	URL_SOURCE_SCRAPER_ACTIVITY_TASK_QUEUE,
 } from "../src/task-queues";
 
@@ -103,5 +104,22 @@ describe("CONTEXT_QUALITY_TASK_QUEUE", () => {
 	it("isolates long remote-job polling from project foreground work", () => {
 		expect(CONTEXT_QUALITY_TASK_QUEUE).toBe("context-quality");
 		expect(CONTEXT_QUALITY_TASK_QUEUE).not.toBe("project-operations");
+	});
+});
+
+describe("TRANSCRIPT_RECORDINGS_ACTIVITY_TASK_QUEUE (Fizzy #3634)", () => {
+	it("names the queue meeting recordings are transcribed on, apart from the operations queue", () => {
+		expect(TRANSCRIPT_RECORDINGS_ACTIVITY_TASK_QUEUE).toBe(
+			"transcript-recordings",
+		);
+		for (const otherQueue of [
+			"project-documents",
+			"project-operations",
+			"fabric-worker",
+		]) {
+			expect(TRANSCRIPT_RECORDINGS_ACTIVITY_TASK_QUEUE).not.toBe(
+				otherQueue,
+			);
+		}
 	});
 });

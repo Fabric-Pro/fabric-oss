@@ -63,6 +63,7 @@ vi.mock("@shared/lib/orpc-client", () => ({
 				}),
 				pmCapabilities: async () => ({ configured: true }),
 				tags: { list: async () => ({ tags: ["Release"] }) },
+				categories: { list: async () => ({ categories: [] }) },
 			},
 		},
 	},

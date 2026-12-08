@@ -158,8 +158,14 @@ export function ProviderCard({
 	health,
 }: ProviderCardProps) {
 	const metadata = getProviderMetadata(provider);
+	// Dropbox's tile is handed the person's own Dropbox connection (Fizzy
+	// #2808) as `hasActionConnection`; it is complete on its own, with no
+	// search source to add.
 	const isFullyConnected =
-		hasSearchConnection && (!metadata.actionable || hasActionConnection);
+		provider === "DROPBOX"
+			? hasActionConnection
+			: hasSearchConnection &&
+				(!metadata.actionable || hasActionConnection);
 	const hasAnyConnection = hasSearchConnection || hasActionConnection;
 	const pip = health ? (HEALTH_PIP_CONFIG[health] ?? null) : null;
 

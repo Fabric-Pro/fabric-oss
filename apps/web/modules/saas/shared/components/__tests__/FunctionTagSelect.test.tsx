@@ -29,7 +29,7 @@ function StatefulSelect({
 }
 
 describe("FunctionTagSelect", () => {
-	it("shows a placeholder when empty and lists all 8 options on open", () => {
+	it("shows a placeholder when empty and lists all 10 options on open", () => {
 		render(
 			<FunctionTagSelect
 				value={[]}
@@ -41,9 +41,11 @@ describe("FunctionTagSelect", () => {
 		fireEvent.click(screen.getByLabelText("tags"));
 		expect(screen.getByText("Product Owner")).toBeInTheDocument();
 		expect(screen.getByText("Designer")).toBeInTheDocument();
+		expect(screen.getByText("DevOps Engineer")).toBeInTheDocument();
 		expect(screen.getByText("Stakeholder")).toBeInTheDocument();
-		// 8 options total (Stage-1's 7 + the PO-added Designer)
-		expect(screen.getAllByRole("option")).toHaveLength(8);
+		expect(screen.getByText("Other")).toBeInTheDocument();
+		// 10 options total (Stage-1's 7 + Designer + DevOps Engineer + Other)
+		expect(screen.getAllByRole("option")).toHaveLength(10);
 	});
 
 	it("adds a tag on select and renders it as a chip", () => {

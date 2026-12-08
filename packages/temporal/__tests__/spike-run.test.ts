@@ -44,8 +44,8 @@ import {
 	MAX_SPIKE_DEMO_HTML_BYTES,
 	MAX_SPIKE_FINDINGS_BYTES,
 	syncSpikeArtifacts,
-	untrustedBlock,
 } from "../src/activities/coding-run/spike";
+import { untrustedBlock } from "../src/activities/shared/untrusted";
 import { selectCodingRunPlan } from "../src/workflows/coding-run-plan";
 
 const runRow = {

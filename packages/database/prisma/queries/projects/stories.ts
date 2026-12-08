@@ -536,6 +536,8 @@ export async function listStorySummaries(options: {
 	offset?: number;
 	/** Drafting stages to leave out (ignored when `draftingStage` is set). */
 	excludeDraftingStages?: FeatureDraftingStage[];
+	/** Only items with no value in this category (its key, e.g. "area"). */
+	missingCategoryKey?: string;
 	/**
 	 * `board` (default): status column, then the column's own order.
 	 * `identifier`: numeric-aware identifier order ({@link compareStoryIdentifiers}),
@@ -556,6 +558,7 @@ export async function listStorySummaries(options: {
 		limit = 100,
 		offset = 0,
 		excludeDraftingStages,
+		missingCategoryKey,
 		orderBy = "board",
 	} = options;
 	const normalizedSearch = search
@@ -563,6 +566,18 @@ export async function listStorySummaries(options: {
 		: undefined;
 	const where: Prisma.UserStoryWhereInput = {
 		projectId,
+		...(missingCategoryKey
+			? {
+					tags: {
+						none: {
+							value: {
+								startsWith: `${missingCategoryKey.toLowerCase()}:`,
+								mode: "insensitive",
+							},
+						},
+					},
+				}
+			: {}),
 		...(statusId ? { statusId } : {}),
 		...(priority ? { priority } : {}),
 		...(draftingStage

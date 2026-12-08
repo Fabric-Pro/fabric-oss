@@ -115,6 +115,17 @@ export const nodeDefinitions: NodeTypeDefinition[] = [
 	...getRunnableActions().map(toNodeDefinition),
 ];
 
+const HIDDEN_NODE_TYPES = new Set(
+	getAllActions()
+		.filter((action) => action.hidden)
+		.map((action) => action.nodeType),
+);
+
+// What the add-step list offers. `nodeDefinitions` keeps hidden actions so
+// saved workflows that use them still render and open.
+export const paletteNodeDefinitions: NodeTypeDefinition[] =
+	nodeDefinitions.filter((node) => !HIDDEN_NODE_TYPES.has(node.type));
+
 /** The system-node group, pinned to the top of the palette. */
 const CORE_CATEGORY = "Core";
 

@@ -26,10 +26,13 @@ const mocks = vi.hoisted(() => ({
 	executeTool: vi.fn(),
 	uploadFile: vi.fn(),
 	deleteFile: vi.fn(),
+	countWaiting: vi.fn(),
+	wakeRecordings: vi.fn(),
 }));
 
 vi.mock("@repo/database", () => ({
 	canCreateProjectContexts: mocks.canCreate,
+	countWaitingRecordings: mocks.countWaiting,
 	createFolderFileContext: mocks.createFolderFileContext,
 	db: {
 		project: { findUnique: mocks.projectFindUnique },
@@ -77,12 +80,17 @@ vi.mock("@repo/logs", () => ({
 
 vi.mock("@temporalio/activity", () => ({ heartbeat: vi.fn() }));
 
+vi.mock("../lib/transcript-recordings-start", () => ({
+	wakeTranscriptRecordings: mocks.wakeRecordings,
+}));
+
 vi.mock("../meeting-transcript-upload", () => ({
 	ALREADY_ADDED: "This file has already been added to this project.",
 }));
 
 import {
 	importTranscriptFolderFile,
+	markTranscriptFolderFileFailed,
 	readTranscriptFolder,
 	recordTranscriptFolderFileOutcome,
 } from "../transcript-folder-sync";
@@ -143,9 +151,59 @@ beforeEach(() => {
 	mocks.ownConnection.mockResolvedValue({ id: "conn-1" });
 	mocks.uploadFile.mockResolvedValue(undefined);
 	mocks.deleteFile.mockResolvedValue(undefined);
+	mocks.countWaiting.mockResolvedValue(0);
+	mocks.wakeRecordings.mockResolvedValue(undefined);
 });
 
 describe("readTranscriptFolder", () => {
+	it("does not take a shortcut in the folder for a file", async () => {
+		mocks.executeTool.mockResolvedValue({
+			items: [
+				driveItem({ id: "a", name: "Standup.vtt" }),
+				{
+					...driveItem({ id: "s", name: "Team share", size: null }),
+					shortcutTo: {
+						driveId: "drive-9",
+						itemId: "target-1",
+						isFolder: true,
+						childCount: 4,
+					},
+				},
+			],
+			truncated: false,
+		});
+
+		await readTranscriptFolder({ folderId: "folder-1", limit: 20 });
+
+		const recorded = mocks.recordFiles.mock.calls[0]?.[0];
+		expect(
+			recorded.files.map((f: { driveItemId: string }) => f.driveItemId),
+		).toEqual(["a"]);
+		// Recorded as a skipped file before shortcuts were understood.
+		expect(recorded.forgetSkipped).toEqual(["s"]);
+	});
+
+	it("does not import a shortcut whose target Graph did not name, whatever its name", async () => {
+		mocks.executeTool.mockResolvedValue({
+			items: [
+				driveItem({ id: "a", name: "Standup.vtt" }),
+				{
+					...driveItem({ id: "u", name: "Planning.vtt" }),
+					isShortcut: true,
+				},
+			],
+			truncated: false,
+		});
+
+		await readTranscriptFolder({ folderId: "folder-1", limit: 20 });
+
+		const recorded = mocks.recordFiles.mock.calls[0]?.[0];
+		expect(
+			recorded.files.map((f: { driveItemId: string }) => f.driveItemId),
+		).toEqual(["a"]);
+		expect(recorded.forgetSkipped).toEqual(["u"]);
+	});
+
 	it("records the folder's own files, skipping what cannot be imported, and not nested folders", async () => {
 		mocks.executeTool.mockResolvedValue({
 			items: [
@@ -276,7 +334,151 @@ describe("readTranscriptFolder", () => {
 	});
 });
 
+describe("readTranscriptFolder with MP4 recordings (Fizzy #3634)", () => {
+	const listing = {
+		items: [
+			driveItem({
+				id: "rec",
+				name: "Weekly sync.MP4",
+				size: 3_000_000_000,
+			}),
+			driveItem({ id: "vtt", name: "Standup.vtt" }),
+		],
+		truncated: false,
+	};
+
+	it("records a recording as waiting while the folder's switch is on, whatever its size", async () => {
+		mocks.getFolder.mockResolvedValue({
+			...FOLDER,
+			transcribeRecordings: true,
+		});
+		mocks.executeTool.mockResolvedValue(listing);
+
+		await readTranscriptFolder({ folderId: "folder-1", limit: 20 });
+
+		const recorded = mocks.recordFiles.mock.calls[0]?.[0];
+		expect(recorded.files[0]).toMatchObject({
+			driveItemId: "rec",
+			status: "PENDING",
+		});
+		expect(recorded.files[1]).toMatchObject({
+			driveItemId: "vtt",
+			status: "PENDING",
+		});
+	});
+
+	it("offers again the recordings skipped before, for those reasons in any wording, while the switch is on", async () => {
+		mocks.getFolder.mockResolvedValue({
+			...FOLDER,
+			transcribeRecordings: true,
+		});
+		mocks.executeTool.mockResolvedValue(listing);
+
+		await readTranscriptFolder({ folderId: "folder-1", limit: 20 });
+
+		expect(mocks.recordFiles.mock.calls[0]?.[0].reopenSkipped).toEqual({
+			driveItemIds: ["rec"],
+			// Not the whole sentence: rows skipped before Markdown was supported
+			// list three formats.
+			reasonsStartingWith: [
+				"Not a supported transcript format.",
+				"Recording transcription is off for this folder.",
+			],
+		});
+	});
+
+	it("skips a recording, saying why, while the switch is off, and reopens nothing", async () => {
+		mocks.getFolder.mockResolvedValue({
+			...FOLDER,
+			transcribeRecordings: false,
+		});
+		mocks.executeTool.mockResolvedValue(listing);
+
+		await readTranscriptFolder({ folderId: "folder-1", limit: 20 });
+
+		const recorded = mocks.recordFiles.mock.calls[0]?.[0];
+		expect(recorded.files[0]).toMatchObject({
+			driveItemId: "rec",
+			status: "SKIPPED",
+			reason: "Recording transcription is off for this folder.",
+		});
+		expect(recorded.reopenSkipped).toBeUndefined();
+	});
+
+	it("wakes the project's recordings workflow while recordings are waiting", async () => {
+		mocks.executeTool.mockResolvedValue(listing);
+		mocks.countWaiting.mockResolvedValue(2);
+
+		await readTranscriptFolder({ folderId: "folder-1", limit: 20 });
+
+		expect(mocks.countWaiting).toHaveBeenCalledWith("folder-1");
+		expect(mocks.wakeRecordings).toHaveBeenCalledWith("project-1");
+	});
+
+	it("wakes nothing when no recording is waiting", async () => {
+		mocks.executeTool.mockResolvedValue(listing);
+
+		await readTranscriptFolder({ folderId: "folder-1", limit: 20 });
+
+		expect(mocks.wakeRecordings).not.toHaveBeenCalled();
+	});
+
+	it("still imports the folder's transcripts when the wake fails", async () => {
+		mocks.executeTool.mockResolvedValue(listing);
+		mocks.countWaiting.mockResolvedValue(1);
+		mocks.wakeRecordings.mockRejectedValue(new Error("Temporal down"));
+
+		expect(
+			await readTranscriptFolder({ folderId: "folder-1", limit: 20 }),
+		).toEqual({ pendingFileIds: ["file-1"] });
+	});
+});
+
 describe("importTranscriptFolderFile", () => {
+	it.each([
+		[
+			"sharepoint",
+			{ driveProvider: "sharepoint", transcriptSource: "sharepoint" },
+		],
+		[
+			"onedrive",
+			{ driveProvider: "onedrive", transcriptSource: "onedrive" },
+		],
+	])("records that a file came from %s", async (provider, recorded) => {
+		mocks.getFile.mockResolvedValue(folderFile());
+		mocks.executeTool.mockResolvedValue({
+			status: "ok",
+			name: "Planning.vtt",
+			size: 6,
+			provider,
+			bytes: Buffer.from("WEBVTT"),
+		});
+
+		await importTranscriptFolderFile({ fileId: "file-1" });
+
+		expect(
+			mocks.createFolderFileContext.mock.calls[0]?.[0].metadata,
+		).toMatchObject({ provider: "onedrive-folder", ...recorded });
+	});
+
+	it("keeps calling it OneDrive when Graph does not say", async () => {
+		mocks.getFile.mockResolvedValue(folderFile());
+		mocks.executeTool.mockResolvedValue({
+			status: "ok",
+			name: "Planning.vtt",
+			size: 6,
+			provider: null,
+			bytes: Buffer.from("WEBVTT"),
+		});
+
+		await importTranscriptFolderFile({ fileId: "file-1" });
+
+		const metadata =
+			mocks.createFolderFileContext.mock.calls[0]?.[0].metadata;
+		expect(metadata.transcriptSource).toBe("onedrive");
+		expect(metadata).not.toHaveProperty("driveProvider");
+	});
+
 	it("copies the file into storage as a pending OneDrive transcript", async () => {
 		mocks.getFile.mockResolvedValue(folderFile());
 		mocks.executeTool.mockResolvedValue({
@@ -429,6 +631,20 @@ describe("importTranscriptFolderFile", () => {
 	});
 });
 
+describe("importTranscriptFolderFile and recordings (Fizzy #3634)", () => {
+	it("leaves a recording to the recordings workflow, reading nothing", async () => {
+		mocks.getFile.mockResolvedValue(
+			folderFile({ name: "Weekly sync.mp4", size: null }),
+		);
+
+		expect(await importTranscriptFolderFile({ fileId: "file-1" })).toEqual({
+			outcome: "done",
+		});
+		expect(mocks.executeTool).not.toHaveBeenCalled();
+		expect(mocks.setOutcome).not.toHaveBeenCalled();
+	});
+});
+
 describe("recordTranscriptFolderFileOutcome", () => {
 	it("marks a read file imported", async () => {
 		mocks.getFile.mockResolvedValue(folderFile({ contextId: "context-1" }));
@@ -497,5 +713,17 @@ describe("recordTranscriptFolderFileOutcome", () => {
 		await recordTranscriptFolderFileOutcome({ fileId: "file-1" });
 
 		expect(mocks.setOutcome).not.toHaveBeenCalled();
+	});
+});
+
+describe("markTranscriptFolderFileFailed", () => {
+	it("says the file could not be copied, naming no drive: it can be SharePoint", async () => {
+		await markTranscriptFolderFileFailed({ fileId: "file-1" });
+
+		expect(mocks.setOutcome).toHaveBeenCalledWith({
+			fileId: "file-1",
+			status: "FAILED",
+			reason: "This file could not be copied. Reconnect the folder to try it again.",
+		});
 	});
 });

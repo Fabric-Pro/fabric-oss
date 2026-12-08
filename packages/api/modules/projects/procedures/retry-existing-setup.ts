@@ -96,11 +96,19 @@ export const retryExistingSetupProcedure = tenantProtectedProcedure
 			repoRoles[integration.repositoryUrl] = roleOf(integration.id);
 		}
 
-		if (!Object.values(repoRoles).includes("code")) {
+		if (repoUrls.length === 0) {
 			throw new ORPCError("BAD_REQUEST", {
 				message:
 					"The project has no connected code repository to analyse",
 			});
+		}
+		// A project often keeps its coding instructions or docs in its own code
+		// repository, so the only repositories a sync reads are its code too.
+		// Without this, such a project could never run the analysis again.
+		if (!Object.values(repoRoles).includes("code")) {
+			for (const url of repoUrls) {
+				repoRoles[url] = "code";
+			}
 		}
 
 		return startExistingProjectSetup({

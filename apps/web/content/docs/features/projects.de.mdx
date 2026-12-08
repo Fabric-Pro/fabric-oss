@@ -293,6 +293,37 @@ Mitglieder, die keinen Kontext hinzufügen dürfen, können die Liste öffnen, a
 
 Öffnen Sie in der Liste oder auf dem Board das Menü **…** eines Arbeitselements. Dort sehen Sie die Kurzfassung und die Tags. Die Vorschau verwendet zuerst die gespeicherte Zusammenfassung. Fehlt die generierte Zusammenfassung, zeigt das Menü einen gekennzeichneten Auszug aus der gespeicherten Beschreibung, sofern diese verwendbaren Text enthält. Wenn keine der beiden Quellen verwendbaren Text enthält, steht im Menü **Keine Zusammenfassung verfügbar**. Um verwandte Arbeitselemente zu finden, wählen Sie im Roadmap-Filter **Tags** einen Tag aus.
 
+## Arbeitselemente nach Bereich gruppieren
+
+Jedes Projekt hat die integrierte Kategorie **Area** für die Teile des Produkts, die ein Arbeitselement betrifft, etwa *Payments* oder *Notifications*. Ein Arbeitselement kann mehrere Bereiche haben.
+
+- **Bereiche setzen** Sie auf der Seite des Arbeitselements im Feld **Area** auf dem Reiter **Full Specification**. Geben Sie einen Namen ein, um einen Wert zu finden oder neu anzulegen.
+- **Werte verwalten** Sie unter **Settings → Project Management → Categories**: hinzufügen, umbenennen, zwei Werte zusammenführen, weitere Schreibweisen ergänzen oder löschen. Eigene Kategorien (zum Beispiel *Customer*) legen Sie dort ebenso an.
+- **Ein Wert pro Name.** Fabric ignoriert Groß- und Kleinschreibung, Pluralformen und Leerzeichen, daher sind *payment*, *Payments* und *PAYMENTS* derselbe Bereich.
+- **In der Roadmap** öffnen Sie **View**: Unter **Card fields** blenden Sie jede Kategorie als eigene Spalte ein. Im Layout **Table** oder **Board** wählen Sie eine Kategorie unter **Group by**; ein Element mit zwei Bereichen erscheint in beiden Spuren, Elemente ohne Bereich in **No area**.
+- **Filtern** Sie unter **More filters** nach einer Kategorie.
+
+### Kategorien mit KI füllen
+
+Geben Sie einer Kategorie eine Anweisung, dann kann die KI von Fabric ihre Werte für Sie wählen.
+
+- **Anweisung**: Unter **Settings → Project Management → Categories** wählen Sie bei einer Kategorie **Add instruction**. Beschreiben Sie in einfachen Worten, wie ein Wert gewählt wird, zum Beispiel „Wähle den Produktbereich, den das Arbeitselement ändert; bei internen Aufgaben leer lassen.“
+- **Assist**: Wählen Sie **Assist** im Anweisungsdialog einer Kategorie oder neben der Überschrift **Categories** für alle Kategorien. Der Fabric Agent öffnet sich mit den Kategorien als Kontext. Besprechen Sie mit ihm, wofür jede Kategorie da ist; er liest Kontext, Code und Arbeitselemente des Projekts, entwirft die Anweisung und eine kurze Beschreibung je Wert und ändert sie nach Ihren Wünschen. Wenn Sie einverstanden sind, speichert er sie, und Sie bestätigen das Speichern im Chat. Speichern aus dem Chat erfordert die Orchestrator-Engine; die Direct-Engine bittet Sie, zu wechseln.
+- **Wertbeschreibungen**: Jeder Wert kann eine Beschreibung haben, was zu ihm gehört (**Add description** im Menü des Werts). Die KI wählt anhand dieser Beschreibungen.
+- **Fill with AI**: Wählen Sie auf einem Arbeitselement über den Kategoriefeldern **Fill with AI**. Fabric liest das Arbeitselement sowie Kontext und Code des Projekts und füllt jede Kategorie mit Anweisung.
+- **Auto-fill with AI**: Schalten Sie dies für eine Kategorie ein, dann füllt Fabric sie für die Arbeitselemente, die ein Pull aus Ihrem PM-Tool bringt.
+- **Fill existing items with AI**: Wenn Sie Werte oder die Anweisung einer Kategorie geändert haben, wählen Sie unter der Überschrift **Categories** die Option **Fill existing items with AI**. Fabric lässt die KI im Hintergrund für jedes offene Arbeitselement neu wählen (auf Wunsch auch für geschlossene und abgelehnte) und ersetzt die Werte, die die KI zuvor gewählt hat. Die Zeile neben der Schaltfläche und das Panel der Hintergrundaufgaben zeigen Fortschritt und Ergebnis.
+- **Über den Fabric Agent**: Bitten Sie ihn zum Beispiel: „Setze Area, wo sie fehlt.“ Er kennt die Kategorien und Werte des Projekts, listet die Arbeitselemente ohne Wert, schlägt für jedes einen Wert mit kurzer Begründung vor und setzt ihn; oder er startet das Füllen aller vorhandenen Elemente. Jede KI-Füllung bestätigen Sie im Chat.
+- **AI may add values**: Standardmäßig aus, die KI wählt dann nur Werte aus dem Katalog. Schalten Sie es ein, damit sie einen fehlenden Wert anlegen darf.
+
+Einen Wert, den eine Person gesetzt hat, ersetzt die KI nie. Behalten oder ändern Sie einen von der KI gewählten Wert, wird er zu Ihrem. Die Werteliste zeigt, wie viele Elemente ihren Wert von der KI haben.
+
+Kategoriewerte bleiben in Fabric und werden nicht an Ihr PM-Tool gesendet. Die API, das SDK, die CLI (`fabric features fill-categories`, `fabric features refill-categories`, `fabric features category-instruction`) und die MCP-Tools `fabric_fill_feature_categories`, `fabric_refill_categories`, `fabric_get_category_refill`, `fabric_update_category` und `fabric_suggest_category_instruction` lesen und setzen sie ebenfalls.
+
+## Fabric durchsuchen
+
+Wählen Sie **Search Fabric** oder drücken Sie **Command+K** (Mac) bzw. **Ctrl+K** (Windows, Linux). Jedes Projekt, das Sie in der Organisation öffnen können, ist über seinen Namen und eine Seite auffindbar: **Example project settings** oder **Example project roadmap** öffnet diese Seite des Projekts, das aktuelle Projekt zuerst. Eine Seite, die für Sie ausgeblendet ist oder die Ihre Rolle nicht öffnen kann, erscheint nicht. Eine Einstellung wird auch über den Inhalt ihres Abschnitts gefunden: **categories** findet **Categories** unter **Project Management**.
+
 ## Arbeitselemente mit der KI-Suche finden
 
 Das Suchfeld der Roadmap vergleicht Wörter und zeigt Treffer im Titel zuerst. Wenn Sie die Wörter nicht genau kennen, wählen Sie neben dem Suchfeld die Schaltfläche **Search with AI** (das Funken-Symbol). Ein Chat öffnet sich, und Ihr eingegebener Text ist seine erste Nachricht.
@@ -301,6 +332,17 @@ Das Suchfeld der Roadmap vergleicht Wörter und zeigt Treffer im Titel zuerst. W
 - **Verfeinern**: Antworten Sie mit mehr Details, zum Beispiel „ein altes Ticket zu Datenbankmigrationen“. Standardmäßig bevorzugt die Suche Treffer im Titel und neuere Arbeitselemente; Ihre Angaben ändern das.
 - **Ende**: Eine Suche nimmt bis zu vier Nachrichten von Ihnen an. Die letzte Antwort nennt die besten Treffer oder sagt klar, dass kein sicherer Treffer gefunden wurde. Wählen Sie **New search**, um neu zu beginnen, oder schließen Sie das Panel jederzeit.
 - **Prompt**: Die Anweisungen sind der Prompt **Roadmap AI Search**. Ihre Organisation, ein Projekt oder Sie selbst können ihn wie jeden anderen Prompt überschreiben.
+
+## Ein Arbeitselement vorab untersuchen
+
+Ein Feature oder Fehler beginnt oft mit einem Schritt, für den niemand entwickeln muss: herausfinden, wo etwas liegt, auflisten, was eine Änderung berührt, lesen, was ein Prompt oder eine Regel sagt, prüfen, was blockiert. **Vorab untersuchen** oben auf der Seite des Arbeitselements lässt Fabric diesen Schritt erledigen: Fabric liest Code, Living Memory, Entscheidungen, Dokumente und Backlog des Projekts und zeigt eine **Vorab-Untersuchung** mit dem Ergebnis, den Dateien und Zeilen (zu einem genannten Commit) samt aktuellem und vorgeschlagenem Text, einem Urteil bei Fehlern, Blockern und offenen Fragen. Fabric liest nur; der Text des Arbeitselements wird nicht geändert.
+
+- Fabric zeigt auch, wie sehr das Element sie braucht, etwa **Vorab-Untersuchung · 70 %**, mit Begründung.
+- **Update Full Spec** bewertet das Element neu und startet die Vorab-Untersuchung selbst im Hintergrund, wenn die Bewertung die Schwelle des Projekts erreicht (**Einstellungen → Wissen**) und der automatische Lauf dort nicht ausgeschaltet ist.
+- Ein neuer Lauf beginnt mit dem, was der vorherige gefunden hat, auch mit den Ergebnissen aus dem Vorschlag, und untersucht nur Neues oder Offenes.
+- **Re-evaluate Bug** nutzt die Ergebnisse als Kontext.
+
+Außerhalb der App: `POST /api/v1/projects/{projectId}/features/{id}/pre-investigation` (mit `force: false` gilt die Schwelle) und `GET` auf demselben Pfad; die CLI `fabric features pre-investigate --project <id> <featureId> --wait`; MCP `fabric_pre_investigate_feature` und `fabric_get_feature_pre_investigation`.
 
 ## Teamzusammenarbeit
 
@@ -393,6 +435,14 @@ Externe Tools verbinden:
 - **Jira** — Stories und Aufgaben synchronisieren
 - **GitHub** — Mit Repository verknüpfen
 - **Slack** — Benachrichtigungen senden
+
+### Verbindungen
+
+**Settings → Connections** listet alles, womit das Projekt externe Systeme erreicht: das PM-Tool, Code-Repositories, Cloud- und Transkriptordner, die Meeting-Synchronisierung sowie verknüpfte Teams- und Slack-Unterhaltungen. Jede Zeile zeigt, welche gespeicherten Zugangsdaten sie nutzt und für welches Konto diese handeln, oder wessen eigene Verbindung sie nutzt, und ob sie funktioniert.
+
+- **Check credentials** fragt jeden Anbieter, ob die gespeicherten Zugangsdaten dieser Zeilen noch akzeptiert werden, und aktualisiert ihren Status.
+- Die **Zugangsdaten** für das PM-Tool und jedes Repository wählen Sie direkt in der Zeile.
+- **Manage credentials** öffnet **Connections → Credentials** zum Hinzufügen, Aktualisieren und Prüfen. Der Link am Ende jeder Zeile öffnet die Einstellungen, in denen die Verbindung eingerichtet wurde.
 
 ### Coding-Läufe an Fabric Agents delegieren
 

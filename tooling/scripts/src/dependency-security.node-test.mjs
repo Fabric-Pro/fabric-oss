@@ -1112,6 +1112,53 @@ test("esbuild exception permits only reviewed copies under their reviewed parent
 	belowFloorRuleChecks(esbuildRule, "0.25.12", "0.24.2");
 });
 
+// GHSA-2756-j7rr-9464: unzipper's Extract checks entry paths with a string
+// prefix, so an entry can be written into a sibling directory. exceljs 4.4.0,
+// the latest release, still declares ^0.10.11 and calls only Parse (in its
+// streaming WorkbookReader), which hands entries back as streams and writes
+// nothing to disk.
+const unzipperRule = {
+	name: "unzipper",
+	floor: "0.12.4",
+	advisory: "GHSA-2756-j7rr-9464",
+	reviewed: { "0.10.14": ["exceljs@4.4.0"] },
+};
+
+// First-party code reads workbooks with exceljs's buffer loader (JSZip) and
+// never names unzipper, so nothing of ours can reach Extract. Any quoted
+// module specifier for it, including subpaths, fails; no site is reviewed.
+const unzipperScan = {
+	label: "unzipper",
+	pattern: /["']unzipper(?:\/[^"']*)?["']/,
+	sites: {},
+};
+
+test("unzipper exception permits only reviewed copies under their reviewed parents", () => {
+	belowFloorRuleChecks(unzipperRule, "0.12.5", "0.10.13");
+});
+
+test("tracked first-party source never names unzipper", () => {
+	assert.deepEqual(reviewedSiteFindings(unzipperScan).findings, []);
+	const caught = [
+		["a.ts", 'import unzipper from "unzipper";'],
+		["b.cjs", "const { Extract } = require('unzipper');"],
+		["c.mjs", 'const lib = await import("unzipper/lib/extract.js");'],
+	];
+	const { findings } = withTree(
+		Object.fromEntries([
+			...caught,
+			["d.ts", 'import x from "unzipper-extra";'],
+			["e.ts", 'import x from "my-unzipper";'],
+		]),
+		(cwd) => reviewedSiteFindings(unzipperScan, { cwd, noIndex: true }),
+	);
+	assert.deepEqual(
+		findings.map((finding) => finding.split(":")[0]).sort(),
+		caught.map(([name]) => name),
+		findings.join("\n"),
+	);
+});
+
 // @esbuild-kit/core-utils loads esbuild once, into one binding, and uses only
 // its version and transform APIs. Every use of that binding must be one of
 // the reviewed forms, so serve, context, a destructure or an alias fails.

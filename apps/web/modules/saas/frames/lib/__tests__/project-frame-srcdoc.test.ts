@@ -21,6 +21,21 @@ describe("buildProjectFrameSrcdoc", () => {
 		expect(out.startsWith("<!doctype html><html><head>")).toBe(true);
 	});
 
+	it("keeps an in-page hash link inside the page instead of resolving it against the framing page", () => {
+		const out = buildProjectFrameSrcdoc(
+			'<html><head><base href="https://example.com/"></head><body><a id="l" href="#/login">Sign in</a></body></html>',
+		);
+		expect(out.match(/<base /g)).toHaveLength(1);
+
+		const doc = new DOMParser().parseFromString(out, "text/html");
+		expect(doc.querySelector("base")?.getAttribute("href")).toBe(
+			"about:srcdoc",
+		);
+		expect((doc.getElementById("l") as HTMLAnchorElement).href).toBe(
+			"about:srcdoc#/login",
+		);
+	});
+
 	it("never grants same-origin in the sandbox constant", () => {
 		expect(PROJECT_FRAME_SANDBOX.split(/\s+/)).not.toContain(
 			"allow-same-origin",
@@ -73,7 +88,8 @@ describe("buildProjectFrameSrcdoc", () => {
 		expect(out).not.toMatch(/<iframe/i);
 		expect(out).not.toMatch(/<object/i);
 		expect(out).not.toMatch(/<embed/i);
-		expect(out).not.toMatch(/<base/i);
+		expect(out).not.toContain('evil.example/">');
+		expect(out.match(/<base /g)).toEqual(["<base "]);
 		expect(out).toContain("<div>before</div>");
 		expect(out).toContain("<div>after</div>");
 	});
@@ -373,6 +389,142 @@ describe("buildProjectFrameSrcdoc", () => {
 			expect(runtime).toBeLessThan(out.indexOf("window.early"));
 			expect(runtime).toBeLessThan(out.indexOf("window.late"));
 			expect(out.split(FABRIC_RUNTIME_SCRIPT).length).toBe(2);
+		});
+	});
+
+	describe("prototype (scripts on, no runtime, a trusted kit)", () => {
+		const KIT = {
+			css: ".kit-button{color:var(--primary)}",
+			js: "window.FabricKit = { Button: function () {} };",
+		};
+		const PROTOTYPE = { runtime: false, trustedHead: KIT } as const;
+		const RUNTIME_DEFINITION = /defineProperty\(window,\s*["']fabric["']/;
+
+		function parse(srcdoc: string): Document {
+			return new DOMParser().parseFromString(srcdoc, "text/html");
+		}
+
+		it("keeps the CSP first and unchanged", () => {
+			const out = buildProjectFrameSrcdoc("<p>x</p>", PROTOTYPE);
+
+			expect(out.startsWith("<!doctype html><html><head>")).toBe(true);
+			expect(out.match(CSP_META_PATTERN)?.[1]).toBe(PROJECT_FRAME_CSP);
+		});
+
+		it("defines no page runtime, while the default still does", () => {
+			const html = "<script>window.page = 1;</script>";
+
+			expect(buildProjectFrameSrcdoc(html)).toMatch(RUNTIME_DEFINITION);
+			const out = buildProjectFrameSrcdoc(html, PROTOTYPE);
+			expect(out).not.toContain(FABRIC_RUNTIME_SCRIPT);
+			expect(out).not.toMatch(RUNTIME_DEFINITION);
+			expect(out).toContain("window.page = 1;");
+		});
+
+		it("puts the kit after the CSP and ahead of every script of the page", () => {
+			const out = buildProjectFrameSrcdoc(
+				"<head><script>window.early = 1;</script></head><body><script>window.late = 1;</script></body>",
+				PROTOTYPE,
+			);
+			const doc = parse(out);
+			expect(doc.head.children[0].getAttribute("http-equiv")).toBe(
+				"Content-Security-Policy",
+			);
+			const scripts = Array.from(doc.querySelectorAll("script")).map(
+				(script) => script.textContent,
+			);
+			expect(scripts.slice(0, 3)).toEqual([
+				KIT.js,
+				"window.early = 1;",
+				"window.late = 1;",
+			]);
+			expect(doc.head.querySelector("style")?.textContent).toBe(KIT.css);
+		});
+
+		it("cannot be reordered by a page that writes its own kit", () => {
+			const out = buildProjectFrameSrcdoc(
+				`<script>window.FabricKit = null;</script><script>${KIT.js}</script>`,
+				PROTOTYPE,
+			);
+			const scripts = Array.from(
+				parse(out).querySelectorAll("script"),
+			).map((script) => script.textContent);
+
+			expect(scripts.slice(0, 3)).toEqual([
+				KIT.js,
+				"window.FabricKit = null;",
+				KIT.js,
+			]);
+		});
+
+		it("keeps kit code that holds closing tags inside one intact element", () => {
+			const doc = parse(
+				buildProjectFrameSrcdoc("<p>x</p>", {
+					runtime: false,
+					trustedHead: {
+						js: "var html = '</script><script>alert(1)</script>';",
+						css: ".a::after{content:'</style>'}",
+					},
+				}),
+			);
+			const scripts = Array.from(doc.querySelectorAll("script"));
+
+			expect(scripts).toHaveLength(2);
+			expect(scripts[0].textContent).toBe(
+				"var html = '<\\/script><\\x73cript>alert(1)<\\/script>';",
+			);
+			expect(doc.querySelectorAll("style")).toHaveLength(1);
+		});
+
+		it("passes the kit through untouched by the sanitiser", () => {
+			const js =
+				"document.body.setAttribute('onclick', 'x'); var a = '<iframe>';";
+			const out = buildProjectFrameSrcdoc("<p>x</p>", {
+				runtime: false,
+				trustedHead: { js },
+			});
+
+			expect(out).toContain(`<script>${js}</script>`);
+		});
+
+		it("keeps the kit stylesheet but drops its script where scripts do not run", () => {
+			const out = buildProjectFrameSrcdoc("<p>x</p>", {
+				...PROTOTYPE,
+				scripts: false,
+			});
+
+			expect(out).not.toContain(KIT.js);
+			expect(parse(out).head.querySelector("style")?.textContent).toBe(
+				KIT.css,
+			);
+			expect(parse(out).querySelectorAll("script")).toHaveLength(1);
+		});
+
+		it("gives the kit script exactly one closing tag when its text holds one", () => {
+			const out = buildProjectFrameSrcdoc("<p>x</p>", {
+				runtime: false,
+				trustedHead: { js: "var s = '</script>';" },
+			});
+			const head = out.slice(0, out.indexOf("</head>"));
+
+			expect(head.match(/<\/script>/gi)).toHaveLength(1);
+		});
+
+		it("lets nothing in the page land before or inside the trusted block", () => {
+			const out = buildProjectFrameSrcdoc(
+				"<head></style></script><script>window.injected = 1;</script><style>p{}</style></head><p>x</p>",
+				PROTOTYPE,
+			);
+			const trusted = `<style>${KIT.css}</style><script>${KIT.js}</script>`;
+			const start = out.indexOf(trusted);
+
+			expect(start).toBeGreaterThan(
+				out.indexOf("Content-Security-Policy"),
+			);
+			expect(out.indexOf("window.injected")).toBeGreaterThan(
+				start + trusted.length,
+			);
+			expect(out.match(CSP_META_PATTERN)?.[1]).toBe(PROJECT_FRAME_CSP);
 		});
 	});
 

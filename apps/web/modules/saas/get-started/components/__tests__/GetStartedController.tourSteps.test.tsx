@@ -314,6 +314,7 @@ describe("GetStartedController — the viewer has a project", () => {
 		expect(stepIds()).toEqual([
 			"welcome",
 			"aiKey",
+			"search",
 			"assistant",
 			"projects",
 			"agent-runs",
@@ -343,6 +344,7 @@ describe("GetStartedController — the viewer has no project", () => {
 		expect(stepIds()).toEqual([
 			"welcome",
 			"aiKey",
+			"search",
 			"assistant",
 			"projects",
 			"agent-runs",

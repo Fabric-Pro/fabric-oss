@@ -75,7 +75,7 @@ describe("TranscriptFolderProgress", () => {
 		render(<TranscriptFolderProgress projectId="p1" organizationId="o1" />);
 
 		expect(screen.getByRole("status")).toHaveTextContent(
-			"Importing from OneDrive. Transcripts: 5 of 10 files done.",
+			"Importing from transcript folders. Transcripts: 5 of 10 files done.",
 		);
 	});
 
@@ -118,7 +118,7 @@ describe("TranscriptFolderProgress", () => {
 		expect(onReview).toHaveBeenCalledTimes(1);
 	});
 
-	describe("files that could not be copied", () => {
+	describe("files that could not be imported", () => {
 		const done = (more: Record<string, unknown> = {}) => ({
 			discovered: 3,
 			imported: 1,
@@ -143,7 +143,7 @@ describe("TranscriptFolderProgress", () => {
 			show(onReview);
 
 			expect(screen.getByRole("alert")).toHaveTextContent(
-				"Transcripts: 2 files could not be copied. Reconnect the folder to try them again.",
+				"Transcripts: 2 files could not be imported. Reconnect the folder to try them again.",
 			);
 			expect(screen.queryByRole("status")).toBeNull();
 			fireEvent.click(
@@ -157,7 +157,7 @@ describe("TranscriptFolderProgress", () => {
 			show(vi.fn());
 
 			expect(screen.getByRole("alert")).toHaveTextContent(
-				"Transcripts: 1 file could not be copied. Reconnect the folder to try it again.",
+				"Transcripts: 1 file could not be imported. Reconnect the folder to try it again.",
 			);
 		});
 

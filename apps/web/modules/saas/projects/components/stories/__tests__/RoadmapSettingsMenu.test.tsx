@@ -174,3 +174,65 @@ it("translates the personal settings note and save, cancel, reset and draft copy
 		screen.getByRole("button", { name: "Auf Standardwerte zurücksetzen" }),
 	).toBeInTheDocument();
 });
+
+describe("RoadmapSettingsMenu — category card fields", () => {
+	function renderWithCategories(
+		columns: Record<string, boolean> = {},
+		onColumnsChange = vi.fn(),
+	) {
+		render(
+			<RoadmapSettingsMenu
+				mode="plain"
+				onModeChange={vi.fn()}
+				groupBy="priority"
+				onGroupByChange={vi.fn()}
+				categoryOptions={[
+					{ key: "area", name: "Area" },
+					{ key: "team", name: "Team" },
+				]}
+				columns={{ ...DEFAULT_ROADMAP_COLUMNS, ...columns }}
+				onColumnsChange={onColumnsChange}
+				columnOrder={[
+					...DEFAULT_ROADMAP_COLUMN_ORDER.slice(0, 6),
+					"category:area",
+					"category:team",
+					"sync",
+				]}
+				onColumnOrderChange={vi.fn()}
+				isDirty={false}
+				onSave={vi.fn()}
+				onCancel={vi.fn()}
+			/>,
+		);
+		return onColumnsChange;
+	}
+
+	it("offers one toggle per category, with Area on by default", async () => {
+		renderWithCategories();
+		const user = userEvent.setup();
+		await user.click(screen.getByRole("button", { name: "View: Plain" }));
+		expect(screen.getByRole("checkbox", { name: "Area" })).toBeChecked();
+		expect(
+			screen.getByRole("checkbox", { name: "Team" }),
+		).not.toBeChecked();
+		expect(
+			screen.getByRole("button", { name: /Area/ }),
+		).toBeInTheDocument();
+	});
+
+	it("saves a category toggle under its category field key", async () => {
+		const onColumnsChange = renderWithCategories({
+			"category:team": false,
+		});
+		const user = userEvent.setup();
+		await user.click(screen.getByRole("button", { name: "View: Plain" }));
+		await user.click(screen.getByRole("checkbox", { name: "Team" }));
+		expect(onColumnsChange).toHaveBeenCalledWith(
+			expect.objectContaining({ "category:team": true }),
+		);
+		await user.click(screen.getByRole("checkbox", { name: "Area" }));
+		expect(onColumnsChange).toHaveBeenLastCalledWith(
+			expect.objectContaining({ "category:area": false }),
+		);
+	});
+});

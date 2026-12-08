@@ -826,7 +826,7 @@ describe("Project Repository Integrations", () => {
 	});
 
 	describe("getActiveIntegrations", () => {
-		it("sweeps ACTIVE/ERROR plus still-recoverable REPO_UNAVAILABLE, re-includes GitHub AND GitLab OAUTH TOKEN_EXPIRED rows, excludes ADO TOKEN_EXPIRED", async () => {
+		it("sweeps ACTIVE/ERROR plus still-recoverable REPO_UNAVAILABLE, re-includes GitHub AND GitLab OAUTH and Bitbucket TOKEN_EXPIRED rows, excludes ADO TOKEN_EXPIRED", async () => {
 			mockFindMany.mockResolvedValueOnce([]);
 
 			await getActiveIntegrations();
@@ -849,6 +849,8 @@ describe("Project Repository Integrations", () => {
 						authMethod: "OAUTH",
 						refreshTokenRejectedAt: null,
 					},
+					// Bitbucket reads its credential live, so it can recover.
+					{ status: "TOKEN_EXPIRED", provider: "BITBUCKET" },
 				],
 			});
 		});

@@ -48,6 +48,10 @@ const REVIEWED: Record<string, string> = {
 		"Document a person creates",
 	"packages/api/modules/projects/procedures/documents/generate-document.ts":
 		"Document a person regenerates",
+	"packages/api/modules/projects/lib/story-pre-investigation.ts":
+		"Pre-investigation a person starts on one work item (button, spec update, API, CLI, MCP)",
+	"packages/api/modules/projects/lib/proposal-investigation.ts":
+		"Investigation a person starts on one pending backlog proposal (Re-run investigation, API, CLI, MCP)",
 	"packages/api/modules/projects/procedures/proposal-artifact/rerun-analysis.ts":
 		"Internal Analysis re-run a person starts on one Proposal (Fizzy #2946)",
 	"packages/api/modules/projects/procedures/meeting-digest/generate-proposals.ts":
@@ -162,6 +166,10 @@ const REVIEWED: Record<string, string> = {
 		"Workflow input type",
 	"packages/temporal/src/workflows/project-document-generation.ts":
 		"Passes its input's flag to its child and activity",
+	"packages/temporal/src/workflows/pre-investigate-story-workflow.ts":
+		"Declares the input field the client interceptor reads; only the work item pre-investigation starter sets it",
+	"packages/temporal/src/workflows/investigate-proposal-workflow.ts":
+		"Declares the input field the client interceptor reads; only the proposal investigation starter sets it",
 	"packages/temporal/src/workflows/document-generation-child.ts":
 		"Passes its input's flag to its activity",
 	"packages/temporal/src/workflows/correlation-workflow-interceptor.ts":

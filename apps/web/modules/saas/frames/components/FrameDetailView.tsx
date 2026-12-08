@@ -1,5 +1,6 @@
 "use client";
 
+import { prototypeViewOf } from "@saas/prototypes/lib/prototype-view";
 import { Skeleton } from "@ui/components/skeleton";
 import { useMemo } from "react";
 import {
@@ -72,6 +73,7 @@ export function FrameDetailView({
 			isPublic={Boolean(frame.shareUrl)}
 			isProjectFrame={Boolean(frame.projectId)}
 			interactive={!isUnattendedFrame(frame)}
+			prototype={prototypeViewOf(frame)}
 			organizationId={organizationId}
 			runtimeTools={frame.runtimeTools}
 			onOpenAgent={onOpenAgent}

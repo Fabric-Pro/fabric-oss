@@ -24,6 +24,14 @@ compilation receives the same ceiling explicitly. The ceiling limits heap use
 and does not reserve that memory. Generation writes build artifacts and does not
 apply database migrations.
 
+Last, it deletes the web app's persisted Turbopack dev cache
+(`apps/web/.next/dev/cache/turbopack`). A dev server started on a cache from
+before the client was rebuilt can keep sending full-reload updates, so every
+open page reloads about twice a second. Restart the web dev server after
+generating; its first start rebuilds the cache. If the folder cannot be deleted
+(a running server holds it open), the command says so and still succeeds: stop
+the web dev server, delete the folder and start it again.
+
 ## CLI configuration and module format
 
 Prisma ORM 7.10.1 reads [`prisma.config.ts`](../packages/database/prisma.config.ts)

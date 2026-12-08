@@ -104,6 +104,7 @@ export const saveDraftProjectProcedure = tenantProtectedProcedure
 			// spec §6). Round-tripped via wizardState so a resumed DRAFT restores
 			// the selected ADO repos in the unified Repository card.
 			selectedAzureDevOpsRepos: z.array(z.unknown()).optional(),
+			selectedBitbucketRepos: z.array(z.unknown()).optional(),
 			// Unified-project-setup wizard ephemera (round-tripped via wizardState
 			// so a resumed DRAFT restores the optional Backlog/Repository cards,
 			// website URLs, and per-document prompts). Loose schemas keep the
@@ -179,6 +180,10 @@ export const saveDraftProjectProcedure = tenantProtectedProcedure
 			if (input.selectedAzureDevOpsRepos !== undefined) {
 				wizardStateEntries.selectedAzureDevOpsRepos =
 					input.selectedAzureDevOpsRepos;
+			}
+			if (input.selectedBitbucketRepos !== undefined) {
+				wizardStateEntries.selectedBitbucketRepos =
+					input.selectedBitbucketRepos;
 			}
 			if (input.codebaseRepoUrls !== undefined) {
 				wizardStateEntries.codebaseRepoUrls = input.codebaseRepoUrls;

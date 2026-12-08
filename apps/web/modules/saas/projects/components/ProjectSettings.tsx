@@ -3,11 +3,14 @@
 import { PROJECT_SETTINGS_SECTIONS } from "@repo/config/project-settings";
 import type { Prisma } from "@repo/database";
 import type { EngagementProfile } from "@repo/database/prisma/generated/enums";
+import { useRegisterFabricAgentPlace } from "@saas/agents/lib/agent-page-view";
+import { settingsSectionPlace } from "@saas/agents/lib/fabric-location";
 import { PageTourButton } from "@saas/get-started/components/PageTourButton";
 import { useOrganizationContext } from "@saas/organizations/hooks/use-organization-context";
 import { CapabilityGateBanner } from "@saas/projects/components/capability-gates/CapabilityGateBanner";
 import { useConfirmationAlert } from "@saas/shared/components/ConfirmationAlertProvider";
 import type { ClarifyingQuestionFrequency } from "@saas/shared/components/copilot/useClarifyingQuestions";
+import { PrototypeKitSettings } from "@saas/prototypes/components/PrototypeKitSettings";
 import { useFeatureFlag } from "@saas/shared/components/FeatureFlagProvider";
 import { isMonitoringFeatureEnabled } from "@saas/shared/lib/feature-flags";
 import { ProjectTimeTrackingSettings } from "@saas/time-tracking/components/ProjectTimeTrackingSettings";
@@ -39,7 +42,10 @@ import { FieldMappingPanel } from "./field-mapping/FieldMappingPanel";
 import { GoogleDocsSelectorDialog } from "./GoogleDocsSelectorDialog";
 import { MeetingTranscriptSyncSettings } from "./MeetingTranscriptSyncSettings";
 import { PrdSourceSettings } from "./PrdSourceSettings";
+import { PreInvestigateSettings } from "./PreInvestigateSettings";
 import { ProjectAiAssistantTab } from "./ProjectAiAssistantTab";
+import { ProjectCategoriesSettings } from "./ProjectCategoriesSettings";
+import { ProjectConnectionsSettings } from "./ProjectConnectionsSettings";
 import { ProjectDatabricksKnowledgeSettings } from "./ProjectDatabricksKnowledgeSettings";
 import { ProjectEngagementSettings } from "./ProjectEngagementSettings";
 import { ProjectGeneralSettings } from "./ProjectGeneralSettings";
@@ -119,6 +125,8 @@ type Project = {
 	slackChannelMonitorMaxHoldMs?: number | null;
 	slackChannelMonitorLastRun?: Date | string | null;
 	actionItemRoutingEnabled?: boolean;
+	preInvestigateThreshold?: number | null;
+	preInvestigateAuto?: boolean | null;
 	// Attachment retention (Fizzy #1749). The stored override, plus the window
 	// the purge would actually apply right now (resolved server-side through
 	// project -> organization -> server default) for the form's placeholder.
@@ -137,6 +145,7 @@ type Project = {
 	canPublish?: boolean;
 	hiddenMaturationStatuses?: string[] | null;
 	readOnlyMode?: boolean | null;
+	usesFabricUiKit?: boolean | null;
 	initiativesEnabled?: boolean | null;
 	initiativeCount?: number;
 	clarifyingQuestionFrequency?: ClarifyingQuestionFrequency | null;
@@ -191,6 +200,7 @@ const DEEP_LINKABLE_SETTINGS_TABS: SettingsTab[] = [
 	"knowledge",
 	"development",
 	"project-management",
+	"connections",
 	"agent-runtime",
 	"members",
 	// The overview's "Check search" prompt also leads here (read-only for viewers).
@@ -307,6 +317,7 @@ export function ProjectSettings({
 	});
 	const pmFieldMappingEnabled = project.pmFieldMappingEnabled ?? false;
 	const publishingSuiteEnabled = useFeatureFlag("PUBLISHING_SUITE");
+	const prototypeSandboxEnabled = useFeatureFlag("PROTOTYPE_SANDBOX");
 	// Time is tracked on an organization's projects only.
 	const timeTrackingEnabled = Boolean(project.organizationId);
 	const gates = useMemo<SettingsTabGates>(
@@ -318,6 +329,12 @@ export function ProjectSettings({
 		[publishingSuiteEnabled, timeTrackingEnabled],
 	);
 	const [settingsTab, setSettingsTab] = useSettingsTab(project.id, gates);
+	useRegisterFabricAgentPlace({
+		level: 3,
+		text:
+			settingsSectionPlace(settingsTab) ??
+			`Settings section: ${settingsTab}`,
+	});
 	const navigationRevision = useRef(0);
 	// Honor a `?settingsTab=<id>` (and optional `?settingsAnchor=<id>`) deep link
 	// so notifications and Readiness CTAs land directly on the target sub-tab and
@@ -680,6 +697,12 @@ export function ProjectSettings({
 								project={project}
 								canEdit={canEditSettings}
 							/>
+							<PreInvestigateSettings
+								projectId={project.id}
+								organizationId={project.organizationId ?? null}
+								project={project}
+								canEdit={canEditSettings}
+							/>
 						</div>
 					</div>
 				)}
@@ -703,6 +726,29 @@ export function ProjectSettings({
 								qaEnabled={ENVIRONMENT_SETTINGS_ENABLED}
 							/>
 						)}
+						{prototypeSandboxEnabled && canEditSettings && (
+							<PrototypeKitSettings project={project} />
+						)}
+					</div>
+				)}
+
+				{settingsTab === "connections" && (
+					<div className="space-y-6">
+						<div>
+							<p className={sectionTitleClass}>Connections</p>
+							<h3 className="mt-2 text-xl font-semibold text-foreground">
+								Accounts &amp; credentials in use
+							</h3>
+							<p className="mt-2 max-w-3xl text-sm text-muted-foreground">
+								Everything this project uses to reach an
+								external system, and whether each one works.
+							</p>
+						</div>
+						<ProjectConnectionsSettings
+							project={project}
+							canEdit={canEditSettings}
+							onOpenTab={setSettingsTab}
+						/>
 					</div>
 				)}
 
@@ -731,6 +777,10 @@ export function ProjectSettings({
 							canEdit={canEditStageVisibility}
 						/>
 						<ProjectInitiativesSettings
+							project={project}
+							canEdit={canEditSettings}
+						/>
+						<ProjectCategoriesSettings
 							project={project}
 							canEdit={canEditSettings}
 						/>

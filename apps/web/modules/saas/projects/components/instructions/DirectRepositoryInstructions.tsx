@@ -5,7 +5,10 @@ import { ConnectCliDialog } from "@saas/projects/components/cli-connection/Conne
 import type { NativeInstructionBase } from "@saas/projects/lib/instruction-change-source";
 import { safeHttpsUrl } from "@saas/projects/lib/instructions-direct-commit";
 import { instructionsFreshness } from "@saas/projects/lib/instructions-query-freshness";
-import { localSetupRouteFor } from "@saas/projects/lib/instructions-repository-sync";
+import {
+	instructionSyncIntegrations,
+	localSetupRouteFor,
+} from "@saas/projects/lib/instructions-repository-sync";
 import { formatRelativeTime } from "@saas/shared/lib/format-time";
 import { orpc } from "@shared/lib/orpc-query-utils";
 import { useQuery } from "@tanstack/react-query";
@@ -234,7 +237,9 @@ export function DirectRepositoryInstructions(props: Props) {
 					projectId={props.projectId}
 					open
 					onOpenChange={setConfigureOpen}
-					integrations={configuration.data.availableIntegrations}
+					integrations={instructionSyncIntegrations(
+						configuration.data.availableIntegrations,
+					)}
 					current={configuration.data.configured}
 					onSaved={props.onReread}
 				/>

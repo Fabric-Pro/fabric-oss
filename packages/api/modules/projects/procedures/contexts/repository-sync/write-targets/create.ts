@@ -80,6 +80,12 @@ export const createContextWriteTargetProcedure = tenantProtectedProcedure
 				userId: context.user.id,
 			},
 			(state) => {
+				if (state.provider === "BITBUCKET") {
+					return {
+						accept: false,
+						refusal: { kind: "provider-unsupported" },
+					};
+				}
 				if (input.mode === "DIRECT_PUSH" && !canEnableDirectPush) {
 					return {
 						accept: false,

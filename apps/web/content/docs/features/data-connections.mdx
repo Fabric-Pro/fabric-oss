@@ -32,6 +32,14 @@ description: How Fabric connects to external systems — now unified under Integ
 
 See **[Connect Your First Integration](/docs/tutorials/setup-integrations)** for the current step-by-step flow, and **[MCP Integration](/docs/integrations/mcp)** for how connected tools are called at runtime.
 
+## Saved credentials
+
+Open **Connections → Credentials** to keep a token or key in one place and pick it wherever Fabric connects. Your own credentials are private until you share them; organization credentials are usable by every member.
+
+- **Update token** (or **Update key**) replaces the secret of a saved credential. Every connection that uses it switches to the new secret; nothing has to be picked again.
+- **Verify** asks the provider who the stored token acts as. A working token is marked **Active** and names its account; a rejected one is marked as needing reauthorization, with the reason shown under it. GitHub, GitLab and Azure DevOps tokens can be checked today.
+- OAuth connections and app installations are renewed by reconnecting them at the provider, not by pasting a new secret.
+
 ## Knowledge & retrieval
 
 For document knowledge and retrieval-augmented generation, Fabric uses **project context** and your configured **RAG / embedding providers** — see [RAG](/docs/core-concepts/rag). Connected integrations contribute through live knowledge actions rather than a separate sync.

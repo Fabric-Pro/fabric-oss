@@ -6,7 +6,6 @@ import {
 	hasExtractionLifecycle,
 } from "@repo/api/modules/projects/lib/extraction-lifecycle";
 import {
-	ONEDRIVE_TRANSCRIPT_PROVIDER,
 	pmDetectedTypeDisplayName,
 	UPLOADED_TRANSCRIPT_PROVIDER,
 } from "@repo/utils";
@@ -26,7 +25,10 @@ import {
 	PROJECT_READINESS_ACTION_EVENT,
 	type ProjectReadinessActionEventDetail,
 } from "@saas/projects/lib/readiness-actions";
-import { transcriptProvenanceLabel } from "@saas/projects/lib/transcript-provenance";
+import {
+	transcriptFolderSource,
+	transcriptProvenanceLabel,
+} from "@saas/projects/lib/transcript-provenance";
 import { ConfluenceIcon } from "@saas/workflows/lib/plugins/confluence/icon";
 import { MicrosoftTeamsIcon } from "@saas/workflows/lib/plugins/microsoft-teams/icon";
 import { TruncatedText } from "@shared/components/TruncatedText";
@@ -229,10 +231,12 @@ function isUploadedTranscript(context: { metadata?: unknown }): boolean {
 
 /** Imported from a connected OneDrive folder (#3507). */
 function isOneDriveTranscript(context: { metadata?: unknown }): boolean {
-	return (
-		(context.metadata as { provider?: string } | null)?.provider ===
-		ONEDRIVE_TRANSCRIPT_PROVIDER
-	);
+	return transcriptFolderSource(context) === "OneDrive";
+}
+
+/** Imported from a connected SharePoint folder (#3507). */
+function isSharePointTranscript(context: { metadata?: unknown }): boolean {
+	return transcriptFolderSource(context) === "SharePoint";
 }
 
 function isContextDownloadable(ctx: RowContext): boolean {
@@ -3179,12 +3183,22 @@ export function ProjectContextsList({
 											).length,
 										0,
 									);
+								const sharePointTranscripts =
+									transcriptGroups.reduce(
+										(sum, g) =>
+											sum +
+											g.transcripts.filter(
+												isSharePointTranscript,
+											).length,
+										0,
+									);
 								const provenanceLabel =
 									transcriptProvenanceLabel({
 										total: totalTranscripts,
 										imported: importedTranscripts,
 										uploaded: uploadedTranscripts,
 										fromOneDrive: oneDriveTranscripts,
+										fromSharePoint: sharePointTranscripts,
 									});
 								const isMeetingsExpanded =
 									expandedGroups.has("meetings-top");
@@ -3332,6 +3346,14 @@ export function ProjectContextsList({
 																				<span>
 																					·
 																					OneDrive
+																				</span>
+																			)}
+																			{group.transcripts.some(
+																				isSharePointTranscript,
+																			) && (
+																				<span>
+																					·
+																					SharePoint
 																				</span>
 																			)}
 																			{latestDate && (

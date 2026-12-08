@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { transcriptProvenanceLabel } from "../transcript-provenance";
+import {
+	transcriptFolderSource,
+	transcriptProvenanceLabel,
+} from "../transcript-provenance";
 
 describe("transcriptProvenanceLabel", () => {
 	it.each([
@@ -35,7 +38,40 @@ describe("transcriptProvenanceLabel", () => {
 			{ total: 4, imported: 0, uploaded: 1, fromOneDrive: 2 },
 			"Synced from Microsoft Teams · 1 uploaded as files · 2 imported from OneDrive folders",
 		],
+		[
+			{ total: 2, imported: 0, uploaded: 0, fromSharePoint: 2 },
+			"Imported from SharePoint folders",
+		],
+		[
+			{
+				total: 3,
+				imported: 0,
+				uploaded: 0,
+				fromOneDrive: 1,
+				fromSharePoint: 2,
+			},
+			"1 imported from OneDrive folders · 2 imported from SharePoint folders",
+		],
 	])("%j", (counts, label) => {
 		expect(transcriptProvenanceLabel(counts)).toBe(label);
+	});
+});
+
+describe("transcriptFolderSource", () => {
+	it.each([
+		[
+			{ provider: "onedrive-folder", driveProvider: "sharepoint" },
+			"SharePoint",
+		],
+		[
+			{ provider: "onedrive-folder", driveProvider: "onedrive" },
+			"OneDrive",
+		],
+		// Imported before the drive was recorded: unknown, shown as OneDrive.
+		[{ provider: "onedrive-folder" }, "OneDrive"],
+		[{ provider: "file-upload" }, null],
+		[null, null],
+	])("%j is %s", (metadata, source) => {
+		expect(transcriptFolderSource({ metadata })).toBe(source);
 	});
 });

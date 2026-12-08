@@ -35,6 +35,77 @@ import {
 } from "./orchestrator/turn-dispatch";
 import { headAtLineBreak } from "./shared/text-head";
 
+/** Values listed per category; the rest are counted. */
+const CATEGORY_VALUES_IN_CONTEXT = 30;
+
+/**
+ * The project's work item categories as one block for the agent and the
+ * clarity gate: each category's key, its values and how many open items have
+ * none, so "set Area where it is missing" needs no question about what Area
+ * is or which values exist. Null when the project has no category values and
+ * no instruction yet, or when reading them fails.
+ */
+async function describeWorkItemCategories(
+	projectId: string,
+): Promise<string | null> {
+	try {
+		const categories = await db.storyCategory.findMany({
+			where: { projectId },
+			orderBy: [{ isSystem: "desc" }, { name: "asc" }],
+			select: {
+				key: true,
+				name: true,
+				instruction: true,
+				autoFill: true,
+				values: { select: { name: true }, orderBy: { name: "asc" } },
+			},
+		});
+		const used = categories.filter(
+			(c) => c.values.length > 0 || c.instruction,
+		);
+		if (used.length === 0) {
+			return null;
+		}
+		const missing = await Promise.all(
+			used.map((c) =>
+				db.userStory.count({
+					where: {
+						projectId,
+						draftingStage: { notIn: ["CLOSED", "DECLINED"] },
+						tags: {
+							none: {
+								value: {
+									startsWith: `${c.key}:`,
+									mode: "insensitive",
+								},
+							},
+						},
+					},
+				}),
+			),
+		);
+		const lines = used.map((c, i) => {
+			const shown = c.values
+				.slice(0, CATEGORY_VALUES_IN_CONTEXT)
+				.map((v) => v.name);
+			const more = c.values.length - shown.length;
+			const traits = [
+				`key ${c.key}`,
+				c.instruction ? "has an AI instruction" : "no AI instruction",
+				c.autoFill ? "auto-fill on" : null,
+				`${missing[i]} open items have none`,
+			].filter(Boolean);
+			return `- ${c.name} (${traits.join(", ")}): ${shown.join(", ") || "no values yet"}${more > 0 ? ` and ${more} more` : ""}`;
+		});
+		return [
+			"Work item categories (each roadmap item carries values; read and set them with fabric_list_categories, fabric_list_project_features (missingCategory), fabric_set_feature_categories, fabric_fill_feature_categories and fabric_refill_categories):",
+			...lines,
+		].join("\n");
+	} catch {
+		return null;
+	}
+}
+
 export async function getProjectMetadataActivity(
 	projectId: string,
 	tenant: { userId: string; organizationId?: string | null },
@@ -70,10 +141,12 @@ export async function getProjectMetadataActivity(
 		return null;
 	}
 
-	const [contextAvailability, dbRepoRoles] = await Promise.all([
-		getProjectContextAvailability(projectId),
-		getProjectRepositoryRoles(projectId),
-	]);
+	const [contextAvailability, dbRepoRoles, workItemCategories] =
+		await Promise.all([
+			getProjectContextAvailability(projectId),
+			getProjectRepositoryRoles(projectId),
+			describeWorkItemCategories(projectId),
+		]);
 
 	// If no active integrations exist in DB, synthesize a ProjectRepositoryRole
 	// from the legacy Project.repositoryUrl column so downstream consumers see a uniform shape.
@@ -119,6 +192,7 @@ export async function getProjectMetadataActivity(
 		repositoryRoles,
 		contextCount: project._count.contexts,
 		documentCount: project._count.documents,
+		workItemCategories,
 		hasCodeAnalysis: contextAvailability.hasCodebase,
 		...contextAvailability,
 	};

@@ -125,9 +125,14 @@ function formatRepoLabel(repo: string, roleTag?: string | null): string {
 
 export const runtime = "nodejs";
 
+/** A temporary failure, so the answer is "try again", not "connect one". */
+const CONNECTION_LOAD_FAILED =
+	"Could not load this repository's connection; try again shortly";
+
 interface ResolvedCredentials {
-	provider: "GITHUB" | "AZURE_DEVOPS";
+	provider: "GITHUB" | "AZURE_DEVOPS" | "BITBUCKET";
 	token: string;
+	email?: string;
 	owner: string;
 	repo: string;
 	/** Undefined when the default branch is unknown — the connector then lets
@@ -306,7 +311,8 @@ async function resolveAllCodeSearchCredentials(
 			const repoDesc = `${repo.owner}/${repo.repo}`;
 			if (
 				repo.provider !== "GITHUB" &&
-				repo.provider !== "AZURE_DEVOPS"
+				repo.provider !== "AZURE_DEVOPS" &&
+				repo.provider !== "BITBUCKET"
 			) {
 				unavailable.push({
 					repository: repoDesc,
@@ -315,30 +321,67 @@ async function resolveAllCodeSearchCredentials(
 				});
 				continue;
 			}
-			const provider = repo.provider as "GITHUB" | "AZURE_DEVOPS";
+			const provider = repo.provider as
+				| "GITHUB"
+				| "AZURE_DEVOPS"
+				| "BITBUCKET";
 
-			const { token, stale } = await resolveFreshRepoTokenForRow(repo, {
-				userId,
-				organizationId,
-			});
-			let resolvedToken = token && !stale ? token : null;
+			// One repository's failed lookup must not fail the others.
+			let resolvedToken: string | null = null;
+			let resolvedEmail: string | undefined;
+			let stale = false;
+			try {
+				const {
+					token,
+					username,
+					stale: rowStale,
+				} = await resolveFreshRepoTokenForRow(repo, {
+					userId,
+					organizationId,
+				});
+				resolvedToken = token && !rowStale ? token : null;
+				resolvedEmail =
+					provider === "BITBUCKET"
+						? username?.trim() || undefined
+						: undefined;
 
-			if (!resolvedToken) {
-				// Strategy 2 fallback: Try user's OAuth integration for this repo
-				if (userTokens[provider] === undefined) {
-					userTokens[provider] = await getUserOAuthToken(
-						provider,
-						userId,
-						organizationId,
-					);
+				if (!resolvedToken && provider !== "BITBUCKET") {
+					// Strategy 2 fallback: Try user's OAuth integration for this repo
+					if (userTokens[provider] === undefined) {
+						userTokens[provider] = await getUserOAuthToken(
+							provider,
+							userId,
+							organizationId,
+						);
+					}
+					resolvedToken = userTokens[provider] ?? null;
 				}
-				resolvedToken = userTokens[provider] ?? null;
+				stale = Boolean(rowStale);
+			} catch (error) {
+				logger.warn(
+					"[Internal Code Search] Credential resolution failed",
+					{
+						repository: repoDesc,
+						errorClass:
+							error instanceof Error ? error.name : typeof error,
+					},
+				);
+				unavailable.push({
+					repository: repoDesc,
+					roleTag: repo.roleTag ?? undefined,
+					reason: CONNECTION_LOAD_FAILED,
+				});
+				continue;
 			}
 
-			if (resolvedToken) {
+			if (
+				resolvedToken &&
+				(provider !== "BITBUCKET" || Boolean(resolvedEmail))
+			) {
 				results.push({
 					provider,
 					token: resolvedToken,
+					...(resolvedEmail ? { email: resolvedEmail } : {}),
 					owner: repo.owner,
 					repo: repo.repo,
 					branch: repo.branch,
@@ -353,9 +396,12 @@ async function resolveAllCodeSearchCredentials(
 				unavailable.push({
 					repository: repoDesc,
 					roleTag: repo.roleTag ?? undefined,
-					reason: stale
-						? "Repository token expired and refresh failed; user OAuth fallback unavailable"
-						: "No repository token found and user OAuth fallback unavailable",
+					reason:
+						provider === "BITBUCKET"
+							? "No Bitbucket connection available for this repository"
+							: stale
+								? "Repository token expired and refresh failed; user OAuth fallback unavailable"
+								: "No repository token found and user OAuth fallback unavailable",
 				});
 			}
 		}
@@ -537,9 +583,16 @@ export async function POST(req: Request) {
 				unavailableRepos.length > 0
 					? ` Unavailable repositories: ${unavailableRepos.map((u) => `${formatRepoLabel(u.repository, u.roleTag)} (${u.reason})`).join(", ")}.`
 					: "";
+			const onlyLoadFailures =
+				unavailableRepos.length > 0 &&
+				unavailableRepos.every(
+					(u) => u.reason === CONNECTION_LOAD_FAILED,
+				);
 			return NextResponse.json(
 				{
-					error: `No repository credentials found.${unavailableMsg} Connect a repository in project settings or set up a GitHub integration.`,
+					error: onlyLoadFailures
+						? `Could not load the repository connections.${unavailableMsg} Try again shortly.`
+						: `No repository credentials found.${unavailableMsg} Connect a repository in project settings or set up a GitHub integration.`,
 					unavailableRepositories:
 						unavailableRepos.length > 0
 							? unavailableRepos
@@ -605,7 +658,7 @@ export async function POST(req: Request) {
 					targets,
 					MAX_CONCURRENT_REPO_REQUESTS,
 					async (creds) => {
-						const { results, error }: CodeSearchResponse =
+						const { results, error, notice }: CodeSearchResponse =
 							await searchRepositoryCode({
 								...creds,
 								query: params.query as string,
@@ -615,6 +668,7 @@ export async function POST(req: Request) {
 							});
 						return {
 							error,
+							notice,
 							hits: results.map((hit) => ({
 								...hit,
 								repository: `${creds.owner}/${creds.repo}`,
@@ -635,7 +689,9 @@ export async function POST(req: Request) {
 				const repositoriesSearched: Array<{
 					repository: string;
 					roleTag?: string;
+					description?: string;
 					matchesFound: number;
+					notice?: string;
 				}> = [];
 				const failedRepositories: FailedRepository[] = [];
 				// The first connector-reported failure, kept so a search that
@@ -668,6 +724,9 @@ export async function POST(req: Request) {
 								? { description: creds.description }
 								: {}),
 							matchesFound: repoHits.length,
+							...(outcome.value.notice
+								? { notice: outcome.value.notice }
+								: {}),
 						});
 					} else {
 						logger.warn(
@@ -822,15 +881,24 @@ export async function POST(req: Request) {
 					);
 				}
 
+				// Only the repositories that answered can say the file is missing.
+				const failed = new Set(
+					failedRepositories.map((f) => f.repository),
+				);
 				const checkedRepos = targets
+					.filter((t) => !failed.has(`${t.owner}/${t.repo}`))
 					.map((t) =>
 						formatRepoLabel(`${t.owner}/${t.repo}`, t.roleTag),
 					)
 					.join(", ");
+				const someUnread =
+					failed.size > 0 || unavailableRepos.length > 0;
 				return NextResponse.json(
 					withCoverage(
 						{
-							error: `File not found: ${params.path} across connected repositories: ${checkedRepos}`,
+							error: !checkedRepos
+								? `Could not read ${params.path} from any connected repository. This is a read failure, not proof that the file does not exist.`
+								: `File not found: ${params.path} across connected repositories: ${checkedRepos}${someUnread ? ". Other connected repositories could not be read, so this is not proof that the file does not exist there." : ""}`,
 						},
 						unavailableRepos,
 						failedRepositories,

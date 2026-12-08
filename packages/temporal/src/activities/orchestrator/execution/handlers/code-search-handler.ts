@@ -766,21 +766,26 @@ export class CodeSearchHandler implements StepHandler {
 				const searchPromises = targetRepos.map(
 					async (
 						repoParams,
-					): Promise<{ lines: string[]; failure?: string }> => {
+					): Promise<{
+						lines: string[];
+						failure?: string;
+						notice?: string;
+					}> => {
 						const repoName = `${repoParams.owner}/${repoParams.repo}`;
 						try {
-							const { results: searchResults, error } =
-								await searchRepositoryCode({
-									...repoParams,
-									query,
-									path: stepInputs?.path as
-										| string
-										| undefined,
-									language: stepInputs?.language as
-										| string
-										| undefined,
-									maxResults: maxPerRepo,
-								});
+							const {
+								results: searchResults,
+								error,
+								notice,
+							} = await searchRepositoryCode({
+								...repoParams,
+								query,
+								path: stepInputs?.path as string | undefined,
+								language: stepInputs?.language as
+									| string
+									| undefined,
+								maxResults: maxPerRepo,
+							});
 							if (error) {
 								return {
 									lines: [],
@@ -788,6 +793,7 @@ export class CodeSearchHandler implements StepHandler {
 								};
 							}
 							return {
+								...(notice ? { notice } : {}),
 								lines: searchResults.map((r) => {
 									const snippets =
 										r.matchedSnippets.length > 0
@@ -811,20 +817,39 @@ export class CodeSearchHandler implements StepHandler {
 						}
 					},
 				);
+				// Each notice once, with its repositories, so none is cut off.
+				const noticeRepos = new Map<string, string[]>();
 				const resultsPerRepo = await Promise.allSettled(searchPromises);
-				for (const r of resultsPerRepo) {
+				for (const [index, r] of resultsPerRepo.entries()) {
 					if (r.status === "fulfilled") {
 						apiResults.push(...r.value.lines);
 						if (r.value.failure) {
 							searchFailures.push(r.value.failure);
 						} else {
 							reposSearchedOk += 1;
+							if (r.value.notice) {
+								const { owner, repo } = targetRepos[index];
+								noticeRepos.set(r.value.notice, [
+									...(noticeRepos.get(r.value.notice) ?? []),
+									`${owner}/${repo}`,
+								]);
+							}
 						}
 					}
 				}
 				// Connected but unusable repositories were not searched
 				// either.
 				searchFailures.push(...unusableInScope(repoFilter));
+
+				const noticeNote =
+					noticeRepos.size > 0
+						? `\n\nSearch notes:\n${[...noticeRepos]
+								.map(
+									([notice, repos]) =>
+										`${boundedList(repos, ", ", Math.floor(CODE_SEARCH_FAILURE_NOTE_BUDGET / noticeRepos.size))}: ${notice}`,
+								)
+								.join("\n")}`
+						: "";
 
 				// Failed only when nothing was found anywhere and no
 				// repository could be searched. Some repositories failing is a
@@ -847,8 +872,8 @@ export class CodeSearchHandler implements StepHandler {
 									searchFailures,
 									" ",
 									CODE_SEARCH_FAILURE_NOTE_BUDGET,
-								)} That is a search failure for those repositories, not proof that the code does not exist there.`
-							: `No code matches found for "${query}".`;
+								)} That is a search failure for those repositories, not proof that the code does not exist there.${noticeNote}`
+							: `No code matches found for "${query}".${noticeNote}`;
 				} else {
 					const failureNote =
 						searchFailures.length > 0
@@ -858,7 +883,7 @@ export class CodeSearchHandler implements StepHandler {
 									CODE_SEARCH_FAILURE_NOTE_BUDGET,
 								)}`
 							: "";
-					result = `Found ${apiResults.length} code matches across ${targetRepos.length} repo(s):\n\n${apiResults.join("\n\n")}${failureNote}`;
+					result = `Found ${apiResults.length} code matches across ${targetRepos.length} repo(s):${noticeNote}\n\n${apiResults.join("\n\n")}${failureNote}`;
 				}
 
 				toolCalls.push({
@@ -1283,11 +1308,14 @@ export class CodeSearchHandler implements StepHandler {
 					// truncated tree left out; Azure DevOps fetches the subtree
 					// itself (`scopePath`), so narrowing there does.
 					const fetchesSubtree =
-						repoParams.provider === "AZURE_DEVOPS";
+						repoParams.provider === "AZURE_DEVOPS" ||
+						repoParams.provider === "BITBUCKET";
 					const providerNote = structure.truncated
-						? fetchesSubtree
-							? "\nThe provider truncated this tree, so the listing and its counts are incomplete. Narrow it with directory to fetch a smaller subtree."
-							: "\nThe provider truncated this repository's tree, so the listing and its counts are incomplete; the entries it left out cannot be listed here."
+						? structure.truncationMessage
+							? `\n${structure.truncationMessage}${fetchesSubtree ? " Narrow it with directory to fetch a smaller subtree." : ""} The listing and its counts are incomplete.`
+							: fetchesSubtree
+								? "\nThe provider truncated this tree, so the listing and its counts are incomplete. Narrow it with directory to fetch a smaller subtree."
+								: "\nThe provider truncated this repository's tree, so the listing and its counts are incomplete; the entries it left out cannot be listed here."
 						: "";
 					const narrowHint =
 						(structure.truncated && !fetchesSubtree
@@ -1307,6 +1335,12 @@ export class CodeSearchHandler implements StepHandler {
 						);
 					}
 					if (offset >= total) {
+						// Each request lists again, so this one may have loaded less.
+						if (structure.truncationMessage) {
+							return fits(
+								`${repoHeader}Offset ${offset} is beyond the ${total} entries loaded this time; restart at offset 0 if an earlier request showed more.${providerNote}`,
+							);
+						}
 						pastEnd = true;
 						return fits(
 							`${repoHeader}Offset ${offset} is past the end of this listing (${total} entries).${providerNote}`,
@@ -1330,7 +1364,7 @@ export class CodeSearchHandler implements StepHandler {
 						size: string,
 						strides: string,
 					) =>
-						`Showing entries ${from}–${end} of ${total}.${promiseStride ? ` Every page of this listing but the last holds ${size} entries, so pages start at offsets 0, ${strides}, … (they can be requested together).` : ""} The listing continues: call code_tree again with ${continueWith(end)} for the next entries${narrowHint}.`;
+						`Showing entries ${from}–${end} of ${total}.${structure.truncationMessage ? " Each request reloads this listing; if the total changes, restart at offset 0." : promiseStride ? ` Every page of this listing but the last holds ${size} entries, so pages start at offsets 0, ${strides}, … (they can be requested together).` : ""} The listing continues: call code_tree again with ${continueWith(end)} for the next entries${narrowHint}.`;
 					// The range line reserved for every page is the longest
 					// one any page could need — every number as wide as three
 					// times the total, which bounds each of them — so the
@@ -1415,7 +1449,7 @@ export class CodeSearchHandler implements StepHandler {
 					);
 					if (block === null) {
 						skipped.push(
-							`repo="${repoParams.owner}/${repoParams.repo}" (${structure.entries.length} entries${structure.truncated ? ", tree truncated by the provider" : ""})`,
+							`repo="${repoParams.owner}/${repoParams.repo}" (${structure.entries.length} entries${structure.truncated ? (structure.truncationMessage ? ", listing incomplete" : ", tree truncated by the provider") : ""})`,
 						);
 						return;
 					}
@@ -1729,8 +1763,9 @@ interface ConnectedRepo {
 }
 
 interface ResolvedParams {
-	provider: "GITHUB" | "AZURE_DEVOPS";
+	provider: "GITHUB" | "AZURE_DEVOPS" | "BITBUCKET";
 	token: string;
+	email?: string;
 	owner: string;
 	repo: string;
 	/** Undefined when the default branch is unknown — the connector then lets
@@ -1813,28 +1848,40 @@ async function resolveAllCredentials(
 		// rather than handing the agent an 8-hour-old dead one. A failure
 		// here makes this one repository unreadable, not the whole call.
 		let token: string | null | undefined;
+		let username: string | undefined;
 		try {
-			({ token } = await deps.resolveFreshRepoTokenForRow(repo, {
-				userId,
-				organizationId,
-			}));
+			({ token, username } = await deps.resolveFreshRepoTokenForRow(
+				repo,
+				{
+					userId,
+					organizationId,
+				},
+			));
 		} catch (error) {
 			console.warn("[CodeSearchHandler] Credential resolution threw", {
 				repo: `${repo.owner}/${repo.repo}`,
 				errorClass: errorClassName(error),
 			});
 			token = undefined;
+			username = undefined;
 		}
+		const email =
+			provider === "BITBUCKET"
+				? username?.trim() || undefined
+				: undefined;
+		const hasCredentials =
+			Boolean(token) && (provider !== "BITBUCKET" || Boolean(email));
 		connected.push({
 			owner: repo.owner,
 			repo: repo.repo,
-			status: token ? "readable" : "unreadable",
+			status: hasCredentials ? "readable" : "unreadable",
 			integrationId: repo.integrationId,
 		});
-		if (token) {
+		if (hasCredentials && token) {
 			results.push({
 				provider,
 				token,
+				...(email ? { email } : {}),
 				owner: repo.owner,
 				repo: repo.repo,
 				branch: repo.branch,
@@ -1998,7 +2045,11 @@ async function resolveAllCredentials(
 function isCodeSearchProvider(
 	provider: unknown,
 ): provider is ResolvedParams["provider"] {
-	return provider === "GITHUB" || provider === "AZURE_DEVOPS";
+	return (
+		provider === "GITHUB" ||
+		provider === "AZURE_DEVOPS" ||
+		provider === "BITBUCKET"
+	);
 }
 
 /** The Azure DevOps project segment of a repository URL, if any. */
@@ -2036,6 +2087,9 @@ async function resolveLegacyToken(
 			(await deps.getGitHubAccessToken(userId, organizationId)) ??
 			undefined
 		);
+	}
+	if (provider === "BITBUCKET") {
+		return undefined;
 	}
 	const orgFilter = organizationId
 		? { organizationId }

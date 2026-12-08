@@ -76,7 +76,7 @@ Version compatibility: Fabric's SDK is pinned at `~1.16.3`. Run a server version
 
 ## 5. Task queues (the contract)
 
-Fabric's worker declares **26 task queues** in `TASK_QUEUE_WORKERS` in `packages/temporal/src/worker.ts`. Clients and workflows use these names to route their work. Each operational queue needs a poller. By default one process polls all queues. `WORKER_TASK_QUEUES` and `WORKER_EXCLUDED_TASK_QUEUES` select a subset for separate processes.
+Fabric's worker declares **27 task queues** in `TASK_QUEUE_WORKERS` in `packages/temporal/src/worker.ts`. Clients and workflows use these names to route their work. Each operational queue needs a poller. By default one process polls all queues. `WORKER_TASK_QUEUES` and `WORKER_EXCLUDED_TASK_QUEUES` select a subset for separate processes.
 
 | # | Task queue | Purpose | Concurrency (activity / workflow) | Source |
 |---|---|---|---|---|
@@ -106,8 +106,9 @@ Fabric's worker declares **26 task queues** in `TASK_QUEUE_WORKERS` in `packages
 | 24 | `company-url-source-scraper` | Company URL scrape, map and crawl activities | 3 / — | `worker.ts` |
 | 25 | `connector-sync` | Connector configuration, authentication, discovery, fetching and garbage collection activities | 3 / — | `worker.ts` |
 | 26 | `code-indexing-repository` | Credential availability, checkout preparation and checkout-backed symbol, embedding, summary and finalize activities | 3 / — | `worker.ts` |
+| 27 | `transcript-recordings` | Transcribing MP4 meeting recordings from connected transcript folders (needs `ffmpeg` and `ffprobe` on the worker) | 2 / — | `worker.ts` |
 
-The dash marks an activity-only queue. With all queues selected, the worker has **128 activity slots and 108 workflow slots**. The shared database pool uses half the selected activity slots that can reach the database, rounded up. `DATABASE_FREE_TASK_QUEUES` excludes the ten `agui-runs` slots, which yields **59 connections** for an all-queue worker. In the usual process split, the general worker excludes `atlas,code-indexing` and has 120 activity slots, 110 of which count toward its **55 connections**. The heavy worker's eight slots count toward **four connections**.
+The dash marks an activity-only queue. With all queues selected, the worker has **130 activity slots and 108 workflow slots**. The shared database pool uses half the selected activity slots that can reach the database, rounded up. `DATABASE_FREE_TASK_QUEUES` excludes the ten `agui-runs` slots, which yields **60 connections** for an all-queue worker. In the usual process split, the general worker excludes `atlas,code-indexing` and has 122 activity slots, 112 of which count toward its **56 connections**. The heavy worker's eight slots count toward **four connections**.
 
 `selectTaskQueueWorkers` includes or excludes `code-indexing-repository` with `code-indexing`. Pre-change workers can drain commands on `code-indexing` but do not poll the new activity queue. Keep an updated worker polling both queues until runs using worker-side repository authentication have finished. Checkout activities and credential checks can wait for a slot within the workflow execution timeout. Their activity execution timeouts start when a worker picks them up. The rollback environment switch changes subsequent legacy API starts.
 

@@ -560,6 +560,49 @@ describe("clone credentials", () => {
 		},
 	);
 
+	it("clones a connected Bitbucket repository with Bitbucket's Git username", async () => {
+		const repositoryUrl = "https://bitbucket.org/example-ws/example-repo";
+		credentials.repo.mockResolvedValue({
+			...connected,
+			repositoryUrl,
+			provider: "BITBUCKET",
+		});
+		credentials.fresh.mockResolvedValue({
+			token: "example-token",
+			username: "dev@example.com",
+		});
+
+		await runActivity(prepareRepositoryActivity, {
+			...perRepoInput(),
+			repositoryUrl,
+			provider: "BITBUCKET",
+		});
+
+		expect(gitControl.urls).toEqual([repositoryUrl]);
+		const basic = Buffer.from(
+			"x-bitbucket-api-token-auth:example-token",
+		).toString("base64");
+		for (const env of gitControl.envs) {
+			expect(env).toMatchObject({
+				GIT_CONFIG_KEY_1: "http.https://bitbucket.org/.extraHeader",
+				GIT_CONFIG_VALUE_1: `Authorization: Basic ${basic}`,
+			});
+		}
+	});
+
+	it("refuses a legacy Bitbucket repository, which has no connection to read", async () => {
+		const repositoryUrl = "https://bitbucket.org/example-ws/example-repo";
+		credentials.project.mockResolvedValue({ ...legacy, repositoryUrl });
+		await expect(
+			runActivity(prepareRepositoryActivity, {
+				...cloneInput(),
+				repositoryUrl,
+				provider: "BITBUCKET",
+			}),
+		).rejects.toMatchObject(refused);
+		expect(gitControl.urls).toEqual([]);
+	});
+
 	it("refuses a legacy repository with an unsupported provider", async () => {
 		const repositoryUrl = "https://example.com/example-org/example-repo";
 		credentials.project.mockResolvedValue({ ...legacy, repositoryUrl });

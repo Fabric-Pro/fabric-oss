@@ -27,14 +27,7 @@ import {
 	TooltipTrigger,
 } from "@ui/components/tooltip";
 import { cn } from "@ui/lib";
-import {
-	ArrowRight,
-	Loader2,
-	MicIcon,
-	Paperclip,
-	Send,
-	StopCircle,
-} from "lucide-react";
+import { ArrowUp, Loader2, MicIcon, Plus, StopCircle } from "lucide-react";
 import { useTranslations } from "next-intl";
 
 // User-facing strings audited against fabric/standards/ai/ai-copy-tone.md — task 4.1.
@@ -276,8 +269,9 @@ export const ChatInput = forwardRef<HTMLTextAreaElement, ChatInputProps>(
 
 		// The textarea grows with its text up to TEXTAREA_MAX_HEIGHT and only
 		// scrolls past that. Without this it keeps its default two-row height
-		// and a long prompt scrolls inside a sliver. The hero pill passes
-		// rows={1}, so it starts one line tall rather than two. `hero` is the
+		// and a long prompt scrolls inside a sliver. Both variants pass
+		// rows={1}, so an empty composer is one line tall and its text sits
+		// level with the buttons beside it. `hero` is the
 		// layout key because switching variants changes the rows and
 		// typography being measured even when the text does not change.
 		useAutoResizeTextarea(textareaRef, value, TEXTAREA_MAX_HEIGHT, hero);
@@ -888,11 +882,16 @@ export const ChatInput = forwardRef<HTMLTextAreaElement, ChatInputProps>(
 				{/* Top slot - attached files, tool suggestions, etc. */}
 				{topSlot}
 
-				{/* Main Input Container — Databricks Genie rounded composer */}
+				{/* Main input: a quiet rounded card. Focus deepens the border and
+				 * the shadow instead of drawing a coloured ring. */}
 				<div
 					ref={containerRef}
+					data-chat-composer
 					className={cn(
-						"relative rounded-2xl border border-border bg-sidebar dark:bg-card transition-colors focus-within:border-ring focus-within:ring-1 focus-within:ring-ring",
+						"relative rounded-[20px] border border-border/70 bg-background dark:bg-card",
+						"shadow-[0_1px_2px_rgba(0,0,0,0.04),0_6px_20px_-8px_rgba(0,0,0,0.10)]",
+						"transition-[border-color,box-shadow] duration-150",
+						"focus-within:border-foreground/20 focus-within:shadow-[0_1px_2px_rgba(0,0,0,0.05),0_8px_28px_-8px_rgba(0,0,0,0.16)]",
 					)}
 				>
 					{/* Template autocomplete dropdown */}
@@ -950,7 +949,7 @@ export const ChatInput = forwardRef<HTMLTextAreaElement, ChatInputProps>(
 					<div
 						className={cn(
 							"flex items-end gap-2",
-							hero ? "px-3 py-2" : "px-3 py-2.5",
+							hero ? "px-2.5 py-2" : "px-2.5 py-2.5",
 						)}
 					>
 						{/* Attachment button */}
@@ -962,11 +961,14 @@ export const ChatInput = forwardRef<HTMLTextAreaElement, ChatInputProps>(
 										variant="ghost"
 										size="icon"
 										aria-label={attachTooltip}
-										className="h-8 w-8 shrink-0 rounded-full border border-border bg-card text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+										className="h-9 w-9 shrink-0 rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
 										onClick={onAttachClick}
 										disabled={isLoading || attachDisabled}
 									>
-										<Paperclip className="h-4 w-4" />
+										<Plus
+											className="h-5 w-5"
+											strokeWidth={1.75}
+										/>
 									</Button>
 								</TooltipTrigger>
 								<TooltipContent side="top">
@@ -978,7 +980,7 @@ export const ChatInput = forwardRef<HTMLTextAreaElement, ChatInputProps>(
 						{/* Textarea */}
 						<Textarea
 							ref={textareaRef}
-							rows={hero ? 1 : undefined}
+							rows={1}
 							value={value}
 							onChange={handleChange}
 							onKeyDown={handleKeyDown}
@@ -996,7 +998,7 @@ export const ChatInput = forwardRef<HTMLTextAreaElement, ChatInputProps>(
 								"flex-1 max-h-[200px] resize-none border-0 bg-transparent focus:ring-0 focus-visible:ring-0 focus-visible:ring-offset-0",
 								hero
 									? "h-9 min-h-[36px] px-2 py-1.5 text-base md:text-sm leading-5 placeholder:text-muted-foreground"
-									: "min-h-[40px] px-2 py-1.5 text-base md:text-sm leading-5 placeholder:text-muted-foreground",
+									: "min-h-[36px] px-2 py-2 text-base md:text-sm leading-5 placeholder:text-muted-foreground",
 							)}
 							disabled={isLoading || disabled}
 						/>
@@ -1043,10 +1045,7 @@ export const ChatInput = forwardRef<HTMLTextAreaElement, ChatInputProps>(
 										)}
 										aria-pressed={isRecording}
 										className={cn(
-											"h-9 w-9 shrink-0 transition-colors",
-											hero
-												? "rounded-full"
-												: "rounded-lg",
+											"h-9 w-9 shrink-0 rounded-full transition-colors",
 											!hasSpeechSupport &&
 												"text-muted-foreground opacity-40",
 											hasSpeechSupport &&
@@ -1118,20 +1117,17 @@ export const ChatInput = forwardRef<HTMLTextAreaElement, ChatInputProps>(
 									size="icon"
 									autoLoading={false}
 									aria-label="Send"
-									className="h-8 w-8 shrink-0 rounded-full transition-colors disabled:opacity-100 disabled:bg-muted-foreground/30 disabled:text-muted-foreground"
+									className="h-8 w-8 shrink-0 rounded-full transition-colors disabled:opacity-100 disabled:bg-transparent disabled:text-muted-foreground"
 								>
 									{isLoading && (
 										<Loader2 className="h-4 w-4 animate-spin" />
 									)}
-									{!isLoading &&
-										(hero ? (
-											<ArrowRight
-												className="h-4 w-4"
-												strokeWidth={2}
-											/>
-										) : (
-											<Send className="h-4 w-4" />
-										))}
+									{!isLoading && (
+										<ArrowUp
+											className="h-4 w-4"
+											strokeWidth={2.25}
+										/>
+									)}
 								</Button>
 							)}
 						</div>

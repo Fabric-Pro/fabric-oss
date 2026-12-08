@@ -221,6 +221,10 @@ const KNOWN_DEFAULT_SCOPES: Array<{
 		serverKey: "gitlab",
 		scopes: ["api", "read_user"],
 	},
+	{
+		serverKey: "gitlab-official",
+		scopes: ["api", "read_user"],
+	},
 ];
 
 /**

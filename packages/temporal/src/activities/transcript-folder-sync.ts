@@ -14,7 +14,7 @@
 
 import { config } from "@repo/config";
 import {
-	canCreateProjectContexts,
+	countWaitingRecordings,
 	createFolderFileContext,
 	db,
 	getTranscriptFolder,
@@ -23,7 +23,6 @@ import {
 	listPendingFolderFileIds,
 	recordDiscoveredFolderFiles,
 	recordTranscriptFolderRead,
-	resolveOwnWorkflowIntegrationForProvider,
 	setFolderFileOutcome,
 	TRANSCRIPT_FOLDER_FILE_STATUS,
 } from "@repo/database";
@@ -37,6 +36,7 @@ import { logger } from "@repo/logs";
 import { deleteFile, uploadFile } from "@repo/storage";
 import {
 	formatSizeLimit,
+	isTranscriptRecording,
 	ONEDRIVE_TRANSCRIPT_PROVIDER,
 	TRANSCRIPT_UPLOAD_FORMAT_LIST,
 	TRANSCRIPT_UPLOAD_FORMATS,
@@ -44,63 +44,47 @@ import {
 	transcriptUploadFormatOf,
 } from "@repo/utils";
 import { heartbeat } from "@temporalio/activity";
+import {
+	connectorConnectionId,
+	connectorMayImport,
+	errorMessage,
+	NO_LONGER_ALLOWED,
+	RECONNECT,
+} from "./lib/transcript-folder-access";
+import { wakeTranscriptRecordings } from "./lib/transcript-recordings-start";
 import { ALREADY_ADDED } from "./meeting-transcript-upload";
 
-const RECONNECT =
-	"The Microsoft connection that reads this folder has stopped working. Reconnect the folder to keep importing from it.";
-const NO_LONGER_ALLOWED =
-	"The person who connected this folder can no longer add context to this project. Reconnect it as someone who can.";
+/**
+ * How the unsupported-format reason starts. The formats it lists after this
+ * change from release to release; rows skipped earlier keep the older list.
+ */
+const UNSUPPORTED_FORMAT_START = "Not a supported transcript format.";
 
-/** Why a file found in a folder will not be imported, or null if it will. */
-export function folderFileProblem(item: {
-	name: string;
-	size: number | null;
-}): string | null {
+export const UNSUPPORTED_FORMAT_REASON = `${UNSUPPORTED_FORMAT_START} Supported formats: ${TRANSCRIPT_UPLOAD_FORMAT_LIST}.`;
+
+/** Why a recording waits no more, when its folder's switch is off (Fizzy #3634). */
+export const RECORDING_SWITCH_OFF_REASON =
+	"Recording transcription is off for this folder.";
+
+/**
+ * Why a file found in a folder will not be imported, or null if it will. An
+ * MP4 recording is transcribed rather than read, when its folder's switch is
+ * on (Fizzy #3634); the transcript size limit does not apply to it.
+ */
+export function folderFileProblem(
+	item: { name: string; size: number | null },
+	folder: { transcribeRecordings: boolean },
+): string | null {
+	if (isTranscriptRecording(item.name)) {
+		return folder.transcribeRecordings ? null : RECORDING_SWITCH_OFF_REASON;
+	}
 	if (!transcriptUploadFormatOf(item.name)) {
-		return `Not a supported transcript format. Supported formats: ${TRANSCRIPT_UPLOAD_FORMAT_LIST}.`;
+		return UNSUPPORTED_FORMAT_REASON;
 	}
 	if ((item.size ?? 0) > TRANSCRIPT_UPLOAD_MAX_BYTES) {
 		return `Too large. ${formatSizeLimit(TRANSCRIPT_UPLOAD_MAX_BYTES)}.`;
 	}
 	return null;
-}
-
-function errorMessage(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
-}
-
-/**
- * The Microsoft connection of the person who connected the folder, and theirs
- * only. The tool would otherwise fall back to a connection shared with the
- * organization, and read the folder as somebody else.
- */
-async function connectorConnectionId(folder: {
-	userId: string;
-	organizationId: string | null;
-}): Promise<string | null> {
-	const own = await resolveOwnWorkflowIntegrationForProvider(
-		"MICROSOFT_GRAPH",
-		folder.userId,
-		folder.organizationId,
-	);
-	return own?.id ?? null;
-}
-
-/** May this folder's connector still add context to its project? */
-async function connectorMayImport(folder: {
-	projectId: string;
-	userId: string;
-	organizationId: string | null;
-}): Promise<boolean> {
-	const project = await db.project.findUnique({
-		where: { id: folder.projectId },
-		select: { organizationId: true },
-	});
-	return (
-		!!project &&
-		project.organizationId === folder.organizationId &&
-		(await canCreateProjectContexts(folder.projectId, folder.userId))
-	);
 }
 
 export async function listTranscriptFoldersToSync(input: {
@@ -166,15 +150,37 @@ export async function readTranscriptFolder(input: {
 		return { pendingFileIds: [] };
 	}
 
-	// Files directly in the folder only; a nested folder is not read.
-	const files = listing.items.filter((item) => !item.isFolder);
+	// Files directly in the folder only; a nested folder is not read, and a
+	// shortcut to an item in another drive is not a file in this folder.
+	const files = listing.items.filter(
+		(item) => !item.isFolder && !item.isShortcut && !item.shortcutTo,
+	);
 	await recordDiscoveredFolderFiles({
 		folderId: folder.id,
 		projectId: folder.projectId,
 		userId: folder.userId,
 		organizationId: folder.organizationId,
+		// Read as skipped files before shortcuts were understood.
+		forgetSkipped: listing.items
+			.filter((item) => item.isShortcut || item.shortcutTo)
+			.map((item) => item.id),
+		// Recordings skipped before they could be transcribed, or while the
+		// switch was off, wait again once it is on. The only backfill there is.
+		...(folder.transcribeRecordings
+			? {
+					reopenSkipped: {
+						driveItemIds: files
+							.filter((item) => isTranscriptRecording(item.name))
+							.map((item) => item.id),
+						reasonsStartingWith: [
+							UNSUPPORTED_FORMAT_START,
+							RECORDING_SWITCH_OFF_REASON,
+						],
+					},
+				}
+			: {}),
 		files: files.map((item) => {
-			const problem = folderFileProblem(item);
+			const problem = folderFileProblem(item, folder);
 			return problem
 				? {
 						driveItemId: item.id,
@@ -195,10 +201,34 @@ export async function readTranscriptFolder(input: {
 		folderId: folder.id,
 		complete: !listing.truncated,
 	});
+	await wakeRecordingsIfWaiting(folder);
 
 	return {
 		pendingFileIds: await listPendingFolderFileIds(folder.id, input.limit),
 	};
+}
+
+/**
+ * Recordings are transcribed by their own workflow (Fizzy #3634), one per
+ * project; wake it while this folder has any waiting. Every read does this, so
+ * a run that ended or was reset starts again. A failed wake is left to the
+ * next read: it must not stop the folder's transcripts being imported.
+ */
+async function wakeRecordingsIfWaiting(folder: {
+	id: string;
+	projectId: string;
+}): Promise<void> {
+	try {
+		if ((await countWaitingRecordings(folder.id)) > 0) {
+			await wakeTranscriptRecordings(folder.projectId);
+		}
+	} catch (error) {
+		logger.warn("[TranscriptFolder] Recordings could not be woken", {
+			folderId: folder.id,
+			projectId: folder.projectId,
+			error: errorMessage(error),
+		});
+	}
 }
 
 export type ImportTranscriptFolderFileOutput =
@@ -273,12 +303,16 @@ export async function importTranscriptFolderFile(input: {
 		return { outcome: "waiting" };
 	}
 
+	// A recording is the recordings workflow's to transcribe (Fizzy #3634).
+	if (isTranscriptRecording(file.name)) {
+		return { outcome: "done" };
+	}
 	const format = transcriptUploadFormatOf(file.name);
 	if (!format) {
 		await setFolderFileOutcome({
 			fileId: file.id,
 			status: TRANSCRIPT_FOLDER_FILE_STATUS.SKIPPED,
-			reason: folderFileProblem({ name: file.name, size: file.size }),
+			reason: UNSUPPORTED_FORMAT_REASON,
 		});
 		return { outcome: "done" };
 	}
@@ -348,7 +382,11 @@ export async function importTranscriptFolderFile(input: {
 		metadata: {
 			title: meetingSubject,
 			provider: ONEDRIVE_TRANSCRIPT_PROVIDER,
-			transcriptSource: "onedrive",
+			// A SharePoint library is read the same way as a OneDrive, so the
+			// provider stays; this says which one, for the source label.
+			...(download.provider ? { driveProvider: download.provider } : {}),
+			transcriptSource:
+				download.provider === "sharepoint" ? "sharepoint" : "onedrive",
 			meetingSubject,
 			transcriptFolderId: folder.id,
 			transcriptFolderName: folder.name,
@@ -383,7 +421,7 @@ export async function markTranscriptFolderFileFailed(input: {
 	await setFolderFileOutcome({
 		fileId: input.fileId,
 		status: TRANSCRIPT_FOLDER_FILE_STATUS.FAILED,
-		reason: "This file could not be copied from OneDrive. Reconnect the folder to try it again.",
+		reason: "This file could not be copied. Reconnect the folder to try it again.",
 	});
 }
 

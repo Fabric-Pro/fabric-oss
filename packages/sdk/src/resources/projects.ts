@@ -1,11 +1,19 @@
 import type { FabricHttpClient } from "../client.js";
 import type {
+	FabricCategory,
+	FabricCategoryFillResult,
+	FabricCategoryInstructionSuggestion,
+	FabricCategoryRefillJob,
+	FabricCategorySettingsUpdate,
+	FabricCategoryValue,
+	FabricCategoryValueRef,
 	FabricDocument,
 	FabricDocumentStatus,
 	FabricDocumentSummary,
 	FabricDocumentWriteStatus,
 	FabricFeature,
 	FabricProject,
+	FabricProposalInvestigation,
 	FabricTask,
 	FabricWorkItemKind,
 	ListOptions,
@@ -165,6 +173,13 @@ export interface UpdateProjectOptions {
 	color?: string;
 	icon?: string;
 	status?: "DRAFT" | "ACTIVE" | "COMPLETED" | "ARCHIVED";
+	/**
+	 * Pre-investigation: an item whose AI-assessed need (0-100) reaches this
+	 * is investigated automatically.
+	 */
+	preInvestigateThreshold?: number;
+	/** Pre-investigation: false turns the automatic run off; the threshold is kept. */
+	preInvestigateAuto?: boolean;
 	org?: string;
 	personal?: boolean;
 }
@@ -491,6 +506,215 @@ export class ProjectsResource {
 		);
 	}
 
+	/** List the project's work item categories (Area first) and their values. */
+	async listCategories(
+		projectId: string,
+		options: { org?: string } = {},
+	): Promise<FabricCategory[]> {
+		const res = await this.http.get<{ categories: FabricCategory[] }>(
+			`/projects/${projectId}/categories${orgQuery(options.org)}`,
+		);
+		return res.categories;
+	}
+
+	/**
+	 * Find the category value a name refers to (case, plural and known
+	 * spellings ignored). Returns null when nothing matches; never creates.
+	 */
+	async resolveCategoryValue(
+		projectId: string,
+		categoryKey: string,
+		name: string,
+		options: { org?: string } = {},
+	): Promise<FabricCategoryValue | null> {
+		const res = await this.http.post<{ value: FabricCategoryValue | null }>(
+			`/projects/${projectId}/categories/${encodeURIComponent(categoryKey)}/resolve${orgQuery(options.org)}`,
+			{ name },
+		);
+		return res.value;
+	}
+
+	/** Add a category value, or get the existing one the name matches. */
+	addCategoryValue(
+		projectId: string,
+		categoryKey: string,
+		name: string,
+		options: { org?: string } = {},
+	): Promise<{ value: FabricCategoryValue; created: boolean }> {
+		return this.http.post(
+			`/projects/${projectId}/categories/${encodeURIComponent(categoryKey)}/values${orgQuery(options.org)}`,
+			{ name },
+		);
+	}
+
+	/**
+	 * Replace a feature's values for one category. Names resolve against the
+	 * catalog; an unmatched name is added unless `allowCreate` is false.
+	 */
+	setFeatureCategories(
+		projectId: string,
+		featureId: string,
+		categoryKey: string,
+		values: FabricCategoryValueRef[],
+		options: { org?: string; allowCreate?: boolean } = {},
+	): Promise<{ categoryKey: string; values: FabricCategoryValue[] }> {
+		return this.http.put(
+			`/projects/${projectId}/features/${featureId}/categories/${encodeURIComponent(categoryKey)}${orgQuery(options.org)}`,
+			{ values, allowCreate: options.allowCreate },
+		);
+	}
+
+	/**
+	 * Fill a feature's categories with AI, by each category's instruction and
+	 * the project's context. Values a person set are kept.
+	 */
+	fillFeatureCategories(
+		projectId: string,
+		featureId: string,
+		options: { org?: string; categoryKeys?: string[] } = {},
+	): Promise<{ results: FabricCategoryFillResult[] }> {
+		return this.http.post(
+			`/projects/${projectId}/features/${featureId}/categories/fill${orgQuery(options.org)}`,
+			{ categoryKeys: options.categoryKeys },
+		);
+	}
+
+	/**
+	 * Fill the categories of the project's existing features again with AI, in
+	 * the background: open items by default, every category with an
+	 * instruction unless `categoryKeys` names some. Replaces the AI's earlier
+	 * values and keeps a person's. Follow it with `getCategoryRefill`.
+	 */
+	refillCategories(
+		projectId: string,
+		options: {
+			org?: string;
+			categoryKeys?: string[];
+			includeClosed?: boolean;
+		} = {},
+	): Promise<{ workflowId: string; job: FabricCategoryRefillJob | null }> {
+		return this.http.post(
+			`/projects/${projectId}/categories/refill${orgQuery(options.org)}`,
+			{
+				categoryKeys: options.categoryKeys,
+				includeClosed: options.includeClosed,
+			},
+		);
+	}
+
+	/**
+	 * Investigate a pending proposal in the background: Fabric reads the
+	 * project's code, Living Memory, decisions, documents and backlog and
+	 * stores its findings on the proposal. Follow it with
+	 * `getProposalInvestigation`.
+	 */
+	investigateProposal(
+		projectId: string,
+		proposalId: string,
+		options: {
+			org?: string;
+			/** Investigate exactly these items (change indexes), whatever their score. */
+			changeIndexes?: number[];
+		} = {},
+	): Promise<{
+		workflowId: string;
+		investigation: FabricProposalInvestigation;
+	}> {
+		return this.http.post(
+			`/projects/${projectId}/proposals/${proposalId}/investigation${orgQuery(options.org)}`,
+			options.changeIndexes
+				? { changeIndexes: options.changeIndexes }
+				: {},
+		);
+	}
+
+	/**
+	 * Pre-investigate a feature or bug in the background: Fabric scores how
+	 * much a look into the project's sources would settle and investigates it
+	 * (always, unless `force: false`, which follows the project's threshold).
+	 * Follow it with `getFeaturePreInvestigation`.
+	 */
+	preInvestigateFeature(
+		projectId: string,
+		featureId: string,
+		options: { org?: string; force?: boolean } = {},
+	): Promise<{
+		workflowId: string;
+		investigation: FabricProposalInvestigation;
+	}> {
+		return this.http.post(
+			`/projects/${projectId}/features/${featureId}/pre-investigation${orgQuery(options.org)}`,
+			options.force === false ? { force: false } : {},
+		);
+	}
+
+	/** A feature's or bug's stored pre-investigation, or null when none ran. */
+	getFeaturePreInvestigation(
+		projectId: string,
+		featureId: string,
+		options: { org?: string } = {},
+	): Promise<{ investigation: FabricProposalInvestigation | null }> {
+		return this.http.get(
+			`/projects/${projectId}/features/${featureId}/pre-investigation${orgQuery(options.org)}`,
+		);
+	}
+
+	/** A pending proposal's stored investigation, or null when none ran. */
+	getProposalInvestigation(
+		projectId: string,
+		proposalId: string,
+		options: { org?: string } = {},
+	): Promise<{ investigation: FabricProposalInvestigation | null }> {
+		return this.http.get(
+			`/projects/${projectId}/proposals/${proposalId}/investigation${orgQuery(options.org)}`,
+		);
+	}
+
+	/** The project's latest category refill, or null when none ran. */
+	getCategoryRefill(
+		projectId: string,
+		options: { org?: string } = {},
+	): Promise<{ job: FabricCategoryRefillJob | null }> {
+		return this.http.get(
+			`/projects/${projectId}/categories/refill${orgQuery(options.org)}`,
+		);
+	}
+
+	/**
+	 * Change how a category is filled: its instruction, auto-fill, whether AI
+	 * may add values, and value descriptions. Needs project-settings rights.
+	 */
+	updateCategory(
+		projectId: string,
+		categoryKey: string,
+		update: FabricCategorySettingsUpdate,
+		options: { org?: string } = {},
+	): Promise<{
+		category: FabricCategory;
+		values: FabricCategoryValue[];
+	}> {
+		return this.http.patch(
+			`/projects/${projectId}/categories/${encodeURIComponent(categoryKey)}${orgQuery(options.org)}`,
+			update,
+		);
+	}
+
+	/**
+	 * Suggest an instruction and value descriptions for a category from a
+	 * goal. Saves nothing; pass what you keep to `updateCategory`.
+	 */
+	suggestCategoryInstruction(
+		projectId: string,
+		categoryKey: string,
+		goal: string,
+		options: { org?: string } = {},
+	): Promise<FabricCategoryInstructionSuggestion> {
+		return this.http.post(
+			`/projects/${projectId}/categories/${encodeURIComponent(categoryKey)}/instruction/suggest${orgQuery(options.org)}`,
+			{ goal },
+		);
+	}
+
 	/**
 	 * Assign a feature to a human (by assigneeId) or clear the assignment.
 	 * Sugar over `updateFeature` — same backend route, narrower surface.
@@ -592,4 +816,8 @@ function buildQuery(opts: object): string {
 	}
 	const s = params.toString();
 	return s ? `?${s}` : "";
+}
+
+function orgQuery(org: string | undefined): string {
+	return org ? `?org=${encodeURIComponent(org)}` : "";
 }

@@ -17,6 +17,7 @@ import {
 	getAllIntegrations,
 	getIntegration,
 	getToolIntegrationTypes,
+	getVisibleActions,
 	type IntegrationFormField,
 	type IntegrationType,
 } from "@saas/workflows/lib/plugins";
@@ -441,7 +442,7 @@ export function ToolsSheet({
 						size={48}
 					/>
 				) as ReactNode,
-				subTools: plugin.actions.map((a) => ({
+				subTools: getVisibleActions(plugin).map((a) => ({
 					name: a.label,
 					description: a.description,
 					stake: "never" as const,

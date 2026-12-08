@@ -2,6 +2,8 @@
 
 import { getEngagementProfileConfig } from "@repo/database/src/engagement-profiles";
 import { useRegisterFabricAgentContext } from "@saas/agents/components/FabricAgentLauncher";
+import { useRegisterFabricAgentPlace } from "@saas/agents/lib/agent-page-view";
+import { projectTabPlace } from "@saas/agents/lib/fabric-location";
 import { useSession } from "@saas/auth/hooks/use-session";
 import { ProjectRoleConfirmationPrompt } from "@saas/get-started/components/ProjectRoleConfirmationPrompt";
 import {
@@ -926,6 +928,22 @@ function ProjectDetailsTabs({ projectId, organizationSlug }: Props) {
 	}, [project, projectId, testCasesContext, activeTab]);
 
 	useRegisterFabricAgentContext(fabricAgentContext);
+	// Where the user is, for the Fabric Agent: this project, then the tab
+	// actually shown (the address can name another one).
+	useRegisterFabricAgentPlace(
+		project
+			? {
+					level: 1,
+					text: `Project: ${project.name} (project id ${projectId})`,
+				}
+			: null,
+	);
+	useRegisterFabricAgentPlace({
+		level: 2,
+		text:
+			projectTabPlace(activeTab) ??
+			`Tab: ${activeTabLabel ?? "Overview"}`,
+	});
 
 	// Handle real-time document and context changes. A document change reads
 	// the project and its documents list again once per short gather, not per

@@ -1708,7 +1708,7 @@ export const GET_STARTED_PAGES: readonly GsPage[] = [
 				id: "project-settings-nav",
 				anchor: "project-settings-nav",
 				title: "This is the project's AI wiring",
-				body: "Not cosmetics: Knowledge = what agents can read, Development = connected repositories, Project Management = where roadmap work syncs to your PM tool, Agent Runtime = where coding tasks run across Fabric Desktop, remote servers, and subscription harnesses, Retrieval = how RAG chunks it, Environments = the deployment targets automation points at, Testing = the QA policy (rigor, evidence, sceptic roles) agents follow. The green dot means an area is configured, so it doubles as a setup checklist.",
+				body: "Not cosmetics: Knowledge = what agents can read, Development = connected repositories, Project Management = where roadmap work syncs to your PM tool, Connections = every account and saved credential the project uses and whether it works, Agent Runtime = where coding tasks run across Fabric Desktop, remote servers, and subscription harnesses, Retrieval = how RAG chunks it, Environments = the deployment targets automation points at, Testing = the QA policy (rigor, evidence, sceptic roles) agents follow. The green dot means an area is configured, so it doubles as a setup checklist.",
 			},
 			{
 				id: "project-settings-content",
@@ -1968,7 +1968,7 @@ export const GET_STARTED_PAGES: readonly GsPage[] = [
 				id: "time-week-table",
 				anchor: "time-week-table",
 				title: "Hours per project and day",
-				body: "One row per project you logged time on this week, with totals per row and per day. Select a day or a cell to open that day and change its entries.",
+				body: "One row per project you logged time on this week, with totals per row and per day. Select a day or a cell to open that day and change its entries. Expand a project's row to see each entry as a bar sized by its time.",
 				conditional: true,
 			},
 			{

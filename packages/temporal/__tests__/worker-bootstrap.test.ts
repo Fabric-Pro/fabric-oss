@@ -271,6 +271,7 @@ describe("worker bootstrap", () => {
 			"company-url-source-scraper",
 			"project-document-generation",
 			"project-operations",
+			"transcript-recordings",
 		];
 		const sharedBundle = mocks.create.mock.calls[0][0].workflowBundle;
 		expect(sharedBundle).toBeDefined();
@@ -336,6 +337,20 @@ describe("activity slots and the database pool", () => {
 		expect(worker.ACTIVITY_SLOTS.proposalExport).toBe(2);
 	});
 
+	it("gives meeting recordings two slots on their own activity-only queue (Fizzy #3634)", () => {
+		expect(worker.ACTIVITY_SLOTS.transcriptRecordings).toBe(2);
+		const recordings = mocks.create.mock.calls.find(
+			([options]) => options.taskQueue === "transcript-recordings",
+		);
+		expect(recordings?.[0]).toMatchObject({
+			maxConcurrentActivityTaskExecutions: 2,
+		});
+		expect(recordings?.[0].workflowBundle).toBeUndefined();
+		expect(recordings?.[0].activities).toBe(
+			mocks.create.mock.calls[0][0].activities,
+		);
+	});
+
 	it("gives durable assistant runs ten slots on their own queue", () => {
 		expect(worker.ACTIVITY_SLOTS.aguiRuns).toBe(10);
 		const agui = mocks.create.mock.calls.find(
@@ -351,18 +366,18 @@ describe("activity slots and the database pool", () => {
 	});
 
 	it("sizes the pool at half the slots that can touch the database, rounded up", () => {
-		expect(total()).toBe(128);
+		expect(total()).toBe(130);
 		// The assistant-run slots never open a database connection, so they
 		// add no pool connections.
 		const databaseSlots = total() - worker.ACTIVITY_SLOTS.aguiRuns;
-		expect(databaseSlots).toBe(118);
+		expect(databaseSlots).toBe(120);
 		expect(
 			worker.databaseSlotTotal(worker.selectTaskQueueWorkers({})),
 		).toBe(databaseSlots);
 		expect(process.env.DATABASE_POOL_MAX).toBe(
 			String(Math.ceil(databaseSlots / 2)),
 		);
-		expect(process.env.DATABASE_POOL_MAX).toBe("59");
+		expect(process.env.DATABASE_POOL_MAX).toBe("60");
 	});
 
 	it("gives every slot entry to exactly one created worker", () => {
@@ -380,7 +395,7 @@ describe("task queue selection (Fizzy #2730)", () => {
 		Object.values(worker.ACTIVITY_SLOTS).reduce((sum, n) => sum + n, 0);
 
 	it("polls every queue when no selection is set", () => {
-		expect(createdQueues()).toHaveLength(26);
+		expect(createdQueues()).toHaveLength(27);
 		expect(
 			worker.selectTaskQueueWorkers({}).map((queue) => queue.taskQueue),
 		).toEqual(createdQueues());

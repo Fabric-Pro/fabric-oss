@@ -127,6 +127,7 @@ export interface StoryFrameView {
 	projectId: string | null;
 	storyId: string | null;
 	shareScope: string | null;
+	sourceRunType: string | null;
 	sourceRunId: string | null;
 	createdAt: string | null;
 	updatedAt: string | null;
@@ -148,6 +149,7 @@ function asStoryFrameView(frame: unknown): StoryFrameView | null {
 		projectId: str(f.projectId),
 		storyId: str(f.storyId),
 		shareScope: str(f.shareScope),
+		sourceRunType: str(f.sourceRunType),
 		sourceRunId: str(f.sourceRunId),
 		createdAt: dateStr(f.createdAt),
 		updatedAt: dateStr(f.updatedAt),

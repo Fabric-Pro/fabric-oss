@@ -39,8 +39,10 @@ vi.mock("@repo/logs", () => ({
 }));
 
 import {
+	RECORDING_TRANSCRIPTION_KEY_REQUIRED,
 	resolveAzureOpenAiResource,
 	resolveOpenAiApiKey,
+	resolveRecordingTranscriptionProvider,
 } from "../lib/openai-provider-key";
 
 /** The "nothing configured" shape `getAiProviderApiKeyByProvider` returns. */
@@ -201,5 +203,112 @@ describe("resolveAzureOpenAiResource", () => {
 		await expect(
 			resolveAzureOpenAiResource({ userId: "user-1" }),
 		).resolves.toBeNull();
+	});
+});
+
+describe("resolveRecordingTranscriptionProvider (Fizzy #3634)", () => {
+	const orgConfig = (provider: string, apiKey: string, baseUrl?: string) => ({
+		...EMPTY_PROVIDER_CONFIG,
+		apiKey,
+		provider,
+		baseUrl: baseUrl ?? null,
+		source: "organization",
+	});
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+	});
+
+	it("uses the organization's OpenAI key first, decrypted, with its base URL", async () => {
+		getAiProviderApiKeyByProviderMock.mockImplementation(
+			async ({ provider }: { provider: string }) =>
+				provider === "OPENAI_DIRECT"
+					? orgConfig(
+							"OPENAI_DIRECT",
+							"encrypted:sk-org",
+							"https://proxy.example.test/v1",
+						)
+					: orgConfig("GROQ", "encrypted:gsk-org"),
+		);
+
+		expect(
+			await resolveRecordingTranscriptionProvider({
+				userId: "user-1",
+				organizationId: "org-1",
+			}),
+		).toEqual({
+			provider: "openai",
+			apiKey: "sk-org",
+			baseUrl: "https://proxy.example.test/v1",
+		});
+	});
+
+	it("falls back to the organization's Groq key", async () => {
+		getAiProviderApiKeyByProviderMock.mockImplementation(
+			async ({ provider }: { provider: string }) =>
+				provider === "GROQ"
+					? orgConfig("GROQ", "encrypted:gsk-org")
+					: { ...EMPTY_PROVIDER_CONFIG },
+		);
+
+		expect(
+			await resolveRecordingTranscriptionProvider({
+				userId: "user-1",
+				organizationId: "org-1",
+			}),
+		).toEqual({ provider: "groq", apiKey: "gsk-org", baseUrl: null });
+		expect(
+			getAiProviderApiKeyByProviderMock.mock.calls.map(
+				([args]) => args.provider,
+			),
+		).toEqual(["OPENAI_DIRECT", "GROQ"]);
+	});
+
+	it("finds nothing when the organization has neither, and asks no other vendor", async () => {
+		getAiProviderApiKeyByProviderMock.mockResolvedValue({
+			...EMPTY_PROVIDER_CONFIG,
+		});
+
+		expect(
+			await resolveRecordingTranscriptionProvider({
+				userId: "user-1",
+				organizationId: "org-1",
+			}),
+		).toBeNull();
+		expect(
+			getAiProviderApiKeyByProviderMock.mock.calls.map(
+				([args]) => args.provider,
+			),
+		).toEqual(["OPENAI_DIRECT", "GROQ"]);
+	});
+
+	it("never uses a personal key: without an organization it finds nothing", async () => {
+		expect(
+			await resolveRecordingTranscriptionProvider({
+				userId: "user-1",
+				organizationId: null,
+			}),
+		).toBeNull();
+		expect(getAiProviderApiKeyByProviderMock).not.toHaveBeenCalled();
+	});
+
+	it("ignores a personal key the lookup returns", async () => {
+		getAiProviderApiKeyByProviderMock.mockResolvedValue({
+			...orgConfig("OPENAI_DIRECT", "encrypted:sk-personal"),
+			source: "user",
+		});
+
+		expect(
+			await resolveRecordingTranscriptionProvider({
+				userId: "user-1",
+				organizationId: "org-1",
+			}),
+		).toBeNull();
+	});
+
+	it("says what to add when there is no key", () => {
+		expect(RECORDING_TRANSCRIPTION_KEY_REQUIRED).toBe(
+			"Transcribing recordings needs an OpenAI or Groq key in the organization's AI settings.",
+		);
 	});
 });

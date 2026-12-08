@@ -8,6 +8,7 @@ import {
 	useOrganizationId,
 	useOrganizationSlug,
 } from "@saas/organizations/hooks/use-organization-context";
+import { prototypeViewOf } from "@saas/prototypes/lib/prototype-view";
 import { orpcClient } from "@shared/lib/orpc-client";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@ui/components/button";
@@ -148,6 +149,10 @@ export function InteractiveContentPanel({
 					isPublic={savedFrame.isPublic}
 					isProjectFrame={Boolean(savedFrame.projectId)}
 					interactive={!isUnattendedFrame(savedFrame)}
+					prototype={prototypeViewOf({
+						sourceRunType: savedFrame.sourceRunType,
+						styleSource: savedFrame.document.metadata?.styleSource,
+					})}
 					organizationId={savedFrame.organizationId}
 					runtimeTools={savedFrame.runtimeTools}
 					frameDocument={savedFrame.document}

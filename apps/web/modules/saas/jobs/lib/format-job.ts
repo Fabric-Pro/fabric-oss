@@ -23,6 +23,8 @@ const COUNT_ORDER = [
 	"symbols",
 	"embedded",
 	"errors",
+	"itemsProcessed",
+	"valuesAssigned",
 ] as const;
 
 /**

@@ -8,8 +8,10 @@ import {
 	createGitHubProjectItemFromStory,
 	GitHubProjectsError,
 	getGitHubProjectItemForPM,
+	githubIssueWorkItemType,
 	githubStatusLabel,
 	githubTokenReadsPersonalBoards,
+	listAllGitHubProjectItemsForPM,
 	listGitHubProjectBoards,
 	listGitHubProjectItemsForPM,
 	normalizeGitHubItemReference,
@@ -138,6 +140,49 @@ describe("external ids", () => {
 			null,
 		);
 		expect(readGitHubProjectsRepository(null)).toBeNull();
+	});
+});
+
+describe("listAllGitHubProjectItemsForPM", () => {
+	function page(start: number, count: number, hasNextPage: boolean) {
+		return graphqlRouter({
+			FabricBoardItems: {
+				node: {
+					items: {
+						nodes: Array.from({ length: count }, (_, i) => ({
+							id: `PVTI_${start + i}`,
+							type: "DRAFT_ISSUE",
+							fieldValueByName: null,
+							content: {
+								__typename: "DraftIssue",
+								id: `DI_${start + i}`,
+								title: `Item ${start + i}`,
+								updatedAt: "2026-10-01T00:00:00Z",
+							},
+						})),
+						pageInfo: {
+							hasNextPage,
+							endCursor: hasNextPage ? `c${start + count}` : null,
+						},
+					},
+				},
+			},
+		});
+	}
+
+	it("walks a large board once, one request per 100 items", async () => {
+		responses.push(
+			page(0, 100, true),
+			page(100, 100, true),
+			page(200, 50, false),
+		);
+
+		const { items } = await listAllGitHubProjectItemsForPM({
+			source: SOURCE,
+		});
+
+		expect(items).toHaveLength(250);
+		expect(calls).toHaveLength(3);
 	});
 });
 
@@ -706,4 +751,54 @@ describe("updateGitHubProjectItemFromStory", () => {
 			body: { labels: ["type:feature"] },
 		});
 	});
+});
+
+describe("githubIssueWorkItemType", () => {
+	const labels = (...names: string[]) => ({
+		nodes: names.map((name) => ({ name })),
+	});
+
+	it("keeps the Issue Type, then the type: label", () => {
+		expect(
+			githubIssueWorkItemType({
+				title: "BUG-1: crash",
+				issueType: { name: "Task" },
+				labels: labels("bug"),
+			}),
+		).toBe("Task");
+		expect(
+			githubIssueWorkItemType({
+				title: "BUG-1: crash",
+				labels: labels("type:user-story", "bug"),
+			}),
+		).toBe("User Story");
+	});
+
+	it("reads a plain bug label as a bug", () => {
+		expect(
+			githubIssueWorkItemType({
+				title: "Crash on save",
+				labels: labels("Bug"),
+			}),
+		).toBe("Bug");
+	});
+
+	it.each([
+		"BUG-2026-10-03-01: Mount refresh destroys the session",
+		"[Bug] Login fails",
+		"Defect: totals are wrong",
+	])('reads "%s" as a bug', (title) => {
+		expect(githubIssueWorkItemType({ title, labels: labels() })).toBe(
+			"Bug",
+		);
+	});
+
+	it.each(["Bugfix release notes", "Debug panel", "Add booking export"])(
+		'leaves "%s" an issue',
+		(title) => {
+			expect(githubIssueWorkItemType({ title, labels: labels() })).toBe(
+				"Issue",
+			);
+		},
+	);
 });

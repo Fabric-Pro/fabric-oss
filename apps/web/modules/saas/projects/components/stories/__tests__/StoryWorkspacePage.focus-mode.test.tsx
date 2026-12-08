@@ -205,6 +205,9 @@ vi.mock("@saas/agents/components/AgentErrorBoundary", () => ({
 }));
 vi.mock("../pm-sync/PmSyncChip", () => ({ PmSyncChip: () => null }));
 vi.mock("../StartWorkButton", () => ({ StartWorkButton: () => null }));
+vi.mock("@saas/prototypes/components/GeneratePrototypeButton", () => ({
+	GeneratePrototypeButton: () => null,
+}));
 vi.mock("../StoryDownloadDropdown", () => ({
 	StoryDownloadDropdown: () => null,
 }));

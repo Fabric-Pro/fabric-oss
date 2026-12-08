@@ -286,7 +286,11 @@ export async function ingestUploadedTranscript(
 				meetingDate: meetingDate ? meetingDate.toISOString() : null,
 				speakerNames: transcript.speakerNames,
 				wasSummarized: false,
-				transcriptSource: fromFolder ? "onedrive" : "upload",
+				transcriptSource: fromFolder
+					? metadata.driveProvider === "sharepoint"
+						? "sharepoint"
+						: "onedrive"
+					: "upload",
 				...(transcript.unreadableParts > 0
 					? { unreadableParts: transcript.unreadableParts }
 					: {}),

@@ -1006,6 +1006,14 @@ export const AUDIT_ACTIONS: AuditActionEntry[] = [
 			"A document folder was disconnected. Fabric stops reading it, keeps every file already imported as ordinary project context, and no longer applies the folder's description to them.",
 	},
 	{
+		key: "project.transcript_folder.recordings_changed",
+		categoryId: "project",
+		labelKey:
+			"settings.auditLog.actions.project.transcript_folder.recordings_changed",
+		description:
+			"Transcription of a meeting transcript folder's MP4 recordings was turned on or off. `metadata.transcribeRecordings` is the new state. While it is on, the recordings' audio is sent to the organization's own OpenAI or Groq key to be transcribed.",
+	},
+	{
 		key: "project.meeting.sync_stopped",
 		categoryId: "project",
 		labelKey: "settings.auditLog.actions.project.meeting.sync_stopped",

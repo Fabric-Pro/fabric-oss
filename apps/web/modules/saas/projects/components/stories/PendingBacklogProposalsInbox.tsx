@@ -19,6 +19,7 @@ import { PROPOSAL_SOURCE_LABELS } from "../../lib/stories/proposal-source-labels
 import {
 	countDistinctDecisions,
 	extractDecisionPrecheck,
+	extractProposalInvestigation,
 } from "@repo/agent-types";
 import type {
 	AttachmentWarning,
@@ -320,6 +321,24 @@ function readAttachmentWarnings(
 	}
 	const raw = metadata.attachmentWarnings;
 	return Array.isArray(raw) ? (raw as AttachmentWarning[]) : [];
+}
+
+/** How often an open proposal is re-read while it is being investigated. */
+const INVESTIGATION_WATCH_INTERVAL_MS = 10_000;
+/** Stop watching a run that has been "running" this long (it stalled). */
+const INVESTIGATION_WATCH_LIMIT_MS = 30 * 60 * 1000;
+
+function isInvestigationRunning(sourceMetadata: unknown): boolean {
+	const investigation = extractProposalInvestigation(
+		sourceMetadata && typeof sourceMetadata === "object"
+			? (sourceMetadata as Record<string, unknown>).investigation
+			: null,
+	);
+	return (
+		investigation?.status === "running" &&
+		Date.now() - new Date(investigation.checkedAt).getTime() <
+			INVESTIGATION_WATCH_LIMIT_MS
+	);
 }
 
 /** Meeting subject from a MONITORED_MEETING proposal's sourceMetadata. */
@@ -661,6 +680,7 @@ export function PendingBacklogProposalsInbox({
 	const queryClient = useQueryClient();
 	const basePath = useBasePath();
 	const t = useTranslations("projects.decisionPrecheck");
+	const tInvestigation = useTranslations("projects.proposalInvestigation");
 	const [selectedProposalId, setSelectedProposalId] = useState<string | null>(
 		null,
 	);
@@ -742,11 +762,39 @@ export function PendingBacklogProposalsInbox({
 		},
 		enabled: open && !!selectedProposalId,
 		// An open proposal whose apply is still running is watched until it
-		// settles: back in review with items left, or out of the queue.
+		// settles: back in review with items left, or out of the queue. One
+		// still being investigated is watched until its findings are stored.
 		refetchInterval: (query) =>
 			isApplyInFlight(query.state.data?.status)
 				? APPLY_WATCH_INTERVAL_MS
-				: false,
+				: isInvestigationRunning(query.state.data?.sourceMetadata)
+					? INVESTIGATION_WATCH_INTERVAL_MS
+					: false,
+	});
+
+	// "Re-run investigation": a new investigation of the open proposal. The
+	// detail query then watches it until the findings are stored.
+	const investigateMutation = useMutation({
+		mutationFn: (request: {
+			proposalId: string;
+			changeIndexes?: number[];
+		}) =>
+			orpcClient.projects.backlog.investigatePendingProposal({
+				projectId,
+				organizationId,
+				proposalId: request.proposalId,
+				...(request.changeIndexes
+					? { changeIndexes: request.changeIndexes }
+					: {}),
+			}),
+		onSettled: () =>
+			queryClient.invalidateQueries({
+				queryKey: [
+					"teams-channel-monitor-pending-proposal",
+					projectId,
+					organizationId,
+				],
+			}),
 	});
 
 	// Possible duplicates for the open proposal only, once it is known to be
@@ -1717,6 +1765,11 @@ export function PendingBacklogProposalsInbox({
 		const decisionPrecheck = extractDecisionPrecheck(
 			metadata?.decisionPrecheck,
 		);
+		// Findings of the investigation that ran before review (null when it
+		// never ran), shown per change and as one status line while it runs.
+		const investigation = extractProposalInvestigation(
+			metadata?.investigation,
+		);
 		const decisionConflictCount =
 			decisionPrecheck?.status === "conflicts"
 				? countDistinctDecisions(decisionPrecheck.findings)
@@ -2017,6 +2070,36 @@ export function PendingBacklogProposalsInbox({
 					contextSummary={contextSummary}
 					changes={changes}
 					decisionConflicts={decisionPrecheck}
+					investigation={investigation}
+					onRerunInvestigation={
+						detail.status === "PENDING"
+							? () =>
+									investigateMutation.mutate({
+										proposalId: detail.id,
+									})
+							: undefined
+					}
+					onInvestigateItem={
+						detail.status === "PENDING"
+							? (index) =>
+									investigateMutation.mutate({
+										proposalId: detail.id,
+										changeIndexes: [index],
+									})
+							: undefined
+					}
+					rerunningInvestigation={
+						investigateMutation.isPending &&
+						investigateMutation.variables?.proposalId === detail.id
+					}
+					rerunInvestigationError={
+						investigateMutation.isError &&
+						investigateMutation.variables?.proposalId === detail.id
+							? tInvestigation("rerunFailed", {
+									reason: investigateMutation.error.message,
+								})
+							: null
+					}
 					// REQUIRED for in-review drafting: BacklogChangeProposal's
 					// reformatBodyForKind no-ops without a projectId, so without
 					// these the Feature/Bug toggle and the draft-on-open silently

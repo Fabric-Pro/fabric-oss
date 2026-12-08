@@ -11,6 +11,7 @@
  * filtering is not applied here.
  */
 
+import { TRANSCRIPT_RECORDING_NAME_SUFFIX } from "@repo/utils";
 import { db, type Prisma } from "../../client";
 import {
 	FOLDER_CONNECT_TRANSACTION,
@@ -38,6 +39,22 @@ const PROBLEM_FILES_SHOWN = 5;
 /** The largest size the INTEGER column holds. */
 const MAX_STORED_SIZE = 2_147_483_647;
 
+/**
+ * A meeting recording's file row (Fizzy #3634). Recordings are transcribed by
+ * their own workflow, so the folder sync's batches leave them out.
+ *
+ * Built when a query runs, not when this module loads: many tests replace
+ * `@repo/utils` with a partial mock and still load this module.
+ */
+function recordingName(): Prisma.StringFilter {
+	return { endsWith: TRANSCRIPT_RECORDING_NAME_SUFFIX, mode: "insensitive" };
+}
+
+const WAITING_STATUSES = [
+	TRANSCRIPT_FOLDER_FILE_STATUS.PENDING,
+	TRANSCRIPT_FOLDER_FILE_STATUS.IMPORTING,
+];
+
 export interface TranscriptFolderSelection {
 	driveId: string;
 	itemId: string;
@@ -51,7 +68,7 @@ export interface TranscriptFolderSelection {
 }
 
 /**
- * Files that could not be copied from OneDrive, the ones a reconnect offers
+ * Files that could not be copied from OneDrive or SharePoint, the ones a reconnect offers
  * again. A file that was copied has a context, which says why it failed.
  */
 function uncopiedFilesOf(folderIds: string[]) {
@@ -136,6 +153,10 @@ export async function connectTranscriptFolders(params: {
 						webUrl: folder.webUrl ?? null,
 						userId: params.userId,
 						organizationId: params.organizationId,
+						// A folder connected from now on transcribes its
+						// recordings, and the connect dialog says so. A
+						// reconnect leaves the switch where it is.
+						transcribeRecordings: true,
 					},
 					update: {
 						name: folder.name,
@@ -195,6 +216,7 @@ export async function listTranscriptFolders(projectId: string) {
 			lastSyncAt: true,
 			lastSyncError: true,
 			discoveredAt: true,
+			transcribeRecordings: true,
 			userId: true,
 			user: { select: { name: true } },
 		},
@@ -204,7 +226,7 @@ export async function listTranscriptFolders(projectId: string) {
 	}
 
 	const folderIds = folders.map((folder) => folder.id);
-	const [counts, uncopied, problems] = await Promise.all([
+	const [counts, uncopied, problems, recordings] = await Promise.all([
 		db.projectTranscriptFolderFile.groupBy({
 			by: ["folderId", "status"],
 			where: { folderId: { in: folderIds } },
@@ -234,6 +256,11 @@ export async function listTranscriptFolders(projectId: string) {
 				reason: true,
 			},
 		}),
+		db.projectTranscriptFolderFile.groupBy({
+			by: ["folderId"],
+			where: { folderId: { in: folderIds }, name: recordingName() },
+			_count: { _all: true },
+		}),
 	]);
 
 	return folders.map((folder) => {
@@ -261,6 +288,8 @@ export async function listTranscriptFolders(projectId: string) {
 			lastSyncError: folder.lastSyncError,
 			/** False while the folder has not been listed in full yet. */
 			discoveryComplete: folder.discoveredAt !== null,
+			/** Whether the folder's MP4 recordings are transcribed. */
+			transcribeRecordings: folder.transcribeRecordings,
 			counts: {
 				discovered:
 					imported + duplicate + skipped + failed + inProgress,
@@ -273,6 +302,10 @@ export async function listTranscriptFolders(projectId: string) {
 					uncopied.find((row) => row.folderId === folder.id)?._count
 						._all ?? 0,
 				inProgress,
+				/** MP4 recordings found in the folder, whatever became of them. */
+				recordings:
+					recordings.find((row) => row.folderId === folder.id)?._count
+						._all ?? 0,
 			},
 			problems: problems
 				.filter((file) => file.folderId === folder.id)
@@ -308,6 +341,7 @@ export async function getTranscriptFolder(folderId: string) {
 			itemId: true,
 			name: true,
 			disconnectedAt: true,
+			transcribeRecordings: true,
 			userId: true,
 			organizationId: true,
 		},
@@ -352,7 +386,46 @@ export async function recordDiscoveredFolderFiles(params: {
 			| typeof TRANSCRIPT_FOLDER_FILE_STATUS.SKIPPED;
 		reason?: string;
 	}>;
+	/**
+	 * Items of the folder that are not files, such as shortcuts to another
+	 * drive, whose rows an earlier read recorded as skipped files.
+	 */
+	forgetSkipped?: string[];
+	/**
+	 * Skipped files to offer again, such as recordings skipped before they
+	 * could be transcribed (Fizzy #3634). Only rows whose reason starts with
+	 * one of `reasonsStartingWith`, since a reason's wording can change
+	 * between releases, and never one that has a context.
+	 */
+	reopenSkipped?: { driveItemIds: string[]; reasonsStartingWith: string[] };
 }) {
+	if (params.forgetSkipped?.length) {
+		await db.projectTranscriptFolderFile.deleteMany({
+			where: {
+				folderId: params.folderId,
+				driveItemId: { in: params.forgetSkipped },
+				status: TRANSCRIPT_FOLDER_FILE_STATUS.SKIPPED,
+				contextId: null,
+			},
+		});
+	}
+	if (params.reopenSkipped?.driveItemIds.length) {
+		await db.projectTranscriptFolderFile.updateMany({
+			where: {
+				folderId: params.folderId,
+				driveItemId: { in: params.reopenSkipped.driveItemIds },
+				status: TRANSCRIPT_FOLDER_FILE_STATUS.SKIPPED,
+				contextId: null,
+				OR: params.reopenSkipped.reasonsStartingWith.map((start) => ({
+					reason: { startsWith: start },
+				})),
+			},
+			data: {
+				status: TRANSCRIPT_FOLDER_FILE_STATUS.PENDING,
+				reason: null,
+			},
+		});
+	}
 	if (params.files.length === 0) {
 		return;
 	}
@@ -378,7 +451,10 @@ export async function recordDiscoveredFolderFiles(params: {
 	});
 }
 
-/** Files of a still-connected folder that are waiting to be imported. */
+/**
+ * Files of a still-connected folder that are waiting to be imported. Not its
+ * recordings: those wait for the recordings workflow instead.
+ */
 export async function listPendingFolderFileIds(
 	folderId: string,
 	limit: number,
@@ -386,12 +462,8 @@ export async function listPendingFolderFileIds(
 	const files = await db.projectTranscriptFolderFile.findMany({
 		where: {
 			folderId,
-			status: {
-				in: [
-					TRANSCRIPT_FOLDER_FILE_STATUS.PENDING,
-					TRANSCRIPT_FOLDER_FILE_STATUS.IMPORTING,
-				],
-			},
+			status: { in: WAITING_STATUSES },
+			NOT: { name: recordingName() },
 			folder: { disconnectedAt: null },
 		},
 		orderBy: { createdAt: "asc" },
@@ -399,6 +471,62 @@ export async function listPendingFolderFileIds(
 		select: { id: true },
 	});
 	return files.map((file) => file.id);
+}
+
+/** How many of a folder's recordings are waiting to be transcribed. */
+export async function countWaitingRecordings(
+	folderId: string,
+): Promise<number> {
+	return await db.projectTranscriptFolderFile.count({
+		where: {
+			folderId,
+			status: { in: WAITING_STATUSES },
+			name: recordingName(),
+		},
+	});
+}
+
+/**
+ * A project's recordings waiting to be transcribed, oldest first. A folder
+ * whose last read failed is left out until a read succeeds again, so a folder
+ * waiting on a reconnect does not hold up the project's other folders.
+ */
+export async function listWaitingRecordingFileIds(
+	projectId: string,
+	limit: number,
+): Promise<string[]> {
+	const files = await db.projectTranscriptFolderFile.findMany({
+		where: {
+			projectId,
+			status: { in: WAITING_STATUSES },
+			name: recordingName(),
+			folder: { disconnectedAt: null, lastSyncError: null },
+		},
+		orderBy: { createdAt: "asc" },
+		take: limit,
+		select: { id: true },
+	});
+	return files.map((file) => file.id);
+}
+
+/**
+ * Turn transcription of a connected folder's recordings on or off. False when
+ * the project has no such connected folder.
+ */
+export async function setTranscriptFolderTranscribeRecordings(params: {
+	projectId: string;
+	folderId: string;
+	enabled: boolean;
+}): Promise<boolean> {
+	const result = await db.projectTranscriptFolder.updateMany({
+		where: {
+			id: params.folderId,
+			projectId: params.projectId,
+			disconnectedAt: null,
+		},
+		data: { transcribeRecordings: params.enabled },
+	});
+	return result.count > 0;
 }
 
 export async function getTranscriptFolderFile(fileId: string) {
@@ -418,6 +546,7 @@ export async function getTranscriptFolderFile(fileId: string) {
 					name: true,
 					driveId: true,
 					disconnectedAt: true,
+					transcribeRecordings: true,
 					userId: true,
 					organizationId: true,
 				},

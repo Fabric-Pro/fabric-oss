@@ -40,6 +40,7 @@ export function CredentialPicker({
 	connectionLabel,
 	label = "Credential",
 	disabled,
+	compact = false,
 }: {
 	organizationId: string;
 	provider: CredentialProviderKey;
@@ -51,6 +52,11 @@ export function CredentialPicker({
 	connectionLabel: string;
 	label?: string;
 	disabled?: boolean;
+	/**
+	 * A one-line picker for tables: the label is for screen readers only and
+	 * "New" is left to the page (credentials are added on the Credentials page).
+	 */
+	compact?: boolean;
 }) {
 	const id = useId();
 	const queryClient = useQueryClient();
@@ -74,8 +80,13 @@ export function CredentialPicker({
 		}`;
 
 	return (
-		<div className="space-y-1.5">
-			<Label htmlFor={`${id}-credential`}>{label}</Label>
+		<div className={compact ? "" : "space-y-1.5"}>
+			<Label
+				htmlFor={`${id}-credential`}
+				className={compact ? "sr-only" : undefined}
+			>
+				{label}
+			</Label>
 			<div className="flex flex-wrap items-center gap-2">
 				<Select
 					value={value ?? CONNECTION}
@@ -86,7 +97,11 @@ export function CredentialPicker({
 				>
 					<SelectTrigger
 						id={`${id}-credential`}
-						className="min-w-64 flex-1"
+						className={
+							compact
+								? "h-8 w-full min-w-0 text-xs"
+								: "min-w-64 flex-1"
+						}
 					>
 						<SelectValue>
 							{value === null
@@ -107,18 +122,20 @@ export function CredentialPicker({
 						))}
 					</SelectContent>
 				</Select>
-				<AddCredentialDialog
-					organizationId={organizationId}
-					provider={provider}
-					triggerLabel="New"
-					triggerVariant="outline"
-					onCreated={(credential) => {
-						queryClient.invalidateQueries({
-							queryKey: listOptions.queryKey,
-						});
-						onChange(credential.id);
-					}}
-				/>
+				{compact ? null : (
+					<AddCredentialDialog
+						organizationId={organizationId}
+						provider={provider}
+						triggerLabel="New"
+						triggerVariant="outline"
+						onCreated={(credential) => {
+							queryClient.invalidateQueries({
+								queryKey: listOptions.queryKey,
+							});
+							onChange(credential.id);
+						}}
+					/>
+				)}
 			</div>
 		</div>
 	);

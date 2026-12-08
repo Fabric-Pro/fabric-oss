@@ -3,22 +3,22 @@
 import { formatDurationMinutes } from "@repo/utils/time-tracking";
 import { cn } from "@ui/lib";
 import { useLocale, useTranslations } from "next-intl";
-import { longDateLabel, shortDayLabel } from "../lib/date-labels";
+import { shortDayLabel } from "../lib/date-labels";
 import type { WeekTable as WeekTableModel } from "../lib/time-entry-model";
-
-function Minutes({ minutes }: { minutes: number }) {
-	return minutes > 0 ? (
-		formatDurationMinutes(minutes)
-	) : (
-		<span className="text-muted-foreground">–</span>
-	);
-}
+import {
+	Minutes,
+	todayColumnClass,
+	WEEK_CELL_BUTTON,
+	WeekProjectRow,
+} from "./WeekProjectRow";
 
 /**
  * Projects down, days across. Every day header and every filled cell is a
- * button that opens that day; today's column is tinted and also says "today"
+ * button that opens that day, and hovering or focusing a filled cell shows
+ * the entries behind it; today's column is tinted and also says "today"
  * in words. A day with suggested time waiting carries a quiet dot, named for
- * screen readers.
+ * screen readers. A project's name expands a row under it with that
+ * project's entries per day, each a segment that opens its quick view.
  */
 export function WeekTable({
 	table,
@@ -35,9 +35,6 @@ export function WeekTable({
 	const t = useTranslations("timeTracking.week");
 	const tSuggestions = useTranslations("timeTracking.suggestions");
 	const locale = useLocale();
-	const cellButton =
-		"rounded-sm px-1 tabular-nums hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring";
-	const todayTint = (date: string) => date === today && "bg-primary/[0.06]";
 
 	return (
 		<div
@@ -60,12 +57,12 @@ export function WeekTable({
 								scope="col"
 								className={cn(
 									"h-9 px-3 text-right font-semibold text-muted-foreground text-xs",
-									todayTint(date),
+									todayColumnClass(date, today),
 								)}
 							>
 								<button
 									type="button"
-									className={cellButton}
+									className={WEEK_CELL_BUTTON}
 									onClick={() => onOpenDay(date)}
 								>
 									{shortDayLabel(date, locale)}
@@ -94,55 +91,14 @@ export function WeekTable({
 				</thead>
 				<tbody>
 					{table.rows.map((row) => (
-						<tr
+						<WeekProjectRow
 							key={row.projectId}
-							className="border-b border-border"
-						>
-							<th
-								scope="row"
-								className="px-3 py-2.5 text-left font-normal"
-							>
-								{row.projectName}
-							</th>
-							{row.cells.map((minutes, index) => {
-								const date = table.dates[index];
-								return (
-									<td
-										key={date}
-										className={cn(
-											"px-3 py-2.5 text-right tabular-nums",
-											todayTint(date),
-										)}
-									>
-										{minutes > 0 ? (
-											<button
-												type="button"
-												className={cellButton}
-												aria-label={t("openCell", {
-													duration:
-														formatDurationMinutes(
-															minutes,
-														),
-													project: row.projectName,
-													date: longDateLabel(
-														date,
-														locale,
-													),
-												})}
-												onClick={() => onOpenDay(date)}
-											>
-												{formatDurationMinutes(minutes)}
-											</button>
-										) : (
-											<Minutes minutes={0} />
-										)}
-									</td>
-								);
-							})}
-							<td className="px-3 py-2.5 text-right font-semibold tabular-nums">
-								{formatDurationMinutes(row.totalMinutes)}
-							</td>
-						</tr>
+							row={row}
+							dates={table.dates}
+							today={today}
+							longestEntryMinutes={table.longestEntryMinutes}
+							onOpenDay={onOpenDay}
+						/>
 					))}
 				</tbody>
 				<tfoot className="bg-muted/50 font-semibold">
@@ -155,7 +111,7 @@ export function WeekTable({
 								key={table.dates[index]}
 								className={cn(
 									"px-3 py-2.5 text-right tabular-nums",
-									todayTint(table.dates[index]),
+									todayColumnClass(table.dates[index], today),
 								)}
 							>
 								<Minutes minutes={minutes} />

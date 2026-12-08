@@ -94,6 +94,9 @@ vi.mock("../MeetingTranscriptSyncSettings", () => ({
 	MeetingTranscriptSyncSettings: () => null,
 }));
 vi.mock("../PrdSourceSettings", () => ({ PrdSourceSettings: () => null }));
+vi.mock("../ProjectCategoriesSettings", () => ({
+	ProjectCategoriesSettings: () => null,
+}));
 vi.mock("../ProjectAiAssistantTab", () => ({
 	ProjectAiAssistantTab: () => null,
 }));

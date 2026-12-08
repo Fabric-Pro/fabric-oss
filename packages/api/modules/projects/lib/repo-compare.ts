@@ -17,7 +17,7 @@ import {
 
 /** The subset of a `ProjectRepositoryIntegration` row the compare needs. */
 export interface RepoCompareRef {
-	provider: "GITHUB" | "GITLAB" | "AZURE_DEVOPS";
+	provider: "GITHUB" | "GITLAB" | "AZURE_DEVOPS" | "BITBUCKET";
 	repositoryOwner: string;
 	repositoryName: string;
 	repositoryUrl: string;
@@ -55,6 +55,8 @@ function toCompareTarget(repo: RepoCompareRef): {
 export async function compareIndexedCommitToHead(params: {
 	repo: RepoCompareRef;
 	token: string;
+	/** The Atlassian account email Bitbucket needs beside the token. */
+	email?: string;
 	base: string;
 	head: string;
 }): Promise<CompareCommitsResult> {
@@ -62,6 +64,7 @@ export async function compareIndexedCommitToHead(params: {
 	return compareRepositoryCommits({
 		provider: params.repo.provider,
 		token: params.token,
+		email: params.email,
 		owner: target.owner,
 		repo: target.repo,
 		base: params.base,

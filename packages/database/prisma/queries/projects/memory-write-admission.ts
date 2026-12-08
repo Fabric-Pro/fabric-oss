@@ -20,6 +20,8 @@ export interface MemoryWriteAdmissionState {
 		userId: string;
 		ref: string;
 		repositoryIntegrationId: string;
+		/** The provider of the repository the sync reads. */
+		provider: string;
 		paths: string[];
 		excludedPaths: string[];
 		automatic: boolean;
@@ -50,7 +52,7 @@ export async function getMemoryWriteAdmissionState(input: {
 		projectId: input.projectId,
 		organizationId: input.organizationId,
 	};
-	const [project, sync] = await Promise.all([
+	const [project, syncRow] = await Promise.all([
 		db.project.findFirst({
 			where: {
 				id: input.projectId,
@@ -69,13 +71,14 @@ export async function getMemoryWriteAdmissionState(input: {
 				excludedPaths: true,
 				automatic: true,
 				automaticPausedReason: true,
+				repositoryIntegration: { select: { provider: true } },
 			},
 		}),
 	]);
 	if (!project) {
 		return null;
 	}
-	if (!sync) {
+	if (!syncRow) {
 		return {
 			readOnlyMode: project.readOnlyMode,
 			sync: null,
@@ -85,6 +88,8 @@ export async function getMemoryWriteAdmissionState(input: {
 			managedKeys: [],
 		};
 	}
+	const { repositoryIntegration, ...syncFields } = syncRow;
+	const sync = { ...syncFields, provider: repositoryIntegration.provider };
 	const [target, instructionSyncs, managedCount, managed] = await Promise.all(
 		[
 			db.projectContextWriteTarget.findFirst({

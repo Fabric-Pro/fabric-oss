@@ -11,8 +11,10 @@
 // ---------------------------------------------------------------------------
 
 export interface CodeSearchParams {
-	provider: "GITHUB" | "AZURE_DEVOPS";
+	provider: "GITHUB" | "AZURE_DEVOPS" | "BITBUCKET";
 	token: string;
+	/** Atlassian account email paired with an API token for Bitbucket Cloud. */
+	email?: string;
 	owner: string;
 	repo: string;
 	branch?: string;
@@ -32,10 +34,14 @@ export interface GetFileParams extends CodeSearchParams {
 
 export interface ListStructureParams extends CodeSearchParams {
 	directory?: string;
+	/** Bitbucket only: how many levels below `directory` to list, 1–10 (default 10). */
+	maxDepth?: number;
 }
 
 export interface CodeSearchResponse {
 	results: CodeSearchResult[];
+	/** Optional fixed note about provider search limits; never provider error text. */
+	notice?: string;
 	/** Set only when the search failed; see {@link RepositoryReadError}. */
 	error?: RepositoryReadError;
 }
@@ -98,6 +104,8 @@ export interface RepositoryStructure {
 	totalFiles: number;
 	totalDirectories: number;
 	truncated: boolean;
+	/** Optional fixed explanation when `truncated` is true; never provider error text. */
+	truncationMessage?: string;
 	/** Set only when the listing failed; see {@link RepositoryReadError}. */
 	error?: RepositoryReadError;
 }

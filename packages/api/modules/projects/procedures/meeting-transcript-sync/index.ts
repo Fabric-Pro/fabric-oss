@@ -16,6 +16,7 @@ export {
 	connectTranscriptFoldersProcedure,
 	disconnectTranscriptFolderProcedure,
 	listTranscriptFoldersProcedure,
+	setTranscriptFolderRecordingsProcedure,
 } from "./transcript-folders";
 export { triggerSyncNowProcedure } from "./trigger-sync-now";
 export { unlinkMeetingProcedure } from "./unlink-meeting";

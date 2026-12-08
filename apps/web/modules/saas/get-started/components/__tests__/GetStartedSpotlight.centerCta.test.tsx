@@ -187,3 +187,21 @@ it("spotlights the visible search trigger when a hidden trigger shares its ancho
 	await waitFor(() => expect(desktop.scrollIntoView).toHaveBeenCalledOnce());
 	expect(mobile.scrollIntoView).not.toHaveBeenCalled();
 });
+
+// Global search keeps its Command+K shortcut closed while the page is inert
+// (Fizzy #3740): the tour's search step names that shortcut, and a dialog
+// opened under the veil would be hidden while Escape closed the tour instead.
+// That guard reads the `inert` this spotlight sets, so pin it here.
+it("marks the rest of the page inert while it is open, and releases it on close", async () => {
+	const page = document.createElement("div");
+	document.body.append(page);
+	try {
+		const { unmount } = renderStep(centered());
+
+		await waitFor(() => expect(page.inert).toBe(true));
+		unmount();
+		expect(page.inert).toBe(false);
+	} finally {
+		page.remove();
+	}
+});

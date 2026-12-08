@@ -113,19 +113,18 @@ const PROVIDER_DISPLAY_METADATA: Record<
 		searchFirstPrompt:
 			"Connect so your agents can search documents in your R2 bucket",
 	},
+	// Fizzy #2808: a person's own Dropbox, used to import folders into
+	// project context as document folders. There is no search sync.
 	DROPBOX: {
 		id: "DROPBOX",
 		name: "Dropbox",
 		description:
-			"Sync documents and text files from Dropbox for searchable knowledge",
+			"Connect your Dropbox to import folders into project context",
 		category: "cloud-storage",
-		dataTypes: ["Docs", "Text files", "Markdown", "Paper docs"],
-		requiresOAuth: false,
-		supportsOptionalOAuth: true,
-		docsUrl:
-			"https://www.dropbox.com/developers/documentation/http/documentation",
+		dataTypes: ["Folders", "Documents", "Text files", "PDFs"],
+		requiresOAuth: true,
 		searchFirstPrompt:
-			"Connect so your agents can search your Dropbox documents",
+			"Connect your Dropbox so you can import its folders into project context",
 	},
 	AIRTABLE: {
 		id: "AIRTABLE",
@@ -473,7 +472,6 @@ export const HIDDEN_INTEGRATION_PROVIDERS: readonly DataConnectionProvider[] = [
 	"S3",
 	"GOOGLE_STORAGE",
 	"R2",
-	"DROPBOX",
 	"GMAIL",
 	"AIRTABLE",
 	"CODA",

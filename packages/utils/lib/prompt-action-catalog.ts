@@ -42,6 +42,7 @@ import { PARLUME_NOTES_PROMPT_AGENT_KEY } from "./parlume-notes-prompt";
 import { PARLUME_REALTIME_VOICE_PROMPT_AGENT_KEY } from "./parlume-realtime-voice-prompt";
 import { PARLUME_RECAP_PROMPT_AGENT_KEY } from "./parlume-recap-prompt";
 import { PARLUME_SUGGESTION_PROMPT_AGENT_KEY } from "./parlume-suggestion-prompt";
+import { PROTOTYPE_PROMPT_AGENT_KEY } from "./prototype-prompt";
 import { PUBLISHING_BLOG_POST_AGENT_KEY } from "./publishing-blog-post-prompt";
 import { PUBLISHING_CASE_STUDY_AGENT_KEY } from "./publishing-case-study-prompt";
 import { PUBLISHING_LINKEDIN_POST_AGENT_KEY } from "./publishing-linkedin-post-prompt";
@@ -677,6 +678,15 @@ export const PROMPT_AGENT_TARGETS: readonly PromptAgentTarget[] = [
 		// as untrusted data code-side, so it cannot be edited to follow them.
 		key: PAGE_ASK_PROMPT_AGENT_KEY,
 		label: "Workspace Page Ask",
+		featureType: "WORKSPACES",
+		actions: nonStage("GENERAL"),
+	},
+	{
+		// The instructions behind a feature's prototype page. Editing it changes
+		// the page's structure and look. The safety rules and the fencing of the
+		// feature's text as untrusted data are appended code-side.
+		key: PROTOTYPE_PROMPT_AGENT_KEY,
+		label: "Feature Prototype",
 		featureType: "WORKSPACES",
 		actions: nonStage("GENERAL"),
 	},

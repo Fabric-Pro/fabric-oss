@@ -264,3 +264,50 @@ describe("findMcpConfigsForRepos — GitLab repositories", () => {
 		}
 	});
 });
+
+describe("findMcpConfigsForRepos — Bitbucket repositories", () => {
+	const BITBUCKET_REPO = "https://bitbucket.org/example-ws/widgets";
+
+	it("maps a connected Bitbucket repository as Bitbucket, with no MCP config", async () => {
+		seed({});
+		state.projectCredential = {
+			source: "project",
+			integrationId: "pri-bb",
+			provider: "BITBUCKET",
+		};
+
+		const result = await findMcpConfigsForRepos({
+			repoUrls: [BITBUCKET_REPO],
+			userId: "user-2",
+			organizationId: "org-example",
+			projectId: "proj-1",
+		});
+
+		expect(result).toEqual({
+			mappings: [
+				{
+					repoUrl: BITBUCKET_REPO,
+					mcpConfigId: "project-repo:pri-bb",
+					provider: "bitbucket",
+					projectIntegrationId: "pri-bb",
+				},
+			],
+			allMcpConfigIds: [],
+			usedProjectCredentials: true,
+		});
+	});
+
+	it("skips a Bitbucket repository the project has not connected", async () => {
+		seed({});
+		state.projectCredential = { source: "none" };
+
+		const result = await findMcpConfigsForRepos({
+			repoUrls: [BITBUCKET_REPO],
+			userId: "user-2",
+			organizationId: "org-example",
+			projectId: "proj-1",
+		});
+
+		expect(result.mappings).toEqual([]);
+	});
+});

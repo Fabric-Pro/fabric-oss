@@ -1237,6 +1237,32 @@ describe("repositorySync.listTree", () => {
 // =============================================================================
 
 describe("repositorySync.configure", () => {
+	it("checks a Bitbucket branch with the account email paired with its token", async () => {
+		m.getProjectRepoIntegration.mockResolvedValue({
+			...integration,
+			provider: "BITBUCKET",
+			authMethod: "PAT",
+			repositoryUrl: "https://bitbucket.org/example-ws/memory",
+			repositoryOwner: "example-ws",
+		});
+		m.resolveFreshRepoTokenForRow.mockResolvedValue({
+			token: SECRET_TOKEN,
+			username: "dev@example.com",
+		});
+
+		await call("configure", configureInput);
+
+		expect(m.verifyRepositoryBranch).toHaveBeenCalledWith(
+			expect.objectContaining({
+				provider: "BITBUCKET",
+				token: SECRET_TOKEN,
+				email: "dev@example.com",
+				branch: "develop",
+			}),
+		);
+		expect(m.upsertContextRepositorySync).toHaveBeenCalled();
+	});
+
 	it("verifies the branch, stores the canonical sorted paths with the caller as the member runs act as, audits, and starts nothing", async () => {
 		const result = await call("configure", {
 			...configureInput,

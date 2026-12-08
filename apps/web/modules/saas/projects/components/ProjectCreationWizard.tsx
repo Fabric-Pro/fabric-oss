@@ -42,6 +42,7 @@ import type {
 	GitHubRepo,
 	GitLabProject,
 	NotionPageSelection,
+	SelectedBitbucketRepo,
 	TeamsChatSelection,
 } from "./wizard/WizardIntegrationsSection";
 
@@ -168,6 +169,7 @@ type ProjectFormData = {
 	selectedGitHubRepos: GitHubRepo[]; // GitHub repos for code-based setup
 	selectedGitLabRepos: GitLabProject[]; // GitLab repos for code-based setup
 	selectedAzureDevOpsRepos: AzureDevOpsRepo[]; // Azure DevOps repos for code-based setup
+	selectedBitbucketRepos: SelectedBitbucketRepo[]; // Bitbucket repos for code-based setup
 	/** @deprecated post-2026-05-23 wizard refactor — see ProjectFormData jsdoc above. */
 	selectedSlackChannels: SlackChannelSelection[];
 	/**
@@ -671,6 +673,7 @@ export function ProjectCreationWizard({
 		selectedGitHubRepos: [],
 		selectedGitLabRepos: [],
 		selectedAzureDevOpsRepos: [],
+		selectedBitbucketRepos: [],
 		selectedSlackChannels: [],
 		codebaseRepoUrls: [],
 		primaryWebsiteUrl: "",
@@ -766,6 +769,7 @@ export function ProjectCreationWizard({
 		formData.selectedGitHubRepos.length > 0 ||
 		formData.selectedGitLabRepos.length > 0 ||
 		formData.selectedAzureDevOpsRepos.length > 0 ||
+		formData.selectedBitbucketRepos.length > 0 ||
 		formData.codebaseRepoUrls.some((u) => u.trim().length > 0);
 	const isCodeBased = !isEditMode && hasAnyRepoConnected;
 	// The stepper is invariant: always the full 5-step standard flow regardless
@@ -1011,6 +1015,11 @@ export function ProjectCreationWizard({
 			)
 				? (wizardState.selectedAzureDevOpsRepos as AzureDevOpsRepo[])
 				: null;
+			const wizardBitbucketRepos = Array.isArray(
+				wizardState?.selectedBitbucketRepos,
+			)
+				? (wizardState.selectedBitbucketRepos as SelectedBitbucketRepo[])
+				: null;
 			const wizardDocuments = Array.isArray(wizardState?.documents)
 				? (wizardState.documents as string[]).filter(
 						isCreatableDocumentType,
@@ -1094,6 +1103,8 @@ export function ProjectCreationWizard({
 				// a resumed draft re-prompts for it on next connect, spec §6).
 				selectedAzureDevOpsRepos:
 					wizardAzureDevOpsRepos ?? prev.selectedAzureDevOpsRepos,
+				selectedBitbucketRepos:
+					wizardBitbucketRepos ?? prev.selectedBitbucketRepos,
 				// Optional Backlog/Repository cards + website URLs (resume).
 				codebaseRepoUrls:
 					wizardCodebaseRepoUrls ?? prev.codebaseRepoUrls,
@@ -1295,7 +1306,10 @@ export function ProjectCreationWizard({
 					const adoConnected = await connectAzureDevOpsRepos(
 						data.project.id,
 					);
-					if (adoConnected) {
+					const bitbucketConnected = await connectBitbucketRepos(
+						data.project.id,
+					);
+					if (adoConnected && bitbucketConnected) {
 						await startExistingProjectSetup(data.project.id);
 					}
 					router.push(`${projectsBasePath}/${data.project.id}`);
@@ -1355,7 +1369,9 @@ export function ProjectCreationWizard({
 				if (projectIdToFetch && hasConnectedIntegration) {
 					const adoConnected =
 						await connectAzureDevOpsRepos(projectIdToFetch);
-					if (adoConnected) {
+					const bitbucketConnected =
+						await connectBitbucketRepos(projectIdToFetch);
+					if (adoConnected && bitbucketConnected) {
 						await startExistingProjectSetup(projectIdToFetch);
 					}
 					router.push(`${projectsBasePath}/${projectIdToFetch}`);
@@ -1456,6 +1472,7 @@ export function ProjectCreationWizard({
 					...formData.selectedGitHubRepos.map((r) => r.htmlUrl),
 					...formData.selectedGitLabRepos.map((r) => r.htmlUrl),
 					...formData.selectedAzureDevOpsRepos.map((r) => r.htmlUrl),
+					...formData.selectedBitbucketRepos.map((r) => r.url),
 				].filter((u) => u.trim().length > 0),
 			),
 		);
@@ -1483,6 +1500,14 @@ export function ProjectCreationWizard({
 				}
 				if (r.repoDescription?.trim()) {
 					repoDescriptions[r.htmlUrl] = r.repoDescription.trim();
+				}
+			}
+			for (const r of formData.selectedBitbucketRepos) {
+				if (r.roleTag?.trim()) {
+					repoTags[r.url] = r.roleTag.trim();
+				}
+				if (r.repoDescription?.trim()) {
+					repoDescriptions[r.url] = r.repoDescription.trim();
 				}
 			}
 
@@ -1646,6 +1671,67 @@ export function ProjectCreationWizard({
 			);
 		}
 
+		return true;
+	};
+
+	/**
+	 * Bitbucket post-create connect. The picker connects at confirm time when
+	 * a DRAFT projectId exists; otherwise (or for a resumed draft) each chosen
+	 * repository is connected here with the person's Bitbucket connection.
+	 * "Already connected" counts as connected, so connecting twice is safe.
+	 *
+	 * Returns `false` only when every Bitbucket repository failed, and the
+	 * caller then skips `existingSetup.start`, as for Azure DevOps.
+	 */
+	const connectBitbucketRepos = async (
+		projectId: string,
+	): Promise<boolean> => {
+		const repos = formData.selectedBitbucketRepos;
+		if (repos.length === 0) {
+			return true;
+		}
+
+		const failedRepos: string[] = [];
+		for (const repo of repos) {
+			try {
+				await orpcClient.projects.repositoryIntegrations.connect({
+					projectId,
+					organizationId: effectiveOrganizationId ?? null,
+					provider: "BITBUCKET",
+					authMethod: "PAT",
+					repositoryUrl: repo.url,
+					repositoryOwner: repo.workspace,
+					repositoryName: repo.slug,
+					defaultBranch: repo.mainBranch ?? undefined,
+					roleTag: repo.roleTag?.trim() || undefined,
+					description: repo.repoDescription?.trim() || undefined,
+				});
+			} catch (err: unknown) {
+				const isAlreadyConnected =
+					(err as { code?: string })?.code === "CONFLICT" &&
+					!/role tag/i.test((err as Error).message ?? "");
+				if (!isAlreadyConnected) {
+					console.error(
+						"[UnifiedSetup] Failed to connect Bitbucket repo:",
+						repo.fullName,
+						err,
+					);
+					failedRepos.push(repo.fullName);
+				}
+			}
+		}
+
+		if (failedRepos.length === repos.length) {
+			toast.error(
+				`Project created, but no Bitbucket repositories could be connected: ${failedRepos.join(", ")}. You can retry from the project page.`,
+			);
+			return false;
+		}
+		if (failedRepos.length > 0) {
+			toast.warning(
+				`Some Bitbucket repositories could not be connected: ${failedRepos.join(", ")}. The others were connected.`,
+			);
+		}
 		return true;
 	};
 
@@ -1870,6 +1956,8 @@ export function ProjectCreationWizard({
 				// Persisting repo metadata (URLs/names) is safe; the PAT is held
 				// separately in `azureDevOpsCredsRef` and never sent to the draft.
 				selectedAzureDevOpsRepos: formData.selectedAzureDevOpsRepos,
+				// Repository metadata only; no credential is held for Bitbucket.
+				selectedBitbucketRepos: formData.selectedBitbucketRepos,
 				// Unified-project-setup wizard ephemera (resume support)
 				codebaseRepoUrls: formData.codebaseRepoUrls,
 				primaryWebsiteUrl: formData.primaryWebsiteUrl || undefined,
@@ -2214,6 +2302,7 @@ export function ProjectCreationWizard({
 				formData.selectedGitHubRepos,
 				formData.selectedGitLabRepos,
 				formData.selectedAzureDevOpsRepos,
+				formData.selectedBitbucketRepos,
 			),
 		).size > 0;
 

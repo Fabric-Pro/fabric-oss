@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { deriveTrajectorySteps } from "../derive-trajectory";
 import type { DirectStreamMessage } from "../../hooks/useDirectStream";
+import { deriveTrajectorySteps } from "../derive-trajectory";
 
 describe("deriveTrajectorySteps — thinking step", () => {
 	const base = (

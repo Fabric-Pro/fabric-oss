@@ -14,7 +14,7 @@ _fabric_completion() {
   local cur prev words cword
   _init_completion || return
 
-  local commands="auth ctx orgs projects features workflows prompts agents skills mcp frames workspaces chats reports config completion"
+  local commands="auth ctx orgs projects features workflows prompts agents skills mcp frames prototypes workspaces chats reports config completion"
 
   case "$prev" in
     fabric)
@@ -58,6 +58,9 @@ _fabric_completion() {
       return ;;
     frames)
       COMPREPLY=($(compgen -W "list show" -- "$cur"))
+      return ;;
+    prototypes)
+      COMPREPLY=($(compgen -W "generate show" -- "$cur"))
       return ;;
     workspaces)
       COMPREPLY=($(compgen -W "list show" -- "$cur"))
@@ -112,6 +115,7 @@ _fabric() {
         'skills:Browse skills'
         'mcp:Manage MCP servers and configs'
         'frames:Manage AI-generated frames'
+        'prototypes:Generate feature prototypes'
         'workspaces:Manage workspaces'
         'chats:View AI chat history'
         'reports:Manage reports'
@@ -146,6 +150,9 @@ _fabric() {
         frames)
           local subcmds=('list:List frames' 'show:Show frame')
           _describe 'subcommand' subcmds ;;
+        prototypes)
+          local subcmds=('generate:Generate a prototype' 'show:Show a prototype run')
+          _describe 'subcommand' subcmds ;;
         workspaces)
           local subcmds=('list:List workspaces' 'show:Show workspace')
           _describe 'subcommand' subcmds ;;
@@ -170,7 +177,7 @@ _fabric "$@"
 
 const FISH_COMPLETION = `
 # fabric fish completion
-set -l fabric_commands auth ctx orgs projects features workflows prompts agents skills mcp frames workspaces chats reports config completion
+set -l fabric_commands auth ctx orgs projects features workflows prompts agents skills mcp frames prototypes workspaces chats reports config completion
 
 complete -c fabric -f
 
@@ -186,6 +193,7 @@ complete -c fabric -n '__fish_use_subcommand' -a agents -d 'Manage agents'
 complete -c fabric -n '__fish_use_subcommand' -a skills -d 'Browse skills'
 complete -c fabric -n '__fish_use_subcommand' -a mcp -d 'Manage MCP servers and configs'
 complete -c fabric -n '__fish_use_subcommand' -a frames -d 'Manage AI-generated frames'
+complete -c fabric -n '__fish_use_subcommand' -a prototypes -d 'Generate feature prototypes'
 complete -c fabric -n '__fish_use_subcommand' -a workspaces -d 'Manage workspaces'
 complete -c fabric -n '__fish_use_subcommand' -a chats -d 'View AI chat history'
 complete -c fabric -n '__fish_use_subcommand' -a reports -d 'Manage reports'
@@ -205,6 +213,7 @@ complete -c fabric -n '__fish_seen_subcommand_from skills' -a 'list show'
 complete -c fabric -n '__fish_seen_subcommand_from mcp' -a 'servers configs'
 complete -c fabric -n '__fish_seen_subcommand_from configs' -a 'list show delete'
 complete -c fabric -n '__fish_seen_subcommand_from frames' -a 'list show'
+complete -c fabric -n '__fish_seen_subcommand_from prototypes' -a 'generate show'
 complete -c fabric -n '__fish_seen_subcommand_from workspaces' -a 'list show'
 complete -c fabric -n '__fish_seen_subcommand_from chats' -a 'list show'
 complete -c fabric -n '__fish_seen_subcommand_from reports' -a 'templates executions'

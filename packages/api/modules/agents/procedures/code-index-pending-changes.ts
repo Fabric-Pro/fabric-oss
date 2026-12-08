@@ -39,7 +39,7 @@ const UNKNOWN: PendingChangesResult = {
  * repository-settings "indexing details" panel can show whether the index is up
  * to date or "N commits behind · M files changed since last index".
  *
- * Works for GitHub, GitLab, and Azure DevOps via the provider-agnostic
+ * Works for GitHub, GitLab, Azure DevOps and Bitbucket via the provider-agnostic
  * `compareRepositoryCommits`. Any unresolvable / not-yet-indexed repo — no index
  * row, no usable token, or a failed compare — resolves to `upToDate: null` rather
  * than erroring, so the panel degrades quietly. Tenant scoping matches the
@@ -94,11 +94,11 @@ export const getCodeIndexPendingChanges = tenantProtectedProcedure
 				azureOrganization: true,
 			},
 		});
-		if (!integration || integration.provider === "BITBUCKET") {
+		if (!integration) {
 			return UNKNOWN;
 		}
 
-		const { token } = await resolveFreshRepoToken({
+		const { token, username } = await resolveFreshRepoToken({
 			integrationId: input.repositoryIntegrationId,
 			projectId: input.projectId,
 			userId: context.user.id,
@@ -114,6 +114,7 @@ export const getCodeIndexPendingChanges = tenantProtectedProcedure
 		const compare = await compareIndexedCommitToHead({
 			repo: { ...integration, provider: integration.provider },
 			token,
+			email: username,
 			base: index.commitSha,
 			head: index.branch,
 		});

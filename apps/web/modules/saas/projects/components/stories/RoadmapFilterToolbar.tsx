@@ -1,12 +1,15 @@
 "use client";
 
+import { categoryTagValue, parseCategoryTag } from "@repo/utils/story-category";
 import { orpc } from "@shared/lib/orpc-query-utils";
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useState } from "react";
+import { useStoryCategories } from "../../hooks/useStoryCategories";
 import {
 	activeMoreFilterCount,
 	type RoadmapFilters,
 } from "../../lib/roadmap-filters";
+import type { RoadmapCategoryFacet } from "./RoadmapFiltersPanel";
 import { RoadmapFilterToolbarView } from "./RoadmapFilterToolbarView";
 
 // The "More filters" disclosure open/closed state persists per browser; the
@@ -107,7 +110,21 @@ export function RoadmapFilterToolbar({
 			input: { projectId, organizationId },
 		}),
 	);
-	const tagOptions = tagOptionsQuery.data?.tags ?? [];
+	const { categories } = useStoryCategories(projectId, organizationId);
+	const categoryKeys = new Set(categories.map((c) => c.key));
+	// Category values get their own facets; the Tags facet keeps free tags.
+	const tagOptions = (tagOptionsQuery.data?.tags ?? []).filter((tag) => {
+		const parsed = parseCategoryTag(tag);
+		return !parsed || !categoryKeys.has(parsed.key);
+	});
+	const categoryFacets: RoadmapCategoryFacet[] = categories.map((c) => ({
+		key: c.key,
+		name: c.name,
+		options: c.values.map((v) => ({
+			value: categoryTagValue(c.key, v.slug),
+			label: v.name,
+		})),
+	}));
 
 	return (
 		<RoadmapFilterToolbarView
@@ -132,6 +149,7 @@ export function RoadmapFilterToolbar({
 			trailing={trailing}
 			lanesCount={lanesCount}
 			tagOptions={tagOptions}
+			categoryFacets={categoryFacets}
 			initiativesEnabled={initiativesEnabled}
 			pmStatusOptions={pmStatusOptions}
 		/>

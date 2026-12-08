@@ -229,6 +229,8 @@ export function registerProjectRoutes(
 			color?: string;
 			icon?: string;
 			status?: string;
+			preInvestigateThreshold?: number;
+			preInvestigateAuto?: boolean;
 		};
 		try {
 			body = await c.req.json();
@@ -241,6 +243,31 @@ export function registerProjectRoutes(
 
 		if (body.name !== undefined && !body.name.trim()) {
 			return c.json(badRequest("name cannot be empty"), 400);
+		}
+		if (
+			body.preInvestigateThreshold !== undefined &&
+			!(
+				Number.isInteger(body.preInvestigateThreshold) &&
+				body.preInvestigateThreshold >= 0 &&
+				body.preInvestigateThreshold <= 101
+			)
+		) {
+			return c.json(
+				badRequest(
+					"preInvestigateThreshold must be a whole number from 0 to 101 (101 turns the automatic run off)",
+				),
+				400,
+			);
+		}
+
+		if (
+			body.preInvestigateAuto !== undefined &&
+			typeof body.preInvestigateAuto !== "boolean"
+		) {
+			return c.json(
+				badRequest("preInvestigateAuto must be true or false"),
+				400,
+			);
 		}
 
 		const project = await updateProject(
@@ -258,6 +285,8 @@ export function registerProjectRoutes(
 					| "COMPLETED"
 					| "ARCHIVED"
 					| undefined,
+				preInvestigateThreshold: body.preInvestigateThreshold,
+				preInvestigateAuto: body.preInvestigateAuto,
 			},
 			ctx.organizationId ?? undefined,
 		);
@@ -273,6 +302,8 @@ export function registerProjectRoutes(
 				userId: project.userId,
 				organizationId: project.organizationId ?? null,
 				repositoryUrl: project.repositoryUrl ?? null,
+				preInvestigateThreshold: project.preInvestigateThreshold,
+				preInvestigateAuto: project.preInvestigateAuto,
 				createdAt: project.createdAt.toISOString(),
 				updatedAt: project.updatedAt.toISOString(),
 			}),

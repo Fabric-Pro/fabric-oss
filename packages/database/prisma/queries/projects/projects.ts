@@ -849,6 +849,11 @@ export type UpdateProjectData = {
 	// to connected external sources while enabled
 	readOnlyMode?: boolean;
 	initiativesEnabled?: boolean;
+	// Pre-investigation: score (0-100) from which an item is investigated
+	// automatically; 101 investigates nothing.
+	preInvestigateThreshold?: number;
+	// Pre-investigation: false turns the automatic run off.
+	preInvestigateAuto?: boolean;
 	// Per-project attachment-sync opt-in (Fizzy #1746)
 	syncAttachments?: boolean;
 	// PM terminal-status auto-close (card #1360 Phase A)

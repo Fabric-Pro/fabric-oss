@@ -1,6 +1,10 @@
 "use client";
 
 import type { FrameDocumentView } from "@saas/frames/components/FrameRenderer";
+import {
+	type PrototypeView,
+	prototypeDisclaimer,
+} from "@saas/prototypes/lib/prototype-view";
 import { Button } from "@ui/components/button";
 import { cn } from "@ui/lib";
 import { ChevronLeft, ChevronRight, Loader2, X } from "lucide-react";
@@ -56,6 +60,11 @@ interface FrameVizShellProps {
 	 * instead of "Interactive".
 	 */
 	interactive?: boolean;
+	/**
+	 * Set for a prototype (see `isPrototypeFrame`): the page gets no Fabric
+	 * runtime, and every viewer sees what it is and where its look came from.
+	 */
+	prototype?: PrototypeView;
 	/**
 	 * The Fabric tools the page's own script declared it calls
 	 * (`window.fabric.call`). Only these run, as the viewer; absent means none.
@@ -113,6 +122,7 @@ export function FrameVizShell({
 	organizationId = null,
 	isProjectFrame = false,
 	interactive = true,
+	prototype,
 	runtimeTools = NO_TOOLS,
 	onOpenAgent,
 	surface,
@@ -177,7 +187,7 @@ export function FrameVizShell({
 		openAgent: onOpenAgent,
 		// The question is a dialog; the fullscreen layer sits above every dialog.
 		onQuestion: () => setIsFullscreen(false),
-		enabled: headerMode !== "public" && interactive,
+		enabled: headerMode !== "public" && interactive && !prototype,
 	});
 
 	const captureInline = useCallback(
@@ -304,6 +314,11 @@ export function FrameVizShell({
 						isPublic={isPublic}
 						isProjectFrame={isProjectFrame}
 						interactive={interactive}
+						prototypeDisclaimer={
+							prototype
+								? prototypeDisclaimer(prototype)
+								: undefined
+						}
 						slide={
 							isSlideshow
 								? { index: effectiveSlide, total: totalSlides }

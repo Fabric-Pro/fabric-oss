@@ -222,7 +222,8 @@
 				"PUBLISHING_TOPIC_GENERATION": "Themenvorschläge",
 				"PM_STATE_POLL": "Projektmanagement-Scan",
 				"DOCUMENT_GENERATION": "Dokumenterstellung",
-				"PM_STORY_SYNC": "Projektmanagement-Synchronisierung"
+				"PM_STORY_SYNC": "Projektmanagement-Synchronisierung",
+				"STORY_CATEGORY_REFILL": "Kategorien mit KI füllen"
 			},
 			"steps": {
 				"fetch": "Nachrichten abrufen",
@@ -243,6 +244,8 @@
 				"generate": "Dokument schreiben"
 			},
 			"counts": {
+				"itemsProcessed": "{count, plural, one {# Arbeitselement gefüllt} other {# Arbeitselemente gefüllt}}",
+				"valuesAssigned": "{count, plural, one {# Wert gesetzt} other {# Werte gesetzt}}",
 				"messagesScanned": "{count, plural, one {# Nachricht geprüft} other {# Nachrichten geprüft}}",
 				"threadsAnalyzed": "{count, plural, one {# Thread analysiert} other {# Threads analysiert}}",
 				"groupsFlushed": "{count, plural, one {# Thread analysiert} other {# Threads analysiert}}",
@@ -1508,6 +1511,9 @@
 						"updated": "Beschreibung eines Dokumentordners geändert",
 						"removals_confirmed": "Zurückgehaltene Entfernungen eines Dokumentordners bestätigt",
 						"disconnected": "Dokumentordner getrennt"
+					},
+					"transcript_folder": {
+						"recordings_changed": "Transkription der Aufnahmen eines Transkriptordners ein- oder ausgeschaltet"
 					},
 					"parlume": {
 						"action_confirmed": "Parlume-Änderung bestätigt",
@@ -3124,6 +3130,39 @@
 		"description": "Um weiterzumachen, wähle bitte einen Plan aus."
 	},
 	"projects": {
+		"proposalInvestigation": {
+			"itemScore": "Vorab-Untersuchung · {score} %",
+			"runItem": "Vorab untersuchen",
+			"rerunItem": "Erneut vorab untersuchen",
+			"start": "Vorab untersuchen",
+			"rerun": "Neu bewerten und vorab untersuchen",
+			"rerunFailed": "Die Untersuchung konnte nicht starten: {reason}",
+			"label": "Vorab-Untersuchung",
+			"running": "Code und Kontext des Projekts werden untersucht…",
+			"failed": "Die Untersuchung ist nicht gelaufen: {reason}",
+			"stalled": "Die Untersuchung wurde nicht abgeschlossen.",
+			"noneNeeded": "Nichts in diesem Vorschlag brauchte eine Untersuchung.",
+			"snapshot": "Untersucht am {date} auf {commits}. Dateien und Zeilen können sich seitdem geändert haben.",
+			"snapshotNoCode": "Untersucht am {date}. Kein Code-Index war bereit.",
+			"details": "Details",
+			"answers": "Antworten",
+			"affected": "Betroffene Stellen",
+			"current": "Aktuell",
+			"proposed": "Vorschlag",
+			"conflicts": "Widersprüchliche Regeln",
+			"blockers": "Blocker",
+			"openQuestions": "Offene Fragen",
+			"askWhom": "{role} fragen",
+			"proposedAction": "Was das Arbeitselement verlangen sollte",
+			"verdict": {
+				"confirmed_bug": "Bestätigter Fehler",
+				"works_as_designed": "Funktioniert wie vorgesehen",
+				"rule_conflict": "Regelkonflikt",
+				"already_fixed": "Bereits behoben",
+				"duplicate": "Duplikat",
+				"cannot_tell": "Nicht feststellbar"
+			}
+		},
 		"settingsSearch": {
 			"label": "Projekteinstellungen durchsuchen",
 			"placeholder": "Beschreibe, was du konfigurieren möchtest",
@@ -4253,6 +4292,7 @@
 			"listRow": {
 				"hiddenMetadata": "Ausgeblendet: {items}",
 				"tagCount": "{count, plural, one {# Tag} other {# Tags}}",
+				"categoryCount": "{name}: {count}",
 				"syncFailed": "Fehler",
 				"syncConflict": "Konflikt",
 				"syncing": "Sync…",
@@ -4553,7 +4593,8 @@
 					"spikeRuns": "{count, plural, one {# spike run} other {# spike runs}}",
 					"frames": "{count, plural, one {# demo frame} other {# demo frames}}",
 					"frame": "Frame",
-					"slideshow": "Slideshow"
+					"slideshow": "Slideshow",
+					"prototype": "Prototyp"
 				}
 			},
 			"download": {
@@ -5036,6 +5077,36 @@
 				"itemsTooltip": "Ihre vollständige Roadmap-Liste — Arbeitselemente durchsuchen, gruppieren und bearbeiten.",
 				"priorityLabel": "Priorität",
 				"priorityTooltip": "Eine gemeinsame, bewertete Arbeitsliste derselben Elemente: Was als Nächstes zu tun ist, warum es dort eingeordnet ist und der vollständige Verlauf jeder Prioritätsänderung. Ihre Filter gelten weiterhin."
+			},
+			"prototype": {
+				"button": "Prototyp erstellen",
+				"generating": "Prototyp wird erstellt…",
+				"dialogTitle": "Einen Prototyp erstellen",
+				"dialogDescription": "Fabric erstellt eine klickbare Seite dieses Features mit Beispieldaten. Sie ist eine Skizze zum Reagieren, kein Produktionscode.",
+				"ideaLabel": "Idee (optional)",
+				"ideaPlaceholder": "Was soll der Prototyp zeigen oder ausprobieren?",
+				"styleLabel": "Stil",
+				"styleLoading": "Der Stil des Projekts wird geprüft…",
+				"styleFailed": "Der Stil des Projekts konnte nicht geprüft werden. Möglicherweise dürfen Sie diesem Projekt keine Seiten hinzufügen.",
+				"openLatest": "Neuesten Prototyp öffnen",
+				"styleFromRepository": "Der Stil Ihres Projekts, aus seinem Repository gelesen",
+				"designDocumentFirst": "Das Design-Dokument wird zuerst erstellt (dauert einige Minuten länger).",
+				"kitSettingLabel": "Fabric UI-Kit für Prototypen verwenden",
+				"kitSettingDescription": "Aktivieren, wenn dieses Projekt auf dem Fabric UI-Kit aufbaut. Generierte Prototypen verwenden dann das Theme des Kits statt des Stils aus dem Design-Dokument.",
+				"styleSource": {
+					"fabric-kit": "Fabric UI-Kit",
+					"design-system": "Das Designsystem des Projekts",
+					"default": "Standardstil"
+				},
+				"defaultWarningTitle": "Das wird nicht wie Ihr Produkt aussehen",
+				"defaultWarning": "Für dieses Projekt wurde kein nutzbares Designsystem gefunden, daher verwendet der Prototyp einen neutralen Standardstil.",
+				"disclosure": "Stilmaterial aus dem Designsystem und dem verbundenen Repository dieses Projekts wird an das KI-Modell Ihrer Organisation gesendet.",
+				"submit": "Erstellen",
+				"cancel": "Abbrechen",
+				"started": "Der Prototyp wird erstellt. Sie können weiterarbeiten; er öffnet sich, sobald er fertig ist.",
+				"startFailed": "Der Prototyp konnte nicht gestartet werden: {error}",
+				"succeeded": "Ihr Prototyp ist fertig.",
+				"failed": "Der Prototyp konnte nicht erstellt werden."
 			}
 		},
 		"testCases": {
@@ -7791,7 +7862,10 @@
 			"project": "Projekt",
 			"total": "Gesamt",
 			"today": "heute",
-			"openCell": "{duration} in {project}, {date}. Tag öffnen"
+			"openCell": "{duration} in {project}, {date}. Tag öffnen",
+			"entriesOf": "Einträge von {project}",
+			"segment": "{activity}, {duration}. Details anzeigen",
+			"segmentWithTime": "{activity}, {time}, {duration}. Details anzeigen"
 		},
 		"day": {
 			"today": "heute",
@@ -7896,7 +7970,24 @@
 		"entry": {
 			"nonBillable": "Nicht abrechenbar",
 			"edit": "{duration} {activity} bearbeiten",
-			"summary": "{duration} {activity}"
+			"summary": "{duration} {activity}",
+			"details": "{activity}, {duration}. Details anzeigen"
+		},
+		"quickView": {
+			"title": "Details des Zeiteintrags",
+			"date": "Arbeitstag",
+			"person": "Person",
+			"project": "Projekt",
+			"activity": "Tätigkeit",
+			"workItem": "Arbeitselement",
+			"time": "Uhrzeit",
+			"duration": "Dauer",
+			"billing": "Abrechnung",
+			"billable": "Abrechenbar",
+			"nonBillable": "Nicht abrechenbar",
+			"note": "Notiz",
+			"openDay": "Wählen Sie die Summe, um den Tag zu öffnen.",
+			"moreEntries": "+{count} weitere"
 		},
 		"delete": {
 			"action": "Löschen",

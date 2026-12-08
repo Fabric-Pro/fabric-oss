@@ -170,7 +170,7 @@ test.describe("Workflow builder", () => {
 		// the plugin registry. Their executors existed the whole time.
 		for (const nodeType of [
 			"jira-create-issue",
-			"zendesk-create-ticket",
+			"front-create-conversation",
 			"asana-create-task",
 			"gitlab-get-file",
 		]) {
@@ -189,6 +189,21 @@ test.describe("Workflow builder", () => {
 			"confluence-create-page",
 			"google-drive-list-files",
 			"microsoft-graph-list-teams",
+		]) {
+			await expect(
+				page.getByTestId(`workflow-action-${nodeType}`),
+			).toHaveCount(0);
+		}
+
+		// Retired or hidden integrations: kept registered so saved workflows
+		// still run, but never offered for new steps.
+		for (const nodeType of [
+			"bitbucket-create-issue",
+			"bitbucket-search-issues",
+			"zendesk-create-ticket",
+			"zendesk-search-tickets",
+			"intercom-create-contact",
+			"intercom-search-conversations",
 		]) {
 			await expect(
 				page.getByTestId(`workflow-action-${nodeType}`),

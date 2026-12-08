@@ -20,7 +20,7 @@ describe("roadmap integration with the component-tested search lifecycle", () =>
 		);
 	});
 	it.each([
-		["StoryCard.tsx", "conflictDialogOpen", "conflictDetail"],
+		["StoryCardOverlays.tsx", "open", "conflictDetail"],
 		["StoriesRoadmap.tsx", "weaveDialogOpen", "weaveDetail"],
 	])(
 		"connects %s detail errors and loading feedback",

@@ -579,6 +579,46 @@ export async function markCredentialStatusIfGeneration(
 	return count > 0;
 }
 
+/**
+ * Record the answer of an on-demand check of a credential against its
+ * provider. A valid answer makes it ACTIVE again; a rejected one marks it
+ * NEEDS_REAUTH. Fenced by generation, so a check that started before the
+ * secret was replaced cannot overwrite the newer state.
+ */
+export async function recordCredentialCheckIfGeneration(
+	input: {
+		id: string;
+		organizationId: string;
+		generation: number;
+		outcome: "valid" | "rejected";
+		lastError?: string;
+	},
+	client: Client = db,
+): Promise<boolean> {
+	const { count } = await client.credential.updateMany({
+		where: {
+			id: input.id,
+			organizationId: input.organizationId,
+			generation: input.generation,
+			status: { not: "REVOKED" },
+		},
+		data:
+			input.outcome === "valid"
+				? {
+						status: "ACTIVE",
+						lastError: null,
+						lastCheckedAt: new Date(),
+					}
+				: {
+						status: "NEEDS_REAUTH",
+						lastError:
+							input.lastError ?? "The provider rejected it",
+						lastCheckedAt: new Date(),
+					},
+	});
+	return count > 0;
+}
+
 export async function touchCredentialUsed(input: {
 	id: string;
 	organizationId: string;

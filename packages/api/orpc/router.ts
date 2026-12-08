@@ -163,6 +163,10 @@ export const router = publicProcedure
 			"promptsRouter",
 			() => import("../modules/prompts/router"),
 		),
+		prototypes: lazyRouter(
+			"prototypesRouter",
+			() => import("../modules/prototypes/router"),
+		),
 		ragProviders: lazyRouter(
 			"ragProvidersRouter",
 			() => import("../modules/rag-providers/router"),

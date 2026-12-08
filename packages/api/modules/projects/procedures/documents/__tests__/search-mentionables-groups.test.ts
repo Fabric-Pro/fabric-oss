@@ -4,7 +4,7 @@
  * Additive to the existing member search (see the sibling
  * `procedures/__tests__/search-mentionables.test.ts`, which locks `members`
  * unchanged): `groups` stays `[]` when the function-tags flag is OFF, and
- * surfaces all 8 `FUNCTION_TAG_ORDER` entries (with roster-derived
+ * surfaces all 10 `FUNCTION_TAG_ORDER` entries (with roster-derived
  * `memberCount`) when ON, narrowed by `query` the same way `members` is.
  *
  * `computeGroupMemberCounts` is left un-mocked (spread from `actual`) so the
@@ -141,7 +141,7 @@ describe("searchMentionablesProcedure — group candidates (#1767 Stage 5)", () 
 		]);
 	});
 
-	it("flag ON: returns all 8 groups with correct label + memberCount from the roster", async () => {
+	it("flag ON: returns all 10 groups with correct label + memberCount from the roster", async () => {
 		mocks.isFunctionTagsEnabled.mockReturnValue(true);
 		mocks.getProjectMemberFunctionTags.mockResolvedValue([
 			{ userId: "user_owner", tags: ["PRODUCT_OWNER"] },
@@ -202,6 +202,12 @@ describe("searchMentionablesProcedure — group candidates (#1767 Stage 5)", () 
 			},
 			{
 				kind: "group",
+				tag: "DEVOPS_ENGINEER",
+				label: "DevOps Engineers",
+				memberCount: 0,
+			},
+			{
+				kind: "group",
 				tag: "SME",
 				label: "SMEs",
 				memberCount: 1,
@@ -212,10 +218,16 @@ describe("searchMentionablesProcedure — group candidates (#1767 Stage 5)", () 
 				label: "Stakeholders",
 				memberCount: 0,
 			},
+			{
+				kind: "group",
+				tag: "OTHER",
+				label: "Others",
+				memberCount: 0,
+			},
 		]);
 	});
 
-	it('flag ON + query:"dev" narrows groups by label substring to only Developers', async () => {
+	it('flag ON + query:"dev" narrows groups by label substring to Developers and DevOps Engineers', async () => {
 		mocks.isFunctionTagsEnabled.mockReturnValue(true);
 		mocks.getProjectMemberFunctionTags.mockResolvedValue([
 			{ userId: "user_dev1", tags: ["DEVELOPER"] },
@@ -231,6 +243,12 @@ describe("searchMentionablesProcedure — group candidates (#1767 Stage 5)", () 
 				tag: "DEVELOPER",
 				label: "Developers",
 				memberCount: 1,
+			},
+			{
+				kind: "group",
+				tag: "DEVOPS_ENGINEER",
+				label: "DevOps Engineers",
+				memberCount: 0,
 			},
 		]);
 	});

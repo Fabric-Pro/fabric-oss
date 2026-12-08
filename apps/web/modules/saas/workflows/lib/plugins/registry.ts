@@ -115,6 +115,13 @@ export function getAllActions(): ActionWithContext[] {
 	return actions;
 }
 
+/** A plugin's actions that may be offered for new steps. */
+export function getVisibleActions(
+	plugin: IntegrationPlugin,
+): IntegrationAction[] {
+	return plugin.actions.filter((action) => !action.hidden);
+}
+
 /**
  * Get actions organized by category
  */

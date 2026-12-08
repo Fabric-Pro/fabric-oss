@@ -15,7 +15,16 @@ import {
 const roadmapViewSchema = z
 	.object({
 		mode: z.enum(["table", "board", "plain", "priority"]).optional(),
-		groupBy: z.enum(["priority", "stage", "track", "phase"]).optional(),
+		groupBy: z
+			.union([
+				z.enum(["priority", "stage", "track", "phase"]),
+				// A work item category, e.g. `category:area`.
+				z
+					.string()
+					.regex(/^category:[a-z][a-z0-9-]{0,19}$/)
+					.transform((v) => v as `category:${string}`),
+			])
+			.optional(),
 		columns: z
 			.object({
 				stage: z.boolean(),
@@ -26,6 +35,10 @@ const roadmapViewSchema = z
 				flags: z.boolean(),
 			})
 			.partial()
+			// One optional field per work item category, keyed
+			// `category:<key>` (e.g. `category:area`). Keys of categories
+			// that no longer exist are kept here and ignored by the client.
+			.catchall(z.boolean())
 			.optional(),
 		columnOrder: z.array(z.string()).optional(),
 		sort: z

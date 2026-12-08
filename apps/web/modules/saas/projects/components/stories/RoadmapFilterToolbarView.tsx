@@ -32,7 +32,10 @@ import { useTranslations } from "next-intl";
 import { useId } from "react";
 import type { RoadmapFilters } from "../../lib/roadmap-filters";
 import { RoadmapFilterChips } from "./RoadmapFilterChips";
-import { RoadmapFiltersPanel } from "./RoadmapFiltersPanel";
+import {
+	type RoadmapCategoryFacet,
+	RoadmapFiltersPanel,
+} from "./RoadmapFiltersPanel";
 
 function ResultCount({
 	lanesCount,
@@ -197,6 +200,8 @@ export type RoadmapFilterToolbarViewProps = {
 	lanesCount?: number;
 	/** Distinct project tags for the tag facet (empty until loaded / flag off). */
 	tagOptions?: string[];
+	/** One facet per work item category (Area first); values filter by tag. */
+	categoryFacets?: RoadmapCategoryFacet[];
 	initiativesEnabled?: boolean;
 	/** Distinct PM-tool statuses across the loaded work items. */
 	pmStatusOptions?: string[];
@@ -224,6 +229,7 @@ export function RoadmapFilterToolbarView({
 	trailing,
 	lanesCount,
 	tagOptions,
+	categoryFacets,
 	initiativesEnabled,
 	pmStatusOptions,
 }: RoadmapFilterToolbarViewProps) {
@@ -324,6 +330,7 @@ export function RoadmapFilterToolbarView({
 						filters={filters}
 						onChange={onFiltersChange}
 						tagOptions={tagOptions}
+						categoryFacets={categoryFacets}
 						initiativesEnabled={initiativesEnabled}
 						pmStatusOptions={pmStatusOptions}
 					/>

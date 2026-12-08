@@ -1,5 +1,6 @@
 "use client";
 
+import { isPrototypeFrame } from "@saas/frames/lib/strict-sandbox";
 import { useOrganizationContext } from "@saas/organizations/hooks/use-organization-context";
 import { orpc } from "@shared/lib/orpc-query-utils";
 import { useQuery } from "@tanstack/react-query";
@@ -159,7 +160,11 @@ export function StoryEvidence({
 						{frames.map((frame) => (
 							<li key={frame.id}>
 								<Link
-									href={`${basePath}/frames/${frame.id}`}
+									href={
+										isPrototypeFrame(frame)
+											? `${basePath}/pages/${frame.id}`
+											: `${basePath}/frames/${frame.id}`
+									}
 									className="flex items-center gap-3 px-4 py-3 text-sm transition-colors hover:bg-muted/40 focus-visible:bg-muted/40 focus-visible:outline-hidden"
 								>
 									<span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
@@ -179,9 +184,11 @@ export function StoryEvidence({
 										variant="outline"
 										className="rounded-full px-2 py-0 text-[10px]"
 									>
-										{frame.kind === "slideshow"
-											? t("slideshow")
-											: t("frame")}
+										{isPrototypeFrame(frame)
+											? t("prototype")
+											: frame.kind === "slideshow"
+												? t("slideshow")
+												: t("frame")}
 									</Badge>
 								</Link>
 							</li>

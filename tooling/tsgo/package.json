@@ -8,6 +8,6 @@
 		"tsgo": "./bin/tsgo.mjs"
 	},
 	"dependencies": {
-		"typescript": "7.1.0-beta"
+		"typescript": "7.1.1-rc"
 	}
 }

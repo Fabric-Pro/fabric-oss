@@ -27,6 +27,7 @@ import {
 	verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { pmDetectedTypeDisplayName } from "@repo/utils";
+import { useRegisterFabricAgentPageView } from "@saas/agents/lib/agent-page-view";
 import { useOrganizationContext } from "@saas/organizations/hooks/use-organization-context";
 import { PromptSelector } from "@saas/prompts/components/PromptSelector";
 import {
@@ -100,9 +101,11 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
 import {
+	type CSSProperties,
 	type HTMLAttributes,
 	type ReactNode,
 	useCallback,
+	useDeferredValue,
 	useEffect,
 	useMemo,
 	useRef,
@@ -116,11 +119,14 @@ import { useFeatureMaturationV2Enabled } from "../../hooks/useFeatureMaturationV
 import { useRoadmapFilters } from "../../hooks/useRoadmapFilters";
 import {
 	DEFAULT_ROADMAP_MODE,
+	effectiveColumnOrder,
+	isCategoryColumnVisible,
 	PRIORITY_VIEW_ENABLED,
 	type RoadmapViewMode,
 	useRoadmapStoryOrder,
 	useRoadmapView,
 } from "../../hooks/useRoadmapView";
+import { useStoryCategories } from "../../hooks/useStoryCategories";
 import { uploadStoryAttachment } from "../../lib/attachment-upload-utils";
 import { shouldAutoOpenBacklogChat } from "../../lib/backlog-chat-intake";
 import { ACTIVE_CODING_RUN_STATUSES } from "../../lib/coding-run-visibility";
@@ -132,6 +138,7 @@ import {
 	STORY_KIND_LABELS,
 	selectHiddenMatches,
 } from "../../lib/roadmap-filters";
+import { describeRoadmapPageView } from "../../lib/roadmap-page-view";
 import { isRoadmapPopulated } from "../../lib/roadmap-population";
 import {
 	compareStoriesByRelevance,
@@ -177,6 +184,13 @@ import {
 	transformStatus,
 	transformStory,
 } from "../../lib/stories/types";
+import {
+	buildRowCategories,
+	canonicalizeCategoryTags,
+	categoryForGroupBy,
+	categoryLaneKeys,
+	NO_CATEGORY_VALUE_LANE,
+} from "../../lib/story-category-view";
 import { submitCreateStoryWithAttachments } from "../../lib/submit-create-story-with-attachments";
 import type { PendingDocAttachment } from "../../lib/text-attachment-validation";
 import {
@@ -195,9 +209,9 @@ import {
 	checkBeforeCreate,
 	type DuplicateWarningResult,
 } from "./CreateStoryDuplicateWarning";
+import { ImplementationCandidatesReview } from "./ImplementationCandidatesReview";
 import { pullLifecycleSuffix } from "./lib/pull-lifecycle-suffix";
 import { PendingBacklogProposalsInbox } from "./PendingBacklogProposalsInbox";
-import { ImplementationCandidatesReview } from "./ImplementationCandidatesReview";
 import { PullFromPMDialog } from "./PullFromPMDialog";
 import { ReviewCenterPanel } from "./pm-sync/review-center/ReviewCenterPanel";
 import { PriorityRankedList } from "./priority/PriorityRankedList";
@@ -226,6 +240,7 @@ import { StoryCard } from "./StoryCard";
 import { StoryKindIcon } from "./StoryKindIcon";
 import { StoryList } from "./StoryList";
 import { StoryTile } from "./StoryTile";
+import { RowFitScheduler } from "./secondary-fit";
 import { useSyncLogDeepLink } from "./sync-log-deep-link";
 import { useConsumeSearchParam } from "./use-consume-search-param";
 import {
@@ -237,6 +252,7 @@ import { useClassifyTracks } from "./useClassifyTracks";
 import { useDuplicateCheckPrefetch } from "./useDuplicateCheckPrefetch";
 import { useExportEstimate } from "./useExportEstimate";
 import { useRejectedProposalsCount } from "./useRejectedProposalsCount";
+import { VirtualListRegistry, VirtualRows } from "./VirtualRows";
 
 // The AI Backlog chat pulls in the full CopilotKit runtime (react-core +
 // react-ui). Load it lazily on first open so it stays out of the roadmap's
@@ -429,6 +445,12 @@ type Props = {
 	organizationSlug?: string | null;
 };
 
+/** Row geometry for the virtual lists (VirtualRows measures the real one). */
+const ROW_HEIGHT = 64;
+const TILE_HEIGHT = 92;
+const TILE_GAP = 8;
+const storyKey = (story: UserStory) => story.id;
+
 export function StoriesRoadmap({ projectId, organizationSlug }: Props) {
 	const queryClient = useQueryClient();
 	const router = useRouter();
@@ -474,8 +496,8 @@ export function StoriesRoadmap({ projectId, organizationSlug }: Props) {
 	// user+project in the DB. Sort is a live toolbar control (not persisted);
 	// show-hidden persists immediately on toggle.
 	const {
-		mode,
-		groupBy,
+		mode: liveMode,
+		groupBy: liveGroupBy,
 		columns,
 		columnOrder,
 		sort,
@@ -492,6 +514,52 @@ export function StoriesRoadmap({ projectId, organizationSlug }: Props) {
 		revertView,
 		isViewDirty,
 	} = useRoadmapView(projectId, organizationId);
+	// The view controls follow a Layout or Group-by click at once; the list
+	// re-renders from these deferred copies in the background, so switching
+	// the view of a large roadmap does not freeze the settings popover.
+	const mode = useDeferredValue(liveMode);
+	const groupBy = useDeferredValue(liveGroupBy);
+	// Work item categories (Area and custom ones): a `category:<key>` grouping
+	// puts an item in one lane per value; other categories render as badges.
+	const { categories: storyCategories } = useStoryCategories(
+		projectId,
+		organizationId,
+	);
+	const activeCategory = useMemo(
+		() => categoryForGroupBy(groupBy, storyCategories),
+		[groupBy, storyCategories],
+	);
+	// Card fields in order, with each current category as its own optional
+	// field (deleted categories dropped, new ones after Tags).
+	const fieldOrder = useMemo(
+		() =>
+			effectiveColumnOrder(
+				columnOrder,
+				storyCategories.map((c) => c.key),
+			),
+		[columnOrder, storyCategories],
+	);
+	// The category fields rows show; the grouped category's lane already
+	// names its value, so its field stays empty.
+	const rowCategories = useMemo(
+		() =>
+			buildRowCategories(
+				storyCategories,
+				fieldOrder,
+				(field) => isCategoryColumnVisible(columns, field),
+				activeCategory?.key ?? null,
+			),
+		[storyCategories, fieldOrder, columns, activeCategory],
+	);
+	const categoryGroupOptions = useMemo(
+		() => storyCategories.map((c) => ({ key: c.key, name: c.name })),
+		[storyCategories],
+	);
+	// Batches the rows' second-line width fitting (see secondary-fit).
+	const [rowFitScheduler] = useState(() => new RowFitScheduler());
+	// The lists render only rows near the viewport (VirtualRows); the
+	// registry lets a deep link scroll an off-screen row into that window.
+	const [virtualRegistry] = useState(() => new VirtualListRegistry());
 	// Maturation V2: cards show the maturation status label when maturationV2 is enabled.
 	const maturationV2Enabled = useFeatureMaturationV2Enabled();
 	const showMaturationStatusChip = maturationV2Enabled;
@@ -520,13 +588,15 @@ export function StoriesRoadmap({ projectId, organizationSlug }: Props) {
 	const handleSectionChange = useCallback(
 		(next: "items" | "priority") => {
 			if (next === "priority") {
-				setLastLayoutMode(mode === "priority" ? lastLayoutMode : mode);
+				setLastLayoutMode(
+					liveMode === "priority" ? lastLayoutMode : liveMode,
+				);
 				setMode("priority");
 			} else {
 				setMode(lastLayoutMode);
 			}
 		},
-		[mode, lastLayoutMode, setMode],
+		[liveMode, lastLayoutMode, setMode],
 	);
 	// When the active sort matches the grouping dimension (in a grouped view),
 	// the sort orders the LANES/GROUPS themselves (asc = canonical order, desc =
@@ -538,6 +608,11 @@ export function StoriesRoadmap({ projectId, organizationSlug }: Props) {
 			(groupBy === "stage" && sort.key === "stage"));
 
 	const [activeStory, setActiveStory] = useState<UserStory | null>(null);
+	// The dragged row stays rendered even when autoscroll carries it away.
+	const pinnedStoryKeys = useMemo(
+		() => (activeStory ? new Set([activeStory.id]) : undefined),
+		[activeStory],
+	);
 	const [selectedStoryIds, setSelectedStoryIds] = useState<Set<string>>(
 		new Set(),
 	);
@@ -820,9 +895,19 @@ export function StoriesRoadmap({ projectId, organizationSlug }: Props) {
 			return;
 		}
 		// rAF to give the DOM one paint to render the card before we measure.
-		const raf = requestAnimationFrame(() => {
+		// The lists render only rows near the viewport, so an off-screen card
+		// is scrolled into the rendered window first, then found on a later
+		// frame.
+		let raf = 0;
+		const focusCard = (attempt: number) => {
 			const node = document.getElementById(`story-${focusStoryId}`);
 			if (!node) {
+				if (attempt === 0 && !virtualRegistry.reveal(focusStoryId)) {
+					return;
+				}
+				if (attempt < 10) {
+					raf = requestAnimationFrame(() => focusCard(attempt + 1));
+				}
 				return;
 			}
 			node.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -844,9 +929,10 @@ export function StoriesRoadmap({ projectId, organizationSlug }: Props) {
 				}, 2000);
 			}
 			focusHandledRef.current = focusStoryId;
-		});
+		};
+		raf = requestAnimationFrame(() => focusCard(0));
 		return () => cancelAnimationFrame(raf);
-	}, [focusStoryId, storiesData?.stories, storiesLoading]);
+	}, [focusStoryId, storiesData?.stories, storiesLoading, virtualRegistry]);
 
 	// Fetch statuses (needed for Add Feature)
 	const { data: statusesData, isLoading: statusesLoading } = useQuery(
@@ -906,8 +992,13 @@ export function StoriesRoadmap({ projectId, organizationSlug }: Props) {
 	// every card recompute on each render.
 	const stories: UserStory[] = useMemo(
 		() =>
-			(storiesData?.stories ?? []).map((story) => transformStory(story)),
-		[storiesData?.stories],
+			canonicalizeCategoryTags(
+				(storiesData?.stories ?? []).map((story) =>
+					transformStory(story),
+				),
+				storyCategories,
+			),
+		[storiesData?.stories, storyCategories],
 	);
 
 	// Resolve a discarded duplicate's survivor identifier for the "Declined
@@ -1211,8 +1302,13 @@ export function StoriesRoadmap({ projectId, organizationSlug }: Props) {
 							: (s.priority as string),
 			),
 		);
-		const lanes =
-			groupBy === "stage"
+		const lanes = activeCategory
+			? new Set(
+					visibleStories.flatMap((s) =>
+						categoryLaneKeys(s, activeCategory),
+					),
+				).size
+			: groupBy === "stage"
 				? STAGE_SECTIONS.filter((s) => usedKeys.has(s.key)).length
 				: groupBy === "track" || groupBy === "phase"
 					? usedKeys.size
@@ -1225,7 +1321,7 @@ export function StoriesRoadmap({ projectId, organizationSlug }: Props) {
 			synced,
 			unsynced: visibleStories.length - synced,
 		};
-	}, [visibleStories, groupBy]);
+	}, [visibleStories, groupBy, activeCategory]);
 
 	// Body-only matches are collapsed behind a count, never dropped, and the
 	// reveal is scoped to the query that produced it — retyping starts
@@ -1293,6 +1389,31 @@ export function StoriesRoadmap({ projectId, organizationSlug }: Props) {
 	]);
 	const sortedStories = searchResult.stories;
 	const bodyMatchCount = searchResult.collapsedCount;
+
+	// The Fabric Agent reads what this roadmap shows with every message, so
+	// "these items" and "the ones without an area" need no question.
+	const agentPageViewText = useMemo(
+		() =>
+			describeRoadmapPageView({
+				projectName: projectData?.project?.name,
+				layout: mode,
+				groupBy,
+				filters: roadmapFilters,
+				showClosed,
+				items: sortedStories,
+				categories: storyCategories,
+			}),
+		[
+			projectData?.project?.name,
+			mode,
+			groupBy,
+			roadmapFilters,
+			showClosed,
+			sortedStories,
+			storyCategories,
+		],
+	);
+	useRegisterFabricAgentPageView({ projectId, text: agentPageViewText });
 
 	// Relative match strength (best result = 100) for the active search: raw
 	// keyword scores are small integers that mean nothing to users, but "how
@@ -1431,6 +1552,15 @@ export function StoriesRoadmap({ projectId, organizationSlug }: Props) {
 	// Sections + grouping for the active group-by mode. Show-empty: every lane
 	// renders even with 0 items.
 	const sections = useMemo(() => {
+		if (activeCategory) {
+			return [...activeCategory.values]
+				.sort((a, b) => a.name.localeCompare(b.name))
+				.map((v) => ({ key: v.id, label: v.name }))
+				.concat({
+					key: NO_CATEGORY_VALUE_LANE,
+					label: `No ${activeCategory.name.toLowerCase()}`,
+				});
+		}
 		const base: { key: string; label: string }[] =
 			groupBy === "stage"
 				? STAGE_SECTIONS.map((s) => ({ key: s.key, label: s.label }))
@@ -1472,11 +1602,26 @@ export function StoriesRoadmap({ projectId, organizationSlug }: Props) {
 		sort.direction,
 		showClosed,
 		roadmapFilters.hiddenOnly,
+		activeCategory,
 	]);
 	// Group the already-sorted list into lanes, PRESERVING the active sort order
 	// within each lane (so "sort within sections" works for every sort key).
 	const baseGroupedDisplay = useMemo<Record<string, UserStory[]>>(() => {
 		const map: Record<string, UserStory[]> = {};
+		if (activeCategory) {
+			// An item with several values sits in each of their lanes.
+			for (const v of activeCategory.values) {
+				map[v.id] = [];
+			}
+			map[NO_CATEGORY_VALUE_LANE] = [];
+			for (const story of sortedStories) {
+				for (const lane of categoryLaneKeys(story, activeCategory)) {
+					map[lane] ??= [];
+					map[lane].push(story);
+				}
+			}
+			return map;
+		}
 		if (groupBy === "stage") {
 			for (const s of STAGE_SECTIONS) {
 				map[s.key] = [];
@@ -1523,6 +1668,7 @@ export function StoriesRoadmap({ projectId, organizationSlug }: Props) {
 		sortedStories,
 		showClosed,
 		roadmapFilters.hiddenOnly,
+		activeCategory,
 	]);
 
 	// ---- Drag-to-reorder lane state (kanban multi-container pattern) ----
@@ -2718,6 +2864,11 @@ export function StoriesRoadmap({ projectId, organizationSlug }: Props) {
 				clearDndLanes();
 				return;
 			}
+			if (activeCategory) {
+				// Category lanes repeat items; values change from the item page.
+				clearDndLanes();
+				return;
+			}
 			const finalLane = Object.keys(finalLanes).find((k) =>
 				finalLanes[k].includes(activeId),
 			);
@@ -2805,6 +2956,7 @@ export function StoriesRoadmap({ projectId, organizationSlug }: Props) {
 		},
 		[
 			groupBy,
+			activeCategory,
 			storyById,
 			reorderStories,
 			moveStoryRoadmapMutation,
@@ -2824,12 +2976,22 @@ export function StoriesRoadmap({ projectId, organizationSlug }: Props) {
 	// Render one roadmap row. `index` drives the zebra striping; the roadmap
 	// resolves the workflow status + author name and opts into the provenance
 	// (author/editor) metadata that replaces the assignee on this surface.
-	const renderStoryRow = (story: UserStory, index: number) => (
+	const renderStoryRow = (
+		story: UserStory,
+		index: number,
+		measureRef?: (node: Element | null) => void,
+		positionStyle?: CSSProperties,
+	) => (
 		<StoryCard
 			key={story.id}
 			story={story}
+			virtualIndex={index}
+			measureRef={measureRef}
+			positionStyle={positionStyle}
 			matchPercent={matchPercentById.get(story.id)}
-			canReorder={isManualOrder && !hasActiveRoadmapFilters}
+			canReorder={
+				isManualOrder && !hasActiveRoadmapFilters && !activeCategory
+			}
 			projectId={projectId}
 			basePath={basePath}
 			organizationId={organizationId}
@@ -2862,24 +3024,37 @@ export function StoriesRoadmap({ projectId, organizationSlug }: Props) {
 			showProvenance
 			zebra={index % 2 === 1}
 			columns={columns}
-			columnOrder={columnOrder}
+			columnOrder={fieldOrder}
 			maturationV2={showMaturationStatusChip}
+			fitScheduler={rowFitScheduler}
+			rowCategories={rowCategories}
 		/>
 	);
 
 	// Render one board (kanban) tile.
-	const renderStoryTile = (story: UserStory) => (
+	const renderStoryTile = (
+		story: UserStory,
+		index: number,
+		measureRef?: (node: Element | null) => void,
+		positionStyle?: CSSProperties,
+	) => (
 		<StoryTile
 			key={story.id}
 			story={story}
-			canReorder={isManualOrder && !hasActiveRoadmapFilters}
+			virtualIndex={index}
+			measureRef={measureRef}
+			positionStyle={positionStyle}
+			canReorder={
+				isManualOrder && !hasActiveRoadmapFilters && !activeCategory
+			}
 			projectId={projectId}
 			organizationId={organizationId}
 			basePath={basePath}
 			status={statusById[story.statusId]}
 			creatorName={assigneeNames[story.createdById]}
 			columns={columns}
-			columnOrder={columnOrder}
+			columnOrder={fieldOrder}
+			rowCategories={rowCategories}
 			maturationV2={showMaturationStatusChip}
 			hasPMIntegration={hasPMIntegration}
 			pmToolName={pmToolName}
@@ -2924,7 +3099,7 @@ export function StoriesRoadmap({ projectId, organizationSlug }: Props) {
 					synced={roadmapStats.synced}
 					unsynced={roadmapStats.unsynced}
 					priorityEnabled={PRIORITY_VIEW_ENABLED}
-					section={showingPriority ? "priority" : "items"}
+					section={liveMode === "priority" ? "priority" : "items"}
 					onSectionChange={handleSectionChange}
 					onOpenProposalsInbox={() => {
 						setInboxDefaultFilter("all");
@@ -3164,20 +3339,21 @@ export function StoriesRoadmap({ projectId, organizationSlug }: Props) {
 								<RoadmapSortControl
 									sort={sort}
 									onSortChange={setSort}
-									mode={mode}
-									groupBy={groupBy}
+									mode={liveMode}
+									groupBy={liveGroupBy}
 								/>
 							)}
 							<RoadmapSettingsMenu
 								showHidden={showClosed}
 								onShowHiddenChange={setShowClosedDraft}
-								mode={mode}
+								mode={liveMode}
 								onModeChange={setMode}
-								groupBy={groupBy}
+								groupBy={liveGroupBy}
 								onGroupByChange={setGroupBy}
+								categoryOptions={categoryGroupOptions}
 								columns={columns}
 								onColumnsChange={setColumns}
-								columnOrder={columnOrder}
+								columnOrder={fieldOrder}
 								onColumnOrderChange={setColumnOrder}
 								isDirty={isViewDirty}
 								onSave={commitView}
@@ -3488,7 +3664,14 @@ export function StoriesRoadmap({ projectId, organizationSlug }: Props) {
 												verticalListSortingStrategy
 											}
 										>
-											{sortedStories.map(renderStoryRow)}
+											<VirtualRows
+												items={sortedStories}
+												getKey={storyKey}
+												estimateSize={ROW_HEIGHT}
+												pinnedKeys={pinnedStoryKeys}
+												registry={virtualRegistry}
+												renderItem={renderStoryRow}
+											/>
 										</SortableContext>
 									</StoryList>
 								) : mode === "board" ? (
@@ -3704,9 +3887,30 @@ export function StoriesRoadmap({ projectId, organizationSlug }: Props) {
 																	verticalListSortingStrategy
 																}
 															>
-																{items.map(
-																	renderStoryTile,
-																)}
+																<VirtualRows
+																	items={
+																		items
+																	}
+																	getKey={
+																		storyKey
+																	}
+																	estimateSize={
+																		TILE_HEIGHT
+																	}
+																	gap={
+																		TILE_GAP
+																	}
+																	className="flex flex-col gap-2"
+																	pinnedKeys={
+																		pinnedStoryKeys
+																	}
+																	registry={
+																		virtualRegistry
+																	}
+																	renderItem={
+																		renderStoryTile
+																	}
+																/>
 															</SortableContext>
 														) : (
 															<p className="px-1 py-4 text-center text-[11px] text-muted-foreground">
@@ -3874,9 +4078,26 @@ export function StoriesRoadmap({ projectId, organizationSlug }: Props) {
 																		verticalListSortingStrategy
 																	}
 																>
-																	{items.map(
-																		renderStoryRow,
-																	)}
+																	<VirtualRows
+																		items={
+																			items
+																		}
+																		getKey={
+																			storyKey
+																		}
+																		estimateSize={
+																			ROW_HEIGHT
+																		}
+																		pinnedKeys={
+																			pinnedStoryKeys
+																		}
+																		registry={
+																			virtualRegistry
+																		}
+																		renderItem={
+																			renderStoryRow
+																		}
+																	/>
 																</SortableContext>
 															) : (
 																<p className="px-3 py-3 pl-9 text-[11px] text-muted-foreground">

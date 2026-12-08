@@ -314,9 +314,12 @@ export async function listProjectFeatures(
 		priority: priority as Priority | undefined,
 		kind: kind as Kind | undefined,
 		search: readString(args.search),
+		missingCategoryKey: readString(args.missingCategory)?.toLowerCase(),
 	};
 
-	const { db, listStorySummaries } = await import("@repo/database");
+	const { db, listStorySummaries, storyCategoryValuesByStory } = await import(
+		"@repo/database"
+	);
 	// The roadmap's own set: declined items never show there, closed ones
 	// only behind "Show hidden". Counting both silently made the total
 	// disagree with the page.
@@ -350,6 +353,10 @@ export async function listProjectFeatures(
 	const descriptionById = new Map(
 		descriptions.map((row) => [row.id, row.description]),
 	);
+	const categoriesById = await storyCategoryValuesByStory(
+		projectId,
+		stories.map((s) => s.id),
+	);
 
 	const rows = stories.map((story) => ({
 		updatedAt: story.updatedAt.toISOString(),
@@ -365,6 +372,8 @@ export async function listProjectFeatures(
 			descriptionById.get(story.id),
 			LIST_DESCRIPTION_CHARS,
 		),
+		// Category values by category name, e.g. { Area: ["Payments"] }.
+		categories: categoriesById.get(story.id) ?? {},
 	}));
 	const features: typeof rows = [];
 	const result = () => {
@@ -379,7 +388,8 @@ export async function listProjectFeatures(
 						statusId ||
 							filters.priority ||
 							filters.kind ||
-							filters.search,
+							filters.search ||
+							filters.missingCategoryKey,
 					),
 					hasMore,
 				}) +
@@ -526,6 +536,11 @@ export async function getProjectFeature(
 	}
 
 	const completed = story.tasks.filter((task) => task.isCompleted).length;
+	const { storyCategoryValuesByStory } = await import("@repo/database");
+	const categories =
+		(await storyCategoryValuesByStory(projectId, [story.id])).get(
+			story.id,
+		) ?? {};
 	const result = {
 		id: story.id,
 		identifier: story.identifier,
@@ -538,6 +553,8 @@ export async function getProjectFeature(
 		size: story.size,
 		storyPoints: story.storyPoints,
 		draftingStage: story.draftingStage,
+		// Category values by category name, e.g. { Area: ["Payments"] }.
+		categories,
 		description: clamp(story.description, DETAIL_TEXT_CHARS),
 		acceptanceCriteria: clamp(story.acceptanceCriteria, DETAIL_TEXT_CHARS),
 		externalUrl: story.externalUrl,

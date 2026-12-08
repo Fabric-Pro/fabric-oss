@@ -226,6 +226,14 @@ export function buildProjectsCommand(): Command {
 		.option("-d, --description <text>", "New description")
 		.option("--repo <url>", "Repository URL")
 		.option("--status <status>", "Status: DRAFT|ACTIVE|COMPLETED|ARCHIVED")
+		.option(
+			"--pre-investigate-threshold <score>",
+			"Investigate backlog items automatically from this AI-assessed need (0-100)",
+		)
+		.option(
+			"--pre-investigate-auto <on|off>",
+			"Pre-investigate backlog items automatically (off: only on request; the threshold is kept)",
+		)
 		.option("--format <format>", "Output format: table|json|yaml", "table")
 		.action(
 			async (
@@ -237,10 +245,16 @@ export function buildProjectsCommand(): Command {
 					description?: string;
 					repo?: string;
 					status?: string;
+					preInvestigateThreshold?: string;
+					preInvestigateAuto?: string;
 					format: string;
 				},
 			) => {
 				const ctx = resolveContext(opts.personal, opts.org, false);
+				const auto = opts.preInvestigateAuto?.toLowerCase();
+				if (auto !== undefined && auto !== "on" && auto !== "off") {
+					printError("--pre-investigate-auto takes on or off", 1);
+				}
 				const client = getClient();
 				let project: FabricProject;
 				try {
@@ -254,6 +268,17 @@ export function buildProjectsCommand(): Command {
 							| "COMPLETED"
 							| "ARCHIVED"
 							| undefined,
+						...(opts.preInvestigateThreshold !== undefined
+							? {
+									preInvestigateThreshold: Number.parseInt(
+										opts.preInvestigateThreshold,
+										10,
+									),
+								}
+							: {}),
+						...(auto !== undefined
+							? { preInvestigateAuto: auto === "on" }
+							: {}),
 						org: ctx?.type === "org" ? ctx.slug : undefined,
 					});
 				} catch (err: unknown) {

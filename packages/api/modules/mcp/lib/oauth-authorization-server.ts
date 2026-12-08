@@ -45,6 +45,8 @@ const PINNED_OAUTH_PROVIDERS: Array<{
 	id: string;
 	hostname?: string;
 	serverKey?: string;
+	/** Extra system keys that share this provider's client. */
+	aliasKeys?: string[];
 	authorizationServerUrl: string;
 	authorizationEndpoint: string;
 	tokenEndpoint: string;
@@ -83,6 +85,8 @@ const PINNED_OAUTH_PROVIDERS: Array<{
 	{
 		id: "gitlab",
 		serverKey: "gitlab",
+		// The deprecated row and the official one share Fabric's GitLab app.
+		aliasKeys: ["gitlab-official"],
 		authorizationServerUrl: "https://gitlab.com",
 		authorizationEndpoint: "https://gitlab.com/oauth/authorize",
 		tokenEndpoint: "https://gitlab.com/oauth/token",
@@ -117,7 +121,11 @@ function resolvePinnedProvider(
 ): { provider: PinnedProvider } | { conflict: true } | null {
 	const serverKey = server.isSystemProvided === true ? server.key : null;
 	const byKey = serverKey
-		? PINNED_OAUTH_PROVIDERS.find((entry) => entry.serverKey === serverKey)
+		? PINNED_OAUTH_PROVIDERS.find(
+				(entry) =>
+					entry.serverKey === serverKey ||
+					entry.aliasKeys?.includes(serverKey),
+			)
 		: undefined;
 	let byHost: PinnedProvider | undefined;
 	if (baseUrl) {

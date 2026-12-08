@@ -11,6 +11,7 @@
  * reads it when it mounts), then dispatch the event so `ProjectDetails`
  * switches its top-level tab to `"settings"`.
  */
+import { PROJECT_SETTINGS_CARD_ANCHORS } from "@repo/config/project-settings";
 import type { SettingsTab } from "./ProjectSettingsNav";
 
 export const NAVIGATE_TO_SETTINGS_TAB_EVENT =
@@ -23,7 +24,7 @@ export const NAVIGATE_TO_SETTINGS_TAB_EVENT =
 export const REPOSITORY_SETTINGS_ANCHOR_ID = "project-repository-settings";
 export const CODE_SEARCH_SETTINGS_ANCHOR_ID = "project-code-search-settings";
 /** The project-management settings block — the gates' "Choose a board". */
-export const PM_SETTINGS_ANCHOR_ID = "project-pm-settings";
+export const PM_SETTINGS_ANCHOR_ID = PROJECT_SETTINGS_CARD_ANCHORS.pmTool;
 /** Automatic screenshots, nested under the newsletter's "Images in highlights". */
 export const NEWSLETTER_AUTO_CAPTURE_ANCHOR_ID =
 	"project-newsletter-auto-capture";
@@ -88,6 +89,42 @@ export function navigateToProjectSettingsTab(
 
 /** How long to wait for an anchor to render before giving up quietly. */
 const ANCHOR_WAIT_MS = 3_000;
+/** How long an anchor is kept in place while the cards above it load. */
+const ANCHOR_SETTLE_MS = 2_000;
+const ANCHOR_SETTLE_STEP_MS = 100;
+const USER_SCROLL_EVENTS = ["wheel", "touchstart", "keydown", "pointerdown"];
+
+/**
+ * Keep a just-scrolled-to element where it landed while the page settles.
+ * Cards above it often finish loading afterwards and push it down, leaving
+ * the reader short of the card they asked for. Stops at the first sign the
+ * reader is scrolling on their own.
+ */
+function holdInView(element: HTMLElement) {
+	const landedAt = element.getBoundingClientRect().top;
+	const deadline = Date.now() + ANCHOR_SETTLE_MS;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const stop = () => {
+		clearTimeout(timer);
+		for (const type of USER_SCROLL_EVENTS) {
+			window.removeEventListener(type, stop, true);
+		}
+	};
+	for (const type of USER_SCROLL_EVENTS) {
+		window.addEventListener(type, stop, { capture: true, passive: true });
+	}
+	const check = () => {
+		if (!element.isConnected || Date.now() >= deadline) {
+			stop();
+			return;
+		}
+		if (Math.abs(element.getBoundingClientRect().top - landedAt) > 4) {
+			element.scrollIntoView({ block: "start" });
+		}
+		timer = setTimeout(check, ANCHOR_SETTLE_STEP_MS);
+	};
+	timer = setTimeout(check, ANCHOR_SETTLE_STEP_MS);
+}
 
 /**
  * Scroll an element into view as soon as it exists.
@@ -113,6 +150,7 @@ export function scrollToWhenRendered(
 			if (options?.focus) {
 				element.focus({ preventScroll: true });
 			}
+			holdInView(element);
 			return;
 		}
 		if (Date.now() < deadline) {

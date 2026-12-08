@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
 	getSession: vi.fn(),
 	getOrganizationBySlug: vi.fn(),
 	getAccessibleFrameById: vi.fn(),
+	getPrototypeOriginForViewer: vi.fn(),
 	getWorkspaceAccessContext: vi.fn(),
 	redirectIntoOrganization: vi.fn(),
 }));
@@ -25,13 +26,17 @@ vi.mock("@saas/auth/lib/server", () => ({ getSession: mocks.getSession }));
 vi.mock("@repo/database", () => ({
 	getOrganizationBySlug: mocks.getOrganizationBySlug,
 	getAccessibleFrameById: mocks.getAccessibleFrameById,
+	getPrototypeOriginForViewer: mocks.getPrototypeOriginForViewer,
 	getWorkspaceAccessContext: mocks.getWorkspaceAccessContext,
 }));
 vi.mock("@saas/organizations/lib/account-route-redirect", () => ({
 	redirectIntoOrganization: mocks.redirectIntoOrganization,
 }));
+function PageBreadcrumbsStub(_: { items: { label: string; href?: string }[] }) {
+	return null;
+}
 vi.mock("@saas/shared/components/PageBreadcrumbs", () => ({
-	PageBreadcrumbs: () => null,
+	PageBreadcrumbs: PageBreadcrumbsStub,
 }));
 vi.mock("@saas/shared/components/TopRightControls", () => ({
 	TopRightControls: () => null,
@@ -51,10 +56,33 @@ const openWorkspace = async (id: string) =>
 	(await workspaceRoute()).default({
 		params: Promise.resolve({ organizationSlug: "example-org", id }),
 	});
-const openPage = async (frameId: string) =>
+const openPage = async (frameId: string, from?: string) =>
 	(await pageRoute()).default({
 		params: Promise.resolve({ organizationSlug: "example-org", frameId }),
+		searchParams: Promise.resolve(from ? { from } : {}),
 	});
+type Element = {
+	type?: unknown;
+	props?: { children?: unknown; items?: unknown };
+};
+function breadcrumbsOf(node: unknown): { label: string; href?: string }[] {
+	const queue: unknown[] = [node];
+	while (queue.length) {
+		const current = queue.shift() as Element | Element[] | null;
+		if (Array.isArray(current)) {
+			queue.push(...current);
+		} else if (current && typeof current === "object") {
+			if (current.type === PageBreadcrumbsStub) {
+				return current.props?.items as {
+					label: string;
+					href?: string;
+				}[];
+			}
+			queue.push(current.props?.children);
+		}
+	}
+	throw new Error("No breadcrumbs rendered");
+}
 async function redirectTarget(run: () => Promise<unknown>) {
 	try {
 		await run();
@@ -75,6 +103,7 @@ beforeEach(() => {
 	});
 	mocks.getWorkspaceAccessContext.mockResolvedValue(null);
 	mocks.getAccessibleFrameById.mockResolvedValue(null);
+	mocks.getPrototypeOriginForViewer.mockResolvedValue(null);
 });
 describe("document Workspaces", () => {
 	it("opens an accessible document workspace at its original URL", async () => {
@@ -125,6 +154,77 @@ describe("generated Pages", () => {
 		});
 		expect(await openPage("page-1")).toBeTruthy();
 		expect(mocks.getWorkspaceAccessContext).not.toHaveBeenCalled();
+	});
+	describe("a prototype's trail back to its feature", () => {
+		const prototype = {
+			id: "page-1",
+			title: "Prototype: Sign in",
+			surface: "workspace",
+			sourceRunType: "prototype",
+		};
+		const origin = {
+			project: { id: "proj-1", name: "Example Project" },
+			story: { id: "story-1", title: "Sign in" },
+		};
+
+		it("leads back to the feature when opened from it", async () => {
+			mocks.getAccessibleFrameById.mockResolvedValue(prototype);
+			mocks.getPrototypeOriginForViewer.mockResolvedValue(origin);
+
+			const trail = breadcrumbsOf(await openPage("page-1", "feature"));
+
+			expect(mocks.getPrototypeOriginForViewer).toHaveBeenCalledWith({
+				frameId: "page-1",
+				organizationId: "org-1",
+				userId: "user-1",
+			});
+			expect(trail).toEqual([
+				{ label: "Projects", href: "/app/example-org/projects" },
+				{
+					label: "Example Project",
+					href: "/app/example-org/projects/proj-1",
+				},
+				{
+					label: "Sign in",
+					href: "/app/example-org/projects/proj-1/stories/story-1",
+				},
+				{ label: "Prototype: Sign in" },
+			]);
+		});
+
+		it("keeps the Pages trail for a shared link, without looking the feature up", async () => {
+			mocks.getAccessibleFrameById.mockResolvedValue(prototype);
+
+			const trail = breadcrumbsOf(await openPage("page-1"));
+
+			expect(mocks.getPrototypeOriginForViewer).not.toHaveBeenCalled();
+			expect(trail[0]).toEqual({
+				label: "Pages",
+				href: "/app/example-org/pages",
+			});
+		});
+
+		it("keeps the Pages trail when the viewer cannot open the feature's project", async () => {
+			mocks.getAccessibleFrameById.mockResolvedValue(prototype);
+
+			const trail = breadcrumbsOf(await openPage("page-1", "feature"));
+
+			expect(trail.map((item) => item.label)).toEqual([
+				"Pages",
+				"Prototype: Sign in",
+			]);
+		});
+
+		it("never looks a feature up for a page that is not a prototype", async () => {
+			mocks.getAccessibleFrameById.mockResolvedValue({
+				...prototype,
+				sourceRunType: "workflow",
+			});
+
+			await openPage("page-1", "feature");
+
+			expect(mocks.getPrototypeOriginForViewer).not.toHaveBeenCalled();
+		});
 	});
 	it("does not open an inaccessible page", async () => {
 		await expect(openPage("denied")).rejects.toThrow("NOT_FOUND");

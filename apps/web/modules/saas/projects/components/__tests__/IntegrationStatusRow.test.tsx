@@ -183,6 +183,22 @@ describe("IntegrationStatusRow actions menu", () => {
 		).toBeInTheDocument();
 	});
 
+	it("offers indexing for a Bitbucket row in RAG mode", async () => {
+		renderRow({
+			codeSearchMode: "RAG",
+			integration: {
+				...baseIntegration,
+				status: "ACTIVE",
+				provider: "BITBUCKET",
+				codeIndex: null,
+			},
+		});
+		await openMenu();
+		expect(
+			screen.getByRole("menuitem", { name: /index codebase/i }),
+		).toBeInTheDocument();
+	});
+
 	it("shows 'Full re-index' in menu when codeIndex is undefined (fallback row)", async () => {
 		renderRow({
 			codeSearchMode: "RAG",

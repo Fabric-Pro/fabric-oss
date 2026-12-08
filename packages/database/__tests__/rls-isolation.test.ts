@@ -2186,6 +2186,124 @@ describe("PostgreSQL RLS Policies", () => {
 		});
 	});
 
+	describe("Prototype run RLS Isolation (Fizzy #2611)", () => {
+		// A generate-prototype run carries its own organizationId (always set,
+		// ADR-018) under the user_owned policy. Both directions, since a negative
+		// alone passes just as well against an empty table.
+		let orgAProject: string;
+		let orgARunId: string;
+
+		beforeAll(async () => {
+			orgAProject = (
+				await db.project.create({
+					data: {
+						name: "RLS Prototype Run Org A Project",
+						userId: TEST_USERS.userA,
+						organizationId: TEST_ORGS.orgA,
+					},
+				})
+			).id;
+			const status = await db.projectStoryStatus.create({
+				data: {
+					projectId: orgAProject,
+					name: "Backlog",
+					color: "#94a3b8",
+					order: 0,
+					isDefault: true,
+				},
+			});
+			const story = await db.userStory.create({
+				data: {
+					projectId: orgAProject,
+					statusId: status.id,
+					identifier: "RLS-PROTO-1",
+					title: "Checkout redesign",
+					kind: "FEATURE",
+					priority: "P2_MEDIUM",
+					createdById: TEST_USERS.userA,
+					source: "MANUAL",
+				},
+			});
+			orgARunId = (
+				await db.prototypeRun.create({
+					data: {
+						organizationId: TEST_ORGS.orgA,
+						userId: TEST_USERS.userA,
+						projectId: orgAProject,
+						storyId: story.id,
+					},
+				})
+			).id;
+		});
+
+		afterAll(async () => {
+			await db.project.deleteMany({ where: { id: orgAProject } });
+		});
+
+		it("prototype_run: Org A context CAN read its own run (positive control)", async () => {
+			const row = await asRlsRole(
+				{
+					type: "organization",
+					tenantId: TEST_ORGS.orgA,
+					userId: TEST_USERS.userA,
+				},
+				(tx) =>
+					tx.prototypeRun.findUnique({ where: { id: orgARunId } }),
+			);
+			expect(row?.id).toBe(orgARunId);
+		});
+
+		it("prototype_run: Org B context cannot read Org A's run", async () => {
+			const row = await asRlsRole(
+				{
+					type: "organization",
+					tenantId: TEST_ORGS.orgB,
+					userId: TEST_USERS.userA,
+				},
+				(tx) =>
+					tx.prototypeRun.findUnique({ where: { id: orgARunId } }),
+			);
+			expect(row).toBeNull();
+		});
+
+		it("prototype_run: a personal context reads nothing", async () => {
+			const row = await asRlsRole(
+				{
+					type: "personal",
+					tenantId: TEST_USERS.userA,
+					userId: TEST_USERS.userA,
+				},
+				(tx) =>
+					tx.prototypeRun.findUnique({ where: { id: orgARunId } }),
+			);
+			expect(row).toBeNull();
+		});
+
+		it("prototype_run: Org B context cannot write a run into Org A", async () => {
+			const run = await db.prototypeRun.findUniqueOrThrow({
+				where: { id: orgARunId },
+			});
+			await expect(
+				asRlsRole(
+					{
+						type: "organization",
+						tenantId: TEST_ORGS.orgB,
+						userId: TEST_USERS.userA,
+					},
+					(tx) =>
+						tx.prototypeRun.create({
+							data: {
+								organizationId: TEST_ORGS.orgA,
+								userId: TEST_USERS.userA,
+								projectId: run.projectId,
+								storyId: run.storyId,
+							},
+						}),
+				),
+			).rejects.toThrow();
+		});
+	});
+
 	describe("Attachment retention minimum under RLS", () => {
 		// The purge's scan-bound proof (#1749) depends on MIN() observing EVERY
 		// row. `project` carries a `user_owned` policy, so under an RLS-enforcing

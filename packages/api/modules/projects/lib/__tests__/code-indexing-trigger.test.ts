@@ -13,11 +13,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const legacyCredential = vi.hoisted(() => vi.fn());
+const rowToken = vi.hoisted(() => vi.fn());
 
-vi.mock("@repo/integrations/repo-auth", async (original) => ({
-	...(await original<typeof import("@repo/integrations/repo-auth")>()),
-	resolveLegacyCodeIndexCredential: legacyCredential,
-}));
+vi.mock("@repo/integrations/repo-auth", async (original) => {
+	const actual =
+		await original<typeof import("@repo/integrations/repo-auth")>();
+	rowToken.mockImplementation(actual.resolveFreshRepoTokenForRow);
+	return {
+		...actual,
+		resolveLegacyCodeIndexCredential: legacyCredential,
+		resolveFreshRepoTokenForRow: rowToken,
+	};
+});
 
 // `workflow.start` resolves to a WorkflowHandle; the Job Hub row records
 // its firstExecutionRunId.
@@ -180,6 +187,28 @@ describe("startCodeIndexingForProject", () => {
 		expect(result.started).toBe(1);
 		expect(mockStart).toHaveBeenCalledTimes(1);
 		expect(mockStart.mock.calls[0][1].args[0].integrationId).toBe("b");
+	});
+
+	it("starts a Bitbucket repository like any other provider", async () => {
+		rowToken.mockResolvedValueOnce({
+			token: "bb-token",
+			username: "dev@example.com",
+		});
+		mockGetProjectReposForCodeSearch.mockResolvedValue([
+			repo("bb", {
+				provider: "BITBUCKET",
+				repositoryUrl: "https://bitbucket.org/example-ws/bb",
+			}),
+		]);
+		const { startCodeIndexingForProject } = await load();
+		const result = await startCodeIndexingForProject(baseOpts);
+		expect(result.started).toBe(1);
+		expect(result.skipped).toEqual([]);
+		expect(mockStart.mock.calls[0][1].args[0]).toMatchObject({
+			integrationId: "bb",
+			provider: "BITBUCKET",
+			repositoryUrl: "https://bitbucket.org/example-ws/bb",
+		});
 	});
 
 	it("skips a repo with no usable token instead of failing", async () => {

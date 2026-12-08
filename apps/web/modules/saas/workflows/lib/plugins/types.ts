@@ -182,6 +182,11 @@ export interface IntegrationAction {
 	stepFunction?: string;
 	/** Import path for step function (relative to steps/) */
 	stepImportPath?: string;
+	/**
+	 * Kept registered so saved workflows still open and run, but never
+	 * offered for new steps (e.g. the provider retired the API).
+	 */
+	hidden?: boolean;
 }
 
 /**

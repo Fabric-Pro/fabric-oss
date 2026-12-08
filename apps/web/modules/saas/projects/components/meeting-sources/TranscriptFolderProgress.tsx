@@ -31,8 +31,8 @@ function describeImport(folder: TranscriptFolderRow): string {
 
 function describeUncopied(folder: TranscriptFolderRow): string {
 	return folder.counts.uncopied === 1
-		? `${folder.name}: 1 file could not be copied. Reconnect the folder to try it again.`
-		: `${folder.name}: ${folder.counts.uncopied} files could not be copied. Reconnect the folder to try them again.`;
+		? `${folder.name}: 1 file could not be imported. Reconnect the folder to try it again.`
+		: `${folder.name}: ${folder.counts.uncopied} files could not be imported. Reconnect the folder to try them again.`;
 }
 
 export function TranscriptFolderProgress({
@@ -112,7 +112,7 @@ export function TranscriptFolderProgress({
 						className="mt-0.5 size-4 shrink-0 animate-spin"
 					/>
 					<span>
-						Importing from OneDrive.{" "}
+						Importing from transcript folders.{" "}
 						{importing.map(describeImport).join("; ")}.
 					</span>
 				</output>

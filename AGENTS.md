@@ -149,6 +149,12 @@ handlers, normally use `recordAuditFromRequest`; use `recordAuditTx` when the
 audit row and business mutation must commit atomically. Do not duplicate generic
 error auditing already handled by the outer error middleware.
 
+An error response names whose problem it is: 500 only for a Fabric defect;
+an external service refusing Fabric's credential is organization
+configuration, answered as 412 with the service and where to fix it, never a
+500 or a forwarded 401/403. See
+[error classification](fabric/standards/backend/api.md#classifying-errors-defect-caller-or-configuration).
+
 Authorization checks belong at the server boundary and must be repeated in
 background activities when the activity independently loads tenant data. Never
 trust a client-provided `organizationId`, role, ownership field, or API scope
@@ -238,7 +244,11 @@ When adding, renaming, removing, or feature-gating navigation, tabs, settings,
 or covered page components, update the
 [Get Started registry](apps/web/modules/saas/get-started/lib/get-started-registry.ts),
 [tour steps](apps/web/modules/saas/get-started/lib/tour-steps.ts), anchors, and
-translation copy together. Run its drift test.
+translation copy together. Run its drift test. Search Fabric reads the same
+registry, the project settings sections' `keywords` and the server's
+`SEARCHABLE_TABS`; run the
+[search coverage test](apps/web/modules/saas/shared/components/global-search/__tests__/search-coverage.test.ts)
+too.
 
 ## Testing and validation
 

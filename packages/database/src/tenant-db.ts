@@ -197,6 +197,7 @@ const USER_OWNED_TABLES = new Set([
 	"TestCase", // Test cases (authored) - tenant XOR + projectId, mirrors ProjectContext
 	"TestPlan", // Test plans (Fabric-local) - tenant XOR + projectId
 	"TestCaseDraftJob", // AI test-case drafting runs - tenant XOR + projectId
+	"PrototypeRun", // Generate-prototype runs (Fizzy #2611) - org + projectId
 	"TestPipelineRun", // Ingested CI/pipeline runs - tenant XOR + projectId
 	"TestFinding", // Distinct CI failures tracked across runs - tenant XOR + projectId
 	"TestAgenticRun", // Fabric-orchestrated browser test runs - tenant XOR + projectId
@@ -480,6 +481,7 @@ const PROJECT_SCOPED_TABLES: Record<string, string> = {
 	TestCase: "projectId",
 	TestPlan: "projectId",
 	TestCaseDraftJob: "projectId",
+	PrototypeRun: "projectId",
 	TestPipelineRun: "projectId",
 	TestFinding: "projectId",
 	TestAgenticRun: "projectId",
@@ -565,6 +567,10 @@ const PARENT_SCOPED_TABLES: Record<
 		relation: "project",
 		projectPath: "projectId",
 	},
+	// Work item categories: a project's catalog and its values, with no
+	// tenant columns of their own (RLS: project_scoped).
+	StoryCategory: { relation: "project", projectPath: "projectId" },
+	StoryCategoryValue: { relation: "project", projectPath: "projectId" },
 	PendingBacklogProposalDuplicateResolution: {
 		relation: "proposal",
 		projectPath: "proposal.projectId",

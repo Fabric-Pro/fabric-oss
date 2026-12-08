@@ -118,6 +118,7 @@
 			"!zod/index.ts",
 			"!**/a2ui-core.generated.js",
 			"!**/kit.generated.js",
+			"!**/prototype-kit.generated.ts",
 			"!tailwind-animate.css",
 			"!!**/globals.css",
 			"!**/package.json",

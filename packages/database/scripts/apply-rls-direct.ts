@@ -514,6 +514,9 @@ async function applyRLS() {
 			// AI drafting runs: carries the same denormalized tenant columns as
 			// test_case, so the same policy applies.
 			{ name: "test_case_draft_job", policy: "user_owned" },
+			// Generate-prototype runs (Fizzy #2611): same denormalized tenant
+			// columns, organizationId always set.
+			{ name: "prototype_run", policy: "user_owned" },
 			// Pipeline-result ingestion. Both are top-level tenant
 			// tables carrying the same denormalized organizationId/userId columns
 			// as test_case, so the same user_owned policy applies. The per-case
@@ -691,6 +694,11 @@ async function applyRLS() {
 				name: "story_priority_change",
 				policy: "project_scoped",
 			},
+			// Work item category catalog (e.g. Area) and its values. Both carry
+			// projectId and no tenant columns of their own, so they inherit the
+			// parent project's tenancy like story_priority_change.
+			{ name: "story_category", policy: "project_scoped" },
+			{ name: "story_category_value", policy: "project_scoped" },
 			// Recurring-error scan bookkeeping. Carries projectId but no tenant
 			// columns of its own — inherits the parent project's tenancy.
 			{

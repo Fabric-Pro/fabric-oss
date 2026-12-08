@@ -79,7 +79,13 @@ services:
       retries: 3
 
   qdrant:
-    image: qdrant/qdrant:latest
+    # Pinned: Qdrant upgrades stored data one minor version at a time. If the
+    # qdrant_storage volume was last used by a version older than 1.19, or you
+    # cannot tell, step it through each minor in between or reset it: run
+    # `docker compose -p <project> down`, then
+    # `docker volume rm <project>_qdrant_storage`, with the project name you
+    # started Compose with (the folder name by default), and re-index.
+    image: qdrant/qdrant:v1.20.3
     container_name: fabric-qdrant
     ports:
       - "6333:6333"  # REST API

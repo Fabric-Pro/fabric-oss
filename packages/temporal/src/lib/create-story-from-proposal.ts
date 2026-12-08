@@ -1155,6 +1155,8 @@ export interface DraftBodyByKindParams {
 	/** Source content to (re)format into `kind`'s structure. */
 	description?: string;
 	acceptanceCriteria?: string;
+	/** Extra source context for the drafting prompt (e.g. investigation findings). */
+	additionalContext?: string;
 	explicitPromptId?: string;
 	explicitPromptVersionId?: string;
 	/**
@@ -1347,6 +1349,9 @@ export async function draftBodyByKind(
 		storyKind: params.kind,
 		projectContext,
 		ragContext: ragResult ?? undefined,
+		...(params.additionalContext
+			? { additionalContext: params.additionalContext }
+			: {}),
 		userId: params.userId,
 		organizationId: orgId,
 		projectId: params.projectId,

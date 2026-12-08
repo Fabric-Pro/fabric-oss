@@ -71,6 +71,7 @@ import {
 	type GenerationRunStartOutcome,
 	getProjectRagSettings,
 	hasProjectAccess,
+	isFeatureEnabled,
 	listEmbeddedDocumentsForSweep,
 	markDocumentGenerationFailed,
 	markDocumentGenerationRunning,
@@ -96,6 +97,7 @@ import {
 	type RetrievedContext,
 	reembedProjectDocument,
 	SUMMARY_CONTEXT_TYPE,
+	searchDesignSystemCode,
 	selectProjectContexts,
 } from "@repo/rag";
 import {
@@ -117,6 +119,7 @@ import { completedSections } from "@repo/utils/proposal-artifact/live-sections";
 import { preserveVisualMarkers } from "@repo/utils/proposal-artifact/visual-identity";
 import { normalizeQuoteArtifacts } from "@repo/utils/quote-artifacts";
 import { emitDocumentChange } from "@repo/utils/realtime-emit";
+import { fenceUntrusted } from "@repo/utils/untrusted-fence";
 import { ApplicationFailure, Context, heartbeat } from "@temporalio/activity";
 import {
 	retrieveCompanyContextEntries,
@@ -344,6 +347,41 @@ function describeRetrievedContext(
 		title,
 		sourceName: null,
 	};
+}
+
+/**
+ * The style material a DESIGN_SYSTEM document is written from (Fizzy #2611):
+ * targeted code-index excerpts of theme, token, CSS-variable, Tailwind and font
+ * files, fenced as untrusted repository code. Only while the prototype sandbox
+ * is on for the organization; every other document type, and DESIGN_SYSTEM
+ * with the flag off, retrieves exactly what it did before.
+ */
+async function designSystemCodeContexts(input: {
+	documentType: string;
+	projectId: string;
+	userId: string;
+	organizationId?: string;
+}): Promise<SourcedContext[]> {
+	if (
+		input.documentType !== "DESIGN_SYSTEM" ||
+		!input.organizationId ||
+		!(await isFeatureEnabled("PROTOTYPE_SANDBOX", input.organizationId))
+	) {
+		return [];
+	}
+	const excerpts = await searchDesignSystemCode({
+		projectId: input.projectId,
+		userId: input.userId,
+		organizationId: input.organizationId,
+	});
+	return excerpts.map((excerpt) => ({
+		text: fenceUntrusted(
+			"repository_code",
+			{ path: excerpt.filePath.replace(/"/g, "") },
+			excerpt.content,
+		),
+		describe: () => ({ ...OTHER_SOURCE, title: excerpt.filePath }),
+	}));
 }
 
 /**
@@ -734,6 +772,15 @@ async function retrieveProjectContextEntries(
 				describe: () => describeRetrievedContext(c, bundleIds),
 			};
 		});
+
+		sourcedContents.push(
+			...(await designSystemCodeContexts({
+				documentType,
+				projectId,
+				userId,
+				organizationId,
+			})),
+		);
 
 		const repoOverview = await listCodebaseOverviewForSpec(
 			projectId,

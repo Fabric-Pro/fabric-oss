@@ -1,0 +1,3 @@
+-- AlterEnum
+ALTER TYPE "FunctionTag" ADD VALUE 'DEVOPS_ENGINEER';
+ALTER TYPE "FunctionTag" ADD VALUE 'OTHER';

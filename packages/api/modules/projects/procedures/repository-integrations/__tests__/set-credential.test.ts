@@ -288,4 +288,98 @@ describe("setRepoIntegrationCredentialProcedure", () => {
 			expect.objectContaining({ data: { credentialId: null } }),
 		);
 	});
+
+	describe("Bitbucket", () => {
+		const bitbucketRow = {
+			...baseRow,
+			provider: "BITBUCKET",
+			authMethod: "PAT",
+			repositoryUrl: "https://bitbucket.org/example-ws/billing",
+			repositoryOwner: "example-ws",
+			repositoryName: "billing",
+			configuredByUserId: "user-1",
+			credentialId: null,
+			encryptedPat: null,
+			encryptedAccessToken: null,
+		};
+
+		it("binds a saved email and API token after it reads the repository", async () => {
+			mockGetProjectRepoIntegration.mockResolvedValue({
+				...bitbucketRow,
+			});
+			mockResolveCredential.mockResolvedValue({
+				ok: true,
+				value: {
+					token: "bb-token",
+					username: "dev@example.com",
+					credential: { kind: "BASIC" },
+				},
+			});
+			const handler = await loadHandler();
+			await handler({
+				projectId: "p1",
+				integrationId: "int-1",
+				credentialId: "cred-bb",
+			});
+
+			expect(mockResolveCredential).toHaveBeenCalledWith(
+				expect.objectContaining({
+					requirement: {
+						provider: "BITBUCKET",
+						kinds: ["BASIC"],
+						origin: "https://bitbucket.org",
+					},
+				}),
+			);
+			expect(mockVerifyRepositoryAccess).toHaveBeenCalledWith(
+				expect.objectContaining({
+					provider: "BITBUCKET",
+					email: "dev@example.com",
+					owner: "example-ws",
+					repo: "billing",
+				}),
+			);
+			expect(mockUpdate).toHaveBeenCalledWith(
+				expect.objectContaining({
+					data: expect.objectContaining({
+						credentialId: "cred-bb",
+						status: "ACTIVE",
+					}),
+				}),
+			);
+		});
+
+		it("returns to the connection of the person who connected it", async () => {
+			mockGetProjectRepoIntegration.mockResolvedValue({
+				...bitbucketRow,
+				credentialId: "cred-bb",
+			});
+			const handler = await loadHandler();
+			await handler({
+				projectId: "p1",
+				integrationId: "int-1",
+				credentialId: null,
+			});
+			expect(mockUpdate).toHaveBeenCalledWith(
+				expect.objectContaining({ data: { credentialId: null } }),
+			);
+		});
+
+		it("refuses to clear when no one's connection is left to return to", async () => {
+			mockGetProjectRepoIntegration.mockResolvedValue({
+				...bitbucketRow,
+				configuredByUserId: null,
+				credentialId: "cred-bb",
+			});
+			const handler = await loadHandler();
+			await expect(
+				handler({
+					projectId: "p1",
+					integrationId: "int-1",
+					credentialId: null,
+				}),
+			).rejects.toMatchObject({ code: "BAD_REQUEST" });
+			expect(mockUpdate).not.toHaveBeenCalled();
+		});
+	});
 });

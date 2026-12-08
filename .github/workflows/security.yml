@@ -316,7 +316,7 @@ jobs:
       # reviewed change, not as a side effect of a wrapper bump.
       - name: TruffleHog — verified secrets
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
-        uses: trufflesecurity/trufflehog@31ce31ee1abbcc7dc8eee5764c17121c3044c8b2 # v3.99.7
+        uses: trufflesecurity/trufflehog@4ef51f69ca6347aaa76a5e64a87eac9c0c909f71 # v3.100.1
         with:
           # GHCR Docker tag for the scanner binary — note the missing `v`
           # prefix. TruffleHog's git tags carry one (v3.95.8) but the published

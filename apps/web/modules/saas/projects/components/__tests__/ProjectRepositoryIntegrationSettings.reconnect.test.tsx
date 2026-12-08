@@ -8,6 +8,8 @@ const githubStatusFn = vi.fn();
 const gitlabStatusFn = vi.fn();
 const githubStartFn = vi.fn();
 const updateDescriptionFn = vi.fn();
+const reconnectBitbucketFn = vi.fn();
+const bitbucketListReposFn = vi.fn();
 
 vi.mock("@saas/shared/components/FeatureFlagProvider", () => ({
 	useFeatureFlag: () => false,
@@ -21,9 +23,14 @@ vi.mock("@shared/lib/orpc-client", () => ({
 				updateBranch: vi.fn().mockResolvedValue({}),
 				updateDescription: (...a: unknown[]) =>
 					updateDescriptionFn(...a),
+				reconnectBitbucket: (...a: unknown[]) =>
+					reconnectBitbucketFn(...a),
 			},
 			github: {
 				listRepos: vi.fn().mockResolvedValue({ configured: false }),
+			},
+			bitbucket: {
+				listRepos: (...a: unknown[]) => bitbucketListReposFn(...a),
 			},
 			ragSettings: { update: vi.fn().mockResolvedValue({}) },
 		},
@@ -336,4 +343,233 @@ describe("ProjectRepositoryIntegrationSettings — Reconnect preserves config", 
 			);
 		});
 	});
+
+	it("words the Bitbucket hint for saved credentials and rows no longer rechecked", async () => {
+		const bitbucketRow = (id: string, extra: Record<string, unknown>) => ({
+			id,
+			provider: "BITBUCKET",
+			authMethod: "PAT",
+			repositoryOwner: "example-ws",
+			repositoryName: id,
+			defaultBranch: "main",
+			...extra,
+		});
+		listFn.mockResolvedValue({
+			integrations: [
+				bitbucketRow("expired", { status: "TOKEN_EXPIRED" }),
+				bitbucketRow("saved", {
+					status: "TOKEN_EXPIRED",
+					credentialId: "cred-1",
+				}),
+				bitbucketRow("no-access", { status: "REPO_UNAVAILABLE" }),
+			],
+		});
+		renderSettings();
+
+		expect(
+			await screen.findByText(/example-ws\/expired/),
+		).toBeInTheDocument();
+		expect(
+			screen.getAllByText(
+				/The person who connected this repository needs to update/i,
+			),
+		).toHaveLength(2);
+		expect(
+			screen.getAllByText(
+				/Update or replace the saved Bitbucket credential/i,
+			),
+		).toHaveLength(1);
+		expect(
+			screen.getAllByText(/Fabric checks again within 30 minutes/i),
+		).toHaveLength(2);
+	});
+
+	it("shows the Bitbucket hint and Reconnect only on non-Active Bitbucket rows", async () => {
+		listFn.mockResolvedValue({
+			integrations: [
+				{
+					id: "int-bb-err",
+					provider: "BITBUCKET",
+					authMethod: "PAT",
+					repositoryOwner: "example-ws",
+					repositoryName: "broken-repo",
+					defaultBranch: "main",
+					status: "ERROR",
+				},
+				{
+					id: "int-bb-ok",
+					provider: "BITBUCKET",
+					authMethod: "PAT",
+					repositoryOwner: "example-ws",
+					repositoryName: "healthy-repo",
+					defaultBranch: "main",
+					status: "ACTIVE",
+				},
+			],
+		});
+
+		const user = userEvent.setup();
+		renderSettings();
+
+		expect(
+			await screen.findByText(/example-ws\/broken-repo/),
+		).toBeInTheDocument();
+		expect(
+			screen.getAllByText(
+				/The person who connected this repository needs to update/i,
+			),
+		).toHaveLength(1);
+
+		const menuTriggers = screen.getAllByRole("button", {
+			name: /manage example-ws\//i,
+		});
+		// First row (ERROR) has Reconnect
+		await user.click(menuTriggers[0]);
+		expect(
+			await screen.findByRole("menuitem", { name: /^reconnect$/i }),
+		).toBeInTheDocument();
+		await user.keyboard("{Escape}");
+
+		// Second row (ACTIVE) does not have Reconnect
+		await user.click(menuTriggers[1]);
+		expect(
+			screen.queryByRole("menuitem", { name: /^reconnect$/i }),
+		).not.toBeInTheDocument();
+	});
+
+	it("reconnects a Bitbucket repository with the caller's connection and shows a refusal", async () => {
+		listFn.mockResolvedValue({
+			integrations: [
+				{
+					id: "int-bb-err",
+					provider: "BITBUCKET",
+					authMethod: "PAT",
+					repositoryOwner: "example-ws",
+					repositoryName: "broken-repo",
+					defaultBranch: "main",
+					status: "TOKEN_EXPIRED",
+				},
+			],
+		});
+		reconnectBitbucketFn
+			.mockRejectedValueOnce(
+				new Error(
+					"Your Bitbucket connection can't read this repository.",
+				),
+			)
+			.mockResolvedValueOnce({
+				integration: { id: "int-bb-err", status: "ACTIVE" },
+			});
+		const user = userEvent.setup();
+		renderSettings();
+
+		await user.click(
+			await screen.findByRole("button", {
+				name: /manage example-ws\/broken-repo/i,
+			}),
+		);
+		await user.click(
+			await screen.findByRole("menuitem", { name: /^reconnect$/i }),
+		);
+		expect(
+			await screen.findByText(/will use the Bitbucket connection/i),
+		).toBeInTheDocument();
+		expect(
+			screen.queryByText(/stops using its chosen saved credential/i),
+		).not.toBeInTheDocument();
+		const confirm = screen.getByRole("button", {
+			name: /use bitbucket connection/i,
+		});
+
+		await user.click(confirm);
+		expect(await screen.findByRole("alert")).toHaveTextContent(
+			"can't read this repository",
+		);
+		await user.click(confirm);
+		await waitFor(() =>
+			expect(
+				screen.queryByText(/will use the Bitbucket connection/i),
+			).not.toBeInTheDocument(),
+		);
+		expect(reconnectBitbucketFn).toHaveBeenCalledTimes(2);
+		expect(reconnectBitbucketFn).toHaveBeenLastCalledWith({
+			projectId: "proj-1",
+			integrationId: "int-bb-err",
+		});
+	});
+
+	it("offers Reconnect on a working repository with a saved credential and warns it is dropped", async () => {
+		listFn.mockResolvedValue({
+			integrations: [
+				{
+					id: "int-bb-saved",
+					provider: "BITBUCKET",
+					authMethod: "PAT",
+					repositoryOwner: "example-ws",
+					repositoryName: "saved-repo",
+					defaultBranch: "main",
+					status: "ACTIVE",
+					credentialId: "cred-1",
+				},
+			],
+		});
+		const user = userEvent.setup();
+		renderSettings();
+
+		await user.click(
+			await screen.findByRole("button", {
+				name: /manage example-ws\/saved-repo/i,
+			}),
+		);
+		await user.click(
+			await screen.findByRole("menuitem", { name: /^reconnect$/i }),
+		);
+		expect(
+			await screen.findByText(/stops using its chosen saved credential/i),
+		).toBeInTheDocument();
+		expect(
+			screen.queryByText(/Fabric checks again within 30 minutes/i),
+		).not.toBeInTheDocument();
+	});
+
+	it.each([
+		"https://bitbucket.org/example-ws/billing",
+		"https://bitbucket.org/example-ws/billing.git",
+		"https://bitbucket.org/example-ws/billing/src/main/src/?at=main#lines-2",
+		"git@bitbucket.org:example-ws/billing.git",
+	])(
+		"opens the Bitbucket picker filtered to the pasted repository: %s",
+		async (url) => {
+			bitbucketListReposFn.mockResolvedValue({
+				repos: [
+					{
+						workspace: "example-ws",
+						slug: "billing",
+						name: "Billing",
+						fullName: "example-ws/billing",
+						isPrivate: true,
+						mainBranch: "main",
+						url: "https://bitbucket.org/example-ws/billing",
+					},
+				],
+			});
+			const user = userEvent.setup();
+			renderSettings();
+
+			await user.click(
+				await screen.findByRole("button", { name: /add repository/i }),
+			);
+			await user.type(
+				await screen.findByPlaceholderText(
+					"https://github.com/org/repo",
+				),
+				url,
+			);
+			await user.click(screen.getByRole("button", { name: "Add" }));
+			expect(await screen.findByText("Billing")).toBeInTheDocument();
+			expect(
+				screen.getByPlaceholderText("Filter repositories..."),
+			).toHaveValue("example-ws/billing");
+		},
+	);
 });

@@ -62,6 +62,11 @@ export interface FrameShellHeaderProps {
 	 * header never promises buttons that will not work.
 	 */
 	interactive: boolean;
+	/**
+	 * Set for a prototype: what every viewer is told about it. Always shown,
+	 * never dismissable.
+	 */
+	prototypeDisclaimer?: string;
 	/** Where a slideshow is, when it is one with slides to move between. */
 	slide: { index: number; total: number } | null;
 	showCode: boolean;
@@ -416,6 +421,18 @@ export function FrameShellHeader(props: FrameShellHeaderProps) {
 			)}
 		>
 			{panel ? <PanelHeader {...props} /> : <PageHeader {...props} />}
+			{props.prototypeDisclaimer ? (
+				<p
+					data-testid="prototype-disclaimer"
+					className={cn(
+						"flex flex-wrap items-center gap-2 text-sm text-muted-foreground",
+						panel ? "mt-2" : "mt-4",
+					)}
+				>
+					<Badge variant="warning">Prototype</Badge>
+					{props.prototypeDisclaimer}
+				</p>
+			) : null}
 		</div>
 	);
 }

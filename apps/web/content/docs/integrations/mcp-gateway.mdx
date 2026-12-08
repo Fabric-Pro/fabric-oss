@@ -937,6 +937,8 @@ These give the AI direct access to your Fabric data — no extra setup needed:
 | `fabric_share_frame` | Change who can open a page you own. `scope` is required: `PUBLIC` (a link anyone can open, only where the organization allows public links), `WORKSPACE_AND_EMAILS`, `EMAILS_ONLY` or `PRIVATE`. Asks the person in chat first (`frames:write`) |
 | `fabric_edit_frame_block` | Edit part of a page block: read an outline, read the needed source window, then submit literal replacements with expectedUpdatedAt |
 | `fabric_update_frame` | Add, remove or reorder blocks, or rewrite a page you created; with no `frameId` it changes the Workspace the user has open. Asks the person in chat first when it sets `runtimeTools` |
+| `fabric_generate_prototype` | Start generating a clickable prototype page of a feature in the background, where prototypes are enabled for the organization. `acknowledgeStyleDisclosure` is required: when the project's style comes from its design document or its code, `true` allows that material to be sent to the organization's AI model (`frames:write`) |
+| `fabric_get_prototype_run` | Read a prototype run's status and, once it succeeded, the page's `frameId` (`frames:read`) |
 | `fabric_list_workflows` | List your automation workflows, optionally only the scheduled ones |
 | `fabric_get_workflow` | Get workflow details: schedule, project, nodes, edges and the latest run |
 | `fabric_list_workflow_runs` | List a workflow's recent runs, with the page each one published |

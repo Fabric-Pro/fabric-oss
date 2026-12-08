@@ -17,6 +17,10 @@
 import { ORPCError } from "@orpc/client";
 import { getLockedAttachmentRulesClause } from "@repo/agent-prompts";
 import {
+	extractProposalInvestigation,
+	formatInvestigationForDrafting,
+} from "@repo/agent-types";
+import {
 	AIProviderNotConfiguredError,
 	generateObject,
 	getAIModelWithMetadata,
@@ -260,7 +264,23 @@ export const reevaluateBugProcedure = tenantProtectedProcedure
 		const liveResult =
 			liveSettled.status === "fulfilled" ? liveSettled.value : null;
 
-		const connectedContext = [ragResult ?? "", liveResult ?? ""]
+		// What the item's pre-investigation already established (code, rules,
+		// documents), so the re-evaluation builds on it.
+		const preInvestigation = extractProposalInvestigation(
+			(story as { preInvestigation?: unknown }).preInvestigation,
+		);
+		const preInvestigationContext =
+			preInvestigation?.changes[0] && preInvestigation.status !== "failed"
+				? formatInvestigationForDrafting(
+						preInvestigation,
+						preInvestigation.changes[0],
+					)
+				: "";
+		const connectedContext = [
+			preInvestigationContext,
+			ragResult ?? "",
+			liveResult ?? "",
+		]
 			.filter(Boolean)
 			.join("\n\n");
 

@@ -33,6 +33,11 @@ export const PROJECT_FEATURE_LIST_INPUT_SCHEMA = {
 			description:
 				"Include closed items, which the roadmap hides until 'Show hidden' is on (default false). Declined items are never listed.",
 		},
+		missingCategory: {
+			type: "string",
+			description:
+				"A category key (e.g. 'area', from fabric_list_categories): only items with no value in that category.",
+		},
 		sort: {
 			type: "string",
 			enum: ["identifier", "updated"],

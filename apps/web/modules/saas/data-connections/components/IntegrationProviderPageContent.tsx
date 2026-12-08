@@ -11,7 +11,7 @@ import { useOrganizationContext } from "@saas/organizations/hooks/use-organizati
 import { useMonitoringFeatureFlag } from "@saas/shared/lib/use-monitoring-feature-flag";
 import { IntegrationBrandIcon } from "@saas/workflows/components/integrations/IntegrationBrandIcon";
 import { IntegrationSharingControls } from "@saas/workflows/components/integrations/IntegrationSharingControls";
-import { getIntegration } from "@saas/workflows/lib/plugins";
+import { getIntegration, getVisibleActions } from "@saas/workflows/lib/plugins";
 import { orpcClient } from "@shared/lib/orpc-client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge } from "@ui/components/badge";
@@ -49,6 +49,10 @@ import {
 	getProviderMetadata,
 } from "../lib/providers";
 import { ConnectionModeBadge } from "./ConnectionModeBadge";
+import {
+	DropboxConnectionCard,
+	DropboxHowToCard,
+} from "./DropboxConnectionCard";
 import { GitLabRepositoryLinksCard } from "./GitLabRepositoryLinksCard";
 import {
 	type GitLabTransport,
@@ -70,6 +74,7 @@ export function IntegrationProviderPageContent({
 	const metadata = getProviderMetadata(provider);
 	const actionProvider = mapDataConnectionProviderToActionProvider(provider);
 	const actionPlugin = actionProvider ? getIntegration(actionProvider) : null;
+	const visibleActions = actionPlugin ? getVisibleActions(actionPlugin) : [];
 
 	const { data: actionIntegrations, isLoading: isLoadingActions } = useQuery({
 		queryKey: ["workflow-integrations", organizationId],
@@ -100,6 +105,10 @@ export function IntegrationProviderPageContent({
 	const [incidentDrawerOpen, setIncidentDrawerOpen] = useState(false);
 
 	const queryClient = useQueryClient();
+
+	// Dropbox has no runtime actions: its page is the person's own Dropbox
+	// connection for project document folders (`DropboxConnectionCard`).
+	const isDropbox = provider === "DROPBOX";
 
 	// GitLab-specific: fetch transport-mode probe data (only when provider is GITLAB)
 	const isGitLab = provider === "GITLAB";
@@ -285,9 +294,11 @@ export function IntegrationProviderPageContent({
 							<h2 className="text-2xl font-semibold tracking-tight">
 								{metadata.name}
 							</h2>
-							<ConnectionModeBadge
-								mode={metadata.connectionMode}
-							/>
+							{isDropbox ? null : (
+								<ConnectionModeBadge
+									mode={metadata.connectionMode}
+								/>
+							)}
 							{isGitLab && hasActionConnection ? (
 								<GitLabTransportBadge
 									transport={gitlabTransport}
@@ -353,14 +364,14 @@ export function IntegrationProviderPageContent({
 							</button>
 						) : null}
 						<div className="flex flex-wrap gap-2 text-xs text-muted-foreground">
-							{actionPlugin ? (
+							{visibleActions.length > 0 ? (
 								<>
 									<span className="rounded-full border px-3 py-1">
 										Runtime actions
 									</span>
 									<span className="rounded-full border px-3 py-1">
-										{actionPlugin.actions.length} available{" "}
-										{actionPlugin.actions.length === 1
+										{visibleActions.length} available{" "}
+										{visibleActions.length === 1
 											? "action"
 											: "actions"}
 									</span>
@@ -388,118 +399,129 @@ export function IntegrationProviderPageContent({
 							provider={actionProvider}
 						/>
 					) : null}
-					<Card>
-						<CardHeader>
-							<CardTitle>Connection Setup</CardTitle>
-							<CardDescription>
-								Configure live runtime actions for this
-								provider.
-							</CardDescription>
-						</CardHeader>
-						<CardContent className="space-y-4">
-							{gitlabReauthRequired && actionHref ? (
-								<div className="rounded-lg border border-destructive/40 bg-destructive/5 p-4">
-									<div className="flex items-start justify-between gap-4">
-										<div className="space-y-1">
-											<div className="flex items-center gap-2">
-												<AlertTriangleIcon className="h-4 w-4 text-destructive" />
-												<p className="text-sm font-medium text-destructive">
-													Reconnect required
+					{isDropbox ? (
+						<DropboxConnectionCard
+							organizationId={organizationId}
+							userRole={userRole}
+						/>
+					) : (
+						<Card>
+							<CardHeader>
+								<CardTitle>Connection Setup</CardTitle>
+								<CardDescription>
+									Configure live runtime actions for this
+									provider.
+								</CardDescription>
+							</CardHeader>
+							<CardContent className="space-y-4">
+								{gitlabReauthRequired && actionHref ? (
+									<div className="rounded-lg border border-destructive/40 bg-destructive/5 p-4">
+										<div className="flex items-start justify-between gap-4">
+											<div className="space-y-1">
+												<div className="flex items-center gap-2">
+													<AlertTriangleIcon className="h-4 w-4 text-destructive" />
+													<p className="text-sm font-medium text-destructive">
+														Reconnect required
+													</p>
+												</div>
+												<p className="text-sm text-muted-foreground">
+													Your stored GitLab
+													credential stopped working
+													(the refresh token expired
+													or was revoked). Reconnect
+													via OAuth to restore runtime
+													actions.
 												</p>
 											</div>
-											<p className="text-sm text-muted-foreground">
-												Your stored GitLab credential
-												stopped working (the refresh
-												token expired or was revoked).
-												Reconnect via OAuth to restore
-												runtime actions.
-											</p>
-										</div>
-										<Button variant="default" asChild>
-											<Link href={actionHref}>
-												Reconnect GitLab
-											</Link>
-										</Button>
-									</div>
-								</div>
-							) : null}
-							{actionPlugin ? (
-								<div className="rounded-lg border border-border/70 bg-muted/20 p-4">
-									<div className="flex items-start justify-between gap-4">
-										<div className="space-y-1">
-											<div className="flex items-center gap-2">
-												<WrenchIcon className="h-4 w-4 text-muted-foreground" />
-												<p className="text-sm font-medium">
-													Runtime actions
-												</p>
-											</div>
-											<p className="text-sm text-muted-foreground">
-												{hasActionConnection
-													? "This provider can already run live actions inside workflows and agent tools."
-													: "Set up runtime credentials if you want Fabric to call this provider live."}
-											</p>
-										</div>
-										{actionHref ? (
-											<Button
-												variant={
-													hasActionConnection
-														? "outline"
-														: "default"
-												}
-												asChild
-											>
+											<Button variant="default" asChild>
 												<Link href={actionHref}>
-													{hasActionConnection
-														? "Manage Actions"
-														: "Set Up Actions"}
+													Reconnect GitLab
 												</Link>
 											</Button>
-										) : null}
+										</div>
 									</div>
-								</div>
-							) : (
-								<div className="rounded-lg border border-border/70 bg-muted/20 p-4">
-									<div className="flex items-center gap-2">
-										<WrenchIcon className="h-4 w-4 text-muted-foreground" />
-										<p className="text-sm font-medium">
-											Actions setup not yet available
+								) : null}
+								{actionPlugin ? (
+									<div className="rounded-lg border border-border/70 bg-muted/20 p-4">
+										<div className="flex items-start justify-between gap-4">
+											<div className="space-y-1">
+												<div className="flex items-center gap-2">
+													<WrenchIcon className="h-4 w-4 text-muted-foreground" />
+													<p className="text-sm font-medium">
+														Runtime actions
+													</p>
+												</div>
+												<p className="text-sm text-muted-foreground">
+													{hasActionConnection
+														? "This provider can already run live actions inside workflows and agent tools."
+														: "Set up runtime credentials if you want Fabric to call this provider live."}
+												</p>
+											</div>
+											{actionHref ? (
+												<Button
+													variant={
+														hasActionConnection
+															? "outline"
+															: "default"
+													}
+													asChild
+												>
+													<Link href={actionHref}>
+														{hasActionConnection
+															? "Manage Actions"
+															: "Set Up Actions"}
+													</Link>
+												</Button>
+											) : null}
+										</div>
+									</div>
+								) : (
+									<div className="rounded-lg border border-border/70 bg-muted/20 p-4">
+										<div className="flex items-center gap-2">
+											<WrenchIcon className="h-4 w-4 text-muted-foreground" />
+											<p className="text-sm font-medium">
+												Actions setup not yet available
+											</p>
+										</div>
+										<p className="mt-1 text-sm text-muted-foreground">
+											Live runtime actions for this
+											provider are coming soon. Until
+											then, this provider can't be wired
+											into workflows, agent tools, or
+											PM-sync from Fabric.
 										</p>
 									</div>
-									<p className="mt-1 text-sm text-muted-foreground">
-										Live runtime actions for this provider
-										are coming soon. Until then, this
-										provider can't be wired into workflows,
-										agent tools, or PM-sync from Fabric.
-									</p>
-								</div>
-							)}
+								)}
 
-							{linkOrganizationId &&
-							connectionsLoaded &&
-							!connectionsFetching &&
-							!connections?.some(
-								(connection) =>
-									connection.provider === provider,
-							) ? (
-								<Button
-									type="button"
-									variant="outline"
-									loading={linkWorkflow.isPending}
-									onClick={() =>
-										linkWorkflow.mutate(linkOrganizationId)
-									}
-								>
-									Use for search and sync
-								</Button>
-							) : null}
+								{linkOrganizationId &&
+								connectionsLoaded &&
+								!connectionsFetching &&
+								!connections?.some(
+									(connection) =>
+										connection.provider === provider,
+								) ? (
+									<Button
+										type="button"
+										variant="outline"
+										loading={linkWorkflow.isPending}
+										onClick={() =>
+											linkWorkflow.mutate(
+												linkOrganizationId,
+											)
+										}
+									>
+										Use for search and sync
+									</Button>
+								) : null}
 
-							{isLoading ? (
-								<div className="rounded-lg border border-dashed p-6 text-sm text-muted-foreground">
-									Loading capability status...
-								</div>
-							) : null}
-						</CardContent>
-					</Card>
+								{isLoading ? (
+									<div className="rounded-lg border border-dashed p-6 text-sm text-muted-foreground">
+										Loading capability status...
+									</div>
+								) : null}
+							</CardContent>
+						</Card>
+					)}
 
 					{isGitLab ? (
 						<GitLabRepositoryLinksCard
@@ -507,7 +529,7 @@ export function IntegrationProviderPageContent({
 						/>
 					) : null}
 
-					{actionPlugin && actionPlugin.actions.length > 0 ? (
+					{visibleActions.length > 0 ? (
 						<Card>
 							<CardHeader>
 								<CardTitle>Available actions</CardTitle>
@@ -519,7 +541,7 @@ export function IntegrationProviderPageContent({
 							</CardHeader>
 							<CardContent>
 								<div className="grid gap-3 md:grid-cols-2">
-									{actionPlugin.actions.map((action) => (
+									{visibleActions.map((action) => (
 										<div
 											key={action.slug}
 											className="rounded-lg border p-4"
@@ -547,6 +569,9 @@ export function IntegrationProviderPageContent({
 				</div>
 
 				<div className="space-y-4">
+					{isDropbox ? (
+						<DropboxHowToCard organizationId={organizationId} />
+					) : null}
 					{actionPlugin ? (
 						<Card>
 							<CardHeader>

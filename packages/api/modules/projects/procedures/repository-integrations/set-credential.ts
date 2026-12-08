@@ -77,11 +77,25 @@ export const setRepoIntegrationCredentialProcedure = tenantProtectedProcedure
 		if (
 			integration.provider !== "GITHUB" &&
 			integration.provider !== "GITLAB" &&
-			integration.provider !== "AZURE_DEVOPS"
+			integration.provider !== "AZURE_DEVOPS" &&
+			integration.provider !== "BITBUCKET"
 		) {
 			throw new ORPCError("BAD_REQUEST", {
 				message:
-					"Only GitHub, GitLab and Azure DevOps repositories can run with a saved credential.",
+					"Only GitHub, GitLab, Azure DevOps and Bitbucket repositories can run with a saved credential.",
+			});
+		}
+
+		// Bitbucket stores no token: clearing returns it to the connection of
+		// the person who connected it, so there must be one.
+		if (
+			!input.credentialId &&
+			integration.provider === "BITBUCKET" &&
+			!integration.configuredByUserId
+		) {
+			throw new ORPCError("BAD_REQUEST", {
+				message:
+					"This repository has no Bitbucket connection to return to. Use Reconnect instead.",
 			});
 		}
 
@@ -90,6 +104,7 @@ export const setRepoIntegrationCredentialProcedure = tenantProtectedProcedure
 		// to: clearing the choice would leave it unable to read anything.
 		if (
 			!input.credentialId &&
+			integration.provider !== "BITBUCKET" &&
 			integration.credentialId &&
 			!integration.encryptedPat &&
 			!integration.encryptedAccessToken

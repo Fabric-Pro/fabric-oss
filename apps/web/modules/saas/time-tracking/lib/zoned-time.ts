@@ -160,6 +160,17 @@ export function wallClockInZone(
 	return { date, time };
 }
 
+/** An entry's `HH:MM – HH:MM` in its own zone, or `null` without both times. */
+export function entryTimeRange(entry: {
+	startAt: string | null;
+	stopAt: string | null;
+	timezone: string;
+}): string | null {
+	return entry.startAt && entry.stopAt
+		? `${wallClockInZone(entry.startAt, entry.timezone).time} – ${wallClockInZone(entry.stopAt, entry.timezone).time}`
+		: null;
+}
+
 /** Today's `YYYY-MM-DD` in `timeZone`. */
 export function todayInZone(timeZone: string, now: Date = new Date()): string {
 	return wallClockAt(now.getTime(), timeZone).date;

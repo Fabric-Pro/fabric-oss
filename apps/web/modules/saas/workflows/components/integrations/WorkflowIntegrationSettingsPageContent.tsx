@@ -54,6 +54,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
 	getAllIntegrations,
+	getVisibleActions,
 	type IntegrationFormField,
 	type IntegrationPlugin,
 	type IntegrationType,
@@ -144,7 +145,7 @@ const INTEGRATION_CATEGORIES: IntegrationCategory[] = [
 	{
 		id: "communication",
 		label: "Communication",
-		integrations: ["MICROSOFT_GRAPH", "SLACK", "INTERCOM", "RESEND"],
+		integrations: ["MICROSOFT_GRAPH", "SLACK", "RESEND"],
 	},
 	{
 		id: "productivity",
@@ -154,7 +155,7 @@ const INTEGRATION_CATEGORIES: IntegrationCategory[] = [
 	{
 		id: "support",
 		label: "Support",
-		integrations: ["ZENDESK", "FRONT", "FRESHSERVICE"],
+		integrations: ["FRONT", "FRESHSERVICE"],
 	},
 	{
 		id: "sales",
@@ -428,6 +429,10 @@ export function WorkflowIntegrationSettingsPageContent({
 		() =>
 			allIntegrations.find((plugin) => plugin.type === activeIntegration),
 		[activeIntegration, allIntegrations],
+	);
+	const visibleActions = useMemo(
+		() => (activePlugin ? getVisibleActions(activePlugin) : []),
+		[activePlugin],
 	);
 	const goToIntegration = (type: IntegrationType) => {
 		setActiveIntegration(type);
@@ -799,12 +804,14 @@ export function WorkflowIntegrationSettingsPageContent({
 							{activePlugin.description}
 						</p>
 						<div className="flex flex-wrap gap-2 text-xs text-muted-foreground">
-							<span className="rounded-full border px-3 py-1">
-								{activePlugin.actions.length} available{" "}
-								{activePlugin.actions.length === 1
-									? "action"
-									: "actions"}
-							</span>
+							{visibleActions.length > 0 ? (
+								<span className="rounded-full border px-3 py-1">
+									{visibleActions.length} available{" "}
+									{visibleActions.length === 1
+										? "action"
+										: "actions"}
+								</span>
+							) : null}
 							<span className="rounded-full border px-3 py-1">
 								{hasFormFields
 									? `${activePlugin.formFields.length} credential field${activePlugin.formFields.length === 1 ? "" : "s"}`
@@ -1106,19 +1113,19 @@ export function WorkflowIntegrationSettingsPageContent({
 						</CardContent>
 					</Card>
 
-					<Card>
-						<CardHeader>
-							<CardTitle>Available actions</CardTitle>
-							<CardDescription>
-								These are the operations Fabric can run through{" "}
-								{activePlugin.label} once this integration is
-								connected.
-							</CardDescription>
-						</CardHeader>
-						<CardContent>
-							{activePlugin.actions.length > 0 ? (
+					{visibleActions.length > 0 ? (
+						<Card>
+							<CardHeader>
+								<CardTitle>Available actions</CardTitle>
+								<CardDescription>
+									These are the operations Fabric can run
+									through {activePlugin.label} once this
+									integration is connected.
+								</CardDescription>
+							</CardHeader>
+							<CardContent>
 								<div className="grid gap-3 md:grid-cols-2">
-									{activePlugin.actions.map((action) => (
+									{visibleActions.map((action) => (
 										<div
 											key={action.slug}
 											className="rounded-lg border p-4"
@@ -1140,14 +1147,9 @@ export function WorkflowIntegrationSettingsPageContent({
 										</div>
 									))}
 								</div>
-							) : (
-								<p className="text-sm text-muted-foreground">
-									No runtime actions are registered for this
-									integration yet.
-								</p>
-							)}
-						</CardContent>
-					</Card>
+							</CardContent>
+						</Card>
+					) : null}
 				</div>
 
 				<div className="space-y-6">

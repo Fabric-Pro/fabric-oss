@@ -280,6 +280,120 @@ export async function listCodebaseOverviewForSpec(
 }
 
 /**
+ * Which repositories a caller's code search may read, or null when it may read
+ * none: the caller needs `REPOSITORY_READ`, the project must be in RAG code
+ * search mode (only that mode builds a code index, and the old vectors stay
+ * after a switch away), and any connected repository restricts the search to
+ * ACTIVE, included ones; only a project with none falls back to its legacy
+ * index (`repositoryIntegrationIds` undefined).
+ */
+async function codeSearchScope(
+	projectId: string,
+	userId: string,
+): Promise<{ repositoryIntegrationIds?: string[] } | null> {
+	if (!(await mayReadRepositoryCode(projectId, userId))) {
+		return null;
+	}
+	const ragSettings = await db.projectRagSettings.findUnique({
+		where: { projectId },
+		select: { codeSearchMode: true },
+	});
+	if (ragSettings?.codeSearchMode !== "RAG") {
+		return null;
+	}
+	const integrations = await db.projectRepositoryIntegration.findMany({
+		where: { projectId, status: { not: "DISCONNECTED" } },
+		select: { id: true, status: true, includedInCodeSearch: true },
+	});
+	if (integrations.length === 0) {
+		return {};
+	}
+	const repositoryIntegrationIds = integrations
+		.filter(
+			(r) => r.status === "ACTIVE" && r.includedInCodeSearch !== false,
+		)
+		.map((r) => r.id);
+	return repositoryIntegrationIds.length > 0
+		? { repositoryIntegrationIds }
+		: null;
+}
+
+/**
+ * What a DESIGN_SYSTEM document is written from when the code index can show
+ * it (Fizzy #2611): theme and token files, CSS custom properties, the Tailwind
+ * configuration and font declarations.
+ */
+const DESIGN_SYSTEM_CODE_QUERIES = [
+	"theme design tokens colors palette primary secondary",
+	"CSS custom properties :root variables --color --background --foreground",
+	"tailwind config theme extend colors fontFamily",
+	"font-family typography font stack",
+] as const;
+const DESIGN_SYSTEM_HITS_PER_QUERY = 4;
+const MAX_DESIGN_SYSTEM_CODE_HITS = 8;
+const MAX_DESIGN_SYSTEM_HIT_CHARS = 3_000;
+
+export interface DesignSystemCodeExcerpt {
+	filePath: string;
+	content: string;
+	repositoryIntegrationId: string | null;
+}
+
+/**
+ * Bounded code-index excerpts for a DESIGN_SYSTEM document, under the same
+ * scope as spec retrieval. Distinct files only, each excerpt capped.
+ * Best-effort: `[]` on any failure, so the document still generates from its
+ * other context.
+ */
+export async function searchDesignSystemCode(params: {
+	projectId: string;
+	userId: string;
+	organizationId?: string;
+}): Promise<DesignSystemCodeExcerpt[]> {
+	try {
+		const scope = await codeSearchScope(params.projectId, params.userId);
+		if (!scope) {
+			return [];
+		}
+		const results = await Promise.all(
+			DESIGN_SYSTEM_CODE_QUERIES.map((query) =>
+				searchProjectCodeIndex({
+					projectId: params.projectId,
+					query,
+					userId: params.userId,
+					organizationId: params.organizationId,
+					limit: DESIGN_SYSTEM_HITS_PER_QUERY,
+					repositoryIntegrationIds: scope.repositoryIntegrationIds,
+				}),
+			),
+		);
+		const seen = new Set<string>();
+		const excerpts: DesignSystemCodeExcerpt[] = [];
+		for (const hit of results.flat()) {
+			if (excerpts.length >= MAX_DESIGN_SYSTEM_CODE_HITS) {
+				break;
+			}
+			const key = `${hit.repositoryIntegrationId ?? "legacy"}:${hit.filePath}`;
+			if (seen.has(key)) {
+				continue;
+			}
+			seen.add(key);
+			excerpts.push({
+				filePath: hit.filePath,
+				content: hit.content.slice(0, MAX_DESIGN_SYSTEM_HIT_CHARS),
+				repositoryIntegrationId: hit.repositoryIntegrationId,
+			});
+		}
+		return excerpts;
+	} catch (error) {
+		logger.warn(
+			`[DesignSystemRetrieval] Code index search failed for project=${params.projectId}: ${error instanceof Error ? error.message : String(error)}`,
+		);
+		return [];
+	}
+}
+
+/**
  * Search the project's AST-aware code index for spec-relevant implementation
  * excerpts, enforcing:
  * 1. Caller permission (`REPOSITORY_READ`) — Viewers and Commenters get `[]`.
@@ -301,40 +415,11 @@ async function retrieveCodeIndexContextsForSpec(params: {
 }): Promise<RetrievedContext[]> {
 	const { projectId, userId, organizationId, specMarkdown, topK } = params;
 	try {
-		if (!(await mayReadRepositoryCode(projectId, userId))) {
+		const scope = await codeSearchScope(projectId, userId);
+		if (!scope) {
 			return [];
 		}
-
-		// Only RAG mode builds a code index (`isCodeIndexingEnabled` in
-		// @repo/api); after a switch away the old vectors stay, so check here.
-		const ragSettings = await db.projectRagSettings.findUnique({
-			where: { projectId },
-			select: { codeSearchMode: true },
-		});
-		if (ragSettings?.codeSearchMode !== "RAG") {
-			return [];
-		}
-
-		// Any connected repository restricts the search to ACTIVE, included
-		// ones; only a project with none falls back to its legacy index.
-		const integrations = await db.projectRepositoryIntegration.findMany({
-			where: { projectId, status: { not: "DISCONNECTED" } },
-			select: { id: true, status: true, includedInCodeSearch: true },
-		});
-
-		let repositoryIntegrationIds: string[] | undefined;
-		if (integrations.length > 0) {
-			repositoryIntegrationIds = integrations
-				.filter(
-					(r) =>
-						r.status === "ACTIVE" &&
-						r.includedInCodeSearch !== false,
-				)
-				.map((r) => r.id);
-			if (repositoryIntegrationIds.length === 0) {
-				return [];
-			}
-		}
+		const { repositoryIntegrationIds } = scope;
 
 		const maxCodeChunks = Math.max(
 			1,

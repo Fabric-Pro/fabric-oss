@@ -235,17 +235,31 @@ describe("retryExistingSetupProcedure", () => {
 		expect(workflowArgs()).not.toHaveProperty("repoRoles");
 	});
 
-	it("refuses a project with no connected code repository", async () => {
+	it("analyses a synced repository as code when it is the project's only one", async () => {
+		// One repository holding both the code and the coding instructions
+		// its Coding Instructions sync reads: the usual single-repo project.
 		mockRepoIntegrationFindMany.mockResolvedValue([
 			{ id: "ri-instructions", repositoryUrl: INSTRUCTIONS_URL },
 		]);
 		const handler = await loadHandler();
+		const result = await handler({ input: { projectId: "p1" }, context });
 
-		await expect(
-			handler({ input: { projectId: "p1" }, context }),
-		).rejects.toMatchObject({ code: "BAD_REQUEST" });
-		expect(mockIssueAIToken).not.toHaveBeenCalled();
-		expect(mockWorkflowStart).not.toHaveBeenCalled();
+		expect(result.status).toBe("SCANNING");
+		expect(workflowArgs()).toMatchObject({ repoUrls: [INSTRUCTIONS_URL] });
+		expect(workflowArgs()).not.toHaveProperty("repoRoles");
+	});
+
+	it("keeps synced repositories in their roles beside a code repository", async () => {
+		mockRepoIntegrationFindMany.mockResolvedValue([
+			{ id: "ri-instructions", repositoryUrl: INSTRUCTIONS_URL },
+			{ id: "ri-code", repositoryUrl: CODE_URL },
+		]);
+		const handler = await loadHandler();
+		await handler({ input: { projectId: "p1" }, context });
+
+		expect(workflowArgs()).toMatchObject({
+			repoRoles: { [INSTRUCTIONS_URL]: "instructions" },
+		});
 	});
 
 	it("refuses a project with no repository at all", async () => {

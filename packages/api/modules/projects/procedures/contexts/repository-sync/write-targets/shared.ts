@@ -14,6 +14,7 @@ import type { WriteTargetProblem } from "@repo/temporal/memory-write/target-rule
 
 export type WriteTargetRefusal =
 	| { kind: "direct-push-requires-admin" }
+	| { kind: "provider-unsupported" }
 	| { kind: "nothing-to-update" }
 	| { kind: "invalid"; problem: WriteTargetProblem };
 
@@ -26,6 +27,12 @@ export function writeTargetRefusalError(
 				message:
 					"Only project admins and owners can turn on direct push, because it lets agents commit to the synced branch without a pull request.",
 				data: { code: "DIRECT_PUSH_REQUIRES_ADMIN" },
+			});
+		case "provider-unsupported":
+			return new ORPCError("BAD_REQUEST", {
+				message:
+					"Agents can't write to a Bitbucket repository yet, so it can't have write folders.",
+				data: { code: "PROVIDER_UNSUPPORTED" },
 			});
 		case "nothing-to-update":
 			return new ORPCError("BAD_REQUEST", {

@@ -155,6 +155,7 @@ describe("saveDraftProjectProcedure handler", () => {
 				selectedSlackChannels: [{ channelId: "c1" }],
 				selectedGitHubRepos: [{ name: "app" }],
 				selectedGitLabRepos: [],
+				selectedBitbucketRepos: [{ fullName: "example-ws/widgets" }],
 			},
 			context: ctx,
 		});
@@ -183,6 +184,7 @@ describe("saveDraftProjectProcedure handler", () => {
 			selectedSlackChannels: [{ channelId: "c1" }],
 			selectedGitHubRepos: [{ name: "app" }],
 			selectedGitLabRepos: [],
+			selectedBitbucketRepos: [{ fullName: "example-ws/widgets" }],
 		});
 	});
 

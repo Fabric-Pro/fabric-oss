@@ -73,6 +73,19 @@ const testRouter = {
 		JSON.parse("{not valid json");
 		return { ok: true };
 	}),
+	// An AI SDK `APICallError`-shaped refusal: the provider rejected the key.
+	providerKeyRefused: os.handler(() => {
+		throw Object.assign(new Error("invalid x-api-key"), {
+			statusCode: 401,
+			url: "https://api.example.com/v1/messages?key=secret",
+		});
+	}),
+	// A procedure that wraps the refusal into its own 500, copying its words.
+	wrappedProviderRefusal: os.handler(() => {
+		throw new ORPCError("INTERNAL_SERVER_ERROR", {
+			message: "Failed to generate AI response: invalid x-api-key",
+		});
+	}),
 };
 
 function makeHandler() {
@@ -237,6 +250,43 @@ describe("createRpcErrorCaptureInterceptor + createRpcErrorLoggingInterceptor", 
 			expect(loggedError).toBeInstanceOf(Error);
 			expect(loggedError?.message).toBe("unexpected failure");
 		});
+	});
+
+	it("answers a provider's refused credential as 412 with the reason, not a 500", async () => {
+		await withCapturedLogs(async (entries) => {
+			const { response } = await makeHandler().handle(
+				new Request("http://localhost/providerKeyRefused", {
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: rpcBody(undefined),
+				}),
+				{ context: {} },
+			);
+
+			expect(response?.status).toBe(412);
+			const body = JSON.stringify(await response?.json());
+			expect(body).toContain("api.example.com rejected the credential");
+			expect(body).toContain("provider_credential_rejected");
+			expect(body).not.toContain("secret");
+			expect(entries.filter((e) => e.type === "error")).toHaveLength(0);
+			expect(fieldsOf(entries[0])).toMatchObject({
+				code: "PRECONDITION_FAILED",
+				status: 412,
+			});
+		});
+	});
+
+	it("unwraps a procedure's own 500 that only repeats a provider's refusal", async () => {
+		const { response } = await makeHandler().handle(
+			new Request("http://localhost/wrappedProviderRefusal", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: rpcBody(undefined),
+			}),
+			{ context: {} },
+		);
+
+		expect(response?.status).toBe(412);
 	});
 
 	it("logs a procedure's own raw SyntaxError as a 500 error, not a 400 warn", async () => {

@@ -9,6 +9,10 @@
  */
 
 import {
+	FABRIC_CATEGORY_TOOL_DEFINITIONS,
+	type FabricCategoryToolName,
+} from "./fabric-category-tool-definitions";
+import {
 	FABRIC_DOCS_TOOL_DEFINITIONS,
 	type FabricDocsToolName,
 } from "./fabric-docs-tool-definitions";
@@ -65,6 +69,7 @@ export type FabricGatewayToolName =
 	| FabricFrameVersionToolName
 	| FabricProjectReadToolName
 	| FabricProjectPmToolName
+	| FabricCategoryToolName
 	| FabricReportToolName
 	| FabricPageDiscoveryToolName
 	| FabricDocsToolName;
@@ -73,6 +78,7 @@ export const FABRIC_GATEWAY_TOOL_DEFINITIONS = [
 	...FABRIC_WORKSPACE_TOOL_DEFINITIONS,
 	...FABRIC_PROJECT_READ_TOOL_DEFINITIONS,
 	...FABRIC_PROJECT_PM_TOOL_DEFINITIONS,
+	...FABRIC_CATEGORY_TOOL_DEFINITIONS,
 	...FABRIC_REPORT_TOOL_DEFINITIONS,
 	...FABRIC_PAGE_DISCOVERY_TOOL_DEFINITIONS,
 	...FABRIC_DOCS_TOOL_DEFINITIONS,

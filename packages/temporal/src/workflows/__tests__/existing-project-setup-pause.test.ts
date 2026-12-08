@@ -40,6 +40,7 @@ const h = vi.hoisted(() => {
 		"estimatePlanPoolResetActivity",
 		"pauseBulkRunActivity",
 		"claimBulkRunResumeActivity",
+		"readBitbucketSetupOverview",
 	] as const;
 	return {
 		activities: Object.fromEntries(
@@ -527,5 +528,162 @@ describe("existingProjectSetupWorkflow — resume and replay edges", () => {
 		}
 		expect(statusWrites("doc-proposal")).toEqual(["GENERATING", "FAILED"]);
 		expect(output.documentIds).toEqual(["doc-prd", "doc-architecture"]);
+	});
+});
+
+describe("existingProjectSetupWorkflow — a Bitbucket repository in the code analysis", () => {
+	const BITBUCKET_URL = "https://bitbucket.org/example-ws/widgets";
+	const GITHUB_URL = "https://github.com/example-org/app";
+	const bitbucketMapping = {
+		repoUrl: BITBUCKET_URL,
+		mcpConfigId: "project-repo:pri-bb",
+		provider: "bitbucket",
+		projectIntegrationId: "pri-bb",
+	};
+	const onlyBitbucket = {
+		allMcpConfigIds: [],
+		mappings: [bitbucketMapping],
+		usedProjectCredentials: true,
+	};
+	const withGitHub = {
+		allMcpConfigIds: ["mcp-github"],
+		mappings: [
+			{
+				repoUrl: GITHUB_URL,
+				mcpConfigId: "mcp-github",
+				provider: "github",
+			},
+			bitbucketMapping,
+		],
+		usedProjectCredentials: true,
+	};
+
+	/** The orchestrator child's input: the only child given a message. */
+	function analysisInput(): Record<string, unknown> | undefined {
+		const call = h.executeChild.mock.calls.find(
+			([, options]) =>
+				(options as { args: [{ message?: string }] }).args[0]
+					.message !== undefined,
+		);
+		return (call?.[1] as { args: [Record<string, unknown>] } | undefined)
+			?.args[0];
+	}
+
+	it("reads the repository's files and hands them to the analysis as text, with no extra tools", async () => {
+		h.activities.findMcpConfigsForRepos.mockResolvedValue(onlyBitbucket);
+		h.activities.readBitbucketSetupOverview.mockResolvedValue({
+			overview: "### example-ws/widgets (Bitbucket, branch main)",
+			readIntegrationIds: ["pri-bb"],
+		});
+		documentChildren();
+
+		await existingProjectSetupWorkflow({
+			...baseInput,
+			repoUrls: [BITBUCKET_URL],
+		});
+
+		expect(h.patched).toHaveBeenCalledWith(
+			"existing-setup-bitbucket-overview-v1",
+		);
+		expect(h.activities.readBitbucketSetupOverview).toHaveBeenCalledWith({
+			projectId: "project-1",
+			organizationId: "org-1",
+			integrationIds: ["pri-bb"],
+		});
+		const input = analysisInput();
+		expect(input?.message).toContain(BITBUCKET_URL);
+		expect(input?.message).toContain(
+			"<bitbucket_repository_content>\n### example-ws/widgets (Bitbucket, branch main)\n</bitbucket_repository_content>",
+		);
+		expect(input).not.toHaveProperty("projectId");
+		expect(input).not.toHaveProperty("enabledFabricToolIds");
+	});
+
+	it.each([
+		[
+			"the read fails",
+			() =>
+				h.activities.readBitbucketSetupOverview.mockRejectedValue(
+					new Error("Activity task timed out"),
+				),
+		],
+		[
+			"the repository could not be read",
+			() =>
+				h.activities.readBitbucketSetupOverview.mockResolvedValue({
+					overview: "",
+					readIntegrationIds: [],
+				}),
+		],
+	])(
+		"skips the analysis, and does not fail the setup, when the only repository is Bitbucket and %s",
+		async (_name, arrange) => {
+			h.activities.findMcpConfigsForRepos.mockResolvedValue(
+				onlyBitbucket,
+			);
+			arrange();
+			documentChildren();
+
+			await existingProjectSetupWorkflow({
+				...baseInput,
+				repoUrls: [BITBUCKET_URL],
+			});
+
+			expect(analysisInput()).toBeUndefined();
+			expect(runStatuses()).toEqual(["RUNNING", "COMPLETED"]);
+		},
+	);
+
+	it("leaves an unread Bitbucket repository out of an analysis that still reads the others", async () => {
+		h.activities.findMcpConfigsForRepos.mockResolvedValue(withGitHub);
+		h.activities.readBitbucketSetupOverview.mockRejectedValue(
+			new Error("Activity task timed out"),
+		);
+		documentChildren();
+
+		await existingProjectSetupWorkflow({
+			...baseInput,
+			repoUrls: [GITHUB_URL, BITBUCKET_URL],
+		});
+
+		const input = analysisInput();
+		expect(input?.message).toContain(GITHUB_URL);
+		expect(input?.message).not.toContain(BITBUCKET_URL);
+		expect(input?.message).not.toContain("bitbucket_repository_content");
+		expect(input?.enabledMcpConfigIds).toEqual(["mcp-github"]);
+	});
+
+	it("keeps the Bitbucket repository as it was for a run recorded before the patch", async () => {
+		h.activities.findMcpConfigsForRepos.mockResolvedValue(withGitHub);
+		h.patched.mockImplementation(
+			(...args: unknown[]) =>
+				args[0] !== "existing-setup-bitbucket-overview-v1",
+		);
+		documentChildren();
+
+		await existingProjectSetupWorkflow({
+			...baseInput,
+			repoUrls: [GITHUB_URL, BITBUCKET_URL],
+		});
+
+		expect(h.activities.readBitbucketSetupOverview).not.toHaveBeenCalled();
+		expect(analysisInput()?.message).toContain(BITBUCKET_URL);
+	});
+
+	it("never asks for the patch or reads anything when no repository is Bitbucket", async () => {
+		documentChildren();
+
+		await existingProjectSetupWorkflow({
+			...baseInput,
+			repoUrls: ["https://example.com/acme/app"],
+		});
+
+		expect(h.patched).not.toHaveBeenCalledWith(
+			"existing-setup-bitbucket-overview-v1",
+		);
+		expect(h.activities.readBitbucketSetupOverview).not.toHaveBeenCalled();
+		expect(analysisInput()?.message).not.toContain(
+			"bitbucket_repository_content",
+		);
 	});
 });

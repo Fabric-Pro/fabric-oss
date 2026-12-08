@@ -221,6 +221,14 @@ export const migrateRepositorySyncProcedure = tenantProtectedProcedure
 			repositoryIntegrationId: input.repositoryIntegrationId,
 			projectId: input.projectId,
 		});
+		// Fabric can't write to Bitbucket yet; refused before its credential is read.
+		if (integration.provider === "BITBUCKET") {
+			throw new ORPCError("BAD_REQUEST", {
+				message:
+					"Coding instructions can't be moved into a Bitbucket repository yet.",
+				data: { code: "PROVIDER_UNSUPPORTED" },
+			});
+		}
 		const { token, refreshFault } = await resolveInstructionSyncCredential(
 			integration,
 			{ userId: context.user.id, organizationId },

@@ -1,6 +1,7 @@
 "use client";
 
 import { useSession } from "@saas/auth/hooks/use-session";
+import { prototypeViewOf } from "@saas/prototypes/lib/prototype-view";
 import { orpcClient } from "@shared/lib/orpc-client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useParams } from "next/navigation";
@@ -87,6 +88,10 @@ export function FrameViewer({
 				}}
 				isProjectFrame={Boolean(frame.projectId)}
 				interactive={!isUnattendedFrame(frame)}
+				prototype={prototypeViewOf({
+					sourceRunType: frame.sourceRunType,
+					styleSource: frame.document.metadata?.styleSource,
+				})}
 				organizationId={frame.organizationId ?? null}
 			/>
 		</div>

@@ -158,13 +158,15 @@ export const configureContextRepositorySyncProcedure = tenantProtectedProcedure
 			repositoryIntegrationId: input.repositoryIntegrationId,
 			projectId: input.projectId,
 		});
-		const { token, refreshFault } = await resolveContextSyncCredential(
-			integration,
-			{ userId: context.user.id, organizationId },
-		);
+		const { token, email, refreshFault } =
+			await resolveContextSyncCredential(integration, {
+				userId: context.user.id,
+				organizationId,
+			});
 		const outcome = await verifyRepositoryBranch({
 			provider: integration.provider,
 			token,
+			email,
 			repositoryUrl: integration.repositoryUrl,
 			owner: integration.repositoryOwner,
 			repo: integration.repositoryName,

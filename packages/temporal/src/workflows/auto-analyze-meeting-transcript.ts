@@ -93,6 +93,45 @@ export interface AutoAnalyzeMeetingTranscriptWorkflowOutput {
 	skippedReason?: string;
 }
 
+// Investigation of the created proposal: an agent reads the project's code
+// and context, so it gets its own long timeout. One attempt: a failure is
+// stored on the proposal by the activity itself and never fails this run.
+const { investigateBacklogProposalActivity } = proxyActivities<
+	typeof activities
+>({
+	startToCloseTimeout: "20 minutes",
+	heartbeatTimeout: "5 minutes",
+	retry: { maximumAttempts: 1 },
+});
+
+/**
+ * Investigate the proposal the analysis created, before anyone reviews it.
+ * Gated behind `patched()` so executions started before this step replay
+ * unchanged. Never throws: the proposal already exists either way.
+ */
+async function investigateCreatedProposal(
+	input: AutoAnalyzeMeetingTranscriptWorkflowInput,
+	result: AutoAnalyzeMeetingTranscriptWorkflowOutput,
+): Promise<void> {
+	if (!result.pendingProposalId || !patched("proposal-investigation-v1")) {
+		return;
+	}
+	try {
+		await investigateBacklogProposalActivity({
+			pendingProposalId: result.pendingProposalId,
+			projectId: input.projectId,
+			userId: input.userId,
+			organizationId: input.organizationId,
+			automatic: true,
+			...(input.userInitiated
+				? {}
+				: { jobType: "meeting-transcript-sync" as const }),
+		});
+	} catch {
+		// Stored as "failed" by the activity when it could; nothing to undo.
+	}
+}
+
 export async function autoAnalyzeMeetingTranscriptWorkflow(
 	input: AutoAnalyzeMeetingTranscriptWorkflowInput,
 ): Promise<AutoAnalyzeMeetingTranscriptWorkflowOutput> {
@@ -105,21 +144,22 @@ export async function autoAnalyzeMeetingTranscriptWorkflow(
 		// fails it like any other interactive request.
 		// `userInitiated` is workflow input, so the branch is replay-safe, and
 		// the helper's own `patched()` keeps older histories unchanged.
-		if (input.userInitiated) {
-			return await autoAnalyzeMeetingTranscriptActivity(input);
-		}
-		return await withChatGptPlanWait(
-			() => autoAnalyzeMeetingTranscriptActivity(input),
-			{
-				organizationId: input.organizationId,
-				userId: input.userId,
-				stoppedNotice: {
-					work: "MEETING_ANALYSIS",
-					projectId: input.projectId,
-					initiatorUserId: null,
-				},
-			},
-		);
+		const result = input.userInitiated
+			? await autoAnalyzeMeetingTranscriptActivity(input)
+			: await withChatGptPlanWait(
+					() => autoAnalyzeMeetingTranscriptActivity(input),
+					{
+						organizationId: input.organizationId,
+						userId: input.userId,
+						stoppedNotice: {
+							work: "MEETING_ANALYSIS",
+							projectId: input.projectId,
+							initiatorUserId: null,
+						},
+					},
+				);
+		await investigateCreatedProposal(input, result);
+		return result;
 	} catch (err) {
 		// The analyze activity exhausted its retries. Record a terminal FAILED
 		// status on the transcript so the scan-status view shows "Failed" instead

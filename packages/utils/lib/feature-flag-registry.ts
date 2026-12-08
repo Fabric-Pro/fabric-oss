@@ -496,6 +496,15 @@ export const FEATURE_FLAG_REGISTRY = {
 		orgScopable: true,
 		note: "Fizzy #2405. To enroll a test organization, open its Admin organization details, find Feature flags, and set Cross-project AI drafting to Enabled. The picker and draft route require an explicit organization override and ignore the deployment-wide value. The flag grants no project access.",
 	},
+	PROTOTYPE_SANDBOX: {
+		label: "Prototype sandbox",
+		description:
+			"Lets a product owner generate a clickable, self-contained HTML prototype of a feature in the project's style, saved as a Page that project members can click through and comment on.",
+		envVar: "FABRIC_FEATURE_PROTOTYPE_SANDBOX",
+		default: false,
+		orgScopable: true,
+		note: "Fizzy #2611. One gate for the Generate prototype entry points, the prototype procedures (which answer NOT_FOUND while it is off) and the targeted code search the design-system document generator adds. Enable an organization only after the Temporal worker that registers prototypeRunWorkflow is live; without it a started run is never picked up. Off hides the entry points and refuses new runs; prototypes already generated stay as ordinary Pages. Resolve it in API code and activities, never in workflow code.",
+	},
 } as const satisfies Record<string, FeatureFlagDefinition>;
 
 export type FeatureFlagKey = keyof typeof FEATURE_FLAG_REGISTRY;

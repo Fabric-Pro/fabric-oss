@@ -269,13 +269,17 @@ docker ps --format '{{.Names}}' | grep -E '^(postgres|cache|qdrant|minio|tempora
 docker stop $(docker ps -q --filter name=-<suffix>)
 ```
 
-### Reset the Local Qdrant Volume for 1.19.2
+### Reset the Local Qdrant Volume
 
-The local Qdrant pin moves from 1.16.2 to 1.19.2. A single-node Qdrant
-upgrade cannot skip minor versions, so an existing 1.16.2
-`fabric-qdrant-data` volume must be reset for this upgrade. This deletes local
-vectors; these commands leave PostgreSQL, object storage and repository
-configuration intact.
+The local Qdrant pin is 1.20.3. A single-node Qdrant upgrade cannot skip minor
+versions, so check which version last ran on your `fabric-qdrant-data` volume
+(`docker ps -a --filter volume=fabric-qdrant-data --format '{{.Image}}'`). A
+volume last used by 1.19.x, or by 1.20.x no newer than 1.20.3, opens in place;
+nothing to do. Otherwise either step it through each minor version in between,
+or reset it. Reset it as well when you cannot tell which version last wrote it:
+the command lists no container, or lists several images, as it can after you
+switched checkouts. A reset deletes local vectors; these commands leave
+PostgreSQL, object storage and repository configuration intact.
 
 Stop the AppHost and any separately started local Temporal worker, then remove
 only the containers using the Qdrant volume and the volume itself:

@@ -39,6 +39,7 @@ import {
 	type TourPageEventDetail,
 	type TourStepGates,
 } from "../lib/tour-steps";
+import { useGsRuntimeGates } from "../lib/use-gs-runtime-gates";
 import {
 	GET_STARTED_ENABLED,
 	type OnboardingAction,
@@ -163,54 +164,9 @@ export function GetStartedController() {
 		enabled: activeProjectId !== null,
 	});
 	const tabGates = useProjectTabGates();
-	// Publishing Suite's availability is per-organization, so the registry
-	// hands the decision to whoever renders it. Derived from `tabGates` — the
-	// same flag read, not a second one — and threaded down; the drawer takes
-	// the same object.
-	// The To Do page is a per-organization rollout too (#2340), but it is not a
-	// project tab, so its value comes straight from the flag provider rather
-	// than from `tabGates`. Read unconditionally at the top level, like every
-	// other flag here.
-	const todoListEnabled = useFeatureFlag("TODO_LIST");
-	// Glossy editions are the same kind of rollout (#2589) and are not a tab
-	// either — they hang off a Proposal or Business Case — so the value comes
-	// from the flag provider too. It gates one Documents page-tour component
-	// and one guided-tour step.
-	const glossyEditionEnabled = useFeatureFlag("GLOSSY_EDITION");
-	// The Proposal artifact rollout (#2801) gates nothing in the tours; it
-	// changes what the Glossy component and step say, since a Proposal under
-	// it needs no Glossy edition.
-	const proposalArtifactEnabled = useFeatureFlag("PROPOSAL_ARTIFACT");
-	// Parlume gates one settings entry, the meeting assistant page.
-	const parlumeMeetingsEnabled = useFeatureFlag("PARLUME_MEETINGS");
-	// The credential manager gates one Connections tab.
-	const credentialManagerEnabled = useFeatureFlag("CREDENTIAL_MANAGER");
-	// The report suite replaces the sidebar Reports page with the project tab.
-	const reportSuiteEnabled = useFeatureFlag("REPORT_SUITE_V2");
-	// Document folders add a source to what the Add Context step says.
-	const cloudDriveFoldersEnabled = useFeatureFlag("CLOUD_DRIVE_FOLDERS");
-	const gsGates: GsRuntimeGates = useMemo(
-		() => ({
-			publishingSuite: tabGates.publishingSuiteEnabled,
-			todoList: todoListEnabled,
-			glossyEdition: glossyEditionEnabled,
-			proposalArtifact: proposalArtifactEnabled,
-			parlumeMeetings: parlumeMeetingsEnabled,
-			credentialManager: credentialManagerEnabled,
-			reportSuite: reportSuiteEnabled,
-			cloudDriveFolders: cloudDriveFoldersEnabled,
-		}),
-		[
-			tabGates,
-			todoListEnabled,
-			glossyEditionEnabled,
-			proposalArtifactEnabled,
-			parlumeMeetingsEnabled,
-			credentialManagerEnabled,
-			reportSuiteEnabled,
-			cloudDriveFoldersEnabled,
-		],
-	);
+	// Per-organization flags the registry hands to whoever renders it; the
+	// same hook feeds global search, so both offer the same destinations.
+	const gsGates = useGsRuntimeGates();
 	// A tour step / drawer entry pointing at a project tab this viewer can't
 	// see would navigate nowhere or spotlight a missing anchor — drop it.
 	const isTabVisible = useCallback(
@@ -371,20 +327,12 @@ export function GetStartedController() {
 				// Partial, so a gate added to `TourStepGates` later would
 				// silently default to off here without it.
 				gates: {
-					todoList: todoListEnabled,
-					glossyEdition: glossyEditionEnabled,
-					proposalArtifact: proposalArtifactEnabled,
+					todoList: gsGates.todoList,
+					glossyEdition: gsGates.glossyEdition,
+					proposalArtifact: gsGates.proposalArtifact,
 				} satisfies TourStepGates,
 			}),
-		[
-			mode,
-			frozenHasProject,
-			hasProject,
-			isTabVisible,
-			todoListEnabled,
-			glossyEditionEnabled,
-			proposalArtifactEnabled,
-		],
+		[mode, frozenHasProject, hasProject, isTabVisible, gsGates],
 	);
 	const [adHocStep, setAdHocStep] = useState<OnboardingStep | null>(null);
 	const [pageTourSteps, setPageTourSteps] = useState<OnboardingStep[]>([]);

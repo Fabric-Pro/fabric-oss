@@ -111,8 +111,28 @@ export const FABRIC_MEETING_WITHHELD_TOOL_NAMES: readonly string[] = [
  * the gateway adds belongs in this list or in the two above.
  */
 export const FABRIC_PORTAL_EXCLUDED_TOOL_NAMES: readonly string[] = [
+	// Work item categories are set while refining a backlog, not during a
+	// meeting; keep them off the meeting's tool budget.
+	"fabric_list_categories",
+	"fabric_resolve_category_value",
+	"fabric_set_feature_categories",
+	"fabric_fill_feature_categories",
+	"fabric_refill_categories",
+	"fabric_get_category_refill",
+	"fabric_update_category",
+	// Investigating a backlog proposal spends AI credits on review work, not
+	// on a meeting.
+	"fabric_investigate_proposal",
+	"fabric_get_proposal_investigation",
+	"fabric_pre_investigate_feature",
+	"fabric_get_feature_pre_investigation",
+	"fabric_suggest_category_instruction",
 	// Settings search spends AI credits on an explicit user's configuration query.
 	"fabric_search_project_settings",
+	// A prototype run spends the requester's AI credits and adds a page to the
+	// feature; a person starts it, never a meeting turn (Fizzy #2611).
+	"fabric_generate_prototype",
+	"fabric_get_prototype_run",
 	"fabric_read_publishing_topic",
 	"fabric_update_publishing_topic",
 	"fabric_list_implementation_candidates",

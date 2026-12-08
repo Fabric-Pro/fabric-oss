@@ -147,4 +147,58 @@ describe("navigateToProjectSettingsTab", () => {
 			target.remove();
 		}
 	});
+
+	it("scrolls again when content loading above pushes the anchor down", () => {
+		vi.useFakeTimers();
+		const target = document.createElement("section");
+		target.id = "settings-late-card";
+		let top = 0;
+		target.getBoundingClientRect = () => ({ top }) as DOMRect;
+		const scrollIntoView = vi.fn(() => {
+			top = 0;
+		});
+		target.scrollIntoView = scrollIntoView;
+		document.body.appendChild(target);
+		vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+			cb(0);
+			return 1;
+		});
+
+		try {
+			scrollToWhenRendered("settings-late-card");
+			expect(scrollIntoView).toHaveBeenCalledTimes(1);
+			top = 600;
+			vi.advanceTimersByTime(100);
+			expect(scrollIntoView).toHaveBeenCalledTimes(2);
+		} finally {
+			target.remove();
+			vi.useRealTimers();
+		}
+	});
+
+	it("stops holding the anchor once the reader scrolls", () => {
+		vi.useFakeTimers();
+		const target = document.createElement("section");
+		target.id = "settings-read-card";
+		let top = 0;
+		target.getBoundingClientRect = () => ({ top }) as DOMRect;
+		const scrollIntoView = vi.fn();
+		target.scrollIntoView = scrollIntoView;
+		document.body.appendChild(target);
+		vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+			cb(0);
+			return 1;
+		});
+
+		try {
+			scrollToWhenRendered("settings-read-card");
+			window.dispatchEvent(new Event("wheel"));
+			top = -400;
+			vi.advanceTimersByTime(500);
+			expect(scrollIntoView).toHaveBeenCalledTimes(1);
+		} finally {
+			target.remove();
+			vi.useRealTimers();
+		}
+	});
 });

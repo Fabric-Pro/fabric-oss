@@ -39,7 +39,10 @@ import {
 	withReadableLayout,
 } from "../lib/graph-edits";
 import { triggerTypeLabel } from "../lib/node-appearance";
-import { nodeDefinitions } from "../lib/node-definitions";
+import {
+	nodeDefinitions,
+	paletteNodeDefinitions,
+} from "../lib/node-definitions";
 // Import plugins to auto-register them
 import "../lib/plugins";
 import type { ViewedRun } from "../lib/run-steps";
@@ -658,9 +661,9 @@ function WorkflowBuilderInner({
 
 	const availableNodeDefinitions = useMemo(() => {
 		if (linearIntegrationEnabled) {
-			return nodeDefinitions;
+			return paletteNodeDefinitions;
 		}
-		return nodeDefinitions.filter(
+		return paletteNodeDefinitions.filter(
 			(node) => !node.type.startsWith("linear-"),
 		);
 	}, [linearIntegrationEnabled]);

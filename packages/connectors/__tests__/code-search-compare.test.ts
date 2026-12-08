@@ -270,7 +270,7 @@ describe("compareRepositoryCommits — never throws", () => {
 
 	it("returns unknown for an unsupported provider", async () => {
 		const result = await compareRepositoryCommits({
-			provider: "BITBUCKET",
+			provider: "SUBVERSION",
 			token: "t",
 			owner: "acme",
 			repo: "widgets",

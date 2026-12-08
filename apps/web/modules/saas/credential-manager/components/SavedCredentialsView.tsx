@@ -27,7 +27,7 @@ import {
 } from "@ui/components/alert-dialog";
 import { Badge } from "@ui/components/badge";
 import { Button } from "@ui/components/button";
-import { KeyRoundIcon, Trash2Icon } from "lucide-react";
+import { KeyRoundIcon, ShieldCheckIcon, Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
 import {
 	CREDENTIAL_KIND_LABELS,
@@ -35,6 +35,10 @@ import {
 	CREDENTIAL_STATUS_BADGE,
 } from "../lib/labels";
 import { AddCredentialDialog } from "./AddCredentialDialog";
+import {
+	REPLACEABLE_CREDENTIAL_KINDS,
+	UpdateCredentialSecretDialog,
+} from "./UpdateCredentialSecretDialog";
 
 export function SavedCredentialsView({
 	organizationId,
@@ -62,6 +66,27 @@ export function SavedCredentialsView({
 		},
 		onError: (error) =>
 			toast.error("Could not change sharing", {
+				description: error instanceof Error ? error.message : undefined,
+			}),
+	});
+
+	const verify = useMutation({
+		mutationFn: (id: string) =>
+			orpcClient.credentialManager.verify({ organizationId, id }),
+		onSuccess: (result) => {
+			if (result.outcome === "valid") {
+				toast.success(result.message);
+			} else if (result.outcome === "rejected") {
+				toast.error("The provider rejected this credential", {
+					description: result.message,
+				});
+			} else {
+				toast.info(result.message);
+			}
+			invalidate();
+		},
+		onError: (error) =>
+			toast.error("Could not check the credential", {
 				description: error instanceof Error ? error.message : undefined,
 			}),
 	});
@@ -161,6 +186,12 @@ export function SavedCredentialsView({
 											? ` · ${credential.scopes.join(", ")}`
 											: ""}
 									</p>
+									{credential.status !== "ACTIVE" &&
+									credential.lastError ? (
+										<p className="text-destructive text-xs">
+											{credential.lastError}
+										</p>
+									) : null}
 								</div>
 								<Badge variant="outline">
 									{credential.owner === "organization"
@@ -175,6 +206,39 @@ export function SavedCredentialsView({
 								<Badge variant={status.variant}>
 									{status.label}
 								</Badge>
+								{credential.canManage ? (
+									<Button
+										type="button"
+										variant="outline"
+										size="sm"
+										disabled={
+											verify.isPending &&
+											verify.variables === credential.id
+										}
+										onClick={() =>
+											verify.mutate(credential.id)
+										}
+									>
+										<ShieldCheckIcon
+											className="size-4"
+											aria-hidden="true"
+										/>
+										{verify.isPending &&
+										verify.variables === credential.id
+											? "Checking…"
+											: "Verify"}
+									</Button>
+								) : null}
+								{credential.canManage &&
+								REPLACEABLE_CREDENTIAL_KINDS.has(
+									credential.kind,
+								) ? (
+									<UpdateCredentialSecretDialog
+										organizationId={organizationId}
+										credential={credential}
+										onUpdated={invalidate}
+									/>
+								) : null}
 								{credential.canManage &&
 								credential.owner === "member" ? (
 									<Button

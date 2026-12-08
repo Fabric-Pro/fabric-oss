@@ -30,9 +30,30 @@ export function isTranscriptFileProvider(provider: unknown): boolean {
 	);
 }
 
-/** Shown before a folder connection completes, in the card's own words. */
+/**
+ * Shown before a folder connection completes, in the card's own words. A
+ * folder connected now transcribes its MP4 recordings too (Fizzy #3634), and
+ * the person connecting it is told so here.
+ */
 export const TRANSCRIPT_FOLDER_IMPORT_DISCLOSURE =
-	"Existing and future supported transcripts in these folders will be imported.";
+	"Existing and future supported transcripts in these folders will be imported. MP4 recordings are transcribed with your organization's AI provider.";
+
+/**
+ * The end of a meeting recording's name in a connected folder (Fizzy #3634),
+ * for a database query matching it case-insensitively.
+ */
+export const TRANSCRIPT_RECORDING_NAME_SUFFIX = ".mp4";
+
+/**
+ * A meeting recording a connected folder transcribes rather than reads: an
+ * MP4 file, whatever the case of its extension.
+ */
+export function isTranscriptRecording(filename: string): boolean {
+	return (
+		filename.length > TRANSCRIPT_RECORDING_NAME_SUFFIX.length &&
+		filename.toLowerCase().endsWith(TRANSCRIPT_RECORDING_NAME_SUFFIX)
+	);
+}
 
 export const TRANSCRIPT_UPLOAD_FORMATS = {
 	txt: "text/plain",

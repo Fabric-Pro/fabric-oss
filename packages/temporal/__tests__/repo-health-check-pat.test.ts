@@ -213,7 +213,98 @@ describe("checkRepoIntegrationHealth — PAT-connected repositories", () => {
 			"int-pat-1",
 			"TOKEN_EXPIRED",
 			"No Bitbucket credentials configured",
+			undefined,
+			new Date("2026-01-01T00:00:00Z"),
 		);
+	});
+
+	it("an expired BITBUCKET repo is restored once its credential works again", async () => {
+		const { restoreIntegrationActive } = await import("@repo/database");
+		vi.mocked(restoreIntegrationActive).mockResolvedValueOnce(true);
+		mockProjectRepositoryIntegrationFindUnique.mockResolvedValueOnce({
+			status: "TOKEN_EXPIRED",
+			credentialId: null,
+		});
+		mockResolveBitbucketRepoCredential.mockResolvedValueOnce({
+			email: "dev@example.com",
+			token: "bb-fixed-token",
+		});
+		mockFetch.mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			headers: new Headers(),
+			json: async () => ({ mainbranch: { name: "main" } }),
+		});
+
+		const result = await checkRepoIntegrationHealth(
+			buildInput({ provider: "BITBUCKET", encryptedPat: null }),
+		);
+
+		expect(result).toMatchObject({
+			healthy: true,
+			statusChanged: true,
+			newStatus: "ACTIVE",
+		});
+		expect(restoreIntegrationActive).toHaveBeenCalledWith("int-pat-1");
+		expect(mockSetIntegrationStatus).not.toHaveBeenCalled();
+	});
+
+	it("an expired BITBUCKET repo with no credential stays expired without a new notice", async () => {
+		const { createRepoIntegrationCredentialNotification } = await import(
+			"@repo/database"
+		);
+		mockProjectRepositoryIntegrationFindUnique.mockResolvedValueOnce({
+			status: "TOKEN_EXPIRED",
+			credentialId: null,
+		});
+		mockResolveBitbucketRepoCredential.mockResolvedValueOnce(null);
+		mockSetIntegrationStatus.mockResolvedValueOnce({
+			status: "TOKEN_EXPIRED",
+			statusChanged: false,
+			previousStatus: "TOKEN_EXPIRED",
+		});
+
+		const result = await checkRepoIntegrationHealth(
+			buildInput({ provider: "BITBUCKET", encryptedPat: null }),
+		);
+
+		expect(result).toMatchObject({ healthy: false, statusChanged: false });
+		expect(mockFetch).not.toHaveBeenCalled();
+		expect(mockLogRepoIntegrationActivity).not.toHaveBeenCalled();
+		expect(
+			createRepoIntegrationCredentialNotification,
+		).not.toHaveBeenCalled();
+	});
+
+	it("a stale BITBUCKET verdict that was not written sends no notice", async () => {
+		const { createRepoIntegrationCredentialNotification } = await import(
+			"@repo/database"
+		);
+		mockProjectRepositoryIntegrationFindUnique.mockResolvedValueOnce({
+			status: "ACTIVE",
+			credentialId: null,
+		});
+		mockResolveBitbucketRepoCredential.mockResolvedValueOnce(null);
+		// Reconnected during the sweep: the pinned write misses.
+		mockSetIntegrationStatus.mockResolvedValueOnce({
+			status: "ACTIVE",
+			statusChanged: false,
+			previousStatus: "ACTIVE",
+			written: false,
+		});
+
+		const result = await checkRepoIntegrationHealth(
+			buildInput({ provider: "BITBUCKET", encryptedPat: null }),
+		);
+
+		expect(result).toMatchObject({
+			statusChanged: false,
+			newStatus: "ACTIVE",
+		});
+		expect(mockLogRepoIntegrationActivity).not.toHaveBeenCalled();
+		expect(
+			createRepoIntegrationCredentialNotification,
+		).not.toHaveBeenCalled();
 	});
 
 	it("BITBUCKET moves to TOKEN_EXPIRED on 401", async () => {

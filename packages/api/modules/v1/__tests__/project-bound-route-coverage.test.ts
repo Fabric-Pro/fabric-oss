@@ -50,7 +50,8 @@ const TOKEN = "fat_example-access-token";
  *   - the checkout resolver answers for the bound project only;
  *   - the instruction routes go through `resolveInstructionProject`, the
  *     context routes through `credentialMayReachProject`, and the feature
- *     routes through `resolveV1Context` with the path's project;
+ *     work item category and proposal investigation routes through
+ *     `resolveV1Context` with the path's project;
  *   - the repository batch POST is read-only and uses the same instruction
  *     project gate before reading pinned file content;
  *   - the memory routes, the project's code repositories, its plugin name
@@ -60,13 +61,18 @@ const TOKEN = "fat_example-access-token";
  *     `resolveContextProject`/`credentialMayReachProject` gate and then repeat
  *     current source permission/revision checks in the shared reader;
  *   - the project's document routes call `resolveV1Context` without a project
- *     and so refuse a bound credential.
+ *     and so refuse a bound credential;
+ *   - the prototype start and run read (Fizzy #2611) go through
+ *     `resolveContextProject`, and the run read is scoped to the path's
+ *     project and its host organization.
  */
 const REACHABLE = [
 	"DELETE /projects/:projectId/contexts/synced-files",
 	"DELETE /projects/:projectId/contexts/workspace-documents/:linkId",
 	"DELETE /projects/:projectId/instructions/sets/:setId",
 	"GET /auth/whoami",
+	"GET /projects/:projectId/categories",
+	"GET /projects/:projectId/categories/refill",
 	"GET /projects/:projectId/code-repositories",
 	"GET /projects/:projectId/context-quality/agent-results/:executionId",
 	"GET /projects/:projectId/context-quality/runs",
@@ -81,6 +87,7 @@ const REACHABLE = [
 	"GET /projects/:projectId/documents",
 	"GET /projects/:projectId/features",
 	"GET /projects/:projectId/features/:id",
+	"GET /projects/:projectId/features/:id/pre-investigation",
 	"GET /projects/:projectId/features/:id/tasks",
 	"GET /projects/:projectId/implementation-candidates",
 	"GET /projects/:projectId/instructions/consolidation",
@@ -99,10 +106,17 @@ const REACHABLE = [
 	"GET /projects/:projectId/memory/files",
 	"GET /projects/:projectId/memory/targets",
 	"GET /projects/:projectId/memory/writes/:writeId",
+	"GET /projects/:projectId/proposals/:proposalId/investigation",
+	"GET /projects/:projectId/prototypes/runs/:runId",
 	"GET /projects/:projectId/publishing-topics/:topicId/operations/:action",
+	"PATCH /projects/:projectId/categories/:key",
 	"PATCH /projects/:projectId/features/:id",
 	"PATCH /projects/:projectId/instructions/sets/:setId",
 	"POST /instructions/checkouts/resolve",
+	"POST /projects/:projectId/categories/:key/instruction/suggest",
+	"POST /projects/:projectId/categories/:key/resolve",
+	"POST /projects/:projectId/categories/:key/values",
+	"POST /projects/:projectId/categories/refill",
 	"POST /projects/:projectId/context-quality/agent-results/:executionId/evaluate",
 	"POST /projects/:projectId/context-quality/evaluate",
 	"POST /projects/:projectId/context-quality/runs",
@@ -114,6 +128,8 @@ const REACHABLE = [
 	"POST /projects/:projectId/contexts/workspace-documents",
 	"POST /projects/:projectId/documents",
 	"POST /projects/:projectId/features",
+	"POST /projects/:projectId/features/:id/categories/fill",
+	"POST /projects/:projectId/features/:id/pre-investigation",
 	"POST /projects/:projectId/implementation-candidates/:candidateId/dismiss",
 	"POST /projects/:projectId/instructions/changes",
 	"POST /projects/:projectId/instructions/consolidation",
@@ -130,9 +146,12 @@ const REACHABLE = [
 	"POST /projects/:projectId/instructions/versions/:snapshotId/files",
 	"POST /projects/:projectId/memory/upload-urls",
 	"POST /projects/:projectId/memory/writes",
+	"POST /projects/:projectId/proposals/:proposalId/investigation",
+	"POST /projects/:projectId/prototypes",
 	"POST /projects/:projectId/publishing-topics/:topicId/operations/:action",
 	"POST /projects/:projectId/settings/search",
 	"PUT /projects/:projectId/contexts/synced-files",
+	"PUT /projects/:projectId/features/:id/categories/:key",
 ];
 
 const REFUSAL = {

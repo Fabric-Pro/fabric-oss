@@ -86,3 +86,58 @@ it("persists the explicit Tags setting through the roadmap view API", async () =
 		expect(loaded).toEqual({ roadmapView, roadmapStoryOrder });
 	}
 });
+
+it("keeps category card fields and their order through the roadmap view API", async () => {
+	const context: RequestContext = {
+		user: { id: "example-user" },
+		session: { activeOrganizationId: null },
+	};
+	const input = { projectId: "example-project", organizationId: null };
+	let storedView: unknown = null;
+	getProjectAccessById.mockResolvedValue({ organizationId: null });
+	upsert.mockImplementation(
+		async ({ update }: { update: { roadmapView: unknown } }) => {
+			storedView = update.roadmapView;
+			return { roadmapView: storedView, roadmapStoryOrder: null };
+		},
+	);
+	findUnique.mockImplementation(async () => ({
+		roadmapView: storedView,
+		roadmapStoryOrder: null,
+	}));
+	const roadmapView = {
+		columns: {
+			tags: true,
+			"category:area": false,
+			"category:team": true,
+		},
+		columnOrder: ["title", "category:team", "tags", "category:area"],
+	};
+
+	const saved = await call(
+		updateRoadmapViewProcedure,
+		{ ...input, roadmapView },
+		{ context },
+	);
+	expect(saved).toEqual({ roadmapView });
+	const loaded = await call(getRoadmapViewProcedure, input, { context });
+	expect(loaded.roadmapView).toEqual(roadmapView);
+});
+
+it("refuses a category card field that is not a boolean", async () => {
+	const context: RequestContext = {
+		user: { id: "example-user" },
+		session: { activeOrganizationId: null },
+	};
+	await expect(
+		call(
+			updateRoadmapViewProcedure,
+			{
+				projectId: "example-project",
+				organizationId: null,
+				roadmapView: { columns: { "category:area": "yes" } } as never,
+			},
+			{ context },
+		),
+	).rejects.toThrow();
+});

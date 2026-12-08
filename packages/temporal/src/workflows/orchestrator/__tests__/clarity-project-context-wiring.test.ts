@@ -85,8 +85,9 @@ describe("clarity project context — workflow wiring", () => {
 		expect(workflow).toMatch(
 			/attachedProjectContext = initResult\.data\?\.clarityProjectContext;/,
 		);
+		// The project summary, then the page the user has open.
 		expect(initialization).toMatch(
-			/clarityProjectContext =\s*buildClarityProjectContext\(projectMetadata\);/,
+			/clarityProjectContext = \[\s*buildClarityProjectContext\(projectMetadata\),\s*currentPageBlock\(input\.systemPrompt\),\s*\]/,
 		);
 	});
 

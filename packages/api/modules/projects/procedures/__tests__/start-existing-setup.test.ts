@@ -466,6 +466,61 @@ describe("startExistingSetupProcedure — Azure DevOps repo URLs", () => {
 	});
 });
 
+describe("startExistingSetupProcedure — Bitbucket repo URLs", () => {
+	const BITBUCKET_URL = "https://bitbucket.org/example-ws/widgets";
+	const input = {
+		projectId: "p1",
+		organizationId: "org-1",
+		repoUrls: [BITBUCKET_URL],
+		selectedDocumentTypes: [],
+		projectTypes: [],
+		projectName: "Proj",
+	};
+
+	beforeEach(() => {
+		mockParseRepoUrl.mockReturnValue({
+			provider: "BITBUCKET",
+			owner: "example-ws",
+			name: "widgets",
+			url: BITBUCKET_URL,
+		});
+	});
+
+	it("passes a connected Bitbucket repository through to the workflow and creates nothing", async () => {
+		const handler = await loadHandler();
+		const result = await handler({ input, context: baseContext });
+
+		expect(result).toMatchObject({ status: "SCANNING" });
+		expect(result.skippedRepos).toBeUndefined();
+		expect(mockRepoIntegrationFindFirst).toHaveBeenCalledWith({
+			where: {
+				projectId: "p1",
+				provider: "BITBUCKET",
+				repositoryOwner: "example-ws",
+				repositoryName: "widgets",
+				status: "ACTIVE",
+			},
+		});
+		expect(mockCreateProjectRepoIntegration).not.toHaveBeenCalled();
+		const [, options] = mockWorkflowStart.mock.calls[0];
+		const args = (options as { args: unknown[] }).args[0] as {
+			repoUrls: string[];
+		};
+		expect(args.repoUrls).toEqual([BITBUCKET_URL]);
+	});
+
+	it("reports a Bitbucket repository with no ACTIVE connection as skipped, and still starts", async () => {
+		mockRepoIntegrationFindFirst.mockResolvedValue(null);
+
+		const handler = await loadHandler();
+		const result = await handler({ input, context: baseContext });
+
+		expect(result.skippedRepos).toEqual(["Bitbucket: example-ws/widgets"]);
+		expect(mockCreateProjectRepoIntegration).not.toHaveBeenCalled();
+		expect(mockWorkflowStart).toHaveBeenCalledTimes(1);
+	});
+});
+
 describe("startExistingSetupProcedure — GitHub and GitLab auto-populate", () => {
 	it("auto-detects default branch from GitHub API if project.defaultBranch is null", async () => {
 		const GITHUB_URL = "https://github.com/my-org/my-repo";

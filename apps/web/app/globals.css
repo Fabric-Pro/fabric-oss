@@ -1160,6 +1160,18 @@ mark:not([data-color]):not([class]) {
 	@apply my-3 text-foreground;
 }
 
+/* The first and last block sit flush with their container, so a one-line
+   message is as tall as its line rather than its paragraph margins. These
+   rules are unlayered like the ones around them, which a utility class on the
+   container cannot outrank. */
+.streamdown > :first-child {
+	margin-top: 0 !important;
+}
+
+.streamdown > :last-child {
+	margin-bottom: 0 !important;
+}
+
 .streamdown h1,
 .streamdown h2,
 .streamdown h3,

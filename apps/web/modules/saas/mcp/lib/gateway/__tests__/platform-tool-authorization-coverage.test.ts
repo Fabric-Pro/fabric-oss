@@ -231,6 +231,7 @@ const SOURCES = [
 	resolve(process.cwd(), GATEWAY_DIRECTORY, "tools/page-ask-tool.ts"),
 	resolve(process.cwd(), GATEWAY_DIRECTORY, "tools/report-tools.ts"),
 	resolve(process.cwd(), GATEWAY_DIRECTORY, "tools/docs-search-tools.ts"),
+	resolve(process.cwd(), GATEWAY_DIRECTORY, "tools/prototype-tools.ts"),
 ];
 
 /** Resolves what the caller may *do*. */

@@ -1,5 +1,6 @@
 "use client";
 
+import { usePrototypeKit } from "@saas/prototypes/kit/use-prototype-kit";
 import { cn } from "@ui/lib";
 import html2canvas from "html2canvas";
 import { useEffect, useMemo, useRef } from "react";
@@ -50,6 +51,7 @@ export interface FrameDocumentView {
 		providerKeys?: string[];
 		sourceRunType?: string;
 		sourceRunId?: string;
+		styleSource?: string;
 	};
 }
 
@@ -59,6 +61,7 @@ export function FrameRenderer({
 	className,
 	slideIndex,
 	allowScripts = true,
+	prototype = false,
 }: {
 	frame: FrameDocumentView;
 	embedded?: boolean;
@@ -74,6 +77,11 @@ export function FrameRenderer({
 	 * runs in this app's own origin.
 	 */
 	allowScripts?: boolean;
+	/**
+	 * A prototype (see `isPrototypeFrame`): its scripts run with the prototype
+	 * kit and without the page runtime, so it can never call Fabric.
+	 */
+	prototype?: boolean;
 }) {
 	const rootRef = useRef<HTMLDivElement>(null);
 	const visibleBlocks = useMemo(() => {
@@ -240,7 +248,8 @@ export function FrameRenderer({
 							<FrameBlockRenderer
 								block={block}
 								allowScripts={allowScripts}
-								hasHost={embedded}
+								hasHost={embedded && !prototype}
+								prototype={prototype}
 							/>
 						</div>
 					</section>
@@ -275,25 +284,47 @@ let relayedCallCounter = 0;
  * component tells it, with `host-ready`, that it is listening: once the
  * listener is attached, and again to a page that announces itself with
  * `runtime-hello` (one that came up after this component attached).
+ *
+ * A prototype has no page runtime and no host: nothing it posts in the
+ * runtime's shape (a call, open-agent, navigate, download) is relayed, and it
+ * is never told a host is listening. The kit is put into its head instead,
+ * once the kit's chunk has loaded.
  */
 function ProjectHtmlBlockFrame({
 	block,
 	hasHost,
 	allowScripts,
+	prototype,
 }: {
 	block: FrameBlockView;
 	hasHost: boolean;
 	allowScripts: boolean;
+	prototype: boolean;
 }) {
 	const iframeRef = useRef<HTMLIFrameElement>(null);
 	const hostAvailable = useRef(hasHost);
 	hostAvailable.current = hasHost;
-	const srcdoc = useMemo(
-		() => buildProjectFrameSrcdoc(block.content, { scripts: allowScripts }),
-		[block.content, allowScripts],
-	);
+	const kit = usePrototypeKit(prototype);
+	const srcdoc = useMemo(() => {
+		if (!prototype) {
+			return buildProjectFrameSrcdoc(block.content, {
+				scripts: allowScripts,
+			});
+		}
+		return kit
+			? buildProjectFrameSrcdoc(block.content, {
+					scripts: allowScripts,
+					runtime: false,
+					trustedHead: kit,
+				})
+			: null;
+	}, [block.content, allowScripts, prototype, kit]);
+	const relayRuntime = !prototype;
 
 	useEffect(() => {
+		if (srcdoc === null) {
+			return;
+		}
 		const pageWindow = iframeRef.current?.contentWindow;
 		const relayedCalls = new Map<
 			string,
@@ -396,14 +427,15 @@ function ProjectHtmlBlockFrame({
 					if (next > 0) {
 						iframe.style.height = `${next}px`;
 					}
-				} else if (isFrameRuntimeRequest(event.data)) {
+				} else if (relayRuntime && isFrameRuntimeRequest(event.data)) {
 					relayToHost(event.data);
-				} else if (isFrameRuntimeHello(event.data)) {
+				} else if (relayRuntime && isFrameRuntimeHello(event.data)) {
 					announceReady();
 				}
 				return;
 			}
 			if (
+				relayRuntime &&
 				hostAvailable.current &&
 				event.source === window.parent &&
 				event.origin === window.location.origin &&
@@ -427,7 +459,9 @@ function ProjectHtmlBlockFrame({
 		// The page's script may already be running and holding its requests; it
 		// is told now that they can go. If it is not up yet, its hello is answered
 		// above when it comes.
-		announceReady();
+		if (relayRuntime) {
+			announceReady();
+		}
 		return () => {
 			window.removeEventListener("message", onMessage);
 			for (const [relayId, pending] of relayedCalls) {
@@ -441,7 +475,20 @@ function ProjectHtmlBlockFrame({
 			}
 			relayedCalls.clear();
 		};
-	}, [srcdoc, hasHost]);
+	}, [srcdoc, hasHost, relayRuntime]);
+
+	if (srcdoc === null) {
+		return (
+			<output
+				aria-live="polite"
+				className="flex h-[480px] w-full items-center justify-center rounded-lg bg-muted text-muted-foreground text-sm"
+			>
+				<span className="motion-safe:animate-pulse">
+					Loading prototype…
+				</span>
+			</output>
+		);
+	}
 
 	return (
 		<iframe
@@ -463,10 +510,12 @@ function FrameBlockRenderer({
 	block,
 	allowScripts,
 	hasHost,
+	prototype,
 }: {
 	block: FrameBlockView;
 	allowScripts: boolean;
 	hasHost: boolean;
+	prototype: boolean;
 }) {
 	switch (block.type) {
 		case "html":
@@ -475,6 +524,7 @@ function FrameBlockRenderer({
 					block={block}
 					hasHost={hasHost}
 					allowScripts={allowScripts}
+					prototype={prototype}
 				/>
 			);
 		case "mermaid":

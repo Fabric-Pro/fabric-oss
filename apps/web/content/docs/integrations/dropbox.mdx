@@ -1,0 +1,179 @@
+---
+title: Dropbox
+description: Connect Dropbox folders to a project so Fabric imports their files as project context and keeps them in step with each folder.
+---
+
+Connect folders from your Dropbox, or from your team's space in Dropbox Business, to a Fabric project. Fabric imports the supported files in each folder and its subfolders as project context and keeps them in step with the folder.
+
+The connection is **personal** and **read-only**: each person connects their own Dropbox, Fabric reads folders with that person's connection, and Fabric never writes to Dropbox.
+
+## Before You Start
+
+- **Document folders must be enabled for your organization.** Without it, the **Dropbox** tab does not appear in the **Add context** dialog, and Dropbox does not appear on the **Connections** page.
+- **Your Fabric instance needs a Dropbox app.** Fabric's administrator sets it up once for the instance; see [Setting Up the Dropbox App](#setting-up-the-dropbox-app).
+- **You need edit access to the project.** Project viewers and guests can see connected folders but cannot add them.
+
+## Connecting Your Dropbox Account
+
+You can connect your Dropbox ahead of time from **Connections**, or let Fabric ask you while you choose folders (see the next section). Either way you connect once, and the same connection serves every project you add Dropbox folders to.
+
+<Steps>
+  <Step>
+    ### Open Dropbox in Connections
+
+    Click **Connections** in the sidebar and choose **Dropbox** under **Cloud Storage**.
+  </Step>
+
+  <Step>
+    ### Connect
+
+    Click **Connect Dropbox** and sign in to Dropbox in the window that opens. Fabric asks only for permission to read your files. The page then shows **Connected** and the Dropbox account you signed in with.
+  </Step>
+</Steps>
+
+If the connection expired or was revoked in Dropbox, click **Reconnect** on the same page to sign in again.
+
+To stop Fabric using your Dropbox, click **Disconnect** on the same page and confirm. Folders that were read with your connection then show **Reconnect needed** until you connect Dropbox again; files already imported stay in their projects. Only organization owners and admins can disconnect from this page. Anyone else can remove Fabric from the connected apps in their Dropbox account settings.
+
+## Connecting a Dropbox Folder
+
+<Steps>
+  <Step>
+    ### Open the Dropbox tab
+
+    Open your project, go to the **Context** tab, click **Add context**, and choose the **Dropbox** tab. Then click **Choose Dropbox folders**.
+  </Step>
+
+  <Step>
+    ### Sign in to Dropbox
+
+    If you have not connected Dropbox yet, the **Connect Dropbox folders** dialog shows *Connect your Dropbox account to choose Dropbox folders.* Click **Connect Dropbox** and sign in to Dropbox in the window that opens. Fabric asks only for permission to read your files.
+  </Step>
+
+  <Step>
+    ### Pick folders
+
+    Browse from the top of your Dropbox and choose one or more folders. With Dropbox Business, the top level is your team's space, so team folders are available too. The top level itself cannot be connected, only the folders in it.
+  </Step>
+
+  <Step>
+    ### Describe each folder
+
+    Optionally fill in **Description for _folder_ (optional)**: what these files are and how the AI should use them, up to 500 characters. Fabric gives this description to the AI as guidance for every file from the folder.
+  </Step>
+
+  <Step>
+    ### Connect
+
+    Click **Connect folder** (or **Connect _n_ folders**). The folder appears on the Context tab and its files import in the background.
+  </Step>
+</Steps>
+
+<Callout type="warning">
+Imported files become visible to everyone with access to the project, whatever their access in Dropbox.
+</Callout>
+
+## What Gets Imported
+
+- Fabric reads each folder and its subfolders down to 5 levels and imports the 500 most recently modified supported files, using the same file types and size limits as project context uploads.
+- Fabric reads each folder again every 30 minutes, and whenever you click **Sync now** on the folder. New files are imported, edited files are imported again, renamed and moved files keep their context, and files that leave the folder are removed from context.
+- **Disconnect** stops reading the folder. Files already imported stay as ordinary project context.
+
+These files are skipped:
+
+| File | Reason shown |
+|------|--------------|
+| Dropbox Paper docs | Dropbox Paper docs are skipped. |
+| Unsupported file types, such as PowerPoint | This file type is not supported. |
+| Empty files | The file is empty. |
+| Files over the upload limit for their type | Larger than the upload limit for its type. |
+| Files beyond the 500 most recent | Outside the 500 most recently modified files. |
+| Files Dropbox will not let Fabric download | Its owner does not allow downloading it. |
+
+## Setting Up the Dropbox App
+
+This section is for administrators who host Fabric themselves. Fabric signs everyone in to Dropbox through one Dropbox app, set up once for the whole instance. The app only tells Dropbox that the request comes from Fabric: it gives no access to anyone's files. Each person still connects their own Dropbox, and Fabric reads each folder with the connection of the person who added it.
+
+<Steps>
+  <Step>
+    ### Create the app
+
+    Sign in to the [Dropbox Developer Console](https://www.dropbox.com/developers/apps) and click **Create app**. Choose **Scoped access**, then **Full Dropbox**, and name the app, for example *Fabric*. Click **Create app**.
+
+    Choose **Full Dropbox**, not **App folder**. With **App folder**, Fabric sees only the app's own folder in each person's Dropbox, not the folders they pick.
+
+    ![The Create app page in the Dropbox Developer Console: under 1. Choose an API, Scoped access is selected; under 2. Choose the type of access you need, Full Dropbox is selected instead of App folder; under 3. Name your app, the name field reads Fabric; Create app and Cancel buttons below](/images/docs/dropbox/dropbox-create-app.png)
+  </Step>
+
+  <Step>
+    ### Grant read permissions
+
+    Open the app's **Permissions** tab and tick **files.content.read**. Dropbox ticks **files.metadata.read** and **account_info.read** for you. Click **Save changes**.
+
+    These three read permissions are all Fabric asks for. Leave every write permission unticked: Fabric never writes to Dropbox.
+
+    ![The Permissions tab of a Dropbox app named Fabric: under Account Info, account_info.read is ticked and account_info.write is not; under Files and folders, files.metadata.read and files.content.read are ticked, while files.permanent_delete, files.metadata.write and files.content.write are not](/images/docs/dropbox/dropbox-permissions.png)
+  </Step>
+
+  <Step>
+    ### Register the redirect URI
+
+    Open the **Settings** tab. Under **OAuth 2**, enter `https://<your-fabric-host>/api/integrations/oauth/callback` in **Redirect URIs** and click **Add**. Fabric sends the address people opened it at, so add one URI for each address in use, such as a custom domain and the default one. For local development, add the address you open Fabric at, for example `http://localhost:3001/api/integrations/oauth/callback` when you run it with Aspire; Dropbox allows `http` only for `localhost`.
+
+    ![The OAuth 2 section of the app's Settings tab: Redirect URIs lists https://fabric.example.com/api/integrations/oauth/callback, above an empty field for another URI and an Add button; below are the Allow public clients switch, turned on, and a Generate access token button](/images/docs/dropbox/dropbox-redirect-uri.png)
+  </Step>
+
+  <Step>
+    ### Copy the app key and secret
+
+    On the same **Settings** tab, under **Credentials**, copy the **App key**, then click **Reveal app secret** and copy the **App secret**. Keep the secret in your secret store; anyone who has it can act as your Dropbox app.
+
+    ![The top of the app's Settings tab: App configuration shows Status Development with an Apply for production button, Development teams 0 / 1 with Enable additional teams and Unlink all teams buttons, Development users 2 / 500 with an Unlink all users button, and Permission type Scoped App; Credentials shows the App key abc123exampleky with a Copy button, and a Reveal app secret button for the App secret](/images/docs/dropbox/dropbox-app-settings.png)
+  </Step>
+
+  <Step>
+    ### Give Fabric the key and secret
+
+    Set `DROPBOX_CLIENT_ID` to the **App key** and `DROPBOX_CLIENT_SECRET` to the **App secret**. Both the web app and the background worker need them: people sign in through the web app, and the worker renews each Dropbox connection every few hours.
+
+    Give the pair to the worker first and to the web app after it. If someone connects Dropbox while only the web app has the pair, their folders show **Reconnect needed** a few hours later, until the worker has it too. Keep using the same Dropbox app afterwards: switching to another App key sends every existing connection to **Reconnect needed**.
+
+    If you deploy with the Azure template in `deployment/azure`, store the pair as the Key Vault secrets `dropbox-client-id` and `dropbox-client-secret` and pass `enableDropboxOAuth=true` on every deployment. A value set on the worker by hand is removed by the next deployment.
+
+    **Dropbox** appears under **Cloud Storage** on the **Connections** page of every organization where document folders are enabled as soon as the web app has the pair. The tile does not show whether the worker has it.
+  </Step>
+
+  <Step>
+    ### Apply for production
+
+    A new app is in **Development** status, which links a limited number of Dropbox users; the **Development users** row shows how many have connected so far. Before you roll Dropbox out to everyone, click **Apply for production** under **App configuration** and complete Dropbox's review.
+  </Step>
+</Steps>
+
+<Callout type="info">
+Fabric asks for exactly these three permissions at every sign-in, so ticking more in the app changes nothing. Keep all three ticked. If a later version of Fabric needs another permission, tick it in the app; everyone who connected before then must click **Reconnect** in **Connections → Dropbox** to grant it.
+</Callout>
+
+## Troubleshooting
+
+### "This app has reached its user limit"
+Dropbox shows this when Fabric's Dropbox app is still in development status, which links a limited number of users. Ask your administrator to apply for production status for the app in the Dropbox Developer Console; see [Setting Up the Dropbox App](#setting-up-the-dropbox-app).
+
+### A folder shows "Reconnect needed"
+Fabric can no longer read the folder with the Dropbox connection it used, for example because the connection expired or was revoked, or because the administrator switched Fabric to another Dropbox app. Click **Reconnect** on the folder. If Fabric asks you to connect Dropbox, connect it again from **Connections → Dropbox** or from the **Dropbox** tab in **Add context**.
+
+### A file was not imported
+Open **Files that need attention** on the folder. Each file there shows the reason it was skipped or could not be imported, as listed in [What Gets Imported](#what-gets-imported).
+
+---
+
+## Next Steps
+
+<Cards>
+  <Card title="Projects" href="/docs/features/projects">
+    Manage project context and its sources
+  </Card>
+  <Card title="AI Chat" href="/docs/features/ai-chat">
+    Ask questions about your project's context
+  </Card>
+</Cards>

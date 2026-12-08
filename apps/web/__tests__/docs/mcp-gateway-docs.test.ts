@@ -45,7 +45,9 @@ function instructionToolNames(): string[] {
 	)) {
 		names.add(match[1]);
 	}
-	return [...names].sort();
+	// A category's AI instruction is a work item setting, not a coding
+	// instruction; its tool only shares the word.
+	return [...names].filter((name) => !name.includes("category")).sort();
 }
 
 describe("the MCP gateway docs", () => {

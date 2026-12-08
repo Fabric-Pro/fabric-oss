@@ -331,6 +331,14 @@ and Linux. Search for a page, setting, or roadmap item by name. Try **Members**
 or **Roadmap** to see destinations in your current context. Use the
 arrow keys to move through the results and press **Enter** to open one.
 
+The first nine results show a number. Press **Command** on Mac or **Ctrl** on
+Windows and Linux with that number to open the result directly. After you
+choose a result, a spinner shows on that row until the page opens.
+
+When you type a query, **Ask Genie** stays at the bottom of the results, however
+many results there are. Select it or press **Command+0** (**Ctrl+0**) to send
+your query to Genie.
+
 Inside a project, search also lists the project tabs you can see, such as
 **Decisions**, **Meeting Digest**, or **Release Notes**. A tab that an admin
 turned off, or that you hid, is not listed.
@@ -340,6 +348,12 @@ project's documents, such as a PRD. Matching documents are listed in the
 **Content** group, below the pages and settings. Each one shows its type and a
 short passage of the text that matches. Select it to open the document. Search
 only looks in the project you have open, and only in documents you can read.
+
+Every project you can open in the organization is searchable by its name and
+a page: **Example project settings** or **Example project roadmap** opens that project's
+page, the current project first. A page that is hidden for you, or that your
+role cannot open, is not listed. A setting is also found by what its section
+holds: **categories** finds **Categories** under **Project Management**.
 
 Settings results identify their account, organization, or project scope.
 Organization and project settings also show the name of the organization or
@@ -353,7 +367,9 @@ items come from projects you can access in the current organization.
 Type part of a project name to see it in the **Projects** section. Choose
 **Open project** to go to the project, or **Use as scope** to keep search open
 and look for a page, setting, or roadmap item in that project only. The
-project name appears above the search field while the scope applies.
+project name appears above the search field while the scope applies. Pages
+that are not part of a project, such as **Pages** or **Workspaces**, are still
+listed under **Fabric pages**, after the project's own pages and settings.
 
 When you open search inside a project, that project is already the scope. To
 remove the scope, clear the search field, press **Backspace** to select the
@@ -373,6 +389,35 @@ Open the **Get started** guide for search examples.
 
 Open a work item's **…** action menu in the Roadmap list or board to see its short summary and tags. The preview uses the saved summary first. If a generated summary is unavailable and the saved description has usable text, the menu shows a labeled excerpt from that description. If neither source has usable text, the menu says **No summary available**. To find related items, select a tag in the Roadmap's **Tags** filter.
 
+## Grouping Work Items by Area
+
+Every project has a built-in **Area** category for the parts of the product a work item touches, such as *Payments* or *Notifications*. A work item can have several areas.
+
+- **Set areas** on the work item page, in the **Area** field on the **Full Specification** tab. Type a name to find a value or add a new one.
+- **Manage values** under **Settings → Project Management → Categories**: add, rename, merge two values into one, add other spellings, or delete a value. Add your own categories (for example *Customer*) the same way.
+- **One value per name.** Fabric ignores case, plural forms and spacing, so *payment*, *Payments* and *PAYMENTS* are the same area. A merged value's old names keep pointing to the value it was merged into.
+- **On the Roadmap**, open **View**:
+  - Turn each category on or off under **Card fields**; its values show as a column of their own.
+  - In the **Table** or **Board** layout, choose a category under **Group by**. A work item with two areas appears in both lanes, and items without an area go to the **No area** lane. Dragging between those lanes is off; change areas on the work item instead.
+- **Filter** by a category under **More filters**.
+
+### Filling categories with AI
+
+Give a category an instruction, and Fabric's AI can choose its values for you.
+
+- **Instruction**: Under **Settings → Project Management → Categories**, select **Add instruction** on a category. Say in plain words how to choose a value, for example "Choose the product area the work item changes; leave it empty for internal chores."
+- **Assist**: Select **Assist** in the instruction dialog for one category, or next to the **Categories** heading for all of them. The Fabric Agent opens with the categories as context. Discuss with it what each category is for; it reads the project's context, code and work items, drafts the instruction and a short description for each value, and changes them as you ask. When you agree, it saves them, and you approve the save in the chat. Saving from the chat needs the Orchestrator engine; the Direct engine asks you to switch.
+- **Value descriptions**: Each value can have a description of what belongs to it (**Add description** in the value's menu). The AI chooses by these descriptions.
+- **Fill with AI**: On a work item, select **Fill with AI** above the category fields. Fabric reads the work item and the project's context and code, and fills every category that has an instruction.
+- **Auto-fill with AI**: Turn this on for a category, and Fabric fills it for the work items a pull from your PM tool brings in.
+- **Fill existing items with AI**: After you change a category's values or instruction, select **Fill existing items with AI** under the **Categories** heading. Fabric asks the AI again for every open work item (closed and declined ones too if you tick the box) in the background, and replaces the values the AI chose before. The line next to the button and the background jobs panel show its progress and result.
+- **From the Fabric Agent**: Ask it, for example, "Set Area where it is missing". It knows the project's categories and values, lists the work items without one, suggests a value for each with a short reason, and sets them; or it starts a fill of all existing items. You approve each AI fill in the chat.
+- **AI may add values**: Off by default, so the AI chooses only values from the catalog. Turn it on to let it add a value that is missing.
+
+A value a person set is never replaced by the AI. When you keep or change a value the AI chose, it becomes yours. The values list shows how many items got a value from the AI.
+
+Category values stay in Fabric and are not sent to your PM tool. The API, SDK, CLI (`fabric features categories`, `fabric features set-category`, `fabric features fill-categories`, `fabric features refill-categories`, `fabric features category-instruction`) and the MCP tools `fabric_list_categories`, `fabric_resolve_category_value`, `fabric_set_feature_categories`, `fabric_fill_feature_categories`, `fabric_refill_categories`, `fabric_get_category_refill`, `fabric_update_category` and `fabric_suggest_category_instruction` read and set them too.
+
 ## Finding Work Items with AI Search
 
 The roadmap search box matches words, and ranks title matches first. When you are not sure of the words, select the **Search with AI** button (the sparkles icon) beside the search box. A chat opens with the text you typed as its first message.
@@ -381,6 +426,17 @@ The roadmap search box matches words, and ranks title matches first. When you ar
 - **Refine**: Reply with more detail, for example "it's an old ticket about database migrations". By default the search favours title matches and recent work items; what you say changes that.
 - **End**: A search takes up to four messages from you. The last answer gives the best matches, or says plainly that it found no confident match. Select **New search** to start again, or close the panel at any time.
 - **Prompt**: The instructions are the **Roadmap AI Search** prompt. Your organization, a project or you can override it like any other prompt.
+
+## Pre-investigating a Work Item
+
+A feature or bug often starts with a step that needs no developer: find where something lives, list what a change touches, read what a prompt or rule says, check what blocks it. **Pre-investigate** at the top of the work item page has Fabric do that step: it reads the project's code, Living Memory, decisions, documents and backlog, and shows a **Pre-investigation** box with the finding, the files and lines (at a named commit) with the current and proposed text, a verdict for a bug, blockers and open questions. It only reads; the work item's text is not changed.
+
+- Fabric also shows how much the item needs it, such as **Pre-investigate · 70%**, with the reason.
+- **Update Full Spec** scores the item again and, when the score reaches the project's threshold (**Settings → Knowledge**), runs the pre-investigation on its own in the background, unless the automatic run is turned off there.
+- A new run starts from what the earlier one found, including the findings the item kept from its proposal, and looks only into what is new or still open.
+- **Re-evaluate Bug** uses the findings as context.
+
+Outside the app: `POST /api/v1/projects/{projectId}/features/{id}/pre-investigation` (send `force: false` to follow the threshold) and `GET` on the same path; the CLI `fabric features pre-investigate --project <id> <featureId> --wait`; MCP `fabric_pre_investigate_feature` and `fabric_get_feature_pre_investigation`.
 
 ## Team Collaboration
 
@@ -473,6 +529,15 @@ Connect external tools:
 - **Jira** — Sync stories and tasks
 - **GitHub** — Link to repository
 - **Slack** — Send notifications
+
+### Connections
+
+**Settings → Connections** lists everything the project uses to reach an external system: the PM tool, code repositories, cloud and transcript folders, meeting sync, and linked Teams and Slack conversations. Each row shows which saved credential it uses and the account that credential acts as, or whose own connection it uses, and whether it works.
+
+- **Check credentials** asks each provider whether the saved credentials these rows use are still accepted, and updates their status. Project editors can run it.
+- **Pick the credential** for the PM tool and for each repository directly in its row. Choosing a credential for GitHub Projects is refused when that credential's account cannot see the connected board.
+- **Manage credentials** opens **Connections → Credentials**, where you add, update or verify credentials. The link at the end of each row opens the settings where that connection was set up.
+- A PM tool without a saved credential uses each member's own connection, so it can work for one person and fail for another.
 
 ### Delegating Coding Runs to Fabric Agents
 

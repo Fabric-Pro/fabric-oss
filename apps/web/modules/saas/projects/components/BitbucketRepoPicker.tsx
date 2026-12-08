@@ -28,7 +28,7 @@ import {
 	SearchIcon,
 } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
 	hasRoleTagErrors,
@@ -40,14 +40,36 @@ interface WorkspaceGroup {
 	repos: BitbucketRepoItem[];
 }
 
+/** Matches a repository by name, slug, workspace or `workspace/slug`. */
+function matchesFilter(repo: BitbucketRepoItem, query: string): boolean {
+	return [repo.name, repo.slug, repo.workspace, repo.fullName].some((value) =>
+		value.toLowerCase().includes(query),
+	);
+}
+
+/** A repository chosen in the picker, with the tag and description given. */
+export type SelectedBitbucketRepo = BitbucketRepoItem & {
+	roleTag?: string;
+	repoDescription?: string;
+};
+
 export interface BitbucketRepoPickerProps {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
 	organizationId?: string | null;
-	projectId: string;
+	/**
+	 * With a project (settings, or the wizard's draft), each chosen repository
+	 * is connected on confirm. Without one (a new project not yet saved), the
+	 * choice is only handed back, and the wizard connects after creating it.
+	 */
+	projectId?: string;
+	/** Chosen before; with a project they are already connected and locked. */
+	initialRepos?: SelectedBitbucketRepo[];
 	/** Tags already used by other repositories in this project. */
 	otherTags?: string[];
-	onConfirm: () => void;
+	/** Optional initial search filter (for example when opened from a pasted URL). */
+	initialSearchQuery?: string;
+	onConfirm: (repos: SelectedBitbucketRepo[]) => void;
 }
 
 export function BitbucketRepoPicker({
@@ -55,7 +77,9 @@ export function BitbucketRepoPicker({
 	onOpenChange,
 	organizationId,
 	projectId,
+	initialRepos,
 	otherTags,
+	initialSearchQuery,
 	onConfirm,
 }: BitbucketRepoPickerProps) {
 	const connectionsHref = useContextPath(
@@ -67,6 +91,7 @@ export function BitbucketRepoPicker({
 	const [listError, setListError] = useState<string | null>(null);
 	const [repos, setRepos] = useState<BitbucketRepoItem[]>([]);
 	const [searchQuery, setSearchQuery] = useState("");
+	const filterInputRef = useRef<HTMLInputElement>(null);
 	const [selectedRepos, setSelectedRepos] = useState<Set<string>>(new Set());
 	const [expandedWorkspaces, setExpandedWorkspaces] = useState<Set<string>>(
 		new Set(),
@@ -77,28 +102,46 @@ export function BitbucketRepoPicker({
 	);
 	const [isConnecting, setIsConnecting] = useState(false);
 	const [confirmError, setConfirmError] = useState<string | null>(null);
+	// Read when the dialog opens: the wizard's draft id can arrive while it is
+	// open, and that must not reset what the person has already chosen.
+	const initialReposRef = useRef(initialRepos);
+	initialReposRef.current = initialRepos;
+	const projectIdRef = useRef(projectId);
+	projectIdRef.current = projectId;
 
 	useEffect(() => {
 		if (!open) {
 			return;
 		}
 		let cancelled = false;
+		const initial = initialReposRef.current ?? [];
 		setIsLoading(true);
 		setNotConfigured(false);
 		setListError(null);
 		setRepos([]);
-		setSearchQuery("");
-		setSelectedRepos(new Set());
+		setSearchQuery(initialSearchQuery ?? "");
+		setSelectedRepos(new Set(initial.map((repo) => repo.fullName)));
 		setExpandedWorkspaces(new Set());
-		setRoleTags({});
-		setDescriptions({});
+		setRoleTags(
+			Object.fromEntries(
+				initial.map((repo) => [repo.fullName, repo.roleTag ?? ""]),
+			),
+		);
+		setDescriptions(
+			Object.fromEntries(
+				initial.map((repo) => [
+					repo.fullName,
+					repo.repoDescription ?? "",
+				]),
+			),
+		);
 		setIsConnecting(false);
 		setConfirmError(null);
 
 		orpcClient.projects.bitbucket
 			.listRepos({
 				organizationId: organizationId ?? null,
-				projectId,
+				projectId: projectIdRef.current,
 			})
 			.then((result) => {
 				if (cancelled) {
@@ -106,9 +149,16 @@ export function BitbucketRepoPicker({
 				}
 				const fetched = result.repos;
 				setRepos(fetched);
-				if (fetched.length > 0) {
-					setExpandedWorkspaces(new Set([fetched[0].workspace]));
-				}
+				// Open the workspaces a pasted URL points at, else the first.
+				const query = (initialSearchQuery ?? "").toLowerCase().trim();
+				const matched = query
+					? fetched.filter((repo) => matchesFilter(repo, query))
+					: [];
+				const toOpen =
+					matched.length > 0 ? matched : fetched.slice(0, 1);
+				setExpandedWorkspaces(
+					new Set(toOpen.map((repo) => repo.workspace)),
+				);
 			})
 			.catch((error: unknown) => {
 				if (cancelled) {
@@ -134,7 +184,7 @@ export function BitbucketRepoPicker({
 		return () => {
 			cancelled = true;
 		};
-	}, [open, organizationId, projectId]);
+	}, [open, organizationId, initialSearchQuery]);
 
 	const groups = useMemo<WorkspaceGroup[]>(() => {
 		const map = new Map<string, BitbucketRepoItem[]>();
@@ -157,12 +207,7 @@ export function BitbucketRepoPicker({
 		return groups
 			.map((group) => ({
 				...group,
-				repos: group.repos.filter(
-					(repo) =>
-						repo.name.toLowerCase().includes(query) ||
-						repo.slug.toLowerCase().includes(query) ||
-						repo.workspace.toLowerCase().includes(query),
-				),
+				repos: group.repos.filter((repo) => matchesFilter(repo, query)),
 			}))
 			.filter((group) => group.repos.length > 0);
 	}, [groups, searchQuery]);
@@ -202,23 +247,53 @@ export function BitbucketRepoPicker({
 		[repos, selectedRepos],
 	);
 
+	// With a project, repositories chosen before are already connected.
+	const lockedKeys = useMemo(
+		() =>
+			new Set(
+				projectId
+					? (initialRepos ?? []).map((repo) => repo.fullName)
+					: [],
+			),
+		[projectId, initialRepos],
+	);
+
 	const tagErrors = useMemo(
 		() =>
 			hasRoleTagErrors(
 				selectedRepoItems,
 				roleTags,
 				otherTags,
-				undefined,
+				lockedKeys,
 				descriptions,
 			),
-		[selectedRepoItems, roleTags, otherTags, descriptions],
+		[selectedRepoItems, roleTags, otherTags, lockedKeys, descriptions],
 	);
 
 	const handleConfirm = async () => {
-		const selected = repos.filter((repo) =>
-			selectedRepos.has(repo.fullName),
-		);
+		// A repository chosen before that the listing no longer returns (its
+		// limits, or access changed) stays chosen rather than silently dropped.
+		const listed = new Set(repos.map((repo) => repo.fullName));
+		const selected: SelectedBitbucketRepo[] = [
+			...repos.filter((repo) => selectedRepos.has(repo.fullName)),
+			...(initialRepos ?? []).filter(
+				(repo) =>
+					selectedRepos.has(repo.fullName) &&
+					!listed.has(repo.fullName),
+			),
+		].map((repo) => ({
+			...repo,
+			roleTag: roleTags[repo.fullName]?.trim() || undefined,
+			repoDescription: descriptions[repo.fullName]?.trim() || undefined,
+		}));
 		if (selected.length === 0 || tagErrors) {
+			return;
+		}
+
+		// A project not yet saved: the wizard connects after creating it.
+		if (!projectId) {
+			onConfirm(selected);
+			onOpenChange(false);
 			return;
 		}
 
@@ -227,9 +302,6 @@ export function BitbucketRepoPicker({
 		const failed: Array<{ name: string; reason: string }> = [];
 
 		for (const repo of selected) {
-			const tag = roleTags[repo.fullName]?.trim() || undefined;
-			const description =
-				descriptions[repo.fullName]?.trim() || undefined;
 			try {
 				await orpcClient.projects.repositoryIntegrations.connect({
 					projectId,
@@ -240,8 +312,8 @@ export function BitbucketRepoPicker({
 					repositoryOwner: repo.workspace,
 					repositoryName: repo.slug,
 					defaultBranch: repo.mainBranch ?? undefined,
-					roleTag: tag,
-					description,
+					roleTag: repo.roleTag,
+					description: repo.repoDescription,
 				});
 			} catch (err: unknown) {
 				const isAlreadyConnected =
@@ -267,9 +339,19 @@ export function BitbucketRepoPicker({
 				return;
 			}
 			toast.warning(errorMsg);
+			const failedNames = new Set(failed.map((f) => f.name));
+			onConfirm(
+				selected.filter(
+					(repo) =>
+						!failedNames.has(repo.fullName) ||
+						lockedKeys.has(repo.fullName),
+				),
+			);
+			onOpenChange(false);
+			return;
 		}
 
-		onConfirm();
+		onConfirm(selected);
 		onOpenChange(false);
 	};
 
@@ -337,6 +419,7 @@ export function BitbucketRepoPicker({
 							<div className="relative shrink-0">
 								<SearchIcon className="-translate-y-1/2 absolute top-1/2 left-3 size-4 text-muted-foreground" />
 								<Input
+									ref={filterInputRef}
 									placeholder="Filter repositories..."
 									value={searchQuery}
 									onChange={(event) =>
@@ -361,6 +444,17 @@ export function BitbucketRepoPicker({
 									<p className="font-medium">
 										No repositories match your filter
 									</p>
+									<Button
+										variant="outline"
+										size="sm"
+										onClick={() => {
+											setSearchQuery("");
+											// The button disappears, so keep the keyboard on the filter.
+											filterInputRef.current?.focus();
+										}}
+									>
+										Clear filter
+									</Button>
 								</div>
 							) : (
 								<div className="space-y-1 p-1">
@@ -536,6 +630,7 @@ export function BitbucketRepoPicker({
 									}))
 								}
 								otherTags={otherTags}
+								lockedKeys={lockedKeys}
 							/>
 						)}
 

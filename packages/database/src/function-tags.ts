@@ -7,8 +7,10 @@ export const FUNCTION_TAG_VALUES = [
 	"ARCHITECT",
 	"DESIGNER",
 	"SDET_QA",
+	"DEVOPS_ENGINEER",
 	"SME",
 	"STAKEHOLDER",
+	"OTHER",
 ] as const satisfies readonly FunctionTag[];
 
 export const FUNCTION_TAG_LABELS: Record<FunctionTag, string> = {
@@ -18,8 +20,10 @@ export const FUNCTION_TAG_LABELS: Record<FunctionTag, string> = {
 	ARCHITECT: "Architect",
 	DESIGNER: "Designer",
 	SDET_QA: "SDET/QA",
+	DEVOPS_ENGINEER: "DevOps Engineer",
 	SME: "Subject-Matter Expert (SME)",
 	STAKEHOLDER: "Stakeholder",
+	OTHER: "Other",
 };
 
 // Display order for pickers (Stage 2/3). Mirrors the card's listed order.
@@ -33,8 +37,10 @@ export const FUNCTION_TAG_GROUP_LABELS: Record<FunctionTag, string> = {
 	ARCHITECT: "Architects",
 	DESIGNER: "Designers",
 	SDET_QA: "SDET/QA",
+	DEVOPS_ENGINEER: "DevOps Engineers",
 	SME: "SMEs",
 	STAKEHOLDER: "Stakeholders",
+	OTHER: "Others",
 };
 
 /** Lowercase slug for the comment-surface group token (@@<slug>). */
@@ -45,8 +51,10 @@ export const FUNCTION_TAG_GROUP_SLUGS: Record<FunctionTag, string> = {
 	ARCHITECT: "architects",
 	DESIGNER: "designers",
 	SDET_QA: "sdet-qa",
+	DEVOPS_ENGINEER: "devops-engineers",
 	SME: "smes",
 	STAKEHOLDER: "stakeholders",
+	OTHER: "others",
 };
 
 /** Reverse lookup slug → tag, for comment-surface matching. */
@@ -59,7 +67,7 @@ export const GROUP_SLUG_TO_TAG: Record<string, FunctionTag> =
 
 const FUNCTION_TAG_SET = new Set<string>(FUNCTION_TAG_VALUES);
 
-/** Type guard: is `value` one of the 8 closed FunctionTag values? */
+/** Type guard: is `value` one of the 10 closed FunctionTag values? */
 export function isFunctionTag(value: string): value is FunctionTag {
 	return FUNCTION_TAG_SET.has(value);
 }

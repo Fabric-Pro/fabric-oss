@@ -57,6 +57,10 @@ import type {
 	StandardHandlerInterceptorOptions,
 } from "@orpc/server/standard";
 import { logger } from "@repo/logs";
+import {
+	findProviderCredentialRejection,
+	providerCredentialMessage,
+} from "@repo/utils/provider-credential-error";
 
 /**
  * The shape oRPC's own `intercept()` helper (`@orpc/shared`, not a direct
@@ -189,10 +193,42 @@ function deriveMessage(error: unknown, status: number): string {
 }
 
 /**
+ * A refused provider credential is the organization's configuration, not a
+ * Fabric defect: answer PRECONDITION_FAILED with a message that names the
+ * service and where to fix it, never INTERNAL_SERVER_ERROR. Intentional
+ * `ORPCError`s pass through unchanged, except an INTERNAL_SERVER_ERROR that
+ * only wraps such a refusal (its `cause`, or the provider's words copied into
+ * its message, as many procedures do).
+ */
+function toProviderCredentialError(error: unknown): unknown {
+	if (error instanceof ORPCError && error.code !== "INTERNAL_SERVER_ERROR") {
+		return error;
+	}
+	const rejection =
+		error instanceof ORPCError
+			? (findProviderCredentialRejection(error.cause) ??
+				findProviderCredentialRejection({ message: error.message }))
+			: findProviderCredentialRejection(error);
+	if (!rejection) {
+		return error;
+	}
+	return new ORPCError("PRECONDITION_FAILED", {
+		message: providerCredentialMessage(rejection),
+		data: {
+			reason: "provider_credential_rejected",
+			providerStatus: rejection.status,
+			...(rejection.host ? { providerHost: rejection.host } : {}),
+		},
+		cause: error,
+	});
+}
+
+/**
  * `interceptors` entry: captures the raw thrown error (matching or decode
  * failure, or a procedure error rethrown unchanged by `createProcedureClient`
- * — see file header) and rethrows unchanged. Never logs — see
- * `createRpcErrorLoggingInterceptor` for why logging waits for the final
+ * — see file header) and rethrows it, translated only when an external
+ * service refused its credential (`toProviderCredentialError`). Never logs —
+ * see `createRpcErrorLoggingInterceptor` for why logging waits for the final
  * status.
  */
 export function createRpcErrorCaptureInterceptor<
@@ -202,8 +238,9 @@ export function createRpcErrorCaptureInterceptor<
 		try {
 			return await options.next();
 		} catch (error) {
-			capturedErrors.set(options.request, error);
-			throw error;
+			const answered = toProviderCredentialError(error);
+			capturedErrors.set(options.request, answered);
+			throw answered;
 		}
 	};
 }

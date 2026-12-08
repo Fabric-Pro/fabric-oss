@@ -29,12 +29,12 @@ const messageContentVariants = cva(
 			variant: {
 				contained: [
 					// User bubble – Databricks Genie soft rounded pill, right-aligned
-					"group-[.is-user]:max-w-[75%] group-[.is-user]:rounded-2xl group-[.is-user]:border group-[.is-user]:border-primary/15 group-[.is-user]:bg-primary/[0.08] dark:group-[.is-user]:bg-primary/[0.15] group-[.is-user]:px-4 group-[.is-user]:py-2.5 group-[.is-user]:text-foreground",
+					"group-[.is-user]:max-w-[75%] group-[.is-user]:rounded-2xl group-[.is-user]:border group-[.is-user]:border-primary/15 group-[.is-user]:bg-primary/[0.08] dark:group-[.is-user]:bg-primary/[0.15] group-[.is-user]:px-3.5 group-[.is-user]:py-2 group-[.is-user]:text-foreground",
 					// Assistant bubble – clean Genie full-width response
 					"group-[.is-assistant]:w-full group-[.is-assistant]:rounded-xl group-[.is-assistant]:bg-card group-[.is-assistant]:text-card-foreground",
 				],
 				flat: [
-					"group-[.is-user]:max-w-[75%] group-[.is-user]:rounded-2xl group-[.is-user]:border group-[.is-user]:border-primary/15 group-[.is-user]:bg-primary/[0.08] dark:group-[.is-user]:bg-primary/[0.15] group-[.is-user]:px-4 group-[.is-user]:py-2.5 group-[.is-user]:text-foreground",
+					"group-[.is-user]:max-w-[75%] group-[.is-user]:rounded-2xl group-[.is-user]:border group-[.is-user]:border-primary/15 group-[.is-user]:bg-primary/[0.08] dark:group-[.is-user]:bg-primary/[0.15] group-[.is-user]:px-3.5 group-[.is-user]:py-2 group-[.is-user]:text-foreground",
 					"group-[.is-assistant]:w-full group-[.is-assistant]:text-foreground",
 				],
 			},

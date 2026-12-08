@@ -13,6 +13,7 @@ import {
 	listProjectFrames,
 	listWorkspaceFrames,
 	type ProjectPlacementRefusal,
+	PrototypeFrameToolsRefusedError,
 	projectPlacementRefusal,
 	publicSharingRefusal,
 	revertFrameToVersion,
@@ -119,6 +120,7 @@ function describeFrameSurface(frame: FrameRecord, userId: string) {
 		shareScope: frame.shareScope,
 		ownedByCaller: frame.userId === userId,
 		sourceRunType: frame.sourceRunType ?? undefined,
+		styleSource: frame.document.metadata?.styleSource,
 	};
 }
 
@@ -337,7 +339,10 @@ async function persistFrameUpdate(
 		const frame = await updateFrame(input);
 		return frame ? { frame } : { error: "Frame not found." };
 	} catch (error) {
-		if (error instanceof FrameUpdateConflictError) {
+		if (
+			error instanceof FrameUpdateConflictError ||
+			error instanceof PrototypeFrameToolsRefusedError
+		) {
 			return { error: error.message };
 		}
 		throw error;
@@ -897,6 +902,9 @@ export async function duplicateFirstClassFrame(input: {
 	} catch (error) {
 		if (error instanceof FramePlacementRefusedError) {
 			return { error: PLACEMENT_REFUSALS[error.refusal] };
+		}
+		if (error instanceof PrototypeFrameToolsRefusedError) {
+			return { error: error.message };
 		}
 		throw error;
 	}

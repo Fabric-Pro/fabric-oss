@@ -82,3 +82,12 @@ reason = "instrumentation-http 0.221.0 remains only under @azure/monitor-opentel
 id = "GHSA-fc5q-39xc-vjpf"
 ignoreUntil = 2027-02-17
 reason = "picomatch 2.3.2/4.0.4/4.0.5 ReDoS needs an attacker-supplied glob pattern. First-party code imports no glob-compiling library; every consumer (build, test, watch and changeset tooling, next-intl's watcher, Vercel microfrontends config, Next.js's bundled copy for images.remotePatterns) compiles patterns from package code or repository config, not from request input (reviewed 2026-11-17). No fixed release exists. See SECURITY.md § Documented dismissals."
+
+# exceljs 4.4.0, the latest release, still declares unzipper ^0.10.11, so the
+# fixed 0.12.4 is out of its range. The dependency-security check limits this
+# ID-wide ignore to the reviewed copy and fails if first-party source names
+# unzipper.
+[[IgnoredVulns]]
+id = "GHSA-2756-j7rr-9464"
+ignoreUntil = 2027-03-08
+reason = "unzipper 0.10.14 via exceljs 4.4.0 (@repo/rag). The Zip Slip is in unzipper's Extract (string-prefix path check); exceljs calls only Parse in its streaming WorkbookReader, which writes nothing to disk, and first-party code reads workbooks with exceljs's JSZip buffer loader and never names unzipper (reviewed 2026-12-08). The fixed 0.12.4 is outside exceljs's range. See SECURITY.md § Documented dismissals."

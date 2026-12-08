@@ -18,6 +18,7 @@ const inputSchema = z.object({
 	storyId: z.string(),
 	organizationId: z.string().nullable().optional(),
 	limit: z.number().int().positive().max(100).optional(),
+	sourceRunType: z.string().max(64).optional(),
 });
 
 export const listFramesForStoryProcedure = tenantProtectedProcedure
@@ -36,6 +37,7 @@ export const listFramesForStoryProcedure = tenantProtectedProcedure
 			projectId: input.projectId,
 			storyId: input.storyId,
 			limit: input.limit,
+			sourceRunType: input.sourceRunType,
 		});
 		return frames.map((frame) => ({
 			...frame,

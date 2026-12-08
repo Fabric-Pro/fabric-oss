@@ -228,7 +228,14 @@ export function PullFromPMDialog({
 				page: 1,
 				pageSize: 1,
 			}),
-		enabled: open && detectNothingNew,
+		// Only the unfiltered view shows "nothing new", so the overview is not
+		// read while a search or a ticket-id filter runs its own (full-board)
+		// list; reading both at once walked the board twice.
+		enabled:
+			open &&
+			detectNothingNew &&
+			debouncedSearch.length === 0 &&
+			appliedFilters === null,
 		staleTime: 0,
 	});
 	const nothingNew =

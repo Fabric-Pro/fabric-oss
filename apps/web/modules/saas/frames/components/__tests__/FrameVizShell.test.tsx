@@ -3,15 +3,24 @@ import { describe, expect, it, vi } from "vitest";
 import type { FrameDocumentView } from "../FrameRenderer";
 import { FrameVizShell } from "../FrameVizShell";
 
+const bridge = vi.hoisted(() => ({ calls: [] as Array<{ enabled: boolean }> }));
+
 vi.mock("../../hooks/use-frame-runtime-bridge", () => ({
-	useFrameRuntimeBridge: () => ({
-		pendingCall: null,
-		answerConfirmation: vi.fn(),
-	}),
+	useFrameRuntimeBridge: (input: { enabled: boolean }) => {
+		bridge.calls.push(input);
+		return { pendingCall: null, answerConfirmation: vi.fn() };
+	},
 }));
 
 vi.mock("../FrameShellHeader", () => ({
-	FrameShellHeader: () => null,
+	FrameShellHeader: ({
+		prototypeDisclaimer,
+	}: {
+		prototypeDisclaimer?: string;
+	}) =>
+		prototypeDisclaimer ? (
+			<p data-testid="prototype-disclaimer">{prototypeDisclaimer}</p>
+		) : null,
 }));
 
 vi.mock("../FrameRenderer", () => ({
@@ -69,5 +78,39 @@ describe("FrameVizShell", () => {
 			"Loading artifact…",
 		);
 		expect(screen.queryByTestId("inline-frame")).toBeNull();
+	});
+
+	it("gives a prototype no Fabric runtime and tells every viewer what it is", () => {
+		bridge.calls = [];
+		render(
+			<FrameVizShell
+				title="Checkout"
+				kind="frame"
+				embedUrl={EMBED_URL}
+				frameDocument={frameDocument}
+				prototype={{ styleSource: "default" }}
+			/>,
+		);
+
+		expect(bridge.calls.length).toBeGreaterThan(0);
+		expect(bridge.calls.every((call) => call.enabled === false)).toBe(true);
+		expect(screen.getByTestId("prototype-disclaimer")).toHaveTextContent(
+			"Prototype · sample data · default style, not your product's look",
+		);
+	});
+
+	it("still runs the bridge and shows no disclaimer for any other page", () => {
+		bridge.calls = [];
+		render(
+			<FrameVizShell
+				title="Sprint review"
+				kind="frame"
+				embedUrl={EMBED_URL}
+				frameDocument={frameDocument}
+			/>,
+		);
+
+		expect(bridge.calls.at(-1)?.enabled).toBe(true);
+		expect(screen.queryByTestId("prototype-disclaimer")).toBeNull();
 	});
 });

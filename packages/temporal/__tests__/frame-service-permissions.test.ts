@@ -68,6 +68,7 @@ beforeEach(() => {
 	mocks.updateFrame.mockResolvedValue({
 		id: "frame-1",
 		title: "Renamed",
+		document: { blocks: [] },
 		updatedAt: new Date("2026-10-14T10:00:00Z"),
 	});
 	mocks.shareFrame.mockResolvedValue({

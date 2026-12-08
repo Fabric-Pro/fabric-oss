@@ -20,3 +20,38 @@ export function isUnattendedFrame(frame: {
 }): boolean {
 	return frame.sourceRunType === UNATTENDED_FRAME_SOURCE_RUN_TYPE;
 }
+
+/**
+ * The `sourceRunType` the prototype workflow stamps on the pages it writes
+ * (Fizzy #2611). A prototype runs on sample data only: it is drawn with scripts
+ * on but no Fabric runtime, and it may never declare tools that would let its
+ * script read or write real data as whoever opens it.
+ */
+export const PROTOTYPE_FRAME_SOURCE_RUN_TYPE = "prototype";
+
+/** Where a prototype's look came from, recorded on the page as `metadata.styleSource`. */
+export const PROTOTYPE_STYLE_SOURCES = [
+	"fabric-kit",
+	"design-system",
+	"default",
+] as const;
+export type PrototypeStyleSource = (typeof PROTOTYPE_STYLE_SOURCES)[number];
+
+export const PROTOTYPE_RUNTIME_TOOLS_REFUSAL =
+	"A prototype page runs on sample data only and cannot call Fabric tools; runtimeTools must stay empty.";
+
+export function isPrototypeFrame(frame: {
+	sourceRunType?: string | null;
+}): boolean {
+	return frame.sourceRunType === PROTOTYPE_FRAME_SOURCE_RUN_TYPE;
+}
+
+/** Whether a serialized frame document declares any `metadata.runtime.tools`. Unparseable content declares none. */
+export function frameContentDeclaresRuntimeTools(content: string): boolean {
+	try {
+		const tools = JSON.parse(content)?.metadata?.runtime?.tools;
+		return Array.isArray(tools) && tools.length > 0;
+	} catch {
+		return false;
+	}
+}

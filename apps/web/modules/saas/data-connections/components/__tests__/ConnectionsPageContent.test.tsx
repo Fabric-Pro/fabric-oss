@@ -26,7 +26,7 @@
  */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { type ReactNode, useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -72,6 +72,11 @@ vi.mock("@shared/lib/orpc-client", () => ({
 				list: vi.fn(),
 			},
 		},
+		integrations: {
+			oauth: {
+				isConfigured: vi.fn(),
+			},
+		},
 	},
 }));
 
@@ -88,6 +93,8 @@ const listIntegrationsMock = orpcClient.workflows.integrations
 	.listStatus as unknown as ReturnType<typeof vi.fn>;
 const listMcpRegistryMock = orpcClient.mcp.registry
 	.list as unknown as ReturnType<typeof vi.fn>;
+const isConfiguredMock = orpcClient.integrations.oauth
+	.isConfigured as unknown as ReturnType<typeof vi.fn>;
 
 function renderWithClient(
 	ui: ReactNode,
@@ -975,5 +982,136 @@ describe("ConnectionsPageContent — request connection", () => {
 		expect(
 			screen.getByRole("button", { name: /request connection/i }),
 		).toBeInTheDocument();
+	});
+});
+
+describe("ConnectionsPageContent — Dropbox under Cloud Storage", () => {
+	function renderDropboxCatalog({
+		cloudDriveFolders,
+		configured = true,
+		integrations = [],
+	}: {
+		cloudDriveFolders: boolean;
+		configured?: boolean;
+		integrations?: Array<{ provider: string; hasCredentials: boolean }>;
+	}) {
+		mockUseOrganizationContext.mockReturnValue({
+			organizationId: "org-example",
+		});
+		mockUseMonitoringFeatureFlag.mockReturnValue(false);
+		mockUseProviderHealth.mockReturnValue({
+			byProviderKey: {},
+			rows: [],
+			isLoading: false,
+			isError: false,
+		});
+		mockUseConnections.mockReturnValue({
+			data: [],
+			isLoading: false,
+			error: null,
+		});
+		listIntegrationsMock.mockResolvedValue({ integrations });
+		listMcpRegistryMock.mockResolvedValue([]);
+		isConfiguredMock.mockResolvedValue({
+			configured,
+			providerName: "Dropbox",
+		});
+
+		return renderWithClient(
+			<ConnectionsPageContent
+				settingsBasePath="/app/example-org/settings/integrations"
+				apiKeysHref="/app/example-org/settings/api-keys"
+			/>,
+			{
+				LINEAR_INTEGRATION: false,
+				CLOUD_DRIVE_FOLDERS: cloudDriveFolders,
+			},
+		);
+	}
+
+	it("shows Dropbox under Cloud Storage, linking to its provider page, when document folders are on and Dropbox is set up", async () => {
+		renderDropboxCatalog({ cloudDriveFolders: true });
+
+		const heading = await screen.findByRole("button", {
+			name: "Cloud Storage",
+		});
+		const group = heading.parentElement as HTMLElement;
+		const link = await within(group).findByRole("link", {
+			name: /Dropbox/i,
+		});
+		expect(link).toHaveAttribute(
+			"href",
+			"/app/example-org/settings/integrations/providers/DROPBOX",
+		);
+		expect(within(link).getByText("Not connected")).toBeInTheDocument();
+		expect(isConfiguredMock).toHaveBeenCalledWith({
+			provider: "DROPBOX",
+			organizationId: "org-example",
+		});
+	});
+
+	it("hides Dropbox while document folders are off, without asking whether it is set up", async () => {
+		renderDropboxCatalog({ cloudDriveFolders: false });
+		await screen.findByRole("link", { name: /Google Drive/i });
+
+		expect(
+			screen.queryByRole("link", { name: /Dropbox/i }),
+		).not.toBeInTheDocument();
+		expect(isConfiguredMock).not.toHaveBeenCalled();
+	});
+
+	it("hides Dropbox when the instance has no Dropbox app", async () => {
+		renderDropboxCatalog({ cloudDriveFolders: true, configured: false });
+		await screen.findByRole("link", { name: /Google Drive/i });
+		await waitFor(() => expect(isConfiguredMock).toHaveBeenCalled());
+		// Let the answer land, so the absence below is the answer's doing.
+		await act(async () => {
+			await isConfiguredMock.mock.results[0]?.value;
+			await new Promise((resolve) => setTimeout(resolve, 10));
+		});
+
+		expect(
+			screen.queryByRole("link", { name: /Dropbox/i }),
+		).not.toBeInTheDocument();
+	});
+
+	it("hides Dropbox while document folders are off even when the person has a Dropbox connection", async () => {
+		renderDropboxCatalog({
+			cloudDriveFolders: false,
+			integrations: [{ provider: "DROPBOX", hasCredentials: true }],
+		});
+		await screen.findByRole("link", { name: /Google Drive/i });
+		await waitFor(() => expect(listIntegrationsMock).toHaveBeenCalled());
+		await act(async () => {
+			await listIntegrationsMock.mock.results[0]?.value;
+			await new Promise((resolve) => setTimeout(resolve, 10));
+		});
+
+		expect(
+			screen.queryByRole("link", { name: /Dropbox/i }),
+		).not.toBeInTheDocument();
+		expect(screen.getByText("0 actions connected")).toBeInTheDocument();
+	});
+
+	it("shows the person's Dropbox connection as connected, not partly, and keeps it out of Actions", async () => {
+		const user = userEvent.setup();
+		renderDropboxCatalog({
+			cloudDriveFolders: true,
+			integrations: [{ provider: "DROPBOX", hasCredentials: true }],
+		});
+
+		const link = await screen.findByRole("link", { name: /Dropbox/i });
+		await waitFor(() =>
+			expect(within(link).getByText("Connected")).toBeInTheDocument(),
+		);
+		expect(
+			within(link).queryByText("Partly connected"),
+		).not.toBeInTheDocument();
+		// Dropbox is not an actions connector.
+		expect(screen.getByText("0 actions connected")).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Actions" }));
+		expect(
+			screen.queryByRole("link", { name: /Dropbox/i }),
+		).not.toBeInTheDocument();
 	});
 });

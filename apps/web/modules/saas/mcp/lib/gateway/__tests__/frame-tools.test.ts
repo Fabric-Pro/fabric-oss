@@ -19,6 +19,7 @@
  */
 
 import { FABRIC_PROJECT_READ_TOOL_DEFINITIONS } from "@repo/temporal/fabric-project-read-tool-definitions";
+import { PROTOTYPE_RUNTIME_TOOLS_REFUSAL } from "@repo/utils/frame-surfaces";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -697,6 +698,21 @@ describe("fabric_update_frame", () => {
 
 		expect(result.isError).toBe(true);
 		expect(mocks.updateFirstClassFrame).not.toHaveBeenCalled();
+	});
+
+	it("tells the caller a prototype cannot be given tools", async () => {
+		mocks.updateFirstClassFrame.mockResolvedValue({
+			error: PROTOTYPE_RUNTIME_TOOLS_REFUSAL,
+		});
+
+		const result = await executePlatformTool(
+			"fabric_update_frame",
+			{ frameId: "frame-1", runtimeTools: ["fabric_list_frames"] },
+			session,
+		);
+
+		expect(result.isError).toBe(true);
+		expect(payload(result).error).toBe(PROTOTYPE_RUNTIME_TOOLS_REFUSAL);
 	});
 });
 

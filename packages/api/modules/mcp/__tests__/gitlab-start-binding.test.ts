@@ -351,3 +351,46 @@ describe("oauth.start → GitLab connection refresh", () => {
 		expect(body.get("client_secret")).toBeNull();
 	});
 });
+
+describe("oauth.start → GitLab (Official) with no stored client", () => {
+	it("uses Fabric's GitLab client and requests api + read_user", async () => {
+		vi.stubEnv("GITLAB_CLIENT_ID", "fabric-gitlab-client");
+		vi.stubEnv("GITLAB_CLIENT_SECRET", "fabric-gitlab-secret");
+		state.fake = createGitLabFakeDb({
+			mCPServer: [
+				{
+					...officialServer,
+					oauthAuthorizationEndpoint:
+						"https://gitlab.com/oauth/authorize",
+					oauthTokenEndpoint: "https://gitlab.com/oauth/token",
+				},
+			],
+			mCPConfig: [
+				{
+					...mcpRow({
+						encryptedOauthClientSecret: null,
+						authMethod: "none",
+					}),
+					scopes: [],
+					oauthClientId: null,
+					dcrClientMetadata: null,
+					dcrRegistrationEndpoint: null,
+					dcrRegisteredAt: null,
+				},
+			],
+			workflowIntegration: [],
+		});
+
+		const { authorizationUrl } = await startConnect();
+		const url = new URL(authorizationUrl);
+
+		expect(url.origin + url.pathname).toBe(
+			"https://gitlab.com/oauth/authorize",
+		);
+		expect(url.searchParams.get("client_id")).toBe("fabric-gitlab-client");
+		expect(url.searchParams.get("scope")).toBe("api read_user");
+		expect(state.fake.tables.mCPConfig[0].oauthClientId).toBe(
+			"fabric-gitlab-client",
+		);
+	});
+});
