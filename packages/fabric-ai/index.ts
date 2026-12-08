@@ -111,8 +111,10 @@ export {
 	type TranscriptionModel,
 	type TranscriptionOptions,
 	type TranscriptionResult,
+	type TranscriptionSegment,
 	transcribeAndAnalyze,
 	transcribeAudio,
+	transcribeAudioWithProvider,
 	type UserContext,
 } from "./transcription";
 

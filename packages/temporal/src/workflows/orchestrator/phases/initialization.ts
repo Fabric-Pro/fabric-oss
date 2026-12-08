@@ -42,6 +42,7 @@ import { secondaryUsageOriginFields } from "../workflow-usage-attribution";
 import {
 	attachedProjectReferenceLine,
 	buildClarityProjectContext,
+	currentPageBlock,
 } from "./attached-project-context";
 
 const {
@@ -650,6 +651,9 @@ export async function executeInitializationPhase(
 						projectMetadata.codeAnalysisStatus
 							? `Code Analysis: ${projectMetadata.codeAnalysisStatus}`
 							: null,
+						// Absent from metadata recorded before it existed, so a
+						// replay builds the same prompt it did.
+						projectMetadata.workItemCategories ?? null,
 						"Use the project_rag_query tool to search for detailed project context when needed.",
 						"</project_context>",
 					].filter(Boolean);
@@ -661,8 +665,14 @@ export async function executeInitializationPhase(
 					enrichedSystemPrompt = enrichedSystemPrompt
 						? `${enrichedSystemPrompt}\n\n${projectContext}`
 						: projectContext;
-					clarityProjectContext =
-						buildClarityProjectContext(projectMetadata);
+					// The page the user has open travels with the project, so
+					// the gate reads "these items" as the ones on screen.
+					clarityProjectContext = [
+						buildClarityProjectContext(projectMetadata),
+						currentPageBlock(input.systemPrompt),
+					]
+						.filter(Boolean)
+						.join("\n\n");
 
 					state.planningAudit.contextSources.push({
 						type: "project_context",

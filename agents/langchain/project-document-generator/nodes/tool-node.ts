@@ -2093,6 +2093,7 @@ const searchRepositoryCodeTool = tool(
 					roleTag?: string;
 					description?: string;
 					matchesFound?: number;
+					notice?: string;
 				}>;
 				failedRepositories?: RepoFailure[];
 				unavailableRepositories?: RepoUnavailable[];
@@ -2139,10 +2140,22 @@ const searchRepositoryCodeTool = tool(
 			const multiRepo =
 				hasMultipleRepos || hasCoverageIssues || hasRoleTag;
 
+			const searchNotices = (result.repositoriesSearched ?? [])
+				.filter((r) => Boolean(r.notice))
+				.map((r) =>
+					multiRepo
+						? `${formatRepoLabel(r.repository, r.roleTag)}: ${r.notice}`
+						: (r.notice as string),
+				);
+			const noticeBlock =
+				searchNotices.length > 0
+					? `\n\nSearch notes:\n${searchNotices.join("\n")}`
+					: "";
+
 			if (result.totalCount === 0) {
 				return multiRepo
-					? `${searchedSummary}${failureSummary}No code matches found across searched repositories. Try different search terms.`
-					: "No code matches found. Try different search terms.";
+					? `${searchedSummary}${failureSummary}No code matches found across searched repositories. Try different search terms.${noticeBlock}`
+					: `No code matches found. Try different search terms.${noticeBlock}`;
 			}
 
 			if (!multiRepo) {
@@ -2155,7 +2168,7 @@ const searchRepositoryCodeTool = tool(
 						return `### ${r.filePath}\n${snippets}`;
 					})
 					.join("\n\n");
-				return `Found ${result.totalCount} code matches:\n\n${formatted}`;
+				return `Found ${result.totalCount} code matches:${noticeBlock}\n\n${formatted}`;
 			}
 
 			const formatted = result.results
@@ -2169,7 +2182,7 @@ const searchRepositoryCodeTool = tool(
 				})
 				.join("\n\n");
 
-			return `${searchedSummary}${failureSummary}Found ${result.totalCount} code matches across connected repositories:\n\n${formatted}`;
+			return `${searchedSummary}${failureSummary}Found ${result.totalCount} code matches across connected repositories:${noticeBlock}\n\n${formatted}`;
 		} catch (error) {
 			logger.error(
 				"[ToolNode] search_repository_code failed:",
@@ -2481,6 +2494,7 @@ const listRepositoryStructureTool = tool(
 							size?: number;
 						}>;
 						truncated: boolean;
+						truncationMessage?: string;
 						error?: RepositoryReadError;
 					};
 				}>;
@@ -2493,6 +2507,7 @@ const listRepositoryStructureTool = tool(
 						size?: number;
 					}>;
 					truncated: boolean;
+					truncationMessage?: string;
 					error?: RepositoryReadError;
 				};
 				totalFiles: number;
@@ -2537,7 +2552,7 @@ const listRepositoryStructureTool = tool(
 							})
 							.join("\n");
 						const truncNote = s.structure.truncated
-							? "\n(Tree was truncated — repository has too many files)"
+							? `\n(${s.structure.truncationMessage ?? "Tree was truncated — repository has too many files"})`
 							: "";
 						return `### ${repoLabel} (${s.structure.entries.length} items):\n${tree}${truncNote}`;
 					})
@@ -2568,7 +2583,7 @@ const listRepositoryStructureTool = tool(
 				.join("\n");
 
 			const truncNote = result.structure.truncated
-				? "\n\n(Tree was truncated — repository has too many files)"
+				? `\n\n(${result.structure.truncationMessage ?? "Tree was truncated — repository has too many files"})`
 				: "";
 
 			return `Repository structure (${result.totalFiles} files, ${result.totalDirectories} directories):\n\n${tree}${truncNote}`;

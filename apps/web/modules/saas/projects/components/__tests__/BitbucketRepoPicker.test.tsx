@@ -377,4 +377,273 @@ describe("BitbucketRepoPicker", () => {
 			"/app/example-org/settings/integrations/providers/BITBUCKET",
 		);
 	});
+
+	it("opens on a pasted repository's workspace and can clear the filter", async () => {
+		listReposMock.mockResolvedValue({
+			repos: [
+				...TWO_REPOS.repos,
+				{
+					workspace: "other-ws",
+					slug: "tools",
+					name: "Tools",
+					fullName: "other-ws/tools",
+					isPrivate: true,
+					mainBranch: "main",
+					url: "https://bitbucket.org/other-ws/tools",
+				},
+			],
+		});
+		const user = userEvent.setup();
+		render(
+			<BitbucketRepoPicker
+				open={true}
+				onOpenChange={vi.fn()}
+				organizationId="org-1"
+				projectId="proj-1"
+				initialSearchQuery="other-ws/tools"
+				onConfirm={vi.fn()}
+			/>,
+		);
+
+		expect(await screen.findByText("Tools")).toBeInTheDocument();
+		expect(screen.queryByText("Web App")).not.toBeInTheDocument();
+
+		const filter = screen.getByPlaceholderText("Filter repositories...");
+		await user.clear(filter);
+		await user.type(filter, "no-such-repo");
+		expect(
+			screen.getByText("No repositories match your filter"),
+		).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Clear filter" }));
+		expect(filter).toHaveValue("");
+		expect(filter).toHaveFocus();
+		expect(screen.getByText("Tools")).toBeInTheDocument();
+	});
+});
+
+describe("BitbucketRepoPicker — in the new-project wizard", () => {
+	const WEB_APP = TWO_REPOS.repos[0];
+
+	it("hands the choice back, with its tag and description, without connecting when there is no project yet", async () => {
+		const user = userEvent.setup();
+		const onConfirm = vi.fn();
+		const onOpenChange = vi.fn();
+
+		render(
+			<BitbucketRepoPicker
+				open={true}
+				onOpenChange={onOpenChange}
+				organizationId="org-1"
+				onConfirm={onConfirm}
+			/>,
+		);
+
+		await screen.findByText("Web App");
+		expect(listReposMock).toHaveBeenCalledWith({
+			organizationId: "org-1",
+			projectId: undefined,
+		});
+		await user.click(
+			screen.getByRole("checkbox", { name: "Select example-ws/web-app" }),
+		);
+		await user.type(
+			screen.getByLabelText("Role tag for example-ws/web-app"),
+			"Frontend",
+		);
+		await user.type(
+			screen.getByLabelText("Description for example-ws/web-app"),
+			"Customer web portal",
+		);
+		await user.click(screen.getByRole("button", { name: /Add 1 Repo/i }));
+
+		expect(connectMock).not.toHaveBeenCalled();
+		expect(onConfirm).toHaveBeenCalledWith([
+			{
+				...WEB_APP,
+				roleTag: "Frontend",
+				repoDescription: "Customer web portal",
+			},
+		]);
+		expect(onOpenChange).toHaveBeenCalledWith(false);
+	});
+
+	it("opens with the repositories chosen before still selected, with their tag and description", async () => {
+		const user = userEvent.setup();
+		const onConfirm = vi.fn();
+
+		render(
+			<BitbucketRepoPicker
+				open={true}
+				onOpenChange={vi.fn()}
+				organizationId="org-1"
+				initialRepos={[
+					{
+						...WEB_APP,
+						roleTag: "Frontend",
+						repoDescription: "Portal",
+					},
+				]}
+				onConfirm={onConfirm}
+			/>,
+		);
+
+		await screen.findByText("Web App");
+		expect(
+			screen.getByRole("checkbox", { name: "Select example-ws/web-app" }),
+		).toBeChecked();
+		const tag = screen.getByLabelText("Role tag for example-ws/web-app");
+		expect(tag).toHaveValue("Frontend");
+		expect(tag).not.toHaveAttribute("readonly");
+
+		await user.click(screen.getByRole("button", { name: /Add 1 Repo/i }));
+
+		expect(onConfirm).toHaveBeenCalledWith([
+			{ ...WEB_APP, roleTag: "Frontend", repoDescription: "Portal" },
+		]);
+	});
+
+	it("keeps what was chosen when the draft's project id arrives while open, and connects to it", async () => {
+		const user = userEvent.setup();
+		const onConfirm = vi.fn();
+		const { rerender } = render(
+			<BitbucketRepoPicker
+				open={true}
+				onOpenChange={vi.fn()}
+				organizationId="org-1"
+				onConfirm={onConfirm}
+			/>,
+		);
+
+		await screen.findByText("Web App");
+		await user.click(
+			screen.getByRole("checkbox", { name: "Select example-ws/web-app" }),
+		);
+		await user.type(
+			screen.getByLabelText("Role tag for example-ws/web-app"),
+			"Frontend",
+		);
+
+		rerender(
+			<BitbucketRepoPicker
+				open={true}
+				onOpenChange={vi.fn()}
+				organizationId="org-1"
+				projectId="proj-draft"
+				onConfirm={onConfirm}
+			/>,
+		);
+
+		expect(listReposMock).toHaveBeenCalledTimes(1);
+		expect(
+			screen.getByRole("checkbox", { name: "Select example-ws/web-app" }),
+		).toBeChecked();
+		expect(
+			screen.getByLabelText("Role tag for example-ws/web-app"),
+		).toHaveValue("Frontend");
+
+		await user.click(screen.getByRole("button", { name: /Add 1 Repo/i }));
+
+		await waitFor(() => {
+			expect(connectMock).toHaveBeenCalledWith(
+				expect.objectContaining({
+					projectId: "proj-draft",
+					repositoryName: "web-app",
+					roleTag: "Frontend",
+				}),
+			);
+		});
+		expect(onConfirm).toHaveBeenCalledTimes(1);
+	});
+
+	it("keeps a repository chosen before that the listing no longer returns", async () => {
+		const user = userEvent.setup();
+		const onConfirm = vi.fn();
+		const archived = {
+			...WEB_APP,
+			slug: "archived-app",
+			name: "Archived App",
+			fullName: "example-ws/archived-app",
+			url: "https://bitbucket.org/example-ws/archived-app",
+		};
+
+		render(
+			<BitbucketRepoPicker
+				open={true}
+				onOpenChange={vi.fn()}
+				organizationId="org-1"
+				initialRepos={[{ ...archived, roleTag: "Legacy" }]}
+				onConfirm={onConfirm}
+			/>,
+		);
+
+		await screen.findByText("Web App");
+		await user.click(
+			screen.getByRole("checkbox", { name: "Select example-ws/web-app" }),
+		);
+		await user.click(screen.getByRole("button", { name: /Add 2 Repos/i }));
+
+		expect(onConfirm).toHaveBeenCalledWith([
+			{ ...WEB_APP, roleTag: undefined, repoDescription: undefined },
+			{ ...archived, roleTag: "Legacy", repoDescription: undefined },
+		]);
+	});
+
+	it("with a project, shows the repositories chosen before as connected, their tag read-only", async () => {
+		render(
+			<BitbucketRepoPicker
+				open={true}
+				onOpenChange={vi.fn()}
+				organizationId="org-1"
+				projectId="proj-1"
+				initialRepos={[{ ...WEB_APP, roleTag: "Frontend" }]}
+				onConfirm={vi.fn()}
+			/>,
+		);
+
+		await screen.findByText("Web App");
+		expect(
+			screen.getByLabelText("Role tag for example-ws/web-app"),
+		).toHaveAttribute("readonly");
+	});
+
+	it("with a project, hands back only the repositories that were connected", async () => {
+		const user = userEvent.setup();
+		const onConfirm = vi.fn();
+		connectMock
+			.mockResolvedValueOnce({
+				integration: { id: "int-1" },
+				success: true,
+			})
+			.mockRejectedValueOnce(new Error("Bitbucket token invalid"));
+
+		render(
+			<BitbucketRepoPicker
+				open={true}
+				onOpenChange={vi.fn()}
+				organizationId="org-1"
+				projectId="proj-1"
+				onConfirm={onConfirm}
+			/>,
+		);
+
+		await screen.findByText("Web App");
+		await user.click(
+			screen.getByRole("checkbox", { name: "Select example-ws/web-app" }),
+		);
+		await user.click(
+			screen.getByRole("checkbox", {
+				name: "Select example-ws/api-service",
+			}),
+		);
+		await user.click(screen.getByRole("button", { name: /Add 2 Repos/i }));
+
+		await waitFor(() => {
+			expect(onConfirm).toHaveBeenCalledTimes(1);
+		});
+		expect(
+			onConfirm.mock.calls[0]?.[0].map(
+				(repo: { fullName: string }) => repo.fullName,
+			),
+		).toEqual(["example-ws/web-app"]);
+	});
 });

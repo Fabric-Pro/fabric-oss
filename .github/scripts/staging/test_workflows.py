@@ -1115,7 +1115,7 @@ esac
             'GH_TOKEN': '${{ github.token }}', 'REPOSITORY_ID': '${{ github.repository_id }}',
         })
         download = by_name['Download encrypted replay history snapshot']
-        self.assertEqual(download.get('uses'), 'actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c')
+        self.assertEqual(download.get('uses'), 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333')
         self.assertEqual(download['with'], {
             'artifact-ids': '${{ steps.snapshot.outputs.artifact_id }}',
             'run-id': '${{ steps.snapshot.outputs.run_id }}',

@@ -4,7 +4,8 @@
  * Choosing OneDrive or SharePoint folders whose transcripts a project imports
  * (Fizzy #3507).
  *
- * The folders shown are the viewer's own OneDrive, or the libraries of the
+ * The folders shown are the viewer's own OneDrive, including folders others
+ * shared that they added to it as shortcuts, or the libraries of the
  * SharePoint sites they follow or search for, read with their Microsoft
  * connection, which is also what the sync will read them with. Folders from
  * different places can be chosen in one go. The card's disclosure is shown
@@ -17,6 +18,7 @@ import { TRANSCRIPT_FOLDER_IMPORT_DISCLOSURE } from "@repo/utils";
 import { orpcClient } from "@shared/lib/orpc-client";
 import { orpc } from "@shared/lib/orpc-query-utils";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Badge } from "@ui/components/badge";
 import { Button } from "@ui/components/button";
 import { Checkbox } from "@ui/components/checkbox";
 import {
@@ -133,6 +135,26 @@ function PlaceList({
 			))}
 		</ul>
 	);
+}
+
+/**
+ * What a level holds that connecting it would import: its transcripts, and
+ * its MP4 recordings, which are transcribed (Fizzy #3634).
+ */
+function describeLevelFiles(transcripts: number, recordings: number): string {
+	const parts = [
+		...(transcripts > 0
+			? [
+					`${transcripts} supported transcript${transcripts === 1 ? "" : "s"}`,
+				]
+			: []),
+		...(recordings > 0
+			? [`${recordings} recording${recordings === 1 ? "" : "s"}`]
+			: []),
+	];
+	return parts.length > 0
+		? `${parts.join(" and ")} here`
+		: "no supported transcripts here yet";
 }
 
 function keyOf(folder: { driveId: string; itemId: string }): string {
@@ -480,9 +502,10 @@ export function ConnectTranscriptFolderDialog({
 								/>
 								<label htmlFor={currentCheckboxId}>
 									Use this folder —{" "}
-									{data?.transcriptFileCount === 0
-										? "no supported transcripts here yet"
-										: `${data?.transcriptFileCount ?? 0} supported transcript${data?.transcriptFileCount === 1 ? "" : "s"} here`}
+									{describeLevelFiles(
+										data?.transcriptFileCount ?? 0,
+										data?.recordingFileCount ?? 0,
+									)}
 								</label>
 							</div>
 						)}
@@ -526,6 +549,14 @@ export function ConnectTranscriptFolderDialog({
 											<span className="truncate">
 												{folder.name}
 											</span>
+											{folder.shared && (
+												<Badge
+													status="info"
+													className="shrink-0"
+												>
+													Shared with you
+												</Badge>
+											)}
 											<span className="ml-auto shrink-0 text-muted-foreground text-xs">
 												{folder.childCount} item
 												{folder.childCount === 1

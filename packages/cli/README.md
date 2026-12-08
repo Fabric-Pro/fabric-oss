@@ -112,7 +112,7 @@ format (`json`, `yaml`, `csv`, `plain`, or `quiet`). Color output also honors
 | `projects list` | List projects | `--org <slug>`, `--status <status>`, `--search <query>`, `--limit <n>`, `--format <format>`, `-q, --quiet` |
 | `projects show <id>` | Show project details | `--org <slug>`, `--format <format>` |
 | `projects create <name>` | Create a new project | `--org <slug>`, `-d, --description <text>`, `--repo <url>`, `--status <status>`, `--format <format>` |
-| `projects update <id>` | Update a project | `--org <slug>`, `--name <name>`, `-d, --description <text>`, `--repo <url>`, `--status <status>`, `--format <format>` |
+| `projects update <id>` | Update a project | `--org <slug>`, `--name <name>`, `-d, --description <text>`, `--repo <url>`, `--status <status>`, `--pre-investigate-threshold <score>` (0-100), `--pre-investigate-auto <on|off>` (off: only on request; the threshold is kept), `--format <format>` |
 
 ### `repos`
 
@@ -131,6 +131,13 @@ format (`json`, `yaml`, `csv`, `plain`, or `quiet`). Color output also honors
 | `features create <title>` | Create a feature in a project | `-p, --project <projectId>` **required**, `--org <slug>`, `-d, --description <text>`, `--priority <priority>`, `--kind <kind>`, `--format <format>` |
 | `features tasks` | List tasks (sub-items) for a feature | `-p, --project <projectId>` **required**, `-f, --feature <featureId>` **required**, `--org <slug>`, `--format <format>`, `-q, --quiet` |
 | `features update <id>` | Update a feature | `-p, --project <projectId>` **required**, `--org <slug>`, `--title <title>`, `-d, --description <text>`, `--priority <priority>`, `--format <format>` |
+| `features categories` | List the project's work item categories and their values | `-p, --project <projectId>` **required**, `--org <slug>`, `--format <format>` |
+| `features set-category <featureId>` | Set a feature's values in one category (Area by default) | `-p, --project <projectId>` **required**, `-c, --category <key>`, `-v, --value <name>` (repeatable), `--no-create`, `--org <slug>`, `--format <format>` |
+| `features fill-categories <featureId>` | Fill a feature's categories with AI | `-p, --project <projectId>` **required**, `-c, --category <key>` (repeatable), `--org <slug>`, `--format <format>` |
+| `features refill-categories` | Fill the categories of existing features again with AI, in the background | `-p, --project <projectId>` **required**, `-c, --category <key>` (repeatable), `--include-closed`, `--status`, `--wait`, `--org <slug>`, `--format <format>` |
+| `features category-instruction` | Set a category's AI instruction, or suggest one from a goal | `-p, --project <projectId>` **required**, `-c, --category <key>`, `--goal <text>`, `--instruction <text>`, `--clear`, `--auto-fill <on|off>`, `--allow-new-values <on|off>`, `--org <slug>`, `--format <format>` |
+| `features investigate-proposal <proposalId>` | Investigate a pending proposal against the project's code and context, in the background | `-p, --project <projectId>` **required**, `-i, --item <index>` (repeatable), `--status`, `--wait`, `--org <slug>`, `--format <format>` |
+| `features pre-investigate <featureId>` | Pre-investigate a feature or bug, in the background | `-p, --project <projectId>` **required**, `--auto` (only at the project's threshold), `--status`, `--wait`, `--org <slug>`, `--format <format>` |
 
 ### `workflows`
 
@@ -259,6 +266,14 @@ format (`json`, `yaml`, `csv`, `plain`, or `quiet`). Color output also honors
 | `frames` | Manage AI-generated frames and slideshows | — |
 | `frames list` | List frames and slideshows | `--org <slug>`, `--limit <n>`, `--format <format>`, `-q, --quiet` |
 | `frames show <id>` | Show frame details | `--org <slug>`, `--format <format>` |
+
+### `prototypes`
+
+| Command | Purpose | Options |
+| --- | --- | --- |
+| `prototypes` | Generate clickable prototype pages of features | — |
+| `prototypes generate <featureId>` | Start generating a prototype page of a feature | `--project <id>`, `--idea <text>`, `--acknowledge-style-disclosure`, `--format <format>` |
+| `prototypes show <runId>` | Show a prototype run | `--project <id>`, `--format <format>` |
 
 ### `workspaces`
 

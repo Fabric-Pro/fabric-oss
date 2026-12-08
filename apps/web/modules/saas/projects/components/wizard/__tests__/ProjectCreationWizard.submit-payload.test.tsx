@@ -451,6 +451,103 @@ vi.mock("next/dynamic", () => ({
 						>
 							connect cross-provider duplicate tags
 						</button>
+						{/* Repo: Bitbucket chosen before the project existed — the
+						    picker hands the repos back; the wizard connects them
+						    after create, then starts the setup. */}
+						<button
+							type="button"
+							data-testid="connect-bitbucket-repo"
+							onClick={() =>
+								update({
+									selectedBitbucketRepos: [
+										{
+											workspace: "example-ws",
+											slug: "web-app",
+											name: "Web App",
+											fullName: "example-ws/web-app",
+											isPrivate: true,
+											mainBranch: "main",
+											url: "https://bitbucket.org/example-ws/web-app",
+											roleTag: "Frontend",
+											repoDescription:
+												"Customer web portal",
+										},
+									],
+								})
+							}
+						>
+							connect bitbucket repo
+						</button>
+						{/* Repo: Bitbucket chosen in the picker while a DRAFT
+						    existed — the picker has already connected it to the
+						    draft (which create then activates). */}
+						<button
+							type="button"
+							data-testid="connect-bitbucket-repo-on-draft"
+							onClick={async () => {
+								await connectRepoIntegrationMock({
+									projectId: "proj_new_1",
+									provider: "BITBUCKET",
+									repositoryOwner: "example-ws",
+									repositoryName: "web-app",
+								});
+								update({
+									selectedBitbucketRepos: [
+										{
+											workspace: "example-ws",
+											slug: "web-app",
+											name: "Web App",
+											fullName: "example-ws/web-app",
+											isPrivate: true,
+											mainBranch: "main",
+											url: "https://bitbucket.org/example-ws/web-app",
+											roleTag: "Frontend",
+										},
+									],
+								});
+							}}
+						>
+							connect bitbucket repo on draft
+						</button>
+						<button
+							type="button"
+							data-testid="connect-github-and-bitbucket-duplicate-tags"
+							onClick={() =>
+								update({
+									selectedGitHubRepos: [
+										{
+											name: "legacy-shop",
+											fullName: "example-org/legacy-shop",
+											description: null,
+											isPrivate: true,
+											htmlUrl:
+												"https://github.com/example-org/legacy-shop",
+											language: "TypeScript",
+											defaultBranch: "main",
+											updatedAt: new Date().toISOString(),
+											stars: 0,
+											isFork: false,
+											owner: "example-org",
+											roleTag: "Frontend",
+										},
+									],
+									selectedBitbucketRepos: [
+										{
+											workspace: "example-ws",
+											slug: "web-app",
+											name: "Web App",
+											fullName: "example-ws/web-app",
+											isPrivate: true,
+											mainBranch: "main",
+											url: "https://bitbucket.org/example-ws/web-app",
+											roleTag: "frontend",
+										},
+									],
+								})
+							}
+						>
+							connect github and bitbucket duplicate tags
+						</button>
 						{/* Repo: ADO connected via the DRAFT-projectId path — the
 						    PAT picker already created the integrations itself, so
 						    only the URL lands in codebaseRepoUrls (no creds held,
@@ -1145,5 +1242,169 @@ describe("ProjectCreationWizard — O1 post-create workflow routing (TG3)", () =
 			"title",
 			"Give each repository a different role tag",
 		);
+	});
+
+	// ── Bitbucket ────────────────────────────────────────────────────────────
+	it("Bitbucket repo chosen pre-create → connect per repo, THEN existingSetup.start with its URL, tag and description", async () => {
+		const user = userEvent.setup();
+		wrap(<ProjectCreationWizard />);
+
+		await typeName(user, "Bitbucket Project");
+		await user.click(screen.getByTestId("connect-bitbucket-repo"));
+		await gotoReviewAndCreate(user);
+
+		await waitFor(() => {
+			expect(startExistingSetupMock).toHaveBeenCalledTimes(1);
+		});
+		expect(connectRepoIntegrationMock).toHaveBeenCalledTimes(1);
+		expect(connectRepoIntegrationMock).toHaveBeenCalledWith({
+			projectId: "proj_new_1",
+			organizationId: null,
+			provider: "BITBUCKET",
+			authMethod: "PAT",
+			repositoryUrl: "https://bitbucket.org/example-ws/web-app",
+			repositoryOwner: "example-ws",
+			repositoryName: "web-app",
+			defaultBranch: "main",
+			roleTag: "Frontend",
+			description: "Customer web portal",
+		});
+		expect(
+			connectRepoIntegrationMock.mock.invocationCallOrder[0],
+		).toBeLessThan(startExistingSetupMock.mock.invocationCallOrder[0] ?? 0);
+		expect(startExistingSetupMock).toHaveBeenCalledWith(
+			expect.objectContaining({
+				repoUrls: ["https://bitbucket.org/example-ws/web-app"],
+				repoTags: {
+					"https://bitbucket.org/example-ws/web-app": "Frontend",
+				},
+				repoDescriptions: {
+					"https://bitbucket.org/example-ws/web-app":
+						"Customer web portal",
+				},
+			}),
+		);
+		const payload = createMutationFn.mock.calls[0]?.[0] as Record<
+			string,
+			unknown
+		>;
+		expect(payload.skipAutoSync).toBe(true);
+	});
+
+	it("draft path: the picker connected the repo to the draft, the wizard's second connect is a no-op, and the setup starts", async () => {
+		const user = userEvent.setup();
+		// Like the server: one integration per project + repository, a
+		// second connect of the same one is "already connected".
+		const connected = new Set<string>();
+		connectRepoIntegrationMock.mockImplementation(
+			async (input: {
+				projectId: string;
+				provider: string;
+				repositoryOwner: string;
+				repositoryName: string;
+			}) => {
+				const key = `${input.projectId}/${input.provider}/${input.repositoryOwner}/${input.repositoryName}`;
+				if (connected.has(key)) {
+					throw Object.assign(
+						new Error(
+							"Repository is already connected to this project",
+						),
+						{ code: "CONFLICT" },
+					);
+				}
+				connected.add(key);
+				return { integration: { id: "int-1" }, success: true };
+			},
+		);
+		wrap(<ProjectCreationWizard />);
+
+		await typeName(user, "Bitbucket Draft Path Project");
+		await user.click(screen.getByTestId("connect-bitbucket-repo-on-draft"));
+		await gotoReviewAndCreate(user);
+
+		await waitFor(() => {
+			expect(startExistingSetupMock).toHaveBeenCalledTimes(1);
+		});
+		expect(connectRepoIntegrationMock).toHaveBeenCalledTimes(2);
+		expect([...connected]).toEqual([
+			"proj_new_1/BITBUCKET/example-ws/web-app",
+		]);
+		expect(startExistingSetupMock).toHaveBeenCalledWith(
+			expect.objectContaining({
+				repoUrls: ["https://bitbucket.org/example-ws/web-app"],
+				repoTags: {
+					"https://bitbucket.org/example-ws/web-app": "Frontend",
+				},
+			}),
+		);
+		expect(toastErrorMock).not.toHaveBeenCalled();
+		expect(toastWarningMock).not.toHaveBeenCalled();
+	});
+
+	it("treats a Bitbucket repo the picker already connected (CONFLICT) as connected and still starts the setup", async () => {
+		const user = userEvent.setup();
+		connectRepoIntegrationMock.mockRejectedValue(
+			Object.assign(
+				new Error("Repository is already connected to this project"),
+				{ code: "CONFLICT" },
+			),
+		);
+		wrap(<ProjectCreationWizard />);
+
+		await typeName(user, "Bitbucket Draft Project");
+		await user.click(screen.getByTestId("connect-bitbucket-repo"));
+		await gotoReviewAndCreate(user);
+
+		await waitFor(() => {
+			expect(startExistingSetupMock).toHaveBeenCalledTimes(1);
+		});
+		expect(toastErrorMock).not.toHaveBeenCalled();
+	});
+
+	it("skips the setup, says so, and still opens the project when no Bitbucket repo could be connected", async () => {
+		const user = userEvent.setup();
+		connectRepoIntegrationMock.mockRejectedValue(
+			Object.assign(
+				new Error("Your Bitbucket connection was rejected."),
+				{
+					code: "BAD_REQUEST",
+				},
+			),
+		);
+		wrap(<ProjectCreationWizard />);
+
+		await typeName(user, "Bitbucket Failed Project");
+		await user.click(screen.getByTestId("connect-bitbucket-repo"));
+		await gotoReviewAndCreate(user);
+
+		await waitFor(() => {
+			expect(pushMock).toHaveBeenCalledTimes(1);
+		});
+		expect(toastErrorMock).toHaveBeenCalledWith(
+			expect.stringContaining(
+				"no Bitbucket repositories could be connected: example-ws/web-app",
+			),
+		);
+		expect(startExistingSetupMock).not.toHaveBeenCalled();
+	});
+
+	it("disables the create button when a GitHub and a Bitbucket repository share a role tag", async () => {
+		const user = userEvent.setup();
+		wrap(<ProjectCreationWizard />);
+
+		await typeName(user, "Duplicate GitHub Bitbucket Tags Project");
+		await user.click(
+			screen.getByTestId("connect-github-and-bitbucket-duplicate-tags"),
+		);
+
+		await user.click(
+			await screen.findByRole("button", { name: /Review/i }),
+		);
+
+		expect(
+			await screen.findByRole("button", {
+				name: /^(Create Project|Create & Analyze)$/i,
+			}),
+		).toBeDisabled();
 	});
 });

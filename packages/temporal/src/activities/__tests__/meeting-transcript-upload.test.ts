@@ -196,6 +196,28 @@ describe("ingestUploadedTranscript", () => {
 		});
 	});
 
+	it("keeps a SharePoint folder import's source on the transcript", async () => {
+		mocks.contextFindFirst.mockResolvedValue(
+			storedContext({
+				metadata: {
+					provider: "onedrive-folder",
+					driveProvider: "sharepoint",
+					meetingSubject: "Planning",
+				},
+			}),
+		);
+
+		await ingestUploadedTranscript(INPUT);
+
+		expect(
+			mocks.createUploadedTranscript.mock.calls[0]?.[0].metadata,
+		).toMatchObject({
+			provider: "onedrive-folder",
+			driveProvider: "sharepoint",
+			transcriptSource: "sharepoint",
+		});
+	});
+
 	it("leaves a folder import's date unknown when the file does not say (#3507)", async () => {
 		mocks.contextFindFirst.mockResolvedValue(
 			storedContext({

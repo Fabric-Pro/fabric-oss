@@ -1,5 +1,6 @@
 import { FABRIC_DOCS_TOOL_DEFINITIONS } from "@repo/temporal/fabric-docs-tool-definitions";
 import { FABRIC_WORKSPACE_TOOL_DEFINITIONS } from "@repo/temporal/fabric-gateway-tools";
+
 /**
  * What Fabric's own agent runtime is offered through the gateway: the platform
  * tools its scopes reach, and none of the person's connected servers. It
@@ -7,6 +8,7 @@ import { FABRIC_WORKSPACE_TOOL_DEFINITIONS } from "@repo/temporal/fabric-gateway
  * connect to every one on each chat turn.
  */
 
+import { FABRIC_CATEGORY_TOOL_DEFINITIONS } from "@repo/temporal/fabric-category-tool-definitions";
 import { FABRIC_FRAME_TOOL_DEFINITIONS } from "@repo/temporal/fabric-frame-tool-definitions";
 import { FABRIC_FRAME_VERSION_TOOL_DEFINITIONS } from "@repo/temporal/fabric-frame-version-tool-definitions";
 import { FABRIC_PAGE_DISCOVERY_TOOL_DEFINITIONS } from "@repo/temporal/fabric-page-discovery-tool-definitions";
@@ -87,6 +89,7 @@ describe("tools offered to the service credential", () => {
 			...FABRIC_DOCS_TOOL_DEFINITIONS,
 			...FABRIC_PROJECT_READ_TOOL_DEFINITIONS,
 			...FABRIC_PROJECT_PM_TOOL_DEFINITIONS,
+			...FABRIC_CATEGORY_TOOL_DEFINITIONS,
 			...FABRIC_REPORT_TOOL_DEFINITIONS,
 		]
 			.filter(

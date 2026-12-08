@@ -35,6 +35,8 @@ const FrameSummarySchema = z.object({
 	ownedByCaller: z.boolean().optional(),
 	/** What produced the page; a page a workflow wrote is shown without scripts. */
 	sourceRunType: z.string().optional(),
+	/** A prototype's style source, which its disclaimer names. */
+	styleSource: z.string().optional(),
 	updatedAt: z.string(),
 });
 

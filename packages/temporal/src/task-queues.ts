@@ -119,5 +119,16 @@ export const PROJECT_OPERATIONS_ACTIVITY_TASK_QUEUE =
  */
 export const PROPOSAL_EXPORT_TASK_QUEUE = "proposal-export" as const;
 
+/**
+ * Transcribing MP4 meeting recordings from connected transcript folders
+ * (Fizzy #3634). One activity holds a slot for as long as a three-hour
+ * recording takes to read and transcribe, so it has its own few slots rather
+ * than taking meeting operations' slots. ffmpeg runs as a child process, so
+ * the event loop is not held. Activities only: the recordings workflow runs
+ * on `project-documents`, so never start a workflow here.
+ */
+export const TRANSCRIPT_RECORDINGS_ACTIVITY_TASK_QUEUE =
+	"transcript-recordings" as const;
+
 /** Long-running remote evaluation polling has two dedicated activity slots. */
 export const CONTEXT_QUALITY_TASK_QUEUE = "context-quality" as const;

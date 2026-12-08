@@ -7,7 +7,9 @@ import {
 	within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { useRegisterFabricAgentPageView } from "../../lib/agent-page-view";
 import {
+	buildCurrentPageBlock,
 	FabricAgentLauncherProvider,
 	useFabricAgentLauncher,
 	useRegisterFabricAgentContext,
@@ -857,6 +859,61 @@ describe("FabricAgentLauncher", () => {
 		});
 
 		expect(screen.queryByLabelText("Fabric Agent")).not.toBeInTheDocument();
+	});
+});
+
+describe("FabricAgentLauncher — category settings Assist", () => {
+	function CategoryAssistHarness({
+		focus,
+	}: {
+		focus: { key: string; name: string } | "all";
+	}) {
+		const { openLauncher } = useFabricAgentLauncher();
+		return (
+			<button
+				type="button"
+				onClick={() =>
+					openLauncher({
+						projectId: "project_1",
+						projectName: "Phoenix",
+						categoryFocus: focus,
+						prompt: "Help me write the Area instruction.",
+					})
+				}
+			>
+				Assist
+			</button>
+		);
+	}
+
+	it("tells the agent which category the person is working on", async () => {
+		render(
+			<FabricAgentLauncherProvider>
+				<CategoryAssistHarness focus={{ key: "area", name: "Area" }} />
+			</FabricAgentLauncherProvider>,
+		);
+
+		fireEvent.click(screen.getByRole("button", { name: "Assist" }));
+
+		await screen.findByTestId("drawer-chat");
+		const systemPrompt = screen.getByTestId("system-prompt").textContent;
+		expect(systemPrompt).toContain('the "Area" category (key: area)');
+		expect(systemPrompt).toContain("fabric_update_category");
+	});
+
+	it("names every category when the person asks for all of them", async () => {
+		render(
+			<FabricAgentLauncherProvider>
+				<CategoryAssistHarness focus="all" />
+			</FabricAgentLauncherProvider>,
+		);
+
+		fireEvent.click(screen.getByRole("button", { name: "Assist" }));
+
+		await screen.findByTestId("drawer-chat");
+		expect(screen.getByTestId("system-prompt").textContent).toContain(
+			"of every category",
+		);
 	});
 });
 
@@ -1845,4 +1902,141 @@ it("leaves agent authoring to Sidekick without a competing floating trigger", ()
 	expect(
 		screen.queryByRole("button", { name: /Fabric Agent/i }),
 	).not.toBeInTheDocument();
+});
+
+describe("FabricAgentLauncher — floating layout", () => {
+	// jsdom has no PointerEvent; without one fireEvent drops clientX and button.
+	if (typeof window.PointerEvent === "undefined") {
+		window.PointerEvent =
+			class extends MouseEvent {} as typeof PointerEvent;
+	}
+
+	afterEach(() => {
+		window.localStorage.clear();
+	});
+
+	function openDrawer() {
+		render(
+			<FabricAgentLauncherProvider>
+				<div>page content</div>
+			</FabricAgentLauncherProvider>,
+		);
+		fireEvent.click(screen.getByRole("button", { name: /Fabric Agent/i }));
+		return screen.getByLabelText("Fabric Agent");
+	}
+
+	it("docks to the side behind a dimmed page by default", () => {
+		const panel = openDrawer();
+
+		expect(panel).toHaveAttribute("data-layout", "docked");
+		expect(document.querySelector(".backdrop-blur-xs")).toBeInTheDocument();
+		expect(
+			screen.getByRole("button", { name: "Float over the page" }),
+		).toBeInTheDocument();
+	});
+
+	it("floats over a page it leaves visible, moves by its header and is remembered", () => {
+		const panel = openDrawer();
+		fireEvent.click(
+			screen.getByRole("button", { name: "Float over the page" }),
+		);
+
+		expect(panel).toHaveAttribute("data-layout", "floating");
+		expect(
+			document.querySelector(".backdrop-blur-xs"),
+		).not.toBeInTheDocument();
+		expect(window.localStorage.getItem("fabric-agent-panel-layout")).toBe(
+			"floating",
+		);
+		const start = { left: panel.style.left, top: panel.style.top };
+
+		const header = screen.getByText("Fabric Agent", { selector: "h2" });
+		fireEvent.pointerDown(header, { button: 0, clientX: 500, clientY: 40 });
+		fireEvent.pointerMove(window, { clientX: 400, clientY: 90 });
+		fireEvent.pointerUp(window);
+
+		expect(panel.style.left).toBe(
+			`${Number.parseFloat(start.left) - 100}px`,
+		);
+		expect(panel.style.top).toBe(`${Number.parseFloat(start.top) + 50}px`);
+		expect(
+			JSON.parse(
+				window.localStorage.getItem("fabric-agent-panel-rect") ?? "{}",
+			),
+		).toMatchObject({
+			x: Number.parseFloat(start.left) - 100,
+			y: Number.parseFloat(start.top) + 50,
+		});
+	});
+
+	it("resizes by an edge and docks back", () => {
+		const panel = openDrawer();
+		fireEvent.click(
+			screen.getByRole("button", { name: "Float over the page" }),
+		);
+		const width = Number.parseFloat(panel.style.width);
+
+		const edge = panel.querySelector('[data-resize-edge="e"]');
+		if (!edge) {
+			throw new Error("no right edge handle");
+		}
+		fireEvent.pointerDown(edge, { button: 0, clientX: 900, clientY: 300 });
+		fireEvent.pointerMove(window, { clientX: 860, clientY: 300 });
+		fireEvent.pointerUp(window);
+		expect(panel.style.width).toBe(`${width - 40}px`);
+
+		fireEvent.click(
+			screen.getByRole("button", { name: "Dock to the side" }),
+		);
+		expect(panel).toHaveAttribute("data-layout", "docked");
+		expect(panel.style.width).toBe("");
+		expect(window.localStorage.getItem("fabric-agent-panel-layout")).toBe(
+			"docked",
+		);
+	});
+	it("tells the agent what the page shows now, following its changes", async () => {
+		function RoadmapPage({ text }: { text: string }) {
+			useRegisterFabricAgentPageView({ projectId: null, text });
+			return null;
+		}
+		const { rerender } = render(
+			<FabricAgentLauncherProvider>
+				<RoadmapPage text="The user sees 3 work items" />
+			</FabricAgentLauncherProvider>,
+		);
+		fireEvent.click(screen.getByRole("button", { name: /Fabric Agent/i }));
+		await screen.findByTestId("drawer-chat");
+		expect(screen.getByTestId("system-prompt").textContent).toContain(
+			"<current_page>",
+		);
+		expect(screen.getByTestId("system-prompt").textContent).toContain(
+			"The user sees 3 work items",
+		);
+
+		rerender(
+			<FabricAgentLauncherProvider>
+				<RoadmapPage text="The user sees 1 work item" />
+			</FabricAgentLauncherProvider>,
+		);
+		expect(screen.getByTestId("system-prompt").textContent).toContain(
+			"The user sees 1 work item",
+		);
+	});
+
+	it("leaves out a page view of another project than the conversation's", () => {
+		const view = { projectId: "p2", text: "The user sees 3 work items" };
+		expect(buildCurrentPageBlock({ projectId: "p1" }, view)).toBe("");
+		expect(buildCurrentPageBlock({ projectId: "p2" }, view)).toContain(
+			"The user sees 3 work items",
+		);
+		expect(buildCurrentPageBlock(null, view)).toContain("<current_page>");
+	});
+
+	it("tells the agent where in Fabric the user is, even with no page view", () => {
+		const location = "Project: Example (project id p1)\nTab: Settings";
+		const block = buildCurrentPageBlock(null, null, location);
+		expect(block).toContain(`Where the user is in Fabric:\n${location}`);
+		expect(block).not.toContain("What the page shows");
+		expect(buildCurrentPageBlock(null, null, null)).toBe("");
+	});
 });

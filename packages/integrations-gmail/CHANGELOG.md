@@ -1,5 +1,16 @@
 # @fabricorg/integrations-gmail
 
+## 0.1.23
+
+### Patch Changes
+
+- Updated dependencies [5ac21c4]
+- Updated dependencies [5ac21c4]
+- Updated dependencies [5ac21c4]
+- Updated dependencies [5ac21c4]
+- Updated dependencies [5ac21c4]
+  - @fabricorg/sdk@0.11.0
+
 ## 0.1.22
 
 ### Patch Changes

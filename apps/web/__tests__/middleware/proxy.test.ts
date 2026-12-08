@@ -450,6 +450,16 @@ describe("Middleware (proxy.ts)", () => {
 			);
 		});
 
+		it("flags the embed view of a shared frame so the page inside the frame draws no consent banner", async () => {
+			const response = await proxy(
+				createMockRequest("/share/frame/tok_abc123/embed", {
+					headers: { "x-embed-route": "0" },
+				}),
+			);
+
+			expect(response.requestHeaders?.get("x-embed-route")).toBe("1");
+		});
+
 		it("does not send it on the page around a shared frame or an ordinary app page", async () => {
 			mockGetSessionCookie.mockReturnValue("token");
 

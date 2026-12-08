@@ -27,6 +27,8 @@ vi.mock("@repo/database", () => ({
 	getStoryById: h.getStoryById,
 	getVisibleStoryById: h.getVisibleStoryById,
 	withVisibleStories: h.withVisibleStories,
+	// No item carries a category value in these fixtures.
+	storyCategoryValuesByStory: async () => new Map(),
 	db: {
 		projectStoryStatus: { findMany: h.statusFindMany },
 		userStory: { findMany: h.storyFindMany, findFirst: h.storyFindFirst },
@@ -191,6 +193,7 @@ describe("listProjectFeatures", () => {
 					draftingStage: "PUBLISHED",
 					tasks: "1/3 done",
 					description: "Pay with a saved card.",
+					categories: {},
 					updatedAt: "2026-09-20T00:00:00.000Z",
 				},
 			],
@@ -654,6 +657,7 @@ describe("compact feature results", () => {
 			size: story.size,
 			storyPoints: story.storyPoints,
 			draftingStage: story.draftingStage,
+			categories: {},
 			description: story.description,
 			acceptanceCriteria: story.acceptanceCriteria,
 			externalUrl: null,

@@ -19,7 +19,14 @@ import {
  *  - `columnOrder`: the left-to-right order of those columns (drag-reorderable
  *    in the settings gear). Title is always first and is not part of this list.
  */
-export type RoadmapGroupBy = "priority" | "stage" | "track" | "phase";
+/** Built-in groupings, or `category:<key>` for a work item category (Area). */
+export type RoadmapGroupBy =
+	| "priority"
+	| "stage"
+	| "track"
+	| "phase"
+	| `category:${string}`;
+const CATEGORY_GROUP_BY_PATTERN = /^category:[a-z][a-z0-9-]{0,19}$/;
 const ROADMAP_GROUP_BY = ["priority", "stage", "track", "phase"] as const;
 
 /** "table" = grouped accordions of rows; "board" = kanban-style columns (both
@@ -79,8 +86,36 @@ export type RoadmapColumns = {
 
 export type RoadmapColumnKey = keyof RoadmapColumns;
 
-/** A reorderable card field: the always-on Title plus every optional column. */
-export type RoadmapFieldKey = "title" | RoadmapColumnKey;
+/** A work item category shown as its own card field, e.g. `category:area`. */
+export type RoadmapCategoryFieldKey = `category:${string}`;
+const CATEGORY_FIELD_PATTERN = /^category:[a-z][a-z0-9-]{0,19}$/;
+
+export function isCategoryField(key: unknown): key is RoadmapCategoryFieldKey {
+	return typeof key === "string" && CATEGORY_FIELD_PATTERN.test(key);
+}
+
+function categoryFieldKey(categoryKey: string): RoadmapCategoryFieldKey {
+	return `category:${categoryKey}`;
+}
+
+/** Card-field visibility: the built-in columns plus one optional entry per
+ * work item category. A category with no saved choice shows when it is Area. */
+export type RoadmapColumnSettings = RoadmapColumns &
+	Partial<Record<RoadmapCategoryFieldKey, boolean>>;
+
+export function isCategoryColumnVisible(
+	columns: RoadmapColumnSettings,
+	field: RoadmapCategoryFieldKey,
+): boolean {
+	return columns[field] ?? field === "category:area";
+}
+
+/** A reorderable card field: the always-on Title, every optional column and
+ * every work item category. */
+export type RoadmapFieldKey =
+	| "title"
+	| RoadmapColumnKey
+	| RoadmapCategoryFieldKey;
 
 /** Canonical left-to-right order of the card fields — Title first, then the
  * optional fields. Title is always shown but may be dragged to reorder. The
@@ -105,6 +140,54 @@ export const DEFAULT_ROADMAP_COLUMNS: RoadmapColumns = {
 	flags: true,
 };
 
+/** Built-in columns over their defaults, plus boolean `category:<key>`
+ * entries; anything else stored is dropped. */
+function coerceColumns(stored: unknown): RoadmapColumnSettings {
+	const columns: RoadmapColumnSettings = { ...DEFAULT_ROADMAP_COLUMNS };
+	if (!stored || typeof stored !== "object") {
+		return columns;
+	}
+	for (const [key, value] of Object.entries(stored)) {
+		if (typeof value !== "boolean") {
+			continue;
+		}
+		if (key in DEFAULT_ROADMAP_COLUMNS) {
+			columns[key as RoadmapColumnKey] = value;
+		} else if (isCategoryField(key)) {
+			columns[key] = value;
+		}
+	}
+	return columns;
+}
+
+/**
+ * The card fields to show, in order, for the project's current categories:
+ * saved fields of deleted categories are skipped, and categories with no saved
+ * place go after the last category field (or after Tags), in catalog order.
+ */
+export function effectiveColumnOrder(
+	order: readonly RoadmapFieldKey[],
+	categoryKeys: readonly string[],
+): RoadmapFieldKey[] {
+	const fields = new Set(categoryKeys.map(categoryFieldKey));
+	const out = order.filter((key) => !isCategoryField(key) || fields.has(key));
+	const missing = [...fields].filter((field) => !out.includes(field));
+	if (missing.length === 0) {
+		return out;
+	}
+	let insertAt = -1;
+	out.forEach((key, index) => {
+		if (isCategoryField(key)) {
+			insertAt = index;
+		}
+	});
+	if (insertAt < 0) {
+		insertAt = out.indexOf("tags");
+	}
+	out.splice(insertAt < 0 ? out.length : insertAt + 1, 0, ...missing);
+	return out;
+}
+
 /** Coerce a stored order into a valid permutation of every column key: keep the
  * stored order, drop unknown keys, then slot any keys the stored value missed
  * into their CANONICAL position (right after their nearest default-order
@@ -119,7 +202,10 @@ function sanitizeOrder(stored: unknown): RoadmapFieldKey[] {
 	const seen = new Set<RoadmapFieldKey>();
 	const out: RoadmapFieldKey[] = [];
 	for (const k of stored) {
-		if ((all as string[]).includes(k) && !seen.has(k as RoadmapFieldKey)) {
+		if (
+			((all as string[]).includes(k) || isCategoryField(k)) &&
+			!seen.has(k as RoadmapFieldKey)
+		) {
 			seen.add(k as RoadmapFieldKey);
 			out.push(k as RoadmapFieldKey);
 		}
@@ -156,7 +242,7 @@ function sanitizeOrder(stored: unknown): RoadmapFieldKey[] {
 type View = {
 	mode: RoadmapViewMode;
 	groupBy: RoadmapGroupBy;
-	columns: RoadmapColumns;
+	columns: RoadmapColumnSettings;
 	columnOrder: RoadmapFieldKey[];
 	sort: RoadmapSort;
 	// View settings preview this as a draft; the results-row reveal saves immediately.
@@ -188,12 +274,13 @@ function coerceView(raw: unknown): View {
 	const parsed = raw as Partial<View>;
 	return {
 		mode: coerceMode(parsed.mode),
-		groupBy: (ROADMAP_GROUP_BY as readonly string[]).includes(
-			parsed.groupBy as string,
-		)
-			? (parsed.groupBy as RoadmapGroupBy)
-			: "priority",
-		columns: { ...DEFAULT_ROADMAP_COLUMNS, ...(parsed.columns ?? {}) },
+		groupBy:
+			(ROADMAP_GROUP_BY as readonly string[]).includes(
+				parsed.groupBy as string,
+			) || CATEGORY_GROUP_BY_PATTERN.test(String(parsed.groupBy))
+				? (parsed.groupBy as RoadmapGroupBy)
+				: "priority",
+		columns: coerceColumns(parsed.columns),
 		columnOrder: sanitizeOrder(parsed.columnOrder),
 		// Sort is persisted like showClosed (immediate, per user + project).
 		// Validate on read so a stale/deprecated key silently falls back to the
@@ -232,6 +319,36 @@ function save(projectId: string, value: View): void {
 	}
 }
 
+function columnsEqual(
+	a: RoadmapColumnSettings,
+	b: RoadmapColumnSettings,
+): boolean {
+	const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+	for (const key of keys) {
+		const field = key as keyof RoadmapColumnSettings;
+		if (a[field] !== b[field]) {
+			return false;
+		}
+	}
+	return true;
+}
+
+/** The view as the API stores it: card fields carry only set booleans. */
+function toStoredView(view: View): Omit<View, "columns"> & {
+	columns: RoadmapColumns & Record<string, boolean>;
+} {
+	const columns: Record<string, boolean> = {};
+	for (const [key, value] of Object.entries(view.columns)) {
+		if (typeof value === "boolean") {
+			columns[key] = value;
+		}
+	}
+	return {
+		...view,
+		columns: columns as RoadmapColumns & Record<string, boolean>,
+	};
+}
+
 /** Structural equality for two views — drives the "unsaved changes" (dirty) flag. */
 function viewsEqual(a: View, b: View): boolean {
 	return (
@@ -241,12 +358,7 @@ function viewsEqual(a: View, b: View): boolean {
 		// sort is intentionally excluded — it persists immediately
 		// (not via the Save/Cancel draft), so changing it must never mark the
 		// saved view as dirty.
-		a.columns.stage === b.columns.stage &&
-		a.columns.sync === b.columns.sync &&
-		a.columns.size === b.columns.size &&
-		a.columns.source === b.columns.source &&
-		a.columns.tags === b.columns.tags &&
-		a.columns.flags === b.columns.flags &&
+		columnsEqual(a.columns, b.columns) &&
 		a.columnOrder.join() === b.columnOrder.join()
 	);
 }
@@ -333,7 +445,7 @@ export function useRoadmapView(
 		setDraft((prev) => ({ ...prev, groupBy }));
 	}, []);
 
-	const setColumns = useCallback((columns: RoadmapColumns) => {
+	const setColumns = useCallback((columns: RoadmapColumnSettings) => {
 		setDraft((prev) => ({ ...prev, columns }));
 	}, []);
 
@@ -357,7 +469,7 @@ export function useRoadmapView(
 			updateMutation.mutate({
 				projectId,
 				organizationId: organizationId ?? null,
-				roadmapView: next,
+				roadmapView: toStoredView(next),
 			});
 		},
 		[projectId, organizationId, updateMutation],
@@ -381,7 +493,7 @@ export function useRoadmapView(
 			updateMutation.mutate({
 				projectId,
 				organizationId: organizationId ?? null,
-				roadmapView: next,
+				roadmapView: toStoredView(next),
 			});
 		},
 		[projectId, organizationId, updateMutation],
@@ -399,7 +511,7 @@ export function useRoadmapView(
 		updateMutation.mutate({
 			projectId,
 			organizationId: organizationId ?? null,
-			roadmapView: current,
+			roadmapView: toStoredView(current),
 		});
 	}, [projectId, organizationId, updateMutation]);
 

@@ -25,6 +25,7 @@ import { ChevronDown, Search } from "lucide-react";
 import Link from "next/link";
 import { Fragment, type ReactNode, useMemo, useRef, useState } from "react";
 import { useConnections } from "../hooks/useConnections";
+import { useDropboxAvailability } from "../hooks/useDropboxAvailability";
 import { useProviderHealth } from "../hooks/useProviderHealth";
 import {
 	ACTION_ONLY_PROVIDERS,
@@ -33,6 +34,7 @@ import {
 import {
 	gitlabStateFromIntegrationList,
 	isSearchSourceConnected,
+	providerConnectedInIntegrationList,
 	rowShowsProviderConnected,
 } from "../lib/provider-connection-state";
 import {
@@ -251,6 +253,8 @@ export function ConnectionsPageContent({
 		[connectedSearchSources],
 	);
 
+	const dropboxAvailable = useDropboxAvailability(organizationId).available;
+
 	const actionConnectedProviders = useMemo(() => {
 		const providers = new Set<DataConnectionProvider>();
 		for (const integration of actionIntegrations ?? []) {
@@ -269,6 +273,16 @@ export function ConnectionsPageContent({
 		}
 		return providers;
 	}, [actionIntegrations, gitlabState]);
+
+	// Dropbox is not an actions connector: the person's own Dropbox row
+	// (Fizzy #2808) lights only its tile, never the actions count or filter,
+	// and only while the tile is shown.
+	const dropboxConnected = useMemo(
+		() =>
+			dropboxAvailable &&
+			providerConnectedInIntegrationList(actionIntegrations, "DROPBOX"),
+		[actionIntegrations, dropboxAvailable],
+	);
 
 	// A stored action connection whose grant died (GitLab reports
 	// `connectionState: "needs-reconnect"`): shown as needing a reconnect,
@@ -304,12 +318,17 @@ export function ConnectionsPageContent({
 			PROVIDER_CATEGORIES.flatMap((c) => c.providers).filter(
 				(p) =>
 					(linearIntegrationEnabled || p !== "LINEAR") &&
+					// Before the hidden-provider override below: a stored
+					// Dropbox connection never brings the tile back while
+					// document folders are off or Dropbox is not set up.
+					(dropboxAvailable || p !== "DROPBOX") &&
 					(!isHiddenIntegrationProvider(p) ||
 						searchConnectedProviders.has(p) ||
 						actionConnectedProviders.has(p)),
 			),
 		[
 			linearIntegrationEnabled,
+			dropboxAvailable,
 			searchConnectedProviders,
 			actionConnectedProviders,
 		],
@@ -687,7 +706,9 @@ export function ConnectionsPageContent({
 												hasSearchConnection
 											}
 											hasActionConnection={
-												hasActionConnection
+												provider === "DROPBOX"
+													? dropboxConnected
+													: hasActionConnection
 											}
 											actionNeedsReconnect={actionReconnectProviders.has(
 												provider,

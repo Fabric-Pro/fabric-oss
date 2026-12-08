@@ -33,6 +33,7 @@ function snapshot(
 		sync: {
 			userId: "user-delegate",
 			ref: "main",
+			provider: "GITHUB",
 			paths: ["docs"],
 			excludedPaths: ["docs/drafts"],
 			automatic: true,
@@ -190,6 +191,45 @@ describe("the project and the sync", () => {
 		expect(result.problems).toContainEqual({
 			code: "SYNC_DELEGATE_LOST_PERMISSION",
 		});
+	});
+
+	it("refuses a sync of a Bitbucket repository, which Fabric can't write to yet", () => {
+		const base = snapshot();
+		const result = evaluate(
+			[put("docs/memory/a.md")],
+			snapshot({
+				sync: {
+					...(base.sync as NonNullable<typeof base.sync>),
+					provider: "BITBUCKET",
+				},
+			}),
+		);
+
+		expect(result.ok).toBe(false);
+		expect(result.problems).toContainEqual({
+			code: "PROVIDER_UNSUPPORTED",
+		});
+	});
+
+	it("names Bitbucket before the sync problems a person could fix", () => {
+		const base = snapshot();
+		const result = evaluate(
+			[put("docs/memory/a.md")],
+			snapshot({
+				sync: {
+					...(base.sync as NonNullable<typeof base.sync>),
+					provider: "BITBUCKET",
+					automatic: false,
+				},
+				delegateHoldsContextCreate: false,
+			}),
+		);
+
+		expect(result.problems.map((p) => p.code)).toEqual([
+			"PROVIDER_UNSUPPORTED",
+			"SYNC_NOT_INGESTING",
+			"SYNC_DELEGATE_LOST_PERMISSION",
+		]);
 	});
 });
 

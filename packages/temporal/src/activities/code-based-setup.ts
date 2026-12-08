@@ -389,7 +389,7 @@ export interface FindMcpConfigsForReposInput {
 export interface RepoMcpMapping {
 	repoUrl: string;
 	mcpConfigId: string;
-	provider: "github" | "gitlab" | "azure-devops";
+	provider: "github" | "gitlab" | "azure-devops" | "bitbucket";
 	/** When credentials come from a project-level integration */
 	projectIntegrationId?: string;
 }
@@ -443,6 +443,18 @@ export async function findMcpConfigsForRepos(
 			);
 			if (projectCred.source === "project") {
 				usedProjectCredentials = true;
+
+				// Bitbucket has no MCP tools: the workflow reads its files
+				// for the analysis (readBitbucketSetupOverview).
+				if (projectCred.provider === "BITBUCKET") {
+					mappings.push({
+						repoUrl: trimmed,
+						mcpConfigId: `project-repo:${projectCred.integrationId}`,
+						provider: "bitbucket",
+						projectIntegrationId: projectCred.integrationId,
+					});
+					continue;
+				}
 
 				// Project credentials provide the AUTH TOKEN, but the orchestrator
 				// still needs an MCP config for TOOL DEFINITIONS (list_repositories,

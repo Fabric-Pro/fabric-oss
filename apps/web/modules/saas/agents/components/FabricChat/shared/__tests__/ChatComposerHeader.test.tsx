@@ -10,7 +10,7 @@ describe("ChatComposerHeader", () => {
 				{null}
 			</ChatComposerHeader>,
 		);
-		expect(html.match(/h-12/g)).toHaveLength(2);
+		expect(html.match(/h-8 /g)).toHaveLength(2);
 	});
 	it("omits the selection row on surfaces without that capability", () => {
 		const html = renderToString(
@@ -22,7 +22,7 @@ describe("ChatComposerHeader", () => {
 				<button type="button">Chat tools</button>
 			</ChatComposerHeader>,
 		);
-		expect(html.match(/h-12/g)).toHaveLength(1);
+		expect(html.match(/h-8 /g)).toHaveLength(1);
 	});
 	it("omits the empty actions row on a simple surface", () => {
 		const html = renderToString(
@@ -34,7 +34,7 @@ describe("ChatComposerHeader", () => {
 				{null}
 			</ChatComposerHeader>,
 		);
-		expect(html.match(/h-12/g)).toHaveLength(1);
+		expect(html.match(/h-8 /g)).toHaveLength(1);
 	});
 	it("reserves configured actions while their mounted controls are unresolved", () => {
 		const { container, rerender } = render(
@@ -97,7 +97,7 @@ describe("ChatComposerHeader", () => {
 		).toBe(actionsRow);
 		for (const row of [selectionRow, actionsRow]) {
 			expect(row).toHaveClass(
-				"h-12",
+				"h-8",
 				"overflow-x-auto",
 				"whitespace-nowrap",
 			);

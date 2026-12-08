@@ -48,6 +48,7 @@ const zendeskPlugin: IntegrationPlugin = {
 	actions: [
 		{
 			slug: "create-ticket",
+			hidden: true,
 			label: "Create Zendesk Ticket",
 			description: "Create a support ticket in Zendesk",
 			category: "Support",
@@ -96,6 +97,7 @@ const zendeskPlugin: IntegrationPlugin = {
 		},
 		{
 			slug: "search-tickets",
+			hidden: true,
 			label: "Search Zendesk Tickets",
 			description: "Search Zendesk tickets live",
 			category: "Support",

@@ -96,6 +96,40 @@ describe("refreshCodeIndexOnSchedule", () => {
 		});
 	});
 
+	it("refreshes a Bitbucket repository, comparing with its account email", async () => {
+		m.integration.mockResolvedValue({
+			provider: "BITBUCKET",
+			repositoryOwner: "example-ws",
+			repositoryName: "booking-app",
+			repositoryUrl: "https://bitbucket.org/example-ws/booking-app",
+			azureOrganization: null,
+			includedInCodeSearch: true,
+		});
+		m.token.mockResolvedValue({
+			token: "token-for-test",
+			username: "dev@example.com",
+		});
+		m.compare.mockResolvedValue({
+			status: "ahead",
+			aheadBy: 1,
+			truncated: false,
+			changedFiles: ["src/a.ts"],
+		});
+		expect(
+			await refreshCodeIndexOnSchedule({ codeIndexId: "idx-1", now }),
+		).toBe("started");
+		expect(m.compare).toHaveBeenCalledWith(
+			expect.objectContaining({
+				token: "token-for-test",
+				email: "dev@example.com",
+				repo: expect.objectContaining({ provider: "BITBUCKET" }),
+			}),
+		);
+		expect(m.start).toHaveBeenCalledWith(
+			expect.objectContaining({ changedFiles: ["src/a.ts"] }),
+		);
+	});
+
 	it("starts nothing when the branch has not moved", async () => {
 		m.compare.mockResolvedValue({
 			status: "identical",
@@ -233,6 +267,28 @@ describe("reindexContextCoveredPaths", () => {
 			incremental: true,
 			changedFiles: ["docs/guide.md", "src/a.ts"],
 		});
+	});
+
+	it("re-runs the Living Memory files of a Bitbucket repository", async () => {
+		ready("READY");
+		m.integration.mockResolvedValue({
+			provider: "BITBUCKET",
+			repositoryOwner: "example-ws",
+			repositoryName: "booking-app",
+			repositoryUrl: "https://bitbucket.org/example-ws/booking-app",
+			azureOrganization: null,
+			includedInCodeSearch: true,
+		});
+		m.compare.mockResolvedValue({
+			status: "identical",
+			aheadBy: 0,
+			truncated: false,
+			changedFiles: [],
+		});
+		expect(await reindexContextCoveredPaths(params)).toBe("started");
+		expect(m.start).toHaveBeenCalledWith(
+			expect.objectContaining({ changedFiles: ["docs/guide.md"] }),
+		);
 	});
 
 	it("re-runs only the Living Memory files when the branch has not moved", async () => {

@@ -28,6 +28,16 @@ const modulesRoot = resolve(repoRoot, "packages/api/modules");
  */
 const COVERAGE_EXEMPTIONS: ReadonlyMap<string, string> = new Map([
 	[
+		"packages/api/modules/projects/procedures/search-destinations.ts",
+		// Lists, across the organization, the projects the caller can open for
+		// global search. No single project to declare a permission against:
+		// `listSearchableProjects` resolves each project's effective role
+		// (project grant over organization role) and keeps only those with
+		// PROJECT_READ; tabs and settings sections are then filtered by that
+		// project's own permissions (STORY_READ, PROJECT_SETTINGS_READ).
+		"cross-project search listing — per-project PROJECT_READ resolved in the query",
+	],
+	[
 		"packages/api/modules/projects/procedures/members/accept-invitation.ts",
 		// External guests with no org membership or active tenant context must
 		// be able to accept. Authorization is enforced by the underlying

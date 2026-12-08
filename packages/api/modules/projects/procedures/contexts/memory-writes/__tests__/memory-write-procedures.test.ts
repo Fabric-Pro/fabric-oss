@@ -242,6 +242,7 @@ const admission = {
 		userId: "user-delegate",
 		ref: "main",
 		repositoryIntegrationId: "int-1",
+		provider: "GITHUB",
 		paths: ["docs", "notes/team.md"],
 		excludedPaths: ["docs/drafts"],
 		automatic: true,
@@ -747,6 +748,18 @@ describe("submit", () => {
 						{ code: "SYNC_NOT_INGESTING", detail: "automatic-off" },
 					]),
 				},
+			});
+			nothingWasAdmitted();
+		});
+
+		it("refuses a sync of a Bitbucket repository before anything is admitted", async () => {
+			m.getMemoryWriteAdmissionState.mockResolvedValue({
+				...admission,
+				sync: { ...admission.sync, provider: "BITBUCKET" },
+			});
+
+			await expect(call("submit", submitInput)).rejects.toMatchObject({
+				data: { problems: [{ code: "PROVIDER_UNSUPPORTED" }] },
 			});
 			nothingWasAdmitted();
 		});

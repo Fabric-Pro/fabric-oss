@@ -3,23 +3,7 @@
 import { useAnalytics } from "@analytics";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import {
-	detectPMTypeFromUrl,
-	normalizeAdoWebUrl,
-	pmDetectedTypeDisplayName,
-} from "@repo/utils";
-import { orpc } from "@shared/lib/orpc-query-utils";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-	AlertDialog,
-	AlertDialogAction,
-	AlertDialogCancel,
-	AlertDialogContent,
-	AlertDialogDescription,
-	AlertDialogFooter,
-	AlertDialogHeader,
-	AlertDialogTitle,
-} from "@ui/components/alert-dialog";
+import { detectPMTypeFromUrl, pmDetectedTypeDisplayName } from "@repo/utils";
 import { Badge } from "@ui/components/badge";
 import { Button } from "@ui/components/button";
 import { Checkbox } from "@ui/components/checkbox";
@@ -27,11 +11,6 @@ import { ContextMenu, ContextMenuTrigger } from "@ui/components/context-menu";
 import {
 	DropdownMenu,
 	DropdownMenuContent,
-	DropdownMenuItem,
-	DropdownMenuSeparator,
-	DropdownMenuSub,
-	DropdownMenuSubContent,
-	DropdownMenuSubTrigger,
 	DropdownMenuTrigger,
 } from "@ui/components/dropdown-menu";
 import {
@@ -44,21 +23,12 @@ import { formatDistanceToNowStrict } from "date-fns";
 import { de } from "date-fns/locale/de";
 import { enUS } from "date-fns/locale/en-US";
 import {
-	ArrowDownIcon,
-	ArrowLeftRightIcon,
-	ArrowUpIcon,
 	CheckIcon,
 	ChevronDownIcon,
 	ChevronRightIcon,
 	CircleCheckBigIcon,
-	CircleSlashIcon,
 	CodeIcon,
-	DownloadIcon,
-	ExternalLink,
 	ExternalLinkIcon,
-	FileCodeIcon,
-	FileTextIcon,
-	FlagIcon,
 	FolderKanbanIcon,
 	GitPullRequestArrowIcon,
 	GripVerticalIcon,
@@ -66,23 +36,31 @@ import {
 	MoreHorizontalIcon,
 	PauseIcon,
 	PencilIcon,
-	RotateCcwIcon,
-	SparklesIcon,
-	Trash2Icon,
 	XIcon,
 } from "lucide-react";
-import { usePathname, useRouter } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
-import { Fragment, memo, useEffect, useId, useRef, useState } from "react";
-import { toast } from "sonner";
+import {
+	type CSSProperties,
+	Fragment,
+	memo,
+	useCallback,
+	useEffect,
+	useId,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import {
 	BACKLOG_CONTEXT_MENU_EVENT,
 	type BacklogContextMenuPayload,
 } from "../../../../analytics/events/backlog-context-menu";
-import { orpcClient } from "../../../../shared/lib/orpc-client";
 import type { DuplicateInfo } from "../../hooks/useDuplicateScan";
 import {
 	DEFAULT_ROADMAP_COLUMN_ORDER,
+	isCategoryField,
+	type RoadmapCategoryFieldKey,
 	type RoadmapColumnKey,
 	type RoadmapFieldKey,
 } from "../../hooks/useRoadmapView";
@@ -97,15 +75,8 @@ import {
 	summarizeTaskSessionVisibility,
 } from "../../lib/implementation-session-runtime";
 import { formatLastEditSource } from "../../lib/last-edit-source-copy";
-import { STORY_KIND_LABELS, storyKindNoun } from "../../lib/roadmap-filters";
-import {
-	getPendingStageRequest,
-	getReadinessErrorGaps,
-} from "../../lib/stories/readiness";
-import {
-	buildProjectSettingsRoute,
-	buildStoryDetailsRoute,
-} from "../../lib/stories/routes";
+import { storyKindNoun } from "../../lib/roadmap-filters";
+import { buildStoryDetailsRoute } from "../../lib/stories/routes";
 import type {
 	LatestCodingRun,
 	MaturationStatus,
@@ -119,46 +90,46 @@ import {
 	getMaturationStatus,
 	getSizeLabel,
 	MATURATION_STATUS_META,
-	PRIORITY_OPTIONS,
 } from "../../lib/stories/types";
+import {
+	categoryValueNames,
+	freeTags,
+	type RowCategories,
+} from "../../lib/story-category-view";
 import { CodingRunStatusBadge } from "../coding-runs/CodingRunStatusBadge";
 import { BlockedBadge } from "./BlockedBadge";
-import {
-	type ConflictPreview,
-	ConflictResolveDialog,
-} from "./ConflictResolveDialog";
-import { ConvertKindConfirmDialog } from "./ConvertKindConfirmDialog";
 import { DeclinedDuplicateBadge } from "./DeclinedDuplicateBadge";
 import { DuplicateBadge } from "./DuplicateBadge";
 import { isConvertKindBlockedByDefer } from "./lib/convert-kind-availability";
 import { NeedsMoreInfoBadge } from "./NeedsMoreInfoBadge";
-import { GatedSyncMenuItem } from "./pm-sync/GatedSyncMenuItem";
 import { PmSyncCloudToggle } from "./pm-sync/PmSyncCloudToggle";
 import { PmSyncConflictBadge } from "./pm-sync/PmSyncConflictBadge";
 import { PmSyncFailureBadge } from "./pm-sync/PmSyncFailureBadge";
-import { PmSyncFailureSidePanel } from "./pm-sync/PmSyncFailureSidePanel";
 import { PmSyncPendingIndicator } from "./pm-sync/PmSyncPendingIndicator";
-import { useInvalidatePmSyncState } from "./pm-sync/use-invalidate-pm-sync-state";
-import { useLinkStoryPmItem } from "./pm-sync/use-link-story-pm-item";
 import { PriorityBand } from "./priority/PriorityBand";
-import { useAiReassessEligibility } from "./priority/useAiReassessEligibility";
-import { useAiReprioritizeStory } from "./priority/useAiReprioritizeStory";
 import { SourceChip } from "./SourceChip";
+import {
+	RowTooltip,
+	StoryConflictDialogHost,
+	StoryConvertKindHost,
+	StoryPmFailurePanelHost,
+	StoryRenameInput,
+	StoryRowMenuItems,
+	StorySyncConfirmDialog,
+	useOpenedOnce,
+} from "./StoryCardOverlays";
 import { StoryContextActions } from "./StoryContextActions";
-import { useStoryDownloadActions } from "./StoryDownloadDropdown";
 import { StoryKindIcon } from "./StoryKindIcon";
 import { StoryKindRegenerationBadge } from "./StoryKindRegenerationBadge";
 import { STORY_LIST_GRID } from "./StoryList";
-import { StoryQuickPreview } from "./StoryQuickPreview";
 import {
-	type SecondaryKind,
-	selectSecondaryMetadata,
-} from "./secondary-overflow";
-import { useDetailLoadFeedback } from "./use-detail-load-feedback";
+	fitSecondaryLine,
+	type RowFitScheduler,
+	runFitNow,
+} from "./secondary-fit";
 import {
 	useInvalidateStoryAfterRegeneration,
 	useStoryKindRegeneration,
-	watchStoryKindRegeneration,
 } from "./useStoryKindRegeneration";
 
 const ACTIVE_AGENT_STATUSES = new Set(["running", "working", "executing"]);
@@ -181,35 +152,7 @@ function shouldShowCodingRun(run: LatestCodingRun | null | undefined): boolean {
 	return ageMs < 24 * 60 * 60 * 1000;
 }
 
-/**
- * Validate that a URL is a valid external URL (absolute http/https).
- * Returns undefined for invalid URLs to prevent 404s from relative paths.
- *
- * Also rewrites legacy Azure DevOps REST-API URLs
- * (`/_apis/wit/workItems/<id>`) to their web-UI equivalent
- * (`/_workitems/edit/<id>`) so rows synced before the extractor fix
- * still open in a browser instead of dumping JSON.
- */
-function getValidExternalUrl(
-	url: string | null | undefined,
-): string | undefined {
-	if (!url) {
-		return undefined;
-	}
-	const trimmed = url.trim();
-	if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
-		return normalizeAdoWebUrl(trimmed);
-	}
-	// Invalid URL - don't render it
-	return undefined;
-}
-
-function buildProjectKanbanRoute(pathname: string, storyId: string): string {
-	const normalizedPath = pathname.replace(/\/+$/, "");
-	const route = `${normalizedPath}/kanban`;
-	const params = new URLSearchParams({ storyId });
-	return `${route}?${params.toString()}`;
-}
+const NO_CATEGORY_KEYS: ReadonlySet<string> = new Set();
 
 type Props = {
 	story: UserStory;
@@ -314,6 +257,17 @@ type Props = {
 	 * carry the five-stage vocabulary (the 5→3 lane collapse ships later with
 	 * the kanban swim-lane work). */
 	maturationV2?: boolean;
+	/** Batches the second-line width fitting across a large list (the
+	 * roadmap passes one shared scheduler). Omitted → the row fits alone. */
+	fitScheduler?: RowFitScheduler;
+	/** Work item categories shown as their own card fields; their values
+	 * never appear among the free tags. Omitted → every tag is a free tag. */
+	rowCategories?: RowCategories;
+	/** Virtual list wiring (VirtualRows): measures the row and, for a row
+	 * pinned outside the rendered window, places it. */
+	virtualIndex?: number;
+	measureRef?: (node: Element | null) => void;
+	positionStyle?: CSSProperties;
 };
 
 function StoryCardImpl({
@@ -350,27 +304,21 @@ function StoryCardImpl({
 	columns,
 	columnOrder,
 	maturationV2 = false,
+	fitScheduler,
+	rowCategories,
+	virtualIndex,
+	measureRef,
+	positionStyle,
 }: Props) {
 	const router = useRouter();
-	const pathname = usePathname();
 	const analytics = useAnalytics();
 	const locale = useLocale();
 	const tRow = useTranslations("projects.stories.listRow");
 	const tStories = useTranslations("tooltips.stories");
 	const quickPreviewId = useId();
 	const tCommon = useTranslations("tooltips.common");
-	const tDownload = useTranslations("projects.stories.download");
-	const tConvert = useTranslations("projects.stories.convertKind");
 	const tReadiness = useTranslations("projects.stories.readiness");
-	const queryClient = useQueryClient();
 	const lastActivityAt = story.lastEditedAt ?? story.createdAt;
-	// Per-format download actions for the kebab Download submenu. The hook
-	// is the same one `StoryDownloadDropdown` consumes, so the kebab and the
-	// in-context dropdowns both use useStoryDownloadActions.
-	const downloadActions = useStoryDownloadActions(story, {
-		id: projectId,
-		name: projectName ?? story.identifier,
-	});
 	const [tasksExpanded, setTasksExpanded] = useState(false);
 	const storyHasActiveRun = hasActiveCodingRunOnStory(story);
 	const storyHasActiveStoryLevelRun = hasActiveStoryLevelCodingRun(story);
@@ -396,53 +344,22 @@ function StoryCardImpl({
 						? "An implementation session is already active on this feature."
 						: null;
 	const [isRenaming, setIsRenaming] = useState(false);
-	const [renameValue, setRenameValue] = useState(story.title);
 	const [isOpeningDetails, setIsOpeningDetails] = useState(false);
-	const [syncConfirm, setSyncConfirm] = useState<{
-		direction: "push" | "pull";
-	} | null>(null);
-	const [pmFailurePanelOpen, setPmFailurePanelOpen] = useState(false);
-	const tDetailLoad = useTranslations("projects.stories.roadmapUi");
-	const [conflictDialogOpen, setConflictDialogOpen] = useState(false);
-	const conflictDetail = useQuery({
-		...orpc.projects.stories.get.queryOptions({
-			input: { projectId, storyId: story.id, organizationId },
-		}),
-		enabled: conflictDialogOpen,
-	});
-
-	useDetailLoadFeedback(
-		conflictDialogOpen,
-		conflictDetail,
-		() => {
-			setConflictDialogOpen(false);
-			setPmConflictPreview(null);
-		},
-		tDetailLoad("detailLoadFailed"),
+	// Menus, dialogs and the failure panel mount from their first open (see
+	// StoryCardOverlays): a large roadmap mounts every row at once, so the row
+	// itself stays light and owns no queries or mutations of its own.
+	const [syncConfirm, setSyncConfirm] = useState<"push" | "pull" | null>(
+		null,
 	);
-
-	const [pmConflictPreview, setPmConflictPreview] =
-		useState<ConflictPreview | null>(null);
-	const inputRef = useRef<HTMLInputElement>(null);
+	const [pmFailurePanelOpen, setPmFailurePanelOpen] = useState(false);
+	const [conflictDialogOpen, setConflictDialogOpen] = useState(false);
+	const [convertDialogOpen, setConvertDialogOpen] = useState(false);
+	const syncConfirmMounted = useOpenedOnce(syncConfirm !== null);
+	const pmFailurePanelMounted = useOpenedOnce(pmFailurePanelOpen);
+	const conflictDialogMounted = useOpenedOnce(conflictDialogOpen);
+	const convertDialogMounted = useOpenedOnce(convertDialogOpen);
 	const secondaryRef = useRef<HTMLDivElement>(null);
 	const [hiddenMetadata, setHiddenMetadata] = useState<string[]>([]);
-
-	// Kanban integration — queue the story then navigate (auto-pull fires on kanban:ready)
-	const { mutateAsync: queueForKanban, isPending: isQueuingForKanban } =
-		useMutation(orpc.projects.stories.queueForKanban.mutationOptions());
-
-	const handleOpenInKanban = async (): Promise<void> => {
-		try {
-			await queueForKanban({
-				projectId,
-				storyId: story.id,
-				organizationId: organizationId ?? null,
-			});
-		} catch {
-			// Queue failure is non-fatal — still open kanban, pull will retry next time
-		}
-		router.push(buildProjectKanbanRoute(pathname, story.id));
-	};
 
 	const completedTasks = story.tasks.filter((t) => t.isCompleted).length;
 	const totalTasks = story.tasks.length;
@@ -473,6 +390,52 @@ function StoryCardImpl({
 		transform: CSS.Transform.toString(transform),
 		transition,
 	};
+
+	// Row tooltips mount when the pointer or keyboard focus first enters the
+	// row (RowTooltip). Until then each trigger renders as its plain element.
+	// Arming re-creates those trigger nodes, so a focus that arms the row is
+	// handed to the same element in the re-rendered row.
+	const [tooltipsArmed, setTooltipsArmed] = useState(false);
+	const rowRef = useRef<HTMLDivElement | null>(null);
+	const focusAfterArming = useRef<number | null>(null);
+	const setRowRef = useCallback(
+		(node: HTMLDivElement | null) => {
+			rowRef.current = node;
+			setNodeRef(node);
+			measureRef?.(node);
+		},
+		[setNodeRef, measureRef],
+	);
+	const armTooltips = () => {
+		if (!tooltipsArmed) {
+			setTooltipsArmed(true);
+		}
+	};
+	const armTooltipsOnFocus = (event: React.FocusEvent<HTMLDivElement>) => {
+		if (tooltipsArmed) {
+			return;
+		}
+		const all = Array.from(event.currentTarget.querySelectorAll("*"));
+		focusAfterArming.current = all.indexOf(event.target);
+		setTooltipsArmed(true);
+	};
+	useLayoutEffect(() => {
+		const index = focusAfterArming.current;
+		const row = rowRef.current;
+		if (!tooltipsArmed || index === null || !row) {
+			return;
+		}
+		focusAfterArming.current = null;
+		const target = row.querySelectorAll("*")[index];
+		const active = document.activeElement;
+		if (
+			target instanceof HTMLElement &&
+			target !== active &&
+			(active === null || active === document.body)
+		) {
+			target.focus();
+		}
+	}, [tooltipsArmed]);
 
 	const prefetchStoryDetails = () => {
 		if (!projectId || !story.id) {
@@ -528,89 +491,20 @@ function StoryCardImpl({
 		analytics.trackEvent(BACKLOG_CONTEXT_MENU_EVENT, { trigger });
 	};
 
-	// Focus input when rename mode starts
-	useEffect(() => {
-		if (isRenaming) {
-			inputRef.current?.focus();
-		}
-	}, [isRenaming]);
-
 	// Reset transient opening state when this component is showing a different story.
 	useEffect(() => {
 		setIsOpeningDetails(false);
 	}, [story.id]);
 
-	const renameMutation = useMutation({
-		mutationFn: async (title: string) => {
-			return await orpcClient.projects.stories.update({
-				projectId,
-				storyId: story.id,
-				title,
-				organizationId: organizationId ?? null,
-			});
-		},
-		onSuccess: () => {
-			queryClient.invalidateQueries({
-				queryKey: orpc.projects.stories.board.queryKey({
-					input: {
-						projectId,
-						organizationId: organizationId ?? null,
-					},
-				}),
-			});
-		},
-		onError: (error) => {
-			toast.error(`Failed to rename ${storyKindNoun(story.kind)}`, {
-				description:
-					error instanceof Error ? error.message : String(error),
-			});
-		},
-	});
-
-	const handleRenameCommit = () => {
-		const trimmed = renameValue.trim();
-		if (!trimmed || trimmed === story.title) {
-			setIsRenaming(false);
-			setRenameValue(story.title);
-			return;
-		}
-		setIsRenaming(false);
-		renameMutation.mutate(trimmed);
-	};
-
-	const handleRenameKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-		if (e.key === "Enter") {
-			handleRenameCommit();
-		} else if (e.key === "Escape") {
-			setIsRenaming(false);
-			setRenameValue(story.title);
-		}
-	};
-
-	const isClosed = story.draftingStage === "CLOSED";
 	// Right-click acts on the whole selection when this row is part of a
 	// multi-selection; otherwise it acts on just this card.
 	const bulkMode = isSelected && selectedCount > 1 && bulkActions != null;
-	const storiesListQueryKey = orpc.projects.stories.board.queryKey({
-		input: {
-			projectId,
-			organizationId: organizationId ?? null,
-		},
-	});
-	const invalidatePmSyncState = useInvalidatePmSyncState(projectId);
 
-	// F-171 convert-type action (REQ-11, AC10). Flips kind via a dedicated
-	// procedure that snaps draftingStage to DRAFT.
-	//
-	// Fizzy #2048: that procedure now also starts a redraft of the body through
-	// the new type's template, asynchronously — so the flip resolving is NOT
-	// the conversion finishing. The card follows the redraft through the
-	// persisted job row (`useStoryKindRegeneration`), never a local flag: this
-	// row unmounts and remounts freely as the roadmap re-renders and filters.
-	const [convertDialogOpen, setConvertDialogOpen] = useState(false);
+	// Fizzy #2048: a type change starts a redraft of the body; the card
+	// follows it through the persisted job row (`useStoryKindRegeneration`),
+	// never a local flag: this row unmounts and remounts freely as the
+	// roadmap re-renders and filters.
 	const convertBlockedByDefer = isConvertKindBlockedByDefer(story);
-	const targetKind: "BUG" | "FEATURE" =
-		story.kind === "BUG" ? "FEATURE" : "BUG";
 	const invalidateAfterRegeneration = useInvalidateStoryAfterRegeneration(
 		projectId,
 		story.id,
@@ -622,301 +516,6 @@ function StoryCardImpl({
 		organizationId: organizationId ?? null,
 		onCompleted: invalidateAfterRegeneration,
 		onFailed: invalidateAfterRegeneration,
-	});
-	const convertKindMutation = useMutation({
-		mutationFn: async () => {
-			return await orpcClient.projects.stories.convertKind({
-				projectId,
-				storyId: story.id,
-				organizationId: organizationId ?? null,
-				targetKind,
-			});
-		},
-		onSuccess: (result) => {
-			// The type has changed; the rewrite has not run. The previous copy
-			// ("Converted to bug") claimed a finished conversion.
-			toast.success(
-				targetKind === "BUG"
-					? tConvert("startedBug")
-					: tConvert("startedFeature"),
-				{ description: tConvert("startedDescription") },
-			);
-			setConvertDialogOpen(false);
-			if (result?.regeneration?.workflowId) {
-				watchStoryKindRegeneration(story.id);
-			}
-			queryClient.invalidateQueries({ queryKey: storiesListQueryKey });
-		},
-		onError: (error) => {
-			toast.error(
-				error instanceof Error ? error.message : "Failed to convert",
-			);
-		},
-	});
-
-	const changePriorityMutation = useMutation({
-		mutationFn: async (
-			newPriority: "P0_CRITICAL" | "P1_HIGH" | "P2_MEDIUM" | "P3_LOW",
-		) => {
-			return await orpcClient.projects.stories.update({
-				projectId,
-				storyId: story.id,
-				organizationId: organizationId ?? null,
-				priority: newPriority,
-			});
-		},
-		onSuccess: (_data, newPriority) => {
-			const label =
-				PRIORITY_OPTIONS.find((p) => p.value === newPriority)?.label ??
-				newPriority;
-			toast.success(`Priority changed to ${label}`);
-			queryClient.invalidateQueries({ queryKey: storiesListQueryKey });
-		},
-		onError: (error) => {
-			toast.error("Failed to change priority", {
-				description: (error as Error).message,
-			});
-		},
-	});
-
-	// The per-item AI pass — shared hook, so the toast (band move + rationale)
-	// and history-cache refresh match the Priority view's sparkle exactly.
-	const aiReassessEligible = useAiReassessEligibility({
-		projectId,
-		organizationId: organizationId ?? null,
-		draftingStage: story.draftingStage,
-		statusId: story.statusId,
-	});
-	const aiReprioritizeMutation = useAiReprioritizeStory({
-		projectId,
-		organizationId: organizationId ?? null,
-		onApplied: () => {
-			queryClient.invalidateQueries({ queryKey: storiesListQueryKey });
-		},
-	});
-
-	const closeReopenMutation = useMutation({
-		mutationFn: async (targetStage: "CLOSED" | "DRAFT") => {
-			return await orpcClient.projects.stories.updateDraftingStage({
-				projectId,
-				storyId: story.id,
-				organizationId: organizationId ?? null,
-				targetStage,
-			});
-		},
-		onMutate: async (targetStage) => {
-			await queryClient.cancelQueries({ queryKey: storiesListQueryKey });
-			const previousList = queryClient.getQueryData(storiesListQueryKey);
-			queryClient.setQueryData<{ stories: UserStory[] } | undefined>(
-				storiesListQueryKey,
-				(old) => {
-					if (!old || !Array.isArray(old.stories)) {
-						return old;
-					}
-					return {
-						...old,
-						stories: old.stories.map((s) =>
-							s.id === story.id
-								? { ...s, draftingStage: targetStage }
-								: s,
-						),
-					};
-				},
-			);
-			return { previousList };
-		},
-		onError: (error, _vars, context) => {
-			if (context?.previousList !== undefined) {
-				queryClient.setQueryData(
-					storiesListQueryKey,
-					context.previousList,
-				);
-			}
-			// Readiness gate (plan Slice 5): show the gap list, not a generic error.
-			const gaps = getReadinessErrorGaps(error);
-			if (gaps) {
-				toast.error(tReadiness("toasts.notReadyTitle"), {
-					description:
-						gaps.missing.length > 0
-							? gaps.missing
-									.map((gap) => tReadiness(`gaps.${gap}`))
-									.join(", ")
-							: error instanceof Error
-								? error.message
-								: undefined,
-				});
-				return;
-			}
-			toast.error(
-				error instanceof Error
-					? error.message
-					: `Failed to update ${storyKindNoun(story.kind)}`,
-			);
-		},
-		onSuccess: (data, targetStage) => {
-			// GOVERNED review: recorded as a request, not applied yet.
-			if (getPendingStageRequest(data)) {
-				toast.info(tReadiness("toasts.sentForApproval"), {
-					description: tReadiness(
-						"toasts.sentForApprovalDescription",
-					),
-				});
-				return;
-			}
-			toast.success(
-				targetStage === "CLOSED"
-					? `${STORY_KIND_LABELS[story.kind]} hidden`
-					: `${STORY_KIND_LABELS[story.kind]} unhidden`,
-			);
-		},
-		onSettled: () => {
-			queryClient.invalidateQueries({ queryKey: storiesListQueryKey });
-		},
-	});
-
-	const retryPmSyncMutation = useMutation({
-		mutationFn: async (pushAnyway: boolean) => {
-			return await orpcClient.projects.stories.retryPmSync({
-				projectId,
-				storyId: story.id,
-				pushAnyway,
-				organizationId: organizationId ?? null,
-			});
-		},
-		onSuccess: () => {
-			toast.success("Sync queued");
-			invalidatePmSyncState();
-		},
-		onError: (error) => {
-			toast.error("Failed to queue sync", {
-				description:
-					error instanceof Error ? error.message : String(error),
-			});
-		},
-	});
-
-	// "Unlink & re-create" for a deleted PM card: severs the dead link then
-	// re-syncs, so the push takes the CREATE path and makes a fresh card. A
-	// deliberate user action (the failure panel's primary CTA for a missing card).
-	const unlinkRecreateMutation = useMutation({
-		mutationFn: async () => {
-			return await orpcClient.projects.stories.retryPmSync({
-				projectId,
-				storyId: story.id,
-				unlinkFirst: true,
-				organizationId: organizationId ?? null,
-			});
-		},
-		onSuccess: () => {
-			toast.success("Unlinked — re-creating in your PM tool");
-			invalidatePmSyncState();
-		},
-		onError: (error) => {
-			toast.error("Failed to unlink & re-create", {
-				description:
-					error instanceof Error ? error.message : String(error),
-			});
-		},
-	});
-
-	// Link to existing item: link the unlinked story to the PM item an
-	// unconfirmed create made, instead of creating another.
-	const linkPmItemMutation = useLinkStoryPmItem({
-		projectId,
-		storyId: story.id,
-		organizationId: organizationId ?? null,
-		pmToolName,
-	});
-
-	// Relink: an override push that drops the link to the OTHER PM tool and
-	// creates a fresh card in the project's current tool. The failure panel's
-	// primary CTA for a "synced to a different PM tool" (PM_TOOL_MISMATCH) error,
-	// where a plain retry does not clear the mismatch. Mirrors the roadmap's
-	// migrate-confirm flow so the editor chip + roadmap card behave the same.
-	const relinkMutation = useMutation({
-		mutationFn: async () => {
-			return await orpcClient.projects.stories.sync({
-				projectId,
-				storyId: story.id,
-				organizationId: organizationId ?? null,
-				direction: "push",
-				overrideMismatch: true,
-			});
-		},
-		onSuccess: () => {
-			toast.success(`Re-linking to ${pmToolName}…`);
-			invalidatePmSyncState();
-		},
-		onError: (error) => {
-			// The push may have stamped the row FAILED (e.g. a legacy link to
-			// another PM tool); refetch so the failure panel shows it.
-			invalidatePmSyncState();
-			toast.error("Failed to relink", {
-				description:
-					error instanceof Error ? error.message : String(error),
-			});
-		},
-	});
-
-	const previewConflictMutation = useMutation({
-		mutationFn: async () => {
-			return await orpcClient.projects.stories.checkPmSyncConflicts({
-				projectId,
-				items: [{ id: story.id, itemType: "story" }],
-				organizationId: organizationId ?? null,
-			});
-		},
-		onSuccess: async (data) => {
-			const result = data.results[0];
-			// The current user's PM connection couldn't load the PM side
-			// (credentials missing/expired, no board access, …). Do NOT
-			// auto-dismiss the conflict below — that would silently clear an
-			// unresolved conflict for a teammate who simply hasn't connected
-			// their own PM account. Open the dialog with an actionable error.
-			if (result?.pmError) {
-				setPmConflictPreview({
-					pmTool: result.pmTool ?? null,
-					pmError: result.pmError,
-				});
-				setConflictDialogOpen(true);
-				return;
-			}
-			if (result?.hasConflict && result.pmCurrent) {
-				setPmConflictPreview({
-					pmCurrent: result.pmCurrent,
-					pmUrl: result.pmUrl,
-					pmTool: result.pmTool,
-				});
-				setConflictDialogOpen(true);
-				return;
-			}
-			// Preview just verified PM matches the Fabric baseline, so the
-			// stored CONFLICT flag is stale. Auto-clear it so the badge does
-			// not persist as a dead-end the user cannot dismiss.
-			try {
-				await orpcClient.projects.stories.dismissPmSyncConflict({
-					projectId,
-					storyId: story.id,
-					organizationId: organizationId ?? null,
-				});
-			} catch {
-				// Best-effort: if the dismiss call fails, fall through to the
-				// refetch — the badge stays but the user is no worse off.
-			}
-			toast.info("No conflict detected", {
-				description:
-					"PM ticket matches Fabric — clearing the conflict.",
-			});
-			// Clearing a conflict must also refresh the Review Center count,
-			// not just the roadmap list — same contract as a dialog resolve.
-			invalidatePmSyncState();
-		},
-		onError: (error) => {
-			toast.error("Failed to load PM ticket", {
-				description:
-					error instanceof Error ? error.message : String(error),
-			});
-		},
 	});
 
 	// "Synced to {X}" must describe the tool that this specific row was
@@ -958,6 +557,96 @@ function StoryCardImpl({
 			</span>
 		) : null;
 
+	const shownTags = useMemo(
+		() =>
+			freeTags(story.tags ?? [], rowCategories?.keys ?? NO_CATEGORY_KEYS),
+		[story.tags, rowCategories],
+	);
+	// One badge group: up to two badges and "+N more", with a compact count
+	// the width fitting switches to when the line runs short.
+	const renderBadgeGroup = ({
+		kind,
+		order,
+		values,
+		compactLabel,
+	}: {
+		kind: string;
+		order: number;
+		values: readonly { key: string; label: string }[];
+		compactLabel: string;
+	}) => {
+		if (values.length === 0) {
+			return null;
+		}
+		const all = values.map((value) => value.label).join(", ");
+		return (
+			<span
+				key={kind}
+				data-secondary-kind={kind}
+				data-secondary-label={all}
+				style={{ order }}
+				className="inline-flex items-center gap-2"
+			>
+				<span data-tags-full className="inline-flex items-center gap-2">
+					{values.slice(0, 2).map((value) => (
+						<Badge
+							key={value.key}
+							variant="outline"
+							className="bg-muted/50 px-1 py-0 text-xs font-sans"
+						>
+							{value.label}
+						</Badge>
+					))}
+					{values.length > 2 && (
+						<RowTooltip
+							armed={tooltipsArmed}
+							content={() => <>{all}</>}
+						>
+							<button
+								type="button"
+								className="shrink-0 font-sans"
+								onClick={(event) => event.stopPropagation()}
+								aria-label={all}
+							>
+								{tRow("moreTags", { count: values.length - 2 })}
+							</button>
+						</RowTooltip>
+					)}
+				</span>
+				<button
+					type="button"
+					data-tags-compact
+					style={{ display: "none" }}
+					className="hidden shrink-0 rounded border border-border/50 bg-muted/50 px-1 font-sans"
+					aria-label={all}
+					title={all}
+					onClick={(event) => event.stopPropagation()}
+				>
+					{compactLabel}
+				</button>
+			</span>
+		);
+	};
+	const categoryColumns = useMemo(
+		() => new Map((rowCategories?.columns ?? []).map((c) => [c.field, c])),
+		[rowCategories],
+	);
+	const renderCategoryCell = (field: RoadmapCategoryFieldKey) => {
+		const column = categoryColumns.get(field);
+		if (!column) {
+			return null;
+		}
+		const names = categoryValueNames(story.tags ?? [], column);
+		return renderBadgeGroup({
+			kind: field,
+			order: orderOf(field),
+			values: names.map((name) => ({ key: name, label: name })),
+			compactLabel: tRow("categoryCount", {
+				name: column.name,
+				count: names.length,
+			}),
+		});
+	};
 	const renderColumnCell = (key: RoadmapColumnKey) => {
 		switch (key) {
 			case "source":
@@ -986,79 +675,15 @@ function StoryCardImpl({
 					</span>
 				);
 			case "tags":
-				if (!story.tags?.length) {
-					return null;
-				}
-				return (
-					<span
-						key={key}
-						data-secondary-kind="tags"
-						data-secondary-label={story.tags
-							?.map((tag) => tag.value)
-							.join(", ")}
-						style={{ order: orderOf(key) }}
-						className="inline-flex items-center gap-2"
-					>
-						<span
-							data-tags-full
-							className="inline-flex items-center gap-2"
-						>
-							{(story.tags ?? []).slice(0, 2).map((tag) => (
-								<Badge
-									key={tag.id}
-									variant="outline"
-									className="bg-muted/50 px-1 py-0 text-xs font-sans"
-								>
-									{tag.value}
-								</Badge>
-							))}
-							{(story.tags?.length ?? 0) > 2 && (
-								<Tooltip>
-									<TooltipTrigger asChild>
-										<button
-											type="button"
-											className="shrink-0 font-sans"
-											onClick={(event) =>
-												event.stopPropagation()
-											}
-											aria-label={story.tags
-												?.map((tag) => tag.value)
-												.join(", ")}
-										>
-											{tRow("moreTags", {
-												count:
-													(story.tags?.length ?? 0) -
-													2,
-											})}
-										</button>
-									</TooltipTrigger>
-									<TooltipContent>
-										{story.tags
-											?.map((tag) => tag.value)
-											.join(", ")}
-									</TooltipContent>
-								</Tooltip>
-							)}
-						</span>
-						<button
-							type="button"
-							data-tags-compact
-							style={{ display: "none" }}
-							className="hidden shrink-0 rounded border border-border/50 bg-muted/50 px-1 font-sans"
-							aria-label={story.tags
-								?.map((tag) => tag.value)
-								.join(", ")}
-							title={story.tags
-								?.map((tag) => tag.value)
-								.join(", ")}
-							onClick={(event) => event.stopPropagation()}
-						>
-							{tRow("tagCount", {
-								count: story.tags?.length ?? 0,
-							})}
-						</button>
-					</span>
-				);
+				return renderBadgeGroup({
+					kind: key,
+					order: orderOf(key),
+					values: shownTags.map((tag) => ({
+						key: tag.id,
+						label: tag.value,
+					})),
+					compactLabel: tRow("tagCount", { count: shownTags.length }),
+				});
 			default:
 				return null;
 		}
@@ -1067,82 +692,86 @@ function StoryCardImpl({
 		? MATURATION_STATUS_META[getMaturationStatus(story)]
 		: DRAFTING_STAGE_META[story.draftingStage];
 
+	const estimateConfidence = story.estimateConfidence;
 	const trackSignals = (
 		<Fragment>
 			{/* Delivery track chip (hidden while unclassified) */}
 			{story.deliveryTrack && story.deliveryTrack !== "UNCLASSIFIED" && (
-				<Tooltip>
-					<TooltipTrigger asChild>
-						<span
-							data-testid="delivery-track-chip"
-							data-secondary-kind="track"
-							style={{ order: orderOf("title") }}
-							className={cn(
-								"inline-flex items-center gap-1 text-xs text-muted-foreground",
-								// Deferred reads as struck through, not faded: a
-								// 60% fade took the label to 2.7:1 (Fizzy #1444).
-								story.deliveryTrack === "DEFER" &&
-									"line-through",
-							)}
-						>
-							{tRow("track")}: {tRow(story.deliveryTrack)}
-						</span>
-					</TooltipTrigger>
-					<TooltipContent className="max-w-xs">
-						<p className="font-medium">
-							{DELIVERY_TRACK_META[story.deliveryTrack].label}
-							{story.trackSetBy
-								? ` · ${story.trackSetBy === "AI" ? "AI" : "Human"}`
-								: ""}
-						</p>
-						<p className="mt-1 text-xs text-muted-foreground">
-							{story.trackRationale?.trim() ||
-								DELIVERY_TRACK_META[story.deliveryTrack]
-									.description}
-						</p>
-						<p className="mt-1 text-xs text-muted-foreground">
-							{tStories(`track.${story.deliveryTrack}`)}
-						</p>
-					</TooltipContent>
-				</Tooltip>
+				<RowTooltip
+					armed={tooltipsArmed}
+					contentProps={{ className: "max-w-xs" }}
+					content={() => (
+						<>
+							<p className="font-medium">
+								{DELIVERY_TRACK_META[story.deliveryTrack].label}
+								{story.trackSetBy
+									? ` · ${story.trackSetBy === "AI" ? "AI" : "Human"}`
+									: ""}
+							</p>
+							<p className="mt-1 text-xs text-muted-foreground">
+								{story.trackRationale?.trim() ||
+									DELIVERY_TRACK_META[story.deliveryTrack]
+										.description}
+							</p>
+							<p className="mt-1 text-xs text-muted-foreground">
+								{tStories(`track.${story.deliveryTrack}`)}
+							</p>
+						</>
+					)}
+				>
+					<span
+						data-testid="delivery-track-chip"
+						data-secondary-kind="track"
+						style={{ order: orderOf("title") }}
+						className={cn(
+							"inline-flex items-center gap-1 text-xs text-muted-foreground",
+							// Deferred reads as struck through, not faded: a
+							// 60% fade took the label to 2.7:1 (Fizzy #1444).
+							story.deliveryTrack === "DEFER" && "line-through",
+						)}
+					>
+						{tRow("track")}: {tRow(story.deliveryTrack)}
+					</span>
+				</RowTooltip>
 			)}
 
 			{/* Estimate confidence (inverted-loop Slice 7) */}
-			{story.estimateConfidence && (
-				<Tooltip>
-					<TooltipTrigger asChild>
-						<span
-							data-testid="estimate-confidence-chip"
-							data-secondary-kind="estimate"
-							style={{ order: orderOf("title") }}
-							className="text-xs text-muted-foreground"
-						>
-							{tRow("estimate")}: {tRow(story.estimateConfidence)}
-						</span>
-					</TooltipTrigger>
-					<TooltipContent className="max-w-xs">
-						<p className="font-medium">
-							{
-								ESTIMATE_CONFIDENCE_META[
-									story.estimateConfidence
-								].label
-							}
-						</p>
-						<p className="mt-1 text-xs text-muted-foreground">
-							{
-								ESTIMATE_CONFIDENCE_META[
-									story.estimateConfidence
-								].description
-							}
-						</p>
-						<p className="mt-1 text-xs text-muted-foreground">
-							{tStories(`confidence.${story.estimateConfidence}`)}
-							{story.deliveryTrack === "SPIKE"
-								? ` ${tStories("confidenceSpikeLock")}`
-								: ""}
-						</p>
-					</TooltipContent>
-				</Tooltip>
+			{estimateConfidence && (
+				<RowTooltip
+					armed={tooltipsArmed}
+					contentProps={{ className: "max-w-xs" }}
+					content={() => (
+						<>
+							<p className="font-medium">
+								{
+									ESTIMATE_CONFIDENCE_META[estimateConfidence]
+										.label
+								}
+							</p>
+							<p className="mt-1 text-xs text-muted-foreground">
+								{
+									ESTIMATE_CONFIDENCE_META[estimateConfidence]
+										.description
+								}
+							</p>
+							<p className="mt-1 text-xs text-muted-foreground">
+								{tStories(`confidence.${estimateConfidence}`)}
+								{story.deliveryTrack === "SPIKE"
+									? ` ${tStories("confidenceSpikeLock")}`
+									: ""}
+							</p>
+						</>
+					)}
+				>
+					<span
+						data-testid="estimate-confidence-chip"
+						data-secondary-kind="estimate"
+						style={{ order: orderOf("title") }}
+						className="text-xs text-muted-foreground"
+					>
+						{tRow("estimate")}: {tRow(estimateConfidence)}
+					</span>
+				</RowTooltip>
 			)}
 		</Fragment>
 	);
@@ -1214,18 +843,18 @@ function StoryCardImpl({
 							    linked ticket is terminal — independent of draftingStage, so
 							    it appears on hidden items under "Show Closed" too. */}
 			{story.pmTicketTerminal && (
-				<Tooltip>
-					<TooltipTrigger asChild>
-						<span
-							className="flex shrink-0 items-center text-success"
-							role="img"
-							aria-label={pmTerminalTooltip}
-						>
-							<CircleCheckBigIcon className="size-3.5" />
-						</span>
-					</TooltipTrigger>
-					<TooltipContent>{pmTerminalTooltip}</TooltipContent>
-				</Tooltip>
+				<RowTooltip
+					armed={tooltipsArmed}
+					content={() => <>{pmTerminalTooltip}</>}
+				>
+					<span
+						className="flex shrink-0 items-center text-success"
+						role="img"
+						aria-label={pmTerminalTooltip}
+					>
+						<CircleCheckBigIcon className="size-3.5" />
+					</span>
+				</RowTooltip>
 			)}
 
 			{/* Task count toggle */}
@@ -1260,51 +889,55 @@ function StoryCardImpl({
 				).length;
 				if (workingCount > 0) {
 					return (
-						<Tooltip>
-							<TooltipTrigger asChild>
-								<button
-									type="button"
-									onClick={(e) => {
-										e.stopPropagation();
-										setTasksExpanded(true);
-									}}
-									className="flex shrink-0 items-center gap-1 rounded-full border border-primary/20 bg-primary/10 px-1.5 py-0.5 text-xs font-medium text-primary-active transition-colors hover:bg-primary/15"
-								>
-									<Loader2Icon className="size-3 animate-spin" />
-									{workingCount} agent
-									{workingCount > 1 ? "s" : ""} working
-								</button>
-							</TooltipTrigger>
-							<TooltipContent>
-								{workingCount} task
-								{workingCount > 1 ? "s" : ""} being worked on by
-								agents
-							</TooltipContent>
-						</Tooltip>
+						<RowTooltip
+							armed={tooltipsArmed}
+							content={() => (
+								<>
+									{workingCount} task
+									{workingCount > 1 ? "s" : ""} being worked
+									on by agents
+								</>
+							)}
+						>
+							<button
+								type="button"
+								onClick={(e) => {
+									e.stopPropagation();
+									setTasksExpanded(true);
+								}}
+								className="flex shrink-0 items-center gap-1 rounded-full border border-primary/20 bg-primary/10 px-1.5 py-0.5 text-xs font-medium text-primary-active transition-colors hover:bg-primary/15"
+							>
+								<Loader2Icon className="size-3 animate-spin" />
+								{workingCount} agent
+								{workingCount > 1 ? "s" : ""} working
+							</button>
+						</RowTooltip>
 					);
 				}
 				if (awaitingCount > 0) {
 					return (
-						<Tooltip>
-							<TooltipTrigger asChild>
-								<button
-									type="button"
-									onClick={(e) => {
-										e.stopPropagation();
-										setTasksExpanded(true);
-									}}
-									className="flex shrink-0 items-center gap-1 rounded-full border border-highlight/20 bg-highlight/10 px-1.5 py-0.5 text-xs font-medium text-highlight transition-colors hover:bg-highlight/15"
-								>
-									<PauseIcon className="size-3" />
-									{awaitingCount} awaiting
-								</button>
-							</TooltipTrigger>
-							<TooltipContent>
-								{awaitingCount} task
-								{awaitingCount > 1 ? "s" : ""} waiting for
-								approval
-							</TooltipContent>
-						</Tooltip>
+						<RowTooltip
+							armed={tooltipsArmed}
+							content={() => (
+								<>
+									{awaitingCount} task
+									{awaitingCount > 1 ? "s" : ""} waiting for
+									approval
+								</>
+							)}
+						>
+							<button
+								type="button"
+								onClick={(e) => {
+									e.stopPropagation();
+									setTasksExpanded(true);
+								}}
+								className="flex shrink-0 items-center gap-1 rounded-full border border-highlight/20 bg-highlight/10 px-1.5 py-0.5 text-xs font-medium text-highlight transition-colors hover:bg-highlight/15"
+							>
+								<PauseIcon className="size-3" />
+								{awaitingCount} awaiting
+							</button>
+						</RowTooltip>
 					);
 				}
 				return null;
@@ -1357,80 +990,71 @@ function StoryCardImpl({
 			{shouldShowCodingRun(story.latestCodingRun) &&
 				story.latestCodingRun && (
 					<div className="flex items-center gap-1 shrink-0">
-						<Tooltip>
-							<TooltipTrigger asChild>
-								<button
-									type="button"
-									onClick={(e) => {
-										e.stopPropagation();
-										onCodingRunClick?.(
-											story.latestCodingRun?.id ?? "",
-										);
-									}}
-									className="shrink-0"
-								>
-									<CodingRunStatusBadge
-										status={
-											story.latestCodingRun
-												.status as Parameters<
-												typeof CodingRunStatusBadge
-											>[0]["status"]
-										}
-										provider={
-											story.latestCodingRun.provider
-										}
-										externalStatus={
-											story.latestCodingRun.externalStatus
-										}
-										providerMetadata={
-											story.latestCodingRun
-												.providerMetadata
-										}
-									/>
-								</button>
-							</TooltipTrigger>
-							<TooltipContent>
-								View coding run details
-							</TooltipContent>
-						</Tooltip>
+						<RowTooltip
+							armed={tooltipsArmed}
+							content={() => <>View coding run details</>}
+						>
+							<button
+								type="button"
+								onClick={(e) => {
+									e.stopPropagation();
+									onCodingRunClick?.(
+										story.latestCodingRun?.id ?? "",
+									);
+								}}
+								className="shrink-0"
+							>
+								<CodingRunStatusBadge
+									status={
+										story.latestCodingRun
+											.status as Parameters<
+											typeof CodingRunStatusBadge
+										>[0]["status"]
+									}
+									provider={story.latestCodingRun.provider}
+									externalStatus={
+										story.latestCodingRun.externalStatus
+									}
+									providerMetadata={
+										story.latestCodingRun.providerMetadata
+									}
+								/>
+							</button>
+						</RowTooltip>
 
 						{storyRunLinks?.projectUrl && (
-							<Tooltip>
-								<TooltipTrigger asChild>
-									<a
-										href={storyRunLinks.projectUrl}
-										target="_blank"
-										rel="noopener noreferrer"
-										aria-label="Open linked Vibe project"
-										onClick={(e) => e.stopPropagation()}
-										className="text-muted-foreground hover:text-foreground"
-									>
-										<FolderKanbanIcon className="size-3" />
-									</a>
-								</TooltipTrigger>
-								<TooltipContent>
-									Open linked Vibe project
-								</TooltipContent>
-							</Tooltip>
+							<RowTooltip
+								armed={tooltipsArmed}
+								content={() => <>Open linked Vibe project</>}
+							>
+								<a
+									href={storyRunLinks.projectUrl}
+									target="_blank"
+									rel="noopener noreferrer"
+									aria-label="Open linked Vibe project"
+									onClick={(e) => e.stopPropagation()}
+									className="text-muted-foreground hover:text-foreground"
+								>
+									<FolderKanbanIcon className="size-3" />
+								</a>
+							</RowTooltip>
 						)}
 						{storyRunLinks?.issueUrl && (
-							<Tooltip>
-								<TooltipTrigger asChild>
-									<a
-										href={storyRunLinks.issueUrl}
-										target="_blank"
-										rel="noopener noreferrer"
-										aria-label="Open linked Vibe issue"
-										onClick={(e) => e.stopPropagation()}
-										className="text-muted-foreground hover:text-foreground"
-									>
-										<GitPullRequestArrowIcon className="size-3" />
-									</a>
-								</TooltipTrigger>
-								<TooltipContent>
-									Open linked Vibe issue
-								</TooltipContent>
-							</Tooltip>
+							<RowTooltip
+								armed={tooltipsArmed}
+								content={() => <>Open linked Vibe issue</>}
+							>
+								<a
+									href={storyRunLinks.issueUrl}
+									target="_blank"
+									rel="noopener noreferrer"
+									aria-label="Open linked Vibe issue"
+									onClick={(e) => e.stopPropagation()}
+									className="text-muted-foreground hover:text-foreground"
+								>
+									<GitPullRequestArrowIcon className="size-3" />
+								</a>
+							</RowTooltip>
 						)}
 					</div>
 				)}
@@ -1439,189 +1063,109 @@ function StoryCardImpl({
 	const activitySignal = (
 		<span data-secondary-kind="activity" className="order-last">
 			{showProvenance && (
-				<Tooltip>
-					<TooltipTrigger asChild>
-						<span className="text-xs text-muted-foreground tabular-nums">
-							{tRow(story.lastEditedAt ? "edited" : "created", {
-								age: formatDistanceToNowStrict(
-									new Date(lastActivityAt),
-									{
-										addSuffix: true,
-										locale: locale.startsWith("de")
-											? de
-											: enUS,
-									},
-								),
-							})}
-						</span>
-					</TooltipTrigger>
-					<TooltipContent>
-						<div className="space-y-1.5 text-[11px] leading-snug">
-							<p>
-								<span className="font-medium">Created</span>
-								{creatorName ? ` by ${creatorName}` : ""}
-								<br />
-								{new Date(story.createdAt).toLocaleString()}
-								<br />
-								<span className="text-muted-foreground">
-									{new Date(story.createdAt).toUTCString()}
-								</span>
-							</p>
-							{story.lastEditedAt ? (
+				<RowTooltip
+					armed={tooltipsArmed}
+					content={() => (
+						<>
+							<div className="space-y-1.5 text-[11px] leading-snug">
 								<p>
-									<span className="font-medium">Updated</span>
-									{story.lastEditedByName
-										? ` by ${story.lastEditedByName}`
-										: ""}
+									<span className="font-medium">Created</span>
+									{creatorName ? ` by ${creatorName}` : ""}
 									<br />
-									{new Date(
-										story.lastEditedAt,
-									).toLocaleString()}
+									{new Date(story.createdAt).toLocaleString()}
 									<br />
 									<span className="text-muted-foreground">
 										{new Date(
-											story.lastEditedAt,
+											story.createdAt,
 										).toUTCString()}
 									</span>
-									<br />
-									<span className="text-muted-foreground">
-										{formatLastEditSource(
-											story.lastEditedSource,
-											pmToolName ?? null,
-										)}
-									</span>
 								</p>
-							) : (
-								<p className="text-muted-foreground">
-									No edit recorded yet
-								</p>
-							)}
-						</div>
-					</TooltipContent>
-				</Tooltip>
+								{story.lastEditedAt ? (
+									<p>
+										<span className="font-medium">
+											Updated
+										</span>
+										{story.lastEditedByName
+											? ` by ${story.lastEditedByName}`
+											: ""}
+										<br />
+										{new Date(
+											story.lastEditedAt,
+										).toLocaleString()}
+										<br />
+										<span className="text-muted-foreground">
+											{new Date(
+												story.lastEditedAt,
+											).toUTCString()}
+										</span>
+										<br />
+										<span className="text-muted-foreground">
+											{formatLastEditSource(
+												story.lastEditedSource,
+												pmToolName ?? null,
+											)}
+										</span>
+									</p>
+								) : (
+									<p className="text-muted-foreground">
+										No edit recorded yet
+									</p>
+								)}
+							</div>
+						</>
+					)}
+				>
+					<span className="text-xs text-muted-foreground tabular-nums">
+						{tRow(story.lastEditedAt ? "edited" : "created", {
+							age: formatDistanceToNowStrict(
+								new Date(lastActivityAt),
+								{
+									addSuffix: true,
+									locale: locale.startsWith("de") ? de : enUS,
+								},
+							),
+						})}
+					</span>
+				</RowTooltip>
 			)}
 		</span>
 	);
 
+	// Fit the second line to its width (see secondary-fit). Inside a roadmap
+	// list the pass is batched across rows; a lone row runs it straight away.
 	useEffect(() => {
 		const line = secondaryRef.current;
 		if (!line || typeof ResizeObserver === "undefined") {
 			return;
 		}
-		const fitSecondaryGroups = () => {
-			const budget = line.clientWidth;
-			if (budget <= 0) {
-				return;
-			}
-			const groups = Array.from(
-				line.querySelectorAll<HTMLElement>("[data-secondary-kind]"),
+		const fit = () =>
+			fitSecondaryLine(line, (labels) =>
+				setHiddenMetadata((previous) =>
+					previous.join("; ") === labels.join("; ")
+						? previous
+						: labels,
+				),
 			);
-			const tags = line.querySelector<HTMLElement>(
-				'[data-secondary-kind="tags"]',
-			);
-			const fullTags =
-				tags?.querySelector<HTMLElement>("[data-tags-full]");
-			const compactTags = tags?.querySelector<HTMLElement>(
-				"[data-tags-compact]",
-			);
-			for (const group of groups) {
-				group.style.display = "";
-				group.style.maxWidth = "";
-				for (const chip of Array.from(
-					group.children,
-				) as HTMLElement[]) {
-					chip.style.visibility = "";
-				}
-			}
-			if (fullTags) {
-				fullTags.style.display = "none";
-			}
-			if (compactTags) {
-				compactTags.style.display = "inline-flex";
-			}
-			const compactWidth = compactTags?.getBoundingClientRect().width;
-			if (fullTags) {
-				fullTags.style.display = "";
-			}
-			if (compactTags) {
-				compactTags.style.display = "none";
-			}
-			const measurements = groups
-				.map((group) => ({
-					kind: group.dataset.secondaryKind as SecondaryKind,
-					width: group.getBoundingClientRect().width,
-					compactWidth: group === tags ? compactWidth : undefined,
-				}))
-				.filter((item) => item.width > 0);
-			const { hidden, compactTags: collapseTags } =
-				selectSecondaryMetadata(measurements, budget);
-			const labels: string[] = [];
-			for (const group of groups) {
-				const kind = group.dataset.secondaryKind as SecondaryKind;
-				if (hidden.has(kind)) {
-					labels.push(
-						group.dataset.secondaryLabel ||
-							group.textContent?.trim() ||
-							"",
-					);
-				}
-				group.style.display = hidden.has(kind) ? "none" : "";
-			}
-			if (fullTags) {
-				fullTags.style.display = collapseTags ? "none" : "";
-			}
-			if (compactTags) {
-				compactTags.style.display = collapseTags
-					? "inline-flex"
-					: "none";
-			}
-			const flags = groups.find(
-				(group) => group.dataset.secondaryKind === "flags",
-			);
-			if (flags) {
-				const chips = (
-					Array.from(flags.children) as HTMLElement[]
-				).filter((chip) => !chip.hasAttribute("data-loading-spinner"));
-				const clippedAt = (reserveSummary: boolean) => {
-					flags.style.maxWidth = `${Math.max(0, budget - (reserveSummary ? 32 : 0))}px`;
-					const edge = flags.getBoundingClientRect().right;
-					return chips.filter(
-						(chip) => chip.getBoundingClientRect().right > edge + 1,
-					);
-				};
-				let clipped = clippedAt(labels.length > 0);
-				if (labels.length === 0 && clipped.length > 0) {
-					clipped = clippedAt(true);
-				}
-				// Policy selection protects flags; clipping reserves the final
-				// affordance before collecting names of chips outside the line.
-				for (const chip of clipped) {
-					chip.style.visibility = "hidden";
-					labels.push(
-						chip.getAttribute("aria-label") ||
-							chip.textContent?.trim() ||
-							"",
-					);
-				}
-			}
-			const summary = line.querySelector<HTMLElement>(
-				"[data-overflow-summary]",
-			);
-			if (summary) {
-				summary.style.display = labels.length ? "inline-flex" : "none";
-			}
-			setHiddenMetadata((previous) =>
-				previous.join("; ") === labels.join("; ") ? previous : labels,
-			);
-		};
-		const observer = new ResizeObserver(fitSecondaryGroups);
-		observer.observe(line);
-		for (const group of line.querySelectorAll("[data-secondary-kind]")) {
-			observer.observe(group);
+		const targets = [
+			line,
+			...Array.from(line.querySelectorAll("[data-secondary-kind]")),
+		];
+		if (fitScheduler) {
+			const stop = fitScheduler.observe(line, targets, fit);
+			fitScheduler.schedule(line, fit);
+			return stop;
 		}
-		fitSecondaryGroups();
+		const observer = new ResizeObserver(() => runFitNow(fit));
+		for (const target of targets) {
+			observer.observe(target);
+		}
+		runFitNow(fit);
 		return () => observer.disconnect();
 	}, [
+		fitScheduler,
+		// Mounting the row's tooltips re-creates trigger chips on this line,
+		// dropping the fit's inline styles: fit again.
+		tooltipsArmed,
 		story,
 		columns,
 		columnOrder,
@@ -1639,10 +1183,15 @@ function StoryCardImpl({
 
 	return (
 		<div
-			ref={setNodeRef}
+			ref={setRowRef}
 			id={`story-${story.id}`}
+			onPointerEnter={armTooltips}
+			onFocusCapture={armTooltipsOnFocus}
 			data-story-id={story.id}
-			style={dragStyle}
+			data-index={virtualIndex}
+			style={
+				positionStyle ? { ...dragStyle, ...positionStyle } : dragStyle
+			}
 			// content-visibility lets the browser skip layout/paint for rows
 			// scrolled out of view (native render virtualization) — the main
 			// fix for scroll jank on large backlogs. The intrinsic-size hint
@@ -1741,17 +1290,19 @@ function StoryCardImpl({
 									<GripVerticalIcon className="size-3.5" />
 								</button>
 							) : (
-								<Tooltip>
-									<TooltipTrigger asChild>
-										<span className="flex shrink-0 cursor-not-allowed items-center p-0.5 text-muted-foreground/50">
-											<GripVerticalIcon className="size-3.5" />
-										</span>
-									</TooltipTrigger>
-									<TooltipContent>
-										Switch sort to “Roadmap order” to
-										drag-reorder.
-									</TooltipContent>
-								</Tooltip>
+								<RowTooltip
+									armed={tooltipsArmed}
+									content={() => (
+										<>
+											Switch sort to “Roadmap order” to
+											drag-reorder.
+										</>
+									)}
+								>
+									<span className="flex shrink-0 cursor-not-allowed items-center p-0.5 text-muted-foreground/50">
+										<GripVerticalIcon className="size-3.5" />
+									</span>
+								</RowTooltip>
 							)}
 
 							{/* Checkbox */}
@@ -1806,22 +1357,11 @@ function StoryCardImpl({
 							className="col-start-3 row-start-1 min-w-0"
 						>
 							{isRenaming && !disableInlineRename ? (
-								<input
-									ref={inputRef}
-									value={renameValue}
-									onChange={(e) =>
-										setRenameValue(e.target.value)
-									}
-									onKeyDown={handleRenameKeyDown}
-									onBlur={handleRenameCommit}
-									className="w-full rounded border border-primary/40 bg-background px-1 py-0.5 text-sm text-foreground outline-none focus:ring-1 focus:ring-primary/50"
-									onClick={(e) => e.stopPropagation()}
-									onMouseDown={(e) => {
-										if (e.button === 1) {
-											e.stopPropagation();
-										}
-									}}
-									onPointerDown={(e) => e.stopPropagation()}
+								<StoryRenameInput
+									story={story}
+									projectId={projectId}
+									organizationId={organizationId ?? null}
+									onDone={() => setIsRenaming(false)}
 								/>
 							) : (
 								<span className="group/title flex min-w-0 items-center gap-1">
@@ -1852,34 +1392,33 @@ function StoryCardImpl({
 										</span>
 									)}
 									{!disableInlineRename && (
-										<Tooltip>
-											<TooltipTrigger asChild>
-												<button
-													type="button"
-													onClick={(e) => {
-														e.stopPropagation();
-														setIsRenaming(true);
-														setRenameValue(
-															story.title,
-														);
-													}}
-													onPointerDown={(e) =>
-														e.stopPropagation()
-													}
-													className="shrink-0 rounded p-0.5 opacity-0 group-hover/title:opacity-50 hover:!opacity-100 transition-opacity cursor-pointer text-muted-foreground"
-													aria-label={`Rename ${storyKindNoun(story.kind)}`}
-												>
-													<PencilIcon className="size-3" />
-												</button>
-											</TooltipTrigger>
-											<TooltipContent>
-												{tCommon("clickToRename", {
-													subject: storyKindNoun(
-														story.kind,
-													),
-												})}
-											</TooltipContent>
-										</Tooltip>
+										<RowTooltip
+											armed={tooltipsArmed}
+											content={() => (
+												<>
+													{tCommon("clickToRename", {
+														subject: storyKindNoun(
+															story.kind,
+														),
+													})}
+												</>
+											)}
+										>
+											<button
+												type="button"
+												onClick={(e) => {
+													e.stopPropagation();
+													setIsRenaming(true);
+												}}
+												onPointerDown={(e) =>
+													e.stopPropagation()
+												}
+												className="shrink-0 rounded p-0.5 opacity-0 group-hover/title:opacity-50 hover:!opacity-100 transition-opacity cursor-pointer text-muted-foreground"
+												aria-label={`Rename ${storyKindNoun(story.kind)}`}
+											>
+												<PencilIcon className="size-3" />
+											</button>
+										</RowTooltip>
 									)}
 								</span>
 							)}
@@ -1917,6 +1456,9 @@ function StoryCardImpl({
 										</Fragment>
 									);
 								}
+								if (isCategoryField(key)) {
+									return renderCategoryCell(key);
+								}
 								if (columns?.[key] === false) {
 									return null;
 								}
@@ -1924,32 +1466,32 @@ function StoryCardImpl({
 							})}
 							{!fieldOrder.includes("size") && pointsSignal}
 							{activitySignal}
-							<Tooltip>
-								<TooltipTrigger asChild>
-									<button
-										type="button"
-										data-overflow-summary
-										style={{
-											order: 10000,
-											display: "none",
-										}}
-										className="w-6 shrink-0 items-center justify-center rounded border border-border/50 bg-muted/50 text-xs"
-										aria-label={tRow("hiddenMetadata", {
+							<RowTooltip
+								armed={tooltipsArmed}
+								content={() => (
+									<>
+										{tRow("hiddenMetadata", {
 											items: hiddenMetadata.join("; "),
 										})}
-										onClick={(event) =>
-											event.stopPropagation()
-										}
-									>
-										+{hiddenMetadata.length}
-									</button>
-								</TooltipTrigger>
-								<TooltipContent>
-									{tRow("hiddenMetadata", {
+									</>
+								)}
+							>
+								<button
+									type="button"
+									data-overflow-summary
+									style={{
+										order: 10000,
+										display: "none",
+									}}
+									className="w-6 shrink-0 items-center justify-center rounded border border-border/50 bg-muted/50 text-xs"
+									aria-label={tRow("hiddenMetadata", {
 										items: hiddenMetadata.join("; "),
 									})}
-								</TooltipContent>
-							</Tooltip>
+									onClick={(event) => event.stopPropagation()}
+								>
+									+{hiddenMetadata.length}
+								</button>
+							</RowTooltip>
 						</div>
 						<div
 							data-column="priority"
@@ -2014,28 +1556,26 @@ function StoryCardImpl({
 							{/* Linked ticket's native PM status (Fizzy #3088):
 							    read-only text, kept apart from the sync chips. */}
 							{story.pmTicketStatus && (
-								<Tooltip>
-									<TooltipTrigger asChild>
-										{/* Focusable so a keyboard user can open the
-										    tooltip and read a truncated status. */}
-										<span
-											data-testid="pm-ticket-status"
-											// biome-ignore lint/a11y/noNoninteractiveTabindex: tooltip trigger for truncated text
-											tabIndex={0}
-											className="min-w-0 truncate rounded-sm text-[11px] text-muted-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-										>
-											<span aria-hidden>
-												{story.pmTicketStatus}
-											</span>
-											<span className="sr-only">
-												{pmTicketStatusLabel}
-											</span>
+								<RowTooltip
+									armed={tooltipsArmed}
+									content={() => <>{pmTicketStatusLabel}</>}
+								>
+									{/* Focusable so a keyboard user can open the
+									    tooltip and read a truncated status. */}
+									<span
+										data-testid="pm-ticket-status"
+										// biome-ignore lint/a11y/noNoninteractiveTabindex: tooltip trigger for truncated text
+										tabIndex={0}
+										className="min-w-0 truncate rounded-sm text-[11px] text-muted-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+									>
+										<span aria-hidden>
+											{story.pmTicketStatus}
 										</span>
-									</TooltipTrigger>
-									<TooltipContent>
-										{pmTicketStatusLabel}
-									</TooltipContent>
-								</Tooltip>
+										<span className="sr-only">
+											{pmTicketStatusLabel}
+										</span>
+									</span>
+								</RowTooltip>
 							)}
 							{columns?.sync !== false && (
 								<>
@@ -2054,9 +1594,6 @@ function StoryCardImpl({
 											compactLabel={tRow("syncConflict")}
 											className="shrink-0 text-[11px] normal-case tracking-normal px-1 whitespace-nowrap"
 											pmToolName={pmToolName}
-											loading={
-												previewConflictMutation.isPending
-											}
 											onClick={() =>
 												setConflictDialogOpen(true)
 											}
@@ -2079,384 +1616,70 @@ function StoryCardImpl({
 						>
 							{/* Kebab menu */}
 							<DropdownMenu>
-								<Tooltip>
-									<TooltipTrigger asChild>
-										<DropdownMenuTrigger asChild>
-											<Button
-												variant="ghost"
-												size="icon"
-												className="size-6 shrink-0 rounded-md opacity-50 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 hover:bg-background/70"
-												onClick={(e) =>
-													e.stopPropagation()
+								{/* Always armed: the row's primary control keeps the
+								    same node from the first pointer or key press. */}
+								<RowTooltip
+									armed
+									content={() => (
+										<>{tStories("storyMoreActions")}</>
+									)}
+								>
+									<DropdownMenuTrigger asChild>
+										<Button
+											variant="ghost"
+											size="icon"
+											className="size-6 shrink-0 rounded-md opacity-50 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 hover:bg-background/70"
+											onClick={(e) => e.stopPropagation()}
+											onMouseDown={(e) => {
+												if (e.button === 1) {
+													e.stopPropagation();
 												}
-												onMouseDown={(e) => {
-													if (e.button === 1) {
-														e.stopPropagation();
-													}
-												}}
-												aria-label="Story actions"
-											>
-												<MoreHorizontalIcon
-													strokeWidth={2.5}
-													className="size-3.5"
-												/>
-											</Button>
-										</DropdownMenuTrigger>
-									</TooltipTrigger>
-									<TooltipContent>
-										{tStories("storyMoreActions")}
-									</TooltipContent>
-								</Tooltip>
+											}}
+											aria-label="Story actions"
+										>
+											<MoreHorizontalIcon
+												strokeWidth={2.5}
+												className="size-3.5"
+											/>
+										</Button>
+									</DropdownMenuTrigger>
+								</RowTooltip>
 								<DropdownMenuContent
 									align="end"
 									aria-describedby={quickPreviewId}
 								>
-									<StoryQuickPreview
-										id={quickPreviewId}
+									{/* Mounts only while the menu is open. */}
+									<StoryRowMenuItems
 										story={story}
 										projectId={projectId}
+										projectName={projectName}
 										organizationId={organizationId ?? null}
+										quickPreviewId={quickPreviewId}
+										hasRepository={hasRepository}
+										hasPMIntegration={hasPMIntegration}
+										pmToolName={pmToolName}
+										linkedPmToolName={linkedPmToolName}
+										onOpenDetails={openStoryDetails}
+										onStartImplementationSession={
+											onStartImplementationSession
+										}
+										onExecuteWithWeave={onExecuteWithWeave}
+										canStartImplementation={
+											canStartImplementation
+										}
+										startImplementationDisabledReason={
+											startImplementationDisabledReason
+										}
+										onSync={onSync}
+										onRequestSyncConfirm={setSyncConfirm}
+										convertBlockedByDefer={
+											convertBlockedByDefer
+										}
+										onRequestConvert={() =>
+											setConvertDialogOpen(true)
+										}
+										onDelete={onDelete}
 									/>
-									<DropdownMenuSeparator />
-									<DropdownMenuItem
-										onClick={openStoryDetails}
-									>
-										<ExternalLink className="size-4 mr-2" />
-										Open details
-									</DropdownMenuItem>
-
-									<DropdownMenuSub>
-										<DropdownMenuSubTrigger
-											onClick={(e) => e.stopPropagation()}
-										>
-											<DownloadIcon className="size-4 mr-2" />
-											{tDownload("action")}
-										</DropdownMenuSubTrigger>
-										<DropdownMenuSubContent>
-											<DropdownMenuItem
-												onClick={(e) => {
-													e.stopPropagation();
-													void downloadActions.downloadMarkdown();
-												}}
-											>
-												<FileCodeIcon className="size-4 mr-2" />
-												{tDownload("format.markdown")}
-											</DropdownMenuItem>
-											<DropdownMenuItem
-												onClick={(e) => {
-													e.stopPropagation();
-													void downloadActions.downloadPdf();
-												}}
-											>
-												<FileTextIcon className="size-4 mr-2" />
-												{tDownload("format.pdf")}
-											</DropdownMenuItem>
-											<DropdownMenuItem
-												onClick={(e) => {
-													e.stopPropagation();
-													void downloadActions.downloadDocx();
-												}}
-											>
-												<FileTextIcon className="size-4 mr-2" />
-												{tDownload("format.docx")}
-											</DropdownMenuItem>
-										</DropdownMenuSubContent>
-									</DropdownMenuSub>
-
-									<Tooltip>
-										<TooltipTrigger asChild>
-											<DropdownMenuItem
-												disabled={
-													isQueuingForKanban ||
-													!hasRepository
-												}
-												onClick={(e) => {
-													e.stopPropagation();
-													void handleOpenInKanban();
-												}}
-											>
-												{isQueuingForKanban ? (
-													<Loader2Icon className="size-4 mr-2 animate-spin" />
-												) : (
-													<FolderKanbanIcon className="size-4 mr-2" />
-												)}
-												Open Fabric Agents Desktop
-											</DropdownMenuItem>
-										</TooltipTrigger>
-										{!hasRepository && (
-											<TooltipContent side="left">
-												Configure a repository in
-												project settings to enable
-												Fabric Agents Desktop
-											</TooltipContent>
-										)}
-									</Tooltip>
-
-									{(onStartImplementationSession ||
-										onExecuteWithWeave) && (
-										<>
-											<DropdownMenuSeparator />
-											{onStartImplementationSession && (
-												<Tooltip>
-													<TooltipTrigger asChild>
-														<span className="block">
-															<DropdownMenuItem
-																onClick={() =>
-																	onStartImplementationSession(
-																		story.id,
-																	)
-																}
-																disabled={
-																	!canStartImplementation
-																}
-															>
-																<CodeIcon className="size-4 mr-2" />
-																Start
-																Implementation
-																Session
-															</DropdownMenuItem>
-														</span>
-													</TooltipTrigger>
-													{!canStartImplementation &&
-														startImplementationDisabledReason && (
-															<TooltipContent
-																side="left"
-																className="max-w-xs"
-															>
-																{
-																	startImplementationDisabledReason
-																}
-															</TooltipContent>
-														)}
-												</Tooltip>
-											)}
-											{onExecuteWithWeave && (
-												<DropdownMenuItem
-													onClick={() =>
-														onExecuteWithWeave(
-															story.id,
-														)
-													}
-												>
-													<CodeIcon className="size-4 mr-2" />
-													Execute with Weave
-												</DropdownMenuItem>
-											)}
-										</>
-									)}
-
-									{hasPMIntegration && onSync && (
-										<>
-											<DropdownMenuSeparator />
-											<GatedSyncMenuItem
-												direction="push"
-												icon={ArrowUpIcon}
-												onActivate={(e) => {
-													e.stopPropagation();
-													if (story.externalId) {
-														setSyncConfirm({
-															direction: "push",
-														});
-													} else {
-														onSync(
-															story.id,
-															"push",
-														);
-													}
-												}}
-											>
-												Push to {pmToolName}
-											</GatedSyncMenuItem>
-											{story.externalId && (
-												<>
-													<GatedSyncMenuItem
-														direction="pull"
-														icon={ArrowDownIcon}
-														onActivate={(e) => {
-															e.stopPropagation();
-															setSyncConfirm({
-																direction:
-																	"pull",
-															});
-														}}
-													>
-														Pull from {pmToolName}
-													</GatedSyncMenuItem>
-													{getValidExternalUrl(
-														story.externalUrl,
-													) && (
-														<DropdownMenuItem
-															onClick={(e) => {
-																e.preventDefault();
-																e.stopPropagation();
-																const url =
-																	getValidExternalUrl(
-																		story.externalUrl,
-																	);
-																if (!url) {
-																	return;
-																}
-																// Open `about:blank` first (same-origin,
-																// not captured by cross-origin PWAs like
-																// Fizzy.io) then navigate to the ticket
-																// URL. Reset opener for security.
-																const w =
-																	window.open(
-																		"about:blank",
-																		"_blank",
-																	);
-																if (!w) {
-																	return;
-																}
-																w.opener = null;
-																w.location.href =
-																	url;
-															}}
-														>
-															<ExternalLinkIcon className="size-4 mr-2" />
-															View in{" "}
-															{linkedPmToolName}
-														</DropdownMenuItem>
-													)}
-												</>
-											)}
-										</>
-									)}
-
-									<DropdownMenuSub>
-										<DropdownMenuSubTrigger
-											onClick={(e) => e.stopPropagation()}
-										>
-											<FlagIcon className="size-4 mr-2" />
-											Change priority
-										</DropdownMenuSubTrigger>
-										<DropdownMenuSubContent>
-											{PRIORITY_OPTIONS.map((opt) => {
-												const isCurrent =
-													story.priority ===
-													opt.value;
-												return (
-													<DropdownMenuItem
-														key={opt.value}
-														disabled={
-															isCurrent ||
-															changePriorityMutation.isPending
-														}
-														onClick={(e) => {
-															e.stopPropagation();
-															changePriorityMutation.mutate(
-																opt.value,
-															);
-														}}
-													>
-														<span
-															className="size-2 rounded-full mr-2 shrink-0"
-															style={{
-																backgroundColor:
-																	opt.color,
-															}}
-														/>
-														<span>{opt.label}</span>
-														{isCurrent ? (
-															<CheckIcon
-																data-testid="priority-check"
-																className="size-4 ml-auto"
-															/>
-														) : null}
-													</DropdownMenuItem>
-												);
-											})}
-											{/* The per-item AI pass — this item only
-											    (run independently of the list;
-											    that is the roadmap's Re-prioritize
-											    button). Hidden, declined and
-											    completed items can't be re-assessed
-											    (the server refuses them), so no
-											    dead entry. */}
-											{aiReassessEligible && (
-												<>
-													<DropdownMenuSeparator />
-													<DropdownMenuItem
-														disabled={
-															aiReprioritizeMutation.isPending
-														}
-														onClick={(e) => {
-															e.stopPropagation();
-															aiReprioritizeMutation.mutate(
-																{
-																	storyId:
-																		story.id,
-																	withListContext: false,
-																},
-															);
-														}}
-													>
-														<SparklesIcon className="size-4 mr-2 text-success" />
-														<span>
-															Re-assess priority
-															with AI
-														</span>
-													</DropdownMenuItem>
-												</>
-											)}
-										</DropdownMenuSubContent>
-									</DropdownMenuSub>
-
-									<DropdownMenuSeparator />
-									{/* F-171: convert-type — flip BUG ↔ FEATURE */}
-									{story.kind !== "INITIATIVE" && (
-										<DropdownMenuItem
-											disabled={convertBlockedByDefer}
-											onClick={(e) => {
-												e.stopPropagation();
-												setConvertDialogOpen(true);
-											}}
-										>
-											<ArrowLeftRightIcon className="size-4 mr-2" />
-											<span className="flex flex-col">
-												<span>
-													{story.kind === "BUG"
-														? "Change to feature"
-														: "Change to bug"}
-												</span>
-												{convertBlockedByDefer ? (
-													<span className="max-w-56 text-muted-foreground text-xs">
-														{tConvert(
-															"deferredBlocked",
-														)}
-													</span>
-												) : null}
-											</span>
-										</DropdownMenuItem>
-									)}
-									<DropdownMenuItem
-										disabled={closeReopenMutation.isPending}
-										onClick={(e) => {
-											e.stopPropagation();
-											closeReopenMutation.mutate(
-												isClosed ? "DRAFT" : "CLOSED",
-											);
-										}}
-									>
-										{isClosed ? (
-											<RotateCcwIcon className="size-4 mr-2" />
-										) : (
-											<CircleSlashIcon className="size-4 mr-2" />
-										)}
-										{isClosed
-											? `Unhide ${storyKindNoun(story.kind)}`
-											: `Hide ${storyKindNoun(story.kind)}`}
-									</DropdownMenuItem>
-									<DropdownMenuItem
-										onClick={(e) => {
-											e.stopPropagation();
-											onDelete(story.id);
-										}}
-										className="text-destructive"
-									>
-										<Trash2Icon className="size-4 mr-2" />
-										Delete
-									</DropdownMenuItem>
 								</DropdownMenuContent>
 							</DropdownMenu>
 						</div>
@@ -2506,115 +1729,47 @@ function StoryCardImpl({
 				</div>
 			)}
 
-			{/* Sync Confirmation Dialog */}
-			<AlertDialog
-				open={!!syncConfirm}
-				onOpenChange={(open) => !open && setSyncConfirm(null)}
-			>
-				<AlertDialogContent>
-					<AlertDialogHeader>
-						<AlertDialogTitle>
-							{syncConfirm?.direction === "push"
-								? `Re-push to ${pmToolName}?`
-								: `Pull latest from ${pmToolName}?`}
-						</AlertDialogTitle>
-						<AlertDialogDescription>
-							{syncConfirm?.direction === "push"
-								? `This work item is already synced. Re-pushing will overwrite the current ticket content in ${pmToolName}.`
-								: `This will overwrite the current Fabric work item content with the latest from ${pmToolName}.`}
-						</AlertDialogDescription>
-					</AlertDialogHeader>
-					<AlertDialogFooter>
-						<AlertDialogCancel>Cancel</AlertDialogCancel>
-						<AlertDialogAction
-							onClick={() => {
-								if (syncConfirm && onSync) {
-									onSync(story.id, syncConfirm.direction);
-								}
-								setSyncConfirm(null);
-							}}
-						>
-							{syncConfirm?.direction === "push"
-								? "Re-push"
-								: "Pull"}
-						</AlertDialogAction>
-					</AlertDialogFooter>
-				</AlertDialogContent>
-			</AlertDialog>
-
-			{/* Unified conflict-resolution dialog — Use Fabric / Use PM / AI
-			    merge. Replaces the older PmSyncDiffModal "Push anyway / Skip"
-			    push-time surface. `preview` is passed when StoryCard already
-			    holds a fetched PM-side snapshot; otherwise the dialog fetches
-			    its own single-item preview on open. */}
-			{conflictDialogOpen && conflictDetail.isFetching && (
-				<output
-					aria-live="polite"
-					className="text-xs text-muted-foreground"
-				>
-					{tDetailLoad("detailLoading")}
-				</output>
+			{syncConfirmMounted && (
+				<StorySyncConfirmDialog
+					direction={syncConfirm}
+					onClose={() => setSyncConfirm(null)}
+					onConfirm={(direction) => onSync?.(story.id, direction)}
+					pmToolName={pmToolName}
+				/>
 			)}
-			<ConflictResolveDialog
-				open={conflictDialogOpen && !!conflictDetail.data}
-				onOpenChange={(open) => {
-					setConflictDialogOpen(open);
-					if (!open) {
-						setPmConflictPreview(null);
-					}
-				}}
-				projectId={projectId}
-				organizationId={organizationId ?? null}
-				itemType={story.kind === "BUG" ? "bug" : "story"}
-				entityId={story.id}
-				fabricTitle={story.title}
-				fabricDescription={conflictDetail.data?.story.description ?? ""}
-				fabricUpdatedAt={story.lastEditedAt}
-				fabricAuthor={story.lastEditedByName}
-				fabricSource={story.lastEditedSource}
-				identifier={story.identifier}
-				preview={pmConflictPreview ?? undefined}
-				settingsHref={buildProjectSettingsRoute(basePath, projectId)}
-				onResolved={invalidatePmSyncState}
-			/>
 
-			{/* PM sync failure side panel — opened from FAILED badge */}
-			<PmSyncFailureSidePanel
-				open={pmFailurePanelOpen}
-				onOpenChange={setPmFailurePanelOpen}
-				pmToolName={pmToolName}
-				error={story.lastPmSyncError}
-				attemptedAt={story.lastPmSyncAttemptAt}
-				onRetry={() => {
-					retryPmSyncMutation.mutate(false);
-					setPmFailurePanelOpen(false);
-				}}
-				isRetrying={retryPmSyncMutation.isPending}
-				onUnlinkRecreate={() => {
-					unlinkRecreateMutation.mutate();
-					setPmFailurePanelOpen(false);
-				}}
-				isUnlinking={unlinkRecreateMutation.isPending}
-				onLinkExisting={
-					story.externalId
-						? undefined
-						: (id) => linkPmItemMutation.mutateAsync(id)
-				}
-				onRelink={() => {
-					relinkMutation.mutate();
-					setPmFailurePanelOpen(false);
-				}}
-				isRelinking={relinkMutation.isPending}
-				settingsHref={buildProjectSettingsRoute(basePath, projectId)}
-			/>
+			{conflictDialogMounted && (
+				<StoryConflictDialogHost
+					open={conflictDialogOpen}
+					onOpenChange={setConflictDialogOpen}
+					story={story}
+					projectId={projectId}
+					organizationId={organizationId ?? null}
+					basePath={basePath}
+				/>
+			)}
 
-			<ConvertKindConfirmDialog
-				open={convertDialogOpen}
-				onOpenChange={setConvertDialogOpen}
-				targetKind={targetKind}
-				isPending={convertKindMutation.isPending}
-				onConfirm={() => convertKindMutation.mutate()}
-			/>
+			{pmFailurePanelMounted && (
+				<StoryPmFailurePanelHost
+					open={pmFailurePanelOpen}
+					onOpenChange={setPmFailurePanelOpen}
+					story={story}
+					projectId={projectId}
+					organizationId={organizationId ?? null}
+					basePath={basePath}
+					pmToolName={pmToolName}
+				/>
+			)}
+
+			{convertDialogMounted && (
+				<StoryConvertKindHost
+					open={convertDialogOpen}
+					onOpenChange={setConvertDialogOpen}
+					story={story}
+					projectId={projectId}
+					organizationId={organizationId ?? null}
+				/>
+			)}
 		</div>
 	);
 }

@@ -82,3 +82,41 @@ describe("pinned providers: identified by key only on a system row", () => {
 		).toMatchObject({ kind: "client", clientId: "fabric-github-client" });
 	});
 });
+
+describe("pinned providers: GitLab (Official) shares Fabric's GitLab client", () => {
+	it("gives the official system row Fabric's GitLab client and gitlab.com AS", () => {
+		vi.stubEnv("GITLAB_CLIENT_ID", "fabric-gitlab-client");
+		vi.stubEnv("GITLAB_CLIENT_SECRET", "fabric-gitlab-secret");
+
+		expect(
+			getEnvOAuthCredentials("https://gitlab.com/api/v4/mcp", {
+				key: "gitlab-official",
+				isSystemProvided: true,
+			}),
+		).toMatchObject({
+			kind: "client",
+			clientId: "fabric-gitlab-client",
+			snapshot: {
+				binding: { tokenEndpoint: "https://gitlab.com/oauth/token" },
+			},
+		});
+	});
+
+	it("never gives it to a custom row keyed gitlab-official or a custom gitlab.com URL", () => {
+		vi.stubEnv("GITLAB_CLIENT_ID", "fabric-gitlab-client");
+		vi.stubEnv("GITLAB_CLIENT_SECRET", "fabric-gitlab-secret");
+
+		expect(
+			getEnvOAuthCredentials("https://gitlab.com/api/v4/mcp", {
+				key: "gitlab-official",
+				isSystemProvided: false,
+			}),
+		).toBeNull();
+		expect(
+			independentBindingFor(
+				{ key: "my-gitlab", isSystemProvided: false },
+				"https://gitlab.com/api/v4/mcp",
+			),
+		).toBeNull();
+	});
+});

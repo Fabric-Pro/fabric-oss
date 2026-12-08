@@ -1,10 +1,19 @@
 "use client";
 
+import {
+	PROJECT_SETTINGS_KEYWORD_ANCHORS,
+	type SettingsTab,
+} from "@repo/config/project-settings";
 import { useOptionalFabricAgentLauncher } from "@saas/agents/components/FabricAgentLauncher";
 import { useSession } from "@saas/auth/hooks/use-session";
+import { useGsRuntimeGates } from "@saas/get-started/lib/use-gs-runtime-gates";
 import { useOrganizationContext } from "@saas/organizations/hooks/use-organization-context";
 import { useSettledValue } from "@saas/projects/hooks/use-settled-value";
-import { resolveProjectTabs } from "@saas/projects/lib/project-tab-preferences";
+import {
+	isProjectTabFeatureEnabled,
+	resolveProjectTabs,
+	useProjectTabGates,
+} from "@saas/projects/lib/project-tab-preferences";
 import { tabs as projectTabs } from "@saas/projects/lib/project-tabs";
 import {
 	buildProjectSettingsRoute,
@@ -33,13 +42,14 @@ import {
 	FolderIcon,
 	HistoryIcon,
 	ListFilterIcon,
+	Loader2Icon,
 	type LucideIcon,
 	SearchIcon,
 	SettingsIcon,
 	TicketIcon,
 	XIcon,
 } from "lucide-react";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { useTranslations } from "next-intl";
 import {
 	createContext,
@@ -49,6 +59,7 @@ import {
 	useCallback,
 	useContext,
 	useEffect,
+	useMemo,
 	useRef,
 	useState,
 	useSyncExternalStore,
@@ -56,12 +67,21 @@ import {
 import { contentSnippet, sourceTypeLabel } from "./content-snippet";
 import { readRecentLocations, recordRecentLocation } from "./recent-locations";
 import {
+	mergeDestinations,
+	registrySearchDestinations,
+} from "./registry-search";
+import {
+	destinationHref,
 	findSearchDestinations,
+	matchedKeyword,
 	orderProjectGroups,
 	projectIdForPath,
+	projectSearchDestinations,
 	type SearchDestination,
 	type SearchMatch,
+	searchScore,
 } from "./search-destination";
+import { usePendingNavigation } from "./use-pending-navigation";
 import { useRecentLocations } from "./use-recent-locations";
 
 const MAX_QUERY_LENGTH = 500;
@@ -79,6 +99,13 @@ function useModifierLabel() {
 		() => false,
 	);
 	return isMac ? "⌘" : "Ctrl+";
+}
+
+/** Rows the every-project page and settings groups show; typing more narrows them. */
+const GROUP_LIMIT = 8;
+
+function capitalize(text: string) {
+	return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 /** A project anchored as the search scope, tied to its organization. */
@@ -127,6 +154,26 @@ function isShortcut(event: KeyboardEvent, key: string) {
 	);
 }
 
+/**
+ * Whether a full-screen coach-mark owns the page. The onboarding spotlight
+ * marks the app, every other child of `body`, inert while it is open: search
+ * opened then would render under its veil, and Escape would close the tour,
+ * not search. Only the app's own content counts, so an unrelated inert
+ * element elsewhere in `body` leaves the shortcut working.
+ */
+function isAppContentInert() {
+	for (
+		let element = document.getElementById("main-content");
+		element;
+		element = element.parentElement
+	) {
+		if (element.inert) {
+			return true;
+		}
+	}
+	return false;
+}
+
 export function GlobalSearchProvider({ children }: PropsWithChildren) {
 	const [open, setOpen] = useState(false);
 	const searchInput = useRef<HTMLInputElement | null>(null);
@@ -148,7 +195,7 @@ export function GlobalSearchProvider({ children }: PropsWithChildren) {
 			event.preventDefault();
 			if (open) {
 				searchInput.current?.focus();
-			} else if (!event.repeat) {
+			} else if (!event.repeat && !isAppContentInert()) {
 				openSearch();
 			}
 		};
@@ -252,8 +299,8 @@ export function GlobalSearchDialog({
 }
 
 function SearchDialogContent({
-	navigation,
-	settings,
+	navigation: shellNavigation,
+	settings: shellSettings,
 	controls,
 	userId,
 }: {
@@ -264,9 +311,34 @@ function SearchDialogContent({
 }) {
 	const t = useTranslations("globalSearch");
 	const pathname = usePathname();
-	const router = useRouter();
-	const { basePath, organizationId, isResolvingOrganization } =
+	const { pendingHref, navigate } = usePendingNavigation(
+		controls.closeSearch,
+	);
+	const { basePath, organizationId, isResolvingOrganization, isOrgContext } =
 		useOrganizationContext();
+	const { user } = useSession();
+	const gsGates = useGsRuntimeGates();
+	// Pages and settings from the Get Started registry, which CI keeps in step
+	// with the sidebar, project tabs and settings pages, join the shell's own.
+	const registry = useMemo(
+		() =>
+			registrySearchDestinations({
+				basePath,
+				gates: gsGates,
+				isAdmin: user?.role === "admin",
+				isOrgContext: Boolean(isOrgContext),
+			}),
+		[basePath, gsGates, user?.role, isOrgContext],
+	);
+	const navigation = useMemo(
+		() => mergeDestinations(shellNavigation, registry.navigation),
+		[shellNavigation, registry.navigation],
+	);
+	const settings = useMemo(
+		() => mergeDestinations(shellSettings, registry.settings),
+		[shellSettings, registry.settings],
+	);
+	const tabGates = useProjectTabGates();
 	const currentProjectId = projectIdForPath(pathname, basePath);
 	const [input, setInput] = useState("");
 	const [recentHrefs] = useState(() =>
@@ -304,6 +376,14 @@ function SearchDialogContent({
 			enabled: canSearchProjects && Boolean(scopeProjectId),
 			retry: false,
 			gcTime: 0,
+		}),
+	);
+	const searchDestinations = useQuery(
+		orpc.projects.listSearchDestinations.queryOptions({
+			input: { organizationId: organizationId ?? null },
+			enabled: canSearchProjects && !scopeProjectId,
+			retry: false,
+			staleTime: 60_000,
 		}),
 	);
 	const roadmapItems = useQuery(
@@ -371,6 +451,7 @@ function SearchDialogContent({
 					{
 						title: t("roadmap"),
 						description: t("roadmapKeywords"),
+						keywords: registry.projectTabs.get("stories")?.keywords,
 						scopeName: project.projectName,
 						href: projectHref("stories"),
 					},
@@ -390,6 +471,7 @@ function SearchDialogContent({
 					)
 					.map((tab) => ({
 						title: tab.label,
+						...registry.projectTabs.get(tab.id),
 						scopeName: project.projectName,
 						href: projectHref(tab.id),
 					}))
@@ -405,14 +487,53 @@ function SearchDialogContent({
 			? project.sections.map((section) => ({
 					title: section.label,
 					description: section.description,
+					keywords: section.keywords,
+					anchors:
+						PROJECT_SETTINGS_KEYWORD_ANCHORS[
+							section.id as SettingsTab
+						],
 					scope: "project",
 					scopeName: project.projectName,
 					href: `${buildProjectSettingsRoute(basePath, scopeProjectId)}&settingsTab=${section.id}`,
 				}))
 			: [];
+	// Without a scope, every project the user can open is found by its name
+	// and a page ("Example settings"); the recent projects' own groups below
+	// already list theirs, so they are left out here.
+	const recentPageProjectIds = new Set(
+		(roadmapItems.data?.recentProjects ?? [])
+			.slice(0, MAX_PROJECT_PAGE_GROUPS)
+			.map(({ id }) => id),
+	);
+	const everyProject = projectSearchDestinations(
+		!scopeProjectId && searchDestinations.isSuccess
+			? searchDestinations.data.projects.filter(
+					({ id }) => !recentPageProjectIds.has(id),
+				)
+			: [],
+		{
+			basePath,
+			currentProjectId,
+			tabLabel: (tabId) => {
+				if (!isProjectTabFeatureEnabled(tabId, tabGates)) {
+					return null;
+				}
+				const words = registry.projectTabs.get(tabId);
+				if (tabId === "stories") {
+					return {
+						title: t("roadmap"),
+						description: t("roadmapKeywords"),
+						keywords: words?.keywords,
+					};
+				}
+				const tab = projectTabs.find(({ id }) => id === tabId);
+				return tab ? { title: tab.label, ...words } : null;
+			},
+		},
+	);
 	const searchableSettings = scopeProjectId
 		? projectDestinations
-		: [...settings, ...projectDestinations];
+		: [...settings, ...projectDestinations, ...everyProject.settings];
 	// Recents resolve against destinations the user can reach right now, so a
 	// page that was deleted or lost its access drops out on its own.
 	const reachable = new Map(
@@ -433,11 +554,17 @@ function SearchDialogContent({
 	});
 	const showRecent = !query && recentResults.length > 0;
 	const navigationResults: SearchMatch[] = query
-		? findSearchDestinations(destinations, query)
+		? findSearchDestinations(
+				[...destinations, ...everyProject.pages],
+				query,
+			).slice(0, GROUP_LIMIT)
 		: showRecent
 			? []
 			: destinations.slice(0, 4);
-	const settingsResults = findSearchDestinations(searchableSettings, query);
+	const settingsResults = findSearchDestinations(
+		searchableSettings,
+		query,
+	).slice(0, GROUP_LIMIT);
 	const remote =
 		remoteEnabled && settledQuery === query && roadmapItems.isSuccess
 			? roadmapItems.data
@@ -476,35 +603,59 @@ function SearchDialogContent({
 			}),
 		),
 	};
+	const navigationOption = (destination: SearchMatch) => {
+		const { title, href, scopeName, matchedAlias } = destination;
+		const keyword = matchedKeyword(destination, query);
+		return {
+			title: keyword ? capitalize(keyword) : title,
+			href,
+			Icon: ArrowUpRightIcon,
+			subtitle: aliasSubtitle(
+				matchedAlias,
+				[keyword ? title : undefined, scopeName]
+					.filter(Boolean)
+					.join(" · "),
+			),
+		};
+	};
 	const navigationGroup = {
 		id: "navigation",
 		label: t("navigation"),
-		options: navigationResults.map(
-			({ title, href, scopeName, matchedAlias }) => ({
-				title,
-				href,
-				Icon: ArrowUpRightIcon,
-				subtitle: aliasSubtitle(matchedAlias, scopeName),
-			}),
-		),
+		options: navigationResults.map(navigationOption),
 	};
-	const settingsOption = ({
-		title,
-		href,
-		scope,
-		scopeName,
-		matchedAlias,
-	}: SearchMatch) => ({
-		title,
-		href,
-		Icon: SettingsIcon,
-		subtitle: aliasSubtitle(
-			matchedAlias,
-			[scope ? t(scope) : undefined, scopeName]
-				.filter(Boolean)
-				.join(" · "),
-		),
-	});
+	// Fabric's own pages, such as Pages or Workspaces, are not project data
+	// either, so a scoped search lists them after the project's own results.
+	// A page that is also a settings result is listed there only.
+	const settingsHrefs = new Set(settings.map(({ href }) => href));
+	const outsideScopePagesGroup = {
+		id: "outside-scope-pages",
+		label: t("outsideScopePages"),
+		options: findSearchDestinations(
+			navigation.filter(({ href }) => !settingsHrefs.has(href)),
+			query,
+		).map(navigationOption),
+	};
+	const settingsOption = (destination: SearchMatch) => {
+		const { title, scope, scopeName, matchedAlias } = destination;
+		// Found by what the section holds: name that, under its section, and
+		// open the card holding it.
+		const keyword = matchedKeyword(destination, query);
+		return {
+			title: keyword ? capitalize(keyword) : title,
+			href: destinationHref(destination, keyword),
+			Icon: SettingsIcon,
+			subtitle: aliasSubtitle(
+				matchedAlias,
+				[
+					keyword ? title : undefined,
+					scope ? t(scope) : undefined,
+					scopeName,
+				]
+					.filter(Boolean)
+					.join(" · "),
+			),
+		};
+	};
 	const settingsGroup = {
 		id: "settings",
 		label: t("settings"),
@@ -632,12 +783,7 @@ function SearchDialogContent({
 			id: `project:${projectId}`,
 			label: name,
 			options: [
-				...pages.map(({ title, href, scopeName, matchedAlias }) => ({
-					title,
-					href,
-					Icon: ArrowUpRightIcon,
-					subtitle: aliasSubtitle(matchedAlias, scopeName),
-				})),
+				...pages.map(navigationOption),
 				...settingsMatches.map(
 					({ title, href, scopeName, matchedAlias }) => ({
 						title,
@@ -716,9 +862,9 @@ function SearchDialogContent({
 		),
 	};
 	// Show each group only once the groups that can precede it have settled.
-	// Scoped: the project's pages, settings, organization and account
-	// settings, then roadmap items. Unscoped: matching projects, then each
-	// project's destinations by recent visit. A query that names an action,
+	// Scoped: the project's pages and settings, Fabric pages, organization
+	// and account settings, then roadmap items. Unscoped:
+	// matching projects, then each project's destinations by recent visit. A query that names an action,
 	// such as "log time", puts the actions first so Enter runs it.
 	const phrase = query.trim().toLowerCase();
 	const actionNamed = actionsGroup.options.some(({ title }) =>
@@ -726,11 +872,20 @@ function SearchDialogContent({
 	);
 	const leadingActions = actionNamed ? [actionsGroup] : [];
 	const trailingActions = actionNamed ? [] : [actionsGroup];
+	// The group holding the best match leads: "Repositories" under a settings
+	// section should not wait below a page that only mentions repositories.
+	const bestScore = (results: readonly SearchDestination[]) =>
+		results[0] ? searchScore(results[0], query) : 0;
+	const settingsLead =
+		bestScore(settingsResults) > bestScore(navigationResults);
+	const pagesGroup = { ...navigationGroup, label: t("pages") };
 	const scopedGroups: SearchGroup[] = [
 		recentGroup,
 		...leadingActions,
-		{ ...navigationGroup, label: t("pages") },
-		settingsGroup,
+		...(settingsLead
+			? [settingsGroup, pagesGroup]
+			: [pagesGroup, settingsGroup]),
+		outsideScopePagesGroup,
 		outsideScopeSettingsGroup,
 		...trailingActions,
 	];
@@ -740,8 +895,9 @@ function SearchDialogContent({
 		projectsGroup,
 		...projectGroups,
 		hiddenGroup,
-		navigationGroup,
-		settingsGroup,
+		...(settingsLead
+			? [settingsGroup, navigationGroup]
+			: [navigationGroup, settingsGroup]),
 		...trailingActions,
 	];
 	// Unscoped remote groups come first, so local matches wait for them
@@ -769,6 +925,23 @@ function SearchDialogContent({
 	const showStatus =
 		Boolean(isSearching || query) &&
 		(searchError || needsOrganization || !hasResults);
+	const statusText = () => {
+		if (showStatus) {
+			if (searchError) {
+				return t("unavailable");
+			}
+			if (needsOrganization) {
+				return t("selectOrganization");
+			}
+			return isSearching ? t("searching") : t("empty");
+		}
+		if (pendingHref) {
+			return t("opening");
+		}
+		return query && !isSearching
+			? t("resultCount", { count: resultCount })
+			: "";
+	};
 	const select = (
 		href: string,
 		run?: () => void,
@@ -798,12 +971,12 @@ function SearchDialogContent({
 			// window the action opens.
 			controls.restoreFocus.current = null;
 		}
-		controls.closeSearch();
 		if (run) {
+			controls.closeSearch();
 			run();
-		} else {
-			router.push(href);
+			return;
 		}
+		navigate(href);
 	};
 	// Shortcuts follow the rows as displayed, across groups, so a label and
 	// the result it opens always come from the same render.
@@ -852,8 +1025,31 @@ function SearchDialogContent({
 
 	return (
 		<DialogContent
-			className="top-[min(15dvh,6rem)] w-[calc(100%_-_2rem)] max-w-xl translate-y-0 animate-none! gap-0 overflow-hidden p-0 pr-12"
+			className={cn(
+				"top-[min(15dvh,6rem)] w-[calc(100%_-_2rem)] max-w-xl translate-y-0 animate-none! gap-0 overflow-hidden p-0 pr-12",
+				// Important: Radix sets an inline pointer-events: auto on the
+				// modal content.
+				pendingHref && "pointer-events-none!",
+			)}
 			aria-describedby={undefined}
+			// While the chosen page opens, search is frozen: only Escape (close)
+			// and Tab (focus trap) still act. A second click lands outside the
+			// frozen content and must not dismiss the spinner either.
+			onInteractOutside={(event) => {
+				if (pendingHref) {
+					event.preventDefault();
+				}
+			}}
+			onKeyDownCapture={(event) => {
+				if (
+					pendingHref &&
+					event.key !== "Escape" &&
+					event.key !== "Tab"
+				) {
+					event.preventDefault();
+					event.stopPropagation();
+				}
+			}}
 			onKeyDown={(event) => {
 				if (
 					!/^[0-9]$/.test(event.key) ||
@@ -932,7 +1128,12 @@ function SearchDialogContent({
 				/>
 				<CommandList
 					label={t("results")}
-					className="max-h-[min(50dvh,24rem)] px-1 [scrollbar-gutter:stable]"
+					className={cn(
+						"max-h-[min(50dvh,24rem)] px-1 [scrollbar-gutter:stable]",
+						// Keeps the highlighted result scrolled clear of the
+						// pinned Ask Genie row.
+						canAskGenie && !isSearching && "scroll-pb-20",
+					)}
 				>
 					{groups.map(({ id, label, options }) =>
 						options.length > 0 ? (
@@ -981,7 +1182,13 @@ function SearchDialogContent({
 													</span>
 												)}
 											</span>
-											{numbered.includes(href) && (
+											{pendingHref === href ? (
+												<Loader2Icon
+													aria-hidden="true"
+													data-testid="search-pending"
+													className="ml-auto text-muted-foreground motion-safe:animate-spin"
+												/>
+											) : numbered.includes(href) ? (
 												<span
 													aria-hidden="true"
 													className="ml-auto shrink-0"
@@ -993,7 +1200,7 @@ function SearchDialogContent({
 														) + 1}
 													</kbd>
 												</span>
-											)}
+											) : null}
 										</CommandItem>
 									),
 								)}
@@ -1003,9 +1210,13 @@ function SearchDialogContent({
 					{/* Shown once results settle: alone in the list mid-search, cmdk
 					    would select it and keep it selected, so Enter would ask
 					    Genie instead of opening the top result. Cmd/Ctrl+0 works
-					    throughout. */}
+					    throughout. Pinned to the bottom of the list, so it stays
+					    in view however many results there are. */}
 					{canAskGenie && !isSearching && (
-						<CommandGroup heading={t("genie")}>
+						<CommandGroup
+							heading={t("genie")}
+							className="sticky bottom-0 z-10 -mx-1 border-t bg-popover px-2"
+						>
 							<CommandItem
 								value="genie:ask"
 								onSelect={askGenie}
@@ -1035,17 +1246,7 @@ function SearchDialogContent({
 					showStatus ? "py-5" : "sr-only",
 				)}
 			>
-				{showStatus
-					? searchError
-						? t("unavailable")
-						: needsOrganization
-							? t("selectOrganization")
-							: isSearching
-								? t("searching")
-								: t("empty")
-					: query && !isSearching
-						? t("resultCount", { count: resultCount })
-						: ""}
+				{statusText()}
 			</output>
 		</DialogContent>
 	);

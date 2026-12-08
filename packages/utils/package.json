@@ -178,6 +178,16 @@
 			"import": "./lib/frame-surfaces.ts",
 			"default": "./lib/frame-surfaces.ts"
 		},
+		"./prototype-kit-manifest": {
+			"types": "./lib/prototype-kit-manifest.ts",
+			"import": "./lib/prototype-kit-manifest.ts",
+			"default": "./lib/prototype-kit-manifest.ts"
+		},
+		"./prototype-prompt": {
+			"types": "./lib/prototype-prompt.ts",
+			"import": "./lib/prototype-prompt.ts",
+			"default": "./lib/prototype-prompt.ts"
+		},
 		"./agent-task-prompt": {
 			"types": "./lib/agent-task-prompt.ts",
 			"import": "./lib/agent-task-prompt.ts",
@@ -537,6 +547,16 @@
 			"types": "./lib/tag-value.ts",
 			"import": "./lib/tag-value.ts",
 			"default": "./lib/tag-value.ts"
+		},
+		"./provider-credential-error": {
+			"types": "./lib/provider-credential-error.ts",
+			"import": "./lib/provider-credential-error.ts",
+			"default": "./lib/provider-credential-error.ts"
+		},
+		"./story-category": {
+			"types": "./lib/story-category.ts",
+			"import": "./lib/story-category.ts",
+			"default": "./lib/story-category.ts"
 		},
 		"./work-item-type-mapping": {
 			"types": "./lib/work-item-type-mapping.ts",

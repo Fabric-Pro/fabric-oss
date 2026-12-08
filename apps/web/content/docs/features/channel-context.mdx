@@ -102,6 +102,35 @@ From the note you can:
 
 The note is advisory: you still approve, reject or merge the item yourself. In a large inbox the check runs in steps, so notes can appear a little while after you open a proposal.
 
+### Pre-investigation before review
+
+Many proposed items hold a step that needs no developer: find where something is implemented, list the places a change touches, read what a prompt or rule says now, check what blocks it, confirm whether a reported problem is real. Fabric does that step itself before anyone reviews the proposal, and the item goes on with the answer instead of a task to go and look.
+
+**How Fabric decides.** For every item Fabric estimates how much a look into the project's code, Living Memory, decisions, documents and backlog would settle, as a score from 0 to 100 with a one-line reason:
+
+- items at or above the project's threshold (80 by default) are pre-investigated automatically when the proposal is created from a meeting transcript;
+- items scored 30 or more but below the threshold show **Pre-investigate · 70%** with the reason and a **Pre-investigate** button, so you decide;
+- items below 30 have nothing to look up and show nothing.
+
+Set the threshold under **Settings → Knowledge → Pre-investigate proposed items automatically**. The switch on that card turns the automatic run off and keeps the threshold: items are still scored and show their **Pre-investigate** button, and nothing is investigated until someone asks. Each run uses AI credits, so a higher threshold runs fewer of them.
+
+**What you see.** The findings appear in a **Pre-investigation** box on the item:
+
+- a short finding and, for a reported bug, a verdict: **Confirmed bug**, **Works as designed**, **Rule conflict**, **Already fixed**, **Duplicate** or **Cannot tell**;
+- under **Details**, the answers with their evidence, the affected places with the current text and the proposed text, conflicting rules, blockers, open questions with who should answer them, and what the work item should ask for.
+
+Code references give the file and the lines, plus a description of the place in words. They are valid for the commit the code index held at the time; the box names that commit and the date, because files and lines can change later. Fabric only reads; it never changes code or tickets.
+
+While a run goes on, the proposal shows **Investigating the project's code and context…**, and earlier findings stay visible. You can review and approve meanwhile. **Re-assess and pre-investigate** scores every item again and runs the ones at the threshold; **Pre-investigate** on one item runs that item whatever its score. A new run starts from what the earlier one found and looks only into what is new or still open.
+
+When you approve an item, its draft is written from the findings, so the ticket asks for the work that was found instead of a new investigation, and the work item keeps the findings. A bug marked **Works as designed** can be rejected right away, without a developer.
+
+The same is available outside the app (it needs the right to edit work items):
+
+- API: `POST /api/v1/projects/{projectId}/proposals/{proposalId}/investigation` (optional `changeIndexes` for chosen items) starts it, `GET` on the same path returns the stored result; `PATCH /api/v1/projects/{id}` with `preInvestigateThreshold` (0 to 100) sets the threshold and `preInvestigateAuto` (`true` or `false`) turns the automatic run on or off;
+- CLI: `fabric features investigate-proposal --project <id> <proposalId> [--item <index>] --wait`, and `fabric projects update <id> --pre-investigate-threshold <score> --pre-investigate-auto <on|off>`;
+- MCP: `fabric_investigate_proposal` (asks for confirmation, as it uses AI credits) and `fabric_get_proposal_investigation`. The threshold and the switch are not set through MCP.
+
 ## Teams meeting transcripts
 
 Link recurring **Teams meetings** to a project and Fabric syncs their **transcripts** as project context, so AI features and agents can draw on what was actually said in the meeting.

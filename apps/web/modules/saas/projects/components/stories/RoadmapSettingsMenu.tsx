@@ -44,8 +44,10 @@ import {
 	DEFAULT_ROADMAP_COLUMN_ORDER,
 	DEFAULT_ROADMAP_COLUMNS,
 	DEFAULT_ROADMAP_MODE,
+	isCategoryColumnVisible,
+	isCategoryField,
 	type RoadmapColumnKey,
-	type RoadmapColumns,
+	type RoadmapColumnSettings,
 	type RoadmapFieldKey,
 	type RoadmapGroupBy,
 	type RoadmapViewMode,
@@ -57,8 +59,11 @@ export type RoadmapSettingsMenuProps = {
 	onModeChange: (mode: RoadmapViewMode) => void;
 	groupBy: RoadmapGroupBy;
 	onGroupByChange: (groupBy: RoadmapGroupBy) => void;
-	columns: RoadmapColumns;
-	onColumnsChange: (columns: RoadmapColumns) => void;
+	/** Work item categories: extra Group by options (Area first), and one
+	 * card field each (`category:<key>` in `columns` / `columnOrder`). */
+	categoryOptions?: { key: string; name: string }[];
+	columns: RoadmapColumnSettings;
+	onColumnsChange: (columns: RoadmapColumnSettings) => void;
 	columnOrder: RoadmapFieldKey[];
 	onColumnOrderChange: (order: RoadmapFieldKey[]) => void;
 	/** True when the live draft differs from the last-saved view (enables Save/Cancel). */
@@ -147,6 +152,7 @@ export function RoadmapSettingsMenu({
 	mode,
 	onModeChange,
 	groupBy,
+	categoryOptions = [],
 	onGroupByChange,
 	columns,
 	onColumnsChange,
@@ -193,6 +199,10 @@ export function RoadmapSettingsMenu({
 		useSensor(KeyboardSensor, {
 			coordinateGetter: sortableKeyboardCoordinates,
 		}),
+	);
+
+	const categoryNames = new Map(
+		categoryOptions.map((c) => [`category:${c.key}`, c.name]),
 	);
 
 	const handleDragEnd = (event: DragEndEvent) => {
@@ -361,6 +371,10 @@ export function RoadmapSettingsMenu({
 								label: t("groupPhase"),
 								tooltip: tTips("groupByPhase"),
 							},
+							...categoryOptions.map((c) => ({
+								value: `category:${c.key}` as RoadmapGroupBy,
+								label: c.name,
+							})),
 						]}
 					/>
 				)}
@@ -391,26 +405,38 @@ export function RoadmapSettingsMenu({
 									>
 										{columnOrder.map((key) => {
 											const isTitle = key === "title";
+											const isCategory =
+												isCategoryField(key);
 											return (
 												<SortableFieldRow
 													key={key}
 													id={key}
-													label={t(
-														`fieldLabels.${key}`,
-													)}
+													label={
+														isCategory
+															? (categoryNames.get(
+																	key,
+																) ?? key)
+															: t(
+																	`fieldLabels.${key}`,
+																)
+													}
 													checked={
 														isTitle
 															? true
-															: columns[
-																	key as RoadmapColumnKey
-																]
+															: isCategory
+																? isCategoryColumnVisible(
+																		columns,
+																		key,
+																	)
+																: columns[
+																		key as RoadmapColumnKey
+																	]
 													}
 													locked={isTitle}
 													onCheckedChange={(c) =>
 														onColumnsChange({
 															...columns,
-															[key as RoadmapColumnKey]:
-																c,
+															[key]: c,
 														})
 													}
 												/>

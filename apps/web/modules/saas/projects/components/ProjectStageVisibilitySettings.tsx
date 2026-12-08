@@ -1,5 +1,6 @@
 "use client";
 
+import { PROJECT_SETTINGS_CARD_ANCHORS } from "@repo/config/project-settings";
 import {
 	MATURATION_STATUS_META,
 	MATURATION_STATUS_OPTIONS,
@@ -97,7 +98,10 @@ export function ProjectStageVisibilitySettings({
 	).length;
 
 	return (
-		<Card className="p-6">
+		<Card
+			id={PROJECT_SETTINGS_CARD_ANCHORS.stageVisibility}
+			className="p-6"
+		>
 			<div className="space-y-4">
 				<div>
 					<div className="flex items-center justify-between">

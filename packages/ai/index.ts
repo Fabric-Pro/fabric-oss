@@ -232,8 +232,11 @@ export {
 // the AI SDK's provider routing (e.g. the TTS endpoint).
 export {
 	AUDIO_PROVIDER_REQUIRED,
+	RECORDING_TRANSCRIPTION_KEY_REQUIRED,
+	type RecordingTranscriptionProvider,
 	resolveAzureOpenAiResource,
 	resolveOpenAiApiKey,
+	resolveRecordingTranscriptionProvider,
 } from "./lib/openai-provider-key";
 // --- Output-token budget helper (from lib/output-token-budget) ---
 export {
@@ -260,13 +263,6 @@ export {
 	PageAskInputError,
 	type PageAskInputProblem,
 } from "./lib/prompts/page-ask";
-// --- Roadmap search thread (from lib/prompts/roadmap-search) ---
-export {
-	answerRoadmapSearchTurn,
-	type RoadmapSearchCandidate,
-	type RoadmapSearchMessage,
-	type RoadmapSearchOutcome,
-} from "./lib/prompts/roadmap-search";
 // --- PR review, QA lens (from lib/prompts/pr-review-qa) ---
 export {
 	diffAddedLines,
@@ -281,6 +277,13 @@ export {
 	type PrReviewQaFinding,
 	reviewPullRequestForQa,
 } from "./lib/prompts/pr-review-qa";
+// --- Roadmap search thread (from lib/prompts/roadmap-search) ---
+export {
+	answerRoadmapSearchTurn,
+	type RoadmapSearchCandidate,
+	type RoadmapSearchMessage,
+	type RoadmapSearchOutcome,
+} from "./lib/prompts/roadmap-search";
 // --- Test case drafting (from lib/prompts/test-case-drafting) ---
 export {
 	ABSOLUTE_MAX_DRAFTED_TEST_CASES,

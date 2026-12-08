@@ -48,6 +48,8 @@ vi.mock("@tanstack/react-query", () => ({
 // settings component). The header only needs one plugin to exist, so stub the
 // registry at the boundary and keep the render tiny.
 vi.mock("../../../lib/plugins", () => ({
+	getVisibleActions: (plugin: { actions: Array<{ hidden?: boolean }> }) =>
+		plugin.actions.filter((a) => !a.hidden),
 	getAllIntegrations: () => [
 		{
 			type: "GITHUB",

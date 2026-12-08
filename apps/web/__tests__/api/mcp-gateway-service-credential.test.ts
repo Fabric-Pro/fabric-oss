@@ -208,6 +208,7 @@ describe("MCP gateway — service credential", () => {
 				"projects:read",
 				"instructions:read",
 				"mcp:read",
+				"features:write",
 			],
 			actingContext: {
 				projectId: "project-1",
@@ -596,6 +597,9 @@ const BASE_SCOPES = [
 	"projects:read",
 	"instructions:read",
 	"mcp:read",
+	// The chat's work item category tools (each AI fill and settings save
+	// asks the person; handlers check their own project permission).
+	"features:write",
 ];
 
 /** What a grant that names a project starts from: the base set's reads. */

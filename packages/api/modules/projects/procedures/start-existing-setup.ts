@@ -15,6 +15,8 @@
  * shared `AzureDevOpsPatRepoPicker` via `repositoryIntegrations.connect`. ADO
  * URLs are therefore NOT dropped — they reach the workflow in `repoUrls` like
  * any other provider (see the ADO branch before the workflow start).
+ * Bitbucket is connected up front the same way, by the wizard's Bitbucket
+ * picker; one left unconnected is reported in `skippedRepos`.
  */
 
 import { ORPCError } from "@orpc/client";
@@ -78,11 +80,6 @@ async function assertSafeRepositoryUrls(
 		if (!parsed) {
 			throw new ORPCError("BAD_REQUEST", {
 				message: `Unsupported repository URL: ${repositoryUrl}`,
-			});
-		}
-		if (parsed.provider === "BITBUCKET") {
-			throw new ORPCError("BAD_REQUEST", {
-				message: "Bitbucket isn't supported here yet",
 			});
 		}
 		try {
@@ -796,6 +793,28 @@ export async function startExistingProjectSetup({
 				console.warn(
 					`[ExistingSetup] Azure DevOps repo "${parsed.owner}/${parsed.name}" has no ProjectRepositoryIntegration; it should have been created by the PAT picker. The URL is still passed to the workflow, but clone-based indexing requires the PAT integration.`,
 				);
+			}
+		}
+	}
+
+	// Bitbucket is connected up front by the wizard's picker; one not ACTIVE
+	// is reported as skipped.
+	if (repoUrls.length > 0 && projectRole === ProjectMemberRole.OWNER) {
+		for (const { parsed } of parsedRepoUrls) {
+			if (parsed.provider !== "BITBUCKET") {
+				continue;
+			}
+			const existing = await db.projectRepositoryIntegration.findFirst({
+				where: {
+					projectId,
+					provider: "BITBUCKET",
+					repositoryOwner: parsed.owner,
+					repositoryName: parsed.name,
+					status: "ACTIVE",
+				},
+			});
+			if (!existing) {
+				skippedRepos.push(`Bitbucket: ${parsed.owner}/${parsed.name}`);
 			}
 		}
 	}

@@ -33,6 +33,26 @@ export {
 	countDistinctDecisions,
 	extractDecisionPrecheck,
 } from "./decision-precheck";
+export type {
+	ChangeInvestigation,
+	InvestigationAffectedItem,
+	InvestigationAnswer,
+	InvestigationAssessment,
+	InvestigationConflict,
+	InvestigationEvidence,
+	InvestigationOpenQuestion,
+	InvestigationSnapshot,
+	InvestigationStatus,
+	InvestigationVerdict,
+	ProposalInvestigation,
+} from "./proposal-investigation";
+export {
+	assessmentForChange,
+	extractProposalInvestigation,
+	formatInvestigationForDrafting,
+	INVESTIGATION_VERDICTS,
+	investigationForChange,
+} from "./proposal-investigation";
 export {
 	defuseVendorContextMarker,
 	hasProjectContextEntries,

@@ -13,6 +13,9 @@ vi.mock("@shared/lib/orpc-client", () => ({
 		projects: {
 			stories: {
 				tags: { list: vi.fn().mockResolvedValue({ tags: [] }) },
+				categories: {
+					list: vi.fn().mockResolvedValue({ categories: [] }),
+				},
 			},
 		},
 	},

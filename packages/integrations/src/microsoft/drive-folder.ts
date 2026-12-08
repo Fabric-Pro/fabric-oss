@@ -29,6 +29,25 @@ export interface DriveFolderItem {
 	size: number | null;
 	webUrl: string | null;
 	lastModified: string | null;
+	/**
+	 * A shortcut to an item in another drive, whether or not Graph named its
+	 * target: never a file of this folder.
+	 */
+	isShortcut?: true;
+	/**
+	 * Where a shortcut points: an item in another drive, such as a folder
+	 * someone shared that was added to this OneDrive. The shortcut itself is
+	 * neither a file nor a folder here. Absent unless Graph names both the
+	 * target's drive and id.
+	 */
+	shortcutTo?: {
+		driveId: string;
+		itemId: string;
+		isFolder: boolean;
+		childCount: number | null;
+		/** The target's own address, which its other readers can open. */
+		webUrl: string | null;
+	};
 }
 
 interface GraphDriveItem {
@@ -40,6 +59,29 @@ interface GraphDriveItem {
 	folder?: { childCount?: number };
 	file?: unknown;
 	parentReference?: { driveId?: string };
+	remoteItem?: {
+		id?: string;
+		parentReference?: { driveId?: string };
+		folder?: { childCount?: number } | null;
+		webUrl?: string;
+	};
+}
+
+/** The item a shortcut points to, when Graph names its drive and id. */
+function shortcutTarget(item: GraphDriveItem): DriveFolderItem["shortcutTo"] {
+	const remote = item.remoteItem;
+	const driveId = remote?.parentReference?.driveId;
+	if (!remote?.id || !driveId) {
+		return undefined;
+	}
+	return {
+		driveId,
+		itemId: remote.id,
+		isFolder: remote.folder != null,
+		childCount:
+			remote.folder != null ? (remote.folder.childCount ?? 0) : null,
+		webUrl: remote.webUrl ?? null,
+	};
 }
 
 async function graphError(response: Response, action: string): Promise<Error> {
@@ -48,7 +90,8 @@ async function graphError(response: Response, action: string): Promise<Error> {
 	};
 	if (response.status === 404) {
 		return new Error(
-			"This folder no longer exists in OneDrive, or it has been moved.",
+			// No drive named: a folder can be in OneDrive or in SharePoint.
+			"This folder no longer exists, or it has been moved.",
 		);
 	}
 	if (response.status === 403) {
@@ -79,7 +122,7 @@ export async function listDriveFolderChildren(params: {
 			? itemUrl(graphBaseUrl, driveId, itemId)
 			: `${graphBaseUrl}/me/drive/root`;
 	let url: string | undefined =
-		`${folderUrl}/children?$top=${PAGE_SIZE}&$select=id,name,size,webUrl,lastModifiedDateTime,folder,file,parentReference`;
+		`${folderUrl}/children?$top=${PAGE_SIZE}&$select=id,name,size,webUrl,lastModifiedDateTime,folder,file,parentReference,remoteItem`;
 
 	const items: DriveFolderItem[] = [];
 	while (url) {
@@ -92,6 +135,7 @@ export async function listDriveFolderChildren(params: {
 			"@odata.nextLink"?: string;
 		};
 		for (const item of page.value ?? []) {
+			const shortcutTo = shortcutTarget(item);
 			items.push({
 				id: item.id,
 				name: item.name,
@@ -101,6 +145,10 @@ export async function listDriveFolderChildren(params: {
 				size: typeof item.size === "number" ? item.size : null,
 				webUrl: item.webUrl ?? null,
 				lastModified: item.lastModifiedDateTime ?? null,
+				...(item.remoteItem != null
+					? { isShortcut: true as const }
+					: {}),
+				...(shortcutTo ? { shortcutTo } : {}),
 			});
 			if (items.length >= maxItems) {
 				return { items, truncated: true };
@@ -139,54 +187,58 @@ export type DriveItemDownload =
 			size: number;
 			/** The file type Graph reports, which typing the file may need. */
 			mimeType: string | null;
+			/**
+			 * Which kind of Microsoft drive holds the file; null when Graph does
+			 * not say. Left out by the Google Drive and Dropbox readers.
+			 */
+			provider?: DriveProvider | null;
 			bytes: Buffer;
 	  }
 	| { status: "too_large"; name: string; size: number }
 	| { status: "gone" };
 
-/**
- * One file's bytes, refused past `maxBytes` before or while reading it.
- *
- * The file's metadata gives its name, size and type. Its bytes come from
- * `/content`, which answers with a 302 to a short-lived, pre-authenticated
- * link. The shared request helper follows no redirect, so the token never
- * reaches the file host: the redirect is read by hand, its host checked, and
- * the link fetched with no token. (`@microsoft.graph.downloadUrl` is not used:
- * OneDrive for Business leaves it out of a `$select`ed item.)
- */
-export async function downloadDriveItem(params: {
-	graphFetch: GraphFetch;
-	graphBaseUrl: string;
-	driveId: string;
-	itemId: string;
-	maxBytes: number;
-	fetchImpl?: typeof fetch;
-}): Promise<DriveItemDownload> {
-	const { graphFetch, graphBaseUrl, driveId, itemId, maxBytes } = params;
-	const itemUrl = `${graphBaseUrl}/drives/${encodeURIComponent(driveId)}/items/${encodeURIComponent(itemId)}`;
+type DriveItemMetadata = GraphDriveItem & {
+	file?: { mimeType?: string };
+	parentReference?: { driveType?: string };
+};
 
-	const response = await graphFetch(`${itemUrl}?$select=id,name,size,file`);
+/** A file's name, size and type, or null when it is gone. */
+async function readDriveItemMetadata(
+	graphFetch: GraphFetch,
+	url: string,
+): Promise<DriveItemMetadata | null> {
+	const response = await graphFetch(
+		`${url}?$select=id,name,size,file,parentReference`,
+	);
 	if (response.status === 404) {
-		return { status: "gone" };
+		return null;
 	}
 	if (!response.ok) {
 		throw await graphError(response, "reading the file");
 	}
-	const item = (await response.json()) as GraphDriveItem & {
-		file?: { mimeType?: string };
-	};
-	const size = typeof item.size === "number" ? item.size : 0;
-	if (size > maxBytes) {
-		return { status: "too_large", name: item.name, size };
-	}
+	return (await response.json()) as DriveItemMetadata;
+}
 
-	const contentUrl = `${itemUrl}/content`;
+/**
+ * What `/content` answered: the short-lived, pre-authenticated link it
+ * redirects to, after checking its host; the bytes, when Graph served them
+ * itself; or nothing, when the file is gone. The shared request helper follows
+ * no redirect, so the token never reaches the file host.
+ */
+async function readDriveItemContent(
+	graphFetch: GraphFetch,
+	url: string,
+): Promise<
+	| { kind: "link"; url: URL }
+	| { kind: "bytes"; response: Response }
+	| { kind: "gone" }
+> {
+	const contentUrl = `${url}/content`;
 	const content = await graphFetch(contentUrl, { redirect: "manual" });
 	if (content.status === 404) {
 		await content.body?.cancel();
-		return { status: "gone" };
+		return { kind: "gone" };
 	}
-	let download: Response;
 	if (content.status >= 300 && content.status < 400) {
 		await content.body?.cancel();
 		const location = content.headers.get("location");
@@ -210,19 +262,61 @@ export async function downloadDriveItem(params: {
 				`Microsoft Graph redirected the download to an unexpected host: ${downloadUrl.hostname}`,
 			);
 		}
+		return { kind: "link", url: downloadUrl };
+	}
+	if (content.ok) {
+		return { kind: "bytes", response: content };
+	}
+	throw await graphError(content, "downloading the file");
+}
+
+/**
+ * One file's bytes, refused past `maxBytes` before or while reading it.
+ *
+ * The file's metadata gives its name, size and type. Its bytes come from
+ * `/content`, which answers with a 302 to a short-lived, pre-authenticated
+ * link. The shared request helper follows no redirect, so the token never
+ * reaches the file host: the redirect is read by hand, its host checked, and
+ * the link fetched with no token. (`@microsoft.graph.downloadUrl` is not used:
+ * OneDrive for Business leaves it out of a `$select`ed item.)
+ */
+export async function downloadDriveItem(params: {
+	graphFetch: GraphFetch;
+	graphBaseUrl: string;
+	driveId: string;
+	itemId: string;
+	maxBytes: number;
+	fetchImpl?: typeof fetch;
+}): Promise<DriveItemDownload> {
+	const { graphFetch, graphBaseUrl, driveId, itemId, maxBytes } = params;
+	const url = itemUrl(graphBaseUrl, driveId, itemId);
+
+	const item = await readDriveItemMetadata(graphFetch, url);
+	if (!item) {
+		return { status: "gone" };
+	}
+	const size = typeof item.size === "number" ? item.size : 0;
+	if (size > maxBytes) {
+		return { status: "too_large", name: item.name, size };
+	}
+
+	const content = await readDriveItemContent(graphFetch, url);
+	if (content.kind === "gone") {
+		return { status: "gone" };
+	}
+	let download: Response;
+	if (content.kind === "link") {
 		download = await microsoftFetch(
-			downloadUrl.toString(),
+			content.url.toString(),
 			{ redirect: "error" },
 			{
 				timeoutMs: MICROSOFT_DOWNLOAD_TIMEOUT_MS,
 				fetchImpl: params.fetchImpl,
 			},
 		);
-	} else if (content.ok) {
-		// Graph served the bytes itself rather than redirecting.
-		download = content;
 	} else {
-		throw await graphError(content, "downloading the file");
+		// Graph served the bytes itself rather than redirecting.
+		download = content.response;
 	}
 	if (!download.ok || !download.body) {
 		throw new Error(`OneDrive download failed: ${download.status}`);
@@ -238,7 +332,60 @@ export async function downloadDriveItem(params: {
 		name: item.name,
 		size: read.size,
 		mimeType: item.file?.mimeType ?? null,
+		provider: driveProviderForDriveType(item.parentReference?.driveType),
 		bytes: read.bytes,
+	};
+}
+
+export type DriveItemDownloadLink =
+	| {
+			status: "ok";
+			name: string;
+			size: number;
+			mimeType: string | null;
+			provider: DriveProvider | null;
+			/**
+			 * Short-lived and pre-authenticated: it carries a temporary
+			 * credential, so it is never logged or stored. Its host has been
+			 * checked to be one OneDrive and SharePoint download from.
+			 */
+			url: string;
+	  }
+	| { status: "gone" };
+
+/**
+ * A file's download link, without reading the file (Fizzy #3634). For a meeting
+ * recording, which can be gigabytes: ffmpeg reads the audio it needs straight
+ * from the link. No size limit, since nothing is read here.
+ */
+export async function getDriveItemDownloadLink(params: {
+	graphFetch: GraphFetch;
+	graphBaseUrl: string;
+	driveId: string;
+	itemId: string;
+}): Promise<DriveItemDownloadLink> {
+	const url = itemUrl(params.graphBaseUrl, params.driveId, params.itemId);
+	const item = await readDriveItemMetadata(params.graphFetch, url);
+	if (!item) {
+		return { status: "gone" };
+	}
+	const content = await readDriveItemContent(params.graphFetch, url);
+	if (content.kind === "gone") {
+		return { status: "gone" };
+	}
+	if (content.kind === "bytes") {
+		await content.response.body?.cancel();
+		throw new Error(
+			"Microsoft Graph served the file without a download link.",
+		);
+	}
+	return {
+		status: "ok",
+		name: item.name,
+		size: typeof item.size === "number" ? item.size : 0,
+		mimeType: item.file?.mimeType ?? null,
+		provider: driveProviderForDriveType(item.parentReference?.driveType),
+		url: content.url.toString(),
 	};
 }
 
@@ -440,8 +587,17 @@ interface DriveItemDetails {
 	driveType: string | null;
 	provider: DriveProvider | null;
 	isFolder: boolean;
+	/**
+	 * The drive's own root, which Graph marks with a `root` facet. Left out by
+	 * the Google Drive and Dropbox readers.
+	 */
+	isRoot?: boolean;
 	webUrl: string | null;
-	/** The parent folder's path in its drive, such as `/Plans`; null at the root. */
+	/**
+	 * The parent folder's path in its drive, such as `/Plans`. Null at the root,
+	 * and also when Graph leaves it out, as it may for an item someone shared
+	 * whose parent the caller cannot open: `isRoot` tells the two apart.
+	 */
 	parentPath: string | null;
 }
 
@@ -500,7 +656,7 @@ export async function getDriveItemDetails(params: {
 }): Promise<DriveItemDetailsResult> {
 	const { graphFetch, graphBaseUrl, driveId, itemId } = params;
 	const response = await graphFetch(
-		`${itemUrl(graphBaseUrl, driveId, itemId)}?$select=id,name,webUrl,folder,file,parentReference`,
+		`${itemUrl(graphBaseUrl, driveId, itemId)}?$select=id,name,webUrl,folder,file,root,parentReference`,
 	);
 	if (!response.ok) {
 		return {
@@ -514,6 +670,7 @@ export async function getDriveItemDetails(params: {
 		name: string;
 		webUrl?: string;
 		folder?: unknown;
+		root?: unknown;
 		parentReference?: {
 			driveId?: string;
 			driveType?: string;
@@ -542,6 +699,7 @@ export async function getDriveItemDetails(params: {
 			driveType,
 			provider: driveProviderForDriveType(driveType),
 			isFolder: item.folder !== undefined,
+			isRoot: item.root != null,
 			webUrl: item.webUrl ?? null,
 			parentPath: pathBelowDriveRoot(item.parentReference?.path),
 		},

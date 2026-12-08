@@ -29,6 +29,12 @@ import {
  */
 const CLARITY_HEARTBEAT_INTERVAL_MS = 5_000;
 
+/**
+ * Room for the project block: its summary, its work item categories and the
+ * page the user has open (`<current_page>`), which can list 30 items.
+ */
+const PROJECT_CONTEXT_CHARS = 8000;
+
 export interface AnalyzeIntentClarityInput {
 	message: string;
 	projectContext?: string;
@@ -160,7 +166,7 @@ export async function analyzeIntentClarityActivity(
 							: ""
 					}${
 						input.projectContext
-							? `## Project context\n${input.projectContext.slice(0, 2000)}\n\n`
+							? `## Project context\n${input.projectContext.slice(0, PROJECT_CONTEXT_CHARS)}\n\n`
 							: ""
 					}## User request\n${message}`,
 				},

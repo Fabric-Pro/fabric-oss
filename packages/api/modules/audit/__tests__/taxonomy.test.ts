@@ -400,7 +400,13 @@ describe("audit.taxonomy handler", () => {
 		// repository; repositories and counts only) = 293.
 		// + 1 featureFlag.newFlagsReviewed (an instance admin acknowledged
 		// flags an upgrade added in the off state; keys only) = 294.
-		expect(result.actions).toHaveLength(294);
+		// + 1 project.transcript_folder.recordings_changed (a transcript
+		// folder's MP4 recording transcription turned on or off; ids and the
+		// new state only) = 295.
+		expect(result.actions).toHaveLength(295);
+		expect(result.actions).toContain(
+			"project.transcript_folder.recordings_changed",
+		);
 		expect(result.actions).toContain(
 			"project.instructions.consolidation_retried",
 		);

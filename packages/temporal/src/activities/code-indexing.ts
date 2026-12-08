@@ -174,7 +174,7 @@ export interface CloneRepositoryInput {
 	branch?: string;
 	/** Legacy activity payload field. Credential resolution ignores it. */
 	token?: string;
-	provider: "GITHUB" | "AZURE_DEVOPS" | "GITLAB";
+	provider: "GITHUB" | "AZURE_DEVOPS" | "GITLAB" | "BITBUCKET";
 	workflowRunId: string;
 	/** Pin clone to a specific commit (for continuation consistency) */
 	commitSha?: string;
@@ -246,12 +246,6 @@ async function authorizeCodeIndexRepository(
 			repo.repositoryUrl !== repositoryUrl
 		) {
 			refuseCodeIndexRepository();
-		}
-		if (repo.provider === "BITBUCKET") {
-			nonRetryable(
-				"Code indexing is not supported for Bitbucket yet.",
-				CODE_INDEX_REPOSITORY_NOT_AUTHORIZED,
-			);
 		}
 		return {
 			projectId,

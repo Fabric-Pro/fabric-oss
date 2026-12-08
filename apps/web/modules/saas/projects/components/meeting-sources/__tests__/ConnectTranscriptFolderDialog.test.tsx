@@ -93,6 +93,7 @@ beforeEach(() => {
 						},
 					],
 					transcriptFileCount: 3,
+					recordingFileCount: 0,
 					truncated: false,
 				}
 			: {
@@ -130,7 +131,7 @@ describe("ConnectTranscriptFolderDialog", () => {
 
 		expect(
 			screen.getByText(
-				"Existing and future supported transcripts in these folders will be imported.",
+				"Existing and future supported transcripts in these folders will be imported. MP4 recordings are transcribed with your organization's AI provider.",
 			),
 		).toBeInTheDocument();
 		expect(screen.queryByText(/only new/i)).toBeNull();
@@ -138,6 +139,49 @@ describe("ConnectTranscriptFolderDialog", () => {
 			screen.getByRole("button", { name: /^connect/i }),
 		).toBeDisabled();
 	});
+
+	it.each([
+		[0, 2, "2 recordings here"],
+		[3, 1, "3 supported transcripts and 1 recording here"],
+		[0, 0, "no supported transcripts here yet"],
+	])(
+		"counts %i transcripts and %i MP4 recordings in a folder",
+		async (transcripts, recordings, text) => {
+			mocks.browse.mockImplementation(
+				async (input: { itemId?: string }) =>
+					input.itemId === "meetings"
+						? {
+								folders: [],
+								transcriptFileCount: transcripts,
+								recordingFileCount: recordings,
+								truncated: false,
+							}
+						: {
+								folders: [
+									{
+										driveId: "drive-1",
+										itemId: "meetings",
+										name: "Meetings",
+										childCount: 4,
+										webUrl: null,
+									},
+								],
+								transcriptFileCount: 0,
+								recordingFileCount: 0,
+								truncated: false,
+							},
+			);
+			renderDialog();
+
+			fireEvent.click(
+				await screen.findByRole("button", { name: /Meetings/ }),
+			);
+
+			expect(
+				await screen.findByText(`Use this folder — ${text}`),
+			).toBeInTheDocument();
+		},
+	);
 
 	it("connects folders chosen at different levels in one go", async () => {
 		const { onOpenChange } = renderDialog();
@@ -208,6 +252,42 @@ describe("ConnectTranscriptFolderDialog", () => {
 		fireEvent.click(screen.getByRole("button", { name: "My OneDrive" }));
 
 		expect(await screen.findByText("Notes")).toBeInTheDocument();
+	});
+
+	it("marks a shared folder added to OneDrive, and connects the folder it points to", async () => {
+		mocks.browse.mockResolvedValue({
+			folders: [
+				{
+					driveId: "drive-9",
+					itemId: "target-1",
+					name: "Team share",
+					childCount: 4,
+					webUrl: null,
+					shared: true,
+				},
+			],
+			transcriptFileCount: 0,
+			truncated: false,
+		});
+		renderDialog();
+
+		const row = (await screen.findByText("Team share")).closest("li");
+		expect(row).toHaveTextContent("Shared with you");
+		fireEvent.click(
+			screen.getByRole("checkbox", { name: "Select Team share" }),
+		);
+		fireEvent.click(screen.getByRole("button", { name: "Connect folder" }));
+
+		await waitFor(() =>
+			expect(mocks.connect.mock.calls[0]?.[0].folders).toEqual([
+				{
+					driveId: "drive-9",
+					itemId: "target-1",
+					name: "Team share",
+					webUrl: null,
+				},
+			]),
+		);
 	});
 
 	describe("in SharePoint", () => {

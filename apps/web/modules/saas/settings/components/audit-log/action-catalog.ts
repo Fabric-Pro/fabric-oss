@@ -901,6 +901,13 @@ export const ACTION_CATALOG: Record<string, ActionDescriptor> = {
 		"info",
 		"project",
 	),
+	"project.transcript_folder.recordings_changed": D(
+		"project.transcript_folder.recordings_changed",
+		"Transcript folder recording transcription turned on or off",
+		PlugZap,
+		"info",
+		"project",
+	),
 	"project.context_source.scan_stopped": D(
 		"project.context_source.scan_stopped",
 		"Channel or chat scanning stopped or resumed",

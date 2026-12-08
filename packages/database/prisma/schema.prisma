@@ -256,6 +256,10 @@ model User {
   // Roadmap Priority — band changes this user made by hand or triggered.
   storyPriorityChanges StoryPriorityChange[]
 
+  // Work item categories (e.g. Area) and values this user added.
+  createdStoryCategories     StoryCategory[]      @relation("StoryCategoryCreatedBy")
+  createdStoryCategoryValues StoryCategoryValue[] @relation("StoryCategoryValueCreatedBy")
+
   architectureDecisions               ArchitectureDecision[]
   architectureDecisionComments        ArchitectureDecisionComment[]
   architectureDecisionVersions        ArchitectureDecisionVersion[]
@@ -264,6 +268,7 @@ model User {
   testPlans                           TestPlan[]
   testCaseDraftJobs                   TestCaseDraftJob[]
   testCaseDraftJobsRequested          TestCaseDraftJob[]                @relation("TestCaseDraftJobRequestedBy")
+  prototypeRuns                       PrototypeRun[]
   testResultEvents                    TestResultEvent[]
   testCaseActivities                  TestCaseActivity[]
   testPipelineRuns                    TestPipelineRun[]
@@ -1038,6 +1043,7 @@ model Organization {
   testCases                               TestCase[]
   testPlans                               TestPlan[]
   testCaseDraftJobs                       TestCaseDraftJob[]
+  prototypeRuns                           PrototypeRun[]
   testPipelineRuns                        TestPipelineRun[]
   testFindings                            TestFinding[]
   testAgenticRuns                         TestAgenticRun[]
@@ -2468,6 +2474,8 @@ model Project {
   logSourceConfig                       Json?
   adoStatePollActive                    Boolean                     @default(false)
   autoPushPmSync                        Boolean                     @default(false)
+  /// Prototypes for this project are built from the real Fabric UI kit (Fizzy #2611).
+  usesFabricUiKit                       Boolean                     @default(false)
   /// Per-project opt-in for bidirectional PM attachment sync (Fizzy #1746).
   /// OFF means no attachment ever leaves or enters Fabric via a PM tool.
   syncAttachments                       Boolean                     @default(false)
@@ -2627,6 +2635,13 @@ model Project {
   // error and an open bug, count as the same problem.
   autoDetectRecurringErrors         Boolean                              @default(false)
   recurringErrorThreshold           Int                                  @default(5)
+  /// Pre-investigation: an item whose AI-assessed need (0-100) reaches this
+  /// value is investigated automatically; below it the item shows its score
+  /// and a button. 101 investigates nothing.
+  preInvestigateThreshold           Int                                  @default(80)
+  /// Pre-investigation: false turns the automatic run off (meeting proposals,
+  /// Update Full Spec). Items are still scored; a person's request still runs.
+  preInvestigateAuto                Boolean                              @default(true)
   recurringErrorWindowHours         Int                                  @default(24)
   recurringErrorSimilarityThreshold Float                                @default(0.7)
   // Outcome of the most recent scan, shown beside the toggle so a scan that
@@ -2709,6 +2724,8 @@ model Project {
   storyStatuses                     ProjectStoryStatus[]
   stories                           UserStory[]
   storyPriorityChanges              StoryPriorityChange[]
+  storyCategories                   StoryCategory[]
+  storyCategoryValues               StoryCategoryValue[]
   duplicateLinks                    StoryDuplicateLink[]
   duplicateEmbeddings               StoryDuplicateEmbedding[]
   duplicateFocusEmbeddings          StoryDuplicateFocusEmbedding[]
@@ -2719,6 +2736,7 @@ model Project {
   testCases                   TestCase[]
   testPlans                   TestPlan[]
   testCaseDraftJobs           TestCaseDraftJob[]
+  prototypeRuns               PrototypeRun[]
   testPipelineRuns            TestPipelineRun[]
   testFindings                TestFinding[]
   testAgenticRuns             TestAgenticRun[]
@@ -6806,23 +6824,27 @@ model ProjectLinkedMeeting {
 /// linked meeting is read with its linker's. Only files directly in the folder
 /// count; nested folders are not read.
 model ProjectTranscriptFolder {
-  id             String    @id @default(cuid())
-  projectId      String
-  driveId        String
-  itemId         String
-  name           String
-  webUrl         String?
-  connectedAt    DateTime  @default(now())
+  id                   String    @id @default(cuid())
+  projectId            String
+  driveId              String
+  itemId               String
+  name                 String
+  webUrl               String?
+  connectedAt          DateTime  @default(now())
   /// Set = no further files are read; what was imported stays.
-  disconnectedAt DateTime?
-  lastSyncAt     DateTime?
+  disconnectedAt       DateTime?
+  lastSyncAt           DateTime?
   /// Why the last read of the folder failed, in words for its admins.
-  lastSyncError  String?
+  lastSyncError        String?
   /// Null until a read has listed the whole folder, so counts before then are
   /// only what has been found so far.
-  discoveredAt   DateTime?
-  userId         String
-  organizationId String?
+  discoveredAt         DateTime?
+  /// Whether the folder's MP4 recordings are transcribed (Fizzy #3634). On for
+  /// a folder connected after this shipped; off for one connected before,
+  /// until someone turns it on in the folder's settings.
+  transcribeRecordings Boolean   @default(false)
+  userId               String
+  organizationId       String?
 
   project      Project                       @relation(fields: [projectId], references: [id], onDelete: Cascade)
   user         User                          @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -9648,6 +9670,8 @@ enum FunctionTag {
   SME
   STAKEHOLDER
   DESIGNER
+  DEVOPS_ENGINEER
+  OTHER
 }
 
 model ProjectUserFunctionTag {
@@ -10716,6 +10740,10 @@ model UserStory {
   // NOT stored here — they are real TestCase rows linked via TestCaseWorkItemLink.
   // Additive + nullable → existing rows untouched. PM-sync isolated.
   qaAnalysis                   Json?
+  /// The latest pre-investigation of this work item (ProposalInvestigation
+  /// shape from @repo/agent-types, one change): findings, file/line evidence
+  /// pinned to a commit, proposed text, blockers. Review material only.
+  preInvestigation             Json?
   cleanSpecApprovalMode        MaturationApprovalMode? // per-feature override (null → per-user default)
   decisionLogApprovalMode      MaturationApprovalMode?
   summaryQuestionsApprovalMode MaturationApprovalMode?
@@ -10779,6 +10807,7 @@ model UserStory {
   timeEntries                  TimeEntry[]
   timeSuggestions              TimeSuggestion[]
   timeTimers                   TimeTimer[]
+  prototypeRuns                PrototypeRun[]
 
   // A PARTIAL unique index on (projectId, externalId) WHERE externalId IS NOT
   // NULL is enforced via the hand-written migration
@@ -10861,6 +10890,9 @@ model StoryTag {
   id          String   @id @default(cuid())
   storyId     String
   value       String // normalized: trimmed + lowercased at write time
+  /// Set by the category classifier, not by a person. A person's value is
+  /// never replaced by the classifier.
+  assignedByAi Boolean @default(false)
   createdById String?
   createdAt   DateTime @default(now())
 
@@ -10871,6 +10903,65 @@ model StoryTag {
   @@index([storyId])
   @@index([createdById])
   @@map("story_tag")
+}
+
+/// A project's named way of grouping work items, such as "Area". A work item
+/// carries a value of the category as a Fabric-internal `<key>:<slug>`
+/// StoryTag (the colon keeps it out of user-typed tags and out of PM-tool
+/// labels), so filters and grouping keep reading plain tags.
+model StoryCategory {
+  id          String   @id @default(cuid())
+  projectId   String
+  /// Lowercase slug used as the StoryTag prefix (`area` -> `area:<slug>`).
+  key         String
+  /// Display name, e.g. "Area".
+  name        String
+  /// Built-in category Fabric creates for every project; cannot be deleted.
+  isSystem    Boolean  @default(false)
+  /// How to choose this category's values for a work item, in the project's
+  /// own words. The AI classifier reads it with the values' descriptions.
+  instruction String?
+  /// Let Fabric fill this category on work items that nobody has set yet.
+  autoFill       Boolean @default(false)
+  /// Let the classifier add a value the catalog does not have yet.
+  allowNewValues Boolean @default(false)
+  createdById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  project   Project              @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  createdBy User?                @relation("StoryCategoryCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  values    StoryCategoryValue[]
+
+  @@unique([projectId, key])
+  @@index([projectId])
+  @@map("story_category")
+}
+
+/// One value of a StoryCategory, such as the "Payments" area. `slug` is the
+/// canonical normalized form written into the StoryTag; `aliases` hold other
+/// normalized spellings that resolve to this value, so "payment" and
+/// "Payments" stay one value.
+model StoryCategoryValue {
+  id          String   @id @default(cuid())
+  projectId   String
+  categoryId  String
+  slug        String
+  name        String
+  aliases     String[] @default([])
+  /// What belongs to this value; the classifier chooses by it.
+  description String?
+  createdById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  category  StoryCategory @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  project   Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  createdBy User?         @relation("StoryCategoryValueCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@unique([categoryId, slug])
+  @@index([projectId])
+  @@map("story_category_value")
 }
 
 enum StoryAttachmentDesignation {
@@ -14695,6 +14786,59 @@ model TestCaseDraftJob {
   @@index([userId])
   @@index([organizationId])
   @@map("test_case_draft_job")
+}
+
+enum PrototypeRunStatus {
+  PENDING
+  RUNNING
+  SUCCEEDED
+  FAILED
+  CANCELLED
+}
+
+/// One "Generate prototype" run for a feature (Fizzy #2611).
+///
+/// Generation runs in a Temporal workflow, so this row is the source of truth a
+/// client polls and rediscovers — a product owner who closes the tab still sees
+/// the outcome. The result is an ordinary Frame (`frameId`) marked as a
+/// prototype; this row only records how it was produced.
+///
+/// `organizationId` is required: every account has an organization (ADR-018),
+/// so there is no personal arm to fall back to. `userId` is the requester.
+model PrototypeRun {
+  id             String             @id @default(cuid())
+  organizationId String
+  userId         String
+  projectId      String
+  storyId        String
+  status         PrototypeRunStatus @default(PENDING)
+  idea           String?            @db.Text
+
+  /// "fabric-kit" | "design-system" | "default" — set once the style resolves.
+  styleSource      String?
+  styleReason      String? @db.Text
+  defaultedFields  Json?
+  designDocumentId String?
+  frameId          String?
+
+  error      String? @db.Text
+  workflowId String?
+
+  startedAt   DateTime  @default(now())
+  completedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  project      Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  story        UserStory    @relation(fields: [storyId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, storyId, startedAt(sort: Desc)])
+  @@index([status])
+  @@index([organizationId])
+  @@index([userId])
+  @@map("prototype_run")
 }
 
 model StorySubtask {
@@ -21570,6 +21714,9 @@ enum BackgroundJobKind {
   // running" fact the Roadmap's Processing state and the sync doors key on.
   // Distinct from PM_STATE_POLL, the unattended hourly status poll.
   PM_STORY_SYNC
+  // One person-started AI refill of a project's work item categories over its
+  // existing items, after the categories or their instructions changed.
+  STORY_CATEGORY_REFILL
 }
 
 enum BackgroundJobStatus {

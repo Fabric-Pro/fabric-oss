@@ -1125,7 +1125,37 @@ export function ProjectManagementSettings({ project }: Props) {
 						credentialId: githubCredentialId,
 					});
 				setDetectedPMType("github");
-				if (boards.length === 0) {
+				const loaded: Array<{
+					id: string;
+					name: string;
+					label?: string;
+				}> = boards.map((b) => ({
+					id: b.id,
+					name: `${b.ownerLogin} / ${b.title} (#${b.number})`,
+				}));
+				// The connected board stays listed when the chosen credential
+				// cannot see it, so editing never looks like the setting was
+				// wiped; the notice says why it is missing from GitHub's answer.
+				const savedBoardId =
+					project.projectManagementContainerId ?? null;
+				if (
+					preserveSelection &&
+					savedBoardId &&
+					!loaded.some((c) => c.id === savedBoardId)
+				) {
+					const savedName =
+						project.projectManagementContainerName ??
+						"Connected board";
+					loaded.unshift({
+						id: savedBoardId,
+						name: savedName,
+						label: `${savedName} — not visible to this credential`,
+					});
+					setNotice(
+						"The connected board is not visible to the selected GitHub credential. Pick a credential of the board's owner, or choose another board.",
+					);
+				}
+				if (loaded.length === 0) {
 					setError(
 						readsPersonalBoards
 							? "No open GitHub project boards on your account or its organizations. Create a board in GitHub Projects."
@@ -1133,12 +1163,7 @@ export function ProjectManagementSettings({ project }: Props) {
 					);
 					return;
 				}
-				setContainers(
-					boards.map((b) => ({
-						id: b.id,
-						name: `${b.ownerLogin} / ${b.title} (#${b.number})`,
-					})),
-				);
+				setContainers(loaded);
 				if (preserveSelection) {
 					setSelectedContainerId(
 						project.projectManagementContainerId ?? null,
@@ -1157,6 +1182,7 @@ export function ProjectManagementSettings({ project }: Props) {
 		[
 			project.organizationId,
 			project.projectManagementContainerId,
+			project.projectManagementContainerName,
 			githubCredentialId,
 		],
 	);

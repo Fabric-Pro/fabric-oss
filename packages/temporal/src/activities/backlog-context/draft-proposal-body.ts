@@ -10,14 +10,51 @@
  * creation), the result is dropped rather than overwriting the CANCELLED row.
  */
 
+import { extractProposalInvestigation } from "@repo/agent-types";
 import {
 	completeProposalDraft,
+	db,
 	failProposalDraft,
 	type StoryKind,
 } from "@repo/database";
 import { logger } from "@repo/logs";
 import { heartbeat } from "@temporalio/activity";
 import { draftBodyByKind } from "../../lib/create-story-from-proposal";
+import { formatInvestigationForDrafting } from "../../lib/proposal-investigation/format";
+
+/**
+ * The findings of the investigation that ran before review for the change
+ * with this title, as drafting context. Null when there are none.
+ */
+async function investigationContextFor(
+	proposalId: string,
+	title: string,
+): Promise<string | null> {
+	try {
+		const row = await db.pendingBacklogProposal.findUnique({
+			where: { id: proposalId },
+			select: { sourceMetadata: true },
+		});
+		const metadata = row?.sourceMetadata;
+		const investigation = extractProposalInvestigation(
+			metadata && typeof metadata === "object" && !Array.isArray(metadata)
+				? (metadata as Record<string, unknown>).investigation
+				: null,
+		);
+		if (!investigation || investigation.status !== "done") {
+			return null;
+		}
+		const wanted = title.trim().toLowerCase();
+		const change = investigation.changes.find(
+			(c) => (c.ref.title ?? "").trim().toLowerCase() === wanted,
+		);
+		return change
+			? formatInvestigationForDrafting(investigation, change)
+			: null;
+	} catch {
+		return null;
+	}
+}
 
 export interface DraftProposalBodyInput {
 	proposalId: string;
@@ -45,6 +82,10 @@ export async function draftProposalBodyActivity(
 	}, 15_000);
 
 	try {
+		const investigation = await investigationContextFor(
+			input.proposalId,
+			input.title,
+		);
 		const result = await draftBodyByKind({
 			projectId: input.projectId,
 			organizationId: input.organizationId,
@@ -53,6 +94,7 @@ export async function draftProposalBodyActivity(
 			title: input.title,
 			description: input.description,
 			acceptanceCriteria: input.acceptanceCriteria,
+			...(investigation ? { additionalContext: investigation } : {}),
 		});
 
 		if (!result.aiDrafted) {

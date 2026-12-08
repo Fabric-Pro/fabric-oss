@@ -245,6 +245,7 @@ describe("project settings search", () => {
 					id: "development",
 					label: "Development",
 					description: "Repositories & Git",
+					keywords: expect.stringContaining("repositories"),
 				});
 				for (const restricted of [
 					"danger",
@@ -477,6 +478,7 @@ describe("project settings search", () => {
 					label: "General",
 					description:
 						"Set the project name, project phase, retention period for removed attachments, or recipient branding.",
+					keywords: expect.not.stringContaining("delete"),
 				});
 				expect(
 					request.output.schema.safeParse({

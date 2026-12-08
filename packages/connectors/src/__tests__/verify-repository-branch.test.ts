@@ -350,6 +350,72 @@ describe("resolveRepositoryBranchHead", () => {
 	});
 });
 
+describe("verifyRepositoryBranch — Bitbucket", () => {
+	const bitbucketInput = {
+		provider: "BITBUCKET" as const,
+		token: "bb-token",
+		email: "dev@example.com",
+		repositoryUrl: "https://bitbucket.org/example-ws/widgets",
+		owner: "example-ws",
+		repo: "widgets",
+		branch: "release/1.2",
+	};
+
+	it("reads the branch with the account email and token, encoding a slashed name", async () => {
+		mockFetch.mockResolvedValue(
+			jsonResponse(200, { target: { hash: "a".repeat(40) } }),
+		);
+		await expect(verifyRepositoryBranch(bitbucketInput)).resolves.toBe(
+			"exists",
+		);
+		const [url, init] = mockFetch.mock.calls[0];
+		expect(url).toBe(
+			"https://api.bitbucket.org/2.0/repositories/example-ws/widgets/refs/branches/release%2F1.2?fields=target.hash",
+		);
+		expect(init.headers.Authorization).toBe(
+			`Basic ${Buffer.from("dev@example.com:bb-token").toString("base64")}`,
+		);
+	});
+
+	it.each([
+		[404, "not-found"],
+		[401, "unauthorized"],
+		[403, "unauthorized"],
+		[500, "unreachable"],
+	])("maps a %s to '%s'", async (status, outcome) => {
+		mockFetch.mockResolvedValue(jsonResponse(status));
+		await expect(verifyRepositoryBranch(bitbucketInput)).resolves.toBe(
+			outcome,
+		);
+	});
+
+	it("makes no request without the account email", async () => {
+		await expect(
+			verifyRepositoryBranch({ ...bitbucketInput, email: null }),
+		).resolves.toBe("unreachable");
+		expect(mockFetch).not.toHaveBeenCalled();
+	});
+
+	it("resolves the branch's commit", async () => {
+		mockFetch.mockResolvedValue(
+			jsonResponse(200, { target: { hash: "b".repeat(40) } }),
+		);
+		await expect(
+			resolveRepositoryBranchHead(bitbucketInput),
+		).resolves.toEqual({ ok: true, commitSha: "b".repeat(40) });
+	});
+
+	it.each([
+		["no commit", { target: null }],
+		["a commit id that is not one", { target: { hash: "not-a-sha" } }],
+	])("treats a branch with %s as unreachable", async (_name, body) => {
+		mockFetch.mockResolvedValue(jsonResponse(200, body));
+		await expect(
+			resolveRepositoryBranchHead(bitbucketInput),
+		).resolves.toEqual({ ok: false, outcome: "unreachable" });
+	});
+});
+
 describe("verifyRepositoryBranch — never throws", () => {
 	it("resolves 'unreachable' when fetch rejects (network failure)", async () => {
 		mockFetch.mockRejectedValue(new Error("ECONNREFUSED"));

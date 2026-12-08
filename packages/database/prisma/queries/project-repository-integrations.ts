@@ -555,6 +555,10 @@ export const RETIRE_AFTER_PROBE_FAILURES = 6;
  * cleared by any successful refresh and on reconnect, so a row that becomes
  * recoverable again rejoins the sweep on its own.
  *
+ * Bitbucket `TOKEN_EXPIRED` rows are swept too: the row stores no token and
+ * reads its saved credential or the configuring user's connection live, so it
+ * recovers once that is fixed.
+ *
  * `DISCONNECTED` is excluded because its tokens are wiped.
  */
 export async function getActiveIntegrations() {
@@ -578,6 +582,7 @@ export async function getActiveIntegrations() {
 					authMethod: "OAUTH",
 					refreshTokenRejectedAt: null,
 				},
+				{ status: "TOKEN_EXPIRED", provider: "BITBUCKET" },
 			],
 		},
 		include: {

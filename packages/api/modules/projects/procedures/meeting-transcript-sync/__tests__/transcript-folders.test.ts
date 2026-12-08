@@ -30,6 +30,8 @@ const mocks = vi.hoisted(() => {
 		signalWithStart: vi.fn(),
 		ownConnection: vi.fn(),
 		recordRead: vi.fn(),
+		setRecordings: vi.fn(),
+		recordAudit: vi.fn(),
 	};
 });
 
@@ -45,6 +47,7 @@ vi.mock("@repo/database", () => ({
 	listTranscriptFolders: mocks.listFolders,
 	recordTranscriptFolderRead: mocks.recordRead,
 	resolveOwnWorkflowIntegrationForProvider: mocks.ownConnection,
+	setTranscriptFolderTranscribeRecordings: mocks.setRecordings,
 }));
 
 // The real path helper, from its own file: the whole Microsoft module would
@@ -68,6 +71,10 @@ vi.mock("@repo/temporal", () => ({
 	getTemporalClient: async () => ({
 		workflow: { signalWithStart: mocks.signalWithStart },
 	}),
+}));
+
+vi.mock("../../../../../lib/audit", () => ({
+	recordAuditFromRequest: mocks.recordAudit,
 }));
 
 vi.mock("../../../../../lib/temporal-correlation", () => ({
@@ -98,6 +105,7 @@ import {
 	connectTranscriptFoldersProcedure,
 	disconnectTranscriptFolderProcedure,
 	listTranscriptFoldersProcedure,
+	setTranscriptFolderRecordingsProcedure,
 } from "../transcript-folders";
 
 type Handler = (args: {
@@ -109,6 +117,8 @@ const browse = browseTranscriptFoldersProcedure as unknown as Handler;
 const connect = connectTranscriptFoldersProcedure as unknown as Handler;
 const list = listTranscriptFoldersProcedure as unknown as Handler;
 const disconnect = disconnectTranscriptFolderProcedure as unknown as Handler;
+const setRecordings =
+	setTranscriptFolderRecordingsProcedure as unknown as Handler;
 
 const CONTEXT = { user: { id: "user-1" }, session: {} };
 const FOLDER = {
@@ -146,6 +156,122 @@ beforeEach(() => {
 	mocks.documentFolderCount.mockResolvedValue(0);
 });
 
+describe("browseFolders with shared folders added to OneDrive", () => {
+	it("lists a shortcut to a folder as that folder, marked shared", async () => {
+		mocks.executeTool.mockResolvedValue({
+			items: [
+				item({
+					id: "folder-1",
+					name: "Mine",
+					isFolder: true,
+					childCount: 1,
+					size: null,
+				}),
+				item({
+					id: "shortcut-1",
+					name: "Team share",
+					size: null,
+					webUrl: "https://example-my.sharepoint.com/shortcut",
+					shortcutTo: {
+						driveId: "drive-9",
+						itemId: "target-1",
+						isFolder: true,
+						childCount: 4,
+						webUrl: "https://example-my.sharepoint.com/owner/Team",
+					},
+				}),
+				item({
+					id: "shortcut-2",
+					name: "Standup.vtt",
+					shortcutTo: {
+						driveId: "drive-9",
+						itemId: "target-2",
+						isFolder: false,
+						childCount: null,
+					},
+				}),
+			],
+			truncated: false,
+		});
+
+		const result = await browse({
+			input: { projectId: "project-1" },
+			context: CONTEXT,
+		});
+
+		expect(result.folders).toEqual([
+			{
+				driveId: "drive-1",
+				itemId: "folder-1",
+				name: "Mine",
+				childCount: 1,
+				webUrl: null,
+			},
+			{
+				driveId: "drive-9",
+				itemId: "target-1",
+				name: "Team share",
+				childCount: 4,
+				// The folder's own address, which its other readers can open.
+				webUrl: "https://example-my.sharepoint.com/owner/Team",
+				shared: true,
+			},
+		]);
+		// A shortcut to a file is not a file in this folder.
+		expect(result.transcriptFileCount).toBe(0);
+	});
+});
+
+describe("browseFolders with a shortcut whose target Graph did not name", () => {
+	it("lists it as nothing, and does not count it as a transcript", async () => {
+		mocks.executeTool.mockResolvedValue({
+			items: [item({ id: "u", name: "Planning.vtt", isShortcut: true })],
+			truncated: false,
+		});
+
+		const result = await browse({
+			input: { projectId: "project-1" },
+			context: CONTEXT,
+		});
+
+		expect(result.folders).toEqual([]);
+		expect(result.transcriptFileCount).toBe(0);
+	});
+});
+
+describe("browseFolders with an item that is a folder and a shortcut", () => {
+	it("lists the folder it points to, which is what the sync must read", async () => {
+		mocks.executeTool.mockResolvedValue({
+			items: [
+				item({
+					id: "shortcut-1",
+					name: "Team share",
+					isFolder: true,
+					childCount: 0,
+					size: null,
+					shortcutTo: {
+						driveId: "drive-9",
+						itemId: "target-1",
+						isFolder: true,
+						childCount: 4,
+						webUrl: null,
+					},
+				}),
+			],
+			truncated: false,
+		});
+
+		const result = await browse({
+			input: { projectId: "project-1" },
+			context: CONTEXT,
+		});
+
+		expect(result.folders).toMatchObject([
+			{ driveId: "drive-9", itemId: "target-1", shared: true },
+		]);
+	});
+});
+
 describe("browseFolders in SharePoint", () => {
 	const SITE = {
 		id: "example.sharepoint.com,site-1,web-1",
@@ -174,6 +300,7 @@ describe("browseFolders in SharePoint", () => {
 		expect(result).toEqual({
 			folders: [],
 			transcriptFileCount: 0,
+			recordingFileCount: 0,
 			truncated: false,
 			sharePoint: {
 				status: "available",
@@ -387,6 +514,7 @@ describe("browseFolders", () => {
 				}),
 				item({ id: "b", name: "Standup.vtt" }),
 				item({ id: "c", name: "Deck.pptx" }),
+				item({ id: "d", name: "Weekly sync.MP4" }),
 			],
 			truncated: false,
 		});
@@ -414,6 +542,8 @@ describe("browseFolders", () => {
 				},
 			],
 			transcriptFileCount: 1,
+			// What a folder of meeting recordings would transcribe (Fizzy #3634).
+			recordingFileCount: 1,
 			truncated: false,
 		});
 	});
@@ -607,6 +737,47 @@ describe("connectFolders beside document folders", () => {
 		);
 	});
 
+	it.each([
+		// A folder someone shared: Graph may leave out the path of a parent the
+		// caller cannot open. Unknown is not the drive's root, which would
+		// "hold" every document folder in that drive.
+		[
+			"unknown for a folder whose parent path Graph left out",
+			false,
+			undefined,
+		],
+		["the root for the drive's own root", true, "/"],
+	])("takes the path as %s", async (_, isRoot, drivePath) => {
+		mocks.documentFolderCount.mockResolvedValue(1);
+		mocks.executeTool.mockImplementation(async (method: string) =>
+			method === "get_drive_item"
+				? {
+						status: "ok",
+						item: {
+							id: "folder-1",
+							name: "Transcripts",
+							driveId: "drive-1",
+							driveType: "business",
+							provider: "onedrive",
+							isFolder: true,
+							isRoot,
+							webUrl: null,
+							parentPath: null,
+						},
+					}
+				: { items: [], truncated: false },
+		);
+
+		await connect({
+			input: { projectId: "project-1", folders: [FOLDER] },
+			context: CONTEXT,
+		});
+
+		expect(mocks.connectFolders.mock.calls[0]?.[0].folders).toEqual([
+			drivePath ? { ...FOLDER, drivePath } : FOLDER,
+		]);
+	});
+
 	it("still connects, without a path, a folder whose lookup finds nothing", async () => {
 		mocks.documentFolderCount.mockResolvedValue(1);
 		mocks.executeTool.mockImplementation(async (method: string) =>
@@ -716,5 +887,127 @@ describe("listFolders and disconnectFolder", () => {
 				context: CONTEXT,
 			}),
 		).rejects.toMatchObject({ code: "NOT_FOUND" });
+	});
+});
+
+describe("setFolderRecordings (Fizzy #3634)", () => {
+	beforeEach(() => {
+		mocks.setRecordings.mockResolvedValue(true);
+	});
+
+	it("turns a folder's recording transcription on and wakes the sync, which offers its recordings again", async () => {
+		const result = await setRecordings({
+			input: {
+				projectId: "project-1",
+				folderId: "folder-1",
+				enabled: true,
+			},
+			context: CONTEXT,
+		});
+
+		expect(result).toEqual({
+			transcribeRecordings: true,
+			importStarted: true,
+		});
+		expect(mocks.setRecordings).toHaveBeenCalledWith({
+			projectId: "project-1",
+			folderId: "folder-1",
+			enabled: true,
+		});
+		expect(mocks.signalWithStart).toHaveBeenCalledWith(
+			"transcriptFolderSyncWorkflow",
+			expect.objectContaining({
+				workflowId: "transcript-folder-sync-project-1",
+				signal: "syncTranscriptFoldersNow",
+			}),
+		);
+	});
+
+	it("turns it off without waking anything", async () => {
+		const result = await setRecordings({
+			input: {
+				projectId: "project-1",
+				folderId: "folder-1",
+				enabled: false,
+			},
+			context: CONTEXT,
+		});
+
+		expect(result).toEqual({
+			transcribeRecordings: false,
+			importStarted: false,
+		});
+		expect(mocks.signalWithStart).not.toHaveBeenCalled();
+	});
+
+	it.each([true, false])(
+		"records who set the switch to %s, for which folder",
+		async (enabled) => {
+			await setRecordings({
+				input: {
+					projectId: "project-1",
+					folderId: "folder-1",
+					enabled,
+				},
+				context: CONTEXT,
+			});
+
+			expect(mocks.recordAudit).toHaveBeenCalledTimes(1);
+			expect(mocks.recordAudit).toHaveBeenCalledWith(CONTEXT, {
+				action: "project.transcript_folder.recordings_changed",
+				category: "project",
+				organizationId: "org-1",
+				projectId: "project-1",
+				resource: { type: "project_transcript_folder", id: "folder-1" },
+				metadata: { transcribeRecordings: enabled },
+			});
+		},
+	);
+
+	it("keeps the switch on when the sync cannot be woken, and says so", async () => {
+		mocks.signalWithStart.mockRejectedValue(new Error("Temporal down"));
+
+		expect(
+			await setRecordings({
+				input: {
+					projectId: "project-1",
+					folderId: "folder-1",
+					enabled: true,
+				},
+				context: CONTEXT,
+			}),
+		).toEqual({ transcribeRecordings: true, importStarted: false });
+	});
+
+	it("answers not found for a folder that is not a connected folder of the project", async () => {
+		mocks.setRecordings.mockResolvedValue(false);
+
+		await expect(
+			setRecordings({
+				input: {
+					projectId: "project-1",
+					folderId: "other",
+					enabled: true,
+				},
+				context: CONTEXT,
+			}),
+		).rejects.toMatchObject({ code: "NOT_FOUND" });
+		expect(mocks.signalWithStart).not.toHaveBeenCalled();
+		expect(mocks.recordAudit).not.toHaveBeenCalled();
+	});
+
+	it("refuses an organization that is not the project's", async () => {
+		await expect(
+			setRecordings({
+				input: {
+					projectId: "project-1",
+					organizationId: "org-2",
+					folderId: "folder-1",
+					enabled: true,
+				},
+				context: CONTEXT,
+			}),
+		).rejects.toThrow();
+		expect(mocks.setRecordings).not.toHaveBeenCalled();
 	});
 });

@@ -20,6 +20,8 @@ import { toast } from "sonner";
 const REPOSITORY_CREDENTIAL_KINDS = ["PAT", "OAUTH", "GITHUB_APP_USER"];
 /** Azure DevOps reads a repository with a PAT (Basic auth) only. */
 const AZURE_DEVOPS_CREDENTIAL_KINDS = ["PAT"];
+/** Bitbucket reads a repository with an email and API token only. */
+const BITBUCKET_CREDENTIAL_KINDS = ["BASIC"];
 
 export interface ChooseRepositoryCredentialDialogProps {
 	open: boolean;
@@ -28,7 +30,7 @@ export interface ChooseRepositoryCredentialDialogProps {
 		id: string;
 		repositoryOwner: string;
 		repositoryName: string;
-		provider: "GITHUB" | "GITLAB" | "AZURE_DEVOPS";
+		provider: "GITHUB" | "GITLAB" | "AZURE_DEVOPS" | "BITBUCKET";
 		credentialId: string | null;
 	};
 	projectId: string;
@@ -98,9 +100,15 @@ export function ChooseRepositoryCredentialDialog({
 						kinds={
 							integration.provider === "AZURE_DEVOPS"
 								? AZURE_DEVOPS_CREDENTIAL_KINDS
-								: REPOSITORY_CREDENTIAL_KINDS
+								: integration.provider === "BITBUCKET"
+									? BITBUCKET_CREDENTIAL_KINDS
+									: REPOSITORY_CREDENTIAL_KINDS
 						}
-						connectionLabel="Stored connection"
+						connectionLabel={
+							integration.provider === "BITBUCKET"
+								? "Connection of the person who connected it"
+								: "Stored connection"
+						}
 						value={credentialId}
 						onChange={(next) => {
 							setCredentialId(next);

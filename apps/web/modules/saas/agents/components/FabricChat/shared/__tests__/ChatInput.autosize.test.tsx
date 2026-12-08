@@ -107,7 +107,7 @@ describe("ChatInput textarea auto-size", () => {
 		const { textarea, rerender } = renderInput(LONG_TEXT);
 		rerender("");
 
-		expect(textarea.style.height).toBe(`${2 * LINE_HEIGHT}px`);
+		expect(textarea.style.height).toBe(`${LINE_HEIGHT}px`);
 		expect(textarea.style.overflowY).toBe("hidden");
 	});
 
@@ -118,10 +118,11 @@ describe("ChatInput textarea auto-size", () => {
 		expect(textarea.style.overflowY).toBe("hidden");
 	});
 
-	it("re-measures when only the variant changes", () => {
+	it("starts the default variant one line tall too, so the text sits level with the buttons", () => {
 		const { textarea, rerender } = renderInput("", "hero");
 		rerender("", "default");
 
-		expect(textarea.style.height).toBe(`${2 * LINE_HEIGHT}px`);
+		expect(textarea).toHaveAttribute("rows", "1");
+		expect(textarea.style.height).toBe(`${LINE_HEIGHT}px`);
 	});
 });

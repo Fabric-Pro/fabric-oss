@@ -63,11 +63,13 @@ import {
 import { useCodeContextLauncher } from "@saas/agents/hooks/useCodeContextLauncher";
 import { useDefaultMcpInlineRender } from "@saas/agents/hooks/useDefaultMcpInlineRender";
 import { useFabricMention } from "@saas/agents/hooks/useFabricMention";
+import { useRegisterFabricAgentPlace } from "@saas/agents/lib/agent-page-view";
 import { useSession } from "@saas/auth/hooks/use-session";
 import { useOrganizationContext } from "@saas/organizations/hooks/use-organization-context";
 import { useRegisterTiptapEditor } from "@saas/projects/components/excalidraw-auto-insert/TiptapEditorRegistry";
 import { usePickerIntentConsumer } from "@saas/projects/components/excalidraw-auto-insert/usePickerIntentConsumer";
 import { getOrpcCode } from "@saas/projects/components/field-mapping/orpc-error";
+import { GeneratePrototypeButton } from "@saas/prototypes/components/GeneratePrototypeButton";
 import { StoryTimeSection } from "@saas/time-tracking/components/StoryTimeSection";
 import { useIsOverflowing } from "@shared/hooks/use-is-overflowing";
 import { orpc } from "@shared/lib/orpc-query-utils";
@@ -262,9 +264,13 @@ import { ProposalTicketReviewBar } from "./ProposalTicketReviewBar";
 import { AiReprioritizeControl } from "./priority/AiReprioritizeControl";
 import { useAiReassessEligibility } from "./priority/useAiReassessEligibility";
 import { ReadinessPanel } from "./ReadinessPanel";
+import { StoryTagsAndCategories } from "./StoryCategoryFields";
 import { StoryEvidence } from "./StoryEvidence";
 import { StoryKindRegenerationNotice } from "./StoryKindRegenerationNotice";
-import { StoryTagEditor } from "./StoryTagEditor";
+import {
+	StoryPreInvestigation,
+	storyPreInvestigationQueryKey,
+} from "./StoryPreInvestigation";
 import { useConsumeSearchParam } from "./use-consume-search-param";
 import { useProposalTicketReview } from "./useProposalTicketReview";
 import {
@@ -1298,6 +1304,11 @@ export function StoryWorkspace({
 		],
 	);
 	useRegisterFabricAgentContext(fabricAgentContext);
+	// Where the user is, for the Fabric Agent: this work item's own page.
+	useRegisterFabricAgentPlace({
+		level: 3,
+		text: `Work item page: ${story.identifier} "${story.title}", a ${story.kind.toLowerCase()} (feature id ${story.id}). "This item" means it.`,
+	});
 
 	// Detect if we're on an org route by checking for organizationSlug in params
 	const paramOrgSlug = params?.organizationSlug as string | undefined;
@@ -2002,6 +2013,29 @@ export function StoryWorkspace({
 		}
 		isProgrammaticAgentRunInFlightRef.current = true;
 		isRefreshCleanSpecPendingRef.current = true;
+		// The spec update re-assesses the item's pre-investigation need too: it
+		// runs on its own, in the background, when the score reaches the
+		// project's threshold. A run already going is left alone.
+		void Promise.resolve()
+			.then(() =>
+				orpcClient.projects.stories.preInvestigate({
+					projectId,
+					storyId: story.id,
+					organizationId: organizationId ?? null,
+					force: false,
+				}),
+			)
+			.then(() =>
+				queryClient.invalidateQueries({
+					queryKey: storyPreInvestigationQueryKey(
+						projectId,
+						story.id,
+					),
+				}),
+			)
+			.catch(() => {
+				// CONFLICT (one is running) or no access: the spec update goes on.
+			});
 		try {
 			// The work item id is all the server needs; no agent name and no kind
 			// leave this component. See `clean-spec-agent-for-kind.ts` for why.
@@ -2110,6 +2144,7 @@ export function StoryWorkspace({
 		withDocumentRunPrompt,
 		tMaturationToasts,
 		invalidateStoryAfterKindDrift,
+		queryClient,
 	]);
 
 	const hasRepoUrl = Boolean(
@@ -6351,6 +6386,12 @@ export function StoryWorkspace({
 							{actionSlot &&
 								createPortal(
 									<>
+										<GeneratePrototypeButton
+											projectId={projectId}
+											storyId={story.id}
+											storyKind={story.kind}
+											canEdit={canEdit}
+										/>
 										<TooltipProvider>
 											<Tooltip>
 												<TooltipTrigger asChild>
@@ -7664,6 +7705,18 @@ export function StoryWorkspace({
 								})()}
 							</div>
 
+							{/* Pre-investigation: the AI's estimate of how much a look
+								  into the project's sources settles, the button, and
+								  the findings. Review material only. */}
+							<div className="px-1 pb-2">
+								<StoryPreInvestigation
+									projectId={projectId}
+									organizationId={organizationId ?? null}
+									storyId={story.id}
+									canEdit={canEdit}
+								/>
+							</div>
+
 							{/* Feature Maturation V2 — three-tab control fronting the
 								  document-editor region (spec §9, TG5). The Clean
 								  Specification tab IS the TipTap editor below; the
@@ -8481,7 +8534,7 @@ export function StoryWorkspace({
 													</div>
 												</div>
 
-												<StoryTagEditor
+												<StoryTagsAndCategories
 													projectId={projectId}
 													storyId={story.id}
 													organizationId={

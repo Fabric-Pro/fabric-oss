@@ -438,6 +438,7 @@ export {
 // five-minute sweeper. Named, like the sync.
 export { instructionProposalPullRequestSweepWorkflow } from "./instruction-proposal-pull-request-sweep";
 export { projectInstructionRevertCommitWorkflow } from "./instruction-revert-commit";
+export { investigateProposalWorkflow } from "./investigate-proposal-workflow";
 export { knowledgeTopicSummaryWorkflow } from "./knowledge-topic-summary";
 // Meeting action item linking (fire-and-forget — matches one meeting's action
 // items to the project's work items once its insights are ready). #1902
@@ -628,6 +629,7 @@ export {
 	type PmSyncStuckWatchdogOutput,
 	pmSyncStuckWatchdogWorkflow,
 } from "./pm-sync-stuck-watchdog";
+export { preInvestigateStoryWorkflow } from "./pre-investigate-story-workflow";
 export * from "./project-chunking-analysis";
 export * from "./project-context-embedding";
 // Project context processing workflow (post-creation uploads: extract + embed)
@@ -713,6 +715,7 @@ export {
 	recurringErrorScanProjectWorkflow,
 	recurringErrorSweepWorkflow,
 } from "./recurring-error-scan";
+export { refillStoryCategoriesWorkflow } from "./refill-story-categories-workflow";
 // Publishing Suite working-draft refinement (fire-and-forget — ONE revised
 // document for one saved draft, for every content type). It writes a proposal on
 // the working draft rather than a candidate, so a refinement consumes no version
@@ -855,6 +858,12 @@ export {
 	type TemplateInstanceExecutionOutput,
 	templateInstanceExecutionWorkflow,
 } from "./template-instance-execution";
+// Feature prototype generation (Fizzy #2611)
+export {
+	type PrototypeRunOutcome,
+	type PrototypeRunWorkflowInput,
+	prototypeRunWorkflow,
+} from "./prototype-run-workflow";
 // Durable AI test-case drafting (one run over one or more features)
 export {
 	type TestCaseDraftWorkflowInput,
@@ -874,6 +883,11 @@ export {
 	type TranscriptFolderSyncWorkflowInput,
 	transcriptFolderSyncWorkflow,
 } from "./transcript-folder-sync";
+export {
+	type TranscriptRecordingsWorkflowInput,
+	transcribeRecordingsNowSignal,
+	transcriptRecordingsWorkflow,
+} from "./transcript-recordings";
 // Trigger System workflows (webhooks, schedules, mentions)
 export {
 	type ChannelMessageEvent,

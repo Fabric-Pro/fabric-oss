@@ -109,6 +109,7 @@ const WRITE_TARGET_ERROR_CODES = new Set([
 	"DIRECT_PUSH_REQUIRES_ADMIN",
 	"NOT_CONFIGURED",
 	"NOTHING_TO_UPDATE",
+	"PROVIDER_UNSUPPORTED",
 ]);
 
 function errorData(error: unknown): Record<string, unknown> | undefined {

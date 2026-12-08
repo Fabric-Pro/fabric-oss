@@ -303,6 +303,10 @@ export const AUDIT_ACTIONS = [
 	"project.document_folder.updated",
 	"project.document_folder.removals_confirmed",
 	"project.document_folder.disconnected",
+	// A meeting transcript folder's MP4 recordings switched on or off (#3634).
+	// On sends the recordings' audio to the organization's AI provider, so who
+	// allowed that, for which folder, needs a record.
+	"project.transcript_folder.recordings_changed",
 	"project.parlume.session_started",
 	"project.parlume.action_confirmed",
 	// The confirmed change ran: Parlume, as an agent acting for the member

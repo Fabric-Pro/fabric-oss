@@ -1,5 +1,15 @@
 # @fabricorg/sdk
 
+## 0.11.0
+
+### Minor Changes
+
+- 5ac21c4: Work item categories can be filled again with AI for every existing item after you change their values or instruction, from the Categories settings, the API, SDK, CLI (`fabric features refill-categories`) and MCP; the Fabric Agent now knows a project's categories and values, lists the items missing one, and sets them.
+- 5ac21c4: Fabric now pre-investigates backlog items before anyone works on them: it scores how much a look into the project's code, Living Memory, decisions and backlog would settle, investigates items at or above a project threshold (80 by default) automatically, with a project switch to run it only on request, and offers the others with their score and a button, and shows what it found with files and lines at a named commit, the current and proposed text, a verdict for reported bugs, blockers and open questions; work item pages get the same Pre-investigate button, which also runs on Update Full Spec and starts from earlier findings, and all of it is available through the API, SDK, CLI and MCP.
+- 5ac21c4: Generate a clickable prototype page of a feature in the project's own style, from the feature page, the MCP gateway, the SDK or the CLI.
+- 5ac21c4: Work items can now be grouped by Area or by categories you add in project settings. Fabric keeps one value per name, so "payment" and "Payments" stay the same area, and you can rename, merge and add spellings. The SDK, the CLI (`fabric features categories`, `fabric features set-category`) and MCP tools can list categories and set a work item's values.
+- 5ac21c4: Work item categories such as Area can now be filled by AI: give a category an instruction (or generate one from a goal with Fabric), describe its values, then use Fill with AI on a work item or turn on auto-fill for items pulled from your PM tool. Values a person set are never replaced.
+
 ## 0.10.0
 
 ### Minor Changes

@@ -79,6 +79,7 @@
 		"@scalar/hono-api-reference": "^0.9.23",
 		"@tanstack/react-query": "^5.90.6",
 		"@tanstack/react-table": "^8.21.3",
+		"@tanstack/react-virtual": "3.13.12",
 		"@tiptap/core": "^3.31.3",
 		"@tiptap/extension-code-block-lowlight": "^3.31.3",
 		"@tiptap/extension-collaboration": "^3.31.3",
@@ -125,7 +126,7 @@
 		"date-fns": "^4.1.0",
 		"diff": "^8.0.3",
 		"docx": "^9.5.0",
-		"dompurify": "^3.4.17",
+		"dompurify": "^3.5.1",
 		"es-toolkit": "^1.41.0",
 		"fumadocs-core": "16.8.2",
 		"fumadocs-ui": "16.8.2",
@@ -209,6 +210,7 @@
 		"@vitejs/plugin-react": "^4.3.4",
 		"@vitest/coverage-v8": "^4.1.12",
 		"dotenv": "^17.2.3",
+		"esbuild": "0.28.2",
 		"jsdom": "^26.0.2",
 		"postcss": "^8.5.26",
 		"tailwindcss": "4.1.16",
@@ -218,6 +220,7 @@
 	"name": "@repo/web",
 	"private": true,
 	"scripts": {
+		"prototype-kit:build": "node scripts/build-prototype-kit.mjs",
 		"build": "node scripts/build-with-memory-report.mjs -- node --max-old-space-size=6144 ./node_modules/next/dist/bin/next build && node scripts/report-function-sizes.mjs",
 		"dev": "next dev --hostname 0.0.0.0",
 		"e2e": "pnpm exec playwright test --ui",
@@ -233,6 +236,6 @@
 		"type-check": "tsgo --noEmit --checkers 2",
 		"typegen": "next typegen"
 	},
-	"version": "0.0.28",
+	"version": "0.0.29",
 	"license": "Apache-2.0"
 }

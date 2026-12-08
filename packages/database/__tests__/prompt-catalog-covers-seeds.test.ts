@@ -38,6 +38,7 @@ import {
 	PROMPT_AGENT_TARGETS,
 	promptActionId,
 } from "@repo/utils/prompt-action-catalog";
+import { PROTOTYPE_PROMPT_AGENT_KEY } from "@repo/utils/prototype-prompt";
 import { PUBLISHING_BLOG_POST_AGENT_KEY } from "@repo/utils/publishing-blog-post-prompt";
 import { PUBLISHING_CASE_STUDY_AGENT_KEY } from "@repo/utils/publishing-case-study-prompt";
 import { PUBLISHING_LINKEDIN_POST_AGENT_KEY } from "@repo/utils/publishing-linkedin-post-prompt";
@@ -97,6 +98,7 @@ const KEY_CONSTANTS: Record<string, string> = {
 	COMPLETION_CLAIM_CORRECTION_AGENT_KEY,
 	LIVING_MEMORY_DECISIONS_PROMPT_AGENT_KEY,
 	PAGE_ASK_PROMPT_AGENT_KEY,
+	PROTOTYPE_PROMPT_AGENT_KEY,
 	ROADMAP_SEARCH_PROMPT_AGENT_KEY,
 	PARLUME_SUGGESTION_PROMPT_AGENT_KEY,
 	PARLUME_REALTIME_VOICE_PROMPT_AGENT_KEY,

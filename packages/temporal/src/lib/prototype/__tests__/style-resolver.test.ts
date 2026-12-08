@@ -1,0 +1,312 @@
+import { describe, expect, it } from "vitest";
+import {
+	isUsableDesignTokens,
+	PROTOTYPE_TOKEN_FIELDS,
+	parseDesignDocTokens,
+} from "../design-doc-tokens";
+import {
+	DEFAULT_PROTOTYPE_TOKENS,
+	prototypeTokensCss,
+	resolvePrototypeStyleFromSignals,
+	withPrototypeTokens,
+} from "../style-resolver";
+
+const COMPLETE_DOC = `# Design System
+
+## 3. Color Palette & Roles
+
+### Primary
+
+- **Ocean Blue** (\`#1D4ED8\`): primary actions
+- **Deep Navy** (\`#1E3A8A\`): hover
+
+### Accent Colors
+
+- **Coral** (\`#F97316\`): highlights
+
+### Semantic / Interactive Colors
+
+- **Success** (\`#16A34A\`): confirmations
+- **Warning** (\`#EAB308\`): warnings
+- **Error** (\`rgb(220, 38, 38)\`): errors
+
+### Neutral Scale
+
+- **Body Text** (\`#111827\`): text
+- **Muted Text** (\`#6B7280\`): captions
+
+### Surface & Border Colors
+
+- **Page Background** (\`#F9FAFB\`): page
+- **Border Gray** (\`#E5E7EB\`): dividers
+
+## 4. Typography Rules
+
+### Font Families
+
+- **Primary:** Inter, "Helvetica Neue", Arial, sans-serif
+- **Monospace / Code:** TBD
+
+## 5. Component Styling
+`;
+
+const HALF_TBD_DOC = `## 3. Color Palette & Roles
+
+### Primary
+
+- **Brand** (\`#0F766E\`): primary actions
+
+### Accent Colors
+
+- **<Color Name>** (\`<hex/rgb/token>\`): <usage role>
+
+### Neutral Scale
+
+- **Neutral** (\`TBD\`): TBD
+
+## 4. Typography Rules
+
+### Font Families
+
+- **Primary:** TBD
+
+### Hierarchy
+
+| Role | Font | Size |
+|---|---|---:|
+| Body Text | Source Sans Pro, sans-serif | 16px |
+`;
+
+const TEMPLATE_ONLY_DOC = `## 3. Color Palette & Roles
+
+### Primary
+
+- **<Color Name>** (\`<hex/rgb/token>\`): <usage role>
+
+## 4. Typography Rules
+
+### Font Families
+
+- **Primary:** <font name and fallback stack>
+`;
+
+describe("parseDesignDocTokens", () => {
+	it("reads every role a complete document names", () => {
+		expect(parseDesignDocTokens(COMPLETE_DOC)).toEqual({
+			primary: "#1D4ED8",
+			accent: "#F97316",
+			success: "#16A34A",
+			destructive: "rgb(220, 38, 38)",
+			foreground: "#111827",
+			mutedForeground: "#6B7280",
+			background: "#F9FAFB",
+			border: "#E5E7EB",
+			fontFamily: 'Inter, "Helvetica Neue", Arial, sans-serif',
+		});
+	});
+
+	it("skips TBD and template placeholders, and falls back to the body-text row for the font", () => {
+		const tokens = parseDesignDocTokens(HALF_TBD_DOC);
+		expect(tokens).toEqual({
+			primary: "#0F766E",
+			fontFamily: "Source Sans Pro, sans-serif",
+		});
+		expect(isUsableDesignTokens(tokens)).toBe(true);
+	});
+
+	it("finds nothing in an unfilled template", () => {
+		const tokens = parseDesignDocTokens(TEMPLATE_ONLY_DOC);
+		expect(tokens).toEqual({});
+		expect(isUsableDesignTokens(tokens)).toBe(false);
+	});
+
+	it("refuses values that could break out of a CSS declaration", () => {
+		const doc = `## Color Palette
+
+### Primary
+
+- **Evil** (\`rgb(1;}body{display:none\`): x
+- **Fine** (\`#123456\`): y
+
+## Typography
+
+### Font Families
+
+- **Primary:** Inter;}body{display:none
+`;
+		expect(parseDesignDocTokens(doc)).toEqual({ primary: "#123456" });
+	});
+});
+
+describe("parseDesignDocTokens font stacks", () => {
+	it("refuses a font stack with an unbalanced quote", () => {
+		const doc = (stack: string) =>
+			`## Typography Rules\n\n### Font Families\n\n- **Primary:** ${stack}\n`;
+		expect(parseDesignDocTokens(doc('"Inter, sans-serif')).fontFamily).toBe(
+			undefined,
+		);
+		expect(parseDesignDocTokens(doc("Inter', serif")).fontFamily).toBe(
+			undefined,
+		);
+		expect(
+			parseDesignDocTokens(
+				doc("\"Helvetica Neue\", 'Segoe UI', sans-serif"),
+			).fontFamily,
+		).toBe("\"Helvetica Neue\", 'Segoe UI', sans-serif");
+	});
+});
+
+describe("resolvePrototypeStyleFromSignals", () => {
+	it("uses the Fabric kit's own theme when the project is built on it", () => {
+		const style = resolvePrototypeStyleFromSignals({
+			usesFabricUiKit: true,
+			designDoc: { markdown: COMPLETE_DOC },
+			designDocPresence: "exists",
+			repoIndexed: true,
+		});
+		expect(style).toMatchObject({
+			source: "fabric-kit",
+			tokens: null,
+			defaultedFields: [],
+		});
+	});
+
+	it("takes the design system when it names a primary colour and font", () => {
+		const style = resolvePrototypeStyleFromSignals({
+			usesFabricUiKit: false,
+			designDoc: { markdown: COMPLETE_DOC },
+			designDocPresence: "exists",
+			repoIndexed: true,
+		});
+		expect(style.source).toBe("design-system");
+		expect(style.tokens?.primary).toBe("#1D4ED8");
+		expect(style.defaultedFields).toEqual(["muted"]);
+		expect(style.tokens?.muted).toBe(DEFAULT_PROTOTYPE_TOKENS.muted);
+	});
+
+	it("lists what a half-filled document left to the defaults", () => {
+		const style = resolvePrototypeStyleFromSignals({
+			usesFabricUiKit: false,
+			designDoc: { markdown: HALF_TBD_DOC },
+			designDocPresence: "exists",
+			repoIndexed: false,
+		});
+		expect(style.source).toBe("design-system");
+		expect(style.defaultedFields).toEqual(
+			PROTOTYPE_TOKEN_FIELDS.filter(
+				(field) => field !== "primary" && field !== "fontFamily",
+			),
+		);
+	});
+
+	it("falls back to the default when the document is not usable yet", () => {
+		const style = resolvePrototypeStyleFromSignals({
+			usesFabricUiKit: false,
+			designDoc: { markdown: TEMPLATE_ONLY_DOC },
+			designDocPresence: "exists",
+			repoIndexed: true,
+		});
+		expect(style.source).toBe("default");
+		expect(style.reason).toBe(
+			"The design document has no concrete primary colour and font; regenerate it to use the project's style",
+		);
+		expect(style.tokens).toEqual(DEFAULT_PROTOTYPE_TOKENS);
+		expect(style.designDocumentNeeded).toBe(false);
+	});
+
+	it("never generates a second document over one that exists without content", () => {
+		const style = resolvePrototypeStyleFromSignals({
+			usesFabricUiKit: false,
+			designDoc: null,
+			designDocPresence: "exists",
+			repoIndexed: true,
+		});
+		expect(style.reason).toMatch(/regenerate it/);
+		expect(style.designDocumentNeeded).toBe(false);
+	});
+
+	it("waits for a design document that is generating instead of starting another", () => {
+		const style = resolvePrototypeStyleFromSignals({
+			usesFabricUiKit: false,
+			designDoc: { markdown: TEMPLATE_ONLY_DOC },
+			designDocPresence: "generating",
+			repoIndexed: true,
+		});
+		expect(style.source).toBe("default");
+		expect(style.reason).toBe(
+			"A design document is being generated; try again in a few minutes",
+		);
+		expect(style.designDocumentNeeded).toBe(false);
+	});
+
+	it("still uses the previous content of a document that is being regenerated", () => {
+		const style = resolvePrototypeStyleFromSignals({
+			usesFabricUiKit: false,
+			designDoc: { markdown: COMPLETE_DOC },
+			designDocPresence: "generating",
+			repoIndexed: true,
+		});
+		expect(style.source).toBe("design-system");
+	});
+
+	it("says the design document is not generated yet for an indexed repository without one", () => {
+		const style = resolvePrototypeStyleFromSignals({
+			usesFabricUiKit: false,
+			designDoc: null,
+			designDocPresence: "none",
+			repoIndexed: true,
+		});
+		expect(style.source).toBe("default");
+		expect(style.reason).toBe("Design document not generated yet");
+		expect(style.designDocumentNeeded).toBe(true);
+		expect(style.defaultedFields).toEqual([...PROTOTYPE_TOKEN_FIELDS]);
+	});
+
+	it("says no repository is connected otherwise", () => {
+		const style = resolvePrototypeStyleFromSignals({
+			usesFabricUiKit: false,
+			designDoc: null,
+			designDocPresence: "none",
+			repoIndexed: false,
+		});
+		expect(style.reason).toBe("No repository is connected to this project");
+	});
+});
+
+describe("prototype token stylesheet", () => {
+	it("overrides the kit's theme variables with readable foregrounds", () => {
+		const css = prototypeTokensCss({
+			...DEFAULT_PROTOTYPE_TOKENS,
+			primary: "#FDE047",
+		});
+		expect(css).toContain("--primary:#FDE047");
+		expect(css).toContain("--primary-foreground:#111827");
+		expect(css).toContain(
+			`--font-sans:${DEFAULT_PROTOTYPE_TOKENS.fontFamily}`,
+		);
+		expect(prototypeTokensCss(DEFAULT_PROTOTYPE_TOKENS)).toContain(
+			"--primary-foreground:#ffffff",
+		);
+	});
+
+	it("goes inside the page's head, or first when there is none", () => {
+		const withHead = withPrototypeTokens(
+			'<html><head lang="en"><title>x</title></head><body></body></html>',
+			DEFAULT_PROTOTYPE_TOKENS,
+		);
+		expect(withHead).toMatch(
+			/^<html><head lang="en"><style data-prototype-tokens>:root\{/,
+		);
+		expect(
+			withPrototypeTokens("<div></div>", DEFAULT_PROTOTYPE_TOKENS),
+		).toMatch(/^<style data-prototype-tokens>/);
+		expect(
+			withPrototypeTokens(
+				'<header class="top"><h1>x</h1></header>',
+				DEFAULT_PROTOTYPE_TOKENS,
+			),
+		).toMatch(
+			/^<style data-prototype-tokens>.*<\/style><header class="top">/,
+		);
+	});
+});

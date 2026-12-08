@@ -1,7 +1,7 @@
 import { db } from "@repo/database";
 import {
 	type GitHubPMListItem,
-	listGitHubProjectItemsForPM,
+	listAllGitHubProjectItemsForPM,
 	parseGitHubExternalId,
 } from "@repo/integrations/github/projects-pm-adapter";
 import { logger } from "@repo/logs";
@@ -85,27 +85,12 @@ export async function handleGitHubProjectsList(args: {
 
 	let allRaw: GitHubPMListItem[];
 	try {
+		// One cursor walk over the board; paging the adapter re-walked it
+		// from the start for every page.
 		allRaw = (
-			await listGitHubProjectItemsForPM({
+			await listAllGitHubProjectItemsForPM({
 				source,
-				page: 1,
-				pageSize: 100,
-			}).then(async (first) => {
-				// The adapter slices one page; walk until a short page.
-				const items = [...first.items];
-				let page = 2;
-				let last = first.items.length;
-				while (last === 100 && items.length < GITHUB_FETCH_MAX_ITEMS) {
-					const next = await listGitHubProjectItemsForPM({
-						source,
-						page,
-						pageSize: 100,
-					});
-					items.push(...next.items);
-					last = next.items.length;
-					page++;
-				}
-				return { items };
+				maxItems: GITHUB_FETCH_MAX_ITEMS,
 			})
 		).items;
 	} catch (error) {

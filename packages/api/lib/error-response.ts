@@ -1,3 +1,39 @@
+import {
+	findProviderCredentialRejection,
+	providerCredentialMessage,
+} from "@repo/utils/provider-credential-error";
+
+/**
+ * The 412 answer for an error an external service caused by refusing the
+ * credential Fabric used (an AI key, a PM token, a repository grant), or
+ * `null` for anything else. That is the organization's configuration, not a
+ * Fabric defect, so it never becomes a 500. Callers skip their own
+ * intentional errors (`HTTPException`) first.
+ */
+export function providerCredentialErrorBody(err: unknown): {
+	error: {
+		code: "PRECONDITION_FAILED";
+		reason: "provider_credential_rejected";
+		message: string;
+		providerStatus: number;
+		providerHost?: string;
+	};
+} | null {
+	const rejection = findProviderCredentialRejection(err);
+	if (!rejection) {
+		return null;
+	}
+	return {
+		error: {
+			code: "PRECONDITION_FAILED",
+			reason: "provider_credential_rejected",
+			message: providerCredentialMessage(rejection),
+			providerStatus: rejection.status,
+			...(rejection.host ? { providerHost: rejection.host } : {}),
+		},
+	};
+}
+
 /**
  * Safe JSON body for an UNEXPECTED (500-class) error (SOC 2 CC6.1 / CC7.1).
  *

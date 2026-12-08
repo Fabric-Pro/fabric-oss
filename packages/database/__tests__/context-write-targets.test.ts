@@ -111,6 +111,13 @@ const h = vi.hoisted(() => {
 					.map(clone);
 			}),
 		},
+		projectRepositoryIntegration: {
+			findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
+				state.sync?.repositoryIntegrationId === where.id
+					? { provider: "BITBUCKET" }
+					: null,
+			),
+		},
 	};
 	const db = {
 		$transaction: vi.fn(
@@ -298,6 +305,7 @@ describe("createContextWriteTarget", () => {
 		expect(seen).toMatchObject({
 			sync: { id: "sync-1", paths: ["docs"], ref: "main" },
 			instructionRoots: ["docs/rules"],
+			provider: "BITBUCKET",
 		});
 		expect(
 			(seen as unknown as ContextWriteTargetState).siblings.map(

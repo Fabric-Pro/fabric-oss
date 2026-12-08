@@ -1,5 +1,6 @@
 "use client";
 
+import { PROJECT_SETTINGS_CARD_ANCHORS } from "@repo/config/project-settings";
 import { orpcClient } from "@shared/lib/orpc-client";
 import { orpc } from "@shared/lib/orpc-query-utils";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -127,7 +128,7 @@ export function ProjectInitiativesSettings({ project, canEdit }: Props) {
 	};
 
 	return (
-		<Card className="p-6">
+		<Card id={PROJECT_SETTINGS_CARD_ANCHORS.initiatives} className="p-6">
 			<div className="space-y-4">
 				<div className="flex items-center justify-between">
 					<h3 className="font-semibold text-foreground text-base">

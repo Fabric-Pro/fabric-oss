@@ -365,11 +365,18 @@ export function repositorySyncOwnsSnapshotProgress(
 	);
 }
 
+/** The repositories coding instructions can sync from or move into: Bitbucket isn't supported yet. */
+export function instructionSyncIntegrations(
+	integrations: readonly RepositorySyncIntegration[],
+): RepositorySyncIntegration[] {
+	return integrations.filter((i) => i.provider !== "BITBUCKET");
+}
+
 export function offersSyncFromRepository(state: RepositorySyncState): boolean {
 	return (
 		state.canConfigure &&
 		state.configured === null &&
-		state.availableIntegrations.length > 0
+		instructionSyncIntegrations(state.availableIntegrations).length > 0
 	);
 }
 
@@ -688,6 +695,7 @@ const INLINE_CONFIGURE_CODES = new Set([
 	"REPOSITORY_UNAVAILABLE",
 	"REPOSITORY_NOT_FOUND",
 	"INVALID_ROOT_PATH",
+	"PROVIDER_UNSUPPORTED",
 ]);
 
 /** `configure`'s typed `data.code` → a message, inline when the fix is in the form. */

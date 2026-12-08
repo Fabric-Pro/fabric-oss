@@ -193,6 +193,10 @@ export async function verifyRepositoryBranch(
 				return await verifyGitLabBranch(input);
 			case "AZURE_DEVOPS":
 				return await verifyAzureDevOpsBranch(input);
+			case "BITBUCKET": {
+				const head = await resolveRepositoryBranchHead(input);
+				return head.ok ? "exists" : head.outcome;
+			}
 			default:
 				return "unreachable";
 		}
@@ -288,8 +292,25 @@ export async function resolveRepositoryBranchHead(
 					? { ok: true, commitSha: ref.objectId }
 					: missingBranchHead();
 			}
-			case "BITBUCKET":
-				return missingBranchHead();
+			case "BITBUCKET": {
+				// Same lookup as `resolveBitbucketCommit` in bitbucket-code-search.ts.
+				const response = await getRepositoryJson(
+					target,
+					`/refs/branches/${encodeURIComponent(input.branch)}?fields=target.hash`,
+					options,
+				);
+				if (!response.ok) {
+					return response;
+				}
+				const commit = isRecord(response.data)
+					? response.data.target
+					: null;
+				return isRecord(commit) &&
+					typeof commit.hash === "string" &&
+					/^[0-9a-f]{40}$/i.test(commit.hash)
+					? { ok: true, commitSha: commit.hash }
+					: missingBranchHead();
+			}
 			default: {
 				const unreachable: never = input.provider;
 				return unreachable;

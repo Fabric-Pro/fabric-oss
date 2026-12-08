@@ -15,6 +15,7 @@ import type {
 	TimeReport,
 	TimeReportRow,
 } from "../lib/report-table";
+import { TimeEntryQuickView } from "./TimeEntryQuickView";
 
 /** Entries shown per project before "Show all", so a busy month stays light. */
 const ENTRY_PREVIEW_LIMIT = 50;
@@ -51,6 +52,7 @@ export function TimeReportTable({
 	initiallyExpanded?: readonly string[];
 }) {
 	const t = useTranslations("timeTracking.report.table");
+	const tEntry = useTranslations("timeTracking.entry");
 	const locale = useLocale();
 	const [expanded, setExpanded] = useState<ReadonlySet<string>>(
 		() => new Set(initiallyExpanded),
@@ -72,6 +74,11 @@ export function TimeReportTable({
 	const numeric = "px-3 py-2.5 text-right tabular-nums";
 	const durationOrBlank = (minutes: number) =>
 		minutes > 0 ? formatDurationMinutes(minutes) : "";
+	const detailsLabel = (row: TimeReportRow) =>
+		tEntry("details", {
+			activity: TIME_ACTIVITY_LABELS[row.activity],
+			duration: formatDurationMinutes(row.durationMinutes),
+		});
 
 	return (
 		<div className="overflow-x-auto rounded-lg border border-border bg-card">
@@ -170,7 +177,22 @@ export function TimeReportTable({
 													colSpan={2}
 													className="py-2 pr-3 pl-9"
 												>
-													{entrySummary(row, locale)}
+													<TimeEntryQuickView
+														entry={row}
+													>
+														<button
+															type="button"
+															aria-label={detailsLabel(
+																row,
+															)}
+															className="rounded-sm text-left hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+														>
+															{entrySummary(
+																row,
+																locale,
+															)}
+														</button>
+													</TimeEntryQuickView>
 												</td>
 												<td
 													className={cn(

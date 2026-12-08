@@ -13,7 +13,7 @@ import {
 import { cn } from "@ui/lib";
 import { formatDistanceToNowStrict } from "date-fns";
 import { GripVerticalIcon } from "lucide-react";
-import { memo, type ReactNode } from "react";
+import { type CSSProperties, memo, type ReactNode, useCallback } from "react";
 import {
 	DEFAULT_ROADMAP_COLUMN_ORDER,
 	type RoadmapColumns,
@@ -29,6 +29,10 @@ import {
 	MATURATION_STATUS_META,
 	type UserStory,
 } from "../../lib/stories/types";
+import {
+	categoryValueNames,
+	type RowCategories,
+} from "../../lib/story-category-view";
 import { PmSyncCloudToggle } from "./pm-sync/PmSyncCloudToggle";
 import { PmSyncConflictBadge } from "./pm-sync/PmSyncConflictBadge";
 import { PmSyncFailureBadge } from "./pm-sync/PmSyncFailureBadge";
@@ -55,6 +59,7 @@ function StoryTileImpl({
 	creatorName,
 	columns,
 	columnOrder,
+	rowCategories,
 	maturationV2 = false,
 	canReorder = false,
 	isSelected = false,
@@ -65,6 +70,9 @@ function StoryTileImpl({
 	onSelectionChange,
 	onOpenDetails,
 	onDelete,
+	virtualIndex,
+	measureRef,
+	positionStyle,
 }: {
 	story: UserStory;
 	projectId: string;
@@ -74,6 +82,8 @@ function StoryTileImpl({
 	creatorName?: string | null;
 	columns?: Partial<RoadmapColumns>;
 	columnOrder?: RoadmapFieldKey[];
+	/** Work item categories shown as card fields (one chip group each). */
+	rowCategories?: RowCategories;
 	/** Maturation V2: render the dummy maturation status label instead of the
 	 * five-stage StageProgress (matches StoryCard). Passed false in the
 	 * stage-grouped board, whose columns still use the five-stage vocabulary. */
@@ -87,6 +97,11 @@ function StoryTileImpl({
 	onSelectionChange?: (id: string, checked: boolean) => void;
 	onOpenDetails?: (id: string) => void;
 	onDelete?: (id: string) => void;
+	/** Virtual list wiring (VirtualRows): measures the row and, for a row
+	 * pinned outside the rendered window, places it. */
+	virtualIndex?: number;
+	measureRef?: (node: Element | null) => void;
+	positionStyle?: CSSProperties;
 }) {
 	// Right-click acts on the whole selection when this tile is part of one.
 	const bulkMode = isSelected && selectedCount > 1 && bulkActions != null;
@@ -125,15 +140,27 @@ function StoryTileImpl({
 		transform: CSS.Transform.toString(transform),
 		transition,
 	};
+	const setRowRef = useCallback(
+		(node: HTMLDivElement | null) => {
+			setNodeRef(node);
+			measureRef?.(node);
+		},
+		[setNodeRef, measureRef],
+	);
 	const lastActivityAt = story.lastEditedAt ?? story.createdAt;
 
 	return (
 		<ContextMenu>
 			<ContextMenuTrigger asChild>
 				<div
-					ref={setNodeRef}
-					style={dragStyle}
+					ref={setRowRef}
+					style={
+						positionStyle
+							? { ...dragStyle, ...positionStyle }
+							: dragStyle
+					}
 					data-story-id={story.id}
+					data-index={virtualIndex}
 					onMouseDown={(e) => {
 						if (e.button === 1) {
 							e.preventDefault();
@@ -304,6 +331,33 @@ function StoryTileImpl({
 										key="sync"
 										pmToolName={pmToolName ?? "PM Tool"}
 									/>
+								);
+							}
+						}
+						for (const column of rowCategories?.columns ?? []) {
+							const names = categoryValueNames(
+								story.tags ?? [],
+								column,
+							);
+							if (names.length > 0) {
+								chips[column.field] = (
+									<span
+										key={column.field}
+										data-category-field={column.field}
+										className="inline-flex flex-wrap items-center gap-1"
+									>
+										<span className="sr-only">
+											{column.name}:{" "}
+										</span>
+										{names.map((name) => (
+											<span
+												key={name}
+												className="rounded-full border border-border/60 bg-muted/40 px-1.5 py-0.5 text-[9px] font-medium text-muted-foreground"
+											>
+												{name}
+											</span>
+										))}
+									</span>
 								);
 							}
 						}

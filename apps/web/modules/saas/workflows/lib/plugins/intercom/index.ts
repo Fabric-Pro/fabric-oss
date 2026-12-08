@@ -33,6 +33,7 @@ const intercomPlugin: IntegrationPlugin = {
 	actions: [
 		{
 			slug: "create-contact",
+			hidden: true,
 			label: "Create Intercom Contact",
 			description: "Create a contact record in Intercom",
 			category: "Support",
@@ -69,6 +70,7 @@ const intercomPlugin: IntegrationPlugin = {
 		},
 		{
 			slug: "search-conversations",
+			hidden: true,
 			label: "Search Intercom Conversations",
 			description: "Search Intercom conversations live",
 			category: "Support",

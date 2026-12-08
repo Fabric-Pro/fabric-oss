@@ -61,7 +61,7 @@ export async function planIncrementalReindex(params: {
 		return { kind: "full-fallback", reason: "no-baseline" };
 	}
 
-	const { token } = await resolveFreshRepoToken({
+	const { token, username } = await resolveFreshRepoToken({
 		integrationId: params.integrationId,
 		projectId: params.projectId,
 		userId: params.userId,
@@ -76,6 +76,7 @@ export async function planIncrementalReindex(params: {
 	const compare = await compareIndexedCommitToHead({
 		repo: params.repo,
 		token,
+		email: username,
 		base: index.commitSha,
 		head: index.branch,
 	});
@@ -181,10 +182,7 @@ export async function reindexContextCoveredPaths(params: {
 		params.repositoryIntegrationId,
 		params.projectId,
 	);
-	if (
-		!integration?.includedInCodeSearch ||
-		integration.provider === "BITBUCKET"
-	) {
+	if (!integration?.includedInCodeSearch) {
 		return "not-indexable";
 	}
 	const project = await db.project.findUnique({
@@ -265,10 +263,7 @@ async function refreshOne(
 		index.repositoryIntegrationId,
 		index.projectId,
 	);
-	if (
-		!integration?.includedInCodeSearch ||
-		integration.provider === "BITBUCKET"
-	) {
+	if (!integration?.includedInCodeSearch) {
 		return "not-indexable";
 	}
 	// The tenant comes from the project, never from the scheduler's request.

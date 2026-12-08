@@ -666,6 +666,26 @@ describe("repositorySync.configure", () => {
 		rootPath: "agents/",
 	};
 
+	it("refuses a Bitbucket repository before reading its credential", async () => {
+		m.getProjectRepoIntegration.mockResolvedValue({
+			...integration,
+			provider: "BITBUCKET",
+			repositoryUrl: "https://bitbucket.org/example-ws/instructions",
+			repositoryOwner: "example-ws",
+		});
+
+		await expect(
+			handlers.configure?.({ input, context: ctx }),
+		).rejects.toMatchObject({
+			code: "BAD_REQUEST",
+			data: { code: "PROVIDER_UNSUPPORTED" },
+		});
+		expect(m.resolveFreshRepoTokenForRow).not.toHaveBeenCalled();
+		expect(m.verifyRepositoryBranch).not.toHaveBeenCalled();
+		expect(m.upsertInstructionRepositorySync).not.toHaveBeenCalled();
+		expect(m.recordAuditFromRequest).not.toHaveBeenCalled();
+	});
+
 	it("verifies the branch, upserts with the caller as delegate and a normalised root, and audits", async () => {
 		const result = await handlers.configure?.({ input, context: ctx });
 		expect(result).toEqual({

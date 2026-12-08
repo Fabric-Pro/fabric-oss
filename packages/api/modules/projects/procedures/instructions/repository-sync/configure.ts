@@ -98,6 +98,15 @@ export const configureRepositorySyncProcedure = tenantProtectedProcedure
 			repositoryIntegrationId: input.repositoryIntegrationId,
 			projectId: input.projectId,
 		});
+		// Instructions are read live from the repository, which Bitbucket
+		// does not support yet; refused before its credential is read.
+		if (integration.provider === "BITBUCKET") {
+			throw new ORPCError("BAD_REQUEST", {
+				message:
+					"Coding instructions can't be synced from a Bitbucket repository yet.",
+				data: { code: "PROVIDER_UNSUPPORTED" },
+			});
+		}
 		const { token, refreshFault } = await resolveInstructionSyncCredential(
 			integration,
 			{ userId: context.user.id, organizationId },

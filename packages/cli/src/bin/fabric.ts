@@ -36,6 +36,7 @@ import { buildOrgsCommand } from "../commands/orgs/index.js";
 import { buildProjectsCommand } from "../commands/projects/index.js";
 import { buildPublishingCommand } from "../commands/publishing.js";
 import { buildPromptsCommand } from "../commands/prompts/index.js";
+import { buildPrototypesCommand } from "../commands/prototypes/index.js";
 import { buildReportsCommand } from "../commands/reports/index.js";
 import { buildReposCommand } from "../commands/repos/index.js";
 import { buildSkillsCommand } from "../commands/skills/index.js";
@@ -190,6 +191,11 @@ program.addCommand(buildMcpCommand());
 // fabric frames
 // ---------------------------------------------------------------------------
 program.addCommand(buildFramesCommand());
+
+// ---------------------------------------------------------------------------
+// fabric prototypes
+// ---------------------------------------------------------------------------
+program.addCommand(buildPrototypesCommand());
 
 // ---------------------------------------------------------------------------
 // fabric workspaces

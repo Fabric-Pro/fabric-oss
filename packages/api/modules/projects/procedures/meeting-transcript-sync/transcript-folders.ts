@@ -6,10 +6,12 @@ import {
 	listTranscriptFolders,
 	recordTranscriptFolderRead,
 	resolveOwnWorkflowIntegrationForProvider,
+	setTranscriptFolderTranscribeRecordings,
 } from "@repo/database";
 import {
 	type DriveFolderItem,
 	type DriveItemDetailsResult,
+	driveItemPath,
 	executeMicrosoftTeamsTool,
 	isMicrosoftNotConnectedError,
 	type SharePointDriveList,
@@ -18,10 +20,12 @@ import {
 import { logger } from "@repo/logs";
 import { getTemporalClient } from "@repo/temporal";
 import {
+	isTranscriptRecording,
 	TRANSCRIPT_UPLOAD_MAX_BYTES,
 	transcriptUploadFormatOf,
 } from "@repo/utils";
 import { z } from "zod";
+import { recordAuditFromRequest } from "../../../../lib/audit";
 import { assertInputOrgMatchesProject } from "../../../../lib/authorized-project-tenant";
 import { withCorrelationMemo } from "../../../../lib/temporal-correlation";
 import {
@@ -29,10 +33,7 @@ import {
 	requireProjectPermission,
 	tenantProtectedProcedure,
 } from "../../../../orpc/procedures";
-import {
-	folderConnectRefusal,
-	folderDrivePath,
-} from "../../lib/folder-connect-refusal";
+import { folderConnectRefusal } from "../../lib/folder-connect-refusal";
 
 /**
  * OneDrive and SharePoint transcript folders (Fizzy #3507).
@@ -151,12 +152,16 @@ interface BrowsedFolder {
 	name: string;
 	childCount: number;
 	webUrl: string | null;
+	/** A folder someone shared that was added to this OneDrive. */
+	shared?: true;
 }
 
 /** One level of the picker. Only a SharePoint level above folders has `sharePoint`. */
 interface BrowsedLevel {
 	folders: BrowsedFolder[];
 	transcriptFileCount: number;
+	/** MP4 meeting recordings at this level, transcribed once connected. */
+	recordingFileCount: number;
 	truncated: boolean;
 	sharePoint?: SharePointLevel;
 }
@@ -241,7 +246,7 @@ export const browseTranscriptFoldersProcedure = tenantProtectedProcedure
 		tags: ["Projects", "Meeting Transcript Sync"],
 		summary: "Browse OneDrive and SharePoint folders",
 		description:
-			"Lists the folders inside a OneDrive or SharePoint folder, or the caller's OneDrive root, with how many supported transcript files each level holds. With sharePoint, lists the sites the caller follows or a site search instead, or a site's document libraries; a library is then opened with its driveId and the itemId \"root\".",
+			"Lists the folders inside a OneDrive or SharePoint folder, or the caller's OneDrive root, with how many supported transcript files each level holds. A folder someone shared that was added to the OneDrive is listed by the ids of the folder it points to, marked shared. With sharePoint, lists the sites the caller follows or a site search instead, or a site's document libraries; a library is then opened with its driveId and the itemId \"root\".",
 	})
 	.input(
 		projectInput.extend({
@@ -300,6 +305,7 @@ export const browseTranscriptFoldersProcedure = tenantProtectedProcedure
 			return {
 				folders: [],
 				transcriptFileCount: 0,
+				recordingFileCount: 0,
 				truncated: false,
 				sharePoint: await browseSharePoint(read, input.sharePoint),
 			};
@@ -314,22 +320,52 @@ export const browseTranscriptFoldersProcedure = tenantProtectedProcedure
 			maxItems: 1000,
 		});
 
+		const files = listing.items.filter(
+			(item) => !item.isFolder && !item.isShortcut && !item.shortcutTo,
+		);
 		return {
-			folders: listing.items
-				.filter((item) => item.isFolder)
-				.map((item) => ({
-					driveId: item.driveId,
-					itemId: item.id,
-					name: item.name,
-					childCount: item.childCount ?? 0,
-					webUrl: item.webUrl,
-				})),
+			folders: listing.items.flatMap((item): BrowsedFolder[] => {
+				// A folder someone shared, added to this OneDrive: listed as
+				// the folder it points to, which is what is read and connected.
+				// Checked first, should Graph also mark the shortcut a folder.
+				// The connect still checks that the caller can read it.
+				const target = item.shortcutTo;
+				if (item.isShortcut || target) {
+					// One whose target Graph did not name is left out.
+					return target?.isFolder
+						? [
+								{
+									driveId: target.driveId,
+									itemId: target.itemId,
+									name: item.name,
+									childCount: target.childCount ?? 0,
+									webUrl: target.webUrl ?? item.webUrl,
+									shared: true,
+								},
+							]
+						: [];
+				}
+				if (item.isFolder) {
+					return [
+						{
+							driveId: item.driveId,
+							itemId: item.id,
+							name: item.name,
+							childCount: item.childCount ?? 0,
+							webUrl: item.webUrl,
+						},
+					];
+				}
+				return [];
+			}),
 			// What this level would import, for the empty-folder state.
-			transcriptFileCount: listing.items.filter(
+			transcriptFileCount: files.filter(
 				(item) =>
-					!item.isFolder &&
 					transcriptUploadFormatOf(item.name) !== null &&
 					(item.size ?? 0) <= TRANSCRIPT_UPLOAD_MAX_BYTES,
+			).length,
+			recordingFileCount: files.filter((item) =>
+				isTranscriptRecording(item.name),
 			).length,
 			truncated: listing.truncated,
 		};
@@ -343,7 +379,7 @@ export const connectTranscriptFoldersProcedure = tenantProtectedProcedure
 		tags: ["Projects", "Meeting Transcript Sync"],
 		summary: "Connect OneDrive or SharePoint transcript folders",
 		description:
-			"Connects OneDrive or SharePoint folders to a project. Existing and future supported transcript files directly in each folder are imported, read with the caller's Microsoft connection.",
+			"Connects OneDrive or SharePoint folders to a project. Existing and future supported transcript files directly in each folder are imported, read with the caller's Microsoft connection. MP4 recordings in a newly connected folder are transcribed with the organization's AI provider.",
 	})
 	.input(
 		projectInput.extend({
@@ -464,10 +500,16 @@ export const connectTranscriptFoldersProcedure = tenantProtectedProcedure
 								throw pathLookupFailed();
 							})) as DriveItemDetailsResult;
 							if (found.status === "ok") {
-								return {
-									...folder,
-									drivePath: folderDrivePath(found.item),
-								};
+								// A path Graph left out is unknown, not the drive's
+								// root: as the root, the folder would "hold" every
+								// document folder in its drive. Only the same folder
+								// is then refused.
+								const drivePath = found.item.isRoot
+									? "/"
+									: driveItemPath(found.item);
+								return drivePath
+									? { ...folder, drivePath }
+									: folder;
 							}
 							if (found.httpStatus === 404) {
 								return folder;
@@ -556,4 +598,66 @@ export const disconnectTranscriptFolderProcedure = tenantProtectedProcedure
 			});
 		}
 		return { disconnected: true };
+	});
+
+export const setTranscriptFolderRecordingsProcedure = tenantProtectedProcedure
+	.use(requireProjectPermission(Permissions.PROJECT_UPDATE))
+	.route({
+		method: "POST",
+		path: "/projects/{projectId}/meeting-transcript-sync/folders/recordings",
+		tags: ["Projects", "Meeting Transcript Sync"],
+		summary: "Turn transcription of a folder's MP4 recordings on or off",
+		description:
+			"Turning it on transcribes the MP4 recordings already in the folder and those added later, with the organization's own OpenAI or Groq key. Turning it off skips recordings not yet started; transcripts already made stay.",
+	})
+	.input(
+		projectInput.extend({
+			folderId: z.string().min(1),
+			enabled: z.boolean(),
+		}),
+	)
+	.handler(async ({ input, context }) => {
+		const project = await loadProject(input.projectId);
+		assertInputOrgMatchesProject(input.organizationId, project);
+		const updated = await setTranscriptFolderTranscribeRecordings({
+			projectId: input.projectId,
+			folderId: input.folderId,
+			enabled: input.enabled,
+		});
+		if (!updated) {
+			throw new ORPCError("NOT_FOUND", {
+				message: "Folder not found",
+			});
+		}
+		// On sends the folder's recordings to the organization's AI provider;
+		// the record says who allowed that, for which folder.
+		recordAuditFromRequest(context, {
+			action: "project.transcript_folder.recordings_changed",
+			category: "project",
+			organizationId: project.organizationId,
+			projectId: input.projectId,
+			resource: { type: "project_transcript_folder", id: input.folderId },
+			metadata: { transcribeRecordings: input.enabled },
+		});
+		if (!input.enabled) {
+			return { transcribeRecordings: false, importStarted: false };
+		}
+
+		// The next read offers the folder's skipped recordings again and wakes
+		// their transcription; reading now means not waiting for the interval.
+		try {
+			await wakeFolderSync(input.projectId);
+		} catch (error) {
+			// The switch stands; the folder's next scheduled read picks it up.
+			logger.warn(
+				"[TranscriptFolders] Folder sync could not be woken for recordings",
+				{
+					projectId: input.projectId,
+					error:
+						error instanceof Error ? error.message : String(error),
+				},
+			);
+			return { transcribeRecordings: true, importStarted: false };
+		}
+		return { transcribeRecordings: true, importStarted: true };
 	});

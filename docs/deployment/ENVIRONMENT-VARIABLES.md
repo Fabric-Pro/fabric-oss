@@ -80,6 +80,8 @@ The table below lists the **functional consumer** for each variable: where the v
 | `FABRIC_GITHUB_CLIENT_SECRET` | Secret | one-of | |
 | `MICROSOFT_GRAPH_CLIENT_ID` | Secret | one-of | |
 | `MICROSOFT_GRAPH_CLIENT_SECRET` | Secret | one-of | |
+| `DROPBOX_CLIENT_ID` | Secret | no | Dropbox document folders; Dropbox calls it the "App key" |
+| `DROPBOX_CLIENT_SECRET` | Secret | no | Dropbox "App secret" |
 | `TURNSTILE_SECRET_KEY` | Secret | no | Required only when `NEXT_PUBLIC_ENABLE_CAPTCHA=true` |
 | `NEXT_PUBLIC_TURNSTILE_SITE_KEY` | ConfigMap | no | |
 | `NEXT_PUBLIC_ENABLE_CAPTCHA` | ConfigMap | no | Default `"false"` |

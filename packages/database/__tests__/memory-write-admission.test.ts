@@ -49,7 +49,10 @@ const sync = {
 beforeEach(() => {
 	vi.clearAllMocks();
 	h.db.project.findFirst.mockResolvedValue({ readOnlyMode: false });
-	h.db.projectContextRepositorySync.findFirst.mockResolvedValue({ ...sync });
+	h.db.projectContextRepositorySync.findFirst.mockResolvedValue({
+		...sync,
+		repositoryIntegration: { provider: "BITBUCKET" },
+	});
 	h.db.projectContextWriteTarget.findFirst.mockResolvedValue({
 		id: "target-1",
 		version: 5,
@@ -72,7 +75,7 @@ describe("getMemoryWriteAdmissionState", () => {
 
 		expect(state).toEqual({
 			readOnlyMode: false,
-			sync,
+			sync: { ...sync, provider: "BITBUCKET" },
 			target: {
 				id: "target-1",
 				version: 5,

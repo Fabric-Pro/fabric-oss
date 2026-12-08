@@ -114,6 +114,7 @@ async function run(tool: string, inputs: Record<string, unknown>) {
 	return {
 		response: result.output?.response ?? "",
 		status: result.output?.toolCalls?.at(-1)?.status,
+		data: result.output?.toolCalls?.at(-1)?.result,
 	};
 }
 
@@ -374,4 +375,315 @@ describe("hybrid vector layout", () => {
 			});
 		},
 	);
+});
+
+describe("Bitbucket Cloud repositories in CODE_SEARCH mode", () => {
+	it("searches GitHub and Bitbucket together, passes Bitbucket email, and skips switched-off Bitbucket repos", async () => {
+		const { resolveFreshRepoTokenForRow } = await import(
+			"@repo/integrations/repo-auth"
+		);
+		h.mode = "CODE_SEARCH";
+		h.repos = [
+			repoRow("ri-gh", "api"),
+			{
+				integrationId: "ri-bb",
+				provider: "BITBUCKET",
+				owner: "example-ws",
+				repo: "billing",
+				branch: "main",
+				roleTag: "Billing",
+				repositoryUrl: "https://bitbucket.org/example-ws/billing",
+				includedInCodeSearch: true,
+			},
+			{
+				integrationId: "ri-bb-off",
+				provider: "BITBUCKET",
+				owner: "example-ws",
+				repo: "excluded-bb",
+				branch: "main",
+				repositoryUrl: "https://bitbucket.org/example-ws/excluded-bb",
+				includedInCodeSearch: false,
+			},
+		];
+		vi.mocked(resolveFreshRepoTokenForRow).mockImplementation(
+			async (row) =>
+				row.provider === "BITBUCKET"
+					? {
+							token: "bb-token",
+							username: "dev@example.com",
+							authMethod: "PAT",
+							provider: "BITBUCKET",
+						}
+					: {
+							token: "gh-token",
+							authMethod: "PAT",
+							provider: "GITHUB",
+						},
+		);
+
+		const { response } = await run("code_search", { query: "invoice" });
+		expect(response).toContain("example-ws/billing");
+		expect(h.search).toHaveBeenCalledWith(
+			expect.objectContaining({
+				provider: "BITBUCKET",
+				token: "bb-token",
+				email: "dev@example.com",
+				owner: "example-ws",
+				repo: "billing",
+			}),
+		);
+		expect(touchedRepos()).not.toContain("excluded-bb");
+	});
+
+	it("treats Bitbucket as unreadable when username/email is missing", async () => {
+		const { resolveFreshRepoTokenForRow } = await import(
+			"@repo/integrations/repo-auth"
+		);
+		h.mode = "CODE_SEARCH";
+		h.repos = [
+			{
+				integrationId: "ri-bb",
+				provider: "BITBUCKET",
+				owner: "example-ws",
+				repo: "billing",
+				branch: "main",
+				repositoryUrl: "https://bitbucket.org/example-ws/billing",
+				includedInCodeSearch: true,
+			},
+		];
+		vi.mocked(resolveFreshRepoTokenForRow).mockResolvedValueOnce({
+			token: "bb-token",
+			authMethod: "PAT",
+			provider: "BITBUCKET",
+		});
+
+		await run("code_search", { query: "invoice" });
+		expect(h.search).not.toHaveBeenCalled();
+	});
+
+	it("shows Bitbucket's truncationMessage with the directory tip while keeping GitHub's default note", async () => {
+		const { resolveFreshRepoTokenForRow } = await import(
+			"@repo/integrations/repo-auth"
+		);
+		h.mode = "CODE_SEARCH";
+		h.repos = [
+			repoRow("ri-gh", "api"),
+			{
+				integrationId: "ri-bb",
+				provider: "BITBUCKET",
+				owner: "example-ws",
+				repo: "billing",
+				branch: "main",
+				repositoryUrl: "https://bitbucket.org/example-ws/billing",
+				includedInCodeSearch: true,
+			},
+		];
+		vi.mocked(resolveFreshRepoTokenForRow).mockImplementation(
+			async (row) =>
+				row.provider === "BITBUCKET"
+					? {
+							token: "bb-token",
+							username: "dev@example.com",
+							authMethod: "PAT",
+							provider: "BITBUCKET",
+						}
+					: {
+							token: "gh-token",
+							authMethod: "PAT",
+							provider: "GITHUB",
+						},
+		);
+		h.listTree.mockImplementation(
+			async ({ provider }: { provider: string }) =>
+				provider === "BITBUCKET"
+					? {
+							entries: [{ path: "src/a.ts", type: "file" }],
+							totalFiles: 1,
+							totalDirectories: 0,
+							truncated: true,
+							truncationMessage:
+								"This folder listing reached the subfolder depth limit, so deeper entries were not loaded.",
+						}
+					: {
+							entries: [{ path: "src/b.ts", type: "file" }],
+							totalFiles: 1,
+							totalDirectories: 0,
+							truncated: true,
+						},
+		);
+
+		const { response } = await run("code_tree", {});
+		expect(response).toContain(
+			"This folder listing reached the subfolder depth limit, so deeper entries were not loaded. Narrow it with directory to fetch a smaller subtree. The listing and its counts are incomplete.",
+		);
+		expect(response).toContain(
+			"The provider truncated this repository's tree, so the listing and its counts are incomplete; the entries it left out cannot be listed here.",
+		);
+	});
+
+	it("explains incomplete listings when paging or short on space", async () => {
+		const { resolveFreshRepoTokenForRow } = await import(
+			"@repo/integrations/repo-auth"
+		);
+		vi.mocked(resolveFreshRepoTokenForRow).mockResolvedValue({
+			token: "bb-token",
+			username: "dev@example.com",
+			authMethod: "PAT",
+			provider: "BITBUCKET",
+		});
+		const bitbucketRow = (name: string) => ({
+			...repoRow(`ri-${name}`, name),
+			provider: "BITBUCKET",
+			repositoryUrl: `https://bitbucket.org/example-org/${name}`,
+		});
+		h.mode = "CODE_SEARCH";
+		h.repos = [bitbucketRow("billing")];
+		h.listTree.mockResolvedValue({
+			entries: [{ path: "src/a.ts", type: "file" }],
+			totalFiles: 1,
+			totalDirectories: 0,
+			truncated: true,
+			truncationMessage: "This folder listing timed out.",
+		});
+
+		const paged = await run("code_tree", { offset: 5 });
+		expect(paged.response).toContain(
+			"Offset 5 is beyond the 1 entries loaded this time; restart at offset 0 if an earlier request showed more.",
+		);
+		expect(paged.response).not.toContain("past the end");
+		expect(paged.data).not.toHaveProperty("pastEnd");
+
+		h.repos = Array.from({ length: 300 }, (_, i) =>
+			bitbucketRow(`repo-${i}`),
+		);
+		const crowded = await run("code_tree", {});
+		expect(crowded.response).toContain("(1 entries, listing incomplete)");
+		expect(crowded.response).not.toContain(
+			"tree truncated by the provider",
+		);
+
+		h.repos = [bitbucketRow("billing")];
+		h.listTree.mockResolvedValue({
+			entries: Array.from({ length: 900 }, (_, i) => ({
+				path: `src/file-${i}.ts`,
+				type: "file",
+			})),
+			totalFiles: 900,
+			totalDirectories: 0,
+			truncated: true,
+			truncationMessage: "This folder listing is incomplete.",
+		});
+		const firstPage = await run("code_tree", {});
+		expect(firstPage.response).toContain(
+			"Each request reloads this listing; if the total changes, restart at offset 0.",
+		);
+		expect(firstPage.response).not.toContain("requested together");
+	});
+
+	it("shows Bitbucket search notices with results, with no results, and alongside another repo failure", async () => {
+		const { resolveFreshRepoTokenForRow } = await import(
+			"@repo/integrations/repo-auth"
+		);
+		vi.mocked(resolveFreshRepoTokenForRow).mockImplementation(
+			async (row) =>
+				row.provider === "BITBUCKET"
+					? {
+							token: "bb-token",
+							username: "dev@example.com",
+							authMethod: "PAT",
+							provider: "BITBUCKET",
+						}
+					: {
+							token: "gh-token",
+							authMethod: "PAT",
+							provider: "GITHUB",
+						},
+		);
+		h.mode = "CODE_SEARCH";
+		h.repos = [
+			repoRow("ri-gh", "api"),
+			{
+				integrationId: "ri-bb",
+				provider: "BITBUCKET",
+				owner: "example-ws",
+				repo: "billing",
+				branch: "main",
+				repositoryUrl: "https://bitbucket.org/example-ws/billing",
+				includedInCodeSearch: true,
+			},
+		];
+
+		// Results + notice
+		h.search.mockImplementation(
+			async ({ provider }: { provider: string }) =>
+				provider === "BITBUCKET"
+					? {
+							results: [
+								{
+									filePath: "src/pay.ts",
+									matchedSnippets: ["pay()"],
+								},
+							],
+							notice: "Only default branch searched.",
+						}
+					: { results: [] },
+		);
+		const withHits = await run("code_search", { query: "pay" });
+		expect(withHits.response).toContain(
+			"example-ws/billing: Only default branch searched.",
+		);
+
+		// Zero results + another repo failed + notice
+		h.search.mockImplementation(
+			async ({ provider }: { provider: string }) =>
+				provider === "BITBUCKET"
+					? {
+							results: [],
+							notice: "No matches does not prove it is absent.",
+						}
+					: {
+							results: [],
+							error: { kind: "forbidden", message: "denied" },
+						},
+		);
+		const withFailure = await run("code_search", { query: "missing" });
+		expect(withFailure.response).toContain("Could not search");
+		expect(withFailure.response).toContain(
+			"example-ws/billing: No matches does not prove it is absent.",
+		);
+	});
+
+	it("shows each search notice once, before long results", async () => {
+		const missing = "Some matches may be missing.";
+		h.mode = "CODE_SEARCH";
+		h.repos = Array.from({ length: 200 }, (_, i) =>
+			repoRow(`ri-${i}`, `service-${i}`),
+		);
+		h.search.mockImplementation(async ({ repo }: { repo: string }) =>
+			repo === "service-199"
+				? {
+						results: [
+							{
+								filePath: "a.ts",
+								matchedSnippets: ["x".repeat(50_000)],
+							},
+						],
+						notice: missing,
+					}
+				: { results: [], notice: "Not proof." },
+		);
+		const { response } = await run("code_search", { query: "pay" });
+		expect(response).toContain(`example-org/service-199: ${missing}`);
+		expect(response.split("Not proof.")).toHaveLength(2);
+		expect(response).toMatch(/ … and \d+ more: Not proof\./);
+		expect(response.indexOf("###")).toBeLessThan(2_500);
+		expect(response.indexOf(missing)).toBeLessThan(response.indexOf("###"));
+
+		h.repos = [repoRow("ri-api", "api")];
+		h.search.mockResolvedValue({ results: [], notice: "Not proof." });
+		const empty = await run("code_search", { query: "pay" });
+		expect(empty.response).toBe(
+			'No code matches found for "pay".\n\nSearch notes:\nexample-org/api: Not proof.',
+		);
+	});
 });

@@ -74,6 +74,66 @@ export async function resolveOpenAiApiKey({
 }
 
 /**
+ * Why a meeting recording in a connected folder was not transcribed when the
+ * organization has no key that can do it (Fizzy #3634).
+ */
+export const RECORDING_TRANSCRIPTION_KEY_REQUIRED =
+	"Transcribing recordings needs an OpenAI or Groq key in the organization's AI settings.";
+
+/** The provider and plaintext key a meeting recording is transcribed with. */
+export interface RecordingTranscriptionProvider {
+	provider: "openai" | "groq";
+	apiKey: string;
+	/** An OpenAI-compatible endpoint the organization configured, if any. */
+	baseUrl: string | null;
+}
+
+/**
+ * The key a connected folder's meeting recordings are transcribed with
+ * (Fizzy #3634): the organization's own OpenAI key, otherwise its own Groq key.
+ *
+ * Looked up by provider name, unlike `transcribeAudio`'s resolver, which takes
+ * whatever provider the organization's default is and would send a key of
+ * another vendor to OpenAI. Never a person's own key, so a folder's backfill
+ * is not charged to whoever connected it, and never Fabric's. Null when the
+ * organization has neither, or there is no organization.
+ */
+export async function resolveRecordingTranscriptionProvider({
+	userId,
+	organizationId,
+}: {
+	userId: string;
+	organizationId?: string | null;
+}): Promise<RecordingTranscriptionProvider | null> {
+	if (!organizationId) {
+		return null;
+	}
+	for (const [stored, provider] of [
+		["OPENAI_DIRECT", "openai"],
+		["GROQ", "groq"],
+	] as const) {
+		const config = await getAiProviderApiKeyByProvider({
+			userId,
+			organizationId,
+			provider: stored,
+		});
+		if (
+			config.source !== "organization" ||
+			!hasProviderCredentials(config)
+		) {
+			continue;
+		}
+		const apiKey = await resolveProviderApiKey(config, {
+			lenientDecrypt: true,
+		});
+		if (apiKey) {
+			return { provider, apiKey, baseUrl: config.baseUrl || null };
+		}
+	}
+	return null;
+}
+
+/**
  * The tenant's Azure AI Foundry resource and its plaintext key, for a direct
  * call to the resource's OpenAI v1 API (Parlume's realtime voice). Only an
  * API key counts: Azure has no service-principal sign-in here. Null when the

@@ -173,6 +173,15 @@ describe("FEATURE_FLAG_REGISTRY", () => {
 		expect(ORG_SCOPABLE_FLAG_KEYS).toContain("AI_RECOMMENDED_LIFECYCLE");
 	});
 
+	// #2611. Ships dark; an organization is enrolled only after the worker is live.
+	it("registers PROTOTYPE_SANDBOX off by default, org-scopable", () => {
+		expect(FEATURE_FLAG_REGISTRY.PROTOTYPE_SANDBOX.envVar).toBe(
+			"FABRIC_FEATURE_PROTOTYPE_SANDBOX",
+		);
+		expect(FEATURE_FLAG_REGISTRY.PROTOTYPE_SANDBOX.default).toBe(false);
+		expect(ORG_SCOPABLE_FLAG_KEYS).toContain("PROTOTYPE_SANDBOX");
+	});
+
 	// Durable assistants roll out one organization at a time: off for every
 	// tenant on deploy, on only where an organization row (or the instance
 	// switch) says so, and an organization's off beats the instance's on.

@@ -35,6 +35,7 @@ import { externalApiRateLimit } from "../external-api/middleware/api-rate-limit"
 import type { ExternalApiVariables } from "../external-api/types";
 import { registerAgentInstanceRoutes } from "./agent-instances";
 import { registerAgentRoutes } from "./agents";
+import { registerCategoryRoutes } from "./categories";
 import { registerChannelRoutes } from "./channels";
 import { registerChatRoutes } from "./chats";
 import { registerContextQualityRoutes } from "./context-quality";
@@ -58,6 +59,8 @@ import { registerProjectCodeRepositoryRoutes } from "./project-code-repositories
 import { registerProjectSettingsRoutes } from "./project-settings";
 import { registerProjectRoutes } from "./projects";
 import { registerPromptRoutes } from "./prompts";
+import { registerProposalRoutes } from "./proposals";
+import { registerPrototypeRoutes } from "./prototypes";
 import { registerPublishingRoutes } from "./publishing";
 import { registerReportRoutes } from "./reports";
 import { registerSkillRoutes } from "./skills";
@@ -451,6 +454,8 @@ export function createPublicV1Routes() {
 	registerProjectRoutes(app);
 	registerProjectSettingsRoutes(app);
 	registerFeatureRoutes(app);
+	registerCategoryRoutes(app);
+	registerProposalRoutes(app);
 	registerImplementationCandidateRoutes(app);
 	registerDocumentRoutes(app);
 	registerWorkflowRoutes(app);
@@ -461,6 +466,7 @@ export function createPublicV1Routes() {
 	registerSkillRoutes(app);
 	registerMcpRoutes(app);
 	registerFrameRoutes(app);
+	registerPrototypeRoutes(app);
 	registerWorkspaceRoutes(app);
 	registerChatRoutes(app);
 	registerReportRoutes(app);

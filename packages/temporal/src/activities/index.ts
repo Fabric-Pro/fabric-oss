@@ -163,6 +163,8 @@ import {
 } from "./backlog-context/analyze-context";
 import { autoAnalyzeMeetingTranscriptActivity as autoAnalyzeMeetingTranscriptActivityImpl } from "./backlog-context/auto-analyze-meeting-transcript";
 import { draftProposalBodyActivity as draftProposalBodyActivityImpl } from "./backlog-context/draft-proposal-body";
+import { investigateBacklogProposalActivity as investigateBacklogProposalActivityImpl } from "./backlog-context/investigate-proposal";
+import { preInvestigateStoryActivity as preInvestigateStoryActivityImpl } from "./backlog-context/pre-investigate-story";
 import {
 	fetchDecisionsForBacklog as fetchDecisionsForBacklogImpl,
 	fetchMeetingTranscript as fetchMeetingTranscriptImpl,
@@ -207,6 +209,22 @@ export {
 } from "./backlog-context/auto-analyze-meeting-transcript";
 export const autoAnalyzeMeetingTranscriptActivity = withOrganizationLogContext(
 	autoAnalyzeMeetingTranscriptActivityImpl,
+);
+// Investigation of a saved proposal before review (sourceMetadata.investigation)
+export type {
+	InvestigateBacklogProposalInput,
+	InvestigateBacklogProposalOutput,
+} from "./backlog-context/investigate-proposal";
+export const investigateBacklogProposalActivity = withOrganizationLogContext(
+	investigateBacklogProposalActivityImpl,
+);
+// Pre-investigation of one work item (UserStory.preInvestigation)
+export type {
+	PreInvestigateStoryInput,
+	PreInvestigateStoryOutput,
+} from "./backlog-context/pre-investigate-story";
+export const preInvestigateStoryActivity = withOrganizationLogContext(
+	preInvestigateStoryActivityImpl,
 );
 // Persisted in-review proposal draft (one per proposal+kind, team-shared)
 export type { DraftProposalBodyInput } from "./backlog-context/draft-proposal-body";
@@ -278,6 +296,7 @@ export {
 	notifyPlanWaitWorkStoppedActivity,
 } from "./chatgpt-plan-wait";
 // Code-Based Project Setup activities (GitHub MCP + orchestrator → docs)
+export * from "./bitbucket-setup-overview";
 export * from "./code-based-setup";
 // Code Indexing activities (Phase 2: AST-aware code indexing)
 export {
@@ -819,6 +838,12 @@ export {
 	readTranscriptFolder,
 	recordTranscriptFolderFileOutcome,
 } from "./transcript-folder-sync";
+// MP4 meeting recordings in transcript folders (#3634)
+export {
+	listTranscriptRecordingsToTranscribe,
+	markTranscriptRecordingFailed,
+	transcribeTranscriptRecording,
+} from "./transcript-recordings";
 // Meeting Agenda activities (#1901 — pre-meeting agenda generation)
 export * from "./meeting-agenda";
 // Meeting Digest activities (#1902 — action item to work item linking)
@@ -1134,6 +1159,13 @@ export {
 } from "./pm-integration/create-story-in-pm-with-claim";
 // Closes the PM_STORY_SYNC job row from storySyncWorkflow's `finally`.
 export { closeStorySyncJob } from "./pm-integration/story-sync-job";
+// Fills auto-fill work item categories after a PM pull.
+export { autoFillStoryCategories } from "./story-categories/auto-fill";
+export {
+	closeStoryCategoryRefillJob,
+	listStoriesForCategoryRefill,
+	refillStoryCategoriesChunk,
+} from "./story-categories/refill";
 // PM Integration - Test case sync activities (QA feature)
 export {
 	createOrUpdateTestCaseFromPMItem,
@@ -1197,6 +1229,20 @@ export {
 	type DraftTestCasesForFeatureResult,
 	draftTestCasesForFeature,
 } from "./test-cases/draft-test-cases-for-feature";
+// Feature prototype generation (Fizzy #2611)
+export { assemblePrototypeContext } from "./prototypes/assemble-prototype-context";
+export {
+	draftPrototypeSpec,
+	generatePrototype,
+} from "./prototypes/generate-prototype";
+export {
+	beginPrototypeRun,
+	cancelPrototypeRun,
+	finalizePrototypeRun,
+} from "./prototypes/prototype-run-job";
+export { preparePrototypeDesignDocument } from "./prototypes/prototype-design-document";
+export { resolvePrototypeStyle } from "./prototypes/resolve-prototype-style";
+export { savePrototypeFrame } from "./prototypes/save-prototype-frame";
 export {
 	beginTestCaseDraftJob,
 	finalizeTestCaseDraftJob,

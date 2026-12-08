@@ -194,6 +194,7 @@
 		"results": "Search results",
 		"settings": "Settings",
 		"outsideScopeSettings": "Organization and account settings",
+		"outsideScopePages": "Fabric pages",
 		"roadmap": "Roadmap",
 		"roadmapKeywords": "Project work items, issues, and tickets",
 		"roadmapItems": "Roadmap items",
@@ -203,6 +204,7 @@
 		"organization": "Organization settings",
 		"project": "Project settings",
 		"searching": "Searching…",
+		"opening": "Opening…",
 		"empty": "No results found",
 		"resultCount": "{count, plural, one {# result} other {# results}}",
 		"unavailable": "Search is unavailable. Try again.",
@@ -296,7 +298,8 @@
 				"PUBLISHING_TOPIC_GENERATION": "Topic suggestions",
 				"PM_STATE_POLL": "Project management scan",
 				"DOCUMENT_GENERATION": "Document generation",
-				"PM_STORY_SYNC": "Project management sync"
+				"PM_STORY_SYNC": "Project management sync",
+				"STORY_CATEGORY_REFILL": "Filling categories with AI"
 			},
 			"steps": {
 				"fetch": "Fetch messages",
@@ -320,6 +323,8 @@
 				"generate": "Write the document"
 			},
 			"counts": {
+				"itemsProcessed": "{count, plural, one {# work item filled} other {# work items filled}}",
+				"valuesAssigned": "{count, plural, one {# value set} other {# values set}}",
 				"messagesScanned": "{count, plural, one {# message scanned} other {# messages scanned}}",
 				"threadsAnalyzed": "{count, plural, one {# thread analyzed} other {# threads analyzed}}",
 				"groupsFlushed": "{count, plural, one {# thread analyzed} other {# threads analyzed}}",
@@ -1106,6 +1111,10 @@
 					"title": "Plan on the Roadmap",
 					"body": "The Roadmap work area shows your work items in the selected layout. Browse, prioritize and track work, then sync it to your PM tool. When remote servers are enabled, use Start work → Fabric Agents in Coding to choose your own or a team server and follow its session."
 				},
+				"search": {
+					"body": "Search Fabric matches the names of pages, settings and projects, and inside a project with a Documents tab it also finds documents by their text. Once the tour ends, select Search Fabric or press Command+K or Ctrl+K from any page. To ask a question instead, use Genie, up next.",
+					"title": "Meet Search Fabric"
+				},
 				"todos": {
 					"body": "To Do gathers what you owe across this workspace — action items your meetings produced and to-dos you wrote yourself — into one list you can snooze, reassign, and tick off.",
 					"title": "Everything you owe, in one list"
@@ -1115,7 +1124,7 @@
 					"title": "You're all set"
 				},
 				"welcome": {
-					"body": "This quick tour shows where the core tools live — your AI assistant, projects, documents, roadmap, and code map. It takes under a minute, and you can skip or replay it anytime.",
+					"body": "This quick tour shows where the core tools live — search, your AI assistant, projects, documents, roadmap, and code map. It takes under a minute, and you can skip or replay it anytime.",
 					"title": "Welcome to Fabric"
 				},
 				"agent-runs": {
@@ -1906,6 +1915,9 @@
 						"updated": "Document folder description changed",
 						"removals_confirmed": "Held document folder removals confirmed",
 						"disconnected": "Document folder disconnected"
+					},
+					"transcript_folder": {
+						"recordings_changed": "Transcript folder recording transcription turned on or off"
 					},
 					"parlume": {
 						"action_confirmed": "Parlume change confirmed",
@@ -3480,6 +3492,39 @@
 		"welcome": "Welcome {name}!"
 	},
 	"projects": {
+		"proposalInvestigation": {
+			"itemScore": "Pre-investigate · {score}%",
+			"runItem": "Pre-investigate",
+			"rerunItem": "Pre-investigate again",
+			"start": "Pre-investigate",
+			"rerun": "Re-assess and pre-investigate",
+			"rerunFailed": "Could not start the investigation: {reason}",
+			"label": "Pre-investigation",
+			"running": "Investigating the project's code and context…",
+			"failed": "The investigation did not run: {reason}",
+			"stalled": "The investigation did not finish.",
+			"noneNeeded": "Nothing in this proposal needed an investigation.",
+			"snapshot": "Investigated on {date} at {commits}. Files and lines may have changed since.",
+			"snapshotNoCode": "Investigated on {date}. No code index was ready.",
+			"details": "Details",
+			"answers": "Answers",
+			"affected": "Affected places",
+			"current": "Current",
+			"proposed": "Proposed",
+			"conflicts": "Conflicting rules",
+			"blockers": "Blockers",
+			"openQuestions": "Open questions",
+			"askWhom": "ask {role}",
+			"proposedAction": "What the work item should ask for",
+			"verdict": {
+				"confirmed_bug": "Confirmed bug",
+				"works_as_designed": "Works as designed",
+				"rule_conflict": "Rule conflict",
+				"already_fixed": "Already fixed",
+				"duplicate": "Duplicate",
+				"cannot_tell": "Cannot tell"
+			}
+		},
 		"settingsSearch": {
 			"label": "Search project settings",
 			"placeholder": "Describe what you want to configure",
@@ -4586,6 +4631,7 @@
 						"DIRECT_PUSH_REQUIRES_ADMIN": "Only project admins and owners can turn on direct push, because it lets agents commit to the synced branch without a pull request.",
 						"NOT_CONFIGURED": "Connect a repository to this project's Living Memory before choosing write folders.",
 						"NOTHING_TO_UPDATE": "Change the folder or how files land before saving.",
+						"PROVIDER_UNSUPPORTED": "Agents can't write to a Bitbucket repository yet, so it can't have write folders.",
 						"generic": "Couldn't save the write folder. Try again."
 					}
 				}
@@ -4810,6 +4856,7 @@
 			"listRow": {
 				"hiddenMetadata": "Hidden: {items}",
 				"tagCount": "{count, plural, one {# tag} other {# tags}}",
+				"categoryCount": "{name}: {count}",
 				"syncFailed": "Failed",
 				"syncConflict": "Conflict",
 				"syncing": "Sync…",
@@ -5110,7 +5157,8 @@
 					"spikeRuns": "{count, plural, one {# spike run} other {# spike runs}}",
 					"frames": "{count, plural, one {# demo frame} other {# demo frames}}",
 					"frame": "Frame",
-					"slideshow": "Slideshow"
+					"slideshow": "Slideshow",
+					"prototype": "Prototype"
 				}
 			},
 			"download": {
@@ -6146,6 +6194,36 @@
 					"flags": "Status flags",
 					"tags": "Tags"
 				}
+			},
+			"prototype": {
+				"button": "Generate prototype",
+				"generating": "Generating prototype…",
+				"dialogTitle": "Generate a prototype",
+				"dialogDescription": "Fabric builds one clickable page of this feature on sample data. It is a sketch to react to, not production code.",
+				"ideaLabel": "Idea (optional)",
+				"ideaPlaceholder": "What should the prototype show or try out?",
+				"styleLabel": "Style",
+				"styleLoading": "Checking the project's style…",
+				"styleFailed": "Couldn't check the project's style. You may not be able to add pages to this project.",
+				"openLatest": "Open latest prototype",
+				"styleFromRepository": "Your project's style, read from its repository",
+				"designDocumentFirst": "The design document will be generated first (adds a few minutes).",
+				"kitSettingLabel": "Use Fabric UI kit for prototypes",
+				"kitSettingDescription": "Turn on when this project is built on the Fabric UI kit. Generated prototypes then use the kit's own theme instead of the design document's style.",
+				"styleSource": {
+					"fabric-kit": "Fabric UI kit",
+					"design-system": "The project's design system",
+					"default": "Default style"
+				},
+				"defaultWarningTitle": "This will not look like your product",
+				"defaultWarning": "No usable design system was found for this project, so the prototype uses a neutral default style.",
+				"disclosure": "Style material from this project's design system and connected repository will be sent to your organization's AI model.",
+				"submit": "Generate",
+				"cancel": "Cancel",
+				"started": "Generating the prototype. You can keep working; it opens when it is ready.",
+				"startFailed": "Could not start the prototype: {error}",
+				"succeeded": "Your prototype is ready.",
+				"failed": "The prototype could not be generated."
 			}
 		},
 		"recommendations": {
@@ -8558,6 +8636,7 @@
 						"REPOSITORY_UNAVAILABLE": "This repository connection needs attention before it can be synced from.",
 						"REPOSITORY_NOT_FOUND": "This repository is no longer connected to the project.",
 						"INVALID_ROOT_PATH": "Enter a folder inside the repository, such as agents or tools/claude.",
+						"PROVIDER_UNSUPPORTED": "Coding instructions can't be synced from a Bitbucket repository yet. Choose a GitHub, GitLab or Azure DevOps repository.",
 						"REPOSITORY_UNREACHABLE": "Couldn't reach the repository. Try again in a moment.",
 						"generic": "Could not save the sync settings.",
 						"ignoreRulesUnavailable": "Couldn't read the project's current ignore rules, so nothing was saved. Try again."
@@ -11623,7 +11702,10 @@
 			"project": "Project",
 			"total": "Total",
 			"today": "today",
-			"openCell": "{duration} on {project}, {date}. Open the day"
+			"openCell": "{duration} on {project}, {date}. Open the day",
+			"entriesOf": "Entries of {project}",
+			"segment": "{activity}, {duration}. Show details",
+			"segmentWithTime": "{activity}, {time}, {duration}. Show details"
 		},
 		"day": {
 			"today": "today",
@@ -11728,7 +11810,24 @@
 		"entry": {
 			"nonBillable": "Non-billable",
 			"edit": "Edit {duration} of {activity}",
-			"summary": "{duration} of {activity}"
+			"summary": "{duration} of {activity}",
+			"details": "{activity}, {duration}. Show details"
+		},
+		"quickView": {
+			"title": "Time entry details",
+			"date": "Date",
+			"person": "Person",
+			"project": "Project",
+			"activity": "Activity",
+			"workItem": "Work item",
+			"time": "Time",
+			"duration": "Duration",
+			"billing": "Billing",
+			"billable": "Billable",
+			"nonBillable": "Non-billable",
+			"note": "Note",
+			"openDay": "Select the total to open the day.",
+			"moreEntries": "+{count} more"
 		},
 		"delete": {
 			"action": "Delete",

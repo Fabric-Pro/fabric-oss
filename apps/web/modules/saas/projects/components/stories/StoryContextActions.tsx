@@ -58,16 +58,7 @@ export type StoryBulkActions = {
  * runs against the whole selection via `bulkActions`; otherwise it acts on this
  * one story.
  */
-export function StoryContextActions({
-	story,
-	projectId,
-	organizationId,
-	basePath = "/app",
-	onDelete,
-	bulkMode = false,
-	selectedCount = 0,
-	bulkActions,
-}: {
+type StoryContextActionsProps = {
 	story: UserStory;
 	projectId: string;
 	organizationId?: string | null;
@@ -76,7 +67,28 @@ export function StoryContextActions({
 	bulkMode?: boolean;
 	selectedCount?: number;
 	bulkActions?: StoryBulkActions;
-}) {
+};
+
+export function StoryContextActions(props: StoryContextActionsProps) {
+	// The items (and the mutations they own) mount only while the menu is
+	// open, so a large roadmap does not mount them for every row.
+	return (
+		<ContextMenuContent className="w-56">
+			<StoryContextActionItems {...props} />
+		</ContextMenuContent>
+	);
+}
+
+function StoryContextActionItems({
+	story,
+	projectId,
+	organizationId,
+	basePath = "/app",
+	onDelete,
+	bulkMode = false,
+	selectedCount = 0,
+	bulkActions,
+}: StoryContextActionsProps) {
 	const queryClient = useQueryClient();
 	const analytics = useAnalytics();
 	const isClosed = story.draftingStage === "CLOSED";
@@ -259,7 +271,7 @@ export function StoryContextActions({
 		bulkMode ? bulkActions?.setStage(s) : changeStageMutation.mutate(s);
 
 	return (
-		<ContextMenuContent className="w-56">
+		<>
 			{bulkMode ? (
 				<>
 					<ContextMenuLabel className="text-muted-foreground">
@@ -382,6 +394,6 @@ export function StoryContextActions({
 				<Trash2Icon className="mr-2 size-4" />
 				Delete{bulkMode ? ` ${selectedCount}` : ""}
 			</ContextMenuItem>
-		</ContextMenuContent>
+		</>
 	);
 }

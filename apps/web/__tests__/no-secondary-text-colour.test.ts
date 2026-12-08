@@ -34,7 +34,9 @@ function walk(dir: string, out: string[] = []): string[] {
 		}
 		if (
 			!/\.tsx?$/.test(entry.name) ||
-			/\.(test|spec|stories)\./.test(entry.name)
+			// Build output, not authored markup: the prototype kit's bundled
+			// stylesheet defines the utility, it does not apply it.
+			/\.(test|spec|stories|generated)\./.test(entry.name)
 		) {
 			continue;
 		}

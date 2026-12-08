@@ -36,6 +36,8 @@ vi.mock("../../hooks/useProviderHealth", () => ({
 }));
 vi.mock("@saas/workflows/lib/plugins", () => ({
 	getIntegration: (type: string) => ({ type, actions: [] }),
+	getVisibleActions: (plugin: { actions: Array<{ hidden?: boolean }> }) =>
+		plugin.actions.filter((a) => !a.hidden),
 }));
 vi.mock("@saas/workflows/components/integrations/IntegrationBrandIcon", () => ({
 	IntegrationBrandIcon: () => null,

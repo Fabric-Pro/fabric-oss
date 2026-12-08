@@ -89,10 +89,11 @@ import type { SearchDestination } from "./global-search/search-destination";
 // launcher entry in the sidebar footer (the overlay itself is gated too).
 const GET_STARTED_ENABLED = isMonitoringFeatureEnabled("feature-get-started");
 
+/** Search keywords for sidebar pages, comma-separated like section keywords. */
 const SEARCH_KEYWORDS: Record<string, string> = {
-	"nav-home": "home dashboard",
-	"nav-projects": "roadmap tickets work items",
-	"nav-integrations": "integrations tools",
+	"nav-home": "home, dashboard",
+	"nav-projects": "roadmap, tickets, work items",
+	"nav-integrations": "integrations, tools",
 };
 
 type BaseNavItem = {
@@ -617,7 +618,7 @@ export function NavBar({
 					.map(({ label, href, onboardingId }) => ({
 						title: label,
 						href,
-						description: onboardingId
+						keywords: onboardingId
 							? SEARCH_KEYWORDS[onboardingId]
 							: undefined,
 					})),

@@ -58,6 +58,41 @@ const DISCOVERY: Record<FabricChatToolName, Discovery> = {
 		keywords:
 			"search workspace documents, RAG knowledge, document question, uploaded document chat",
 	},
+	fabric_list_categories: {
+		when: "To read a project's work item categories (such as Area), their values, value descriptions, AI instruction and auto-fill settings before discussing or changing them.",
+		keywords:
+			"work item categories, area values, category instruction, value descriptions, auto-fill categories",
+	},
+	fabric_update_category: {
+		when: "To save a category's AI instruction, value descriptions, auto-fill or allow-new-values setting after the person agreed on them in the conversation.",
+		how: "Read the current categories first with fabric_list_categories. Discuss the draft with the person, then save once; the person approves the save. A described value that does not exist is added.",
+		keywords:
+			"save category instruction, describe category values, enable auto-fill, area instruction",
+	},
+	fabric_resolve_category_value: {
+		when: "To check whether a name the person used is an existing value of a category before setting it.",
+		keywords: "match category value, area name, existing value",
+	},
+	fabric_set_feature_categories: {
+		when: "To set a work item's values for one category (such as Area) that the person chose or agreed to.",
+		how: "Read the categories first with fabric_list_categories and use their values; propose a value per item with a one-line reason, then set them. Pass the item's id as featureId.",
+		keywords:
+			"set area, assign category, tag work item, change area of item, fill missing area",
+	},
+	fabric_fill_feature_categories: {
+		when: "To let the AI choose one work item's category values by each category's instruction.",
+		keywords: "fill area with AI, auto-fill one item, categorize work item",
+	},
+	fabric_refill_categories: {
+		when: "To refill the categories of many or all existing work items with AI, such as after the categories or their instruction changed or where Area is missing.",
+		how: "It runs in the background and replaces only the AI's earlier values. Report it as started; fabric_get_category_refill tells its progress.",
+		keywords:
+			"refill categories, categorize backlog, area missing on items, recategorize all work items, bulk area",
+	},
+	fabric_get_category_refill: {
+		when: "To report the progress or result of the latest category refill.",
+		keywords: "refill progress, categorization status, area fill result",
+	},
 	fabric_list_project_pm_assigned_items: {
 		when: "To enumerate real directly assigned work-item IDs in the attached project's configured Azure DevOps target before reading their requirements or comments.",
 		how: "Use current connection identity or an actual member uniqueName; pass returned cursor with the same filters until complete. This does not traverse parents, children or iterations.",

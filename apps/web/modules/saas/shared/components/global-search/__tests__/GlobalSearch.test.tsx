@@ -7,7 +7,7 @@ import {
 	waitFor,
 	within,
 } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	GlobalSearchDialog,
 	GlobalSearchProvider,
@@ -30,7 +30,20 @@ const mocks = vi.hoisted(() => ({
 	logTime: vi.fn(),
 	recordVisit: vi.fn(),
 	organizationId: "org" as string | null,
+	/** Holds a navigation pending, as a slow destination page would. */
+	navigating: false,
 }));
+
+vi.mock("react", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("react")>();
+	return {
+		...actual,
+		useTransition: () => {
+			const [isPending, startTransition] = actual.useTransition();
+			return [isPending || mocks.navigating, startTransition] as const;
+		},
+	};
+});
 
 const projectSettings = {
 	sections: [{ id: "members", label: "Members", description: "Team access" }],
@@ -49,11 +62,15 @@ vi.mock("next/navigation", () => ({
 }));
 
 vi.mock("@saas/auth/hooks/use-session", () => ({
-	useSession: () => ({ user: { id: "user-1" } }),
+	useSession: () => ({ user: { id: "user-1", role: "user" } }),
 }));
 
 vi.mock("next-intl", () => ({
 	useTranslations: () => (key: string) => key,
+}));
+
+vi.mock("@saas/shared/components/FeatureFlagProvider", () => ({
+	useFeatureFlag: () => false,
 }));
 
 vi.mock("@saas/organizations/hooks/use-organization-context", () => ({
@@ -61,6 +78,7 @@ vi.mock("@saas/organizations/hooks/use-organization-context", () => ({
 		basePath: "/app/example",
 		organizationId: mocks.organizationId,
 		isResolvingOrganization: false,
+		isOrgContext: true,
 	}),
 }));
 
@@ -122,6 +140,54 @@ vi.mock("@shared/lib/orpc-query-utils", () => ({
 					queryFn: () => mocks.projectSettings(input),
 				}),
 			},
+			listSearchDestinations: {
+				queryOptions: ({ input, ...options }: { input: object }) => ({
+					...options,
+					queryKey: ["search-destinations", input],
+					queryFn: async () => ({
+						projects: [
+							{
+								id: "other",
+								name: "Other project",
+								tabs: [
+									"overview",
+									"stories",
+									"atlas",
+									"settings",
+								],
+								settingsSections: [
+									{
+										id: "project-management",
+										label: "Project Management",
+										description:
+											"PM tool, feature stages, work item types",
+										keywords:
+											"feature stages, categories, area",
+									},
+								],
+							},
+							{
+								id: "current",
+								name: "Current project",
+								tabs: [
+									"overview",
+									...(mocks.roadmapVisible
+										? ["stories"]
+										: []),
+									"settings",
+								],
+								settingsSections: [
+									{
+										id: "members",
+										label: "Members",
+										description: "Team access",
+									},
+								],
+							},
+						],
+					}),
+				}),
+			},
 		},
 	},
 }));
@@ -138,6 +204,7 @@ function renderSearch() {
 							href: "/app/example/projects",
 							description:
 								"roadmap tickets work items including #42",
+							keywords: "roadmap, tickets, work items",
 						},
 					]}
 					settings={[
@@ -317,6 +384,9 @@ describe("global search", () => {
 		const roadmap = await screen.findByRole("option", {
 			name: "roadmap Current project",
 		});
+		expect(
+			screen.queryByRole("group", { name: "outsideScopePages" }),
+		).toBeNull();
 		fireEvent.click(roadmap);
 		expect(mocks.globalSearch).not.toHaveBeenCalled();
 		expect(mocks.push).toHaveBeenCalledWith(
@@ -370,10 +440,48 @@ describe("global search", () => {
 		fireEvent.click(screen.getByRole("button", { name: "trigger" }));
 		const search = await screen.findByRole("combobox", { name: "input" });
 		fireEvent.change(search, { target: { value: "roadmap" } });
-		expect(await screen.findByText("empty")).toBeVisible();
+		expect(
+			await screen.findByRole("option", { name: "Roadmap Projects" }),
+		).toBeVisible();
+		expect(screen.getAllByRole("option")).toHaveLength(1);
 		expect(
 			screen.queryByRole("option", { name: "roadmap Current project" }),
 		).toBeNull();
+	});
+
+	it("lists Fabric pages after the project's own results while a scope applies", async () => {
+		mocks.projectSettings.mockResolvedValue({
+			...projectSettings,
+			sections: [
+				{
+					id: "members",
+					label: "Members",
+					description: "Team access to projects",
+				},
+			],
+		});
+		renderSearch();
+		fireEvent.click(screen.getByRole("button", { name: "trigger" }));
+		expect(await screen.findByText("scope")).toBeVisible();
+		const search = await screen.findByRole("combobox", { name: "input" });
+		fireEvent.change(search, { target: { value: "projects" } });
+		const projects = await screen.findByRole("option", {
+			name: "Projects",
+		});
+		expect(
+			within(
+				screen.getByRole("group", { name: "outsideScopePages" }),
+			).getByRole("option"),
+		).toBe(projects);
+		const projectMembers = screen.getByRole("option", {
+			name: /Members project.*Current project/,
+		});
+		expect(
+			projectMembers.compareDocumentPosition(projects) &
+				Node.DOCUMENT_POSITION_FOLLOWING,
+		).toBeTruthy();
+		fireEvent.click(projects);
+		expect(mocks.push).toHaveBeenCalledWith("/app/example/projects");
 	});
 
 	it("shows scoped pages only after project access loads", async () => {
@@ -417,14 +525,18 @@ describe("global search", () => {
 		fireEvent.change(search, { target: { value: "roadmap" } });
 		await waitFor(() => expect(mocks.globalSearch).toHaveBeenCalledOnce());
 		// Held back while loading, so it does not move when matches arrive.
-		expect(screen.queryByRole("option", { name: "Projects" })).toBeNull();
+		expect(
+			screen.queryByRole("option", { name: "Roadmap Projects" }),
+		).toBeNull();
 		await act(async () => {
 			request.resolve(matches);
 		});
 		await screen.findByRole("option", {
 			name: "Roadmap work item Current project",
 		});
-		const projects = screen.getByRole("option", { name: "Projects" });
+		const projects = screen.getByRole("option", {
+			name: "Roadmap Projects",
+		});
 		// Project groups come before the general navigation.
 		expect(screen.getAllByRole("option").at(-1)).toBe(projects);
 		fireEvent.click(projects);
@@ -494,9 +606,11 @@ describe("global search", () => {
 		await act(async () => {
 			request.resolve(exactMatches);
 		});
-		const [first, second] = await screen.findAllByRole("option");
+		const [first, second, third] = await screen.findAllByRole("option");
 		expect(first).toHaveTextContent("Current ticket");
 		expect(second).toHaveTextContent("Other ticket");
+		// Fabric pages follow the exact ticket matches.
+		expect(third).toHaveAccessibleName("Projects");
 		fireEvent.keyDown(search, { key: "ArrowDown" });
 		await waitFor(() =>
 			expect(second).toHaveAttribute("aria-selected", "true"),
@@ -558,6 +672,69 @@ describe("global search", () => {
 		);
 	});
 
+	it("finds any accessible project's page by project and page name", async () => {
+		mocks.pathname = "/app/example";
+		renderSearch();
+		fireEvent.click(screen.getByRole("button", { name: "trigger" }));
+		const search = await screen.findByRole("combobox", { name: "input" });
+		fireEvent.change(search, { target: { value: "other settings" } });
+		fireEvent.click(
+			await screen.findByRole("option", {
+				name: "Settings Other project",
+			}),
+		);
+		expect(mocks.push).toHaveBeenCalledWith(
+			"/app/example/projects/other?tab=settings",
+		);
+	});
+
+	it("finds a setting by what its section holds", async () => {
+		mocks.pathname = "/app/example";
+		renderSearch();
+		fireEvent.click(screen.getByRole("button", { name: "trigger" }));
+		const search = await screen.findByRole("combobox", { name: "input" });
+		fireEvent.change(search, { target: { value: "categories" } });
+		fireEvent.click(
+			await screen.findByRole("option", {
+				name: /^Categories Project Management · project · Other project$/,
+			}),
+		);
+		expect(mocks.push).toHaveBeenCalledWith(
+			"/app/example/projects/other?tab=settings&settingsTab=project-management&settingsAnchor=project-categories-settings",
+		);
+	});
+
+	it("lists every project's pages from outside a project and leaves out pages not offered", async () => {
+		mocks.pathname = "/app/example";
+		renderSearch();
+		fireEvent.click(screen.getByRole("button", { name: "trigger" }));
+		const search = await screen.findByRole("combobox", { name: "input" });
+		fireEvent.change(search, { target: { value: "overview" } });
+		expect(
+			await screen.findByRole("option", {
+				name: "Overview Other project",
+			}),
+		).toBeVisible();
+		expect(
+			screen.getByRole("option", { name: "Overview Current project" }),
+		).toBeVisible();
+		fireEvent.change(search, { target: { value: "atlas" } });
+		expect(await screen.findByText("empty")).toBeVisible();
+	});
+
+	it("finds a sidebar page's tab by what it holds, from the Get Started registry", async () => {
+		renderSearch();
+		fireEvent.click(screen.getByRole("button", { name: "trigger" }));
+		const search = await screen.findByRole("combobox", { name: "input" });
+		fireEvent.change(search, { target: { value: "mcp servers" } });
+		fireEvent.click(
+			await screen.findByRole("option", { name: /^MCP servers/ }),
+		);
+		expect(mocks.push).toHaveBeenCalledWith(
+			"/app/example/connections?tab=mcp",
+		);
+	});
+
 	it("reports no matches and restores focus when dismissed", async () => {
 		renderSearch();
 		const trigger = screen.getByRole("button", { name: "trigger" });
@@ -584,6 +761,56 @@ describe("global search", () => {
 		expect(mocks.push).toHaveBeenCalledWith(
 			"/app/example/projects/current?tab=settings&settingsTab=members",
 		);
+	});
+
+	describe("while something else may own the page", () => {
+		/** A stand-in for the app shell around `<main id="main-content">`. */
+		function appShell() {
+			const shell = document.createElement("div");
+			const main = document.createElement("main");
+			main.id = "main-content";
+			shell.append(main);
+			document.body.append(shell);
+			return shell;
+		}
+
+		it("stays closed on the shortcut while a coach-mark makes the app inert", () => {
+			// The onboarding tour's search step names this shortcut, and its
+			// spotlight inerts the app. Opening here would put the dialog under
+			// the tour's veil, where Escape closes the tour instead.
+			renderSearch();
+			const shell = appShell();
+			shell.inert = true;
+			try {
+				// `false`: the default was prevented, so the browser's own
+				// Ctrl+K does not fire either.
+				expect(
+					fireEvent.keyDown(window, { key: "k", ctrlKey: true }),
+				).toBe(false);
+				expect(
+					screen.queryByRole("combobox", { name: "input" }),
+				).not.toBeInTheDocument();
+			} finally {
+				shell.remove();
+			}
+		});
+
+		it("still opens when only an unrelated element is inert", async () => {
+			renderSearch();
+			const shell = appShell();
+			const unrelated = document.createElement("div");
+			unrelated.inert = true;
+			document.body.append(unrelated);
+			try {
+				fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+				expect(
+					await screen.findByRole("combobox", { name: "input" }),
+				).toBeInTheDocument();
+			} finally {
+				shell.remove();
+				unrelated.remove();
+			}
+		});
 	});
 
 	it("does not open a result for a number shortcut while closed", () => {
@@ -1002,7 +1229,7 @@ describe("global search", () => {
 			renderSearch();
 			const search = await openSearch();
 			fireEvent.change(search, { target: { value: "members" } });
-			await screen.findByRole("option", { name: /Members/ });
+			await screen.findAllByRole("option", { name: /Members/ });
 			expect(screen.getByText("resultCount")).toHaveClass("sr-only");
 		});
 	});
@@ -1225,6 +1452,86 @@ describe("global search", () => {
 			fireEvent.keyDown(search, { key: "Enter" });
 			expect(mocks.push).toHaveBeenCalledWith("/app/example/projects");
 			expect(mocks.openLauncher).not.toHaveBeenCalled();
+		});
+
+		it("is pinned to the bottom of the results list", async () => {
+			await typeQuery("Projects");
+			const genie = await screen.findByRole("option", {
+				name: /askGenie/,
+			});
+			expect(genie.closest("[cmdk-group]")).toHaveClass(
+				"sticky",
+				"bottom-0",
+			);
+		});
+	});
+
+	describe("opening a result", () => {
+		beforeEach(() => {
+			mocks.pathname = "/app/example";
+		});
+		afterEach(() => {
+			mocks.navigating = false;
+		});
+
+		async function chooseProjects() {
+			renderSearch();
+			fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+			const search = await screen.findByRole("combobox", {
+				name: "input",
+			});
+			fireEvent.change(search, { target: { value: "Projects" } });
+			const result = await screen.findByRole("option", {
+				name: "Projects",
+			});
+			fireEvent.click(result);
+			return { search, result };
+		}
+
+		it("keeps search open with a spinner on the chosen row until the page renders", async () => {
+			mocks.navigating = true;
+			const { search, result } = await chooseProjects();
+			expect(mocks.push).toHaveBeenCalledWith("/app/example/projects");
+			expect(search).toBeInTheDocument();
+			expect(
+				within(result).getByTestId("search-pending"),
+			).toBeInTheDocument();
+			expect(screen.getByText("opening")).toBeInTheDocument();
+			// Overrides the inline pointer-events: auto Radix puts on the dialog.
+			expect(screen.getByRole("dialog")).toHaveClass(
+				"pointer-events-none!",
+			);
+		});
+
+		it("ignores keys other than Escape while the page opens", async () => {
+			mocks.navigating = true;
+			const { search } = await chooseProjects();
+			fireEvent.keyDown(search, { key: "Enter" });
+			fireEvent.keyDown(search, { key: "1", ctrlKey: true });
+			fireEvent.keyDown(search, { key: "0", ctrlKey: true });
+			expect(fireEvent.keyDown(search, { key: "m" })).toBe(false);
+			expect(mocks.push).toHaveBeenCalledTimes(1);
+			expect(mocks.openLauncher).not.toHaveBeenCalled();
+			fireEvent.keyDown(search, { key: "Escape" });
+			await waitFor(() =>
+				expect(screen.queryByRole("combobox")).not.toBeInTheDocument(),
+			);
+		});
+
+		it("keeps the spinner up when the user clicks again while the page opens", async () => {
+			mocks.navigating = true;
+			const { search } = await chooseProjects();
+			fireEvent.pointerDown(document.body);
+			expect(search).toBeInTheDocument();
+			expect(screen.getByTestId("search-pending")).toBeInTheDocument();
+		});
+
+		it("closes once the page has rendered", async () => {
+			await chooseProjects();
+			expect(mocks.push).toHaveBeenCalledWith("/app/example/projects");
+			await waitFor(() =>
+				expect(screen.queryByRole("combobox")).not.toBeInTheDocument(),
+			);
 		});
 	});
 });

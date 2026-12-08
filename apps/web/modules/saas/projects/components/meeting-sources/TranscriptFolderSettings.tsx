@@ -6,6 +6,9 @@
  * actions. Shown in the meeting settings card, which Settings → Knowledge,
  * the Meeting Digest and the Context tab all open, so the folders are managed
  * from the same place everywhere.
+ *
+ * Each folder also has a switch for its MP4 recordings (Fizzy #3634), which
+ * are transcribed with the organization's AI provider when it is on.
  */
 
 import { useConfirmationAlert } from "@saas/shared/components/ConfirmationAlertProvider";
@@ -13,7 +16,9 @@ import { orpcClient } from "@shared/lib/orpc-client";
 import { orpc } from "@shared/lib/orpc-query-utils";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@ui/components/button";
+import { Label } from "@ui/components/label";
 import { Progress } from "@ui/components/progress";
+import { Switch } from "@ui/components/switch";
 import { formatDistanceToNow } from "date-fns";
 import {
 	AlertTriangleIcon,
@@ -42,6 +47,8 @@ export interface TranscriptFolderRow {
 	lastSyncAt: string | Date | null;
 	lastSyncError: string | null;
 	discoveryComplete: boolean;
+	/** Whether this folder's MP4 recordings are transcribed. */
+	transcribeRecordings: boolean;
 	counts: {
 		discovered: number;
 		imported: number;
@@ -50,6 +57,8 @@ export interface TranscriptFolderRow {
 		/** The failed files a reconnect tries again. */
 		uncopied: number;
 		inProgress: number;
+		/** The folder's MP4 recordings, whatever became of them. */
+		recordings: number;
 	};
 	problems: Array<{ name: string; status: string; reason: string | null }>;
 }
@@ -101,17 +110,34 @@ export function describeFolderCounts(folder: TranscriptFolderRow): string {
 	].join(" · ");
 }
 
+/** How many recordings will be transcribed; nothing when none will be. */
+export function describeRecordings(folder: TranscriptFolderRow): string | null {
+	const { recordings } = folder.counts;
+	if (!folder.transcribeRecordings || recordings === 0) {
+		return null;
+	}
+	return `${recordings === 1 ? "1 recording" : `${recordings} recordings`} found. Transcripts will be generated from these MP4 files.`;
+}
+
 function FolderRow({
 	folder,
 	canEdit,
 	onReconnect,
 	onDisconnect,
+	onSetRecordings,
 }: {
 	folder: TranscriptFolderRow;
 	canEdit: boolean;
 	onReconnect: (folder: TranscriptFolderRow) => void;
 	onDisconnect: (folder: TranscriptFolderRow) => void;
+	onSetRecordings: (
+		folder: TranscriptFolderRow,
+		enabled: boolean,
+	) => Promise<void>;
 }) {
+	const [savingRecordings, setSavingRecordings] = useState(false);
+	const recordingsLine = describeRecordings(folder);
+	const recordingsSwitchId = `transcribe-recordings-${folder.id}`;
 	const { discovered, imported, skipped, failed, uncopied } = folder.counts;
 	const settled = imported + skipped + failed;
 	const empty = folder.discoveryComplete && discovered === 0;
@@ -196,6 +222,33 @@ function FolderRow({
 				</div>
 			)}
 
+			{recordingsLine && (
+				<p className="text-muted-foreground text-sm">
+					{recordingsLine}
+				</p>
+			)}
+
+			{canEdit && (
+				<div className="flex items-center gap-2">
+					<Switch
+						id={recordingsSwitchId}
+						checked={folder.transcribeRecordings}
+						disabled={savingRecordings}
+						onCheckedChange={async (enabled) => {
+							setSavingRecordings(true);
+							try {
+								await onSetRecordings(folder, enabled);
+							} finally {
+								setSavingRecordings(false);
+							}
+						}}
+					/>
+					<Label htmlFor={recordingsSwitchId} className="font-normal">
+						Transcribe MP4 recordings
+					</Label>
+				</div>
+			)}
+
 			{folder.problems.length > 0 && (
 				<ul className="space-y-0.5 text-muted-foreground text-xs">
 					{folder.problems.map((problem) => (
@@ -210,8 +263,8 @@ function FolderRow({
 				<div className="flex flex-wrap items-center justify-between gap-2 text-sm">
 					<p className="min-w-0 grow">
 						{uncopied === 1
-							? "1 file could not be copied. Reconnect to read this folder as you and try it again."
-							: `${uncopied} files could not be copied. Reconnect to read this folder as you and try them again.`}
+							? "1 file could not be imported. Reconnect to read this folder as you and try it again."
+							: `${uncopied} files could not be imported. Reconnect to read this folder as you and try them again.`}
 					</p>
 					<Button
 						variant="outline"
@@ -282,6 +335,27 @@ export function TranscriptFolderSettings({
 		await refresh();
 	};
 
+	const setRecordings = async (
+		folder: TranscriptFolderRow,
+		enabled: boolean,
+	) => {
+		try {
+			await orpcClient.projects.meetingTranscriptSync.setFolderRecordings(
+				{
+					projectId,
+					organizationId,
+					folderId: folder.id,
+					enabled,
+				},
+			);
+		} catch {
+			toast.error(
+				`Recording transcription could not be changed for ${folder.name}.`,
+			);
+		}
+		await refresh();
+	};
+
 	const disconnect = (folder: TranscriptFolderRow) =>
 		confirm({
 			title: `Disconnect ${folder.name}?`,
@@ -342,6 +416,7 @@ export function TranscriptFolderSettings({
 							canEdit={canEdit}
 							onReconnect={reconnect}
 							onDisconnect={disconnect}
+							onSetRecordings={setRecordings}
 						/>
 					))}
 				</ul>

@@ -184,6 +184,46 @@ describe("reindexRepoIntegrationProcedure — incremental", () => {
 		});
 	});
 
+	it("compares a Bitbucket repository with its account email beside the token", async () => {
+		mockGetProjectRepoIntegration.mockResolvedValue(
+			makeIntegration({
+				provider: "BITBUCKET",
+				repositoryOwner: "example-ws",
+				repositoryUrl: "https://bitbucket.org/example-ws/widgets",
+			}),
+		);
+		mockResolveFreshRepoToken.mockResolvedValue({
+			token: "bb-token",
+			username: "dev@example.com",
+			authMethod: "PAT",
+			provider: "BITBUCKET",
+		});
+		const handler = await loadHandler();
+		const result = await handler({
+			input: {
+				projectId: "p1",
+				integrationId: "int-1",
+				mode: "incremental",
+			},
+			context: baseContext,
+		});
+
+		expect(mockCompare).toHaveBeenCalledWith(
+			expect.objectContaining({
+				token: "bb-token",
+				email: "dev@example.com",
+				repo: expect.objectContaining({ provider: "BITBUCKET" }),
+			}),
+		);
+		expect(mockStartCodeIndexing).toHaveBeenCalledWith(
+			expect.objectContaining({
+				incremental: true,
+				changedFiles: ["src/a.ts", "src/b.ts"],
+			}),
+		);
+		expect(result.started).toBe(1);
+	});
+
 	it("starts NO run and reports upToDate when there are no new commits", async () => {
 		mockCompare.mockResolvedValue({
 			status: "identical",

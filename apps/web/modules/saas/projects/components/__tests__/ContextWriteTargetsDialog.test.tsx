@@ -734,6 +734,7 @@ describe("refusals", () => {
 		"TOO_MANY_TARGETS",
 		"DIRECT_PUSH_REQUIRES_ADMIN",
 		"NOT_CONFIGURED",
+		"PROVIDER_UNSUPPORTED",
 	];
 
 	it.each(CODES)(

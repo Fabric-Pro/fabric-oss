@@ -16,6 +16,7 @@ export {
 	getIntegrationTypes,
 	getKnowledgeIntegrationTypes,
 	getToolIntegrationTypes,
+	getVisibleActions,
 	hasIntegration,
 } from "./registry";
 // Re-export types

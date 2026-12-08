@@ -34,6 +34,7 @@ import {
 } from "@repo/temporal";
 import { decryptApiKey, encryptApiKey } from "@repo/utils";
 import { z } from "zod";
+import { recordAuditFromRequest } from "../../../lib/audit";
 import {
 	authorizeInputOrganization,
 	Permissions,
@@ -1515,6 +1516,26 @@ export const genericOAuthProcedures = {
 					},
 				});
 			}
+
+			// The app row decides which OAuth client every member's connection
+			// uses, so record who replaced it. Provider and scope only: never the
+			// client id, the secret or the ciphertext.
+			recordAuditFromRequest(context, {
+				action: organizationId
+					? "org.integration.config_updated"
+					: "account.integration.config_updated",
+				category: organizationId ? "org" : "account",
+				organizationId: organizationId ?? null,
+				resource: {
+					type: "integration",
+					id: appConfigName,
+					name: provider.name,
+				},
+				metadata: {
+					provider: input.provider,
+					scope: organizationId ? "organization" : "personal",
+				},
+			});
 
 			return {
 				success: true,

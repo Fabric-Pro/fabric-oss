@@ -84,6 +84,10 @@ export interface FabricProject {
 	userId: string;
 	organizationId: string | null;
 	repositoryUrl: string | null;
+	/** Pre-investigation runs automatically from this need score. Set by update. */
+	preInvestigateThreshold?: number;
+	/** Pre-investigation runs automatically (false: only on request). Set by update. */
+	preInvestigateAuto?: boolean;
 	createdAt: string;
 	updatedAt: string;
 }
@@ -141,6 +145,144 @@ export interface FabricDocument extends FabricDocumentSummary {
 
 // ---- Features ----
 export type FabricWorkItemKind = "FEATURE" | "BUG" | "INITIATIVE";
+
+/** One value of a work item category, such as the "Payments" area. */
+export interface FabricCategoryValue {
+	id: string;
+	slug: string;
+	name: string;
+	/** Other spellings that resolve to this value. */
+	aliases: string[];
+	/** What belongs to this value; the AI classifier chooses by it. */
+	description?: string | null;
+	/** Open work items that carry the value (present on list results). */
+	usageCount?: number;
+	/** Of those, items whose value the AI classifier set. */
+	aiUsageCount?: number;
+}
+
+/** A project's work item category; `area` is built in. */
+export interface FabricCategory {
+	id: string;
+	key: string;
+	name: string;
+	isSystem: boolean;
+	/** How the AI classifier chooses this category's values. */
+	instruction?: string | null;
+	/** Fabric fills the category on items nobody has set (after a PM pull). */
+	autoFill?: boolean;
+	/** The classifier may add a value the catalog lacks. */
+	allowNewValues?: boolean;
+	values: FabricCategoryValue[];
+}
+
+/** A category value given by id, or by a name that resolves against the catalog. */
+export type FabricCategoryValueRef = { id: string } | { name: string };
+
+/** Changes to how a category is filled. Omitted fields stay as they are. */
+export interface FabricCategorySettingsUpdate {
+	instruction?: string | null;
+	autoFill?: boolean;
+	allowNewValues?: boolean;
+	/** Describe values by name; a name the catalog lacks is added. */
+	valueDescriptions?: { name: string; description: string | null }[];
+}
+
+/** One work item category the AI classifier looked at. */
+export interface FabricCategoryFillResult {
+	storyId: string;
+	categoryKey: string;
+	values: string[];
+	/** A person set this category on the item, so it was left alone. */
+	skipped: boolean;
+}
+
+/** A project's latest AI refill of its work items' categories. */
+export interface FabricCategoryRefillJob {
+	status: "RUNNING" | "COMPLETED" | "FAILED";
+	/** Items the refill covers; null until it has listed them. */
+	itemsTotal: number | null;
+	itemsProcessed: number;
+	/** Category values the AI set or replaced. */
+	valuesAssigned: number;
+	/** Why it stopped, when it failed. */
+	error: string | null;
+	startedAt: string;
+	completedAt: string | null;
+}
+
+/** A place in the code or the project an investigation cites. */
+export interface FabricInvestigationEvidence {
+	/** "code", "living_memory", "work_item", "decision" or "document". */
+	source: string;
+	/** Repository path, work item identifier or document title. */
+	ref: string;
+	/** Line range such as "120-134", for code. */
+	lines?: string;
+	/** What the place is, in words, so it can be found after lines move. */
+	describes?: string;
+	quote?: string;
+}
+
+/** The investigation of one item of a pending proposal. */
+export interface FabricChangeInvestigation {
+	ref: { index: number; title?: string };
+	summary: string;
+	/** For a reported bug. */
+	verdict?:
+		| "confirmed_bug"
+		| "works_as_designed"
+		| "rule_conflict"
+		| "already_fixed"
+		| "duplicate"
+		| "cannot_tell";
+	answers: {
+		question: string;
+		answer: string;
+		evidence: FabricInvestigationEvidence[];
+	}[];
+	affected: {
+		ref: string;
+		lines?: string;
+		describes?: string;
+		problem: string;
+		current?: string;
+		proposed?: string;
+	}[];
+	conflicts: { first: string; second: string }[];
+	blockers: string[];
+	openQuestions: { question: string; askWhom?: string }[];
+	/** What the work item should ask for, given the findings. */
+	proposedAction?: string;
+}
+
+/**
+ * The investigation of a pending proposal against the project's code and
+ * context. File and line references are valid for the commits in
+ * `snapshots`.
+ */
+export interface FabricProposalInvestigation {
+	status: "running" | "done" | "failed";
+	checkedAt: string;
+	snapshots: { repository: string; branch?: string; commitSha: string }[];
+	changes: FabricChangeInvestigation[];
+	/** How much each item needs a pre-investigation (0-100), with the reason. */
+	assessments?: {
+		ref: { index: number; title?: string };
+		score: number;
+		reason: string;
+		questions: string[];
+	}[];
+	/** The project's automatic-run threshold when the run happened. */
+	threshold?: number;
+	error?: string;
+}
+
+/** A suggested category instruction; nothing is saved until you update. */
+export interface FabricCategoryInstructionSuggestion {
+	instruction: string;
+	values: { name: string; description: string; isNew: boolean }[];
+}
 
 export interface FabricFeature {
 	id: string;
@@ -368,6 +510,32 @@ export interface FabricFrame {
 	organizationId: string | null;
 	createdAt: string;
 	updatedAt: string;
+}
+
+// ---- Prototypes ----
+export type FabricPrototypeRunStatus =
+	| "PENDING"
+	| "RUNNING"
+	| "SUCCEEDED"
+	| "FAILED"
+	| "CANCELLED";
+
+export interface FabricPrototypeRunStart {
+	runId: string;
+	status: "PENDING" | "RUNNING";
+}
+
+export interface FabricPrototypeRun {
+	id: string;
+	storyId: string;
+	status: FabricPrototypeRunStatus;
+	error: string | null;
+	/** The generated page, once the run succeeded and the caller may open it. */
+	frameId: string | null;
+	styleSource: string | null;
+	styleReason: string | null;
+	startedAt: string;
+	completedAt: string | null;
 }
 
 // ---- Workspaces ----

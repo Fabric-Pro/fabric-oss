@@ -456,10 +456,14 @@ export default async function proxy(incoming: NextRequest) {
 		const search = new URLSearchParams(req.nextUrl.search);
 		search.delete("_rsc");
 		const query = search.toString();
+		const isSharedFrameEmbed = SHARED_FRAME_EMBED_PATH.test(pathname);
 		const res = forward(req, {
 			[RETURN_TO_HEADER]: query ? `${pathname}?${query}` : pathname,
+			// Framed by the shared page around it: without the flag the consent
+			// banner and analytics render a second time inside the frame.
+			...(isSharedFrameEmbed && { [EMBED_FLAG_HEADER]: "1" }),
 		});
-		if (SHARED_FRAME_EMBED_PATH.test(pathname)) {
+		if (isSharedFrameEmbed) {
 			res.headers.set("Content-Security-Policy", FRAME_EMBED_PARENT_CSP);
 		}
 		return res;

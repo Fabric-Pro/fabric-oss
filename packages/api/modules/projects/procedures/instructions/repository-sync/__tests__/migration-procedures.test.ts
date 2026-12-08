@@ -669,6 +669,20 @@ describe("migrate: what it refuses, writing nothing", () => {
 		nothingWritten();
 	});
 
+	it("refuses a Bitbucket repository before reading its credential", async () => {
+		m.getProjectRepoIntegration.mockResolvedValue({
+			...integration,
+			provider: "BITBUCKET",
+		});
+
+		await expect(callMigrate()).rejects.toMatchObject({
+			code: "BAD_REQUEST",
+			data: { code: "PROVIDER_UNSUPPORTED" },
+		});
+		expect(m.resolveFreshRepoTokenForRow).not.toHaveBeenCalled();
+		nothingWritten();
+	});
+
 	it("goes on when the provider has no listing: the branch machinery's per-path rule still refuses an overwrite", async () => {
 		m.getProjectRepoIntegration.mockResolvedValue({
 			...integration,

@@ -1,10 +1,10 @@
-import { getAIModelWithMetadata } from "@repo/ai";
+import { type AiFeatureKey, getAIModelWithMetadata } from "@repo/ai";
 import { findAiUsageLimitError } from "@repo/ai/lib/find-usage-limit-error";
 import { computeMaxOutputTokenBudget } from "@repo/ai/lib/output-token-budget";
 import type { FrameBlock } from "@repo/database";
 import { logger } from "@repo/logs";
 import { rethrowIfDispatchStopped } from "@repo/utils/dispatch-guard";
-import { Context, heartbeat } from "@temporalio/activity";
+import { ApplicationFailure, Context, heartbeat } from "@temporalio/activity";
 import { streamText } from "ai";
 import type { FrameGenerationSpec, FrameOutputFormat } from "./frame-args";
 
@@ -113,13 +113,7 @@ function parseSlideCount(description: string): number {
 	return 5;
 }
 
-/**
- * Streams text from the configured COMPLEX model with activity heartbeats and a
- * hard abort timeout. Honors workflow cancellation via the activity's
- * cancellationSignal — without it, workflow cancel would not abort the in-flight
- * LLM call and the activity would consume the full startToCloseTimeout slot.
- */
-async function streamCompleteText(input: {
+interface StreamCompletionInput {
 	userId: string;
 	organizationId?: string;
 	/** Usage attribution only: the chat the frame is generated for. */
@@ -127,14 +121,42 @@ async function streamCompleteText(input: {
 	systemPrompt: string;
 	userPrompt: string;
 	heartbeatPhase: string;
-}): Promise<string> {
+	taskType?: "COMPLEX" | "SIMPLE";
+	featureKey?: AiFeatureKey;
+	projectId?: string;
+	promptVersionId?: string;
+	abortAfterMs?: number;
+}
+
+interface StreamCompletion {
+	text: string;
+	/** Null when the provider never reported one (a failed stream). */
+	finishReason: string | null;
+	/** A non-limit error the stream reported instead of throwing it. */
+	streamError: unknown;
+}
+
+/**
+ * Streams text from the configured COMPLEX model with activity heartbeats and a
+ * hard abort timeout. Honors workflow cancellation via the activity's
+ * cancellationSignal — without it, workflow cancel would not abort the in-flight
+ * LLM call and the activity would consume the full startToCloseTimeout slot.
+ */
+async function streamCompletion(
+	input: StreamCompletionInput,
+): Promise<StreamCompletion> {
 	const { model, metadata } = await getAIModelWithMetadata(
-		{ taskType: "COMPLEX" },
+		{ taskType: input.taskType ?? "COMPLEX" },
 		{
 			userId: input.userId,
 			organizationId: input.organizationId,
 			...(input.conversationId
 				? { conversationId: input.conversationId }
+				: {}),
+			...(input.featureKey ? { featureKey: input.featureKey } : {}),
+			...(input.projectId ? { projectId: input.projectId } : {}),
+			...(input.promptVersionId
+				? { promptVersionId: input.promptVersionId }
 				: {}),
 		},
 	);
@@ -145,13 +167,16 @@ async function streamCompleteText(input: {
 	});
 
 	const cancellationSignal = getActivityCancellationSignal();
-	const timeoutSignal = AbortSignal.timeout(FRAME_LLM_ABORT_MS);
+	const timeoutSignal = AbortSignal.timeout(
+		input.abortAfterMs ?? FRAME_LLM_ABORT_MS,
+	);
 	const abortSignal = cancellationSignal
 		? AbortSignal.any([cancellationSignal, timeoutSignal])
 		: timeoutSignal;
 
 	let accumulated = "";
 	let limitError: ReturnType<typeof findAiUsageLimitError>;
+	let streamError: unknown;
 	let lastHeartbeatAt = 0;
 	const result = streamText({
 		model,
@@ -161,6 +186,7 @@ async function streamCompleteText(input: {
 			if (refusal) {
 				limitError ??= refusal;
 			} else {
+				streamError ??= error;
 				logger.error("Frame generation stream failed", { error });
 			}
 		},
@@ -192,7 +218,16 @@ async function streamCompleteText(input: {
 	if (limitError) {
 		throw limitError;
 	}
-	return accumulated;
+	const finishReason = await Promise.resolve(result.finishReason).catch(
+		() => null,
+	);
+	return { text: accumulated, finishReason, streamError };
+}
+
+async function streamCompleteText(
+	input: StreamCompletionInput,
+): Promise<string> {
+	return (await streamCompletion(input)).text;
 }
 
 /**
@@ -413,4 +448,131 @@ export async function generateFrameBlocks(input: {
 			kind: spec.kind,
 		}),
 	];
+}
+
+/**
+ * One prototype generation call (Fizzy #2611): the spec draft or the page.
+ *
+ * Unlike `generateFrameBlock` there is no placeholder fallback. A prototype
+ * that failed to generate must fail its run, not save a stand-in page that
+ * reads as the feature. The abort budget sits under the activity's
+ * `startToCloseTimeout`, since a multi-screen page can stream for longer than
+ * the four minutes a frame block gets.
+ */
+export interface PrototypeGenerationCall {
+	userId: string;
+	organizationId: string;
+	projectId: string;
+	systemPrompt: string;
+	userPrompt: string;
+	promptVersionId?: string;
+}
+
+const PROTOTYPE_SPEC_ABORT_MS = 180_000;
+const PROTOTYPE_HTML_ABORT_MS = 540_000;
+const PROTOTYPE_KEEPALIVE_MS = 15_000;
+
+/**
+ * `streamCompleteText` heartbeats only as text arrives, and a reasoning model
+ * or a queued request can send nothing for longer than the activity's
+ * heartbeat timeout. The keepalive covers that silence for the prototype
+ * calls without changing how the other frame callers behave.
+ */
+async function withHeartbeatKeepalive<T>(
+	phase: string,
+	call: () => Promise<T>,
+): Promise<T> {
+	const keepalive = setInterval(
+		() => safeHeartbeat({ phase: `${phase}.waiting` }),
+		PROTOTYPE_KEEPALIVE_MS,
+	);
+	try {
+		return await call();
+	} finally {
+		clearInterval(keepalive);
+	}
+}
+
+function stripCodeFence(text: string): string {
+	return text
+		.trim()
+		.replace(/^```(?:html|markdown|md)?\n?/, "")
+		.replace(/\n?```$/, "")
+		.trim();
+}
+
+export const PROTOTYPE_GENERATION_FAILED_TYPE =
+	"PrototypeGenerationFailedError";
+export const PROTOTYPE_GENERATION_EMPTY_TYPE = "PrototypeGenerationEmptyError";
+
+export interface PrototypeGenerationOutput {
+	text: string;
+	/** The model hit its output limit: the text ends mid-document. */
+	truncated: boolean;
+}
+
+/**
+ * The prototype calls are strict where the frame calls are lenient: a stream
+ * that errored or was aborted fails the run with a typed, non-retryable
+ * failure instead of returning whatever arrived, and a cut-off reply is
+ * reported so the caller can treat it as a problem rather than save it.
+ */
+async function prototypeCompletion(
+	phase: string,
+	input: StreamCompletionInput,
+): Promise<PrototypeGenerationOutput> {
+	let completion: StreamCompletion;
+	try {
+		completion = await withHeartbeatKeepalive(phase, () =>
+			streamCompletion(input),
+		);
+	} catch (error) {
+		if (
+			findAiUsageLimitError(error) ||
+			getActivityCancellationSignal()?.aborted
+		) {
+			throw error;
+		}
+		throw ApplicationFailure.nonRetryable(
+			`The ${phase} stream failed`,
+			PROTOTYPE_GENERATION_FAILED_TYPE,
+		);
+	}
+	if (completion.streamError || completion.finishReason === "error") {
+		throw ApplicationFailure.nonRetryable(
+			`The ${phase} stream reported an error`,
+			PROTOTYPE_GENERATION_FAILED_TYPE,
+		);
+	}
+	const text = stripCodeFence(completion.text);
+	if (!text) {
+		throw ApplicationFailure.nonRetryable(
+			`The ${phase} stream returned nothing`,
+			PROTOTYPE_GENERATION_EMPTY_TYPE,
+		);
+	}
+	return { text, truncated: completion.finishReason === "length" };
+}
+
+export async function generatePrototypeSpec(
+	input: PrototypeGenerationCall,
+): Promise<PrototypeGenerationOutput> {
+	return await prototypeCompletion("prototype.spec", {
+		...input,
+		heartbeatPhase: "prototype.spec",
+		taskType: "SIMPLE",
+		featureKey: "prototype",
+		abortAfterMs: PROTOTYPE_SPEC_ABORT_MS,
+	});
+}
+
+export async function generatePrototypeHtml(
+	input: PrototypeGenerationCall,
+): Promise<PrototypeGenerationOutput> {
+	return await prototypeCompletion("prototype.html", {
+		...input,
+		heartbeatPhase: "prototype.html",
+		featureKey: "prototype",
+		abortAfterMs: PROTOTYPE_HTML_ABORT_MS,
+	});
 }

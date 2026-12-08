@@ -92,6 +92,8 @@ export type ContextWriteTargetSync = Pick<
 /** What `decide` is handed, read under the sync's lock. */
 export interface ContextWriteTargetState {
 	sync: ContextWriteTargetSync;
+	/** The provider of the repository the sync reads. */
+	provider: string | null;
 	/** Every OTHER target of the sync: all of them, when one is being created. */
 	siblings: ContextWriteTargetView[];
 	/**
@@ -166,7 +168,7 @@ async function loadState(
 	target: ContextWriteTargetView | null;
 	state: ContextWriteTargetState;
 }> {
-	const [targets, instructionSyncs] = await Promise.all([
+	const [targets, instructionSyncs, integration] = await Promise.all([
 		tx.projectContextWriteTarget.findMany({
 			where: { syncId: sync.id },
 			orderBy: { folder: "asc" },
@@ -179,11 +181,16 @@ async function loadState(
 			},
 			select: { rootPath: true },
 		}),
+		tx.projectRepositoryIntegration.findUnique({
+			where: { id: sync.repositoryIntegrationId },
+			select: { provider: true },
+		}),
 	]);
 	return {
 		target: targets.find((target) => target.id === targetId) ?? null,
 		state: {
 			sync,
+			provider: integration?.provider ?? null,
 			siblings: targets.filter((target) => target.id !== targetId),
 			instructionRoots: instructionSyncs.map((row) => row.rootPath),
 		},

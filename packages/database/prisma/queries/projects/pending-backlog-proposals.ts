@@ -289,6 +289,18 @@ export async function listPendingBacklogProposalSearchText(
 	});
 }
 
+/**
+ * Store a proposal investigation under `sourceMetadata.investigation` in one
+ * statement, so a concurrent write of another metadata key is never lost.
+ */
+export async function setPendingBacklogProposalInvestigation(
+	proposalId: string,
+	investigation: Prisma.InputJsonValue,
+): Promise<void> {
+	const json = JSON.stringify(investigation);
+	await db.$executeRaw`UPDATE "pending_backlog_proposal" SET "sourceMetadata" = jsonb_set(COALESCE("sourceMetadata", '{}'::jsonb), '{investigation}', ${json}::jsonb, true) WHERE "id" = ${proposalId}`;
+}
+
 export async function getPendingBacklogProposal(proposalId: string) {
 	return await db.pendingBacklogProposal.findUnique({
 		where: { id: proposalId },

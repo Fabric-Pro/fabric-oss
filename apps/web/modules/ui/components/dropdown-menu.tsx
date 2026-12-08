@@ -25,7 +25,7 @@ const DropdownMenuSubTrigger = ({
 }) => (
 	<DropdownMenuPrimitive.SubTrigger
 		className={cn(
-			"flex cursor-default select-none items-center rounded-sm px-2.5 py-1.5 text-sm transition-colors duration-150 focus:outline-hidden focus:bg-accent focus:text-accent-foreground data-[state=open]:bg-accent",
+			"flex cursor-default select-none items-center gap-2 rounded-sm px-2.5 py-1.5 text-sm transition-colors duration-150 focus:outline-hidden focus:bg-accent focus:text-accent-foreground data-[state=open]:bg-accent",
 			inset ? "pl-8" : "",
 			className,
 		)}

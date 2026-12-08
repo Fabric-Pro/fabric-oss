@@ -37,7 +37,7 @@ import { PROJECT_TYPES } from "../../lib/project-constants";
 import { ContextUploaderDialog } from "../ContextUploaderDialog";
 import { ContextPendingItemsList } from "./ContextPendingItemsList";
 // `WizardIntegrationsSection` renders the "Code Repository" section as a plain
-// section (GitHub + GitLab + Azure DevOps provider cards). `AzureDevOpsRepo`
+// section (GitHub + GitLab + Azure DevOps + Bitbucket provider cards). `AzureDevOpsRepo`
 // flows through `onAzureDevOpsReposChange` so the wizard captures the PAT into
 // transient state and connects repos post-create.
 import { EngagementProfilePicker } from "./EngagementProfilePicker";
@@ -48,6 +48,7 @@ import {
 	type GitHubRepo,
 	type GitLabProject,
 	type NotionPageSelection,
+	type SelectedBitbucketRepo,
 	type TeamsChatSelection,
 	WizardIntegrationsSection,
 } from "./WizardIntegrationsSection";
@@ -83,6 +84,8 @@ type ProjectFormData = {
 	selectedGitHubRepos: GitHubRepo[];
 	selectedGitLabRepos: GitLabProject[];
 	selectedAzureDevOpsRepos: AzureDevOpsRepo[];
+	/** Connected by the picker (with a draft) or by the wizard after create. */
+	selectedBitbucketRepos?: SelectedBitbucketRepo[];
 	/**
 	 * @deprecated post-2026-05-23 wizard refactor — see `selectedTeamsChats`
 	 * above. Retained for back-compat with persisted `wizardState` blobs.
@@ -816,6 +819,14 @@ export function BasicInfoStep({
 								formData.selectedAzureDevOpsRepos
 							}
 							onAzureDevOpsReposChange={onAzureDevOpsReposChange}
+							selectedBitbucketRepos={
+								formData.selectedBitbucketRepos
+							}
+							onBitbucketReposChange={(repos) =>
+								updateFormData({
+									selectedBitbucketRepos: repos,
+								})
+							}
 						/>
 					</div>
 				</div>

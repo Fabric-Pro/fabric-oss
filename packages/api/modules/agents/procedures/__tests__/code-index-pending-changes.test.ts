@@ -187,6 +187,38 @@ describe("getCodeIndexPendingChanges — reports the diff (all providers)", () =
 		});
 	});
 
+	it("compares a Bitbucket repository with its account email beside the token", async () => {
+		mockFindFirst.mockResolvedValue({
+			provider: "BITBUCKET",
+			repositoryOwner: "example-ws",
+			repositoryName: "widgets",
+			repositoryUrl: "https://bitbucket.org/example-ws/widgets",
+			azureOrganization: null,
+		});
+		mockResolveFreshRepoToken.mockResolvedValue({
+			token: "bb-token",
+			username: "dev@example.com",
+			authMethod: "PAT",
+			provider: "BITBUCKET",
+		});
+		const handler = await loadHandler();
+		const result = await handler({ input, context });
+
+		expect(mockCompare).toHaveBeenCalledWith(
+			expect.objectContaining({
+				token: "bb-token",
+				email: "dev@example.com",
+				repo: expect.objectContaining({ provider: "BITBUCKET" }),
+			}),
+		);
+		expect(result).toEqual({
+			upToDate: false,
+			behindByCommits: 2,
+			changedFiles: 2,
+			aheadCommitSha: "head-sha",
+		});
+	});
+
 	it("reports up to date when the branch has no new commits", async () => {
 		mockFindFirst.mockResolvedValue({
 			provider: "AZURE_DEVOPS",

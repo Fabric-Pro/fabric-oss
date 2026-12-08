@@ -54,6 +54,7 @@ import {
 	PROJECT_EMBEDDING_TASK_QUEUE,
 	PROJECT_OPERATIONS_ACTIVITY_TASK_QUEUE,
 	PROPOSAL_EXPORT_TASK_QUEUE,
+	TRANSCRIPT_RECORDINGS_ACTIVITY_TASK_QUEUE,
 	URL_SOURCE_SCRAPER_ACTIVITY_TASK_QUEUE,
 } from "./task-queues";
 import {
@@ -176,6 +177,15 @@ export const ACTIVITY_SLOTS = {
 	// fill the container's memory. Through the half-the-slots rule this adds
 	// one connection.
 	proposalExport: 2,
+	// MP4 meeting recordings from transcript folders (Fizzy #3634). Each slot
+	// holds one recording for as long as it takes to read and transcribe, up
+	// to an hour and a half for three hours of meeting, almost all of it
+	// waiting on the download and the provider; ffmpeg runs as a child
+	// process. Two lets a second project's recording start while the first
+	// runs without letting a folder backfill fill the worker. Background work
+	// nobody waits on second by second. Through the half-the-slots rule this
+	// adds one connection.
+	transcriptRecordings: 2,
 	// Coding-instructions snapshot validation. Deliberately tiny, and for a
 	// different reason than most: these activities are the most I/O-bound
 	// tenant of any queue here. One upload downloads and hashes every byte
@@ -339,6 +349,16 @@ const TASK_QUEUE_WORKERS: readonly TaskQueueWorkerOptions[] = [
 		taskQueue: PROPOSAL_EXPORT_TASK_QUEUE,
 		maxConcurrentActivityTaskExecutions: ACTIVITY_SLOTS.proposalExport,
 		maxConcurrentWorkflowTaskExecutions: 4,
+	},
+	// Meeting recordings get their OWN queue (Fizzy #3634): a transcription
+	// holds its slot for up to an hour and a half, which on the operations
+	// queue would keep meeting operations waiting. The recordings workflow
+	// itself runs on "project-documents".
+	{
+		taskQueue: TRANSCRIPT_RECORDINGS_ACTIVITY_TASK_QUEUE,
+		maxConcurrentActivityTaskExecutions:
+			ACTIVITY_SLOTS.transcriptRecordings,
+		activitiesOnly: true,
 	},
 	// Company context ingestion gets its OWN queue (Fizzy #2719). The
 	// workflows and activities are the shared ingestion ones, told apart by

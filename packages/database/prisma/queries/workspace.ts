@@ -7,6 +7,10 @@
 
 import { db, type Prisma } from "../client";
 import type { AgentFileStatus, AgentFileType } from "../generated/client";
+import {
+	PrototypeFrameToolsRefusedError,
+	prototypeContentDeclaresTools,
+} from "./prototype-frame-guard";
 
 // ============================================================================
 // Types
@@ -239,6 +243,20 @@ export async function updateWorkspaceFile(
 	input: UpdateWorkspaceFileInput,
 ) {
 	const { content, name, path, status, description, metadata } = input;
+
+	if (content !== undefined) {
+		const existing = await db.agentWorkspaceFile.findUnique({
+			where: { id },
+			select: { fileType: true, sourceRunType: true },
+		});
+		if (
+			(existing?.fileType === "FRAME" ||
+				existing?.fileType === "SLIDESHOW") &&
+			prototypeContentDeclaresTools(existing, content)
+		) {
+			throw new PrototypeFrameToolsRefusedError();
+		}
+	}
 
 	// Calculate new size if content changed
 	const size = content ? Buffer.byteLength(content, "utf8") : undefined;

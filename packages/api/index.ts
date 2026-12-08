@@ -11,6 +11,7 @@ import { initAuditLogging, logger } from "@repo/logs";
 import { webhookHandler as paymentsWebhookHandler } from "@repo/payments";
 import { getBaseUrl } from "@repo/utils";
 import { type ErrorHandler, Hono } from "hono";
+import { HTTPException } from "hono/http-exception";
 import { logger as honoLogger } from "hono/logger";
 import {
 	AGENT_RESULT_RPC_PATH,
@@ -23,7 +24,10 @@ import {
 	correlationIdMiddleware,
 } from "./lib/correlation-id";
 import { applicationCorsMiddleware } from "./lib/cors-policy";
-import { internalErrorBody } from "./lib/error-response";
+import {
+	internalErrorBody,
+	providerCredentialErrorBody,
+} from "./lib/error-response";
 import { lazyRoutes } from "./lib/lazy-routes";
 import { generateRouterOpenApiSchema } from "./lib/openapi-generator";
 import { mergeOpenApiSchemas } from "./lib/openapi-schema";
@@ -48,6 +52,17 @@ wireAuditObservability();
 // Global error handler: always return JSON so oRPC client can parse errors
 // (avoids "Cannot parse response body" when HTML error pages are returned)
 const handleApiError: ErrorHandler = (err, c) => {
+	// A provider that refused Fabric's credential is a settings problem: 412
+	// with the reason, never a 500 (fabric/standards/backend/api.md).
+	const credential =
+		err instanceof HTTPException ? null : providerCredentialErrorBody(err);
+	if (credential) {
+		logger.warn("[API] Provider refused its credential", {
+			providerStatus: credential.error.providerStatus,
+			providerHost: credential.error.providerHost,
+		});
+		return c.json(credential, 412);
+	}
 	logger.error("[API] Unhandled error:", err);
 	return c.json(internalErrorBody(err), 500, {
 		"Content-Type": "application/json",

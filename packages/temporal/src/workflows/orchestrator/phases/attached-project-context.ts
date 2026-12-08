@@ -13,6 +13,8 @@ const CLARITY_DESCRIPTION_LIMIT = 500;
 export function buildClarityProjectContext(project: {
 	name: string;
 	description?: string | null;
+	/** The project's work item categories and their values, when it has any. */
+	workItemCategories?: string | null;
 }): string {
 	const description = project.description?.trim();
 	return [
@@ -20,9 +22,22 @@ export function buildClarityProjectContext(project: {
 		description
 			? `Description: ${description.slice(0, CLARITY_DESCRIPTION_LIMIT)}`
 			: null,
+		project.workItemCategories ?? null,
 	]
 		.filter(Boolean)
 		.join("\n");
+}
+
+const CURRENT_PAGE_PATTERN = /<current_page>[\s\S]*?<\/current_page>/;
+
+/**
+ * The page the user has open, as the Fabric Agent panel wrote it into the
+ * system prompt (`<current_page>`). The agent loop reads it there; the clarity
+ * gate gets only this block, so "these items" resolves there too. Empty when
+ * the prompt has none.
+ */
+export function currentPageBlock(systemPrompt: string | undefined): string {
+	return systemPrompt?.match(CURRENT_PAGE_PATTERN)?.[0] ?? "";
 }
 
 /** One line inside `<project_context>` so the agent loop does not ask either. */

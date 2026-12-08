@@ -10,6 +10,7 @@
  *   3. fix-zod-imports         (existing zod post-processing)
  *   4. tsc                     (generated/**.ts -> .js + .d.ts, in place)
  *   5. strip .ts source        (keep .js runtime + .d.ts types)
+ *   6. clear the web app's Turbopack dev cache (a stale one reload-loops pages)
  *
  * prisma/zod is intentionally left as committed .ts source: it is a single ~8k-line
  * file (negligible for type-check) and is tracked in git, not gitignored like
@@ -65,3 +66,31 @@ const stripTsSource = (dir: string): void => {
 	}
 };
 stripTsSource("prisma/generated");
+
+// 6. Drop the web app's persisted Turbopack dev cache. Step 1 removes and
+// rebuilds prisma/generated wholesale, and a dev server started on the old
+// cache afterwards can keep sending full-reload updates, reloading every open
+// page about twice a second. The cache only speeds up the next dev start; it
+// is rebuilt on that start. Absent in CI and production builds (no-op there).
+const turbopackDevCache = join(
+	"..",
+	"..",
+	"apps",
+	"web",
+	".next",
+	"dev",
+	"cache",
+	"turbopack",
+);
+try {
+	rmSync(turbopackDevCache, { recursive: true, force: true });
+	console.log(
+		"Cleared the web app's Turbopack dev cache; restart the web dev server to load the new client.",
+	);
+} catch (error) {
+	// A running dev server can hold the cache files open (Windows). The client
+	// is generated either way; say what is left to do instead of failing.
+	console.warn(
+		`Could not clear ${turbopackDevCache} (${error instanceof Error ? error.message : String(error)}). Stop the web dev server, delete that folder, then start it again.`,
+	);
+}

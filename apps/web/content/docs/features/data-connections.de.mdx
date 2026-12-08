@@ -28,6 +28,14 @@ description: Wie Fabric sich mit externen Systemen verbindet — jetzt unter Int
 
 Siehe **[Ihre erste Integration verbinden](/docs/tutorials/setup-integrations)** für den aktuellen Schritt-für-Schritt-Ablauf und **[MCP-Integration](/docs/integrations/mcp)**, wie verbundene Tools zur Laufzeit aufgerufen werden.
 
+## Gespeicherte Zugangsdaten
+
+Unter **Connections → Credentials** speichern Sie ein Token oder einen Schlüssel einmal und wählen ihn überall aus, wo Fabric eine Verbindung herstellt.
+
+- **Update token** (oder **Update key**) ersetzt das Geheimnis eines gespeicherten Eintrags. Alle Verbindungen, die ihn nutzen, verwenden sofort das neue Geheimnis.
+- **Verify** fragt den Anbieter, für welches Konto das Token handelt. Ein funktionierendes Token wird als **Active** markiert; ein abgelehntes als erneut zu autorisieren, mit dem Grund darunter. Geprüft werden derzeit GitHub-, GitLab- und Azure-DevOps-Tokens.
+- OAuth-Verbindungen und App-Installationen erneuern Sie, indem Sie sie beim Anbieter neu verbinden.
+
 ## Wissen & Abruf
 
 Für Dokumentenwissen und Retrieval-Augmented Generation verwendet Fabric **Projekt-Kontext** und Ihre konfigurierten **RAG-/Einbettungsanbieter** — siehe [RAG](/docs/core-concepts/rag). Verbundene Integrationen tragen über Live-Wissens-Aktionen bei, nicht über eine separate Synchronisierung.

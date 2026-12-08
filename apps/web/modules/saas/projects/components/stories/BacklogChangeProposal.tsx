@@ -1,7 +1,12 @@
 "use client";
 
 import { useAnalytics } from "@analytics";
-import type { DecisionPrecheckResult } from "@repo/agent-types";
+import {
+	assessmentForChange,
+	type DecisionPrecheckResult,
+	investigationForChange,
+	type ProposalInvestigation,
+} from "@repo/agent-types";
 import type {
 	AttachmentWarning,
 	AttachmentWarningReason,
@@ -55,6 +60,11 @@ import {
 	useEnrichmentPreviews,
 	withEnrichmentPreview,
 } from "./enrichment-preview";
+import {
+	InvestigationNote,
+	InvestigationStatusLine,
+	PreInvestigateItemBar,
+} from "./InvestigationNote";
 import { ProposalDiffField } from "./ProposalDiffField";
 import { ProposalDuplicateNote } from "./ProposalDuplicateNote";
 import {
@@ -517,6 +527,18 @@ type Props = {
 	 */
 	decisionPrecheckPending?: boolean;
 	/**
+	 * Findings of the investigation that ran before review, read from
+	 * `sourceMetadata.investigation` in the inbox. Shown per change; never
+	 * gates Apply. Absent ⇒ nothing.
+	 */
+	investigation?: ProposalInvestigation | null;
+	/** Start a new investigation (inbox, with edit rights); omitted elsewhere. */
+	onRerunInvestigation?: () => void;
+	/** Pre-investigate one item, whatever its score (inbox, with edit rights). */
+	onInvestigateItem?: (index: number) => void;
+	rerunningInvestigation?: boolean;
+	rerunInvestigationError?: string | null;
+	/**
 	 * A PM tool is connected: approvals push to it unless turned off — the
 	 * whole approval in the AI Update flow, each item on its own in the inbox.
 	 */
@@ -732,6 +754,11 @@ export function BacklogChangeProposal({
 	changes: rawChanges,
 	decisionConflicts,
 	decisionPrecheckPending,
+	investigation = null,
+	onRerunInvestigation,
+	onInvestigateItem,
+	rerunningInvestigation = false,
+	rerunInvestigationError = null,
 	hasPMTool,
 	pmToolName,
 	projectId,
@@ -1999,6 +2026,13 @@ export function BacklogChangeProposal({
 				proposal-level "checking…" line so the check is visible instead of a
 				note that silently pops in. Suppressed once conflicts surface (the
 				amber notes speak for themselves) or the check resolves clean. */}
+			<InvestigationStatusLine
+				investigation={investigation}
+				onRerun={onRerunInvestigation}
+				rerunning={rerunningInvestigation}
+				rerunError={rerunInvestigationError}
+			/>
+
 			{decisionPrecheckPending && decisionFindings.length === 0 && (
 				<div
 					role="status"
@@ -2587,6 +2621,52 @@ export function BacklogChangeProposal({
 									<DecisionConflictNote
 										findings={changeConflicts}
 									/>
+									{investigation && (
+										<>
+											<PreInvestigateItemBar
+												assessment={assessmentForChange(
+													investigation,
+													index,
+												)}
+												investigated={
+													investigationForChange(
+														investigation,
+														index,
+													) !== null
+												}
+												running={
+													investigation.status ===
+														"running" ||
+													rerunningInvestigation
+												}
+												onRun={
+													onInvestigateItem
+														? () =>
+																onInvestigateItem(
+																	index,
+																)
+														: undefined
+												}
+											/>
+											<InvestigationNote
+												investigation={investigation}
+												change={investigationForChange(
+													investigation,
+													index,
+												)}
+											/>
+										</>
+									)}
+									{!investigation && onInvestigateItem && (
+										<PreInvestigateItemBar
+											assessment={null}
+											investigated={false}
+											running={rerunningInvestigation}
+											onRun={() =>
+												onInvestigateItem(index)
+											}
+										/>
+									)}
 									{reformattingIndex === index && (
 										<p
 											className="mt-1 text-[11px] text-muted-foreground"

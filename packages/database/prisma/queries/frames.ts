@@ -3,7 +3,11 @@ import { throwIfDispatchStopped } from "@repo/utils/dispatch-guard";
 import {
 	FRAME_SURFACES,
 	type FrameSurface,
+	isPrototypeFrame,
 	isUnattendedFrame,
+	PROTOTYPE_FRAME_SOURCE_RUN_TYPE,
+	PROTOTYPE_STYLE_SOURCES,
+	type PrototypeStyleSource,
 	UNATTENDED_FRAME_SOURCE_RUN_TYPE,
 } from "@repo/utils/frame-surfaces";
 import { z } from "zod";
@@ -24,6 +28,7 @@ import {
 	getProjectAccessContext,
 	isProjectSoftDeleted,
 } from "./projects/projects";
+import { assertPrototypeDeclaresNoTools } from "./prototype-frame-guard";
 import { isOrganizationMember } from "./verify-organization-membership";
 
 export const FABRIC_FRAME_CONTENT_TYPE = "application/vnd.fabric.frame";
@@ -67,6 +72,8 @@ export const FrameDocumentSchema = z.object({
 			runtime: z
 				.object({ tools: z.array(z.string().min(1)).max(50) })
 				.optional(),
+			/** A prototype's style source, which its disclaimer names (Fizzy #2611). */
+			styleSource: z.enum(PROTOTYPE_STYLE_SOURCES).optional(),
 		})
 		.optional(),
 });
@@ -119,6 +126,8 @@ export interface CreateFrameInput {
 	surface?: FrameSurface;
 	/** Fabric MCP tools the frame's script may call; see `runtime` above. */
 	runtimeTools?: string[];
+	/** Where a prototype's look came from; see `isPrototypeFrame`. */
+	styleSource?: PrototypeStyleSource;
 	/**
 	 * The step inside the run that produced the frame, kept on the row so a
 	 * retried step finds its own frame again (see `findFrameForSourceRun`).
@@ -224,6 +233,7 @@ export async function createFrame(input: CreateFrameInput) {
 	if (input.storyId && !input.projectId) {
 		throw new Error("storyId requires projectId on a frame");
 	}
+	assertPrototypeDeclaresNoTools(input, input.runtimeTools);
 	if (input.isPublic) {
 		await assertPublicSharingAllowed(input.organizationId);
 	}
@@ -244,6 +254,7 @@ export async function createFrame(input: CreateFrameInput) {
 			runtime: input.runtimeTools
 				? { tools: input.runtimeTools }
 				: undefined,
+			styleSource: input.styleSource,
 		},
 	});
 
@@ -331,6 +342,7 @@ export async function duplicateFrame(input: {
 	providerKeys?: string[];
 }) {
 	const { original } = input;
+	assertPrototypeDeclaresNoTools(original, input.runtimeTools);
 	if (original.projectId) {
 		const refusal = input.organizationId
 			? await projectPlacementRefusal({
@@ -356,10 +368,13 @@ export async function duplicateFrame(input: {
 		})),
 		theme: original.document.theme,
 		// A copy of a page an unattended run wrote is still that run's content,
-		// so it stays drawn without scripts (`isUnattendedFrame`).
+		// so it stays drawn without scripts (`isUnattendedFrame`); a copy of a
+		// prototype stays a prototype, drawn without the Fabric runtime.
 		sourceRunType: isUnattendedFrame(original)
 			? UNATTENDED_FRAME_SOURCE_RUN_TYPE
-			: input.sourceRunType,
+			: isPrototypeFrame(original)
+				? PROTOTYPE_FRAME_SOURCE_RUN_TYPE
+				: input.sourceRunType,
 		sourceRunId: input.sourceRunId,
 		authoritySessionId: input.authoritySessionId,
 		providerKeys: input.providerKeys,
@@ -445,12 +460,17 @@ export async function listFramesForStory(input: {
 	projectId: string;
 	storyId: string;
 	limit?: number;
+	/** Only frames a run of this kind produced, e.g. a story's prototypes. */
+	sourceRunType?: string;
 }) {
 	const files = await db.agentWorkspaceFile.findMany({
 		where: {
 			projectId: input.projectId,
 			storyId: input.storyId,
 			fileType: { in: ["FRAME", "SLIDESHOW"] },
+			...(input.sourceRunType
+				? { sourceRunType: input.sourceRunType }
+				: {}),
 		},
 		orderBy: { createdAt: "desc" },
 		take: input.limit ?? 50,
@@ -721,6 +741,7 @@ export async function updateFrame(input: UpdateFrameInput) {
 	if (!existing) {
 		return null;
 	}
+	assertPrototypeDeclaresNoTools(existing, input.runtimeTools);
 	if (input.isPublic === true && !existing.isPublic) {
 		await assertPublicSharingAllowed(input.organizationId);
 	}

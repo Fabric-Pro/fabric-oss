@@ -20,6 +20,7 @@ const {
 	isOrganizationMember,
 	getGitHubAccessToken,
 	getGitLabAccessToken,
+	resolveBitbucketRepoCredential,
 } = vi.hoisted(() => ({
 	findFirst: vi.fn(),
 	findUnique: vi.fn(),
@@ -43,6 +44,7 @@ const {
 	isOrganizationMember: vi.fn(),
 	getGitHubAccessToken: vi.fn(),
 	getGitLabAccessToken: vi.fn(),
+	resolveBitbucketRepoCredential: vi.fn(),
 }));
 
 vi.mock("@repo/database", () => ({
@@ -57,6 +59,7 @@ vi.mock("@repo/database", () => ({
 }));
 
 vi.mock("../credential-manager", () => ({ resolveCredential }));
+vi.mock("../bitbucket-credential", () => ({ resolveBitbucketRepoCredential }));
 
 vi.mock("@repo/utils", () => ({
 	decryptApiKey,
@@ -178,6 +181,7 @@ describe("gitAuthForClone", () => {
 			["GITHUB", "x-access-token"],
 			["GITLAB", "oauth2"],
 			["AZURE_DEVOPS", "pat"],
+			["BITBUCKET", "x-bitbucket-api-token-auth"],
 		] as const) {
 			expect(gitAuthForClone(provider, url, "T", {}).env).toEqual({
 				GIT_TERMINAL_PROMPT: "0",
@@ -1354,5 +1358,58 @@ describe("a caller's signal", () => {
 		expect(
 			createRepoIntegrationCredentialNotification,
 		).not.toHaveBeenCalled();
+	});
+});
+
+describe("resolveFreshRepoTokenForRow — Bitbucket username", () => {
+	it("sets username from Bitbucket email and leaves other providers without username", async () => {
+		resolveBitbucketRepoCredential.mockResolvedValueOnce({
+			email: "dev@example.com",
+			token: "bb-token",
+		});
+		const bbResolved = await resolveFreshRepoTokenForRow(
+			{
+				...base,
+				integrationId: "bb-1",
+				provider: "BITBUCKET",
+				authMethod: "PAT",
+			},
+			{ organizationId: "org-1" },
+		);
+		expect(bbResolved).toEqual({
+			token: "bb-token",
+			username: "dev@example.com",
+			authMethod: "PAT",
+			provider: "BITBUCKET",
+		});
+
+		const ghResolved = await resolveFreshRepoTokenForRow({
+			...base,
+			integrationId: "gh-1",
+			provider: "GITHUB",
+			authMethod: "PAT",
+			encryptedPat: "pat-secret",
+		});
+		expect(ghResolved.token).toBe("dec:pat-secret");
+		expect(ghResolved.username).toBeUndefined();
+	});
+
+	it("returns ABSENT fault when Bitbucket credential cannot be resolved", async () => {
+		resolveBitbucketRepoCredential.mockResolvedValueOnce(null);
+		const resolved = await resolveFreshRepoTokenForRow(
+			{
+				...base,
+				integrationId: "bb-missing",
+				provider: "BITBUCKET",
+				authMethod: "PAT",
+			},
+			{ organizationId: "org-1" },
+		);
+		expect(resolved).toEqual({
+			token: null,
+			authMethod: null,
+			provider: "BITBUCKET",
+			credentialFault: "ABSENT",
+		});
 	});
 });

@@ -347,6 +347,46 @@ describe("getDropboxAccessToken", () => {
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
+	// Rollout order: the web tier issues grants with the env client, so a
+	// worker that does not have the env pair yet cannot refresh them through
+	// an organization row that holds a different client.
+	it("treats an env-issued grant as expired on a worker without the env pair when the organization's app is a different client", async () => {
+		delete process.env.DROPBOX_CLIENT_ID;
+		delete process.env.DROPBOX_CLIENT_SECRET;
+		storeCreds({ ...expired, client_id: "client-id" });
+		findFirst
+			.mockResolvedValueOnce(row())
+			.mockResolvedValueOnce(appRow("org-app", "org-client"))
+			.mockResolvedValueOnce(null);
+
+		await expect(getDropboxAccessToken(input)).rejects.toBeInstanceOf(
+			DropboxTokenExpiredError,
+		);
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	it("refreshes an env-issued grant on a worker without the env pair when the organization's app is the same client", async () => {
+		delete process.env.DROPBOX_CLIENT_ID;
+		delete process.env.DROPBOX_CLIENT_SECRET;
+		storeCreds({ ...expired, client_id: "client-id" });
+		findFirst
+			.mockResolvedValueOnce(row())
+			.mockResolvedValueOnce(appRow("org-app", "client-id"));
+		fetchMock.mockResolvedValue(
+			tokenAnswer(200, {
+				access_token: "fresh-token",
+				expires_in: 14_400,
+			}),
+		);
+
+		await expect(getDropboxAccessToken(input)).resolves.toBe("fresh-token");
+		const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+		expect(Object.fromEntries(init.body as URLSearchParams)).toMatchObject({
+			client_id: "client-id",
+			client_secret: "client-id-secret",
+		});
+	});
+
 	it("keeps the environment-first order for a grant stored without its client", async () => {
 		storeCreds(expired);
 		findFirst

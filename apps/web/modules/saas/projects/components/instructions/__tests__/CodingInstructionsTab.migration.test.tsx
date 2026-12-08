@@ -386,6 +386,23 @@ describe("CodingInstructionsTab and starting a move", () => {
 		expect(moveDialog.integrations).toEqual([INTEGRATION]);
 	});
 
+	it("leaves a Bitbucket repository out of the move, which can't land there yet", async () => {
+		state.sync = {
+			...sync(null),
+			availableIntegrations: [
+				INTEGRATION,
+				{ ...INTEGRATION, id: "int_bb", provider: "BITBUCKET" },
+			],
+		};
+		renderTab();
+		await tick(0);
+
+		fireEvent.click(screen.getByRole("button", { name: "move" }));
+		await tick(0);
+
+		expect(moveDialog.integrations).toEqual([INTEGRATION]);
+	});
+
 	it("re-reads the sync state once the move has started, so the tab shows it", async () => {
 		renderTab();
 		await tick(0);

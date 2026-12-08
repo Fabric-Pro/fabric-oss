@@ -6231,6 +6231,37 @@ describe("createOrUpdateStoryFromPMItem — kind reverse-mapping on new story (#
 		expect(callArgs).not.toHaveProperty("kind");
 	});
 
+	it("flag off → a GitHub bug is still created as a bug, as a single GitHub import is", async () => {
+		const mockDb = db as unknown as {
+			userStory: {
+				findFirst: ReturnType<typeof vi.fn>;
+				update: ReturnType<typeof vi.fn>;
+			};
+		};
+		mockDb.userStory.findFirst.mockResolvedValue(null);
+		mockDb.userStory.update.mockResolvedValue({} as never);
+		vi.mocked(createStory).mockResolvedValue({
+			id: "new-github-bug",
+			identifier: "F-GB-1",
+		} as never);
+
+		await createOrUpdateStoryFromPMItem({
+			projectId: "proj-1",
+			externalId: "pm-bug-3",
+			title: "BUG-12: Login crash",
+			userId: "user-1",
+			mcpConfigId: null,
+			containerId: "board-1",
+			organizationId: "org-1",
+			workItemType: "Bug",
+			capabilities: { detectedType: "github" } as never,
+		});
+
+		expect(createStory).toHaveBeenCalledWith(
+			expect.objectContaining({ kind: "BUG" }),
+		);
+	});
+
 	it("flag on + workItemType null (typeless) → createStory NOT called with kind (preserves FEATURE default)", async () => {
 		process.env.FEATURE_PM_TYPE_MAPPING = "true";
 

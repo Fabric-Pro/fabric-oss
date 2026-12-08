@@ -41,6 +41,7 @@ const activityStubs = vi.hoisted(() => ({
 	createStoryInPmWithClaim: vi.fn(),
 	closeStorySyncJob: vi.fn(),
 	createOrUpdateTestCaseFromPMItem: vi.fn(),
+	autoFillStoryCategories: vi.fn(async () => ({ assigned: 0 })),
 }));
 
 const patchedMock = vi.hoisted(() => vi.fn((_patchId: string) => true));
@@ -627,6 +628,59 @@ describe("storySyncWorkflow — pull orchestration", () => {
 			expect(await run(true)).toEqual(legacy);
 		},
 	);
+	const pullInput = {
+		projectId: "proj-1",
+		mcpServerId: "srv-gl",
+		mcpConfigId: null,
+		containerId: "100",
+		userId: "user-1",
+		organizationId: "org-1",
+		direction: "pull" as const,
+	};
+
+	it("fills auto-fill categories for the pulled items", async () => {
+		activityStubs.discoverPMToolCapabilities.mockResolvedValue(
+			REST_GITLAB_CAPABILITIES,
+		);
+
+		await storySyncWorkflow(pullInput);
+
+		expect(activityStubs.autoFillStoryCategories).toHaveBeenCalledWith({
+			projectId: "proj-1",
+			organizationId: "org-1",
+			userId: "user-1",
+			storyIds: ["s-1", "s-2"],
+		});
+	});
+
+	it("keeps histories from before category auto-fill free of the activity", async () => {
+		activityStubs.discoverPMToolCapabilities.mockResolvedValue(
+			REST_GITLAB_CAPABILITIES,
+		);
+		patchedMock.mockImplementation(
+			(id) => id !== "story-category-auto-fill-v1",
+		);
+
+		await storySyncWorkflow(pullInput);
+
+		expect(activityStubs.autoFillStoryCategories).not.toHaveBeenCalled();
+		patchedMock.mockImplementation(() => true);
+	});
+
+	it("completes the pull when category auto-fill fails", async () => {
+		activityStubs.discoverPMToolCapabilities.mockResolvedValue(
+			REST_GITLAB_CAPABILITIES,
+		);
+		activityStubs.autoFillStoryCategories.mockRejectedValueOnce(
+			new Error("activity timed out"),
+		);
+
+		const output = await storySyncWorkflow(pullInput);
+
+		expect(output.success).toBe(true);
+		expect(output.syncedCount).toBe(2);
+	});
+
 	it("REST pull: synthetic GitLab capabilities → workflow imports 2 stories", async () => {
 		activityStubs.discoverPMToolCapabilities.mockResolvedValue(
 			REST_GITLAB_CAPABILITIES,

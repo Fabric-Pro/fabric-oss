@@ -1,5 +1,21 @@
 # @repo/api
 
+## 0.0.28
+
+### Patch Changes
+
+- Updated dependencies [5ac21c4]
+- Updated dependencies [5ac21c4]
+- Updated dependencies [5ac21c4]
+- Updated dependencies [5ac21c4]
+- Updated dependencies [5ac21c4]
+  - @fabricorg/sdk@0.11.0
+  - @fabricorg/integrations-github@0.1.23
+  - @fabricorg/integrations-gmail@0.1.23
+  - @fabricorg/integrations-linear@0.1.23
+  - @fabricorg/integrations-notion@0.1.23
+  - @fabricorg/integrations-slack@0.1.23
+
 ## 0.0.27
 
 ### Patch Changes

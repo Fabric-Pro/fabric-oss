@@ -107,7 +107,12 @@ export async function loadContextSyncIntegration(input: {
 export async function resolveContextSyncCredential(
 	integration: ContextSyncIntegration,
 	actor: { userId: string; organizationId: string },
-): Promise<{ token: string; refreshFault: ResolvedToken["refreshFault"] }> {
+): Promise<{
+	token: string;
+	/** The Atlassian account email a Bitbucket token is paired with. */
+	email?: string;
+	refreshFault: ResolvedToken["refreshFault"];
+}> {
 	const resolved = await resolveFreshRepoTokenForRow(
 		{
 			integrationId: integration.id,
@@ -132,7 +137,11 @@ export async function resolveContextSyncCredential(
 		}
 		throw credentialsExpired();
 	}
-	return { token: resolved.token, refreshFault: resolved.refreshFault };
+	return {
+		token: resolved.token,
+		email: resolved.username,
+		refreshFault: resolved.refreshFault,
+	};
 }
 
 /**

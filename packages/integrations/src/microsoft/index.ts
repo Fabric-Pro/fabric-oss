@@ -36,6 +36,7 @@ import {
 	type DriveReadProgress,
 	downloadDriveItem,
 	getDriveItemDetails,
+	getDriveItemDownloadLink,
 	listDriveFolderChildren,
 	listDriveFolderTree,
 	listFollowedSharePointSites,
@@ -66,6 +67,7 @@ export {
 	type DriveFolderItem,
 	type DriveItemDetailsResult,
 	type DriveItemDownload,
+	type DriveItemDownloadLink,
 	type DriveItemPlacement,
 	type DriveTreeListing,
 	driveItemPath,
@@ -2857,6 +2859,23 @@ export async function executeMicrosoftTeamsTool(
 				driveId,
 				itemId,
 				maxBytes,
+			});
+		}
+
+		case "get_drive_item_download_link": {
+			// A meeting recording's link, for ffmpeg to read (Fizzy #3634).
+			const driveId = args.driveId as string;
+			const itemId = args.itemId as string;
+			if (!driveId || !itemId) {
+				throw new Error(
+					"driveId and itemId are required for get_drive_item_download_link.",
+				);
+			}
+			return await getDriveItemDownloadLink({
+				graphFetch: graphRequest,
+				graphBaseUrl,
+				driveId,
+				itemId,
 			});
 		}
 

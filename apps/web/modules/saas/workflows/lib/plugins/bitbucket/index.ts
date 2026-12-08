@@ -6,7 +6,7 @@ const bitbucketPlugin: IntegrationPlugin = {
 	type: "BITBUCKET",
 	category: "tool",
 	label: "Bitbucket",
-	description: "Create and search Bitbucket issues live",
+	description: "Bitbucket Cloud account used for repository access",
 	icon: BitbucketIcon,
 	color: "text-blue-500",
 	brandColor: "#2684FF",
@@ -16,6 +16,7 @@ const bitbucketPlugin: IntegrationPlugin = {
 			label: "Bitbucket Account Email",
 			type: "email",
 			placeholder: "you@example.com",
+			helpText: "The Atlassian account email the API token belongs to",
 			configKey: "email",
 			envVar: "BITBUCKET_EMAIL",
 			required: true,
@@ -24,7 +25,13 @@ const bitbucketPlugin: IntegrationPlugin = {
 			id: "apiToken",
 			label: "Bitbucket API Token",
 			type: "password",
-			placeholder: "Bitbucket app password",
+			placeholder: "Bitbucket API token",
+			helpText:
+				"Create a scoped API token with read:repository:bitbucket, read:workspace:bitbucket and read:user:bitbucket",
+			helpLink: {
+				text: "Create an API token",
+				url: "https://id.atlassian.com/manage-profile/security/api-tokens",
+			},
 			configKey: "apiToken",
 			envVar: "BITBUCKET_API_TOKEN",
 			required: true,
@@ -39,6 +46,7 @@ const bitbucketPlugin: IntegrationPlugin = {
 	actions: [
 		{
 			slug: "create-issue",
+			hidden: true,
 			label: "Create Bitbucket Issue",
 			description: "Create a new issue in a Bitbucket repository",
 			category: "Developer",
@@ -94,6 +102,7 @@ const bitbucketPlugin: IntegrationPlugin = {
 		},
 		{
 			slug: "search-issues",
+			hidden: true,
 			label: "Search Bitbucket Issues",
 			description: "Search issues in a Bitbucket repository",
 			category: "Developer",

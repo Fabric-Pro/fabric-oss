@@ -11,6 +11,7 @@
  * Run with: pnpm --filter web test modules/saas/mcp/lib/gateway/__tests__/page-and-version-tools
  */
 
+import { PROTOTYPE_RUNTIME_TOOLS_REFUSAL } from "@repo/utils/frame-surfaces";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -644,6 +645,21 @@ describe("fabric_duplicate_frame", () => {
 		expect(mocks.duplicateFirstClassFrame.mock.calls[0][0].args).toEqual({
 			frameId: "workspace-7",
 		});
+	});
+
+	it("tells the caller a prototype's copy cannot be given tools", async () => {
+		mocks.duplicateFirstClassFrame.mockResolvedValue({
+			error: PROTOTYPE_RUNTIME_TOOLS_REFUSAL,
+		});
+
+		const result = await executePlatformTool(
+			"fabric_duplicate_frame",
+			{ frameId: "frame-1", runtimeTools: ["fabric_list_frames"] },
+			session,
+		);
+
+		expect(result.isError).toBe(true);
+		expect(payload(result).error).toBe(PROTOTYPE_RUNTIME_TOOLS_REFUSAL);
 	});
 
 	it("reports the service's refusal as an error", async () => {

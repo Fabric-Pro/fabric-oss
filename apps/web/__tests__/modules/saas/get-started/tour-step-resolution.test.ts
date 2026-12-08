@@ -163,6 +163,7 @@ describe("resolveTourSteps — viewer has no project", () => {
 		expect(ids(steps)).toEqual([
 			"welcome",
 			"aiKey",
+			"search",
 			"assistant",
 			"projects",
 			"agent-runs",
@@ -245,6 +246,7 @@ describe("resolveTourSteps — viewer has no project", () => {
 		expect(ids(steps)).toEqual([
 			"welcome",
 			"aiKey",
+			"search",
 			"assistant",
 			"projects",
 			"agent-runs",

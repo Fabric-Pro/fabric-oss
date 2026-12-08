@@ -22,6 +22,11 @@
  */
 
 import { useOrganizationContext } from "@saas/organizations/hooks/use-organization-context";
+import {
+	BitbucketRepoPicker,
+	type SelectedBitbucketRepo,
+} from "@saas/projects/components/BitbucketRepoPicker";
+import { BitbucketIcon } from "@saas/workflows/lib/plugins/bitbucket/icon";
 import { Badge } from "@ui/components/badge";
 import { Button } from "@ui/components/button";
 import {
@@ -74,7 +79,12 @@ export interface NotionPageSelection {
 	lastEdited?: string;
 }
 
-export type { GitHubRepo, GitLabProject, AzureDevOpsRepo };
+export type {
+	GitHubRepo,
+	GitLabProject,
+	AzureDevOpsRepo,
+	SelectedBitbucketRepo,
+};
 
 /**
  * Azure DevOps brand glyph for the wizard card.
@@ -126,6 +136,13 @@ interface WizardIntegrationsSectionProps {
 		repos: AzureDevOpsRepo[],
 		creds?: { pat: string; azureOrganization: string },
 	) => void;
+	selectedBitbucketRepos?: SelectedBitbucketRepo[];
+	/**
+	 * Provide to render the Bitbucket card. With a (DRAFT or ACTIVE)
+	 * `projectId` the picker connects each repository at confirm time;
+	 * without one the wizard connects them after creating the project.
+	 */
+	onBitbucketReposChange?: (repos: SelectedBitbucketRepo[]) => void;
 	/** When provided, repo pickers use project-level shared credentials as fallback */
 	projectId?: string;
 }
@@ -139,6 +156,8 @@ export function WizardIntegrationsSection({
 	onGitLabReposChange,
 	selectedAzureDevOpsRepos,
 	onAzureDevOpsReposChange,
+	selectedBitbucketRepos,
+	onBitbucketReposChange,
 	projectId,
 }: WizardIntegrationsSectionProps) {
 	// CRITICAL: Use organization context directly from the hook, not from
@@ -151,12 +170,19 @@ export function WizardIntegrationsSection({
 	const [githubDialogOpen, setGithubDialogOpen] = useState(false);
 	const [gitlabDialogOpen, setGitlabDialogOpen] = useState(false);
 	const [azureDevOpsDialogOpen, setAzureDevOpsDialogOpen] = useState(false);
+	const [bitbucketDialogOpen, setBitbucketDialogOpen] = useState(false);
 
 	const githubTags = collectRoleTags(selectedGitHubRepos);
 	const gitlabTags = collectRoleTags(selectedGitLabRepos);
 	const adoTags = collectRoleTags(selectedAzureDevOpsRepos);
+	const bitbucketTags = collectRoleTags(selectedBitbucketRepos);
 
-	const allTags = [...githubTags, ...gitlabTags, ...adoTags];
+	const allTags = [
+		...githubTags,
+		...gitlabTags,
+		...adoTags,
+		...bitbucketTags,
+	];
 	const dupes = duplicateRoleTags(allTags);
 	const duplicateTagLabel =
 		dupes.size > 0
@@ -453,6 +479,100 @@ export function WizardIntegrationsSection({
 						)}
 					</div>
 				)}
+
+				{/* Bitbucket Card */}
+				{onBitbucketReposChange && (
+					<div
+						className={cn(
+							"rounded-lg border p-4 transition-colors",
+							(selectedBitbucketRepos?.length ?? 0) > 0
+								? "border-primary/40 bg-primary/5"
+								: "border-foreground/10 hover:border-foreground/20",
+						)}
+					>
+						<div className="flex items-start justify-between">
+							<div className="flex items-center gap-3 min-w-0 flex-1">
+								<div className="rounded-lg border border-border bg-muted p-2">
+									<BitbucketIcon className="size-4" />
+								</div>
+								<div className="min-w-0">
+									<h5 className="font-medium text-sm">
+										Bitbucket
+									</h5>
+									<p className="text-xs text-muted-foreground">
+										Add repositories Fabric should use as
+										reference material
+									</p>
+									<p className="text-xs text-muted-foreground mt-0.5 truncate">
+										{(selectedBitbucketRepos?.length ?? 0) >
+										0
+											? `${selectedBitbucketRepos?.length} repo${selectedBitbucketRepos?.length !== 1 ? "s" : ""} added`
+											: "No repositories added"}
+									</p>
+								</div>
+							</div>
+							<Button
+								variant="ghost"
+								size="sm"
+								onClick={() => setBitbucketDialogOpen(true)}
+								className="shrink-0"
+							>
+								<PlusIcon className="size-4 mr-1" />
+								Add
+							</Button>
+						</div>
+
+						{(selectedBitbucketRepos?.length ?? 0) > 0 && (
+							<div className="mt-3 space-y-1.5">
+								{selectedBitbucketRepos?.map((repo) => (
+									<div
+										key={repo.fullName}
+										className="flex items-center justify-between rounded-md bg-muted/50 px-2 py-1.5"
+									>
+										<span className="text-xs truncate flex-1 flex items-center gap-1">
+											<BitbucketIcon className="size-3 shrink-0" />
+											{repo.fullName}
+											{repo.roleTag && (
+												<Badge
+													variant="outline"
+													className="text-[10px] px-1 py-0 h-4"
+												>
+													{repo.roleTag}
+												</Badge>
+											)}
+										</span>
+										<Tooltip>
+											<TooltipTrigger asChild>
+												<button
+													type="button"
+													aria-label={`Remove ${repo.fullName}`}
+													onClick={() =>
+														onBitbucketReposChange(
+															(
+																selectedBitbucketRepos ??
+																[]
+															).filter(
+																(r) =>
+																	r.fullName !==
+																	repo.fullName,
+															),
+														)
+													}
+													className="ml-2 cursor-pointer text-muted-foreground hover:text-foreground"
+												>
+													<XIcon className="size-3.5" />
+												</button>
+											</TooltipTrigger>
+											<TooltipContent>
+												{t("removeSelectedRepo")}
+											</TooltipContent>
+										</Tooltip>
+									</div>
+								))}
+							</div>
+						)}
+					</div>
+				)}
 			</div>
 
 			<div aria-live="polite">
@@ -471,7 +591,7 @@ export function WizardIntegrationsSection({
 					onOpenChange={setGithubDialogOpen}
 					organizationId={organizationId}
 					initialRepos={selectedGitHubRepos ?? []}
-					otherTags={[...gitlabTags, ...adoTags]}
+					otherTags={[...gitlabTags, ...adoTags, ...bitbucketTags]}
 					withDescriptions
 					onConfirm={(repos) => onGitHubReposChange(repos)}
 					projectId={projectId}
@@ -485,7 +605,7 @@ export function WizardIntegrationsSection({
 					onOpenChange={setGitlabDialogOpen}
 					organizationId={organizationId}
 					initialRepos={selectedGitLabRepos ?? []}
-					otherTags={[...githubTags, ...adoTags]}
+					otherTags={[...githubTags, ...adoTags, ...bitbucketTags]}
 					withDescriptions
 					onConfirm={(repos) => onGitLabReposChange(repos)}
 					projectId={projectId}
@@ -502,11 +622,23 @@ export function WizardIntegrationsSection({
 					onOpenChange={setAzureDevOpsDialogOpen}
 					organizationId={organizationId}
 					initialRepos={selectedAzureDevOpsRepos ?? []}
-					otherTags={[...githubTags, ...gitlabTags]}
+					otherTags={[...githubTags, ...gitlabTags, ...bitbucketTags]}
 					withDescriptions
 					onConfirm={(repos, creds) =>
 						onAzureDevOpsReposChange(repos, creds)
 					}
+					projectId={projectId}
+				/>
+			)}
+
+			{onBitbucketReposChange && (
+				<BitbucketRepoPicker
+					open={bitbucketDialogOpen}
+					onOpenChange={setBitbucketDialogOpen}
+					organizationId={organizationId}
+					initialRepos={selectedBitbucketRepos ?? []}
+					otherTags={[...githubTags, ...gitlabTags, ...adoTags]}
+					onConfirm={(repos) => onBitbucketReposChange(repos)}
 					projectId={projectId}
 				/>
 			)}

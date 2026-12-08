@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { UserStory } from "../../../lib/stories/types";
+import { buildRowCategories } from "../../../lib/story-category-view";
 import { SourceChip } from "../SourceChip";
 import { StoryCard } from "../StoryCard";
 import { StoryList } from "../StoryList";
@@ -499,6 +500,101 @@ describe("Roadmap list row contract", () => {
 			/>,
 		);
 
+	const categoryRow = (groupedBy: string | null) =>
+		row(
+			{
+				tags: [
+					{ id: "t1", value: "area:payments", createdById: null },
+					{ id: "t2", value: "team:example-team", createdById: null },
+					{ id: "t3", value: "frontend", createdById: null },
+				],
+			},
+			{
+				columns: { tags: true },
+				columnOrder: [
+					"title",
+					"flags",
+					"stage",
+					"size",
+					"source",
+					"tags",
+					"category:area",
+					"category:team",
+					"sync",
+				],
+				rowCategories: buildRowCategories(
+					[
+						{
+							id: "c1",
+							key: "area",
+							name: "Area",
+							isSystem: true,
+							values: [
+								{
+									id: "v1",
+									slug: "payments",
+									name: "Payments",
+									aliases: [],
+									usageCount: 1,
+								},
+							],
+						},
+						{
+							id: "c2",
+							key: "team",
+							name: "Team",
+							isSystem: false,
+							values: [
+								{
+									id: "v2",
+									slug: "example-team",
+									name: "Example Team",
+									aliases: [],
+									usageCount: 1,
+								},
+							],
+						},
+					],
+					["category:area", "category:team"],
+					() => true,
+					groupedBy,
+				),
+			},
+		);
+
+	it("shows each category's values in its own field and only free tags in Tags", () => {
+		const view = categoryRow(null);
+		const group = (kind: string) =>
+			view.container.querySelector(
+				`[data-secondary-kind="${kind}"]`,
+			) as HTMLElement | null;
+		expect(group("category:area")).toHaveTextContent("Payments");
+		expect(group("category:team")).toHaveTextContent("Example Team");
+		expect(group("tags")).toHaveTextContent("frontend");
+		expect(group("tags")).not.toHaveTextContent(/Payments|area:/);
+		// The compact form names the category.
+		expect(
+			group("category:area")?.querySelector("[data-tags-compact]"),
+		).toHaveTextContent("Area: 1");
+	});
+
+	it("leaves out the field of the category the roadmap is grouped by", () => {
+		const view = categoryRow("area");
+		expect(
+			view.container.querySelector(
+				'[data-secondary-kind="category:area"]',
+			),
+		).toBeNull();
+		expect(
+			view.container.querySelector(
+				'[data-secondary-kind="category:team"]',
+			),
+		).toHaveTextContent("Example Team");
+		expect(
+			view.container.querySelector('[data-secondary-kind="tags"]'),
+		).not.toHaveTextContent("payments");
+	});
+
 	it.each(["F-042", "B-002", "F-1234", "F-001-dup4", "1201", "45"])(
 		"keeps the complete %s item number outside truncation styles",
 		(identifier) => {
@@ -641,7 +737,16 @@ describe("Roadmap list row contract", () => {
 		});
 		expect(summary).not.toHaveAttribute("title");
 		expect(summary).toHaveAccessibleName(values.join(", "));
-		await userEvent.hover(summary);
+		// Row tooltips mount when the pointer first enters the row, which
+		// re-creates the trigger node; hover the row, then the fresh trigger.
+		await userEvent.hover(
+			view.container.querySelector("[data-story-id]") as HTMLElement,
+		);
+		await userEvent.hover(
+			within(view.container).getByRole("button", {
+				name: values.join(", "),
+			}),
+		);
 		expect(await screen.findByRole("tooltip")).toHaveTextContent(
 			values.join(", "),
 		);
@@ -860,6 +965,22 @@ describe("Roadmap list row contract", () => {
 		expect(hidden.has("track")).toBe(true);
 		expect(hidden.has("size")).toBe(false);
 		expect(hidden.has("source")).toBe(true);
+	});
+
+	it("collapses a category to its count before hiding it, after tags", () => {
+		const items = [
+			{ kind: "tags" as const, width: 100, compactWidth: 40 },
+			{ kind: "category:area" as const, width: 120, compactWidth: 50 },
+			{ kind: "track" as const, width: 90 },
+		];
+		const first = selectSecondaryMetadata(items, 290);
+		expect(first.compact.has("tags")).toBe(true);
+		expect(first.compact.has("category:area")).toBe(false);
+		expect(first.hidden.size).toBe(0);
+		const second = selectSecondaryMetadata(items, 200);
+		expect(second.hidden.has("tags")).toBe(true);
+		expect(second.compact.has("category:area")).toBe(true);
+		expect(second.hidden.has("category:area")).toBe(false);
 	});
 
 	it("keeps flags selected even when their width exceeds the budget", () => {

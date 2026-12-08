@@ -9239,7 +9239,9 @@ export async function createOrUpdateStoryFromPMItem(input: {
 		}
 	}
 
-	// Resolve kind from PM work-item type (flag-gated, typeless items preserved as default FEATURE)
+	// Resolve kind from PM work-item type (flag-gated, typeless items preserved
+	// as default FEATURE). A GitHub bug stays a bug with the flag off too, as a
+	// single GitHub import already does; other tools keep the flag's contract.
 	const importedKind =
 		typeMappingEnabled && workItemType
 			? resolveKindFromPmType(
@@ -9248,7 +9250,10 @@ export async function createOrUpdateStoryFromPMItem(input: {
 						additionalContext as Record<string, unknown> | null,
 					),
 				)
-			: undefined;
+			: (caps?.detectedType ?? "").toLowerCase() === "github" &&
+					resolveKindFromPmType(workItemType) === "BUG"
+				? "BUG"
+				: undefined;
 
 	const initiativesEnabled =
 		importedKind === "INITIATIVE"

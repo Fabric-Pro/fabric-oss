@@ -160,6 +160,17 @@ export const updateProjectProcedure = tenantProtectedProcedure
 			// writes to connected sources. Admin/owner only (checked in handler).
 			readOnlyMode: z.boolean().optional(),
 			initiativesEnabled: z.boolean().optional(),
+			// Pre-investigation: an item whose AI-assessed need reaches this is
+			// investigated automatically; 101 investigates nothing.
+			preInvestigateThreshold: z
+				.number()
+				.int()
+				.min(0)
+				.max(101)
+				.optional(),
+			// Pre-investigation: false turns the automatic run off; the
+			// threshold is kept for when it is turned on again.
+			preInvestigateAuto: z.boolean().optional(),
 			// Per-project attachment-sync opt-in (Fizzy #1746)
 			syncAttachments: z.boolean().optional(),
 			// Attachment retention window in days (Fizzy #1749). null clears the
@@ -773,6 +784,12 @@ export const updateProjectProcedure = tenantProtectedProcedure
 				: {}),
 			...(input.initiativesEnabled !== undefined
 				? { initiativesEnabled: input.initiativesEnabled }
+				: {}),
+			...(input.preInvestigateThreshold !== undefined
+				? { preInvestigateThreshold: input.preInvestigateThreshold }
+				: {}),
+			...(input.preInvestigateAuto !== undefined
+				? { preInvestigateAuto: input.preInvestigateAuto }
 				: {}),
 			// Attachment-sync opt-in (Fizzy #1746, pass through when provided).
 			// A disconnect/archive (shouldDeactivatePoll) always wins over the

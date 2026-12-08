@@ -60,6 +60,9 @@ param enableRedis bool = true
 @description('Wire Fabric GitHub OAuth client credentials from Key Vault (fabric-github-client-id, fabric-github-client-secret) into the temporal worker. Enable ONLY after those secrets exist in the environment Key Vault — otherwise the deployment fails on unresolved references. Leave disabled to use the DB-backed GITHUB_OAUTH_APP fallback in workflow_integration (see getGitHubClientCredentials()).')
 param enableFabricGitHubOAuth bool = false
 
+@description('Wire the Dropbox OAuth client (dropbox-client-id, dropbox-client-secret) from Key Vault into the temporal worker, which refreshes Dropbox access tokens for document folder sync. Enable ONLY after both secrets exist in the environment Key Vault — otherwise the deployment fails on unresolved references, the same trap enableFabricGitHubOAuth documents. While disabled, the worker falls back to the organization\'s DROPBOX_OAUTH_APP row in workflow_integration. Turn it on before the web tier gets DROPBOX_CLIENT_ID: a grant refreshes only with the client that issued it. The deployment pipeline does not pass this parameter today.')
+param enableDropboxOAuth bool = false
+
 @description('Wire the Cloudflare sandbox worker (sandbox-worker-url, sandbox-auth-secret) from Key Vault into the temporal worker, which is what runs scripted QA cases. Enable ONLY after both secrets exist in the environment Key Vault — otherwise the deployment fails on unresolved references, the same trap enableFabricGitHubOAuth documents. While disabled, a scripted run blocks with "SANDBOX_WORKER_URL environment variable is required" rather than failing the deploy.')
 param enableSandboxWorker bool = false
 
@@ -652,6 +655,24 @@ var googleOAuthEnv = [
   { name: 'GOOGLE_CLIENT_SECRET', secretRef: 'google-client-secret' }
 ]
 
+// Dropbox OAuth client. The temporal-worker refreshes Dropbox access tokens
+// (about four hours each) itself for document folder sync
+// (getDropboxAccessToken in @repo/integrations), so without these, or the
+// organization's DROPBOX_OAUTH_APP row, a Dropbox folder turns to RECONNECT
+// after its first token expires. Gated by enableDropboxOAuth because Key Vault
+// references resolve on every deploy and the secrets exist only where a
+// Dropbox app is configured; a "placeholder" value is treated as unset by
+// resolveOAuthAppClient.
+var dropboxOAuthSecrets = enableDropboxOAuth ? [
+  { name: 'dropbox-client-id', keyVaultUrl: '${kvBaseUrl}/dropbox-client-id', identity: managedIdentity.id }
+  { name: 'dropbox-client-secret', keyVaultUrl: '${kvBaseUrl}/dropbox-client-secret', identity: managedIdentity.id }
+] : []
+
+var dropboxOAuthEnv = enableDropboxOAuth ? [
+  { name: 'DROPBOX_CLIENT_ID', secretRef: 'dropbox-client-id' }
+  { name: 'DROPBOX_CLIENT_SECRET', secretRef: 'dropbox-client-secret' }
+] : []
+
 // Atlassian Cloud OAuth — hybrid 3LO chained off the primary Rovo MCP
 // OAuth. Used by `mcp.atlassianCloud.start` + `callback` (Next.js route)
 // and `refreshAtlassianCloudToken` (temporal-worker). Wired
@@ -809,9 +830,9 @@ var mailEnv = [
 
 // Combine all secrets and env vars for temporal worker
 // Note: mcpWrapperSecrets is included so temporal-worker can authenticate with the standalone MCP STDIO wrapper
-var allTemporalSecrets = concat(temporalWorkerBaseSecrets, sandboxWorkerSecrets, agentUrlSecrets, enableRag ? ragSecrets : [], lettaSecrets, databricksSecrets, partykitSecrets, backgroundAgentsSecrets, microsoftGraphSecrets, fabricGitHubSecrets, gitLabSecrets, googleOAuthSecrets, atlassianCloudSecrets, mcpWrapperSecrets, enableRedis ? redisSecrets : [], seedUserSecrets, mailSecrets)
+var allTemporalSecrets = concat(temporalWorkerBaseSecrets, sandboxWorkerSecrets, agentUrlSecrets, enableRag ? ragSecrets : [], lettaSecrets, databricksSecrets, partykitSecrets, backgroundAgentsSecrets, microsoftGraphSecrets, fabricGitHubSecrets, gitLabSecrets, googleOAuthSecrets, dropboxOAuthSecrets, atlassianCloudSecrets, mcpWrapperSecrets, enableRedis ? redisSecrets : [], seedUserSecrets, mailSecrets)
 
-var allTemporalEnv = concat(temporalWorkerBaseEnv, sandboxWorkerEnv, agentUrlEnv, enableRag ? ragEnv : [], lettaEnv, databricksEnv, partykitEnv, backgroundAgentsEnv, microsoftGraphEnv, fabricGitHubEnv, livingDocsRefreshEnv, livingDocsRefreshRolloutEnv, publishingSuiteEnv, testCasesEnv, openApiSpecContextEnv, bugAnalysisLogContextEnv, bugAnalysisLogSharedWorkspaceEnv, statusAnnouncementNotificationsEnv, gitLabEnv, googleOAuthEnv, atlassianCloudEnv, enableRedis ? redisEnv : [], seedUserEnv, mailEnv)
+var allTemporalEnv = concat(temporalWorkerBaseEnv, sandboxWorkerEnv, agentUrlEnv, enableRag ? ragEnv : [], lettaEnv, databricksEnv, partykitEnv, backgroundAgentsEnv, microsoftGraphEnv, fabricGitHubEnv, livingDocsRefreshEnv, livingDocsRefreshRolloutEnv, publishingSuiteEnv, testCasesEnv, openApiSpecContextEnv, bugAnalysisLogContextEnv, bugAnalysisLogSharedWorkspaceEnv, statusAnnouncementNotificationsEnv, gitLabEnv, googleOAuthEnv, dropboxOAuthEnv, atlassianCloudEnv, enableRedis ? redisEnv : [], seedUserEnv, mailEnv)
 
 module temporalWorker 'modules/container-app-sidecar.bicep' = {
   name: 'temporal-worker'

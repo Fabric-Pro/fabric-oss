@@ -46,7 +46,11 @@ vi.mock("@shared/lib/orpc-query-utils", () => ({
 	},
 }));
 
-import { useRoadmapView } from "../useRoadmapView";
+import {
+	effectiveColumnOrder,
+	isCategoryColumnVisible,
+	useRoadmapView,
+} from "../useRoadmapView";
 
 function renderRoadmapView(projectId = "project-1") {
 	const queryClient = new QueryClient({
@@ -336,5 +340,111 @@ describe("show hidden view drafts", () => {
 		act(() => result.current.revertView());
 		expect(result.current.showClosed).toBe(true);
 		expect(result.current.groupBy).toBe("priority");
+	});
+});
+
+describe("useRoadmapView — category card fields", () => {
+	it("restores category fields and order, dropping malformed entries", async () => {
+		mockGet.mockResolvedValue({
+			roadmapView: {
+				columns: {
+					tags: true,
+					"category:team": true,
+					"category:area": false,
+					"category:Bad Key": true,
+					"category:customer": "yes",
+				},
+				columnOrder: [
+					"title",
+					"category:team",
+					"flags",
+					"stage",
+					"size",
+					"source",
+					"tags",
+					"sync",
+					"nonsense",
+				],
+			},
+			roadmapStoryOrder: null,
+		});
+		const { result } = renderRoadmapView();
+		await waitFor(() => expect(result.current.columns.tags).toBe(true));
+		expect(result.current.columns).toMatchObject({
+			"category:team": true,
+			"category:area": false,
+		});
+		expect(Object.keys(result.current.columns)).not.toContain(
+			"category:Bad Key",
+		);
+		expect(Object.keys(result.current.columns)).not.toContain(
+			"category:customer",
+		);
+		expect(result.current.columnOrder.slice(0, 3)).toEqual([
+			"title",
+			"category:team",
+			"flags",
+		]);
+		expect(result.current.columnOrder).not.toContain("nonsense");
+	});
+
+	it("marks a category toggle as unsaved and saves it as a boolean field", async () => {
+		const { result } = renderRoadmapView();
+		await waitFor(() => expect(mockGet).toHaveBeenCalled());
+		act(() => {
+			result.current.setColumns({
+				...result.current.columns,
+				"category:area": false,
+			});
+		});
+		expect(result.current.isViewDirty).toBe(true);
+		act(() => {
+			result.current.commitView();
+		});
+		await waitFor(() =>
+			expect(mockUpdate).toHaveBeenCalledWith(
+				expect.objectContaining({
+					roadmapView: expect.objectContaining({
+						columns: expect.objectContaining({
+							"category:area": false,
+						}),
+					}),
+				}),
+			),
+		);
+	});
+
+	it("shows Area by default and other categories only when chosen", () => {
+		const columns = {
+			stage: true,
+			sync: true,
+			size: false,
+			source: true,
+			tags: false,
+			flags: true,
+		};
+		expect(isCategoryColumnVisible(columns, "category:area")).toBe(true);
+		expect(isCategoryColumnVisible(columns, "category:team")).toBe(false);
+		expect(
+			isCategoryColumnVisible(
+				{ ...columns, "category:area": false },
+				"category:area",
+			),
+		).toBe(false);
+	});
+
+	it("places new categories after Tags and drops deleted ones", () => {
+		expect(
+			effectiveColumnOrder(
+				["title", "tags", "sync", "category:gone"],
+				["area", "team"],
+			),
+		).toEqual(["title", "tags", "category:area", "category:team", "sync"]);
+		expect(
+			effectiveColumnOrder(
+				["title", "category:team", "tags"],
+				["area", "team"],
+			),
+		).toEqual(["title", "category:team", "category:area", "tags"]);
 	});
 });

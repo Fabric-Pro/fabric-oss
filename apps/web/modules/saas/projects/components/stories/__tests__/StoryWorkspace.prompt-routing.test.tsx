@@ -58,6 +58,7 @@ const {
 	mockEnhanceError,
 	mockSetState,
 	mockResolvePrompt,
+	mockPreInvestigate,
 	mockPromptById,
 	mockBoundPrompt,
 	mockSpecContext,
@@ -70,6 +71,7 @@ const {
 	mockEnhanceError: vi.fn(),
 	mockSetState: vi.fn(),
 	mockResolvePrompt: vi.fn(),
+	mockPreInvestigate: vi.fn().mockResolvedValue({ workflowId: "w" }),
 	mockPromptById: vi.fn(),
 	mockBoundPrompt: vi.fn(),
 	mockSpecContext: vi.fn(),
@@ -242,6 +244,10 @@ vi.mock("@shared/lib/orpc-client", () => ({
 			specContext: mockSpecContext,
 			stories: {
 				resolvePrompt: mockResolvePrompt,
+				preInvestigate: mockPreInvestigate,
+				getPreInvestigation: vi
+					.fn()
+					.mockResolvedValue({ investigation: null }),
 				resolveMediaForAgent: vi.fn().mockResolvedValue({ items: [] }),
 				resolveAttachmentContextForAgent: vi
 					.fn()
@@ -709,7 +715,15 @@ describe("StoryWorkspace — Clean Spec refresh resolves its prompt server-side"
 		await clickUpdateFullSpec();
 
 		await waitFor(() => expect(mockSendMessage).toHaveBeenCalled());
-		expect(mockInvalidateQueries).not.toHaveBeenCalled();
+		// The work item's own queries stay; only its pre-investigation is
+		// re-read after the spec update starts the threshold run.
+		const workItemInvalidations = mockInvalidateQueries.mock.calls.filter(
+			([arg]) => arg?.queryKey?.[0] !== "story-pre-investigation",
+		);
+		expect(workItemInvalidations).toEqual([]);
+		expect(mockPreInvestigate).toHaveBeenCalledWith(
+			expect.objectContaining({ force: false }),
+		);
 		expect(postedMessage()).toContain(
 			"Refresh the Full Spec for this feature",
 		);

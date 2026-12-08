@@ -516,6 +516,7 @@ const FEATURE_LABELS: Record<string, string> = {
 	"duplicate-scan": "Duplicate scan",
 	"chat-agent": "Chat agents",
 	"glossy-edition": "Glossy Version Export",
+	prototype: "Prototypes",
 	"code-index": "Code index (embeddings)",
 	"tool-search": "Tool search (embeddings)",
 	"text-to-speech": "Text to speech",

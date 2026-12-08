@@ -330,7 +330,7 @@ export type SDLCPipelineScalarFieldEnum = z.infer<typeof SDLCPipelineScalarField
 
 // File: ProjectScalarFieldEnum.schema.ts
 
-export const ProjectScalarFieldEnumSchema = z.enum(['id', 'name', 'instructionPluginName', 'description', 'heroEmojis', 'heroImageUrl', 'goals', 'techStack', 'features', 'projectTypes', 'status', 'projectPhase', 'expectedDevelopmentStartDate', 'tags', 'color', 'icon', 'userId', 'organizationId', 'projectManagementMcpServerId', 'projectManagementMcpConfigId', 'projectManagementContainerId', 'projectManagementContainerName', 'projectManagementAdditionalContext', 'logSourceProvider', 'logSourceConfig', 'adoStatePollActive', 'autoPushPmSync', 'syncAttachments', 'attachmentRetentionDays', 'attachmentRetentionDaysUpdatedAt', 'readOnlyMode', 'lastAdoStatePollAt', 'pmTerminalStatuses', 'pmAutoCloseEnabled', 'pmStatusSyncEnabled', 'pmStatusSyncSessionAt', 'pmStatusSyncLastRun', 'pmFieldMappingEnabled', 'prdSourceTitle', 'prdSourceUrl', 'prdSourceContextId', 'prdSourceSyncedAt', 'meetingTranscriptSyncEnabled', 'meetingTranscriptSyncIntervalMin', 'meetingTranscriptSyncLastRun', 'meetingTranscriptSyncWorkflowId', 'meetingTranscriptSyncUserId', 'meetingTranscriptAutoAnalyzeEnabled', 'actionItemRoutingEnabled', 'teamsChannelMonitorEnabled', 'teamsChannelMonitorIntervalMin', 'teamsChannelMonitorQuietWindowMin', 'teamsChannelMonitorLastRun', 'teamsChannelMonitorWorkflowId', 'teamsChannelMonitorUserId', 'teamsChatMonitorEnabled', 'teamsChatMonitorIntervalMin', 'teamsChatMonitorQuietWindowMin', 'teamsChatMonitorLastRun', 'teamsChatMonitorWorkflowId', 'teamsChatMonitorUserId', 'slackChannelMonitorEnabled', 'slackChannelMonitorWorkflowId', 'slackChannelMonitorLastRun', 'slackChannelMonitorDebounceMs', 'slackChannelMonitorMaxHoldMs', 'slackChannelMonitorUserId', 'slackHuddleIngestEnabled', 'slackHuddleIngestEnabledAt', 'slackHuddleIngestIntervalMin', 'slackHuddleIngestLastRun', 'slackHuddleIngestWorkflowId', 'initiativesEnabled', 'repositoryUrl', 'repositoryOwner', 'repositoryName', 'defaultBranch', 'implementationDefaultChannel', 'implementationDefaultProvider', 'implementationDefaultWorkingDirectory', 'primaryWebsiteUrl', 'additionalWebsiteUrls', 'codeAnalysisStatus', 'codeAnalysisWorkflowId', 'draftKey', 'wizardState', 'nextStoryNumber', 'lastDuplicateScanAt', 'hiddenMaturationStatuses', 'clarifyingQuestionFrequency', 'qaStrategyLevel', 'generateManualTestCases', 'applyTddApproach', 'projectTabConfig', 'autoCreateBugsFromFailures', 'autoDetectRecurringErrors', 'recurringErrorThreshold', 'recurringErrorWindowHours', 'recurringErrorSimilarityThreshold', 'recurringErrorLastScanAt', 'recurringErrorLastScanError', 'billingModel', 'timeRequireStartStop', 'timeDefaultBillable', 'createdAt', 'updatedAt', 'engagementProfile', 'engagementProfileUpdatedAt', 'quotedPhases', 'enforceSpecifyGate', 'enforceSpikeGate', 'enforceDiscoveryGate', 'documentTiersAdvisory', 'visionPurpose', 'visionCoreActions', 'visionCycle', 'outcomesShareToken', 'publishedInstructionSnapshotId', 'instructionSettings', 'deletedAt', 'deletedBy', 'scheduledPermanentDeleteAt', 'deletionReminderSentAt'])
+export const ProjectScalarFieldEnumSchema = z.enum(['id', 'name', 'instructionPluginName', 'description', 'heroEmojis', 'heroImageUrl', 'goals', 'techStack', 'features', 'projectTypes', 'status', 'projectPhase', 'expectedDevelopmentStartDate', 'tags', 'color', 'icon', 'userId', 'organizationId', 'projectManagementMcpServerId', 'projectManagementMcpConfigId', 'projectManagementContainerId', 'projectManagementContainerName', 'projectManagementAdditionalContext', 'logSourceProvider', 'logSourceConfig', 'adoStatePollActive', 'autoPushPmSync', 'usesFabricUiKit', 'syncAttachments', 'attachmentRetentionDays', 'attachmentRetentionDaysUpdatedAt', 'readOnlyMode', 'lastAdoStatePollAt', 'pmTerminalStatuses', 'pmAutoCloseEnabled', 'pmStatusSyncEnabled', 'pmStatusSyncSessionAt', 'pmStatusSyncLastRun', 'pmFieldMappingEnabled', 'prdSourceTitle', 'prdSourceUrl', 'prdSourceContextId', 'prdSourceSyncedAt', 'meetingTranscriptSyncEnabled', 'meetingTranscriptSyncIntervalMin', 'meetingTranscriptSyncLastRun', 'meetingTranscriptSyncWorkflowId', 'meetingTranscriptSyncUserId', 'meetingTranscriptAutoAnalyzeEnabled', 'actionItemRoutingEnabled', 'teamsChannelMonitorEnabled', 'teamsChannelMonitorIntervalMin', 'teamsChannelMonitorQuietWindowMin', 'teamsChannelMonitorLastRun', 'teamsChannelMonitorWorkflowId', 'teamsChannelMonitorUserId', 'teamsChatMonitorEnabled', 'teamsChatMonitorIntervalMin', 'teamsChatMonitorQuietWindowMin', 'teamsChatMonitorLastRun', 'teamsChatMonitorWorkflowId', 'teamsChatMonitorUserId', 'slackChannelMonitorEnabled', 'slackChannelMonitorWorkflowId', 'slackChannelMonitorLastRun', 'slackChannelMonitorDebounceMs', 'slackChannelMonitorMaxHoldMs', 'slackChannelMonitorUserId', 'slackHuddleIngestEnabled', 'slackHuddleIngestEnabledAt', 'slackHuddleIngestIntervalMin', 'slackHuddleIngestLastRun', 'slackHuddleIngestWorkflowId', 'initiativesEnabled', 'repositoryUrl', 'repositoryOwner', 'repositoryName', 'defaultBranch', 'implementationDefaultChannel', 'implementationDefaultProvider', 'implementationDefaultWorkingDirectory', 'primaryWebsiteUrl', 'additionalWebsiteUrls', 'codeAnalysisStatus', 'codeAnalysisWorkflowId', 'draftKey', 'wizardState', 'nextStoryNumber', 'lastDuplicateScanAt', 'hiddenMaturationStatuses', 'clarifyingQuestionFrequency', 'qaStrategyLevel', 'generateManualTestCases', 'applyTddApproach', 'projectTabConfig', 'autoCreateBugsFromFailures', 'autoDetectRecurringErrors', 'recurringErrorThreshold', 'preInvestigateThreshold', 'preInvestigateAuto', 'recurringErrorWindowHours', 'recurringErrorSimilarityThreshold', 'recurringErrorLastScanAt', 'recurringErrorLastScanError', 'billingModel', 'timeRequireStartStop', 'timeDefaultBillable', 'createdAt', 'updatedAt', 'engagementProfile', 'engagementProfileUpdatedAt', 'quotedPhases', 'enforceSpecifyGate', 'enforceSpikeGate', 'enforceDiscoveryGate', 'documentTiersAdvisory', 'visionPurpose', 'visionCoreActions', 'visionCycle', 'outcomesShareToken', 'publishedInstructionSnapshotId', 'instructionSettings', 'deletedAt', 'deletedBy', 'scheduledPermanentDeleteAt', 'deletionReminderSentAt'])
 
 export type ProjectScalarFieldEnum = z.infer<typeof ProjectScalarFieldEnumSchema>;
 
@@ -750,7 +750,7 @@ export type ProjectLinkedMeetingScalarFieldEnum = z.infer<typeof ProjectLinkedMe
 
 // File: ProjectTranscriptFolderScalarFieldEnum.schema.ts
 
-export const ProjectTranscriptFolderScalarFieldEnumSchema = z.enum(['id', 'projectId', 'driveId', 'itemId', 'name', 'webUrl', 'connectedAt', 'disconnectedAt', 'lastSyncAt', 'lastSyncError', 'discoveredAt', 'userId', 'organizationId'])
+export const ProjectTranscriptFolderScalarFieldEnumSchema = z.enum(['id', 'projectId', 'driveId', 'itemId', 'name', 'webUrl', 'connectedAt', 'disconnectedAt', 'lastSyncAt', 'lastSyncError', 'discoveredAt', 'transcribeRecordings', 'userId', 'organizationId'])
 
 export type ProjectTranscriptFolderScalarFieldEnum = z.infer<typeof ProjectTranscriptFolderScalarFieldEnumSchema>;
 
@@ -1170,7 +1170,7 @@ export type ProjectStoryStatusScalarFieldEnum = z.infer<typeof ProjectStoryStatu
 
 // File: UserStoryScalarFieldEnum.schema.ts
 
-export const UserStoryScalarFieldEnumSchema = z.enum(['id', 'projectId', 'statusId', 'identifier', 'title', 'description', 'acceptanceCriteria', 'kind', 'priority', 'size', 'storyPoints', 'order', 'roadmapOrder', 'priorityOrder', 'priorityChangedAt', 'priorityChangeReason', 'labels', 'createdById', 'assigneeId', 'externalId', 'externalUrl', 'externalMcpServerId', 'externalPmTarget', 'pmAutoSyncEnabled', 'lastSyncedStatusId', 'pipelineExecutionId', 'source', 'originTestCaseId', 'bugFingerprint', 'sourceMeetingTranscriptId', 'createdFromProposalId', 'aiRecommendationBatchId', 'aiBatchProtectedAt', 'aiBatchProtectedById', 'firstHumanEditAt', 'sourceRef', 'proposalApplicationKey', 'sourceDependencyRaw', 'dependsOnRefs', 'dependsOnPhases', 'deliveryTrack', 'trackRationale', 'trackSetBy', 'trackUpdatedAt', 'estimateConfidence', 'aiGeneratedTitle', 'titleSource', 'releaseNotes', 'draftingStage', 'draftingStageUpdatedAt', 'maturationStatus', 'coverageOverrideReason', 'coverageOverrideById', 'coverageOverrideAt', 'pmTicketTerminal', 'pmTicketTerminalStatus', 'pmTicketStatus', 'pmTicketStatusExternalId', 'pmAutoHidden', 'version', 'needsMoreInfo', 'blocked', 'blockedReason', 'reporterName', 'reporterSource', 'reporterSourceUrl', 'lastSyncedPmHash', 'lastSyncedAt', 'lastPmSyncStatus', 'lastPmSyncError', 'lastPmSyncAttemptAt', 'lastPmSyncAttemptId', 'pmCreateClaimId', 'pmCreateClaimedAt', 'pmSyncPendingSince', 'pmStatusSyncBaseId', 'pmStatusSyncBaseAt', 'pmStatusSyncBaseLink', 'pmStatusSyncBaseFabricId', 'mergedIntoStoryId', 'lastEditedAt', 'lastEditedByName', 'lastEditedSource', 'summaryDigest', 'workingNotesContent', 'lastQuestionScanHash', 'lastSummaryHash', 'lastContextUpdateAt', 'maturationV2OptedIn', 'autoProposeAnswers', 'qaAnalysis', 'cleanSpecApprovalMode', 'decisionLogApprovalMode', 'summaryQuestionsApprovalMode', 'createdAt', 'updatedAt'])
+export const UserStoryScalarFieldEnumSchema = z.enum(['id', 'projectId', 'statusId', 'identifier', 'title', 'description', 'acceptanceCriteria', 'kind', 'priority', 'size', 'storyPoints', 'order', 'roadmapOrder', 'priorityOrder', 'priorityChangedAt', 'priorityChangeReason', 'labels', 'createdById', 'assigneeId', 'externalId', 'externalUrl', 'externalMcpServerId', 'externalPmTarget', 'pmAutoSyncEnabled', 'lastSyncedStatusId', 'pipelineExecutionId', 'source', 'originTestCaseId', 'bugFingerprint', 'sourceMeetingTranscriptId', 'createdFromProposalId', 'aiRecommendationBatchId', 'aiBatchProtectedAt', 'aiBatchProtectedById', 'firstHumanEditAt', 'sourceRef', 'proposalApplicationKey', 'sourceDependencyRaw', 'dependsOnRefs', 'dependsOnPhases', 'deliveryTrack', 'trackRationale', 'trackSetBy', 'trackUpdatedAt', 'estimateConfidence', 'aiGeneratedTitle', 'titleSource', 'releaseNotes', 'draftingStage', 'draftingStageUpdatedAt', 'maturationStatus', 'coverageOverrideReason', 'coverageOverrideById', 'coverageOverrideAt', 'pmTicketTerminal', 'pmTicketTerminalStatus', 'pmTicketStatus', 'pmTicketStatusExternalId', 'pmAutoHidden', 'version', 'needsMoreInfo', 'blocked', 'blockedReason', 'reporterName', 'reporterSource', 'reporterSourceUrl', 'lastSyncedPmHash', 'lastSyncedAt', 'lastPmSyncStatus', 'lastPmSyncError', 'lastPmSyncAttemptAt', 'lastPmSyncAttemptId', 'pmCreateClaimId', 'pmCreateClaimedAt', 'pmSyncPendingSince', 'pmStatusSyncBaseId', 'pmStatusSyncBaseAt', 'pmStatusSyncBaseLink', 'pmStatusSyncBaseFabricId', 'mergedIntoStoryId', 'lastEditedAt', 'lastEditedByName', 'lastEditedSource', 'summaryDigest', 'workingNotesContent', 'lastQuestionScanHash', 'lastSummaryHash', 'lastContextUpdateAt', 'maturationV2OptedIn', 'autoProposeAnswers', 'qaAnalysis', 'preInvestigation', 'cleanSpecApprovalMode', 'decisionLogApprovalMode', 'summaryQuestionsApprovalMode', 'createdAt', 'updatedAt'])
 
 export type UserStoryScalarFieldEnum = z.infer<typeof UserStoryScalarFieldEnumSchema>;
 
@@ -1182,9 +1182,21 @@ export type StoryPriorityChangeScalarFieldEnum = z.infer<typeof StoryPriorityCha
 
 // File: StoryTagScalarFieldEnum.schema.ts
 
-export const StoryTagScalarFieldEnumSchema = z.enum(['id', 'storyId', 'value', 'createdById', 'createdAt'])
+export const StoryTagScalarFieldEnumSchema = z.enum(['id', 'storyId', 'value', 'assignedByAi', 'createdById', 'createdAt'])
 
 export type StoryTagScalarFieldEnum = z.infer<typeof StoryTagScalarFieldEnumSchema>;
+
+// File: StoryCategoryScalarFieldEnum.schema.ts
+
+export const StoryCategoryScalarFieldEnumSchema = z.enum(['id', 'projectId', 'key', 'name', 'isSystem', 'instruction', 'autoFill', 'allowNewValues', 'createdById', 'createdAt', 'updatedAt'])
+
+export type StoryCategoryScalarFieldEnum = z.infer<typeof StoryCategoryScalarFieldEnumSchema>;
+
+// File: StoryCategoryValueScalarFieldEnum.schema.ts
+
+export const StoryCategoryValueScalarFieldEnumSchema = z.enum(['id', 'projectId', 'categoryId', 'slug', 'name', 'aliases', 'description', 'createdById', 'createdAt', 'updatedAt'])
+
+export type StoryCategoryValueScalarFieldEnum = z.infer<typeof StoryCategoryValueScalarFieldEnumSchema>;
 
 // File: StoryAttachmentScalarFieldEnum.schema.ts
 
@@ -1545,6 +1557,12 @@ export type QaAnalysisVersionScalarFieldEnum = z.infer<typeof QaAnalysisVersionS
 export const TestCaseDraftJobScalarFieldEnumSchema = z.enum(['id', 'projectId', 'organizationId', 'userId', 'requestedById', 'status', 'storyIds', 'totalFeatures', 'processedFeatures', 'createdCaseIds', 'featureOutcomes', 'error', 'workflowId', 'startedAt', 'completedAt', 'createdAt', 'updatedAt'])
 
 export type TestCaseDraftJobScalarFieldEnum = z.infer<typeof TestCaseDraftJobScalarFieldEnumSchema>;
+
+// File: PrototypeRunScalarFieldEnum.schema.ts
+
+export const PrototypeRunScalarFieldEnumSchema = z.enum(['id', 'organizationId', 'userId', 'projectId', 'storyId', 'status', 'idea', 'styleSource', 'styleReason', 'defaultedFields', 'designDocumentId', 'frameId', 'error', 'workflowId', 'startedAt', 'completedAt', 'createdAt', 'updatedAt'])
+
+export type PrototypeRunScalarFieldEnum = z.infer<typeof PrototypeRunScalarFieldEnumSchema>;
 
 // File: StorySubtaskScalarFieldEnum.schema.ts
 
@@ -2652,7 +2670,7 @@ export type NullsOrder = z.infer<typeof NullsOrderSchema>;
 
 // File: FunctionTag.schema.ts
 
-export const FunctionTagSchema = z.enum(['PRODUCT_OWNER', 'PRODUCT_CONTRIBUTOR', 'DEVELOPER', 'ARCHITECT', 'SDET_QA', 'SME', 'STAKEHOLDER', 'DESIGNER'])
+export const FunctionTagSchema = z.enum(['PRODUCT_OWNER', 'PRODUCT_CONTRIBUTOR', 'DEVELOPER', 'ARCHITECT', 'SDET_QA', 'SME', 'STAKEHOLDER', 'DESIGNER', 'DEVOPS_ENGINEER', 'OTHER'])
 
 export type FunctionTag = z.infer<typeof FunctionTagSchema>;
 
@@ -3814,6 +3832,12 @@ export const TestCaseDraftJobStatusSchema = z.enum(['PENDING', 'RUNNING', 'SUCCE
 
 export type TestCaseDraftJobStatus = z.infer<typeof TestCaseDraftJobStatusSchema>;
 
+// File: PrototypeRunStatus.schema.ts
+
+export const PrototypeRunStatusSchema = z.enum(['PENDING', 'RUNNING', 'SUCCEEDED', 'FAILED', 'CANCELLED'])
+
+export type PrototypeRunStatus = z.infer<typeof PrototypeRunStatusSchema>;
+
 // File: MCPTransport.schema.ts
 
 export const MCPTransportSchema = z.enum(['SSE', 'HTTP', 'STDIO'])
@@ -4386,7 +4410,7 @@ export type SyncJobType = z.infer<typeof SyncJobTypeSchema>;
 
 // File: BackgroundJobKind.schema.ts
 
-export const BackgroundJobKindSchema = z.enum(['TEAMS_CHANNEL_MONITOR', 'TEAMS_CHAT_MONITOR', 'SLACK_CHANNEL_MONITOR', 'SLACK_BACKFILL', 'CODE_INDEXING', 'CONTEXT_PROCESSING', 'STORY_KIND_REGENERATION', 'PUBLISHING_TOPIC_GENERATION', 'PM_STATE_POLL', 'DOCUMENT_GENERATION', 'PM_STORY_SYNC'])
+export const BackgroundJobKindSchema = z.enum(['TEAMS_CHANNEL_MONITOR', 'TEAMS_CHAT_MONITOR', 'SLACK_CHANNEL_MONITOR', 'SLACK_BACKFILL', 'CODE_INDEXING', 'CONTEXT_PROCESSING', 'STORY_KIND_REGENERATION', 'PUBLISHING_TOPIC_GENERATION', 'PM_STATE_POLL', 'DOCUMENT_GENERATION', 'PM_STORY_SYNC', 'STORY_CATEGORY_REFILL'])
 
 export type BackgroundJobKind = z.infer<typeof BackgroundJobKindSchema>;
 
@@ -5780,6 +5804,7 @@ export const ProjectSchema = z.object({
   logSourceConfig: z.unknown().refine((val) => { const getDepth = (obj: unknown, depth: number = 0): number => { if (depth > 10) return depth; if (obj === null || typeof obj !== 'object') return depth; const values = Object.values(obj as Record<string, unknown>); if (values.length === 0) return depth; return Math.max(...values.map(v => getDepth(v, depth + 1))); }; return getDepth(val) <= 10; }, "JSON nesting depth exceeds maximum of 10").nullish(),
   adoStatePollActive: z.boolean(),
   autoPushPmSync: z.boolean(),
+  usesFabricUiKit: z.boolean(),
   syncAttachments: z.boolean(),
   attachmentRetentionDays: z.number().int().nullish(),
   attachmentRetentionDaysUpdatedAt: z.date().nullish(),
@@ -5850,6 +5875,8 @@ export const ProjectSchema = z.object({
   autoCreateBugsFromFailures: z.boolean(),
   autoDetectRecurringErrors: z.boolean(),
   recurringErrorThreshold: z.number().int().default(5),
+  preInvestigateThreshold: z.number().int().default(80),
+  preInvestigateAuto: z.boolean().default(true),
   recurringErrorWindowHours: z.number().int().default(24),
   recurringErrorSimilarityThreshold: z.number().default(0.7000000000000001),
   recurringErrorLastScanAt: z.date().nullish(),
@@ -7664,6 +7691,7 @@ export const ProjectTranscriptFolderSchema = z.object({
   lastSyncAt: z.date().nullish(),
   lastSyncError: z.string().nullish(),
   discoveredAt: z.date().nullish(),
+  transcribeRecordings: z.boolean(),
   userId: z.string(),
   organizationId: z.string().nullish(),
 });
@@ -9392,6 +9420,7 @@ export const UserStorySchema = z.object({
   maturationV2OptedIn: z.boolean(),
   autoProposeAnswers: z.boolean().default(true),
   qaAnalysis: z.unknown().refine((val) => { const getDepth = (obj: unknown, depth: number = 0): number => { if (depth > 10) return depth; if (obj === null || typeof obj !== 'object') return depth; const values = Object.values(obj as Record<string, unknown>); if (values.length === 0) return depth; return Math.max(...values.map(v => getDepth(v, depth + 1))); }; return getDepth(val) <= 10; }, "JSON nesting depth exceeds maximum of 10").nullish(),
+  preInvestigation: z.unknown().refine((val) => { const getDepth = (obj: unknown, depth: number = 0): number => { if (depth > 10) return depth; if (obj === null || typeof obj !== 'object') return depth; const values = Object.values(obj as Record<string, unknown>); if (values.length === 0) return depth; return Math.max(...values.map(v => getDepth(v, depth + 1))); }; return getDepth(val) <= 10; }, "JSON nesting depth exceeds maximum of 10").nullish(),
   cleanSpecApprovalMode: MaturationApprovalModeSchema.nullish(),
   decisionLogApprovalMode: MaturationApprovalModeSchema.nullish(),
   summaryQuestionsApprovalMode: MaturationApprovalModeSchema.nullish(),
@@ -9426,11 +9455,49 @@ export const StoryTagSchema = z.object({
   id: z.string(),
   storyId: z.string(),
   value: z.string(),
+  assignedByAi: z.boolean(),
   createdById: z.string().nullish(),
   createdAt: z.date(),
 });
 
 export type StoryTagType = z.infer<typeof StoryTagSchema>;
+
+
+// File: StoryCategory.schema.ts
+
+export const StoryCategorySchema = z.object({
+  id: z.string(),
+  projectId: z.string(),
+  key: z.string(),
+  name: z.string(),
+  isSystem: z.boolean(),
+  instruction: z.string().nullish(),
+  autoFill: z.boolean(),
+  allowNewValues: z.boolean(),
+  createdById: z.string().nullish(),
+  createdAt: z.date(),
+  updatedAt: z.date(),
+});
+
+export type StoryCategoryType = z.infer<typeof StoryCategorySchema>;
+
+
+// File: StoryCategoryValue.schema.ts
+
+export const StoryCategoryValueSchema = z.object({
+  id: z.string(),
+  projectId: z.string(),
+  categoryId: z.string(),
+  slug: z.string(),
+  name: z.string(),
+  aliases: z.array(z.string()),
+  description: z.string().nullish(),
+  createdById: z.string().nullish(),
+  createdAt: z.date(),
+  updatedAt: z.date(),
+});
+
+export type StoryCategoryValueType = z.infer<typeof StoryCategoryValueSchema>;
 
 
 // File: StoryAttachment.schema.ts
@@ -10840,6 +10907,32 @@ export const TestCaseDraftJobSchema = z.object({
 });
 
 export type TestCaseDraftJobType = z.infer<typeof TestCaseDraftJobSchema>;
+
+
+// File: PrototypeRun.schema.ts
+
+export const PrototypeRunSchema = z.object({
+  id: z.string(),
+  organizationId: z.string(),
+  userId: z.string(),
+  projectId: z.string(),
+  storyId: z.string(),
+  status: PrototypeRunStatusSchema.default("PENDING"),
+  idea: z.string().nullish(),
+  styleSource: z.string().nullish(),
+  styleReason: z.string().nullish(),
+  defaultedFields: z.unknown().refine((val) => { const getDepth = (obj: unknown, depth: number = 0): number => { if (depth > 10) return depth; if (obj === null || typeof obj !== 'object') return depth; const values = Object.values(obj as Record<string, unknown>); if (values.length === 0) return depth; return Math.max(...values.map(v => getDepth(v, depth + 1))); }; return getDepth(val) <= 10; }, "JSON nesting depth exceeds maximum of 10").nullish(),
+  designDocumentId: z.string().nullish(),
+  frameId: z.string().nullish(),
+  error: z.string().nullish(),
+  workflowId: z.string().nullish(),
+  startedAt: z.date(),
+  completedAt: z.date().nullish(),
+  createdAt: z.date(),
+  updatedAt: z.date(),
+});
+
+export type PrototypeRunType = z.infer<typeof PrototypeRunSchema>;
 
 
 // File: StorySubtask.schema.ts

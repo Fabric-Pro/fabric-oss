@@ -113,12 +113,24 @@ export interface TranscriptionOptions {
 	language?: string;
 }
 
+/** A stretch of the transcript with its time in the audio, from Whisper. */
+export interface TranscriptionSegment {
+	text: string;
+	startSecond: number;
+	endSecond: number;
+}
+
 /**
  * Result of audio transcription
  */
 export interface TranscriptionResult {
 	/** The transcribed text */
 	transcript: string;
+	/**
+	 * The transcript's timed segments, when the provider returned them (Whisper
+	 * through OpenAI's verbose JSON, or Groq asked for it).
+	 */
+	segments?: TranscriptionSegment[];
 	/** Whether the transcription was successful */
 	success: boolean;
 	/** Error message if failed */
@@ -448,6 +460,10 @@ async function transcribeHybrid(
 
 		return {
 			transcript: result.text,
+			// A model that answers in plain JSON returns no segments.
+			...(result.segments?.length
+				? { segments: result.segments.map(toSegment) }
+				: {}),
 			success: true,
 			metadata: {
 				model: `${effectiveProvider}/${finalModelName}`,
@@ -472,6 +488,114 @@ async function transcribeHybrid(
 				durationMs: Date.now() - startTime,
 			},
 		};
+	}
+}
+
+function toSegment(segment: TranscriptionSegment): TranscriptionSegment {
+	return {
+		text: segment.text,
+		startSecond: segment.startSecond,
+		endSecond: segment.endSecond,
+	};
+}
+
+// ============================================================================
+// A named provider and key - meeting recordings (Fizzy #3634)
+// ============================================================================
+
+/** The model each provider transcribes a recording with: both return segments. */
+const RECORDING_MODELS = {
+	openai: "whisper-1",
+	groq: "whisper-large-v3-turbo",
+} as const;
+
+/**
+ * Transcribe one piece of audio with a provider and key the caller already
+ * resolved, keeping Whisper's timed segments (Fizzy #3634). For a connected
+ * folder's meeting recordings, whose key is looked up by provider name
+ * (`resolveRecordingTranscriptionProvider` in `@repo/ai`) rather than taken
+ * from the organization's default provider, as `transcribeAudio` does.
+ *
+ * The language is detected, not hinted. Usage is logged per call, as for
+ * `transcribeAudio`. A failure is logged and then thrown as the provider's own
+ * error, so the caller can tell a refused key from a passing outage.
+ */
+export async function transcribeAudioWithProvider(
+	audio: Uint8Array,
+	options: {
+		provider: "openai" | "groq";
+		apiKey: string;
+		/** An OpenAI-compatible endpoint the organization configured. */
+		baseUrl?: string | null;
+		userContext: UserContext;
+		/** Stops the request, for a caller that was cancelled. */
+		abortSignal?: AbortSignal;
+	},
+): Promise<TranscriptionResult> {
+	const startTime = Date.now();
+	const modelName = RECORDING_MODELS[options.provider];
+	const model = `${options.provider}/${modelName}`;
+	let transcriptionModel: SdkTranscriptionModel;
+	if (options.provider === "groq") {
+		transcriptionModel = createGroq({
+			apiKey: options.apiKey,
+		}).transcription(modelName as GroqTranscriptionModel);
+	} else {
+		transcriptionModel = createOpenAI({
+			apiKey: options.apiKey,
+			baseURL: options.baseUrl || undefined,
+		}).transcription(modelName as OpenAITranscriptionModel);
+	}
+	const transcribeCall = () =>
+		transcribe({
+			model: guardTranscriptionModel(transcriptionModel),
+			audio,
+			abortSignal: options.abortSignal,
+			// whisper-1 answers in verbose JSON by default; Groq must be asked.
+			providerOptions:
+				options.provider === "groq"
+					? { groq: { responseFormat: "verbose_json" } }
+					: undefined,
+		});
+	try {
+		const result =
+			options.provider === "openai"
+				? await withProviderBreaker(
+						"openai",
+						"transcription",
+						transcribeCall,
+					)
+				: await transcribeCall();
+		const transcription: TranscriptionResult = {
+			transcript: result.text,
+			segments: (result.segments ?? []).map(toSegment),
+			success: true,
+			metadata: {
+				model,
+				executionMode: "hybrid",
+				durationMs: Date.now() - startTime,
+				language: result.language,
+				audioDurationSeconds: result.durationInSeconds,
+			},
+		};
+		logTranscriptionUsage(transcription, options.userContext);
+		return transcription;
+	} catch (error) {
+		rethrowIfDispatchStopped(error);
+		logTranscriptionUsage(
+			{
+				transcript: "",
+				success: false,
+				error: error instanceof Error ? error.message : String(error),
+				metadata: {
+					model,
+					executionMode: "hybrid",
+					durationMs: Date.now() - startTime,
+				},
+			},
+			options.userContext,
+		);
+		throw error;
 	}
 }
 

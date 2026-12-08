@@ -26,6 +26,11 @@ export const SERVICE_CREDENTIAL_SCOPES: readonly string[] = [
 	"projects:read",
 	"instructions:read",
 	"mcp:read",
+	// Only for the chat tools that write a project's work item settings
+	// (`fabric_update_category`): the named chat allowlist still holds the
+	// session to its tools, each save asks the person, and the handler checks
+	// the person's own project-settings permission.
+	"features:write",
 ];
 
 /**

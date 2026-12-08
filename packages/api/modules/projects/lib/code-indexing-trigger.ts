@@ -30,7 +30,7 @@ import { isCodeIndexRepositoryUrl } from "@repo/temporal/code-indexing-repositor
 import { withCorrelationMemo } from "../../../lib/temporal-correlation";
 import { isCodeIndexingEnabled } from "./code-indexing-enabled";
 
-type RepoProvider = "GITHUB" | "AZURE_DEVOPS" | "GITLAB";
+type RepoProvider = "GITHUB" | "AZURE_DEVOPS" | "GITLAB" | "BITBUCKET";
 
 /**
  * Ordered subtasks of a code-indexing run, mirroring
@@ -162,13 +162,6 @@ export async function startCodeIndexingForProject(
 			skipped.push({
 				repositoryIntegrationId: repo.integrationId,
 				reason: "invalid-repository-url",
-			});
-			continue;
-		}
-		if (repo.provider === "BITBUCKET") {
-			skipped.push({
-				repositoryIntegrationId: repo.integrationId,
-				reason: "unsupported-provider",
 			});
 			continue;
 		}

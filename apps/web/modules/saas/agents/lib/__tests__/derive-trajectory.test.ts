@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { humanizeToolCall, deriveTrajectorySteps } from "../derive-trajectory";
 import type { DirectStreamMessage } from "../../hooks/useDirectStream";
+import { deriveTrajectorySteps, humanizeToolCall } from "../derive-trajectory";
 
 describe("humanizeToolCall", () => {
 	it("turns a search tool name + query arg into a sentence", () => {

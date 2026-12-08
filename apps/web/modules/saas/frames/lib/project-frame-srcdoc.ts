@@ -352,6 +352,34 @@ function shieldScriptBodies(html: string): {
 	return { shielded, bodies };
 }
 
+/** Fabric's own stylesheet and script, put into a page's head unsanitised. */
+interface TrustedFrameHead {
+	css?: string;
+	js?: string;
+}
+
+interface ProjectFrameSrcdocOptions {
+	scripts?: boolean;
+	runtime?: boolean;
+	trustedHead?: TrustedFrameHead;
+}
+
+function neutraliseStyleText(text: string): string {
+	return text.replace(/<\/(\s*style)/gi, "<\\/$1");
+}
+
+function trustedHeadHtml(
+	head: TrustedFrameHead | undefined,
+	scripts: boolean,
+): string {
+	return [
+		head?.css ? `<style>${neutraliseStyleText(head.css)}</style>` : "",
+		scripts && head?.js
+			? `<script>${neutraliseScriptText(head.js)}</script>`
+			: "",
+	].join("");
+}
+
 /**
  * Build the srcdoc for a project-scoped frame block.
  *
@@ -362,6 +390,8 @@ function shieldScriptBodies(html: string): {
  *   inline event handlers (`onclick` and the like), which are the same script.
  * - Rebuilds a full document so the CSP `<meta>` is the first child of
  *   `<head>` (a CSP meta outside `<head>` is ignored by browsers).
+ * - Sets `<base href="about:srcdoc">`, so an in-page link such as `#/login`
+ *   switches the page's hash route instead of loading the framing page.
  * - Defines the page runtime (`window.fabric`) right after it, ahead of every
  *   script of the page.
  * - Keeps the text of each page script as written, even when it holds markup
@@ -373,10 +403,24 @@ function shieldScriptBodies(html: string): {
  * and without the page runtime, which would have nothing to serve. That is how
  * a page an unattended run wrote is shown: such a run reads private data next
  * to data nobody vetted, and a script it was talked into writing must not run.
+ *
+ * With `runtime: false` the page keeps its scripts but gets no page runtime, so
+ * it cannot call Fabric at all: that is how a prototype is shown. `trustedHead`
+ * is Fabric's own code (the prototype kit), placed after the CSP and ahead of
+ * every script of the page. It never passes through the sanitiser, and the
+ * page's HTML cannot alter, reorder or remove its text, because it is not part
+ * of the sanitised input. The page's own later scripts can still overwrite the
+ * globals the kit defines (`window.FabricKit`, `window.React`); that is
+ * harmless, since with no runtime there is nothing those globals can reach.
+ * Its stylesheet is always emitted; its script only where scripts run.
  */
 export function buildProjectFrameSrcdoc(
 	html: string,
-	{ scripts = true }: { scripts?: boolean } = {},
+	{
+		scripts = true,
+		runtime = true,
+		trustedHead,
+	}: ProjectFrameSrcdocOptions = {},
 ): string {
 	const forbiddenTags = scripts
 		? FORBIDDEN_PROJECT_TAGS
@@ -433,7 +477,13 @@ export function buildProjectFrameSrcdoc(
 		"<head>",
 		`<meta http-equiv="Content-Security-Policy" content="${escapeAttribute(PROJECT_FRAME_CSP)}">`,
 		'<meta charset="utf-8">',
-		scripts ? `<script>${FABRIC_RUNTIME_SCRIPT}</script>` : "",
+		// A srcdoc document resolves links against the framing page's address,
+		// so `<a href="#/login">` would load that page into the frame instead
+		// of switching the page's own hash route. The page's own `<base>` is
+		// stripped by the sanitiser, so this one is the only one.
+		'<base href="about:srcdoc">',
+		scripts && runtime ? `<script>${FABRIC_RUNTIME_SCRIPT}</script>` : "",
+		trustedHeadHtml(trustedHead, scripts),
 		headHtml,
 		"</head>",
 		"<body>",

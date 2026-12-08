@@ -12,6 +12,7 @@ import {
 	MapIcon,
 	NetworkIcon,
 	RocketIcon,
+	SearchIcon,
 	SparklesIcon,
 } from "lucide-react";
 import type { ComponentType } from "react";
@@ -119,6 +120,7 @@ export type ProjectTabId =
 export type OnboardingArea =
 	| "welcome"
 	| "aiKey"
+	| "search"
 	| "assistant"
 	| "projects"
 	| "todos"
@@ -140,6 +142,8 @@ export const ONBOARDING_ANCHORS = {
 	navNew: "nav-new",
 	navTodos: "nav-todos",
 	navTime: "nav-time",
+	/** The global search trigger: sidebar on desktop, top bar on small screens. */
+	navGlobalSearch: "nav-global-search",
 	launcher: "onboarding-launcher",
 	/** The mobile hamburger — small-screen fallback anchor for sidebar steps. */
 	mobileNavTrigger: "mobile-nav-trigger",
@@ -282,6 +286,22 @@ export const ONBOARDING_STEPS: readonly OnboardingStep[] = [
 				viewer.isOrganizationAdmin
 					? `${base}/settings/ai-providers`
 					: `${base}/${PERSONAL_AI_PROVIDERS_PATH}`,
+		},
+	},
+	// Fizzy #3740. Search gets its own step, ahead of Genie's, so the two are
+	// not read as one interaction: search matches names and document text,
+	// Genie answers questions. No `inMobileNav`: on small screens the trigger
+	// sits in the top bar, not in the drawer, and the spotlight picks whichever
+	// of the triggers sharing this anchor is visible. No `navigate`: search is
+	// on every page, so there is nowhere to go.
+	{
+		id: "search",
+		area: "search",
+		icon: SearchIcon,
+		target: {
+			kind: "anchor",
+			anchorId: ONBOARDING_ANCHORS.navGlobalSearch,
+			side: "bottom",
 		},
 	},
 	{
@@ -607,6 +627,7 @@ export function resolveTourPosition(
  */
 export const ONBOARDING_REQUIRED_AREAS: readonly OnboardingArea[] = [
 	"aiKey",
+	"search",
 	"assistant",
 	"projects",
 	"overview",

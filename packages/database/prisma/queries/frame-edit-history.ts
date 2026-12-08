@@ -1,4 +1,6 @@
+import { PROTOTYPE_RUNTIME_TOOLS_REFUSAL } from "@repo/utils/frame-surfaces";
 import { db, type Prisma } from "../client";
+import { prototypeContentDeclaresTools } from "./prototype-frame-guard";
 
 export interface SaveFrameEditInput {
 	frameId: string;
@@ -174,6 +176,14 @@ export async function editFrameString(
 
 	// Perform replacement
 	const newContent = content.split(input.oldString).join(input.newString);
+	if (prototypeContentDeclaresTools(frame, newContent)) {
+		return {
+			success: false,
+			replacementsMade: 0,
+			newContent: content,
+			error: PROTOTYPE_RUNTIME_TOOLS_REFUSAL,
+		};
+	}
 
 	// Save edit to history
 	await saveFrameEdit({

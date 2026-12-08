@@ -81,7 +81,7 @@ The linked resource files define method signatures.
 | --- | --- |
 | [`auth`](src/resources/auth.ts) | `whoami`, `listKeys`, `createKey`, `revokeKey` |
 | [`orgs`](src/resources/orgs.ts) | `list` |
-| [`projects`](src/resources/projects.ts) | `list`, `get`, `create`, `update`, `listCodeRepositories`, `listFeatures`, `getFeature`, `createFeature`, `updateFeature`, `assignFeature`, `listTasks`, `listDocuments`, `getDocument`, `createDocument`, `updateDocument`, `listInstructionSets`, `createInstructionSet`, `updateInstructionSet`, `deleteInstructionSet`, `getPluginName` |
+| [`projects`](src/resources/projects.ts) | `list`, `get`, `create`, `update`, `listCodeRepositories`, `listFeatures`, `getFeature`, `createFeature`, `updateFeature`, `assignFeature`, `listCategories`, `resolveCategoryValue`, `addCategoryValue`, `setFeatureCategories`, `fillFeatureCategories`, `refillCategories`, `getCategoryRefill`, `updateCategory`, `suggestCategoryInstruction`, `investigateProposal`, `getProposalInvestigation`, `preInvestigateFeature`, `getFeaturePreInvestigation`, `listTasks`, `listDocuments`, `getDocument`, `createDocument`, `updateDocument`, `listInstructionSets`, `createInstructionSet`, `updateInstructionSet`, `deleteInstructionSet`, `getPluginName` |
 | [`workflows`](src/resources/workflows.ts) | `list`, `get`, `trigger`, `getExecution`, `listExecutions`, `cancelExecution` |
 | [`prompts`](src/resources/prompts.ts) | `list`, `get`, `create`, `update`, `clearAllOverrides` |
 | [`agents`](src/resources/agents.ts) | `list`, `get`, `invoke`, `invokeInstance`, `getInstanceExecution`, `execute` (**deprecated**, use `invoke`) |

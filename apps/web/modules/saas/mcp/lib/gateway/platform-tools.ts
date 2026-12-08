@@ -56,6 +56,7 @@ import {
 	type InstructionFileKind,
 	validateRelativePath,
 } from "@repo/instructions";
+import { FABRIC_CATEGORY_TOOL_DEFINITIONS } from "@repo/temporal/fabric-category-tool-definitions";
 import { FABRIC_DOCS_TOOL_DEFINITIONS } from "@repo/temporal/fabric-docs-tool-definitions";
 import { FABRIC_WORKSPACE_TOOL_DEFINITIONS } from "@repo/temporal/fabric-gateway-tools";
 import { FABRIC_PAGE_DISCOVERY_TOOL_DEFINITIONS } from "@repo/temporal/fabric-page-discovery-tool-definitions";
@@ -166,6 +167,8 @@ import { createFrameVersionTools } from "./tools/frame-version-tools";
 import { createImplementationCandidateTools } from "./tools/implementation-candidate-tools";
 import { createPageTools } from "./tools/page-tools";
 import { createProjectPmTools } from "./tools/project-pm-tools";
+import { PROPOSAL_INVESTIGATION_TOOL_DEFINITIONS } from "./tools/proposal-investigation-tools";
+import { createPrototypeTools } from "./tools/prototype-tools";
 import { createPublishingTools } from "./tools/publishing-tools";
 import { createReportTools } from "./tools/report-tools";
 import { type PlatformToolHandler, toolFamily } from "./tools/tool-family";
@@ -250,6 +253,30 @@ const PROJECT_READ_TOOLS = toolFamily(
 		],
 	]),
 );
+const CATEGORY_TOOLS = toolFamily(
+	FABRIC_CATEGORY_TOOL_DEFINITIONS,
+	new Map([
+		["fabric_list_categories", handleListCategories],
+		["fabric_update_category", handleUpdateCategory],
+		["fabric_resolve_category_value", handleResolveCategoryValue],
+		["fabric_set_feature_categories", handleSetFeatureCategories],
+		["fabric_fill_feature_categories", handleFillFeatureCategories],
+		["fabric_refill_categories", handleRefillCategories],
+		["fabric_get_category_refill", handleGetCategoryRefill],
+	]),
+);
+const PROPOSAL_INVESTIGATION_TOOLS = toolFamily(
+	PROPOSAL_INVESTIGATION_TOOL_DEFINITIONS,
+	new Map([
+		["fabric_investigate_proposal", handleInvestigateProposal],
+		["fabric_get_proposal_investigation", handleGetProposalInvestigation],
+		["fabric_pre_investigate_feature", handlePreInvestigateFeature],
+		[
+			"fabric_get_feature_pre_investigation",
+			handleGetFeaturePreInvestigation,
+		],
+	]),
+);
 const PAGE_DISCOVERY_TOOLS = toolFamily(
 	FABRIC_PAGE_DISCOVERY_TOOL_DEFINITIONS,
 	new Map([
@@ -277,6 +304,9 @@ const KNOWLEDGE_TOOLS = createKnowledgeTools({
 const CODE_REPOSITORIES_TOOLS = createCodeRepositoriesTools({
 	resolveGatewayProjectWriteAccessWithHost,
 });
+const PROTOTYPE_TOOLS = createPrototypeTools({
+	resolveGatewayProjectWriteAccessWithHost,
+});
 const INSTRUCTION_SET_TOOLS = createInstructionSetTools({
 	resolveGatewayProjectWriteAccessWithHost,
 });
@@ -296,6 +326,8 @@ const RULES_TOOLS = createRulesTools({
 
 export const PLATFORM_TOOL_DEFINITIONS: GatewayToolDefinition[] = [
 	...PROJECT_READ_TOOLS.definitions,
+	...CATEGORY_TOOLS.definitions,
+	...PROPOSAL_INVESTIGATION_TOOLS.definitions,
 	...PROJECT_PM_TOOLS.definitions,
 	...IMPLEMENTATION_CANDIDATE_TOOLS.definitions,
 	...REPORT_TOOLS.definitions,
@@ -565,6 +597,22 @@ export const PLATFORM_TOOL_DEFINITIONS: GatewayToolDefinition[] = [
 			},
 			required: ["featureId", "projectId", "statusId"],
 		},
+		_gateway_source: "platform",
+	},
+	{
+		name: "fabric_suggest_category_instruction",
+		description:
+			"Suggests a category instruction and value descriptions from a goal; saves nothing.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				projectId: { type: "string" },
+				categoryKey: { type: "string" },
+				goal: { type: "string" },
+			},
+			required: ["projectId", "categoryKey", "goal"],
+		},
+		annotations: { readOnlyHint: true },
 		_gateway_source: "platform",
 	},
 	{
@@ -1366,6 +1414,7 @@ export const PLATFORM_TOOL_DEFINITIONS: GatewayToolDefinition[] = [
 	...FRAME_TOOLS.definitions,
 	...FRAME_VERSION_TOOLS.definitions,
 	...PAGE_TOOLS.definitions,
+	...PROTOTYPE_TOOLS.definitions,
 
 	// ── Living Memory writes ── (./memory-write-tools)
 	...MEMORY_WRITE_TOOLS.definitions,
@@ -1872,6 +1921,10 @@ export const TOOL_SCOPES: Record<string, ToolScope> = {
 	fabric_create_bug: { scope: "features:write", kind: "write" },
 	fabric_create_feature_task: { scope: "features:write", kind: "write" },
 	fabric_update_feature_status: { scope: "features:write", kind: "write" },
+	fabric_suggest_category_instruction: {
+		scope: "features:write",
+		kind: "read",
+	},
 	fabric_complete_task: { scope: "features:write", kind: "write" },
 	fabric_update_task: { scope: "features:write", kind: "write" },
 
@@ -1883,6 +1936,8 @@ export const TOOL_SCOPES: Record<string, ToolScope> = {
 
 	// Workflows and frames: each tool's scope is part of its definition
 	...PROJECT_READ_TOOLS.scopes,
+	...CATEGORY_TOOLS.scopes,
+	...PROPOSAL_INVESTIGATION_TOOLS.scopes,
 	...PROJECT_PM_TOOLS.scopes,
 	...IMPLEMENTATION_CANDIDATE_TOOLS.scopes,
 	...REPORT_TOOLS.scopes,
@@ -1900,6 +1955,7 @@ export const TOOL_SCOPES: Record<string, ToolScope> = {
 	...FRAME_TOOLS.scopes,
 	...FRAME_VERSION_TOOLS.scopes,
 	...PAGE_TOOLS.scopes,
+	...PROTOTYPE_TOOLS.scopes,
 	...MEMORY_WRITE_TOOLS.scopes,
 	...KNOWLEDGE_TOOLS.scopes,
 	...RULES_TOOLS.scopes,
@@ -1941,6 +1997,8 @@ export function platformToolScope(toolName: string): ToolScope {
 
 const FAMILY_HANDLERS: ReadonlyMap<string, PlatformToolHandler> = new Map([
 	...PROJECT_READ_TOOLS.handlers,
+	...CATEGORY_TOOLS.handlers,
+	...PROPOSAL_INVESTIGATION_TOOLS.handlers,
 	...PROJECT_PM_TOOLS.handlers,
 	...IMPLEMENTATION_CANDIDATE_TOOLS.handlers,
 	...REPORT_TOOLS.handlers,
@@ -1958,6 +2016,7 @@ const FAMILY_HANDLERS: ReadonlyMap<string, PlatformToolHandler> = new Map([
 	...FRAME_TOOLS.handlers,
 	...FRAME_VERSION_TOOLS.handlers,
 	...PAGE_TOOLS.handlers,
+	...PROTOTYPE_TOOLS.handlers,
 	...MEMORY_WRITE_TOOLS.handlers,
 	...KNOWLEDGE_TOOLS.handlers,
 	...RULES_TOOLS.handlers,
@@ -2150,6 +2209,8 @@ export async function executeAuthorizedPlatformToolCall({
 				return await handleGetProjectStatuses(args, session);
 			case "fabric_update_feature_status":
 				return await handleUpdateFeatureStatus(args, session);
+			case "fabric_suggest_category_instruction":
+				return await handleSuggestCategoryInstruction(args, session);
 			case "fabric_complete_task":
 				return await handleCompleteTask(args, session);
 			case "fabric_create_feature_task":
@@ -3128,12 +3189,14 @@ type GatewayWritePermission =
 	| "PUBLISHING_TOPIC_READ"
 	| "PUBLISHING_TOPIC_UPDATE"
 	| "STORY_UPDATE"
+	| "STORY_READ"
 	| "CONTEXT_READ"
 	| "CONTEXT_CREATE"
 	| "CONTEXT_UPDATE"
 	| "INSTRUCTION_CREATE"
 	| "INSTRUCTION_READ"
-	| "INSTRUCTION_UPDATE";
+	| "INSTRUCTION_UPDATE"
+	| "PROJECT_SETTINGS_EDIT";
 
 /**
  * {@link resolveGatewayProjectWriteAccess}, plus the tenant to write under —
@@ -3535,6 +3598,530 @@ async function handleUpdateFeatureStatus(
 		featureId: updated.id,
 		newStatus: { id: updated.status.id, name: updated.status.name },
 	});
+}
+
+async function handleListCategories(
+	args: Record<string, unknown>,
+	session: GatewaySession,
+): Promise<ToolCallResult> {
+	const { listStoryCategories } = await import("@repo/database");
+	const projectId =
+		typeof args.projectId === "string" ? args.projectId.trim() : "";
+	if (!projectId) {
+		return errorResult("projectId is required");
+	}
+	if (!(await hasGatewayProjectAccess(projectId, session))) {
+		return errorResult("Project not found or access denied");
+	}
+	return jsonResult({ categories: await listStoryCategories(projectId) });
+}
+
+async function handleResolveCategoryValue(
+	args: Record<string, unknown>,
+	session: GatewaySession,
+): Promise<ToolCallResult> {
+	const { resolveStoryCategoryValue, StoryCategoryError } = await import(
+		"@repo/database"
+	);
+	const projectId =
+		typeof args.projectId === "string" ? args.projectId.trim() : "";
+	const categoryKey =
+		typeof args.categoryKey === "string" ? args.categoryKey.trim() : "";
+	const name = typeof args.name === "string" ? args.name.trim() : "";
+	if (!projectId || !categoryKey || !name) {
+		return errorResult("projectId, categoryKey and name are required");
+	}
+	if (!(await hasGatewayProjectAccess(projectId, session))) {
+		return errorResult("Project not found or access denied");
+	}
+	try {
+		const value = await resolveStoryCategoryValue({
+			projectId,
+			categoryKey,
+			name,
+		});
+		return jsonResult({ value });
+	} catch (error) {
+		if (error instanceof StoryCategoryError) {
+			return errorResult(error.message);
+		}
+		throw error;
+	}
+}
+
+async function handleSetFeatureCategories(
+	args: Record<string, unknown>,
+	session: GatewaySession,
+): Promise<ToolCallResult> {
+	const { setStoryCategoryValues, StoryCategoryError } = await import(
+		"@repo/database"
+	);
+	const projectId =
+		typeof args.projectId === "string" ? args.projectId.trim() : "";
+	const featureId =
+		typeof args.featureId === "string" ? args.featureId.trim() : "";
+	const categoryKey =
+		typeof args.categoryKey === "string" ? args.categoryKey.trim() : "";
+	if (!projectId || !featureId || !categoryKey) {
+		return errorResult("projectId, featureId and categoryKey are required");
+	}
+	if (!Array.isArray(args.values) || args.values.length > 20) {
+		return errorResult(
+			"values must be an array of up to 20 { id } or { name }",
+		);
+	}
+	const values: { id?: string; name?: string }[] = [];
+	for (const item of args.values as Record<string, unknown>[]) {
+		const id = typeof item?.id === "string" ? item.id : undefined;
+		const name =
+			typeof item?.name === "string" ? item.name.trim() : undefined;
+		if (!id && !name) {
+			return errorResult("each value needs an id or a name");
+		}
+		values.push({ id, name });
+	}
+
+	const access = await resolveGatewayProjectWriteAccess(
+		projectId,
+		session,
+		"STORY_UPDATE",
+	);
+	if (access === "not-found") {
+		return errorResult("Project not found or access denied");
+	}
+	if (access === "forbidden") {
+		return errorResult("No edit permission for this project");
+	}
+
+	try {
+		const result = await setStoryCategoryValues({
+			projectId,
+			storyId: featureId,
+			categoryKey,
+			values,
+			allowCreate: args.allowCreate === true,
+			actorId: session.userId,
+			actorName: session.userName ?? null,
+		});
+		return jsonResult({ success: true, ...result });
+	} catch (error) {
+		if (error instanceof StoryCategoryError) {
+			return errorResult(error.message);
+		}
+		throw error;
+	}
+}
+
+async function handleFillFeatureCategories(
+	args: Record<string, unknown>,
+	session: GatewaySession,
+): Promise<ToolCallResult> {
+	const { db, StoryCategoryError } = await import("@repo/database");
+	const projectId =
+		typeof args.projectId === "string" ? args.projectId.trim() : "";
+	const featureId =
+		typeof args.featureId === "string" ? args.featureId.trim() : "";
+	if (!projectId || !featureId) {
+		return errorResult("projectId and featureId are required");
+	}
+	const access = await resolveGatewayProjectWriteAccessWithHost(
+		projectId,
+		session,
+		"STORY_UPDATE",
+	);
+	if (access.status === "not-found") {
+		return errorResult("Project not found or access denied");
+	}
+	if (access.status === "forbidden") {
+		return errorResult("No edit permission for this project");
+	}
+	const story = await db.userStory.findFirst({
+		where: { id: featureId, projectId },
+		select: { id: true },
+	});
+	if (!story) {
+		return errorResult("Feature not found");
+	}
+	const { fillStoryCategories } = await import(
+		"@repo/temporal/story-category-classifier"
+	);
+	try {
+		const results = await fillStoryCategories({
+			projectId,
+			organizationId: access.organizationId,
+			userId: session.userId,
+			storyIds: [story.id],
+			categoryKeys: Array.isArray(args.categoryKeys)
+				? args.categoryKeys.filter(
+						(k): k is string => typeof k === "string",
+					)
+				: undefined,
+			withProjectContext: true,
+		});
+		return jsonResult({ success: true, results });
+	} catch (error) {
+		if (error instanceof StoryCategoryError) {
+			return errorResult(error.message);
+		}
+		throw error;
+	}
+}
+
+async function handleRefillCategories(
+	args: Record<string, unknown>,
+	session: GatewaySession,
+): Promise<ToolCallResult> {
+	const projectId =
+		typeof args.projectId === "string" ? args.projectId.trim() : "";
+	if (!projectId) {
+		return errorResult("projectId is required");
+	}
+	const access = await resolveGatewayProjectWriteAccessWithHost(
+		projectId,
+		session,
+		"STORY_UPDATE",
+	);
+	if (access.status === "not-found") {
+		return errorResult("Project not found or access denied");
+	}
+	if (access.status === "forbidden") {
+		return errorResult("No edit permission for this project");
+	}
+	if (!access.organizationId) {
+		return errorResult("Project not found or access denied");
+	}
+	const { startStoryCategoryRefill } = await import(
+		"@repo/api/modules/projects/lib/story-category-refill"
+	);
+	try {
+		return jsonResult(
+			await startStoryCategoryRefill({
+				projectId,
+				organizationId: access.organizationId,
+				userId: session.userId,
+				categoryKeys: Array.isArray(args.categoryKeys)
+					? args.categoryKeys.filter(
+							(k): k is string => typeof k === "string",
+						)
+					: undefined,
+				includeClosed: args.includeClosed === true,
+			}),
+		);
+	} catch (error) {
+		const { ORPCError } = await import("@orpc/client");
+		if (error instanceof ORPCError) {
+			return errorResult(error.message);
+		}
+		throw error;
+	}
+}
+
+function readProposalArgs(args: Record<string, unknown>) {
+	const projectId =
+		typeof args.projectId === "string" ? args.projectId.trim() : "";
+	const proposalId =
+		typeof args.proposalId === "string" ? args.proposalId.trim() : "";
+	return projectId && proposalId ? { projectId, proposalId } : null;
+}
+
+async function proposalErrorResult(error: unknown): Promise<ToolCallResult> {
+	const { ORPCError } = await import("@orpc/client");
+	if (error instanceof ORPCError) {
+		return errorResult(error.message);
+	}
+	throw error;
+}
+
+async function handleInvestigateProposal(
+	args: Record<string, unknown>,
+	session: GatewaySession,
+): Promise<ToolCallResult> {
+	const ids = readProposalArgs(args);
+	if (!ids) {
+		return errorResult("projectId and proposalId are required");
+	}
+	const access = await resolveGatewayProjectWriteAccessWithHost(
+		ids.projectId,
+		session,
+		"STORY_UPDATE",
+	);
+	if (access.status === "forbidden") {
+		return errorResult("No edit permission for this project");
+	}
+	if (access.status === "not-found" || !access.organizationId) {
+		return errorResult("Project not found or access denied");
+	}
+	const { startProposalInvestigation } = await import(
+		"@repo/api/modules/projects/lib/proposal-investigation"
+	);
+	try {
+		const changeIndexes = Array.isArray(args.changeIndexes)
+			? args.changeIndexes
+					.filter(
+						(i): i is number =>
+							Number.isInteger(i) && (i as number) >= 0,
+					)
+					.slice(0, 50)
+			: undefined;
+		return jsonResult(
+			await startProposalInvestigation({
+				...ids,
+				organizationId: access.organizationId,
+				userId: session.userId,
+				changeIndexes,
+			}),
+		);
+	} catch (error) {
+		return proposalErrorResult(error);
+	}
+}
+
+async function handleGetProposalInvestigation(
+	args: Record<string, unknown>,
+	session: GatewaySession,
+): Promise<ToolCallResult> {
+	const ids = readProposalArgs(args);
+	if (!ids) {
+		return errorResult("projectId and proposalId are required");
+	}
+	const access = await resolveGatewayProjectReadAccess(
+		ids.projectId,
+		session,
+	);
+	if (!access) {
+		return errorResult("Project not found or access denied");
+	}
+	const { getProposalInvestigation } = await import(
+		"@repo/api/modules/projects/lib/proposal-investigation"
+	);
+	try {
+		return jsonResult(
+			await getProposalInvestigation({
+				...ids,
+				organizationId: access.organizationId,
+			}),
+		);
+	} catch (error) {
+		return proposalErrorResult(error);
+	}
+}
+
+function readFeatureArgs(args: Record<string, unknown>) {
+	const projectId =
+		typeof args.projectId === "string" ? args.projectId.trim() : "";
+	const storyId =
+		typeof args.featureId === "string" ? args.featureId.trim() : "";
+	return projectId && storyId ? { projectId, storyId } : null;
+}
+
+async function handlePreInvestigateFeature(
+	args: Record<string, unknown>,
+	session: GatewaySession,
+): Promise<ToolCallResult> {
+	const ids = readFeatureArgs(args);
+	if (!ids) {
+		return errorResult("projectId and featureId are required");
+	}
+	const access = await resolveGatewayProjectWriteAccessWithHost(
+		ids.projectId,
+		session,
+		"STORY_UPDATE",
+	);
+	if (access.status === "forbidden") {
+		return errorResult("No edit permission for this project");
+	}
+	if (access.status === "not-found" || !access.organizationId) {
+		return errorResult("Project not found or access denied");
+	}
+	const { startStoryPreInvestigation } = await import(
+		"@repo/api/modules/projects/lib/story-pre-investigation"
+	);
+	try {
+		return jsonResult(
+			await startStoryPreInvestigation({
+				...ids,
+				organizationId: access.organizationId,
+				userId: session.userId,
+			}),
+		);
+	} catch (error) {
+		return proposalErrorResult(error);
+	}
+}
+
+async function handleGetFeaturePreInvestigation(
+	args: Record<string, unknown>,
+	session: GatewaySession,
+): Promise<ToolCallResult> {
+	const ids = readFeatureArgs(args);
+	if (!ids) {
+		return errorResult("projectId and featureId are required");
+	}
+	const access = await resolveGatewayProjectReadAccess(
+		ids.projectId,
+		session,
+	);
+	if (!access) {
+		return errorResult("Project not found or access denied");
+	}
+	const { getStoryPreInvestigation } = await import(
+		"@repo/api/modules/projects/lib/story-pre-investigation"
+	);
+	try {
+		return jsonResult(
+			await getStoryPreInvestigation({
+				...ids,
+				organizationId: access.organizationId,
+			}),
+		);
+	} catch (error) {
+		return proposalErrorResult(error);
+	}
+}
+
+async function handleGetCategoryRefill(
+	args: Record<string, unknown>,
+	session: GatewaySession,
+): Promise<ToolCallResult> {
+	const projectId =
+		typeof args.projectId === "string" ? args.projectId.trim() : "";
+	if (!projectId) {
+		return errorResult("projectId is required");
+	}
+	if (!(await hasGatewayProjectAccess(projectId, session))) {
+		return errorResult("Project not found or access denied");
+	}
+	const { latestStoryCategoryRefill } = await import(
+		"@repo/api/modules/projects/lib/story-category-refill"
+	);
+	return jsonResult({ job: await latestStoryCategoryRefill(projectId) });
+}
+
+async function handleUpdateCategory(
+	args: Record<string, unknown>,
+	session: GatewaySession,
+): Promise<ToolCallResult> {
+	const {
+		resolveOrCreateStoryCategoryValue,
+		setStoryCategoryValueDescription,
+		StoryCategoryError,
+		updateStoryCategorySettings,
+	} = await import("@repo/database");
+	const projectId =
+		typeof args.projectId === "string" ? args.projectId.trim() : "";
+	const categoryKey =
+		typeof args.categoryKey === "string" ? args.categoryKey.trim() : "";
+	if (!projectId || !categoryKey) {
+		return errorResult("projectId and categoryKey are required");
+	}
+	const access = await resolveGatewayProjectWriteAccess(
+		projectId,
+		session,
+		"PROJECT_SETTINGS_EDIT",
+	);
+	if (access === "not-found") {
+		return errorResult("Project not found or access denied");
+	}
+	if (access === "forbidden") {
+		return errorResult("No permission to change this project's settings");
+	}
+	const descriptions = Array.isArray(args.valueDescriptions)
+		? (args.valueDescriptions as Record<string, unknown>[])
+		: [];
+	if (descriptions.length > 50) {
+		return errorResult("valueDescriptions holds at most 50 values");
+	}
+	try {
+		const category = await updateStoryCategorySettings({
+			projectId,
+			categoryKey,
+			instruction:
+				args.instruction === null
+					? null
+					: typeof args.instruction === "string"
+						? args.instruction
+						: undefined,
+			autoFill:
+				typeof args.autoFill === "boolean" ? args.autoFill : undefined,
+			allowNewValues:
+				typeof args.allowNewValues === "boolean"
+					? args.allowNewValues
+					: undefined,
+		});
+		const values = [];
+		for (const item of descriptions) {
+			const name = typeof item?.name === "string" ? item.name.trim() : "";
+			if (!name) {
+				return errorResult("each value description needs a name");
+			}
+			const { value } = await resolveOrCreateStoryCategoryValue({
+				projectId,
+				categoryKey,
+				name,
+				createdById: session.userId,
+			});
+			values.push(
+				await setStoryCategoryValueDescription({
+					projectId,
+					valueId: value.id,
+					description:
+						typeof item.description === "string"
+							? item.description
+							: null,
+				}),
+			);
+		}
+		return jsonResult({ success: true, category, values });
+	} catch (error) {
+		if (error instanceof StoryCategoryError) {
+			return errorResult(error.message);
+		}
+		throw error;
+	}
+}
+
+async function handleSuggestCategoryInstruction(
+	args: Record<string, unknown>,
+	session: GatewaySession,
+): Promise<ToolCallResult> {
+	const projectId =
+		typeof args.projectId === "string" ? args.projectId.trim() : "";
+	const categoryKey =
+		typeof args.categoryKey === "string" ? args.categoryKey.trim() : "";
+	const goal = typeof args.goal === "string" ? args.goal.trim() : "";
+	if (!projectId || !categoryKey || goal.length < 3) {
+		return errorResult("projectId, categoryKey and a goal are required");
+	}
+	const access = await resolveGatewayProjectWriteAccessWithHost(
+		projectId,
+		session,
+		"PROJECT_SETTINGS_EDIT",
+	);
+	if (access.status === "not-found") {
+		return errorResult("Project not found or access denied");
+	}
+	if (access.status === "forbidden") {
+		return errorResult("No permission to change this project's settings");
+	}
+	const { listStoryCategories } = await import("@repo/database");
+	if (
+		!(await listStoryCategories(projectId)).some(
+			(c) => c.key === categoryKey,
+		)
+	) {
+		return errorResult("Category not found");
+	}
+	const { suggestCategoryInstruction } = await import(
+		"@repo/temporal/story-category-classifier"
+	);
+	const suggestion = await suggestCategoryInstruction({
+		projectId,
+		organizationId: access.organizationId,
+		userId: session.userId,
+		categoryKey,
+		goal: goal.slice(0, 2000),
+	});
+	return jsonResult({ success: true, ...suggestion });
 }
 
 async function handleCompleteTask(

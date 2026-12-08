@@ -90,6 +90,7 @@ type MemoryWriteProblemCode =
 	| "MESSAGE_INVALID"
 	| "SYNC_NOT_INGESTING"
 	| "SYNC_DELEGATE_LOST_PERMISSION"
+	| "PROVIDER_UNSUPPORTED"
 	| "TARGET_NOT_FOUND"
 	| "TARGET_STALE"
 	| "INVALID_PATH"
@@ -136,6 +137,8 @@ export type MemoryWriteSnapshot = {
 	sync: {
 		userId: string;
 		ref: string;
+		/** The provider of the repository the sync reads. */
+		provider: string;
 		paths: readonly string[];
 		excludedPaths: readonly string[];
 		automatic: boolean;
@@ -364,6 +367,10 @@ export function evaluateMemoryWrite(
 	if (sync === null) {
 		problems.push({ code: "SYNC_NOT_INGESTING", detail: "not-configured" });
 	} else {
+		// First: Fabric can't push to Bitbucket yet, so no other fix would help.
+		if (sync.provider === "BITBUCKET") {
+			problems.push({ code: "PROVIDER_UNSUPPORTED" });
+		}
 		if (!sync.automatic) {
 			problems.push({
 				code: "SYNC_NOT_INGESTING",

@@ -71,6 +71,8 @@ vi.mock("@tanstack/react-query", () => ({
 // trip in jsdom. Stub at the boundary so the component renders.
 vi.mock("@saas/workflows/lib/plugins", () => ({
 	getIntegration: (...args: unknown[]) => mockGetIntegration(...args),
+	getVisibleActions: (plugin: { actions: Array<{ hidden?: boolean }> }) =>
+		plugin.actions.filter((a) => !a.hidden),
 }));
 
 // Stub the brand icon -- the real implementation pulls in

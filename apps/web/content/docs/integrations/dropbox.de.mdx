@@ -1,0 +1,179 @@
+---
+title: Dropbox
+description: Dropbox-Ordner mit einem Projekt verbinden, damit Fabric ihre Dateien als Projektkontext importiert und mit jedem Ordner synchron hält.
+---
+
+Verbinden Sie Ordner aus Ihrer Dropbox oder aus dem Teambereich Ihres Teams in Dropbox Business mit einem Fabric-Projekt. Fabric importiert die unterstützten Dateien jedes Ordners und seiner Unterordner als Projektkontext und hält sie mit dem Ordner synchron.
+
+Die Verbindung ist **persönlich** und **schreibgeschützt**: Jede Person verbindet ihre eigene Dropbox, Fabric liest Ordner mit der Verbindung dieser Person und schreibt nie in Dropbox.
+
+## Bevor Sie beginnen
+
+- **Dokumentordner müssen für Ihre Organisation aktiviert sein.** Andernfalls erscheint der Tab **Dropbox** im Dialog **Add context** nicht, und Dropbox wird auf der Seite **Connections** nicht angezeigt.
+- **Ihre Fabric-Instanz benötigt eine Dropbox-App.** Der Fabric-Administrator richtet sie einmalig für die Instanz ein; siehe [Die Dropbox-App einrichten](#die-dropbox-app-einrichten).
+- **Sie benötigen Bearbeitungsrechte für das Projekt.** Betrachter und Gäste des Projekts sehen verbundene Ordner, können aber keine hinzufügen.
+
+## Ihr Dropbox-Konto verbinden
+
+Sie können Ihre Dropbox vorab unter **Connections** verbinden oder sich von Fabric beim Auswählen der Ordner dazu auffordern lassen (siehe nächster Abschnitt). In beiden Fällen verbinden Sie sich nur einmal, und dieselbe Verbindung gilt für jedes Projekt, dem Sie Dropbox-Ordner hinzufügen.
+
+<Steps>
+  <Step>
+    ### Dropbox unter Connections öffnen
+
+    Klicken Sie in der Seitenleiste auf **Connections** und wählen Sie unter **Cloud Storage** den Eintrag **Dropbox**.
+  </Step>
+
+  <Step>
+    ### Verbinden
+
+    Klicken Sie auf **Connect Dropbox** und melden Sie sich im sich öffnenden Fenster bei Dropbox an. Fabric fragt nur nach der Berechtigung, Ihre Dateien zu lesen. Anschließend zeigt die Seite **Connected** und das Dropbox-Konto, mit dem Sie sich angemeldet haben.
+  </Step>
+</Steps>
+
+Ist die Verbindung abgelaufen oder wurde sie in Dropbox widerrufen, klicken Sie auf derselben Seite auf **Reconnect**, um sich erneut anzumelden.
+
+Damit Fabric Ihre Dropbox nicht mehr verwendet, klicken Sie auf derselben Seite auf **Disconnect** und bestätigen. Ordner, die mit Ihrer Verbindung gelesen wurden, zeigen danach **Reconnect needed**, bis Sie Dropbox erneut verbinden; bereits importierte Dateien bleiben in ihren Projekten. Nur Eigentümer und Administratoren der Organisation können auf dieser Seite trennen. Alle anderen können Fabric in den Einstellungen ihres Dropbox-Kontos aus den verbundenen Apps entfernen.
+
+## Einen Dropbox-Ordner verbinden
+
+<Steps>
+  <Step>
+    ### Den Dropbox-Tab öffnen
+
+    Öffnen Sie Ihr Projekt, wechseln Sie zum Tab **Context**, klicken Sie auf **Add context** und wählen Sie den Tab **Dropbox**. Klicken Sie dann auf **Choose Dropbox folders**.
+  </Step>
+
+  <Step>
+    ### Bei Dropbox anmelden
+
+    Wenn Sie Dropbox noch nicht verbunden haben, zeigt der Dialog **Connect Dropbox folders** den Hinweis *Connect your Dropbox account to choose Dropbox folders.* Klicken Sie auf **Connect Dropbox** und melden Sie sich im sich öffnenden Fenster bei Dropbox an. Fabric fragt nur nach der Berechtigung, Ihre Dateien zu lesen.
+  </Step>
+
+  <Step>
+    ### Ordner auswählen
+
+    Navigieren Sie von der obersten Ebene Ihrer Dropbox aus und wählen Sie einen oder mehrere Ordner. Bei Dropbox Business ist die oberste Ebene der Teambereich Ihres Teams, sodass auch Teamordner verfügbar sind. Die oberste Ebene selbst kann nicht verbunden werden, nur die Ordner darin.
+  </Step>
+
+  <Step>
+    ### Jeden Ordner beschreiben
+
+    Füllen Sie optional **Description for _Ordner_ (optional)** aus: was diese Dateien sind und wie die KI sie nutzen soll, bis zu 500 Zeichen. Fabric gibt diese Beschreibung der KI als Hinweis zu jeder Datei aus dem Ordner mit.
+  </Step>
+
+  <Step>
+    ### Verbinden
+
+    Klicken Sie auf **Connect folder** (oder **Connect _n_ folders**). Der Ordner erscheint im Tab **Context**, und seine Dateien werden im Hintergrund importiert.
+  </Step>
+</Steps>
+
+<Callout type="warning">
+Importierte Dateien werden für alle sichtbar, die Zugriff auf das Projekt haben, unabhängig von ihren Rechten in Dropbox.
+</Callout>
+
+## Was importiert wird
+
+- Fabric liest jeden Ordner und seine Unterordner bis zu 5 Ebenen tief und importiert die 500 zuletzt geänderten unterstützten Dateien, mit denselben Dateitypen und Größenlimits wie beim Hochladen von Projektkontext.
+- Fabric liest jeden Ordner alle 30 Minuten erneut sowie jedes Mal, wenn Sie am Ordner auf **Sync now** klicken. Neue Dateien werden importiert, bearbeitete Dateien erneut importiert, umbenannte und verschobene Dateien behalten ihren Kontext, und Dateien, die den Ordner verlassen, werden aus dem Kontext entfernt.
+- **Disconnect** beendet das Lesen des Ordners. Bereits importierte Dateien bleiben als gewöhnlicher Projektkontext erhalten.
+
+Diese Dateien werden übersprungen:
+
+| Datei | Angezeigter Grund |
+|------|--------------|
+| Dropbox-Paper-Dokumente | Dropbox Paper docs are skipped. |
+| Nicht unterstützte Dateitypen, z. B. PowerPoint | This file type is not supported. |
+| Leere Dateien | The file is empty. |
+| Dateien über dem Upload-Limit ihres Typs | Larger than the upload limit for its type. |
+| Dateien jenseits der 500 neuesten | Outside the 500 most recently modified files. |
+| Dateien, deren Download Dropbox nicht erlaubt | Its owner does not allow downloading it. |
+
+## Die Dropbox-App einrichten
+
+Dieser Abschnitt richtet sich an Administratoren, die Fabric selbst betreiben. Fabric meldet alle Nutzer über eine einzige Dropbox-App bei Dropbox an, die einmalig für die gesamte Instanz eingerichtet wird. Die App teilt Dropbox nur mit, dass die Anfrage von Fabric kommt: Sie gewährt keinen Zugriff auf die Dateien anderer Personen. Jede Person verbindet weiterhin ihre eigene Dropbox, und Fabric liest jeden Ordner mit der Verbindung der Person, die ihn hinzugefügt hat.
+
+<Steps>
+  <Step>
+    ### Die App erstellen
+
+    Melden Sie sich in der [Dropbox Developer Console](https://www.dropbox.com/developers/apps) an und klicken Sie auf **Create app**. Wählen Sie **Scoped access**, dann **Full Dropbox**, und geben Sie der App einen Namen, zum Beispiel *Fabric*. Klicken Sie auf **Create app**.
+
+    Wählen Sie **Full Dropbox**, nicht **App folder**. Mit **App folder** sieht Fabric in der Dropbox jeder Person nur den eigenen Ordner der App, nicht die Ordner, die die Person auswählt.
+
+    ![Die Seite Create app in der Dropbox Developer Console: Unter 1. Choose an API ist Scoped access ausgewählt; unter 2. Choose the type of access you need ist Full Dropbox statt App folder ausgewählt; unter 3. Name your app steht im Namensfeld Fabric; darunter die Schaltflächen Create app und Cancel](/images/docs/dropbox/dropbox-create-app.png)
+  </Step>
+
+  <Step>
+    ### Leseberechtigungen erteilen
+
+    Öffnen Sie den Tab **Permissions** der App und aktivieren Sie **files.content.read**. Dropbox aktiviert **files.metadata.read** und **account_info.read** automatisch. Klicken Sie auf **Save changes**.
+
+    Mehr als diese drei Leseberechtigungen fordert Fabric nicht an. Lassen Sie alle Schreibberechtigungen deaktiviert: Fabric schreibt nie in Dropbox.
+
+    ![Der Tab Permissions einer Dropbox-App namens Fabric: Unter Account Info ist account_info.read aktiviert, account_info.write nicht; unter Files and folders sind files.metadata.read und files.content.read aktiviert, files.permanent_delete, files.metadata.write und files.content.write nicht](/images/docs/dropbox/dropbox-permissions.png)
+  </Step>
+
+  <Step>
+    ### Die Redirect-URI registrieren
+
+    Öffnen Sie den Tab **Settings**. Geben Sie unter **OAuth 2** in **Redirect URIs** `https://<your-fabric-host>/api/integrations/oauth/callback` ein und klicken Sie auf **Add**. Fabric sendet die Adresse, unter der Nutzer es geöffnet haben. Fügen Sie daher für jede verwendete Adresse eine URI hinzu, etwa für eine eigene Domain und die Standarddomain. Für die lokale Entwicklung fügen Sie die Adresse hinzu, unter der Sie Fabric öffnen, zum Beispiel `http://localhost:3001/api/integrations/oauth/callback`, wenn Sie es mit Aspire ausführen; Dropbox erlaubt `http` nur für `localhost`.
+
+    ![Der Abschnitt OAuth 2 im Tab Settings der App: Redirect URIs enthält https://fabric.example.com/api/integrations/oauth/callback, darunter ein leeres Feld für eine weitere URI und die Schaltfläche Add; darunter der eingeschaltete Schalter Allow public clients und die Schaltfläche Generate access token](/images/docs/dropbox/dropbox-redirect-uri.png)
+  </Step>
+
+  <Step>
+    ### App key und App secret kopieren
+
+    Kopieren Sie im selben Tab **Settings** unter **Credentials** den **App key**, klicken Sie dann auf **Reveal app secret** und kopieren Sie das **App secret**. Bewahren Sie das Secret in Ihrem Secret-Speicher auf; wer es besitzt, kann im Namen Ihrer Dropbox-App handeln.
+
+    ![Der obere Teil des Tabs Settings der App: App configuration zeigt den Status Development mit der Schaltfläche Apply for production, Development teams 0 / 1 mit den Schaltflächen Enable additional teams und Unlink all teams, Development users 2 / 500 mit der Schaltfläche Unlink all users und den Permission type Scoped App; Credentials zeigt den App key abc123exampleky mit einer Schaltfläche Copy sowie die Schaltfläche Reveal app secret für das App secret](/images/docs/dropbox/dropbox-app-settings.png)
+  </Step>
+
+  <Step>
+    ### Key und Secret an Fabric übergeben
+
+    Setzen Sie `DROPBOX_CLIENT_ID` auf den **App key** und `DROPBOX_CLIENT_SECRET` auf das **App secret**. Sowohl die Web-App als auch der Hintergrund-Worker benötigen beide Werte: Nutzer melden sich über die Web-App an, und der Worker erneuert jede Dropbox-Verbindung alle paar Stunden.
+
+    Übergeben Sie das Paar zuerst dem Worker und danach der Web-App. Verbindet jemand Dropbox, während nur die Web-App das Paar kennt, zeigen seine Ordner einige Stunden später **Reconnect needed**, bis auch der Worker es hat. Verwenden Sie danach dieselbe Dropbox-App weiter: Ein Wechsel zu einem anderen App key setzt jede bestehende Verbindung auf **Reconnect needed**.
+
+    Wenn Sie mit der Azure-Vorlage in `deployment/azure` bereitstellen, speichern Sie das Paar als Key-Vault-Secrets `dropbox-client-id` und `dropbox-client-secret` und übergeben Sie bei jeder Bereitstellung `enableDropboxOAuth=true`. Ein von Hand am Worker gesetzter Wert wird bei der nächsten Bereitstellung entfernt.
+
+    **Dropbox** erscheint unter **Cloud Storage** auf der Seite **Connections** jeder Organisation, in der Dokumentordner aktiviert sind, sobald die Web-App das Paar hat. Die Kachel zeigt nicht, ob der Worker es hat.
+  </Step>
+
+  <Step>
+    ### Den Produktionsstatus beantragen
+
+    Eine neue App befindet sich im Status **Development**, der nur eine begrenzte Zahl von Dropbox-Nutzern verknüpft; die Zeile **Development users** zeigt, wie viele bereits verbunden sind. Bevor Sie Dropbox für alle freigeben, klicken Sie unter **App configuration** auf **Apply for production** und schließen Sie die Prüfung durch Dropbox ab.
+  </Step>
+</Steps>
+
+<Callout type="info">
+Fabric fordert bei jeder Anmeldung genau diese drei Berechtigungen an; weitere aktivierte Berechtigungen ändern also nichts. Lassen Sie alle drei aktiviert. Benötigt eine spätere Fabric-Version eine weitere Berechtigung, aktivieren Sie sie in der App; alle, die sich vorher verbunden haben, müssen dann unter **Connections → Dropbox** auf **Reconnect** klicken, um sie zu erteilen.
+</Callout>
+
+## Fehlerbehebung
+
+### „This app has reached its user limit“
+Dropbox zeigt diese Meldung, wenn sich Fabrics Dropbox-App noch im Entwicklungsstatus befindet, der nur eine begrenzte Zahl von Nutzern verknüpft. Bitten Sie Ihren Administrator, in der Dropbox Developer Console den Produktionsstatus für die App zu beantragen; siehe [Die Dropbox-App einrichten](#die-dropbox-app-einrichten).
+
+### Ein Ordner zeigt „Reconnect needed“
+Fabric kann den Ordner mit der verwendeten Dropbox-Verbindung nicht mehr lesen, etwa weil die Verbindung abgelaufen ist oder widerrufen wurde oder weil der Administrator Fabric auf eine andere Dropbox-App umgestellt hat. Klicken Sie am Ordner auf **Reconnect**. Wenn Fabric Sie auffordert, Dropbox zu verbinden, verbinden Sie es erneut unter **Connections → Dropbox** oder über den Tab **Dropbox** in **Add context**.
+
+### Eine Datei wurde nicht importiert
+Öffnen Sie am Ordner **Files that need attention**. Jede Datei dort zeigt den Grund, warum sie übersprungen wurde oder nicht importiert werden konnte, wie unter [Was importiert wird](#was-importiert-wird) aufgeführt.
+
+---
+
+## Nächste Schritte
+
+<Cards>
+  <Card title="Projekte" href="/docs/features/projects">
+    Projektkontext und seine Quellen verwalten
+  </Card>
+  <Card title="KI-Chat" href="/docs/features/ai-chat">
+    Fragen zum Kontext Ihres Projekts stellen
+  </Card>
+</Cards>

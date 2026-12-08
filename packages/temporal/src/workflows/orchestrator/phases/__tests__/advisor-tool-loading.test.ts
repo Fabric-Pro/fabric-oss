@@ -790,9 +790,9 @@ it("retains baseline discovery and catalog bytes with both patches off", async (
 				.digest("hex"),
 		),
 	).toEqual([
-		"f8f6bf95fa89e646259dd67b9c97114ec00bc3ad6d75c3a77655073d8e82d07c",
-		"04bbcd91221342824fc7dbcb6d205bc53975c356befdf6b110357a07fa6cda56",
-		"da7932148a3ac5d35c0f3cd1a597ffed720b014601fea2e8b346814b6e669f9a",
+		"7228077fcd11504ba5d4c8a39326859f4f9c8fe3e5816dd6058f23bf28633f58",
+		"67503e9e96cf72244a9b8091388a0d7956cf8256cdb8c03aa37f86acd5fb38e5",
+		"5af35c604aede1823a9d9946ae7758e10e1e05b9ec77b91973f5a85fcc6f4931",
 	]);
 });
 

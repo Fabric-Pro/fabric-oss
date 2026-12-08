@@ -12,12 +12,14 @@ import { useState } from "react";
 import { shortDateLabel } from "../lib/date-labels";
 import { draftFromEntry } from "../lib/entry-draft";
 import type { LoggableProject, TimeEntry } from "../lib/time-entry-model";
-import { wallClockInZone } from "../lib/zoned-time";
+import { entryTimeRange } from "../lib/zoned-time";
 import { DeleteEntryButton } from "./DeleteEntryButton";
 import { TimeEntryForm } from "./TimeEntryForm";
+import { TimeEntryQuickView } from "./TimeEntryQuickView";
 
 /**
  * One logged entry, read-only until Edit opens the entry form in its place.
+ * The summary opens a quick view with every saved detail and the full note.
  *
  * `day` rows sit under their project in the day view and name the work item;
  * `story` rows sit on a work item's page and lead with the date instead.
@@ -76,10 +78,7 @@ export function TimeEntryRow({
 		);
 	}
 
-	const range =
-		entry.startAt && entry.stopAt
-			? `${wallClockInZone(entry.startAt, entry.timezone).time} – ${wallClockInZone(entry.stopAt, entry.timezone).time}`
-			: null;
+	const range = entryTimeRange(entry);
 
 	return (
 		<div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border px-4 py-2.5 first:border-t-0">
@@ -88,28 +87,36 @@ export function TimeEntryRow({
 					{shortDateLabel(entry.workDate, locale)}
 				</span>
 			) : null}
-			<div className="min-w-0 flex-1 basis-60 text-sm">
-				<span className="font-medium">{activity}</span>
-				{variant === "day" && entry.storyIdentifier ? (
-					<span className="text-muted-foreground">
-						{" · "}
-						<span className="font-mono text-xs">
-							{entry.storyIdentifier}
-						</span>{" "}
-						{entry.storyTitle}
-					</span>
-				) : null}
-				{range ? (
-					<span className="text-muted-foreground tabular-nums">
-						{` · ${range}`}
-					</span>
-				) : null}
-				{entry.description ? (
-					<p className="truncate text-muted-foreground">
-						{entry.description}
-					</p>
-				) : null}
-			</div>
+			<TimeEntryQuickView entry={entry}>
+				<button
+					type="button"
+					// A short name: the note is in the quick view, and reading
+					// it out on every row would bury the list.
+					aria-label={t("details", { activity, duration })}
+					className="min-w-0 flex-1 basis-60 rounded-sm text-left text-sm hover:bg-accent/50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring motion-safe:transition-colors"
+				>
+					<span className="font-medium">{activity}</span>
+					{variant === "day" && entry.storyIdentifier ? (
+						<span className="text-muted-foreground">
+							{" · "}
+							<span className="font-mono text-xs">
+								{entry.storyIdentifier}
+							</span>{" "}
+							{entry.storyTitle}
+						</span>
+					) : null}
+					{range ? (
+						<span className="text-muted-foreground tabular-nums">
+							{` · ${range}`}
+						</span>
+					) : null}
+					{entry.description ? (
+						<span className="block truncate text-muted-foreground">
+							{entry.description}
+						</span>
+					) : null}
+				</button>
+			</TimeEntryQuickView>
 			{entry.billable ? null : (
 				<Badge variant="info">{t("nonBillable")}</Badge>
 			)}

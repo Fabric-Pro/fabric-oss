@@ -145,8 +145,10 @@ describe("groupMemberCountsProcedure", () => {
 			ARCHITECT: 0,
 			DESIGNER: 0,
 			SDET_QA: 0,
+			DEVOPS_ENGINEER: 0,
 			SME: 1,
 			STAKEHOLDER: 0,
+			OTHER: 0,
 		});
 	});
 });

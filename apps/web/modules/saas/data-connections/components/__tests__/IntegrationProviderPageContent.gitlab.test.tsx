@@ -27,6 +27,8 @@ vi.mock("../../hooks/useProviderHealth", () => ({
 	useProviderHealth: () => ({ byProviderKey: {} }),
 }));
 vi.mock("@saas/workflows/lib/plugins", () => ({
+	getVisibleActions: (plugin: { actions: Array<{ hidden?: boolean }> }) =>
+		plugin.actions.filter((a) => !a.hidden),
 	getIntegration: () => ({
 		type: "GITLAB",
 		label: "GitLab",

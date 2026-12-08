@@ -30,6 +30,7 @@ import { useContextPath } from "@saas/organizations/hooks/use-organization-conte
 import { AttachRepositoryPatDialog } from "@saas/projects/components/AttachRepositoryPatDialog";
 import { BitbucketRepoPicker } from "@saas/projects/components/BitbucketRepoPicker";
 import { ChooseRepositoryCredentialDialog } from "@saas/projects/components/ChooseRepositoryCredentialDialog";
+import { ReconnectBitbucketDialog } from "@saas/projects/components/ReconnectBitbucketDialog";
 import {
 	type ExistingSavedToken,
 	SavedTokenReusePrompt,
@@ -99,6 +100,7 @@ import {
 	TrashIcon,
 	XIcon,
 } from "lucide-react";
+import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -155,6 +157,21 @@ function GitLabIcon({ className }: { className?: string }) {
 	);
 }
 
+function isBitbucketHost(url: string): boolean {
+	if (/^git@bitbucket\.org:/i.test(url)) {
+		return true;
+	}
+	try {
+		const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(url)
+			? url
+			: `https://${url}`;
+		const hostname = new URL(withScheme).hostname.toLowerCase();
+		return hostname === "bitbucket.org" || hostname === "www.bitbucket.org";
+	} catch {
+		return false;
+	}
+}
+
 /** Detect provider from a repo URL */
 function detectProvider(
 	url: string,
@@ -166,7 +183,7 @@ function detectProvider(
 	if (trimmed.includes("gitlab.com")) {
 		return "GITLAB";
 	}
-	if (trimmed.includes("bitbucket.org")) {
+	if (isBitbucketHost(trimmed)) {
 		return "BITBUCKET";
 	}
 	if (
@@ -199,7 +216,8 @@ function parseRepoFromUrl(url: string): { owner: string; name: string } | null {
 		}
 	} else if (provider === "BITBUCKET") {
 		const m = url.match(
-			/bitbucket\.org[/:]([^/]+)\/([^/]+?)(?:\.git)?\/?$/i,
+			// Accepts links into the repository, such as /src/main/?at=main.
+			/bitbucket\.org[/:]([^/?#]+)\/([^/?#]+?)(?:\.git)?(?:[/?#].*)?$/i,
 		);
 		if (m) {
 			return { owner: m[1], name: m[2] };
@@ -570,6 +588,7 @@ export function ProjectRepositoryIntegrationSettings({
 	const [showGitLabPicker, setShowGitLabPicker] = useState(false);
 	const [showAdoPicker, setShowAdoPicker] = useState(false);
 	const [showBitbucketPicker, setShowBitbucketPicker] = useState(false);
+	const [bitbucketInitialSearch, setBitbucketInitialSearch] = useState("");
 
 	// Reset form state when project changes
 	useEffect(() => {
@@ -1177,6 +1196,7 @@ export function ProjectRepositoryIntegrationSettings({
 			setShowPatForm(true);
 			setManualRepoUrl("");
 		} else if (provider === "BITBUCKET") {
+			setBitbucketInitialSearch(`${parsed.owner}/${parsed.name}`);
 			setShowBitbucketPicker(true);
 			setManualRepoUrl("");
 		} else {
@@ -1331,8 +1351,8 @@ export function ProjectRepositoryIntegrationSettings({
 							Repositories
 						</CardTitle>
 						<CardDescription>
-							Connect GitHub, GitLab, or Azure DevOps repositories
-							for AI-powered code analysis.
+							Connect GitHub, GitLab, Azure DevOps or Bitbucket
+							repositories for AI-powered code analysis.
 						</CardDescription>
 					</div>
 					{canManageIntegrations && !isAddingRepo && (
@@ -1810,7 +1830,8 @@ export function ProjectRepositoryIntegrationSettings({
 						{/* Manual URL entry */}
 						<div className="space-y-3 rounded-lg border p-3 bg-card">
 							<Label className="text-xs text-muted-foreground">
-								Repository URL (GitHub, GitLab, or Azure DevOps)
+								Repository URL (GitHub, GitLab, Azure DevOps or
+								Bitbucket)
 							</Label>
 							<div className="flex gap-2">
 								<Input
@@ -1868,7 +1889,7 @@ export function ProjectRepositoryIntegrationSettings({
 											? "GitLab: a token with 'read_api' scope."
 											: isAdo
 												? "Azure DevOps: Code (Read); add Test Management (Read) to pull pipeline results."
-												: "Paste a GitHub, GitLab, or Azure DevOps repository URL above.";
+												: "Paste a GitHub, GitLab, Azure DevOps or Bitbucket repository URL above.";
 								return (
 									<div className="rounded-lg border p-3 bg-card space-y-3">
 										<div className="flex items-center justify-between">
@@ -2112,12 +2133,18 @@ export function ProjectRepositoryIntegrationSettings({
 
 			<BitbucketRepoPicker
 				open={showBitbucketPicker}
-				onOpenChange={setShowBitbucketPicker}
+				onOpenChange={(open) => {
+					setShowBitbucketPicker(open);
+					if (!open) {
+						setBitbucketInitialSearch("");
+					}
+				}}
 				organizationId={project.organizationId ?? null}
 				projectId={project.id}
 				otherTags={(integrations?.integrations ?? [])
 					.map((i) => i.roleTag)
 					.filter((tag): tag is string => Boolean(tag))}
+				initialSearchQuery={bitbucketInitialSearch}
 				onConfirm={handleBitbucketPickerConfirm}
 			/>
 		</Card>
@@ -2258,6 +2285,14 @@ export function IntegrationStatusRow({
 					: AzureDevOpsIcon;
 
 	const isBitbucket = integration.provider === "BITBUCKET";
+	const bitbucketConnectionsHref = useContextPath(
+		"settings/integrations/providers/BITBUCKET",
+	);
+	const showBitbucketHint =
+		isBitbucket && !isLegacy && integration.status !== "ACTIVE";
+	const showBitbucketReconnect =
+		showBitbucketHint ||
+		(isBitbucket && !isLegacy && Boolean(integration.credentialId));
 	const canReconnect =
 		!isLegacy &&
 		branchKnown &&
@@ -2270,6 +2305,7 @@ export function IntegrationStatusRow({
 		canReconnect && integration.status !== "REPO_UNAVAILABLE";
 	const canEdit = !isLegacy && branchKnown && !isBitbucket;
 	const [credentialDialogOpen, setCredentialDialogOpen] = useState(false);
+	const [bitbucketDialogOpen, setBitbucketDialogOpen] = useState(false);
 	const credentialOrganizationId = organizationId;
 	const choosesCredential =
 		credentialManagerEnabled &&
@@ -2277,7 +2313,8 @@ export function IntegrationStatusRow({
 		credentialOrganizationId !== null &&
 		(integration.provider === "GITHUB" ||
 			integration.provider === "GITLAB" ||
-			integration.provider === "AZURE_DEVOPS");
+			integration.provider === "AZURE_DEVOPS" ||
+			integration.provider === "BITBUCKET");
 	const repoLabel = `${integration.repositoryOwner}/${integration.repositoryName}`;
 
 	const [isEditingTag, setIsEditingTag] = useState(false);
@@ -2375,10 +2412,7 @@ export function IntegrationStatusRow({
 	// The code index exists only in RAG mode, and an excluded repository is
 	// never indexed — so its index panel and re-index controls go with it.
 	const canIndex =
-		codeSearchMode === "RAG" &&
-		!isLegacy &&
-		!isBitbucket &&
-		isIncludedInCodeSearch;
+		codeSearchMode === "RAG" && !isLegacy && isIncludedInCodeSearch;
 	const integrationListQueryKey = [
 		"projects",
 		"repositoryIntegrations",
@@ -2697,6 +2731,30 @@ export function IntegrationStatusRow({
 									<ExternalLink className="h-3 w-3" />
 								</a>
 							)}
+						{showBitbucketHint && (
+							<p className="mt-1 text-muted-foreground text-xs">
+								{integration.credentialId ? (
+									"Update or replace the saved Bitbucket credential this repository uses, or choose Reconnect."
+								) : (
+									<>
+										The person who connected this repository
+										needs to update their Bitbucket
+										connection in{" "}
+										<Link
+											href={bitbucketConnectionsHref}
+											className="text-primary-ink underline underline-offset-2 hover:text-primary-hover"
+										>
+											Connections
+										</Link>
+										, or someone can choose Reconnect to use
+										their own.
+									</>
+								)}
+								{/* No-access rows stop being rechecked after repeated failures. */}
+								{integration.status !== "REPO_UNAVAILABLE" &&
+									" Fabric checks again within 30 minutes."}
+							</p>
+						)}
 						{/* Pipeline sync health (card #2383): the repo's code-index
 						    status above can be green while QA's CI-results pull is
 						    failing (e.g. the token lost "Actions: read" but can
@@ -2841,6 +2899,14 @@ export function IntegrationStatusRow({
 									Reconnect
 								</DropdownMenuItem>
 							)}
+							{showBitbucketReconnect && (
+								<DropdownMenuItem
+									onClick={() => setBitbucketDialogOpen(true)}
+								>
+									<RefreshCwIcon className="mr-2 size-4" />
+									Reconnect
+								</DropdownMenuItem>
+							)}
 							{canEdit && (
 								<DropdownMenuItem onClick={onEdit}>
 									<PencilIcon className="mr-2 size-4" />
@@ -2862,7 +2928,10 @@ export function IntegrationStatusRow({
 								)}
 							{canIndex && (
 								<>
-									{(canReconnect || canEdit) && (
+									{(canReconnect ||
+										canEdit ||
+										showBitbucketReconnect ||
+										choosesCredential) && (
 										<DropdownMenuSeparator />
 									)}
 									{indexRunning ? (
@@ -2903,7 +2972,11 @@ export function IntegrationStatusRow({
 									)}
 								</>
 							)}
-							{(canReconnect || canEdit || canIndex) && (
+							{(canReconnect ||
+								canEdit ||
+								canIndex ||
+								(isBitbucket && choosesCredential) ||
+								showBitbucketReconnect) && (
 								<DropdownMenuSeparator />
 							)}
 							<DropdownMenuItem
@@ -2932,7 +3005,8 @@ export function IntegrationStatusRow({
 				credentialOrganizationId !== null &&
 				(integration.provider === "GITHUB" ||
 					integration.provider === "GITLAB" ||
-					integration.provider === "AZURE_DEVOPS") && (
+					integration.provider === "AZURE_DEVOPS" ||
+					integration.provider === "BITBUCKET") && (
 					<ChooseRepositoryCredentialDialog
 						open
 						onOpenChange={setCredentialDialogOpen}
@@ -2948,6 +3022,20 @@ export function IntegrationStatusRow({
 						onSaved={() => onAttached?.()}
 					/>
 				)}
+			{bitbucketDialogOpen && (
+				<ReconnectBitbucketDialog
+					open
+					onOpenChange={setBitbucketDialogOpen}
+					integration={{
+						id: integration.id,
+						repositoryOwner: integration.repositoryOwner,
+						repositoryName: integration.repositoryName,
+						credentialId: integration.credentialId ?? null,
+					}}
+					projectId={projectId}
+					onSaved={() => onAttached?.()}
+				/>
+			)}
 			{patDialogOpen && (
 				<AttachRepositoryPatDialog
 					open
@@ -3115,7 +3203,7 @@ const CODE_SEARCH_MODE_OPTIONS: Array<{
 		value: "CODE_SEARCH",
 		label: "Code search",
 		description:
-			"Agents search the repositories live through GitHub, GitLab, or Azure DevOps. Nothing is indexed.",
+			"Agents search the repositories live through GitHub, GitLab, Azure DevOps or Bitbucket. Nothing is indexed. Bitbucket needs its code search turned on.",
 	},
 	{
 		value: "RAG",

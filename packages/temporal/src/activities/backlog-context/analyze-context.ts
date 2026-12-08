@@ -9,7 +9,10 @@
  * from approved change proposals.
  */
 
-import type { DecisionPrecheckResult } from "@repo/agent-types";
+import {
+	type DecisionPrecheckResult,
+	extractProposalInvestigation,
+} from "@repo/agent-types";
 import {
 	type AiJobKey,
 	generateText,
@@ -60,6 +63,10 @@ import { classifyBacklogAnalysisError } from "../../lib/classify-analysis-error"
 import { createStoryFromProposal } from "../../lib/create-story-from-proposal";
 import { prismaErrorCode } from "../../lib/database-error";
 import { runDecisionPrecheck } from "../../lib/decision-precheck";
+import {
+	investigationDraftingContext,
+	investigationForItem,
+} from "../../lib/proposal-investigation/format";
 import { reanalyzeBodyByKind } from "../../lib/reanalyze-body-by-kind";
 import {
 	type ResolvableBacklogItem,
@@ -3669,6 +3676,40 @@ async function applyBacklogChangesWithMergeSignal(
 		}
 	}
 
+	// Findings of the investigation that ran before review: each investigated
+	// change's drafting prompt reads them, so the work item builds on them.
+	let investigationContextByIndex = new Map<number, string>();
+	let proposalInvestigation: ReturnType<typeof extractProposalInvestigation> =
+		null;
+	if (proposalId) {
+		try {
+			const row = await db.pendingBacklogProposal.findUnique({
+				where: { id: proposalId },
+				select: { sourceMetadata: true },
+			});
+			const metadata = row?.sourceMetadata;
+			proposalInvestigation = extractProposalInvestigation(
+				metadata &&
+					typeof metadata === "object" &&
+					!Array.isArray(metadata)
+					? (metadata as Record<string, unknown>).investigation
+					: null,
+			);
+			investigationContextByIndex = investigationDraftingContext(
+				proposalInvestigation,
+			);
+		} catch (error) {
+			logger.warn(
+				"[Backlog Apply] could not read the proposal investigation",
+				{
+					proposalId,
+					reason:
+						error instanceof Error ? error.message : String(error),
+				},
+			);
+		}
+	}
+
 	/**
 	 * Idempotency key stamped on every row this apply creates. The partial
 	 * unique index on user_story rejects a second insert with the same key,
@@ -4068,6 +4109,9 @@ async function applyBacklogChangesWithMergeSignal(
 					change.reasoning
 						? `Reasoning from discussion analysis:\n${change.reasoning}`
 						: undefined,
+					investigationContextByIndex.get(
+						proposalIndexFor(originalIndex),
+					),
 				]
 					.filter((part): part is string => !!part)
 					.join("\n\n") || undefined,
@@ -4192,6 +4236,35 @@ async function applyBacklogChangesWithMergeSignal(
 			title: story.title,
 		});
 		createdItemMap[originalIndex] = story.id;
+		// The new work item keeps its proposal item's pre-investigation, so a
+		// later run on the item starts from what is already known.
+		const carriedInvestigation = investigationForItem(
+			proposalInvestigation,
+			proposalIndexFor(originalIndex),
+		);
+		if (carriedInvestigation) {
+			await db.userStory
+				.update({
+					where: { id: story.id },
+					data: {
+						preInvestigation: JSON.parse(
+							JSON.stringify(carriedInvestigation),
+						),
+					},
+				})
+				.catch((error: unknown) =>
+					logger.warn(
+						"[Backlog Apply] could not keep the pre-investigation",
+						{
+							storyId: story.id,
+							reason:
+								error instanceof Error
+									? error.message
+									: String(error),
+						},
+					),
+				);
+		}
 		await recordApplication({
 			originalIndex,
 			action: "create",

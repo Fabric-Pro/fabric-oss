@@ -408,6 +408,41 @@ if (!hasPermission) {
 }
 ```
 
+### Classifying Errors: Defect, Caller, or Configuration
+
+Every error response says whose problem it is. Pick the status by cause:
+
+| Cause | Status | Example |
+|---|---|---|
+| A defect in Fabric | 500 `INTERNAL_SERVER_ERROR` | undefined property, failed invariant, unexpected database error |
+| The caller's request or rights | 400 / 401 / 403 / 404 / 409 | invalid input, no session, no project access |
+| Configuration the organization owns | 412 `PRECONDITION_FAILED` | an external service refused Fabric's credential (AI key, PM token, repository grant), no AI model set up |
+
+A 401 or 403 from an external service is never forwarded as Fabric's own
+401/403 (the client would treat it as the user's session or rights) and never
+becomes a 500. It is a 412 with a message that names the service and where to
+fix it.
+
+Both API entry points enforce this centrally:
+
+- oRPC: `createRpcErrorCaptureInterceptor` (`packages/api/orpc/rpc-error-logging.ts`)
+  turns a raw error, or an `INTERNAL_SERVER_ERROR` that only wraps one, into
+  `PRECONDITION_FAILED` with `data.reason: "provider_credential_rejected"`.
+- Hono REST (`/api/v1`, other routes): `handleApiError` (`packages/api/index.ts`)
+  answers the same 412 body from `providerCredentialErrorBody`.
+
+Detection lives in `@repo/utils/provider-credential-error`. To keep it
+working:
+
+- Let provider errors propagate, or keep them as `cause` when you wrap them.
+  Do not catch an external call's error and answer a hand-written 500.
+- When code already knows a provider refused its credential, throw
+  `ProviderCredentialRejectedError`.
+- Report only the provider's host name, never its URL path or query (it can
+  carry a key).
+- Background work (Temporal activities, MCP tools) applies the same rule to
+  the status and message it records for the user.
+
 ### Returning Database Models Directly
 
 **❌ DON'T**: Expose internal database structure

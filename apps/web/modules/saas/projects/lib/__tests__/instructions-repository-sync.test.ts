@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
 	cloneDirectoryName,
 	configureErrorMessage,
+	instructionSyncIntegrations,
 	type LocalSetupRoute,
 	latestSyncRunChanged,
 	localSetupRouteFor,
@@ -105,6 +106,27 @@ describe("which button the tab offers (§7.1)", () => {
 			false,
 		);
 		expect(offersSyncFromRepository(CONFIGURED)).toBe(false);
+	});
+
+	it("leaves Bitbucket repositories out of what coding instructions can sync from", () => {
+		const bitbucket = {
+			...IDLE.availableIntegrations[0],
+			id: "int_bb",
+			provider: "BITBUCKET",
+		};
+
+		expect(
+			instructionSyncIntegrations([
+				...IDLE.availableIntegrations,
+				bitbucket,
+			]).map((i) => i.id),
+		).toEqual(["int_1"]);
+		expect(
+			offersSyncFromRepository({
+				...IDLE,
+				availableIntegrations: [bitbucket],
+			}),
+		).toBe(false);
 	});
 
 	it("offers Sync now to a configurer once configured, and never to a reader", () => {
@@ -424,6 +446,7 @@ describe("configure errors (§7.2: branch verification renders inline)", () => {
 		["REPOSITORY_UNAVAILABLE", true],
 		["REPOSITORY_NOT_FOUND", true],
 		["INVALID_ROOT_PATH", true],
+		["PROVIDER_UNSUPPORTED", true],
 		["REPOSITORY_UNREACHABLE", false],
 	])("%s → inline %s", (code, inline) => {
 		expect(configureErrorMessage(orpcError(code))).toEqual({

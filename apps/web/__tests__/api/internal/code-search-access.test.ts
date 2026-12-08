@@ -88,12 +88,13 @@ vi.mock("@repo/utils", () => ({
 function makeRepo(
 	overrides: {
 		integrationId?: string;
-		provider?: "GITHUB" | "AZURE_DEVOPS";
+		provider?: "GITHUB" | "AZURE_DEVOPS" | "BITBUCKET";
 		owner?: string;
 		repo?: string;
 		branch?: string;
 		roleTag?: string | null;
 		repositoryUrl?: string;
+		includedInCodeSearch?: boolean;
 	} = {},
 ) {
 	const provider = overrides.provider ?? "GITHUB";
@@ -102,7 +103,9 @@ function makeRepo(
 	const defaultUrl =
 		provider === "AZURE_DEVOPS"
 			? `https://dev.azure.com/${owner}/project/_git/${repo}`
-			: `https://github.com/${owner}/${repo}`;
+			: provider === "BITBUCKET"
+				? `https://bitbucket.org/${owner}/${repo}`
+				: `https://github.com/${owner}/${repo}`;
 	return {
 		integrationId: "int-1",
 		provider,
@@ -1134,7 +1137,7 @@ describe("POST /api/internal/code-search", () => {
 		const data = await response.json();
 		// Security hygiene: raw error with internal URL/port is NOT exposed to client
 		expect(data.error).toBe(
-			"File not found: src/secret.ts across connected repositories: example-org/backend [Role: Backend]",
+			"Could not read src/secret.ts from any connected repository. This is a read failure, not proof that the file does not exist.",
 		);
 		expect(data.error).not.toContain("git.internal.example");
 		expect(data.error).not.toContain("8443");
@@ -1448,5 +1451,355 @@ describe("POST /api/internal/code-search", () => {
 				error: "Repository read failed (forbidden, HTTP 403)",
 			},
 		]);
+	});
+
+	it("searches GitHub and Bitbucket repositories together with role tags and passes Bitbucket email", async () => {
+		getProjectReposForCodeSearch.mockResolvedValue([
+			makeRepo({
+				integrationId: "int-gh",
+				provider: "GITHUB",
+				owner: "example-org",
+				repo: "web-app",
+				roleTag: "Frontend",
+			}),
+			makeRepo({
+				integrationId: "int-bb",
+				provider: "BITBUCKET",
+				owner: "example-ws",
+				repo: "billing-api",
+				roleTag: "Billing",
+			}),
+		]);
+		resolveFreshRepoTokenForRow.mockImplementation(
+			async (row: { provider: string }) =>
+				row.provider === "BITBUCKET"
+					? {
+							token: "bb-token",
+							username: "dev@example.com",
+							authMethod: "PAT",
+							provider: "BITBUCKET",
+						}
+					: {
+							token: "gh-token",
+							authMethod: "OAUTH",
+							provider: "GITHUB",
+						},
+		);
+		searchRepositoryCode.mockImplementation(
+			async (params: {
+				provider: string;
+				owner: string;
+				repo: string;
+			}) => ({
+				results: [
+					{
+						filePath:
+							params.provider === "BITBUCKET"
+								? "src/invoice.ts"
+								: "src/app.tsx",
+						fileName:
+							params.provider === "BITBUCKET"
+								? "invoice.ts"
+								: "app.tsx",
+						repository: `${params.owner}/${params.repo}`,
+						matchedSnippets: ["charge()"],
+					},
+				],
+			}),
+		);
+
+		const response = await callPost({
+			projectId: PROJECT_ID,
+			action: "search",
+			query: "charge",
+		});
+
+		expect(response.status).toBe(200);
+		const json = await response.json();
+		expect(json.results).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					repository: "example-org/web-app",
+					roleTag: "Frontend",
+					filePath: "src/app.tsx",
+				}),
+				expect.objectContaining({
+					repository: "example-ws/billing-api",
+					roleTag: "Billing",
+					filePath: "src/invoice.ts",
+				}),
+			]),
+		);
+		expect(searchRepositoryCode).toHaveBeenCalledWith(
+			expect.objectContaining({
+				provider: "BITBUCKET",
+				token: "bb-token",
+				email: "dev@example.com",
+				owner: "example-ws",
+				repo: "billing-api",
+			}),
+		);
+	});
+
+	it("marks Bitbucket unavailable when credential or email is missing and skips switched-off Bitbucket repos", async () => {
+		getProjectReposForCodeSearch.mockResolvedValue([
+			makeRepo({
+				integrationId: "int-gh",
+				provider: "GITHUB",
+				owner: "example-org",
+				repo: "web-app",
+				roleTag: "Frontend",
+			}),
+			makeRepo({
+				integrationId: "int-bb-missing",
+				provider: "BITBUCKET",
+				owner: "example-ws",
+				repo: "billing-api",
+				roleTag: "Billing",
+			}),
+			makeRepo({
+				integrationId: "int-bb-off",
+				provider: "BITBUCKET",
+				owner: "example-ws",
+				repo: "archived-svc",
+				roleTag: "Archived",
+				includedInCodeSearch: false,
+			}),
+		]);
+		resolveFreshRepoTokenForRow.mockImplementation(
+			async (row: { provider: string }) =>
+				row.provider === "BITBUCKET"
+					? {
+							token: null,
+							authMethod: null,
+							provider: "BITBUCKET",
+							credentialFault: "ABSENT",
+						}
+					: {
+							token: "gh-token",
+							authMethod: "OAUTH",
+							provider: "GITHUB",
+						},
+		);
+		searchRepositoryCode.mockResolvedValue({ results: [] });
+
+		const response = await callPost({
+			projectId: PROJECT_ID,
+			action: "search",
+			query: "charge",
+		});
+
+		expect(response.status).toBe(200);
+		const json = await response.json();
+		expect(json.unavailableRepositories).toEqual([
+			{
+				repository: "example-ws/billing-api",
+				roleTag: "Billing",
+				reason: "No Bitbucket connection available for this repository",
+			},
+		]);
+		expect(searchRepositoryCode).toHaveBeenCalledTimes(1);
+		expect(searchRepositoryCode).toHaveBeenCalledWith(
+			expect.objectContaining({ repo: "web-app" }),
+		);
+		expect(getGitHubAccessToken).not.toHaveBeenCalled();
+	});
+
+	it("preserves connector search notice in repositoriesSearched even with zero matches", async () => {
+		getProjectReposForCodeSearch.mockResolvedValue([
+			makeRepo({
+				integrationId: "int-gh",
+				provider: "GITHUB",
+				owner: "example-org",
+				repo: "web-app",
+			}),
+			makeRepo({
+				integrationId: "int-bb",
+				provider: "BITBUCKET",
+				owner: "example-ws",
+				repo: "billing-api",
+			}),
+		]);
+		resolveFreshRepoTokenForRow.mockImplementation(
+			async (row: { provider: string }) =>
+				row.provider === "BITBUCKET"
+					? {
+							token: "bb-token",
+							username: "dev@example.com",
+							authMethod: "PAT",
+							provider: "BITBUCKET",
+						}
+					: {
+							token: "gh-token",
+							authMethod: "OAUTH",
+							provider: "GITHUB",
+						},
+		);
+		searchRepositoryCode.mockImplementation(
+			async (params: { provider: string }) =>
+				params.provider === "BITBUCKET"
+					? {
+							results: [],
+							notice: "Bitbucket code search only covers the repository's default branch.",
+						}
+					: { results: [] },
+		);
+
+		const response = await callPost({
+			projectId: PROJECT_ID,
+			action: "search",
+			query: "missing",
+		});
+
+		expect(response.status).toBe(200);
+		const json = await response.json();
+		expect(json.repositoriesSearched).toEqual([
+			{
+				repository: "example-org/web-app",
+				matchesFound: 0,
+			},
+			{
+				repository: "example-ws/billing-api",
+				matchesFound: 0,
+				notice: "Bitbucket code search only covers the repository's default branch.",
+			},
+		]);
+	});
+
+	describe("one repository failing does not hide the others", () => {
+		const repos = ["a", "b", "c"].map((name) =>
+			makeRepo({
+				integrationId: `int-${name}`,
+				owner: "example-org",
+				repo: name,
+			}),
+		);
+		const notFound = {
+			path: "src/x.ts",
+			content: "",
+			size: 0,
+			encoding: "none",
+			isBinary: false,
+			isTruncated: false,
+			error: { kind: "not_found", message: "Not found (HTTP 404)." },
+		};
+		const getFile = () =>
+			callPost({
+				projectId: PROJECT_ID,
+				action: "get-file",
+				path: "src/x.ts",
+			});
+
+		beforeEach(() => {
+			getProjectReposForCodeSearch.mockResolvedValue(repos);
+		});
+
+		it("keeps searching when one repository's connection lookup throws", async () => {
+			resolveFreshRepoTokenForRow.mockImplementation(
+				async (repo: { repo: string }) => {
+					if (repo.repo === "a") {
+						throw new Error(
+							"db timeout for secret-host.example.com",
+						);
+					}
+					return { token: "valid-token", stale: false };
+				},
+			);
+			searchRepositoryCode.mockResolvedValue({ results: [] });
+			const { logger } = await import("@repo/logs");
+			const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+
+			const response = await callPost(body);
+			expect(response.status).toBe(200);
+			const data = await response.json();
+			expect(
+				searchRepositoryCode.mock.calls.map(([args]) => args.repo),
+			).toEqual(["b", "c"]);
+			expect(data.unavailableRepositories).toEqual([
+				{
+					repository: "example-org/a",
+					reason: "Could not load this repository's connection; try again shortly",
+				},
+			]);
+			expect(JSON.stringify(data)).not.toContain("secret-host");
+			expect(warn).toHaveBeenCalledWith(
+				"[Internal Code Search] Credential resolution failed",
+				{ repository: "example-org/a", errorClass: "Error" },
+			);
+			expect(JSON.stringify(warn.mock.calls)).not.toContain(
+				"secret-host",
+			);
+			warn.mockRestore();
+		});
+
+		it("only calls a file missing in the repositories that were read", async () => {
+			getRepositoryFile
+				.mockRejectedValueOnce(new Error("socket hang up"))
+				.mockResolvedValue(notFound);
+			const someRead = await getFile();
+			expect(someRead.status).toBe(404);
+			expect((await someRead.json()).error).toBe(
+				"File not found: src/x.ts across connected repositories: example-org/b, example-org/c. Other connected repositories could not be read, so this is not proof that the file does not exist there.",
+			);
+
+			const allRead = await getFile();
+			expect((await allRead.json()).error).toBe(
+				"File not found: src/x.ts across connected repositories: example-org/a, example-org/b, example-org/c",
+			);
+		});
+
+		it("says to try again when every connection lookup fails", async () => {
+			resolveFreshRepoTokenForRow.mockRejectedValue(new Error("db down"));
+			const response = await callPost(body);
+			expect(response.status).toBe(404);
+			const data = await response.json();
+			expect(data.error).toMatch(
+				/^Could not load the repository connections\./,
+			);
+			expect(data.error).toContain("Try again shortly.");
+			expect(data.error).not.toContain("Connect a repository");
+			expect(data.unavailableRepositories).toHaveLength(3);
+		});
+
+		it("keeps the other repositories when the OAuth fallback throws", async () => {
+			resolveFreshRepoTokenForRow.mockResolvedValue({
+				token: null,
+				stale: false,
+			});
+			getGitHubAccessToken
+				.mockRejectedValueOnce(new Error("oauth store down"))
+				.mockResolvedValueOnce("fallback-token");
+			searchRepositoryCode.mockResolvedValue({ results: [] });
+
+			const response = await callPost(body);
+			expect(response.status).toBe(200);
+			const data = await response.json();
+			expect(
+				searchRepositoryCode.mock.calls.map(([args]) => args.repo),
+			).toEqual(["b", "c"]);
+			expect(data.unavailableRepositories).toEqual([
+				{
+					repository: "example-org/a",
+					reason: "Could not load this repository's connection; try again shortly",
+				},
+			]);
+			// A failed fallback is not cached, so the next repository tries again.
+			expect(getGitHubAccessToken).toHaveBeenCalledTimes(2);
+		});
+
+		it("does not call a file missing when a repository is unavailable", async () => {
+			resolveFreshRepoTokenForRow.mockImplementation(
+				async (repo: { repo: string }) =>
+					repo.repo === "a"
+						? { token: null, stale: false }
+						: { token: "valid-token", stale: false },
+			);
+			getRepositoryFile.mockResolvedValue(notFound);
+			const data = await (await getFile()).json();
+			expect(data.error).toBe(
+				"File not found: src/x.ts across connected repositories: example-org/b, example-org/c. Other connected repositories could not be read, so this is not proof that the file does not exist there.",
+			);
+			expect(data.unavailableRepositories).toHaveLength(1);
+		});
 	});
 });

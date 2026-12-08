@@ -1,5 +1,16 @@
 # @fabricorg/sdk-mcp
 
+## 0.4.1
+
+### Patch Changes
+
+- Updated dependencies [5ac21c4]
+- Updated dependencies [5ac21c4]
+- Updated dependencies [5ac21c4]
+- Updated dependencies [5ac21c4]
+- Updated dependencies [5ac21c4]
+  - @fabricorg/sdk@0.11.0
+
 ## 0.4.0
 
 ### Minor Changes

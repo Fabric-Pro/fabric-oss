@@ -21,9 +21,9 @@ exports[`measures tool loading: '30 tools attached' 1`] = `
     "more": 0,
     "names": [],
   },
-  "initialSchemaBytes": 20104,
+  "initialSchemaBytes": 20258,
   "initialToolCount": 44,
-  "initialToolsHash": "7c10844d",
+  "initialToolsHash": "ec8b9cd7",
   "integrationSearchRuns": 0,
   "integrationSearchRunsUsed": 0,
   "integrationSearchSkips": 0,
@@ -51,7 +51,7 @@ exports[`measures tool loading: '31 tools with discovery' 1`] = `
       "causes": [
         "search_tools",
       ],
-      "hash": "e5e223ea",
+      "hash": "b4fd5ccc",
       "round": 2,
     },
   ],
@@ -77,9 +77,9 @@ exports[`measures tool loading: '31 tools with discovery' 1`] = `
       "example_tool_0",
     ],
   },
-  "initialSchemaBytes": 16764,
+  "initialSchemaBytes": 16918,
   "initialToolCount": 14,
-  "initialToolsHash": "b88aabac",
+  "initialToolsHash": "20ad6172",
   "integrationSearchRuns": 1,
   "integrationSearchRunsUsed": 0,
   "integrationSearchSkips": 0,
@@ -128,7 +128,7 @@ exports[`measures tool loading: 'catalog overlaps project tool' 1`] = `
       "causes": [
         "search_tools",
       ],
-      "hash": "e5e223ea",
+      "hash": "b4fd5ccc",
       "round": 2,
     },
   ],
@@ -154,9 +154,9 @@ exports[`measures tool loading: 'catalog overlaps project tool' 1`] = `
       "example_tool_0",
     ],
   },
-  "initialSchemaBytes": 16764,
+  "initialSchemaBytes": 16918,
   "initialToolCount": 14,
-  "initialToolsHash": "b88aabac",
+  "initialToolsHash": "20ad6172",
   "integrationSearchRuns": 1,
   "integrationSearchRunsUsed": 0,
   "integrationSearchSkips": 0,
@@ -205,14 +205,14 @@ exports[`measures tool loading: 'two discoveries' 1`] = `
       "causes": [
         "search_tools",
       ],
-      "hash": "e5e223ea",
+      "hash": "b4fd5ccc",
       "round": 2,
     },
     {
       "causes": [
         "search_tools",
       ],
-      "hash": "ad30d321",
+      "hash": "427bddaf",
       "round": 4,
     },
   ],
@@ -244,9 +244,9 @@ exports[`measures tool loading: 'two discoveries' 1`] = `
       "example_tool_1",
     ],
   },
-  "initialSchemaBytes": 16764,
+  "initialSchemaBytes": 16918,
   "initialToolCount": 14,
-  "initialToolsHash": "b88aabac",
+  "initialToolsHash": "20ad6172",
   "integrationSearchRuns": 2,
   "integrationSearchRunsUsed": 0,
   "integrationSearchSkips": 0,
@@ -307,33 +307,33 @@ exports[`measures tool loading: 'two discoveries' 1`] = `
 
 exports[`tool loading baseline > pins requests before instrumentation: '30 tools attached' 1`] = `
 [
-  "241dfd48165964c4cda778ca5214d08bf5fc83c485df12e53d77e6e42166693a",
-  "69c44bad69249b41e514e04fdd824172d3e8ff94daa08cb3384067dedf2c02ac",
+  "0a50e4963d8dd0dca7edbbc53a1ee0d294a4aa961e1d63072df3b537fb18050f",
+  "50a46f0e440eb878b4783c7a2527dc57626d29764460a9a12899e6b2917a7967",
 ]
 `;
 
 exports[`tool loading baseline > pins requests before instrumentation: '31 tools with discovery' 1`] = `
 [
-  "fe34d8c372798acedcfb3373063c319d63143df8810c4a7f692157a76e03b305",
-  "da815cf6230445a94a67ffc655fbd96c66bcf935608aefb4ed1ab108175f958e",
-  "0b873242c9e87ff5199bfe94aeccc45acb3f080830c1d4304ab121b5844f27ec",
+  "4b6714529ffbd5d2f7d74dcdfcfdaf6735d807c0cb3ec9c69159dfeb0b542bf8",
+  "e41e62a3efab88a919317bf2e7f07fe702ad8199df10ce2c8d63dccf0a72741b",
+  "97cffbf8aa0bad9a9d7000bd29dc13ba2958496ac25fc9fc38840f9489077c8a",
 ]
 `;
 
 exports[`tool loading baseline > pins requests before instrumentation: 'catalog overlaps project tool' 1`] = `
 [
-  "9a0fb91e39b0102f725e4f7d0a7a9ee272d9455d3b4f51cfbef8924298da304e",
-  "c27cde5275d828e43300b8e3d0a504e089696584acff97fcec5f9f28747a4caa",
-  "d36cd2986d2aefebe54700c726a3cb6dbac537bbef2ec849857f4323338591a5",
+  "ac13d3ff70040405f9400b2427190b24fdc1b51f0d0894726a273bd24a29f73d",
+  "d6ee597b58bf80b0cd7965aa7b629f2cfa5461909c4909ebc2f7091eb131818d",
+  "8f02c1168d75cdc8f0578e9d6fad8c680a265ff7c96475e22726d67d4997572d",
 ]
 `;
 
 exports[`tool loading baseline > pins requests before instrumentation: 'two discoveries' 1`] = `
 [
-  "fe34d8c372798acedcfb3373063c319d63143df8810c4a7f692157a76e03b305",
-  "da815cf6230445a94a67ffc655fbd96c66bcf935608aefb4ed1ab108175f958e",
-  "0b873242c9e87ff5199bfe94aeccc45acb3f080830c1d4304ab121b5844f27ec",
-  "e3074c1db4a88dbcdb3bbaece02ec6ddad742de359c0e648d01e77dc93ba08f7",
-  "9f51b5f908c9821f0bdc35f33a91a7357a9297688b9ea823a24316a314b28c98",
+  "4b6714529ffbd5d2f7d74dcdfcfdaf6735d807c0cb3ec9c69159dfeb0b542bf8",
+  "e41e62a3efab88a919317bf2e7f07fe702ad8199df10ce2c8d63dccf0a72741b",
+  "97cffbf8aa0bad9a9d7000bd29dc13ba2958496ac25fc9fc38840f9489077c8a",
+  "aad08b943978aa32ff7fe1d4ce3ffa0b2c123d74ea896718ace025a010b67fb9",
+  "5a5884761f0b211c483f41e839bc0c068c1cd993cc70c87c4b86a8c04e34a3eb",
 ]
 `;

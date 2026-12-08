@@ -45,6 +45,7 @@ import {
 	driveItemContentVersion,
 	driveProviderForDriveType,
 	getDriveItemDetails,
+	getDriveItemDownloadLink,
 	listDriveFolderChildren,
 	listDriveFolderTree,
 	listFollowedSharePointSites,
@@ -109,6 +110,102 @@ describe("listDriveFolderChildren", () => {
 		});
 	});
 
+	describe("a shortcut to a folder in another drive", () => {
+		const list = (value: unknown[]) => {
+			const graphFetch = vi.fn(async (_url: string) => json({ value }));
+			return listDriveFolderChildren({
+				graphFetch,
+				graphBaseUrl: GRAPH,
+			}).then((result) => ({
+				result,
+				url: graphFetch.mock.calls[0]?.[0] ?? "",
+			}));
+		};
+
+		it("asks Graph for it", async () => {
+			const { url } = await list([]);
+			expect(url).toContain(
+				"$select=id,name,size,webUrl,lastModifiedDateTime,folder,file,parentReference,remoteItem",
+			);
+		});
+
+		it("names the folder it points to, and stays neither file nor folder itself", async () => {
+			const { result } = await list([
+				{
+					id: "shortcut-1",
+					name: "Team share",
+					parentReference: { driveId: "drive-1" },
+					webUrl: "https://example-my.sharepoint.com/personal/dev/shortcut",
+					remoteItem: {
+						id: "target-1",
+						parentReference: { driveId: "drive-9" },
+						folder: { childCount: 4 },
+						webUrl: "https://example-my.sharepoint.com/personal/owner/Team%20share",
+					},
+				},
+			]);
+
+			expect(result.items[0]).toMatchObject({
+				id: "shortcut-1",
+				isFolder: false,
+				shortcutTo: {
+					driveId: "drive-9",
+					itemId: "target-1",
+					isFolder: true,
+					childCount: 4,
+					webUrl: "https://example-my.sharepoint.com/personal/owner/Team%20share",
+				},
+			});
+		});
+
+		it("says a shortcut to a file is not a folder", async () => {
+			const { result } = await list([
+				{
+					id: "shortcut-2",
+					name: "Plan.docx",
+					remoteItem: {
+						id: "target-2",
+						parentReference: { driveId: "drive-9" },
+						file: {},
+					},
+				},
+			]);
+
+			expect(result.items[0]?.shortcutTo).toMatchObject({
+				isFolder: false,
+				childCount: null,
+				webUrl: null,
+			});
+		});
+
+		it.each([
+			["no drive", { id: "target-3" }],
+			["no id", { parentReference: { driveId: "drive-9" } }],
+			["nothing", {}],
+		])(
+			"names no target when Graph gives %s, and still says it is a shortcut",
+			async (_, remoteItem) => {
+				const { result } = await list([
+					{ id: "shortcut-3", name: "Standup.vtt", remoteItem },
+				]);
+
+				expect(result.items[0]).not.toHaveProperty("shortcutTo");
+				expect(result.items[0]).toMatchObject({
+					isFolder: false,
+					isShortcut: true,
+				});
+			},
+		);
+
+		it("does not call an ordinary file a shortcut", async () => {
+			const { result } = await list([
+				{ id: "file-1", name: "Standup.vtt", file: {} },
+			]);
+
+			expect(result.items[0]).not.toHaveProperty("isShortcut");
+		});
+	});
+
 	it("follows Graph's pages and stops at the item limit", async () => {
 		const page = (start: number, next?: string) =>
 			json({
@@ -144,7 +241,7 @@ describe("listDriveFolderChildren", () => {
 		expect(result.items[0]?.driveId).toBe("drive-1");
 	});
 
-	it("says in words that a folder is gone", async () => {
+	it("says in words that a folder is gone, naming no drive: it can be SharePoint", async () => {
 		const graphFetch = vi.fn(async (_url: string) => json({}, 404));
 		await expect(
 			listDriveFolderChildren({
@@ -153,7 +250,9 @@ describe("listDriveFolderChildren", () => {
 				driveId: "drive-1",
 				itemId: "folder-1",
 			}),
-		).rejects.toThrow("no longer exists in OneDrive");
+		).rejects.toThrow(
+			/^This folder no longer exists, or it has been moved\.$/,
+		);
 	});
 });
 
@@ -256,7 +355,7 @@ describe("downloadDriveItem", () => {
 			"WEBVTT",
 		);
 		expect(graphFetch.mock.calls[0][0]).toBe(
-			`${GRAPH}/drives/drive-1/items/item-1?$select=id,name,size,file`,
+			`${GRAPH}/drives/drive-1/items/item-1?$select=id,name,size,file,parentReference`,
 		);
 		expect(graphFetch.mock.calls[1]).toEqual([
 			`${GRAPH}/drives/drive-1/items/item-1/content`,
@@ -298,6 +397,26 @@ describe("downloadDriveItem", () => {
 		const result = await download(graph());
 		expect(result).toMatchObject({ status: "ok", mimeType: null });
 	});
+
+	it.each([
+		["documentLibrary", "sharepoint"],
+		["business", "onedrive"],
+		["personal", "onedrive"],
+		["something-new", null],
+		[undefined, null],
+	])(
+		"says a file whose drive is %s is in %s",
+		async (driveType, provider) => {
+			const result = await download(
+				graph(() =>
+					item({
+						parentReference: { driveId: "drive-1", driveType },
+					}),
+				),
+			);
+			expect(result).toMatchObject({ status: "ok", provider });
+		},
+	);
 
 	it("refuses a file Graph says is too large, without downloading it", async () => {
 		const graphFetch = graph(() => item({ size: 500 }));
@@ -373,6 +492,92 @@ describe("downloadDriveItem", () => {
 		expect(await download(graph(undefined, () => json({}, 404)))).toEqual({
 			status: "gone",
 		});
+	});
+});
+
+describe("getDriveItemDownloadLink (Fizzy #3634)", () => {
+	const DOWNLOAD_LINK =
+		"https://example-my.sharepoint.com/personal/dev/_layouts/15/download.aspx?UniqueId=u&tempauth=secret";
+
+	function graph(
+		metadata: () => Response = () =>
+			json({
+				id: "item-1",
+				name: "Weekly sync.mp4",
+				size: 3_000_000_000,
+				file: { mimeType: "video/mp4" },
+				parentReference: { driveType: "business" },
+			}),
+		content: () => Response = () =>
+			new Response(null, {
+				status: 302,
+				headers: { location: DOWNLOAD_LINK },
+			}),
+	) {
+		return vi.fn(async (url: string, _init?: RequestInit) =>
+			url.endsWith("/content") ? content() : metadata(),
+		);
+	}
+
+	const link = (graphFetch: ReturnType<typeof graph>) =>
+		getDriveItemDownloadLink({
+			graphFetch,
+			graphBaseUrl: GRAPH,
+			driveId: "drive-1",
+			itemId: "item-1",
+		});
+
+	it("returns the link /content redirects to without reading the file, whatever its size", async () => {
+		const graphFetch = graph();
+		const fetchSpy = vi.fn();
+		vi.stubGlobal("fetch", fetchSpy);
+
+		expect(await link(graphFetch)).toEqual({
+			status: "ok",
+			name: "Weekly sync.mp4",
+			size: 3_000_000_000,
+			mimeType: "video/mp4",
+			provider: "onedrive",
+			url: DOWNLOAD_LINK,
+		});
+		expect(fetchSpy).not.toHaveBeenCalled();
+		expect(graphFetch.mock.calls[1]?.[1]).toEqual({ redirect: "manual" });
+	});
+
+	it("reports a file that was deleted since it was listed", async () => {
+		expect(await link(graph(() => json({}, 404)))).toEqual({
+			status: "gone",
+		});
+		expect(await link(graph(undefined, () => json({}, 404)))).toEqual({
+			status: "gone",
+		});
+	});
+
+	it("refuses a link to a host OneDrive does not use, naming only the host", async () => {
+		const failure = link(
+			graph(
+				undefined,
+				() =>
+					new Response(null, {
+						status: 302,
+						headers: {
+							location: "https://example.com/f?tempauth=secret",
+						},
+					}),
+			),
+		);
+		await expect(failure).rejects.toThrow(
+			"Microsoft Graph redirected the download to an unexpected host: example.com",
+		);
+		await expect(failure).rejects.not.toThrow("secret");
+	});
+
+	it("refuses an answer that serves the bytes instead of a link", async () => {
+		await expect(
+			link(graph(undefined, () => new Response("bytes"))),
+		).rejects.toThrow(
+			"Microsoft Graph served the file without a download link.",
+		);
 	});
 });
 
@@ -1132,10 +1337,54 @@ describe("getDriveItemDetails", () => {
 				driveType: "documentLibrary",
 				provider: "sharepoint",
 				isFolder: true,
+				isRoot: false,
 				webUrl: "https://example.sharepoint.com/sites/marketing/Shared%20Documents/Plans/Team",
 				parentPath: "/Plans and Notes",
 			},
 		});
+	});
+
+	it("tells a drive's root from an item whose parent path Graph left out", async () => {
+		const { graphFetch, urls } = graphRoutes({
+			"/drives/drive-1/items/root": () =>
+				json({
+					id: "drive-root-id",
+					name: "root",
+					root: {},
+					folder: { childCount: 2 },
+					parentReference: {
+						driveId: "drive-1",
+						driveType: "business",
+					},
+				}),
+			"/drives/drive-9/items/shared-1": () =>
+				json({
+					id: "shared-1",
+					name: "Team share",
+					folder: { childCount: 2 },
+					parentReference: {
+						driveId: "drive-9",
+						driveType: "business",
+					},
+				}),
+		});
+		const details = (driveId: string, itemId: string) =>
+			getDriveItemDetails({
+				graphFetch,
+				graphBaseUrl: GRAPH,
+				driveId,
+				itemId,
+			});
+
+		expect(await details("drive-1", "root")).toMatchObject({
+			item: { isRoot: true, parentPath: null },
+		});
+		expect(await details("drive-9", "shared-1")).toMatchObject({
+			item: { isRoot: false, parentPath: null },
+		});
+		expect(urls[0]).toContain(
+			"$select=id,name,webUrl,folder,file,root,parentReference",
+		);
 	});
 
 	it("reads the drive's type when the item does not carry it", async () => {

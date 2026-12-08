@@ -85,6 +85,10 @@ import { intakeProgressProcedure } from "./procedures/backlog/intake-progress";
 import { listCalendarMeetingsProcedure } from "./procedures/backlog/list-calendar-meetings";
 import { mergeIntoProposalItemProcedure } from "./procedures/backlog/merge-into-proposal-item";
 import { proposalDuplicateFlagsProcedure } from "./procedures/backlog/proposal-duplicate-flags";
+import {
+	getPendingProposalInvestigationProcedure,
+	investigatePendingProposalProcedure,
+} from "./procedures/backlog/proposal-investigation";
 import { recommendationStatusProcedure } from "./procedures/backlog/recommendation-status";
 import { rejectProposalItemProcedure } from "./procedures/backlog/reject-proposal-item";
 import { retryAllFailedProposalsProcedure } from "./procedures/backlog/retry-all-failed-proposals";
@@ -96,6 +100,11 @@ import { listBitbucketReposProcedure } from "./procedures/bitbucket";
 import { bulkDeleteProjectsProcedure } from "./procedures/bulk-delete-projects";
 import { bulkReviewPendingStateChangesProcedure } from "./procedures/bulk-review-pending-state-changes";
 import { githubPushWebhookProcedure } from "./procedures/code-indexing/github-webhook";
+import {
+	checkProjectConnectionsProcedure,
+	listProjectConnectionsProcedure,
+	setProjectPmCredentialProcedure,
+} from "./procedures/connections";
 import { addGoogleDocsContextProcedure } from "./procedures/contexts/add-google-docs-context";
 import { assembleContextProcedure } from "./procedures/contexts/assemble-context";
 import { cancelDraftCrawlsProcedure } from "./procedures/contexts/cancel-draft-crawls";
@@ -446,6 +455,7 @@ import {
 	restoreMeetingProcedure,
 	setAutoAnalyzeProcedure,
 	setMeetingSyncActiveProcedure,
+	setTranscriptFolderRecordingsProcedure,
 	startTranscriptUploadIngestProcedure,
 	syncNowStatusProcedure,
 	triggerSyncNowProcedure,
@@ -710,6 +720,7 @@ import { connectRepoIntegrationProcedure } from "./procedures/repository-integra
 import { disconnectRepoIntegrationProcedure } from "./procedures/repository-integrations/disconnect";
 import { repoIntegrationHealthProcedure } from "./procedures/repository-integrations/health";
 import { listRepoIntegrationsProcedure } from "./procedures/repository-integrations/list";
+import { reconnectBitbucketProcedure } from "./procedures/repository-integrations/reconnect-bitbucket";
 import { reindexRepoIntegrationProcedure } from "./procedures/repository-integrations/reindex";
 import { setRepoIntegrationCredentialProcedure } from "./procedures/repository-integrations/set-credential";
 import { updateRepoIntegrationBranchProcedure } from "./procedures/repository-integrations/update-branch";
@@ -757,6 +768,7 @@ import { triggerScanProcedure } from "./procedures/scan/trigger-scan";
 import { updateFindingProcedure } from "./procedures/scan/update-finding";
 import { updateScanConfigProcedure } from "./procedures/scan/update-scan-config";
 import { searchCodeFilesProcedure } from "./procedures/search-code-files";
+import { listSearchDestinationsProcedure } from "./procedures/search-destinations";
 import { searchStoriesProcedure } from "./procedures/search-stories";
 import { setActionItemRoutingProcedure } from "./procedures/set-action-item-routing";
 // Slack channel monitor procedures (parallel to Teams channel monitor —
@@ -789,6 +801,27 @@ import { listAttachmentsProcedure } from "./procedures/stories/attachments/list-
 import { promoteAttachmentProcedure } from "./procedures/stories/attachments/promote-attachment";
 import { removeAttachmentProcedure } from "./procedures/stories/attachments/remove-attachment";
 import { setAttachmentDesignationProcedure } from "./procedures/stories/attachments/set-attachment-designation";
+import {
+	addStoryCategoryValueAliasProcedure,
+	addStoryCategoryValueProcedure,
+	createStoryCategoryProcedure,
+	deleteStoryCategoryProcedure,
+	deleteStoryCategoryValueProcedure,
+	fillStoryCategoriesProcedure,
+	listStoryCategoriesProcedure,
+	mergeStoryCategoryValuesProcedure,
+	renameStoryCategoryProcedure,
+	renameStoryCategoryValueProcedure,
+	resolveStoryCategoryValueProcedure,
+	setStoryCategoryValueDescriptionProcedure,
+	setStoryCategoryValuesProcedure,
+	suggestStoryCategoryInstructionProcedure,
+	updateStoryCategorySettingsProcedure,
+} from "./procedures/stories/categories";
+import {
+	getStoryCategoryRefillProcedure,
+	refillStoryCategoriesProcedure,
+} from "./procedures/stories/categories-refill";
 import { checkDuplicateProcedure } from "./procedures/stories/check-duplicate";
 import { classificationProgressProcedure } from "./procedures/stories/classification-progress";
 import { classifyTracksProcedure } from "./procedures/stories/classify-tracks";
@@ -839,6 +872,10 @@ import { mergeDuplicateProcedure } from "./procedures/stories/merge-duplicate";
 import { moveStoryProcedure } from "./procedures/stories/move-story";
 import { moveStoryRoadmapProcedure } from "./procedures/stories/move-story-roadmap";
 import { openDecisionsProcedure } from "./procedures/stories/open-decisions";
+import {
+	getStoryPreInvestigationProcedure,
+	preInvestigateStoryProcedure,
+} from "./procedures/stories/pre-investigation";
 // Stories procedures
 import { previewEnrichmentProcedure } from "./procedures/stories/preview-enrichment";
 import { checkPmSyncConflictsProcedure } from "./procedures/stories/preview-pm-sync-conflicts";
@@ -1030,6 +1067,7 @@ export const projectsRouter = {
 	resolveRecentSearchLocations: resolveRecentSearchLocationsProcedure,
 	searchContent: searchProjectContentProcedure,
 	listSearchableSettings: listSearchableSettingsProcedure,
+	listSearchDestinations: listSearchDestinationsProcedure,
 	searchSettings: searchSettingsProcedure,
 	checkSettingsDestination: checkSettingsDestinationProcedure,
 	// Project operations
@@ -1290,6 +1328,12 @@ export const projectsRouter = {
 	},
 
 	// Project-level Databricks Vector Search knowledge binding (read-only)
+	// Project Settings → Connections: every external connection in one list.
+	connections: {
+		list: listProjectConnectionsProcedure,
+		check: checkProjectConnectionsProcedure,
+		setPmCredential: setProjectPmCredentialProcedure,
+	},
 	databricksKnowledge: {
 		get: getProjectDatabricksKnowledgeProcedure,
 		save: saveProjectDatabricksKnowledgeProcedure,
@@ -1377,6 +1421,7 @@ export const projectsRouter = {
 		connectFolders: connectTranscriptFoldersProcedure,
 		listFolders: listTranscriptFoldersProcedure,
 		disconnectFolder: disconnectTranscriptFolderProcedure,
+		setFolderRecordings: setTranscriptFolderRecordingsProcedure,
 	},
 
 	// OneDrive and SharePoint document folders (Fizzy #2808). Gated by
@@ -1603,6 +1648,7 @@ export const projectsRouter = {
 		branches: listRepoIntegrationBranchesProcedure,
 		attachPat: attachPatToRepoIntegrationProcedure,
 		setCredential: setRepoIntegrationCredentialProcedure,
+		reconnectBitbucket: reconnectBitbucketProcedure,
 		updateTag: updateRepoIntegrationTagProcedure,
 		updateDescription: updateRepoIntegrationDescriptionProcedure,
 		updateCodeSearchInclusion: updateRepoCodeSearchInclusionProcedure,
@@ -1689,6 +1735,11 @@ export const projectsRouter = {
 		countPendingProposals: countPendingProposalsProcedure,
 		approvePendingProposal: approvePendingProposalProcedure,
 		rejectPendingProposal: rejectPendingProposalProcedure,
+		// Investigation of a pending proposal against the project's code and
+		// context, on request; its findings are stored on the proposal.
+		investigatePendingProposal: investigatePendingProposalProcedure,
+		getPendingProposalInvestigation:
+			getPendingProposalInvestigationProcedure,
 
 		// Persisted, team-shared in-review proposal drafts (one per proposal+kind)
 		drafts: {
@@ -2263,6 +2314,10 @@ export const projectsRouter = {
 		regenerationStatus: getStoryRegenerationStatusProcedure,
 		// F-171: re-runs bug_reanalysis prompt; clears or re-affirms needsMoreInfo
 		reevaluateBug: reevaluateBugProcedure,
+		// Pre-investigation of one work item against the project's code and
+		// context; its findings are stored on the item.
+		preInvestigate: preInvestigateStoryProcedure,
+		getPreInvestigation: getStoryPreInvestigationProcedure,
 		// Type-switch reformat: re-runs the proposed body through the target
 		// kind's structure prompt when a reviewer flips a proposal Bug ↔ Feature.
 		reformatProposalBody: reformatProposalBodyProcedure,
@@ -2366,6 +2421,27 @@ export const projectsRouter = {
 			add: addStoryTagProcedure,
 			remove: removeStoryTagProcedure,
 			list: listStoryTagsProcedure,
+		},
+
+		// Work item categories (Area and custom ones) and their values.
+		categories: {
+			list: listStoryCategoriesProcedure,
+			create: createStoryCategoryProcedure,
+			rename: renameStoryCategoryProcedure,
+			delete: deleteStoryCategoryProcedure,
+			resolveValue: resolveStoryCategoryValueProcedure,
+			addValue: addStoryCategoryValueProcedure,
+			renameValue: renameStoryCategoryValueProcedure,
+			addAlias: addStoryCategoryValueAliasProcedure,
+			mergeValues: mergeStoryCategoryValuesProcedure,
+			deleteValue: deleteStoryCategoryValueProcedure,
+			setForStory: setStoryCategoryValuesProcedure,
+			updateSettings: updateStoryCategorySettingsProcedure,
+			setValueDescription: setStoryCategoryValueDescriptionProcedure,
+			suggestInstruction: suggestStoryCategoryInstructionProcedure,
+			fillForStory: fillStoryCategoriesProcedure,
+			refill: refillStoryCategoriesProcedure,
+			refillStatus: getStoryCategoryRefillProcedure,
 		},
 
 		// Task operations

@@ -2,6 +2,7 @@ import { db, getFrameByShareToken } from "@repo/database";
 import type { FrameDocumentView } from "@saas/frames/components/FrameRenderer";
 import { FrameVizShell } from "@saas/frames/components/FrameVizShell";
 import { isUnattendedFrame } from "@saas/frames/lib/strict-sandbox";
+import { prototypeViewOf } from "@saas/prototypes/lib/prototype-view";
 import { notFound } from "next/navigation";
 
 export default async function SharedFramePage({
@@ -51,6 +52,10 @@ export default async function SharedFramePage({
 				headerMode="public"
 				workspaceName={workspaceName}
 				interactive={!isUnattendedFrame(frame)}
+				prototype={prototypeViewOf({
+					sourceRunType: frame.sourceRunType,
+					styleSource: frame.document.metadata?.styleSource,
+				})}
 				isPublic
 			/>
 		</div>

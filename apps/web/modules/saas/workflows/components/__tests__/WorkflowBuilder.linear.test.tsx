@@ -56,4 +56,22 @@ describe("WorkflowBuilder — Linear action nodes visibility", () => {
 		await screen.findByText("Create Linear Ticket");
 		expect(screen.getByText("Find Linear Issues")).toBeInTheDocument();
 	});
+
+	it("never offers retired Bitbucket, Zendesk or Intercom steps", () => {
+		renderBuilder({ LINEAR_INTEGRATION: true });
+
+		fireEvent.click(screen.getByRole("tab", { name: "Add step" }));
+
+		expect(screen.getByText("HTTP Request")).toBeInTheDocument();
+		for (const label of [
+			"Create Bitbucket Issue",
+			"Search Bitbucket Issues",
+			"Create Zendesk Ticket",
+			"Search Zendesk Tickets",
+			"Create Intercom Contact",
+			"Search Intercom Conversations",
+		]) {
+			expect(screen.queryByText(label)).not.toBeInTheDocument();
+		}
+	});
 });

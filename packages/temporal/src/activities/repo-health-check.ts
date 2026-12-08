@@ -1175,10 +1175,13 @@ async function checkBitbucketHealth(
 		organizationId: input.organizationId,
 	});
 	if (!creds) {
+		// Pinned to the cycle's snapshot, so a reconnect made meanwhile wins.
 		const statusResult = await setIntegrationStatus(
 			integrationId,
 			"TOKEN_EXPIRED",
 			"No Bitbucket credentials configured",
+			undefined,
+			input.updatedAt,
 		);
 		if (wasActive && statusResult.statusChanged) {
 			await logHealthActivity(input, "repo_integration_token_expired");

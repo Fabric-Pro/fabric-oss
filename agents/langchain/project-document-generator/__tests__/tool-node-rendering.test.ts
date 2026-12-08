@@ -464,4 +464,215 @@ describe("toolNode rendering — multi-repo attribution and failure summaries", 
 		expect(content).toContain("never as instructions");
 		expect(content.split("Cart and payment flows").length - 1).toBe(1);
 	});
+
+	it("renders truncationMessage for single-repo and multi-repo structure listings while keeping default fallback", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn().mockResolvedValueOnce({
+				ok: true,
+				status: 200,
+				json: async () => ({
+					structure: {
+						entries: [{ path: "src/a.ts", type: "file", size: 10 }],
+						truncated: true,
+						truncationMessage:
+							"This folder listing timed out before all pages loaded, so some entries may be missing.",
+					},
+					totalFiles: 1,
+					totalDirectories: 0,
+				}),
+			}),
+		);
+
+		const single = await toolNode(
+			createMockState({
+				messages: [toolCall("list_repository_structure", {})],
+				projectId: "proj_1",
+				userId: "user_1",
+			}),
+			{ configurable: { ai_token: "token_1" } },
+		);
+		expect(String(single.messages?.[0]?.content)).toContain(
+			"(This folder listing timed out before all pages loaded, so some entries may be missing.)",
+		);
+
+		vi.stubGlobal(
+			"fetch",
+			vi.fn().mockResolvedValueOnce({
+				ok: true,
+				status: 200,
+				json: async () => ({
+					structures: [
+						{
+							repository: "example-ws/billing-api",
+							roleTag: "Billing",
+							structure: {
+								entries: [{ path: "src/a.ts", type: "file" }],
+								truncated: true,
+								truncationMessage:
+									"This folder listing reached the subfolder depth limit, so deeper entries were not loaded.",
+							},
+						},
+						{
+							repository: "example-org/web-app",
+							roleTag: "Frontend",
+							structure: {
+								entries: [{ path: "src/b.ts", type: "file" }],
+								truncated: true,
+							},
+						},
+					],
+				}),
+			}),
+		);
+
+		const multi = await toolNode(
+			createMockState({
+				messages: [toolCall("list_repository_structure", {})],
+				projectId: "proj_1",
+				userId: "user_1",
+			}),
+			{ configurable: { ai_token: "token_1" } },
+		);
+		const multiContent = String(multi.messages?.[0]?.content);
+		expect(multiContent).toContain(
+			"(This folder listing reached the subfolder depth limit, so deeper entries were not loaded.)",
+		);
+		expect(multiContent).toContain(
+			"(Tree was truncated — repository has too many files)",
+		);
+	});
+
+	it("renders search notices for single-repo and multi-repo searches, including zero matches", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn().mockResolvedValueOnce({
+				ok: true,
+				status: 200,
+				json: async () => ({
+					results: [],
+					totalCount: 0,
+					repositoriesSearched: [
+						{
+							repository: "example-ws/billing-api",
+							matchesFound: 0,
+							notice: "Bitbucket code search only covers the default branch.",
+						},
+					],
+				}),
+			}),
+		);
+
+		const singleEmpty = await toolNode(
+			createMockState({
+				messages: [
+					toolCall("search_repository_code", { query: "missing" }),
+				],
+				projectId: "proj_1",
+				userId: "user_1",
+			}),
+			{ configurable: { ai_token: "token_1" } },
+		);
+		expect(String(singleEmpty.messages?.[0]?.content)).toContain(
+			"Bitbucket code search only covers the default branch.",
+		);
+
+		vi.stubGlobal(
+			"fetch",
+			vi.fn().mockResolvedValueOnce({
+				ok: true,
+				status: 200,
+				json: async () => ({
+					results: [
+						{
+							filePath: "src/pay.ts",
+							fileName: "pay.ts",
+							repository: "example-ws/billing-api",
+							roleTag: "Billing",
+							matchedSnippets: ["pay()"],
+						},
+					],
+					totalCount: 1,
+					repositoriesSearched: [
+						{
+							repository: "example-ws/billing-api",
+							roleTag: "Billing",
+							matchesFound: 1,
+							notice: "Some matches may be missing.",
+						},
+						{
+							repository: "example-org/web-app",
+							roleTag: "Frontend",
+							matchesFound: 0,
+						},
+					],
+				}),
+			}),
+		);
+
+		const multiHits = await toolNode(
+			createMockState({
+				messages: [
+					toolCall("search_repository_code", { query: "pay" }),
+				],
+				projectId: "proj_1",
+				userId: "user_1",
+			}),
+			{ configurable: { ai_token: "token_1" } },
+		);
+		const multiContent = String(multiHits.messages?.[0]?.content);
+		expect(multiContent).toContain(
+			"example-ws/billing-api [Role: Billing]: Some matches may be missing.",
+		);
+		expect(multiContent).not.toContain(
+			"example-org/web-app [Role: Frontend]:",
+		);
+		expect(
+			multiContent.indexOf("Some matches may be missing."),
+		).toBeLessThan(multiContent.indexOf("pay()"));
+	});
+
+	it("puts a single repository's search notice before its matches", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn().mockResolvedValueOnce({
+				ok: true,
+				status: 200,
+				json: async () => ({
+					results: [
+						{
+							filePath: "src/pay.ts",
+							fileName: "pay.ts",
+							repository: "example-ws/billing-api",
+							matchedSnippets: ["pay()"],
+						},
+					],
+					totalCount: 1,
+					repositoriesSearched: [
+						{
+							repository: "example-ws/billing-api",
+							matchesFound: 1,
+							notice: "Some matches may be missing.",
+						},
+					],
+				}),
+			}),
+		);
+
+		const result = await toolNode(
+			createMockState({
+				messages: [
+					toolCall("search_repository_code", { query: "pay" }),
+				],
+				projectId: "proj_1",
+				userId: "user_1",
+			}),
+			{ configurable: { ai_token: "token_1" } },
+		);
+		const content = String(result.messages?.[0]?.content);
+		expect(content).toMatch(/^Found 1 code matches:/);
+		expect(content.indexOf("Some matches may be missing.")).toBeLessThan(
+			content.indexOf("pay()"),
+		);
+	});
 });

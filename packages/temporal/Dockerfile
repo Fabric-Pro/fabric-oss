@@ -139,6 +139,19 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && chmod +x /usr/local/bin/gitleaks \
     && npm install -g pnpm@11.28.6 tsx@4.19.2
 
+# ffmpeg + ffprobe, for transcribing MP4 meeting recordings found in connected
+# transcript folders (Fizzy #3634; activities/transcript-recordings.ts). ffprobe
+# reads a recording's length and whether it has sound; ffmpeg reads its audio
+# straight from Microsoft's download link, cuts it into mono MP3 pieces for the
+# transcription provider and finds its silences. Debian's build has the TLS and
+# MP3 encoder this needs; it adds roughly 100 MB of shared libraries. Without
+# it a recording fails, saying ffmpeg is not installed, rather than being
+# skipped silently, so the build stops here if either tool is missing.
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/* \
+    && ffmpeg -hide_banner -version >/dev/null \
+    && ffprobe -hide_banner -version >/dev/null
+
 # Chromium + its shared libraries, for every activity that drives a browser.
 #
 # This image previously had NO browser binary at all. `playwright` is a

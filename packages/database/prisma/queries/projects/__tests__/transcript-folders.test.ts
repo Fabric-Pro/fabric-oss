@@ -17,7 +17,9 @@ const db = vi.hoisted(() => ({
 	fileFindMany: vi.fn(),
 	fileUpdateMany: vi.fn(),
 	fileCreateMany: vi.fn(),
+	fileDeleteMany: vi.fn(),
 	fileFindUnique: vi.fn(),
+	fileCount: vi.fn(),
 	transaction: vi.fn(),
 	txContextCreate: vi.fn(),
 	txFileUpdate: vi.fn(),
@@ -38,7 +40,9 @@ vi.mock("../../../client", () => ({
 			findMany: db.fileFindMany,
 			updateMany: db.fileUpdateMany,
 			createMany: db.fileCreateMany,
+			deleteMany: db.fileDeleteMany,
 			findUnique: db.fileFindUnique,
+			count: db.fileCount,
 		},
 	},
 }));
@@ -46,10 +50,14 @@ vi.mock("../../../client", () => ({
 import { FolderConnectRefusedError } from "../document-folders";
 import {
 	connectTranscriptFolders,
+	countWaitingRecordings,
 	createFolderFileContext,
 	disconnectTranscriptFolder,
+	listPendingFolderFileIds,
 	listTranscriptFolders,
+	listWaitingRecordingFileIds,
 	recordDiscoveredFolderFiles,
+	setTranscriptFolderTranscribeRecordings,
 } from "../transcript-folders";
 
 beforeEach(() => {
@@ -97,6 +105,20 @@ describe("connectTranscriptFolders", () => {
 			lastSyncError: null,
 			discoveredAt: null,
 		});
+	});
+
+	it("turns recording transcription on for a new folder and leaves a reconnected folder's switch alone (Fizzy #3634)", async () => {
+		await connectTranscriptFolders({
+			projectId: "project-1",
+			userId: "user-1",
+			folders: [
+				{ driveId: "drive-1", itemId: "item-1", name: "Transcripts" },
+			],
+		});
+
+		const upsert = db.folderUpsert.mock.calls[0]?.[0];
+		expect(upsert.create.transcribeRecordings).toBe(true);
+		expect("transcribeRecordings" in upsert.update).toBe(false);
 	});
 
 	it("offers again only the files that could not be copied", async () => {
@@ -201,6 +223,80 @@ describe("disconnectTranscriptFolder", () => {
 });
 
 describe("recordDiscoveredFolderFiles", () => {
+	it("forgets the skipped rows of items it was told are not files", async () => {
+		await recordDiscoveredFolderFiles({
+			folderId: "folder-1",
+			projectId: "project-1",
+			userId: "user-1",
+			files: [],
+			forgetSkipped: ["shortcut-1"],
+		});
+
+		expect(db.fileDeleteMany).toHaveBeenCalledWith({
+			where: {
+				folderId: "folder-1",
+				driveItemId: { in: ["shortcut-1"] },
+				status: "SKIPPED",
+				contextId: null,
+			},
+		});
+	});
+
+	it("forgets nothing when told nothing", async () => {
+		await recordDiscoveredFolderFiles({
+			folderId: "folder-1",
+			projectId: "project-1",
+			userId: "user-1",
+			files: [],
+		});
+
+		expect(db.fileDeleteMany).not.toHaveBeenCalled();
+	});
+
+	it("reopens the skipped recordings it is told to, and only for reasons that start as given (Fizzy #3634)", async () => {
+		// A reason's wording can change between releases: the unsupported-format
+		// reason listed three formats before Markdown was added.
+		await recordDiscoveredFolderFiles({
+			folderId: "folder-1",
+			projectId: "project-1",
+			userId: "user-1",
+			files: [],
+			reopenSkipped: {
+				driveItemIds: ["rec-1"],
+				reasonsStartingWith: ["Not a supported format.", "Switch off."],
+			},
+		});
+
+		expect(db.fileUpdateMany).toHaveBeenCalledWith({
+			where: {
+				folderId: "folder-1",
+				driveItemId: { in: ["rec-1"] },
+				status: "SKIPPED",
+				contextId: null,
+				OR: [
+					{ reason: { startsWith: "Not a supported format." } },
+					{ reason: { startsWith: "Switch off." } },
+				],
+			},
+			data: { status: "PENDING", reason: null },
+		});
+	});
+
+	it("reopens nothing when told nothing", async () => {
+		await recordDiscoveredFolderFiles({
+			folderId: "folder-1",
+			projectId: "project-1",
+			userId: "user-1",
+			files: [],
+			reopenSkipped: {
+				driveItemIds: [],
+				reasonsStartingWith: ["Old reason."],
+			},
+		});
+
+		expect(db.fileUpdateMany).not.toHaveBeenCalled();
+	});
+
 	it("never records a file twice, so a second read is safe", async () => {
 		await recordDiscoveredFolderFiles({
 			folderId: "folder-1",
@@ -293,6 +389,7 @@ describe("listTranscriptFolders", () => {
 				lastSyncAt: null,
 				lastSyncError: null,
 				discoveredAt: null,
+				transcribeRecordings: true,
 				userId: "user-1",
 				user: { name: "Alex Example" },
 			},
@@ -302,17 +399,26 @@ describe("listTranscriptFolders", () => {
 			status,
 			_count: { _all: n },
 		});
-		db.fileGroupBy.mockImplementation(async ({ by }: { by: string[] }) =>
-			by.includes("status")
-				? [
-						group("IMPORTED", 5),
-						group("DUPLICATE", 1),
-						group("SKIPPED", 2),
-						group("FAILED", 3),
-						group("PENDING", 3),
-						group("IMPORTING", 1),
-					]
-				: [{ folderId: "folder-1", _count: { _all: 2 } }],
+		db.fileGroupBy.mockImplementation(
+			async ({
+				by,
+				where,
+			}: {
+				by: string[];
+				where: { name?: unknown };
+			}) =>
+				by.includes("status")
+					? [
+							group("IMPORTED", 5),
+							group("DUPLICATE", 1),
+							group("SKIPPED", 2),
+							group("FAILED", 3),
+							group("PENDING", 3),
+							group("IMPORTING", 1),
+						]
+					: where.name
+						? [{ folderId: "folder-1", _count: { _all: 4 } }]
+						: [{ folderId: "folder-1", _count: { _all: 2 } }],
 		);
 		db.fileFindMany.mockResolvedValue([
 			{
@@ -332,6 +438,15 @@ describe("listTranscriptFolders", () => {
 			failed: 3,
 			uncopied: 2,
 			inProgress: 4,
+			recordings: 4,
+		});
+		expect(folder?.transcribeRecordings).toBe(true);
+		const recordingCount = db.fileGroupBy.mock.calls
+			.map(([args]) => args)
+			.find((args) => args.where.name);
+		expect(recordingCount?.where).toEqual({
+			folderId: { in: ["folder-1"] },
+			name: { endsWith: ".mp4", mode: "insensitive" },
 		});
 		expect(folder?.discoveryComplete).toBe(false);
 		expect(folder?.connectedByName).toBe("Alex Example");
@@ -362,7 +477,7 @@ describe("listTranscriptFolders", () => {
 
 		const counted = db.fileGroupBy.mock.calls
 			.map(([args]) => args)
-			.find((args) => !args.by.includes("status"));
+			.find((args) => !args.by.includes("status") && !args.where.name);
 		expect(counted?.where).toEqual(
 			db.fileUpdateMany.mock.calls[0]?.[0].where,
 		);
@@ -377,5 +492,87 @@ describe("listTranscriptFolders", () => {
 			projectId: "project-1",
 			disconnectedAt: null,
 		});
+	});
+});
+
+describe("recordings in the folder queues (Fizzy #3634)", () => {
+	const recording = { endsWith: ".mp4", mode: "insensitive" };
+
+	it("keeps recordings out of the folder sync's own batch", async () => {
+		db.fileFindMany.mockResolvedValue([{ id: "file-1" }]);
+
+		expect(await listPendingFolderFileIds("folder-1", 20)).toEqual([
+			"file-1",
+		]);
+		expect(db.fileFindMany.mock.calls[0]?.[0].where).toMatchObject({
+			folderId: "folder-1",
+			NOT: { name: recording },
+			folder: { disconnectedAt: null },
+		});
+	});
+
+	it("counts a folder's recordings still waiting", async () => {
+		db.fileCount.mockResolvedValue(3);
+
+		expect(await countWaitingRecordings("folder-1")).toBe(3);
+		expect(db.fileCount).toHaveBeenCalledWith({
+			where: {
+				folderId: "folder-1",
+				status: { in: ["PENDING", "IMPORTING"] },
+				name: recording,
+			},
+		});
+	});
+
+	it("lists a project's waiting recordings oldest first, leaving out folders that cannot be read", async () => {
+		db.fileFindMany.mockResolvedValue([{ id: "rec-1" }, { id: "rec-2" }]);
+
+		expect(await listWaitingRecordingFileIds("project-1", 5)).toEqual([
+			"rec-1",
+			"rec-2",
+		]);
+		expect(db.fileFindMany).toHaveBeenCalledWith({
+			where: {
+				projectId: "project-1",
+				status: { in: ["PENDING", "IMPORTING"] },
+				name: recording,
+				folder: { disconnectedAt: null, lastSyncError: null },
+			},
+			orderBy: { createdAt: "asc" },
+			take: 5,
+			select: { id: true },
+		});
+	});
+
+	it("sets the switch on a connected folder of the project only", async () => {
+		db.folderUpdateMany.mockResolvedValue({ count: 1 });
+
+		expect(
+			await setTranscriptFolderTranscribeRecordings({
+				projectId: "project-1",
+				folderId: "folder-1",
+				enabled: true,
+			}),
+		).toBe(true);
+		expect(db.folderUpdateMany).toHaveBeenCalledWith({
+			where: {
+				id: "folder-1",
+				projectId: "project-1",
+				disconnectedAt: null,
+			},
+			data: { transcribeRecordings: true },
+		});
+	});
+
+	it("says so when there was no such folder", async () => {
+		db.folderUpdateMany.mockResolvedValue({ count: 0 });
+
+		expect(
+			await setTranscriptFolderTranscribeRecordings({
+				projectId: "project-1",
+				folderId: "folder-9",
+				enabled: false,
+			}),
+		).toBe(false);
 	});
 });

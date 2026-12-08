@@ -46,6 +46,10 @@ import {
 	PARLUME_SUGGESTION_PROMPT_AGENT_KEY,
 } from "@repo/utils/parlume-suggestion-prompt";
 import {
+	PROTOTYPE_FALLBACK_BODY,
+	PROTOTYPE_PROMPT_AGENT_KEY,
+} from "@repo/utils/prototype-prompt";
+import {
 	PUBLISHING_BLOG_POST_AGENT_KEY,
 	PUBLISHING_BLOG_POST_FALLBACK_BODY,
 } from "@repo/utils/publishing-blog-post-prompt";
@@ -489,6 +493,17 @@ const PROMPT_DOCUMENT_TYPE_BINDINGS: Record<string, SeedBindingSpec> = {
 		documentTypes: ["GENERAL"],
 		storyKind: null as null,
 		targetKey: PAGE_ASK_PROMPT_AGENT_KEY,
+	},
+	// prototype_generation: the clickable prototype a feature can generate
+	// (Fizzy #2611). Dedicated agent key, GENERAL + null: one prompt per tenant
+	// covers every feature. The worker passes the mode (Fabric kit or style
+	// tokens), the kit's exports and the token variables as HANDLEBARS
+	// variables; the safety rules and the untrusted-data fencing are appended
+	// code-side, so an override cannot drop them.
+	[PROTOTYPE_PROMPT_AGENT_KEY]: {
+		documentTypes: ["GENERAL"],
+		storyKind: null as null,
+		targetKey: PROTOTYPE_PROMPT_AGENT_KEY,
 	},
 	// roadmap_search: the roadmap's AI search thread. Dedicated agent key so
 	// the service resolves a prompt distinct from every document prompt at the
@@ -7278,6 +7293,33 @@ Rules:
 		format: "HANDLEBARS" as const,
 		isPublic: true,
 		content: PAGE_ASK_FALLBACK_BODY,
+	},
+	{
+		// prototype_generation: the clickable prototype a feature can generate
+		// (Fizzy #2611), one self-contained HTML page on synthetic data.
+		//
+		// The body lives in @repo/utils (PROTOTYPE_FALLBACK_BODY) so this seed
+		// and the worker that resolves the binding share ONE definition. It
+		// takes the mode and the style inputs as HANDLEBARS variables. Plain
+		// HTML output, so no promptType/structuredFormat.
+		//
+		// The safety rules (no network, storage, posting forms or password
+		// inputs) and the fencing of the feature's text as untrusted data are
+		// repeated code-side, so an organization editing the look cannot drop
+		// them.
+		//
+		// INSERT-ONLY: once this seeds, changing the text does nothing on an
+		// environment that already ran the seed. Ship wording changes as an
+		// explicit UPDATE migration.
+		key: PROTOTYPE_PROMPT_AGENT_KEY,
+		name: "Feature Prototype",
+		description:
+			"The instructions behind a feature's prototype: how Fabric turns a feature into one clickable HTML page on sample data, styled with the Fabric UI kit or the project's design tokens.",
+		category: "workspaces",
+		tags: ["workspaces", "pages", "prototype", "ai-generation"],
+		format: "HANDLEBARS" as const,
+		isPublic: true,
+		content: PROTOTYPE_FALLBACK_BODY,
 	},
 	{
 		// roadmap_search: the roadmap's AI search thread. Each turn the model

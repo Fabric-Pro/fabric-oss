@@ -11,34 +11,11 @@
  */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { UserStory } from "../../../lib/stories/types";
 
-const previewCallback = vi.hoisted(() => ({
-	current: undefined as ((data: unknown) => void) | undefined,
-}));
-vi.mock("@tanstack/react-query", async (importOriginal) => {
-	const actual =
-		await importOriginal<typeof import("@tanstack/react-query")>();
-	return {
-		...actual,
-		useMutation: (
-			options: Parameters<typeof actual.useMutation>[0],
-			...rest: unknown[]
-		) => {
-			if (
-				options?.mutationFn?.toString().includes("checkPmSyncConflicts")
-			) {
-				previewCallback.current = options.onSuccess as (
-					data: unknown,
-				) => void;
-			}
-			return actual.useMutation(options, ...(rest as []));
-		},
-	};
-});
 const checkPmSyncConflicts = vi.fn();
 const resolveConflict = vi.fn();
 const invalidatePmSyncState = vi.fn();
@@ -270,8 +247,12 @@ beforeEach(() => {
 });
 
 describe("StoryCard — conflict resolve invalidation wiring", () => {
-	it("instantiates the shared helper with the card's projectId", () => {
+	it("instantiates the shared helper with the card's projectId", async () => {
 		renderConflictCard();
+		// The conflict dialog (and the helper it resolves with) mounts on open.
+		await userEvent.click(
+			screen.getByRole("button", { name: /PM sync conflict/i }),
+		);
 		expect(useInvalidatePmSyncStateMock).toHaveBeenCalledWith("project_1");
 	});
 
@@ -320,31 +301,19 @@ it("recovers from failed full-story fetch on the conflict action", async () => {
 	expect(await screen.findByRole("dialog")).toBeInTheDocument();
 });
 
-it("clears a prefetched PM preview when conflict detail fails", async () => {
+it("closes the conflict dialog when its detail fails to load, then reopens cleanly", async () => {
 	loadDetail.mockRejectedValueOnce(new Error("offline"));
 	renderConflictCard();
-	await act(async () =>
-		previewCallback.current?.({
-			results: [
-				{
-					hasConflict: true,
-					pmCurrent: {
-						title: "Earlier PM preview",
-						description: "Earlier description",
-					},
-					pmTool: "azure-devops",
-				},
-			],
-		}),
-	);
+	const badge = screen.getByRole("button", { name: /PM sync conflict/i });
+	await userEvent.click(badge);
 	await waitFor(() =>
 		expect(toastError).toHaveBeenCalledWith("detailLoadFailed"),
 	);
+	expect(screen.queryByRole("dialog")).toBeNull();
 	await userEvent.click(
 		screen.getByRole("button", { name: /PM sync conflict/i }),
 	);
 	expect(await screen.findByRole("dialog")).toBeInTheDocument();
-	expect(screen.queryByText("Earlier PM preview")).toBeNull();
 	await waitFor(() =>
 		expect(screen.getByText("PM-side edited title")).toBeInTheDocument(),
 	);

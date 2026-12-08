@@ -4,9 +4,15 @@
  * Provider-agnostic facade for searching code in repositories, fetching file
  * contents, listing directory trees, and comparing an indexed commit to the
  * current branch HEAD. Delegates to the appropriate provider implementation
- * (GitHub, GitLab, Azure DevOps) based on the `provider` field in the params.
+ * (GitHub, GitLab, Azure DevOps, Bitbucket) based on the `provider` field in the params.
  */
 
+import {
+	getBitbucketFile,
+	listBitbucketStructure,
+	searchBitbucketCode,
+} from "./bitbucket/bitbucket-code-search";
+import { compareBitbucketCommits } from "./bitbucket/bitbucket-compare";
 import {
 	type CodeSearchResponse,
 	errorClassName,
@@ -413,8 +419,10 @@ export type CompareCommitsStatus =
 	| "unknown";
 
 export interface CompareCommitsParams {
-	provider: "GITHUB" | "GITLAB" | "AZURE_DEVOPS";
+	provider: "GITHUB" | "GITLAB" | "AZURE_DEVOPS" | "BITBUCKET";
 	token: string;
+	/** Atlassian account email paired with the API token; required for Bitbucket. */
+	email?: string;
 	owner: string;
 	repo: string;
 	/** The already-indexed commit — the comparison baseline. */
@@ -437,7 +445,7 @@ export interface CompareCommitsResult {
 	headSha: string | null;
 	/**
 	 * True when the provider capped the changed-file list (GitHub caps compare at
-	 * 300 files; ADO pages large diffs). A truncated list is not safe to drive an
+	 * 300 files; ADO and Bitbucket page large diffs). A truncated list is not safe to drive an
 	 * incremental re-index — the caller falls back to a full index.
 	 */
 	truncated: boolean;
@@ -682,6 +690,8 @@ export async function compareRepositoryCommits(
 				return await compareGitLabCommits(params);
 			case "AZURE_DEVOPS":
 				return await compareAzureDevOpsCommits(params);
+			case "BITBUCKET":
+				return await compareBitbucketCommits(params);
 			default:
 				console.error(
 					`[code-search] Unsupported compare provider: ${(params as CompareCommitsParams).provider}`,
@@ -717,6 +727,8 @@ export async function searchRepositoryCode(
 				return await searchGitHubCode(params);
 			case "AZURE_DEVOPS":
 				return await searchAzureDevOpsCode(params);
+			case "BITBUCKET":
+				return await searchBitbucketCode(params);
 			default:
 				console.error(
 					`[code-search] Unsupported provider: ${(params as SearchCodeParams).provider}`,
@@ -759,6 +771,8 @@ export async function getRepositoryFile(
 				return await getGitHubFile(params);
 			case "AZURE_DEVOPS":
 				return await getAzureDevOpsFile(params);
+			case "BITBUCKET":
+				return await getBitbucketFile(params);
 			default:
 				console.error(
 					`[code-search] Unsupported provider: ${(params as GetFileParams).provider}`,
@@ -801,6 +815,8 @@ export async function listRepositoryStructure(
 				return await listGitHubStructure(params);
 			case "AZURE_DEVOPS":
 				return await listAzureDevOpsStructure(params);
+			case "BITBUCKET":
+				return await listBitbucketStructure(params);
 			default:
 				console.error(
 					`[code-search] Unsupported provider: ${(params as ListStructureParams).provider}`,

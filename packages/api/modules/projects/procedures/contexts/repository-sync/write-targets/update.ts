@@ -98,6 +98,18 @@ export const updateContextWriteTargetProcedure = tenantProtectedProcedure
 			(state, current) => {
 				const folder = input.folder ?? current.folder;
 				const mode = input.mode ?? current.mode;
+				// On Bitbucket, only changes that never reach the repository are let through.
+				if (
+					state.provider === "BITBUCKET" &&
+					(folder !== current.folder ||
+						(mode === "DIRECT_PUSH" &&
+							current.mode !== "DIRECT_PUSH"))
+				) {
+					return {
+						accept: false,
+						refusal: { kind: "provider-unsupported" },
+					};
+				}
 				if (mode === "DIRECT_PUSH" && !canEnableDirectPush) {
 					return {
 						accept: false,

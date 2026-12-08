@@ -47,6 +47,7 @@ import type {
 	CloseStorySyncJobInput,
 } from "../activities/pm-integration/story-sync-job";
 import type { PMToolCapabilities } from "../activities/pm-integration/tool-analyzer";
+import type { autoFillStoryCategories as AutoFillStoryCategoriesFn } from "../activities/story-categories/auto-fill";
 import { STORY_SYNC_CREATE_ACTIVITY_OPTIONS } from "./pm-create-activity-options";
 import { unwrapPmSyncError } from "./pm-sync-error-unwrap";
 
@@ -309,6 +310,16 @@ const { discoverPMToolCapabilities, detectAndStampPmPushConflict } =
 			maximumAttempts: 2,
 		},
 	});
+
+// Fills auto-fill work item categories for pulled items. Best-effort and
+// self-contained (it never throws), so one attempt with a generous timeout:
+// a batch of model calls can take a while, and a retry would bill them again.
+const { autoFillStoryCategories } = proxyActivities<{
+	autoFillStoryCategories: typeof AutoFillStoryCategoriesFn;
+}>({
+	startToCloseTimeout: "5 minutes",
+	retry: { maximumAttempts: 1 },
+});
 
 // Closes the PM_STORY_SYNC job row. Short and bounded: it is bookkeeping run
 // from `finally`, and a slow database must not hold the workflow open.
@@ -1998,6 +2009,34 @@ export async function storySyncWorkflow(
 					deletedCount,
 					projectId,
 				});
+			}
+		}
+
+		// 4c. Pull only: fill the categories that have auto-fill on for the
+		//     items this pull created or updated. Never fails the pull.
+		if (
+			direction === "pull" &&
+			!cancelled &&
+			patched("story-category-auto-fill-v1")
+		) {
+			const pulledIds = progress.results
+				.filter((r) => r.success && r.storyId)
+				.map((r) => r.storyId);
+			if (pulledIds.length > 0) {
+				progress.message = "Filling categories...";
+				try {
+					await autoFillStoryCategories({
+						projectId,
+						organizationId: organizationId ?? null,
+						userId,
+						storyIds: pulledIds,
+					});
+				} catch (fillError) {
+					log.warn("Category auto-fill did not finish", {
+						projectId,
+						error: extractActivityError(fillError),
+					});
+				}
 			}
 		}
 

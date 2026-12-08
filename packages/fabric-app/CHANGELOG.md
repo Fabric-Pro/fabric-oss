@@ -1,5 +1,68 @@
 # fabric-app
 
+## 1.18.0
+
+### Minor Changes
+
+- 5ac21c4: Generate a clickable prototype page of a feature in the project's own style, from the feature page, the MCP gateway, the SDK or the CLI.
+
+### Patch Changes
+
+- 5ac21c4: Add DevOps Engineer and Other as role options when choosing your role in an organization or project.
+- 5ac21c4: Agent chat messages and the controls above the message box take less vertical space, so a one-line message no longer sits in an oversized bubble.
+- 5ac21c4: The AI chat composer is a quieter rounded card with a soft shadow, a plus button for attachments and a one-line starting height, without the coloured focus ring.
+- 5ac21c4: The Fabric Agent now knows where you are in Fabric on every page (the project, tab and section, or the work item you have open) and what the page shows, so it reads "here" and "this" as that page.
+- 5ac21c4: The Fabric Agent now reads what the Roadmap shows with every message (layout, filters, and the visible work items with their categories), so a request about "these items" needs no clarifying question.
+- 5ac21c4: The Fabric Agent panel can float over the page as a window you move by its header and resize by its edges, keeping the page visible, or dock back to the side; the choice, position and size are remembered on the device.
+- 5ac21c4: AI assistants and chat can now search code, read files and list folders in connected Bitbucket Cloud repositories; search needs Bitbucket code search turned on and covers each repository's default branch. A Bitbucket repository that loses access recovers once its connection is fixed, and project admins can reconnect it with their own Bitbucket connection or choose a saved Bitbucket credential.
+- 5ac21c4: Bitbucket Cloud repositories can now be chosen when creating a project, are code-indexed and kept up to date like other repositories, and are read by the existing-project setup analysis that drafts the project's documents. Coding instructions sync and agent write folders do not support Bitbucket yet, and now say so clearly instead of failing.
+- 5ac21c4: Assist for work item categories now starts the Fabric Agent from the categories' current instructions, values and descriptions and asks it for a draft from the project's context, instead of a question about what the category is.
+- 5ac21c4: Category instructions are now worked out with the Fabric Agent: Assist in a category's instruction dialog, or next to the Categories heading for all of them, opens a conversation that drafts the instruction and value descriptions and saves them once you approve.
+- 5ac21c4: Work item categories can be filled again with AI for every existing item after you change their values or instruction, from the Categories settings, the API, SDK, CLI (`fabric features refill-categories`) and MCP; the Fabric Agent now knows a project's categories and values, lists the items missing one, and sets them.
+- 5ac21c4: Saved tokens and keys on the Credentials tab can now be updated in place, so every connection that uses them keeps working without picking a new credential.
+- 5ac21c4: The Credentials tab has a Verify button that checks a saved GitHub, GitLab or Azure DevOps token with its provider and shows whether it still works.
+- 5ac21c4: Update DOMPurify to 3.5.1 to pick up the fix for a high-severity advisory (GHSA-hrxw-jjj6-2g2j).
+- 5ac21c4: Saving an OAuth app's client credentials is now recorded in the audit log, Fabric reads Dropbox's OAuth client from `DROPBOX_CLIENT_ID` and `DROPBOX_CLIENT_SECRET`, and a new documentation page explains how to connect Dropbox folders to a project.
+- 5ac21c4: Dropbox now appears under Cloud Storage on the Connections page when document folders are enabled for the organization and a Dropbox app is configured for the Fabric instance, where members can connect their own Dropbox account and see how to import Dropbox folders into project context, and organization admins can disconnect their Dropbox.
+- 5ac21c4: Update fast-xml-parser to 5.12.1 in the Temporal worker, which validates and parses long XML attribute values, such as SVG path data, faster.
+- 5ac21c4: GitHub issues labelled `bug` or titled as a bug (for example "BUG-12: …" or "[Bug] …") now arrive on the roadmap as bugs rather than features, also when pulled in bulk.
+- 5ac21c4: Pulling from GitHub Projects lists a large board much faster: Fabric reads the board once instead of re-reading it for every page of tickets.
+- 5ac21c4: Connecting the GitLab (Official) MCP server now uses Fabric's GitLab OAuth app instead of failing with "OAuth client ID not configured".
+- 5ac21c4: The workflow builder no longer offers Bitbucket issue steps, which Atlassian retired, or Zendesk and Intercom steps; saved workflows that already use them keep running.
+- 5ac21c4: Project settings have a Connections tab that lists everything a project connects to, which saved credential or whose connection each one uses, and whether it works, with a button to check the saved credentials.
+- 5ac21c4: Fabric now pre-investigates backlog items before anyone works on them: it scores how much a look into the project's code, Living Memory, decisions and backlog would settle, investigates items at or above a project threshold (80 by default) automatically, with a project switch to run it only on request, and offers the others with their score and a button, and shows what it found with files and lines at a named commit, the current and proposed text, a verdict for reported bugs, blockers and open questions; work item pages get the same Pre-investigate button, which also runs on Update Full Spec and starts from earlier findings, and all of it is available through the API, SDK, CLI and MCP.
+- 5ac21c4: Prototypes on a project with an indexed repository now generate the design document first and use its style, instead of always falling back to the default style.
+- 5ac21c4: A link inside a prototype now switches its screen instead of loading Fabric's sign-in page, and a prototype opened from its feature leads back to it.
+- 5ac21c4: When an AI provider or another connected service rejects the key or token Fabric uses, Fabric now says which service refused it and that the fix is in Settings, instead of showing "Internal server error".
+- 5ac21c4: Run Qdrant v1.20.3 in the Docker Compose and local Aspire stacks, replacing Compose's unpinned `latest` and Aspire's v1.19.2; a local Qdrant volume last used by a version older than 1.19 must be upgraded one minor version at a time, or reset and re-indexed.
+- 5ac21c4: The time entry quick view leaves out the note when an entry has none, as it already did for a missing work item or start and stop time.
+- 5ac21c4: Escape now returns focus to a time entry after you pin its mouse-opened quick view with a click.
+- 5ac21c4: The time entry quick view keeps a small gap from the screen edge on narrow phones instead of touching it.
+- 5ac21c4: Time reports now open the same quick view for each entry, showing who logged it, every saved detail and the full note.
+- 5ac21c4: Run again on a failed code analysis works for a project whose only repository also holds the coding instructions or documentation a sync reads, instead of saying the project has no code repository.
+- 5ac21c4: Switching the roadmap layout or grouping on a large project is faster: the view settings respond at once, and each work item row now loads its menus, dialogs and tooltips only when you use them.
+- 5ac21c4: The roadmap's table, plain and board layouts now render only the work items near the screen, so switching the layout or grouping of a large project no longer waits for every item to load.
+- 5ac21c4: Search Fabric finds every page and settings page the Get Started guide documents, such as Credentials and MCP servers under Connections, by name, description, or the parts of the page.
+- 5ac21c4: Global search keeps its spinner up when you click again while a chosen result opens.
+- 5ac21c4: Global search ignores mouse clicks while a chosen result opens, as it already did for keys.
+- 5ac21c4: Global search keeps Ask Genie pinned at the bottom of the results and shows a spinner on the chosen result until its page opens.
+- 5ac21c4: Search Fabric finds the pages and settings of every project you can open, such as a project's Settings or Roadmap by project name, and finds a setting by what its section holds, such as Categories under Project Management.
+- 5ac21c4: Global search inside a project now also lists Fabric pages such as Pages and Workspaces, under "Fabric pages" after the project's own results.
+- 5ac21c4: Opening a project setting from Search Fabric by what it holds, such as Categories or Initiatives, now scrolls to that card instead of the top of its settings section.
+- 5ac21c4: A page shared by public link no longer shows the analytics consent banner twice, once around the page and once inside it.
+- 5ac21c4: A folder someone shared and that was added to your OneDrive with "Add shortcut to My files" can now be chosen as a meeting transcript folder.
+- 5ac21c4: Transcripts imported from a SharePoint folder are now labeled SharePoint on the Context tab instead of OneDrive, and folder import progress no longer names OneDrive.
+- 5ac21c4: My time shows a quick view of each time entry with its saved details and full note, on hover, click or keyboard, and lists a week cell's entries on hover.
+- 5ac21c4: The time tracking week view can expand a project's row into its entries for each day, shown as bars sized by their time.
+- 5ac21c4: The guided onboarding tour now introduces Fabric search in its own step, showing where to find it and how to open it with Command+K or Ctrl+K, separately from the Genie introduction.
+- 5ac21c4: MP4 meeting recordings in a connected OneDrive or SharePoint transcript folder can now be turned into transcripts with the organization's OpenAI or Groq key. Each folder has a "Transcribe MP4 recordings" switch: it is on for folders connected from now on and off for folders connected before, until someone who can edit the project turns it on.
+- 5ac21c4: The Week view's entry card shows each entry's full note and work item title instead of a shortened preview.
+- 5ac21c4: The Week view's quick view lists each entry on one short line, so it fits without scrolling and points to the day for full details.
+- 5ac21c4: On touch devices, tapping a day's total in the Week view of My time no longer logs a browser console warning.
+- 5ac21c4: Work items can now be grouped by Area or by categories you add in project settings. Fabric keeps one value per name, so "payment" and "Payments" stay the same area, and you can rename, merge and add spellings. The SDK, the CLI (`fabric features categories`, `fabric features set-category`) and MCP tools can list categories and set a work item's values.
+- 5ac21c4: Work item categories such as Area can now be filled by AI: give a category an instruction (or generate one from a goal with Fabric), describe its values, then use Fill with AI on a work item or turn on auto-fill for items pulled from your PM tool. Values a person set are never replaced.
+- 5ac21c4: Opening a work item now shows a loading placeholder at once, and submenu items such as Download and Change priority line up with the other menu items.
+
 ## 1.17.3
 
 ### Patch Changes
