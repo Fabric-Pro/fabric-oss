@@ -2,6 +2,8 @@ import {
 	createPrototypeRun,
 	failPendingPrototypeRun,
 	findActivePrototypeRun,
+	type PrototypeFeedbackItem,
+	type PrototypeIterationMode,
 	setPrototypeRunWorkflowId,
 } from "@repo/database";
 import { getTemporalClient } from "@repo/temporal";
@@ -24,6 +26,12 @@ export interface StartPrototypeRunInput {
 	 * worker has no token signing secret, so it cannot mint one itself.
 	 */
 	designDocumentAiToken?: string;
+	/** Set when the run makes the next version of an existing prototype page. */
+	iteration?: {
+		baseFrameId: string;
+		mode: PrototypeIterationMode;
+		feedback: PrototypeFeedbackItem[];
+	};
 }
 
 export type StartPrototypeRunResult =
@@ -32,8 +40,8 @@ export type StartPrototypeRunResult =
 
 /**
  * Claims a PrototypeRun row and starts its workflow (Fizzy #2611). A run the
- * same requester already has in flight for the story is returned instead of a
- * second one. When Temporal does not take the workflow the row is marked
+ * same requester already has in flight for the story (or, for a new version,
+ * for the same page) is returned instead of a second one. When Temporal does not take the workflow the row is marked
  * FAILED, so the client never polls a PENDING run forever.
  */
 export async function startPrototypeRun(
@@ -42,6 +50,7 @@ export async function startPrototypeRun(
 	const active = await findActivePrototypeRun({
 		userId: input.userId,
 		storyId: input.storyId,
+		baseFrameId: input.iteration?.baseFrameId ?? null,
 	});
 	if (active) {
 		return {
@@ -51,8 +60,8 @@ export async function startPrototypeRun(
 		};
 	}
 
-	const { designDocumentAiToken, ...runInput } = input;
-	const run = await createPrototypeRun(runInput);
+	const { designDocumentAiToken, iteration, ...runInput } = input;
+	const run = await createPrototypeRun({ ...runInput, ...iteration });
 	try {
 		const client = await getTemporalClient();
 		const workflowId = `prototype-run-${run.id}`;

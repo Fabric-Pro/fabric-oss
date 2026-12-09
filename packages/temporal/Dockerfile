@@ -84,14 +84,17 @@ ENV DATABASE_URL="postgresql://dummy:dummy@localhost:5432/dummy"
 # The `|| true` tolerates a transient generate failure (historic flake), but a
 # STALE client shipping silently has caused real outages ("worker client
 # missing newer columns") — so the next step asserts that the generated client
-# actually contains a model this build's activities write (StoryPriorityChange,
-# written by the AI-backlog apply path). A stale or missing client fails the
+# actually contains the models this build's activities write (StoryPriorityChange,
+# written by the AI-backlog apply path, and ProjectOverviewRecommendation,
+# written by the Overview refresh). A stale or missing client fails the
 # IMAGE BUILD instead of every apply at runtime. `mkdir -p` leaves the
 # assertion a directory to search when generate failed early.
 RUN (pnpm --filter @repo/database generate || true) \
 	&& mkdir -p packages/database/prisma/generated
 RUN grep -rq "storyPriorityChange" packages/database/prisma/generated/ || \
 	(echo "FATAL: generated Prisma client is missing StoryPriorityChange — prisma generate failed or shipped stale output" && exit 1)
+RUN grep -rq "projectOverviewRecommendation" packages/database/prisma/generated/ || \
+	(echo "FATAL: generated Prisma client is missing ProjectOverviewRecommendation — prisma generate failed or shipped stale output" && exit 1)
 
 # =============================================================================
 # Stage 2: Runtime dependencies - everything except the application source

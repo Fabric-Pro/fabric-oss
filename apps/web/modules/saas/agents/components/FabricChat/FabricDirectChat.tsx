@@ -159,6 +159,7 @@ import {
 } from "../../lib/direct-chat-tools";
 import { isConversationSwitch } from "../../lib/direct-chat-turns";
 import { loadInstanceAgentConfig } from "../../lib/load-instance-agent-config";
+import { refreshAfterAgentWrites } from "../../lib/refresh-after-agent-writes";
 import { toolCallToPersistedStatus } from "../../lib/tool-call-status";
 import { ChatConfirmationCard } from "./ChatConfirmationCard";
 import { ConversationToolPicker } from "./ConversationToolPicker";
@@ -1952,6 +1953,8 @@ export const FabricDirectChat = forwardRef<
 	);
 
 	persistConversationRef.current = persistConversation;
+	/** The answer whose tool writes last refreshed the page's data. */
+	const refreshedAnswerRef = useRef<string | null>(null);
 
 	// Persist when streaming completes
 	useEffect(() => {
@@ -1982,9 +1985,24 @@ export const FabricDirectChat = forwardRef<
 
 			if (lastAssistant) {
 				offerConfirmation(lastAssistant);
+				// Once per answer: the page underneath shows what the
+				// agent just changed.
+				if (refreshedAnswerRef.current !== lastAssistant.id) {
+					refreshedAnswerRef.current = lastAssistant.id;
+					refreshAfterAgentWrites(
+						queryClient,
+						lastAssistant.toolCalls,
+					);
+				}
 			}
 		}
-	}, [streamMessages, isLoading, persistConversation, offerConfirmation]);
+	}, [
+		streamMessages,
+		isLoading,
+		persistConversation,
+		offerConfirmation,
+		queryClient,
+	]);
 
 	// Checkpoint handlers
 	const handleCreateCheckpoint = useCallback(

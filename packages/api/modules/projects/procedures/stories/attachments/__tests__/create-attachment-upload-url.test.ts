@@ -95,6 +95,30 @@ describe("createAttachmentUploadUrl", () => {
 		).rejects.toMatchObject({ code: "BAD_REQUEST" });
 	});
 
+	// Fizzy #1646: video gets its own 200 MB cap; other types keep 25 MB.
+	it("accepts a 100 MB mp4 but rejects a 201 MB one", async () => {
+		const video = {
+			...validInput,
+			filename: "repro.mp4",
+			mimeType: "video/mp4",
+		};
+		await expect(
+			handler({
+				input: { ...video, size: 100 * 1024 * 1024 },
+				context: ctx,
+			}),
+		).resolves.toMatchObject({ contentType: "video/mp4" });
+		await expect(
+			handler({
+				input: { ...video, size: 201 * 1024 * 1024 },
+				context: ctx,
+			}),
+		).rejects.toMatchObject({
+			code: "BAD_REQUEST",
+			message: "File size must be at most 200MB",
+		});
+	});
+
 	it("throws NOT_FOUND when the story is not in the project", async () => {
 		vi.mocked(db.userStory.findFirst).mockResolvedValue(null);
 		await expect(

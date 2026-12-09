@@ -204,6 +204,11 @@ export type {
 	ProjectInvitation,
 	// Collaboration types
 	ProjectMember,
+	// Overview refresh (Fizzy #2188)
+	ProjectOverviewItem,
+	ProjectOverviewRecommendation,
+	ProjectOverviewRefreshRun,
+	ProjectOverviewSettings,
 	ProjectPresence,
 	// User Stories & Tasks types
 	ProjectStoryStatus,

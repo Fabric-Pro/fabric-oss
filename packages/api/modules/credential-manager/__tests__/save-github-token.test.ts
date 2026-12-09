@@ -14,6 +14,7 @@ const m = vi.hoisted(() => ({
 	createCredential: vi.fn(),
 	findOwnPat: vi.fn(),
 	recordAuditTx: vi.fn(),
+	readSecret: vi.fn(),
 	validateGitHubPat: vi.fn(),
 	readGitHubTokenAccount: vi.fn(),
 	canGitHubTokenListRepositories: vi.fn(),
@@ -23,6 +24,7 @@ vi.mock("@repo/database", () => ({
 	isFeatureEnabled: m.isFeatureEnabled,
 	createCredential: m.createCredential,
 	findOwnPatCredentialForAccount: m.findOwnPat,
+	readCredentialSecret: m.readSecret,
 	recordAuditTx: m.recordAuditTx,
 	canManageCredential: () => true,
 	db: {
@@ -107,6 +109,7 @@ beforeEach(() => {
 	});
 	m.canGitHubTokenListRepositories.mockResolvedValue(true);
 	m.findOwnPat.mockResolvedValue(null);
+	m.readSecret.mockResolvedValue({ secret: { token: "saved_token_value" } });
 	m.createCredential.mockImplementation(async (data: { label: string }) =>
 		credential({ label: data.label }),
 	);
@@ -187,6 +190,25 @@ describe("credentialManager.saveGitHubToken", () => {
 		});
 		expect(m.createCredential).not.toHaveBeenCalled();
 		expect(m.recordAuditTx).not.toHaveBeenCalled();
+	});
+
+	it("saves the pasted token when the saved one cannot see the repository", async () => {
+		m.findOwnPat.mockResolvedValue(credential({ id: "cred-old" }));
+		m.validateGitHubPat.mockImplementation(
+			async ({ pat }: { pat: string }) =>
+				pat === TOKEN ? { ok: true } : { ok: false, status: 404 },
+		);
+
+		const result = await handler({ input, context });
+
+		expect(m.validateGitHubPat).toHaveBeenCalledWith({
+			pat: "saved_token_value",
+			owner: "example-org",
+			repo: "booking-app",
+		});
+		expect(result.existingCredential).toBeUndefined();
+		expect(result.credential).toMatchObject({ id: "cred-new" });
+		expect(m.createCredential).toHaveBeenCalled();
 	});
 
 	it("saveAsNew saves a second credential for the same account", async () => {

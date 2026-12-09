@@ -22,6 +22,7 @@ type CodingRunStatus =
 	| "STARTING"
 	| "RUNNING"
 	| "AWAITING_REVIEW"
+	| "AWAITING_APPROVAL"
 	| "PR_OPENED"
 	| "DEMO_READY"
 	| "COMPLETED"
@@ -35,7 +36,7 @@ type Props = {
 	kind?: "IMPLEMENT" | "SPIKE" | null;
 	pullRequestUrl?: string | null;
 	sessionUrl?: string | null;
-	provider?: "BACKGROUND_AGENTS" | "KANBAN_LOCAL" | null;
+	provider?: "BACKGROUND_AGENTS" | "KANBAN_LOCAL" | "LOOP" | null;
 	externalStatus?: string | null;
 	providerMetadata?: unknown;
 };
@@ -51,6 +52,7 @@ const STATUS_CONFIG: Record<
 	STARTING: { label: "Starting", variant: "outline" },
 	RUNNING: { label: "Agent Working", variant: "secondary" },
 	AWAITING_REVIEW: { label: "Awaiting Review", variant: "default" },
+	AWAITING_APPROVAL: { label: "Plan to approve", variant: "default" },
 	PR_OPENED: { label: "PR Opened", variant: "default" },
 	DEMO_READY: { label: "Demo Ready", variant: "default" },
 	COMPLETED: { label: "Completed", variant: "secondary" },
@@ -166,6 +168,7 @@ function StatusIcon({
 		case "RUNNING":
 			return <Loader2Icon className="size-3 animate-spin" />;
 		case "AWAITING_REVIEW":
+		case "AWAITING_APPROVAL":
 			return <MessagesSquareIcon className="size-3" />;
 		case "PR_OPENED":
 			return <GitPullRequestIcon className="size-3" />;

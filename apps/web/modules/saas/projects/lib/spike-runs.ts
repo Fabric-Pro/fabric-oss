@@ -18,6 +18,7 @@ export type SpikeRunStatus =
 	| "STARTING"
 	| "RUNNING"
 	| "AWAITING_REVIEW"
+	| "AWAITING_APPROVAL"
 	| "PR_OPENED"
 	| "DEMO_READY"
 	| "COMPLETED"
@@ -66,6 +67,7 @@ export const ACTIVE_SPIKE_STATUSES: readonly SpikeRunStatus[] = [
 	"STARTING",
 	"RUNNING",
 	"AWAITING_REVIEW",
+	"AWAITING_APPROVAL",
 	"PR_OPENED",
 	"DEMO_READY",
 ];

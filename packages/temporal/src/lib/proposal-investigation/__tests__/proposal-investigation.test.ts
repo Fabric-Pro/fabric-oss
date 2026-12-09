@@ -358,6 +358,9 @@ describe("runProposalInvestigation", () => {
 
 		expect(result.status).toBe("failed");
 		expect(result.changes).toEqual([]);
+		expect(result.error).toBe(
+			"No item could be investigated. The investigation produced no report.",
+		);
 	});
 
 	it("names the item by its title, not its index, to the agent", async () => {

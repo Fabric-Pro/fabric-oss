@@ -121,4 +121,18 @@ describe("implementation-session-runtime helpers", () => {
 		expect(summary.recentCount).toBe(2);
 		expect(summary.workspaceCount).toBe(1);
 	});
+
+	it("counts a Fabric Loop run waiting on its plan as active and needing review", () => {
+		const summary = summarizeTaskSessionVisibility([
+			{
+				latestCodingRun: {
+					status: "AWAITING_APPROVAL",
+					provider: "LOOP",
+					createdAt: new Date(),
+				},
+			},
+		]);
+		expect(summary.activeCount).toBe(1);
+		expect(summary.reviewCount).toBe(1);
+	});
 });

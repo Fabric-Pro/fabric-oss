@@ -496,6 +496,15 @@ import {
 	publishOutcomesProcedure,
 	revokeOutcomesProcedure,
 } from "./procedures/outcomes";
+import { getOverviewProcedure } from "./procedures/overview/get-overview";
+import {
+	addOverviewItemProcedure,
+	classifyOverviewItemProcedure,
+	editOverviewItemTextProcedure,
+	removeOverviewItemProcedure,
+	setOverviewGoalHorizonProcedure,
+} from "./procedures/overview/item-commands";
+import { setOverviewRefreshModeProcedure } from "./procedures/overview/set-refresh-mode";
 import {
 	confirmParlumeActionProcedure,
 	dismissParlumeActionProcedure,
@@ -1121,6 +1130,19 @@ export const projectsRouter = {
 	tabPreferences: {
 		get: getProjectTabPreferencesProcedure,
 		set: setProjectTabPreferencesProcedure,
+	},
+
+	// Project Overview refresh (Fizzy #2188): the stateful Overview, hand
+	// edits of its items and the refresh mode. Behind PROJECT_OVERVIEW_REFRESH;
+	// mounted flat to respect the oRPC depth <= 3 rule.
+	overview: {
+		get: getOverviewProcedure,
+		addItem: addOverviewItemProcedure,
+		editItemText: editOverviewItemTextProcedure,
+		classifyItem: classifyOverviewItemProcedure,
+		setGoalHorizon: setOverviewGoalHorizonProcedure,
+		removeItem: removeOverviewItemProcedure,
+		setRefreshMode: setOverviewRefreshModeProcedure,
 	},
 
 	// Governance: stage approvers (profile + flags live on projects.update)

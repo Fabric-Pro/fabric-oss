@@ -7,7 +7,10 @@ import {
 import {
 	DEFAULT_PROTOTYPE_TOKENS,
 	prototypeTokensCss,
+	readPrototypeTokens,
 	resolvePrototypeStyleFromSignals,
+	styleOfExistingPage,
+	withoutPrototypeTokens,
 	withPrototypeTokens,
 } from "../style-resolver";
 
@@ -308,5 +311,57 @@ describe("prototype token stylesheet", () => {
 		).toMatch(
 			/^<style data-prototype-tokens>.*<\/style><header class="top">/,
 		);
+	});
+});
+
+describe("reading a saved page's style back", () => {
+	const TOKENS = {
+		...DEFAULT_PROTOTYPE_TOKENS,
+		primary: "#0F766E",
+		fontFamily: '"Inter Display", Inter, sans-serif',
+	};
+	const PAGE = "<html><head><title>x</title></head><body>hi</body></html>";
+
+	it("reads back exactly the tokens the page was saved with", () => {
+		expect(readPrototypeTokens(withPrototypeTokens(PAGE, TOKENS))).toEqual(
+			TOKENS,
+		);
+	});
+
+	it("reads nothing from a page without overrides, or with one changed by hand", () => {
+		expect(readPrototypeTokens(PAGE)).toBeNull();
+		expect(
+			readPrototypeTokens(
+				withPrototypeTokens(PAGE, TOKENS).replace("--success:", "--x:"),
+			),
+		).toBeNull();
+	});
+
+	it("removes every override block and nothing else", () => {
+		const twice = withPrototypeTokens(
+			withPrototypeTokens(PAGE, TOKENS),
+			DEFAULT_PROTOTYPE_TOKENS,
+		);
+		expect(withoutPrototypeTokens(twice)).toBe(PAGE);
+		expect(withoutPrototypeTokens(PAGE)).toBe(PAGE);
+	});
+
+	it("keeps an edited page's source and tokens, and never asks for a design document", () => {
+		expect(
+			styleOfExistingPage({
+				source: "design-system",
+				html: withPrototypeTokens(PAGE, TOKENS),
+			}),
+		).toMatchObject({
+			source: "design-system",
+			tokens: TOKENS,
+			designDocumentNeeded: false,
+		});
+		expect(
+			styleOfExistingPage({ source: "fabric-kit", html: PAGE }),
+		).toMatchObject({ source: "fabric-kit", tokens: null });
+		expect(
+			styleOfExistingPage({ source: "default", html: PAGE }).tokens,
+		).toEqual(DEFAULT_PROTOTYPE_TOKENS);
 	});
 });

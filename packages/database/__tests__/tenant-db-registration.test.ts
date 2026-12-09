@@ -353,6 +353,13 @@ describe("Glossy edition tables are registered on the tenant path", () => {
 		// Generated visuals' specs (Fizzy #2946): a guest with edit rights
 		// writes them through Edit with instructions, so the Glossy class.
 		["ProjectDocumentVisualSpec", "project_document_visual_spec"],
+		// Overview refresh (Fizzy #2188): an invited guest reads the Overview,
+		// and every write carries the project's organization, so the Glossy
+		// class.
+		["ProjectOverviewSettings", "project_overview_settings"],
+		["ProjectOverviewItem", "project_overview_item"],
+		["ProjectOverviewRefreshRun", "project_overview_refresh_run"],
+		["ProjectOverviewRecommendation", "project_overview_recommendation"],
 	])(
 		"%s is organization-only, project-scoped, and tenant-consistent under RLS",
 		(model, table) => {

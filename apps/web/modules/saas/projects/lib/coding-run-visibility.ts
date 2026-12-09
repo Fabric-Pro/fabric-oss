@@ -3,6 +3,7 @@ type CodingRunLifecycleStatus =
 	| "STARTING"
 	| "RUNNING"
 	| "AWAITING_REVIEW"
+	| "AWAITING_APPROVAL"
 	| "PR_OPENED"
 	| "DEMO_READY"
 	| "COMPLETED"
@@ -16,6 +17,7 @@ export const ACTIVE_CODING_RUN_STATUSES: ReadonlySet<string> =
 		"STARTING",
 		"RUNNING",
 		"AWAITING_REVIEW",
+		"AWAITING_APPROVAL",
 		"PR_OPENED",
 		"DEMO_READY",
 	]);

@@ -1,8 +1,10 @@
 import {
 	DEFAULT_ATTACHMENT_MIME_ALLOWLIST,
 	DEFAULT_MAX_ATTACHMENT_BYTES,
+	DEFAULT_MAX_VIDEO_ATTACHMENT_BYTES,
 	EXCALIDRAW_MIME,
 	isValidExcalidrawContent,
+	maxAttachmentBytesFor,
 	resolveAttachmentMime,
 	type StoryAttachmentDesignation,
 } from "@repo/utils/attachment";
@@ -25,6 +27,14 @@ export interface StoryAttachmentDto {
 	externalCreatedAt: string | Date | null;
 	createdAt: string | Date;
 	downloadUrl?: string | null;
+}
+
+/**
+ * The file itself is unacceptable (type, size, content), so sending it again
+ * cannot succeed — the UI offers no Retry for it.
+ */
+export class AttachmentValidationError extends Error {
+	override name = "AttachmentValidationError";
 }
 
 /**
@@ -66,13 +76,17 @@ export async function uploadStoryAttachment(params: {
 		DEFAULT_ATTACHMENT_MIME_ALLOWLIST,
 	);
 	if (!resolvedMime) {
-		throw new Error(
+		throw new AttachmentValidationError(
 			`Unsupported file type for "${file.name}": ${file.type || "unknown"}`,
 		);
 	}
-	if (file.size > DEFAULT_MAX_ATTACHMENT_BYTES) {
-		throw new Error(
-			`File must be at most ${Math.floor(DEFAULT_MAX_ATTACHMENT_BYTES / (1024 * 1024))}MB`,
+	const maxBytes = maxAttachmentBytesFor(resolvedMime, {
+		maxBytes: DEFAULT_MAX_ATTACHMENT_BYTES,
+		maxVideoBytes: DEFAULT_MAX_VIDEO_ATTACHMENT_BYTES,
+	});
+	if (file.size > maxBytes) {
+		throw new AttachmentValidationError(
+			`File must be at most ${Math.floor(maxBytes / (1024 * 1024))}MB`,
 		);
 	}
 
@@ -81,7 +95,9 @@ export async function uploadStoryAttachment(params: {
 	if (resolvedMime === EXCALIDRAW_MIME) {
 		const text = await file.text();
 		if (!isValidExcalidrawContent(text)) {
-			throw new Error("The file is not a valid Excalidraw document.");
+			throw new AttachmentValidationError(
+				"The file is not a valid Excalidraw document.",
+			);
 		}
 	}
 

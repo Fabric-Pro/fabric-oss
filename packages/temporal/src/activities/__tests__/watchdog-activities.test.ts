@@ -570,3 +570,54 @@ it("orders each stale scan deterministically and keeps rows already awaiting man
 		}),
 	);
 });
+
+describe("findStaleWeaveSessions for Fabric Loop runs", () => {
+	it("reaps a Loop run only after its maximum days plus two, and asks for a confirmed cancel", async () => {
+		vi.stubEnv("FABRIC_LOOP_RUN_MAX_DAYS", "14");
+		mocks.weaveFindManyMock.mockResolvedValueOnce([]);
+		mocks.codingFindManyMock.mockImplementationOnce(
+			(args: {
+				where: {
+					status: { in: string[] };
+					OR: Array<{ provider: unknown; startedAt: { lt: Date } }>;
+				};
+			}) => {
+				expect(args.where.status.in).toContain("AWAITING_APPROVAL");
+				const loop = args.where.OR.find((c) => c.provider === "LOOP");
+				const other = args.where.OR.find((c) => c.provider !== "LOOP");
+				const days =
+					(Date.now() - (loop?.startedAt.lt.getTime() ?? 0)) /
+					86_400_000;
+				expect(days).toBeGreaterThan(15.99);
+				expect(days).toBeLessThan(16.01);
+				expect(
+					Date.now() - (other?.startedAt.lt.getTime() ?? 0),
+				).toBeLessThan(121 * 60_000);
+				return Promise.resolve([
+					{
+						id: "cr-loop",
+						providerSessionId: "item-1",
+						providerMetadata: {
+							executionTarget: { kind: "FABRIC_LOOP" },
+						},
+						userId: "u-1",
+						organizationId: "o-1",
+						startedAt: new Date("2025-01-02T00:00:00Z"),
+						provider: "LOOP",
+						workflowId: "coding-run-cr-loop",
+					},
+				]);
+			},
+		);
+		const { rows } = await findStaleWeaveSessions({
+			staleAfterMinutes: 120,
+			batchSize: 10,
+		});
+		expect(rows[0]).toMatchObject({
+			id: "cr-loop",
+			provider: "LOOP",
+			requiresConfirmedCleanup: true,
+		});
+		vi.unstubAllEnvs();
+	});
+});

@@ -16,6 +16,9 @@ vi.mock("@repo/database", () => ({
 	getAccessibleFrameById: vi.fn(),
 	failStalePrototypeRun: vi.fn(),
 	listPrototypeRunsForStory: vi.fn(),
+	getFrameById: vi.fn(),
+	findPrototypeRunStoryForFrame: vi.fn(),
+	listPageRecords: vi.fn(),
 }));
 const workflowStart = vi.fn();
 const issueAIToken = vi.hoisted(() => vi.fn());
@@ -80,10 +83,13 @@ import {
 	failPendingPrototypeRun,
 	failStalePrototypeRun,
 	findActivePrototypeRun,
+	findPrototypeRunStoryForFrame,
 	getAccessibleFrameById,
+	getFrameById,
 	getPrototypeRunInProject,
 	getPrototypeStyleSignals,
 	isFeatureEnabled,
+	listPageRecords,
 	listPrototypeRunsForStory,
 	projectPlacementRefusal,
 	setPrototypeRunWorkflowId,
@@ -91,6 +97,7 @@ import {
 import { resolveEffectiveProjectPermissions } from "../../../../lib/effective-project-permissions";
 import { generatePrototypeProcedure } from "../generate";
 import { getPrototypeRunProcedure } from "../get-run";
+import { iteratePrototypeProcedure } from "../iterate";
 import { listPrototypeRunsProcedure } from "../list-runs";
 import { resolvePrototypeStyleProcedure } from "../resolve-style";
 import { setFabricUiKitProcedure } from "../set-fabric-ui-kit";
@@ -106,6 +113,7 @@ const getRun = handlerOf(getPrototypeRunProcedure);
 const listRuns = handlerOf(listPrototypeRunsProcedure);
 const resolveStyle = handlerOf(resolvePrototypeStyleProcedure);
 const setFabricUiKit = handlerOf(setFabricUiKitProcedure);
+const iterate = handlerOf(iteratePrototypeProcedure);
 
 const ctx = {
 	user: { id: "user-1", email: "dev@example.com" },
@@ -367,6 +375,267 @@ describe("generatePrototypeProcedure", () => {
 		});
 		expect(createPrototypeRun).not.toHaveBeenCalled();
 		expect(workflowStart).not.toHaveBeenCalled();
+	});
+
+	it("only joins another first generation, never a new version of a page", async () => {
+		await generate({ input, context: ctx });
+
+		expect(findActivePrototypeRun).toHaveBeenCalledWith({
+			userId: "user-1",
+			storyId: "story-1",
+			baseFrameId: null,
+		});
+	});
+});
+
+describe("iteratePrototypeProcedure", () => {
+	const iterateInput = {
+		projectId: "project-1",
+		frameId: "frame-1",
+		commentIds: ["c-2", "c-9"],
+		mode: "edit",
+		acknowledgeStyleDisclosure: false,
+	};
+
+	const prototypeFrame = (styleSource = "default") => ({
+		id: "frame-1",
+		sourceRunType: "prototype",
+		document: { metadata: { sourceRunType: "prototype", styleSource } },
+	});
+
+	const comment = (key: string, text: string, name = "Dev Example") => ({
+		key,
+		value: { text },
+		version: 1,
+		scope: "shared",
+		createdBy: { id: "user-2", name },
+		updatedBy: { id: "user-2", name },
+		updatedAt: new Date(),
+	});
+
+	beforeEach(() => {
+		vi.mocked(getFrameById).mockResolvedValue(prototypeFrame() as never);
+		vi.mocked(findPrototypeRunStoryForFrame).mockResolvedValue({
+			storyId: "story-1",
+		});
+		vi.mocked(listPageRecords)
+			.mockReset()
+			.mockResolvedValueOnce({
+				records: [
+					comment("c-1", "older"),
+					comment("c-2", "  Make it blue  "),
+				],
+				nextCursor: "page-2",
+			} as never)
+			.mockResolvedValueOnce({
+				records: [comment("c-3", "unrelated")],
+			} as never);
+	});
+
+	it("is gated on the permission story editing uses", () => {
+		expect(permissionOf(iteratePrototypeProcedure)).toBe("story:update");
+	});
+
+	it("starts a run on the caller's own page with the requested comments snapshotted, ignoring unknown ids", async () => {
+		await expect(
+			iterate({
+				input: { ...iterateInput, note: "  bigger buttons  " },
+				context: ctx,
+			}),
+		).resolves.toEqual({ runId: "run-1", status: "PENDING" });
+
+		expect(getFrameById).toHaveBeenCalledWith({
+			id: "frame-1",
+			userId: "user-1",
+			organizationId: "org-a",
+			projectId: "project-1",
+		});
+		expect(listPageRecords).toHaveBeenCalledTimes(2);
+		expect(listPageRecords).toHaveBeenNthCalledWith(
+			2,
+			expect.objectContaining({
+				frameId: "frame-1",
+				organizationId: "org-a",
+				viewerUserId: "user-1",
+				collection: "$comments",
+				scope: "shared",
+				cursor: "page-2",
+			}),
+		);
+		expect(createPrototypeRun).toHaveBeenCalledWith({
+			organizationId: "org-a",
+			userId: "user-1",
+			projectId: "project-1",
+			storyId: "story-1",
+			idea: "bigger buttons",
+			baseFrameId: "frame-1",
+			mode: "edit",
+			feedback: [
+				{
+					commentId: "c-2",
+					text: "Make it blue",
+					author: "Dev Example",
+				},
+			],
+		});
+		expect(workflowStart).toHaveBeenCalledWith(
+			"prototypeRunWorkflow",
+			expect.objectContaining({ args: [{ runId: "run-1" }] }),
+		);
+	});
+
+	it("stops reading comments once every requested one is found", async () => {
+		await iterate({
+			input: { ...iterateInput, commentIds: ["c-1"] },
+			context: ctx,
+		});
+		expect(listPageRecords).toHaveBeenCalledTimes(1);
+	});
+
+	it("refuses a page that is not the caller's own (or not in this project)", async () => {
+		vi.mocked(getFrameById).mockResolvedValue(null);
+
+		await expect(
+			iterate({ input: iterateInput, context: ctx }),
+		).rejects.toMatchObject({ code: "NOT_FOUND" });
+		expect(createPrototypeRun).not.toHaveBeenCalled();
+	});
+
+	it("refuses a page that is not a prototype", async () => {
+		vi.mocked(getFrameById).mockResolvedValue({
+			...prototypeFrame(),
+			sourceRunType: null,
+		} as never);
+
+		await expect(
+			iterate({ input: iterateInput, context: ctx }),
+		).rejects.toMatchObject({ code: "NOT_FOUND" });
+		expect(createPrototypeRun).not.toHaveBeenCalled();
+	});
+
+	it("refuses a prototype no run produced, such as a copy", async () => {
+		vi.mocked(findPrototypeRunStoryForFrame).mockResolvedValue(null);
+
+		await expect(
+			iterate({ input: iterateInput, context: ctx }),
+		).rejects.toMatchObject({ code: "BAD_REQUEST" });
+		expect(createPrototypeRun).not.toHaveBeenCalled();
+	});
+
+	it("reads another organization's project as not found before reading the page", async () => {
+		vi.mocked(db.project.findUnique).mockResolvedValue({
+			organizationId: "org-b",
+		} as never);
+
+		await expect(
+			iterate({ input: iterateInput, context: ctx }),
+		).rejects.toMatchObject({ code: "NOT_FOUND" });
+		expect(getFrameById).not.toHaveBeenCalled();
+	});
+
+	it("refuses when the page's feature became a bug", async () => {
+		vi.mocked(db.userStory.findFirst).mockResolvedValue({
+			id: "story-1",
+			kind: "BUG",
+		} as never);
+
+		await expect(
+			iterate({ input: iterateInput, context: ctx }),
+		).rejects.toMatchObject({ code: "BAD_REQUEST" });
+		expect(createPrototypeRun).not.toHaveBeenCalled();
+	});
+
+	it("refuses when no requested comment exists and there is no note", async () => {
+		await expect(
+			iterate({
+				input: { ...iterateInput, commentIds: ["c-9"], note: "   " },
+				context: ctx,
+			}),
+		).rejects.toMatchObject({ code: "BAD_REQUEST" });
+		expect(createPrototypeRun).not.toHaveBeenCalled();
+	});
+
+	it("starts from a note alone without reading the comments", async () => {
+		await iterate({
+			input: { ...iterateInput, commentIds: [], note: "add a filter" },
+			context: ctx,
+		});
+		expect(listPageRecords).not.toHaveBeenCalled();
+		expect(createPrototypeRun).toHaveBeenCalledWith(
+			expect.objectContaining({ idea: "add a filter", feedback: [] }),
+		);
+	});
+
+	it("joins the caller's new version of the same page already in flight", async () => {
+		vi.mocked(findActivePrototypeRun).mockResolvedValue({
+			id: "run-0",
+			status: "RUNNING",
+		} as never);
+
+		await expect(
+			iterate({ input: iterateInput, context: ctx }),
+		).resolves.toEqual({ runId: "run-0", status: "RUNNING" });
+		expect(findActivePrototypeRun).toHaveBeenCalledWith({
+			userId: "user-1",
+			storyId: "story-1",
+			baseFrameId: "frame-1",
+		});
+		expect(createPrototypeRun).not.toHaveBeenCalled();
+	});
+
+	it("in edit mode asks for the disclosure only for a page styled from the design document, and never mints a token", async () => {
+		vi.mocked(getPrototypeStyleSignals).mockResolvedValue({
+			usesFabricUiKit: false,
+			designDoc: null,
+			designDocPresence: "none",
+			repoIndexed: true,
+		});
+		await expect(
+			iterate({ input: iterateInput, context: ctx }),
+		).resolves.toMatchObject({ runId: "run-1" });
+		expect(issueAIToken).not.toHaveBeenCalled();
+
+		vi.mocked(getFrameById).mockResolvedValue(
+			prototypeFrame("design-system") as never,
+		);
+		vi.mocked(listPageRecords).mockResolvedValue({
+			records: [comment("c-2", "x")],
+		} as never);
+		await expect(
+			iterate({ input: iterateInput, context: ctx }),
+		).rejects.toMatchObject({ code: "BAD_REQUEST" });
+	});
+
+	it("in rebuild mode resolves the project's style again, as a first generation does", async () => {
+		vi.mocked(getPrototypeStyleSignals).mockResolvedValue({
+			usesFabricUiKit: false,
+			designDoc: null,
+			designDocPresence: "none",
+			repoIndexed: true,
+		});
+		const rebuild = { ...iterateInput, mode: "rebuild" };
+
+		await expect(
+			iterate({ input: rebuild, context: ctx }),
+		).rejects.toMatchObject({ code: "BAD_REQUEST" });
+		expect(createPrototypeRun).not.toHaveBeenCalled();
+
+		vi.mocked(listPageRecords).mockResolvedValue({
+			records: [comment("c-2", "x")],
+		} as never);
+		await iterate({
+			input: { ...rebuild, acknowledgeStyleDisclosure: true },
+			context: ctx,
+		});
+		expect(issueAIToken).toHaveBeenCalledTimes(1);
+		expect(workflowStart).toHaveBeenCalledWith(
+			"prototypeRunWorkflow",
+			expect.objectContaining({
+				args: [
+					{ runId: "run-1", designDocumentAiToken: "minted-token" },
+				],
+			}),
+		);
 	});
 });
 

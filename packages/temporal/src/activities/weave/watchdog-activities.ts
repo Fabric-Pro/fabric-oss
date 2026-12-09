@@ -14,6 +14,7 @@
 import { db, markCodingRunRecoveryRequired, recordAudit } from "@repo/database";
 import type { Client } from "@temporalio/client";
 import { getTemporalClient } from "../../client";
+import { fabricLoopRunMaxDays } from "../../lib/coding-execution/bridge-rollout";
 
 export interface StaleWeaveRow {
 	kind: "weave" | "coding_run";
@@ -48,6 +49,7 @@ const CODING_NON_TERMINAL = [
 	"STARTING",
 	"RUNNING",
 	"AWAITING_REVIEW",
+	"AWAITING_APPROVAL",
 	"PR_OPENED",
 ] as const;
 
@@ -77,6 +79,11 @@ export async function findStaleWeaveSessions(
 				? envCeiling
 				: 120;
 	const cutoff = new Date(Date.now() - effectiveMinutes * 60_000);
+	// A Loop run may wait days for a person; its own workflow ends it at its
+	// deadline. Only one whose workflow died is reaped, two days later.
+	const loopCutoff = new Date(
+		Date.now() - (fabricLoopRunMaxDays() + 2) * 86_400_000,
+	);
 
 	const [weaveRows, codingRows] = await Promise.all([
 		db.weaveExecution.findMany({
@@ -111,7 +118,11 @@ export async function findStaleWeaveSessions(
 						},
 					},
 				},
-				startedAt: { lt: cutoff, not: null },
+				startedAt: { not: null },
+				OR: [
+					{ provider: { not: "LOOP" }, startedAt: { lt: cutoff } },
+					{ provider: "LOOP", startedAt: { lt: loopCutoff } },
+				],
 			},
 			take: input.batchSize,
 			orderBy: [{ startedAt: "asc" }, { id: "asc" }],
@@ -158,6 +169,9 @@ export async function findStaleWeaveSessions(
 				r.provider === "BACKGROUND_AGENTS" &&
 				(r.providerMetadata as Record<string, unknown> | null)
 					?.executionRuntime === "fabric-agent-server"
+					? { requiresConfirmedCleanup: true }
+					: {}),
+				...(r.providerSessionId && r.provider === "LOOP"
 					? { requiresConfirmedCleanup: true }
 					: {}),
 				userId: r.userId,

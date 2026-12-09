@@ -161,7 +161,10 @@ export function StartImplementationSessionButton({
 		(server) => server.id === effectiveServerId,
 	);
 	const selectedServerId = selectedServer?.id;
-	const bridgeEnabled = servers.data?.enabled !== false;
+	// The bridge's backend, model and fallback choices; off in a Loop-only
+	// deployment, where a server must be chosen.
+	const bridgeEnabled = servers.data?.bridgeEnabled !== false;
+	const loopServer = selectedServer?.kind === "FABRIC_LOOP";
 
 	const invalidateStoryQueries = async () => {
 		await Promise.all([
@@ -232,20 +235,28 @@ export function StartImplementationSessionButton({
 				organizationId: organizationId ?? null,
 				executionChannel: "BACKGROUND_AGENTS",
 				provider: "BACKGROUND_AGENTS",
-				...(bridgeEnabled
+				// A Fabric Loop server picks its own agents and models.
+				...(options?.serverId && loopServer
 					? {
-							...(options?.serverId
-								? { serverId: options.serverId }
-								: {}),
-							...(options?.llmConnection
-								? { llmConnection: options.llmConnection }
-								: {}),
-							...(options?.model ? { model: options.model } : {}),
-							...(options?.fallbackPolicy
-								? { fallbackPolicy: options.fallbackPolicy }
-								: {}),
+							serverId: options.serverId,
+							approvePlan: options.approvePlan ?? true,
 						}
-					: {}),
+					: bridgeEnabled
+						? {
+								...(options?.serverId
+									? { serverId: options.serverId }
+									: {}),
+								...(options?.llmConnection
+									? { llmConnection: options.llmConnection }
+									: {}),
+								...(options?.model
+									? { model: options.model }
+									: {}),
+								...(options?.fallbackPolicy
+									? { fallbackPolicy: options.fallbackPolicy }
+									: {}),
+							}
+						: {}),
 			});
 		},
 		onSuccess: async (result) => {
@@ -300,6 +311,7 @@ export function StartImplementationSessionButton({
 				initialModel={delegationPrefs.defaultModel}
 				initialFallbackPolicy={delegationPrefs.fallbackPolicy}
 				bridgeEnabled={bridgeEnabled}
+				loopOnly={!bridgeEnabled && servers.data?.loopEnabled === true}
 				readinessBlocked={readinessBlocked}
 				readinessReason={readinessReason}
 				selectedServerUrl={selectedServer?.url}
@@ -309,6 +321,7 @@ export function StartImplementationSessionButton({
 					!servers.data.hasDefaultServer
 				}
 				serverLoading={servers.isPending || servers.isError}
+				loopServer={loopServer}
 				serverPicker={
 					servers.isPending ? (
 						<output>{t("loadingServers")}</output>
@@ -332,6 +345,8 @@ export function StartImplementationSessionButton({
 							servers={servers.data.servers}
 							canShare={servers.data.canShare}
 							hasDefaultServer={servers.data.hasDefaultServer}
+							bridgeEnabled={servers.data.bridgeEnabled}
+							loopEnabled={servers.data.loopEnabled}
 							value={selectedServerId ?? ""}
 							onChange={setServerId}
 						/>

@@ -187,16 +187,129 @@ export function prototypeTokensCss(tokens: PrototypeTokens): string {
 	return `:root{${body}}body{font-family:var(--font-sans);background:var(--background);color:var(--foreground)}`;
 }
 
+const TOKENS_STYLE_OPEN = "<style data-prototype-tokens>";
+const STYLE_CLOSE = "</style>";
+
 /** Prepends the token overrides to a generated page, inside its `<head>` when it has one. */
 export function withPrototypeTokens(
 	html: string,
 	tokens: PrototypeTokens,
 ): string {
-	const style = `<style data-prototype-tokens>${prototypeTokensCss(tokens)}</style>`;
+	const style = `${TOKENS_STYLE_OPEN}${prototypeTokensCss(tokens)}${STYLE_CLOSE}`;
 	const head = /<head(?:\s[^>]*)?>/i.exec(html);
 	if (head) {
 		const at = head.index + head[0].length;
 		return `${html.slice(0, at)}${style}${html.slice(at)}`;
 	}
 	return `${style}${html}`;
+}
+
+/** The token overrides' stylesheet in a page, located without a backtracking regex. */
+function findTokensStyle(
+	html: string,
+	from = 0,
+): { start: number; end: number; css: string } | null {
+	const start = html.indexOf(TOKENS_STYLE_OPEN, from);
+	if (start === -1) {
+		return null;
+	}
+	const cssStart = start + TOKENS_STYLE_OPEN.length;
+	const close = html.indexOf(STYLE_CLOSE, cssStart);
+	if (close === -1) {
+		return null;
+	}
+	return {
+		start,
+		end: close + STYLE_CLOSE.length,
+		css: html.slice(cssStart, close),
+	};
+}
+
+/**
+ * A page without the token overrides `withPrototypeTokens` put in, so a model
+ * editing it never sees, copies or changes them; the save puts them back.
+ */
+export function withoutPrototypeTokens(html: string): string {
+	let out = "";
+	let kept = 0;
+	for (
+		let found = findTokensStyle(html);
+		found;
+		found = findTokensStyle(html, kept)
+	) {
+		out += html.slice(kept, found.start);
+		kept = found.end;
+	}
+	return out + html.slice(kept);
+}
+
+const TOKEN_VARIABLES: Record<PrototypeTokenField, string> = {
+	primary: "--primary",
+	accent: "--accent",
+	background: "--background",
+	foreground: "--foreground",
+	muted: "--muted",
+	mutedForeground: "--muted-foreground",
+	border: "--border",
+	destructive: "--destructive",
+	success: "--success",
+	fontFamily: "--font-sans",
+};
+
+/**
+ * The tokens a saved page was styled with, read back from the overrides
+ * `prototypeTokensCss` wrote into it. Null when the page has none, or when
+ * any token is missing (the page was changed by hand).
+ */
+export function readPrototypeTokens(html: string): PrototypeTokens | null {
+	const found = findTokensStyle(html);
+	const root = found ? /:root\{([^}]*)\}/.exec(found.css) : null;
+	if (!root) {
+		return null;
+	}
+	const declared = new Map<string, string>();
+	for (const declaration of root[1].split(";")) {
+		const colon = declaration.indexOf(":");
+		if (colon > 0) {
+			declared.set(
+				declaration.slice(0, colon).trim(),
+				declaration.slice(colon + 1).trim(),
+			);
+		}
+	}
+	const tokens: Partial<PrototypeTokens> = {};
+	for (const field of PROTOTYPE_TOKEN_FIELDS) {
+		const value = declared.get(TOKEN_VARIABLES[field]);
+		if (!value) {
+			return null;
+		}
+		tokens[field] = value;
+	}
+	return tokens as PrototypeTokens;
+}
+
+const KEPT_STYLE_REASON = "Kept from the current version of the page";
+
+/**
+ * The style a page already has, for a new version that edits it: the source
+ * its disclaimer names and the tokens it was saved with, so the checks, the
+ * prompt and the save all agree with the page being changed. A page whose
+ * tokens cannot be read back takes the default ones.
+ */
+export function styleOfExistingPage(input: {
+	source: PrototypeStyleSource | undefined;
+	html: string;
+}): ResolvedPrototypeStyle {
+	const tokens = readPrototypeTokens(input.html);
+	const source = input.source ?? (tokens ? "default" : "fabric-kit");
+	return {
+		source,
+		reason: KEPT_STYLE_REASON,
+		tokens:
+			source === "fabric-kit"
+				? null
+				: (tokens ?? DEFAULT_PROTOTYPE_TOKENS),
+		defaultedFields: [],
+		designDocumentNeeded: false,
+	};
 }

@@ -18,9 +18,10 @@ import {
 } from "../lib/context";
 
 /**
- * Delete a credential the caller manages. No consumer references credentials
- * yet (phase 1); when they do, their foreign keys restrict the delete and
- * this procedure will list the dependents instead.
+ * Delete a credential the caller manages. A Fabric Loop server's connection
+ * names its token's credential by id, with no foreign key, so the delete
+ * goes ahead and that server's runs fail closed at their next Loop call
+ * (resolving the token finds nothing).
  */
 export const deleteCredentialProcedure = tenantProtectedProcedure
 	.use(

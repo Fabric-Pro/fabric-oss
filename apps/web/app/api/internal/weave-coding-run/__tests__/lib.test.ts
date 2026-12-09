@@ -256,6 +256,24 @@ describe("executeWeaveCodingRun", () => {
 		expect(workflowStart).not.toHaveBeenCalled();
 	});
 
+	it("refuses a Fabric Loop run before reading the plan or writing anything", async () => {
+		vi.mocked(db.weavePlan.findFirst).mockClear();
+		await expect(
+			executeWeaveCodingRun({
+				planId: "plan_loop",
+				prompt: "Implement",
+				category: "backend",
+				userId: "user_1",
+				organizationId: "org_1",
+				timeoutMs: 100,
+				executionProvider: "LOOP",
+			} as never),
+		).rejects.toThrow(/started from the story/);
+		expect(db.weavePlan.findFirst).not.toHaveBeenCalled();
+		expect(createSession).not.toHaveBeenCalled();
+		expect(workflowStart).not.toHaveBeenCalled();
+	});
+
 	it("fails fast when local development requires a repository root", async () => {
 		vi.mocked(db.weavePlan.findFirst).mockResolvedValue({
 			id: "plan_4",

@@ -1,10 +1,12 @@
 "use client";
 
+import { ORPCError } from "@orpc/client";
 import {
 	ATTACHMENT_ACCEPT_ATTR,
 	EXCALIDRAW_MIME,
 	extensionForMime,
 	humanFileSize,
+	isVideoMime,
 } from "@repo/utils/attachment";
 import {
 	isAiContextEligibleAttachmentMime,
@@ -14,6 +16,13 @@ import { orpcClient } from "@shared/lib/orpc-client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@ui/components/button";
 import {
+	Dialog,
+	DialogContent,
+	DialogDescription,
+	DialogTitle,
+} from "@ui/components/dialog";
+import {
+	FileVideoIcon,
 	LockIcon,
 	PaperclipIcon,
 	PencilRulerIcon,
@@ -22,6 +31,7 @@ import {
 } from "lucide-react";
 import { useRef, useState } from "react";
 import {
+	AttachmentValidationError,
 	type StoryAttachmentDto,
 	uploadStoryAttachment,
 } from "../../../lib/attachment-upload-utils";
@@ -79,6 +89,112 @@ const CONTEXT_ONLY_READABLE_FORMATS =
 		.map((ext) => `.${ext}`)
 		.join(", ");
 
+// Download URLs are signed for 1 h (list-attachments); re-sign before playing
+// from a list older than this so the player never gets an expired link.
+const DOWNLOAD_URL_REFRESH_MS = 50 * 60 * 1000;
+
+/** One file in flight, or failed and waiting for a retry. */
+type PendingUpload = {
+	key: number;
+	file: File;
+	percent: number;
+	error: string | null;
+	/** False when the file itself was refused, so sending it again cannot help. */
+	retryable: boolean;
+	contextOnly: boolean;
+};
+
+/**
+ * A rejection of the file itself — the client pre-check, or the server's
+ * BAD_REQUEST (type, size, per-feature cap) — fails the same way every time.
+ * Network drops, expired upload URLs and SERVICE_UNAVAILABLE are transient.
+ */
+const isRetryableUploadError = (e: unknown) =>
+	!(e instanceof AttachmentValidationError) &&
+	!(e instanceof ORPCError && e.code === "BAD_REQUEST");
+
+// MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED; the global is absent in jsdom.
+const MEDIA_ERR_SRC_NOT_SUPPORTED = 4;
+
+const PLAYBACK_FAILURE_MESSAGE = {
+	unsupported:
+		"This video can't be played in your browser. Download it to watch it locally.",
+	unavailable:
+		"This video couldn't be loaded. The file may be unavailable; try downloading it or reopening the feature.",
+} as const;
+
+/**
+ * Plays a video attachment from its signed download URL. When the element
+ * fires `error`, the dialog says why (format the browser can't decode vs. a
+ * file it couldn't load) and keeps the Download link as the fallback rather
+ * than leaving a dead player.
+ */
+function VideoPlayerDialog({
+	attachment,
+	onClose,
+}: {
+	attachment: StoryAttachmentDto | null;
+	onClose: () => void;
+}) {
+	const [failure, setFailure] = useState<
+		keyof typeof PLAYBACK_FAILURE_MESSAGE | null
+	>(null);
+	// Radix links a DialogDescription automatically; with none rendered,
+	// `undefined` tells it there is deliberately no description.
+	const describedBy = failure ? {} : { "aria-describedby": undefined };
+	return (
+		<Dialog
+			open={attachment !== null}
+			onOpenChange={(open) => {
+				if (!open) {
+					setFailure(null);
+					onClose();
+				}
+			}}
+		>
+			<DialogContent className="sm:max-w-3xl" {...describedBy}>
+				<DialogTitle className="truncate pr-6">
+					{attachment?.filename}
+				</DialogTitle>
+				{failure ? (
+					<DialogDescription>
+						{PLAYBACK_FAILURE_MESSAGE[failure]}
+					</DialogDescription>
+				) : (
+					attachment?.downloadUrl && (
+						// biome-ignore lint/a11y/useMediaCaption: user-uploaded screen recordings have no caption track
+						<video
+							key={attachment.id}
+							src={attachment.downloadUrl}
+							controls
+							autoPlay
+							playsInline
+							preload="metadata"
+							onError={(e) =>
+								setFailure(
+									e.currentTarget.error?.code ===
+										MEDIA_ERR_SRC_NOT_SUPPORTED
+										? "unsupported"
+										: "unavailable",
+								)
+							}
+							className="max-h-[70vh] w-full rounded-md bg-black"
+						/>
+					)
+				)}
+				{attachment?.downloadUrl && (
+					<a
+						href={attachment.downloadUrl}
+						className="text-primary text-sm underline"
+					>
+						Download {attachment.filename}
+					</a>
+				)}
+			</DialogContent>
+		</Dialog>
+	);
+}
+
 type Props = {
 	story: UserStory;
 	projectId: string;
@@ -125,24 +241,82 @@ export function AttachmentsTab({
 	// riding along with an AI feature. The user says which they want instead.
 	const [uploadAsContextOnly, setUploadAsContextOnly] = useState(false);
 
-	const uploadMutation = useMutation({
-		mutationFn: async (file: File) => {
-			const r = await uploadStoryAttachment({
+	// Per-file upload state: a percent while in flight (a large video can take
+	// minutes), an error with a Retry button after a failure.
+	const [uploads, setUploads] = useState<PendingUpload[]>([]);
+	const nextUploadKey = useRef(0);
+	// A snapshot, not an id: a background list refetch re-signs every URL, and
+	// following it would restart the video mid-playback.
+	const [playing, setPlaying] = useState<StoryAttachmentDto | null>(null);
+
+	const play = async (a: StoryAttachmentDto) => {
+		if (Date.now() - listQuery.dataUpdatedAt < DOWNLOAD_URL_REFRESH_MS) {
+			setPlaying(a);
+			return;
+		}
+		const { data } = await listQuery.refetch();
+		setPlaying(data?.attachments.find((x) => x.id === a.id) ?? a);
+	};
+
+	const patchUpload = (key: number, patch: Partial<PendingUpload> | null) =>
+		setUploads((prev) =>
+			patch === null
+				? prev.filter((u) => u.key !== key)
+				: prev.map((u) => (u.key === key ? { ...u, ...patch } : u)),
+		);
+
+	// The designation is captured when the file is first picked, so a retry
+	// keeps it even if the checkbox has been toggled since.
+	const runUpload = async (
+		key: number,
+		file: File,
+		contextOnly: boolean,
+	): Promise<void> => {
+		try {
+			// Every attempt mints a fresh presigned URL inside
+			// uploadStoryAttachment, so a retry never reuses an expired one.
+			await uploadStoryAttachment({
 				file,
 				projectId,
 				userStoryId: story.id,
 				organizationId,
 				// Omitted => server default LOCKED (protected asset).
-				...(uploadAsContextOnly
+				...(contextOnly
 					? { designation: CONTEXT_ONLY_DESIGNATION }
 					: {}),
+				onProgress: (percent) => patchUpload(key, { percent }),
 			});
+			patchUpload(key, null);
 			await qc.invalidateQueries({ queryKey });
-			return r;
-		},
-		onError: (e) =>
-			setError(e instanceof Error ? e.message : "Upload failed"),
-	});
+		} catch (e) {
+			patchUpload(key, {
+				error: e instanceof Error ? e.message : "Upload failed",
+				retryable: isRetryableUploadError(e),
+			});
+		}
+	};
+
+	const startUpload = (file: File) => {
+		const key = nextUploadKey.current++;
+		const contextOnly = uploadAsContextOnly;
+		setUploads((prev) => [
+			...prev,
+			{
+				key,
+				file,
+				percent: 0,
+				error: null,
+				retryable: true,
+				contextOnly,
+			},
+		]);
+		void runUpload(key, file, contextOnly);
+	};
+
+	const retryUpload = (u: PendingUpload) => {
+		patchUpload(u.key, { percent: 0, error: null });
+		void runUpload(u.key, u.file, u.contextOnly);
+	};
 
 	const removeMutation = useMutation({
 		mutationFn: async (attachmentId: string) => {
@@ -208,7 +382,7 @@ export function AttachmentsTab({
 			return;
 		}
 		for (const file of Array.from(files)) {
-			uploadMutation.mutate(file);
+			startUpload(file);
 		}
 	};
 
@@ -293,9 +467,45 @@ export function AttachmentsTab({
 				</label>
 			)}
 
-			<div aria-live="polite">
-				{uploadMutation.isPending && (
-					<p className="text-muted-foreground text-xs">Uploading…</p>
+			<div aria-live="polite" className="space-y-1">
+				{uploads.map((u) =>
+					u.error ? (
+						<p
+							key={u.key}
+							className="flex items-center gap-2 text-destructive text-xs"
+						>
+							<span className="min-w-0 flex-1 truncate">
+								{u.file.name}: {u.error}
+							</span>
+							{u.retryable && (
+								<Button
+									type="button"
+									variant="link"
+									className="h-auto p-0 text-xs"
+									aria-label={`Retry uploading ${u.file.name}`}
+									onClick={() => retryUpload(u)}
+								>
+									Retry
+								</Button>
+							)}
+							<Button
+								type="button"
+								variant="link"
+								className="h-auto p-0 text-muted-foreground text-xs"
+								aria-label={`Dismiss ${u.file.name}`}
+								onClick={() => patchUpload(u.key, null)}
+							>
+								Dismiss
+							</Button>
+						</p>
+					) : (
+						<p
+							key={u.key}
+							className="truncate text-muted-foreground text-xs"
+						>
+							Uploading {u.file.name}… {u.percent}%
+						</p>
+					),
 				)}
 				{error && <p className="text-destructive text-xs">{error}</p>}
 			</div>
@@ -314,6 +524,11 @@ export function AttachmentsTab({
 									className="size-4 shrink-0 text-primary"
 									aria-hidden
 								/>
+							) : isVideoMime(a.mimeType) ? (
+								<FileVideoIcon
+									className="size-4 shrink-0 text-primary"
+									aria-hidden
+								/>
 							) : (
 								<PaperclipIcon
 									className="size-4 shrink-0 text-muted-foreground"
@@ -321,7 +536,18 @@ export function AttachmentsTab({
 								/>
 							)}
 							<span className="min-w-0 flex-1 truncate">
-								{a.filename}
+								{isVideoMime(a.mimeType) && a.downloadUrl ? (
+									<button
+										type="button"
+										onClick={() => void play(a)}
+										aria-label={`Play ${a.filename}`}
+										className="text-left underline-offset-2 hover:underline"
+									>
+										{a.filename}
+									</button>
+								) : (
+									a.filename
+								)}
 								{/*
 								 * Keyed on `source === "PM_SYNCED"`, the SAME
 								 * column `isUnpromotedInbound` reads — not on
@@ -481,6 +707,11 @@ export function AttachmentsTab({
 					))}
 				</ul>
 			)}
+
+			<VideoPlayerDialog
+				attachment={playing}
+				onClose={() => setPlaying(null)}
+			/>
 		</div>
 	);
 }

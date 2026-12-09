@@ -38,6 +38,7 @@ export async function requireRemoteServerAccess(input: {
 					id: true,
 					name: true,
 					scope: true,
+					kind: true,
 					userId: true,
 					url: true,
 					profileId: true,

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@repo/database", () => ({
 	getBoundPromptForAgent: vi.fn(),
+	getFrameById: vi.fn(),
 	getPrototypeRunForWorker: vi.fn(),
 	projectPlacementRefusal: vi.fn(),
 }));
@@ -18,12 +19,16 @@ vi.mock("../../shared/frame-generation", () => ({
 
 import {
 	getBoundPromptForAgent,
+	getFrameById,
 	getPrototypeRunForWorker,
 	projectPlacementRefusal,
 } from "@repo/database";
 import { db } from "@repo/database/prisma/client";
 import { PROTOTYPE_FALLBACK_BODY } from "@repo/utils/prototype-prompt";
-import { DEFAULT_PROTOTYPE_TOKENS } from "../../../lib/prototype/style-resolver";
+import {
+	DEFAULT_PROTOTYPE_TOKENS,
+	withPrototypeTokens,
+} from "../../../lib/prototype/style-resolver";
 import {
 	generatePrototypeHtml,
 	generatePrototypeSpec,
@@ -224,5 +229,146 @@ describe("prototype generation activities", () => {
 			style: KIT_STYLE,
 		});
 		expect(result?.problems[0]).toMatch(/^The page was cut off/);
+	});
+});
+
+describe("prototype generation for a new version of a page", () => {
+	const EDIT_RUN = {
+		...RUN,
+		baseFrameId: "frame-base",
+		mode: "edit",
+		feedback: [{ commentId: "c-1", text: "bigger", author: "Dev" }],
+	};
+	const CURRENT =
+		"<html><head></head><body><p>current page</p></body></html>";
+	const baseFrame = (content: string) => ({
+		id: "frame-base",
+		sourceRunType: "prototype",
+		document: {
+			blocks: [{ id: "prototype-run-0", type: "html", content }],
+			metadata: { styleSource: "default" },
+		},
+	});
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		vi.mocked(getPrototypeRunForWorker).mockResolvedValue(
+			EDIT_RUN as never,
+		);
+		vi.mocked(projectPlacementRefusal).mockResolvedValue(null);
+		vi.mocked(db.userStory.findFirst).mockResolvedValue({
+			id: "story-1",
+			identifier: "F-1",
+			title: "Archive",
+			description: null,
+			acceptanceCriteria: null,
+			kind: "FEATURE",
+		} as never);
+		vi.mocked(getBoundPromptForAgent).mockResolvedValue(null as never);
+		vi.mocked(getFrameById).mockResolvedValue(
+			baseFrame(
+				withPrototypeTokens(CURRENT, DEFAULT_PROTOTYPE_TOKENS),
+			) as never,
+		);
+		vi.mocked(generatePrototypeSpec).mockResolvedValue({
+			text: "model plan",
+		} as never);
+		vi.mocked(generatePrototypeHtml).mockResolvedValue({
+			text: GOOD_KIT_PAGE,
+			truncated: false,
+		});
+	});
+
+	it("plans an edit without a model call", async () => {
+		const spec = await draftPrototypeSpec({
+			runId: "run-1",
+			context: "ctx",
+		});
+
+		expect(spec).toContain("Change only what the page comments");
+		expect(generatePrototypeSpec).not.toHaveBeenCalled();
+	});
+
+	it("sends the current page, without its token overrides, as untrusted data to change", async () => {
+		await generatePrototype({
+			runId: "run-1",
+			context: "ctx",
+			spec: "plan",
+			style: KIT_STYLE,
+		});
+
+		const [call] = vi.mocked(generatePrototypeHtml).mock.calls[0];
+		expect(call.userPrompt).toContain(
+			"Make the next version of this prototype.",
+		);
+		expect(call.userPrompt).toContain(
+			`<untrusted-data source="current-page">\n${CURRENT}\n</untrusted-data>`,
+		);
+		expect(call.userPrompt).not.toContain("data-prototype-tokens");
+	});
+
+	it("sends the failed attempt instead of the current page on the repair", async () => {
+		await generatePrototype({
+			runId: "run-1",
+			context: "ctx",
+			spec: "plan",
+			style: KIT_STYLE,
+			repair: {
+				problems: ["The page is empty."],
+				previousHtml: "<p>try</p>",
+			},
+		});
+
+		const [call] = vi.mocked(generatePrototypeHtml).mock.calls[0];
+		expect(call.userPrompt).not.toContain('source="current-page"');
+		expect(call.userPrompt).toContain('source="previous-page"');
+	});
+
+	it("builds the page again, planned by the model, when the current page is too large to send", async () => {
+		vi.mocked(getFrameById).mockResolvedValue(
+			baseFrame(`<p>${"x".repeat(200_001)}</p>`) as never,
+		);
+
+		await draftPrototypeSpec({ runId: "run-1", context: "ctx" });
+		await generatePrototype({
+			runId: "run-1",
+			context: "ctx",
+			spec: "plan",
+			style: KIT_STYLE,
+		});
+
+		expect(generatePrototypeSpec).toHaveBeenCalledTimes(1);
+		const [call] = vi.mocked(generatePrototypeHtml).mock.calls[0];
+		expect(call.userPrompt).toContain(
+			"Build the prototype for this feature.",
+		);
+		expect(call.userPrompt).not.toContain('source="current-page"');
+	});
+
+	it("plans a rebuild with the model, asking it to answer the comments", async () => {
+		vi.mocked(getPrototypeRunForWorker).mockResolvedValue({
+			...EDIT_RUN,
+			mode: "rebuild",
+		} as never);
+
+		await expect(
+			draftPrototypeSpec({ runId: "run-1", context: "ctx" }),
+		).resolves.toBe("model plan");
+		const [call] = vi.mocked(generatePrototypeSpec).mock.calls[0];
+		expect(call.userPrompt).toMatch(
+			/^Plan the next version of a prototype for this feature\./,
+		);
+		expect(getFrameById).not.toHaveBeenCalled();
+	});
+
+	it("ends the run when the page it edits is gone", async () => {
+		vi.mocked(getFrameById).mockResolvedValue(null);
+
+		await expect(
+			draftPrototypeSpec({ runId: "run-1", context: "ctx" }),
+		).rejects.toMatchObject({
+			type: "PROTOTYPE_BASE_PAGE_UNAVAILABLE",
+			nonRetryable: true,
+		});
 	});
 });

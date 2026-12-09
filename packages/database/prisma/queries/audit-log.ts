@@ -307,6 +307,11 @@ export const AUDIT_ACTIONS = [
 	// On sends the recordings' audio to the organization's AI provider, so who
 	// allowed that, for which folder, needs a record.
 	"project.transcript_folder.recordings_changed",
+	// A project admin changed the project's Overview refresh mode (Fizzy
+	// #2188): whether a refresh determines the current state from context,
+	// recommends a target state, or does both. Who changed it, and to what,
+	// needs a record. Edits of the Overview's items stay `project.updated`.
+	"project.overview.refresh_mode_changed",
 	"project.parlume.session_started",
 	"project.parlume.action_confirmed",
 	// The confirmed change ran: Parlume, as an agent acting for the member
@@ -585,6 +590,7 @@ export const AUDIT_ACTIONS = [
 	"weave.session.terminated_stale",
 	"weave.session.continuation_requested",
 	"weave.session.recovery_closed",
+	"weave.session.plan_decided",
 	// atlas (6) — Atlas analysis lifecycle + on-demand
 	// node regeneration + monitored-branch configuration. `requested` is
 	// user-initiated (UI Re-analyse); `cancelled` is the user-initiated
@@ -1227,6 +1233,7 @@ export function mapToLegacyEventType(action: string): AuditEventType {
 		case "org.updated":
 		case "org.settings.updated":
 		case "project.updated":
+		case "project.overview.refresh_mode_changed":
 		case "story.updated":
 		case "story.status_changed":
 		case "story.pm_pushed":

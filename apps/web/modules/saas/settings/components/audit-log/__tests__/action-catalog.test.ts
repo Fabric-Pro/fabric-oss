@@ -272,6 +272,7 @@ describe("resourceIcon", () => {
 it.each([
 	"weave.session.continuation_requested",
 	"weave.session.recovery_closed",
+	"weave.session.plan_decided",
 ])("describes the added lifecycle action %s", (key) => {
 	const descriptor = describeAction(key);
 	expect(descriptor.key).toBe(key);

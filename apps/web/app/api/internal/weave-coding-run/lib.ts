@@ -5,11 +5,11 @@ import {
 	Permissions,
 } from "@repo/api/orpc/procedures";
 import { db, getProjectRepositoryBranch } from "@repo/database";
-import { implementationScopeHash } from "@repo/database/src/implementation-scope";
 import type {
 	CodingRunExecutionChannel,
 	CodingRunProvider,
 } from "@repo/database/prisma/generated/client";
+import { implementationScopeHash } from "@repo/database/src/implementation-scope";
 import { getTemporalClient } from "@repo/temporal";
 import { getCodingExecutionProvider } from "@repo/temporal/coding-execution";
 import type { CodingRunWorkflowOutput } from "@repo/temporal/workflows";
@@ -19,6 +19,7 @@ const ACTIVE_CODING_RUN_STATUSES = [
 	"STARTING",
 	"RUNNING",
 	"AWAITING_REVIEW",
+	"AWAITING_APPROVAL",
 	"PR_OPENED",
 	"DEMO_READY",
 ] as const;
@@ -313,6 +314,12 @@ async function startDirectExecutionSession(input: {
 export async function executeWeaveCodingRun(
 	input: WeaveCodingRunRequest,
 ): Promise<WeaveCodingRunResponse> {
+	// Fabric Loop runs start from the story (their own workflow), never here.
+	if ((input.executionProvider as string | undefined) === "LOOP") {
+		throw new Error(
+			"Fabric Loop runs are started from the story, not from a Weave plan",
+		);
+	}
 	// Loaded by id and creator only, then authorized below — never filtered on
 	// the request's organization. A plan a project guest created before Fizzy
 	// #2904 is stamped with no organization while its execution runs in the

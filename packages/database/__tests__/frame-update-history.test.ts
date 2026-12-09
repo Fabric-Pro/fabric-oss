@@ -279,6 +279,30 @@ describe("updateFrame and the history of the page", () => {
 		expect(String(store.history[1].contentSnapshot)).toContain("<p>v2</p>");
 	});
 
+	it("records a new style source on the page's document, keeping the rest of its metadata", async () => {
+		store.frames[0].content = JSON.stringify({
+			version: 1,
+			kind: "frame",
+			title: "Weekly report",
+			blocks: [{ id: "page", type: "html", content: "<p>v1</p>" }],
+			metadata: { sourceRunType: "prototype", styleSource: "default" },
+		});
+
+		await updateFrame({
+			id: "frame-1",
+			userId: USER,
+			organizationId: ORG,
+			blocks: [{ id: "page", type: "html", content: "<p>v2</p>" }],
+			styleSource: "design-system",
+		});
+
+		expect(JSON.parse(String(store.frames[0].content)).metadata).toEqual({
+			sourceRunType: "prototype",
+			styleSource: "design-system",
+		});
+		expect(store.history).toHaveLength(1);
+	});
+
 	it("opens no transaction and writes nothing for a frame the caller does not own", async () => {
 		const result = await updateFrame({
 			id: "frame-1",

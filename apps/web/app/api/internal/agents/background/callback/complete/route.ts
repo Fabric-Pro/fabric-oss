@@ -94,7 +94,7 @@ export async function POST(request: NextRequest) {
 	// Look up the CodingRun to get the workflowId
 	const codingRun = await db.codingRun.findUnique({
 		where: { id: codingRunId },
-		select: { id: true, workflowId: true, status: true },
+		select: { id: true, workflowId: true, status: true, provider: true },
 	});
 
 	if (!codingRun) {
@@ -102,6 +102,11 @@ export async function POST(request: NextRequest) {
 			{ error: "CodingRun not found" },
 			{ status: 404 },
 		);
+	}
+
+	// A Fabric Loop run's status is its workflow's, read from the Loop item.
+	if (codingRun.provider === "LOOP") {
+		return NextResponse.json({ ok: true, skipped: "loop_run" });
 	}
 
 	// Idempotency guard: if the run is already in a terminal state or has a PR,

@@ -82,7 +82,7 @@ export function LaunchFabricDesktopBar({
 		gcTime: 0,
 	});
 	const selectedServer = servers.data?.servers.find(
-		(server) => server.id === selected,
+		(server) => server.id === selected && server.kind !== "FABRIC_LOOP",
 	);
 	const chooseServer = (id: string) => {
 		setSelected(id);
@@ -260,7 +260,8 @@ export function LaunchFabricDesktopBar({
 										{t("retry")}
 									</Button>
 								</div>
-							) : !servers.data?.enabled ? (
+							) : !servers.data?.enabled ||
+								servers.data.bridgeEnabled === false ? (
 								<output className="text-sm text-muted-foreground">
 									{t("disabled")}
 								</output>
@@ -270,8 +271,16 @@ export function LaunchFabricDesktopBar({
 										key={`${organizationId}:${projectId}`}
 										projectId={projectId}
 										organizationId={organizationId}
-										servers={servers.data.servers}
+										servers={servers.data.servers.filter(
+											// The desktop opens bridge sessions; a
+											// Loop server has none.
+											(server) =>
+												server.kind !== "FABRIC_LOOP",
+										)}
 										canShare={servers.data.canShare}
+										bridgeEnabled={
+											servers.data.bridgeEnabled
+										}
 										value={selectedServer?.id ?? ""}
 										onChange={chooseServer}
 									/>

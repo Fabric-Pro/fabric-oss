@@ -6,7 +6,7 @@ vi.mock("@repo/database", () => ({
 	db: { projectRemoteAgentServer: { findMany: f.connections } },
 }));
 
-import { publicCodingRuns } from "../lib/public-run";
+import { publicCodingRuns, withLoopDecisionNotesFor } from "../lib/public-run";
 
 const run = {
 	id: "example-run",
@@ -53,4 +53,51 @@ it("refuses project outsiders before loading any connection metadata", async () 
 		publicCodingRuns([run], "example-outsider"),
 	).rejects.toMatchObject({ code: "NOT_FOUND" });
 	expect(f.connections).not.toHaveBeenCalled();
+});
+
+it("keeps a Loop run marked as one when its private server is withheld", async () => {
+	const [result] = await publicCodingRuns(
+		[{ ...run, provider: "LOOP" }],
+		"example-teammate",
+	);
+	expect(result?.providerMetadata).toEqual({
+		executionRuntime: "fabric-loop",
+		privateSession: true,
+	});
+});
+
+it("shows a plan answer's note only to its author and the run's starter", () => {
+	const loopRun = {
+		userId: "example-starter",
+		events: [
+			{
+				eventType: "loop_decision",
+				payloadJson: {
+					state: "sent",
+					decision: "revise",
+					note: "Keep the old endpoint.",
+					noteDigest: "example-digest",
+					actorId: "example-author",
+				},
+			},
+			{ eventType: "status_change", payloadJson: { note: "unrelated" } },
+		],
+	};
+	const forOthers = withLoopDecisionNotesFor(loopRun, "example-teammate");
+	expect(forOthers.events[0]?.payloadJson).toEqual({
+		state: "sent",
+		decision: "revise",
+		actorId: "example-author",
+	});
+	expect(forOthers.events[1]).toBe(loopRun.events[1]);
+	for (const reader of ["example-author", "example-starter"]) {
+		expect(
+			withLoopDecisionNotesFor(loopRun, reader).events[0]?.payloadJson,
+		).toEqual({
+			state: "sent",
+			decision: "revise",
+			note: "Keep the old endpoint.",
+			actorId: "example-author",
+		});
+	}
 });

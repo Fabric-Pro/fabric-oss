@@ -32,6 +32,7 @@ const mocks = vi.hoisted(() => ({
 	weaveExecutionUpdateManyMock: vi.fn(),
 	weaveExecutionFindUniqueMock: vi.fn(),
 	weavePlanUpdateManyMock: vi.fn(),
+	applyLoopItemMock: vi.fn(),
 }));
 
 vi.mock("@temporalio/activity", () => ({
@@ -57,6 +58,11 @@ vi.mock("@repo/database", () => ({
 				mocks.weavePlanUpdateManyMock(...args),
 		},
 	},
+}));
+
+vi.mock("../../lib/coding-execution/loop-run-state", () => ({
+	reconcileFinishedLoopItem: (...args: unknown[]) =>
+		mocks.applyLoopItemMock(...args),
 }));
 
 vi.mock("../../lib/coding-execution/registry", () => ({
@@ -539,3 +545,62 @@ it.each(["weave", "coding_run"])(
 		}
 	},
 );
+
+describe("cleanupWeaveResourcesActivity for a Fabric Loop run", () => {
+	const LOOP_INPUT = {
+		...BASE_INPUT,
+		provider: "LOOP" as const,
+		sessionId: "item-1",
+		codingRunId: "run-1",
+		exitReason: "timeout" as const,
+	};
+
+	it("takes a finished item as success and reconciles the run to it", async () => {
+		const { LoopItemFinished } = await import(
+			"../../lib/coding-execution/loop-client"
+		);
+		const finished = { id: "item-1", state: "done", revision: 9 };
+		mocks.cancelSessionMock.mockRejectedValue(
+			new LoopItemFinished(finished as never),
+		);
+		mocks.applyLoopItemMock.mockResolvedValue(true);
+		const result = await cleanupWeaveResourcesActivity(LOOP_INPUT);
+		expect(result).toEqual({ destroyed: true, alreadyTerminal: true });
+		expect(mocks.applyLoopItemMock).toHaveBeenCalledWith(
+			{ codingRunId: "run-1", workflowId: LOOP_INPUT.workflowId },
+			finished,
+		);
+		expect(mocks.recordAuditMock.mock.calls[0][0]).toMatchObject({
+			outcome: "success",
+		});
+	});
+
+	it("fails closed when the finished item doesn't finish the run", async () => {
+		const { LoopItemFinished } = await import(
+			"../../lib/coding-execution/loop-client"
+		);
+		mocks.cancelSessionMock.mockRejectedValue(new LoopItemFinished(null));
+		mocks.applyLoopItemMock.mockResolvedValue(false);
+		const result = await cleanupWeaveResourcesActivity(LOOP_INPUT);
+		expect(result).toEqual({ destroyed: false, alreadyTerminal: false });
+		expect(mocks.recordAuditMock.mock.calls[0][0]).toMatchObject({
+			outcome: "failure",
+		});
+	});
+
+	it("never takes a Loop 404 as a confirmed cancel", async () => {
+		const { LoopItemUnavailable } = await import(
+			"../../lib/coding-execution/loop-client"
+		);
+		mocks.cancelSessionMock.mockRejectedValue(
+			Object.assign(new LoopItemUnavailable(), {
+				message: "404 not found",
+			}),
+		);
+		const result = await cleanupWeaveResourcesActivity(LOOP_INPUT);
+		expect(result).toEqual({ destroyed: false, alreadyTerminal: true });
+		expect(mocks.recordAuditMock.mock.calls[0][0]).toMatchObject({
+			outcome: "failure",
+		});
+	});
+});

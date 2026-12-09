@@ -505,6 +505,15 @@ export const FEATURE_FLAG_REGISTRY = {
 		orgScopable: true,
 		note: "Fizzy #2611. One gate for the Generate prototype entry points, the prototype procedures (which answer NOT_FOUND while it is off) and the targeted code search the design-system document generator adds. Enable an organization only after the Temporal worker that registers prototypeRunWorkflow is live; without it a started run is never picked up. Off hides the entry points and refuses new runs; prototypes already generated stay as ordinary Pages. Resolve it in API code and activities, never in workflow code.",
 	},
+	PROJECT_OVERVIEW_REFRESH: {
+		label: "Project Overview refresh",
+		description:
+			"Gives the Project Overview's Brief, Goals, Feature Snapshot, Tech Stack and Project Types a state for each item and lets project editors run a refresh whose AI recommendations they accept or reject.",
+		envVar: "FABRIC_FEATURE_PROJECT_OVERVIEW_REFRESH",
+		default: false,
+		orgScopable: true,
+		note: "Fizzy #2188. A rollout gate and a spend switch: each refresh costs several model calls and context retrievals. Off means absent rather than present and failing: the Overview renders as before it, its procedures answer NOT_FOUND, and items, refreshes and undecided recommendations are kept but never read, so turning it back on restores them, and a field edited while it was off wins. Do not enable any organization until project context marks accepted To Be items as planned for the prompts that read the Overview fields; until then an accepted future item would reach document generation and coding agents as if it were current. Enable it per organization, after both the web deployment and the Temporal worker rollout have completed. The env var is a new name that no deployment sets, so the registry default governs. Resolve it for the organization that owns the project, in API code and activities, never in workflow code.",
+	},
 } as const satisfies Record<string, FeatureFlagDefinition>;
 
 export type FeatureFlagKey = keyof typeof FEATURE_FLAG_REGISTRY;

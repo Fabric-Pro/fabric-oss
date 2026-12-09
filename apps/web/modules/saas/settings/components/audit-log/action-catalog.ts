@@ -908,6 +908,13 @@ export const ACTION_CATALOG: Record<string, ActionDescriptor> = {
 		"info",
 		"project",
 	),
+	"project.overview.refresh_mode_changed": D(
+		"project.overview.refresh_mode_changed",
+		"Project Overview refresh mode changed",
+		Settings2,
+		"info",
+		"project",
+	),
 	"project.context_source.scan_stopped": D(
 		"project.context_source.scan_stopped",
 		"Channel or chat scanning stopped or resumed",
@@ -1263,6 +1270,13 @@ export const ACTION_CATALOG: Record<string, ActionDescriptor> = {
 		"Coding session recovery closed",
 		AlertTriangle,
 		"warning",
+		"weave",
+	),
+	"weave.session.plan_decided": D(
+		"weave.session.plan_decided",
+		"Fabric Loop plan answered",
+		CheckCircle,
+		"info",
 		"weave",
 	),
 };

@@ -100,6 +100,16 @@ const FINAL_REPORT_REQUEST =
 	"Stop using tools. Write the final report now from what you found, in the format the instructions ask for. Say plainly which questions the sources did not answer.";
 const CHANGE_TEXT_CHARS = 4_000;
 
+/**
+ * A failure message with the underlying reason, so the person (and whoever
+ * they ask) sees why without the worker's logs: a timeout, a model the
+ * provider refused, a missing tool.
+ */
+export function withReason(message: string, reason: string | null): string {
+	const detail = reason?.replace(/\s+/g, " ").trim();
+	return detail ? `${message} ${clip(detail, 300)}` : message;
+}
+
 function clip(text: string | null | undefined, max: number): string {
 	const value = (text ?? "").trim();
 	return value.length > max ? `${value.slice(0, max)}\n[… cut …]` : value;
@@ -620,6 +630,8 @@ export async function runProposalInvestigation(
 		});
 		const instructions = buildAgentInstructions(snapshots);
 		const results: ChangeInvestigation[] = [];
+		// The first item failure, so a run where every item fails says why.
+		let firstFailure: string | null = null;
 		const queue = [...selected];
 		const worker = async () => {
 			for (let entry = queue.shift(); entry; entry = queue.shift()) {
@@ -633,15 +645,15 @@ export async function runProposalInvestigation(
 						),
 					);
 				} catch (error) {
+					const reason =
+						error instanceof Error ? error.message : String(error);
+					firstFailure ??= reason;
 					logger.warn(
 						"[ProposalInvestigation] change investigation failed",
 						{
 							projectId: input.projectId,
 							changeIndex: entry.change.index,
-							reason:
-								error instanceof Error
-									? error.message
-									: String(error),
+							reason,
 						},
 					);
 				}
@@ -669,7 +681,7 @@ export async function runProposalInvestigation(
 		if (results.length === 0) {
 			return failed(
 				snapshots,
-				"No item could be investigated.",
+				withReason("No item could be investigated.", firstFailure),
 				input,
 				assessments,
 				threshold,
@@ -689,7 +701,7 @@ export async function runProposalInvestigation(
 		});
 		return failed(
 			snapshots,
-			"The investigation could not run.",
+			withReason("The investigation could not run.", reason),
 			input,
 			assessments,
 			threshold,

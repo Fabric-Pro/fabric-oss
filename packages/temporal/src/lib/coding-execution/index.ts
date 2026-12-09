@@ -73,6 +73,24 @@ export {
 	KanbanLocalAdapter,
 	LocalKanbanProvider,
 } from "./local-kanban-provider";
+export {
+	LoopClient,
+	LoopItemFinished,
+	LoopItemUnavailable,
+	loopStatusRefusal,
+} from "./loop-client";
+// Fabric Loop runs (provider LOOP)
+export {
+	FABRIC_LOOP_CAPABILITIES,
+	FabricLoopAdapter,
+} from "./loop-provider";
+export { buildLoopRequest, loopCriteria } from "./loop-request";
+export {
+	applyLoopItem,
+	LOOP_RUN_ACTIVE_STATUSES,
+	loopSnapshotOf,
+	reconcileFinishedLoopItem,
+} from "./loop-run-state";
 // Core interfaces
 export type {
 	CodingExecutionProvider,
@@ -101,7 +119,6 @@ export {
 	validateCreateSessionParams,
 	validateSessionStatus,
 } from "./schemas";
-
 // Security utilities
 export {
 	redactSensitiveData,

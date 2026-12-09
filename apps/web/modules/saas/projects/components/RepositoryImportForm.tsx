@@ -72,10 +72,10 @@ import {
 	SelectValue,
 } from "@ui/components/select";
 import { Textarea } from "@ui/components/textarea";
-import { Loader2Icon } from "lucide-react";
+import { Loader2Icon, TriangleAlertIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
-import { useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
 	type ContextSyncNowResult,
@@ -347,6 +347,8 @@ export function RepositoryImportForm({
 	const [instructionsBranch, setInstructionsBranch] = useState("");
 	const [instructionsFolder, setInstructionsFolder] = useState("");
 	const [problem, setProblem] = useState<string | null>(null);
+	/** Why the pasted token was not saved, shown under the token field. */
+	const [tokenProblem, setTokenProblem] = useState<string | null>(null);
 	const [instructionsProblem, setInstructionsProblem] = useState<
 		string | null
 	>(null);
@@ -467,6 +469,8 @@ export function RepositoryImportForm({
 	 */
 	async function saveToken(saveAsNew = false) {
 		setSavingToken(true);
+		setTokenProblem(null);
+		setProblem(null);
 		try {
 			if (credentialManagerEnabled && saveTokenAsCredential) {
 				const target = parseRepositoryReference(source);
@@ -507,7 +511,7 @@ export function RepositoryImportForm({
 				setTokenCheck(refusal);
 				return;
 			}
-			setProblem(errorMessage(error));
+			setTokenProblem(errorMessage(error));
 		} finally {
 			setSavingToken(false);
 		}
@@ -1193,6 +1197,7 @@ export function RepositoryImportForm({
 		azureDevOpsPat: `${id}-azure-devops-pat`,
 		azureDevOpsPatHint: `${id}-azure-devops-pat-hint`,
 		tokenHint: `${id}-token-hint`,
+		tokenError: `${id}-token-error`,
 		name: `${id}-name`,
 		description: `${id}-description`,
 		techStack: `${id}-tech-stack`,
@@ -1437,15 +1442,26 @@ export function RepositoryImportForm({
 									disabled={savingToken}
 									onChange={(e) => {
 										setToken(e.target.value);
+										setTokenProblem(null);
 										setExistingSavedToken(null);
 										setTokenCheck(null);
 										setPermissionsConfirmed(false);
 									}}
+									aria-invalid={
+										tokenProblem ? true : undefined
+									}
 									aria-describedby={
-										credentialManagerEnabled &&
-										saveTokenAsCredential
-											? undefined
-											: ids.tokenHint
+										[
+											tokenProblem
+												? ids.tokenError
+												: null,
+											credentialManagerEnabled &&
+											saveTokenAsCredential
+												? null
+												: ids.tokenHint,
+										]
+											.filter(Boolean)
+											.join(" ") || undefined
 									}
 								/>
 								<Button
@@ -1468,6 +1484,11 @@ export function RepositoryImportForm({
 									{t("access.save")}
 								</Button>
 							</div>
+							{tokenProblem ? (
+								<FormProblem id={ids.tokenError}>
+									{tokenProblem}
+								</FormProblem>
+							) : null}
 							{credentialManagerEnabled ? (
 								<SaveInCredentialManagerFields
 									save={saveTokenAsCredential}
@@ -2027,12 +2048,28 @@ export function RepositoryImportForm({
 						</div>
 					</form>
 				) : null}
-				{problem ? (
-					<p role="alert" className="text-destructive text-xs">
-						{problem}
-					</p>
-				) : null}
+				{problem ? <FormProblem>{problem}</FormProblem> : null}
 			</div>
 		</div>
+	);
+}
+
+/**
+ * A problem with the form, readable without telling colors apart: a warning
+ * icon and body-size text, announced as an alert.
+ */
+function FormProblem({ id, children }: { id?: string; children: ReactNode }) {
+	return (
+		<p
+			id={id}
+			role="alert"
+			className="flex items-start gap-1.5 font-medium text-destructive text-sm"
+		>
+			<TriangleAlertIcon
+				className="mt-0.5 size-4 shrink-0"
+				aria-hidden="true"
+			/>
+			<span>{children}</span>
+		</p>
 	);
 }

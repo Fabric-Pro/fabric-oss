@@ -206,3 +206,71 @@ it("loads saved Codex and model preferences before opening Start and sends them 
 	);
 	localStorage.clear();
 });
+
+it("in a Loop-only deployment, requires a server and sends only the Loop's options", async () => {
+	f.start.mockClear();
+	f.list.mockResolvedValueOnce({
+		enabled: true,
+		bridgeEnabled: false,
+		loopEnabled: true,
+		hasDefaultServer: false,
+		canShare: false,
+		servers: [
+			{
+				id: "example-loop",
+				name: "Loop server",
+				kind: "FABRIC_LOOP",
+				scope: "TEAM",
+				url: "https://loop.example.com",
+				ownedByCaller: false,
+			},
+		],
+	});
+	const client = new QueryClient({
+		defaultOptions: {
+			queries: { retry: false },
+			mutations: { retry: false },
+		},
+	});
+	render(
+		<QueryClientProvider client={client}>
+			<StartImplementationSessionButton
+				projectId="example-project"
+				story={
+					{
+						id: "example-story",
+						identifier: "EXAMPLE-1",
+						title: "Example",
+						tasks: [],
+					} as unknown as UserStory
+				}
+				repositoryOwner="example-org"
+				repositoryName="example-repo"
+				open
+				hideTrigger
+				initialExecutionProvider="BACKGROUND_AGENTS"
+			/>
+		</QueryClientProvider>,
+	);
+	await screen.findByRole("option", { name: "Loop server" });
+	expect(screen.queryByLabelText("Agent backend")).toBeNull();
+	expect(screen.getByText(/choose a fabric loop server/i)).toBeTruthy();
+	fireEvent.change(screen.getByRole("combobox", { name: "title" }), {
+		target: { value: "example-loop" },
+	});
+	expect(screen.queryByLabelText("Agent backend")).toBeNull();
+	const confirm = screen.getByRole("button", {
+		name: "Start implementation session",
+	});
+	await waitFor(() => expect(confirm).toBeEnabled());
+	fireEvent.click(confirm);
+	await waitFor(() => expect(f.start).toHaveBeenCalledTimes(1));
+	const input = f.start.mock.calls[0]?.[0];
+	expect(input).toMatchObject({
+		serverId: "example-loop",
+		approvePlan: true,
+	});
+	expect(input).not.toHaveProperty("llmConnection");
+	expect(input).not.toHaveProperty("model");
+	expect(input).not.toHaveProperty("fallbackPolicy");
+});

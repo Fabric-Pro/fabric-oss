@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("@repo/database", () => ({
 	createFrame: vi.fn(),
 	findFrameForSourceRun: vi.fn(),
+	getFrameById: vi.fn(),
+	updateFrame: vi.fn(),
 	setPrototypeRunFrame: vi.fn(),
 	getPrototypeRunForWorker: vi.fn(),
 	projectPlacementRefusal: vi.fn(),
@@ -17,12 +19,17 @@ vi.mock("@repo/database/prisma/client", () => ({
 import {
 	createFrame,
 	findFrameForSourceRun,
+	getFrameById,
 	getPrototypeRunForWorker,
 	projectPlacementRefusal,
 	setPrototypeRunFrame,
+	updateFrame,
 } from "@repo/database";
 import { db } from "@repo/database/prisma/client";
-import { DEFAULT_PROTOTYPE_TOKENS } from "../../../lib/prototype/style-resolver";
+import {
+	DEFAULT_PROTOTYPE_TOKENS,
+	withPrototypeTokens,
+} from "../../../lib/prototype/style-resolver";
 import { savePrototypeFrame } from "../save-prototype-frame";
 
 const RUN = {
@@ -239,5 +246,147 @@ describe("savePrototypeFrame", () => {
 			}),
 		).toBeNull();
 		expect(createFrame).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe("savePrototypeFrame for a new version of a page", () => {
+	const ITERATION_RUN = {
+		...RUN,
+		baseFrameId: "frame-base",
+		mode: "edit",
+		feedback: [{ commentId: "c-1", text: "bigger", author: "Dev" }],
+	};
+	const SAVED = withPrototypeTokens(HTML, DEFAULT_PROTOTYPE_TOKENS);
+	const baseFrame = (blockId = "prototype-run-0") => ({
+		id: "frame-base",
+		sourceRunType: "prototype",
+		document: {
+			blocks: [
+				{
+					id: blockId,
+					type: "html",
+					title: "Archive v1",
+					content: SAVED,
+				},
+			],
+			metadata: { styleSource: "default" },
+		},
+	});
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		vi.mocked(getPrototypeRunForWorker).mockResolvedValue(
+			ITERATION_RUN as never,
+		);
+		vi.mocked(projectPlacementRefusal).mockResolvedValue(null);
+		vi.mocked(db.userStory.findFirst).mockResolvedValue(STORY as never);
+		vi.mocked(getFrameById).mockResolvedValue(baseFrame() as never);
+		vi.mocked(updateFrame).mockResolvedValue({ id: "frame-base" } as never);
+		vi.mocked(setPrototypeRunFrame).mockResolvedValue(true);
+	});
+
+	it("writes the page over the one it was made of, as its owner, with the tokens exactly once", async () => {
+		const result = await savePrototypeFrame({
+			runId: "run-1",
+			html: SAVED,
+			style: DEFAULT_STYLE,
+		});
+
+		expect(result).toEqual({ frameId: "frame-base" });
+		expect(getFrameById).toHaveBeenCalledWith({
+			id: "frame-base",
+			userId: "user-1",
+			organizationId: "org-a",
+			projectId: "project-1",
+		});
+		expect(updateFrame).toHaveBeenCalledWith({
+			id: "frame-base",
+			userId: "user-1",
+			organizationId: "org-a",
+			projectId: "project-1",
+			blocks: [
+				{
+					id: "prototype-run-1",
+					type: "html",
+					title: "Archive v1",
+					content: SAVED,
+					language: "html",
+				},
+			],
+			styleSource: "default",
+		});
+		expect(createFrame).not.toHaveBeenCalled();
+		expect(findFrameForSourceRun).not.toHaveBeenCalled();
+		expect(setPrototypeRunFrame).toHaveBeenCalledWith({
+			runId: "run-1",
+			frameId: "frame-base",
+		});
+	});
+
+	it("records a rebuilt page's new style source on the page", async () => {
+		vi.mocked(getPrototypeRunForWorker).mockResolvedValue({
+			...ITERATION_RUN,
+			mode: "rebuild",
+		} as never);
+
+		await savePrototypeFrame({
+			runId: "run-1",
+			html: HTML,
+			style: KIT_STYLE,
+		});
+
+		expect(updateFrame).toHaveBeenCalledWith(
+			expect.objectContaining({ styleSource: "fabric-kit" }),
+		);
+		expect(
+			vi.mocked(updateFrame).mock.calls[0][0].blocks?.[0].content,
+		).toBe(HTML);
+	});
+
+	it("does not write the page again when a previous attempt of the run already did", async () => {
+		vi.mocked(getFrameById).mockResolvedValue(
+			baseFrame("prototype-run-1") as never,
+		);
+
+		await expect(
+			savePrototypeFrame({
+				runId: "run-1",
+				html: HTML,
+				style: DEFAULT_STYLE,
+			}),
+		).resolves.toEqual({ frameId: "frame-base" });
+		expect(updateFrame).not.toHaveBeenCalled();
+		expect(setPrototypeRunFrame).toHaveBeenCalledWith({
+			runId: "run-1",
+			frameId: "frame-base",
+		});
+	});
+
+	it("ends the run when the page is gone or no longer the requester's", async () => {
+		vi.mocked(getFrameById).mockResolvedValue(null);
+		await expect(
+			savePrototypeFrame({
+				runId: "run-1",
+				html: HTML,
+				style: KIT_STYLE,
+			}),
+		).rejects.toMatchObject({
+			type: "PROTOTYPE_BASE_PAGE_UNAVAILABLE",
+			nonRetryable: true,
+		});
+
+		vi.mocked(getFrameById).mockResolvedValue(baseFrame() as never);
+		vi.mocked(updateFrame).mockResolvedValue(null);
+		await expect(
+			savePrototypeFrame({
+				runId: "run-1",
+				html: HTML,
+				style: KIT_STYLE,
+			}),
+		).rejects.toMatchObject({
+			type: "PROTOTYPE_BASE_PAGE_UNAVAILABLE",
+			nonRetryable: true,
+		});
+		expect(setPrototypeRunFrame).not.toHaveBeenCalled();
 	});
 });

@@ -72,6 +72,13 @@ export const sendFollowUpProcedure = tenantProtectedProcedure
 			});
 		}
 
+		if (run.provider === "LOOP") {
+			throw new ORPCError("BAD_REQUEST", {
+				message:
+					"A Fabric Loop run takes no follow-up prompts: answer its plan, or cancel it and start another.",
+			});
+		}
+
 		const connectionId = remoteServerConnectionId(run.providerMetadata);
 		if (connectionId) {
 			await requireRemoteServerAccess({

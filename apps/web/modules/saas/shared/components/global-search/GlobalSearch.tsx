@@ -482,20 +482,35 @@ function SearchDialogContent({
 		...(scopeProjectId ? [] : navigation),
 		...tabNavigation,
 	];
+	// A project's Settings page itself, beside its sections, so "settings"
+	// finds it and not only the organization's and account's.
+	const projectSettingsPage = (
+		projectId: string,
+		projectName: string,
+	): SearchDestination => ({
+		title: t("settings"),
+		description: t("projectSettingsKeywords"),
+		scope: "project",
+		scopeName: projectName,
+		href: buildProjectSettingsRoute(basePath, projectId),
+	});
 	const projectDestinations: SearchDestination[] =
 		scopeProjectId && project
-			? project.sections.map((section) => ({
-					title: section.label,
-					description: section.description,
-					keywords: section.keywords,
-					anchors:
-						PROJECT_SETTINGS_KEYWORD_ANCHORS[
-							section.id as SettingsTab
-						],
-					scope: "project",
-					scopeName: project.projectName,
-					href: `${buildProjectSettingsRoute(basePath, scopeProjectId)}&settingsTab=${section.id}`,
-				}))
+			? [
+					projectSettingsPage(scopeProjectId, project.projectName),
+					...project.sections.map((section) => ({
+						title: section.label,
+						description: section.description,
+						keywords: section.keywords,
+						anchors:
+							PROJECT_SETTINGS_KEYWORD_ANCHORS[
+								section.id as SettingsTab
+							],
+						scope: "project" as const,
+						scopeName: project.projectName,
+						href: `${buildProjectSettingsRoute(basePath, scopeProjectId)}&settingsTab=${section.id}`,
+					})),
+				]
 			: [];
 	// Without a scope, every project the user can open is found by its name
 	// and a page ("Example settings"); the recent projects' own groups below
@@ -771,12 +786,17 @@ function SearchDialogContent({
 				? (pageProjectSettings[recentIndex]?.data?.sections ?? [])
 				: [];
 		const settingsMatches = findSearchDestinations(
-			sections.map((section) => ({
-				title: section.label,
-				description: section.description,
-				scopeName: name,
-				href: `${buildProjectSettingsRoute(basePath, projectId)}&settingsTab=${section.id}`,
-			})),
+			[
+				...(recentIndex >= 0 && recentIndex < MAX_PROJECT_PAGE_GROUPS
+					? [projectSettingsPage(projectId, name)]
+					: []),
+				...sections.map((section) => ({
+					title: section.label,
+					description: section.description,
+					scopeName: name,
+					href: `${buildProjectSettingsRoute(basePath, projectId)}&settingsTab=${section.id}`,
+				})),
+			],
 			query,
 		);
 		return {

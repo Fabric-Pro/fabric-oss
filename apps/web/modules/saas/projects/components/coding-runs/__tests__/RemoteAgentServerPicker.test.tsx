@@ -13,6 +13,7 @@ const f = vi.hoisted(() => ({
 	toastError: vi.fn(),
 	connect: vi.fn(),
 	disconnect: vi.fn(),
+	rotate: vi.fn(),
 }));
 
 vi.mock("@shared/lib/orpc-client", () => ({
@@ -21,13 +22,14 @@ vi.mock("@shared/lib/orpc-client", () => ({
 			remoteServers: {
 				connect: f.connect,
 				disconnect: f.disconnect,
+				rotateNotifySecret: f.rotate,
 			},
 		},
 	},
 }));
 
 vi.mock("sonner", () => ({
-	toast: { error: f.toastError },
+	toast: { error: f.toastError, success: vi.fn() },
 }));
 
 vi.mock("next-intl", () => ({
@@ -265,4 +267,103 @@ it.each([
 	expect(connect).toBeDisabled();
 	fireEvent.click(connect);
 	expect(f.connect).not.toHaveBeenCalled();
+});
+
+describe("Fabric Loop servers", () => {
+	beforeEach(() => {
+		f.connect.mockReset();
+		f.rotate.mockReset();
+	});
+
+	it("shows only the Loop form when only the Loop is on", () => {
+		renderPicker({ bridgeEnabled: false, loopEnabled: true });
+		expect(screen.getByText("Connect a Fabric Loop server")).toBeTruthy();
+		expect(screen.queryByLabelText(/execution service secret/i)).toBeNull();
+	});
+
+	it("connects a Loop server with its token and shows the notification setup once", async () => {
+		const onChange = vi.fn();
+		f.connect.mockResolvedValue({
+			id: "example-loop",
+			notify: {
+				url: "https://app.example.com/api/loop/events/example-loop",
+				secret: "example-notify-secret",
+				files: { config: "notify.json", secret: "notify-secret" },
+			},
+		});
+		renderPicker({ bridgeEnabled: false, loopEnabled: true, onChange });
+		fireEvent.change(screen.getByLabelText("Name"), {
+			target: { value: "Build server" },
+		});
+		fireEvent.change(screen.getByLabelText("Server address"), {
+			target: { value: "https://loop.example.com" },
+		});
+		const connect = screen.getByRole("button", {
+			name: /check and connect/i,
+		});
+		fireEvent.change(screen.getByLabelText("API token"), {
+			target: { value: "not-a-token" },
+		});
+		expect((connect as HTMLButtonElement).disabled).toBe(true);
+		fireEvent.change(screen.getByLabelText("API token"), {
+			target: { value: `fab_${"a".repeat(40)}` },
+		});
+		fireEvent.click(connect);
+		await waitFor(() =>
+			expect(onChange).toHaveBeenCalledWith("example-loop"),
+		);
+		expect(f.connect).toHaveBeenCalledWith({
+			projectId: "example-project",
+			organizationId: "example-org",
+			name: "Build server",
+			url: "https://loop.example.com",
+			scope: "PRIVATE",
+			kind: "FABRIC_LOOP",
+			token: `fab_${"a".repeat(40)}`,
+		});
+		expect(
+			screen.getByText(
+				"https://app.example.com/api/loop/events/example-loop",
+			),
+		).toBeTruthy();
+		expect(screen.queryByText("example-notify-secret")).toBeNull();
+	});
+
+	it("offers a new notification secret for the owner's Loop server", async () => {
+		f.rotate.mockResolvedValue({
+			notify: {
+				url: "https://app.example.com/api/loop/events/example-loop",
+				secret: "example-new-secret",
+				files: { config: "notify.json", secret: "notify-secret" },
+			},
+		});
+		renderPicker({
+			loopEnabled: true,
+			value: "example-loop",
+			servers: [
+				{
+					id: "example-loop",
+					name: "Build server",
+					scope: "PRIVATE",
+					url: "https://loop.example.com",
+					ownedByCaller: true,
+					kind: "FABRIC_LOOP",
+				},
+			],
+		});
+		expect(screen.getByText("Personal Fabric Loop")).toBeTruthy();
+		fireEvent.click(
+			screen.getByRole("button", { name: /new notification secret/i }),
+		);
+		await waitFor(() =>
+			expect(f.rotate).toHaveBeenCalledWith({
+				projectId: "example-project",
+				organizationId: "example-org",
+				id: "example-loop",
+			}),
+		);
+		expect(
+			await screen.findByText(/Let the Loop server tell Fabric/),
+		).toBeTruthy();
+	});
 });

@@ -33,6 +33,8 @@ import {
 	getInstructionRepositorySync,
 	getProjectImportRun,
 	getProjectRepoIntegration,
+	isLockNotAvailableError,
+	lockProjectRowBare,
 	type ProjectImportAppliedCounts,
 	type ProjectImportDestination,
 	type ProjectImportDocumentFinding,
@@ -41,6 +43,7 @@ import {
 	type ProjectImportStepKey,
 	type ProjectImportStepStatus,
 	recordAudit,
+	setLockTimeout,
 	updateProjectImportRun,
 	updateProjectImportStep,
 	upsertContextRepositorySync,
@@ -838,6 +841,142 @@ function topicOf(path: string): { key: string; title: string } {
 	};
 }
 
+/** Bounds the wait for the project row lock, per attempt. */
+const PROJECT_ROW_LOCK_TIMEOUT_MS = 5_000;
+/** Attempts at the lock before the activity hands the wait to Temporal's retry. */
+const PROJECT_ROW_LOCK_ATTEMPTS = 3;
+/** The whole read-and-write transaction; above the lock timeout, so a lock
+ *  wait ends as 55P03 rather than as a transaction timeout. */
+const PROJECT_FIELDS_TRANSACTION = { timeout: 10_000, maxWait: 10_000 };
+
+/**
+ * Union what the import found into the project's fields, under the project
+ * row lock (Fizzy #2188). The read and the update share one transaction, so a
+ * write that commits in between is never undone by a stale read. The lock is
+ * the bare one: the import never refused a project for its status and still
+ * does not. Nothing but this read and this update runs while it is held.
+ *
+ * A held lock is waited for, a few times; only then does the activity fail
+ * with a retryable error, and Temporal's retry runs the step again.
+ *
+ * Once per run: the transaction also records on the run that the fields were
+ * written (`projectFieldsWritten`), and an apply Temporal retries after a
+ * later step failed reads that mark under the same lock and writes nothing.
+ * Without it the retry would union the findings in again, bringing back an
+ * entry someone removed in between and overwriting a description edited in
+ * between.
+ * Returns whether the fields changed.
+ */
+async function writeImportedProjectFields(
+	runId: string,
+	projectId: string,
+	fields: ProjectImportSelection["projectFields"],
+	findings: ProjectImportFindings,
+): Promise<boolean> {
+	for (let attempt = 1; attempt <= PROJECT_ROW_LOCK_ATTEMPTS; attempt++) {
+		try {
+			return await db.$transaction(async (tx) => {
+				await setLockTimeout(tx, PROJECT_ROW_LOCK_TIMEOUT_MS);
+				if (!(await lockProjectRowBare(tx, projectId))) {
+					return false;
+				}
+				const run = await tx.projectImportRun.findFirst({
+					where: { id: runId, projectId },
+					select: { findings: true },
+				});
+				const recorded = run?.findings as
+					| ProjectImportFindings
+					| null
+					| undefined;
+				if (typeof recorded?.projectFieldsWritten === "boolean") {
+					return recorded.projectFieldsWritten;
+				}
+				const markWritten = async (changed: boolean) => {
+					if (recorded) {
+						await tx.projectImportRun.updateMany({
+							where: { id: runId, projectId },
+							data: {
+								findings: JSON.parse(
+									JSON.stringify({
+										...recorded,
+										projectFieldsWritten: changed,
+									}),
+								),
+							},
+						});
+					}
+					return changed;
+				};
+				const project = await tx.project.findUnique({
+					where: { id: projectId },
+					select: {
+						description: true,
+						goals: true,
+						techStack: true,
+						features: true,
+					},
+				});
+				if (!project) {
+					return false;
+				}
+				const data: {
+					description?: string;
+					goals?: string;
+					techStack?: string[];
+					features?: string[];
+				} = {};
+				if (fields.description && findings.summary.description) {
+					data.description = findings.summary.description;
+				}
+				if (
+					fields.goals &&
+					findings.summary.goals &&
+					!project.goals?.trim()
+				) {
+					data.goals = findings.summary.goals;
+				}
+				if (fields.techStack && findings.stack.length > 0) {
+					data.techStack = [
+						...new Set([
+							...project.techStack,
+							...findings.stack.map((t) => t.name),
+						]),
+					];
+				}
+				if (fields.features && findings.summary.features.length > 0) {
+					data.features = [
+						...new Set([
+							...project.features,
+							...findings.summary.features,
+						]),
+					];
+				}
+				if (Object.keys(data).length === 0) {
+					return markWritten(false);
+				}
+				await tx.project.update({
+					where: { id: projectId },
+					data,
+					select: { id: true },
+				});
+				return markWritten(true);
+			}, PROJECT_FIELDS_TRANSACTION);
+		} catch (error) {
+			if (!isLockNotAvailableError(error)) {
+				throw error;
+			}
+			logger.warn("[project-import] project row busy", {
+				projectId,
+				attempt,
+			});
+		}
+	}
+	throw ApplicationFailure.retryable(
+		"The project was busy, so the import could not update its fields yet.",
+		"PROJECT_ROW_LOCK_BUSY",
+	);
+}
+
 /**
  * Step 14: create what the person kept. Each kind is created through its
  * existing path; a failure of one item is counted and logged, never fatal
@@ -887,47 +1026,12 @@ export async function applyProjectImportActivity(
 	await step(input, "review", "RUNNING", "Creating what you kept.");
 
 	// Project fields: only what was kept, and never over something already written.
-	const fields = input.selection.projectFields;
-	const project = await db.project.findUnique({
-		where: { id: input.projectId },
-		select: {
-			description: true,
-			goals: true,
-			techStack: true,
-			features: true,
-		},
-	});
-	if (project) {
-		const data: {
-			description?: string;
-			goals?: string;
-			techStack?: string[];
-			features?: string[];
-		} = {};
-		if (fields.description && findings.summary.description) {
-			data.description = findings.summary.description;
-		}
-		if (fields.goals && findings.summary.goals && !project.goals?.trim()) {
-			data.goals = findings.summary.goals;
-		}
-		if (fields.techStack && findings.stack.length > 0) {
-			data.techStack = [
-				...new Set([
-					...project.techStack,
-					...findings.stack.map((t) => t.name),
-				]),
-			];
-		}
-		if (fields.features && findings.summary.features.length > 0) {
-			data.features = [
-				...new Set([...project.features, ...findings.summary.features]),
-			];
-		}
-		if (Object.keys(data).length > 0) {
-			await db.project.update({ where: { id: input.projectId }, data });
-			counts.projectFields = true;
-		}
-	}
+	counts.projectFields = await writeImportedProjectFields(
+		input.runId,
+		input.projectId,
+		input.selection.projectFields,
+		findings,
+	);
 
 	// Everything kept is read again, once: the findings hold no file bodies.
 	const needed = chosen
@@ -1453,7 +1557,13 @@ export async function applyProjectImportActivity(
 	);
 	await updateProjectImportRun(input.runId, input.projectId, {
 		status: "COMPLETED",
-		findings: JSON.parse(JSON.stringify({ ...findings, applied: counts })),
+		findings: JSON.parse(
+			JSON.stringify({
+				...findings,
+				projectFieldsWritten: counts.projectFields,
+				applied: counts,
+			}),
+		),
 	});
 	recordAudit({
 		action: "project.import.applied",

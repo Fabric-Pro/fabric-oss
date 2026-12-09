@@ -14,7 +14,7 @@ import {
 	resolveOrganizationId,
 	tenantProtectedProcedure,
 } from "../../../orpc/procedures";
-import { publicCodingRuns } from "../lib/public-run";
+import { publicCodingRuns, withLoopDecisionNotesFor } from "../lib/public-run";
 
 export const getCodingRunProcedure = tenantProtectedProcedure
 	.use(requireInputOrgPermission(Permissions.AGENT_READ))
@@ -44,10 +44,11 @@ export const getCodingRunProcedure = tenantProtectedProcedure
 			});
 		}
 
-		const visibleRun = (await publicCodingRuns([run], user.id))[0];
-		if (!visibleRun) {
+		const projected = (await publicCodingRuns([run], user.id))[0];
+		if (!projected) {
 			throw new ORPCError("NOT_FOUND");
 		}
+		const visibleRun = withLoopDecisionNotesFor(projected, user.id);
 
 		// Only the disabled legacy profile may supply the old explicitly configured
 		// HTTP route. Native headless sessions never gain guessed executor links.

@@ -9,6 +9,9 @@ import {
 	shareScopeSentence,
 } from "@saas/frames/lib/frame-tool-types";
 import { useFabricToolQuery } from "@saas/mcp/lib/fabric-tool-client";
+import { NewPrototypeVersionButton } from "@saas/prototypes/components/NewPrototypeVersionButton";
+import type { StartedPrototypeVersion } from "@saas/prototypes/components/NewPrototypeVersionDialog";
+import { PrototypeVersionBanner } from "@saas/prototypes/components/PrototypeVersionBanner";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@ui/components/button";
 import { ArrowLeftIcon, HistoryIcon, SparklesIcon } from "lucide-react";
@@ -45,6 +48,8 @@ export function PageView({
 	const queryClient = useQueryClient();
 	const agentOpen = useOptionalFabricAgentLauncher()?.isOpen ?? false;
 	const [historyOpen, setHistoryOpen] = useState(false);
+	const [versionRun, setVersionRun] =
+		useState<StartedPrototypeVersion | null>(null);
 
 	const detail = useFabricToolQuery(
 		"fabric_get_frame",
@@ -69,6 +74,13 @@ export function PageView({
 	const refreshPage = () =>
 		queryClient.invalidateQueries({ queryKey: ["fabric-tool"] });
 
+	const showNewVersion = () => {
+		void refreshPage();
+		void queryClient.invalidateQueries({
+			queryKey: ["frame", "history", frameId],
+		});
+	};
+
 	return (
 		<div className="space-y-6">
 			<div className="flex flex-wrap items-center justify-between gap-3">
@@ -80,6 +92,12 @@ export function PageView({
 				</Button>
 				{frame ? (
 					<div className="flex flex-wrap items-center gap-2">
+						<NewPrototypeVersionButton
+							frame={frame}
+							organizationId={organizationId}
+							generating={versionRun !== null}
+							onStarted={setVersionRun}
+						/>
 						{frame.ownedByCaller ? (
 							<>
 								<Button
@@ -135,6 +153,16 @@ export function PageView({
 						Boolean(frame.projectId),
 					)}
 				</p>
+			) : null}
+
+			{versionRun && frame?.projectId ? (
+				<PrototypeVersionBanner
+					projectId={frame.projectId}
+					runId={versionRun.runId}
+					commentCount={versionRun.commentCount}
+					onSucceeded={showNewVersion}
+					onFinished={() => setVersionRun(null)}
+				/>
 			) : null}
 
 			<FrameDetailView

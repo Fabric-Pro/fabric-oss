@@ -1,5 +1,15 @@
 # fabric-app
 
+## 1.18.1
+
+### Patch Changes
+
+- bee36f9: Coding runs can be delegated to a Fabric Loop server, with an optional approval of the plan before it is built.
+- bee36f9: Importing a repository into a project no longer overwrites goals, tech stack, features or project types that someone edits at the same moment: the import now waits for the edit to finish and retries when the project is busy.
+- bee36f9: Make the next version of a prototype page from the comments left on it, editing the current version or rebuilding it from the feature.
+- bee36f9: Video attachments on a feature can now be up to 200 MB, show a video icon, and play in a pop-up player with the download link kept as a fallback; uploads show per-file progress and a failed upload can be retried.
+- bee36f9: When GitHub refuses a pasted token during repository import, the reason now appears directly under the token field with a warning icon, so it can be noticed without relying on color.
+
 ## 1.18.0
 
 ### Minor Changes

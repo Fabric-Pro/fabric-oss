@@ -54,7 +54,14 @@ describe("StoryAttachmentsButton", () => {
 	});
 
 	it("clicking still opens the attachments sheet with a badge present", async () => {
-		listAttachments.mockResolvedValue({ attachments: [{}, {}] });
+		// Opening the sheet renders the rows, so they need the fields the
+		// list DTO always carries (mimeType is non-nullable).
+		listAttachments.mockResolvedValue({
+			attachments: [
+				{ id: "a1", filename: "a.pdf", mimeType: "application/pdf" },
+				{ id: "a2", filename: "b.mp4", mimeType: "video/mp4" },
+			],
+		});
 		render(wrap(<StoryAttachmentsButton {...props} />));
 		await screen.findByText("2");
 		fireEvent.click(screen.getByRole("button", { name: /Attachments/ }));

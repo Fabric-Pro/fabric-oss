@@ -39,7 +39,12 @@ export const sessionMessagesProcedure = tenantProtectedProcedure
 			throw new ORPCError("NOT_FOUND");
 		}
 		const connectionId = remoteServerConnectionId(run.providerMetadata);
-		if (!connectionId || !run.providerSessionId) {
+		// A Loop item has no session transcript to read.
+		if (
+			run.provider === "LOOP" ||
+			!connectionId ||
+			!run.providerSessionId
+		) {
 			return { available: false, messages: [], webUrl: null };
 		}
 		await requireRemoteServerAccess({

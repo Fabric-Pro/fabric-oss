@@ -1796,6 +1796,62 @@ export async function canEditProject(
 }
 
 /**
+ * May `userId` start or steer a Fabric Loop coding run on `projectId` in
+ * `organizationId`, now? The one rule the API's `start` and plan decisions
+ * and the Loop activities all ask, so a request and a background step can't
+ * disagree. Needs: the project in that organization, the organization not
+ * deleted, the project not read-only (read fail-closed, unlike
+ * `isProjectReadOnly`), and the caller able to open the project with
+ * AGENT_EXECUTE and PROJECT_UPDATE.
+ */
+export async function canSteerLoopRun(
+	projectId: string,
+	userId: string,
+	organizationId: string,
+	client: Prisma.TransactionClient = db,
+): Promise<{ ok: true } | { ok: false; reason: "access" | "read-only" }> {
+	if (!isNonEmptyId(organizationId)) {
+		return { ok: false, reason: "access" };
+	}
+	const project = await client.project.findUnique({
+		where: { id: projectId },
+		select: {
+			organizationId: true,
+			readOnlyMode: true,
+			organization: { select: { deletedAt: true } },
+		},
+	});
+	if (
+		!project ||
+		project.organizationId !== organizationId ||
+		project.organization?.deletedAt != null
+	) {
+		return { ok: false, reason: "access" };
+	}
+	const [execute, edit] = await Promise.all([
+		projectPermissionHolds(
+			projectId,
+			userId,
+			Permissions.AGENT_EXECUTE,
+			client,
+		),
+		projectPermissionHolds(
+			projectId,
+			userId,
+			Permissions.PROJECT_UPDATE,
+			client,
+		),
+	]);
+	if (!execute || !edit) {
+		return { ok: false, reason: "access" };
+	}
+	if (project.readOnlyMode) {
+		return { ok: false, reason: "read-only" };
+	}
+	return { ok: true };
+}
+
+/**
  * Returns `true` if `userId` may change `projectId`'s documents, matching the
  * authorization paths of `requireProjectPermission(DOCUMENT_UPDATE)`.
  *

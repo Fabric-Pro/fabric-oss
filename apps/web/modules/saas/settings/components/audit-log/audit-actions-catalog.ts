@@ -1014,6 +1014,14 @@ export const AUDIT_ACTIONS: AuditActionEntry[] = [
 			"Transcription of a meeting transcript folder's MP4 recordings was turned on or off. `metadata.transcribeRecordings` is the new state. While it is on, the recordings' audio is sent to the organization's own OpenAI or Groq key to be transcribed.",
 	},
 	{
+		key: "project.overview.refresh_mode_changed",
+		categoryId: "project",
+		labelKey:
+			"settings.auditLog.actions.project.overview.refresh_mode_changed",
+		description:
+			"A project admin changed the project's Overview refresh mode: whether a refresh determines the current state from context, recommends a target state, or does both. Edits of the Overview's items are recorded as `project.updated`.",
+	},
+	{
 		key: "project.meeting.sync_stopped",
 		categoryId: "project",
 		labelKey: "settings.auditLog.actions.project.meeting.sync_stopped",
@@ -2344,6 +2352,13 @@ export const AUDIT_ACTIONS: AuditActionEntry[] = [
 		labelKey: "settings.auditLog.actions.weave.session.recovery_closed",
 		description:
 			"A project editor closed a coding run with an unknown remote outcome after checking the original server for orphaned work. Closing the record releases the active slot without claiming remote work stopped.",
+	},
+	{
+		key: "weave.session.plan_decided",
+		categoryId: "weave",
+		labelKey: "settings.auditLog.actions.weave.session.plan_decided",
+		description:
+			"A project member approved, asked to revise or rejected the plan a Fabric Loop server proposed for a coding run. Records the decision, the checkpoint and the run, never the note.",
 	},
 	{
 		key: "org.agent_execution.admitted",

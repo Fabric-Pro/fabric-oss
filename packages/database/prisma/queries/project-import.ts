@@ -103,6 +103,13 @@ export type ProjectImportFindings = {
 	contextSyncConfigured: boolean;
 	/** `owner/name` of the separate repository the project's coding instructions sync from; its AI files are then not offered for moving. Absent on older runs. */
 	instructionsRepository?: string | null;
+	/**
+	 * Set, with whether the fields changed, in the transaction that unions the
+	 * kept findings into the project's fields. A retried apply reads it and
+	 * does not write the fields again, so an edit made between the attempts
+	 * stands (Fizzy #2188).
+	 */
+	projectFieldsWritten?: boolean;
 	/** Filled when the selection is applied. */
 	applied?: ProjectImportAppliedCounts;
 };

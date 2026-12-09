@@ -578,6 +578,38 @@ jobs:
           if (passed !== 12) { console.error(`::error::expected exactly 12 passing tests, got ${passed}`); process.exit(1); }
           EOF
 
+      - name: Run the Project Overview suites against real Postgres
+        env:
+          RUN_DB_INTEGRATION: '1'
+        # Fizzy #2188: row security on the four Overview tables, the
+        # hand-written indexes and composite reference, the item commands
+        # under the project row lock, and the read that must write nothing.
+        # Every file self-skips without a reachable database.
+        run: |
+          pnpm --filter @repo/database exec vitest run \
+            __tests__/project-overview-tenant-rls.test.ts \
+            __tests__/project-overview-items.test.ts \
+            __tests__/project-overview-read.test.ts \
+            --passWithNoTests=false \
+            --reporter=dot \
+            --reporter=json --outputFile=project-overview-results.json
+
+      - name: 'Guard: assert the Project Overview suites executed (exact count, zero skips)'
+        run: |
+          node <<'EOF'
+          const fs = require("node:fs");
+          // tenant-rls 19 + items 18 + read 11, taken from an observed run.
+          const EXPECTED = 48;
+          const report = JSON.parse(fs.readFileSync("packages/database/project-overview-results.json", "utf8"));
+          const files = report.testResults?.length ?? 0;
+          const passed = report.numPassedTests ?? 0;
+          const skipped = (report.numSkippedTests ?? 0) + (report.numPendingTests ?? 0);
+          console.log(`project-overview-results: ${files} file(s), ${passed} passed, ${skipped} skipped`);
+          if (files !== 3) { console.error("::error::expected exactly 3 test files (the Project Overview suites)"); process.exit(1); }
+          if (skipped > 0) { console.error(`::error::${skipped} test(s) skipped — a suite self-skipped instead of executing against Postgres`); process.exit(1); }
+          if (passed !== EXPECTED) { console.error(`::error::expected exactly ${EXPECTED} passing tests, got ${passed}`); process.exit(1); }
+          EOF
+
       - name: Run the RLS-policy enforcement suite (non-superuser harness)
         env:
           RUN_DB_INTEGRATION: '1'
@@ -2435,6 +2467,35 @@ jobs:
             console.error(`::error::expected exactly ${EXPECTED} passing tests (the full suite: ledger outcome/status CHECK constraints, activation and completion compare-and-swap incl. stale-version and terminal-downgrade guards, recipient eligibility resolution, exactly-once ledger+bell delivery incl. skip/retry/revoke, delivery-state reads, the per-recipient opt-out re-check, and the delivery/close mutual exclusion — the project row lock held across the closing transaction plus the fence's refusal to write under a cycle terminalized mid-attempt; plus Phase 1C-2c's email cases: the two independent candidate sets and their four flag/preference combinations, the publishingEmails opt-out honored separately from the bell's publishingSuggestions, MAIL_NOT_CONFIGURED written as a forced outcome that wins over SENT while leaving the bell delivered and retryable, SENDING counted as unconfirmed so a held lease cannot close a cycle, and the tenant-moved handling that must stay BELOW the email loop); plus Phase 1C-2d-3a's producer cases: an email-only recipient's obligation DEFERRED rather than dropped and the row read back AFTER the activity returns, which is the only assertion that can fail — every other one passes with the obligation destroyed, since the row exists, its status is terminal, the cycle outcome is right and every count agrees; the intersection recipient NOT deferred, because the bell reached them and a second slower obligation for someone the fast channel is still retrying is how the ledger's own duplicate protection gets defeated; the negative control that a cycle where every email candidate also gets a bell defers nobody, without which a producer deferring the WHOLE candidate set would pass every other case; MAIL_NOT_CONFIGURED still recorded and the bell still delivered, because deferral is an ADDITION to that path rather than a replacement for it; a REJECT when the deferral write fails, injected at the query layer rather than by mocking the writer, since §9.6 names that as the one case the reject rule exists for — the obligation undischarged AND unrecorded; idempotency across a retried attempt, staged so the first attempt REJECTS because an attempt that defers and completes closes the cycle and the second would exit on the already-terminal branch without reaching the writer at all; the in-band claim taking over a deferred row once the key returns, DEFERRED having been a claimable status since 1C-2c; and the pair that pins the accounting — a DEFERRED row the claim cannot take does not hold the cycle open, while a HELD lease still does, which is what stops that exclusion widening into one), got total=${total} passed=${passed}`);
             process.exit(1);
           }
+          EOF
+
+      - name: Run the repository-import project row lock suite against real Postgres
+        env:
+          RUN_DB_INTEGRATION: '1'
+        # Fizzy #2188: the import's read and write hold the project row lock,
+        # so a write committed while it waits is kept. The real-database
+        # cases self-skip without RUN_DB_INTEGRATION.
+        run: |
+          pnpm --filter @repo/temporal exec vitest run \
+            __tests__/project-import-apply-lock.test.ts \
+            --passWithNoTests=false \
+            --reporter=dot \
+            --reporter=json --outputFile=project-import-apply-lock-results.json
+
+      - name: 'Guard: assert the repository-import lock suite executed (exact count, zero skips)'
+        run: |
+          node <<'EOF'
+          const fs = require("node:fs");
+          // Taken from an observed run: 13 mocked cases and 2 real-database cases.
+          const EXPECTED = 15;
+          const report = JSON.parse(fs.readFileSync("packages/temporal/project-import-apply-lock-results.json", "utf8"));
+          const files = report.testResults?.length ?? 0;
+          const passed = report.numPassedTests ?? 0;
+          const skipped = (report.numSkippedTests ?? 0) + (report.numPendingTests ?? 0);
+          console.log(`project-import-apply-lock: ${files} file(s), ${passed} passed, ${skipped} skipped`);
+          if (files !== 1) { console.error("::error::expected exactly 1 test file (project-import-apply-lock.test.ts)"); process.exit(1); }
+          if (skipped > 0) { console.error("::error::suite self-skipped — RUN_DB_INTEGRATION not honored — false pass"); process.exit(1); }
+          if (passed !== EXPECTED) { console.error(`::error::expected exactly ${EXPECTED} passing tests, got ${passed}`); process.exit(1); }
           EOF
 
       - name: Run the publishing email delivery suite against real Postgres

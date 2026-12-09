@@ -12,6 +12,7 @@ import { unwrapPmSyncError } from "./pm-sync-error-unwrap";
 export const PROTOTYPE_FAILURE_TYPES = {
 	notPlaceable: "PROTOTYPE_NOT_PLACEABLE",
 	storyUnavailable: "PROTOTYPE_STORY_UNAVAILABLE",
+	basePageUnavailable: "PROTOTYPE_BASE_PAGE_UNAVAILABLE",
 	emptyPage: "PrototypeGenerationEmptyError",
 	streamFailed: "PrototypeGenerationFailedError",
 } as const;
@@ -47,6 +48,10 @@ const AUTHORED_MESSAGE: ReadonlyMap<string, string> = new Map([
 	[
 		PROTOTYPE_FAILURE_TYPES.storyUnavailable,
 		"The feature this prototype was for is no longer in the project.",
+	],
+	[
+		PROTOTYPE_FAILURE_TYPES.basePageUnavailable,
+		"The page this version was for was deleted, or it is no longer yours to change.",
 	],
 	[
 		PROTOTYPE_FAILURE_TYPES.emptyPage,

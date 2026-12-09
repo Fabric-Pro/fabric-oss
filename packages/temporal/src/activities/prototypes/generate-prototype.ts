@@ -5,7 +5,6 @@ import {
 	PROTOTYPE_FALLBACK_BODY,
 	PROTOTYPE_PROMPT_AGENT_KEY,
 } from "@repo/utils/prototype-prompt";
-import { ApplicationFailure } from "@temporalio/activity";
 import {
 	PROTOTYPE_REQUIRED_RULES,
 	PROTOTYPE_SPEC_SYSTEM_PROMPT,
@@ -17,19 +16,20 @@ import {
 	stripHabitualMeta,
 	validatePrototypeHtml,
 } from "../../lib/prototype/validate-prototype";
-import { PROTOTYPE_FAILURE_TYPES } from "../../workflows/prototype-failure-message";
 import {
 	generatePrototypeHtml,
 	generatePrototypeSpec,
 } from "../shared/frame-generation";
 import { untrustedBlock } from "../shared/untrusted";
+import { MAX_PAGE_TO_SEND_CHARS, pageToEdit } from "./base-page";
 import { loadPrototypeRunAccess } from "./run-access";
 
 const PROTOTYPE_TRUNCATED_PROBLEM =
 	"The page was cut off before it ended. Make it shorter: fewer screens, less sample data and less repeated markup.";
 
-/** A previous page larger than this is not sent back for repair; the model starts over. */
-const MAX_REPAIR_HTML_CHARS = 200_000;
+/** The plan of a new version that edits the current page: no model call needed. */
+const EDIT_PROTOTYPE_PLAN =
+	"Keep the current page: its screens, navigation, sample data, layout and style. Change only what the page comments and the note ask for, and nothing else.";
 
 export interface DraftPrototypeSpecInput {
 	runId: string;
@@ -39,7 +39,8 @@ export interface DraftPrototypeSpecInput {
 /**
  * The plan the page is built from: screens, navigation and synthetic data
  * (Fizzy #2611). Returns null when the run is no longer RUNNING, so a cancelled
- * run spends nothing more.
+ * run spends nothing more. A new version that edits the current page has a
+ * fixed plan, so it spends no model call here.
  */
 export async function draftPrototypeSpec(
 	input: DraftPrototypeSpecInput,
@@ -48,12 +49,18 @@ export async function draftPrototypeSpec(
 	if (access.status !== "RUNNING") {
 		return null;
 	}
+	if (await pageToEdit(access)) {
+		return EDIT_PROTOTYPE_PLAN;
+	}
+	const ask = access.iteration
+		? "Plan the next version of a prototype for this feature. People commented on the current version: the plan must answer their comments and the note."
+		: "Plan a prototype for this feature.";
 	const { text: spec } = await generatePrototypeSpec({
 		userId: access.userId,
 		organizationId: access.organizationId,
 		projectId: access.projectId,
 		systemPrompt: PROTOTYPE_SPEC_SYSTEM_PROMPT,
-		userPrompt: `Plan a prototype for this feature.\n\n${input.context}`,
+		userPrompt: `${ask}\n\n${input.context}`,
 	});
 	return spec;
 }
@@ -110,7 +117,7 @@ function repairInstructions(
 		.map((problem) => `- ${problem}`)
 		.join("\n");
 	const previous =
-		repair.previousHtml.length <= MAX_REPAIR_HTML_CHARS
+		repair.previousHtml.length <= MAX_PAGE_TO_SEND_CHARS
 			? `\n\nYour previous page, to fix rather than rewrite:\n\n${untrustedBlock("previous-page", repair.previousHtml)}`
 			: "\n\nYour previous page was too large to send back; write a smaller one.";
 	return `\n\nThe previous page failed these checks. Fix every one:\n${problems}${previous}`;
@@ -119,7 +126,9 @@ function repairInstructions(
 /**
  * Generates the page and runs the checks on it (Fizzy #2611). Returns null
  * when the run is no longer RUNNING. The workflow decides whether the problems
- * buy a repair; a page with problems is never saved.
+ * buy a repair; a page with problems is never saved. A new version that edits
+ * the current page gets that page to change; its repair gets the attempt to fix
+ * instead.
  */
 export async function generatePrototype(
 	input: GeneratePrototypeInput,
@@ -134,11 +143,19 @@ export async function generatePrototype(
 		projectId: access.projectId,
 		style: input.style,
 	});
+	const current = await pageToEdit(access);
 	const userPrompt = [
-		"Build the prototype for this feature.",
+		current
+			? "Make the next version of this prototype."
+			: "Build the prototype for this feature.",
 		input.context,
 		untrustedBlock("prototype-plan", input.spec),
-	].join("\n\n");
+		current && !input.repair
+			? `The current page, to change rather than rewrite. Change only what the page comments and the note ask for, keep everything else as it is, and return the whole page:\n\n${untrustedBlock("current-page", current)}`
+			: null,
+	]
+		.filter((part): part is string => part !== null)
+		.join("\n\n");
 
 	const page = await generatePrototypeHtml({
 		userId: access.userId,

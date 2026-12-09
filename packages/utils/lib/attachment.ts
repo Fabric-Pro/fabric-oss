@@ -6,7 +6,20 @@
  */
 
 export const DEFAULT_MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024; // 25 MB
+/** Screen recordings outgrow the general cap; a single presigned PUT and the
+ *  server-side promote copy both handle this size. */
+export const DEFAULT_MAX_VIDEO_ATTACHMENT_BYTES = 200 * 1024 * 1024; // 200 MB
 export const DEFAULT_MAX_ATTACHMENTS_PER_STORY = 20;
+
+export const isVideoMime = (mime: string): boolean => mime.startsWith("video/");
+
+/** The byte cap that applies to one file of this (canonical) MIME type. */
+export function maxAttachmentBytesFor(
+	mime: string,
+	limits: { maxBytes: number; maxVideoBytes: number },
+): number {
+	return isVideoMime(mime) ? limits.maxVideoBytes : limits.maxBytes;
+}
 
 /**
  * Retention window for soft-deleted attachments, in days (Fizzy #1749).

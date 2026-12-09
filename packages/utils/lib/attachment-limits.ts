@@ -12,12 +12,15 @@ import {
 	DEFAULT_ATTACHMENT_MIME_ALLOWLIST,
 	DEFAULT_MAX_ATTACHMENT_BYTES,
 	DEFAULT_MAX_ATTACHMENTS_PER_STORY,
+	DEFAULT_MAX_VIDEO_ATTACHMENT_BYTES,
 } from "./attachment";
 
 const MAX_BYTES_CEILING = 2_000_000_000; // sizeBytes is Int (int4); stay under ~2.14 GB
 
 export interface AttachmentLimits {
 	maxBytes: number;
+	/** Cap for `video/*` uploads; see `maxAttachmentBytesFor`. */
+	maxVideoBytes: number;
 	maxPerStory: number;
 	allowlist: readonly string[];
 }
@@ -58,6 +61,11 @@ export function resolveAttachmentLimits(): AttachmentLimits {
 		maxBytes: parsePositiveInt(
 			process.env.FABRIC_ATTACHMENT_MAX_BYTES,
 			DEFAULT_MAX_ATTACHMENT_BYTES,
+			MAX_BYTES_CEILING,
+		),
+		maxVideoBytes: parsePositiveInt(
+			process.env.FABRIC_ATTACHMENT_MAX_VIDEO_BYTES,
+			DEFAULT_MAX_VIDEO_ATTACHMENT_BYTES,
 			MAX_BYTES_CEILING,
 		),
 		maxPerStory: parsePositiveInt(

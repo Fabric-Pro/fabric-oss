@@ -770,6 +770,10 @@ export const connectRepoIntegrationProcedure = tenantProtectedProcedure
 						saveAsNew: input.saveCredential.saveAsNew,
 						confirmFineGrainedPermissions:
 							input.saveCredential.confirmFineGrainedPermissions,
+						repository: {
+							owner: repositoryOwner,
+							repo: repositoryName,
+						},
 					});
 					if (saved.outcome === "existing") {
 						// Nothing written: the form asks whether to use it.

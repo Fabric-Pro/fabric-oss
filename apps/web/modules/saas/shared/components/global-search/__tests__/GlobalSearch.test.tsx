@@ -1060,6 +1060,44 @@ describe("global search", () => {
 			);
 		});
 
+		it('finds a recent project\'s Settings page by "settings"', async () => {
+			mocks.pathname = "/app/example";
+			mocks.globalSearch.mockResolvedValue({
+				...noMatches,
+				recentProjects: [
+					{
+						id: "recent",
+						name: "Project recent",
+						roadmapVisible: true,
+					},
+				],
+			});
+			mocks.projectSettings.mockResolvedValue({
+				...projectSettings,
+				sections: [
+					{
+						id: "knowledge",
+						label: "Knowledge",
+						description: "PRD sources, transcripts",
+					},
+				],
+			});
+			renderSearch();
+			const search = await openSearch();
+			fireEvent.change(search, { target: { value: "Setting" } });
+			const group = await screen.findByRole("group", {
+				name: "Project recent",
+			});
+			fireEvent.click(
+				await within(group).findByRole("option", {
+					name: /^settings.*Project recent/,
+				}),
+			);
+			expect(mocks.push).toHaveBeenCalledWith(
+				"/app/example/projects/recent?tab=settings",
+			);
+		});
+
 		it.each([
 			[
 				"release notes",

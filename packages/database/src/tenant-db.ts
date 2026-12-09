@@ -376,6 +376,13 @@ const ORG_ONLY_TABLES = new Set([
 	// attribution), and project-scoped below, because a guest with edit
 	// rights generates visuals through Edit with instructions.
 	"ProjectDocumentVisualSpec",
+	// Overview refresh (Fizzy #2188): organizationId and projectId, no userId
+	// (`changedById`, `startedById` and `decidedById` are attribution), and
+	// project-scoped below, because an invited guest reads the Overview.
+	"ProjectOverviewSettings",
+	"ProjectOverviewItem",
+	"ProjectOverviewRefreshRun",
+	"ProjectOverviewRecommendation",
 	// ChatGPT plan pooling (Fizzy #2770): the organization's shared plan
 	// accounts and its pooling policy. `connectedByUserId` and
 	// `termsAcknowledgedById` are audit fields, not owners.
@@ -527,6 +534,10 @@ const PROJECT_SCOPED_TABLES: Record<string, string> = {
 	GlossySegmentCache: "projectId",
 	ProjectRecipientBrand: "projectId",
 	ProjectDocumentVisualSpec: "projectId",
+	ProjectOverviewSettings: "projectId",
+	ProjectOverviewItem: "projectId",
+	ProjectOverviewRefreshRun: "projectId",
+	ProjectOverviewRecommendation: "projectId",
 	TemplateInstance: "projectId",
 };
 

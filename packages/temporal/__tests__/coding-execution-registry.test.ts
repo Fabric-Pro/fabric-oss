@@ -35,6 +35,7 @@ describe("coding execution adapter registry", () => {
 		expect(adapters.map((adapter) => adapter.provider).sort()).toEqual([
 			"BACKGROUND_AGENTS",
 			"KANBAN_LOCAL",
+			"LOOP",
 		]);
 	});
 

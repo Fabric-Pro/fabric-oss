@@ -10,6 +10,40 @@ export const CodingExecutionEnvSchema = z.object({
 	FABRIC_AGENTS_EXECUTION_BRIDGE_ENABLED: z
 		.enum(["true", "false"])
 		.default("false"),
+	// Fabric Loop provider (independent of the bridge).
+	FABRIC_LOOP_PROVIDER_ENABLED: z.enum(["true", "false"]).default("false"),
+	// Personal-token Loop servers: development only.
+	FABRIC_LOOP_ALLOW_TOKEN_MODE: z
+		.enum(["true", "false"])
+		.default("false")
+		.transform((val, ctx) => {
+			if (val === "true" && process.env.NODE_ENV === "production") {
+				ctx.addIssue({
+					code: "custom",
+					message:
+						"can't be set in production: connect the Loop server's GitHub App",
+				});
+				return z.NEVER;
+			}
+			return val === "true";
+		}),
+	FABRIC_LOOP_RUN_MAX_DAYS: z
+		.string()
+		.optional()
+		.transform((val, ctx) => {
+			if (val === undefined || val.trim() === "") {
+				return 14;
+			}
+			const days = Number(val);
+			if (!Number.isInteger(days) || days < 1 || days > 60) {
+				ctx.addIssue({
+					code: "custom",
+					message: `${val} isn't a whole number of days, 1-60`,
+				});
+				return z.NEVER;
+			}
+			return days;
+		}),
 	// Background Agents Provider
 	BACKGROUND_AGENTS_URL: z
 		.string()

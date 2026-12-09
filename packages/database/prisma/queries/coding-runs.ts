@@ -579,6 +579,7 @@ const recoveryActiveStatuses: CodingRunStatus[] = [
 	"STARTING",
 	"RUNNING",
 	"AWAITING_REVIEW",
+	"AWAITING_APPROVAL",
 	"PR_OPENED",
 ];
 
