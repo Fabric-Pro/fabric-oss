@@ -67,6 +67,10 @@ function mapCodingRunStatus(status: string): InboxItemStatus {
 	if (["COMPLETED", "MERGED", "CLOSED"].includes(status)) {
 		return "completed";
 	}
+	// A Fabric Loop run waiting for its plan to be answered.
+	if (status === "AWAITING_APPROVAL") {
+		return "needs_review";
+	}
 	return "running";
 }
 

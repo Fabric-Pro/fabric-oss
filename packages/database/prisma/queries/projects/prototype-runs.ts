@@ -128,21 +128,35 @@ export async function getPrototypeStyleSignals(
 
 /**
  * A run for one requester and story that has not finished yet, so a second
- * click joins it instead of paying for a duplicate generation.
+ * click joins it instead of paying for a duplicate generation. A first
+ * generation (`baseFrameId` null) and a new version of one page are never the
+ * same run, so neither joins the other.
  */
 export async function findActivePrototypeRun(input: {
 	userId: string;
 	storyId: string;
+	baseFrameId: string | null;
 }) {
 	return await db.prototypeRun.findFirst({
 		where: {
 			userId: input.userId,
 			storyId: input.storyId,
+			baseFrameId: input.baseFrameId,
 			status: { in: ["PENDING", "RUNNING"] },
 		},
 		orderBy: { startedAt: "desc" },
 		select: { id: true, status: true },
 	});
+}
+
+/** How a new version of a prototype page is made from its feedback. */
+export type PrototypeIterationMode = "edit" | "rebuild";
+
+/** One comment a new version is built from, as snapshotted on the run. */
+export interface PrototypeFeedbackItem {
+	commentId: string;
+	text: string;
+	author: string;
 }
 
 export async function createPrototypeRun(input: {
@@ -151,10 +165,40 @@ export async function createPrototypeRun(input: {
 	projectId: string;
 	storyId: string;
 	idea: string | null;
+	baseFrameId?: string;
+	mode?: PrototypeIterationMode;
+	feedback?: PrototypeFeedbackItem[];
 }) {
+	const { feedback, ...rest } = input;
 	return await db.prototypeRun.create({
-		data: input,
+		data: {
+			...rest,
+			...(feedback
+				? { feedback: feedback as unknown as Prisma.InputJsonValue }
+				: {}),
+		},
 		select: { id: true, status: true },
+	});
+}
+
+/**
+ * The feature a prototype page was generated from: the latest run in the
+ * organization and project that wrote or updated that page. Null for a page no
+ * run produced (a copy of a prototype, for one).
+ */
+export async function findPrototypeRunStoryForFrame(input: {
+	frameId: string;
+	projectId: string;
+	organizationId: string;
+}): Promise<{ storyId: string } | null> {
+	return await db.prototypeRun.findFirst({
+		where: {
+			frameId: input.frameId,
+			projectId: input.projectId,
+			organizationId: input.organizationId,
+		},
+		orderBy: { startedAt: "desc" },
+		select: { storyId: true },
 	});
 }
 
@@ -224,7 +268,10 @@ export async function getPrototypeOriginForViewer(input: {
 
 const MAX_LISTED_PROTOTYPE_RUNS = 10;
 
-/** The requester's own runs on one story, latest first, within the organization. */
+/**
+ * The requester's own first generations on one story, latest first, within the
+ * organization. A new version of a page is followed on that page, not here.
+ */
 export async function listPrototypeRunsForStory(input: {
 	storyId: string;
 	projectId: string;
@@ -237,6 +284,7 @@ export async function listPrototypeRunsForStory(input: {
 			projectId: input.projectId,
 			organizationId: input.organizationId,
 			userId: input.userId,
+			baseFrameId: null,
 		},
 		orderBy: { startedAt: "desc" },
 		take: MAX_LISTED_PROTOTYPE_RUNS,
@@ -271,6 +319,9 @@ export async function getPrototypeRunForWorker(runId: string) {
 			status: true,
 			idea: true,
 			frameId: true,
+			baseFrameId: true,
+			mode: true,
+			feedback: true,
 		},
 	});
 }

@@ -261,4 +261,45 @@ describe("StartCodingRunDialog", () => {
 		expect(copiedPrompt).toContain("fabric_complete_task");
 		expect(copiedPrompt).not.toContain("agents.example.com");
 	});
+
+	it("for a Fabric Loop server, offers the plan approval instead of backends and sends only it", () => {
+		const onConfirm = vi.fn();
+		render(
+			<StartCodingRunDialog
+				open
+				onOpenChange={vi.fn()}
+				story={story}
+				repositoryOwner="acme"
+				repositoryName="fabric"
+				defaultBranch="main"
+				onConfirm={onConfirm}
+				serverId="example-loop"
+				loopServer
+			/>,
+		);
+		expect(screen.queryByLabelText("Agent backend")).toBeNull();
+		const approve = screen.getByRole("checkbox", {
+			name: /approve the plan before the loop builds it/i,
+		});
+		expect(approve).toBeChecked();
+		fireEvent.click(
+			screen.getByRole("button", {
+				name: "Start implementation session",
+			}),
+		);
+		expect(onConfirm).toHaveBeenLastCalledWith({
+			serverId: "example-loop",
+			approvePlan: true,
+		});
+		fireEvent.click(approve);
+		fireEvent.click(
+			screen.getByRole("button", {
+				name: "Start implementation session",
+			}),
+		);
+		expect(onConfirm).toHaveBeenLastCalledWith({
+			serverId: "example-loop",
+			approvePlan: false,
+		});
+	});
 });

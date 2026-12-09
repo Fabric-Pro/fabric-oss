@@ -899,6 +899,28 @@ describe("a pasted token saved in the credential manager", () => {
 		);
 	});
 
+	it("shows a refused token under the token field and clears it on edit", async () => {
+		m.credentialManager = true;
+		m.saveGitHubToken.mockRejectedValue(
+			new Error(
+				"GitHub rejected this token as invalid or expired — check the token and try again.",
+			),
+		);
+		const user = userEvent.setup();
+		await openTokenField(user);
+		await user.click(screen.getByRole("button", { name: "Save and read" }));
+
+		const alert = await screen.findByRole("alert");
+		expect(alert).toHaveTextContent("GitHub rejected this token");
+		const field = screen.getByLabelText("Or paste a personal access token");
+		expect(field).toHaveAttribute("aria-invalid", "true");
+		expect(field.getAttribute("aria-describedby")).toContain(alert.id);
+
+		await user.type(field, "x");
+		expect(screen.queryByRole("alert")).toBeNull();
+		expect(field).not.toHaveAttribute("aria-invalid");
+	});
+
 	it("saves a new token, then reads and imports with that credential", async () => {
 		m.credentialManager = true;
 		m.saveGitHubToken.mockResolvedValue({

@@ -403,7 +403,13 @@ describe("audit.taxonomy handler", () => {
 		// + 1 project.transcript_folder.recordings_changed (a transcript
 		// folder's MP4 recording transcription turned on or off; ids and the
 		// new state only) = 295.
-		expect(result.actions).toHaveLength(295);
+		// + 1 weave.session.plan_decided = 296.
+		// + 1 project.overview.refresh_mode_changed (a project admin changed
+		// how the project's Overview is refreshed; Fizzy #2188) = 297.
+		expect(result.actions).toHaveLength(297);
+		expect(result.actions).toContain(
+			"project.overview.refresh_mode_changed",
+		);
 		expect(result.actions).toContain(
 			"project.transcript_folder.recordings_changed",
 		);
@@ -660,6 +666,7 @@ describe("audit.taxonomy handler", () => {
 			"weave.session.continuation_requested",
 		);
 		expect(result.actions).toContain("weave.session.recovery_closed");
+		expect(result.actions).toContain("weave.session.plan_decided");
 		// Atlas analysis lifecycle + per-node regenerate
 		// + monitored-branch configuration.
 		expect(result.actions).toContain("atlas.analysis.requested");

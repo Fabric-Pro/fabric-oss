@@ -71,6 +71,10 @@ vi.mock("@repo/database", () => ({
 	isFeatureEnabled: m.isFeatureEnabled,
 	createCredential: m.createCredential,
 	findOwnPatCredentialForAccount: m.findOwnPat,
+	// The saved token for the account can see the repository.
+	readCredentialSecret: async () => ({
+		secret: { token: "saved_token_value" },
+	}),
 	recordAuditTx: m.recordAuditTx,
 	canManageCredential: () => true,
 }));

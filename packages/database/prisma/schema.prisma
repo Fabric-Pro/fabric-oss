@@ -430,6 +430,11 @@ model User {
   brandSiteFetchesRequested          OrganizationBrandSiteFetch[]      @relation("OrganizationBrandSiteFetchRequestedBy")
   recipientBrandSuggestionsRequested ProjectRecipientBrandSuggestion[] @relation("ProjectRecipientBrandSuggestionRequestedBy")
 
+  // Overview refresh (Fizzy #2188). Actor columns only; SetNull on delete.
+  overviewSettingsChanged            ProjectOverviewSettings[]         @relation("ProjectOverviewSettingsChangedBy")
+  overviewRefreshRunsStarted         ProjectOverviewRefreshRun[]       @relation("ProjectOverviewRefreshRunStartedBy")
+  overviewRecommendationsDecided     ProjectOverviewRecommendation[]   @relation("ProjectOverviewRecommendationDecidedBy")
+
   // Company context (Fizzy #2719). Creator provenance only; SetNull on delete,
   // so a departing admin never takes the organization's sources with them.
   companyContextSourcesCreated CompanyContextSource[] @relation("CompanyContextSourceCreatedBy")
@@ -1174,6 +1179,12 @@ model Organization {
   brandSiteFetch            OrganizationBrandSiteFetch?
   recipientBrandSuggestions ProjectRecipientBrandSuggestion[]
   documentExportBrands      ProjectDocumentExportBrand[]
+
+  // Overview refresh (Fizzy #2188); cascade on org delete (tenant erasure).
+  overviewSettings        ProjectOverviewSettings[]
+  overviewItems           ProjectOverviewItem[]
+  overviewRefreshRuns     ProjectOverviewRefreshRun[]
+  overviewRecommendations ProjectOverviewRecommendation[]
 
   // Company context (Fizzy #2719); cascade on org delete (tenant erasure).
   companyContextSources  CompanyContextSource[]
@@ -2849,6 +2860,12 @@ model Project {
   recipientBrand           ProjectRecipientBrand?
   recipientBrandSuggestion ProjectRecipientBrandSuggestion?
   documentExportBrands     ProjectDocumentExportBrand[]
+
+  // Overview refresh (Fizzy #2188)
+  overviewSettings        ProjectOverviewSettings?
+  overviewItems           ProjectOverviewItem[]
+  overviewRefreshRuns     ProjectOverviewRefreshRun[]
+  overviewRecommendations ProjectOverviewRecommendation[]
 
   // Proposal artifact (Fizzy #2801)
   documentAnalyses         ProjectDocumentAnalysis[]
@@ -4699,6 +4716,258 @@ model ProjectImportRun {
   @@index([userId])
   @@index([organizationId])
   @@map("project_import_run")
+}
+
+// ============================================================================
+// Project Overview refresh (Fizzy #2188)
+//
+// The Overview's goals, Feature Snapshot, tech stack and project types as
+// items with a classification, and the refreshes that recommend changes to
+// them and to the Brief (`Project.description`). The legacy `Project` columns
+// stay the source of truth: items are reconciled against them before every
+// write and never replace them.
+//
+// Every table carries a non-null organizationId (the project's owning
+// organization, never a guest's session organization) and projectId, and NO
+// userId: the organization is the only tenant (ADR-018). All four cascade from
+// `Project` and from `Organization` with no Restrict, so a permanent project
+// delete succeeds; references to people are SetNull.
+//
+// Vocabulary columns are TEXT typed by the unions in
+// `@repo/utils/project-overview`, with no CHECK constraint, so a value a later
+// change adds needs no migration. JSON column shapes live in
+// `src/project-overview-schema.ts`.
+//
+// Hand-written constraints (migration `*_add_project_overview_refresh`, each
+// asserted by scripts/assert-handwritten-constraints.sql) are documented on the
+// model that carries them. Prisma reads neither partial indexes nor a SET NULL
+// column list, so none of them appears below as an @@index or @@unique.
+// ============================================================================
+
+/// The project's Overview refresh settings. One row per project, created the
+/// first time someone changes the mode; no row means the default (Do Both).
+model ProjectOverviewSettings {
+  id             String  @id @default(cuid())
+  projectId      String  @unique
+  organizationId String
+  /// OverviewRefreshMode: DETERMINE_FROM_CONTEXT | RECOMMEND_TO_BE | DO_BOTH
+  refreshMode    String
+  changedById    String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  project      Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  changedBy    User?        @relation("ProjectOverviewSettingsChangedBy", fields: [changedById], references: [id], onDelete: SetNull)
+
+  @@index([organizationId])
+  @@index([changedById])
+  @@map("project_overview_settings")
+}
+
+/// One entry of an item section of the Overview. The section's legacy
+/// `Project` column is its projection; an item outlives no entry of it.
+///
+/// `@@unique([id, projectId])` is the target of the recommendation's composite
+/// `project_overview_recommendation_target_item_fkey`, so a recommendation can
+/// never name another project's item.
+model ProjectOverviewItem {
+  id                     String  @id @default(cuid())
+  projectId              String
+  organizationId         String
+  /// OverviewItemSection: goals | featureSnapshot | techStack | projectTypes
+  section                String
+  /// The entry's text, byte for byte as the column holds it; for a goal the
+  /// whole goal text.
+  label                  String  @db.Text
+  /// OverviewClassification: NONE | AS_IS | TO_BE
+  classification         String  @default("NONE")
+  /// OverviewGoalHorizon for goals (UNSPECIFIED when none was given); null in
+  /// every other section.
+  horizon                String?
+  /// OverviewItemOrigin: PERSON | RECOMMENDATION | EXISTING_FIELD
+  origin                 String
+  /// Order within the section, following the legacy column's order.
+  position               Int
+  /// Bumped by every change of label, classification or horizon. A
+  /// recommendation records the revision it was generated from.
+  revision               Int     @default(1)
+  confidence             Float?
+  rationale              String? @db.Text
+  /// OverviewEvidenceReference[] (`overviewEvidenceSchema`).
+  evidence               Json?
+  /// The recommendation whose acceptance created or last changed the item.
+  /// Provenance only: nothing reads or writes through it, so it is a plain
+  /// single-column foreign key, unlike the recommendation's target.
+  sourceRecommendationId String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  project                  Project                         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  organization             Organization                    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  sourceRecommendation     ProjectOverviewRecommendation?  @relation("ProjectOverviewItemSourceRecommendation", fields: [sourceRecommendationId], references: [id], onDelete: SetNull)
+  targetingRecommendations ProjectOverviewRecommendation[] @relation("ProjectOverviewRecommendationTargetItem") @ignore
+
+  @@unique([id, projectId])
+  @@index([projectId, section, position])
+  @@index([organizationId])
+  @@index([sourceRecommendationId])
+  @@map("project_overview_item")
+}
+
+/// One Overview refresh. The row exists from the claim; recommendations become
+/// visible only when the run completes.
+///
+/// Hand-written partial unique index `project_overview_refresh_run_one_running`
+/// on ("projectId") WHERE "status" = 'RUNNING': at most one running refresh per
+/// project. The start command also holds the project row lock, but a second
+/// starter (scheduled refresh) is planned and the lock alone would not hold.
+/// A row past `leaseExpiresAt` is expired by the next start before it claims.
+model ProjectOverviewRefreshRun {
+  id               String    @id @default(cuid())
+  projectId        String
+  organizationId   String
+  /// OverviewRefreshTrigger: MANUAL
+  trigger          String
+  /// OverviewRefreshMode the run used, snapshotted at the claim.
+  mode             String
+  /// Whether the run's mode differs from the project's stored default.
+  modeOverridden   Boolean   @default(false)
+  /// OverviewRefreshRunStatus: RUNNING | COMPLETED | FAILED
+  status           String    @default("RUNNING")
+  startedById      String?
+  /// After this, a RUNNING row is expired by the next start.
+  leaseExpiresAt   DateTime
+  /// A fixed failure code; never free text.
+  errorCode        String?
+  /// Record<OverviewSection, OverviewSectionOutcomeEntry>
+  /// (`overviewSectionOutcomesSchema`), written at completion.
+  sectionOutcomes  Json?
+  /// OverviewEvidenceKind[]: the kinds of source the run read
+  /// (`overviewSourceCategoriesSchema`).
+  sourceCategories String[]  @default([])
+  workflowId       String?
+  startedAt        DateTime  @default(now())
+  completedAt      DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  project                      Project                         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  organization                 Organization                    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  startedBy                    User?                           @relation("ProjectOverviewRefreshRunStartedBy", fields: [startedById], references: [id], onDelete: SetNull)
+  firstProducedRecommendations ProjectOverviewRecommendation[] @relation("ProjectOverviewRecommendationFirstRun")
+  lastProducedRecommendations  ProjectOverviewRecommendation[] @relation("ProjectOverviewRecommendationLastRun")
+
+  @@index([projectId, startedAt])
+  @@index([organizationId])
+  @@index([startedById])
+  @@map("project_overview_refresh_run")
+}
+
+/// A recommended change to the Overview: add, update or flag an item, or
+/// replace the Brief.
+///
+/// `targetItemId` is a PLAIN COLUMN to Prisma Client, as
+/// `PublishingTopicWorkingDraft.sourceDraftId` is and for the same reason.
+/// The real constraint is composite, so a recommendation cannot target another
+/// project's item, and removing the item nulls only the target:
+///
+///   CONSTRAINT "project_overview_recommendation_target_item_fkey"
+///   FOREIGN KEY ("targetItemId", "projectId")
+///     REFERENCES "project_overview_item" ("id", "projectId")
+///     ON DELETE SET NULL ("targetItemId") ON UPDATE CASCADE
+///
+/// The relation below declares it `@ignore`d so Prisma Migrate keeps it and
+/// Prisma Client never exposes it; `prisma validate` warns about SetNull on the
+/// required `projectId`, which the column list makes inapplicable. Its columns
+/// drop out of the client's checked inputs: write `targetItemId` with the
+/// unchecked (scalar) form. Do not edit that relation line: a changed one
+/// makes `migrate dev` recreate the constraint over both columns, and deleting
+/// an item then fails on NOT NULL `projectId`. If `migrate dev` ever proposes
+/// altering it, delete that statement. `targetLabelSnapshot` keeps what the
+/// recommendation was about after its target is gone.
+///
+/// Hand-written partial unique indexes, the database half of "an item has at
+/// most one undecided recommendation" and of identity across refreshes:
+///   - `project_overview_recommendation_pending_identity` on
+///     ("projectId", "identityKey") WHERE "status" = 'PENDING'
+///   - `project_overview_recommendation_pending_target` on ("targetItemId")
+///     WHERE "status" = 'PENDING'
+///
+/// `firstRunId` and `lastRunId` are SetNull rather than Cascade: runs go with
+/// their project anyway, and a recommendation (and the suppression its
+/// decision records) must survive any earlier pruning of runs.
+model ProjectOverviewRecommendation {
+  id                  String    @id @default(cuid())
+  projectId           String
+  organizationId      String
+  /// OverviewSection: brief | goals | featureSnapshot | techStack | projectTypes
+  section             String
+  /// OverviewRecommendationKind: ADD_ITEM | UPDATE_ITEM | FLAG_ITEM | REPLACE_BRIEF
+  kind                String
+  /// The item an update or flag is about; null for an addition, the Brief, and
+  /// once the item is removed. Plain column — see the model doc.
+  targetItemId        String?
+  /// The target's label when the recommendation was made, shown after the
+  /// target is gone.
+  targetLabelSnapshot String?   @db.Text
+  /// The target item's revision the recommendation was generated from.
+  baseRevision        Int?
+  /// Hash of the canonical `Project.description` a Brief replacement was
+  /// generated from.
+  baseDescriptionHash String?
+  /// OverviewProposedValue (`overviewProposedValueSchema`); null for a flag.
+  proposedValue       Json?
+  /// OverviewFlagDetail (`overviewFlagDetailSchema`): flag type, what is in
+  /// conflict, an optional suggested value and alternatives. Flags only.
+  flagDetail          Json?
+  rationale           String?   @db.Text
+  confidence          Float?
+  /// OverviewEvidenceReference[] (`overviewEvidenceSchema`).
+  evidence            Json?
+  /// Who the recommendation is about: section, kind and target (item id with
+  /// its revision, normalized label for an addition, description hash for the
+  /// Brief), plus a flag's type and subject. Never the proposed wording, which
+  /// varies between runs.
+  identityKey         String
+  firstRunId          String?
+  lastRunId           String?
+  /// OverviewRecommendationStatus: PENDING | DECIDED | OUTDATED | SUPERSEDED
+  status              String    @default("PENDING")
+  /// Why a recommendation was superseded or outdated.
+  statusReason        String?
+  /// OverviewDecision: ACCEPT | REJECT | KEEP | REMOVE
+  decision            String?
+  /// Whether the reviewer changed the proposed value before accepting.
+  edited              Boolean   @default(false)
+  decidedById         String?
+  decidedAt           DateTime?
+  /// OverviewDecisionActorType: PERSON
+  decisionActorType   String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  project       Project                    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  organization  Organization               @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  firstRun      ProjectOverviewRefreshRun? @relation("ProjectOverviewRecommendationFirstRun", fields: [firstRunId], references: [id], onDelete: SetNull)
+  lastRun       ProjectOverviewRefreshRun? @relation("ProjectOverviewRecommendationLastRun", fields: [lastRunId], references: [id], onDelete: SetNull)
+  decidedBy     User?                      @relation("ProjectOverviewRecommendationDecidedBy", fields: [decidedById], references: [id], onDelete: SetNull)
+  itemsFromThis ProjectOverviewItem[]      @relation("ProjectOverviewItemSourceRecommendation")
+  // Do not edit this relation; see the model doc.
+  targetItem    ProjectOverviewItem?       @relation("ProjectOverviewRecommendationTargetItem", fields: [targetItemId, projectId], references: [id, projectId], onDelete: SetNull, onUpdate: Cascade, map: "project_overview_recommendation_target_item_fkey") @ignore
+
+  @@index([projectId, status, updatedAt])
+  @@index([projectId, identityKey])
+  @@index([targetItemId])
+  @@index([organizationId])
+  @@index([firstRunId])
+  @@index([lastRunId])
+  @@index([decidedById])
+  @@map("project_overview_recommendation")
 }
 
 /// Moving a code repository's AI files into a separate instructions
@@ -14821,6 +15090,13 @@ model PrototypeRun {
   designDocumentId String?
   frameId          String?
 
+  /// The page a run makes the next version of; null for a first generation.
+  baseFrameId String?
+  /// "edit" | "rebuild" for a new version from feedback; null for a first generation.
+  mode        String?
+  /// The comments a new version is built from, snapshotted when it was requested.
+  feedback    Json?
+
   error      String? @db.Text
   workflowId String?
 
@@ -16839,27 +17115,49 @@ enum WorkflowIntegrationUsageScope {
   ORGANIZATION_SHARED
 }
 
+/// What a project remote server is: a Fabric Agents sessions bridge, or a
+/// Fabric Loop server that takes a whole coding run as one Loop item.
+enum RemoteAgentServerKind {
+  SESSIONS_BRIDGE
+  FABRIC_LOOP
+}
+
 /// A project connection to a Fabric Agents execution profile. Provider/Git
 /// credentials stay on that host; only its service HMAC secret is encrypted here.
 /// PRIVATE connections are usable only by their owner within the organization.
 /// Migration-owned CHECK restricts scope to PRIVATE/TEAM; apply:rls installs
 /// the project and connection-owner policy before non-worker access.
+///
+/// A FABRIC_LOOP server keeps no secret here (ADR-026): its API token is a
+/// `Credential` referenced by `credentialId`, and `encryptedNotifySecret` is
+/// the inbound secret its signed notifications are checked with. A
+/// migration-owned CHECK ties each kind to the columns it needs.
 model ProjectRemoteAgentServer {
-  id              String   @id @default(cuid())
-  projectId       String
-  userId          String
-  name            String
-  scope           String   @default("PRIVATE")
-  url             String
-  profileId       String
-  encryptedSecret String
-  isActive        Boolean  @default(true)
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
-  project         Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  id                    String                @id @default(cuid())
+  projectId             String
+  userId                String
+  name                  String
+  scope                 String                @default("PRIVATE")
+  kind                  RemoteAgentServerKind @default(SESSIONS_BRIDGE)
+  url                   String
+  /// The bridge's execution profile; null for a Loop server.
+  profileId             String?
+  /// The bridge's service HMAC secret; null for a Loop server.
+  encryptedSecret       String?
+  /// A Loop server's API token. No foreign key, like
+  /// `ProjectRepositoryIntegration.credentialId`: a deleted or revoked
+  /// credential is refused when resolved, and never blocks a cascade.
+  credentialId          String?
+  /// The secret a Loop server signs its notifications with (inbound).
+  encryptedNotifySecret String?
+  isActive              Boolean               @default(true)
+  createdAt             DateTime              @default(now())
+  updatedAt             DateTime              @updatedAt
+  project               Project               @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
   @@index([projectId, isActive])
   @@index([userId])
+  @@index([credentialId])
   @@map("project_remote_agent_server")
 }
 
@@ -21874,6 +22172,8 @@ enum CodingRunStatus {
   STARTING
   RUNNING
   AWAITING_REVIEW
+  /// A Fabric Loop run whose plan waits for a person's approval.
+  AWAITING_APPROVAL
   PR_OPENED
   DEMO_READY // Spike: demo + findings ready for a human to play with and accept
   COMPLETED
@@ -21936,6 +22236,8 @@ enum CodingRunExecutionChannel {
 enum CodingRunProvider {
   BACKGROUND_AGENTS
   KANBAN_LOCAL
+  /// One Fabric Loop item on a Fabric Loop server (loopCodingRunWorkflow).
+  LOOP
 }
 
 model CodingRun {

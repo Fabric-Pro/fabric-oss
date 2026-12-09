@@ -6,6 +6,14 @@ import { db } from "@repo/database/prisma/client";
 import { ApplicationFailure } from "@temporalio/activity";
 import { PROTOTYPE_FAILURE_TYPES } from "../../workflows/prototype-failure-message";
 
+/** A run that makes the next version of an existing prototype page. */
+export interface PrototypeRunIteration {
+	baseFrameId: string;
+	mode: "edit" | "rebuild";
+	/** The comments' text only: who wrote them is never sent to the model. */
+	feedback: string[];
+}
+
 export interface PrototypeRunAccess {
 	runId: string;
 	userId: string;
@@ -13,6 +21,8 @@ export interface PrototypeRunAccess {
 	projectId: string;
 	status: string;
 	idea: string | null;
+	/** Null for a first generation. */
+	iteration: PrototypeRunIteration | null;
 	story: {
 		id: string;
 		identifier: string;
@@ -20,6 +30,27 @@ export interface PrototypeRunAccess {
 		description: string | null;
 		acceptanceCriteria: string | null;
 	};
+}
+
+function iterationOf(run: {
+	baseFrameId: string | null;
+	mode: string | null;
+	feedback: unknown;
+}): PrototypeRunIteration | null {
+	if (!run.baseFrameId || (run.mode !== "edit" && run.mode !== "rebuild")) {
+		return null;
+	}
+	const items: unknown[] = Array.isArray(run.feedback) ? run.feedback : [];
+	const feedback = items.flatMap((item) =>
+		item &&
+		typeof item === "object" &&
+		"text" in item &&
+		typeof item.text === "string" &&
+		item.text.trim()
+			? [item.text.trim()]
+			: [],
+	);
+	return { baseFrameId: run.baseFrameId, mode: run.mode, feedback };
 }
 
 /**
@@ -80,6 +111,7 @@ export async function loadPrototypeRunAccess(
 		projectId: run.projectId,
 		status: run.status,
 		idea: run.idea,
+		iteration: iterationOf(run),
 		story: {
 			id: story.id,
 			identifier: story.identifier,

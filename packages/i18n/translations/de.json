@@ -1515,6 +1515,9 @@
 					"transcript_folder": {
 						"recordings_changed": "Transkription der Aufnahmen eines Transkriptordners ein- oder ausgeschaltet"
 					},
+					"overview": {
+						"refresh_mode_changed": "Aktualisierungsmodus der Projektübersicht geändert"
+					},
 					"parlume": {
 						"action_confirmed": "Parlume-Änderung bestätigt",
 						"action_dismissed": "Parlume-Änderung verworfen",
@@ -1699,6 +1702,7 @@
 						"terminated_on_exit": "Weave-Sitzung beendet",
 						"continuation_requested": "Fortsetzung der Coding-Sitzung angefordert",
 						"recovery_closed": "Wiederherstellung der Coding-Sitzung abgeschlossen",
+						"plan_decided": "Fabric-Loop-Plan beantwortet",
 						"terminated_stale": "Weave-Sitzung abgebrochen (überfällig)"
 					}
 				},
@@ -5106,7 +5110,35 @@
 				"started": "Der Prototyp wird erstellt. Sie können weiterarbeiten; er öffnet sich, sobald er fertig ist.",
 				"startFailed": "Der Prototyp konnte nicht gestartet werden: {error}",
 				"succeeded": "Ihr Prototyp ist fertig.",
-				"failed": "Der Prototyp konnte nicht erstellt werden."
+				"failed": "Der Prototyp konnte nicht erstellt werden.",
+				"iterate": {
+					"button": "Neue Version aus Feedback",
+					"dialogTitle": "Neue Version aus Feedback",
+					"dialogDescription": "Fabric erstellt die nächste Version dieser Seite aus den ausgewählten Kommentaren. Die Seite behält ihren Link, ihre Freigaben und Kommentare, und die aktuelle Version bleibt im Verlauf.",
+					"commentsLabel": "Zu berücksichtigende Kommentare",
+					"commentsLoading": "Kommentare werden geladen…",
+					"commentsFailed": "Die Kommentare konnten nicht geladen werden. Sie können trotzdem eine Notiz schreiben.",
+					"noComments": "Diese Seite hat noch keine Kommentare. Schreiben Sie eine Notiz, was geändert werden soll.",
+					"earlier": "früher",
+					"limitReached": "Bis zu {max} Kommentare pro Version.",
+					"noteLabel": "Notiz (optional)",
+					"notePlaceholder": "Was soll noch geändert werden?",
+					"modeLabel": "Wie die neue Version entsteht",
+					"mode": {
+						"edit": "Diese Version bearbeiten",
+						"rebuild": "Aus dem Feature neu erstellen"
+					},
+					"modeHint": {
+						"edit": "Nur ändern, was die Kommentare und die Notiz verlangen, und den Rest der Seite beibehalten.",
+						"rebuild": "Die Seite aus dem Feature neu erstellen, mit den Kommentaren und der Notiz als zusätzliche Vorgabe."
+					},
+					"submit": "Neue Version erstellen",
+					"started": "Eine neue Version wird erstellt. Die aktuelle Version bleibt hier, bis sie fertig ist.",
+					"startFailed": "Die neue Version konnte nicht gestartet werden: {error}",
+					"generating": "Neue Version aus {count, plural, one {# Kommentar} other {# Kommentaren}} wird erstellt…",
+					"generatingFromNote": "Neue Version aus Ihrer Notiz wird erstellt…",
+					"succeeded": "Die neue Version ist fertig."
+				}
 			}
 		},
 		"testCases": {

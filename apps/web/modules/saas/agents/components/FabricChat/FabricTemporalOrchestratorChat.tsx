@@ -148,6 +148,7 @@ import {
 } from "../../lib/clarification-turns";
 import { readPersistedModel } from "../../lib/direct-chat-history";
 import { getSelectedOrchestratorToolIds } from "../../lib/orchestrator-conversation-tools";
+import { refreshAfterAgentWrites } from "../../lib/refresh-after-agent-writes";
 import {
 	budgetStopToShow,
 	parseTurnBudgetStop,
@@ -2220,6 +2221,8 @@ export function FabricTemporalOrchestratorChat({
 				responseMessage,
 				toolCalls,
 			);
+			// The page underneath shows what the agent just changed.
+			refreshAfterAgentWrites(queryClient, toolCalls);
 		}
 	}, [
 		isComplete,
@@ -2232,6 +2235,7 @@ export function FabricTemporalOrchestratorChat({
 		state.answeredClarifications,
 		messages,
 		persistConversation,
+		queryClient,
 	]);
 
 	// A turn still running when the conversation was opened becomes the live

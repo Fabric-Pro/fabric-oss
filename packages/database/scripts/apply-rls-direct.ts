@@ -741,6 +741,28 @@ async function applyRLS() {
 				name: "project_document_visual_spec",
 				policy: "project_member_or_tenant_consistent",
 			},
+			// Overview refresh (Fizzy #2188). Organization-tenanted project rows
+			// with no userId, the Glossy tables' class: accepted project
+			// members (guests from another organization included) read them,
+			// and a write must carry its project's organizationId. Undecided
+			// recommendations are for deciders only, which stays an application
+			// decision (PROJECT_UPDATE).
+			{
+				name: "project_overview_settings",
+				policy: "project_member_or_tenant_consistent",
+			},
+			{
+				name: "project_overview_item",
+				policy: "project_member_or_tenant_consistent",
+			},
+			{
+				name: "project_overview_refresh_run",
+				policy: "project_member_or_tenant_consistent",
+			},
+			{
+				name: "project_overview_recommendation",
+				policy: "project_member_or_tenant_consistent",
+			},
 			// The preparer's Brand kit: written by the organization only, read
 			// also by guests of any of its projects, who see it on the editions
 			// they are invited to.

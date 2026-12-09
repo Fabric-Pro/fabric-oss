@@ -496,6 +496,30 @@ export const ProjectImportRunScalarFieldEnumSchema = z.enum(['id', 'projectId', 
 
 export type ProjectImportRunScalarFieldEnum = z.infer<typeof ProjectImportRunScalarFieldEnumSchema>;
 
+// File: ProjectOverviewSettingsScalarFieldEnum.schema.ts
+
+export const ProjectOverviewSettingsScalarFieldEnumSchema = z.enum(['id', 'projectId', 'organizationId', 'refreshMode', 'changedById', 'createdAt', 'updatedAt'])
+
+export type ProjectOverviewSettingsScalarFieldEnum = z.infer<typeof ProjectOverviewSettingsScalarFieldEnumSchema>;
+
+// File: ProjectOverviewItemScalarFieldEnum.schema.ts
+
+export const ProjectOverviewItemScalarFieldEnumSchema = z.enum(['id', 'projectId', 'organizationId', 'section', 'label', 'classification', 'horizon', 'origin', 'position', 'revision', 'confidence', 'rationale', 'evidence', 'sourceRecommendationId', 'createdAt', 'updatedAt'])
+
+export type ProjectOverviewItemScalarFieldEnum = z.infer<typeof ProjectOverviewItemScalarFieldEnumSchema>;
+
+// File: ProjectOverviewRefreshRunScalarFieldEnum.schema.ts
+
+export const ProjectOverviewRefreshRunScalarFieldEnumSchema = z.enum(['id', 'projectId', 'organizationId', 'trigger', 'mode', 'modeOverridden', 'status', 'startedById', 'leaseExpiresAt', 'errorCode', 'sectionOutcomes', 'sourceCategories', 'workflowId', 'startedAt', 'completedAt', 'createdAt', 'updatedAt'])
+
+export type ProjectOverviewRefreshRunScalarFieldEnum = z.infer<typeof ProjectOverviewRefreshRunScalarFieldEnumSchema>;
+
+// File: ProjectOverviewRecommendationScalarFieldEnum.schema.ts
+
+export const ProjectOverviewRecommendationScalarFieldEnumSchema = z.enum(['id', 'projectId', 'organizationId', 'section', 'kind', 'targetItemId', 'targetLabelSnapshot', 'baseRevision', 'baseDescriptionHash', 'proposedValue', 'flagDetail', 'rationale', 'confidence', 'evidence', 'identityKey', 'firstRunId', 'lastRunId', 'status', 'statusReason', 'decision', 'edited', 'decidedById', 'decidedAt', 'decisionActorType', 'createdAt', 'updatedAt'])
+
+export type ProjectOverviewRecommendationScalarFieldEnum = z.infer<typeof ProjectOverviewRecommendationScalarFieldEnumSchema>;
+
 // File: InstructionConsolidationScalarFieldEnum.schema.ts
 
 export const InstructionConsolidationScalarFieldEnumSchema = z.enum(['id', 'projectId', 'status', 'step', 'sourceIntegrationId', 'targetIntegrationId', 'targetRepositoryUrl', 'sourceCommitSha', 'copiedCommitSha', 'cleanupPullRequestUrl', 'cleanupPullRequestId', 'cleanupHeadSha', 'cleanupMergedAt', 'files', 'fileCount', 'keptPaths', 'error', 'mode', 'syncStatus', 'syncCount', 'lastSyncedSourceSha', 'lastSyncedCommitSha', 'lastSyncedAt', 'lastSyncChanged', 'lastSyncDeleted', 'syncError', 'userId', 'organizationId', 'createdAt', 'updatedAt'])
@@ -1560,7 +1584,7 @@ export type TestCaseDraftJobScalarFieldEnum = z.infer<typeof TestCaseDraftJobSca
 
 // File: PrototypeRunScalarFieldEnum.schema.ts
 
-export const PrototypeRunScalarFieldEnumSchema = z.enum(['id', 'organizationId', 'userId', 'projectId', 'storyId', 'status', 'idea', 'styleSource', 'styleReason', 'defaultedFields', 'designDocumentId', 'frameId', 'error', 'workflowId', 'startedAt', 'completedAt', 'createdAt', 'updatedAt'])
+export const PrototypeRunScalarFieldEnumSchema = z.enum(['id', 'organizationId', 'userId', 'projectId', 'storyId', 'status', 'idea', 'styleSource', 'styleReason', 'defaultedFields', 'designDocumentId', 'frameId', 'baseFrameId', 'mode', 'feedback', 'error', 'workflowId', 'startedAt', 'completedAt', 'createdAt', 'updatedAt'])
 
 export type PrototypeRunScalarFieldEnum = z.infer<typeof PrototypeRunScalarFieldEnumSchema>;
 
@@ -1824,7 +1848,7 @@ export type WorkflowExecutionLogScalarFieldEnum = z.infer<typeof WorkflowExecuti
 
 // File: ProjectRemoteAgentServerScalarFieldEnum.schema.ts
 
-export const ProjectRemoteAgentServerScalarFieldEnumSchema = z.enum(['id', 'projectId', 'userId', 'name', 'scope', 'url', 'profileId', 'encryptedSecret', 'isActive', 'createdAt', 'updatedAt'])
+export const ProjectRemoteAgentServerScalarFieldEnumSchema = z.enum(['id', 'projectId', 'userId', 'name', 'scope', 'kind', 'url', 'profileId', 'encryptedSecret', 'credentialId', 'encryptedNotifySecret', 'isActive', 'createdAt', 'updatedAt'])
 
 export type ProjectRemoteAgentServerScalarFieldEnum = z.infer<typeof ProjectRemoteAgentServerScalarFieldEnumSchema>;
 
@@ -2832,7 +2856,7 @@ export type CodingRunExecutionChannel = z.infer<typeof CodingRunExecutionChannel
 
 // File: CodingRunProvider.schema.ts
 
-export const CodingRunProviderSchema = z.enum(['BACKGROUND_AGENTS', 'KANBAN_LOCAL'])
+export const CodingRunProviderSchema = z.enum(['BACKGROUND_AGENTS', 'KANBAN_LOCAL', 'LOOP'])
 
 export type CodingRunProvider = z.infer<typeof CodingRunProviderSchema>;
 
@@ -4024,6 +4048,12 @@ export const WorkflowNodeStatusSchema = z.enum(['PENDING', 'RUNNING', 'COMPLETED
 
 export type WorkflowNodeStatus = z.infer<typeof WorkflowNodeStatusSchema>;
 
+// File: RemoteAgentServerKind.schema.ts
+
+export const RemoteAgentServerKindSchema = z.enum(['SESSIONS_BRIDGE', 'FABRIC_LOOP'])
+
+export type RemoteAgentServerKind = z.infer<typeof RemoteAgentServerKindSchema>;
+
 // File: WorkflowIntegrationProvider.schema.ts
 
 export const WorkflowIntegrationProviderSchema = z.enum(['AI_GATEWAY', 'ASANA', 'ATTIO', 'BITBUCKET', 'BLOB', 'CANVA', 'CLERK', 'CLICKUP', 'CONFLUENCE', 'CUSTOM_WEBHOOK', 'DATABASE', 'DATABRICKS_PLATFORM', 'DATABRICKS_SQL', 'DATABRICKS_VECTOR_SEARCH', 'DROPBOX', 'FAL', 'FIRECRAWL', 'FRESHSERVICE', 'FRONT', 'GITHUB', 'GITLAB', 'GMAIL', 'GOOGLE_DRIVE', 'HUBSPOT', 'INTERCOM', 'JIRA', 'LINEAR', 'MCP', 'MICROSOFT_GRAPH', 'NHTSA_VPIC', 'NOTION', 'PERPLEXITY', 'RESEND', 'SALESFORCE', 'SLACK', 'STRIPE', 'SUPERAGENT', 'TELEGRAM', 'WEBFLOW', 'ZENDESK'])
@@ -4440,7 +4470,7 @@ export type KanbanQueueStatus = z.infer<typeof KanbanQueueStatusSchema>;
 
 // File: CodingRunStatus.schema.ts
 
-export const CodingRunStatusSchema = z.enum(['QUEUED', 'STARTING', 'RUNNING', 'AWAITING_REVIEW', 'PR_OPENED', 'DEMO_READY', 'COMPLETED', 'FAILED', 'CANCELLED', 'TERMINATED_STALE'])
+export const CodingRunStatusSchema = z.enum(['QUEUED', 'STARTING', 'RUNNING', 'AWAITING_REVIEW', 'AWAITING_APPROVAL', 'PR_OPENED', 'DEMO_READY', 'COMPLETED', 'FAILED', 'CANCELLED', 'TERMINATED_STALE'])
 
 export type CodingRunStatus = z.infer<typeof CodingRunStatusSchema>;
 
@@ -6581,6 +6611,104 @@ export const ProjectImportRunSchema = z.object({
 });
 
 export type ProjectImportRunType = z.infer<typeof ProjectImportRunSchema>;
+
+
+// File: ProjectOverviewSettings.schema.ts
+
+export const ProjectOverviewSettingsSchema = z.object({
+  id: z.string(),
+  projectId: z.string(),
+  organizationId: z.string(),
+  refreshMode: z.string(),
+  changedById: z.string().nullish(),
+  createdAt: z.date(),
+  updatedAt: z.date(),
+});
+
+export type ProjectOverviewSettingsType = z.infer<typeof ProjectOverviewSettingsSchema>;
+
+
+// File: ProjectOverviewItem.schema.ts
+
+export const ProjectOverviewItemSchema = z.object({
+  id: z.string(),
+  projectId: z.string(),
+  organizationId: z.string(),
+  section: z.string(),
+  label: z.string(),
+  classification: z.string().default("NONE"),
+  horizon: z.string().nullish(),
+  origin: z.string(),
+  position: z.number().int(),
+  revision: z.number().int().default(1),
+  confidence: z.number().nullish(),
+  rationale: z.string().nullish(),
+  evidence: z.unknown().refine((val) => { const getDepth = (obj: unknown, depth: number = 0): number => { if (depth > 10) return depth; if (obj === null || typeof obj !== 'object') return depth; const values = Object.values(obj as Record<string, unknown>); if (values.length === 0) return depth; return Math.max(...values.map(v => getDepth(v, depth + 1))); }; return getDepth(val) <= 10; }, "JSON nesting depth exceeds maximum of 10").nullish(),
+  sourceRecommendationId: z.string().nullish(),
+  createdAt: z.date(),
+  updatedAt: z.date(),
+});
+
+export type ProjectOverviewItemType = z.infer<typeof ProjectOverviewItemSchema>;
+
+
+// File: ProjectOverviewRefreshRun.schema.ts
+
+export const ProjectOverviewRefreshRunSchema = z.object({
+  id: z.string(),
+  projectId: z.string(),
+  organizationId: z.string(),
+  trigger: z.string(),
+  mode: z.string(),
+  modeOverridden: z.boolean(),
+  status: z.string().default("RUNNING"),
+  startedById: z.string().nullish(),
+  leaseExpiresAt: z.date(),
+  errorCode: z.string().nullish(),
+  sectionOutcomes: z.unknown().refine((val) => { const getDepth = (obj: unknown, depth: number = 0): number => { if (depth > 10) return depth; if (obj === null || typeof obj !== 'object') return depth; const values = Object.values(obj as Record<string, unknown>); if (values.length === 0) return depth; return Math.max(...values.map(v => getDepth(v, depth + 1))); }; return getDepth(val) <= 10; }, "JSON nesting depth exceeds maximum of 10").nullish(),
+  sourceCategories: z.array(z.string()),
+  workflowId: z.string().nullish(),
+  startedAt: z.date(),
+  completedAt: z.date().nullish(),
+  createdAt: z.date(),
+  updatedAt: z.date(),
+});
+
+export type ProjectOverviewRefreshRunType = z.infer<typeof ProjectOverviewRefreshRunSchema>;
+
+
+// File: ProjectOverviewRecommendation.schema.ts
+
+export const ProjectOverviewRecommendationSchema = z.object({
+  id: z.string(),
+  projectId: z.string(),
+  organizationId: z.string(),
+  section: z.string(),
+  kind: z.string(),
+  targetItemId: z.string().nullish(),
+  targetLabelSnapshot: z.string().nullish(),
+  baseRevision: z.number().int().nullish(),
+  baseDescriptionHash: z.string().nullish(),
+  proposedValue: z.unknown().refine((val) => { const getDepth = (obj: unknown, depth: number = 0): number => { if (depth > 10) return depth; if (obj === null || typeof obj !== 'object') return depth; const values = Object.values(obj as Record<string, unknown>); if (values.length === 0) return depth; return Math.max(...values.map(v => getDepth(v, depth + 1))); }; return getDepth(val) <= 10; }, "JSON nesting depth exceeds maximum of 10").nullish(),
+  flagDetail: z.unknown().refine((val) => { const getDepth = (obj: unknown, depth: number = 0): number => { if (depth > 10) return depth; if (obj === null || typeof obj !== 'object') return depth; const values = Object.values(obj as Record<string, unknown>); if (values.length === 0) return depth; return Math.max(...values.map(v => getDepth(v, depth + 1))); }; return getDepth(val) <= 10; }, "JSON nesting depth exceeds maximum of 10").nullish(),
+  rationale: z.string().nullish(),
+  confidence: z.number().nullish(),
+  evidence: z.unknown().refine((val) => { const getDepth = (obj: unknown, depth: number = 0): number => { if (depth > 10) return depth; if (obj === null || typeof obj !== 'object') return depth; const values = Object.values(obj as Record<string, unknown>); if (values.length === 0) return depth; return Math.max(...values.map(v => getDepth(v, depth + 1))); }; return getDepth(val) <= 10; }, "JSON nesting depth exceeds maximum of 10").nullish(),
+  identityKey: z.string(),
+  firstRunId: z.string().nullish(),
+  lastRunId: z.string().nullish(),
+  status: z.string().default("PENDING"),
+  statusReason: z.string().nullish(),
+  decision: z.string().nullish(),
+  edited: z.boolean(),
+  decidedById: z.string().nullish(),
+  decidedAt: z.date().nullish(),
+  decisionActorType: z.string().nullish(),
+  createdAt: z.date(),
+  updatedAt: z.date(),
+});
+
+export type ProjectOverviewRecommendationType = z.infer<typeof ProjectOverviewRecommendationSchema>;
 
 
 // File: InstructionConsolidation.schema.ts
@@ -10924,6 +11052,9 @@ export const PrototypeRunSchema = z.object({
   defaultedFields: z.unknown().refine((val) => { const getDepth = (obj: unknown, depth: number = 0): number => { if (depth > 10) return depth; if (obj === null || typeof obj !== 'object') return depth; const values = Object.values(obj as Record<string, unknown>); if (values.length === 0) return depth; return Math.max(...values.map(v => getDepth(v, depth + 1))); }; return getDepth(val) <= 10; }, "JSON nesting depth exceeds maximum of 10").nullish(),
   designDocumentId: z.string().nullish(),
   frameId: z.string().nullish(),
+  baseFrameId: z.string().nullish(),
+  mode: z.string().nullish(),
+  feedback: z.unknown().refine((val) => { const getDepth = (obj: unknown, depth: number = 0): number => { if (depth > 10) return depth; if (obj === null || typeof obj !== 'object') return depth; const values = Object.values(obj as Record<string, unknown>); if (values.length === 0) return depth; return Math.max(...values.map(v => getDepth(v, depth + 1))); }; return getDepth(val) <= 10; }, "JSON nesting depth exceeds maximum of 10").nullish(),
   error: z.string().nullish(),
   workflowId: z.string().nullish(),
   startedAt: z.date(),
@@ -11885,9 +12016,12 @@ export const ProjectRemoteAgentServerSchema = z.object({
   userId: z.string(),
   name: z.string(),
   scope: z.string().default("PRIVATE"),
+  kind: RemoteAgentServerKindSchema.default("SESSIONS_BRIDGE"),
   url: z.string(),
-  profileId: z.string(),
-  encryptedSecret: z.string(),
+  profileId: z.string().nullish(),
+  encryptedSecret: z.string().nullish(),
+  credentialId: z.string().nullish(),
+  encryptedNotifySecret: z.string().nullish(),
   isActive: z.boolean().default(true),
   createdAt: z.date(),
   updatedAt: z.date(),

@@ -29,6 +29,11 @@ import {
 import { useTranslations } from "next-intl";
 import { useEffect, useId, useState } from "react";
 import { toast } from "sonner";
+import {
+	type LoopNotifySetup,
+	LoopNotifySetupNotice,
+	LoopServerConnectForm,
+} from "./LoopServerConnectForm";
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const LOOPBACK_PRESET_URLS = new Set([
@@ -108,6 +113,7 @@ export interface RemoteAgentServerOption {
 	scope: string;
 	url: string;
 	ownedByCaller: boolean;
+	kind?: "SESSIONS_BRIDGE" | "FABRIC_LOOP";
 }
 
 export function RemoteAgentServerPicker({
@@ -116,6 +122,8 @@ export function RemoteAgentServerPicker({
 	servers,
 	canShare,
 	hasDefaultServer = false,
+	bridgeEnabled = true,
+	loopEnabled = false,
 	value,
 	onChange,
 }: {
@@ -124,9 +132,16 @@ export function RemoteAgentServerPicker({
 	servers: RemoteAgentServerOption[];
 	canShare: boolean;
 	hasDefaultServer?: boolean;
+	/** Offer to connect execution-bridge servers. */
+	bridgeEnabled?: boolean;
+	/** Offer to connect Fabric Loop servers. */
+	loopEnabled?: boolean;
 	value: string;
 	onChange: (id: string) => void;
 }) {
+	const [notifySetup, setNotifySetup] = useState<LoopNotifySetup | null>(
+		null,
+	);
 	const t = useTranslations("projects.remoteAgents");
 	const id = useId();
 	const queryClient = useQueryClient();
@@ -186,6 +201,15 @@ export function RemoteAgentServerPicker({
 			});
 			onChange(server.id);
 		},
+	});
+	const rotateNotify = useMutation({
+		mutationFn: () =>
+			orpcClient.codingRuns.remoteServers.rotateNotifySecret({
+				projectId,
+				organizationId,
+				id: value,
+			}),
+		onSuccess: (result) => setNotifySetup(result.notify),
 	});
 	const disconnect = useMutation({
 		mutationFn: () =>
@@ -387,9 +411,13 @@ export function RemoteAgentServerPicker({
 										variant="outline"
 										className="shrink-0 rounded-full px-1.5 py-0 text-[10px]"
 									>
-										{isTeam
-											? "Organization Remote Server"
-											: "Personal Remote Server"}
+										{server.kind === "FABRIC_LOOP"
+											? isTeam
+												? "Organization Fabric Loop"
+												: "Personal Fabric Loop"
+											: isTeam
+												? "Organization Remote Server"
+												: "Personal Remote Server"}
 									</Badge>
 								</div>
 							</button>
@@ -451,6 +479,22 @@ export function RemoteAgentServerPicker({
 							</a>
 						</Button>
 					)}
+					{selected?.kind === "FABRIC_LOOP" &&
+						(selected.scope === "PRIVATE"
+							? selected.ownedByCaller
+							: canShare) && (
+							<Button
+								type="button"
+								variant="ghost"
+								size="sm"
+								className="h-7 gap-1 px-2.5 text-xs text-muted-foreground"
+								loading={rotateNotify.isPending}
+								onClick={() => rotateNotify.mutate()}
+							>
+								<KeyRoundIcon className="size-3" />
+								New notification secret
+							</Button>
+						)}
 					{selected &&
 						(selected.scope === "PRIVATE"
 							? selected.ownedByCaller
@@ -462,6 +506,11 @@ export function RemoteAgentServerPicker({
 								className="h-7 gap-1 px-2.5 text-xs text-muted-foreground hover:text-destructive"
 								loading={disconnect.isPending}
 								onClick={() => disconnect.mutate()}
+								title={
+									selected.kind === "FABRIC_LOOP"
+										? "Stops new runs and answers. Runs already going still read and cancel their items; the token stays in Credential Manager until you remove it there."
+										: undefined
+								}
 							>
 								<Trash2Icon className="size-3" />
 								{t("disconnect")}
@@ -470,249 +519,292 @@ export function RemoteAgentServerPicker({
 				</div>
 			</div>
 
-			<details
-				open={servers.length === 0}
-				className="group rounded-md border border-dashed border-border/80 bg-muted/15 px-3 py-2"
-			>
-				<summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 text-xs font-medium text-foreground">
-					<span className="inline-flex items-center gap-1.5 underline underline-offset-4">
-						<PlusCircleIcon className="size-3.5 text-primary" />
-						{t("connect")}
-					</span>
-					<span className="text-[11px] text-muted-foreground">
-						Personal Remote Server (:9100) or Organization Remote
-						Server
-					</span>
-				</summary>
-				<div className="mt-3 space-y-3 border-t border-border/60 pt-3">
-					<p className="text-xs leading-5 text-muted-foreground">
-						{t("connectionHelp")}
-					</p>
-					<ol className="list-decimal space-y-1 rounded-md border border-border/60 bg-background/80 p-2.5 pl-6 text-[11px] leading-5 text-muted-foreground">
-						<li>
-							Start your{" "}
-							<code className="font-mono text-foreground">
-								fabric-agent-server
-							</code>{" "}
-							or open <strong>Fabric Agents Desktop</strong> and
-							enable <strong>Execution Bridge</strong> in
-							Settings.
-						</li>
-						<li>
-							Copy the endpoint URL (e.g.{" "}
-							<code className="font-mono text-foreground">
-								{personalPresetUrl}
-							</code>{" "}
-							for a Personal Fabric Agents Remote Server or{" "}
-							<code className="font-mono text-foreground">
-								https://agents.example.com
-							</code>{" "}
-							for a personal tunnel or Organization Fabric Agents
-							Remote Server) and the 32+ character shared secret.
-						</li>
-						<li>
-							Verify and connect below so this project can
-							dispatch coding runs directly using your
-							subscription tokens.
-						</li>
-					</ol>
+			{notifySetup && (
+				<LoopNotifySetupNotice
+					setup={notifySetup}
+					onDone={() => setNotifySetup(null)}
+				/>
+			)}
 
-					<div className="flex flex-wrap items-center gap-2">
-						<span className="text-[11px] font-medium text-muted-foreground">
-							Quick presets:
+			{loopEnabled && (
+				<LoopServerConnectForm
+					projectId={projectId}
+					organizationId={organizationId}
+					canShare={canShare}
+					onConnected={onChange}
+					defaultOpen={!bridgeEnabled && servers.length === 0}
+				/>
+			)}
+
+			{bridgeEnabled && (
+				<details
+					open={servers.length === 0}
+					className="group rounded-md border border-dashed border-border/80 bg-muted/15 px-3 py-2"
+				>
+					<summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 text-xs font-medium text-foreground">
+						<span className="inline-flex items-center gap-1.5 underline underline-offset-4">
+							<PlusCircleIcon className="size-3.5 text-primary" />
+							{t("connect")}
 						</span>
-						<Button
-							type="button"
-							variant="outline"
-							size="sm"
-							className="h-7 gap-1.5 px-2.5 text-xs"
-							onClick={applyLocalPreset}
-						>
-							<LaptopIcon className="size-3 text-primary" />
-							Personal Fabric Agents Remote Server (
-							{personalPresetHostPort})
-						</Button>
-						<Button
-							type="button"
-							variant="outline"
-							size="sm"
-							className="h-7 gap-1.5 px-2.5 text-xs"
-							onClick={applyTeamPreset}
-						>
-							<Building2Icon className="size-3 text-primary" />
-							Organization Fabric Agents Remote Server
-						</Button>
-					</div>
+						<span className="text-[11px] text-muted-foreground">
+							Personal Remote Server (:9100) or Organization
+							Remote Server
+						</span>
+					</summary>
+					<div className="mt-3 space-y-3 border-t border-border/60 pt-3">
+						<p className="text-xs leading-5 text-muted-foreground">
+							{t("connectionHelp")}
+						</p>
+						<ol className="list-decimal space-y-1 rounded-md border border-border/60 bg-background/80 p-2.5 pl-6 text-[11px] leading-5 text-muted-foreground">
+							<li>
+								Start your{" "}
+								<code className="font-mono text-foreground">
+									fabric-agent-server
+								</code>{" "}
+								or open <strong>Fabric Agents Desktop</strong>{" "}
+								and enable <strong>Execution Bridge</strong> in
+								Settings.
+							</li>
+							<li>
+								Copy the endpoint URL (e.g.{" "}
+								<code className="font-mono text-foreground">
+									{personalPresetUrl}
+								</code>{" "}
+								for a Personal Fabric Agents Remote Server or{" "}
+								<code className="font-mono text-foreground">
+									https://agents.example.com
+								</code>{" "}
+								for a personal tunnel or Organization Fabric
+								Agents Remote Server) and the 32+ character
+								shared secret.
+							</li>
+							<li>
+								Verify and connect below so this project can
+								dispatch coding runs directly using your
+								subscription tokens.
+							</li>
+						</ol>
 
-					<div className="grid gap-3 sm:grid-cols-2">
-						<div className="space-y-1.5">
-							<Label htmlFor={`${id}-name`} className="text-xs">
-								{t("name")}
-							</Label>
-							<Input
-								id={`${id}-name`}
-								value={name}
-								placeholder="e.g. My MacBook Pro or Team GPU Node"
-								onChange={(event) =>
-									setName(event.target.value)
-								}
-								maxLength={80}
-							/>
-						</div>
-						<div className="space-y-1.5">
-							<Label htmlFor={`${id}-url`} className="text-xs">
-								{t("url")}
-							</Label>
-							<Input
-								id={`${id}-url`}
-								type="url"
-								placeholder="https://agents.example.com"
-								value={url}
-								onChange={(event) => setUrl(event.target.value)}
-							/>
-							{suggestedLoopbackUrl && (
-								<div
-									data-testid="loopback-host-mismatch-hint"
-									className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/40 px-2.5 py-1.5 text-xs text-muted-foreground"
-								>
-									<span>
-										Match this tab&apos;s loopback hostname
-										so embedded Server Web UI sessions keep
-										their{" "}
-										<code className="font-mono text-foreground">
-											SameSite=Strict
-										</code>{" "}
-										sign-in cookie.
-									</span>
-									<Button
-										type="button"
-										variant="outline"
-										size="sm"
-										className="h-6 px-2 text-xs"
-										onClick={() =>
-											setUrl(suggestedLoopbackUrl)
-										}
-									>
-										Use {suggestedLoopbackUrl}
-									</Button>
-								</div>
-							)}
-						</div>
-					</div>
-					<div className="grid gap-3 sm:grid-cols-2">
-						<div className="space-y-1.5">
-							<div className="flex items-center justify-between gap-2">
-								<Label
-									htmlFor={`${id}-secret`}
-									className="text-xs"
-								>
-									{t("secret")}
-								</Label>
-								<button
-									type="button"
-									onClick={populateGeneratedSecret}
-									className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline"
-								>
-									<KeyRoundIcon className="size-3" />
-									Generate token
-								</button>
-							</div>
-							<Input
-								id={`${id}-secret`}
-								type="password"
-								autoComplete="new-password"
-								placeholder="32+ character execution service secret"
-								value={secret}
-								onChange={(event) =>
-									setSecret(event.target.value)
-								}
-							/>
-						</div>
-						<div className="space-y-1.5">
-							<Label htmlFor={`${id}-scope`} className="text-xs">
-								{t("visibility")}
-							</Label>
-							<select
-								id={`${id}-scope`}
-								className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
-								value={scope}
-								onChange={(event) =>
-									setScope(
-										event.target.value as
-											| "PRIVATE"
-											| "TEAM",
-									)
-								}
-							>
-								<option value="PRIVATE">{t("mine")}</option>
-								{canShare && (
-									<option value="TEAM">{t("team")}</option>
-								)}
-							</select>
-						</div>
-					</div>
-
-					{/* 1-Click Copyable Bootstrap Command */}
-					<div className="space-y-1.5 rounded-md border border-primary/20 bg-primary/[0.03] p-2.5">
-						<div className="flex flex-wrap items-center justify-between gap-2">
-							<span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-foreground">
-								<TerminalIcon className="size-3.5 text-primary" />
-								{scope === "TEAM"
-									? "1-Line Organization Server Setup (uses team pooled seats / org subscription plan)"
-									: "1-Line Personal Server Setup (uses your local subscription CLIs)"}
+						<div className="flex flex-wrap items-center gap-2">
+							<span className="text-[11px] font-medium text-muted-foreground">
+								Quick presets:
 							</span>
 							<Button
 								type="button"
 								variant="outline"
 								size="sm"
-								className="h-6 gap-1 px-2 text-[11px]"
-								onClick={async () => {
-									const tokenToUse =
-										secret.length >= 32
-											? secret
-											: populateGeneratedSecret();
-									if (!tokenToUse) {
-										return;
-									}
-									try {
-										const cmd =
-											scope === "TEAM"
-												? `docker run -d --name fabric-agents-server -p 9100:9100 -e FABRIC_SERVER_TOKEN="${tokenToUse}" ghcr.io/fabric-pro/fabric-agent-server:latest`
-												: `FABRIC_SERVER_TOKEN="${tokenToUse}" npx -y @fabricorg/agent-server --port 9100`;
-										await navigator.clipboard.writeText(
-											cmd,
-										);
-										toast.success(
-											"Copied server startup command with generated secret token",
-										);
-									} catch {
-										toast.error("Failed to copy command");
-									}
-								}}
+								className="h-7 gap-1.5 px-2.5 text-xs"
+								onClick={applyLocalPreset}
 							>
-								<CopyIcon className="size-3" />
-								Copy setup command
+								<LaptopIcon className="size-3 text-primary" />
+								Personal Fabric Agents Remote Server (
+								{personalPresetHostPort})
+							</Button>
+							<Button
+								type="button"
+								variant="outline"
+								size="sm"
+								className="h-7 gap-1.5 px-2.5 text-xs"
+								onClick={applyTeamPreset}
+							>
+								<Building2Icon className="size-3 text-primary" />
+								Organization Fabric Agents Remote Server
 							</Button>
 						</div>
-						<code className="block break-all rounded border border-border/60 bg-background px-2 py-1.5 font-mono text-[11px] text-foreground">
-							{setupCommand}
-						</code>
-					</div>
 
-					<Button
-						type="button"
-						size="sm"
-						disabled={!name.trim() || !url || secret.length < 32}
-						loading={connect.isPending}
-						onClick={() => connect.mutate()}
-					>
-						{t("verify")}
-					</Button>
-				</div>
-			</details>
-			{(connect.error || disconnect.error) && (
+						<div className="grid gap-3 sm:grid-cols-2">
+							<div className="space-y-1.5">
+								<Label
+									htmlFor={`${id}-name`}
+									className="text-xs"
+								>
+									{t("name")}
+								</Label>
+								<Input
+									id={`${id}-name`}
+									value={name}
+									placeholder="e.g. My MacBook Pro or Team GPU Node"
+									onChange={(event) =>
+										setName(event.target.value)
+									}
+									maxLength={80}
+								/>
+							</div>
+							<div className="space-y-1.5">
+								<Label
+									htmlFor={`${id}-url`}
+									className="text-xs"
+								>
+									{t("url")}
+								</Label>
+								<Input
+									id={`${id}-url`}
+									type="url"
+									placeholder="https://agents.example.com"
+									value={url}
+									onChange={(event) =>
+										setUrl(event.target.value)
+									}
+								/>
+								{suggestedLoopbackUrl && (
+									<div
+										data-testid="loopback-host-mismatch-hint"
+										className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/40 px-2.5 py-1.5 text-xs text-muted-foreground"
+									>
+										<span>
+											Match this tab&apos;s loopback
+											hostname so embedded Server Web UI
+											sessions keep their{" "}
+											<code className="font-mono text-foreground">
+												SameSite=Strict
+											</code>{" "}
+											sign-in cookie.
+										</span>
+										<Button
+											type="button"
+											variant="outline"
+											size="sm"
+											className="h-6 px-2 text-xs"
+											onClick={() =>
+												setUrl(suggestedLoopbackUrl)
+											}
+										>
+											Use {suggestedLoopbackUrl}
+										</Button>
+									</div>
+								)}
+							</div>
+						</div>
+						<div className="grid gap-3 sm:grid-cols-2">
+							<div className="space-y-1.5">
+								<div className="flex items-center justify-between gap-2">
+									<Label
+										htmlFor={`${id}-secret`}
+										className="text-xs"
+									>
+										{t("secret")}
+									</Label>
+									<button
+										type="button"
+										onClick={populateGeneratedSecret}
+										className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline"
+									>
+										<KeyRoundIcon className="size-3" />
+										Generate token
+									</button>
+								</div>
+								<Input
+									id={`${id}-secret`}
+									type="password"
+									autoComplete="new-password"
+									placeholder="32+ character execution service secret"
+									value={secret}
+									onChange={(event) =>
+										setSecret(event.target.value)
+									}
+								/>
+							</div>
+							<div className="space-y-1.5">
+								<Label
+									htmlFor={`${id}-scope`}
+									className="text-xs"
+								>
+									{t("visibility")}
+								</Label>
+								<select
+									id={`${id}-scope`}
+									className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+									value={scope}
+									onChange={(event) =>
+										setScope(
+											event.target.value as
+												| "PRIVATE"
+												| "TEAM",
+										)
+									}
+								>
+									<option value="PRIVATE">{t("mine")}</option>
+									{canShare && (
+										<option value="TEAM">
+											{t("team")}
+										</option>
+									)}
+								</select>
+							</div>
+						</div>
+
+						{/* 1-Click Copyable Bootstrap Command */}
+						<div className="space-y-1.5 rounded-md border border-primary/20 bg-primary/[0.03] p-2.5">
+							<div className="flex flex-wrap items-center justify-between gap-2">
+								<span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-foreground">
+									<TerminalIcon className="size-3.5 text-primary" />
+									{scope === "TEAM"
+										? "1-Line Organization Server Setup (uses team pooled seats / org subscription plan)"
+										: "1-Line Personal Server Setup (uses your local subscription CLIs)"}
+								</span>
+								<Button
+									type="button"
+									variant="outline"
+									size="sm"
+									className="h-6 gap-1 px-2 text-[11px]"
+									onClick={async () => {
+										const tokenToUse =
+											secret.length >= 32
+												? secret
+												: populateGeneratedSecret();
+										if (!tokenToUse) {
+											return;
+										}
+										try {
+											const cmd =
+												scope === "TEAM"
+													? `docker run -d --name fabric-agents-server -p 9100:9100 -e FABRIC_SERVER_TOKEN="${tokenToUse}" ghcr.io/fabric-pro/fabric-agent-server:latest`
+													: `FABRIC_SERVER_TOKEN="${tokenToUse}" npx -y @fabricorg/agent-server --port 9100`;
+											await navigator.clipboard.writeText(
+												cmd,
+											);
+											toast.success(
+												"Copied server startup command with generated secret token",
+											);
+										} catch {
+											toast.error(
+												"Failed to copy command",
+											);
+										}
+									}}
+								>
+									<CopyIcon className="size-3" />
+									Copy setup command
+								</Button>
+							</div>
+							<code className="block break-all rounded border border-border/60 bg-background px-2 py-1.5 font-mono text-[11px] text-foreground">
+								{setupCommand}
+							</code>
+						</div>
+
+						<Button
+							type="button"
+							size="sm"
+							disabled={
+								!name.trim() || !url || secret.length < 32
+							}
+							loading={connect.isPending}
+							onClick={() => connect.mutate()}
+						>
+							{t("verify")}
+						</Button>
+					</div>
+				</details>
+			)}
+			{(connect.error || disconnect.error || rotateNotify.error) && (
 				<p role="alert" className="text-sm text-destructive">
-					{(connect.error || disconnect.error)?.message}
+					{
+						(
+							connect.error ||
+							disconnect.error ||
+							rotateNotify.error
+						)?.message
+					}
 				</p>
 			)}
 		</section>

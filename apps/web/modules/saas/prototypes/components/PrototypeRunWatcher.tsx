@@ -16,21 +16,22 @@ function isActive(status: string | undefined): boolean {
 }
 
 /**
- * Follows one prototype run (Fizzy #2611): polls while it is in flight, opens
- * the page when it succeeds, and shows the run's own message when it fails.
+ * Follows one prototype run (Fizzy #2611): polls while it is in flight, hands
+ * the page to `onSucceeded` when it succeeds, and shows the run's own message
+ * when it fails. Returns whether the run is still in flight.
  */
-export function PrototypeRunWatcher({
+export function useFollowPrototypeRun({
 	projectId,
 	runId,
+	onSucceeded,
 	onFinished,
 }: {
 	projectId: string;
 	runId: string;
+	onSucceeded: (frameId: string) => void;
 	onFinished: () => void;
-}) {
+}): boolean {
 	const t = useTranslations("projects.stories.prototype");
-	const router = useRouter();
-	const { basePath } = useOrganizationContext();
 	const reported = useRef(false);
 
 	const runQuery = useQuery({
@@ -48,15 +49,40 @@ export function PrototypeRunWatcher({
 		}
 		reported.current = true;
 		if (run.status === "SUCCEEDED" && run.frameId) {
-			toast.success(t("succeeded"));
-			router.push(`${basePath}/pages/${run.frameId}?from=feature`);
+			onSucceeded(run.frameId);
 		} else if (run.status === "FAILED") {
 			toast.error(run.error ?? t("failed"));
 		}
 		onFinished();
-	}, [run, basePath, router, onFinished, t]);
+	}, [run, onSucceeded, onFinished, t]);
 
-	if (!isActive(run?.status)) {
+	return isActive(run?.status);
+}
+
+/** A feature's run: opens the new page when it is ready. */
+export function PrototypeRunWatcher({
+	projectId,
+	runId,
+	onFinished,
+}: {
+	projectId: string;
+	runId: string;
+	onFinished: () => void;
+}) {
+	const t = useTranslations("projects.stories.prototype");
+	const router = useRouter();
+	const { basePath } = useOrganizationContext();
+	const active = useFollowPrototypeRun({
+		projectId,
+		runId,
+		onSucceeded: (frameId) => {
+			toast.success(t("succeeded"));
+			router.push(`${basePath}/pages/${frameId}?from=feature`);
+		},
+		onFinished,
+	});
+
+	if (!active) {
 		return null;
 	}
 	return (

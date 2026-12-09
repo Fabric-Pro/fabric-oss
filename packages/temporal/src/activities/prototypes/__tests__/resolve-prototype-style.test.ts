@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("@repo/database", () => ({
 	getPrototypeRunForWorker: vi.fn(),
 	getPrototypeStyleSignals: vi.fn(),
+	getFrameById: vi.fn(),
 	projectPlacementRefusal: vi.fn(),
 	recordPrototypeRunStyle: vi.fn(),
 	ensurePrototypeDesignDocument: vi.fn(),
@@ -13,12 +14,17 @@ vi.mock("@repo/database/prisma/client", () => ({
 
 import {
 	ensurePrototypeDesignDocument,
+	getFrameById,
 	getPrototypeRunForWorker,
 	getPrototypeStyleSignals,
 	projectPlacementRefusal,
 	recordPrototypeRunStyle,
 } from "@repo/database";
 import { db } from "@repo/database/prisma/client";
+import {
+	DEFAULT_PROTOTYPE_TOKENS,
+	withPrototypeTokens,
+} from "../../../lib/prototype/style-resolver";
 import { preparePrototypeDesignDocument } from "../prototype-design-document";
 import { resolvePrototypeStyle } from "../resolve-prototype-style";
 
@@ -223,5 +229,96 @@ describe("preparePrototypeDesignDocument", () => {
 			}),
 		).rejects.toThrow();
 		expect(ensurePrototypeDesignDocument).not.toHaveBeenCalled();
+	});
+});
+
+describe("resolvePrototypeStyle for a new version of a page", () => {
+	const TOKENS = { ...DEFAULT_PROTOTYPE_TOKENS, primary: "#0F766E" };
+	const RUN = {
+		id: "run-1",
+		organizationId: "org-a",
+		userId: "user-1",
+		projectId: "project-1",
+		storyId: "story-1",
+		status: "RUNNING",
+		idea: null,
+		frameId: null,
+		baseFrameId: "frame-base",
+		feedback: [],
+	};
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		vi.mocked(projectPlacementRefusal).mockResolvedValue(null);
+		vi.mocked(db.userStory.findFirst).mockResolvedValue({
+			id: "story-1",
+			identifier: "F-1",
+			title: "Archive",
+			description: null,
+			acceptanceCriteria: null,
+			kind: "FEATURE",
+		} as never);
+		// The project would now need a design document generated first.
+		vi.mocked(getPrototypeStyleSignals).mockResolvedValue({
+			usesFabricUiKit: false,
+			designDoc: null,
+			designDocPresence: "none",
+			repoIndexed: true,
+		});
+		vi.mocked(getFrameById).mockResolvedValue({
+			id: "frame-base",
+			sourceRunType: "prototype",
+			document: {
+				blocks: [
+					{
+						id: "prototype-run-0",
+						type: "html",
+						content: withPrototypeTokens(
+							"<html><head></head><body></body></html>",
+							TOKENS,
+						),
+					},
+				],
+				metadata: { styleSource: "design-system" },
+			},
+		} as never);
+	});
+
+	it("keeps the edited page's own style instead of resolving the project's again", async () => {
+		vi.mocked(getPrototypeRunForWorker).mockResolvedValue({
+			...RUN,
+			mode: "edit",
+		} as never);
+
+		const style = await resolvePrototypeStyle({ runId: "run-1" });
+
+		expect(style).toEqual({
+			source: "design-system",
+			reason: "Kept from the current version of the page",
+			tokens: TOKENS,
+			defaultedFields: [],
+			designDocumentNeeded: false,
+		});
+		expect(getPrototypeStyleSignals).not.toHaveBeenCalled();
+		expect(recordPrototypeRunStyle).toHaveBeenCalledWith({
+			runId: "run-1",
+			styleSource: "design-system",
+			styleReason: "Kept from the current version of the page",
+			defaultedFields: [],
+			designDocumentId: null,
+		});
+	});
+
+	it("resolves the project's style again for a rebuild, design document included", async () => {
+		vi.mocked(getPrototypeRunForWorker).mockResolvedValue({
+			...RUN,
+			mode: "rebuild",
+		} as never);
+
+		const style = await resolvePrototypeStyle({ runId: "run-1" });
+
+		expect(getPrototypeStyleSignals).toHaveBeenCalledWith("project-1");
+		expect(style.designDocumentNeeded).toBe(true);
+		expect(getFrameById).not.toHaveBeenCalled();
 	});
 });

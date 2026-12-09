@@ -24,6 +24,7 @@ import {
 	userHasProjectPermission,
 } from "../../../orpc/procedures";
 import { userHasProjectPermissionStrict } from "../lib/governance";
+import { isOverviewRefreshEnabledForOrganization } from "../lib/overview/feature";
 import { findActivePmStorySync } from "../lib/pm-story-sync-job";
 import { isRoadmapRecommendationProviderAvailable } from "../lib/roadmap-recommendations/availability";
 
@@ -106,6 +107,7 @@ export const getProjectProcedure = tenantProtectedProcedure
 			providerAvailable,
 			activePmSyncRow,
 			initiativeCount,
+			overviewRefreshEnabled,
 		] = await Promise.all([
 			resolveEffectiveProjectPermissions(input.id, user.id),
 			hasProjectAccess(input.id, user.id),
@@ -132,6 +134,10 @@ export const getProjectProcedure = tenantProtectedProcedure
 			project.initiativesEnabled
 				? countProjectInitiatives(project.id)
 				: 0,
+			// The stateful Overview (Fizzy #2188), resolved for the project's
+			// owning organization and off for a project with none, so the page
+			// knows which Overview to render without a second request.
+			isOverviewRefreshEnabledForOrganization(projectOrganizationId),
 		]);
 		const canPublish = hasPermission(
 			effective?.permissions ?? [],
@@ -225,6 +231,7 @@ export const getProjectProcedure = tenantProtectedProcedure
 				canManageMembers,
 				effectiveAttachmentRetentionDays,
 				canManageGovernance,
+				overviewRefreshEnabled,
 				roadmap: {
 					canUpdateStories,
 					canCreateStories,

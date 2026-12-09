@@ -9,11 +9,19 @@
  */
 
 import { ORPCError } from "@orpc/client";
-import { db, getProjectRepositoryBranch } from "@repo/database";
+import {
+	canSteerLoopRun,
+	db,
+	getProjectRepositoryBranch,
+} from "@repo/database";
 import { implementationScopeHash } from "@repo/database/src/implementation-scope";
 import { logger, logWorkflowEvent } from "@repo/logs";
 import { getTemporalClient } from "@repo/temporal";
-import { isFabricAgentsBridgeEnabled } from "@repo/temporal/coding-execution-rollout";
+import {
+	fabricLoopRunMaxDays,
+	isFabricAgentsBridgeEnabled,
+	isFabricLoopProviderEnabled,
+} from "@repo/temporal/coding-execution-rollout";
 import { READ_ONLY_MODE_ERROR_CODE, READ_ONLY_MODE_MESSAGE } from "@repo/utils";
 import { z } from "zod";
 import { isUniqueConstraintViolation } from "../../../lib/prisma-unique-violation";
@@ -41,6 +49,7 @@ const ACTIVE_RUN_STATUSES = [
 	"STARTING",
 	"RUNNING",
 	"AWAITING_REVIEW",
+	"AWAITING_APPROVAL",
 	"PR_OPENED",
 	"DEMO_READY",
 ] as const;
@@ -154,6 +163,11 @@ export const startCodingRunProcedure = tenantProtectedProcedure
 			/** Optional target machine / host identifier. */
 			targetMachine: z.string().min(1).max(200).optional(),
 			serverId: z.string().min(1).max(200).optional(),
+			/**
+			 * Fabric Loop servers only: wait for a person to approve the plan
+			 * before the Loop builds it (the Loop's `plan` gate).
+			 */
+			approvePlan: z.boolean().default(true),
 			/** Optional quota-limit fallback preference stored with this run. */
 			fallbackPolicy: z
 				.enum([
@@ -269,10 +283,71 @@ export const startCodingRunProcedure = tenantProtectedProcedure
 		}
 
 		const executionChannel = "BACKGROUND_AGENTS";
-		const provider = "BACKGROUND_AGENTS";
 		const fabricAgentsBridgeEnabled = isFabricAgentsBridgeEnabled();
+		const loopEnabled = isFabricLoopProviderEnabled();
+
+		// The chosen server decides the provider: a Fabric Loop server takes
+		// the whole run as one Loop item.
+		const selectedServer =
+			input.serverId && (fabricAgentsBridgeEnabled || loopEnabled)
+				? await requireRemoteServerAccess({
+						id: input.serverId,
+						projectId,
+						userId: user.id,
+					})
+				: undefined;
+		const isLoop = selectedServer?.kind === "FABRIC_LOOP";
+		const provider = isLoop ? "LOOP" : "BACKGROUND_AGENTS";
+		if (isLoop) {
+			if (!loopEnabled) {
+				throw new ORPCError("PRECONDITION_FAILED", {
+					message:
+						"Fabric Loop runs are not enabled on this deployment.",
+					data: { code: "FABRIC_LOOP_DISABLED" },
+				});
+			}
+			if (kind !== "IMPLEMENT") {
+				throw new ORPCError("BAD_REQUEST", {
+					message:
+						"A Fabric Loop server runs implementations, not spikes.",
+				});
+			}
+			if (
+				input.llmConnection ||
+				input.model ||
+				input.targetMachine ||
+				input.fallbackPolicy
+			) {
+				throw new ORPCError("BAD_REQUEST", {
+					message:
+						"A Fabric Loop server chooses its own agents and models (its fabric-loop.yaml); leave the backend, model, machine and fallback unset.",
+				});
+			}
+			if (!story.project.organizationId) {
+				throw new ORPCError("PRECONDITION_FAILED", {
+					message: "Fabric Loop runs need an organization project.",
+				});
+			}
+			const access = await canSteerLoopRun(
+				projectId,
+				user.id,
+				story.project.organizationId,
+			);
+			if (!access.ok) {
+				throw new ORPCError("FORBIDDEN", {
+					message: "You can't run agents on this project.",
+				});
+			}
+		} else if (selectedServer && !fabricAgentsBridgeEnabled) {
+			throw new ORPCError("PRECONDITION_FAILED", {
+				message:
+					"Native Fabric backend controls are disabled until the server cutover is enabled.",
+				data: { code: "FABRIC_BRIDGE_DISABLED" },
+			});
+		}
 
 		if (
+			!isLoop &&
 			!fabricAgentsBridgeEnabled &&
 			(input.llmConnection ||
 				input.model ||
@@ -302,7 +377,7 @@ export const startCodingRunProcedure = tenantProtectedProcedure
 					},
 				});
 			}
-			if (!(await providerCanRunSpikes(provider))) {
+			if (isLoop || !(await providerCanRunSpikes("BACKGROUND_AGENTS"))) {
 				throw new ORPCError("PRECONDITION_FAILED", {
 					message: "This execution provider cannot run spikes",
 					data: { code: "PROVIDER_CANNOT_SPIKE", provider },
@@ -413,15 +488,60 @@ export const startCodingRunProcedure = tenantProtectedProcedure
 						| "pause_on_limit";
 			  }
 			| undefined;
-		if (provider === "BACKGROUND_AGENTS" && fabricAgentsBridgeEnabled) {
-			const server = input.serverId
-				? await requireRemoteServerAccess({
-						id: input.serverId,
-						projectId,
-						userId: user.id,
-					})
-				: undefined;
-			const target = server
+		let loopMetadata:
+			| {
+					executionRuntime: "fabric-loop";
+					executionTarget: {
+						kind: "FABRIC_LOOP";
+						name: string;
+						url: string;
+						connectionId: string;
+						projectId: string;
+						organizationId: string;
+						userId: string;
+					};
+			  }
+			| undefined;
+		const loopGates: "plan"[] = input.approvePlan ? ["plan"] : [];
+		if (isLoop && selectedServer && workflowOrgId) {
+			// The Loop's own limits, checked before anything is created.
+			const { buildLoopRequest } = await import(
+				"@repo/temporal/coding-execution"
+			);
+			const request = buildLoopRequest(story, {
+				codingRunId: "pending",
+				storyId,
+				projectId,
+				storyTaskId: selectedTask?.id ?? null,
+				repositoryOwner: repoOwner,
+				repositoryName: repoName,
+				gates: loopGates,
+			});
+			if (!request.ok) {
+				throw new ORPCError("BAD_REQUEST", { message: request.reason });
+			}
+			loopMetadata = {
+				executionRuntime: "fabric-loop",
+				executionTarget: {
+					kind: "FABRIC_LOOP",
+					name: selectedServer.name,
+					url: selectedServer.url,
+					connectionId: selectedServer.id,
+					projectId,
+					organizationId: workflowOrgId,
+					userId: user.id,
+				},
+			};
+		}
+		if (!isLoop && fabricAgentsBridgeEnabled) {
+			const server = selectedServer;
+			// A bridge server always has its profile (the kind CHECK).
+			if (server && !server.profileId) {
+				throw new ORPCError("PRECONDITION_FAILED", {
+					message: "This remote server has no execution profile.",
+				});
+			}
+			const target = server?.profileId
 				? {
 						name: server.name,
 						url: server.url,
@@ -479,7 +599,7 @@ export const startCodingRunProcedure = tenantProtectedProcedure
 					organizationId: workflowOrgId,
 					executionChannel,
 					provider,
-					providerMetadata: nativeExecutionMetadata,
+					providerMetadata: loopMetadata ?? nativeExecutionMetadata,
 					repositoryUrl: repoUrl,
 					repositoryOwner: repoOwner,
 					repositoryName: repoName,
@@ -546,45 +666,73 @@ export const startCodingRunProcedure = tenantProtectedProcedure
 				? maxRunMinutesRaw
 				: 120;
 
+		const loopMaxDays = fabricLoopRunMaxDays();
 		try {
-			await temporal.workflow.start(
-				nativeExecutionMetadata?.executionTarget?.connectionId
-					? "remoteCodingRunWorkflow"
-					: "codingRunWorkflow",
-				withCorrelationMemo({
-					taskQueue: "agents",
-					workflowId,
-					workflowExecutionTimeout: `${maxRunMinutes}m`,
-					args: [
-						{
-							codingRunId: codingRun.id,
-							providerMetadata: nativeExecutionMetadata,
-							projectId,
-							storyId,
-							storyTaskId: taskId,
-							userId: user.id,
-							organizationId: workflowOrgId,
-							provider,
-							fabricAgentsBridgeEnabled,
-							projectName: story.project.name,
-							organizationName: organization?.name ?? undefined,
-							repositoryOwner: repoOwner,
-							repositoryName: repoName,
-							targetBranch: targetBranch,
-							storyTitle: `${story.identifier} - ${story.title}`,
-							kind,
-							spikeQuestion,
-							...(input.llmConnection
-								? { llmConnection: input.llmConnection }
-								: {}),
-							...(input.model ? { model: input.model } : {}),
-							...(input.targetMachine
-								? { targetMachine: input.targetMachine }
-								: {}),
-						},
-					],
-				}),
-			);
+			if (loopMetadata && workflowOrgId) {
+				// The workflow ends itself at its deadline; Temporal's own
+				// timeout is an outer ceiling a day later that runs no code.
+				await temporal.workflow.start(
+					"loopCodingRunWorkflow",
+					withCorrelationMemo({
+						taskQueue: "agents",
+						workflowId,
+						workflowExecutionTimeout: `${(loopMaxDays + 1) * 24}h`,
+						args: [
+							{
+								codingRunId: codingRun.id,
+								organizationId: workflowOrgId,
+								projectId,
+								storyId,
+								userId: user.id,
+								gates: loopGates,
+								deadlineMs:
+									Date.now() + loopMaxDays * 86_400_000,
+								maxDays: loopMaxDays,
+							},
+						],
+					}),
+				);
+			} else {
+				await temporal.workflow.start(
+					nativeExecutionMetadata?.executionTarget?.connectionId
+						? "remoteCodingRunWorkflow"
+						: "codingRunWorkflow",
+					withCorrelationMemo({
+						taskQueue: "agents",
+						workflowId,
+						workflowExecutionTimeout: `${maxRunMinutes}m`,
+						args: [
+							{
+								codingRunId: codingRun.id,
+								providerMetadata: nativeExecutionMetadata,
+								projectId,
+								storyId,
+								storyTaskId: taskId,
+								userId: user.id,
+								organizationId: workflowOrgId,
+								provider,
+								fabricAgentsBridgeEnabled,
+								projectName: story.project.name,
+								organizationName:
+									organization?.name ?? undefined,
+								repositoryOwner: repoOwner,
+								repositoryName: repoName,
+								targetBranch: targetBranch,
+								storyTitle: `${story.identifier} - ${story.title}`,
+								kind,
+								spikeQuestion,
+								...(input.llmConnection
+									? { llmConnection: input.llmConnection }
+									: {}),
+								...(input.model ? { model: input.model } : {}),
+								...(input.targetMachine
+									? { targetMachine: input.targetMachine }
+									: {}),
+							},
+						],
+					}),
+				);
+			}
 		} catch (error) {
 			if (isWorkflowAlreadyStartedError(error)) {
 				logger.info(

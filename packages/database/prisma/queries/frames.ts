@@ -158,6 +158,8 @@ export interface UpdateFrameInput {
 	isPublic?: boolean;
 	runtimeTools?: string[];
 	surface?: FrameSurface;
+	/** A prototype's new version can change where its look comes from. */
+	styleSource?: PrototypeStyleSource;
 }
 
 function getFrameFileType(kind: "frame" | "slideshow") {
@@ -758,6 +760,7 @@ export async function updateFrame(input: UpdateFrameInput) {
 			...(input.runtimeTools
 				? { runtime: { tools: input.runtimeTools } }
 				: {}),
+			...(input.styleSource ? { styleSource: input.styleSource } : {}),
 		},
 	});
 	const content = JSON.stringify(nextDocument, null, 2);

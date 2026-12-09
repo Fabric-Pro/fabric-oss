@@ -309,6 +309,42 @@ describe("prototypeRunWorkflow", () => {
 		]);
 	});
 
+	it("runs a new version that edits a page through the same steps, never generating a design document", async () => {
+		executeChild.mockReset();
+		const KEPT = {
+			source: "design-system",
+			reason: "Kept from the current version of the page",
+			tokens: {},
+			defaultedFields: [],
+			designDocumentNeeded: false,
+		};
+		activityStubs.resolvePrototypeStyle.mockResolvedValue(KEPT);
+		activityStubs.draftPrototypeSpec.mockResolvedValue("keep the page");
+		activityStubs.savePrototypeFrame.mockResolvedValue({
+			frameId: "frame-base",
+		});
+
+		const outcome = await prototypeRunWorkflow({ runId: "run-1" });
+
+		expect(outcome).toEqual({ status: "SUCCEEDED", frameId: "frame-base" });
+		expect(activityStubs.resolvePrototypeStyle).toHaveBeenCalledTimes(1);
+		expect(
+			activityStubs.preparePrototypeDesignDocument,
+		).not.toHaveBeenCalled();
+		expect(executeChild).not.toHaveBeenCalled();
+		expect(activityStubs.generatePrototype).toHaveBeenCalledWith({
+			runId: "run-1",
+			context: "<context>",
+			spec: "keep the page",
+			style: KEPT,
+		});
+		expect(activityStubs.savePrototypeFrame).toHaveBeenCalledWith({
+			runId: "run-1",
+			html: "<html>ok</html>",
+			style: KEPT,
+		});
+	});
+
 	describe("design document chain", () => {
 		const DESIGN_SYSTEM_STYLE = {
 			source: "design-system",

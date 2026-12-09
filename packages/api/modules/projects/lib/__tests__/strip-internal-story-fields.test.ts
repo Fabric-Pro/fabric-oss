@@ -146,6 +146,31 @@ describe("shared coding run summaries", () => {
 		expect(run.externalUrl).toContain("private.example.com");
 	});
 
+	it("keeps a Fabric Loop run labelled as one, with nothing else of its server", () => {
+		const run = {
+			provider: "LOOP",
+			status: "AWAITING_APPROVAL",
+			providerSessionId: "example-item",
+			providerMetadata: {
+				executionRuntime: "fabric-loop",
+				executionTarget: {
+					kind: "FABRIC_LOOP",
+					url: "https://loop.example.com",
+					connectionId: "example-loop",
+				},
+				loop: { checkpoint: { id: "cp-1" }, fileScope: ["secret.ts"] },
+			},
+		};
+		const summary = stripRemoteCodingRunSummary(run);
+		expect(summary.providerMetadata).toEqual({
+			executionRuntime: "fabric-loop",
+		});
+		expect(summary.providerSessionId).toBeNull();
+		expect(JSON.stringify(summary)).not.toMatch(
+			/loop\.example|example-loop|secret\.ts|example-item/,
+		);
+	});
+
 	it("strips executionTarget from providerMetadata even when connectionId is absent", () => {
 		const run = {
 			status: "RUNNING",

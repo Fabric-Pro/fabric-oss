@@ -284,6 +284,8 @@ export function ProjectImplementationDefaultsSettings({
 								organizationId={project.organizationId}
 								servers={serversQuery.data.servers}
 								canShare={serversQuery.data.canShare}
+								bridgeEnabled={serversQuery.data.bridgeEnabled}
+								loopEnabled={serversQuery.data.loopEnabled}
 								value={selectedServerId}
 								onChange={(id) => {
 									setSelectedServerId(id);

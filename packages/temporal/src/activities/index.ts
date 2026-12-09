@@ -1755,6 +1755,19 @@ export {
 	recordCodingRunRecoveryActivity,
 } from "./coding-run";
 
+// Fabric Loop coding runs (loopCodingRunWorkflow).
+export {
+	answerLoopCheckpoint,
+	cancelLoopItem,
+	failLoopRun,
+	markLoopRunStarting,
+	readLoopItem,
+	recordLoopCancellationUnknown,
+	recordLoopPollError,
+	settleLoopDecision,
+	submitLoopItem,
+} from "./coding-run/loop";
+
 export { findStaleWeaveSessions as findStaleWeaveSessionsWithRuntime } from "./weave/watchdog-activities";
 export * from "./project-chunking";
 export * from "./chunking-analysis";

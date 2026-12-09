@@ -7,16 +7,21 @@
  * resolved the actor (`resolveCredentialActor`, which refuses while the
  * credential manager is off). This reads the account the token acts as and
  * either names the caller's own saved token for that account, so no
- * duplicate is created, or saves a new private `PAT` credential.
+ * duplicate is created, or saves a new private `PAT` credential. A saved
+ * token that cannot see the repository the person is connecting is not
+ * offered: using it would fail where the pasted one works, so the pasted
+ * one is saved.
  */
 
 import { ORPCError } from "@orpc/server";
+import { validateGitHubPat } from "@repo/connectors";
 import {
 	type CredentialActor,
 	type CredentialMetadata,
 	createCredential,
 	db,
 	findOwnPatCredentialForAccount,
+	readCredentialSecret,
 	recordAuditTx,
 } from "@repo/database";
 import { z } from "zod";
@@ -45,6 +50,27 @@ function defaultGitHubTokenLabel(login: string): string {
 	return `GitHub token · ${login}`;
 }
 
+/** Whether a saved credential's token can see the repository. */
+async function savedTokenSeesRepository(
+	credential: CredentialMetadata,
+	repository: { owner: string; repo: string },
+): Promise<boolean> {
+	const stored = await readCredentialSecret({
+		id: credential.id,
+		organizationId: credential.organizationId,
+	});
+	const secret = stored?.secret as
+		| { token?: unknown; accessToken?: unknown }
+		| null
+		| undefined;
+	const token = secret?.accessToken ?? secret?.token;
+	if (typeof token !== "string" || token.length === 0) {
+		return false;
+	}
+	const validation = await validateGitHubPat({ pat: token, ...repository });
+	return validation.ok;
+}
+
 export type PastedTokenOutcome =
 	| { outcome: "existing"; credential: CredentialMetadata }
 	| { outcome: "created"; credential: CredentialMetadata };
@@ -64,6 +90,8 @@ export async function savePastedGitHubToken(input: {
 	label?: string;
 	saveAsNew: boolean;
 	confirmFineGrainedPermissions?: boolean;
+	/** The repository being connected: a saved token that cannot see it is not offered. */
+	repository?: { owner: string; repo: string };
 }): Promise<PastedTokenOutcome> {
 	// The same check as the credential manager's own form: a rejected token,
 	// a classic token short of a scope, or an unconfirmed fine-grained token
@@ -87,7 +115,11 @@ export async function savePastedGitHubToken(input: {
 			provider: "GITHUB",
 			externalAccountId: account.id,
 		});
-		if (existing) {
+		if (
+			existing &&
+			(!input.repository ||
+				(await savedTokenSeesRepository(existing, input.repository)))
+		) {
 			return { outcome: "existing", credential: existing };
 		}
 	}

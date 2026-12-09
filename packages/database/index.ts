@@ -38,6 +38,8 @@ export * from "./src/kanban-column-templates";
 export * from "./src/newsletter-cadence";
 // Newsletter shared schemas
 export * from "./src/newsletter-schema";
+// Overview refresh JSON column shapes (client-safe)
+export * from "./src/project-overview-schema";
 // Project-tab customization shared contract (visibility config + user prefs)
 export * from "./src/project-tabs";
 // Deployment shared log workspace (pure: env read + binding comparison)

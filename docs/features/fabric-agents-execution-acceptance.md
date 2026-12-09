@@ -162,6 +162,31 @@ Once the bridge is enabled, a project server connection is registered (or the co
 - Branch-only Spike capability is disabled until a real branch push without a
   pull request has been qualified on the replacement runtime.
 
+## Fabric Loop servers
+
+A project can also connect a Fabric Loop server (see
+[Delegating a coding run to a Fabric Loop server](software-factory.md#delegating-a-coding-run-to-a-fabric-loop-server)).
+It is enabled separately, with `FABRIC_LOOP_PROVIDER_ENABLED=true` on API, web and worker, and does
+not use the execution-service secret. The server needs:
+
+- **The Loop turned on, in GitHub App mode.** Fabric refuses a server whose Loop status reports
+  another API version, no `plan` gate, no cancel, a personal-token GitHub connection or none.
+- **A Fabric Agents API token** with `loop:submit`, `loop:read` and `loop:approve` for the workspace
+  that runs the Loop. Fabric stores it as a Credential; replacing it means reconnecting.
+- **The repository's `fabric-loop/*` ruleset,** as the Loop's own setup describes, so its branches
+  and merges follow the repository's rules.
+- **The notification files, optionally.** At connection Fabric shows an address and a secret once:
+  put `{ "url": "<address>" }` in `notify.json` and the secret alone in `notify-secret` (chmod 600)
+  in the Loop's data folder. Without them runs still update, every 30 seconds to five minutes.
+
+The same origin rules apply as for bridge servers: HTTPS (HTTP loopback only outside production),
+no credentials, path, query or fragment, and private networks only when the deployment allows them.
+
+Before enabling the flag, apply `20261208120000_fabric_loop_provider` and then
+`20261208120001_fabric_loop_provider_indexes` (the second uses the enum value the first adds). To
+roll back, turn the flag off: running Loop workflows keep reading and cancelling their items until
+they end.
+
 ## Reproduce automated acceptance
 
 Use an isolated worktree with its frozen dependencies and generated Prisma

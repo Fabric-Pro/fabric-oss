@@ -14,6 +14,7 @@ import {
 import { ORPCError } from "@orpc/client";
 import {
 	canEditProject,
+	db,
 	getCodingRun,
 	hasProjectAccess,
 	markCodingRunRecoveryRequired,
@@ -91,12 +92,17 @@ export const cancelCodingRunProcedure = tenantProtectedProcedure
 				"STARTING",
 				"RUNNING",
 				"AWAITING_REVIEW",
+				"AWAITING_APPROVAL",
 				"PR_OPENED",
 			].includes(run.status)
 		) {
 			throw new ORPCError("BAD_REQUEST", {
 				message: `Cannot cancel a coding run with status: ${run.status}`,
 			});
+		}
+
+		if (run.provider === "LOOP") {
+			return cancelLoopRun(run, organizationId ?? null);
 		}
 
 		const native =
@@ -219,3 +225,88 @@ export const cancelCodingRunProcedure = tenantProtectedProcedure
 
 		return { status: "cancelled" };
 	});
+
+const UNCONFIRMED_LOOP_CANCEL =
+	"The Loop server didn't confirm the cancel. Check the item on the Loop server, then use Close run in the run dialog.";
+
+/**
+ * Cancel a Fabric Loop run. While its workflow runs, the workflow does it
+ * (it holds the item and the deadline). When the workflow is gone, the item
+ * is cancelled here: a confirmed cancel moves the run to CANCELLED from an
+ * active status only, a finished item reconciles the run to it, and any
+ * other answer (a 404 included) sends the run to recovery, never CANCELLED.
+ */
+async function cancelLoopRun(
+	run: NonNullable<Awaited<ReturnType<typeof getCodingRun>>>,
+	organizationId: string | null,
+): Promise<{ status: string }> {
+	const workflowId = run.workflowId ?? codingRunWorkflowId(run.id);
+	const temporal = await getTemporalClient();
+	try {
+		await temporal.workflow.getHandle(workflowId).signal("cancelCodingRun");
+		return { status: "cancelling" };
+	} catch (error) {
+		if (
+			!(error instanceof Error && error.name === "WorkflowNotFoundError")
+		) {
+			throw new ORPCError("INTERNAL_SERVER_ERROR", {
+				message: `Failed to cancel workflow: ${error instanceof Error ? error.message : "Unknown error"}`,
+			});
+		}
+	}
+
+	const {
+		getCodingExecutionProvider,
+		LOOP_RUN_ACTIVE_STATUSES,
+		LoopItemFinished,
+		reconcileFinishedLoopItem,
+	} = await import("@repo/temporal/coding-execution");
+	const cancelGuarded = async () => {
+		await db.codingRun.updateMany({
+			where: {
+				id: run.id,
+				workflowId: run.workflowId,
+				status: { in: LOOP_RUN_ACTIVE_STATUSES },
+			},
+			data: { status: "CANCELLED" },
+		});
+	};
+	// No item recorded: a QUEUED run never submitted one. A later run may
+	// have submitted before its workflow ended, so the Loop server is checked
+	// by hand (recovery).
+	if (!run.providerSessionId && run.status === "QUEUED") {
+		await cancelGuarded();
+		return { status: "cancelled" };
+	}
+	try {
+		if (!run.providerSessionId) {
+			throw new Error("No Loop item recorded");
+		}
+		await getCodingExecutionProvider(
+			"LOOP",
+			run.providerMetadata,
+		).cancelSession(run.providerSessionId);
+		await cancelGuarded();
+		return { status: "cancelled" };
+	} catch (error) {
+		if (
+			error instanceof LoopItemFinished &&
+			(await reconcileFinishedLoopItem(
+				{
+					codingRunId: run.id,
+					workflowId: run.workflowId ?? workflowId,
+				},
+				error.item,
+			))
+		) {
+			return { status: "finished" };
+		}
+		await markCodingRunRecoveryRequired({
+			codingRunId: run.id,
+			workflowId: run.workflowId,
+			organizationId,
+			payload: { message: UNCONFIRMED_LOOP_CANCEL },
+		});
+		throw new ORPCError("CONFLICT", { message: UNCONFIRMED_LOOP_CANCEL });
+	}
+}

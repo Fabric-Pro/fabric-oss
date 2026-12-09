@@ -69,6 +69,9 @@ export function stripRemoteCodingRunSummary<T extends object>(run: T): T {
 		serverName?: unknown;
 	} | null;
 	if (typeof metadata?.executionTarget?.connectionId === "string") {
+		const loop =
+			(record as { provider?: unknown }).provider === "LOOP" ||
+			metadata.executionRuntime === "fabric-loop";
 		return {
 			...run,
 			providerSessionId: null,
@@ -76,7 +79,9 @@ export function stripRemoteCodingRunSummary<T extends object>(run: T): T {
 			externalStatus: null,
 			workingDirectory: null,
 			events: [],
-			providerMetadata: { executionRuntime: "fabric-agent-server" },
+			providerMetadata: {
+				executionRuntime: loop ? "fabric-loop" : "fabric-agent-server",
+			},
 		};
 	}
 	if (metadata && "executionTarget" in metadata) {

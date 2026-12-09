@@ -877,6 +877,11 @@
 			"types": "./lib/proposal-update-edits.ts",
 			"import": "./lib/proposal-update-edits.ts",
 			"default": "./lib/proposal-update-edits.ts"
+		},
+		"./project-overview": {
+			"types": "./lib/project-overview.ts",
+			"import": "./lib/project-overview.ts",
+			"default": "./lib/project-overview.ts"
 		}
 	},
 	"name": "@repo/utils",

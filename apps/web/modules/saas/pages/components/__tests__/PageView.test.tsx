@@ -18,6 +18,10 @@ const mocks = vi.hoisted(() => ({
 	shellMounts: { count: 0 },
 }));
 
+vi.mock("@saas/shared/components/FeatureFlagProvider", () => ({
+	useFeatureFlag: () => false,
+}));
+
 vi.mock("@saas/mcp/lib/fabric-tool-client", () => ({
 	useFabricToolQuery: mocks.useFabricToolQuery,
 }));

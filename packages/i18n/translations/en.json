@@ -197,6 +197,7 @@
 		"outsideScopePages": "Fabric pages",
 		"roadmap": "Roadmap",
 		"roadmapKeywords": "Project work items, issues, and tickets",
+		"projectSettingsKeywords": "Project settings, configuration and preferences",
 		"roadmapItems": "Roadmap items",
 		"recent": "Recent",
 		"aliasMatch": "Matches “{alias}”",
@@ -1919,6 +1920,9 @@
 					"transcript_folder": {
 						"recordings_changed": "Transcript folder recording transcription turned on or off"
 					},
+					"overview": {
+						"refresh_mode_changed": "Project Overview refresh mode changed"
+					},
 					"parlume": {
 						"action_confirmed": "Parlume change confirmed",
 						"action_dismissed": "Parlume change dismissed",
@@ -2103,6 +2107,7 @@
 						"terminated_on_exit": "Weave session ended",
 						"continuation_requested": "Coding session continuation requested",
 						"recovery_closed": "Coding session recovery closed",
+						"plan_decided": "Fabric Loop plan answered",
 						"terminated_stale": "Weave session killed (stale)"
 					}
 				},
@@ -6223,7 +6228,35 @@
 				"started": "Generating the prototype. You can keep working; it opens when it is ready.",
 				"startFailed": "Could not start the prototype: {error}",
 				"succeeded": "Your prototype is ready.",
-				"failed": "The prototype could not be generated."
+				"failed": "The prototype could not be generated.",
+				"iterate": {
+					"button": "New version from feedback",
+					"dialogTitle": "New version from feedback",
+					"dialogDescription": "Fabric makes the next version of this page from the comments you pick. The page keeps its link, sharing and comments, and the current version stays in its history.",
+					"commentsLabel": "Comments to address",
+					"commentsLoading": "Loading comments…",
+					"commentsFailed": "The comments could not be loaded. You can still write a note.",
+					"noComments": "No comments on this page yet. Write a note to say what to change.",
+					"earlier": "earlier",
+					"limitReached": "Up to {max} comments per version.",
+					"noteLabel": "Note (optional)",
+					"notePlaceholder": "Anything else to change?",
+					"modeLabel": "How to make the new version",
+					"mode": {
+						"edit": "Edit this version",
+						"rebuild": "Rebuild from the feature"
+					},
+					"modeHint": {
+						"edit": "Change only what the comments and the note ask for, and keep the rest of the page.",
+						"rebuild": "Generate the page again from the feature, with the comments and the note as extra direction."
+					},
+					"submit": "Generate new version",
+					"started": "Generating a new version. The current version stays here until it is ready.",
+					"startFailed": "Could not start the new version: {error}",
+					"generating": "Generating a new version from {count, plural, one {# comment} other {# comments}}…",
+					"generatingFromNote": "Generating a new version from your note…",
+					"succeeded": "The new version is ready."
+				}
 			}
 		},
 		"recommendations": {

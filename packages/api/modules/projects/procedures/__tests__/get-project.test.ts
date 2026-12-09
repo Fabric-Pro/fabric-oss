@@ -722,3 +722,65 @@ describe("getProjectProcedure — roadmap block", () => {
 		]);
 	});
 });
+
+describe("getProjectProcedure — Overview refresh flag (Fizzy #2188)", () => {
+	it("resolves the flag with the project's organization, not the session's", async () => {
+		mocks.getProjectById.mockResolvedValue({
+			id: PROJECT_ID,
+			name: "Project",
+			organizationId: ORG_ID,
+		});
+		mocks.isFeatureEnabled.mockImplementation(
+			async (flag: string, organizationId?: string) =>
+				flag === "PROJECT_OVERVIEW_REFRESH" &&
+				organizationId === ORG_ID,
+		);
+
+		const result = await handler({
+			input: { id: PROJECT_ID, organizationId: "org-session" },
+			context: ctx,
+		});
+
+		expect(mocks.isFeatureEnabled).toHaveBeenCalledWith(
+			"PROJECT_OVERVIEW_REFRESH",
+			ORG_ID,
+		);
+		expect(result.project.overviewRefreshEnabled).toBe(true);
+	});
+
+	it("reports the feature off when the flag is off for the project's organization", async () => {
+		mocks.getProjectById.mockResolvedValue({
+			id: PROJECT_ID,
+			name: "Project",
+			organizationId: ORG_ID,
+		});
+		mocks.isFeatureEnabled.mockResolvedValue(false);
+
+		const result = await handler({
+			input: { id: PROJECT_ID, organizationId: ORG_ID },
+			context: ctx,
+		});
+
+		expect(result.project.overviewRefreshEnabled).toBe(false);
+	});
+
+	it("reports the feature off for a project with no organization without reading the flag", async () => {
+		mocks.getProjectById.mockResolvedValue({
+			id: PROJECT_ID,
+			name: "Project",
+			organizationId: null,
+		});
+		mocks.isFeatureEnabled.mockResolvedValue(true);
+
+		const result = await handler({
+			input: { id: PROJECT_ID, organizationId: null },
+			context: ctx,
+		});
+
+		expect(result.project.overviewRefreshEnabled).toBe(false);
+		expect(mocks.isFeatureEnabled).not.toHaveBeenCalledWith(
+			"PROJECT_OVERVIEW_REFRESH",
+			expect.anything(),
+		);
+	});
+});

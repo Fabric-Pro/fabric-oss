@@ -469,6 +469,8 @@ export function getExecutionProviderLabel(provider?: string | null): string {
 	switch (provider) {
 		case "KANBAN_LOCAL":
 			return "Fabric Agents Desktop";
+		case "LOOP":
+			return "Fabric Loop";
 		default:
 			return "Fabric Agents";
 	}

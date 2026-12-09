@@ -78,6 +78,7 @@ export const saveGitHubTokenProcedure = tenantProtectedProcedure
 			label: input.label,
 			saveAsNew: input.saveAsNew,
 			confirmFineGrainedPermissions: input.confirmFineGrainedPermissions,
+			repository: { owner: input.owner, repo: input.repo },
 		});
 		return saved.outcome === "existing"
 			? { existingCredential: toPastedTokenCredential(saved.credential) }

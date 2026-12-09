@@ -3,7 +3,15 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CodingRunTimeline } from "../CodingRunTimeline";
 
-const { mockGetCodingRun, mockSendFollowUp, mockRecover } = vi.hoisted(() => ({
+const {
+	mockGetCodingRun,
+	mockSendFollowUp,
+	mockRecover,
+	mockPollLiveStatus,
+	mockMessages,
+} = vi.hoisted(() => ({
+	mockPollLiveStatus: vi.fn(),
+	mockMessages: vi.fn(),
 	mockSendFollowUp: vi.fn(),
 	mockRecover: vi.fn(),
 	mockGetCodingRun: vi.fn(async () => ({
@@ -42,6 +50,8 @@ vi.mock("@shared/lib/orpc-client", () => ({
 			get: mockGetCodingRun,
 			sendFollowUp: mockSendFollowUp,
 			recover: mockRecover,
+			pollLiveStatus: mockPollLiveStatus,
+			messages: mockMessages,
 		},
 	},
 }));
@@ -413,6 +423,53 @@ it("offers explicit orphan-check recovery for ambiguous rows and frees the run t
 					confirmOrphanCheck: true,
 				}),
 			);
+		},
+	);
+});
+
+it("keeps Cancel and the plan for a Loop run waiting on its plan, with no live poll or session pane", async () => {
+	const base = await mockGetCodingRun();
+	mockPollLiveStatus.mockReset();
+	mockMessages.mockReset();
+	await mockGetCodingRun.withImplementation(
+		async () => ({
+			...base,
+			status: "AWAITING_APPROVAL",
+			provider: "LOOP",
+			externalUrl: null,
+			externalStatus: "planned",
+			providerSessionId: "example-item",
+			workingDirectory: null,
+			providerMetadata: {
+				executionRuntime: "fabric-loop",
+				executionTarget: { kind: "FABRIC_LOOP" },
+				loop: {
+					checkpoint: { id: "cp-1", stage: "plan" },
+					parts: [{ title: "Add the CSV writer", criteria: [] }],
+					fileScope: [],
+					unreachable: false,
+				},
+			},
+		}),
+		async () => {
+			renderWithQueryClient(
+				<CodingRunTimeline
+					codingRunId="example-loop-run"
+					organizationId="example-org"
+					onCancel={vi.fn()}
+				/>,
+			);
+			expect(
+				await screen.findByText("Add the CSV writer"),
+			).toBeInTheDocument();
+			expect(
+				screen.getByRole("button", { name: "Cancel Session" }),
+			).toBeInTheDocument();
+			expect(
+				screen.getByRole("button", { name: /approve plan/i }),
+			).toBeInTheDocument();
+			expect(mockPollLiveStatus).not.toHaveBeenCalled();
+			expect(mockMessages).not.toHaveBeenCalled();
 		},
 	);
 });

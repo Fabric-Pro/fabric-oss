@@ -20,6 +20,8 @@
 import { db, recordAudit } from "@repo/database";
 import type { CodingRunProvider } from "@repo/database/prisma/generated/client";
 import { log } from "@temporalio/activity";
+import { LoopItemFinished } from "../../lib/coding-execution/loop-client";
+import { reconcileFinishedLoopItem } from "../../lib/coding-execution/loop-run-state";
 import { getCodingExecutionProvider } from "../../lib/coding-execution/registry";
 
 const NON_TERMINAL_EXECUTION_STATUSES = [
@@ -133,7 +135,36 @@ export async function cleanupWeaveResourcesActivity(
 		});
 	} catch (err) {
 		const message = err instanceof Error ? err.message : String(err);
-		if (!native && /404|not.?found/i.test(message)) {
+		if (err instanceof LoopItemFinished) {
+			// The Loop refused the cancel because the item finished: the run
+			// takes the item's own state (COMPLETED with its pull request).
+			// Unless that leaves the run finished, it is not proof: recovery.
+			const reconciled =
+				input.codingRunId !== undefined &&
+				input.codingRunId !== null &&
+				(await reconcileFinishedLoopItem(
+					{
+						codingRunId: input.codingRunId,
+						workflowId: input.workflowId,
+					},
+					err.item,
+				));
+			if (reconciled) {
+				writeTerminatedOnExitAudit(input, { outcome: "success" });
+				return { destroyed: true, alreadyTerminal: true };
+			}
+			log.warn("loop_item_finish_unproven", {
+				sessionId: input.sessionId,
+				codingRunId: input.codingRunId,
+			});
+			writeTerminatedOnExitAudit(input, { outcome: "failure" });
+			return { destroyed: false, alreadyTerminal: false };
+		}
+		if (
+			!native &&
+			input.provider !== "LOOP" &&
+			/404|not.?found/i.test(message)
+		) {
 			// Provider already destroyed the session — treat as success.
 			destroyed = true;
 			log.info("weave_session_terminated_on_exit_already_gone", {

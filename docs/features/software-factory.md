@@ -837,6 +837,52 @@ and keeps context-only adoption independent of preview services or a search migr
 Lakebase hosting alone does not establish the permissions or availability of every Databricks AI
 tool.
 
+### Delegating a coding run to a Fabric Loop server
+
+A coding run can also go to a **Fabric Loop** server (a Fabric Agents headless server running its
+Loop) instead of a native session. The run becomes one Loop item: the Loop plans it, builds it with
+the agents its own `fabric-loop.yaml` names, checks it and opens a pull request. Fabric keeps the
+run's status, its plan approval and its cancel; the Loop keeps the work.
+
+- **Flag:** `FABRIC_LOOP_PROVIDER_ENABLED=true` on API, web and worker. It is independent of the
+  execution bridge flag; with only the Loop on, a server must be chosen (there is no deployment
+  default). `FABRIC_LOOP_RUN_MAX_DAYS` (1–60, default 14) bounds a run; the watchdog leaves a Loop
+  run alone until two days past it.
+- **Connecting:** a project member registers the server's origin with a Fabric Agents API token
+  (`fab_…`, with `loop:submit`, `loop:read` and `loop:approve`). Fabric checks the server's Loop
+  status first (GitHub App mode is required; token mode is refused), then stores the token as a
+  `Credential` (ADR-026: PRIVATE servers resolve as their owner, TEAM servers as the system) in the
+  same transaction as the connection row and its audit rows. A notification address and secret are
+  shown once; a new secret can be issued later. Disconnecting stops new runs and answers, but runs
+  already under way can still read and cancel their items.
+- **Starting:** choosing a Loop server makes the run provider `LOOP` (implementations only; the
+  backend, model, machine and fallback are the server's). The story becomes the item's title,
+  description and criteria within the Loop's limits (50 criteria of up to 2,000 characters, 60,000
+  characters of description), checked before any run exists. **Approve the plan first** (on by
+  default) adds the Loop's `plan` gate.
+- **Statuses:** `AWAITING_APPROVAL` while the plan waits for an answer, `RUNNING` while it builds,
+  `PR_OPENED` once a pull request exists, `AWAITING_REVIEW` while the Loop needs a person or can't
+  be reached (`loop_unreachable`), then `COMPLETED`, `FAILED` or `CANCELLED`.
+- **Plan answers:** approve, ask for changes (with a note) or reject, by a member who can run agents
+  and edit the project, on a server they may use. The answer is recorded as a queued
+  `loop_decision` event under a row lock (one per checkpoint; a stale checkpoint is refused; the
+  same answer id replays) and the workflow is signalled with its id only. The note never enters
+  Temporal history or the audit log (`weave.session.plan_decided` records the decision only), and
+  it is shown only to its author and the run's starter. An answer not sent within 15 minutes
+  expires.
+- **Updates:** the workflow reads the item every 30 seconds while it builds and every five minutes
+  while it waits. Signed notifications from the server
+  (`POST /api/loop/events/<connection id>`, HMAC of `<t>.<body>`, five-minute window) only wake it
+  for an earlier read; nothing in them is stored.
+- **Cancel:** the workflow cancels the item. "Cancel requested" is not "cancelled": a cancel the
+  Loop doesn't confirm records `cancellation_unknown` and the run needs recovery, never
+  `CANCELLED`; an item already finished is reconciled to its outcome instead.
+- **Not for Loop runs:** follow-up prompts, the session transcript and live provider polling.
+
+**Transport gap.** Start, cancel, follow-up and plan decisions for coding runs are Portal (oRPC)
+only; `/api/v1` REST, SDK, CLI and MCP do not have them yet. API-key scope and creator checks apply
+when they are added.
+
 ## 6. Portable context as the first product milestone
 
 Implement one context assembly/read contract using existing project knowledge, document ingestion,

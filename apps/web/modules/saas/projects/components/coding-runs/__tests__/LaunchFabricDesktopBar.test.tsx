@@ -138,6 +138,32 @@ describe("LaunchFabricDesktopBar", () => {
 			screen.queryByTestId("dispatch-remote-server-button"),
 		).not.toBeInTheDocument();
 	});
+	it("says the desktop path is off in a Loop-only deployment, offering no server", async () => {
+		f.list.mockResolvedValue({
+			enabled: true,
+			bridgeEnabled: false,
+			loopEnabled: true,
+			canShare: false,
+			servers: [
+				{
+					...server,
+					id: "example-loop",
+					name: "Loop",
+					kind: "FABRIC_LOOP",
+				},
+			],
+		});
+		show();
+		fireEvent.click(
+			screen.getByTestId("delegate-remote-agent-server-button"),
+		);
+		expect(
+			await screen.findByText(
+				messages.projects.remoteAgents.launcher.disabled,
+			),
+		).toBeInTheDocument();
+		expect(screen.queryByLabelText("Registered servers")).toBeNull();
+	});
 	it("does not show a fabricated remote address or verification when no servers are registered", async () => {
 		f.list.mockResolvedValue({
 			enabled: true,

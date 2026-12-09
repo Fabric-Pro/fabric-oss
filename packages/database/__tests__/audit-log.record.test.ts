@@ -613,6 +613,7 @@ describe("audit taxonomy — closed action set", () => {
 		"project.document_folder.removals_confirmed",
 		"project.document_folder.disconnected",
 		"project.transcript_folder.recordings_changed",
+		"project.overview.refresh_mode_changed",
 	])("records %s as a known project action", async (action) => {
 		mocks.auditLogCreateMock.mockResolvedValue({ id: "audit-1" });
 		recordAudit({ ...baseInput, action });

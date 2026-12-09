@@ -42,6 +42,11 @@ import {
 	getPendingCodingPrompt,
 } from "../../lib/pending-coding-prompt";
 import { asSpikeRunView } from "../../lib/spike-runs";
+import {
+	LoopNeedsHumanNotice,
+	LoopPlanApprovalCard,
+	LoopUnreachableNotice,
+} from "./LoopPlanApprovalCard";
 import { RemoteSessionConversation } from "./RemoteSessionConversation";
 import { SpikeRunCard } from "./SpikeRunCard";
 
@@ -97,11 +102,14 @@ export function CodingRunTimeline({
 			"STARTING",
 			"RUNNING",
 			"AWAITING_REVIEW",
+			"AWAITING_APPROVAL",
 			"PR_OPENED",
 		].includes(run.status);
 
 	const privateSession =
 		asProviderMetadata(run?.providerMetadata)?.privateSession === true;
+	// A Loop run is read by its workflow; nothing to poll from here.
+	const isLoopRun = run?.provider === "LOOP";
 
 	const { data: liveStatus } = useQuery({
 		queryKey: ["codingRunLiveStatus", codingRunId],
@@ -112,7 +120,7 @@ export function CodingRunTimeline({
 						organizationId: organizationId ?? null,
 					})
 				: null,
-		enabled: !!run && !!isRunActive && !privateSession,
+		enabled: !!run && !!isRunActive && !privateSession && !isLoopRun,
 		refetchInterval: (query) => {
 			const providerStatus = query.state.data?.liveStatus?.providerStatus;
 			if (
@@ -194,6 +202,7 @@ export function CodingRunTimeline({
 		"STARTING",
 		"RUNNING",
 		"AWAITING_REVIEW",
+		"AWAITING_APPROVAL",
 		"PR_OPENED",
 	].includes(run.status);
 	const isCompleted = run.status === "COMPLETED";
@@ -223,6 +232,7 @@ export function CodingRunTimeline({
 	const sessionUrl =
 		run.externalUrl ||
 		(run.provider !== "BACKGROUND_AGENTS" &&
+		run.provider !== "LOOP" &&
 		run.providerSessionId &&
 		backgroundAgentsUrl
 			? `${backgroundAgentsUrl}/session/${run.providerSessionId}`
@@ -400,6 +410,14 @@ export function CodingRunTimeline({
 					</div>
 				)}
 
+			{isLoopRun && !privateSession && (
+				<>
+					<LoopUnreachableNotice run={run} />
+					<LoopNeedsHumanNotice run={run} />
+				</>
+			)}
+			{isLoopRun && !privateSession && <LoopPlanApprovalCard run={run} />}
+
 			{isSpike && spikeRun && spikeStoryId && spikeProjectId && (
 				<SpikeRunCard
 					run={spikeRun}
@@ -503,6 +521,7 @@ export function CodingRunTimeline({
 
 			{(typeof remoteTarget?.connectionId === "string" ||
 				isNativeSession) &&
+				!isLoopRun &&
 				!privateSession && (
 					<RemoteSessionConversation
 						active={isActive}
@@ -837,7 +856,8 @@ function computeExecutionProgressSteps(input: {
 				? "failed"
 				: input.hasSession &&
 						(input.status === "RUNNING" ||
-							input.status === "AWAITING_REVIEW")
+							input.status === "AWAITING_REVIEW" ||
+							input.status === "AWAITING_APPROVAL")
 					? "active"
 					: "pending";
 
@@ -876,6 +896,7 @@ function StatusIcon({ status }: { status: string }) {
 		case "RUNNING":
 			return <Loader2Icon className="size-4 animate-spin text-primary" />;
 		case "AWAITING_REVIEW":
+		case "AWAITING_APPROVAL":
 			return <MessagesSquareIcon className="size-4 text-highlight" />;
 		case "PR_OPENED":
 			return <GitPullRequestIcon className="size-4 text-primary" />;
@@ -902,6 +923,8 @@ function formatStatus(status: string): string {
 			return "Agent is working...";
 		case "AWAITING_REVIEW":
 			return "Awaiting review";
+		case "AWAITING_APPROVAL":
+			return "Plan waiting for your approval";
 		case "PR_OPENED":
 			return "Pull request opened";
 		case "DEMO_READY":
@@ -937,6 +960,12 @@ const EVENT_LABELS: Record<string, string> = {
 	spike_sync_failed: "Spike artifact sync failed",
 	fallback_poll_error: "Status check failed",
 	follow_up_sent: "Follow-up message sent",
+	loop_submitted: "Sent to the Fabric Loop",
+	loop_decision: "Plan answered",
+	loop_unreachable: "Couldn't reach the Loop server",
+	loop_cancel_refused: "The Loop couldn't cancel (finishing)",
+	cancellation_pending: "Cancel sent to the Loop",
+	cancellation_unknown: "Cancel unconfirmed",
 };
 
 function formatEventType(eventType: string): string {

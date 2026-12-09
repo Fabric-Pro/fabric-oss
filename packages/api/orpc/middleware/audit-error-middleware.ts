@@ -413,6 +413,8 @@ const REDACTED_BODY_FIELDS: ReadonlyMap<string, readonly string[]> = new Map([
 	// run's follow-up instruction.
 	["weave.executions.signalApproval", ["feedback"]],
 	["codingRuns.sendFollowUp", ["message"]],
+	// A Loop plan answer's note.
+	["codingRuns.decideLoopCheckpoint", ["note"]],
 	["projects.backlog.startAnalysis", ["userPrompt"]],
 	[
 		"projects.backlog.applyChanges",
@@ -513,6 +515,8 @@ const REDACTED_SECRET_FIELDS: ReadonlyMap<string, readonly string[]> = new Map([
 	["integrations.oauth.callback", ["code"]],
 	["mcp.oauth.callback", ["code"]],
 	["mcp.atlassianCloud.callback", ["code"]],
+	// A server's execution secret or Loop token: no size or hash either.
+	["codingRuns.remoteServers.connect", ["secret", "token"]],
 ]);
 
 /**

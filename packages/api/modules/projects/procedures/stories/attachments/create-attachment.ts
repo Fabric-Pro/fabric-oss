@@ -9,6 +9,7 @@ import {
 	EXCALIDRAW_MIME,
 	isAllowedMime,
 	isValidExcalidrawContent,
+	maxAttachmentBytesFor,
 	sanitizeAttachmentFilename,
 } from "@repo/utils/attachment";
 import { z } from "zod";
@@ -135,12 +136,13 @@ export const createAttachmentProcedure = tenantProtectedProcedure
 		const fileSize = meta.size;
 
 		// 5. Validate size and mime from HEAD — not from client input.
-		if (fileSize > limits.maxBytes) {
+		const mimeType = meta.contentType || "application/octet-stream";
+		const maxBytes = maxAttachmentBytesFor(mimeType, limits);
+		if (fileSize > maxBytes) {
 			throw new ORPCError("BAD_REQUEST", {
-				message: `File size must be at most ${Math.floor(limits.maxBytes / (1024 * 1024))}MB`,
+				message: `File size must be at most ${Math.floor(maxBytes / (1024 * 1024))}MB`,
 			});
 		}
-		const mimeType = meta.contentType || "application/octet-stream";
 		if (!isAllowedMime(mimeType, limits.allowlist)) {
 			throw new ORPCError("BAD_REQUEST", {
 				message: `Unsupported file type: ${mimeType}`,

@@ -62,6 +62,16 @@ export const pollLiveStatusProcedure = tenantProtectedProcedure
 			});
 		}
 
+		if (run.provider === "LOOP") {
+			// The run's workflow reads its Loop item; nothing to poll here.
+			return {
+				id: run.id,
+				provider: run.provider,
+				liveStatus: null,
+				message: "Loop runs update by themselves",
+			};
+		}
+
 		if (!run.providerSessionId) {
 			return {
 				id: run.id,

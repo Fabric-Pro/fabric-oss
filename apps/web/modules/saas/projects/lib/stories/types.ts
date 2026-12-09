@@ -117,7 +117,7 @@ export interface LatestCodingRun {
 	/** IMPLEMENT (default) or SPIKE (inverted-loop Slice 3). */
 	kind?: "IMPLEMENT" | "SPIKE" | null;
 	executionChannel?: "BACKGROUND_AGENTS" | "LOCAL_AGENTS";
-	provider?: "BACKGROUND_AGENTS" | "KANBAN_LOCAL";
+	provider?: "BACKGROUND_AGENTS" | "KANBAN_LOCAL" | "LOOP";
 	status: string;
 	providerSessionId?: string | null;
 	pullRequestUrl?: string | null;
@@ -789,7 +789,7 @@ export function transformStory(
 						| "BACKGROUND_AGENTS"
 						| "LOCAL_AGENTS"
 						| "LOCAL_AGENTS";
-					provider?: "BACKGROUND_AGENTS" | "KANBAN_LOCAL";
+					provider?: "BACKGROUND_AGENTS" | "KANBAN_LOCAL" | "LOOP";
 					status: string;
 					providerSessionId: string | null;
 					pullRequestUrl: string | null;
@@ -804,7 +804,7 @@ export function transformStory(
 		codingRuns?: Array<{
 			id: string;
 			executionChannel?: "BACKGROUND_AGENTS" | "LOCAL_AGENTS";
-			provider?: "BACKGROUND_AGENTS" | "KANBAN_LOCAL";
+			provider?: "BACKGROUND_AGENTS" | "KANBAN_LOCAL" | "LOOP";
 			status: string;
 			providerSessionId: string | null;
 			pullRequestUrl: string | null;

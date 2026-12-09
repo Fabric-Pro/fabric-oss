@@ -1,12 +1,15 @@
 import {
 	DEFAULT_ATTACHMENT_MIME_ALLOWLIST,
 	DEFAULT_MAX_ATTACHMENT_BYTES,
+	DEFAULT_MAX_VIDEO_ATTACHMENT_BYTES,
+	maxAttachmentBytesFor,
 } from "@repo/utils/attachment";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { resolveAttachmentLimits } from "../attachment-limits";
 
 const ENV_KEYS = [
 	"FABRIC_ATTACHMENT_MAX_BYTES",
+	"FABRIC_ATTACHMENT_MAX_VIDEO_BYTES",
 	"FABRIC_ATTACHMENT_MAX_PER_STORY",
 	"FABRIC_ATTACHMENT_MIME_ALLOWLIST",
 ] as const;
@@ -20,6 +23,31 @@ afterEach(() => {
 	for (const k of ENV_KEYS) {
 		delete process.env[k];
 	}
+});
+
+describe("video attachment cap (Fizzy #1646)", () => {
+	it("defaults to 200 MB for video and keeps 25 MB for everything else", () => {
+		const l = resolveAttachmentLimits();
+		expect(l.maxVideoBytes).toBe(200 * 1024 * 1024);
+		expect(maxAttachmentBytesFor("video/mp4", l)).toBe(
+			DEFAULT_MAX_VIDEO_ATTACHMENT_BYTES,
+		);
+		expect(maxAttachmentBytesFor("application/pdf", l)).toBe(
+			DEFAULT_MAX_ATTACHMENT_BYTES,
+		);
+	});
+	it("applies a video override and clamps it to the 2 GB ceiling", () => {
+		process.env.FABRIC_ATTACHMENT_MAX_VIDEO_BYTES = "52428800";
+		expect(resolveAttachmentLimits().maxVideoBytes).toBe(52428800);
+		process.env.FABRIC_ATTACHMENT_MAX_VIDEO_BYTES = "9999999999";
+		expect(resolveAttachmentLimits().maxVideoBytes).toBe(2_000_000_000);
+	});
+	it("leaves the video cap alone when only the general cap is overridden", () => {
+		process.env.FABRIC_ATTACHMENT_MAX_BYTES = "10485760";
+		expect(resolveAttachmentLimits().maxVideoBytes).toBe(
+			DEFAULT_MAX_VIDEO_ATTACHMENT_BYTES,
+		);
+	});
 });
 
 describe("resolveAttachmentLimits", () => {

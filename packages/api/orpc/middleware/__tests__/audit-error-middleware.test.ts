@@ -1439,10 +1439,15 @@ describe("REDACTED_SECRET_FIELDS", () => {
 			["integrations.oauth.callback", ["code"]],
 			["mcp.oauth.callback", ["code"]],
 			["mcp.atlassianCloud.callback", ["code"]],
+			["codingRuns.remoteServers.connect", ["secret", "token"]],
 		]);
 	});
 
-	it.each([...REDACTED_SECRET_FIELDS.keys()])(
+	it.each(
+		[...REDACTED_SECRET_FIELDS.keys()].filter((path) =>
+			path.endsWith(".callback"),
+		),
+	)(
 		"%s records its code as redacted with no size or hash, keeping the state and error",
 		async (path) => {
 			mocks.recordAuditMock.mockReset();
@@ -1499,6 +1504,57 @@ describe("REDACTED_SECRET_FIELDS", () => {
 		expect(JSON.stringify(recorded)).not.toContain("private phrase");
 		expect(JSON.stringify(recorded)).not.toContain("private malformed");
 		expect(input.evaluation).toBe(evaluation);
+	});
+
+	it.each([
+		[
+			"an object input",
+			{
+				name: "Loop",
+				url: "https://loop.example.com",
+				token: "fab_example0123456789abcdefghij",
+				secret: "example-execution-secret-0123",
+			},
+		],
+		["a raw string input", "fab_example0123456789abcdefghij"],
+	])(
+		"records a failed server connect's token and secret with no size or hash, for %s",
+		async (_name, input) => {
+			mocks.recordAuditMock.mockReset();
+			await __captureErrorForTest(
+				Object.assign(new Error("refused"), { code: "BAD_REQUEST" }),
+				buildContext(),
+				input,
+				["codingRuns", "remoteServers", "connect"],
+			);
+			const recorded = JSON.stringify(
+				mocks.recordAuditMock.mock.calls[0]?.[0],
+			);
+			expect(recorded).not.toContain("fab_example");
+			expect(recorded).not.toContain("example-execution-secret");
+			expect(recorded).not.toContain("contentHash");
+		},
+	);
+
+	it("records a failed Loop plan answer without its note", async () => {
+		mocks.recordAuditMock.mockReset();
+		await __captureErrorForTest(
+			Object.assign(new Error("stale"), { code: "CONFLICT" }),
+			buildContext(),
+			{
+				id: "run-1",
+				checkpointId: "cp-1",
+				decision: "revise",
+				note: "private example note about the plan",
+				decisionId: "00000000-0000-4000-8000-000000000001",
+			},
+			["codingRuns", "decideLoopCheckpoint"],
+		);
+		const recorded = JSON.stringify(
+			mocks.recordAuditMock.mock.calls[0]?.[0],
+		);
+		expect(recorded).not.toContain("private example note");
+		expect(recorded).toContain("cp-1");
 	});
 
 	it("leaves a callback without a code as it is", () => {

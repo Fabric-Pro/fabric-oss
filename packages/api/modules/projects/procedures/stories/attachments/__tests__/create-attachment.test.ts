@@ -195,6 +195,22 @@ describe("createAttachment (reserve-then-promote)", () => {
 			code: "BAD_REQUEST",
 		});
 	});
+	// Fizzy #1646: the video cap is chosen from the HEAD content-type (what is
+	// actually stored), never from client input.
+	it("BAD_REQUEST when a HEAD video/mp4 exceeds the 200 MB video cap", async () => {
+		prov = provider({
+			getFileMetadata: vi.fn().mockResolvedValue({
+				size: 201 * 1024 * 1024,
+				contentType: "video/mp4",
+			}),
+		});
+		vi.mocked(getStorageProvider).mockReturnValue(prov as never);
+		await expect(handler({ input, context: ctx })).rejects.toMatchObject({
+			code: "BAD_REQUEST",
+			message: "File size must be at most 200MB",
+		});
+		expect(prov.copyFile).not.toHaveBeenCalled();
+	});
 	it("rejects a disallowed HEAD content-type", async () => {
 		prov = provider({
 			getFileMetadata: vi.fn().mockResolvedValue({

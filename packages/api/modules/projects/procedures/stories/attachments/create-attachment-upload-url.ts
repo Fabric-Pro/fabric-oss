@@ -5,6 +5,7 @@ import { db } from "@repo/database";
 import { getStorageProvider } from "@repo/storage";
 import {
 	extensionForMime,
+	maxAttachmentBytesFor,
 	resolveAttachmentMime,
 } from "@repo/utils/attachment";
 import { z } from "zod";
@@ -58,9 +59,10 @@ export const createAttachmentUploadUrlProcedure = tenantProtectedProcedure
 			});
 		}
 
-		if (input.size > limits.maxBytes) {
+		const maxBytes = maxAttachmentBytesFor(resolvedMime, limits);
+		if (input.size > maxBytes) {
 			throw new ORPCError("BAD_REQUEST", {
-				message: `File size must be at most ${Math.floor(limits.maxBytes / (1024 * 1024))}MB`,
+				message: `File size must be at most ${Math.floor(maxBytes / (1024 * 1024))}MB`,
 			});
 		}
 

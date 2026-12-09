@@ -145,6 +145,8 @@ export const AI_FEATURE_KEYS = [
 	"agent-document-generation",
 	/** Prototype sandbox: the spec draft and the page it generates for a feature (Fizzy #2611). */
 	"prototype",
+	/** Project Overview refresh: the per-section recommendation calls (Fizzy #2188). */
+	"project-overview-refresh",
 ] as const;
 
 export type AiFeatureKey = (typeof AI_FEATURE_KEYS)[number];

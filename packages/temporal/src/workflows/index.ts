@@ -984,3 +984,11 @@ export {
 	contextQualityEvaluationWorkflow,
 } from "./context-quality-evaluation";
 export { contextQualityRecoveryWorkflow } from "./context-quality-recovery";
+export {
+	type LoopCodingRunWorkflowInput,
+	type LoopCodingRunWorkflowOutput,
+	loopCancelSignal,
+	loopCodingRunWorkflow,
+	loopDecisionSignal,
+	loopNudgeSignal,
+} from "./loop-coding-run-workflow";

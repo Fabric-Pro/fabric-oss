@@ -19,6 +19,11 @@ import {
 	KanbanLocalAdapter,
 	LocalKanbanProvider,
 } from "./local-kanban-provider";
+import {
+	FABRIC_LOOP_CAPABILITIES,
+	FabricLoopAdapter,
+	loopTargetFromMetadata,
+} from "./loop-provider";
 import type {
 	CodingExecutionProvider,
 	CodingExecutionProviderCapabilities,
@@ -30,7 +35,8 @@ export interface CodingExecutionAdapterDefinition {
 	adapterName:
 		| "FabricBackgroundAdapter"
 		| "LegacyBackgroundAdapter"
-		| "KanbanLocalAdapter";
+		| "KanbanLocalAdapter"
+		| "FabricLoopAdapter";
 	requiresWorkingDirectory: boolean;
 	/**
 	 * Capability flags (plan §F4), readable without constructing the
@@ -115,6 +121,15 @@ const CODING_EXECUTION_ADAPTERS: Record<
 		capabilities: KANBAN_LOCAL_CAPABILITIES,
 		create: () => new LocalKanbanProvider(),
 	},
+	LOOP: {
+		provider: "LOOP",
+		executionChannel: "BACKGROUND_AGENTS",
+		adapterName: "FabricLoopAdapter",
+		requiresWorkingDirectory: false,
+		capabilities: FABRIC_LOOP_CAPABILITIES,
+		// Without a run's pinned server it can only refuse; see below.
+		create: () => new FabricLoopAdapter(null),
+	},
 };
 
 export function getCodingExecutionAdapterDefinition(
@@ -196,6 +211,11 @@ export function getCodingExecutionProvider(
 		throw new Error(
 			"This legacy session cannot be routed to the native executor; restore its original execution mode",
 		);
+	}
+	// A Loop run uses its pinned server. The flag isn't checked here, so runs
+	// already under way can still be cancelled and reaped after it is off.
+	if (provider === "LOOP") {
+		return new FabricLoopAdapter(loopTargetFromMetadata(metadata));
 	}
 	// Apply rate limiting for local providers
 	if (provider !== "BACKGROUND_AGENTS") {

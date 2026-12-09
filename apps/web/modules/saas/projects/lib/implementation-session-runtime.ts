@@ -3,6 +3,7 @@ type CodingRunStatus =
 	| "STARTING"
 	| "RUNNING"
 	| "AWAITING_REVIEW"
+	| "AWAITING_APPROVAL"
 	| "PR_OPENED"
 	| "DEMO_READY"
 	| "COMPLETED"
@@ -17,6 +18,7 @@ const ACTIVE_STATUSES: CodingRunStatus[] = [
 	"STARTING",
 	"RUNNING",
 	"AWAITING_REVIEW",
+	"AWAITING_APPROVAL",
 	"PR_OPENED",
 	"DEMO_READY",
 ];
@@ -196,6 +198,7 @@ export function getWorkspaceRuntimeState(input: {
 	const prStatus = readString(metadata, "prStatus");
 	const reviewRequired =
 		input.status === "AWAITING_REVIEW" ||
+		input.status === "AWAITING_APPROVAL" ||
 		readBoolean(metadata, "hasPendingApproval");
 
 	if (input.status === "FAILED") {
@@ -504,6 +507,7 @@ export function summarizeTaskSessionVisibility(
 			}
 			if (
 				run.status === "AWAITING_REVIEW" ||
+				run.status === "AWAITING_APPROVAL" ||
 				readBoolean(
 					asProviderMetadata(run.providerMetadata),
 					"hasPendingApproval",

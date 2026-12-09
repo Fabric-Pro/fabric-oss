@@ -164,6 +164,7 @@ export * from "./project-code-index";
 export * from "./project-context-summaries";
 export * from "./project-import";
 export * from "./project-repository-integrations";
+export * from "./project-row-lock";
 export * from "./project-service-alert-digest";
 export * from "./project-setup-run";
 export * from "./projects";
