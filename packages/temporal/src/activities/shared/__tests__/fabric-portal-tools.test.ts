@@ -160,9 +160,10 @@ describe("which portal tools the model is given", () => {
 			"fabric_update_instruction_set",
 			"fabric_delete_instruction_set",
 		];
-		// Two later tools, less the inviter's chat and connected-server lists.
+		// Two later tools, less the inviter's chat and connected-server lists,
+		// plus the accepted Project Overview (Fizzy #2188).
 		expect(FABRIC_PORTAL_TOOL_NAMES).toHaveLength(
-			41 + savedEvaluationTools.length + instructionSetTools.length,
+			41 + savedEvaluationTools.length + instructionSetTools.length + 1,
 		);
 		for (const name of instructionSetTools) {
 			expect(FABRIC_PORTAL_TOOL_NAMES).toContain(name);

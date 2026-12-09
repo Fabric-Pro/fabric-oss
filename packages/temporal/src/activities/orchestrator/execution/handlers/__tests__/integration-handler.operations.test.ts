@@ -172,3 +172,53 @@ describe("legacy operation allowlist", () => {
 		);
 	});
 });
+
+describe("legacy Firecrawl operations", () => {
+	it.each([
+		{
+			operation: "scrape_url",
+			path: "scrape",
+			options: { formats: ["markdown"], maxAge: 0 },
+			response: { success: true, data: { markdown: "# Example" } },
+			output: "# Example",
+		},
+		{
+			operation: "crawl_site",
+			path: "crawl",
+			options: { scrapeOptions: { formats: ["markdown"], maxAge: 0 } },
+			response: {
+				success: true,
+				id: "example-job",
+				url: "https://example.com/crawl/example-job",
+			},
+			output: "",
+		},
+	])(
+		"calls v2 for $operation and preserves the result envelope",
+		async ({ operation, path, options, response, output }) => {
+			h.fetch.mockResolvedValueOnce(Response.json(response));
+
+			const result = await new IntegrationHandler().execute(
+				buildContext(
+					buildInput("FIRECRAWL", {
+						inputs: { ...inputs, operation },
+					}),
+				),
+			);
+
+			expect(result).toMatchObject({
+				handled: true,
+				output: {
+					response: output,
+					outputs: { integration_result: response },
+				},
+			});
+			const [url, init] = h.fetch.mock.calls[0];
+			expect(JSON.parse(init.body)).toEqual({
+				url: inputs.url,
+				...options,
+			});
+			expect(url).toBe(`https://api.firecrawl.dev/v2/${path}`);
+		},
+	);
+});

@@ -190,13 +190,15 @@ function payload(step: string): unknown {
 		},
 		"firecrawl-search": {
 			success: true,
-			data: [
-				{
-					title: "Example",
-					url: "https://example.com",
-					description: "Example description",
-				},
-			],
+			data: {
+				web: [
+					{
+						title: "Example",
+						url: "https://example.com",
+						description: "Example description",
+					},
+				],
+			},
 		},
 		"firecrawl-scrape": {
 			success: true,
@@ -528,6 +530,13 @@ describe.each(CONNECTOR_ACTIONS)("$provider/$step", (row) => {
 		}
 		if (row.step === "firecrawl-search") {
 			expect(typeof body.limit).toBe("number");
+			expect(String(mocks.fetch.mock.calls[0][0])).toBe(
+				"https://api.firecrawl.dev/v2/search",
+			);
+			expect(result.output).toMatchObject({
+				count: 1,
+				results: [{ url: "https://example.com" }],
+			});
 		}
 		if (row.step === "fal-generate-image") {
 			expect(typeof body.num_inference_steps).toBe("number");
@@ -680,6 +689,18 @@ describe.each(CONNECTOR_ACTIONS)("$provider/$step", (row) => {
 		expect(typeof result.error).toBe("string");
 		expect(result.error).toBeTruthy();
 	});
+	if (row.step === "firecrawl-search") {
+		it("rejects a non-array web response", async () => {
+			mocks.fetch.mockResolvedValueOnce(
+				Response.json({ success: true, data: { web: "invalid" } }),
+			);
+			await expect(execute(row)).resolves.toMatchObject({
+				success: false,
+				error: "Firecrawl returned an invalid search result",
+			});
+		});
+	}
+
 	if (row.provider === "FIRECRAWL") {
 		it("uses a workflow-only Firecrawl connection when no search-provider key exists", async () => {
 			mocks.searchProvider.mockResolvedValue(null);

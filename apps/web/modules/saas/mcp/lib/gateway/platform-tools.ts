@@ -166,6 +166,7 @@ import { createFrameTools } from "./tools/frame-tools";
 import { createFrameVersionTools } from "./tools/frame-version-tools";
 import { createImplementationCandidateTools } from "./tools/implementation-candidate-tools";
 import { createPageTools } from "./tools/page-tools";
+import { createProjectOverviewTools } from "./tools/project-overview-tools";
 import { createProjectPmTools } from "./tools/project-pm-tools";
 import { PROPOSAL_INVESTIGATION_TOOL_DEFINITIONS } from "./tools/proposal-investigation-tools";
 import { createPrototypeTools } from "./tools/prototype-tools";
@@ -235,10 +236,14 @@ const CONTEXT_QUALITY_TOOLS = createContextQualityTools(
 const WORKSPACE_DOCUMENT_LINK_TOOLS = createWorkspaceDocumentLinkTools(
 	resolveGatewayProjectReadAccess,
 );
+const PROJECT_OVERVIEW_TOOLS = createProjectOverviewTools(
+	resolveGatewayProjectReadAccess,
+);
 const PROJECT_READ_TOOLS = toolFamily(
 	FABRIC_PROJECT_READ_TOOL_DEFINITIONS,
 	new Map([
 		...WORKSPACE_DOCUMENT_LINK_TOOLS.readHandlers,
+		...PROJECT_OVERVIEW_TOOLS,
 		["fabric_list_projects", handleListProjects],
 		["fabric_get_project", handleGetProject],
 		["fabric_list_project_instructions", handleListProjectInstructions],

@@ -23,6 +23,8 @@
 export const FABRIC_PORTAL_PROJECT_TOOL_NAMES = [
 	"fabric_list_projects",
 	"fabric_get_project",
+	// The accepted Overview, as any reader of the project sees it (Fizzy #2188).
+	"fabric_get_project_overview",
 	"fabric_update_project",
 	"fabric_get_project_statuses",
 	"fabric_list_features",
@@ -204,6 +206,10 @@ export const FABRIC_PORTAL_EXCLUDED_TOOL_NAMES: readonly string[] = [
 	"fabric_knowledge_search",
 	"fabric_knowledge_topic",
 	"fabric_knowledge_topics",
+	// Undecided Overview recommendations are AI proposals only a person who
+	// may edit the project reviews; anyone who can speak in a meeting would
+	// hear them as if they were facts (Fizzy #2188).
+	"fabric_list_project_overview_recommendations",
 ];
 
 const PORTAL_TOOLS: ReadonlySet<string> = new Set(FABRIC_PORTAL_TOOL_NAMES);

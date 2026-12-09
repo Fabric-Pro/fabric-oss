@@ -15,6 +15,7 @@ import {
 	ParallelSearchProvider,
 	TavilySearchProvider,
 } from "@repo/search";
+import { normalizeFirecrawlEndpoint } from "@repo/search/lib/providers/firecrawl";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const upsertUser = vi.fn();
@@ -294,5 +295,148 @@ describe("providers fetch through the guard, so a stored endpoint cannot point i
 		expect(
 			Object.getOwnPropertyDescriptor(init, "dispatcher")?.value,
 		).toBeDefined();
+	});
+});
+
+describe("Firecrawl API contract", () => {
+	const page = {
+		url: "https://example.com/a",
+		title: "A",
+		description: "Example description",
+		markdown: "# A",
+	};
+
+	it.each([
+		[
+			"hosted v2",
+			undefined,
+			{ web: [page] },
+			"https://api.firecrawl.dev/v2",
+		],
+		[
+			"custom v1",
+			"https://example.com/v1",
+			[page],
+			"https://example.com/v1",
+		],
+	] as const)("reads %s search results", async (_, endpoint, data, base) => {
+		const fetchMock = vi.fn(async (_url: string, _init: RequestInit) =>
+			Response.json({ success: true, data }),
+		);
+		vi.stubGlobal("fetch", fetchMock);
+
+		const result = await new FirecrawlSearchProvider(
+			"fc-example",
+			endpoint,
+		).search("example", { maxResults: 3 });
+
+		expect(result.results).toMatchObject([
+			{
+				url: page.url,
+				title: page.title,
+				snippet: page.description,
+				content: page.markdown,
+			},
+		]);
+		const [url, init] = fetchMock.mock.calls[0];
+		expect(String(url)).toBe(`${base}/search`);
+		expect(JSON.parse(String(init.body))).toEqual({
+			query: "example",
+			limit: 3,
+		});
+	});
+
+	it("returns no results when neither data nor data.web is an array", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () =>
+				Response.json({ success: true, data: { web: "invalid" } }),
+			),
+		);
+
+		await expect(
+			new FirecrawlSearchProvider("fc-example").search("example"),
+		).resolves.toMatchObject({ results: [] });
+	});
+
+	it("requests fresh content from the hosted scrape endpoint", async () => {
+		const fetchMock = vi.fn(async (_url: string, _init: RequestInit) =>
+			Response.json({ success: true, data: { markdown: page.markdown } }),
+		);
+		vi.stubGlobal("fetch", fetchMock);
+
+		await expect(
+			new FirecrawlSearchProvider("fc-example").retrieveContent(page.url),
+		).resolves.toMatchObject({ content: page.markdown });
+		const [url, init] = fetchMock.mock.calls[0];
+		expect(JSON.parse(String(init.body))).toMatchObject({
+			url: page.url,
+			maxAge: 0,
+		});
+		expect(String(url)).toBe("https://api.firecrawl.dev/v2/scrape");
+	});
+});
+
+describe("saved hosted Firecrawl endpoints", () => {
+	it.each(["https://api.firecrawl.dev/v1", "https://API.FIRECRAWL.DEV/v1/"])(
+		"uses v2 for search, content, and connection tests saved as %s",
+		async (endpoint) => {
+			const fetchMock = vi.fn(async (url: string, _init: RequestInit) =>
+				Response.json({
+					success: true,
+					data: String(url).endsWith("/search")
+						? { web: [] }
+						: { markdown: "# Example" },
+				}),
+			);
+			vi.stubGlobal("fetch", fetchMock);
+			const provider = new FirecrawlSearchProvider(
+				"fc-example",
+				endpoint,
+			);
+
+			await provider.search("example");
+			await expect(
+				provider.retrieveContent("https://example.com"),
+			).resolves.toMatchObject({ content: "# Example" });
+			await expect(provider.testConnection()).resolves.toMatchObject({
+				success: true,
+			});
+
+			expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([
+				"https://api.firecrawl.dev/v2/search",
+				"https://api.firecrawl.dev/v2/scrape",
+				"https://api.firecrawl.dev/v2/scrape",
+			]);
+			for (const [, init] of fetchMock.mock.calls) {
+				expect(init.redirect).toBe("error");
+			}
+		},
+	);
+});
+
+describe("Firecrawl endpoint normalization", () => {
+	it.each([
+		"http://api.firecrawl.dev/v1",
+		"https://api.firecrawl.dev:8443/v1",
+		"https://api.firecrawl.dev:443/v1",
+		"https://example-user@api.firecrawl.dev/v1",
+		"https://:example-password@api.firecrawl.dev/v1",
+		"https://@api.firecrawl.dev/v1",
+		"https://api.firecrawl.dev/v1?x=1",
+		"https://api.firecrawl.dev/v1?",
+		"https://api.firecrawl.dev/v1#example",
+		"https://api.firecrawl.dev/v1#",
+		"https://api.firecrawl.dev/v1/extra",
+		"https://api.firecrawl.dev/example/../v1",
+		"https://API.firecrawl.dev.example.com/v1",
+		"https://firecrawl.example.com/v1",
+		"https://api.firecrawl.dev/v2",
+		"https://api.firecrawl.dev/",
+		"https://api.firecrawl.dev",
+		"not a URL",
+		"",
+	])("leaves %j exactly as saved", (endpoint) => {
+		expect(normalizeFirecrawlEndpoint(endpoint)).toBe(endpoint);
 	});
 });

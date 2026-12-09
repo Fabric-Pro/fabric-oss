@@ -182,6 +182,18 @@ const DISCOVERY: Record<FabricChatToolName, Discovery> = {
 		keywords:
 			"project details, coding instructions source, attached repository, project configuration",
 	},
+	fabric_get_project_overview: {
+		when: "To answer what a project is, its goals, features, tech stack or project types, and which of them are current reality (As Is) or planned direction (To Be).",
+		how: "Treat only AS_IS items as current reality. undecidedCount says recommendations are waiting for a person; they are not part of the Overview.",
+		keywords:
+			"project overview, project brief, project goals, tech stack, feature snapshot, project types, as is, to be, current state, planned direction",
+	},
+	fabric_list_project_overview_recommendations: {
+		when: "To review the changes the last Overview refresh proposed for a project, and the reasons, for a person who may edit it.",
+		how: "Present them as proposals waiting for a decision in the app, never as facts. Deciding is done in the app.",
+		keywords:
+			"overview recommendations, overview refresh results, proposed overview changes, pending overview suggestions, why was this recommended",
+	},
 	fabric_list_project_instructions: {
 		when: "To list or count the actual Coding Instructions configuration files attached to a Fabric project, with pagination for repository sources.",
 		keywords:

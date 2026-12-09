@@ -1934,10 +1934,12 @@ export class IntegrationHandler implements StepHandler {
 			return { success: false, error: "url is required" };
 		}
 
-		const endpoint =
-			operation === "crawl_site"
-				? "https://api.firecrawl.dev/v1/crawl"
-				: "https://api.firecrawl.dev/v1/scrape";
+		const isCrawl = operation === "crawl_site";
+		const endpoint = isCrawl
+			? "https://api.firecrawl.dev/v2/crawl"
+			: "https://api.firecrawl.dev/v2/scrape";
+		// Fetch live content for single pages and pages fetched by a crawl.
+		const scrapeOptions = { formats: ["markdown"], maxAge: 0 };
 
 		throwIfDispatchStopped();
 		const response = await fetch(endpoint, {
@@ -1946,7 +1948,9 @@ export class IntegrationHandler implements StepHandler {
 				Authorization: `Bearer ${apiKey}`,
 				"Content-Type": "application/json",
 			},
-			body: JSON.stringify({ url, formats: ["markdown"] }),
+			body: JSON.stringify(
+				isCrawl ? { url, scrapeOptions } : { url, ...scrapeOptions },
+			),
 		});
 
 		if (!response.ok) {
@@ -1955,7 +1959,10 @@ export class IntegrationHandler implements StepHandler {
 		}
 
 		const result = await response.json();
-		const content = result.data?.markdown || result.data?.content;
+		// Crawl starts a job and returns its metadata in the response envelope.
+		const content = isCrawl
+			? undefined
+			: result.data?.markdown || result.data?.content;
 
 		return {
 			success: true,

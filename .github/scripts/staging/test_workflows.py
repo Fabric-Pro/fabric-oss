@@ -1100,7 +1100,7 @@ esac
         verify, encrypt, upload = steps[-3:]
         self.assertEqual(verify['name'], 'Verify histories and write snapshot metadata')
         self.assertEqual(encrypt['name'], 'Encrypt replay history snapshot')
-        self.assertEqual(upload.get('uses'), 'actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a')
+        self.assertEqual(upload.get('uses'), 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9')
         self.assertEqual(upload['with'], {
             'name': 'temporal-replay-history-snapshot',
             'path': '${{ runner.temp }}/temporal-replay-history-snapshot.tar.gpg',

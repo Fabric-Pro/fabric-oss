@@ -1,14 +1,14 @@
 /**
  * Firecrawl Client Wrapper
  *
- * Small shared client over Firecrawl's `/v1/scrape` and `/v1/map` endpoints.
+ * Small shared client over Firecrawl's `/v2/scrape` and `/v2/map` endpoints.
  * Both single-page (`scrapeUrl`) and path-prefix (`crawlSite`) callers route
  * through here so we have one place that owns the HTTP boundary, header
  * style, JSON validation, and the typed-error mapping consumed by the URL
  * Context Sources feature.
  *
  * Path-prefix crawls use a two-step map + per-URL scrape pipeline rather
- * than `/v1/crawl`. See the `crawlSite` JSDoc for the rationale.
+ * than `/crawl`. See the `crawlSite` JSDoc for the rationale.
  *
  * The caller is responsible for decrypting the API key beforehand
  * (see `getSearchProviderConfig` + `decryptApiKey`). This module never
@@ -21,7 +21,7 @@ import {
 } from "@repo/utils/dispatch-guard";
 import { z } from "zod";
 
-const FIRECRAWL_API_BASE = "https://api.firecrawl.dev/v1";
+const FIRECRAWL_API_BASE = "https://api.firecrawl.dev/v2";
 
 /**
  * Client-side `fetch` AbortController timeout. Set to 5 min + 30s slack so the
@@ -43,7 +43,7 @@ const DEFAULT_MAP_TIMEOUT_MS = 30_000;
  * Overall budget across map + per-URL scrapes inside `crawlSite`. Sized for
  * the worst case of (MAX_MAX_PAGES = 500) × (~10 s per scrape at concurrency
  * 1, including the 2 s settle wait + selector wait + extraction) = ~85 min
- * with headroom for the /v1/map call + slower pages. Capped just under the
+ * with headroom for the /v2/map call + slower pages. Capped just under the
  * workflow's 120-min `startToCloseTimeout` so the activity returns a
  * partial-success result rather than being killed by Temporal.
  */
@@ -58,7 +58,7 @@ const DEFAULT_CRAWL_OVERALL_TIMEOUT_MS = 119 * 60_000;
 const FIRECRAWL_DEFAULT_SCRAPE_TIMEOUT_MS = 300_000;
 
 /**
- * Maximum concurrent `/v1/scrape` calls during a path-prefix crawl.
+ * Maximum concurrent `/v2/scrape` calls during a path-prefix crawl.
  *
  * Held at **1 (sequential)** after multi-PR investigation pinned the
  * Zendesk help-center "scrape returns SSR sidebar instead of article body"
@@ -77,7 +77,7 @@ const FIRECRAWL_DEFAULT_SCRAPE_TIMEOUT_MS = 300_000;
 const DEFAULT_CRAWL_SCRAPE_CONCURRENCY = 1;
 
 /**
- * Per-scrape options applied to every `/v1/scrape` (and per-URL scrape inside
+ * Per-scrape options applied to every `/v2/scrape` (and per-URL scrape inside
  * `crawlSite`) so JS-rendered article bodies actually land in the markdown.
  *
  * Two non-obvious design choices (both validated against
@@ -95,7 +95,7 @@ const DEFAULT_CRAWL_SCRAPE_CONCURRENCY = 1;
  *     body is completely thrown away.
  *
  *     Verified directly against a live Zendesk help-center article URL via
- *     /v1/scrape: `onlyMainContent: true` returns only the sidebar nav;
+ *     an earlier Firecrawl API: `onlyMainContent: true` returns only the sidebar nav;
  *     `onlyMainContent: false` returns the full page including the body.
  *
  *     The trade-off: we now own the chrome-stripping. `excludeTags` below
@@ -384,7 +384,7 @@ export interface FirecrawlCrawlOptions {
 // ---------------------------------------------------------------------------
 
 /**
- * Firecrawl `/v1/scrape` and per-page payloads share this shape. We only
+ * Firecrawl `/v2/scrape` and per-page payloads share this shape. We only
  * pull out the fields we use — everything else is passthrough on `metadata`
  * and discarded.
  */
@@ -414,7 +414,7 @@ const firecrawlScrapeResponseSchema = z.object({
 });
 
 /**
- * `/v1/map` returns the URLs Firecrawl discovered for a site via the sitemap
+ * `/v2/map` returns the URLs Firecrawl discovered for a site via the sitemap
  * plus a shallow crawl. We accept either a flat string array (older format)
  * or an array of objects with a `url` field (newer format) so the client
  * keeps working across Firecrawl version bumps.
@@ -443,7 +443,7 @@ type FirecrawlPageData = z.infer<typeof firecrawlPageDataSchema>;
 // ---------------------------------------------------------------------------
 
 /**
- * Scrape a single URL via Firecrawl `/v1/scrape`.
+ * Scrape a single URL via Firecrawl `/v2/scrape`.
  *
  * The returned `pageUrl` prefers the canonical `metadata.sourceURL` from
  * Firecrawl when available, falling back to the input URL. `pageTitle` is
@@ -460,6 +460,8 @@ export async function scrapeUrl(
 		body: {
 			url,
 			formats,
+			// Fetch live content so re-sync picks up changes immediately.
+			maxAge: 0,
 			// Belt-and-braces wait strategy. `waitFor` is a fixed settle delay
 			// that fires before any other extraction logic; the action then
 			// blocks until the strict body selector hydrates (or Firecrawl's
@@ -519,10 +521,10 @@ export async function scrapeUrl(
 /**
  * crawlSite — same-origin path-prefix discovery + per-URL scrape.
  *
- * 1. /v1/map discovers every URL Firecrawl can find under the path
+ * 1. /v2/map discovers candidate URLs under the path
  *    (sitemap-aware where available; falls back to a quick crawl).
  * 2. Filter to same-origin + pathname-matches-includePaths.
- * 3. Batched parallel /v1/scrape per URL (batch size = 5) with smart
+ * 3. Batched parallel /v2/scrape per URL (batch size = 5) with smart
  *    content-selector wait + 5min per-page timeout. Elapsed time is
  *    checked between batches so an over-budget run returns partial data
  *    rather than running to the activity's startToCloseTimeout.
@@ -543,12 +545,12 @@ export async function scrapeUrl(
  * "huge site + slow Firecrawl = hours of activity time + Temporal kill"
  * pattern in favour of partial coverage that the user can re-sync later.
  *
- * Why not `/v1/crawl`:
- *   - `/v1/crawl` single-shot under-covered deep hierarchies even with
+ * Why not `/crawl`:
+ *   - `/crawl` single-shot under-covered deep hierarchies even with
  *     `maxDiscoveryDepth: 10` — its discoverer occasionally short-circuited
  *     once it hit the page limit on a category page before traversing the
  *     section pages.
- *   - `/v1/crawl` applied `scrapeOptions` inconsistently across child pages
+ *   - `/crawl` applied `scrapeOptions` inconsistently across child pages
  *     (some returned the pre-hydration shell, some didn't).
  *   - A single bad child page failed the whole crawl. Per-URL `Promise.allSettled`
  *     here isolates failures.
@@ -564,7 +566,7 @@ export async function scrapeUrl(
  * doesn't have a depth knob, and the map+scrape pipeline doesn't poll.
  */
 /**
- * Standalone Firecrawl /v1/map call. Extracted from `crawlSite` so the
+ * Standalone Firecrawl /v2/map call. Extracted from `crawlSite` so the
  * Temporal workflow can run the map step as its own short-lived activity
  * (~30s) and then dispatch a per-URL scrape activity for each result. That
  * way a worker restart (Azure revision rollout, scale-in, OOM) only kills
@@ -602,7 +604,7 @@ export async function mapSiteUrls(
 	const mapBody: Record<string, unknown> = {
 		url,
 		includeSubdomains: false,
-		// Firecrawl's `/v1/map` `limit` caps discovered URLs server-side.
+		// Firecrawl's `/v2/map` `limit` caps discovered URLs server-side.
 		// We pass the same cap the caller wanted for scraping so we don't
 		// pull back 10k URLs only to throw 9.5k away.
 		limit: limit ?? 500,
@@ -675,7 +677,7 @@ export async function crawlSite(
 	// it for exceeding `startToCloseTimeout`.
 	const startedAt = Date.now();
 
-	// ── Step 1: discover URLs via /v1/map ────────────────────────────────
+	// ── Step 1: discover URLs via /v2/map ────────────────────────────────
 	const mapResult = await mapSiteUrls(url, {
 		apiKey,
 		includePaths,
@@ -705,7 +707,7 @@ export async function crawlSite(
 
 	const targets = filtered.slice(0, limit ?? 500);
 
-	// ── Step 2: batched parallel /v1/scrape per URL ──────────────────────
+	// ── Step 2: batched parallel /v2/scrape per URL ──────────────────────
 	// We process targets in batches of `DEFAULT_CRAWL_SCRAPE_CONCURRENCY`
 	// (5) so the overall budget check happens between batches — i.e. at
 	// most one in-flight batch outlives the budget. Explicit batches (vs.
@@ -816,7 +818,7 @@ export function sameSiteOrigin(a: string, b: string): boolean {
  * `/foo/*` as the prefix `/foo/`. Bare prefixes (`/foo`) match `/foo` AND
  * `/foo/...` so the caller doesn't have to think about trailing slashes.
  *
- * Same-origin guard: `/v1/map` should already respect origin, but sitemaps
+ * Same-origin guard: `/v2/map` should already respect origin, but sitemaps
  * occasionally leak entries on subdomains/co-located domains. We drop any
  * URL whose host differs from the requested URL's host — but treat
  * `www.<host>` and `<host>` as equivalent (see `sameSiteOrigin`).
@@ -987,7 +989,7 @@ async function firecrawlFetch(
 			error: {
 				code: "UNKNOWN",
 				message:
-					"Firecrawl rejected the API key (401/403). Re-check the configured key in Settings > Search Providers.",
+					"Firecrawl denied access (401/403). Check the API key in Settings > Search Providers and its permissions.",
 				statusCode,
 			},
 		};
@@ -1002,6 +1004,17 @@ async function firecrawlFetch(
 					statusCode === 402
 						? "Firecrawl returned 402 (out of credits) — check your Firecrawl plan."
 						: "Firecrawl returned 429 (rate limited) — check your Firecrawl plan.",
+				statusCode,
+			},
+		};
+	}
+
+	if (statusCode === 408) {
+		return {
+			ok: false,
+			error: {
+				code: "TIMEOUT",
+				message: "Firecrawl request timed out",
 				statusCode,
 			},
 		};

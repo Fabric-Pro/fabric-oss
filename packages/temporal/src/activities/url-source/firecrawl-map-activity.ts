@@ -1,7 +1,7 @@
 /**
  * URL Map Activity (URL Context Sources).
  *
- * The map step from Firecrawl's `/v1/map` endpoint, run as its own short-
+ * The map step from Firecrawl's `/v2/map` endpoint, run as its own short-
  * lived Temporal activity (~30s typical). Splits the legacy
  * `firecrawlCrawlActivity` into a fast map step + N per-URL scrape
  * activities so a worker restart (Azure revision rollout, scale-in, OOM)
@@ -25,7 +25,7 @@
  * under the requested path; the workflow handles that by scraping the root
  * URL directly (mirrors `crawlSite`'s zero-URL fallback).
  *
- * The activity name is historical: it was registered when /v1/map was the
+ * The activity name is historical: it was registered when the map endpoint was the
  * only discovery path, and renaming it would break replay of old workflow
  * histories. Only Firecrawl is listed through a provider endpoint here. This
  * integration does not use Cloudflare Browser Rendering's own listing
@@ -136,11 +136,11 @@ export async function firecrawlMapActivity(
 		return { urls: [] };
 	}
 
-	// /v1/map is Firecrawl-specific. Any other provider selected for
+	// /v2/map is Firecrawl-specific. Any other provider selected for
 	// path-prefix is rejected here, defensively.
 	if (providerName !== "firecrawl") {
 		throw ApplicationFailure.nonRetryable(
-			`Provider "${providerName}" does not support URL discovery via /v1/map`,
+			`Provider "${providerName}" does not support URL discovery via /v2/map`,
 			"FIRECRAWL_UNKNOWN",
 		);
 	}

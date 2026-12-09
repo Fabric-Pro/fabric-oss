@@ -232,8 +232,8 @@ describe("firecrawlMapActivity", () => {
 		}
 	});
 
-	it("refuses non-firecrawl providers (only /v1/map exists)", async () => {
-		// /v1/map is Firecrawl-specific. Defensive guard so a misrouted
+	it("refuses non-firecrawl providers (only /v2/map exists)", async () => {
+		// /v2/map is Firecrawl-specific. Defensive guard so a misrouted
 		// PATH_PREFIX (which should never select another provider) fails
 		// fast with a clear ApplicationFailure instead of fetching nothing.
 		await expect(
