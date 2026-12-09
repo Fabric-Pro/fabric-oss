@@ -184,6 +184,32 @@ export const FABRIC_PROJECT_READ_TOOL_DEFINITIONS = defineFabricTools([
 		annotations: { readOnlyHint: true },
 		scope: "instructions:read",
 	},
+	// Project Overview reads (Fizzy #2188). Read-only: deciding a
+	// recommendation, editing an item or starting a refresh stays in the app.
+	{
+		name: "fabric_get_project_overview",
+		description:
+			"Reads the accepted Project Overview: Brief, goals (horizon), features, tech stack, project types, each with displayState: AS_IS current reality, TO_BE planned direction, NOT_CLASSIFIED unreviewed, STALE/CONFLICTING flagged, INSUFFICIENT_CONTEXT. Also refresh mode, last refresh, undecidedCount. Undecided recommendations are not included and are not facts.",
+		inputSchema: {
+			type: "object",
+			properties: { projectId: { type: "string" } },
+			required: ["projectId"],
+		},
+		annotations: { readOnlyHint: true },
+		scope: "projects:read",
+	},
+	{
+		name: "fabric_list_project_overview_recommendations",
+		description:
+			"Lists Overview recommendations as the app presents them to a person who may edit the project: undecided, superseded and outdated, with rationale and evidence. Proposals from an AI refresh, not accepted facts; deciding happens in the app. Content or evidence marked restricted comes from a source this credential may not open (roadmap items and PM records need features:read).",
+		inputSchema: {
+			type: "object",
+			properties: { projectId: { type: "string" } },
+			required: ["projectId"],
+		},
+		annotations: { readOnlyHint: true },
+		scope: "projects:read",
+	},
 	{
 		name: "fabric_list_connected_servers",
 		description:

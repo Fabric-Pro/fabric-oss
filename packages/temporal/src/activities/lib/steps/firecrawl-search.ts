@@ -43,7 +43,7 @@ export async function executeFirecrawlSearchStep(
 	}
 
 	try {
-		const response = await fetch("https://api.firecrawl.dev/v1/search", {
+		const response = await fetch("https://api.firecrawl.dev/v2/search", {
 			method: "POST",
 			headers: {
 				"Content-Type": "application/json",
@@ -65,20 +65,20 @@ export async function executeFirecrawlSearchStep(
 				),
 			};
 		}
-		if (!Array.isArray(result.data)) {
+		const results = result.data?.web;
+		if (!Array.isArray(results)) {
 			return {
 				success: false,
 				error: "Firecrawl returned an invalid search result",
 			};
 		}
-		const results = result.data;
 		return {
 			success: true,
 			output: {
 				results,
 				// Declared in outputFields, so the UI offers it for
 				// autocomplete — it has to actually be here.
-				count: Array.isArray(results) ? results.length : 0,
+				count: results.length,
 			},
 		};
 	} catch (error) {

@@ -147,7 +147,7 @@ describe("Firecrawl WebScraper adapter", () => {
 			pageTitle: "Hello",
 			markdown: "# Hello",
 		});
-		expect(calls[0]?.url).toBe("https://api.firecrawl.dev/v1/scrape");
+		expect(calls[0]?.url).toBe("https://api.firecrawl.dev/v2/scrape");
 		expect(calls[0]?.headers.Authorization).toBe("Bearer fc-key");
 	});
 

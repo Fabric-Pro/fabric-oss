@@ -108,6 +108,32 @@ const CONTEXT_QUALITY_HANDLERS = [
 		)?.[1] ?? "",
 }));
 
+const PROJECT_OVERVIEW_FAMILY_SOURCE = readFileSync(
+	resolve(
+		process.cwd(),
+		GATEWAY_DIRECTORY,
+		"tools/project-overview-tools.ts",
+	),
+	"utf8",
+);
+
+// The Overview reads (Fizzy #2188) ask the injected gateway read gate before
+// the shared command; the wiring is verified below before these bodies
+// participate in the coverage scan.
+const PROJECT_OVERVIEW_HANDLERS = [
+	"fabric_get_project_overview",
+	"fabric_list_project_overview_recommendations",
+].map((tool) => ({
+	tool,
+	name: handlerOf(tool),
+	body:
+		PROJECT_OVERVIEW_FAMILY_SOURCE.match(
+			new RegExp(
+				`handlers\\.set\\(\\s*"${tool}",\\s*async \\(args, session\\) => \\{([\\s\\S]*?)\\n\\t{1,2}\\},?\\s*\\);`,
+			),
+		)?.[1] ?? "",
+}));
+
 const SAVED_CONTEXT_QUALITY_HANDLER_BODY =
 	CONTEXT_QUALITY_FAMILY_SOURCE.match(
 		/handlers\.set\(name, async \(args, session\) => \{([\s\S]*?)\n\t\t\}\);/,
@@ -430,6 +456,7 @@ function handlerBodies(): Array<{ name: string; body: string }> {
 	);
 	out.push(
 		...CONTEXT_QUALITY_HANDLERS.map(({ name, body }) => ({ name, body })),
+		...PROJECT_OVERVIEW_HANDLERS.map(({ name, body }) => ({ name, body })),
 		...SAVED_CONTEXT_QUALITY_TOOLS.map((tool) => ({
 			name: handlerOf(tool),
 			body: SAVED_CONTEXT_QUALITY_HANDLER_BODY,
@@ -519,6 +546,30 @@ describe("platform tool authorization coverage", () => {
 			expect(body.indexOf(`await ${command}(`), tool).toBeGreaterThan(
 				body.indexOf("await authorize("),
 			);
+		}
+	});
+
+	it("wires both Overview reads through the gateway project gate before the shared command (Fizzy #2188)", () => {
+		const platform = readFileSync(SOURCES[0], "utf8");
+		expect(platform).toMatch(
+			/const PROJECT_OVERVIEW_TOOLS = createProjectOverviewTools\(\s*resolveGatewayProjectReadAccess,?\s*\);/,
+		);
+		expect(platform).toContain("...PROJECT_OVERVIEW_TOOLS,");
+		expect(PROJECT_OVERVIEW_FAMILY_SOURCE).toMatch(
+			/return overviewViewSchema\.parse\(\s*await readOverview\(\{ projectId, userId: session\.userId \}\),?\s*\);/,
+		);
+		for (const { tool, body } of PROJECT_OVERVIEW_HANDLERS) {
+			expect(PLATFORM_TOOL_DEFINITIONS.map(({ name }) => name)).toContain(
+				tool,
+			);
+			expect(body.length, tool).toBeGreaterThan(100);
+			expect(body, tool).toMatch(
+				/const access = await authorize\(parsed\.data\.projectId, session\);\s*if \(!access\?\.organizationId\) \{\s*return errorResult\(NOT_FOUND\);\s*\}/,
+			);
+			expect(
+				body.indexOf("await readOverviewFor("),
+				tool,
+			).toBeGreaterThan(body.indexOf("await authorize("));
 		}
 	});
 

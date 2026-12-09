@@ -17,12 +17,13 @@ import {
 import {
 	crawlSite,
 	filterByIncludePaths,
+	mapSiteUrls,
 	sameSiteOrigin,
 	scrapeUrl,
 } from "../firecrawl-client";
 
-const SCRAPE_URL = "https://api.firecrawl.dev/v1/scrape";
-const MAP_URL = "https://api.firecrawl.dev/v1/map";
+const SCRAPE_URL = "https://api.firecrawl.dev/v2/scrape";
+const MAP_URL = "https://api.firecrawl.dev/v2/map";
 
 function jsonResponse(body: unknown, init: { status?: number } = {}): Response {
 	return new Response(JSON.stringify(body), {
@@ -96,7 +97,7 @@ describe("scrapeUrl", () => {
 		vi.restoreAllMocks();
 	});
 
-	it("posts to /v1/scrape with bearer token + JSON body and returns a normalised page", async () => {
+	it("posts to /v2/scrape with bearer token + JSON body and returns a normalised page", async () => {
 		const { calls } = captureFetch([
 			jsonResponse({
 				success: true,
@@ -130,6 +131,7 @@ describe("scrapeUrl", () => {
 		expect(calls[0].body).toMatchObject({
 			url: "https://example.com",
 			formats: ["markdown", "html"],
+			maxAge: 0,
 			// `onlyMainContent: false` is intentional — Firecrawl's Readability
 			// algorithm picks the sidebar over the article body on Zendesk-style
 			// help centers (verified directly against a live Zendesk help-
@@ -232,6 +234,22 @@ describe("scrapeUrl", () => {
 		expect(result.data.pageUrl).toBe("https://example.com/x");
 		expect(result.data.pageTitle).toBeNull();
 		expect(result.data.etag).toBeUndefined();
+	});
+
+	it("classifies HTTP 408 as a timeout even without error text", async () => {
+		captureFetch([
+			jsonResponse(
+				{ success: false, code: "SCRAPE_TIMEOUT" },
+				{ status: 408 },
+			),
+		]);
+
+		await expect(
+			scrapeUrl("https://example.com", { apiKey: "fc-example" }),
+		).resolves.toMatchObject({
+			success: false,
+			error: { code: "TIMEOUT", statusCode: 408 },
+		});
 	});
 
 	it("maps 401 (bad key) to UNKNOWN with a 'rejected the API key' message", async () => {
@@ -366,11 +384,11 @@ describe("scrapeUrl", () => {
 });
 
 /**
- * `crawlSite` was originally a `/v1/crawl` polling loop. It's now a two-step
+ * `crawlSite` was originally a `/crawl` polling loop. It's now a two-step
  * map + per-URL scrape pipeline (see the firecrawl-client.ts header on
  * `crawlSite`). The tests below cover the new shape:
  *
- *   - /v1/map is called first, then /v1/scrape per URL (no polling).
+ *   - /v2/map is called first, then /v2/scrape per URL (no polling).
  *   - Concurrency capped at DEFAULT_CRAWL_SCRAPE_CONCURRENCY (= 5).
  *   - Promise.allSettled isolation: per-URL failures don't fail the crawl.
  *   - Map-level failures (4xx, robots, malformed) short-circuit to error.
@@ -382,15 +400,15 @@ describe("crawlSite (map + per-URL scrape)", () => {
 		vi.restoreAllMocks();
 	});
 
-	it("calls /v1/map first, then /v1/scrape per discovered URL", async () => {
+	it("calls /v2/map first, then /v2/scrape per discovered URL", async () => {
 		// 1 map + 2 scrape responses (one per discovered URL).
 		const { calls } = captureFetch(async (call) => {
 			if (call.url === MAP_URL) {
 				return jsonResponse({
 					success: true,
 					links: [
-						"https://example.com/docs/intro",
-						"https://example.com/docs/api",
+						{ url: "https://example.com/docs/intro" },
+						{ url: "https://example.com/docs/api" },
 					],
 				});
 			}
@@ -418,7 +436,7 @@ describe("crawlSite (map + per-URL scrape)", () => {
 		expect(mapCalls).toHaveLength(1);
 		expect(scrapeCalls).toHaveLength(2);
 
-		// /v1/map body — sitemap-aware discovery
+		// /v2/map body — sitemap-aware discovery
 		expect(mapCalls[0].method).toBe("POST");
 		expect(mapCalls[0].headers.Authorization).toBe("Bearer fc-secret");
 		expect(mapCalls[0].body).toMatchObject({
@@ -433,6 +451,7 @@ describe("crawlSite (map + per-URL scrape)", () => {
 		// going through scrapeUrl().
 		for (const sc of scrapeCalls) {
 			expect(sc.body).toMatchObject({
+				maxAge: 0,
 				// Same `onlyMainContent: false` story as scrapeUrl — Readability
 				// picks the sidebar on Zendesk-style help centers.
 				onlyMainContent: false,
@@ -497,9 +516,12 @@ describe("crawlSite (map + per-URL scrape)", () => {
 
 		captureFetch(async (call) => {
 			if (call.url === MAP_URL) {
-				return jsonResponse({ success: true, links: urls });
+				return jsonResponse({
+					success: true,
+					links: urls.map((url) => ({ url })),
+				});
 			}
-			// /v1/scrape — measure concurrency by counting overlap.
+			// /v2/scrape — measure concurrency by counting overlap.
 			inFlight += 1;
 			if (inFlight > maxInFlight) {
 				maxInFlight = inFlight;
@@ -536,9 +558,9 @@ describe("crawlSite (map + per-URL scrape)", () => {
 				return jsonResponse({
 					success: true,
 					links: [
-						"https://example.com/docs/ok",
-						"https://example.com/docs/blocked",
-						"https://example.com/docs/ok2",
+						{ url: "https://example.com/docs/ok" },
+						{ url: "https://example.com/docs/blocked" },
+						{ url: "https://example.com/docs/ok2" },
 					],
 				});
 			}
@@ -582,8 +604,8 @@ describe("crawlSite (map + per-URL scrape)", () => {
 				return jsonResponse({
 					success: true,
 					links: [
-						"https://example.com/docs/a",
-						"https://example.com/docs/b",
+						{ url: "https://example.com/docs/a" },
+						{ url: "https://example.com/docs/b" },
 					],
 				});
 			}
@@ -605,7 +627,7 @@ describe("crawlSite (map + per-URL scrape)", () => {
 		expect(result.error.message).toMatch(/all 2 pages failed/i);
 	});
 
-	it("short-circuits when /v1/map itself fails (robots, quota, etc.)", async () => {
+	it("short-circuits when /v2/map itself fails (robots, quota, etc.)", async () => {
 		// A robots-blocked map response — must NOT try to scrape anything.
 		const { calls } = captureFetch([
 			jsonResponse({
@@ -629,7 +651,7 @@ describe("crawlSite (map + per-URL scrape)", () => {
 		expect(calls[0].url).toBe(MAP_URL);
 	});
 
-	it("maps 402 on /v1/map to QUOTA_EXCEEDED", async () => {
+	it("maps 402 on /v2/map to QUOTA_EXCEEDED", async () => {
 		captureFetch([emptyResponse(402)]);
 
 		const result = await crawlSite("https://example.com/docs", {
@@ -644,7 +666,7 @@ describe("crawlSite (map + per-URL scrape)", () => {
 		expect(result.error.statusCode).toBe(402);
 	});
 
-	it("falls back to a single scrapeUrl when /v1/map returns no links", async () => {
+	it("falls back to a single scrapeUrl when /v2/map returns no links", async () => {
 		// SPA without a sitemap — map returns empty. We should still index
 		// the requested landing page rather than fail with empty data.
 		const { calls } = captureFetch(async (call) => {
@@ -689,12 +711,12 @@ describe("crawlSite (map + per-URL scrape)", () => {
 					success: true,
 					links: [
 						// Match
-						"https://example.com/docs/intro",
-						"https://example.com/docs/api",
+						{ url: "https://example.com/docs/intro" },
+						{ url: "https://example.com/docs/api" },
 						// Different prefix — drop
-						"https://example.com/blog/post-1",
+						{ url: "https://example.com/blog/post-1" },
 						// Match
-						"https://example.com/docs/guides/setup",
+						{ url: "https://example.com/docs/guides/setup" },
 					],
 				});
 			}
@@ -736,12 +758,12 @@ describe("crawlSite (map + per-URL scrape)", () => {
 				return jsonResponse({
 					success: true,
 					links: [
-						"https://help.acme.com/hc/en-us/categories/1",
-						"https://help.acme.com/hc/en-us/articles/100",
+						{ url: "https://help.acme.com/hc/en-us/categories/1" },
+						{ url: "https://help.acme.com/hc/en-us/articles/100" },
 						// Different locale — drop because the prefix doesn't match.
-						"https://help.acme.com/hc/de/articles/100",
+						{ url: "https://help.acme.com/hc/de/articles/100" },
 						// Marketing path — drop.
-						"https://help.acme.com/pricing",
+						{ url: "https://help.acme.com/pricing" },
 					],
 				});
 			}
@@ -772,42 +794,28 @@ describe("crawlSite (map + per-URL scrape)", () => {
 		]);
 	});
 
-	it("accepts /v1/map's object-shape links variant", async () => {
-		// Newer Firecrawl versions return [{ url: "..." }, ...] instead of
-		// the plain string array. We must parse both shapes.
-		captureFetch(async (call) => {
-			if (call.url === MAP_URL) {
-				return jsonResponse({
-					success: true,
-					links: [
-						{ url: "https://example.com/docs/a", title: "A" },
-						{ url: "https://example.com/docs/b" },
-					],
-				});
-			}
-			const body = call.body as { url: string };
-			return jsonResponse({
+	it("accepts /v2/map links with titles and descriptions", async () => {
+		const { calls } = captureFetch([
+			jsonResponse({
 				success: true,
-				data: {
-					markdown: "ok",
-					metadata: { sourceURL: body.url },
-				},
-			});
-		});
+				links: [
+					{
+						url: "https://example.com/a",
+						title: "A",
+						description: "d",
+					},
+				],
+			}),
+		]);
 
-		const result = await crawlSite("https://example.com/docs", {
-			apiKey: "fc-secret",
-		});
-
-		expect(result.success).toBe(true);
-		if (!result.success) {
-			throw new Error("unreachable");
-		}
-		expect(result.data).toHaveLength(2);
+		await expect(
+			mapSiteUrls("https://example.com", { apiKey: "fc-example" }),
+		).resolves.toEqual({ success: true, data: ["https://example.com/a"] });
+		expect(calls[0].url).toBe(MAP_URL);
 	});
 
-	it("drops off-origin URLs returned by /v1/map (same-origin guard)", async () => {
-		// Belt-and-braces against /v1/map ever leaking a subdomain or co-
+	it("drops off-origin URLs returned by /v2/map (same-origin guard)", async () => {
+		// Belt-and-braces against /v2/map ever leaking a subdomain or co-
 		// located domain. The crawl host is example.com — only that origin
 		// should be scraped, even though map returned a URL on other.example.com.
 		const { calls } = captureFetch(async (call) => {
@@ -816,9 +824,9 @@ describe("crawlSite (map + per-URL scrape)", () => {
 					success: true,
 					links: [
 						// Off-origin — must be dropped.
-						"https://other.example.com/path",
+						{ url: "https://other.example.com/path" },
 						// Same-origin — keep.
-						"https://example.com/in",
+						{ url: "https://example.com/in" },
 					],
 				});
 			}
@@ -850,7 +858,7 @@ describe("crawlSite (map + per-URL scrape)", () => {
 	});
 
 	it("does not send a `sitemap` or `ignoreSitemap` wire key (map handles discovery)", async () => {
-		// The old /v1/crawl polling impl had a `sitemap`/`ignoreSitemap`
+		// The old /crawl polling impl had a `sitemap`/`ignoreSitemap`
 		// translation that crashed on v1's `.strict()` schema. The new
 		// map+scrape pipeline never sends those keys — the public option is
 		// retained for API back-compat but ignored.
@@ -858,7 +866,7 @@ describe("crawlSite (map + per-URL scrape)", () => {
 			if (call.url === MAP_URL) {
 				return jsonResponse({
 					success: true,
-					links: ["https://example.com/p"],
+					links: [{ url: "https://example.com/p" }],
 				});
 			}
 			const body = call.body as { url: string };
@@ -935,7 +943,7 @@ describe("filterByIncludePaths", () => {
 	});
 
 	it("drops URLs on a different origin (same-origin guard)", () => {
-		// Defensive against /v1/map ever leaking subdomain entries (or sitemaps
+		// Defensive against /v2/map ever leaking subdomain entries (or sitemaps
 		// listing co-located domains). Anything outside the requested URL's
 		// origin must be dropped, even when the path matches.
 		const filtered = filterByIncludePaths(
@@ -1045,7 +1053,7 @@ describe("crawlSite — elapsed-time budget", () => {
 
 	it("aborts the scrape queue once the overall budget is exceeded (partial success)", async () => {
 		// 12 discovered URLs, batch size 5 → 3 batches. We arrange each
-		// /v1/scrape to "take" some time by advancing the fake clock by
+		// /v2/scrape to "take" some time by advancing the fake clock by
 		// 40_000ms; with a 60_000ms budget the first batch fits, the
 		// second blows it, and the third never starts.
 		vi.useFakeTimers();
@@ -1063,7 +1071,10 @@ describe("crawlSite — elapsed-time budget", () => {
 				init?: RequestInit,
 			) => {
 				if (input === MAP_URL) {
-					return jsonResponse({ success: true, links: urls });
+					return jsonResponse({
+						success: true,
+						links: urls.map((url) => ({ url })),
+					});
 				}
 				if (input === SCRAPE_URL) {
 					// Each scrape "takes" 40s of wall-clock.
@@ -1113,7 +1124,10 @@ describe("crawlSite — elapsed-time budget", () => {
 			if (call.url === MAP_URL) {
 				return jsonResponse({
 					success: true,
-					links: ["https://example.com/p1", "https://example.com/p2"],
+					links: [
+						{ url: "https://example.com/p1" },
+						{ url: "https://example.com/p2" },
+					],
 				});
 			}
 			throw new Error("scrape should not be called");

@@ -46,7 +46,7 @@ export const testUserFirecrawlKeyProcedure = tenantProtectedProcedure
 			// Test the API key by making a lightweight request to Firecrawl's scrape endpoint
 			// We use a simple URL to minimize costs and API usage
 			const response = await fetch(
-				"https://api.firecrawl.dev/v1/scrape",
+				"https://api.firecrawl.dev/v2/scrape",
 				{
 					method: "POST",
 					headers: {

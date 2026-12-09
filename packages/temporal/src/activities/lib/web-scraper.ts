@@ -147,7 +147,7 @@ export const SCRAPE_CAPABLE_PROVIDERS: readonly WebScraperProviderName[] = [
 ] as const;
 
 /**
- * Provider names that can crawl a path-prefix: Firecrawl (via /v1/map) and
+ * Provider names that can crawl a path-prefix: Firecrawl (via /v2/map) and
  * Cloudflare Browser Rendering (no page listing; the workflow discovers pages
  * by following in-prefix links from each scraped page).
  * Used by the picker's `requireCrawl` filter and by the UI's PATH_PREFIX

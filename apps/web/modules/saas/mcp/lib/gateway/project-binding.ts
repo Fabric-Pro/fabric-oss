@@ -44,6 +44,8 @@ import type { GatewaySession, GatewayToolDefinition } from "./types";
 export const PROJECT_BOUND_TOOL_NAMES = [
 	"fabric_list_projects",
 	"fabric_get_project",
+	"fabric_get_project_overview",
+	"fabric_list_project_overview_recommendations",
 	"fabric_get_project_pm_connection",
 	"fabric_list_project_pm_members",
 	"fabric_list_project_pm_work_item_types",

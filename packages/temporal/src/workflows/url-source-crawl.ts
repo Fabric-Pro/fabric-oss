@@ -446,7 +446,7 @@ export { filterInPrefixLinks };
 /**
  * Extract URLs from scraped markdown that point at the same origin and
  * sit under the same path prefix as the parent crawl. Used to grow the
- * scrape queue with links found IN page content that `/v1/map` missed
+ * scrape queue with links found IN page content that `/v2/map` missed
  * (some help-centers have articles linked from a hub page that don't
  * appear in the sitemap).
  *
@@ -678,7 +678,7 @@ export async function urlSourceCrawlWorkflow(
 
 	const { firecrawlCrawlActivity } = proxyActivities<typeof activities>({
 		taskQueue: scraperTaskQueue,
-		// 120 min budget. The map+scrape pipeline runs N URLs through /v1/scrape
+		// 120 min budget. The map+scrape pipeline runs N URLs through /v2/scrape
 		// at concurrency 1 (Firecrawl-side rate-limit-friendly) with a 5-min
 		// Firecrawl-side timeout per page, plus the 500-page upper bound from
 		// the API. Worst-case 500 pages × ~10s = ~85 min + map overhead;
@@ -1364,7 +1364,7 @@ export async function urlSourceCrawlWorkflow(
 
 				// Link-following step. After each successful scrape we
 				// parse the markdown for same-origin + same-prefix URLs
-				// the user CARED about but `/v1/map` didn't return — some
+				// the user CARED about but `/v2/map` didn't return — some
 				// help-centres have leaf articles linked from a hub page
 				// that aren't in the sitemap. New discoveries are queued
 				// in the SAME loop with the same per-URL activity, so

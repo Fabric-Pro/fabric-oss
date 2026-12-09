@@ -19,7 +19,7 @@
  * Normalisation rules:
  *  - Strip URL fragments (`#section`) so multiple anchors in a page don't
  *    each become their own scrape target.
- *  - Match Firecrawl's `/v1/map` output shape: keep query strings (some
+ *  - Match Firecrawl's `/v2/map` output shape: keep query strings (some
  *    docs platforms use them as page selectors) and don't normalise
  *    trailing slashes (the prefix filter already handles both forms).
  *

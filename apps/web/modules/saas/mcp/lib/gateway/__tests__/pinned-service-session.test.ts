@@ -259,9 +259,10 @@ describe("which gateway tools Parlume gets", () => {
 			"fabric_compare_context_quality_runs",
 		];
 		// Plus the four Coding Instructions set-management tools, less the
-		// inviter's chat and connected-server lists.
+		// inviter's chat and connected-server lists, plus the accepted Project
+		// Overview (Fizzy #2188; its recommendations stay out of meetings).
 		expect(FABRIC_PORTAL_TOOL_NAMES).toHaveLength(
-			41 + savedEvaluationTools.length + 2 + 4 - 2,
+			41 + savedEvaluationTools.length + 2 + 4 - 2 + 1,
 		);
 		expect(
 			FABRIC_PORTAL_TOOL_NAMES.filter((name) =>
@@ -319,6 +320,7 @@ describe("which gateway tools Parlume gets", () => {
 			"fabric_list_connected_servers",
 			"fabric_list_cross_project_draft_sources",
 			"fabric_list_implementation_candidates",
+			"fabric_list_project_overview_recommendations",
 			"fabric_list_project_pm_assigned_items",
 			"fabric_list_project_pm_members",
 			"fabric_list_project_pm_work_item_types",
@@ -417,6 +419,7 @@ describe("what the portal tools need", () => {
 			"fabric_get_project",
 			"fabric_get_project_instruction",
 			"fabric_get_project_instruction_bundle",
+			"fabric_get_project_overview",
 			"fabric_get_workspace",
 			"fabric_get_workspace_document",
 			"fabric_list_project_instructions",
@@ -629,6 +632,7 @@ describe("the tools a pinned session is offered", () => {
 		// Two source-authorized linked-document reads intentionally extend this
 		// catalog, and the four Coding Instructions set tools (about 1,000).
 		// The work-item kind on create and INITIATIVE on the list filter add 69.
-		expect(characters).toBeLessThan(35_170);
+		// The accepted Project Overview read adds 314 (Fizzy #2188).
+		expect(characters).toBeLessThan(35_485);
 	});
 });

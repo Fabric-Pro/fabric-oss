@@ -14,7 +14,30 @@ import type {
 import { BaseSearchProvider } from "./base";
 import { fetchSearchEndpoint } from "./outbound";
 
-const FIRECRAWL_API_BASE = "https://api.firecrawl.dev/v1";
+const FIRECRAWL_API_BASE = "https://api.firecrawl.dev/v2";
+
+export function normalizeFirecrawlEndpoint(endpoint: string): string {
+	try {
+		const { protocol, hostname, pathname } = new URL(endpoint);
+		// Check the original spelling too. URL parsing can discard a default
+		// port, empty userinfo and delimiters, or normalize path segments.
+		const original = /^[a-z]+:\/\/([^/?#]+)([^?#]*)/i.exec(endpoint);
+		if (
+			protocol === "https:" &&
+			hostname === "api.firecrawl.dev" &&
+			original?.[1].toLowerCase() === hostname &&
+			original?.[2] === pathname &&
+			!endpoint.includes("?") &&
+			!endpoint.includes("#") &&
+			(pathname === "/v1" || pathname === "/v1/")
+		) {
+			return FIRECRAWL_API_BASE;
+		}
+	} catch {
+		// Preserve invalid custom values for the outbound URL guard.
+	}
+	return endpoint;
+}
 
 /**
  * Helper function to extract domain from URL
@@ -49,14 +72,17 @@ export class FirecrawlSearchProvider extends BaseSearchProvider {
 	};
 
 	constructor(apiKey?: string, endpoint?: string) {
-		super(apiKey, endpoint || FIRECRAWL_API_BASE);
+		super(
+			apiKey,
+			normalizeFirecrawlEndpoint(endpoint ?? FIRECRAWL_API_BASE),
+		);
 	}
 
 	/**
 	 * Get the API endpoint
 	 */
 	private getEndpoint(): string {
-		return this.endpoint || FIRECRAWL_API_BASE;
+		return this.endpoint ?? FIRECRAWL_API_BASE;
 	}
 
 	/**
@@ -108,20 +134,24 @@ export class FirecrawlSearchProvider extends BaseSearchProvider {
 				throw new Error(data.error || "Firecrawl search failed");
 			}
 
-			// Transform results
-			const results: SearchResult[] = (data.data || []).map(
-				(result: any) => ({
-					title: result.title || result.url || "",
-					url: result.url,
-					snippet:
-						result.description ||
-						result.markdown?.substring(0, 300) ||
-						"",
-					content: result.markdown || result.rawHtml || null,
-					source: "firecrawl",
-					favicon: `https://www.google.com/s2/favicons?domain=${extractDomain(result.url)}&sz=32`,
-				}),
-			);
+			// Custom endpoints can still return the v1 array.
+			const web = data.data?.web;
+			const entries = Array.isArray(web)
+				? web
+				: Array.isArray(data.data)
+					? data.data
+					: [];
+			const results: SearchResult[] = entries.map((result: any) => ({
+				title: result.title || result.url || "",
+				url: result.url,
+				snippet:
+					result.description ||
+					result.markdown?.substring(0, 300) ||
+					"",
+				content: result.markdown || result.rawHtml || null,
+				source: "firecrawl",
+				favicon: `https://www.google.com/s2/favicons?domain=${extractDomain(result.url)}&sz=32`,
+			}));
 
 			const searchTime = Date.now() - startTime;
 			logger.info(
@@ -167,6 +197,8 @@ export class FirecrawlSearchProvider extends BaseSearchProvider {
 					body: JSON.stringify({
 						url,
 						formats: ["markdown"],
+						// Fetch live content instead of Firecrawl’s cached copy.
+						maxAge: 0,
 					}),
 				},
 			);
@@ -246,7 +278,7 @@ export class FirecrawlSearchProvider extends BaseSearchProvider {
 			if (response.status === 401 || response.status === 403) {
 				return {
 					success: false,
-					error: "Invalid API key",
+					error: "Firecrawl denied access. Check the API key and its permissions.",
 					responseTime,
 				};
 			}

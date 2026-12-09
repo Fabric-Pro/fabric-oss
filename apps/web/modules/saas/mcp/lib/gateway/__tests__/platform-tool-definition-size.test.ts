@@ -133,7 +133,8 @@ const TOTAL_BUDGET =
 	520 + // Category tools in Fabric chat: bounded schemas and a description of what list returns and update saves
 	1_130 + // Work item category tools in Fabric chat: resolve, set and fill get bounded schemas; refill and its status are new (two tools)
 	1_562 + // Pre-investigation: start and read it for a proposal (with the optional item indexes) and for a feature or bug; one line each and the ids needed to call them (four tools)
-	727; // Feature prototypes (Fizzy #2611): start (482, with the disclosure an agent must answer before the call) and run read (245)
+	727 + // Feature prototypes (Fizzy #2611): start (482, with the disclosure an agent must answer before the call) and run read (245)
+	1_061; // Project Overview reads (Fizzy #2188): the accepted Overview with what each display state means, and the recommendations list with what restricted content and evidence mean (two tools)
 // The complete bounded sprint config makes configure-story-review the largest
 // pre-call schema at 2,334 characters. Other tools retain the original cap below.
 const PER_TOOL_BUDGET = 2_190;

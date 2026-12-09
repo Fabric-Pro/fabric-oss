@@ -1,5 +1,12 @@
 # fabric-app
 
+## 1.18.2
+
+### Patch Changes
+
+- c845812: Firecrawl scraping, site discovery, search, and key checks now use Firecrawl's v2 API, ahead of the v1 API's retirement.
+- c845812: Agents can now read a project's accepted Overview over MCP, and people who may edit the project can list its Overview recommendations with their rationale, while deciding stays in the app and a project whose organization has not enabled the Overview reads as not found.
+
 ## 1.18.1
 
 ### Patch Changes
