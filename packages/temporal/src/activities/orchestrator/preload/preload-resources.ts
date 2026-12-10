@@ -23,10 +23,12 @@
 import { db, loadProjectDatabricksKnowledgeBinding } from "@repo/database";
 import type { AccountDefinition } from "@repo/mcp-registry";
 import type { StoredResultEntry } from "../../../workflows/orchestrator/advisor-result-reuse";
+import type { PreloadedHint } from "../../../workflows/orchestrator/types";
 import {
 	type AdvisorResultReuseScope,
 	loadAdvisorStoredResults,
 } from "../../advisor-result-reuse";
+import { resolveFabricSelfKnowledgeHint } from "../../lib/fabric-self-knowledge";
 import {
 	buildDatabricksKnowledgeToolDefinition,
 	databricksKnowledgeToolName,
@@ -91,16 +93,15 @@ export interface PreloadedResources {
 	 * the person may use it with at least one ready source (Fizzy #2719).
 	 * Absent otherwise, and in every history recorded before it existed.
 	 */
-	companyContext?: PreloadedCompanyContext;
-}
-
-/**
- * What the workflow needs to offer company context, made ready here so the
- * workflow never imports the resolver or the hint builder.
- */
-interface PreloadedCompanyContext {
-	/** The prompt text naming the organization; its name is quoted as data. */
-	hint: string;
+	companyContext?: PreloadedHint;
+	/**
+	 * What the assistant is told about Fabric itself, when
+	 * FABRIC_SELF_KNOWLEDGE is on for a turn that runs the iterative loop.
+	 * Its presence is also what makes the loop pre-register
+	 * `fabric_search_docs`. Absent otherwise, and in every history recorded
+	 * before it existed.
+	 */
+	fabricSelfKnowledge?: PreloadedHint;
 }
 
 export interface PreloadResourcesInput {
@@ -127,6 +128,12 @@ export interface PreloadResourcesInput {
 	 * the preload ask whether the person may use company context.
 	 */
 	companyContextAdvisor?: boolean;
+	/**
+	 * The run goes through the iterative loop, the one place that registers
+	 * `fabric_search_docs` up front. Only `true` makes the preload resolve
+	 * what the assistant is told about Fabric itself.
+	 */
+	runsIterativeLoop?: boolean;
 }
 
 /**
@@ -150,6 +157,7 @@ export async function preloadResourcesActivity(
 		projectDatabricksBinding,
 		companyContext,
 		advisorStoredResults,
+		fabricSelfKnowledge,
 	] = await Promise.all([
 		loadUserPreferences(input.userId, input.organizationId),
 		loadMcpTools(
@@ -187,6 +195,9 @@ export async function preloadResourcesActivity(
 					userId: input.userId,
 					organizationId: input.organizationId,
 				})
+			: Promise.resolve(undefined),
+		input.runsIterativeLoop === true
+			? loadFabricSelfKnowledge(input)
 			: Promise.resolve(undefined),
 	]);
 
@@ -248,6 +259,7 @@ export async function preloadResourcesActivity(
 		hasPreferences: !!userPreferences,
 		workflowGuidanceLength: workflowGuidance.length,
 		companyContext: !!companyContext,
+		fabricSelfKnowledge: !!fabricSelfKnowledge,
 	});
 
 	return {
@@ -262,7 +274,25 @@ export async function preloadResourcesActivity(
 		// context returns exactly the shape it did before.
 		...(companyContext ? { companyContext } : {}),
 		...(advisorStoredResults ? { advisorStoredResults } : {}),
+		...(fabricSelfKnowledge ? { fabricSelfKnowledge } : {}),
 	};
+}
+
+/**
+ * The product hint for a turn that runs the loop, which pre-registers
+ * `fabric_search_docs`, so the hint may name it. Undefined when the feature
+ * is off; the resolver never throws.
+ */
+async function loadFabricSelfKnowledge(
+	input: PreloadResourcesInput,
+): Promise<PreloadedHint | undefined> {
+	const hint = await resolveFabricSelfKnowledgeHint({
+		userId: input.userId,
+		organizationId: input.organizationId,
+		projectId: input.projectId,
+		docsToolAvailable: true,
+	});
+	return hint ? { hint } : undefined;
 }
 
 /**
@@ -275,7 +305,7 @@ export async function preloadResourcesActivity(
  */
 async function loadCompanyContext(
 	input: PreloadResourcesInput,
-): Promise<PreloadedCompanyContext | undefined> {
+): Promise<PreloadedHint | undefined> {
 	try {
 		// Loaded on demand: only an opted-in Advisor turn needs them.
 		const [

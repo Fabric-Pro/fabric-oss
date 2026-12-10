@@ -9,6 +9,8 @@
 				"scripts/__tests__/*.test.mjs",
 				"deploy/helm/fabric/files/*.cjs",
 				"tooling/docs-screenshots/render.mjs",
+				"tooling/fabric-knowledge/build.mjs",
+				"tooling/fabric-knowledge/build.node-test.mjs",
 				"tooling/identifier-guard/__tests__/*.test.mjs",
 				"tooling/pr-review-checks/__tests__/*.test.mjs",
 				"tooling/jev-pr-review/__tests__/*.test.mjs"

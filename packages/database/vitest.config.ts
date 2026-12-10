@@ -60,6 +60,9 @@ const INTEGRATION_TESTS = [
 	// Unlink & re-create's claim clears refuse a claim younger than the
 	// recovery bound by the database clock (and one with no timestamp).
 	"__tests__/apply-pm-unlink-claim-age.integration.test.ts",
+	// Fabric knowledge index: the replacement transaction and full-text
+	// search through the hand-written GIN index.
+	"__tests__/fabric-knowledge.integration.test.ts",
 	// Excalidraw default-MCP backfill migration replay.
 	// Requires DATABASE_URL to run the migration's data-write steps
 	// against a real Postgres. The test's

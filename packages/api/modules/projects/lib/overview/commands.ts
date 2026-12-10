@@ -2,10 +2,16 @@ import { ORPCError } from "@orpc/client";
 import {
 	addOverviewItem,
 	buildProjectOverviewSnapshot,
+	claimOverviewRefreshRun,
 	classifyOverviewItem,
 	db,
+	decideOverviewRecommendations as decideOverviewRecommendationRows,
 	editOverviewItemText,
+	failOverviewRefreshRun,
+	isOverviewTransientError,
 	loadProjectOverviewRows,
+	OVERVIEW_REFRESH_WORKFLOW_TIMEOUT_MS,
+	type OverviewDecisionResult,
 	type OverviewEvidenceReference,
 	type OverviewFlagDetail,
 	type OverviewItemCommandResult,
@@ -24,6 +30,7 @@ import {
 	overviewSectionOutcomesSchema,
 	parseOverviewProposedValue,
 	parseOverviewRefreshMode,
+	readOverviewRefreshRun,
 	removeOverviewItem,
 	setOverviewGoalHorizon,
 	setOverviewRefreshMode,
@@ -32,6 +39,7 @@ import { logger } from "@repo/logs";
 import { hasPermission, type Permission, Permissions } from "@repo/permissions";
 import {
 	OVERVIEW_CLASSIFICATIONS,
+	OVERVIEW_DECISIONS,
 	OVERVIEW_GOAL_HORIZONS,
 	OVERVIEW_ITEM_ORIGINS,
 	OVERVIEW_ITEM_SECTIONS,
@@ -47,6 +55,7 @@ import {
 	type OverviewGoalHorizon,
 	type OverviewItemSection,
 	type OverviewRefreshMode,
+	oneOf,
 	resolveOverviewDisplayState,
 	resolveOverviewRefreshMode,
 } from "@repo/utils/project-overview";
@@ -59,6 +68,8 @@ import {
 	resolveEffectiveProjectPermissions,
 } from "../../../../lib/effective-project-permissions";
 import { holdsProjectAdminSettings } from "../../../../lib/project-admin-settings";
+import { withCorrelationMemo } from "../../../../lib/temporal-correlation";
+import { INPUT_BOUNDS } from "../../../../lib/zod-bounds";
 import { isRoadmapRecommendationProviderAvailable } from "../roadmap-recommendations/availability";
 import { resolveOverviewEvidence, seesProject } from "./evidence";
 import {
@@ -66,10 +77,14 @@ import {
 	overviewProjectNotFound,
 } from "./feature";
 import type {
+	OverviewDecideOutput,
+	OverviewDecisionInput,
 	OverviewDisplayItem,
 	OverviewItemCommandOutput,
 	OverviewRecommendationView,
 	OverviewRefreshModeOutput,
+	OverviewRefreshRunOutput,
+	OverviewRefreshStartOutput,
 	OverviewRunSummary,
 	OverviewView,
 } from "./view-schema";
@@ -233,13 +248,6 @@ function overviewWriteError(
 // ---------------------------------------------------------------------------
 // Read
 // ---------------------------------------------------------------------------
-
-function oneOf<T extends string>(
-	values: readonly T[],
-	value: string | null | undefined,
-): T | null {
-	return values.find((candidate) => candidate === value) ?? null;
-}
 
 interface ParsedRecommendation {
 	record: OverviewRecommendationRecord;
@@ -686,6 +694,34 @@ async function projectName(
 	}
 }
 
+/** The project an Overview audit row is about, named as {@link projectName} reads it. */
+async function projectAuditResource(
+	projectId: string,
+	organizationId: string,
+): Promise<{ type: "project"; id: string; name: string | null }> {
+	return {
+		type: "project",
+		id: projectId,
+		name: await projectName(projectId, organizationId),
+	};
+}
+
+/**
+ * The refresh and its decisions run from a browser session only. Each caller
+ * keeps its own message; the code is shared.
+ */
+function requireOverviewSession(
+	actor: OverviewWriteActor,
+	message: string,
+): void {
+	if (!actor.request.session?.id) {
+		throw new ORPCError("FORBIDDEN", {
+			message,
+			data: { code: "OVERVIEW_SESSION_REQUIRED" },
+		});
+	}
+}
+
 /**
  * Edit one Overview item by hand (Fizzy #2188): add, change its text,
  * classify it, set a goal's horizon, or remove it. Deciders only
@@ -720,11 +756,10 @@ export async function runOverviewItemCommand(
 			category: "project",
 			organizationId,
 			projectId: actor.projectId,
-			resource: {
-				type: "project",
-				id: actor.projectId,
-				name: await projectName(actor.projectId, organizationId),
-			},
+			resource: await projectAuditResource(
+				actor.projectId,
+				organizationId,
+			),
 			metadata: {
 				// A classification or a horizon lives only on the item: name
 				// the legacy column only when this command rewrote it.
@@ -797,11 +832,10 @@ export async function changeOverviewRefreshMode(
 			category: "project",
 			organizationId,
 			projectId: actor.projectId,
-			resource: {
-				type: "project",
-				id: actor.projectId,
-				name: await projectName(actor.projectId, organizationId),
-			},
+			resource: await projectAuditResource(
+				actor.projectId,
+				organizationId,
+			),
 			metadata: {
 				previousMode: result.previousMode,
 				refreshMode: result.mode,
@@ -812,5 +846,447 @@ export async function changeOverviewRefreshMode(
 		mode: result.mode,
 		previousMode: result.previousMode,
 		changed: result.changed,
+	};
+}
+
+// ---------------------------------------------------------------------------
+// Refresh runs
+// ---------------------------------------------------------------------------
+
+/** The refresh workflow, and the task queue its AI work shares. */
+const OVERVIEW_REFRESH_WORKFLOW = "overviewRefreshWorkflow";
+const OVERVIEW_REFRESH_TASK_QUEUE = "ai-chat";
+
+/**
+ * The refresh workflow's id: one per project, so Temporal itself refuses a
+ * second execution while one runs.
+ */
+function overviewRefreshWorkflowId(projectId: string): string {
+	return `overview-refresh-${projectId}`;
+}
+
+function isNamed(error: unknown, name: string): boolean {
+	return error instanceof Error && error.name === name;
+}
+
+/** The part of the Temporal client that describes an execution by id. */
+interface DescribableClient {
+	workflow: {
+		getHandle(workflowId: string): {
+			describe(): Promise<{
+				status: { name: string };
+				memo?: Record<string, unknown>;
+			}>;
+		};
+	};
+}
+
+/** The memo key naming the run an execution serves. */
+const OVERVIEW_RUN_MEMO_KEY = "overviewRunId";
+
+/**
+ * Whether the execution running under `workflowId` serves this run. A start
+ * can throw after Temporal accepted it (a deadline, a lost response), and a
+ * retried start then meets its own execution; failing the run would leave a
+ * live workflow on a FAILED run. Compared through the memo: the execution's
+ * own run id is Temporal's, not the Overview run's. Any doubt (describe
+ * fails, the execution ended or serves another run) answers false.
+ */
+async function isThisRunsExecution(
+	client: DescribableClient,
+	workflowId: string,
+	runId: string,
+): Promise<boolean> {
+	try {
+		const execution = await client.workflow
+			.getHandle(workflowId)
+			.describe();
+		return (
+			execution.status.name === "RUNNING" &&
+			execution.memo?.[OVERVIEW_RUN_MEMO_KEY] === runId
+		);
+	} catch (error) {
+		logger.warn(
+			"[project-overview] could not describe the refresh workflow",
+			{
+				runId,
+				workflowId,
+				error: error instanceof Error ? error.name : String(error),
+			},
+		);
+		return false;
+	}
+}
+
+function overviewBusyError(): ORPCError<string, unknown> {
+	return overviewWriteError({ status: "busy" });
+}
+
+/**
+ * End a claimed run whose workflow did not start, so it does not hold the
+ * project until its lease expires. A failure here is logged, not thrown: the
+ * lease still frees the project.
+ */
+async function failUnstartedRun(
+	runId: string,
+	projectId: string,
+): Promise<void> {
+	try {
+		await failOverviewRefreshRun({
+			runId,
+			projectId,
+			errorCode: "WORKFLOW_START_FAILED",
+		});
+	} catch (error) {
+		logger.error("[project-overview] could not fail an unstarted run", {
+			runId,
+			projectId,
+			error: error instanceof Error ? error.message : String(error),
+		});
+	}
+}
+
+/**
+ * Start one Overview refresh (Fizzy #2188): Refresh now, with the project's
+ * default mode or a one-time `mode` for this run only.
+ *
+ * Refuses before any row exists when the caller is not a browser session,
+ * the rollout flag is off for the project's owning organization (NOT_FOUND),
+ * the caller cannot edit the project ({@link canDecideOverview}; FORBIDDEN),
+ * or no AI provider is configured (PRECONDITION_FAILED,
+ * `AI_PROVIDER_NOT_CONFIGURED`). Then the claim, under the project row lock:
+ * a run in progress refuses with its id and mode (CONFLICT,
+ * `OVERVIEW_REFRESH_IN_PROGRESS`), whatever mode this caller chose. The
+ * claim commits before the workflow starts; a start that throws ends the run
+ * FAILED, unless the execution running under the workflow id is this run's
+ * (the start was accepted despite the error), which keeps it RUNNING.
+ *
+ * The workflow runs for the organization read from the locked project row,
+ * never the session's, and carries ids only. Audited as
+ * `project.overview.refresh_started` with the run, its mode and whether that
+ * mode was a one-time override.
+ */
+export async function startOverviewRefresh(
+	actor: OverviewWriteActor,
+	input: { mode?: OverviewRefreshMode },
+): Promise<OverviewRefreshStartOutput> {
+	requireOverviewSession(
+		actor,
+		"Starting an Overview refresh needs a signed-in session.",
+	);
+	const { organizationId, access } = await authorizeOverviewCaller(actor);
+	if (!canDecideOverview(access)) {
+		throw new ORPCError("FORBIDDEN", {
+			message:
+				"You don't have permission to refresh this project's Overview.",
+		});
+	}
+	if (
+		!(await isRoadmapRecommendationProviderAvailable({
+			projectId: actor.projectId,
+			organizationId,
+		}))
+	) {
+		throw new ORPCError("PRECONDITION_FAILED", {
+			message:
+				"No AI provider is configured for this organization. Add one in AI settings, then try again.",
+			data: { code: "AI_PROVIDER_NOT_CONFIGURED" },
+		});
+	}
+
+	const workflowId = overviewRefreshWorkflowId(actor.projectId);
+	const claim = await claimOverviewRefreshRun({
+		projectId: actor.projectId,
+		startedById: actor.userId,
+		mode: input.mode,
+		workflowId,
+	});
+	switch (claim.status) {
+		case "ok":
+			break;
+		case "in_progress":
+			throw new ORPCError("CONFLICT", {
+				message: "An Overview refresh is already in progress.",
+				data: {
+					code: "OVERVIEW_REFRESH_IN_PROGRESS",
+					runId: claim.runId,
+					mode: claim.mode,
+					retryable: false,
+				},
+			});
+		default:
+			throw overviewWriteError(claim);
+	}
+
+	const { run } = claim;
+	const mode = parseOverviewRefreshMode(run.mode);
+	if (!mode) {
+		await failUnstartedRun(run.id, actor.projectId);
+		throw new Error(`Overview refresh run ${run.id} has no known mode`);
+	}
+	let client: DescribableClient | null = null;
+	try {
+		const { getTemporalClient } = await import("@repo/temporal");
+		const temporal = await getTemporalClient();
+		client = temporal;
+		await temporal.workflow.start(
+			OVERVIEW_REFRESH_WORKFLOW,
+			withCorrelationMemo({
+				taskQueue: OVERVIEW_REFRESH_TASK_QUEUE,
+				workflowId,
+				workflowIdReusePolicy: "ALLOW_DUPLICATE",
+				workflowIdConflictPolicy: "FAIL",
+				workflowExecutionTimeout: OVERVIEW_REFRESH_WORKFLOW_TIMEOUT_MS,
+				memo: { [OVERVIEW_RUN_MEMO_KEY]: run.id },
+				args: [
+					{
+						runId: run.id,
+						projectId: actor.projectId,
+						// The locked row's organization, never the session's.
+						organizationId: run.organizationId,
+						userId: actor.userId,
+						mode,
+					},
+				],
+			}),
+		);
+	} catch (error) {
+		const started =
+			client !== null &&
+			(await isThisRunsExecution(client, workflowId, run.id));
+		if (started) {
+			logger.warn(
+				"[project-overview] refresh workflow start threw, but this run's execution is running",
+				{
+					runId: run.id,
+					projectId: actor.projectId,
+					error: error instanceof Error ? error.name : String(error),
+				},
+			);
+		} else {
+			await failUnstartedRun(run.id, actor.projectId);
+			logger.error("[project-overview] refresh workflow did not start", {
+				runId: run.id,
+				projectId: actor.projectId,
+				error: error instanceof Error ? error.name : String(error),
+			});
+			if (isNamed(error, "WorkflowExecutionAlreadyStartedError")) {
+				throw overviewBusyError();
+			}
+			throw new ORPCError("INTERNAL_SERVER_ERROR", {
+				message:
+					"The Overview refresh could not be started. Try again.",
+				data: { code: "OVERVIEW_REFRESH_START_FAILED" },
+			});
+		}
+	}
+
+	recordAuditFromRequest(actor.request, {
+		action: "project.overview.refresh_started",
+		category: "project",
+		organizationId: run.organizationId,
+		projectId: actor.projectId,
+		resource: await projectAuditResource(
+			actor.projectId,
+			run.organizationId,
+		),
+		metadata: {
+			runId: run.id,
+			mode,
+			modeOverridden: run.modeOverridden,
+		},
+	});
+
+	return {
+		runId: run.id,
+		status: "RUNNING",
+		mode,
+		modeOverridden: run.modeOverridden,
+		startedAt: run.startedAt,
+	};
+}
+
+/**
+ * One refresh run of the project, for polling (Fizzy #2188): its status,
+ * mode, trigger, timestamps, error code and section outcomes. Anyone who
+ * reads the project may poll it; it carries no recommendation content.
+ *
+ * A RUNNING run past its lease has no live workflow: it reads as FAILED with
+ * `LEASE_EXPIRED`, as the next start will record it, so a poller stops
+ * waiting. Derived here; the read writes nothing.
+ */
+export async function getOverviewRefreshRun(
+	actor: OverviewActor,
+	runId: string,
+): Promise<OverviewRefreshRunOutput> {
+	const { organizationId, access } = await authorizeOverviewCaller(actor);
+	if (!holds(access, Permissions.PROJECT_READ)) {
+		throw new ORPCError("FORBIDDEN", {
+			message:
+				"You don't have permission to read this project's Overview.",
+		});
+	}
+	const run = await readOverviewRefreshRun({
+		runId,
+		projectId: actor.projectId,
+		organizationId,
+	});
+	const summary = summarizeRun(run);
+	if (!run || !summary) {
+		throw new ORPCError("NOT_FOUND", {
+			message: "That Overview refresh was not found.",
+			data: { code: "OVERVIEW_REFRESH_RUN_NOT_FOUND" },
+		});
+	}
+	const expired =
+		summary.status === "RUNNING" && run.leaseExpiresAt <= new Date();
+	return {
+		...summary,
+		...(expired
+			? { status: "FAILED" as const, errorCode: "LEASE_EXPIRED" }
+			: {}),
+		sectionOutcomes: parseSectionOutcomes(run),
+	};
+}
+
+// ---------------------------------------------------------------------------
+// Deciding recommendations
+// ---------------------------------------------------------------------------
+
+const DECISION_BY_ACTION = {
+	accept: "ACCEPT",
+	reject: "REJECT",
+	keep: "KEEP",
+	remove: "REMOVE",
+} as const satisfies Record<OverviewDecisionInput["decision"], string>;
+
+/** The outcomes that record a decision; the rest refuse it. */
+const DECIDED_OUTCOMES = new Set(["APPLIED", "REJECTED", "KEPT", "REMOVED"]);
+
+/** Per id, what the audit row records: never a proposed or edited value. */
+function auditedDecision(
+	request: OverviewDecisionInput,
+	result: OverviewDecisionResult,
+): Record<string, unknown> {
+	return {
+		recommendationId: result.recommendationId,
+		decision: DECISION_BY_ACTION[request.decision],
+		outcome: result.outcome,
+		...("section" in result ? { section: result.section } : {}),
+		...(result.outcome === "APPLIED"
+			? {
+					itemId: result.itemId,
+					classification: result.classification,
+					edited: result.edited,
+					confirmedAsCurrent: result.confirmedAsCurrent,
+				}
+			: {}),
+		...(result.outcome === "REMOVED" ? { itemId: result.itemId } : {}),
+		...(result.outcome === "INVALID" ? { reason: result.reason } : {}),
+	};
+}
+
+/**
+ * Decide Overview recommendations by explicit id (Fizzy #2188): accept (as
+ * proposed or edited), reject, keep a flag, or remove a flagged item.
+ *
+ * Refuses before any write when the caller is not a browser session, the
+ * rollout flag is off for the project's owning organization (NOT_FOUND), or
+ * the caller cannot edit the project ({@link canDecideOverview}; FORBIDDEN),
+ * re-checked on every call. Then ONE transaction under the project row lock:
+ * sync, a compare-and-set per id, each touched section's legacy column
+ * rewritten once. Each id gets a typed outcome; a refusal of one id
+ * (outdated, already decided, superseded, invalid) is an outcome, not an
+ * HTTP error, and the other ids still apply. A busy project is a retryable
+ * CONFLICT `OVERVIEW_BUSY`; a trashed or draft project the same CONFLICTs as
+ * the item commands.
+ *
+ * Every write uses the organization read from the locked project row, never
+ * the session's, so a guest Editor's accept lands in the project's
+ * organization. Audited as `project.overview.recommendations_decided` with,
+ * per id, the decision and its outcome, the landed classification, the
+ * edited marker and the "confirm as current" marker; never a proposed or
+ * edited value.
+ */
+export async function decideOverviewRecommendations(
+	actor: OverviewWriteActor,
+	decisions: readonly OverviewDecisionInput[],
+): Promise<OverviewDecideOutput> {
+	requireOverviewSession(
+		actor,
+		"Deciding Overview recommendations needs a signed-in session.",
+	);
+	const { access } = await authorizeOverviewCaller(actor);
+	if (!canDecideOverview(access)) {
+		throw new ORPCError("FORBIDDEN", {
+			message:
+				"You don't have permission to decide this project's Overview recommendations.",
+		});
+	}
+
+	let result: Awaited<ReturnType<typeof decideOverviewRecommendationRows>>;
+	try {
+		result = await decideOverviewRecommendationRows({
+			projectId: actor.projectId,
+			decidedById: actor.userId,
+			decisions: decisions.map((entry) => ({
+				recommendationId: entry.recommendationId,
+				decision: DECISION_BY_ACTION[entry.decision],
+				...(entry.editedValue
+					? { editedValue: entry.editedValue }
+					: {}),
+				...(entry.confirmAsCurrent ? { confirmAsCurrent: true } : {}),
+			})),
+			// The Brief keeps the bound `projects.update` applies to it.
+			briefMaxLength: INPUT_BOUNDS.description,
+		});
+	} catch (error) {
+		if (isOverviewTransientError(error)) {
+			throw overviewBusyError();
+		}
+		throw error;
+	}
+	if (result.status !== "ok") {
+		throw overviewWriteError(result);
+	}
+
+	if (result.results.some((entry) => DECIDED_OUTCOMES.has(entry.outcome))) {
+		recordAuditFromRequest(actor.request, {
+			action: "project.overview.recommendations_decided",
+			category: "project",
+			organizationId: result.organizationId,
+			projectId: actor.projectId,
+			resource: await projectAuditResource(
+				actor.projectId,
+				result.organizationId,
+			),
+			metadata: {
+				changedFields: [
+					...result.columnsWritten.map(
+						(section) => OVERVIEW_SECTION_COLUMNS[section],
+					),
+					...(result.briefWritten ? ["description"] : []),
+				],
+				decisions: result.results.map((entry, index) =>
+					auditedDecision(
+						decisions[index] as OverviewDecisionInput,
+						entry,
+					),
+				),
+			},
+		});
+	}
+
+	return {
+		results: result.results.map((entry) =>
+			entry.outcome === "ALREADY_DECIDED"
+				? {
+						...entry,
+						decision: oneOf(OVERVIEW_DECISIONS, entry.decision),
+					}
+				: entry,
+		),
+		columnsWritten: result.columnsWritten,
+		briefWritten: result.briefWritten,
 	};
 }

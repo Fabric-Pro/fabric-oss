@@ -5,6 +5,7 @@ import {
 	formatDurationMinutes,
 	TIME_ACTIVITIES,
 } from "@repo/utils/time-tracking";
+import { useAutoResizeTextarea } from "@saas/shared/hooks/use-auto-resize-textarea";
 import { TIME_ZONES } from "@saas/shared/lib/time-zones";
 import { Button } from "@ui/components/button";
 import { DatePicker } from "@ui/components/date-picker";
@@ -18,10 +19,18 @@ import {
 	SelectValue,
 } from "@ui/components/select";
 import { Switch } from "@ui/components/switch";
+import { Textarea } from "@ui/components/textarea";
 import { cn } from "@ui/lib";
 import { ChevronDownIcon } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import {
+	type KeyboardEvent,
+	type ReactNode,
+	useEffect,
+	useId,
+	useRef,
+	useState,
+} from "react";
 import { useEntrySave } from "../hooks/use-entry-save";
 import {
 	pickerDateToWorkDate,
@@ -46,6 +55,30 @@ import { WorkItemPicker } from "./WorkItemPicker";
 /** The API's limit on an entry's description. */
 const NOTE_MAX_LENGTH = 10_000;
 
+/** Tallest the note grows, in pixels (`max-h-48`); past it the note scrolls. */
+const NOTE_MAX_HEIGHT = 192;
+
+/**
+ * Enter, Ctrl+Enter and Cmd+Enter in the note add a line and never reach the
+ * form, or a shortcut handler, as a save. A textarea adds the line itself on
+ * Enter, but not with Ctrl or Cmd held.
+ */
+function keepEnterInNote(
+	event: KeyboardEvent<HTMLTextAreaElement>,
+	onChange: (note: string) => void,
+) {
+	if (event.key !== "Enter" || event.nativeEvent.isComposing) {
+		return;
+	}
+	event.stopPropagation();
+	if (event.ctrlKey || event.metaKey) {
+		event.preventDefault();
+		const note = event.currentTarget;
+		note.setRangeText("\n", note.selectionStart, note.selectionEnd, "end");
+		onChange(note.value);
+	}
+}
+
 /**
  * The one-line entry form, for a new entry and for editing one in place.
  *
@@ -55,6 +88,9 @@ const NOTE_MAX_LENGTH = 10_000;
  * day, for work past midnight) and the calculated duration. The note follows
  * on its own line, with the caller's recent notes on the project to reuse for
  * a new entry; billable and time zone wait behind "More".
+ *
+ * The note grows with its lines. Enter, Ctrl+Enter and Cmd+Enter there add a
+ * line instead of saving; Enter in any other field still saves, as does Add.
  */
 export function TimeEntryForm({
 	organizationId,
@@ -98,7 +134,7 @@ export function TimeEntryForm({
 	const [moreOpen, setMoreOpen] = useState(editing);
 	const [problem, setProblem] = useState<DraftProblem | null>(null);
 	const firstFieldRef = useRef<HTMLInputElement>(null);
-	const noteRef = useRef<HTMLInputElement>(null);
+	const noteRef = useRef<HTMLTextAreaElement>(null);
 
 	/**
 	 * Empty the time and note of a new entry, keeping project, activity and
@@ -198,6 +234,8 @@ export function TimeEntryForm({
 		}
 		saver.save(result.fields);
 	};
+
+	useAutoResizeTextarea(noteRef, draft.description, NOTE_MAX_HEIGHT);
 
 	const timedMinutes = timed ? draftTimedMinutes(draft) : null;
 	const projectName =
@@ -407,18 +445,25 @@ export function TimeEntryForm({
 			</div>
 
 			<div className="space-y-2">
-				<div className="flex min-w-0 items-center gap-2">
-					<Label htmlFor={`${id}-note`} className="shrink-0">
+				<div className="flex min-w-0 items-start gap-2">
+					<Label htmlFor={`${id}-note`} className="shrink-0 pt-2.5">
 						{t("note")}
 					</Label>
-					<Input
+					<Textarea
 						ref={noteRef}
 						id={`${id}-note`}
+						rows={1}
 						value={draft.description}
 						onChange={(event) =>
 							update({ description: event.target.value })
 						}
+						onKeyDown={(event) =>
+							keepEnterInNote(event, (description) =>
+								update({ description }),
+							)
+						}
 						maxLength={NOTE_MAX_LENGTH}
+						className="max-h-48 min-h-9 resize-none py-1.5"
 					/>
 				</div>
 				{editing || !draft.projectId ? null : (

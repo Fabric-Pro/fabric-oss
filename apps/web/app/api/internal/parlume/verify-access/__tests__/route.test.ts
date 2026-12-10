@@ -8,6 +8,9 @@ const mocks = vi.hoisted(() => ({
 	isOrganizationLive: vi.fn(),
 	requestLeave: vi.fn(),
 	finalize: vi.fn(),
+	withoutStanding: vi.fn(),
+	exceptions: vi.fn(),
+	departureNotice: vi.fn(),
 }));
 
 vi.mock("@repo/database", () => ({
@@ -28,6 +31,15 @@ vi.mock("@repo/api/modules/projects/lib/parlume-finalization", () => ({
 
 vi.mock("@repo/api/modules/projects/lib/parlume-leave", () => ({
 	requestParlumeLeave: (...args: unknown[]) => mocks.requestLeave(...args),
+}));
+
+vi.mock("@repo/api/modules/projects/lib/parlume-attendee-standing", () => ({
+	findParlumeAttendeeWithoutStanding: (...args: unknown[]) =>
+		mocks.withoutStanding(...args),
+	parlumeStandingExceptions: (...args: unknown[]) =>
+		mocks.exceptions(...args),
+	parlumeDepartureNotice: (...args: unknown[]) =>
+		mocks.departureNotice(...args),
 }));
 
 vi.mock("@repo/api/modules/projects/lib/parlume-log", () => ({
@@ -66,6 +78,7 @@ const session = {
 	captureStoppedAt: null,
 	terminalCallbackAt: null,
 	streamClosedAt: null,
+	standingExceptions: {},
 };
 
 beforeEach(() => {
@@ -79,6 +92,12 @@ beforeEach(() => {
 	mocks.isOrganizationLive.mockResolvedValue(true);
 	mocks.requestLeave.mockResolvedValue({ kind: "LEAVE_REQUESTED" });
 	mocks.finalize.mockResolvedValue(undefined);
+	mocks.withoutStanding.mockResolvedValue(null);
+	mocks.exceptions.mockImplementation(
+		(value: Record<string, { key: string; name: string }>) =>
+			Object.values(value),
+	);
+	mocks.departureNotice.mockReturnValue("I'm leaving: example.");
 });
 
 describe("Parlume active access verification", () => {
@@ -90,6 +109,143 @@ describe("Parlume active access verification", () => {
 			captureStopped: false,
 		});
 		expect(mocks.requestLeave).not.toHaveBeenCalled();
+	});
+
+	it("rechecks every invitation and allowance exception and does nothing more while all still stand", async () => {
+		mocks.findFirst.mockResolvedValue({
+			...session,
+			standingExceptions: {
+				"participant-1": {
+					key: "invitation:invitation-1",
+					name: "Dev Invitee",
+				},
+				"participant-2": {
+					key: "allowance:allowance-1",
+					name: "Dev Guest",
+				},
+			},
+		});
+
+		const response = await POST(request());
+
+		expect(await response.json()).toEqual({
+			accepted: true,
+			captureStopped: false,
+		});
+		expect(mocks.exceptions).toHaveBeenCalledWith({
+			"participant-1": {
+				key: "invitation:invitation-1",
+				name: "Dev Invitee",
+			},
+			"participant-2": {
+				key: "allowance:allowance-1",
+				name: "Dev Guest",
+			},
+		});
+		expect(mocks.withoutStanding).toHaveBeenCalledWith({
+			session: expect.objectContaining({
+				id: "session-1",
+				projectId: "project-1",
+			}),
+			keys: ["invitation:invitation-1", "allowance:allowance-1"],
+		});
+		expect(mocks.departureNotice).not.toHaveBeenCalled();
+		expect(mocks.requestLeave).not.toHaveBeenCalled();
+	});
+
+	it("stops capture and leaves with the attendee notice when an invitation or allowance exception lapses", async () => {
+		mocks.findFirst.mockResolvedValue({
+			...session,
+			standingExceptions: {
+				"participant-2": {
+					key: "allowance:allowance-1",
+					name: "Stored Guest",
+				},
+			},
+		});
+		mocks.withoutStanding.mockResolvedValue({
+			key: "allowance:allowance-1",
+			name: "Dev Guest",
+		});
+
+		const response = await POST(request());
+
+		expect(await response.json()).toEqual({
+			accepted: true,
+			captureStopped: true,
+		});
+		expect(mocks.departureNotice).toHaveBeenCalledWith({
+			kind: "attendee",
+			name: "Dev Guest",
+		});
+		expect(mocks.requestLeave).toHaveBeenCalledWith({
+			session: {
+				id: "session-1",
+				providerBotId: "bot-1",
+				streamGeneration: 2,
+			},
+			reason: "ATTENDEE_NOT_AUTHORIZED",
+			lastError: null,
+			captureStopped: true,
+			notice: "I'm leaving: example.",
+		});
+	});
+
+	it("names the participant as stored at join when the recheck finds no name", async () => {
+		mocks.findFirst.mockResolvedValue({
+			...session,
+			standingExceptions: {
+				"participant-1": {
+					key: "invitation:invitation-1",
+					name: "Dev Invitee",
+				},
+				"participant-2": {
+					key: "allowance:allowance-1",
+					name: "Stored Guest",
+				},
+			},
+		});
+		mocks.withoutStanding.mockResolvedValue({
+			key: "invitation:invitation-1",
+			name: null,
+		});
+
+		await POST(request());
+
+		expect(mocks.departureNotice).toHaveBeenCalledWith({
+			kind: "attendee",
+			name: "Dev Invitee",
+		});
+		expect(mocks.requestLeave).toHaveBeenCalledWith(
+			expect.objectContaining({
+				reason: "ATTENDEE_NOT_AUTHORIZED",
+				lastError: null,
+				notice: "I'm leaving: example.",
+			}),
+		);
+	});
+
+	it("asks the bridge to retry when leaving for a lapsed exception fails", async () => {
+		mocks.withoutStanding.mockResolvedValue({
+			key: "invitation:invitation-1",
+			name: null,
+		});
+		mocks.requestLeave.mockRejectedValue(new Error("provider outage"));
+
+		const response = await POST(request());
+
+		expect(response.status).toBe(503);
+	});
+
+	it("does not recheck exceptions once the inviter has lost access", async () => {
+		mocks.getProjectAccessContext.mockResolvedValue(null);
+
+		await POST(request());
+
+		expect(mocks.withoutStanding).not.toHaveBeenCalled();
+		expect(mocks.requestLeave).toHaveBeenCalledWith(
+			expect.objectContaining({ reason: "ACCESS_REVOKED" }),
+		);
 	});
 
 	it("stops capture when the project's hosting organization is deleted", async () => {

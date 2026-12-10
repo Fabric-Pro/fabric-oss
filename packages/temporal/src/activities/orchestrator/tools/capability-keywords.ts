@@ -392,6 +392,39 @@ export const ALWAYS_AVAILABLE_CAPABILITIES: CapabilityWithKeywords[] = [
 			"add members",
 		],
 	},
+	// The same tool for "what is it" questions about Fabric itself. A second
+	// entry rather than more keywords on the first: the score is the share of
+	// an entry's keywords matched, so every phrase added there would push the
+	// how-to questions below the threshold. Search results merge by tool name.
+	{
+		id: "fabric_search_docs",
+		type: "mcp_tool",
+		name: "Fabric Docs Search",
+		description:
+			"Fabric's product overview. KEYWORDS: what can fabric do, what is fabric, what does fabric do, get started, getting started",
+		keywords: [
+			"what can fabric do",
+			"what is fabric",
+			"what does fabric do",
+			"get started",
+			"getting started",
+		],
+	},
+	// The same tool, with scope "source", for how Fabric itself is built. Its
+	// own entry for the same reason as the overview entry above.
+	{
+		id: "fabric_search_docs",
+		type: "mcp_tool",
+		name: "Fabric Docs Search",
+		description:
+			"Fabric's own source code. KEYWORDS: how is fabric implemented, fabric source code, fabric codebase, in the fabric code",
+		keywords: [
+			"how is fabric implemented",
+			"fabric source code",
+			"fabric codebase",
+			"in the fabric code",
+		],
+	},
 	// YouTube Transcript - frequently misrouted
 	{
 		id: "fabric_youtube_transcript",

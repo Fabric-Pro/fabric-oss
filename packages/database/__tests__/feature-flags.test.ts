@@ -73,11 +73,12 @@ vi.mock("../prisma/client", () => ({
 }));
 
 const loggerError = vi.fn();
+const loggerWarn = vi.fn();
 
 vi.mock("@repo/logs", () => ({
 	logger: {
 		error: (...args: unknown[]) => loggerError(...args),
-		warn: vi.fn(),
+		warn: (...args: unknown[]) => loggerWarn(...args),
 		info: vi.fn(),
 	},
 }));
@@ -99,6 +100,7 @@ import {
 	getOrgFlagStateUncached,
 	getOrgScopableFlagsDetailed,
 	isFeatureEnabled,
+	isFeatureEnabledOrDefault,
 	isKillSwitchArmed,
 	setFlagOverride,
 	setOrgFlagOverride,
@@ -311,6 +313,61 @@ describe("feature flag readers", () => {
 			expect(await isKillSwitchArmed("LIVING_DOCS_REFRESH_SWEEP")).toBe(
 				false,
 			);
+		});
+	});
+
+	// For a caller that must go on whatever the flag store does: never throws,
+	// and a failed read resolves to the env or registry value.
+	describe("isFeatureEnabledOrDefault", () => {
+		beforeEach(() => {
+			loggerWarn.mockReset();
+		});
+
+		afterEach(() => {
+			vi.unstubAllEnvs();
+		});
+
+		it("returns the resolved value when the read succeeds", async () => {
+			findMany.mockResolvedValue([
+				{ key: "FABRIC_SELF_KNOWLEDGE", enabled: false },
+			]);
+
+			await expect(
+				isFeatureEnabledOrDefault("FABRIC_SELF_KNOWLEDGE"),
+			).resolves.toBe(false);
+			expect(loggerWarn).not.toHaveBeenCalled();
+		});
+
+		it("returns the registry default and warns when the read throws", async () => {
+			// A malformed result throws past the reader's own degradation.
+			findMany.mockResolvedValue(null);
+
+			await expect(
+				isFeatureEnabled("FABRIC_SELF_KNOWLEDGE"),
+			).rejects.toThrow();
+			await expect(
+				isFeatureEnabledOrDefault("FABRIC_SELF_KNOWLEDGE", "org-1"),
+			).resolves.toBe(true);
+			await expect(
+				isFeatureEnabledOrDefault("PERSONAL_MEETINGS"),
+			).resolves.toBe(false);
+			expect(loggerWarn).toHaveBeenCalledWith(
+				expect.stringContaining("read failed"),
+				expect.objectContaining({
+					key: "FABRIC_SELF_KNOWLEDGE",
+					organizationId: "org-1",
+					fallback: true,
+				}),
+			);
+		});
+
+		it("lets the env var decide when the read throws", async () => {
+			vi.stubEnv("FABRIC_FEATURE_FABRIC_SELF_KNOWLEDGE", "false");
+			findMany.mockResolvedValue(null);
+
+			await expect(
+				isFeatureEnabledOrDefault("FABRIC_SELF_KNOWLEDGE"),
+			).resolves.toBe(false);
 		});
 	});
 });

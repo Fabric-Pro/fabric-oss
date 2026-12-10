@@ -124,6 +124,33 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           df -h /
 
+      # The worker image bundles the knowledge index of its own commit, which a
+      # self-hosted worker loads with no network request (FABRIC_KNOWLEDGE_SOURCE
+      # unset). It is built here because the release tag, and so the release
+      # asset, comes after this snapshot. The image's citation links point at
+      # the commit. A failed index build leaves the image without an index and
+      # warns, like the optional release asset in release-artifacts.yml.
+      - name: Build the knowledge index for the worker image
+        id: knowledge
+        if: matrix.component == 'temporal-worker'
+        continue-on-error: true
+        uses: ./.github/actions/fabric-knowledge
+        with:
+          out: ${{ runner.temp }}/knowledge-context/fabric-knowledge
+          tag: ${{ github.sha }}
+          commit: ${{ github.sha }}
+          blocked-terms: ${{ secrets.FABRIC_BLOCKED_TERMS }}
+
+      - name: Report a worker image without a knowledge index
+        if: matrix.component == 'temporal-worker'
+        env:
+          OUTCOME: ${{ steps.knowledge.outcome }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/knowledge-context/fabric-knowledge"
+          if [[ "$OUTCOME" != success ]]; then
+            echo "::warning::The knowledge index did not build, so this worker image bundles none."
+          fi
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
@@ -146,6 +173,9 @@ jobs:
           labels: |
             org.opencontainers.image.source=${{ env.SOURCE_URL }}
             org.opencontainers.image.revision=${{ github.sha }}
+          # The worker's `knowledge` stage is replaced by the index built above
+          # (packages/temporal/Dockerfile); no other Dockerfile has that stage.
+          build-contexts: ${{ matrix.component == 'temporal-worker' && format('knowledge={0}/knowledge-context', runner.temp) || '' }}
           # GitHub's attestation actions below own both predicates. Disabling
           # BuildKit predicates avoids a second, differently shaped claim.
           provenance: false

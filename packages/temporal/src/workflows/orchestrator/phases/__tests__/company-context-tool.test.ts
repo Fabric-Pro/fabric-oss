@@ -603,8 +603,11 @@ describe("the loop's source", () => {
 
 	it("appends the hint in initialization, never assigning over the prompt", () => {
 		const init = src("../initialization.ts");
+		expect(init).toContain(
+			'appendSection("reusable", companyContextHint);',
+		);
 		expect(init).toMatch(
-			/enrichedSystemPrompt = enrichedSystemPrompt\s*\?\s*`\$\{enrichedSystemPrompt\}\\n\\n\$\{companyContextHint\}`\s*:\s*companyContextHint;/,
+			/const appendSection = [\s\S]*?enrichedSystemPrompt = enrichedSystemPrompt\s*\?\s*`\$\{enrichedSystemPrompt\}\\n\\n\$\{text\}`\s*:\s*text;/,
 		);
 		expect(init.indexOf("companyContextHint")).toBeLessThan(
 			init.indexOf("Step 5b: Append date context LAST"),

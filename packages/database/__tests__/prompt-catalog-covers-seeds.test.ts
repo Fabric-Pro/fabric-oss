@@ -25,6 +25,10 @@ import {
 	COMPLETION_CLAIM_JUDGE_AGENT_KEY,
 } from "@repo/utils/completion-claim-prompts";
 import { DIRECT_CHAT_MEMORY_PROMPT_AGENT_KEY } from "@repo/utils/direct-chat-memory-prompt";
+import {
+	FABRIC_SELF_KNOWLEDGE_INTAKE_AGENT_KEY,
+	FABRIC_SELF_KNOWLEDGE_PROMPT_AGENT_KEY,
+} from "@repo/utils/fabric-self-knowledge-prompt";
 import { FEATURE_FLAG_CLEANUP_PROMPT_AGENT_KEY } from "@repo/utils/feature-flag-cleanup-prompt";
 import { LIVING_MEMORY_DECISIONS_PROMPT_AGENT_KEY } from "@repo/utils/living-memory-decisions-prompt";
 import { ORCHESTRATOR_MEMORY_PROMPT_AGENT_KEY } from "@repo/utils/orchestrator-memory-prompt";
@@ -33,6 +37,7 @@ import { PARLUME_NOTES_PROMPT_AGENT_KEY } from "@repo/utils/parlume-notes-prompt
 import { PARLUME_REALTIME_VOICE_PROMPT_AGENT_KEY } from "@repo/utils/parlume-realtime-voice-prompt";
 import { PARLUME_RECAP_PROMPT_AGENT_KEY } from "@repo/utils/parlume-recap-prompt";
 import { PARLUME_SUGGESTION_PROMPT_AGENT_KEY } from "@repo/utils/parlume-suggestion-prompt";
+import { PROJECT_OVERVIEW_REFRESH_PROMPT_AGENT_KEY } from "@repo/utils/project-overview-refresh-prompt";
 import {
 	listPromptActions,
 	PROMPT_AGENT_TARGETS,
@@ -96,6 +101,8 @@ const KEY_CONSTANTS: Record<string, string> = {
 	DIRECT_CHAT_MEMORY_PROMPT_AGENT_KEY,
 	COMPLETION_CLAIM_JUDGE_AGENT_KEY,
 	COMPLETION_CLAIM_CORRECTION_AGENT_KEY,
+	FABRIC_SELF_KNOWLEDGE_PROMPT_AGENT_KEY,
+	FABRIC_SELF_KNOWLEDGE_INTAKE_AGENT_KEY,
 	LIVING_MEMORY_DECISIONS_PROMPT_AGENT_KEY,
 	PAGE_ASK_PROMPT_AGENT_KEY,
 	PROTOTYPE_PROMPT_AGENT_KEY,
@@ -120,6 +127,7 @@ const KEY_CONSTANTS: Record<string, string> = {
 	REPORT_SAMPLE_PROMPT_AGENT_KEY,
 	REPORT_PARAMETER_DEFAULTS_PROMPT_AGENT_KEY,
 	TIME_SUGGESTION_PROMPT_AGENT_KEY,
+	PROJECT_OVERVIEW_REFRESH_PROMPT_AGENT_KEY,
 };
 
 function resolveKeyConstant(name: string): string {
@@ -506,6 +514,16 @@ describe("the assistant prompts are fully seeded", () => {
 			"ORCHESTRATOR_MEMORY_FALLBACK_BODY",
 		],
 		[
+			FABRIC_SELF_KNOWLEDGE_PROMPT_AGENT_KEY,
+			"FABRIC_SELF_KNOWLEDGE_PROMPT_AGENT_KEY",
+			"FABRIC_SELF_KNOWLEDGE_FALLBACK_BODY",
+		],
+		[
+			FABRIC_SELF_KNOWLEDGE_INTAKE_AGENT_KEY,
+			"FABRIC_SELF_KNOWLEDGE_INTAKE_AGENT_KEY",
+			"FABRIC_SELF_KNOWLEDGE_INTAKE_FALLBACK_BODY",
+		],
+		[
 			DIRECT_CHAT_MEMORY_PROMPT_AGENT_KEY,
 			"DIRECT_CHAT_MEMORY_PROMPT_AGENT_KEY",
 			"DIRECT_CHAT_MEMORY_FALLBACK_BODY",
@@ -539,4 +557,49 @@ describe("the assistant prompts are fully seeded", () => {
 			).toEqual([{ documentType: "GENERAL", storyKind: null }]);
 		});
 	}
+});
+
+describe("the Project Overview refresh prompt is fully seeded (Fizzy #2188)", () => {
+	// The refresh engine reads its instructions from the Prompt Library: a
+	// catalog target with no binding or no SYSTEM_PROMPTS row would leave it on
+	// the in-code fallback with nothing to edit in the UI.
+	it("has a binding, a SYSTEM_PROMPTS row and a catalog target under the shared key", () => {
+		expect(seededTargetKeys()).toContain(
+			PROJECT_OVERVIEW_REFRESH_PROMPT_AGENT_KEY,
+		);
+		expect(seededSystemPromptKeys()).toContain(
+			PROJECT_OVERVIEW_REFRESH_PROMPT_AGENT_KEY,
+		);
+		expect(PROMPT_AGENT_TARGETS.map((target) => target.key)).toContain(
+			PROJECT_OVERVIEW_REFRESH_PROMPT_AGENT_KEY,
+		);
+	});
+
+	it("seeds the shared body as HANDLEBARS", () => {
+		const row = SEED.slice(
+			SEED.indexOf(
+				"key: PROJECT_OVERVIEW_REFRESH_PROMPT_AGENT_KEY,\n\t\tname:",
+			),
+		).slice(0, 1200);
+
+		expect(row).toContain('format: "HANDLEBARS"');
+		expect(row).toContain(
+			"content: PROJECT_OVERVIEW_REFRESH_FALLBACK_BODY",
+		);
+	});
+
+	it("binds it for GENERAL with no story kind", () => {
+		expect(
+			seededSlots()
+				.filter(
+					(slot) =>
+						slot.targetKey ===
+						PROJECT_OVERVIEW_REFRESH_PROMPT_AGENT_KEY,
+				)
+				.map(({ documentType, storyKind }) => ({
+					documentType,
+					storyKind,
+				})),
+		).toEqual([{ documentType: "GENERAL", storyKind: null }]);
+	});
 });

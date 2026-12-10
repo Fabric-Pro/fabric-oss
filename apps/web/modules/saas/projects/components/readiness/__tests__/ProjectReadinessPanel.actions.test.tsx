@@ -160,6 +160,9 @@ import { ProjectReadinessPanelSlot } from "../ProjectReadinessPanel";
 
 type Item = Record<string, unknown>;
 
+/** Global search's request for the Connect CLI window, held by the provider. */
+const cliRequest = { requested: false, clear: vi.fn() };
+
 function item(overrides: Item = {}): Item {
 	return {
 		key: "feature-snapshot",
@@ -188,6 +191,8 @@ function mountWith(items: Item[], overrides: Record<string, unknown> = {}) {
 			refetch,
 			hasInlineSlot: false,
 			claimInlineSlot: vi.fn(),
+			connectCliRequested: cliRequest.requested,
+			clearConnectCliRequest: cliRequest.clear,
 			data: {
 				enabled: true,
 				attention: {
@@ -272,6 +277,7 @@ Object.defineProperty(window, "location", {
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	cliRequest.requested = false;
 	snoozeMock.mockResolvedValue({ ok: true });
 	setNotApplicableMock.mockResolvedValue({ ok: true });
 	requestHelpMock.mockResolvedValue({ ok: true, mailto: MAILTO });
@@ -745,6 +751,27 @@ describe("the API Key for CLI row", () => {
 		// And opening the view reads nothing: everything it needs, the project's
 		// name included, was already on the readiness payload.
 		expect(projectGetMock).not.toHaveBeenCalled();
+	});
+
+	it("opens the issuing view global search asked for, and drops the request when it closes", async () => {
+		const user = userEvent.setup();
+		cliRequest.requested = true;
+
+		mountCliRow();
+
+		const dialog = await screen.findByRole("dialog");
+		expect(dialog).toHaveTextContent("Connect your coding tool");
+		expect(cliRequest.clear).not.toHaveBeenCalled();
+		await user.keyboard("{Escape}");
+		expect(cliRequest.clear).toHaveBeenCalledOnce();
+	});
+
+	it("opens nothing on request for a viewer the action is withheld from", () => {
+		cliRequest.requested = true;
+
+		mountCliRow({ viewerCanCreateKey: false });
+
+		expect(screen.queryByRole("dialog")).toBeNull();
 	});
 
 	/**

@@ -1,3 +1,4 @@
+import { CLI_ITEM_KEY } from "@repo/api/modules/projects/lib/readiness/thresholds";
 import {
 	DOCUMENT_TYPE_OPTIONS,
 	type ProjectDocumentTypeName,
@@ -12,6 +13,16 @@ import {
 
 export const PROJECT_READINESS_ACTION_EVENT = "fabric:project-readiness-action";
 
+const EDIT_PARAM = "edit";
+const CREATE_DOC_PARAM = "createDoc";
+const ADD_CONTEXT_PARAM = "addContext";
+/** The one-time instructions a checklist link carries to the page it opens. */
+export const READINESS_ACTION_PARAMS = [
+	EDIT_PARAM,
+	CREATE_DOC_PARAM,
+	ADD_CONTEXT_PARAM,
+] as const;
+
 const PENDING_ACTION_STORAGE_PREFIX = "fabric-project-readiness-action-";
 const PENDING_ACTION_TTL_MS = 30_000;
 
@@ -22,7 +33,9 @@ export type ReadinessTarget =
 export type ReadinessDirectAction =
 	| { kind: "edit-overview"; section: EditSection }
 	| { kind: "create-document"; documentType: ProjectDocumentTypeName }
-	| { kind: "open-context-uploader" };
+	| { kind: "open-context-uploader" }
+	/** The Connect CLI window, which lives in the readiness panel itself. */
+	| { kind: "connect-cli" };
 
 export type ProjectReadinessActionEventDetail = {
 	projectId: string;
@@ -78,6 +91,49 @@ const SETTINGS_ANCHOR_BY_ITEM_KEY: Partial<Record<string, string>> = {
 	"work-capture-transcripts": "settings-meeting-transcripts",
 };
 
+/**
+ * Who is offered the "Connect CLI" action (Fizzy #2457, R21).
+ *
+ * `viewerCanCreateKey` is the SERVER's answer to an organization-role
+ * question, resolved in the readiness payload right beside `canAct`. It is
+ * read, not re-derived: this codebase has no client-side permission hook, so
+ * a second comparison here would only be a second chance to disagree with
+ * the procedure that will actually authorise the key.
+ *
+ * The organization id is required as well, because the key is minted against
+ * the organization hosting this project, named explicitly and never taken
+ * from the session's active organization. With none resolved there is
+ * nothing to mint against, so the row keeps the panel's ordinary behaviour
+ * rather than offering an action that could only fail.
+ *
+ * The optional access is a RUNTIME guard, not a type one. `cliConnection` is
+ * non-optional on the payload the provider infers straight from the
+ * procedure's output, so dropping the `?.` would type-check today and still
+ * be wrong: a browser holding this bundle can be answered by a server
+ * running the previous release — both versions serve traffic during a
+ * rollout — and that response carries no `cliConnection` at all. Reading a
+ * field off it then throws inside render and takes the whole panel down,
+ * for a block whose absence should read as "not eligible". Readiness
+ * fixtures written before the block existed are the same shape.
+ */
+export function isCliActionAvailable(
+	readiness: { cliConnection?: { viewerCanCreateKey: boolean } } | undefined,
+	organizationId: string | null | undefined,
+): boolean {
+	return (
+		readiness?.cliConnection?.viewerCanCreateKey === true &&
+		Boolean(organizationId)
+	);
+}
+
+/**
+ * Rule keys are kebab-case so they read as stable identifiers; translation keys
+ * are camelCase to match the rest of the message catalogue.
+ */
+export function readinessMessageKey(key: string): string {
+	return key.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
+}
+
 export function isOverviewEditSection(
 	value: string | null,
 ): value is EditSection {
@@ -93,9 +149,28 @@ export function isCreatableDocumentType(
 	return typeof value === "string" && VALID_DOCUMENT_TYPES.has(value);
 }
 
-function resolveDirectActionForItem(
+/**
+ * Whether a checklist item still has work to point at. A snooze quiets a
+ * reminder without taking the work away, so a snoozed item keeps its call to
+ * action; one marked Not applicable, or already satisfied, has none.
+ */
+export function isReadinessCtaOpen(item: {
+	manualState?: string | null;
+	isComplete: boolean;
+}): boolean {
+	return (
+		item.manualState === "SNOOZED" ||
+		(item.manualState !== "NOT_APPLICABLE" && !item.isComplete)
+	);
+}
+
+/** The window an item's call to action opens in place, if it opens one. */
+export function readinessDirectAction(
 	itemKey: string,
 ): ReadinessDirectAction | null {
+	if (itemKey === CLI_ITEM_KEY) {
+		return { kind: "connect-cli" };
+	}
 	const editSection = OVERVIEW_EDIT_SECTIONS_BY_ITEM_KEY[itemKey];
 	if (editSection) {
 		return { kind: "edit-overview", section: editSection };
@@ -124,13 +199,13 @@ export function buildReadinessActionHref(
 	if (target.kind === "tab") {
 		params.set("tab", target.tab);
 		if (itemKey) {
-			const action = resolveDirectActionForItem(itemKey);
+			const action = readinessDirectAction(itemKey);
 			if (action?.kind === "edit-overview") {
-				params.set("edit", action.section);
+				params.set(EDIT_PARAM, action.section);
 			} else if (action?.kind === "create-document") {
-				params.set("createDoc", action.documentType);
+				params.set(CREATE_DOC_PARAM, action.documentType);
 			} else if (action?.kind === "open-context-uploader") {
-				params.set("addContext", "1");
+				params.set(ADD_CONTEXT_PARAM, "1");
 			}
 		}
 	} else {
@@ -172,8 +247,22 @@ export function dispatchReadinessItemAction(
 		return;
 	}
 
-	const action = resolveDirectActionForItem(itemKey);
-	if (!action || typeof window === "undefined") {
+	const action = readinessDirectAction(itemKey);
+	if (action) {
+		requestReadinessAction(projectId, action);
+	}
+}
+
+/**
+ * Asks the project page to open an action's window. The request is kept for
+ * a moment as well, so a page that mounts after it (the user was elsewhere)
+ * still opens it.
+ */
+export function requestReadinessAction(
+	projectId: string,
+	action: ReadinessDirectAction,
+) {
+	if (typeof window === "undefined") {
 		return;
 	}
 
@@ -228,6 +317,32 @@ export function consumePendingReadinessAction<
 	} catch {
 		return null;
 	}
+}
+
+/**
+ * Calls `onRequest` for a request of `kind` on this project made before the
+ * caller mounted, then for each one made while it stays mounted. Returns the
+ * cleanup, for an effect to return.
+ */
+export function listenForReadinessAction(
+	projectId: string,
+	kind: ReadinessDirectAction["kind"],
+	onRequest: () => void,
+): () => void {
+	if (consumePendingReadinessAction(projectId, kind)) {
+		onRequest();
+	}
+	const handle = (event: Event) => {
+		const { detail } =
+			event as CustomEvent<ProjectReadinessActionEventDetail>;
+		if (detail?.projectId === projectId && detail.action.kind === kind) {
+			consumePendingReadinessAction(projectId, kind);
+			onRequest();
+		}
+	};
+	window.addEventListener(PROJECT_READINESS_ACTION_EVENT, handle);
+	return () =>
+		window.removeEventListener(PROJECT_READINESS_ACTION_EVENT, handle);
 }
 
 function stripSearchParamsFromHistory(paramNames: readonly string[]) {

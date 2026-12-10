@@ -317,6 +317,9 @@ const ORG_ONLY_TABLES = new Set([
 	"OrganizationRagProvider",
 	"OrganizationSearchProvider",
 	"OrganizationParlumeSettings",
+	// A one-session meeting allowance has no owning user: the approver is
+	// attribution. Its organizationId is NOT NULL.
+	"ParlumeAttendeeAllowance",
 	"OrganizationApiKey",
 	"OrganizationModelPreference",
 	"OrganizationEvalBudget",
@@ -461,6 +464,7 @@ const PROJECT_SCOPED_TABLES: Record<string, string> = {
 	ParlumeMeetingSegment: "projectId",
 	ParlumeMeetingTurn: "projectId",
 	ParlumeAction: "projectId",
+	ParlumeAttendeeAllowance: "projectId",
 	DecisionType: "projectId",
 	MeetingActionItemLink: "projectId",
 	ProjectActivity: "projectId",

@@ -872,6 +872,35 @@ async function readBotState(input: {
 		: null;
 }
 
+/**
+ * The meeting link a bot joined by, as Attendee keeps it: with the query
+ * Teams needs to join by, which Fabric does not store. Attendee keeps it
+ * after `delete_data`, which removes a bot's data but not its metadata.
+ * Null when Attendee does not answer with one.
+ */
+export async function readParlumeBotMeetingUrl(input: {
+	attendee: ParlumeAttendeeSettings;
+	providerBotId: string;
+}): Promise<string | null> {
+	const response = await attendeeFetch(
+		botUrl(input.attendee, input.providerBotId),
+		{
+			headers: attendeeHeaders(input.attendee.apiKey),
+			signal: AbortSignal.timeout(5_000),
+		},
+	);
+	if (!response.ok) {
+		return null;
+	}
+	const body: unknown = await response.json();
+	return typeof body === "object" &&
+		body !== null &&
+		"meeting_url" in body &&
+		typeof body.meeting_url === "string"
+		? body.meeting_url
+		: null;
+}
+
 /** A bot action whose answer Parlume does not read: `delete_data`, `output_image`. */
 export async function postParlumeBotAction(
 	input: { attendee: ParlumeAttendeeSettings; providerBotId: string },

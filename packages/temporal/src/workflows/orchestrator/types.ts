@@ -734,9 +734,24 @@ export interface PreloadedResources {
 	 * is what lets the loop pre-register the search. Absent otherwise, and in
 	 * every history recorded before it existed.
 	 */
-	companyContext?: {
-		hint: string;
-	};
+	companyContext?: PreloadedHint;
+
+	/**
+	 * What the assistant is told about Fabric itself, when
+	 * FABRIC_SELF_KNOWLEDGE is on for a run that goes through the loop: the
+	 * prompt hint, ready-made. Its presence is what lets the loop pre-register
+	 * `fabric_search_docs`. Absent otherwise, and in every history recorded
+	 * before it existed.
+	 */
+	fabricSelfKnowledge?: PreloadedHint;
+}
+
+/**
+ * A system-prompt hint the preload activity resolved, so the workflow never
+ * reads the flag or the prompt behind it.
+ */
+export interface PreloadedHint {
+	hint: string;
 }
 
 /**

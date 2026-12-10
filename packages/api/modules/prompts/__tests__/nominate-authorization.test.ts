@@ -246,6 +246,68 @@ describe("approving an ORG nomination", () => {
 	});
 });
 
+// Approving IS binding, so a prompt only platform admins may bind cannot be
+// proposed or approved as an organization default. SYSTEM stays open, and a
+// pending organization nomination can still be declined.
+describe.each([
+	["assistant_fabric_self_knowledge", '"Assistant Fabric Product Knowledge"'],
+	["orchestrator_fabric_intake_rule", '"Assistant Fabric Intake Rule"'],
+])("nominating the platform-managed %s prompt", (key, label) => {
+	const selfKnowledgeTargets = [
+		{ targetKey: key, documentType: "GENERAL", storyKind: null },
+	];
+
+	it("refuses an organization nomination when it is proposed", async () => {
+		await expect(
+			call("create", {
+				promptVersionId: "pv-1",
+				targetScope: "ORG",
+				organizationId: "org-a",
+				targets: selfKnowledgeTargets,
+			}),
+		).rejects.toThrow(label);
+	});
+
+	it("refuses to approve a pending organization nomination", async () => {
+		getNominationById.mockResolvedValue({
+			...orgNomination("org-a"),
+			targets: selfKnowledgeTargets,
+		});
+
+		await expect(
+			call("approve", { nominationId: "nom-1", organizationId: "org-a" }),
+		).rejects.toThrow(/managed by Fabric platform administrators/);
+		expect(approvePromptNomination).not.toHaveBeenCalled();
+	});
+
+	it("approves a system nomination for a platform admin", async () => {
+		getNominationById.mockResolvedValue({
+			...SYSTEM_NOMINATION,
+			targets: selfKnowledgeTargets,
+		});
+
+		await call("approve", { nominationId: "nom-1" }, { role: "admin" });
+
+		expect(approvePromptNomination).toHaveBeenCalledWith(
+			expect.objectContaining({ targetScope: "SYSTEM" }),
+		);
+	});
+
+	it("still declines a pending organization nomination", async () => {
+		getNominationById.mockResolvedValue({
+			...orgNomination("org-a"),
+			targets: selfKnowledgeTargets,
+		});
+
+		await call("decline", {
+			nominationId: "nom-1",
+			organizationId: "org-a",
+		});
+
+		expect(declinePromptNomination).toHaveBeenCalled();
+	});
+});
+
 describe("what gets bound", () => {
 	beforeEach(() => {
 		getNominationById.mockResolvedValue(SYSTEM_NOMINATION);

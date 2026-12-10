@@ -28,6 +28,7 @@ import {
 	type AdvisorResultStoreContext,
 	storeAdvisorResult,
 } from "./advisor-result-store";
+import { withHeartbeatTicker } from "./lib/activity-liveness";
 import {
 	runWithTurnDispatch,
 	startTurnHeartbeat,
@@ -206,7 +207,18 @@ export async function getProjectMetadataActivity(
  * mirroring how `retrieveProjectContextsActivity` fronts project RAG. Read-only
  * and therefore trivially idempotent under Temporal's retries.
  */
-export async function listMeetingTranscriptsActivity(input: {
+export async function listMeetingTranscriptsActivity(
+	input: ListMeetingTranscriptsInput,
+): Promise<MeetingTranscriptListing> {
+	// The Advisor's tool proxy declares a 30-second heartbeat timeout. Without
+	// a heartbeat a slow listing is timed out and retried while the first
+	// attempt is still reading (Fizzy #3590).
+	return await withHeartbeatTicker(() =>
+		listMeetingTranscriptsForTool(input),
+	);
+}
+
+interface ListMeetingTranscriptsInput {
 	advisorResultStore?: AdvisorResultStoreContext;
 	projectId: string;
 	userId: string;
@@ -215,7 +227,17 @@ export async function listMeetingTranscriptsActivity(input: {
 	to?: string;
 	subject?: string;
 	limit?: number;
-}): Promise<{ response: string; transcriptCount: number; total: number }> {
+}
+
+interface MeetingTranscriptListing {
+	response: string;
+	transcriptCount: number;
+	total: number;
+}
+
+async function listMeetingTranscriptsForTool(
+	input: ListMeetingTranscriptsInput,
+): Promise<MeetingTranscriptListing> {
 	const { listProjectMeetingTranscripts, readTranscriptFilters } =
 		await import("./shared/meeting-transcript-listing");
 

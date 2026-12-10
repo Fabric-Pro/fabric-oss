@@ -1,5 +1,6 @@
 import { buildParlumePageUrl, db } from "@repo/database";
 import {
+	PARLUME_APPROVER_FALLBACK_NAME,
 	PARLUME_JOIN_NOTICE_SPOKEN,
 	parlumeJoinNoticeText,
 } from "@repo/utils/parlume-join-notice";
@@ -143,6 +144,13 @@ export async function POST(request: NextRequest) {
 		}
 	}
 	const pageUrl = await buildParlumePageUrl(session);
+	// A session Parlume rejoined after a participant was allowed says in its
+	// join notice who allowed whom. Both names were stored fit to print.
+	const allowances = await db.parlumeAttendeeAllowance.findMany({
+		where: { sessionId: session.id, grantedAt: { not: null } },
+		orderBy: { grantedAt: "asc" },
+		select: { participantName: true, grantedByName: true },
+	});
 	return NextResponse.json({
 		valid: true,
 		hardStopAt: session.hardStopAt,
@@ -156,7 +164,15 @@ export async function POST(request: NextRequest) {
 		suggestionAudience: session.suggestionAudience,
 		// The bridge posts it once, when the bot is first admitted.
 		joinNotice: {
-			text: parlumeJoinNoticeText(pageUrl),
+			text: parlumeJoinNoticeText(
+				pageUrl,
+				allowances.map((allowance) => ({
+					approver:
+						allowance.grantedByName ??
+						PARLUME_APPROVER_FALLBACK_NAME,
+					participant: allowance.participantName,
+				})),
+			),
 			spoken: PARLUME_JOIN_NOTICE_SPOKEN,
 		},
 		// An invitee from outside the organization counts as a guest in the

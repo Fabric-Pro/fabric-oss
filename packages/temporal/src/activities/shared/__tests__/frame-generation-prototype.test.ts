@@ -3,6 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const heartbeat = vi.hoisted(() => vi.fn());
 const streamText = vi.hoisted(() => vi.fn());
 const getAIModelWithMetadata = vi.hoisted(() => vi.fn());
+const computeMaxOutputTokenBudget = vi.hoisted(() =>
+	vi.fn((..._args: unknown[]): number | undefined => undefined),
+);
 
 vi.mock("@temporalio/activity", async (importOriginal) => ({
 	ApplicationFailure: (
@@ -17,7 +20,7 @@ vi.mock("@temporalio/activity", async (importOriginal) => ({
 }));
 vi.mock("@repo/ai", () => ({ getAIModelWithMetadata }));
 vi.mock("@repo/ai/lib/output-token-budget", () => ({
-	computeMaxOutputTokenBudget: () => undefined,
+	computeMaxOutputTokenBudget,
 }));
 vi.mock("@repo/ai/lib/find-usage-limit-error", () => ({
 	findAiUsageLimitError: () => undefined,
@@ -176,5 +179,52 @@ describe("strict prototype completions", () => {
 			type: "PrototypeGenerationEmptyError",
 			nonRetryable: true,
 		});
+	});
+});
+
+describe("the prototype page call's output budget", () => {
+	beforeEach(() => {
+		streamText.mockReset();
+		computeMaxOutputTokenBudget.mockClear();
+		getAIModelWithMetadata.mockResolvedValue({
+			model: {},
+			metadata: {
+				provider: "VERCEL_GATEWAY",
+				modelString: "anthropic/claude-sonnet-5.5",
+			},
+		});
+		streamText.mockReturnValue({
+			textStream: (async function* () {
+				yield "<html>ok</html>";
+			})(),
+			finishReason: Promise.resolve("stop"),
+		});
+	});
+
+	it("turns thinking off and raises the ceiling for the page", async () => {
+		await generatePrototypeHtml(CALL);
+
+		expect(streamText).toHaveBeenCalledWith(
+			expect.objectContaining({
+				providerOptions: {
+					anthropic: { thinking: { type: "disabled" } },
+				},
+			}),
+		);
+		expect(computeMaxOutputTokenBudget).toHaveBeenCalledWith(
+			expect.anything(),
+			expect.objectContaining({ ceilingTokens: 48_000 }),
+		);
+	});
+
+	it("leaves the plan call on the provider defaults", async () => {
+		await generatePrototypeSpec(CALL);
+
+		expect(streamText.mock.calls[0]?.[0]).not.toHaveProperty(
+			"providerOptions",
+		);
+		expect(
+			computeMaxOutputTokenBudget.mock.calls[0]?.[1],
+		).not.toHaveProperty("ceilingTokens");
 	});
 });

@@ -1565,6 +1565,54 @@ describe("CLOUD_DRIVE_FOLDERS (#2808)", () => {
 	});
 });
 
+describe("FABRIC_SELF_KNOWLEDGE", () => {
+	// Default ON: a rollback lever for the product hint, the intake rule and
+	// the Orchestrator's pre-registered docs search, not a phased rollout.
+	it("is registered ON by default, on its own env var, and org-scopable", () => {
+		expect(isFeatureFlagKey("FABRIC_SELF_KNOWLEDGE")).toBe(true);
+		expect(FEATURE_FLAG_REGISTRY.FABRIC_SELF_KNOWLEDGE).toMatchObject({
+			label: "Fabric self-knowledge",
+			envVar: "FABRIC_FEATURE_FABRIC_SELF_KNOWLEDGE",
+			default: true,
+			orgScopable: true,
+		});
+		expect(ORG_SCOPABLE_FLAG_KEYS).toContain("FABRIC_SELF_KNOWLEDGE");
+	});
+
+	it("says what off restores and where it is resolved", () => {
+		const { note } = FEATURE_FLAG_REGISTRY.FABRIC_SELF_KNOWLEDGE;
+		expect(note).toContain(
+			"Off restores the prior behavior at every entry point",
+		);
+		expect(note).toContain(
+			"Resolved in activities and in the gateway's fabric_search_docs handler, never in workflow code",
+		);
+		expect(note).toContain("It also gates the source code index");
+	});
+
+	it("resolves ON by default and lets one organization be switched off", () => {
+		expect(resolveFlag("FABRIC_SELF_KNOWLEDGE", {}, {})).toEqual({
+			enabled: true,
+			source: "default",
+		});
+		expect(
+			resolveFlag(
+				"FABRIC_SELF_KNOWLEDGE",
+				{ org: false, global: true },
+				{},
+			),
+		).toEqual({ enabled: false, source: "org-override" });
+	});
+
+	it("does not share its env var with any other entry", () => {
+		const owners = Object.entries(FEATURE_FLAG_REGISTRY).filter(
+			([, definition]) =>
+				definition.envVar === "FABRIC_FEATURE_FABRIC_SELF_KNOWLEDGE",
+		);
+		expect(owners.map(([key]) => key)).toEqual(["FABRIC_SELF_KNOWLEDGE"]);
+	});
+});
+
 describe("CROSS_PROJECT_AI_CONTEXT (#2405)", () => {
 	it("defaults off and can enable one organization without a deployment setting", () => {
 		const key = "CROSS_PROJECT_AI_CONTEXT";

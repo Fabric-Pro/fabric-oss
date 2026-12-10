@@ -26,6 +26,8 @@ Self-Hosting erfordert:
 
 Detaillierte Einrichtungsanleitungen, Infrastrukturanforderungen und Konfigurationshinweise sind im [Projekt-Repository](https://github.com/fabric-ai/fabric-portal) verfügbar.
 
+Das Worker-Image enthält den Quellcode-Index des neuesten Fabric-Releases, das beim Bau des Images veröffentlicht war. Der Agent beantwortet damit, wie Fabric implementiert ist, und nennt dieses Release in seinen Antworten. Der Worker lädt den Index beim Start aus dem Image und stellt dafür keine Anfrage an GitHub. Fabric Cloud aktualisiert den Index stattdessen täglich aus dem neuesten veröffentlichten Release.
+
 ### Sicherheit
 
 Self-hosted-Bereitstellungen folgen denselben Sicherheitspraktiken wie die Cloud-Version:

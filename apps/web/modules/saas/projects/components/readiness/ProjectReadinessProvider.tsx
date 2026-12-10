@@ -5,6 +5,7 @@ import {
 	type ProjectTabEventDetail,
 } from "@saas/get-started/lib/tour-steps";
 import { useOrganizationContext } from "@saas/organizations/hooks/use-organization-context";
+import { listenForReadinessAction } from "@saas/projects/lib/readiness-actions";
 import { useTenantScopeResolved } from "@saas/shared/lib/use-tenant-scope-resolved";
 import { orpcClient } from "@shared/lib/orpc-client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -44,6 +45,21 @@ type ReadinessData = Awaited<
 
 /** One checklist row, exactly as the procedure returns it. */
 export type ReadinessItem = ReadinessData["items"][number];
+
+/** The one readiness read, shared by the project page and global search. */
+export function projectReadinessQuery(
+	projectId: string,
+	organizationId: string | null | undefined,
+) {
+	return {
+		queryKey: ["project-readiness", projectId, organizationId],
+		queryFn: () =>
+			orpcClient.projects.readiness.get({
+				projectId,
+				organizationId: organizationId ?? null,
+			}),
+	};
+}
 
 /**
  * Whether the panel has already opened itself today, in the VIEWER's day.
@@ -106,6 +122,12 @@ interface ReadinessContextValue {
 	cliKeyIssued: boolean;
 	/** Records the issue. One-way: nothing un-issues a key. */
 	markCliKeyIssued: () => void;
+	/**
+	 * Global search asked for the Connect CLI window. Stays set until that
+	 * window closes, so a panel that mounts after the request still opens it.
+	 */
+	connectCliRequested: boolean;
+	clearConnectCliRequest: () => void;
 }
 
 const ReadinessContext = createContext<ReadinessContextValue | null>(null);
@@ -128,12 +150,7 @@ export function ProjectReadinessProvider({
 	const [autoExpandedFor, setAutoExpandedFor] = useState<string | null>(null);
 
 	const { data, isLoading, refetch } = useQuery({
-		queryKey: ["project-readiness", projectId, organizationId],
-		queryFn: () =>
-			orpcClient.projects.readiness.get({
-				projectId,
-				organizationId: organizationId ?? null,
-			}),
+		...projectReadinessQuery(projectId, organizationId),
 		// Until the URL's organization has resolved, organizationId is null
 		// without meaning "personal": reading then would ask for the personal
 		// context (and again a moment later for the organization).
@@ -194,7 +211,7 @@ export function ProjectReadinessProvider({
 	 */
 	useEffect(() => {
 		const cache = queryClient.getMutationCache();
-		const queryKey = ["project-readiness", projectId, organizationId];
+		const { queryKey } = projectReadinessQuery(projectId, organizationId);
 		let queued: ReturnType<typeof setTimeout> | null = null;
 		const schedule = () => {
 			if (queued) {
@@ -359,6 +376,22 @@ export function ProjectReadinessProvider({
 	const [cliKeyIssued, setCliKeyIssued] = useState(false);
 	const markCliKeyIssued = useCallback(() => setCliKeyIssued(true), []);
 
+	// Held here, in the project layout, so the request outlives the panel
+	// that sees it: opening the project page swaps the layout's panel for the
+	// page's own.
+	const [connectCliRequested, setConnectCliRequested] = useState(false);
+	useEffect(
+		() =>
+			listenForReadinessAction(projectId, "connect-cli", () =>
+				setConnectCliRequested(true),
+			),
+		[projectId],
+	);
+	const clearConnectCliRequest = useCallback(
+		() => setConnectCliRequested(false),
+		[],
+	);
+
 	return (
 		<ReadinessContext.Provider
 			value={{
@@ -372,6 +405,8 @@ export function ProjectReadinessProvider({
 				claimInlineSlot,
 				cliKeyIssued,
 				markCliKeyIssued,
+				connectCliRequested,
+				clearConnectCliRequest,
 			}}
 		>
 			{children}

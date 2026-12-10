@@ -23,6 +23,7 @@ import {
 	type AuditRequestContext,
 	recordAuditFromRequest,
 } from "../../../lib/audit";
+import { attachParlumeAllowances } from "./parlume-allowance";
 import {
 	armParlumeMeetingBridge,
 	getParlumeBridgeSettings,
@@ -543,6 +544,13 @@ export interface StartParlumeMeetingSessionInput {
 	 * they may read the meeting's transcript.
 	 */
 	inviteeEmails?: string[];
+	/**
+	 * A rejoin after a project editor in the meeting allowed a participant:
+	 * the granted allowance, and the session Parlume left, whose granted
+	 * allowances still in force hold for the new session too. Attached in the
+	 * transaction that creates the session, before its bot can report a join.
+	 */
+	attendeeAllowances?: { grantedId: string; carryFromSessionId: string };
 }
 
 /**
@@ -736,6 +744,15 @@ export async function startParlumeMeetingSession(
 			},
 			select: { id: true },
 		});
+		if (input.attendeeAllowances) {
+			await attachParlumeAllowances(tx, {
+				...input.attendeeAllowances,
+				sessionId: created.id,
+				organizationId: input.organizationId,
+				projectId: input.projectId,
+				hardStopAt,
+			});
+		}
 		return { id: created.id, alreadyInMeeting: false };
 	});
 	if (claim.alreadyInMeeting) {

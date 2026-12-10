@@ -1,6 +1,6 @@
 import { mintParlumeActingGrantForTurn } from "@repo/api/lib/agent-service-auth";
 import {
-	findParlumeAttendeeWithoutRead,
+	findParlumeAttendeeWithoutStanding,
 	parlumeDepartureNotice,
 } from "@repo/api/modules/projects/lib/parlume-attendee-standing";
 import {
@@ -139,11 +139,13 @@ export async function POST(request: NextRequest) {
 	if (session.activeTurnId) {
 		return NextResponse.json({ error: "Turn busy" }, { status: 409 });
 	}
-	// Everyone Fabric confirmed must still read the project as the turn
-	// starts: if one no longer can, the chat is told who and Parlume leaves.
-	const lost = await findParlumeAttendeeWithoutRead({
-		projectId: session.projectId,
-		userIds: parsed.data.attendees,
+	// Everyone Fabric confirmed must still stand as the turn starts (a
+	// reader still reads the project, an invitation is still pending, an
+	// allowance has not expired): if one no longer does, the chat is told who
+	// and Parlume leaves.
+	const lost = await findParlumeAttendeeWithoutStanding({
+		session: { id: session.id, projectId: session.projectId },
+		keys: parsed.data.attendees,
 	});
 	mark("attendeesMs");
 	if (lost) {

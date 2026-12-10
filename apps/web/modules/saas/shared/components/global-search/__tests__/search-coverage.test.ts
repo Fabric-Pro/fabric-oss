@@ -19,7 +19,10 @@ import {
 import { tabs as PROJECT_TABS } from "@saas/projects/lib/project-tabs";
 import { describe, expect, it } from "vitest";
 import { registrySearchDestinations } from "../registry-search";
-import { findSearchDestinations } from "../search-destination";
+import {
+	findSearchDestinations,
+	projectSearchDestinations,
+} from "../search-destination";
 
 const ALL_ON: GsRuntimeGates = {
 	publishingSuite: true,
@@ -84,6 +87,53 @@ describe("search coverage", () => {
 				continue;
 			}
 			expect(words?.description, `project tab "${id}"`).toBeTruthy();
+		}
+	});
+
+	// Unscoped search lists every project's pages and settings, and the
+	// recent projects' own groups, from this one function: a page or
+	// section it drops is missing in both.
+	it("finds every project page and settings section by its own name", () => {
+		const searchable = serverSearchableTabs();
+		const labels = new Map<string, string>(
+			PROJECT_TABS.map(({ id, label }) => [id, label]),
+		);
+		const { pages, settings } = projectSearchDestinations(
+			[
+				{
+					id: "example",
+					name: "Example project",
+					tabs: searchable,
+					settingsSections: PROJECT_SETTINGS_SECTIONS,
+				},
+			],
+			{
+				basePath: "/app/example",
+				tabLabel: (tabId) => {
+					const label = labels.get(tabId);
+					return label ? { title: label } : null;
+				},
+			},
+		);
+		for (const tabId of searchable) {
+			const label = labels.get(tabId);
+			expect(label, `project tab "${tabId}"`).toBeTruthy();
+			expect(
+				findSearchDestinations(pages, label as string).map(
+					({ href }) => href,
+				),
+				`project tab "${tabId}"`,
+			).toContain(`/app/example/projects/example?tab=${tabId}`);
+		}
+		for (const section of PROJECT_SETTINGS_SECTIONS) {
+			expect(
+				findSearchDestinations(settings, section.label).map(
+					({ href }) => href,
+				),
+				`settings section "${section.id}"`,
+			).toContain(
+				`/app/example/projects/example?tab=settings&settingsTab=${section.id}`,
+			);
 		}
 	});
 

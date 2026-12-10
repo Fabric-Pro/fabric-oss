@@ -39,6 +39,9 @@ import { tabs as PROJECT_TABS } from "@saas/projects/lib/project-tabs";
 import {
 	buildReadinessActionHref,
 	dispatchReadinessItemAction,
+	isCliActionAvailable,
+	isReadinessCtaOpen,
+	readinessMessageKey,
 } from "@saas/projects/lib/readiness-actions";
 import { orpcClient } from "@shared/lib/orpc-client";
 import { useMutation } from "@tanstack/react-query";
@@ -212,14 +215,6 @@ const NEED_RANK = {
 	COULD: 2,
 	NOT_APPLICABLE: 3,
 } as const;
-
-/**
- * Rule keys are kebab-case so they read as stable identifiers; translation keys
- * are camelCase to match the rest of the message catalogue.
- */
-function toCamel(key: string): string {
-	return key.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
-}
 
 /**
  * Where an item's call-to-action points (Checklist AC-4).
@@ -440,6 +435,21 @@ function ReadinessPanelBody() {
 		onError: () => toast.error(t("panel.helpRequestFailed")),
 	});
 
+	const cliActionAvailable = isCliActionAvailable(
+		readiness?.data,
+		organizationId,
+	);
+	// Global search asks for the Connect CLI window; it lives here, inside the
+	// expanded panel, and only for a viewer the row offers it to.
+	const cliRequested =
+		cliActionAvailable && readiness?.connectCliRequested === true;
+	const expandPanel = readiness?.setExpanded;
+	useEffect(() => {
+		if (cliRequested) {
+			expandPanel?.(true);
+		}
+	}, [cliRequested, expandPanel]);
+
 	if (!readiness) {
 		return null;
 	}
@@ -571,35 +581,6 @@ function ReadinessPanelBody() {
 		data.totalCount === 0
 			? 0
 			: Math.round((data.completedCount / data.totalCount) * 100);
-
-	/**
-	 * Who is offered the "Connect CLI" action (Fizzy #2457, R21).
-	 *
-	 * `viewerCanCreateKey` is the SERVER's answer to an organization-role
-	 * question, resolved in the readiness payload right beside `canAct`. It is
-	 * read, not re-derived: this codebase has no client-side permission hook, so
-	 * a second comparison here would only be a second chance to disagree with
-	 * the procedure that will actually authorise the key.
-	 *
-	 * The organization id is required as well, because the key is minted against
-	 * the organization hosting this project, named explicitly and never taken
-	 * from the session's active organization. With none resolved there is
-	 * nothing to mint against, so the row keeps the panel's ordinary behaviour
-	 * rather than offering an action that could only fail.
-	 *
-	 * The optional access is a RUNTIME guard, not a type one. `cliConnection` is
-	 * non-optional on the payload the provider infers straight from the
-	 * procedure's output, so dropping the `?.` would type-check today and still
-	 * be wrong: a browser holding this bundle can be answered by a server
-	 * running the previous release — both versions serve traffic during a
-	 * rollout — and that response carries no `cliConnection` at all. Reading a
-	 * field off it then throws inside render and takes the whole panel down,
-	 * for a block whose absence should read as "not eligible". Readiness
-	 * fixtures written before the block existed are the same shape.
-	 */
-	const cliActionAvailable =
-		data.cliConnection?.viewerCanCreateKey === true &&
-		organizationId !== null;
 
 	return (
 		<section
@@ -832,7 +813,7 @@ function ReadinessPanelBody() {
 									fullWidth={fullWidth}
 									compact={!showAll && !isMustGap}
 									label={t(
-										`items.${toCamel(item.key)}.name` as never,
+										`items.${readinessMessageKey(item.key)}.name` as never,
 									)}
 									ctaLabel={t(
 										item.ctaLabelKey.replace(
@@ -841,10 +822,10 @@ function ReadinessPanelBody() {
 										) as never,
 									)}
 									itemDescription={t(
-										`items.${toCamel(item.key)}.description` as never,
+										`items.${readinessMessageKey(item.key)}.description` as never,
 									)}
 									itemTooltip={t(
-										`items.${toCamel(item.key)}.tooltip` as never,
+										`items.${readinessMessageKey(item.key)}.tooltip` as never,
 									)}
 									changeKind={
 										changeByKey.get(item.key) ?? null
@@ -852,7 +833,7 @@ function ReadinessPanelBody() {
 									itemUnmet={
 										item.unmetReason
 											? t(
-													`items.${toCamel(item.key)}.unmet.${item.unmetReason}` as never,
+													`items.${readinessMessageKey(item.key)}.unmet.${item.unmetReason}` as never,
 												)
 											: null
 									}
@@ -1001,7 +982,7 @@ function ReadinessPanelBody() {
 												<dt className="font-medium text-foreground">
 													{t("panel.lockedAfter", {
 														prerequisite: t(
-															`items.${toCamel(prerequisite)}.name` as never,
+															`items.${readinessMessageKey(prerequisite)}.name` as never,
 														),
 													})}
 													:
@@ -1010,7 +991,7 @@ function ReadinessPanelBody() {
 													{blocked
 														.map((i) =>
 															t(
-																`items.${toCamel(i.key)}.name` as never,
+																`items.${readinessMessageKey(i.key)}.name` as never,
 															),
 														)
 														.join(" · ")}
@@ -1059,7 +1040,7 @@ function ReadinessPanelBody() {
 									/>
 									<span className="font-medium text-muted-foreground line-through decoration-muted-foreground/60">
 										{t(
-											`items.${toCamel(entry.key)}.name` as never,
+											`items.${readinessMessageKey(entry.key)}.name` as never,
 										)}
 									</span>
 								</li>
@@ -1089,8 +1070,13 @@ function ReadinessPanelBody() {
 			    this item at all. */}
 			{organizationId && projectId !== "" ? (
 				<ConnectCliDialog
-					open={connectCliOpen}
-					onOpenChange={setConnectCliOpen}
+					open={connectCliOpen || cliRequested}
+					onOpenChange={(open) => {
+						setConnectCliOpen(open);
+						if (!open) {
+							readiness.clearConnectCliRequest();
+						}
+					}}
 					/* The other surface offering this key is the prompt
 					   above the project, and it has no way to see a key
 					   minted from here — it mounts its own issuing view.
@@ -1223,11 +1209,8 @@ function ReadinessGapRow({
 	const CategoryIcon = itemCategoryIcon(item);
 	const remaining = snoozeRemaining(item.snoozeUntil);
 	// Whether the row still has work to point at, which is a question about the
-	// ITEM rather than about the viewer. A snooze quiets a reminder without
-	// taking the work away, so a snoozed row keeps its call to action; an item
-	// someone marked Not applicable, or one the project has already satisfied,
-	// has nothing left to do and offers none.
-	const ctaVisible = item.manualState === "SNOOZED" || !resolved;
+	// ITEM rather than about the viewer.
+	const ctaVisible = isReadinessCtaOpen(item);
 	// ...and this is the question about the viewer. It is asked separately from
 	// the rest of the cluster because the answer can differ — see
 	// {@link CLI_ITEM_KEY} for the one row where it does, and `ctaAvailable` for
@@ -1724,7 +1707,7 @@ function ReadinessSummaryStrip({
 					<span className="hidden truncate text-muted-foreground text-xs md:inline">
 						{t("panel.nextUp", {
 							item: t(
-								`items.${toCamel(nextGapKey)}.name` as never,
+								`items.${readinessMessageKey(nextGapKey)}.name` as never,
 							),
 						})}
 					</span>

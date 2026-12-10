@@ -34,6 +34,10 @@ import {
 } from "./completion-claim-prompts";
 import { DIRECT_CHAT_MEMORY_PROMPT_AGENT_KEY } from "./direct-chat-memory-prompt";
 import { documentTypeShortLabel } from "./document-type-catalog";
+import {
+	FABRIC_SELF_KNOWLEDGE_INTAKE_AGENT_KEY,
+	FABRIC_SELF_KNOWLEDGE_PROMPT_AGENT_KEY,
+} from "./fabric-self-knowledge-prompt";
 import { FEATURE_FLAG_CLEANUP_PROMPT_AGENT_KEY } from "./feature-flag-cleanup-prompt";
 import { LIVING_MEMORY_DECISIONS_PROMPT_AGENT_KEY } from "./living-memory-decisions-prompt";
 import { ORCHESTRATOR_MEMORY_PROMPT_AGENT_KEY } from "./orchestrator-memory-prompt";
@@ -57,6 +61,7 @@ import { PUBLISHING_WALKTHROUGH_SCRIPT_AGENT_KEY } from "./publishing-walkthroug
 import { RECURRING_ERROR_BUG_PROMPT_AGENT_KEY } from "./recurring-error-bug-prompt";
 import { REPORT_PARAMETER_DEFAULTS_PROMPT_AGENT_KEY } from "./report-parameter-defaults-prompt";
 import { REPORT_SAMPLE_PROMPT_AGENT_KEY } from "./report-sample-prompt";
+import { PROJECT_OVERVIEW_REFRESH_PROMPT_AGENT_KEY } from "./project-overview-refresh-prompt";
 import { ROADMAP_SEARCH_PROMPT_AGENT_KEY } from "./roadmap-search-prompt";
 import { TIME_SUGGESTION_PROMPT_AGENT_KEY } from "./time-suggestion-prompt";
 
@@ -581,6 +586,16 @@ export const PROMPT_AGENT_TARGETS: readonly PromptAgentTarget[] = [
 		actions: nonStage("GENERAL"),
 	},
 	{
+		// The Project Overview refresh (Fizzy #2188): what Fabric recommends
+		// for the Brief, Goals, Feature Snapshot, Tech Stack and Project Types.
+		// Editing it changes the voice and judgement; the state vocabulary, the
+		// evidence rule and the fencing of sources stay in code.
+		key: PROJECT_OVERVIEW_REFRESH_PROMPT_AGENT_KEY,
+		label: "Project Overview refresh",
+		featureType: "PROJECT_DOCUMENTS",
+		actions: nonStage("GENERAL"),
+	},
+	{
 		// The descriptions of the time entries Fabric suggests a member log,
 		// and the activity each one gets. Editing it changes the wording; the
 		// evidence is fenced as untrusted data code-side, and the duration,
@@ -726,6 +741,26 @@ export const PROMPT_AGENT_TARGETS: readonly PromptAgentTarget[] = [
 		// same tools. Editing it changes how the assistant is told to recover.
 		key: COMPLETION_CLAIM_CORRECTION_AGENT_KEY,
 		label: "Assistant Completion Claim Correction",
+		featureType: "ASSISTANT",
+		actions: nonStage("GENERAL"),
+	},
+	{
+		// What both assistant engines are told about Fabric itself: a short
+		// product overview, that an unqualified "Fabric" means this product,
+		// and to answer how-to questions from the public docs with links.
+		// Whether the docs search tool is offered in a turn is decided
+		// code-side and passed in as `docs_tool_available`.
+		key: FABRIC_SELF_KNOWLEDGE_PROMPT_AGENT_KEY,
+		label: "Assistant Fabric Product Knowledge",
+		featureType: "ASSISTANT",
+		actions: nonStage("GENERAL"),
+	},
+	{
+		// The rule the Orchestrator's intake reviewer gets before deciding
+		// whether to ask a clarifying question: "Fabric" means this product,
+		// and a question about Fabric itself is clear.
+		key: FABRIC_SELF_KNOWLEDGE_INTAKE_AGENT_KEY,
+		label: "Assistant Fabric Intake Rule",
 		featureType: "ASSISTANT",
 		actions: nonStage("GENERAL"),
 	},

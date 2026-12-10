@@ -8,6 +8,7 @@ import { useOptionalFabricAgentLauncher } from "@saas/agents/components/FabricAg
 import { useSession } from "@saas/auth/hooks/use-session";
 import { useGsRuntimeGates } from "@saas/get-started/lib/use-gs-runtime-gates";
 import { useOrganizationContext } from "@saas/organizations/hooks/use-organization-context";
+import { useSearchReadinessActions } from "@saas/projects/components/readiness/use-search-readiness-actions";
 import { useSettledValue } from "@saas/projects/hooks/use-settled-value";
 import {
 	isProjectTabFeatureEnabled,
@@ -17,13 +18,14 @@ import {
 import { tabs as projectTabs } from "@saas/projects/lib/project-tabs";
 import {
 	buildProjectSettingsRoute,
+	buildRoadmapAiSearchRoute,
 	buildStoryDetailsRoute,
 } from "@saas/projects/lib/stories/routes";
 import { SparklesIcon } from "@saas/shared/components/icons/SparklesIcon";
 import { useSearchTimeActions } from "@saas/time-tracking/components/SearchTimeActions";
 import { orpcClient } from "@shared/lib/orpc-client";
 import { orpc } from "@shared/lib/orpc-query-utils";
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Button } from "@ui/components/button";
 import {
 	Command,
@@ -41,9 +43,8 @@ import {
 	FileTextIcon,
 	FolderIcon,
 	HistoryIcon,
+	ListChecksIcon,
 	ListFilterIcon,
-	Loader2Icon,
-	type LucideIcon,
 	SearchIcon,
 	SettingsIcon,
 	TicketIcon,
@@ -66,6 +67,7 @@ import {
 } from "react";
 import { contentSnippet, sourceTypeLabel } from "./content-snippet";
 import { readRecentLocations, recordRecentLocation } from "./recent-locations";
+import { limitRoadmapMatches } from "./roadmap-limit";
 import {
 	mergeDestinations,
 	registrySearchDestinations,
@@ -81,6 +83,11 @@ import {
 	type SearchMatch,
 	searchScore,
 } from "./search-destination";
+import {
+	type SearchGroup,
+	type SearchOption,
+	SearchResultRow,
+} from "./SearchResultRow";
 import { usePendingNavigation } from "./use-pending-navigation";
 import { useRecentLocations } from "./use-recent-locations";
 
@@ -121,25 +128,6 @@ type SearchControls = {
 	closeSearch: () => void;
 	searchInput: RefObject<HTMLInputElement | null>;
 	restoreFocus: RefObject<HTMLElement | null>;
-};
-
-type SearchGroup = {
-	id: string;
-	label: string;
-	options: {
-		title: string;
-		href: string;
-		Icon: LucideIcon;
-		subtitle?: string;
-		/** Matching source text, rendered as plain text. */
-		snippet?: string;
-		/** An action to run in place of navigating to `href`. */
-		run?: () => void;
-		/** The action opens a window, which takes focus instead of the trigger. */
-		opensWindow?: boolean;
-		/** The action changes the search itself, so search stays open. */
-		keepsOpen?: boolean;
-	}[];
 };
 
 const SearchContext = createContext<SearchControls | null>(null);
@@ -431,8 +419,19 @@ function SearchDialogContent({
 			gcTime: 0,
 		}),
 	);
+	// A readiness action opens a project's page or window, so only a search
+	// scoped to that project offers it. Read as soon as the scope applies, and
+	// waited for like the project's pages, so nothing shifts when it arrives.
+	const readiness = useSearchReadinessActions({
+		projectId: scopeProjectId,
+		projectBasePath: `${basePath}/projects/${scopeProjectId}`,
+		projectName: project?.projectName,
+		reachableTabIds: new Set(visibleTabs.map(({ id }) => id)),
+		enabled: canSearchProjects,
+	});
 	const isLoadingProjectDestinations =
-		Boolean(scopeProjectId) && projectSettings.isPending;
+		Boolean(scopeProjectId) &&
+		(projectSettings.isPending || readiness.isLoading);
 	const isLoadingRoadmap =
 		Boolean(query) &&
 		(isResolvingOrganization ||
@@ -513,38 +512,44 @@ function SearchDialogContent({
 				]
 			: [];
 	// Without a scope, every project the user can open is found by its name
-	// and a page ("Example settings"); the recent projects' own groups below
-	// already list theirs, so they are left out here.
+	// and a page ("Example settings"). The recent projects' pages and
+	// settings are listed in their own groups below, built the same way, so
+	// they are left out here.
 	const recentPageProjectIds = new Set(
 		(roadmapItems.data?.recentProjects ?? [])
 			.slice(0, MAX_PROJECT_PAGE_GROUPS)
 			.map(({ id }) => id),
 	);
-	const everyProject = projectSearchDestinations(
+	const listedProjects =
 		!scopeProjectId && searchDestinations.isSuccess
-			? searchDestinations.data.projects.filter(
-					({ id }) => !recentPageProjectIds.has(id),
-				)
-			: [],
-		{
-			basePath,
-			currentProjectId,
-			tabLabel: (tabId) => {
-				if (!isProjectTabFeatureEnabled(tabId, tabGates)) {
-					return null;
-				}
-				const words = registry.projectTabs.get(tabId);
-				if (tabId === "stories") {
-					return {
-						title: t("roadmap"),
-						description: t("roadmapKeywords"),
-						keywords: words?.keywords,
-					};
-				}
-				const tab = projectTabs.find(({ id }) => id === tabId);
-				return tab ? { title: tab.label, ...words } : null;
-			},
+			? searchDestinations.data.projects
+			: [];
+	const projectPageOptions = {
+		basePath,
+		currentProjectId,
+		tabLabel: (tabId: string) => {
+			if (!isProjectTabFeatureEnabled(tabId, tabGates)) {
+				return null;
+			}
+			const words = registry.projectTabs.get(tabId);
+			if (tabId === "stories") {
+				return {
+					title: t("roadmap"),
+					description: t("roadmapKeywords"),
+					keywords: words?.keywords,
+				};
+			}
+			const tab = projectTabs.find(({ id }) => id === tabId);
+			return tab ? { title: tab.label, ...words } : null;
 		},
+	};
+	const everyProject = projectSearchDestinations(
+		listedProjects.filter(({ id }) => !recentPageProjectIds.has(id)),
+		projectPageOptions,
+	);
+	const recentProjectPages = projectSearchDestinations(
+		listedProjects.filter(({ id }) => recentPageProjectIds.has(id)),
+		projectPageOptions,
 	);
 	const searchableSettings = scopeProjectId
 		? projectDestinations
@@ -693,6 +698,7 @@ function SearchDialogContent({
 			title: result.title,
 			href: buildStoryDetailsRoute(basePath, result.projectId, result.id),
 			Icon: TicketIcon,
+			roadmapProjectId: result.projectId,
 			subtitle: [
 				identifier,
 				result.projectName,
@@ -744,20 +750,13 @@ function SearchDialogContent({
 		]),
 	};
 	// Without a scope, work items group by project, most recently visited
-	// project first, and the few most recent projects offer their Roadmap.
+	// project first, and the few most recent projects offer every page and
+	// setting any other project offers.
 	const recentProjects = remote?.recentProjects ?? [];
-	const pageProjects = scopeProjectId
-		? []
-		: recentProjects.slice(0, MAX_PROJECT_PAGE_GROUPS);
-	const pageProjectSettings = useQueries({
-		queries: pageProjects.map(({ id }) =>
-			orpc.projects.listSearchableSettings.queryOptions({
-				input: { organizationId: organizationId ?? "", projectId: id },
-				enabled: Boolean(organizationId),
-				retry: false,
-			}),
-		),
-	});
+	const ownedBy = (projectId: string) => {
+		const prefix = `${basePath}/projects/${projectId}?`;
+		return ({ href }: SearchDestination) => href.startsWith(prefix);
+	};
 	const projectGroups = orderProjectGroups(
 		recentProjects.map(({ id }) => id),
 		resultRows,
@@ -767,36 +766,13 @@ function SearchDialogContent({
 		);
 		const recent = recentProjects[recentIndex];
 		const name = recent?.name ?? projectName ?? "";
-		const pages =
-			recent?.roadmapVisible && recentIndex < MAX_PROJECT_PAGE_GROUPS
-				? findSearchDestinations(
-						[
-							{
-								title: t("roadmap"),
-								description: t("roadmapKeywords"),
-								scopeName: name,
-								href: `${basePath}/projects/${projectId}?tab=stories`,
-							},
-						],
-						query,
-					)
-				: [];
-		const sections =
-			recentIndex >= 0 && recentIndex < MAX_PROJECT_PAGE_GROUPS
-				? (pageProjectSettings[recentIndex]?.data?.sections ?? [])
-				: [];
+		const owned = ownedBy(projectId);
+		const pages = findSearchDestinations(
+			recentProjectPages.pages.filter(owned),
+			query,
+		);
 		const settingsMatches = findSearchDestinations(
-			[
-				...(recentIndex >= 0 && recentIndex < MAX_PROJECT_PAGE_GROUPS
-					? [projectSettingsPage(projectId, name)]
-					: []),
-				...sections.map((section) => ({
-					title: section.label,
-					description: section.description,
-					scopeName: name,
-					href: `${buildProjectSettingsRoute(basePath, projectId)}&settingsTab=${section.id}`,
-				})),
-			],
+			recentProjectPages.settings.filter(owned),
 			query,
 		);
 		return {
@@ -859,26 +835,35 @@ function SearchDialogContent({
 			snippet: contentSnippet(result.snippet, query),
 		})),
 	};
-	const actionsGroup = {
+	const searchActions = [
+		...timeActions.map(({ id, title, keywords, run, opensWindow }) => ({
+			match: { title, href: id, description: keywords },
+			option: { title, href: id, Icon: ClockIcon, run, opensWindow },
+		})),
+		...readiness.actions.map(
+			({ id, title, keywords, subtitle, run, opensWindow }) => ({
+				match: { title, href: id, keywords },
+				option: {
+					title,
+					href: id,
+					subtitle,
+					Icon: ListChecksIcon,
+					run,
+					opensWindow,
+				},
+			}),
+		),
+	];
+	const actionsGroup: SearchGroup = {
 		id: "actions",
 		label: t("actions"),
 		options: findSearchDestinations(
-			timeActions.map(({ id, title, keywords }) => ({
-				title,
-				description: keywords,
-				href: id,
-			})),
+			searchActions.map(({ match }) => match),
 			query,
 		).flatMap(({ href }) =>
-			timeActions
-				.filter(({ id }) => id === href)
-				.map(({ id, title, run, opensWindow }) => ({
-					title,
-					href: id,
-					Icon: ClockIcon,
-					run,
-					opensWindow,
-				})),
+			searchActions
+				.filter(({ match }) => match.href === href)
+				.map(({ option }) => option),
 		),
 	};
 	// Show each group only once the groups that can precede it have settled.
@@ -922,7 +907,7 @@ function SearchDialogContent({
 	];
 	// Unscoped remote groups come first, so local matches wait for them
 	// rather than shifting down (and renumbering) when they arrive.
-	const groups: SearchGroup[] = !scopeProjectId
+	const allGroups: SearchGroup[] = !scopeProjectId
 		? isLoadingRoadmap
 			? [recentGroup]
 			: unscopedGroups
@@ -937,6 +922,45 @@ function SearchDialogContent({
 			: isLoadingProjectDestinations
 				? []
 				: [...scopedGroups, roadmapGroup, hiddenGroup, contentGroup];
+	// Ten entries at most: fewer roadmap matches, and Search Roadmap to carry
+	// the query on into that roadmap's AI search.
+	const launcher = useOptionalFabricAgentLauncher();
+	const canAskGenie = Boolean(launcher && query);
+	// A match comes from a roadmap the viewer can read, so it is searchable
+	// there unless its tab is known to be hidden from them.
+	const hiddenRoadmaps = new Set(
+		[
+			...(remote?.recentProjects ?? []),
+			...(remote?.projects ?? []),
+			...(scopeProjectId && project
+				? [
+						{
+							id: scopeProjectId,
+							roadmapVisible: project.roadmapVisible,
+						},
+					]
+				: []),
+		]
+			.filter(({ roadmapVisible }) => !roadmapVisible)
+			.map(({ id }) => id),
+	);
+	const groups = limitRoadmapMatches<SearchOption, SearchGroup>(
+		allGroups,
+		canAskGenie ? 1 : 0,
+		({ roadmapProjectId }) =>
+			roadmapProjectId && !hiddenRoadmaps.has(roadmapProjectId)
+				? {
+						title: t("searchRoadmap"),
+						href: buildRoadmapAiSearchRoute(
+							basePath,
+							roadmapProjectId,
+							query,
+						),
+						Icon: SparklesIcon,
+						subtitle: t("searchRoadmapSubtitle"),
+					}
+				: null,
+	);
 	const resultCount = groups.reduce(
 		(count, { options }) => count + options.length,
 		0,
@@ -1006,8 +1030,6 @@ function SearchDialogContent({
 	const numbered = numberedOptions.map(({ href }) => href);
 	const modifierLabel = useModifierLabel();
 	const modifierKey = isMac ? "Meta" : "Control";
-	const launcher = useOptionalFabricAgentLauncher();
-	const canAskGenie = Boolean(launcher && query);
 	// Hands the typed query, never a result, to Genie with the page's usual
 	// Genie context, and sends it at once.
 	const askGenie = () => {
@@ -1158,72 +1180,27 @@ function SearchDialogContent({
 					{groups.map(({ id, label, options }) =>
 						options.length > 0 ? (
 							<CommandGroup key={id} heading={label}>
-								{options.map(
-									({
-										title,
-										href,
-										Icon,
-										subtitle,
-										snippet,
-										run,
-										opensWindow,
-										keepsOpen,
-									}) => (
-										<CommandItem
-											key={href}
-											value={`${id}:${href}`}
-											onSelect={() =>
-												select(
-													href,
-													run,
-													opensWindow,
-													keepsOpen,
-												)
-											}
-											aria-keyshortcuts={
-												numbered.includes(href)
-													? `${modifierKey}+${numbered.indexOf(href) + 1}`
-													: undefined
-											}
-										>
-											<Icon aria-hidden="true" />
-											<span className="min-w-0">
-												<span className="block truncate">
-													{title}
-												</span>
-												{subtitle && (
-													<span className="block truncate text-xs text-muted-foreground">
-														{subtitle}
-													</span>
-												)}
-												{snippet && (
-													<span className="line-clamp-2 text-xs text-muted-foreground">
-														{snippet}
-													</span>
-												)}
-											</span>
-											{pendingHref === href ? (
-												<Loader2Icon
-													aria-hidden="true"
-													data-testid="search-pending"
-													className="ml-auto text-muted-foreground motion-safe:animate-spin"
-												/>
-											) : numbered.includes(href) ? (
-												<span
-													aria-hidden="true"
-													className="ml-auto shrink-0"
-												>
-													<kbd className="text-xs text-muted-foreground">
-														{modifierLabel}
-														{numbered.indexOf(
-															href,
-														) + 1}
-													</kbd>
-												</span>
-											) : null}
-										</CommandItem>
-									),
-								)}
+								{options.map((option) => (
+									<SearchResultRow
+										key={option.href}
+										groupId={id}
+										option={option}
+										shortcut={
+											numbered.indexOf(option.href) + 1
+										}
+										modifierKey={modifierKey}
+										modifierLabel={modifierLabel}
+										pending={pendingHref === option.href}
+										onSelect={() =>
+											select(
+												option.href,
+												option.run,
+												option.opensWindow,
+												option.keepsOpen,
+											)
+										}
+									/>
+								))}
 							</CommandGroup>
 						) : null,
 					)}

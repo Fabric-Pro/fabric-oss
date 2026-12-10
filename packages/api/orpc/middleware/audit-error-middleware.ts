@@ -517,6 +517,11 @@ const REDACTED_SECRET_FIELDS: ReadonlyMap<string, readonly string[]> = new Map([
 	["mcp.atlassianCloud.callback", ["code"]],
 	// A server's execution secret or Loop token: no size or hash either.
 	["codingRuns.remoteServers.connect", ["secret", "token"]],
+	// A Teams join URL is a meeting capability URL, and `meetingUrl` is not
+	// on the sensitive-key denylist. Parlume's audience check and invitation
+	// are refused routinely (a meeting it cannot confirm, a live session).
+	["projects.parlume.audience", ["meetingUrl"]],
+	["projects.parlume.start", ["meetingUrl"]],
 ]);
 
 /**

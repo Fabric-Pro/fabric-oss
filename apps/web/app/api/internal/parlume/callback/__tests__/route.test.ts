@@ -22,6 +22,10 @@ const mocks = vi.hoisted(() => ({
 	recordSpeakerMark: vi.fn(),
 	channelMeeting: vi.fn(),
 	departureNotice: vi.fn(),
+	unconfirmedNotice: vi.fn(),
+	standingKey: vi.fn(),
+	recordException: vi.fn(),
+	clearException: vi.fn(),
 	leave: vi.fn(),
 	log: vi.fn(),
 	notifyJoinFailure: vi.fn(),
@@ -70,6 +74,16 @@ vi.mock("@repo/api/modules/projects/lib/parlume-speaker-marks", () => ({
 vi.mock("@repo/api/modules/projects/lib/parlume-attendee-standing", () => ({
 	parlumeDepartureNotice: (...args: unknown[]) =>
 		mocks.departureNotice(...args),
+	parlumeStandingKey: (...args: unknown[]) => mocks.standingKey(...args),
+	recordParlumeStandingException: (...args: unknown[]) =>
+		mocks.recordException(...args),
+	clearParlumeStandingException: (...args: unknown[]) =>
+		mocks.clearException(...args),
+}));
+
+vi.mock("@repo/api/modules/projects/lib/parlume-allowance", () => ({
+	parlumeUnconfirmedAttendeeNotice: (...args: unknown[]) =>
+		mocks.unconfirmedNotice(...args),
 }));
 
 vi.mock("@repo/api/modules/projects/lib/parlume-leave", () => ({
@@ -1473,8 +1487,25 @@ describe("Parlume participant joins and leaves", () => {
 		mocks.findFirst.mockResolvedValue(live);
 		mocks.sendGuests.mockResolvedValue(undefined);
 		mocks.confirmAttendee.mockResolvedValue(null);
+		// The key format the standing module issues.
+		mocks.standingKey.mockImplementation(
+			(standing: {
+				kind: string;
+				userId?: string;
+				invitationId?: string;
+				allowanceId?: string;
+			}) =>
+				standing.kind === "reader"
+					? standing.userId
+					: `${standing.kind}:${standing.invitationId ?? standing.allowanceId}`,
+		);
+		mocks.recordException.mockResolvedValue(undefined);
+		mocks.clearException.mockResolvedValue(undefined);
 		mocks.channelMeeting.mockReturnValue(false);
 		mocks.departureNotice.mockReturnValue("I'm leaving: example.");
+		mocks.unconfirmedNotice.mockResolvedValue(
+			"I'm leaving: example. [Allow Visitor (Guest)](https://fabric.example/allow)",
+		);
 		mocks.leave.mockResolvedValue({ kind: "left" });
 	});
 
@@ -1517,20 +1548,29 @@ describe("Parlume participant joins and leaves", () => {
 		expect(mocks.sendGuests.mock.invocationCallOrder[0]).toBeLessThan(
 			mocks.confirmAttendee.mock.invocationCallOrder[0] ?? 0,
 		);
-		expect(mocks.departureNotice).toHaveBeenCalledWith({
-			kind: "attendee",
-			name: "Visitor (Guest)",
+		// The notice carries a link to allow this participant, made for this
+		// session and this exact participant.
+		expect(mocks.unconfirmedNotice).toHaveBeenCalledWith({
+			session: live,
+			participant: {
+				id: "8:teamsvisitor:guest-1",
+				userId: null,
+				name: "Visitor (Guest)",
+			},
 		});
+		expect(mocks.departureNotice).not.toHaveBeenCalled();
+		// Not tied to the stream read: the stream that verifies as the bot is
+		// admitted must not void the leave.
 		expect(mocks.leave).toHaveBeenCalledWith({
 			session: {
 				id: "session-1",
 				providerBotId: "bot-1",
-				streamGeneration: 2,
+				streamGeneration: null,
 			},
 			reason: "ATTENDEE_NOT_AUTHORIZED",
 			lastError: null,
 			captureStopped: true,
-			notice: "I'm leaving: example.",
+			notice: "I'm leaving: example. [Allow Visitor (Guest)](https://fabric.example/allow)",
 		});
 		expect(mocks.sendGuests.mock.invocationCallOrder[1]).toBeLessThan(
 			mocks.leave.mock.invocationCallOrder[0] ?? 0,
@@ -1566,7 +1606,10 @@ describe("Parlume participant joins and leaves", () => {
 	});
 
 	it("tells the bridge a confirmed project reader joined, by their Fabric account, and stays", async () => {
-		mocks.confirmAttendee.mockResolvedValue("user-2");
+		mocks.confirmAttendee.mockResolvedValue({
+			kind: "reader",
+			userId: "user-2",
+		});
 
 		const response = await POST(participantEvent("join", member));
 
@@ -1597,11 +1640,164 @@ describe("Parlume participant joins and leaves", () => {
 			participantId: member.participant_uuid,
 			mark: "member",
 		});
+		expect(mocks.recordException).not.toHaveBeenCalled();
+	});
+
+	it("places a participant qualified by a pending invitation under the invitation's key, marks them a guest, and does not make them a verified attendee", async () => {
+		mocks.confirmAttendee.mockResolvedValue({
+			kind: "invitation",
+			invitationId: "invitation-1",
+			userId: null,
+		});
+
+		const response = await POST(participantEvent("join", member));
+
+		expect(response.status).toBe(200);
+		expect(mocks.confirmAttendee).toHaveBeenCalledWith({
+			session: live,
+			participant: {
+				id: member.participant_uuid,
+				userId: null,
+				name: "Dev One",
+			},
+		});
+		// No extra permission: never in attendeeUserIds, so no transcript,
+		// lookup or confidential discussion.
+		expect(mocks.recordAttendee).not.toHaveBeenCalled();
+		expect(mocks.recordException).toHaveBeenCalledWith({
+			sessionId: "session-1",
+			participantId: member.participant_uuid,
+			key: "invitation:invitation-1",
+			name: "Dev One",
+		});
+		expect(mocks.recordException.mock.invocationCallOrder[0]).toBeLessThan(
+			mocks.sendGuests.mock.invocationCallOrder[1] ?? 0,
+		);
+		expect(mocks.recordSpeakerMark).toHaveBeenCalledWith({
+			sessionId: "session-1",
+			participantId: member.participant_uuid,
+			mark: "guest",
+		});
+		expect(relays()[1]).toEqual({
+			updates: [],
+			placing: [
+				{
+					id: member.participant_uuid,
+					pending: false,
+					userId: "invitation:invitation-1",
+					at: seen,
+				},
+			],
+		});
+		expect(mocks.leave).not.toHaveBeenCalled();
+	});
+
+	it("places an external guest an editor allowed for this session, marks them a guest, and stays", async () => {
+		mocks.confirmAttendee.mockResolvedValue({
+			kind: "allowance",
+			allowanceId: "allowance-1",
+		});
+
+		await POST(participantEvent("join"));
+
+		expect(mocks.recordAttendee).not.toHaveBeenCalled();
+		expect(mocks.recordException).toHaveBeenCalledWith({
+			sessionId: "session-1",
+			participantId: "8:teamsvisitor:guest-1",
+			key: "allowance:allowance-1",
+			name: "Visitor (Guest)",
+		});
+		expect(mocks.recordSpeakerMark).toHaveBeenCalledWith({
+			sessionId: "session-1",
+			participantId: "8:teamsvisitor:guest-1",
+			mark: "guest",
+		});
+		expect(relays()[1]).toEqual({
+			updates: [],
+			placing: [
+				{
+					id: "8:teamsvisitor:guest-1",
+					pending: false,
+					userId: "allowance:allowance-1",
+					at: seen,
+				},
+			],
+		});
+		expect(mocks.departureNotice).not.toHaveBeenCalled();
+		expect(mocks.unconfirmedNotice).not.toHaveBeenCalled();
+		expect(mocks.leave).not.toHaveBeenCalled();
+	});
+
+	it("after a rejoin, places the one of two refused participants who was allowed under the allowance, and still refuses the other", async () => {
+		const otherGuest = {
+			participant_name: "Second Visitor (Guest)",
+			participant_uuid: "8:teamsvisitor:guest-2",
+		};
+		mocks.confirmAttendee.mockImplementation(
+			async ({ participant }: { participant: { id: string } }) =>
+				participant.id === "8:teamsvisitor:guest-1"
+					? { kind: "allowance", allowanceId: "allowance-1" }
+					: null,
+		);
+
+		await POST(participantEvent("join"));
+		await POST(participantEvent("join", otherGuest));
+
+		expect(mocks.recordException).toHaveBeenCalledTimes(1);
+		expect(mocks.recordException).toHaveBeenCalledWith({
+			sessionId: "session-1",
+			participantId: "8:teamsvisitor:guest-1",
+			key: "allowance:allowance-1",
+			name: "Visitor (Guest)",
+		});
+		expect(relays()[1]).toEqual({
+			updates: [],
+			placing: [
+				{
+					id: "8:teamsvisitor:guest-1",
+					pending: false,
+					userId: "allowance:allowance-1",
+					at: seen,
+				},
+			],
+		});
+		expect(relays()[3]).toEqual({
+			updates: [{ id: "8:teamsvisitor:guest-2", joined: true }],
+			placing: [
+				{ id: "8:teamsvisitor:guest-2", pending: false, at: seen },
+			],
+		});
+		expect(mocks.unconfirmedNotice).toHaveBeenCalledTimes(1);
+		expect(mocks.unconfirmedNotice).toHaveBeenCalledWith({
+			session: live,
+			participant: {
+				id: "8:teamsvisitor:guest-2",
+				userId: null,
+				name: "Second Visitor (Guest)",
+			},
+		});
+		expect(mocks.leave).toHaveBeenCalledTimes(1);
+		expect(mocks.leave).toHaveBeenCalledWith(
+			expect.objectContaining({ reason: "ATTENDEE_NOT_AUTHORIZED" }),
+		);
+	});
+
+	it("records no exception for someone it refuses", async () => {
+		await POST(participantEvent("join", member));
+
+		expect(mocks.recordException).not.toHaveBeenCalled();
+		expect(mocks.recordAttendee).not.toHaveBeenCalled();
+		expect(mocks.leave).toHaveBeenCalled();
 	});
 
 	it("tells the bridge someone left, without checking them or recording a join", async () => {
 		await POST(participantEvent("leave"));
 
+		expect(mocks.clearException).toHaveBeenCalledWith({
+			sessionId: "session-1",
+			participantId: "8:teamsvisitor:guest-1",
+		});
+		expect(mocks.recordException).not.toHaveBeenCalled();
 		expect(mocks.confirmAttendee).not.toHaveBeenCalled();
 		expect(mocks.updateMany).not.toHaveBeenCalled();
 		expect(mocks.recordSpeakerMark).not.toHaveBeenCalled();
@@ -1645,8 +1841,13 @@ describe("Parlume participant joins and leaves", () => {
 			},
 		]);
 		expect(mocks.departureNotice).toHaveBeenCalledWith({ kind: "channel" });
+		// A channel's chat is read outside the meeting: no link to allow anyone.
+		expect(mocks.unconfirmedNotice).not.toHaveBeenCalled();
 		expect(mocks.leave).toHaveBeenCalledWith(
-			expect.objectContaining({ reason: "ATTENDEE_NOT_AUTHORIZED" }),
+			expect.objectContaining({
+				reason: "ATTENDEE_NOT_AUTHORIZED",
+				notice: "I'm leaving: example.",
+			}),
 		);
 	});
 
@@ -1657,6 +1858,7 @@ describe("Parlume participant joins and leaves", () => {
 
 		expect(mocks.sendGuests).toHaveBeenCalled();
 		expect(mocks.leave).not.toHaveBeenCalled();
+		expect(mocks.unconfirmedNotice).not.toHaveBeenCalled();
 	});
 
 	it("asks Attendee to redeliver, without a lookup, when the bridge cannot be silenced first", async () => {

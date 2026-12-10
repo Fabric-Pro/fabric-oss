@@ -1,0 +1,526 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`Fizzy #2188 overview refresh engine: prompt assembly > emits section schemas that match the committed snapshot 1`] = `
+{
+  "featureSnapshot": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "additions": {
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "classification": {
+              "enum": [
+                "AS_IS",
+                "TO_BE",
+              ],
+              "type": "string",
+            },
+            "confidence": {
+              "description": "0 to 1.",
+              "type": "number",
+            },
+            "label": {
+              "type": "string",
+            },
+            "rationale": {
+              "type": "string",
+            },
+            "sources": {
+              "description": "Ids of the sources this rests on, e.g. S3. Never invent one.",
+              "items": {
+                "type": "string",
+              },
+              "type": "array",
+            },
+          },
+          "required": [
+            "label",
+            "classification",
+            "rationale",
+            "confidence",
+            "sources",
+          ],
+          "type": "object",
+        },
+        "type": "array",
+      },
+      "verdicts": {
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "classification": {
+              "enum": [
+                "UNCHANGED",
+                "AS_IS",
+                "TO_BE",
+              ],
+              "type": "string",
+            },
+            "confidence": {
+              "description": "0 to 1.",
+              "type": "number",
+            },
+            "conflict": {
+              "enum": [
+                "NONE",
+                "TEXT",
+                "CLASSIFICATION",
+              ],
+              "type": "string",
+            },
+            "item": {
+              "description": "The existing item's id, e.g. I2.",
+              "type": "string",
+            },
+            "labels": {
+              "description": "UPDATE: the new label(s). A TEXT flag: the suggested label. Otherwise empty.",
+              "items": {
+                "type": "string",
+              },
+              "type": "array",
+            },
+            "rationale": {
+              "type": "string",
+            },
+            "sources": {
+              "description": "Ids of the sources this rests on, e.g. S3. Never invent one.",
+              "items": {
+                "type": "string",
+              },
+              "type": "array",
+            },
+            "verdict": {
+              "enum": [
+                "NO_CHANGE",
+                "UPDATE",
+                "FLAG_STALE",
+                "FLAG_CONFLICTING",
+              ],
+              "type": "string",
+            },
+          },
+          "required": [
+            "item",
+            "verdict",
+            "conflict",
+            "labels",
+            "classification",
+            "rationale",
+            "confidence",
+            "sources",
+          ],
+          "type": "object",
+        },
+        "type": "array",
+      },
+    },
+    "required": [
+      "verdicts",
+      "additions",
+    ],
+    "type": "object",
+  },
+  "goals": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "additions": {
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "classification": {
+              "enum": [
+                "AS_IS",
+                "TO_BE",
+              ],
+              "type": "string",
+            },
+            "confidence": {
+              "description": "0 to 1.",
+              "type": "number",
+            },
+            "horizon": {
+              "enum": [
+                "CURRENT",
+                "SHORT_TERM",
+                "LONG_TERM",
+                "MILESTONE",
+                "UNSPECIFIED",
+              ],
+              "type": "string",
+            },
+            "label": {
+              "type": "string",
+            },
+            "rationale": {
+              "type": "string",
+            },
+            "sources": {
+              "description": "Ids of the sources this rests on, e.g. S3. Never invent one.",
+              "items": {
+                "type": "string",
+              },
+              "type": "array",
+            },
+          },
+          "required": [
+            "label",
+            "classification",
+            "horizon",
+            "rationale",
+            "confidence",
+            "sources",
+          ],
+          "type": "object",
+        },
+        "type": "array",
+      },
+      "verdicts": {
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "classification": {
+              "enum": [
+                "UNCHANGED",
+                "AS_IS",
+                "TO_BE",
+              ],
+              "type": "string",
+            },
+            "confidence": {
+              "description": "0 to 1.",
+              "type": "number",
+            },
+            "conflict": {
+              "enum": [
+                "NONE",
+                "TEXT",
+                "CLASSIFICATION",
+                "HORIZON",
+              ],
+              "type": "string",
+            },
+            "horizon": {
+              "enum": [
+                "UNCHANGED",
+                "CURRENT",
+                "SHORT_TERM",
+                "LONG_TERM",
+                "MILESTONE",
+                "UNSPECIFIED",
+              ],
+              "type": "string",
+            },
+            "item": {
+              "description": "The existing item's id, e.g. I2.",
+              "type": "string",
+            },
+            "labels": {
+              "description": "UPDATE: the new label(s). A TEXT flag: the suggested label. Otherwise empty.",
+              "items": {
+                "type": "string",
+              },
+              "type": "array",
+            },
+            "rationale": {
+              "type": "string",
+            },
+            "sources": {
+              "description": "Ids of the sources this rests on, e.g. S3. Never invent one.",
+              "items": {
+                "type": "string",
+              },
+              "type": "array",
+            },
+            "verdict": {
+              "enum": [
+                "NO_CHANGE",
+                "UPDATE",
+                "FLAG_STALE",
+                "FLAG_CONFLICTING",
+              ],
+              "type": "string",
+            },
+          },
+          "required": [
+            "item",
+            "verdict",
+            "conflict",
+            "labels",
+            "classification",
+            "horizon",
+            "rationale",
+            "confidence",
+            "sources",
+          ],
+          "type": "object",
+        },
+        "type": "array",
+      },
+    },
+    "required": [
+      "verdicts",
+      "additions",
+    ],
+    "type": "object",
+  },
+  "projectTypes": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "additions": {
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "classification": {
+              "enum": [
+                "AS_IS",
+                "TO_BE",
+              ],
+              "type": "string",
+            },
+            "confidence": {
+              "description": "0 to 1.",
+              "type": "number",
+            },
+            "label": {
+              "enum": [
+                "web",
+                "mobile",
+                "api",
+                "saas",
+                "ecommerce",
+                "other",
+              ],
+              "type": "string",
+            },
+            "rationale": {
+              "type": "string",
+            },
+            "sources": {
+              "description": "Ids of the sources this rests on, e.g. S3. Never invent one.",
+              "items": {
+                "type": "string",
+              },
+              "type": "array",
+            },
+          },
+          "required": [
+            "label",
+            "classification",
+            "rationale",
+            "confidence",
+            "sources",
+          ],
+          "type": "object",
+        },
+        "type": "array",
+      },
+      "verdicts": {
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "classification": {
+              "enum": [
+                "UNCHANGED",
+                "AS_IS",
+                "TO_BE",
+              ],
+              "type": "string",
+            },
+            "confidence": {
+              "description": "0 to 1.",
+              "type": "number",
+            },
+            "conflict": {
+              "enum": [
+                "NONE",
+                "TEXT",
+                "CLASSIFICATION",
+              ],
+              "type": "string",
+            },
+            "item": {
+              "description": "The existing item's id, e.g. I2.",
+              "type": "string",
+            },
+            "labels": {
+              "description": "UPDATE: the new label(s). A TEXT flag: the suggested label. Otherwise empty.",
+              "items": {
+                "enum": [
+                  "web",
+                  "mobile",
+                  "api",
+                  "saas",
+                  "ecommerce",
+                  "other",
+                ],
+                "type": "string",
+              },
+              "type": "array",
+            },
+            "rationale": {
+              "type": "string",
+            },
+            "sources": {
+              "description": "Ids of the sources this rests on, e.g. S3. Never invent one.",
+              "items": {
+                "type": "string",
+              },
+              "type": "array",
+            },
+            "verdict": {
+              "enum": [
+                "NO_CHANGE",
+                "UPDATE",
+                "FLAG_STALE",
+                "FLAG_CONFLICTING",
+              ],
+              "type": "string",
+            },
+          },
+          "required": [
+            "item",
+            "verdict",
+            "conflict",
+            "labels",
+            "classification",
+            "rationale",
+            "confidence",
+            "sources",
+          ],
+          "type": "object",
+        },
+        "type": "array",
+      },
+    },
+    "required": [
+      "verdicts",
+      "additions",
+    ],
+    "type": "object",
+  },
+  "techStack": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "additions": {
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "classification": {
+              "enum": [
+                "AS_IS",
+                "TO_BE",
+              ],
+              "type": "string",
+            },
+            "confidence": {
+              "description": "0 to 1.",
+              "type": "number",
+            },
+            "label": {
+              "type": "string",
+            },
+            "rationale": {
+              "type": "string",
+            },
+            "sources": {
+              "description": "Ids of the sources this rests on, e.g. S3. Never invent one.",
+              "items": {
+                "type": "string",
+              },
+              "type": "array",
+            },
+          },
+          "required": [
+            "label",
+            "classification",
+            "rationale",
+            "confidence",
+            "sources",
+          ],
+          "type": "object",
+        },
+        "type": "array",
+      },
+      "verdicts": {
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "classification": {
+              "enum": [
+                "UNCHANGED",
+                "AS_IS",
+                "TO_BE",
+              ],
+              "type": "string",
+            },
+            "confidence": {
+              "description": "0 to 1.",
+              "type": "number",
+            },
+            "conflict": {
+              "enum": [
+                "NONE",
+                "TEXT",
+                "CLASSIFICATION",
+              ],
+              "type": "string",
+            },
+            "item": {
+              "description": "The existing item's id, e.g. I2.",
+              "type": "string",
+            },
+            "labels": {
+              "description": "UPDATE: the new label(s). A TEXT flag: the suggested label. Otherwise empty.",
+              "items": {
+                "type": "string",
+              },
+              "type": "array",
+            },
+            "rationale": {
+              "type": "string",
+            },
+            "sources": {
+              "description": "Ids of the sources this rests on, e.g. S3. Never invent one.",
+              "items": {
+                "type": "string",
+              },
+              "type": "array",
+            },
+            "verdict": {
+              "enum": [
+                "NO_CHANGE",
+                "UPDATE",
+                "FLAG_STALE",
+                "FLAG_CONFLICTING",
+              ],
+              "type": "string",
+            },
+          },
+          "required": [
+            "item",
+            "verdict",
+            "conflict",
+            "labels",
+            "classification",
+            "rationale",
+            "confidence",
+            "sources",
+          ],
+          "type": "object",
+        },
+        "type": "array",
+      },
+    },
+    "required": [
+      "verdicts",
+      "additions",
+    ],
+    "type": "object",
+  },
+}
+`;

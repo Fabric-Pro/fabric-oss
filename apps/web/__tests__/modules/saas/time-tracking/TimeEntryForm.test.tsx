@@ -619,3 +619,113 @@ describe("TimeEntryForm note", () => {
 		expect(screen.queryByRole("group", { name: "recentNotes" })).toBeNull();
 	});
 });
+
+describe("TimeEntryForm multiline note", () => {
+	// jsdom does no layout, so scrollHeight is always 0. Model a browser: one
+	// 20px line per line of text once the height is reset to "auto".
+	const LINE_HEIGHT = 20;
+	beforeEach(() => {
+		Object.defineProperty(HTMLTextAreaElement.prototype, "scrollHeight", {
+			configurable: true,
+			get(this: HTMLTextAreaElement) {
+				return this.value.split("\n").length * LINE_HEIGHT;
+			},
+		});
+	});
+
+	function savedEntry() {
+		mockCreate.mockResolvedValue({
+			status: "saved",
+			entry: { ...existing, id: "entry-2" },
+			warnings: [],
+		});
+	}
+
+	it.each([
+		["Enter", "{Enter}"],
+		["Ctrl+Enter", "{Control>}{Enter}{/Control}"],
+		["Cmd+Enter", "{Meta>}{Enter}{/Meta}"],
+	])("adds a line on %s and grows, without saving", async (_name, keys) => {
+		savedEntry();
+		renderForm();
+		await userEvent.type(screen.getByLabelText("duration"), "1h");
+
+		const note = screen.getByLabelText("note");
+		expect(note.tagName).toBe("TEXTAREA");
+		await userEvent.type(note, `First${keys}Second`);
+
+		expect(note).toHaveValue("First\nSecond");
+		expect(note.style.height).toBe(`${2 * LINE_HEIGHT}px`);
+		expect(mockCreate).not.toHaveBeenCalled();
+	});
+
+	it("keeps pasted lines and grows to show them", async () => {
+		renderForm();
+		const note = screen.getByLabelText("note");
+
+		await userEvent.click(note);
+		await userEvent.paste("Standup\nReview\nDeploy");
+
+		expect(note).toHaveValue("Standup\nReview\nDeploy");
+		expect(note.style.height).toBe(`${3 * LINE_HEIGHT}px`);
+	});
+
+	it("saves typed and pasted lines as one note on one entry with Add", async () => {
+		savedEntry();
+		renderForm();
+		await userEvent.type(screen.getByLabelText("duration"), "1h");
+		const note = screen.getByLabelText("note");
+		await userEvent.type(note, "Typed{Enter}");
+		await userEvent.paste("Pasted\nlines");
+
+		await userEvent.click(screen.getByRole("button", { name: "add" }));
+
+		await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1));
+		expect(mockCreate.mock.calls[0][0]).toMatchObject({
+			durationMinutes: 60,
+			description: "Typed\nPasted\nlines",
+		});
+	});
+
+	it("still checks the entry before saving a multiline note with Add", async () => {
+		renderForm();
+		await userEvent.type(screen.getByLabelText("note"), "One{Enter}Two");
+
+		await userEvent.click(screen.getByRole("button", { name: "add" }));
+
+		expect(screen.getByRole("alert")).toHaveTextContent(
+			"problems.duration",
+		);
+		expect(mockCreate).not.toHaveBeenCalled();
+	});
+
+	it("still saves on Enter in the duration field", async () => {
+		savedEntry();
+		renderForm();
+		await userEvent.type(screen.getByLabelText("note"), "One{Enter}Two");
+
+		await userEvent.type(screen.getByLabelText("duration"), "30m{Enter}");
+
+		await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1));
+		expect(mockCreate.mock.calls[0][0]).toMatchObject({
+			durationMinutes: 30,
+			description: "One\nTwo",
+		});
+	});
+
+	it("asks the existing question before saving a multiline note", async () => {
+		mockCreate.mockResolvedValue({
+			status: "needs_confirmation",
+			warnings: [{ code: "LIKELY_DUPLICATE", entryIds: ["entry-1"] }],
+		});
+		renderForm();
+		await userEvent.type(screen.getByLabelText("note"), "One{Enter}Two");
+
+		await userEvent.type(screen.getByLabelText("duration"), "90m{Enter}");
+
+		expect(
+			await screen.findByRole("button", { name: "duplicateConfirm" }),
+		).toBeVisible();
+		expect(mockCreate).toHaveBeenCalledTimes(1);
+	});
+});

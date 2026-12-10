@@ -7,6 +7,8 @@ const mocks = vi.hoisted(() => ({
 	graph: vi.fn(),
 	userFindFirst: vi.fn(),
 	mayRead: vi.fn(),
+	pendingInvitation: vi.fn(),
+	allowanceFindFirst: vi.fn(),
 	log: vi.fn(),
 }));
 
@@ -14,6 +16,10 @@ vi.mock("@repo/database", () => ({
 	db: {
 		user: {
 			findFirst: (...args: unknown[]) => mocks.userFindFirst(...args),
+		},
+		parlumeAttendeeAllowance: {
+			findFirst: (...args: unknown[]) =>
+				mocks.allowanceFindFirst(...args),
 		},
 		workflowIntegration: {
 			findUnique: (...args: unknown[]) => mocks.connection(...args),
@@ -42,7 +48,13 @@ vi.mock("@repo/integrations/microsoft", async () => ({
 }));
 
 vi.mock("../parlume-attendee-standing", () => ({
+	activeParlumeAllowanceWhere: (now: Date) => ({
+		grantedAt: { not: null },
+		expiresAt: { gt: now },
+	}),
 	mayReadParlumeProject: (...args: unknown[]) => mocks.mayRead(...args),
+	findPendingParlumeInvitation: (...args: unknown[]) =>
+		mocks.pendingInvitation(...args),
 }));
 
 vi.mock("../parlume-log", () => ({
@@ -54,6 +66,7 @@ const { confirmParlumeAttendee, isParlumeChannelMeeting } = await import(
 );
 
 const session = {
+	id: "session-1",
 	projectId: "project-1",
 	organizationId: "org-1",
 	userId: "inviter-1",
@@ -76,13 +89,15 @@ beforeEach(() => {
 	mocks.graph.mockResolvedValue({ emails: ["dev@example.com"] });
 	mocks.userFindFirst.mockResolvedValue({ id: "user-2" });
 	mocks.mayRead.mockResolvedValue(true);
+	mocks.pendingInvitation.mockResolvedValue(null);
+	mocks.allowanceFindFirst.mockResolvedValue(null);
 });
 
 describe("confirmParlumeAttendee", () => {
 	it("confirms a signed-in participant through the inviter's Teams connection and project read", async () => {
 		await expect(
 			confirmParlumeAttendee({ session, participant: signedIn }),
-		).resolves.toBe("user-2");
+		).resolves.toEqual({ kind: "reader", userId: "user-2" });
 		expect(mocks.integration).toHaveBeenCalledWith(
 			"MICROSOFT_GRAPH",
 			"inviter-1",
@@ -147,7 +162,7 @@ describe("confirmParlumeAttendee", () => {
 					name: "Dev One",
 				},
 			}),
-		).resolves.toBe("inviter-1");
+		).resolves.toEqual({ kind: "reader", userId: "inviter-1" });
 		expect(mocks.ownIntegration).toHaveBeenCalledWith(
 			"MICROSOFT_GRAPH",
 			"inviter-1",
@@ -169,7 +184,7 @@ describe("confirmParlumeAttendee", () => {
 
 		await expect(
 			confirmParlumeAttendee({ session, participant: signedIn }),
-		).resolves.toBe("user-2");
+		).resolves.toEqual({ kind: "reader", userId: "user-2" });
 		expect(mocks.connection).not.toHaveBeenCalled();
 		expect(mocks.graph).toHaveBeenCalled();
 	});
@@ -199,7 +214,166 @@ describe("confirmParlumeAttendee", () => {
 		await expect(
 			confirmParlumeAttendee({ session, participant }),
 		).resolves.toBeNull();
+		expect(mocks.allowanceFindFirst).toHaveBeenCalledWith({
+			where: {
+				sessionId: "session-1",
+				participantId: participant.id,
+				grantedAt: { not: null },
+				expiresAt: { gt: expect.any(Date) },
+			},
+			select: { id: true },
+		});
 		expect(mocks.graph).not.toHaveBeenCalled();
+		expect(mocks.pendingInvitation).not.toHaveBeenCalled();
+	});
+
+	it("admits an external guest through an allowance for this exact participant in this session, before any guest refusal", async () => {
+		mocks.allowanceFindFirst.mockResolvedValue({ id: "allowance-1" });
+		const visitor = {
+			id: "8:teamsvisitor:guest-1",
+			userId: null,
+			name: "Visitor (Guest)",
+		};
+
+		await expect(
+			confirmParlumeAttendee({ session, participant: visitor }),
+		).resolves.toEqual({ kind: "allowance", allowanceId: "allowance-1" });
+		expect(mocks.allowanceFindFirst).toHaveBeenCalledWith({
+			where: {
+				sessionId: "session-1",
+				participantId: "8:teamsvisitor:guest-1",
+				grantedAt: { not: null },
+				expiresAt: { gt: expect.any(Date) },
+			},
+			select: { id: true },
+		});
+		expect(mocks.graph).not.toHaveBeenCalled();
+		expect(mocks.mayRead).not.toHaveBeenCalled();
+	});
+
+	it("does not carry an allowance from another session: it looks up only this session's", async () => {
+		await confirmParlumeAttendee({
+			session: { ...session, id: "session-2" },
+			participant: signedIn,
+		});
+
+		expect(mocks.allowanceFindFirst).toHaveBeenCalledWith(
+			expect.objectContaining({
+				where: expect.objectContaining({
+					sessionId: "session-2",
+					participantId: signedIn.id,
+				}),
+			}),
+		);
+	});
+
+	it("after a rejoin, admits only the one of two refused participants who was allowed", async () => {
+		const allowed = {
+			id: "8:teamsvisitor:guest-1",
+			userId: null,
+			name: "Visitor One (Guest)",
+		};
+		const stillRefused = {
+			id: "8:teamsvisitor:guest-2",
+			userId: null,
+			name: "Visitor Two (Guest)",
+		};
+		mocks.allowanceFindFirst.mockImplementation(
+			async ({
+				where,
+			}: {
+				where: { sessionId: string; participantId: string };
+			}) =>
+				where.sessionId === "session-2" &&
+				where.participantId === allowed.id
+					? { id: "allowance-1" }
+					: null,
+		);
+		const rejoined = { ...session, id: "session-2" };
+
+		await expect(
+			confirmParlumeAttendee({ session: rejoined, participant: allowed }),
+		).resolves.toEqual({ kind: "allowance", allowanceId: "allowance-1" });
+		await expect(
+			confirmParlumeAttendee({
+				session: rejoined,
+				participant: stillRefused,
+			}),
+		).resolves.toBeNull();
+		expect(mocks.graph).not.toHaveBeenCalled();
+	});
+
+	it("qualifies a participant with no Fabric account through a pending invitation to this project, without acceptance", async () => {
+		mocks.userFindFirst.mockResolvedValue(null);
+		mocks.pendingInvitation.mockResolvedValue("invitation-1");
+
+		await expect(
+			confirmParlumeAttendee({ session, participant: signedIn }),
+		).resolves.toEqual({
+			kind: "invitation",
+			invitationId: "invitation-1",
+			userId: null,
+		});
+		expect(mocks.pendingInvitation).toHaveBeenCalledWith({
+			projectId: "project-1",
+			emails: ["dev@example.com"],
+		});
+		expect(mocks.mayRead).not.toHaveBeenCalled();
+	});
+
+	it("qualifies a Fabric user without project read through a pending invitation to this project", async () => {
+		mocks.mayRead.mockResolvedValue(false);
+		mocks.pendingInvitation.mockResolvedValue("invitation-1");
+
+		await expect(
+			confirmParlumeAttendee({ session, participant: signedIn }),
+		).resolves.toEqual({
+			kind: "invitation",
+			invitationId: "invitation-1",
+			// Kept so the access this account gains outlasts the invitation.
+			userId: "user-2",
+		});
+		expect(mocks.mayRead).toHaveBeenCalledWith({
+			userId: "user-2",
+			projectId: "project-1",
+		});
+	});
+
+	it("matches an invitation only by the addresses Microsoft holds for that participant's own object id", async () => {
+		mocks.userFindFirst.mockResolvedValue(null);
+		mocks.graph.mockResolvedValue({ emails: ["dev.one@example.com"] });
+
+		await confirmParlumeAttendee({
+			session,
+			participant: {
+				id: `8:orgid:${objectId}`,
+				userId: null,
+				name: "Dev Two dev.two@example.com",
+			},
+		});
+
+		expect(mocks.graph).toHaveBeenCalledWith(
+			"parlume_channel",
+			{ kind: "user", userId: objectId },
+			"inviter-1",
+			"org-1",
+			"integration-1",
+		);
+		// Never the display name, nor another person's address.
+		expect(mocks.pendingInvitation).toHaveBeenCalledTimes(1);
+		expect(mocks.pendingInvitation).toHaveBeenCalledWith({
+			projectId: "project-1",
+			emails: ["dev.one@example.com"],
+		});
+	});
+
+	it("does not look for an invitation once the participant reads the project", async () => {
+		mocks.pendingInvitation.mockResolvedValue("invitation-1");
+
+		await expect(
+			confirmParlumeAttendee({ session, participant: signedIn }),
+		).resolves.toEqual({ kind: "reader", userId: "user-2" });
+		expect(mocks.pendingInvitation).not.toHaveBeenCalled();
 	});
 
 	it("refuses when the inviter has no Teams connection", async () => {
@@ -211,7 +385,7 @@ describe("confirmParlumeAttendee", () => {
 		expect(mocks.graph).not.toHaveBeenCalled();
 	});
 
-	it("refuses someone who is no Fabric user with a verified address", async () => {
+	it("refuses someone who is no Fabric user with a verified address and holds no pending invitation", async () => {
 		mocks.userFindFirst.mockResolvedValue(null);
 
 		await expect(

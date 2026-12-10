@@ -10,7 +10,7 @@ const mocks = vi.hoisted(() => ({
 	turnUpdate: vi.fn(),
 	workflowStart: vi.fn(),
 	mintGrant: vi.fn(),
-	attendeeWithoutRead: vi.fn(),
+	attendeeWithoutStanding: vi.fn(),
 	departureNotice: vi.fn(),
 	leave: vi.fn(),
 	audience: vi.fn(),
@@ -26,7 +26,7 @@ vi.mock("@repo/api/modules/projects/lib/parlume-confidential", () => ({
 }));
 
 vi.mock("@repo/api/modules/projects/lib/parlume-attendee-standing", () => ({
-	findParlumeAttendeeWithoutRead: mocks.attendeeWithoutRead,
+	findParlumeAttendeeWithoutStanding: mocks.attendeeWithoutStanding,
 	parlumeDepartureNotice: mocks.departureNotice,
 }));
 
@@ -108,7 +108,7 @@ beforeEach(() => {
 		externalInvitees: false,
 		guestJoinedAt: null,
 	});
-	mocks.attendeeWithoutRead.mockResolvedValue(null);
+	mocks.attendeeWithoutStanding.mockResolvedValue(null);
 	mocks.sessionUpdateMany.mockResolvedValue({ count: 1 });
 	mocks.workflowStart.mockResolvedValue(undefined);
 	mocks.mintGrant.mockReturnValue("grant-for-this-turn");
@@ -304,17 +304,27 @@ describe("Parlume acting grant", () => {
 		).toEqual([true, true]);
 	});
 
-	it("checks every confirmed attendee again before the turn starts", async () => {
+	it("checks every confirmed attendee again before the turn starts, exceptions included", async () => {
 		acceptNewTurn();
 
 		const response = await POST(
-			request({ attendees: ["user-1", "user-2"] }),
+			request({
+				attendees: [
+					"user-1",
+					"invitation:invitation-1",
+					"allowance:allowance-1",
+				],
+			}),
 		);
 
 		expect(await response.json()).toMatchObject({ accepted: true });
-		expect(mocks.attendeeWithoutRead).toHaveBeenCalledWith({
-			projectId: "project-1",
-			userIds: ["user-1", "user-2"],
+		expect(mocks.attendeeWithoutStanding).toHaveBeenCalledWith({
+			session: { id: "session-1", projectId: "project-1" },
+			keys: [
+				"user-1",
+				"invitation:invitation-1",
+				"allowance:allowance-1",
+			],
 		});
 		expect(mocks.leave).not.toHaveBeenCalled();
 	});
@@ -324,16 +334,18 @@ describe("Parlume acting grant", () => {
 
 		await POST(request({ attendees: undefined, requester: undefined }));
 
-		expect(mocks.attendeeWithoutRead).toHaveBeenCalledWith({
-			projectId: "project-1",
-			userIds: [],
+		expect(mocks.attendeeWithoutStanding).toHaveBeenCalledWith({
+			session: { id: "session-1", projectId: "project-1" },
+			keys: [],
 		});
 		expect(mocks.workflowStart).toHaveBeenCalled();
 	});
 
 	it("runs no turn and leaves, saying who, when an attendee can no longer read the project", async () => {
 		acceptNewTurn();
-		mocks.attendeeWithoutRead.mockResolvedValue({ name: "Dana Member" });
+		mocks.attendeeWithoutStanding.mockResolvedValue({
+			name: "Dana Member",
+		});
 		mocks.departureNotice.mockReturnValue("I'm leaving: example.");
 
 		const response = await POST(request({ attendees: ["user-2"] }));

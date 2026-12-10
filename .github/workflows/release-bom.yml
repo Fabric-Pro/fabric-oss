@@ -11,7 +11,8 @@ name: Release BOM
 #     images on the `master` PUSH of the release commit. The tag push does not
 #     start it at all, and its run therefore carries head_branch `master`.
 #   - release-artifacts.yml builds and attests the Cloudflare collab worker
-#     off the TAG push, so its run carries head_branch `<tag>`.
+#     off the TAG push, so its run carries head_branch `<tag>`. It also builds
+#     the optional knowledge index, which is attached but never recorded.
 #
 # This workflow waits for both, assembles a `release-manifest.json` recording
 # the source SHA plus the identity and digest of every artifact, attests it,
@@ -817,6 +818,7 @@ jobs:
       contents: write # upload release assets
       id-token: write # keyless attestation
       attestations: write
+      actions: read # downloading the optional knowledge index artifact
     steps:
       - name: Download BOM parts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -953,6 +955,34 @@ jobs:
           gh release upload "$TAG" "$MANIFEST_FILE" "$ATTESTATION_FILE" "$COLLAB_ASSET" \
             --repo "$REPO" --clobber
           echo "Attached $MANIFEST_FILE, $ATTESTATION_FILE and $COLLAB_ASSET to the $TAG release."
+
+      # OPTIONAL, unlike everything above: the knowledge index is not in the
+      # manifest and the publish gate never looks for it. When
+      # release-artifacts.yml produced it, it is attached under its stable name
+      # so `releases/latest/download/fabric-knowledge.ndjson.gz` resolves.
+      # When it is absent, or anything here fails, the release goes on without
+      # it and says so in a warning.
+      - name: Attach the optional knowledge index
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+          RUNS: ${{ needs.await-artifact-runs.outputs.runs }}
+        run: |
+          set -uo pipefail
+          RUN_ID=$(printf '%s' "$RUNS" | jq -r '."release-artifacts.yml".id')
+          INDEX=knowledge-artifact/fabric-knowledge.ndjson.gz
+          if ! gh run download "$RUN_ID" --repo "$REPO" --name fabric-knowledge --dir knowledge-artifact \
+            || [ ! -s "$INDEX" ]; then
+            echo "::warning::release-artifacts.yml run $RUN_ID has no fabric-knowledge artifact, so $TAG ships without fabric-knowledge.ndjson.gz. The release is not blocked."
+            exit 0
+          fi
+          if ! gh release upload "$TAG" "$INDEX" --repo "$REPO" --clobber; then
+            echo "::warning::Could not attach fabric-knowledge.ndjson.gz to $TAG. The release is not blocked; re-run release-bom.yml to retry."
+            exit 0
+          fi
+          echo "Attached fabric-knowledge.ndjson.gz to the $TAG release."
 
   # ==========================================================================
   # 5. The gate. Verify what actually landed, then publish — as the App.

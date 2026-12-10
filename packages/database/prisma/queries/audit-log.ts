@@ -312,6 +312,16 @@ export const AUDIT_ACTIONS = [
 	// recommends a target state, or does both. Who changed it, and to what,
 	// needs a record. Edits of the Overview's items stay `project.updated`.
 	"project.overview.refresh_mode_changed",
+	// A person started a refresh of the project's Overview (Fizzy #2188),
+	// which reads the project's sources and spends model calls. The run, its
+	// mode and whether that mode was a one-time override need a record.
+	"project.overview.refresh_started",
+	// A person decided Overview recommendations (Fizzy #2188): accepted,
+	// rejected, kept or removed what a refresh proposed. Accepting changes the
+	// project's accepted content, and a rejection or a kept flag suppresses the
+	// same recommendation in later refreshes, so who decided what needs a
+	// record.
+	"project.overview.recommendations_decided",
 	"project.parlume.session_started",
 	"project.parlume.action_confirmed",
 	// The confirmed change ran: Parlume, as an agent acting for the member
@@ -321,6 +331,9 @@ export const AUDIT_ACTIONS = [
 	// request asked in a meeting, reading project data with their access.
 	"project.parlume.request_answered",
 	"project.parlume.action_dismissed",
+	// A project editor who was in the meeting allowed one participant Parlume
+	// could not confirm, for that meeting only, and Parlume rejoined.
+	"project.parlume.attendee_allowed",
 	"project.parlume.session_stopped",
 	// A member stopped Parlume's answer, paused or resumed its listening, or
 	// had it read the next part of a long post, from the Parlume page.

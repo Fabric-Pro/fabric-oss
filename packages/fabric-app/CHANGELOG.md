@@ -1,5 +1,28 @@
 # fabric-app
 
+## 1.18.3
+
+### Patch Changes
+
+- 7a34135: The AI Advisor's Slack search and meeting transcript listing no longer time out and start a second attempt while a slow first attempt is still running. A Slack search now stops after 60 seconds and says that Slack did not answer, and stopping a turn also stops its Slack search.
+- 7a34135: The assistant now knows it runs inside Fabric, so a question such as "What can Fabric do?" is answered from Fabric's public docs with links instead of being met with "Which Fabric do you mean?", and the docs search matches whole words and returns the product overview when nothing matches closely.
+- 7a34135: When a data connection sync fails to start, the connection now returns to its previous status even if recording the failed job also fails, and the original start error is reported.
+- 7a34135: Starting a data connection sync while the sync engine is unavailable, or when the sync cannot start, no longer leaves the connection stuck as syncing: the failed job is marked failed and the connection accepts a new sync.
+- 7a34135: Self-hosted worker images now bundle the Fabric knowledge index of their own release instead of the previous one, files flagged by the secret scan are left out of the index, and a hosted worker reports a release that is missing its index as a refresh failure.
+- 7a34135: Genie finds the right Fabric source files more often when you ask how Fabric is implemented: source search now matches word forms, weighs rare terms and file names, returns at most two passages per file, and stays fast right after the index is refreshed.
+- 7a34135: Genie can now answer how Fabric itself is implemented by searching an index of the public source code of the latest published Fabric release, naming the release its answer describes and linking the files and lines on GitHub; the hosted service refreshes the index daily, and self-hosted workers load the index their image carried when it was built, without contacting GitHub.
+- 7a34135: Global search inside a project now finds the project readiness checklist's actions, such as Add context, Create PRD and Connect codebase, and opens the same editor, settings section or window as the checklist. Search also lists ten results at most: when roadmap items would pass that, it shows the best ones and a Search Roadmap result that opens the roadmap's AI search with your query.
+- 7a34135: Allowing a participant from Parlume's meeting message now brings Parlume back into the meeting, instead of failing with an invalid meeting link.
+- 7a34135: Parlume now stays in a meeting with someone who holds a pending invitation to the project, lets a project Editor or Admin in the meeting allow a blocked participant for that meeting only, and explains its permission restrictions before it joins and when it leaves.
+- 7a34135: Parlume now leaves a meeting when someone it cannot confirm was already there as it joined, instead of sometimes staying silent without explaining why.
+- 7a34135: Parlume no longer leaves a meeting when someone it admitted on a project invitation has that invitation withdrawn after being given project access on their own account.
+- 7a34135: A pre-investigation no longer fails when the model's structured summary of its findings is cut short; the summary gets room for a long report, and if it still cannot be read the report itself is kept.
+- 7a34135: Behind a disabled-by-default rollout flag, a project editor can now ask AI to refresh the Project Overview and then accept, edit, reject or keep each recommendation it proposes; nothing changes on the Overview until a person decides, and a recommendation whose target changed in the meantime is refused instead of applied.
+- 7a34135: Generated prototypes now look like a finished product, and rich pages no longer come back empty or cut off.
+- 7a34135: Search Fabric now finds every page and settings section of a recently visited project, such as Decisions or Documents, without opening the project first.
+- 7a34135: Organization admins can no longer replace the prompts that tell the assistant about Fabric itself; Fabric platform administrators manage them.
+- 7a34135: My time adds a Month calendar beside Day and Week, and time-entry notes now grow to show several lines, with Enter starting a new line in the note.
+
 ## 1.18.2
 
 ### Patch Changes

@@ -126,7 +126,7 @@ const TOTAL_BUDGET =
 	544 + // Publishing Suite status and supporting asset reads
 	862 + // Publishing Suite commands and their action-specific fields
 	827 + // Implementation candidate review
-	353 + // fabric_search_docs: Fabric's public product docs, cited by URL
+	520 + // fabric_search_docs: Fabric's public product docs, or its public source code with scope "source", cited by URL
 	2_061 + // Moving or copying a code repository's AI files, a copy's sync and a move's cleanup pull request (seven tools)
 	1_243 + // Work item categories: list, resolve a name, set a work item's values (three tools)
 	1_220 + // Category AI: fill a work item, update a category's instruction, suggest one (three tools)

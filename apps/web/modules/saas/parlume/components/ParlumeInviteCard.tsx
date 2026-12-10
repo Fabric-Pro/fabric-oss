@@ -32,6 +32,7 @@ import {
 	SESSIONS_QUERY_KEY,
 	USAGE_QUERY_KEY,
 } from "../lib/query-keys";
+import { useParlumeAudienceCheck } from "../lib/use-parlume-audience-check";
 import {
 	agentKey,
 	FABRIC_AGENT_KIND,
@@ -73,9 +74,12 @@ function UrlHint({ url, valid }: { url: string; valid: boolean }) {
  */
 export function ParlumeInviteCard({
 	projectId,
+	organizationId,
 	settingsBasePath,
 }: {
 	projectId: string;
+	/** The project's organization, from the route, for the audience check. */
+	organizationId?: string;
 	/** `/app/{org}/settings`, where the readiness checklist links to. */
 	settingsBasePath: string;
 }) {
@@ -89,6 +93,11 @@ export function ParlumeInviteCard({
 		useState<ParlumeSuggestionAudience>("TEAM");
 	const [error, setError] = useState<string | null>(null);
 	const [isInviting, setIsInviting] = useState(false);
+	const audienceCheck = useParlumeAudienceCheck({
+		projectId,
+		organizationId,
+		confirmLabel: "Invite Parlume",
+	});
 	const agentsQuery = useQuery({
 		queryKey: [AGENTS_QUERY_KEY, projectId],
 		queryFn: () =>
@@ -130,6 +139,10 @@ export function ParlumeInviteCard({
 		setError(null);
 		setIsInviting(true);
 		try {
+			// Who the meeting invites, before anything is sent to it.
+			if (!(await audienceCheck.confirmAudience({ meetingUrl: url }))) {
+				return;
+			}
 			await orpcClient.projects.parlume.start({
 				projectId,
 				agentKind: selectedAgent.kind,
@@ -315,6 +328,7 @@ export function ParlumeInviteCard({
 						{error}
 					</p>
 				)}
+				{audienceCheck.dialog}
 			</CardContent>
 		</Card>
 	);

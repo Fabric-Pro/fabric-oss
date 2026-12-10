@@ -852,9 +852,15 @@ export type OrganizationParlumeSettingsScalarFieldEnum = z.infer<typeof Organiza
 
 // File: ParlumeMeetingSessionScalarFieldEnum.schema.ts
 
-export const ParlumeMeetingSessionScalarFieldEnumSchema = z.enum(['id', 'projectId', 'organizationId', 'userId', 'agentKind', 'agentLabel', 'agentInstanceSId', 'agentInstanceVersionId', 'agentInstanceVersion', 'providerBotId', 'streamTokenDigest', 'callbackTokenDigest', 'attendeeSource', 'status', 'wakePhrase', 'mode', 'toolsReadOnly', 'suggestionsEnabled', 'suggestionAudience', 'endReason', 'lastError', 'joinedAt', 'hardStopAt', 'leaveRequestedAt', 'captureStoppedAt', 'terminalCallbackAt', 'streamClosedAt', 'streamGeneration', 'voiceGeneration', 'finalizationStartedAt', 'finalizedAt', 'transcriptContextId', 'providerDataDeletedAt', 'activeTurnId', 'endedAt', 'trigger', 'linkedMeetingId', 'occurrenceStart', 'joinNoticeAt', 'joinNoticeTag', 'lastChatTag', 'externalInvitees', 'inviteeEmails', 'attendeeUserIds', 'memberSpeakerIds', 'guestSpeakerIds', 'confidential', 'confidentialSince', 'confidentialBy', 'guestJoinedAt', 'pausedAt', 'pausedBy', 'speechHealth', 'transcriptDeletedAt', 'deletionPending', 'notesNotifiedAt', 'meetingUrl', 'meetingKey', 'channelChatStatus', 'channelChatError', 'channelIntegrationId', 'channelTeamId', 'channelId', 'channelRootMessageId', 'channelTenantId', 'channelSubscriptionId', 'channelSubscriptionExpiresAt', 'createdAt', 'updatedAt'])
+export const ParlumeMeetingSessionScalarFieldEnumSchema = z.enum(['id', 'projectId', 'organizationId', 'userId', 'agentKind', 'agentLabel', 'agentInstanceSId', 'agentInstanceVersionId', 'agentInstanceVersion', 'providerBotId', 'streamTokenDigest', 'callbackTokenDigest', 'attendeeSource', 'status', 'wakePhrase', 'mode', 'toolsReadOnly', 'suggestionsEnabled', 'suggestionAudience', 'endReason', 'lastError', 'joinedAt', 'hardStopAt', 'leaveRequestedAt', 'captureStoppedAt', 'terminalCallbackAt', 'streamClosedAt', 'streamGeneration', 'voiceGeneration', 'finalizationStartedAt', 'finalizedAt', 'transcriptContextId', 'providerDataDeletedAt', 'activeTurnId', 'endedAt', 'trigger', 'linkedMeetingId', 'occurrenceStart', 'joinNoticeAt', 'joinNoticeTag', 'lastChatTag', 'externalInvitees', 'inviteeEmails', 'attendeeUserIds', 'memberSpeakerIds', 'guestSpeakerIds', 'standingExceptions', 'confidential', 'confidentialSince', 'confidentialBy', 'guestJoinedAt', 'pausedAt', 'pausedBy', 'speechHealth', 'transcriptDeletedAt', 'deletionPending', 'notesNotifiedAt', 'meetingUrl', 'meetingKey', 'channelChatStatus', 'channelChatError', 'channelIntegrationId', 'channelTeamId', 'channelId', 'channelRootMessageId', 'channelTenantId', 'channelSubscriptionId', 'channelSubscriptionExpiresAt', 'createdAt', 'updatedAt'])
 
 export type ParlumeMeetingSessionScalarFieldEnum = z.infer<typeof ParlumeMeetingSessionScalarFieldEnumSchema>;
+
+// File: ParlumeAttendeeAllowanceScalarFieldEnum.schema.ts
+
+export const ParlumeAttendeeAllowanceScalarFieldEnumSchema = z.enum(['id', 'organizationId', 'projectId', 'blockedSessionId', 'sessionId', 'participantId', 'participantName', 'tokenDigest', 'expiresAt', 'grantedByUserId', 'grantedByName', 'grantedAt', 'createdAt'])
+
+export type ParlumeAttendeeAllowanceScalarFieldEnum = z.infer<typeof ParlumeAttendeeAllowanceScalarFieldEnumSchema>;
 
 // File: ParlumeChannelPostScalarFieldEnum.schema.ts
 
@@ -2655,6 +2661,12 @@ export type FeatureDefaultsInstallationScalarFieldEnum = z.infer<typeof FeatureD
 export const OrganizationFeatureFlagOverrideScalarFieldEnumSchema = z.enum(['key', 'organizationId', 'enabled', 'enabledSince', 'updatedAt', 'updatedBy'])
 
 export type OrganizationFeatureFlagOverrideScalarFieldEnum = z.infer<typeof OrganizationFeatureFlagOverrideScalarFieldEnumSchema>;
+
+// File: FabricKnowledgeChunkScalarFieldEnum.schema.ts
+
+export const FabricKnowledgeChunkScalarFieldEnumSchema = z.enum(['id', 'releaseTag', 'releaseCommit', 'path', 'startLine', 'endLine', 'kind', 'title', 'text', 'searchText'])
+
+export type FabricKnowledgeChunkScalarFieldEnum = z.infer<typeof FabricKnowledgeChunkScalarFieldEnumSchema>;
 
 // File: SortOrder.schema.ts
 
@@ -8155,6 +8167,7 @@ export const ParlumeMeetingSessionSchema = z.object({
   attendeeUserIds: z.array(z.string()),
   memberSpeakerIds: z.array(z.string()),
   guestSpeakerIds: z.array(z.string()),
+  standingExceptions: z.unknown().refine((val) => { const getDepth = (obj: unknown, depth: number = 0): number => { if (depth > 10) return depth; if (obj === null || typeof obj !== 'object') return depth; const values = Object.values(obj as Record<string, unknown>); if (values.length === 0) return depth; return Math.max(...values.map(v => getDepth(v, depth + 1))); }; return getDepth(val) <= 10; }, "JSON nesting depth exceeds maximum of 10").default("{}"),
   confidential: z.boolean(),
   confidentialSince: z.date().nullish(),
   confidentialBy: z.string().nullish(),
@@ -8181,6 +8194,27 @@ export const ParlumeMeetingSessionSchema = z.object({
 });
 
 export type ParlumeMeetingSessionType = z.infer<typeof ParlumeMeetingSessionSchema>;
+
+
+// File: ParlumeAttendeeAllowance.schema.ts
+
+export const ParlumeAttendeeAllowanceSchema = z.object({
+  id: z.string(),
+  organizationId: z.string(),
+  projectId: z.string(),
+  blockedSessionId: z.string(),
+  sessionId: z.string().nullish(),
+  participantId: z.string(),
+  participantName: z.string(),
+  tokenDigest: z.string().nullish(),
+  expiresAt: z.date(),
+  grantedByUserId: z.string().nullish(),
+  grantedByName: z.string().nullish(),
+  grantedAt: z.date().nullish(),
+  createdAt: z.date(),
+});
+
+export type ParlumeAttendeeAllowanceType = z.infer<typeof ParlumeAttendeeAllowanceSchema>;
 
 
 // File: ParlumeChannelPost.schema.ts
@@ -15112,4 +15146,22 @@ export const OrganizationFeatureFlagOverrideSchema = z.object({
 });
 
 export type OrganizationFeatureFlagOverrideType = z.infer<typeof OrganizationFeatureFlagOverrideSchema>;
+
+
+// File: FabricKnowledgeChunk.schema.ts
+
+export const FabricKnowledgeChunkSchema = z.object({
+  id: z.string(),
+  releaseTag: z.string(),
+  releaseCommit: z.string(),
+  path: z.string(),
+  startLine: z.number().int(),
+  endLine: z.number().int(),
+  kind: z.string(),
+  title: z.string(),
+  text: z.string(),
+  searchText: z.string(),
+});
+
+export type FabricKnowledgeChunkType = z.infer<typeof FabricKnowledgeChunkSchema>;
 

@@ -53,8 +53,10 @@ const LOCATION_ASSIGNMENT = /\blocation(?:\s*\.\s*href)?\s*=(?!=)(?!\s*["'`]#)/;
 const LOCATION_NAVIGATION =
 	/\blocation\s*\.\s*(?:assign|replace)\s*\((?!\s*["'`]#)/;
 const BASE64_DECODE = /\batob\s*\(/;
+// The object form is a `target` prop whose value is a window name ("_blank",
+// "preview"); a `target` key holding markup, such as an icon's SVG, is not one.
 const LINK_TARGET =
-	/(?:<a\b[^>]*\btarget\s*=\s*(?!["']?_self\b)|\btarget\s*:\s*(?!["'`]_self\b)["'`])/i;
+	/(?:<a\b[^>]*\btarget\s*=\s*(?!["']?_self\b)|\btarget\s*:\s*["'`](?!_self\b)[\w-]*["'`])/i;
 
 const PASSWORD_INPUT =
 	/(?:<input\b[^>]*\btype\s*=\s*["']?\s*password|\btype\s*:\s*["'`]password["'`])/i;

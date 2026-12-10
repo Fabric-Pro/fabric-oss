@@ -17,6 +17,7 @@ vi.mock("@repo/database", () => ({
 			findUnique: mocks.findUnique,
 			updateManyAndReturn: mocks.updateManyAndReturn,
 		},
+		parlumeAttendeeAllowance: { findMany: async () => [] },
 	},
 	buildParlumePageUrl: async () =>
 		"https://fabric.example/app/example-org/projects/p1/parlume",

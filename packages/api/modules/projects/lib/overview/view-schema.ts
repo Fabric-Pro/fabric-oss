@@ -5,6 +5,7 @@ import {
 } from "@repo/database";
 import {
 	OVERVIEW_CLASSIFICATIONS,
+	OVERVIEW_DECISIONS,
 	OVERVIEW_DISPLAY_STATES,
 	OVERVIEW_EVIDENCE_KINDS,
 	OVERVIEW_FLAG_TYPES,
@@ -19,6 +20,7 @@ import {
 	OVERVIEW_VIEWABLE_RECOMMENDATION_STATUSES,
 } from "@repo/utils/project-overview";
 import { z } from "zod";
+import { INPUT_BOUNDS } from "../../../../lib/zod-bounds";
 
 /**
  * The wire shapes of the Project Overview (Fizzy #2188), shared by every
@@ -217,3 +219,146 @@ export const overviewRefreshModeOutputSchema = z.object({
 export type OverviewRefreshModeOutput = z.infer<
 	typeof overviewRefreshModeOutputSchema
 >;
+
+/** What starting a refresh returns: the run the page then polls. */
+export const overviewRefreshStartOutputSchema = z.object({
+	runId: z.string(),
+	status: z.literal("RUNNING"),
+	mode: z.enum(OVERVIEW_REFRESH_MODES),
+	/** Whether this run's mode differs from the project's default. */
+	modeOverridden: z.boolean(),
+	startedAt: z.date(),
+});
+
+export type OverviewRefreshStartOutput = z.infer<
+	typeof overviewRefreshStartOutputSchema
+>;
+
+/**
+ * One refresh run as the page polls it. Never carries recommendation content:
+ * anyone who reads the project may poll it.
+ */
+export const overviewRefreshRunOutputSchema = overviewRunSummarySchema.extend({
+	/** Per section, written when the run completes; null before. */
+	sectionOutcomes: overviewSectionOutcomesSchema.nullable(),
+});
+
+export type OverviewRefreshRunOutput = z.infer<
+	typeof overviewRefreshRunOutputSchema
+>;
+
+// ---------------------------------------------------------------------------
+// Deciding recommendations
+// ---------------------------------------------------------------------------
+
+/** What a reviewer decides, as the wire spells it. */
+const OVERVIEW_DECIDE_ACTIONS = ["accept", "reject", "keep", "remove"] as const;
+
+/**
+ * The value a reviewer put in place of the proposed one. `text` edits an
+ * addition's label, a one-item update's label, a text flag's resolution or
+ * the Brief; `labels` an update's labels, one per proposed item; the other
+ * two resolve a classification or horizon flag. Bounded here as an abuse
+ * ceiling; the per-section bounds of `projects.update` are applied by the
+ * write, which answers an over-bound value with an `INVALID` outcome.
+ */
+const overviewEditedValueSchema = z.discriminatedUnion("field", [
+	z.strictObject({
+		field: z.literal("text"),
+		value: z.string().max(INPUT_BOUNDS.text),
+	}),
+	z.strictObject({
+		field: z.literal("labels"),
+		value: z
+			.array(z.string().max(INPUT_BOUNDS.description))
+			.min(1)
+			.max(INPUT_BOUNDS.idArray),
+	}),
+	z.strictObject({
+		field: z.literal("classification"),
+		value: z.enum(OVERVIEW_CLASSIFICATIONS),
+	}),
+	z.strictObject({
+		field: z.literal("horizon"),
+		value: z.enum(OVERVIEW_GOAL_HORIZONS),
+	}),
+]);
+
+export const overviewDecisionInputSchema = z.strictObject({
+	recommendationId: z.string().min(1).max(INPUT_BOUNDS.name),
+	decision: z.enum(OVERVIEW_DECIDE_ACTIONS),
+	/** Accept only. */
+	editedValue: overviewEditedValueSchema.optional(),
+	/** Accept only: store an As Is proposal as As Is without remaining evidence. */
+	confirmAsCurrent: z.boolean().optional(),
+});
+
+export type OverviewDecisionInput = z.infer<typeof overviewDecisionInputSchema>;
+
+const decidedSectionSchema = z.enum(OVERVIEW_SECTIONS);
+
+/** The typed outcome of one id. A refusal is an outcome, not an HTTP error. */
+const overviewDecisionResultSchema = z.discriminatedUnion("outcome", [
+	z.object({
+		recommendationId: z.string(),
+		outcome: z.literal("APPLIED"),
+		section: decidedSectionSchema,
+		/** The item created or changed; null for the Brief. */
+		itemId: z.string().nullable(),
+		/** What the item landed as after the As Is rule; null for the Brief. */
+		classification: z.enum(OVERVIEW_CLASSIFICATIONS).nullable(),
+		/** The reviewer's "confirm as current" decided an As Is classification. */
+		confirmedAsCurrent: z.boolean(),
+		edited: z.boolean(),
+	}),
+	z.object({
+		recommendationId: z.string(),
+		outcome: z.literal("REJECTED"),
+		section: decidedSectionSchema,
+	}),
+	z.object({
+		recommendationId: z.string(),
+		outcome: z.literal("KEPT"),
+		section: decidedSectionSchema,
+	}),
+	z.object({
+		recommendationId: z.string(),
+		outcome: z.literal("REMOVED"),
+		section: decidedSectionSchema,
+		itemId: z.string(),
+	}),
+	z.object({
+		recommendationId: z.string(),
+		outcome: z.literal("OUTDATED"),
+		statusReason: z.string().nullable(),
+	}),
+	z.object({
+		recommendationId: z.string(),
+		outcome: z.literal("SUPERSEDED"),
+		statusReason: z.string().nullable(),
+	}),
+	z.object({
+		recommendationId: z.string(),
+		outcome: z.literal("ALREADY_DECIDED"),
+		decision: z.enum(OVERVIEW_DECISIONS).nullable(),
+		decidedAt: z.date().nullable(),
+		/** Who decided first; null once that account is deleted. */
+		decidedBy: z.object({ id: z.string(), name: z.string() }).nullable(),
+	}),
+	z.object({
+		recommendationId: z.string(),
+		outcome: z.literal("INVALID"),
+		reason: z.string(),
+	}),
+]);
+
+export const overviewDecideOutputSchema = z.object({
+	/** One per requested id, in request order. */
+	results: z.array(overviewDecisionResultSchema),
+	/** The item sections whose legacy column this call rewrote. */
+	columnsWritten: z.array(z.enum(OVERVIEW_ITEM_SECTIONS)),
+	/** Whether the Brief (`Project.description`) was written. */
+	briefWritten: z.boolean(),
+});
+
+export type OverviewDecideOutput = z.infer<typeof overviewDecideOutputSchema>;

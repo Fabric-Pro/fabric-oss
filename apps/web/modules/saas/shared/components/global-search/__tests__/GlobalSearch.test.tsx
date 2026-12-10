@@ -32,6 +32,10 @@ const mocks = vi.hoisted(() => ({
 	organizationId: "org" as string | null,
 	/** Holds a navigation pending, as a slow destination page would. */
 	navigating: false,
+	/** More projects the search-destinations list returns. */
+	listedProjects: [] as unknown[],
+	readinessActions: vi.fn(),
+	createPrd: vi.fn(),
 }));
 
 vi.mock("react", async (importOriginal) => {
@@ -109,6 +113,14 @@ vi.mock("@saas/time-tracking/components/SearchTimeActions", () => ({
 	],
 }));
 
+vi.mock(
+	"@saas/projects/components/readiness/use-search-readiness-actions",
+	() => ({
+		useSearchReadinessActions: (args: unknown) =>
+			mocks.readinessActions(args),
+	}),
+);
+
 vi.mock("@shared/lib/orpc-query-utils", () => ({
 	orpc: {
 		projects: {
@@ -184,6 +196,7 @@ vi.mock("@shared/lib/orpc-query-utils", () => ({
 									},
 								],
 							},
+							...mocks.listedProjects,
 						],
 					}),
 				}),
@@ -222,6 +235,7 @@ function renderSearch() {
 }
 
 beforeEach(() => {
+	mocks.listedProjects = [];
 	mocks.push.mockReset();
 	mocks.openLauncher.mockReset();
 	mocks.launcher = null;
@@ -236,6 +250,10 @@ beforeEach(() => {
 	mocks.pathname = "/app/example/projects/current/stories/story";
 	mocks.organizationId = "org";
 	mocks.recordVisit.mockReset().mockResolvedValue({});
+	mocks.readinessActions
+		.mockReset()
+		.mockReturnValue({ actions: [], isLoading: false });
+	mocks.createPrd.mockReset();
 	window.localStorage.clear();
 	Element.prototype.scrollIntoView ??= () => undefined;
 	if (typeof ResizeObserver === "undefined") {
@@ -985,6 +1003,20 @@ describe("global search", () => {
 					},
 				],
 			});
+			mocks.listedProjects = [
+				{
+					id: "recent",
+					name: "Project recent",
+					tabs: ["stories"],
+					settingsSections: [],
+				},
+				{
+					id: "older",
+					name: "Project older",
+					tabs: ["stories"],
+					settingsSections: [],
+				},
+			];
 			renderSearch();
 			const search = await openSearch();
 			fireEvent.change(search, { target: { value: "roadmap" } });
@@ -1022,16 +1054,20 @@ describe("global search", () => {
 					},
 				],
 			});
-			mocks.projectSettings.mockResolvedValue({
-				...projectSettings,
-				sections: [
-					{
-						id: "members",
-						label: "Members",
-						description: "Team access roadmap",
-					},
-				],
-			});
+			mocks.listedProjects = [
+				{
+					id: "recent",
+					name: "Project recent",
+					tabs: ["stories"],
+					settingsSections: [
+						{
+							id: "members",
+							label: "Members",
+							description: "Team access roadmap",
+						},
+					],
+				},
+			];
 			renderSearch();
 			const search = await openSearch();
 			fireEvent.change(search, { target: { value: "roadmap" } });
@@ -1039,10 +1075,6 @@ describe("global search", () => {
 				name: "Project recent",
 			});
 			await within(group).findByRole("option", { name: /Members/ });
-			expect(mocks.projectSettings).toHaveBeenCalledWith({
-				organizationId: "org",
-				projectId: "recent",
-			});
 			expect(
 				within(group)
 					.getAllByRole("option")
@@ -1072,16 +1104,20 @@ describe("global search", () => {
 					},
 				],
 			});
-			mocks.projectSettings.mockResolvedValue({
-				...projectSettings,
-				sections: [
-					{
-						id: "knowledge",
-						label: "Knowledge",
-						description: "PRD sources, transcripts",
-					},
-				],
-			});
+			mocks.listedProjects = [
+				{
+					id: "recent",
+					name: "Project recent",
+					tabs: ["stories", "settings"],
+					settingsSections: [
+						{
+							id: "knowledge",
+							label: "Knowledge",
+							description: "PRD sources, transcripts",
+						},
+					],
+				},
+			];
 			renderSearch();
 			const search = await openSearch();
 			fireEvent.change(search, { target: { value: "Setting" } });
@@ -1090,11 +1126,47 @@ describe("global search", () => {
 			});
 			fireEvent.click(
 				await within(group).findByRole("option", {
-					name: /^settings.*Project recent/,
+					name: /^Settings.*Project recent/,
 				}),
 			);
 			expect(mocks.push).toHaveBeenCalledWith(
 				"/app/example/projects/recent?tab=settings",
+			);
+		});
+
+		it("opens any page of a recent project, such as Decisions, without a scope", async () => {
+			mocks.pathname = "/app/example";
+			mocks.globalSearch.mockResolvedValue({
+				...noMatches,
+				recentProjects: [
+					{
+						id: "recent",
+						name: "Project recent",
+						roadmapVisible: true,
+					},
+				],
+			});
+			mocks.listedProjects = [
+				{
+					id: "recent",
+					name: "Project recent",
+					tabs: ["stories", "decisions"],
+					settingsSections: [],
+				},
+			];
+			renderSearch();
+			const search = await openSearch();
+			fireEvent.change(search, { target: { value: "decisions" } });
+			const group = await screen.findByRole("group", {
+				name: "Project recent",
+			});
+			fireEvent.click(
+				await within(group).findByRole("option", {
+					name: /^Decisions.*Project recent/,
+				}),
+			);
+			expect(mocks.push).toHaveBeenCalledWith(
+				"/app/example/projects/recent?tab=decisions",
 			);
 		});
 
@@ -1118,16 +1190,21 @@ describe("global search", () => {
 						},
 					],
 				});
-				mocks.projectSettings.mockResolvedValue({
-					...projectSettings,
-					sections: [
-						{
-							id: "newsletter",
-							label: "Newsletter",
-							description: "External release notes & subscribers",
-						},
-					],
-				});
+				mocks.listedProjects = [
+					{
+						id: "recent",
+						name: "Project recent",
+						tabs: ["stories"],
+						settingsSections: [
+							{
+								id: "newsletter",
+								label: "Newsletter",
+								description:
+									"External release notes & subscribers",
+							},
+						],
+					},
+				];
 				renderSearch();
 				const search = await openSearch();
 				fireEvent.change(search, { target: { value: query } });
@@ -1570,6 +1647,253 @@ describe("global search", () => {
 			await waitFor(() =>
 				expect(screen.queryByRole("combobox")).not.toBeInTheDocument(),
 			);
+		});
+	});
+
+	describe("project readiness actions", () => {
+		const createPrd = {
+			id: "readiness:prd",
+			title: "Create PRD",
+			keywords: "Product Requirement Document (PRD), project readiness",
+			subtitle: "PRD · Current project",
+			opensWindow: true,
+		};
+
+		it("offers the scoped project's action by name, first, and runs it on Enter", async () => {
+			mocks.readinessActions.mockImplementation(
+				({ projectId }: { projectId?: string }) => ({
+					actions: projectId
+						? [{ ...createPrd, run: mocks.createPrd }]
+						: [],
+					isLoading: false,
+				}),
+			);
+			renderSearch();
+			fireEvent.click(screen.getByRole("button", { name: "trigger" }));
+			const search = await screen.findByRole("combobox", {
+				name: "input",
+			});
+			fireEvent.change(search, { target: { value: "create prd" } });
+
+			const action = await screen.findByRole("option", {
+				name: "Create PRD PRD · Current project",
+			});
+			expect(screen.getAllByRole("option")[0]).toBe(action);
+			expect(mocks.readinessActions).toHaveBeenLastCalledWith(
+				expect.objectContaining({
+					projectId: "current",
+					projectBasePath: "/app/example/projects/current",
+					projectName: "Current project",
+				}),
+			);
+			await waitFor(() =>
+				expect(action).toHaveAttribute("aria-selected", "true"),
+			);
+			fireEvent.keyDown(search, { key: "Enter" });
+
+			expect(mocks.createPrd).toHaveBeenCalledOnce();
+			expect(mocks.push).not.toHaveBeenCalled();
+			expect(mocks.recordVisit).not.toHaveBeenCalled();
+		});
+
+		it("finds an action by the checklist item it serves", async () => {
+			mocks.readinessActions.mockReturnValue({
+				actions: [{ ...createPrd, run: mocks.createPrd }],
+				isLoading: false,
+			});
+			renderSearch();
+			fireEvent.click(screen.getByRole("button", { name: "trigger" }));
+			fireEvent.change(
+				await screen.findByRole("combobox", { name: "input" }),
+				{ target: { value: "requirement" } },
+			);
+
+			expect(
+				await screen.findByRole("option", {
+					name: "Create PRD PRD · Current project",
+				}),
+			).toBeInTheDocument();
+		});
+
+		it("holds the scoped results until the project's actions load, so nothing moves", async () => {
+			mocks.readinessActions.mockReturnValue({
+				actions: [],
+				isLoading: true,
+			});
+			renderSearch();
+			fireEvent.click(screen.getByRole("button", { name: "trigger" }));
+			fireEvent.change(
+				await screen.findByRole("combobox", { name: "input" }),
+				{ target: { value: "members" } },
+			);
+
+			await waitFor(() => expect(mocks.globalSearch).toHaveBeenCalled());
+			expect(
+				screen.queryByRole("option", { name: /Members/ }),
+			).toBeNull();
+			expect(screen.getByText("searching")).toBeInTheDocument();
+		});
+
+		it("asks for no project's actions without a scope", async () => {
+			mocks.pathname = "/app/example";
+			renderSearch();
+			fireEvent.click(screen.getByRole("button", { name: "trigger" }));
+			fireEvent.change(
+				await screen.findByRole("combobox", { name: "input" }),
+				{ target: { value: "create prd" } },
+			);
+
+			await waitFor(() => expect(mocks.globalSearch).toHaveBeenCalled());
+			expect(mocks.readinessActions).toHaveBeenLastCalledWith(
+				expect.objectContaining({ projectId: undefined }),
+			);
+		});
+	});
+
+	describe("roadmap result limit", () => {
+		function matches(count: number, projectId = "current") {
+			return Array.from({ length: count }, (_, index) => ({
+				id: `item-${index}`,
+				projectId,
+				projectName: `Project ${projectId}`,
+				title: `Match ${index}`,
+				identifier: `F-${index}`,
+				hidden: false,
+			}));
+		}
+		const SEARCH_ROADMAP = "searchRoadmap searchRoadmapSubtitle";
+
+		async function searchFor(query: string) {
+			renderSearch();
+			fireEvent.click(screen.getByRole("button", { name: "trigger" }));
+			const search = await screen.findByRole("combobox", {
+				name: "input",
+			});
+			fireEvent.change(search, { target: { value: query } });
+			await screen.findByRole("option", { name: /Match 0/ });
+			return search;
+		}
+
+		it("lists the best matches beside Ask Genie and Search Roadmap, ten entries in all", async () => {
+			mocks.launcher = {
+				openLauncher: mocks.openLauncher,
+				ambientContext: null,
+			};
+			mocks.globalSearch.mockResolvedValue({ results: matches(13) });
+			await searchFor("zzz");
+			await screen.findByRole("option", { name: /askGenie/ });
+
+			const options = screen.getAllByRole("option");
+			expect(options.map((option) => option.textContent)).toEqual([
+				...matches(8).map(({ title }) =>
+					expect.stringContaining(title),
+				),
+				expect.stringContaining("searchRoadmap"),
+				expect.stringContaining("askGenie"),
+			]);
+			expect(options[8]).toHaveAccessibleName(SEARCH_ROADMAP);
+		});
+
+		it("adds no Search Roadmap when every match fits in ten", async () => {
+			mocks.globalSearch.mockResolvedValue({ results: matches(10) });
+			await searchFor("zzz");
+
+			expect(screen.getAllByRole("option")).toHaveLength(10);
+			expect(
+				screen.queryByRole("option", { name: SEARCH_ROADMAP }),
+			).toBeNull();
+		});
+
+		it("opens the roadmap's AI search on the query and records the roadmap as visited", async () => {
+			mocks.globalSearch.mockResolvedValue({ results: matches(12) });
+			const search = await searchFor("login bug");
+
+			const action = screen.getByRole("option", { name: SEARCH_ROADMAP });
+			for (let step = 0; step < 9; step++) {
+				fireEvent.keyDown(search, { key: "ArrowDown" });
+			}
+			await waitFor(() =>
+				expect(action).toHaveAttribute("aria-selected", "true"),
+			);
+			fireEvent.keyDown(search, { key: "Enter" });
+
+			expect(mocks.push).toHaveBeenCalledWith(
+				"/app/example/projects/current?tab=stories&aiSearch=login%20bug",
+			);
+			expect(
+				JSON.parse(
+					window.localStorage.getItem(
+						"fabric.globalSearch.recent.user-1",
+					) ?? "[]",
+				),
+			).toContain("/app/example/projects/current?tab=stories");
+		});
+
+		it("sends an unscoped search to the roadmap of its first match", async () => {
+			mocks.pathname = "/app/example";
+			mocks.globalSearch.mockResolvedValue({
+				results: matches(12, "recent"),
+				hiddenCount: 0,
+				projects: [],
+				recentProjects: [
+					{
+						id: "recent",
+						name: "Project recent",
+						roadmapVisible: true,
+					},
+				],
+			});
+			await searchFor("zzz");
+
+			const group = screen.getByRole("group", { name: "Project recent" });
+			const options = within(group).getAllByRole("option");
+			expect(options).toHaveLength(10);
+			expect(options.at(-1)).toHaveAccessibleName(SEARCH_ROADMAP);
+			fireEvent.click(options.at(-1) as HTMLElement);
+			expect(mocks.push).toHaveBeenCalledWith(
+				"/app/example/projects/recent?tab=stories&aiSearch=zzz",
+			);
+		});
+
+		it("limits matches from a project search knows nothing else about", async () => {
+			mocks.pathname = "/app/example";
+			mocks.globalSearch.mockResolvedValue({
+				results: matches(12, "unvisited"),
+				hiddenCount: 0,
+				projects: [],
+				recentProjects: [],
+			});
+			await searchFor("zzz");
+
+			const options = screen.getAllByRole("option");
+			expect(options).toHaveLength(10);
+			expect(options.at(-1)).toHaveAccessibleName(SEARCH_ROADMAP);
+			fireEvent.click(options.at(-1) as HTMLElement);
+			expect(mocks.push).toHaveBeenCalledWith(
+				"/app/example/projects/unvisited?tab=stories&aiSearch=zzz",
+			);
+		});
+
+		it("lists every match when the roadmap they are in is hidden", async () => {
+			mocks.pathname = "/app/example";
+			mocks.globalSearch.mockResolvedValue({
+				results: matches(12, "recent"),
+				hiddenCount: 0,
+				projects: [],
+				recentProjects: [
+					{
+						id: "recent",
+						name: "Project recent",
+						roadmapVisible: false,
+					},
+				],
+			});
+			await searchFor("zzz");
+
+			expect(screen.getAllByRole("option")).toHaveLength(12);
+			expect(
+				screen.queryByRole("option", { name: SEARCH_ROADMAP }),
+			).toBeNull();
 		});
 	});
 });

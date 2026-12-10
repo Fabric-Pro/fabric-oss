@@ -230,7 +230,10 @@
 		"logTime": "Log time",
 		"logTimeFailed": "Could not open Log time. Try again.",
 		"logTimeDescription": "Record time without leaving this page. It appears in My time.",
-		"timeKeywords": "time tracking timer track hours log my time"
+		"timeKeywords": "time tracking timer track hours log my time",
+		"readinessKeywords": "project readiness checklist setup",
+		"searchRoadmap": "Search Roadmap",
+		"searchRoadmapSubtitle": "More matches: continue in roadmap AI search"
 	},
 	"app": {
 		"agentLabels": {
@@ -1921,13 +1924,16 @@
 						"recordings_changed": "Transcript folder recording transcription turned on or off"
 					},
 					"overview": {
-						"refresh_mode_changed": "Project Overview refresh mode changed"
+						"refresh_mode_changed": "Project Overview refresh mode changed",
+						"refresh_started": "Project Overview refresh started",
+						"recommendations_decided": "Project Overview recommendations decided"
 					},
 					"parlume": {
 						"action_confirmed": "Parlume change confirmed",
 						"action_dismissed": "Parlume change dismissed",
 						"action_executed": "Parlume confirmed change ran",
 						"action_item_proposed": "Parlume action item proposed",
+						"attendee_allowed": "Parlume attendee allowed for one meeting",
 						"auto_join_changed": "Parlume auto-join changed",
 						"confidential_cleared": "Parlume confidential mark removed",
 						"confidential_marked": "Parlume meeting marked confidential",
@@ -11721,12 +11727,16 @@
 		"view": "View",
 		"dayView": "Day",
 		"weekView": "Week",
+		"monthView": "Month",
 		"previousWeek": "Previous week",
 		"nextWeek": "Next week",
 		"previousDay": "Previous day",
 		"nextDay": "Next day",
+		"previousMonth": "Previous month",
+		"nextMonth": "Next month",
 		"weekTotal": "This week",
 		"dayTotal": "This day",
+		"monthTotal": "This month",
 		"loading": "Loading your time",
 		"loadFailed": "Could not load your time. Try again later.",
 		"emptyWeek": "No time logged this week",
@@ -11739,6 +11749,13 @@
 			"entriesOf": "Entries of {project}",
 			"segment": "{activity}, {duration}. Show details",
 			"segmentWithTime": "{activity}, {time}, {duration}. Show details"
+		},
+		"month": {
+			"caption": "Time logged per day of the month",
+			"today": "today",
+			"openDay": "{date}, {duration}. Open the day",
+			"openEmptyDay": "{date}, no time logged. Open the day",
+			"moreProjects": "+{count} more"
 		},
 		"day": {
 			"today": "today",

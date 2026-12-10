@@ -4,6 +4,7 @@ import { ORPCError } from "@orpc/client";
 import { PageTourButton } from "@saas/get-started/components/PageTourButton";
 import { LinkedMeetingSelector } from "@saas/meetings/components";
 import { useOrganizationContext } from "@saas/organizations/hooks/use-organization-context";
+import { useParlumeAudienceCheck } from "@saas/parlume/lib/use-parlume-audience-check";
 import {
 	AddMeetingMenu,
 	type MeetingSourcesProject,
@@ -251,10 +252,29 @@ export function MeetingDigestTab({
 	const [pendingAutoJoinIds, setPendingAutoJoinIds] = useState<Set<string>>(
 		new Set(),
 	);
+	const { confirmAudience, dialog: audienceDialog } = useParlumeAudienceCheck(
+		{
+			projectId,
+			organizationId,
+			confirmLabel: "Select this series",
+		},
+	);
 	const handleSetParlumeAutoJoin = useCallback(
 		async (linkedMeetingId: string, settings: ParlumeAutoJoinSettings) => {
 			setPendingAutoJoinIds((prev) => new Set(prev).add(linkedMeetingId));
+			const selecting =
+				settings.enabled &&
+				!configMeetings.find(
+					(meeting) => meeting.linkedMeetingId === linkedMeetingId,
+				)?.parlumeAutoJoin?.enabled;
 			try {
+				// Who the series invites, before it is selected.
+				if (
+					selecting &&
+					!(await confirmAudience({ linkedMeetingId }))
+				) {
+					return;
+				}
 				await setParlumeAutoJoin(linkedMeetingId, settings);
 			} catch (error) {
 				toast.error("Parlume's selection was not changed", {
@@ -271,7 +291,7 @@ export function MeetingDigestTab({
 				});
 			}
 		},
-		[setParlumeAutoJoin],
+		[setParlumeAutoJoin, configMeetings, confirmAudience],
 	);
 
 	const [pendingConfidentialIds, setPendingConfidentialIds] = useState<
@@ -790,6 +810,7 @@ export function MeetingDigestTab({
 					}
 				/>
 			)}
+			{audienceDialog}
 
 			{!isLoading &&
 				!isError &&

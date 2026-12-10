@@ -1022,6 +1022,21 @@ export const AUDIT_ACTIONS: AuditActionEntry[] = [
 			"A project admin changed the project's Overview refresh mode: whether a refresh determines the current state from context, recommends a target state, or does both. Edits of the Overview's items are recorded as `project.updated`.",
 	},
 	{
+		key: "project.overview.refresh_started",
+		categoryId: "project",
+		labelKey: "settings.auditLog.actions.project.overview.refresh_started",
+		description:
+			"A person started a refresh of the project's Overview, which reads the project's sources and proposes changes for review. `metadata.runId` names the run, `metadata.mode` the refresh mode it used, and `metadata.modeOverridden` whether that mode was a one-time choice instead of the project's default.",
+	},
+	{
+		key: "project.overview.recommendations_decided",
+		categoryId: "project",
+		labelKey:
+			"settings.auditLog.actions.project.overview.recommendations_decided",
+		description:
+			"A person decided recommendations a refresh proposed for the project's Overview: accepted (as proposed or edited), rejected, kept a flag, or removed a flagged item. `metadata.decisions` lists, per recommendation, the decision, its outcome (including refusals such as outdated or already decided), the classification an accepted item landed as, whether the value was edited, and whether the reviewer confirmed an item as current without remaining evidence. `metadata.changedFields` names the project fields the call rewrote. Proposed and edited values are not recorded.",
+	},
+	{
 		key: "project.meeting.sync_stopped",
 		categoryId: "project",
 		labelKey: "settings.auditLog.actions.project.meeting.sync_stopped",
@@ -2247,6 +2262,13 @@ export const AUDIT_ACTIONS: AuditActionEntry[] = [
 		labelKey: "settings.auditLog.actions.project.parlume.action_dismissed",
 		description:
 			"A project member dismissed a change Parlume proposed in a meeting. Nothing was changed.",
+	},
+	{
+		key: "project.parlume.attendee_allowed",
+		categoryId: "project",
+		labelKey: "settings.auditLog.actions.project.parlume.attendee_allowed",
+		description:
+			"A project Editor or Admin who was in a meeting allowed one participant Parlume could not confirm, for that meeting only, and Parlume rejoined it. The participant gets no access to Fabric or the project. The row names the participant as the meeting showed them, never the link.",
 	},
 	{
 		key: "project.parlume.request_answered",

@@ -15,9 +15,14 @@ import {
 	COMPLETION_CLAIM_JUDGE_AGENT_KEY,
 } from "../lib/completion-claim-prompts";
 import { DIRECT_CHAT_MEMORY_PROMPT_AGENT_KEY } from "../lib/direct-chat-memory-prompt";
+import {
+	FABRIC_SELF_KNOWLEDGE_INTAKE_AGENT_KEY,
+	FABRIC_SELF_KNOWLEDGE_PROMPT_AGENT_KEY,
+} from "../lib/fabric-self-knowledge-prompt";
 import { LIVING_MEMORY_DECISIONS_PROMPT_AGENT_KEY } from "../lib/living-memory-decisions-prompt";
 import { ORCHESTRATOR_MEMORY_PROMPT_AGENT_KEY } from "../lib/orchestrator-memory-prompt";
 import { PAGE_ASK_PROMPT_AGENT_KEY } from "../lib/page-ask-prompt";
+import { PROJECT_OVERVIEW_REFRESH_PROMPT_AGENT_KEY } from "../lib/project-overview-refresh-prompt";
 import {
 	bindableDocumentTypes,
 	findPromptAgentTarget,
@@ -557,6 +562,14 @@ describe("Assistant prompts", () => {
 			COMPLETION_CLAIM_CORRECTION_AGENT_KEY,
 			"Assistant Completion Claim Correction",
 		],
+		[
+			FABRIC_SELF_KNOWLEDGE_PROMPT_AGENT_KEY,
+			"Assistant Fabric Product Knowledge",
+		],
+		[
+			FABRIC_SELF_KNOWLEDGE_INTAKE_AGENT_KEY,
+			"Assistant Fabric Intake Rule",
+		],
 	] as const) {
 		it(`${key} is bindable under Assistant for GENERAL with no story kind`, () => {
 			const target = findPromptAgentTarget(key);
@@ -705,6 +718,20 @@ describe("time suggestion prompt", () => {
 		// slot leaves it on the default body forever.
 		const target = findPromptAgentTarget(TIME_SUGGESTION_PROMPT_AGENT_KEY);
 		expect(target?.featureType).toBe("REPORTS");
+		expect(target?.actions).toEqual([
+			{ documentType: "GENERAL", storyKind: null },
+		]);
+	});
+});
+
+describe("Project Overview refresh prompt (Fizzy #2188)", () => {
+	it("is bound for GENERAL with no story kind, by the shared key", () => {
+		// The engine resolves the binding at exactly this slot; any other slot
+		// leaves it on the default body forever.
+		const target = findPromptAgentTarget(
+			PROJECT_OVERVIEW_REFRESH_PROMPT_AGENT_KEY,
+		);
+		expect(target?.featureType).toBe("PROJECT_DOCUMENTS");
 		expect(target?.actions).toEqual([
 			{ documentType: "GENERAL", storyKind: null },
 		]);

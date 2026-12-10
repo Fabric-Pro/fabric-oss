@@ -514,6 +514,15 @@ export const FEATURE_FLAG_REGISTRY = {
 		orgScopable: true,
 		note: "Fizzy #2188. A rollout gate and a spend switch: each refresh costs several model calls and context retrievals. Off means absent rather than present and failing: the Overview renders as before it, its procedures answer NOT_FOUND, and items, refreshes and undecided recommendations are kept but never read, so turning it back on restores them, and a field edited while it was off wins. Do not enable any organization until project context marks accepted To Be items as planned for the prompts that read the Overview fields; until then an accepted future item would reach document generation and coding agents as if it were current. Enable it per organization, after both the web deployment and the Temporal worker rollout have completed. The env var is a new name that no deployment sets, so the registry default governs. Resolve it for the organization that owns the project, in API code and activities, never in workflow code.",
 	},
+	FABRIC_SELF_KNOWLEDGE: {
+		label: "Fabric self-knowledge",
+		description:
+			'Tells the assistant what Fabric is, that an unqualified "Fabric" means this product, and to answer questions about Fabric from its public docs, so a question such as "what can Fabric do?" is answered rather than met with "which Fabric do you mean?".',
+		envVar: "FABRIC_FEATURE_FABRIC_SELF_KNOWLEDGE",
+		default: true,
+		orgScopable: true,
+		note: "Default-ON rollback lever. Off restores the prior behavior at every entry point it gates: no product hint in the Direct or Orchestrator system prompt, no Fabric rule for the Orchestrator's intake reviewer, and no docs search pre-registered in the Simple Mode (Orchestrator) loop. It also gates the source code index: off for an organization, fabric_search_docs with scope 'source' answers that the code cannot be searched there; off instance-wide, the worker's daily refresh of that index does nothing and the last loaded index is kept. It does not gate fabric_search_docs's docs scope: the tool's whole-word matching, its overview fallback and its routing for questions such as 'what can Fabric do?' are a bug fix and apply either way. Because the default is ON, a flag lookup that fails resolves ON, so an admin's OFF is not durable against a fault in the override table. Resolved in activities and in the gateway's fabric_search_docs handler, never in workflow code: the preload activity answers for the Orchestrator, which reads that recorded answer.",
+	},
 } as const satisfies Record<string, FeatureFlagDefinition>;
 
 export type FeatureFlagKey = keyof typeof FEATURE_FLAG_REGISTRY;

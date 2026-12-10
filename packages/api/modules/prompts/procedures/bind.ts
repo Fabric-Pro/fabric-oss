@@ -9,8 +9,6 @@ import {
 } from "@repo/database";
 import {
 	findPromptAgentTarget,
-	PROPOSAL_CLIENT_MAIN_AGENT_KEY,
-	PROPOSAL_CLIENT_REVISION_AGENT_KEY,
 	promptDocumentTypeLabel,
 } from "@repo/utils/prompt-action-catalog";
 import { z } from "zod";
@@ -26,6 +24,7 @@ import {
 import { verifyOrganizationMembership } from "../../organizations/lib/membership";
 import { announceDefaultChange } from "../lib/announce-default-change";
 import { assertNotSupersededAction } from "../lib/assert-not-superseded-action";
+import { assertScopeAllowsTargets } from "../lib/assert-scope-allows-targets";
 import { assertWithinPromptContentLimit } from "../lib/assert-valid-template";
 import {
 	clearPromptOverridesCommand,
@@ -95,42 +94,6 @@ async function assertMayBindAtScope({
 		// isDefault and including the project-narrowed variant — there are no
 		// project-level roles yet, so the org admins are the writers.
 		await requireOrganizationAdmin(organizationId, user.id);
-	}
-}
-
-/**
- * Agents no personal (USER) binding may target.
- *
- * The client-only Main prompt of a coordinated Proposal is everything the
- * client reads, and a personal default outranks the organization's, so one
- * person's preference could otherwise put internal notes in front of a client
- * (Fizzy #2801). Its revision prompt steers every AI change to that same
- * document, so it is refused alike (Fizzy #2946). Only the write is refused:
- * precedence and the readers are unchanged, and clearing stays open so nothing
- * can be stranded.
- */
-const PERSONAL_BINDING_REFUSED_TARGETS: ReadonlySet<string> = new Set([
-	PROPOSAL_CLIENT_MAIN_AGENT_KEY,
-	PROPOSAL_CLIENT_REVISION_AGENT_KEY,
-]);
-
-function assertPersonalBindingAllowed(
-	scope: "SYSTEM" | "ORG" | "USER",
-	targetKeys: readonly string[],
-) {
-	if (scope !== "USER") {
-		return;
-	}
-	const refused = targetKeys.find((key) =>
-		PERSONAL_BINDING_REFUSED_TARGETS.has(key),
-	);
-	if (refused) {
-		// Named as the Prompt Library lists it, so the member knows which
-		// action to leave out.
-		const label = findPromptAgentTarget(refused)?.label ?? refused;
-		throw new ORPCError("BAD_REQUEST", {
-			message: `The "${label}" prompt applies to the whole organization and cannot be set as a personal default. Ask an organization admin to change the organization's prompt instead.`,
-		});
 	}
 }
 
@@ -213,7 +176,7 @@ export const bindProcedures = {
 				context.session,
 			);
 
-			assertPersonalBindingAllowed(input.scope, [input.targetKey]);
+			assertScopeAllowsTargets(input.scope, [input.targetKey]);
 
 			// Tier compatibility FIRST, so a projectId on SYSTEM/USER fails with
 			// the scope message rather than a membership lookup's refusal.
@@ -498,7 +461,7 @@ export const bindProcedures = {
 			);
 			// All or nothing, like the write itself: one refused target refuses
 			// the request.
-			assertPersonalBindingAllowed(
+			assertScopeAllowsTargets(
 				input.scope,
 				input.targets.map((t) => t.targetKey),
 			);

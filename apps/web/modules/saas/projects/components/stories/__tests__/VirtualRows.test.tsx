@@ -1,4 +1,10 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import {
+	act,
+	cleanup,
+	fireEvent,
+	render,
+	screen,
+} from "@testing-library/react";
 import type { CSSProperties } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { VirtualListRegistry, VirtualRows } from "../VirtualRows";
@@ -18,6 +24,9 @@ function rowTop(element: Element): number {
 }
 
 beforeEach(() => {
+	// The virtualizer's scroll-end debounce outlives unmount; fake it so
+	// afterEach can drop it before the jsdom window is torn down.
+	vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 	scrollY = 0;
 	Object.defineProperty(window, "innerHeight", {
 		configurable: true,
@@ -54,6 +63,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	cleanup();
+	vi.clearAllTimers();
+	vi.useRealTimers();
 	vi.restoreAllMocks();
 });
 

@@ -205,6 +205,17 @@ describe("entry quick view", () => {
 		expect(card).not.toHaveTextContent("Development");
 	});
 
+	it("keeps a multiline note to one truncated line in the entry's row", () => {
+		renderDay([detailed]);
+
+		const row = entryButton(/^details .*Code review/);
+		const note = within(row).getByText((_, element) => {
+			return element?.textContent === longNote;
+		});
+		expect(note).toHaveClass("block", "truncate");
+		expect(note).not.toHaveClass("whitespace-pre-wrap");
+	});
+
 	it("leaves out a missing work item, start/stop and note", async () => {
 		const user = userEvent.setup();
 		renderDay();

@@ -406,9 +406,23 @@ describe("audit.taxonomy handler", () => {
 		// + 1 weave.session.plan_decided = 296.
 		// + 1 project.overview.refresh_mode_changed (a project admin changed
 		// how the project's Overview is refreshed; Fizzy #2188) = 297.
-		expect(result.actions).toHaveLength(297);
+		// + 1 project.overview.refresh_started (a person started a refresh of
+		// the project's Overview; run id, mode and override marker only;
+		// Fizzy #2188) = 298.
+		// + 1 project.overview.recommendations_decided (a person decided
+		// Overview recommendations; per id the decision, its outcome and the
+		// edit and confirmation markers, never the values; Fizzy #2188) = 299.
+		// + 1 project.parlume.attendee_allowed (a project editor in the
+		// meeting allowed one participant for that meeting only; ids and the
+		// participant's printable name only) = 300.
+		expect(result.actions).toHaveLength(300);
+		expect(result.actions).toContain("project.parlume.attendee_allowed");
 		expect(result.actions).toContain(
 			"project.overview.refresh_mode_changed",
+		);
+		expect(result.actions).toContain("project.overview.refresh_started");
+		expect(result.actions).toContain(
+			"project.overview.recommendations_decided",
 		);
 		expect(result.actions).toContain(
 			"project.transcript_folder.recordings_changed",
