@@ -48,12 +48,32 @@ test("every job is fail-closed to the canonical public repository", () => {
 	assert.equal(guards.length, 3);
 });
 
-test("every action reference is pinned to an exact commit", () => {
-	const actionReferences = [...workflow.matchAll(/uses:\s*([^\s#]+)/g)].map(
+const actionReferences = (source) =>
+	[...source.matchAll(/uses:\s*([^\s#]+)/g)].map(
 		([, reference]) => reference,
 	);
-	assert.ok(actionReferences.length > 0);
-	for (const reference of actionReferences) {
+
+// A repository-local action runs from the commit the workflow checked out, so
+// it is as fixed as the workflow itself; the actions it uses must be pinned.
+const LOCAL_ACTION = /^\.\/\.github\/actions\/[a-z0-9-]+$/;
+
+test("every action reference is pinned to an exact commit", async () => {
+	const references = actionReferences(workflow);
+	assert.ok(references.length > 0);
+	for (const reference of references) {
+		if (LOCAL_ACTION.test(reference)) {
+			const action = await readFile(
+				new URL(
+					`../../../${reference.slice(2)}/action.yml`,
+					import.meta.url,
+				),
+				"utf8",
+			);
+			for (const nested of actionReferences(action)) {
+				assert.match(nested, /@[0-9a-f]{40}$/);
+			}
+			continue;
+		}
 		assert.match(reference, /@[0-9a-f]{40}$/);
 	}
 });

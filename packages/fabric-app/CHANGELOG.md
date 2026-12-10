@@ -1,5 +1,11 @@
 # fabric-app
 
+## 1.18.4
+
+### Patch Changes
+
+- fa5907b: The public snapshot image build accepts the repository's own knowledge-index step again, so self-hosted worker images are published with the Fabric knowledge index of their release.
+
 ## 1.18.3
 
 ### Patch Changes

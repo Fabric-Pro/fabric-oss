@@ -135,7 +135,7 @@ jobs:
         run: |
           python3 -m pip install --disable-pip-version-check --break-system-packages PyYAML==6.0.3
           python3 .github/scripts/staging/test_workflows.py
-          node --test .github/actions/oss-snapshot/*manifest.test.mjs
+          node --test .github/actions/oss-snapshot/*manifest.test.mjs .github/actions/oss-snapshot/oss-snapshot-{consumer,retention,workflow}.test.mjs
           node --test .github/scripts/staging/promotion-*.test.mjs .github/scripts/staging/public-relay-changeset.test.mjs
           node --test .github/scripts/auto-merge/eligible.test.mjs
           node --test .github/scripts/temporal-replay/*.test.mjs
