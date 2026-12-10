@@ -193,6 +193,7 @@ describe("validatePrototypeHtml self-navigation", () => {
 		"<script>window.location.replace(target)</script>",
 		'<a href="#/x" target="_blank">x</a>',
 		'<script>h("a", { href: "#/x", target: "_top" })</script>',
+		"<script>h('a', { href: '#/x', target: 'preview' })</script>",
 	])("rejects navigating away: %s", (markup) => {
 		expect(
 			validatePrototypeHtml(`${TOKENS_PAGE}${markup}`, "tokens").problems,
@@ -215,6 +216,7 @@ window.location.hash = route;
 location.href = "#/detail";
 location.replace("#/list");
 if (location.hash === "#/list") { render(); }
+const ICONS = { check: '<path d="M20 6L9 17l-5-5"/>', target: '<circle cx="12" cy="12" r="9"/>' };
 </script>`;
 		expect(validatePrototypeHtml(page, "tokens")).toEqual({
 			ok: true,

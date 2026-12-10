@@ -68,6 +68,7 @@ export default async function OrganizationParlumePage({ params }: Props) {
 			/>
 			<ParlumePage
 				projectId={id}
+				organizationId={organization.id}
 				projectBasePath={`${basePath}/projects/${id}`}
 				settingsBasePath={`${basePath}/settings`}
 				canEdit={projectResult.project.canManageMembers === true}

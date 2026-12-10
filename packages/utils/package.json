@@ -198,6 +198,11 @@
 			"import": "./lib/orchestrator-memory-prompt.ts",
 			"default": "./lib/orchestrator-memory-prompt.ts"
 		},
+		"./fabric-self-knowledge-prompt": {
+			"types": "./lib/fabric-self-knowledge-prompt.ts",
+			"import": "./lib/fabric-self-knowledge-prompt.ts",
+			"default": "./lib/fabric-self-knowledge-prompt.ts"
+		},
 		"./completion-claim-prompts": {
 			"types": "./lib/completion-claim-prompts.ts",
 			"import": "./lib/completion-claim-prompts.ts",
@@ -277,6 +282,11 @@
 			"types": "./lib/roadmap-search-prompt.ts",
 			"import": "./lib/roadmap-search-prompt.ts",
 			"default": "./lib/roadmap-search-prompt.ts"
+		},
+		"./parlume-audience": {
+			"types": "./lib/parlume-audience.ts",
+			"import": "./lib/parlume-audience.ts",
+			"default": "./lib/parlume-audience.ts"
 		},
 		"./parlume-chat-delivery-evidence": {
 			"types": "./lib/parlume-chat-delivery-evidence.ts",
@@ -882,6 +892,11 @@
 			"types": "./lib/project-overview.ts",
 			"import": "./lib/project-overview.ts",
 			"default": "./lib/project-overview.ts"
+		},
+		"./project-overview-refresh-prompt": {
+			"types": "./lib/project-overview-refresh-prompt.ts",
+			"import": "./lib/project-overview-refresh-prompt.ts",
+			"default": "./lib/project-overview-refresh-prompt.ts"
 		}
 	},
 	"name": "@repo/utils",

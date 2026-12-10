@@ -115,6 +115,7 @@ vi.mock("@repo/database", () => ({
 	})),
 	getDefaultRagSettings: () => ({ similarityThreshold: 0.5 }),
 	getProjectRagSettings: vi.fn(),
+	isFeatureEnabledOrDefault: async () => false,
 	getWorkflowById: vi.fn(),
 	listWorkflows: state.listWorkflows,
 	loadProjectDatabricksKnowledgeBinding: async () => null,

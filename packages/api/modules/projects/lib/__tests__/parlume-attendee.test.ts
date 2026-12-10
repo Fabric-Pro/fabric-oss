@@ -16,6 +16,7 @@ import {
 	ParlumeBridgeUnavailableError,
 	ParlumeProviderError,
 	purgeParlumeBridgeStorage,
+	readParlumeBotMeetingUrl,
 	sendParlumeChatMessage,
 	sendParlumeGuestUpdates,
 	sendParlumeLiveControl,
@@ -854,6 +855,38 @@ describe("leaveParlumeMeetingBot", () => {
 
 // Attendee refused the notice of a guest present at entry: "Bot is in state
 // joining and cannot send chat messages".
+describe("readParlumeBotMeetingUrl", () => {
+	const joinedBy =
+		"https://teams.microsoft.com/l/meetup-join/example/0?context=example";
+
+	it("reads the link a bot joined by from its own record", async () => {
+		fetchMock.mockResolvedValue(
+			Response.json({ id: "bot_abc123", meeting_url: joinedBy }),
+		);
+
+		await expect(
+			readParlumeBotMeetingUrl({ attendee, providerBotId: "bot_abc123" }),
+		).resolves.toBe(joinedBy);
+		const [url, init] = fetchMock.mock.calls[0] ?? [];
+		expect(url).toBe("https://app.attendee.dev/api/v1/bots/bot_abc123");
+		expect(init?.method).toBeUndefined();
+		expect(init?.headers).toMatchObject({
+			Authorization: "Token operator-key",
+		});
+	});
+
+	it.each([
+		["a refused request", new Response(null, { status: 404 })],
+		["a record without a link", Response.json({ id: "bot_abc123" })],
+	])("answers null for %s", async (_case, response) => {
+		fetchMock.mockResolvedValue(response);
+
+		await expect(
+			readParlumeBotMeetingUrl({ attendee, providerBotId: "bot_abc123" }),
+		).resolves.toBeNull();
+	});
+});
+
 describe("waitForParlumeBotInCall", () => {
 	function stateResponse(state: string) {
 		return new Response(JSON.stringify({ id: "bot_abc123", state }), {

@@ -38,6 +38,24 @@ export const OVERVIEW_ITEM_SECTIONS = [
 
 export type OverviewItemSection = (typeof OVERVIEW_ITEM_SECTIONS)[number];
 
+/** The member of `values` equal to `value`, or null when there is none. */
+export function oneOf<T extends string>(
+	values: readonly T[],
+	value: string | null | undefined,
+): T | null {
+	return values.find((candidate) => candidate === value) ?? null;
+}
+
+export function isOverviewSection(value: string): value is OverviewSection {
+	return (OVERVIEW_SECTIONS as readonly string[]).includes(value);
+}
+
+export function isOverviewItemSection(
+	value: string,
+): value is OverviewItemSection {
+	return (OVERVIEW_ITEM_SECTIONS as readonly string[]).includes(value);
+}
+
 /**
  * The legacy `Project` column each item section projects into. The Feature
  * Snapshot is stored in `features`, which is why this map exists at all.

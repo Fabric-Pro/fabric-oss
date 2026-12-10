@@ -252,6 +252,19 @@ RUN addgroup --system --gid 1001 nodejs \
 WORKDIR /app/packages/temporal
 
 # =============================================================================
+# Fabric knowledge index, bundled for self-hosted installations
+# =============================================================================
+# The index of this image's own commit, which a self-hosted worker loads from
+# this path without any network request of its own
+# (activities/lib/fabric-knowledge/sources.ts). The public snapshot build
+# (.github/workflows/oss-snapshot-images.yml) builds it and replaces this
+# stage with a build context of the same name, holding
+# fabric-knowledge/fabric-knowledge.ndjson.gz. Every other build keeps this
+# empty directory: hosted workers download the release asset instead.
+FROM node:24-slim AS knowledge
+RUN mkdir -p /fabric-knowledge
+
+# =============================================================================
 # Stage 3: Production - runtime dependencies plus the application source
 # =============================================================================
 # Keep RUN out of this stage: a RUN after these copies misses the cache on every
@@ -272,6 +285,7 @@ COPY --link LICENSE NOTICE THIRD_PARTY_NOTICES.md /app/
 # prisma/zod directory is the generator's input, and generate rewrites it.
 COPY --link --from=prisma /app/packages/database/prisma/generated /app/packages/database/prisma/generated
 COPY --link --from=prisma /app/packages/database/prisma/zod /app/packages/database/prisma/zod
+COPY --link --from=knowledge /fabric-knowledge /app/fabric-knowledge
 
 ENV NODE_ENV=production
 ENV HOME=/var/lib/appuser

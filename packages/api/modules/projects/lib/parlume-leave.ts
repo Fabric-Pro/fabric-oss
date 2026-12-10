@@ -187,7 +187,12 @@ export async function requestParlumeLeave(input: {
 	session: {
 		id: string;
 		providerBotId: string;
-		streamGeneration: number;
+		/**
+		 * The stream the decision was made on, or null for a decision about
+		 * someone in the meeting, which holds whichever stream is live: the
+		 * stream that verifies as the bot is admitted must not void it.
+		 */
+		streamGeneration: number | null;
 	};
 	reason: ParlumeMeetingEndReason;
 	lastError: string | null;
@@ -216,7 +221,9 @@ export async function requestParlumeLeave(input: {
 	const now = new Date();
 	const where = {
 		id: input.session.id,
-		streamGeneration: input.session.streamGeneration,
+		...(input.session.streamGeneration === null
+			? {}
+			: { streamGeneration: input.session.streamGeneration }),
 		status: { in: [...leavableStatuses] },
 		finalizedAt: null,
 	};

@@ -302,6 +302,7 @@ export {
 	type ExtractMeetingInsightsOnDemandWorkflowOutput,
 	extractMeetingInsightsOnDemandWorkflow,
 } from "./extract-meeting-insights-on-demand";
+export { fabricKnowledgeRefreshWorkflow } from "./fabric-knowledge-refresh";
 export {
 	type FabricMentionReplyWorkflowInput,
 	type FabricMentionReplyWorkflowOutput,
@@ -572,6 +573,11 @@ export {
 	type OrganizationDeleteCleanupWorkflowOutput,
 	organizationDeleteCleanupWorkflow,
 } from "./organization-deletion";
+// Project Overview refresh workflow (Fizzy #2188)
+export {
+	type OverviewRefreshWorkflowOutput,
+	overviewRefreshWorkflow,
+} from "./overview-refresh-workflow";
 export {
 	parlumeAutoJoinOccurrenceWorkflow,
 	parlumeAutoJoinPlannerWorkflow,
@@ -674,6 +680,12 @@ export {
 // Proposal export to PDF and Word, and its daily cleanup (Fizzy #2946)
 export { proposalExportWorkflow } from "./proposal-export";
 export { proposalExportCleanupWorkflow } from "./proposal-export-cleanup";
+// Feature prototype generation (Fizzy #2611)
+export {
+	type PrototypeRunOutcome,
+	type PrototypeRunWorkflowInput,
+	prototypeRunWorkflow,
+} from "./prototype-run-workflow";
 // Publishing Suite 1C-2d-2a — hourly reconciliation sweep (the cycle-level
 // PENDING -> ABANDONED write and the enrolment pass that feeds it).
 export {
@@ -858,12 +870,6 @@ export {
 	type TemplateInstanceExecutionOutput,
 	templateInstanceExecutionWorkflow,
 } from "./template-instance-execution";
-// Feature prototype generation (Fizzy #2611)
-export {
-	type PrototypeRunOutcome,
-	type PrototypeRunWorkflowInput,
-	prototypeRunWorkflow,
-} from "./prototype-run-workflow";
 // Durable AI test-case drafting (one run over one or more features)
 export {
 	type TestCaseDraftWorkflowInput,

@@ -1,3 +1,4 @@
+import { parlumeUnconfirmedAttendeeNotice } from "@repo/api/modules/projects/lib/parlume-allowance";
 import {
 	getParlumeBridgeSettings,
 	sendParlumeGuestUpdates,
@@ -6,7 +7,12 @@ import {
 	confirmParlumeAttendee,
 	isParlumeChannelMeeting,
 } from "@repo/api/modules/projects/lib/parlume-attendee-access";
-import { parlumeDepartureNotice } from "@repo/api/modules/projects/lib/parlume-attendee-standing";
+import {
+	clearParlumeStandingException,
+	parlumeDepartureNotice,
+	parlumeStandingKey,
+	recordParlumeStandingException,
+} from "@repo/api/modules/projects/lib/parlume-attendee-standing";
 import { recordParlumeAttendee } from "@repo/api/modules/projects/lib/parlume-confidential";
 import { isParlumeExternalParticipant } from "@repo/api/modules/projects/lib/parlume-guests";
 import { requestParlumeLeave } from "@repo/api/modules/projects/lib/parlume-leave";
@@ -111,6 +117,10 @@ export async function forwardParticipantEvent(
 			botId,
 			joined: false,
 		});
+		await clearParlumeStandingException({
+			sessionId: session.id,
+			participantId: id,
+		});
 		const left = await relay({
 			updates: [{ id, joined: false }],
 			placing: [{ id, pending: false, at }],
@@ -126,20 +136,36 @@ export async function forwardParticipantEvent(
 	if (!channel && !(await relay(checking))) {
 		return retry();
 	}
-	const userId = channel
+	const standing = channel
 		? null
 		: await confirmParlumeAttendee({ session, participant });
+	// What the bridge keeps for them and sends back with each turn.
+	const key = standing ? parlumeStandingKey(standing) : null;
 	// Recorded before the bridge hears of them, so a turn they ask, and the
 	// confidential discussion they are present for, find them on the session.
-	if (userId) {
-		await recordParlumeAttendee({ sessionId: session.id, userId });
+	// Only a project reader is a verified attendee; someone admitted through
+	// a pending invitation or an allowance is kept for the minute-by-minute
+	// recheck instead, and reads nothing.
+	if (standing?.kind === "reader") {
+		await recordParlumeAttendee({
+			sessionId: session.id,
+			userId: standing.userId,
+		});
+	} else if (key) {
+		await recordParlumeStandingException({
+			sessionId: session.id,
+			participantId: id,
+			key,
+			name: participant.name,
+		});
 	}
 	// The transcript and the Parlume page mark them by the outcome the bridge
-	// is told next: it takes no request from a guest.
+	// is told next: it takes no request from a guest. Only a project reader
+	// is marked a member.
 	await recordParlumeSpeakerMark({
 		sessionId: session.id,
 		participantId: id,
-		mark: userId ? "member" : "guest",
+		mark: standing?.kind === "reader" ? "member" : "guest",
 	});
 	if (!session.guestJoinedAt && isParlumeExternalParticipant(participant)) {
 		await db.parlumeMeetingSession.updateMany({
@@ -151,32 +177,43 @@ export async function forwardParticipantEvent(
 		sessionId: session.id,
 		botId,
 		joined: true,
-		confirmed: userId !== null,
+		confirmed: standing?.kind ?? null,
 	});
+	// An allowed external guest is placed, not reported as a guest, so the
+	// meeting does not turn notes-only for them.
 	let relayed = await relay(
-		userId
-			? { updates: [], placing: [{ id, pending: false, userId, at }] }
+		key
+			? {
+					updates: [],
+					placing: [{ id, pending: false, userId: key, at }],
+				}
 			: {
 					updates: [{ id, joined: true }],
 					placing: [{ id, pending: false, at }],
 				},
 	);
-	if (!userId && session.status !== "LEAVING") {
+	if (!key && session.status !== "LEAVING") {
 		try {
 			await requestParlumeLeave({
 				session: {
 					id: session.id,
 					providerBotId: session.providerBotId,
-					streamGeneration: session.streamGeneration,
+					// Someone already in the meeting is reported as the bot is
+					// admitted, while its stream verifies.
+					streamGeneration: null,
 				},
 				reason: "ATTENDEE_NOT_AUTHORIZED",
 				lastError: null,
 				captureStopped: true,
-				notice: parlumeDepartureNotice(
-					channel
-						? { kind: "channel" }
-						: { kind: "attendee", name: participant.name },
-				),
+				// Outside a channel meeting, an editor in the meeting may
+				// allow this participant for the meeting through the link the
+				// notice carries.
+				notice: channel
+					? parlumeDepartureNotice({ kind: "channel" })
+					: await parlumeUnconfirmedAttendeeNotice({
+							session,
+							participant,
+						}),
 			});
 		} catch {
 			relayed = false;

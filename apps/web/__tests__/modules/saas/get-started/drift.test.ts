@@ -133,12 +133,13 @@ const inPageSource = [
 	"apps/web/modules/saas/workspaces/components/WorkspacesList.tsx",
 	"apps/web/modules/saas/workspaces/components/WorkspaceCard.tsx",
 	"apps/web/modules/saas/pages/components/PagesList.tsx",
-	// My time: the header controls on the page, the week table, the day
-	// view's strip and entry line, and the "To confirm" list in their own
-	// components.
+	// My time: the header controls on the page, the week table, the month
+	// calendar, the day view's strip and entry line, and the "To confirm"
+	// list in their own components.
 	"apps/web/modules/saas/time-tracking/components/MyTimePage.tsx",
 	"apps/web/modules/saas/time-tracking/components/TimeSuggestions.tsx",
 	"apps/web/modules/saas/time-tracking/components/WeekTable.tsx",
+	"apps/web/modules/saas/time-tracking/components/MonthCalendar.tsx",
 	"apps/web/modules/saas/time-tracking/components/DayView.tsx",
 	"apps/web/modules/saas/mcp/components/McpServersView.tsx",
 	"apps/web/modules/saas/reports/components/ReportTemplatesPageTabs.tsx",

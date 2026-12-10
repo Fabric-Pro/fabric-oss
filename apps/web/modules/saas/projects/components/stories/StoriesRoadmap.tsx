@@ -248,6 +248,7 @@ import {
 	useDescriptionSearch,
 } from "./use-description-search";
 import { useDetailLoadFeedback } from "./use-detail-load-feedback";
+import { useRoadmapAiSearchDeepLink } from "./use-roadmap-ai-search-deep-link";
 import { useClassifyTracks } from "./useClassifyTracks";
 import { useDuplicateCheckPrefetch } from "./useDuplicateCheckPrefetch";
 import { useExportEstimate } from "./useExportEstimate";
@@ -869,6 +870,7 @@ export function StoriesRoadmap({ projectId, organizationSlug }: Props) {
 	const openAiSearch = useCallback((query: string) => {
 		setAiSearchSeed({ query, key: Date.now() });
 	}, []);
+	useRoadmapAiSearchDeepLink(openAiSearch);
 
 	// Scroll the deep-linked story (e.g. arrived from the PM-sync conflict
 	// overlay → `?storyId=<id>`) into view and pulse a highlight ring so the

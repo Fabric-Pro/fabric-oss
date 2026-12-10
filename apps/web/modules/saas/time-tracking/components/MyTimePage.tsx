@@ -28,8 +28,10 @@ import { useLocale, useTranslations } from "next-intl";
 import { useEffect, useMemo, useState } from "react";
 import { useSuggestionRun } from "../hooks/use-suggestion-run";
 import type { TimerStartValues } from "../hooks/use-timer";
-import { longDateLabel, weekRangeLabel } from "../lib/date-labels";
+import { longDateLabel, monthLabel, weekRangeLabel } from "../lib/date-labels";
 import type { EntrySelection } from "../lib/entry-draft";
+import { buildMonthWeeks } from "../lib/month-calendar";
+import { monthRange, shiftDateByMonths } from "../lib/report-month";
 import { suggestedWorkDates } from "../lib/suggestion-model";
 import {
 	buildWeekTable,
@@ -41,6 +43,7 @@ import {
 	readRememberedView,
 	rememberView,
 	resolveViewState,
+	TIME_VIEWS,
 	type TimeView,
 } from "../lib/view-state";
 import {
@@ -50,14 +53,69 @@ import {
 } from "../lib/zoned-time";
 import { DayView } from "./DayView";
 import { InfoHint } from "./InfoHint";
+import { MonthCalendar } from "./MonthCalendar";
 import { StartTimerButton } from "./StartTimerButton";
 import { TimerSettings } from "./TimerSettings";
 import { CheckActivityButton, TimeSuggestions } from "./TimeSuggestions";
 import { WeekTable } from "./WeekTable";
 
 /**
+ * Each view's name, arrow labels and total label, how its arrows move the
+ * date, and the entries it loads. A month step keeps the day of the month
+ * where it can, so going back to Week or Day lands near where it was left.
+ * The day view loads its whole week, for the strip of day totals, but counts
+ * only its own day (`countsWholeRange: false`).
+ */
+const PERIODS = {
+	day: {
+		name: "dayView",
+		previous: "previousDay",
+		next: "nextDay",
+		total: "dayTotal",
+		step: (date: string, by: number) => addDays(date, by),
+		range: weekRange,
+		countsWholeRange: false,
+	},
+	week: {
+		name: "weekView",
+		previous: "previousWeek",
+		next: "nextWeek",
+		total: "weekTotal",
+		step: (date: string, by: number) => addDays(date, 7 * by),
+		range: weekRange,
+		countsWholeRange: true,
+	},
+	month: {
+		name: "monthView",
+		previous: "previousMonth",
+		next: "nextMonth",
+		total: "monthTotal",
+		step: shiftDateByMonths,
+		range: monthRange,
+		countsWholeRange: true,
+	},
+} as const satisfies Record<TimeView, unknown>;
+
+function periodHeading(view: TimeView, date: string, locale: string): string {
+	switch (view) {
+		case "day":
+			return longDateLabel(date, locale);
+		case "week": {
+			const week = weekRange(date);
+			return weekRangeLabel(week.from, week.to, locale);
+		}
+		case "month":
+			return monthLabel(date, locale);
+		default: {
+			const unknownView: never = view;
+			return unknownView;
+		}
+	}
+}
+
+/**
  * My time: the caller's confirmed time across the organization's projects,
- * by week or by day, and the line to log more.
+ * by month, week or day, and the line to log more.
  *
  * The view and date live in the URL so a reload keeps them. Both depend on
  * the browser (its time zone decides "today", its storage the remembered
@@ -92,8 +150,10 @@ export function MyTimePage({ organizationId }: { organizationId: string }) {
 		rememberedView: browser?.rememberedView ?? null,
 		today,
 	});
+	const period = PERIODS[view];
 	const week = weekRange(date);
 	const dates = useMemo(() => weekDates(week.from), [week.from]);
+	const range = period.range(date);
 
 	const projectsQuery = useQuery({
 		...orpc.timeTracking.listLoggableProjects.queryOptions({
@@ -103,11 +163,11 @@ export function MyTimePage({ organizationId }: { organizationId: string }) {
 	});
 	const entriesQuery = useQuery({
 		...orpc.timeTracking.listEntries.queryOptions({
-			input: { organizationId, from: week.from, to: week.to },
+			input: { organizationId, from: range.from, to: range.to },
 		}),
 		enabled: browser !== null,
-		// Stepping into another week keeps the page (and anything half typed
-		// in the entry line) on screen until the new week arrives.
+		// Stepping into another week or month keeps the page (and anything
+		// half typed in the entry line) on screen until the new range arrives.
 		placeholderData: keepPreviousData,
 	});
 
@@ -175,16 +235,16 @@ export function MyTimePage({ organizationId }: { organizationId: string }) {
 		setFocusToken((token) => token + 1);
 	};
 
-	const step = view === "week" ? 7 : 1;
-	const periodTotal =
-		view === "week"
-			? (entriesQuery.data?.totalMinutes ?? 0)
-			: minutesByDate(entries, [date])[date];
+	const periodTotal = period.countsWholeRange
+		? (entriesQuery.data?.totalMinutes ?? 0)
+		: minutesByDate(entries, [date])[date];
+	// A whole week or month drawn from the previous range's entries would be
+	// wrong; one day may show from the week kept on screen.
 	const loading =
 		browser === null ||
 		entriesQuery.isPending ||
 		projectsQuery.isPending ||
-		(view === "week" && entriesQuery.isPlaceholderData);
+		(period.countsWholeRange && entriesQuery.isPlaceholderData);
 	const failed = entriesQuery.isError || projectsQuery.isError;
 
 	return (
@@ -239,7 +299,7 @@ export function MyTimePage({ organizationId }: { organizationId: string }) {
 						data-onboarding-target="time-view-switch"
 					>
 						<legend className="sr-only">{t("view")}</legend>
-						{(["day", "week"] as const).map((option) => (
+						{TIME_VIEWS.map((option) => (
 							<button
 								key={option}
 								type="button"
@@ -254,9 +314,7 @@ export function MyTimePage({ organizationId }: { organizationId: string }) {
 										: "border-transparent text-muted-foreground hover:text-foreground",
 								)}
 							>
-								{option === "day"
-									? t("dayView")
-									: t("weekView")}
+								{t(PERIODS[option].name)}
 							</button>
 						))}
 					</fieldset>
@@ -264,12 +322,10 @@ export function MyTimePage({ organizationId }: { organizationId: string }) {
 						type="button"
 						variant="outline"
 						size="icon-sm"
-						aria-label={
-							view === "week"
-								? t("previousWeek")
-								: t("previousDay")
+						aria-label={t(period.previous)}
+						onClick={() =>
+							navigate({ date: period.step(date, -1) })
 						}
-						onClick={() => navigate({ date: addDays(date, -step) })}
 					>
 						<ChevronLeftIcon aria-hidden="true" />
 					</Button>
@@ -277,10 +333,8 @@ export function MyTimePage({ organizationId }: { organizationId: string }) {
 						type="button"
 						variant="outline"
 						size="icon-sm"
-						aria-label={
-							view === "week" ? t("nextWeek") : t("nextDay")
-						}
-						onClick={() => navigate({ date: addDays(date, step) })}
+						aria-label={t(period.next)}
+						onClick={() => navigate({ date: period.step(date, 1) })}
 					>
 						<ChevronRightIcon aria-hidden="true" />
 					</Button>
@@ -288,15 +342,13 @@ export function MyTimePage({ organizationId }: { organizationId: string }) {
 						<Skeleton className="ml-2 h-5 w-48" />
 					) : (
 						<h2 className="ml-2 font-semibold text-base">
-							{view === "week"
-								? weekRangeLabel(week.from, week.to, locale)
-								: longDateLabel(date, locale)}
+							{periodHeading(view, date, locale)}
 						</h2>
 					)}
 				</div>
 				<p className="flex items-baseline gap-3">
 					<span className="text-muted-foreground text-sm">
-						{view === "week" ? t("weekTotal") : t("dayTotal")}
+						{t(period.total)}
 					</span>
 					<span className="font-semibold text-xl tabular-nums">
 						{loading ? "–" : formatDurationMinutes(periodTotal)}
@@ -315,6 +367,14 @@ export function MyTimePage({ organizationId }: { organizationId: string }) {
 				<p className="py-12 text-center text-muted-foreground text-sm">
 					{t("loadFailed")}
 				</p>
+			) : view === "month" ? (
+				// An empty month keeps its calendar: the dates are the point.
+				<MonthCalendar
+					weeks={buildMonthWeeks(entries, date)}
+					today={today}
+					suggestedDates={suggestedDates}
+					onOpenDay={(day) => navigate({ view: "day", date: day })}
+				/>
 			) : view === "week" ? (
 				table.rows.length === 0 ? (
 					<EmptyState className="rounded-lg border border-border bg-card">

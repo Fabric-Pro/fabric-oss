@@ -20,13 +20,14 @@ import {
 import { announceDefaultChange } from "../lib/announce-default-change";
 import { announceNomination } from "../lib/announce-nomination";
 import { assertNotSupersededAction } from "../lib/assert-not-superseded-action";
+import { assertScopeAllowsTargets } from "../lib/assert-scope-allows-targets";
 import { assertWithinPromptContentLimit } from "../lib/assert-valid-template";
 import { summariseNominationChange } from "../lib/nomination-summary";
-import { promptBindingCommand } from "../lib/system-enforcement";
 import {
 	assertNominatedVersionReachable,
 	assertPromptVersionReachable,
 } from "../lib/prompt-version-access";
+import { promptBindingCommand } from "../lib/system-enforcement";
 
 /**
  * Nominating a prompt as a shared default, and reviewing what was nominated.
@@ -166,6 +167,12 @@ export const nominateProcedures = {
 						"An organization is required to nominate an organization default",
 				});
 			}
+
+			// A proposal no reviewer could approve is refused up front.
+			assertScopeAllowsTargets(
+				input.targetScope,
+				input.targets.map((t) => t.targetKey),
+			);
 
 			// Before anything reads the body: a version is referenced by id, and
 			// the nomination flow SHOWS that body to a reviewing admin. Without
@@ -361,6 +368,10 @@ export const nominateProcedures = {
 
 			// Approving IS binding, so the bind refusal applies to the final
 			// action set, judged by the ROW's organization. Declining stays open.
+			assertScopeAllowsTargets(
+				nomination.targetScope,
+				targets.map((t) => t.targetKey),
+			);
 			await assertNotSupersededAction(
 				nomination.targetScope,
 				targets,

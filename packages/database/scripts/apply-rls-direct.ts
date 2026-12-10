@@ -470,6 +470,7 @@ async function applyRLS() {
 			// One row of meeting-bot settings per organization. No userId
 			// (`updatedById` is attribution); organizationId is NOT NULL.
 			{ name: "organization_parlume_settings", policy: "org_only" },
+			{ name: "parlume_attendee_allowance", policy: "org_only" }, // One-session meeting allowances; no owning user
 			{ name: "deleted_meeting_archive", policy: "user_owned" }, // 7-day recovery window for unlinked meetings (#2355)
 			{ name: "project_linked_teams_channel", policy: "user_owned" }, // Teams channels monitored for feature extraction
 			{ name: "project_linked_slack_channel", policy: "user_owned" }, // Slack channels monitored for feature extraction

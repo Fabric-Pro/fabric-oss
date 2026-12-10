@@ -17,6 +17,7 @@
  * below contain one.
  */
 
+import { FABRIC_SEARCH_DOCS_TOOL_DEFINITION } from "../../../lib/fabric-docs-tool-definitions";
 import {
 	FABRIC_CHAT_TOOL_DEFINITIONS,
 	type FabricChatToolName,
@@ -220,9 +221,9 @@ const DISCOVERY: Record<FabricChatToolName, Discovery> = {
 			"runtime tools frame fabric call list sources project, page compatible tools, runtimeTools schema, dashboard live data, Fabric page tools",
 	},
 	fabric_search_docs: {
-		when: "When someone asks how to use Fabric itself (its documentation, organization settings, members and invitations, or any feature): search the public product docs and cite the matching section.",
+		when: 'When someone asks what Fabric itself is or can do, how to get started, or how to use it (its documentation, organization settings, members and invitations, or any feature): search the public product docs and cite the matching section. When they ask how Fabric is implemented or where something is in its code, call it with scope "source" and cite the GitHub links.',
 		keywords:
-			"how do I, how to, in Fabric, where do I, documentation, user guide, invite members, add members, feature help",
+			"how do I, how to, in Fabric, where do I, documentation, user guide, invite members, add members, feature help, how is Fabric implemented, Fabric source code",
 	},
 	fabric_list_workflows: {
 		when: "To find a workflow or routine the person already has, or to see what is scheduled.",
@@ -408,12 +409,28 @@ function describe(tool: {
 		.join(" ");
 }
 
-export const FABRIC_GATEWAY_CATALOG_TOOLS: FabricAiTool[] =
-	FABRIC_CHAT_TOOL_DEFINITIONS.map((definition) => ({
+function catalogTool(definition: {
+	name: FabricChatToolName;
+	description: string;
+	inputSchema: Record<string, unknown>;
+}): Required<Pick<FabricAiTool, "name" | "description" | "inputSchema">> {
+	return {
 		name: definition.name,
 		description: describe({
 			...definition,
 			description: withoutDryRunNote(definition.description),
 		}),
 		inputSchema: withoutDryRun(definition.inputSchema),
-	}));
+	};
+}
+
+export const FABRIC_GATEWAY_CATALOG_TOOLS: FabricAiTool[] =
+	FABRIC_CHAT_TOOL_DEFINITIONS.map(catalogTool);
+
+/**
+ * `fabric_search_docs` exactly as the catalogue lists it, for the loop to
+ * pre-register when the turn knows about Fabric itself.
+ */
+export const FABRIC_SEARCH_DOCS_CATALOG_TOOL = catalogTool(
+	FABRIC_SEARCH_DOCS_TOOL_DEFINITION,
+);

@@ -18,6 +18,12 @@ import {
 	DIRECT_CHAT_MEMORY_PROMPT_AGENT_KEY,
 } from "@repo/utils/direct-chat-memory-prompt";
 import {
+	FABRIC_SELF_KNOWLEDGE_FALLBACK_BODY,
+	FABRIC_SELF_KNOWLEDGE_INTAKE_AGENT_KEY,
+	FABRIC_SELF_KNOWLEDGE_INTAKE_FALLBACK_BODY,
+	FABRIC_SELF_KNOWLEDGE_PROMPT_AGENT_KEY,
+} from "@repo/utils/fabric-self-knowledge-prompt";
+import {
 	LIVING_MEMORY_DECISIONS_FALLBACK_BODY,
 	LIVING_MEMORY_DECISIONS_PROMPT_AGENT_KEY,
 } from "@repo/utils/living-memory-decisions-prompt";
@@ -101,6 +107,10 @@ import {
 	FEATURE_FLAG_CLEANUP_FALLBACK_BODY,
 	FEATURE_FLAG_CLEANUP_PROMPT_AGENT_KEY,
 } from "@repo/utils/feature-flag-cleanup-prompt";
+import {
+	PROJECT_OVERVIEW_REFRESH_FALLBACK_BODY,
+	PROJECT_OVERVIEW_REFRESH_PROMPT_AGENT_KEY,
+} from "@repo/utils/project-overview-refresh-prompt";
 import {
 	REPORT_PARAMETER_DEFAULTS_FALLBACK_BODY,
 	REPORT_PARAMETER_DEFAULTS_PROMPT_AGENT_KEY,
@@ -611,6 +621,15 @@ const PROMPT_DOCUMENT_TYPE_BINDINGS: Record<string, SeedBindingSpec> = {
 		storyKind: null as null,
 		targetKey: TIME_SUGGESTION_PROMPT_AGENT_KEY,
 	},
+	// project_overview_refresh: the Project Overview refresh (Fizzy #2188).
+	// Dedicated agent key, GENERAL + null: one prompt per tenant covers every
+	// project. The state vocabulary, the evidence rule, the mode rules and the
+	// fencing of every source stay in code, appended after this body.
+	[PROJECT_OVERVIEW_REFRESH_PROMPT_AGENT_KEY]: {
+		documentTypes: ["GENERAL"],
+		storyKind: null as null,
+		targetKey: PROJECT_OVERVIEW_REFRESH_PROMPT_AGENT_KEY,
+	},
 	// orchestrator_memory_context / direct_chat_memory_context: how each
 	// assistant engine reads what it recalls from earlier conversations and
 	// runs. Dedicated agent keys so the memory activities resolve prompts
@@ -641,6 +660,20 @@ const PROMPT_DOCUMENT_TYPE_BINDINGS: Record<string, SeedBindingSpec> = {
 		documentTypes: ["GENERAL"],
 		storyKind: null as null,
 		targetKey: COMPLETION_CLAIM_CORRECTION_AGENT_KEY,
+	},
+	// assistant_fabric_self_knowledge / orchestrator_fabric_intake_rule: what
+	// the assistant knows about Fabric itself, and the intake reviewer's rule
+	// that "Fabric" means this product. Dedicated agent keys, GENERAL + null:
+	// one prompt per tenant covers every conversation.
+	[FABRIC_SELF_KNOWLEDGE_PROMPT_AGENT_KEY]: {
+		documentTypes: ["GENERAL"],
+		storyKind: null as null,
+		targetKey: FABRIC_SELF_KNOWLEDGE_PROMPT_AGENT_KEY,
+	},
+	[FABRIC_SELF_KNOWLEDGE_INTAKE_AGENT_KEY]: {
+		documentTypes: ["GENERAL"],
+		storyKind: null as null,
+		targetKey: FABRIC_SELF_KNOWLEDGE_INTAKE_AGENT_KEY,
 	},
 	// publishing_topic_suggestion: the daily scan that decides which of a
 	// project's recent activity is worth publishing, and writes the summary at
@@ -7596,6 +7629,30 @@ Rules:
 		content: TIME_SUGGESTION_FALLBACK_BODY,
 	},
 	{
+		// project_overview_refresh: proposes changes to the Project Overview
+		// (Brief, Goals, Feature Snapshot, Tech Stack, Project Types) from the
+		// project's sources (Fizzy #2188).
+		//
+		// The body lives in @repo/utils (PROJECT_OVERVIEW_REFRESH_FALLBACK_BODY)
+		// so this seed and the engine that resolves the binding share ONE
+		// definition. The guardrails and the output contract are the engine's.
+		//
+		// INSERT-ONLY: once this seeds, changing the text does nothing on an
+		// environment that already ran the seed. Ship wording changes as an
+		// explicit UPDATE migration.
+		key: PROJECT_OVERVIEW_REFRESH_PROMPT_AGENT_KEY,
+		name: "Project Overview Refresh",
+		description:
+			"Recommends changes to a project's Overview from its documents, transcripts, roadmap and code. A person decides every recommendation; As Is needs evidence and the section outcomes are computed in code.",
+		category: "project-overview",
+		tags: ["project-overview", "recommendations", "ai-generation"],
+		format: "HANDLEBARS" as const,
+		promptType: "STRUCTURED" as const,
+		structuredFormat: "JSON" as const,
+		isPublic: true,
+		content: PROJECT_OVERVIEW_REFRESH_FALLBACK_BODY,
+	},
+	{
 		// orchestrator_memory_context: how the Orchestrator assistant reads what
 		// it remembers — preferences, learned patterns and recalled past
 		// conversations, framed as history that must be checked with a tool
@@ -7688,6 +7745,52 @@ Rules:
 		format: "HANDLEBARS" as const,
 		isPublic: true,
 		content: COMPLETION_CLAIM_CORRECTION_FALLBACK_BODY,
+	},
+	{
+		// assistant_fabric_self_knowledge: what both assistant engines are told
+		// about Fabric itself, a short overview from the public docs, that an
+		// unqualified "Fabric" means this product, and to answer how-to
+		// questions from the docs with links.
+		//
+		// The body lives in @repo/utils (FABRIC_SELF_KNOWLEDGE_FALLBACK_BODY)
+		// so this seed and the resolver activity share ONE definition. One
+		// HANDLEBARS variable, docs_tool_available, decides whether the body
+		// names the docs search tool.
+		//
+		// INSERT-ONLY: once this seeds, changing the text does nothing on an
+		// environment that already ran the seed. Ship wording changes as an
+		// explicit UPDATE migration.
+		key: FABRIC_SELF_KNOWLEDGE_PROMPT_AGENT_KEY,
+		name: "Assistant Fabric Product Knowledge",
+		description:
+			'What the assistant knows about Fabric itself: a short overview from the public docs, that an unqualified "Fabric" means this product, and to answer questions about using Fabric from its docs with links.',
+		category: "assistant",
+		tags: ["assistant", "direct-chat", "orchestrator", "fabric-docs"],
+		format: "HANDLEBARS" as const,
+		isPublic: true,
+		content: FABRIC_SELF_KNOWLEDGE_FALLBACK_BODY,
+	},
+	{
+		// orchestrator_fabric_intake_rule: the rule the Orchestrator's intake
+		// reviewer gets before it decides whether to ask a clarifying
+		// question, so "what can Fabric do?" is not met with "which Fabric?".
+		//
+		// The body lives in @repo/utils
+		// (FABRIC_SELF_KNOWLEDGE_INTAKE_FALLBACK_BODY) so this seed and the
+		// clarity activity share ONE definition. No variables.
+		//
+		// INSERT-ONLY: once this seeds, changing the text does nothing on an
+		// environment that already ran the seed. Ship wording changes as an
+		// explicit UPDATE migration.
+		key: FABRIC_SELF_KNOWLEDGE_INTAKE_AGENT_KEY,
+		name: "Assistant Fabric Intake Rule",
+		description:
+			'The rule the Orchestrator\'s intake reviewer follows about Fabric: an unqualified "Fabric" means this product, and a question about Fabric itself is clear, so it never asks which Fabric is meant.',
+		category: "assistant",
+		tags: ["assistant", "orchestrator", "clarification"],
+		format: "HANDLEBARS" as const,
+		isPublic: true,
+		content: FABRIC_SELF_KNOWLEDGE_INTAKE_FALLBACK_BODY,
 	},
 ];
 

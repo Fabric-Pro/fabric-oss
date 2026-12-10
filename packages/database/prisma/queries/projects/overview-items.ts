@@ -27,6 +27,7 @@
 
 import { logger } from "@repo/logs";
 import {
+	isOverviewItemSection,
 	OVERVIEW_CLASSIFICATIONS,
 	OVERVIEW_GOAL_HORIZONS,
 	OVERVIEW_ITEM_EDIT_BOUNDS,
@@ -288,7 +289,14 @@ export async function withOverviewProjectLock<T extends { status: string }>(
 	}
 }
 
-interface OverviewScope {
+/**
+ * The project and organization of a locked write. The exported in-transaction
+ * helpers below take it, so another locked write (deciding recommendations)
+ * can reuse them inside its own `withOverviewProjectLock` callback. Never call
+ * the public item commands from inside a locked write: each opens its own
+ * lock transaction.
+ */
+export interface OverviewScope {
 	projectId: string;
 	organizationId: string;
 }
@@ -300,7 +308,7 @@ interface OverviewSyncRemoval {
 	hadPendingRecommendation: boolean;
 }
 
-function readItems(
+export function readOverviewItems(
 	tx: Prisma.TransactionClient,
 	{ projectId, organizationId }: OverviewScope,
 ): Promise<OverviewItemRecord[]> {
@@ -316,7 +324,7 @@ function readItems(
  * an item is deleted: the composite target reference nulls `targetItemId` on
  * delete, after which nothing finds them.
  */
-async function outdatePendingRecommendations(
+export async function outdatePendingOverviewRecommendations(
 	tx: Prisma.TransactionClient,
 	{ projectId, organizationId }: OverviewScope,
 	itemIds: readonly string[],
@@ -363,7 +371,7 @@ async function syncOverviewItems(
 	removals: OverviewSyncRemoval[];
 }> {
 	const { projectId, organizationId } = scope;
-	const items = await readItems(tx, scope);
+	const items = await readOverviewItems(tx, scope);
 	const pending = await tx.projectOverviewRecommendation.findMany({
 		where: {
 			projectId,
@@ -382,7 +390,7 @@ async function syncOverviewItems(
 	});
 
 	if (plan.deletes.length > 0) {
-		await outdatePendingRecommendations(
+		await outdatePendingOverviewRecommendations(
 			tx,
 			scope,
 			plan.outdatedRecommendationItemIds,
@@ -398,7 +406,7 @@ async function syncOverviewItems(
 	}
 
 	if (plan.repositions.length > 0) {
-		await repositionItems(
+		await repositionOverviewItems(
 			tx,
 			scope,
 			plan.repositions.map((move) => ({
@@ -432,7 +440,7 @@ async function syncOverviewItems(
 	return {
 		items: isEmptyOverviewSyncPlan(plan)
 			? items
-			: await readItems(tx, scope),
+			: await readOverviewItems(tx, scope),
 		removals: plan.deletes.map((removal) => ({
 			section: removal.section,
 			itemId: removal.id,
@@ -442,7 +450,7 @@ async function syncOverviewItems(
 }
 
 /** One statement for any number of moves; positions never bump a revision. */
-async function repositionItems(
+export async function repositionOverviewItems(
 	tx: Prisma.TransactionClient,
 	{ projectId, organizationId }: OverviewScope,
 	moves: ReadonlyArray<{ id: string; position: number }>,
@@ -528,19 +536,15 @@ function resolveItem(
 	return matches[ref.ordinal] ?? null;
 }
 
-function isItemSection(section: string): section is OverviewItemSection {
-	return section in OVERVIEW_SECTION_COLUMNS;
-}
-
 function sectionOf(item: OverviewItemRecord): OverviewItemSection {
-	if (!isItemSection(item.section)) {
+	if (!isOverviewItemSection(item.section)) {
 		throw new Error(`Overview item in unknown section ${item.section}`);
 	}
 	return item.section;
 }
 
 /** Trim a label and apply the per-entry bound of its section. */
-function checkLabel(
+export function checkOverviewItemLabel(
 	section: OverviewItemSection,
 	raw: string,
 ):
@@ -576,7 +580,7 @@ function projectList(
  * lock): exactly for a list, canonically for goals, so a write that leaves the
  * goal text alone keeps the column's bytes. Returns whether it wrote.
  */
-async function writeSectionColumn(
+export async function writeOverviewSectionColumn(
 	tx: Prisma.TransactionClient,
 	{ projectId, organizationId }: OverviewScope,
 	current: OverviewSyncColumns,
@@ -620,7 +624,8 @@ function goalsWithinBound(items: readonly OverviewProjectableItem[]): boolean {
 	return projectGoals(items).length <= GOALS_COLUMN_MAX_LENGTH;
 }
 
-function sectionItems(
+/** The items of one section, in the order given. */
+export function sectionItems(
 	items: readonly OverviewItemRecord[],
 	section: OverviewItemSection,
 ): OverviewItemRecord[] {
@@ -687,12 +692,13 @@ async function updateItem(
 	const { tx, projectId, organizationId } = locked;
 	const scope = { projectId, organizationId };
 	const section = sectionOf(item);
-	const outdatedRecommendationIds = await outdatePendingRecommendations(
-		tx,
-		scope,
-		[item.id],
-		OUTDATED_BY_ITEM_CHANGE,
-	);
+	const outdatedRecommendationIds =
+		await outdatePendingOverviewRecommendations(
+			tx,
+			scope,
+			[item.id],
+			OUTDATED_BY_ITEM_CHANGE,
+		);
 	await tx.projectOverviewItem.updateMany({
 		where: { id: item.id, projectId, organizationId },
 		data: { ...data, revision: { increment: 1 } },
@@ -700,7 +706,7 @@ async function updateItem(
 	const after = sectionItems(locked.items, section).map((entry) =>
 		entry.id === item.id ? { ...entry, label: nextLabel } : entry,
 	);
-	const columnWritten = await writeSectionColumn(
+	const columnWritten = await writeOverviewSectionColumn(
 		tx,
 		scope,
 		locked.columns,
@@ -737,7 +743,7 @@ export function addOverviewItem(
 		input.projectId,
 		async ({ tx, projectId, organizationId, columns, items }) => {
 			const { section } = input;
-			const checked = checkLabel(section, input.label);
+			const checked = checkOverviewItemLabel(section, input.label);
 			if ("status" in checked) {
 				return checked;
 			}
@@ -785,7 +791,7 @@ export function addOverviewItem(
 				},
 				select: ITEM_SELECT,
 			});
-			const columnWritten = await writeSectionColumn(
+			const columnWritten = await writeOverviewSectionColumn(
 				tx,
 				{ projectId, organizationId },
 				columns,
@@ -832,7 +838,7 @@ export function editOverviewItemText(
 		options,
 		async (locked, item) => {
 			const section = sectionOf(item);
-			const checked = checkLabel(section, input.label);
+			const checked = checkOverviewItemLabel(section, input.label);
 			if ("status" in checked) {
 				return checked;
 			}
@@ -960,7 +966,7 @@ export function removeOverviewItem(
 			const scope = { projectId, organizationId };
 			const section = sectionOf(item);
 			const outdatedRecommendationIds =
-				await outdatePendingRecommendations(
+				await outdatePendingOverviewRecommendations(
 					tx,
 					scope,
 					[item.id],
@@ -972,7 +978,7 @@ export function removeOverviewItem(
 			const remaining = sectionItems(items, section).filter(
 				(entry) => entry.id !== item.id,
 			);
-			await repositionItems(
+			await repositionOverviewItems(
 				tx,
 				scope,
 				remaining.flatMap((entry, index) =>
@@ -981,7 +987,7 @@ export function removeOverviewItem(
 						: [{ id: entry.id, position: index }],
 				),
 			);
-			const columnWritten = await writeSectionColumn(
+			const columnWritten = await writeOverviewSectionColumn(
 				tx,
 				scope,
 				columns,

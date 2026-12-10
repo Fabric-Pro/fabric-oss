@@ -13,12 +13,26 @@ export const PARLUME_JOIN_NOTICE_BODY =
 export const PARLUME_JOIN_NOTICE_PAUSE =
 	'To pause me, say or type "Parlume, pause".';
 
-/** The chat post, after its tag: bold title, then one line each. */
-export function parlumeJoinNoticeText(pageUrl: string): string {
+/** The approver named when their own name leaves nothing fit to print. */
+export const PARLUME_APPROVER_FALLBACK_NAME = "A project Editor";
+
+/**
+ * The chat post, after its tag: bold title, then one line each. Each
+ * participant allowed for this meeting gets a line naming who allowed them.
+ * The caller passes names already fit to print.
+ */
+export function parlumeJoinNoticeText(
+	pageUrl: string,
+	allowances: ReadonlyArray<{ approver: string; participant: string }> = [],
+): string {
 	return [
 		`**${PARLUME_JOIN_NOTICE_TITLE}**`,
 		PARLUME_JOIN_NOTICE_BODY,
 		`${PARLUME_JOIN_NOTICE_PAUSE} [Parlume page](${pageUrl})`,
+		...allowances.map(
+			({ approver, participant }) =>
+				`${approver} allowed ${participant} for this meeting.`,
+		),
 	].join("\n");
 }
 

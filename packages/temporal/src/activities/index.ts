@@ -511,6 +511,7 @@ export * from "./parlume-notes-ready";
 export * from "./parlume-recap";
 export * from "./parlume-retention";
 export * from "./feature-flag-retention";
+export * from "./fabric-knowledge-refresh";
 export { fileFeatureFlagCleanupProposals } from "./feature-flag-cleanup-proposals";
 export * from "./parlume-sweep";
 export * from "./implementation-candidates";
@@ -1433,6 +1434,15 @@ export {
 	findDueReportInstancesActivity,
 	reconcileScheduledReportInstancesActivity,
 } from "./scheduled-report";
+// Project Overview refresh activities (Fizzy #2188)
+export {
+	type CompleteOverviewRefreshInput,
+	type CompleteOverviewRefreshOutput,
+	completeOverviewRefresh,
+	failOverviewRefresh,
+	generateOverviewRefresh,
+	type OverviewRefreshWorkflowInput,
+} from "./overview-refresh";
 // Roadmap recommendation activities (project context → ROADMAP_RECOMMENDATION batch)
 export {
 	type GatherRoadmapRecommendationContextInput,

@@ -201,4 +201,76 @@ describe("POST /auth/keys", () => {
 			}),
 		);
 	});
+
+	async function createKey(scopes: string[]) {
+		const response = await createPublicV1Routes().fetch(
+			new Request("http://localhost/auth/keys", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ name: "Example key", scopes }),
+			}),
+		);
+		const body = (await response.json()) as { error?: { message: string } };
+		return { status: response.status, message: body.error?.message };
+	}
+
+	it("refuses to grant a scope the calling key does not hold", async () => {
+		mocks.createUserApiKey.mockClear();
+		mocks.context = {
+			keyType: "personal",
+			keyPrefix: "fab_example",
+			userId: "user-1",
+			organizationId: null,
+			scopes: ["keys:write", "projects:read"],
+		};
+
+		const { status, message } = await createKey([
+			"projects:read",
+			"projects:write",
+		]);
+
+		expect(status).toBe(403);
+		expect(message).toBe(
+			"Cannot grant scopes you don't have: projects:write",
+		);
+		expect(mocks.createUserApiKey).not.toHaveBeenCalled();
+	});
+
+	it("refuses an organization key minting a personal key, even within its own scopes", async () => {
+		mocks.createUserApiKey.mockClear();
+		mocks.context = {
+			keyType: "organization",
+			keyPrefix: "org_example",
+			userId: "user-1",
+			organizationId: "org-example-alpha",
+			scopes: ["keys:write", "projects:read"],
+		};
+
+		const { status, message } = await createKey(["projects:read"]);
+
+		expect(status).toBe(403);
+		expect(message).toBe(
+			"Organization API keys cannot create personal API keys",
+		);
+		expect(mocks.createUserApiKey).not.toHaveBeenCalled();
+	});
+
+	it("refuses a signed-in agent minting a personal key, even within its own scopes", async () => {
+		mocks.createUserApiKey.mockClear();
+		mocks.context = {
+			keyType: "oauth",
+			keyPrefix: "fat_client-r",
+			userId: "user-1",
+			organizationId: "org-example-alpha",
+			scopes: ["keys:write", "projects:read"],
+		};
+
+		const { status, message } = await createKey(["projects:read"]);
+
+		expect(status).toBe(403);
+		expect(message).toBe(
+			"A signed-in agent cannot create personal API keys",
+		);
+		expect(mocks.createUserApiKey).not.toHaveBeenCalled();
+	});
 });

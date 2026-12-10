@@ -296,6 +296,12 @@ export const mocks = {
 	setOverviewGoalHorizon: vi.fn(),
 	removeOverviewItem: vi.fn(),
 	setOverviewRefreshMode: vi.fn(),
+	/** Refresh runs: the claim and the guarded failure write, and the read. */
+	claimOverviewRefreshRun: vi.fn(),
+	failOverviewRefreshRun: vi.fn(),
+	readOverviewRefreshRun: vi.fn(),
+	/** Deciding recommendations: one locked transaction per call. */
+	decideOverviewRecommendations: vi.fn(),
 	/** The sync writer every write runs; a read must never reach it. */
 	withOverviewProjectLock: vi.fn(),
 	/** The live availability query; the read must never make it. */
@@ -338,6 +344,9 @@ export function writeMocks() {
 		mocks.setOverviewGoalHorizon,
 		mocks.removeOverviewItem,
 		mocks.setOverviewRefreshMode,
+		mocks.claimOverviewRefreshRun,
+		mocks.failOverviewRefreshRun,
+		mocks.decideOverviewRecommendations,
 		mocks.withOverviewProjectLock,
 	];
 }
@@ -524,6 +533,10 @@ export async function databaseModule() {
 		setOverviewGoalHorizon: mocks.setOverviewGoalHorizon,
 		removeOverviewItem: mocks.removeOverviewItem,
 		setOverviewRefreshMode: mocks.setOverviewRefreshMode,
+		claimOverviewRefreshRun: mocks.claimOverviewRefreshRun,
+		failOverviewRefreshRun: mocks.failOverviewRefreshRun,
+		readOverviewRefreshRun: mocks.readOverviewRefreshRun,
+		decideOverviewRecommendations: mocks.decideOverviewRecommendations,
 		withOverviewProjectLock: mocks.withOverviewProjectLock,
 		getProjectContextAvailability: mocks.getProjectContextAvailability,
 		recordAudit: mocks.recordAudit,

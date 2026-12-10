@@ -1,3 +1,8 @@
+import {
+	findParlumeAttendeeWithoutStanding,
+	parlumeDepartureNotice,
+	parlumeStandingExceptions,
+} from "@repo/api/modules/projects/lib/parlume-attendee-standing";
 import { finalizeParlumeSession } from "@repo/api/modules/projects/lib/parlume-finalization";
 import { requestParlumeLeave } from "@repo/api/modules/projects/lib/parlume-leave";
 import { parlumeLog } from "@repo/api/modules/projects/lib/parlume-log";
@@ -83,6 +88,7 @@ export async function POST(request: NextRequest) {
 			captureStoppedAt: true,
 			terminalCallbackAt: true,
 			streamClosedAt: true,
+			standingExceptions: true,
 		},
 	});
 	// A recorded terminal callback means the bot has already left the meeting;
@@ -104,32 +110,91 @@ export async function POST(request: NextRequest) {
 		access !== null &&
 		(!access.organizationId ||
 			(await isOrganizationLive(access.organizationId)));
-	if (hasAccess && !session.captureStoppedAt) {
+	const leave = await decideLeave(session, hasAccess);
+	if (!leave) {
 		return NextResponse.json({ accepted: true, captureStopped: false });
 	}
-	if (!hasAccess && !session.captureStoppedAt) {
-		parlumeLog("warn", "access.revoked", {
-			sessionId: session.id,
-			botId: session.providerBotId,
-		});
-	}
 	try {
-		// Capture already stopped: this is the bridge's minute-by-minute retry
-		// of a leave the provider has not confirmed, so keep the first reason.
 		await requestParlumeLeave({
 			session: {
 				id: session.id,
 				providerBotId: session.providerBotId,
 				streamGeneration: session.streamGeneration,
 			},
-			reason: session.endReason ?? "ACCESS_REVOKED",
-			lastError: session.captureStoppedAt
-				? null
-				: "The inviter no longer has access to this project.",
+			...leave,
 			captureStopped: true,
 		});
 	} catch {
 		return NextResponse.json({ error: "Retry required" }, { status: 503 });
 	}
 	return NextResponse.json({ accepted: true, captureStopped: true });
+}
+
+type LeaveDecision = Pick<
+	Parameters<typeof requestParlumeLeave>[0],
+	"reason" | "lastError" | "notice"
+>;
+
+/**
+ * Why Parlume leaves now, or null while it may stay: the inviter lost access,
+ * or a participant in the meeting through an exception no longer stands.
+ */
+async function decideLeave(
+	session: {
+		id: string;
+		projectId: string;
+		providerBotId: string | null;
+		endReason: LeaveDecision["reason"] | null;
+		captureStoppedAt: Date | null;
+		standingExceptions: unknown;
+	},
+	hasAccess: boolean,
+): Promise<LeaveDecision | null> {
+	if (session.captureStoppedAt) {
+		// The bridge's minute-by-minute retry of a leave the provider has not
+		// confirmed, so keep the first reason.
+		return {
+			reason: session.endReason ?? "ACCESS_REVOKED",
+			lastError: null,
+		};
+	}
+	if (!hasAccess) {
+		parlumeLog("warn", "access.revoked", {
+			sessionId: session.id,
+			botId: session.providerBotId,
+		});
+		return {
+			reason: session.endReason ?? "ACCESS_REVOKED",
+			lastError: "The inviter no longer has access to this project.",
+		};
+	}
+	// Whoever is in the meeting through a pending invitation or an allowance
+	// is checked again here, every minute and in every mode, so a withdrawn
+	// invitation or an expired allowance ends Parlume's stay even where no
+	// turn runs.
+	const exceptions = parlumeStandingExceptions(session.standingExceptions);
+	const lost = await findParlumeAttendeeWithoutStanding({
+		session,
+		keys: exceptions.map((exception) => exception.key),
+	});
+	if (!lost) {
+		return null;
+	}
+	parlumeLog("warn", "access.exception_lapsed", {
+		sessionId: session.id,
+		botId: session.providerBotId,
+	});
+	return {
+		reason: "ATTENDEE_NOT_AUTHORIZED",
+		lastError: null,
+		notice: parlumeDepartureNotice({
+			kind: "attendee",
+			// The name stored at join when the recheck finds none.
+			name:
+				lost.name ??
+				exceptions.find((exception) => exception.key === lost.key)
+					?.name ??
+				null,
+		}),
+	};
 }

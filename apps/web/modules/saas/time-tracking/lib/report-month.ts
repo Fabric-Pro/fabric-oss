@@ -34,3 +34,16 @@ export function monthRange(date: string): ReportMonth {
 export function shiftMonth(month: ReportMonth, months: number): ReportMonth {
 	return monthRange(shiftedFirstDay(month.from, months));
 }
+
+/**
+ * `date` moved by `months`, keeping its day of the month or, past the end of
+ * a shorter month, taking that month's last day.
+ */
+export function shiftDateByMonths(date: string, months: number): string {
+	const target = shiftMonth(monthRange(date), months);
+	const day = Math.min(
+		Number(date.slice(8, 10)),
+		Number(target.to.slice(8, 10)),
+	);
+	return `${target.from.slice(0, 8)}${String(day).padStart(2, "0")}`;
+}

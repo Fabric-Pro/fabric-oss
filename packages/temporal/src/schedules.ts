@@ -15,6 +15,7 @@ import { createConnection, getTemporalConfig } from "./client";
 import { retireAgentExecutionReceiptRecoverySchedule } from "./schedules/agent-execution-receipt-recovery";
 import { ensureAiUsageSchedules } from "./scripts/ensure-ai-usage-schedules";
 import { ensureContextSummarizationSchedules } from "./scripts/ensure-context-summarization-schedules";
+import { ensureFabricKnowledgeRefreshSchedule } from "./scripts/ensure-fabric-knowledge-refresh-schedule";
 import { ensureFeatureFlagRetentionSchedule } from "./scripts/ensure-feature-flag-retention-schedule";
 import { ensureImplementationCandidateSchedule } from "./scripts/ensure-implementation-candidate-schedule";
 import { ensureMonitoringSchedules } from "./scripts/ensure-monitoring-schedules";
@@ -536,6 +537,7 @@ export async function registerSystemSchedules(): Promise<void> {
 		await ensureParlumeRetentionSchedule(scheduleClient);
 		await ensureParlumeSweepSchedule(scheduleClient);
 		await ensureFeatureFlagRetentionSchedule(scheduleClient);
+		await ensureFabricKnowledgeRefreshSchedule(scheduleClient);
 	} finally {
 		await connection.close();
 	}

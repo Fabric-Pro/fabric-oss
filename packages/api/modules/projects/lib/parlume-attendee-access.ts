@@ -9,7 +9,12 @@ import {
 	isShortTeamsMeetingUrl,
 } from "@repo/integrations/microsoft";
 import { z } from "zod";
-import { mayReadParlumeProject } from "./parlume-attendee-standing";
+import {
+	activeParlumeAllowanceWhere,
+	findPendingParlumeInvitation,
+	mayReadParlumeProject,
+	type ParlumeStanding,
+} from "./parlume-attendee-standing";
 import { isParlumeExternalParticipant } from "./parlume-guests";
 import { parlumeLog } from "./parlume-log";
 
@@ -37,13 +42,13 @@ function findVerifiedUser(emails: string[]) {
 }
 
 /**
- * The inviter, by the account of their own Microsoft Teams connection: read
+ * The Entra object id of the inviter's own Microsoft Teams connection: read
  * from Fabric, with no Graph call, so an expired token cannot refuse them.
  */
-async function isInviterAccount(
-	session: { userId: string; organizationId: string },
-	objectId: string,
-): Promise<boolean> {
+export async function findParlumeInviterAccountId(session: {
+	userId: string;
+	organizationId: string;
+}): Promise<string | null> {
 	const own = await resolveOwnWorkflowIntegrationForProvider(
 		"MICROSOFT_GRAPH",
 		session.userId,
@@ -56,24 +61,24 @@ async function isInviterAccount(
 			})
 		: null;
 	const account = connectedAccountSchema.safeParse(connection?.settings);
-	return (
-		account.success &&
-		account.data.oderId.toLowerCase() === objectId.toLowerCase()
-	);
+	return account.success ? account.data.oderId.toLowerCase() : null;
 }
 
-/** The Fabric account Teams' object id belongs to, through Graph. */
-async function lookUpFabricUser(
+/**
+ * The addresses Microsoft holds for Teams' object id, read through the
+ * inviter's connection. Only someone in the inviter's tenant is found.
+ */
+async function lookUpTeamsEmails(
 	session: { userId: string; organizationId: string },
 	objectId: string,
-): Promise<string | null> {
+): Promise<string[]> {
 	const integration = await resolveWorkflowIntegrationForProvider(
 		"MICROSOFT_GRAPH",
 		session.userId,
 		session.organizationId,
 	);
 	if (!integration) {
-		return null;
+		return [];
 	}
 	const { emails } = teamsUserSchema.parse(
 		await executeMicrosoftTeamsTool(
@@ -84,42 +89,109 @@ async function lookUpFabricUser(
 			integration.id,
 		),
 	);
-	return (await findVerifiedUser(emails))?.id ?? null;
+	return emails;
+}
+
+/** A granted, unexpired allowance for this exact participant in this session. */
+async function findParlumeAllowance(
+	sessionId: string,
+	participantId: string,
+): Promise<string | null> {
+	const allowance = await db.parlumeAttendeeAllowance.findFirst({
+		where: {
+			sessionId,
+			participantId,
+			...activeParlumeAllowanceWhere(new Date()),
+		},
+		select: { id: true },
+	});
+	return allowance?.id ?? null;
 }
 
 /**
- * Checks one participant Attendee reported and returns the Fabric account of
- * a confirmed project reader, or null for anyone Parlume must not answer in
- * front of. The inviter is known by their own Teams connection; anyone else
- * is looked up through the inviter's connection and matched to the Fabric
- * user with that verified address. Either way the account must hold project
- * read. Fails closed: anything that does not confirm them refuses them.
+ * Why a signed-in person, known by their Entra object id, may hear Parlume
+ * answer for this project, or null when nothing confirms them. The one
+ * decision both the meeting's live check and the setup check use.
+ *
+ * 1. A project reader, by their Fabric account. The inviter is known by
+ *    their own Teams connection (`inviterAccountId`); anyone else is looked
+ *    up through the inviter's connection and matched to the Fabric user with
+ *    that verified address.
+ * 2. Otherwise a valid pending invitation to this project for an address
+ *    Microsoft holds for them qualifies them, for Parlume's checks only.
+ *
+ * A failed lookup throws; each caller decides what that means for it.
+ */
+export async function parlumeStandingForObjectId(
+	session: { projectId: string; organizationId: string; userId: string },
+	objectId: string,
+	inviterAccountId: string | null,
+): Promise<Exclude<ParlumeStanding, { kind: "allowance" }> | null> {
+	const projectId = session.projectId;
+	if (inviterAccountId === objectId.toLowerCase()) {
+		return (await mayReadParlumeProject({
+			userId: session.userId,
+			projectId,
+		}))
+			? { kind: "reader", userId: session.userId }
+			: null;
+	}
+	const emails = await lookUpTeamsEmails(session, objectId);
+	const userId = (await findVerifiedUser(emails))?.id;
+	if (userId && (await mayReadParlumeProject({ userId, projectId }))) {
+		return { kind: "reader", userId };
+	}
+	const invitationId = await findPendingParlumeInvitation({
+		projectId,
+		emails,
+	});
+	return invitationId
+		? { kind: "invitation", invitationId, userId: userId ?? null }
+		: null;
+}
+
+/**
+ * Checks one participant Attendee reported and returns why Parlume may
+ * answer in front of them, or null for anyone it must not. Fails closed:
+ * anything that does not confirm them refuses them.
+ *
+ * An allowance a project editor gave this exact participant id for this
+ * session holds first, so an external guest or transcription bot can be
+ * allowed; nothing else exempts them. A signed-in participant is then
+ * checked by `parlumeStandingForObjectId`.
  */
 export async function confirmParlumeAttendee(input: {
-	session: { projectId: string; organizationId: string; userId: string };
+	session: {
+		id: string;
+		projectId: string;
+		organizationId: string;
+		userId: string;
+	};
 	participant: { id: string; userId: string | null; name: string | null };
-}): Promise<string | null> {
+}): Promise<ParlumeStanding | null> {
 	const { session, participant } = input;
-	if (isParlumeExternalParticipant(participant)) {
-		return null;
-	}
-	const objectId = [participant.userId, participant.id]
-		.map((id) => id?.match(SIGNED_IN_PARTICIPANT)?.[1])
-		.find((id) => id !== undefined);
-	if (!objectId) {
-		return null;
-	}
 	try {
-		const userId = (await isInviterAccount(session, objectId))
-			? session.userId
-			: await lookUpFabricUser(session, objectId);
-		if (!userId) {
+		const allowanceId = await findParlumeAllowance(
+			session.id,
+			participant.id,
+		);
+		if (allowanceId) {
+			return { kind: "allowance", allowanceId };
+		}
+		if (isParlumeExternalParticipant(participant)) {
 			return null;
 		}
-		const projectId = session.projectId;
-		return (await mayReadParlumeProject({ userId, projectId }))
-			? userId
-			: null;
+		const objectId = [participant.userId, participant.id]
+			.map((id) => id?.match(SIGNED_IN_PARTICIPANT)?.[1])
+			.find((id) => id !== undefined);
+		if (!objectId) {
+			return null;
+		}
+		return await parlumeStandingForObjectId(
+			session,
+			objectId,
+			await findParlumeInviterAccountId(session),
+		);
 	} catch (error) {
 		parlumeLog("warn", "attendee.lookup_failed", {
 			error: error instanceof Error ? error.message : String(error),

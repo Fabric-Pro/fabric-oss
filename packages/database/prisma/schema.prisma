@@ -7937,6 +7937,15 @@ model ParlumeMeetingSession {
   /// meeting's segments.
   memberSpeakerIds             String[]                    @default([])
   guestSpeakerIds              String[]                    @default([])
+  /// The participants in the meeting now whom Parlume answers in front of
+  /// through an exception rather than project read: Teams participant id to
+  /// `{ key, name }`, the standing key (`invitation:<id>` for a pending
+  /// project invitation, `allowance:<id>` for a one-session allowance) and
+  /// the participant's printable display name at join, which the departure
+  /// notice uses when the recheck finds no name. Rechecked every minute, so a
+  /// withdrawn invitation or an expired allowance ends Parlume's stay. They
+  /// are never verified attendees.
+  standingExceptions           Json                        @default("{}")
   /// Part or all of the meeting is confidential. Its notes, requests, proposed
   /// changes, suggestions and transcript are then kept to its verified
   /// attendees and the project's managers, and an earlier meeting's recap
@@ -8006,6 +8015,8 @@ model ParlumeMeetingSession {
   channelPosts    ParlumeChannelPost[]
   suggestions     ParlumeSuggestion[]
   webhookReceipts ParlumeWebhookReceipt[]
+  allowanceLinks  ParlumeAttendeeAllowance[] @relation("ParlumeAllowanceBlockedSession")
+  allowances      ParlumeAttendeeAllowance[] @relation("ParlumeAllowanceSession")
 
   /// One session per occurrence of a series, however often its join is requested.
   @@unique([linkedMeetingId, occurrenceStart])
@@ -8013,6 +8024,47 @@ model ParlumeMeetingSession {
   @@index([organizationId, status])
   @@index([agentInstanceSId])
   @@map("parlume_meeting_session")
+}
+
+/// A one-session allowance for a meeting participant Parlume could not
+/// confirm, and the single-use link in Parlume's departure notice that asks
+/// for it. A project editor who was a verified attendee of the meeting opens
+/// the link and allows the participant; Parlume then rejoins the meeting as a
+/// new session, and the allowance holds for that session only, by the
+/// participant's exact Teams participant id. A later approval in that
+/// session carries the granted allowances to the next one. It gives the
+/// participant no Fabric access of any kind.
+model ParlumeAttendeeAllowance {
+  id               String    @id @default(cuid())
+  organizationId   String
+  projectId        String
+  /// The session Parlume left because of this participant.
+  blockedSessionId String
+  /// The session the allowance holds for. Null until it is granted.
+  sessionId        String?
+  /// Attendee's `participant_uuid` for the participant, exactly.
+  participantId    String
+  /// The participant's display name, links and addresses removed.
+  participantName  String
+  /// SHA-256 of the link's random token. Null on an allowance carried
+  /// forward to a later session, which has no link of its own.
+  tokenDigest      String?   @unique
+  /// The link cannot be used, and the allowance does not hold, after this.
+  expiresAt        DateTime
+  grantedByUserId  String?
+  /// The approver's name, as the meeting chat shows it.
+  grantedByName    String?
+  grantedAt        DateTime?
+  createdAt        DateTime  @default(now())
+
+  blockedSession ParlumeMeetingSession  @relation("ParlumeAllowanceBlockedSession", fields: [blockedSessionId], references: [id], onDelete: Cascade)
+  session        ParlumeMeetingSession? @relation("ParlumeAllowanceSession", fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId, participantId])
+  @@index([blockedSessionId])
+  @@index([organizationId])
+  @@index([projectId])
+  @@map("parlume_attendee_allowance")
 }
 
 /// A tagged channel post is attempted once, including when Graph's response is lost.
@@ -24223,4 +24275,38 @@ model OrganizationFeatureFlagOverride {
 
   @@id([key, organizationId])
   @@map("organization_feature_flag_override")
+}
+
+/// One chunk of the index of Fabric's own public repository, loaded from a
+/// release's `fabric-knowledge.ndjson.gz` (tooling/fabric-knowledge/README.md)
+/// so the assistant can answer how Fabric is implemented.
+///
+/// Public product data, shared by every organization: no tenant column, never
+/// any organization's or project's content. RLS-exempt like
+/// FeatureFlagOverride, so it is NOT in the RLS allowlist
+/// (packages/database/scripts/apply-rls-direct.ts).
+///
+/// The table holds exactly one release at a time. The loader replaces every
+/// row in one transaction, so a failed refresh leaves the last good release.
+///
+/// Full-text search uses `fabric_knowledge_chunk_search_idx`, a GIN index on
+/// `to_tsvector('simple', "searchText")` created by hand in the migration.
+/// Prisma does not read expression indexes, so it is not declared here.
+model FabricKnowledgeChunk {
+  /// The artifact's chunk id: a content hash.
+  id            String @id
+  releaseTag    String
+  releaseCommit String
+  path          String
+  startLine     Int
+  endLine       Int
+  /// `code` or `doc`.
+  kind          String
+  title         String
+  text          String
+  /// Title, path and text with identifiers split into words, lowercased
+  /// (`fabricKnowledgeSearchText`). Written by the loader only.
+  searchText    String
+
+  @@map("fabric_knowledge_chunk")
 }

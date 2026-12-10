@@ -115,6 +115,10 @@ During a conversation, the AI may call MCP tools to complete tasks:
 
 Ask the agent how to use Fabric itself, for example "How do I add members?". It searches these public docs and links the page section it used. This search reads only the public docs, never your projects, and it reflects the docs as currently published.
 
+The agent knows that it runs inside Fabric. When you ask "What can Fabric do?" or "How do I get started?", it answers about this product from these docs, with links, and does not ask which Fabric you mean. This works in every project and needs no setup. If a project's own context is about another product with the same name, the agent follows that context. Questions about your project's own work are answered from the project, not from these docs.
+
+You can also ask how Fabric is implemented, for example "Where are feature flags defined in Fabric's code?". The agent searches an index of Fabric's public source code from a published Fabric release, names the release its answer describes, and links the files and lines on GitHub. On Fabric Cloud the index is refreshed daily from the latest published release. A self-hosted installation uses the index that its worker image carries: the latest published release at the time the image was built. This search reads only Fabric's public source, never your projects or your organization's data.
+
 ## Docked or floating panel
 
 The Fabric Agent drawer opens docked to the right edge, over a dimmed page. On a computer, **Float over the page** in its header turns it into a window over the page instead: the page stays visible and you can keep working in it. Move the window by its header and resize it by any edge or corner. **Dock to the side** puts it back. Fabric remembers the choice, position and size on this device. On a phone the drawer always opens from the bottom.

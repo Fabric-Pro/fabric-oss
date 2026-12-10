@@ -17,7 +17,7 @@ vi.mock("@repo/api/modules/projects/lib/parlume-attendee", () => ({
 	getParlumeBridgeSettings: vi.fn(),
 }));
 vi.mock("@repo/api/modules/projects/lib/parlume-attendee-standing", () => ({
-	findParlumeAttendeeWithoutRead: vi.fn(),
+	findParlumeAttendeeWithoutStanding: vi.fn(),
 	parlumeDepartureNotice: vi.fn(),
 }));
 vi.mock("@repo/api/modules/projects/lib/parlume-leave", () => ({

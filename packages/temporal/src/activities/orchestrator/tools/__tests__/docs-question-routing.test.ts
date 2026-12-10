@@ -11,6 +11,13 @@ describe("Fabric product questions reach the docs tool", () => {
 		"How do I add members?",
 		// The search_tools query the Orchestrator wrote on staging, word for word.
 		"Fabric invite members to organization how organization settings invitations documentation",
+		"What can Fabric do?",
+		"in one short sentence, what can Fabric do?",
+		"What is Fabric?",
+		"How do I get started?",
+		"How is Fabric implemented for feature flags?",
+		"Where in the Fabric source code are schedules registered?",
+		"Show me the Fabric codebase for the MCP gateway",
 	])("offers fabric_search_docs for %s", (message) => {
 		expect(matched(message)).toContain("fabric_search_docs");
 	});

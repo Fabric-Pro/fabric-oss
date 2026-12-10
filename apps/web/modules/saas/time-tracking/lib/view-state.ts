@@ -7,12 +7,14 @@
 
 import { isIsoDate } from "@repo/utils/time-tracking";
 
-export type TimeView = "day" | "week";
+export const TIME_VIEWS = ["day", "week", "month"] as const;
+
+export type TimeView = (typeof TIME_VIEWS)[number];
 
 const VIEW_STORAGE_KEY = "fabric:time-tracking:view";
 
 function isTimeView(value: string | null | undefined): value is TimeView {
-	return value === "day" || value === "week";
+	return TIME_VIEWS.some((view) => view === value);
 }
 
 export function readRememberedView(): TimeView | null {

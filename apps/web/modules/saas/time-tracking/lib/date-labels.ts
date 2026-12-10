@@ -32,6 +32,16 @@ export function shortDayLabel(workDate: string, locale: string): string {
 	return format(workDate, locale, { weekday: "short", day: "numeric" });
 }
 
+/** `9` */
+export function dayOfMonthLabel(workDate: string, locale: string): string {
+	return format(workDate, locale, { day: "numeric" });
+}
+
+/** `Mon` */
+export function weekdayLabel(workDate: string, locale: string): string {
+	return format(workDate, locale, { weekday: "short" });
+}
+
 /** `Mon, Nov 9` */
 export function shortDateLabel(workDate: string, locale: string): string {
 	return format(workDate, locale, {

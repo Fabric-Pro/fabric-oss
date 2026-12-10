@@ -24,6 +24,10 @@ vi.mock("@repo/ai", () => ({
 	generateText: mockGenerateText,
 	getAIModelWithMetadata: mockGetAIModelWithMetadata,
 	isStepCount: (n: number) => n,
+	NoObjectGeneratedError: {
+		isInstance: (error: unknown) =>
+			(error as { name?: string })?.name === "AI_NoObjectGeneratedError",
+	},
 }));
 
 vi.mock("@repo/ai/lib/structured-output", () => ({
@@ -332,6 +336,49 @@ describe("runProposalInvestigation", () => {
 		const followUp = mockGenerateText.mock.calls[2][0];
 		expect(followUp.tools).toBeUndefined();
 		expect(followUp.messages.at(-1).content).toMatch(/Stop using tools/);
+	});
+
+	it("keeps the report as text when its structured copy does not parse", async () => {
+		mockGenerateText
+			.mockResolvedValueOnce({
+				output: {
+					changes: [
+						{
+							changeIndex: 0,
+							score: 95,
+							questions: ["Where?"],
+						},
+					],
+				},
+			})
+			.mockResolvedValueOnce({
+				text: "The prompts live in prompts/feature.md, lines 10-20.",
+				response: { messages: [] },
+			})
+			.mockRejectedValueOnce(
+				Object.assign(
+					new Error(
+						"No object generated: response did not match schema.",
+					),
+					{
+						name: "AI_NoObjectGeneratedError",
+						finishReason: "length",
+					},
+				),
+			);
+
+		const result = await runProposalInvestigation({
+			projectId: "p1",
+			userId: "u1",
+			changes: [feature(0)],
+		});
+
+		expect(result.status).toBe("done");
+		expect(result.changes[0]).toMatchObject({
+			ref: { index: 0 },
+			summary: "The prompts live in prompts/feature.md, lines 10-20.",
+			answers: [],
+		});
 	});
 
 	it("leaves out a change that still has no report", async () => {

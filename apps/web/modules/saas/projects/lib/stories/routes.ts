@@ -213,3 +213,26 @@ export function buildProjectProposalRoute(
 ): string {
 	return `${basePath}/projects/${projectId}?tab=stories&${PROPOSAL_PARAM}=${encodeURIComponent(proposalId)}`;
 }
+
+/**
+ * `?aiSearch=<query>` on the roadmap: opens its AI search with the query as
+ * the first message, sent at once. Global search's Search Roadmap result
+ * carries a query here. Consumed once and stripped, like the proposal param:
+ * left in place, every render would start the conversation again.
+ */
+export const ROADMAP_AI_SEARCH_PARAM = "aiSearch";
+
+/**
+ * Build the route that opens a project's roadmap AI search on a query.
+ *
+ * Examples:
+ *   buildRoadmapAiSearchRoute("/app/acme", "proj_1", "login bug")
+ *     -> "/app/acme/projects/proj_1?tab=stories&aiSearch=login%20bug"
+ */
+export function buildRoadmapAiSearchRoute(
+	basePath: string,
+	projectId: string,
+	query: string,
+): string {
+	return `${basePath}/projects/${projectId}?tab=stories&${ROADMAP_AI_SEARCH_PARAM}=${encodeURIComponent(query)}`;
+}

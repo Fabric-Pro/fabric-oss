@@ -167,10 +167,55 @@ Parlume says nothing while it checks someone who just joined, and nothing at the
 When someone joins whom Parlume cannot confirm, such as an external or anonymous guest, a person from another organization, or a Fabric user without access to the project, or when someone loses access to the project during the meeting, Parlume stops speaking at once, says why in the chat, and leaves. It names the person by their display name only, without any link or email address:
 
 ```
-[P4] I'm leaving: I could not confirm that Sam Lee can see this project in Fabric. I answer only when everyone in the meeting can.
+[P4] I'm leaving to protect this project's information: I could not confirm that Sam Lee can see this project in Fabric. I answer only when everyone in the meeting can.
 ```
 
-The session ends as **Left for an unconfirmed attendee**. A meeting held in a Teams channel ends the same way at the first join, because everyone in the channel reads its chat and Parlume cannot check who they are: `I'm leaving: this meeting's chat belongs to a Teams channel, and I cannot check that everyone who reads it can see this project in Fabric.`
+The session ends as **Left for an unconfirmed attendee**. A meeting held in a Teams channel ends the same way at the first join, because everyone in the channel reads its chat and Parlume cannot check who they are: `I'm leaving to protect this project's information: this meeting's chat belongs to a Teams channel, and I cannot check that everyone who reads it can see this project in Fabric.`
+
+Someone invited to the project whose invitation is still pending also counts, when Microsoft holds the address the invitation went to for them. Parlume answers in front of them, but they are not a member of the meeting for Fabric: they cannot read its transcript or its confidential part. A withdrawn, declined or expired invitation does not count.
+
+A pending invitation counts only for someone Microsoft can identify in your organization: they join signed in to the same Microsoft 365 organization as the person who invited Parlume. An invitee who joins anonymously, whom Teams labels "(External)" or "(Guest)", or who signs in from another organization is refused like any guest, whatever invitation they hold. A project Editor or Admin in the meeting can allow them for that meeting from Parlume's link; see [Allow a participant for this meeting](#allow-a-participant-for-this-meeting).
+
+### Check who the meeting invites
+
+When you invite Parlume, or select a series for it, Fabric first reads who the meeting invites from your Teams calendar and checks each person the way Parlume checks them when they join. If everyone can see the project, Parlume is invited at once. Otherwise a dialog lists the people Parlume cannot confirm, each with the reason:
+
+- **No access to this project**: they cannot read the project in Fabric.
+- **Outside your organization**: they are from another Microsoft 365 organization, or invited by email address alone.
+
+The dialog says what happens: if any of them joins, Parlume leaves the meeting so it does not share this project's information with them. People with a pending invitation to the project count as having access and are not listed. A project Editor or Admin who is in the meeting can allow someone for that meeting from the link in Parlume's message (see [Allow a participant for this meeting](#allow-a-participant-for-this-meeting)). The organizer has no special say.
+
+The dialog also says when the check is incomplete, and never shows an incomplete check as everyone verified:
+
+- **A Teams channel meeting.** Every member of the channel reads the meeting chat, whether or not they attend, and Parlume cannot check who they are, so it leaves a channel meeting when it joins.
+- **Parlume could not see who is invited.** Your calendar does not show the meeting, your Microsoft connection does not work, or someone could not be looked up.
+- **Too many invitees.** Parlume checks up to 200 people in advance.
+
+To continue, tick **I understand** and choose **Invite Parlume** or **Select this series**; **Cancel** sends nothing. Ticking it changes no one's access and allows no one: Parlume still checks everyone as they join. The names are shown only to you, never in the meeting. Turning a selected series off, or changing its settings, is not checked again.
+
+You can run the check on the Parlume page and the Meeting Digest tab, or through the Fabric API. The Fabric CLI and the MCP server do not offer it, as they offer no Parlume features.
+
+### Allow a participant for this meeting
+
+Sometimes the person Parlume cannot confirm belongs in the meeting: a client, a partner, or another organization's transcription bot. Outside a Teams channel meeting, Parlume's message as it leaves ends with a link:
+
+```
+[P4] I'm leaving to protect this project's information: I could not confirm that Sam Lee can see this project in Fabric. I answer only when everyone in the meeting can. A Fabric Editor or Admin of this project who is in this meeting can allow Sam Lee for this meeting only: Allow Sam Lee
+```
+
+1. A project Editor or Admin whom Parlume confirmed in this meeting opens **Allow Sam Lee**. Fabric asks you to sign in if you are not. Opening the link changes nothing.
+2. The page asks **Allow Sam Lee in this meeting?** and says what allowing does. Choose **Allow for this meeting**.
+3. Parlume joins the meeting again, as the person who first invited it and with the same settings, and answers with Sam Lee present. Its notice in the chat says who allowed whom, for example `Dev One allowed Sam Lee for this meeting.`
+
+What an allowance covers:
+
+- **This meeting only.** It holds while Parlume stays in this meeting, for the one participant the link was made for. It does not carry to another meeting or to the next meeting of a series. If Parlume leaves again for someone else and is allowed back, the people already allowed in this meeting stay allowed.
+- **No access to Fabric.** The participant gets no Fabric account, project membership or access to the project, its transcript or its confidential part. Only Parlume's own check in this meeting uses it.
+- **One use, for 30 minutes.** The link works once, and for 30 minutes after Parlume posted it. If Parlume cannot join again, for example because it is still leaving, the page says why and the link stays usable until it expires.
+- **Only for someone who was there.** Anyone else who opens the link, including a project Viewer or an Editor who was not in the meeting, sees only "Only a project Editor or Admin who is in this meeting can allow attendees." and nothing about the participant. Being in the meeting means Parlume confirmed you there before it left: an Editor or Admin who joins after Parlume left cannot allow anyone.
+- **Only while the series is still selected.** If Parlume had joined automatically as part of a selected series, it joins again only while the same person still has that series selected for Parlume. Otherwise the page says the series is no longer selected, and nothing is allowed.
+
+The organization's audit log records each allowance as **Parlume attendee allowed for one meeting**, with the participant's name as the meeting showed it. You can allow a participant on the Fabric page the link opens, or through the Fabric API. The Fabric CLI and the MCP server do not offer it, as they offer no Parlume features.
 
 Every answer in a meeting is held to plain project read, which everyone present has, even when the person who invited Parlume is alone: Fabric's own tools for the meeting's project, with changes still only proposed. It leaves out what the inviter holds beyond that: organization-wide workflows, frames and pages, the agent's connected servers, integrations, Databricks knowledge and workspaces, web search and other tools that spend. External tools would show what other systems hold to people who may not have access to them, so a meeting never uses them. Raw meeting transcripts and the transcripts of a confidential series stay out of every answer.
 
@@ -283,7 +328,7 @@ The mode is fixed when Parlume joins. To use another mode, remove Parlume and in
   <Step>
     ### Tell participants, then invite
 
-    The card reminds you that Parlume records and transcribes the meeting. This is a notice. There is nothing to tick, and Fabric keeps no consent record, so tell the people in the meeting before you press **Invite Parlume**.
+    The card reminds you that Parlume records and transcribes the meeting. This is a notice. There is nothing to tick, and Fabric keeps no consent record, so tell the people in the meeting before you press **Invite Parlume**. If the meeting invites someone Parlume cannot confirm, or Fabric cannot check everyone, a dialog asks you to confirm first; see [Check who the meeting invites](#check-who-the-meeting-invites).
   </Step>
 </Steps>
 
@@ -348,7 +393,7 @@ The switch also needs the Meeting Digest's upcoming meetings, which your Fabric 
   <Step>
     ### Select the series
 
-    Choose **Configure meetings**, find the series and switch on **Select this series for Parlume**. If something is missing, the switch stays off and a message, "Parlume's selection was not changed", says what to fix and where.
+    Choose **Configure meetings**, find the series and switch on **Select this series for Parlume**. If something is missing, the switch stays off and a message, "Parlume's selection was not changed", says what to fix and where. If the series invites someone Parlume cannot confirm, or Fabric cannot check everyone, a dialog asks you to confirm first; see [Check who the meeting invites](#check-who-the-meeting-invites).
   </Step>
 
   <Step>
@@ -857,7 +902,7 @@ The meeting notes, suggestions and the recap use the model your organization pic
 | No **Select this series for Parlume** switch in Configure meetings | The Meeting Digest's upcoming meetings are not enabled for your organization. Ask your Fabric operator. |
 | Parlume uses the standard voice | The standard voice is the default. The realtime voice needs an Azure AI Foundry resource on the Organization tab of AI Providers and a deployment named under **Azure realtime deployment**. It is also off while an external guest is in the meeting, and for the rest of a meeting a guest joined, and when the realtime session could not start or reconnect. **Test realtime voice** shows Azure's answer. |
 | Parlume doesn't speak or answer in the chat | The meeting's invitation named an external guest, and your organization uses **Notes only**. Answers to members' requests are on the Parlume page. See [External guests](#external-guests). |
-| Parlume left with "I'm leaving: I could not confirm…" | Someone in the meeting is not a Fabric user who can read the project, joined as a guest or anonymously, is from another organization, or lost access to the project during the meeting. Give them access to the project, or meet without Parlume. See [Who is in the meeting](#who-is-in-the-meeting). |
+| Parlume left with "I'm leaving to protect this project's information: I could not confirm…" | Someone in the meeting is not a Fabric user who can read the project, joined as a guest or anonymously, is from another organization, or lost access to the project during the meeting. Give them access to the project, allow them for this meeting from the link in Parlume's message (see [Allow a participant for this meeting](#allow-a-participant-for-this-meeting)), or meet without Parlume. See [Who is in the meeting](#who-is-in-the-meeting). |
 | The invitation is refused for a Microsoft Teams connection | Connect Microsoft Teams in Settings → Integrations, or reconnect it when the invitation says the connection no longer works: Parlume checks who is in the meeting through it. |
 | Parlume says nothing at the start of a meeting | Parlume waits until it has confirmed someone in the meeting, and stays silent while it checks someone who just joined. See [Who is in the meeting](#who-is-in-the-meeting). |
 | Parlume doesn't use the agent's connected tools | In a meeting, answers use plain project read only, even when you are alone with Parlume. Use the agent chat for anything else. See [Who is in the meeting](#who-is-in-the-meeting). |

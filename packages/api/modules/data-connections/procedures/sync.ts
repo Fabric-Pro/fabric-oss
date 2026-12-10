@@ -120,6 +120,14 @@ const startSyncProcedure = tenantProtectedProcedure
 			user.id,
 		);
 
+		// Refuse before writing anything, so an unavailable Temporal never
+		// leaves a PENDING job and a SYNCING connection behind.
+		if (!(await isTemporalAvailable())) {
+			throw new ORPCError("SERVICE_UNAVAILABLE", {
+				message: "Temporal is not available to run sync jobs",
+			});
+		}
+
 		// Create the sync job
 		const workflowId = `data-sync-${connection.id}-${Date.now()}`;
 		const syncJob = await createSyncJob({
@@ -136,36 +144,56 @@ const startSyncProcedure = tenantProtectedProcedure
 			data: { status: "SYNCING" },
 		});
 
-		if (!(await isTemporalAvailable())) {
-			throw new ORPCError("SERVICE_UNAVAILABLE", {
-				message: "Temporal is not available to run sync jobs",
-			});
-		}
-
-		const client = await getTemporalClient();
-		await client.workflow.start(
-			"connectorSyncWorkflow",
-			withCorrelationMemo({
-				taskQueue: "fabric-worker",
-				workflowId,
-				args: [
-					{
-						syncJobId: syncJob.id,
-						connectorId: connection.id,
-						provider: connection.provider,
-						syncType:
-							input.type === "FULL"
-								? "full"
-								: input.type === "INCREMENTAL"
-									? "incremental"
-									: "gc",
-						userId: user.id,
-						organizationId: organizationId ?? undefined,
-						workspaceIds,
+		try {
+			const client = await getTemporalClient();
+			await client.workflow.start(
+				"connectorSyncWorkflow",
+				withCorrelationMemo({
+					taskQueue: "fabric-worker",
+					workflowId,
+					args: [
+						{
+							syncJobId: syncJob.id,
+							connectorId: connection.id,
+							provider: connection.provider,
+							syncType:
+								input.type === "FULL"
+									? "full"
+									: input.type === "INCREMENTAL"
+										? "incremental"
+										: "gc",
+							userId: user.id,
+							organizationId: organizationId ?? undefined,
+							workspaceIds,
+						},
+					],
+				}),
+			);
+		} catch (error) {
+			// No workflow will ever settle this job or connection: fail the job
+			// and give the connection back its previous status so a retry is
+			// accepted. Attempt both even if one write fails, and surface the
+			// start error, not a compensation error.
+			const message =
+				error instanceof Error ? error.message : String(error);
+			await Promise.allSettled([
+				updateSyncJob({
+					id: syncJob.id,
+					data: {
+						status: "FAILED",
+						completedAt: new Date(),
+						error: message,
 					},
-				],
-			}),
-		);
+				}),
+				updateDataConnection({
+					id: connection.id,
+					userId: user.id,
+					organizationId,
+					data: { status: connection.status },
+				}),
+			]);
+			throw error;
+		}
 
 		return { syncJob, workflowId };
 	});

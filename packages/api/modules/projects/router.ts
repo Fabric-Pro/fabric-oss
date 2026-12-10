@@ -496,7 +496,9 @@ import {
 	publishOutcomesProcedure,
 	revokeOutcomesProcedure,
 } from "./procedures/outcomes";
+import { decideOverviewRecommendationsProcedure } from "./procedures/overview/decide-recommendations";
 import { getOverviewProcedure } from "./procedures/overview/get-overview";
+import { getOverviewRefreshRunProcedure } from "./procedures/overview/get-refresh-run";
 import {
 	addOverviewItemProcedure,
 	classifyOverviewItemProcedure,
@@ -505,12 +507,18 @@ import {
 	setOverviewGoalHorizonProcedure,
 } from "./procedures/overview/item-commands";
 import { setOverviewRefreshModeProcedure } from "./procedures/overview/set-refresh-mode";
+import { startOverviewRefreshProcedure } from "./procedures/overview/start-refresh";
 import {
 	confirmParlumeActionProcedure,
 	dismissParlumeActionProcedure,
 	getParlumeActionProcedure,
 } from "./procedures/parlume/actions";
+import {
+	getParlumeAllowanceProcedure,
+	grantParlumeAllowanceProcedure,
+} from "./procedures/parlume/allowances";
 import { askParlumeProcedure } from "./procedures/parlume/ask";
+import { assessParlumeAudienceProcedure } from "./procedures/parlume/audience";
 import { setParlumeConfidentialProcedure } from "./procedures/parlume/confidential";
 import { deleteParlumeSessionProcedure } from "./procedures/parlume/delete-session";
 import { listParlumeHistoryProcedure } from "./procedures/parlume/history";
@@ -1133,7 +1141,8 @@ export const projectsRouter = {
 	},
 
 	// Project Overview refresh (Fizzy #2188): the stateful Overview, hand
-	// edits of its items and the refresh mode. Behind PROJECT_OVERVIEW_REFRESH;
+	// edits of its items, the refresh mode, starting and polling a refresh,
+	// and deciding its recommendations. Behind PROJECT_OVERVIEW_REFRESH;
 	// mounted flat to respect the oRPC depth <= 3 rule.
 	overview: {
 		get: getOverviewProcedure,
@@ -1143,6 +1152,9 @@ export const projectsRouter = {
 		setGoalHorizon: setOverviewGoalHorizonProcedure,
 		removeItem: removeOverviewItemProcedure,
 		setRefreshMode: setOverviewRefreshModeProcedure,
+		startRefresh: startOverviewRefreshProcedure,
+		getRefreshRun: getOverviewRefreshRunProcedure,
+		decideRecommendations: decideOverviewRecommendationsProcedure,
 	},
 
 	// Governance: stage approvers (profile + flags live on projects.update)
@@ -1544,12 +1556,15 @@ export const projectsRouter = {
 	// will authenticate its session before reading project context.
 	parlume: {
 		action: getParlumeActionProcedure,
+		allowance: getParlumeAllowanceProcedure,
 		ask: askParlumeProcedure,
+		audience: assessParlumeAudienceProcedure,
 		confirmAction: confirmParlumeActionProcedure,
 		continueReading: continueParlumeReadingProcedure,
 		deleteSession: deleteParlumeSessionProcedure,
 		dismissAction: dismissParlumeActionProcedure,
 		dismissSuggestion: dismissParlumeSuggestionProcedure,
+		grantAllowance: grantParlumeAllowanceProcedure,
 		history: listParlumeHistoryProcedure,
 		listAgents: listParlumeAgentsProcedure,
 		listSessions: listParlumeSessionsProcedure,

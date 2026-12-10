@@ -43,6 +43,9 @@ const { handlers, mocks } = vi.hoisted(() => {
 		managesTranscripts: vi.fn(),
 		mayPropose: vi.fn(),
 		notifyJoinFailure: vi.fn(),
+		allowanceUpdateMany: vi.fn(),
+		allowanceFindMany: vi.fn(),
+		allowanceCreateMany: vi.fn(),
 	};
 	return { handlers, mocks };
 });
@@ -74,6 +77,13 @@ vi.mock("@repo/database", () => ({
 		},
 		projectContext: {
 			findMany: (...args: unknown[]) => mocks.contextFindMany(...args),
+		},
+		parlumeAttendeeAllowance: {
+			updateMany: (...args: unknown[]) =>
+				mocks.allowanceUpdateMany(...args),
+			findMany: (...args: unknown[]) => mocks.allowanceFindMany(...args),
+			createMany: (...args: unknown[]) =>
+				mocks.allowanceCreateMany(...args),
 		},
 		projectLinkedMeeting: {
 			findFirst: (...args: unknown[]) => mocks.linkedFindFirst(...args),
@@ -1803,6 +1813,131 @@ describe("Parlume session procedures", () => {
 			}),
 		).rejects.toMatchObject({ code: "BAD_GATEWAY" });
 		expect(mocks.notifyJoinFailure).not.toHaveBeenCalled();
+	});
+
+	/** A rejoin after an allowance, as the grant procedure starts it. */
+	function rejoin() {
+		return startParlumeMeetingSession(
+			{
+				projectId: "project-1",
+				organizationId: "org-1",
+				userId: "user-1",
+				meetingUrl: "https://teams.microsoft.com/l/meetup-join/example",
+				agentKind: "FABRIC_AGENT",
+				mode: "LISTEN",
+				toolsReadOnly: true,
+				suggestionsEnabled: true,
+				suggestionAudience: "TEAM",
+				trigger: "MANUAL",
+				attendeeAllowances: {
+					grantedId: "allowance-1",
+					carryFromSessionId: "blocked-session",
+				},
+			},
+			{},
+		);
+	}
+
+	it("attaches a granted allowance to the rejoined session, and carries the left session's allowances still in force", async () => {
+		const grantedAt = new Date("2026-10-27T09:10:00.000Z");
+		mocks.allowanceUpdateMany.mockResolvedValue({ count: 1 });
+		mocks.allowanceFindMany.mockResolvedValue([
+			{
+				blockedSessionId: "earlier-session",
+				participantId: "teams-participant-2",
+				participantName: "Notetaker",
+				grantedByUserId: "editor-1",
+				grantedByName: "Dev One",
+				grantedAt,
+			},
+		]);
+		mocks.allowanceCreateMany.mockResolvedValue({ count: 1 });
+
+		const before = Date.now();
+		await rejoin();
+
+		// Both hold until the new session's hard stop, four hours from its start.
+		const { data: attachedData } = mocks.allowanceUpdateMany.mock
+			.calls[0]?.[0] as { data: { expiresAt: Date } };
+		const hardStopAt = attachedData.expiresAt;
+		expect(hardStopAt.getTime()).toBeGreaterThanOrEqual(
+			before + 4 * 60 * 60 * 1000,
+		);
+		expect(hardStopAt.getTime()).toBeLessThanOrEqual(
+			Date.now() + 4 * 60 * 60 * 1000,
+		);
+		expect(mocks.allowanceUpdateMany).toHaveBeenCalledWith({
+			where: {
+				organizationId: "org-1",
+				projectId: "project-1",
+				id: "allowance-1",
+				blockedSessionId: "blocked-session",
+				sessionId: null,
+				grantedAt: { not: null },
+			},
+			data: { sessionId: "session-1", expiresAt: hardStopAt },
+		});
+		// Only the session Parlume left: never another session's allowances.
+		expect(mocks.allowanceFindMany).toHaveBeenCalledWith(
+			expect.objectContaining({
+				where: {
+					organizationId: "org-1",
+					projectId: "project-1",
+					sessionId: "blocked-session",
+					grantedAt: { not: null },
+					expiresAt: { gt: expect.any(Date) },
+				},
+			}),
+		);
+		expect(mocks.allowanceCreateMany).toHaveBeenCalledWith({
+			data: [
+				{
+					organizationId: "org-1",
+					projectId: "project-1",
+					blockedSessionId: "earlier-session",
+					participantId: "teams-participant-2",
+					participantName: "Notetaker",
+					grantedByUserId: "editor-1",
+					grantedByName: "Dev One",
+					grantedAt,
+					sessionId: "session-1",
+					expiresAt: hardStopAt,
+					tokenDigest: null,
+				},
+			],
+		});
+		expect(mocks.startBot).toHaveBeenCalledOnce();
+	});
+
+	it("copies nothing when the left session had no other allowance", async () => {
+		mocks.allowanceUpdateMany.mockResolvedValue({ count: 1 });
+		mocks.allowanceFindMany.mockResolvedValue([]);
+
+		await rejoin();
+
+		expect(mocks.allowanceCreateMany).not.toHaveBeenCalled();
+	});
+
+	it("sends no bot when the allowance is no longer open to attach", async () => {
+		mocks.allowanceUpdateMany.mockResolvedValue({ count: 0 });
+
+		await expect(rejoin()).rejects.toMatchObject({ code: "CONFLICT" });
+		expect(mocks.allowanceFindMany).not.toHaveBeenCalled();
+		expect(mocks.startBot).not.toHaveBeenCalled();
+	});
+
+	it("attaches no allowance to an ordinary invitation", async () => {
+		await handlers.start({
+			input: {
+				projectId: "project-1",
+				agentKind: "FABRIC_AGENT",
+				meetingUrl: "https://teams.microsoft.com/l/meetup-join/example",
+			},
+			context,
+		});
+
+		expect(mocks.allowanceUpdateMany).not.toHaveBeenCalled();
+		expect(mocks.allowanceCreateMany).not.toHaveBeenCalled();
 	});
 
 	it("lists the built-in project Fabric Agent before custom agents", async () => {

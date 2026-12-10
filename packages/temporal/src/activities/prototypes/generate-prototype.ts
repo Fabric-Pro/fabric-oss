@@ -25,7 +25,7 @@ import { MAX_PAGE_TO_SEND_CHARS, pageToEdit } from "./base-page";
 import { loadPrototypeRunAccess } from "./run-access";
 
 const PROTOTYPE_TRUNCATED_PROBLEM =
-	"The page was cut off before it ended. Make it shorter: fewer screens, less sample data and less repeated markup.";
+	"The page was cut off before it ended. Keep every screen and write more compact code: small helper functions, sample data generated in loops, and icons and repeated markup defined once.";
 
 /** The plan of a new version that edits the current page: no model call needed. */
 const EDIT_PROTOTYPE_PLAN =

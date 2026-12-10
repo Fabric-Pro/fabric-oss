@@ -6,6 +6,7 @@ import { logger } from "@repo/logs";
 import { rethrowIfDispatchStopped } from "@repo/utils/dispatch-guard";
 import { ApplicationFailure, Context, heartbeat } from "@temporalio/activity";
 import { streamText } from "ai";
+import { buildPrototypePageProviderOptions } from "../direct-chat/build-provider-options";
 import type { FrameGenerationSpec, FrameOutputFormat } from "./frame-args";
 
 /**
@@ -126,6 +127,10 @@ interface StreamCompletionInput {
 	projectId?: string;
 	promptVersionId?: string;
 	abortAfterMs?: number;
+	/** Raises the output ceiling above the maximal-mode default for this call. */
+	ceilingTokens?: number;
+	/** The provider options for the resolved model, if the call sets any. */
+	providerOptionsFor?: typeof buildPrototypePageProviderOptions;
 }
 
 interface StreamCompletion {
@@ -164,7 +169,12 @@ async function streamCompletion(
 	// Whole frame document from short prompts — maximal mode.
 	const maxOutputTokens = computeMaxOutputTokenBudget(metadata, {
 		promptChars: input.systemPrompt.length + input.userPrompt.length,
+		...(input.ceilingTokens ? { ceilingTokens: input.ceilingTokens } : {}),
 	});
+	const providerOptions = input.providerOptionsFor?.(
+		metadata.provider,
+		metadata.modelString,
+	);
 
 	const cancellationSignal = getActivityCancellationSignal();
 	const timeoutSignal = AbortSignal.timeout(
@@ -194,6 +204,7 @@ async function streamCompletion(
 		messages: [{ role: "user", content: input.userPrompt }],
 		abortSignal,
 		...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
+		...(providerOptions ? { providerOptions } : {}),
 	});
 
 	safeHeartbeat({ phase: input.heartbeatPhase, chars: 0 });
@@ -470,6 +481,12 @@ export interface PrototypeGenerationCall {
 
 const PROTOTYPE_SPEC_ABORT_MS = 180_000;
 const PROTOTYPE_HTML_ABORT_MS = 540_000;
+/**
+ * A rich prototype page runs to 20-30k tokens. Requesting more than the
+ * maximal-mode default reserves more against provider output quotas
+ * (Anthropic OTPM, Azure TPM), which a once-per-feature call can afford.
+ */
+const PROTOTYPE_HTML_CEILING_TOKENS = 48_000;
 const PROTOTYPE_KEEPALIVE_MS = 15_000;
 
 /**
@@ -574,5 +591,7 @@ export async function generatePrototypeHtml(
 		heartbeatPhase: "prototype.html",
 		featureKey: "prototype",
 		abortAfterMs: PROTOTYPE_HTML_ABORT_MS,
+		ceilingTokens: PROTOTYPE_HTML_CEILING_TOKENS,
+		providerOptionsFor: buildPrototypePageProviderOptions,
 	});
 }

@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import {
 	executeParlumeChannelOperation,
 	isShortTeamsMeetingUrl,
+	MAX_MEETING_PARTICIPANTS,
+	parlumeMeetingParticipantSchema,
 	parseChannelMeetingUrl,
 	teamsMeetingIdentity,
 	teamsMeetingJoinUrl,
@@ -359,5 +362,147 @@ describe("Parlume meeting participant lookup", () => {
 				{ kind: "me" },
 			),
 		).rejects.toThrow("HTTP 401");
+	});
+});
+
+describe("Parlume meeting audience lookup", () => {
+	const ordinaryUrl =
+		"https://teams.microsoft.com/l/meetup-join/19%3ameeting_example%40thread.v2/0?context=%7b%22Tid%22%3a%22example-tenant%22%7d";
+	const organizer = {
+		upn: "organizer@example.com",
+		identity: {
+			user: {
+				id: "00000000-0000-4000-8000-000000000001",
+				displayName: "Dev One",
+				tenantId: "example-tenant",
+			},
+		},
+	};
+	const attendee = {
+		upn: "guest@example.org",
+		identity: {
+			user: {
+				id: "00000000-0000-4000-8000-000000000002",
+				displayName: "Dev Two",
+				tenantId: "other-tenant",
+			},
+		},
+	};
+
+	it("reads the organizer and invited attendees of the meeting a join link names", async () => {
+		const fetch = vi.fn().mockResolvedValue(
+			ok({
+				value: [
+					{
+						participants: {
+							organizer,
+							attendees: [attendee, { upn: "room@example.com" }],
+						},
+					},
+				],
+			}),
+		);
+
+		await expect(
+			executeParlumeChannelOperation(fetch, {
+				kind: "participants",
+				meetingUrl: ordinaryUrl,
+			}),
+		).resolves.toEqual({
+			found: true,
+			joinUrl: ordinaryUrl,
+			participants: [
+				{
+					objectId: organizer.identity.user.id,
+					tenantId: "example-tenant",
+					upn: "organizer@example.com",
+					name: "Dev One",
+					organizer: true,
+				},
+				{
+					objectId: attendee.identity.user.id,
+					tenantId: "other-tenant",
+					upn: "guest@example.org",
+					name: "Dev Two",
+					organizer: false,
+				},
+				{
+					objectId: null,
+					tenantId: null,
+					upn: "room@example.com",
+					name: null,
+					organizer: false,
+				},
+			],
+		});
+		const query = new URL(fetch.mock.calls[0][0]);
+		expect(query.pathname).toBe("/v1.0/me/onlineMeetings");
+		expect(query.searchParams.get("$filter")).toBe(
+			`JoinWebUrl eq '${ordinaryUrl}'`,
+		);
+	});
+
+	it("resolves a short link to its join link before reading the meeting", async () => {
+		const fetch = vi.fn(async (url: string) =>
+			new URL(url).searchParams
+				.get("$filter")
+				?.startsWith("joinMeetingIdSettings")
+				? ok({ value: [onlineMeeting] })
+				: ok({ value: [{ participants: { organizer } }] }),
+		);
+
+		const result = await executeParlumeChannelOperation(fetch, {
+			kind: "participants",
+			meetingUrl: shortUrl,
+		});
+
+		expect(result).toMatchObject({ found: true, joinUrl: meetingUrl });
+		expect(
+			new URL(fetch.mock.calls[1][0]).searchParams.get("$filter"),
+		).toBe(`JoinWebUrl eq '${meetingUrl}'`);
+	});
+
+	it("reports a meeting the caller cannot see as not found", async () => {
+		await expect(
+			executeParlumeChannelOperation(
+				vi.fn().mockResolvedValue(ok({ value: [] })),
+				{ kind: "participants", meetingUrl: ordinaryUrl },
+			),
+		).resolves.toEqual({
+			found: false,
+			joinUrl: ordinaryUrl,
+			participants: [],
+		});
+	});
+
+	it("fails when Microsoft refuses the lookup", async () => {
+		await expect(
+			executeParlumeChannelOperation(
+				vi.fn().mockResolvedValue(new Response(null, { status: 403 })),
+				{ kind: "participants", meetingUrl: ordinaryUrl },
+			),
+		).rejects.toThrow("HTTP 403");
+	});
+
+	it("returns one invited person past the cap, so a meeting over it can be told apart, in the exported shape", async () => {
+		const attendees = Array.from(
+			{ length: MAX_MEETING_PARTICIPANTS + 50 },
+			(_, index) => ({ upn: `person-${index}@example.com` }),
+		);
+
+		const result = await executeParlumeChannelOperation(
+			vi
+				.fn()
+				.mockResolvedValue(
+					ok({ value: [{ participants: { organizer, attendees } }] }),
+				),
+			{ kind: "participants", meetingUrl: ordinaryUrl },
+		);
+
+		const { participants } = z
+			.object({ participants: z.array(parlumeMeetingParticipantSchema) })
+			.parse(result);
+		expect(participants).toHaveLength(MAX_MEETING_PARTICIPANTS + 1);
+		expect(participants[0]).toMatchObject({ organizer: true });
 	});
 });

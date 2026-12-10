@@ -57,6 +57,7 @@ import type { ToolCategory } from "../../../activities/orchestrator";
 // own, so it carries nothing into the workflow sandbox. Same shape as
 // `safeEvaluateExpression` in template-execution.ts.
 import { DEFAULT_MCP_TOOL_TIMEOUT_MS } from "../../../activities/orchestrator/execution/mcp-call-timeout";
+import { FABRIC_SEARCH_DOCS_CATALOG_TOOL } from "../../../activities/orchestrator/tools/fabric-gateway-catalog-tools";
 import type { DirectChatUsageLimitRefusal } from "../../../types";
 import { AI_NON_RETRYABLE_ERROR_TYPES } from "../../ai-non-retryable-errors";
 import { ADVISOR_ANSWER_SNAPSHOT_PATCH } from "../advisor-answer-snapshot";
@@ -2700,6 +2701,8 @@ async function runIterativeLoop(
 	// through the config id, whether a call waits for approval. The marker is
 	// asked only when the preload offered the tool, so turns without company
 	// context record none; a history from before the field reads it as absent.
+	// Hidden tools registered up front, named to a focused agent as attached.
+	const directlyAttachedTools: string[] = [];
 	let companyContextToolRegistered = false;
 	if (
 		state.preloadedResources?.companyContext &&
@@ -2712,7 +2715,36 @@ async function runIterativeLoop(
 		discoveredToolConfigIds[COMPANY_CONTEXT_SEARCH_TOOL_NAME] =
 			FABRIC_AI_SERVER_CONFIG_ID;
 		companyContextToolRegistered = true;
+		directlyAttachedTools.push(COMPANY_CONTEXT_SEARCH_TOOL_NAME);
 		log.info("[IterativeExecution] Pre-registered search_company_context", {
+			projectId: input.projectId,
+		});
+	}
+
+	// Fabric's public docs search, for a turn told about Fabric itself
+	// (FABRIC_SELF_KNOWLEDGE): the hint names the tool, so the model has it
+	// from the first call instead of finding it through search_tools. Listed
+	// and routed exactly as a search_tools hit of it is: the catalogue's
+	// description and schema, and the virtual Fabric config id that sends the
+	// call to the gateway through the catalog adapter. The docs tool is one of
+	// the Fabric tools every chat is offered, so the chat's Fabric tool list
+	// is not consulted.
+	//
+	// Patch-gated because it changes the tool set a recorded history saw. The
+	// marker is asked only when the preload sent the hint, so turns without it
+	// record none; a history from before the field reads it as absent.
+	if (
+		state.preloadedResources?.fabricSelfKnowledge &&
+		patched("orch-fabric-self-knowledge-v1")
+	) {
+		discoveredTools[FABRIC_SEARCH_DOCS_CATALOG_TOOL.name] = {
+			description: FABRIC_SEARCH_DOCS_CATALOG_TOOL.description,
+			inputSchema: FABRIC_SEARCH_DOCS_CATALOG_TOOL.inputSchema,
+		};
+		discoveredToolConfigIds[FABRIC_SEARCH_DOCS_CATALOG_TOOL.name] =
+			FABRIC_AI_SERVER_CONFIG_ID;
+		directlyAttachedTools.push(FABRIC_SEARCH_DOCS_CATALOG_TOOL.name);
+		log.info("[IterativeExecution] Pre-registered fabric_search_docs", {
 			projectId: input.projectId,
 		});
 	}
@@ -3046,7 +3078,7 @@ async function runIterativeLoop(
 			const catalogLoading = callToolMode
 				? "Before invoking a tool from the catalog, use search_tools to find its definition, get_tool_schema(name) if the definition was omitted, then call_tool(name, arguments) from the next model request. Definitions remain retrievable for this answer after history compaction. "
 				: `Before invoking a tool from the catalog, call search_tools with the exact tool name (e.g., search_tools({ query: "<tool_name>" })) to load its inputSchema; ${schemaLifetime}. `;
-			systemPrompt += `\n\nFOCUSED AGENT — The catalog below lists the MCP tools exposed by ${preloadedServerNames.join(", ")}. Their schemas are NOT pre-attached. ${catalogLoading}Tools NOT in the catalog (search_tools, ${projectToolsListed ? "project_rag_query, fabric_list_meeting_transcripts, " : ""}${projectFeatureToolsRegistered ? "fabric_list_project_features, fabric_get_project_feature, " : ""}${projectCreateStoryRegistered ? "fabric_create_story, " : ""}${projectDocumentToolsRegistered ? "fabric_list_project_documents, fabric_get_project_document, fabric_list_project_sources, fabric_get_project_source, " : ""}${projectRepositoryToolsRegistered.map((name) => `${name}, `).join("")}${frameToolsRegistered.map((name) => `${name}, `).join("")}${projectToolsListed ? "search_slack_messages, search_teams_messages, " : ""}${companyContextToolRegistered ? "search_company_context, " : ""}OAuth integrations such as Microsoft Teams or GitHub) are already attached and can be called directly without a search_tools roundtrip.\n\n${preloadedToolCatalog}`;
+			systemPrompt += `\n\nFOCUSED AGENT — The catalog below lists the MCP tools exposed by ${preloadedServerNames.join(", ")}. Their schemas are NOT pre-attached. ${catalogLoading}Tools NOT in the catalog (search_tools, ${projectToolsListed ? "project_rag_query, fabric_list_meeting_transcripts, " : ""}${projectFeatureToolsRegistered ? "fabric_list_project_features, fabric_get_project_feature, " : ""}${projectCreateStoryRegistered ? "fabric_create_story, " : ""}${projectDocumentToolsRegistered ? "fabric_list_project_documents, fabric_get_project_document, fabric_list_project_sources, fabric_get_project_source, " : ""}${projectRepositoryToolsRegistered.map((name) => `${name}, `).join("")}${frameToolsRegistered.map((name) => `${name}, `).join("")}${projectToolsListed ? "search_slack_messages, search_teams_messages, " : ""}${directlyAttachedTools.map((name) => `${name}, `).join("")}OAuth integrations such as Microsoft Teams or GitHub) are already attached and can be called directly without a search_tools roundtrip.\n\n${preloadedToolCatalog}`;
 		} else if (
 			options.firstCall &&
 			preloadedServerNames.length > 0 &&

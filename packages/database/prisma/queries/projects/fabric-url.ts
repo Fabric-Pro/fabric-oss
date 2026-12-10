@@ -128,6 +128,20 @@ export async function buildParlumeActionUrl(args: {
 }
 
 /**
+ * The page where a project editor who is in the meeting allows one
+ * participant Parlume could not confirm, under the project's Parlume page.
+ * The token is in the path, because sign-in returns a visitor to the path
+ * alone. Opening the link changes nothing.
+ */
+export async function buildParlumeAllowanceUrl(args: {
+	projectId: string;
+	organizationId: string;
+	token: string;
+}): Promise<string> {
+	return `${await buildParlumePageUrl(args)}/allow/${encodeURIComponent(args.token)}`;
+}
+
+/**
  * Absolute URL to a project's in-app Release Notes tab. Mirrors
  * `buildFabricStoryUrl`'s tenant handling: org projects live under
  * `/app/{slug}/projects/{id}` (ProjectDetails derives tenant context from the

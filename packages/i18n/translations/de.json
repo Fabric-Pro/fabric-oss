@@ -1516,13 +1516,16 @@
 						"recordings_changed": "Transkription der Aufnahmen eines Transkriptordners ein- oder ausgeschaltet"
 					},
 					"overview": {
-						"refresh_mode_changed": "Aktualisierungsmodus der Projektübersicht geändert"
+						"refresh_mode_changed": "Aktualisierungsmodus der Projektübersicht geändert",
+						"refresh_started": "Aktualisierung der Projektübersicht gestartet",
+						"recommendations_decided": "Empfehlungen der Projektübersicht entschieden"
 					},
 					"parlume": {
 						"action_confirmed": "Parlume-Änderung bestätigt",
 						"action_dismissed": "Parlume-Änderung verworfen",
 						"action_executed": "Bestätigte Parlume-Änderung ausgeführt",
 						"action_item_proposed": "Parlume-Aktion vorgeschlagen",
+						"attendee_allowed": "Parlume-Teilnehmer für ein Meeting zugelassen",
 						"auto_join_changed": "Automatische Parlume-Teilnahme geändert",
 						"confidential_cleared": "Vertraulich-Markierung des Parlume-Meetings entfernt",
 						"confidential_marked": "Parlume-Meeting als vertraulich markiert",
@@ -7880,12 +7883,16 @@
 		"view": "Ansicht",
 		"dayView": "Tag",
 		"weekView": "Woche",
+		"monthView": "Monat",
 		"previousWeek": "Vorherige Woche",
 		"nextWeek": "Nächste Woche",
 		"previousDay": "Vorheriger Tag",
 		"nextDay": "Nächster Tag",
+		"previousMonth": "Vorheriger Monat",
+		"nextMonth": "Nächster Monat",
 		"weekTotal": "Diese Woche",
 		"dayTotal": "Dieser Tag",
+		"monthTotal": "Dieser Monat",
 		"loading": "Ihre Zeit wird geladen",
 		"loadFailed": "Ihre Zeit konnte nicht geladen werden. Versuchen Sie es später erneut.",
 		"emptyWeek": "Keine Zeit in dieser Woche erfasst",
@@ -7898,6 +7905,13 @@
 			"entriesOf": "Einträge von {project}",
 			"segment": "{activity}, {duration}. Details anzeigen",
 			"segmentWithTime": "{activity}, {time}, {duration}. Details anzeigen"
+		},
+		"month": {
+			"caption": "Erfasste Zeit pro Tag des Monats",
+			"today": "heute",
+			"openDay": "{date}, {duration}. Tag öffnen",
+			"openEmptyDay": "{date}, keine Zeit erfasst. Tag öffnen",
+			"moreProjects": "+{count} weitere"
 		},
 		"day": {
 			"today": "heute",

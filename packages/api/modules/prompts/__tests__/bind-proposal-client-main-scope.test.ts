@@ -87,16 +87,18 @@ const callSet = (args: {
 	scope: Scope;
 	organizationId?: string | null;
 	role?: string | null;
+	documentType?: string;
+	projectId?: string | null;
 }) =>
 	(bindProcedures.set as (a: unknown) => Promise<unknown>)({
 		input: {
 			targetType: "AGENT",
 			targetKey: args.targetKey,
-			documentType: "PROPOSAL",
+			documentType: args.documentType ?? "PROPOSAL",
 			storyKind: null,
 			scope: args.scope,
 			organizationId: args.organizationId ?? null,
-			projectId: null,
+			projectId: args.projectId ?? null,
 			promptVersionId: "pv-1",
 			isDefault: true,
 		},
@@ -126,15 +128,20 @@ const callSetMany = (args: {
 		context: context(),
 	});
 
-const callClear = (args: { targetKey: string; scope: Scope }) =>
+const callClear = (args: {
+	targetKey: string;
+	scope: Scope;
+	organizationId?: string | null;
+	documentType?: string;
+}) =>
 	(bindProcedures.clear as (a: unknown) => Promise<unknown>)({
 		input: {
 			targetType: "AGENT",
 			targetKey: args.targetKey,
-			documentType: "PROPOSAL",
+			documentType: args.documentType ?? "PROPOSAL",
 			storyKind: null,
 			scope: args.scope,
-			organizationId: null,
+			organizationId: args.organizationId ?? null,
 			projectId: null,
 		},
 		context: context(),
@@ -327,6 +334,119 @@ describe("binding the client-only Main proposal prompt", () => {
 
 			expect(bindPromptVersionToTargets).toHaveBeenCalledWith(
 				expect.objectContaining({
+					scope: "ORG",
+					organizationId: "org-1",
+				}),
+			);
+		});
+	});
+
+	// What the assistant is told about Fabric itself describes the product, so
+	// only a platform admin tunes it: no organization, project or personal
+	// binding. Clearing stays open so an existing row can be removed.
+	describe.each([
+		[
+			"assistant_fabric_self_knowledge",
+			'"Assistant Fabric Product Knowledge"',
+		],
+		["orchestrator_fabric_intake_rule", '"Assistant Fabric Intake Rule"'],
+	])("the %s prompt", (key, label) => {
+		it("refuses a personal default, naming it, before any write", async () => {
+			const refusal = await callSet({
+				targetKey: key,
+				scope: "USER",
+				documentType: "GENERAL",
+			}).catch((error: unknown) => error);
+
+			expect(refusal).toBeInstanceOf(ORPCError);
+			expect((refusal as Error).message).toContain(label);
+			expect((refusal as Error).message).toMatch(
+				/Fabric platform administrators/,
+			);
+			expect(bindPromptVersion).not.toHaveBeenCalled();
+		});
+
+		it("refuses it among personal targets in setMany", async () => {
+			await expect(
+				callSetMany({
+					targets: [target(key, "GENERAL")],
+					scope: "USER",
+				}),
+			).rejects.toThrow(label);
+			expect(bindPromptVersionToTargets).not.toHaveBeenCalled();
+		});
+
+		it("refuses an organization default from an org admin, naming it, before any write", async () => {
+			const refusal = await callSet({
+				targetKey: key,
+				scope: "ORG",
+				organizationId: "org-1",
+				documentType: "GENERAL",
+			}).catch((error: unknown) => error);
+
+			expect(refusal).toBeInstanceOf(ORPCError);
+			expect((refusal as ORPCError<string, unknown>).code).toBe(
+				"BAD_REQUEST",
+			);
+			expect((refusal as Error).message).toContain(label);
+			expect((refusal as Error).message).toMatch(
+				/managed by Fabric platform administrators/,
+			);
+			expect(bindPromptVersion).not.toHaveBeenCalled();
+		});
+
+		it("refuses a project-narrowed organization default", async () => {
+			await expect(
+				callSet({
+					targetKey: key,
+					scope: "ORG",
+					organizationId: "org-1",
+					projectId: "project-1",
+					documentType: "GENERAL",
+				}),
+			).rejects.toThrow(label);
+			expect(bindPromptVersion).not.toHaveBeenCalled();
+		});
+
+		it("refuses the whole setMany request when it is among organization targets", async () => {
+			await expect(
+				callSetMany({
+					targets: [target(ANALYSIS), target(key, "GENERAL")],
+					scope: "ORG",
+					organizationId: "org-1",
+				}),
+			).rejects.toThrow(label);
+			expect(bindPromptVersionToTargets).not.toHaveBeenCalled();
+		});
+
+		it("accepts the system default from a platform admin", async () => {
+			await callSet({
+				targetKey: key,
+				scope: "SYSTEM",
+				role: "admin",
+				documentType: "GENERAL",
+			});
+
+			expect(bindPromptVersion).toHaveBeenCalledWith(
+				expect.objectContaining({ targetKey: key, scope: "SYSTEM" }),
+			);
+		});
+
+		it("still lets an org admin clear an existing organization binding", async () => {
+			await callClear({
+				targetKey: key,
+				scope: "ORG",
+				organizationId: "org-1",
+				documentType: "GENERAL",
+			});
+
+			expect(requireOrganizationAdmin).toHaveBeenCalledWith(
+				"org-1",
+				"user-1",
+			);
+			expect(clearPromptBinding).toHaveBeenCalledWith(
+				expect.objectContaining({
+					targetKey: key,
 					scope: "ORG",
 					organizationId: "org-1",
 				}),

@@ -14,13 +14,22 @@ vi.mock("@repo/ai", () => ({
 vi.mock("@repo/logs", () => ({
 	logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
+const resolveIntakeRule = vi.fn();
+vi.mock("../../lib/fabric-self-knowledge", () => ({
+	resolveFabricSelfKnowledgeIntakeRule: (...a: unknown[]) =>
+		resolveIntakeRule(...a),
+}));
 
+import { FABRIC_SELF_KNOWLEDGE_INTAKE_FALLBACK_BODY } from "@repo/utils/fabric-self-knowledge-prompt";
 import { companyContextHintLine } from "../../../lib/company-context-hint";
 import { analyzeIntentClarityActivity } from "../clarification";
 
 describe("analyzeIntentClarityActivity", () => {
 	beforeEach(() => {
 		generateText.mockReset();
+		// FABRIC_SELF_KNOWLEDGE off unless a test turns it on, so the prompt
+		// assertions below read the prompt as it was before the rule.
+		resolveIntakeRule.mockReset().mockResolvedValue(null);
 	});
 
 	it("returns needsClarification:false for an empty message without calling the model", async () => {
@@ -457,6 +466,137 @@ describe("analyzeIntentClarityActivity", () => {
 			const { user } = promptFor(generateText.mock.calls[0][0]);
 			expect(user).toContain(`## Organization context\n${hint}\n\n`);
 			expect(user).toContain('the organization "Example Org"');
+		});
+	});
+
+	// "In one short sentence, what can Fabric do?" was met with "Which
+	// Fabric do you mean? Microsoft Fabric / Fabric.js": the reviewer did not
+	// know it runs inside a product called Fabric.
+	describe("the Fabric rule", () => {
+		const clearResponse = JSON.stringify({ needsClarification: false });
+		const MESSAGE = "in one short sentence, what can Fabric do?";
+
+		function instructions(callIndex = 0) {
+			return (
+				generateText.mock.calls[callIndex][0] as {
+					instructions: string;
+				}
+			).instructions;
+		}
+
+		it("sends the rule when FABRIC_SELF_KNOWLEDGE is on", async () => {
+			generateText.mockResolvedValue({ text: clearResponse });
+			resolveIntakeRule.mockResolvedValue(
+				FABRIC_SELF_KNOWLEDGE_INTAKE_FALLBACK_BODY,
+			);
+
+			await analyzeIntentClarityActivity({
+				message: MESSAGE,
+				userId: "u",
+				organizationId: "org-1",
+				projectId: "project-1",
+			});
+
+			expect(resolveIntakeRule).toHaveBeenCalledWith({
+				userId: "u",
+				organizationId: "org-1",
+				projectId: "project-1",
+			});
+			const system = instructions();
+			expect(system).toContain(
+				FABRIC_SELF_KNOWLEDGE_INTAKE_FALLBACK_BODY,
+			);
+			expect(system).toContain("Never ask which Fabric is meant.");
+			// The rule sits with the other rules, before the balance clause.
+			expect(
+				system.indexOf(FABRIC_SELF_KNOWLEDGE_INTAKE_FALLBACK_BODY),
+			).toBeLessThan(system.indexOf("That said, do NOT stay silent"));
+		});
+
+		it("sends it beside the organization rule when both apply", async () => {
+			generateText.mockResolvedValue({ text: clearResponse });
+			resolveIntakeRule.mockResolvedValue(
+				FABRIC_SELF_KNOWLEDGE_INTAKE_FALLBACK_BODY,
+			);
+
+			await analyzeIntentClarityActivity({
+				message: MESSAGE,
+				organizationContext:
+					'- This chat works for the organization "Example Org".',
+				userId: "u",
+			});
+
+			const system = instructions();
+			expect(system).toContain('"Our company", "our organization"');
+			expect(system).toContain(
+				FABRIC_SELF_KNOWLEDGE_INTAKE_FALLBACK_BODY,
+			);
+			expect(system).toContain(
+				`asking is fine.\n\n${FABRIC_SELF_KNOWLEDGE_INTAKE_FALLBACK_BODY}\n\nThat said, do NOT stay silent`,
+			);
+		});
+
+		it("leaves the prompt byte-for-byte as before when the flag is off", async () => {
+			generateText.mockResolvedValue({ text: clearResponse });
+			await analyzeIntentClarityActivity({
+				message: MESSAGE,
+				userId: "u",
+			});
+			await analyzeIntentClarityActivity({
+				message: MESSAGE,
+				organizationContext: "- Example Org.",
+				userId: "u",
+			});
+
+			expect(instructions(0)).not.toContain("Fabric");
+			expect(instructions(1)).not.toContain("Fabric");
+			// Nothing is inserted between the project rules and the balance
+			// clause, as before the rule existed.
+			expect(instructions(0)).toContain(
+				"reads every match when there is more than one.\n\nThat said, do NOT stay silent",
+			);
+			expect(instructions(1)).toContain(
+				'more than one.\n\n"Organization context" names',
+			);
+			expect(instructions(1)).toContain(
+				"asking is fine.\n\nThat said, do NOT stay silent",
+			);
+		});
+
+		it("still sends the rule when the model call fails, and stays fail-safe", async () => {
+			generateText.mockRejectedValue(new Error("provider unavailable"));
+			resolveIntakeRule.mockResolvedValue(
+				FABRIC_SELF_KNOWLEDGE_INTAKE_FALLBACK_BODY,
+			);
+
+			const res = await analyzeIntentClarityActivity({
+				message: MESSAGE,
+				userId: "u",
+			});
+
+			expect(res.needsClarification).toBe(false);
+			expect(instructions()).toContain(
+				FABRIC_SELF_KNOWLEDGE_INTAKE_FALLBACK_BODY,
+			);
+		});
+
+		it("is asked for the per-step check too, which sends no organization context", async () => {
+			generateText.mockResolvedValue({ text: clearResponse });
+			resolveIntakeRule.mockResolvedValue(
+				FABRIC_SELF_KNOWLEDGE_INTAKE_FALLBACK_BODY,
+			);
+
+			await analyzeIntentClarityActivity({
+				message: "Summarize what Fabric offers for onboarding",
+				projectContext: "Attached project: Example Portal",
+				conversationSummary: "User: what can Fabric do?",
+				userId: "u",
+			});
+
+			expect(instructions()).toContain(
+				FABRIC_SELF_KNOWLEDGE_INTAKE_FALLBACK_BODY,
+			);
+			expect(instructions()).not.toContain('"Our company"');
 		});
 	});
 });

@@ -90,6 +90,9 @@ jobs:
       - name: Verify multipart parser security fixes
         run: node --test tooling/scripts/src/busboy-security.node-test.mjs
 
+      - name: Verify the Fabric knowledge index builder
+        run: node --test tooling/fabric-knowledge/build.node-test.mjs
+
       - name: Verify external review assignment
         run: node --test .github/scripts/request-external-review.test.mjs
 

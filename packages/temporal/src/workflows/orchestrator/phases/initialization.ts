@@ -148,9 +148,9 @@ export async function executeInitializationPhase(
 	// so a run that plans up front (save_reuse, weave) neither asks the
 	// preload for company context nor tells the model it can search it.
 	// The execution mode is workflow input, so replay answers the same.
+	const runsIterativeLoop = usesIterativeExecution(input.executionMode);
 	const offersCompanyContext =
-		input.companyContextAdvisor === true &&
-		usesIterativeExecution(input.executionMode);
+		input.companyContextAdvisor === true && runsIterativeLoop;
 
 	try {
 		const intentMessage = resolveIntentUserMessage(input);
@@ -179,6 +179,9 @@ export async function executeInitializationPhase(
 			// opted-in turn that runs the loop sends it, so every other
 			// turn's preload input, and every recorded one, keeps its shape.
 			...(offersCompanyContext ? { companyContextAdvisor: true } : {}),
+			// Only the loop pre-registers `fabric_search_docs`, so only a run
+			// that reaches it asks what to tell the model about Fabric itself.
+			...(runsIterativeLoop ? { runsIterativeLoop: true } : {}),
 		};
 		const skipSemanticMemoryEmbedding =
 			fastAttachmentPatch &&
@@ -488,6 +491,13 @@ export async function executeInitializationPhase(
 					: text;
 			}
 		};
+		// Appends one section to both the collected parts and the full prompt.
+		const appendSection = (kind: "reusable" | "variable", text: string) => {
+			appendPart(kind, text);
+			enrichedSystemPrompt = enrichedSystemPrompt
+				? `${enrichedSystemPrompt}\n\n${text}`
+				: text;
+		};
 		let clarityProjectContext: string | undefined;
 
 		// Capture today's date so the LLM knows "today". Rendered date-only and
@@ -568,10 +578,7 @@ export async function executeInitializationPhase(
 			enrichedMessage = enrichment.enrichedMessage || input.message;
 			// Append policy additions to existing system prompt (don't overwrite custom instructions)
 			if (enrichment.systemPromptAdditions) {
-				appendPart("reusable", enrichment.systemPromptAdditions);
-				enrichedSystemPrompt = enrichedSystemPrompt
-					? `${enrichedSystemPrompt}\n\n${enrichment.systemPromptAdditions}`
-					: enrichment.systemPromptAdditions;
+				appendSection("reusable", enrichment.systemPromptAdditions);
 			}
 
 			if (
@@ -872,10 +879,7 @@ export async function executeInitializationPhase(
 		// This is generic — works for all current and future integrations.
 		// ======================================================================
 		if (preloadedResources.workflowGuidance) {
-			appendPart("reusable", preloadedResources.workflowGuidance);
-			enrichedSystemPrompt = enrichedSystemPrompt
-				? `${enrichedSystemPrompt}\n\n${preloadedResources.workflowGuidance}`
-				: preloadedResources.workflowGuidance;
+			appendSection("reusable", preloadedResources.workflowGuidance);
 		}
 
 		// ======================================================================
@@ -883,10 +887,7 @@ export async function executeInitializationPhase(
 		// Add user preferences and relevant past conversations to system prompt
 		// ======================================================================
 		if (orchestratorMemoryPrompt.length > 0) {
-			appendPart("variable", orchestratorMemoryPrompt);
-			enrichedSystemPrompt = enrichedSystemPrompt
-				? `${enrichedSystemPrompt}\n\n${orchestratorMemoryPrompt}`
-				: orchestratorMemoryPrompt;
+			appendSection("variable", orchestratorMemoryPrompt);
 
 			log.info(
 				"[Initialization] Orchestrator memory added to system prompt",
@@ -911,10 +912,15 @@ export async function executeInitializationPhase(
 		// ======================================================================
 		const companyContextHint = preloadedResources.companyContext?.hint;
 		if (companyContextHint && offersCompanyContext) {
-			appendPart("reusable", companyContextHint);
-			enrichedSystemPrompt = enrichedSystemPrompt
-				? `${enrichedSystemPrompt}\n\n${companyContextHint}`
-				: companyContextHint;
+			appendSection("reusable", companyContextHint);
+		}
+
+		// Step 5a2: Fabric product knowledge, its own part so a caller persona
+		// keeps it; sent by the preload only when FABRIC_SELF_KNOWLEDGE is on.
+		const fabricSelfKnowledgeHint =
+			preloadedResources.fabricSelfKnowledge?.hint;
+		if (fabricSelfKnowledgeHint) {
+			appendSection("reusable", fabricSelfKnowledgeHint);
 		}
 
 		// ======================================================================
@@ -922,10 +928,7 @@ export async function executeInitializationPhase(
 		// Retain the legacy ordering for Planner and older activity workers.
 		// The iterative loop uses the separately collected parts under its marker.
 		// ======================================================================
-		appendPart("variable", currentDateContext);
-		enrichedSystemPrompt = enrichedSystemPrompt
-			? `${enrichedSystemPrompt}\n\n${currentDateContext}`
-			: currentDateContext;
+		appendSection("variable", currentDateContext);
 
 		// ======================================================================
 		// Weave Mode: Create Background Agents sandbox only when needed

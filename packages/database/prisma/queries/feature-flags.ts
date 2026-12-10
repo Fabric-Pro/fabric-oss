@@ -9,14 +9,14 @@ import {
 	resolveFlag,
 } from "@repo/utils/feature-flag-registry";
 import { db, type Prisma } from "../client";
+import { recordAuditTx } from "./audit-log";
+import { getFeatureDefaultsInstallGeneration } from "./feature-defaults-installation";
 import {
 	confirmFeatureFlagDisable,
 	confirmOrgFeatureFlagDisable,
 	type FeatureFlagDisableChallenge,
 	isFeatureFlagCleanupExemptByDesign,
 } from "./feature-flag-lifecycle";
-import { recordAuditTx } from "./audit-log";
-import { getFeatureDefaultsInstallGeneration } from "./feature-defaults-installation";
 
 /**
  * DB-backed feature-flag reads.
@@ -294,6 +294,36 @@ export async function isFeatureEnabled(
 		},
 		process.env,
 	).enabled;
+}
+
+/**
+ * {@link isFeatureEnabled} that never throws, for a caller that must go on
+ * whatever the flag store does (a chat turn's prompt assembly).
+ *
+ * A read that fails resolves as if no override row existed: the env var, then
+ * the registry default, with no mature-default generation applied. Logged at
+ * warn, so a default-ON flag that an administrator turned off is visibly not
+ * honoured while the store is unreadable.
+ */
+export async function isFeatureEnabledOrDefault(
+	key: FeatureFlagKey,
+	organizationId?: string,
+): Promise<boolean> {
+	try {
+		return await isFeatureEnabled(key, organizationId);
+	} catch (err) {
+		const fallback = resolveFlag(key, {}, process.env).enabled;
+		logger.warn(
+			"[feature-flags] read failed; using the env or default value",
+			{
+				key,
+				organizationId,
+				fallback,
+				error: err instanceof Error ? err.message : String(err),
+			},
+		);
+		return fallback;
+	}
 }
 
 /**

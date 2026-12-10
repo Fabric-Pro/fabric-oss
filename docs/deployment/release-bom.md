@@ -225,7 +225,10 @@ Then file the gate's mistake, so the next release does not need a human.
 
 `release-manifest.json`, attached to the release alongside `release-manifest.intoto.jsonl` (its
 build-provenance attestation) and `collab-worker.tgz` (the one deployable artifact this
-repository itself carries as a release asset rather than a record of one). Verify a downloaded
+repository itself carries as a release asset rather than a record of one). The release may also
+carry `fabric-knowledge.ndjson.gz`, the optional knowledge index described in
+`tooling/fabric-knowledge/README.md`. It is not in the manifest, and the release publishes
+without it when its build fails. Verify a downloaded
 copy with:
 
 ```bash

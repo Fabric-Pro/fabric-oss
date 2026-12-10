@@ -26,6 +26,8 @@ Self-hosting requires:
 
 Detailed setup instructions, infrastructure requirements, and configuration guidance are available in the [project repository](https://github.com/fabric-ai/fabric-portal).
 
+The worker image carries the source index of the latest Fabric release that was published when the image was built. The agent uses it to answer how Fabric is implemented and names that release in its answers. The worker loads the index from the image at startup and makes no request to GitHub for it. Fabric Cloud instead refreshes the index daily from the latest published release.
+
 ### Security
 
 Self-hosted deployments follow the same security practices as the cloud version:

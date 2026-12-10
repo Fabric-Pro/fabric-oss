@@ -124,10 +124,15 @@ const userNameCache = new Map<string, Map<string, string>>();
  * Exported so other Slack-integration consumers (e.g. the huddle-notes ingest
  * activity) reuse this cached `users.info` resolver rather than re-implementing
  * it.
+ *
+ * A lookup that fails answers with the id. Once `signal` aborts, the lookup
+ * rejects with the signal's reason instead, so the caller's whole call ends
+ * at its deadline or cancellation rather than returning ids as names.
  */
 export async function resolveUserName(
 	userId: string,
 	accessToken: string,
+	signal?: AbortSignal,
 ): Promise<string> {
 	// Check cache
 	let tokenCache = userNameCache.get(accessToken);
@@ -145,6 +150,7 @@ export async function resolveUserName(
 			`https://slack.com/api/users.info?user=${userId}`,
 			{
 				headers: { Authorization: `Bearer ${accessToken}` },
+				...(signal ? { signal } : {}),
 			},
 		);
 
@@ -174,6 +180,8 @@ export async function resolveUserName(
 		// Non-fatal - return user ID
 	}
 
+	// The caller gave up: end its call, and do not cache the id as the name.
+	signal?.throwIfAborted();
 	tokenCache.set(userId, userId);
 	return userId;
 }
@@ -185,13 +193,14 @@ export async function resolveUserName(
 export async function resolveUserNames(
 	userIds: string[],
 	accessToken: string,
+	signal?: AbortSignal,
 ): Promise<Map<string, string>> {
 	const unique = [...new Set(userIds)];
 	const entries = await Promise.all(
 		unique.map(
 			async (id): Promise<[string, string]> => [
 				id,
-				await resolveUserName(id, accessToken),
+				await resolveUserName(id, accessToken, signal),
 			],
 		),
 	);
@@ -205,6 +214,7 @@ async function callSlackApi(
 	method: string,
 	accessToken: string,
 	params?: Record<string, unknown>,
+	signal?: AbortSignal,
 ): Promise<unknown> {
 	const url = `https://slack.com/api/${method}`;
 
@@ -233,6 +243,7 @@ async function callSlackApi(
 			"Content-Type": "application/x-www-form-urlencoded; charset=utf-8",
 		},
 		body,
+		...(signal ? { signal } : {}),
 	});
 
 	if (!response.ok) {
@@ -301,6 +312,7 @@ async function formatMessages(
 	accessToken: string,
 	channelId?: string,
 	channelName?: string,
+	signal?: AbortSignal,
 ): Promise<FormattedMessage[]> {
 	const formatted: FormattedMessage[] = [];
 
@@ -314,7 +326,7 @@ async function formatMessages(
 		}
 
 		const from = msg.user
-			? await resolveUserName(msg.user, accessToken)
+			? await resolveUserName(msg.user, accessToken, signal)
 			: msg.bot_id
 				? "Bot"
 				: "Unknown";
@@ -357,13 +369,18 @@ async function formatMessages(
  * - get_shared_files: List files shared in a channel
  * - get_channel_info: Get channel details
  * - list_users: List workspace members
+ *
+ * `options.signal` ends the call's Slack requests when it aborts, for example
+ * at a caller's deadline or when the activity making the call is cancelled.
  */
 export async function executeSlackTool(
 	methodName: string,
 	args: Record<string, unknown>,
 	userId: string,
 	organizationId?: string,
+	options: { signal?: AbortSignal } = {},
 ): Promise<unknown> {
+	const { signal } = options;
 	const { accessToken, userAccessToken } = await getSlackCredentials(
 		userId,
 		organizationId,
@@ -371,23 +388,23 @@ export async function executeSlackTool(
 
 	switch (methodName) {
 		case "list_channels":
-			return listChannels(accessToken, args);
+			return listChannels(accessToken, args, signal);
 		case "get_channel_messages":
-			return getChannelMessages(accessToken, args);
+			return getChannelMessages(accessToken, args, signal);
 		case "search_messages":
-			return searchMessages(userAccessToken || accessToken, args);
+			return searchMessages(userAccessToken || accessToken, args, signal);
 		case "get_thread_replies":
-			return getThreadReplies(accessToken, args);
+			return getThreadReplies(accessToken, args, signal);
 		case "get_shared_files":
-			return getSharedFiles(accessToken, args);
+			return getSharedFiles(accessToken, args, signal);
 		case "list_huddle_canvases":
-			return listHuddleCanvases(accessToken, args);
+			return listHuddleCanvases(accessToken, args, signal);
 		case "get_file_info":
-			return getFileInfo(accessToken, args);
+			return getFileInfo(accessToken, args, signal);
 		case "get_channel_info":
-			return getChannelInfo(accessToken, args);
+			return getChannelInfo(accessToken, args, signal);
 		case "list_users":
-			return listUsers(accessToken, args);
+			return listUsers(accessToken, args, signal);
 		default:
 			throw new Error(`Unknown Slack tool method: ${methodName}`);
 	}
@@ -399,17 +416,23 @@ export async function executeSlackTool(
 async function listChannels(
 	accessToken: string,
 	args: Record<string, unknown>,
+	signal?: AbortSignal,
 ): Promise<unknown> {
 	const limit = Math.min((args.limit as number) || 100, 200);
 	const cursor = args.cursor as string | undefined;
 	const types = (args.types as string) || "public_channel,private_channel";
 
-	const data = (await callSlackApi("conversations.list", accessToken, {
-		types,
-		limit,
-		cursor: cursor || undefined,
-		exclude_archived: true,
-	})) as {
+	const data = (await callSlackApi(
+		"conversations.list",
+		accessToken,
+		{
+			types,
+			limit,
+			cursor: cursor || undefined,
+			exclude_archived: true,
+		},
+		signal,
+	)) as {
 		channels: Array<{
 			id: string;
 			name: string;
@@ -444,6 +467,7 @@ async function listChannels(
 async function getChannelMessages(
 	accessToken: string,
 	args: Record<string, unknown>,
+	signal?: AbortSignal,
 ): Promise<unknown> {
 	const channelId = args.channelId as string;
 	if (!channelId) {
@@ -452,10 +476,15 @@ async function getChannelMessages(
 
 	const limit = Math.min((args.limit as number) || 20, 100);
 
-	const data = (await callSlackApi("conversations.history", accessToken, {
-		channel: channelId,
-		limit,
-	})) as {
+	const data = (await callSlackApi(
+		"conversations.history",
+		accessToken,
+		{
+			channel: channelId,
+			limit,
+		},
+		signal,
+	)) as {
 		messages: SlackMessage[];
 		has_more: boolean;
 	};
@@ -466,6 +495,7 @@ async function getChannelMessages(
 		accessToken,
 		channelId,
 		channelName,
+		signal,
 	);
 
 	return {
@@ -484,6 +514,7 @@ async function getChannelMessages(
 async function searchMessages(
 	accessToken: string,
 	args: Record<string, unknown>,
+	signal?: AbortSignal,
 ): Promise<unknown> {
 	const query = args.query as string;
 	if (!query) {
@@ -493,12 +524,17 @@ async function searchMessages(
 	const limit = Math.min((args.limit as number) || 20, 100);
 
 	try {
-		const data = (await callSlackApi("search.messages", accessToken, {
-			query,
-			count: limit,
-			sort: "timestamp",
-			sort_dir: "desc",
-		})) as {
+		const data = (await callSlackApi(
+			"search.messages",
+			accessToken,
+			{
+				query,
+				count: limit,
+				sort: "timestamp",
+				sort_dir: "desc",
+			},
+			signal,
+		)) as {
 			messages?: {
 				matches?: Array<{
 					iid: string;
@@ -519,7 +555,7 @@ async function searchMessages(
 
 		for (const match of matches) {
 			const from = match.user
-				? await resolveUserName(match.user, accessToken)
+				? await resolveUserName(match.user, accessToken, signal)
 				: "Unknown";
 
 			messages.push({
@@ -580,6 +616,7 @@ async function searchMessages(
 async function getThreadReplies(
 	accessToken: string,
 	args: Record<string, unknown>,
+	signal?: AbortSignal,
 ): Promise<unknown> {
 	const channelId = (args.channelId as string) || (args.channel as string);
 	const threadTs = (args.threadTs as string) || (args.thread_ts as string);
@@ -593,11 +630,16 @@ async function getThreadReplies(
 
 	const limit = Math.min((args.limit as number) || 50, 200);
 
-	const data = (await callSlackApi("conversations.replies", accessToken, {
-		channel: channelId,
-		ts: threadTs,
-		limit,
-	})) as {
+	const data = (await callSlackApi(
+		"conversations.replies",
+		accessToken,
+		{
+			channel: channelId,
+			ts: threadTs,
+			limit,
+		},
+		signal,
+	)) as {
 		messages?: SlackMessage[];
 		has_more?: boolean;
 	};
@@ -610,6 +652,7 @@ async function getThreadReplies(
 		accessToken,
 		channelId,
 		channelName,
+		signal,
 	);
 
 	return {
@@ -630,6 +673,7 @@ async function getThreadReplies(
 async function getSharedFiles(
 	accessToken: string,
 	args: Record<string, unknown>,
+	signal?: AbortSignal,
 ): Promise<unknown> {
 	const channelId = (args.channelId as string) || (args.channel as string);
 	if (!channelId) {
@@ -639,11 +683,16 @@ async function getSharedFiles(
 	const count = Math.min((args.limit as number) || 20, 100);
 	const types = (args.types as string) || undefined;
 
-	const data = (await callSlackApi("files.list", accessToken, {
-		channel: channelId,
-		count,
-		...(types ? { types } : {}),
-	})) as {
+	const data = (await callSlackApi(
+		"files.list",
+		accessToken,
+		{
+			channel: channelId,
+			count,
+			...(types ? { types } : {}),
+		},
+		signal,
+	)) as {
 		files?: Array<{
 			id: string;
 			name?: string;
@@ -671,7 +720,7 @@ async function getSharedFiles(
 			uniqueUserIds.map(
 				async (id): Promise<[string, string]> => [
 					id,
-					await resolveUserName(id, accessToken),
+					await resolveUserName(id, accessToken, signal),
 				],
 			),
 		),
@@ -773,6 +822,7 @@ function mapHuddleFields(
 async function listHuddleCanvases(
 	accessToken: string,
 	args: Record<string, unknown>,
+	signal?: AbortSignal,
 ): Promise<{ files: SlackHuddleCanvasFile[]; count: number }> {
 	const channelId = (args.channelId as string) || (args.channel as string);
 	if (!channelId) {
@@ -789,12 +839,17 @@ async function listHuddleCanvases(
 	// honor an explicit caller-supplied `types`.
 	const types = args.types as string | undefined;
 
-	const data = (await callSlackApi("files.list", accessToken, {
-		channel: channelId,
-		count,
-		...(types ? { types } : {}),
-		...(tsFrom !== undefined ? { ts_from: tsFrom } : {}),
-	})) as { files?: RawSlackFile[] };
+	const data = (await callSlackApi(
+		"files.list",
+		accessToken,
+		{
+			channel: channelId,
+			count,
+			...(types ? { types } : {}),
+			...(tsFrom !== undefined ? { ts_from: tsFrom } : {}),
+		},
+		signal,
+	)) as { files?: RawSlackFile[] };
 
 	const files = (data.files || []).map((f) => mapHuddleFields(f, channelId));
 
@@ -809,15 +864,21 @@ async function listHuddleCanvases(
 async function getFileInfo(
 	accessToken: string,
 	args: Record<string, unknown>,
+	signal?: AbortSignal,
 ): Promise<SlackHuddleCanvasFile> {
 	const fileId = args.fileId as string;
 	if (!fileId) {
 		throw new Error("fileId is required for get_file_info");
 	}
 
-	const data = (await callSlackApi("files.info", accessToken, {
-		file: fileId,
-	})) as { file?: RawSlackFile };
+	const data = (await callSlackApi(
+		"files.info",
+		accessToken,
+		{
+			file: fileId,
+		},
+		signal,
+	)) as { file?: RawSlackFile };
 
 	const file = data.file;
 	if (!file) {
@@ -836,15 +897,21 @@ async function getFileInfo(
 async function getChannelInfo(
 	accessToken: string,
 	args: Record<string, unknown>,
+	signal?: AbortSignal,
 ): Promise<unknown> {
 	const channelId = args.channelId as string;
 	if (!channelId) {
 		throw new Error("channelId is required for get_channel_info");
 	}
 
-	const data = (await callSlackApi("conversations.info", accessToken, {
-		channel: channelId,
-	})) as {
+	const data = (await callSlackApi(
+		"conversations.info",
+		accessToken,
+		{
+			channel: channelId,
+		},
+		signal,
+	)) as {
 		channel: {
 			id: string;
 			name: string;
@@ -876,14 +943,20 @@ async function getChannelInfo(
 async function listUsers(
 	accessToken: string,
 	args: Record<string, unknown>,
+	signal?: AbortSignal,
 ): Promise<unknown> {
 	const limit = Math.min((args.limit as number) || 100, 200);
 	const cursor = args.cursor as string | undefined;
 
-	const data = (await callSlackApi("users.list", accessToken, {
-		limit,
-		cursor: cursor || undefined,
-	})) as {
+	const data = (await callSlackApi(
+		"users.list",
+		accessToken,
+		{
+			limit,
+			cursor: cursor || undefined,
+		},
+		signal,
+	)) as {
 		members: Array<{
 			id: string;
 			name: string;

@@ -67,6 +67,11 @@ export const parlumeChannelOperationSchema = z.discriminatedUnion("kind", [
 	z.object({ kind: z.literal("user"), userId: z.guid() }),
 	/** Whether the connection still works: the cheapest call it can make. */
 	z.object({ kind: z.literal("me") }),
+	/** Who a meeting invites: its organizer and invited attendees. */
+	z.object({
+		kind: z.literal("participants"),
+		meetingUrl: z.string().max(8_192),
+	}),
 	z.object({
 		kind: z.literal("send"),
 		sessionId: id,
@@ -244,6 +249,110 @@ async function canonicalShortMeetingUrl(
 		);
 	}
 	return z.string().parse([...destinations.values()][0]);
+}
+
+/**
+ * The most invited people one meeting's setup check looks up. The lookup
+ * returns at most one more, so its caller can tell a meeting is over it.
+ */
+export const MAX_MEETING_PARTICIPANTS = 200;
+
+const meetingParticipantSchema = z.object({
+	upn: z.string().max(320).nullish(),
+	identity: z
+		.object({
+			user: z
+				.object({
+					id: z.string().max(256).nullish(),
+					displayName: z.string().max(256).nullish(),
+					tenantId: z.string().max(256).nullish(),
+				})
+				.nullish(),
+		})
+		.nullish(),
+});
+
+/** One invited person, as the `participants` operation returns them. */
+export const parlumeMeetingParticipantSchema = z.object({
+	objectId: z.string().nullable(),
+	tenantId: z.string().nullable(),
+	upn: z.string().nullable(),
+	name: z.string().nullable(),
+	organizer: z.boolean(),
+});
+
+export type MeetingParticipant = z.infer<
+	typeof parlumeMeetingParticipantSchema
+>;
+
+function meetingParticipant(
+	participant: z.infer<typeof meetingParticipantSchema>,
+	organizer: boolean,
+): MeetingParticipant {
+	const user = participant.identity?.user;
+	return {
+		objectId: user?.id || null,
+		tenantId: user?.tenantId || null,
+		upn: participant.upn || null,
+		name: user?.displayName || null,
+		organizer,
+	};
+}
+
+/**
+ * The organizer and invited attendees of the meeting a join link names, as
+ * the caller's own calendar knows it (`OnlineMeetings.Read`). A short link
+ * is resolved to its join link first. A meeting the caller cannot see is
+ * not found, which is not an error.
+ */
+async function meetingParticipants(
+	graphFetch: GraphFetch,
+	meetingUrl: string,
+): Promise<{
+	found: boolean;
+	joinUrl: string;
+	participants: MeetingParticipant[];
+}> {
+	const joinUrl = isShortTeamsMeetingUrl(meetingUrl)
+		? await canonicalShortMeetingUrl(graphFetch, meetingUrl)
+		: meetingUrl;
+	const quotedJoinUrl = joinUrl.replaceAll("'", "''");
+	const query = new URLSearchParams({
+		$filter: `JoinWebUrl eq '${quotedJoinUrl}'`,
+	});
+	const result = z
+		.object({
+			value: z
+				.array(
+					z.object({
+						participants: z
+							.object({
+								organizer: meetingParticipantSchema.nullish(),
+								attendees: z
+									.array(meetingParticipantSchema)
+									.nullish(),
+							})
+							.nullish(),
+					}),
+				)
+				.max(20),
+		})
+		.parse(await json(graphFetch, `/me/onlineMeetings?${query}`));
+	const meeting = result.value[0];
+	if (!meeting) {
+		return { found: false, joinUrl, participants: [] };
+	}
+	const organizer = meeting.participants?.organizer;
+	return {
+		found: true,
+		joinUrl,
+		participants: [
+			...(organizer ? [meetingParticipant(organizer, true)] : []),
+			...(meeting.participants?.attendees ?? []).map((attendee) =>
+				meetingParticipant(attendee, false),
+			),
+		].slice(0, MAX_MEETING_PARTICIPANTS + 1),
+	};
 }
 
 export function channelMessagePath(
@@ -455,6 +564,8 @@ export async function executeParlumeChannelOperation(
 			}
 			return z.object({ id }).parse(await response.json());
 		}
+		case "participants":
+			return meetingParticipants(graphFetch, operation.meetingUrl);
 		default: {
 			const exhaustive: never = operation;
 			return exhaustive;

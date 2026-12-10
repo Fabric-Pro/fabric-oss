@@ -2,7 +2,7 @@ import { ORPCError } from "@orpc/client";
 import type { FeatureFlagKey } from "@repo/utils/feature-flag-registry";
 import { FeatureFlagProvider } from "@saas/shared/components/FeatureFlagProvider";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => ({
 	setParlumeAutoJoin: vi.fn(),
 	setConfidential: vi.fn(),
 	toastError: vi.fn(),
+	audience: vi.fn(),
+	autoJoinEnabled: false,
 }));
 
 vi.mock("../../hooks/use-meeting-digest", () => ({
@@ -25,7 +27,7 @@ vi.mock("../../hooks/use-meeting-digest", () => ({
 				confidential: false,
 				lastMeetingDate: null,
 				parlumeAutoJoin: {
-					enabled: false,
+					enabled: mocks.autoJoinEnabled,
 					mode: "NOTES",
 					toolsReadOnly: true,
 					suggestionsEnabled: true,
@@ -70,6 +72,7 @@ vi.mock("@shared/lib/orpc-client", () => ({
 				getMeeting: vi.fn(),
 				getPersonalTranscript: vi.fn(),
 			},
+			parlume: { audience: mocks.audience },
 		},
 	},
 }));
@@ -117,6 +120,13 @@ beforeEach(() => {
 	vi.clearAllMocks();
 	mocks.setParlumeAutoJoin.mockResolvedValue(undefined);
 	mocks.setConfidential.mockResolvedValue(undefined);
+	mocks.autoJoinEnabled = false;
+	mocks.audience.mockResolvedValue({
+		complete: true,
+		incompleteReason: null,
+		restricted: [],
+		checked: 3,
+	});
 });
 
 describe("MeetingDigestTab — Parlume series selection", () => {
@@ -158,12 +168,108 @@ describe("MeetingDigestTab — Parlume series selection", () => {
 			}),
 		);
 
-		expect(mocks.setParlumeAutoJoin).toHaveBeenCalledWith("lm-1", {
-			enabled: true,
-			toolsReadOnly: true,
-			suggestionsEnabled: true,
-			suggestionAudience: "TEAM",
+		await waitFor(() =>
+			expect(mocks.setParlumeAutoJoin).toHaveBeenCalledWith("lm-1", {
+				enabled: true,
+				toolsReadOnly: true,
+				suggestionsEnabled: true,
+				suggestionAudience: "TEAM",
+			}),
+		);
+		expect(mocks.audience).toHaveBeenCalledWith({
+			projectId: "p1",
+			organizationId: "o1",
+			linkedMeetingId: "lm-1",
 		});
+		expect(screen.queryByRole("alertdialog")).toBeNull();
+	});
+
+	it("selects a series with restricted invitees only after the person confirms they understand", async () => {
+		mocks.audience.mockResolvedValue({
+			complete: true,
+			incompleteReason: null,
+			restricted: [{ name: "Dev Two", reason: "external" }],
+			checked: 3,
+		});
+		renderTab({ parlume: true, agenda: true });
+		await openConfigure();
+
+		await userEvent.click(
+			screen.getByRole("switch", {
+				name: /Select this series for Parlume/,
+			}),
+		);
+		const dialog = await screen.findByRole("alertdialog");
+		expect(within(dialog).getByText("Dev Two")).toBeInTheDocument();
+		expect(
+			within(dialog).getByText("Outside your organization"),
+		).toBeInTheDocument();
+		const confirm = within(dialog).getByRole("button", {
+			name: "Select this series",
+		});
+		expect(confirm).toBeDisabled();
+		expect(mocks.setParlumeAutoJoin).not.toHaveBeenCalled();
+
+		await userEvent.click(
+			within(dialog).getByRole("checkbox", { name: "I understand" }),
+		);
+		await userEvent.click(confirm);
+
+		await waitFor(() =>
+			expect(mocks.setParlumeAutoJoin).toHaveBeenCalledWith(
+				"lm-1",
+				expect.objectContaining({ enabled: true }),
+			),
+		);
+	});
+
+	it("leaves the series unselected when the person cancels", async () => {
+		mocks.audience.mockResolvedValue({
+			complete: false,
+			incompleteReason: "not_found",
+			restricted: [],
+			checked: 0,
+		});
+		renderTab({ parlume: true, agenda: true });
+		await openConfigure();
+
+		await userEvent.click(
+			screen.getByRole("switch", {
+				name: /Select this series for Parlume/,
+			}),
+		);
+		const dialog = await screen.findByRole("alertdialog");
+		expect(
+			within(dialog).getByText(/could not see who is invited/),
+		).toBeInTheDocument();
+		await userEvent.click(
+			within(dialog).getByRole("button", { name: "Cancel" }),
+		);
+
+		await waitFor(() =>
+			expect(screen.queryByRole("alertdialog")).toBeNull(),
+		);
+		expect(mocks.setParlumeAutoJoin).not.toHaveBeenCalled();
+	});
+
+	it("does not check again when a selected series is turned off", async () => {
+		mocks.autoJoinEnabled = true;
+		renderTab({ parlume: true, agenda: true });
+		await openConfigure();
+
+		await userEvent.click(
+			screen.getByRole("switch", {
+				name: /Select this series for Parlume/,
+			}),
+		);
+
+		await waitFor(() =>
+			expect(mocks.setParlumeAutoJoin).toHaveBeenCalledWith(
+				"lm-1",
+				expect.objectContaining({ enabled: false }),
+			),
+		);
+		expect(mocks.audience).not.toHaveBeenCalled();
 	});
 
 	it("shows the server's reason when turning it on is refused", async () => {

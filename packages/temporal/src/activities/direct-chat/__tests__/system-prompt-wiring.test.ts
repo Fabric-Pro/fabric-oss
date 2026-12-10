@@ -40,6 +40,7 @@ const state = vi.hoisted(() => ({
 	},
 	resolveCompanyContextAccess: vi.fn(),
 	scopedInstance: vi.fn(),
+	isFeatureEnabled: vi.fn(),
 }));
 
 vi.mock("@repo/agent-core/backend", () => ({
@@ -109,6 +110,8 @@ vi.mock("@repo/database", () => ({
 	getDefaultRagSettings: () => ({ similarityThreshold: 0.5 }),
 	getProjectRagSettings: vi.fn(),
 	getWorkflowById: vi.fn(),
+	isFeatureEnabledOrDefault: (...args: unknown[]) =>
+		state.isFeatureEnabled(...args),
 	listWorkflows: vi.fn(),
 	loadProjectDatabricksKnowledgeBinding: async () => null,
 }));
@@ -230,6 +233,9 @@ beforeEach(() => {
 	state.resolveCompanyContextAccess.mockImplementation(
 		async () => state.companyContextAccess,
 	);
+	// FABRIC_SELF_KNOWLEDGE resolves ON by default, as in production.
+	state.isFeatureEnabled.mockReset();
+	state.isFeatureEnabled.mockResolvedValue(true);
 });
 
 describe("named agent worker admission", () => {
@@ -542,6 +548,94 @@ describe("direct chat company context wiring", () => {
 		expect(text).not.toContain("Example Org");
 		expect(text).not.toContain(TOOL);
 	});
+});
+
+// "In one short sentence, what can Fabric do?" must be answered as a
+// question about this product. The hint is its own system part, so a caller
+// persona (which replaces the identity) keeps it on every request shape.
+describe("direct chat Fabric product knowledge", () => {
+	const HINT = "FABRIC PRODUCT KNOWLEDGE:";
+
+	describe.each([
+		["legacy string shape", "OPENAI", "gpt-test"],
+		["adjacent system blocks", "ANTHROPIC_DIRECT", "claude-sonnet-4-5"],
+		[
+			"rolling-history terminal system message",
+			"ANTHROPIC_DIRECT",
+			"claude-opus-5",
+		],
+	])("%s", (_name, provider, modelString) => {
+		beforeEach(() => {
+			state.provider = provider;
+			state.modelString = modelString;
+		});
+
+		it.each([
+			["without a persona", undefined],
+			["with a caller persona", PERSONA],
+		])("tells the model about Fabric %s", async (_label, systemPrompt) => {
+			state.builtInTools = { fabric_search_docs: {} };
+
+			const text = await runTurn({ systemPrompt });
+
+			expect(text).toContain(HINT);
+			expect(text).toContain("Never ask which Fabric is meant.");
+			expect(text).toContain("call fabric_search_docs");
+			if (systemPrompt) {
+				expect(text.indexOf(PERSONA)).toBeLessThan(text.indexOf(HINT));
+			}
+		});
+	});
+
+	it("asks the flag for the turn's organization", async () => {
+		await runTurn();
+
+		expect(state.isFeatureEnabled).toHaveBeenCalledWith(
+			"FABRIC_SELF_KNOWLEDGE",
+			"org-1",
+		);
+	});
+
+	it("never names the docs tool when the turn does not have it", async () => {
+		state.builtInTools = { fabric_web_search: {} };
+
+		const text = await runTurn();
+
+		expect(text).toContain(HINT);
+		expect(text).not.toContain("fabric_search_docs");
+	});
+
+	it("never names the docs tool when tools are off for the turn", async () => {
+		state.builtInTools = { fabric_search_docs: {} };
+
+		const text = await runTurn({ forceDisableTools: true });
+
+		expect(text).toContain(HINT);
+		expect(text).not.toContain("fabric_search_docs");
+	});
+
+	it.each([
+		["legacy string shape", "OPENAI", "gpt-test"],
+		["adjacent system blocks", "ANTHROPIC_DIRECT", "claude-sonnet-4-5"],
+	])(
+		"leaves the %s prompt exactly as before when the flag is off",
+		async (_name, provider, modelString) => {
+			state.provider = provider;
+			state.modelString = modelString;
+			state.builtInTools = { fabric_search_docs: {} };
+			const HINT_END = "never from Fabric's documentation.";
+
+			const on = await runTurn({ systemPrompt: PERSONA });
+			state.isFeatureEnabled.mockResolvedValue(false);
+			const off = await runTurn({ systemPrompt: PERSONA });
+
+			expect(off).not.toContain(HINT);
+			expect(off).not.toContain("Never ask which Fabric");
+			const hintStart = on.indexOf(`\n\n${HINT}`);
+			const hintEnd = on.indexOf(HINT_END, hintStart) + HINT_END.length;
+			expect(on.slice(0, hintStart) + on.slice(hintEnd)).toBe(off);
+		},
+	);
 });
 
 describe("direct chat usage origin", () => {

@@ -22,6 +22,11 @@ import {
 	type AdvisorResultStoreContext,
 	storeAdvisorResult,
 } from "./advisor-result-store";
+import {
+	activityCancellationSignal,
+	requestAbortSignal,
+	withHeartbeatTicker,
+} from "./lib/activity-liveness";
 
 // Internal type for parsed Slack contexts
 interface SlackIntegrationContext {
@@ -193,6 +198,26 @@ export async function checkProjectHasSlackIntegration(params: {
 }
 
 /**
+ * How long one Advisor Slack search may wait on Slack, author lookups
+ * included. Past this the search reports that Slack did not answer rather
+ * than holding the turn.
+ */
+const SLACK_SEARCH_TIMEOUT_MS = 60_000;
+
+const SLACK_SEARCH_TIMEOUT_MESSAGE = `Slack did not answer the search within ${
+	SLACK_SEARCH_TIMEOUT_MS / 1000
+} seconds. Try the search again.`;
+
+/** `AbortSignal.timeout` rejects a request with a `TimeoutError`. */
+function isTimeoutError(error: unknown): boolean {
+	return (
+		typeof error === "object" &&
+		error !== null &&
+		(error as { name?: unknown }).name === "TimeoutError"
+	);
+}
+
+/**
  * Search Slack messages in channels configured for a project.
  *
  * This activity is designed to be used as a tool by the document generation agent.
@@ -202,18 +227,23 @@ export async function checkProjectHasSlackIntegration(params: {
 export async function searchProjectSlackMessages(
 	input: SearchProjectSlackMessagesInput,
 ): Promise<SearchProjectSlackMessagesResult> {
-	const result = await runSlackMessageSearch(input);
-	if (result.errors.length === 0) {
-		await storeAdvisorResult({
-			userId: input.userId,
-			organizationId: input.organizationId,
-			advisorResultStore: input.advisorResultStore,
-			toolName: "search_slack_messages",
-			route: "built-in",
-			result,
-		});
-	}
-	return result;
+	// The Advisor's tool proxy declares a 30-second heartbeat timeout. Without
+	// a heartbeat a search that takes longer is timed out and retried while the
+	// first attempt is still calling Slack (Fizzy #3590).
+	return await withHeartbeatTicker(async () => {
+		const result = await runSlackMessageSearch(input);
+		if (result.errors.length === 0) {
+			await storeAdvisorResult({
+				userId: input.userId,
+				organizationId: input.organizationId,
+				advisorResultStore: input.advisorResultStore,
+				toolName: "search_slack_messages",
+				route: "built-in",
+				result,
+			});
+		}
+		return result;
+	});
 }
 
 async function runSlackMessageSearch(
@@ -287,6 +317,9 @@ async function runSlackMessageSearch(
 			},
 			userId,
 			organizationId,
+			// Ends the search and its author lookups at the deadline, or as soon
+			// as the activity is cancelled.
+			{ signal: requestAbortSignal(SLACK_SEARCH_TIMEOUT_MS) },
 		)) as {
 			messages: Array<{
 				id: string;
@@ -342,6 +375,11 @@ async function runSlackMessageSearch(
 			errors,
 		};
 	} catch (error) {
+		// A cancelled activity (a stopped turn) ends as cancelled, not as a
+		// search error.
+		if (activityCancellationSignal()?.aborted) {
+			throw error;
+		}
 		const errorMessage =
 			error instanceof Error ? error.message : "Unknown error";
 
@@ -349,7 +387,9 @@ async function runSlackMessageSearch(
 			`[SearchProjectSlackMessages] Search failed: ${errorMessage}`,
 		);
 
-		if (
+		if (isTimeoutError(error)) {
+			errors.push(SLACK_SEARCH_TIMEOUT_MESSAGE);
+		} else if (
 			errorMessage.includes("Slack not connected") ||
 			errorMessage.includes("Please connect your Slack")
 		) {

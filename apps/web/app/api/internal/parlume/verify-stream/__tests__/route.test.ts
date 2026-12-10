@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
 	findUnique: vi.fn(),
 	updateManyAndReturn: vi.fn(),
 	pageUrl: vi.fn(),
+	allowances: vi.fn(),
 }));
 
 vi.mock("@repo/database", () => ({
@@ -14,6 +15,9 @@ vi.mock("@repo/database", () => ({
 			findUnique: (...args: unknown[]) => mocks.findUnique(...args),
 			updateManyAndReturn: (...args: unknown[]) =>
 				mocks.updateManyAndReturn(...args),
+		},
+		parlumeAttendeeAllowance: {
+			findMany: (...args: unknown[]) => mocks.allowances(...args),
 		},
 	},
 	buildParlumePageUrl: mocks.pageUrl,
@@ -44,6 +48,7 @@ beforeEach(() => {
 	vi.resetAllMocks();
 	process.env.AGENT_SERVICE_SECRET = "service-secret";
 	mocks.updateManyAndReturn.mockResolvedValue([{ streamGeneration: 2 }]);
+	mocks.allowances.mockResolvedValue([]);
 	mocks.pageUrl.mockResolvedValue(
 		"https://fabric.example/app/example-org/projects/p1/parlume",
 	);
@@ -254,6 +259,44 @@ describe("Parlume stream verification", () => {
 		});
 		expect(mocks.pageUrl).toHaveBeenCalledWith(
 			expect.objectContaining({ projectId: "p1", organizationId: "o1" }),
+		);
+	});
+
+	it("names in the join notice who allowed each participant for this session only", async () => {
+		mocks.findUnique.mockResolvedValue({
+			id: "s2",
+			providerBotId: "b1",
+			streamTokenDigest: createHash("sha256")
+				.update("a".repeat(32))
+				.digest("hex"),
+			status: "ACTIVE",
+			hardStopAt: new Date("2030-01-01T00:00:00.000Z"),
+			mode: "NOTES",
+			projectId: "p1",
+			organizationId: "o1",
+		});
+		mocks.allowances.mockResolvedValue([
+			{ participantName: "Guest One", grantedByName: "Dev One" },
+			{ participantName: "Notetaker", grantedByName: null },
+		]);
+
+		const response = await POST(
+			request(
+				{ sessionId: "s2", streamToken: "a".repeat(32), botId: "b1" },
+				"service-secret",
+			),
+		);
+
+		const body = await response.json();
+		const lines = body.joinNotice.text.split("\n");
+		expect(lines.slice(-2)).toEqual([
+			"Dev One allowed Guest One for this meeting.",
+			"A project Editor allowed Notetaker for this meeting.",
+		]);
+		expect(mocks.allowances).toHaveBeenCalledWith(
+			expect.objectContaining({
+				where: { sessionId: "s2", grantedAt: { not: null } },
+			}),
 		);
 	});
 });

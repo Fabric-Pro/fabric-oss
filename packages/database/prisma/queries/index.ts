@@ -71,6 +71,7 @@ export * from "./document-assistant-conversation";
 export * from "./document-eval";
 export * from "./embedding-change-impact";
 export * from "./external-api-usage";
+export * from "./fabric-knowledge";
 export * from "./feature-defaults-installation";
 export * from "./feature-flag-inventory";
 export * from "./feature-flag-lifecycle";

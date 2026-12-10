@@ -262,11 +262,30 @@ describe("resolveViewState", () => {
 		).toEqual({ view: "day", date: "2026-11-11" });
 		expect(
 			resolveViewState({
-				view: "month",
+				view: "year",
 				date: null,
 				rememberedView: null,
 				today: "2026-11-11",
 			}),
 		).toEqual({ view: "week", date: "2026-11-11" });
+	});
+
+	it("reads the month view from the URL and from the remembered view", () => {
+		expect(
+			resolveViewState({
+				view: "month",
+				date: "2028-02-29",
+				rememberedView: "week",
+				today: "2026-11-11",
+			}),
+		).toEqual({ view: "month", date: "2028-02-29" });
+		expect(
+			resolveViewState({
+				view: null,
+				date: null,
+				rememberedView: "month",
+				today: "2026-11-11",
+			}),
+		).toEqual({ view: "month", date: "2026-11-11" });
 	});
 });

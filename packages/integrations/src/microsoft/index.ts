@@ -93,6 +93,8 @@ export {
 	channelMessagePath,
 	channelMessageSchema,
 	isShortTeamsMeetingUrl,
+	MAX_MEETING_PARTICIPANTS,
+	parlumeMeetingParticipantSchema,
 	parseChannelMeetingUrl,
 	teamsMeetingIdentity,
 	teamsMeetingJoinUrl,

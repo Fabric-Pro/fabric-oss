@@ -77,6 +77,7 @@ import {
 	isInlineDiagramRequest,
 } from "../../workflows/orchestrator/diagram-rendering";
 import { activityCancellationSignal } from "../lib/activity-liveness";
+import { resolveFabricSelfKnowledgeHint } from "../lib/fabric-self-knowledge";
 import { resolveDirectChatMemoryPrompt } from "../lib/memory-context-prompt";
 import {
 	classifyToolAccessLevel,
@@ -1202,6 +1203,16 @@ async function runDirectChatTurnBody(
 	const hasFrameTool =
 		"fabric_create_frame" in builtInTools ||
 		"fabric_create_slideshow" in builtInTools;
+	// What the model is told about Fabric itself (FABRIC_SELF_KNOWLEDGE):
+	// asked here, once the docs tool is known, and read when the prompt is
+	// assembled. Null when the feature is off; it never throws.
+	const fabricSelfKnowledgeHintPromise = resolveFabricSelfKnowledgeHint({
+		userId,
+		organizationId: organizationId ?? undefined,
+		projectId: projectId ?? undefined,
+		docsToolAvailable:
+			!input.forceDisableTools && "fabric_search_docs" in builtInTools,
+	});
 	const approvedAction = await runApprovedAction(input, fabricPlatform);
 
 	if (hasBuiltInWebSearch) {
@@ -1571,9 +1582,16 @@ ${DIAGRAM_RENDERING_GUIDANCE}`;
 	// Caller instructions retain their leading position inside the variable
 	// system context. Cache-aware assembly keeps that context outside the stable
 	// checkpoint and, where supported, outside the rolling-history checkpoint.
-	const systemInstructions = input.systemPrompt
-		? `${input.systemPrompt}\n\n---\n\n${defaultSystemInstructions}`
+	// The Fabric product hint is its own part after the default instructions,
+	// so a caller persona, which replaces the identity, keeps it, on both the
+	// cache-aware and the legacy ordering. Off, the bytes are today's.
+	const fabricSelfKnowledgeHint = await fabricSelfKnowledgeHintPromise;
+	const instructionsWithProductKnowledge = fabricSelfKnowledgeHint
+		? `${defaultSystemInstructions}\n\n${fabricSelfKnowledgeHint}`
 		: defaultSystemInstructions;
+	const systemInstructions = input.systemPrompt
+		? `${input.systemPrompt}\n\n---\n\n${instructionsWithProductKnowledge}`
+		: instructionsWithProductKnowledge;
 
 	// Build context sections. Everything retrieved — the activity's own
 	// project block, the route's project summary and focused entity, RAG hits

@@ -305,6 +305,36 @@ function isOpenAiReasoningTarget(
 }
 
 /**
+ * The `providerOptions` block of a prototype page call (Fizzy #2611): the page
+ * is built from a plan the previous step already reasoned out, so the model
+ * spends its output on the page. Adaptive thinking on Claude 5.x otherwise
+ * draws on the same output budget and can use all of it, leaving an empty
+ * reply; OpenAI reasoning models get the lowest effort they accept.
+ */
+export type PrototypePageProviderOptions =
+	| { anthropic: { thinking: { type: "disabled" } } }
+	| OpenAiReasoningProviderOptions;
+
+export function buildPrototypePageProviderOptions(
+	provider: AIProvider,
+	modelString: string,
+): PrototypePageProviderOptions | undefined {
+	if (isAnthropicProvider(provider, modelString)) {
+		return { anthropic: { thinking: { type: "disabled" } } };
+	}
+	if (isOpenAiReasoningTarget(provider, modelString)) {
+		return {
+			openai: {
+				reasoningEffort: OPENAI_MINIMAL_EFFORT_MODEL.test(modelString)
+					? "minimal"
+					: "low",
+			},
+		};
+	}
+	return undefined;
+}
+
+/**
  * A spoken reply is one or two sentences that a person is waiting for, so the
  * model gets the least reasoning it accepts. A voice turn never opts into
  * Anthropic thinking either, whatever reasoning mode the agent has saved: the

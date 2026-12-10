@@ -70,9 +70,23 @@ import {
 	getDataConnectionById,
 	getSyncJobs,
 	updateDataConnection,
+	updateSyncJob,
 } from "@repo/database";
+import { isTemporalAvailable } from "@repo/temporal";
 
 import "../sync";
+
+const startInput = {
+	input: {
+		id: "conn-1",
+		organizationId: "org-1",
+		type: "INCREMENTAL",
+	},
+	context: {
+		user: { id: "user-1" },
+		session: { activeOrganizationId: "org-1" },
+	},
+};
 
 describe("startSyncProcedure", () => {
 	beforeEach(() => {
@@ -210,5 +224,77 @@ describe("startSyncProcedure", () => {
 		).rejects.toThrow(ORPCError);
 
 		expect(mockWorkflowStart).not.toHaveBeenCalled();
+	});
+
+	it("refuses before writing a job when Temporal is unavailable", async () => {
+		vi.mocked(isTemporalAvailable).mockResolvedValueOnce(false);
+
+		await expect(handlers.start(startInput)).rejects.toMatchObject({
+			code: "SERVICE_UNAVAILABLE",
+		});
+
+		expect(createSyncJob).not.toHaveBeenCalled();
+		expect(updateDataConnection).not.toHaveBeenCalled();
+		expect(mockWorkflowStart).not.toHaveBeenCalled();
+	});
+
+	it("fails the job and restores the connection when the workflow does not start", async () => {
+		const startError = new Error("temporal start refused");
+		mockWorkflowStart.mockRejectedValueOnce(startError);
+
+		await expect(handlers.start(startInput)).rejects.toBe(startError);
+
+		expect(updateSyncJob).toHaveBeenCalledWith({
+			id: "job-1",
+			data: {
+				status: "FAILED",
+				completedAt: expect.any(Date),
+				error: "temporal start refused",
+			},
+		});
+		expect(updateDataConnection).toHaveBeenLastCalledWith({
+			id: "conn-1",
+			userId: "user-1",
+			organizationId: "org-1",
+			data: { status: "CONNECTED" },
+		});
+	});
+
+	it("restores the connection and rethrows the start error when failing the job also fails", async () => {
+		const startError = new Error("temporal start refused");
+		mockWorkflowStart.mockRejectedValueOnce(startError);
+		vi.mocked(updateSyncJob).mockRejectedValueOnce(
+			new Error("database unavailable"),
+		);
+
+		await expect(handlers.start(startInput)).rejects.toBe(startError);
+
+		expect(updateDataConnection).toHaveBeenLastCalledWith({
+			id: "conn-1",
+			userId: "user-1",
+			organizationId: "org-1",
+			data: { status: "CONNECTED" },
+		});
+	});
+
+	it("gives an errored connection back its ERROR status after a failed start", async () => {
+		vi.mocked(getDataConnectionById).mockResolvedValueOnce({
+			id: "conn-1",
+			provider: "GITHUB",
+			status: "ERROR",
+			organizationId: "org-1",
+			boundWorkflowIntegrationId: "example-sign-in",
+			boundProviderAccountId: "123",
+			config: { workspaceIds: ["ws-1"] },
+		} as any);
+		mockWorkflowStart.mockRejectedValueOnce(new Error("start failed"));
+
+		await expect(handlers.start(startInput)).rejects.toThrow(
+			"start failed",
+		);
+
+		expect(updateDataConnection).toHaveBeenLastCalledWith(
+			expect.objectContaining({ data: { status: "ERROR" } }),
+		);
 	});
 });

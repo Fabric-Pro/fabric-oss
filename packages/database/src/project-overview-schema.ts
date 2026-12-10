@@ -29,9 +29,12 @@ import { z } from "zod";
 // ---------------------------------------------------------------------------
 
 /**
- * One source a recommendation or item rests on. `sourceUpdatedAt` is when the
- * source last changed: a rejected or kept recommendation may return only when
- * a new proposal cites a source changed after the decision, so the time is
+ * One source a recommendation or item rests on. A rejected or kept
+ * recommendation may return only when a new proposal cites a source whose
+ * content changed after the decision. `sourceVersion`, when both the decided
+ * row and the new proposal carry it for a source, is what tells: a row write
+ * that left the content alone moves `sourceUpdatedAt` but not the version.
+ * Otherwise `sourceUpdatedAt`, the source's best content timestamp, is
  * compared with the decision time.
  */
 export const overviewEvidenceReferenceSchema = z.object({
@@ -41,6 +44,11 @@ export const overviewEvidenceReferenceSchema = z.object({
 	label: z.string(),
 	/** ISO 8601 date-time with an offset. */
 	sourceUpdatedAt: z.iso.datetime({ offset: true }),
+	/**
+	 * A hash of exactly what the model was shown for the source: equal for
+	 * unchanged content. Absent on references written before it existed.
+	 */
+	sourceVersion: z.string().min(1).optional(),
 });
 export type OverviewEvidenceReference = z.infer<
 	typeof overviewEvidenceReferenceSchema

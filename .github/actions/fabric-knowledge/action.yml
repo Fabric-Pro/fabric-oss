@@ -1,0 +1,66 @@
+name: Build the Fabric knowledge index
+description: >-
+  Scans the checked-out repository for secrets with gitleaks, then builds
+  fabric-knowledge.ndjson.gz with tooling/fabric-knowledge/build.mjs. Every
+  file with a blocked term or a gitleaks finding is left out of the index
+  (tooling/fabric-knowledge/README.md).
+
+inputs:
+  out:
+    description: Directory the index is written to.
+    required: true
+  tag:
+    description: Release tag or commit the index is labelled with; its citation links point at it.
+    required: true
+  commit:
+    description: Full commit SHA of the checkout.
+    required: true
+  blocked-terms:
+    description: The identifier guard's blocked terms (FABRIC_BLOCKED_TERMS). Empty fails the build.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version: '24'
+        check-latest: true
+
+    # The same pinned, checksum-verified binary and the same /.gitleaks.toml
+    # as the Security workflow's history scan, so both agree on a finding.
+    # Installed outside the checkout, which may be a Docker build context.
+    - name: Install gitleaks (pinned + checksum-verified)
+      shell: bash
+      run: |
+        set -euo pipefail
+        cd "$RUNNER_TEMP"
+        curl -sSfL -o gitleaks.tgz \
+          https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+        echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks.tgz" | sha256sum -c -
+        tar -xzf gitleaks.tgz gitleaks
+
+    # A finding does not fail the scan (--exit-code 0): build.mjs drops each
+    # file the report names. A scan that cannot run writes no report, and the
+    # build then fails on the missing file. --redact keeps secrets out of the
+    # report and the log.
+    - name: Scan the checkout for secrets
+      shell: bash
+      run: |
+        set -euo pipefail
+        "$RUNNER_TEMP/gitleaks" dir --config .gitleaks.toml --redact --no-banner \
+          --exit-code 0 --report-format json \
+          --report-path "$RUNNER_TEMP/fabric-knowledge-gitleaks.json" .
+
+    - name: Build the knowledge index
+      shell: bash
+      env:
+        FABRIC_BLOCKED_TERMS: ${{ inputs.blocked-terms }}
+        OUT: ${{ inputs.out }}
+        TAG: ${{ inputs.tag }}
+        COMMIT: ${{ inputs.commit }}
+      run: |
+        set -euo pipefail
+        node tooling/fabric-knowledge/build.mjs \
+          --source . --out "$OUT" --tag "$TAG" --commit "$COMMIT" \
+          --secret-report "$RUNNER_TEMP/fabric-knowledge-gitleaks.json"

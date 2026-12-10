@@ -24,6 +24,7 @@ import { PROJECT_BASE_PATH, SETTINGS_BASE_PATH } from "./fixtures";
 const mocks = vi.hoisted(() => ({
 	listAgents: vi.fn(),
 	listSessions: vi.fn(),
+	audience: vi.fn(),
 	start: vi.fn(),
 	stop: vi.fn(),
 	history: vi.fn(),
@@ -73,12 +74,19 @@ beforeEach(() => {
 		calls: 0,
 		sessions: [],
 	});
+	// Everyone the meeting invites can see the project: no dialog.
+	mocks.audience.mockResolvedValue({
+		complete: true,
+		incompleteReason: null,
+		restricted: [],
+		checked: 2,
+	});
 	mocks.start.mockResolvedValue({});
 	mocks.stop.mockResolvedValue({});
 });
 afterEach(cleanup);
 
-function showPage(canEdit = true) {
+function showPage(canEdit = true, organizationId?: string) {
 	const client = new QueryClient({
 		defaultOptions: { queries: { retry: false, gcTime: 0 } },
 	});
@@ -86,6 +94,7 @@ function showPage(canEdit = true) {
 		<QueryClientProvider client={client}>
 			<ParlumePage
 				projectId="example-project"
+				organizationId={organizationId}
 				projectBasePath={PROJECT_BASE_PATH}
 				settingsBasePath={SETTINGS_BASE_PATH}
 				canEdit={canEdit}
@@ -565,5 +574,159 @@ describe("ParlumePage invitation", () => {
 			screen.queryByRole("button", { name: "Invite Parlume" }),
 		).not.toBeInTheDocument();
 		expect(mocks.listAgents).not.toHaveBeenCalled();
+	});
+});
+
+describe("ParlumePage invitation audience check", () => {
+	const restricted = {
+		complete: true,
+		incompleteReason: null,
+		restricted: [
+			{ name: "Dev Two", reason: "no_access" },
+			{ name: "Dev Three", reason: "external" },
+		],
+		checked: 4,
+	};
+
+	async function inviteAndOpenCheck() {
+		showPage();
+		await readyToInvite();
+		fireEvent.click(inviteButton());
+		return screen.findByRole("alertdialog");
+	}
+
+	it("checks who the meeting invites, then invites at once when everyone can see the project", async () => {
+		showPage();
+		await readyToInvite();
+		fireEvent.click(inviteButton());
+
+		await waitFor(() => expect(mocks.start).toHaveBeenCalled());
+		expect(mocks.audience).toHaveBeenCalledWith({
+			projectId: "example-project",
+			meetingUrl,
+		});
+		expect(screen.queryByRole("alertdialog")).toBeNull();
+	});
+
+	it("checks in the organization the page was opened in", async () => {
+		showPage(true, "example-org");
+		await readyToInvite();
+		fireEvent.click(inviteButton());
+
+		await waitFor(() => expect(mocks.start).toHaveBeenCalled());
+		expect(mocks.audience).toHaveBeenCalledWith({
+			projectId: "example-project",
+			organizationId: "example-org",
+			meetingUrl,
+		});
+	});
+
+	it("names each restricted person and why, and what Parlume does if they join", async () => {
+		mocks.audience.mockResolvedValue(restricted);
+
+		const dialog = await inviteAndOpenCheck();
+
+		const people = within(dialog).getByRole("list", {
+			name: "People Parlume cannot confirm",
+		});
+		expect(within(people).getByText("Dev Two")).toBeInTheDocument();
+		expect(
+			within(people).getByText("No access to this project"),
+		).toBeInTheDocument();
+		expect(within(people).getByText("Dev Three")).toBeInTheDocument();
+		expect(
+			within(people).getByText("Outside your organization"),
+		).toBeInTheDocument();
+		expect(
+			within(dialog).getByText(
+				/Parlume leaves the meeting so it does not share this project's information/,
+			),
+		).toBeInTheDocument();
+		expect(
+			within(dialog).getByText(
+				/pending invitation to this project count as having access/,
+			),
+		).toBeInTheDocument();
+		expect(
+			within(dialog).getByText(
+				/A project Editor or Admin who is in the meeting can allow someone/,
+			),
+		).toBeInTheDocument();
+		expect(mocks.start).not.toHaveBeenCalled();
+	});
+
+	it("invites only after the person confirms they understand", async () => {
+		mocks.audience.mockResolvedValue(restricted);
+		const dialog = await inviteAndOpenCheck();
+		const confirm = within(dialog).getByRole("button", {
+			name: "Invite Parlume",
+		});
+
+		expect(confirm).toBeDisabled();
+		fireEvent.click(confirm);
+		expect(mocks.start).not.toHaveBeenCalled();
+
+		fireEvent.click(
+			within(dialog).getByRole("checkbox", { name: "I understand" }),
+		);
+		expect(confirm).toBeEnabled();
+		fireEvent.click(confirm);
+
+		await waitFor(() =>
+			expect(mocks.start).toHaveBeenCalledWith(
+				expect.objectContaining({ meetingUrl }),
+			),
+		);
+		await waitFor(() =>
+			expect(screen.queryByRole("alertdialog")).toBeNull(),
+		);
+	});
+
+	it("sends nothing when the person cancels", async () => {
+		mocks.audience.mockResolvedValue(restricted);
+		const dialog = await inviteAndOpenCheck();
+
+		fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+		await waitFor(() =>
+			expect(screen.queryByRole("alertdialog")).toBeNull(),
+		);
+		expect(mocks.start).not.toHaveBeenCalled();
+		expect(inviteButton()).toBeEnabled();
+	});
+
+	it("says a channel meeting cannot be checked and that Parlume leaves it", async () => {
+		mocks.audience.mockResolvedValue({
+			complete: false,
+			incompleteReason: "channel",
+			restricted: [],
+			checked: 0,
+		});
+
+		const dialog = await inviteAndOpenCheck();
+
+		expect(
+			within(dialog).getByText(
+				/Teams channel meeting.*leaves the meeting when it joins/,
+			),
+		).toBeInTheDocument();
+	});
+
+	it("shows a check that could not run as incomplete, never as everyone verified", async () => {
+		mocks.audience.mockRejectedValue(new Error("network down"));
+
+		const dialog = await inviteAndOpenCheck();
+
+		expect(
+			within(dialog).getByRole("heading", {
+				name: "Parlume could not check everyone in this meeting",
+			}),
+		).toBeInTheDocument();
+		expect(
+			within(dialog).getByText(
+				/could not see who is invited to this meeting/,
+			),
+		).toBeInTheDocument();
+		expect(mocks.start).not.toHaveBeenCalled();
 	});
 });

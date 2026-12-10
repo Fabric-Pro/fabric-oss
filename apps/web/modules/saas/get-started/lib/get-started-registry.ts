@@ -1940,8 +1940,8 @@ export const GET_STARTED_PAGES: readonly GsPage[] = [
 			{
 				id: "time-view-switch",
 				anchor: "time-view-switch",
-				title: "Your week or one day",
-				body: "Week shows your hours per project and day. Day lists one day's entries and the line to log more. The arrows step back and forward, and the total on the right counts only the period on screen.",
+				title: "Your month, week or one day",
+				body: "Month shows a calendar of your hours per day. Week shows your hours per project and day. Day lists one day's entries and the line to log more. The arrows step back and forward, and the total on the right counts only the period on screen.",
 			},
 			{
 				id: "time-log-time",
@@ -1969,6 +1969,13 @@ export const GET_STARTED_PAGES: readonly GsPage[] = [
 				anchor: "time-week-table",
 				title: "Hours per project and day",
 				body: "One row per project you logged time on this week, with totals per row and per day. Select a day or a cell to open that day and change its entries. Expand a project's row to see each entry as a bar sized by its time.",
+				conditional: true,
+			},
+			{
+				id: "time-month-calendar",
+				anchor: "time-month-calendar",
+				title: "Your month at a glance",
+				body: "Every day of the month with its total and its biggest projects. Select a day to open it and change its entries. Days with time waiting to be confirmed carry a dot.",
 				conditional: true,
 			},
 			{

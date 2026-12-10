@@ -1440,8 +1440,45 @@ describe("REDACTED_SECRET_FIELDS", () => {
 			["mcp.oauth.callback", ["code"]],
 			["mcp.atlassianCloud.callback", ["code"]],
 			["codingRuns.remoteServers.connect", ["secret", "token"]],
+			["projects.parlume.audience", ["meetingUrl"]],
+			["projects.parlume.start", ["meetingUrl"]],
 		]);
 	});
+
+	it.each(["projects.parlume.audience", "projects.parlume.start"])(
+		"%s records a meeting link as redacted with no size or hash, keeping its ids",
+		async (path) => {
+			mocks.recordAuditMock.mockReset();
+			const meetingUrl =
+				"https://teams.microsoft.com/l/meetup-join/example-private-meeting";
+			const input = {
+				projectId: "project-1",
+				organizationId: "org-1",
+				meetingUrl,
+			};
+
+			await __captureErrorForTest(
+				Object.assign(new Error("refused"), { code: "CONFLICT" }),
+				buildContext(),
+				input,
+				path.split("."),
+			);
+
+			expect(mocks.recordAuditMock).toHaveBeenCalledTimes(1);
+			const arg = mocks.recordAuditMock.mock.calls[0]?.[0] as {
+				metadata: { input: Record<string, unknown> };
+			};
+			expect(arg.metadata.input).toEqual({
+				projectId: "project-1",
+				organizationId: "org-1",
+				meetingUrl: { redacted: true },
+			});
+			expect(JSON.stringify(arg)).not.toContain(
+				"example-private-meeting",
+			);
+			expect(input.meetingUrl).toBe(meetingUrl);
+		},
+	);
 
 	it.each(
 		[...REDACTED_SECRET_FIELDS.keys()].filter((path) =>

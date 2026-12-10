@@ -121,6 +121,23 @@ describe("requestParlumeLeave", () => {
 		});
 	});
 
+	it("leaves whichever stream is live when the decision holds for any", async () => {
+		await requestParlumeLeave({
+			session: { ...session, streamGeneration: null },
+			reason: "ATTENDEE_NOT_AUTHORIZED",
+			lastError: null,
+			captureStopped: true,
+		});
+
+		const where = mocks.updateMany.mock.calls[0]?.[0]?.where;
+		expect(where).toMatchObject({ id: "session-1", finalizedAt: null });
+		expect(where).not.toHaveProperty("streamGeneration");
+		expect(mocks.leave).toHaveBeenCalledWith({
+			attendee,
+			providerBotId: "bot-1",
+		});
+	});
+
 	it("marks the stop failed when no Attendee settings resolve for the session", async () => {
 		mocks.settings.mockResolvedValue(null);
 

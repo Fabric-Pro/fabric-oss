@@ -32,8 +32,10 @@ import {
 	generateText,
 	getAIModelWithMetadata,
 	isStepCount,
+	NoObjectGeneratedError,
 	Output,
 } from "@repo/ai";
+import { computeScaledOutputTokenBudget } from "@repo/ai/lib/output-token-budget";
 import { requireStructuredOutput } from "@repo/ai/lib/structured-output";
 import { makeStepCacheBreakpoint } from "@repo/ai/prompt-cache";
 import { logger } from "@repo/logs";
@@ -79,6 +81,9 @@ export interface RunProposalInvestigationInput {
 
 /** The project setting's default: investigate automatically from 80. */
 export const DEFAULT_PRE_INVESTIGATE_THRESHOLD = 80;
+
+/** How much of a report is kept when it could not be structured. */
+const UNSTRUCTURED_REPORT_CHARS = 12_000;
 
 export {
 	effectiveThreshold,
@@ -507,21 +512,54 @@ async function investigateChange(
 		throw new Error("The investigation produced no report.");
 	}
 
-	const structured = await withTimeout(
-		(abortSignal) =>
-			requireStructuredOutput(
-				generateText({
-					model,
-					output: Output.object({ schema: StructureSchema }),
-					prompt: buildStructurePrompt(triaged, report),
-					abortSignal,
-				}),
-			),
-		STRUCTURE_TIMEOUT_MS,
-		"proposal investigation structuring",
-	);
-	trackUsage();
-	const raw = structured.output as z.infer<typeof StructureSchema>;
+	const structurePrompt = buildStructurePrompt(triaged, report);
+	// The structured copy restates the report, so its output tracks the
+	// report's length. Without an explicit budget some providers cut it at
+	// their default (4,096 or 8,192 tokens) and the JSON no longer parses.
+	const maxOutputTokens = computeScaledOutputTokenBudget(metadata, {
+		inputChars: report.length,
+		promptChars: structurePrompt.length,
+	});
+	let raw: z.infer<typeof StructureSchema>;
+	try {
+		const structured = await withTimeout(
+			(abortSignal) =>
+				requireStructuredOutput(
+					generateText({
+						model,
+						output: Output.object({ schema: StructureSchema }),
+						prompt: structurePrompt,
+						...(maxOutputTokens !== undefined
+							? { maxOutputTokens }
+							: {}),
+						abortSignal,
+					}),
+				),
+			STRUCTURE_TIMEOUT_MS,
+			"proposal investigation structuring",
+		);
+		trackUsage();
+		raw = structured.output as z.infer<typeof StructureSchema>;
+	} catch (error) {
+		if (!NoObjectGeneratedError.isInstance(error)) {
+			throw error;
+		}
+		// The investigation is done; only its structured copy failed. Keep
+		// the report itself so the findings are not lost.
+		logger.warn("[ProposalInvestigation] report kept unstructured", {
+			projectId: input.projectId,
+			changeIndex: triaged.change.index,
+			finishReason: error.finishReason ?? null,
+		});
+		raw = {
+			summary: clip(report, UNSTRUCTURED_REPORT_CHARS),
+			answers: [],
+			affected: [],
+			conflicts: [],
+			blockers: [],
+			openQuestions: [],
+		};
+	}
 	return {
 		ref: { index: triaged.change.index, title: triaged.change.title },
 		summary: raw.summary,

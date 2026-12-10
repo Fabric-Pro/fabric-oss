@@ -23,7 +23,10 @@ export function useAutoResizeTextarea(
 		}
 		el.style.height = "auto";
 		const overflows = el.scrollHeight > maxHeight;
-		el.style.height = `${overflows ? maxHeight : el.scrollHeight}px`;
+		// scrollHeight leaves out the borders, which a border-box height
+		// includes; without them a bordered textarea is cut short.
+		const borders = el.offsetHeight - el.clientHeight;
+		el.style.height = `${(overflows ? maxHeight : el.scrollHeight) + borders}px`;
 		el.style.overflowY = overflows ? "auto" : "hidden";
 	}, [ref, value, maxHeight, layoutKey]);
 }

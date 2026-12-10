@@ -14,6 +14,7 @@
 import { AI_CALL_PURPOSES } from "@repo/ai/lib/call-purpose";
 import { logger } from "@repo/logs";
 import { usageOriginFields } from "../../workflows/orchestrator/usage-attribution";
+import { resolveFabricSelfKnowledgeIntakeRule } from "../lib/fabric-self-knowledge";
 import {
 	activityAbortSignal,
 	guardTurnModel,
@@ -78,9 +79,7 @@ export interface AnalyzeIntentClarityResult {
  */
 const ORGANIZATION_CONTEXT_RULE = `"Organization context" names the organization the user works for, and it is binding too:
 - "Our company", "our organization" and similar explicit references to the user's own company mean that organization; never ask which company such a reference means. "We" and "us" are read in the conversation's context like any other reference, and may mean someone else, such as a client's team. A request about another company (a client, prospect, partner or competitor) that the conversation does not name is judged as usual.
-- The organization's own material (capabilities, services, case studies, positioning) is searched by the system directly. Never ask what material exists or where it is. Which piece of it to use is judged as usual: when several would lead to materially different work, asking is fine.
-
-`;
+- The organization's own material (capabilities, services, case studies, positioning) is searched by the system directly. Never ask what material exists or where it is. Which piece of it to use is judged as usual: when several would lead to materially different work, asking is fine.`;
 
 const intentClarityPrompt = (
 	organizationRule: string,
@@ -107,7 +106,22 @@ When you ask, provide ONE concise question and up to 3 short, distinct suggested
 Respond with JSON only:
 { "needsClarification": boolean, "question": "<one concise question; omit when false>", "options": ["<short>", "<short>", "<short>"], "reasoning": "<one short sentence>" }`;
 
-const INTENT_CLARITY_PROMPT = intentClarityPrompt("");
+/**
+ * The reviewer's rules beyond the base prompt: the organization rule when the
+ * turn has an organization context, and the Fabric rule when
+ * FABRIC_SELF_KNOWLEDGE is on. With neither, the prompt is exactly what it was
+ * before either existed.
+ */
+function intentClarityInstructions(
+	hasOrganizationContext: boolean,
+	fabricRule: string | null,
+): string {
+	const rules = [
+		hasOrganizationContext ? ORGANIZATION_CONTEXT_RULE : null,
+		fabricRule,
+	].filter(Boolean);
+	return intentClarityPrompt(rules.map((rule) => `${rule}\n\n`).join(""));
+}
 
 /**
  * Decide whether to ask the user a single clarifying question before planning.
@@ -123,6 +137,13 @@ export async function analyzeIntentClarityActivity(
 		return { needsClarification: false, reasoning: "Empty message." };
 	}
 
+	// Outside the model's try: the resolver never throws, and falls back to
+	// the default rule on its own when the flag or the prompt cannot be read.
+	const fabricRule = await resolveFabricSelfKnowledgeIntakeRule({
+		userId: input.userId,
+		organizationId: input.organizationId,
+		projectId: input.projectId,
+	});
 	const stopHeartbeat = startHeartbeatTicker(CLARITY_HEARTBEAT_INTERVAL_MS);
 	try {
 		const { generateText } = await import("ai");
@@ -146,9 +167,10 @@ export async function analyzeIntentClarityActivity(
 			model: guarded.model,
 			// A cancelled activity aborts the request in flight.
 			abortSignal: activityAbortSignal(),
-			instructions: input.organizationContext
-				? intentClarityPrompt(ORGANIZATION_CONTEXT_RULE)
-				: INTENT_CLARITY_PROMPT,
+			instructions: intentClarityInstructions(
+				Boolean(input.organizationContext),
+				fabricRule,
+			),
 			messages: [
 				{
 					role: "user",

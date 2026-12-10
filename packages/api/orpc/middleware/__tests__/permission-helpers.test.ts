@@ -17,7 +17,7 @@ import * as effectiveAccess from "../../../lib/effective-project-permissions";
 import { getProjectPermissionDecision } from "../../../lib/project-permission-decision";
 import { userHasProjectPermissionStrict } from "../../../modules/projects/lib/governance";
 import {
-	findParlumeAttendeeWithoutRead,
+	findParlumeAttendeeWithoutStanding,
 	mayReadParlumeProject,
 } from "../../../modules/projects/lib/parlume-attendee-standing";
 
@@ -274,8 +274,11 @@ it("treats an organization member without project reach as an unverified Parlume
 		false,
 	);
 	await expect(
-		findParlumeAttendeeWithoutRead({ projectId, userIds: [userId] }),
-	).resolves.toEqual({ name: "Example Participant" });
+		findParlumeAttendeeWithoutStanding({
+			session: { id: "example-session", projectId },
+			keys: [userId],
+		}),
+	).resolves.toEqual({ key: userId, name: "Example Participant" });
 });
 
 it("grants a guest read on the invited object and refuses edits and other projects", async () => {
