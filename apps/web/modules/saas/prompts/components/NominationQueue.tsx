@@ -1,5 +1,6 @@
 "use client";
 
+import { isPlatformManagedPromptAgent } from "@repo/utils/fabric-self-knowledge-prompt";
 import {
 	findPromptAgentTarget,
 	listPromptActions,
@@ -126,7 +127,13 @@ export function NominationQueue() {
 	const gateShapesQueue = targetScope === "ORG";
 	const isSupersededId = (id: string) =>
 		gateShapesQueue && ALL_ACTION_IDS.has(id) && !offered.actionIds.has(id);
-	const reviewableActions = gateShapesQueue ? offered.actions : ALL_ACTIONS;
+	// An organization default never targets a platform-managed agent, so the
+	// organization queue does not offer one to add before approving.
+	const reviewableActions = gateShapesQueue
+		? offered.actions.filter(
+				(action) => !isPlatformManagedPromptAgent(action.targetKey),
+			)
+		: ALL_ACTIONS;
 
 	const {
 		data,

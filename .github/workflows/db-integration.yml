@@ -598,8 +598,8 @@ jobs:
         run: |
           node <<'EOF'
           const fs = require("node:fs");
-          // tenant-rls 19 + items 18 + read 11, taken from an observed run.
-          const EXPECTED = 48;
+          // tenant-rls 19 + items 19 + read 11, taken from an observed run.
+          const EXPECTED = 49;
           const report = JSON.parse(fs.readFileSync("packages/database/project-overview-results.json", "utf8"));
           const files = report.testResults?.length ?? 0;
           const passed = report.numPassedTests ?? 0;

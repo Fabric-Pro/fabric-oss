@@ -1588,6 +1588,10 @@ describe("FABRIC_SELF_KNOWLEDGE", () => {
 			"Resolved in activities and in the gateway's fabric_search_docs handler, never in workflow code",
 		);
 		expect(note).toContain("It also gates the source code index");
+		expect(note).toContain(
+			"It also gates fabric_search_docs's docs scope and routing",
+		);
+		expect(note).not.toContain("It does not gate");
 	});
 
 	it("resolves ON by default and lets one organization be switched off", () => {

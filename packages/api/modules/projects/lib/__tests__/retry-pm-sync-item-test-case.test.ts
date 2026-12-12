@@ -229,6 +229,20 @@ describe("retryPmSyncItem for a test case", () => {
 		expect(options.args[0]?.testCaseIds).toEqual(["case-1"]);
 	});
 
+	it("pushAnyway is threaded into the workflow args (CONFLICT heal)", async () => {
+		h.workflowStart.mockResolvedValue({ workflowId: WORKFLOW_ID });
+
+		expect(await retry({ pushAnyway: true })).toEqual({
+			enqueued: true,
+			workflowId: WORKFLOW_ID,
+		});
+		const [, options] = h.workflowStart.mock.calls[0] as [
+			string,
+			{ args: Array<Record<string, unknown>> },
+		];
+		expect(options.args[0]?.pushAnyway).toBe(true);
+	});
+
 	it("a push of the case already running: reported, and nothing is stamped or started", async () => {
 		h.describe.mockResolvedValue({ status: { name: "RUNNING" } });
 

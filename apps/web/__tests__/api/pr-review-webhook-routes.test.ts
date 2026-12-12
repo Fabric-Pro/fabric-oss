@@ -11,12 +11,25 @@
  *    and the signature cannot be checked without first buffering the body.
  */
 
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { handleProjectPullRequestWebhook, checkRateLimit } = vi.hoisted(() => ({
+const {
+	handleProjectPullRequestWebhook,
+	checkRateLimit,
+	recordRouteRefusalDelivery,
+} = vi.hoisted(() => ({
 	handleProjectPullRequestWebhook: vi.fn(),
 	checkRateLimit: vi.fn(),
+	recordRouteRefusalDelivery: vi.fn(),
 }));
+
+vi.mock(
+	"@repo/api/modules/projects/procedures/pr-review/pull-request-webhook-deliveries",
+	() => ({
+		recordRouteRefusalDelivery: (...a: unknown[]) =>
+			recordRouteRefusalDelivery(...a),
+	}),
+);
 
 vi.mock(
 	"@repo/api/modules/projects/procedures/pr-review/project-pull-request-webhook",
@@ -176,5 +189,85 @@ describe("the per-project endpoint's front door", () => {
 				projects: 0,
 			},
 		);
+	});
+});
+
+/**
+ * A delivery the front door refuses is still a delivery: it is logged, so a
+ * sender seeing 429, 413 or 400 can find it in the project's delivery list.
+ * The answer to the sender is the one asserted above, unchanged.
+ */
+describe("the per-project endpoint logs what its front door refuses", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+	});
+
+	const sender = {
+		"x-github-delivery": "delivery-7",
+	};
+
+	it.each([
+		[
+			"a flood",
+			() =>
+				checkRateLimit.mockResolvedValue({
+					allowed: false,
+					statusCode: 429,
+					resetInSeconds: 30,
+				}),
+			() => request("{}", sender),
+			"rate-limited",
+			429,
+		],
+		[
+			"an oversized body",
+			() => checkRateLimit.mockResolvedValue({ allowed: true }),
+			() =>
+				request("{}", {
+					...sender,
+					"content-length": String(2 * 1024 * 1024),
+				}),
+			"payload-too-large",
+			413,
+		],
+		[
+			"a body that is not JSON",
+			() => checkRateLimit.mockResolvedValue({ allowed: true }),
+			() => request("not json at all", sender),
+			"invalid-json",
+			400,
+		],
+	])(
+		"records %s once, as GitHub's, without calling the handler",
+		async (_name, arrange, build, reason, status) => {
+			arrange();
+
+			const res = await projectPost(build(), params);
+
+			expect(res.status).toBe(status);
+			expect(recordRouteRefusalDelivery).toHaveBeenCalledTimes(1);
+			expect(recordRouteRefusalDelivery).toHaveBeenCalledWith({
+				projectId: "proj-1",
+				provider: "GITHUB",
+				eventType: "pull_request",
+				deliveryId: "delivery-7",
+				reason,
+				httpStatus: status,
+			});
+			expect(handleProjectPullRequestWebhook).not.toHaveBeenCalled();
+		},
+	);
+
+	it("records nothing for a delivery the handler answers", async () => {
+		checkRateLimit.mockResolvedValue({ allowed: true });
+		handleProjectPullRequestWebhook.mockResolvedValue({
+			status: 200,
+			handled: true,
+			projects: 1,
+		});
+
+		await projectPost(request("{}"), params);
+
+		expect(recordRouteRefusalDelivery).not.toHaveBeenCalled();
 	});
 });

@@ -42,6 +42,7 @@ import {
 	getPendingCodingPrompt,
 } from "../../lib/pending-coding-prompt";
 import { asSpikeRunView } from "../../lib/spike-runs";
+import { LoopEvidenceCard } from "./LoopEvidenceCard";
 import {
 	LoopNeedsHumanNotice,
 	LoopPlanApprovalCard,
@@ -417,6 +418,12 @@ export function CodingRunTimeline({
 				</>
 			)}
 			{isLoopRun && !privateSession && <LoopPlanApprovalCard run={run} />}
+			{isLoopRun && !privateSession && (
+				<LoopEvidenceCard
+					evidence={run.loopEvidence}
+					providerMetadata={run.providerMetadata}
+				/>
+			)}
 
 			{isSpike && spikeRun && spikeStoryId && spikeProjectId && (
 				<SpikeRunCard

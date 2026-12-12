@@ -17,6 +17,7 @@
  *   pnpm --filter web test __tests__/modules/saas/projects/ProjectPromptDefaultsSettings.test.tsx
  */
 
+import { FABRIC_SELF_KNOWLEDGE_PROMPT_AGENT_KEY } from "@repo/utils/fabric-self-knowledge-prompt";
 import {
 	listOfferedPromptActions,
 	listPromptActions,
@@ -791,5 +792,78 @@ describe("a project default at a legacy Proposal action (Fizzy #2946)", () => {
 			screen.queryByRole("region", { name: "projectGroupTitle" }),
 		).not.toBeInTheDocument();
 		expect(screen.queryByText("actionNote")).not.toBeInTheDocument();
+	});
+});
+
+describe("platform-managed actions", () => {
+	// A project default is an ORG binding, which the bind procedure refuses on
+	// the Fabric self-knowledge agents: only a System default serves them.
+	const PRODUCT_KNOWLEDGE = "Assistant Fabric Product Knowledge";
+
+	async function searchFor(
+		user: ReturnType<typeof userEvent.setup>,
+		text: string,
+	) {
+		await user.type(
+			await screen.findByRole("searchbox", {
+				name: "Search prompt actions",
+			}),
+			text,
+		);
+	}
+
+	it("offers no project choice, even to an organization admin", async () => {
+		catalogList.mockResolvedValue({
+			entries: [
+				entry(),
+				entry({
+					targetKey: FABRIC_SELF_KNOWLEDGE_PROMPT_AGENT_KEY,
+					effectiveScope: "SYSTEM",
+				}),
+			],
+		});
+		const user = userEvent.setup();
+		wrap();
+		await screen.findByRole("button", { name: QUALITY });
+		await searchFor(user, PRODUCT_KNOWLEDGE);
+
+		expect(
+			await screen.findByTestId("prompt-default-platform-managed"),
+		).toHaveTextContent("Set by Fabric");
+		expect(
+			screen.queryByRole("button", {
+				name: `Change the prompt this project uses for ${PRODUCT_KNOWLEDGE}`,
+			}),
+		).not.toBeInTheDocument();
+	});
+
+	it("still offers Change on any other action", async () => {
+		const user = userEvent.setup();
+		wrap();
+		await screen.findByRole("button", { name: QUALITY });
+		await searchFor(user, "Test Case Drafter");
+
+		expect(changeButton("Test Case Drafter")).toBeInTheDocument();
+		expect(
+			screen.queryByTestId("prompt-default-platform-managed"),
+		).not.toBeInTheDocument();
+	});
+
+	it("keeps Clear on a project default saved before the rule", async () => {
+		catalogList.mockResolvedValue({
+			entries: [
+				{
+					...projectOverride("Old project knowledge"),
+					targetKey: FABRIC_SELF_KNOWLEDGE_PROMPT_AGENT_KEY,
+				},
+			],
+		});
+		wrap();
+
+		expect(
+			await screen.findByRole("button", {
+				name: `Clear the project override for ${PRODUCT_KNOWLEDGE}`,
+			}),
+		).toBeInTheDocument();
 	});
 });

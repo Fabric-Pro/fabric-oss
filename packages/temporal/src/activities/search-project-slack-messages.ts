@@ -25,8 +25,8 @@ import {
 import {
 	activityCancellationSignal,
 	requestAbortSignal,
-	withHeartbeatTicker,
 } from "./lib/activity-liveness";
+import { startToolHeartbeat } from "./orchestrator/turn-dispatch";
 
 // Internal type for parsed Slack contexts
 interface SlackIntegrationContext {
@@ -208,15 +208,6 @@ const SLACK_SEARCH_TIMEOUT_MESSAGE = `Slack did not answer the search within ${
 	SLACK_SEARCH_TIMEOUT_MS / 1000
 } seconds. Try the search again.`;
 
-/** `AbortSignal.timeout` rejects a request with a `TimeoutError`. */
-function isTimeoutError(error: unknown): boolean {
-	return (
-		typeof error === "object" &&
-		error !== null &&
-		(error as { name?: unknown }).name === "TimeoutError"
-	);
-}
-
 /**
  * Search Slack messages in channels configured for a project.
  *
@@ -229,8 +220,10 @@ export async function searchProjectSlackMessages(
 ): Promise<SearchProjectSlackMessagesResult> {
 	// The Advisor's tool proxy declares a 30-second heartbeat timeout. Without
 	// a heartbeat a search that takes longer is timed out and retried while the
-	// first attempt is still calling Slack (Fizzy #3590).
-	return await withHeartbeatTicker(async () => {
+	// first attempt is still calling Slack (Fizzy #3590). The heartbeat is also
+	// how a Stop reaches the search.
+	const stopHeartbeat = startToolHeartbeat("searchProjectSlackMessages");
+	try {
 		const result = await runSlackMessageSearch(input);
 		if (result.errors.length === 0) {
 			await storeAdvisorResult({
@@ -243,7 +236,9 @@ export async function searchProjectSlackMessages(
 			});
 		}
 		return result;
-	});
+	} finally {
+		stopHeartbeat();
+	}
 }
 
 async function runSlackMessageSearch(
@@ -308,6 +303,9 @@ async function runSlackMessageSearch(
 		`[SearchProjectSlackMessages] Searching ${slackContexts.length} Slack channels`,
 	);
 
+	// Ends the search and its author lookups at the deadline, or as soon as the
+	// activity is cancelled.
+	const deadline = requestAbortSignal(SLACK_SEARCH_TIMEOUT_MS);
 	try {
 		const searchResult = (await executeSlackTool(
 			"search_messages",
@@ -317,9 +315,7 @@ async function runSlackMessageSearch(
 			},
 			userId,
 			organizationId,
-			// Ends the search and its author lookups at the deadline, or as soon
-			// as the activity is cancelled.
-			{ signal: requestAbortSignal(SLACK_SEARCH_TIMEOUT_MS) },
+			{ signal: deadline },
 		)) as {
 			messages: Array<{
 				id: string;
@@ -387,7 +383,9 @@ async function runSlackMessageSearch(
 			`[SearchProjectSlackMessages] Search failed: ${errorMessage}`,
 		);
 
-		if (isTimeoutError(error)) {
+		// Not cancelled, so an aborted signal means the deadline passed, and the
+		// failure is the request it ended.
+		if (deadline.aborted) {
 			errors.push(SLACK_SEARCH_TIMEOUT_MESSAGE);
 		} else if (
 			errorMessage.includes("Slack not connected") ||

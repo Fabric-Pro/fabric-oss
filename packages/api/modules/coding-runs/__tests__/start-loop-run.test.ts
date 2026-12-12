@@ -20,6 +20,7 @@ const {
 	workflowDescribe,
 	server,
 	steer,
+	readiness,
 } = vi.hoisted(() => {
 	const handlers: Record<string, (...args: unknown[]) => unknown> = {};
 	const mockDb = {
@@ -48,9 +49,11 @@ const {
 		},
 	};
 	const steer = vi.fn();
+	const readiness = vi.fn();
 	return {
 		server,
 		steer,
+		readiness,
 		handlers,
 		mockDb,
 		mockComputeStoryReadiness,
@@ -99,6 +102,11 @@ vi.mock("@repo/temporal/coding-execution", async () => {
 		},
 	};
 });
+
+vi.mock("../lib/loop-readiness", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../lib/loop-readiness")>()),
+	readLoopReadiness: readiness,
+}));
 
 vi.mock("@repo/temporal", () => ({
 	getTemporalClient: mockGetTemporalClient,
@@ -226,6 +234,7 @@ beforeEach(() => {
 	workflowDescribe.mockRejectedValue(workflowNotFoundError());
 	mockLogWorkflowEvent.mockResolvedValue(undefined);
 	mockComputeStoryReadiness.mockResolvedValue(readySnapshot);
+	readiness.mockResolvedValue({ available: true, ready: true, checks: [] });
 });
 
 describe("a Fabric Loop server", () => {
@@ -367,6 +376,119 @@ describe("a Fabric Loop server", () => {
 			profileId: "example-profile",
 		};
 		await expectORPCError(callStart(), "PRECONDITION_FAILED");
+		expect(mockDb.codingRun.create).not.toHaveBeenCalled();
+	});
+});
+
+describe("a Fabric Loop server's readiness before a start", () => {
+	const named = (name: string, extra: Record<string, unknown> = {}) =>
+		Object.assign(new Error("refused"), { name, ...extra });
+
+	it("asks for the run's repository and refuses on an error there or server-wide, before anything is created", async () => {
+		readiness.mockResolvedValue({
+			available: true,
+			ready: false,
+			checks: [
+				{
+					id: "enabled",
+					status: "error",
+					title: "Loop",
+					detail: "Off in this workspace",
+					fix: "fabric-cli loop on",
+				},
+				{
+					id: "agents:builder",
+					status: "warning",
+					title: "Builder",
+					detail: "only its fallback agent can run",
+				},
+			],
+		});
+		const error = await expectORPCError(callStart(), "PRECONDITION_FAILED");
+		expect(error.message).toContain(
+			"Loop: Off in this workspace (fabric-cli loop on)",
+		);
+		expect(error.message).not.toContain("fallback");
+		expect(readiness.mock.calls[0]?.[1]).toBe("acme/repo");
+		expect(mockDb.codingRun.create).not.toHaveBeenCalled();
+	});
+
+	it("is not stopped by another repository's error, or by warnings alone", async () => {
+		readiness.mockResolvedValue({
+			available: true,
+			ready: false,
+			checks: [
+				{
+					id: "approved:acme/other",
+					status: "error",
+					title: "acme/other",
+					detail: "not approved",
+				},
+				{
+					id: "agents:red_team",
+					status: "warning",
+					title: "Red team",
+					detail: "advisory",
+				},
+			],
+		});
+		await callStart();
+		expect(mockDb.codingRun.create).toHaveBeenCalledTimes(1);
+	});
+
+	it("starts on an older server (no readiness) or when the read fails on the network, the relay, a bad request or a rate limit", async () => {
+		readiness.mockResolvedValueOnce({ available: false });
+		await callStart();
+		for (const name of [
+			"NetworkError",
+			"LoopRelayTimeout",
+			"SessionValidationError",
+			"RateLimitError",
+			"TimeoutError",
+		]) {
+			readiness.mockRejectedValueOnce(named(name));
+			await callStart();
+		}
+		expect(mockDb.codingRun.create).toHaveBeenCalledTimes(6);
+	});
+
+	it("refuses on an error in the run's own repository's checks, whatever its case", async () => {
+		readiness.mockResolvedValue({
+			available: true,
+			ready: false,
+			checks: [
+				{
+					id: "approved:Acme/Repo",
+					status: "error",
+					code: "not-approved",
+					title: "Acme/Repo",
+					detail: "not approved",
+					fix: "fabric-cli loop setup --repo acme/repo",
+				},
+			],
+		});
+		const error = await expectORPCError(callStart(), "PRECONDITION_FAILED");
+		expect(error.message).toContain("isn't ready for acme/repo");
+		expect(error.message).toContain("Acme/Repo: not approved");
+		expect(mockDb.codingRun.create).not.toHaveBeenCalled();
+	});
+
+	it("refuses with words a person can act on when the token may not use the repository, is refused, or the server was disconnected", async () => {
+		readiness.mockRejectedValueOnce(
+			named("AuthError", { problemCode: "REPO_DENIED" }),
+		);
+		expect(
+			(await expectORPCError(callStart(), "PRECONDITION_FAILED")).message,
+		).toContain("may not use acme/repo: pair the server again");
+		readiness.mockRejectedValueOnce(named("AuthError"));
+		expect(
+			(await expectORPCError(callStart(), "PRECONDITION_FAILED")).message,
+		).toContain("reconnect the server");
+		// (a disconnected server is an AuthError too: matched first)
+		readiness.mockRejectedValueOnce(named("LoopCredentialUnavailable"));
+		expect(
+			(await expectORPCError(callStart(), "PRECONDITION_FAILED")).message,
+		).toContain("was disconnected");
 		expect(mockDb.codingRun.create).not.toHaveBeenCalled();
 	});
 });

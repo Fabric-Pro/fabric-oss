@@ -3283,6 +3283,7 @@
 			"portalAiErrorTitle": "KI-Assistent nicht verfügbar",
 			"portalAiErrorHelp": "Der KI-Assistent konnte nicht gestartet werden. Versuchen Sie es erneut oder prüfen Sie die Portal-KI-Konfiguration. Remote-Zuweisungen sind weiterhin über „Arbeit starten“ verfügbar.",
 			"openServer": "Server öffnen",
+			"throughRelay": "Über das Relay (ohne öffentliche Adresse)",
 			"portalAiTitle": "KI-Unterstützung im Portal ist nicht eingerichtet",
 			"portalAiHelp": "Richten Sie einen KI-Anbieter im Portal ein, um KI-gestützte Bearbeitung zu nutzen. Über „Arbeit starten“ können Sie dieses Feature weiterhin einem Remote-Agenten zuweisen. Dabei werden die Zugangsdaten des ausgewählten Servers verwendet.",
 			"configurePortalAi": "Portal-KI einrichten",
@@ -3297,6 +3298,7 @@
 			"privateHelp": "Nur du kannst dieser Verbindung Aufgaben zuweisen. Sie nutzt die auf deinem Server angemeldeten Konten.",
 			"teamHelp": "Projektmitglieder können Aufgaben über die Konten dieses gemeinsamen Servers zuweisen.",
 			"emptyHelp": "Wähle einen Team-Server oder verbinde deinen eigenen. Anbieter- und Git-Zugangsdaten bleiben auf dem Remote-Host.",
+			"emptyHelpLoop": "Wähle einen Fabric-Loop-Server deines Teams oder verbinde deinen eigenen. Modell- und Git-Zugangsdaten bleiben auf dem Loop-Server.",
 			"connect": "Remote-Server verbinden",
 			"connectionHelp": "Verbinde einen vorhandenen Fabric-Agents-Server, den Portal-API und Worker erreichen können. Verwende dessen dediziertes Ausführungsgeheimnis, keinen Anbieter-API-Schlüssel oder Desktop-Anmeldetoken.",
 			"name": "Verbindungsname",
@@ -5298,11 +5300,11 @@
 				"repositoryPlaceholder": "Repository auswählen",
 				"numberLabel": "Pull Request",
 				"readAction": "Pull Request lesen",
-				"readSuccess": "Pull Request #{number} gelesen.",
+				"readSuccess": "Pull Request {ref} gelesen.",
 				"noRepositories": "Mit diesem Projekt ist noch kein Code-Repository verbunden. Verbinde eines unter Einstellungen ▸ Repositories, um einen Pull Request zu lesen.",
 				"loading": "Pull Requests werden geladen…",
 				"changedFiles": "{count, plural, =1 {# Datei} other {# Dateien}}",
-				"openOnProvider": "Auf GitHub öffnen",
+				"openOnProvider": "Auf {provider} öffnen",
 				"empty": {
 					"title": "Noch keine Pull Requests gelesen",
 					"body": "Lies oben einen ein, dann wird das abgerufene Diff hier gespeichert."
@@ -5671,7 +5673,108 @@
 					"expiryUpdated": "Webhook-Ablauf aktualisiert",
 					"revoked": "Testing-Webhook widerrufen"
 				},
-				"prReviewNote": "Ein signierter Webhook meldet Laufdaten sofort. Dasselbe Secret signiert auch den projektbezogenen Pull-Request-Review-Webhook unter /api/webhooks/github/pull-request/{projectId} — dieser Endpunkt ist dem deploymentweiten vorzuziehen."
+				"prReview": {
+					"title": "Webhooks für Pull-Request-Reviews",
+					"description": "Dasselbe Secret authentifiziert automatische Pull-Request-Reviews. Richten Sie Ihren Code-Host auf die passende Adresse; jede Adresse prüft nur die verbundenen Repositorys dieses Projekts.",
+					"githubEndpoint": "GitHub-Adresse (Ereignis pull_request, Secret als Webhook-Secret)",
+					"azureEndpoint": "Azure-DevOps-Adresse (Service Hooks „Pull request created“ und „Pull request updated“)",
+					"azureAuth": "Azure DevOps signiert Zustellungen nicht: Senden Sie das Secret als Passwort der Basic-Authentifizierung (beliebiger Benutzername) oder im Header X-Fabric-Webhook-Secret. Basic-Authentifizierung wird empfohlen, weil die Header einer Subscription für alle sichtbar sind, die die Subscription sehen können."
+				},
+				"deliveryLog": {
+					"title": "Letzte Pull-Request-Zustellungen",
+					"description": "Jede Zustellung, die Fabric erhalten hat, und was damit geschah. Die neuesten 200 werden aufbewahrt.",
+					"refresh": "Aktualisieren",
+					"loading": "Zustellungen werden geladen…",
+					"loadFailed": "Zustellungen konnten nicht geladen werden.",
+					"empty": "Noch keine Pull-Request-Zustellungen.",
+					"loadMore": "Ältere Zustellungen anzeigen",
+					"pullRequestLabel": "{repo} #{number}",
+					"columns": {
+						"received": "Empfangen",
+						"source": "Quelle",
+						"pullRequest": "Pull Request",
+						"result": "Ergebnis",
+						"why": "Grund"
+					},
+					"providers": {
+						"github": "GitHub",
+						"azureDevOps": "Azure DevOps"
+					},
+					"outcomes": {
+						"QUEUED": "Läuft",
+						"REVIEWED": "Geprüft",
+						"SKIPPED": "Übersprungen",
+						"FAILED": "Fehlgeschlagen",
+						"REJECTED": "Abgelehnt"
+					},
+					"reasons": {
+						"queued": "Das Review läuft.",
+						"reviewed": "Das Review wurde gepostet.",
+						"comment-retried": "Das Review war bereits erledigt; nur der Kommentar wurde gepostet.",
+						"comment-failed": "Das Review lief, aber der Kommentar konnte nicht gepostet werden.",
+						"internal-error": "Das Review wurde durch einen unerwarteten Fehler abgebrochen.",
+						"secret-undecryptable": "Das gespeicherte Secret konnte nicht gelesen werden. Rotieren Sie das Secret.",
+						"invalid-signature": "Die Signatur passt nicht zum Secret.",
+						"missing-secret": "Die Zustellung enthielt kein Secret.",
+						"invalid-secret": "Das Secret stimmt nicht.",
+						"secret-expired": "Das Secret ist abgelaufen.",
+						"not-a-pull-request-event": "Kein Pull-Request-Ereignis.",
+						"action-not-reviewed": "Diese Änderung am Pull Request wird nicht geprüft.",
+						"event-not-reviewed": "Dieses Ereignis wird nicht geprüft.",
+						"draft": "Der Pull Request ist ein Entwurf.",
+						"not-active": "Der Pull Request ist abgeschlossen oder verworfen.",
+						"no-pull-request-number": "Die Zustellung nannte keinen Pull Request.",
+						"no-repository-url": "Die Zustellung nannte kein Repository.",
+						"lookup-failed": "Fabric konnte Repository oder Einstellungen nicht nachschlagen.",
+						"repository-not-connected": "Das Repository ist nicht mit diesem Projekt verbunden.",
+						"auto-review-off": "Das automatische Review ist für dieses Projekt ausgeschaltet.",
+						"no-code-change": "Kein neuer Commit seit dem letzten Review.",
+						"feature-off": "Pull-Request-Reviews sind in diesem Deployment nicht verfügbar.",
+						"no-lens-enabled": "Alle Review-Linsen sind ausgeschaltet.",
+						"no-acting-user": "Niemand ist als Person erfasst, die das Repository verbunden hat.",
+						"already-reviewed": "Dieser Commit wurde bereits geprüft.",
+						"settings-unavailable": "Die Projekteinstellungen konnten nicht gelesen werden.",
+						"read-failed": "Der Pull Request konnte nicht gelesen werden.",
+						"no-diff": "Der Pull Request enthält keine lesbaren Änderungen.",
+						"rate-limited": "Zu viele Zustellungen in kurzer Zeit; mit 429 abgelehnt.",
+						"payload-too-large": "Die Zustellung war größer als 1 MB; mit 413 abgelehnt.",
+						"invalid-json": "Die Zustellung war kein gültiges JSON; mit 400 abgelehnt."
+					}
+				}
+			},
+			"prReviewSettings": {
+				"qaLens": {
+					"label": "Testabdeckung",
+					"description": "Prüft eine Änderung gegen die Features dieses Projekts und die Fälle, die sie bereits abdecken. Nutzt KI und verbraucht Credits."
+				},
+				"architectureLens": {
+					"label": "Zirkuläre Importe",
+					"description": "Aus dem indizierten Importgraphen berechnet — keine KI, keine Credits. Benötigt eine Atlas-Analyse des Repositorys."
+				},
+				"autoReview": {
+					"label": "Jeden Pull Request automatisch prüfen",
+					"description": "Wenn ein Pull Request geöffnet wird, neue Commits erhält, reaktiviert wird oder den Entwurfsstatus verlässt, führt Fabric die Linsen oben aus und hinterlässt das Ergebnis als einen Kommentar, der bei späteren Pushes aktualisiert wird. Standardmäßig aus. Der Webhook des Repositorys muss auf Fabric zeigen."
+				},
+				"threadStatus": {
+					"label": "Thread-Status in Azure DevOps",
+					"description": "Geschlossen blockiert nichts. Aktiv zählt für eine Branch-Richtlinie, die aufgelöste Kommentare verlangt, sodass jemand das Review auflösen muss, bevor der Pull Request abgeschlossen wird. Ein aktiv geposteter Thread wird bei späteren Pushes wieder aktiviert, solange diese Einstellung auf Aktiv steht.",
+					"options": {
+						"CLOSED": "Geschlossen (blockiert nichts)",
+						"ACTIVE": "Aktiv (muss aufgelöst werden)"
+					}
+				}
+			},
+			"reviewPostingCredential": {
+				"menuItem": "Zugangsdaten zum Posten von Reviews",
+				"title": "Zugangsdaten zum Posten von Reviews",
+				"description": "Separate Zugangsdaten, mit denen Fabric automatische Pull-Request-Reviews auf {repo} postet, damit die Zugangsdaten zum Lesen nur lesen dürfen. Sie benötigen die Berechtigung, Pull Requests zu kommentieren.",
+				"descriptionAzure": "Ein separater PAT, mit dem Fabric automatische Pull-Request-Reviews auf {repo} postet, damit der PAT zum Lesen nur Code (Read) braucht. Geben Sie diesem den Scope Pull Request Threads (Read & write).",
+				"readingCredential": "Mit den Zugangsdaten zum Lesen posten",
+				"saved": "Reviews werden jetzt mit den gewählten Zugangsdaten gepostet.",
+				"cleared": "Reviews werden wieder mit den Zugangsdaten zum Lesen gepostet.",
+				"failed": "Zugangsdaten konnten nicht gewählt werden",
+				"cancel": "Abbrechen",
+				"save": "Speichern"
 			},
 			"fields": {
 				"title": "Titel",
@@ -7495,6 +7598,338 @@
 		"recurringErrorSource": {
 			"absenceExplanation": "{scans, plural, one {Der letzte Scan (seit {first}, zuletzt {last}) hat diesen Fehler nicht mit der erforderlichen Häufigkeit gefunden.} other {Die letzten # Scans (seit {first}, zuletzt {last}) haben diesen Fehler nicht mit der erforderlichen Häufigkeit gefunden.}}",
 			"belowThreshold": "Unter dem Schwellenwert · zuletzt gesehen {lastSeen}"
+		},
+		"overviewRefresh": {
+			"title": "Über dieses Projekt",
+			"lastRefreshed": "Zuletzt aktualisiert {time}",
+			"neverRefreshed": "Noch nicht aktualisiert",
+			"loading": "Übersicht wird geladen…",
+			"loadError": "Die Übersicht konnte nicht geladen werden.",
+			"retryLoad": "Erneut versuchen",
+			"invitation": {
+				"title": "Diese Übersicht wurde noch nicht aktualisiert",
+				"body": "„Jetzt aktualisieren“ liest die Quellen des Projekts und empfiehlt, was aktuell ist und was geplant ist. Nichts ändert sich, bevor jemand es prüft.",
+				"bodyReadOnly": "Einträge erscheinen als „Nicht eingeordnet“, bis jemand mit Bearbeitungsrechten die Übersicht aktualisiert."
+			},
+			"states": {
+				"AS_IS": "Ist-Zustand",
+				"TO_BE": "Soll-Zustand",
+				"RECOMMENDED": "Empfohlen",
+				"CONFLICTING": "Widersprüchlich",
+				"STALE": "Veraltet / Prüfen",
+				"INSUFFICIENT_CONTEXT": "Unzureichender Kontext",
+				"NOT_CLASSIFIED": "Nicht eingeordnet"
+			},
+			"classifications": {
+				"NONE": "Nicht eingeordnet",
+				"AS_IS": "Ist-Zustand",
+				"TO_BE": "Soll-Zustand"
+			},
+			"horizons": {
+				"CURRENT": "Aktuell / Laufend",
+				"SHORT_TERM": "Kurzfristig",
+				"LONG_TERM": "Langfristig",
+				"MILESTONE": "Meilensteinbezogen",
+				"UNSPECIFIED": "Nicht festgelegt"
+			},
+			"modes": {
+				"DETERMINE_FROM_CONTEXT": "Aus dem Kontext ermitteln",
+				"RECOMMEND_TO_BE": "Soll-Zustand empfehlen",
+				"DO_BOTH": "Beides"
+			},
+			"sections": {
+				"brief": "Kurzbeschreibung",
+				"goals": "Ziele",
+				"featureSnapshot": "Funktionsüberblick",
+				"techStack": "Tech-Stack",
+				"projectTypes": "Projekttypen"
+			},
+			"empty": {
+				"brief": "Noch keine Kurzbeschreibung.",
+				"goals": "Noch keine Ziele.",
+				"featureSnapshot": "Noch keine Funktionen.",
+				"techStack": "Noch kein Tech-Stack erfasst.",
+				"projectTypes": "Noch keine Projekttypen ausgewählt."
+			},
+			"summary": {
+				"technologies": "{count, plural, one {# Technologie} other {# Technologien}}",
+				"features": "{count, plural, one {# Funktion} other {# Funktionen}}",
+				"addGoals": "Ziele hinzufügen"
+			},
+			"showMore": "+{count} weitere",
+			"showFewer": "Weniger anzeigen",
+			"proposedAs": "Vorgeschlagen als {classification}",
+			"goal": {
+				"expand": "Ganzes Ziel anzeigen",
+				"collapse": "Weniger anzeigen"
+			},
+			"brief": {
+				"edit": "Kurzbeschreibung bearbeiten",
+				"expand": "Ganze Kurzbeschreibung anzeigen",
+				"collapse": "Weniger von der Kurzbeschreibung anzeigen"
+			},
+			"item": {
+				"actions": "Aktionen für {label}",
+				"markAsIs": "Als Ist-Zustand markieren",
+				"markToBe": "Als Soll-Zustand markieren",
+				"edit": "Bearbeiten",
+				"remove": "Entfernen",
+				"horizon": "Zeithorizont",
+				"add": "Hinzufügen",
+				"addTo": "Zu {section} hinzufügen"
+			},
+			"editor": {
+				"addTitle": "Zu {section} hinzufügen",
+				"editTitle": "Eintrag in {section} bearbeiten",
+				"addDescription": "Der Eintrag wird von Hand hinzugefügt. Markieren Sie ihn nur dann als Ist-Zustand, wenn er heute für das Projekt zutrifft.",
+				"editDescription": "Zustand und Zeithorizont bleiben erhalten. Die Belege werden entfernt, und Empfehlungen dazu werden veraltet.",
+				"label": "Text",
+				"projectType": "Projekttyp",
+				"chooseType": "Projekttyp auswählen",
+				"classification": "Einordnung",
+				"horizon": "Zeithorizont",
+				"cancel": "Abbrechen",
+				"save": "Speichern"
+			},
+			"refresh": {
+				"now": "Jetzt aktualisieren",
+				"running": "Wird aktualisiert…",
+				"moreOptions": "Einmalig mit einem anderen Modus aktualisieren",
+				"runOnceWith": "Einmalig ausführen mit",
+				"modeIsDefault": "{mode} (Standard)"
+			},
+			"aiProviderMissing": {
+				"title": "Zum Aktualisieren wird ein KI-Anbieter benötigt",
+				"body": "Diese Organisation hat keinen KI-Anbieter für Hintergrundaufgaben, daher kann die Übersicht nicht aktualisiert werden.",
+				"configure": "KI-Anbieter einrichten"
+			},
+			"runStatus": {
+				"running": "Die Übersicht wird aktualisiert.",
+				"runningDetail": "Die Übersicht wird aktualisiert. Sie können diese Seite verlassen; das Ergebnis bleibt erhalten.",
+				"completed": "Die Aktualisierung der Übersicht ist abgeschlossen.",
+				"failedAnnouncement": "Die Aktualisierung der Übersicht ist fehlgeschlagen. Nichts wurde geändert.",
+				"failed": "Die letzte Aktualisierung ist fehlgeschlagen. An der Übersicht wurde nichts geändert.",
+				"failedFirst": "Die erste Aktualisierung ist fehlgeschlagen. An der Übersicht wurde nichts geändert.",
+				"retry": "Erneut versuchen",
+				"lostTrack": "Die Seite verfolgt die Aktualisierung nach wiederholten Fehlern nicht mehr. Sie kann trotzdem abgeschlossen werden; laden Sie die Seite später neu, um das Ergebnis zu sehen."
+			},
+			"runErrors": {
+				"LEASE_EXPIRED": "Die Aktualisierung reagierte nicht mehr und wurde beendet.",
+				"WORKFLOW_START_FAILED": "Die Aktualisierung konnte nicht gestartet werden.",
+				"PROJECT_UNAVAILABLE": "Das Projekt wurde in den Papierkorb verschoben oder ist nicht mehr aktiv.",
+				"ORGANIZATION_MISMATCH": "Das Projekt wurde während der Aktualisierung in eine andere Organisation verschoben.",
+				"FEATURE_DISABLED": "Die Übersichtsaktualisierung wurde für diese Organisation deaktiviert.",
+				"STARTER_ACCESS_LOST": "Die Person, die die Aktualisierung gestartet hat, hat keinen Zugriff mehr auf das Projekt.",
+				"RETRIEVAL_FAILED": "Die Quellen des Projekts konnten nicht gelesen werden.",
+				"PROVIDER_REFUSED": "Der KI-Anbieter hat die Anfrage abgelehnt.",
+				"PROVIDER_ERROR": "Der KI-Anbieter hat einen Fehler gemeldet.",
+				"SECTION_OUTPUT_UNUSABLE": "Die Antwort des KI-Anbieters war nicht verwendbar.",
+				"AI_CONFIGURATION": "Der KI-Anbieter der Organisation ist nicht richtig eingerichtet.",
+				"TIMED_OUT": "Die Aktualisierung hat zu lange gedauert und wurde abgebrochen.",
+				"CANCELLED": "Die Aktualisierung wurde abgebrochen.",
+				"INTERNAL_ERROR": "Bei der Aktualisierung ist ein Fehler aufgetreten.",
+				"PROJECT_BUSY": "Jemand anderes hat die Übersicht gleichzeitig geändert.",
+				"fallback": "Bei der Aktualisierung ist ein Fehler aufgetreten."
+			},
+			"startErrors": {
+				"AI_PROVIDER_NOT_CONFIGURED": "Zum Aktualisieren der Übersicht braucht diese Organisation einen KI-Anbieter, der auch die Quellen des Projekts liest. Ein ChatGPT-Plan allein reicht nicht aus. Richten Sie einen in den KI-Einstellungen ein und versuchen Sie es erneut.",
+				"OVERVIEW_BUSY": "Jemand anderes ändert gerade diese Übersicht. Versuchen Sie es gleich noch einmal.",
+				"PROJECT_TRASHED": "Dieses Projekt liegt im Papierkorb. Stellen Sie es wieder her, um die Übersicht zu aktualisieren.",
+				"PROJECT_NOT_ACTIVE": "Nur die Übersicht eines aktiven Projekts kann aktualisiert werden.",
+				"conflict": "Die Übersicht kann gerade nicht aktualisiert werden.",
+				"fallback": "Die Aktualisierung konnte nicht gestartet werden. Versuchen Sie es erneut."
+			},
+			"itemErrors": {
+				"OVERVIEW_ITEM_CHANGED": "Jemand anderes hat diesen Eintrag geändert. Die Übersicht wurde neu geladen; prüfen Sie sie und versuchen Sie es erneut.",
+				"OVERVIEW_BUSY": "Jemand anderes ändert gerade diese Übersicht. Versuchen Sie es gleich noch einmal.",
+				"OVERVIEW_ITEM_NOT_FOUND": "Dieser Eintrag existiert nicht mehr. Die Übersicht wurde neu geladen.",
+				"PROJECT_TRASHED": "Dieses Projekt liegt im Papierkorb. Stellen Sie es wieder her, um die Übersicht zu ändern.",
+				"PROJECT_NOT_ACTIVE": "Nur die Übersicht eines aktiven Projekts kann geändert werden.",
+				"fallback": "Die Änderung konnte nicht gespeichert werden. Versuchen Sie es erneut.",
+				"invalid": {
+					"empty_label": "Geben Sie einen Text ein.",
+					"label_too_long": "Dieser Eintrag ist zu lang.",
+					"too_many_entries": "Dieser Abschnitt enthält bereits die maximale Anzahl an Einträgen.",
+					"goals_too_long": "Die Ziele wären mit dieser Änderung zu lang.",
+					"horizon_not_applicable": "Nur Ziele haben einen Zeithorizont.",
+					"unknown_classification": "Diese Einordnung ist unbekannt.",
+					"unknown_horizon": "Dieser Zeithorizont ist unbekannt.",
+					"fallback": "Dieser Wert ist ungültig."
+				}
+			},
+			"review": {
+				"control": "{review} zu prüfen · {flagged} markiert",
+				"panelTitle": "Zu prüfende Empfehlungen",
+				"pendingCountOnly": "{count, plural, =0 {Keine offenen Empfehlungen.} one {# Empfehlung wartet auf Prüfung durch eine bearbeitende Person.} other {# Empfehlungen warten auf Prüfung durch eine bearbeitende Person.}}",
+				"flaggedCount": "{count, plural, one {# markierter Eintrag} other {# markierte Einträge}}",
+				"upToDate": "Aktuell, nichts zu empfehlen",
+				"allDecided": "Alles entschieden",
+				"selectAll": "Alle auswählen",
+				"select": "{label} auswählen",
+				"acceptSelected": "{count, plural, =0 {Auswahl übernehmen} other {Auswahl übernehmen (#)}}",
+				"acceptSelectedDone": "{decided, plural, one {# Empfehlung entschieden} other {# Empfehlungen entschieden}}{refused, plural, =0 {.} one {; # konnte nicht übernommen werden.} other {; # konnten nicht übernommen werden.}}",
+				"acceptSelectedPartial": "{decided, plural, one {# Empfehlung entschieden} other {# Empfehlungen entschieden}}{refused, plural, =0 {} one {, # konnte nicht übernommen werden} other {, # konnten nicht übernommen werden}}; der Rest konnte nicht entschieden werden.",
+				"accept": "Übernehmen",
+				"acceptEdited": "Mit Änderungen übernehmen",
+				"edit": "Bearbeiten",
+				"reject": "Ablehnen",
+				"cancel": "Abbrechen",
+				"confirmAsCurrent": "Als aktuell bestätigen",
+				"acceptStoresToBe": "Beim Übernehmen wird es als Soll-Zustand gespeichert: Keine Quelle belegt den Ist-Zustand mehr.",
+				"asIsUnsupported": "Keine Quelle belegt den Ist-Zustand mehr. Beim Anwenden wird daher der Soll-Zustand gespeichert, sofern Sie es nicht als aktuell bestätigen.",
+				"confidence": "Konfidenz {percent} %",
+				"titled": "{kind}: {label}",
+				"unknownItem": "ein Eintrag, der nicht mehr existiert",
+				"withheld": {
+					"badge": "Details verborgen",
+					"explanation": "Die Details dieser Empfehlung stammen aus einer Quelle, die Sie nicht öffnen können, deshalb werden sie Ihnen nicht angezeigt.",
+					"titles": {
+						"ADD_ITEM": "Eine empfohlene Ergänzung",
+						"UPDATE_ITEM": "Eine empfohlene Änderung",
+						"FLAG_ITEM": "Eine Prüfung eines Eintrags",
+						"REPLACE_BRIEF": "Eine neue Kurzbeschreibung"
+					},
+					"titlesFor": {
+						"UPDATE_ITEM": "Eine empfohlene Änderung an {label}",
+						"FLAG_ITEM": "Eine Prüfung von {label}"
+					}
+				},
+				"kinds": {
+					"ADD_ITEM": "Hinzufügen",
+					"UPDATE_ITEM": "Ändern",
+					"FLAG_ITEM": "Prüfen",
+					"REPLACE_BRIEF": "Neue Kurzbeschreibung"
+				},
+				"update": {
+					"into": "Vorgeschlagener Text:",
+					"split": "{count, plural, other {Aufteilen in # Einträge:}}",
+					"itemLabel": "Eintrag {number}"
+				},
+				"brief": {
+					"current": "Aktuelle Kurzbeschreibung",
+					"proposed": "Vorgeschlagene Kurzbeschreibung"
+				},
+				"alternatives": {
+					"title": "Werte, die andere Quellen stützen:",
+					"use": "Diesen Wert verwenden",
+					"useNamed": "„{value}“ übernehmen"
+				},
+				"flag": {
+					"subjects": {
+						"TEXT": "Der Text ist möglicherweise veraltet oder widerspricht einer Quelle.",
+						"CLASSIFICATION": "Ob es Ist- oder Soll-Zustand ist, ist fraglich.",
+						"HORIZON": "Der Zeithorizont ist fraglich."
+					},
+					"suggested": "Vorschlag:",
+					"keep": "Unverändert lassen",
+					"applySuggestion": "Vorschlag anwenden",
+					"remove": "Eintrag entfernen",
+					"newText": "Neuer Text",
+					"applyEdit": "Anwenden"
+				},
+				"evidence": {
+					"label": "Belege:",
+					"open": "{category}: {label}",
+					"unavailable": "Quelle nicht mehr verfügbar",
+					"kinds": {
+						"CONTEXT_SOURCE": "Kontextdokument",
+						"GENERATED_DOCUMENT": "Generiertes Dokument",
+						"ROADMAP_ITEM": "Roadmap-Eintrag",
+						"PM_RECORD": "Eintrag aus dem Projektmanagement",
+						"TRANSCRIPT": "Meeting-Transkript",
+						"CODE_FILE": "Codedatei",
+						"CODE_MANIFEST": "Code-Manifest"
+					}
+				},
+				"outcomes": {
+					"applied": "Übernommen als {classification}.",
+					"appliedBrief": "Übernommen: Die Kurzbeschreibung wurde ersetzt.",
+					"appliedChange": "Übernommen: Der Eintrag wurde aktualisiert.",
+					"appliedConfirmed": "Übernommen als Ist-Zustand, als aktuell bestätigt.",
+					"appliedDowngraded": "Übernommen als Soll-Zustand: Keine Quelle belegt den Ist-Zustand mehr.",
+					"rejected": "Abgelehnt. Nichts wurde geändert.",
+					"kept": "Unverändert gelassen. Die Markierung erscheint erst wieder, wenn sich der Eintrag oder seine Quellen ändern.",
+					"removed": "Der Eintrag wurde entfernt.",
+					"outdated": "Überholt: {reason}",
+					"superseded": "Ersetzt: {reason}",
+					"alreadyDecided": "Bereits entschieden von {name}.",
+					"alreadyDecidedDeleted": "Bereits entschieden von einem gelöschten Konto.",
+					"invalid": "Nicht übernommen: {reason}"
+				},
+				"reasons": {
+					"ITEM_CHANGED": "Der Eintrag wurde nach der Empfehlung geändert.",
+					"ITEM_REMOVED": "Der Eintrag wurde entfernt.",
+					"BRIEF_CHANGED": "Die Kurzbeschreibung wurde nach der Empfehlung geändert.",
+					"ITEM_ALREADY_EXISTS": "Ein Eintrag mit diesem Text existiert bereits.",
+					"ITEM_REMOVED_BY_COLUMN_WRITE": "Der Eintrag wurde durch eine andere Änderung am Projekt entfernt.",
+					"SUPERSEDED_BY_NEW_VERDICT": "Eine spätere Aktualisierung kam zu einem anderen Ergebnis für diesen Eintrag.",
+					"outdatedFallback": "Die Grundlage hat sich geändert.",
+					"supersededFallback": "Eine spätere Aktualisierung hat sie ersetzt."
+				},
+				"invalid": {
+					"empty_label": "Der Text ist leer.",
+					"label_too_long": "Der Text ist zu lang.",
+					"too_many_entries": "Der Abschnitt enthält bereits so viele Einträge wie möglich.",
+					"goals_too_long": "Die Ziele wären mit dieser Änderung zu lang.",
+					"horizon_not_applicable": "Nur Ziele haben einen Zeithorizont.",
+					"unknown_classification": "Diese Einordnung ist unbekannt.",
+					"unknown_horizon": "Dieser Zeithorizont ist unbekannt.",
+					"not_found": "Diese Empfehlung existiert nicht mehr.",
+					"duplicate_id": "Sie wurde doppelt gesendet.",
+					"decision_not_applicable": "Diese Entscheidung passt nicht zu dieser Empfehlung.",
+					"edit_not_applicable": "Diese Änderung passt nicht zu dieser Empfehlung.",
+					"flag_needs_resolution": "Eine Markierung braucht einen Wert zum Anwenden. Lassen Sie sie unverändert, bearbeiten Sie sie oder entfernen Sie den Eintrag.",
+					"duplicate_label": "Ein Eintrag mit diesem Text existiert bereits.",
+					"empty_brief": "Die Kurzbeschreibung darf nicht leer sein.",
+					"brief_too_long": "Die Kurzbeschreibung ist zu lang.",
+					"unreadable_recommendation": "Diese Empfehlung kann nicht gelesen werden.",
+					"fallback": "Der Wert ist ungültig."
+				},
+				"errors": {
+					"OVERVIEW_BUSY": "Jemand anderes ändert gerade diese Übersicht. Versuchen Sie es gleich noch einmal.",
+					"PROJECT_TRASHED": "Dieses Projekt liegt im Papierkorb. Stellen Sie es wieder her, um seine Empfehlungen zu entscheiden.",
+					"PROJECT_NOT_ACTIVE": "Nur die Empfehlungen eines aktiven Projekts können entschieden werden.",
+					"FORBIDDEN": "Sie dürfen in diesem Projekt keine Empfehlungen mehr entscheiden.",
+					"conflict": "Die Empfehlungen können gerade nicht entschieden werden.",
+					"fallback": "Die Entscheidung konnte nicht gesendet werden. Versuchen Sie es erneut."
+				},
+				"closed": {
+					"title": "{count, plural, one {# ersetzte oder überholte Empfehlung} other {# ersetzte oder überholte Empfehlungen}}",
+					"item": "{section}: {label}"
+				}
+			},
+			"notices": {
+				"insufficientContext": "Bei der Aktualisierung vom {time} fehlte Kontext für diesen Abschnitt:",
+				"briefTooThin": "Die Kurzbeschreibung war bei der Aktualisierung vom {time} zu kurz für Empfehlungen.",
+				"contextProcessing": "Bei der Aktualisierung vom {time} wurde der Kontext noch verarbeitet, daher wurde nichts abgeleitet.",
+				"reasons": {
+					"notConnected": "Es ist kein Repository verbunden.",
+					"codeSearchDisabled": "Die Codesuche ist deaktiviert.",
+					"credentialsExpired": "Die Zugangsdaten für das Repository sind abgelaufen.",
+					"repoUnreachable": "Das verbundene Repository ist nicht erreichbar.",
+					"indexingFailed": "Die Indizierung des Repositorys wurde nicht abgeschlossen.",
+					"noDocuments": "Das Projekt hat keine Kontextdokumente."
+				},
+				"actions": {
+					"repository": "Repository-Einstellungen öffnen",
+					"codeSearch": "Einstellung zur Codesuche öffnen",
+					"context": "Kontext hinzufügen",
+					"brief": "Kurzbeschreibung bearbeiten"
+				}
+			},
+			"modeSetting": {
+				"title": "Modus der Übersichtsaktualisierung",
+				"description": "Was „Jetzt aktualisieren“ in der Übersicht standardmäßig tut. Eine Änderung startet nie eine Aktualisierung, und ein einmaliger Modus aus der Übersicht lässt sie unverändert.",
+				"defaultBadge": "Standard",
+				"options": {
+					"DETERMINE_FROM_CONTEXT": "Liest die Quellen des Projekts, schlägt vor, was heute zutrifft (Ist-Zustand), und markiert veraltete oder widersprüchliche Einträge.",
+					"RECOMMEND_TO_BE": "Schlägt die geplante Richtung (Soll-Zustand) anhand der Kurzbeschreibung vor, ohne den heutigen Stand zu bewerten.",
+					"DO_BOTH": "Tut beides. Gilt, wenn kein Modus gewählt ist."
+				},
+				"readOnly": "Nur Projektadministratoren oder -eigentümer können den Modus ändern.",
+				"saved": "Modus gespeichert. Es wurde keine Aktualisierung gestartet.",
+				"saveError": "Der Modus konnte nicht gespeichert werden."
+			}
 		}
 	},
 	"tooltips": {
@@ -7681,6 +8116,9 @@
 		},
 		"agents": {
 			"answeredByModel": "Beantwortet von {model}"
+		},
+		"overviewRefresh": {
+			"oneTimeMode": "Eine Aktualisierung mit einem anderen Modus ausführen. Der Standardmodus des Projekts bleibt unverändert."
 		}
 	},
 	"todos": {

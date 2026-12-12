@@ -1019,3 +1019,34 @@ export function startTurnHeartbeat(
 		? startHeartbeatTicker(TURN_HEARTBEAT_INTERVAL_MS)
 		: () => undefined;
 }
+
+/**
+ * Starts the heartbeat ticker for an activity whose proxy declares a
+ * `heartbeatTimeout` whether or not the run has a turn, such as the Advisor's
+ * built-in tools (30 seconds). With a turn it is `startTurnHeartbeat`. Without
+ * one it still ticks, or a call that outlives the timeout is timed out and
+ * retried while the first attempt keeps running (Fizzy #3590).
+ *
+ * Without a turn it ticks only when `activityType` is the activity Temporal is
+ * running. Other activities also call these functions inline, and a beat sent
+ * on their behalf carries no details, so it would overwrite theirs. Same
+ * restriction as `startTurnHeartbeat`: no resumable state in heartbeat
+ * details.
+ */
+export function startToolHeartbeat(
+	activityType: string,
+	turnScope?: TurnScope,
+): () => void {
+	if (turnScope) {
+		return startTurnHeartbeat(turnScope);
+	}
+	let running: string;
+	try {
+		running = Context.current().info.activityType;
+	} catch {
+		return () => undefined;
+	}
+	return running === activityType
+		? startHeartbeatTicker(TURN_HEARTBEAT_INTERVAL_MS)
+		: () => undefined;
+}

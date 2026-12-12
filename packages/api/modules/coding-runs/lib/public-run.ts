@@ -46,6 +46,7 @@ export async function publicCodingRuns<
 			providerSessionId: null,
 			externalStatus: null,
 			workingDirectory: null,
+			...("loopEvidence" in run ? { loopEvidence: null } : {}),
 			providerMetadata: {
 				executionRuntime:
 					run.provider === "LOOP"

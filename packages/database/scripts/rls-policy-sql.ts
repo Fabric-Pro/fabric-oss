@@ -162,8 +162,14 @@ export function buildProjectMemberOrTenantPolicySQL(
 }
 
 /** Project access plus connection-owner consent; no personal tenant branch. */
-function remoteAgentServerPredicates() {
-	const table = "project_remote_agent_server";
+/**
+ * Rows a connection's owner, or for TEAM rows every project member, may read;
+ * written by the owner (PRIVATE) or an organization admin (TEAM). Shared by
+ * `project_remote_agent_server` and the pairings that create its rows
+ * (`project_loop_pairing`), which have the same `projectId`, `userId` and
+ * `scope` columns.
+ */
+function remoteAgentServerPredicates(table = "project_remote_agent_server") {
 	const predicate = `current_tenant_type() = 'organization'
 		AND EXISTS (SELECT 1 FROM "project" AS host WHERE host.id = "${table}"."projectId" AND host."organizationId" IS NOT NULL)
 		AND ${projectMemberOrTenantPredicate(table, "projectId")}
@@ -178,16 +184,16 @@ function remoteAgentServerPredicates() {
 	return { table, predicate, writePredicate };
 }
 
-export function buildRemoteAgentServerPolicySQL(): string {
-	const { table, predicate } = remoteAgentServerPredicates();
+export function buildRemoteAgentServerPolicySQL(tableName?: string): string {
+	const { table, predicate } = remoteAgentServerPredicates(tableName);
 	return `CREATE POLICY tenant_isolation ON "${table}" FOR SELECT USING (${predicate})`;
 }
 
-export function buildRemoteAgentServerWritePolicies(): Array<{
+export function buildRemoteAgentServerWritePolicies(tableName?: string): Array<{
 	name: string;
 	sql: string;
 }> {
-	const { table, writePredicate } = remoteAgentServerPredicates();
+	const { table, writePredicate } = remoteAgentServerPredicates(tableName);
 	return [
 		{
 			name: "remote_server_insert",

@@ -1,4 +1,10 @@
 {
 	"title": "API Reference",
-	"pages": ["overview", "authentication", "mcp-gateway", "external-agents"]
+	"pages": [
+		"overview",
+		"authentication",
+		"mcp-gateway",
+		"external-agents",
+		"fabric-loop"
+	]
 }

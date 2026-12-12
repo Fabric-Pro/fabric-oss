@@ -332,3 +332,75 @@ describe("ProjectOverview — opening a document from the pipeline", () => {
 		);
 	});
 });
+
+// The stateful Overview (Fizzy #2188) has its own tests; here it is a stub, so
+// these cases pin only how this page branches on the rollout flag.
+const { shapeSectionProps } = vi.hoisted(() => ({
+	shapeSectionProps: { current: null as Record<string, unknown> | null },
+}));
+vi.mock("../overview/OverviewShapeSection", () => ({
+	OverviewShapeSection: (props: Record<string, unknown>) => {
+		shapeSectionProps.current = props;
+		return <div data-testid="overview-shape-section" />;
+	},
+}));
+
+function renderWithFlag(overviewRefreshEnabled: boolean | undefined) {
+	const project = { ...makeProject([]), overviewRefreshEnabled };
+	return render(<ProjectOverview project={project} projectId="p1" />);
+}
+
+describe("ProjectOverview — stateful Overview flag (Fizzy #2188)", () => {
+	it("renders today's About block and no stateful section while the flag is off", () => {
+		shapeSectionProps.current = null;
+		renderWithFlag(false);
+		expect(
+			screen.getByRole("button", { name: /About this project/ }),
+		).toBeInTheDocument();
+		expect(
+			screen.getByRole("button", { name: "Edit project brief" }),
+		).toBeInTheDocument();
+		expect(
+			screen.queryByTestId("overview-shape-section"),
+		).not.toBeInTheDocument();
+		expect(shapeSectionProps.current).toBeNull();
+	});
+
+	it("renders the stateful section in place of the About block while the flag is on", () => {
+		const { container } = renderWithFlag(true);
+		expect(
+			screen.getByTestId("overview-shape-section"),
+		).toBeInTheDocument();
+		expect(
+			screen.queryByRole("button", { name: /About this project/ }),
+		).not.toBeInTheDocument();
+		expect(shapeSectionProps.current).toMatchObject({ projectId: "p1" });
+		// The three tour anchors of the status band stay where they are.
+		for (const anchor of [
+			"overview-readiness",
+			"overview-metrics",
+			"overview-pipeline",
+		]) {
+			expect(
+				container.querySelector(`[data-onboarding-target="${anchor}"]`),
+			).not.toBeNull();
+		}
+	});
+
+	it("leaves readiness edit requests to the stateful section while the flag is on", () => {
+		editDialogSectionRef.current = null;
+		renderWithFlag(true);
+		act(() => {
+			dispatchReadinessItemAction(
+				"p1",
+				{ kind: "tab", tab: "overview" },
+				"tech-stack",
+			);
+		});
+		expect(editDialogSectionRef.current).toBeNull();
+		expect(
+			screen.queryByTestId("section-edit-dialog"),
+		).not.toBeInTheDocument();
+		sessionStorage.clear();
+	});
+});

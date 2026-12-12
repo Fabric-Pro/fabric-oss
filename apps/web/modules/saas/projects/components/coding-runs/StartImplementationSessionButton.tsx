@@ -339,17 +339,21 @@ export function StartImplementationSessionButton({
 							</Button>
 						</div>
 					) : servers.data?.enabled ? (
-						<RemoteAgentServerPicker
-							projectId={projectId}
-							organizationId={organizationId}
-							servers={servers.data.servers}
-							canShare={servers.data.canShare}
-							hasDefaultServer={servers.data.hasDefaultServer}
-							bridgeEnabled={servers.data.bridgeEnabled}
-							loopEnabled={servers.data.loopEnabled}
-							value={selectedServerId ?? ""}
-							onChange={setServerId}
-						/>
+						(repo: string | null) => (
+							<RemoteAgentServerPicker
+								projectId={projectId}
+								organizationId={organizationId}
+								servers={servers.data.servers}
+								canShare={servers.data.canShare}
+								hasDefaultServer={servers.data.hasDefaultServer}
+								bridgeEnabled={servers.data.bridgeEnabled}
+								loopEnabled={servers.data.loopEnabled}
+								repo={repo}
+								checkOnShow={isOpen}
+								value={selectedServerId ?? ""}
+								onChange={setServerId}
+							/>
+						)
 					) : undefined
 				}
 			/>

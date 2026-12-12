@@ -32,7 +32,7 @@ import {
 import {
 	rethrowIfTurnStopped,
 	settleAll,
-	startTurnHeartbeat,
+	startToolHeartbeat,
 	type TurnScope,
 } from "./orchestrator/turn-dispatch";
 
@@ -216,7 +216,10 @@ export async function checkProjectHasTeamsIntegration(params: {
 export async function searchProjectTeamsMessages(
 	input: SearchProjectTeamsMessagesInput,
 ): Promise<SearchProjectTeamsMessagesResult> {
-	const stopHeartbeat = startTurnHeartbeat(input.turnScope);
+	const stopHeartbeat = startToolHeartbeat(
+		"searchProjectTeamsMessages",
+		input.turnScope,
+	);
 	try {
 		let readSucceeded = true;
 		const result = await runTeamsMessageSearch(input, () => {

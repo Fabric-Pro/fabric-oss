@@ -24,6 +24,7 @@ import {
 import { useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { PrReviewWebhookDeliveries } from "./PrReviewWebhookDeliveries";
 
 const OVERLAP_OPTIONS = [
 	{ value: "15", key: "overlap.minutes15" },
@@ -39,6 +40,53 @@ const PROVIDERS = [
 ] as const;
 
 type Provider = (typeof PROVIDERS)[number]["value"];
+
+type CopyTarget = "url" | "secret" | "github" | "azure";
+
+/** A read-only address with a copy button beside it. */
+function CopyableAddress({
+	id,
+	label,
+	value,
+	copied,
+	copyLabel,
+	onCopy,
+}: {
+	id: string;
+	label: string;
+	value: string;
+	copied: boolean;
+	copyLabel: string;
+	onCopy: () => void;
+}) {
+	return (
+		<div className="space-y-1">
+			<Label htmlFor={id}>{label}</Label>
+			<div className="flex gap-2">
+				<Input
+					id={id}
+					readOnly
+					value={value}
+					className="font-mono text-xs"
+				/>
+				<Button
+					type="button"
+					variant="outline"
+					disabled={!value}
+					onClick={onCopy}
+					className="shrink-0 gap-1.5"
+				>
+					{copied ? (
+						<CheckIcon className="size-4" aria-hidden="true" />
+					) : (
+						<CopyIcon className="size-4" aria-hidden="true" />
+					)}
+					{copyLabel}
+				</Button>
+			</div>
+		</div>
+	);
+}
 
 function toLocalDateTime(value: Date | string | null | undefined): string {
 	if (!value) {
@@ -74,7 +122,7 @@ export function QaWebhookSettings({
 	const [overlapMinutes, setOverlapMinutes] = useState("60");
 	const [expiry, setExpiry] = useState("");
 	const [revealedSecret, setRevealedSecret] = useState<string | null>(null);
-	const [copied, setCopied] = useState<"url" | "secret" | null>(null);
+	const [copied, setCopied] = useState<CopyTarget | null>(null);
 
 	const webhookQuery = useQuery(
 		orpc.projects.qaSettings.webhook.get.queryOptions({
@@ -139,6 +187,12 @@ export function QaWebhookSettings({
 
 	const webhook = webhookQuery.data;
 	const endpointUrl = webhook ? `${origin}${webhook.endpointPath}` : "";
+	const githubPrUrl = origin
+		? `${origin}/api/webhooks/github/pull-request/${projectId}`
+		: "";
+	const azurePrUrl = origin
+		? `${origin}/api/webhooks/azure-devops/pull-request/${projectId}`
+		: "";
 	const instructions =
 		provider === "github"
 			? {
@@ -172,7 +226,7 @@ export function QaWebhookSettings({
 		expiryMutation.isPending ||
 		revokeMutation.isPending;
 
-	async function copy(value: string, kind: "url" | "secret") {
+	async function copy(value: string, kind: CopyTarget) {
 		try {
 			await navigator.clipboard.writeText(value);
 			setCopied(kind);
@@ -217,14 +271,6 @@ export function QaWebhookSettings({
 					<p className="mt-1 max-w-3xl text-muted-foreground text-xs">
 						{t("description")}
 					</p>
-					{/* The same secret authenticates the per-project
-					    pull-request review webhook. Said here because this is
-					    where somebody looks for it, and because the alternative
-					    — a deployment-wide secret every admin is given — cannot
-					    identify which project a delivery is for. */}
-					<p className="mt-1 max-w-3xl text-muted-foreground text-xs">
-						{t("prReviewNote")}
-					</p>
 				</div>
 				{canEdit && !webhook.configured && (
 					<Button
@@ -246,30 +292,49 @@ export function QaWebhookSettings({
 				)}
 			</div>
 
-			<div className="space-y-1">
-				<Label htmlFor="qa-webhook-url">{t("endpoint")}</Label>
-				<div className="flex gap-2">
-					<Input
-						id="qa-webhook-url"
-						readOnly
-						value={endpointUrl}
-						className="font-mono text-xs"
-					/>
-					<Button
-						type="button"
-						variant="outline"
-						disabled={!endpointUrl}
-						onClick={() => copy(endpointUrl, "url")}
-						className="shrink-0 gap-1.5"
-					>
-						{copied === "url" ? (
-							<CheckIcon className="size-4" aria-hidden="true" />
-						) : (
-							<CopyIcon className="size-4" aria-hidden="true" />
-						)}
-						{t("copy")}
-					</Button>
+			<CopyableAddress
+				id="qa-webhook-url"
+				label={t("endpoint")}
+				value={endpointUrl}
+				copied={copied === "url"}
+				copyLabel={t("copy")}
+				onCopy={() => copy(endpointUrl, "url")}
+			/>
+
+			{/* The same secret authenticates the per-project pull-request
+			    review webhooks, one address per host. Shown here because this
+			    is where somebody looks for the secret, and because the
+			    alternative — a deployment-wide secret every admin is given —
+			    cannot identify which project a delivery is for. */}
+			<div className="space-y-3 rounded-md border p-3">
+				<div>
+					<p className="font-medium text-sm">{t("prReview.title")}</p>
+					<p className="mt-1 max-w-3xl text-muted-foreground text-xs">
+						{t("prReview.description")}
+					</p>
 				</div>
+				<CopyableAddress
+					id="pr-review-webhook-github-url"
+					label={t("prReview.githubEndpoint")}
+					value={githubPrUrl}
+					copied={copied === "github"}
+					copyLabel={t("copy")}
+					onCopy={() => copy(githubPrUrl, "github")}
+				/>
+				<CopyableAddress
+					id="pr-review-webhook-azure-url"
+					label={t("prReview.azureEndpoint")}
+					value={azurePrUrl}
+					copied={copied === "azure"}
+					copyLabel={t("copy")}
+					onCopy={() => copy(azurePrUrl, "azure")}
+				/>
+				<p className="max-w-3xl text-muted-foreground text-xs">
+					{t("prReview.azureAuth")}
+				</p>
+				{webhook.configured && (
+					<PrReviewWebhookDeliveries projectId={projectId} />
+				)}
 			</div>
 
 			{revealedSecret && (

@@ -8,7 +8,8 @@
  *
  * The handler reads no organization, project or user data, so nothing
  * private can reach the result. The session's organization is used only to
- * resolve FABRIC_SELF_KNOWLEDGE, which gates the source scope.
+ * resolve FABRIC_SELF_KNOWLEDGE, which gates the source scope and the docs
+ * scope's whole-word matching and overview fallback.
  */
 
 import { config } from "@repo/config";
@@ -72,8 +73,19 @@ function terms(text: string): string[] {
 	);
 }
 
-/** The query terms that appear in `text` as whole words. */
-function matched(text: string, queryTerms: string[]): string[] {
+/**
+ * The query terms that appear in `text`: as whole words, or, with
+ * FABRIC_SELF_KNOWLEDGE off, anywhere in it as before that feature.
+ */
+function matched(
+	text: string,
+	queryTerms: string[],
+	wholeWords: boolean,
+): string[] {
+	if (!wholeWords) {
+		const lower = text.toLowerCase();
+		return queryTerms.filter((term) => lower.includes(term));
+	}
 	const textWords = words(text);
 	return queryTerms.filter((term) => textWords.has(term));
 }
@@ -138,24 +150,41 @@ function overviewSections(
  * has no topic words ("what can Fabric do?"), or the best section matches
  * fewer than half of them, the result is the overview pages instead of a weak
  * match.
+ *
+ * With FABRIC_SELF_KNOWLEDGE off (`selfKnowledge: false`) it searches as it
+ * did before that feature: terms match anywhere in a word, a query without
+ * topic words finds nothing, and the best matches are returned however weak.
  */
 export function searchDocSections(
 	pages: readonly DocsPage[],
 	query: string,
 	limit: number,
 	pageUrl: (slugs: string[]) => string,
+	{ selfKnowledge }: { selfKnowledge: boolean },
 ): DocsSearchResult {
 	const queryTerms = terms(query);
 	const ranked: Array<DocsSection & { score: number; coverage: number }> = [];
 	for (const page of pages) {
 		const { title, description = "" } = page.data;
-		const titleMatches = matched(title, queryTerms);
-		const descriptionMatches = matched(description, queryTerms);
+		const titleMatches = matched(title, queryTerms, selfKnowledge);
+		const descriptionMatches = matched(
+			description,
+			queryTerms,
+			selfKnowledge,
+		);
 		const pageScore = titleMatches.length * 3 + descriptionMatches.length;
 		const url = pageUrl(page.slugs);
 		for (const section of pageSections(page)) {
-			const headingMatches = matched(section.heading ?? "", queryTerms);
-			const textMatches = matched(section.text, queryTerms);
+			const headingMatches = matched(
+				section.heading ?? "",
+				queryTerms,
+				selfKnowledge,
+			);
+			const textMatches = matched(
+				section.text,
+				queryTerms,
+				selfKnowledge,
+			);
 			if (
 				headingMatches.length + textMatches.length === 0 ||
 				!section.text
@@ -180,7 +209,7 @@ export function searchDocSections(
 	}
 	ranked.sort((a, b) => b.score - a.score);
 	const best = ranked[0];
-	if (!best || best.coverage * 2 < queryTerms.length) {
+	if (selfKnowledge && (!best || best.coverage * 2 < queryTerms.length)) {
 		return {
 			sections: overviewSections(pages, limit, pageUrl),
 			overview: true,
@@ -288,6 +317,10 @@ export async function handleSearchDocs(
 	if (args.scope === "source") {
 		return searchSource(query, limit, session);
 	}
+	const selfKnowledge = await isFeatureEnabledOrDefault(
+		"FABRIC_SELF_KNOWLEDGE",
+		session.organizationId ?? undefined,
+	);
 	const { docsSource } = await import("../../../../../../app/docs-source");
 	const locale = config.i18n.defaultLocale;
 	const baseUrl = getBaseUrl();
@@ -296,6 +329,7 @@ export async function handleSearchDocs(
 		query,
 		limit,
 		(slugs) => new URL(`/${locale}/docs/${slugs.join("/")}`, baseUrl).href,
+		{ selfKnowledge },
 	);
 	return jsonResult({
 		source: "Fabric public product docs",

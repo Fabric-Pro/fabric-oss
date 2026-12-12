@@ -743,6 +743,91 @@ describe.skipIf(!hasReachableDatabaseUrl())(
 				expect(resent.changed).toBe(false);
 			});
 
+			it("refuses a stale classify, horizon or remove from a second editor and keeps the newer item, Fizzy #2188", async () => {
+				const projectId = await makeProject({
+					goals: "Ship the pilot",
+					techStack: ["React"],
+				});
+				await sync(projectId);
+				const goal = itemIn(
+					await itemsOf(projectId),
+					"goals",
+					"Ship the pilot",
+				);
+				const tech = itemIn(
+					await itemsOf(projectId),
+					"techStack",
+					"React",
+				);
+
+				// Someone else changes each item after it was read.
+				ok(
+					await classifyOverviewItem({
+						projectId,
+						item: { itemId: goal.id },
+						classification: "AS_IS",
+					}),
+				);
+				ok(
+					await classifyOverviewItem({
+						projectId,
+						item: { itemId: tech.id },
+						classification: "TO_BE",
+					}),
+				);
+				const conflict = (item: { revision: number }) => ({
+					status: "conflict",
+					target: "item",
+					revision: item.revision + 1,
+				});
+
+				expect(
+					await classifyOverviewItem({
+						projectId,
+						item: { itemId: goal.id },
+						classification: "TO_BE",
+						expectedRevision: goal.revision,
+					}),
+				).toEqual(conflict(goal));
+				expect(
+					await setOverviewGoalHorizon({
+						projectId,
+						item: { itemId: goal.id },
+						horizon: "LONG_TERM",
+						expectedRevision: goal.revision,
+					}),
+				).toEqual(conflict(goal));
+				expect(
+					await removeOverviewItem({
+						projectId,
+						item: { itemId: tech.id },
+						expectedRevision: tech.revision,
+					}),
+				).toEqual(conflict(tech));
+
+				expect(
+					itemIn(await itemsOf(projectId), "goals", "Ship the pilot"),
+				).toMatchObject({
+					classification: "AS_IS",
+					horizon: "UNSPECIFIED",
+					revision: goal.revision + 1,
+				});
+				expect((await columnsOf(projectId)).techStack).toEqual([
+					"React",
+				]);
+
+				// A resent change that already applied stays a no-op.
+				const resent = ok(
+					await classifyOverviewItem({
+						projectId,
+						item: { itemId: tech.id },
+						classification: "TO_BE",
+						expectedRevision: tech.revision,
+					}),
+				);
+				expect(resent.changed).toBe(false);
+			});
+
 			it("leaves features, goals and projectTypes byte-identical when one tech stack item is edited", async () => {
 				const goals = "Ship the pilot  \n\n\n- with bullets\r\n";
 				const projectId = await makeProject({

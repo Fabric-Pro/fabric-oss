@@ -20,7 +20,7 @@ One connected repository on the project — **GitHub, GitLab or Azure DevOps**. 
 <Callout type="info">
 **All three hosts, one flow.** GitLab calls it a merge request and numbers it `!123`; Azure DevOps calls it a pull request. Fabric reads, reviews and comments on all three the same way, and the repository picker offers every repository the project has connected.
 
-The one thing still specific to GitHub is the **webhook** that reviews every pull request automatically. On GitLab and Azure DevOps, start each review yourself from this segment.
+The **webhook** that reviews every pull request automatically exists for GitHub and Azure DevOps. On GitLab, start each review yourself from this segment.
 </Callout>
 
 <Callout type="warning">
@@ -165,15 +165,18 @@ publish reassurance nobody earned. Press it again after a later run and it
 does not collect one per push. Findings someone dismissed inside Fabric are left
 out: a withdrawn verdict should not reappear in front of the team.
 
-The comment blocks nothing. It is a comment, not a status check, and no merge
-waits on it.
+By default the comment blocks nothing. It is a comment, not a status check, and
+no merge waits on it. On Azure DevOps a project can choose to post it as an
+**active thread** instead — see [Azure DevOps thread status](#azure-devops-thread-status).
 
 <Callout type="warn">
 **Your connection needs write access.** Reading a pull request needs read access;
 commenting needs write. If the credential the repository was connected with can
 only read, Fabric says so rather than failing quietly: *"The connected
-credential is not allowed to comment on this repository."* Fix it where the
-credential lives — see **Giving Fabric write access** below.
+credential is not allowed to comment on this repository."* Either give that
+credential write access, or keep it read-only and choose a separate
+[posting credential](#a-separate-posting-credential) — see **Giving Fabric write
+access** below.
 </Callout>
 
 ## Review every pull request automatically
@@ -189,26 +192,36 @@ What it does, and what it deliberately does not:
   review of the first push is stale the moment somebody addresses it, so a new
   push re-runs and edits the existing comment.
 - **Skips drafts, but not forever.** A change its author has marked unfinished is
-  not asking for an opinion yet — and when they press **Ready for review**,
-  Fabric reviews it then. (Before, a pull request opened as a draft was never
-  reviewed at all, because GitHub sends no "opened" event when it becomes ready.)
+  not asking for an opinion yet — and when they press **Ready for review**
+  (GitHub) or **Publish** (Azure DevOps), Fabric reviews it then.
+- **Skips changes that change no code.** A vote, a new reviewer, a title edit or
+  a redelivered event names the commit Fabric already reviewed. Fabric
+  recognises that before it reads anything from the host, so it starts no review
+  and spends no credits. That holds when the test-coverage lens could not
+  complete on that commit (for example during a model outage): it is not
+  retried, or billed again, until a new commit arrives.
+- **Reactivating a pull request does not re-run its review** when its head
+  commit was already reviewed and posted: the review is already on the pull
+  request. A push after reactivation reviews the new commit.
 - **One comment per pull request, edited in place.** Later pushes update that
-  comment rather than adding another.
+  comment rather than adding another. On Azure DevOps that is one thread.
 - **Runs only the lenses that project enabled.** Switching the QA lens off leaves
   the architecture lens running, and vice versa.
-- **Never blocks a merge**, and never fails your pipeline. It is not a status
-  check.
+- **Never fails your pipeline.** It is not a status check. It blocks a merge only
+  on Azure DevOps, and only when the project chose an active thread.
 - **Costs a generation per pull request** while the QA lens is on, because that
   lens asks a model. The architecture lens is computed and costs nothing.
 
 ### Connect the webhook
 
-Fabric has to be told when a pull request changes. This is one webhook per
-GitHub repository.
+Fabric has to be told when a pull request changes. The webhook is **per
+project**: the URL carries the project id, and the secret is the project's own,
+from **Settings ▸ Testing ▸ CI & result sync**. That page shows both addresses
+ready to copy, one for GitHub and one for Azure DevOps.
 
-The webhook is **per project**, and the URL carries the project id.
+### GitHub
 
-**GitHub** — repository **Settings ▸ Webhooks ▸ Add webhook**:
+One webhook per repository. Repository **Settings ▸ Webhooks ▸ Add webhook**:
 
 | Field | Value |
 |---|---|
@@ -231,10 +244,85 @@ Save, then switch on **Review every pull request automatically** for the project
 GitHub's own **Recent Deliveries** tab shows each attempt and Fabric's answer, so
 a `200` with `"handled": true` means it ran.
 
-**GitLab and Azure DevOps** have no webhook yet. Reading a pull request,
-reviewing it and posting the review back all work on both — it is only the
-automatic trigger that is GitHub today. Start those reviews from the **Pull
-requests** segment.
+### Azure DevOps
+
+Azure DevOps sends pull-request events through **service hooks**. You need two
+subscriptions per repository, one for each event. In the Azure DevOps project,
+open **Project settings ▸ Service hooks ▸ Create subscription**, choose **Web
+Hooks**, and create:
+
+| Field | Subscription 1 | Subscription 2 |
+|---|---|---|
+| Trigger | **Pull request created** | **Pull request updated** |
+| Repository | the connected repository | the connected repository |
+| Target branch | *[Any]* | *[Any]* |
+| Change | — | *[Any]* |
+| URL | `https://<your-fabric-host>/api/webhooks/azure-devops/pull-request/<projectId>` | the same URL |
+| Basic authentication username | anything, for example `fabric` | the same |
+| Basic authentication password | your project's webhook secret | the same |
+| Resource details to send | **All** | **All** |
+
+Set the **Repository** filter: without it, the subscription sends pull requests
+from every repository in the Azure DevOps project, and Fabric ignores the ones
+this project has not connected. Leave **Change** at *[Any]* so new commits,
+reactivations and published drafts all arrive; Fabric itself skips the updates
+that change no code.
+
+The **Target branch** filter matches the branch a pull request merges *into*,
+by its short name without the `refs/heads/` prefix. To trial the webhook on
+test pull requests only, merge them into a dedicated target branch and set
+the filter to that branch's short name: pull requests merging into any other
+branch — including your integration branch — then send nothing.
+
+<Callout type="info">
+**Send the secret as the Basic authentication password.** Azure DevOps does not
+sign deliveries, so the secret travels with each one. Fabric also accepts it in
+an `X-Fabric-Webhook-Secret` HTTP header, but anyone who can see the subscription
+can read its headers, so Basic authentication is the recommended choice. A
+delivery with no secret, or a wrong or expired one, is answered `401`.
+</Callout>
+
+Azure DevOps shows each delivery's result in the subscription's **History**. You
+can also see every delivery in Fabric — see [Recent deliveries](#recent-deliveries).
+
+### GitLab
+
+GitLab has no webhook yet. Reading a merge request, reviewing it and posting the
+review back all work — only the automatic trigger is missing. Start those reviews
+from the **Pull requests** segment.
+
+### Recent deliveries
+
+**Settings ▸ Testing ▸ CI & result sync** lists the project's newest 200
+pull-request deliveries from either host, with what Fabric did about each one:
+
+| Result | Meaning |
+|---|---|
+| **Running** | The review started and has not finished yet |
+| **Reviewed** | The review ran and its comment was posted |
+| **Skipped** | Nothing to do, and the row says why: a draft, a closed pull request, no new commit, a repository the project has not connected, automatic review off |
+| **Failed** | Something went wrong, and the row says what: the pull request could not be read, or the comment could not be posted. Deliveries Fabric refused at the door are listed here too: rate-limited (`429`), larger than 1 MB (`413`), or not valid JSON (`400`) |
+| **Rejected** | The delivery had no secret, or a wrong or expired one |
+
+This is the first place to look when a pull request got no review.
+
+### Azure DevOps thread status
+
+On Azure DevOps the review is the first comment of its own thread, and a thread
+has a status. **Settings ▸ Testing ▸ Review lenses ▸ Azure DevOps thread status**
+chooses which one Fabric posts with. The control appears once the project has an
+Azure DevOps repository connected.
+
+| Setting | What it does |
+|---|---|
+| **Closed** (default) | The thread blocks nothing. The comment ends with "Advisory only — this comment blocks nothing." |
+| **Active** | The thread counts towards a branch policy that requires resolved comments, so somebody must resolve it before the pull request completes. The comment says so. |
+
+When a later push edits the thread and the setting is still **Active**, Fabric
+sets a thread it posted as active back to active, so new findings are not hidden
+behind an earlier resolve. A thread posted **Closed** is never re-opened, even if
+the setting changes to **Active** later: pull requests that are already open do
+not start blocking.
 
 ### What Fabric answers, and why it is always 200
 
@@ -244,12 +332,17 @@ produce a failure. Fabric answers `200` with a reason instead:
 
 | Reason | Meaning |
 |---|---|
-| `handled: true` | The review ran |
-| `repository-not-connected` | No project has this repository connected |
+| `handled: true` | The review started |
+| `repository-not-connected` | This project has not connected this repository |
 | `auto-review-off` | The project has not switched automatic review on |
-| `action-not-reviewed` | An event that changes no code, such as a label |
+| `no-code-change` | The pull request's head commit was already reviewed and posted — a vote, a reviewer or a title edit |
+| `action-not-reviewed` | GitHub: an event that changes no code, such as a label |
+| `event-not-reviewed` | Azure DevOps: an event other than pull request created or updated |
 | `draft` | The pull request is a draft |
-| `invalid-signature` | The secret does not match — answered `401`, deliberately |
+| `not-active` | Azure DevOps: the pull request is completed or abandoned |
+| `invalid-signature` | GitHub: the signature does not match the secret — answered `401`, deliberately |
+| `missing-secret` / `invalid-secret` | Azure DevOps: no secret, or a wrong one — answered `401` |
+| `secret-expired` | The project's secret has expired — answered `401` |
 | `webhook-not-configured` | That project has no webhook secret yet — answered `401` |
 | `secret-undecryptable` | The project's stored secret cannot be read, which means the deployment's encryption key changed — answered `401`, and logged for an operator |
 | `rate-limited` | Too many deliveries from one sender for one project — answered `429` with `Retry-After` |
@@ -274,17 +367,38 @@ that carries write access to pull requests. A fine-grained GitHub token needs
 **Pull requests: Read and write** on that repository. A GitLab token needs the
 `api` scope — `read_api` reads a merge request perfectly well but cannot write a
 note, which is the same trap as [starting a pipeline](/docs/features/testing/ci-results).
-An Azure DevOps PAT needs write access to code, not the read-only scope: a
-read-only PAT reads the pull request and is then refused on the comment.
+
+**Azure DevOps personal access tokens**, smallest scopes:
+
+| To | Scope | Scope name |
+|---|---|---|
+| Read the pull request | **Code (Read)** | `vso.code` |
+| Post and edit the review thread, and set its status | **Pull Request Threads (Read & write)** | `vso.threads_full` |
+
+A token with only **Code (Read)** reads the pull request and is then refused on
+the comment. See [Azure DevOps](/docs/integrations/azure-devops) for creating
+the token.
+
+### A separate posting credential
+
+You can keep the credential the repository is read with read-only and give
+Fabric a second credential that only posts the review. With the credential
+manager on, open the repository's menu in **Settings ▸ Repositories** and choose
+**Review posting credential**. Fabric then posts with that credential, and
+reads with the first one.
+
+If the posting credential is later revoked or stops working, posting fails with
+a clear error and the delivery is listed as **Failed**. Fabric does not fall back
+to the reading credential: it was kept read-only on purpose. Choose **Post with
+the reading credential** in the same dialog to go back.
 
 ## What this does not do yet
 
 Being explicit, because the page name invites more than is here:
 
-- **Automatic review is GitHub only.** GitLab and Azure DevOps repositories can
-  be read, reviewed and commented on exactly like GitHub ones, but the webhook
-  that starts a review on every push exists for GitHub today. On the other two,
-  press the button.
+- **No automatic review on GitLab.** GitLab merge requests can be read, reviewed
+  and commented on exactly like GitHub and Azure DevOps pull requests, but there
+  is no webhook that starts a review on every push. Press the button.
 - **No inline comments.** The review is one summary comment, not a note on each
   line. Findings name a file and, where it can be verified against the diff, a
   line.

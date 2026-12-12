@@ -286,6 +286,12 @@ export function ProjectImplementationDefaultsSettings({
 								canShare={serversQuery.data.canShare}
 								bridgeEnabled={serversQuery.data.bridgeEnabled}
 								loopEnabled={serversQuery.data.loopEnabled}
+								repo={
+									project.repositoryOwner &&
+									project.repositoryName
+										? `${project.repositoryOwner}/${project.repositoryName}`
+										: null
+								}
 								value={selectedServerId}
 								onChange={(id) => {
 									setSelectedServerId(id);

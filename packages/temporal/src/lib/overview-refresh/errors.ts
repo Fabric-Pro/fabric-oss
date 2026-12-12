@@ -1,3 +1,4 @@
+import type { ProviderFailureCause } from "@repo/utils/provider-failure-text";
 /**
  * Why an Overview refresh failed (Fizzy #2188). A failure is never turned into
  * a section outcome: Insufficient Context names a source that is verifiably
@@ -35,21 +36,46 @@ const RETRYABLE: Record<OverviewRefreshEngineErrorCode, boolean> = {
 	SECTION_OUTPUT_UNUSABLE: true,
 };
 
+/**
+ * What a model provider answered when a call failed, for the log: the
+ * provider and model the call resolved to, the HTTP status, the shared
+ * failure classification and the provider's own error code. Never the
+ * provider's text, which can echo the request, its URL or a key fragment.
+ */
+export interface OverviewProviderFailureDetail {
+	provider: string | null;
+	model: string | null;
+	statusCode: number | null;
+	/** Whether the provider marked its answer retryable. */
+	providerRetryable: boolean | null;
+	failure: ProviderFailureCause;
+	/** The provider's error code, such as `insufficient_quota`. */
+	errorCode: string | null;
+	errorType: string | null;
+}
+
 export class OverviewRefreshEngineError extends Error {
 	readonly code: OverviewRefreshEngineErrorCode;
 	readonly retryable: boolean;
 	/** The section whose call failed, when one did. */
 	readonly section: OverviewSection | null;
+	/** The provider's answer, when a model call failed. */
+	readonly providerDetail: OverviewProviderFailureDetail | null;
 
 	constructor(
 		code: OverviewRefreshEngineErrorCode,
 		message: string,
-		options: { cause?: unknown; section?: OverviewSection } = {},
+		options: {
+			cause?: unknown;
+			section?: OverviewSection;
+			providerDetail?: OverviewProviderFailureDetail;
+		} = {},
 	) {
 		super(message, { cause: options.cause });
 		this.name = "OverviewRefreshEngineError";
 		this.code = code;
 		this.retryable = RETRYABLE[code];
 		this.section = options.section ?? null;
+		this.providerDetail = options.providerDetail ?? null;
 	}
 }

@@ -23,7 +23,8 @@ import { withheldParlumeTranscriptIds } from "../parlume-transcript-access";
  *
  * Transcripts follow the Parlume rule on top: only the meeting's verified
  * attendees read what it said, whatever their role, so a transcript the
- * caller was not in is restricted for them. The rule is applied to every
+ * caller was not in is restricted for them, even once its context is deleted,
+ * as the meeting keeps the transcript's id. The rule is applied to every
  * project context a reference names, whatever kind the reference claims.
  *
  * Code (a file, or the stack detected from the repository's manifests) needs
@@ -60,6 +61,12 @@ export type ResolvedOverviewEvidence =
 			label: string;
 			/** ISO 8601: when the source last changed, as stored. */
 			sourceUpdatedAt: string;
+			/**
+			 * The project context's own type (LINK, FILE, MEETING_TRANSCRIPT…),
+			 * for a context source or transcript only: which page, if any,
+			 * shows it depends on it.
+			 */
+			contextType?: string;
 	  }
 	/** The caller may not open it: the category alone. */
 	| { kind: OverviewEvidenceKind; access: "restricted" }
@@ -187,25 +194,31 @@ export async function resolveOverviewEvidence(
 		if (!openable(reference)) {
 			return { kind, access: "restricted" };
 		}
-		const open = (label: string): ResolvedOverviewEvidence => ({
+		const open = (
+			label: string,
+			contextType?: string,
+		): ResolvedOverviewEvidence => ({
 			kind,
 			access: "open",
 			sourceId: reference.sourceId,
 			label,
 			sourceUpdatedAt: reference.sourceUpdatedAt,
+			...(contextType === undefined ? {} : { contextType }),
 		});
 		if (isContextKind(kind)) {
+			// Before the row: a meeting keeps its transcript id after the
+			// context is deleted, so what it said stays withheld.
+			if (withheldTranscripts.has(reference.sourceId)) {
+				return { kind, access: "restricted" };
+			}
 			const row = contextById.get(reference.sourceId);
 			if (!row) {
 				return { kind, access: "unavailable" };
 			}
-			if (withheldTranscripts.has(row.id)) {
-				return { kind, access: "restricted" };
-			}
 			if (CODE_CONTEXT_TYPES.has(row.type) && !mayReadCode) {
 				return { kind, access: "restricted" };
 			}
-			return open(contextTitle(row) ?? reference.label);
+			return open(contextTitle(row) ?? reference.label, row.type);
 		}
 		if (kind === "GENERATED_DOCUMENT") {
 			const row = documentById.get(reference.sourceId);

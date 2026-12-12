@@ -45,6 +45,38 @@ export function activityCancellationSignal(): AbortSignal | undefined {
 }
 
 /**
+ * Settles as `work` does, or rejects with the cancellation as soon as the
+ * running activity is cancelled. For a call that takes no signal, such as a
+ * database read: a heartbeat delivers the cancellation, but nothing acts on it
+ * until the call returns. The call is abandoned, not stopped, so use this only
+ * for work that is safe to leave running. Outside an activity it is `work`.
+ */
+export async function untilActivityCancelled<T>(work: Promise<T>): Promise<T> {
+	const cancellation = activityCancellationSignal();
+	if (!cancellation) {
+		return await work;
+	}
+	if (cancellation.aborted) {
+		// `work` has already started. Observe it so that its later failure is
+		// not an unhandled rejection in the worker.
+		work.catch(() => undefined);
+		cancellation.throwIfAborted();
+	}
+	let onAbort: (() => void) | undefined;
+	const cancelled = new Promise<never>((_resolve, reject) => {
+		onAbort = () => reject(cancellation.reason);
+		cancellation.addEventListener("abort", onAbort, { once: true });
+	});
+	try {
+		return await Promise.race([work, cancelled]);
+	} finally {
+		if (onAbort) {
+			cancellation.removeEventListener("abort", onAbort);
+		}
+	}
+}
+
+/**
  * An `AbortSignal` that fires when the request outlives `timeoutMs` OR when the
  * activity is cancelled, so a cancelled workflow tears down in-flight HTTP
  * instead of waiting for it. Outside an activity, only the timeout applies.

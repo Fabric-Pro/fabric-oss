@@ -12,6 +12,7 @@ import { useOrganizationContext } from "@saas/organizations/hooks/use-organizati
 import type { ComponentProps } from "react";
 import { useState } from "react";
 import { ProjectAiAssistantSettings } from "./ProjectAiAssistantSettings";
+import { ProjectOverviewRefreshModeSettings } from "./ProjectOverviewRefreshModeSettings";
 import { ProjectPromptDefaultsSettings } from "./ProjectPromptDefaultsSettings";
 import { ProjectReadOnlyModeSettings } from "./ProjectReadOnlyModeSettings";
 import {
@@ -21,7 +22,10 @@ import {
 
 type Props = {
 	project: ComponentProps<typeof ProjectAiAssistantSettings>["project"] &
-		ComponentProps<typeof ProjectReadOnlyModeSettings>["project"];
+		ComponentProps<typeof ProjectReadOnlyModeSettings>["project"] & {
+			/** From `projects.get`: the stateful Overview is on (Fizzy #2188). */
+			overviewRefreshEnabled?: boolean;
+		};
 	canEdit: boolean;
 	onOpenTestingSettings?: () => void;
 };
@@ -68,6 +72,9 @@ export function ProjectAiAssistantTab({
 				</p>
 			</div>
 			<ProjectReadOnlyModeSettings project={project} canEdit={canEdit} />
+			{project.overviewRefreshEnabled === true ? (
+				<ProjectOverviewRefreshModeSettings projectId={project.id} />
+			) : null}
 			<ProjectAiAssistantSettings
 				project={project}
 				canEdit={canEdit}

@@ -91,6 +91,14 @@ export interface TestCaseSyncWorkflowInput {
 	 * otherwise by id (`writePmSyncRunStatus`).
 	 */
 	pmSyncAttemptId?: string;
+	/**
+	 * Single-case retry only: push even when the drift guard would stamp
+	 * CONFLICT — the heal for a stale baseline (a baseline stamped under an
+	 * older shape can never match again, so retry re-guarding loops forever;
+	 * mirrors the story path's `pushAnyway`). Absent on batch/auto syncs,
+	 * where the guard always runs.
+	 */
+	pushAnyway?: boolean;
 }
 
 export interface TestCaseSyncProgress {
@@ -628,7 +636,11 @@ export async function testCaseSyncWorkflow(
 					// since our last sync. Gated behind patched() so future
 					// changes to this command sequence stay replay-safe.
 					let conflictDetected = false;
-					if (patched("test-case-sync-v1")) {
+					if (
+						patched("test-case-sync-v1") &&
+						(!input.pushAnyway ||
+							!patched("test-case-sync-push-anyway-v1"))
+					) {
 						const conflictCheck =
 							await detectAndStampPmPushConflict({
 								itemId: row.id,

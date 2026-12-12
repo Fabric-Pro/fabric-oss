@@ -199,6 +199,46 @@ describe("test-case push link guard", () => {
 		expect(output).toMatchObject({ success: true, syncedCount: 1 });
 	});
 
+	it("drift guard stamps CONFLICT and skips the push when pushAnyway is absent", async () => {
+		act("getTestCasesToSync").mockResolvedValue([
+			{ ...caseRow("case-1", "42"), externalMcpServerId: "server-1" },
+		]);
+		act("detectAndStampPmPushConflict").mockResolvedValue({
+			hasConflict: true,
+		});
+
+		const output = await testCaseSyncWorkflow(input());
+
+		expect(act("detectAndStampPmPushConflict")).toHaveBeenCalledWith(
+			expect.objectContaining({ externalId: "42" }),
+		);
+		expect(act("executeMcpTool")).not.toHaveBeenCalled();
+		expect(output).toMatchObject({
+			conflictedCount: 1,
+			syncedCount: 0,
+		});
+	});
+
+	it("pushAnyway skips the drift guard and pushes (CONFLICT retry heal)", async () => {
+		act("getTestCasesToSync").mockResolvedValue([
+			{ ...caseRow("case-1", "42"), externalMcpServerId: "server-1" },
+		]);
+		act("detectAndStampPmPushConflict").mockResolvedValue({
+			hasConflict: true,
+		});
+
+		const output = await testCaseSyncWorkflow(input({ pushAnyway: true }));
+
+		expect(act("detectAndStampPmPushConflict")).not.toHaveBeenCalled();
+		expect(act("executeMcpTool")).toHaveBeenCalledWith(
+			expect.objectContaining({
+				toolName: "update_card",
+				args: expect.objectContaining({ card_id: "42" }),
+			}),
+		);
+		expect(output).toMatchObject({ success: true, syncedCount: 1 });
+	});
+
 	it("does not restamp a changed-link result already settled by the guard", async () => {
 		act("getTestCasesToSync").mockResolvedValue([
 			{ ...caseRow("case-1", "42"), externalMcpServerId: "server-old" },

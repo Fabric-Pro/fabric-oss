@@ -255,6 +255,54 @@ describe("azureProvider", () => {
 		);
 	});
 
+	it("takes the repository's name as the project when the URL has no project segment", async () => {
+		// Azure DevOps serves `/{org}/_git/{repo}` when the repository is named
+		// like its project. Taking the segment before `_git` read the
+		// organization as the project.
+		fetchMock.mockResolvedValueOnce(ok({ title: "t" }));
+
+		await azureProvider.read({
+			...target,
+			repositoryUrl:
+				"https://dev.azure.com/example-org/_git/Example.Repo",
+			repositoryOwner: "example-org",
+			repositoryName: "Example.Repo",
+			azureOrganization: null,
+		});
+
+		expect(urls()[0]).toContain(
+			"dev.azure.com/example-org/Example.Repo/_apis/git/repositories/Example.Repo/",
+		);
+	});
+
+	it("encodes a project name with a space once, not twice", async () => {
+		fetchMock.mockResolvedValueOnce(ok({ title: "t" }));
+
+		await azureProvider.read({
+			...target,
+			repositoryUrl:
+				"https://dev.azure.com/my-org/My%20Project/_git/store",
+		});
+
+		expect(urls()[0]).toContain("/my-org/My%20Project/_apis/");
+		expect(urls()[0]).not.toContain("%2520");
+	});
+
+	it("skips DefaultCollection in a visualstudio.com URL", async () => {
+		fetchMock.mockResolvedValueOnce(ok({ title: "t" }));
+
+		await azureProvider.read({
+			...target,
+			repositoryUrl:
+				"https://my-org.visualstudio.com/DefaultCollection/MyProject/_git/store",
+			azureOrganization: null,
+		});
+
+		expect(urls()[0]).toContain(
+			"my-org.visualstudio.com/my-org/MyProject/_apis/",
+		);
+	});
+
 	it("creates a thread and edits the comment inside it", async () => {
 		fetchMock.mockResolvedValueOnce(ok({ id: 300, comments: [{ id: 2 }] }));
 
@@ -316,6 +364,60 @@ describe("azureProvider — assembling a diff", () => {
 		lastMergeTargetCommit: { commitId: "base" },
 	};
 
+	it("asks for the commit range as commits, in a project named unlike its repository", async () => {
+		// Without the version types Azure reads both SHAs as branch names and
+		// answers 404, so every Azure pull request read "0 files" even though
+		// the pull request itself was found.
+		fetchMock
+			.mockResolvedValueOnce(ok(pr))
+			.mockResolvedValueOnce(ok({ changes: [] }));
+
+		await azureProvider.read({
+			...target,
+			repositoryUrl:
+				"https://dev.azure.com/example-org/ExampleProject/_git/Example.Repo",
+			repositoryOwner: "example-org",
+			repositoryName: "Example.Repo",
+			azureOrganization: "example-org",
+		});
+
+		const diffCall = urls()[1];
+		expect(diffCall).toContain(
+			"/example-org/ExampleProject/_apis/git/repositories/Example.Repo/diffs/commits?",
+		);
+		expect(diffCall).toContain("baseVersion=base&baseVersionType=commit");
+		expect(diffCall).toContain(
+			"targetVersion=head&targetVersionType=commit",
+		);
+	});
+
+	it("links the pull request from Azure's web URL, or from the connected URL without one", async () => {
+		fetchMock
+			.mockResolvedValueOnce(
+				ok({
+					title: "t",
+					repository: {
+						webUrl: "https://dev.azure.com/my-org/MyProject/_git/store",
+					},
+				}),
+			)
+			.mockResolvedValueOnce(ok({ title: "t" }));
+
+		const withWebUrl = await azureProvider.read(target);
+		const withoutWebUrl = await azureProvider.read({
+			...target,
+			repositoryUrl:
+				"https://my-org@dev.azure.com/my-org/MyProject/_git/store",
+		});
+
+		expect(withWebUrl.pullRequest.webUrl).toBe(
+			"https://dev.azure.com/my-org/MyProject/_git/store/pullrequest/12",
+		);
+		expect(withoutWebUrl.pullRequest.webUrl).toBe(
+			"https://dev.azure.com/my-org/MyProject/_git/store/pullrequest/12",
+		);
+	});
+
 	it("reads a renamed file from its OLD path at the base commit", async () => {
 		// The bug: fetching the NEW path at the base commit 404s, so an ordinary
 		// move rendered as a whole-file rewrite.
@@ -347,6 +449,36 @@ describe("azureProvider — assembling a diff", () => {
 		expect(result.diff).toContain("rename from src/old.ts");
 		expect(result.diff).toContain("+CHANGED");
 		expect(result.diff).not.toContain("-a");
+	});
+
+	it("writes one line for a binary file instead of its bytes", async () => {
+		// An added image came back as raw bytes. Their NUL bytes reached the
+		// stored diff and Postgres refused it (22021), so the whole read failed.
+		fetchMock
+			.mockResolvedValueOnce(ok(pr))
+			.mockResolvedValueOnce(
+				ok({
+					changes: [
+						{ item: { path: "/img/logo.png" }, changeType: "add" },
+						{ item: { path: "/src/a.ts" }, changeType: "edit" },
+					],
+				}),
+			)
+			.mockResolvedValueOnce({ ok: false, status: 404 })
+			.mockResolvedValueOnce(
+				ok({ content: "\u0089PNG\r\n\u001a\n\u0000\u0000" }),
+			)
+			.mockResolvedValueOnce(ok({ content: "a\nb" }))
+			.mockResolvedValueOnce(ok({ content: "a\nB" }));
+
+		const result = await azureProvider.read(target);
+
+		expect(result.diff).toContain(
+			"Binary files /dev/null and b/img/logo.png differ",
+		);
+		expect(result.diff).not.toContain("\u0000");
+		expect(result.diff).toContain("+B");
+		expect(result.pullRequest.changedFiles).toBe(2);
 	});
 
 	it("still shows a rename that changed nothing", async () => {

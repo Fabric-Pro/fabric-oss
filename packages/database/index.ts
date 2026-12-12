@@ -19,6 +19,8 @@ export * from "./prisma/queries/platform-admin";
 export * from "./prisma/queries/prompt-enforcement";
 export * from "./prisma/queries/projects/knowledge-search";
 export * from "./prisma/queries/projects/remote-agent-servers";
+export * from "./prisma/queries/projects/loop-pairings";
+export * from "./prisma/queries/projects/loop-relay";
 // Code index cancel marker (pure: shared by the cancel writer and the list)
 export * from "./src/code-index-cancel";
 // Daily brief shared schemas

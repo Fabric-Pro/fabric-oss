@@ -30,6 +30,7 @@ import { useContextPath } from "@saas/organizations/hooks/use-organization-conte
 import { AttachRepositoryPatDialog } from "@saas/projects/components/AttachRepositoryPatDialog";
 import { BitbucketRepoPicker } from "@saas/projects/components/BitbucketRepoPicker";
 import { ChooseRepositoryCredentialDialog } from "@saas/projects/components/ChooseRepositoryCredentialDialog";
+import { ChooseReviewPostingCredentialDialog } from "@saas/projects/components/ChooseReviewPostingCredentialDialog";
 import { ReconnectBitbucketDialog } from "@saas/projects/components/ReconnectBitbucketDialog";
 import {
 	type ExistingSavedToken,
@@ -2203,6 +2204,8 @@ export function IntegrationStatusRow({
 		includedInCodeSearch?: boolean;
 		/** The credential-manager credential the repository runs with. */
 		credentialId?: string | null;
+		/** A separate credential that only posts pull-request reviews. */
+		reviewPostingCredentialId?: string | null;
 	};
 	projectId: string;
 	organizationId: string | null;
@@ -2305,6 +2308,10 @@ export function IntegrationStatusRow({
 		canReconnect && integration.status !== "REPO_UNAVAILABLE";
 	const canEdit = !isLegacy && branchKnown && !isBitbucket;
 	const [credentialDialogOpen, setCredentialDialogOpen] = useState(false);
+	const [postingCredentialOpen, setPostingCredentialOpen] = useState(false);
+	const tReviewPosting = useTranslations(
+		"projects.testCases.reviewPostingCredential",
+	);
 	const [bitbucketDialogOpen, setBitbucketDialogOpen] = useState(false);
 	const credentialOrganizationId = organizationId;
 	const choosesCredential =
@@ -2893,6 +2900,16 @@ export function IntegrationStatusRow({
 									Choose credential
 								</DropdownMenuItem>
 							)}
+							{choosesCredential && !isBitbucket && (
+								<DropdownMenuItem
+									onClick={() =>
+										setPostingCredentialOpen(true)
+									}
+								>
+									<KeyIcon className="mr-2 size-4" />
+									{tReviewPosting("menuItem")}
+								</DropdownMenuItem>
+							)}
 							{rowMenuReconnect && !choosesCredential && (
 								<DropdownMenuItem onClick={onReconnect}>
 									<RefreshCwIcon className="mr-2 size-4" />
@@ -3016,6 +3033,27 @@ export function IntegrationStatusRow({
 							repositoryName: integration.repositoryName,
 							provider: integration.provider,
 							credentialId: integration.credentialId ?? null,
+						}}
+						projectId={projectId}
+						organizationId={credentialOrganizationId}
+						onSaved={() => onAttached?.()}
+					/>
+				)}
+			{postingCredentialOpen &&
+				credentialOrganizationId !== null &&
+				(integration.provider === "GITHUB" ||
+					integration.provider === "GITLAB" ||
+					integration.provider === "AZURE_DEVOPS") && (
+					<ChooseReviewPostingCredentialDialog
+						open
+						onOpenChange={setPostingCredentialOpen}
+						integration={{
+							id: integration.id,
+							repositoryOwner: integration.repositoryOwner,
+							repositoryName: integration.repositoryName,
+							provider: integration.provider,
+							reviewPostingCredentialId:
+								integration.reviewPostingCredentialId ?? null,
 						}}
 						projectId={projectId}
 						organizationId={credentialOrganizationId}

@@ -146,6 +146,19 @@ describe("shared coding run summaries", () => {
 		expect(run.externalUrl).toContain("private.example.com");
 	});
 
+	it("drops a Fabric Loop run's evidence from shared summaries", () => {
+		const summary = stripRemoteCodingRunSummary({
+			provider: "LOOP",
+			status: "RUNNING",
+			loopEvidence: { findings: [{ evidence: "private finding" }] },
+			providerMetadata: {
+				executionRuntime: "fabric-loop",
+				executionTarget: { connectionId: "example-loop" },
+			},
+		});
+		expect(summary.loopEvidence).toBeNull();
+	});
+
 	it("keeps a Fabric Loop run labelled as one, with nothing else of its server", () => {
 		const run = {
 			provider: "LOOP",

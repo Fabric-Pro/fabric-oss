@@ -1146,6 +1146,7 @@ export {
 	getStoriesToSync,
 	listAllFizzyCards,
 	listWorkItemsFromPM,
+	renderAdoStoryFieldsForPush,
 	searchWorkItemsFromPM,
 	syncBulkStoriesToPM,
 	syncStoryToPM,

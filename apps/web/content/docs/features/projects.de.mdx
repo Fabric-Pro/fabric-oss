@@ -464,6 +464,92 @@ Die native Bridge ist optional. Vor der Aktivierung müssen alle aktiven oder pa
 3. **Genehmigte Weave-Pläne delegieren**: Genehmigen Sie unter **Mit Weave planen** einen mit einem Feature verknüpften Plan und klicken Sie auf **Fabric Agents**, um die mehrstufige Ausführung zu übergeben.
 4. **Status überwachen, antworten und Pull Requests öffnen**: Klicken Sie auf das Sitzungs-Badge, um den 4-stufigen Fortschritt (`Worktree & Sitzung` → `Aufgabe implementieren` → `Pull Request` → `Abgeschlossen`) zu verfolgen, bei Rückfragen direkt zu antworten, die Live-Sitzung in der Fabric Agents Desktop-App zu öffnen und zum erstellten GitHub Pull Request zu wechseln.
 
+### Features an den Fabric Loop delegieren
+
+Der **Fabric Loop** läuft auf einem Fabric-Agents-Server. Sie senden ihm ein veröffentlichtes Feature; der Loop plant die Arbeit, setzt sie mit den Agenten aus seinen eigenen Einstellungen um, prüft das Ergebnis und öffnet einen Pull Request. Fabric zeigt den Status des Laufs, fragt nach Ihrer Freigabe des Plans und lässt Sie den Lauf abbrechen. Code, Modellkonten und Git-Zugangsdaten bleiben auf dem Loop-Server.
+
+Ihr Fabric-Administrator schaltet die Funktion für die Installation frei. Ist der Loop der einzige Weg für Coding-Arbeit, bietet **Arbeit starten** den Eintrag **Fabric Loop** und keine Desktop-Option.
+
+Richten Sie den Loop zuerst auf seinem Server ein: `fabric-cli loop setup --repo owner/name` legt seine GitHub-App an, installiert sie im Repository, schützt dessen Branches und genehmigt seine `fabric-loop.yaml`; `fabric-cli loop check` zeigt, was noch fehlt. Siehe [Fabric Loop](https://agents.fabric.pro/docs/go-further/fabric-loop#set-it-up-for-a-github-repository) in der Fabric-Agents-Dokumentation. Einstellungen der Installation und die Endpunkte, die ein Server bei Fabric aufruft, stehen in der [Fabric-Loop-API-Referenz](/docs/api/fabric-loop) (englisch).
+
+#### Einen Fabric-Loop-Server verbinden
+
+Öffnen Sie ein veröffentlichtes Feature und wählen Sie **Arbeit starten → Fabric Loop**:
+
+![Das Menü „Arbeit starten“ eines Features mit „Mit Weave planen“ und „Fabric Loop“.](/images/docs/fabric-loop/fabric-loop-start-work-menu.png)
+
+Öffnen Sie in **Send to Fabric Loop** den Bereich **Connect a Fabric Loop server**. Es gibt zwei Wege zu verbinden.
+
+**Pair with a code** (Standard). Geben Sie einen **Name** für die Serverliste ein und wählen Sie **Who can use it**: **Only me** oder **My organization** für einen Server, an den das ganze Team Arbeit sendet (diese legt eine Administratorin oder ein Administrator der Organisation an). Klicken Sie auf **Get a pairing code**. Fabric zeigt einen Code und den Befehl, der auf dem Loop-Server auszuführen ist:
+
+```bash
+fabric-cli loop pair https://ihre-fabric-adresse ABCD-2345 --server-url https://loop.example.com
+```
+
+Hat der Server keine öffentliche Adresse (hinter NAT, auf einem Laptop oder in einem privaten Netz), führen Sie den Befehl mit `--relay` statt `--server-url` aus:
+
+```bash
+fabric-cli loop pair https://ihre-fabric-adresse ABCD-2345 --relay
+```
+
+Der Server verbindet sich dann selbst mit Fabric und holt Fabrics Anfragen ab; er braucht keinen offenen Port, kein Zertifikat und keinen Tunnel. Da Fabric ihn nicht aufrufen kann, prüft Fabric den Status, den der Server beim Koppeln meldet. In der Liste steht der Server als „Über das Relay (ohne öffentliche Adresse)“. Jede Nachricht ist mit dem Geheimnis der Verbindung signiert, und der Server führt nur Fabric-Loop-Anfragen aus, die das für diese Verbindung erzeugte Token tragen. Lassen Sie den Server laufen: Solange er aus ist, warten Fabrics Anfragen 20 Sekunden, und der Lauf versucht es später erneut. Eine Relay-Verbindung entsteht nur durch Koppeln, nicht von Hand, und hat keine Schaltfläche **Open server**. Ihr Benachrichtigungsgeheimnis ist das beim Koppeln vereinbarte: Um es zu ändern, koppeln Sie den Server erneut. Auf dem Server muss die Server-API eingeschaltet sein (`fabric-cli api enable`), bevor er gekoppelt wird.
+
+`--server-url` ist die Adresse, unter der Fabric den Loop-Server erreicht. Der Server legt ein API-Token nur für den Loop an, sendet es mit dem Code an Fabric und speichert die Benachrichtigungsadresse und das Geheimnis aus Fabrics Antwort selbst; von Hand ist nichts zu kopieren. Der Code gilt einmal und zehn Minuten lang; der Server erscheint in der Liste, sobald er gekoppelt ist, und das Formular wählt ihn aus. Fabric prüft den Server wie beim Verbinden von Hand und verbindet ihn im Namen der Person, die den Code erzeugt hat.
+
+![Das Formular „Pair with a code“: der Name Build server, „Only me“ und ein Kopplungscode mit dem Befehl fabric-cli loop pair und der Schaltfläche „Copy command“.](/images/docs/fabric-loop/fabric-loop-pairing-code.png)
+
+Schlägt das Koppeln fehl, nennt der Befehl den Grund: ein abgelaufener oder vertippter Code (erzeugen Sie einen neuen), ein Server, dessen Loop nicht eingerichtet ist oder keine GitHub-App hat (führen Sie dort `fabric-cli loop setup` aus), oder einer, den Fabric unter seiner Adresse nicht erreicht (nutzen Sie `--relay`). Um einen gekoppelten Server von der Serverseite zu trennen, widerrufen Sie das Token, das er angelegt hat (`fabric-cli api-token revoke`).
+
+**Paste a token**. Legen Sie auf dem Loop-Server ein API-Token mit den Berechtigungen `loop:submit`, `loop:read` und `loop:approve` an und geben Sie **Name**, **Server address**, **API token** (Fabric speichert es verschlüsselt als Zugangsdaten und zeigt es nie wieder an) und **Who can use it** ein. Klicken Sie auf **Check and connect**. Fabric fragt den Server, ob sein Loop eingerichtet ist, und lehnt einen Server ab, der keine Pull Requests über seine GitHub App öffnen kann.
+
+![Das Formular „Connect a Fabric Loop server“ mit Name, Serveradresse, API-Token und Sichtbarkeit für die Organisation.](/images/docs/fabric-loop/fabric-loop-connect-server.png)
+
+Nach dem Verbinden von Hand zeigt Fabric **einmalig** eine Benachrichtigungsadresse und ein Geheimnis. Legen Sie im Datenordner des Loops die Adresse als `notify.json` (`{ "url": "…" }`) ab und das Geheimnis allein in einer Datei `notify-secret` (`chmod 600`). Damit meldet der Loop Änderungen sofort; ohne sie aktualisieren sich Läufe trotzdem alle paar Minuten. Ist das Geheimnis verloren, stellt **New notification secret** ein neues aus.
+
+![Die einmalige Benachrichtigungseinrichtung mit Ereignisadresse und den Schaltflächen „Copy address“, „Copy secret“ und „Done“.](/images/docs/fabric-loop/fabric-loop-notification-setup.png)
+
+**Disconnect from new work** stoppt neue Läufe auf einem Server. Laufende Läufe können noch abschließen oder abgebrochen werden, außer auf einem Server, der über das Relay erreicht wird: Trennen schließt sein Relay, sodass Fabric laufende Läufe dort weder verfolgen noch abbrechen kann (der Loop-Server führt sie weiter aus).
+
+#### Ein Feature senden
+
+Sobald Sie einen Loop-Server wählen, prüft Fabric ihn für dieses Repository: **Ready** oder **Needs attention** mit jedem Problem und dem, was zu tun ist, etwa dass für den Builder weder sein Agent noch dessen Ersatz laufen kann, und wie Sie den Agenten anmelden. Mit **Check** prüfen Sie erneut, nachdem Sie etwas behoben haben. Solange eine dieser Prüfungen für das Repository oder den ganzen Server ein Fehler ist, startet Fabric keinen Lauf; Warnungen halten ihn nie auf. Ein Server mit einer älteren Fabric-Agents-Version kennt diese Prüfung nicht: Fabric sagt das und sendet die Arbeit trotzdem. Direkt nach dem Verbinden erscheint die Prüfung ebenso; kann Fabric sie dann nicht lesen, ist der Server trotzdem verbunden (**Connected; press Check to see readiness**).
+
+Schlägt das Verbinden fehl, sagt Fabric, ob der Loop im Workspace des Tokens aus ist (dort mit `fabric-cli loop on` einschalten) oder auf dem Server gar nicht eingerichtet ist (`fabric-cli loop setup`).
+
+Wählen Sie den Server und prüfen Sie Repository und Umfang. **Approve the plan before the Loop builds it** ist standardmäßig aktiv: Der Lauf wartet nach der Planung auf Ihre Antwort. Ohne diese Option setzt der Loop um, sobald er einen Plan hat. Klicken Sie dann auf **Send to the Fabric Loop**.
+
+![Der Dialog „Send to Fabric Loop“ mit dem Server „Team Loop“, dem Repository acme/app und der Option zur Planfreigabe.](/images/docs/fabric-loop/fabric-loop-send-dialog.png)
+
+Der Loop verwendet Titel, Beschreibung und Akzeptanzkriterien des Features. Fabric prüft sie vor dem Start gegen die Grenzen des Loops.
+
+#### Den Plan freigeben
+
+Sobald der Plan fertig ist, zeigt die Zeile des Features in der Roadmap **Plan to approve**:
+
+![Eine Roadmap-Zeile für das Feature „Add title_case“ mit dem Badge „Plan to approve“.](/images/docs/fabric-loop/fabric-loop-plan-to-approve-badge.png)
+
+Ein Klick auf das Badge öffnet den Lauf. Die Plankarte zeigt die Kriterien, die der Loop erfüllen wird, die Dateien, die er ändern will, und seine Risikoeinschätzung. Wählen Sie:
+
+- **Approve plan**: Der Loop setzt den Plan um.
+- **Ask for changes**: Sie senden eine Notiz; der Loop plant neu und fragt erneut. Die Notiz sehen nur Sie und die Person, die den Lauf gestartet hat.
+- **Reject**: Der Loop beendet diesen Eintrag.
+
+![Der Laufdialog mit dem Plan des Loops: Kriterien, erwartete Dateien, Risiko niedrig und die Schaltflächen „Approve plan“, „Ask for changes“ und „Reject“.](/images/docs/fabric-loop/fabric-loop-plan-approval.png)
+
+Um einen Plan zu beantworten, brauchen Sie die Berechtigung, Agenten auszuführen und das Projekt zu bearbeiten. Eine Antwort, die nicht innerhalb von 15 Minuten zugestellt werden kann, verfällt; Sie können dann erneut antworten.
+
+#### Läufe verfolgen und abbrechen
+
+Das Badge des Laufs wechselt von **Plan to approve** über **Running** und **PR Opened** zu **Completed**. Braucht der Loop eine Person oder erreicht Fabric den Server nicht, zeigt das Badge **Awaiting Review**. Öffnet der Loop den Pull Request, verlinkt der Lauf darauf.
+
+Sobald der Loop die Änderung gebaut hat, zeigt der Lauf ihre Nachweise: **N of M criteria verified** und für jedes Akzeptanzkriterium, ob eine Prüfung es bestätigt hat (**Verified**), es als nicht erfüllt befand (**Not met**) oder ob es bisher nur der Builder behauptet (**Claimed by the builder**), jeweils mit der Begründung. Darunter stehen die gelaufenen Checks (Tests, CI, Scanner), die Befunde der Prüfungen, gruppiert in **Open**, **Fixed after review** und **Advisory**, und welche Modelle die Änderung gebaut und geprüft haben. Es zählen nur Prüfungen, die der Loop angenommen hat: eine, die nicht unabhängig vom Builder war, bestätigt kein Kriterium. Ein Server mit einer älteren Fabric-Agents-Version zeigt keine Nachweise. Bei einem Lauf auf dem privaten Server einer anderen Person sehen Sie nur Status und Pull Request.
+
+![Ein abgeschlossener Fabric-Loop-Lauf: Status „Completed“ auf dem Server „Team Loop“, mit dem Plan, den der Loop umgesetzt hat.](/images/docs/fabric-loop/fabric-loop-run-completed.png)
+
+**Cancel Session** bricht den Eintrag auf dem Loop-Server ab. Der Lauf zeigt **Cancelled** erst, wenn der Loop den Abbruch bestätigt; kann er das nicht, wird der Lauf stattdessen zur Wiederherstellung markiert.
+
+Loop-Läufe nehmen keine Folgeanweisungen an und zeigen keine Agentenunterhaltung. Den eigenen Verlauf des Loops öffnet **Open server**.
+
 ## Best Practices
 
 ### Projektorganisation

@@ -29,6 +29,7 @@ import {
 import { ApplicationFailure, Context } from "@temporalio/activity";
 import { executeMcpTool } from "../orchestrator/execution/execute-mcp-tool";
 import { assertPmMcpTargetOrigin } from "../pm-source";
+import { adoTypeHasAcceptanceCriteria } from "./ado-acceptance-criteria";
 import { refreshAtlassianCloudToken } from "./atlassian-cloud-refresh";
 import { extractCreatedWorkItemRefs as extractExternalInfo } from "./created-item-refs";
 import { resolveExternalPmTarget } from "./external-pm-target";
@@ -74,14 +75,13 @@ import {
 	isPmNotFoundError,
 	MARKDOWN_DESCRIPTION_TOOLS,
 	markdownToSimpleHtml,
+	renderAdoFieldHtml,
 	restoreFizzyTables,
 } from "./story-sync";
 import {
 	type AdoAttachmentTarget,
 	convertEmbeddedHtmlTablesToMarkdown,
 	embedJiraImagesAsAdfMedia,
-	extractAdoImages,
-	extractAdoTables,
 	extractFizzyImages,
 	extractStoryMediaKeysFromContent,
 	type JiraCloudTarget,
@@ -92,15 +92,11 @@ import {
 	resolveIssueSite,
 	resolveJiraCloudTarget,
 	resolveStoryMediaSignedUrls,
-	restoreAdoImages,
-	restoreAdoTables,
 	restoreFizzyImages,
 	restoreFizzyImagesWithEmbeds,
-	rewriteAdoInCellImagesToAttachments,
 	rewriteFizzyInCellImagesHybrid,
 	rewriteStoryMediaSourcesToSignedUrls,
 	stripImagesForJira,
-	uploadAdoImageAttachments,
 } from "./story-sync-media";
 import type { PMToolCapabilities } from "./tool-analyzer";
 
@@ -113,86 +109,6 @@ function stripMarkdownForPlainText(text: string): string {
 		.replace(/\*{2}([^*]+)\*{2}/g, "$1") // **bold** → bold
 		.replace(/^#{1,6}\s+/gm, "") // ### Heading → Heading
 		.replace(/(?<!\*)\*(?!\*)([^*]+)\*(?!\*)/g, "$1"); // *italic* → italic
-}
-
-/**
- * Apply the story-media + table + markdown transforms to a single field
- * destined for an ADO `System.Description` /
- * `Microsoft.VSTS.Common.AcceptanceCriteria` slot.
- *
- * Resolves every `story-media/...` reference to a 7-day signed URL, then —
- * only when the field looks Fabric-authored — converts the full body to
- * HTML so ADO's HTML renderer displays it correctly:
- *
- *   1. Extract `<table>` blocks (cleaned via `cleanTiptapTableHtml`) and
- *      every `<img>` / `![alt](url)` reference into sentinel tokens.
- *   2. Run `markdownToSimpleHtml` to convert headings / lists / emphasis to
- *      HTML.
- *   3. Restore cleaned tables and inline `<img>` tags.
- *
- * Descriptions that round-tripped from ADO (no Tiptap markers, no
- * story-media keys) pass through verbatim, so subsequent push→pull cycles
- * stay hash-stable.
- *
- * Why this pipeline (and not just `convertEmbeddedHtmlTablesToCleanHtml`):
- * the ADO MCP server's `wit_update_work_item` JSON Patch entries do not
- * accept a `format` field, and the create path now sets `format: "Html"`
- * for symmetry. ADO renders `System.Description` as HTML, so any raw
- * markdown around the table (`## heading`, `- bullet`, `**bold**`) would
- * otherwise show as literal text. Converting the entire body to HTML
- * client-side eliminates that gap.
- *
- * Per-key resolution failures are logged but never thrown; the original
- * key stays in the field and the surrounding text still ships.
- */
-async function transformFieldForAdoHtml(
-	field: string,
-	itemId: string,
-	fieldName: "description" | "acceptanceCriteria",
-	adoTarget: AdoAttachmentTarget | null,
-): Promise<string> {
-	if (!field) {
-		return field;
-	}
-	const mediaKeys = extractStoryMediaKeysFromContent(field);
-	const signedUrlMap = await resolveStoryMediaSignedUrls(mediaKeys);
-	const { content: withResolvedMedia, unresolvedKeys } =
-		rewriteStoryMediaSourcesToSignedUrls(field, signedUrlMap);
-	if (unresolvedKeys.length > 0) {
-		logger.warn("[Hierarchy Sync] Some story-media keys did not resolve", {
-			itemId,
-			field: fieldName,
-			unresolvedCount: unresolvedKeys.length,
-			sampleKey: unresolvedKeys[0],
-		});
-	}
-	if (!looksFabricAuthored(withResolvedMedia)) {
-		return withResolvedMedia;
-	}
-	const { withTokens: tableTokens, tables } =
-		extractAdoTables(withResolvedMedia);
-	const { withTokens: imgTokens, images } = extractAdoImages(tableTokens);
-
-	// Upload every image (standalone + in-cell) to ADO as a work-item
-	// attachment so it actually renders. ADO's HTML sanitizer strips
-	// external `<img src>` URLs — only `dev.azure.com/.../_apis/wit/
-	// attachments/...` references survive. Failures per image leave the
-	// original src in place (the surrounding text still ships).
-	const uploadedImages = adoTarget
-		? await uploadAdoImageAttachments(images, adoTarget)
-		: images;
-	const tablesWithUploads = adoTarget
-		? await Promise.all(
-				tables.map((t) =>
-					rewriteAdoInCellImagesToAttachments(t, adoTarget),
-				),
-			)
-		: tables;
-
-	return restoreAdoImages(
-		restoreAdoTables(markdownToSimpleHtml(imgTokens), tablesWithUploads),
-		uploadedImages,
-	);
 }
 
 /**
@@ -842,6 +758,26 @@ export async function syncWorkItemToPM(
 		});
 	}
 
+	// The ADO work item type this push will write to, resolved here (before
+	// the description build) because the ADO branch below needs it to decide
+	// whether the type carries an Acceptance Criteria field. For an update
+	// the type is re-read from the existing work item instead.
+	const legacyType = legacyWorkItemTypeFor(
+		item.kind,
+		ITEM_TYPE_TO_ADO_TYPE[itemType],
+	);
+	const workItemType =
+		process.env.FEATURE_PM_TYPE_MAPPING === "true" && item.kind
+			? resolveWorkItemType(item.kind as StoryKindValue, {
+					mapping: parseWorkItemTypeMapping(
+						additionalContext as
+							| Record<string, unknown>
+							| undefined,
+					),
+					legacyFallback: legacyType,
+				})
+			: legacyType;
+
 	// ADO has separate fields for description and acceptance criteria.
 	// Flat PM tools only have a single description field, so we combine them.
 	// HTML-based tools (Fizzy, Trello, etc.) need HTML; others get plain text.
@@ -878,18 +814,45 @@ export async function syncWorkItemToPM(
 		// HTML renderer (which strips external src URLs) can display them.
 		const adoTarget =
 			await resolveAdoAttachmentTargetForHierarchy(mcpConfig);
-		description = await transformFieldForAdoHtml(
-			sourceDescription,
+		description = await renderAdoFieldHtml(sourceDescription, adoTarget, {
 			itemId,
-			"description",
-			adoTarget,
-		);
-		acceptanceCriteria = await transformFieldForAdoHtml(
+			field: "description",
+		});
+		acceptanceCriteria = await renderAdoFieldHtml(
 			sourceAcceptanceCriteria,
-			itemId,
-			"acceptanceCriteria",
 			adoTarget,
+			{ itemId, field: "acceptanceCriteria" },
 		);
+		// Acceptance criteria get their own ADO field only when the target
+		// work item type actually has one (mirrors `syncStoryToPM`). Sending
+		// the field to a type without it (e.g. an Agile Bug) either fails the
+		// whole patch or — worse — lands where the form never shows it, so
+		// when the type lacks the field (or the lookup cannot confirm it) the
+		// criteria stay inside the description, as for every other tool.
+		if (acceptanceCriteria) {
+			const existingExternalId = item.externalId ?? proposedExternalId;
+			const separateAcceptanceCriteria =
+				await adoTypeHasAcceptanceCriteria({
+					availableTools: capabilities.availableTools,
+					project: containerValue,
+					cacheKey: mcpConfigId,
+					workItemType: existingExternalId ? null : workItemType,
+					workItemId: existingExternalId ?? null,
+					runTool: (toolName, args) =>
+						executeMcpTool({
+							pmTarget: { additionalContext },
+							toolName,
+							args,
+							userId,
+							organizationId,
+							mcpConfigId,
+						}),
+				});
+			if (!separateAcceptanceCriteria) {
+				description = `${description}<p><strong>Acceptance Criteria:</strong></p>${acceptanceCriteria}`;
+				acceptanceCriteria = "";
+			}
+		}
 	} else {
 		const isHtmlTool = HTML_DESCRIPTION_TOOLS.has(
 			capabilities?.detectedType ?? "",
@@ -1233,22 +1196,6 @@ export async function syncWorkItemToPM(
 		}
 	}
 
-	const legacyType = legacyWorkItemTypeFor(
-		item.kind,
-		ITEM_TYPE_TO_ADO_TYPE[itemType],
-	);
-	const workItemType =
-		process.env.FEATURE_PM_TYPE_MAPPING === "true" && item.kind
-			? resolveWorkItemType(item.kind as StoryKindValue, {
-					mapping: parseWorkItemTypeMapping(
-						additionalContext as
-							| Record<string, unknown>
-							| undefined,
-					),
-					legacyFallback: legacyType,
-				})
-			: legacyType;
-
 	logger.info("[Hierarchy Sync] Starting sync", {
 		itemType,
 		itemId,
@@ -1478,21 +1425,22 @@ export async function syncWorkItemToPM(
 
 		// HTML tools (Fizzy/Asana/Monday) re-render pushed content server-side, so a
 		// baseline hashed from what we pushed never matches what the next poll reads
-		// back — flagging every healthy item as content drift. Read back what the
-		// tool actually stored and baseline from THAT. Best-effort: null on any
-		// failure → fall back to hashing the pushed content (today's behavior).
-		const pmCanonicalHash = HTML_DESCRIPTION_TOOLS.has(
-			capabilities.detectedType ?? "",
-		)
-			? await readbackPmCanonicalHash({
-					mcpConfigId,
-					containerId,
-					containerName,
-					externalId,
-					userId,
-					organizationId,
-				})
-			: null;
+		// back — flagging every healthy item as content drift. Azure DevOps does
+		// the same (it reserializes the HTML field on save, inserting spaces
+		// between blocks). Read back what the tool actually stored and baseline
+		// from THAT. Best-effort: null on any failure → fall back to hashing the
+		// pushed content (today's behavior).
+		const pmCanonicalHash =
+			isADO || HTML_DESCRIPTION_TOOLS.has(capabilities.detectedType ?? "")
+				? await readbackPmCanonicalHash({
+						mcpConfigId,
+						containerId,
+						containerName,
+						externalId,
+						userId,
+						organizationId,
+					})
+				: null;
 
 		await stampPmSyncSuccess({
 			itemType,
@@ -1555,7 +1503,7 @@ export async function syncWorkItemToPM(
 			// "Markdown"` per field; the update tool does not. We send Html
 			// here to keep the create and update paths symmetric — the
 			// `description` / `acceptanceCriteria` strings above are clean
-			// HTML when Fabric-authored (see `transformFieldForAdoHtml`) or
+			// HTML when Fabric-authored (see `renderAdoFieldHtml`) or
 			// already-HTML when round-tripped from ADO.
 			const fieldsArray: Array<{
 				name: string;
@@ -1926,19 +1874,20 @@ export async function syncWorkItemToPM(
 			);
 
 			// Same readback as the update path — baseline from what the tool stored
-			// (HTML tools re-render on create too). Best-effort with fallback.
-			const pmCanonicalHash = HTML_DESCRIPTION_TOOLS.has(
-				capabilities.detectedType ?? "",
-			)
-				? await readbackPmCanonicalHash({
-						mcpConfigId,
-						containerId,
-						containerName,
-						externalId: extracted.externalId,
-						userId,
-						organizationId,
-					})
-				: null;
+			// (HTML tools and Azure DevOps re-render on create too). Best-effort
+			// with fallback.
+			const pmCanonicalHash =
+				isADO ||
+				HTML_DESCRIPTION_TOOLS.has(capabilities.detectedType ?? "")
+					? await readbackPmCanonicalHash({
+							mcpConfigId,
+							containerId,
+							containerName,
+							externalId: extracted.externalId,
+							userId,
+							organizationId,
+						})
+					: null;
 
 			await stampPmSyncSuccess({
 				itemType,

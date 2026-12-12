@@ -77,6 +77,8 @@ const REVIEWED: Record<string, string> = {
 		"A person approves a Teams monitor proposal; the monitor itself sets none",
 	"packages/api/modules/projects/procedures/backlog/generate-recommendations.ts":
 		"Roadmap recommendations a person asks for",
+	"packages/api/modules/projects/lib/overview/commands.ts":
+		"Overview refresh a member starts and waits for; a guest's run sets false (Fizzy #2188)",
 	"packages/api/modules/projects/procedures/backlog/start-proposal-draft.ts":
 		"Proposal draft a person asks for",
 	"packages/api/modules/projects/procedures/backlog/start-scope-intake.ts":
@@ -170,6 +172,8 @@ const REVIEWED: Record<string, string> = {
 		"Declares the input field the client interceptor reads; only the work item pre-investigation starter sets it",
 	"packages/temporal/src/workflows/investigate-proposal-workflow.ts":
 		"Declares the input field the client interceptor reads; only the proposal investigation starter sets it",
+	"packages/temporal/src/activities/overview-refresh/index.ts":
+		"Declares the input field the client interceptor reads; only the Overview refresh start sets it (Fizzy #2188)",
 	"packages/temporal/src/workflows/document-generation-child.ts":
 		"Passes its input's flag to its activity",
 	"packages/temporal/src/workflows/correlation-workflow-interceptor.ts":

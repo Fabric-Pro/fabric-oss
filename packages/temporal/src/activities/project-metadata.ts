@@ -28,10 +28,13 @@ import {
 	type AdvisorResultStoreContext,
 	storeAdvisorResult,
 } from "./advisor-result-store";
-import { withHeartbeatTicker } from "./lib/activity-liveness";
+import {
+	activityCancellationSignal,
+	untilActivityCancelled,
+} from "./lib/activity-liveness";
 import {
 	runWithTurnDispatch,
-	startTurnHeartbeat,
+	startToolHeartbeat,
 	type TurnScope,
 } from "./orchestrator/turn-dispatch";
 import { headAtLineBreak } from "./shared/text-head";
@@ -213,9 +216,12 @@ export async function listMeetingTranscriptsActivity(
 	// The Advisor's tool proxy declares a 30-second heartbeat timeout. Without
 	// a heartbeat a slow listing is timed out and retried while the first
 	// attempt is still reading (Fizzy #3590).
-	return await withHeartbeatTicker(() =>
-		listMeetingTranscriptsForTool(input),
-	);
+	const stopHeartbeat = startToolHeartbeat("listMeetingTranscriptsActivity");
+	try {
+		return await listMeetingTranscriptsForTool(input);
+	} finally {
+		stopHeartbeat();
+	}
 }
 
 interface ListMeetingTranscriptsInput {
@@ -243,21 +249,25 @@ async function listMeetingTranscriptsForTool(
 
 	let readSucceeded = false;
 	try {
-		const listing = await listProjectMeetingTranscripts(
-			{
-				projectId: input.projectId,
-				userId: input.userId,
-				organizationId: input.organizationId,
-				filters: readTranscriptFilters({
-					from: input.from,
-					to: input.to,
-					subject: input.subject,
-					limit: input.limit,
-				}),
-			},
-			() => {
-				readSucceeded = true;
-			},
+		// The heartbeat delivers a Stop, but the read takes no signal: stop
+		// waiting on it rather than holding the turn until the read returns.
+		const listing = await untilActivityCancelled(
+			listProjectMeetingTranscripts(
+				{
+					projectId: input.projectId,
+					userId: input.userId,
+					organizationId: input.organizationId,
+					filters: readTranscriptFilters({
+						from: input.from,
+						to: input.to,
+						subject: input.subject,
+						limit: input.limit,
+					}),
+				},
+				() => {
+					readSucceeded = true;
+				},
+			),
 		);
 		log.info("[MeetingTranscripts] Listed transcripts", {
 			projectId: input.projectId,
@@ -276,6 +286,11 @@ async function listMeetingTranscriptsForTool(
 		}
 		return listing;
 	} catch (error) {
+		// A stopped turn ends the activity as cancelled; it is not a failed
+		// listing.
+		if (activityCancellationSignal()?.aborted) {
+			throw error;
+		}
 		log.error("[MeetingTranscripts] Failed to list transcripts", {
 			error: String(error),
 			projectId: input.projectId,
@@ -336,7 +351,10 @@ export async function retrieveProjectContextsActivity(
 	},
 ): Promise<{ context: string; chunkCount: number }> {
 	const turnScope = options?.turnScope;
-	const stopHeartbeat = startTurnHeartbeat(turnScope);
+	const stopHeartbeat = startToolHeartbeat(
+		"retrieveProjectContextsActivity",
+		turnScope,
+	);
 	let readSucceeded = true;
 	try {
 		const result = await runWithTurnDispatch(turnScope, () =>

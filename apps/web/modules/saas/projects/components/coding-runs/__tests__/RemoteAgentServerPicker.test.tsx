@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	generateServerSecret,
 	getLoopbackHostMismatchUrl,
+	LOOP_RELAY_ORIGIN,
 	RemoteAgentServerPicker,
 	resolvePersonalLoopbackUrl,
 } from "../RemoteAgentServerPicker";
@@ -14,6 +15,7 @@ const f = vi.hoisted(() => ({
 	connect: vi.fn(),
 	disconnect: vi.fn(),
 	rotate: vi.fn(),
+	createPairing: vi.fn(),
 }));
 
 vi.mock("@shared/lib/orpc-client", () => ({
@@ -23,6 +25,7 @@ vi.mock("@shared/lib/orpc-client", () => ({
 				connect: f.connect,
 				disconnect: f.disconnect,
 				rotateNotifySecret: f.rotate,
+				createPairing: f.createPairing,
 			},
 		},
 	},
@@ -281,6 +284,123 @@ describe("Fabric Loop servers", () => {
 		expect(screen.queryByLabelText(/execution service secret/i)).toBeNull();
 	});
 
+	it("pairs by a code by default: shows the code and the command, never asking for a token", async () => {
+		f.createPairing.mockResolvedValue({
+			code: "ABCD-2345",
+			expiresAt: new Date(Date.now() + 600_000).toISOString(),
+			portal: "https://app.example.com",
+			command:
+				"fabric-cli loop pair https://app.example.com ABCD-2345 --server-url https://<this server>",
+		});
+		renderPicker({ bridgeEnabled: false, loopEnabled: true });
+		expect(screen.queryByLabelText("API token")).toBeNull();
+		expect(screen.queryByLabelText("Server address")).toBeNull();
+		const get = screen.getByRole("button", { name: /get a pairing code/i });
+		expect((get as HTMLButtonElement).disabled).toBe(true);
+		fireEvent.change(screen.getByLabelText("Name"), {
+			target: { value: "Build server" },
+		});
+		fireEvent.click(get);
+		await screen.findByText("ABCD-2345");
+		expect(f.createPairing).toHaveBeenCalledWith({
+			projectId: "example-project",
+			organizationId: "example-org",
+			name: "Build server",
+			scope: "PRIVATE",
+		});
+		expect(
+			screen.getByText(
+				"fabric-cli loop pair https://app.example.com ABCD-2345 --server-url https://<this server>",
+			),
+		).toBeTruthy();
+		expect(
+			screen.getByRole("button", { name: /new pairing code/i }),
+		).toBeTruthy();
+	});
+
+	it("chooses the paired server once it appears, and puts the spent code away", async () => {
+		f.createPairing.mockResolvedValue({
+			code: "ABCD-2345",
+			expiresAt: new Date(Date.now() + 600_000).toISOString(),
+			portal: "https://app.example.com",
+			command:
+				"fabric-cli loop pair https://app.example.com ABCD-2345 --server-url https://<this server>",
+		});
+		const onChange = vi.fn();
+		const client = new QueryClient({
+			defaultOptions: { mutations: { retry: false } },
+		});
+		const existing = {
+			id: "existing-loop",
+			name: "Old server",
+			scope: "PRIVATE" as const,
+			url: "https://old.example.com",
+			ownedByCaller: true,
+			kind: "FABRIC_LOOP" as const,
+		};
+		const picker = (
+			servers: Parameters<typeof RemoteAgentServerPicker>[0]["servers"],
+		) => (
+			<QueryClientProvider client={client}>
+				<RemoteAgentServerPicker
+					projectId="example-project"
+					organizationId="example-org"
+					servers={servers}
+					canShare={true}
+					value=""
+					onChange={onChange}
+					bridgeEnabled={false}
+					loopEnabled={true}
+				/>
+			</QueryClientProvider>
+		);
+		const view = render(picker([existing]));
+		fireEvent.click(screen.getByText("Connect a Fabric Loop server"));
+		fireEvent.change(screen.getByLabelText("Name"), {
+			target: { value: "Build server" },
+		});
+		fireEvent.click(
+			screen.getByRole("button", { name: /get a pairing code/i }),
+		);
+		await screen.findByText("ABCD-2345");
+		view.rerender(picker([existing]));
+		expect(onChange).not.toHaveBeenCalled();
+		// a teammate's server of another name is not the paired one
+		const teammates = { ...existing, id: "team-loop", name: "Team Loop" };
+		view.rerender(picker([existing, teammates]));
+		expect(onChange).not.toHaveBeenCalled();
+		expect(screen.getByText("ABCD-2345")).toBeTruthy();
+		view.rerender(
+			picker([
+				existing,
+				teammates,
+				{ ...existing, id: "paired-loop", name: "Build server" },
+			]),
+		);
+		await waitFor(() =>
+			expect(onChange).toHaveBeenCalledWith("paired-loop"),
+		);
+		expect(screen.queryByText("ABCD-2345")).toBeNull();
+	});
+
+	it("says why a pairing code could not be made", async () => {
+		f.createPairing.mockRejectedValue(
+			new Error(
+				"An organization administrator must connect a team server.",
+			),
+		);
+		renderPicker({ bridgeEnabled: false, loopEnabled: true });
+		fireEvent.change(screen.getByLabelText("Name"), {
+			target: { value: "Build server" },
+		});
+		fireEvent.click(
+			screen.getByRole("button", { name: /get a pairing code/i }),
+		);
+		expect(await screen.findByRole("alert")).toHaveTextContent(
+			"An organization administrator must connect a team server.",
+		);
+	});
+
 	it("connects a Loop server with its token and shows the notification setup once", async () => {
 		const onChange = vi.fn();
 		f.connect.mockResolvedValue({
@@ -292,6 +412,7 @@ describe("Fabric Loop servers", () => {
 			},
 		});
 		renderPicker({ bridgeEnabled: false, loopEnabled: true, onChange });
+		fireEvent.click(screen.getByRole("radio", { name: /paste a token/i }));
 		fireEvent.change(screen.getByLabelText("Name"), {
 			target: { value: "Build server" },
 		});
@@ -327,6 +448,72 @@ describe("Fabric Loop servers", () => {
 			),
 		).toBeTruthy();
 		expect(screen.queryByText("example-notify-secret")).toBeNull();
+	});
+
+	it("keeps the notification setup visible after the new server folds the connect form", async () => {
+		// Live test: the form starts open only while no server exists, so the
+		// server it adds folded it, hiding the secret that is shown only once.
+		f.connect.mockResolvedValue({
+			id: "example-loop",
+			notify: {
+				url: "https://app.example.com/api/loop/events/example-loop",
+				secret: "example-notify-secret",
+				files: { config: "notify.json", secret: "notify-secret" },
+			},
+		});
+		const client = new QueryClient({
+			defaultOptions: { mutations: { retry: false } },
+		});
+		const picker = (
+			servers: Parameters<typeof RemoteAgentServerPicker>[0]["servers"],
+		) => (
+			<QueryClientProvider client={client}>
+				<RemoteAgentServerPicker
+					projectId="example-project"
+					organizationId="example-org"
+					servers={servers}
+					canShare={true}
+					value=""
+					onChange={vi.fn()}
+					bridgeEnabled={false}
+					loopEnabled={true}
+				/>
+			</QueryClientProvider>
+		);
+		const view = render(picker([]));
+		fireEvent.click(screen.getByRole("radio", { name: /paste a token/i }));
+		fireEvent.change(screen.getByLabelText("Name"), {
+			target: { value: "Build server" },
+		});
+		fireEvent.change(screen.getByLabelText("Server address"), {
+			target: { value: "https://loop.example.com" },
+		});
+		fireEvent.change(screen.getByLabelText("API token"), {
+			target: { value: `fab_${"a".repeat(40)}` },
+		});
+		fireEvent.click(
+			screen.getByRole("button", { name: /check and connect/i }),
+		);
+		await screen.findByText(
+			"https://app.example.com/api/loop/events/example-loop",
+		);
+		view.rerender(
+			picker([
+				{
+					id: "example-loop",
+					name: "Build server",
+					scope: "PRIVATE",
+					url: "https://loop.example.com",
+					ownedByCaller: true,
+					kind: "FABRIC_LOOP",
+				},
+			]),
+		);
+		const address = screen.getByText(
+			"https://app.example.com/api/loop/events/example-loop",
+		);
+		const folding = address.closest("details");
+		expect(folding === null || folding.open).toBe(true);
 	});
 
 	it("offers a new notification secret for the owner's Loop server", async () => {
@@ -366,4 +553,40 @@ describe("Fabric Loop servers", () => {
 			await screen.findByText(/Let the Loop server tell Fabric/),
 		).toBeTruthy();
 	});
+});
+
+it("shows a server without a public address as through the relay, and offers no address to open", () => {
+	renderPicker({
+		loopEnabled: true,
+		bridgeEnabled: false,
+		value: "relay-loop",
+		servers: [
+			{
+				id: "relay-loop",
+				name: "Laptop",
+				scope: "PRIVATE",
+				url: LOOP_RELAY_ORIGIN,
+				ownedByCaller: true,
+				kind: "FABRIC_LOOP",
+			},
+		],
+	});
+	expect(
+		screen.getByText(messages.projects.remoteAgents.throughRelay),
+	).toBeTruthy();
+	expect(screen.queryByText(LOOP_RELAY_ORIGIN)).toBeNull();
+	expect(
+		screen.queryByText(messages.projects.remoteAgents.openServer),
+	).toBeNull();
+	// (its secret is the one it paired with, and disconnecting closes its
+	// relay: Gemini 4 Neon review, phase 3 round 2)
+	expect(screen.queryByText("New notification secret")).toBeNull();
+	expect(
+		screen
+			.getByText(messages.projects.remoteAgents.disconnect)
+			.closest("button")
+			?.getAttribute("title"),
+	).toMatch(/closes the relay/);
+	// (the same address @repo/database keeps relay connections under)
+	expect(LOOP_RELAY_ORIGIN).toBe("https://loop-relay.invalid");
 });

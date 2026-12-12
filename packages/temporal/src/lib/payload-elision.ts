@@ -22,6 +22,10 @@ export const ELISION_MARKER = "\n[truncated to fit payload budget]";
 
 export interface SlimmableWorkItem {
 	description?: string | null;
+	/** Separate acceptance-criteria body (Azure DevOps); elided in lockstep
+	 *  with `description` so a slimmed listing never carries a full second
+	 *  body past the budget passes untouched. */
+	acceptanceCriteria?: string | null;
 	/** Raw provider payload — re-fetchable per item via the get tool, so it is
 	 *  the LAST thing dropped (after every description rung fails to fit). */
 	raw?: unknown;
@@ -91,7 +95,9 @@ export function slimWorkItemSummaries<T extends SlimmableWorkItem>(
 	const countElided = (before: Array<T>, after: Array<T>): number =>
 		before.filter(
 			(item, i) =>
-				(item.description ?? null) !== (after[i].description ?? null),
+				(item.description ?? null) !== (after[i].description ?? null) ||
+				(item.acceptanceCriteria ?? null) !==
+					(after[i].acceptanceCriteria ?? null),
 		).length;
 
 	let last: { items: T[]; bytes: number } = {
@@ -105,6 +111,9 @@ export function slimWorkItemSummaries<T extends SlimmableWorkItem>(
 			description: item.description
 				? truncateDescription(item.description, cap)
 				: item.description,
+			acceptanceCriteria: item.acceptanceCriteria
+				? truncateDescription(item.acceptanceCriteria, cap)
+				: item.acceptanceCriteria,
 		}));
 		const bytes = measureSerializedBytes(next);
 		if (bytes <= budgetBytes) {
@@ -129,6 +138,9 @@ export function slimWorkItemSummaries<T extends SlimmableWorkItem>(
 		description: item.description
 			? ELISION_MARKER.trimStart()
 			: item.description,
+		acceptanceCriteria: item.acceptanceCriteria
+			? ELISION_MARKER.trimStart()
+			: item.acceptanceCriteria,
 		raw: undefined,
 	}));
 	const strippedBytes = measureSerializedBytes(stripped);

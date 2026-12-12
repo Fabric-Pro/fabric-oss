@@ -337,6 +337,10 @@ export {
 	// Collaboration enums
 	ProjectMemberRole,
 	ProjectStatus,
+	// Automatic pull-request review: the Azure DevOps thread status and what
+	// became of each webhook delivery.
+	PrReviewThreadStatus,
+	PrReviewWebhookOutcome,
 	// Publishing Suite 1B — post-type enum (topic.suggestedPostTypes); re-exported
 	// so @repo/temporal activities/tests can branch on / assert it without a
 	// deep-import into the generated client.

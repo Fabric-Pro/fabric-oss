@@ -79,6 +79,7 @@ export function stripRemoteCodingRunSummary<T extends object>(run: T): T {
 			externalStatus: null,
 			workingDirectory: null,
 			events: [],
+			...("loopEvidence" in record ? { loopEvidence: null } : {}),
 			providerMetadata: {
 				executionRuntime: loop ? "fabric-loop" : "fabric-agent-server",
 			},

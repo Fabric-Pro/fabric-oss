@@ -96,6 +96,10 @@ export const updateProjectQaSettingsProcedure = tenantProtectedProcedure
 			// Automatic review on every pull request. Off unless a project opts in
 			// — see the column's own comment.
 			prReviewAutoReviewEnabled: z.boolean().optional(),
+			// Whether the review thread on an Azure DevOps pull request is
+			// posted Active (counts towards a "resolve all comments" policy) or
+			// Closed (blocks nothing, the default). Other hosts ignore it.
+			prReviewAzureThreadStatus: z.enum(["ACTIVE", "CLOSED"]).optional(),
 			// Bounded like the other free-text policy fields. A rule set nobody
 			// can read is a rule set nobody maintains.
 			architectureRules: z.string().max(20000).nullable().optional(),

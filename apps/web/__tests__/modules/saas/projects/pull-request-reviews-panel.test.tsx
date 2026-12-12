@@ -251,6 +251,35 @@ describe("PullRequestReviewsPanel", () => {
 		expect(screen.getByText(/3 files/)).toBeVisible();
 	});
 
+	it("writes an Azure DevOps pull request as !number, not #number", () => {
+		state.sources = [{ ...githubSource, provider: "AZURE_DEVOPS" }];
+		state.reviews = [
+			{
+				id: "rev-3",
+				provider: "AZURE_DEVOPS",
+				repoOwner: "example-org",
+				repoName: "Example.Repo",
+				prNumber: 704,
+				title: "Add retry",
+				authorLabel: null,
+				headSha: "b".repeat(40),
+				prUrl: null,
+				changedFiles: 2,
+				diffTruncated: false,
+				status: "READ",
+				failureText: null,
+				createdAt: new Date().toISOString(),
+			},
+		];
+
+		render(<PullRequestReviewsPanel projectId="proj-1" canEdit={false} />);
+
+		expect(
+			screen.getByText(/example-org\/Example\.Repo !704/),
+		).toBeVisible();
+		expect(screen.queryByText(/#704/)).toBeNull();
+	});
+
 	it("marks a truncated read so a partial diff does not read as a whole one", () => {
 		state.sources = [githubSource];
 		state.reviews = [

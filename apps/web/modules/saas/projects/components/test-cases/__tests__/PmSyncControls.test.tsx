@@ -184,6 +184,7 @@ describe("PmSyncControls Unlink & re-create", () => {
 			projectId: "p1",
 			testCaseId: "tc1",
 			organizationId: "org-1",
+			pushAnyway: false,
 		});
 	});
 
@@ -194,6 +195,22 @@ describe("PmSyncControls Unlink & re-create", () => {
 			screen.queryByRole("button", { name: "sync.unlinkRecreate" }),
 		).toBeNull();
 		expect(screen.getByRole("button", { name: "sync.retry" })).toBeTruthy();
+	});
+
+	it("a CONFLICT retry pushes anyway (stale-baseline heal)", () => {
+		renderControls(
+			"CONFLICT",
+			"Changed in the PM tool since the last sync",
+		);
+
+		fireEvent.click(screen.getByRole("button", { name: "sync.retry" }));
+
+		expect(h.mutate.retry).toHaveBeenCalledWith({
+			projectId: "p1",
+			testCaseId: "tc1",
+			organizationId: "org-1",
+			pushAnyway: true,
+		});
 	});
 
 	it("is disabled when the connected tool cannot take test cases", () => {

@@ -285,6 +285,7 @@ model User {
   pullRequestReviewsRequested         PullRequestReview[]               @relation("PullRequestReviewRequestedBy")
   pullRequestReviewFindings           PullRequestReviewFinding[]
   prReviewJudgements                  PrReviewJudgement[]
+  prReviewWebhookDeliveries           ProjectPrReviewWebhookDelivery[]
   qaSignOffsGiven                     QaSignOff[]                       @relation("QaSignOffSignedBy")
   environments                        ProjectEnvironment[]
   projectQaWebhooks                   ProjectQaWebhook[]
@@ -1061,6 +1062,7 @@ model Organization {
   pullRequestReviews                      PullRequestReview[]
   pullRequestReviewFindings               PullRequestReviewFinding[]
   prReviewJudgements                      PrReviewJudgement[]
+  prReviewWebhookDeliveries               ProjectPrReviewWebhookDelivery[]
   environments                            ProjectEnvironment[]
   projectQaWebhooks                       ProjectQaWebhook[]
   publishingSuggestionCycles              PublishingSuggestionCycle[]
@@ -2761,6 +2763,7 @@ model Project {
   pullRequestReviews          PullRequestReview[]
   pullRequestReviewFindings   PullRequestReviewFinding[]
   prReviewJudgements          PrReviewJudgement[]
+  prReviewWebhookDeliveries   ProjectPrReviewWebhookDelivery[]
   environments                ProjectEnvironment[]
   qaWebhook                   ProjectQaWebhook?
   qaAnalysisVersions          QaAnalysisVersion[]
@@ -2934,6 +2937,8 @@ model Project {
   deletedMeetingArchives     DeletedMeetingArchive[]
 
   remoteAgentServers ProjectRemoteAgentServer[]
+  loopPairings       ProjectLoopPairing[]
+  loopRelayRequests  ProjectLoopRelayRequest[]
   implementationCandidates StoryImplementationCandidate[]
 
   reportInstances         TemplateInstance[]
@@ -14294,6 +14299,23 @@ enum QaEvidencePolicy {
   NONE
 }
 
+/// The status an automatic review thread is posted with on Azure DevOps.
+enum PrReviewThreadStatus {
+  ACTIVE
+  CLOSED
+}
+
+/// What became of one pull-request webhook delivery.
+enum PrReviewWebhookOutcome {
+  /// Accepted; the review is running in the background.
+  QUEUED
+  REVIEWED
+  SKIPPED
+  FAILED
+  /// Refused before anything was read: no secret, or a wrong or expired one.
+  REJECTED
+}
+
 /// The kind of deployment target an environment points at. Drives the label and
 /// keeps "which of these is production" answerable without parsing the URL.
 enum ProjectEnvironmentType {
@@ -14396,6 +14418,13 @@ model ProjectQaSettings {
 
   prReviewQaLensEnabled           Boolean @default(true)
   prReviewArchitectureLensEnabled Boolean @default(true)
+
+  /// How the automatic review's thread is posted on an Azure DevOps pull
+  /// request. CLOSED (the default) blocks nothing. ACTIVE counts towards a
+  /// branch policy that requires resolved comments, so a team can make the
+  /// review something somebody has to read before completing. GitHub and
+  /// GitLab have no thread status and ignore it.
+  prReviewAzureThreadStatus PrReviewThreadStatus @default(CLOSED)
 
   /// Imports this project's architecture forbids, one rule per line:
   /// `src/ui/** -> src/db/** : the UI must not reach the database directly`.
@@ -14548,9 +14577,19 @@ model PullRequestReview {
   /// and the thread fills with duplicates — which is the failure the marker was
   /// meant to prevent. An id we wrote down cannot fall off anything.
   postedCommentId BigInt?
+  /// The status the Azure DevOps thread was posted with, so a later push
+  /// re-activates only a thread that was posted active. Null on other hosts.
+  postedThreadStatus PrReviewThreadStatus?
 
   qaAnalysedAt    DateTime?
   qaAnalysisModel String?
+  /// When the automatic review last TRIED the QA lens on this head commit,
+  /// whether it analysed or came back unavailable (no AI provider, a model
+  /// error). Lets a redelivery for the same commit tell "never tried" from
+  /// "tried and failed", so a vote after a model outage does not bill the QA
+  /// lens again. The next commit is a new row and tries again. Manual runs do
+  /// not read or write it.
+  qaAttemptedAt   DateTime?
 
   /// When the ARCHITECTURE lens last ran. No model column beside it, unlike the
   /// QA pair above, because that lens computes its findings from Atlas's import
@@ -14962,6 +15001,49 @@ model ProjectQaWebhookDelivery {
   @@unique([webhookId, provider, bodyDigest])
   @@index([webhookId, receivedAt])
   @@map("project_qa_webhook_delivery")
+}
+
+/// One pull-request webhook delivery and what Fabric did with it, so a project
+/// can see why a pull request got no review without reading server logs.
+///
+/// Separate from `ProjectQaWebhookDelivery`, which is a dedup ledger for the
+/// CI-results webhook and keeps no outcome. Only the newest 200 rows per project
+/// are kept. `detail` is a short, sanitized reason; never a token or a body.
+model ProjectPrReviewWebhookDelivery {
+  id        String @id @default(cuid())
+  projectId String
+
+  /// GITHUB | AZURE_DEVOPS
+  provider   String
+  /// The sender's event name: `pull_request`, `git.pullrequest.updated`, ...
+  eventType  String
+  /// The sender's own delivery or notification id, when it sends one.
+  deliveryId String?
+  repoLabel  String?
+  prNumber   Int?
+  headSha    String?
+
+  outcome    PrReviewWebhookOutcome
+  reason     String
+  detail     String?                @db.VarChar(500)
+  reviewId   String?
+  httpStatus Int
+
+  // Tenant isolation (copied from parent Project)
+  userId         String?
+  organizationId String?
+
+  receivedAt  DateTime  @default(now())
+  completedAt DateTime?
+
+  project      Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user         User?         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, receivedAt])
+  @@index([userId])
+  @@index([organizationId])
+  @@map("project_pr_review_webhook_delivery")
 }
 
 /// What kind of change a `TestCaseActivity` row records. Result runs are NOT
@@ -17206,11 +17288,68 @@ model ProjectRemoteAgentServer {
   createdAt             DateTime              @default(now())
   updatedAt             DateTime              @updatedAt
   project               Project               @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  relayRequests         ProjectLoopRelayRequest[]
+  /// A relay server's latest poll (its own clock, signed): each later one is taken once, so a copy of one collects nothing
+  loopRelayPolledAt     DateTime?
 
   @@index([projectId, isActive])
   @@index([userId])
   @@index([credentialId])
   @@map("project_remote_agent_server")
+}
+
+/// A one-use code that pairs a Fabric Loop server with a project: shown once
+/// in the portal, and sent back by the server with its address and a token it
+/// made (`fabric-cli loop pair`). Only the code's hash is kept. Consuming it
+/// creates the `ProjectRemoteAgentServer` (`connectionId`) as `userId` did.
+model ProjectLoopPairing {
+  id           String    @id @default(cuid())
+  projectId    String
+  /// Who made the code: the connection is created as theirs.
+  userId       String
+  /// The connection's name.
+  name         String
+  scope        String    @default("PRIVATE")
+  /// sha256 of the normalized code (`ABCD-2345`), hex.
+  codeHash     String    @unique
+  expiresAt    DateTime
+  consumedAt   DateTime?
+  connectionId String?
+  createdAt    DateTime  @default(now())
+  project      Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, createdAt])
+  @@index([userId])
+  @@map("project_loop_pairing")
+}
+
+/// A request Fabric makes of a Fabric Loop server that has no public address:
+/// it waits here until the server collects it over its outbound connection
+/// (a signed long poll), and its answer until Fabric reads it. Both are
+/// encrypted, and a row lives for a minute at most.
+model ProjectLoopRelayRequest {
+  id           String                   @id @default(cuid())
+  connectionId String
+  /// Copied from the connection, for the same row level security.
+  projectId    String
+  userId       String
+  scope        String                   @default("PRIVATE")
+  /// Method, path, headers (the token among them) and body, encrypted.
+  request      String
+  status       Int?
+  /// The server's answer body, encrypted.
+  response     String?
+  createdAt    DateTime                 @default(now())
+  expiresAt    DateTime
+  claimedAt    DateTime?
+  respondedAt  DateTime?
+  project      Project                  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  connection   ProjectRemoteAgentServer @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@index([connectionId, claimedAt, createdAt])
+  @@index([expiresAt])
+  @@index([userId])
+  @@map("project_loop_relay_request")
 }
 
 model WorkflowIntegration {
@@ -22308,6 +22447,10 @@ model CodingRun {
   provider          CodingRunProvider @default(BACKGROUND_AGENTS)
   providerSessionId String? // External session ID from the provider
   providerMetadata  Json?
+  /// A Fabric Loop run's evidence (criteria verified, checks, findings), as the
+  /// server's item read gave it: bounded (48 KB) and redacted by the server,
+  /// written only by the run's workflow, never in Roadmap or list reads.
+  loopEvidence      Json?
   externalUrl       String?
   externalStatus    String?
 
@@ -23491,6 +23634,12 @@ model ProjectRepositoryIntegration {
   // or revoked credential is refused until another one is chosen, never
   // replaced by the stored tokens.
   credentialId String?
+
+  // An optional credential-manager credential that only POSTS the automatic
+  // pull-request review, so the credential above can stay read-only. No
+  // foreign key, like `credentialId`: when it is set but can no longer be
+  // used, posting fails rather than falling back to the read credential.
+  reviewPostingCredentialId String?
 
   // Status & health
   status          RepositoryIntegrationStatus @default(ACTIVE)

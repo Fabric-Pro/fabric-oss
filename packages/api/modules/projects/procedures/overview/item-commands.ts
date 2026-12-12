@@ -52,6 +52,16 @@ const itemLabelSchema = z.string().max(INPUT_BOUNDS.description);
 
 const projectIdSchema = z.string().min(1);
 
+/**
+ * The revision the item was read at. Sent, the write is refused with a
+ * CONFLICT (`OVERVIEW_ITEM_CHANGED`) when someone changed the item since;
+ * omitted for an entry that has no item yet.
+ */
+const expectedRevisionSchema = z.number().int().min(1).optional();
+
+const STALE_WRITE_NOTE =
+	" Send the revision the item was read at as expectedRevision to refuse the change with a conflict when someone changed the item since.";
+
 function overviewItemProcedure() {
 	return tenantProtectedProcedure
 		.use(requireOverviewRefreshEnabled())
@@ -116,7 +126,7 @@ export const editOverviewItemTextProcedure = overviewItemProcedure()
 			projectId: projectIdSchema,
 			item: itemRefSchema,
 			label: itemLabelSchema,
-			expectedRevision: z.number().int().min(1).optional(),
+			expectedRevision: expectedRevisionSchema,
 		}),
 	)
 	.output(overviewItemCommandOutputSchema)
@@ -135,14 +145,14 @@ export const classifyOverviewItemProcedure = overviewItemProcedure()
 		path: "/projects/{projectId}/overview/items/classification",
 		tags: ["Projects", "Overview"],
 		summary: "Classify an Overview item",
-		description:
-			"Mark an item As Is, To Be, or Not classified. Marking it As Is is the person's confirmation that it is current.",
+		description: `Mark an item As Is, To Be, or Not classified. Marking it As Is is the person's confirmation that it is current.${STALE_WRITE_NOTE}`,
 	})
 	.input(
 		z.object({
 			projectId: projectIdSchema,
 			item: itemRefSchema,
 			classification: z.enum(OVERVIEW_CLASSIFICATIONS),
+			expectedRevision: expectedRevisionSchema,
 		}),
 	)
 	.output(overviewItemCommandOutputSchema)
@@ -151,6 +161,7 @@ export const classifyOverviewItemProcedure = overviewItemProcedure()
 			action: "classify",
 			item: input.item,
 			classification: input.classification,
+			expectedRevision: input.expectedRevision,
 		}),
 	);
 
@@ -160,13 +171,14 @@ export const setOverviewGoalHorizonProcedure = overviewItemProcedure()
 		path: "/projects/{projectId}/overview/items/horizon",
 		tags: ["Projects", "Overview"],
 		summary: "Set a goal's horizon",
-		description: "Set the horizon of a goal. Goals only.",
+		description: `Set the horizon of a goal. Goals only.${STALE_WRITE_NOTE}`,
 	})
 	.input(
 		z.object({
 			projectId: projectIdSchema,
 			item: itemRefSchema,
 			horizon: z.enum(OVERVIEW_GOAL_HORIZONS),
+			expectedRevision: expectedRevisionSchema,
 		}),
 	)
 	.output(overviewItemCommandOutputSchema)
@@ -175,6 +187,7 @@ export const setOverviewGoalHorizonProcedure = overviewItemProcedure()
 			action: "setHorizon",
 			item: input.item,
 			horizon: input.horizon,
+			expectedRevision: input.expectedRevision,
 		}),
 	);
 
@@ -184,11 +197,20 @@ export const removeOverviewItemProcedure = overviewItemProcedure()
 		path: "/projects/{projectId}/overview/items",
 		tags: ["Projects", "Overview"],
 		summary: "Remove an Overview item",
-		description:
-			"Remove an item by hand. Its undecided recommendations become outdated; removing nothing else.",
+		description: `Remove an item by hand. Its undecided recommendations become outdated; removing nothing else.${STALE_WRITE_NOTE}`,
 	})
-	.input(z.object({ projectId: projectIdSchema, item: itemRefSchema }))
+	.input(
+		z.object({
+			projectId: projectIdSchema,
+			item: itemRefSchema,
+			expectedRevision: expectedRevisionSchema,
+		}),
+	)
 	.output(overviewItemCommandOutputSchema)
 	.handler(async ({ input, context }) =>
-		run(input, context, { action: "remove", item: input.item }),
+		run(input, context, {
+			action: "remove",
+			item: input.item,
+			expectedRevision: input.expectedRevision,
+		}),
 	);

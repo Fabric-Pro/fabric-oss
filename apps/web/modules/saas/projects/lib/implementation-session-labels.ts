@@ -493,6 +493,8 @@ export function getExecutionProviderDescription(
 	switch (provider) {
 		case "KANBAN_LOCAL":
 			return "Runs in your local repository through Fabric Agents Desktop or your Personal Fabric Agents Remote Server using your subscription tokens.";
+		case "LOOP":
+			return "The Fabric Loop plans, builds, checks and reviews the feature on its own server, then opens a pull request.";
 		default:
 			return "Runs in an isolated git worktree on Fabric Agents with live desktop & Web UI session tracking.";
 	}

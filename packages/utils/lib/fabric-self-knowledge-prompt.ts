@@ -32,6 +32,24 @@ export const FABRIC_SELF_KNOWLEDGE_INTAKE_AGENT_KEY =
 	"orchestrator_fabric_intake_rule";
 
 /**
+ * Agents only a platform admin may bind: no organization (ORG, with or without
+ * a project) and no personal (USER) binding may target them.
+ *
+ * Both prompts describe the product, so they are the same for every tenant and
+ * tuned only at SYSTEM scope. The bind procedures refuse every other tier, and
+ * the Prompt Library reads the same set so it never offers one.
+ */
+export const PLATFORM_MANAGED_PROMPT_AGENT_KEYS: ReadonlySet<string> = new Set([
+	FABRIC_SELF_KNOWLEDGE_PROMPT_AGENT_KEY,
+	FABRIC_SELF_KNOWLEDGE_INTAKE_AGENT_KEY,
+]);
+
+/** Whether only a SYSTEM binding may target this agent. */
+export function isPlatformManagedPromptAgent(targetKey: string): boolean {
+	return PLATFORM_MANAGED_PROMPT_AGENT_KEYS.has(targetKey);
+}
+
+/**
  * What the assistant knows about Fabric and how it answers questions about it.
  * The overview restates the public docs' introduction and getting-started
  * pages and nothing else; anything beyond it comes from `fabric_search_docs`.

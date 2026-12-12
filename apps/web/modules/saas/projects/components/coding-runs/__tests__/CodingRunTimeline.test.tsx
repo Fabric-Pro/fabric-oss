@@ -74,6 +74,42 @@ beforeEach(() => {
 });
 
 describe("CodingRunTimeline", () => {
+	it("shows no evidence for a Loop run on another member's private server", async () => {
+		const base = await mockGetCodingRun();
+		const evidence = {
+			v: 1,
+			criteria: [],
+			findings: [],
+			checks: [],
+			summary: { verified: 1, total: 1 },
+		};
+		await mockGetCodingRun.withImplementation(
+			async () => ({
+				...base,
+				provider: "LOOP",
+				loopEvidence: evidence,
+				providerMetadata: {
+					executionRuntime: "fabric-loop",
+					privateSession: true,
+				},
+			}),
+			async () => {
+				renderWithQueryClient(
+					<CodingRunTimeline
+						codingRunId="example-private-loop-run"
+						organizationId="example-org"
+					/>,
+				);
+				expect(
+					await screen.findByText("privateSession"),
+				).toBeInTheDocument();
+				expect(
+					screen.queryByText(/criteria verified/),
+				).not.toBeInTheDocument();
+			},
+		);
+	});
+
 	it("shows project progress without offering controls or native access to another developer's private session", async () => {
 		const base = await mockGetCodingRun();
 		await mockGetCodingRun.withImplementation(

@@ -52,6 +52,12 @@ export interface OverviewRefreshWorkflowInput {
 	/** Who started the refresh. */
 	userId: string;
 	mode: OverviewRefreshMode;
+	/**
+	 * Set by the start: the starter waits for the run, so its model calls may
+	 * use their ChatGPT plan. Read by the client and activity interceptors
+	 * (`lib/ai-interactive-interceptor.ts`), not by the run itself.
+	 */
+	planEligible?: boolean;
 }
 
 export type CompleteOverviewRefreshInput = OverviewRefreshWorkflowInput & {
@@ -123,12 +129,20 @@ export async function generateOverviewRefresh(
 				projectId: input.projectId,
 				code: error.code,
 				section: error.section,
+				// Which provider and model failed, and what it answered: the
+				// code alone does not say whether it was credits, a rate limit
+				// or an outage.
+				...(error.providerDetail
+					? { provider: error.providerDetail }
+					: {}),
 			});
 			throw ApplicationFailure.create({
 				message: error.message,
 				type: error.code,
 				nonRetryable: !isRetryable(error),
-				cause: error,
+				// No cause: Temporal records the whole chain in the workflow's
+				// history, and a provider's own error can echo the request, its
+				// URL or a key fragment. The workflow reads only the type.
 			});
 		}
 		throw error;

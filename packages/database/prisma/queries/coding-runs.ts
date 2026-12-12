@@ -126,6 +126,8 @@ export async function listCodingRunsForStory(
 	const tenantFilter = getTenantFilter({ userId, organizationId });
 	return db.codingRun.findMany({
 		where: { storyId, ...tenantFilter },
+		// a Loop run's evidence is read with the run alone (getCodingRun)
+		omit: { loopEvidence: true },
 		include: {
 			storyTask: { select: { id: true, title: true, identifier: true } },
 		},
@@ -141,6 +143,7 @@ export async function listCodingRunsForTask(
 	const tenantFilter = getTenantFilter({ userId, organizationId });
 	return db.codingRun.findMany({
 		where: { storyTaskId, ...tenantFilter },
+		omit: { loopEvidence: true },
 		orderBy: { createdAt: "desc" },
 	});
 }

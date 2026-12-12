@@ -75,9 +75,13 @@ export {
 } from "./local-kanban-provider";
 export {
 	LoopClient,
+	LoopCredentialUnavailable,
 	LoopItemFinished,
 	LoopItemUnavailable,
+	type LoopReadiness,
+	type LoopReadinessCheck,
 	loopStatusRefusal,
+	parseLoopStatus,
 } from "./loop-client";
 // Fabric Loop runs (provider LOOP)
 export {

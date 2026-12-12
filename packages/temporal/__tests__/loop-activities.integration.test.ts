@@ -234,7 +234,7 @@ describe.skipIf(process.env.RUN_DB_INTEGRATION !== "1")(
 					runId,
 					storyId,
 					projectId,
-					url: `https://app.example.com/app/${ORG_ID}/projects/${projectId}?story=${storyId}`,
+					url: `https://app.example.com/app/${ORG_ID}/projects/${projectId}?tab=stories&storyId=${storyId}`,
 				});
 			} finally {
 				delete process.env.FABRIC_LOOP_PROVIDER_ENABLED;
@@ -253,6 +253,68 @@ describe.skipIf(process.env.RUN_DB_INTEGRATION !== "1")(
 				(row.providerMetadata as { executionTarget: unknown })
 					.executionTarget,
 			).toMatchObject({ connectionId });
+		});
+
+		it("keeps the evidence a read carried, and keeps it through a read without it", async () => {
+			const evidence = {
+				v: 1 as const,
+				head: "abc",
+				criteria: [{ id: "AC-1", status: "verified" as const }],
+				requirements: [],
+				tests: [],
+				checks: [],
+				findings: [],
+				summary: { verified: 1, total: 1 },
+			};
+			await applyLoopItem(ref(), item({ revision: 1, evidence }));
+			expect((await runRow()).loopEvidence).toMatchObject({
+				summary: { verified: 1, total: 1 },
+			});
+			await applyLoopItem(ref(), item({ revision: 2 }));
+			expect((await runRow()).loopEvidence).toMatchObject({
+				summary: { verified: 1, total: 1 },
+			});
+		});
+
+		it("never lets an older read's evidence replace a newer one's, and writes it on a same-revision read after an outage", async () => {
+			const evidence = (verified: number) => ({
+				v: 1 as const,
+				head: "abc",
+				criteria: [
+					{
+						id: "AC-1",
+						status: verified
+							? ("verified" as const)
+							: ("claimed" as const),
+					},
+				],
+				requirements: [],
+				tests: [],
+				checks: [],
+				findings: [],
+				summary: { verified, total: 1 },
+			});
+			await applyLoopItem(
+				ref(),
+				item({ revision: 5, evidence: evidence(1) }),
+			);
+			await applyLoopItem(
+				ref(),
+				item({ revision: 4, evidence: evidence(0) }),
+			);
+			expect((await runRow()).loopEvidence).toMatchObject({
+				summary: { verified: 1 },
+			});
+			// unreachable, then read again at the same revision: the read is written, its evidence with it
+			await markLoopUnreachable(ref(), "502");
+			await applyLoopItem(
+				ref(),
+				item({ revision: 5, evidence: evidence(0) }),
+			);
+			expect(await snapshot()).toMatchObject({ unreachable: false });
+			expect((await runRow()).loopEvidence).toMatchObject({
+				summary: { verified: 0 },
+			});
 		});
 
 		it("maps by precedence and never lets an older read overwrite a newer one", async () => {

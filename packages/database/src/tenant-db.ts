@@ -217,6 +217,7 @@ const USER_OWNED_TABLES = new Set([
 	// verdict outlives the finding row a lens re-run deletes, which means it needs
 	// registering here in its own right rather than inheriting by relation.
 	"PrReviewJudgement",
+	"ProjectPrReviewWebhookDelivery", // Pull-request webhook delivery log - tenant XOR + projectId
 	"PublishingSuggestionCycle", // Publishing Suite run ledger - tenant XOR + projectId
 	"PublishingTopic", // Publishing Suite topics - tenant XOR + projectId
 	"PublishingSuiteSettings", // Publishing Suite per-project config - tenant XOR + projectId
@@ -417,6 +418,8 @@ const ORG_ONLY_TABLES = new Set([
  */
 const PROJECT_SCOPED_TABLES: Record<string, string> = {
 	ProjectRemoteAgentServer: "projectId",
+	ProjectLoopPairing: "projectId",
+	ProjectLoopRelayRequest: "projectId",
 	TodoItem: "projectId",
 	TimeEntry: "projectId",
 	TimeSuggestion: "projectId",
@@ -508,6 +511,7 @@ const PROJECT_SCOPED_TABLES: Record<string, string> = {
 	PullRequestReview: "projectId",
 	PullRequestReviewFinding: "projectId",
 	PrReviewJudgement: "projectId",
+	ProjectPrReviewWebhookDelivery: "projectId",
 	PublishingSuggestionCycle: "projectId",
 	PublishingTopic: "projectId",
 	PublishingSuiteSettings: "projectId",
@@ -576,6 +580,10 @@ const PARENT_SCOPED_TABLES: Record<
 	}
 > = {
 	ProjectRemoteAgentServer: { relation: "project", projectPath: "projectId" },
+	// A Loop pairing: private to its maker within the organization, like the
+	// connection it creates (`withVisibility` below).
+	ProjectLoopPairing: { relation: "project", projectPath: "projectId" },
+	ProjectLoopRelayRequest: { relation: "project", projectPath: "projectId" },
 	// project_stage_approver.userId is the *approver*, not a tenant column.
 	ProjectStageApprover: { relation: "project", projectPath: "projectId" },
 	StoryImplementationCandidate: {
@@ -658,7 +666,11 @@ export function getParentScopedFilter(
 	// Remote execution credentials are private even within an organization.
 	// Keep this boundary when the application role bypasses database RLS.
 	const withVisibility = (filter: Record<string, any>) => {
-		if (modelName !== "ProjectRemoteAgentServer") {
+		if (
+			modelName !== "ProjectRemoteAgentServer" &&
+			modelName !== "ProjectLoopPairing" &&
+			modelName !== "ProjectLoopRelayRequest"
+		) {
 			return filter;
 		}
 		if (ctx.type !== "organization") {

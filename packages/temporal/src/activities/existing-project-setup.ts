@@ -254,6 +254,11 @@ function formatBacklogAsMarkdown(hierarchy: PMHierarchyResult): string {
 			if (story.description) {
 				sections.push(story.description);
 			}
+			if (story.acceptanceCriteria) {
+				sections.push(
+					`Acceptance criteria: ${story.acceptanceCriteria}`,
+				);
+			}
 			if (story.url) {
 				sections.push(`URL: ${story.url}`);
 			}

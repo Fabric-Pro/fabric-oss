@@ -2,6 +2,8 @@
 
 import { useOrganizationContext } from "@saas/organizations/hooks/use-organization-context";
 import { ExecuteWithWeaveButton } from "@saas/weave/components";
+import { orpcClient } from "@shared/lib/orpc-client";
+import { useQuery } from "@tanstack/react-query";
 import { Button } from "@ui/components/button";
 import {
 	DropdownMenu,
@@ -103,6 +105,23 @@ export function StartWorkButton({
 	const tSpike = useTranslations("projects.stories.spike.startWork");
 
 	const hasRepositoryContext = !!repositoryOwner && !!repositoryName;
+
+	// Which way work leaves: in a deployment where only the Fabric Loop runs
+	// work, the menu offers the Loop and not the bridge or Desktop, which
+	// open the same dialog. Shares the dialog's query.
+	const servers = useQuery({
+		queryKey: ["remoteAgentServers", projectId, organizationId],
+		queryFn: () =>
+			orpcClient.codingRuns.remoteServers.list({
+				projectId,
+				organizationId,
+			}),
+		enabled: canExecuteAgents && !readOnlyMode,
+		retry: false,
+	});
+	const loopOnly =
+		servers.data?.bridgeEnabled === false &&
+		servers.data.loopEnabled === true;
 
 	// Readiness gate (plan §1.1 / Slice 5). Implementation items are disabled
 	// until the feature is PUBLISHED and its enforced gaps are resolved;
@@ -323,56 +342,63 @@ export function StartWorkButton({
 								<div className="space-y-1">
 									<p className="flex items-center gap-2 text-sm font-medium">
 										<CloudIcon className="size-4" />
-										Fabric Agents Remote Server
+										{loopOnly
+											? "Fabric Loop"
+											: "Fabric Agents Remote Server"}
 									</p>
 									<p className="text-xs leading-5 text-muted-foreground">
 										{getExecutionProviderDescription(
-											"BACKGROUND_AGENTS",
+											loopOnly
+												? "LOOP"
+												: "BACKGROUND_AGENTS",
 										)}
 									</p>
 									<p className="text-[11px] leading-5 text-muted-foreground">
-										Personal or Organization Fabric Agents
-										Remote Server
+										{loopOnly
+											? "Your own or your team's Fabric Loop server"
+											: "Personal or Organization Fabric Agents Remote Server"}
 									</p>
 								</div>
 							</DropdownMenuItem>
 
 							{/* Fabric Agents Desktop */}
-							<DropdownMenuItem
-								disabled={runBlocked}
-								aria-disabled={runBlocked}
-								title={
-									runBlocked
-										? (blockedReason ?? undefined)
-										: undefined
-								}
-								onClick={() => {
-									if (!runBlocked) {
-										setImplementationOpen(true);
+							{!loopOnly && (
+								<DropdownMenuItem
+									disabled={runBlocked}
+									aria-disabled={runBlocked}
+									title={
+										runBlocked
+											? (blockedReason ?? undefined)
+											: undefined
 									}
-								}}
-								data-testid="start-work-use-coding-tool"
-							>
-								<div className="space-y-1">
-									<p className="flex items-center gap-2 text-sm font-medium">
-										<LaptopIcon className="size-4" />
-										Fabric Agents Desktop &amp; Subscription
-										CLI
-									</p>
-									<p className="text-xs leading-5 text-muted-foreground">
-										Launch Fabric Agents Desktop locally or
-										copy an MCP prompt for Claude Code,
-										Codex, Cursor, or Antigravity using your
-										subscription tokens.
-									</p>
-									<p className="text-[11px] leading-5 text-muted-foreground">
-										Powered by{" "}
-										{getExecutionProviderPlatformLabel(
-											"KANBAN_LOCAL",
-										)}
-									</p>
-								</div>
-							</DropdownMenuItem>
+									onClick={() => {
+										if (!runBlocked) {
+											setImplementationOpen(true);
+										}
+									}}
+									data-testid="start-work-use-coding-tool"
+								>
+									<div className="space-y-1">
+										<p className="flex items-center gap-2 text-sm font-medium">
+											<LaptopIcon className="size-4" />
+											Fabric Agents Desktop &amp;
+											Subscription CLI
+										</p>
+										<p className="text-xs leading-5 text-muted-foreground">
+											Launch Fabric Agents Desktop locally
+											or copy an MCP prompt for Claude
+											Code, Codex, Cursor, or Antigravity
+											using your subscription tokens.
+										</p>
+										<p className="text-[11px] leading-5 text-muted-foreground">
+											Powered by{" "}
+											{getExecutionProviderPlatformLabel(
+												"KANBAN_LOCAL",
+											)}
+										</p>
+									</div>
+								</DropdownMenuItem>
+							)}
 							{/* Discovery run (plan Slice 4): DISCOVERY-track features
 							    draft an integration contract instead of code. */}
 							{story.deliveryTrack === "DISCOVERY" && (

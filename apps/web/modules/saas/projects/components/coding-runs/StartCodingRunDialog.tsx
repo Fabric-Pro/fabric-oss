@@ -76,7 +76,8 @@ type Props = {
 	readinessBlocked?: boolean;
 	readinessReason?: string | null;
 	selectedServerUrl?: string;
-	serverPicker?: ReactNode;
+	/** The server picker, or one made for the repository the run would go to (the chosen task's, else the project's). */
+	serverPicker?: ReactNode | ((repo: string | null) => ReactNode);
 	serverId?: string;
 	serverRequired?: boolean;
 	serverLoading?: boolean;
@@ -158,6 +159,10 @@ export function StartCodingRunDialog({
 	const effectiveBranch =
 		focusedTask?.targetBranch || defaultBranch || "main";
 	const hasRepositoryContext = !!effectiveRepoOwner && !!effectiveRepoName;
+	// the Loop's words on the Loop path (a Loop server chosen, or only Loop
+	// servers can take it); the bridge's otherwise
+	const loopPath = loopServer || loopOnly;
+	const provider = loopPath ? "LOOP" : "BACKGROUND_AGENTS";
 	const activeConnectionOption =
 		FABRIC_AGENT_CONNECTIONS.find((c) => c.value === selectedConnection) ??
 		FABRIC_AGENT_CONNECTIONS[0];
@@ -250,19 +255,25 @@ export function StartCodingRunDialog({
 									variant="outline"
 									className="rounded-full border-primary/20 bg-primary/5 px-2.5 py-0.5 text-[11px] uppercase tracking-wide text-primary-active"
 								>
-									{getExecutionProviderLabel(
-										"BACKGROUND_AGENTS",
-									)}
+									{getExecutionProviderLabel(provider)}
 								</Badge>
 								<TooltipProvider delayDuration={150}>
 									<Tooltip>
 										<TooltipTrigger asChild>
 											<a
-												href="/docs/features/projects#delegating-coding-runs-to-fabric-agents"
+												href={
+													loopPath
+														? "/docs/features/projects#delegating-a-feature-to-the-fabric-loop"
+														: "/docs/features/projects#delegating-coding-runs-to-fabric-agents"
+												}
 												target="_blank"
 												rel="noopener noreferrer"
 												data-testid="start-coding-run-docs-link"
-												aria-label="Delegating Coding Runs to Fabric Agents documentation"
+												aria-label={
+													loopPath
+														? "Delegating a feature to the Fabric Loop documentation"
+														: "Delegating Coding Runs to Fabric Agents documentation"
+												}
 												className="inline-flex items-center gap-1 rounded-full border border-border/70 bg-muted/40 px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
 											>
 												<HelpCircleIcon className="size-3" />
@@ -270,37 +281,61 @@ export function StartCodingRunDialog({
 											</a>
 										</TooltipTrigger>
 										<TooltipContent className="max-w-xs space-y-1 text-xs leading-relaxed">
-											<p className="font-semibold">
-												Delegating Coding Runs to Fabric
-												Agents
-											</p>
-											<p>
-												Learn how to configure Personal
-												or Organization Remote Servers,
-												assign specific tasks, use
-												subscription harnesses, and
-												watch the live Server Web UI
-												inside the portal.
-											</p>
+											{loopPath ? (
+												<>
+													<p className="font-semibold">
+														Delegating a feature to
+														the Fabric Loop
+													</p>
+													<p>
+														Learn how to connect a
+														Fabric Loop server,
+														check that it is ready,
+														approve its plan, and
+														follow its pull request
+														from the project.
+													</p>
+												</>
+											) : (
+												<>
+													<p className="font-semibold">
+														Delegating Coding Runs
+														to Fabric Agents
+													</p>
+													<p>
+														Learn how to configure
+														Personal or Organization
+														Remote Servers, assign
+														specific tasks, use
+														subscription harnesses,
+														and watch the live
+														Server Web UI inside the
+														portal.
+													</p>
+												</>
+											)}
 										</TooltipContent>
 									</Tooltip>
 								</TooltipProvider>
 							</div>
 							<DialogTitle className="text-xl leading-tight sm:text-2xl">
-								Send to{" "}
-								{getExecutionProviderLabel("BACKGROUND_AGENTS")}
+								Send to {getExecutionProviderLabel(provider)}
 							</DialogTitle>
 							<DialogDescription className="max-w-[60ch] text-sm leading-6">
-								{getExecutionProviderDescription(
-									"BACKGROUND_AGENTS",
-								)}
+								{getExecutionProviderDescription(provider)}
 							</DialogDescription>
 						</div>
 					</div>
 				</DialogHeader>
 
 				<div className="flex-1 space-y-4 overflow-y-auto py-1 pr-1">
-					{serverPicker}
+					{typeof serverPicker === "function"
+						? serverPicker(
+								hasRepositoryContext
+									? `${effectiveRepoOwner}/${effectiveRepoName}`
+									: null,
+							)
+						: serverPicker}
 					{readinessBlocked && readinessReason && (
 						<div
 							role="alert"
@@ -315,10 +350,9 @@ export function StartCodingRunDialog({
 								Repository required
 							</p>
 							<p className="mt-2 text-sm leading-6 text-foreground/85">
-								Direct implementation sessions need a connected
-								project repository before Fabric Agent can
-								launch. Configure a repository on the project
-								first.
+								{loopPath
+									? "The Fabric Loop opens a pull request on the project's repository (or the chosen task's). Connect a repository to the project first."
+									: "Direct implementation sessions need a connected project repository before Fabric Agent can launch. Configure a repository on the project first."}
 							</p>
 						</div>
 					)}
@@ -869,11 +903,7 @@ export function StartCodingRunDialog({
 				<DialogFooter className="flex-shrink-0 gap-2 sm:justify-between">
 					<p className="text-xs leading-5 text-muted-foreground sm:max-w-[55ch]">
 						Fabric will pass the feature context, branch, and tasks
-						to{" "}
-						{getExecutionProviderLabel(
-							loopServer ? "LOOP" : "BACKGROUND_AGENTS",
-						)}
-						.
+						to {getExecutionProviderLabel(provider)}.
 					</p>
 					<div className="flex items-center gap-2">
 						<Button
@@ -900,6 +930,8 @@ export function StartCodingRunDialog({
 									<Loader2Icon className="mr-2 size-4 animate-spin" />
 									Starting...
 								</>
+							) : loopPath ? (
+								"Send to the Fabric Loop"
 							) : (
 								"Start implementation session"
 							)}

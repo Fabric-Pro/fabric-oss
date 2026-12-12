@@ -30,8 +30,10 @@ const {
 	runArchitectureLens,
 	postReviewCommentForReview,
 	recordAudit,
+	markPullRequestReviewQaAttempted,
 } = vi.hoisted(() => ({
 	recordAudit: vi.fn(),
+	markPullRequestReviewQaAttempted: vi.fn(),
 	assertTestCasesFeatureEnabled: vi.fn(),
 	getProjectQaSettings: vi.fn(),
 	readPullRequestIntoReview: vi.fn(),
@@ -46,6 +48,8 @@ vi.mock("@repo/database", async (importOriginal) => ({
 	// Fire-and-forget by design, so a real call here rejects into the void and
 	// surfaces as an unhandled error rather than a failed test.
 	recordAudit: (...a: unknown[]) => recordAudit(...a),
+	markPullRequestReviewQaAttempted: (...a: unknown[]) =>
+		markPullRequestReviewQaAttempted(...a),
 }));
 vi.mock("@repo/logs", () => ({
 	logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
@@ -283,6 +287,110 @@ describe("runAutomaticPrReview — reviewed but never posted", () => {
 		expect(runQaLens).not.toHaveBeenCalled();
 		expect(runArchitectureLens).not.toHaveBeenCalled();
 		expect(postReviewCommentForReview).toHaveBeenCalledTimes(1);
+	});
+});
+
+/**
+ * A QA lens that was TRIED on this commit and came back unavailable (no AI
+ * provider, a model outage) has no `qaAnalysedAt`. Reading that alone re-ran
+ * and re-billed the lens on every vote for the commit; `qaAttemptedAt`
+ * remembers the attempt.
+ */
+describe("runAutomaticPrReview — a QA lens already tried on this commit", () => {
+	const triedNotAnalysed = (postedCommentId: bigint | null) => ({
+		review: {
+			id: "review-1",
+			status: "READ",
+			qaAnalysedAt: null,
+			qaAttemptedAt: new Date("2026-12-11T10:00:00Z"),
+			architectureAnalysedAt: new Date("2026-12-11T10:00:00Z"),
+			postedCommentId,
+		},
+	});
+
+	it("is already reviewed once the comment is posted, with no lens re-run", async () => {
+		readPullRequestIntoReview.mockResolvedValue(triedNotAnalysed(987n));
+
+		expect(await runAutomaticPrReview(INPUT)).toEqual({
+			ran: false,
+			skipped: "already-reviewed",
+			reviewId: "review-1",
+		});
+		expect(runQaLens).not.toHaveBeenCalled();
+		expect(runArchitectureLens).not.toHaveBeenCalled();
+		expect(postReviewCommentForReview).not.toHaveBeenCalled();
+	});
+
+	it("retries only the comment when it was never posted", async () => {
+		readPullRequestIntoReview.mockResolvedValue(triedNotAnalysed(null));
+
+		const result = await runAutomaticPrReview(INPUT);
+
+		expect(result.lensesSkipped).toBe(true);
+		expect(runQaLens).not.toHaveBeenCalled();
+		expect(runArchitectureLens).not.toHaveBeenCalled();
+		expect(postReviewCommentForReview).toHaveBeenCalledTimes(1);
+		expect(markPullRequestReviewQaAttempted).not.toHaveBeenCalled();
+	});
+});
+
+describe("runAutomaticPrReview — recording the QA attempt", () => {
+	it("records the attempt when the QA lens analysed", async () => {
+		await runAutomaticPrReview(INPUT);
+
+		expect(markPullRequestReviewQaAttempted).toHaveBeenCalledTimes(1);
+		expect(markPullRequestReviewQaAttempted).toHaveBeenCalledWith({
+			reviewId: "review-1",
+			projectId: "proj-1",
+			attemptedAt: expect.any(Date),
+		});
+	});
+
+	it("records the attempt when the QA lens failed", async () => {
+		runQaLens.mockRejectedValue(new Error("model outage"));
+
+		await runAutomaticPrReview(INPUT);
+
+		expect(markPullRequestReviewQaAttempted).toHaveBeenCalledTimes(1);
+	});
+
+	it("records the attempt when no AI provider is configured", async () => {
+		runQaLens.mockResolvedValue({ configured: false, findings: [] });
+
+		await runAutomaticPrReview(INPUT);
+
+		expect(markPullRequestReviewQaAttempted).toHaveBeenCalledTimes(1);
+	});
+
+	it("records nothing when the QA lens is switched off", async () => {
+		getProjectQaSettings.mockResolvedValue({
+			prReviewAutoReviewEnabled: true,
+			prReviewQaLensEnabled: false,
+			prReviewArchitectureLensEnabled: true,
+		});
+
+		await runAutomaticPrReview(INPUT);
+
+		expect(runQaLens).not.toHaveBeenCalled();
+		expect(markPullRequestReviewQaAttempted).not.toHaveBeenCalled();
+	});
+
+	it("records nothing when the run stops before the lenses", async () => {
+		readPullRequestIntoReview.mockRejectedValue(new Error("404"));
+
+		await runAutomaticPrReview(INPUT);
+
+		expect(markPullRequestReviewQaAttempted).not.toHaveBeenCalled();
+	});
+
+	it("still comments when recording the attempt fails", async () => {
+		markPullRequestReviewQaAttempted.mockRejectedValueOnce(
+			new Error("db down"),
+		);
+
+		const result = await runAutomaticPrReview(INPUT);
+
+		expect(result.commented).toBe(true);
 	});
 });
 

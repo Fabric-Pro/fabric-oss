@@ -179,13 +179,45 @@ not use the execution-service secret. The server needs:
   put `{ "url": "<address>" }` in `notify.json` and the secret alone in `notify-secret` (chmod 600)
   in the Loop's data folder. Without them runs still update, every 30 seconds to five minutes.
 
+Pairing does the token and the notification files for you: **Get a pairing code** in the connect
+form makes a one-use code (sha256 kept in `project_loop_pairing`, ten minutes; a new one retires the
+maker's earlier ones), and
+`fabric-cli loop pair <portal> <code> --server-url <server>` on the server makes a token with those three
+scopes, posts it with the code to the public `POST /api/loop/pair`, and keeps the notification
+target per token. The route spends the code before anything else, answers every unusable code with
+the same 404, is rate-limited per trusted client address and deployment-wide, connects as the
+code's maker only while they are not banned and may still run agents on the project (an admin for a
+TEAM server), and checks the server exactly as connecting by hand does. The events
+route accepts a signed `loop.ping`, which the server sends once to prove the target.
+
+A server with no public address pairs with `--relay`: it sends `{relay: true, status}` (only
+`{capabilities}`, as its `GET /loop/status` would answer them; never its items) instead of a URL, the check runs on that status, and the connection is
+kept under `https://loop-relay.invalid` (`LOOP_RELAY_ORIGIN`, which resolves nowhere and which
+`trustedServerOrigin` refuses, so only pairing makes one). The 201 carries `relay.url`.
+`LoopClient.forTarget` sends such a connection's requests through `project_loop_relay_request`
+(request and answer encrypted, the connection's project, owner and scope copied for RLS, a minute
+at most) and waits up to 20 s for the answer; a timeout is a retryable network error. The server
+long-polls `POST /api/loop/relay/<connection>` (`loop.relay.poll`, up to 25 s, each request
+claimed once; each poll carries the server's signed clock `at`, within a minute of Fabric's and
+later than the connection's `loopRelayPolledAt`, so a copied poll collects nothing) and posts `loop.relay.answer` (2xx to 5xx status, 1 MiB body at most; 410 once
+nobody waits), both signed with the notification secret like events, rate-limited per client
+address (when a trusted proxy names it) before verification and per connection after, and answered
+with one 401 for anything unverifiable, a direct connection included. At most 64 requests wait for
+one server; expired rows go on every enqueue and poll, and a disconnect drops the connection's. A
+relay connection's secret can't be rotated (re-pair instead).
+
 The same origin rules apply as for bridge servers: HTTPS (HTTP loopback only outside production),
 no credentials, path, query or fragment, and private networks only when the deployment allows them.
 
 Before enabling the flag, apply `20261208120000_fabric_loop_provider` and then
-`20261208120001_fabric_loop_provider_indexes` (the second uses the enum value the first adds). To
-roll back, turn the flag off: running Loop workflows keep reading and cancelling their items until
-they end.
+`20261208120001_fabric_loop_provider_indexes` (the second uses the enum value the first adds), and
+`20261210180000_fabric_loop_pairing` for pairing codes, `20261211090000_fabric_loop_relay` for
+the relay (then `scripts/apply-rls-direct.ts` for its row level security), and
+`20261212090000_fabric_loop_evidence` for a run's evidence (`coding_run.loopEvidence`, covered by
+the table's existing policies). To roll back, turn the
+flag off: running Loop workflows keep reading and cancelling their items until they end, except
+those on relay servers: Fabric can no longer reach those (`LoopCredentialUnavailable`), as when
+their server is disconnected, while the server itself carries on with its items.
 
 ## Reproduce automated acceptance
 

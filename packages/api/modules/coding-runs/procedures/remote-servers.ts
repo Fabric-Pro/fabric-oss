@@ -1,31 +1,49 @@
 import { randomBytes } from "node:crypto";
 import { ORPCError } from "@orpc/client";
 import {
-	createCredential,
-	createLoopServer,
+	createLoopPairing,
 	createRemoteAgentServer,
 	db,
+	deleteExpiredLoopPairings,
 	disableRemoteAgentServer,
+	dropLoopRelayRequestsOf,
+	LOOP_RELAY_ORIGIN,
 	listRemoteAgentServers,
 	type RemoteAgentServerKindName,
-	recordAuditTx,
+	retireOpenLoopPairings,
 	rotateLoopNotifySecret,
 } from "@repo/database";
 import {
 	isFabricAgentsBridgeEnabled,
 	isFabricLoopProviderEnabled,
 } from "@repo/temporal/coding-execution-rollout";
-import { agentEndpointRefusal } from "@repo/utils/agent-endpoint";
 import { toAbsoluteUrl } from "@repo/utils/base-url";
 import { z } from "zod";
 import { recordAuditFromRequest } from "../../../lib/audit";
+import { checkRateLimit } from "../../../lib/rate-limit";
 import {
 	Permissions,
 	requireProjectPermission,
 	tenantProtectedProcedure,
 } from "../../../orpc/procedures";
-import { credentialAuditMetadata } from "../../credential-manager/lib/context";
 import { requireOrgMembership } from "../../organizations/lib/membership";
+import {
+	connectLoopServerAs,
+	LOOP_NOTIFY_FILES,
+	LOOP_PAIRING_MINUTES,
+	LOOP_TOKEN,
+	loopNotifyUrl,
+	loopPairingCodeHash,
+	newLoopPairingCode,
+	trustedServerOrigin,
+} from "../lib/loop-connect";
+import {
+	checksFor,
+	isLoopRepo,
+	loopReadinessError,
+	projectLoopRepos,
+	readLoopReadiness,
+} from "../lib/loop-readiness";
 import { requireRemoteServerAccess } from "../lib/remote-server-access";
 
 const projectInput = z.object({
@@ -101,56 +119,6 @@ async function projectOrganization(projectId: string) {
 		});
 	}
 	return project.organizationId;
-}
-
-/** A Fabric Agents API token: `fab_` and its body (fabric-agents `tokens.ts`). */
-const LOOP_TOKEN = /^fab_[A-Za-z0-9_-]{20,200}$/;
-
-/** The Loop server's files for notifications, in its data folder. */
-const LOOP_NOTIFY_FILES = {
-	config: "notify.json",
-	secret: "notify-secret",
-} as const;
-
-function loopNotifyUrl(connectionId: string): string {
-	return toAbsoluteUrl(`/api/loop/events/${connectionId}`);
-}
-
-/** A server's origin under the bridge's rules, or BAD_REQUEST. */
-function trustedServerOrigin(raw: string): string {
-	const url = new URL(raw);
-	const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
-	if (
-		url.username ||
-		url.password ||
-		url.search ||
-		url.hash ||
-		url.pathname !== "/" ||
-		(url.protocol !== "https:" &&
-			!(
-				url.protocol === "http:" &&
-				loopback &&
-				process.env.NODE_ENV !== "production"
-			)) ||
-		agentEndpointRefusal(url.href)
-	) {
-		throw new ORPCError("BAD_REQUEST", {
-			message:
-				"Use a trusted HTTPS server origin. Private networks must be allowed by the deployment administrator.",
-		});
-	}
-	return url.origin;
-}
-
-function describeLoopVerificationError(error: unknown): string {
-	const name = error instanceof Error ? error.name : "";
-	if (name === "AuthError") {
-		return "The Loop server refused the token. Check that it is a Fabric Agents API token with loop:submit, loop:read and loop:approve.";
-	}
-	if (name === "LoopItemUnavailable") {
-		return "The Loop is off on that server, or the token is for another workspace. Turn the Loop on and check the token.";
-	}
-	return "Could not reach the Loop server. Check its URL and network access.";
 }
 
 export const listRemoteServersProcedure = base
@@ -330,6 +298,10 @@ export const disconnectRemoteServerProcedure = base
 			throw new ORPCError("FORBIDDEN");
 		}
 		await disableRemoteAgentServer(input.id, input.projectId);
+		// (a relay server collects nothing more: what waited for it goes now)
+		if (server.url === LOOP_RELAY_ORIGIN) {
+			await dropLoopRelayRequestsOf(input.id).catch(() => undefined);
+		}
 		recordAuditFromRequest(context, {
 			action: "project.updated",
 			category: "project",
@@ -355,27 +327,22 @@ type ConnectContext = Parameters<typeof recordAuditFromRequest>[0] & {
 	user: { id: string; email: string; name: string };
 };
 
-/**
- * Connect a Fabric Loop server. Its token becomes a Credential (ADR-026),
- * created with the server row and both audit rows in one transaction; only
- * the inbound notification secret is kept on the row, encrypted. The secret
- * and the notification address are returned once.
- */
-async function connectLoopServer(input: ConnectInput, context: ConnectContext) {
+function requireLoopEnabled() {
 	if (!isFabricLoopProviderEnabled()) {
 		throw new ORPCError("PRECONDITION_FAILED", {
 			message: "Fabric Loop runs are not enabled on this deployment.",
 		});
 	}
-	if (!input.token) {
-		throw new ORPCError("BAD_REQUEST", {
-			message: "Enter a Fabric Agents API token (it starts with fab_).",
-		});
-	}
-	const organizationId = await projectOrganization(input.projectId);
+}
+
+async function requireTeamAdmin(
+	userId: string,
+	organizationId: string,
+	scope: "PRIVATE" | "TEAM",
+) {
 	if (
-		input.scope === "TEAM" &&
-		!(await requireOrgMembership(context.user.id, organizationId, [
+		scope === "TEAM" &&
+		!(await requireOrgMembership(userId, organizationId, [
 			"owner",
 			"admin",
 		]))
@@ -385,101 +352,86 @@ async function connectLoopServer(input: ConnectInput, context: ConnectContext) {
 				"An organization administrator must connect a team server.",
 		});
 	}
-	const origin = trustedServerOrigin(input.url);
-	const { LoopClient, loopStatusRefusal } = await import(
-		"@repo/temporal/coding-execution"
-	);
-	let refusal: string | null;
-	try {
-		refusal = loopStatusRefusal(
-			await new LoopClient(origin, input.token).status(),
-		);
-	} catch (error) {
-		throw new ORPCError("SERVICE_UNAVAILABLE", {
-			message: describeLoopVerificationError(error),
-		});
-	}
-	if (refusal) {
-		throw new ORPCError("PRECONDITION_FAILED", { message: refusal });
-	}
+}
 
-	const notifySecret = randomBytes(32).toString("base64url");
-	const ownerUserId = input.scope === "TEAM" ? null : context.user.id;
-	const actor = {
-		type: "user" as const,
-		userId: context.user.id,
-		emailSnapshot: context.user.email,
-		nameSnapshot: context.user.name,
-	};
-	const server = await db.$transaction(async (tx) => {
-		const credential = await createCredential(
-			{
-				organizationId,
-				userId: ownerUserId,
-				sharing: ownerUserId === null ? "ORGANIZATION" : "PRIVATE",
-				provider: "CUSTOM",
-				kind: "API_KEY",
-				principal: "USER",
-				label: `Fabric Loop: ${input.name}`.slice(0, 120),
-				origin,
-				scopes: [],
-				secret: { token: input.token as string },
-				createdByUserId: context.user.id,
-			},
-			tx,
-		);
-		await recordAuditTx(tx, {
-			action:
-				ownerUserId === null
-					? "org.credential.created"
-					: "account.credential.created",
-			actor,
-			organizationId,
-			resource: {
-				type: "credential",
-				id: credential.id,
-				name: credential.label,
-			},
-			metadata: credentialAuditMetadata(credential),
+/** Connect a Fabric Loop server by its address and a pasted API token. */
+async function connectLoopServer(input: ConnectInput, context: ConnectContext) {
+	requireLoopEnabled();
+	if (!input.token) {
+		throw new ORPCError("BAD_REQUEST", {
+			message: "Enter a Fabric Agents API token (it starts with fab_).",
 		});
-		const created = await createLoopServer(
-			{
-				projectId: input.projectId,
-				userId: context.user.id,
-				name: input.name,
-				scope: input.scope,
-				url: origin,
-				credentialId: credential.id,
-				notifySecret,
-			},
-			tx,
-		);
-		await recordAuditTx(tx, {
+	}
+	const organizationId = await projectOrganization(input.projectId);
+	await requireTeamAdmin(context.user.id, organizationId, input.scope);
+	return connectLoopServerAs({
+		organizationId,
+		projectId: input.projectId,
+		actor: context.user,
+		name: input.name,
+		scope: input.scope,
+		origin: trustedServerOrigin(input.url),
+		token: input.token,
+	});
+}
+
+/**
+ * A one-use code that pairs a Fabric Loop server with this project, valid for
+ * ten minutes: `fabric-cli loop pair <portal> <code> --server-url <server>` on the
+ * server makes its own token and sends it with the code
+ * (`/api/loop/pair`), and gets the notification address and secret back.
+ * The connection is created as the code's maker, with the name and scope
+ * given here, so the same people may make one as may connect a server.
+ */
+export const createLoopPairingProcedure = base
+	.route({
+		method: "POST",
+		path: "/coding-runs/remote-servers/pairings",
+		tags: ["CodingRuns"],
+	})
+	.input(
+		projectInput.extend({
+			name: z.string().trim().min(1).max(80),
+			scope: z.enum(["PRIVATE", "TEAM"]),
+		}),
+	)
+	.handler(async ({ input, context }) => {
+		requireLoopEnabled();
+		const organizationId = await projectOrganization(input.projectId);
+		await requireTeamAdmin(context.user.id, organizationId, input.scope);
+		await deleteExpiredLoopPairings().catch(() => 0);
+		// (a new code retires the maker's earlier ones for this project: only
+		// the one on screen works)
+		await retireOpenLoopPairings(input.projectId, context.user.id);
+		const code = newLoopPairingCode();
+		const pairing = await createLoopPairing({
+			projectId: input.projectId,
+			userId: context.user.id,
+			name: input.name,
+			scope: input.scope,
+			codeHash: loopPairingCodeHash(code),
+			expiresAt: new Date(Date.now() + LOOP_PAIRING_MINUTES * 60_000),
+		});
+		recordAuditFromRequest(context, {
 			action: "project.updated",
 			category: "project",
-			actor,
 			organizationId,
 			projectId: input.projectId,
 			resource: { type: "project", id: input.projectId },
 			metadata: {
-				operation: "remote_server_connected",
-				connectionId: created.id,
-				scope: created.scope,
-				kind: "FABRIC_LOOP",
+				operation: "remote_server_pairing_created",
+				pairingId: pairing.id,
+				scope: input.scope,
 			},
 		});
-		return created;
+		const portal = new URL(toAbsoluteUrl("/")).origin;
+		return {
+			code,
+			expiresAt: pairing.expiresAt.toISOString(),
+			portal,
+			command: `fabric-cli loop pair ${portal} ${code} --server-url https://<this server>`,
+		};
 	});
-	const { userId: _owner, ...publicServer } = server;
-	return {
-		...publicServer,
-		notify: {
-			url: loopNotifyUrl(server.id),
-			secret: notifySecret,
-			files: LOOP_NOTIFY_FILES,
-		},
-	};
-}
 
 /** A new notification secret for a Loop server, shown once. */
 export const rotateLoopNotifySecretProcedure = base
@@ -490,11 +442,7 @@ export const rotateLoopNotifySecretProcedure = base
 	})
 	.input(projectInput.extend({ id: z.string() }))
 	.handler(async ({ input, context }) => {
-		if (!isFabricLoopProviderEnabled()) {
-			throw new ORPCError("PRECONDITION_FAILED", {
-				message: "Fabric Loop runs are not enabled on this deployment.",
-			});
-		}
+		requireLoopEnabled();
 		const server = await requireRemoteServerAccess({
 			...input,
 			userId: context.user.id,
@@ -502,6 +450,15 @@ export const rotateLoopNotifySecretProcedure = base
 		if (server.kind !== "FABRIC_LOOP") {
 			throw new ORPCError("BAD_REQUEST", {
 				message: "Only a Fabric Loop server has a notification secret.",
+			});
+		}
+		// A relay server signs its polls with this secret and keeps it from
+		// pairing: a new one here would cut it off, with no way to give it the
+		// new one (Gemini 4 Neon review, phase 3 round 1).
+		if (server.url === LOOP_RELAY_ORIGIN) {
+			throw new ORPCError("BAD_REQUEST", {
+				message:
+					"A server reached through the relay keeps the secret it paired with. To change it, pair the server again.",
 			});
 		}
 		const organizationId = await projectOrganization(input.projectId);
@@ -543,3 +500,110 @@ export const rotateLoopNotifySecretProcedure = base
 			},
 		};
 	});
+
+/** A person's readiness reads of one server: at most this many a minute. */
+const LOOP_READINESS_RATE_LIMIT = { limit: 20, windowMs: 60_000 };
+
+/**
+ * Whether a Fabric Loop server can turn work into pull requests now: its
+ * checks for `repo` (`owner/name`) and its server-wide ones, each with its
+ * fix. Read when a person asks (Check) or for the server chosen to send work
+ * to; never for every server at once. `available: false` for a server that
+ * doesn't answer it (an older version).
+ */
+export const loopServerReadinessProcedure = base
+	.route({
+		method: "GET",
+		path: "/coding-runs/remote-servers/{id}/readiness",
+		tags: ["CodingRuns"],
+	})
+	.input(
+		projectInput.extend({
+			id: z.string(),
+			repo: z
+				.string()
+				.max(201)
+				.refine(isLoopRepo, "repo is owner/name")
+				.optional(),
+		}),
+	)
+	.handler(async ({ input, context }) => {
+		requireLoopEnabled();
+		const server = await requireRemoteServerAccess({
+			id: input.id,
+			projectId: input.projectId,
+			userId: context.user.id,
+		});
+		if (server.kind !== "FABRIC_LOOP") {
+			throw new ORPCError("BAD_REQUEST", {
+				message: "Only a Fabric Loop server has readiness checks.",
+			});
+		}
+		const limited = await checkRateLimit(
+			`loop-readiness:${context.user.id}:${server.id}`,
+			LOOP_READINESS_RATE_LIMIT.limit,
+			LOOP_READINESS_RATE_LIMIT.windowMs,
+		);
+		if (!limited.allowed) {
+			// the limiter itself unavailable (fails closed) is not the person's doing
+			if (limited.statusCode === 503) {
+				throw new ORPCError("SERVICE_UNAVAILABLE", {
+					message: "Rate limit service temporarily unavailable",
+				});
+			}
+			throw new ORPCError("TOO_MANY_REQUESTS", {
+				message: `Checked too often: try again in ${limited.resetInSeconds} seconds.`,
+			});
+		}
+		// only this project's repositories: one named must be the project's, and
+		// with none, the project's own (or none: then the server-wide checks)
+		const repos = await projectLoopRepos(input.projectId);
+		if (input.repo && !repos.includes(input.repo.toLowerCase())) {
+			throw new ORPCError("FORBIDDEN", {
+				message: "That repository is not one of this project's.",
+			});
+		}
+		const repo =
+			input.repo ?? (await projectDefaultLoopRepo(input.projectId));
+		const organizationId = await projectOrganization(input.projectId);
+		try {
+			const answer = await readLoopReadiness(
+				{
+					kind: "FABRIC_LOOP",
+					name: server.name,
+					url: server.url,
+					connectionId: server.id,
+					projectId: input.projectId,
+					organizationId,
+					userId: context.user.id,
+				},
+				repo,
+			);
+			if (!answer.available) {
+				return answer;
+			}
+			const checks = checksFor(answer.checks, repo);
+			return {
+				...answer,
+				ready: !checks.some((check) => check.status === "error"),
+				checks,
+			};
+		} catch (error) {
+			throw loopReadinessError(error, repo);
+		}
+	});
+
+/** The project's own repository, when it has one the Loop can name. */
+async function projectDefaultLoopRepo(
+	projectId: string,
+): Promise<string | null> {
+	const project = await db.project.findUnique({
+		where: { id: projectId },
+		select: { repositoryOwner: true, repositoryName: true },
+	});
+	const slug =
+		project?.repositoryOwner && project.repositoryName
+			? `${project.repositoryOwner}/${project.repositoryName}`
+			: null;
+	return slug && isLoopRepo(slug) ? slug : null;
+}

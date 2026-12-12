@@ -106,6 +106,25 @@ describe("slimWorkItemSummaries", () => {
 		);
 	});
 
+	it("elides acceptanceCriteria in lockstep with description", () => {
+		const items: Array<SlimmableWorkItem & { id: string }> = [
+			{
+				id: "a",
+				description: "d".repeat(300),
+				acceptanceCriteria: "a".repeat(4000),
+			},
+			{ id: "b", description: null, acceptanceCriteria: null },
+		];
+
+		const result = slimWorkItemSummaries(items, 200);
+
+		expect(result.fits).toBe(true);
+		expect(result.items[0].acceptanceCriteria).toBe(
+			ELISION_MARKER.trimStart(),
+		);
+		expect(result.items[1].acceptanceCriteria).toBeNull();
+	});
+
 	it("never mutates the input array or its items", () => {
 		const items = boardOf(3, 4000);
 		const snapshot = JSON.stringify(items);

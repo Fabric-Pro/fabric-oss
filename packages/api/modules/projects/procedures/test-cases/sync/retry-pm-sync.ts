@@ -44,6 +44,13 @@ export const retryTestCasePmSyncProcedure = tenantProtectedProcedure
 			 * or linked, after the user checked the PM tool.
 			 */
 			unlinkFirst: z.boolean().default(false),
+			/**
+			 * Push even when the drift guard would stamp CONFLICT — the heal
+			 * for a stale baseline. The dialog sets it when the case is in
+			 * CONFLICT; absent/false keeps the guard (transient-failure
+			 * retries still re-check drift).
+			 */
+			pushAnyway: z.boolean().default(false),
 		}),
 	)
 	.output(
@@ -114,6 +121,7 @@ export const retryTestCasePmSyncProcedure = tenantProtectedProcedure
 			itemType: "testCase",
 			projectId: input.projectId,
 			userId: context.user.id,
+			pushAnyway: input.pushAnyway,
 			unlinkFirst: input.unlinkFirst,
 			externalId: item.externalId,
 			externalUrl: item.externalUrl,

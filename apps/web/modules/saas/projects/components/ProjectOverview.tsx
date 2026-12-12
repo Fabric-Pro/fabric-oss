@@ -14,7 +14,7 @@ import {
 	ServerCogIcon,
 } from "lucide-react";
 import Link from "next/link";
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import {
 	getDocumentMeta,
 	getDocumentStatusView,
@@ -28,13 +28,11 @@ import {
 	loadProjectDelegationPreferences,
 	type ProjectDelegationPreferences,
 } from "../lib/implementation-session-labels";
+import { OverviewShapeSection } from "./overview/OverviewShapeSection";
 import {
-	consumeLocationSearchParam,
-	consumePendingReadinessAction,
-	isOverviewEditSection,
-	PROJECT_READINESS_ACTION_EVENT,
-	type ProjectReadinessActionEventDetail,
-} from "../lib/readiness-actions";
+	useOverviewEditRequests,
+	useRememberedAboutOpen,
+} from "./overview/useAboutSection";
 import {
 	type EditSection,
 	ProjectSectionEditDialog,
@@ -63,6 +61,11 @@ type Project = {
 		documents: number;
 		contexts: number;
 	};
+	/**
+	 * Whether the stateful Overview (Fizzy #2188) is on for the project's
+	 * organization, from `projects.get`. Off or absent renders today's block.
+	 */
+	overviewRefreshEnabled?: boolean;
 };
 
 type Props = {
@@ -163,11 +166,6 @@ function Chips({
 	);
 }
 
-/** Per-project memory for the About section's open state. */
-function aboutStorageKey(projectId: string) {
-	return `fabric-project-about-open-${projectId}`;
-}
-
 export function ProjectOverview({
 	project,
 	projectId,
@@ -219,82 +217,23 @@ export function ProjectOverview({
 	// The brief, goals, features and stack were gathered once, at creation.
 	// Once the project has documents it has moved past that moment, and this
 	// detail folds up by default; the viewer's own choice, once made, wins.
-	// Read after mount so the server and first client render agree.
-	const [aboutOpen, setAboutOpen] = useState(activeDocs.length === 0);
-	useEffect(() => {
-		try {
-			const stored = window.localStorage.getItem(
-				aboutStorageKey(project.id),
-			);
-			if (stored === "1" || stored === "0") {
-				setAboutOpen(stored === "1");
-			}
-		} catch {
-			// Storage can be unavailable; the default stands.
-		}
-	}, [project.id]);
-
-	const openOverviewSectionEditor = useCallback(
-		(section: EditSection) => {
-			setAboutOpen(true);
-			try {
-				window.localStorage.setItem(aboutStorageKey(project.id), "1");
-			} catch {
-				// ignore
-			}
-			setEditSection(section);
-		},
-		[project.id],
+	const [aboutOpen, setAboutOpen] = useRememberedAboutOpen(
+		project.id,
+		activeDocs.length === 0,
 	);
 
-	useEffect(() => {
-		const pending = consumePendingReadinessAction(
-			project.id,
-			"edit-overview",
-		);
-		const urlEdit = consumeLocationSearchParam("edit");
-		if (pending) {
-			openOverviewSectionEditor(pending.section);
-		} else if (isOverviewEditSection(urlEdit)) {
-			openOverviewSectionEditor(urlEdit);
-		}
-		const handleReadinessAction = (event: Event) => {
-			const detail = (
-				event as CustomEvent<ProjectReadinessActionEventDetail>
-			).detail;
-			if (
-				detail?.projectId === project.id &&
-				detail.action.kind === "edit-overview"
-			) {
-				consumePendingReadinessAction(project.id, "edit-overview");
-				consumeLocationSearchParam("edit");
-				openOverviewSectionEditor(detail.action.section);
-			}
-		};
-		window.addEventListener(
-			PROJECT_READINESS_ACTION_EVENT,
-			handleReadinessAction,
-		);
-		return () => {
-			window.removeEventListener(
-				PROJECT_READINESS_ACTION_EVENT,
-				handleReadinessAction,
-			);
-		};
-	}, [project.id, openOverviewSectionEditor]);
-	const toggleAbout = () => {
-		setAboutOpen((open) => {
-			try {
-				window.localStorage.setItem(
-					aboutStorageKey(project.id),
-					open ? "0" : "1",
-				);
-			} catch {
-				// Storage can be unavailable; the toggle still works for now.
-			}
-			return !open;
-		});
-	};
+	const overviewRefreshEnabled = project.overviewRefreshEnabled === true;
+	// With the stateful Overview on, its own section takes these one-shot
+	// requests and opens the item editor instead (Fizzy #2188).
+	useOverviewEditRequests(
+		project.id,
+		(section) => {
+			setAboutOpen(true);
+			setEditSection(section);
+		},
+		!overviewRefreshEnabled,
+	);
+	const toggleAbout = () => setAboutOpen(!aboutOpen);
 
 	// Document Pipeline: derive cards from the project's actual documents,
 	// stably ordered and capped so the section never overflows.
@@ -524,212 +463,226 @@ export function ProjectOverview({
 			{/* About this project: the facts gathered at creation. A summary
 			    row is always on screen; the detail opens on demand and the
 			    choice is remembered per project. */}
-			<section className="app-surface rounded-lg">
-				<div className="flex items-start gap-3 px-5 py-4 sm:px-6">
-					<button
-						type="button"
-						onClick={toggleAbout}
-						aria-expanded={aboutOpen}
-						aria-controls="project-about-detail"
-						className="flex min-w-0 flex-1 flex-col gap-1.5 text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-					>
-						<span className="flex items-center gap-2">
-							<span className="app-editorial-label">
-								About this project
-							</span>
-							<ChevronDownIcon
-								aria-hidden="true"
-								className={cn(
-									"size-3.5 text-muted-foreground transition-transform",
-									aboutOpen && "rotate-180",
-								)}
-							/>
-						</span>
-						<span
-							className={cn(
-								"text-sm leading-6 text-foreground/85",
-								!aboutOpen && "line-clamp-1",
-								!project.description && "text-muted-foreground",
-							)}
+			{overviewRefreshEnabled ? (
+				<OverviewShapeSection
+					project={project}
+					projectId={projectId}
+					organizationId={organizationId}
+					onNavigateToTab={onNavigateToTab}
+				/>
+			) : (
+				<section className="app-surface rounded-lg">
+					<div className="flex items-start gap-3 px-5 py-4 sm:px-6">
+						<button
+							type="button"
+							onClick={toggleAbout}
+							aria-expanded={aboutOpen}
+							aria-controls="project-about-detail"
+							className="flex min-w-0 flex-1 flex-col gap-1.5 text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
 						>
-							{project.description || "No description yet."}
-						</span>
-					</button>
-					<EditButton
-						label="Edit project brief"
-						onClick={() => setEditSection("description")}
-					/>
-				</div>
-				{!aboutOpen ? (
-					<div className="flex flex-wrap items-center gap-1.5 border-t border-border px-5 py-3 sm:px-6">
-						{project.projectTypes.map((type) => (
-							<span
-								key={type}
-								className="app-soft-badge rounded-full px-2.5 py-1 text-xs text-foreground/80"
-							>
-								{type}
+							<span className="flex items-center gap-2">
+								<span className="app-editorial-label">
+									About this project
+								</span>
+								<ChevronDownIcon
+									aria-hidden="true"
+									className={cn(
+										"size-3.5 text-muted-foreground transition-transform",
+										aboutOpen && "rotate-180",
+									)}
+								/>
 							</span>
-						))}
-						{/* These two carry the onboarding anchors while the
+							<span
+								className={cn(
+									"text-sm leading-6 text-foreground/85",
+									!aboutOpen && "line-clamp-1",
+									!project.description &&
+										"text-muted-foreground",
+								)}
+							>
+								{project.description || "No description yet."}
+							</span>
+						</button>
+						<EditButton
+							label="Edit project brief"
+							onClick={() => setEditSection("description")}
+						/>
+					</div>
+					{!aboutOpen ? (
+						<div className="flex flex-wrap items-center gap-1.5 border-t border-border px-5 py-3 sm:px-6">
+							{project.projectTypes.map((type) => (
+								<span
+									key={type}
+									className="app-soft-badge rounded-full px-2.5 py-1 text-xs text-foreground/80"
+								>
+									{type}
+								</span>
+							))}
+							{/* These two carry the onboarding anchors while the
 						    detail is folded, so a "Show me" still lands on the
 						    right fact and opening it takes one click. */}
-						<button
-							type="button"
-							onClick={toggleAbout}
-							data-onboarding-target="overview-tech-stack"
-							className="rounded-full px-2 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
+							<button
+								type="button"
+								onClick={toggleAbout}
+								data-onboarding-target="overview-tech-stack"
+								className="rounded-full px-2 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
+							>
+								{project.techStack?.length || 0} technologies
+							</button>
+							<span
+								aria-hidden="true"
+								className="text-muted-foreground"
+							>
+								·
+							</span>
+							<button
+								type="button"
+								onClick={toggleAbout}
+								data-onboarding-target="overview-feature-snapshot"
+								className="rounded-full px-2 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
+							>
+								{project.features?.length || 0} features
+							</button>
+							{!project.goals ? (
+								<>
+									<span
+										aria-hidden="true"
+										className="text-muted-foreground"
+									>
+										·
+									</span>
+									<button
+										type="button"
+										onClick={() => setEditSection("goals")}
+										className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
+									>
+										<PlusIcon className="size-3" />
+										Add goals
+									</button>
+								</>
+							) : null}
+						</div>
+					) : (
+						<div
+							id="project-about-detail"
+							className="divide-y divide-border border-t border-border px-5 sm:px-6"
 						>
-							{project.techStack?.length || 0} technologies
-						</button>
-						<span
-							aria-hidden="true"
-							className="text-muted-foreground"
-						>
-							·
-						</span>
-						<button
-							type="button"
-							onClick={toggleAbout}
-							data-onboarding-target="overview-feature-snapshot"
-							className="rounded-full px-2 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
-						>
-							{project.features?.length || 0} features
-						</button>
-						{!project.goals ? (
-							<>
-								<span
-									aria-hidden="true"
-									className="text-muted-foreground"
-								>
-									·
-								</span>
-								<button
-									type="button"
-									onClick={() => setEditSection("goals")}
-									className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
-								>
-									<PlusIcon className="size-3" />
-									Add goals
-								</button>
-							</>
-						) : null}
-					</div>
-				) : (
-					<div
-						id="project-about-detail"
-						className="divide-y divide-border border-t border-border px-5 sm:px-6"
-					>
-						{project.description &&
-						project.description.length > 220 ? (
-							<div className="py-3">
-								<button
-									type="button"
-									onClick={() =>
-										setIsDescriptionExpanded(
-											!isDescriptionExpanded,
-										)
-									}
-									className="inline-flex items-center gap-1 text-sm text-muted-foreground transition-colors hover:text-foreground"
-								>
+							{project.description &&
+							project.description.length > 220 ? (
+								<div className="py-3">
+									<button
+										type="button"
+										onClick={() =>
+											setIsDescriptionExpanded(
+												!isDescriptionExpanded,
+											)
+										}
+										className="inline-flex items-center gap-1 text-sm text-muted-foreground transition-colors hover:text-foreground"
+									>
+										{isDescriptionExpanded ? (
+											<>
+												<ChevronUpIcon className="size-4" />
+												Show less of the description
+											</>
+										) : (
+											<>
+												<ChevronDownIcon className="size-4" />
+												Show the full description
+											</>
+										)}
+									</button>
 									{isDescriptionExpanded ? (
-										<>
-											<ChevronUpIcon className="size-4" />
-											Show less of the description
-										</>
-									) : (
-										<>
-											<ChevronDownIcon className="size-4" />
-											Show the full description
-										</>
-									)}
-								</button>
-								{isDescriptionExpanded ? (
-									<p className="mt-2 whitespace-pre-wrap text-sm leading-7 text-foreground/85">
-										{project.description}
-									</p>
-								) : null}
-							</div>
-						) : null}
+										<p className="mt-2 whitespace-pre-wrap text-sm leading-7 text-foreground/85">
+											{project.description}
+										</p>
+									) : null}
+								</div>
+							) : null}
 
-						<Block
-							label="Goals"
-							action={
-								<EditButton
-									label="Edit goals"
-									onClick={() => setEditSection("goals")}
-								/>
-							}
-						>
-							{project.goals ? (
-								<p className="text-sm leading-6 text-foreground/85">
-									{project.goals}
-								</p>
-							) : (
-								<button
-									type="button"
-									onClick={() => setEditSection("goals")}
-									className="inline-flex items-center gap-1 text-sm text-muted-foreground transition-colors hover:text-foreground"
-								>
-									<PlusIcon className="size-3.5" />
-									Add goals to anchor the delivery outcome
-								</button>
-							)}
-						</Block>
-
-						<Block
-							label="Features"
-							data-onboarding-target="overview-feature-snapshot"
-							action={
-								<EditButton
-									label="Edit features"
-									onClick={() => setEditSection("features")}
-								/>
-							}
-						>
-							<Chips
-								items={project.features ?? []}
-								empty="No features planned yet."
-								limit={6}
-							/>
-						</Block>
-
-						<div className="grid gap-x-8 sm:grid-cols-[200px_minmax(0,1fr)]">
 							<Block
-								label="Project types"
+								label="Goals"
 								action={
 									<EditButton
-										label="Edit project types"
-										onClick={() => setEditSection("types")}
+										label="Edit goals"
+										onClick={() => setEditSection("goals")}
 									/>
 								}
 							>
-								<Chips
-									items={project.projectTypes}
-									empty="No project types selected yet."
-								/>
+								{project.goals ? (
+									<p className="text-sm leading-6 text-foreground/85">
+										{project.goals}
+									</p>
+								) : (
+									<button
+										type="button"
+										onClick={() => setEditSection("goals")}
+										className="inline-flex items-center gap-1 text-sm text-muted-foreground transition-colors hover:text-foreground"
+									>
+										<PlusIcon className="size-3.5" />
+										Add goals to anchor the delivery outcome
+									</button>
+								)}
 							</Block>
+
 							<Block
-								label="Tech stack"
-								className="border-t border-border sm:border-t-0"
-								data-onboarding-target="overview-tech-stack"
+								label="Features"
+								data-onboarding-target="overview-feature-snapshot"
 								action={
 									<EditButton
-										label="Edit tech stack"
+										label="Edit features"
 										onClick={() =>
-											setEditSection("techStack")
+											setEditSection("features")
 										}
 									/>
 								}
 							>
 								<Chips
-									items={project.techStack ?? []}
-									empty="No tech stack recorded yet."
+									items={project.features ?? []}
+									empty="No features planned yet."
+									limit={6}
 								/>
 							</Block>
+
+							<div className="grid gap-x-8 sm:grid-cols-[200px_minmax(0,1fr)]">
+								<Block
+									label="Project types"
+									action={
+										<EditButton
+											label="Edit project types"
+											onClick={() =>
+												setEditSection("types")
+											}
+										/>
+									}
+								>
+									<Chips
+										items={project.projectTypes}
+										empty="No project types selected yet."
+									/>
+								</Block>
+								<Block
+									label="Tech stack"
+									className="border-t border-border sm:border-t-0"
+									data-onboarding-target="overview-tech-stack"
+									action={
+										<EditButton
+											label="Edit tech stack"
+											onClick={() =>
+												setEditSection("techStack")
+											}
+										/>
+									}
+								>
+									<Chips
+										items={project.techStack ?? []}
+										empty="No tech stack recorded yet."
+									/>
+								</Block>
+							</div>
 						</div>
-					</div>
-				)}
-			</section>
+					)}
+				</section>
+			)}
 
 			{/* Quiet Agent Runtime summary — full configuration lives in Settings -> Agent Runtime */}
 			<section

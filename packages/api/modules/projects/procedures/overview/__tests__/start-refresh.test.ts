@@ -54,6 +54,7 @@ import {
 	BASE_TIME,
 	call,
 	declaredPermission,
+	fakeDb,
 	mocks,
 	ORG_A,
 	PROJECT_A,
@@ -136,13 +137,17 @@ describe("projects.overview.startRefresh", () => {
 		);
 	});
 
+	// A member's run may use a ChatGPT plan: their own or one the organization
+	// shares. A guest's may not, since the shared plans are the organization's
+	// and the plan pool does not check membership; their run stays on the
+	// organization's provider, as before.
 	it.each([
-		["an Editor", USERS.editor],
-		["a guest Editor from another organization", USERS.guestEditor],
-		["the project's creator", USERS.owner],
+		["an Editor", USERS.editor, true],
+		["a guest Editor from another organization", USERS.guestEditor, false],
+		["the project's creator", USERS.owner, true],
 	])(
 		"lets %s start a run with the project's default mode, for the project's organization",
-		async (_who, userId) => {
+		async (_who, userId, planEligible) => {
 			const result = await start(userId);
 
 			expect(result).toEqual({
@@ -178,12 +183,38 @@ describe("projects.overview.startRefresh", () => {
 							organizationId: ORG_A,
 							userId,
 							mode: "DO_BOTH",
+							planEligible,
 						},
 					],
 				}),
 			);
 		},
 	);
+
+	it("keeps a run off the ChatGPT plans when membership cannot be read", async () => {
+		// Authorization reads membership too; the lookup fails only after the
+		// claim, where the start decides plan eligibility.
+		const { member } = fakeDb;
+		const findFirst = member.findFirst;
+		mocks.claimOverviewRefreshRun.mockImplementation(async () => {
+			member.findFirst = async () => {
+				throw new Error("database unavailable");
+			};
+			return { status: "ok", run: claimedRun(), expiredRunId: null };
+		});
+		try {
+			await start(USERS.editor);
+		} finally {
+			member.findFirst = findFirst;
+		}
+
+		expect(temporal.start).toHaveBeenCalledWith(
+			"overviewRefreshWorkflow",
+			expect.objectContaining({
+				args: [expect.objectContaining({ planEligible: false })],
+			}),
+		);
+	});
 
 	it("claims before it starts the workflow", async () => {
 		const order: string[] = [];

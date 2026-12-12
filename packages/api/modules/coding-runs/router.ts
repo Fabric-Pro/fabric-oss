@@ -14,8 +14,10 @@ import { pollLiveStatusProcedure } from "./procedures/poll-live-status";
 import { recoverCodingRunProcedure } from "./procedures/recover-coding-run";
 import {
 	connectRemoteServerProcedure,
+	createLoopPairingProcedure,
 	disconnectRemoteServerProcedure,
 	listRemoteServersProcedure,
+	loopServerReadinessProcedure,
 	rotateLoopNotifySecretProcedure,
 } from "./procedures/remote-servers";
 import { sendFollowUpProcedure } from "./procedures/send-follow-up";
@@ -29,6 +31,8 @@ export const codingRunsRouter = {
 		connect: connectRemoteServerProcedure,
 		disconnect: disconnectRemoteServerProcedure,
 		rotateNotifySecret: rotateLoopNotifySecretProcedure,
+		createPairing: createLoopPairingProcedure,
+		readiness: loopServerReadinessProcedure,
 	},
 	start: startCodingRunProcedure,
 	get: getCodingRunProcedure,

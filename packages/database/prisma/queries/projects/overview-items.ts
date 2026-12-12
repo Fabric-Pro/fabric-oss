@@ -680,6 +680,22 @@ function unchangedResult(item: OverviewItemRecord): OverviewItemOk {
 }
 
 /**
+ * A refusal when the caller read the item at another revision than it has
+ * now: someone changed it since, so the write would replace a newer value.
+ * Callers test it after their no-op test, so resending a change that already
+ * applied stays a no-op rather than a conflict.
+ */
+function staleRevision(
+	item: OverviewItemRecord,
+	expectedRevision: number | undefined,
+): OverviewItemRefusal | null {
+	if (expectedRevision === undefined || expectedRevision === item.revision) {
+		return null;
+	}
+	return { status: "conflict", target: "item", revision: item.revision };
+}
+
+/**
  * Change one item's fields (bumping its revision), outdate its PENDING
  * recommendations, and rewrite its section's column if the projection moved.
  */
@@ -845,15 +861,9 @@ export function editOverviewItemText(
 			if (checked.label === item.label) {
 				return unchangedResult(item);
 			}
-			if (
-				input.expectedRevision !== undefined &&
-				input.expectedRevision !== item.revision
-			) {
-				return {
-					status: "conflict",
-					target: "item",
-					revision: item.revision,
-				};
+			const stale = staleRevision(item, input.expectedRevision);
+			if (stale) {
+				return stale;
 			}
 			if (section === "goals") {
 				const after = sectionItems(locked.items, section).map(
@@ -885,13 +895,16 @@ export function editOverviewItemText(
 /**
  * Set an item's classification (NONE, AS_IS or TO_BE) by hand. Bumps the
  * revision and outdates the item's PENDING recommendations; the column is
- * unchanged, because the projection includes every classification.
+ * unchanged, because the projection includes every classification. With
+ * `expectedRevision`, refused as a conflict when the item changed since the
+ * caller read it, as {@link editOverviewItemText} is.
  */
 export function classifyOverviewItem(
 	input: {
 		projectId: string;
 		item: OverviewItemRef;
 		classification: OverviewClassification;
+		expectedRevision?: number;
 	},
 	options?: OverviewWriteOptions,
 ): Promise<OverviewItemCommandResult> {
@@ -906,6 +919,10 @@ export function classifyOverviewItem(
 			if (item.classification === input.classification) {
 				return unchangedResult(item);
 			}
+			const stale = staleRevision(item, input.expectedRevision);
+			if (stale) {
+				return stale;
+			}
 			return updateItem(
 				locked,
 				item,
@@ -916,12 +933,16 @@ export function classifyOverviewItem(
 	);
 }
 
-/** Set a goal's horizon by hand. Goals only. */
+/**
+ * Set a goal's horizon by hand. Goals only. With `expectedRevision`, refused
+ * as a conflict when the goal changed since the caller read it.
+ */
 export function setOverviewGoalHorizon(
 	input: {
 		projectId: string;
 		item: OverviewItemRef;
 		horizon: OverviewGoalHorizon;
+		expectedRevision?: number;
 	},
 	options?: OverviewWriteOptions,
 ): Promise<OverviewItemCommandResult> {
@@ -939,6 +960,10 @@ export function setOverviewGoalHorizon(
 			if (item.horizon === input.horizon) {
 				return unchangedResult(item);
 			}
+			const stale = staleRevision(item, input.expectedRevision);
+			if (stale) {
+				return stale;
+			}
 			return updateItem(
 				locked,
 				item,
@@ -952,10 +977,16 @@ export function setOverviewGoalHorizon(
 /**
  * Remove an item by hand: outdate its PENDING recommendations, delete it,
  * close the gap in its section's positions and rewrite the section's column.
- * Removing the last goal writes the empty goals value.
+ * Removing the last goal writes the empty goals value. With
+ * `expectedRevision`, refused as a conflict, and nothing removed, when the
+ * item changed since the caller read it.
  */
 export function removeOverviewItem(
-	input: { projectId: string; item: OverviewItemRef },
+	input: {
+		projectId: string;
+		item: OverviewItemRef;
+		expectedRevision?: number;
+	},
 	options?: OverviewWriteOptions,
 ): Promise<OverviewItemCommandResult> {
 	return withResolvedItem(
@@ -963,6 +994,10 @@ export function removeOverviewItem(
 		input.item,
 		options,
 		async ({ tx, projectId, organizationId, columns, items }, item) => {
+			const stale = staleRevision(item, input.expectedRevision);
+			if (stale) {
+				return stale;
+			}
 			const scope = { projectId, organizationId };
 			const section = sectionOf(item);
 			const outdatedRecommendationIds =

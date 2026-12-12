@@ -284,3 +284,21 @@ it("honours the rate limit", async () => {
 	expect(response.status).toBe(429);
 	expect(m.config).not.toHaveBeenCalled();
 });
+
+it("accepts a signed pairing ping without looking for a run", async () => {
+	const body = JSON.stringify({
+		type: "loop.ping",
+		id: "ping-1",
+		at: new Date().toISOString(),
+	});
+	const response = await post(body, sign(body));
+	expect(response.status).toBe(202);
+	expect(m.findRuns).not.toHaveBeenCalled();
+	expect(m.signal).not.toHaveBeenCalled();
+});
+
+it("refuses a ping signed with another secret", async () => {
+	const body = JSON.stringify({ type: "loop.ping", id: "ping-1" });
+	const response = await post(body, sign(body, undefined, "another-secret"));
+	expect(response.status).toBe(401);
+});

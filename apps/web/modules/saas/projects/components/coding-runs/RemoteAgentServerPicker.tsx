@@ -29,6 +29,15 @@ import {
 import { useTranslations } from "next-intl";
 import { useEffect, useId, useState } from "react";
 import { toast } from "sonner";
+
+/**
+ * The address a relay connection is kept under (`LOOP_RELAY_ORIGIN` in
+ * @repo/database, which a browser bundle can't import): it reaches nothing,
+ * so it is shown as "through the relay" and never opened.
+ */
+export const LOOP_RELAY_ORIGIN = "https://loop-relay.invalid";
+
+import { LoopReadinessPanel } from "./LoopReadinessPanel";
 import {
 	type LoopNotifySetup,
 	LoopNotifySetupNotice,
@@ -124,6 +133,8 @@ export function RemoteAgentServerPicker({
 	hasDefaultServer = false,
 	bridgeEnabled = true,
 	loopEnabled = false,
+	repo,
+	checkOnShow = false,
 	value,
 	onChange,
 }: {
@@ -136,12 +147,18 @@ export function RemoteAgentServerPicker({
 	bridgeEnabled?: boolean;
 	/** Offer to connect Fabric Loop servers. */
 	loopEnabled?: boolean;
+	/** The repository work goes to (`owner/name`): a Loop server's readiness is read for it. */
+	repo?: string | null;
+	/** Read the chosen Loop server's readiness at once (the send dialog, open), not only on Check. */
+	checkOnShow?: boolean;
 	value: string;
 	onChange: (id: string) => void;
 }) {
 	const [notifySetup, setNotifySetup] = useState<LoopNotifySetup | null>(
 		null,
 	);
+	// a Loop server just connected: its readiness is read once at once
+	const [justConnected, setJustConnected] = useState<string | null>(null);
 	const t = useTranslations("projects.remoteAgents");
 	const id = useId();
 	const queryClient = useQueryClient();
@@ -404,9 +421,15 @@ export function RemoteAgentServerPicker({
 									)}
 								</div>
 								<div className="flex flex-wrap items-center justify-between gap-2">
-									<span className="break-all font-mono text-[11px] text-muted-foreground">
-										{server.url}
-									</span>
+									{server.url === LOOP_RELAY_ORIGIN ? (
+										<span className="text-[11px] text-muted-foreground">
+											{t("throughRelay")}
+										</span>
+									) : (
+										<span className="break-all font-mono text-[11px] text-muted-foreground">
+											{server.url}
+										</span>
+									)}
 									<Badge
 										variant="outline"
 										className="shrink-0 rounded-full px-1.5 py-0 text-[10px]"
@@ -459,10 +482,14 @@ export function RemoteAgentServerPicker({
 									? "teamHelp"
 									: "privateHelp",
 							)
-						: t("emptyHelp")}
+						: t(
+								loopEnabled && !bridgeEnabled
+									? "emptyHelpLoop"
+									: "emptyHelp",
+							)}
 				</p>
 				<div className="flex items-center gap-2">
-					{selected && (
+					{selected && selected.url !== LOOP_RELAY_ORIGIN && (
 						<Button
 							asChild
 							variant="outline"
@@ -480,6 +507,7 @@ export function RemoteAgentServerPicker({
 						</Button>
 					)}
 					{selected?.kind === "FABRIC_LOOP" &&
+						selected.url !== LOOP_RELAY_ORIGIN &&
 						(selected.scope === "PRIVATE"
 							? selected.ownedByCaller
 							: canShare) && (
@@ -507,9 +535,11 @@ export function RemoteAgentServerPicker({
 								loading={disconnect.isPending}
 								onClick={() => disconnect.mutate()}
 								title={
-									selected.kind === "FABRIC_LOOP"
-										? "Stops new runs and answers. Runs already going still read and cancel their items; the token stays in Credential Manager until you remove it there."
-										: undefined
+									selected.kind !== "FABRIC_LOOP"
+										? undefined
+										: selected.url === LOOP_RELAY_ORIGIN
+											? "Stops new runs and closes the relay: Fabric can no longer follow or cancel runs already going on this server. The token stays in Credential Manager until you remove it there."
+											: "Stops new runs and answers. Runs already going still read and cancel their items; the token stays in Credential Manager until you remove it there."
 								}
 							>
 								<Trash2Icon className="size-3" />
@@ -518,6 +548,18 @@ export function RemoteAgentServerPicker({
 						)}
 				</div>
 			</div>
+
+			{selected?.kind === "FABRIC_LOOP" && (
+				<LoopReadinessPanel
+					key={selected.id}
+					projectId={projectId}
+					organizationId={organizationId}
+					serverId={selected.id}
+					repo={repo}
+					auto={checkOnShow || justConnected === selected.id}
+					afterConnect={justConnected === selected.id}
+				/>
+			)}
 
 			{notifySetup && (
 				<LoopNotifySetupNotice
@@ -531,8 +573,12 @@ export function RemoteAgentServerPicker({
 					projectId={projectId}
 					organizationId={organizationId}
 					canShare={canShare}
-					onConnected={onChange}
+					onConnected={(connected) => {
+						setJustConnected(connected);
+						onChange(connected);
+					}}
 					defaultOpen={!bridgeEnabled && servers.length === 0}
+					listedServers={servers}
 				/>
 			)}
 

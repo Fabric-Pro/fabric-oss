@@ -42,6 +42,11 @@ const activityStubs = vi.hoisted(() => ({
 	closeStorySyncJob: vi.fn(),
 	createOrUpdateTestCaseFromPMItem: vi.fn(),
 	autoFillStoryCategories: vi.fn(async () => ({ assigned: 0 })),
+	renderAdoStoryFieldsForPush: vi.fn(),
+	checkStoryPmLink: vi.fn(async () => ({ success: true })),
+	detectAndStampPmPushConflict: vi.fn(async () => ({
+		hasConflict: false,
+	})),
 }));
 
 const patchedMock = vi.hoisted(() => vi.fn((_patchId: string) => true));
@@ -1000,6 +1005,43 @@ describe("storySyncWorkflow — push orchestration", () => {
 		expect(activityStubs.createStoryInPmWithClaim).not.toHaveBeenCalled();
 	});
 
+	it("HTML tools get the shared converter: a nested list and the Fizzy back-link render as HTML", async () => {
+		activityStubs.discoverPMToolCapabilities.mockResolvedValue(
+			MCP_FIZZY_CAPABILITIES,
+		);
+		activityStubs.getStoriesToSync.mockResolvedValue([
+			{
+				id: "story-1",
+				identifier: "F-1",
+				title: "First story",
+				description:
+					'- Gap\n  - Impact\n\n<p><a href="https://app.example.com/s/1">View in Fabric</a></p>',
+				externalId: null,
+				externalUrl: null,
+			},
+		]);
+
+		await storySyncWorkflow({
+			projectId: "proj-5",
+			mcpServerId: "srv-fizzy",
+			mcpConfigId: "cfg-1",
+			containerId: "board-xyz",
+			userId: "user-2",
+			organizationId: "org-2",
+			direction: "push",
+			additionalContext: { account_slug: "example-org" },
+		});
+
+		expect(activityStubs.createStoryInPmWithClaim).toHaveBeenCalledWith(
+			expect.objectContaining({
+				createArgs: expect.objectContaining({
+					description:
+						'<ul><li>Gap<ul><li>Impact</li></ul></li></ul><p><a href="https://app.example.com/s/1">View in Fabric</a></p>',
+				}),
+			}),
+		);
+	});
+
 	it("bulk-sync-create-claim-v1: the create goes through createStoryInPmWithClaim with the built create args", async () => {
 		activityStubs.discoverPMToolCapabilities.mockResolvedValue(
 			MCP_FIZZY_CAPABILITIES,
@@ -1355,6 +1397,42 @@ describe("storySyncWorkflow — pull workItemType threading (#1305)", () => {
 			}),
 		);
 	});
+
+	it("pull threads acceptanceCriteria from the listing item into createOrUpdateStoryFromPMItem", async () => {
+		activityStubs.listWorkItemsFromPM.mockResolvedValue({
+			items: [
+				{
+					id: "148",
+					title: "Sales dashboard",
+					description: "<p>Body</p>",
+					acceptanceCriteria: "<ul><li>Given x</li></ul>",
+					url: "https://dev.azure.com/example-org/Fabric/_workitems/edit/148",
+					workItemType: "User Story",
+				},
+			],
+			total: 1,
+		});
+
+		const output = await storySyncWorkflow({
+			projectId: "proj-pull-ac",
+			mcpServerId: "srv-ado",
+			mcpConfigId: "cfg-ado",
+			containerId: "Fabric",
+			userId: "user-1",
+			organizationId: "org-1",
+			direction: "pull",
+		});
+
+		expect(output.success).toBe(true);
+		expect(
+			activityStubs.createOrUpdateStoryFromPMItem,
+		).toHaveBeenCalledWith(
+			expect.objectContaining({
+				externalId: "148",
+				acceptanceCriteria: "<ul><li>Given x</li></ul>",
+			}),
+		);
+	});
 });
 
 describe("storySyncWorkflow — push workItemType resolution via enableTypeMapping (#1305)", () => {
@@ -1491,6 +1569,171 @@ describe("storySyncWorkflow — push workItemType resolution via enableTypeMappi
 // =============================================================================
 // PM_STORY_SYNC job row close (FR54)
 // =============================================================================
+
+describe("storySyncWorkflow — ADO push writes HTML fields (bulk-sync-ado-html-v1)", () => {
+	const input = {
+		projectId: "proj-ado-html",
+		mcpServerId: "srv-ado",
+		mcpConfigId: "cfg-ado",
+		containerId: "MyProject",
+		userId: "user-1",
+		organizationId: "org-1",
+		direction: "push" as const,
+		additionalContext: {},
+	};
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		patchedMock.mockImplementation(() => true);
+		activityStubs.discoverPMToolCapabilities.mockResolvedValue(
+			ADO_CAPABILITIES,
+		);
+		activityStubs.getStoriesToSync.mockResolvedValue([
+			{
+				id: "s-html-1",
+				identifier: "F-HTML-1",
+				title: "Sales dashboard landing page",
+				description: "## Scope\n\n- Present the dashboard",
+				acceptanceCriteria: "- Given a signed-in user",
+				releaseNotes: null,
+				kind: "FEATURE",
+				externalId: null,
+				externalUrl: null,
+			},
+		]);
+		activityStubs.renderAdoStoryFieldsForPush.mockResolvedValue({
+			description:
+				"<h2>Scope</h2><ul><li>Present the dashboard</li></ul>",
+			acceptanceCriteria: "<ul><li>Given a signed-in user</li></ul>",
+		});
+		activityStubs.executeMcpTool.mockResolvedValue(adoCreateResult());
+		activityStubs.createStoryInPmWithClaim.mockResolvedValue({
+			success: true,
+			externalId: "99",
+			outcome: "created",
+		});
+		activityStubs.updateStoryExternalRefs.mockResolvedValue(undefined);
+	});
+
+	it("creates with the activity's HTML and the Acceptance Criteria field", async () => {
+		const output = await storySyncWorkflow(input);
+
+		expect(output.syncedCount).toBe(1);
+		expect(activityStubs.renderAdoStoryFieldsForPush).toHaveBeenCalledWith({
+			story: {
+				description: "## Scope\n\n- Present the dashboard",
+				acceptanceCriteria: "- Given a signed-in user",
+				releaseNotes: null,
+			},
+			storyId: "s-html-1",
+			externalId: null,
+			workItemType: "User Story",
+			project: "MyProject",
+			mcpConfigId: "cfg-ado",
+			userId: "user-1",
+			organizationId: "org-1",
+			additionalContext: {},
+			availableTools: ADO_CAPABILITIES.availableTools,
+		});
+		expect(lastCreateArgs()?.fields).toEqual([
+			{ name: "System.Title", value: "Sales dashboard landing page" },
+			{
+				name: "System.Description",
+				value: "<h2>Scope</h2><ul><li>Present the dashboard</li></ul>",
+				format: "Html",
+			},
+			{
+				name: "Microsoft.VSTS.Common.AcceptanceCriteria",
+				value: "<ul><li>Given a signed-in user</li></ul>",
+				format: "Html",
+			},
+		]);
+		// bulk-sync-ado-baseline-v1: the drift baseline is stamped from a
+		// readback of ADO's stored body (ADO reserializes HTML on save), so
+		// the next drift check compares like with like — not the sent body
+		// or a previous path's rendering.
+		expect(activityStubs.updateStoryExternalRefs).toHaveBeenCalledWith(
+			expect.objectContaining({
+				storyId: "s-html-1",
+				externalId: "99",
+				baseline: expect.objectContaining({
+					mcpConfigId: "cfg-ado",
+					userId: "user-1",
+					containerId: "MyProject",
+				}),
+			}),
+		);
+	});
+
+	it("stamps the drift baseline after a bulk update push", async () => {
+		activityStubs.getStoriesToSync.mockResolvedValue([
+			{
+				id: "s-html-1",
+				identifier: "F-HTML-1",
+				title: "Sales dashboard landing page",
+				description: "## Scope\n\n- Present the dashboard",
+				acceptanceCriteria: "- Given a signed-in user",
+				releaseNotes: null,
+				kind: "FEATURE",
+				externalId: "99",
+				externalUrl: "https://example.com/99",
+			},
+		]);
+		activityStubs.executeMcpTool.mockResolvedValue({
+			success: true,
+			output: {},
+		});
+
+		const output = await storySyncWorkflow(input);
+
+		expect(output.syncedCount).toBe(1);
+		expect(activityStubs.updateStoryExternalRefs).toHaveBeenCalledWith(
+			expect.objectContaining({
+				storyId: "s-html-1",
+				externalId: "99",
+				baseline: expect.objectContaining({
+					mcpConfigId: "cfg-ado",
+					userId: "user-1",
+					containerId: "MyProject",
+				}),
+			}),
+		);
+	});
+
+	it("leaves the Acceptance Criteria field out when the activity kept the criteria in the body", async () => {
+		activityStubs.renderAdoStoryFieldsForPush.mockResolvedValue({
+			description: "<h2>Scope</h2>",
+			acceptanceCriteria: "",
+		});
+
+		await storySyncWorkflow(input);
+
+		expect(
+			(lastCreateArgs()?.fields as Array<{ name: string }>).map(
+				(f) => f.name,
+			),
+		).toEqual(["System.Title", "System.Description"]);
+	});
+
+	it("a history from before the patch keeps the raw markdown create", async () => {
+		patchedMock.mockImplementation((id) => id !== "bulk-sync-ado-html-v1");
+
+		await storySyncWorkflow(input);
+
+		expect(
+			activityStubs.renderAdoStoryFieldsForPush,
+		).not.toHaveBeenCalled();
+		const fields = lastCreateArgs()?.fields as Array<{
+			name: string;
+			format?: string;
+		}>;
+		expect(fields.map((f) => f.name)).toEqual([
+			"System.Title",
+			"System.Description",
+		]);
+		expect(fields[1]?.format).toBe("Markdown");
+	});
+});
 
 describe("storySyncWorkflow — closes the PM_STORY_SYNC job row", () => {
 	beforeEach(() => {

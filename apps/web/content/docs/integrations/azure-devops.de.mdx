@@ -70,6 +70,17 @@ Bug-Work-Items zeigen ihren Inhalt im Feld **Repro Steps**; Fabric schreibt dort
 - Prüfen Sie den Gesundheitsstatus des Servers in der MCP-Registry
 - Stellen Sie sicher, dass die verbundene Identität Zugriff auf das Zielprojekt hat
 
+## Tokens für Pull-Request-Reviews
+
+Für ein in **Einstellungen → Repositorys** verbundenes Repository kann Fabric Pull Requests prüfen und das Review als Thread zurückschreiben — auf Anforderung oder automatisch bei jedem Push über einen Service Hook. Die kleinsten Scopes für ein Personal Access Token:
+
+| Zweck | Scope | Scope-Name |
+|------|-------|------|
+| Pull Requests und ihre Änderungen lesen | **Code (Read)** | `vso.code` |
+| Den Review-Thread posten, bearbeiten und seinen Status setzen | **Pull Request Threads (Read & write)** | `vso.threads_full` |
+
+Sie können das Token des Repositorys schreibgeschützt lassen und Fabric ein zweites Token geben, das nur postet: Öffnen Sie bei eingeschaltetem Credential Manager das Menü des Repositorys und wählen Sie **Zugangsdaten zum Posten von Reviews**. Funktioniert dieses Token nicht mehr, schlägt das Posten fehl, statt auf das schreibgeschützte Token zurückzufallen. Die Einrichtung des Service Hooks beschreibt [Pull Requests](/docs/features/testing/pull-requests).
+
 ---
 
 ## Nächste Schritte

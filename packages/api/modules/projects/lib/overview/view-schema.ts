@@ -92,6 +92,8 @@ const overviewResolvedEvidenceSchema = z.discriminatedUnion("access", [
 		sourceId: z.string(),
 		label: z.string(),
 		sourceUpdatedAt: z.string(),
+		/** A context source's or transcript's own type, which picks its page. */
+		contextType: z.string().optional(),
 	}),
 	z.object({
 		kind: z.enum(OVERVIEW_EVIDENCE_KINDS),

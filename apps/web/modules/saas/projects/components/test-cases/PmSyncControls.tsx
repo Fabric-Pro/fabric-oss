@@ -367,6 +367,10 @@ export function PmSyncControls({
 								projectId,
 								testCaseId,
 								organizationId,
+								// Retrying a CONFLICT case is the explicit
+								// "push mine anyway" heal for a stale drift
+								// baseline; a FAILED retry still re-checks.
+								pushAnyway: lastPmSyncStatus === "CONFLICT",
 							})
 						}
 					>

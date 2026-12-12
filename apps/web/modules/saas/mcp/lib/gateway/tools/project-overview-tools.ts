@@ -50,18 +50,24 @@ type ProjectOverviewReadAccess = (
  * at load. Parsed through the wire schema the app's route declares as its
  * output, so a field the command adds by mistake never reaches an agent
  * either; the schema module is loaded lazily too, as it reads the database
- * package's schemas.
+ * package's schemas. `skipEvidence` is for the accepted-Overview tool only:
+ * it shows no recommendation content, so it does not make the command resolve
+ * evidence for it.
  */
 async function readOverviewFor(
 	projectId: string,
 	session: GatewaySession,
+	{ skipEvidence = false }: { skipEvidence?: boolean } = {},
 ): Promise<OverviewView> {
 	const [{ readOverview }, { overviewViewSchema }] = await Promise.all([
 		import("@repo/api/modules/projects/lib/overview/commands"),
 		import("@repo/api/modules/projects/lib/overview/view-schema"),
 	]);
 	return overviewViewSchema.parse(
-		await readOverview({ projectId, userId: session.userId }),
+		await readOverview(
+			{ projectId, userId: session.userId },
+			{ skipEvidence },
+		),
 	);
 }
 
@@ -163,13 +169,14 @@ const EVIDENCE_SCOPE: Partial<Record<OverviewEvidenceKind, ToolScope>> = {
  * A recommendation that cites such a source was written from it, so its text
  * (rationale, proposed value, flag detail, status reason) is withheld as well:
  * the key sees that the recommendation exists, never what the source said.
- * The same holds for a source the person may not open, such as a meeting
- * transcript they did not attend, which the command already marks restricted;
- * here MCP is deliberately narrower than the app, which still shows the text.
+ * A source the person may not open, such as a meeting transcript they did not
+ * attend, comes back restricted with its text already withheld by the command,
+ * for every transport; here it gets the same `content: "restricted"` answer.
  */
 function withinKeyScope(
 	recommendation: OverviewRecommendationView,
 	session: GatewaySession,
+	standingItemIds: ReadonlySet<string>,
 ) {
 	let citesUnreadable = false;
 	const evidence = recommendation.evidence.map((reference) => {
@@ -197,7 +204,13 @@ function withinKeyScope(
 		status: recommendation.status,
 		content: "restricted" as const,
 		targetItemId: recommendation.targetItemId,
-		targetLabel: recommendation.targetLabel,
+		// Only the label of an item that still stands: a removed item's
+		// saved label is not the accepted Overview's any more.
+		targetLabel:
+			recommendation.targetItemId &&
+			standingItemIds.has(recommendation.targetItemId)
+				? recommendation.targetLabel
+				: null,
 		evidence,
 		createdAt: recommendation.createdAt,
 		updatedAt: recommendation.updatedAt,
@@ -218,7 +231,9 @@ export function createProjectOverviewTools(
 			return errorResult(NOT_FOUND);
 		}
 		try {
-			const view = await readOverviewFor(parsed.data.projectId, session);
+			const view = await readOverviewFor(parsed.data.projectId, session, {
+				skipEvidence: true,
+			});
 			return jsonResult(acceptedOverview(view));
 		} catch (error) {
 			return refusal(error, OVERVIEW_FORBIDDEN);
@@ -249,12 +264,21 @@ export function createProjectOverviewTools(
 				return errorResult(RECOMMENDATIONS_FORBIDDEN);
 			}
 			const { undecided, superseded, outdated } = view.recommendations;
+			const standing = new Set(
+				OVERVIEW_ITEM_SECTIONS.flatMap((section) =>
+					view.sections[section].items.flatMap(({ itemId }) =>
+						itemId ? [itemId] : [],
+					),
+				),
+			);
+			const scoped = (r: OverviewRecommendationView) =>
+				withinKeyScope(r, session, standing);
 			return jsonResult({
 				projectId: view.projectId,
 				undecidedCount: view.undecidedCount,
-				undecided: undecided.map((r) => withinKeyScope(r, session)),
-				superseded: superseded.map((r) => withinKeyScope(r, session)),
-				outdated: outdated.map((r) => withinKeyScope(r, session)),
+				undecided: undecided.map(scoped),
+				superseded: superseded.map(scoped),
+				outdated: outdated.map(scoped),
 			});
 		},
 	);

@@ -17,6 +17,7 @@ import { structuredPatch } from "diff";
 import type {
 	ProviderFileChange,
 	PrReviewProvider,
+	ReviewThreadStatus,
 } from "./pr-review-providers";
 import {
 	hostRefused,
@@ -400,7 +401,9 @@ export const azureProvider: PrReviewProvider = {
 		let assembledFiles = 0;
 		if (headSha && baseSha) {
 			const changes = await fetch(
-				`${base}/diffs/commits?baseVersion=${baseSha}&targetVersion=${headSha}&$top=${MAX_AZURE_FILES}&api-version=${ADO_API_VERSION}`,
+				// Without the version types Azure reads both SHAs as branch names
+				// and answers 404, though the pull request itself was found.
+				`${base}/diffs/commits?baseVersion=${baseSha}&baseVersionType=commit&targetVersion=${headSha}&targetVersionType=commit&$top=${MAX_AZURE_FILES}&api-version=${ADO_API_VERSION}`,
 				{ headers: auth },
 			);
 			// 203 is ADO's sign-in page for a bad PAT; handled as a 401.
@@ -512,9 +515,9 @@ export const azureProvider: PrReviewProvider = {
 				authorLabel: pr.createdBy?.displayName ?? null,
 				headSha,
 				baseSha,
-				webUrl: pr.repository?.webUrl
-					? `${pr.repository.webUrl}/pullrequest/${input.prNumber}`
-					: null,
+				// The connected URL is the repository's web address too, so the
+				// link survives a payload that leaves `repository.webUrl` out.
+				webUrl: `${pr.repository?.webUrl ?? azureRepositoryWebUrl(input.repositoryUrl)}/pullrequest/${input.prNumber}`,
 				// The files actually assembled, not a substring count of the
 				// rendered text: a diff whose own content contains "diff --git "
 				// would inflate that.
@@ -539,16 +542,17 @@ export const azureProvider: PrReviewProvider = {
 				// A thread with no file context is a pull-request-level comment,
 				// which is what this is.
 				//
-				// status 4 is "closed", NOT 1 ("active"). Azure DevOps has a
-				// comment-requirements policy that blocks completing a pull
-				// request while any thread is active, and nothing here can ever
-				// resolve one — so an active thread made this comment gate the
-				// merge, while its own last line promises "Advisory only — this
-				// comment blocks nothing". Closed is the neutral resolved state:
-				// Fixed, WontFix and ByDesign each assert a judgement about a
-				// problem that nobody made.
+				// Closed (4) unless the project chose Active (1). Azure DevOps
+				// has a comment-requirements policy that blocks completing a
+				// pull request while any thread is active, and nothing here can
+				// resolve one — so Active makes this comment gate the merge
+				// until a person resolves it. That is a team's choice to make,
+				// and the comment's footer says which one it made. Closed is
+				// the neutral resolved state: Fixed, WontFix and ByDesign each
+				// assert a judgement about a problem that nobody made.
 				// CommentThreadStatus: Unknown 0, Active 1, Fixed 2, WontFix 3,
 				// Closed 4, ByDesign 5, Pending 6.
+				// https://learn.microsoft.com/rest/api/azure/devops/git/pull-request-threads/create?view=azure-devops-rest-7.1
 				body: JSON.stringify({
 					comments: [
 						{
@@ -557,7 +561,9 @@ export const azureProvider: PrReviewProvider = {
 							commentType: 1,
 						},
 					],
-					status: 4,
+					status: azureThreadStatusCode(
+						input.threadStatus ?? "CLOSED",
+					),
 				}),
 			},
 		);
@@ -599,9 +605,45 @@ export const azureProvider: PrReviewProvider = {
 		if (response.status === ADO_SIGN_IN_PAGE_STATUS || !response.ok) {
 			throw hostRefused(azureEffectiveStatus(response), "comment");
 		}
+		if (input.reactivate) {
+			// Editing a comment leaves its thread's status alone, so a thread
+			// posted Active and since resolved would stay resolved on a push
+			// that brings new findings. Only the status is sent.
+			// https://learn.microsoft.com/rest/api/azure/devops/git/pull-request-threads/update?view=azure-devops-rest-7.1
+			const reopened = await fetch(
+				`${originOf(input.repositoryUrl)}/${encodeURIComponent(org)}/${encodeURIComponent(project)}/_apis/git/repositories/${encodeURIComponent(repo)}/pullRequests/${input.prNumber}/threads/${threadId}?api-version=${ADO_API_VERSION}`,
+				{
+					method: "PATCH",
+					headers: {
+						Authorization: azureAuth(input.token),
+						"Content-Type": "application/json",
+					},
+					body: JSON.stringify({
+						status: azureThreadStatusCode("ACTIVE"),
+					}),
+				},
+			);
+			if (reopened.status === ADO_SIGN_IN_PAGE_STATUS || !reopened.ok) {
+				throw hostRefused(azureEffectiveStatus(reopened), "comment");
+			}
+		}
 		return { id: input.commentId, webUrl: null };
 	},
 };
+
+/** Azure's `CommentThreadStatus` number for the status a project chose. */
+function azureThreadStatusCode(status: ReviewThreadStatus): 1 | 4 {
+	switch (status) {
+		case "ACTIVE":
+			return 1;
+		case "CLOSED":
+			return 4;
+		default: {
+			const unhandled: never = status;
+			throw new Error(`Unknown thread status: ${String(unhandled)}`);
+		}
+	}
+}
 
 /**
  * File diffs fetched per file, so this is capped.
@@ -659,6 +701,17 @@ async function azureFileDiff(input: {
 			},
 		);
 		return null;
+	}
+	// An image or other binary comes back as raw bytes. Diffing them as text is
+	// noise for a reviewer, and their NUL bytes made Postgres reject the stored
+	// diff, so the whole read failed. Git writes one line for such a file; so
+	// does this, and so does GitHub's own diff.
+	if (before.text?.includes("\u0000") || after.text?.includes("\u0000")) {
+		const oldName = before.missing
+			? "/dev/null"
+			: `a/${input.previousPath}`;
+		const newName = after.missing ? "/dev/null" : `b/${input.path}`;
+		return `Binary files ${oldName} and ${newName} differ`;
 	}
 
 	const patch = structuredPatch(
@@ -753,36 +806,74 @@ async function azureFileText(input: {
  * is the one place all three names survive together. `azureOrganization` is
  * preferred for the organization when set, because a PAT connection records it
  * explicitly, and the URL is the fallback.
+ *
+ * Segments are decoded here because the caller encodes them again; reading
+ * them raw sent `My%2520Project` for a project named `My Project`.
  */
-function azureParts(input: {
+export function azureParts(input: {
 	repositoryUrl: string;
 	repositoryOwner: string;
 	repositoryName: string;
 	azureOrganization?: string | null;
 }): { org: string; project: string; repo: string } {
-	const path = new URL(input.repositoryUrl).pathname
-		.split("/")
-		.filter(Boolean);
+	const url = new URL(input.repositoryUrl);
+	const path = url.pathname.split("/").filter(Boolean).map(decodeSegment);
 	const gitIndex = path.findIndex(
 		(segment) => segment.toLowerCase() === "_git",
 	);
-
-	// `{org}/{project}/_git/{repo}` puts _git third; a `{project}/_git/{repo}`
-	// URL on a `*.visualstudio.com` host puts it second and carries the
-	// organization in the hostname instead.
-	const projectFromUrl = gitIndex > 0 ? path[gitIndex - 1] : undefined;
-	const orgFromHost = new URL(input.repositoryUrl).hostname.match(
-		/^([^.]+)\.visualstudio\.com$/,
-	)?.[1];
+	const orgFromHost = url.hostname.match(/^([^.]+)\.visualstudio\.com$/)?.[1];
+	// Without `_git` the URL names no project at all. The owner then fails
+	// loudly as a project that does not exist, where a guess would resolve to
+	// the wrong place silently.
+	const project =
+		gitIndex < 0
+			? input.repositoryOwner
+			: (azureProjectBeforeGit(path, gitIndex, orgFromHost != null) ??
+				input.repositoryName);
 
 	return {
 		org: input.azureOrganization ?? orgFromHost ?? input.repositoryOwner,
-		// Falling back to the repository name would build a URL that resolves to
-		// the wrong place silently; the owner at least fails loudly as a project
-		// that does not exist.
-		project: projectFromUrl ?? input.repositoryOwner,
+		project,
 		repo: input.repositoryName,
 	};
+}
+
+/**
+ * The project segment in front of `_git`, or null when the URL leaves it out.
+ *
+ * `dev.azure.com/{org}/{project}/_git/{repo}` carries the organization first;
+ * `{org}.visualstudio.com/[DefaultCollection/]{project}/_git/{repo}` carries it
+ * in the hostname. Azure DevOps also serves `.../_git/{repo}` with no project
+ * segment when the repository has its project's name, so null means "the
+ * project is named like the repository", not "unknown".
+ */
+function azureProjectBeforeGit(
+	path: string[],
+	gitIndex: number,
+	orgInHostname: boolean,
+): string | null {
+	const before = path.slice(0, gitIndex);
+	const projectSegments = orgInHostname
+		? before.filter(
+				(segment) => segment.toLowerCase() !== "defaultcollection",
+			)
+		: before.slice(1);
+	return projectSegments.at(-1) ?? null;
+}
+
+/** `https://org@dev.azure.com/org/p/_git/r.git/` → `https://dev.azure.com/org/p/_git/r`. */
+function azureRepositoryWebUrl(repositoryUrl: string): string {
+	const url = new URL(repositoryUrl);
+	const path = url.pathname.replace(/\/+$/, "").replace(/\.git$/i, "");
+	return `${url.origin}${path}`;
+}
+
+function decodeSegment(segment: string): string {
+	try {
+		return decodeURIComponent(segment);
+	} catch {
+		return segment;
+	}
 }
 
 /** Azure takes a PAT as basic-auth password with an empty username. */

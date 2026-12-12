@@ -213,6 +213,7 @@ export async function listProjectRepoIntegrations(projectId: string) {
 			includedInCodeSearch: true,
 			tokenScopes: true,
 			credentialId: true,
+			reviewPostingCredentialId: true,
 			status: true,
 			lastHealthCheck: true,
 			lastError: true,
@@ -1022,6 +1023,26 @@ export async function findAllByRepoUrl(repositoryUrls: string[]) {
 	}
 	return db.projectRepositoryIntegration.findMany({
 		where: { id: { in: matched.map((row) => row.id) }, status: "ACTIVE" },
+		orderBy: { createdAt: "asc" },
+		include: {
+			project: {
+				select: { id: true, userId: true, organizationId: true },
+			},
+		},
+	});
+}
+
+/**
+ * One project's active integrations of one provider, in the same shape as
+ * {@link findAllByRepoUrl}. For a webhook whose repository URL spelling does
+ * not match the stored one exactly, so it can compare parsed names instead.
+ */
+export async function findActiveProjectRepoIntegrationsByProvider(
+	projectId: string,
+	provider: RepositoryProvider,
+) {
+	return db.projectRepositoryIntegration.findMany({
+		where: { projectId, provider, status: "ACTIVE" },
 		orderBy: { createdAt: "asc" },
 		include: {
 			project: {

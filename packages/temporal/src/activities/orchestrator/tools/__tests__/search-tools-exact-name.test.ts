@@ -14,6 +14,7 @@ const hoisted = vi.hoisted(() => ({
 	toolIndexSearch: vi.fn(),
 	findMany: vi.fn(),
 	getMcpClient: vi.fn(),
+	flag: vi.fn(),
 }));
 
 // Explicit mock (no importOriginal): the real @repo/database would keep
@@ -21,6 +22,7 @@ const hoisted = vi.hoisted(() => ({
 vi.mock("@repo/database", () => ({
 	checkConversationTurnDispatchable: vi.fn(),
 	db: { mCPConfig: { findMany: hoisted.findMany } },
+	isFeatureEnabledOrDefault: hoisted.flag,
 }));
 
 vi.mock("@repo/database/prisma/queries/lib/oauth-app-row", () => ({
@@ -110,6 +112,39 @@ beforeEach(() => {
 	vi.mocked(getFabricAiTools).mockReturnValue(DEFAULT_FABRIC_TOOLS);
 	hoisted.generateEmbeddings.mockResolvedValue({ embeddings: [] });
 	hoisted.toolIndexSearch.mockResolvedValue([]);
+	hoisted.flag.mockResolvedValue(true);
+});
+
+describe("searchAvailableTools questions about Fabric itself", () => {
+	async function offersDocsTool(query: string): Promise<boolean> {
+		// An empty catalog isolates capability matches from the keyword corpus.
+		vi.mocked(getFabricAiTools).mockReturnValue([]);
+		const result = await searchAvailableTools({ query, ...TENANT });
+		return result.results.some(
+			(tool) => tool.toolName === "fabric_search_docs",
+		);
+	}
+
+	it("offers the docs tool when FABRIC_SELF_KNOWLEDGE is on for the organization", async () => {
+		expect(await offersDocsTool("What can Fabric do?")).toBe(true);
+		expect(hoisted.flag).toHaveBeenCalledWith(
+			"FABRIC_SELF_KNOWLEDGE",
+			"org-example-1",
+		);
+	});
+
+	it("routes as before that feature when the flag is off", async () => {
+		hoisted.flag.mockResolvedValue(false);
+
+		expect(await offersDocsTool("What can Fabric do?")).toBe(false);
+		expect(await offersDocsTool("How do I add members?")).toBe(true);
+	});
+
+	it("reads the flag only for a query the flag can change", async () => {
+		await offersDocsTool("How do I add members?");
+
+		expect(hoisted.flag).not.toHaveBeenCalled();
+	});
 });
 
 describe("searchAvailableTools exact names", () => {

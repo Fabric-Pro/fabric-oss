@@ -43,6 +43,23 @@ it("shares task progress and PRs while withholding another owner's private runti
 	expect(JSON.stringify(result)).not.toContain("private-session-id");
 	expect(JSON.stringify(result)).not.toContain("private runtime details");
 });
+it("withholds a private Loop run's evidence from another member", async () => {
+	const loopRun = {
+		...run,
+		provider: "LOOP",
+		loopEvidence: {
+			summary: { verified: 1, total: 1 },
+			findings: [{ evidence: "private finding" }],
+		},
+	};
+	const [result] = await publicCodingRuns([loopRun], "example-teammate");
+	expect(result).toMatchObject({ loopEvidence: null });
+	expect(JSON.stringify(result)).not.toContain("private finding");
+	f.connections.mockResolvedValue([{ id: "example-connection" }]);
+	expect((await publicCodingRuns([loopRun], "example-owner"))[0]).toBe(
+		loopRun,
+	);
+});
 it("preserves the actual runtime projection for the owner or authorized team connection", async () => {
 	f.connections.mockResolvedValue([{ id: "example-connection" }]);
 	expect((await publicCodingRuns([run], "example-owner"))[0]).toBe(run);
