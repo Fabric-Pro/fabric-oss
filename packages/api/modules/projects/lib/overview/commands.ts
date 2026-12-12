@@ -8,6 +8,7 @@ import {
 	decideOverviewRecommendations as decideOverviewRecommendationRows,
 	editOverviewItemText,
 	failOverviewRefreshRun,
+	isOrganizationMember,
 	isOverviewTransientError,
 	loadProjectOverviewRows,
 	OVERVIEW_REFRESH_WORKFLOW_TIMEOUT_MS,
@@ -115,6 +116,16 @@ import type {
 export interface OverviewActor {
 	projectId: string;
 	userId: string;
+}
+
+export interface ReadOverviewOptions {
+	/**
+	 * Skip resolving recommendation evidence, for a caller that shows only the
+	 * accepted Overview. Everything that needs evidence is left out, so a
+	 * decider then gets the undecided count and no recommended additions,
+	 * exactly like a reader who cannot decide.
+	 */
+	skipEvidence?: boolean;
 }
 
 /** A writer, with the request its audit rows are attributed to. */
@@ -375,11 +386,13 @@ function displayItem(
 function recommendedAdditions(
 	undecided: readonly ParsedRecommendation[],
 	section: OverviewItemSection,
+	withheld: ReadonlySet<string>,
 ): OverviewView["sections"][OverviewItemSection]["recommendedAdditions"] {
 	return undecided.flatMap((recommendation) => {
 		const { proposedValue } = recommendation;
 		if (
 			recommendation.section !== section ||
+			withheld.has(recommendation.record.id) ||
 			proposedValue?.kind !== "ADD_ITEM"
 		) {
 			return [];
@@ -408,9 +421,17 @@ function recommendedAdditions(
  * them, and those the last completed refresh superseded or that became
  * outdated since, with their reasons. Everyone else gets the undecided count
  * and the flag badges only.
+ *
+ * A recommendation that cites a source the caller may not open (a meeting
+ * transcript they did not attend, code without repository read, a kind their
+ * role cannot read) was written from that source, so its text is withheld from
+ * them: no rationale, proposed value, flag detail or status reason, and no
+ * recommended addition carrying its label. The same rule holds for every
+ * transport, so the portal and MCP agree.
  */
 export async function readOverview(
 	actor: OverviewActor,
+	options: ReadOverviewOptions = {},
 ): Promise<OverviewView> {
 	const { organizationId, access } = await authorizeOverviewCaller(actor);
 	if (!holds(access, Permissions.PROJECT_READ)) {
@@ -451,6 +472,13 @@ export async function readOverview(
 		}
 	}
 
+	// Resolved before the sections: a withheld addition's label stays out of
+	// them. Skipping evidence leaves out everything that needs it.
+	const content =
+		canDecide && !options.skipEvidence
+			? await deciderRecommendations(actor, access, snapshot, undecided)
+			: null;
+
 	const sections = {} as OverviewView["sections"];
 	for (const section of OVERVIEW_ITEM_SECTIONS) {
 		sections[section] = {
@@ -462,8 +490,8 @@ export async function readOverview(
 				),
 			),
 			// An undecided addition shows its proposed label: deciders only.
-			recommendedAdditions: canDecide
-				? recommendedAdditions(undecided, section)
+			recommendedAdditions: content
+				? recommendedAdditions(undecided, section, content.withheld)
 				: [],
 		};
 	}
@@ -495,19 +523,24 @@ export async function readOverview(
 				: null,
 		undecidedCount: undecided.length,
 		aiProviderAvailable,
-		recommendations: canDecide
-			? await deciderRecommendations(actor, access, snapshot, undecided)
-			: { access: "count_only" },
+		recommendations: content?.view ?? { access: "count_only" },
 	};
 }
 
-/** The recommendations with their content, for a decider only. */
+/**
+ * The recommendations with their content, for a decider only, and the ids of
+ * those whose text is withheld because they cite a source the decider may not
+ * open.
+ */
 async function deciderRecommendations(
 	actor: OverviewActor,
 	access: EffectiveProjectAccess,
 	snapshot: ReturnType<typeof buildProjectOverviewSnapshot>,
 	undecided: ParsedRecommendation[],
-): Promise<Extract<OverviewView["recommendations"], { access: "decider" }>> {
+): Promise<{
+	view: Extract<OverviewView["recommendations"], { access: "decider" }>;
+	withheld: Set<string>;
+}> {
 	const superseded = snapshot.superseded.flatMap(
 		(record) => parseRecommendation(record) ?? [],
 	);
@@ -527,9 +560,17 @@ async function deciderRecommendations(
 			}
 		}
 	}
+	const withheld = new Set<string>();
 	const views = all.map(
 		(recommendation, index): OverviewRecommendationView => {
 			const { record } = recommendation;
+			const resolved = evidence[index] ?? [];
+			const hidden = resolved.some(
+				(reference) => reference.access === "restricted",
+			);
+			if (hidden) {
+				withheld.add(record.id);
+			}
 			return {
 				id: record.id,
 				section: recommendation.section,
@@ -539,31 +580,36 @@ async function deciderRecommendations(
 						OVERVIEW_VIEWABLE_RECOMMENDATION_STATUSES,
 						record.status,
 					) ?? "OUTDATED",
-				statusReason: record.statusReason,
+				statusReason: hidden ? null : record.statusReason,
 				targetItemId: record.targetItemId,
+				// A withheld card names only an item that still stands.
 				targetLabel:
 					(record.targetItemId
 						? labelById.get(record.targetItemId)
-						: undefined) ?? record.targetLabelSnapshot,
+						: undefined) ??
+					(hidden ? null : record.targetLabelSnapshot),
 				baseRevision: record.baseRevision,
-				proposedValue: recommendation.proposedValue,
-				flagDetail: recommendation.flagDetail,
-				rationale: record.rationale,
+				proposedValue: hidden ? null : recommendation.proposedValue,
+				flagDetail: hidden ? null : recommendation.flagDetail,
+				rationale: hidden ? null : record.rationale,
 				confidence: record.confidence,
-				evidence: evidence[index] ?? [],
+				evidence: resolved,
 				createdAt: record.createdAt,
 				updatedAt: record.updatedAt,
 			};
 		},
 	);
 	return {
-		access: "decider",
-		undecided: views.slice(0, undecided.length),
-		superseded: views.slice(
-			undecided.length,
-			undecided.length + superseded.length,
-		),
-		outdated: views.slice(undecided.length + superseded.length),
+		view: {
+			access: "decider",
+			undecided: views.slice(0, undecided.length),
+			superseded: views.slice(
+				undecided.length,
+				undecided.length + superseded.length,
+			),
+			outdated: views.slice(undecided.length + superseded.length),
+		},
+		withheld,
 	};
 }
 
@@ -590,13 +636,15 @@ export type OverviewItemCommand =
 			action: "classify";
 			item: OverviewItemRef;
 			classification: OverviewClassification;
+			expectedRevision?: number;
 	  }
 	| {
 			action: "setHorizon";
 			item: OverviewItemRef;
 			horizon: OverviewGoalHorizon;
+			expectedRevision?: number;
 	  }
-	| { action: "remove"; item: OverviewItemRef };
+	| { action: "remove"; item: OverviewItemRef; expectedRevision?: number };
 
 /** What the audit row says changed, by command. */
 const AUDIT_CHANGE = {
@@ -632,15 +680,21 @@ function runItemCommand(
 				projectId,
 				item: command.item,
 				classification: command.classification,
+				expectedRevision: command.expectedRevision,
 			});
 		case "setHorizon":
 			return setOverviewGoalHorizon({
 				projectId,
 				item: command.item,
 				horizon: command.horizon,
+				expectedRevision: command.expectedRevision,
 			});
 		case "remove":
-			return removeOverviewItem({ projectId, item: command.item });
+			return removeOverviewItem({
+				projectId,
+				item: command.item,
+				expectedRevision: command.expectedRevision,
+			});
 		default: {
 			const unreachable: never = command;
 			return unreachable;
@@ -966,6 +1020,34 @@ async function failUnstartedRun(
  * `project.overview.refresh_started` with the run, its mode and whether that
  * mode was a one-time override.
  */
+/**
+ * Whether a refresh's model calls may run on a ChatGPT plan: the starter's
+ * own, or one the organization shares (Fizzy #2188). The person who clicked
+ * Refresh waits for the result and every call resolves as them, so a member's
+ * run counts as their interactive work; without it the run is background
+ * work, which the shared plans do not serve. A guest invited to the project
+ * is not a member, and the plan pool does not check membership, so a guest's
+ * run stays on the organization's provider. A failed lookup answers no, which
+ * is that same provider.
+ */
+async function mayUseOrganizationPlans(
+	userId: string,
+	organizationId: string,
+): Promise<boolean> {
+	try {
+		return await isOrganizationMember(userId, organizationId, db);
+	} catch (error) {
+		logger.warn(
+			"[project-overview] membership lookup failed; the refresh runs on the organization's provider",
+			{
+				organizationId,
+				error: error instanceof Error ? error.message : String(error),
+			},
+		);
+		return false;
+	}
+}
+
 export async function startOverviewRefresh(
 	actor: OverviewWriteActor,
 	input: { mode?: OverviewRefreshMode },
@@ -981,6 +1063,9 @@ export async function startOverviewRefresh(
 				"You don't have permission to refresh this project's Overview.",
 		});
 	}
+	// The organization's provider, even for a starter whose ChatGPT plan would
+	// serve the model calls: the refresh reads the project's sources by
+	// embedding search, and embeddings never run on a plan.
 	if (
 		!(await isRoadmapRecommendationProviderAvailable({
 			projectId: actor.projectId,
@@ -989,7 +1074,7 @@ export async function startOverviewRefresh(
 	) {
 		throw new ORPCError("PRECONDITION_FAILED", {
 			message:
-				"No AI provider is configured for this organization. Add one in AI settings, then try again.",
+				"Refreshing the Overview needs an AI provider for this organization, which also reads the project's sources. A ChatGPT plan alone is not enough. Add one in AI settings, then try again.",
 			data: { code: "AI_PROVIDER_NOT_CONFIGURED" },
 		});
 	}
@@ -1024,6 +1109,10 @@ export async function startOverviewRefresh(
 		await failUnstartedRun(run.id, actor.projectId);
 		throw new Error(`Overview refresh run ${run.id} has no known mode`);
 	}
+	const planEligible = await mayUseOrganizationPlans(
+		actor.userId,
+		run.organizationId,
+	);
 	let client: DescribableClient | null = null;
 	try {
 		const { getTemporalClient } = await import("@repo/temporal");
@@ -1046,6 +1135,7 @@ export async function startOverviewRefresh(
 						organizationId: run.organizationId,
 						userId: actor.userId,
 						mode,
+						planEligible,
 					},
 				],
 			}),

@@ -29,6 +29,10 @@ import { toast } from "sonner";
 import { DevicesSectionBody } from "./DevicesSection";
 import { PercentField } from "./PercentField";
 import {
+	type PrReviewAutomationDraft,
+	PrReviewAutomationFields,
+} from "./PrReviewAutomationFields";
+import {
 	type Browser,
 	EVIDENCE_POLICIES,
 	EVIDENCE_POLICY_LABEL,
@@ -61,6 +65,8 @@ type Draft = {
 	prReviewQaLensEnabled: boolean;
 	prReviewArchitectureLensEnabled: boolean;
 	prReviewAutoReviewEnabled: boolean;
+	/** Azure DevOps only: the review thread is posted Active or Closed. */
+	prReviewAzureThreadStatus: PrReviewAutomationDraft["prReviewAzureThreadStatus"];
 	architectureRules: string;
 	/** Reporting target for the automation rings. Blocks nothing. */
 	coverageTarget: number;
@@ -171,6 +177,7 @@ export function ProjectQaSettingsForm({
 			prReviewArchitectureLensEnabled:
 				loaded.prReviewArchitectureLensEnabled,
 			prReviewAutoReviewEnabled: loaded.prReviewAutoReviewEnabled,
+			prReviewAzureThreadStatus: loaded.prReviewAzureThreadStatus,
 			architectureRules: loaded.architectureRules ?? "",
 			coverageTarget: loaded.coverageTarget,
 			testCoverageTarget: loaded.testCoverageTarget,
@@ -429,68 +436,14 @@ export function ProjectQaSettingsForm({
 					title="Pull-request review"
 					description="Which lenses run when someone reviews a pull request Fabric has read."
 				>
-					<div className="flex items-center justify-between gap-3">
-						<div className="min-w-0">
-							<Label htmlFor="pr-lens-qa">Test coverage</Label>
-							<p className="text-muted-foreground text-xs">
-								Checks a change against this project's features
-								and the cases already covering them. Uses AI and
-								spends credits.
-							</p>
-						</div>
-						<Switch
-							id="pr-lens-qa"
-							checked={draft.prReviewQaLensEnabled}
-							disabled={!canEdit}
-							onCheckedChange={(v) =>
-								set("prReviewQaLensEnabled", v)
-							}
-						/>
-					</div>
-
-					<div className="mt-4 flex items-center justify-between gap-3 border-t pt-4">
-						<div className="min-w-0">
-							<Label htmlFor="pr-lens-architecture">
-								Circular imports
-							</Label>
-							<p className="text-muted-foreground text-xs">
-								Computed from the indexed import graph — no AI,
-								no credits. Needs an Atlas analysis for the
-								repository.
-							</p>
-						</div>
-						<Switch
-							id="pr-lens-architecture"
-							checked={draft.prReviewArchitectureLensEnabled}
-							disabled={!canEdit}
-							onCheckedChange={(v) =>
-								set("prReviewArchitectureLensEnabled", v)
-							}
-						/>
-					</div>
-
-					<div className="mt-4 flex items-center justify-between gap-3 border-t pt-4">
-						<div className="min-w-0">
-							<Label htmlFor="pr-auto-review">
-								Review every pull request automatically
-							</Label>
-							<p className="text-muted-foreground text-xs">
-								When a pull request is opened or updated, Fabric
-								runs the lenses above and leaves the result as a
-								comment on it, edited in place on later pushes.
-								Off by default, and it blocks no merge. Needs
-								the repository's webhook pointed at Fabric.
-							</p>
-						</div>
-						<Switch
-							id="pr-auto-review"
-							checked={draft.prReviewAutoReviewEnabled}
-							disabled={!canEdit}
-							onCheckedChange={(v) =>
-								set("prReviewAutoReviewEnabled", v)
-							}
-						/>
-					</div>
+					<PrReviewAutomationFields
+						projectId={projectId}
+						canEdit={canEdit}
+						draft={draft}
+						onChange={(key, value) =>
+							setDraft((d) => (d ? { ...d, [key]: value } : d))
+						}
+					/>
 
 					<div className="mt-4 space-y-1.5 border-t pt-4">
 						<Label htmlFor="architecture-rules">

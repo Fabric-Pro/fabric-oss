@@ -612,6 +612,92 @@ Once a coding run starts, click its status badge to open the **Coding Run** draw
 
 ![The Coding Run drawer showing the 4-stage execution stepper, the embedded Live Fabric Agents Remote Server Web UI inside the Fabric Portal, and the inline follow-up instruction box.](/images/docs/qa/fabric-agents-live-portal-webui.png)
 
+### Delegating a Feature to the Fabric Loop
+
+The **Fabric Loop** runs on a Fabric Agents server. You send it a published feature; the Loop plans the work, builds it with the agents named in its own settings, checks the result and opens a pull request. Fabric shows the run's status, asks you to approve the plan, and lets you cancel the run. The code, the model accounts and the Git credentials stay on the Loop server.
+
+Your Fabric administrator turns this on for the deployment. Where the Loop is the only way to run coding work, **Start work** offers **Fabric Loop** and no Desktop option.
+
+Set the Loop up on its server first: `fabric-cli loop setup --repo owner/name` makes its GitHub App, installs it on the repository, protects the repository's branches and approves its `fabric-loop.yaml`, and `fabric-cli loop check` says what is still missing. See [Fabric Loop](https://agents.fabric.pro/docs/go-further/fabric-loop#set-it-up-for-a-github-repository) in the Fabric Agents docs. Deployment settings and the endpoints a server calls on Fabric are in the [Fabric Loop API reference](/docs/api/fabric-loop).
+
+#### Connecting a Fabric Loop Server
+
+Open a published feature and choose **Start work → Fabric Loop**:
+
+![The Start work menu on a feature, offering Plan with Weave and Fabric Loop.](/images/docs/fabric-loop/fabric-loop-start-work-menu.png)
+
+In **Send to Fabric Loop**, open **Connect a Fabric Loop server**. There are two ways to connect.
+
+**Pair with a code** (the default). Enter a **Name** for the server list and choose **Who can use it**: **Only me**, or **My organization** for a server the whole team sends work to (an organization administrator makes those). Click **Get a pairing code**. Fabric shows a code and the command to run on the Loop server:
+
+```bash
+fabric-cli loop pair https://your-fabric-address ABCD-2345 --server-url https://loop.example.com
+```
+
+`--server-url` is the address Fabric reaches the Loop server at. The server makes an API token for the Loop alone, sends it to Fabric with the code, and keeps the notification address and secret Fabric answers with, so there is nothing to copy by hand. The code works once, for ten minutes; the server appears in the list as soon as it has paired, and the form chooses it. Fabric checks the server as it does when you connect by hand, and connects it as the person who made the code.
+
+![The Pair with a code form: the name Build server, Only me, and a pairing code with the fabric-cli loop pair command and a Copy command button.](/images/docs/fabric-loop/fabric-loop-pairing-code.png)
+
+**A server with no public address** (behind NAT, on a laptop or a private network): run the command with `--relay` in place of `--server-url`:
+
+```bash
+fabric-cli loop pair https://your-fabric-address ABCD-2345 --relay
+```
+
+The server then connects out to Fabric and collects Fabric's requests itself, so it needs no open port, certificate or tunnel. Fabric can't call it, so it checks the status the server reports when it pairs. The list shows the server as **Through the relay (no public address)**. Every message is signed with the connection's secret, and the server runs only Fabric Loop requests made with the token it made for this connection. Keep the server running: while it's off, Fabric's requests to it wait 20 seconds and the run tries again later. Only pairing makes a relay connection; it can't be connected by hand, and it has no **Open server** button. Its notification secret is the one it paired with: to change it, pair the server again. The server needs the Server API on (`fabric-cli api enable`) before it pairs.
+
+If pairing fails, the command says why: an expired or mistyped code (make a new one), a server whose Loop isn't set up or has no GitHub App (run `fabric-cli loop setup` there), or one Fabric can't reach at its address (use `--relay`). To disconnect a paired server from the server's side, revoke the token it made (`fabric-cli api-token revoke`).
+
+**Paste a token**. On the Loop server, create an API token with the `loop:submit`, `loop:read` and `loop:approve` scopes, then enter the **Name**, the **Server address**, the **API token** (Fabric stores it as an encrypted credential and never shows it again) and **Who can use it**, and click **Check and connect**. Fabric asks the server whether its Loop is set up and refuses a server that can't open pull requests through its GitHub App.
+
+![The Connect a Fabric Loop server form with a name, server address, API token and organization-wide visibility filled in.](/images/docs/fabric-loop/fabric-loop-connect-server.png)
+
+After connecting by hand, Fabric shows a notification address and secret **once**. Put the address in the Loop's data folder as `notify.json` (`{ "url": "…" }`), and the secret alone in a file named `notify-secret` (`chmod 600`). With them the Loop tells Fabric as soon as an item changes; without them, runs still update every few minutes. If you lose the secret, use **New notification secret** to issue another one.
+
+![The one-time notification setup, with the event address and Copy address, Copy secret and Done buttons.](/images/docs/fabric-loop/fabric-loop-notification-setup.png)
+
+**Disconnect from new work** stops new runs on a server. Runs already under way can still finish or be cancelled, except on a server reached through the relay: disconnecting closes its relay, so Fabric can no longer follow or cancel the runs already going there (the Loop server carries on with them).
+
+#### Sending a Feature
+
+Choose a Loop server and Fabric checks it at once for this repository: **Ready**, or **Needs attention** with each problem and what to do about it, such as "Builder: neither its agent nor its fallback can run" with how to sign the agent in. Press **Check** to read it again after fixing something. Fabric won't start a run while one of these is an error for the repository or the whole server; warnings never stop it. A server running an older Fabric Agents has no readiness: Fabric says so and sends the work anyway. Right after you connect a server, its readiness shows the same way; if Fabric can't read it then, the server is still connected (**Connected; press Check to see readiness**).
+
+If connecting fails, Fabric says whether the Loop is off in the token's workspace (turn it on there with `fabric-cli loop on`) or not set up on the server at all (`fabric-cli loop setup`).
+
+Choose the server and check the repository and scope. **Approve the plan before the Loop builds it** is on by default: the run waits for your answer after the Loop has planned. Turn it off to let the Loop build as soon as it has a plan. Then click **Send to the Fabric Loop**.
+
+![The Send to Fabric Loop dialog with the Team Loop server selected, the acme/app repository, and the plan approval option.](/images/docs/fabric-loop/fabric-loop-send-dialog.png)
+
+The Loop uses the feature's title, description and acceptance criteria. Fabric checks them against the Loop's limits before it starts the run.
+
+#### Approving the Plan
+
+When the plan is ready, the feature's row on the Roadmap shows **Plan to approve**:
+
+![A Roadmap row for the feature Add title_case with a Plan to approve badge.](/images/docs/fabric-loop/fabric-loop-plan-to-approve-badge.png)
+
+Click the badge to open the run. The plan card shows the criteria the Loop will meet, the files it expects to change and its risk rating. Choose:
+
+- **Approve plan**: the Loop builds it.
+- **Ask for changes**: send a note; the Loop plans again and asks you again. Only you and the person who started the run can see the note.
+- **Reject**: the Loop stops this item.
+
+![The run dialog showing the Loop's plan: what it will meet, the files it expects to change, risk low, and the Approve plan, Ask for changes and Reject buttons.](/images/docs/fabric-loop/fabric-loop-plan-approval.png)
+
+You need permission to run agents and edit the project to answer a plan. An answer that can't be delivered within 15 minutes expires, and you can answer again.
+
+#### Following and Cancelling a Run
+
+The run's badge moves from **Plan to approve** through **Running** and **PR Opened** to **Completed**. If the Loop needs a person, or Fabric can't reach the server, the badge shows **Awaiting Review**. When the Loop opens the pull request, the run links to it.
+
+![A completed Fabric Loop run: status Completed on the Team Loop server, with the plan the Loop carried out.](/images/docs/fabric-loop/fabric-loop-run-completed.png)
+
+Once the Loop has built the change, the run shows its evidence: **N of M criteria verified**, and for each acceptance criterion whether a review **Verified** it, found it **Not met**, or it is only **Claimed by the builder** so far, with the reviewer's or builder's reason. Below that are the checks that ran (tests, CI, scanners), the review findings grouped as **Open**, **Fixed after review** and **Advisory**, and which models built the change and which checked it. Only reviews the Loop accepted count: one that wasn't independent of the builder never marks a criterion verified. A server running an older Fabric Agents shows no evidence. For a run on someone else's private server, you see its status and pull request only.
+
+**Cancel Session** cancels the item on the Loop server. The run shows **Cancelled** only once the Loop confirms it; if the Loop can't confirm, the run is marked for recovery instead.
+
+Loop runs don't take follow-up prompts and don't show the agent conversation. To see the Loop's own record of the work, use **Open server**.
+
 ## Best Practices
 
 ### Project Organization

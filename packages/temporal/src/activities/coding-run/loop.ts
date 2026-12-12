@@ -645,7 +645,9 @@ async function storyUrlFor(
 			`/app/${encodeURIComponent(organization.slug)}/projects/${encodeURIComponent(projectId)}`,
 			getBaseUrl(),
 		);
-		url.searchParams.set("story", storyId);
+		// The project's Roadmap tab, focused on the story, as the app reads it.
+		url.searchParams.set("tab", "stories");
+		url.searchParams.set("storyId", storyId);
 		return url.href;
 	} catch {
 		return null;

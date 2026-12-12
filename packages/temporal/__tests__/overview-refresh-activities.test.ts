@@ -61,6 +61,7 @@ vi.mock("../src/activities/lib/activity-liveness", () => ({
 	withHeartbeatTicker: <T>(fn: () => Promise<T>) => fn(),
 }));
 
+import { logger } from "@repo/logs";
 import { Permissions } from "../../permissions";
 import {
 	completeOverviewRefresh,
@@ -180,6 +181,56 @@ describe("generateOverviewRefresh", () => {
 			expect(failure.nonRetryable).toBe(nonRetryable);
 		},
 	);
+
+	it("logs which provider failed and how it answered, Fizzy #2188", async () => {
+		const providerDetail = {
+			provider: "OPENAI_DIRECT",
+			model: "example-model",
+			statusCode: 429,
+			providerRetryable: true,
+			failure: "rate_limit" as const,
+			errorCode: "insufficient_quota",
+			errorType: "insufficient_quota",
+		};
+		mocks.runOverviewRefreshEngine.mockRejectedValue(
+			new OverviewRefreshEngineError("PROVIDER_ERROR", "engine failed", {
+				section: "goals",
+				providerDetail,
+			}),
+		);
+
+		await failureOf(generateOverviewRefresh(INPUT));
+
+		expect(logger.warn).toHaveBeenCalledWith(
+			"[OverviewRefresh] Generation failed",
+			expect.objectContaining({
+				code: "PROVIDER_ERROR",
+				section: "goals",
+				provider: providerDetail,
+			}),
+		);
+	});
+
+	it("keeps the provider's own error out of the failure Temporal records, Fizzy #2188", async () => {
+		const echoed = new Error(
+			"no credits for sk-example-1234 at https://provider.example.com: the prompt",
+		);
+		mocks.runOverviewRefreshEngine.mockRejectedValue(
+			new OverviewRefreshEngineError(
+				"PROVIDER_ERROR",
+				"The model provider failed on the goals request",
+				{ section: "goals", cause: echoed },
+			),
+		);
+
+		const failure = await failureOf(generateOverviewRefresh(INPUT));
+
+		expect(failure).toMatchObject({
+			type: "PROVIDER_ERROR",
+			message: "The model provider failed on the goals request",
+		});
+		expect(failure.cause).toBeUndefined();
+	});
 
 	it("passes an AI configuration error through unwrapped, so its own type stays non-retryable", async () => {
 		const error = new Error("No AI provider is configured");

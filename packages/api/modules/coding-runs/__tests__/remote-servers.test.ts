@@ -1,4 +1,4 @@
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const f = vi.hoisted(() => ({
 	handlers: {} as Record<string, (args: any) => Promise<any>>,
@@ -20,10 +20,24 @@ const f = vi.hoisted(() => ({
 	loopStatus: vi.fn(),
 	loopRefusal: vi.fn(),
 	loopClients: [] as Array<{ origin: string; token: string }>,
+	createPairing: vi.fn(),
+	sweepPairings: vi.fn(),
+	completePairing: vi.fn(),
+	retirePairings: vi.fn(),
+	dropRelay: vi.fn(),
+	loopReadiness: vi.fn(),
+	forTarget: vi.fn(),
+	rateLimit: vi.fn(),
+	integrations: vi.fn(),
+	tasks: vi.fn(),
 }));
+vi.mock("../../../lib/rate-limit", () => ({ checkRateLimit: f.rateLimit }));
 vi.mock("@repo/database", () => ({
+	LOOP_RELAY_ORIGIN: "https://loop-relay.invalid",
 	db: {
 		project: { findUnique: f.project },
+		projectRepositoryIntegration: { findMany: f.integrations },
+		storyTask: { findMany: f.tasks },
 		$transaction: (fn: (tx: unknown) => unknown) => fn({ tx: true }),
 	},
 	createCredential: f.createCredential,
@@ -33,7 +47,12 @@ vi.mock("@repo/database", () => ({
 	listRemoteAgentServers: f.list,
 	createRemoteAgentServer: f.create,
 	disableRemoteAgentServer: f.disable,
+	dropLoopRelayRequestsOf: f.dropRelay,
 	getRemoteAgentServerForActor: f.actor,
+	createLoopPairing: f.createPairing,
+	deleteExpiredLoopPairings: f.sweepPairings,
+	completeLoopPairing: f.completePairing,
+	retireOpenLoopPairings: f.retirePairings,
 }));
 vi.mock("../../organizations/lib/membership", () => ({
 	requireOrgMembership: f.member,
@@ -64,8 +83,12 @@ vi.mock("@repo/temporal/coding-execution", () => ({
 			f.loopClients.push({ origin, token });
 		}
 		status = f.loopStatus;
+		readiness = f.loopReadiness;
+		static forTarget = f.forTarget;
 	},
 	loopStatusRefusal: f.loopRefusal,
+	parseLoopStatus: (raw: unknown) =>
+		raw && typeof raw === "object" && "capabilities" in raw ? raw : null,
 }));
 vi.mock("../../../lib/audit", () => ({ recordAuditFromRequest: f.audit }));
 vi.mock("../../../orpc/procedures", () => {
@@ -106,6 +129,12 @@ beforeEach(() => {
 	f.loopClients.length = 0;
 	f.loopStatus.mockResolvedValue({ capabilities: { api: 1 } });
 	f.loopRefusal.mockReturnValue(null);
+	f.loopReadiness.mockResolvedValue(null);
+	f.rateLimit.mockResolvedValue({
+		allowed: true,
+		remaining: 19,
+		resetInSeconds: 60,
+	});
 	f.createCredential.mockResolvedValue({
 		id: "example-credential",
 		label: "Fabric Loop: Example server",
@@ -458,6 +487,48 @@ it("needs an administrator for a team Loop server, before reaching it", async ()
 	expect(f.loopClients).toEqual([]);
 });
 
+it("rotates no relay server's secret (it signs its polls with the one it paired with), and a relay server's disconnect drops what waited for it (Gemini 4 Neon review, phase 3 round 1)", async () => {
+	f.loop = true;
+	const relayServer = {
+		id: "example-loop",
+		kind: "FABRIC_LOOP",
+		scope: "PRIVATE",
+		userId: "example-user",
+		isActive: true,
+		url: "https://loop-relay.invalid",
+	};
+	f.actor.mockResolvedValue(relayServer);
+	const rotate = f.handlers[
+		"POST /coding-runs/remote-servers/{id}/rotate-notify-secret"
+	] as (args: unknown) => Promise<unknown>;
+	await expect(
+		rotate({
+			input: { projectId: "example-project", id: "example-loop" },
+			context,
+		}),
+	).rejects.toMatchObject({ code: "BAD_REQUEST" });
+	expect(f.rotate).not.toHaveBeenCalled();
+	f.dropRelay.mockResolvedValue(undefined);
+	const disconnect = f.handlers[
+		"POST /coding-runs/remote-servers/{id}/disconnect"
+	] as (args: unknown) => Promise<unknown>;
+	await disconnect({
+		input: { projectId: "example-project", id: "example-loop" },
+		context,
+	});
+	expect(f.dropRelay).toHaveBeenCalledWith("example-loop");
+	f.dropRelay.mockClear();
+	f.actor.mockResolvedValue({
+		...relayServer,
+		url: "https://loop.example.com",
+	});
+	await disconnect({
+		input: { projectId: "example-project", id: "example-loop" },
+		context,
+	});
+	expect(f.dropRelay).not.toHaveBeenCalled();
+});
+
 it("rotates only a Loop server's notification secret, for its owner", async () => {
 	f.loop = true;
 	const rotate = f.handlers[
@@ -511,4 +582,407 @@ it("rotates only a Loop server's notification secret, for its owner", async () =
 	expect(JSON.stringify(f.audit.mock.calls)).not.toContain(
 		result.notify.secret,
 	);
+});
+
+it("makes a one-use pairing code: only its hash is kept, valid ten minutes, with the command to run", async () => {
+	f.loop = true;
+	f.sweepPairings.mockResolvedValue(0);
+	f.createPairing.mockImplementation(async (data) => ({
+		id: "example-pairing",
+		expiresAt: data.expiresAt,
+	}));
+	const before = Date.now();
+	const result = await f.handlers[
+		"POST /coding-runs/remote-servers/pairings"
+	]({
+		input: {
+			projectId: "example-project",
+			name: "Build",
+			scope: "PRIVATE",
+		},
+		context,
+	});
+	expect(result.code).toMatch(/^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/);
+	expect(result.portal).toBe("https://app.example.com");
+	expect(result.command).toBe(
+		`fabric-cli loop pair https://app.example.com ${result.code} --server-url https://<this server>`,
+	);
+	const stored = f.createPairing.mock.calls[0]?.[0];
+	expect(stored).toMatchObject({
+		projectId: "example-project",
+		userId: "example-user",
+		name: "Build",
+		scope: "PRIVATE",
+	});
+	expect(stored.codeHash).toMatch(/^[0-9a-f]{64}$/);
+	expect(JSON.stringify(stored)).not.toContain(result.code);
+	const minutes = (stored.expiresAt.getTime() - before) / 60_000;
+	expect(minutes).toBeGreaterThan(9.9);
+	expect(minutes).toBeLessThanOrEqual(10.01);
+	expect(JSON.stringify(f.audit.mock.calls)).not.toContain(result.code);
+	// (the maker's earlier codes for this project are retired first)
+	expect(f.retirePairings).toHaveBeenCalledWith(
+		"example-project",
+		"example-user",
+	);
+	expect(f.retirePairings.mock.invocationCallOrder[0]).toBeLessThan(
+		f.createPairing.mock.invocationCallOrder[0] ?? 0,
+	);
+});
+
+it("makes a team pairing code only for an administrator, and none while the Loop is off", async () => {
+	f.loop = true;
+	await expect(
+		f.handlers["POST /coding-runs/remote-servers/pairings"]({
+			input: {
+				projectId: "example-project",
+				name: "Build",
+				scope: "TEAM",
+			},
+			context,
+		}),
+	).rejects.toMatchObject({ code: "FORBIDDEN" });
+	f.loop = false;
+	await expect(
+		f.handlers["POST /coding-runs/remote-servers/pairings"]({
+			input: {
+				projectId: "example-project",
+				name: "Build",
+				scope: "PRIVATE",
+			},
+			context,
+		}),
+	).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+	expect(f.createPairing).not.toHaveBeenCalled();
+});
+
+it("says whether the Loop is off in the token's workspace or not set up at all, asking its readiness", async () => {
+	f.loop = true;
+	const unavailable = Object.assign(new Error("404"), {
+		name: "LoopItemUnavailable",
+	});
+	f.loopStatus.mockRejectedValue(unavailable);
+	f.loopReadiness.mockResolvedValueOnce({
+		ready: false,
+		checks: [
+			{ id: "enabled", status: "error", title: "Loop", detail: "Off" },
+		],
+	});
+	await expect(
+		f.handlers["POST /coding-runs/remote-servers"]({
+			input: loopInput,
+			context,
+		}),
+	).rejects.toMatchObject({
+		message: expect.stringContaining("off in this token's workspace"),
+	});
+	f.loopReadiness.mockResolvedValueOnce(null);
+	await expect(
+		f.handlers["POST /coding-runs/remote-servers"]({
+			input: loopInput,
+			context,
+		}),
+	).rejects.toMatchObject({
+		message: expect.stringContaining("isn't set up on that server"),
+	});
+	expect(f.createCredential).not.toHaveBeenCalled();
+});
+
+describe("a Loop server's readiness (Check)", () => {
+	const check = (extra: Record<string, unknown> = {}) =>
+		f.handlers["GET /coding-runs/remote-servers/{id}/readiness"]({
+			input: {
+				projectId: "example-project",
+				id: "example-loop",
+				...extra,
+			},
+			context,
+		});
+	const loopServer = {
+		id: "example-loop",
+		kind: "FABRIC_LOOP",
+		name: "Example Loop",
+		url: "https://loop.example.com",
+		scope: "PRIVATE",
+		userId: "example-user",
+		isActive: true,
+	};
+	beforeEach(() => {
+		f.loop = true;
+		f.actor.mockResolvedValue(loopServer);
+		f.forTarget.mockResolvedValue({ readiness: f.loopReadiness });
+		f.project.mockResolvedValue({
+			organizationId: "example-org",
+			repositoryOwner: "acme",
+			repositoryName: "app",
+		});
+		f.integrations.mockResolvedValue([
+			{ repositoryOwner: "acme", repositoryName: "web" },
+		]);
+		f.tasks.mockResolvedValue([
+			{ repositoryOwner: "Acme", repositoryName: "Worker" },
+		]);
+	});
+
+	it("reads only this project's repositories: another is refused before the server is asked", async () => {
+		await expect(check({ repo: "acme/secret-core" })).rejects.toMatchObject(
+			{
+				code: "FORBIDDEN",
+			},
+		);
+		expect(f.forTarget).not.toHaveBeenCalled();
+		expect(f.loopReadiness).not.toHaveBeenCalled();
+		// its own, a connected one and an open task's (any case) are its
+		f.loopReadiness.mockResolvedValue({ ready: true, checks: [] });
+		for (const repo of ["acme/app", "ACME/web", "acme/worker"]) {
+			await expect(check({ repo })).resolves.toMatchObject({
+				available: true,
+			});
+		}
+		expect(f.loopReadiness.mock.calls.map((call) => call[0])).toEqual([
+			"acme/app",
+			"ACME/web",
+			"acme/worker",
+		]);
+		expect(f.integrations.mock.calls[0]?.[0]).toMatchObject({
+			where: {
+				projectId: "example-project",
+				status: { not: "DISCONNECTED" },
+			},
+		});
+		expect(f.tasks.mock.calls[0]?.[0]).toMatchObject({
+			where: {
+				story: { projectId: "example-project" },
+				isCompleted: false,
+			},
+		});
+	});
+
+	it("with no repository, checks the project's own, and never passes on another repository's checks", async () => {
+		f.loopReadiness.mockResolvedValue({
+			ready: false,
+			checks: [
+				{ id: "enabled", status: "ok", title: "Loop", detail: "On" },
+				{
+					id: "approved:acme/app",
+					status: "ok",
+					title: "acme/app",
+					detail: "Approved",
+				},
+				{
+					id: "approved:acme/secret-core",
+					status: "error",
+					code: "not-approved",
+					title: "acme/secret-core",
+					detail: "Not approved",
+				},
+				{
+					id: "agents:builder",
+					status: "ok",
+					title: "Builder",
+					detail: "Builder: its agent can run",
+				},
+			],
+		});
+		const answer = await check();
+		expect(f.loopReadiness).toHaveBeenCalledWith("acme/app");
+		expect(answer.checks.map((entry: { id: string }) => entry.id)).toEqual([
+			"enabled",
+			"approved:acme/app",
+			"agents:builder",
+		]);
+		// ready is worked out again from what is shown
+		expect(answer.ready).toBe(true);
+		// a project with no repository of its own: the server-wide checks only
+		f.project.mockResolvedValue({
+			organizationId: "example-org",
+			repositoryOwner: null,
+			repositoryName: null,
+		});
+		const wide = await check();
+		expect(f.loopReadiness).toHaveBeenLastCalledWith(undefined);
+		expect(wide.checks.map((entry: { id: string }) => entry.id)).toEqual([
+			"enabled",
+			"agents:builder",
+		]);
+	});
+
+	it("says the rate limiter's own outage as one, never as checking too often", async () => {
+		f.rateLimit.mockResolvedValueOnce({
+			allowed: false,
+			statusCode: 503,
+			reason: "ratelimit-unavailable",
+			remaining: 0,
+			resetInSeconds: 60,
+		});
+		await expect(check()).rejects.toMatchObject({
+			code: "SERVICE_UNAVAILABLE",
+		});
+		expect(f.loopReadiness).not.toHaveBeenCalled();
+	});
+
+	it("checks only a server the caller may use (another's private one, or another project's)", async () => {
+		f.actor.mockResolvedValueOnce(null);
+		await expect(check()).rejects.toMatchObject({ code: "FORBIDDEN" });
+		expect(f.actor).toHaveBeenCalledWith(
+			"example-loop",
+			"example-project",
+			"example-user",
+		);
+		expect(f.loopReadiness).not.toHaveBeenCalled();
+	});
+
+	it("reads the server's checks for the repository asked, as the caller", async () => {
+		f.loopReadiness.mockResolvedValueOnce({
+			ready: true,
+			checks: [
+				{ id: "enabled", status: "ok", title: "Loop", detail: "On" },
+			],
+		});
+		await expect(check({ repo: "acme/app" })).resolves.toEqual({
+			available: true,
+			ready: true,
+			checks: [
+				{ id: "enabled", status: "ok", title: "Loop", detail: "On" },
+			],
+		});
+		expect(f.loopReadiness).toHaveBeenCalledWith("acme/app");
+		expect(f.forTarget.mock.calls[0]?.[0]).toMatchObject({
+			kind: "FABRIC_LOOP",
+			connectionId: "example-loop",
+			userId: "example-user",
+			organizationId: "example-org",
+		});
+		// an older server: not available, never an error
+		f.loopReadiness.mockResolvedValueOnce(null);
+		await expect(check()).resolves.toEqual({ available: false });
+	});
+
+	it("is only for a Loop server, only while the Loop is on, and limited per person and server", async () => {
+		f.actor.mockResolvedValueOnce({
+			...loopServer,
+			kind: "SESSIONS_BRIDGE",
+		});
+		await expect(check()).rejects.toMatchObject({ code: "BAD_REQUEST" });
+		f.loop = false;
+		await expect(check()).rejects.toMatchObject({
+			code: "PRECONDITION_FAILED",
+		});
+		f.loop = true;
+		f.rateLimit.mockResolvedValueOnce({
+			allowed: false,
+			remaining: 0,
+			resetInSeconds: 30,
+		});
+		await expect(check()).rejects.toMatchObject({
+			code: "TOO_MANY_REQUESTS",
+		});
+		expect(f.rateLimit).toHaveBeenCalledWith(
+			"loop-readiness:example-user:example-loop",
+			20,
+			60_000,
+		);
+		expect(f.loopReadiness).not.toHaveBeenCalled();
+	});
+
+	it("maps failures: a refusal a person must act on is PRECONDITION_FAILED, the network SERVICE_UNAVAILABLE, never a 500", async () => {
+		const named = (name: string, extra: Record<string, unknown> = {}) =>
+			Object.assign(new Error("x"), { name, ...extra });
+		f.loopReadiness.mockRejectedValueOnce(
+			named("AuthError", { problemCode: "REPO_DENIED" }),
+		);
+		await expect(check({ repo: "acme/app" })).rejects.toMatchObject({
+			code: "PRECONDITION_FAILED",
+			message: expect.stringContaining("may not use acme/app"),
+		});
+		f.forTarget.mockRejectedValueOnce(named("LoopCredentialUnavailable"));
+		await expect(check()).rejects.toMatchObject({
+			code: "PRECONDITION_FAILED",
+			message: expect.stringContaining("disconnected"),
+		});
+		f.loopReadiness.mockRejectedValueOnce(named("NetworkError"));
+		await expect(check()).rejects.toMatchObject({
+			code: "SERVICE_UNAVAILABLE",
+		});
+		f.loopReadiness.mockRejectedValueOnce(new TypeError("boom"));
+		await expect(check()).rejects.toMatchObject({
+			code: "SERVICE_UNAVAILABLE",
+		});
+		// a refusal of the token itself, not of the repository: reconnect
+		f.loopReadiness.mockRejectedValueOnce(named("AuthError"));
+		await expect(check({ repo: "acme/app" })).rejects.toMatchObject({
+			code: "PRECONDITION_FAILED",
+			message: expect.stringContaining("reconnect the server"),
+		});
+	});
+});
+
+describe("a Loop server without a public address (the relay)", () => {
+	it("is checked by the status it reported, never asked, and kept under the relay address with its relay URL returned", async () => {
+		const { connectLoopServerAs } = await import("../lib/loop-connect");
+		const status = { capabilities: { api: 1 } };
+		const result = await connectLoopServerAs({
+			organizationId: "example-org",
+			projectId: "example-project",
+			actor: {
+				id: "example-user",
+				email: "person@example.com",
+				name: "P",
+			},
+			name: "Laptop",
+			scope: "PRIVATE",
+			origin: "https://loop-relay.invalid",
+			reportedStatus: status,
+			token: loopToken,
+		});
+		expect(f.loopClients).toEqual([]);
+		expect(f.loopRefusal).toHaveBeenCalledWith(status);
+		expect(f.createLoopServer.mock.calls[0]?.[0]).toMatchObject({
+			url: "https://loop-relay.invalid",
+		});
+		expect(f.createCredential).toHaveBeenCalledWith(
+			expect.objectContaining({ origin: "https://loop-relay.invalid" }),
+			{ tx: true },
+		);
+		expect(result.relay).toEqual({
+			url: "https://app.example.com/api/loop/relay/example-loop",
+		});
+	});
+
+	it("refuses a relay server whose report isn't a status, or whose status the check refuses, storing nothing", async () => {
+		const { connectLoopServerAs } = await import("../lib/loop-connect");
+		const input = {
+			organizationId: "example-org",
+			projectId: "example-project",
+			actor: {
+				id: "example-user",
+				email: "person@example.com",
+				name: "P",
+			},
+			name: "Laptop",
+			scope: "PRIVATE" as const,
+			origin: "https://loop-relay.invalid",
+			token: loopToken,
+		};
+		await expect(
+			connectLoopServerAs({ ...input, reportedStatus: "fine, honestly" }),
+		).rejects.toMatchObject({ code: "BAD_REQUEST" });
+		f.loopRefusal.mockReturnValueOnce(
+			"This Loop server has no GitHub connection.",
+		);
+		await expect(
+			connectLoopServerAs({
+				...input,
+				reportedStatus: { capabilities: { github: null } },
+			}),
+		).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+		expect(f.createLoopServer).not.toHaveBeenCalled();
+	});
+
+	it("is never a server address anyone may type: connecting it by hand is refused", async () => {
+		const { trustedServerOrigin } = await import("../lib/loop-connect");
+		expect(() =>
+			trustedServerOrigin("https://loop-relay.invalid"),
+		).toThrow();
+	});
 });

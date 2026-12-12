@@ -6,6 +6,7 @@ import {
 	writePmSyncStatusForAttempt,
 	writePmSyncStatusUnattempted,
 } from "./pm-sync-attempt-fence";
+import { computePmHash } from "./pm-sync-hash";
 import { redactDatabaseErrorText } from "./pm-sync-user-error";
 import { recordPmSyncLog } from "./record-pm-sync-log";
 
@@ -505,6 +506,16 @@ export interface RecordPmSyncSuccessStateInput {
 	itemId: string;
 	itemType: PmSyncItemType;
 	/**
+	 * The title/body READ BACK from the PM tool after a successful push,
+	 * when the caller could read it. When set, `lastSyncedPmHash` is
+	 * re-baselined from that stored content (the drift detectors hash what
+	 * the tool stored) instead of leaving a previous path's baseline stale.
+	 * Never the pushed body: tools that reserialize on save (Azure DevOps)
+	 * would mismatch every readback. Story/bug only — test cases have no
+	 * baseline write here.
+	 */
+	pmBaseline?: { title: string; description: string };
+	/**
 	 * The attempt id of the run making this write. `lastSyncedAt` (the push
 	 * happened) is always written by id. When set, the SUCCESS status lands
 	 * only while the row still names this attempt, so a newer enqueue's
@@ -523,13 +534,17 @@ export interface RecordPmSyncSuccessStateInput {
  * earlier attempt (e.g. a push against a previously-configured PM tool) stayed
  * on the card even after the next push succeeded. This clears it.
  *
- * Deliberately does NOT write `lastSyncedPmHash`: `syncStoryToPM` transforms the
- * body per PM tool (HTML / ADF / Fizzy embeds) and that transformed body isn't
- * available at the call site, so a hash computed from the raw content would
- * mismatch the PM read-back and raise a false CONTENT_DRIFT. A null baseline is
- * safely skipped by the drift detectors, so establishing it here is a separate
- * concern. (`stampPmSyncSuccess` in hierarchy-sync handles the auto-push path,
- * where the transformed body IS in scope.)
+ * Does NOT write `lastSyncedPmHash` unless the caller supplies `pmBaseline`
+ * (a post-push READBACK of the stored body): hashing the RAW Fabric content
+ * — or even the transformed body that was sent — would mismatch the PM
+ * read-back for tools that reserialize on save and raise a false
+ * CONTENT_DRIFT, and a null baseline is safely skipped by the drift
+ * detectors. But leaving a PREVIOUS path's baseline in place is not safe
+ * either — the ADO push in `syncStoryToPM` transforms the body differently
+ * from `hierarchy-sync`, so its advances left the hierarchy-stamped
+ * baseline stale and the next bulk drift check false-flagged CONFLICT.
+ * (`stampPmSyncSuccess` in hierarchy-sync handles the auto-push path the
+ * same way, via its own readback.)
  *
  * NON-FATAL: the PM ticket already exists when this runs, so any failure here —
  * the DB write OR building the payload — must not turn a real success into a
@@ -575,7 +590,17 @@ export async function writePmSyncSuccessState(
 	};
 	// The push happened, so its timestamp is recorded by id whoever owns
 	// the row's status now; only the status write is fenced.
-	const synced = { lastSyncedAt: now };
+	const synced = {
+		lastSyncedAt: now,
+		...(input.itemType !== "testCase" && input.pmBaseline
+			? {
+					lastSyncedPmHash: computePmHash(
+						input.pmBaseline.title,
+						input.pmBaseline.description,
+					),
+				}
+			: {}),
+	};
 	if (itemType === "testCase") {
 		await client.testCase.update({
 			where: { id: input.itemId },

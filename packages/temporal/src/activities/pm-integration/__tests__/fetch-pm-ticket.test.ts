@@ -87,6 +87,7 @@ describe("fetchPmTicket", () => {
 		expect(result).toEqual({
 			title: "Hello",
 			description: "World",
+			acceptanceCriteria: null,
 			url: "https://example.com/x",
 			lastChangedBy: null,
 			lastChangedAt: null,
@@ -189,6 +190,8 @@ describe("fetchPmTicket", () => {
 				fields: {
 					"System.Title": "ADO Title",
 					"System.Description": "<p>ADO body</p>",
+					"Microsoft.VSTS.Common.AcceptanceCriteria":
+						"<ul><li>Given x</li></ul>",
 				},
 				_links: {
 					html: {
@@ -202,11 +205,27 @@ describe("fetchPmTicket", () => {
 		expect(result).toEqual({
 			title: "ADO Title",
 			description: "<p>ADO body</p>",
+			acceptanceCriteria: "<ul><li>Given x</li></ul>",
 			url: "https://dev.azure.com/x/_workitems/edit/42",
 			// fizzy capabilities + no last_active_at in payload → date stays null
 			lastChangedBy: null,
 			lastChangedAt: null,
 		});
+	});
+
+	it("acceptanceCriteria is null when the payload carries no such field", async () => {
+		vi.mocked(executeMcpTool).mockResolvedValueOnce({
+			success: true,
+			output: {
+				fields: {
+					"System.Title": "Bug Title",
+					"System.Description": "<p>Repro</p>",
+				},
+			},
+		} as never);
+
+		const result = await fetchPmTicket(baseInput);
+		expect(result?.acceptanceCriteria).toBeNull();
 	});
 });
 

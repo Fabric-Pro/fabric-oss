@@ -100,6 +100,7 @@ export function LoopPlanApprovalCard({ run }: { run: LoopRunView }) {
 	const answered =
 		latest && (latest.state === "queued" || latest.state === "sent");
 	const waiting = run.status === "AWAITING_APPROVAL" && checkpoint;
+	const finished = ["COMPLETED", "FAILED", "CANCELLED"].includes(run.status);
 
 	return (
 		<div className="space-y-3 rounded-lg border border-primary/25 bg-primary/[0.04] p-4">
@@ -114,7 +115,9 @@ export function LoopPlanApprovalCard({ run }: { run: LoopRunView }) {
 					<p className="text-sm text-foreground/80">
 						{waiting
 							? "The Fabric Loop planned this work and waits for your answer before it builds."
-							: "What the Fabric Loop is building."}
+							: finished
+								? "What the Fabric Loop planned."
+								: "What the Fabric Loop is building."}
 					</p>
 				</div>
 				{snapshot.risk && (

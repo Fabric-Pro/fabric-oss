@@ -442,6 +442,40 @@ describe("projects.overview item commands", () => {
 		expect(mocks.recordAudit).not.toHaveBeenCalled();
 	});
 
+	it.each(
+		COMMANDS.filter((command) =>
+			["classifyItem", "setGoalHorizon", "removeItem"].includes(
+				command.name,
+			),
+		),
+	)(
+		"passes the read revision of $name on and refuses a stale one with CONFLICT, Fizzy #2188",
+		async ({ procedure, input, query }) => {
+			query().mockResolvedValue({
+				status: "conflict",
+				target: "item",
+				revision: 3,
+			});
+
+			const error = await refusal(
+				call(
+					procedure,
+					{ ...input, expectedRevision: 2 },
+					USERS.editor,
+				),
+			);
+
+			expect(query()).toHaveBeenCalledWith(
+				expect.objectContaining({ expectedRevision: 2 }),
+			);
+			expect(error).toMatchObject({
+				code: "CONFLICT",
+				data: { code: "OVERVIEW_ITEM_CHANGED", revision: 3 },
+			});
+			expect(mocks.recordAudit).not.toHaveBeenCalled();
+		},
+	);
+
 	it("answers an item that no longer exists with NOT_FOUND", async () => {
 		mocks.removeOverviewItem.mockResolvedValue({
 			status: "not_found",

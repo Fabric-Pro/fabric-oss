@@ -83,4 +83,12 @@ describe("coding run query tenant isolation", () => {
 			}),
 		);
 	});
+
+	it("never reads a Loop run's evidence in a list (only the single run returns it)", async () => {
+		await listCodingRunsForStory("story_1", "user_1", "org_9");
+		await listCodingRunsForTask("task_1", "user_1", null);
+		for (const [query] of findMany.mock.calls.slice(-2)) {
+			expect(query).toMatchObject({ omit: { loopEvidence: true } });
+		}
+	});
 });

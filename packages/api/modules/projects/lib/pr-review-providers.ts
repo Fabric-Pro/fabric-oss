@@ -138,6 +138,13 @@ interface ProviderTarget {
 	prNumber: number;
 }
 
+/**
+ * The status an Azure DevOps review thread is posted with. Active counts
+ * towards a "resolve all comments" branch policy; Closed blocks nothing.
+ * GitHub and GitLab comments have no status and ignore it.
+ */
+export type ReviewThreadStatus = "ACTIVE" | "CLOSED";
+
 /** The three questions a host must answer. */
 export interface PrReviewProvider {
 	/** Read the change and its diff, already unified. */
@@ -149,17 +156,28 @@ export interface PrReviewProvider {
 		failureText: string | null;
 	}>;
 
-	/** Write a new comment. */
+	/** Write a new comment. Omitting `threadStatus` posts it Closed. */
 	createComment(
-		input: ProviderTarget & { body: string },
+		input: ProviderTarget & {
+			body: string;
+			threadStatus?: ReviewThreadStatus;
+		},
 	): Promise<ProviderComment>;
 
 	/**
 	 * Edit one Fabric already wrote. Resolves to null when the host says it is
 	 * gone, so the caller creates a fresh one rather than failing forever.
+	 *
+	 * `reactivate` also sets the thread back to Active, for a thread that was
+	 * posted Active and since resolved. The caller decides when; the host
+	 * only carries it out.
 	 */
 	editComment(
-		input: ProviderTarget & { commentId: number; body: string },
+		input: ProviderTarget & {
+			commentId: number;
+			body: string;
+			reactivate?: boolean;
+		},
 	): Promise<ProviderComment | null>;
 }
 

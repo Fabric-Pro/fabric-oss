@@ -12,6 +12,7 @@ import { cn } from "@ui/lib";
 import { ExternalLinkIcon, Loader2Icon, TriangleAlertIcon } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { PrReviewFindings } from "./PrReviewFindings";
+import { pullRequestHostLabel, pullRequestRef } from "./pull-request-host";
 
 /**
  * What Fabric read from one pull request.
@@ -60,8 +61,8 @@ export function PullRequestDiffSheet({
 					{data ? (
 						<div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground text-xs">
 							<span>
-								{data.repoOwner}/{data.repoName} #
-								{data.prNumber}
+								{data.repoOwner}/{data.repoName}{" "}
+								{pullRequestRef(data.provider, data.prNumber)}
 							</span>
 							<span aria-hidden="true">·</span>
 							<span>
@@ -82,7 +83,11 @@ export function PullRequestDiffSheet({
 									rel="noopener noreferrer"
 									className="inline-flex items-center gap-1 text-primary hover:underline"
 								>
-									{t("openOnProvider")}
+									{t("openOnProvider", {
+										provider: pullRequestHostLabel(
+											data.provider,
+										),
+									})}
 									<ExternalLinkIcon
 										className="size-3"
 										aria-hidden="true"

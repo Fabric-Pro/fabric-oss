@@ -32,6 +32,13 @@ import {
 	tenantProtectedProcedure,
 } from "../../../orpc/procedures";
 import { assertStoryReadyForRun } from "../../projects/lib/run-readiness";
+import {
+	blockingLoopChecks,
+	type LoopReadinessAnswer,
+	type LoopServerTargetInput,
+	loopReadinessError,
+	readLoopReadiness,
+} from "../lib/loop-readiness";
 import { requireRemoteServerAccess } from "../lib/remote-server-access";
 import { defaultSpikeQuestion } from "../lib/spike-question";
 import { codingRunWorkflowId } from "../lib/workflow-id";
@@ -119,6 +126,49 @@ async function describeWorkflowStart(
 			return { status: "not-found" };
 		}
 		return { status: "unknown", error };
+	}
+}
+
+/**
+ * Refuses a Loop run its server can't take now: an error in the
+ * repository's own readiness checks, or a server-wide one (another
+ * repository's never blocks). Warnings don't block. A server too old to
+ * answer, or a read that fails on the network, lets the run start (its own
+ * retries take over); a refusal that can't be retried (the token may not use
+ * the repository, refused, or the server disconnected) is PRECONDITION_FAILED
+ * with words a person can act on.
+ */
+async function requireLoopReady(
+	target: LoopServerTargetInput,
+	repo: string,
+): Promise<void> {
+	let readiness: LoopReadinessAnswer | null = null;
+	try {
+		readiness = await readLoopReadiness(target, repo);
+	} catch (error) {
+		const refusal = loopReadinessError(error, repo);
+		if (refusal.code === "PRECONDITION_FAILED") {
+			throw refusal;
+		}
+		logger.warn("Fabric Loop readiness could not be read before a start", {
+			connectionId: target.connectionId,
+		});
+		return;
+	}
+	if (!readiness.available) {
+		return;
+	}
+	const blocking = blockingLoopChecks(readiness.checks, repo);
+	if (blocking.length) {
+		throw new ORPCError("PRECONDITION_FAILED", {
+			message: `The Loop server isn't ready for ${repo}: ${blocking
+				.map(
+					(check) =>
+						`${check.title}: ${check.detail}${check.fix ? ` (${check.fix})` : ""}`,
+				)
+				.join("; ")}`,
+			data: { code: "FABRIC_LOOP_NOT_READY", checks: blocking },
+		});
 	}
 }
 
@@ -532,6 +582,10 @@ export const startCodingRunProcedure = tenantProtectedProcedure
 					userId: user.id,
 				},
 			};
+			await requireLoopReady(
+				loopMetadata.executionTarget,
+				`${repoOwner}/${repoName}`,
+			);
 		}
 		if (!isLoop && fabricAgentsBridgeEnabled) {
 			const server = selectedServer;

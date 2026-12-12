@@ -10,10 +10,15 @@
  * `fetchAgentEndpoint`, which refuses private networks and redirects.
  */
 
-import { getLoopServerBinding, type LoopServerTarget } from "@repo/database";
+import {
+	getLoopServerBinding,
+	isLoopRelayOrigin,
+	type LoopServerTarget,
+} from "@repo/database";
 import { resolveCredential } from "@repo/integrations/credential-manager";
 import { fetchAgentEndpoint } from "@repo/utils/agent-endpoint";
 import { z } from "zod";
+import { isFabricLoopProviderEnabled } from "./bridge-rollout";
 import {
 	AuthError,
 	NetworkError,
@@ -21,6 +26,7 @@ import {
 	RateLimitError,
 	SessionValidationError,
 } from "./errors";
+import { loopRelayFetch } from "./loop-relay";
 
 export type { LoopServerTarget };
 
@@ -38,42 +44,139 @@ const itemStateSchema = z.enum([
 ]);
 export type LoopItemState = z.infer<typeof itemStateSchema>;
 
-/** The parts of a Loop item Fabric reads. Unknown fields are ignored. */
+/**
+ * The parts of a Loop item Fabric reads. Unknown fields are ignored. Only
+ * what decides the run (id, state, revision, checkpoint) can fail a read:
+ * a field Fabric only shows, or checks again before using (the pull
+ * request), reads as absent when it is malformed, so one odd field never
+ * leaves a run unable to learn its item finished. A pull request number of
+ * 0 is the Loop's local record for a folder remote (a branch, no pull
+ * request); `loopPullRequestFor` refuses it as not on the run's repository.
+ */
+/**
+ * A Loop item's evidence: what its change was shown to do (criteria verified,
+ * the checks that ran, review findings, who built and checked it). The server
+ * bounds and redacts it; this reads it fail-open, field by field, and bounds
+ * it again, so a malformed or newer record never stops a run's read.
+ */
+const evidenceText = (max: number) =>
+	z
+		.string()
+		.transform((value) => value.slice(0, max))
+		.optional()
+		.catch(undefined);
+/** Entries it can read, at most `max`: one it can't (a newer server's) is dropped, never the rest. */
+function tolerantArray<T extends z.ZodTypeAny>(entry: T, max: number) {
+	return z
+		.array(z.unknown())
+		.catch([])
+		.transform((values) =>
+			values
+				.slice(0, max * 2)
+				.flatMap((value) => {
+					const parsed = entry.safeParse(value);
+					return parsed.success ? [parsed.data as z.output<T>] : [];
+				})
+				.slice(0, max),
+		);
+}
+export const loopEvidenceSchema = z.object({
+	v: z.literal(1),
+	head: z.string().max(200).nullable().catch(null),
+	criteria: tolerantArray(
+		z.object({
+			id: z.string().max(40),
+			status: z.enum(["verified", "unmet", "claimed", "pending"]),
+			claimed: z.boolean().optional().catch(undefined),
+			how: evidenceText(1000),
+			why: evidenceText(1000),
+		}),
+		60,
+	),
+	requirements: tolerantArray(
+		z.object({
+			id: z.string().max(60),
+			met: z.boolean(),
+			why: evidenceText(1000),
+		}),
+		30,
+	),
+	tests: tolerantArray(z.string().max(400), 50),
+	checks: tolerantArray(
+		z.object({
+			name: z.string().max(80),
+			step: evidenceText(40),
+			ok: z.boolean(),
+			advisory: z.boolean().optional().catch(undefined),
+			noTests: z.boolean().optional().catch(undefined),
+			state: evidenceText(40),
+		}),
+		50,
+	),
+	findings: tolerantArray(
+		z.object({
+			source: z.enum(["reviewer", "red_team"]),
+			severity: z.string().max(20),
+			kind: z.string().max(40),
+			where: z.string().max(300),
+			evidence: z.string().max(1000),
+			state: z.enum(["open", "fixed", "advisory"]),
+			head: z.string().max(200),
+		}),
+		50,
+	),
+	builtBy: tolerantArray(z.string().max(120), 8).optional(),
+	checkedBy: tolerantArray(z.string().max(120), 8).optional(),
+	summary: z.object({
+		verified: z.number().int().nonnegative(),
+		total: z.number().int().nonnegative(),
+	}),
+});
+export type LoopEvidence = z.infer<typeof loopEvidenceSchema>;
+
 export const loopItemSchema = z.object({
 	id: z.string().min(1),
-	title: z.string(),
-	repo: z.string(),
+	title: z.string().catch(""),
+	repo: z.string().catch(""),
 	state: itemStateSchema,
-	waitingFor: z.string().nullable().optional(),
+	waitingFor: z.string().nullable().optional().catch(null),
 	pullRequest: z
 		.object({
-			number: z.number().int().positive(),
+			number: z.number().int().nonnegative(),
 			url: z.string(),
 			branch: z.string().optional(),
 			head: z.string().nullable().optional(),
 		})
 		.nullable()
-		.optional(),
+		.optional()
+		.catch(null),
 	criteria: z
 		.array(z.object({ id: z.string(), text: z.string() }))
 		.nullable()
-		.optional(),
-	risk: z.enum(["low", "medium", "high"]).nullable().optional(),
-	fileScope: z.array(z.string()).optional(),
+		.optional()
+		.catch(null),
+	risk: z.enum(["low", "medium", "high"]).nullable().optional().catch(null),
+	fileScope: z.array(z.string()).optional().catch(undefined),
 	revision: z.number().int().nonnegative(),
-	stage: z.enum(["plan", "build", "verify"]).nullable().optional(),
-	gates: z.array(z.string()).optional(),
+	stage: z
+		.enum(["plan", "build", "verify"])
+		.nullable()
+		.optional()
+		.catch(null),
+	gates: z.array(z.string()).optional().catch(undefined),
 	checkpoint: z
 		.object({ id: z.string().min(1), stage: z.string(), since: z.string() })
 		.nullable()
 		.optional(),
-	unmet: z.array(z.string()).optional(),
+	unmet: z.array(z.string()).optional().catch(undefined),
 	parts: z
 		.array(z.object({ title: z.string(), criteria: z.array(z.string()) }))
-		.optional(),
-	part: z.number().int().nonnegative().optional(),
-	updatedAt: z.string().optional(),
-	closedAt: z.string().nullable().optional(),
+		.optional()
+		.catch(undefined),
+	part: z.number().int().nonnegative().optional().catch(undefined),
+	updatedAt: z.string().optional().catch(undefined),
+	closedAt: z.string().nullable().optional().catch(null),
+	evidence: loopEvidenceSchema.optional().catch(undefined),
 });
 export type LoopItem = z.infer<typeof loopItemSchema>;
 
@@ -87,6 +190,34 @@ const statusSchema = z.object({
 	}),
 });
 export type LoopStatus = z.infer<typeof statusSchema>;
+
+/**
+ * A status a server reported itself (a relay pairing, where Fabric cannot ask
+ * it first); null when it isn't one.
+ */
+export function parseLoopStatus(raw: unknown): LoopStatus | null {
+	const parsed = statusSchema.safeParse(raw);
+	return parsed.success ? parsed.data : null;
+}
+
+const readinessCheckSchema = z.object({
+	id: z.string().max(200),
+	status: z.enum(["ok", "warning", "error"]),
+	code: z.string().max(80).optional().catch(undefined),
+	title: z.string().max(200).catch(""),
+	detail: z.string().max(2000).catch(""),
+	fix: z.string().max(2000).optional().catch(undefined),
+});
+const readinessSchema = z.object({
+	ready: z.boolean(),
+	checks: tolerantArray(readinessCheckSchema, 100),
+});
+/**
+ * A Loop server's readiness (GET /loop/readiness), read fail-open: a check
+ * it can't read is left out, an unknown id or code is kept as it came.
+ */
+export type LoopReadiness = z.infer<typeof readinessSchema>;
+export type LoopReadinessCheck = LoopReadiness["checks"][number];
 
 const problemSchema = z
 	.object({ code: z.string().optional(), detail: z.string().optional() })
@@ -183,6 +314,17 @@ export async function resolveLoopToken(
 	target: LoopServerTarget,
 	options: { requireActive?: boolean } = {},
 ): Promise<string> {
+	return (await resolveLoopServer(target, options)).token;
+}
+
+/** The pinned server's binding and its token, resolved now. */
+async function resolveLoopServer(
+	target: LoopServerTarget,
+	options: { requireActive?: boolean } = {},
+): Promise<{
+	token: string;
+	binding: Awaited<ReturnType<typeof getLoopServerBinding>>;
+}> {
 	let binding: Awaited<ReturnType<typeof getLoopServerBinding>>;
 	try {
 		binding = await getLoopServerBinding(target, options.requireActive);
@@ -213,7 +355,7 @@ export async function resolveLoopToken(
 			`The Loop server's token can't be used (${resolved.failure.code}); reconnect the server.`,
 		);
 	}
-	return resolved.value.token;
+	return { token: resolved.value.token, binding };
 }
 
 type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
@@ -230,14 +372,54 @@ export class LoopClient {
 		target: LoopServerTarget,
 		options: { requireActive?: boolean } = {},
 	): Promise<LoopClient> {
-		const token = await resolveLoopToken(target, options);
-		return new LoopClient(new URL(target.url).origin, token);
+		const { token, binding } = await resolveLoopServer(target, options);
+		const origin = new URL(target.url).origin;
+		// A server with no public address: through the relay it keeps open
+		// to this portal (and never to the `.invalid` address it is kept under).
+		if (isLoopRelayOrigin(origin)) {
+			// Disconnected, or the Loop off here: the server can no longer
+			// collect anything, so say so now rather than wait for it
+			// (Gemini 4 Neon review, phase 3 round 1).
+			if (!binding.isActive || !isFabricLoopProviderEnabled()) {
+				throw new LoopCredentialUnavailable(
+					"This Loop server is reached through the relay, which is closed now that it is disconnected or the Fabric Loop is off: Fabric can no longer follow or cancel this run there.",
+				);
+			}
+			return new LoopClient(
+				origin,
+				token,
+				loopRelayFetch({
+					connectionId: target.connectionId,
+					projectId: target.projectId,
+					userId: binding.ownerId,
+					scope: binding.scope,
+				}),
+			);
+		}
+		return new LoopClient(origin, token);
 	}
 
 	async status(): Promise<LoopStatus> {
 		const response = await this.request("GET", "/status");
 		await this.throwFor(response);
 		return this.parse(statusSchema, response);
+	}
+
+	/**
+	 * The server's readiness, for one repository (`owner/name`) and the
+	 * server-wide checks, or all the token may see. Null when the server
+	 * doesn't answer it (404: an older version, or the Loop not set up).
+	 */
+	async readiness(repo?: string): Promise<LoopReadiness | null> {
+		const response = await this.request(
+			"GET",
+			`/readiness${repo ? `?repo=${encodeURIComponent(repo)}` : ""}`,
+		);
+		if (response.status === 404) {
+			return null;
+		}
+		await this.throwFor(response);
+		return this.parse(readinessSchema, response);
 	}
 
 	async submit(
@@ -377,6 +559,8 @@ export class LoopClient {
 			throw new AuthError(
 				"LOOP",
 				`The Loop server refused the token (${code})`,
+				undefined,
+				problem.code,
 			);
 		}
 		if (status === 404) {

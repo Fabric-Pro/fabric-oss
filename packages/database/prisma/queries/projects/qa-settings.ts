@@ -11,6 +11,7 @@
 import {
 	db,
 	type ProjectEnvironmentType,
+	type PrReviewThreadStatus,
 	type QaEvidencePolicy,
 	type QaStrategyDepth,
 } from "../../client";
@@ -74,6 +75,9 @@ export const QA_SETTINGS_DEFAULTS = {
 	// makes Fabric write into the team's pull requests, so it is the one setting
 	// here that an unconfigured project must not inherit.
 	prReviewAutoReviewEnabled: false,
+	// Closed blocks nothing, which is what every Azure DevOps thread was
+	// posted as before this setting existed.
+	prReviewAzureThreadStatus: "CLOSED" as PrReviewThreadStatus,
 	architectureRules: null as string | null,
 };
 
@@ -104,6 +108,7 @@ const qaSettingsSelect = {
 	prReviewQaLensEnabled: true,
 	prReviewArchitectureLensEnabled: true,
 	prReviewAutoReviewEnabled: true,
+	prReviewAzureThreadStatus: true,
 	architectureRules: true,
 } as const;
 

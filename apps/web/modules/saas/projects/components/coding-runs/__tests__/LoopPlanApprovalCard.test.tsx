@@ -205,6 +205,22 @@ it("shows the plan without buttons once the run has moved on", () => {
 	expect(screen.queryByRole("button", { name: /approve plan/i })).toBeNull();
 });
 
+it("speaks of the plan in the past once the run has finished", () => {
+	const { rerender } = renderCard(run({ status: "RUNNING" }));
+	expect(screen.getByText("What the Fabric Loop is building.")).toBeTruthy();
+	for (const status of ["COMPLETED", "FAILED", "CANCELLED"]) {
+		rerender(
+			<QueryClientProvider client={new QueryClient()}>
+				<LoopPlanApprovalCard run={run({ status })} />
+			</QueryClientProvider>,
+		);
+		expect(screen.getByText("What the Fabric Loop planned.")).toBeTruthy();
+		expect(
+			screen.queryByText("What the Fabric Loop is building."),
+		).toBeNull();
+	}
+});
+
 it("says when the Loop server can't be reached", () => {
 	const { container, rerender } = render(
 		<LoopUnreachableNotice run={run()} />,

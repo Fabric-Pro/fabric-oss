@@ -554,6 +554,12 @@ async function applyRLS() {
 			{ name: "qa_sign_off", policy: "user_owned" },
 			{ name: "pull_request_review", policy: "user_owned" },
 			{ name: "pull_request_review_finding", policy: "user_owned" },
+			// The pull-request webhook delivery log. Carries the project's
+			// tenant columns, like the reviews it records.
+			{
+				name: "project_pr_review_webhook_delivery",
+				policy: "user_owned",
+			},
 			// The accuracy ledger. Carries its own tenant columns precisely so
 			// it survives the finding rows a lens re-run deletes, which means it
 			// needs its own policy rather than inheriting one by relation.
@@ -946,6 +952,18 @@ async function applyRLS() {
 				name: "project_remote_agent_server",
 				policy: "remote_agent_server",
 			},
+			// A one-use code that pairs a Fabric Loop server: the same owner
+			// and TEAM rules as the connection it creates.
+			{
+				name: "project_loop_pairing",
+				policy: "remote_agent_server",
+			},
+			// A request waiting for a Loop server behind NAT to collect it:
+			// the same rules, its connection's owner and scope copied in.
+			{
+				name: "project_loop_relay_request",
+				policy: "remote_agent_server",
+			},
 
 			// Runtime authority (Pipes-style session-scoped authorization)
 			{ name: "authority_session", policy: "strict" }, // EITHER userId OR orgId
@@ -1317,8 +1335,10 @@ async function applyRLS() {
 						break;
 
 					case "remote_agent_server":
-						policySQL = buildRemoteAgentServerPolicySQL();
-						extraPolicies = buildRemoteAgentServerWritePolicies();
+						policySQL = buildRemoteAgentServerPolicySQL(table.name);
+						extraPolicies = buildRemoteAgentServerWritePolicies(
+							table.name,
+						);
 						break;
 					case "project_scoped":
 						// No direct tenant columns — inherit access from the

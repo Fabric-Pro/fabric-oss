@@ -16,6 +16,7 @@
  *   pnpm --filter web test __tests__/modules/saas/prompts/ActionPromptList.test.tsx
  */
 
+import { FABRIC_SELF_KNOWLEDGE_PROMPT_AGENT_KEY } from "@repo/utils/fabric-self-knowledge-prompt";
 import { ActionPromptList } from "@saas/prompts/components/ActionPromptList";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
@@ -516,5 +517,52 @@ describe("FR11 — clearing an override", () => {
 			}),
 		);
 		expect(onChanged).toHaveBeenCalled();
+	});
+});
+
+describe("platform-managed actions", () => {
+	// Both switches write a personal or an organization default, which the
+	// bind and nomination procedures refuse on the Fabric self-knowledge
+	// agents; only a System default, set by a platform admin, serves them.
+	function renderPlatformManaged() {
+		const client = new QueryClient({
+			defaultOptions: {
+				queries: { retry: false },
+				mutations: { retry: false },
+			},
+		});
+		return render(
+			<QueryClientProvider client={client}>
+				<ActionPromptList
+					targetKey={FABRIC_SELF_KNOWLEDGE_PROMPT_AGENT_KEY}
+					documentType="GENERAL"
+					storyKind={null}
+					prompts={[
+						variant("Fabric product knowledge", "SYSTEM", true),
+						variant("Earlier knowledge", "SYSTEM"),
+					]}
+					basePath="/app/acme"
+					onChanged={onChanged}
+				/>
+			</QueryClientProvider>,
+		);
+	}
+
+	it.each([
+		["a member", false],
+		["an organization admin", true],
+	])("offers %s no personal or organization switch", async (_who, admin) => {
+		isOrgAdmin.current = admin;
+		renderPlatformManaged();
+
+		expect(
+			await screen.findByText("Earlier knowledge"),
+		).toBeInTheDocument();
+		expect(
+			screen.queryByRole("button", { name: /use this|copy and use/i }),
+		).not.toBeInTheDocument();
+		expect(
+			screen.queryByRole("button", { name: /for org/i }),
+		).not.toBeInTheDocument();
 	});
 });

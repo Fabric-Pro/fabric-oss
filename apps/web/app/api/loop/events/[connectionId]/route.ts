@@ -10,7 +10,8 @@
  * Answers: 404 while the Loop is off; one 401 for every message that can't
  * be verified (an unknown, inactive or bridge connection, an unreadable
  * secret, a bad or old signature), so it says nothing about which
- * connections exist; 400 for a verified message of another shape; 202 once
+ * connections exist; 400 for a verified message of another shape; 202 for a
+ * verified `loop.ping` (a pairing's test message), which wakes nothing; 202 once
  * accepted, whether or not a run was woken (a message whose `external` ids
  * aren't the run's wakes nothing); 503 when Temporal can't be reached, so
  * the Loop sends it again.
@@ -25,7 +26,7 @@ import { isFabricLoopProviderEnabled } from "@repo/temporal/coding-execution-rol
 import { decryptApiKey } from "@repo/utils";
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { parseLoopSignature, signatureMatches } from "../lib";
+import { parseLoopSignature, readBody, signatureMatches } from "../lib";
 
 const MAX_BODY_BYTES = 64 * 1024;
 const ACTIVE_STATUSES = [
@@ -36,6 +37,15 @@ const ACTIVE_STATUSES = [
 	"AWAITING_REVIEW",
 	"PR_OPENED",
 ] as const;
+
+/**
+ * A pairing's test message: proves the server holds this connection's secret
+ * and can reach this address. Verified like any other, then accepted.
+ */
+const pingSchema = z.object({
+	type: z.literal("loop.ping"),
+	id: z.string().min(1).max(300),
+});
 
 const eventSchema = z.object({
 	type: z.literal("loop.item.changed"),
@@ -89,32 +99,6 @@ function rateLimitKey(request: Request, connectionId: string): string {
 	}`;
 }
 
-async function readBody(request: Request): Promise<string | null> {
-	if (!request.body) {
-		return "";
-	}
-	const reader = request.body.getReader();
-	const decoder = new TextDecoder();
-	let size = 0;
-	let body = "";
-	try {
-		while (true) {
-			const { done, value } = await reader.read();
-			if (done) {
-				return body + decoder.decode();
-			}
-			size += value.byteLength;
-			if (size > MAX_BODY_BYTES) {
-				await reader.cancel();
-				return null;
-			}
-			body += decoder.decode(value, { stream: true });
-		}
-	} finally {
-		reader.releaseLock();
-	}
-}
-
 export async function POST(
 	request: Request,
 	context: { params: Promise<{ connectionId: string }> },
@@ -141,7 +125,7 @@ export async function POST(
 	if (Number(request.headers.get("content-length") ?? 0) > MAX_BODY_BYTES) {
 		return NextResponse.json({ accepted: false }, { status: 413 });
 	}
-	const body = await readBody(request);
+	const body = await readBody(request, MAX_BODY_BYTES);
 	if (body === null) {
 		return NextResponse.json({ accepted: false }, { status: 413 });
 	}
@@ -162,7 +146,11 @@ export async function POST(
 
 	let event: z.infer<typeof eventSchema>;
 	try {
-		const parsed = eventSchema.safeParse(JSON.parse(body));
+		const json: unknown = JSON.parse(body);
+		if (pingSchema.safeParse(json).success) {
+			return accepted();
+		}
+		const parsed = eventSchema.safeParse(json);
 		if (!parsed.success) {
 			return NextResponse.json({ accepted: false }, { status: 400 });
 		}

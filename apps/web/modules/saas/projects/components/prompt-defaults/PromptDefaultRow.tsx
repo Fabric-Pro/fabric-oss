@@ -1,5 +1,6 @@
 "use client";
 
+import { isPlatformManagedPromptAgent } from "@repo/utils/fabric-self-knowledge-prompt";
 import { Button } from "@ui/components/button";
 import {
 	Popover,
@@ -186,6 +187,18 @@ function RowControl({
 	}
 	if (row.own) {
 		return <ClearButton row={row} busy={busy} onClear={onClear} />;
+	}
+	// Only a System default may serve this action, so a project has nothing to
+	// choose. One saved before that rule still offers Clear, above.
+	if (isPlatformManagedPromptAgent(row.action.targetKey)) {
+		return (
+			<span
+				data-testid="prompt-default-platform-managed"
+				className="whitespace-nowrap text-muted-foreground text-xs"
+			>
+				Set by Fabric
+			</span>
+		);
 	}
 	if (row.candidates.length > 0) {
 		return (

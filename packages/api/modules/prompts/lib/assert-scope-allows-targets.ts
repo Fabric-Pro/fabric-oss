@@ -1,26 +1,10 @@
 import { ORPCError } from "@orpc/client";
-import {
-	FABRIC_SELF_KNOWLEDGE_INTAKE_AGENT_KEY,
-	FABRIC_SELF_KNOWLEDGE_PROMPT_AGENT_KEY,
-} from "@repo/utils/fabric-self-knowledge-prompt";
+import { isPlatformManagedPromptAgent } from "@repo/utils/fabric-self-knowledge-prompt";
 import {
 	findPromptAgentTarget,
 	PROPOSAL_CLIENT_MAIN_AGENT_KEY,
 	PROPOSAL_CLIENT_REVISION_AGENT_KEY,
 } from "@repo/utils/prompt-action-catalog";
-
-/**
- * Agents only a platform admin may bind: no organization (ORG, with or without
- * a project) and no personal (USER) binding may target them.
- *
- * What the assistant is told about Fabric itself, and the intake reviewer's
- * rule about it, describe the product, so they are the same for every tenant
- * and tuned only at SYSTEM scope in the Prompt Library.
- */
-const PLATFORM_MANAGED_TARGETS: ReadonlySet<string> = new Set([
-	FABRIC_SELF_KNOWLEDGE_PROMPT_AGENT_KEY,
-	FABRIC_SELF_KNOWLEDGE_INTAKE_AGENT_KEY,
-]);
 
 /**
  * Agents no personal (USER) binding may target.
@@ -59,9 +43,7 @@ export function assertScopeAllowsTargets(
 		return;
 	}
 
-	const platformManaged = targetKeys.find((key) =>
-		PLATFORM_MANAGED_TARGETS.has(key),
-	);
+	const platformManaged = targetKeys.find(isPlatformManagedPromptAgent);
 	if (platformManaged) {
 		throw new ORPCError("BAD_REQUEST", {
 			message: `The "${promptLabel(platformManaged)}" prompt is managed by Fabric platform administrators, so it cannot be set for an organization, a project or one person.`,

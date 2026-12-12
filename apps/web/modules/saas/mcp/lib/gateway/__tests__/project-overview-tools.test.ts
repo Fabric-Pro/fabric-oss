@@ -51,9 +51,13 @@ vi.mock("@repo/api/modules/v1/instruction-direct-repository", () => ({
 	getDirectRepositoryState: vi.fn(),
 }));
 
-import { readOverview } from "@repo/api/modules/projects/lib/overview/commands";
+import {
+	decideOverviewRecommendations,
+	readOverview,
+} from "@repo/api/modules/projects/lib/overview/commands";
 import {
 	completedRun,
+	evidenceQueries,
 	item,
 	mocks,
 	ORG_A,
@@ -268,63 +272,119 @@ describe("Project Overview MCP reads (Fizzy #2188)", () => {
 		]);
 	});
 
-	it("agrees with the in-app read after a portal accept", async () => {
-		// The deciding command is built in a parallel session, so this seeds
-		// what an accept leaves behind instead of running it: Redis accepted
-		// into the column and the items, and its recommendation decided, so no
-		// longer pending. Rewrite against the deciding command once it lands.
-		world.rows.set(
-			PROJECT_A,
-			overviewRows(PROJECT_A, {
-				project: { techStack: ["React", "Postgres", "Redis"] },
-				items: [
-					item({
-						section: "techStack",
-						label: "React",
-						position: 0,
-						classification: "AS_IS",
-					}),
-					item({
-						section: "techStack",
-						label: "Postgres",
-						position: 1,
-					}),
-					item({
-						section: "techStack",
-						label: "Redis",
-						position: 2,
-						classification: "TO_BE",
-						origin: "RECOMMENDATION",
-						revision: 2,
-					}),
-				],
-				pending: [],
-				recentlyClosed: [
-					recommendation({
-						status: "SUPERSEDED",
-						statusReason: "A newer refresh replaced it.",
-					}),
-					recommendation({
+	it("agrees with the in-app read after an accept through the deciding command, over a stand-in for its transaction", async () => {
+		const addition = seedUndecidedAddition();
+		const seeded = world.rows.get(PROJECT_A);
+		if (!seeded) {
+			throw new Error("seedUndecidedAddition stores project A's rows");
+		}
+		world.rows.set(PROJECT_A, {
+			...seeded,
+			recentlyClosed: [
+				recommendation({
+					status: "SUPERSEDED",
+					statusReason: "A newer refresh replaced it.",
+				}),
+				recommendation({
+					kind: "ADD_ITEM",
+					flagDetail: null,
+					proposedValue: {
 						kind: "ADD_ITEM",
-						flagDetail: null,
-						proposedValue: {
-							kind: "ADD_ITEM",
-							item: {
-								label: "Memcached",
-								classification: "TO_BE",
-							},
+						item: { label: "Memcached", classification: "TO_BE" },
+					},
+					status: "OUTDATED",
+					statusReason: "The section changed after it was made.",
+				}),
+			],
+		});
+		// The locked decide transaction is stood in for: it writes what an
+		// accept of an addition writes, into the rows the read loads (the
+		// item, the legacy column, the recommendation no longer pending). So
+		// this proves the command's wiring and both reads over that state,
+		// not the transaction's writes, which the database package's Postgres
+		// tests prove.
+		mocks.decideOverviewRecommendations.mockImplementation(
+			async (input: {
+				projectId: string;
+				decisions: Array<{
+					recommendationId: string;
+					decision: string;
+				}>;
+			}) => {
+				const rows = world.rows.get(input.projectId);
+				const [decision] = input.decisions;
+				if (
+					!rows ||
+					decision?.decision !== "ACCEPT" ||
+					decision.recommendationId !== addition.id
+				) {
+					throw new Error("unexpected decide call");
+				}
+				const accepted = item({
+					section: "techStack",
+					label: "Redis",
+					position: 2,
+					classification: "TO_BE",
+					origin: "RECOMMENDATION",
+				});
+				world.rows.set(input.projectId, {
+					...rows,
+					project: {
+						...rows.project,
+						techStack: [...(rows.project.techStack ?? []), "Redis"],
+					},
+					items: [...rows.items, accepted],
+					pending: rows.pending.filter(
+						({ id }) => id !== addition.id,
+					),
+				});
+				return {
+					status: "ok",
+					organizationId: ORG_A,
+					results: [
+						{
+							recommendationId: addition.id,
+							outcome: "APPLIED",
+							section: "techStack",
+							itemId: accepted.id,
+							classification: "TO_BE",
+							confirmedAsCurrent: false,
+							edited: false,
 						},
-						status: "OUTDATED",
-						statusReason: "The section changed after it was made.",
-					}),
-				],
-				runs: {
-					lastCompleted: completedRun(),
-					active: null,
-					failedSinceLastCompleted: null,
+					],
+					columnsWritten: ["techStack"],
+					briefWritten: false,
+				};
+			},
+		);
+
+		const decided = await decideOverviewRecommendations(
+			{
+				projectId: PROJECT_A,
+				userId: USERS.editor,
+				request: {
+					user: { id: USERS.editor, email: "dev@example.com" },
+					session: { id: "session-example" },
 				},
+			},
+			[{ recommendationId: addition.id, decision: "accept" }],
+		);
+		expect(decided.results).toEqual([
+			expect.objectContaining({
+				recommendationId: addition.id,
+				outcome: "APPLIED",
+			}),
+		]);
+		expect(mocks.decideOverviewRecommendations).toHaveBeenCalledWith(
+			expect.objectContaining({
+				projectId: PROJECT_A,
+				decidedById: USERS.editor,
+				decisions: [
+					{ recommendationId: addition.id, decision: "ACCEPT" },
+				],
 			}),
 		);
+
 		const session = key(USERS.editor, ["mcp:read"]);
 		const inApp = JSON.parse(
 			JSON.stringify(
@@ -365,10 +425,23 @@ describe("Project Overview MCP reads (Fizzy #2188)", () => {
 				),
 			);
 		}
+		// Read through the real merge with the legacy column: without the
+		// column write the sync drops the item, and without the item write the
+		// entry is an unclassified existing field.
 		expect(
 			(overview.sections as Record<string, Array<{ label: string }>>)
-				.techStack[2],
-		).toMatchObject({ label: "Redis", displayState: "TO_BE" });
+				.techStack,
+		).toEqual([
+			expect.objectContaining({ label: "React" }),
+			expect.objectContaining({ label: "Postgres" }),
+			expect.objectContaining({
+				label: "Redis",
+				displayState: "TO_BE",
+				classification: "TO_BE",
+				origin: "RECOMMENDATION",
+			}),
+		]);
+		expect(overview.undecidedCount).toBe(0);
 
 		const recommendations = (await call(RECOMMENDATIONS, session)).body;
 		expect(inApp.recommendations.superseded).toHaveLength(1);
@@ -496,6 +569,141 @@ describe("Project Overview MCP reads (Fizzy #2188)", () => {
 		expect(JSON.stringify(featureKey.body)).toContain(featureOnly);
 	});
 
+	it("names no removed item on a recommendation whose text is withheld", async () => {
+		world.contexts.set("ctx-meeting", {
+			projectId: PROJECT_A,
+			type: "TRANSCRIPT",
+			title: "Planning call",
+		});
+		world.parlumeSessions.push({
+			projectId: PROJECT_A,
+			transcriptContextId: "ctx-meeting",
+			attendeeUserIds: [USERS.admin],
+		});
+		const flag = recommendation({
+			targetItemId: "item-removed",
+			targetLabelSnapshot: "Halcyon queue",
+			status: "OUTDATED",
+			statusReason: "The item was removed.",
+			evidence: [
+				{
+					kind: "TRANSCRIPT",
+					sourceId: "ctx-meeting",
+					label: "Planning call",
+					sourceUpdatedAt: EVIDENCE_AT,
+				},
+			],
+		});
+		world.rows.set(
+			PROJECT_A,
+			overviewRows(PROJECT_A, {
+				recentlyClosed: [flag],
+				runs: {
+					lastCompleted: completedRun(),
+					active: null,
+					failedSinceLastCompleted: null,
+				},
+			}),
+		);
+
+		const inApp = await readOverview({
+			projectId: PROJECT_A,
+			userId: USERS.editor,
+		});
+		const overMcp = await call(
+			RECOMMENDATIONS,
+			key(USERS.editor, ["mcp:read"]),
+		);
+		const forAttendee = await readOverview({
+			projectId: PROJECT_A,
+			userId: USERS.admin,
+		});
+
+		expect(inApp.recommendations).toMatchObject({
+			outdated: [{ id: flag.id, targetLabel: null }],
+		});
+		expect(JSON.stringify(inApp)).not.toContain("Halcyon");
+		expect(JSON.stringify(overMcp.body)).not.toContain("Halcyon");
+		expect(forAttendee.recommendations).toMatchObject({
+			outdated: [{ id: flag.id, targetLabel: "Halcyon queue" }],
+		});
+	});
+
+	it("names no removed item on a recommendation withheld from a key without features:read", async () => {
+		world.stories.set("story-queue", {
+			projectId: PROJECT_A,
+			identifier: "F-31",
+			title: "Queue rework",
+		});
+		const flag = recommendation({
+			targetItemId: "item-removed",
+			targetLabelSnapshot: "Halcyon queue",
+			status: "OUTDATED",
+			statusReason: "The item was removed.",
+			evidence: [
+				{
+					kind: "ROADMAP_ITEM",
+					sourceId: "story-queue",
+					label: "F-31 Queue rework",
+					sourceUpdatedAt: EVIDENCE_AT,
+				},
+			],
+		});
+		world.rows.set(
+			PROJECT_A,
+			overviewRows(PROJECT_A, {
+				recentlyClosed: [flag],
+				runs: {
+					lastCompleted: completedRun(),
+					active: null,
+					failedSinceLastCompleted: null,
+				},
+			}),
+		);
+
+		const withoutFeatures = await call(
+			RECOMMENDATIONS,
+			key(USERS.editor, ["projects:read"]),
+		);
+		const withFeatures = await call(
+			RECOMMENDATIONS,
+			key(USERS.editor, ["projects:read", "features:read"]),
+		);
+
+		expect(withoutFeatures.body.outdated).toEqual([
+			expect.objectContaining({
+				id: flag.id,
+				content: "restricted",
+				targetLabel: null,
+			}),
+		]);
+		expect(JSON.stringify(withoutFeatures.body)).not.toContain("Halcyon");
+		expect(withFeatures.body.outdated).toEqual([
+			expect.objectContaining({
+				id: flag.id,
+				targetLabel: "Halcyon queue",
+			}),
+		]);
+	});
+
+	it("reads the accepted Overview for a decider without resolving recommendation evidence", async () => {
+		seedUndecidedAddition();
+		const session = key(USERS.editor, ["mcp:read", "features:read"]);
+
+		const overview = await call(OVERVIEW, session);
+
+		expect(overview.result.isError).toBeFalsy();
+		expect(overview.body.undecidedCount).toBe(1);
+		for (const query of Object.values(evidenceQueries)) {
+			expect(query).not.toHaveBeenCalled();
+		}
+
+		// The recommendations tool still resolves it for the same person.
+		const recommendations = await call(RECOMMENDATIONS, session);
+		expect(recommendations.result.isError).toBeFalsy();
+		expect(evidenceQueries.contexts).toHaveBeenCalled();
+	});
+
 	it("withholds a recommendation's text from a person who may not open the transcript it cites", async () => {
 		const addition = seedUndecidedAddition();
 		const rows = world.rows.get(PROJECT_A);
@@ -531,7 +739,7 @@ describe("Project Overview MCP reads (Fizzy #2188)", () => {
 		});
 
 		// The app marks the transcript restricted for the editor, who was
-		// not at the meeting.
+		// not at the meeting, and withholds the text written from it.
 		const inApp = await readOverview({
 			projectId: PROJECT_A,
 			userId: USERS.editor,
@@ -539,9 +747,12 @@ describe("Project Overview MCP reads (Fizzy #2188)", () => {
 		if (inApp.recommendations.access !== "decider") {
 			throw new Error("an editor decides recommendations");
 		}
-		expect(inApp.recommendations.undecided[0].evidence).toEqual([
-			{ kind: "TRANSCRIPT", access: "restricted" },
-		]);
+		expect(inApp.recommendations.undecided[0]).toMatchObject({
+			rationale: null,
+			proposedValue: null,
+			evidence: [{ kind: "TRANSCRIPT", access: "restricted" }],
+		});
+		expect(JSON.stringify(inApp)).not.toContain("Halcyon");
 
 		const absent = await call(
 			RECOMMENDATIONS,
@@ -632,6 +843,8 @@ describe("Project Overview MCP reads (Fizzy #2188)", () => {
 					sourceId: "ctx-arch",
 					label: "Architecture notes",
 					sourceUpdatedAt: EVIDENCE_AT,
+					// Open evidence passes on as the app reads it, type included.
+					contextType: "FILE",
 				},
 				{ kind: "ROADMAP_ITEM", access: "restricted" },
 				{ kind: "PM_RECORD", access: "restricted" },

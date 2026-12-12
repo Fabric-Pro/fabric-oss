@@ -689,6 +689,7 @@ import {
 	getProjectQaWebhookProcedure,
 	listEnvironmentCredentialsProcedure,
 	listProjectEnvironmentsProcedure,
+	listPrReviewWebhookDeliveriesProcedure,
 	revokeProjectQaWebhookProcedure,
 	rotateProjectQaWebhookProcedure,
 	setEnvironmentCredentialProcedure,
@@ -740,6 +741,7 @@ import { listRepoIntegrationsProcedure } from "./procedures/repository-integrati
 import { reconnectBitbucketProcedure } from "./procedures/repository-integrations/reconnect-bitbucket";
 import { reindexRepoIntegrationProcedure } from "./procedures/repository-integrations/reindex";
 import { setRepoIntegrationCredentialProcedure } from "./procedures/repository-integrations/set-credential";
+import { setRepoIntegrationReviewPostingCredentialProcedure } from "./procedures/repository-integrations/set-review-posting-credential";
 import { updateRepoIntegrationBranchProcedure } from "./procedures/repository-integrations/update-branch";
 import { updateRepoCodeSearchInclusionProcedure } from "./procedures/repository-integrations/update-code-search-inclusion";
 import { updateRepoIntegrationDescriptionProcedure } from "./procedures/repository-integrations/update-description";
@@ -1685,6 +1687,9 @@ export const projectsRouter = {
 		branches: listRepoIntegrationBranchesProcedure,
 		attachPat: attachPatToRepoIntegrationProcedure,
 		setCredential: setRepoIntegrationCredentialProcedure,
+		// The credential that only posts automatic pull-request reviews.
+		setReviewPostingCredential:
+			setRepoIntegrationReviewPostingCredentialProcedure,
 		reconnectBitbucket: reconnectBitbucketProcedure,
 		updateTag: updateRepoIntegrationTagProcedure,
 		updateDescription: updateRepoIntegrationDescriptionProcedure,
@@ -1973,6 +1978,8 @@ export const projectsRouter = {
 			rotate: rotateProjectQaWebhookProcedure,
 			updateExpiry: updateProjectQaWebhookExpiryProcedure,
 			revoke: revokeProjectQaWebhookProcedure,
+			// What became of each pull-request webhook delivery.
+			pullRequestDeliveries: listPrReviewWebhookDeliveriesProcedure,
 		},
 	},
 	// The QA open-questions log — testing unknowns tracked to resolution.

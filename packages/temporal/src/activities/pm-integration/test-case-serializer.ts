@@ -1,8 +1,9 @@
 /**
  * Test-case PM serializer (the cross-provider step contract).
  *
- * PURE module: it imports NOTHING at runtime except a structural capability
- * type. That is deliberate — both the deterministic `testCaseSyncWorkflow`
+ * PURE module: it imports only the pure `markdown-html` string helpers (and
+ * a structural capability type). That is deliberate — both the deterministic
+ * `testCaseSyncWorkflow`
  * (which cannot import `@repo/database` / any non-deterministic code) AND the
  * `test-case-sync.ts` activity share these helpers, so the description + step
  * serialization has ONE source of truth instead of the workflow/activity
@@ -24,6 +25,11 @@
  *    (retry) pushes produce byte-identical payloads.
  */
 
+import {
+	hasMarkdownMarkers,
+	looksLikeHtmlBody,
+	markdownToSimpleHtml,
+} from "./markdown-html";
 import type { PMToolCapabilities } from "./tool-analyzer";
 
 /** Minimal structural step shape the serializer needs (action + expected). */
@@ -294,9 +300,25 @@ function applyFizzyAccountSlug(
 }
 
 /**
+ * The body an Azure DevOps test-case push writes to `System.Description`.
+ * ADO renders that field as HTML, so Fabric-authored markdown (preconditions
+ * with headings/lists, the plain numbered Steps block) is converted with the
+ * shared converter — the same broken-markdown bug the story push fixed. A
+ * body pulled back from ADO is already HTML with no line-leading markdown;
+ * it is preserved byte-for-byte so a pull → push round trip stays stable
+ * (converting it would escape its tags into literal text).
+ */
+export function adoTestCaseBodyToHtml(body: string): string {
+	if (looksLikeHtmlBody(body) && !hasMarkdownMarkers(body)) {
+		return body;
+	}
+	return markdownToSimpleHtml(body);
+}
+
+/**
  * Assemble the MCP `create` args for a test case from the discovered
  * capabilities. Azure DevOps (`fieldsBased`) gets a `fields` array with
- * Title + Description (Markdown) + the native Steps field; flat tools get
+ * Title + Description (HTML) + the native Steps field; flat tools get
  * `{ container, title, description }`. Keeping this here means the workflow's
  * bulk and single-case (retry) pushes build identical payloads.
  */
@@ -331,8 +353,8 @@ export function buildTestCaseCreateArgs(opts: {
 			{ name: createTool.fieldsBased.titleKey, value: title },
 			{
 				name: createTool.fieldsBased.descriptionKey,
-				value: description,
-				format: "Markdown",
+				value: adoTestCaseBodyToHtml(description),
+				format: "Html",
 			},
 		];
 		// ADO native steps — pushed onto the create fields array exactly where the
@@ -416,7 +438,7 @@ export function buildTestCaseUpdateArgs(opts: {
 			{
 				op: "add",
 				path: "/fields/System.Description",
-				value: description,
+				value: adoTestCaseBodyToHtml(description),
 			},
 		];
 		// ADO native steps — mirrored onto the JSON-Patch exactly where the Bug

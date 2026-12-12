@@ -18,6 +18,7 @@ import { useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { PullRequestDiffSheet } from "./PullRequestDiffSheet";
+import { pullRequestRef } from "./pull-request-host";
 
 /**
  * Pull requests Fabric has read (the pull-request review work, phase 1).
@@ -83,7 +84,11 @@ export function PullRequestReviewsPanel({
 	const readPr = useMutation({
 		...orpc.projects.pullRequestReviews.read.mutationOptions(),
 		onSuccess: (review) => {
-			toast.success(t("readSuccess", { number: review.prNumber }));
+			toast.success(
+				t("readSuccess", {
+					ref: pullRequestRef(review.provider, review.prNumber),
+				}),
+			);
 			setPrNumber("");
 			queryClient.invalidateQueries({
 				queryKey: orpc.projects.pullRequestReviews.list.queryKey({
@@ -234,8 +239,11 @@ export function PullRequestReviewsPanel({
 										{review.title}
 									</span>
 									<span className="mt-0.5 block truncate text-muted-foreground text-xs">
-										{review.repoOwner}/{review.repoName} #
-										{review.prNumber}
+										{review.repoOwner}/{review.repoName}{" "}
+										{pullRequestRef(
+											review.provider,
+											review.prNumber,
+										)}
 										{review.authorLabel
 											? ` · ${review.authorLabel}`
 											: ""}{" "}

@@ -23,6 +23,7 @@ import {
 import { getActiveOrganization, getSession } from "@saas/auth/lib/server";
 import { MeetingTranscriptPageView } from "@saas/projects/components/MeetingTranscriptPageView";
 import { UrlSourcePageView } from "@saas/projects/components/UrlSourcePageView";
+import { hasContextDetailPage } from "@saas/projects/lib/context-detail-page";
 import { TopRightControls } from "@saas/shared/components/TopRightControls";
 import { notFound, redirect } from "next/navigation";
 
@@ -68,6 +69,11 @@ export default async function OrganizationContextViewerPage({
 
 	if (!context || context.projectId !== projectId) {
 		notFound();
+	}
+
+	// The types this page shows; Overview evidence links by the same rule.
+	if (!hasContextDetailPage(context.type)) {
+		redirect(backHref);
 	}
 
 	if (context.type === "MEETING_TRANSCRIPT") {

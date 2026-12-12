@@ -20,6 +20,13 @@ export interface FetchPmTicketInput {
 export interface PmTicketSnapshot {
 	title: string;
 	description: string;
+	/**
+	 * Acceptance criteria from the provider's separate criteria field
+	 * (Azure DevOps `Microsoft.VSTS.Common.AcceptanceCriteria`); `null`
+	 * when the payload carries none. Display/preview consumers only today
+	 * — the drift hash remains title+description.
+	 */
+	acceptanceCriteria?: string | null;
 	url?: string;
 	/** Display name of the last person to change the PM ticket; `null` when unknown. */
 	lastChangedBy: string | null;
@@ -284,9 +291,15 @@ export async function fetchPmTicket(
 		fields,
 	);
 
+	const acceptanceCriteria =
+		typeof fields?.["Microsoft.VSTS.Common.AcceptanceCriteria"] === "string"
+			? (fields["Microsoft.VSTS.Common.AcceptanceCriteria"] as string)
+			: null;
+
 	return {
 		title,
 		description: typeof description === "string" ? description : "",
+		acceptanceCriteria,
 		url,
 		lastChangedBy,
 		lastChangedAt,

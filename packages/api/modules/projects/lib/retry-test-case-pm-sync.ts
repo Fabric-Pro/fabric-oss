@@ -355,6 +355,9 @@ export async function retryTestCasePmSync(
 						// Scopes the run's status writes for this case to
 						// this attempt.
 						pmSyncAttemptId: stamped.attemptId,
+						// Explicit retry of a CONFLICT case: skip the drift
+						// guard in the workflow (mirrors the story path).
+						pushAnyway: input.pushAnyway,
 					},
 				],
 			}),

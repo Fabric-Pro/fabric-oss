@@ -78,6 +78,17 @@ Beyond runtime actions, you can link a project to Azure DevOps and sync its back
 A Bug's body syncs to the **Repro Steps** field, not Description. The work-item type must exist in the project's process (Agile/Scrum/CMMI — *not* Basic). See [Project Management Sync](/docs/features/pm-sync) for the full push/pull and conflict-resolution flow.
 </Callout>
 
+## Pull-request review tokens
+
+A repository connected in **Settings → Repositories** can have its pull requests reviewed, and the review posted back as a thread — on demand, or automatically on every push through a service hook. The smallest personal access token scopes:
+
+| To | Scope | Scope name |
+|------|-------|------|
+| Read pull requests and their changes | **Code (Read)** | `vso.code` |
+| Post the review thread, edit it, and set its status | **Pull Request Threads (Read & write)** | `vso.threads_full` |
+
+You can keep the repository's token read-only and give Fabric a second token that only posts: with the credential manager on, open the repository's menu and choose **Review posting credential**. If that token stops working, posting fails rather than falling back to the read-only one. See [Pull Requests](/docs/features/testing/pull-requests) for the service-hook setup.
+
 ---
 
 ## Next Steps

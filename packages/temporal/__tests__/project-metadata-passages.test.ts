@@ -7,6 +7,7 @@ vi.mock("@temporalio/activity", () => ({
 }));
 vi.mock("../src/activities/orchestrator/turn-dispatch", () => ({
 	startTurnHeartbeat: () => () => {},
+	startToolHeartbeat: () => () => {},
 	runWithTurnDispatch: (_scope: unknown, fn: () => unknown) => fn(),
 }));
 vi.mock("@repo/rag", async () => ({

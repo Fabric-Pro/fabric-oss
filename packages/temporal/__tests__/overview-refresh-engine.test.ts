@@ -6,7 +6,7 @@
  * Run: pnpm --filter @repo/temporal test __tests__/overview-refresh-engine.test.ts
  */
 
-import { APICallError } from "ai";
+import { APICallError, RetryError } from "ai";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
@@ -754,6 +754,97 @@ describe("Fizzy #2188 overview refresh engine: failures throw", () => {
 		await expect(outcome).rejects.toMatchObject({
 			code: "PROVIDER_REFUSED",
 			retryable: false,
+		});
+	});
+
+	it("names the provider, model and the provider's error code when its retries run out, never its text, Fizzy #2188", async () => {
+		mocks.getAIModelWithMetadata.mockResolvedValue({
+			model: {},
+			metadata: {
+				provider: "OPENAI_DIRECT",
+				modelString: "example-model",
+			},
+			trackUsage: mocks.trackUsage,
+		});
+		// A provider's text can echo the request, its URL or a key fragment.
+		const echoed =
+			"You have no credits remaining for sk-example-1234 at https://provider.example.com/v1/responses: the prompt";
+		const refusal = new APICallError({
+			message: echoed,
+			url: "https://provider.example.com/v1/responses",
+			requestBodyValues: { input: "the prompt" },
+			statusCode: 429,
+			isRetryable: true,
+			responseBody: JSON.stringify({
+				error: {
+					message: echoed,
+					type: "insufficient_quota",
+					code: "insufficient_quota",
+				},
+			}),
+		});
+		mocks.generateText.mockRejectedValue(
+			new RetryError({
+				message: "Failed after 3 attempts.",
+				reason: "maxRetriesExceeded",
+				errors: [refusal, refusal, refusal],
+			}),
+		);
+
+		const failure = await run("DO_BOTH").catch((error: unknown) => error);
+
+		expect(failure).toMatchObject({
+			code: "PROVIDER_ERROR",
+			providerDetail: {
+				provider: "OPENAI_DIRECT",
+				model: "example-model",
+				statusCode: 429,
+				providerRetryable: true,
+				failure: "rate_limit",
+				errorCode: "insufficient_quota",
+				errorType: "insufficient_quota",
+			},
+		});
+		const logged = JSON.stringify(
+			(failure as OverviewRefreshEngineError).providerDetail,
+		);
+		for (const secret of [
+			"the prompt",
+			"provider.example.com",
+			"sk-example",
+			"credits",
+		]) {
+			expect(logged).not.toContain(secret);
+		}
+	});
+
+	it("leaves out a provider error code that is not a plain token, Fizzy #2188", async () => {
+		mocks.generateText.mockRejectedValue(
+			new APICallError({
+				message: "rejected",
+				url: "https://provider.example.com/v1/responses",
+				requestBodyValues: {},
+				statusCode: 400,
+				isRetryable: false,
+				responseBody: JSON.stringify({
+					error: {
+						code: "bad key sk-example-1234",
+						type: "invalid_request_error",
+					},
+				}),
+			}),
+		);
+
+		const failure = await run("DO_BOTH").catch((error: unknown) => error);
+
+		expect(failure).toMatchObject({
+			code: "PROVIDER_REFUSED",
+			providerDetail: {
+				statusCode: 400,
+				failure: "invalid_request",
+				errorCode: null,
+				errorType: "invalid_request_error",
+			},
 		});
 	});
 

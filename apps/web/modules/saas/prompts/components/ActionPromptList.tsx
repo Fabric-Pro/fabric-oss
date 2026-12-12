@@ -1,5 +1,6 @@
 "use client";
 
+import { isPlatformManagedPromptAgent } from "@repo/utils/fabric-self-knowledge-prompt";
 import { useActiveOrganization } from "@saas/organizations/hooks/use-active-organization";
 import { useOrganizationContext } from "@saas/organizations/hooks/use-organization-context";
 import { orpcClient } from "@shared/lib/orpc-client";
@@ -104,6 +105,12 @@ export function ActionPromptList({
 	// override did nothing in an organization. It does now, so withholding the
 	// personal option would deny them the one action that takes effect at once.
 	const mustPropose = isOrgContext && !isOrganizationAdmin;
+	// Both acts write a personal or an organization default, which a
+	// platform-managed action never takes; its System default is chosen in the
+	// Prompt Library's Set as Default dialog. Clearing a row saved before that
+	// rule stays offered.
+	const switchable =
+		allowSwitching && !isPlatformManagedPromptAgent(targetKey);
 
 	const target = { targetKey, documentType, storyKind };
 
@@ -305,7 +312,7 @@ export function ActionPromptList({
 							</div>
 						) : (
 							<div className={actionsClass}>
-								{allowSwitching && (
+								{switchable && (
 									<Button
 										variant="outline"
 										size="sm"
@@ -320,7 +327,7 @@ export function ActionPromptList({
 											: "Use this"}
 									</Button>
 								)}
-								{allowSwitching && isOrgContext && (
+								{switchable && isOrgContext && (
 									<Button
 										variant="ghost"
 										size="sm"

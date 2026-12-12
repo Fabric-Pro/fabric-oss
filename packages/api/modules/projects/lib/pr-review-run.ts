@@ -18,7 +18,11 @@
  *    attributed to whoever configured it. No ambient credential exists here.
  */
 
-import { getProjectQaSettings, recordAudit } from "@repo/database";
+import {
+	getProjectQaSettings,
+	markPullRequestReviewQaAttempted,
+	recordAudit,
+} from "@repo/database";
 import { logger } from "@repo/logs";
 import {
 	type PrReviewLensUnavailable,
@@ -48,6 +52,30 @@ export interface AutoReviewOutcome {
 	/** The lenses had already run for this commit; only the comment was retried. */
 	lensesSkipped?: boolean;
 	error?: string;
+}
+
+/**
+ * Remember that this run tried the QA lens on the review's commit, whatever
+ * came of it. Never throws: a failed stamp only means a later redelivery for
+ * the same commit may try the lens once more, which is today's behaviour.
+ */
+async function recordQaAttempt(
+	projectId: string,
+	reviewId: string,
+): Promise<void> {
+	try {
+		await markPullRequestReviewQaAttempted({
+			reviewId,
+			projectId,
+			attemptedAt: new Date(),
+		});
+	} catch (error) {
+		logger.warn("[pr-review] could not record the QA lens attempt", {
+			projectId,
+			reviewId,
+			error: error instanceof Error ? error.message : String(error),
+		});
+	}
 }
 
 export async function runAutomaticPrReview(input: {
@@ -141,8 +169,18 @@ export async function runAutomaticPrReview(input: {
 		// off, which is how a project with no lenses enabled reached the comment
 		// step at all. The guard above now makes that state unreachable; this
 		// stays exact so it cannot come back through another route.
+		//
+		// QA is outstanding only while it was never TRIED on this commit. A
+		// lens that was tried and came back unavailable (no AI provider, a
+		// model outage) has no `qaAnalysedAt`, and reading that alone re-ran —
+		// and re-billed — the lens on every vote or redelivery for the commit.
+		// `qaAttemptedAt` remembers the attempt; the next commit is a new row
+		// and tries again. The architecture lens keeps its analysed-only rule:
+		// it is computed and costs nothing to re-run.
 		qaOutstanding =
-			settings.prReviewQaLensEnabled && review.qaAnalysedAt === null;
+			settings.prReviewQaLensEnabled &&
+			review.qaAnalysedAt === null &&
+			!review.qaAttemptedAt;
 		architectureOutstanding =
 			settings.prReviewArchitectureLensEnabled &&
 			review.architectureAnalysedAt === null;
@@ -215,6 +253,7 @@ export async function runAutomaticPrReview(input: {
 				error: outcome.error,
 			});
 		}
+		await recordQaAttempt(input.projectId, reviewId);
 	}
 
 	if (architectureOutstanding) {

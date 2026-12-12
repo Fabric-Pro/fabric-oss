@@ -59,6 +59,12 @@ export class AuthError extends ProviderError {
 		provider: CodingRunProvider,
 		message = "Authentication failed",
 		cause?: unknown,
+		/**
+		 * The server's own problem code when it gave one (a Fabric Loop
+		 * server's `REPO_DENIED`, say): callers branch on this, never on the
+		 * message. `code` stays AUTH_FAILED.
+		 */
+		public readonly problemCode?: string,
 	) {
 		super(message, provider, "AUTH_FAILED", cause);
 		this.name = "AuthError";

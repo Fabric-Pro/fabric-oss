@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	AuthError,
 	NetworkError,
@@ -18,8 +18,25 @@ import {
 	truncateTitle,
 } from "../src/lib/coding-execution/loop-request";
 
-const f = vi.hoisted(() => ({ binding: vi.fn(), resolve: vi.fn() }));
-vi.mock("@repo/database", () => ({ getLoopServerBinding: f.binding }));
+const f = vi.hoisted(() => ({
+	binding: vi.fn(),
+	resolve: vi.fn(),
+	enqueue: vi.fn(),
+	take: vi.fn(),
+	drop: vi.fn(),
+}));
+vi.mock("@repo/database", () => ({
+	getLoopServerBinding: f.binding,
+	isLoopRelayOrigin: (url: string) =>
+		new URL(url).origin === "https://loop-relay.invalid",
+	enqueueLoopRelayRequest: f.enqueue,
+	takeLoopRelayAnswer: f.take,
+	dropLoopRelayRequest: f.drop,
+}));
+vi.mock("@repo/utils", () => ({
+	encryptApiKey: (text: string) => `enc:${text}`,
+	decryptApiKey: (text: string) => text.replace(/^enc:/, ""),
+}));
 vi.mock("@repo/integrations/credential-manager", () => ({
 	resolveCredential: f.resolve,
 }));
@@ -86,6 +103,116 @@ describe("LoopClient", () => {
 		expect(init.redirect).toBe("error");
 	});
 
+	it("reads a finished item whose pull request is the Loop's local record (number 0)", async () => {
+		// As a Loop with a folder remote answered in the live test: a branch,
+		// not a GitHub pull request. The run must still learn the item is done.
+		const local = {
+			...item,
+			state: "done",
+			checkpoint: null,
+			pullRequest: {
+				number: 0,
+				url: "branch:fabric-loop/FL-1",
+				branch: "fabric-loop/FL-1",
+				head: "ea1517f965699ca52b62f50095c3b623d7c38188",
+			},
+		};
+		const { client } = clientWith(reply(200, local));
+		await expect(client.read("item-1")).resolves.toMatchObject({
+			state: "done",
+			pullRequest: { number: 0, url: "branch:fabric-loop/FL-1" },
+		});
+	});
+
+	it("reads an item whose display-only fields are malformed, as if they were absent", async () => {
+		const odd = {
+			...item,
+			pullRequest: { number: "seven", url: 7 },
+			criteria: "all of them",
+			risk: "extreme",
+			fileScope: [1, 2],
+			parts: [{ title: 3 }],
+			part: -1,
+			unmet: "x",
+		};
+		const { client } = clientWith(reply(200, odd));
+		const read = await client.read("item-1");
+		expect(read).toMatchObject({
+			id: "item-1",
+			state: "planned",
+			revision: 3,
+		});
+		expect(read.pullRequest ?? null).toBeNull();
+		expect(read.criteria ?? null).toBeNull();
+		expect(read.risk ?? null).toBeNull();
+		expect(read.fileScope).toBeUndefined();
+		expect(read.parts).toBeUndefined();
+		expect(read.part).toBeUndefined();
+		expect(read.unmet).toBeUndefined();
+	});
+
+	it("reads an item's evidence fail-open: an unreadable entry is dropped, never the rest, and a bad record never the item", async () => {
+		const evidence = {
+			v: 1,
+			head: "abc",
+			criteria: [
+				{ id: "AC-1", status: "verified", why: "the test checks it" },
+				{ id: "AC-2", status: "someday" },
+			],
+			requirements: [],
+			tests: ["a.test.ts"],
+			checks: [{ name: "tests", ok: true }],
+			findings: [
+				{
+					source: "reviewer",
+					severity: "high",
+					kind: "requirement",
+					where: "a.ts",
+					evidence: "x",
+					state: "fixed",
+					head: "h0",
+				},
+				{
+					source: "reviewer",
+					severity: "high",
+					kind: "requirement",
+					where: "a.ts",
+					evidence: "y",
+					state: "wontfix",
+					head: "h0",
+				},
+			],
+			builtBy: ["model-a"],
+			summary: { verified: 1, total: 2 },
+		};
+		const { client } = clientWith(reply(200, { ...item, evidence }));
+		const read = await client.read("item-1");
+		expect(read.evidence?.criteria.map((entry) => entry.id)).toEqual([
+			"AC-1",
+		]);
+		expect(read.evidence?.findings.map((entry) => entry.evidence)).toEqual([
+			"x",
+		]);
+		expect(read.evidence?.summary).toEqual({ verified: 1, total: 2 });
+		const bad = clientWith(reply(200, { ...item, evidence: { v: 2 } }));
+		const readBad = await bad.client.read("item-1");
+		expect(readBad.evidence).toBeUndefined();
+		expect(readBad.revision).toBe(3);
+	});
+
+	it("still refuses an item whose state, revision or checkpoint can't be read", async () => {
+		for (const broken of [
+			{ ...item, state: "merging" },
+			{ ...item, revision: -1 },
+			{ ...item, checkpoint: { id: "" } },
+		]) {
+			const { client } = clientWith(reply(200, broken));
+			await expect(client.read("item-1")).rejects.toThrow(
+				"doesn't understand",
+			);
+		}
+	});
+
 	it("ignores unknown fields but refuses an item missing a required one", async () => {
 		const ok = clientWith(reply(200, item));
 		await expect(ok.client.read("item-1")).resolves.toMatchObject({
@@ -111,6 +238,63 @@ describe("LoopClient", () => {
 	])("maps a read's %i", async (status, type) => {
 		const { client } = clientWith(reply(status, { code: "X" }));
 		await expect(client.read("item-1")).rejects.toBeInstanceOf(type);
+	});
+
+	it("reads readiness for one repository fail-open, and null from a server that doesn't answer it", async () => {
+		const { client, fetchImpl } = clientWith(
+			reply(200, {
+				ready: false,
+				checks: [
+					{
+						id: "agents:builder",
+						status: "error",
+						code: "role-unusable",
+						title: "Builder",
+						detail: "no agent",
+						fix: "sign in",
+					},
+					{
+						id: "future",
+						status: "unknown-status",
+						title: "x",
+						detail: "x",
+					},
+					{
+						id: "x:y",
+						status: "warning",
+						code: "new-code",
+						title: 3,
+						detail: "kept",
+					},
+				],
+			}),
+			reply(404, { code: "NOT_FOUND" }),
+		);
+		const answer = await client.readiness("acme/app");
+		expect(fetchImpl.mock.calls[0]?.[0]).toBe(
+			"https://loop.example.com/api/fabric/v1/loop/readiness?repo=acme%2Fapp",
+		);
+		expect(answer?.ready).toBe(false);
+		// an entry it can't read is left out; an unknown id or code is kept as it came
+		expect(answer?.checks.map((check) => [check.id, check.code])).toEqual([
+			["agents:builder", "role-unusable"],
+			["x:y", "new-code"],
+		]);
+		expect(await client.readiness()).toBeNull();
+	});
+
+	it("gives a refused token's problem code as problemCode, its code staying AUTH_FAILED", async () => {
+		const { client } = clientWith(
+			reply(403, { code: "REPO_DENIED", detail: "no" }),
+		);
+		const error = await client
+			.readiness("acme/app")
+			.catch((thrown) => thrown);
+		expect(error).toBeInstanceOf(AuthError);
+		expect(error).toMatchObject({
+			code: "AUTH_FAILED",
+			problemCode: "REPO_DENIED",
+		});
 	});
 
 	it("maps a network failure to a retryable NetworkError without the token", async () => {
@@ -376,5 +560,96 @@ describe("buildLoopRequest", () => {
 		"not a url",
 	])("leaves out the run url %s", (url) => {
 		expect(loopExternalUrl(url)).toBeNull();
+	});
+});
+
+describe("a Loop server without a public address", () => {
+	const target = {
+		kind: "FABRIC_LOOP" as const,
+		url: "https://loop-relay.invalid",
+		connectionId: "example-connection",
+		projectId: "example-project",
+		organizationId: "example-org",
+		userId: "example-user",
+	};
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		f.binding.mockResolvedValue({
+			credentialId: "example-credential",
+			scope: "TEAM",
+			ownerId: "example-owner",
+			isActive: true,
+		});
+		f.resolve.mockResolvedValue({
+			ok: true,
+			value: { token: "fab_example_token_000000000000" },
+		});
+		f.enqueue.mockResolvedValue("relay-1");
+		f.drop.mockResolvedValue(undefined);
+		vi.stubEnv("FABRIC_LOOP_PROVIDER_ENABLED", "true");
+	});
+	afterEach(() => vi.unstubAllEnvs());
+
+	it("fails at once, never queueing, once the server is disconnected or the Loop is off: nothing would collect it (Gemini 4 Neon review, phase 3 round 1)", async () => {
+		f.binding.mockResolvedValueOnce({
+			credentialId: "example-credential",
+			scope: "TEAM",
+			ownerId: "example-owner",
+			isActive: false,
+		});
+		await expect(
+			LoopClient.forTarget(target, { requireActive: false }),
+		).rejects.toBeInstanceOf(LoopCredentialUnavailable);
+		vi.stubEnv("FABRIC_LOOP_PROVIDER_ENABLED", "false");
+		await expect(LoopClient.forTarget(target)).rejects.toBeInstanceOf(
+			LoopCredentialUnavailable,
+		);
+		expect(f.enqueue).not.toHaveBeenCalled();
+	});
+
+	it("is asked through the relay, the token in the queued (encrypted) request, and never at its .invalid address", async () => {
+		f.take.mockResolvedValueOnce(null).mockResolvedValueOnce({
+			status: 200,
+			response: `enc:${JSON.stringify({ body: JSON.stringify(item) })}`,
+		});
+		const client = await LoopClient.forTarget(target);
+		const read = await client.read("item-1");
+		expect(read.id).toBe("item-1");
+		const [connection, encrypted] = f.enqueue.mock.calls[0] ?? [];
+		expect(connection).toEqual({
+			connectionId: "example-connection",
+			projectId: "example-project",
+			userId: "example-owner",
+			scope: "TEAM",
+		});
+		expect(String(encrypted).startsWith("enc:")).toBe(true);
+		const queued = JSON.parse(String(encrypted).slice(4));
+		expect(queued).toMatchObject({
+			method: "GET",
+			path: "/api/fabric/v1/loop/items/item-1",
+		});
+		expect(queued.headers.authorization).toBe(
+			"Bearer fab_example_token_000000000000",
+		);
+		const { fetchAgentEndpoint } = await import(
+			"@repo/utils/agent-endpoint"
+		);
+		expect(fetchAgentEndpoint).not.toHaveBeenCalled();
+	});
+
+	it("gives up when the server does not answer, drops the request, and says so as a network error (retried)", async () => {
+		f.take.mockResolvedValue(null);
+		vi.useFakeTimers();
+		try {
+			const client = await LoopClient.forTarget(target);
+			const pending = client.read("item-1").catch((error) => error);
+			await vi.advanceTimersByTimeAsync(25_000);
+			const error = await pending;
+			expect(error).toBeInstanceOf(NetworkError);
+			expect(f.drop).toHaveBeenCalledWith("relay-1");
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });

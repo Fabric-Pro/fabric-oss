@@ -347,6 +347,48 @@ export function searchByKeywords(
 // =============================================================================
 
 /**
+ * Routes questions about Fabric itself to `fabric_search_docs`. Offered only
+ * while FABRIC_SELF_KNOWLEDGE is on for the organization; off, those
+ * questions route as they did before that feature.
+ */
+const FABRIC_SELF_KNOWLEDGE_CAPABILITIES: CapabilityWithKeywords[] = [
+	// The docs tool for "what is it" questions about Fabric itself. A second
+	// entry rather than more keywords on the "how do I" one: the score is the
+	// share of an entry's keywords matched, so every phrase added there would
+	// push the how-to questions below the threshold. Search results merge by
+	// tool name.
+	{
+		id: "fabric_search_docs",
+		type: "mcp_tool",
+		name: "Fabric Docs Search",
+		description:
+			"Fabric's product overview. KEYWORDS: what can fabric do, what is fabric, what does fabric do, get started, getting started",
+		keywords: [
+			"what can fabric do",
+			"what is fabric",
+			"what does fabric do",
+			"get started",
+			"getting started",
+		],
+	},
+	// The same tool, with scope "source", for how Fabric itself is built. Its
+	// own entry for the same reason as the overview entry above.
+	{
+		id: "fabric_search_docs",
+		type: "mcp_tool",
+		name: "Fabric Docs Search",
+		description:
+			"Fabric's own source code. KEYWORDS: how is fabric implemented, fabric source code, fabric codebase, in the fabric code",
+		keywords: [
+			"how is fabric implemented",
+			"fabric source code",
+			"fabric codebase",
+			"in the fabric code",
+		],
+	},
+];
+
+/**
  * Define capabilities that should ALWAYS be available (not deferred).
  * Following Anthropic's recommendation to keep 3-5 most frequently used
  * tools as non-deferred for optimal performance.
@@ -392,39 +434,7 @@ export const ALWAYS_AVAILABLE_CAPABILITIES: CapabilityWithKeywords[] = [
 			"add members",
 		],
 	},
-	// The same tool for "what is it" questions about Fabric itself. A second
-	// entry rather than more keywords on the first: the score is the share of
-	// an entry's keywords matched, so every phrase added there would push the
-	// how-to questions below the threshold. Search results merge by tool name.
-	{
-		id: "fabric_search_docs",
-		type: "mcp_tool",
-		name: "Fabric Docs Search",
-		description:
-			"Fabric's product overview. KEYWORDS: what can fabric do, what is fabric, what does fabric do, get started, getting started",
-		keywords: [
-			"what can fabric do",
-			"what is fabric",
-			"what does fabric do",
-			"get started",
-			"getting started",
-		],
-	},
-	// The same tool, with scope "source", for how Fabric itself is built. Its
-	// own entry for the same reason as the overview entry above.
-	{
-		id: "fabric_search_docs",
-		type: "mcp_tool",
-		name: "Fabric Docs Search",
-		description:
-			"Fabric's own source code. KEYWORDS: how is fabric implemented, fabric source code, fabric codebase, in the fabric code",
-		keywords: [
-			"how is fabric implemented",
-			"fabric source code",
-			"fabric codebase",
-			"in the fabric code",
-		],
-	},
+	...FABRIC_SELF_KNOWLEDGE_CAPABILITIES,
 	// YouTube Transcript - frequently misrouted
 	{
 		id: "fabric_youtube_transcript",
@@ -660,20 +670,45 @@ export const ALWAYS_AVAILABLE_CAPABILITIES: CapabilityWithKeywords[] = [
 	},
 ];
 
+const ALWAYS_AVAILABLE_MIN_CONFIDENCE = 0.5;
+
 /**
  * Get always-available capabilities that match the user's request.
- * These are checked FIRST before any search.
+ * These are checked FIRST before any search. `selfKnowledge` is
+ * FABRIC_SELF_KNOWLEDGE resolved for the organization; off, the entries that
+ * route questions about Fabric itself are left out.
  */
 export function matchAlwaysAvailableCapabilities(
 	userMessage: string,
-	stepDescription?: string,
+	options: { selfKnowledge: boolean; stepDescription?: string },
 ): KeywordMatch[] {
-	return searchByKeywords(ALWAYS_AVAILABLE_CAPABILITIES, {
+	const capabilities = options.selfKnowledge
+		? ALWAYS_AVAILABLE_CAPABILITIES
+		: ALWAYS_AVAILABLE_CAPABILITIES.filter(
+				(capability) =>
+					!FABRIC_SELF_KNOWLEDGE_CAPABILITIES.includes(capability),
+			);
+	return searchByKeywords(capabilities, {
 		userMessage,
-		stepDescription,
-		minConfidence: 0.5, // Higher threshold for always-available
+		stepDescription: options.stepDescription,
+		minConfidence: ALWAYS_AVAILABLE_MIN_CONFIDENCE,
 		limit: 5,
 	});
+}
+
+/**
+ * Whether `userMessage` matches an entry that only FABRIC_SELF_KNOWLEDGE
+ * offers, so a caller reads the flag only when it can change the routing.
+ */
+export function matchesFabricSelfKnowledgeCapability(
+	userMessage: string,
+): boolean {
+	return (
+		searchByKeywords(FABRIC_SELF_KNOWLEDGE_CAPABILITIES, {
+			userMessage,
+			minConfidence: ALWAYS_AVAILABLE_MIN_CONFIDENCE,
+		}).length > 0
+	);
 }
 
 // =============================================================================

@@ -28,6 +28,7 @@ import {
 	currentActivityAttemptDeadline,
 	requestAbortSignal,
 	safeHeartbeat,
+	untilActivityCancelled,
 } from "../activity-liveness";
 
 describe("activityCancellationSignal", () => {
@@ -84,6 +85,86 @@ describe("requestAbortSignal", () => {
 		// leaving it to run out the request timeout.
 		controller.abort();
 		expect(signal.aborted).toBe(true);
+	});
+});
+
+describe("untilActivityCancelled", () => {
+	function deferred() {
+		let reject: (reason: unknown) => void = () => undefined;
+		const promise = new Promise<string>((_resolve, rejectWork) => {
+			reject = rejectWork;
+		});
+		return { promise, reject };
+	}
+
+	/** Collects unhandled rejections until the returned stop is called. */
+	function watchUnhandled() {
+		const seen: unknown[] = [];
+		const listener = (reason: unknown) => {
+			seen.push(reason);
+		};
+		process.on("unhandledRejection", listener);
+		return {
+			seen,
+			stop: () => process.off("unhandledRejection", listener),
+		};
+	}
+
+	const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+	it("is the work itself outside an activity", async () => {
+		currentMock.mockImplementation(() => {
+			throw new Error("not in activity context");
+		});
+		await expect(
+			untilActivityCancelled(Promise.resolve("listing")),
+		).resolves.toBe("listing");
+	});
+
+	it("settles as the work does while the activity runs", async () => {
+		const controller = new AbortController();
+		currentMock.mockReturnValue({ cancellationSignal: controller.signal });
+		await expect(
+			untilActivityCancelled(Promise.resolve("listing")),
+		).resolves.toBe("listing");
+	});
+
+	it("stops waiting when the activity is cancelled during the work", async () => {
+		const controller = new AbortController();
+		currentMock.mockReturnValue({ cancellationSignal: controller.signal });
+		const work = deferred();
+		const unhandled = watchUnhandled();
+		try {
+			const waiting = untilActivityCancelled(work.promise);
+			controller.abort(new Error("turn stopped"));
+			await expect(waiting).rejects.toThrow("turn stopped");
+
+			// The abandoned read fails later; nothing may surface as unhandled.
+			work.reject(new Error("read failed after the stop"));
+			await settle();
+			expect(unhandled.seen).toEqual([]);
+		} finally {
+			unhandled.stop();
+		}
+	});
+
+	it("leaves no unhandled rejection when the activity is already cancelled", async () => {
+		const controller = new AbortController();
+		controller.abort(new Error("turn stopped"));
+		currentMock.mockReturnValue({ cancellationSignal: controller.signal });
+		const work = deferred();
+		const unhandled = watchUnhandled();
+		try {
+			await expect(untilActivityCancelled(work.promise)).rejects.toThrow(
+				"turn stopped",
+			);
+
+			work.reject(new Error("read failed after the stop"));
+			await settle();
+			expect(unhandled.seen).toEqual([]);
+		} finally {
+			unhandled.stop();
+		}
 	});
 });
 

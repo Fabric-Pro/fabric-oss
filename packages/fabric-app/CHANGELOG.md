@@ -1,5 +1,38 @@
 # fabric-app
 
+## 1.19.0
+
+### Minor Changes
+
+- 35c1c31: A Fabric Loop run shows its evidence: how many acceptance criteria an accepted review verified, each criterion's status and reason, the checks that ran, review findings (open, fixed after review, advisory) and which models built and checked the change. Kept in a new `loopEvidence` column, read only with the run itself and withheld from other members for a private server's run.
+- 35c1c31: Connect a Fabric Loop server with a pairing code: the portal shows a one-use code and the command to run on the server, which makes its own token and sets up notifications itself. Pasting a token stays available.
+- 35c1c31: Fabric checks a Fabric Loop server before sending it work. Choosing a Loop server, opening the send dialog or connecting a server shows **Ready** or **Needs attention** with each problem and its fix (read again with **Check**), and a run won't start while a check is an error for its repository or the whole server. An older server, or one that can't be reached, never blocks a start. Connecting now says whether the Loop is off in the token's workspace or not set up on the server. Checking is limited to the project's own repositories, and a failed **Check** is always said, never hidden behind an earlier **Ready**.
+- 35c1c31: Fabric Loop servers with no public address (behind NAT, on a laptop or a private network) can now connect: pair with `fabric-cli loop pair <portal> <code> --relay`, and the server collects Fabric's requests over its own signed outbound connection. The list shows such a server as "Through the relay".
+
+### Patch Changes
+
+- 35c1c31: Azure DevOps pushes no longer leave a drift baseline that flags the next push as a conflict.
+- 35c1c31: Reading an Azure DevOps pull request that adds or changes images no longer fails with an internal server error.
+- 35c1c31: Azure DevOps pull request reviews read the diff again, and the pull request link names Azure DevOps instead of GitHub.
+- 35c1c31: Pulling work items from Azure DevOps now brings their acceptance criteria into Fabric instead of leaving Fabric's copy to overwrite them on the next push.
+- 35c1c31: Azure DevOps pull requests can now be reviewed automatically through a per-project service-hook webhook, with a choice of posting the review thread active or closed, an optional separate posting credential, and a list of recent pull-request deliveries and their results in Testing settings.
+- 35c1c31: Acceptance criteria on work items pushed to Azure DevOps through the AI-update path now stay visible for work item types without an Acceptance Criteria field, test cases render their formatting in Azure DevOps, and a successful push no longer leaves a stale sync baseline behind.
+- 35c1c31: Features pushed to Azure DevOps now show their headings, lists and links, and their acceptance criteria land in the Acceptance Criteria field.
+- 35c1c31: A vote or other update that changes no code on an already-reviewed pull request no longer starts a redundant automatic review when the architecture lens cannot run yet because the repository has not been indexed.
+- 35c1c31: Pull-request webhook deliveries that Fabric refuses because they are rate-limited, too large or not valid JSON now appear in the project's recent deliveries, and a vote on an already-reviewed pull request no longer runs the test-coverage lens again when it already ran on that commit and could not complete.
+- 35c1c31: The AI Advisor's Teams search and project and workspace document searches no longer time out and start a second attempt when they run outside a chat, for example in story automations or project setup. Stopping a turn now also ends a slow meeting transcript listing, and stops a Slack search sooner.
+- 35c1c31: The project docs now explain how to connect a Fabric Loop server, send it a feature, approve its plan and follow or cancel the run, with screenshots, in English and German. A Fabric Loop run's dialog now describes the Loop's work instead of a Fabric Agents session, and a finished run's plan reads as what the Loop planned rather than what it is building.
+- 35c1c31: Fabric Loop runs now finish when the Loop publishes a branch instead of a pull request. Before, Fabric refused the item the Loop sent for it and the run stayed in progress. The link a Loop item carries now opens the story on the project's Roadmap, not the project overview. The notification secret shown once after connecting a Loop server stays visible when the connect form folds away. Where only the Fabric Loop runs work, Start work and its dialog name the Loop and no longer offer Fabric Agents Desktop.
+- 35c1c31: The send dialog speaks for the Fabric Loop when a Loop server is chosen: its title, label, description, guide link, missing-repository message and button (**Send to the Fabric Loop**) say what the Loop does and link to its guide, while the Fabric Agents bridge keeps its own words.
+- 35c1c31: Refreshing a project overview can now run on a ChatGPT plan, the starter's own or one their organization shares, instead of always using the organization's default model provider; a guest invited to the project stays on that provider.
+- 35c1c31: In the Overview review panel, a recommendation whose details come from a source the reviewer cannot open now says so, names only its kind and the item it concerns, and offers Reject (Keep for a flag) but no Accept, including through Accept selected.
+- 35c1c31: Project Overview recommendations written from a source a person may not open, such as a meeting transcript they did not attend, now hide their text from that person in the app as well as over MCP, and the MCP Overview read no longer resolves recommendation evidence it does not return.
+- 35c1c31: Nested lists and multi-line list items now render correctly when work items are pushed to Azure DevOps, Fizzy, Asana and Monday.
+- 35c1c31: Organizations with the stateful Project Overview turned on can refresh the Overview with AI, see each goal, feature, technology and project type with its state, edit items in place, and review the proposed changes from the Overview page.
+- 35c1c31: The Prompt Library no longer offers organization, project or personal defaults for the two Fabric self-knowledge prompts, which only platform administrators manage.
+- 35c1c31: Turning off Fabric self-knowledge for an organization now also returns the docs search to its previous matching, without the product overview fallback, and stops routing questions about Fabric itself to it.
+- 35c1c31: Retrying a test case stuck in a sync conflict now heals it instead of looping on the same conflict forever.
+
 ## 1.18.4
 
 ### Patch Changes

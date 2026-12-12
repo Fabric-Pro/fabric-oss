@@ -43,6 +43,14 @@ import {
 	safeFetchOutboundPinned,
 	UnsafeOutboundUrlError,
 } from "@repo/utils/url-security";
+import { hasMarkdownMarkers, looksLikeHtmlBody } from "./markdown-html";
+
+/**
+ * Re-exported for the existing importers; the definitions live in the pure
+ * markdown-html module so workflow-safe code (the test-case serializer) can
+ * use the same predicates without importing this module's I/O dependencies.
+ */
+export { hasMarkdownMarkers, looksLikeHtmlBody };
 
 // =============================================================================
 // Constants
@@ -974,63 +982,8 @@ export function looksFabricAuthored(content: string): boolean {
 	);
 }
 
-/**
- * Detect Fabric-authored *markdown* shape — ATX headings, bullet/ordered lists,
- * matched bold, blockquotes, or fenced code. A strict subset of
- * `looksFabricAuthored` that deliberately EXCLUDES the structural/media markers
- * (tables, story-media). Used by the ADO push to decide whether to run
- * `markdownToSimpleHtml`:
- *
- *   - A body pulled from ADO is already HTML (`<div>`/`<p>` per line). It can
- *     still trip `looksFabricAuthored` once we ingest its inline images
- *     (data-s3-key="story-media/…"), but it has NO markdown markers — so
- *     running `markdownToSimpleHtml` on it would `escapeHtml` the `<div>` tags
- *     into literal `&lt;div&gt;` text (ADO WI #225 "breaks structure").
- *   - A genuinely Fabric-authored body has `## `/`- `/`**…**` etc. and MUST be
- *     converted so ADO doesn't render the raw markdown markers as text.
- *
- * Anchored to line start (bold requires a matched `**…**` pair) so pulled
- * PM-tool HTML — which uses `<p>`/`<ul>`/`<strong>`, never line-leading
- * markdown — returns false and is preserved byte-for-byte.
- */
-export function hasMarkdownMarkers(content: string): boolean {
-	if (!content) {
-		return false;
-	}
-	return (
-		/^#{1,6}\s+\S/m.test(content) ||
-		/^[-*+]\s+\S/m.test(content) ||
-		/^\d+\.\s+\S/m.test(content) ||
-		/\*\*[^*\n]+\*\*/.test(content) ||
-		/^>\s+\S/m.test(content) ||
-		/```/.test(content)
-	);
-}
-
-/**
- * Detect whether a body is HTML (vs markdown) — used by the ADO push to decide
- * preserve-vs-convert. By the time this runs, tables + images are already
- * extracted to sentinel tokens, so the only residual block/inline tags are
- * ADO's per-line `<div>`/`<br>` wrappers and the HTML "View in Fabric" anchor.
- *
- *   - pulled-from-ADO body (`<div>…</div><br>`, `<p><a>…</a></p>`) → true →
- *     PRESERVE (running markdownToSimpleHtml would escape `<div>` to literal
- *     `&lt;div&gt;` text — WI #225).
- *   - Fabric markdown, INCLUDING a Fabric-EDITED-from-pull body (Tiptap →
- *     Turndown turns the `<div>`s into plain text and the media into
- *     `![](…)` / `[](…)` markdown, with no residual tags) → false → CONVERT to
- *     HTML, else the raw `![](…)` / `[](…)` ships as literal text into ADO's
- *     `System.Description` (WI #228).
- *
- * `table`/`img` are intentionally NOT in the tag list (already tokenised, and
- * AI bug templates embed `` `<table>` `` / `` `<img>` `` inline-code samples we
- * must not treat as real HTML).
- */
-export function looksLikeHtmlBody(content: string): boolean {
-	return /<(?:div|p|br|hr|ul|ol|li|h[1-6]|blockquote|a|strong|em)\b[^>]*>/i.test(
-		content,
-	);
-}
+// `hasMarkdownMarkers` / `looksLikeHtmlBody` live in ./markdown-html (pure,
+// workflow-safe) and are re-exported at the top of this module.
 
 // =============================================================================
 // Fizzy / HTML pipeline — image extraction & restoration

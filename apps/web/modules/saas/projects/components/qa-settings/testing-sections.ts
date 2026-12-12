@@ -113,6 +113,7 @@ export const SECTION_FIELDS: Record<TestingSectionId, readonly string[]> = {
 		"prReviewQaLensEnabled",
 		"prReviewArchitectureLensEnabled",
 		"prReviewAutoReviewEnabled",
+		"prReviewAzureThreadStatus",
 		"architectureRules",
 	],
 	environments: ["defaultEnvironmentId"],

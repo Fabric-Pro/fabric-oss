@@ -359,7 +359,7 @@ function idsIn(where: { id?: { in?: string[] } }): string[] {
 	return where.id?.in ?? [];
 }
 
-const fakeDb = {
+export const fakeDb = {
 	project: {
 		findUnique: async ({ where }: { where: { id: string } }) => {
 			const project = world.projects.get(where.id);

@@ -1,7 +1,7 @@
 "use client";
 
 import { orpcClient } from "@shared/lib/orpc-client";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge } from "@ui/components/badge";
 import {
 	Dialog,
@@ -30,6 +30,16 @@ export function CodingRunDialog({
 	featureTitle,
 }: CodingRunDialogProps) {
 	const queryClient = useQueryClient();
+	// The timeline's query: the same key and fetch, so this reads its cache.
+	const { data: run } = useQuery({
+		queryKey: ["codingRun", codingRunId],
+		queryFn: () =>
+			orpcClient.codingRuns.get({
+				id: codingRunId,
+				organizationId: organizationId ?? null,
+			}),
+	});
+	const isLoopRun = run?.provider === "LOOP";
 
 	const cancelMutation = useMutation({
 		mutationFn: () =>
@@ -67,18 +77,18 @@ export function CodingRunDialog({
 									className="rounded-full border-primary/20 bg-primary/5 px-2.5 py-0.5 text-[11px] uppercase tracking-wide text-primary-active"
 								>
 									<SparklesIcon className="mr-1 size-3" />
-									Fabric Agents Session
+									{isLoopRun
+										? "Fabric Loop"
+										: "Fabric Agents Session"}
 								</Badge>
 							</div>
 							<DialogTitle className="text-xl leading-tight sm:text-2xl">
 								Implementation session
 							</DialogTitle>
 							<DialogDescription className="max-w-[56ch] text-sm leading-6">
-								Track work on Fabric Agents, read the remote
-								conversation, continue completed work, and
-								inspect the pull request. Resolve native
-								approvals in the authenticated Fabric Agents
-								client.
+								{isLoopRun
+									? "Follow the Fabric Loop's work on this feature: its plan, its status and its pull request. The code and the agents' conversation stay on the Loop server."
+									: "Track work on Fabric Agents, read the remote conversation, continue completed work, and inspect the pull request. Resolve native approvals in the authenticated Fabric Agents client."}
 							</DialogDescription>
 							{featureTitle && (
 								<div className="rounded-lg border border-border/60 bg-muted/30 px-3 py-2">

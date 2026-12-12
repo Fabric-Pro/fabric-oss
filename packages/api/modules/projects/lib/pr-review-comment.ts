@@ -21,24 +21,33 @@
  *    project switched automatic review on, per project and off by default.
  *  - **Posted through the connection the review was read through.** The caller
  *    names a review, never a credential — so this cannot be pointed at a
- *    repository the project did not connect.
+ *    repository the project did not connect. The connection may name a
+ *    separate posting credential; see `resolvePostingToken`.
  *
- * Advisory, like everything else here: a comment blocks no merge, and GitHub has
- * no notion of a required check for it.
+ * Advisory by default: a comment blocks no merge, and GitHub has no notion of a
+ * required check for it. The one exception is a project's own choice: on Azure
+ * DevOps the thread can be posted Active, which a "resolve all comments" branch
+ * policy waits on, and the footer then says so.
  */
 
 import { ORPCError } from "@orpc/client";
 import {
 	findPostedCommentForPullRequest,
+	findPostedThreadStatus,
 	getProjectQaSettings,
 	getPullRequestReviewForPosting,
 	type PullRequestReviewFindingRow,
 	setPullRequestReviewPostedComment,
 } from "@repo/database";
 import { db } from "@repo/database/prisma/client";
-import { resolveFreshRepoToken } from "@repo/integrations";
+import type { RepositoryProvider } from "@repo/database/prisma/zod";
+import {
+	resolveBoundRepoCredential,
+	resolveFreshRepoToken,
+} from "@repo/integrations";
 import { logger } from "@repo/logs";
 import { providerFor } from "./pr-review-hosts";
+import type { ReviewThreadStatus } from "./pr-review-providers";
 
 /**
  * How the comment is recognised on a later run. An HTML comment: invisible in
@@ -148,6 +157,12 @@ export function composePrReviewComment(input: {
 	findings: PullRequestReviewFindingRow[];
 	reviewUrl: string | null;
 	lenses: PrReviewLensReport[];
+	/**
+	 * True when the comment is posted as an active Azure DevOps thread, which
+	 * a "resolve all comments" branch policy waits on. The footer must then
+	 * stop promising that the comment blocks nothing.
+	 */
+	activeThread?: boolean;
 }): string {
 	const live = input.findings.filter((f) => f.status !== "DISMISSED");
 	const lines: string[] = [PR_REVIEW_COMMENT_MARKER, "## Fabric review", ""];
@@ -196,13 +211,61 @@ export function composePrReviewComment(input: {
 		}
 	}
 
+	const footer = input.activeThread
+		? "Posted as an active thread — a branch policy that requires resolved comments waits until somebody resolves it."
+		: "Advisory only — this comment blocks nothing.";
 	lines.push(
 		"",
 		input.reviewUrl
-			? `Advisory only — this comment blocks nothing. [Open the full review in Fabric](${input.reviewUrl})`
-			: "Advisory only — this comment blocks nothing.",
+			? `${footer} [Open the full review in Fabric](${input.reviewUrl})`
+			: footer,
 	);
 	return lines.join("\n");
+}
+
+/**
+ * The token the comment is posted with.
+ *
+ * A repository may name a separate credential that only posts the review, so
+ * the one it is read with can stay read-only. When it names one, that one is
+ * used or posting fails: falling back to the reading credential would write
+ * with a token somebody deliberately kept out of it.
+ */
+async function resolvePostingToken(input: {
+	integrationId: string;
+	projectId: string;
+	provider: RepositoryProvider;
+	reviewPostingCredentialId: string | null;
+	actingUserId: string;
+	organizationId: string | null;
+}): Promise<string> {
+	if (input.reviewPostingCredentialId) {
+		const { token } = await resolveBoundRepoCredential({
+			integrationId: input.integrationId,
+			provider: input.provider,
+			credentialId: input.reviewPostingCredentialId,
+		});
+		if (!token) {
+			throw new ORPCError("BAD_REQUEST", {
+				message:
+					"The credential chosen for posting reviews can no longer be used. Choose another one in Settings ▸ Repositories; Fabric does not post with the reading credential instead.",
+			});
+		}
+		return token;
+	}
+	const { token } = await resolveFreshRepoToken({
+		integrationId: input.integrationId,
+		projectId: input.projectId,
+		userId: input.actingUserId,
+		organizationId: input.organizationId,
+	});
+	if (!token) {
+		throw new ORPCError("BAD_REQUEST", {
+			message:
+				"No usable credential for this repository — reconnect it in Settings ▸ Repositories and try again.",
+		});
+	}
+	return token;
 }
 
 export async function postReviewCommentForReview(input: {
@@ -238,7 +301,12 @@ export async function postReviewCommentForReview(input: {
 	// posting needs both, so they are read here rather than stored twice.
 	const integration = await db.projectRepositoryIntegration.findFirst({
 		where: { id: review.integrationId, projectId: input.projectId },
-		select: { repositoryUrl: true, azureOrganization: true },
+		select: {
+			provider: true,
+			repositoryUrl: true,
+			azureOrganization: true,
+			reviewPostingCredentialId: true,
+		},
 	});
 	if (!integration) {
 		throw new ORPCError("BAD_REQUEST", {
@@ -247,40 +315,41 @@ export async function postReviewCommentForReview(input: {
 		});
 	}
 
-	const { token } = await resolveFreshRepoToken({
+	const token = await resolvePostingToken({
 		integrationId: review.integrationId,
 		projectId: input.projectId,
-		userId: input.actingUserId,
+		provider: integration.provider,
+		reviewPostingCredentialId: integration.reviewPostingCredentialId,
+		actingUserId: input.actingUserId,
 		organizationId: review.organizationId,
 	});
-	if (!token) {
-		throw new ORPCError("BAD_REQUEST", {
-			message:
-				"No usable credential for this repository — reconnect it in Settings ▸ Repositories and try again.",
-		});
-	}
 
 	// The project's switches, so the comment can say "switched off" rather than
 	// implying a lens looked and found nothing.
 	const settings = await getProjectQaSettings(input.projectId);
-	const body = composePrReviewComment({
-		findings: review.findings,
-		reviewUrl: input.reviewUrl,
-		lenses: [
-			{
-				lens: "QA",
-				enabled: settings.prReviewQaLensEnabled,
-				analysedAt: review.qaAnalysedAt,
-				unavailable: input.lensOutcomes?.QA ?? null,
-			},
-			{
-				lens: "ARCHITECTURE",
-				enabled: settings.prReviewArchitectureLensEnabled,
-				analysedAt: review.architectureAnalysedAt,
-				unavailable: input.lensOutcomes?.ARCHITECTURE ?? null,
-			},
-		],
-	});
+	// Only Azure DevOps threads have a status; elsewhere nothing is recorded.
+	const isAzure = review.provider === "AZURE_DEVOPS";
+	const chosenStatus: ReviewThreadStatus = settings.prReviewAzureThreadStatus;
+	const bodyFor = (activeThread: boolean) =>
+		composePrReviewComment({
+			findings: review.findings,
+			reviewUrl: input.reviewUrl,
+			activeThread,
+			lenses: [
+				{
+					lens: "QA",
+					enabled: settings.prReviewQaLensEnabled,
+					analysedAt: review.qaAnalysedAt,
+					unavailable: input.lensOutcomes?.QA ?? null,
+				},
+				{
+					lens: "ARCHITECTURE",
+					enabled: settings.prReviewArchitectureLensEnabled,
+					analysedAt: review.architectureAnalysedAt,
+					unavailable: input.lensOutcomes?.ARCHITECTURE ?? null,
+				},
+			],
+		});
 
 	const target = {
 		token,
@@ -321,10 +390,34 @@ export async function postReviewCommentForReview(input: {
 					excludeReviewId: review.id,
 				})) ?? null);
 
+	// The status the recorded thread was posted with. A thread from before the
+	// status was recorded was always posted Closed.
+	const postedStatus: ReviewThreadStatus | null =
+		isAzure && recorded !== null
+			? ((await findPostedThreadStatus({
+					projectId: input.projectId,
+					provider: review.provider,
+					repoOwner: review.repoOwner,
+					repoName: review.repoName,
+					prNumber: review.prNumber,
+					commentId: recorded,
+				})) ?? "CLOSED")
+			: null;
+	// Re-activate only a thread that was posted Active while the project still
+	// asks for Active. A thread posted Closed is never re-opened: switching the
+	// setting on later must not start blocking pull requests already open.
+	const reactivate = postedStatus === "ACTIVE" && chosenStatus === "ACTIVE";
+
 	let posted =
 		recorded === null
 			? null
-			: await host.editComment({ ...target, commentId: recorded, body });
+			: await host.editComment({
+					...target,
+					commentId: recorded,
+					body: bodyFor(reactivate),
+					reactivate,
+				});
+	let threadStatus: ReviewThreadStatus | null = postedStatus;
 
 	// Null means the host says that comment is gone. Somebody tidying a thread
 	// has every right to delete it, and without this the id would stay recorded
@@ -338,17 +431,25 @@ export async function postReviewCommentForReview(input: {
 				},
 			);
 		}
-		posted = await host.createComment({ ...target, body });
+		threadStatus = isAzure ? chosenStatus : null;
+		posted = await host.createComment({
+			...target,
+			body: bodyFor(threadStatus === "ACTIVE"),
+			...(threadStatus ? { threadStatus } : {}),
+		});
 	}
 
 	// Record it, so the next run edits by id rather than hunting for the marker.
 	// Also repairs a review whose comment predates this column: the fallback
-	// search found it, and now it is written down.
+	// search found it, and now it is written down. Azure also records the
+	// thread's status, carried forward on every edit, so the next push can
+	// tell a thread posted Active from one posted Closed.
 	if (posted.id > 0) {
 		await setPullRequestReviewPostedComment({
 			id: review.id,
 			projectId: input.projectId,
 			commentId: posted.id,
+			...(threadStatus ? { threadStatus } : {}),
 		});
 	}
 

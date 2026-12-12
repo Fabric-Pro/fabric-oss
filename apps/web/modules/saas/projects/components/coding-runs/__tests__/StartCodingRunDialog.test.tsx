@@ -65,6 +65,14 @@ describe("StartCodingRunDialog", () => {
 		);
 
 		expect(screen.getByText("Send to Fabric Agents")).toBeInTheDocument();
+		// the bridge's guide, never the Loop's
+		expect(
+			screen
+				.getByTestId("start-coding-run-docs-link")
+				.getAttribute("href"),
+		).toBe(
+			"/docs/features/projects#delegating-coding-runs-to-fabric-agents",
+		);
 
 		const select = screen.getByLabelText("Agent backend");
 		fireEvent.change(select, { target: { value: "codex" } });
@@ -262,6 +270,62 @@ describe("StartCodingRunDialog", () => {
 		expect(copiedPrompt).not.toContain("agents.example.com");
 	});
 
+	it("names the Fabric Loop in its header where only the Loop runs work", () => {
+		render(
+			<StartCodingRunDialog
+				open
+				onOpenChange={vi.fn()}
+				story={story}
+				repositoryOwner="acme"
+				repositoryName="fabric"
+				defaultBranch="main"
+				onConfirm={vi.fn()}
+				bridgeEnabled={false}
+				loopOnly
+			/>,
+		);
+		expect(screen.getByText("Send to Fabric Loop")).toBeInTheDocument();
+		expect(screen.queryByText(/isolated git worktree/i)).toBeNull();
+		// with no server chosen yet: still the Loop's guide, footer and button
+		expect(
+			screen
+				.getByTestId("start-coding-run-docs-link")
+				.getAttribute("href"),
+		).toBe(
+			"/docs/features/projects#delegating-a-feature-to-the-fabric-loop",
+		);
+		expect(screen.getByText(/to Fabric Loop\./)).toBeInTheDocument();
+		expect(
+			screen.getByRole("button", { name: "Send to the Fabric Loop" }),
+		).toBeInTheDocument();
+	});
+
+	it.each([
+		["a Loop server", { loopServer: true, serverId: "example-loop" }],
+		["only the Loop", { loopOnly: true, bridgeEnabled: false }],
+	])(
+		"says the Fabric Loop needs a repository for its pull request, for %s",
+		(_name, props) => {
+			render(
+				<StartCodingRunDialog
+					open
+					onOpenChange={vi.fn()}
+					story={story}
+					onConfirm={vi.fn()}
+					{...props}
+				/>,
+			);
+			expect(
+				screen.getByText(
+					/The Fabric Loop opens a pull request on the project's repository/,
+				),
+			).toBeInTheDocument();
+			expect(
+				screen.queryByText(/Direct implementation sessions need/i),
+			).toBeNull();
+		},
+	);
+
 	it("for a Fabric Loop server, offers the plan approval instead of backends and sends only it", () => {
 		const onConfirm = vi.fn();
 		render(
@@ -278,13 +342,25 @@ describe("StartCodingRunDialog", () => {
 			/>,
 		);
 		expect(screen.queryByLabelText("Agent backend")).toBeNull();
+		// the Loop's words and its guide, never the bridge's
+		expect(
+			screen.getByRole("heading", { name: /Fabric Loop/ }),
+		).toBeTruthy();
+		expect(
+			screen
+				.getByTestId("start-coding-run-docs-link")
+				.getAttribute("href"),
+		).toBe(
+			"/docs/features/projects#delegating-a-feature-to-the-fabric-loop",
+		);
+		expect(screen.queryByText(/subscription harness/i)).toBeNull();
 		const approve = screen.getByRole("checkbox", {
 			name: /approve the plan before the loop builds it/i,
 		});
 		expect(approve).toBeChecked();
 		fireEvent.click(
 			screen.getByRole("button", {
-				name: "Start implementation session",
+				name: "Send to the Fabric Loop",
 			}),
 		);
 		expect(onConfirm).toHaveBeenLastCalledWith({
@@ -294,7 +370,7 @@ describe("StartCodingRunDialog", () => {
 		fireEvent.click(approve);
 		fireEvent.click(
 			screen.getByRole("button", {
-				name: "Start implementation session",
+				name: "Send to the Fabric Loop",
 			}),
 		);
 		expect(onConfirm).toHaveBeenLastCalledWith({

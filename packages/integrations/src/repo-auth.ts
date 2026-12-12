@@ -402,8 +402,11 @@ export const REPOSITORY_CREDENTIAL_KINDS = [
  * use it was checked when it was bound. A credential that cannot be used
  * (deleted, revoked, needs re-authorization) gives no token; the stored
  * token columns are never tried instead.
+ *
+ * Exported for the pull-request review's posting credential, which is bound
+ * the same way and must fail the same way rather than fall back.
  */
-async function resolveBoundRepoCredential(input: {
+export async function resolveBoundRepoCredential(input: {
 	integrationId: string;
 	provider: RepositoryProvider;
 	credentialId: string;

@@ -251,6 +251,15 @@ export async function applyLoopItem(
 								: {}),
 						}
 					: {}),
+				// The item's evidence, when this read carried it: a read without
+				// it (a submit, a decision, a cancel, an older server) keeps the
+				// stored one.
+				...(item.evidence !== undefined
+					? {
+							loopEvidence:
+								item.evidence as unknown as Prisma.InputJsonValue,
+						}
+					: {}),
 				providerMetadata: {
 					...metadata,
 					loop: snapshotFrom(

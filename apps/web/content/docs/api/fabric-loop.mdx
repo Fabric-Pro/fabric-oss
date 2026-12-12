@@ -1,0 +1,214 @@
+---
+title: Fabric Loop API
+description: The endpoints a Fabric Loop server calls on Fabric — pairing, signed notifications and the relay for servers with no public address — and how to run them on your deployment.
+---
+
+A [Fabric Loop server](/docs/features/projects#delegating-a-feature-to-the-fabric-loop) (a Fabric
+Agents server running its Loop) builds features Fabric sends it and opens pull requests. Fabric
+calls the server's own API to start, follow, approve and cancel that work. This page is the other
+direction: the three public endpoints the **server** calls on Fabric, and what a deployment needs
+to offer them.
+
+Fabric Agents implements all of this; you don't write any of it to use the Loop. Read on if you
+run a Fabric deployment, debug a connection, or build a Loop-compatible server. The server's side
+of the same protocol is documented at
+[agents.fabric.pro/docs/go-further/fabric-loop-protocol](https://agents.fabric.pro/docs/go-further/fabric-loop-protocol).
+
+| Endpoint | Called by | Authenticated by |
+| --- | --- | --- |
+| `POST /api/loop/pair` | `fabric-cli loop pair` | A one-use pairing code |
+| `POST /api/loop/events/{connectionId}` | The server, when an item changes | The connection's notification secret |
+| `POST /api/loop/relay/{connectionId}` | A server with no public address | The connection's notification secret |
+
+All three answer `404` while the deployment's Fabric Loop flag is off.
+
+## Turning it on
+
+| Setting | Where | What it does |
+| --- | --- | --- |
+| `FABRIC_LOOP_PROVIDER_ENABLED=true` | API, web and worker | Turns Loop runs, connections and these endpoints on |
+| `FABRIC_LOOP_RUN_MAX_DAYS` | Worker | How long a Loop run may take before Fabric cancels it (1–60 days, default 14) |
+| `TRUSTED_PROXY_IP_HEADER` | Web | `cf-connecting-ip`, `x-real-ip` or `x-forwarded-for`: the header your proxy sets with the client's address. Rate limits use it; without it, pairing is limited per deployment and the relay only per connection |
+| `FABRIC_LOOP_ALLOW_TOKEN_MODE=true` | API, web | Development only (ignored in production): accept a server that signs in to GitHub with a personal token |
+
+Apply the database migrations `20261208120000_fabric_loop_provider`,
+`20261208120001_fabric_loop_provider_indexes`, `20261210180000_fabric_loop_pairing`,
+`20261211090000_fabric_loop_relay` and `20261212090000_fabric_loop_evidence`, then the row level security policies
+(`packages/database/scripts/apply-rls-direct.ts`), before you turn the flag on.
+
+## Signatures
+
+Notifications and relay messages carry
+`x-fabric-loop-signature: t=SECONDS,v1=HEX`, where `HEX` is the hex HMAC-SHA256 of
+`SECONDS.BODY` with the connection's notification secret. Fabric refuses a `t` more than five
+minutes from its clock and answers every message it can't verify with the same `401`
+(`{ "accepted": false }`): an unknown or disconnected connection, a bad or old signature, a
+connection of the wrong kind. The answer says nothing about which connections exist.
+
+## Pairing
+
+`POST /api/loop/pair` — public; the code is the credential.
+
+A project member makes the code in **Connect a Fabric Loop server → Pair with a code**. It is
+eight characters from `ABCDEFGHJKMNPQRSTUVWXYZ23456789`, shown as `ABCD-2345`, works once and
+for ten minutes, and a new one retires the maker's earlier codes. Case, spaces and the dash
+don't matter.
+
+Request (`application/json`, at most 16 KiB), either a server Fabric can reach:
+
+```json
+{
+  "code": "ABCD-2345",
+  "server": { "url": "https://loop.example.com", "token": "fab_abcdefghijkl_…", "name": "Build server" }
+}
+```
+
+or one it can't (`--relay`):
+
+```json
+{
+  "code": "ABCD-2345",
+  "server": {
+    "relay": true,
+    "status": { "capabilities": { "api": 1, "gates": ["plan"], "cancel": true, "github": "app" } },
+    "token": "fab_abcdefghijkl_…"
+  }
+}
+```
+
+- `token` is a Fabric Agents API token with `loop:submit`, `loop:read` and `loop:approve`. Fabric
+  stores it as an encrypted Credential.
+- `url` is checked like a server connected by hand: https (http only to loopback outside
+  production), no credentials, path, query or fragment, no private network unless the deployment
+  allows it. Fabric then asks the server for its Loop status with the token.
+- With `relay`, Fabric can't ask, so it checks `status.capabilities` instead.
+- `name` is optional; the name given with the code is used otherwise.
+- Exactly one of `url` and `relay`.
+
+Fabric spends the code first, then connects the server as the person who made it, provided they
+may still run agents on the project (and, for a server the whole organization uses, are still an
+organization administrator). The server is refused unless its capabilities are `api` 1, the
+`plan` gate, `cancel`, and `github: "app"`.
+
+`201` (`Cache-Control: no-store`):
+
+```json
+{
+  "connection": { "id": "cmx…", "name": "Build server" },
+  "notify": { "url": "https://fabric.example.com/api/loop/events/cmx…", "secret": "…" },
+  "relay": { "url": "https://fabric.example.com/api/loop/relay/cmx…" }
+}
+```
+
+`relay` is present only for a relay pairing. Errors are `{ "message": "…" }`; the server shows
+the message to the person who ran the command:
+
+| Status | When |
+| --- | --- |
+| `400` | A body that can't be read or has the wrong shape, a server address that isn't allowed, a status Fabric doesn't understand |
+| `403` | The code's maker can no longer connect a server to the project |
+| `404` | The code is unknown, used or expired (one answer for all three), or the Loop is off |
+| `409` | The server's Loop can't be used (no plan gate, no cancel, no GitHub App) |
+| `413` | A body over 16 KiB |
+| `429` | Too many attempts: 5 a minute per client address, 60 a minute for the deployment |
+| `502` | Fabric couldn't reach the server at its address |
+| `500` | Anything else: make a new code and try again |
+
+## Readiness
+
+Fabric reads the server's `GET /api/fabric/v1/loop/readiness?repo=owner/name` (scope `loop:read`) when someone presses **Check**, when the send dialog opens, right after a server connects, and before it starts a run. It is also `GET /coding-runs/remote-servers/{id}/readiness` in Fabric's own API, limited to 20 reads a minute per person and server (`429`; `503` when the limiter itself is unavailable).
+
+- `repo` must be one of the project's repositories: its own, one connected to it, or one an open task names. Any other is refused with `FORBIDDEN` before the server is asked. With no `repo`, the project's own repository is checked, or, for a project without one, only the server-wide checks.
+- Only the checks of that repository and the server-wide ones are returned, and `ready` is worked out from them, so a project never sees another repository's checks on a shared server. The send dialog checks the repository of the task being started, else the project's.
+
+- A check that is an `error` for the run's repository (an id ending `:owner/name`) or server-wide (an id without a repository) refuses the start with `PRECONDITION_FAILED`, `data.code` `FABRIC_LOOP_NOT_READY` and the blocking checks. Checks for other repositories and warnings never do.
+- A `404` (an older server) or a network failure never blocks: the run starts and the run itself reports what went wrong.
+- A token the server refuses, one that may not use the repository (`REPO_DENIED`) or a disconnected server refuses the start with `PRECONDITION_FAILED` and what to do.
+- Checks Fabric can't read are left out; unknown ids and codes are shown as they come.
+
+## Notifications
+
+`POST /api/loop/events/{connectionId}` — signed.
+
+```json
+{ "type": "loop.item.changed", "id": "FL-12:4", "at": "2026-12-11T09:00:00.000Z",
+  "item": { "id": "FL-12", "state": "planned", "revision": 4, "checkpoint": { "id": "cp_…", "stage": "plan" },
+            "external": { "system": "fabric", "runId": "…", "projectId": "…" } } }
+```
+
+A notification only wakes the run's workflow to read the item sooner; nothing in it is stored, so
+a repeated or replayed one causes an early read at most, and a lost one a later read (runs read
+every 30 seconds while building and every five minutes while waiting anyway).
+
+| Status | When |
+| --- | --- |
+| `202` | Accepted, whether or not a run was woken; also a verified `loop.ping` (`{ "type": "loop.ping", "id": "…" }`), which the server sends once after pairing |
+| `400` | Verified, but not one of these messages |
+| `401` | Not verified |
+| `413` | A body over 64 KiB |
+| `429` | Over 60 a minute per connection and client |
+| `503` | Temporal couldn't be reached: the server sends it again |
+
+## The relay
+
+`POST /api/loop/relay/{connectionId}` — signed. Only for a connection made by a relay pairing.
+
+A server with no public address keeps asking here for Fabric's requests, runs them against its own
+API and posts the answers back. Fabric's worker queues each request (encrypted, in
+`project_loop_relay_request`) and waits up to 20 seconds for its answer; past that the request is
+dropped and the run retries later.
+
+### Poll
+
+```json
+{ "type": "loop.relay.poll", "id": "9f1c…", "at": 1765400000123, "waitMs": 25000 }
+```
+
+`at` is the server's clock in milliseconds. A poll is taken only if `at` is within a minute of
+Fabric's clock and later than the connection's last poll, so a copy of a signed poll collects
+nothing; otherwise `401`. Fabric holds the poll until requests wait or `waitMs` passes (at most
+25 seconds) and answers `200` (`Cache-Control: no-store`):
+
+```json
+{ "requests": [
+  { "id": "cmy…", "method": "GET", "path": "/api/fabric/v1/loop/items/FL-12",
+    "headers": { "authorization": "Bearer fab_…", "accept": "application/json" } }
+] }
+```
+
+Each request goes to one poll only, at most 8 per poll. A poll whose server has gone, or that a
+newer poll replaced, takes nothing.
+
+### Answer
+
+```json
+{ "type": "loop.relay.answer", "id": "a7d2…", "requestId": "cmy…",
+  "status": 200, "contentType": "application/json", "body": "{…}" }
+```
+
+`status` 200–599, `body` text up to 1 MiB (the message up to 1 MiB + 16 KiB). `202` when kept;
+`410` when nobody waits for it any more (it expired, was answered already, or is another
+connection's).
+
+### Answers and limits
+
+| Status | When |
+| --- | --- |
+| `200` | A poll, with its requests (possibly none) |
+| `202` / `410` | An answer kept / not wanted |
+| `400` | Verified, but not a poll or an answer, or a body that couldn't be read |
+| `401` | Not verified, not a relay connection, disconnected, or a poll no later than the last |
+| `413` | A body over 1 MiB + 16 KiB |
+| `429` | Over 600 messages a minute for the connection (counted once verified), or 1,200 a minute from one client address (with `TRUSTED_PROXY_IP_HEADER`) |
+
+At most 64 requests wait for one server. Expired requests are removed on every enqueue and
+poll, and disconnecting a relay server removes its waiting requests.
+
+### Behaviour to know
+
+- **Disconnecting** a relay server, or turning the flag off, closes its relay at once. Runs in
+  progress on it can no longer be followed or cancelled from Fabric (they fail as
+  `LoopCredentialUnavailable` instead of waiting); the server carries on with its items.
+- **The notification secret** of a relay connection can't be rotated: the server signs its polls
+  with the secret it paired with. Pair the server again instead.
+- **Open server** isn't offered for relay servers: there is no address to open.

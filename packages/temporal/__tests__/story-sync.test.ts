@@ -214,8 +214,11 @@ import {
 	updateStory,
 } from "@repo/database";
 import { executeMcpTool } from "../src/activities/orchestrator/execution/execute-mcp-tool";
+import { clearAdoAcceptanceCriteriaCache } from "../src/activities/pm-integration/ado-acceptance-criteria";
+import { computePmHash } from "../src/activities/pm-integration/pm-sync-hash";
 import { reconcileStoryTerminalStatus } from "../src/activities/pm-integration/reconcile-story-terminal-status";
 import {
+	adoBodyToHtml,
 	buildStoryDescription,
 	cleanAdoCodeBlocks,
 	cleanContentForPM,
@@ -2989,22 +2992,39 @@ describe("syncStoryToPM — push propagates back-link from DB-stored description
 });
 
 // =============================================================================
-// ADO update path: System.Description forwards verbatim — no transformation
+// ADO push: System.Description and Acceptance Criteria are HTML fields
 // =============================================================================
 //
-// Earlier iterations ran markdownToSimpleHtml on the description before
-// pushing to ADO's wit_update_work_item JSON-Patch endpoint. That broke the
-// round-trip case where the description was already HTML (pulled from ADO
-// originally) — the converter escaped existing tags and ADO un-escaped them
-// back to literal text, so users saw a wall of <div> markup.
-//
-// Per product requirement, the back-link is the only thing we add to the
-// description. We never transform user content. createStory appends the
-// link in matching format (HTML anchor for HTML descriptions, markdown
-// link for markdown), and every push-back forwards whatever's stored in
-// Fabric verbatim.
+// A description pulled from ADO is already HTML and must round-trip byte for
+// byte: running markdownToSimpleHtml on it escaped the tags into a wall of
+// literal <div> markup. Anything else (Fabric markdown, plain text) must be
+// converted, because ADO's HTML field shows `##` / `- ` / `**` literally and
+// collapses the line breaks into one paragraph. The stored HTML "View in
+// Fabric" anchor does not make a markdown body HTML.
 
-describe("syncStoryToPM — ADO update path forwards System.Description verbatim", () => {
+describe("adoBodyToHtml", () => {
+	const LINK =
+		'<p><a href="https://app.example/app/example-org/projects/p/stories/s">View in Fabric</a></p>';
+
+	it("converts markdown that ends with the stored HTML back-link", () => {
+		expect(adoBodyToHtml(`## Scope\n\n- One\n- Two\n\n${LINK}`)).toBe(
+			`<h2>Scope</h2><ul><li>One</li><li>Two</li></ul>${LINK}`,
+		);
+	});
+
+	it("converts markdown that carries a stray inline tag", () => {
+		expect(adoBodyToHtml("## Notes\n\nfirst<br>second")).toBe(
+			"<h2>Notes</h2><p>first<br>second</p>",
+		);
+	});
+
+	it("keeps a body pulled from ADO, back-link included, byte for byte", () => {
+		const pulled = `<div>Line one</div><div>Line two</div>${LINK}`;
+		expect(adoBodyToHtml(pulled)).toBe(pulled);
+	});
+});
+
+describe("syncStoryToPM — ADO push writes HTML fields", () => {
 	const ADO_TOOLS = {
 		wit_create_work_item: {
 			description: "Create a new ADO work item",
@@ -3040,10 +3060,360 @@ describe("syncStoryToPM — ADO update path forwards System.Description verbatim
 				required: ["id", "project"],
 			},
 		},
+		wit_get_work_item_type: ADO_GET_WORK_ITEM_TYPE_TOOL,
 	};
 
 	beforeEach(() => {
 		vi.clearAllMocks();
+		clearAdoAcceptanceCriteriaCache();
+	});
+
+	const BACK_LINK =
+		'<p><a href="https://app.example/app/example-org/projects/p/stories/s">View in Fabric</a></p>';
+	const AC_FIELD = "Microsoft.VSTS.Common.AcceptanceCriteria";
+
+	/**
+	 * ADO answers per tool: the work item is a `workItemType`, whose field
+	 * list has the Acceptance Criteria field when `typeHasAc` is true. The
+	 * get also returns the title + description ADO actually STORED
+	 * (`storedDescription`, reserialized — see ADO_STORED_HTML below), which
+	 * is what the post-push baseline readback hashes.
+	 */
+	function adoResponds(
+		workItemType: string,
+		typeHasAc: boolean,
+		storedDescription: string = ADO_STORED_HTML,
+	) {
+		vi.mocked(executeMcpTool).mockImplementation(async (input) => {
+			const { toolName } = input as { toolName: string };
+			if (toolName === "wit_get_work_item") {
+				return {
+					success: true,
+					output: {
+						id: 148,
+						fields: {
+							"System.WorkItemType": workItemType,
+							"System.Title": "Sales dashboard landing page",
+							"System.Description": storedDescription,
+						},
+					},
+					durationMs: 5,
+				};
+			}
+			if (toolName === "wit_get_work_item_type") {
+				return {
+					success: true,
+					output: {
+						name: workItemType,
+						fields: [
+							{ referenceName: "System.Title" },
+							{ referenceName: "System.Description" },
+							...(typeHasAc ? [{ referenceName: AC_FIELD }] : []),
+						],
+					},
+					durationMs: 5,
+				};
+			}
+			return { success: true, output: { id: 148 }, durationMs: 5 };
+		});
+	}
+
+	function pushInput() {
+		return {
+			storyId: "story-ado-3",
+			projectId: "project-ado",
+			mcpConfigId: "mcp-cfg-ado",
+			containerId: "MyAdoProject",
+			direction: "push" as const,
+			userId: "user-123",
+			organizationId: "org-1",
+			additionalContext: { project: "MyAdoProject" },
+		};
+	}
+
+	const FEATURE_MARKDOWN = [
+		"## Feature Narrative",
+		"### Feature Story",
+		"As a sales user, I want **reports** on sign-in.",
+		"## Scope",
+		"- Present the dashboard\n- Make it the landing page",
+	].join("\n\n");
+	const FEATURE_HTML =
+		"<h2>Feature Narrative</h2>" +
+		"<h3>Feature Story</h3>" +
+		"<p>As a sales user, I want <strong>reports</strong> on sign-in.</p>" +
+		"<h2>Scope</h2>" +
+		"<ul><li>Present the dashboard</li><li>Make it the landing page</li></ul>";
+	const AC_MARKDOWN =
+		"- Given a signed-in user, the dashboard shows\n- Empty results show a message";
+	const AC_HTML =
+		"<ul><li>Given a signed-in user, the dashboard shows</li>" +
+		"<li>Empty results show a message</li></ul>";
+	const BACK_LINK_HTML =
+		'<p><a href="https://app.example/app/example-org/projects/p/stories/s">View in Fabric</a></p>';
+	// What ADO actually stores for the sent HTML: it reserializes the field
+	// on save, leaving a space before `</ul>` (verified live against ADO
+	// #256 — the normalized stored text gains a leading space on the line
+	// after each list). The baseline must hash THIS, not the sent body.
+	const ADO_STORED_HTML = (FEATURE_HTML + BACK_LINK_HTML).replaceAll(
+		"</li></ul>",
+		"</li> </ul>",
+	);
+	const ADO_STORED_CREATE_HTML = FEATURE_HTML.replaceAll(
+		"</li></ul>",
+		"</li> </ul>",
+	);
+
+	it("converts a markdown story that carries the back-link and writes the acceptance criteria to their own field", async () => {
+		setupAdoClient();
+		adoResponds("User Story", true);
+		vi.mocked(getStoryById).mockResolvedValue({
+			...MOCK_SYNCED_STORY,
+			title: "Sales dashboard landing page",
+			externalId: "148",
+			description: FEATURE_MARKDOWN,
+			// `placeFabricBackLink` stores the anchor at the end of the AC.
+			acceptanceCriteria: `${AC_MARKDOWN}\n\n${BACK_LINK}`,
+			releaseNotes: null,
+		} as any);
+
+		await syncStoryToPM(pushInput());
+
+		expect(lastUpdateCall()).toEqual({
+			id: "148",
+			updates: [
+				{
+					op: "add",
+					path: "/fields/System.Title",
+					value: "Sales dashboard landing page",
+				},
+				{
+					op: "add",
+					path: "/fields/System.Description",
+					value: FEATURE_HTML + BACK_LINK_HTML,
+				},
+				{ op: "add", path: `/fields/${AC_FIELD}`, value: AC_HTML },
+			],
+		});
+		// The drift baseline is re-stamped from a READBACK of what ADO
+		// stored (reserialized), so the next drift check compares ADO's
+		// stored HTML against this push instead of a stale baseline from
+		// another rendering path — or the sent body ADO never stores
+		// verbatim.
+		const hashWrites = vi
+			.mocked(db.userStory.update)
+			.mock.calls.map(
+				(c) =>
+					c[0] as {
+						where: { id: string };
+						data: { lastSyncedPmHash?: string };
+					},
+			)
+			.filter((c) => c.data.lastSyncedPmHash);
+		expect(hashWrites).toEqual([
+			expect.objectContaining({
+				where: { id: "story-ado-3" },
+				data: expect.objectContaining({
+					lastSyncedPmHash: computePmHash(
+						"Sales dashboard landing page",
+						ADO_STORED_HTML,
+					),
+				}),
+			}),
+		]);
+		// The type was read from the linked work item, then its field list;
+		// after the push, the baseline readback gets the work item again.
+		const lookups = vi
+			.mocked(executeMcpTool)
+			.mock.calls.map((c) => c[0] as { toolName: string; args: unknown })
+			.filter((c) => c.toolName.startsWith("wit_get_work_item"));
+		expect(lookups).toEqual([
+			expect.objectContaining({
+				toolName: "wit_get_work_item",
+				args: { id: 148, project: "MyAdoProject" },
+			}),
+			expect.objectContaining({
+				toolName: "wit_get_work_item_type",
+				args: { project: "MyAdoProject", workItemType: "User Story" },
+			}),
+			expect.objectContaining({
+				toolName: "wit_get_work_item",
+				args: { id: 148, project: "MyAdoProject" },
+			}),
+		]);
+	});
+
+	it("keeps the acceptance criteria in the description when the work item type has no Acceptance Criteria field", async () => {
+		setupAdoClient();
+		adoResponds("Issue", false);
+		vi.mocked(getStoryById).mockResolvedValue({
+			...MOCK_SYNCED_STORY,
+			title: "Sales dashboard landing page",
+			externalId: "148",
+			description: FEATURE_MARKDOWN,
+			acceptanceCriteria: AC_MARKDOWN,
+			releaseNotes: null,
+		} as any);
+
+		await syncStoryToPM(pushInput());
+
+		const { updates } = lastUpdateCall();
+		expect(updates.map((u) => u.path)).toEqual([
+			"/fields/System.Title",
+			"/fields/System.Description",
+		]);
+		expect(updates[1]?.value).toBe(
+			`${FEATURE_HTML}<p><strong>Acceptance Criteria:</strong></p>${AC_HTML}`,
+		);
+	});
+
+	it("creates with format Html and the Acceptance Criteria field, checking the type it creates", async () => {
+		setupAdoClient();
+		adoResponds("User Story", true, ADO_STORED_CREATE_HTML);
+		vi.mocked(getStoryById).mockResolvedValue({
+			...MOCK_STORY,
+			title: "Sales dashboard landing page",
+			description: FEATURE_MARKDOWN,
+			acceptanceCriteria: AC_MARKDOWN,
+			releaseNotes: null,
+		} as any);
+
+		await syncStoryToPM(pushInput());
+
+		const createCall = vi
+			.mocked(executeMcpTool)
+			.mock.calls.find(
+				(c) =>
+					(c[0] as { toolName: string }).toolName ===
+					"wit_create_work_item",
+			);
+		const createArgs = createCall?.[0].args as {
+			workItemType: string;
+			fields: Array<{ name: string; value: string; format?: string }>;
+		};
+		expect(createArgs.workItemType).toBe("User Story");
+		expect(createArgs.fields).toEqual([
+			{ name: "System.Title", value: "Sales dashboard landing page" },
+			{ name: "System.Description", value: FEATURE_HTML, format: "Html" },
+			{ name: AC_FIELD, value: AC_HTML, format: "Html" },
+		]);
+		// Create stamps the same drift baseline as update.
+		const createHashWrites = vi
+			.mocked(db.userStory.update)
+			.mock.calls.map(
+				(c) =>
+					c[0] as {
+						where: { id: string };
+						data: { lastSyncedPmHash?: string };
+					},
+			)
+			.filter((c) => c.data.lastSyncedPmHash);
+		expect(createHashWrites).toEqual([
+			expect.objectContaining({
+				where: { id: "story-ado-3" },
+				data: expect.objectContaining({
+					lastSyncedPmHash: computePmHash(
+						"Sales dashboard landing page",
+						ADO_STORED_CREATE_HTML,
+					),
+				}),
+			}),
+		]);
+		// A create knows its type, so the only work-item read is the
+		// post-push baseline readback (exactly one get).
+		expect(
+			vi
+				.mocked(executeMcpTool)
+				.mock.calls.filter(
+					(c) =>
+						(c[0] as { toolName: string }).toolName ===
+						"wit_get_work_item",
+				),
+		).toHaveLength(1);
+	});
+
+	it("keeps the acceptance criteria in the description when the type lookup fails", async () => {
+		setupAdoClient();
+		vi.mocked(executeMcpTool).mockImplementation(async (input) => {
+			const { toolName } = input as { toolName: string };
+			if (toolName === "wit_get_work_item_type") {
+				return {
+					success: false,
+					output: undefined,
+					error: "denied",
+					durationMs: 5,
+				};
+			}
+			return {
+				success: true,
+				output: {
+					id: 148,
+					fields: { "System.WorkItemType": "User Story" },
+				},
+				durationMs: 5,
+			};
+		});
+		vi.mocked(getStoryById).mockResolvedValue({
+			...MOCK_SYNCED_STORY,
+			title: "Sales dashboard landing page",
+			externalId: "148",
+			description: "Body",
+			acceptanceCriteria: "Given a user",
+			releaseNotes: null,
+		} as any);
+
+		await syncStoryToPM(pushInput());
+
+		const { updates } = lastUpdateCall();
+		expect(updates.map((u) => u.path)).not.toContain(`/fields/${AC_FIELD}`);
+		expect(updates[1]?.value).toBe(
+			"<p>Body</p><p><strong>Acceptance Criteria:</strong></p><p>Given a user</p>",
+		);
+	});
+
+	it("pull writes the ADO AcceptanceCriteria field back to Fabric", async () => {
+		setupAdoClient();
+		vi.mocked(getStoryById).mockResolvedValue({
+			...MOCK_SYNCED_STORY,
+			title: "Sales dashboard landing page",
+			externalId: "148",
+			externalMcpServerId: "srv-ado",
+			description: "stale fabric body",
+			acceptanceCriteria: "stale fabric criteria",
+			releaseNotes: null,
+		} as any);
+		vi.mocked(executeMcpTool).mockImplementation(async (input) => {
+			const { toolName } = input as { toolName: string };
+			if (toolName === "wit_get_work_item") {
+				return {
+					success: true,
+					output: {
+						id: 148,
+						fields: {
+							"System.Title": "Sales dashboard landing page",
+							"System.Description": "<div>Fresh body</div>",
+							[AC_FIELD]: "<ul><li>Edited in ADO</li></ul>",
+							"System.WorkItemType": "User Story",
+							"System.State": "New",
+						},
+					},
+					durationMs: 5,
+				};
+			}
+			return { success: true, output: { id: 148 }, durationMs: 5 };
+		});
+		vi.mocked(updateStory).mockResolvedValue(undefined as never);
+
+		await syncStoryToPM({ ...pushInput(), direction: "pull" });
+
+		expect(updateStory).toHaveBeenCalledWith(
+			"story-ado-3",
+			"project-ado",
+			expect.objectContaining({
+				acceptanceCriteria: "<ul><li>Edited in ADO</li></ul>",
+			}),
+			expect.anything(),
+		);
 	});
 
 	function setupAdoClient() {
@@ -3119,11 +3489,10 @@ describe("syncStoryToPM — ADO update path forwards System.Description verbatim
 		expect(descUpdate?.value).not.toMatch(/<p><p>/);
 	});
 
-	it("forwards a markdown description verbatim too (no surprise conversion)", async () => {
+	it("converts a plain-text description with a markdown link to HTML", async () => {
 		setupAdoClient();
-		// Edge case: hypothetical markdown-shaped description on an
-		// already-linked ADO story. We do NOT silently convert to HTML —
-		// the user / upstream is responsible for the format they store.
+		// Plain text is not HTML: forwarded as is, ADO's HTML field joins the
+		// paragraphs and shows the markdown link literally.
 		const mdDescription =
 			"Test body\n\n[View in Fabric](https://app.example/app/acme/projects/p/stories/s)";
 
@@ -3156,7 +3525,9 @@ describe("syncStoryToPM — ADO update path forwards System.Description verbatim
 			(u) => u.path === "/fields/System.Description",
 		);
 		expect(descUpdate).toBeDefined();
-		expect(descUpdate?.value).toBe(mdDescription);
+		expect(descUpdate?.value).toBe(
+			'<p>Test body</p><p><a href="https://app.example/app/acme/projects/p/stories/s">View in Fabric</a></p>',
+		);
 	});
 });
 
@@ -5277,6 +5648,23 @@ describe("simpleHtmlToMarkdown — heading level preservation", () => {
 		expect(markdownToSimpleHtml(roundTripped)).toBe(html);
 	});
 
+	it("round-trips nested lists, item line breaks and spaced-out numbered criteria", () => {
+		for (const original of [
+			"- Gap: data\n  - Impact: blocked\n  - Owner: product\n- Gap: filter",
+			"1. GIVEN a user signs in\n   WHEN the page loads\n   THEN the dashboard shows\n\n2. GIVEN no data\n   WHEN the page loads\n   THEN an empty state shows",
+			"## Plan\n\n1. Step\n   - detail\n2. Next\n\nOutro",
+		]) {
+			const html = markdownToSimpleHtml(original);
+			expect(markdownToSimpleHtml(simpleHtmlToMarkdown(html))).toBe(html);
+		}
+	});
+
+	it("pulls paragraphs inside an item onto one item line", () => {
+		expect(simpleHtmlToMarkdown("<ul><li><p>a</p><p>b</p></li></ul>")).toBe(
+			"- a<br>b",
+		);
+	});
+
 	it("survives the full Fabric → Fizzy → Fabric → Fizzy cycle byte-stably", () => {
 		// Mirror the DB-canonical form: markdown body + HTML back-link anchor.
 		const dbDescription =
@@ -5414,6 +5802,39 @@ describe("parsePMItemFromGetOutput — Fizzy rich HTML", () => {
 });
 
 // =============================================================================
+// parsePMItemFromGetOutput — Azure DevOps acceptance criteria field
+// =============================================================================
+
+describe("parsePMItemFromGetOutput — ADO acceptance criteria", () => {
+	it("returns the AcceptanceCriteria field when the payload carries one", () => {
+		const out = parsePMItemFromGetOutput({
+			id: 148,
+			fields: {
+				"System.Title": "Sales dashboard",
+				"System.Description": "<p>Body</p>",
+				"Microsoft.VSTS.Common.AcceptanceCriteria":
+					"<ul><li>Given a user</li></ul>",
+				"System.WorkItemType": "User Story",
+			},
+		});
+		expect(out.acceptanceCriteria).toBe("<ul><li>Given a user</li></ul>");
+	});
+
+	it("leaves acceptanceCriteria absent when the field is missing (type has none)", () => {
+		const out = parsePMItemFromGetOutput({
+			id: 149,
+			fields: {
+				"System.Title": "Bug body",
+				"System.Description": "<p>Repro</p>",
+				"System.WorkItemType": "Bug",
+			},
+		});
+		expect(out.acceptanceCriteria).toBeUndefined();
+		expect(out).not.toHaveProperty("acceptanceCriteria");
+	});
+});
+
+// =============================================================================
 // createOrUpdateStoryFromPMItem — REST-GitLab pull on existing story
 //
 // Regression test: before this fix, the existing-story branch unconditionally
@@ -5525,6 +5946,61 @@ describe("createOrUpdateStoryFromPMItem — REST pull on existing story", () => 
 				entityId: "story-existing-1",
 				externalId: "gl-issue-99",
 				pmTool: "gitlab",
+			}),
+		);
+	});
+
+	it("writes acceptanceCriteria on the no-get path when the PM item carries it", async () => {
+		const mockDb = db as unknown as {
+			userStory: {
+				findFirst: ReturnType<typeof vi.fn>;
+				update: ReturnType<typeof vi.fn>;
+			};
+		};
+		mockDb.userStory.findFirst.mockResolvedValue({
+			id: "story-existing-1",
+			identifier: "F-42",
+			externalId: "148",
+			externalUrl:
+				"https://dev.azure.com/example-org/Fabric/_workitems/edit/148",
+			externalMcpServerId: "srv-ado",
+		});
+		vi.mocked(db.mCPServer.findUnique).mockResolvedValue({
+			key: "azure-devops",
+			defaultUrl: "https://dev.azure.com",
+		} as never);
+		vi.mocked(updateStory).mockResolvedValue(undefined as never);
+
+		await createOrUpdateStoryFromPMItem({
+			projectId: "proj-1",
+			externalId: "148",
+			title: "Sales dashboard",
+			description: "<p>Body</p>",
+			acceptanceCriteria: "<ul><li>Edited in ADO</li></ul>",
+			externalUrl:
+				"https://dev.azure.com/example-org/Fabric/_workitems/edit/148",
+			userId: "user-1",
+			mcpConfigId: null,
+			mcpServerId: "srv-ado",
+			containerId: "Fabric",
+			organizationId: "org-1",
+			capabilities: {
+				hasPMCapabilities: true,
+				containerHierarchy: [],
+				// No taskGet → the lightweight updateStory branch under test.
+				availableTools: [],
+				detectedType: "azure-devops",
+			} as any,
+		});
+
+		expect(updateStory).toHaveBeenCalledWith(
+			"story-existing-1",
+			"proj-1",
+			expect.objectContaining({
+				acceptanceCriteria: "<ul><li>Edited in ADO</li></ul>",
+			}),
+			expect.objectContaining({
+				onlyIfPmLink: expect.objectContaining({ externalId: "148" }),
 			}),
 		);
 	});
@@ -6092,6 +6568,41 @@ describe("createOrUpdateStoryFromPMItem — kind reverse-mapping on new story (#
 
 	afterEach(() => {
 		delete process.env.FEATURE_PM_TYPE_MAPPING;
+	});
+
+	it("new story carries acceptanceCriteria from the PM item into createStory", async () => {
+		const mockDb = db as unknown as {
+			userStory: {
+				findFirst: ReturnType<typeof vi.fn>;
+				update: ReturnType<typeof vi.fn>;
+			};
+		};
+		mockDb.userStory.findFirst.mockResolvedValue(null);
+		mockDb.userStory.update.mockResolvedValue({} as never);
+
+		vi.mocked(createStory).mockResolvedValue({
+			id: "new-story-ac-1",
+			identifier: "F-AC-1",
+		} as never);
+
+		await createOrUpdateStoryFromPMItem({
+			projectId: "proj-1",
+			externalId: "pm-ac-1",
+			title: "Sales dashboard",
+			description: "<p>Body</p>",
+			acceptanceCriteria: "<ul><li>Given a user</li></ul>",
+			userId: "user-1",
+			mcpConfigId: null,
+			containerId: "Fabric",
+			organizationId: "org-1",
+			workItemType: "User Story",
+		});
+
+		expect(createStory).toHaveBeenCalledWith(
+			expect.objectContaining({
+				acceptanceCriteria: "<ul><li>Given a user</li></ul>",
+			}),
+		);
 	});
 
 	it("flag on + workItemType='Bug' → createStory called with kind='BUG'", async () => {

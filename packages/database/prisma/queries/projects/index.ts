@@ -93,6 +93,7 @@ export * from "./pipeline-results";
 export * from "./pipeline-results-rca";
 export * from "./pipeline-sync-schedule";
 export * from "./pm-sync-resolve";
+export * from "./pr-review-webhook-deliveries";
 export * from "./presence";
 export * from "./priority-history";
 export * from "./project-connections";

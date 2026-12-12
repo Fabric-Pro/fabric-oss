@@ -16,7 +16,7 @@
 import { closeMcpClientSafe, getMcpClient } from "@repo/agent-core/backend";
 import { AI_CALL_PURPOSES } from "@repo/ai/lib/call-purpose";
 import { runWithAiCallPurpose } from "@repo/ai/lib/call-purpose-context";
-import { db } from "@repo/database";
+import { db, isFeatureEnabledOrDefault } from "@repo/database";
 import { GITHUB_ACCOUNT, MICROSOFT_TEAMS_ACCOUNT } from "@repo/mcp-registry";
 import type { TenantContext } from "@repo/rag/lib/embedding/types";
 import { getCapabilitiesByTenant } from "@repo/rag/lib/vector-store/capability-store";
@@ -33,6 +33,7 @@ import {
 	type CapabilityWithKeywords,
 	type KeywordMatch,
 	matchAlwaysAvailableCapabilities,
+	matchesFabricSelfKnowledgeCapability,
 	searchByKeywords,
 	toolToCapabilityWithKeywords,
 } from "./capability-keywords";
@@ -1473,8 +1474,15 @@ async function runToolSearch(
 	// These are high-frequency tools that should always be considered
 	// Following Anthropic's recommendation to keep 3-5 tools non-deferred
 	// ==========================================================================
+	const selfKnowledge =
+		matchesFabricSelfKnowledgeCapability(input.query) &&
+		(await isFeatureEnabledOrDefault(
+			"FABRIC_SELF_KNOWLEDGE",
+			input.organizationId,
+		));
 	const alwaysAvailableMatches = matchAlwaysAvailableCapabilities(
 		input.query,
+		{ selfKnowledge },
 	).filter(
 		(match) =>
 			!isRunContextToolHidden(

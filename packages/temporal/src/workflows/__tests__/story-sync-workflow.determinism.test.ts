@@ -33,4 +33,7 @@ describe("storySyncWorkflow determinism", () => {
 	it("gates link validation behind patched('bulk-sync-link-guard-v1')", () => {
 		expect(code).toContain('patched("bulk-sync-link-guard-v1")');
 	});
+	it("gates the ADO HTML activity behind patched('bulk-sync-ado-html-v1')", () => {
+		expect(code).toContain('patched("bulk-sync-ado-html-v1")');
+	});
 });

@@ -33,13 +33,22 @@ const ACCESS_MESSAGES: Record<string, string> = {
 	unreachable: "The provider could not be reached. Try again in a moment.",
 };
 
-export async function resolveSavedCredentialForRepository(input: {
+type SavedCredentialProvider =
+	| "GITHUB"
+	| "GITLAB"
+	| "AZURE_DEVOPS"
+	| "BITBUCKET";
+
+/**
+ * Resolve a saved credential as the caller, refusing one the caller may not
+ * use or one of the wrong kind for the provider. Nothing is probed: the pull
+ * request review's posting credential may be scoped to comment threads only
+ * and so cannot read the repository it posts to.
+ */
+export async function resolveSavedCredentialAsCaller(input: {
 	credentialId: string;
 	actor: CredentialActor;
-	provider: "GITHUB" | "GITLAB" | "AZURE_DEVOPS" | "BITBUCKET";
-	repositoryUrl: string;
-	owner: string;
-	repo: string;
+	provider: SavedCredentialProvider;
 }): Promise<ResolvedCredential> {
 	const kinds =
 		input.provider === "AZURE_DEVOPS"
@@ -78,9 +87,21 @@ export async function resolveSavedCredentialForRepository(input: {
 				"This Bitbucket credential is missing an Atlassian account email.",
 		});
 	}
+	return resolved.value;
+}
+
+export async function resolveSavedCredentialForRepository(input: {
+	credentialId: string;
+	actor: CredentialActor;
+	provider: SavedCredentialProvider;
+	repositoryUrl: string;
+	owner: string;
+	repo: string;
+}): Promise<ResolvedCredential> {
+	const resolved = await resolveSavedCredentialAsCaller(input);
 	const access = await verifyRepositoryAccess({
 		provider: input.provider,
-		token: resolved.value.token,
+		token: resolved.token,
 		repositoryUrl: input.repositoryUrl,
 		owner: input.owner,
 		repo: input.repo,
@@ -88,12 +109,10 @@ export async function resolveSavedCredentialForRepository(input: {
 			? { azureOrganization: input.owner }
 			: {}),
 		...(input.provider === "BITBUCKET"
-			? { email: resolved.value.username?.trim() }
+			? { email: resolved.username?.trim() }
 			: {}),
 		gitlabAuth:
-			resolved.value.credential.kind === "PAT"
-				? "private-token"
-				: "bearer",
+			resolved.credential.kind === "PAT" ? "private-token" : "bearer",
 	});
 	if (access.outcome !== "accessible") {
 		throw new ORPCError("BAD_REQUEST", {
@@ -102,5 +121,5 @@ export async function resolveSavedCredentialForRepository(input: {
 				"This credential cannot read the repository.",
 		});
 	}
-	return resolved.value;
+	return resolved;
 }

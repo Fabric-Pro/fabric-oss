@@ -1,6 +1,7 @@
 "use client";
 
 import type { StoryKind } from "@repo/database";
+import { isPlatformManagedPromptAgent } from "@repo/utils/fabric-self-knowledge-prompt";
 import {
 	bindableDocumentTypes,
 	findPromptAgentTarget,
@@ -125,6 +126,14 @@ export function SetAsDefaultDialog({
 	// fields. The API enforces both rules; these only decide which verb the
 	// dialog offers.
 	const canSetSystemDefault = user?.role === "admin";
+	// A platform-managed agent takes only a SYSTEM binding, which nobody else
+	// may set, so it is not offered to them at all: not as the agent, not under
+	// "Also apply to", and not from a pre-fill.
+	const bindableActions = canSetSystemDefault
+		? offered.actions
+		: offered.actions.filter(
+				(action) => !isPlatformManagedPromptAgent(action.targetKey),
+			);
 
 	const [selectedDocType, setSelectedDocType] = useState(
 		initialDocumentType ?? "",
@@ -190,9 +199,11 @@ export function SetAsDefaultDialog({
 	// page is about one stage, and an agent with no stages cannot bind to it —
 	// picking one would quietly abandon that context and write an unrelated
 	// GENERAL binding. Offer only the agents the context can actually use.
-	const agentOptions = storyKind
-		? AGENTS.filter((agent) => !isNonStageAgent(agent))
-		: AGENTS;
+	const agentOptions = AGENTS.filter(
+		(agent) =>
+			!(storyKind && isNonStageAgent(agent)) &&
+			(canSetSystemDefault || !isPlatformManagedPromptAgent(agent.key)),
+	);
 
 	const selectedAgentTarget = findPromptAgentTarget(selectedAgent);
 	// An agent with no drafting stages never resolves a storyKind, so a
@@ -234,6 +245,11 @@ export function SetAsDefaultDialog({
 		const bound: BoundAction[] = boundActions.actions ?? [];
 		const ids = bound
 			.filter((a) => !offered.isSuperseded(a.targetKey, a.documentType))
+			.filter(
+				(a) =>
+					canSetSystemDefault ||
+					!isPlatformManagedPromptAgent(a.targetKey),
+			)
 			.map((a) =>
 				promptActionId(
 					a.targetKey,
@@ -253,7 +269,7 @@ export function SetAsDefaultDialog({
 			),
 		);
 		prefilled.current = true;
-	}, [boundActions, primaryActionId, offered]);
+	}, [boundActions, primaryActionId, offered, canSetSystemDefault]);
 
 	const handleAlsoApplyToChange = (next: string[]) => {
 		setAlsoApplyTo(next);
@@ -308,8 +324,19 @@ export function SetAsDefaultDialog({
 				ALL_ACTIONS.find((a) => a.id === id)?.targetKey ===
 				PROPOSAL_CLIENT_MAIN_AGENT_KEY,
 		);
-	const scope: BindingScope =
-		personalScopeRefused && selectedScope === "USER"
+	// Only a platform admin is offered a platform-managed agent, and only at
+	// SYSTEM: derived the same way, so leaving it gives back the tier chosen.
+	const platformManaged =
+		isPlatformManagedPromptAgent(selectedAgent) ||
+		alsoApplyTo.some((id) => {
+			const action = bindableActions.find((a) => a.id === id);
+			return action
+				? isPlatformManagedPromptAgent(action.targetKey)
+				: false;
+		});
+	const scope: BindingScope = platformManaged
+		? "SYSTEM"
+		: personalScopeRefused && selectedScope === "USER"
 			? isOrgContext
 				? "ORG"
 				: "SYSTEM"
@@ -345,7 +372,7 @@ export function SetAsDefaultDialog({
 			// FR22: the actions ticked alongside the one above. Only offered
 			// ones: an id the gate supersedes is never submitted.
 			const extras = alsoApplyTo
-				.map((id) => offered.actions.find((a) => a.id === id))
+				.map((id) => bindableActions.find((a) => a.id === id))
 				.filter((a): a is NonNullable<typeof a> => Boolean(a))
 				.map((a) => ({
 					targetKey: a.targetKey,
@@ -539,12 +566,12 @@ export function SetAsDefaultDialog({
 								<SelectValue />
 							</SelectTrigger>
 							<SelectContent>
-								{!personalScopeRefused && (
+								{!personalScopeRefused && !platformManaged && (
 									<SelectItem value="USER">
 										My prompts (just for me)
 									</SelectItem>
 								)}
-								{isOrgContext && (
+								{isOrgContext && !platformManaged && (
 									<SelectItem value="ORG">
 										Organization (for all members)
 									</SelectItem>
@@ -578,7 +605,16 @@ export function SetAsDefaultDialog({
 								default.
 							</p>
 						)}
-						{personalScopeRefused && (
+						{platformManaged && (
+							<p
+								data-testid="set-default-platform-managed"
+								className="text-xs text-muted-foreground"
+							>
+								Managed by Fabric platform administrators, so it
+								is set only at System scope.
+							</p>
+						)}
+						{personalScopeRefused && !platformManaged && (
 							<p
 								data-testid="set-default-personal-refused"
 								className="text-xs text-muted-foreground"
@@ -626,6 +662,7 @@ export function SetAsDefaultDialog({
 							<ActionMultiSelect
 								id="set-default-also"
 								label="Also apply to"
+								actions={bindableActions}
 								alwaysIncluded={primaryActionId}
 								value={alsoApplyTo}
 								onChange={handleAlsoApplyToChange}

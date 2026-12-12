@@ -3596,6 +3596,7 @@
 			"portalAiErrorTitle": "AI assistant unavailable",
 			"portalAiErrorHelp": "The AI assistant could not start. Retry or check your Portal AI configuration. Remote assignment remains available from Start work.",
 			"openServer": "Open server",
+			"throughRelay": "Through the relay (no public address)",
 			"portalAiTitle": "Portal AI grooming is not configured",
 			"portalAiHelp": "Configure a Portal AI provider to use assisted grooming. You can still assign this feature to a remote agent from Start work; it uses credentials on the selected server.",
 			"configurePortalAi": "Configure Portal AI",
@@ -3610,6 +3611,7 @@
 			"privateHelp": "Only you can assign work to this connection. It uses the accounts signed in on your server.",
 			"teamHelp": "Project members can assign work using the accounts configured on this shared server.",
 			"emptyHelp": "Choose a team server or connect your own. Provider and Git credentials stay on the remote host.",
+			"emptyHelpLoop": "Choose a team Fabric Loop server or connect your own. Model and Git credentials stay on the Loop server.",
 			"connect": "Connect a remote server",
 			"connectionHelp": "Connect an existing Fabric Agents server that the Portal API and worker can reach. Use its dedicated execution service secret, not a provider API key or desktop sign-in token.",
 			"name": "Connection name",
@@ -6552,11 +6554,11 @@
 				"repositoryPlaceholder": "Select a repository",
 				"numberLabel": "Pull request",
 				"readAction": "Read pull request",
-				"readSuccess": "Read pull request #{number}.",
+				"readSuccess": "Read pull request {ref}.",
 				"noRepositories": "No code repository is connected to this project yet. Connect one in Settings ▸ Repositories to read a pull request.",
 				"loading": "Loading pull requests…",
 				"changedFiles": "{count, plural, =1 {# file} other {# files}}",
-				"openOnProvider": "Open on GitHub",
+				"openOnProvider": "Open on {provider}",
 				"empty": {
 					"title": "No pull requests read yet",
 					"body": "Read one above and the diff Fabric fetched will be stored here."
@@ -6925,7 +6927,108 @@
 					"expiryUpdated": "Webhook expiry updated",
 					"revoked": "Testing webhook revoked"
 				},
-				"prReviewNote": "A signed webhook reports run metadata immediately. The same secret also signs the per-project pull-request review webhook at /api/webhooks/github/pull-request/{projectId}, which is the endpoint to prefer over the deployment-wide one."
+				"prReview": {
+					"title": "Pull-request review webhooks",
+					"description": "The same secret authenticates automatic pull-request reviews. Point your code host at the address for it; each address reviews only this project's connected repositories.",
+					"githubEndpoint": "GitHub address (pull_request event, secret as the webhook secret)",
+					"azureEndpoint": "Azure DevOps address (service hooks “Pull request created” and “Pull request updated”)",
+					"azureAuth": "Azure DevOps does not sign deliveries: send the secret as the Basic authentication password (any user name), or in an X-Fabric-Webhook-Secret header. Basic authentication is recommended, because subscription headers are visible to everyone who can see the subscription."
+				},
+				"deliveryLog": {
+					"title": "Recent pull-request deliveries",
+					"description": "Each delivery Fabric received and what it did with it. The newest 200 are kept.",
+					"refresh": "Refresh",
+					"loading": "Loading deliveries…",
+					"loadFailed": "Deliveries could not be loaded.",
+					"empty": "No pull-request deliveries yet.",
+					"loadMore": "Show older deliveries",
+					"pullRequestLabel": "{repo} #{number}",
+					"columns": {
+						"received": "Received",
+						"source": "Source",
+						"pullRequest": "Pull request",
+						"result": "Result",
+						"why": "Why"
+					},
+					"providers": {
+						"github": "GitHub",
+						"azureDevOps": "Azure DevOps"
+					},
+					"outcomes": {
+						"QUEUED": "Running",
+						"REVIEWED": "Reviewed",
+						"SKIPPED": "Skipped",
+						"FAILED": "Failed",
+						"REJECTED": "Rejected"
+					},
+					"reasons": {
+						"queued": "The review is running.",
+						"reviewed": "The review was posted.",
+						"comment-retried": "The review was already done; only the comment was posted.",
+						"comment-failed": "The review ran, but the comment could not be posted.",
+						"internal-error": "The review stopped on an unexpected error.",
+						"secret-undecryptable": "The stored secret could not be read. Rotate the secret.",
+						"invalid-signature": "The signature does not match the secret.",
+						"missing-secret": "The delivery carried no secret.",
+						"invalid-secret": "The secret does not match.",
+						"secret-expired": "The secret has expired.",
+						"not-a-pull-request-event": "Not a pull-request event.",
+						"action-not-reviewed": "This change to the pull request is not reviewed.",
+						"event-not-reviewed": "This event is not reviewed.",
+						"draft": "The pull request is a draft.",
+						"not-active": "The pull request is completed or abandoned.",
+						"no-pull-request-number": "The delivery named no pull request.",
+						"no-repository-url": "The delivery named no repository.",
+						"lookup-failed": "Fabric could not look up the repository or settings.",
+						"repository-not-connected": "The repository is not connected to this project.",
+						"auto-review-off": "Automatic review is off for this project.",
+						"no-code-change": "No new commit since the last review.",
+						"feature-off": "Pull-request review is not available on this deployment.",
+						"no-lens-enabled": "Every review lens is off.",
+						"no-acting-user": "Nobody is recorded as having connected the repository.",
+						"already-reviewed": "This commit was already reviewed.",
+						"settings-unavailable": "The project's settings could not be read.",
+						"read-failed": "The pull request could not be read.",
+						"no-diff": "The pull request has no readable changes.",
+						"rate-limited": "Too many deliveries in a short time; refused with 429.",
+						"payload-too-large": "The delivery was larger than 1 MB; refused with 413.",
+						"invalid-json": "The delivery was not valid JSON; refused with 400."
+					}
+				}
+			},
+			"prReviewSettings": {
+				"qaLens": {
+					"label": "Test coverage",
+					"description": "Checks a change against this project's features and the cases already covering them. Uses AI and spends credits."
+				},
+				"architectureLens": {
+					"label": "Circular imports",
+					"description": "Computed from the indexed import graph — no AI, no credits. Needs an Atlas analysis for the repository."
+				},
+				"autoReview": {
+					"label": "Review every pull request automatically",
+					"description": "When a pull request is opened, gets new commits, is reactivated or leaves draft, Fabric runs the lenses above and leaves the result as one comment, edited in place on later pushes. Off by default. Needs the repository's webhook pointed at Fabric."
+				},
+				"threadStatus": {
+					"label": "Azure DevOps thread status",
+					"description": "Closed blocks nothing. Active counts towards a branch policy that requires resolved comments, so somebody must resolve the review before the pull request completes. A thread posted Active is re-activated on later pushes while this stays Active.",
+					"options": {
+						"CLOSED": "Closed (blocks nothing)",
+						"ACTIVE": "Active (must be resolved)"
+					}
+				}
+			},
+			"reviewPostingCredential": {
+				"menuItem": "Review posting credential",
+				"title": "Review posting credential",
+				"description": "A separate credential Fabric posts automatic pull-request reviews on {repo} with, so the credential it reads with can stay read-only. It needs permission to comment on pull requests.",
+				"descriptionAzure": "A separate PAT Fabric posts automatic pull-request reviews on {repo} with, so the PAT it reads with can keep Code (Read) only. Give this one the Pull Request Threads (Read & write) scope.",
+				"readingCredential": "Post with the reading credential",
+				"saved": "Reviews are now posted with the chosen credential.",
+				"cleared": "Reviews are posted with the reading credential again.",
+				"failed": "Failed to choose the credential",
+				"cancel": "Cancel",
+				"save": "Save"
 			},
 			"fields": {
 				"title": "Title",
@@ -10389,6 +10492,338 @@
 		"recurringErrorSource": {
 			"absenceExplanation": "{scans, plural, one {The latest scan (since {first}, latest {last}) did not find this error at the threshold.} other {The last # scans (since {first}, latest {last}) did not find this error at the threshold.}}",
 			"belowThreshold": "Below threshold · last seen {lastSeen}"
+		},
+		"overviewRefresh": {
+			"title": "About this project",
+			"lastRefreshed": "Last refreshed {time}",
+			"neverRefreshed": "Not refreshed yet",
+			"loading": "Loading the Overview…",
+			"loadError": "The Overview could not be loaded.",
+			"retryLoad": "Try again",
+			"invitation": {
+				"title": "This Overview has not been refreshed yet",
+				"body": "Refresh now reads the project's sources and recommends what is current and what is planned. Nothing changes until someone reviews it.",
+				"bodyReadOnly": "Items show as Not classified until someone who edits the project refreshes the Overview."
+			},
+			"states": {
+				"AS_IS": "As Is",
+				"TO_BE": "To Be",
+				"RECOMMENDED": "Recommended",
+				"CONFLICTING": "Conflicting",
+				"STALE": "Stale / Needs Review",
+				"INSUFFICIENT_CONTEXT": "Insufficient Context",
+				"NOT_CLASSIFIED": "Not classified"
+			},
+			"classifications": {
+				"NONE": "Not classified",
+				"AS_IS": "As Is",
+				"TO_BE": "To Be"
+			},
+			"horizons": {
+				"CURRENT": "Current / Ongoing",
+				"SHORT_TERM": "Short-Term",
+				"LONG_TERM": "Long-Term",
+				"MILESTONE": "Milestone-Oriented",
+				"UNSPECIFIED": "Unspecified"
+			},
+			"modes": {
+				"DETERMINE_FROM_CONTEXT": "Determine from Context",
+				"RECOMMEND_TO_BE": "Recommend To Be",
+				"DO_BOTH": "Do Both"
+			},
+			"sections": {
+				"brief": "Brief",
+				"goals": "Goals",
+				"featureSnapshot": "Feature Snapshot",
+				"techStack": "Tech Stack",
+				"projectTypes": "Project Types"
+			},
+			"empty": {
+				"brief": "No brief yet.",
+				"goals": "No goals yet.",
+				"featureSnapshot": "No features yet.",
+				"techStack": "No tech stack recorded yet.",
+				"projectTypes": "No project types selected yet."
+			},
+			"summary": {
+				"technologies": "{count, plural, one {# technology} other {# technologies}}",
+				"features": "{count, plural, one {# feature} other {# features}}",
+				"addGoals": "Add goals"
+			},
+			"showMore": "+{count} more",
+			"showFewer": "Show fewer",
+			"proposedAs": "Proposed as {classification}",
+			"goal": {
+				"expand": "Show the full goal",
+				"collapse": "Show less"
+			},
+			"brief": {
+				"edit": "Edit project brief",
+				"expand": "Show the full brief",
+				"collapse": "Show less of the brief"
+			},
+			"item": {
+				"actions": "Actions for {label}",
+				"markAsIs": "Mark As Is",
+				"markToBe": "Mark To Be",
+				"edit": "Edit",
+				"remove": "Remove",
+				"horizon": "Horizon",
+				"add": "Add",
+				"addTo": "Add to {section}"
+			},
+			"editor": {
+				"addTitle": "Add to {section}",
+				"editTitle": "Edit a {section} item",
+				"addDescription": "The item is added by hand. Mark it As Is only if it is true of the project today.",
+				"editDescription": "Its state and horizon are kept. Its evidence is cleared, and recommendations about it become outdated.",
+				"label": "Text",
+				"projectType": "Project type",
+				"chooseType": "Choose a project type",
+				"classification": "Classification",
+				"horizon": "Horizon",
+				"cancel": "Cancel",
+				"save": "Save"
+			},
+			"refresh": {
+				"now": "Refresh now",
+				"running": "Refreshing…",
+				"moreOptions": "Refresh once with another mode",
+				"runOnceWith": "Run once with",
+				"modeIsDefault": "{mode} (default)"
+			},
+			"aiProviderMissing": {
+				"title": "Refreshing needs an AI provider",
+				"body": "This organization has no AI provider for background work, so the Overview cannot be refreshed.",
+				"configure": "Set up an AI provider"
+			},
+			"runStatus": {
+				"running": "Refreshing the Overview.",
+				"runningDetail": "Refreshing the Overview. You can leave this page; the result is kept.",
+				"completed": "The Overview refresh finished.",
+				"failedAnnouncement": "The Overview refresh failed. Nothing changed.",
+				"failed": "The last refresh failed. Nothing on the Overview changed.",
+				"failedFirst": "The first refresh failed. Nothing on the Overview changed.",
+				"retry": "Try again",
+				"lostTrack": "The page stopped following the refresh after repeated errors. It may still finish; reload the page later to see the result."
+			},
+			"runErrors": {
+				"LEASE_EXPIRED": "The refresh stopped responding and was ended.",
+				"WORKFLOW_START_FAILED": "The refresh could not be started.",
+				"PROJECT_UNAVAILABLE": "The project was moved to the trash or is no longer active.",
+				"ORGANIZATION_MISMATCH": "The project moved to another organization during the refresh.",
+				"FEATURE_DISABLED": "Overview refresh was turned off for this organization.",
+				"STARTER_ACCESS_LOST": "The person who started the refresh no longer has access to the project.",
+				"RETRIEVAL_FAILED": "The project's sources could not be read.",
+				"PROVIDER_REFUSED": "The AI provider refused the request.",
+				"PROVIDER_ERROR": "The AI provider returned an error.",
+				"SECTION_OUTPUT_UNUSABLE": "The AI provider's answer could not be used.",
+				"AI_CONFIGURATION": "The organization's AI provider is not set up correctly.",
+				"TIMED_OUT": "The refresh took too long and was stopped.",
+				"CANCELLED": "The refresh was cancelled.",
+				"INTERNAL_ERROR": "Something went wrong during the refresh.",
+				"PROJECT_BUSY": "Someone else was changing the Overview at the same time.",
+				"fallback": "Something went wrong during the refresh."
+			},
+			"startErrors": {
+				"AI_PROVIDER_NOT_CONFIGURED": "Refreshing the Overview needs an AI provider for this organization, which also reads the project's sources. A ChatGPT plan alone is not enough. Set one up in AI settings, then try again.",
+				"OVERVIEW_BUSY": "Someone else is changing this Overview. Try again in a moment.",
+				"PROJECT_TRASHED": "This project is in the trash. Restore it to refresh its Overview.",
+				"PROJECT_NOT_ACTIVE": "Only an active project's Overview can be refreshed.",
+				"conflict": "The Overview cannot be refreshed right now.",
+				"fallback": "The refresh could not be started. Try again."
+			},
+			"itemErrors": {
+				"OVERVIEW_ITEM_CHANGED": "Someone else changed this item. The Overview was reloaded; check it and try again.",
+				"OVERVIEW_BUSY": "Someone else is changing this Overview. Try again in a moment.",
+				"OVERVIEW_ITEM_NOT_FOUND": "That item no longer exists. The Overview was reloaded.",
+				"PROJECT_TRASHED": "This project is in the trash. Restore it to change its Overview.",
+				"PROJECT_NOT_ACTIVE": "Only an active project's Overview can be changed.",
+				"fallback": "The change could not be saved. Try again.",
+				"invalid": {
+					"empty_label": "Enter some text.",
+					"label_too_long": "This item is too long.",
+					"too_many_entries": "This section already holds as many items as it can.",
+					"goals_too_long": "Goals would be too long with this change.",
+					"horizon_not_applicable": "Only goals have a horizon.",
+					"unknown_classification": "That classification is not known.",
+					"unknown_horizon": "That horizon is not known.",
+					"fallback": "That value is not valid."
+				}
+			},
+			"review": {
+				"control": "{review} to review · {flagged} flagged",
+				"panelTitle": "Recommendations to review",
+				"pendingCountOnly": "{count, plural, =0 {No recommendations pending.} one {# recommendation pending review by a project editor.} other {# recommendations pending review by a project editor.}}",
+				"flaggedCount": "{count, plural, one {# flagged item} other {# flagged items}}",
+				"upToDate": "Up to date, nothing to recommend",
+				"allDecided": "All decided",
+				"selectAll": "Select all",
+				"select": "Select {label}",
+				"acceptSelected": "{count, plural, =0 {Accept selected} other {Accept selected (#)}}",
+				"acceptSelectedDone": "{decided, plural, one {# recommendation decided} other {# recommendations decided}}{refused, plural, =0 {.} other {; # could not be applied.}}",
+				"acceptSelectedPartial": "{decided, plural, one {# recommendation decided} other {# recommendations decided}}{refused, plural, =0 {} other {, # could not be applied}}; the rest could not be decided.",
+				"accept": "Accept",
+				"acceptEdited": "Accept with edits",
+				"edit": "Edit",
+				"reject": "Reject",
+				"cancel": "Cancel",
+				"confirmAsCurrent": "Confirm as current",
+				"acceptStoresToBe": "Accepting stores it as To Be: no source still supports As Is.",
+				"asIsUnsupported": "No source still supports As Is, so applying it stores To Be unless you confirm it as current.",
+				"confidence": "Confidence {percent}%",
+				"titled": "{kind}: {label}",
+				"unknownItem": "an item that no longer exists",
+				"withheld": {
+					"badge": "Details withheld",
+					"explanation": "The details of this recommendation come from a source you can't open, so they are hidden from you.",
+					"titles": {
+						"ADD_ITEM": "A recommended addition",
+						"UPDATE_ITEM": "A recommended change",
+						"FLAG_ITEM": "A check on an item",
+						"REPLACE_BRIEF": "A new brief"
+					},
+					"titlesFor": {
+						"UPDATE_ITEM": "A recommended change to {label}",
+						"FLAG_ITEM": "A check on {label}"
+					}
+				},
+				"kinds": {
+					"ADD_ITEM": "Add",
+					"UPDATE_ITEM": "Change",
+					"FLAG_ITEM": "Check",
+					"REPLACE_BRIEF": "New brief"
+				},
+				"update": {
+					"into": "Proposed text:",
+					"split": "{count, plural, other {Split into # items:}}",
+					"itemLabel": "Item {number}"
+				},
+				"brief": {
+					"current": "Current brief",
+					"proposed": "Proposed brief"
+				},
+				"alternatives": {
+					"title": "Values other sources support:",
+					"use": "Use this value",
+					"useNamed": "Accept “{value}”"
+				},
+				"flag": {
+					"subjects": {
+						"TEXT": "Its text may be out of date or contradicted by a source.",
+						"CLASSIFICATION": "Whether it is As Is or To Be is in question.",
+						"HORIZON": "Its horizon is in question."
+					},
+					"suggested": "Suggested:",
+					"keep": "Keep as it is",
+					"applySuggestion": "Apply the suggestion",
+					"remove": "Remove the item",
+					"newText": "New text",
+					"applyEdit": "Apply"
+				},
+				"evidence": {
+					"label": "Evidence:",
+					"open": "{category}: {label}",
+					"unavailable": "Source no longer available",
+					"kinds": {
+						"CONTEXT_SOURCE": "Context document",
+						"GENERATED_DOCUMENT": "Generated document",
+						"ROADMAP_ITEM": "Roadmap item",
+						"PM_RECORD": "Project management record",
+						"TRANSCRIPT": "Meeting transcript",
+						"CODE_FILE": "Code file",
+						"CODE_MANIFEST": "Code manifest"
+					}
+				},
+				"outcomes": {
+					"applied": "Applied as {classification}.",
+					"appliedBrief": "Applied: the brief was replaced.",
+					"appliedChange": "Applied: the item was updated.",
+					"appliedConfirmed": "Applied as As Is, confirmed as current.",
+					"appliedDowngraded": "Applied as To Be: no source still supports As Is.",
+					"rejected": "Rejected. Nothing was changed.",
+					"kept": "Kept as it is. The flag is not raised again until the item or its sources change.",
+					"removed": "The item was removed.",
+					"outdated": "Outdated: {reason}",
+					"superseded": "Superseded: {reason}",
+					"alreadyDecided": "Already decided by {name}.",
+					"alreadyDecidedDeleted": "Already decided by a deleted account.",
+					"invalid": "Not applied: {reason}"
+				},
+				"reasons": {
+					"ITEM_CHANGED": "the item changed after this was recommended.",
+					"ITEM_REMOVED": "the item was removed.",
+					"BRIEF_CHANGED": "the brief changed after this was recommended.",
+					"ITEM_ALREADY_EXISTS": "an item with this text already exists.",
+					"ITEM_REMOVED_BY_COLUMN_WRITE": "the item was removed by another change to the project.",
+					"SUPERSEDED_BY_NEW_VERDICT": "a later refresh reached a different conclusion about this item.",
+					"outdatedFallback": "what it was based on has changed.",
+					"supersededFallback": "a later refresh replaced it."
+				},
+				"invalid": {
+					"empty_label": "the text is empty.",
+					"label_too_long": "the text is too long.",
+					"too_many_entries": "the section already holds as many items as it can.",
+					"goals_too_long": "goals would be too long with this change.",
+					"horizon_not_applicable": "only goals have a horizon.",
+					"unknown_classification": "that classification is not known.",
+					"unknown_horizon": "that horizon is not known.",
+					"not_found": "this recommendation no longer exists.",
+					"duplicate_id": "it was sent twice.",
+					"decision_not_applicable": "that decision does not apply to this recommendation.",
+					"edit_not_applicable": "that edit does not apply to this recommendation.",
+					"flag_needs_resolution": "a flag needs a value to apply. Keep it, edit it or remove the item.",
+					"duplicate_label": "an item with this text already exists.",
+					"empty_brief": "the brief cannot be empty.",
+					"brief_too_long": "the brief is too long.",
+					"unreadable_recommendation": "this recommendation cannot be read.",
+					"fallback": "the value is not valid."
+				},
+				"errors": {
+					"OVERVIEW_BUSY": "Someone else is changing this Overview. Try again in a moment.",
+					"PROJECT_TRASHED": "This project is in the trash. Restore it to decide its recommendations.",
+					"PROJECT_NOT_ACTIVE": "Only an active project's recommendations can be decided.",
+					"FORBIDDEN": "You may no longer decide recommendations on this project.",
+					"conflict": "The recommendations cannot be decided right now.",
+					"fallback": "The decision could not be sent. Try again."
+				},
+				"closed": {
+					"title": "{count, plural, one {# superseded or outdated recommendation} other {# superseded or outdated recommendations}}",
+					"item": "{section}: {label}"
+				}
+			},
+			"notices": {
+				"insufficientContext": "Not enough context for this section at the refresh of {time}:",
+				"briefTooThin": "The brief was too short to recommend from at the refresh of {time}.",
+				"contextProcessing": "Context was still being processed at the refresh of {time}, so nothing was concluded.",
+				"reasons": {
+					"notConnected": "No repository is connected.",
+					"codeSearchDisabled": "Code search is turned off.",
+					"credentialsExpired": "The repository credentials have expired.",
+					"repoUnreachable": "The connected repository cannot be reached.",
+					"indexingFailed": "Indexing the repository did not finish.",
+					"noDocuments": "The project has no context documents."
+				},
+				"actions": {
+					"repository": "Open repository settings",
+					"codeSearch": "Open the code search setting",
+					"context": "Add context",
+					"brief": "Edit the brief"
+				}
+			},
+			"modeSetting": {
+				"title": "Overview refresh mode",
+				"description": "What Refresh now does on the Overview by default. Changing it never starts a refresh, and a one-time mode from the Overview leaves it unchanged.",
+				"defaultBadge": "Default",
+				"options": {
+					"DETERMINE_FROM_CONTEXT": "Reads the project's sources and proposes what is true today (As Is), and flags items that look stale or conflicting.",
+					"RECOMMEND_TO_BE": "Proposes planned direction (To Be) from the brief, without judging what exists today.",
+					"DO_BOTH": "Does both. Used when no mode is chosen."
+				},
+				"readOnly": "Only project admins or owners can change the refresh mode.",
+				"saved": "Refresh mode saved. No refresh was started.",
+				"saveError": "The refresh mode could not be saved."
+			}
 		}
 	},
 	"zod": {
@@ -11394,6 +11829,9 @@
 			"metricTarget": "Optional goal for the metric. The outcomes page and the Daily Brief compare the latest value against it.",
 			"metricSourceHelp": "About source",
 			"metricSource": "Manual: record observations here. Webhook: your system posts values to a signed endpoint; the secret is shown exactly once when the metric is created or rotated, and only its hash is stored."
+		},
+		"overviewRefresh": {
+			"oneTimeMode": "Run one refresh with a different mode. The project's default mode stays as it is."
 		}
 	},
 	"diagrams": {

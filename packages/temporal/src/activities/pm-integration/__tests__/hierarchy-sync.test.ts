@@ -141,6 +141,7 @@ import {
 	upsertPendingChange,
 } from "@repo/database";
 import { executeMcpTool } from "../../orchestrator/execution/execute-mcp-tool";
+import { clearAdoAcceptanceCriteriaCache } from "../ado-acceptance-criteria";
 import { normalizePolledState } from "../extract-pm-item-state";
 import {
 	readbackPmCanonicalHash,
@@ -1255,6 +1256,241 @@ describe("syncWorkItemToPM", () => {
 			// And — regression guard — NO GFM markdown pipes.
 			expect(desc).not.toContain("| Field |");
 			expect(desc).not.toContain("| --- |");
+		});
+
+		it("ADO Bug push folds acceptance criteria into the description when the Bug type has no Acceptance Criteria field", async () => {
+			clearAdoAcceptanceCriteriaCache();
+			vi.mocked(discoverPMToolCapabilities).mockResolvedValue({
+				hasPMCapabilities: true,
+				containerHierarchy: [],
+				availableTools: [
+					"wit_update_work_item",
+					"wit_get_work_item",
+					"wit_get_work_item_type",
+					"wit_create_work_item",
+				],
+				detectedType: "azure-devops",
+				taskUpdate: {
+					toolName: "wit_update_work_item",
+					idParam: "id",
+					updatesBased: { updatesParam: "updates" },
+					allParams: [
+						{ name: "id", type: "number", required: true },
+						{ name: "updates", type: "array", required: true },
+					],
+				},
+				taskCreation: {
+					toolName: "wit_create_work_item",
+					containerParam: "project",
+					fieldsBased: {
+						workItemTypeParam: "workItemType",
+						fieldsParam: "fields",
+						titleKey: "System.Title",
+						descriptionKey: "System.Description",
+					},
+					allParams: [
+						{ name: "project", type: "string", required: true },
+						{
+							name: "workItemType",
+							type: "string",
+							required: true,
+						},
+						{ name: "fields", type: "array", required: true },
+					],
+				},
+				taskGet: {
+					toolName: "wit_get_work_item",
+					idParam: "id",
+					additionalRequiredParams: [],
+					allParams: [{ name: "id", type: "number", required: true }],
+				},
+			} as never);
+			vi.mocked(getStoryById).mockResolvedValue(
+				makeStory({
+					externalId: "42",
+					kind: "BUG",
+					description: "## Scope\n\n- Present the dashboard",
+					acceptanceCriteria: "- Given a signed-in user",
+					lastSyncedPmHash: null,
+				}) as never,
+			);
+			let pushedUpdates:
+				| Array<{ path: string; value: string }>
+				| undefined;
+			vi.mocked(executeMcpTool).mockImplementation(
+				async (args: unknown) => {
+					const { toolName, args: callArgs } = args as {
+						toolName: string;
+						args: Record<string, unknown>;
+					};
+					if (toolName === "wit_get_work_item") {
+						return {
+							success: true,
+							output: {
+								fields: { "System.WorkItemType": "Bug" },
+							},
+						} as never;
+					}
+					if (toolName === "wit_get_work_item_type") {
+						return {
+							success: true,
+							output: {
+								fields: [
+									{ referenceName: "System.Title" },
+									{ referenceName: "System.Description" },
+								],
+							},
+						} as never;
+					}
+					if (toolName === "wit_update_work_item") {
+						pushedUpdates = callArgs.updates as Array<{
+							path: string;
+							value: string;
+						}>;
+					}
+					return { success: true, output: {} } as never;
+				},
+			);
+
+			const result = await syncWorkItemToPM({
+				...baseInput,
+				itemType: "bug",
+			});
+
+			expect(result.status).toBe("SUCCESS");
+			const paths = pushedUpdates?.map((u) => u.path) ?? [];
+			expect(paths).not.toContain(
+				"/fields/Microsoft.VSTS.Common.AcceptanceCriteria",
+			);
+			const expectedDesc =
+				"<h2>Scope</h2><ul><li>Present the dashboard</li></ul>" +
+				"<p><strong>Acceptance Criteria:</strong></p>" +
+				"<ul><li>Given a signed-in user</li></ul>";
+			expect(
+				pushedUpdates?.find(
+					(u) => u.path === "/fields/System.Description",
+				)?.value,
+			).toBe(expectedDesc);
+			// The Bug ReproSteps mirror carries the same folded body.
+			expect(
+				pushedUpdates?.find(
+					(u) => u.path === "/fields/Microsoft.VSTS.TCM.ReproSteps",
+				)?.value,
+			).toBe(expectedDesc);
+		});
+
+		it("ADO User Story push sends acceptance criteria to their own field when the type has one", async () => {
+			clearAdoAcceptanceCriteriaCache();
+			vi.mocked(discoverPMToolCapabilities).mockResolvedValue({
+				hasPMCapabilities: true,
+				containerHierarchy: [],
+				availableTools: [
+					"wit_update_work_item",
+					"wit_get_work_item",
+					"wit_get_work_item_type",
+					"wit_create_work_item",
+				],
+				detectedType: "azure-devops",
+				taskUpdate: {
+					toolName: "wit_update_work_item",
+					idParam: "id",
+					updatesBased: { updatesParam: "updates" },
+					allParams: [
+						{ name: "id", type: "number", required: true },
+						{ name: "updates", type: "array", required: true },
+					],
+				},
+				taskCreation: {
+					toolName: "wit_create_work_item",
+					containerParam: "project",
+					fieldsBased: {
+						workItemTypeParam: "workItemType",
+						fieldsParam: "fields",
+						titleKey: "System.Title",
+						descriptionKey: "System.Description",
+					},
+					allParams: [
+						{ name: "project", type: "string", required: true },
+						{
+							name: "workItemType",
+							type: "string",
+							required: true,
+						},
+						{ name: "fields", type: "array", required: true },
+					],
+				},
+				taskGet: {
+					toolName: "wit_get_work_item",
+					idParam: "id",
+					additionalRequiredParams: [],
+					allParams: [{ name: "id", type: "number", required: true }],
+				},
+			} as never);
+			vi.mocked(getStoryById).mockResolvedValue(
+				makeStory({
+					externalId: "42",
+					description: "## Scope\n\n- Present the dashboard",
+					acceptanceCriteria: "- Given a signed-in user",
+					lastSyncedPmHash: null,
+				}) as never,
+			);
+			let pushedUpdates:
+				| Array<{ path: string; value: string }>
+				| undefined;
+			vi.mocked(executeMcpTool).mockImplementation(
+				async (args: unknown) => {
+					const { toolName, args: callArgs } = args as {
+						toolName: string;
+						args: Record<string, unknown>;
+					};
+					if (toolName === "wit_get_work_item") {
+						return {
+							success: true,
+							output: {
+								fields: { "System.WorkItemType": "User Story" },
+							},
+						} as never;
+					}
+					if (toolName === "wit_get_work_item_type") {
+						return {
+							success: true,
+							output: {
+								fields: [
+									{ referenceName: "System.Title" },
+									{
+										referenceName:
+											"Microsoft.VSTS.Common.AcceptanceCriteria",
+									},
+								],
+							},
+						} as never;
+					}
+					if (toolName === "wit_update_work_item") {
+						pushedUpdates = callArgs.updates as Array<{
+							path: string;
+							value: string;
+						}>;
+					}
+					return { success: true, output: {} } as never;
+				},
+			);
+
+			const result = await syncWorkItemToPM(baseInput);
+
+			expect(result.status).toBe("SUCCESS");
+			expect(pushedUpdates).toEqual([
+				{ op: "add", path: "/fields/System.Title", value: STORY_TITLE },
+				{
+					op: "add",
+					path: "/fields/System.Description",
+					value: "<h2>Scope</h2><ul><li>Present the dashboard</li></ul>",
+				},
+				{
+					op: "add",
+					path: "/fields/Microsoft.VSTS.Common.AcceptanceCriteria",
+					value: "<ul><li>Given a signed-in user</li></ul>",
+				},
+			]);
 		});
 	});
 

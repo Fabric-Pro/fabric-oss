@@ -1,11 +1,13 @@
 "use client";
 
 import type { StoryKind } from "@repo/database";
+import { isPlatformManagedPromptAgent } from "@repo/utils/fabric-self-knowledge-prompt";
 import {
 	bindableDocumentTypes,
 	findPromptAgentTarget,
 	isNonStageAgent,
 	PROMPT_AGENT_TARGETS,
+	type PromptAgentTarget,
 	promptActionId,
 	promptDocumentTypeLabel,
 } from "@repo/utils/prompt-action-catalog";
@@ -75,12 +77,15 @@ function toStoryKind(kind: KindFilter): StoryKind | null {
  * pre-checked that is one unremarkable click away.
  *
  * Ordinary library prompts have keys matching no agent and keep the previous
- * default, so the selector is never empty.
+ * default, so the selector is never empty. `agents` is the list the dialog
+ * offers, so a key it does not offer falls back the same way.
  */
-export function resolveInitialAgentKey(promptKey?: string): string {
+export function resolveInitialAgentKey(
+	promptKey?: string,
+	agents: readonly PromptAgentTarget[] = AGENT_TARGETS,
+): string {
 	return (
-		AGENT_TARGETS.find((agent) => agent.key === promptKey)?.key ??
-		AGENT_TARGETS[0].key
+		agents.find((agent) => agent.key === promptKey)?.key ?? agents[0].key
 	);
 }
 
@@ -118,13 +123,33 @@ export function PromptBindingManager({
 	// without an override falls back to. The API enforces the same rule; this
 	// only decides whether the option is worth offering.
 	const canSetSystemDefault = user?.role === "admin";
+	// A platform-managed agent takes only a SYSTEM binding, which nobody else
+	// may set, so it is not offered to them, as the agent or under "Also apply
+	// to".
+	const agentOptions = useMemo(
+		() =>
+			canSetSystemDefault
+				? AGENT_TARGETS
+				: AGENT_TARGETS.filter(
+						(agent) => !isPlatformManagedPromptAgent(agent.key),
+					),
+		[canSetSystemDefault],
+	);
+	const bindableActions = useMemo(
+		() =>
+			canSetSystemDefault
+				? offered.actions
+				: offered.actions.filter(
+						(action) =>
+							!isPlatformManagedPromptAgent(action.targetKey),
+					),
+		[canSetSystemDefault, offered.actions],
+	);
 	const [open, setOpen] = useState(false);
 	const [selectedAgent, setSelectedAgent] = useState<string>(() =>
-		resolveInitialAgentKey(promptKey),
+		resolveInitialAgentKey(promptKey, agentOptions),
 	);
 	const [selectedScope, setSelectedScope] = useState<BindingScope>("USER");
-	const copiesToPersonal =
-		selectedScope === "USER" && personalDefaultCopiesPrompt(promptScope);
 	// Document type is now REQUIRED - no default value, user must select
 	const [selectedDocumentType, setSelectedDocumentType] =
 		useState<string>("");
@@ -163,10 +188,25 @@ export function PromptBindingManager({
 			)
 		: null;
 	const additionalActions = useMemo(
-		() => offered.actions.filter((a) => a.id !== primaryActionId),
-		[offered.actions, primaryActionId],
+		() => bindableActions.filter((a) => a.id !== primaryActionId),
+		[bindableActions, primaryActionId],
 	);
 	const [alsoApplyTo, setAlsoApplyTo] = useState<string[]>([]);
+
+	// A platform-managed agent, chosen above or ticked below, binds at SYSTEM
+	// only. Derived rather than written into the scope state, so leaving it
+	// gives back the tier the user chose.
+	const platformManaged =
+		isPlatformManagedPromptAgent(selectedAgent) ||
+		alsoApplyTo.some((id) => {
+			const action = additionalActions.find((a) => a.id === id);
+			return action
+				? isPlatformManagedPromptAgent(action.targetKey)
+				: false;
+		});
+	const scope: BindingScope = platformManaged ? "SYSTEM" : selectedScope;
+	const copiesToPersonal =
+		scope === "USER" && personalDefaultCopiesPrompt(promptScope);
 
 	// Fetch prompt details to get versions
 	const {
@@ -195,7 +235,7 @@ export function PromptBindingManager({
 	useEffect(() => {
 		if (open) {
 			// Reset to defaults when dialog opens
-			setSelectedAgent(resolveInitialAgentKey(promptKey));
+			setSelectedAgent(resolveInitialAgentKey(promptKey, agentOptions));
 			setSelectedScope("USER");
 			setSelectedStoryKind("ANY");
 			setSelectedDocumentType("");
@@ -204,7 +244,7 @@ export function PromptBindingManager({
 			// dialog to the next one.
 			setAlsoApplyTo([]);
 		}
-	}, [open, promptKey]);
+	}, [open, promptKey, agentOptions]);
 
 	// Clear the document type when storyKind changes, since the valid options shift.
 	useEffect(() => {
@@ -252,7 +292,7 @@ export function PromptBindingManager({
 				}));
 
 			const organizationIdForScope =
-				selectedScope === "ORG" ? (organizationId ?? null) : null;
+				scope === "ORG" ? (organizationId ?? null) : null;
 			// An organization prompt cannot back a personal binding, so that
 			// choice binds a personal copy of the latest version instead.
 			const promptVersionId = copiesToPersonal
@@ -270,7 +310,7 @@ export function PromptBindingManager({
 			if (extras.length === 0) {
 				return await orpcClient.prompts.bindings.set({
 					...primary,
-					scope: selectedScope,
+					scope,
 					organizationId: organizationIdForScope,
 					promptVersionId,
 					isDefault,
@@ -279,7 +319,7 @@ export function PromptBindingManager({
 
 			return await orpcClient.prompts.bindings.setMany({
 				targets: [primary, ...extras],
-				scope: selectedScope,
+				scope,
 				organizationId: organizationIdForScope,
 				promptVersionId,
 				isDefault,
@@ -430,7 +470,7 @@ export function PromptBindingManager({
 									<SelectValue />
 								</SelectTrigger>
 								<SelectContent>
-									{AGENT_TARGETS.map((agent) => (
+									{agentOptions.map((agent) => (
 										<SelectItem
 											key={agent.key}
 											value={agent.key}
@@ -536,7 +576,7 @@ export function PromptBindingManager({
 								Binding Scope
 							</Label>
 							<Select
-								value={selectedScope}
+								value={scope}
 								onValueChange={(val) =>
 									setSelectedScope(val as BindingScope)
 								}
@@ -545,10 +585,12 @@ export function PromptBindingManager({
 									<SelectValue />
 								</SelectTrigger>
 								<SelectContent>
-									<SelectItem value="USER">
-										Personal (just for me)
-									</SelectItem>
-									{organizationId && (
+									{!platformManaged && (
+										<SelectItem value="USER">
+											Personal (just for me)
+										</SelectItem>
+									)}
+									{organizationId && !platformManaged && (
 										<SelectItem value="ORG">
 											Organization (for all members)
 										</SelectItem>
@@ -561,12 +603,21 @@ export function PromptBindingManager({
 								</SelectContent>
 							</Select>
 							<p className="text-xs text-muted-foreground">
-								{selectedScope === "USER"
+								{scope === "USER"
 									? "This will only affect your documents."
-									: selectedScope === "ORG"
+									: scope === "ORG"
 										? "This will affect all organization members who have not set their own default."
 										: "This becomes the default for every organization that has not set its own."}
 							</p>
+							{platformManaged && (
+								<p
+									data-testid="prompt-binding-platform-managed"
+									className="text-xs text-muted-foreground"
+								>
+									Managed by Fabric platform administrators,
+									so it is set only at System scope.
+								</p>
+							)}
 							{copiesToPersonal && (
 								<p
 									data-testid="prompt-binding-copy-note"
@@ -584,6 +635,7 @@ export function PromptBindingManager({
 							<ActionMultiSelect
 								id="prompt-binding-also"
 								label="Also apply to"
+								actions={bindableActions}
 								alwaysIncluded={primaryActionId}
 								value={alsoApplyTo}
 								onChange={setAlsoApplyTo}

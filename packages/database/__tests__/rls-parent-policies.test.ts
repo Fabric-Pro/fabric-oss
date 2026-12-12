@@ -263,6 +263,28 @@ describe("getParentScopedFilter (tenant-db extension)", () => {
 			});
 		});
 	});
+	it("keeps Loop pairing codes private to their maker, or the team's, within the organization", async () => {
+		const ctx = createOrganizationContext("example-org", "example-user");
+		await runWithTenantContext(ctx, async () => {
+			expect(getParentScopedFilter("ProjectLoopRelayRequest")).toEqual(
+				getParentScopedFilter("ProjectLoopPairing"),
+			);
+			expect(getParentScopedFilter("ProjectLoopPairing")).toEqual({
+				AND: [
+					{ project: { organizationId: "example-org" } },
+					{ OR: [{ userId: "example-user" }, { scope: "TEAM" }] },
+				],
+			});
+		});
+		await runWithTenantContext(
+			createPersonalContext("example-user"),
+			async () => {
+				expect(getParentScopedFilter("ProjectLoopPairing")).toEqual({
+					id: "___BLOCKED___",
+				});
+			},
+		);
+	});
 	it("returns null for models that are not parent-scoped", async () => {
 		await runWithTenantContext(
 			createPersonalContext("user-1"),

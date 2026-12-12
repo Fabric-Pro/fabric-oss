@@ -40,3 +40,37 @@ export function signatureMatches(
 		.digest();
 	return timingSafeEqual(signature.digest, expected);
 }
+
+/**
+ * A request's body as text, or null once it passes `maxBytes`: read as it
+ * arrives and stopped there, so a body sent without a length (chunked) is
+ * never buffered whole. Shared by the Loop's public routes.
+ */
+export async function readBody(
+	request: Request,
+	maxBytes: number,
+): Promise<string | null> {
+	if (!request.body) {
+		return "";
+	}
+	const reader = request.body.getReader();
+	const decoder = new TextDecoder();
+	let size = 0;
+	let body = "";
+	try {
+		while (true) {
+			const { done, value } = await reader.read();
+			if (done) {
+				return body + decoder.decode();
+			}
+			size += value.byteLength;
+			if (size > maxBytes) {
+				await reader.cancel();
+				return null;
+			}
+			body += decoder.decode(value, { stream: true });
+		}
+	} finally {
+		reader.releaseLock();
+	}
+}

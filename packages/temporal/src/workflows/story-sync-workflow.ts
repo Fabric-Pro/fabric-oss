@@ -31,6 +31,7 @@ import type {
 	createStoryInPmWithClaim as CreateStoryInPmWithClaimFn,
 } from "../activities/pm-integration/create-story-in-pm-with-claim";
 import type { detectAndStampPmPushConflict as DetectAndStampPmPushConflictFn } from "../activities/pm-integration/detect-pm-push-conflict";
+import { markdownToSimpleHtml } from "../activities/pm-integration/markdown-html";
 import { redactDatabaseErrorText } from "../activities/pm-integration/pm-sync-user-error";
 import type {
 	createOrUpdateStoryFromPMItem as CreateOrUpdateStoryFromPMItemFn,
@@ -40,6 +41,7 @@ import type {
 	getStoriesToSync as GetStoriesToSyncFn,
 	listAllFizzyCards as ListAllFizzyCardsFn,
 	listWorkItemsFromPM as ListWorkItemsFromPMFn,
+	renderAdoStoryFieldsForPush as RenderAdoStoryFieldsForPushFn,
 	updateStoryExternalRefs as UpdateStoryExternalRefsFn,
 } from "../activities/pm-integration/story-sync";
 import type {
@@ -310,6 +312,21 @@ const { discoverPMToolCapabilities, detectAndStampPmPushConflict } =
 			maximumAttempts: 2,
 		},
 	});
+
+// Converts a story's markdown to the HTML ADO fields hold
+// (`bulk-sync-ado-html-v1`). It uploads images as ADO attachments, so it gets
+// the upload-sized budget; a retry only re-uploads them.
+const { renderAdoStoryFieldsForPush } = proxyActivities<{
+	renderAdoStoryFieldsForPush: typeof RenderAdoStoryFieldsForPushFn;
+}>({
+	startToCloseTimeout: "2 minutes",
+	retry: {
+		initialInterval: "2s",
+		maximumInterval: "30s",
+		backoffCoefficient: 2,
+		maximumAttempts: 3,
+	},
+});
 
 // Fills auto-fill work item categories for pulled items. Best-effort and
 // self-contained (it never throws), so one attempt with a generous timeout:
@@ -583,24 +600,11 @@ export async function storySyncWorkflow(
 			.replace(/(?<!\*)\*(?!\*)([^*]+)\*(?!\*)/g, "$1"); // *italic* → italic
 	}
 
-	function escapeHtml(text: string): string {
-		return text
-			.replace(/&/g, "&amp;")
-			.replace(/</g, "&lt;")
-			.replace(/>/g, "&gt;");
-	}
-
-	function convertInlineMarkdown(text: string): string {
-		return escapeHtml(text)
-			.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-			.replace(/\*([^*]+)\*/g, "<em>$1</em>");
-	}
-
 	// Workflow-local mirrors of `HTML_BACK_LINK_RE` /
 	// `formatBackLinkForProvider` from packages/database/.../fabric-url.ts.
 	// Workflows can't import non-deterministic code from @repo/database
-	// (Prisma client), so we keep a pure-regex copy here — same pattern used
-	// for markdownToSimpleHtml. Keep these in sync with fabric-url.ts.
+	// (Prisma client), so we keep a pure-regex copy here. Keep these in sync
+	// with fabric-url.ts.
 	const WORKFLOW_HTML_BACK_LINK_RE =
 		/<p>\s*<a\s+[^>]*href=["']([^"']+)["'][^>]*>\s*View in Fabric\s*<\/a>\s*<\/p>/i;
 
@@ -619,109 +623,6 @@ export async function storySyncWorkflow(
 			WORKFLOW_HTML_BACK_LINK_RE,
 			`[View in Fabric](${m[1]})`,
 		);
-	}
-
-	function markdownToSimpleHtml(markdown: string): string {
-		const blocks = markdown.split(/\n\n+/);
-
-		function headingToHtml(line: string): string {
-			const match = line.match(/^(#{1,6})\s+(.*)/);
-			if (!match) {
-				return `<p>${convertInlineMarkdown(line)}</p>`;
-			}
-			const level = Math.min(match[1].length, 3);
-			const text = convertInlineMarkdown(match[2]);
-			return `<h${level}>${text}</h${level}>`;
-		}
-
-		const htmlBlocks = blocks.flatMap((block) => {
-			const trimmed = block.trim();
-			if (!trimmed) {
-				return "";
-			}
-			const lines = trimmed.split("\n");
-
-			// Heading block: single line starting with # markers
-			if (lines.length === 1 && /^#{1,6}\s+/.test(lines[0])) {
-				return headingToHtml(lines[0]);
-			}
-
-			const isListBlock = lines.every(
-				(l) => /^[-*]\s+/.test(l) || l.trim() === "",
-			);
-			if (isListBlock) {
-				const items = lines
-					.filter((l) => /^[-*]\s+/.test(l))
-					.map(
-						(l) =>
-							`<li>${convertInlineMarkdown(l.replace(/^[-*]\s+/, ""))}</li>`,
-					)
-					.join("");
-				return `<ul>${items}</ul>`;
-			}
-
-			// Mixed block: split into runs of headings, list items, and text
-			const hasListItems = lines.some((l) => /^[-*]\s+/.test(l));
-			const hasHeadings = lines.some((l) => /^#{1,6}\s+/.test(l));
-			if (hasListItems || hasHeadings) {
-				const parts: string[] = [];
-				let nonListBuf: string[] = [];
-
-				const flushNonList = () => {
-					if (nonListBuf.length > 0) {
-						const html = nonListBuf
-							.map((l) => convertInlineMarkdown(l))
-							.join("<br>");
-						parts.push(`<p>${html}</p>`);
-						nonListBuf = [];
-					}
-				};
-
-				let listBuf: string[] = [];
-				const flushList = () => {
-					if (listBuf.length > 0) {
-						const items = listBuf
-							.map(
-								(l) =>
-									`<li>${convertInlineMarkdown(l.replace(/^[-*]\s+/, ""))}</li>`,
-							)
-							.join("");
-						parts.push(`<ul>${items}</ul>`);
-						listBuf = [];
-					}
-				};
-
-				for (const l of lines) {
-					if (/^#{1,6}\s+/.test(l)) {
-						flushNonList();
-						flushList();
-						parts.push(headingToHtml(l));
-					} else if (/^[-*]\s+/.test(l)) {
-						flushNonList();
-						listBuf.push(l);
-					} else if (l.trim() === "") {
-						// skip blank lines
-					} else {
-						flushList();
-						nonListBuf.push(l);
-					}
-				}
-				flushNonList();
-				flushList();
-				return parts;
-			}
-
-			const html = lines
-				.map((l) => {
-					if (/^#{1,6}\s+/.test(l)) {
-						return `<strong>${convertInlineMarkdown(l.replace(/^#{1,6}\s+/, ""))}</strong>`;
-					}
-					return convertInlineMarkdown(l);
-				})
-				.join("<br>");
-			return `<p>${html}</p>`;
-		});
-		return htmlBlocks.filter(Boolean).join("");
 	}
 
 	function buildDescription(story: {
@@ -988,6 +889,23 @@ export async function storySyncWorkflow(
 		const containerValue = isADO
 			? (containerName ?? containerId)
 			: containerId;
+		// The ADO work item type a pushed story is created as.
+		const adoWorkItemTypeFor = (kind: string | null | undefined) => {
+			const legacyWorkItemType = legacyWorkItemTypeFor(
+				kind,
+				additionalContext?.workItemType ?? "User Story",
+			);
+			return input.enableTypeMapping && kind
+				? resolveWorkItemType(kind as StoryKindValue, {
+						mapping: parseWorkItemTypeMapping(
+							additionalContext as
+								| Record<string, unknown>
+								| undefined,
+						),
+						legacyFallback: legacyWorkItemType,
+					})
+				: legacyWorkItemType;
+		};
 
 		log.info("Resolved container value", {
 			isADO,
@@ -1306,6 +1224,7 @@ export async function storySyncWorkflow(
 				identifier: item.id,
 				title: item.title,
 				description: item.description ?? null,
+				acceptanceCriteria: item.acceptanceCriteria,
 				externalId: item.id,
 				externalUrl: item.url ?? null,
 				workItemType: item.workItemType ?? null,
@@ -1369,6 +1288,7 @@ export async function storySyncWorkflow(
 						externalId: story.externalId ?? story.id,
 						title: story.title ?? `Work Item ${story.id}`,
 						description: story.description ?? null,
+						acceptanceCriteria: story.acceptanceCriteria,
 						externalUrl: story.externalUrl ?? undefined,
 						userId,
 						mcpConfigId,
@@ -1402,13 +1322,40 @@ export async function storySyncWorkflow(
 						rawDescription,
 						capabilities.detectedType,
 					);
-					// ADO gets raw markdown (it has its own format handling).
+					// ADO renders System.Description and Acceptance Criteria as
+					// HTML: an activity converts the markdown (it uploads images
+					// and reads the work item type's fields, which workflow code
+					// cannot), and the criteria get their own field when the
+					// type has one. Histories from before
+					// `bulk-sync-ado-html-v1` keep sending the raw markdown.
+					const adoFields =
+						isADO && mcpConfigId && patched("bulk-sync-ado-html-v1")
+							? await renderAdoStoryFieldsForPush({
+									story: {
+										description: story.description,
+										acceptanceCriteria:
+											story.acceptanceCriteria,
+										releaseNotes: story.releaseNotes,
+									},
+									storyId: story.id,
+									externalId: story.externalId ?? null,
+									workItemType: adoWorkItemTypeFor(
+										story.kind,
+									),
+									project: containerValue,
+									mcpConfigId,
+									userId,
+									organizationId: organizationId ?? undefined,
+									additionalContext,
+									availableTools: capabilities.availableTools,
+								})
+							: null;
 					// HTML PM tools (Fizzy, Asana, Monday) get markdown→HTML.
 					// Markdown-native tools (GitHub, GitLab, Linear, ClickUp,
 					// Trello) keep the raw markdown. All others (e.g. Jira on
 					// this text-only path) get plain text with markdown stripped.
 					const description = isADO
-						? rawDescription
+						? (adoFields?.description ?? rawDescription)
 						: HTML_DESCRIPTION_TOOLS.has(
 									capabilities.detectedType ?? "",
 								)
@@ -1602,6 +1549,13 @@ export async function storySyncWorkflow(
 								path: "/fields/System.Description",
 								value: description,
 							});
+							if (adoFields?.acceptanceCriteria) {
+								updates.push({
+									op: "add",
+									path: "/fields/Microsoft.VSTS.Common.AcceptanceCriteria",
+									value: adoFields.acceptanceCriteria,
+								});
+							}
 							updateArgs = {
 								[updateTool.idParam]: effectiveExternalId,
 								[updateTool.updatesBased.updatesParam]: updates,
@@ -1707,6 +1661,33 @@ export async function storySyncWorkflow(
 							);
 						}
 
+						// Re-baseline the drift hash from a READBACK of the
+						// stored ADO body (ADO reserializes HTML on save, so
+						// hashing what was sent would false-flag this push
+						// as CONFLICT next time). Patched so in-flight
+						// histories keep their recorded command sequence.
+						if (
+							adoFields &&
+							mcpConfigId &&
+							patched("bulk-sync-ado-baseline-v1")
+						) {
+							await updateStoryExternalRefs({
+								storyId: story.id,
+								projectId,
+								externalId: effectiveExternalId,
+								externalUrl: story.externalUrl ?? undefined,
+								baseline: {
+									mcpConfigId,
+									capabilities,
+									userId,
+									organizationId: organizationId ?? undefined,
+									containerId: containerValue,
+									containerName,
+									additionalContext,
+								},
+							});
+						}
+
 						progress.results.push({
 							storyId: story.id,
 							identifier: story.identifier,
@@ -1743,9 +1724,18 @@ export async function storySyncWorkflow(
 								{
 									name: createTool.fieldsBased.descriptionKey,
 									value: description,
-									format: "Markdown",
+									// Raw markdown only on histories from before
+									// `bulk-sync-ado-html-v1`.
+									format: adoFields ? "Html" : "Markdown",
 								},
 							];
+							if (adoFields?.acceptanceCriteria) {
+								fieldsArray.push({
+									name: "Microsoft.VSTS.Common.AcceptanceCriteria",
+									value: adoFields.acceptanceCriteria,
+									format: "Html",
+								});
+							}
 							// Azure DevOps requires backslashes for AreaPath/IterationPath (TF401347)
 							// Skip if value is a URL (common misconfiguration)
 							if (
@@ -1774,33 +1764,10 @@ export async function storySyncWorkflow(
 										.replace(/\//g, "\\"),
 								});
 							}
-							const legacyWorkItemType = legacyWorkItemTypeFor(
-								story.kind,
-								additionalContext?.workItemType ?? "User Story",
-							);
-							const workItemType =
-								input.enableTypeMapping && story.kind
-									? resolveWorkItemType(
-											story.kind as StoryKindValue,
-											{
-												mapping:
-													parseWorkItemTypeMapping(
-														additionalContext as
-															| Record<
-																	string,
-																	unknown
-															  >
-															| undefined,
-													),
-												legacyFallback:
-													legacyWorkItemType,
-											},
-										)
-									: legacyWorkItemType;
 							createArgs = {
 								[createTool.containerParam]: containerValue,
 								[createTool.fieldsBased.workItemTypeParam]:
-									workItemType,
+									adoWorkItemTypeFor(story.kind),
 								[createTool.fieldsBased.fieldsParam]:
 									fieldsArray,
 							};
@@ -1871,6 +1838,35 @@ export async function storySyncWorkflow(
 								createArgs,
 							});
 							recordCreateOutcome(story, created);
+							// Same ADO baseline stamp as the update path:
+							// the create claim activity links the row but
+							// baselines nothing, so the next drift check
+							// would compare ADO's stored HTML against
+							// whatever a previous path stamped (or none).
+							if (
+								created.success &&
+								created.externalId &&
+								adoFields &&
+								mcpConfigId &&
+								patched("bulk-sync-ado-baseline-v1")
+							) {
+								await updateStoryExternalRefs({
+									storyId: story.id,
+									projectId,
+									externalId: created.externalId,
+									externalUrl: created.externalUrl,
+									baseline: {
+										mcpConfigId,
+										capabilities,
+										userId,
+										organizationId:
+											organizationId ?? undefined,
+										containerId: containerValue,
+										containerName,
+										additionalContext,
+									},
+								});
+							}
 						} else {
 							const createResult = await executeMcpTool({
 								// Bound to the PM container's GitLab instance at dispatch.
@@ -1915,6 +1911,24 @@ export async function storySyncWorkflow(
 										projectId,
 										externalId,
 										externalUrl: externalUrl || undefined,
+										...(adoFields &&
+										mcpConfigId &&
+										patched("bulk-sync-ado-baseline-v1")
+											? {
+													baseline: {
+														mcpConfigId,
+														capabilities,
+														userId,
+														organizationId:
+															organizationId ??
+															undefined,
+														containerId:
+															containerValue,
+														containerName,
+														additionalContext,
+													},
+												}
+											: {}),
 									});
 								}
 

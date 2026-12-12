@@ -1518,13 +1518,13 @@ export type TestCaseScriptRevisionScalarFieldEnum = z.infer<typeof TestCaseScrip
 
 // File: ProjectQaSettingsScalarFieldEnum.schema.ts
 
-export const ProjectQaSettingsScalarFieldEnumSchema = z.enum(['id', 'projectId', 'strategyDepth', 'requiredTestTypes', 'confidenceThreshold', 'indexCoverageEnabled', 'coverageTarget', 'testCoverageTarget', 'requiredQaSignOffs', 'prReviewAutoReviewEnabled', 'prReviewQaLensEnabled', 'prReviewArchitectureLensEnabled', 'architectureRules', 'resolutions', 'browsers', 'rulesMarkdown', 'implementationNotes', 'evidencePolicy', 'evidenceRetentionDays', 'scepticRolesEnabled', 'scepticRoles', 'pipelineSyncEnabled', 'pipelineSyncIntervalMinutes', 'defaultEnvironmentId', 'userId', 'organizationId', 'createdAt', 'updatedAt'])
+export const ProjectQaSettingsScalarFieldEnumSchema = z.enum(['id', 'projectId', 'strategyDepth', 'requiredTestTypes', 'confidenceThreshold', 'indexCoverageEnabled', 'coverageTarget', 'testCoverageTarget', 'requiredQaSignOffs', 'prReviewAutoReviewEnabled', 'prReviewQaLensEnabled', 'prReviewArchitectureLensEnabled', 'prReviewAzureThreadStatus', 'architectureRules', 'resolutions', 'browsers', 'rulesMarkdown', 'implementationNotes', 'evidencePolicy', 'evidenceRetentionDays', 'scepticRolesEnabled', 'scepticRoles', 'pipelineSyncEnabled', 'pipelineSyncIntervalMinutes', 'defaultEnvironmentId', 'userId', 'organizationId', 'createdAt', 'updatedAt'])
 
 export type ProjectQaSettingsScalarFieldEnum = z.infer<typeof ProjectQaSettingsScalarFieldEnumSchema>;
 
 // File: PullRequestReviewScalarFieldEnum.schema.ts
 
-export const PullRequestReviewScalarFieldEnumSchema = z.enum(['id', 'projectId', 'integrationId', 'provider', 'repoOwner', 'repoName', 'prNumber', 'title', 'authorLabel', 'headSha', 'baseSha', 'prUrl', 'diff', 'diffTruncated', 'changedFiles', 'status', 'failureText', 'requestedById', 'postedCommentId', 'qaAnalysedAt', 'qaAnalysisModel', 'architectureAnalysedAt', 'userId', 'organizationId', 'createdAt', 'updatedAt'])
+export const PullRequestReviewScalarFieldEnumSchema = z.enum(['id', 'projectId', 'integrationId', 'provider', 'repoOwner', 'repoName', 'prNumber', 'title', 'authorLabel', 'headSha', 'baseSha', 'prUrl', 'diff', 'diffTruncated', 'changedFiles', 'status', 'failureText', 'requestedById', 'postedCommentId', 'postedThreadStatus', 'qaAnalysedAt', 'qaAnalysisModel', 'qaAttemptedAt', 'architectureAnalysedAt', 'userId', 'organizationId', 'createdAt', 'updatedAt'])
 
 export type PullRequestReviewScalarFieldEnum = z.infer<typeof PullRequestReviewScalarFieldEnumSchema>;
 
@@ -1569,6 +1569,12 @@ export type ProjectQaWebhookScalarFieldEnum = z.infer<typeof ProjectQaWebhookSca
 export const ProjectQaWebhookDeliveryScalarFieldEnumSchema = z.enum(['id', 'webhookId', 'provider', 'deliveryId', 'bodyDigest', 'receivedAt'])
 
 export type ProjectQaWebhookDeliveryScalarFieldEnum = z.infer<typeof ProjectQaWebhookDeliveryScalarFieldEnumSchema>;
+
+// File: ProjectPrReviewWebhookDeliveryScalarFieldEnum.schema.ts
+
+export const ProjectPrReviewWebhookDeliveryScalarFieldEnumSchema = z.enum(['id', 'projectId', 'provider', 'eventType', 'deliveryId', 'repoLabel', 'prNumber', 'headSha', 'outcome', 'reason', 'detail', 'reviewId', 'httpStatus', 'userId', 'organizationId', 'receivedAt', 'completedAt'])
+
+export type ProjectPrReviewWebhookDeliveryScalarFieldEnum = z.infer<typeof ProjectPrReviewWebhookDeliveryScalarFieldEnumSchema>;
 
 // File: TestCaseActivityScalarFieldEnum.schema.ts
 
@@ -1854,9 +1860,21 @@ export type WorkflowExecutionLogScalarFieldEnum = z.infer<typeof WorkflowExecuti
 
 // File: ProjectRemoteAgentServerScalarFieldEnum.schema.ts
 
-export const ProjectRemoteAgentServerScalarFieldEnumSchema = z.enum(['id', 'projectId', 'userId', 'name', 'scope', 'kind', 'url', 'profileId', 'encryptedSecret', 'credentialId', 'encryptedNotifySecret', 'isActive', 'createdAt', 'updatedAt'])
+export const ProjectRemoteAgentServerScalarFieldEnumSchema = z.enum(['id', 'projectId', 'userId', 'name', 'scope', 'kind', 'url', 'profileId', 'encryptedSecret', 'credentialId', 'encryptedNotifySecret', 'isActive', 'createdAt', 'updatedAt', 'loopRelayPolledAt'])
 
 export type ProjectRemoteAgentServerScalarFieldEnum = z.infer<typeof ProjectRemoteAgentServerScalarFieldEnumSchema>;
+
+// File: ProjectLoopPairingScalarFieldEnum.schema.ts
+
+export const ProjectLoopPairingScalarFieldEnumSchema = z.enum(['id', 'projectId', 'userId', 'name', 'scope', 'codeHash', 'expiresAt', 'consumedAt', 'connectionId', 'createdAt'])
+
+export type ProjectLoopPairingScalarFieldEnum = z.infer<typeof ProjectLoopPairingScalarFieldEnumSchema>;
+
+// File: ProjectLoopRelayRequestScalarFieldEnum.schema.ts
+
+export const ProjectLoopRelayRequestScalarFieldEnumSchema = z.enum(['id', 'connectionId', 'projectId', 'userId', 'scope', 'request', 'status', 'response', 'createdAt', 'expiresAt', 'claimedAt', 'respondedAt'])
+
+export type ProjectLoopRelayRequestScalarFieldEnum = z.infer<typeof ProjectLoopRelayRequestScalarFieldEnumSchema>;
 
 // File: WorkflowIntegrationScalarFieldEnum.schema.ts
 
@@ -2466,7 +2484,7 @@ export type KanbanQueueScalarFieldEnum = z.infer<typeof KanbanQueueScalarFieldEn
 
 // File: CodingRunScalarFieldEnum.schema.ts
 
-export const CodingRunScalarFieldEnumSchema = z.enum(['id', 'projectId', 'storyId', 'storyTaskId', 'userId', 'organizationId', 'weaveExecutionId', 'executionChannel', 'provider', 'providerSessionId', 'providerMetadata', 'externalUrl', 'externalStatus', 'status', 'repositoryUrl', 'repositoryOwner', 'repositoryName', 'targetBranch', 'workingDirectory', 'pullRequestUrl', 'pullRequestNumber', 'pullRequestBranch', 'mergedAt', 'implementationScopeHash', 'kind', 'spikeQuestion', 'spikeBranch', 'findings', 'playNotes', 'demoFrameId', 'demoUrl', 'promptText', 'workflowId', 'lastProviderEventAt', 'startedAt', 'lastError', 'createdAt', 'updatedAt'])
+export const CodingRunScalarFieldEnumSchema = z.enum(['id', 'projectId', 'storyId', 'storyTaskId', 'userId', 'organizationId', 'weaveExecutionId', 'executionChannel', 'provider', 'providerSessionId', 'providerMetadata', 'loopEvidence', 'externalUrl', 'externalStatus', 'status', 'repositoryUrl', 'repositoryOwner', 'repositoryName', 'targetBranch', 'workingDirectory', 'pullRequestUrl', 'pullRequestNumber', 'pullRequestBranch', 'mergedAt', 'implementationScopeHash', 'kind', 'spikeQuestion', 'spikeBranch', 'findings', 'playNotes', 'demoFrameId', 'demoUrl', 'promptText', 'workflowId', 'lastProviderEventAt', 'startedAt', 'lastError', 'createdAt', 'updatedAt'])
 
 export type CodingRunScalarFieldEnum = z.infer<typeof CodingRunScalarFieldEnumSchema>;
 
@@ -2562,7 +2580,7 @@ export type ProjectInstructionRepositorySyncRunScalarFieldEnum = z.infer<typeof 
 
 // File: ProjectRepositoryIntegrationScalarFieldEnum.schema.ts
 
-export const ProjectRepositoryIntegrationScalarFieldEnumSchema = z.enum(['id', 'projectId', 'provider', 'authMethod', 'repositoryUrl', 'repositoryOwner', 'repositoryName', 'defaultBranch', 'roleTag', 'description', 'includedInCodeSearch', 'qaBranch', 'pinnedBranches', 'encryptedAccessToken', 'encryptedRefreshToken', 'tokenExpiresAt', 'tokenScopes', 'encryptedPat', 'azureOrganization', 'credentialId', 'status', 'lastHealthCheck', 'lastError', 'probeFailCount', 'refreshTokenRejectedAt', 'configuredByUserId', 'createdAt', 'updatedAt'])
+export const ProjectRepositoryIntegrationScalarFieldEnumSchema = z.enum(['id', 'projectId', 'provider', 'authMethod', 'repositoryUrl', 'repositoryOwner', 'repositoryName', 'defaultBranch', 'roleTag', 'description', 'includedInCodeSearch', 'qaBranch', 'pinnedBranches', 'encryptedAccessToken', 'encryptedRefreshToken', 'tokenExpiresAt', 'tokenScopes', 'encryptedPat', 'azureOrganization', 'credentialId', 'reviewPostingCredentialId', 'status', 'lastHealthCheck', 'lastError', 'probeFailCount', 'refreshTokenRejectedAt', 'configuredByUserId', 'createdAt', 'updatedAt'])
 
 export type ProjectRepositoryIntegrationScalarFieldEnum = z.infer<typeof ProjectRepositoryIntegrationScalarFieldEnumSchema>;
 
@@ -3838,6 +3856,12 @@ export const QaStrategyDepthSchema = z.enum(['EASY', 'AVERAGE', 'HARD'])
 
 export type QaStrategyDepth = z.infer<typeof QaStrategyDepthSchema>;
 
+// File: PrReviewThreadStatus.schema.ts
+
+export const PrReviewThreadStatusSchema = z.enum(['ACTIVE', 'CLOSED'])
+
+export type PrReviewThreadStatus = z.infer<typeof PrReviewThreadStatusSchema>;
+
 // File: QaEvidencePolicy.schema.ts
 
 export const QaEvidencePolicySchema = z.enum(['SCREENSHOT_REQUIRED', 'OPTIONAL', 'NONE'])
@@ -3855,6 +3879,12 @@ export type QaOpenQuestionStatus = z.infer<typeof QaOpenQuestionStatusSchema>;
 export const EnvironmentAuthKindSchema = z.enum(['NONE', 'FORM', 'TOKEN', 'HEADER'])
 
 export type EnvironmentAuthKind = z.infer<typeof EnvironmentAuthKindSchema>;
+
+// File: PrReviewWebhookOutcome.schema.ts
+
+export const PrReviewWebhookOutcomeSchema = z.enum(['QUEUED', 'REVIEWED', 'SKIPPED', 'FAILED', 'REJECTED'])
+
+export type PrReviewWebhookOutcome = z.infer<typeof PrReviewWebhookOutcomeSchema>;
 
 // File: TestCaseActivityType.schema.ts
 
@@ -10812,6 +10842,7 @@ export const ProjectQaSettingsSchema = z.object({
   prReviewAutoReviewEnabled: z.boolean(),
   prReviewQaLensEnabled: z.boolean().default(true),
   prReviewArchitectureLensEnabled: z.boolean().default(true),
+  prReviewAzureThreadStatus: PrReviewThreadStatusSchema.default("CLOSED"),
   architectureRules: z.string().nullish(),
   resolutions: z.array(z.string()),
   browsers: z.array(z.string()),
@@ -10855,8 +10886,10 @@ export const PullRequestReviewSchema = z.object({
   failureText: z.string().nullish(),
   requestedById: z.string(),
   postedCommentId: z.bigint().nullish(),
+  postedThreadStatus: PrReviewThreadStatusSchema.nullish(),
   qaAnalysedAt: z.date().nullish(),
   qaAnalysisModel: z.string().nullish(),
+  qaAttemptedAt: z.date().nullish(),
   architectureAnalysedAt: z.date().nullish(),
   userId: z.string().nullish(),
   organizationId: z.string().nullish(),
@@ -11010,6 +11043,31 @@ export const ProjectQaWebhookDeliverySchema = z.object({
 });
 
 export type ProjectQaWebhookDeliveryType = z.infer<typeof ProjectQaWebhookDeliverySchema>;
+
+
+// File: ProjectPrReviewWebhookDelivery.schema.ts
+
+export const ProjectPrReviewWebhookDeliverySchema = z.object({
+  id: z.string(),
+  projectId: z.string(),
+  provider: z.string(),
+  eventType: z.string(),
+  deliveryId: z.string().nullish(),
+  repoLabel: z.string().nullish(),
+  prNumber: z.number().int().nullish(),
+  headSha: z.string().nullish(),
+  outcome: PrReviewWebhookOutcomeSchema,
+  reason: z.string(),
+  detail: z.string().nullish(),
+  reviewId: z.string().nullish(),
+  httpStatus: z.number().int(),
+  userId: z.string().nullish(),
+  organizationId: z.string().nullish(),
+  receivedAt: z.date(),
+  completedAt: z.date().nullish(),
+});
+
+export type ProjectPrReviewWebhookDeliveryType = z.infer<typeof ProjectPrReviewWebhookDeliverySchema>;
 
 
 // File: TestCaseActivity.schema.ts
@@ -12059,9 +12117,48 @@ export const ProjectRemoteAgentServerSchema = z.object({
   isActive: z.boolean().default(true),
   createdAt: z.date(),
   updatedAt: z.date(),
+  loopRelayPolledAt: z.date().nullish(),
 });
 
 export type ProjectRemoteAgentServerType = z.infer<typeof ProjectRemoteAgentServerSchema>;
+
+
+// File: ProjectLoopPairing.schema.ts
+
+export const ProjectLoopPairingSchema = z.object({
+  id: z.string(),
+  projectId: z.string(),
+  userId: z.string(),
+  name: z.string(),
+  scope: z.string().default("PRIVATE"),
+  codeHash: z.string(),
+  expiresAt: z.date(),
+  consumedAt: z.date().nullish(),
+  connectionId: z.string().nullish(),
+  createdAt: z.date(),
+});
+
+export type ProjectLoopPairingType = z.infer<typeof ProjectLoopPairingSchema>;
+
+
+// File: ProjectLoopRelayRequest.schema.ts
+
+export const ProjectLoopRelayRequestSchema = z.object({
+  id: z.string(),
+  connectionId: z.string(),
+  projectId: z.string(),
+  userId: z.string(),
+  scope: z.string().default("PRIVATE"),
+  request: z.string(),
+  status: z.number().int().nullish(),
+  response: z.string().nullish(),
+  createdAt: z.date(),
+  expiresAt: z.date(),
+  claimedAt: z.date().nullish(),
+  respondedAt: z.date().nullish(),
+});
+
+export type ProjectLoopRelayRequestType = z.infer<typeof ProjectLoopRelayRequestSchema>;
 
 
 // File: WorkflowIntegration.schema.ts
@@ -14384,6 +14481,7 @@ export const CodingRunSchema = z.object({
   provider: CodingRunProviderSchema.default("BACKGROUND_AGENTS"),
   providerSessionId: z.string().nullish(),
   providerMetadata: z.unknown().refine((val) => { const getDepth = (obj: unknown, depth: number = 0): number => { if (depth > 10) return depth; if (obj === null || typeof obj !== 'object') return depth; const values = Object.values(obj as Record<string, unknown>); if (values.length === 0) return depth; return Math.max(...values.map(v => getDepth(v, depth + 1))); }; return getDepth(val) <= 10; }, "JSON nesting depth exceeds maximum of 10").nullish(),
+  loopEvidence: z.unknown().refine((val) => { const getDepth = (obj: unknown, depth: number = 0): number => { if (depth > 10) return depth; if (obj === null || typeof obj !== 'object') return depth; const values = Object.values(obj as Record<string, unknown>); if (values.length === 0) return depth; return Math.max(...values.map(v => getDepth(v, depth + 1))); }; return getDepth(val) <= 10; }, "JSON nesting depth exceeds maximum of 10").nullish(),
   externalUrl: z.string().nullish(),
   externalStatus: z.string().nullish(),
   status: CodingRunStatusSchema.default("QUEUED"),
@@ -14842,6 +14940,7 @@ export const ProjectRepositoryIntegrationSchema = z.object({
   encryptedPat: z.string().nullish(),
   azureOrganization: z.string().nullish(),
   credentialId: z.string().nullish(),
+  reviewPostingCredentialId: z.string().nullish(),
   status: RepositoryIntegrationStatusSchema.default("ACTIVE"),
   lastHealthCheck: z.date().nullish(),
   lastError: z.string().nullish(),

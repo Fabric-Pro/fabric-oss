@@ -119,6 +119,10 @@ import {
 	GITLAB_REST_CAPABILITIES,
 } from "../pm-tool-fallback";
 import { descriptionToText } from "./adf";
+import {
+	ADO_ACCEPTANCE_CRITERIA_FIELD,
+	adoTypeHasAcceptanceCriteria,
+} from "./ado-acceptance-criteria";
 import { resolveAdoTool } from "./ado-tool-surface";
 import { refreshAtlassianCloudToken } from "./atlassian-cloud-refresh";
 import { runBoundedWorkerPool } from "./bounded-worker-pool";
@@ -130,7 +134,12 @@ import {
 	resolveAdoDefaultTeam,
 	resolveAtlassianCloudId,
 } from "./fetch-pm-hierarchy";
+import { fetchPmTicket } from "./fetch-pm-ticket";
 import { resolveFizzyAccountSlug } from "./fizzy-account-slug";
+import { htmlListsToMarkdown, markdownToSimpleHtml } from "./markdown-html";
+
+export { markdownToSimpleHtml } from "./markdown-html";
+
 import { mayUseMcpConfigCredential } from "./mcp-credential-gate";
 import {
 	acquirePmCreateClaim,
@@ -151,6 +160,7 @@ import {
 } from "./pm-create-orphan";
 import { NOT_ATTEMPTED_MARKER } from "./pm-fetch-complete";
 import { mcpConfigPmInstanceOrigin } from "./pm-link-instance";
+import { computePmHash } from "./pm-sync-hash";
 import {
 	describeSyncErrorForUser,
 	isDatabaseError,
@@ -185,6 +195,7 @@ import {
 	extractFizzyImages,
 	extractImagesFromHtml,
 	extractStoryMediaKeysFromContent,
+	hasMarkdownMarkers,
 	type ImageRef,
 	imageToLexxyFigure,
 	inlineJiraMarkdownImagesAsBase64DataUrls,
@@ -664,7 +675,7 @@ export function simpleHtmlToMarkdown(html: string): string {
 			return `\n\nFABRICTABLE${tables.length - 1}\n\n`;
 		},
 	);
-	const md = htmlNoTables
+	const withBlocksAsMarkdown = htmlNoTables
 		// Fizzy ActionText attachments → markdown image/link BEFORE the
 		// generic tag strip drops them. Prefer the inner <img src>
 		// (account-scoped, fetchable) over the wrapper `url` attr; skip
@@ -722,26 +733,9 @@ export function simpleHtmlToMarkdown(html: string): string {
 		// `<br>` element round-trips: Turndown → "  \n" hard break, markdown-it
 		// (html:true) → hardBreak, and markdownToSimpleHtml re-emits it as
 		// `<br>` on push. The tag-strip below is taught to keep `<br>`.
-		.replace(/<br\s*\/?>/gi, "<br>")
-		// Ordered lists — preserve numbering (process before <ul> to avoid mismatches)
-		.replace(/<ol[^>]*>([\s\S]*?)<\/ol>/gi, (_, inner: string) => {
-			let i = 0;
-			return inner.replace(
-				/<li[^>]*>([\s\S]*?)<\/li>/gi,
-				(_m: string, c: string) => `\n${++i}. ${c.trim()}`,
-			);
-		})
-		// Unordered lists
-		.replace(/<ul[^>]*>([\s\S]*?)<\/ul>/gi, (_, inner: string) =>
-			inner.replace(
-				/<li[^>]*>([\s\S]*?)<\/li>/gi,
-				(_m: string, c: string) => `\n- ${c.trim()}`,
-			),
-		)
-		// Remaining <li> outside a list container (fallback)
-		.replace(/<li[^>]*>([\s\S]*?)<\/li>/gi, (_, c) => `\n- ${c.trim()}`)
-		// Strip remaining list container tags
-		.replace(/<\/?(ul|ol)[^>]*>/gi, "\n")
+		.replace(/<br\s*\/?>/gi, "<br>");
+	// Lists (nested ones included) → markdown list lines, numbering kept.
+	const md = htmlListsToMarkdown(withBlocksAsMarkdown)
 		// Inline formatting — order matters: bold before italic
 		.replace(
 			/<(strong|b)[^>]*>([\s\S]*?)<\/(strong|b)>/gi,
@@ -837,16 +831,6 @@ export const MARKDOWN_DESCRIPTION_TOOLS = new Set([
 ]);
 
 /**
- * Convert inline markdown to HTML (bold, italic).
- */
-function escapeHtml(text: string): string {
-	return text
-		.replace(/&/g, "&amp;")
-		.replace(/</g, "&lt;")
-		.replace(/>/g, "&gt;");
-}
-
-/**
  * Build an `AdoAttachmentTarget` (PAT + org slug) from a user's ADO
  * MCPConfig. Returns `null` when the config can't supply both pieces —
  * the ADO push path then falls back to embedding external `<img src>`
@@ -907,27 +891,6 @@ async function resolveAdoAttachmentTarget(
 		return null;
 	}
 	return { pat, org };
-}
-
-function convertInlineMarkdown(text: string): string {
-	// Escape HTML special characters first to prevent raw text from being
-	// interpreted as HTML tags by the PM tool (e.g. "Array<string>" → "Array&lt;string&gt;")
-	return (
-		escapeHtml(text)
-			.replace(
-				/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
-				(_m, label: string, url: string) =>
-					`<a href="${url.replace(/"/g, "&quot;")}">${label}</a>`,
-			)
-			.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-			.replace(/\*([^*]+)\*/g, "<em>$1</em>")
-			// Inline code `text` → <code>text</code>. The escapeHtml above ran
-			// first, so any `<` / `>` inside the backticks is already
-			// `&lt;` / `&gt;`. We don't try to detect triple-backtick fenced
-			// code blocks here — the markdownToSimpleHtml block handler treats
-			// fenced code as a paragraph (limitation, not addressed in this PR).
-			.replace(/`([^`]+)`/g, "<code>$1</code>")
-	);
 }
 
 // =============================================================================
@@ -1241,209 +1204,6 @@ export function restoreFizzyTables(html: string, tables: string[]): string {
 }
 
 /**
- * Convert markdown text to simple HTML for PM tools that use HTML rich text editors.
- *
- * Handles the common patterns produced by buildStoryDescription and the
- * AI bug template:
- * - Paragraphs (double-newline separated blocks)
- * - Unordered lists (lines starting with "- " or "* ")
- * - Ordered lists (lines starting with "1. ", "2. ", …)
- * - Inline bold (**text**), italic (*text*), and code (`text`)
- * - Single newlines within a block → <br>
- *
- * This is intentionally a lightweight converter — not a full markdown renderer.
- * It only needs to handle the output of buildStoryDescription and the AI
- * bug template's Steps to Reproduce / Hypotheses sections.
- */
-export function markdownToSimpleHtml(markdown: string): string {
-	// Extract fenced code blocks (```lang\n…\n```) up front. Their inner blank
-	// lines would otherwise be split into separate paragraphs below, and there
-	// is no fenced-code branch in the block builder — so the ``` fences would
-	// ship to the PM card as literal backtick text (ADO/Fizzy push bug). Each
-	// block becomes a sentinel that is restored to <pre><code> at the very end.
-	const codeBlocks: string[] = [];
-	const withCodeExtracted = markdown.replace(
-		/```[^\n`]*\n([\s\S]*?)```/g,
-		(_m, code: string) => {
-			const escaped = code
-				.replace(/\n+$/, "")
-				.replace(/&/g, "&amp;")
-				.replace(/</g, "&lt;")
-				.replace(/>/g, "&gt;");
-			codeBlocks.push(`<pre><code>${escaped}</code></pre>`);
-			return `\n\nFABRICCODEBLOCK${codeBlocks.length - 1}\n\n`;
-		},
-	);
-
-	// Fabric stores a hard line break inside a paragraph as a literal `<br>`
-	// (e.g. from a pulled Fizzy `<p>a<br>b</p>` — see simpleHtmlToMarkdown).
-	// Normalise it back to "\n" BEFORE the block split + escapeHtml pass, so the
-	// per-line paragraph builder re-emits it as `<br>`. Without this, escapeHtml
-	// would turn the stored "<br>" into the literal text "&lt;br&gt;" on the PM
-	// card. Tables/images/file anchors are already extracted into sentinel
-	// tokens upstream, so this only ever touches `<br>` in plain body text.
-	const blocks = withCodeExtracted
-		.replace(/<br\s*\/?>/gi, "\n")
-		.split(/\n\n+/);
-
-	/** Convert a markdown heading line to an HTML heading tag. */
-	function headingToHtml(line: string): string {
-		const match = line.match(/^(#{1,6})\s+(.*)/);
-		if (!match) {
-			return `<p>${convertInlineMarkdown(line)}</p>`;
-		}
-		const level = Math.min(match[1].length, 3); // cap at h3 for PM tools
-		const text = convertInlineMarkdown(match[2]);
-		return `<h${level}>${text}</h${level}>`;
-	}
-
-	// Detect ordered-list lines (`1. text`, `2. text`, …). Matches both
-	// `1.` and `1)` for resilience against minor formatting differences in
-	// AI-drafted content.
-	const OL_LINE_RE = /^\d+[.)]\s+/;
-	const UL_LINE_RE = /^[-*]\s+/;
-	const stripOrderedPrefix = (line: string) => line.replace(OL_LINE_RE, "");
-	const stripUnorderedPrefix = (line: string) => line.replace(UL_LINE_RE, "");
-
-	const htmlBlocks = blocks.flatMap((block) => {
-		const trimmed = block.trim();
-		if (!trimmed) {
-			return "";
-		}
-
-		const lines = trimmed.split("\n");
-
-		// Heading block: single line starting with # markers
-		if (lines.length === 1 && /^#{1,6}\s+/.test(lines[0])) {
-			return headingToHtml(lines[0]);
-		}
-
-		// Unordered-list block: every line is `- foo` (or `*`) or blank.
-		const isUnorderedListBlock = lines.every(
-			(l) => UL_LINE_RE.test(l) || l.trim() === "",
-		);
-		if (isUnorderedListBlock) {
-			const items = lines
-				.filter((l) => UL_LINE_RE.test(l))
-				.map(
-					(l) =>
-						`<li>${convertInlineMarkdown(stripUnorderedPrefix(l))}</li>`,
-				)
-				.join("");
-			return `<ul>${items}</ul>`;
-		}
-
-		// Ordered-list block: every line is `1. foo`, `2. foo` … or blank.
-		const isOrderedListBlock = lines.every(
-			(l) => OL_LINE_RE.test(l) || l.trim() === "",
-		);
-		if (isOrderedListBlock) {
-			const items = lines
-				.filter((l) => OL_LINE_RE.test(l))
-				.map(
-					(l) =>
-						`<li>${convertInlineMarkdown(stripOrderedPrefix(l))}</li>`,
-				)
-				.join("");
-			return `<ol>${items}</ol>`;
-		}
-
-		// Mixed block: split into runs of headings, list items (ordered or
-		// unordered), and text. Adjacent ordered-vs-unordered runs each
-		// flush into their own `<ol>` / `<ul>` block to keep the markup
-		// faithful.
-		const hasUnorderedItems = lines.some((l) => UL_LINE_RE.test(l));
-		const hasOrderedItems = lines.some((l) => OL_LINE_RE.test(l));
-		const hasHeadings = lines.some((l) => /^#{1,6}\s+/.test(l));
-		if (hasUnorderedItems || hasOrderedItems || hasHeadings) {
-			const parts: string[] = [];
-			let nonListBuf: string[] = [];
-
-			const flushNonList = () => {
-				if (nonListBuf.length > 0) {
-					const html = nonListBuf
-						.map((l) => convertInlineMarkdown(l))
-						.join("<br>");
-					parts.push(`<p>${html}</p>`);
-					nonListBuf = [];
-				}
-			};
-
-			let listBuf: string[] = [];
-			let listKind: "ul" | "ol" | null = null;
-			const flushList = () => {
-				if (listBuf.length > 0 && listKind) {
-					const items = listBuf
-						.map(
-							(l) =>
-								`<li>${convertInlineMarkdown(listKind === "ol" ? stripOrderedPrefix(l) : stripUnorderedPrefix(l))}</li>`,
-						)
-						.join("");
-					parts.push(`<${listKind}>${items}</${listKind}>`);
-					listBuf = [];
-					listKind = null;
-				}
-			};
-
-			for (const l of lines) {
-				if (/^#{1,6}\s+/.test(l)) {
-					flushNonList();
-					flushList();
-					parts.push(headingToHtml(l));
-				} else if (UL_LINE_RE.test(l)) {
-					flushNonList();
-					if (listKind && listKind !== "ul") {
-						flushList();
-					}
-					listKind = "ul";
-					listBuf.push(l);
-				} else if (OL_LINE_RE.test(l)) {
-					flushNonList();
-					if (listKind && listKind !== "ol") {
-						flushList();
-					}
-					listKind = "ol";
-					listBuf.push(l);
-				} else if (l.trim() === "") {
-					// skip blank lines
-				} else {
-					flushList();
-					nonListBuf.push(l);
-				}
-			}
-			flushNonList();
-			flushList();
-			return parts;
-		}
-
-		const html = lines
-			.map((l) => {
-				if (/^#{1,6}\s+/.test(l)) {
-					return `<strong>${convertInlineMarkdown(l.replace(/^#{1,6}\s+/, ""))}</strong>`;
-				}
-				return convertInlineMarkdown(l);
-			})
-			.join("<br>");
-		return `<p>${html}</p>`;
-	});
-
-	// Restore fenced code blocks. The block builder wrapped each sentinel in a
-	// <p> — drop that wrapper so <pre> isn't nested inside <p> (invalid HTML);
-	// the second pass catches any sentinel that didn't end up wrapped.
-	return htmlBlocks
-		.filter(Boolean)
-		.join("")
-		.replace(
-			/<p>\s*FABRICCODEBLOCK(\d+)\s*<\/p>/g,
-			(_m, i: string) => codeBlocks[Number(i)] ?? "",
-		)
-		.replace(
-			/FABRICCODEBLOCK(\d+)/g,
-			(_m, i: string) => codeBlocks[Number(i)] ?? "",
-		);
-}
-
-/**
  * Remove editor highlight (`<mark>`) tags, keeping the text they wrapped.
  *
  * No PM tool renders `<mark>`: markdown-native trackers show the literal tag,
@@ -1542,7 +1302,12 @@ function stripTrailingJunk(text: string): string {
  * Handles both cleanly-parsed stories and legacy data where sections
  * may be mixed (e.g. Notes/Links and Release Notes inside acceptanceCriteria).
  */
-export function buildStoryDescription(story: {
+export function buildStoryDescription(story: StoryDescriptionSource): string {
+	return composeStoryDescription(story, { foldAcceptanceCriteria: true })
+		.description;
+}
+
+export interface StoryDescriptionSource {
 	description?: string | null;
 	acceptanceCriteria?: string | null;
 	releaseNotes?: string | null;
@@ -1550,7 +1315,17 @@ export function buildStoryDescription(story: {
 	size?: StorySize | null;
 	storyPoints?: number | null;
 	labels?: string[] | null;
-}): string {
+}
+
+/**
+ * The PM-tool body for a story. With `foldAcceptanceCriteria` false the
+ * acceptance criteria are returned apart from the body, for an Azure DevOps
+ * work item type that has its own Acceptance Criteria field.
+ */
+function composeStoryDescription(
+	story: StoryDescriptionSource,
+	options: { foldAcceptanceCriteria: boolean },
+): { description: string; acceptanceCriteria: string } {
 	const parts: string[] = [];
 
 	// Extract the "View in Fabric" back-link wherever it currently lives
@@ -1662,7 +1437,9 @@ export function buildStoryDescription(story: {
 
 	if (ac) {
 		ac = cleanContentForPM(ac);
-		parts.push(`**Acceptance Criteria:**\n\n${ac}`);
+		if (options.foldAcceptanceCriteria) {
+			parts.push(`**Acceptance Criteria:**\n\n${ac}`);
+		}
 	}
 
 	// Notes / Links: prefer extracted from AC
@@ -1687,7 +1464,134 @@ export function buildStoryDescription(story: {
 		parts.push(backLinkMatch[0]);
 	}
 
-	return parts.join("\n\n");
+	return {
+		description: parts.join("\n\n"),
+		acceptanceCriteria: options.foldAcceptanceCriteria ? "" : ac,
+	};
+}
+
+/**
+ * Convert a tokenised ADO body (tables and images already swapped for
+ * sentinels) to HTML, unless it is already HTML.
+ *
+ * A body counts as HTML only when it has HTML tags AND no line-leading
+ * markdown. Fabric stores the "View in Fabric" back-link as an HTML anchor
+ * even inside a markdown body, and a markdown body can carry a stray `<br>`
+ * or `<strong>`; a tags-only test treated every such story as HTML and
+ * shipped its raw `##` / `- ` / `**` markers, which ADO's HTML field
+ * collapses into one paragraph. A body pulled from ADO is `<div>`/`<p>` HTML
+ * with no line-leading markdown, so it is still returned unchanged.
+ * On the convert path the back-link becomes a markdown link first, so
+ * `markdownToSimpleHtml` emits a real `<a>` instead of escaping it.
+ */
+export function adoBodyToHtml(body: string): string {
+	const backLink = body.match(HTML_BACK_LINK_RE);
+	const withoutBackLink = body.replace(HTML_BACK_LINK_RE, "");
+	if (
+		looksLikeHtmlBody(withoutBackLink) &&
+		!hasMarkdownMarkers(withoutBackLink)
+	) {
+		return body;
+	}
+	return markdownToSimpleHtml(
+		backLink
+			? body.replace(
+					HTML_BACK_LINK_RE,
+					`[View in Fabric](${backLink[1]})`,
+				)
+			: body,
+	);
+}
+
+/**
+ * Prepare one Fabric field for an ADO HTML field (`System.Description`,
+ * `Microsoft.VSTS.Common.AcceptanceCriteria`, Repro Steps).
+ *
+ * Story-media keys become signed URLs. A Fabric-authored body, or any body
+ * that is not HTML (plain multi-line text would otherwise lose its line
+ * breaks), is then turned into HTML: file-attachment anchors are dropped (ADO
+ * keeps files as work-item relations), tables are cleaned, images are
+ * uploaded as ADO attachments (ADO strips external `<img src>`), and markdown
+ * is converted. A body pulled from ADO is returned unchanged so push and pull
+ * stay stable.
+ */
+export async function renderAdoFieldHtml(
+	field: string,
+	adoTarget: AdoAttachmentTarget | null,
+	logContext: Record<string, unknown>,
+): Promise<string> {
+	if (!field) {
+		return field;
+	}
+	const withoutFailedMedia = stripFailedMediaPlaceholders(field);
+	const signedUrlMap = await resolveStoryMediaSignedUrls(
+		extractStoryMediaKeysFromContent(withoutFailedMedia),
+	);
+	const { content: withResolvedMedia, unresolvedKeys } =
+		rewriteStoryMediaSourcesToSignedUrls(withoutFailedMedia, signedUrlMap);
+	if (unresolvedKeys.length > 0) {
+		logger.warn("[Story Sync] Some story-media keys did not resolve", {
+			...logContext,
+			unresolvedCount: unresolvedKeys.length,
+			sampleKey: unresolvedKeys[0],
+		});
+	}
+	if (
+		!looksFabricAuthored(withResolvedMedia) &&
+		looksLikeHtmlBody(withResolvedMedia)
+	) {
+		return withResolvedMedia;
+	}
+	const { withTokens: tableTokens, tables } = extractAdoTables(
+		stripStoryMediaFileAnchors(withResolvedMedia),
+	);
+	const { withTokens: imgTokens, images } = extractAdoImages(tableTokens);
+	const uploadedImages = adoTarget
+		? await uploadAdoImageAttachments(images, adoTarget)
+		: images;
+	const tablesWithUploads = adoTarget
+		? await Promise.all(
+				tables.map((t) =>
+					rewriteAdoInCellImagesToAttachments(t, adoTarget),
+				),
+			)
+		: tables;
+	return restoreAdoImages(
+		restoreAdoTables(adoBodyToHtml(imgTokens), tablesWithUploads),
+		uploadedImages,
+	);
+}
+
+/**
+ * The HTML values an ADO push writes for a story: the body for
+ * `System.Description` and the acceptance criteria for
+ * `Microsoft.VSTS.Common.AcceptanceCriteria`. When the work item type has no
+ * such field (`separateAcceptanceCriteria` false), the criteria stay inside
+ * the body, as for every other PM tool, and the second value is empty.
+ */
+async function renderAdoStoryFields(
+	story: StoryDescriptionSource,
+	options: {
+		separateAcceptanceCriteria: boolean;
+		adoTarget: AdoAttachmentTarget | null;
+	},
+	logContext: Record<string, unknown>,
+): Promise<{ description: string; acceptanceCriteria: string }> {
+	const { adoTarget } = options;
+	const sections = composeStoryDescription(story, {
+		foldAcceptanceCriteria: !options.separateAcceptanceCriteria,
+	});
+	return {
+		description: await renderAdoFieldHtml(sections.description, adoTarget, {
+			...logContext,
+			field: "description",
+		}),
+		acceptanceCriteria: await renderAdoFieldHtml(
+			sections.acceptanceCriteria,
+			adoTarget,
+			{ ...logContext, field: "acceptanceCriteria" },
+		),
+	};
 }
 
 /**
@@ -1987,6 +1891,14 @@ export function parsePMItemFromGetOutput(
 ): {
 	title?: string;
 	description?: string | null;
+	/**
+	 * Acceptance criteria from the provider's separate criteria field
+	 * (Azure DevOps `Microsoft.VSTS.Common.AcceptanceCriteria`) when the
+	 * payload carries one. Absent — not empty — when the field is missing
+	 * or field-mapping replace-mode composed the body from configured
+	 * fields, so pull paths leave Fabric's stored criteria untouched.
+	 */
+	acceptanceCriteria?: string;
 	labels?: string[] | null;
 	columnName?: string | null;
 	columnId?: string | null;
@@ -2060,9 +1972,11 @@ export function parsePMItemFromGetOutput(
 	// is `undefined` (all configured fields blank) so the legacy value never
 	// leaks back and "don't clobber" is preserved.
 	let description = legacyDescription;
+	let fieldMappingEngaged = false;
 	if (options?.fieldMapping) {
 		const activation = evaluateReplaceModeActivation(options.fieldMapping);
 		if (activation.engaged && options.fieldMapping.config) {
+			fieldMappingEngaged = true;
 			description = assembleFieldMappingDescription(
 				fields,
 				options.fieldMapping.config,
@@ -2126,11 +2040,24 @@ export function parsePMItemFromGetOutput(
 			: undefined;
 	const workItemType = extractWorkItemType(data, fieldsObj);
 
+	// Azure DevOps carries acceptance criteria in their own field (the push
+	// writes them there when the type has one). Read them back so a pull
+	// restores criteria edited in ADO instead of the next push overwriting
+	// them with Fabric's stale copy. Undefined when the field is absent
+	// (type has none / non-ADO payload) or replace-mode composed the body
+	// from configured fields (which may already fold them in).
+	const acceptanceCriteria =
+		!fieldMappingEngaged &&
+		typeof fields?.[ADO_ACCEPTANCE_CRITERIA_FIELD] === "string"
+			? (fields[ADO_ACCEPTANCE_CRITERIA_FIELD] as string)
+			: undefined;
+
 	return {
 		...extracted,
 		title,
 		// Return description as-is: undefined when PM had no description field, so updateStory path won't overwrite existing Fabric description (consumer checks !== undefined)
 		description,
+		...(acceptanceCriteria !== undefined ? { acceptanceCriteria } : {}),
 		labels: labels ?? null,
 		columnName,
 		columnId,
@@ -2621,6 +2548,118 @@ export async function getPMToolCapabilities(params: {
 // =============================================================================
 // Story Sync Activities
 // =============================================================================
+
+/**
+ * The ADO work item type a story is created as. Bugs push as "Bug" and
+ * Initiatives as "Epic"; other kinds use the project's default type.
+ */
+function adoCreateWorkItemType(
+	kind: string | null | undefined,
+	additionalContext: StorySyncInput["additionalContext"],
+): string {
+	const legacyType = legacyWorkItemTypeFor(
+		kind,
+		kind === "BUG"
+			? "Bug"
+			: (additionalContext?.workItemType ?? "User Story"),
+	);
+	return process.env.FEATURE_PM_TYPE_MAPPING === "true"
+		? resolveWorkItemType(kind as StoryKindValue, {
+				mapping: parseWorkItemTypeMapping(
+					additionalContext as Record<string, unknown> | undefined,
+				),
+				legacyFallback: legacyType,
+			})
+		: legacyType;
+}
+
+interface AdoPushFieldsTarget {
+	/** The linked work item; null when the push creates one. */
+	externalId: string | null;
+	/** The type a create uses; ignored when `externalId` is set. */
+	workItemType: string;
+	/** ADO project, as the work-item tools take it. */
+	project: string;
+	mcpConfigId: string;
+	userId: string;
+	organizationId?: string;
+	additionalContext?: Record<string, string>;
+	availableTools: readonly string[];
+}
+
+/**
+ * The HTML an ADO push writes to `System.Description` and
+ * `Microsoft.VSTS.Common.AcceptanceCriteria`. `renderAdoFieldHtml` converts
+ * Fabric markdown (tables, images and back-link included) and keeps pulled
+ * ADO HTML as it is. The acceptance criteria get their own field only when
+ * the work item type has it; otherwise they stay in the body.
+ */
+async function renderAdoPushFields(
+	params: AdoPushFieldsTarget & {
+		story: StoryDescriptionSource;
+		mcpConfig: Parameters<typeof resolveAdoAttachmentTarget>[0];
+		logContext: Record<string, unknown>;
+	},
+): Promise<{ description: string; acceptanceCriteria: string }> {
+	const separateAcceptanceCriteria = await adoTypeHasAcceptanceCriteria({
+		availableTools: params.availableTools,
+		project: params.project,
+		cacheKey: params.mcpConfigId,
+		workItemType: params.externalId ? null : params.workItemType,
+		workItemId: params.externalId,
+		runTool: (toolName, args) =>
+			executeMcpTool({
+				pmTarget: { additionalContext: params.additionalContext },
+				toolName,
+				args,
+				userId: params.userId,
+				organizationId: params.organizationId,
+				mcpConfigId: params.mcpConfigId,
+			}),
+	});
+	return renderAdoStoryFields(
+		params.story,
+		{
+			separateAcceptanceCriteria,
+			adoTarget: await resolveAdoAttachmentTarget(params.mcpConfig),
+		},
+		params.logContext,
+	);
+}
+
+export interface RenderAdoStoryFieldsForPushInput extends AdoPushFieldsTarget {
+	story: Pick<
+		StoryDescriptionSource,
+		"description" | "acceptanceCriteria" | "releaseNotes"
+	>;
+	storyId: string;
+}
+
+/**
+ * Activity for the bulk push workflow (`bulk-sync-ado-html-v1`): the same
+ * ADO field values `syncStoryToPM` writes. The workflow cannot do this
+ * itself, because the conversion uploads images and reads the work item
+ * type's fields.
+ */
+export async function renderAdoStoryFieldsForPush(
+	input: RenderAdoStoryFieldsForPushInput,
+): Promise<{ description: string; acceptanceCriteria: string }> {
+	const mcpConfig = (await mayUseMcpConfigCredential({
+		mcpConfigId: input.mcpConfigId,
+		userId: input.userId,
+		organizationId: input.organizationId,
+	}))
+		? await getMcpConfigById(input.mcpConfigId, {
+				userId: input.userId,
+				organizationId: input.organizationId,
+			})
+		: null;
+	return renderAdoPushFields({
+		...input,
+		mcpConfig,
+		logContext: { storyId: input.storyId },
+	});
+}
 
 /**
  * Sync a single user story to the configured PM tool.
@@ -3119,6 +3158,9 @@ export async function syncStoryToPM(
 				detectedType === "azure-devops" || detectedType === "ado";
 
 			let description: string;
+			// ADO only: acceptance criteria for their own field, empty when
+			// they stay inside the description.
+			let adoAcceptanceCriteria = "";
 			// Captured when the Jira branch resolves a hybrid Atlassian
 			// Cloud target. The post-create / pre-update upload step reads
 			// this to decide whether to run REST attachment upload + URL
@@ -3193,82 +3235,25 @@ export async function syncStoryToPM(
 					),
 					fileEmbeds,
 				);
-			} else if (isAdo && looksFabricAuthored(withResolvedMedia)) {
-				// ADO push (create + update): the body has to ship as HTML.
-				// ADO's `wit_update_work_item` JSON Patch entries do not
-				// accept a `format` field and `System.Description` is an
-				// HTML field — sending raw markdown there leaves `##`,
-				// `**bold**`, `- bullet` as literal text in the rendered
-				// description, and GFM tables render as `|`/`---` text.
-				//
-				// Mirror the Fizzy pipeline: pre-extract tables (cleaned
-				// via `cleanTiptapTableHtml`) and standalone images, run
-				// `markdownToSimpleHtml` to convert headings / lists /
-				// emphasis to HTML, then restore tables as inline clean-
-				// HTML blocks. Standalone and in-cell `<img>` URLs are
-				// then uploaded to ADO as work-item attachments — ADO's
-				// HTML sanitizer strips external `<img src>` URLs but
-				// keeps `<img src="…/_apis/wit/attachments/…">`.
-				//
-				// Order matters: tables FIRST so any `<img>` inside cells
-				// stays inside the captured table HTML; images SECOND so
-				// the remaining `![]()` / standalone `<img>` references
-				// between paragraphs survive `markdownToSimpleHtml`'s
-				// `escapeHtml` pass via the sentinel-token mechanism.
-				//
-				// FIRST, drop story-media FILE-attachment anchors: ADO holds
-				// files as native work-item attachments (relations), pulled into
-				// the description only for Fabric display. Pushing them back into
-				// System.Description is wrong — the signed localhost/S3 `<a href>`
-				// is unreachable from ADO and `markdownToSimpleHtml` escapes the
-				// raw `<a>` into literal `&lt;a&gt;` text (breaking the card).
-				// The native attachment relation is untouched, so the file stays
-				// attached. Inline `<img>` images are kept (uploaded below).
-				const adoBody = stripStoryMediaFileAnchors(withResolvedMedia);
-				const { withTokens: adoTableTokens, tables: adoTables } =
-					extractAdoTables(adoBody);
-				const { withTokens: adoImgTokens, images: adoImages } =
-					extractAdoImages(adoTableTokens);
-
-				// Build the AdoAttachmentTarget from the user's MCPConfig
-				// (per-user PAT) and the org slug stored on the config.
-				// `commandArgs[0]` is the ADO org for the STDIO transport;
-				// fall back to parsing `baseUrl` for HTTP transports.
-				const adoTarget = await resolveAdoAttachmentTarget(mcpConfig);
-				const uploadedAdoImages = adoTarget
-					? await uploadAdoImageAttachments(adoImages, adoTarget)
-					: adoImages;
-				const adoTablesWithUploads = adoTarget
-					? await Promise.all(
-							adoTables.map((t) =>
-								rewriteAdoInCellImagesToAttachments(
-									t,
-									adoTarget,
-								),
-							),
-						)
-					: adoTables;
-
-				// Preserve-vs-convert by whether the body is HTML or markdown:
-				//   - PULLED-from-ADO body is already HTML (`<div>`/`<br>` per
-				//     line). Ingesting its images trips `looksFabricAuthored`
-				//     (story-media marker) and lands it here, but running
-				//     `markdownToSimpleHtml` would escape `<div>` → literal
-				//     `&lt;div&gt;` text (WI #225). So PRESERVE it.
-				//   - Fabric markdown — including a Fabric-EDITED-from-pull body,
-				//     which Turndown turns into plain text + `![](…)`/`[](…)`
-				//     markdown with NO residual tags — must be CONVERTED, else the
-				//     raw markdown ships as literal text into ADO (WI #228).
-				// `looksLikeHtmlBody` checks the post-extraction body (tables +
-				// images are tokens by now), so the only residual tags are ADO's
-				// `<div>`/`<br>` and the HTML back-link anchor.
-				const adoConverted = looksLikeHtmlBody(adoImgTokens)
-					? adoImgTokens
-					: markdownToSimpleHtml(adoImgTokens);
-				description = restoreAdoImages(
-					restoreAdoTables(adoConverted, adoTablesWithUploads),
-					uploadedAdoImages,
-				);
+			} else if (isAdo) {
+				const adoFields = await renderAdoPushFields({
+					story,
+					externalId: externalId ?? null,
+					workItemType: adoCreateWorkItemType(
+						story.kind,
+						additionalContext,
+					),
+					project: containerId,
+					mcpConfig,
+					mcpConfigId,
+					userId,
+					organizationId,
+					additionalContext,
+					availableTools: capabilities.availableTools,
+					logContext: { storyId },
+				});
+				description = adoFields.description;
+				adoAcceptanceCriteria = adoFields.acceptanceCriteria;
 			} else if (looksFabricAuthored(withResolvedMedia)) {
 				// Non-Fizzy, non-ADO, Fabric-authored: convert every Tiptap-
 				// shaped `<table>` block to GFM markdown so it renders
@@ -3461,6 +3446,13 @@ export async function syncStoryToPM(
 							op: "add",
 							path: "/fields/Microsoft.VSTS.TCM.ReproSteps",
 							value: description,
+						});
+					}
+					if (adoAcceptanceCriteria) {
+						updates.push({
+							op: "add",
+							path: `/fields/${ADO_ACCEPTANCE_CRITERIA_FIELD}`,
+							value: adoAcceptanceCriteria,
 						});
 					}
 					updateArgs = {
@@ -3722,27 +3714,17 @@ export async function syncStoryToPM(
 							format: "Html",
 						});
 					}
-					// Bugs push as "Bug" and Initiatives as "Epic"; other kinds use the project's default type.
-					const legacyType = legacyWorkItemTypeFor(
+					if (adoAcceptanceCriteria) {
+						fieldsArray.push({
+							name: ADO_ACCEPTANCE_CRITERIA_FIELD,
+							value: adoAcceptanceCriteria,
+							format: "Html",
+						});
+					}
+					const workItemType = adoCreateWorkItemType(
 						story.kind,
-						story.kind === "BUG"
-							? "Bug"
-							: (additionalContext?.workItemType ?? "User Story"),
+						additionalContext,
 					);
-					const workItemType =
-						process.env.FEATURE_PM_TYPE_MAPPING === "true"
-							? resolveWorkItemType(
-									story.kind as StoryKindValue,
-									{
-										mapping: parseWorkItemTypeMapping(
-											additionalContext as
-												| Record<string, unknown>
-												| undefined,
-										),
-										legacyFallback: legacyType,
-									},
-								)
-							: legacyType;
 					createArgs = {
 						[createTool.containerParam]: containerId,
 						[createTool.fieldsBased.workItemTypeParam]:
@@ -4538,6 +4520,7 @@ export async function syncStoryToPM(
 					const updatePayload: {
 						title?: string;
 						description?: string | null;
+						acceptanceCriteria?: string | null;
 						labels?: string[];
 						statusId?: string;
 						externalId?: string;
@@ -4604,6 +4587,17 @@ export async function syncStoryToPM(
 								markdownDesc,
 								capabilities.detectedType,
 							);
+					}
+					// ADO acceptance criteria travel in their own field (see
+					// parsePMItemFromGetOutput). Store them verbatim like the
+					// description (the ADO ingest below re-hosts their
+					// images too); absent means the ADO item/type carries no
+					// such field, so Fabric's stored criteria stay untouched.
+					if (parsed.acceptanceCriteria !== undefined) {
+						updatePayload.acceptanceCriteria = cleanAdoCodeBlocks(
+							parsed.acceptanceCriteria,
+							capabilities.detectedType,
+						);
 					}
 					if (parsed.labels != null) {
 						updatePayload.labels = parsed.labels;
@@ -4689,6 +4683,39 @@ export async function syncStoryToPM(
 												: String(err),
 									},
 								);
+							}
+							// Same re-hosting for acceptance-criteria images:
+							// the ADO AC field can carry attachment <img>s
+							// just like the description.
+							if (
+								typeof updatePayload.acceptanceCriteria ===
+									"string" &&
+								updatePayload.acceptanceCriteria.length > 0
+							) {
+								try {
+									const acIngest = await ingestPulledImages({
+										description:
+											updatePayload.acceptanceCriteria,
+										projectId,
+										storyId,
+										store: createStoryMediaPullStore(),
+										...buildAdoIngestOptions(adoTarget.pat),
+									});
+									updatePayload.acceptanceCriteria =
+										acIngest.description ??
+										updatePayload.acceptanceCriteria;
+								} catch (acErr) {
+									logger.warn(
+										"[Story Sync] ADO pull acceptance-criteria image ingest failed",
+										{
+											storyId,
+											error:
+												acErr instanceof Error
+													? acErr.message
+													: String(acErr),
+										},
+									);
+								}
 							}
 						}
 					}
@@ -5025,6 +5052,54 @@ export async function syncStoryToPM(
 				);
 			}
 
+			// Azure DevOps re-baselines the drift hash from a READBACK of the
+			// stored body, never from what was sent: ADO reserializes the HTML
+			// field on save (it inserts a space after block elements), so a
+			// sent-body hash can never match the drift detectors' readback
+			// and false-flags CONFLICT on the next push. A failed readback
+			// leaves the prior baseline untouched (same posture as the
+			// test-case baseline in test-case-sync.ts).
+			let pmBaseline: { title: string; description: string } | undefined;
+			const stampDetectedType = (
+				capabilities.detectedType ?? ""
+			).toLowerCase();
+			if (
+				(stampDetectedType === "azure-devops" ||
+					stampDetectedType === "ado") &&
+				externalId &&
+				mcpConfigId &&
+				capabilities.taskGet
+			) {
+				try {
+					const snapshot = await fetchPmTicket({
+						mcpConfigId,
+						userId,
+						organizationId,
+						capabilities,
+						externalId,
+						containerId,
+						additionalContext,
+					});
+					if (snapshot?.description) {
+						pmBaseline = {
+							title: snapshot.title,
+							description: snapshot.description,
+						};
+					}
+				} catch (readbackError) {
+					logger.warn(
+						"[Story Sync] ADO baseline readback failed; keeping prior baseline",
+						{
+							storyId,
+							error:
+								readbackError instanceof Error
+									? readbackError.message
+									: String(readbackError),
+						},
+					);
+				}
+			}
+
 			// Clear any stale FAILED badge from a prior failed push (e.g. a
 			// push against a previously-configured PM tool) — the create/update
 			// above succeeded, so the card must stop showing "PM sync failed".
@@ -5035,6 +5110,7 @@ export async function syncStoryToPM(
 				itemId: storyId,
 				itemType: "story",
 				pmSyncAttemptId: input.pmSyncAttemptId,
+				...(pmBaseline ? { pmBaseline } : {}),
 			});
 		}
 
@@ -5202,6 +5278,14 @@ export interface PMWorkItemSummary {
 	displayId?: string;
 	title?: string;
 	description?: string | null;
+	/**
+	 * Acceptance criteria when the provider carries them in a field separate
+	 * from the description (Azure DevOps
+	 * `Microsoft.VSTS.Common.AcceptanceCriteria`). Absent — not empty — when
+	 * the provider/type has no such field, so pull paths leave Fabric's
+	 * stored criteria untouched instead of clearing them.
+	 */
+	acceptanceCriteria?: string;
 	url?: string | null;
 	/** Work-item type (e.g. "Feature", "Bug", "User Story") when available from the adapter. */
 	workItemType?: string;
@@ -5368,6 +5452,7 @@ export async function getWorkItemsByIdsFromPM(input: {
 		"System.WorkItemType",
 		"System.State",
 		"System.TeamProject",
+		ADO_ACCEPTANCE_CRITERIA_FIELD,
 	];
 
 	const result = await executeMcpTool({
@@ -5501,6 +5586,13 @@ export async function getWorkItemsByIdsFromPM(input: {
 					| string
 					| null
 					| undefined) ?? null,
+			...(typeof fieldsObj?.[ADO_ACCEPTANCE_CRITERIA_FIELD] === "string"
+				? {
+						acceptanceCriteria: fieldsObj[
+							ADO_ACCEPTANCE_CRITERIA_FIELD
+						] as string,
+					}
+				: {}),
 			url: url ?? null,
 			workItemType,
 			state,
@@ -6491,6 +6583,7 @@ export async function listWorkItemsFromPM(input: {
 		);
 		let title: string | undefined;
 		let description: string | null | undefined;
+		let acceptanceCriteria: string | undefined;
 		let url: string | null | undefined;
 
 		if (fields) {
@@ -6503,6 +6596,11 @@ export async function listWorkItemsFromPM(input: {
 				| string
 				| null
 				| undefined;
+			if (typeof fields[ADO_ACCEPTANCE_CRITERIA_FIELD] === "string") {
+				acceptanceCriteria = fields[
+					ADO_ACCEPTANCE_CRITERIA_FIELD
+				] as string;
+			}
 		}
 		if (!title) {
 			title = (rec.title ??
@@ -6559,6 +6657,9 @@ export async function listWorkItemsFromPM(input: {
 				displayId: displayId !== id ? displayId : undefined,
 				title: title ?? `Work Item ${id}`,
 				description: description ?? null,
+				...(acceptanceCriteria !== undefined
+					? { acceptanceCriteria }
+					: {}),
 				url: url ?? null,
 				workItemType,
 				state,
@@ -6587,6 +6688,7 @@ export async function listWorkItemsFromPM(input: {
 				"System.WorkItemType",
 				"System.State",
 				"System.Description",
+				ADO_ACCEPTANCE_CRITERIA_FIELD,
 			];
 
 			logger.info(
@@ -6698,6 +6800,11 @@ export async function listWorkItemsFromPM(input: {
 					description:
 						(fields?.["System.Description"] as string) ??
 						item.description,
+					acceptanceCriteria:
+						typeof fields?.[ADO_ACCEPTANCE_CRITERIA_FIELD] ===
+						"string"
+							? (fields[ADO_ACCEPTANCE_CRITERIA_FIELD] as string)
+							: item.acceptanceCriteria,
 					url:
 						links?.html?.href ??
 						links?.web?.href ??
@@ -6782,6 +6889,13 @@ export async function listWorkItemsFromPM(input: {
 						description:
 							(fields?.["System.Description"] as string) ??
 							item.description,
+						acceptanceCriteria:
+							typeof fields?.[ADO_ACCEPTANCE_CRITERIA_FIELD] ===
+							"string"
+								? (fields[
+										ADO_ACCEPTANCE_CRITERIA_FIELD
+									] as string)
+								: item.acceptanceCriteria,
 						url:
 							links?.html?.href ??
 							links?.web?.href ??
@@ -8060,6 +8174,13 @@ export async function fetchPMItemsByIds(input: {
 				displayId: String(externalId),
 				title: title ?? `Work Item ${externalId}`,
 				description,
+				...(typeof fields?.[ADO_ACCEPTANCE_CRITERIA_FIELD] === "string"
+					? {
+							acceptanceCriteria: fields[
+								ADO_ACCEPTANCE_CRITERIA_FIELD
+							] as string,
+						}
+					: {}),
 				url,
 				workItemType: extractWorkItemType(data, fields),
 				raw: data,
@@ -8808,6 +8929,14 @@ export async function createOrUpdateStoryFromPMItem(input: {
 	externalId: string;
 	title: string;
 	description?: string | null;
+	/**
+	 * Acceptance criteria carried in the PM item's separate criteria field
+	 * (Azure DevOps), when the listing/fetch parse found one. Undefined or
+	 * null when the type/provider has no such field — never written then,
+	 * so a pull cannot clear Fabric criteria the PM item does not carry.
+	 * The taskGet path re-fetches and takes the fresher value from there.
+	 */
+	acceptanceCriteria?: string | null;
 	externalUrl?: string | null;
 	userId: string;
 	mcpConfigId: string | null;
@@ -8837,6 +8966,7 @@ export async function createOrUpdateStoryFromPMItem(input: {
 		externalId,
 		title,
 		description,
+		acceptanceCriteria,
 		externalUrl,
 		userId,
 		mcpConfigId,
@@ -9027,6 +9157,9 @@ export async function createOrUpdateStoryFromPMItem(input: {
 					{
 						title,
 						description: finalDesc ?? undefined,
+						...(typeof acceptanceCriteria === "string"
+							? { acceptanceCriteria }
+							: {}),
 						externalUrl: externalUrl ?? undefined,
 					},
 					{
@@ -9110,6 +9243,10 @@ export async function createOrUpdateStoryFromPMItem(input: {
 	// For new stories: fetch full details from get tool if we have minimal info
 	let finalTitle = title;
 	let finalDescription = description;
+	// From the listing/fetch parse; the forced re-fetch below overrides it
+	// with the fresher get value when it runs.
+	let finalAcceptanceCriteria =
+		typeof acceptanceCriteria === "string" ? acceptanceCriteria : undefined;
 	let finalUrl = externalUrl;
 
 	// Resolve capabilities the same way the existing-story branch does. We need
@@ -9230,6 +9367,12 @@ export async function createOrUpdateStoryFromPMItem(input: {
 					// semantics so a real-titled first import stays consistent.
 					finalDescription = undefined;
 				}
+				if (parsed.acceptanceCriteria !== undefined) {
+					finalAcceptanceCriteria = cleanAdoCodeBlocks(
+						parsed.acceptanceCriteria,
+						caps?.detectedType,
+					);
+				}
 				if (parsed.externalUrl) {
 					finalUrl = parsed.externalUrl;
 				}
@@ -9274,6 +9417,9 @@ export async function createOrUpdateStoryFromPMItem(input: {
 		projectId,
 		title: finalTitle,
 		description: finalDescription ?? undefined,
+		...(finalAcceptanceCriteria
+			? { acceptanceCriteria: finalAcceptanceCriteria }
+			: {}),
 		createdById: userId,
 		source: pmDetectedTypeToStorySource(caps?.detectedType),
 		...(kind ? { kind: kind as StoryKind } : {}),
@@ -9996,12 +10142,57 @@ export async function updateStoryExternalRefs(input: {
 	projectId: string;
 	externalId: string;
 	externalUrl?: string;
+	/**
+	 * Post-push drift baseline (mirrors `updateTestCaseExternalRefs`): when
+	 * supplied, the activity reads the PM item BACK and stamps
+	 * `lastSyncedPmHash` from the tool's STORED content — the same
+	 * `fetchPmTicket` + `computePmHash` the conflict guard uses. Never hash
+	 * the pushed body: ADO reserializes the HTML field on save, so a
+	 * sent-body baseline false-flags every next push as CONFLICT. A failed
+	 * readback leaves the prior baseline untouched.
+	 */
+	baseline?: {
+		mcpConfigId: string;
+		capabilities: PMToolCapabilities;
+		userId: string;
+		organizationId?: string;
+		containerId: string;
+		containerName?: string;
+		additionalContext?: Record<string, string>;
+	};
 }): Promise<void> {
 	await jobHeartbeat();
 	await updateStory(input.storyId, input.projectId, {
 		externalId: input.externalId,
 		externalUrl: input.externalUrl,
 	});
+	if (input.baseline?.capabilities?.taskGet) {
+		try {
+			const snapshot = await fetchPmTicket({
+				mcpConfigId: input.baseline.mcpConfigId,
+				userId: input.baseline.userId,
+				organizationId: input.baseline.organizationId,
+				capabilities: input.baseline.capabilities,
+				externalId: input.externalId,
+				containerId: input.baseline.containerId,
+				containerName: input.baseline.containerName,
+				additionalContext: input.baseline.additionalContext,
+			});
+			if (snapshot) {
+				await db.userStory.update({
+					where: { id: input.storyId },
+					data: {
+						lastSyncedPmHash: computePmHash(
+							snapshot.title,
+							snapshot.description,
+						),
+					},
+				});
+			}
+		} catch {
+			// Readback failed — keep the prior baseline (leave lastSyncedPmHash).
+		}
+	}
 }
 
 /**

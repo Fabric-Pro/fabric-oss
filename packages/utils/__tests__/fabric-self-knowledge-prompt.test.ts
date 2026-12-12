@@ -4,6 +4,8 @@ import {
 	FABRIC_SELF_KNOWLEDGE_INTAKE_AGENT_KEY,
 	FABRIC_SELF_KNOWLEDGE_INTAKE_FALLBACK_BODY,
 	FABRIC_SELF_KNOWLEDGE_PROMPT_AGENT_KEY,
+	isPlatformManagedPromptAgent,
+	PLATFORM_MANAGED_PROMPT_AGENT_KEYS,
 } from "../lib/fabric-self-knowledge-prompt";
 import { renderTemplate } from "../template-renderer";
 
@@ -26,6 +28,26 @@ describe("agent keys", () => {
 		expect(FABRIC_SELF_KNOWLEDGE_INTAKE_AGENT_KEY).toBe(
 			"orchestrator_fabric_intake_rule",
 		);
+	});
+
+	it("are the platform-managed agents, and no other agent is", () => {
+		expect([...PLATFORM_MANAGED_PROMPT_AGENT_KEYS].sort()).toEqual(
+			[
+				FABRIC_SELF_KNOWLEDGE_PROMPT_AGENT_KEY,
+				FABRIC_SELF_KNOWLEDGE_INTAKE_AGENT_KEY,
+			].sort(),
+		);
+		expect(
+			isPlatformManagedPromptAgent(
+				FABRIC_SELF_KNOWLEDGE_PROMPT_AGENT_KEY,
+			),
+		).toBe(true);
+		expect(
+			isPlatformManagedPromptAgent(
+				FABRIC_SELF_KNOWLEDGE_INTAKE_AGENT_KEY,
+			),
+		).toBe(true);
+		expect(isPlatformManagedPromptAgent("document_generator")).toBe(false);
 	});
 });
 

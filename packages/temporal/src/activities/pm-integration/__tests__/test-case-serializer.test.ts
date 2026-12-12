@@ -188,6 +188,92 @@ describe("buildTestCaseCreateArgs / buildTestCaseUpdateArgs — Fizzy account_sl
 	});
 });
 
+describe("buildTestCaseCreateArgs / buildTestCaseUpdateArgs — Azure DevOps HTML body", () => {
+	type Caps = Parameters<typeof buildTestCaseCreateArgs>[0]["capabilities"];
+	const adoCaps = {
+		taskCreation: {
+			toolName: "wit_create_work_item",
+			containerParam: "project",
+			fieldsBased: {
+				workItemTypeParam: "workItemType",
+				fieldsParam: "fields",
+				titleKey: "System.Title",
+				descriptionKey: "System.Description",
+			},
+		},
+		taskUpdate: {
+			toolName: "wit_update_work_item",
+			idParam: "id",
+			updatesBased: { updatesParam: "updates" },
+		},
+	} as unknown as Caps;
+
+	const body = buildTestCaseDescription({
+		description: "## Preconditions\nA signed-in user exists",
+		steps: [{ action: "Open settings", expected: "Settings page shows" }],
+	});
+	const expectedHtml =
+		"<h2>Preconditions</h2><p>A signed-in user exists</p><p>Steps:</p><ol><li>Open settings — Settings page shows</li></ol>";
+
+	it("creates with format Html and the markdown converted to HTML", () => {
+		const args = buildTestCaseCreateArgs({
+			capabilities: adoCaps,
+			containerValue: "Fabric",
+			title: "T",
+			description: body,
+			stepsField: null,
+		});
+		expect(args.fields).toEqual([
+			{ name: "System.Title", value: "T" },
+			{
+				name: "System.Description",
+				value: expectedHtml,
+				format: "Html",
+			},
+		]);
+	});
+
+	it("updates with the converted HTML in the JSON Patch", () => {
+		const args = buildTestCaseUpdateArgs({
+			capabilities: adoCaps,
+			externalId: "42",
+			title: "T",
+			description: body,
+			stepsField: null,
+		});
+		expect(args.updates).toEqual([
+			{ op: "add", path: "/fields/System.Title", value: "T" },
+			{
+				op: "add",
+				path: "/fields/System.Description",
+				value: expectedHtml,
+			},
+		]);
+	});
+
+	it("preserves a body pulled back from ADO byte-for-byte on both paths", () => {
+		const pulled = "<p>Preconditions</p><ol><li>Open settings</li></ol>";
+		const createArgs = buildTestCaseCreateArgs({
+			capabilities: adoCaps,
+			containerValue: "Fabric",
+			title: "T",
+			description: pulled,
+			stepsField: null,
+		});
+		const updateArgs = buildTestCaseUpdateArgs({
+			capabilities: adoCaps,
+			externalId: "42",
+			title: "T",
+			description: pulled,
+			stepsField: null,
+		});
+		const createFields = createArgs.fields as Array<{ value: string }>;
+		const updatePatches = updateArgs.updates as Array<{ value: string }>;
+		expect(createFields[1]?.value).toBe(pulled);
+		expect(updatePatches[1]?.value).toBe(pulled);
+	});
+});
+
 describe("parseTestCaseStepsFromBody", () => {
 	it("round-trips the numbered block buildTestCaseDescription writes", () => {
 		const body = buildTestCaseDescription(SAMPLE);

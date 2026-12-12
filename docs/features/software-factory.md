@@ -855,6 +855,22 @@ run's status, its plan approval and its cancel; the Loop keeps the work.
   same transaction as the connection row and its audit rows. A notification address and secret are
   shown once; a new secret can be issued later. Disconnecting stops new runs and answers, but runs
   already under way can still read and cancel their items.
+- **Pairing (the default):** instead of pasting a token, a member makes a one-use code (ten
+  minutes, sha256 kept in `project_loop_pairing`) and runs `fabric-cli loop pair <portal> <code>`
+  on the server. The server makes the token itself and posts it with the code to the public
+  `POST /api/loop/pair`; Fabric connects the server as the code's maker, with the same checks, and
+  answers with the notification address and secret, which the server keeps. Nothing is copied by
+  hand.
+- **Servers with no public address:** with `--relay` the server sends its capabilities instead of
+  an address and keeps a signed long poll open to `POST /api/loop/relay/<connection>`. Fabric
+  keeps the connection under `https://loop-relay.invalid` and `LoopClient` queues its requests in
+  `project_loop_relay_request` (encrypted, a minute at most) for the server to collect and answer.
+  Disconnecting such a server, or turning the flag off, closes its relay: its runs in progress
+  can no longer be followed or cancelled from Fabric.
+- **Wire protocol:** pairing, notifications and the relay are specified for implementers in the
+  [Fabric Loop API reference](../../apps/web/content/docs/api/fabric-loop.mdx) and, from the
+  server's side, at agents.fabric.pro/docs/go-further/fabric-loop-protocol. Operator details
+  (migrations, RLS, limits): [Fabric Loop servers](fabric-agents-execution-acceptance.md#fabric-loop-servers).
 - **Starting:** choosing a Loop server makes the run provider `LOOP` (implementations only; the
   backend, model, machine and fallback are the server's). The story becomes the item's title,
   description and criteria within the Loop's limits (50 criteria of up to 2,000 characters, 60,000

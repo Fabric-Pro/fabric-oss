@@ -31,7 +31,9 @@ import {
 	type BudgetMetadata,
 	computeMaxOutputTokenBudget,
 } from "@repo/ai/lib/output-token-budget";
+import { classifyProviderFailure } from "@repo/ai/lib/provider-failure-message";
 import { requireStructuredOutput } from "@repo/ai/lib/structured-output";
+import { describeModelCallError } from "@repo/ai/lib/usage-logging-middleware";
 import { getBoundPromptForAgent } from "@repo/database";
 import {
 	canonicalOverviewDescription,
@@ -77,7 +79,10 @@ import {
 	OVERVIEW_REFRESH_FEATURE_KEY,
 	type OverviewRefreshContext,
 } from "./context";
-import { OverviewRefreshEngineError } from "./errors";
+import {
+	type OverviewProviderFailureDetail,
+	OverviewRefreshEngineError,
+} from "./errors";
 import {
 	briefSystemPrompt,
 	briefUserPrompt,
@@ -190,16 +195,18 @@ function isAiConfigurationError(error: unknown): boolean {
 function providerFailure(
 	error: unknown,
 	section: OverviewSection | null,
+	handle?: ModelHandle,
 ): Error {
 	const what = section ? `the ${section} request` : "model resolution";
 	if (isAiConfigurationError(error)) {
 		return error as Error;
 	}
+	const providerDetail = describeProviderFailure(error, handle);
 	if (APICallError.isInstance(error) && !error.isRetryable) {
 		return new OverviewRefreshEngineError(
 			"PROVIDER_REFUSED",
 			`The model provider refused ${what} (status ${error.statusCode ?? "unknown"})`,
-			{ cause: error, section: section ?? undefined },
+			{ cause: error, section: section ?? undefined, providerDetail },
 		);
 	}
 	const reason =
@@ -209,8 +216,41 @@ function providerFailure(
 	return new OverviewRefreshEngineError(
 		"PROVIDER_ERROR",
 		`The model provider ${reason} on ${what}`,
-		{ cause: error, section: section ?? undefined },
+		{ cause: error, section: section ?? undefined, providerDetail },
 	);
+}
+
+/** A provider error code is logged only when it reads as one. */
+const PROVIDER_ERROR_TOKEN = /^[A-Za-z0-9_.-]{1,64}$/;
+
+function providerToken(value: unknown): string | null {
+	return typeof value === "string" && PROVIDER_ERROR_TOKEN.test(value)
+		? value
+		: null;
+}
+
+/**
+ * Which provider and model a failed call went to and how the provider
+ * answered. The SDK wraps exhausted retries in a RetryError, so its last
+ * error carries the status. Only structured fields: the provider's text can
+ * echo the project's material, the request URL or a key fragment.
+ */
+function describeProviderFailure(
+	error: unknown,
+	handle: ModelHandle | undefined,
+): OverviewProviderFailureDetail {
+	const answer = RetryError.isInstance(error) ? error.lastError : error;
+	const apiError = APICallError.isInstance(answer) ? answer : null;
+	const { details } = describeModelCallError(answer);
+	return {
+		provider: handle?.metadata.provider ?? null,
+		model: handle?.metadata.modelString ?? null,
+		statusCode: apiError?.statusCode ?? null,
+		providerRetryable: apiError ? apiError.isRetryable : null,
+		failure: classifyProviderFailure(answer),
+		errorCode: providerToken(details?.code),
+		errorType: providerToken(details?.type),
+	};
 }
 
 function recordUsage(
@@ -280,7 +320,7 @@ async function callSection(
 				});
 				continue;
 			}
-			throw providerFailure(error, section);
+			throw providerFailure(error, section, call.handle);
 		}
 	}
 	throw new OverviewRefreshEngineError(
@@ -313,7 +353,7 @@ async function callBrief(
 				abortSignal: call.options.abortSignal,
 			});
 		} catch (error) {
-			throw providerFailure(error, "brief");
+			throw providerFailure(error, "brief", call.handle);
 		}
 		call.handle.trackUsage();
 		recordUsage(call, result.usage, startedAt);

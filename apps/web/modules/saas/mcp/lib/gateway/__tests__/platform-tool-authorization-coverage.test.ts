@@ -556,7 +556,7 @@ describe("platform tool authorization coverage", () => {
 		);
 		expect(platform).toContain("...PROJECT_OVERVIEW_TOOLS,");
 		expect(PROJECT_OVERVIEW_FAMILY_SOURCE).toMatch(
-			/return overviewViewSchema\.parse\(\s*await readOverview\(\{ projectId, userId: session\.userId \}\),?\s*\);/,
+			/return overviewViewSchema\.parse\(\s*await readOverview\(\s*\{ projectId, userId: session\.userId \},\s*\{ skipEvidence \},?\s*\),?\s*\);/,
 		);
 		for (const { tool, body } of PROJECT_OVERVIEW_HANDLERS) {
 			expect(PLATFORM_TOOL_DEFINITIONS.map(({ name }) => name)).toContain(

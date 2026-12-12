@@ -8,6 +8,7 @@ export {
 	listProjectEnvironmentsProcedure,
 	updateProjectEnvironmentProcedure,
 } from "./environments";
+export { listPrReviewWebhookDeliveriesProcedure } from "./pr-review-webhook-deliveries";
 export {
 	getProjectQaSettingsProcedure,
 	updateProjectQaSettingsProcedure,

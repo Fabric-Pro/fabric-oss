@@ -248,6 +248,7 @@ describe("projects.overview.get", () => {
 						sourceId: "ctx-arch",
 						label: "Architecture notes",
 						sourceUpdatedAt: EVIDENCE_AT,
+						contextType: "FILE",
 					},
 				],
 			}),
@@ -267,6 +268,233 @@ describe("projects.overview.get", () => {
 				],
 			}),
 		]);
+	});
+
+	it("withholds the text of a recommendation written from a meeting the decider did not attend, and shows it to an attendee", async () => {
+		const { flag: openFlag } = seedUndecided();
+		world.contexts.set("ctx-call", {
+			projectId: PROJECT_A,
+			type: "MEETING_TRANSCRIPT",
+			title: "Pricing call",
+		});
+		world.parlumeSessions.push({
+			projectId: PROJECT_A,
+			transcriptContextId: "ctx-call",
+			attendeeUserIds: [USERS.admin],
+		});
+		const fromCall = {
+			kind: "TRANSCRIPT",
+			sourceId: "ctx-call",
+			label: "Pricing call",
+			sourceUpdatedAt: EVIDENCE_AT,
+		} as const;
+		const addition = recommendation({
+			kind: "ADD_ITEM",
+			flagDetail: null,
+			proposedValue: {
+				kind: "ADD_ITEM",
+				item: { label: "Stripe Billing", classification: "TO_BE" },
+			},
+			rationale: "The call agreed to move billing to Stripe.",
+			evidence: [fromCall],
+		});
+		const superseded = recommendation({
+			status: "SUPERSEDED",
+			statusReason: "Replaced after the pricing call.",
+			flagDetail: {
+				flagType: "STALE",
+				conflictSubject: "TEXT",
+				suggestedValue: "Paddle",
+			},
+			rationale: "The call dropped Paddle.",
+			// One open source does not lift the restriction of another.
+			evidence: [
+				{
+					kind: "CONTEXT_SOURCE",
+					sourceId: "ctx-arch",
+					label: "Architecture notes",
+					sourceUpdatedAt: EVIDENCE_AT,
+				},
+				fromCall,
+			],
+		});
+		const outdated = recommendation({
+			status: "OUTDATED",
+			statusReason: "The call moved invoicing to Chargebee.",
+			rationale: "Invoices were discussed on the call.",
+			evidence: [fromCall],
+		});
+		const rows = world.rows.get(PROJECT_A);
+		if (!rows) {
+			throw new Error("seeded rows expected");
+		}
+		world.rows.set(PROJECT_A, {
+			...rows,
+			pending: [...rows.pending, addition],
+			recentlyClosed: [superseded, outdated],
+		});
+
+		const forEditor = await read(USERS.editor);
+
+		expect(forEditor.undecidedCount).toBe(3);
+		expect(
+			forEditor.sections.techStack.recommendedAdditions.map(
+				({ label }) => label,
+			),
+		).toEqual(["Redis"]);
+		if (forEditor.recommendations.access !== "decider") {
+			throw new Error("expected the decider branch");
+		}
+		const withheld = {
+			proposedValue: null,
+			flagDetail: null,
+			rationale: null,
+			statusReason: null,
+			evidence: [{ kind: "TRANSCRIPT", access: "restricted" }],
+		};
+		expect(forEditor.recommendations.undecided).toEqual([
+			expect.objectContaining({
+				id: openFlag.id,
+				rationale: "The repository moved on.",
+			}),
+			expect.anything(),
+			expect.objectContaining({ id: addition.id, ...withheld }),
+		]);
+		expect(forEditor.recommendations.superseded).toEqual([
+			expect.objectContaining({
+				id: superseded.id,
+				status: "SUPERSEDED",
+				...withheld,
+				evidence: [
+					expect.objectContaining({
+						kind: "CONTEXT_SOURCE",
+						access: "open",
+					}),
+					{ kind: "TRANSCRIPT", access: "restricted" },
+				],
+			}),
+		]);
+		expect(forEditor.recommendations.outdated).toEqual([
+			expect.objectContaining({
+				id: outdated.id,
+				status: "OUTDATED",
+				...withheld,
+			}),
+		]);
+		const wire = JSON.stringify(forEditor);
+		for (const secret of [
+			"Stripe Billing",
+			"The call agreed to move billing to Stripe.",
+			"Replaced after the pricing call.",
+			"Paddle",
+			"Chargebee",
+			"Invoices were discussed on the call.",
+			"Pricing call",
+		]) {
+			expect(wire).not.toContain(secret);
+		}
+
+		const forAttendee = await read(USERS.admin);
+
+		if (forAttendee.recommendations.access !== "decider") {
+			throw new Error("expected the decider branch");
+		}
+		expect(
+			forAttendee.sections.techStack.recommendedAdditions.map(
+				({ label }) => label,
+			),
+		).toEqual(["Redis", "Stripe Billing"]);
+		expect(forAttendee.recommendations.undecided[2]).toMatchObject({
+			id: addition.id,
+			rationale: "The call agreed to move billing to Stripe.",
+			evidence: [{ kind: "TRANSCRIPT", access: "open" }],
+		});
+		expect(forAttendee.recommendations.superseded[0]).toMatchObject({
+			statusReason: "Replaced after the pricing call.",
+		});
+	});
+
+	it("keeps withholding text written from a meeting after its transcript is deleted", async () => {
+		world.parlumeSessions.push({
+			projectId: PROJECT_A,
+			transcriptContextId: "ctx-deleted-call",
+			attendeeUserIds: [USERS.admin],
+		});
+		const addition = recommendation({
+			kind: "ADD_ITEM",
+			flagDetail: null,
+			proposedValue: {
+				kind: "ADD_ITEM",
+				item: { label: "Stripe Billing", classification: "TO_BE" },
+			},
+			rationale: "The call agreed to move billing to Stripe.",
+			evidence: [
+				{
+					kind: "TRANSCRIPT",
+					sourceId: "ctx-deleted-call",
+					label: "Pricing call",
+					sourceUpdatedAt: EVIDENCE_AT,
+				},
+			],
+		});
+		world.rows.set(
+			PROJECT_A,
+			overviewRows(PROJECT_A, { pending: [addition] }),
+		);
+
+		const forEditor = await read(USERS.editor);
+		const forAttendee = await read(USERS.admin);
+
+		expect(forEditor.sections.techStack.recommendedAdditions).toEqual([]);
+		expect(forEditor.recommendations).toMatchObject({
+			undecided: [
+				{
+					id: addition.id,
+					rationale: null,
+					proposedValue: null,
+					evidence: [{ kind: "TRANSCRIPT", access: "restricted" }],
+				},
+			],
+		});
+		expect(JSON.stringify(forEditor)).not.toContain("Stripe");
+		// The attendee may open it; it is gone, so it reads as unavailable.
+		expect(forAttendee.recommendations).toMatchObject({
+			undecided: [
+				{
+					rationale: "The call agreed to move billing to Stripe.",
+					evidence: [{ kind: "TRANSCRIPT", access: "unavailable" }],
+				},
+			],
+		});
+	});
+
+	it("skips evidence on request, giving a decider the accepted Overview and the count only", async () => {
+		const { react } = seedUndecided();
+
+		const full = await readOverview({
+			projectId: PROJECT_A,
+			userId: USERS.editor,
+		});
+		vi.clearAllMocks();
+		const lean = await readOverview(
+			{ projectId: PROJECT_A, userId: USERS.editor },
+			{ skipEvidence: true },
+		);
+
+		expect(lean.canDecide).toBe(true);
+		expect(lean.undecidedCount).toBe(2);
+		expect(lean.recommendations).toEqual({ access: "count_only" });
+		expect(lean.sections.techStack.recommendedAdditions).toEqual([]);
+		expect(lean.sections.techStack.items).toEqual(
+			full.sections.techStack.items,
+		);
+		expect(lean.sections.techStack.items[0]).toMatchObject({
+			itemId: react.id,
+			pendingFlags: ["STALE"],
+		});
+		for (const query of Object.values(evidenceQueries)) {
+			expect(query).not.toHaveBeenCalled();
+		}
 	});
 
 	it.each([
@@ -638,6 +866,8 @@ describe("Overview evidence resolution (Fizzy #2188)", () => {
 				sourceId: "ctx-1",
 				label: "Brief notes",
 				sourceUpdatedAt: EVIDENCE_AT,
+				// The page that shows a context depends on its type.
+				contextType: "FILE",
 			},
 		]);
 	});

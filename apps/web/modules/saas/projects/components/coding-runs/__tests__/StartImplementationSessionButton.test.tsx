@@ -260,7 +260,7 @@ it("in a Loop-only deployment, requires a server and sends only the Loop's optio
 	});
 	expect(screen.queryByLabelText("Agent backend")).toBeNull();
 	const confirm = screen.getByRole("button", {
-		name: "Start implementation session",
+		name: "Send to the Fabric Loop",
 	});
 	await waitFor(() => expect(confirm).toBeEnabled());
 	fireEvent.click(confirm);

@@ -138,6 +138,9 @@ const ALL_PAGES = [
 	GETTING_STARTED_PAGE,
 ];
 
+const ON = { selfKnowledge: true };
+const OFF = { selfKnowledge: false };
+
 describe("searchDocSections", () => {
 	it("answers a how-do-I question with the matching section and its docs anchor", () => {
 		const { sections, overview } = searchDocSections(
@@ -145,6 +148,7 @@ describe("searchDocSections", () => {
 			"How do I add members?",
 			5,
 			url,
+			ON,
 		);
 
 		expect(overview).toBe(false);
@@ -166,6 +170,7 @@ describe("searchDocSections", () => {
 			query,
 			5,
 			url,
+			ON,
 		);
 
 		expect(overview).toBe(true);
@@ -185,11 +190,12 @@ describe("searchDocSections", () => {
 			"one components",
 			5,
 			url,
+			ON,
 		);
 		expect(sections).toHaveLength(1);
 		expect(sections[0].section).toBe("Components");
 
-		const onlyOne = searchDocSections([COMPONENTS_PAGE], "one", 5, url);
+		const onlyOne = searchDocSections([COMPONENTS_PAGE], "one", 5, url, ON);
 		expect(onlyOne).toEqual({ sections: [], overview: true });
 	});
 
@@ -199,6 +205,7 @@ describe("searchDocSections", () => {
 			"billing invoices refunds taxes",
 			5,
 			url,
+			ON,
 		);
 
 		expect(overview).toBe(true);
@@ -206,7 +213,8 @@ describe("searchDocSections", () => {
 
 	it("returns the overview when only question words are asked", () => {
 		expect(
-			searchDocSections(ALL_PAGES, "how do I use it", 5, url).overview,
+			searchDocSections(ALL_PAGES, "how do I use it", 5, url, ON)
+				.overview,
 		).toBe(true);
 	});
 
@@ -216,6 +224,7 @@ describe("searchDocSections", () => {
 			"schedule report members",
 			1,
 			url,
+			ON,
 		);
 
 		expect(sections).toHaveLength(1);
@@ -223,8 +232,63 @@ describe("searchDocSections", () => {
 	});
 });
 
+describe("searchDocSections with Fabric self-knowledge off", () => {
+	it("still answers a how-do-I question with the matching section", () => {
+		const { sections, overview } = searchDocSections(
+			ALL_PAGES,
+			"How do I add members?",
+			5,
+			url,
+			OFF,
+		);
+
+		expect(overview).toBe(false);
+		expect(sections[0].url).toBe(
+			"https://docs.example.com/en/docs/features/organizations#invite-members",
+		);
+	});
+
+	it("matches a term anywhere in a word, so 'one' finds 'components'", () => {
+		const { sections, overview } = searchDocSections(
+			[COMPONENTS_PAGE],
+			"one",
+			5,
+			url,
+			OFF,
+		);
+
+		expect(overview).toBe(false);
+		expect(sections.map((s) => s.section)).toEqual(["Components"]);
+	});
+
+	it.each(["what can Fabric do?", "how do I use it"])(
+		"finds nothing for %s instead of the overview pages",
+		(query) => {
+			expect(searchDocSections(ALL_PAGES, query, 5, url, OFF)).toEqual({
+				sections: [],
+				overview: false,
+			});
+		},
+	);
+
+	it("returns a weak match rather than the overview pages", () => {
+		const { sections, overview } = searchDocSections(
+			ALL_PAGES,
+			"billing invoices refunds taxes",
+			5,
+			url,
+			OFF,
+		);
+
+		expect(overview).toBe(false);
+		expect(sections[0].section).toBe("Billing");
+	});
+});
+
 describe("handleSearchDocs", () => {
 	beforeEach(() => {
+		vi.clearAllMocks();
+		knowledge.flag.mockResolvedValue(true);
 		docs.pages = [MEMBERS_PAGE];
 	});
 
@@ -314,8 +378,51 @@ describe("handleSearchDocs", () => {
 
 		expect(docsScope).toEqual(byDefault);
 		expect(byDefault.source).toBe("Fabric public product docs");
-		expect(knowledge.flag).not.toHaveBeenCalled();
+		expect(knowledge.release).not.toHaveBeenCalled();
 		expect(knowledge.search).not.toHaveBeenCalled();
+	});
+
+	it("resolves the flag for the session's organization", async () => {
+		await search("invite members");
+
+		expect(knowledge.flag).toHaveBeenCalledWith(
+			"FABRIC_SELF_KNOWLEDGE",
+			"org-1",
+		);
+	});
+
+	it("returns the overview pages for a question about Fabric itself", async () => {
+		docs.pages = ALL_PAGES;
+
+		const payload = JSON.parse(
+			(await search("What can Fabric do?")).content[0].text,
+		);
+
+		expect(payload.overview).toBe(true);
+		expect(payload.results.map((r: { url: string }) => r.url)).toEqual([
+			"https://docs.example.com/en/docs/",
+			"https://docs.example.com/en/docs/getting-started/overview",
+		]);
+	});
+
+	it("searches as before Fabric self-knowledge when the flag is off", async () => {
+		knowledge.flag.mockResolvedValue(false);
+		docs.pages = ALL_PAGES;
+
+		const overviewQuestion = JSON.parse(
+			(await search("What can Fabric do?")).content[0].text,
+		);
+		const substring = JSON.parse((await search("one")).content[0].text);
+
+		expect(overviewQuestion).toEqual({
+			source: "Fabric public product docs",
+			results: [],
+			note: "No docs section matches. Try other words, or say the docs do not cover this.",
+		});
+		expect(substring.overview).toBeUndefined();
+		expect(
+			substring.results.map((r: { section: string | null }) => r.section),
+		).toContain("Components");
 	});
 });
 

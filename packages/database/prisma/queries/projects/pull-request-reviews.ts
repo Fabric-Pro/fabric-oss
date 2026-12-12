@@ -17,7 +17,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { db } from "../../client";
+import { db, type PrReviewThreadStatus } from "../../client";
 import { projectTenant } from "./qa-settings";
 
 /** The list row — deliberately without the diff, which can be megabytes. */
@@ -39,6 +39,9 @@ export interface PullRequestReviewSummary {
 	 * reader tells "not analysed" from "analysed, found nothing". */
 	qaAnalysedAt: Date | null;
 	qaAnalysisModel: string | null;
+	/** When the automatic review last tried the QA lens on this commit, whether
+	 * it analysed or came back unavailable. Null when it never tried. */
+	qaAttemptedAt: Date | null;
 	/** Null until the ARCHITECTURE lens has run. No model counterpart — that lens
 	 * computes from Atlas's import graph rather than asking one. */
 	architectureAnalysedAt: Date | null;
@@ -63,6 +66,7 @@ const summarySelect = {
 	failureText: true,
 	qaAnalysedAt: true,
 	qaAnalysisModel: true,
+	qaAttemptedAt: true,
 	architectureAnalysedAt: true,
 	postedCommentId: true,
 	createdAt: true,
@@ -364,6 +368,22 @@ export async function replaceLensFindings(input: {
 			select: findingSelect,
 			orderBy: { createdAt: "asc" },
 		});
+	});
+}
+
+/**
+ * Record that the automatic review tried the QA lens on this review's commit,
+ * whatever came of it. Scoped by project as well as id, like every write here.
+ * See the column's own comment for why a failed attempt is remembered.
+ */
+export async function markPullRequestReviewQaAttempted(input: {
+	reviewId: string;
+	projectId: string;
+	attemptedAt: Date;
+}): Promise<void> {
+	await db.pullRequestReview.updateMany({
+		where: { id: input.reviewId, projectId: input.projectId },
+		data: { qaAttemptedAt: input.attemptedAt },
 	});
 }
 
@@ -907,6 +927,34 @@ export async function findPostedCommentForPullRequest(input: {
 }
 
 /**
+ * The status an Azure DevOps thread was posted with, read from the newest
+ * review of this pull request that recorded that comment. Null when no status
+ * was recorded (another host, or a thread posted before the column existed).
+ */
+export async function findPostedThreadStatus(input: {
+	projectId: string;
+	provider: string;
+	repoOwner: string;
+	repoName: string;
+	prNumber: number;
+	commentId: number;
+}): Promise<PrReviewThreadStatus | null> {
+	const review = await db.pullRequestReview.findFirst({
+		where: {
+			projectId: input.projectId,
+			provider: input.provider,
+			repoOwner: input.repoOwner,
+			repoName: input.repoName,
+			prNumber: input.prNumber,
+			postedCommentId: BigInt(input.commentId),
+		},
+		orderBy: { createdAt: "desc" },
+		select: { postedThreadStatus: true },
+	});
+	return review?.postedThreadStatus ?? null;
+}
+
+/**
  * Remember which GitHub comment a review was posted as.
  *
  * Scoped by projectId as well as id, like every other write here: the caller
@@ -917,9 +965,16 @@ export async function setPullRequestReviewPostedComment(input: {
 	id: string;
 	projectId: string;
 	commentId: number;
+	/** The Azure DevOps thread status it was posted with; omitted elsewhere. */
+	threadStatus?: PrReviewThreadStatus | null;
 }): Promise<void> {
 	await db.pullRequestReview.updateMany({
 		where: { id: input.id, projectId: input.projectId },
-		data: { postedCommentId: BigInt(input.commentId) },
+		data: {
+			postedCommentId: BigInt(input.commentId),
+			...(input.threadStatus !== undefined
+				? { postedThreadStatus: input.threadStatus }
+				: {}),
+		},
 	});
 }

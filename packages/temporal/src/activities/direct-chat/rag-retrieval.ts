@@ -26,7 +26,7 @@ import {
 } from "../advisor-result-store";
 import {
 	runWithTurnDispatch,
-	startTurnHeartbeat,
+	startToolHeartbeat,
 	type TurnScope,
 } from "../orchestrator/turn-dispatch";
 
@@ -324,7 +324,10 @@ export async function retrieveWorkspaceDocumentsActivity(
 	sources?: RagSource[];
 }> {
 	const turnScope = options?.turnScope;
-	const stopHeartbeat = startTurnHeartbeat(turnScope);
+	const stopHeartbeat = startToolHeartbeat(
+		"retrieveWorkspaceDocumentsActivity",
+		turnScope,
+	);
 	let readSucceeded = true;
 	try {
 		const result = await runWithTurnDispatch(turnScope, () =>

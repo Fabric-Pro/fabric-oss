@@ -40,18 +40,29 @@ import type { PMToolCapabilities } from "./tool-analyzer";
 export const PM_HIERARCHY_DESCRIPTION_MAX_CHARS = 500;
 
 function truncatePmItemDescription(item: PMWorkItemSummary): PMWorkItemSummary {
+	const description =
+		item.description &&
+		item.description.length > PM_HIERARCHY_DESCRIPTION_MAX_CHARS
+			? item.description.slice(0, PM_HIERARCHY_DESCRIPTION_MAX_CHARS)
+			: item.description;
+	const acceptanceCriteria =
+		item.acceptanceCriteria &&
+		item.acceptanceCriteria.length > PM_HIERARCHY_DESCRIPTION_MAX_CHARS
+			? item.acceptanceCriteria.slice(
+					0,
+					PM_HIERARCHY_DESCRIPTION_MAX_CHARS,
+				)
+			: item.acceptanceCriteria;
 	if (
-		!item.description ||
-		item.description.length <= PM_HIERARCHY_DESCRIPTION_MAX_CHARS
+		description === item.description &&
+		acceptanceCriteria === item.acceptanceCriteria
 	) {
 		return item;
 	}
 	return {
 		...item,
-		description: item.description.slice(
-			0,
-			PM_HIERARCHY_DESCRIPTION_MAX_CHARS,
-		),
+		description,
+		acceptanceCriteria,
 	};
 }
 
@@ -642,6 +653,11 @@ function parseListPage(
 			rec.description ??
 			rec.body ??
 			rec.content) as string | null | undefined;
+		const acceptanceCriteria =
+			typeof fields?.["Microsoft.VSTS.Common.AcceptanceCriteria"] ===
+			"string"
+				? (fields["Microsoft.VSTS.Common.AcceptanceCriteria"] as string)
+				: undefined;
 		const links = rec._links as { web?: { href?: string } } | undefined;
 		const url = (links?.web?.href ??
 			rec.url ??
@@ -654,6 +670,9 @@ function parseListPage(
 				id,
 				title: title ?? `Work Item ${id}`,
 				description: description ?? null,
+				...(acceptanceCriteria !== undefined
+					? { acceptanceCriteria }
+					: {}),
 				url: url ?? null,
 				raw: rec,
 			});
@@ -780,6 +799,14 @@ async function enrichAdoWorkItems(
 					item.title;
 				const description =
 					(fields?.["System.Description"] as string) ?? null;
+				const acceptanceCriteria =
+					typeof fields?.[
+						"Microsoft.VSTS.Common.AcceptanceCriteria"
+					] === "string"
+						? (fields[
+								"Microsoft.VSTS.Common.AcceptanceCriteria"
+							] as string)
+						: undefined;
 				const url =
 					links?.html?.href ??
 					links?.web?.href ??
@@ -805,6 +832,9 @@ async function enrichAdoWorkItems(
 					id: item.id,
 					title,
 					description,
+					...(acceptanceCriteria !== undefined
+						? { acceptanceCriteria }
+						: {}),
 					url,
 					raw: data,
 				});

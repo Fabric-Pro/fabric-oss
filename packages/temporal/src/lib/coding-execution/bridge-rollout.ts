@@ -7,7 +7,8 @@ export function isFabricAgentsBridgeEnabled(): boolean {
  * Fabric Loop coding runs (provider LOOP). Independent of the sessions
  * bridge. Checked when a run starts, a Loop server connects and an item is
  * submitted; never for reads and cancels, so runs already under way can
- * still be followed and stopped after it is turned off.
+ * still be followed and stopped after it is turned off, except on a server
+ * reached through the relay, whose relay closes with it.
  */
 export function isFabricLoopProviderEnabled(): boolean {
 	return process.env.FABRIC_LOOP_PROVIDER_ENABLED === "true";
