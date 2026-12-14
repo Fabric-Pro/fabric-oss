@@ -8,6 +8,8 @@ import {
 	ListChecksIcon,
 	MinusCircleIcon,
 } from "lucide-react";
+import type { ReactNode } from "react";
+import { toast } from "sonner";
 import {
 	type LoopCriterionStatus,
 	type LoopEvidenceView,
@@ -19,6 +21,11 @@ const STATUS: Record<
 	LoopCriterionStatus,
 	{ label: string; className: string; icon: typeof CheckCircleIcon }
 > = {
+	judged: {
+		label: "Judged by the reviewer",
+		className: "text-muted-foreground",
+		icon: MinusCircleIcon,
+	},
 	verified: {
 		label: "Verified",
 		className: "text-emerald-700 dark:text-emerald-400",
@@ -57,7 +64,9 @@ const FINDING_GROUPS: Array<{ state: LoopFindingState; title: string }> = [
 export function LoopEvidenceCard({
 	evidence,
 	providerMetadata,
+	renderAction,
 }: {
+	renderAction?: (finding: LoopEvidenceView["findings"][number]) => ReactNode;
 	evidence: unknown;
 	providerMetadata?: unknown;
 }) {
@@ -73,12 +82,18 @@ export function LoopEvidenceCard({
 			<header className="flex flex-wrap items-center gap-2">
 				<ListChecksIcon className="size-4 text-muted-foreground" />
 				<p className="font-medium">
-					{view.summary.verified} of {view.summary.total} criteria
-					verified
+					{view.summary.verified > 0 && view.judged > 0
+						? `${view.summary.verified} checked · ${view.judged} judged${view.summary.total > view.summary.verified + view.judged ? ` · ${view.summary.total - view.summary.verified - view.judged} unresolved` : ""}`
+						: view.judged > 0
+							? `${view.judged} of ${view.summary.total} criteria met by review`
+							: `${view.summary.verified} of ${view.summary.total} criteria verified`}
 				</p>
 				<Provenance view={view} />
 			</header>
 
+			{view.unlinked && (
+				<p>No linked commit is recorded for these results.</p>
+			)}
 			{view.criteria.length > 0 && (
 				<ul className="space-y-1.5">
 					{view.criteria.map((criterion) => {
@@ -86,6 +101,7 @@ export function LoopEvidenceCard({
 						const Icon = status.icon;
 						const reason =
 							criterion.status === "verified" ||
+							criterion.status === "judged" ||
 							criterion.status === "unmet"
 								? (criterion.why ?? criterion.how)
 								: criterion.how;
@@ -107,6 +123,31 @@ export function LoopEvidenceCard({
 											{status.label}
 										</span>
 									</p>
+									{criterion.checks.map((check, index) => (
+										<details
+											key={`${criterion.id}-${index}`}
+											className="text-xs"
+										>
+											<summary className="cursor-pointer break-words">
+												{check.ok === null
+													? "Check pending"
+													: check.ok
+														? "Check passed"
+														: "Check failed"}{" "}
+												· <code>{check.command}</code>
+											</summary>
+											<p className="text-muted-foreground">
+												Directory{" "}
+												<code>{check.cwd}</code> ·
+												Timeout {check.timeoutSeconds}s
+											</p>
+											{check.tail && (
+												<pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded bg-muted p-2">
+													{check.tail}
+												</pre>
+											)}
+										</details>
+									))}
 									{reason && (
 										<p className="text-xs text-muted-foreground">
 											{reason}
@@ -143,7 +184,14 @@ export function LoopEvidenceCard({
 					.map((finding) => {
 						// findings have no ids: keyed by what they say (and how
 						// often the same words came)
-						const base = `${finding.source}|${finding.where}|${finding.evidence.slice(0, 120)}`;
+						const base = JSON.stringify([
+							finding.head,
+							finding.source,
+							finding.kind,
+							finding.severity,
+							finding.where,
+							finding.evidence,
+						]);
 						const count = (seen.get(base) ?? 0) + 1;
 						seen.set(base, count);
 						return { finding, key: `${base}|${count}` };
@@ -181,6 +229,34 @@ export function LoopEvidenceCard({
 										</>
 									) : null}
 									: {finding.evidence}
+									{group.state !== "fixed" && (
+										<button
+											type="button"
+											className="ml-2 text-primary hover:underline"
+											onClick={async () => {
+												try {
+													await navigator.clipboard.writeText(
+														[
+															finding.where,
+															finding.evidence,
+														]
+															.filter(Boolean)
+															.join("\n"),
+													);
+													toast.success(
+														"Follow-up copied",
+													);
+												} catch {
+													toast.error(
+														"Could not copy. Select the finding text to copy it manually.",
+													);
+												}
+											}}
+										>
+											Copy follow-up
+										</button>
+									)}
+									{renderAction?.(finding)}
 								</li>
 							))}
 						</ul>
@@ -214,6 +290,14 @@ export function checkOutcome(check: LoopEvidenceView["checks"][number]): {
 	}
 	if (check.state === "skipped") {
 		return { label: "skipped", tone: "neutral" };
+	}
+	if (
+		check.name.toLowerCase() === "ci" &&
+		check.ok &&
+		check.state !== "success"
+	) {
+		// Older servers can report a passing gate without telling us if a job ran.
+		return { label: "result unavailable", tone: "neutral" };
 	}
 	if (check.ok) {
 		return { label: "passed", tone: "passed" };

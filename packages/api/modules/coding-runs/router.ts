@@ -10,6 +10,7 @@ import { decideLoopCheckpointProcedure } from "./procedures/decide-loop-checkpoi
 import { discardSpikeProcedure } from "./procedures/discard-spike";
 import { getCodingRunProcedure } from "./procedures/get-coding-run";
 import { listCodingRunsProcedure } from "./procedures/list-coding-runs";
+import { loopContextProcedure } from "./procedures/loop-context";
 import { pollLiveStatusProcedure } from "./procedures/poll-live-status";
 import { recoverCodingRunProcedure } from "./procedures/recover-coding-run";
 import {
@@ -25,6 +26,7 @@ import { sessionMessagesProcedure } from "./procedures/session-messages";
 import { startCodingRunProcedure } from "./procedures/start-coding-run";
 
 export const codingRunsRouter = {
+	loopContext: loopContextProcedure,
 	messages: sessionMessagesProcedure,
 	remoteServers: {
 		list: listRemoteServersProcedure,

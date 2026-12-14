@@ -143,6 +143,7 @@ export function StartImplementationSessionButton({
 	useEffect(() => {
 		setDelegationPrefs(loadProjectDelegationPreferences(projectId));
 	}, [projectId, isOpen]);
+	const [poolKey, setPoolKey] = useState("");
 	const [serverId, setServerId] = useState("");
 	const servers = useQuery({
 		queryKey: ["remoteAgentServers", projectId, organizationId],
@@ -165,7 +166,67 @@ export function StartImplementationSessionButton({
 	// deployment, where a server must be chosen.
 	const bridgeEnabled = servers.data?.bridgeEnabled !== false;
 	const loopServer = selectedServer?.kind === "FABRIC_LOOP";
+	const alternates = (servers.data?.servers ?? [])
+		.filter(
+			(s) =>
+				loopServer &&
+				!selectedServer?.dormant &&
+				!s.dormant &&
+				s.kind === "FABRIC_LOOP" &&
+				s.id !== selectedServerId &&
+				s.scope === selectedServer?.scope,
+		)
+		.slice(0, 7);
+	const selectionKey = JSON.stringify([
+		projectId,
+		selectedServerId,
+		selectedServer?.scope,
+		...alternates.map((s) => s.id),
+	]);
 
+	const [previewKey, setPreviewKey] = useState("");
+	const [selection, setSelection] = useState<{
+		key: string;
+		digest: string;
+		refs: string[];
+	} | null>(null);
+	const contextKey = JSON.stringify([
+		organizationId,
+		projectId,
+		story.id,
+		selectedServerId,
+		selectedServer?.scope,
+		selectedServer?.url,
+	]);
+	const preview = useQuery({
+		queryKey: ["loopContext", contextKey],
+		queryFn: () =>
+			orpcClient.codingRuns.loopContext({
+				projectId,
+				storyId: story.id,
+				organizationId: organizationId ?? "",
+			}),
+		enabled:
+			!!organizationId &&
+			isOpen &&
+			loopServer &&
+			previewKey === contextKey,
+		gcTime: 0,
+		retry: false,
+		refetchOnWindowFocus: false,
+	});
+	useEffect(() => {
+		if (!isOpen) {
+			setSelection(null);
+			setPreviewKey("");
+		}
+	}, [isOpen]);
+	const chosen = selection?.key === contextKey ? selection : null;
+	const selectionChanged =
+		!!chosen?.refs.length && chosen.digest !== preview.data?.digest;
+	const selectionBlocked =
+		!!chosen?.refs.length &&
+		(preview.isFetching || preview.isError || selectionChanged);
 	const invalidateStoryQueries = async () => {
 		await Promise.all([
 			queryClient.invalidateQueries({
@@ -227,6 +288,14 @@ export function StartImplementationSessionButton({
 					"Connect a project or task repository before starting a direct implementation session.",
 				);
 			}
+			if (
+				chosen?.refs.length &&
+				(selectionBlocked ||
+					options?.serverId !== selectedServerId ||
+					!loopServer)
+			) {
+				throw new Error("Refresh and confirm your project references.");
+			}
 			await onBeforeStart?.();
 			return await orpcClient.codingRuns.start({
 				projectId,
@@ -239,6 +308,24 @@ export function StartImplementationSessionButton({
 				...(options?.serverId && loopServer
 					? {
 							serverId: options.serverId,
+							...(!chosen?.refs.length &&
+							poolKey === selectionKey &&
+							alternates.length &&
+							options.serverId === selectedServerId
+								? {
+										loopAlternates: alternates.map(
+											(s) => s.id,
+										),
+									}
+								: {}),
+							...(chosen?.refs.length
+								? {
+										loopContext: {
+											digest: chosen.digest,
+											refs: chosen.refs,
+										},
+									}
+								: {}),
 							approvePlan: options.approvePlan ?? true,
 						}
 					: bridgeEnabled
@@ -266,6 +353,12 @@ export function StartImplementationSessionButton({
 			onStarted?.(result.codingRunId);
 		},
 		onError: (error) => {
+			if (
+				chosen?.refs.length &&
+				error.message.includes("Project context has changed")
+			) {
+				void preview.refetch();
+			}
 			toast.error("Failed to start implementation session", {
 				description: error.message,
 			});
@@ -312,7 +405,7 @@ export function StartImplementationSessionButton({
 				initialFallbackPolicy={delegationPrefs.fallbackPolicy}
 				bridgeEnabled={bridgeEnabled}
 				loopOnly={!bridgeEnabled && servers.data?.loopEnabled === true}
-				readinessBlocked={readinessBlocked}
+				readinessBlocked={readinessBlocked || selectionBlocked}
 				readinessReason={readinessReason}
 				selectedServerUrl={selectedServer?.url}
 				serverId={selectedServerId}
@@ -340,23 +433,225 @@ export function StartImplementationSessionButton({
 						</div>
 					) : servers.data?.enabled ? (
 						(repo: string | null) => (
-							<RemoteAgentServerPicker
-								projectId={projectId}
-								organizationId={organizationId}
-								servers={servers.data.servers}
-								canShare={servers.data.canShare}
-								hasDefaultServer={servers.data.hasDefaultServer}
-								bridgeEnabled={servers.data.bridgeEnabled}
-								loopEnabled={servers.data.loopEnabled}
-								repo={repo}
-								checkOnShow={isOpen}
-								value={selectedServerId ?? ""}
-								onChange={setServerId}
-							/>
+							<>
+								<RemoteAgentServerPicker
+									projectId={projectId}
+									organizationId={organizationId}
+									servers={servers.data.servers}
+									canShare={servers.data.canShare}
+									hasDefaultServer={
+										servers.data.hasDefaultServer
+									}
+									bridgeEnabled={servers.data.bridgeEnabled}
+									loopEnabled={servers.data.loopEnabled}
+									repo={repo}
+									checkOnShow={isOpen}
+									value={selectedServerId ?? ""}
+									onChange={(id) => {
+										setPoolKey("");
+										setSelection(null);
+										setPreviewKey("");
+										setServerId(id);
+									}}
+								/>
+								{loopServer && organizationId && (
+									<div className="space-y-2 text-sm">
+										<Button
+											type="button"
+											size="sm"
+											variant="outline"
+											disabled={preview.isFetching}
+											onClick={() => {
+												if (previewKey === contextKey) {
+													void preview.refetch();
+												} else {
+													setPreviewKey(contextKey);
+												}
+											}}
+										>
+											{preview.isFetching
+												? "Loading project references…"
+												: previewKey === contextKey
+													? "Refresh project references"
+													: "Preview project references"}
+										</Button>
+										{previewKey === contextKey && (
+											<>
+												{preview.isError && (
+													<p role="alert">
+														Could not load project
+														references. Refresh to
+														try again.
+													</p>
+												)}
+												{chosen?.refs.length &&
+												(selectionChanged ||
+													preview.isError) ? (
+													<div className="space-y-2 rounded-md border p-3">
+														<p role="alert">
+															{preview.isError
+																? "Could not verify"
+																: "Project references changed. Review"}{" "}
+															{chosen.refs.join(
+																", ",
+															)}
+															. Clear the previous
+															selection and choose
+															again before
+															sending.
+														</p>
+														<Button
+															type="button"
+															variant="outline"
+															size="sm"
+															onClick={() =>
+																setSelection(
+																	null,
+																)
+															}
+														>
+															Clear previous
+															selection
+														</Button>
+													</div>
+												) : null}
+												{preview.data &&
+													!preview.isError && (
+														<ReferencePicker
+															runner={
+																selectedServer?.name ??
+																"the selected server"
+															}
+															preview={
+																preview.data
+															}
+															refs={
+																selectionChanged
+																	? []
+																	: (chosen?.refs ??
+																		[])
+															}
+															disabled={
+																preview.isFetching ||
+																selectionChanged ||
+																startMutation.isPending
+															}
+															onSelect={(
+																refs,
+															) => {
+																setPoolKey("");
+																setSelection({
+																	key: contextKey,
+																	digest: preview
+																		.data
+																		.digest,
+																	refs,
+																});
+															}}
+														/>
+													)}
+											</>
+										)}
+									</div>
+								)}
+								{alternates.length > 0 && (
+									<label className="flex items-start gap-2 text-sm">
+										<input
+											type="checkbox"
+											disabled={!!chosen?.refs.length}
+											checked={
+												poolKey === selectionKey &&
+												!chosen?.refs.length
+											}
+											onChange={(ev) =>
+												setPoolKey(
+													ev.target.checked
+														? selectionKey
+														: "",
+												)
+											}
+										/>{" "}
+										Choose the ready server with the most
+										capacity from{" "}
+										{[
+											selectedServer?.name,
+											...alternates.map((s) => s.name),
+										].join(", ")}
+										.
+									</label>
+								)}
+							</>
 						)
 					) : undefined
 				}
 			/>
 		</>
+	);
+}
+
+function ReferencePicker({
+	runner,
+	preview,
+	refs,
+	disabled,
+	onSelect,
+}: {
+	runner: string;
+	preview: Awaited<ReturnType<typeof orpcClient.codingRuns.loopContext>>;
+	refs: string[];
+	disabled: boolean;
+	onSelect: (refs: string[]) => void;
+}) {
+	return (
+		<fieldset
+			className="max-h-64 space-y-2 overflow-y-auto"
+			disabled={disabled}
+		>
+			<legend>
+				Send selected references to {runner} ({refs.length}/8)
+			</legend>
+			<p className="text-muted-foreground">
+				{preview.sources.length - refs.length} unselected. Only checked
+				excerpts go with this task. Meeting transcripts and recordings
+				stay in Fabric.
+			</p>
+			{!preview.sources.length && (
+				<p>No stack or eligible decisions found.</p>
+			)}
+			{preview.sources.map((source) => {
+				const checked = refs.includes(source.ref);
+				return (
+					<label
+						key={source.ref}
+						className="flex items-start gap-2 rounded-md border p-2"
+					>
+						<input
+							type="checkbox"
+							checked={checked}
+							disabled={!checked && refs.length >= 8}
+							onChange={() =>
+								onSelect(
+									checked
+										? refs.filter((id) => id !== source.ref)
+										: [...refs, source.ref],
+								)
+							}
+						/>
+						<span className="min-w-0 whitespace-pre-wrap break-words">
+							<strong>
+								{source.ref} ·{" "}
+								{source.kind === "stack"
+									? "Technology stack"
+									: source.kind === "meeting-decision"
+										? "Meeting decision"
+										: "Architecture decision"}
+							</strong>
+							<br />
+							{source.text}
+						</span>
+					</label>
+				);
+			})}
+		</fieldset>
 	);
 }

@@ -438,6 +438,7 @@ function decide(
 		decidedById: REVIEWER,
 		decisions,
 		briefMaxLength: BRIEF_MAX,
+		citesWithheldEvidence: async (_tx, lists) => lists.map(() => false),
 		...extra,
 	});
 }
@@ -1165,6 +1166,163 @@ describe.skipIf(!hasReachableDatabaseUrl())(
 			).toBe(redis.revision);
 		});
 
+		it("refuses to apply or remove a recommendation citing evidence the decider may not open, and lets them reject it or keep the flag (Fizzy #2188)", async () => {
+			const projectId = await makeProject({
+				techStack: ["React", "Postgres"],
+			});
+			const react = await itemFor(projectId, "techStack", "React");
+			const postgres = await itemFor(projectId, "techStack", "Postgres");
+			const hidden = contextEvidence("ctx-hidden");
+			const [addHidden, flagHidden, flagKept, rejectHidden] =
+				await produce(projectId, [
+					addition("techStack", "Redis", { evidence: hidden }),
+					staleFlag(postgres, "Postgres 17", hidden),
+					staleFlag(react, undefined, hidden),
+					addition("techStack", "Kafka", { evidence: hidden }),
+				]);
+			const asked: string[][] = [];
+
+			const result = ok(
+				await decide(
+					projectId,
+					[
+						{
+							recommendationId: addHidden as string,
+							decision: "ACCEPT",
+						},
+						{
+							recommendationId: flagHidden as string,
+							decision: "REMOVE",
+						},
+						{
+							recommendationId: flagKept as string,
+							decision: "KEEP",
+						},
+						{
+							recommendationId: rejectHidden as string,
+							decision: "REJECT",
+						},
+					],
+					{
+						citesWithheldEvidence: async (_tx, lists) => {
+							asked.push(
+								...lists.map((list) =>
+									list.map((ref) => ref.sourceId),
+								),
+							);
+							return lists.map((list) =>
+								list.some(
+									(ref) => ref.sourceId === "ctx-hidden",
+								),
+							);
+						},
+					},
+				),
+			);
+
+			expect(result.results).toEqual([
+				{
+					recommendationId: addHidden,
+					outcome: "INVALID",
+					reason: "evidence_restricted",
+				},
+				{
+					recommendationId: flagHidden,
+					outcome: "INVALID",
+					reason: "evidence_restricted",
+				},
+				{
+					recommendationId: flagKept,
+					outcome: "KEPT",
+					section: "techStack",
+				},
+				{
+					recommendationId: rejectHidden,
+					outcome: "REJECTED",
+					section: "techStack",
+				},
+			]);
+			// Asked once, about the stored evidence of each pending row.
+			expect(asked).toHaveLength(4);
+			expect(asked.every((ids) => ids.includes("ctx-hidden"))).toBe(true);
+			// Nothing applied or removed: the column and the items stand.
+			expect((await columnsOf(projectId)).techStack).toEqual([
+				"React",
+				"Postgres",
+			]);
+			expect(await recommendationOf(addHidden as string)).toMatchObject({
+				status: "PENDING",
+			});
+			expect(await recommendationOf(flagHidden as string)).toMatchObject({
+				status: "PENDING",
+			});
+			expect(result.columnsWritten).toEqual([]);
+		});
+
+		it("asks the withholding rule under the project lock, through the locked transaction (Fizzy #2188)", async () => {
+			const projectId = await makeProject({ techStack: ["React"] });
+			const [addRedis] = await produce(projectId, [
+				addition("techStack", "Redis", {
+					evidence: contextEvidence("ctx-hidden"),
+				}),
+			]);
+			const request = [
+				{
+					recommendationId: addRedis as string,
+					decision: "ACCEPT" as const,
+				},
+			];
+			let competing: unknown;
+
+			const result = ok(
+				await decide(projectId, request, {
+					citesWithheldEvidence: async (tx, lists) => {
+						// Another decide waits on the lock this call holds.
+						competing = await decideOverviewRecommendations(
+							{
+								projectId,
+								decidedById: REVIEWER,
+								decisions: request,
+								citesWithheldEvidence: async (_tx, inner) =>
+									inner.map(() => false),
+								briefMaxLength: BRIEF_MAX,
+							},
+							{ lockTimeoutMs: 200 },
+						);
+						// Parallel reads through the locked transaction, as the
+						// API's resolver does, see the row as it is now.
+						const [rows] = await Promise.all([
+							tx.projectOverviewRecommendation.findMany({
+								where: { id: addRedis as string },
+								select: { evidence: true },
+							}),
+							tx.project.findFirst({
+								where: { id: projectId },
+								select: { id: true },
+							}),
+						]);
+						expect(rows).toHaveLength(1);
+						return lists.map((evidence) =>
+							evidence.some(
+								(reference) =>
+									reference.sourceId === "ctx-hidden",
+							),
+						);
+					},
+				}),
+			);
+
+			expect(competing).toEqual({ status: "busy" });
+			expect(result.results).toEqual([
+				{
+					recommendationId: addRedis,
+					outcome: "INVALID",
+					reason: "evidence_restricted",
+				},
+			]);
+			expect((await columnsOf(projectId)).techStack).toEqual(["React"]);
+		});
+
 		it("accepting a To Be addition writes the item with its provenance and the legacy column (Fizzy #2188)", async () => {
 			const projectId = await makeProject({ goals: "Ship the pilot" });
 			const [added] = await produce(projectId, [
@@ -1624,6 +1782,8 @@ describe.skipIf(!hasReachableDatabaseUrl())(
 						projectId,
 						decidedById: REVIEWER,
 						decisions: request,
+						citesWithheldEvidence: async (_tx, lists) =>
+							lists.map(() => false),
 						briefMaxLength: BRIEF_MAX,
 					},
 					{ lockTimeoutMs: 200 },

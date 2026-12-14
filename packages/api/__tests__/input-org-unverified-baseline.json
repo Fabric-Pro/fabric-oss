@@ -68,7 +68,6 @@
 	"packages/api/modules/projects/procedures/acknowledge-decision-precheck.ts",
 	"packages/api/modules/projects/procedures/architecture-decisions/comments.ts",
 	"packages/api/modules/projects/procedures/architecture-decisions/crud.ts",
-	"packages/api/modules/projects/procedures/architecture-decisions/meeting-decisions.ts",
 	"packages/api/modules/projects/procedures/architecture-decisions/overrides.ts",
 	"packages/api/modules/projects/procedures/architecture-decisions/versions.ts",
 	"packages/api/modules/projects/procedures/backlog/apply-changes.ts",

@@ -5,6 +5,11 @@
  */
 
 export interface LoopRunView {
+	legacyLoopPlan?: boolean;
+	organizationId?: string | null;
+	projectId?: string;
+	storyId?: string;
+	providerSessionId?: string | null;
 	id: string;
 	status: string;
 	providerMetadata?: unknown;
@@ -15,6 +20,7 @@ export interface LoopRunView {
 const LOOP_DECISION_TTL_MS = 15 * 60_000;
 
 export interface LoopSnapshotView {
+	usedFallback?: boolean;
 	state: string | null;
 	unmet: string[];
 	/** The item's criteria (the whole plan's, when it has no parts). */
@@ -49,6 +55,42 @@ function strings(value: unknown): string[] {
 		: [];
 }
 
+/** The entire plan is shown at approval, including checks for later parts. */
+export function loopCriteriaOf(metadata: unknown) {
+	const raw = record(record(metadata)?.loop)?.criteria;
+	if (!Array.isArray(raw)) {
+		return [];
+	}
+	return raw.flatMap((value) => {
+		const criterion = record(value);
+		if (
+			!criterion ||
+			typeof criterion.id !== "string" ||
+			typeof criterion.text !== "string"
+		) {
+			return [];
+		}
+		const checks = (
+			Array.isArray(criterion.checks) ? criterion.checks : []
+		).flatMap((value) => {
+			const c = record(value);
+			return c &&
+				typeof c.command === "string" &&
+				typeof c.cwd === "string" &&
+				typeof c.timeoutSeconds === "number"
+				? [
+						{
+							command: c.command,
+							cwd: c.cwd,
+							timeoutSeconds: c.timeoutSeconds,
+						},
+					]
+				: [];
+		});
+		return [{ id: criterion.id, text: criterion.text, checks }];
+	});
+}
+
 export function loopSnapshotOf(metadata: unknown): LoopSnapshotView | null {
 	const loop = record(record(metadata)?.loop);
 	if (!loop) {
@@ -56,6 +98,9 @@ export function loopSnapshotOf(metadata: unknown): LoopSnapshotView | null {
 	}
 	const checkpoint = record(loop.checkpoint);
 	return {
+		...(record(loop.recovery)?.fallback === true
+			? { usedFallback: true }
+			: {}),
 		state: typeof loop.state === "string" ? loop.state : null,
 		unmet: strings(loop.unmet),
 		criteria: Array.isArray(loop.criteria)
@@ -158,15 +203,29 @@ export function answerIdFor(
 	return previous && previous.key === key ? previous : { id: newId(), key };
 }
 
-export type LoopCriterionStatus = "verified" | "unmet" | "claimed" | "pending";
+export type LoopCriterionStatus =
+	| "judged"
+	| "verified"
+	| "unmet"
+	| "claimed"
+	| "pending";
 export type LoopFindingState = "open" | "fixed" | "advisory";
 
 export interface LoopEvidenceView {
+	unlinked: boolean;
+	judged: number;
 	summary: { verified: number; total: number };
 	criteria: Array<{
 		id: string;
 		text: string | null;
 		status: LoopCriterionStatus;
+		checks: Array<{
+			command: string;
+			cwd: string;
+			timeoutSeconds: number;
+			ok: boolean | null;
+			tail: string | null;
+		}>;
 		how: string | null;
 		why: string | null;
 	}>;
@@ -180,6 +239,7 @@ export interface LoopEvidenceView {
 		state: string | null;
 	}>;
 	findings: Array<{
+		head?: string;
 		source: "reviewer" | "red_team";
 		severity: string;
 		kind: string;
@@ -193,6 +253,7 @@ export interface LoopEvidenceView {
 
 const CRITERION_STATUSES = new Set<string>([
 	"verified",
+	"judged",
 	"unmet",
 	"claimed",
 	"pending",
@@ -223,6 +284,7 @@ export function loopEvidenceOf(
 	) {
 		return null;
 	}
+	const planned = new Map(loopCriteriaOf(metadata).map((c) => [c.id, c]));
 	const texts = new Map<string, string>();
 	const loop = record(record(metadata)?.loop);
 	if (Array.isArray(loop?.criteria)) {
@@ -241,23 +303,56 @@ export function loopEvidenceOf(
 			const item = record(entry);
 			return item ? [item] : [];
 		});
-	return {
-		summary: { verified: summary.verified, total: summary.total },
-		criteria: list(value.criteria).flatMap((entry) =>
-			typeof entry.id === "string" &&
-			typeof entry.status === "string" &&
-			CRITERION_STATUSES.has(entry.status)
+	// Do not attach a previous build's output to a newer plan or commit.
+	if (loop?.head && value.head && value.head !== loop.head) {
+		return null;
+	}
+	const criteria: LoopEvidenceView["criteria"] = list(value.criteria).flatMap(
+		(entry) => {
+			const results = Array.isArray(entry.checks) ? entry.checks : [];
+			const checks = (planned.get(String(entry.id))?.checks ?? []).map(
+				(check, index) => {
+					const result = record(results[index]);
+					return {
+						...check,
+						ok: typeof result?.ok === "boolean" ? result.ok : null,
+						tail: text(result?.tail),
+					};
+				},
+			);
+			const status =
+				entry.status === "verified" &&
+				(!checks.length ||
+					results.length !== checks.length ||
+					checks.some((c) => !c.ok))
+					? checks.length
+						? "pending"
+						: "judged"
+					: entry.status;
+			return typeof entry.id === "string" &&
+				typeof entry.status === "string" &&
+				CRITERION_STATUSES.has(entry.status)
 				? [
 						{
 							id: entry.id,
 							text: texts.get(entry.id) ?? null,
-							status: entry.status as LoopCriterionStatus,
+							status: status as LoopCriterionStatus,
+							checks,
 							how: text(entry.how),
 							why: text(entry.why),
 						},
 					]
-				: [],
-		),
+				: [];
+		},
+	);
+	return {
+		unlinked: loop?.head === null || value.head === null,
+		judged: criteria.filter((c) => c.status === "judged").length,
+		summary: {
+			verified: criteria.filter((c) => c.status === "verified").length,
+			total: summary.total,
+		},
+		criteria,
 		requirements: list(value.requirements).flatMap((entry) =>
 			typeof entry.id === "string" && typeof entry.met === "boolean"
 				? [{ id: entry.id, met: entry.met, why: text(entry.why) }]
@@ -285,6 +380,9 @@ export function loopEvidenceOf(
 				? [
 						{
 							source: entry.source,
+							...(typeof entry.head === "string"
+								? { head: entry.head }
+								: {}),
 							severity: text(entry.severity) ?? "medium",
 							kind: text(entry.kind) ?? "other",
 							where: text(entry.where) ?? "",

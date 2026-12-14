@@ -21,6 +21,8 @@ export interface LoopServerTargetInput {
 export type LoopReadinessAnswer =
 	| {
 			available: true;
+			supportsContext?: boolean;
+			capacity?: { available: number; limit: number };
 			ready: boolean;
 			checks: Array<{
 				id: string;
@@ -82,9 +84,25 @@ export async function readLoopReadiness(
 ): Promise<LoopReadinessAnswer> {
 	const { LoopClient } = await import("@repo/temporal/coding-execution");
 	const client = await LoopClient.forTarget(target, { requireActive: true });
+	// Keep the server's own detailed diagnostics for repository setup.
+	const status = await client.status();
+	if (status.capabilities.criterionChecks !== 1) {
+		throw new ORPCError("PRECONDITION_FAILED", {
+			message:
+				"Update Fabric Agents before delegating. This Loop server cannot run acceptance checks.",
+		});
+	}
 	const answer = await client.readiness(repo ?? undefined);
 	return answer
-		? { available: true, ready: answer.ready, checks: answer.checks }
+		? {
+				available: true,
+				ready: answer.ready,
+				...(status.capabilities.contextSnapshot === 1
+					? { supportsContext: true }
+					: {}),
+				checks: answer.checks,
+				...(answer.capacity ? { capacity: answer.capacity } : {}),
+			}
 		: { available: false };
 }
 
@@ -162,4 +180,78 @@ export function checksFor(
 		const subject = at === -1 ? "" : check.id.slice(at + 1);
 		return !subject.includes("/") || subject.toLowerCase() === own;
 	});
+}
+
+/** A pool is opt-in. Compare only complete, ready answers for the exact repository. */
+export async function chooseLoopServer(
+	targets: LoopServerTargetInput[],
+	repo: string,
+	read: typeof readLoopReadiness = readLoopReadiness,
+) {
+	const errors = new Map<string, unknown>();
+	const scores = await Promise.all(
+		targets.map(async (target) => {
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			try {
+				const answer = await Promise.race([
+					read(target, repo),
+					new Promise<never>((_, reject) => {
+						timer = setTimeout(
+							() => reject(new Error("Loop server timed out")),
+							5000,
+						);
+					}),
+				]);
+				if (
+					!answer.available ||
+					(!answer.ready &&
+						!answer.checks.some((c) => c.status === "error")) ||
+					!answer.capacity?.available ||
+					blockingLoopChecks(answer.checks, repo).length
+				) {
+					return 0;
+				}
+				for (const id of [
+					`approved:${repo.toLowerCase()}`,
+					"enabled",
+					"agents:planner",
+					"agents:builder",
+					"agents:reviewer",
+				]) {
+					const check = answer.checks.find(
+						(c) => c.id.toLowerCase() === id,
+					);
+					if (
+						!check ||
+						!(
+							check.status === "ok" ||
+							(id.startsWith("agents:") &&
+								check.code === "fallback-only" &&
+								check.status === "warning")
+						)
+					) {
+						return 0;
+					}
+				}
+				return answer.capacity.available;
+			} catch (error) {
+				errors.set(target.connectionId, error);
+				return 0;
+			} finally {
+				clearTimeout(timer);
+			}
+		}),
+	);
+	const best = Math.max(...scores);
+	if (targets.length && errors.size === targets.length) {
+		throw loopReadinessError(errors.values().next().value, repo);
+	}
+	const winner = targets[scores.indexOf(best)];
+	if (!(best > 0) || !winner) {
+		throw new ORPCError("PRECONDITION_FAILED", {
+			message:
+				"No selected Loop server has capacity and all required roles for this repository. Check readiness or retry later.",
+		});
+	}
+	return winner;
 }

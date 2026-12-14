@@ -94,6 +94,7 @@ export interface AuditRequestContext {
 		id: string;
 		email: string;
 		name?: string | null;
+		twoFactorEnabled?: boolean | null;
 	} | null;
 	session?: {
 		id: string;

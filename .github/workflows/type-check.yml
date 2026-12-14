@@ -111,6 +111,12 @@ on:
     branches: [master, staging]
   push:
     branches: [master, staging]
+    # Documentation-only pushes need no cache refresh. Keep required PR
+    # checks unfiltered, including when a change mixes docs and code.
+    paths-ignore:
+      - 'docs/**'
+      - '*.md'
+      - '.changeset/*.md'
   workflow_dispatch:
 
 permissions:

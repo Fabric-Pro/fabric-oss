@@ -109,6 +109,7 @@ export const retryGenerationProcedure = protectedProcedure
 			plan.projectId,
 			userId,
 			Permissions.AGENT_UPDATE,
+			{ user: context.user, session: context.session },
 		);
 		// From here on the AUTHORIZED project's organization, not the one
 		// resolved from the input before the project was known. A row stamped

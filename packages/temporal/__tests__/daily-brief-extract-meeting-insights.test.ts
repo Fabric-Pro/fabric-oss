@@ -24,6 +24,7 @@ vi.mock("@repo/ai", () => ({
 	logModelUsageAsync: vi.fn(),
 }));
 vi.mock("@repo/database", () => ({
+	remapMeetingDecisionDismissals: vi.fn(),
 	setAiUsageRecorder: vi.fn(),
 	// Problem Log drafts (Fizzy #2277); never throws in production.
 	draftProblemsFromContext: vi.fn().mockResolvedValue(0),

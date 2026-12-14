@@ -22,6 +22,10 @@ import { logger } from "@repo/logs";
 import type { OrgRole } from "@repo/permissions";
 import { DELETED_ORGANIZATION_ERROR_CODE } from "../../lib/deleted-organization";
 import { MISSING_ORGANIZATION_CONTEXT_ERROR_CODE } from "../../lib/missing-organization-context";
+import {
+	enforceOrganizationTwoFactor,
+	isOrgMfaExemptPath,
+} from "../../lib/org-mfa-gate";
 import { checkRateLimitSync } from "../../lib/rate-limit";
 
 /**
@@ -32,11 +36,13 @@ type AuthenticatedContext = {
 		id: string;
 		userId: string;
 		activeOrganizationId?: string | null;
+		impersonatedBy?: string | null;
 	};
 	user: {
 		id: string;
 		email: string;
 		name: string;
+		twoFactorEnabled?: boolean | null;
 	};
 };
 
@@ -180,6 +186,13 @@ export const tenantContextMiddleware = os
 		// Selected through the membership lookup above rather than as a second
 		// query — the third question this one lookup already answers.
 		let organizationIsDeleted = false;
+		// Whether the session organization requires two-factor authentication
+		// (SOC 2 CC6.1). The fourth question the same lookup answers, folded
+		// in for the same reason deletedAt is: a second query here would
+		// double the membership cost of every org-scoped request. A DB error
+		// on this lookup propagates exactly as before — this gate does not
+		// reuse the layout's fail-open flag reader.
+		let organizationRequiresTwoFactor = false;
 		if (namedOrganizationId) {
 			const membership = await db.member.findUnique({
 				where: {
@@ -190,13 +203,17 @@ export const tenantContextMiddleware = os
 				},
 				select: {
 					role: true,
-					organization: { select: { deletedAt: true } },
+					organization: {
+						select: { deletedAt: true, requireTwoFactor: true },
+					},
 				},
 			});
 			hasMembership = membership !== null;
 			activeOrganizationRole = (membership?.role ??
 				null) as OrgRole | null;
 			organizationIsDeleted = membership?.organization?.deletedAt != null;
+			organizationRequiresTwoFactor =
+				membership?.organization?.requireTwoFactor ?? false;
 		}
 
 		// A WORKSPACE POINTER IS NOT A MEMBERSHIP. Resolution and session
@@ -250,6 +267,29 @@ export const tenantContextMiddleware = os
 			throw new ORPCError("FORBIDDEN", {
 				message: "This organization has been deleted",
 				data: { errorCode: DELETED_ORGANIZATION_ERROR_CODE },
+			});
+		}
+
+		// ORG-WIDE MFA AT THE API LAYER (SOC 2 CC6.1, audit AUTH-1). The web
+		// layout redirect does not bind a direct session oRPC call; this
+		// middleware is where such a call resolves its session organization,
+		// so the requirement is evaluated here against THAT organization.
+		// Only a held membership reaches this point — a caller who left was
+		// refused above and a workspace-less session has no org flag to
+		// evaluate — which also makes the caller a member rather than a
+		// project guest for this arm. Exempt by exact path: the MFA setting's
+		// own get/update, so the requirement can always be read and turned
+		// off. Observe-first rollout, mode and residuals:
+		// `../../lib/org-mfa-gate.ts`.
+		if (namedOrganizationId && !isOrgMfaExemptPath(path)) {
+			enforceOrganizationTwoFactor({
+				userId,
+				organizationId: namedOrganizationId,
+				path,
+				isGuest: false,
+				impersonated: Boolean(context.session.impersonatedBy),
+				userHasTwoFactor: context.user.twoFactorEnabled === true,
+				orgRequiresTwoFactor: organizationRequiresTwoFactor,
 			});
 		}
 

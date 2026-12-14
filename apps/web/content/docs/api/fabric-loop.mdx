@@ -20,7 +20,43 @@ of the same protocol is documented at
 | `POST /api/loop/events/{connectionId}` | The server, when an item changes | The connection's notification secret |
 | `POST /api/loop/relay/{connectionId}` | A server with no public address | The connection's notification secret |
 
-All three answer `404` while the deployment's Fabric Loop flag is off.
+While the deployment's Fabric Loop flag is off, pairing and notifications answer `404`. The relay returns `503` so connected servers can retry.
+
+## Sharing a runner with other systems
+
+Issue trackers and services can [submit tasks directly to Fabric Agents](https://agents.fabric.pro/docs/go-further/fabric-loop-protocol#delegate-from-any-task-tracker).
+Give each integration a separate repository-scoped token and its own `external.system` name.
+Reserve `fabric` for portal runs. The portal notification endpoint accepts well-formed signed hints
+from a shared runner and ignores other senders' work. A hint for Fabric must match
+the run, project, item and pinned connection. When supplied, the story ID must match
+too. The workflow reads the current item from the runner before updating the portal.
+
+On a shared runner, [pair each portal connection](#pairing) and leave the runner’s global
+`notify.json` fallback unset. Older runners can direct other clients’ hints to that
+address. Updated runners pause address-only delivery. For a dedicated runner,
+confirm the active sender with `fabric-cli api-token list`. Add its `tokenId`
+(ID only) and `workspaceId` alongside `url` after upgrading. Use polling
+for clients without their own notification destination. A source name identifies the
+sender’s work. The connection and token determine its access.
+
+When a manual binding changes on an updated runner, the latest pending hint
+for each item waits for the original active sender and workspace. Restoring
+that binding resumes delivery. An expired or revoked token cannot receive
+updates. The portal continues polling while notifications are paused.
+
+## Sending project references
+
+Use **Preview project references** on a story to select the technology stack,
+pinned accepted decisions and accepted decisions from the story’s source meeting.
+The preview requires permission to run agents. Decisions also require read access.
+The portal sends the selected excerpts to one named server. It keeps recordings
+and transcripts in the portal. Treat excerpts as visible to the runner and its
+model providers. Generated plans, checks and PRs may refer to this material.
+
+The optional `contextSnapshot: 1` capability is checked before creating the run
+and again before submission. The portal checks access and the selected versions
+on dispatch. Refresh and select again if a source changed. Automatic routing is
+available for tasks without project references.
 
 ## Turning it on
 
@@ -35,6 +71,20 @@ Apply the database migrations `20261208120000_fabric_loop_provider`,
 `20261208120001_fabric_loop_provider_indexes`, `20261210180000_fabric_loop_pairing`,
 `20261211090000_fabric_loop_relay` and `20261212090000_fabric_loop_evidence`, then the row level security policies
 (`packages/database/scripts/apply-rls-direct.ts`), before you turn the flag on.
+
+### Upgrading existing deployments
+
+This update adds no portal migration. Have the upgraded server release available
+and pause new starts during the cutover. Deploy the portal with matching Temporal
+workflow and activity workers together. They must agree on the `deliveryPending`
+result for late evidence. Upgrade Fabric Agents immediately afterwards.
+
+Pairing, **Check** and new submissions require `criterionChecks: 1` in status.
+While an old server is still running, new work on it is refused. Existing submitted
+items remain pinned to that connection and retain their original evidence contract.
+After upgrading, check readiness for the task repository and verify a test run before resuming submissions. If an older deployment
+answered `404` while the feature was disabled and the relay stopped polling,
+restart the agent server or pair it again.
 
 ## Signatures
 
@@ -70,7 +120,7 @@ or one it can't (`--relay`):
   "code": "ABCD-2345",
   "server": {
     "relay": true,
-    "status": { "capabilities": { "api": 1, "gates": ["plan"], "cancel": true, "github": "app" } },
+    "status": { "capabilities": { "api": 1, "criterionChecks": 1, "gates": ["plan"], "cancel": true, "github": "app" } },
     "token": "fab_abcdefghijkl_…"
   }
 }
@@ -88,7 +138,7 @@ or one it can't (`--relay`):
 Fabric spends the code first, then connects the server as the person who made it, provided they
 may still run agents on the project (and, for a server the whole organization uses, are still an
 organization administrator). The server is refused unless its capabilities are `api` 1, the
-`plan` gate, `cancel`, and `github: "app"`.
+`plan` gate, `cancel`, `criterionChecks: 1` and `github: "app"` in production.
 
 `201` (`Cache-Control: no-store`):
 
@@ -108,7 +158,7 @@ the message to the person who ran the command:
 | `400` | A body that can't be read or has the wrong shape, a server address that isn't allowed, a status Fabric doesn't understand |
 | `403` | The code's maker can no longer connect a server to the project |
 | `404` | The code is unknown, used or expired (one answer for all three), or the Loop is off |
-| `409` | The server's Loop can't be used (no plan gate, no cancel, no GitHub App) |
+| `409` | The server's Loop can't be used (missing acceptance checks, plan gate, cancellation or GitHub App) |
 | `413` | A body over 16 KiB |
 | `429` | Too many attempts: 5 a minute per client address, 60 a minute for the deployment |
 | `502` | Fabric couldn't reach the server at its address |
@@ -122,9 +172,28 @@ Fabric reads the server's `GET /api/fabric/v1/loop/readiness?repo=owner/name` (s
 - Only the checks of that repository and the server-wide ones are returned, and `ready` is worked out from them, so a project never sees another repository's checks on a shared server. The send dialog checks the repository of the task being started, else the project's.
 
 - A check that is an `error` for the run's repository (an id ending `:owner/name`) or server-wide (an id without a repository) refuses the start with `PRECONDITION_FAILED`, `data.code` `FABRIC_LOOP_NOT_READY` and the blocking checks. Checks for other repositories and warnings never do.
-- A `404` (an older server) or a network failure never blocks: the run starts and the run itself reports what went wrong.
+- Fabric checks status first. Missing `criterionChecks: 1` blocks the start with `PRECONDITION_FAILED`. For a single pinned server only, a readiness `404` or a network failure can defer the error to the run. The worker still checks capabilities before dispatch.
 - A token the server refuses, one that may not use the repository (`REPO_DENIED`) or a disconnected server refuses the start with `PRECONDITION_FAILED` and what to do.
 - Checks Fabric can't read are left out; unknown ids and codes are shown as they come.
+
+### Automatic server choice
+
+Choose a Loop server and opt in to the named alternatives in the launch dialog.
+The start request accepts up to seven additional IDs in `loopAlternates`, all in
+the same project and sharing scope. Each candidate has five seconds to report
+the repository approval, enabled workspace, planner, builder, reviewer and
+positive `capacity.available`. The highest available worker count wins, with
+ties going to the first server. A role with a working fallback (`fallback-only`)
+qualifies. Missing readiness, a timeout or an unreachable server rules that
+candidate out. The run stays on the chosen server through recovery and cancellation.
+
+A non-Loop primary returns `BAD_REQUEST`. A candidate of the wrong kind or
+sharing scope returns `FORBIDDEN`. No eligible candidate returns
+`PRECONDITION_FAILED`. If every read throws, Fabric reports the first candidate's
+error, which may be `SERVICE_UNAVAILABLE`.
+
+A relay with no signed poll in 30 days stays listed for disconnection and drops
+out of automatic selection in the dialog until its next poll.
 
 ## Notifications
 
@@ -133,7 +202,7 @@ Fabric reads the server's `GET /api/fabric/v1/loop/readiness?repo=owner/name` (s
 ```json
 { "type": "loop.item.changed", "id": "FL-12:4", "at": "2026-12-11T09:00:00.000Z",
   "item": { "id": "FL-12", "state": "planned", "revision": 4, "checkpoint": { "id": "cp_…", "stage": "plan" },
-            "external": { "system": "fabric", "runId": "…", "projectId": "…" } } }
+            "external": { "system": "fabric", "runId": "…", "projectId": "…", "storyId": "…" } } }
 ```
 
 A notification only wakes the run's workflow to read the item sooner; nothing in it is stored, so
@@ -143,7 +212,7 @@ every 30 seconds while building and every five minutes while waiting anyway).
 | Status | When |
 | --- | --- |
 | `202` | Accepted, whether or not a run was woken; also a verified `loop.ping` (`{ "type": "loop.ping", "id": "…" }`), which the server sends once after pairing |
-| `400` | Verified, but not one of these messages |
+| `400` | Verified but malformed, including non-string system, run, project or story IDs |
 | `401` | Not verified |
 | `413` | A body over 64 KiB |
 | `429` | Over 60 a minute per connection and client |
@@ -200,12 +269,15 @@ connection's).
 | `401` | Not verified, not a relay connection, disconnected, or a poll no later than the last |
 | `413` | A body over 1 MiB + 16 KiB |
 | `429` | Over 600 messages a minute for the connection (counted once verified), or 1,200 a minute from one client address (with `TRUSTED_PROXY_IP_HEADER`) |
+| `503` | The Loop is temporarily disabled. Fabric Agents retries in 60–70 seconds. |
 
 At most 64 requests wait for one server. Expired requests are removed on every enqueue and
 poll, and disconnecting a relay server removes its waiting requests.
 
 ### Behaviour to know
 
+- A server pauses after a relay `401` or `404` until its pairing changes or it restarts. For `401`, a server date at least 290 seconds away from local time allows a retry. For `429` it observes `Retry-After` up to one hour.
+- After 30 days without a signed poll, a relay is marked dormant and omitted from automatic choices in the dialog. Its pairing is kept for existing runs and can be disconnected. A new signed poll restores it.
 - **Disconnecting** a relay server, or turning the flag off, closes its relay at once. Runs in
   progress on it can no longer be followed or cancelled from Fabric (they fail as
   `LoopCredentialUnavailable` instead of waiting); the server carries on with its items.

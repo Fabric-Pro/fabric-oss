@@ -1,5 +1,24 @@
 # fabric-app
 
+## 1.19.1
+
+### Patch Changes
+
+- 4834e46: Review planned acceptance commands and see which checks passed on the pull request commit. Fabric now distinguishes executable results from reviewer judgement and reuses the original task when a submission is retried.
+- 4834e46: Show which Loop checks ran and which criteria a reviewer judged. Flag evidence for an older commit, show the next CI check while it is scheduled, and recover the estimate after an interrupted runner resumes. Clarify how to connect multiple clients to a shared runner.
+- 4834e46: Inspect a Fabric Loop pull request by file and line in the story review workspace. Open a current finding in the diff or confirm a linked follow-up task for a shared run.
+- 4834e46: Shared Fabric Agents runners can receive work from multiple trackers. Fabric now ignores notifications from other systems and checks the story ID when a runner supplies it.
+- 4834e46: Review changes to the story, open tasks, acceptance criteria and selected project references after a Fabric Loop run starts. Rechecking leaves the submitted task untouched.
+- 4834e46: Open a story workbench from a Fabric Loop session to switch between runs, inspect plans and attempts, and compare review evidence with the reported commit.
+- 4834e46: Link a meeting suggestion to a feature or bug while reviewing it in Decisions. Accepted decisions can be selected in the Fabric Loop preview. The preview shows the receiving server and asks you to revisit selections when the project context changes.
+- 4834e46: Project Overview recommendations that cite a source the reviewer cannot open can no longer be accepted or used to remove an item, even through a direct API request; the reviewer can still reject them or keep a flagged item as it is.
+- 4834e46: The Overview review now warns that accepting a Tech Stack As Is recommendation stores it as To Be, and offers Confirm as current, when the code it cites is no longer in the project; project settings search also finds the Overview refresh mode setting.
+- 4834e46: Administrator actions such as impersonation and role changes gain a two-factor step-up prompt when enforcement is enabled; the safety check first runs in measurement mode with no visible change.
+- 4834e46: Sealed audit-log windows can now be streamed to Log Analytics by a scheduled exporter, starting disabled until its Azure ingestion resources are provisioned.
+- 4834e46: Login now fails with a retryable unavailable response instead of being allowed through unchecked when the brute-force lockout check itself errors.
+- 4834e46: Organizations that require two-factor authentication now also enforce it for direct API calls, starting in a measurement mode that records would-be refusals before enforcement begins.
+- 4834e46: Passkey sign-ins now emit the same login audit events as other sign-in methods, including recorded failures.
+
 ## 1.19.0
 
 ### Minor Changes

@@ -250,7 +250,8 @@ jobs:
       github.repository == 'Fabric-Pro/fabric-dev' &&
       github.event.repository.private == true &&
       github.ref == 'refs/heads/staging'
-    runs-on: ${{ github.repository == 'Fabric-Pro/fabric-dev' && 'ubuntu-8core-arm' || 'ubuntu-latest' }}
+    # This job fetches fixtures. The CPU-intensive PR replay runs separately.
+    runs-on: ubuntu-24.04-arm
     environment: dev
     timeout-minutes: 20
     permissions:

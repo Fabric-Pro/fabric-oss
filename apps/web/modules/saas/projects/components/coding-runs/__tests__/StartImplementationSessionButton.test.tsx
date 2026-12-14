@@ -5,6 +5,12 @@ import type { UserStory } from "../../../lib/stories/types";
 import { StartImplementationSessionButton } from "../StartImplementationSessionButton";
 
 const f = vi.hoisted(() => ({
+	loopContext: vi.fn().mockResolvedValue({
+		digest: "a".repeat(64),
+		sources: [
+			{ kind: "decision", ref: "ADR-7.v1", text: "Use PostgreSQL" },
+		],
+	}),
 	start: vi.fn().mockResolvedValue({ codingRunId: "example-run" }),
 	list: vi.fn().mockResolvedValue({
 		enabled: true,
@@ -32,7 +38,11 @@ vi.mock("@saas/organizations/hooks/use-organization-context", () => ({
 }));
 vi.mock("@shared/lib/orpc-client", () => ({
 	orpcClient: {
-		codingRuns: { start: f.start, remoteServers: { list: f.list } },
+		codingRuns: {
+			loopContext: f.loopContext,
+			start: f.start,
+			remoteServers: { list: f.list },
+		},
 	},
 }));
 vi.mock("@shared/lib/orpc-query-utils", () => ({
@@ -207,70 +217,173 @@ it("loads saved Codex and model preferences before opening Start and sends them 
 	localStorage.clear();
 });
 
-it("in a Loop-only deployment, requires a server and sends only the Loop's options", async () => {
-	f.start.mockClear();
-	f.list.mockResolvedValueOnce({
-		enabled: true,
-		bridgeEnabled: false,
-		loopEnabled: true,
-		hasDefaultServer: false,
-		canShare: false,
-		servers: [
-			{
-				id: "example-loop",
-				name: "Loop server",
-				kind: "FABRIC_LOOP",
-				scope: "TEAM",
-				url: "https://loop.example.com",
-				ownedByCaller: false,
+it.each([true, false, "changed", "error", "rejected"] as const)(
+	"chooses a Loop server with explicit context selection %s",
+	async (include) => {
+		f.start.mockClear();
+		f.list.mockResolvedValueOnce({
+			enabled: true,
+			bridgeEnabled: false,
+			loopEnabled: true,
+			hasDefaultServer: false,
+			canShare: false,
+			servers: [
+				{
+					id: "example-loop",
+					name: "Loop server",
+					kind: "FABRIC_LOOP",
+					scope: "TEAM",
+					url: "https://loop.example.com",
+					ownedByCaller: false,
+				},
+			],
+		});
+		const client = new QueryClient({
+			defaultOptions: {
+				queries: { retry: false },
+				mutations: { retry: false },
 			},
-		],
-	});
-	const client = new QueryClient({
-		defaultOptions: {
-			queries: { retry: false },
-			mutations: { retry: false },
-		},
-	});
-	render(
-		<QueryClientProvider client={client}>
-			<StartImplementationSessionButton
-				projectId="example-project"
-				story={
+		});
+		render(
+			<QueryClientProvider client={client}>
+				<StartImplementationSessionButton
+					projectId="example-project"
+					story={
+						{
+							id: "example-story",
+							identifier: "EXAMPLE-1",
+							title: "Example",
+							tasks: [],
+						} as unknown as UserStory
+					}
+					repositoryOwner="example-org"
+					repositoryName="example-repo"
+					open
+					hideTrigger
+					initialExecutionProvider="BACKGROUND_AGENTS"
+				/>
+			</QueryClientProvider>,
+		);
+		await screen.findByRole("option", { name: "Loop server" });
+		expect(screen.queryByLabelText("Agent backend")).toBeNull();
+		expect(screen.getByText(/choose a fabric loop server/i)).toBeTruthy();
+		fireEvent.change(screen.getByRole("combobox", { name: "title" }), {
+			target: { value: "example-loop" },
+		});
+		expect(screen.queryByLabelText("Agent backend")).toBeNull();
+		if (include) {
+			fireEvent.click(
+				await screen.findByRole("button", {
+					name: "Preview project references",
+				}),
+			);
+			fireEvent.click(await screen.findByText(/Use PostgreSQL/));
+		}
+		const confirm = screen.getByRole("button", {
+			name: "Send to the Fabric Loop",
+		});
+		if (include === "error") {
+			f.loopContext.mockRejectedValueOnce(new Error("Offline"));
+			fireEvent.click(
+				screen.getByRole("button", {
+					name: "Refresh project references",
+				}),
+			);
+			expect(
+				await screen.findByText(/Could not verify.*ADR-7.v1/),
+			).toBeInTheDocument();
+			expect(confirm).toBeDisabled();
+			expect(f.start).not.toHaveBeenCalled();
+			fireEvent.click(
+				screen.getByRole("button", {
+					name: "Refresh project references",
+				}),
+			);
+			await waitFor(() =>
+				expect(
+					screen.getByRole("checkbox", { name: /Use PostgreSQL/ }),
+				).toBeChecked(),
+			);
+		}
+		if (include === "rejected") {
+			f.start.mockRejectedValueOnce(
+				new Error(
+					"Project context has changed. Refresh the preview and select the sources again.",
+				),
+			);
+			f.loopContext.mockResolvedValueOnce({
+				digest: "b".repeat(64),
+				sources: [],
+			});
+			await waitFor(() => expect(confirm).toBeEnabled());
+			fireEvent.click(confirm);
+			expect(
+				await screen.findByText(/Project references changed.*ADR-7.v1/),
+			).toBeInTheDocument();
+			expect(confirm).toBeDisabled();
+			expect(f.start).toHaveBeenCalledTimes(1);
+			return;
+		}
+		if (include === "changed") {
+			expect(
+				screen.getByText(/Send selected references to Loop server/),
+			).toBeTruthy();
+			const refresh = screen.getByRole("button", {
+				name: "Refresh project references",
+			});
+			fireEvent.click(refresh);
+			await waitFor(() => expect(refresh).toBeEnabled());
+			expect(
+				screen.getByRole("checkbox", { name: /Use PostgreSQL/ }),
+			).toBeChecked();
+			f.loopContext.mockResolvedValueOnce({
+				digest: "b".repeat(64),
+				sources: [
 					{
-						id: "example-story",
-						identifier: "EXAMPLE-1",
-						title: "Example",
-						tasks: [],
-					} as unknown as UserStory
-				}
-				repositoryOwner="example-org"
-				repositoryName="example-repo"
-				open
-				hideTrigger
-				initialExecutionProvider="BACKGROUND_AGENTS"
-			/>
-		</QueryClientProvider>,
-	);
-	await screen.findByRole("option", { name: "Loop server" });
-	expect(screen.queryByLabelText("Agent backend")).toBeNull();
-	expect(screen.getByText(/choose a fabric loop server/i)).toBeTruthy();
-	fireEvent.change(screen.getByRole("combobox", { name: "title" }), {
-		target: { value: "example-loop" },
-	});
-	expect(screen.queryByLabelText("Agent backend")).toBeNull();
-	const confirm = screen.getByRole("button", {
-		name: "Send to the Fabric Loop",
-	});
-	await waitFor(() => expect(confirm).toBeEnabled());
-	fireEvent.click(confirm);
-	await waitFor(() => expect(f.start).toHaveBeenCalledTimes(1));
-	const input = f.start.mock.calls[0]?.[0];
-	expect(input).toMatchObject({
-		serverId: "example-loop",
-		approvePlan: true,
-	});
-	expect(input).not.toHaveProperty("llmConnection");
-	expect(input).not.toHaveProperty("model");
-	expect(input).not.toHaveProperty("fallbackPolicy");
-});
+						kind: "meeting-decision",
+						ref: "ADR-7.v2",
+						text: "Exclude notes",
+					},
+				],
+			});
+			fireEvent.click(refresh);
+			expect(
+				await screen.findByText(/Project references changed.*ADR-7.v1/),
+			).toBeTruthy();
+			expect(confirm).toBeDisabled();
+			expect(
+				screen.getByRole("checkbox", { name: /Exclude notes/ }),
+			).toBeDisabled();
+			expect(f.start).not.toHaveBeenCalled();
+			fireEvent.click(
+				screen.getByRole("button", {
+					name: "Clear previous selection",
+				}),
+			);
+			fireEvent.click(screen.getByText(/Exclude notes/));
+		}
+		await waitFor(() => expect(confirm).toBeEnabled());
+		fireEvent.click(confirm);
+		await waitFor(() => expect(f.start).toHaveBeenCalledTimes(1));
+		const input = f.start.mock.calls[0]?.[0];
+		expect(input).toMatchObject({
+			serverId: "example-loop",
+			approvePlan: true,
+		});
+		if (include) {
+			expect(input.loopContext).toEqual(
+				include === "changed"
+					? { digest: "b".repeat(64), refs: ["ADR-7.v2"] }
+					: {
+							digest: "a".repeat(64),
+							refs: ["ADR-7.v1"],
+						},
+			);
+		} else {
+			expect(input).not.toHaveProperty("loopContext");
+		}
+		expect(input).not.toHaveProperty("llmConnection");
+		expect(input).not.toHaveProperty("model");
+		expect(input).not.toHaveProperty("fallbackPolicy");
+	},
+);

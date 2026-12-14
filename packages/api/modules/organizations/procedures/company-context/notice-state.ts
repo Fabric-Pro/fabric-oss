@@ -46,7 +46,7 @@ export const getCompanyContextNoticeStateProcedure = tenantProtectedProcedure
 			"Whether the Proposal and Business Case create flow should say the organization's company context is empty or not ready yet.",
 	})
 	.input(z.object({ projectId: z.string().min(1) }))
-	.handler(async ({ context: { user }, input: { projectId } }) => {
+	.handler(async ({ context: { user, session }, input: { projectId } }) => {
 		const hidden = { state: "hidden" as const };
 
 		try {
@@ -54,6 +54,7 @@ export const getCompanyContextNoticeStateProcedure = tenantProtectedProcedure
 				projectId,
 				user.id,
 				Permissions.PROJECT_READ,
+				{ user, session },
 			);
 		} catch (error) {
 			// NOT_FOUND (no tie to the project) and FORBIDDEN alike.

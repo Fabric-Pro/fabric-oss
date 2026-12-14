@@ -403,29 +403,19 @@ gh() {
             expression = expression[3:-2].strip().replace('&&', ' and ').replace('||', ' or ')
             return eval(expression, {'__builtins__': {}}, {'github': SimpleNamespace(event_name=event, ref=ref)})
         reuse = data['jobs']['plan']['env']['REUSE']
-        runner = data['jobs']['build']['runs-on']
         for event, ref, automatic in [('push', 'refs/heads/staging', True),
                                       ('push', 'refs/heads/promotion/example-cycle', False),
                                       ('workflow_dispatch', 'refs/heads/staging', False),
                                       ('workflow_dispatch', 'refs/heads/promotion/example-cycle', False)]:
             with self.subTest(event=event, ref=ref):
                 self.assertEqual(evaluate(reuse, event, ref), automatic)
-                # Promotion and recovery builds keep the runner they always used.
-                self.assertEqual(evaluate(runner, event, ref), 'ubuntu-8core' if automatic else 'ubuntu-latest')
-        # A deliberate trade of cost for speed, chosen by the owner on
-        # 2026-10-23. The 2026-10-15 scratch runs measured the 8-core x64 runner
-        # (3.7x the per-minute price) at 1.3x on cached builds, 1.7x on
-        # dependency-layer rebuilds and 1.7x on SBOM scans, with no disk
-        # reclaim. Replaying the 194 automatic staging runs of 2026-10-16..23
-        # with those ratios: build-job billed minutes 13,755 -> ~7,750 and
-        # images cost ~$100 -> ~$180 a week, while the median run drops from
-        # ~11 to ~7 minutes and p90 from ~18 to ~10. The larger runner is
-        # GitHub-hosted, so admission's --deny-self-hosted-runners still holds.
-        # Every other job is short and stays on the standard runner.
+        # All fourteen build components use the same standard GitHub runner
+        # as promotion and recovery. Disk reclaim matters on cold builds.
         for name, job in data['jobs'].items():
-            if name != 'build':
-                with self.subTest(job=name):
-                    self.assertEqual(job['runs-on'], 'ubuntu-latest')
+            with self.subTest(job=name):
+                self.assertEqual(job['runs-on'], 'ubuntu-latest')
+        self.assertEqual(data['jobs']['build']['steps'][0]['name'],
+                         'Start freeing runner disk for the image build')
         self.assertIn("github.ref == 'refs/heads/staging'", data['jobs']['reuse']['if'])
         self.assertNotIn('promotion', data['jobs']['reuse']['if'])
         plan = next(step for step in data['jobs']['plan']['steps'] if step.get('id') == 'plan')
@@ -631,6 +621,26 @@ esac
                 self.assertEqual([step.get('uses') for step in steps].count(first['uses']), 2)
                 self.assertLess(first_index + 1, names.index('Attest build provenance'))
 
+    def test_private_build_scans_the_pushed_digest_with_trivy_before_attestation(self):
+        steps = workflow('private-staging-images.yml')['jobs']['build']['steps']
+        names = [step.get('name') for step in steps]
+        scans = [step for step in steps if step.get('uses') == './.github/actions/scan-image']
+        self.assertEqual(len(scans), 1)
+        scan = scans[0]
+        self.assertEqual(scan['name'], 'Scan image (Trivy gate)')
+        self.assertEqual(scan['with'],
+                         {'image': '${{ env.IMAGE_NAME }}@${{ steps.build.outputs.digest }}'})
+        # The gate must fail the job: no condition and no continue-on-error.
+        self.assertNotIn('if', scan)
+        self.assertNotIn('continue-on-error', scan)
+        scan_index = steps.index(scan)
+        build_index = next(index for index, step in enumerate(steps) if step.get('id') == 'build')
+        self.assertLess(build_index, scan_index)
+        self.assertLess(names.index('Reclaim BuildKit space before SBOM scan'), scan_index)
+        self.assertLess(scan_index, names.index('Generate SPDX SBOM from pushed digest'))
+        self.assertLess(scan_index, names.index('Attest build provenance'))
+        self.assertLess(scan_index, names.index('Attest SPDX SBOM'))
+
     def test_disk_reclaim_and_prune_run_only_below_the_free_space_floor(self):
         job = workflow('private-staging-images.yml')['jobs']['build']
         steps = {step.get('name'): step for step in job['steps']}
@@ -698,6 +708,9 @@ esac
             subject = {'subject-name': out('image'), 'subject-digest': out('digest')}
             condition = f"steps.verify.outputs.digest_{slot} != ''"
             expected += [
+                {'name': f'Scan reused image for {out("component")}', 'if': condition,
+                 'uses': './.github/actions/scan-image',
+                 'with': {'image': f'{out("image")}@{out("digest")}'}},
                 {'name': f'Attest build provenance for {out("component")}', 'if': condition, 'uses': pin,
                  'with': {**subject, 'predicate-type': 'https://slsa.dev/provenance/v1',
                           'predicate-path': out('provenance'), 'push-to-registry': 'true',
@@ -706,7 +719,8 @@ esac
                  'with': {**subject, 'sbom-path': out('sbom'), 'push-to-registry': 'true',
                           'create-storage-record': 'false'}},
             ]
-        # Both attestations of every slot, and only then the tags.
+        # A Trivy gate scan of each slot's digest, then both attestations of
+        # every slot, and only then the tags.
         self.assertEqual(steps[verify_index + 1:publish_index], expected)
         upload = steps[-1]
         self.assertEqual(upload['name'], 'Upload component evidence')
@@ -1066,8 +1080,7 @@ esac
         replay = workflow('temporal-replay-pr-check.yml')['jobs']['replay_check']
         self.assertEqual(snapshot['environment'], 'dev')
         self.assertEqual(snapshot['permissions'], {'contents': 'read'})
-        self.assertEqual(gha_eval(snapshot['runs-on'], {'repository': 'Fabric-Pro/fabric-dev'}),
-                         'ubuntu-8core-arm')
+        self.assertEqual(snapshot['runs-on'], 'ubuntu-24.04-arm')
         self.assertEqual(snapshot['timeout-minutes'], replay['timeout-minutes'])
         steps = snapshot['steps']
         checkouts = [step for step in steps if step.get('uses', '').startswith('actions/checkout@')]
@@ -1753,7 +1766,33 @@ def gha_eval(expression, github, needs=None, variables=None, status=None):
     return eval(e, {'__builtins__': {}}, context)
 
 
+class BillingContracts(unittest.TestCase):
+    def test_only_cache_seeding_pushes_ignore_docs(self):
+        for name in ('unit-tests', 'type-check'):
+            events = workflow(name + '.yml')['on']
+            with self.subTest(workflow=name):
+                self.assertEqual(events['push']['paths-ignore'], ['docs/**', '*.md', '.changeset/*.md'])
+                self.assertNotIn('paths-ignore', events['pull_request'])
+                self.assertNotIn('paths', events['pull_request'])
+                self.assertIn('workflow_dispatch', events)
+
+    def test_superseded_pr_validation_cancels_only_its_own_group(self):
+        for name in ('private-promotion-contract', 'databricks-context-quality-pilot'):
+            concurrency = workflow(name + '.yml')['concurrency']
+            with self.subTest(workflow=name):
+                self.assertEqual(concurrency['group'], name + '-${{ github.event.pull_request.number || github.run_id }}')
+                for event in ('pull_request', 'push', 'workflow_dispatch'):
+                    self.assertEqual(gha_eval(concurrency['cancel-in-progress'], {'event_name': event}),
+                                     event == 'pull_request')
+
+
 class RelayNotifierContracts(unittest.TestCase):
+    def test_integration_and_promotion_completions_skip_notifier(self):
+        events = workflow('oss-relay-notify.yml')['on']
+        self.assertEqual(events['workflow_run']['branches-ignore'], ['master', 'staging', 'promotion/**'])
+        self.assertEqual(events['pull_request_target']['branches'], ['master'])
+        self.assertIn('created', events['issue_comment']['types'])
+
     def test_live_promotion_and_invalid_branches_never_dispatch(self):
         job = workflow('oss-relay-notify.yml')['jobs']['notify']
         dispatch = next(step for step in job['steps'] if step.get('name') == 'Dispatch identifiers-only wake-up')

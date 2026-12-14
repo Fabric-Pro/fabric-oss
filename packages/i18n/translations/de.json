@@ -156,7 +156,18 @@
 			"search": "Nach Name oder E-Mail suchen...",
 			"title": "Benutzer verwalten",
 			"assignAdminRole": "Administration-Rolle zuweisen",
-			"removeAdminRole": "Adminstrator-Rolle entfernen"
+			"removeAdminRole": "Adminstrator-Rolle entfernen",
+			"stepUp": {
+				"prompt": "Gib deinen Code für die Zwei-Faktor-Authentifizierung ein, um fortzufahren:",
+				"twoFactorRequired": "Du musst dich für die Zwei-Faktor-Authentifizierung registrieren, bevor du Administratoraktionen ausführen kannst. Du wirst zu den Sicherheitseinstellungen weitergeleitet…",
+				"title": "Zwei-Faktor-Bestätigung",
+				"codeLabel": "Authentifizierungscode",
+				"backupCodeLabel": "Backup-Code",
+				"useBackupCode": "Backup-Code verwenden",
+				"useTotpCode": "Authenticator-Code verwenden",
+				"submit": "Bestätigen",
+				"cancel": "Abbrechen"
+			}
 		},
 		"description": "Verwalte deine Anwendung."
 	},
@@ -7883,6 +7894,7 @@
 					"empty_brief": "Die Kurzbeschreibung darf nicht leer sein.",
 					"brief_too_long": "Die Kurzbeschreibung ist zu lang.",
 					"unreadable_recommendation": "Diese Empfehlung kann nicht gelesen werden.",
+					"evidence_restricted": "Sie stammt aus einer Quelle, die Sie nicht öffnen können. Sie können sie ablehnen oder einen markierten Eintrag unverändert lassen.",
 					"fallback": "Der Wert ist ungültig."
 				},
 				"errors": {

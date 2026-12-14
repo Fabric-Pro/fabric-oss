@@ -73,6 +73,7 @@ export async function GET(request: NextRequest) {
 			execution.projectId,
 			userId,
 			Permissions.AGENT_READ,
+			{ user: session.user, session: session.session },
 		);
 		assertRowInAuthorizedOrganization(
 			request.nextUrl.searchParams.get("organizationId"),

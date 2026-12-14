@@ -1090,6 +1090,12 @@ export const AuditLogSealScalarFieldEnumSchema = z.enum(['id', 'sequence', 'peri
 
 export type AuditLogSealScalarFieldEnum = z.infer<typeof AuditLogSealScalarFieldEnumSchema>;
 
+// File: AuditLogExportScalarFieldEnum.schema.ts
+
+export const AuditLogExportScalarFieldEnumSchema = z.enum(['id', 'sealSequence', 'exportedAt', 'rowCount', 'contentHash'])
+
+export type AuditLogExportScalarFieldEnum = z.infer<typeof AuditLogExportScalarFieldEnumSchema>;
+
 // File: PmSyncLogScalarFieldEnum.schema.ts
 
 export const PmSyncLogScalarFieldEnumSchema = z.enum(['id', 'createdAt', 'direction', 'entityType', 'entityId', 'title', 'pmTool', 'status', 'errorPayload', 'batchId', 'actorUserId', 'correlationId', 'durationMs', 'externalId', 'externalUrl', 'organizationId', 'userId', 'projectId'])
@@ -9114,6 +9120,19 @@ export const AuditLogSealSchema = z.object({
 });
 
 export type AuditLogSealType = z.infer<typeof AuditLogSealSchema>;
+
+
+// File: AuditLogExport.schema.ts
+
+export const AuditLogExportSchema = z.object({
+  id: z.string(),
+  sealSequence: z.number().int(),
+  exportedAt: z.date(),
+  rowCount: z.number().int(),
+  contentHash: z.string(),
+});
+
+export type AuditLogExportType = z.infer<typeof AuditLogExportSchema>;
 
 
 // File: PmSyncLog.schema.ts

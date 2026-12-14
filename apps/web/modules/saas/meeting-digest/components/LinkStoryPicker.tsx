@@ -28,6 +28,12 @@ import { useMemo, useState } from "react";
  * disabled — re-picking one would be a no-op upsert, and a list that offers
  * choices that do nothing is worse than a shorter list.
  */
+export type PickedWorkItem = {
+	id: string;
+	identifier: string | null;
+	title: string;
+};
+
 export function LinkStoryPicker({
 	open,
 	onOpenChange,
@@ -36,6 +42,7 @@ export function LinkStoryPicker({
 	actionItemText,
 	excludeStoryIds,
 	onPick,
+	onPickStory,
 }: {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
@@ -43,8 +50,10 @@ export function LinkStoryPicker({
 	organizationId: string | null;
 	actionItemText: string;
 	excludeStoryIds: string[];
-	onPick: (storyId: string) => Promise<void>;
-}) {
+} & (
+	| { onPick: (storyId: string) => Promise<void>; onPickStory?: never }
+	| { onPick?: never; onPickStory: (story: PickedWorkItem) => void }
+)) {
 	const [search, setSearch] = useState("");
 	const [pendingId, setPendingId] = useState<string | null>(null);
 	const [error, setError] = useState<string | null>(null);
@@ -70,11 +79,15 @@ export function LinkStoryPicker({
 			.slice(0, 50);
 	}, [storiesQuery.stories, search, excluded]);
 
-	const pick = async (storyId: string) => {
+	const pick = async ({ id: storyId, identifier, title }: PickedWorkItem) => {
 		setPendingId(storyId);
 		setError(null);
 		try {
-			await onPick(storyId);
+			if (onPickStory) {
+				onPickStory({ id: storyId, identifier, title });
+			} else {
+				await onPick(storyId);
+			}
 			setSearch("");
 			onOpenChange(false);
 		} catch {
@@ -129,7 +142,7 @@ export function LinkStoryPicker({
 										variant="ghost"
 										className="h-auto w-full justify-start px-2 py-1.5 text-left"
 										disabled={pendingId !== null}
-										onClick={() => pick(story.id)}
+										onClick={() => pick(story)}
 									>
 										<span className="font-mono text-xs">
 											{story.identifier ?? "—"}

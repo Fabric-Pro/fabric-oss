@@ -186,6 +186,27 @@ calculating its weighted mean; summing raw rows would count the process
 lifetime repeatedly. Slot capacity is summed across replicas so one busy
 replica does not alert while another can still accept work.
 
+### Audit-log security (KQL scheduledQueryRules)
+
+These query the `FabricAudit_CL` table the audit-log exporter fills
+(sealed `audit_log` windows streamed to Log Analytics). The first four deploy
+only when `enableAuditAlerts && enableAuditLogExport`; the write-failure rule
+needs only `enableAuditAlerts` and a workspace. All five alert on
+`Count > 0` over the severity ladder's SEV-2 level unless noted.
+
+| Alert name | Severity | Eval freq | Window | Trigger |
+|---|---|---|---|---|
+| `${prefix}-audit-login-failure-burst` | SEV-2 | 15 min | 15 min | ≥ 5 `auth.login.failure` rows in 15 min for one `IpAddress_s` + `ActorEmailSnapshot_s` pair. |
+| `${prefix}-audit-mfa-disabled` | SEV-2 | 5 min | 5 min | Any `auth.mfa.disabled` row. |
+| `${prefix}-audit-impersonation-started` | SEV-2 | 5 min | 5 min | Any `auth.impersonation.started` row with a non-empty `ImpersonatedById_s`. |
+| `${prefix}-audit-export-stale` | SEV-2 | 15 min | 90 min | No `FabricAudit_CL` rows at all in 90 min — the exporter heartbeat is 15 min, so this means the schedule, worker, or DCR publisher grant is broken. |
+| `${prefix}-audit-write-failed` | SEV-2 | 5 min | 5 min | `audit.write_failed` in `ContainerAppConsoleLogs_CL` from the temporal worker (interim until the write-failure counter reaches Log Analytics). |
+
+The action group is the shared one: with empty `alertEmail` and
+`alertsWebhookUrl` these rules fire in Azure Monitor but notify nobody, so a
+receiver must be configured for them to close anything. Deduplication is by the
+payload's stable `AuditId_s` when reconciling replayed windows.
+
 ### Container App availability (metric alerts)
 
 Two rules per app, emitted in a `[for app in monitoredContainerApps: ...]` loop. The
@@ -215,7 +236,9 @@ of `monitoring.bicep`:
 | `alertsWebhookUrl` | empty (secure) | The Power Automate webhook. If empty, no webhook receiver is created (alerts still fire to Azure Monitor but do not fan out). |
 | `monitoredContainerApps` | `[]` | Array of `{ name, resourceId, critical }`. Wired from `main.bicep` from `tsAgentConfigs`. |
 | `appInsightsId` | empty | When set, the 16 App-Insights-scoped KQL rules deploy. When empty, only the per-app metric alerts and Log-Analytics-scoped rules deploy. |
-| `logAnalyticsWorkspaceId` | required | Scope for the 4 workspace rules: Key Vault denial, collector pipeline failure, and 2 repository-health alerts. |
+| `logAnalyticsWorkspaceId` | required | Scope for the 4 workspace rules: Key Vault denial, collector pipeline failure, and 2 repository-health alerts — plus the audit-log rules below when enabled. |
+| `enableAuditLogExport` | false | Deploys the `FabricAudit_CL` table and DCE/DCR; gates the 4 table-backed audit alerts. |
+| `enableAuditAlerts` | false | Deploys the 5 audit-log security rules (see the audit-log section). |
 
 Per-rule thresholds (burn multiplier, error rate %, latency ms, token
 rate) are inlined in the KQL `let` bindings at the top of each rule.

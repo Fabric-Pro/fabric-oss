@@ -19,8 +19,11 @@ import {
 	answerIdFor,
 	type LoopRunView,
 	latestLoopDecision,
+	loopCriteriaOf,
 	loopSnapshotOf,
 } from "../../lib/loop-runs";
+
+import { LoopRequirementStatus } from "./LoopRequirementStatus";
 
 const NOTE_MAX = 10_000;
 
@@ -44,6 +47,10 @@ export function LoopPlanApprovalCard({ run }: { run: LoopRunView }) {
 	// One id per answer: a retry of the same answer replays it.
 	const answer = useRef<{ id: string; key: string } | null>(null);
 
+	function refreshPlan() {
+		void queryClient.invalidateQueries({ queryKey: ["codingRun", run.id] });
+		void queryClient.invalidateQueries({ queryKey: ["loopStoryRuns"] });
+	}
 	const decide = useMutation({
 		mutationFn: async (decision: "approve" | "revise" | "reject") => {
 			if (!snapshot?.checkpoint) {
@@ -68,9 +75,7 @@ export function LoopPlanApprovalCard({ run }: { run: LoopRunView }) {
 			setNote("");
 			setRevising(false);
 			setConfirmingReject(false);
-			void queryClient.invalidateQueries({
-				queryKey: ["codingRun", run.id],
-			});
+			refreshPlan();
 		},
 		onError: (error) => {
 			const stale =
@@ -78,9 +83,7 @@ export function LoopPlanApprovalCard({ run }: { run: LoopRunView }) {
 				"CHECKPOINT_STALE";
 			if (stale) {
 				answer.current = null;
-				void queryClient.invalidateQueries({
-					queryKey: ["codingRun", run.id],
-				});
+				refreshPlan();
 			}
 			toast.error(
 				error instanceof Error
@@ -93,6 +96,7 @@ export function LoopPlanApprovalCard({ run }: { run: LoopRunView }) {
 	if (!snapshot) {
 		return null;
 	}
+	const planned = loopCriteriaOf(run.providerMetadata);
 	const checkpoint = snapshot.checkpoint;
 	const latest = checkpoint
 		? latestLoopDecision(run.events, checkpoint.id)
@@ -130,6 +134,14 @@ export function LoopPlanApprovalCard({ run }: { run: LoopRunView }) {
 				)}
 			</div>
 
+			{run.status === "AWAITING_APPROVAL" && (
+				<LoopRequirementStatus key={checkpoint?.id} run={run} />
+			)}
+			{snapshot.usedFallback && (
+				<p className="text-xs text-muted-foreground">
+					Fabric switched to a fallback connection during this run.
+				</p>
+			)}
 			{snapshot.parts.length > 0 && (
 				<ol className="list-decimal space-y-2 pl-5 text-sm">
 					{snapshot.parts.map((part, index) => (
@@ -145,7 +157,11 @@ export function LoopPlanApprovalCard({ run }: { run: LoopRunView }) {
 							{part.criteria.length > 0 && (
 								<ul className="mt-1 list-disc pl-4 text-xs text-muted-foreground">
 									{part.criteria.map((criterion) => (
-										<li key={criterion}>{criterion}</li>
+										<li key={criterion}>
+											{planned.find(
+												(c) => c.id === criterion,
+											)?.text ?? criterion}
+										</li>
 									))}
 								</ul>
 							)}
@@ -154,17 +170,60 @@ export function LoopPlanApprovalCard({ run }: { run: LoopRunView }) {
 				</ol>
 			)}
 
-			{snapshot.parts.length === 0 && snapshot.criteria.length > 0 && (
-				<div className="space-y-1">
-					<p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-						What it will meet
-					</p>
-					<ul className="list-disc space-y-0.5 pl-5 text-sm text-foreground/85">
-						{snapshot.criteria.map((criterion) => (
-							<li key={criterion}>{criterion}</li>
-						))}
-					</ul>
-				</div>
+			{planned.length === 0 &&
+				snapshot.parts.length === 0 &&
+				snapshot.criteria.length > 0 && (
+					<div className="space-y-1">
+						<p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+							What it will meet
+						</p>
+						<ul className="list-disc space-y-0.5 pl-5 text-sm text-foreground/85">
+							{snapshot.criteria.map((criterion) => (
+								<li key={criterion}>{criterion}</li>
+							))}
+						</ul>
+					</div>
+				)}
+
+			{waiting && !run.legacyLoopPlan && planned.length === 0 && (
+				<p>
+					Fabric could not read the plan. Ask for a revision before
+					approving.
+				</p>
+			)}
+			{planned.length > 0 && (
+				<section aria-label="Acceptance checks" className="space-y-2">
+					<p className="font-medium">Acceptance checks</p>
+					{planned.map((c) => (
+						<div key={c.id} className="space-y-1 text-xs">
+							<p>
+								<span className="font-mono text-muted-foreground">
+									{c.id}
+								</span>{" "}
+								<span>{c.text}</span>
+							</p>
+							{c.checks.length === 0 && (
+								<p className="text-muted-foreground">
+									Reviewer judgement only
+								</p>
+							)}
+							{c.checks.map((check, index) => (
+								<div
+									key={`${c.id}-${index}`}
+									className="rounded bg-muted p-2"
+								>
+									<code className="whitespace-pre-wrap break-all">
+										{check.command}
+									</code>
+									<p className="text-muted-foreground">
+										Directory <code>{check.cwd}</code> ·
+										Timeout {check.timeoutSeconds}s
+									</p>
+								</div>
+							))}
+						</div>
+					))}
+				</section>
 			)}
 
 			{snapshot.fileScope.length > 0 && (
@@ -276,7 +335,11 @@ export function LoopPlanApprovalCard({ run }: { run: LoopRunView }) {
 								<Button
 									type="button"
 									size="sm"
-									disabled={decide.isPending}
+									disabled={
+										decide.isPending ||
+										(!run.legacyLoopPlan &&
+											planned.length === 0)
+									}
 									onClick={() => decide.mutate("approve")}
 								>
 									{decide.isPending ? (

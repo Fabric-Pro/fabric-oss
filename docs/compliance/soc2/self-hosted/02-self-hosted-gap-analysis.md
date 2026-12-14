@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| **Status** | DRAFT v0.1 |
-| **Date** | 2026-07-03 |
+| **Status** | DRAFT v0.1 — **reconciled 2026-12-14** (see [Reconciliation](#reconciliation-2026-12-14) below; the original 2026-07-03 text is preserved unchanged as the dated baseline) |
+| **Date** | 2026-07-03 (baseline) |
 | **Scope** | The AWS self-hosted deployment path (`deploy/helm/fabric`, `deploy/terraform`) against SOC 2 (Security, Confidentiality, Privacy — the criteria required by the driving enterprise customer). |
 | **Method** | Source-level review of the shipped Helm chart, Terraform modules, and application controls **as they exist today** — not the earlier dev/MVP framing. |
 
@@ -13,6 +13,24 @@
 > and an append-only (WORM) audit log are **already shipped**. The genuine
 > remaining gaps are narrow and enumerated below (G1–G7), each with an owner and
 > effort estimate.
+
+---
+
+## Reconciliation (2026-12-14)
+
+Status of each baseline gap (G1–G7) re-verified against the tree on 2026-12-14.
+The original 2026-07-03 analysis below is preserved unchanged as the dated
+baseline; this section is the current-status layer an auditor should sample.
+
+| Gap | 2026-12-14 status | Evidence in tree |
+|---|---|---|
+| G1 — No production Terraform environment | **FIXED** | `deploy/terraform/environments/prod/` exists (`main.tf`, `variables.tf`, `terraform.tfvars.example`, `backend.tf`, `outputs.tf`, `README.md`), composing the shared modules with production defaults (Multi-AZ RDS, 30-day backups, larger node group, restricted EKS endpoint). |
+| G2 — RDS single-AZ | **FIXED (prod default)** | The `rds` module gained a `multi_az` variable (`deploy/terraform/modules/rds/variables.tf`, wired in `modules/rds/main.tf`); the prod environment's `rds_multi_az` defaults to `true` (`environments/prod/variables.tf`) and is passed through in `environments/prod/main.tf`. The module default stays `false` so dev remains single-AZ. |
+| G3 — Containers run as root | **FIXED for Fabric-owned images** | Per-service pod `securityContext` asserts `runAsNonRoot: true` with `runAsUser: 1001` for web (`deploy/helm/fabric/templates/platform/web.yaml`), the Temporal worker and MCP wrapper (`templates/platform/temporal-worker.yaml`, `mcp-stdio-wrapper.yaml`), and all agents (`templates/agents/agents.yaml`); `_deployment.tpl` documents that every Fabric image now runs as uid 1001. Residual, by design: third-party dependency pods (Qdrant, OTEL collector, fluent-bit) are not forced non-root there and carry their own upstream posture. |
+| G4 — Audit log not cryptographically signed | **SHIPPED (opt-in)** | Hourly `audit-log-seal` schedule exists (`packages/temporal/src/schedules.ts`), gated on `FABRIC_AUDIT_LOG_SEALING_ENABLED=true`; seal crypto/store in `packages/database/prisma/queries/audit-log-seal.ts` and `audit-log-seal-store.ts`, with the on-demand verifier documented in `docs/audit-log/architecture.md`. The Azure deployment enables it (`deployment/azure/main.bicep` sets `FABRIC_AUDIT_LOG_SEALING_ENABLED=true`); a self-hosted operator opts in by setting the same variable. |
+| G5 — Signed images / SBOM | **SHIPPED OPT-IN; deploy-time enforcement still open** | Per the baseline G5 record below: a `sign` stage generates a CycloneDX SBOM (Syft) and signs + attests each image (cosign, key-based, `--tlog-upload=false`), enforced once `COSIGN_PRIVATE_KEY`/`COSIGN_PASSWORD` are set and skipping cleanly until then; a deploy-time `cosign verify`/admission gate and public-key distribution remain follow-ups. Note: the cited `ci/gitlab/45-sign.yml` path is not present in this checkout at HEAD, so the CI file itself was not re-verified here — this row carries the baseline record, not fresh CI evidence. |
+| G6 — EKS public endpoint | **FIXED (endpoint restriction)** | The prod environment requires an explicit `eks_public_access_cidrs` with no default (`deploy/terraform/environments/prod/variables.tf` — "Open access (0.0.0.0/0) is not permitted"; `[]` selects a private-only endpoint), wired to the EKS module's `public_access_cidrs`. Residual sub-item not evidenced: the `eks` module sets no `enabled_cluster_log_types`, so control-plane `audit`/`authenticator` log enablement is not asserted in this tree. |
+| G7 — No procedure templates | **FIXED** | Adaptable templates ship under `procedures/`: `incident-response.md`, `change-management.md`, `access-review.md`, `patching.md`. |
 
 ---
 

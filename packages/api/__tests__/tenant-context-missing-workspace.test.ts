@@ -185,7 +185,8 @@ describe("tenantContextMiddleware — recording a request that resolves no works
 		expect(mocks.warn).not.toHaveBeenCalled();
 		// The select also carries the organization's `deletedAt` since Fizzy
 		// #2462 — the workspace-liveness gate rides this same lookup rather
-		// than adding a query.
+		// than adding a query — and `requireTwoFactor` since the org-MFA API
+		// gate, for the same reason.
 		expect(mocks.memberFindUnique).toHaveBeenCalledWith({
 			where: {
 				organizationId_userId: {
@@ -195,7 +196,9 @@ describe("tenantContextMiddleware — recording a request that resolves no works
 			},
 			select: {
 				role: true,
-				organization: { select: { deletedAt: true } },
+				organization: {
+					select: { deletedAt: true, requireTwoFactor: true },
+				},
 			},
 		});
 	});

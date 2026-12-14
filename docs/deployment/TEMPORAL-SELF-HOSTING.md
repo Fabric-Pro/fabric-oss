@@ -225,19 +225,19 @@ await Worker.create({ /* … */, dataConverter });               // every Worker
 
 ## 11. Connection and security
 
-Connection logic lives in `packages/temporal/src/client.ts` (client + schedule client, used by the web/API tier that *starts* workflows) and in `packages/temporal/src/worker.ts` for the worker's `NativeConnection`. Both resolve the same four modes, in priority order (`client.ts:43-96`) — **but note the fail-closed guard differs between them** (see below):
+Connection logic lives in `packages/temporal/src/client.ts` (client + schedule client, used by the web/API tier that *starts* workflows) and in `packages/temporal/src/worker.ts` for the worker's `NativeConnection`. Both resolve the same four modes, in priority order, through the shared `getTemporalConfig()` (`TEMPORAL_TLS=true` or an API key sets `tls`) — and **both channels share the same production fail-closed guard** (see below):
 
 | Mode | Trigger | What it does | Self-hosted fit |
 |---|---|---|---|
 | **API key** | `TEMPORAL_CLOUD_API_KEY` set | Temporal Cloud auth; injects system root CAs; `temporal-namespace` metadata | Cloud only |
 | **mTLS** | `TEMPORAL_TLS=true` + `TEMPORAL_CLIENT_CERT` + `TEMPORAL_CLIENT_KEY` | Client-certificate auth | **Recommended for self-hosted** with a TLS frontend |
 | **TLS, no auth** | `TEMPORAL_TLS=true` only | `tls: true` — "useful for self-hosted with TLS" (`client.ts:74-77`) | Self-hosted with TLS termination but no client certs |
-| **Insecure** | none of the above | Plaintext — **fails closed in production** | Local dev only |
+| **Insecure** | none of the above | Plaintext — **fails closed in production on both tiers** unless `TEMPORAL_ALLOW_INSECURE=true` | Local dev only |
 
 Key points for a self-hoster:
 
 - **Env contract:** `TEMPORAL_ADDRESS` (default `localhost:7233`), `TEMPORAL_NAMESPACE` (default `default`), and one of the auth sets above. Set the **same** values for the web/API tier (which starts workflows) and the worker.
-- **The client fails closed without TLS in production — the worker does not.** The **client** (web/API tier) throws on startup for an unauthenticated plaintext connection in production (`client.ts:84-94`, SOC 2 CC6.7), overridable only via `TEMPORAL_ALLOW_INSECURE=true`. The **worker** resolves the same four modes but has **no** production fail-closed guard — its insecure branch just logs "[Worker] Using insecure connection" and connects (the connection block inside `run()`, `worker.ts:156-190`). **Implication:** do not rely on the worker to refuse an insecure connection — enforce TLS yourself (give the cluster a TLS frontend and use mode 2 or 3 for both tiers). Do not use `TEMPORAL_ALLOW_INSECURE` for a customer deployment.
+- **Both tiers fail closed without TLS/auth in production.** The guard is one shared helper, `assertInsecureConnectionAllowed` (`client.ts:42-54`, SOC 2 CC6.7): in the insecure branch it throws when `NODE_ENV=production` and `TEMPORAL_ALLOW_INSECURE` is not `"true"`, and the error names the accepted alternatives (Temporal Cloud API key, mTLS certs, or `TEMPORAL_TLS=true`) plus the emergency override. The **client** calls it in `createConnection()`'s insecure branch (`client.ts:110`, before logging "Using insecure connection (local development)"), and the **worker** calls the same helper in its `NativeConnection` block (`worker.ts:780`, before the matching worker log line) — so a plaintext misconfiguration refuses startup on the web/API tier and on the worker alike, not just one of them. The only way past it is the emergency override `TEMPORAL_ALLOW_INSECURE=true`, which is not a deployment setting: **do not use it for a customer deployment** — give the cluster a TLS frontend and use mode 2 or 3 for both tiers. (Mode detail: the API-key and mTLS branches on the *client* also attach `temporal-namespace` metadata; the worker's API-key/mTLS branches authenticate without that metadata. The resolution order and the guard are identical.)
 - **Correlation headers.** The client attaches a correlation-ID interceptor to every workflow start (`client.ts:128-130`) — no server-side config needed, noted so you are not surprised by the header.
 
 ---
@@ -321,7 +321,7 @@ The Temporal-specific contract (see [`ENVIRONMENT-VARIABLES.md`](./ENVIRONMENT-V
 | `TEMPORAL_TLS` | Enable TLS | — | `true` enables mode 2/3 (`client.ts:22`) |
 | `TEMPORAL_CLIENT_CERT` / `TEMPORAL_CLIENT_KEY` | mTLS client cert/key | — | mode 2 (`client.ts:60-67`) |
 | `TEMPORAL_CLOUD_API_KEY` | Temporal Cloud API key | — | Cloud only; leave unset when self-hosting |
-| `TEMPORAL_ALLOW_INSECURE` | Emergency plaintext override in prod | — | **do not use for customer deployments** (`client.ts:86`) |
+| `TEMPORAL_ALLOW_INSECURE` | Emergency plaintext override in prod (both client and worker) | — | **do not use for customer deployments** (`client.ts:42-54`) |
 | `DYNAMIC_CONFIG_FILE_PATH` | Path to `dynamic-config.yaml` (server-side) | — | required to apply `blobSize` (§9) |
 | `FABRIC_AUDIT_LOG_RETENTION_ENABLED` etc. | Opt-in retention schedules | off | §6 |
 | `STORAGE_PROVIDER` | Object-storage backend | `minio` | `s3` for AWS (`storage/provider/index.ts:28`) |

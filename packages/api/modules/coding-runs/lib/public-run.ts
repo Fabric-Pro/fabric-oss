@@ -20,11 +20,18 @@ export async function publicCodingRuns<
 	) {
 		throw new ORPCError("NOT_FOUND", { message: "Coding run not found" });
 	}
+	// The worker's retry body can include authorized decision excerpts. Even the
+	// owner reads those through the scoped preview, never through run history.
+	const projected = runs.map((run) =>
+		run.provider === "LOOP" && "promptText" in run
+			? { ...run, promptText: null }
+			: run,
+	);
 	const ids = runs
 		.map((run) => remoteServerConnectionId(run.providerMetadata))
 		.filter((id): id is string => !!id);
 	if (!ids.length) {
-		return runs;
+		return projected;
 	}
 	const visible = await db.projectRemoteAgentServer.findMany({
 		where: {
@@ -32,12 +39,21 @@ export async function publicCodingRuns<
 			projectId: { in: projectIds },
 			OR: [{ userId }, { scope: "TEAM" }],
 		},
-		select: { id: true },
+		select: { id: true, projectId: true, scope: true, kind: true },
 	});
-	const visibleIds = new Set(visible.map((row) => row.id));
-	return runs.map((run) => {
+	const byId = new Map(visible.map((row) => [row.id, row]));
+	return projected.map((run) => {
 		const connectionId = remoteServerConnectionId(run.providerMetadata);
-		if (!connectionId || visibleIds.has(connectionId)) {
+		const server = connectionId ? byId.get(connectionId) : undefined;
+		if (
+			run.provider === "LOOP" &&
+			server?.projectId === run.projectId &&
+			server.scope === "TEAM" &&
+			server.kind === "FABRIC_LOOP"
+		) {
+			return { ...run, loopSharedRun: true };
+		}
+		if (!connectionId || (server && server.projectId === run.projectId)) {
 			return run;
 		}
 		return {

@@ -60,6 +60,10 @@ export type AuthClientErrorCodes = typeof authClient.$ERROR_CODES & {
 	// Raised by this repo's own step-up gate on the 2FA management endpoints
 	// (packages/auth/lib/two-factor-management-step-up.ts), not by better-auth.
 	STEP_UP_REQUIRED: string;
+	// Raised by this repo's own Tier-1 admin gate
+	// (packages/auth/lib/admin-step-up.ts) when an admin without an active
+	// second factor calls an admin endpoint in enforce mode.
+	ADMIN_TWO_FACTOR_REQUIRED: string;
 	// Passkey codes
 	CHALLENGE_NOT_FOUND: string;
 	FAILED_TO_VERIFY_REGISTRATION: string;

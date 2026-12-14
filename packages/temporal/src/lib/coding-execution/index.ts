@@ -81,8 +81,11 @@ export {
 	type LoopReadiness,
 	type LoopReadinessCheck,
 	loopStatusRefusal,
+	loopSubmissionRefusal,
+	loopSubmitSnapshot,
 	parseLoopStatus,
 } from "./loop-client";
+export { loopContextSources } from "./loop-context";
 // Fabric Loop runs (provider LOOP)
 export {
 	FABRIC_LOOP_CAPABILITIES,
@@ -95,6 +98,7 @@ export {
 	loopSnapshotOf,
 	reconcileFinishedLoopItem,
 } from "./loop-run-state";
+export { storyUrlFor } from "./loop-story-url";
 // Core interfaces
 export type {
 	CodingExecutionProvider,

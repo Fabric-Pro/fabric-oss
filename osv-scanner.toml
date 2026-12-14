@@ -30,7 +30,10 @@
 # First-party importers now resolve zod 4.6.7; third-party bundled v4 remains accepted.
 [[IgnoredVulns]]
 id = "GHSA-mrhx-c7xc-m3w5"
-ignoreUntil = 2026-12-31
+# Re-reviewed 2026-12-14: dependency-security lockfile guard passes (95/95);
+# lockfile still resolves only reviewed zod 3.25.75/3.25.76 third-party copies
+# and >= 4.6.6 elsewhere; no fixed v3 release. Renewed to 2027-03-31.
+ignoreUntil = 2027-03-31
 reason = "Remaining third-party Zod 3.25.75/3.25.76 and zod/v3 compatibility risk; no fixed v3 release exists. Mounted CopilotKit AG-UI CJS/ESM schemas and declarations use a reviewed exact-version patch plus isolated Zod 4.6.7 alias, with actual parser/capped-array/8MiB transport regression checks. CopilotKit direct v3 and other SDK v3 copies remain separately accepted; no all-copies closure is claimed. First-party and standalone v4 lockfile floors remain enforced. See SECURITY.md for scope and expiry."
 
 # The former deepmerge-ts entry (GHSA-ggr8-5vv4-36mx) was removed 2026-09-02:
@@ -45,14 +48,10 @@ reason = "Remaining third-party Zod 3.25.75/3.25.76 and zod/v3 compatibility ris
 # `@opentelemetry/core: ^2.2.0`) removed that island from the lockfile,
 # leaving nothing for the ignore to cover.
 
-# Identity 4.14.1 now accepts fixed MSAL 7.x. The separate Microsoft Agents
-# parent still pins reviewed 5.1.5; the source/lock guard retains this exception.
-# agents-hosting 1.10.2 moves to MSAL 7.1.1 but was published 2026-11-19,
-# inside the 24-hour minimumReleaseAge window when this was re-checked.
-[[IgnoredVulns]]
-id = "GHSA-xcx6-jx8p-x3h5"
-ignoreUntil = 2027-01-19
-reason = "MSAL 5.1.5 remains via Microsoft agents-hosting 1.8.1 (re-checked 2026-11-20; 1.10.2 with MSAL 7.1.1 is the planned replacement); Identity 4.14.1 and telemetry resolve fixed MSAL 7.1.2. The installed agents-hosting does not call acquireTokenByCode or acquireTokenInteractive. The dependency-security guard checks locked versions and named first-party auth-code credentials, calls and identity plugin registrations. Reviewed DefaultAzureCredential sites include Log Analytics and Anthropic federation. See SECURITY.md for the remaining third-party risk."
+# The former @azure/msal-node entry (GHSA-xcx6-jx8p-x3h5) was removed
+# 2026-12-14: @repo/web now depends on @microsoft/agents-hosting@1.10.2
+# (MSAL 7.1.1), so no vulnerable 5.x copy remains. The dependency-security
+# guard keeps the >=7.1.0 floor for every consumer. See SECURITY.md.
 
 # The former graphql-scalars entry (GHSA-x8rm-f576-gq67) was removed
 # 2026-11-20: a CopilotKit-scoped override pins graphql-scalars 1.24.0, which

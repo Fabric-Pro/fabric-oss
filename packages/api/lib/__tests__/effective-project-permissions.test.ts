@@ -269,6 +269,44 @@ describe("resolveEffectiveProjectPermissions", () => {
 		});
 	});
 
+	// The org-MFA gate evaluates the PROJECT's organization, so its
+	// `requireTwoFactor` flag rides the same project query as `deletedAt`.
+	it("reports a host organization that requires two-factor from the project query itself", async () => {
+		mocks.projectFindUnique.mockResolvedValue({
+			id: PROJECT_ID,
+			organizationId: ORG_ID,
+			userId: OWNER_ID,
+			organization: { deletedAt: null, requireTwoFactor: true },
+		});
+		mocks.projectMemberFindUnique.mockResolvedValue(null);
+		mocks.memberFindFirst.mockResolvedValue({ role: "member" });
+		const resolve = await load();
+		const access = await resolve(PROJECT_ID, USER_ID);
+		expect(access?.organizationRequireTwoFactor).toBe(true);
+		expect(mocks.projectFindUnique).toHaveBeenCalledTimes(1);
+		expect(mocks.projectFindUnique.mock.calls[0]?.[0]).toMatchObject({
+			select: {
+				organization: {
+					select: { deletedAt: true, requireTwoFactor: true },
+				},
+			},
+		});
+	});
+
+	it("reports a host organization that does not require two-factor as false", async () => {
+		mocks.projectFindUnique.mockResolvedValue({
+			id: PROJECT_ID,
+			organizationId: ORG_ID,
+			userId: OWNER_ID,
+			organization: { deletedAt: null, requireTwoFactor: false },
+		});
+		mocks.projectMemberFindUnique.mockResolvedValue(null);
+		mocks.memberFindFirst.mockResolvedValue({ role: "member" });
+		const resolve = await load();
+		const access = await resolve(PROJECT_ID, USER_ID);
+		expect(access?.organizationRequireTwoFactor).toBe(false);
+	});
+
 	it("reports a live host organization as not deleted", async () => {
 		mocks.projectFindUnique.mockResolvedValue({
 			id: PROJECT_ID,

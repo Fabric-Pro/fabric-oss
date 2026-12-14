@@ -603,6 +603,7 @@ describe("projects.instructions.finalize: publish first, scan afterwards (Fizzy 
 			"proj_1",
 			"user_1",
 			"instruction:update",
+			{ user: ctx.user, session: ctx.session },
 		);
 		const [, options] = m.workflowStart.mock.calls[0]! as [
 			string,

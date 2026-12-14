@@ -131,6 +131,8 @@ export {
 export { sweepChatGptPlanSourceRowsActivity } from "./chatgpt-plan-source-sweep";
 // Audit log sealing activities (opt-in, gated by FABRIC_AUDIT_LOG_SEALING_ENABLED)
 export { sealAuditLogActivity } from "./audit-log-seal";
+// Audit log export activities (opt-in, gated by FABRIC_AUDIT_LOG_EXPORT_ENABLED)
+export { exportAuditLogActivity } from "./audit-log-export";
 // Authority session cleanup activities
 export { expireAuthoritySessionsActivity } from "./authority-cleanup";
 // MCP OAuth-state / client-session cleanup activity (hourly schedule)

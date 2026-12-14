@@ -324,16 +324,21 @@ export function runView(
 }
 
 /** The same gates as the Portal's: the caller's live project permissions, every transport. */
-async function assertMayChange(projectId: string, userId: string) {
+async function assertMayChange(
+	projectId: string,
+	actor: Pick<ConsolidationActor, "userId" | "user" | "session">,
+) {
 	await assertProjectPermission(
 		projectId,
-		userId,
+		actor.userId,
 		Permissions.INSTRUCTION_CREATE,
+		{ user: actor.user, session: actor.session },
 	);
 	await assertProjectPermission(
 		projectId,
-		userId,
+		actor.userId,
 		Permissions.PROJECT_SETTINGS_EDIT,
+		{ user: actor.user, session: actor.session },
 	);
 }
 
@@ -362,6 +367,7 @@ export async function getConsolidationCommand(
 		input.projectId,
 		actor.userId,
 		Permissions.INSTRUCTION_READ,
+		{ user: actor.user, session: actor.session },
 	);
 	return {
 		run: runView(await getLatestInstructionConsolidation(input.projectId)),
@@ -377,6 +383,7 @@ export async function previewConsolidationCommand(
 		input.projectId,
 		actor.userId,
 		Permissions.INSTRUCTION_CREATE,
+		{ user: actor.user, session: actor.session },
 	);
 	const organizationId = await requireHostingOrganizationId(
 		input.projectId,
@@ -476,7 +483,7 @@ export async function startConsolidationCommand(
 	input: z.output<typeof startConsolidationInput> & { projectId: string },
 	actor: ConsolidationActor,
 ) {
-	await assertMayChange(input.projectId, actor.userId);
+	await assertMayChange(input.projectId, actor);
 	const organizationId = await requireHostingOrganizationId(
 		input.projectId,
 		actor.userId,
@@ -658,7 +665,7 @@ export async function retryConsolidationCommand(
 	input: { projectId: string },
 	actor: ConsolidationActor,
 ) {
-	await assertMayChange(input.projectId, actor.userId);
+	await assertMayChange(input.projectId, actor);
 	const organizationId = await requireHostingOrganizationId(
 		input.projectId,
 		actor.userId,
@@ -730,7 +737,7 @@ export async function syncConsolidationCommand(
 	input: { projectId: string },
 	actor: ConsolidationActor,
 ) {
-	await assertMayChange(input.projectId, actor.userId);
+	await assertMayChange(input.projectId, actor);
 	const organizationId = await requireHostingOrganizationId(
 		input.projectId,
 		actor.userId,

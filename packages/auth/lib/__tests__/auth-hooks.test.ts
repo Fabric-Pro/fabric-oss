@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
 	deleteSessionCookie: vi.fn(),
 	lockout: vi.fn(),
 	requireGrant: vi.fn(),
+	adminStepUp: vi.fn(),
 	logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 
@@ -76,6 +77,9 @@ vi.mock("../two-factor-management-step-up", () => ({
 	createPrismaStepUpGrantStore: vi.fn(),
 	requireStepUpGrant: mocks.requireGrant,
 	recordStepUpGrantOutcome: vi.fn(),
+}));
+vi.mock("../admin-step-up", () => ({
+	enforceAdminStepUp: mocks.adminStepUp,
 }));
 vi.mock("better-auth/cookies", async (importOriginal) => ({
 	...(await importOriginal<typeof import("better-auth/cookies")>()),
@@ -152,6 +156,27 @@ describe("signup and invitation gates", () => {
 			status: "FORBIDDEN",
 			body: { body: { code: "ACCOUNT_LOCKED", retryAfterSeconds: 60 } },
 		});
+	});
+
+	it("fails closed when the login check is unavailable", async () => {
+		mocks.checkLogin.mockRejectedValue(new Error("example db failure"));
+		await expect(
+			runHook(authOptions.hooks.before, {
+				path: "/sign-in/email",
+				body: { email: user.email },
+				context: {},
+			}),
+		).rejects.toMatchObject({
+			status: "SERVICE_UNAVAILABLE",
+			body: { body: { code: "LOGIN_CHECK_UNAVAILABLE" } },
+		});
+		expect(mocks.logger.error).toHaveBeenCalledWith(
+			expect.objectContaining({
+				event: "auth.bruteforce.check.error",
+				security: true,
+			}),
+			expect.any(String),
+		);
 	});
 
 	it("refuses a non-text email before CAPTCHA", async () => {
@@ -503,6 +528,11 @@ describe("step-up and fresh-session 2FA", () => {
 			name: "management grant",
 			check: mocks.requireGrant,
 			path: "/two-factor/disable",
+		},
+		{
+			name: "admin step-up",
+			check: mocks.adminStepUp,
+			path: "/admin/impersonate-user",
 		},
 	])("propagates a refusal from the $name check", async ({ check, path }) => {
 		const refusal = new APIError("FORBIDDEN");

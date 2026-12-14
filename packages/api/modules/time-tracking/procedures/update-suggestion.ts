@@ -82,6 +82,7 @@ export const updateTimeSuggestionProcedure = tenantProtectedProcedure
 			suggestion.projectId,
 			userId,
 			Permissions.TIME_LOG,
+			{ user: context.user, session: context.session },
 		);
 		if (suggestion.status !== "PENDING") {
 			throw new ORPCError("CONFLICT", {

@@ -100,6 +100,7 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
+import { parseAsString, useQueryStates } from "nuqs";
 import {
 	type CSSProperties,
 	type HTMLAttributes,
@@ -198,6 +199,7 @@ import {
 	useCapabilityGates,
 } from "../capability-gates/useCapabilityGates";
 import { CodingRunDialog } from "../coding-runs/CodingRunDialog";
+import { LoopStoryWorkbench } from "../coding-runs/LoopStoryWorkbench";
 import { StartImplementationSessionButton } from "../coding-runs/StartImplementationSessionButton";
 import { AttachmentsField } from "./AttachmentsField";
 import { BacklogAuditDialog, type HistoryView } from "./BacklogAuditDialog";
@@ -464,6 +466,10 @@ export function StoriesRoadmap({ projectId, organizationSlug }: Props) {
 	// effect can scroll the row into view and pulse a highlight ring once the
 	// stories query has rendered.
 	const focusStoryId = searchParams.get("storyId");
+	const [workbench, setWorkbench] = useQueryStates(
+		{ loopStory: parseAsString, loopRun: parseAsString },
+		{ shallow: true, scroll: false },
+	);
 	const { organizationId, basePath: contextBasePath } =
 		useOrganizationContext();
 	const basePath = organizationSlug
@@ -811,6 +817,7 @@ export function StoriesRoadmap({ projectId, organizationSlug }: Props) {
 	// Fetch stories
 	const {
 		data: storiesData,
+		isError: storiesError,
 		isLoading: storiesLoading,
 		refetch: refetchStories,
 	} = useQuery({
@@ -4215,8 +4222,27 @@ export function StoriesRoadmap({ projectId, organizationSlug }: Props) {
 
 				{duplicateResolveDialog}
 				{duplicateScanCompletionDialog}
+				{workbench.loopStory && (
+					<LoopStoryWorkbench
+						{...workbench}
+						projectId={projectId}
+						stories={storiesError ? [] : stories}
+						organizationId={organizationId}
+						onSelect={(selection) => {
+							void setWorkbench(selection);
+						}}
+						onSession={(id) => {
+							void setWorkbench(null);
+							setActiveCodingRunId(id);
+						}}
+					/>
+				)}
 				<CodingRunDialog
-					open={!!activeCodingRunId}
+					onExpand={(loopStory, loopRun) => {
+						setActiveCodingRunId(null);
+						void setWorkbench({ loopStory, loopRun });
+					}}
+					open={!!activeCodingRunId && !workbench.loopStory}
 					onOpenChange={(open) => !open && setActiveCodingRunId(null)}
 					codingRunId={activeCodingRunId ?? ""}
 					organizationId={organizationId}

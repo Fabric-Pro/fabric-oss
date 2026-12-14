@@ -54,6 +54,8 @@ const eventSchema = z.object({
 		id: z.string().min(1).max(200),
 		external: z
 			.object({
+				system: z.string().optional(),
+				storyId: z.string().optional(),
 				runId: z.string().optional(),
 				projectId: z.string().optional(),
 			})
@@ -159,34 +161,44 @@ export async function POST(
 		return NextResponse.json({ accepted: false }, { status: 400 });
 	}
 
-	// Item ids are the Loop server's own, so the run is found within this
-	// connection only: its project, then its pinned server.
-	const runs = await db.codingRun.findMany({
+	// A shared runner also sends hints for other trackers. Only a portal
+	// submission can wake a portal workflow, even when the IDs coincide.
+	const external = event.item.external;
+	if (
+		external?.system !== "fabric" ||
+		!external.runId ||
+		external.projectId !== config.projectId
+	) {
+		return accepted();
+	}
+	const run = await db.codingRun.findFirst({
 		where: {
+			id: external.runId,
 			organizationId: config.organizationId,
 			projectId: config.projectId,
 			provider: "LOOP",
 			providerSessionId: event.item.id,
 			status: { in: [...ACTIVE_STATUSES] },
 		},
-		select: { id: true, workflowId: true, providerMetadata: true },
-		take: 5,
+		select: {
+			id: true,
+			storyId: true,
+			workflowId: true,
+			providerMetadata: true,
+		},
 	});
-	const run = runs.find(
-		(candidate) =>
-			(
-				candidate.providerMetadata as {
-					executionTarget?: { connectionId?: unknown };
-				} | null
-			)?.executionTarget?.connectionId === config.connectionId,
-	);
-	// The message must name this run and project too (the Loop echoes the
-	// ids it was given), or nothing is woken.
-	const external = event.item.external;
+	// The original notification format omitted storyId. Check it when present.
+	const metadata = run?.providerMetadata as
+		| {
+				executionTarget?: { connectionId?: unknown };
+		  }
+		| null
+		| undefined;
 	if (
 		!run ||
-		external?.runId !== run.id ||
-		external?.projectId !== config.projectId
+		run.id !== external.runId ||
+		(external.storyId !== undefined && external.storyId !== run.storyId) ||
+		metadata?.executionTarget?.connectionId !== config.connectionId
 	) {
 		return accepted();
 	}

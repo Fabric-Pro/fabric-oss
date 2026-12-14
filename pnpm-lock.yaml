@@ -215,7 +215,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: ^4.1.12
-        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.19.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.2.0))(vite@7.3.7(@types/node@22.19.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.20.6)(yaml@2.9.0))
+        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.19.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.4.0))(vite@7.3.7(@types/node@22.19.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.20.6)(yaml@2.9.0))
 
   agents/langchain/backlog-updater:
     dependencies:
@@ -261,7 +261,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: ^4.1.12
-        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.19.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.2.0))(vite@7.3.7(@types/node@22.19.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
+        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.19.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.4.0))(vite@7.3.7(@types/node@22.19.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
 
   agents/langchain/custom-agent-runtime:
     dependencies:
@@ -489,7 +489,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: ^4.1.12
-        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.19.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.2.0))(vite@7.3.7(@types/node@22.19.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.20.6)(yaml@2.9.0))
+        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.19.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.4.0))(vite@7.3.7(@types/node@22.19.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.20.6)(yaml@2.9.0))
 
   agents/langchain/project-document-generator:
     dependencies:
@@ -562,7 +562,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: ^4.1.12
-        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.19.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.2.0))(vite@7.3.7(@types/node@22.19.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.20.6)(yaml@2.9.0))
+        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.19.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.4.0))(vite@7.3.7(@types/node@22.19.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.20.6)(yaml@2.9.0))
 
   agents/langchain/prompt-enhancer:
     dependencies:
@@ -617,7 +617,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: ^4.1.12
-        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.19.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.2.0))(vite@7.3.7(@types/node@22.19.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.20.6)(yaml@2.9.0))
+        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.19.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.4.0))(vite@7.3.7(@types/node@22.19.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.20.6)(yaml@2.9.0))
 
   agents/langchain/story-breakdown:
     dependencies:
@@ -672,7 +672,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: ^4.1.12
-        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.19.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.2.0))(vite@7.3.7(@types/node@22.19.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.20.6)(yaml@2.9.0))
+        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.19.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.4.0))(vite@7.3.7(@types/node@22.19.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.20.6)(yaml@2.9.0))
 
   agents/langchain/task-planner:
     dependencies:
@@ -727,7 +727,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: ^4.1.12
-        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.19.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.2.0))(vite@7.3.7(@types/node@22.19.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.20.6)(yaml@2.9.0))
+        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.19.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.4.0))(vite@7.3.7(@types/node@22.19.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.20.6)(yaml@2.9.0))
 
   agents/langchain/weave-planners:
     dependencies:
@@ -779,7 +779,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: ^4.1.12
-        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@20.19.27)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.2.0))(vite@7.3.7(@types/node@20.19.27)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
+        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@20.19.27)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.4.0))(vite@7.3.7(@types/node@20.19.27)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
 
   agents/langchain/weave-readers:
     dependencies:
@@ -831,7 +831,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: ^4.1.12
-        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@20.19.27)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.2.0))(vite@7.3.7(@types/node@20.19.27)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
+        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@20.19.27)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.4.0))(vite@7.3.7(@types/node@20.19.27)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
 
   agents/langchain/weave-shuttle:
     dependencies:
@@ -862,7 +862,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: ^4.1.12
-        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@20.19.27)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.2.0))(vite@7.3.7(@types/node@20.19.27)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
+        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@20.19.27)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.4.0))(vite@7.3.7(@types/node@20.19.27)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
 
   apps/web:
     dependencies:
@@ -889,7 +889,7 @@ importers:
         version: 1.80.0(@ag-ui/core@1.0.2(patch_hash=153de2e00fea90a9c5f72a661e584c87c49fcd96634ffb4d97aafac580e95bf6)(zod@4.6.7))(@cfworker/json-schema@4.1.1)(@types/react-dom@19.2.2(@types/react@19.2.2))(@types/react@19.2.2)(encoding@0.1.13)(react-dom@19.2.0(react@19.2.0))(react@19.2.0)(supports-color@10.2.2)(zod@4.6.7)
       '@copilotkit/runtime':
         specifier: 1.80.0
-        version: 1.80.0(2f5552c471fdec80c10a0c4bd87fc610)
+        version: 1.80.0(d3679d5fc490b50c23c3b511295f97a1)
       '@copilotkit/runtime-client-gql':
         specifier: 1.80.0
         version: 1.80.0(@ag-ui/core@1.0.2(patch_hash=153de2e00fea90a9c5f72a661e584c87c49fcd96634ffb4d97aafac580e95bf6)(zod@4.6.7))(encoding@0.1.13)(react@19.2.0)
@@ -920,6 +920,12 @@ importers:
       '@marsidev/react-turnstile':
         specifier: ^1.4.2
         version: 1.4.2(react-dom@19.2.0(react@19.2.0))(react@19.2.0)
+      '@microsoft/agents-activity':
+        specifier: 1.10.2
+        version: 1.10.2
+      '@microsoft/agents-hosting':
+        specifier: 1.10.2
+        version: 1.10.2(@opentelemetry/api-logs@0.223.2)(@opentelemetry/api@1.9.1)(supports-color@10.2.2)
       '@modelcontextprotocol/ext-apps':
         specifier: ^1.2.0
         version: 1.2.0(@modelcontextprotocol/sdk@1.32.1(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.7))(react-dom@19.2.0(react@19.2.0))(react@19.2.0)(zod@4.6.7)
@@ -1273,7 +1279,7 @@ importers:
         version: 5.11.1(supports-color@10.2.2)
       isomorphic-dompurify:
         specifier: ^3.6.0
-        version: 3.7.1(@noble/hashes@2.2.0)
+        version: 3.7.1(@noble/hashes@2.4.0)
       jose:
         specifier: ^6.1.3
         version: 6.1.3
@@ -1584,7 +1590,7 @@ importers:
         version: 1.0.2(patch_hash=153de2e00fea90a9c5f72a661e584c87c49fcd96634ffb4d97aafac580e95bf6)(zod@4.6.7)
       '@copilotkit/runtime':
         specifier: 1.80.0
-        version: 1.80.0(6c2d96ac47c01ae3d3100a38bab31c81)
+        version: 1.80.0(11f835d788fd10e59c775cc34775cc20)
       '@opentelemetry/api':
         specifier: 1.9.1
         version: 1.9.1
@@ -1602,7 +1608,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: ^4.1.12
-        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@24.10.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.2.0))(vite@7.3.7(@types/node@24.10.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
+        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@24.10.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.4.0))(vite@7.3.7(@types/node@24.10.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
 
   packages/agent-prompts:
     dependencies:
@@ -1636,7 +1642,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: ^4.1.12
-        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@24.10.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.2.0))(vite@7.3.7(@types/node@24.10.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
+        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@24.10.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.4.0))(vite@7.3.7(@types/node@24.10.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
 
   packages/agent-runtime:
     dependencies:
@@ -1761,7 +1767,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: ^4.1.12
-        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@24.10.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.2.0))(vite@7.3.7(@types/node@24.10.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
+        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@24.10.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.4.0))(vite@7.3.7(@types/node@24.10.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
 
   packages/ai-token:
     dependencies:
@@ -1780,7 +1786,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: ^4.1.12
-        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@24.10.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.2.0))(vite@7.3.7(@types/node@24.10.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
+        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@24.10.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.4.0))(vite@7.3.7(@types/node@24.10.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
 
   packages/api:
     dependencies:
@@ -1979,7 +1985,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: ^4.1.12
-        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@24.10.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.2.0))(vite@7.3.7(@types/node@24.10.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
+        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@24.10.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.4.0))(vite@7.3.7(@types/node@24.10.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
 
   packages/atlas:
     dependencies:
@@ -2022,7 +2028,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: ^4.1.12
-        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.19.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.2.0))(vite@7.3.7(@types/node@22.19.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
+        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.19.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.4.0))(vite@7.3.7(@types/node@22.19.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
 
   packages/auth:
     dependencies:
@@ -2089,7 +2095,7 @@ importers:
         version: 24.10.0
       vitest:
         specifier: ^4.1.12
-        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@24.10.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.2.0))(vite@7.3.7(@types/node@24.10.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
+        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@24.10.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.4.0))(vite@7.3.7(@types/node@24.10.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
 
   packages/cli:
     dependencies:
@@ -2129,7 +2135,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: ^4.1.12
-        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@24.10.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.2.0))(vite@7.3.7(@types/node@24.10.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
+        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@24.10.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.4.0))(vite@7.3.7(@types/node@24.10.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
 
   packages/code-validation:
     dependencies:
@@ -2151,7 +2157,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: ^4.1.12
-        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@20.19.27)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.2.0))(vite@7.3.7(@types/node@20.19.27)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
+        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@20.19.27)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.4.0))(vite@7.3.7(@types/node@20.19.27)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
 
   packages/connectors:
     dependencies:
@@ -2170,7 +2176,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: ^4.1.12
-        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.5.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.2.0))(vite@7.3.7(@types/node@22.5.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
+        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.5.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.4.0))(vite@7.3.7(@types/node@22.5.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
 
   packages/database:
     dependencies:
@@ -2258,7 +2264,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: ^4.1.12
-        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@24.10.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.2.0))(vite@7.3.7(@types/node@24.10.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.20.6)(yaml@2.9.0))
+        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@24.10.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.4.0))(vite@7.3.7(@types/node@24.10.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.20.6)(yaml@2.9.0))
 
   packages/databricks:
     dependencies:
@@ -2274,7 +2280,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: ^4.1.12
-        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@20.19.27)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.2.0))(vite@7.3.7(@types/node@20.19.27)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
+        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@20.19.27)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.4.0))(vite@7.3.7(@types/node@20.19.27)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
 
   packages/editor-utils:
     dependencies:
@@ -2352,7 +2358,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: ^4.1.12
-        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@24.10.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.2.0))(vite@7.3.7(@types/node@24.10.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
+        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@24.10.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.4.0))(vite@7.3.7(@types/node@24.10.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
 
   packages/fabric-app: {}
 
@@ -2410,7 +2416,7 @@ importers:
         version: 24.10.0
       vitest:
         specifier: ^4.1.12
-        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@24.10.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.2.0))(vite@7.3.7(@types/node@24.10.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
+        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@24.10.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.4.0))(vite@7.3.7(@types/node@24.10.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
 
   packages/integrations:
     dependencies:
@@ -2450,7 +2456,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: ^4.1.12
-        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@24.10.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.2.0))(vite@7.3.7(@types/node@24.10.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
+        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@24.10.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.4.0))(vite@7.3.7(@types/node@24.10.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
 
   packages/integrations-github:
     dependencies:
@@ -2589,7 +2595,7 @@ importers:
         version: 24.10.0
       vitest:
         specifier: ^4.1.12
-        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@24.10.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.2.0))(vite@7.3.7(@types/node@24.10.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
+        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@24.10.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.4.0))(vite@7.3.7(@types/node@24.10.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
 
   packages/mail:
     dependencies:
@@ -2641,7 +2647,7 @@ importers:
         version: 19.2.2
       vitest:
         specifier: ^4.1.12
-        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@24.10.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.2.0))(vite@7.3.7(@types/node@24.10.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
+        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@24.10.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.4.0))(vite@7.3.7(@types/node@24.10.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
 
   packages/mcp:
     dependencies:
@@ -2681,7 +2687,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: ^4.1.12
-        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@24.10.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.2.0))(vite@7.3.7(@types/node@24.10.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
+        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@24.10.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.4.0))(vite@7.3.7(@types/node@24.10.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
 
   packages/mcp-registry:
     devDependencies:
@@ -2693,7 +2699,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: ^4.1.12
-        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@24.10.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.2.0))(vite@7.3.7(@types/node@24.10.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
+        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@24.10.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.4.0))(vite@7.3.7(@types/node@24.10.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
 
   packages/mcp-server:
     dependencies:
@@ -2807,7 +2813,7 @@ importers:
         version: 24.10.0
       vitest:
         specifier: ^4.1.12
-        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@24.10.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.2.0))(vite@7.3.7(@types/node@24.10.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
+        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@24.10.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.4.0))(vite@7.3.7(@types/node@24.10.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
 
   packages/openapi-tools:
     dependencies:
@@ -2847,7 +2853,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: ^4.1.12
-        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.19.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.2.0))(vite@7.3.7(@types/node@22.19.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
+        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.19.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.4.0))(vite@7.3.7(@types/node@22.19.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
 
   packages/payments:
     dependencies:
@@ -2887,7 +2893,7 @@ importers:
         version: 24.10.0
       vitest:
         specifier: ^4.1.12
-        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@24.10.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.2.0))(vite@7.3.7(@types/node@24.10.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
+        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@24.10.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.4.0))(vite@7.3.7(@types/node@24.10.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
 
   packages/rag:
     dependencies:
@@ -2972,7 +2978,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: ^4.1.12
-        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.19.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.2.0))(vite@7.3.7(@types/node@22.19.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.20.6)(yaml@2.9.0))
+        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.19.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.4.0))(vite@7.3.7(@types/node@22.19.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.20.6)(yaml@2.9.0))
 
   packages/sandbox:
     dependencies:
@@ -3003,7 +3009,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: ^4.1.12
-        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@24.10.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.2.0))(vite@7.3.7(@types/node@24.10.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
+        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@24.10.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.4.0))(vite@7.3.7(@types/node@24.10.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
 
   packages/sdk-mcp:
     dependencies:
@@ -3084,7 +3090,7 @@ importers:
         version: 24.10.0
       vitest:
         specifier: ^4.1.12
-        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@24.10.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.2.0))(vite@7.3.7(@types/node@24.10.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
+        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@24.10.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.4.0))(vite@7.3.7(@types/node@24.10.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
 
   packages/temporal:
     dependencies:
@@ -3322,7 +3328,7 @@ importers:
         version: 8.12.3
       vitest:
         specifier: ^4.1.12
-        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.19.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.2.0))(vite@7.3.7(@types/node@22.19.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.20.6)(yaml@2.9.0))
+        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.19.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.4.0))(vite@7.3.7(@types/node@22.19.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.20.6)(yaml@2.9.0))
 
   packages/utils:
     dependencies:
@@ -3383,7 +3389,7 @@ importers:
         version: 3.2.6
       vitest:
         specifier: ^4.1.12
-        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@24.10.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.2.0))(vite@7.3.7(@types/node@24.10.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
+        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@24.10.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.4.0))(vite@7.3.7(@types/node@24.10.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
 
   packages/weave-core:
     dependencies:
@@ -3487,7 +3493,7 @@ importers:
         version: 4.20.6
       vitest:
         specifier: ^4.1.12
-        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@24.10.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.2.0))(vite@7.3.7(@types/node@24.10.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.20.6)(yaml@2.9.0))
+        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@24.10.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.4.0))(vite@7.3.7(@types/node@24.10.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.20.6)(yaml@2.9.0))
 
   tooling/tailwind:
     devDependencies:
@@ -4302,20 +4308,20 @@ packages:
     resolution: {integrity: sha512-hTbvOi9Ko2Jvn+G/fSmjzHf9WbNcf/o3epMtbeGx/pMwMrVAbi6OgCJVeCfsAb8IybSRpaCSc4EDRlYAhgngUQ==}
     engines: {node: '>=0.8.0'}
 
-  '@azure/msal-common@16.15.0':
-    resolution: {integrity: sha512-lwdLb1B9Q5nEhPLVIKe78XH5wFMN15fCiDkY7ylPDSWZuWcD93G3jpJajrKhO3CQld8SLKz0sHiOi24mxdvtsg==}
+  '@azure/msal-common@16.14.3':
+    resolution: {integrity: sha512-tz3GvMrR9V/plb2lDdW8qaO8CPpfZevdExBKjltzzbAtyhK0eB2UIvji1aU+gkyHj3fxQ2ie+LNHyMXdmo8wOg==}
     engines: {node: '>=0.8.0'}
 
-  '@azure/msal-common@16.5.2':
-    resolution: {integrity: sha512-GkDEL6TYo3HgT3UuqakdgE9PZfc1hMki6+Hwgy1uddb/EauvAKfu85vVhuofRSo22D1xTnWt8Ucwfg4vSCVwvA==}
+  '@azure/msal-common@16.15.0':
+    resolution: {integrity: sha512-lwdLb1B9Q5nEhPLVIKe78XH5wFMN15fCiDkY7ylPDSWZuWcD93G3jpJajrKhO3CQld8SLKz0sHiOi24mxdvtsg==}
     engines: {node: '>=0.8.0'}
 
   '@azure/msal-common@16.6.1':
     resolution: {integrity: sha512-VxKdEtUwDuLD0F1hOQP7kye0YadZxFJfv37Em440geEf/w9uggKnHpRrqwZJOdxmPUOdhZ9kyRtKuAJW8wUcRg==}
     engines: {node: '>=0.8.0'}
 
-  '@azure/msal-node@5.1.5':
-    resolution: {integrity: sha512-ObTeMoNPmq19X3z40et9Xvs4ZoWVeJg43PZMRLG5iwVL+2nCtAerG3YTDItqPp1CfXNwmCXBbg8jn1DOx65c3g==}
+  '@azure/msal-node@7.1.1':
+    resolution: {integrity: sha512-zHXTJB38XVrsNaXrPBCMqEUjeyQysFfgmKtUHRDsEKTRjNIPckJ/w6fE5wBXrmJXBim1D3C7O7LOag0msPTrgw==}
     engines: {node: '>=20'}
 
   '@azure/msal-node@7.1.2':
@@ -6834,17 +6840,17 @@ packages:
   '@mermaid-js/parser@1.2.0':
     resolution: {integrity: sha512-oYPyv8A4As1yH5Bx+04iQEQxXuIQDe0GKCNSRgao6z8AM9jixXIfP0vsppRLvGf+nKIOb9/LdpWA4YuJiVvESA==}
 
-  '@microsoft/agents-activity@1.8.1':
-    resolution: {integrity: sha512-aChclMg9zMMnosb05YW0Yn2BH8ZRpPuUkm9Q6t1XTKHIjO6HtKXQNawfeNtutF4LhWRJWSFcWBe1H/ZHSrlxcg==}
-    engines: {node: '>=20.0.0'}
+  '@microsoft/agents-activity@1.10.2':
+    resolution: {integrity: sha512-a1I5W0Voa5uqK06WU4tjBwdwElqhMDTnA8UFsz8CbQARHr8Ix7pWq09rjdTADkMuuek7qrma5l6LqALdn/E0jg==}
+    engines: {node: '>=22.0.0'}
 
-  '@microsoft/agents-hosting@1.8.1':
-    resolution: {integrity: sha512-202JTbSmU5haonQicEVZeYx4hJIY+LJwSd6QeYnVPLGC++cO+MMksqg/uCryWJN9OVNyCg4I7AOBFD4N6z74Hw==}
-    engines: {node: '>=20.0.0'}
+  '@microsoft/agents-hosting@1.10.2':
+    resolution: {integrity: sha512-l8ZNDQTGrSwNaXwivRwE5hOxhYkB7U+mIi3HlnSsVpUEGAZoNp+RMgXP71J4C9RRNp2qGXo6ySukoKNFN5VGhQ==}
+    engines: {node: '>=22.0.0'}
 
-  '@microsoft/agents-telemetry@1.8.1':
-    resolution: {integrity: sha512-RMymUnHffoXgHBu4rqNhjaKZMu9cPL1ssmghm4NW8mjIhq2RchXHtJxHakQkV2L2gf2BaQXGqm7ZXvjl90uVQQ==}
-    engines: {node: '>=20.0.0'}
+  '@microsoft/agents-telemetry@1.10.2':
+    resolution: {integrity: sha512-dhxe7hbQU2hwXPTCj235v1OtWNP4V9T+Eph7PtMWg8QQJOFRB1RRQ8o9s5XFkXXm5JbWcxQuWk1iGfs65D02nQ==}
+    engines: {node: '>=22.0.0'}
     peerDependencies:
       '@opentelemetry/api': '1'
       '@opentelemetry/api-logs': '>=0.214.0 <1'
@@ -6990,16 +6996,16 @@ packages:
     resolution: {integrity: sha512-Z6pjIZ/8IJcCGzb2S/0Px5J81yij85xASuk1teLNeg75bfT07MV3a/O2Mtn1I2se43k3lkVEcFaR10N4cgQcZA==}
     engines: {node: '>= 20.19.0'}
 
-  '@noble/hashes@1.8.0':
-    resolution: {integrity: sha512-jCs9ldd7NwzpgXDIf6P3+NrHh9/sD6CQdxHyjQI+h/6rDNo88ypBxxz45UDuZHz9r3tNz7N/VInSVoVdtXEI4A==}
-    engines: {node: ^14.21.3 || >=16}
-
   '@noble/hashes@2.0.1':
     resolution: {integrity: sha512-XlOlEbQcE9fmuXxrVTXCTlG2nlRXa9Rj3rr5Ue/+tX+nmkgbX720YHh0VR3hBF9xDvwnb8D2shVGOwNx+ulArw==}
     engines: {node: '>= 20.19.0'}
 
   '@noble/hashes@2.2.0':
     resolution: {integrity: sha512-IYqDGiTXab6FniAgnSdZwgWbomxpy9FtYvLKs7wCUs2a8RkITG+DFGO1DM9cr+E3/RgADRpFjrKVaJ1z6sjtEg==}
+    engines: {node: '>= 20.19.0'}
+
+  '@noble/hashes@2.4.0':
+    resolution: {integrity: sha512-X5XaVWZIBCT7HHZGm5I7ZQXDwLG+bGXuSrMQAW+7Zvl87h1kmc1ZB1VSRJcpUfoUrGQp4Fkoxm5kZ+Ms+aW+eA==}
     engines: {node: '>= 20.19.0'}
 
   '@nodable/entities@3.1.0':
@@ -19898,11 +19904,11 @@ packages:
     peerDependencies:
       zod: ^4.6.7
 
-  zod@3.25.75:
-    resolution: {integrity: sha512-OhpzAmVzabPOL6C3A3gpAifqr9MqihV/Msx3gor2b2kviCgcb+HM9SEOpMWwwNp9MRunWnhtAKUoo0AHhjyPPg==}
-
   zod@3.25.76:
     resolution: {integrity: sha512-gzUt/qt81nXsFGKIFcC3YnfEAx5NkunCfnDlvuBSSFS02bcXu4Lmea0AFIUwbLWxWPx3d9p8S5QoaujKcNQxcQ==}
+
+  zod@4.6.6:
+    resolution: {integrity: sha512-4UmzQUF5fxvfcYHlbjBmejU+w+hbDnWFx4aS8kBx7nPBHcO2SqPbpAG8snbdg+Xse4pRefR98hgjFgIMCI/UhA==}
 
   zod@4.6.7:
     resolution: {integrity: sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==}
@@ -21471,18 +21477,16 @@ snapshots:
     dependencies:
       '@azure/msal-common': 16.6.1
 
-  '@azure/msal-common@16.15.0': {}
+  '@azure/msal-common@16.14.3': {}
 
-  '@azure/msal-common@16.5.2':
-    optional: true
+  '@azure/msal-common@16.15.0': {}
 
   '@azure/msal-common@16.6.1': {}
 
-  '@azure/msal-node@5.1.5':
+  '@azure/msal-node@7.1.1':
     dependencies:
-      '@azure/msal-common': 16.5.2
+      '@azure/msal-common': 16.14.3
       jsonwebtoken: 9.0.3
-    optional: true
 
   '@azure/msal-node@7.1.2':
     dependencies:
@@ -22087,12 +22091,12 @@ snapshots:
       - encoding
       - zod
 
-  '@copilotkit/channels-intelligence@0.11.1(@ag-ui/core@1.0.2(patch_hash=153de2e00fea90a9c5f72a661e584c87c49fcd96634ffb4d97aafac580e95bf6)(zod@4.6.7))(@microsoft/agents-activity@1.8.1)(@microsoft/agents-hosting@1.8.1(@opentelemetry/api-logs@0.223.2)(@opentelemetry/api@1.9.1)(supports-color@10.2.2))(@types/express@5.0.5)(bufferutil@4.0.9)(debug@4.4.3(supports-color@10.2.2))(encoding@0.1.13)(express@5.2.1(supports-color@10.2.2))(supports-color@10.2.2)(utf-8-validate@5.0.10)(zod@3.25.76)':
+  '@copilotkit/channels-intelligence@0.11.1(@ag-ui/core@1.0.2(patch_hash=153de2e00fea90a9c5f72a661e584c87c49fcd96634ffb4d97aafac580e95bf6)(zod@4.6.7))(@microsoft/agents-activity@1.10.2)(@microsoft/agents-hosting@1.10.2(@opentelemetry/api-logs@0.223.2)(@opentelemetry/api@1.9.1)(supports-color@10.2.2))(@types/express@5.0.5)(bufferutil@4.0.9)(debug@4.4.3(supports-color@10.2.2))(encoding@0.1.13)(express@5.2.1(supports-color@10.2.2))(supports-color@10.2.2)(utf-8-validate@5.0.10)(zod@3.25.76)':
     dependencies:
       '@ag-ui/client': 1.0.2
       '@copilotkit/channels-core': 0.11.1(encoding@0.1.13)(zod@3.25.76)
       '@copilotkit/channels-slack': 0.11.1(@types/express@5.0.5)(bufferutil@4.0.9)(debug@4.4.3(supports-color@10.2.2))(encoding@0.1.13)(supports-color@10.2.2)(utf-8-validate@5.0.10)(zod@3.25.76)
-      '@copilotkit/channels-teams': 0.11.1(@microsoft/agents-activity@1.8.1)(@microsoft/agents-hosting@1.8.1(@opentelemetry/api-logs@0.223.2)(@opentelemetry/api@1.9.1)(supports-color@10.2.2))(encoding@0.1.13)(express@5.2.1(supports-color@10.2.2))(zod@3.25.76)
+      '@copilotkit/channels-teams': 0.11.1(@microsoft/agents-activity@1.10.2)(@microsoft/agents-hosting@1.10.2(@opentelemetry/api-logs@0.223.2)(@opentelemetry/api@1.9.1)(supports-color@10.2.2))(encoding@0.1.13)(express@5.2.1(supports-color@10.2.2))(zod@3.25.76)
       '@copilotkit/channels-ui': 0.11.1(@ag-ui/core@1.0.2(patch_hash=153de2e00fea90a9c5f72a661e584c87c49fcd96634ffb4d97aafac580e95bf6)(zod@4.6.7))(encoding@0.1.13)
       phoenix: 1.8.13
     transitivePeerDependencies:
@@ -22129,7 +22133,7 @@ snapshots:
       - utf-8-validate
       - zod
 
-  '@copilotkit/channels-teams@0.11.1(@microsoft/agents-activity@1.8.1)(@microsoft/agents-hosting@1.8.1(@opentelemetry/api-logs@0.223.2)(@opentelemetry/api@1.9.1)(supports-color@10.2.2))(encoding@0.1.13)(express@5.2.1(supports-color@10.2.2))(zod@3.25.76)':
+  '@copilotkit/channels-teams@0.11.1(@microsoft/agents-activity@1.10.2)(@microsoft/agents-hosting@1.10.2(@opentelemetry/api-logs@0.223.2)(@opentelemetry/api@1.9.1)(supports-color@10.2.2))(encoding@0.1.13)(express@5.2.1(supports-color@10.2.2))(zod@3.25.76)':
     dependencies:
       '@ag-ui/client': 1.0.2
       '@ag-ui/core': 1.0.2(patch_hash=153de2e00fea90a9c5f72a661e584c87c49fcd96634ffb4d97aafac580e95bf6)(zod@4.6.7)
@@ -22139,8 +22143,8 @@ snapshots:
       '@copilotkit/shared': 1.80.0(@ag-ui/core@1.0.2(patch_hash=153de2e00fea90a9c5f72a661e584c87c49fcd96634ffb4d97aafac580e95bf6)(zod@4.6.7))(encoding@0.1.13)
       rxjs: 7.8.1
     optionalDependencies:
-      '@microsoft/agents-activity': 1.8.1
-      '@microsoft/agents-hosting': 1.8.1(@opentelemetry/api-logs@0.223.2)(@opentelemetry/api@1.9.1)(supports-color@10.2.2)
+      '@microsoft/agents-activity': 1.10.2
+      '@microsoft/agents-hosting': 1.10.2(@opentelemetry/api-logs@0.223.2)(@opentelemetry/api@1.9.1)(supports-color@10.2.2)
       express: 5.2.1(supports-color@10.2.2)
     transitivePeerDependencies:
       - encoding
@@ -22277,75 +22281,7 @@ snapshots:
       - '@ag-ui/core'
       - encoding
 
-  '@copilotkit/runtime@1.80.0(2f5552c471fdec80c10a0c4bd87fc610)':
-    dependencies:
-      '@ag-ui/a2ui-middleware': 0.0.10(@ag-ui/client@1.0.2)(rxjs@7.8.1)
-      '@ag-ui/client': 1.0.2
-      '@ag-ui/core': 1.0.2(patch_hash=153de2e00fea90a9c5f72a661e584c87c49fcd96634ffb4d97aafac580e95bf6)(zod@4.6.7)
-      '@ag-ui/encoder': 1.0.2(zod@4.6.7)
-      '@ag-ui/langgraph': 0.0.44(@ag-ui/client@1.0.2)(@ag-ui/core@1.0.2(patch_hash=153de2e00fea90a9c5f72a661e584c87c49fcd96634ffb4d97aafac580e95bf6)(zod@4.6.7))(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.223.2(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.12.1(@opentelemetry/api@1.9.1))(openai@7.19.0(@aws-sdk/credential-provider-node@3.972.92)(@smithy/signature-v4@5.7.5)(undici@6.29.1)(ws@8.23.1(bufferutil@4.0.9)(utf-8-validate@5.0.10))(zod@4.6.7))(react-dom@19.2.0(react@19.2.0))(react@19.2.0)(ws@8.23.1(bufferutil@4.0.9)(utf-8-validate@5.0.10))
-      '@ag-ui/mcp-apps-middleware': 0.1.2(@ag-ui/client@1.0.2)(@cfworker/json-schema@4.1.1)(rxjs@7.8.1)(supports-color@10.2.2)(zod@3.25.76)
-      '@ag-ui/mcp-middleware': 0.0.2(@ag-ui/client@1.0.2)(@cfworker/json-schema@4.1.1)(rxjs@7.8.1)(supports-color@10.2.2)(zod@3.25.76)
-      '@ai-sdk/anthropic': 3.0.118(zod@3.25.76)
-      '@ai-sdk/google': 3.0.121(zod@3.25.76)
-      '@ai-sdk/google-vertex': 3.0.173(supports-color@10.2.2)(zod@3.25.76)
-      '@ai-sdk/mcp': 1.0.80(zod@3.25.76)
-      '@ai-sdk/openai': 3.0.112(zod@3.25.76)
-      '@cfworker/json-schema': 4.1.1
-      '@copilotkit/channels-core': 0.11.1(encoding@0.1.13)(zod@3.25.76)
-      '@copilotkit/channels-intelligence': 0.11.1(@ag-ui/core@1.0.2(patch_hash=153de2e00fea90a9c5f72a661e584c87c49fcd96634ffb4d97aafac580e95bf6)(zod@4.6.7))(@microsoft/agents-activity@1.8.1)(@microsoft/agents-hosting@1.8.1(@opentelemetry/api-logs@0.223.2)(@opentelemetry/api@1.9.1)(supports-color@10.2.2))(@types/express@5.0.5)(bufferutil@4.0.9)(debug@4.4.3(supports-color@10.2.2))(encoding@0.1.13)(express@5.2.1(supports-color@10.2.2))(supports-color@10.2.2)(utf-8-validate@5.0.10)(zod@3.25.76)
-      '@copilotkit/license-verifier': 0.5.0
-      '@copilotkit/shared': 1.80.0(@ag-ui/core@1.0.2(patch_hash=153de2e00fea90a9c5f72a661e584c87c49fcd96634ffb4d97aafac580e95bf6)(zod@4.6.7))(encoding@0.1.13)
-      '@graphql-yoga/plugin-defer-stream': 3.24.4(graphql-yoga@5.24.4(graphql@16.14.2))(graphql@16.14.2)
-      '@hono/node-server': 2.1.6(hono@4.13.18)
-      '@langchain/core': 1.3.2(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.223.2(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.12.1(@opentelemetry/api@1.9.1))(openai@7.19.0(@aws-sdk/credential-provider-node@3.972.92)(@smithy/signature-v4@5.7.5)(undici@6.29.1)(ws@8.23.1(bufferutil@4.0.9)(utf-8-validate@5.0.10))(zod@4.6.7))(ws@8.23.1(bufferutil@4.0.9)(utf-8-validate@5.0.10))
-      '@modelcontextprotocol/sdk': 1.32.1(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@3.25.76)
-      '@remix-run/node-fetch-server': 0.13.3
-      '@scarf/scarf': 1.4.0
-      '@segment/analytics-node': 2.3.0(encoding@0.1.13)
-      '@types/cors': 2.8.19
-      ai: 6.0.283(zod@3.25.76)
-      class-transformer: 0.5.1
-      class-validator: 0.14.2
-      cors: 2.8.5
-      graphql: 16.14.2
-      graphql-scalars: 1.24.0(graphql@16.14.2)
-      graphql-yoga: 5.24.4(graphql@16.14.2)
-      hono: 4.13.18
-      openai: 7.19.0(@aws-sdk/credential-provider-node@3.972.92)(@smithy/signature-v4@5.7.5)(undici@6.29.1)(ws@8.23.1(bufferutil@4.0.9)(utf-8-validate@5.0.10))(zod@4.6.7)
-      partial-json: 0.1.7
-      phoenix: 1.8.13
-      pino: 10.4.0
-      pino-pretty: 11.3.0
-      reflect-metadata: 0.2.2
-      rxjs: 7.8.1
-      type-graphql: 2.0.0-rc.1(class-validator@0.14.2)(graphql-scalars@1.24.0(graphql@16.14.2))(graphql@16.14.2)
-      uuid: 11.1.1
-      ws: 8.23.1(bufferutil@4.0.9)(utf-8-validate@5.0.10)
-      yauzl: 2.10.0
-      zod: 3.25.76
-    optionalDependencies:
-      '@anthropic-ai/sdk': 0.129.0(zod@4.6.7)
-      '@langchain/langgraph-sdk': 1.10.2(@langchain/core@1.3.2(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.223.2(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.12.1(@opentelemetry/api@1.9.1))(openai@7.19.0(@aws-sdk/credential-provider-node@3.972.92)(@smithy/signature-v4@5.7.5)(undici@6.29.1)(ws@8.23.1(bufferutil@4.0.9)(utf-8-validate@5.0.10))(zod@4.6.7))(ws@8.23.1(bufferutil@4.0.9)(utf-8-validate@5.0.10)))(react-dom@19.2.0(react@19.2.0))(react@19.2.0)
-      '@langchain/openai': 1.5.11(@aws-sdk/credential-provider-node@3.972.92)(@langchain/core@1.3.2(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.223.2(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.12.1(@opentelemetry/api@1.9.1))(openai@7.19.0(@aws-sdk/credential-provider-node@3.972.92)(@smithy/signature-v4@5.7.5)(undici@6.29.1)(ws@8.23.1(bufferutil@4.0.9)(utf-8-validate@5.0.10))(zod@4.6.7))(ws@8.23.1(bufferutil@4.0.9)(utf-8-validate@5.0.10)))(@smithy/signature-v4@5.7.5)(undici@6.29.1)(ws@8.23.1(bufferutil@4.0.9)(utf-8-validate@5.0.10))
-      express: 5.2.1(supports-color@10.2.2)
-      groq-sdk: 0.19.0(encoding@0.1.13)
-    transitivePeerDependencies:
-      - '@microsoft/agents-activity'
-      - '@microsoft/agents-hosting'
-      - '@opentelemetry/api'
-      - '@opentelemetry/exporter-trace-otlp-proto'
-      - '@opentelemetry/sdk-trace-base'
-      - '@types/express'
-      - bufferutil
-      - debug
-      - encoding
-      - react
-      - react-dom
-      - supports-color
-      - utf-8-validate
-
-  '@copilotkit/runtime@1.80.0(6c2d96ac47c01ae3d3100a38bab31c81)':
+  '@copilotkit/runtime@1.80.0(11f835d788fd10e59c775cc34775cc20)':
     dependencies:
       '@ag-ui/a2ui-middleware': 0.0.10(@ag-ui/client@1.0.2)(rxjs@7.8.1)
       '@ag-ui/client': 1.0.2
@@ -22361,7 +22297,7 @@ snapshots:
       '@ai-sdk/openai': 3.0.112(zod@3.25.76)
       '@cfworker/json-schema': 4.1.1
       '@copilotkit/channels-core': 0.11.1(encoding@0.1.13)(zod@3.25.76)
-      '@copilotkit/channels-intelligence': 0.11.1(@ag-ui/core@1.0.2(patch_hash=153de2e00fea90a9c5f72a661e584c87c49fcd96634ffb4d97aafac580e95bf6)(zod@4.6.7))(@microsoft/agents-activity@1.8.1)(@microsoft/agents-hosting@1.8.1(@opentelemetry/api-logs@0.223.2)(@opentelemetry/api@1.9.1)(supports-color@10.2.2))(@types/express@5.0.5)(bufferutil@4.0.9)(debug@4.4.3(supports-color@10.2.2))(encoding@0.1.13)(express@5.2.1(supports-color@10.2.2))(supports-color@10.2.2)(utf-8-validate@5.0.10)(zod@3.25.76)
+      '@copilotkit/channels-intelligence': 0.11.1(@ag-ui/core@1.0.2(patch_hash=153de2e00fea90a9c5f72a661e584c87c49fcd96634ffb4d97aafac580e95bf6)(zod@4.6.7))(@microsoft/agents-activity@1.10.2)(@microsoft/agents-hosting@1.10.2(@opentelemetry/api-logs@0.223.2)(@opentelemetry/api@1.9.1)(supports-color@10.2.2))(@types/express@5.0.5)(bufferutil@4.0.9)(debug@4.4.3(supports-color@10.2.2))(encoding@0.1.13)(express@5.2.1(supports-color@10.2.2))(supports-color@10.2.2)(utf-8-validate@5.0.10)(zod@3.25.76)
       '@copilotkit/license-verifier': 0.5.0
       '@copilotkit/shared': 1.80.0(@ag-ui/core@1.0.2(patch_hash=153de2e00fea90a9c5f72a661e584c87c49fcd96634ffb4d97aafac580e95bf6)(zod@4.6.7))(encoding@0.1.13)
       '@graphql-yoga/plugin-defer-stream': 3.24.4(graphql-yoga@5.24.4(graphql@16.14.2))(graphql@16.14.2)
@@ -22396,6 +22332,74 @@ snapshots:
       '@anthropic-ai/sdk': 0.129.0(zod@4.6.7)
       '@langchain/langgraph-sdk': 1.10.2(@langchain/core@1.3.2(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.223.2(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.7.1(@opentelemetry/api@1.9.1))(openai@7.19.0(@aws-sdk/credential-provider-node@3.972.92)(@smithy/signature-v4@5.7.5)(undici@8.12.3)(ws@8.23.1(bufferutil@4.0.9)(utf-8-validate@5.0.10))(zod@4.6.7))(ws@8.23.1(bufferutil@4.0.9)(utf-8-validate@5.0.10)))(react-dom@19.2.0(react@19.2.0))(react@19.2.0)
       '@langchain/openai': 1.5.11(@aws-sdk/credential-provider-node@3.972.92)(@langchain/core@1.3.2(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.223.2(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.7.1(@opentelemetry/api@1.9.1))(openai@7.19.0(@aws-sdk/credential-provider-node@3.972.92)(@smithy/signature-v4@5.7.5)(undici@8.12.3)(ws@8.23.1(bufferutil@4.0.9)(utf-8-validate@5.0.10))(zod@4.6.7))(ws@8.23.1(bufferutil@4.0.9)(utf-8-validate@5.0.10)))(@smithy/signature-v4@5.7.5)(undici@8.12.3)(ws@8.23.1(bufferutil@4.0.9)(utf-8-validate@5.0.10))
+      express: 5.2.1(supports-color@10.2.2)
+      groq-sdk: 0.19.0(encoding@0.1.13)
+    transitivePeerDependencies:
+      - '@microsoft/agents-activity'
+      - '@microsoft/agents-hosting'
+      - '@opentelemetry/api'
+      - '@opentelemetry/exporter-trace-otlp-proto'
+      - '@opentelemetry/sdk-trace-base'
+      - '@types/express'
+      - bufferutil
+      - debug
+      - encoding
+      - react
+      - react-dom
+      - supports-color
+      - utf-8-validate
+
+  '@copilotkit/runtime@1.80.0(d3679d5fc490b50c23c3b511295f97a1)':
+    dependencies:
+      '@ag-ui/a2ui-middleware': 0.0.10(@ag-ui/client@1.0.2)(rxjs@7.8.1)
+      '@ag-ui/client': 1.0.2
+      '@ag-ui/core': 1.0.2(patch_hash=153de2e00fea90a9c5f72a661e584c87c49fcd96634ffb4d97aafac580e95bf6)(zod@4.6.7)
+      '@ag-ui/encoder': 1.0.2(zod@4.6.7)
+      '@ag-ui/langgraph': 0.0.44(@ag-ui/client@1.0.2)(@ag-ui/core@1.0.2(patch_hash=153de2e00fea90a9c5f72a661e584c87c49fcd96634ffb4d97aafac580e95bf6)(zod@4.6.7))(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.223.2(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.12.1(@opentelemetry/api@1.9.1))(openai@7.19.0(@aws-sdk/credential-provider-node@3.972.92)(@smithy/signature-v4@5.7.5)(undici@6.29.1)(ws@8.23.1(bufferutil@4.0.9)(utf-8-validate@5.0.10))(zod@4.6.7))(react-dom@19.2.0(react@19.2.0))(react@19.2.0)(ws@8.23.1(bufferutil@4.0.9)(utf-8-validate@5.0.10))
+      '@ag-ui/mcp-apps-middleware': 0.1.2(@ag-ui/client@1.0.2)(@cfworker/json-schema@4.1.1)(rxjs@7.8.1)(supports-color@10.2.2)(zod@3.25.76)
+      '@ag-ui/mcp-middleware': 0.0.2(@ag-ui/client@1.0.2)(@cfworker/json-schema@4.1.1)(rxjs@7.8.1)(supports-color@10.2.2)(zod@3.25.76)
+      '@ai-sdk/anthropic': 3.0.118(zod@3.25.76)
+      '@ai-sdk/google': 3.0.121(zod@3.25.76)
+      '@ai-sdk/google-vertex': 3.0.173(supports-color@10.2.2)(zod@3.25.76)
+      '@ai-sdk/mcp': 1.0.80(zod@3.25.76)
+      '@ai-sdk/openai': 3.0.112(zod@3.25.76)
+      '@cfworker/json-schema': 4.1.1
+      '@copilotkit/channels-core': 0.11.1(encoding@0.1.13)(zod@3.25.76)
+      '@copilotkit/channels-intelligence': 0.11.1(@ag-ui/core@1.0.2(patch_hash=153de2e00fea90a9c5f72a661e584c87c49fcd96634ffb4d97aafac580e95bf6)(zod@4.6.7))(@microsoft/agents-activity@1.10.2)(@microsoft/agents-hosting@1.10.2(@opentelemetry/api-logs@0.223.2)(@opentelemetry/api@1.9.1)(supports-color@10.2.2))(@types/express@5.0.5)(bufferutil@4.0.9)(debug@4.4.3(supports-color@10.2.2))(encoding@0.1.13)(express@5.2.1(supports-color@10.2.2))(supports-color@10.2.2)(utf-8-validate@5.0.10)(zod@3.25.76)
+      '@copilotkit/license-verifier': 0.5.0
+      '@copilotkit/shared': 1.80.0(@ag-ui/core@1.0.2(patch_hash=153de2e00fea90a9c5f72a661e584c87c49fcd96634ffb4d97aafac580e95bf6)(zod@4.6.7))(encoding@0.1.13)
+      '@graphql-yoga/plugin-defer-stream': 3.24.4(graphql-yoga@5.24.4(graphql@16.14.2))(graphql@16.14.2)
+      '@hono/node-server': 2.1.6(hono@4.13.18)
+      '@langchain/core': 1.3.2(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.223.2(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.12.1(@opentelemetry/api@1.9.1))(openai@7.19.0(@aws-sdk/credential-provider-node@3.972.92)(@smithy/signature-v4@5.7.5)(undici@6.29.1)(ws@8.23.1(bufferutil@4.0.9)(utf-8-validate@5.0.10))(zod@4.6.7))(ws@8.23.1(bufferutil@4.0.9)(utf-8-validate@5.0.10))
+      '@modelcontextprotocol/sdk': 1.32.1(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@3.25.76)
+      '@remix-run/node-fetch-server': 0.13.3
+      '@scarf/scarf': 1.4.0
+      '@segment/analytics-node': 2.3.0(encoding@0.1.13)
+      '@types/cors': 2.8.19
+      ai: 6.0.283(zod@3.25.76)
+      class-transformer: 0.5.1
+      class-validator: 0.14.2
+      cors: 2.8.5
+      graphql: 16.14.2
+      graphql-scalars: 1.24.0(graphql@16.14.2)
+      graphql-yoga: 5.24.4(graphql@16.14.2)
+      hono: 4.13.18
+      openai: 7.19.0(@aws-sdk/credential-provider-node@3.972.92)(@smithy/signature-v4@5.7.5)(undici@6.29.1)(ws@8.23.1(bufferutil@4.0.9)(utf-8-validate@5.0.10))(zod@4.6.7)
+      partial-json: 0.1.7
+      phoenix: 1.8.13
+      pino: 10.4.0
+      pino-pretty: 11.3.0
+      reflect-metadata: 0.2.2
+      rxjs: 7.8.1
+      type-graphql: 2.0.0-rc.1(class-validator@0.14.2)(graphql-scalars@1.24.0(graphql@16.14.2))(graphql@16.14.2)
+      uuid: 11.1.1
+      ws: 8.23.1(bufferutil@4.0.9)(utf-8-validate@5.0.10)
+      yauzl: 2.10.0
+      zod: 3.25.76
+    optionalDependencies:
+      '@anthropic-ai/sdk': 0.129.0(zod@4.6.7)
+      '@langchain/langgraph-sdk': 1.10.2(@langchain/core@1.3.2(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.223.2(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.12.1(@opentelemetry/api@1.9.1))(openai@7.19.0(@aws-sdk/credential-provider-node@3.972.92)(@smithy/signature-v4@5.7.5)(undici@6.29.1)(ws@8.23.1(bufferutil@4.0.9)(utf-8-validate@5.0.10))(zod@4.6.7))(ws@8.23.1(bufferutil@4.0.9)(utf-8-validate@5.0.10)))(react-dom@19.2.0(react@19.2.0))(react@19.2.0)
+      '@langchain/openai': 1.5.11(@aws-sdk/credential-provider-node@3.972.92)(@langchain/core@1.3.2(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.223.2(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.12.1(@opentelemetry/api@1.9.1))(openai@7.19.0(@aws-sdk/credential-provider-node@3.972.92)(@smithy/signature-v4@5.7.5)(undici@6.29.1)(ws@8.23.1(bufferutil@4.0.9)(utf-8-validate@5.0.10))(zod@4.6.7))(ws@8.23.1(bufferutil@4.0.9)(utf-8-validate@5.0.10)))(@smithy/signature-v4@5.7.5)(undici@6.29.1)(ws@8.23.1(bufferutil@4.0.9)(utf-8-validate@5.0.10))
       express: 5.2.1(supports-color@10.2.2)
       groq-sdk: 0.19.0(encoding@0.1.13)
     transitivePeerDependencies:
@@ -23276,9 +23280,9 @@ snapshots:
 
   '@excalidraw/random-username@1.1.0': {}
 
-  '@exodus/bytes@1.15.0(@noble/hashes@2.2.0)':
+  '@exodus/bytes@1.15.0(@noble/hashes@2.4.0)':
     optionalDependencies:
-      '@noble/hashes': 2.2.0
+      '@noble/hashes': 2.4.0
 
   '@fabric-harness/client@6.3.0(@aws-sdk/credential-provider-node@3.972.92)(@cfworker/json-schema@4.1.1)(@smithy/signature-v4@5.7.5)(bufferutil@4.0.9)(supports-color@10.2.2)(undici@6.29.1)(utf-8-validate@5.0.10)(ws@8.23.1(bufferutil@4.0.9)(utf-8-validate@5.0.10))(zod@4.6.7)':
     dependencies:
@@ -24215,37 +24219,34 @@ snapshots:
     dependencies:
       '@chevrotain/types': 11.1.2
 
-  '@microsoft/agents-activity@1.8.1':
+  '@microsoft/agents-activity@1.10.2':
     dependencies:
-      zod: 3.25.75
-    optional: true
+      zod: 4.6.6
 
-  '@microsoft/agents-hosting@1.8.1(@opentelemetry/api-logs@0.223.2)(@opentelemetry/api@1.9.1)(supports-color@10.2.2)':
+  '@microsoft/agents-hosting@1.10.2(@opentelemetry/api-logs@0.223.2)(@opentelemetry/api@1.9.1)(supports-color@10.2.2)':
     dependencies:
       '@azure/core-auth': 1.10.1(supports-color@10.2.2)
-      '@azure/msal-node': 5.1.5
-      '@microsoft/agents-activity': 1.8.1
-      '@microsoft/agents-telemetry': 1.8.1(@opentelemetry/api-logs@0.223.2)(@opentelemetry/api@1.9.1)(supports-color@10.2.2)
+      '@azure/msal-node': 7.1.1
+      '@microsoft/agents-activity': 1.10.2
+      '@microsoft/agents-telemetry': 1.10.2(@opentelemetry/api-logs@0.223.2)(@opentelemetry/api@1.9.1)(supports-color@10.2.2)
       jsonwebtoken: 9.0.3
       jwks-rsa: 4.0.1(supports-color@10.2.2)
-      zod: 3.25.75
+      zod: 4.6.6
     transitivePeerDependencies:
       - '@opentelemetry/api'
       - '@opentelemetry/api-logs'
       - supports-color
-    optional: true
 
-  '@microsoft/agents-telemetry@1.8.1(@opentelemetry/api-logs@0.223.2)(@opentelemetry/api@1.9.1)(supports-color@10.2.2)':
+  '@microsoft/agents-telemetry@1.10.2(@opentelemetry/api-logs@0.223.2)(@opentelemetry/api@1.9.1)(supports-color@10.2.2)':
     dependencies:
-      '@microsoft/agents-activity': 1.8.1
-      '@noble/hashes': 1.8.0
+      '@microsoft/agents-activity': 1.10.2
+      '@noble/hashes': 2.4.0
       debug: 4.4.3(supports-color@10.2.2)
     optionalDependencies:
       '@opentelemetry/api': 1.9.1
       '@opentelemetry/api-logs': 0.223.2
     transitivePeerDependencies:
       - supports-color
-    optional: true
 
   '@microsoft/applicationinsights-web-snippet@1.2.3': {}
 
@@ -24380,12 +24381,11 @@ snapshots:
 
   '@noble/ciphers@2.2.0': {}
 
-  '@noble/hashes@1.8.0':
-    optional: true
-
   '@noble/hashes@2.0.1': {}
 
   '@noble/hashes@2.2.0': {}
+
+  '@noble/hashes@2.4.0': {}
 
   '@nodable/entities@3.1.0': {}
 
@@ -30221,7 +30221,7 @@ snapshots:
       obug: 2.2.1
       std-env: 4.1.0
       tinyrainbow: 3.1.0
-      vitest: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.19.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.2.0))(vite@7.3.7(@types/node@22.19.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.20.6)(yaml@2.9.0))
+      vitest: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.19.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.4.0))(vite@7.3.7(@types/node@22.19.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.20.6)(yaml@2.9.0))
 
   '@vitest/expect@4.1.12':
     dependencies:
@@ -30929,7 +30929,7 @@ snapshots:
       prisma: 7.10.1(patch_hash=856595d2d10a37c3185dc94192e2d5d6b16eb01541ecfb5b216964f1cf58eed0)(@types/node@24.10.0)(@types/react-dom@19.2.2(@types/react@19.2.2))(@types/react@19.2.2)(magicast@0.5.3)(react-dom@19.2.0(react@19.2.0))(react@19.2.0)(typescript@5.9.3)
       react: 19.2.0
       react-dom: 19.2.0(react@19.2.0)
-      vitest: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@24.10.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.2.0))(vite@7.3.7(@types/node@24.10.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
+      vitest: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@24.10.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.4.0))(vite@7.3.7(@types/node@24.10.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
     transitivePeerDependencies:
       - '@opentelemetry/api'
 
@@ -31752,10 +31752,10 @@ snapshots:
       whatwg-mimetype: 4.0.0
       whatwg-url: 14.2.0
 
-  data-urls@7.0.0(@noble/hashes@2.2.0):
+  data-urls@7.0.0(@noble/hashes@2.4.0):
     dependencies:
       whatwg-mimetype: 5.0.0
-      whatwg-url: 16.0.1(@noble/hashes@2.2.0)
+      whatwg-url: 16.0.1(@noble/hashes@2.4.0)
     transitivePeerDependencies:
       - '@noble/hashes'
 
@@ -33616,9 +33616,9 @@ snapshots:
     dependencies:
       whatwg-encoding: 3.1.1
 
-  html-encoding-sniffer@6.0.0(@noble/hashes@2.2.0):
+  html-encoding-sniffer@6.0.0(@noble/hashes@2.4.0):
     dependencies:
-      '@exodus/bytes': 1.15.0(@noble/hashes@2.2.0)
+      '@exodus/bytes': 1.15.0(@noble/hashes@2.4.0)
     transitivePeerDependencies:
       - '@noble/hashes'
 
@@ -34025,10 +34025,10 @@ snapshots:
 
   isexe@2.0.0: {}
 
-  isomorphic-dompurify@3.7.1(@noble/hashes@2.2.0):
+  isomorphic-dompurify@3.7.1(@noble/hashes@2.4.0):
     dependencies:
       dompurify: 3.5.1
-      jsdom: 29.0.1(@noble/hashes@2.2.0)
+      jsdom: 29.0.1(@noble/hashes@2.4.0)
     transitivePeerDependencies:
       - '@noble/hashes'
       - canvas
@@ -34139,17 +34139,17 @@ snapshots:
       - supports-color
       - utf-8-validate
 
-  jsdom@29.0.1(@noble/hashes@2.2.0):
+  jsdom@29.0.1(@noble/hashes@2.4.0):
     dependencies:
       '@asamuzakjp/css-color': 5.1.1
       '@asamuzakjp/dom-selector': 7.0.4
       '@bramus/specificity': 2.4.2
       '@csstools/css-syntax-patches-for-csstree': 1.1.2(css-tree@3.2.1)
-      '@exodus/bytes': 1.15.0(@noble/hashes@2.2.0)
+      '@exodus/bytes': 1.15.0(@noble/hashes@2.4.0)
       css-tree: 3.2.1
-      data-urls: 7.0.0(@noble/hashes@2.2.0)
+      data-urls: 7.0.0(@noble/hashes@2.4.0)
       decimal.js: 10.6.0
-      html-encoding-sniffer: 6.0.0(@noble/hashes@2.2.0)
+      html-encoding-sniffer: 6.0.0(@noble/hashes@2.4.0)
       is-potential-custom-element-name: 1.0.1
       lru-cache: 11.2.7
       parse5: 8.0.0
@@ -34160,7 +34160,7 @@ snapshots:
       w3c-xmlserializer: 5.0.0
       webidl-conversions: 8.0.1
       whatwg-mimetype: 5.0.0
-      whatwg-url: 16.0.1(@noble/hashes@2.2.0)
+      whatwg-url: 16.0.1(@noble/hashes@2.4.0)
       xml-name-validator: 5.0.0
     transitivePeerDependencies:
       - '@noble/hashes'
@@ -34284,7 +34284,6 @@ snapshots:
       lru-memoizer: 3.0.0
     transitivePeerDependencies:
       - supports-color
-    optional: true
 
   jws@4.0.1:
     dependencies:
@@ -34532,8 +34531,7 @@ snapshots:
 
   lilconfig@3.1.3: {}
 
-  limiter@1.1.5:
-    optional: true
+  limiter@1.1.5: {}
 
   lines-and-columns@1.2.4: {}
 
@@ -34575,8 +34573,7 @@ snapshots:
 
   lodash.camelcase@4.3.0: {}
 
-  lodash.clonedeep@4.5.0:
-    optional: true
+  lodash.clonedeep@4.5.0: {}
 
   lodash.debounce@4.0.8: {}
 
@@ -34682,7 +34679,6 @@ snapshots:
     dependencies:
       lodash.clonedeep: 4.5.0
       lru-cache: 11.2.7
-    optional: true
 
   lru.min@1.1.5: {}
 
@@ -39160,7 +39156,7 @@ snapshots:
     transitivePeerDependencies:
       - msw
 
-  vitest@4.1.12(@opentelemetry/api@1.9.1)(@types/node@20.19.27)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.2.0))(vite@7.3.7(@types/node@20.19.27)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0)):
+  vitest@4.1.12(@opentelemetry/api@1.9.1)(@types/node@20.19.27)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.4.0))(vite@7.3.7(@types/node@20.19.27)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0)):
     dependencies:
       '@vitest/expect': 4.1.12
       '@vitest/mocker': 4.1.12(vite@7.3.7(@types/node@20.19.27)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
@@ -39187,11 +39183,11 @@ snapshots:
       '@types/node': 20.19.27
       '@vitest/coverage-v8': 4.1.12(vitest@4.1.12)
       happy-dom: 21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10)
-      jsdom: 29.0.1(@noble/hashes@2.2.0)
+      jsdom: 29.0.1(@noble/hashes@2.4.0)
     transitivePeerDependencies:
       - msw
 
-  vitest@4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.19.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.2.0))(vite@7.3.7(@types/node@22.19.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.20.6)(yaml@2.9.0)):
+  vitest@4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.19.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.4.0))(vite@7.3.7(@types/node@22.19.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.20.6)(yaml@2.9.0)):
     dependencies:
       '@vitest/expect': 4.1.12
       '@vitest/mocker': 4.1.12(vite@7.3.7(@types/node@22.19.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.20.6)(yaml@2.9.0))
@@ -39218,11 +39214,11 @@ snapshots:
       '@types/node': 22.19.0
       '@vitest/coverage-v8': 4.1.12(vitest@4.1.12)
       happy-dom: 21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10)
-      jsdom: 29.0.1(@noble/hashes@2.2.0)
+      jsdom: 29.0.1(@noble/hashes@2.4.0)
     transitivePeerDependencies:
       - msw
 
-  vitest@4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.19.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.2.0))(vite@7.3.7(@types/node@22.19.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0)):
+  vitest@4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.19.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.4.0))(vite@7.3.7(@types/node@22.19.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0)):
     dependencies:
       '@vitest/expect': 4.1.12
       '@vitest/mocker': 4.1.12(vite@7.3.7(@types/node@22.19.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
@@ -39249,11 +39245,11 @@ snapshots:
       '@types/node': 22.19.0
       '@vitest/coverage-v8': 4.1.12(vitest@4.1.12)
       happy-dom: 21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10)
-      jsdom: 29.0.1(@noble/hashes@2.2.0)
+      jsdom: 29.0.1(@noble/hashes@2.4.0)
     transitivePeerDependencies:
       - msw
 
-  vitest@4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.5.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.2.0))(vite@7.3.7(@types/node@22.5.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0)):
+  vitest@4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.5.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.4.0))(vite@7.3.7(@types/node@22.5.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0)):
     dependencies:
       '@vitest/expect': 4.1.12
       '@vitest/mocker': 4.1.12(vite@7.3.7(@types/node@22.5.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
@@ -39280,7 +39276,7 @@ snapshots:
       '@types/node': 22.5.0
       '@vitest/coverage-v8': 4.1.12(vitest@4.1.12)
       happy-dom: 21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10)
-      jsdom: 29.0.1(@noble/hashes@2.2.0)
+      jsdom: 29.0.1(@noble/hashes@2.4.0)
     transitivePeerDependencies:
       - msw
 
@@ -39315,7 +39311,7 @@ snapshots:
     transitivePeerDependencies:
       - msw
 
-  vitest@4.1.12(@opentelemetry/api@1.9.1)(@types/node@24.10.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.2.0))(vite@7.3.7(@types/node@24.10.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.20.6)(yaml@2.9.0)):
+  vitest@4.1.12(@opentelemetry/api@1.9.1)(@types/node@24.10.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.4.0))(vite@7.3.7(@types/node@24.10.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.20.6)(yaml@2.9.0)):
     dependencies:
       '@vitest/expect': 4.1.12
       '@vitest/mocker': 4.1.12(vite@7.3.7(@types/node@24.10.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.20.6)(yaml@2.9.0))
@@ -39342,11 +39338,11 @@ snapshots:
       '@types/node': 24.10.0
       '@vitest/coverage-v8': 4.1.12(vitest@4.1.12)
       happy-dom: 21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10)
-      jsdom: 29.0.1(@noble/hashes@2.2.0)
+      jsdom: 29.0.1(@noble/hashes@2.4.0)
     transitivePeerDependencies:
       - msw
 
-  vitest@4.1.12(@opentelemetry/api@1.9.1)(@types/node@24.10.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.2.0))(vite@7.3.7(@types/node@24.10.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0)):
+  vitest@4.1.12(@opentelemetry/api@1.9.1)(@types/node@24.10.0)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10))(jsdom@29.0.1(@noble/hashes@2.4.0))(vite@7.3.7(@types/node@24.10.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0)):
     dependencies:
       '@vitest/expect': 4.1.12
       '@vitest/mocker': 4.1.12(vite@7.3.7(@types/node@24.10.0)(jiti@2.7.0)(lightningcss@1.30.2)(terser@5.51.4)(tsx@4.21.0)(yaml@2.9.0))
@@ -39373,7 +39369,7 @@ snapshots:
       '@types/node': 24.10.0
       '@vitest/coverage-v8': 4.1.12(vitest@4.1.12)
       happy-dom: 21.0.4(bufferutil@4.0.9)(utf-8-validate@5.0.10)
-      jsdom: 29.0.1(@noble/hashes@2.2.0)
+      jsdom: 29.0.1(@noble/hashes@2.4.0)
     transitivePeerDependencies:
       - msw
 
@@ -39481,9 +39477,9 @@ snapshots:
       tr46: 5.1.1
       webidl-conversions: 7.0.0
 
-  whatwg-url@16.0.1(@noble/hashes@2.2.0):
+  whatwg-url@16.0.1(@noble/hashes@2.4.0):
     dependencies:
-      '@exodus/bytes': 1.15.0(@noble/hashes@2.2.0)
+      '@exodus/bytes': 1.15.0(@noble/hashes@2.4.0)
       tr46: 6.0.0
       webidl-conversions: 8.0.1
     transitivePeerDependencies:
@@ -39783,10 +39779,9 @@ snapshots:
     dependencies:
       zod: 4.6.7
 
-  zod@3.25.75:
-    optional: true
-
   zod@3.25.76: {}
+
+  zod@4.6.6: {}
 
   zod@4.6.7: {}
 

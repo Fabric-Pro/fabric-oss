@@ -422,9 +422,11 @@ export function LoopNotifySetupNotice({
 				Let the Loop server tell Fabric when an item changes
 			</p>
 			<p className="text-muted-foreground">
-				In the Loop's data folder, put the address in{" "}
-				<code>{setup.files.config}</code> as{" "}
-				<code>{`{ "url": "…" }`}</code>, and the secret alone in{" "}
+				Pair the connection or use polling on a shared runner. For
+				manual delivery on a dedicated runner, set <code>url</code>, the
+				sender’s <code>tokenId</code> (ID only), and{" "}
+				<code>workspaceId</code> in <code>{setup.files.config}</code> in
+				the Loop’s data folder. Put only the secret in{" "}
 				<code>{setup.files.secret}</code> (chmod 600). The secret is
 				shown only now. Without them, runs still update every few
 				minutes.

@@ -86,7 +86,7 @@ vi.mock("@repo/temporal/coding-execution", () => ({
 		readiness = f.loopReadiness;
 		static forTarget = f.forTarget;
 	},
-	loopStatusRefusal: f.loopRefusal,
+	loopSubmissionRefusal: f.loopRefusal,
 	parseLoopStatus: (raw: unknown) =>
 		raw && typeof raw === "object" && "capabilities" in raw ? raw : null,
 }));
@@ -710,7 +710,13 @@ describe("a Loop server's readiness (Check)", () => {
 	beforeEach(() => {
 		f.loop = true;
 		f.actor.mockResolvedValue(loopServer);
-		f.forTarget.mockResolvedValue({ readiness: f.loopReadiness });
+		f.loopStatus.mockResolvedValue({
+			capabilities: { api: 1, criterionChecks: 1 },
+		});
+		f.forTarget.mockResolvedValue({
+			status: f.loopStatus,
+			readiness: f.loopReadiness,
+		});
 		f.project.mockResolvedValue({
 			organizationId: "example-org",
 			repositoryOwner: "acme",
@@ -829,6 +835,14 @@ describe("a Loop server's readiness (Check)", () => {
 			"example-project",
 			"example-user",
 		);
+		expect(f.loopReadiness).not.toHaveBeenCalled();
+	});
+
+	it("refuses a server missing criterion checks before asking for repository readiness", async () => {
+		f.loopStatus.mockResolvedValueOnce({ capabilities: { api: 1 } });
+		await expect(check({ repo: "acme/app" })).rejects.toMatchObject({
+			code: "PRECONDITION_FAILED",
+		});
 		expect(f.loopReadiness).not.toHaveBeenCalled();
 	});
 

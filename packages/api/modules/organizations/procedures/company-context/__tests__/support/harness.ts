@@ -89,6 +89,8 @@ export const mocks = {
 	projectFindUnique: vi.fn(),
 	projectMemberFindUnique: vi.fn(),
 	memberFindFirst: vi.fn(),
+	memberFindUnique: vi.fn(),
+	userFindUnique: vi.fn(),
 	organizationFindUnique: vi.fn(),
 	recordAudit: vi.fn(),
 	workflowStart: vi.fn(),
@@ -123,7 +125,11 @@ export function databaseModule() {
 			},
 			project: { findUnique: mocks.projectFindUnique },
 			projectMember: { findUnique: mocks.projectMemberFindUnique },
-			member: { findFirst: mocks.memberFindFirst },
+			member: {
+				findFirst: mocks.memberFindFirst,
+				findUnique: mocks.memberFindUnique,
+			},
+			user: { findUnique: mocks.userFindUnique },
 			organization: { findUnique: mocks.organizationFindUnique },
 		},
 		getTenantContext: vi.fn(() => ({ effectiveWriteOrgId: undefined })),
@@ -373,6 +379,23 @@ export function seedPeople(): void {
 				: null;
 		},
 	);
+	mocks.memberFindUnique.mockImplementation(
+		async ({
+			where,
+		}: {
+			where: {
+				organizationId_userId: {
+					organizationId: string;
+					userId: string;
+				};
+			};
+		}) => {
+			const { organizationId, userId } = where.organizationId_userId;
+			return roles.has(`${organizationId}:${userId}`)
+				? { id: `member-${userId}` }
+				: null;
+		},
+	);
 	mocks.resolveProjectTenant.mockImplementation(async (projectId: string) => {
 		const project = PROJECTS[projectId];
 		return project
@@ -381,7 +404,13 @@ export function seedPeople(): void {
 	});
 }
 
-export function context(userId: string) {
+export function context(
+	userId: string,
+	sessionFacts: {
+		twoFactorEnabled?: boolean | null;
+		impersonatedBy?: string | null;
+	} = {},
+) {
 	const home = userId === "u_b_admin" ? OTHER_ORG : ORG;
 	return {
 		headers: new Headers(),
@@ -390,9 +419,22 @@ export function context(userId: string) {
 			name: userId,
 			email: `${userId}@example.com`,
 			role: userId === "u_platform" ? "admin" : "user",
+			// Omitted when the test says nothing, so the gate's fallback stays
+			// reachable exactly as it is for a real session that lacks it.
+			...(sessionFacts.twoFactorEnabled === undefined
+				? {}
+				: { twoFactorEnabled: sessionFacts.twoFactorEnabled }),
 		},
-		session: { id: `session-${userId}`, activeOrganizationId: home },
-		tenantContext: { userId, type: "organization", organizationId: home },
+		session: {
+			id: `session-${userId}`,
+			activeOrganizationId: home,
+			impersonatedBy: sessionFacts.impersonatedBy ?? null,
+		},
+		tenantContext: {
+			userId,
+			type: "organization" as const,
+			organizationId: home,
+		},
 	};
 }
 
@@ -420,10 +462,14 @@ export async function call(
 	procedure: unknown,
 	rawInput: Record<string, unknown>,
 	userId: string,
+	sessionFacts: {
+		twoFactorEnabled?: boolean | null;
+		impersonatedBy?: string | null;
+	} = {},
 ): Promise<any> {
 	const wired = procedure as Wired;
 	const input = wired.__input.parse(rawInput);
-	const ctx = context(userId);
+	const ctx = context(userId, sessionFacts);
 	if (!wired.__middleware) {
 		return wired.__handler({ input, context: ctx });
 	}

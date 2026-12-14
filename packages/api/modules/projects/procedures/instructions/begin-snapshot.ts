@@ -146,6 +146,7 @@ export const beginSnapshotProcedure = tenantProtectedProcedure
 				input.projectId,
 				context.user.id,
 				Permissions.INSTRUCTION_UPDATE,
+				{ user: context.user, session: context.session },
 			);
 		}
 		// The organization these rows are TAGGED with is the project's own

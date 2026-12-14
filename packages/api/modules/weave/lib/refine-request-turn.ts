@@ -67,6 +67,9 @@ export function authorizeRefineRun(args: {
 	userId: string;
 	organizationId: string;
 	projectId: string;
+	/** Session facts for the org-MFA gate, from the runtime's audit context. */
+	user?: { twoFactorEnabled?: boolean | null };
+	session?: { impersonatedBy?: string | null };
 	onRefusal: (error: unknown) => void;
 }): Promise<RefineRunAuthorization> {
 	return runWithProjectBindingHolder(async () => {
@@ -75,6 +78,7 @@ export function authorizeRefineRun(args: {
 				args.projectId,
 				args.userId,
 				Permissions.AGENT_EXECUTE,
+				{ user: args.user, session: args.session },
 			);
 			assertInputOrgMatchesAuthorizedProject(
 				args.organizationId,

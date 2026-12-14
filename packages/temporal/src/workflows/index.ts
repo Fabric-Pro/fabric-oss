@@ -44,6 +44,9 @@ export { attachmentFinalOrphanSweepWorkflow } from "./attachment-final-orphan-sw
 export { attachmentRetentionPurgeWorkflow } from "./attachment-retention-purge";
 // Attachment temp-orphan sweep workflow (scheduled daily, always registered)
 export { attachmentTempOrphanSweepWorkflow } from "./attachment-temp-orphan-sweep";
+// Audit log export workflow (opt-in, scheduled every 15 min when
+// FABRIC_AUDIT_LOG_EXPORT_ENABLED=true)
+export { auditLogExportWorkflow } from "./audit-log-export";
 // Audit log retention workflow (opt-in, scheduled every 24h when
 // FABRIC_AUDIT_LOG_RETENTION_ENABLED=true)
 export { auditLogRetentionWorkflow } from "./audit-log-retention";

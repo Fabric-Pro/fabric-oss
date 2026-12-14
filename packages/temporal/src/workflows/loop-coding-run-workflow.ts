@@ -23,6 +23,7 @@ import {
 	log,
 	proxyActivities,
 	setHandler,
+	sleep,
 	workflowInfo,
 } from "@temporalio/workflow";
 import type * as loopActivities from "../activities/coding-run/loop";
@@ -138,6 +139,7 @@ export async function loopCodingRunWorkflow(
 	const ref = {
 		codingRunId: input.codingRunId,
 		workflowId: workflowInfo().workflowId,
+		proofRetries: true,
 	};
 	const state: LoopResumeState = input.resume ?? {
 		itemId: null,
@@ -180,12 +182,43 @@ export async function loopCodingRunWorkflow(
 		state.waitingForPerson =
 			summary.checkpointId !== null || summary.state === "needs_human";
 	};
-	const finished = (
+	const finished = async (
 		summary: loopActivities.LoopItemSummary,
-	): LoopCodingRunWorkflowOutput => ({
-		codingRunId: input.codingRunId,
-		result: summary.state === "done" ? "completed" : "cancelled",
-	});
+	): Promise<LoopCodingRunWorkflowOutput> => {
+		// Only new activity results can enter this branch. Old histories retain
+		// the original terminal path and never schedule additional commands.
+		if (summary.deliveryPending) {
+			for (const delay of [2_000, 10_000]) {
+				await sleep(delay);
+				try {
+					const read = await reads.readLoopItem(ref);
+					if (
+						!("unreachable" in read) &&
+						read.itemId === summary.itemId &&
+						read.state === "done" &&
+						!read.deliveryPending
+					) {
+						return {
+							codingRunId: input.codingRunId,
+							result: "completed",
+						};
+					}
+				} catch {
+					// The remote item already finished. Only its delivery proof is missing.
+				}
+			}
+			await activities.failLoopRun({
+				...ref,
+				lastError:
+					"The Loop finished, but Fabric could not verify the pull request and acceptance checks for this revision. Review the remote item before starting again.",
+			});
+			return { codingRunId: input.codingRunId, result: "failed" };
+		}
+		return {
+			codingRunId: input.codingRunId,
+			result: summary.state === "done" ? "completed" : "cancelled",
+		};
+	};
 
 	/** Cancel (a person, or the deadline). Returns an output when the run ended. */
 	const cancel = async (
@@ -197,7 +230,7 @@ export async function loopCodingRunWorkflow(
 				if (result.summary) {
 					track(result.summary);
 					if (result.summary.terminal) {
-						return finished(result.summary);
+						return await finished(result.summary);
 					}
 				}
 				// The Loop is finishing the item (merging): watch it end. Past

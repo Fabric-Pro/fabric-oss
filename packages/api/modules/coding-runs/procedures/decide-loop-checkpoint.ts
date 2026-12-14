@@ -102,6 +102,7 @@ export const decideLoopCheckpointProcedure = protectedProcedure
 			run.projectId,
 			user.id,
 			Permissions.AGENT_EXECUTE,
+			{ user, session: context.session },
 		);
 		if (
 			!run.organizationId ||

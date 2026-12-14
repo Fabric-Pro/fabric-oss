@@ -197,7 +197,7 @@ jobs:
           (github.ref == 'refs/heads/staging' || startsWith(github.ref, 'refs/heads/fix/')))
       )
     # Compile the authenticated Next.js routes and run Chromium on one runner.
-    runs-on: ${{ github.event_name == 'pull_request' && 'namespace-profile-vitest-amd8' || 'ubuntu-8core' }}
+    runs-on: namespace-profile-vitest-amd8
     timeout-minutes: 20
     permissions:
       contents: read
@@ -276,7 +276,7 @@ jobs:
         (github.event_name == 'workflow_dispatch' && inputs.feature_flag_retention_browser &&
           (github.ref == 'refs/heads/staging' || startsWith(github.ref, 'refs/heads/fix/')))
       )
-    runs-on: ${{ github.event_name == 'pull_request' && 'namespace-profile-vitest-amd8' || 'ubuntu-8core' }}
+    runs-on: namespace-profile-vitest-amd8
     timeout-minutes: 20
     permissions:
       contents: read
@@ -583,13 +583,15 @@ jobs:
           RUN_DB_INTEGRATION: '1'
         # Fizzy #2188: row security on the four Overview tables, the
         # hand-written indexes and composite reference, the item commands
-        # under the project row lock, and the read that must write nothing.
+        # under the project row lock, the read that must write nothing, and
+        # deciding recommendations (including the withheld-evidence refusal).
         # Every file self-skips without a reachable database.
         run: |
           pnpm --filter @repo/database exec vitest run \
             __tests__/project-overview-tenant-rls.test.ts \
             __tests__/project-overview-items.test.ts \
             __tests__/project-overview-read.test.ts \
+            __tests__/project-overview-recommendations.test.ts \
             --passWithNoTests=false \
             --reporter=dot \
             --reporter=json --outputFile=project-overview-results.json
@@ -598,14 +600,14 @@ jobs:
         run: |
           node <<'EOF'
           const fs = require("node:fs");
-          // tenant-rls 19 + items 19 + read 11, taken from an observed run.
-          const EXPECTED = 49;
+          // tenant-rls 19 + items 19 + read 11 + recommendations 25, taken from an observed run.
+          const EXPECTED = 74;
           const report = JSON.parse(fs.readFileSync("packages/database/project-overview-results.json", "utf8"));
           const files = report.testResults?.length ?? 0;
           const passed = report.numPassedTests ?? 0;
           const skipped = (report.numSkippedTests ?? 0) + (report.numPendingTests ?? 0);
           console.log(`project-overview-results: ${files} file(s), ${passed} passed, ${skipped} skipped`);
-          if (files !== 3) { console.error("::error::expected exactly 3 test files (the Project Overview suites)"); process.exit(1); }
+          if (files !== 4) { console.error("::error::expected exactly 4 test files (the Project Overview suites)"); process.exit(1); }
           if (skipped > 0) { console.error(`::error::${skipped} test(s) skipped — a suite self-skipped instead of executing against Postgres`); process.exit(1); }
           if (passed !== EXPECTED) { console.error(`::error::expected exactly ${EXPECTED} passing tests, got ${passed}`); process.exit(1); }
           EOF
@@ -2420,6 +2422,21 @@ jobs:
         # apply:rls wraps itself in `dotenv -c -e ../../.env.local --`, which
         # errors in CI where .env.local does not exist.
         run: pnpm --filter @repo/database exec tsx ./scripts/apply-rls-direct.ts
+
+      - name: Run Fabric Loop activities and approval workflow against real Postgres
+        env:
+          RUN_DB_INTEGRATION: '1'
+        run: |
+          pnpm --filter @repo/temporal exec vitest run \
+            __tests__/loop-activities.integration.test.ts \
+            --passWithNoTests=false --reporter=dot \
+            --reporter=json --outputFile=loop-activities-results.json
+          node <<'EOF'
+          const report = require("./packages/temporal/loop-activities-results.json");
+          if (report.numPassedTests !== 34 || report.numPendingTests !== 0) {
+            throw new Error(`Expected all 34 Loop tests to run, got ${report.numPassedTests} passed and ${report.numPendingTests} skipped`);
+          }
+          EOF
 
       - name: Run the publishing contributor-notification activity suite against real Postgres
         env:

@@ -126,7 +126,7 @@ export async function connectLoopServerAs(input: {
 	pairingId?: string;
 }) {
 	const { organizationId, origin, actor } = input;
-	const { LoopClient, loopStatusRefusal, parseLoopStatus } = await import(
+	const { LoopClient, loopSubmissionRefusal, parseLoopStatus } = await import(
 		"@repo/temporal/coding-execution"
 	);
 	const relay = origin === LOOP_RELAY_ORIGIN;
@@ -142,11 +142,11 @@ export async function connectLoopServerAs(input: {
 					"The server sent no status Fabric understands. Update Fabric Agents on the server.",
 			});
 		}
-		refusal = loopStatusRefusal(reported);
+		refusal = loopSubmissionRefusal(reported);
 	} else {
 		const client = new LoopClient(origin, input.token);
 		try {
-			refusal = loopStatusRefusal(await client.status());
+			refusal = loopSubmissionRefusal(await client.status());
 		} catch (error) {
 			throw new ORPCError("SERVICE_UNAVAILABLE", {
 				message: await describeLoopVerificationError(error, () =>

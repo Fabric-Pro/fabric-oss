@@ -81,6 +81,8 @@ interface World {
 		string,
 		{ projectId: string; identifier: string; title: string }
 	>;
+	/** Atlas analyses (the stack detected from manifests), by id. */
+	analyses: Map<string, { projectId: string }>;
 	/** Parlume sessions: transcript context id and verified attendees. */
 	parlumeSessions: Array<{
 		projectId: string;
@@ -155,6 +157,7 @@ function createWorld(): World {
 		contexts: new Map(),
 		documents: new Map(),
 		stories: new Map(),
+		analyses: new Map(),
 		parlumeSessions: [],
 	};
 }
@@ -469,6 +472,21 @@ export const fakeDb = {
 				}),
 		),
 	},
+	atlasAnalysis: {
+		findMany: vi.fn(
+			async ({
+				where,
+			}: {
+				where: { id: { in: string[] }; projectId: string };
+			}) =>
+				idsIn(where).flatMap((id) => {
+					const row = world.analyses.get(id);
+					return row && row.projectId === where.projectId
+						? [{ id }]
+						: [];
+				}),
+		),
+	},
 	parlumeMeetingSession: {
 		findMany: vi.fn(
 			async ({
@@ -500,6 +518,7 @@ export const evidenceQueries = {
 	contexts: fakeDb.projectContext.findMany,
 	documents: fakeDb.projectDocument.findMany,
 	stories: fakeDb.userStory.findMany,
+	analyses: fakeDb.atlasAnalysis.findMany,
 	parlume: fakeDb.parlumeMeetingSession.findMany,
 };
 

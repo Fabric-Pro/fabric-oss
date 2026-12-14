@@ -221,6 +221,15 @@ const AUDIT_LOG_SEAL_WORKFLOW_NAME = "auditLogSealWorkflow";
 // operator turns it on and, for SOC 2, sets a dedicated AUDIT_LOG_SIGNING_KEY).
 const AUDIT_LOG_SEAL_CRON_SCHEDULE = "15 * * * *";
 
+const AUDIT_LOG_EXPORT_SCHEDULE_ID = "audit-log-export";
+const AUDIT_LOG_EXPORT_WORKFLOW_NAME = "auditLogExportWorkflow";
+// Every 15 minutes — streams the oldest unexported sealed window to Azure
+// Log Analytics. Registered only when
+// FABRIC_AUDIT_LOG_EXPORT_ENABLED === "true" (opt-in, mirroring the sealing
+// gate: inert until an operator also configures the DCE endpoint, DCR id,
+// and stream name it POSTs to).
+const AUDIT_LOG_EXPORT_CRON_SCHEDULE = "*/15 * * * *";
+
 const PM_SYNC_LOG_RETENTION_SCHEDULE_ID = "pm-sync-log-retention";
 const PM_SYNC_LOG_RETENTION_WORKFLOW_NAME = "pmSyncLogRetentionWorkflow";
 // Daily at 04:00 UTC — purges pm_sync_log rows older than
@@ -500,6 +509,7 @@ export async function registerSystemSchedules(): Promise<void> {
 		await registerUrlSourceReconcileSchedule(scheduleClient);
 		await registerAuditLogRetentionSchedule(scheduleClient);
 		await registerAuditLogSealSchedule(scheduleClient);
+		await registerAuditLogExportSchedule(scheduleClient);
 		await registerRequestSpanRetentionSchedule(scheduleClient);
 		await registerConversationRetentionSchedule(scheduleClient);
 		await registerPmSyncLogRetentionSchedule(scheduleClient);
@@ -1790,6 +1800,75 @@ async function registerAuditLogSealSchedule(
 		if (error instanceof ScheduleAlreadyRunning) {
 			console.log(
 				`[Worker] Schedule "${AUDIT_LOG_SEAL_SCHEDULE_ID}" already exists, skipping`,
+			);
+		} else {
+			throw error;
+		}
+	}
+}
+
+/**
+ * Register the audit-log-export schedule.
+ *
+ * Opt-in: only registered when `FABRIC_AUDIT_LOG_EXPORT_ENABLED === "true"`
+ * (mirrors the sealing gate exactly). Default is OFF so upgrading operators
+ * do not silently gain a new background workflow; a SOC 2 deployment turns
+ * it on and configures `FABRIC_AUDIT_LOG_EXPORT_DCE_ENDPOINT`,
+ * `FABRIC_AUDIT_LOG_EXPORT_DCR_ID`, and
+ * `FABRIC_AUDIT_LOG_EXPORT_STREAM_NAME` for the Log Analytics ingestion
+ * target (without them the activity reports `not_configured` and advances
+ * no marker).
+ *
+ * Runs every 15 minutes. Idempotent registration — the stable
+ * `AUDIT_LOG_EXPORT_SCHEDULE_ID` ensures restarts don't create duplicates
+ * (the `ScheduleAlreadyRunning` catch branch absorbs the collision).
+ */
+async function registerAuditLogExportSchedule(
+	scheduleClient: ScheduleClient,
+): Promise<void> {
+	const enabled = process.env.FABRIC_AUDIT_LOG_EXPORT_ENABLED === "true";
+	if (!enabled) {
+		console.log(
+			`[Worker] Schedule "${AUDIT_LOG_EXPORT_SCHEDULE_ID}" NOT registered (FABRIC_AUDIT_LOG_EXPORT_ENABLED is not "true"). Set the env var to opt in.`,
+		);
+		return;
+	}
+
+	try {
+		await scheduleClient.create({
+			scheduleId: AUDIT_LOG_EXPORT_SCHEDULE_ID,
+			spec: {
+				cronExpressions: [AUDIT_LOG_EXPORT_CRON_SCHEDULE],
+			},
+			action: {
+				type: "startWorkflow",
+				workflowType: AUDIT_LOG_EXPORT_WORKFLOW_NAME,
+				taskQueue: TASK_QUEUE,
+				args: [],
+			},
+			policies: {
+				// Don't overlap: a fresh trigger must not parallel an in-progress
+				// export of the same sealed window (the marker's unique
+				// sealSequence would reject the second write anyway).
+				overlap: "SKIP",
+				// One tick, not a backlog: each run exports the oldest pending
+				// sealed window, so replaying missed ticks would redo work the
+				// current tick already covers.
+				catchupWindow: "15 minutes",
+			},
+			state: {
+				paused: false,
+				note: "Streams the oldest unexported sealed audit-log window to Azure Log Analytics every 15 minutes (at-least-once, marker written only after all batches accepted; heartbeat when caught up). Requires FABRIC_AUDIT_LOG_EXPORT_DCE_ENDPOINT / FABRIC_AUDIT_LOG_EXPORT_DCR_ID / FABRIC_AUDIT_LOG_EXPORT_STREAM_NAME.",
+			},
+		});
+
+		console.log(
+			`[Worker] Schedule "${AUDIT_LOG_EXPORT_SCHEDULE_ID}" registered (every 15 minutes)`,
+		);
+	} catch (error) {
+		if (error instanceof ScheduleAlreadyRunning) {
+			console.log(
+				`[Worker] Schedule "${AUDIT_LOG_EXPORT_SCHEDULE_ID}" already exists, skipping`,
 			);
 		} else {
 			throw error;

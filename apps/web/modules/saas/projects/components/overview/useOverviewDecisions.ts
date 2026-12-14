@@ -25,18 +25,13 @@ import type {
 	OverviewDecideOutput,
 	OverviewRecommendationView,
 } from "@repo/api/modules/projects/lib/overview/view-schema";
+import { OVERVIEW_DECISION_MAX_IDS } from "@repo/utils/project-overview";
 import { orpcClient } from "@shared/lib/orpc-client";
 import { useTranslations } from "next-intl";
 import { useCallback, useRef, useState } from "react";
 import { toast } from "sonner";
 import { decideErrorKey } from "./overview-copy";
 import type { OverviewDecisionInput } from "./overview-review-shared";
-
-/**
- * The most ids one decide call accepts. Mirrors `OVERVIEW_DECISION_MAX_IDS`
- * in `@repo/database`, which the browser cannot import.
- */
-const MAX_IDS_PER_CALL = 50;
 
 type DecisionResult = OverviewDecideOutput["results"][number];
 
@@ -130,11 +125,11 @@ export function useOverviewDecisions({
 				for (
 					let start = 0;
 					start < requests.length;
-					start += MAX_IDS_PER_CALL
+					start += OVERVIEW_DECISION_MAX_IDS
 				) {
 					const chunk = requests.slice(
 						start,
-						start + MAX_IDS_PER_CALL,
+						start + OVERVIEW_DECISION_MAX_IDS,
 					);
 					const byId = new Map(
 						chunk.map((request) => [

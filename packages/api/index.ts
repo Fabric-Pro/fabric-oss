@@ -171,20 +171,31 @@ export const app = new Hono()
 			// Brute force: track login outcomes at the Hono level
 			// (Better Auth after hooks don't fire on error responses)
 			if (loginEmail) {
-				try {
-					if (response.status === 200) {
-						recordSuccessfulLogin(loginEmail).catch(() => {});
-					} else if (response.status === 401) {
-						// Only count 401 (invalid credentials) as failures.
-						// 403 (locked/forbidden) and 429 (backoff) are pre-check
-						// rejections that should not increment the failure counter.
-						recordFailedLogin(
-							loginEmail,
-							loginIp ?? "unknown",
-						).catch(() => {});
-					}
-				} catch {
-					// Swallow — don't break auth flow
+				// Recording runs after the response is decided, so a failure
+				// must not change it — but it must be visible, not silent.
+				// Log the error only (no email), mirroring clearLockout above.
+				const logRecordError = (error: unknown) => {
+					logger.error(
+						{
+							event: "auth.bruteforce.record.error",
+							security: true,
+							error:
+								error instanceof Error
+									? error.message
+									: String(error),
+						},
+						"Failed to record login outcome",
+					);
+				};
+				if (response.status === 200) {
+					recordSuccessfulLogin(loginEmail).catch(logRecordError);
+				} else if (response.status === 401) {
+					// Only count 401 (invalid credentials) as failures.
+					// 403 (locked/forbidden) and 429 (backoff) are pre-check
+					// rejections that should not increment the failure counter.
+					recordFailedLogin(loginEmail, loginIp ?? "unknown").catch(
+						logRecordError,
+					);
 				}
 			}
 

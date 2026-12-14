@@ -310,6 +310,43 @@ It re-derives every seal from the current rows and reports the first failure
 (modified / inserted / deleted row, broken chain, forged seal, or missing key),
 exiting non-zero. Design + crypto: `prisma/queries/audit-log-seal.ts`.
 
+### Export of sealed windows to Log Analytics
+
+Sealing proves the trail intact *inside* Postgres. The exporter gives it an
+external, independently retained copy: every 15 minutes the opt-in
+`audit-log-export` Temporal schedule streams the **oldest unexported sealed
+window** to Azure Log Analytics. Only sealed windows are ever exported —
+selection is driven by `audit_log_seal` rows, so the unsealed tail is
+structurally unreachable.
+
+- **Gate and configuration (default off).** The schedule registers only when
+  `FABRIC_AUDIT_LOG_EXPORT_ENABLED=true` (mirroring the sealing gate). Ingestion
+  additionally requires `FABRIC_AUDIT_LOG_EXPORT_DCE_ENDPOINT`,
+  `FABRIC_AUDIT_LOG_EXPORT_DCR_ID`, and `FABRIC_AUDIT_LOG_EXPORT_STREAM_NAME`;
+  if any is missing the run reports `not_configured` and touches nothing — no
+  ingestion call and no marker, never a fake success. Batches are POSTed
+  (gzip-compressed, managed-identity bearer token) to the Data Collection
+  Endpoint/Rule ingestion URL, capped at 500 rows and ~1 MB serialized per POST.
+- **At-least-once, marker after acceptance.** A window's marker row in
+  `audit_log_export` (unique `sealSequence`, `rowCount`, and a SHA-256
+  `contentHash` over the exported payloads; itself append-only under its own
+  WORM trigger) is written **only after every batch for the window was accepted
+  (HTTP 204)**. Any non-204 aborts the run before the marker, so the next run
+  re-sends the same window with the same stable `AuditId`s (the `audit_log` row
+  ids) and downstream deduplication by `AuditId` collapses the overlap.
+- **Heartbeat.** When no sealed window is pending, the run posts one heartbeat
+  record to the same stream instead — so a missing heartbeat in Log Analytics
+  is the alertable signal that the exporter itself has stopped.
+- **Status.** The exporter core (pure mapping/batching/hashing in
+  `prisma/queries/audit-log-export.ts`, DB store in `audit-log-export-store.ts`,
+  Temporal activity/workflow under `packages/temporal/src/`) has landed. The
+  Azure IaC follow-up — provisioning the Data Collection Endpoint/Rule and
+  wiring `FABRIC_AUDIT_LOG_EXPORT_*` into the deployment — is still pending:
+  `deployment/azure/` provisions no ingestion target at HEAD, so enabling the
+  exporter in the Azure deployment awaits that work. (Sealing itself is not
+  self-hosted-only: the Azure IaC already enables it — see the signing-key
+  provisioning above.)
+
 ## Multi-tenant isolation
 
 Every read uses the standard XOR pattern:
@@ -357,6 +394,9 @@ console warning.
 - `packages/database/prisma/queries/audit-log-seal-store.ts` — DB orchestration (`sealNextAuditWindow`, `verifyAllAuditSeals`)
 - `packages/database/scripts/verify-audit-seals.ts` — on-demand chain verifier (`verify:audit-seals`)
 - `packages/temporal/src/{activities,workflows}/audit-log-seal.ts` — hourly sealing schedule
+- `packages/database/prisma/queries/audit-log-export.ts` — exporter pure core (payload mapping, batching, content hash, marker-after-204 orchestration)
+- `packages/database/prisma/queries/audit-log-export-store.ts` — exporter DB orchestration (`findNextUnexportedSeal`, `streamSealedAuditWindow`, `writeAuditExportMarker`)
+- `packages/temporal/src/{activities,workflows}/audit-log-export.ts` — 15-minute export schedule (DCE/DCR ingestion, heartbeat when caught up)
 - `packages/database/prisma/queries/component-incidents.ts` — incident bridge
 - `packages/api/orpc/middleware/audit-error-middleware.ts` — auto error capture
 - `packages/api/orpc/middleware/audit-timing-middleware.ts` — latency capture

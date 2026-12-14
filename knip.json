@@ -123,7 +123,9 @@
 				"sharp",
 				"@repo/code-validation",
 				"content-collections",
-				"@fabricorg/cli"
+				"@fabricorg/cli",
+				"@microsoft/agents-hosting",
+				"@microsoft/agents-activity"
 			]
 		},
 		"packages/agent-runtime": {

@@ -23,6 +23,7 @@ import {
 	requireProjectPermission,
 	tenantProtectedProcedure,
 } from "../../../orpc/procedures";
+import { isOverviewRefreshEnabledForOrganization } from "../lib/overview/feature";
 import { resolveProjectOrganizationId } from "../lib/project-organization";
 import {
 	qaSettingsEnabled,
@@ -93,13 +94,14 @@ async function authorizedSettings(
 	if (!liveProject) {
 		throw new ORPCError("NOT_FOUND", { message: "Project not found" });
 	}
-	const publishingEnabled = await isFeatureEnabled(
-		"PUBLISHING_SUITE",
-		access.organizationId,
-	);
+	const [publishingEnabled, overviewRefreshEnabled] = await Promise.all([
+		isFeatureEnabled("PUBLISHING_SUITE", access.organizationId),
+		isOverviewRefreshEnabledForOrganization(access.organizationId),
+	]);
 	const sections = searchableSettingsSections(access.permissions, {
 		publishingEnabled,
 		qaEnabled: qaSettingsEnabled(),
+		overviewRefreshEnabled,
 	});
 	return {
 		sections,

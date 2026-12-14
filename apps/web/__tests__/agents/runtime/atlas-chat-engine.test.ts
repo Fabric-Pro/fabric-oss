@@ -460,7 +460,13 @@ describe("the atlas-chat engine — refusals before the turn", () => {
 		await run();
 
 		expect(m.authorize).toHaveBeenCalledWith(
-			{ userId: USER, organizationId: ORG, activeOrganizationId: ORG },
+			{
+				userId: USER,
+				organizationId: ORG,
+				activeOrganizationId: ORG,
+				twoFactorEnabled: undefined,
+				impersonatedBy: null,
+			},
 			PROJECT,
 		);
 	});
@@ -476,6 +482,8 @@ describe("the atlas-chat engine — refusals before the turn", () => {
 				userId: USER,
 				organizationId: ORG,
 				activeOrganizationId: OTHER_ORG,
+				twoFactorEnabled: undefined,
+				impersonatedBy: null,
 			},
 			PROJECT,
 		);

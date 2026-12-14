@@ -83,6 +83,7 @@ export const finalizeSnapshotProcedure = tenantProtectedProcedure
 				input.projectId,
 				context.user.id,
 				Permissions.INSTRUCTION_UPDATE,
+				{ user: context.user, session: context.session },
 			);
 		}
 		try {

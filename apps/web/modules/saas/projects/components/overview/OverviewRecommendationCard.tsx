@@ -28,11 +28,11 @@ import type {
 	OverviewRecommendationView,
 	OverviewView,
 } from "@repo/api/modules/projects/lib/overview/view-schema";
-import type {
-	OverviewClassification,
-	OverviewDisplayState,
-	OverviewEvidenceKind,
-	OverviewGoalHorizon,
+import {
+	isAsIsEvidenceKind,
+	type OverviewClassification,
+	type OverviewDisplayState,
+	type OverviewGoalHorizon,
 } from "@repo/utils/project-overview";
 import { Badge } from "@ui/components/badge";
 import { Button } from "@ui/components/button";
@@ -71,16 +71,6 @@ export function overviewRecommendationDomId(recommendationId: string) {
 	return `overview-recommendation-${recommendationId}`;
 }
 
-/**
- * Evidence kinds that may support As Is, as the server's As Is rule counts
- * them (`asIsEvidenceFor` in the database package, which the browser cannot
- * import): never a document Fabric generated, and only code for Tech Stack.
- */
-const CODE_KINDS: ReadonlySet<OverviewEvidenceKind> = new Set([
-	"CODE_FILE",
-	"CODE_MANIFEST",
-]);
-
 function proposesAsIs(recommendation: OverviewRecommendationView): boolean {
 	const value = recommendation.proposedValue;
 	if (value?.kind === "ADD_ITEM") {
@@ -97,17 +87,15 @@ function proposesAsIs(recommendation: OverviewRecommendationView): boolean {
 }
 
 /**
- * Whether no source that may support As Is is still there, so an As Is value
- * would be stored as To Be unless the reviewer confirms it as current. A
- * source the reviewer may not open is not known to be gone, so it counts as
- * there.
+ * Whether no source that may support As Is (by the kind rule the server
+ * shares) is still there, so an As Is value would be stored as To Be unless
+ * the reviewer confirms it as current. A source the reviewer may not open is
+ * not known to be gone, so it counts as there.
  */
 function hasNoAsIsSource(recommendation: OverviewRecommendationView): boolean {
 	return !recommendation.evidence.some(
 		(entry) =>
-			entry.kind !== "GENERATED_DOCUMENT" &&
-			(recommendation.section !== "techStack" ||
-				CODE_KINDS.has(entry.kind)) &&
+			isAsIsEvidenceKind(recommendation.section, entry.kind) &&
 			entry.access !== "unavailable",
 	);
 }

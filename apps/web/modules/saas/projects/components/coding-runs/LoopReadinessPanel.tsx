@@ -97,6 +97,12 @@ export function LoopReadinessPanel({
 					Check
 				</Button>
 			</div>
+			{answer?.available && answer.capacity && (
+				<p>
+					{answer.capacity.available} of {answer.capacity.limit}{" "}
+					workers available for this repository
+				</p>
+			)}
 			{attention.length > 0 && (
 				<ul className="space-y-1.5">
 					{attention.map((check) => (

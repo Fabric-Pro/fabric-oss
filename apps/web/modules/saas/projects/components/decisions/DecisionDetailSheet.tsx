@@ -25,6 +25,8 @@ import {
 	SparklesIcon,
 	Trash2Icon,
 } from "lucide-react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 import {
@@ -46,8 +48,10 @@ import {
 	downloadMarkdown,
 } from "./decisionMarkdown";
 import {
+	decisionWorkItem,
 	LIVING_MEMORY_SOURCE_KIND,
 	LivingMemorySourceNote,
+	LivingMemoryWorkItemLink,
 } from "./LivingMemoryBadge";
 import {
 	allRelationships,
@@ -340,10 +344,9 @@ export function DecisionDetailSheet({
 									value={decision.decisionDate}
 								/>
 								{decision.sourceKind === "meeting_decision" && (
-									<span className="inline-flex items-center gap-1 text-primary">
-										<SparklesIcon className="size-3" />
-										captured from a meeting
-									</span>
+									<MeetingSourceNote
+										sourceMetadata={decision.sourceMetadata}
+									/>
 								)}
 								{decision.sourceKind ===
 									LIVING_MEMORY_SOURCE_KIND && (
@@ -372,6 +375,11 @@ export function DecisionDetailSheet({
 								label="Decision"
 								value={decision.decision}
 							/>
+							{decision.sourceKind === "meeting_decision" && (
+								<MeetingExcerpt
+									sourceMetadata={decision.sourceMetadata}
+								/>
+							)}
 							<Section
 								label="Rationale"
 								value={decision.rationale}
@@ -625,5 +633,73 @@ export function DecisionDetailSheet({
 				)}
 			</SheetContent>
 		</Sheet>
+	);
+}
+
+export function MeetingSourceNote({
+	sourceMetadata,
+}: {
+	sourceMetadata: unknown;
+}) {
+	const pathname = usePathname();
+	const target = decisionWorkItem(sourceMetadata);
+	const ref =
+		sourceMetadata &&
+		typeof sourceMetadata === "object" &&
+		"transcriptRef" in sourceMetadata &&
+		typeof sourceMetadata.transcriptRef === "string"
+			? sourceMetadata.transcriptRef
+			: null;
+	return (
+		<span className="inline-flex flex-wrap items-center gap-1 text-primary">
+			<SparklesIcon className="size-3" />
+			{ref ? (
+				<Link
+					className="hover:underline"
+					href={`${pathname}?${new URLSearchParams({ tab: "meeting-digest", meeting: ref })}`}
+				>
+					View source meeting
+				</Link>
+			) : (
+				"captured from a meeting"
+			)}
+			{target && <LivingMemoryWorkItemLink workItem={target} />}
+		</span>
+	);
+}
+
+export function MeetingExcerpt({
+	sourceMetadata,
+}: {
+	sourceMetadata: unknown;
+}) {
+	if (
+		!sourceMetadata ||
+		typeof sourceMetadata !== "object" ||
+		!("originalText" in sourceMetadata) ||
+		typeof sourceMetadata.originalText !== "string"
+	) {
+		return null;
+	}
+	const revision =
+		"sourceRevision" in sourceMetadata &&
+		typeof sourceMetadata.sourceRevision === "string" &&
+		/^[a-f0-9]{64}$/.test(sourceMetadata.sourceRevision)
+			? sourceMetadata.sourceRevision.slice(0, 10)
+			: null;
+	return (
+		<details className="rounded-md border p-3 text-sm">
+			<summary className="cursor-pointer font-medium">
+				Original meeting suggestion
+				{revision && (
+					<span className="ml-2 font-mono text-xs text-muted-foreground">
+						{revision}
+					</span>
+				)}
+			</summary>
+			<p className="mt-2 whitespace-pre-wrap break-words">
+				{sourceMetadata.originalText}
+			</p>
+		</details>
 	);
 }

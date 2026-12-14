@@ -404,6 +404,46 @@ describe("OverviewReviewPanel — As Is without a remaining source (Fizzy #2188)
 		]);
 	});
 
+	it("offers the To Be preview and Confirm as current for a Tech Stack As Is whose code source is gone", async () => {
+		// The manifest analysis was deleted; an open context document does not
+		// support As Is for the Tech Stack, which needs code.
+		reads(
+			makeDeciderView({
+				undecided: [
+					makeRecommendation({
+						id: "rec-stack",
+						section: "techStack",
+						proposedValue: {
+							kind: "ADD_ITEM",
+							item: { label: "Next.js", classification: "AS_IS" },
+						},
+						evidence: [
+							{ kind: "CODE_MANIFEST", access: "unavailable" },
+							{
+								kind: "CONTEXT_SOURCE",
+								access: "open",
+								sourceId: "ctx-arch",
+								label: "Architecture notes",
+								sourceUpdatedAt: "2026-11-19T09:00:00.000Z",
+							},
+						],
+					}),
+				],
+			}),
+		);
+		renderPanel();
+
+		const target = await card("Next.js");
+		expect(
+			within(target).getByText(
+				"Accepting stores it as To Be: no source still supports As Is.",
+			),
+		).toBeVisible();
+		expect(
+			within(target).getByRole("button", { name: "Confirm as current" }),
+		).toBeVisible();
+	});
+
 	it("sends the confirm-as-current marker from its own control", async () => {
 		reads(makeDeciderView({ undecided: [unsupported()] }));
 		answer(

@@ -9,6 +9,7 @@
  */
 
 import { ORPCError } from "@orpc/client";
+import { createId } from "@paralleldrive/cuid2";
 import {
 	canSteerLoopRun,
 	db,
@@ -33,7 +34,13 @@ import {
 } from "../../../orpc/procedures";
 import { assertStoryReadyForRun } from "../../projects/lib/run-readiness";
 import {
+	loopSelection,
+	previewLoopContext,
+	selectLoopContext,
+} from "../lib/loop-context";
+import {
 	blockingLoopChecks,
+	chooseLoopServer,
 	type LoopReadinessAnswer,
 	type LoopServerTargetInput,
 	loopReadinessError,
@@ -141,19 +148,29 @@ async function describeWorkflowStart(
 async function requireLoopReady(
 	target: LoopServerTargetInput,
 	repo: string,
+	requireContext = false,
 ): Promise<void> {
 	let readiness: LoopReadinessAnswer | null = null;
 	try {
 		readiness = await readLoopReadiness(target, repo);
 	} catch (error) {
 		const refusal = loopReadinessError(error, repo);
-		if (refusal.code === "PRECONDITION_FAILED") {
+		if (requireContext || refusal.code === "PRECONDITION_FAILED") {
 			throw refusal;
 		}
 		logger.warn("Fabric Loop readiness could not be read before a start", {
 			connectionId: target.connectionId,
 		});
 		return;
+	}
+	if (
+		requireContext &&
+		(!readiness.available || !readiness.supportsContext)
+	) {
+		throw new ORPCError("PRECONDITION_FAILED", {
+			message:
+				"Update Fabric Agents to send project references, or remove them and try again.",
+		});
 	}
 	if (!readiness.available) {
 		return;
@@ -213,6 +230,12 @@ export const startCodingRunProcedure = tenantProtectedProcedure
 			/** Optional target machine / host identifier. */
 			targetMachine: z.string().min(1).max(200).optional(),
 			serverId: z.string().min(1).max(200).optional(),
+			loopContext: loopSelection.optional(),
+			loopAlternates: z
+				.array(z.string().min(1).max(200))
+				.min(1)
+				.max(7)
+				.optional(),
 			/**
 			 * Fabric Loop servers only: wait for a person to approve the plan
 			 * before the Loop builds it (the Loop's `plan` gate).
@@ -347,6 +370,16 @@ export const startCodingRunProcedure = tenantProtectedProcedure
 					})
 				: undefined;
 		const isLoop = selectedServer?.kind === "FABRIC_LOOP";
+		if (input.loopContext && input.loopAlternates) {
+			throw new ORPCError("BAD_REQUEST", {
+				message: "Choose one server to send project references.",
+			});
+		}
+		if ((input.loopContext || input.loopAlternates) && !isLoop) {
+			throw new ORPCError("BAD_REQUEST", {
+				message: "Select a Loop server to use automatic routing.",
+			});
+		}
 		const provider = isLoop ? "LOOP" : "BACKGROUND_AGENTS";
 		if (isLoop) {
 			if (!loopEnabled) {
@@ -538,6 +571,7 @@ export const startCodingRunProcedure = tenantProtectedProcedure
 						| "pause_on_limit";
 			  }
 			| undefined;
+		let pinnedRequest: { id: string; promptText: string } | undefined;
 		let loopMetadata:
 			| {
 					executionRuntime: "fabric-loop";
@@ -555,11 +589,14 @@ export const startCodingRunProcedure = tenantProtectedProcedure
 		const loopGates: "plan"[] = input.approvePlan ? ["plan"] : [];
 		if (isLoop && selectedServer && workflowOrgId) {
 			// The Loop's own limits, checked before anything is created.
-			const { buildLoopRequest } = await import(
+			const { buildLoopRequest, storyUrlFor } = await import(
 				"@repo/temporal/coding-execution"
 			);
 			const request = buildLoopRequest(story, {
 				codingRunId: "pending",
+				runUrl: input.loopContext
+					? await storyUrlFor(workflowOrgId, projectId, storyId)
+					: null,
 				storyId,
 				projectId,
 				storyTaskId: selectedTask?.id ?? null,
@@ -569,6 +606,40 @@ export const startCodingRunProcedure = tenantProtectedProcedure
 			});
 			if (!request.ok) {
 				throw new ORPCError("BAD_REQUEST", { message: request.reason });
+			}
+			if (input.loopContext) {
+				const preview = await previewLoopContext(
+					projectId,
+					storyId,
+					workflowOrgId,
+					user.id,
+				);
+				const contextSnapshot = selectLoopContext(
+					preview,
+					input.loopContext,
+					projectId,
+					storyId,
+				);
+				if (
+					request.body.description.length +
+						JSON.stringify(contextSnapshot).length +
+						128 >
+					60000
+				) {
+					throw new ORPCError("BAD_REQUEST", {
+						message:
+							"Story and project references exceed the server limit. Select fewer references.",
+					});
+				}
+				const id = createId();
+				pinnedRequest = {
+					id,
+					promptText: JSON.stringify({
+						...request.body,
+						external: { ...request.body.external, runId: id },
+						contextSnapshot,
+					}),
+				};
 			}
 			loopMetadata = {
 				executionRuntime: "fabric-loop",
@@ -582,10 +653,46 @@ export const startCodingRunProcedure = tenantProtectedProcedure
 					userId: user.id,
 				},
 			};
-			await requireLoopReady(
-				loopMetadata.executionTarget,
-				`${repoOwner}/${repoName}`,
-			);
+			const repo = `${repoOwner}/${repoName}`;
+			if (input.loopAlternates) {
+				const candidates = [loopMetadata.executionTarget];
+				for (const id of new Set(input.loopAlternates)) {
+					if (id === selectedServer.id) {
+						continue;
+					}
+					const alternate = await requireRemoteServerAccess({
+						id,
+						projectId,
+						userId: user.id,
+					});
+					if (
+						alternate.kind !== "FABRIC_LOOP" ||
+						alternate.scope !== selectedServer.scope
+					) {
+						throw new ORPCError("FORBIDDEN", {
+							message:
+								"Choose Loop servers with the same sharing scope.",
+						});
+					}
+					candidates.push({
+						...loopMetadata.executionTarget,
+						name: alternate.name,
+						url: alternate.url,
+						connectionId: alternate.id,
+					});
+				}
+				loopMetadata.executionTarget = await chooseLoopServer(
+					candidates,
+					repo,
+					readLoopReadiness,
+				);
+			} else {
+				await requireLoopReady(
+					loopMetadata.executionTarget,
+					repo,
+					!!input.loopContext,
+				);
+			}
 		}
 		if (!isLoop && fabricAgentsBridgeEnabled) {
 			const server = selectedServer;
@@ -653,6 +760,7 @@ export const startCodingRunProcedure = tenantProtectedProcedure
 					organizationId: workflowOrgId,
 					executionChannel,
 					provider,
+					...pinnedRequest,
 					providerMetadata: loopMetadata ?? nativeExecutionMetadata,
 					repositoryUrl: repoUrl,
 					repositoryOwner: repoOwner,

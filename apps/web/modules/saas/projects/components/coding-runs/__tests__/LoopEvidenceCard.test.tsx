@@ -5,7 +5,11 @@ import { checkOutcome, LoopEvidenceCard } from "../LoopEvidenceCard";
 const providerMetadata = {
 	loop: {
 		criteria: [
-			{ id: "AC-1", text: "Refunds are logged" },
+			{
+				id: "AC-1",
+				text: "Refunds are logged",
+				checks: [{ command: "bun test", cwd: ".", timeoutSeconds: 60 }],
+			},
 			{ id: "AC-2", text: "An email is sent" },
 		],
 	},
@@ -17,6 +21,7 @@ const evidence = {
 		{
 			id: "AC-1",
 			status: "verified",
+			checks: [{ ok: true, tail: "all tests passed" }],
 			claimed: true,
 			how: "audit log",
 			why: "the test reads the row",
@@ -101,6 +106,10 @@ it("never shows no tests, no CI or skipped CI as a pass", () => {
 		noTests: false,
 		state: null,
 	};
+	expect(checkOutcome(base)).toEqual({
+		label: "result unavailable",
+		tone: "neutral",
+	});
 	expect(checkOutcome({ ...base, state: "none" })).toEqual({
 		label: "no CI",
 		tone: "neutral",
@@ -118,4 +127,57 @@ it("never shows no tests, no CI or skipped CI as a pass", () => {
 		label: "failure",
 		tone: "failed",
 	});
+});
+
+it("shows plan commands and results without counting review-only evidence", () => {
+	render(
+		<LoopEvidenceCard
+			evidence={{
+				...evidence,
+				criteria: [
+					evidence.criteria[0],
+					{ id: "AC-2", status: "judged", why: "Read the change" },
+				],
+			}}
+			providerMetadata={providerMetadata}
+		/>,
+	);
+	expect(screen.getByText("bun test")).toBeTruthy();
+	expect(screen.getByText("all tests passed")).toBeTruthy();
+	expect(screen.getByText("Judged by the reviewer")).toBeTruthy();
+	expect(screen.getByText("1 checked · 1 judged")).toBeTruthy();
+});
+it("hides evidence from another commit", () => {
+	const { container } = render(
+		<LoopEvidenceCard
+			evidence={evidence}
+			providerMetadata={{
+				loop: { ...providerMetadata.loop, head: "different" },
+			}}
+		/>,
+	);
+	expect(container.firstChild).toBeNull();
+});
+
+it("identifies results without a linked pull request revision", () => {
+	render(
+		<LoopEvidenceCard
+			evidence={evidence}
+			providerMetadata={{
+				loop: { ...providerMetadata.loop, head: null },
+			}}
+		/>,
+	);
+	expect(screen.getByText(/No linked commit is recorded/)).toBeTruthy();
+});
+
+it("labels older reviews without claiming executable verification", () => {
+	render(
+		<LoopEvidenceCard
+			evidence={{ ...evidence, head: null }}
+			providerMetadata={{ loop: { head: "abc", criteria: [] } }}
+		/>,
+	);
+	expect(screen.getByText("1 of 2 criteria met by review")).toBeTruthy();
+	expect(screen.getByText(/No linked commit is recorded/)).toBeTruthy();
 });

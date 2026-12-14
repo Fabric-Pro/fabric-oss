@@ -532,6 +532,36 @@ An organization member's confirmation of, or answer to, an Internal Analysis fin
 
 It needs review when the text of its section has changed since it was given, when its section is gone, or when a later run raises the same finding again; undoing the edit restores it. Until then, and only for work started by an organization member with access to the project, it reaches later Main Document generations and analysis runs as a settled decision: used, never quoted. Answering takes membership of the organization and edit rights on the project; commenters and viewers read, and a Project guest neither reads one nor carries one into a generation.
 
+## Project Overview
+
+### Overview item
+One entry in a section of a project's "About this project" block: a goal, a Feature Snapshot entry, a Tech Stack entry or a Project Type. The Brief is a section but not an item. Each item carries its own Classification, its rationale, confidence and evidence, and a goal also carries a horizon.
+
+Items exist alongside the project's legacy goals, features, tech stack and project types fields, not instead of them. Every accepted change is also written to the matching legacy field, because prompt builders, the readiness checklist and the REST API read those fields and nothing else. The legacy fields carry no state, so an accepted To Be item reaches them looking exactly like current reality; that is why enablement waits on prompt context learning to mark planned items.
+
+### Classification
+What a person, or an accepted recommendation, has said an Overview item is: As Is (true of the project today), To Be (planned direction) or Not classified. An item becomes As Is only with direct source evidence or a person's explicit confirmation; marking an item As Is by hand is that confirmation. Editing an As Is item's text by hand keeps it As Is and clears its evidence.
+
+Not the same as the state the Overview displays. The displayed state is resolved from the classification plus anything pending against the item, so an As Is or To Be item can show Conflicting or Stale / Needs Review while its classification is unchanged. Insufficient Context is a Section outcome showing through on an item nobody has classified yet, not a classification anyone chose.
+
+### Overview refresh
+One AI run over a project's sources that produces Overview recommendations and changes nothing else. Started by a person with Refresh now; opening the Overview never starts one. One runs per project at a time, and a failed refresh leaves items, undecided recommendations and the last-refreshed time untouched.
+
+Distinct from a document's Auto-Refresh: that is a scheduled cycle enrolled per document, whose output is a Refresh Proposal against the document's body. An Overview refresh is manual, belongs to the project, and its output is many small recommendations decided one by one.
+
+### Overview recommendation
+A proposed change to the Overview that waits for a person's decision: an addition, a change to an item, a flag on an item (a check that it may be stale or conflicting), or a new Brief. A person accepts, accepts with edits or rejects it; a flag can also be kept as it is or resolved by removing the item. Rejecting deletes no content and no source.
+
+A recommendation is not a fact. Undecided recommendations never reach the legacy fields, and their content never reaches the agents' accepted-Overview read, which shows only an undecided flag as its item's state and the undecided count. They persist across refreshes, and a later refresh reconciles with them: a duplicate joins the existing recommendation, and one that newer context contradicts stays visible as superseded, with the reason. An accept against a target that changed since the refresh is refused as outdated rather than applied over the newer value.
+
+### Refresh mode
+What an Overview refresh is asked to produce: Determine from Context (what is true today, plus stale and conflicting flags), Recommend To Be (planned direction from the brief), or Do Both, which applies when no mode is chosen. A project has a default; Refresh now can run once with another mode without changing it, and changing the default never starts a refresh.
+
+### Section outcome
+What an Overview refresh concluded for one section: determined, insufficient context (with the verifiable reasons, such as no connected repository or no context documents), brief too thin, not attempted (the mode skips the section), or context still processing. It is recorded for every section of every completed refresh, so a thin section reads as "Fabric could not tell, and here is why" rather than as "nothing to recommend".
+
+The line it draws is between absence and outage. A source that is verifiably absent yields insufficient context and the refresh completes; a retrieval or provider failure fails the whole refresh instead. Codebase availability supplies the repository side of that judgment.
+
 ## Flagged ambiguities
 
 - "Queued" had been used for both a generation deliberately holding until the project's context work completes, and a job step that simply has not been reached yet — these are distinct. The first advances on its own and offers nothing to retry; the second is only a step's position in a list. Copy that blurs them invites a retry that supersedes a healthy attempt.
@@ -551,3 +581,5 @@ ordinary caller. A credential can exist unused, can authenticate and then be ref
 every tool it calls, and can have its usage counter stamped on a request that goes on to
 return unauthorized. Only a Reach record says something arrived; everything else says
 someone was issued the means to try.
+
+- "Refresh" names two unrelated processes — these are distinct. An *Overview refresh* is a manual run over one project's About block that yields many small Overview recommendations; a document's *Auto-Refresh* is a scheduled cycle that yields one Refresh Proposal against the document body, and its AI writes are attributed to the Refresh Agent. A setting, notice or rollout decision about one says nothing about the other.

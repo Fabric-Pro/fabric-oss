@@ -122,6 +122,7 @@ export interface RemoteAgentServerOption {
 	scope: string;
 	url: string;
 	ownedByCaller: boolean;
+	dormant?: boolean;
 	kind?: "SESSIONS_BRIDGE" | "FABRIC_LOOP";
 }
 
@@ -414,6 +415,9 @@ export function RemoteAgentServerPicker({
 										)}
 										<span className="font-semibold text-xs leading-snug text-foreground">
 											{server.name}
+											{server.dormant
+												? " (offline for 30 days)"
+												: ""}
 										</span>
 									</div>
 									{isSelected && (
@@ -462,6 +466,7 @@ export function RemoteAgentServerPicker({
 					{privateServers.map((server) => (
 						<option key={server.id} value={server.id}>
 							{server.name}
+							{server.dormant ? " (offline for 30 days)" : ""}
 						</option>
 					))}
 				</optgroup>
@@ -469,6 +474,7 @@ export function RemoteAgentServerPicker({
 					{teamServers.map((server) => (
 						<option key={server.id} value={server.id}>
 							{server.name}
+							{server.dormant ? " (offline for 30 days)" : ""}
 						</option>
 					))}
 				</optgroup>

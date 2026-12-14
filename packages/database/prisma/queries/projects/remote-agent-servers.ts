@@ -45,16 +45,24 @@ export async function listRemoteAgentServers(
 	userId: string,
 	kinds: readonly RemoteAgentServerKindName[] = ["SESSIONS_BRIDGE"],
 ) {
-	return db.projectRemoteAgentServer.findMany({
+	const servers = await db.projectRemoteAgentServer.findMany({
 		where: {
 			projectId,
 			isActive: true,
 			kind: { in: [...kinds] },
 			OR: [{ userId }, { scope: "TEAM" }],
 		},
-		select: publicFields,
+		select: { ...publicFields, createdAt: true, loopRelayPolledAt: true },
 		orderBy: { name: "asc" },
 	});
+	return servers.map(({ createdAt, loopRelayPolledAt, ...row }) => ({
+		...row,
+		...(row.kind === "FABRIC_LOOP" &&
+		row.url === "https://loop-relay.invalid" &&
+		(loopRelayPolledAt ?? createdAt).getTime() < Date.now() - 30 * 86400000
+			? { dormant: true }
+			: {}),
+	}));
 }
 
 export async function getRemoteAgentServerForActor(

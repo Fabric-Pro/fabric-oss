@@ -182,7 +182,18 @@
 			"search": "Search for name or email...",
 			"title": "Manage users",
 			"assignAdminRole": "Assign admin role",
-			"removeAdminRole": "Remove admin role"
+			"removeAdminRole": "Remove admin role",
+			"stepUp": {
+				"prompt": "Enter your two-factor authentication code to continue:",
+				"twoFactorRequired": "You must enrol in two-factor authentication before performing administrator actions. Redirecting to security settings…",
+				"title": "Two-factor verification",
+				"codeLabel": "Authentication code",
+				"backupCodeLabel": "Backup code",
+				"useBackupCode": "Use a backup code",
+				"useTotpCode": "Use an authenticator code",
+				"submit": "Verify",
+				"cancel": "Cancel"
+			}
 		},
 		"description": "Manage your application."
 	},
@@ -10777,6 +10788,7 @@
 					"empty_brief": "the brief cannot be empty.",
 					"brief_too_long": "the brief is too long.",
 					"unreadable_recommendation": "this recommendation cannot be read.",
+					"evidence_restricted": "it comes from a source you can't open. You can reject it, or keep a flagged item as it is.",
 					"fallback": "the value is not valid."
 				},
 				"errors": {

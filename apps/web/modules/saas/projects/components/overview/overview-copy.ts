@@ -253,6 +253,7 @@ const DECISION_INVALID_REASONS = [
 	"empty_brief",
 	"brief_too_long",
 	"unreadable_recommendation",
+	"evidence_restricted",
 ] as const;
 
 /** The key under `review.invalid` for an `INVALID` outcome's reason. */

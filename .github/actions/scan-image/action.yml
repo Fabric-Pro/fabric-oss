@@ -19,10 +19,11 @@ runs:
     # `--ignore-unfixed`: the previous Node 22 slim base carried 19 high / 4
     # critical with no upstream fix; only 2 of 23 were actionable.
     #
-    # CRITICAL rather than HIGH: this runs on every push to master and on the
-    # v*.*.* tags that drive prod, and node:24-slim is a moving tag — a newly
-    # disclosed high in the base image would block a release with no Fabric
-    # change behind it.
+    # CRITICAL rather than HIGH: this gates the snapshot build jobs in
+    # oss-snapshot-images.yml (every push to master) and
+    # private-staging-images.yml (staging/promotion, including reused
+    # digests), and node:24-slim is a moving tag — a newly disclosed high in
+    # the base image would block a snapshot with no Fabric change behind it.
     #
     # `vuln-type: os` on the gate is the fix for the breakage above. The
     # built image bundles third-party Go binaries (esbuild under node_modules,
