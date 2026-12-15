@@ -120,6 +120,100 @@ gh() {
             accepted = json.loads(output.removeprefix('runs='))[snapshot]
             self.assertEqual((accepted['id'], accepted['run_attempt']), (123, 2))
 
+    def test_turbo_seed_saves_require_complete_trim(self):
+        for filename, job in [('type-check.yml', 'shard'), ('unit-tests.yml', 'warm-caches'),
+                              ('unit-tests.yml', 'vitest')]:
+            with self.subTest(job=job):
+                steps = workflow(filename)['jobs'][job]['steps']
+                caches = [s for s in steps if s.get('with', {}).get('path') == '.turbo']
+                if job == 'vitest':
+                    pr = caches.pop(0)
+                    self.assertEqual(pr['if'], "github.event_name == 'pull_request'")
+                    self.assertTrue(pr['uses'].startswith('actions/cache@'))
+                    self.assertEqual(pr['with'], caches[0]['with'])
+                    self.assertEqual(caches[0]['if'], "github.event_name == 'workflow_dispatch'")
+                restore, save = caches
+                self.assertTrue(restore['uses'].startswith('actions/cache/restore@'))
+                self.assertTrue(save['uses'].startswith('actions/cache/save@'))
+                self.assertEqual(save['with']['key'], restore['with']['key'])
+                snapshot = next(s for s in steps if s.get('id') == 'turbo-snapshot')
+                trim = steps[steps.index(save) - 1]
+                self.assertEqual(trim['id'], 'turbo-trim')
+                self.assertEqual(trim['if'], "steps.turbo-snapshot.outcome == 'success'")
+                self.assertTrue(save['if'].endswith("&& steps.turbo-trim.outcome == 'success'"))
+                self.assertEqual(snapshot['continue-on-error'], 'true')
+                self.assertEqual(trim['continue-on-error'], 'true')
+                self.assertLess(steps.index(restore), steps.index(snapshot))
+                commands = [(i, line) for i, step in enumerate(steps)
+                            for line in step.get('run', '').splitlines() if 'pnpm turbo run ' in line]
+                self.assertTrue(commands)
+                for i, command in commands:
+                    self.assertLess(steps.index(snapshot), i)
+                    self.assertLess(i, steps.index(trim))
+                    if job == 'vitest':
+                        self.assertEqual(steps[i]['env']['TURBO_RUN_SUMMARY'],
+                                         "${{ github.event_name == 'workflow_dispatch' }}")
+                    else:
+                        self.assertIn('--summarize', command.split())
+                if job != 'vitest':
+                    self.assertEqual(trim['run'].split()[-1], str(len(commands)))
+                    continue
+
+                # Compare the expected count with the commands the shard actually
+                # runs for each combination of primary checks and test splitting.
+                self.assertEqual(snapshot['if'], "github.event_name == 'workflow_dispatch'")
+                self.assertTrue(save['if'].startswith("github.event_name == 'workflow_dispatch' &&"))
+                primary = next(s for s in steps if s.get('id') == 'prisma_zod_check')
+                self.assertEqual(primary['if'], "matrix.checks == 'true'")
+                tests = next(s for s in steps if s.get('name') == 'Run unit tests')
+                for checks in ['true', 'false']:
+                    for flag in ['', '--shard=1/2']:
+                        script = 'pnpm() { echo run; }\ngit() { return 0; }\nnode() { echo "${!#}"; }\n'
+                        if checks == 'true':
+                            script += primary['run']
+                        script += tests['run'] + trim['run']
+                        output = subprocess.check_output(['bash', '-ec', script], text=True, env={
+                            'CHECKS': checks, 'SHARD_PASSTHROUGH': flag, 'SHARD_PACKAGES': 'example',
+                            'TURBO_CONCURRENCY': '1', 'RUNNER_TEMP': '/tmp',
+                        }).splitlines()
+                        self.assertEqual(int(output[-1]), output.count('run'))
+
+    def test_chromium_seed_matches_browser_security(self):
+        jobs = workflow('unit-tests.yml')['jobs']
+        consumer = jobs['browser-security']['steps']
+        warmer = jobs['warm-chromium-packages']['steps']
+        browser = next(s for s in consumer if s.get('id') == 'playwright-cache')
+        restore = next(s for s in warmer if s.get('id') == 'playwright-cache')
+        install = next(s for s in warmer if s.get('name') == 'Install Chromium')
+        save = next(s for s in warmer if s.get('name') == 'Save Chromium')
+        self.assertTrue(restore['uses'].startswith('actions/cache/restore@'))
+        self.assertTrue(save['uses'].startswith('actions/cache/save@'))
+        shared = {k: browser['with'][k] for k in ['key', 'path']}
+        # The warmer only needs to know whether the entry exists.
+        self.assertEqual(restore['with'], {**shared, 'lookup-only': 'true'})
+        self.assertEqual(save['with'], shared)
+        for step in [install, save]:
+            self.assertEqual(step['if'], "steps.playwright-cache.outputs.cache-hit != 'true'")
+        self.assertEqual(install['env']['PLAYWRIGHT_VERSION'], '${{ steps.playwright.outputs.version }}')
+        self.assertIn('"playwright@${PLAYWRIGHT_VERSION}" install chromium', install['run'])
+        self.assertLess(warmer.index(restore), warmer.index(install))
+        self.assertLess(warmer.index(install), warmer.index(save))
+
+        # The sparse checkout reads the same importer that the PR installs.
+        resolver = next(s['run'] for s in warmer if s.get('id') == 'playwright')
+        pr = next(s['run'] for s in consumer if s.get('id') == 'playwright')
+        self.assertIn('pnpm --filter @repo/temporal exec node -p "require(\'playwright/package.json\').version"', pr)
+        self.assertIn('echo "os=${ImageOS:-unknown}" >> "$GITHUB_OUTPUT"', pr)
+        with tempfile.TemporaryDirectory() as directory:
+            output = pathlib.Path(directory) / 'outputs'
+            subprocess.run(['bash', '-ec', resolver], cwd=ROOT, check=True,
+                           env={**os.environ, 'GITHUB_OUTPUT': str(output), 'ImageOS': 'ubuntu24'})
+            values = dict(line.split('=', 1) for line in output.read_text().splitlines())
+            lock = yaml.load((ROOT / 'pnpm-lock.yaml').read_text(), Loader=yaml.BaseLoader)
+            version = lock['importers']['packages/temporal']['dependencies']['playwright']['version']
+            self.assertEqual(values['version'], version.split('(')[0])
+            self.assertEqual(values['os'], 'ubuntu24')
+
     def test_prisma_cache_producer_matches_both_consumers(self):
         unit = workflow('unit-tests.yml')
         warmer = unit['jobs']['warm-caches']

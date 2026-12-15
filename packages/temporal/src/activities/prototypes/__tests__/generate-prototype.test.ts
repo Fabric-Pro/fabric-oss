@@ -14,7 +14,11 @@ vi.mock("@repo/logs", () => ({
 }));
 vi.mock("../../shared/frame-generation", () => ({
 	generatePrototypeHtml: vi.fn(),
+	generatePrototypePatch: vi.fn(),
 	generatePrototypeSpec: vi.fn(),
+	PROTOTYPE_GENERATION_FAILED_TYPE: "PrototypeGenerationFailedError",
+	PROTOTYPE_GENERATION_EMPTY_TYPE: "PrototypeGenerationEmptyError",
+	PROTOTYPE_HTML_ABORT_MS: 540_000,
 }));
 
 import {
@@ -25,12 +29,15 @@ import {
 } from "@repo/database";
 import { db } from "@repo/database/prisma/client";
 import { PROTOTYPE_FALLBACK_BODY } from "@repo/utils/prototype-prompt";
+import { ApplicationFailure } from "@temporalio/activity";
 import {
 	DEFAULT_PROTOTYPE_TOKENS,
 	withPrototypeTokens,
 } from "../../../lib/prototype/style-resolver";
+import { PROTOTYPE_PATCH_SYSTEM_PROMPT } from "../../../lib/prototype/prototype-prompt-parts";
 import {
 	generatePrototypeHtml,
+	generatePrototypePatch,
 	generatePrototypeSpec,
 } from "../../shared/frame-generation";
 import { draftPrototypeSpec, generatePrototype } from "../generate-prototype";
@@ -289,22 +296,144 @@ describe("prototype generation for a new version of a page", () => {
 		expect(generatePrototypeSpec).not.toHaveBeenCalled();
 	});
 
-	it("sends the current page, without its token overrides, as untrusted data to change", async () => {
-		await generatePrototype({
+	const edits = (...pairs: [string, string][]) =>
+		pairs
+			.map(
+				([find, replace]) =>
+					`<<<<<<< FIND\n${find}\n=======\n${replace}\n>>>>>>> REPLACE`,
+			)
+			.join("\n");
+
+	const editOnce = () =>
+		generatePrototype({
 			runId: "run-1",
 			context: "ctx",
 			spec: "plan",
 			style: KIT_STYLE,
 		});
 
-		const [call] = vi.mocked(generatePrototypeHtml).mock.calls[0];
-		expect(call.userPrompt).toContain(
-			"Make the next version of this prototype.",
-		);
+	it("asks for edits to the current page, sent without its token overrides as untrusted data", async () => {
+		vi.mocked(generatePrototypePatch).mockResolvedValue({
+			text: edits(["<p>current page</p>", "<p>blue page</p>"]),
+			truncated: false,
+		});
+
+		const result = await editOnce();
+
+		const [call] = vi.mocked(generatePrototypePatch).mock.calls[0];
+		expect(call.systemPrompt).toBe(PROTOTYPE_PATCH_SYSTEM_PROMPT);
 		expect(call.userPrompt).toContain(
 			`<untrusted-data source="current-page">\n${CURRENT}\n</untrusted-data>`,
 		);
 		expect(call.userPrompt).not.toContain("data-prototype-tokens");
+		expect(result?.html).toBe(
+			"<html><head></head><body><p>blue page</p></body></html>",
+		);
+		expect(generatePrototypeHtml).not.toHaveBeenCalled();
+	});
+
+	it("still runs the checks on a page made from edits", async () => {
+		vi.mocked(generatePrototypePatch).mockResolvedValue({
+			text: edits([
+				"<p>current page</p>",
+				'<p>x</p><iframe src="https://example.com"></iframe>',
+			]),
+			truncated: false,
+		});
+
+		const result = await editOnce();
+
+		expect(result?.problems.length).toBeGreaterThan(0);
+		expect(generatePrototypeHtml).not.toHaveBeenCalled();
+	});
+
+	it("uses a whole page when the edit call returns one", async () => {
+		vi.mocked(generatePrototypePatch).mockResolvedValue({
+			text: GOOD_KIT_PAGE,
+			truncated: false,
+		});
+
+		const result = await editOnce();
+
+		expect(result?.html).toBe(GOOD_KIT_PAGE);
+		expect(generatePrototypeHtml).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		[
+			"an edit's text is not on the page",
+			edits(["<p>absent</p>", "<p>x</p>"]),
+			false,
+		],
+		[
+			"an edit's text occurs twice",
+			edits(
+				["<p>current page</p>", "<p>a</p><p>a</p>"],
+				["<p>a</p>", "<p>b</p>"],
+			),
+			false,
+		],
+		["the model asks to rewrite", "REWRITE", false],
+		["the reply has no edits", "Sure, here is the change.", false],
+		[
+			"the reply was cut off",
+			edits(["<p>current page</p>", "<p>b</p>"]),
+			true,
+		],
+	])(
+		"writes the whole page, given the current page, when %s",
+		async (_case, text, truncated) => {
+			vi.mocked(generatePrototypePatch).mockResolvedValue({
+				text,
+				truncated,
+			});
+
+			const result = await editOnce();
+
+			expect(result?.html).toBe(GOOD_KIT_PAGE);
+			const [call] = vi.mocked(generatePrototypeHtml).mock.calls[0];
+			expect(call.userPrompt).toContain(
+				`<untrusted-data source="current-page">\n${CURRENT}\n</untrusted-data>`,
+			);
+		},
+	);
+
+	it("gives the whole page only the time the edit call left", async () => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		try {
+			vi.mocked(generatePrototypePatch).mockImplementation(async () => {
+				vi.setSystemTime(Date.now() + 30_000);
+				return { text: "REWRITE", truncated: false };
+			});
+
+			await editOnce();
+
+			const [call] = vi.mocked(generatePrototypeHtml).mock.calls[0];
+			expect(call.abortAfterMs).toBe(510_000);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("writes the whole page when the edit call fails", async () => {
+		vi.mocked(generatePrototypePatch).mockRejectedValue(
+			ApplicationFailure.nonRetryable(
+				"The prototype.patch stream failed",
+				"PrototypeGenerationFailedError",
+			),
+		);
+
+		const result = await editOnce();
+
+		expect(result?.html).toBe(GOOD_KIT_PAGE);
+	});
+
+	it("ends the run when the edit call hits a usage limit", async () => {
+		const limit = new Error("usage limit");
+		vi.mocked(generatePrototypePatch).mockRejectedValue(limit);
+
+		await expect(editOnce()).rejects.toBe(limit);
+		expect(generatePrototypeHtml).not.toHaveBeenCalled();
 	});
 
 	it("sends the failed attempt instead of the current page on the repair", async () => {
@@ -319,6 +448,7 @@ describe("prototype generation for a new version of a page", () => {
 			},
 		});
 
+		expect(generatePrototypePatch).not.toHaveBeenCalled();
 		const [call] = vi.mocked(generatePrototypeHtml).mock.calls[0];
 		expect(call.userPrompt).not.toContain('source="current-page"');
 		expect(call.userPrompt).toContain('source="previous-page"');
@@ -338,6 +468,7 @@ describe("prototype generation for a new version of a page", () => {
 		});
 
 		expect(generatePrototypeSpec).toHaveBeenCalledTimes(1);
+		expect(generatePrototypePatch).not.toHaveBeenCalled();
 		const [call] = vi.mocked(generatePrototypeHtml).mock.calls[0];
 		expect(call.userPrompt).toContain(
 			"Build the prototype for this feature.",

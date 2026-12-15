@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readLockfile } from "./lockfile-shape.mjs";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 
@@ -27,8 +28,9 @@ export function installedDependency(require, name) {
 	assert.fail(`Missing installed manifest for ${name} at ${entry}`);
 }
 
-export function installedConsumers(name, version) {
-	const store = join(root, "node_modules/.pnpm");
+export function installedConsumers(name, version, directory = root) {
+	const lockfile = readLockfile(join(directory, "pnpm-lock.yaml"));
+	const store = join(directory, "node_modules/.pnpm");
 	// pnpm shortens long Windows store names; trust the package manifest,
 	// rather than requiring the directory to contain its complete name/version.
 	const prefix = name.replaceAll("/", "+").slice(0, 20);
@@ -59,6 +61,12 @@ export function installedConsumers(name, version) {
 	assert.ok(
 		consumers.length > 0,
 		`Missing installed ${name}@${version}; run pnpm install --frozen-lockfile`,
+	);
+	assert.ok(
+		lockfile.snapshots.some(
+			(entry) => entry.name === name && entry.version === version,
+		),
+		`${name}@${version} is in a leftover folder the lockfile no longer references. Run pnpm install --frozen-lockfile`,
 	);
 	return consumers;
 }
