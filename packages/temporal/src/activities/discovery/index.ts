@@ -49,6 +49,7 @@ import {
 	tenantWhere,
 	updateStoryDraftingStage,
 } from "@repo/database";
+import { stripOverviewPlannedMarker } from "@repo/database/src/project-overview-prompt-marking";
 import { logger } from "@repo/logs";
 import {
 	closeMcpClient,
@@ -981,18 +982,21 @@ export async function persistIntegrationContract(
 			});
 		}
 
+		// Fizzy #2188: the contract prompt marks accepted To Be tech as planned;
+		// the marker is prompt-only and never saved.
+		const markdown = stripOverviewPlannedMarker(input.markdown);
 		const document = await tx.projectDocument.create({
 			data: {
 				projectId,
 				storyId,
 				type: "INTEGRATION_CONTRACT",
 				title: `Integration contract — ${story.identifier}`,
-				content: input.markdown,
+				content: markdown,
 				status: "REVIEW",
 				source: "GENERATED",
 				isActive: true,
 				version: 1,
-				wordCount: countWords(input.markdown),
+				wordCount: countWords(markdown),
 				lastEditedBy: userId,
 				generationCompletedAt: new Date(),
 				generationProgress: 100,
@@ -1006,7 +1010,7 @@ export async function persistIntegrationContract(
 			data: {
 				documentId: document.id,
 				version: 1,
-				content: input.markdown,
+				content: markdown,
 				changeDescription: "Drafted by Discovery run",
 				changedBy: userId,
 				userId,

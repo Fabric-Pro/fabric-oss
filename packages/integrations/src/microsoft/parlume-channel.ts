@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { resolveChannelIdentity } from "./channel-identity";
+import { graphSegment } from "./graph-segment";
 import type { GraphFetch } from "./stream-transcript";
 
 const GRAPH = "https://graph.microsoft.com/v1.0";
@@ -359,7 +360,7 @@ export function channelMessagePath(
 	destination: ChannelDestination,
 	replyId?: string,
 ): string {
-	return `/teams/${encodeURIComponent(destination.teamId)}/channels/${encodeURIComponent(destination.channelId)}/messages/${encodeURIComponent(destination.rootMessageId)}${replyId ? `/replies/${encodeURIComponent(replyId)}` : ""}`;
+	return `/teams/${graphSegment(destination.teamId)}/channels/${graphSegment(destination.channelId)}/messages/${graphSegment(destination.rootMessageId)}${replyId ? `/replies/${graphSegment(replyId)}` : ""}`;
 }
 
 export function assertChannelMessage(
@@ -427,7 +428,7 @@ export async function executeParlumeChannelOperation(
 				.parse(
 					await json(
 						graphFetch,
-						`/teams/${encodeURIComponent(identity.teamId)}/channels/${encodeURIComponent(identity.channelId)}?$select=id,tenantId`,
+						`/teams/${graphSegment(identity.teamId)}/channels/${graphSegment(identity.channelId)}?$select=id,tenantId`,
 					),
 				);
 			if (channel.id !== candidate.channelId) {
@@ -507,7 +508,7 @@ export async function executeParlumeChannelOperation(
 			return subscriptionSchema.parse(
 				await json(
 					graphFetch,
-					`/subscriptions/${encodeURIComponent(operation.subscriptionId)}`,
+					`/subscriptions/${graphSegment(operation.subscriptionId)}`,
 					{
 						method: "PATCH",
 						body: JSON.stringify({
@@ -518,7 +519,7 @@ export async function executeParlumeChannelOperation(
 			);
 		case "unsubscribe": {
 			const response = await graphFetch(
-				`${GRAPH}/subscriptions/${encodeURIComponent(operation.subscriptionId)}`,
+				`${GRAPH}/subscriptions/${graphSegment(operation.subscriptionId)}`,
 				{ method: "DELETE" },
 			);
 			if (!response.ok && response.status !== 404) {
@@ -532,7 +533,7 @@ export async function executeParlumeChannelOperation(
 			// `User.ReadBasic.All` reads these for anyone in the inviter's
 			// tenant; a participant from another tenant is not found.
 			const response = await graphFetch(
-				`${GRAPH}/users/${encodeURIComponent(operation.userId)}?$select=id,mail,userPrincipalName`,
+				`${GRAPH}/users/${graphSegment(operation.userId)}?$select=id,mail,userPrincipalName`,
 			);
 			if (!response.ok) {
 				throw new Error(

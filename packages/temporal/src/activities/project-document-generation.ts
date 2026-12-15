@@ -76,6 +76,7 @@ import {
 	markDocumentGenerationFailed,
 	markDocumentGenerationRunning,
 	markLivePreviewStopped,
+	markPlannedOverviewFieldsForPrompt,
 	type Prisma,
 	type ProjectDocumentType,
 	recordAuditDurable,
@@ -84,6 +85,7 @@ import {
 	setDocumentGenerationQueueReason,
 	writeLiveSections,
 } from "@repo/database";
+import { stripOverviewPlannedMarker } from "@repo/database/src/project-overview-prompt-marking";
 import {
 	applyContextSummary,
 	buildDocumentRetrievalQuery,
@@ -970,16 +972,41 @@ function isResponseEchoed(error: unknown): boolean {
  * supplied (the rule that block applies). Wording Main repeats from here is
  * the project's, not an answer's, so the echo check allows it. One entry per
  * field, each on a line of its own in the prompt. Never logged.
+ *
+ * The prompt carries the fields with accepted To Be Overview entries marked
+ * as planned (Fizzy #2188), and other parts of it, such as a carried answer,
+ * may hold the unmarked wording. So the allowlist is the stored fields'
+ * entries, in today's order, followed by each marked entry not already among
+ * them: never narrower than before, and unchanged when nothing is marked.
  */
 function promptProjectInformation(
-	project: {
-		name: string;
-		description: string | null;
-		goals: string | null;
-		techStack: readonly string[];
-		features: readonly string[];
-		projectTypes: readonly string[];
-	},
+	project: PromptProjectFields,
+	contexts: readonly string[],
+	marked: PromptProjectFields = project,
+): string[] {
+	const stored = projectInformationEntries(project, contexts);
+	if (marked === project) {
+		return stored;
+	}
+	return [
+		...stored,
+		...projectInformationEntries(marked, contexts).filter(
+			(text) => !stored.includes(text),
+		),
+	];
+}
+
+interface PromptProjectFields {
+	name: string;
+	description: string | null;
+	goals: string | null;
+	techStack: readonly string[];
+	features: readonly string[];
+	projectTypes: readonly string[];
+}
+
+function projectInformationEntries(
+	project: PromptProjectFields,
 	contexts: readonly string[],
 ): string[] {
 	return [
@@ -2038,7 +2065,7 @@ export async function generateDocumentWithAgent(params: {
 					})
 				: undefined;
 
-		const project = await db.project.findUnique({
+		const projectRow = await db.project.findUnique({
 			where: { id: projectId },
 			select: {
 				name: true,
@@ -2054,12 +2081,23 @@ export async function generateDocumentWithAgent(params: {
 			},
 		});
 
-		if (!project) {
+		if (!projectRow) {
 			throw ApplicationFailure.nonRetryable(
 				`Project not found: ${projectId}`,
 				"PROJECT_NOT_FOUND",
 			);
 		}
+
+		// Accepted To Be Overview entries are marked as planned once, here, so
+		// every prompt below reads them that way (Fizzy #2188): the built-in
+		// instructions, the user message's summary, the agent's
+		// `projectContext` and the prompt activities' project block. With the
+		// flag off the loader returns this same row. The organization is the
+		// row's own. The stored row is kept for the echo check's allowlist.
+		const project = await markPlannedOverviewFieldsForPrompt(projectRow, {
+			projectId,
+			organizationId: projectRow.organizationId,
+		});
 
 		// Send heartbeat after project fetch
 		safeHeartbeat({
@@ -2220,7 +2258,7 @@ export async function generateDocumentWithAgent(params: {
 			if (settled) {
 				const sourceContext = [
 					...contexts,
-					...promptProjectInformation(project, contexts),
+					...promptProjectInformation(projectRow, contexts, project),
 					...(prompt && prompt.trim().length > 0 ? [prompt] : []),
 				];
 				const previousMain = currentDocument ?? null;
@@ -3483,10 +3521,17 @@ ${formattingRules}`;
 		// drop, move, or echo a slot tag, so only the slots of the body this run
 		// started from come back, under the same heading. With no slot on either
 		// side this is `documentContent` unchanged.
+		//
+		// The planned marker the prompt carried (Fizzy #2188) is prompt-only:
+		// a reply that copies it loses it here, before the echo check and
+		// before the document and version writes.
 		const content = normalizeQuoteArtifacts(
 			preserveVisualMarkers(
 				currentDocument,
-				preserveVisualSlots(currentDocument, documentContent),
+				preserveVisualSlots(
+					currentDocument,
+					stripOverviewPlannedMarker(documentContent),
+				),
 			),
 		);
 		// A Main whose prompt carried settled decisions must not repeat an
@@ -4294,7 +4339,11 @@ async function saveWithGuards(params: {
  * live preview is normalized with it so it shows what the save will store.
  */
 function contentAsSaved(rawContent: string): string {
-	return normalizeQuoteArtifacts(repairMalformedMermaidFences(rawContent));
+	// The planned marker is prompt-only (Fizzy #2188): the live preview and
+	// the save never store it.
+	return normalizeQuoteArtifacts(
+		repairMalformedMermaidFences(stripOverviewPlannedMarker(rawContent)),
+	);
 }
 
 /**

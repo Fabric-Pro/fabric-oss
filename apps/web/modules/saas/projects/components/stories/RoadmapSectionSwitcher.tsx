@@ -50,7 +50,7 @@ export function RoadmapSectionSwitcher({
 		<fieldset
 			aria-label={t("groupAriaLabel")}
 			data-onboarding-target="roadmap-priority"
-			className="flex shrink-0 rounded-md border border-border/60 bg-card p-0.5"
+			className="flex shrink-0 rounded-lg bg-foreground/[.045] p-0.5"
 		>
 			{OPTIONS.map(({ value: option, labelKey, Icon, tooltipKey }) => {
 				const active = option === value;
@@ -67,9 +67,9 @@ export function RoadmapSectionSwitcher({
 								aria-label={label}
 								onClick={() => onChange(option)}
 								className={cn(
-									"flex items-center gap-1.5 whitespace-nowrap rounded px-2.5 py-1 font-medium text-xs transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
+									"flex items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1.5 pointer-coarse:min-h-11 font-medium text-xs transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
 									active
-										? "bg-primary text-primary-foreground"
+										? "bg-background text-foreground shadow-xs ring-1 ring-border/50"
 										: "text-muted-foreground hover:bg-accent hover:text-foreground",
 								)}
 							>

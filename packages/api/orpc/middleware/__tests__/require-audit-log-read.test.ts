@@ -13,9 +13,20 @@
 
 import { ORPCError } from "@orpc/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ORG_TWO_FACTOR_REQUIRED_ERROR_CODE } from "../../../lib/org-mfa-gate";
 
 const mocks = vi.hoisted(() => ({
 	memberFindUnique: vi.fn(),
+	warn: vi.fn(),
+}));
+
+vi.mock("@repo/logs", () => ({
+	logger: {
+		warn: mocks.warn,
+		info: vi.fn(),
+		error: vi.fn(),
+		debug: vi.fn(),
+	},
 }));
 
 vi.mock("@repo/database", async (importOriginal) => {
@@ -103,8 +114,12 @@ describe("isDeploymentAdmin", () => {
  */
 async function runMiddleware(
 	mw: ReturnType<typeof requireAuditLogReadOrDeploymentAdmin>,
-	context: { user: { id: string; email: string } },
+	context: {
+		user: { id: string; email: string; twoFactorEnabled?: boolean | null };
+		session?: { impersonatedBy?: string | null };
+	},
 	input: { organizationId?: string | null },
+	path: readonly string[] = ["audit", "list"],
 ): Promise<{ called: boolean; error: unknown }> {
 	let called = false;
 	let error: unknown = null;
@@ -113,6 +128,7 @@ async function runMiddleware(
 			args: {
 				context: typeof context;
 				next: () => Promise<unknown>;
+				path: readonly string[];
 			},
 			input: unknown,
 		) => Promise<unknown>;
@@ -123,6 +139,7 @@ async function runMiddleware(
 					called = true;
 					return undefined;
 				},
+				path,
 			},
 			input,
 		);
@@ -243,5 +260,185 @@ describe("requireAuditLogReadOrDeploymentAdmin middleware", () => {
 		);
 		expect(called).toBe(false);
 		expect(error).toBeInstanceOf(ORPCError);
+	});
+});
+
+/**
+ * The org-MFA gate in the audit-log middleware (SOC 2 CC6.1, AUTH-1).
+ * These procedures deliberately use `protectedProcedure`, so no tenant
+ * middleware gates them — the flag rides THIS gate's membership lookup,
+ * evaluated against the TARGET org named by the input. The deployment-
+ * admin bypass and personal pass-through return before it, by design.
+ */
+describe("audit-log middleware — org-MFA gate (target organization)", () => {
+	beforeEach(() => {
+		mocks.memberFindUnique.mockReset();
+		mocks.warn.mockReset();
+		vi.unstubAllEnvs();
+	});
+	afterEach(() => {
+		vi.unstubAllEnvs();
+	});
+
+	function requiringAdmin() {
+		return {
+			role: "admin",
+			organization: { requireTwoFactor: true },
+		};
+	}
+
+	it("observe: a member without 2FA in a requiring org is allowed and recorded", async () => {
+		vi.stubEnv("ORG_MFA_MODE", "observe");
+		mocks.memberFindUnique.mockResolvedValue(requiringAdmin());
+
+		const mw = requireAuditLogReadOrDeploymentAdmin();
+		const { called, error } = await runMiddleware(
+			mw,
+			{
+				user: {
+					id: "u1",
+					email: "a@example.com",
+					twoFactorEnabled: false,
+				},
+			},
+			{ organizationId: "org-1" },
+		);
+
+		expect(called).toBe(true);
+		expect(error).toBeNull();
+		expect(mocks.warn).toHaveBeenCalledTimes(1);
+		expect(mocks.warn.mock.calls[0]?.[1]).toEqual({
+			userId: "u1",
+			organizationId: "org-1",
+			procedurePath: "audit.list",
+			mode: "observe",
+		});
+		// The flag rode the existing membership lookup — still one query,
+		// and the select now asks for it.
+		expect(mocks.memberFindUnique).toHaveBeenCalledTimes(1);
+		expect(mocks.memberFindUnique).toHaveBeenCalledWith(
+			expect.objectContaining({
+				select: {
+					role: true,
+					organization: { select: { requireTwoFactor: true } },
+				},
+			}),
+		);
+	});
+
+	it("enforce: a member without 2FA in a requiring org is refused with ORG_TWO_FACTOR_REQUIRED", async () => {
+		vi.stubEnv("ORG_MFA_MODE", "enforce");
+		mocks.memberFindUnique.mockResolvedValue(requiringAdmin());
+
+		const mw = requireAuditLogReadOrDeploymentAdmin();
+		const { called, error } = await runMiddleware(
+			mw,
+			{
+				user: {
+					id: "u1",
+					email: "a@example.com",
+					twoFactorEnabled: false,
+				},
+			},
+			{ organizationId: "org-1" },
+		);
+
+		expect(called).toBe(false);
+		expect(error).toBeInstanceOf(ORPCError);
+		expect((error as ORPCError<string, unknown>).code).toBe("FORBIDDEN");
+		expect(
+			(error as ORPCError<string, { errorCode?: string }>).data,
+		).toEqual({ errorCode: ORG_TWO_FACTOR_REQUIRED_ERROR_CODE });
+	});
+
+	it("enforce: the export middleware is gated the same way", async () => {
+		vi.stubEnv("ORG_MFA_MODE", "enforce");
+		mocks.memberFindUnique.mockResolvedValue(requiringAdmin());
+
+		const mw = requireAuditLogExportOrDeploymentAdmin();
+		const { called, error } = await runMiddleware(
+			mw,
+			{
+				user: {
+					id: "u1",
+					email: "a@example.com",
+					twoFactorEnabled: false,
+				},
+			},
+			{ organizationId: "org-1" },
+			["audit", "export"],
+		);
+
+		expect(called).toBe(false);
+		expect(
+			(error as ORPCError<string, { errorCode?: string }>).data,
+		).toEqual({ errorCode: ORG_TWO_FACTOR_REQUIRED_ERROR_CODE });
+	});
+
+	it("enforce: a compliant member (2FA enabled) passes", async () => {
+		vi.stubEnv("ORG_MFA_MODE", "enforce");
+		mocks.memberFindUnique.mockResolvedValue(requiringAdmin());
+
+		const mw = requireAuditLogReadOrDeploymentAdmin();
+		const { called, error } = await runMiddleware(
+			mw,
+			{
+				user: {
+					id: "u1",
+					email: "a@example.com",
+					twoFactorEnabled: true,
+				},
+			},
+			{ organizationId: "org-1" },
+		);
+
+		expect(called).toBe(true);
+		expect(error).toBeNull();
+		expect(mocks.warn).not.toHaveBeenCalled();
+	});
+
+	it("enforce: an impersonated session is exempt", async () => {
+		vi.stubEnv("ORG_MFA_MODE", "enforce");
+		mocks.memberFindUnique.mockResolvedValue(requiringAdmin());
+
+		const mw = requireAuditLogReadOrDeploymentAdmin();
+		const { called, error } = await runMiddleware(
+			mw,
+			{
+				user: {
+					id: "u1",
+					email: "a@example.com",
+					twoFactorEnabled: false,
+				},
+				session: { impersonatedBy: "admin-1" },
+			},
+			{ organizationId: "org-1" },
+		);
+
+		expect(called).toBe(true);
+		expect(error).toBeNull();
+		expect(mocks.warn).not.toHaveBeenCalled();
+	});
+
+	it("enforce: the deployment-admin bypass is unaffected (not a member path)", async () => {
+		vi.stubEnv("ORG_MFA_MODE", "enforce");
+		vi.stubEnv("FABRIC_DEPLOYMENT_ADMIN_EMAILS", "sre@example.com");
+
+		const mw = requireAuditLogReadOrDeploymentAdmin();
+		const { called, error } = await runMiddleware(
+			mw,
+			{
+				user: {
+					id: "u1",
+					email: "sre@example.com",
+					twoFactorEnabled: false,
+				},
+			},
+			{ organizationId: "org-1" },
+		);
+
+		expect(called).toBe(true);
+		expect(error).toBeNull();
+		expect(mocks.memberFindUnique).not.toHaveBeenCalled();
 	});
 });

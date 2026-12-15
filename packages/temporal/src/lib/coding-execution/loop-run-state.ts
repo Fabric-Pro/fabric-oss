@@ -8,7 +8,7 @@
 import { db, type Prisma } from "@repo/database";
 import type { CodingRunStatus } from "@repo/database/prisma/generated/client";
 import { dispatchLifecycleEvent } from "../lifecycle-dispatcher";
-import type { LoopItem } from "./loop-client";
+import { type LoopItem, loopSubmitSnapshot } from "./loop-client";
 
 /** Statuses a Loop run can still move from. */
 export const LOOP_RUN_ACTIVE_STATUSES: CodingRunStatus[] = [
@@ -24,17 +24,21 @@ export const LOOP_RUN_ACTIVE_STATUSES: CodingRunStatus[] = [
 export interface LoopSnapshot {
 	itemId: string;
 	revision: number | null;
+	attempts?: LoopItem["attempts"];
+	recovery?: LoopItem["recovery"];
 	state: LoopItem["state"];
 	stage: LoopItem["stage"] | null;
 	waitingFor: string | null;
+	nextCheckAt?: number;
 	checkpoint: { id: string; stage: string; since: string } | null;
 	risk: LoopItem["risk"] | null;
 	fileScope: string[];
-	criteria: Array<{ id: string; text: string }>;
+	criteria: NonNullable<LoopItem["criteria"]>;
 	unmet: string[];
 	parts: Array<{ title: string; criteria: string[] }>;
 	part: number | null;
 	head: string | null;
+	base?: string;
 	unreachable: boolean;
 	/** Times the run became unreachable, for the event's deterministic id. */
 	unreachableCount: number;
@@ -42,6 +46,7 @@ export interface LoopSnapshot {
 }
 
 export interface LoopRunRef {
+	proofRetries?: boolean;
 	codingRunId: string;
 	workflowId: string;
 }
@@ -103,6 +108,7 @@ export function loopPullRequestFor(
 			pr.url,
 		);
 	if (
+		pr.number <= 0 ||
 		!match ||
 		match[1]?.toLowerCase() !== repositoryOwner.toLowerCase() ||
 		match[2]?.toLowerCase() !== repositoryName.toLowerCase() ||
@@ -121,6 +127,113 @@ export function loopPullRequestFor(
 	};
 }
 
+/** New submissions pin the original gate choice. A later item cannot relax it. */
+export function deliveryProblem(
+	item: LoopItem,
+	accepted: boolean,
+	prompt: string | null,
+): string | null {
+	if (item.state !== "done") {
+		return null;
+	}
+	if (prompt === null) {
+		return null; // Before the checks contract, runs carried no submission snapshot.
+	}
+	if (!accepted) {
+		return "The Loop finished without a pull request on this run's repository.";
+	}
+	let manual: boolean;
+	try {
+		const original = loopSubmitSnapshot.parse(JSON.parse(prompt));
+		manual = original.gates.includes("plan");
+		if (
+			item.repo.toLowerCase() !== original.repo ||
+			item.external?.system !== original.external.system ||
+			item.external.runId !== original.external.runId ||
+			item.external.storyId !== original.external.storyId ||
+			item.external.projectId !== original.external.projectId ||
+			manual !== Boolean(item.gates?.includes("plan"))
+		) {
+			return "The Loop delivery does not match the submitted project, story, run or approval mode.";
+		}
+	} catch {
+		return "The original Loop submission could not be verified.";
+	}
+	const head = item.pullRequest?.head;
+	const proof = item.evidence;
+	const criteria = item.criteria;
+	const missing =
+		"The Loop has not supplied matching acceptance evidence for this pull request revision.";
+	if (
+		!head ||
+		!/^[0-9a-f]{40}$/i.test(head) ||
+		!proof ||
+		proof.head !== head ||
+		!criteria?.length ||
+		criteria.length !== proof.criteria.length ||
+		new Set(criteria.map((c) => c.id)).size !== criteria.length
+	) {
+		return missing;
+	}
+	for (const planned of criteria) {
+		const row = proof.criteria.find((c) => c.id === planned.id);
+		if (!planned.checks?.length) {
+			if (!manual || row?.status !== "judged" || row.checks?.length) {
+				return missing;
+			}
+		} else if (
+			row?.status !== "verified" ||
+			row.checks?.length !== planned.checks.length ||
+			!row.checks.every((c) => c.ok)
+		) {
+			return missing;
+		}
+	}
+	return null;
+}
+
+// Attempts are numbered per role. A newer window must contain the former
+// last attempt and must not move a finished attempt back to running.
+function historyAdvanced(
+	previous: LoopSnapshot | null,
+	item: LoopItem,
+	heartbeat: boolean,
+) {
+	const next = item.attempts;
+	if (!previous || previous.itemId !== item.id || !next?.length) {
+		return false;
+	}
+	const before = previous.attempts;
+	if (!before?.length) {
+		return true;
+	}
+	const rank = (state: string) =>
+		state === "pending" ? 0 : state === "running" ? 1 : 2;
+	let progressed = false;
+	for (const [index, attempt] of before.entries()) {
+		const found = next.findIndex(
+			(a) => a.role === attempt.role && a.number === attempt.number,
+		);
+		if (found < 0) {
+			if (index === before.length - 1) {
+				return false;
+			}
+			continue;
+		}
+		const current = next[found];
+		if (!current || rank(current.state) < rank(attempt.state)) {
+			return false;
+		}
+		if (
+			rank(current.state) > rank(attempt.state) ||
+			(index === before.length - 1 && found < next.length - 1)
+		) {
+			progressed = true;
+		}
+	}
+	return progressed || heartbeat;
+}
+
 function snapshotFrom(
 	item: LoopItem,
 	previous: LoopSnapshot | null,
@@ -128,10 +241,23 @@ function snapshotFrom(
 ): LoopSnapshot {
 	return {
 		itemId: item.id,
+		...(item.attempts?.length
+			? { attempts: item.attempts }
+			: previous?.itemId === item.id && previous.attempts
+				? { attempts: previous.attempts }
+				: {}),
+		...(item.recovery
+			? { recovery: item.recovery }
+			: previous?.itemId === item.id && previous.recovery
+				? { recovery: previous.recovery }
+				: {}),
 		revision: item.revision,
 		state: item.state,
 		stage: item.stage ?? null,
 		waitingFor: item.waitingFor ?? null,
+		...(item.waitingFor && item.nextCheckAt
+			? { nextCheckAt: item.nextCheckAt }
+			: {}),
 		checkpoint: item.checkpoint ?? null,
 		risk: item.risk ?? null,
 		fileScope: item.fileScope ?? [],
@@ -140,6 +266,9 @@ function snapshotFrom(
 		parts: item.parts ?? [],
 		part: item.part ?? null,
 		// Only the head of a pull request on the run's own repository.
+		...(acceptedPullRequest && item.pullRequest?.base
+			? { base: item.pullRequest.base }
+			: {}),
 		head: acceptedPullRequest ? (item.pullRequest?.head ?? null) : null,
 		unreachable: false,
 		unreachableCount: previous?.unreachableCount ?? 0,
@@ -153,6 +282,8 @@ async function lockRun(tx: Prisma.TransactionClient, codingRunId: string) {
 		where: { id: codingRunId },
 		select: {
 			status: true,
+			promptText: true,
+			providerSessionId: true,
 			workflowId: true,
 			providerMetadata: true,
 			repositoryOwner: true,
@@ -190,7 +321,9 @@ async function dispatchCompleted(codingRunId: string) {
  *
  * It writes when the run isn't terminal and nothing is stored yet, the read
  * is newer, or it is the same revision and the run was unreachable (which
- * clears the flag and restores the mapped status). An older read never
+ * clears the flag and restores the mapped status). At the same revision,
+ * attempts and heartbeats can advance and a missing CI retry can appear
+ * without replacing other snapshot fields. An older read never
  * overwrites a newer one. The pull request is synced whenever the item has
  * one. With `statusOverride`, the run takes that status instead of the
  * mapped one (a cancel or the deadline).
@@ -200,6 +333,7 @@ export async function applyLoopItem(
 	item: LoopItem,
 	options: {
 		statusOverride?: { status: CodingRunStatus; lastError?: string };
+		failMissingProof?: boolean;
 	} = {},
 ): Promise<{ written: boolean; status: CodingRunStatus | null }> {
 	const result = await db.$transaction(async (tx) => {
@@ -211,12 +345,69 @@ export async function applyLoopItem(
 		) {
 			return { written: false, status: run?.status ?? null };
 		}
+		if (run.providerSessionId && run.providerSessionId !== item.id) {
+			throw new Error("The Loop response belongs to a different item.");
+		}
 		const previous = loopSnapshotOf(run.providerMetadata);
 		const stored = previous?.revision ?? null;
+		// Progress can advance while a role stays on the same item revision.
+		const heartbeat =
+			item.recovery &&
+			(item.recovery.heartbeatAt ?? 0) >
+				(previous?.recovery?.heartbeatAt ?? 0);
+		const changed = historyAdvanced(previous, item, !!heartbeat);
+		const progress = changed || (heartbeat && !item.attempts?.length);
+		// A draft lease can expire without a new item revision. Fill the
+		// missing time once for that same wait, preserving newer progress.
+		const addSchedule =
+			previous?.nextCheckAt == null &&
+			item.nextCheckAt != null &&
+			(item.state === "checking" || item.state === "reviewing") &&
+			previous?.state === item.state &&
+			!!item.waitingFor &&
+			previous.waitingFor === item.waitingFor &&
+			!previous.checkpoint &&
+			!item.checkpoint;
+		if (
+			item.revision === stored &&
+			previous &&
+			previous.state !== "done" &&
+			!previous.unreachable &&
+			!options.statusOverride &&
+			previous.itemId === item.id &&
+			(progress || addSchedule)
+		) {
+			await tx.codingRun.update({
+				where: { id: ref.codingRunId },
+				data: {
+					providerMetadata: {
+						...metadataObject(run.providerMetadata),
+						loop: {
+							...previous,
+							...(addSchedule
+								? { nextCheckAt: item.nextCheckAt }
+								: {}),
+							...(progress && item.recovery
+								? { recovery: item.recovery }
+								: {}),
+							...(changed && item.attempts
+								? { attempts: item.attempts }
+								: {}),
+						},
+					} as unknown as Prisma.InputJsonValue,
+				},
+			});
+			return { written: true, status: run.status };
+		}
 		const newer =
 			stored === null ||
 			item.revision > stored ||
-			(item.revision === stored && previous?.unreachable === true);
+			(item.revision === stored &&
+				(previous?.unreachable === true ||
+					(previous?.state === "done" &&
+						item.state === "done" &&
+						previous.itemId === item.id &&
+						run.status === "AWAITING_REVIEW")));
 		if (!newer && !options.statusOverride) {
 			return { written: false, status: run.status };
 		}
@@ -225,8 +416,14 @@ export async function applyLoopItem(
 			run.repositoryOwner,
 			run.repositoryName,
 		);
+		const problem = deliveryProblem(item, Boolean(pr), run.promptText);
 		const status =
-			options.statusOverride?.status ?? loopStatusFor(item, Boolean(pr));
+			options.statusOverride?.status ??
+			(problem
+				? options.failMissingProof
+					? "FAILED"
+					: "AWAITING_REVIEW"
+				: loopStatusFor(item, Boolean(pr)));
 		const metadata = metadataObject(run.providerMetadata);
 		await tx.codingRun.update({
 			where: { id: ref.codingRunId },
@@ -238,6 +435,7 @@ export async function applyLoopItem(
 				// unreachable server or a person's turn that has passed).
 				lastError:
 					options.statusOverride?.lastError ??
+					problem ??
 					(status === "AWAITING_REVIEW" &&
 					item.state === "needs_human"
 						? "The Loop needs a person: resolve it in Fabric Agents"

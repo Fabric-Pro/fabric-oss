@@ -94,8 +94,15 @@ export const setTemplateOverrideInputSchema = overrideScopeInputSchema.extend({
 });
 
 type OverrideCaller = {
-	user: { id: string; role?: string | null };
-	session: { activeOrganizationId?: string | null };
+	user: {
+		id: string;
+		role?: string | null;
+		twoFactorEnabled?: boolean | null;
+	};
+	session: {
+		activeOrganizationId?: string | null;
+		impersonatedBy?: string | null;
+	};
 };
 
 /**
@@ -113,7 +120,7 @@ async function resolveOverrideScope(
 			input.projectId,
 			context.user.id,
 			Permissions.REPORT_READ,
-			undefined,
+			{ user: context.user, session: context.session },
 			{ admitUnreachableOrganizationMember: true },
 		);
 		if (!(await canReachProjectReports(input.projectId, context.user))) {

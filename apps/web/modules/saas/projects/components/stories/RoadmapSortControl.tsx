@@ -104,7 +104,7 @@ export function RoadmapSortControl({
 							aria-label={t("sortAccessibleLabel", {
 								sort: sortLabel,
 							})}
-							className="flex h-8 items-center gap-1.5 rounded-md border border-border/60 bg-background px-2 text-xs font-medium text-foreground transition-colors hover:bg-accent"
+							className="flex h-8 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors hover:bg-accent"
 						>
 							<ArrowUpDownIcon className="size-3.5 text-muted-foreground" />
 							<span className="hidden max-w-32 truncate sm:inline">

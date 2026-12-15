@@ -80,6 +80,7 @@ export const updateTimeEntryProcedure = tenantProtectedProcedure
 				existing.projectId,
 				context.user.id,
 				Permissions.TIME_LOG,
+				{ user: context.user, session: context.session },
 			);
 		}
 

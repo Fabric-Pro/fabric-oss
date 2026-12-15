@@ -12,6 +12,7 @@ const h = vi.hoisted(() => ({
 	contexts: vi.fn(),
 	folderGuidance: vi.fn(),
 	confidential: vi.fn(),
+	markPlanned: vi.fn(),
 }));
 
 vi.mock("@repo/database", () => ({
@@ -25,6 +26,7 @@ vi.mock("@repo/database", () => ({
 	}),
 	withInheritedSourceGuidance: h.folderGuidance,
 	findConfidentialTranscriptContextIds: h.confidential,
+	markPlannedOverviewFieldsForPrompt: h.markPlanned,
 }));
 vi.mock("@repo/database/prisma/ai-model-catalog", () => ({
 	DEFAULT_FABRIC_AI_MODEL: "example-model",
@@ -35,6 +37,7 @@ vi.mock("@repo/rag", () => ({
 		ctx.aiInstructions ? `[Source guidance: ${ctx.aiInstructions}]\n` : "",
 }));
 
+import { OVERVIEW_PLANNED_MARKER } from "@repo/database/src/project-overview-prompt-marking";
 import { GET } from "../route";
 
 const SECRET = "example-secret";
@@ -67,6 +70,8 @@ const row = (
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	// Planned marking off (Fizzy #2188): the fields come back untouched.
+	h.markPlanned.mockImplementation(async (fields: unknown) => fields);
 	process.env.AGENT_SERVICE_SECRET = SECRET;
 	h.codingRun.mockResolvedValue({
 		id: "run-1",
@@ -169,5 +174,78 @@ describe("GET /api/internal/agent-execution-context/[codingRunId]", () => {
 		expect(body.rag.snippets.map((s: { text: string }) => s.text)).toEqual([
 			"Checkout redesign notes from own-guidance",
 		]);
+	});
+
+	describe("planned Overview marking (Fizzy #2188)", () => {
+		const projectRow = {
+			id: "project-1",
+			name: "Example",
+			description: "Example description",
+			techStack: ["React", "Kubernetes"],
+			repositoryUrl: null,
+			repositoryOwner: "example-org",
+			repositoryName: "example-repo",
+			defaultBranch: "main",
+			organizationId: "row-org",
+			organization: { deletedAt: null },
+		};
+		beforeEach(() => {
+			h.codingRun.mockResolvedValue({
+				id: "run-1",
+				project: { organization: { deletedAt: null } },
+				provider: "example",
+				userId: "user-1",
+				organizationId: "input-org",
+				storyTaskId: null,
+				weaveExecutionId: null,
+				workflowId: null,
+				story: {
+					id: "story-1",
+					identifier: "S-1",
+					title: "Checkout redesign",
+					description: "Rebuild the checkout flow",
+					acceptanceCriteria: null,
+					priority: "HIGH",
+					tasks: [],
+					project: projectRow,
+				},
+			});
+		});
+
+		it("returns today's project payload with marking off", async () => {
+			const body = await (await call()).json();
+			expect(body.project).toEqual({
+				id: "project-1",
+				name: "Example",
+				description: "Example description",
+				techStack: ["React", "Kubernetes"],
+				repositoryUrl: null,
+				repositoryOwner: "example-org",
+				repositoryName: "example-repo",
+				defaultBranch: "main",
+			});
+		});
+
+		it("keeps techStack a string array of the same length, marking only the To Be element", async () => {
+			h.markPlanned.mockImplementation(
+				async (fields: { techStack: string[] }) => ({
+					...fields,
+					techStack: fields.techStack.map((tech) =>
+						tech === "Kubernetes"
+							? `${tech} ${OVERVIEW_PLANNED_MARKER}`
+							: tech,
+					),
+				}),
+			);
+			const body = await (await call()).json();
+			expect(body.project.techStack).toEqual([
+				"React",
+				`Kubernetes ${OVERVIEW_PLANNED_MARKER}`,
+			]);
+			expect(h.markPlanned).toHaveBeenCalledWith(
+				expect.objectContaining({ techStack: ["React", "Kubernetes"] }),
+				{ projectId: "project-1", organizationId: "row-org" },
+			);
+		});
 	});
 });

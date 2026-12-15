@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { graphSegment } from "./graph-segment";
 import type { GraphFetch } from "./stream-transcript";
 
 const idsSchema = z.object({
@@ -22,7 +23,7 @@ export async function resolveChannelIdentity(
 	const teams = idsSchema.parse(await response.json());
 	for (const team of teams.value.slice(0, 200)) {
 		const response = await graphFetch(
-			`${graphBaseUrl}/teams/${encodeURIComponent(team.id)}/channels?$select=id,displayName`,
+			`${graphBaseUrl}/teams/${graphSegment(team.id)}/channels?$select=id,displayName`,
 		);
 		if (!response.ok) {
 			continue;

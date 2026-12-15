@@ -407,6 +407,24 @@ describe("downloadTeamsHostedContent", () => {
 		expect(calledUrl).not.toContain("wrong-msg");
 	});
 
+	it.each([
+		["a%2Fb%3D", "a%2Fb%3D"],
+		["../a?#", "..%2Fa%3F%23"],
+		["bad%", "bad%25"],
+	])("reconstructs hosted ID %s as one segment", async (id, segment) => {
+		fetchMock.mockResolvedValue(
+			mockResponse({ status: 200, contentType: "image/png" }),
+		);
+		await downloadTeamsHostedContent(
+			{ id, messageId: "msg-1", contentType: "application/octet-stream" },
+			"graph-test-token",
+			{ maxBytes: MAX_BYTES, messageUrl: MESSAGE_URL },
+		);
+		expect(fetchMock.mock.calls[0][0]).toBe(
+			`${MESSAGE_URL}/hostedContents/${segment}/$value`,
+		);
+	});
+
 	it("falls back to messageUrl reconstruction when ref.srcUrl is absent (legacy refs)", async () => {
 		// Pending proposals stored before `srcUrl` existed lack the field.
 		// The downloader has to keep working for those — exercises the
@@ -741,4 +759,14 @@ describe("downloadTeamsHostedContent", () => {
 		expect(err).toBeInstanceOf(DownloadFailedError);
 		expect((err as Error).message).toBe("image_too_large");
 	});
+});
+
+it("decodes one HTML layer in a hosted image URL", () => {
+	const refs = extractHostedContentRefsFromHtml(
+		'<img src="https://graph.microsoft.com/v1.0/hostedContents/example/$value?q=&amp;quot;&amp;lt;">',
+		"example-message",
+	);
+	expect(refs[0].srcUrl).toBe(
+		"https://graph.microsoft.com/v1.0/hostedContents/example/$value?q=&quot;&lt;",
+	);
 });

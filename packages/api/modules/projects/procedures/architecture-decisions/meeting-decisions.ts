@@ -1,6 +1,8 @@
+import { createHash } from "node:crypto";
 import { ORPCError } from "@orpc/client";
 import {
-	createArchitectureDecision,
+	canEditProject,
+	captureMeetingDecision,
 	dismissMeetingDecision,
 	getMeetingTranscriptForDecision,
 	hasProjectAccess,
@@ -8,15 +10,87 @@ import {
 } from "@repo/database";
 import { z } from "zod";
 import {
+	assertProjectPermission,
 	Permissions,
 	requireProjectPermission,
-	resolveOrganizationId,
 	tenantProtectedProcedure,
 } from "../../../../orpc/procedures";
 import {
 	completeCapturedDecision,
 	deriveCapturedDecisionTitle,
 } from "../../lib/captured-decision";
+
+import { resolveProjectOrganizationId } from "../../lib/project-organization";
+
+function revision(id: string, index: number, text: string) {
+	return createHash("sha256")
+		.update(JSON.stringify([id, index, text.trim()]))
+		.digest("hex");
+}
+
+const sourceInput = z.object({
+	projectId: z.string().min(1),
+	organizationId: z.string().nullable().optional(),
+	transcriptId: z.string().min(1),
+	decisionIndex: z.number().int().min(0),
+	// Older callers can still create an unlinked draft.
+	sourceRevision: z
+		.string()
+		.regex(/^[0-9a-f]{64}$/)
+		.optional(),
+});
+
+function stale() {
+	return new ORPCError("CONFLICT", {
+		message:
+			"The suggestion changed, was already handled or the feature is unavailable. Refresh the suggestions.",
+	});
+}
+
+async function reviewedSource(
+	input: z.infer<typeof sourceInput> & { organizationId: string },
+	userId: string,
+) {
+	const org = input.organizationId;
+	if (
+		!(await hasProjectAccess(input.projectId, userId, org)) ||
+		!(await canEditProject(input.projectId, userId))
+	) {
+		throw new ORPCError("FORBIDDEN");
+	}
+	const row = await getMeetingTranscriptForDecision({
+		...input,
+		organizationId: org,
+	});
+	if (!row) {
+		throw new ORPCError("NOT_FOUND", { message: "Meeting not found" });
+	}
+	const raw = Array.isArray(row.extractedDecisions)
+		? (row.extractedDecisions[input.decisionIndex] as {
+				text?: unknown;
+			} | null)
+		: null;
+	const text = typeof raw?.text === "string" ? raw.text.trim() : "";
+	if (!text) {
+		throw stale();
+	}
+	const sourceRevision = revision(
+		input.transcriptId,
+		input.decisionIndex,
+		text,
+	);
+	if (input.sourceRevision && input.sourceRevision !== sourceRevision) {
+		throw stale();
+	}
+	return {
+		organizationId: org,
+		projectId: input.projectId,
+		transcriptId: input.transcriptId,
+		decisionIndex: input.decisionIndex,
+		text,
+		sourceRevision,
+	};
+}
 
 export const listMeetingDecisionCandidatesProcedure = tenantProtectedProcedure
 	.use(requireProjectPermission(Permissions.ARCHITECTURE_DECISION_READ))
@@ -33,16 +107,16 @@ export const listMeetingDecisionCandidatesProcedure = tenantProtectedProcedure
 		}),
 	)
 	.handler(async ({ input, context }) => {
-		const organizationId = resolveOrganizationId(
+		const organizationId = await resolveProjectOrganizationId(
 			input.organizationId,
-			context.session,
+			input.projectId,
 		);
 		const canAccess = await hasProjectAccess(
 			input.projectId,
 			context.user.id,
 			organizationId,
 		);
-		if (!canAccess) {
+		if (!organizationId || !canAccess) {
 			throw new ORPCError("FORBIDDEN", {
 				message: "You don't have access to this project",
 			});
@@ -52,7 +126,16 @@ export const listMeetingDecisionCandidatesProcedure = tenantProtectedProcedure
 			projectId: input.projectId,
 			organizationId,
 		});
-		return { candidates };
+		return {
+			candidates: candidates.map((c) => ({
+				...c,
+				sourceRevision: revision(
+					c.transcriptId,
+					c.decisionIndex,
+					c.text,
+				),
+			})),
+		};
 	});
 
 export const createDecisionFromMeetingProcedure = tenantProtectedProcedure
@@ -64,84 +147,50 @@ export const createDecisionFromMeetingProcedure = tenantProtectedProcedure
 		summary: "Create a draft ADL entry from an extracted meeting decision",
 	})
 	.input(
-		z.object({
-			projectId: z.string(),
-			organizationId: z.string().nullable().optional(),
-			transcriptId: z.string(),
-			decisionIndex: z.number().int().min(0),
-			title: z.string().max(255).optional(),
-		}),
+		sourceInput
+			.extend({
+				title: z.string().max(255).optional(),
+				storyId: z.string().min(1).optional(),
+			})
+			.refine((data) => !data.storyId || !!data.sourceRevision, {
+				message: "Review the suggestion before linking a feature.",
+			}),
 	)
 	.handler(async ({ input, context }) => {
 		const user = context.user;
-		const organizationId = resolveOrganizationId(
+		if (input.storyId) {
+			await assertProjectPermission(
+				input.projectId,
+				user.id,
+				Permissions.STORY_READ,
+				context,
+			);
+		}
+		const organizationId = await resolveProjectOrganizationId(
 			input.organizationId,
-			context.session,
-		);
-		const canAccess = await hasProjectAccess(
 			input.projectId,
-			user.id,
-			organizationId,
 		);
-		if (!canAccess) {
-			throw new ORPCError("FORBIDDEN", {
-				message: "You don't have access to this project",
-			});
-		}
-
-		const transcript = await getMeetingTranscriptForDecision({
-			projectId: input.projectId,
-			transcriptId: input.transcriptId,
-			organizationId,
-		});
-		if (!transcript) {
-			throw new ORPCError("NOT_FOUND", { message: "Meeting not found" });
-		}
-
-		const decisions = Array.isArray(transcript.extractedDecisions)
-			? (transcript.extractedDecisions as Array<{ text?: unknown }>)
-			: [];
-		const raw = decisions[input.decisionIndex];
-		const text = raw && typeof raw.text === "string" ? raw.text.trim() : "";
-		if (!text) {
-			throw new ORPCError("BAD_REQUEST", {
-				message: "That meeting decision could not be found",
-			});
-		}
-
-		const meetingName = transcript.meetingSubject ?? "a meeting";
-		const decision = await createArchitectureDecision({
-			projectId: input.projectId,
-			createdById: user.id,
-			editedByName: user.name || user.email || "Unknown",
-			title: input.title?.trim() || deriveCapturedDecisionTitle(text),
-			decision: text,
-			contextProblem: `Captured from the meeting "${meetingName}". Review and complete the context, rationale, and participants.`,
-			rationale: "",
-			status: "PROPOSED",
-			decisionDate: transcript.meetingDate ?? new Date(),
-			sourceKind: "meeting_decision",
-			sourceMetadata: {
-				transcriptId: transcript.id,
-				decisionIndex: input.decisionIndex,
-				meetingId: transcript.meetingId,
-				meetingSubject: transcript.meetingSubject,
-				meetingDate: transcript.meetingDate
-					? transcript.meetingDate.toISOString()
-					: null,
-				originalText: text,
-			},
+		const source = await reviewedSource(
+			{ ...input, organizationId },
+			user.id,
+		);
+		const decision = await captureMeetingDecision({
+			...source,
+			storyId: input.storyId,
 			userId: user.id,
-			organizationId,
+			editedByName: user.name || user.email || "Unknown",
+			title:
+				input.title?.trim() || deriveCapturedDecisionTitle(source.text),
 		});
-
-		// AC5: embed the new draft as AI context (no participants yet), then
-		// tag it best-effort.
+		if (!decision) {
+			throw stale();
+		}
 		return {
 			decision: await completeCapturedDecision(decision, {
 				projectId: input.projectId,
 				user,
-				organizationId,
+				organizationId: source.organizationId,
+				manualOwner: !!input.storyId,
 			}),
 		};
 	});
@@ -155,38 +204,18 @@ export const dismissMeetingDecisionProcedure = tenantProtectedProcedure
 		summary:
 			"Dismiss an extracted meeting decision so it isn't re-suggested",
 	})
-	.input(
-		z.object({
-			projectId: z.string(),
-			organizationId: z.string().nullable().optional(),
-			transcriptId: z.string(),
-			decisionIndex: z.number().int().min(0),
-		}),
-	)
+	.input(sourceInput)
 	.handler(async ({ input, context }) => {
-		const user = context.user;
-		const organizationId = resolveOrganizationId(
+		const organizationId = await resolveProjectOrganizationId(
 			input.organizationId,
-			context.session,
-		);
-		const canAccess = await hasProjectAccess(
 			input.projectId,
-			user.id,
-			organizationId,
 		);
-		if (!canAccess) {
-			throw new ORPCError("FORBIDDEN", {
-				message: "You don't have access to this project",
-			});
-		}
-		const ok = await dismissMeetingDecision({
-			projectId: input.projectId,
-			transcriptId: input.transcriptId,
-			decisionIndex: input.decisionIndex,
-			organizationId,
-		});
-		if (!ok) {
-			throw new ORPCError("NOT_FOUND", { message: "Meeting not found" });
+		const source = await reviewedSource(
+			{ ...input, organizationId },
+			context.user.id,
+		);
+		if (!(await dismissMeetingDecision(source))) {
+			throw stale();
 		}
 		return { success: true };
 	});

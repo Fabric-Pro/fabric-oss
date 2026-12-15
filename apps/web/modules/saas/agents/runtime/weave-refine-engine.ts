@@ -113,6 +113,8 @@ export class WeaveRefineEngine extends InProcessEngine<
 				userId,
 				organizationId,
 				projectId: props.projectId,
+				user: this.caller.audit.user ?? undefined,
+				session: this.caller.audit.session ?? undefined,
 				onRefusal: (error) => this.auditFailure(error, request),
 			});
 		return {

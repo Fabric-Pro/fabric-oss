@@ -109,6 +109,8 @@ export class AtlasChatEngine extends InProcessEngine<
 					organizationId,
 					activeOrganizationId:
 						audit.session?.activeOrganizationId ?? null,
+					twoFactorEnabled: audit.user?.twoFactorEnabled,
+					impersonatedBy: audit.session?.impersonatedBy ?? null,
 				},
 				props.projectId,
 			);

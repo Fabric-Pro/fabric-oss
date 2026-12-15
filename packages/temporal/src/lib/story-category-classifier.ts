@@ -19,6 +19,7 @@ import { requireStructuredOutput } from "@repo/ai/lib/structured-output";
 import {
 	db,
 	listStoryCategories,
+	markPlannedOverviewFieldsForPrompt,
 	type StoryCategoryListItem,
 	setStoryCategoryValues,
 } from "@repo/database";
@@ -129,13 +130,24 @@ Return one entry per work item, by its number, with every category above.`;
 }
 
 async function projectSummary(projectId: string): Promise<string> {
-	const project = await db.project.findUnique({
+	const row = await db.project.findUnique({
 		where: { id: projectId },
-		select: { name: true, description: true, techStack: true },
+		select: {
+			name: true,
+			description: true,
+			techStack: true,
+			organizationId: true,
+		},
 	});
-	if (!project) {
+	if (!row) {
 		return "";
 	}
+	// Accepted To Be tech reaches the model marked as planned (Fizzy #2188),
+	// scoped by the organization that owns the project row.
+	const project = await markPlannedOverviewFieldsForPrompt(row, {
+		projectId,
+		organizationId: row.organizationId,
+	});
 	return [
 		`Project: ${project.name}`,
 		project.description ? clip(project.description, 1_500) : "",

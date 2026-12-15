@@ -175,11 +175,19 @@ not use the execution-service secret. The server needs:
   that runs the Loop. Fabric stores it as a Credential; replacing it means reconnecting.
 - **The repository's `fabric-loop/*` ruleset,** as the Loop's own setup describes, so its branches
   and merges follow the repository's rules.
-- **The notification files, optionally.** At connection Fabric shows an address and a secret once:
-  put `{ "url": "<address>" }` in `notify.json` and the secret alone in `notify-secret` (chmod 600)
+- **Optional manual notifications on a dedicated runner.** Fabric shows an address and secret once.
+  On a runner with sender binding, confirm the active sender with `fabric-cli api-token list`.
+  Put `url`, `tokenId` (ID only) and `workspaceId` in `notify.json`. Keep the secret alone in `notify-secret` (chmod 600)
   in the Loop's data folder. Without them runs still update, every 30 seconds to five minutes.
 
-Pairing does the token and the notification files for you: **Get a pairing code** in the connect
+On a **shared runner**, pair each portal connection separately and leave the global
+`notify.json` fallback unset. Updated runners pause unbound destinations. On older runners that file can direct change hints from every unpaired
+submitter to one destination. A hint includes external identifiers and item state.
+The portal filters unrelated work after receipt, so those hints can still consume
+the destination's request allowance. Use an individual repository-scoped token for
+each external client. An unpaired client without a destination can poll its item.
+
+Pairing sets up the token and notification target for you. **Get a pairing code** in the connect
 form makes a one-use code (sha256 kept in `project_loop_pairing`, ten minutes; a new one retires the
 maker's earlier ones), and
 `fabric-cli loop pair <portal> <code> --server-url <server>` on the server makes a token with those three
@@ -218,6 +226,80 @@ the table's existing policies). To roll back, turn the
 flag off: running Loop workflows keep reading and cancelling their items until they end, except
 those on relay servers: Fabric can no longer reach those (`LoopCredentialUnavailable`), as when
 their server is disconnected, while the server itself carries on with its items.
+
+### Qualify a hosted Loop connection
+
+Use an isolated repository, an authorized staging project, a paired runner and a second
+client on the same runner. Check the running server version and repository rules before
+delegating. Use the normal web and worker database roles. A privileged local fixture
+cannot establish that the production roles have the right access.
+
+| Exercise | Evidence required |
+| --- | --- |
+| Select context | Start from a story with a meeting decision. Preview the stack and one approved excerpt. Withdraw the decision before dispatch. The submission stops and no item appears. Select the current version again. The runner receives only the chosen excerpts. |
+| Approve the plan | Open the story as the assigned reviewer. Check the named machine, repository, criteria and proposed checks. A second tab answering an obsolete checkpoint cannot advance a newer plan. A project member without permission cannot approve it. |
+| Recover a run | Interrupt the connection after submission and restart a worker. Observe one item for the original request. Suppress one notification in the fixture and wait for polling to converge. Restore delivery and confirm a signed event wakes the matching workflow. |
+| Separate sources | Submit a different task from an independent tracker using its own token. Check the actual notification destinations. A non-portal source with matching external identifiers must never wake a portal run. Repeat with two portal projects and a private connection. |
+| Wait for CI | Leave the run open past a scheduled check while the next poll is delayed. The estimate disappears at its deadline and the reason remains visible. Recover a draft worker after its lease expires. Confirm that a newly visible deadline at the same revision appears once and that an older heartbeat cannot replace the current one. |
+| Review a repair | Introduce one failing check in the test fixture. Inspect both attempts. Confirm the final PR repository, base, head, full changed-file set and reviewed commit using the Git host. Distinguish executable checks from reviewer judgment. A later push makes the earlier evidence historical. |
+| Cancel and clean up | Cancel a separate run during a build. Reconcile the final item before retrying. Confirm no later PR appears. Close only the test PRs and remove their owned branches after checking their heads. Keep the merge decision with a person. |
+
+Keep a restricted receipt with the deployed versions, run and item identifiers, timestamps,
+PR head, reviewed commit, check counts and cleanup outcome. Exclude credentials, raw meeting
+material and private conversations. Repeat once with a relay connection if the deployment
+offers both transports. Test the configured transport during an outage.
+
+Stop new dispatch on any duplicate PR, incorrect destination, stale decision or false success.
+Drain or reconcile active relay work before disabling the flag. Verify outstanding items with
+the original runner before resubmitting. The runner can continue executing while the portal worker is disconnected.
+
+### Rehearse Loop recovery locally
+
+From a portal checkout with frozen dependencies and the generated Prisma client, point
+the test at a trusted Fabric Agents checkout containing the joint fixture. Put its
+pinned Bun on PATH. To exercise the modules and Bun from an extracted Linux server
+archive instead, set `FABRIC_AGENTS_TEST_RUNTIME` to its absolute root as well.
+Verify the archive checksum before extraction. Both paths load executable code.
+Without the source root the joint test is skipped.
+
+```sh
+FABRIC_AGENTS_ACCEPTANCE_SOURCE_ROOT=/path/to/fabric-agents \
+  pnpm --dir apps/web exec vitest run \
+  'app/api/loop/events/[connectionId]/__tests__/loop-joint.test.ts'
+```
+
+The test starts a separate Bun process with a disposable profile. It sends a context
+snapshot through the portal client, discards the first response, kills the process,
+then retries against the reopened SQLite store. Creation returns 201 and replay
+returns 200 with the same item ID. It drops the first signed hint and
+reads the pending plan. A second HTTP client uses the same external identifiers and
+idempotency key. The test checks separate destinations, signatures, the Next event
+handler, stale and repeated decisions, a late builder result after cancellation, and a
+concurrent decision and cancellation. The portal rejects a tracker signature
+sent to the wrong receiver. The final cancellation deliberately receives a 503.
+An immediate retry tick sends nothing. After backoff, the same portal item reaches
+its receiver, the handler returns 202 and the outbox is empty.
+
+The helper installs synthetic notification targets directly. The planner and builder
+are simulated. The client uses loopback HTTP. Connection lookup, rate limiting and the
+Temporal signal receiver are doubles. No real provider, user login, pairing handshake,
+hosted worker or PR is exercised here.
+
+In a separate **disposable** migrated Postgres database with the normal worker policies
+applied, use its worker connection for the activity tests. They create and remove test
+records. The meeting decision tests exercise withdrawal and reselection for both
+pinned and transcript-linked decisions with the real selector and a stubbed
+outbound client. The workflow case uses a local Temporal
+test server.
+
+```sh
+RUN_DB_INTEGRATION=1 pnpm --dir packages/temporal exec vitest run \
+  __tests__/loop-activities.integration.test.ts
+```
+
+Record the local runs separately from hosted qualification. The hosted runs must
+include a real restart, authorized decisions in the signed-in portal, independent
+verification of the resulting PR and branch cleanup.
 
 ## Reproduce automated acceptance
 

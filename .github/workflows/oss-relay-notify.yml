@@ -38,6 +38,10 @@ on:
   # payload still carries attacker-influenced fields, which is why nothing
   # below is interpolated into a shell.
   workflow_run:
+    # Filter by head branch here. Promotion and integration branches are
+    # outside the per-PR relay path. A completion payload lacks PR labels,
+    # so keep the master-base job guard and live ready-for-relay lookup.
+    branches-ignore: [master, staging, 'promotion/**']
     workflows: ['Type Check', 'Unit Tests', 'Code Quality', 'Changeset check', 'DCO', 'Security']
     types: [completed]
 

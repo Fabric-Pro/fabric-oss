@@ -9778,6 +9778,45 @@ model AuditLogSeal {
   @@map("audit_log_seal")
 }
 
+/// Export-progress marker for the audit-log exporter (SOC 2 CC7.2/CC7.3).
+///
+/// One row per `audit_log_seal` whose window has been fully streamed to Azure
+/// Log Analytics (via a Data Collection Endpoint/Rule) by the opt-in
+/// `audit-log-export` Temporal schedule. The marker is written ONLY after
+/// every ingestion batch for the window was accepted (HTTP 204), so its
+/// presence proves "seal N reached Log Analytics"; its absence means the next
+/// exporter run re-sends that window (at-least-once — downstream dedups by
+/// the payload's stable `AuditId`, the audit_log row id). `contentHash` is a
+/// SHA-256 fold over the exported payloads in canonical (createdAt, id)
+/// order, recorded at marker time for later reconciliation against Log
+/// Analytics.
+///
+/// Platform table like `audit_log_seal`: no tenant columns, written only by
+/// the exporter activity, so it carries no RLS policy (same exemption as the
+/// seal table — neither appears in `scripts/apply-rls-direct.ts`). Itself
+/// append-only (own WORM trigger, see the add_audit_log_export migration).
+model AuditLogExport {
+  id String @id @default(cuid())
+
+  /// `audit_log_seal.sequence` this marker covers. Unique so a racing
+  /// double-export fails safely on insert; deliberately a plain scalar (no
+  /// FK relation), mirroring `AuditLogSeal.prevSealHash`.
+  sealSequence Int @unique
+
+  /// When the exporter finished the window and wrote this marker.
+  exportedAt DateTime @default(now())
+
+  /// Number of audit_log rows exported for this seal (matches the seal's
+  /// `rowCount` when the window was sealed cleanly; 0 is legitimate).
+  rowCount Int
+
+  /// SHA-256 over the exported payloads (ordered AuditIds + canonical payload
+  /// digests) as sent. See `audit-log-export.ts`.
+  contentHash String
+
+  @@map("audit_log_export")
+}
+
 // PmSyncLog — append-only, metadata-only ledger of every PM-tool sync attempt
 // (push + pull). Powers the per-project Sync History tab and the Review Center
 // count. Mirrors `AuditLog` in structure, snapshot philosophy, and tenant
@@ -9890,6 +9929,8 @@ model ProjectUserPreference {
   userId                            String
   organizationId                    String?
   kanbanLocalRepoPath               String?
+  /// Personal selection only. Never grants access. Empty means explicitly cleared.
+  preferredRemoteServerId           String?
   // Welcome-widget dismissal. Set together when the invitee
   // dismisses the dashboard welcome widget. The widget is suppressed only for
   // invites whose expiresAt <= inviteWidgetDismissedInviteExpiry, so a re-invite

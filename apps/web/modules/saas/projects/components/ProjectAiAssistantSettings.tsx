@@ -200,17 +200,17 @@ export function ProjectAiAssistantSettings({
 	};
 
 	return (
-		<Card className="overflow-hidden p-0">
-			<div className="space-y-3.5 px-4 py-5 sm:px-6">
+		<Card className="rounded-none border-0 bg-transparent p-0 shadow-none">
+			<div className="space-y-3 pt-0 pb-5">
 				<div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
 					<div className="min-w-0">
 						<h3
 							id="clarifying-frequency-label"
-							className="font-semibold text-base"
+							className="font-medium text-sm"
 						>
 							Clarifying questions
 						</h3>
-						<p className="mt-1 text-muted-foreground text-sm">
+						<p className="mt-1 text-muted-foreground text-[0.8125rem]">
 							How often the assistant pauses to ask before it
 							proceeds.
 						</p>
@@ -265,15 +265,15 @@ export function ProjectAiAssistantSettings({
 				</p>
 			</div>
 
-			<div className="space-y-3.5 border-t px-4 py-5 sm:px-6">
+			<div className="space-y-3 border-t py-5">
 				<div>
 					<h3
 						id="qa-strategy-level-label"
-						className="font-semibold text-base"
+						className="font-medium text-sm"
 					>
 						Testing Strategy depth
 					</h3>
-					<p className="mt-1 text-muted-foreground text-sm">
+					<p className="mt-1 text-muted-foreground text-[0.8125rem]">
 						How much QA coverage the assistant plans for this
 						project.
 					</p>

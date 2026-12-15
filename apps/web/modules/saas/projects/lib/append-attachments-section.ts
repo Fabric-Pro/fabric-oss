@@ -13,6 +13,7 @@
  */
 
 import { stripInlineDecoration } from "@repo/utils/markdown-heading";
+import { storyBackLinkIndex } from "@repo/utils/story-media-markup";
 
 export interface UploadedAttachment {
 	s3Key: string;
@@ -46,19 +47,6 @@ function hasAttachmentsHeading(target: string): boolean {
 			stripInlineDecoration(line).includes(ATTACHMENTS_HEADING),
 		);
 }
-
-/**
- * Locate a trailing "View in Fabric" back-link (HTML anchor or — for Fizzy —
- * markdown-link form). `createStory`/`placeFabricBackLink` write this anchor at
- * the end of the description BEFORE attachments are appended, so a naive
- * end-append lands the images BELOW "View in Fabric" in the rendered card. We
- * splice the `## Attachments` block in just before the back-link instead, so
- * the images sit ABOVE it — matching what the PM push (`buildStoryDescription`)
- * already produces and mirroring `appendAdoAttachmentLinks` in
- * `pull-image-ingest.ts`. Only the back-link's START offset is used.
- */
-const FABRIC_BACK_LINK_RE =
-	/(?:<p[^>]*>\s*)?(?:<a\b[^>]*>\s*View in Fabric\s*<\/a>|\[View in Fabric\]\([^)]*\))/i;
 
 function sanitizeName(name: string, fallbackIndex: number): string {
 	const cleaned = name.replace(/[[\]()\n\r]/g, " ").trim();
@@ -106,10 +94,10 @@ export function appendAttachmentsSection(
 
 	// Splice the block in BEFORE a trailing "View in Fabric" back-link so the
 	// images render above it; otherwise append at the end (unchanged behaviour).
-	const backLink = FABRIC_BACK_LINK_RE.exec(description);
-	if (backLink) {
-		const head = description.slice(0, backLink.index).replace(/\s+$/, "");
-		const tail = description.slice(backLink.index);
+	const backLink = storyBackLinkIndex(description);
+	if (backLink !== null) {
+		const head = description.slice(0, backLink).trimEnd();
+		const tail = description.slice(backLink);
 		return `${mergeEntriesInto(head, entries)}\n${tail}`;
 	}
 

@@ -44,7 +44,11 @@ import {
 	lookupDriveItemsInFolder,
 	searchSharePointSites,
 } from "./drive-folder";
-import { extractHostedContentRefsFromHtml } from "./hosted-content";
+import { graphSegment } from "./graph-segment";
+import {
+	extractHostedContentRefsFromHtml,
+	hostedContentSegment,
+} from "./hosted-content";
 import { executeParlumeChannelOperation } from "./parlume-channel";
 import { assertParlumeChannelSendAccess } from "./parlume-channel-access";
 import { MicrosoftRequestTimeoutError, microsoftFetch } from "./request";
@@ -1129,7 +1133,7 @@ export async function executeMicrosoftTeamsTool(
 				);
 			}
 			const res = await graphRequest(
-				`${graphBaseUrl}/teams/${teamId}/channels?$select=id,displayName,description,membershipType`,
+				`${graphBaseUrl}/teams/${graphSegment(teamId)}/channels?$select=id,displayName,description,membershipType`,
 			);
 			if (!res.ok) {
 				const error = await res.json().catch(() => ({}));
@@ -1172,7 +1176,7 @@ export async function executeMicrosoftTeamsTool(
 					? parsedSince
 					: null;
 			const pageSize = Math.min(limit, MAX_PAGE_SIZE);
-			const initialUrl = `${graphBaseUrl}/teams/${teamId}/channels/${channelId}/messages?$top=${pageSize}`;
+			const initialUrl = `${graphBaseUrl}/teams/${graphSegment(teamId)}/channels/${graphSegment(channelId)}/messages?$top=${pageSize}`;
 
 			const messages: Array<{
 				id: string;
@@ -1339,7 +1343,7 @@ export async function executeMicrosoftTeamsTool(
 			const collected: RawThread[] = [];
 			let nextUrl: string | null =
 				initialToken ??
-				`${graphBaseUrl}/teams/${teamId}/channels/${channelId}/messages?$expand=replies&$top=${perPage}`;
+				`${graphBaseUrl}/teams/${graphSegment(teamId)}/channels/${graphSegment(channelId)}/messages?$expand=replies&$top=${perPage}`;
 			let pageCount = 0;
 			const MAX_PAGES = 20; // hard safety cap per call (20 × 50 = 1000 threads)
 			while (
@@ -1516,7 +1520,7 @@ export async function executeMicrosoftTeamsTool(
 			const collected: RawChatMessage[] = [];
 			let nextUrl: string | null =
 				initialToken ??
-				`${graphBaseUrl}/me/chats/${chatId}/messages?$top=${perPage}`;
+				`${graphBaseUrl}/me/chats/${graphSegment(chatId)}/messages?$top=${perPage}`;
 			let pageCount = 0;
 			const MAX_PAGES = 20; // safety cap per call (20 × 50 = 1000 messages)
 			while (
@@ -1575,7 +1579,7 @@ export async function executeMicrosoftTeamsTool(
 				);
 			}
 			const pageSize = Math.min(limit, MAX_PAGE_SIZE);
-			const replyUrl = `${graphBaseUrl}/teams/${teamId}/channels/${channelId}/messages/${messageId}/replies?$top=${pageSize}`;
+			const replyUrl = `${graphBaseUrl}/teams/${graphSegment(teamId)}/channels/${graphSegment(channelId)}/messages/${graphSegment(messageId)}/replies?$top=${pageSize}`;
 
 			const replies: Array<{
 				id: string;
@@ -1671,7 +1675,7 @@ export async function executeMicrosoftTeamsTool(
 				);
 			}
 			const res = await graphRequest(
-				`${graphBaseUrl}/teams/${teamId}/channels/${channelId}/filesFolder/children?$select=id,name,webUrl,size,lastModifiedDateTime`,
+				`${graphBaseUrl}/teams/${graphSegment(teamId)}/channels/${graphSegment(channelId)}/filesFolder/children?$select=id,name,webUrl,size,lastModifiedDateTime`,
 			);
 			if (!res.ok) {
 				const error = await res.json().catch(() => ({}));
@@ -1928,7 +1932,7 @@ export async function executeMicrosoftTeamsTool(
 				);
 			}
 			const pageSize = Math.min(limit, MAX_PAGE_SIZE);
-			const initialUrl = `${graphBaseUrl}/me/chats/${chatId}/messages?$top=${pageSize}`;
+			const initialUrl = `${graphBaseUrl}/me/chats/${graphSegment(chatId)}/messages?$top=${pageSize}`;
 
 			const chatMessages: Array<{
 				id: string;
@@ -2035,11 +2039,11 @@ export async function executeMicrosoftTeamsTool(
 
 			if (chatId) {
 				// Chat message (direct or group chat)
-				url = `${graphBaseUrl}/me/chats/${chatId}/messages/${messageId}`;
+				url = `${graphBaseUrl}/me/chats/${graphSegment(chatId)}/messages/${graphSegment(messageId)}`;
 				messageType = "chat";
 			} else if (teamId && channelId) {
 				// Channel message (Note: $select is not supported on channel messages endpoint)
-				url = `${graphBaseUrl}/teams/${teamId}/channels/${channelId}/messages/${messageId}`;
+				url = `${graphBaseUrl}/teams/${graphSegment(teamId)}/channels/${graphSegment(channelId)}/messages/${graphSegment(messageId)}`;
 				messageType = "channel";
 			} else {
 				throw new Error(
@@ -2160,9 +2164,9 @@ export async function executeMicrosoftTeamsTool(
 
 			let baseMessageUrl: string;
 			if (chatId) {
-				baseMessageUrl = `${graphBaseUrl}/me/chats/${chatId}/messages/${messageId}`;
+				baseMessageUrl = `${graphBaseUrl}/me/chats/${graphSegment(chatId)}/messages/${graphSegment(messageId)}`;
 			} else if (teamId && channelId) {
-				baseMessageUrl = `${graphBaseUrl}/teams/${teamId}/channels/${channelId}/messages/${messageId}`;
+				baseMessageUrl = `${graphBaseUrl}/teams/${graphSegment(teamId)}/channels/${graphSegment(channelId)}/messages/${graphSegment(messageId)}`;
 			} else {
 				throw new Error(
 					"Either chatId or both teamId and channelId are required.",
@@ -2212,7 +2216,7 @@ export async function executeMicrosoftTeamsTool(
 						seenHostedIds.add(ref.id);
 
 						try {
-							const contentUrl = `${baseMessageUrl}/hostedContents/${ref.id}/$value`;
+							const contentUrl = `${baseMessageUrl}/hostedContents/${hostedContentSegment(ref.id)}/$value`;
 							const imgRes = await graphRequest(contentUrl);
 
 							if (imgRes.ok) {
@@ -2266,7 +2270,7 @@ export async function executeMicrosoftTeamsTool(
 						}
 
 						try {
-							const contentUrl = `${baseMessageUrl}/hostedContents/${item.id}/$value`;
+							const contentUrl = `${baseMessageUrl}/hostedContents/${graphSegment(item.id)}/$value`;
 							const contentRes = await graphRequest(contentUrl);
 							if (contentRes.ok) {
 								const buf = await contentRes.arrayBuffer();
@@ -2576,7 +2580,7 @@ export async function executeMicrosoftTeamsTool(
 				);
 			}
 
-			const url = `${graphBaseUrl}/me/onlineMeetings/${meetingId}/transcripts?$select=id,createdDateTime,meetingOrganizer`;
+			const url = `${graphBaseUrl}/me/onlineMeetings/${graphSegment(meetingId)}/transcripts?$select=id,createdDateTime,meetingOrganizer`;
 
 			const res = await graphRequest(url);
 
@@ -2650,7 +2654,7 @@ export async function executeMicrosoftTeamsTool(
 			const contentEndpoint = useStructured
 				? "metadataContent"
 				: "content";
-			const url = `${graphBaseUrl}/me/onlineMeetings/${meetingId}/transcripts/${transcriptId}/${contentEndpoint}`;
+			const url = `${graphBaseUrl}/me/onlineMeetings/${graphSegment(meetingId)}/transcripts/${graphSegment(transcriptId)}/${contentEndpoint}`;
 
 			let res = await graphRequest(url, {
 				headers: {
@@ -2682,7 +2686,7 @@ export async function executeMicrosoftTeamsTool(
 				useStructured &&
 				(res.status === 404 || res.status === 400)
 			) {
-				const vttUrl = `${graphBaseUrl}/me/onlineMeetings/${meetingId}/transcripts/${transcriptId}/content`;
+				const vttUrl = `${graphBaseUrl}/me/onlineMeetings/${graphSegment(meetingId)}/transcripts/${graphSegment(transcriptId)}/content`;
 				res = await graphRequest(vttUrl, {
 					headers: { Accept: "text/vtt" },
 				});
@@ -3008,13 +3012,13 @@ export async function executeMicrosoftTeamsTool(
 			let url: string;
 			if (teamId && channelId && messageId) {
 				// Reply to a channel message
-				url = `${graphBaseUrl}/teams/${encodeURIComponent(teamId)}/channels/${encodeURIComponent(channelId)}/messages/${encodeURIComponent(messageId)}/replies`;
+				url = `${graphBaseUrl}/teams/${graphSegment(teamId)}/channels/${graphSegment(channelId)}/messages/${graphSegment(messageId)}/replies`;
 			} else if (teamId && channelId) {
 				// Post to a channel
-				url = `${graphBaseUrl}/teams/${encodeURIComponent(teamId)}/channels/${encodeURIComponent(channelId)}/messages`;
+				url = `${graphBaseUrl}/teams/${graphSegment(teamId)}/channels/${graphSegment(channelId)}/messages`;
 			} else if (chatId) {
 				// Post to a chat
-				url = `${graphBaseUrl}/chats/${encodeURIComponent(chatId)}/messages`;
+				url = `${graphBaseUrl}/chats/${graphSegment(chatId)}/messages`;
 			} else {
 				throw new Error(
 					"send_message requires either (teamId + channelId) or chatId. For replies, also provide messageId.",

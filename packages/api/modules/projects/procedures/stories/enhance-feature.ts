@@ -22,6 +22,7 @@ import {
 	getFeatureMaturationState,
 	getPromptById,
 	getStoryById,
+	markPlannedOverviewFieldsForPrompt,
 	placeFabricBackLink,
 	type StoryKind,
 	setLastContextUpdateAt,
@@ -29,6 +30,7 @@ import {
 	updateStoryDraftingStage,
 } from "@repo/database";
 import { listDecisionLogThreads } from "@repo/database/prisma/queries/feature-maturation";
+import { stripOverviewPlannedMarker } from "@repo/database/src/project-overview-prompt-marking";
 import { logger } from "@repo/logs";
 import { retrieveRankedPassages } from "@repo/rag";
 import {
@@ -481,7 +483,12 @@ export const enhanceFeatureProcedure = tenantProtectedProcedure
 		] = await Promise.allSettled([
 			db.project.findUnique({
 				where: { id: input.projectId },
-				select: { name: true, description: true, techStack: true },
+				select: {
+					name: true,
+					description: true,
+					techStack: true,
+					organizationId: true,
+				},
 			}),
 			(async () => {
 				const context = await retrieveRankedPassages({
@@ -581,8 +588,16 @@ export const enhanceFeatureProcedure = tenantProtectedProcedure
 			}),
 		]);
 
-		const project =
+		const projectRow =
 			projectSettled.status === "fulfilled" ? projectSettled.value : null;
+		// Accepted To Be entries reach the template marked as planned (Fizzy
+		// #2188), scoped by the organization that owns the project.
+		const project = projectRow
+			? await markPlannedOverviewFieldsForPrompt(projectRow, {
+					projectId: input.projectId,
+					organizationId: projectRow.organizationId,
+				})
+			: null;
 		const ragResult =
 			ragSettled.status === "fulfilled" ? ragSettled.value : null;
 		const liveResult =
@@ -712,6 +727,19 @@ export const enhanceFeatureProcedure = tenantProtectedProcedure
 				});
 			}
 			throw chatGptPlanRefusalToORPCError(error) ?? error;
+		}
+		// Fizzy #2188: the prompt marks accepted To Be Overview items as
+		// planned. The marker is prompt-only; a copy in the model's text must
+		// not be saved, where Overview refresh would read it back as evidence.
+		if (enhanced) {
+			enhanced.description = stripOverviewPlannedMarker(
+				enhanced.description,
+			);
+			if (enhanced.acceptanceCriteria) {
+				enhanced.acceptanceCriteria = stripOverviewPlannedMarker(
+					enhanced.acceptanceCriteria,
+				);
+			}
 		}
 
 		if (!enhanced) {

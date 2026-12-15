@@ -104,23 +104,12 @@ export function ProjectReadOnlyModeSettings({ project, canEdit }: Props) {
 	return (
 		<Card
 			className={cn(
-				"space-y-3.5 px-4 py-5 sm:px-6",
+				"space-y-2 rounded-none border-x-0 border-t-0 bg-transparent px-0 pt-0 pb-5 shadow-none",
 				checked && "border-highlight/40",
 			)}
 		>
 			<div className="flex items-start justify-between gap-4">
 				<div className="flex min-w-0 gap-3.5">
-					<div
-						aria-hidden="true"
-						className={cn(
-							"flex size-9 shrink-0 items-center justify-center rounded-lg border bg-background",
-							checked
-								? "text-highlight"
-								: "text-muted-foreground",
-						)}
-					>
-						<EyeIcon className="size-[18px]" />
-					</div>
 					<div className="min-w-0">
 						<div className="flex flex-wrap items-center gap-2">
 							<Label htmlFor="project-read-only-mode">
@@ -133,10 +122,10 @@ export function ProjectReadOnlyModeSettings({ project, canEdit }: Props) {
 								{checked ? "On" : "Off"}
 							</Badge>
 						</div>
-						<p className="mt-1 max-w-2xl text-pretty text-muted-foreground text-sm">
-							Fabric won&apos;t create, update, or delete anything
-							in this project&apos;s connected sources. Reading
-							and syncing data in continues to work.
+						<p className="mt-1 max-w-prose text-pretty text-muted-foreground text-[0.8125rem] leading-relaxed">
+							{checked
+								? "Fabric can read and sync connected sources. Writes are blocked."
+								: "Turn on to block changes to connected sources while keeping reads and syncs available."}
 						</p>
 					</div>
 				</div>
@@ -168,28 +157,33 @@ export function ProjectReadOnlyModeSettings({ project, canEdit }: Props) {
 				/>
 			</div>
 
-			<div className="flex flex-wrap items-center gap-1.5 sm:pl-[50px]">
-				<span className="mr-0.5 text-muted-foreground text-xs">
-					Blocks writes to
-				</span>
-				{BLOCKED_DESTINATIONS.map((name) => (
-					<span
-						key={name}
-						className="inline-flex items-center whitespace-nowrap rounded-full border bg-background px-2.5 py-0.5 text-foreground text-xs"
-					>
-						{name}
+			<details className="text-xs text-muted-foreground">
+				<summary className="cursor-pointer py-1 hover:text-foreground">
+					What does this cover?
+				</summary>
+				<div className="my-2 flex flex-wrap items-center gap-1">
+					<span className="mr-0.5 text-muted-foreground text-xs">
+						Blocks writes to
 					</span>
-				))}
-				<span className="text-muted-foreground text-xs">
-					and others
-				</span>
-			</div>
-			<p className="text-pretty text-muted-foreground text-xs sm:pl-[50px]">
-				Applies to the AI Assistant, automated agents, and coding runs.
-				Automations not linked to this project are not affected. Useful
-				while onboarding a project and validating integrations.
-			</p>
-
+					{BLOCKED_DESTINATIONS.map((name) => (
+						<span
+							key={name}
+							className="text-xs text-foreground after:content-[',']"
+						>
+							{name}
+						</span>
+					))}
+					<span className="text-muted-foreground text-xs">
+						and others
+					</span>
+				</div>
+				<p className="text-pretty text-muted-foreground text-xs ">
+					Applies to the AI Assistant, automated agents, and coding
+					runs. Automations not linked to this project are not
+					affected. Useful while onboarding a project and validating
+					integrations.
+				</p>
+			</details>
 			{checked && (
 				<div
 					data-testid="read-only-mode-active"
@@ -208,7 +202,7 @@ export function ProjectReadOnlyModeSettings({ project, canEdit }: Props) {
 			{!canEdit && (
 				<p
 					id={DISABLED_REASON_ID}
-					className="flex items-center gap-1.5 text-muted-foreground text-xs sm:pl-[50px]"
+					className="flex items-center gap-1.5 text-muted-foreground text-xs "
 				>
 					<LockIcon aria-hidden="true" className="size-3" />
 					Only project admins or owners can change Read-only mode.

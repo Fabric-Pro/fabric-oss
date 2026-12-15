@@ -17,6 +17,7 @@ const loop = {
 	checkpoint: { id: "cp-1", stage: "plan", since: "2026-12-08T10:00:00Z" },
 	risk: "medium",
 	fileScope: ["src/report/export.ts"],
+	criteria: [{ id: "AC-1", text: "Rows match the table" }],
 	parts: [
 		{ title: "Add the CSV writer", criteria: ["Rows match the table"] },
 	],
@@ -236,4 +237,72 @@ it("says when the Loop server can't be reached", () => {
 	expect(
 		screen.getByText(/can't reach this run's Loop server/i),
 	).toBeTruthy();
+});
+
+it("shows command, directory, timeout and judgement-only criteria before approval", () => {
+	renderCard(
+		run({
+			providerMetadata: {
+				loop: {
+					...loop,
+					criteria: [
+						{
+							id: "AC-1",
+							text: "Exports",
+							checks: [
+								{
+									command: "bun test report",
+									cwd: "app",
+									timeoutSeconds: 30,
+								},
+							],
+						},
+						{ id: "AC-2", text: "Readable" },
+					],
+				},
+			},
+		}),
+	);
+	expect(screen.getByText("bun test report")).toBeTruthy();
+	expect(screen.getByText("app")).toBeTruthy();
+	expect(screen.getByText(/Timeout 30s/)).toBeTruthy();
+	expect(screen.getByText("Reviewer judgement only")).toBeTruthy();
+});
+
+it("allows the original checkpoint contract only on explicitly identified legacy runs", () => {
+	renderCard(
+		run({
+			legacyLoopPlan: true,
+			providerMetadata: { loop: { ...loop, criteria: [] } },
+		}),
+	);
+	expect(
+		(
+			screen.getByRole("button", {
+				name: /approve plan/i,
+			}) as HTMLButtonElement
+		).disabled,
+	).toBe(false);
+});
+it("prevents approval when the server plan could not be read", () => {
+	renderCard(run({ providerMetadata: { loop: { ...loop, criteria: [] } } }));
+	expect(
+		(
+			screen.getByRole("button", {
+				name: /approve plan/i,
+			}) as HTMLButtonElement
+		).disabled,
+	).toBe(true);
+	expect(screen.getByText(/could not read the plan/)).toBeTruthy();
+});
+
+it("shows a fallback switch on a delegated item", () => {
+	renderCard(
+		run({
+			providerMetadata: {
+				loop: { ...loop, recovery: { fallback: true } },
+			},
+		}),
+	);
+	expect(screen.getByText(/fallback connection/)).toBeTruthy();
 });

@@ -17,7 +17,13 @@ import { useProjectReadiness } from "./ProjectReadinessProvider";
  * still graded — against an inferred phase, flagged "assumed" — because hiding
  * the indicator made the whole feature invisible on every project predating it.
  */
-export function ProjectReadinessIndicator() {
+export function ProjectReadinessIndicator({
+	compact = false,
+	inlineSetup = false,
+}: {
+	compact?: boolean;
+	inlineSetup?: boolean;
+} = {}) {
 	const t = useTranslations("readiness");
 	const readiness = useProjectReadiness();
 	if (!readiness) {
@@ -25,10 +31,55 @@ export function ProjectReadinessIndicator() {
 	}
 
 	const { data, isExpanded, setExpanded } = readiness;
-	if (!data?.enabled) {
+	if (!data?.enabled || (compact && (isExpanded || data.level !== "READY"))) {
 		return null;
 	}
 
+	if (inlineSetup) {
+		const required = data.activeGaps.filter(
+			(item) => item.needLevel === "MUST",
+		).length;
+		const count = required || data.activeGaps.length;
+		const status = required
+			? t("panel.requiredOutstanding", { count: required })
+			: t(`level.${data.level}` as never);
+		const changed = data.attention.changes.length > 0;
+		return (
+			<button
+				type="button"
+				aria-expanded={isExpanded}
+				title={status}
+				onClick={() => setExpanded(!isExpanded)}
+				className="inline-flex min-h-8 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+			>
+				{changed && (
+					<>
+						<span
+							aria-hidden
+							className="size-1.5 rounded-full bg-highlight"
+						/>
+						<span className="sr-only">
+							{t("panel.unseenChanges")}
+						</span>
+					</>
+				)}
+				{t("panel.label")}
+				<span className="sr-only">{status}</span>
+				{count > 0 && (
+					<span
+						aria-hidden
+						className="rounded bg-foreground/[.07] px-1.5 font-medium tabular-nums text-foreground"
+					>
+						{count}
+					</span>
+				)}
+				<ChevronDownIcon
+					aria-hidden
+					className={cn("size-3.5", isExpanded && "rotate-180")}
+				/>
+			</button>
+		);
+	}
 	const tone =
 		data.level === "READY"
 			? {

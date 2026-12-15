@@ -24,7 +24,10 @@
  */
 
 import type { OverviewRecommendationView } from "@repo/api/modules/projects/lib/overview/view-schema";
-import { OVERVIEW_SECTIONS } from "@repo/utils/project-overview";
+import {
+	OVERVIEW_SECTIONS,
+	type OverviewClassification,
+} from "@repo/utils/project-overview";
 import { Button } from "@ui/components/button";
 import { Checkbox } from "@ui/components/checkbox";
 import {
@@ -122,6 +125,24 @@ export function OverviewReviewPanel({ view, projectId, decisions }: Props) {
 		view.recommendations.access === "decider" ? view.recommendations : null;
 	const { settled, refused } = decisions;
 
+	// A flag's card needs its item's classification: new text for an As Is
+	// item no remaining source supports is stored as To Be.
+	const targetClassificationOf = useMemo(() => {
+		const byItem = new Map<string, OverviewClassification>();
+		for (const section of Object.values(view.sections)) {
+			for (const item of section.items) {
+				// A column entry with no item yet is never a flag's target.
+				if (item.itemId) {
+					byItem.set(item.itemId, item.classification);
+				}
+			}
+		}
+		return (recommendation: OverviewRecommendationView) =>
+			recommendation.targetItemId
+				? byItem.get(recommendation.targetItemId)
+				: undefined;
+	}, [view.sections]);
+
 	const undecided = useMemo(
 		() =>
 			(recommendations?.undecided ?? []).filter(
@@ -210,7 +231,14 @@ export function OverviewReviewPanel({ view, projectId, decisions }: Props) {
 		async (
 			input: OverviewDecisionInput,
 		): Promise<OverviewCardDecideStatus> => {
-			const summary = await decisions.decide([{ recommendation, input }]);
+			const summary = await decisions.decide([
+				{
+					recommendation,
+					input,
+					targetClassification:
+						targetClassificationOf(recommendation),
+				},
+			]);
 			const outcome = summary.settled[0];
 			if (outcome) {
 				unselect([recommendation.id]);
@@ -346,6 +374,9 @@ export function OverviewReviewPanel({ view, projectId, decisions }: Props) {
 							<li key={recommendation.id}>
 								<OverviewRecommendationCard
 									recommendation={recommendation}
+									targetClassification={targetClassificationOf(
+										recommendation,
+									)}
 									projectId={projectId}
 									brief={view.brief.text}
 									refusedReason={refused.get(
@@ -363,13 +394,22 @@ export function OverviewReviewPanel({ view, projectId, decisions }: Props) {
 							</li>
 						))}
 						{group.settled.map(
-							({ recommendation, input, result }) => (
+							({
+								recommendation,
+								input,
+								targetClassification,
+								result,
+							}) => (
 								<li key={recommendation.id}>
 									<OverviewRecommendationCard
 										recommendation={recommendation}
 										projectId={projectId}
 										brief={view.brief.text}
-										settled={{ input, result }}
+										settled={{
+											input,
+											targetClassification,
+											result,
+										}}
 									/>
 								</li>
 							),

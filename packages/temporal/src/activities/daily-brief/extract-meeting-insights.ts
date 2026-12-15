@@ -34,6 +34,7 @@ import {
 	type MeetingDecision,
 	type MeetingOpenQuestion,
 	normalizeItemText,
+	remapMeetingDecisionDismissals,
 } from "@repo/database";
 import { logger } from "@repo/logs";
 import { heartbeat } from "@temporalio/activity";
@@ -449,6 +450,12 @@ export async function extractMeetingInsightsActivity(
 				existing: t.actionItems,
 			});
 			await db.$transaction([
+				remapMeetingDecisionDismissals({
+					transcriptId: t.id,
+					projectId,
+					organizationId: t.organizationId,
+					texts: decisions.map((d) => d.text),
+				}),
 				db.projectMeetingTranscript.update({
 					where: { id: t.id },
 					data: {

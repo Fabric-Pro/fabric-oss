@@ -438,6 +438,7 @@ function decide(
 		decidedById: REVIEWER,
 		decisions,
 		briefMaxLength: BRIEF_MAX,
+		citesWithheldEvidence: async (_tx, lists) => lists.map(() => false),
 		...extra,
 	});
 }
@@ -824,6 +825,326 @@ describe.skipIf(!hasReachableDatabaseUrl())(
 			).toEqual(["TO_BE", "AS_IS", "TO_BE"]);
 		});
 
+		it("a text flag accepted on an As Is goal re-checks As Is: no live qualifying source lands To Be, confirm as current or a live source keeps As Is, and other classifications stay (Fizzy #2188)", async () => {
+			const projectId = await makeProject();
+			const document = await db.projectContext.create({
+				data: {
+					projectId,
+					type: "DOCUMENT",
+					content: "Example notes.",
+				},
+			});
+			const goals = [
+				["Run in one region", "AS_IS"],
+				["Serve two regions", "AS_IS"],
+				["Release every week", "AS_IS"],
+				["Reach 100 teams", "TO_BE"],
+				["Keep costs low", "NONE"],
+				["Ship to the EU", "AS_IS"],
+				["Offer a public API", "AS_IS"],
+			] as const;
+			for (const [label, classification] of goals) {
+				expect(
+					(
+						await addOverviewItem({
+							projectId,
+							section: "goals",
+							label,
+							classification,
+						})
+					).status,
+				).toBe("ok");
+			}
+			// Read after every add, so each flag's base is the current revision.
+			const generatedOnly = await itemFor(
+				projectId,
+				"goals",
+				"Run in one region",
+			);
+			const confirmed = await itemFor(
+				projectId,
+				"goals",
+				"Serve two regions",
+			);
+			const supported = await itemFor(
+				projectId,
+				"goals",
+				"Release every week",
+			);
+			const toBe = await itemFor(projectId, "goals", "Reach 100 teams");
+			const unclassified = await itemFor(
+				projectId,
+				"goals",
+				"Keep costs low",
+			);
+			const sameText = await itemFor(
+				projectId,
+				"goals",
+				"Ship to the EU",
+			);
+			const editedText = await itemFor(
+				projectId,
+				"goals",
+				"Offer a public API",
+			);
+			const generated: OverviewEvidence = [
+				{
+					kind: "GENERATED_DOCUMENT",
+					sourceId: document.id,
+					label: "Example generated document",
+					sourceUpdatedAt: OLD_SOURCE,
+				},
+			];
+			const ids = await produce(projectId, [
+				staleFlag(
+					generatedOnly,
+					"Run in three regions by next year",
+					generated,
+				),
+				staleFlag(confirmed, "Serve three regions", generated),
+				staleFlag(
+					supported,
+					"Release every two weeks",
+					contextEvidence(document.id),
+				),
+				staleFlag(toBe, "Reach 200 teams", generated),
+				staleFlag(unclassified, "Keep costs under budget", generated),
+				staleFlag(sameText, "Ship to all of Europe", generated),
+				staleFlag(editedText, "Offer a public REST API", generated),
+			]);
+
+			const result = ok(
+				await decide(projectId, [
+					{ recommendationId: ids[0] as string, decision: "ACCEPT" },
+					{
+						recommendationId: ids[1] as string,
+						decision: "ACCEPT",
+						confirmAsCurrent: true,
+					},
+					{ recommendationId: ids[2] as string, decision: "ACCEPT" },
+					// Confirmation never decides a target that is not As Is.
+					{
+						recommendationId: ids[3] as string,
+						decision: "ACCEPT",
+						confirmAsCurrent: true,
+					},
+					{ recommendationId: ids[4] as string, decision: "ACCEPT" },
+					// The same text in another case changes nothing to re-check.
+					{
+						recommendationId: ids[5] as string,
+						decision: "ACCEPT",
+						editedValue: { field: "text", value: "ship to the EU" },
+					},
+					// An edited new text is re-checked like a suggestion.
+					{
+						recommendationId: ids[6] as string,
+						decision: "ACCEPT",
+						editedValue: {
+							field: "text",
+							value: "Offer a partner API",
+						},
+					},
+				]),
+			);
+
+			expect(result.results).toEqual([
+				{
+					recommendationId: ids[0],
+					outcome: "APPLIED",
+					section: "goals",
+					itemId: generatedOnly.id,
+					classification: "TO_BE",
+					confirmedAsCurrent: false,
+					edited: false,
+				},
+				{
+					recommendationId: ids[1],
+					outcome: "APPLIED",
+					section: "goals",
+					itemId: confirmed.id,
+					classification: "AS_IS",
+					confirmedAsCurrent: true,
+					edited: false,
+				},
+				{
+					recommendationId: ids[2],
+					outcome: "APPLIED",
+					section: "goals",
+					itemId: supported.id,
+					classification: "AS_IS",
+					confirmedAsCurrent: false,
+					edited: false,
+				},
+				{
+					recommendationId: ids[3],
+					outcome: "APPLIED",
+					section: "goals",
+					itemId: toBe.id,
+					classification: "TO_BE",
+					confirmedAsCurrent: false,
+					edited: false,
+				},
+				{
+					recommendationId: ids[4],
+					outcome: "APPLIED",
+					section: "goals",
+					itemId: unclassified.id,
+					classification: "NONE",
+					confirmedAsCurrent: false,
+					edited: false,
+				},
+				{
+					recommendationId: ids[5],
+					outcome: "APPLIED",
+					section: "goals",
+					itemId: sameText.id,
+					classification: "AS_IS",
+					confirmedAsCurrent: false,
+					edited: true,
+				},
+				{
+					recommendationId: ids[6],
+					outcome: "APPLIED",
+					section: "goals",
+					itemId: editedText.id,
+					classification: "TO_BE",
+					confirmedAsCurrent: false,
+					edited: true,
+				},
+			]);
+			expect(
+				(await itemsOf(projectId, "goals")).map((item) => [
+					item.id,
+					item.label,
+					item.classification,
+					item.revision,
+				]),
+			).toEqual([
+				[
+					generatedOnly.id,
+					"Run in three regions by next year",
+					"TO_BE",
+					generatedOnly.revision + 1,
+				],
+				[
+					confirmed.id,
+					"Serve three regions",
+					"AS_IS",
+					confirmed.revision + 1,
+				],
+				[
+					supported.id,
+					"Release every two weeks",
+					"AS_IS",
+					supported.revision + 1,
+				],
+				[toBe.id, "Reach 200 teams", "TO_BE", toBe.revision + 1],
+				[
+					unclassified.id,
+					"Keep costs under budget",
+					"NONE",
+					unclassified.revision + 1,
+				],
+				[sameText.id, "ship to the EU", "AS_IS", sameText.revision + 1],
+				[
+					editedText.id,
+					"Offer a partner API",
+					"TO_BE",
+					editedText.revision + 1,
+				],
+			]);
+			for (const recommendationId of ids) {
+				expect(await recommendationOf(recommendationId)).toMatchObject({
+					status: "DECIDED",
+					decision: "ACCEPT",
+				});
+			}
+			expect(result.columnsWritten).toEqual(["goals"]);
+		});
+
+		it("a text flag accepted on an As Is Tech Stack entry keeps As Is only on live code evidence; a document alone lands To Be (Fizzy #2188)", async () => {
+			const projectId = await makeProject({ techStack: [] });
+			const document = await db.projectContext.create({
+				data: {
+					projectId,
+					type: "DOCUMENT",
+					content: "Example notes.",
+				},
+			});
+			const analysis = await db.atlasAnalysis.create({
+				data: {
+					projectId,
+					userId: OWNER,
+					provider: "GITHUB",
+					repositoryUrl: "https://example.com/example/repo",
+				},
+			});
+			for (const label of ["Kafka", "Go"]) {
+				expect(
+					(
+						await addOverviewItem({
+							projectId,
+							section: "techStack",
+							label,
+							classification: "AS_IS",
+						})
+					).status,
+				).toBe("ok");
+			}
+			const kafka = await itemFor(projectId, "techStack", "Kafka");
+			const go = await itemFor(projectId, "techStack", "Go");
+			const [documentOnly, code] = await produce(projectId, [
+				staleFlag(kafka, "Kafka 4", contextEvidence(document.id)),
+				staleFlag(go, "Go 1.24", [
+					{
+						kind: "CODE_MANIFEST",
+						sourceId: analysis.id,
+						label: "Example manifest",
+						sourceUpdatedAt: OLD_SOURCE,
+					},
+				]),
+			]);
+
+			const result = ok(
+				await decide(projectId, [
+					{
+						recommendationId: documentOnly as string,
+						decision: "ACCEPT",
+					},
+					{ recommendationId: code as string, decision: "ACCEPT" },
+				]),
+			);
+
+			expect(result.results).toMatchObject([
+				{
+					outcome: "APPLIED",
+					itemId: kafka.id,
+					classification: "TO_BE",
+					confirmedAsCurrent: false,
+				},
+				{
+					outcome: "APPLIED",
+					itemId: go.id,
+					classification: "AS_IS",
+					confirmedAsCurrent: false,
+				},
+			]);
+			expect(
+				(await itemsOf(projectId, "techStack")).map((item) => [
+					item.label,
+					item.classification,
+					item.revision,
+				]),
+			).toEqual([
+				["Kafka 4", "TO_BE", kafka.revision + 1],
+				["Go 1.24", "AS_IS", go.revision + 1],
+			]);
+			expect((await columnsOf(projectId)).techStack).toEqual([
+				"Kafka 4",
+				"Go 1.24",
+			]);
+		});
+
 		// -------------------------------------------------------------------
 		// Updates and flags on goals
 		// -------------------------------------------------------------------
@@ -1163,6 +1484,163 @@ describe.skipIf(!hasReachableDatabaseUrl())(
 			expect(
 				(await itemFor(projectId, "techStack", "Redis")).revision,
 			).toBe(redis.revision);
+		});
+
+		it("refuses to apply or remove a recommendation citing evidence the decider may not open, and lets them reject it or keep the flag (Fizzy #2188)", async () => {
+			const projectId = await makeProject({
+				techStack: ["React", "Postgres"],
+			});
+			const react = await itemFor(projectId, "techStack", "React");
+			const postgres = await itemFor(projectId, "techStack", "Postgres");
+			const hidden = contextEvidence("ctx-hidden");
+			const [addHidden, flagHidden, flagKept, rejectHidden] =
+				await produce(projectId, [
+					addition("techStack", "Redis", { evidence: hidden }),
+					staleFlag(postgres, "Postgres 17", hidden),
+					staleFlag(react, undefined, hidden),
+					addition("techStack", "Kafka", { evidence: hidden }),
+				]);
+			const asked: string[][] = [];
+
+			const result = ok(
+				await decide(
+					projectId,
+					[
+						{
+							recommendationId: addHidden as string,
+							decision: "ACCEPT",
+						},
+						{
+							recommendationId: flagHidden as string,
+							decision: "REMOVE",
+						},
+						{
+							recommendationId: flagKept as string,
+							decision: "KEEP",
+						},
+						{
+							recommendationId: rejectHidden as string,
+							decision: "REJECT",
+						},
+					],
+					{
+						citesWithheldEvidence: async (_tx, lists) => {
+							asked.push(
+								...lists.map((list) =>
+									list.map((ref) => ref.sourceId),
+								),
+							);
+							return lists.map((list) =>
+								list.some(
+									(ref) => ref.sourceId === "ctx-hidden",
+								),
+							);
+						},
+					},
+				),
+			);
+
+			expect(result.results).toEqual([
+				{
+					recommendationId: addHidden,
+					outcome: "INVALID",
+					reason: "evidence_restricted",
+				},
+				{
+					recommendationId: flagHidden,
+					outcome: "INVALID",
+					reason: "evidence_restricted",
+				},
+				{
+					recommendationId: flagKept,
+					outcome: "KEPT",
+					section: "techStack",
+				},
+				{
+					recommendationId: rejectHidden,
+					outcome: "REJECTED",
+					section: "techStack",
+				},
+			]);
+			// Asked once, about the stored evidence of each pending row.
+			expect(asked).toHaveLength(4);
+			expect(asked.every((ids) => ids.includes("ctx-hidden"))).toBe(true);
+			// Nothing applied or removed: the column and the items stand.
+			expect((await columnsOf(projectId)).techStack).toEqual([
+				"React",
+				"Postgres",
+			]);
+			expect(await recommendationOf(addHidden as string)).toMatchObject({
+				status: "PENDING",
+			});
+			expect(await recommendationOf(flagHidden as string)).toMatchObject({
+				status: "PENDING",
+			});
+			expect(result.columnsWritten).toEqual([]);
+		});
+
+		it("asks the withholding rule under the project lock, through the locked transaction (Fizzy #2188)", async () => {
+			const projectId = await makeProject({ techStack: ["React"] });
+			const [addRedis] = await produce(projectId, [
+				addition("techStack", "Redis", {
+					evidence: contextEvidence("ctx-hidden"),
+				}),
+			]);
+			const request = [
+				{
+					recommendationId: addRedis as string,
+					decision: "ACCEPT" as const,
+				},
+			];
+			let competing: unknown;
+
+			const result = ok(
+				await decide(projectId, request, {
+					citesWithheldEvidence: async (tx, lists) => {
+						// Another decide waits on the lock this call holds.
+						competing = await decideOverviewRecommendations(
+							{
+								projectId,
+								decidedById: REVIEWER,
+								decisions: request,
+								citesWithheldEvidence: async (_tx, inner) =>
+									inner.map(() => false),
+								briefMaxLength: BRIEF_MAX,
+							},
+							{ lockTimeoutMs: 200 },
+						);
+						// Parallel reads through the locked transaction, as the
+						// API's resolver does, see the row as it is now.
+						const [rows] = await Promise.all([
+							tx.projectOverviewRecommendation.findMany({
+								where: { id: addRedis as string },
+								select: { evidence: true },
+							}),
+							tx.project.findFirst({
+								where: { id: projectId },
+								select: { id: true },
+							}),
+						]);
+						expect(rows).toHaveLength(1);
+						return lists.map((evidence) =>
+							evidence.some(
+								(reference) =>
+									reference.sourceId === "ctx-hidden",
+							),
+						);
+					},
+				}),
+			);
+
+			expect(competing).toEqual({ status: "busy" });
+			expect(result.results).toEqual([
+				{
+					recommendationId: addRedis,
+					outcome: "INVALID",
+					reason: "evidence_restricted",
+				},
+			]);
+			expect((await columnsOf(projectId)).techStack).toEqual(["React"]);
 		});
 
 		it("accepting a To Be addition writes the item with its provenance and the legacy column (Fizzy #2188)", async () => {
@@ -1624,6 +2102,8 @@ describe.skipIf(!hasReachableDatabaseUrl())(
 						projectId,
 						decidedById: REVIEWER,
 						decisions: request,
+						citesWithheldEvidence: async (_tx, lists) =>
+							lists.map(() => false),
 						briefMaxLength: BRIEF_MAX,
 					},
 					{ lockTimeoutMs: 200 },

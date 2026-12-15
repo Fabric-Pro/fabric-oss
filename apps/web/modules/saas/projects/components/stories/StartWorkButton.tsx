@@ -66,7 +66,7 @@ type Props = {
 	implementationDefaultProvider?: ExecutionProvider | null;
 	className?: string;
 	size?: "default" | "sm" | "lg" | "icon";
-	onImplementationStarted?: () => void;
+	onImplementationStarted?: (runId?: string) => void;
 };
 
 export function StartWorkButton({

@@ -459,7 +459,11 @@ const REDACTED_BODY_FIELDS: ReadonlyMap<string, readonly string[]> = new Map([
 	["projects.epics.update", ["description"]],
 	["projects.features.create", ["description"]],
 	["projects.features.update", ["description"]],
-	["projects.stories.tasks.create", ["description"]],
+	// A failed follow-up can carry a private finding and a path-derived title.
+	[
+		"projects.stories.tasks.create",
+		["description", "title", "reviewFinding"],
+	],
 	["projects.stories.tasks.update", ["description"]],
 	// Test cases: the description, each step's action and expected result,
 	// and the generated Playwright script.

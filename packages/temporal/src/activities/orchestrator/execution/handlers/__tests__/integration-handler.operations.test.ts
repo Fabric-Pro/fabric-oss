@@ -57,6 +57,132 @@ beforeEach(() => {
 	vi.stubGlobal("fetch", h.fetch);
 });
 
+describe("Microsoft Graph paths", () => {
+	function executeGraph(
+		operation: string,
+		args: Record<string, string>,
+		responses: string[][] = [],
+	) {
+		h.credentials.mockResolvedValue({
+			MICROSOFT_ACCESS_TOKEN: "example-token",
+		});
+		h.fetch.mockResolvedValue(Response.json({ value: [] }));
+		for (const ids of responses) {
+			h.fetch.mockResolvedValueOnce(
+				Response.json({ value: ids.map((id) => ({ id })) }),
+			);
+		}
+		return new IntegrationHandler().execute(
+			buildContext(
+				buildInput("MICROSOFT_GRAPH", {
+					inputs: { operation, ...args },
+				}),
+			),
+		);
+	}
+
+	it.each([
+		[
+			"get_file_content",
+			{ fileId: "../../x" },
+			"/drive/items/..%2F..%2Fx/content",
+		],
+		[
+			"get_emails",
+			{ folder: "../../x" },
+			"/mailFolders/..%2F..%2Fx/messages",
+		],
+		["get_emails", {}, "/mailFolders/inbox/messages"],
+		[
+			"get_file_content",
+			{ filePath: "Team docs/ notes.txt" },
+			"/drive/root:Team%20docs/%20notes.txt:/content",
+		],
+		[
+			"get_file_content",
+			{ filePath: "/Team docs/a#b? 50%.txt" },
+			"/drive/root:/Team%20docs/a%23b%3F%2050%25.txt:/content",
+		],
+	] as const)("addresses %s with %j", async (operation, args, path) => {
+		const result = await executeGraph(operation, args);
+		expect(result.handled).toBe(true);
+		expect(h.fetch.mock.calls[0][0].split("?")[0]).toBe(
+			`https://graph.microsoft.com/v1.0/me${path}`,
+		);
+	});
+
+	it.each([
+		[
+			"get_transcript",
+			{ meetingId: "../../x" },
+			[],
+			0,
+			"/onlineMeetings/..%2F..%2Fx/transcripts",
+		],
+		[
+			"get_transcript",
+			{ meetingId: "../../x", transcriptId: "transcript" },
+			[],
+			0,
+			"/onlineMeetings/..%2F..%2Fx/transcripts/transcript/content?$format=text/vtt",
+		],
+		[
+			"get_transcript",
+			{ meetingId: "meeting", transcriptId: "../../x" },
+			[],
+			0,
+			"/onlineMeetings/meeting/transcripts/..%2F..%2Fx/content?$format=text/vtt",
+		],
+		[
+			"get_transcript_by_url",
+			{ joinUrl: "https://example.com" },
+			[["../../x"], []],
+			1,
+			"/onlineMeetings/..%2F..%2Fx/transcripts",
+		],
+		[
+			"get_transcript_by_url",
+			{ joinUrl: "https://example.com" },
+			[["../../x"], ["transcript"]],
+			2,
+			"/onlineMeetings/..%2F..%2Fx/transcripts/transcript/content?$format=text/plain",
+		],
+		[
+			"get_transcript_by_url",
+			{ joinUrl: "https://example.com" },
+			[["meeting"], ["../../x"]],
+			2,
+			"/onlineMeetings/meeting/transcripts/..%2F..%2Fx/content?$format=text/plain",
+		],
+	] as const)(
+		"encodes transcript URL for %s with %j and %j",
+		async (operation, args, responses, callIndex, path) => {
+			await executeGraph(
+				operation,
+				args,
+				responses.map((ids) => [...ids]),
+			);
+			expect(h.fetch.mock.calls[callIndex]?.[0]).toBe(
+				`https://graph.microsoft.com/beta/me${path}`,
+			);
+		},
+	);
+
+	it.each([
+		"../x",
+		"../../x",
+		"/docs/../x",
+		"/docs/./x",
+		"/docs//x",
+		"/docs/   /x",
+		"/docs/",
+	])("rejects filePath %j before fetch", async (filePath) => {
+		const result = await executeGraph("get_file_content", { filePath });
+		expect(result.error).toContain("Invalid Microsoft Graph ID");
+		expect(h.fetch).not.toHaveBeenCalled();
+	});
+});
+
 describe("legacy operation allowlist", () => {
 	it.each([
 		"SLACK",

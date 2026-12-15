@@ -54,11 +54,14 @@ vi.mock("@saas/organizations/hooks/use-organization-context", () => ({
 	}),
 }));
 
+const listMachines = vi.hoisted(() =>
+	vi.fn().mockResolvedValue({ enabled: false, servers: [] }),
+);
 vi.mock("@shared/lib/orpc-client", () => ({
 	orpcClient: {
 		codingRuns: {
 			remoteServers: {
-				list: async () => ({ enabled: false, servers: [] }),
+				list: listMachines,
 			},
 		},
 	},
@@ -125,6 +128,10 @@ describe("ProjectOverview — Document Pipeline", () => {
 	it("shows an empty state when the project has no documents", () => {
 		renderOverview([]);
 		expect(screen.getByText("No documents yet")).toBeInTheDocument();
+		expect(
+			screen.getByText("Documents ready").nextElementSibling,
+		).toHaveTextContent(/^0$/);
+		expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
 		expect(
 			screen.queryByRole("button", { name: /view more/i }),
 		).not.toBeInTheDocument();
@@ -403,4 +410,20 @@ describe("ProjectOverview — stateful Overview flag (Fizzy #2188)", () => {
 		).not.toBeInTheDocument();
 		sessionStorage.clear();
 	});
+});
+
+it("shows the saved machine on a new browser", async () => {
+	listMachines.mockResolvedValueOnce({
+		enabled: true,
+		preferredServerId: "runner",
+		servers: [{ id: "runner", name: "Office laptop", scope: "PRIVATE" }],
+	});
+	render(
+		<ProjectOverview
+			project={makeProject([])}
+			projectId="p1"
+			organizationId="example-org"
+		/>,
+	);
+	expect(await screen.findByText("Office laptop · Personal")).toBeVisible();
 });

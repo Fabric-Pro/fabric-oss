@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
 	fetchFileContent: vi.fn(),
 	getGitHubToken: vi.fn(),
 	dispatchLifecycleEvent: vi.fn(),
+	markPlanned: vi.fn(),
 }));
 
 vi.mock("@repo/database", () => ({
@@ -27,6 +28,7 @@ vi.mock("@repo/database", () => ({
 	updateCodingRunStatus: mocks.updateCodingRunStatus,
 	addCodingRunEvent: mocks.addCodingRunEvent,
 	applySpikeFindings: mocks.applySpikeFindingsQuery,
+	markPlannedOverviewFieldsForPrompt: mocks.markPlanned,
 }));
 
 vi.mock("@repo/integrations/github", () => ({
@@ -38,6 +40,7 @@ vi.mock("../src/lib/lifecycle-dispatcher", () => ({
 	dispatchLifecycleEvent: mocks.dispatchLifecycleEvent,
 }));
 
+import { OVERVIEW_PLANNED_MARKER } from "@repo/database/src/project-overview-prompt-marking";
 import {
 	applySpikeFindings,
 	buildSpikePrompt,
@@ -66,6 +69,8 @@ function githubError(status: number) {
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	// Flag off (Fizzy #2188): the fields come back untouched.
+	mocks.markPlanned.mockImplementation(async (fields: unknown) => fields);
 	mocks.db.codingRun.findUnique.mockResolvedValue(runRow);
 	mocks.db.codingRun.update.mockResolvedValue({});
 	mocks.db.organization.findUnique.mockResolvedValue({ slug: "acme" });
@@ -177,6 +182,64 @@ describe("buildSpikePrompt", () => {
 					project: { organizationId: null, userId: "user-1" },
 				}),
 			}),
+		);
+	});
+
+	it("keeps today's tech stack line with planned marking off (Fizzy #2188)", async () => {
+		const prompt = await buildSpikePrompt({
+			storyId: "story-1",
+			projectId: "proj-1",
+			userId: "user-1",
+			organizationId: "org-1",
+			codingRunId: "run-1",
+			spikeQuestion: "Q?",
+		});
+		expect(prompt).toContain(
+			"Description: Customer portal\nTech stack: Next.js, Postgres\nVision purpose:",
+		);
+	});
+
+	it("marks only the accepted To Be tech, with the project row's organization (Fizzy #2188)", async () => {
+		mocks.db.userStory.findFirst.mockResolvedValue({
+			identifier: "F-012",
+			title: "Streaming export",
+			project: {
+				name: "Acme Portal",
+				description: null,
+				techStack: ["React", "Kubernetes"],
+				visionPurpose: null,
+				visionCoreActions: [],
+				visionCycle: null,
+				repositoryUrl: null,
+				defaultBranch: "main",
+				organizationId: "row-org",
+			},
+		});
+		mocks.markPlanned.mockImplementation(
+			async (fields: { techStack: string[] }) => ({
+				...fields,
+				techStack: fields.techStack.map((tech) =>
+					tech === "Kubernetes"
+						? `${tech} ${OVERVIEW_PLANNED_MARKER}`
+						: tech,
+				),
+			}),
+		);
+		const prompt = await buildSpikePrompt({
+			storyId: "story-1",
+			projectId: "proj-1",
+			userId: "user-1",
+			organizationId: "input-org",
+			codingRunId: "run-1",
+			spikeQuestion: "Q?",
+		});
+		expect(prompt).toContain(
+			`Tech stack: React, Kubernetes ${OVERVIEW_PLANNED_MARKER}\n`,
+		);
+		expect(prompt.split(OVERVIEW_PLANNED_MARKER)).toHaveLength(2);
+		expect(mocks.markPlanned).toHaveBeenCalledWith(
+			expect.objectContaining({ techStack: ["React", "Kubernetes"] }),
+			{ projectId: "proj-1", organizationId: "row-org" },
 		);
 	});
 

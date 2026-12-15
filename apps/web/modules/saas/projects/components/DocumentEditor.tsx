@@ -203,6 +203,7 @@ import {
 	MermaidVisualProvider,
 	type ProposalVisualsOptions,
 } from "../lib/mermaid-visual-context";
+import { detectProvider } from "../lib/repository-provider";
 import {
 	createSignedMediaUrlRefresher,
 	type SignedMediaUrlRefresher,
@@ -2525,9 +2526,10 @@ function DocumentEditorInner({
 		((project as Record<string, unknown>)?.defaultBranch as
 			| string
 			| undefined) || undefined;
-	const repoProvider = project?.repositoryUrl?.includes("gitlab.com")
-		? "gitlab"
-		: "github";
+	const repoProvider =
+		detectProvider(project?.repositoryUrl ?? "") === "GITLAB"
+			? "gitlab"
+			: "github";
 	const hasGitHub = !!repoOwner && !!repoName && repoProvider === "github";
 	const hasGitLab = repoProvider === "gitlab" && !!repoOwner && !!repoName;
 	const gitlabProjectId = hasGitLab

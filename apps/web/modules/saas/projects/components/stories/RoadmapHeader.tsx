@@ -17,6 +17,7 @@ export function RoadmapHeader({
 	userRole,
 	synced,
 	unsynced,
+	hasPMIntegration,
 	priorityEnabled,
 	section,
 	onSectionChange,
@@ -29,6 +30,7 @@ export function RoadmapHeader({
 	userRole: string | null | undefined;
 	synced: number;
 	unsynced: number;
+	hasPMIntegration?: boolean;
 	priorityEnabled: boolean;
 	section: "items" | "priority";
 	onSectionChange: (next: "items" | "priority") => void;
@@ -37,10 +39,16 @@ export function RoadmapHeader({
 }) {
 	const t = useTranslations("projects.stories.roadmapUi");
 	return (
-		<div className="space-y-3">
-			<div className="flex flex-wrap items-center justify-between gap-4">
-				<div className="flex flex-wrap items-center gap-2">
-					<h2 className="font-display text-2xl font-semibold tracking-tight">
+		<div className="space-y-2">
+			<div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-2">
+				<div className="flex flex-wrap items-center gap-2 max-sm:gap-1">
+					<h2
+						className={
+							priorityEnabled
+								? "sr-only"
+								: "text-base font-semibold tracking-tight"
+						}
+					>
 						{t("title")}
 					</h2>
 					{priorityEnabled && (
@@ -54,21 +62,23 @@ export function RoadmapHeader({
 				</div>
 				<div
 					data-testid="roadmap-header-actions"
-					className="ml-auto flex flex-wrap items-center justify-end gap-2"
+					className="ml-auto flex flex-wrap items-center justify-end gap-1"
 				>
 					{children}
 				</div>
 			</div>
 			<div
 				data-testid="roadmap-status-row"
-				className="flex flex-wrap items-center justify-end gap-x-4 gap-y-2"
+				className="flex flex-wrap items-center justify-end gap-x-4 gap-y-2 empty:hidden"
 			>
-				<span className="mr-auto w-full text-sm text-muted-foreground md:w-auto">
-					{[
-						t("linked", { count: synced }),
-						t("unlinked", { count: unsynced }),
-					].join(" · ")}
-				</span>
+				{(hasPMIntegration || synced > 0) && (
+					<span className="mr-auto w-full text-xs text-muted-foreground md:w-auto">
+						{[
+							t("linked", { count: synced }),
+							t("unlinked", { count: unsynced }),
+						].join(" · ")}
+					</span>
+				)}
 				<PendingProposalsButton
 					projectId={projectId}
 					organizationId={organizationId}

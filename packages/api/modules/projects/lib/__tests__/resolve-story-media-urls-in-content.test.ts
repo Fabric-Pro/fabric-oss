@@ -9,6 +9,19 @@ const SIGNED = "https://cdn.example/story-media/p/s/a.png?sig=ok";
 const MAP = new Map([[KEY, SIGNED]]);
 
 describe("rewriteStoryMediaToSignedImgTags", () => {
+	it("signs a nested label and preserves unfinished images promptly", () => {
+		const suffix = "<img ".repeat(40_000) + "![".repeat(55_000);
+		const start = performance.now();
+		const output = rewriteStoryMediaToSignedImgTags(
+			`![a![b](${KEY} "title")${suffix}`,
+			MAP,
+		);
+		expect(performance.now() - start).toBeLessThan(1_000);
+		expect(output).toBe(
+			`<img src="${SIGNED}" data-s3-key="${KEY}" alt="a![b">${suffix}`,
+		);
+	});
+
 	it("converts bare markdown image to a keyed <img> with signed src + alt", () => {
 		expect(rewriteStoryMediaToSignedImgTags(`![image](${KEY})`, MAP)).toBe(
 			`<img src="${SIGNED}" data-s3-key="${KEY}" alt="image">`,

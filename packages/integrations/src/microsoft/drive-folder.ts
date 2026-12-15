@@ -12,6 +12,7 @@
 
 import { readCapped, retryAfterSeconds } from "../drive-shared";
 import { MICROSOFT_DOWNLOAD_TIMEOUT_MS } from "./config/limits";
+import { graphSegment, siteSegment } from "./graph-segment";
 import { microsoftFetch } from "./request";
 import type { GraphFetch } from "./stream-transcript";
 
@@ -484,7 +485,7 @@ interface GraphTreeItem {
 }
 
 function itemUrl(graphBaseUrl: string, driveId: string, itemId: string) {
-	return `${graphBaseUrl}/drives/${encodeURIComponent(driveId)}/items/${encodeURIComponent(itemId)}`;
+	return `${graphBaseUrl}/drives/${graphSegment(driveId)}/items/${graphSegment(itemId)}`;
 }
 
 /**
@@ -681,7 +682,7 @@ export async function getDriveItemDetails(params: {
 	let driveType = item.parentReference?.driveType ?? null;
 	if (!driveType) {
 		const drive = await graphFetch(
-			`${graphBaseUrl}/drives/${encodeURIComponent(driveId)}?$select=id,driveType`,
+			`${graphBaseUrl}/drives/${graphSegment(driveId)}?$select=id,driveType`,
 		);
 		if (drive.ok) {
 			driveType =
@@ -875,11 +876,6 @@ function toSharePointSite(site: GraphSite): SharePointSite {
 /** A refusal, not throttling: a 429 that outlasted the retries is an error. */
 function isClientError(status: number): boolean {
 	return status >= 400 && status < 500 && status !== 429;
-}
-
-/** A site id is `host,siteGuid,webGuid`; its commas stay as they are. */
-function siteSegment(siteId: string): string {
-	return encodeURIComponent(siteId).replaceAll("%2C", ",");
 }
 
 /** The first page of SharePoint sites matching a search. */

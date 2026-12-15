@@ -122,6 +122,7 @@ export interface RemoteAgentServerOption {
 	scope: string;
 	url: string;
 	ownedByCaller: boolean;
+	dormant?: boolean;
 	kind?: "SESSIONS_BRIDGE" | "FABRIC_LOOP";
 }
 
@@ -131,8 +132,10 @@ export function RemoteAgentServerPicker({
 	servers,
 	canShare,
 	hasDefaultServer = false,
+	missingSelection = false,
 	bridgeEnabled = true,
 	loopEnabled = false,
+	guidedPairing = false,
 	repo,
 	checkOnShow = false,
 	value,
@@ -143,10 +146,12 @@ export function RemoteAgentServerPicker({
 	servers: RemoteAgentServerOption[];
 	canShare: boolean;
 	hasDefaultServer?: boolean;
+	missingSelection?: boolean;
 	/** Offer to connect execution-bridge servers. */
 	bridgeEnabled?: boolean;
 	/** Offer to connect Fabric Loop servers. */
 	loopEnabled?: boolean;
+	guidedPairing?: boolean;
 	/** The repository work goes to (`owner/name`): a Loop server's readiness is read for it. */
 	repo?: string | null;
 	/** Read the chosen Loop server's readiness at once (the send dialog, open), not only on Check. */
@@ -339,53 +344,55 @@ export function RemoteAgentServerPicker({
 					</TooltipProvider>
 				</div>
 
-				<div className="inline-flex items-center rounded-md border border-border/70 bg-muted/30 p-0.5 text-xs">
-					<button
-						type="button"
-						aria-pressed={scopeFilter === "ALL"}
-						onClick={() => setScopeFilter("ALL")}
-						className={cn(
-							"rounded px-2 py-0.5 text-[11px] font-medium transition-colors",
-							scopeFilter === "ALL"
-								? "bg-background text-foreground shadow-2xs"
-								: "text-muted-foreground hover:text-foreground",
-						)}
-					>
-						All ({servers.length})
-					</button>
-					<button
-						type="button"
-						aria-pressed={scopeFilter === "PRIVATE"}
-						onClick={() => setScopeFilter("PRIVATE")}
-						className={cn(
-							"inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium transition-colors",
-							scopeFilter === "PRIVATE"
-								? "bg-background text-foreground shadow-2xs"
-								: "text-muted-foreground hover:text-foreground",
-						)}
-					>
-						<LaptopIcon className="size-3" />
-						Personal ({privateServers.length})
-					</button>
-					<button
-						type="button"
-						aria-pressed={scopeFilter === "TEAM"}
-						onClick={() => setScopeFilter("TEAM")}
-						className={cn(
-							"inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium transition-colors",
-							scopeFilter === "TEAM"
-								? "bg-background text-foreground shadow-2xs"
-								: "text-muted-foreground hover:text-foreground",
-						)}
-					>
-						<Building2Icon className="size-3" />
-						Organization ({teamServers.length})
-					</button>
-				</div>
+				{!guidedPairing && (
+					<div className="inline-flex items-center rounded-md border border-border/70 bg-muted/30 p-0.5 text-xs">
+						<button
+							type="button"
+							aria-pressed={scopeFilter === "ALL"}
+							onClick={() => setScopeFilter("ALL")}
+							className={cn(
+								"rounded px-2 py-0.5 text-[11px] font-medium transition-colors",
+								scopeFilter === "ALL"
+									? "bg-background text-foreground shadow-2xs"
+									: "text-muted-foreground hover:text-foreground",
+							)}
+						>
+							All ({servers.length})
+						</button>
+						<button
+							type="button"
+							aria-pressed={scopeFilter === "PRIVATE"}
+							onClick={() => setScopeFilter("PRIVATE")}
+							className={cn(
+								"inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium transition-colors",
+								scopeFilter === "PRIVATE"
+									? "bg-background text-foreground shadow-2xs"
+									: "text-muted-foreground hover:text-foreground",
+							)}
+						>
+							<LaptopIcon className="size-3" />
+							Personal ({privateServers.length})
+						</button>
+						<button
+							type="button"
+							aria-pressed={scopeFilter === "TEAM"}
+							onClick={() => setScopeFilter("TEAM")}
+							className={cn(
+								"inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium transition-colors",
+								scopeFilter === "TEAM"
+									? "bg-background text-foreground shadow-2xs"
+									: "text-muted-foreground hover:text-foreground",
+							)}
+						>
+							<Building2Icon className="size-3" />
+							Organization ({teamServers.length})
+						</button>
+					</div>
+				)}
 			</div>
 
 			{/* Visual quick-select server cards */}
-			{visibleServers.length > 0 && (
+			{!guidedPairing && visibleServers.length > 0 && (
 				<div className="grid auto-rows-fr gap-2 sm:grid-cols-2">
 					{visibleServers.map((server) => {
 						const isSelected = server.id === value;
@@ -414,6 +421,9 @@ export function RemoteAgentServerPicker({
 										)}
 										<span className="font-semibold text-xs leading-snug text-foreground">
 											{server.name}
+											{server.dormant
+												? " (offline for 30 days)"
+												: ""}
 										</span>
 									</div>
 									{isSelected && (
@@ -452,16 +462,25 @@ export function RemoteAgentServerPicker({
 			<select
 				id={`${id}-server`}
 				className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground shadow-2xs transition-colors focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
-				value={value}
+				value={missingSelection ? "__choose_machine__" : value}
 				onChange={(event) => onChange(event.target.value)}
 			>
-				<option value="">
+				{missingSelection && (
+					<option disabled value="__choose_machine__">
+						Choose another machine
+					</option>
+				)}
+				<option
+					value=""
+					disabled={missingSelection && !hasDefaultServer}
+				>
 					{hasDefaultServer ? "Deployment server" : t("choose")}
 				</option>
 				<optgroup label={t("mine")}>
 					{privateServers.map((server) => (
 						<option key={server.id} value={server.id}>
 							{server.name}
+							{server.dormant ? " (offline for 30 days)" : ""}
 						</option>
 					))}
 				</optgroup>
@@ -469,6 +488,7 @@ export function RemoteAgentServerPicker({
 					{teamServers.map((server) => (
 						<option key={server.id} value={server.id}>
 							{server.name}
+							{server.dormant ? " (offline for 30 days)" : ""}
 						</option>
 					))}
 				</optgroup>
@@ -578,7 +598,13 @@ export function RemoteAgentServerPicker({
 						onChange(connected);
 					}}
 					defaultOpen={!bridgeEnabled && servers.length === 0}
-					listedServers={servers}
+					key={JSON.stringify([
+						organizationId,
+						projectId,
+						repo,
+						guidedPairing,
+					])}
+					guidedRepo={guidedPairing && repo ? repo : undefined}
 				/>
 			)}
 

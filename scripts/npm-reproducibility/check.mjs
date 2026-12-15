@@ -92,8 +92,8 @@ export async function checkPackages(names, { fetchJsonResponse, rebuild }) {
 	for (const row of rows) {
 		try {
 			const encodedName = encodeURIComponent(row.name)
-				.replace("%40", "@")
-				.replace("%2F", "%2f");
+				.replaceAll("%40", "@")
+				.replaceAll("%2F", "%2f");
 			const metadata = await readRegistry(
 				fetchJsonResponse,
 				`/${encodedName}/latest`,

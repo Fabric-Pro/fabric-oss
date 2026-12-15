@@ -53,6 +53,7 @@ export const getPlanProcedure = protectedProcedure
 			plan.projectId,
 			userId,
 			Permissions.AGENT_READ,
+			{ user: context.user, session: context.session },
 		);
 		// The row's stored organization must be its project's — see
 		// `lib/plan-organization.ts`.

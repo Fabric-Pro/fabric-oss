@@ -409,6 +409,27 @@ describe("attachPendingMediaToStory", () => {
 		assertNoSecretsLogged(logger);
 	});
 
+	it("keeps a traversal ID in one segment for legacy Teams media", async () => {
+		const attachment = teamsRef("HC1");
+		attachment.ref.messageId = "../../x";
+		await attachPendingMediaToStory({
+			proposal: makeProposal([attachment]),
+			story: makeStory(),
+			source: "teams",
+			accessToken: "example-token",
+			projectId: "P1",
+			organizationId: "example-org",
+			userId: "U1",
+			logger: makeMockLogger(),
+		});
+
+		expect(
+			mocks.downloadTeamsHostedContent.mock.calls[0][2].messageUrl,
+		).toBe(
+			"https://graph.microsoft.com/v1.0/teams/T-team/channels/C123/messages/..%2F..%2Fx",
+		);
+	});
+
 	// -------------------------------------------------------------------------
 	// 3. Count cap exceeded
 	// -------------------------------------------------------------------------

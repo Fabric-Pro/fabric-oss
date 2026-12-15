@@ -163,6 +163,7 @@ export const deriveSnapshotProcedure = tenantProtectedProcedure
 				input.projectId,
 				context.user.id,
 				Permissions.INSTRUCTION_UPDATE,
+				{ user: context.user, session: context.session },
 			);
 		}
 		const organizationId = await requireHostingOrganizationId(

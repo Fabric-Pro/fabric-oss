@@ -13,6 +13,7 @@ import {
 	getProjectContextAvailability,
 	getProjectRepositoryBranch,
 	getProjectRepositoryRoles,
+	markPlannedOverviewFieldsForPrompt,
 	type ProjectRepositoryRole,
 	parseRepoUrl,
 	tenantWhere,
@@ -114,13 +115,16 @@ export async function getProjectMetadataActivity(
 	projectId: string,
 	tenant: { userId: string; organizationId?: string | null },
 ) {
-	const project = await db.project.findFirst({
+	const projectRow = await db.project.findFirst({
 		where: {
 			id: projectId,
 			...tenantWhere(tenant.userId, tenant.organizationId),
 		},
 		select: {
 			id: true,
+			// The owning organization, for marking planned Overview entries:
+			// read from the project row, never the tenant argument.
+			organizationId: true,
 			name: true,
 			description: true,
 			goals: true,
@@ -141,9 +145,21 @@ export async function getProjectMetadataActivity(
 		},
 	});
 
-	if (!project) {
+	if (!projectRow) {
 		return null;
 	}
+
+	// Accepted To Be Overview entries reach every prompt built from this
+	// result marked as planned (Fizzy #2188): the orchestrator's workflow
+	// formatting, the shared project context block and the trigger system.
+	// With the flag off the loader returns the same fields. The organization
+	// is left out of the result so the recorded activity result keeps its
+	// keys.
+	const { organizationId: owningOrganizationId, ...unmarked } = projectRow;
+	const project = await markPlannedOverviewFieldsForPrompt(unmarked, {
+		projectId,
+		organizationId: owningOrganizationId,
+	});
 
 	const [contextAvailability, dbRepoRoles, workItemCategories] =
 		await Promise.all([

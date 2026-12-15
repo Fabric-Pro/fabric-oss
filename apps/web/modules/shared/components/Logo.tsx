@@ -5,7 +5,13 @@ import Image from "next/image";
 import { useTheme } from "next-themes";
 import { useEffect, useState } from "react";
 
-export function Logo({ className }: { className?: string }) {
+export function Logo({
+	className,
+	compact = false,
+}: {
+	className?: string;
+	compact?: boolean;
+}) {
 	const { resolvedTheme } = useTheme();
 	const [mounted, setMounted] = useState(false);
 
@@ -23,7 +29,7 @@ export function Logo({ className }: { className?: string }) {
 					className,
 				)}
 			>
-				<div className="h-8 w-[102px]" />
+				<div className={compact ? "h-6 w-[98px]" : "h-8 w-[102px]"} />
 			</span>
 		);
 	}
@@ -46,9 +52,13 @@ export function Logo({ className }: { className?: string }) {
 				alt="Fabric AI"
 				width={102}
 				height={32}
-				className="h-8 w-auto"
+				className="w-auto"
 				loading="eager"
-				style={{ height: 32, width: "auto", flexShrink: 0 }}
+				style={{
+					height: compact ? 24 : 32,
+					width: "auto",
+					flexShrink: 0,
+				}}
 			/>
 		</span>
 	);

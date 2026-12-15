@@ -289,3 +289,41 @@ Utility:   cn() from @ui/lib
 ---
 
 **If unsure at any point**: Stop and ask for clarification instead of assuming.
+
+## 10. Machine settings and delivery review
+
+A product owner should be able to identify the result, the evidence and who acts next without reading a command. Keep review actions adjacent to the revision they affect. Show the machine name, visibility and verified readiness together. Separate project setup, machine health, run delivery and human review. Keep technical evidence available behind keyboard-accessible disclosures. Describe a saved snapshot explicitly whenever live verification is unavailable.
+
+An approved check can report one business example. Include the marker `FABRIC_OUTCOME_V1 ` in the command and print only that marker and a JSON object after the assertions pass. For example, a check can emit the following line.
+
+```text
+FABRIC_OUTCOME_V1 {"caption":"12 units requested","first":8,"firstLabel":"available","second":4,"secondLabel":"short","description":"Four units need sourcing."}
+```
+
+The entire line must be shorter than 500 characters. Use nonnegative integer quantities and short plain-language labels. This display never approves work. Incomplete or ambiguous examples fall back to criterion counts.
+
+Run `pnpm exec playwright install chromium` and `node scripts/check-workbench.mjs` from `apps/web`. Review the screenshots in `test-results/workbench` side by side with the design at matching sizes. The check uses the real components, global styles and synthetic transport responses. It checks visibility, scrolling and clipping at 390, 768, 1024, 1280 and 1440 pixels in both themes. Compare the actual signed-in project too. Check first visit, empty and failed states, revoked access, keyboard navigation, mobile back navigation and a newer PR revision. Record the environment and fixture boundary in the PR.
+
+### Choosing a machine across devices
+
+Machines & execution saves one choice for the signed-in person in this project. The choice does not change another member’s routing or grant access. A newly opened confirmation uses the account setting first. An existing browser choice is used only until the person explicitly saves or clears a choice. Changing a default in another browser never redirects a confirmation that is already open. When access is lost, ask the person to choose again. Opening a server’s web interface in the desktop tools has no effect on future assignments.
+
+The portal reads this personal preference through the authorized remote server list and updates it through the signed-in `codingRuns.remoteServers.savePreference` operation. Clearing sends a null server ID. A returned empty string rules out a legacy browser fallback. The public SDK, CLI and MCP do not currently expose this personal setting. Do not offer an automation action for changing a person’s default. Execution clients should select the intended server explicitly.
+
+For a release rehearsal, open Settings in a clean browser, choose a machine, then verify its name in Overview and Start in a second browser. Leave the confirmation open while changing the default in the first browser. Verify that the destination does not change. Clear the selection and reload both browsers. Confirm that a legacy saved ID cannot come back. Finally, check a removed machine and an offline relay with a deployment server available. The person must explicitly choose the alternative.
+
+### Acting on a run from the inbox
+
+Needs you opens the existing workspace agent inbox with the attention filter. Use the project, work item and run identifiers together when opening a Loop result. The view shows up to 100 recent items per filter. A completed run with an unmerged pull request can appear in both Needs you and Completed. GitHub verification happens in the workbench. Keep a saved snapshot distinct from live evidence.
+
+Press `/` in a delivered run and choose **Request revision**. Review the feedback and confirm **Request new plan**. This starts a separate implementation from the current requirements on the same machine. It references the previous PR and reviewed commit and requires plan approval. It does not reopen the old session or carry forward private project excerpts. Keep the feedback draft available while switching between evidence tabs. The request must stay disabled if the reviewed commit cannot be verified.
+
+These views use the signed-in portal operations `agents.inbox.list` and `codingRuns.start`. The public SDK, CLI and MCP do not expose the workspace attention filter or revision requests. Automated clients should not simulate a portal approval.
+
+### Project workspace
+
+Use the same project trail on Roadmap and Settings. Keep the project name editable, show the required setup count beside the actions, and open the full checklist in place. Keep newly detected setup regressions visible. The run view still owns its own trail.
+
+Use 13px navigation, 12px metadata and 16px project headings at the default root size. Scale them in rem. Keep one primary action per toolbar. Search, results, sorting, view and applied filters remain accessible while filter choices are closed. Lists narrower than 43rem stack their fields and wrap titles. Preserve the same DOM controls and keyboard actions in both layouts.
+
+In the sidebar layout the agent trigger belongs in navigation. Check the expanded and collapsed sidebar at 1256 by 568, plus a 390px phone. Confirm that launching the agent, opening Appearance, expanding setup and clearing a filter work in the signed-in shell.

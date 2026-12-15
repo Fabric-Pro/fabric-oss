@@ -20,7 +20,15 @@
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+	closeSync,
+	constants,
+	fstatSync,
+	mkdirSync,
+	openSync,
+	readFileSync,
+	writeFileSync,
+} from "node:fs";
 import { basename, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
@@ -407,19 +415,39 @@ export function buildIndex({
 	let fileCount = 0;
 	for (const path of tracked) {
 		const absolute = join(source, path);
-		const stat = lstatSync(absolute, { throwIfNoEntry: false });
-		if (!stat?.isFile()) {
-			continue; // deleted in the work tree, a symlink or a submodule
+		let fd;
+		try {
+			// A tracked path replaced with a FIFO must not block before fstat.
+			fd = openSync(
+				absolute,
+				constants.O_RDONLY |
+					constants.O_NOFOLLOW |
+					constants.O_NONBLOCK,
+			);
+		} catch (error) {
+			if (error.code === "ENOENT" || error.code === "ELOOP") {
+				continue; // deleted in the work tree or a symlink
+			}
+			throw error;
 		}
-		if (secretPaths.has(path)) {
-			excluded.secret++;
-			continue;
+		let bytes;
+		try {
+			const stat = fstatSync(fd);
+			if (!stat.isFile()) {
+				continue;
+			}
+			if (secretPaths.has(path)) {
+				excluded.secret++;
+				continue;
+			}
+			if (stat.size > SELECTION.maxBytes) {
+				excluded.oversize++;
+				continue;
+			}
+			bytes = readFileSync(fd);
+		} finally {
+			closeSync(fd);
 		}
-		if (stat.size > SELECTION.maxBytes) {
-			excluded.oversize++;
-			continue;
-		}
-		const bytes = readFileSync(absolute);
 		if (bytes.includes(0)) {
 			continue; // binary
 		}

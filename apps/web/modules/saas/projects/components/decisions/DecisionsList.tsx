@@ -1,6 +1,10 @@
 "use client";
 
 import { PageTourButton } from "@saas/get-started/components/PageTourButton";
+import {
+	LinkStoryPicker,
+	type PickedWorkItem,
+} from "@saas/meeting-digest/components/LinkStoryPicker";
 import { useOrganizationContext } from "@saas/organizations/hooks/use-organization-context";
 import { Pagination } from "@saas/shared/components/Pagination";
 import { orpc } from "@shared/lib/orpc-query-utils";
@@ -391,10 +395,6 @@ export function DecisionsList({
 			input: { projectId, organizationId },
 		}),
 	);
-	const candidates = (candidatesQuery.data?.candidates ?? []).filter(
-		(c) => !(c.alreadyConverted || c.dismissed),
-	);
-
 	const supersedeOptions = useMemo(
 		() =>
 			items.map((i) => ({
@@ -461,7 +461,10 @@ export function DecisionsList({
 					setDetailId(data.decision.id);
 					setDetailOpen(true);
 				},
-				onError: (e) => toast.error(`Failed to create: ${e.message}`),
+				onError: (e) => {
+					toast.error(e.message);
+					void candidatesQuery.refetch();
+				},
 			},
 		),
 	);
@@ -473,7 +476,10 @@ export function DecisionsList({
 					toast.success("Suggestion dismissed");
 					candidatesQuery.refetch();
 				},
-				onError: (e) => toast.error(`Failed to dismiss: ${e.message}`),
+				onError: (e) => {
+					toast.error(e.message);
+					void candidatesQuery.refetch();
+				},
 			},
 		),
 	);
@@ -622,7 +628,9 @@ export function DecisionsList({
 
 			{/* Meeting-extracted candidates (compact, collapsible) */}
 			<MeetingCandidatesStrip
-				candidates={candidates}
+				candidates={candidatesQuery.data?.candidates ?? []}
+				isError={candidatesQuery.isError}
+				isSuccess={candidatesQuery.isSuccess}
 				canEdit={canEdit}
 				projectId={projectId}
 				organizationId={organizationId}
@@ -633,6 +641,8 @@ export function DecisionsList({
 						organizationId,
 						transcriptId: c.transcriptId,
 						decisionIndex: c.decisionIndex,
+						sourceRevision: c.sourceRevision,
+						storyId: c.storyId,
 					})
 				}
 				dismissing={dismissMutation.isPending}
@@ -642,6 +652,7 @@ export function DecisionsList({
 						organizationId,
 						transcriptId: c.transcriptId,
 						decisionIndex: c.decisionIndex,
+						sourceRevision: c.sourceRevision,
 					})
 				}
 				onOpenDecision={(id) => {
@@ -1110,6 +1121,10 @@ function StatusTabs({
 // ---------------------------------------------------------------------------
 
 type Candidate = {
+	alreadyConverted?: boolean;
+	dismissed?: boolean;
+	sourceRevision?: string;
+	storyId?: string;
 	transcriptId: string;
 	decisionIndex: number;
 	text: string;
@@ -1145,6 +1160,8 @@ function MeetingCandidatePreviewDialog({
 	onDismiss: (c: Candidate) => void;
 	onOpenDecision: (id: string) => void;
 }) {
+	const [pickerOpen, setPickerOpen] = useState(false);
+	const [target, setTarget] = useState<PickedWorkItem | null>(null);
 	const matched = candidate?.matchedDecision;
 	const isUpdate = Boolean(matched);
 
@@ -1179,7 +1196,7 @@ function MeetingCandidatePreviewDialog({
 				}
 			}}
 		>
-			<DialogContent className="max-w-2xl">
+			<DialogContent className="max-h-[90dvh] max-w-2xl overflow-y-auto [overflow-wrap:anywhere]">
 				<DialogHeader>
 					<div className="flex items-center gap-2">
 						<span
@@ -1205,7 +1222,7 @@ function MeetingCandidatePreviewDialog({
 						Detected in {meetingSource}.{" "}
 						{isUpdate
 							? `Nothing changes until you open ${matched?.identifier} and apply it.`
-							: "Nothing is created until you accept."}
+							: "Create a draft now and review it before acceptance."}
 					</DialogDescription>
 				</DialogHeader>
 
@@ -1254,6 +1271,53 @@ function MeetingCandidatePreviewDialog({
 					</div>
 				)}
 
+				{!isUpdate && candidate?.sourceRevision && (
+					<div className="space-y-2">
+						<div className="flex items-center gap-2">
+							{target ? (
+								<>
+									<span className="min-w-0 flex-1 break-words text-sm">
+										<strong>{target.identifier}</strong>{" "}
+										{target.title}
+									</span>
+									<Button
+										type="button"
+										variant="outline"
+										size="sm"
+										onClick={() => setTarget(null)}
+									>
+										Remove link
+									</Button>
+								</>
+							) : (
+								<Button
+									type="button"
+									variant="outline"
+									size="sm"
+									onClick={() => setPickerOpen(true)}
+								>
+									Link a feature or bug
+								</Button>
+							)}
+						</div>
+						<p className="text-xs text-muted-foreground">
+							{target
+								? "Choose an owner in the draft. After acceptance you can select this decision for delegation. No run starts here."
+								: "Optional. Link a work item to make the decision available there once accepted."}
+						</p>
+						{pickerOpen && (
+							<LinkStoryPicker
+								open
+								onOpenChange={setPickerOpen}
+								projectId={projectId}
+								organizationId={organizationId ?? null}
+								actionItemText={candidate.text}
+								excludeStoryIds={[]}
+								onPickStory={setTarget}
+							/>
+						)}
+					</div>
+				)}
 				<DialogFooter className="gap-2 sm:items-center sm:justify-between">
 					<Button
 						variant="ghost"
@@ -1286,11 +1350,20 @@ function MeetingCandidatePreviewDialog({
 								disabled={creating}
 								onClick={() => {
 									if (candidate) {
-										onCreate(candidate);
+										onCreate(
+											target
+												? {
+														...candidate,
+														storyId: target.id,
+													}
+												: candidate,
+										);
 									}
 								}}
 							>
-								Create decision
+								{target
+									? "Create linked draft"
+									: "Create draft"}
 							</Button>
 						)}
 					</div>
@@ -1300,17 +1373,8 @@ function MeetingCandidatePreviewDialog({
 	);
 }
 
-export function MeetingCandidatesStrip({
-	candidates,
-	canEdit,
-	projectId,
-	organizationId,
-	creating,
-	dismissing,
-	onCreate,
-	onDismiss,
-	onOpenDecision,
-}: {
+type MeetingStripProps = {
+	initiallyOpen?: boolean;
 	candidates: Candidate[];
 	canEdit: boolean;
 	projectId: string;
@@ -1320,8 +1384,63 @@ export function MeetingCandidatesStrip({
 	onCreate: (c: Candidate) => void;
 	onDismiss: (c: Candidate) => void;
 	onOpenDecision: (id: string) => void;
-}) {
-	const [open, setOpen] = useState(false);
+};
+export function MeetingCandidatesStrip({
+	isError,
+	isSuccess,
+	candidates: all,
+	...props
+}: MeetingStripProps & { isError?: boolean; isSuccess?: boolean }) {
+	const [decisionMeeting, setDecisionMeeting] =
+		useQueryState("decisionMeeting");
+	const candidates = all.filter(
+		(c) =>
+			!(c.alreadyConverted || c.dismissed) &&
+			(!decisionMeeting || c.transcriptId === decisionMeeting),
+	);
+	return (
+		<>
+			{decisionMeeting && (
+				<div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+					<span>
+						{isError
+							? "Could not load meeting suggestions."
+							: isSuccess && !candidates.length
+								? "No pending suggestions for this meeting."
+								: "Suggestions from the selected meeting"}
+					</span>
+					<Button
+						variant="outline"
+						size="sm"
+						onClick={() => void setDecisionMeeting(null)}
+					>
+						Show all meetings
+					</Button>
+				</div>
+			)}
+			<PendingMeetingCandidates
+				key={decisionMeeting ?? "all"}
+				{...props}
+				initiallyOpen={props.initiallyOpen || !!decisionMeeting}
+				candidates={candidates}
+			/>
+		</>
+	);
+}
+
+function PendingMeetingCandidates({
+	initiallyOpen = false,
+	candidates,
+	canEdit,
+	projectId,
+	organizationId,
+	creating,
+	dismissing,
+	onCreate,
+	onDismiss,
+	onOpenDecision,
+}: MeetingStripProps) {
+	const [open, setOpen] = useState(initiallyOpen);
 	const [urlpage, setUrlpage] = useQueryState(
 		"candidatesPage",
 		parseAsInteger.withDefault(1),
@@ -1350,7 +1469,8 @@ export function MeetingCandidatesStrip({
 			data-onboarding-target="decisions-meeting-candidates"
 		>
 			<MeetingCandidatePreviewDialog
-				candidate={preview}
+				key={preview?.sourceRevision ?? "closed"}
+				candidate={canEdit ? preview : null}
 				projectId={projectId}
 				organizationId={organizationId}
 				creating={creating}

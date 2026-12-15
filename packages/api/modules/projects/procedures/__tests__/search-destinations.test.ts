@@ -130,6 +130,38 @@ describe("project search destinations", () => {
 		expect(reader.settingsSections).toEqual([]);
 	});
 
+	it("names the Overview refresh mode under AI assistant only while the refresh is on (Fizzy #2188)", async () => {
+		mocks.projects.mockResolvedValue([
+			{
+				id: "project_member",
+				name: "Member project",
+				projectTabConfig: null,
+				projectTabPrefs: null,
+				permissions: MEMBER,
+			},
+		]);
+		const aiAssistant = async () =>
+			(await list()).projects[0]?.settingsSections.find(
+				({ id }) => id === "ai-assistant",
+			);
+
+		const off = await aiAssistant();
+		expect(off?.keywords).not.toContain("Overview refresh mode");
+		expect(off?.description).not.toContain("Overview refresh mode");
+
+		mocks.featureEnabled.mockImplementation(
+			async (flag: string) => flag === "PROJECT_OVERVIEW_REFRESH",
+		);
+		const on = await aiAssistant();
+		expect(on?.keywords).toContain("Overview refresh mode");
+		expect(on?.keywords).toContain("Recommend To Be");
+		expect(on?.description).toContain("Overview refresh mode");
+		expect(mocks.featureEnabled).toHaveBeenCalledWith(
+			"PROJECT_OVERVIEW_REFRESH",
+			"org_example",
+		);
+	});
+
 	it("leaves out a page the project or the viewer hid", async () => {
 		mocks.projects.mockResolvedValue([
 			{

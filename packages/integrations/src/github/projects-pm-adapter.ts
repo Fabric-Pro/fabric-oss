@@ -753,7 +753,7 @@ function typeFromLabels(labels: readonly string[]): string | null {
 /** Plain labels people put on a bug when the repository has no Issue Types. */
 const BUG_LABELS = new Set(["bug", "defect", "kind:bug", "kind/bug"]);
 /** A title that names itself a bug: "BUG-12: …", "[Bug] …", "Defect: …". */
-const BUG_TITLE = /^\s*[[(]?\s*(?:bug|defect)\b/i;
+const BUG_TITLE = /^\s*(?:[[(]\s*)?(?:bug|defect)\b/i;
 
 /**
  * The work-item type of a GitHub issue: its Issue Type, else its `type:` label,

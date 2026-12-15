@@ -54,23 +54,10 @@ export function ProjectAiAssistantTab({
 	};
 
 	return (
-		<div className="space-y-6">
-			<div>
-				<span className="inline-flex items-center gap-2 font-semibold text-[0.6875rem] text-muted-foreground uppercase tracking-[0.2em]">
-					<span
-						className="h-3 w-0.5 rounded-full bg-primary"
-						aria-hidden="true"
-					/>
-					AI Assistant
-				</span>
-				<h3 className="mt-2 font-semibold text-foreground text-xl">
-					How the assistant works on this project
-				</h3>
-				<p className="mt-2 max-w-3xl text-pretty text-muted-foreground text-sm">
-					What it may change, how often it asks, how much it tests,
-					and which prompt each action runs.
-				</p>
-			</div>
+		<div className="space-y-5">
+			<h3 className="text-base font-semibold tracking-tight">
+				AI assistant
+			</h3>
 			<ProjectReadOnlyModeSettings project={project} canEdit={canEdit} />
 			{project.overviewRefreshEnabled === true ? (
 				<ProjectOverviewRefreshModeSettings projectId={project.id} />

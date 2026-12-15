@@ -9,7 +9,7 @@ import { useMutation } from "@tanstack/react-query";
 import { Button } from "@ui/components/button";
 import { Input } from "@ui/components/input";
 import { Label } from "@ui/components/label";
-import { ArrowRightIcon } from "lucide-react";
+import { ArrowRightIcon, SearchIcon } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useId, useState } from "react";
 
@@ -66,7 +66,7 @@ export function ProjectSettingsSearch({
 			role="search"
 			aria-labelledby={`${inputId}-label`}
 			data-onboarding-target="project-settings-search"
-			className="min-w-0 max-w-xl space-y-2 lg:col-span-2"
+			className="min-w-0 space-y-1"
 			onSubmit={(event) => {
 				event.preventDefault();
 				if (!trimmedQuery || busy) {
@@ -77,17 +77,22 @@ export function ProjectSettingsSearch({
 				search.mutate(trimmedQuery);
 			}}
 		>
-			<Label id={`${inputId}-label`} htmlFor={inputId}>
+			<Label
+				className="sr-only"
+				id={`${inputId}-label`}
+				htmlFor={inputId}
+			>
 				{t("label")}
 			</Label>
-			<div className="flex gap-2">
+			<div className="relative">
 				<Input
 					id={inputId}
 					type="search"
-					className="min-w-0"
+					className="h-9 min-w-0 border-border bg-transparent pr-8 text-base md:text-[0.8125rem] shadow-none"
 					value={query}
 					maxLength={PROJECT_SETTINGS_SEARCH_MAX_QUERY_LENGTH}
-					placeholder={t("placeholder")}
+					placeholder={t("shortLabel")}
+					title={t("placeholder")}
 					onChange={(event) => {
 						const nextQuery = event.target.value;
 						setQuery(nextQuery);
@@ -99,10 +104,12 @@ export function ProjectSettingsSearch({
 				/>
 				<Button
 					type="submit"
-					variant="outline"
+					variant="ghost"
+					className="absolute right-0 top-0.5 size-8 p-0"
 					disabled={!trimmedQuery || busy}
 				>
-					{t("submit")}
+					<SearchIcon className="size-3.5" aria-hidden />
+					<span className="sr-only">{t("submit")}</span>
 				</Button>
 			</div>
 			<span

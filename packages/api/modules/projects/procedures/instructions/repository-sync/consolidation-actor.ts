@@ -20,6 +20,13 @@ export interface ConsolidationActor {
 	via: "portal" | "api" | "mcp";
 	keyPrefix?: string;
 	request?: AuditRequestContext;
+	/**
+	 * Session facts when the transport has a session (the portal). The API-key
+	 * and agent transports have none: the org-MFA gate then resolves the user
+	 * flag from the user row and cannot claim the impersonation exemption.
+	 */
+	user?: { twoFactorEnabled?: boolean | null };
+	session?: { impersonatedBy?: string | null };
 }
 
 export function consolidationPortalActor(
@@ -33,6 +40,8 @@ export function consolidationPortalActor(
 		type: "user",
 		via: "portal",
 		request: context,
+		user: context.user,
+		session: context.session ?? undefined,
 	};
 }
 

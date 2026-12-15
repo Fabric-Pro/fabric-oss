@@ -100,6 +100,7 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
+import { parseAsString, useQueryStates } from "nuqs";
 import {
 	type CSSProperties,
 	type HTMLAttributes,
@@ -198,6 +199,7 @@ import {
 	useCapabilityGates,
 } from "../capability-gates/useCapabilityGates";
 import { CodingRunDialog } from "../coding-runs/CodingRunDialog";
+import { LoopStoryWorkbench } from "../coding-runs/LoopStoryWorkbench";
 import { StartImplementationSessionButton } from "../coding-runs/StartImplementationSessionButton";
 import { AttachmentsField } from "./AttachmentsField";
 import { BacklogAuditDialog, type HistoryView } from "./BacklogAuditDialog";
@@ -464,6 +466,10 @@ export function StoriesRoadmap({ projectId, organizationSlug }: Props) {
 	// effect can scroll the row into view and pulse a highlight ring once the
 	// stories query has rendered.
 	const focusStoryId = searchParams.get("storyId");
+	const [workbench, setWorkbench] = useQueryStates(
+		{ loopStory: parseAsString, loopRun: parseAsString },
+		{ shallow: true, scroll: false },
+	);
 	const { organizationId, basePath: contextBasePath } =
 		useOrganizationContext();
 	const basePath = organizationSlug
@@ -650,10 +656,6 @@ export function StoriesRoadmap({ projectId, organizationSlug }: Props) {
 	const [implementationDialogOpen, setImplementationDialogOpen] =
 		useState(false);
 
-	const handleCodingRunClick = useCallback((codingRunId: string) => {
-		setActiveCodingRunId(codingRunId);
-	}, []);
-
 	const handleStartImplementationSession = useCallback(
 		(storyId: string, taskId?: string) => {
 			setImplementationStoryId(storyId);
@@ -811,6 +813,7 @@ export function StoriesRoadmap({ projectId, organizationSlug }: Props) {
 	// Fetch stories
 	const {
 		data: storiesData,
+		isError: storiesError,
 		isLoading: storiesLoading,
 		refetch: refetchStories,
 	} = useQuery({
@@ -1001,6 +1004,25 @@ export function StoriesRoadmap({ projectId, organizationSlug }: Props) {
 				storyCategories,
 			),
 		[storiesData?.stories, storyCategories],
+	);
+
+	const handleCodingRunClick = useCallback(
+		(codingRunId: string) => {
+			const story = stories.find(
+				(item) =>
+					item.latestCodingRun?.id === codingRunId &&
+					item.latestCodingRun.provider === "LOOP",
+			);
+			if (story) {
+				void setWorkbench({
+					loopStory: story.id,
+					loopRun: codingRunId,
+				});
+				return;
+			}
+			setActiveCodingRunId(codingRunId);
+		},
+		[stories, setWorkbench],
 	);
 
 	// Resolve a discarded duplicate's survivor identifier for the "Declined
@@ -3091,13 +3113,48 @@ export function StoriesRoadmap({ projectId, organizationSlug }: Props) {
 		);
 	}
 
+	if (workbench.loopStory) {
+		return (
+			<LoopStoryWorkbench
+				{...workbench}
+				projectId={projectId}
+				stories={storiesError ? [] : stories}
+				organizationId={organizationId}
+				onSelect={(selection) => {
+					void setWorkbench(selection);
+				}}
+				onSession={(id) => {
+					void setWorkbench(null);
+					setActiveCodingRunId(id);
+				}}
+			/>
+		);
+	}
+	const entryOptions = (
+		<RoadmapStartBuilding
+			entry={entryPoints}
+			hasItems={stories.length > 0}
+			maturationStages={maturationV2Enabled}
+			hiddenCount={showClosed ? 0 : closedFeatureCount}
+			onShowHidden={toggleShowClosed}
+			onPull={handleBulkPull}
+			onRecommend={handleRecommend}
+			onDoBoth={handleDoBoth}
+			doBoth={doBoth.state}
+			onRetryPull={handleRetryPull}
+			onRecommendInstead={doBoth.recommendInstead}
+			onDismissDoBoth={doBoth.reset}
+			isRecommendStarting={recommendationStarter?.isStarting ?? false}
+		/>
+	);
 	return (
-		<div className="space-y-4">
-			<div className="space-y-4">
+		<div className="space-y-3">
+			<div className="space-y-3">
 				<RoadmapHeader
 					projectId={projectId}
 					organizationId={organizationId}
 					userRole={projectData?.project?.userRole}
+					hasPMIntegration={hasPMIntegration}
 					synced={roadmapStats.synced}
 					unsynced={roadmapStats.unsynced}
 					priorityEnabled={PRIORITY_VIEW_ENABLED}
@@ -3202,38 +3259,20 @@ export function StoriesRoadmap({ projectId, organizationSlug }: Props) {
 					<Tooltip>
 						<TooltipTrigger asChild>
 							<Button
-								variant="outline"
+								variant="ghost"
+								className="gap-1.5 px-2 text-xs text-muted-foreground max-sm:w-8"
 								size="sm"
 								onClick={() => setChatOpen((prev) => !prev)}
 								data-onboarding-target="roadmap-ai-update"
 							>
 								<SparklesIcon className="size-4" />
-								{tUi("aiUpdate")}
+								<span className="max-sm:sr-only">
+									{tUi("aiUpdate")}
+								</span>
 							</Button>
 						</TooltipTrigger>
 						<TooltipContent>
 							{tStories("aiUpdateRoadmap")}
-						</TooltipContent>
-					</Tooltip>
-
-					{/* F-171: single +Add button — classifier decides BUG vs FEATURE */}
-					<Tooltip>
-						<TooltipTrigger asChild>
-							<Button
-								variant="primary"
-								size="sm"
-								disabled={
-									statusesLoading || statuses.length === 0
-								}
-								onClick={handleAddStory}
-								data-onboarding-target="roadmap-add"
-							>
-								<PlusIcon className="size-4" />
-								{tUi("add")}
-							</Button>
-						</TooltipTrigger>
-						<TooltipContent>
-							{tStories("addFeature")}
 						</TooltipContent>
 					</Tooltip>
 
@@ -3269,6 +3308,27 @@ export function StoriesRoadmap({ projectId, organizationSlug }: Props) {
 							rejectedCount: rejectedProposalsCount,
 						}}
 					/>
+					{/* F-171: single +Add button — classifier decides BUG vs FEATURE */}
+					<Tooltip>
+						<TooltipTrigger asChild>
+							<Button
+								variant="primary"
+								className="gap-1.5 rounded-md bg-foreground px-3 text-xs text-background hover:bg-foreground/85"
+								size="sm"
+								disabled={
+									statusesLoading || statuses.length === 0
+								}
+								onClick={handleAddStory}
+								data-onboarding-target="roadmap-add"
+							>
+								<PlusIcon className="size-4" />
+								{tUi("add")}
+							</Button>
+						</TooltipTrigger>
+						<TooltipContent>
+							{tStories("addFeature")}
+						</TooltipContent>
+					</Tooltip>
 				</RoadmapHeader>
 				<output
 					aria-live="polite"
@@ -3378,30 +3438,26 @@ export function StoriesRoadmap({ projectId, organizationSlug }: Props) {
 					onDragCancel={handleDragCancel}
 				>
 					<div
-						className="border-t border-border/40"
+						className="border-t border-border/60"
 						data-onboarding-target="roadmap-board"
 					>
-						{showStartBuilding && (
-							<RoadmapStartBuilding
-								entry={entryPoints}
-								hasItems={stories.length > 0}
-								maturationStages={maturationV2Enabled}
-								hiddenCount={
-									showClosed ? 0 : closedFeatureCount
-								}
-								onShowHidden={toggleShowClosed}
-								onPull={handleBulkPull}
-								onRecommend={handleRecommend}
-								onDoBoth={handleDoBoth}
-								doBoth={doBoth.state}
-								onRetryPull={handleRetryPull}
-								onRecommendInstead={doBoth.recommendInstead}
-								onDismissDoBoth={doBoth.reset}
-								isRecommendStarting={
-									recommendationStarter?.isStarting ?? false
-								}
-							/>
-						)}
+						{showStartBuilding &&
+							(sortedStories.length > 0 &&
+							doBoth.state.step === "idle" &&
+							!recommendationStarter?.isStarting ? (
+								<details className="group/entry">
+									<summary className="flex min-h-9 cursor-pointer list-none items-center gap-1.5 rounded text-xs font-medium text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+										<ChevronDownIcon
+											aria-hidden
+											className="size-3.5 -rotate-90 group-open/entry:rotate-0"
+										/>
+										{tUi("moreSources")}
+									</summary>
+									{entryOptions}
+								</details>
+							) : (
+								entryOptions
+							))}
 						{sortedStories.length === 0 ? (
 							stories.length === 0 ||
 							(showStartBuilding &&
@@ -4216,7 +4272,11 @@ export function StoriesRoadmap({ projectId, organizationSlug }: Props) {
 				{duplicateResolveDialog}
 				{duplicateScanCompletionDialog}
 				<CodingRunDialog
-					open={!!activeCodingRunId}
+					onExpand={(loopStory, loopRun) => {
+						setActiveCodingRunId(null);
+						void setWorkbench({ loopStory, loopRun });
+					}}
+					open={!!activeCodingRunId && !workbench.loopStory}
 					onOpenChange={(open) => !open && setActiveCodingRunId(null)}
 					codingRunId={activeCodingRunId ?? ""}
 					organizationId={organizationId}
@@ -4328,7 +4388,14 @@ export function StoriesRoadmap({ projectId, organizationSlug }: Props) {
 								}}
 								hideTrigger
 								onStarted={(codingRunId) => {
-									setActiveCodingRunId(codingRunId);
+									if (codingRunId.startsWith("sub_")) {
+										void setWorkbench({
+											loopStory: implementationStory.id,
+											loopRun: codingRunId,
+										});
+									} else {
+										setActiveCodingRunId(codingRunId);
+									}
 									refetchStories();
 								}}
 							/>

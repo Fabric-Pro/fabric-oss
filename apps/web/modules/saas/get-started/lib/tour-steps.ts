@@ -140,6 +140,7 @@ export const ONBOARDING_ANCHORS = {
 	navNexus: "nav-nexus",
 	navProjects: "nav-projects",
 	navNew: "nav-new",
+	navNeedsYou: "nav-needs-you",
 	navTodos: "nav-todos",
 	navTime: "nav-time",
 	/** The global search trigger: sidebar on desktop, top bar on small screens. */

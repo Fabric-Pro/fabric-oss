@@ -668,6 +668,7 @@ describe("updateEntry", () => {
 			"project-a",
 			USER_ID,
 			Permissions.TIME_LOG,
+			{ user: context.user, session: context.session },
 		);
 		expect(mocks.updateTimeEntry.mock.calls[0][0].values).toMatchObject({
 			projectId: "project-b",
@@ -904,6 +905,7 @@ describe("deleteEntry", () => {
 			"project-a",
 			USER_ID,
 			Permissions.TIME_LOG,
+			{ user: context.user, session: context.session },
 		);
 		expect(mocks.deleteTimeEntry).toHaveBeenCalledWith({
 			id: "entry-1",

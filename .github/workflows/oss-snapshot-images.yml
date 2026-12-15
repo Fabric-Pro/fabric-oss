@@ -193,6 +193,13 @@ jobs:
       - name: Reclaim BuildKit space before SBOM scan
         run: docker buildx prune --all --force
 
+      # Gate the pushed digest before anything attests it: a fixable OS
+      # critical fails this job here rather than attesting a bad image.
+      - name: Scan image (Trivy gate)
+        uses: ./.github/actions/scan-image
+        with:
+          image: ${{ env.IMAGE_NAME }}@${{ steps.build.outputs.digest }}
+
       # A failed layer pull from GHCR (`unexpected EOF`) fails Syft, and the
       # image would then stay unattested until a manual re-run. One retry
       # absorbs that; a second failure fails the job.

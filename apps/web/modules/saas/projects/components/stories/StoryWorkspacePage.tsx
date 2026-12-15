@@ -74,6 +74,7 @@ import { StoryDetailsButton } from "./StoryDetailsButton";
 import { StoryDownloadDropdown } from "./StoryDownloadDropdown";
 import { StoryKindIcon } from "./StoryKindIcon";
 import { StoryMeetingReferencesButton } from "./StoryMeetingReferencesButton";
+import { StoryRequirements } from "./StoryRequirements";
 import { StorySourceStrip } from "./StorySourceStrip";
 import { StoryWorkspace } from "./StoryWorkspace";
 
@@ -400,43 +401,53 @@ export function StoryWorkspacePage({
 		<>
 			{titleSlotEl &&
 				createPortal(
-					<h1 className="text-2xl font-medium tracking-tight">
+					<h1 className="min-w-0 break-words text-base font-semibold tracking-tight">
 						{story.title}
 					</h1>,
 					titleSlotEl,
 				)}
-			<div className="flex h-full items-center justify-center p-6">
-				<div className="max-w-md w-full bg-card border border-border rounded-lg p-6 shadow-sm">
-					<div className="flex items-start gap-4">
-						<div className="shrink-0">
-							<AlertCircle className="h-6 w-6 text-highlight" />
-						</div>
-						<div className="flex-1 space-y-2">
-							<h2 className="text-base font-semibold text-foreground">
-								{tRemote(
-									reason === "setup"
-										? "portalAiTitle"
-										: "portalAiErrorTitle",
-								)}
-							</h2>
-							<p className="text-sm text-muted-foreground">
-								{tRemote(
-									reason === "setup"
-										? "portalAiHelp"
-										: "portalAiErrorHelp",
-								)}
-							</p>
-							<Link
-								href={`${basePath}/settings/ai-providers`}
-								className="inline-flex items-center gap-2 mt-2 text-sm font-medium text-primary hover:text-primary-hover"
-							>
-								{tRemote("configurePortalAi")}
-								<ExternalLink className="h-3.5 w-3.5" />
-							</Link>
-						</div>
+			<StoryRequirements
+				key={JSON.stringify([organizationId, projectId, story.id])}
+				story={story}
+				organizationId={organizationId ?? ""}
+				projectId={projectId}
+				canEdit={
+					reason === "setup" &&
+					!!organizationId &&
+					canEdit &&
+					!storyHasActiveRun
+				}
+			>
+				<aside className="mt-8 flex gap-2 border-t border-border pt-4 text-xs leading-5 text-muted-foreground">
+					<AlertCircle
+						aria-hidden
+						className="mt-0.5 size-4 shrink-0"
+					/>
+					<div className="min-w-0">
+						<h3 className="font-medium text-foreground">
+							{tRemote(
+								reason === "setup"
+									? "portalAiTitle"
+									: "portalAiErrorTitle",
+							)}
+						</h3>
+						<p>
+							{tRemote(
+								reason === "setup"
+									? "portalAiHelp"
+									: "portalAiErrorHelp",
+							)}
+						</p>
+						<Link
+							href={`${basePath}/settings/ai-providers`}
+							className="inline-flex items-center gap-1 font-medium text-foreground hover:underline"
+						>
+							{tRemote("configurePortalAi")}
+							<ExternalLink aria-hidden className="size-3" />
+						</Link>
 					</div>
-				</div>
-			</div>
+				</aside>
+			</StoryRequirements>
 		</>
 	);
 
@@ -460,7 +471,7 @@ export function StoryWorkspacePage({
 			{/* Line 1 — Title (slot, populated by StoryWorkspace via portal).
 			  Generous top padding gives the heading air; pb-1 keeps it
 			  visually attached to the breadcrumb that contextualizes it.
-			  `min-h-14` (56px) reserves vertical space even when the slot
+			  `min-h-12` (48px) reserves vertical space even when the slot
 			  is empty (e.g. while the editor renders the AI-missing
 			  AgentErrorBoundary fallback). Without it, the title row
 			  collapses to 24px and the breadcrumb row — which carries the
@@ -472,7 +483,7 @@ export function StoryWorkspacePage({
 				<>
 					<div
 						ref={setTitleSlotEl}
-						className="flex items-center gap-3 px-6 pt-5 pb-1 bg-background min-w-0 min-h-14"
+						className="flex items-center gap-2 px-4 sm:px-6 pt-3 pb-1 bg-background min-w-0 min-h-12 max-h-32 overflow-y-auto"
 					/>
 
 					{/* Line 2 — Breadcrumb. All items clickable, including the trail-end
@@ -481,7 +492,7 @@ export function StoryWorkspacePage({
 					  from the action bar below it. The PM-sync cloud toggle is
 					  right-aligned on the same row, mirroring the doc editor's Yjs
 					  sync pill placement at `DocumentEditorPage.tsx:284–349`. */}
-					<div className="flex items-center gap-3 px-6 pb-4 bg-background border-b min-w-0">
+					<div className="flex items-center gap-2 px-4 sm:px-6 pb-2 bg-background border-b min-w-0">
 						{/* The scroll lives on the breadcrumb, not the row: on the row it
 						  would carry the PM chip off-screen with it. `whitespace-nowrap`
 						  overrides the primitive's `wrap-break-word` — with `min-w-0`
@@ -601,7 +612,7 @@ export function StoryWorkspacePage({
 			  portals state-coupled items (Show raw, Version history) into
 			  actionSlotEl, then Save trails after StartWork via saveSlotEl. The
 			  single border-b is the masthead's bottom edge. */}
-			<div className="flex items-center gap-2 px-6 py-2 border-b bg-background min-w-0 overflow-x-auto">
+			<div className="flex flex-wrap items-center gap-1 px-3 sm:px-5 py-1.5 border-b bg-background min-w-0 max-h-32 overflow-auto">
 				<TooltipProvider>
 					<Tooltip>
 						<TooltipTrigger asChild>
@@ -739,7 +750,7 @@ export function StoryWorkspacePage({
 				/>
 				<div
 					ref={setActionSlotEl}
-					className="flex items-center gap-2"
+					className="flex flex-wrap items-center gap-1"
 				/>
 				{showAiRecommendedLifecycle && (
 					<AiRecommendedItemMenu
@@ -785,7 +796,19 @@ export function StoryWorkspacePage({
 							| null
 							| undefined
 					}
-					onImplementationStarted={() => refetchStory()}
+					onImplementationStarted={(runId) => {
+						void refetchStory();
+						if (runId?.startsWith("sub_")) {
+							const query = new URLSearchParams({
+								tab: "stories",
+								loopStory: storyId,
+								loopRun: runId,
+							});
+							router.push(
+								`${basePath}/projects/${projectId}?${query}`,
+							);
+						}
+					}}
 				/>
 				<div ref={setSaveSlotEl} className="flex items-center" />
 			</div>

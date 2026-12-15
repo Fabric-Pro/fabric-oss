@@ -105,6 +105,7 @@ import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
+import { detectProvider } from "../lib/repository-provider";
 import {
 	type CodeIndexDetails,
 	CodeIndexDetailsPanel,
@@ -156,44 +157,6 @@ function GitLabIcon({ className }: { className?: string }) {
 			<path d="m23.546 10.93-.963-2.636-1.907-5.218a.405.405 0 0 0-.771 0l-1.907 5.218H5.999L4.092 3.076a.405.405 0 0 0-.771 0L1.413 8.294.45 10.93a.804.804 0 0 0 .293.898l11.255 8.18 11.255-8.18a.804.804 0 0 0 .293-.898z" />
 		</svg>
 	);
-}
-
-function isBitbucketHost(url: string): boolean {
-	if (/^git@bitbucket\.org:/i.test(url)) {
-		return true;
-	}
-	try {
-		const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(url)
-			? url
-			: `https://${url}`;
-		const hostname = new URL(withScheme).hostname.toLowerCase();
-		return hostname === "bitbucket.org" || hostname === "www.bitbucket.org";
-	} catch {
-		return false;
-	}
-}
-
-/** Detect provider from a repo URL */
-function detectProvider(
-	url: string,
-): "GITHUB" | "GITLAB" | "AZURE_DEVOPS" | "BITBUCKET" | null {
-	const trimmed = url.trim().toLowerCase();
-	if (trimmed.includes("github.com")) {
-		return "GITHUB";
-	}
-	if (trimmed.includes("gitlab.com")) {
-		return "GITLAB";
-	}
-	if (isBitbucketHost(trimmed)) {
-		return "BITBUCKET";
-	}
-	if (
-		trimmed.includes("dev.azure.com") ||
-		trimmed.includes("visualstudio.com")
-	) {
-		return "AZURE_DEVOPS";
-	}
-	return null;
 }
 
 /**

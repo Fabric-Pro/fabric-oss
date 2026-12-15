@@ -17,24 +17,45 @@
  */
 
 import { formatWithOptions } from "node:util";
+import { ORPCError } from "@orpc/server";
 import { type Permission, Permissions } from "@repo/permissions";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ORG_TWO_FACTOR_REQUIRED_ERROR_CODE } from "../lib/org-mfa-gate";
 
 const grantSpy = vi.fn();
 const mocks = vi.hoisted(() => ({
 	projectFindUnique: vi.fn(),
 	memberFindFirst: vi.fn(),
+	memberFindUnique: vi.fn(),
 	projectMemberFindUnique: vi.fn(),
+	userFindUnique: vi.fn(),
+	getOrganizationMembership: vi.fn(),
+	warn: vi.fn(),
+}));
+
+vi.mock("@repo/logs", () => ({
+	logger: {
+		warn: mocks.warn,
+		info: vi.fn(),
+		error: vi.fn(),
+		debug: vi.fn(),
+	},
 }));
 
 vi.mock("@repo/database", () => ({
 	db: {
 		project: { findUnique: mocks.projectFindUnique },
-		member: { findFirst: mocks.memberFindFirst },
+		member: {
+			findFirst: mocks.memberFindFirst,
+			findUnique: mocks.memberFindUnique,
+		},
 		projectMember: { findUnique: mocks.projectMemberFindUnique },
+		user: { findUnique: mocks.userFindUnique },
 	},
 	grantProjectAccess: (projectId: string, organizationId: string | null) =>
 		grantSpy(projectId, organizationId),
+	getOrganizationMembership: mocks.getOrganizationMembership,
+	getTenantContext: vi.fn(() => ({ effectiveWriteOrgId: undefined })),
 }));
 
 async function loadMiddleware() {
@@ -49,7 +70,8 @@ const GUEST_ID = "user-guest";
 const ORG_ADMIN_ID = "user-org-admin";
 
 type Ctx = {
-	user: { id: string };
+	user: { id: string; twoFactorEnabled?: boolean | null };
+	session?: { impersonatedBy?: string | null };
 	tenantContext: {
 		userId: string;
 		type: "organization" | "personal" | "none";
@@ -91,6 +113,10 @@ beforeEach(() => {
 	mocks.projectFindUnique.mockReset();
 	mocks.memberFindFirst.mockReset();
 	mocks.projectMemberFindUnique.mockReset();
+	mocks.memberFindUnique.mockReset();
+	mocks.getOrganizationMembership.mockReset();
+	mocks.userFindUnique.mockReset();
+	mocks.warn.mockReset();
 	grantSpy.mockReset();
 });
 
@@ -656,5 +682,612 @@ describe("requireProjectPermission — RBAC_DRY_RUN security property", () => {
 		expect(grantSpy).not.toHaveBeenCalled();
 
 		warnSpy.mockRestore();
+	});
+});
+
+/**
+ * The org-MFA gate against the PROJECT's host organization (SOC 2 CC6.1,
+ * AUTH-1). The tenant middleware gates the session org; this gate reads
+ * the flag the project resolver folded into its project query, so a caller
+ * whose session org differs from the project's host org is evaluated
+ * against the HOST. Project-member guests are exempt.
+ */
+describe("org-MFA gate — the project's organization", () => {
+	afterEach(() => {
+		vi.unstubAllEnvs();
+	});
+
+	async function invokeWithPath(mw: unknown, ctx: Ctx, input: unknown) {
+		const next = vi.fn().mockResolvedValue({ output: "ok" });
+		await (
+			mw as (
+				arg: {
+					context: Ctx;
+					next: typeof next;
+					path: readonly string[];
+				},
+				input: unknown,
+			) => Promise<unknown>
+		)({ context: ctx, next, path: ["projects", "update"] }, input);
+		return next;
+	}
+
+	function creatorInRequiringOrg(requireTwoFactor = true) {
+		mocks.projectFindUnique.mockResolvedValue({
+			id: PROJECT_ID,
+			organizationId: ORG_ID,
+			userId: ORG_ADMIN_ID,
+			organization: { deletedAt: null, requireTwoFactor },
+		});
+		mocks.projectMemberFindUnique.mockResolvedValue(null);
+		mocks.memberFindFirst.mockResolvedValue({ role: "admin" });
+	}
+
+	function ctxNo2fa(overrides: Partial<Ctx> = {}): Ctx {
+		return makeCtx(ORG_ADMIN_ID, {
+			user: { id: ORG_ADMIN_ID, twoFactorEnabled: false },
+			...overrides,
+		});
+	}
+
+	it("observe: a caller without 2FA on a project in a requiring org is allowed and recorded", async () => {
+		vi.stubEnv("ORG_MFA_MODE", "observe");
+		creatorInRequiringOrg();
+		const requireProjectPermission = await loadMiddleware();
+		const mw = requireProjectPermission(Permissions.PROJECT_UPDATE);
+
+		const next = await invokeWithPath(mw, ctxNo2fa(), {
+			projectId: PROJECT_ID,
+		});
+
+		expect(next).toHaveBeenCalledTimes(1);
+		expect(mocks.warn).toHaveBeenCalledTimes(1);
+		expect(mocks.warn.mock.calls[0]?.[1]).toEqual({
+			userId: ORG_ADMIN_ID,
+			organizationId: ORG_ID,
+			procedurePath: "projects.update",
+			mode: "observe",
+		});
+		// The session user was supplied, so no fallback user lookup ran.
+		expect(mocks.userFindUnique).not.toHaveBeenCalled();
+	});
+
+	it("enforce: refused with ORG_TWO_FACTOR_REQUIRED, next() never runs and no grant is seeded", async () => {
+		vi.stubEnv("ORG_MFA_MODE", "enforce");
+		creatorInRequiringOrg();
+		const requireProjectPermission = await loadMiddleware();
+		const mw = requireProjectPermission(Permissions.PROJECT_UPDATE);
+
+		const next = vi.fn().mockResolvedValue({ output: "ok" });
+		let error: unknown;
+		try {
+			await (
+				mw as (
+					arg: {
+						context: Ctx;
+						next: typeof next;
+						path: readonly string[];
+					},
+					input: unknown,
+				) => Promise<unknown>
+			)(
+				{
+					context: ctxNo2fa(),
+					next,
+					path: ["projects", "update"],
+				},
+				{ projectId: PROJECT_ID },
+			);
+		} catch (caught) {
+			error = caught;
+		}
+
+		expect(error).toBeInstanceOf(ORPCError);
+		expect((error as ORPCError<string, unknown>).code).toBe("FORBIDDEN");
+		expect(
+			(error as ORPCError<string, { errorCode?: string }>).data,
+		).toEqual({ errorCode: ORG_TWO_FACTOR_REQUIRED_ERROR_CODE });
+		expect(next).not.toHaveBeenCalled();
+		expect(grantSpy).not.toHaveBeenCalled();
+	});
+
+	it("enforce: a caller WITH 2FA passes", async () => {
+		vi.stubEnv("ORG_MFA_MODE", "enforce");
+		creatorInRequiringOrg();
+		const requireProjectPermission = await loadMiddleware();
+		const mw = requireProjectPermission(Permissions.PROJECT_UPDATE);
+
+		const next = await invokeWithPath(
+			mw,
+			makeCtx(ORG_ADMIN_ID, {
+				user: { id: ORG_ADMIN_ID, twoFactorEnabled: true },
+			}),
+			{ projectId: PROJECT_ID },
+		);
+
+		expect(next).toHaveBeenCalledTimes(1);
+		expect(mocks.warn).not.toHaveBeenCalled();
+	});
+
+	it("enforce: a host org that does not require 2FA passes a caller without it", async () => {
+		vi.stubEnv("ORG_MFA_MODE", "enforce");
+		creatorInRequiringOrg(false);
+		const requireProjectPermission = await loadMiddleware();
+		const mw = requireProjectPermission(Permissions.PROJECT_UPDATE);
+
+		const next = await invokeWithPath(mw, ctxNo2fa(), {
+			projectId: PROJECT_ID,
+		});
+
+		expect(next).toHaveBeenCalledTimes(1);
+		expect(mocks.warn).not.toHaveBeenCalled();
+	});
+
+	it("enforce: an active project-member guest is exempt (governed by the project, not host-org membership)", async () => {
+		vi.stubEnv("ORG_MFA_MODE", "enforce");
+		mocks.projectFindUnique.mockResolvedValue({
+			id: PROJECT_ID,
+			organizationId: ORG_ID,
+			userId: OWNER_ID,
+			organization: { deletedAt: null, requireTwoFactor: true },
+		});
+		mocks.projectMemberFindUnique.mockResolvedValue({
+			role: "EDITOR",
+			acceptedAt: new Date(),
+			expiresAt: null,
+		});
+		// A true guest holds no membership row in the host org.
+		mocks.memberFindUnique.mockResolvedValue(null);
+		const requireProjectPermission = await loadMiddleware();
+		const mw = requireProjectPermission(Permissions.PROJECT_UPDATE);
+
+		const next = await invokeWithPath(
+			mw,
+			makeCtx(GUEST_ID, {
+				user: { id: GUEST_ID, twoFactorEnabled: false },
+			}),
+			{ projectId: PROJECT_ID },
+		);
+
+		expect(next).toHaveBeenCalledTimes(1);
+		// The guest grant still seeds, exactly as before the gate.
+		expect(grantSpy).toHaveBeenCalledWith(PROJECT_ID, ORG_ID);
+		expect(mocks.warn).not.toHaveBeenCalled();
+	});
+
+	/**
+	 * Hybrid caller: an org MEMBER who also holds a ProjectMember row.
+	 * The resolver reports source "project-member" for them (its precedence
+	 * never consults org membership on that path), but the layout's guest
+	 * definition is `!orgMembership && projectMembership` — a member is a
+	 * member, and the host org's MFA policy applies to them.
+	 */
+	it("enforce: an org member who also holds a ProjectMember row is NOT exempt — blocked without 2FA", async () => {
+		vi.stubEnv("ORG_MFA_MODE", "enforce");
+		mocks.projectFindUnique.mockResolvedValue({
+			id: PROJECT_ID,
+			organizationId: ORG_ID,
+			userId: OWNER_ID,
+			organization: { deletedAt: null, requireTwoFactor: true },
+		});
+		mocks.projectMemberFindUnique.mockResolvedValue({
+			role: "EDITOR",
+			acceptedAt: new Date(),
+			expiresAt: null,
+		});
+		// The hybrid fact: a membership row in the host org exists.
+		mocks.memberFindUnique.mockResolvedValue({ id: "member-1" });
+		const requireProjectPermission = await loadMiddleware();
+		const mw = requireProjectPermission(Permissions.PROJECT_UPDATE);
+
+		const next = vi.fn().mockResolvedValue({ output: "ok" });
+		let error: unknown;
+		try {
+			await (
+				mw as (
+					arg: {
+						context: Ctx;
+						next: typeof next;
+						path: readonly string[];
+					},
+					input: unknown,
+				) => Promise<unknown>
+			)(
+				{
+					context: makeCtx(ORG_ADMIN_ID, {
+						user: { id: ORG_ADMIN_ID, twoFactorEnabled: false },
+					}),
+					next,
+					path: ["projects", "update"],
+				},
+				{ projectId: PROJECT_ID },
+			);
+		} catch (caught) {
+			error = caught;
+		}
+
+		expect(error).toBeInstanceOf(ORPCError);
+		expect(
+			(error as ORPCError<string, { errorCode?: string }>).data,
+		).toEqual({ errorCode: ORG_TWO_FACTOR_REQUIRED_ERROR_CODE });
+		expect(next).not.toHaveBeenCalled();
+		// Blocked before the guest grant seeds.
+		expect(grantSpy).not.toHaveBeenCalled();
+		// The membership classification lookup ran exactly once, narrowly.
+		expect(mocks.memberFindUnique).toHaveBeenCalledTimes(1);
+		expect(mocks.memberFindUnique).toHaveBeenCalledWith({
+			where: {
+				organizationId_userId: {
+					organizationId: ORG_ID,
+					userId: ORG_ADMIN_ID,
+				},
+			},
+			select: { id: true },
+		});
+	});
+
+	it("observe: the same hybrid caller is allowed, recorded, and still seeds the guest grant", async () => {
+		vi.stubEnv("ORG_MFA_MODE", "observe");
+		mocks.projectFindUnique.mockResolvedValue({
+			id: PROJECT_ID,
+			organizationId: ORG_ID,
+			userId: OWNER_ID,
+			organization: { deletedAt: null, requireTwoFactor: true },
+		});
+		mocks.projectMemberFindUnique.mockResolvedValue({
+			role: "EDITOR",
+			acceptedAt: new Date(),
+			expiresAt: null,
+		});
+		mocks.memberFindUnique.mockResolvedValue({ id: "member-1" });
+		const requireProjectPermission = await loadMiddleware();
+		const mw = requireProjectPermission(Permissions.PROJECT_UPDATE);
+
+		const next = await invokeWithPath(
+			mw,
+			makeCtx(ORG_ADMIN_ID, {
+				user: { id: ORG_ADMIN_ID, twoFactorEnabled: false },
+			}),
+			{ projectId: PROJECT_ID },
+		);
+
+		expect(next).toHaveBeenCalledTimes(1);
+		expect(grantSpy).toHaveBeenCalledWith(PROJECT_ID, ORG_ID);
+		expect(mocks.warn).toHaveBeenCalledTimes(1);
+		expect(mocks.warn.mock.calls[0]?.[1]).toEqual({
+			userId: ORG_ADMIN_ID,
+			organizationId: ORG_ID,
+			procedurePath: "projects.update",
+			mode: "observe",
+		});
+	});
+
+	it("enforce: an impersonated session is exempt", async () => {
+		vi.stubEnv("ORG_MFA_MODE", "enforce");
+		creatorInRequiringOrg();
+		const requireProjectPermission = await loadMiddleware();
+		const mw = requireProjectPermission(Permissions.PROJECT_UPDATE);
+
+		const next = await invokeWithPath(
+			mw,
+			ctxNo2fa({ session: { impersonatedBy: "admin-1" } }),
+			{ projectId: PROJECT_ID },
+		);
+
+		expect(next).toHaveBeenCalledTimes(1);
+		expect(mocks.warn).not.toHaveBeenCalled();
+	});
+
+	it("enforce: a personal project (no host org) passes", async () => {
+		vi.stubEnv("ORG_MFA_MODE", "enforce");
+		mocks.projectFindUnique.mockResolvedValue({
+			id: PROJECT_ID,
+			organizationId: null,
+			userId: OWNER_ID,
+		});
+		mocks.projectMemberFindUnique.mockResolvedValue(null);
+		const requireProjectPermission = await loadMiddleware();
+		const mw = requireProjectPermission(Permissions.PROJECT_UPDATE);
+
+		const next = await invokeWithPath(
+			mw,
+			makeCtx(OWNER_ID, {
+				user: { id: OWNER_ID, twoFactorEnabled: false },
+				tenantContext: {
+					userId: OWNER_ID,
+					type: "personal",
+					organizationId: null,
+				},
+			}),
+			{ projectId: PROJECT_ID },
+		);
+
+		expect(next).toHaveBeenCalledTimes(1);
+		expect(mocks.warn).not.toHaveBeenCalled();
+	});
+
+	it("assertProjectPermission without a supplied session user resolves the flag from the user row (enforce blocks)", async () => {
+		vi.stubEnv("ORG_MFA_MODE", "enforce");
+		creatorInRequiringOrg();
+		mocks.userFindUnique.mockResolvedValue({ twoFactorEnabled: false });
+		const mod = await import("../orpc/middleware/require-permission");
+
+		await expect(
+			mod.assertProjectPermission(
+				PROJECT_ID,
+				ORG_ADMIN_ID,
+				Permissions.PROJECT_UPDATE,
+			),
+		).rejects.toMatchObject({
+			code: "FORBIDDEN",
+			data: { errorCode: ORG_TWO_FACTOR_REQUIRED_ERROR_CODE },
+		});
+		expect(mocks.userFindUnique).toHaveBeenCalledWith({
+			where: { id: ORG_ADMIN_ID },
+			select: { twoFactorEnabled: true },
+		});
+	});
+
+	it("assertProjectPermission without a supplied session user passes when the user row shows 2FA", async () => {
+		vi.stubEnv("ORG_MFA_MODE", "enforce");
+		creatorInRequiringOrg();
+		mocks.userFindUnique.mockResolvedValue({ twoFactorEnabled: true });
+		const mod = await import("../orpc/middleware/require-permission");
+
+		await expect(
+			mod.assertProjectPermission(
+				PROJECT_ID,
+				ORG_ADMIN_ID,
+				Permissions.PROJECT_UPDATE,
+			),
+		).resolves.toEqual({ projectId: PROJECT_ID, organizationId: ORG_ID });
+	});
+
+	it("assertProjectPermission with a supplied session user does not consult the user row", async () => {
+		vi.stubEnv("ORG_MFA_MODE", "enforce");
+		creatorInRequiringOrg();
+		const mod = await import("../orpc/middleware/require-permission");
+
+		await expect(
+			mod.assertProjectPermission(
+				PROJECT_ID,
+				ORG_ADMIN_ID,
+				Permissions.PROJECT_UPDATE,
+				{ user: { twoFactorEnabled: false } },
+			),
+		).rejects.toMatchObject({
+			data: { errorCode: ORG_TWO_FACTOR_REQUIRED_ERROR_CODE },
+		});
+		expect(mocks.userFindUnique).not.toHaveBeenCalled();
+	});
+
+	it("the fallback user lookup propagates its failure in enforce — fail closed", async () => {
+		vi.stubEnv("ORG_MFA_MODE", "enforce");
+		creatorInRequiringOrg();
+		mocks.userFindUnique.mockRejectedValue(new Error("db down"));
+		const mod = await import("../orpc/middleware/require-permission");
+
+		await expect(
+			mod.assertProjectPermission(
+				PROJECT_ID,
+				ORG_ADMIN_ID,
+				Permissions.PROJECT_UPDATE,
+			),
+		).rejects.toThrow("db down");
+	});
+
+	it("the fallback user lookup failing in OBSERVE resolves as today (no gate outcome known) and records it", async () => {
+		vi.stubEnv("ORG_MFA_MODE", "observe");
+		creatorInRequiringOrg();
+		mocks.userFindUnique.mockRejectedValue(new Error("db down"));
+		const mod = await import("../orpc/middleware/require-permission");
+
+		await expect(
+			mod.assertProjectPermission(
+				PROJECT_ID,
+				ORG_ADMIN_ID,
+				Permissions.PROJECT_UPDATE,
+			),
+		).resolves.toEqual({ projectId: PROJECT_ID, organizationId: ORG_ID });
+		expect(mocks.warn).toHaveBeenCalledWith(
+			"organization.two_factor_lookup_failed",
+			{
+				userId: ORG_ADMIN_ID,
+				organizationId: ORG_ID,
+				mode: "observe",
+			},
+		);
+	});
+
+	it("the hybrid membership lookup failing in OBSERVE resolves as a guest (today's path) and records it", async () => {
+		vi.stubEnv("ORG_MFA_MODE", "observe");
+		mocks.projectFindUnique.mockResolvedValue({
+			id: PROJECT_ID,
+			organizationId: ORG_ID,
+			userId: OWNER_ID,
+			organization: { deletedAt: null, requireTwoFactor: true },
+		});
+		mocks.projectMemberFindUnique.mockResolvedValue({
+			role: "EDITOR",
+			acceptedAt: new Date(),
+			expiresAt: null,
+		});
+		mocks.memberFindUnique.mockRejectedValue(new Error("db down"));
+		const mod = await import("../orpc/middleware/require-permission");
+
+		await expect(
+			mod.assertProjectPermission(
+				PROJECT_ID,
+				ORG_ADMIN_ID,
+				Permissions.PROJECT_UPDATE,
+				{ user: { twoFactorEnabled: false } },
+			),
+		).resolves.toEqual({ projectId: PROJECT_ID, organizationId: ORG_ID });
+		expect(mocks.warn).toHaveBeenCalledWith(
+			"organization.two_factor_lookup_failed",
+			{
+				userId: ORG_ADMIN_ID,
+				organizationId: ORG_ID,
+				mode: "observe",
+			},
+		);
+	});
+
+	it("the hybrid membership lookup failing in ENFORCE propagates — fail closed", async () => {
+		vi.stubEnv("ORG_MFA_MODE", "enforce");
+		mocks.projectFindUnique.mockResolvedValue({
+			id: PROJECT_ID,
+			organizationId: ORG_ID,
+			userId: OWNER_ID,
+			organization: { deletedAt: null, requireTwoFactor: true },
+		});
+		mocks.projectMemberFindUnique.mockResolvedValue({
+			role: "EDITOR",
+			acceptedAt: new Date(),
+			expiresAt: null,
+		});
+		mocks.memberFindUnique.mockRejectedValue(new Error("db down"));
+		const mod = await import("../orpc/middleware/require-permission");
+
+		await expect(
+			mod.assertProjectPermission(
+				PROJECT_ID,
+				ORG_ADMIN_ID,
+				Permissions.PROJECT_UPDATE,
+				{ user: { twoFactorEnabled: false } },
+			),
+		).rejects.toThrow("db down");
+	});
+});
+
+/**
+ * `assertSessionOrganizationPermission` — the session-org check for
+ * requests without an oRPC tenant context (the atlas runtime door).
+ * Gated against the session organization its membership lookup already
+ * resolves; the organization row rides that lookup's include.
+ */
+describe("assertSessionOrganizationPermission — org-MFA gate (session organization)", () => {
+	afterEach(() => {
+		vi.unstubAllEnvs();
+	});
+
+	function requiringMembership() {
+		return {
+			role: "admin",
+			organization: { deletedAt: null, requireTwoFactor: true },
+		};
+	}
+
+	it("observe: a caller without 2FA in a requiring session org is allowed and recorded", async () => {
+		vi.stubEnv("ORG_MFA_MODE", "observe");
+		mocks.getOrganizationMembership.mockResolvedValue(
+			requiringMembership(),
+		);
+		const mod = await import("../orpc/middleware/require-permission");
+
+		await expect(
+			mod.assertSessionOrganizationPermission(Permissions.AI_CHAT, {
+				userId: ORG_ADMIN_ID,
+				activeOrganizationId: ORG_ID,
+				twoFactorEnabled: false,
+			}),
+		).resolves.toBeUndefined();
+		expect(mocks.warn).toHaveBeenCalledTimes(1);
+		expect(mocks.warn.mock.calls[0]?.[1]).toEqual({
+			userId: ORG_ADMIN_ID,
+			organizationId: ORG_ID,
+			procedurePath: null,
+			mode: "observe",
+		});
+	});
+
+	it("enforce: a caller without 2FA is refused with ORG_TWO_FACTOR_REQUIRED", async () => {
+		vi.stubEnv("ORG_MFA_MODE", "enforce");
+		mocks.getOrganizationMembership.mockResolvedValue(
+			requiringMembership(),
+		);
+		const mod = await import("../orpc/middleware/require-permission");
+
+		await expect(
+			mod.assertSessionOrganizationPermission(Permissions.AI_CHAT, {
+				userId: ORG_ADMIN_ID,
+				activeOrganizationId: ORG_ID,
+				twoFactorEnabled: false,
+			}),
+		).rejects.toMatchObject({
+			code: "FORBIDDEN",
+			data: { errorCode: ORG_TWO_FACTOR_REQUIRED_ERROR_CODE },
+		});
+	});
+
+	it("enforce: a compliant caller passes", async () => {
+		vi.stubEnv("ORG_MFA_MODE", "enforce");
+		mocks.getOrganizationMembership.mockResolvedValue(
+			requiringMembership(),
+		);
+		const mod = await import("../orpc/middleware/require-permission");
+
+		await expect(
+			mod.assertSessionOrganizationPermission(Permissions.AI_CHAT, {
+				userId: ORG_ADMIN_ID,
+				activeOrganizationId: ORG_ID,
+				twoFactorEnabled: true,
+			}),
+		).resolves.toBeUndefined();
+		expect(mocks.warn).not.toHaveBeenCalled();
+	});
+
+	it("enforce: a caller supplying neither flag resolves it from the user row (runtime door shape)", async () => {
+		vi.stubEnv("ORG_MFA_MODE", "enforce");
+		mocks.getOrganizationMembership.mockResolvedValue(
+			requiringMembership(),
+		);
+		mocks.userFindUnique.mockResolvedValue({ twoFactorEnabled: false });
+		const mod = await import("../orpc/middleware/require-permission");
+
+		await expect(
+			mod.assertSessionOrganizationPermission(Permissions.AI_CHAT, {
+				userId: ORG_ADMIN_ID,
+				activeOrganizationId: ORG_ID,
+			}),
+		).rejects.toMatchObject({
+			data: { errorCode: ORG_TWO_FACTOR_REQUIRED_ERROR_CODE },
+		});
+		expect(mocks.userFindUnique).toHaveBeenCalledWith({
+			where: { id: ORG_ADMIN_ID },
+			select: { twoFactorEnabled: true },
+		});
+	});
+
+	it("enforce: an impersonated caller is exempt", async () => {
+		vi.stubEnv("ORG_MFA_MODE", "enforce");
+		mocks.getOrganizationMembership.mockResolvedValue(
+			requiringMembership(),
+		);
+		const mod = await import("../orpc/middleware/require-permission");
+
+		await expect(
+			mod.assertSessionOrganizationPermission(Permissions.AI_CHAT, {
+				userId: ORG_ADMIN_ID,
+				activeOrganizationId: ORG_ID,
+				twoFactorEnabled: false,
+				impersonatedBy: "admin-1",
+			}),
+		).resolves.toBeUndefined();
+		expect(mocks.warn).not.toHaveBeenCalled();
+	});
+
+	it("a session naming no organization passes without any lookup", async () => {
+		vi.stubEnv("ORG_MFA_MODE", "enforce");
+		const mod = await import("../orpc/middleware/require-permission");
+
+		await expect(
+			mod.assertSessionOrganizationPermission(Permissions.AI_CHAT, {
+				userId: ORG_ADMIN_ID,
+				activeOrganizationId: null,
+				twoFactorEnabled: false,
+			}),
+		).resolves.toBeUndefined();
+		expect(mocks.getOrganizationMembership).not.toHaveBeenCalled();
 	});
 });

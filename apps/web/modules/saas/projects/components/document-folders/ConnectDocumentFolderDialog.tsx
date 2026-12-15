@@ -83,14 +83,14 @@ import {
 	useDocumentFolders,
 } from "./use-document-folders";
 
-const DISCLOSURE = `Fabric reads each folder and its subfolders down to ${DOCUMENT_FOLDER_READ_DEPTH} levels, and imports the ${DOCUMENT_FOLDER_IMPORT_LIMIT} most recently modified supported files (${CONTEXT_UPLOAD_FORMAT_LABELS.join(", ")}). Imported files become visible to everyone with access to this project, whatever their access in OneDrive or SharePoint.`;
+const DISCLOSURE = `Fabric reads each folder and its subfolders down to ${DOCUMENT_FOLDER_READ_DEPTH} levels, and imports the ${DOCUMENT_FOLDER_IMPORT_LIMIT} most recently modified supported files (${CONTEXT_UPLOAD_FORMAT_LABELS.join(", ")}). Imported files become visible to everyone with access to this project, regardless of their access in OneDrive or SharePoint.`;
 
 /** Google's export of a native file stops at 10 MB, whatever its type's limit. */
 const GOOGLE_EXPORT_LIMIT_MB = 10;
 
-const GOOGLE_DISCLOSURE = `Fabric reads each folder and its subfolders down to ${DOCUMENT_FOLDER_READ_DEPTH} levels, and imports the ${DOCUMENT_FOLDER_IMPORT_LIMIT} most recently modified supported files (${CONTEXT_UPLOAD_FORMAT_LABELS.join(", ")}). Google Docs, Sheets and Slides are exported as DOCX, XLSX and PDF, up to ${GOOGLE_EXPORT_LIMIT_MB} MB each; shortcuts are not followed. Imported files become visible to everyone with access to this project, whatever their access in Google Drive.`;
+const GOOGLE_DISCLOSURE = `Fabric reads each folder and its subfolders down to ${DOCUMENT_FOLDER_READ_DEPTH} levels, and imports the ${DOCUMENT_FOLDER_IMPORT_LIMIT} most recently modified supported files (${CONTEXT_UPLOAD_FORMAT_LABELS.join(", ")}). Google Docs, Sheets and Slides are exported as DOCX, XLSX and PDF, up to ${GOOGLE_EXPORT_LIMIT_MB} MB each; shortcuts are not followed. Imported files become visible to everyone with access to this project, regardless of their access in Google Drive.`;
 
-const DROPBOX_DISCLOSURE = `Fabric reads each folder and its subfolders down to ${DOCUMENT_FOLDER_READ_DEPTH} levels, and imports the ${DOCUMENT_FOLDER_IMPORT_LIMIT} most recently modified supported files (${CONTEXT_UPLOAD_FORMAT_LABELS.join(", ")}). Dropbox Paper docs are skipped. Imported files become visible to everyone with access to this project, whatever their access in Dropbox.`;
+const DROPBOX_DISCLOSURE = `Fabric reads each folder and its subfolders down to ${DOCUMENT_FOLDER_READ_DEPTH} levels, and imports the ${DOCUMENT_FOLDER_IMPORT_LIMIT} most recently modified supported files (${CONTEXT_UPLOAD_FORMAT_LABELS.join(", ")}). Dropbox Paper docs are skipped. Imported files become visible to everyone with access to this project, regardless of their access in Dropbox.`;
 
 const TITLES: Record<DocumentFolderSource, string> = {
 	microsoft: "Connect OneDrive or SharePoint folders",
@@ -373,7 +373,7 @@ export function ConnectDocumentFolderDialog({
 					<DialogTitle>{TITLES[provider]}</DialogTitle>
 					<DialogDescription>
 						Choose folders whose files become project context.
-						Fabric keeps them in step with each folder.
+						Fabric keeps them in sync with each folder.
 					</DialogDescription>
 				</DialogHeader>
 

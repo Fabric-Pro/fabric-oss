@@ -13,6 +13,27 @@ describe("currentPageBlock", () => {
 		).toBe(page);
 	});
 
+	it("returns the first opening through the first following close", () => {
+		const first = "<current_page>A<current_page>B</current_page>";
+		expect(
+			currentPageBlock(
+				`</current_page>${first}<current_page>C</current_page>`,
+			),
+		).toBe(first);
+		expect(currentPageBlock("<current_page></current_page>")).toBe(
+			"<current_page></current_page>",
+		);
+		expect(currentPageBlock("</current_page><current_page>")).toBe("");
+		expect(currentPageBlock("No opening tag here</current_page>")).toBe("");
+	});
+
+	it("scans unclosed page tags promptly", () => {
+		const prompt = "<current_page>".repeat(46_000);
+		const start = performance.now();
+		expect(currentPageBlock(prompt)).toBe("");
+		expect(performance.now() - start).toBeLessThan(1_000);
+	});
+
 	it("is empty without one", () => {
 		expect(currentPageBlock("You are Fabric.")).toBe("");
 		expect(currentPageBlock(undefined)).toBe("");

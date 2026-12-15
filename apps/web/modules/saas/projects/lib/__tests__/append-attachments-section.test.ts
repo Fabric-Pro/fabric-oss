@@ -13,6 +13,34 @@ function attachmentsHeadings(markdown: string): string[] {
 }
 
 describe("appendAttachmentsSection", () => {
+	it.each([
+		["", '<p><a href="/">View in Fabric</a></p>'],
+		["body", "<p> [View in Fabric](url)"],
+		["start", "[View in Fabric](url)<p><a>View in Fabric</a>"],
+		["<p>[View in Fabric](broken", "<a>View in Fabric</a>"],
+		["<p>other", "[View in Fabric](url)<a>View in Fabric</a>"],
+	])(
+		"inserts before the first complete back-link after '%s'",
+		(head, tail) => {
+			const uploads = [{ s3Key: "story-media/p/s/x.png", name: "x.png" }];
+			expect(appendAttachmentsSection(head + tail, uploads)).toBe(
+				`${head ? `${head}\n\n` : ""}## Attachments\n\n![x.png](story-media/p/s/x.png)\n\n${tail}`,
+			);
+		},
+	);
+
+	it("scans unfinished back-link anchors promptly", () => {
+		const input = `${"<a ".repeat(60_000)}text`;
+		const start = performance.now();
+		const result = appendAttachmentsSection(input, [
+			{ s3Key: "story-media/p/s/x.png", name: "x.png" },
+		]);
+		expect(performance.now() - start).toBeLessThan(1_000);
+		expect(result).toBe(
+			`${input}\n\n## Attachments\n\n![x.png](story-media/p/s/x.png)\n`,
+		);
+	});
+
 	it("returns description unchanged when no uploads", () => {
 		expect(appendAttachmentsSection("hello", [])).toBe("hello");
 	});

@@ -189,7 +189,7 @@ describe("reports.templates.overrides.set", () => {
 			"example-project",
 			"example-member",
 			"REPORT_READ",
-			undefined,
+			{ user: ctx.user, session: ctx.session },
 			{ admitUnreachableOrganizationMember: true },
 		);
 		expect(mocks.setReportTemplateOverride).toHaveBeenCalledWith(

@@ -10,7 +10,11 @@
  * Called by the orchestrator before delegating to weave agents.
  */
 
-import { db, hasProjectAccess } from "@repo/database";
+import {
+	db,
+	hasProjectAccess,
+	markPlannedOverviewFieldsForPrompt,
+} from "@repo/database";
 
 const WEAVE_AGENT_IDS = new Set([
 	"weave_thread",
@@ -151,14 +155,23 @@ export async function enrichWeaveDelegationMessage(input: {
 	// 4. Inject project context (stack, frameworks)
 	// Project ownership already validated above — safe to query by ID for extra fields
 	try {
-		const project = await db.project.findUnique({
+		const projectRow = await db.project.findUnique({
 			where: { id: input.projectId },
 			select: {
 				name: true,
 				description: true,
 				techStack: true,
+				organizationId: true,
 			},
 		});
+		// Accepted To Be tech reaches the agent marked as planned (Fizzy #2188),
+		// scoped by the organization that owns the project row.
+		const project = projectRow
+			? await markPlannedOverviewFieldsForPrompt(projectRow, {
+					projectId: input.projectId,
+					organizationId: projectRow.organizationId,
+				})
+			: null;
 
 		if (project) {
 			const contextParts: string[] = [];

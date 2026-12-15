@@ -74,7 +74,7 @@ export type RepoCredentialResult =
 
 /**
  * Sync legacy Project.repositoryUrl fields when a repo integration is added.
- * Sets the legacy fields only if no primary repo is currently set.
+ * An API-created project may have a URL but no owner/name for coding runs.
  * Called from connect procedures and OAuth callbacks.
  */
 export async function syncLegacyProjectRepoOnConnect(
@@ -86,19 +86,48 @@ export async function syncLegacyProjectRepoOnConnect(
 ): Promise<void> {
 	const project = await db.project.findUnique({
 		where: { id: projectId },
-		select: { repositoryUrl: true },
+		select: {
+			repositoryUrl: true,
+			repositoryOwner: true,
+			repositoryName: true,
+			defaultBranch: true,
+		},
 	});
-	if (!project?.repositoryUrl) {
-		await db.project.update({
-			where: { id: projectId },
-			data: {
-				repositoryUrl,
-				repositoryOwner,
-				repositoryName,
-				defaultBranch: defaultBranch ?? "main",
-			},
-		});
+	if (!project || (project.repositoryOwner && project.repositoryName)) {
+		return;
 	}
+	if (
+		(project.repositoryOwner &&
+			project.repositoryOwner !== repositoryOwner) ||
+		(project.repositoryName && project.repositoryName !== repositoryName)
+	) {
+		return;
+	}
+	if (project.repositoryUrl && project.repositoryUrl !== repositoryUrl) {
+		const existing = parseRepoUrl(project.repositoryUrl);
+		const incoming = parseRepoUrl(repositoryUrl);
+		if (!existing || !incoming) {
+			return;
+		}
+		const same =
+			existing.provider === "GITHUB" && incoming.provider === "GITHUB"
+				? existing.url.toLowerCase() === incoming.url.toLowerCase()
+				: existing.url === incoming.url;
+		if (!same) {
+			return;
+		}
+	}
+	// A different connect or branch edit may have won while we were reading.
+	// Match the snapshot so a late callback cannot replace the new primary.
+	await db.project.updateMany({
+		where: { id: projectId, ...project },
+		data: {
+			repositoryUrl,
+			repositoryOwner,
+			repositoryName,
+			defaultBranch: defaultBranch ?? project.defaultBranch ?? "main",
+		},
+	});
 }
 
 /**

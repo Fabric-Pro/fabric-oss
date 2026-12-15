@@ -118,3 +118,9 @@ describe("computeHuddleContentHash", () => {
 		expect(empty).not.toBe(populated);
 	});
 });
+
+it("quipHtmlToMarkdown decodes only one layer of HTML entities", () => {
+	expect(
+		quipHtmlToMarkdown("<p>&amp;quot; &amp;lt; &amp;#39; &amp;nbsp;</p>"),
+	).toContain("&quot; &lt; &#39; &nbsp;");
+});

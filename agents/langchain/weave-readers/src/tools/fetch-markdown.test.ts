@@ -97,3 +97,19 @@ describe("fetchRfc", () => {
 		assert.equal(result.content, MARKDOWN);
 	});
 });
+
+it("fetchUrl decodes one layer of HTML entities", async () => {
+	stubFetch("<p>&amp;quot; &amp;lt;</p>", "text/html");
+	const result = await run(createWebSearchTools(), "fetchUrl", {
+		url: "https://example.com/docs",
+	});
+	assert.equal(result.content, "&quot; &lt;");
+});
+
+it("fetchRfc decodes one layer of HTML entities", async () => {
+	stubFetch("<p>&amp;quot; &amp;lt;</p>", "text/html");
+	const result = await run(createWebFetchTools(), "fetchRfc", {
+		url: "https://www.rfc-editor.org/rfc/rfc9111",
+	});
+	assert.equal(result.content, "&quot; &lt;");
+});

@@ -73,6 +73,8 @@ vi.mock("@repo/database", () => ({
 	hasOrganizationTie: vi.fn(async () => true),
 	hasProjectAccess: (...a: unknown[]) => mocks.hasProjectAccess(...a),
 	StoryVersionConflictError: class extends Error {},
+	// Planned-marking is off: the loader hands its input back (Fizzy #2188).
+	markPlannedOverviewFieldsForPrompt: async (fields: unknown) => fields,
 }));
 vi.mock("../../../../lib/effective-project-permissions", () => ({
 	resolveEffectiveProjectPermissions: (...a: unknown[]) =>

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("@repo/database", () => ({
 	getPrototypeRunForWorker: vi.fn(),
 	projectPlacementRefusal: vi.fn(),
+	markPlannedOverviewFieldsForPrompt: vi.fn(),
 }));
 vi.mock("@repo/database/prisma/client", () => ({
 	db: {
@@ -13,9 +14,11 @@ vi.mock("@repo/database/prisma/client", () => ({
 
 import {
 	getPrototypeRunForWorker,
+	markPlannedOverviewFieldsForPrompt,
 	projectPlacementRefusal,
 } from "@repo/database";
 import { db } from "@repo/database/prisma/client";
+import { OVERVIEW_PLANNED_MARKER } from "@repo/database/src/project-overview-prompt-marking";
 import { assemblePrototypeContext } from "../assemble-prototype-context";
 
 const RUN = {
@@ -32,6 +35,10 @@ const RUN = {
 describe("assemblePrototypeContext", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+		// Planned marking off (Fizzy #2188): the fields come back untouched.
+		vi.mocked(markPlannedOverviewFieldsForPrompt).mockImplementation(
+			async (fields) => fields,
+		);
 		vi.mocked(projectPlacementRefusal).mockResolvedValue(null);
 		vi.mocked(db.userStory.findFirst).mockResolvedValue({
 			id: "story-1",
@@ -103,5 +110,52 @@ describe("assemblePrototypeContext", () => {
 		const context = await assemblePrototypeContext({ runId: "run-1" });
 
 		expect(context).not.toContain("page-comments");
+	});
+
+	it("keeps today's project block with planned marking off (Fizzy #2188)", async () => {
+		vi.mocked(getPrototypeRunForWorker).mockResolvedValue(RUN as never);
+		vi.mocked(db.project.findUnique).mockResolvedValue({
+			name: "Example Project",
+			description: "Example description",
+			techStack: ["React", "Kubernetes"],
+			organizationId: "row-org",
+		} as never);
+
+		const context = await assemblePrototypeContext({ runId: "run-1" });
+
+		expect(context).toContain(
+			'<untrusted-data source="fabric-project">\nProject: Example Project\nDescription: Example description\nTech stack: React, Kubernetes\n</untrusted-data>',
+		);
+	});
+
+	it("marks only the To Be tech, with the project row's organization (Fizzy #2188)", async () => {
+		vi.mocked(getPrototypeRunForWorker).mockResolvedValue(RUN as never);
+		vi.mocked(db.project.findUnique).mockResolvedValue({
+			name: "Example Project",
+			description: null,
+			techStack: ["React", "Kubernetes"],
+			organizationId: "row-org",
+		} as never);
+		vi.mocked(markPlannedOverviewFieldsForPrompt).mockImplementation(
+			async (fields) => ({
+				...fields,
+				techStack: fields.techStack?.map((tech) =>
+					tech === "Kubernetes"
+						? `${tech} ${OVERVIEW_PLANNED_MARKER}`
+						: tech,
+				),
+			}),
+		);
+
+		const context = await assemblePrototypeContext({ runId: "run-1" });
+
+		expect(context).toContain(
+			`Tech stack: React, Kubernetes ${OVERVIEW_PLANNED_MARKER}\n`,
+		);
+		expect(context.split(OVERVIEW_PLANNED_MARKER)).toHaveLength(2);
+		expect(markPlannedOverviewFieldsForPrompt).toHaveBeenCalledWith(
+			expect.objectContaining({ techStack: ["React", "Kubernetes"] }),
+			{ projectId: "project-1", organizationId: "row-org" },
+		);
 	});
 });

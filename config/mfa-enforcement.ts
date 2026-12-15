@@ -5,6 +5,11 @@
  * without booting Next.js. Returns `true` when the signed-in member must be
  * redirected to enroll two-factor authentication before accessing the org.
  *
+ * Lives in `@repo/config` — the one package both `apps/web` and
+ * `packages/api` already import — so the web layout's redirect decision and
+ * the API-layer gate (`packages/api/lib/org-mfa-gate.ts`) evaluate the SAME
+ * predicate from a single source instead of two copies that can drift.
+ *
  * The rules, in order:
  *  - `twoFactorGloballyEnabled`: if 2FA is not available platform-wide there is
  *    nothing to enroll into, so never gate.

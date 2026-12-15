@@ -34,8 +34,19 @@ async function ipLockedOut(ip: string): Promise<boolean> {
 		const raw = await redis.get<string>(`bf:ip-locks:${ip}`);
 		const count = Number.parseInt(raw ?? "0", 10);
 		return count > IP_LOCKOUT_CAP;
-	} catch {
-		// Fail open at the IP-cap layer — don't break authentication on Redis errors
+	} catch (error) {
+		// Fail open at the IP-cap layer — don't break authentication on Redis
+		// errors. The account lock itself still applies; warn so the outage
+		// is visible instead of silently degrading the IP cap.
+		logger.warn(
+			{
+				event: "auth.bruteforce.ipcap.unavailable",
+				security: true,
+				ip,
+				error: error instanceof Error ? error.message : String(error),
+			},
+			"IP lockout cap lookup unavailable, failing open",
+		);
 		return false;
 	}
 }
@@ -55,7 +66,18 @@ async function bumpIpLockCounter(ip: string): Promise<number> {
 			await redis.expire(key, IP_LOCKOUT_KEY_TTL_SEC);
 		}
 		return count;
-	} catch {
+	} catch (error) {
+		// Fail open like the lookup above: the account lock already applied,
+		// only the IP-cap counter is lost. Warn so the outage is visible.
+		logger.warn(
+			{
+				event: "auth.bruteforce.ipcap.unavailable",
+				security: true,
+				ip,
+				error: error instanceof Error ? error.message : String(error),
+			},
+			"IP lockout cap increment unavailable, failing open",
+		);
 		return 0;
 	}
 }

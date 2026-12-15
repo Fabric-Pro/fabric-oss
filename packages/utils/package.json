@@ -418,6 +418,11 @@
 			"import": "./lib/markdown-heading.ts",
 			"default": "./lib/markdown-heading.ts"
 		},
+		"./story-media-markup": {
+			"types": "./lib/story-media-markup.ts",
+			"import": "./lib/story-media-markup.ts",
+			"default": "./lib/story-media-markup.ts"
+		},
 		"./adf-text": {
 			"types": "./lib/adf-text.ts",
 			"import": "./lib/adf-text.ts",

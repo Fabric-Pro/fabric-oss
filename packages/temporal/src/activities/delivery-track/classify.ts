@@ -48,6 +48,7 @@ import {
 	db,
 	type EngagementProfile,
 	getEngagementProfileConfig,
+	markPlannedOverviewFieldsForPrompt,
 	mergeStoryMarkers,
 	tenantWhere,
 } from "@repo/database";
@@ -739,7 +740,7 @@ export async function classifyDeliveryTracks(
 	const errors: string[] = [];
 	let skipped = 0;
 
-	const project = await db.project.findFirst({
+	const projectRow = await db.project.findFirst({
 		where: { id: projectId, ...tenantWhere(userId, organizationId) },
 		select: {
 			id: true,
@@ -751,16 +752,24 @@ export async function classifyDeliveryTracks(
 			visionCoreActions: true,
 			visionCycle: true,
 			repositoryUrl: true,
+			organizationId: true,
 		},
 	});
 
-	if (!project) {
+	if (!projectRow) {
 		throw new Error(`Project ${projectId} not found or not accessible`);
 	}
 
 	if (storyIds && storyIds.length === 0) {
 		return { classified: 0, skipped: 0, results, errors };
 	}
+
+	// The prompt marks accepted To Be tech as planned (Fizzy #2188), scoped by
+	// the organization that owns the project row, never the input tenant.
+	const project = await markPlannedOverviewFieldsForPrompt(projectRow, {
+		projectId,
+		organizationId: projectRow.organizationId,
+	});
 
 	const candidates = await db.userStory.findMany({
 		where: {

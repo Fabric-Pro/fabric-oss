@@ -12,17 +12,29 @@
  * legacy `TECH_STACK`, `FEATURES`, `GOALS` and `DESCRIPTION` context rows, and
  * the Overview items, which are passed as the thing being evaluated and never
  * as evidence for it.
+ *
+ * Review labels: the additions waiting for review and those a reviewer
+ * rejected, per section, so the prompt can ask for no near-duplicates.
  */
 
 import {
 	isOverviewItemSection,
+	OVERVIEW_ITEM_SECTIONS,
 	type OverviewClassification,
+	type OverviewEvidenceKind,
 	type OverviewGoalHorizon,
 	type OverviewItemOrigin,
 	type OverviewItemSection,
+	overviewLabelKey,
 } from "@repo/utils/project-overview";
+import { stripOverviewPlannedMarker } from "../../../src/project-overview-prompt-marking";
 import type { OverviewCodebaseState } from "../../../src/project-overview-rules";
+import {
+	overviewEvidenceSchema,
+	parseOverviewProposedValue,
+} from "../../../src/project-overview-schema";
 import { db } from "../../client";
+import type { Prisma } from "../../generated/client";
 import {
 	aggregateCodeIndexStatus,
 	getProjectCodeIndexes,
@@ -266,7 +278,13 @@ export async function loadOverviewRefreshProjectState({
 		roadmapItems: stories.map((story) => ({
 			id: story.id,
 			title: story.title,
-			description: plainText(story.description),
+			// Fizzy #2188: a planned marker copied into saved text is never
+			// evidence; strip it before the refresh reads it.
+			description: plainText(
+				story.description === null
+					? null
+					: stripOverviewPlannedMarker(story.description),
+			),
 			kind: String(story.kind),
 			fromPm: story.externalId !== null,
 			updatedAt: story.updatedAt.toISOString(),
@@ -275,7 +293,10 @@ export async function loadOverviewRefreshProjectState({
 			id: document.id,
 			title: document.title,
 			type: String(document.type),
-			excerpt: document.content.slice(0, GENERATED_DOCUMENT_CHARS),
+			excerpt: stripOverviewPlannedMarker(document.content).slice(
+				0,
+				GENERATED_DOCUMENT_CHARS,
+			),
 			updatedAt: document.updatedAt.toISOString(),
 		})),
 		manifestStacks: analyses.flatMap((analysis) => {
@@ -414,4 +435,230 @@ export async function loadOverviewContextSourceRecords({
 		updatedAt: row.updatedAt.toISOString(),
 		contentUpdatedAt: row.contentUpdatedAt?.toISOString() ?? null,
 	}));
+}
+
+/** The most labels a refresh prompt lists per section and list. */
+export const OVERVIEW_REVIEW_LABELS_PER_LIST = 20;
+
+/**
+ * Rows read per page of a section's list: more than are listed, so dropped and
+ * duplicate rows usually leave a full list in one read.
+ */
+const REVIEW_LABEL_ROWS_PER_PAGE = OVERVIEW_REVIEW_LABELS_PER_LIST * 2;
+
+/**
+ * Pages read at most per section and list. Withheld, unparsable and duplicate
+ * rows do not count toward the list, so a run of them is read past, up to
+ * this bound.
+ */
+const REVIEW_LABEL_PAGES = 5;
+
+export interface OverviewRefreshReviewLabels {
+	/** Additions waiting for review, newest first. */
+	undecided: string[];
+	/** Additions a reviewer rejected, most recently decided first. */
+	rejected: string[];
+}
+
+/**
+ * Evidence kinds whose `sourceId` is a project context id, so the Parlume
+ * attendance rule applies to them, as the portal's evidence read does.
+ */
+const CONTEXT_BACKED_EVIDENCE_KINDS: ReadonlySet<OverviewEvidenceKind> =
+	new Set(["CONTEXT_SOURCE", "TRANSCRIPT", "CODE_FILE"]);
+
+interface ReviewLabelRow {
+	id: string;
+	proposedValue: unknown;
+	evidence: unknown;
+}
+type PendingReviewLabelRow = ReviewLabelRow & { createdAt: Date };
+type RejectedReviewLabelRow = ReviewLabelRow & { decidedAt: Date | null };
+
+/**
+ * The rows after `row` in "decided newest first, undecided dates last, then
+ * id" order: the keyset condition for the next page of rejected additions.
+ */
+function afterDecided(row: {
+	id: string;
+	decidedAt: Date | null;
+}): Prisma.ProjectOverviewRecommendationWhereInput[] {
+	if (row.decidedAt === null) {
+		return [{ decidedAt: null, id: { lt: row.id } }];
+	}
+	return [
+		{ decidedAt: { lt: row.decidedAt } },
+		{ decidedAt: row.decidedAt, id: { lt: row.id } },
+		{ decidedAt: null },
+	];
+}
+
+/** The proposed label of a stored addition, or null when a column does not parse. */
+function reviewLabel(
+	row: { proposedValue: unknown; evidence: unknown },
+	withheldContextIds: ReadonlySet<string>,
+): string | null {
+	let label: string;
+	try {
+		const value = parseOverviewProposedValue("ADD_ITEM", row.proposedValue);
+		if (value?.kind !== "ADD_ITEM") {
+			return null;
+		}
+		label = value.item.label;
+	} catch {
+		return null;
+	}
+	const evidence = overviewEvidenceSchema.safeParse(row.evidence);
+	if (!evidence.success) {
+		return null;
+	}
+	const withheld = evidence.data.some(
+		(reference) =>
+			CONTEXT_BACKED_EVIDENCE_KINDS.has(reference.kind) &&
+			withheldContextIds.has(reference.sourceId),
+	);
+	return withheld ? null : label;
+}
+
+/**
+ * Per item section, the labels of the additions waiting for review and of
+ * those a reviewer rejected, so the refresh prompt can tell the model not to
+ * propose them again or reworded (Fizzy #2188). Labels come back as stored;
+ * the prompt clips them.
+ *
+ * Read for the project AND organization, per section and list, so a busy
+ * section cannot crowd out another; a list is read page by page until it holds
+ * its labels or {@link REVIEW_LABEL_PAGES} pages are read. A row whose
+ * proposed value or evidence does not parse is left out.
+ *
+ * Visibility. The labels reach a prompt run for `userId`, the refresh starter,
+ * so a label is left out when any of its context-backed evidence references
+ * (`CONTEXT_SOURCE`, `TRANSCRIPT`, `CODE_FILE`) names a Parlume transcript the
+ * starter did not attend, mirroring the portal's evidence read. Role
+ * permissions need no check: starting a refresh needs PROJECT_UPDATE, which in
+ * every role comes with the context, story, document and repository read
+ * rights the other evidence kinds ask for. An evidence kind added later must
+ * be considered here.
+ */
+export async function loadOverviewRefreshReviewLabels({
+	projectId,
+	organizationId,
+	userId,
+}: {
+	projectId: string;
+	organizationId: string;
+	userId: string;
+}): Promise<Record<OverviewItemSection, OverviewRefreshReviewLabels>> {
+	const select = { proposedValue: true, evidence: true } as const;
+	const base = { projectId, organizationId, kind: "ADD_ITEM" } as const;
+
+	const sessions = await db.parlumeMeetingSession.findMany({
+		where: {
+			projectId,
+			organizationId,
+			transcriptContextId: { not: null },
+			NOT: { attendeeUserIds: { has: userId } },
+		},
+		select: { transcriptContextId: true },
+	});
+	const withheldContextIds = new Set(
+		sessions.flatMap((session) =>
+			session.transcriptContextId ? [session.transcriptContextId] : [],
+		),
+	);
+
+	/**
+	 * Up to the list's labels, newest first, read page by page. Each page
+	 * starts after the previous page's last row (a keyset cursor), so a row
+	 * decided between two reads cannot shift a later row out of view.
+	 */
+	const labelsOf = async <Row extends ReviewLabelRow>(
+		read: (after: Row | undefined) => Promise<Row[]>,
+		excludedKeys: ReadonlySet<string>,
+	): Promise<{ labels: string[]; keys: Set<string> }> => {
+		const labels: string[] = [];
+		const keys = new Set<string>();
+		let after: Row | undefined;
+		for (let page = 0; page < REVIEW_LABEL_PAGES; page += 1) {
+			const rows = await read(after);
+			for (const row of rows) {
+				const label = reviewLabel(row, withheldContextIds);
+				if (label === null) {
+					continue;
+				}
+				const key = overviewLabelKey(label);
+				if (keys.has(key) || excludedKeys.has(key)) {
+					continue;
+				}
+				keys.add(key);
+				labels.push(label);
+				if (labels.length === OVERVIEW_REVIEW_LABELS_PER_LIST) {
+					return { labels, keys };
+				}
+			}
+			after = rows.at(-1);
+			if (rows.length < REVIEW_LABEL_ROWS_PER_PAGE) {
+				break;
+			}
+		}
+		return { labels, keys };
+	};
+
+	const perSection = await Promise.all(
+		OVERVIEW_ITEM_SECTIONS.map(async (section) => {
+			const undecided = await labelsOf(
+				(after: PendingReviewLabelRow | undefined) =>
+					db.projectOverviewRecommendation.findMany({
+						where: {
+							...base,
+							section,
+							status: "PENDING",
+							...(after && {
+								OR: [
+									{ createdAt: { lt: after.createdAt } },
+									{
+										createdAt: after.createdAt,
+										id: { lt: after.id },
+									},
+								],
+							}),
+						},
+						orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+						take: REVIEW_LABEL_ROWS_PER_PAGE,
+						select: { ...select, id: true, createdAt: true },
+					}),
+				new Set(),
+			);
+			// A label listed as waiting for review is listed there only; one
+			// past the pending cap can still show as rejected.
+			const rejected = await labelsOf(
+				(after: RejectedReviewLabelRow | undefined) =>
+					db.projectOverviewRecommendation.findMany({
+						where: {
+							...base,
+							section,
+							status: "DECIDED",
+							decision: "REJECT",
+							...(after && { OR: afterDecided(after) }),
+						},
+						orderBy: [
+							{ decidedAt: { sort: "desc", nulls: "last" } },
+							{ id: "desc" },
+						],
+						take: REVIEW_LABEL_ROWS_PER_PAGE,
+						select: { ...select, id: true, decidedAt: true },
+					}),
+				undecided.keys,
+			);
+			return [
+				section,
+				{ undecided: undecided.labels, rejected: rejected.labels },
+			] as const;
+		}),
+	);
+	const result = Object.fromEntries(perSection) as Record<
+		OverviewItemSection,
+		OverviewRefreshReviewLabels
+	>;
+	return result;
 }

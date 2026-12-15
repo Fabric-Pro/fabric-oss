@@ -1329,6 +1329,24 @@ export async function decideOverviewRecommendations(
 			})),
 			// The Brief keeps the bound `projects.update` applies to it.
 			briefMaxLength: INPUT_BOUNDS.description,
+			// The same rule the read uses to withhold a recommendation's text.
+			// Asked under the project lock, through the locked transaction.
+			citesWithheldEvidence: async (tx, lists) =>
+				(
+					await resolveOverviewEvidence(
+						{
+							projectId: actor.projectId,
+							userId: actor.userId,
+							access,
+						},
+						lists,
+						tx,
+					)
+				).map((resolved) =>
+					resolved.some(
+						(reference) => reference.access === "restricted",
+					),
+				),
 		});
 	} catch (error) {
 		if (isOverviewTransientError(error)) {

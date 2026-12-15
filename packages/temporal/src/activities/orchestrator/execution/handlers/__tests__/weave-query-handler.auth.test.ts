@@ -13,6 +13,9 @@ vi.mock("@repo/agent-core", () => ({
 }));
 vi.mock("@repo/database", () => ({
 	db: { project: { findUnique: vi.fn(async () => null) } },
+	markPlannedOverviewFieldsForPrompt: vi.fn(
+		async (fields: unknown) => fields,
+	),
 }));
 
 afterEach(() => {

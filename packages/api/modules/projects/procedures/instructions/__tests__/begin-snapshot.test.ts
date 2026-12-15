@@ -656,6 +656,7 @@ describe("projects.instructions.begin: publish first, scan afterwards (Fizzy #27
 			"proj_1",
 			"user_1",
 			"instruction:update",
+			{ user: ctx.user, session: ctx.session },
 		);
 		expect(m.createInstructionSnapshot).toHaveBeenCalledWith(
 			expect.objectContaining({

@@ -793,6 +793,24 @@ describe("githubIssueWorkItemType", () => {
 		);
 	});
 
+	it("allows whitespace inside a single opening bracket or parenthesis", () => {
+		for (const title of [
+			"  [  BUG] Login",
+			"\t( defect) Login",
+			"  bug: Login",
+		]) {
+			expect(githubIssueWorkItemType({ title })).toBe("Bug");
+		}
+		expect(githubIssueWorkItemType({ title: "  [(bug)]" })).toBe("Issue");
+	});
+
+	it("scans a long non-bug title promptly", () => {
+		const title = `${" ".repeat(80_000)}Feature`;
+		const start = performance.now();
+		expect(githubIssueWorkItemType({ title })).toBe("Issue");
+		expect(performance.now() - start).toBeLessThan(1_000);
+	});
+
 	it.each(["Bugfix release notes", "Debug panel", "Add booking export"])(
 		'leaves "%s" an issue',
 		(title) => {

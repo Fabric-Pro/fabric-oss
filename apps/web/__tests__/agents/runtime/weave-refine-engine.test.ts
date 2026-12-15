@@ -477,6 +477,8 @@ describe("the weave-refine engine", () => {
 			userId: USER,
 			organizationId: ORG,
 			projectId: PROJECT,
+			user: AUDIT.user,
+			session: undefined,
 			onRefusal: expect.any(Function),
 		});
 		await expect(

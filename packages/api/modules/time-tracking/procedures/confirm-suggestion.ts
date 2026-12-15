@@ -117,6 +117,7 @@ export const confirmTimeSuggestionProcedure = tenantProtectedProcedure
 			suggestion.projectId,
 			userId,
 			Permissions.TIME_LOG,
+			{ user: context.user, session: context.session },
 		);
 
 		switch (suggestion.status) {

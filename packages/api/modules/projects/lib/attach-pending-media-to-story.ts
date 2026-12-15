@@ -84,6 +84,7 @@ import {
 	downloadTeamsHostedContent,
 	DownloadFailedError as TeamsDownloadFailedError,
 } from "@repo/integrations/microsoft";
+import { graphSegment } from "@repo/integrations/microsoft/graph-segment";
 import {
 	AuthFailedError,
 	downloadSlackFile,
@@ -958,10 +959,10 @@ function resolveTeamsMessageUrl({
 		// shape for replies (bug_002 fix from PR #1166) and the flat
 		// `/messages/{messageId}/...` shape for roots. This branch is now
 		// largely diagnostic — fresh ingestion always populates `srcUrl`.
-		const base = `https://graph.microsoft.com/v1.0/teams/${meta.teamId}/channels/${meta.channelId}/messages`;
+		const base = `https://graph.microsoft.com/v1.0/teams/${graphSegment(meta.teamId)}/channels/${graphSegment(meta.channelId)}/messages`;
 		return ref.parentMessageId !== undefined
-			? `${base}/${ref.parentMessageId}/replies/${ref.messageId}`
-			: `${base}/${ref.messageId}`;
+			? `${base}/${graphSegment(ref.parentMessageId)}/replies/${graphSegment(ref.messageId)}`
+			: `${base}/${graphSegment(ref.messageId)}`;
 	}
 	throw new TeamsDownloadFailedError(
 		"Cannot resolve Teams message URL — missing teamId/channelId in sourceMetadata",

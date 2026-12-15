@@ -58,10 +58,10 @@ export const PROJECT_SETTINGS_SECTIONS = [
 	},
 	{
 		id: "agent-runtime",
-		label: "Agent Runtime",
-		description: "Desktop, remote servers, harness",
+		label: "Machines & execution",
+		description: "Connection, access and routing",
 		keywords:
-			"remote servers, Fabric Desktop, harness, coding tasks, MCP, CLI, execution defaults",
+			"agent runtime, pairing, machines, remote servers, Fabric Desktop, harness, coding tasks, MCP, CLI, execution defaults",
 	},
 	{
 		id: "members",

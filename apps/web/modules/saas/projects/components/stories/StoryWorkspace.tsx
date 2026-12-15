@@ -264,6 +264,7 @@ import { ProposalTicketReviewBar } from "./ProposalTicketReviewBar";
 import { AiReprioritizeControl } from "./priority/AiReprioritizeControl";
 import { useAiReassessEligibility } from "./priority/useAiReassessEligibility";
 import { ReadinessPanel } from "./ReadinessPanel";
+import { usePendingStageRequests } from "./StageRequestsInbox";
 import { StoryTagsAndCategories } from "./StoryCategoryFields";
 import { StoryEvidence } from "./StoryEvidence";
 import { StoryKindRegenerationNotice } from "./StoryKindRegenerationNotice";
@@ -2257,7 +2258,7 @@ export function StoryWorkspace({
 			immediatelyRender: false,
 			editorProps: {
 				attributes: {
-					class: "p-6 tiptap min-h-[400px] focus:outline-none",
+					class: "px-4 py-5 sm:px-8 tiptap min-h-[400px] focus:outline-none",
 				},
 				// Route image paste/drop through the shared S3 upload hook so the
 				// description JSON stores `data-s3-key` references instead of
@@ -3548,6 +3549,92 @@ export function StoryWorkspace({
 		story.acceptanceCriteria,
 		lastEditedAtTimestamp,
 	]);
+
+	// Publication is a governed transition. Never infer it from the roadmap label.
+	const canRequestPublication =
+		maturationV2 &&
+		canEdit &&
+		getMaturationStatus(story) === "DONE" &&
+		story.draftingStage !== "CLOSED" &&
+		story.draftingStage !== "PUBLISHED";
+	const requestsForPublication = usePendingStageRequests(
+		projectId,
+		organizationId ?? null,
+		canRequestPublication,
+	);
+	const awaitingPublication =
+		canRequestPublication &&
+		requestsForPublication.data?.some(
+			(request) =>
+				request.storyId === story.id &&
+				request.toStage === "PUBLISHED" &&
+				request.status === "PENDING",
+		);
+	const previousPublication = useRef<string | null>(null);
+	useEffect(() => {
+		const previous = previousPublication.current;
+		previousPublication.current = awaitingPublication ? story.id : null;
+		if (
+			canRequestPublication &&
+			previous === story.id &&
+			!awaitingPublication &&
+			requestsForPublication.isSuccess
+		) {
+			void queryClient.invalidateQueries({ queryKey: storyGetQueryKey });
+			void queryClient.invalidateQueries({
+				queryKey: storiesListQueryKey,
+			});
+			void invalidateStoryReadiness(queryClient, {
+				projectId,
+				storyId: story.id,
+			});
+			onStoryUpdated?.();
+		}
+	}, [
+		awaitingPublication,
+		canRequestPublication,
+		requestsForPublication.isSuccess,
+		story.id,
+		projectId,
+		queryClient,
+		storyGetQueryKey,
+		storiesListQueryKey,
+		onStoryUpdated,
+	]);
+	const publishForDevelopment = useMutation({
+		mutationFn: () =>
+			orpcClient.projects.stories.updateDraftingStage({
+				projectId,
+				storyId: story.id,
+				organizationId: organizationId ?? null,
+				targetStage: "PUBLISHED",
+			}),
+		onSuccess: (result) => {
+			if (result.pendingStageRequest) {
+				toast.info("Publication requested. Waiting for approval.");
+				void requestsForPublication.refetch();
+			} else if (result.story.draftingStage === "PUBLISHED") {
+				toast.success("Published for development");
+			}
+		},
+		onError: (error) =>
+			toast.error("Could not publish for development", {
+				description: error.message,
+			}),
+		onSettled: async () => {
+			await Promise.all([
+				queryClient.invalidateQueries({ queryKey: storyGetQueryKey }),
+				queryClient.invalidateQueries({
+					queryKey: storiesListQueryKey,
+				}),
+				invalidateStoryReadiness(queryClient, {
+					projectId,
+					storyId: story.id,
+				}),
+			]);
+			onStoryUpdated?.();
+		},
+	});
 
 	// Maturation V2 status picker. A dedicated mutation — deliberately NOT the
 	// full `updateMutation` — because that one's onSuccess clears
@@ -6350,8 +6437,9 @@ export function StoryWorkspace({
 																	false,
 																)
 															}
+															aria-label="Story title"
 															placeholder="Story title..."
-															className="h-auto py-1.5 pl-10 pr-3 text-xl md:text-2xl font-semibold tracking-tight border border-transparent shadow-none w-full transition-colors hover:bg-muted/40 hover:border-border focus-visible:bg-background focus-visible:border-input focus-visible:ring-1 focus-visible:ring-ring cursor-text truncate"
+															className="h-auto py-1.5 pl-10 pr-3 text-base md:text-lg font-semibold tracking-tight border border-transparent shadow-none w-full transition-colors hover:bg-muted/40 hover:border-border focus-visible:bg-background focus-visible:border-input focus-visible:ring-1 focus-visible:ring-ring cursor-text truncate"
 														/>
 													</TooltipTrigger>
 													<TooltipContent
@@ -7349,6 +7437,41 @@ export function StoryWorkspace({
 													</DropdownMenuContent>
 												</DropdownMenu>
 											)}
+											{maturationV2 &&
+												currentStage === "DONE" &&
+												!isClosed &&
+												story.draftingStage !==
+													"PUBLISHED" &&
+												(!canEdit ? (
+													<span className="text-xs text-muted-foreground">
+														Ask an editor to publish
+														for development.
+													</span>
+												) : (
+													<Button
+														type="button"
+														size="sm"
+														variant="outline"
+														disabled={
+															hasUnsavedChanges ||
+															maturationStatusMutation.isPending ||
+															awaitingPublication ||
+															requestsForPublication.isFetching ||
+															publishForDevelopment.isPending
+														}
+														onClick={() =>
+															publishForDevelopment.mutate()
+														}
+													>
+														{awaitingPublication
+															? "Waiting for publication approval"
+															: hasUnsavedChanges
+																? "Save changes before publishing"
+																: publishForDevelopment.isPending
+																	? "Publishing…"
+																	: "Publish for development"}
+													</Button>
+												))}
 											<div className="flex-1" />
 											{/* Enhance is hidden in Maturation V2 — the maturation
 									  pipeline is driven by Refresh Clean Spec, and the stage
@@ -8279,7 +8402,7 @@ export function StoryWorkspace({
 													>
 														<EditorContent
 															editor={editor}
-															className="prose prose-sm max-w-none dark:prose-invert"
+															className="prose prose-sm mx-auto max-w-3xl break-words dark:prose-invert prose-headings:text-base prose-p:leading-6"
 														/>
 													</div>
 													{showDiffPreviewPanes &&

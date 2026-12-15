@@ -293,10 +293,10 @@ function visibleContent(node: Node): "text" | "image" | null {
 /** Escape Markdown link targets, preserving literal backslashes on reload. */
 function linkTarget(link: Element): string {
 	const href = (link.getAttribute("href") ?? "")
-		.replaceAll("\\", "\\\\")
+		.replace(/\\/g, "\\\\")
 		.replace(/([()])/g, "\\$1");
 	const title = (link.getAttribute("title") ?? "")
-		.replaceAll("\\", "\\\\")
+		.replace(/\\/g, "\\\\")
 		.replace(/(\n+\s*)+/g, "\n")
 		.replace(/"/g, '\\"');
 	return title ? `${href} "${title}"` : href;

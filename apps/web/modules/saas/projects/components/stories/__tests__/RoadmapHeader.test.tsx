@@ -85,7 +85,7 @@ beforeEach(() => {
 	state.sync = 113;
 	localStorage.clear();
 });
-function renderRoadmap(grouped = true) {
+function renderRoadmap(grouped = true, synced = 325, hasPMIntegration = false) {
 	const client = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
 	});
@@ -98,7 +98,8 @@ function renderRoadmap(grouped = true) {
 				projectId="project_1"
 				organizationId={null}
 				userRole="owner"
-				synced={325}
+				synced={synced}
+				hasPMIntegration={hasPMIntegration}
 				unsynced={81}
 				priorityEnabled
 				section="items"
@@ -222,7 +223,7 @@ it("renders the busy configuration once in the header, status and results rows",
 	expect(onStages).toHaveBeenCalledOnce();
 	await user.click(screen.getByRole("button", { name: "Show 908 hidden" }));
 	expect(onShowHidden).toHaveBeenCalledOnce();
-	await user.click(screen.getByRole("button", { name: /More filters/ }));
+	await user.click(screen.getByRole("button", { name: /^Filters/ }));
 	expect(
 		await screen.findByRole("button", { name: "Tags: Any" }),
 	).toBeInTheDocument();
@@ -308,5 +309,14 @@ it.each([true, false])(
 				? "406 work items · 3 lanes · Show 908 hidden"
 				: "406 work items · Show 908 hidden",
 		);
+	},
+);
+
+it.each([false, true])(
+	"only shows zero PM links when an integration is connected (%s)",
+	(connected) => {
+		renderRoadmap(true, 0, connected);
+		const status = screen.getByTestId("roadmap-status-row");
+		expect(status.textContent?.includes("linked to PM")).toBe(connected);
 	},
 );

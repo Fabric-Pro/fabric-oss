@@ -38,6 +38,9 @@ import { useEffect, useMemo, useRef } from "react";
 import { toast } from "sonner";
 import { useDebounceValue } from "usehooks-ts";
 import { EmailVerified } from "../EmailVerified";
+import { AdminStepUpDialog } from "./AdminStepUpDialog";
+import { type AdminStepUpDeps, withAdminStepUpRetry } from "./admin-step-up";
+import { useAdminStepUpPrompt } from "./use-admin-step-up-prompt";
 
 const ITEMS_PER_PAGE = 10;
 
@@ -64,6 +67,32 @@ export function UserList() {
 			},
 		}),
 	);
+
+	// Tier-1 admin step-up (enforce mode only; inert while the server
+	// observes): collect the current two-factor code in a dialog, verify it
+	// through the existing two-factor client, and retry the action once.
+	// Backup codes (hyphenated) take the same verify route the settings
+	// two-factor block uses. An unenrolled admin is routed to enrolment
+	// instead. See ./admin-step-up.ts and ./AdminStepUpDialog.tsx.
+	const stepUpPrompt = useAdminStepUpPrompt();
+
+	const adminStepUpDeps: AdminStepUpDeps = {
+		promptForCode: stepUpPrompt.requestCode,
+		verifyCode: async (code: string) =>
+			code.includes("-")
+				? authClient.twoFactor.verifyBackupCode({
+						code,
+						disableSession: true,
+					})
+				: authClient.twoFactor.verifyTotp({ code }),
+		onTwoFactorRequired: () => {
+			toast.error(t("admin.users.stepUp.twoFactorRequired"));
+			window.location.href = new URL(
+				"/app/settings/security",
+				window.location.origin,
+			).toString();
+		},
+	};
 
 	const previousSearchTerm = useRef(debouncedSearchTerm);
 	useEffect(() => {
@@ -94,11 +123,16 @@ export function UserList() {
 			}),
 		);
 
-		await authClient.admin.impersonateUser({
-			userId,
-		});
-		await refetch();
+		const { error } = await withAdminStepUpRetry(
+			() => authClient.admin.impersonateUser({ userId }),
+			adminStepUpDeps,
+		);
 		toast.dismiss(toastId);
+		if (error) {
+			toast.error(error.message);
+			return;
+		}
+		await refetch();
 		window.location.href = new URL(
 			"/app",
 			window.location.origin,
@@ -108,9 +142,10 @@ export function UserList() {
 	const deleteUser = async (id: string) => {
 		toast.promise(
 			async () => {
-				const { error } = await authClient.admin.removeUser({
-					userId: id,
-				});
+				const { error } = await withAdminStepUpRetry(
+					() => authClient.admin.removeUser({ userId: id }),
+					adminStepUpDeps,
+				);
 
 				if (error) {
 					throw error;
@@ -148,10 +183,10 @@ export function UserList() {
 	};
 
 	const assignAdminRole = async (id: string) => {
-		const { error } = await authClient.admin.setRole({
-			userId: id,
-			role: "admin",
-		});
+		const { error } = await withAdminStepUpRetry(
+			() => authClient.admin.setRole({ userId: id, role: "admin" }),
+			adminStepUpDeps,
+		);
 
 		if (error) {
 			toast.error(error.message);
@@ -164,10 +199,10 @@ export function UserList() {
 	};
 
 	const removeAdminRole = async (id: string) => {
-		const { error } = await authClient.admin.setRole({
-			userId: id,
-			role: "user",
-		});
+		const { error } = await withAdminStepUpRetry(
+			() => authClient.admin.setRole({ userId: id, role: "user" }),
+			adminStepUpDeps,
+		);
 
 		if (error) {
 			toast.error(error.message);
@@ -389,6 +424,12 @@ export function UserList() {
 					onChangeCurrentPage={setCurrentPage}
 				/>
 			)}
+
+			<AdminStepUpDialog
+				open={stepUpPrompt.open}
+				onSubmit={stepUpPrompt.submit}
+				onCancel={stepUpPrompt.cancel}
+			/>
 		</Card>
 	);
 }

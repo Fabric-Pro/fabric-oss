@@ -20,6 +20,17 @@ export type EffectiveProjectAccess = {
 	 */
 	organizationDeleted?: boolean;
 	/**
+	 * Whether the project's organization requires two-factor authentication
+	 * for its members (SOC 2 CC6.1). Read in the same query as the project
+	 * row, like `organizationDeleted`, so the API-layer org-MFA gate in
+	 * `assertProjectPermission` can evaluate the PROJECT's organization —
+	 * which may differ from the session organization — without a second
+	 * round trip. `false` for a project with no organization; optional only
+	 * so older test doubles of this shape stay valid, an absent value reads
+	 * as "not required".
+	 */
+	organizationRequireTwoFactor?: boolean;
+	/**
 	 * Whether the caller can open the project ("Project reach" in
 	 * `CONCEPTS.md`): the same answer `hasProjectAccess` gives, and the same
 	 * field `resolveProjectAccess` in `@repo/database` carries. `false` for an
@@ -93,7 +104,12 @@ export async function resolveEffectiveProjectPermissions(
 				// Folded into this lookup rather than a second query: the
 				// permission check refuses a project whose organization is
 				// deleted, and the tenant middleware only checks the SESSION's.
-				organization: { select: { deletedAt: true } },
+				// `requireTwoFactor` rides along for the same reason: the
+				// org-MFA gate evaluates the PROJECT's organization, not the
+				// session's.
+				organization: {
+					select: { deletedAt: true, requireTwoFactor: true },
+				},
 			},
 		}),
 		client.projectMember.findUnique({
@@ -105,6 +121,8 @@ export async function resolveEffectiveProjectPermissions(
 		return null;
 	}
 	const organizationDeleted = project.organization?.deletedAt != null;
+	const organizationRequireTwoFactor =
+		project.organization?.requireTwoFactor ?? false;
 
 	// PATH 1 — PERSONAL-PROJECT OWNER. Named, not lettered: this file and
 	// `../orpc/middleware/require-permission.ts` used to letter the same three
@@ -120,6 +138,7 @@ export async function resolveEffectiveProjectPermissions(
 			source: "owner",
 			organizationId: null,
 			organizationDeleted: false,
+			organizationRequireTwoFactor: false,
 			isVisible: true,
 		};
 	}
@@ -137,6 +156,7 @@ export async function resolveEffectiveProjectPermissions(
 			source: "project-member",
 			organizationId: project.organizationId,
 			organizationDeleted,
+			organizationRequireTwoFactor,
 			isVisible: true,
 		};
 	}
@@ -165,6 +185,7 @@ export async function resolveEffectiveProjectPermissions(
 				source: "org",
 				organizationId: project.organizationId,
 				organizationDeleted,
+				organizationRequireTwoFactor,
 				isVisible: project.userId === userId,
 			};
 		}
@@ -175,6 +196,7 @@ export async function resolveEffectiveProjectPermissions(
 		source: "none",
 		organizationId: project.organizationId,
 		organizationDeleted,
+		organizationRequireTwoFactor,
 		isVisible: false,
 	};
 }

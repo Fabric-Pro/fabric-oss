@@ -124,9 +124,15 @@ export async function connectLoopServerAs(input: {
 	reportedStatus?: unknown;
 	token: string;
 	pairingId?: string;
+	deviceClaim?: {
+		codeHash: string;
+		receipt: string;
+		secret: string;
+		connectionId: string | null;
+	};
 }) {
 	const { organizationId, origin, actor } = input;
-	const { LoopClient, loopStatusRefusal, parseLoopStatus } = await import(
+	const { LoopClient, loopSubmissionRefusal, parseLoopStatus } = await import(
 		"@repo/temporal/coding-execution"
 	);
 	const relay = origin === LOOP_RELAY_ORIGIN;
@@ -142,11 +148,11 @@ export async function connectLoopServerAs(input: {
 					"The server sent no status Fabric understands. Update Fabric Agents on the server.",
 			});
 		}
-		refusal = loopStatusRefusal(reported);
+		refusal = loopSubmissionRefusal(reported);
 	} else {
 		const client = new LoopClient(origin, input.token);
 		try {
-			refusal = loopStatusRefusal(await client.status());
+			refusal = loopSubmissionRefusal(await client.status());
 		} catch (error) {
 			throw new ORPCError("SERVICE_UNAVAILABLE", {
 				message: await describeLoopVerificationError(error, () =>
@@ -159,7 +165,8 @@ export async function connectLoopServerAs(input: {
 		throw new ORPCError("PRECONDITION_FAILED", { message: refusal });
 	}
 
-	const notifySecret = randomBytes(32).toString("base64url");
+	const notifySecret =
+		input.deviceClaim?.secret ?? randomBytes(32).toString("base64url");
 	const ownerUserId = input.scope === "TEAM" ? null : actor.id;
 	const auditActor = {
 		type: "user" as const,
@@ -168,6 +175,32 @@ export async function connectLoopServerAs(input: {
 		nameSnapshot: actor.name,
 	};
 	const server = await db.$transaction(async (tx) => {
+		if (input.deviceClaim?.connectionId) {
+			const prior = await tx.projectRemoteAgentServer.findFirst({
+				where: {
+					id: input.deviceClaim.connectionId,
+					projectId: input.projectId,
+					userId: actor.id,
+					scope: input.scope,
+					kind: "FABRIC_LOOP",
+					isActive: true,
+					url: LOOP_RELAY_ORIGIN,
+				},
+				select: {
+					id: true,
+					userId: true,
+					name: true,
+					scope: true,
+					kind: true,
+					url: true,
+					profileId: true,
+				},
+			});
+			if (!prior) {
+				throw new ORPCError("NOT_FOUND");
+			}
+			return prior;
+		}
 		const credential = await createCredential(
 			{
 				organizationId,
@@ -210,7 +243,31 @@ export async function connectLoopServerAs(input: {
 			},
 			tx,
 		);
-		if (input.pairingId) {
+		if (input.deviceClaim) {
+			// Compare and spend inside the transaction. Concurrent cancellation,
+			// expiry or another redemption rolls back the entire connection.
+			const result = await tx.projectLoopPairing.updateMany({
+				where: {
+					id: input.pairingId,
+					projectId: input.projectId,
+					userId: actor.id,
+					scope: input.scope,
+					codeHash: input.deviceClaim.codeHash,
+					consumedAt: null,
+					expiresAt: { gt: new Date() },
+				},
+				data: {
+					codeHash: input.deviceClaim.receipt,
+					consumedAt: new Date(),
+					connectionId: created.id,
+				},
+			});
+			if (result.count !== 1) {
+				throw new ORPCError("CONFLICT", {
+					message: "Pairing changed. Check the request in Fabric.",
+				});
+			}
+		} else if (input.pairingId) {
 			await completeLoopPairing(input.pairingId, created.id, tx);
 		}
 		await recordAuditTx(tx, {

@@ -102,10 +102,10 @@ test.describe("Roadmap filters — audit", () => {
 		const totalText = await readCountText(page);
 		const total = parseTotalCount(totalText);
 
-		// Sync is a multiselect dropdown under the inline "More filters"
+		// Sync is a multiselect dropdown under the inline "Filters"
 		// disclosure (collapsed by default) — open it, open the Sync dropdown,
 		// pick Synced, then close the popover.
-		await page.getByRole("button", { name: /more filters/i }).click();
+		await page.getByRole("button", { name: /^filters/i }).click();
 		await page.getByRole("button", { name: "Sync filter" }).click();
 		await page.getByRole("option", { name: /^synced$/i }).click();
 		await page.keyboard.press("Escape");
@@ -133,9 +133,9 @@ test.describe("Roadmap filters — audit", () => {
 			.getByRole("button", { name: "Sort options" })
 			.waitFor({ state: "visible", timeout: 15_000 });
 
-		// Sync lives under the inline "More filters" disclosure — open it, then
+		// Sync lives under the inline "Filters" disclosure — open it, then
 		// pick Unsynced from the Sync dropdown and close the popover.
-		await page.getByRole("button", { name: /more filters/i }).click();
+		await page.getByRole("button", { name: /^filters/i }).click();
 		await page.getByRole("button", { name: "Sync filter" }).click();
 		await page.getByRole("option", { name: /^unsynced$/i }).click();
 		await page.keyboard.press("Escape");

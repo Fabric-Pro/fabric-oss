@@ -5,6 +5,7 @@ vi.mock("@repo/database", () => ({ db: {} }));
 import {
 	blockingLoopChecks,
 	checksFor,
+	chooseLoopServer,
 	isLoopRepo,
 } from "../lib/loop-readiness";
 
@@ -63,4 +64,44 @@ describe("which of a Loop server's checks count for a repository", () => {
 			"agents:builder",
 		]);
 	});
+});
+
+it("pins a ready server with free workers and all roles for the requested project", async () => {
+	const target = (projectId: string, connectionId: string) => ({
+		kind: "FABRIC_LOOP" as const,
+		name: "Loop",
+		url: "https://loop.test",
+		userId: "dev",
+		organizationId: "org",
+		projectId,
+		connectionId,
+	});
+	const checks = [
+		"approved:acme/app",
+		"enabled",
+		"agents:planner",
+		"agents:builder",
+		"agents:reviewer",
+	].map((id) => check(id, "ok"));
+	const read = async ({
+		projectId,
+		connectionId,
+	}: ReturnType<typeof target>) => ({
+		available: true as const,
+		ready: true,
+		capacity: { limit: 4, available: connectionId === "a" ? 4 : 1 },
+		checks: connectionId === projectId ? checks : checks.slice(0, -1),
+	});
+	for (const p of ["a", "b"]) {
+		expect(
+			await chooseLoopServer(
+				[target(p, "a"), target(p, "b")],
+				"acme/app",
+				read,
+			),
+		).toEqual(target(p, p));
+	}
+	await expect(
+		chooseLoopServer([target("a", "b")], "acme/app", read),
+	).rejects.toThrow("No selected");
 });

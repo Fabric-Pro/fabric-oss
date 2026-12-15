@@ -3950,6 +3950,69 @@ describe("cleanContentForPM — highlight (<mark>) stripping", () => {
 	});
 });
 
+describe("buildStoryDescription — embedded sections", () => {
+	it.each([
+		["plain", "Done\nNotes / Links\nGuide\nRelease Notes\nShipped"],
+		[
+			"mid-line",
+			"Done### **notes & LINKS**\r\nGuide\n## **RELEASE NOTES**\nShipped",
+		],
+		[
+			"blank lines",
+			`Done\n######${" \n".repeat(40)}*Notes/Links*\nGuide\n\n  Release Notes\nShipped`,
+		],
+	])("extracts %s headers in order", (_, acceptanceCriteria) => {
+		expect(buildStoryDescription({ acceptanceCriteria })).toBe(
+			"**Acceptance Criteria:**\n\nDone\n\n**Notes / Links:**\n\nGuide\n\n**Release Notes:**\n\nShipped",
+		);
+	});
+
+	it("keeps the release boundary in criteria when release notes are stored separately", () => {
+		expect(
+			buildStoryDescription({
+				acceptanceCriteria:
+					"Done  Notes / Links\nGuide \t\n \n **Release Notes**\nOld",
+				releaseNotes: "New",
+			}),
+		).toBe(
+			"**Acceptance Criteria:**\n\nDone\n \n **Release Notes**\nOld\n\n**Notes / Links:**\n\nGuide\n\n**Release Notes:**\n\nNew",
+		);
+	});
+
+	it("requires a newline before the release boundary and after the notes heading", () => {
+		expect(
+			buildStoryDescription({ acceptanceCriteria: "Notes/Links inline" }),
+		).toBe("**Acceptance Criteria:**\n\nNotes/Links inline");
+		expect(
+			buildStoryDescription({
+				acceptanceCriteria: "Notes/Links\nGuide Release Notes\nMore",
+			}),
+		).toBe("**Notes / Links:**\n\nGuide Release Notes\nMore");
+	});
+
+	it("extracts a mid-line release without a notes section", () => {
+		expect(
+			buildStoryDescription({
+				acceptanceCriteria: "Done###  Release Notes\nShipped",
+			}),
+		).toBe(
+			"**Acceptance Criteria:**\n\nDone\n\n**Release Notes:**\n\nShipped",
+		);
+	});
+
+	it("scans long whitespace before and inside notes promptly", () => {
+		const spaces = "\n\t".repeat(40_000);
+		const start = performance.now();
+		expect(buildStoryDescription({ acceptanceCriteria: spaces })).toBe("");
+		expect(
+			buildStoryDescription({
+				acceptanceCriteria: `Notes/Links\nGuide${spaces}end`,
+			}),
+		).toBe(`**Notes / Links:**\n\nGuide${spaces}end`);
+		expect(performance.now() - start).toBeLessThan(1_000);
+	});
+});
+
 describe("buildStoryDescription — highlight tags never reach a tracker", () => {
 	it("strips highlights from description, acceptance criteria and release notes alike", () => {
 		const built = buildStoryDescription({
@@ -5723,6 +5786,17 @@ describe("simpleHtmlToMarkdown — heading level preservation", () => {
 // =============================================================================
 
 describe("simpleHtmlToMarkdown — images, attachments, code", () => {
+	it("preserves the pull converter's href and image source precedence", () => {
+		expect(
+			simpleHtmlToMarkdown('<a href="first" href="x )">link</a>'),
+		).toBe("[link](x%20%29)");
+		expect(
+			simpleHtmlToMarkdown(
+				'<action-text-attachment content-type="image/png" url="/fallback" filename="x"><img src="first" src=""></action-text-attachment>',
+			),
+		).toBe("![x](/fallback)");
+	});
+
 	it("converts <img> to a markdown image (survives the tag strip)", () => {
 		const md = simpleHtmlToMarkdown(
 			'<p>before</p><img src="/000000/rails/active_storage/blobs/redirect/SGID/pic.png" alt="shot"><p>after</p>',
@@ -6246,6 +6320,22 @@ describe("createOrUpdateStoryFromPMItem — content pull is provider-agnostic (A
 });
 
 describe("Fizzy file-attachment push pipeline (card 1594 corruption fix)", () => {
+	it("keeps the last usable attachment key and ignores unfinished anchors promptly", () => {
+		const complete =
+			'<A data-s3-key="story-media/a" data-s3-key="story-media/b>c">file</A>';
+		const suffix = `${"<a ".repeat(60_000)}end`;
+		const input = complete + suffix;
+		const start = performance.now();
+		const { withTokens, files } = extractFizzyFileAttachments(input);
+		const stripped = stripStoryMediaFileAnchors(input);
+		expect(performance.now() - start).toBeLessThan(1_000);
+		expect(files).toEqual([
+			{ href: "", filename: "file", s3Key: "story-media/b>c" },
+		]);
+		expect(withTokens).toBe(`\n\n__FIZZY_FILE_0__\n\n${suffix}`);
+		expect(stripped).toBe(suffix);
+	});
+
 	it("extractFizzyFileAttachments tokenizes story-media file anchors and leaves the back-link", () => {
 		const input =
 			"<p>body</p>\n" +
@@ -8336,4 +8426,11 @@ describe("tiptapTableToLexxy — links and attributes in a cell", () => {
 			expect(cell(content)).toContain("<td><p>line<br>two</p></td>");
 		},
 	);
+});
+
+it("simpleHtmlToMarkdown decodes only one layer of HTML entities", () => {
+	expect(
+		simpleHtmlToMarkdown("<p>&amp;quot; &amp;lt; &amp;#39; &amp;nbsp;</p>"),
+	).toContain("&quot; &lt; &#39; &nbsp;");
+	expect(simpleHtmlToMarkdown("&lt;x&gt;")).toBe("&lt;x&gt;");
 });

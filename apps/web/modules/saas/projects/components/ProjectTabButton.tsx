@@ -76,8 +76,8 @@ export function ProjectTabButton({
 			onFocus={onIntent}
 			className={cn(
 				// An underline tab: ink and weight carry the state, no fill.
-				"-mb-px flex shrink-0 items-center gap-2 whitespace-nowrap border-b-2 pt-2 pb-2.5 text-sm transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
-				showTitle ? "px-3" : "px-2.5",
+				"-mb-px flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 pt-2 pb-2 text-[0.8125rem] transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+				showTitle ? "px-2" : "px-2.5",
 				isActive
 					? "border-foreground font-medium text-foreground"
 					: "border-transparent text-muted-foreground hover:text-foreground",
@@ -86,7 +86,12 @@ export function ProjectTabButton({
 		>
 			{showIcon && (
 				<span className="relative flex shrink-0">
-					<Icon aria-hidden="true" className="size-4 shrink-0" />
+					<Icon
+						aria-hidden="true"
+						className={
+							showTitle ? "size-3.5 shrink-0" : "size-4 shrink-0"
+						}
+					/>
 					{/* Only when no title is painted — otherwise the chip
 					 * below says it in words, and both at once reads as two
 					 * different claims. */}

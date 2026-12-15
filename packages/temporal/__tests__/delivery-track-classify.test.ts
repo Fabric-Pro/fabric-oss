@@ -47,6 +47,7 @@ const { mocks, AIProviderNotConfiguredError, AiUsageLimitExceededError } =
 				experimental_decide: vi.fn(),
 				logModelUsageAsync: vi.fn(),
 				retrieveProjectRagContext: vi.fn(),
+				markPlanned: vi.fn(),
 			},
 		};
 	});
@@ -99,6 +100,7 @@ vi.mock("@repo/payments/lib/ai-usage-limit-error", () => ({
 }));
 
 vi.mock("@repo/database", () => ({
+	markPlannedOverviewFieldsForPrompt: mocks.markPlanned,
 	mergeStoryMarkers: (
 		labels: readonly string[] | null | undefined,
 		tags:
@@ -140,6 +142,7 @@ vi.mock("../src/activities/backlog-context/fetch-context", () => ({
 	retrieveProjectRagContext: mocks.retrieveProjectRagContext,
 }));
 
+import { OVERVIEW_PLANNED_MARKER } from "@repo/database/src/project-overview-prompt-marking";
 import {
 	classifyDeliveryTracks,
 	LOW_CONFIDENCE_PREFIX,
@@ -242,6 +245,8 @@ describe("classifyDeliveryTracks", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		decisionTrackUsage = vi.fn();
+		// Planned marking off (Fizzy #2188): the fields come back untouched.
+		mocks.markPlanned.mockImplementation(async (fields: unknown) => fields);
 		// Default: no organization decision model configured, so every
 		// existing expectation describes the language-classifier path.
 		mocks.getAIDecisionModelWithMetadata.mockRejectedValue(
@@ -467,6 +472,45 @@ describe("classifyDeliveryTracks", () => {
 		expect(prompt).toContain("Tech stack: Next.js, Postgres");
 		expect(prompt.slice(start, end)).toContain(
 			"Tech stack: Next.js, Postgres",
+		);
+	});
+
+	it("marks only the accepted To Be tech in the prompt, with the project row's organization (Fizzy #2188)", async () => {
+		mocks.projectFindFirst.mockResolvedValue({
+			...baseProject,
+			techStack: ["React", "Kubernetes"],
+			organizationId: "row-org",
+		});
+		mocks.markPlanned.mockImplementation(
+			async (fields: { techStack: string[] }) => ({
+				...fields,
+				techStack: fields.techStack.map((tech) =>
+					tech === "Kubernetes"
+						? `${tech} ${OVERVIEW_PLANNED_MARKER}`
+						: tech,
+				),
+			}),
+		);
+		queueStories([dbStory({ id: "s-1" })]);
+		modelReturns([
+			{ storyId: "s-1", track: "SPIKE", rationale: "x", confidence: 0.9 },
+		]);
+
+		await classifyDeliveryTracks({
+			projectId: "proj-1",
+			storyIds: ["s-1"],
+			userId: "u1",
+			organizationId: "input-org",
+		});
+
+		const prompt: string = mocks.generateText.mock.calls[0][0].prompt;
+		expect(prompt).toContain(
+			`Tech stack: React, Kubernetes ${OVERVIEW_PLANNED_MARKER}\n`,
+		);
+		expect(prompt.split(OVERVIEW_PLANNED_MARKER)).toHaveLength(2);
+		expect(mocks.markPlanned).toHaveBeenCalledWith(
+			expect.objectContaining({ techStack: ["React", "Kubernetes"] }),
+			{ projectId: "proj-1", organizationId: "row-org" },
 		);
 	});
 

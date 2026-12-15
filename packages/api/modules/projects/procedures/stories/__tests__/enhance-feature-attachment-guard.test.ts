@@ -87,6 +87,8 @@ vi.mock("@repo/database", () => ({
 	updateStoryDraftingStage: mocks.updateStoryDraftingStage,
 	createFeatureVersion: mocks.createFeatureVersion,
 	setLastContextUpdateAt: mocks.setLastContextUpdateAt,
+	// Planned-marking is off: the loader hands its input back (Fizzy #2188).
+	markPlannedOverviewFieldsForPrompt: async (fields: unknown) => fields,
 	db: {
 		project: {
 			findUnique: mocks.projectFindUnique,

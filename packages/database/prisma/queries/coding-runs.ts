@@ -13,6 +13,7 @@ import {
 	StageTransitionConflictError,
 } from "../../src/delivery/transition-story";
 import { implementationScopeHash } from "../../src/implementation-scope";
+import { stripOverviewPlannedMarker } from "../../src/project-overview-prompt-marking";
 import { db } from "../client";
 import type {
 	CodingRunExecutionChannel,
@@ -422,7 +423,9 @@ export async function applySpikeFindings(
 			story.description,
 			{
 				codingRunId: run.id,
-				findings: run.findings,
+				// Fizzy #2188: the spike prompt marks accepted To Be tech as
+				// planned; the marker is prompt-only and never saved.
+				findings: stripOverviewPlannedMarker(run.findings),
 				demoUrl: run.demoUrl,
 			},
 		);

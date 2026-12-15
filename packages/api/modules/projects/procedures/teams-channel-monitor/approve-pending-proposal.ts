@@ -19,6 +19,7 @@ import {
 } from "@repo/database";
 import type { TeamsHostedContentRef } from "@repo/integrations";
 import { getMicrosoftAccessToken } from "@repo/integrations/microsoft";
+import { graphSegment } from "@repo/integrations/microsoft/graph-segment";
 import { logger } from "@repo/logs";
 import {
 	createStoryFromProposal,
@@ -767,10 +768,10 @@ export const approvePendingProposalProcedure = tenantProtectedProcedure
 					// `/messages/{rootId}/replies/{replyId}/` form. Reply
 					// refs carry `parentMessageId` (= thread root) from
 					// extraction time; build accordingly.
-					const base = `https://graph.microsoft.com/v1.0/teams/${teamsChannelCoords.teamId}/channels/${teamsChannelCoords.channelId}/messages`;
+					const base = `https://graph.microsoft.com/v1.0/teams/${graphSegment(teamsChannelCoords.teamId)}/channels/${graphSegment(teamsChannelCoords.channelId)}/messages`;
 					return ref.parentMessageId !== undefined
-						? `${base}/${ref.parentMessageId}/replies/${ref.messageId}`
-						: `${base}/${ref.messageId}`;
+						? `${base}/${graphSegment(ref.parentMessageId)}/replies/${graphSegment(ref.messageId)}`
+						: `${base}/${graphSegment(ref.messageId)}`;
 				}
 			: undefined;
 		let teamsAccessToken: string | null = null;

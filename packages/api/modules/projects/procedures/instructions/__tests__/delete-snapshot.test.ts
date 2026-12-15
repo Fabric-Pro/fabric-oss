@@ -398,6 +398,7 @@ describe("projects.instructions.delete", () => {
 				"p",
 				"u",
 				"instruction:delete",
+				{ user: ctx.user, session: ctx.session },
 			);
 			expect(m.deleteInstructionSnapshot).toHaveBeenCalledWith(
 				"s",

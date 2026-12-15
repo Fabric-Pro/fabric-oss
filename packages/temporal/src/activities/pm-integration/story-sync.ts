@@ -89,6 +89,7 @@ import {
 	unwrapDataEnvelope,
 } from "@repo/utils";
 import { pmTargetsConflict } from "@repo/utils/pm-target";
+import { replaceStoryTags } from "@repo/utils/story-media-markup";
 import { ApplicationFailure } from "@temporalio/activity";
 import {
 	ELISION_MARKER,
@@ -103,6 +104,10 @@ import {
 	pmBoardReadError,
 } from "../../lib/pm-board-read-error";
 import { safeLinkHref } from "../../lib/proposal-export/document-content";
+import {
+	matchNotesLinks,
+	RELEASE_NOTES_SECTION,
+} from "../../lib/story-sections";
 import { withHeartbeatTicker } from "../lib/activity-liveness";
 import { jobHeartbeat } from "../lib/job-progress";
 import { executeMcpTool } from "../orchestrator/execution/execute-mcp-tool";
@@ -197,12 +202,14 @@ import {
 	extractStoryMediaKeysFromContent,
 	hasMarkdownMarkers,
 	type ImageRef,
+	imageSources,
 	imageToLexxyFigure,
 	inlineJiraMarkdownImagesAsBase64DataUrls,
 	type JiraCloudTarget,
 	looksFabricAuthored,
 	looksLikeHtmlBody,
 	replaceHtmlImagesWithMarkdown,
+	replaceStoryAnchors,
 	resolveFizzyAttachmentTarget,
 	resolveFizzyFileEmbeds,
 	resolveFizzyImageEmbeds,
@@ -691,9 +698,7 @@ export function simpleHtmlToMarkdown(html: string): string {
 				const filename =
 					attrs.match(/\bfilename=["']([^"']*)["']/i)?.[1] ??
 					"attachment";
-				const innerImg = inner.match(
-					/<img\b[^>]*\bsrc=["']([^"']*)["']/i,
-				)?.[1];
+				const [innerImg] = imageSources(inner, true);
 				const wrapperUrl = attrs.match(/\burl=["']([^"']*)["']/i)?.[1];
 				const url = innerImg || wrapperUrl || "";
 				if (!url) {
@@ -735,7 +740,7 @@ export function simpleHtmlToMarkdown(html: string): string {
 		// `<br>` on push. The tag-strip below is taught to keep `<br>`.
 		.replace(/<br\s*\/?>/gi, "<br>");
 	// Lists (nested ones included) → markdown list lines, numbering kept.
-	const md = htmlListsToMarkdown(withBlocksAsMarkdown)
+	const inline = htmlListsToMarkdown(withBlocksAsMarkdown)
 		// Inline formatting — order matters: bold before italic
 		.replace(
 			/<(strong|b)[^>]*>([\s\S]*?)<\/(strong|b)>/gi,
@@ -745,26 +750,20 @@ export function simpleHtmlToMarkdown(html: string): string {
 		.replace(
 			/<(s|del|strike)[^>]*>([\s\S]*?)<\/(s|del|strike)>/gi,
 			(_, _t, c) => `~~${c}~~`,
-		)
-		// Links
-		// Links — escape ] in text and ) / whitespace in href to avoid broken markdown
-		.replace(
-			/<a[^>]*href=["']([^"']*)["'][^>]*>([\s\S]*?)<\/a>/gi,
-			(_, href, c) => {
-				const safeText = c.replace(/\]/g, "\\]");
-				const safeHref = href
-					.replace(/\)/g, "%29")
-					.replace(/\s/g, "%20");
-				return `[${safeText}](${safeHref})`;
-			},
-		)
-		// Standalone <img> → markdown image so the pull-image ingester
-		// can re-host it (the generic strip below would drop it).
-		.replace(/<img\b[^>]*>/gi, (tag: string) => {
-			const src = tag.match(/\bsrc=["']([^"']*)["']/i)?.[1] ?? "";
-			const alt = tag.match(/\balt=["']([^"']*)["']/i)?.[1] ?? "";
-			return src ? `![${alt}](${src})` : "";
-		})
+		);
+	// Links — escape ] in text and ) / whitespace in href to avoid broken markdown
+	const formatted = replaceStoryAnchors(inline, "pull", (_, href, c) => {
+		const safeText = c.replace(/\]/g, "\\]");
+		const safeHref = href.replace(/\)/g, "%29").replace(/\s/g, "%20");
+		return `[${safeText}](${safeHref})`;
+	});
+	// Standalone <img> → markdown image so the pull-image ingester
+	// can re-host it (the generic strip below would drop it).
+	const md = replaceStoryTags(formatted, "img", (tag) => {
+		const src = tag.match(/\bsrc=["']([^"']*)["']/i)?.[1] ?? "";
+		const alt = tag.match(/\balt=["']([^"']*)["']/i)?.[1] ?? "";
+		return src ? `![${alt}](${src})` : "";
+	})
 		// Strip remaining tags — but KEEP the canonical `<br>` (normalised
 		// above) so hard line breaks survive into the stored description.
 		.replace(/<(?!br>)[^>]+>/g, "")
@@ -772,10 +771,10 @@ export function simpleHtmlToMarkdown(html: string): string {
 		// &lt; and &gt; are intentionally NOT decoded: converting them to < / >
 		// would reintroduce raw HTML into the stored markdown, which is then
 		// rendered with html:true and could change rendering semantics.
-		.replace(/&amp;/g, "&")
 		.replace(/&quot;/g, '"')
 		.replace(/&#39;/g, "'")
 		.replace(/&nbsp;/g, " ")
+		.replace(/&amp;/g, "&")
 		// Collapse excessive blank lines to at most two
 		.replace(/\n{3,}/g, "\n\n")
 		.trim();
@@ -1395,9 +1394,7 @@ function composeStoryDescription(
 	let extractedReleaseNotes = "";
 
 	// Extract and remove "Notes / Links" section from AC
-	const notesMatch = ac.match(
-		/\n?#{0,6}\s*\*{0,2}Notes\s*[/&]\s*Links\*{0,2}\s*\n([\s\S]*?)(?=\n#{0,6}\s*\*{0,2}Release Notes|$)/i,
-	);
+	const notesMatch = matchNotesLinks(ac);
 	if (notesMatch) {
 		extractedNotesLinks = notesMatch[1].trim();
 		ac = ac.replace(notesMatch[0], "");
@@ -1415,9 +1412,7 @@ function composeStoryDescription(
 
 	// Extract and remove "Release Notes" section from AC (if not stored separately)
 	if (!story.releaseNotes) {
-		const rnMatch = ac.match(
-			/\n?#{0,6}\s*\*{0,2}Release Notes\*{0,2}\s*\n([\s\S]*?)$/i,
-		);
+		const rnMatch = ac.match(RELEASE_NOTES_SECTION);
 		if (rnMatch) {
 			extractedReleaseNotes = rnMatch[1].trim();
 			ac = ac.replace(rnMatch[0], "");

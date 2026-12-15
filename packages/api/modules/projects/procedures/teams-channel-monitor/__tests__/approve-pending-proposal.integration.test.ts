@@ -544,6 +544,80 @@ describe("approvePendingProposal (Teams) — drafting fallback body", () => {
 });
 
 describe("approvePendingProposal (Teams) — chat-thread attachments wiring", () => {
+	it.each([
+		[
+			"team",
+			"../../x",
+			"channel",
+			{ messageId: "message" },
+			"..%2F..%2Fx/channels/channel/messages/message",
+		],
+		[
+			"channel",
+			"team",
+			"../../x",
+			{ messageId: "message" },
+			"team/channels/..%2F..%2Fx/messages/message",
+		],
+		[
+			"root message",
+			"team",
+			"channel",
+			{ messageId: "../../x" },
+			"team/channels/channel/messages/..%2F..%2Fx",
+		],
+		[
+			"reply parent",
+			"team",
+			"channel",
+			{ parentMessageId: "../../x", messageId: "reply" },
+			"team/channels/channel/messages/..%2F..%2Fx/replies/reply",
+		],
+		[
+			"reply message",
+			"team",
+			"channel",
+			{ parentMessageId: "root", messageId: "../../x" },
+			"team/channels/channel/messages/root/replies/..%2F..%2Fx",
+		],
+	] as const)(
+		"encodes the %s ID in the approval message URL",
+		async (_label, teamId, channelId, ref, path) => {
+			const proposal = makeProposalRow({
+				attachments: [teamsRefFixture("hc-1")],
+			});
+			mocks.getPendingBacklogProposal.mockResolvedValueOnce({
+				...proposal,
+				sourceMetadata: {
+					...proposal.sourceMetadata,
+					teamId,
+					channelId,
+				},
+			});
+			const fetchMock = vi.fn();
+			mocks.attachPendingMediaToStory.mockImplementationOnce(
+				async (args: {
+					teamsMessageUrlBuilder: (ref: {
+						messageId: string;
+						parentMessageId?: string;
+					}) => string;
+				}) => {
+					fetchMock(args.teamsMessageUrlBuilder(ref));
+					return { uploaded: [], warnings: [] };
+				},
+			);
+
+			await handlers.approve?.({
+				input: APPROVAL_INPUT,
+				context: APPROVAL_CTX,
+			});
+
+			expect(fetchMock).toHaveBeenCalledWith(
+				`https://graph.microsoft.com/v1.0/teams/${path}`,
+			);
+		},
+	);
+
 	it("case 1: happy 2-image approval calls orchestrator + persists empty-warnings ledger + uses URL builder", async () => {
 		const attachments = [teamsRefFixture("hc-1"), teamsRefFixture("hc-2")];
 		mocks.getPendingBacklogProposal.mockResolvedValueOnce(

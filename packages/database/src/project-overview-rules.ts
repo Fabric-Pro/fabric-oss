@@ -19,6 +19,7 @@
 
 import { createHash } from "node:crypto";
 import {
+	isAsIsEvidenceKind,
 	OVERVIEW_ITEM_EDIT_BOUNDS,
 	type OverviewClassification,
 	type OverviewConflictSubject,
@@ -34,7 +35,6 @@ import {
 } from "@repo/utils/project-overview";
 import type {
 	OverviewEvidence,
-	OverviewEvidenceReference,
 	OverviewFlagDetail,
 	OverviewItemValue,
 	OverviewProposedValue,
@@ -284,28 +284,19 @@ function planDetermination(
 // As Is evidence
 // ---------------------------------------------------------------------------
 
-const CODE_EVIDENCE_KINDS: ReadonlySet<OverviewEvidenceReference["kind"]> =
-	new Set(["CODE_FILE", "CODE_MANIFEST"]);
-
 /**
  * The references in `evidence` that may support an As Is classification in
- * `section`. A document Fabric generated never counts: it may restate the
- * Overview it would confirm. Tech Stack needs code. An Overview item is never
- * a source at all, so an item that came from an accepted recommendation
- * cannot confirm itself either.
+ * `section`, by the kind rule the portal shares (`isAsIsEvidenceKind`). An
+ * Overview item is never a source at all, so an item that came from an
+ * accepted recommendation cannot confirm itself either.
  */
 export function asIsEvidenceFor(
 	section: OverviewSection,
 	evidence: OverviewEvidence,
 ): OverviewEvidence {
-	return evidence.filter((reference) => {
-		if (reference.kind === "GENERATED_DOCUMENT") {
-			return false;
-		}
-		return (
-			section !== "techStack" || CODE_EVIDENCE_KINDS.has(reference.kind)
-		);
-	});
+	return evidence.filter((reference) =>
+		isAsIsEvidenceKind(section, reference.kind),
+	);
 }
 
 // ---------------------------------------------------------------------------

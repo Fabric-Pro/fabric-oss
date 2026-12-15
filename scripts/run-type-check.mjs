@@ -1,10 +1,14 @@
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
 	lstatSync,
+	mkdirSync,
 	readdirSync,
 	readFileSync,
 	realpathSync,
 	statSync,
+	unlinkSync,
+	writeFileSync,
 	writeSync,
 } from "node:fs";
 import { createRequire } from "node:module";
@@ -315,7 +319,108 @@ function nodeOptions() {
 		: "--max-old-space-size=12288";
 }
 
+function readInstalledLockfile() {
+	const snapshot = join(root, "node_modules/.pnpm/lock.yaml");
+	try {
+		if (!statSync(snapshot).isFile()) {
+			throw new Error("not a regular file");
+		}
+		return readFileSync(snapshot);
+	} catch {
+		failSetup(
+			"could not read node_modules/.pnpm/lock.yaml",
+			"stale-install",
+		);
+	}
+}
+
+// A package's own pnpm type-check (plain tsgo --noEmit) does not clear build-info.
+function clearStaleBuildInfo() {
+	let version;
+	try {
+		const require = createRequire(join(root, "tooling/tsgo/package.json"));
+		const packagePath = require.resolve("typescript/package.json");
+		version = JSON.parse(readFileSync(packagePath, "utf8")).version;
+		if (typeof version !== "string") {
+			throw new Error("invalid version");
+		}
+	} catch {
+		failSetup(
+			"could not read the TypeScript compiler version",
+			"stale-install",
+		);
+	}
+	const fingerprint = createHash("sha256")
+		.update(readInstalledLockfile())
+		.update(version)
+		.digest("hex");
+	const stamp = join(
+		root,
+		"node_modules/.cache/fabric-type-check/build-info-fingerprint.json",
+	);
+	try {
+		if (JSON.parse(readFileSync(stamp, "utf8")) === fingerprint) {
+			return;
+		}
+	} catch {
+		// A missing or invalid stamp requires a fresh check.
+	}
+
+	const pending = [root];
+	const files = [];
+	while (pending.length > 0) {
+		const directory = pending.pop();
+		for (const entry of readdirSync(directory, { withFileTypes: true })) {
+			const path = join(directory, entry.name);
+			if (
+				entry.isDirectory() &&
+				entry.name !== ".git" &&
+				entry.name !== "node_modules"
+			) {
+				pending.push(path);
+			} else if (entry.isFile() && entry.name.endsWith(".tsbuildinfo")) {
+				files.push(path);
+			}
+		}
+	}
+	for (const file of files) {
+		try {
+			unlinkSync(file);
+		} catch (error) {
+			throw new SetupError(
+				`Type-check: could not remove ${file}: ${error.message}`,
+				"setup",
+			);
+		}
+	}
+	try {
+		mkdirSync(join(root, "node_modules/.cache/fabric-type-check"), {
+			recursive: true,
+		});
+		writeFileSync(stamp, JSON.stringify(fingerprint));
+	} catch (error) {
+		throw new SetupError(
+			`Type-check: could not write ${stamp}: ${error.message}`,
+			"setup",
+		);
+	}
+	writeSync(
+		process.stderr.fd,
+		`Type-check: pnpm-lock.yaml or the TypeScript compiler changed since the last type-check here; removed ${files.length} .tsbuildinfo file(s) so tsgo starts fresh.\n`,
+	);
+}
+
 function main() {
+	if (process.argv[2] === "--clear-build-info") {
+		if (process.argv.length !== 3) {
+			throw new SetupError(
+				"Type-check: --clear-build-info takes no arguments",
+				"setup",
+			);
+		}
+		clearStaleBuildInfo();
+		return;
+	}
 	// --base is ours, never turbo's.
 	const { base: explicitBase, rest } = extractBaseArg(process.argv.slice(2));
 	const [mode, ...forwardedArgs] = rest;
@@ -323,6 +428,8 @@ function main() {
 	const extraArgs = changed ? forwardedArgs : rest;
 
 	validatePnpmInstall();
+	// Outdated build-info made TypeScript 7.1 RC's incremental check run out of memory.
+	clearStaleBuildInfo();
 
 	const concurrency = process.env.TURBO_CONCURRENCY ?? "4";
 	const turboBin = createRequire(import.meta.url).resolve("turbo/bin/turbo");

@@ -13,6 +13,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // Mock the Prisma client
+const findProject = vi.fn();
+const updateProjects = vi.fn();
 const mockFindFirst = vi.fn();
 const mockFindMany = vi.fn();
 const mockCreate = vi.fn();
@@ -26,6 +28,10 @@ const mockQueryRaw = vi.fn();
 vi.mock("../prisma/client", () => ({
 	db: {
 		$queryRaw: (...args: unknown[]) => mockQueryRaw(...args),
+		project: {
+			findUnique: (...args: unknown[]) => findProject(...args),
+			updateMany: (...args: unknown[]) => updateProjects(...args),
+		},
 		projectRepositoryIntegration: {
 			findFirst: (...args: unknown[]) => mockFindFirst(...args),
 			findMany: (...args: unknown[]) => mockFindMany(...args),
@@ -56,6 +62,7 @@ import {
 	refreshProjectRepoToken,
 	restoreIntegrationActive,
 	setIntegrationStatus,
+	syncLegacyProjectRepoOnConnect,
 } from "../prisma/queries/project-repository-integrations";
 
 describe("Project Repository Integrations", () => {
@@ -63,6 +70,95 @@ describe("Project Repository Integrations", () => {
 		vi.clearAllMocks();
 	});
 
+	describe("syncLegacyProjectRepoOnConnect", () => {
+		const url = "https://github.com/example/widgets";
+		const identity = {
+			repositoryUrl: url,
+			repositoryOwner: "example",
+			repositoryName: "widgets",
+		};
+		const empty = {
+			repositoryUrl: null,
+			repositoryOwner: null,
+			repositoryName: null,
+			defaultBranch: null,
+		};
+		const connect = (branch?: string) =>
+			syncLegacyProjectRepoOnConnect(
+				"project-1",
+				url,
+				"example",
+				"widgets",
+				branch,
+			);
+
+		it.each([
+			null,
+			"",
+			url,
+			`${url}.git/`,
+			"https://github.com/Example/Widgets",
+		])(
+			"claims an empty or matching URL-only project (%s) using the original values as a write guard",
+			async (repositoryUrl) => {
+				const before = { ...empty, repositoryUrl };
+				findProject.mockResolvedValueOnce(before);
+				await connect("trunk");
+				expect(findProject).toHaveBeenCalledWith({
+					where: { id: "project-1" },
+					select: {
+						repositoryUrl: true,
+						repositoryOwner: true,
+						repositoryName: true,
+						defaultBranch: true,
+					},
+				});
+				expect(updateProjects).toHaveBeenCalledExactlyOnceWith({
+					where: { id: "project-1", ...before },
+					data: { ...identity, defaultBranch: "trunk" },
+				});
+			},
+		);
+
+		it("completes a missing name and retains a configured branch when the provider omits it", async () => {
+			const before = {
+				...empty,
+				repositoryUrl: url,
+				repositoryOwner: "example",
+				defaultBranch: "stable",
+			};
+			findProject.mockResolvedValueOnce(before);
+			await connect();
+			expect(updateProjects).toHaveBeenCalledWith({
+				where: { id: "project-1", ...before },
+				data: { ...identity, defaultBranch: "stable" },
+			});
+		});
+		it("uses main on an empty project without a branch", async () => {
+			findProject.mockResolvedValueOnce(empty);
+			await connect();
+			expect(updateProjects).toHaveBeenCalledWith({
+				where: { id: "project-1", ...empty },
+				data: { ...identity, defaultBranch: "main" },
+			});
+		});
+		it.each([
+			null,
+			{ ...empty, repositoryUrl: "https://github.com/other/widgets" },
+			{ ...empty, repositoryUrl: "https://gitlab.com/example/widgets" },
+			{ ...empty, repositoryUrl: "unrecognized" },
+			{ ...empty, repositoryUrl: url, repositoryOwner: "other" },
+			{ ...empty, repositoryUrl: url, repositoryName: "other" },
+			{ ...identity, defaultBranch: "stable" },
+		])(
+			"leaves absent, conflicting and fully connected projects alone (%j)",
+			async (before) => {
+				findProject.mockResolvedValueOnce(before);
+				await connect("main");
+				expect(updateProjects).not.toHaveBeenCalled();
+			},
+		);
+	});
 	// =========================================================================
 	// A. Credential Layer — parseRepoUrl
 	// =========================================================================

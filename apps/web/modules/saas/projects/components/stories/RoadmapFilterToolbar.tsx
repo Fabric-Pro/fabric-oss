@@ -13,7 +13,7 @@ import type { RoadmapCategoryFacet } from "./RoadmapFiltersPanel";
 import { RoadmapFilterToolbarView } from "./RoadmapFilterToolbarView";
 
 // The "More filters" disclosure open/closed state persists per browser; the
-// primary facets are always inline and filter selections live in the URL.
+// active chips stay visible and filter selections live in the URL.
 const MORE_FILTERS_STORAGE_KEY = "fabric:roadmap-more-filters-open";
 
 export type RoadmapFilterToolbarProps = {
@@ -145,7 +145,12 @@ export function RoadmapFilterToolbar({
 			onSearchValueChange={setSearchDraft}
 			moreExpanded={moreExpanded}
 			onToggleMore={onToggleMore}
-			moreCount={activeMoreFilterCount(filters)}
+			moreCount={
+				activeMoreFilterCount(filters) +
+				[filters.kind, filters.priority, filters.stage].filter(
+					(values) => values.length > 0,
+				).length
+			}
 			trailing={trailing}
 			lanesCount={lanesCount}
 			tagOptions={tagOptions}

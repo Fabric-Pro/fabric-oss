@@ -15,7 +15,6 @@ import {
 	type Prisma,
 } from "@repo/database";
 import type { CodingRunStatus } from "@repo/database/prisma/generated/client";
-import { getBaseUrl } from "@repo/utils";
 import { ApplicationFailure } from "@temporalio/activity";
 import { isFabricLoopProviderEnabled } from "../../lib/coding-execution/bridge-rollout";
 import {
@@ -24,16 +23,20 @@ import {
 	LoopClient,
 	type LoopDecision,
 	type LoopItem,
-	loopStatusRefusal,
+	loopSubmissionRefusal,
+	loopSubmitSnapshot,
 } from "../../lib/coding-execution/loop-client";
+import { loopContextSources } from "../../lib/coding-execution/loop-context";
 import { buildLoopRequest } from "../../lib/coding-execution/loop-request";
 import {
 	applyLoopItem,
 	LOOP_RUN_ACTIVE_STATUSES,
 	type LoopRunRef,
+	loopSnapshotOf,
 	markLoopUnreachable,
 	metadataObject,
 } from "../../lib/coding-execution/loop-run-state";
+import { storyUrlFor } from "../../lib/coding-execution/loop-story-url";
 
 export {
 	applyLoopItem,
@@ -57,6 +60,7 @@ export interface LoopItemSummary {
 	checkpointId: string | null;
 	hasPr: boolean;
 	terminal: boolean;
+	deliveryPending?: boolean;
 	/** The Loop refused to answer for the item (token, 404, credential). */
 	unreachable?: boolean;
 }
@@ -81,6 +85,7 @@ async function loadRun(codingRunId: string) {
 			repositoryOwner: true,
 			repositoryName: true,
 			providerSessionId: true,
+			promptText: true,
 			providerMetadata: true,
 		},
 	});
@@ -132,7 +137,36 @@ export function loopTargetOf(run: {
 	};
 }
 
-function summaryOf(item: LoopItem): LoopItemSummary {
+// A failed detail lookup cannot undo an already acknowledged submit or decision.
+// Keep the receipt and let the workflow request missing evidence on its own timer.
+async function terminalDetails(
+	client: LoopClient,
+	receipt: LoopItem,
+): Promise<LoopItem> {
+	try {
+		const detail = await client.read(receipt.id);
+		if (
+			detail.id === receipt.id &&
+			detail.state === "done" &&
+			detail.revision >= receipt.revision
+		) {
+			return detail;
+		}
+	} catch {
+		/* preserve the acknowledgement */
+	}
+	return receipt;
+}
+
+async function applyAndSummarize(
+	ref: LoopRunRef,
+	item: LoopItem,
+): Promise<LoopItemSummary> {
+	// Older workflows cannot schedule proof retries. Close the row atomically
+	// if the full terminal response lacks proof instead of orphaning an active run.
+	const { status } = await applyLoopItem(ref, item, {
+		failMissingProof: !ref.proofRetries,
+	});
 	return {
 		itemId: item.id,
 		state: item.state,
@@ -140,6 +174,9 @@ function summaryOf(item: LoopItem): LoopItemSummary {
 		checkpointId: item.checkpoint?.id ?? null,
 		hasPr: Boolean(item.pullRequest),
 		terminal: item.state === "done" || item.state === "cancelled",
+		...(item.state === "done" && status !== "COMPLETED"
+			? { deliveryPending: true }
+			: {}),
 	};
 }
 
@@ -213,6 +250,24 @@ export async function submitLoopItem(
 		);
 	}
 	const run = await requireRun(ref.codingRunId);
+	// A lost activity response can be retried after the run was atomically
+	// completed. Return that durable result without dispatching another item.
+	const saved = loopSnapshotOf(run.providerMetadata);
+	if (
+		run.status === "COMPLETED" &&
+		run.workflowId === ref.workflowId &&
+		saved?.state === "done" &&
+		saved.itemId === run.providerSessionId
+	) {
+		return {
+			itemId: saved.itemId,
+			state: "done",
+			revision: saved.revision ?? 0,
+			checkpointId: null,
+			hasPr: Boolean(saved.head),
+			terminal: true,
+		};
+	}
 	const organizationId = run.organizationId as string;
 	const access = await canSteerLoopRun(
 		run.projectId,
@@ -262,19 +317,26 @@ export async function submitLoopItem(
 			"LoopRunInvalid",
 		);
 	}
-	const request = buildLoopRequest(story, {
-		codingRunId: run.id,
-		storyId: run.storyId,
-		projectId: run.projectId,
-		storyTaskId: run.storyTaskId,
-		repositoryOwner: run.repositoryOwner,
-		repositoryName: run.repositoryName,
-		gates: ref.gates,
-		// The story in Fabric, for the item's page; only an HTTPS address is
-		// sent (loopExternalUrl drops anything else, such as local dev).
-		runUrl: await storyUrlFor(organizationId, run.projectId, run.storyId),
-	});
-	if (!request.ok) {
+	const request =
+		run.promptText === null
+			? buildLoopRequest(story, {
+					codingRunId: run.id,
+					storyId: run.storyId,
+					projectId: run.projectId,
+					storyTaskId: run.storyTaskId,
+					repositoryOwner: run.repositoryOwner,
+					repositoryName: run.repositoryName,
+					gates: ref.gates,
+					// The story in Fabric, for the item's page; only an HTTPS address is
+					// sent (loopExternalUrl drops anything else, such as local dev).
+					runUrl: await storyUrlFor(
+						organizationId,
+						run.projectId,
+						run.storyId,
+					),
+				})
+			: null;
+	if (request && !request.ok) {
 		throw ApplicationFailure.nonRetryable(
 			request.reason,
 			"LoopRequestInvalid",
@@ -285,14 +347,87 @@ export async function submitLoopItem(
 		const client = await LoopClient.forTarget(loopTargetOf(run), {
 			requireActive: true,
 		});
-		const refusal = loopStatusRefusal(await client.status());
+		const status = await client.status();
+		const refusal = loopSubmissionRefusal(status);
 		if (refusal) {
 			throw ApplicationFailure.nonRetryable(
 				refusal,
 				"LoopServerUnsuitable",
 			);
 		}
-		const item = await client.submit(request.body, run.id);
+		// First writer owns this idempotency key. On a retry, even after the story
+		// changed, send exactly the saved body. No story text enters workflow history.
+		if (request) {
+			await db.codingRun.updateMany({
+				where: {
+					id: run.id,
+					organizationId,
+					projectId: run.projectId,
+					provider: "LOOP",
+					promptText: null,
+					status: { in: LOOP_RUN_ACTIVE_STATUSES },
+				},
+				data: { promptText: JSON.stringify(request.body) },
+			});
+		}
+		const pinned = await requireRun(run.id);
+		const body = loopSubmitSnapshot.parse(
+			JSON.parse(pinned.promptText ?? "null"),
+		);
+		if (
+			(body.contextSnapshot &&
+				(body.contextSnapshot.projectId !== run.projectId ||
+					body.contextSnapshot.storyId !== run.storyId)) ||
+			body.external.runId !== run.id ||
+			body.external.projectId !== run.projectId ||
+			body.external.storyId !== run.storyId ||
+			body.repo !==
+				`${run.repositoryOwner}/${run.repositoryName}`.toLowerCase() ||
+			body.gates.join() !== ref.gates.join() ||
+			pinned.organizationId !== organizationId ||
+			!LOOP_RUN_ACTIVE_STATUSES.includes(pinned.status) ||
+			(pinned.workflowId && pinned.workflowId !== ref.workflowId)
+		) {
+			throw ApplicationFailure.nonRetryable(
+				"The original Loop submission no longer matches this run.",
+				"LoopRunInvalid",
+			);
+		}
+		if (body.contextSnapshot) {
+			if (status.capabilities.contextSnapshot !== 1) {
+				throw ApplicationFailure.nonRetryable(
+					"Update Fabric Agents to send project references.",
+					"LoopServerUnsuitable",
+				);
+			}
+			const allowed = await loopContextSources(
+				run.projectId,
+				run.storyId,
+				organizationId,
+				run.userId,
+			);
+			if (
+				body.contextSnapshot.sources.some(
+					(s) =>
+						!allowed?.some(
+							(current) =>
+								current.ref === s.ref &&
+								current.kind === s.kind &&
+								current.text === s.text,
+						),
+				)
+			) {
+				throw ApplicationFailure.nonRetryable(
+					"Project references or access have changed. Review project references again.",
+					"LoopAccessDenied",
+				);
+			}
+		}
+		const submitted = await client.submit(body, run.id);
+		const item =
+			submitted.state === "done"
+				? await terminalDetails(client, submitted)
+				: submitted;
 		await db.codingRun.updateMany({
 			where: { id: run.id, providerSessionId: null },
 			data: { providerSessionId: item.id },
@@ -300,8 +435,7 @@ export async function submitLoopItem(
 		await upsertEvent(run.id, `loop-submit:${run.id}`, "loop_submitted", {
 			itemId: item.id,
 		});
-		await applyLoopItem(ref, item);
-		return summaryOf(item);
+		return await applyAndSummarize(ref, item);
 	} catch (error) {
 		if (error instanceof ApplicationFailure) {
 			throw error;
@@ -328,8 +462,7 @@ export async function readLoopItem(
 	try {
 		const client = await LoopClient.forTarget(loopTargetOf(run));
 		const item = await client.read(run.providerSessionId);
-		await applyLoopItem(ref, item);
-		return summaryOf(item);
+		return await applyAndSummarize(ref, item);
 	} catch (error) {
 		if (isLoopRefusal(error)) {
 			await markLoopUnreachable(ref, failureMessage(error));
@@ -447,6 +580,18 @@ export async function answerLoopCheckpoint(
 			outcome: await settle("refused", "The run has no Loop item yet"),
 		};
 	}
+	if (
+		payload.decision === "approve" &&
+		run.promptText !== null &&
+		!loopSnapshotOf(run.providerMetadata)?.criteria?.length
+	) {
+		return {
+			outcome: await settle(
+				"refused",
+				"The plan is unreadable. Request a revised plan before approving.",
+			),
+		};
+	}
 	const actorId = payload.actorId ?? "";
 	const target = loopTargetOf(run);
 	const access = await canSteerLoopRun(
@@ -482,10 +627,16 @@ export async function answerLoopCheckpoint(
 			payload.note,
 		);
 		if (result.outcome === "sent") {
-			await applyLoopItem(ref, result.item);
+			const outcome = await settle("sent");
+			const summary = await applyAndSummarize(
+				ref,
+				result.item.state === "done"
+					? await terminalDetails(client, result.item)
+					: result.item,
+			);
 			return {
-				outcome: await settle("sent"),
-				summary: summaryOf(result.item),
+				outcome,
+				summary,
 			};
 		}
 		if (result.outcome === "stale") {
@@ -496,10 +647,12 @@ export async function answerLoopCheckpoint(
 			const item = await client
 				.read(run.providerSessionId)
 				.catch(() => null);
-			if (item) {
-				await applyLoopItem(ref, item);
-			}
-			return { outcome, ...(item ? { summary: summaryOf(item) } : {}) };
+			return {
+				outcome,
+				...(item
+					? { summary: await applyAndSummarize(ref, item) }
+					: {}),
+			};
 		}
 		return { outcome: await settle("refused", result.reason) };
 	} catch (error) {
@@ -557,8 +710,8 @@ export async function cancelLoopItem(
 			return { result: "cancelled" };
 		}
 		const item = await client.read(run.providerSessionId);
-		await applyLoopItem(ref, item);
-		if (!summaryOf(item).terminal) {
+		const summary = await applyAndSummarize(ref, item);
+		if (!summary.terminal) {
 			await upsertEvent(
 				run.id,
 				`loop-cancel-refused:${run.id}:${item.revision}`,
@@ -569,7 +722,7 @@ export async function cancelLoopItem(
 				},
 			);
 		}
-		return { result: "refused", summary: summaryOf(item) };
+		return { result: "refused", summary };
 	} catch (error) {
 		if (isRetryableLoopError(error)) {
 			throw error;
@@ -625,31 +778,4 @@ export async function failLoopRun(
 	ref: LoopRunRef & { lastError: string },
 ): Promise<void> {
 	await guardedStatus(ref, "FAILED", ref.lastError.slice(0, 1000));
-}
-
-/** The story's page in the Fabric app, or null when it can't be built. */
-async function storyUrlFor(
-	organizationId: string,
-	projectId: string,
-	storyId: string,
-): Promise<string | null> {
-	try {
-		const organization = await db.organization.findUnique({
-			where: { id: organizationId },
-			select: { slug: true },
-		});
-		if (!organization?.slug) {
-			return null;
-		}
-		const url = new URL(
-			`/app/${encodeURIComponent(organization.slug)}/projects/${encodeURIComponent(projectId)}`,
-			getBaseUrl(),
-		);
-		// The project's Roadmap tab, focused on the story, as the app reads it.
-		url.searchParams.set("tab", "stories");
-		url.searchParams.set("storyId", storyId);
-		return url.href;
-	} catch {
-		return null;
-	}
 }

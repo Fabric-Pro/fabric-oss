@@ -42,6 +42,12 @@ import {
 import { Permissions } from "@repo/permissions";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MISSING_ORGANIZATION_CONTEXT_ERROR_CODE } from "../lib/missing-organization-context";
+// NOTE: the org-MFA assertions below pin the literal "ORG_TWO_FACTOR_REQUIRED"
+// rather than importing ORG_TWO_FACTOR_REQUIRED_ERROR_CODE: importing
+// ../lib/org-mfa-gate statically here would evaluate @repo/logs (real)
+// before ./support/tenant-context-fixtures registers its stub, silently
+// un-mocking the logger this suite asserts on. Other suites import the
+// constant; this one pins the wire value directly.
 // The scaffolding this file shares with
 // `tenant-context-missing-workspace.test.ts`: `mocks`, the `@repo/logs` stub
 // built from it, `loadMiddleware` and `invokeMw`.
@@ -84,14 +90,37 @@ type Ctx = {
 		id: string;
 		userId: string;
 		activeOrganizationId?: string | null;
+		impersonatedBy?: string | null;
 	};
-	user: { id: string; email: string; name: string };
+	user: {
+		id: string;
+		email: string;
+		name: string;
+		twoFactorEnabled?: boolean | null;
+	};
 };
 
-function makeCtx(sessionId: string, activeOrganizationId: string | null): Ctx {
+function makeCtx(
+	sessionId: string,
+	activeOrganizationId: string | null,
+	overrides: {
+		twoFactorEnabled?: boolean | null;
+		impersonatedBy?: string | null;
+	} = {},
+): Ctx {
 	return {
-		session: { id: sessionId, userId: USER_ID, activeOrganizationId },
-		user: { id: USER_ID, email: "dev@example.com", name: "Example Person" },
+		session: {
+			id: sessionId,
+			userId: USER_ID,
+			activeOrganizationId,
+			impersonatedBy: overrides.impersonatedBy ?? null,
+		},
+		user: {
+			id: USER_ID,
+			email: "dev@example.com",
+			name: "Example Person",
+			twoFactorEnabled: overrides.twoFactorEnabled ?? null,
+		},
 	};
 }
 
@@ -245,8 +274,9 @@ describe("tenantContextMiddleware — a session naming a workspace the caller be
 		// query count for the whole application.
 		expect(mocks.memberFindUnique).toHaveBeenCalledTimes(1);
 		// The select grew a second field in Fizzy #2462 — the organization's
-		// `deletedAt`, which answers whether the workspace is still live. That
-		// is deliberately carried on THIS lookup rather than a second one, for
+		// `deletedAt`, which answers whether the workspace is still live — and
+		// a third with the org-MFA API gate, `requireTwoFactor`. Both are
+		// deliberately carried on THIS lookup rather than a second one, for
 		// exactly the reason the assertion above exists, so the shape is pinned
 		// here too.
 		expect(mocks.memberFindUnique).toHaveBeenCalledWith({
@@ -258,7 +288,9 @@ describe("tenantContextMiddleware — a session naming a workspace the caller be
 			},
 			select: {
 				role: true,
-				organization: { select: { deletedAt: true } },
+				organization: {
+					select: { deletedAt: true, requireTwoFactor: true },
+				},
 			},
 		});
 	});
@@ -445,5 +477,240 @@ describe("tenantContextMiddleware — a session naming no workspace", () => {
 			sessionId: "session-no-pointer",
 			procedurePath: "prompts.deletionImpact",
 		});
+	});
+});
+
+/**
+ * The org-MFA API gate at this choke point (SOC 2 CC6.1, audit AUTH-1).
+ *
+ * The web layout redirect is not a boundary: a direct session oRPC call
+ * never crosses it. This middleware is where such a call resolves its
+ * session organization, so the flag it already folds into the membership
+ * lookup (`requireTwoFactor`) is evaluated here — twice in effect, decided
+ * by `ORG_MFA_MODE`: observe (the default) records a would-block and
+ * allows; enforce refuses with `ORG_TWO_FACTOR_REQUIRED`.
+ */
+describe("tenantContextMiddleware — org-MFA gate (session organization)", () => {
+	afterEach(() => {
+		vi.unstubAllEnvs();
+	});
+
+	function requiringMembership() {
+		return {
+			role: "admin",
+			organization: { deletedAt: null, requireTwoFactor: true },
+		};
+	}
+
+	it("observe (default): a member without 2FA in a requiring org is allowed and recorded", async () => {
+		vi.stubEnv("ORG_MFA_MODE", "observe");
+		mocks.memberFindUnique.mockResolvedValue(requiringMembership());
+		const mw = await loadMiddleware();
+
+		const { next } = await invokeMw(
+			mw,
+			makeCtx("session-mfa-observe", ORG_ID, { twoFactorEnabled: false }),
+		);
+
+		expect(next).toHaveBeenCalledTimes(1);
+		expect(mocks.warn).toHaveBeenCalledTimes(1);
+		expect(mocks.warn.mock.calls[0]?.[1]).toEqual({
+			userId: USER_ID,
+			organizationId: ORG_ID,
+			procedurePath: "prompts.deletionImpact",
+			mode: "observe",
+		});
+		// One lookup still: the flag rides the membership lookup.
+		expect(mocks.memberFindUnique).toHaveBeenCalledTimes(1);
+	});
+
+	it("observe: an unrecognised ORG_MFA_MODE value does not enforce", async () => {
+		vi.stubEnv("ORG_MFA_MODE", "enforc");
+		mocks.memberFindUnique.mockResolvedValue(requiringMembership());
+		const mw = await loadMiddleware();
+
+		const { next } = await invokeMw(
+			mw,
+			makeCtx("session-mfa-typo", ORG_ID, { twoFactorEnabled: false }),
+		);
+
+		expect(next).toHaveBeenCalledTimes(1);
+		expect(mocks.warn).toHaveBeenCalledTimes(1);
+	});
+
+	it("enforce: a member without 2FA in a requiring org is refused with ORG_TWO_FACTOR_REQUIRED and next() never runs", async () => {
+		vi.stubEnv("ORG_MFA_MODE", "enforce");
+		mocks.memberFindUnique.mockResolvedValue(requiringMembership());
+		const mw = await loadMiddleware();
+
+		const error = await captureRefusal(
+			mw,
+			makeCtx("session-mfa-enforce", ORG_ID, { twoFactorEnabled: false }),
+		);
+
+		expect(error).toBeInstanceOf(ORPCError);
+		expect((error as ORPCError<string, unknown>).code).toBe("FORBIDDEN");
+		expect(
+			(error as ORPCError<string, { errorCode?: string }>).data,
+		).toEqual({ errorCode: "ORG_TWO_FACTOR_REQUIRED" });
+
+		const nextCheck = vi.fn(async () => ({ output: "ok" }));
+		await expect(
+			invokeMwWithNext(
+				mw,
+				makeCtx("session-mfa-enforce-2", ORG_ID, {
+					twoFactorEnabled: false,
+				}),
+				nextCheck,
+			),
+		).rejects.toBeInstanceOf(ORPCError);
+		expect(nextCheck).not.toHaveBeenCalled();
+	});
+
+	it("enforce: a null twoFactorEnabled is treated as no 2FA", async () => {
+		vi.stubEnv("ORG_MFA_MODE", "enforce");
+		mocks.memberFindUnique.mockResolvedValue(requiringMembership());
+		const mw = await loadMiddleware();
+
+		const error = await captureRefusal(
+			mw,
+			makeCtx("session-mfa-null", ORG_ID, { twoFactorEnabled: null }),
+		);
+
+		expect(
+			(error as ORPCError<string, { errorCode?: string }>).data,
+		).toEqual({ errorCode: "ORG_TWO_FACTOR_REQUIRED" });
+	});
+
+	it("enforce: a member WITH 2FA in a requiring org passes", async () => {
+		vi.stubEnv("ORG_MFA_MODE", "enforce");
+		mocks.memberFindUnique.mockResolvedValue(requiringMembership());
+		const mw = await loadMiddleware();
+
+		const { next } = await invokeMw(
+			mw,
+			makeCtx("session-mfa-compliant", ORG_ID, {
+				twoFactorEnabled: true,
+			}),
+		);
+
+		expect(next).toHaveBeenCalledTimes(1);
+		expect(mocks.warn).not.toHaveBeenCalled();
+	});
+
+	it("enforce: a member without 2FA in an org that does not require it passes", async () => {
+		vi.stubEnv("ORG_MFA_MODE", "enforce");
+		mocks.memberFindUnique.mockResolvedValue({
+			role: "admin",
+			organization: { deletedAt: null, requireTwoFactor: false },
+		});
+		const mw = await loadMiddleware();
+
+		const { next } = await invokeMw(
+			mw,
+			makeCtx("session-mfa-not-required", ORG_ID, {
+				twoFactorEnabled: false,
+			}),
+		);
+
+		expect(next).toHaveBeenCalledTimes(1);
+		expect(mocks.warn).not.toHaveBeenCalled();
+	});
+
+	it("enforce: two-factor globally disabled passes (nothing to enroll into)", async () => {
+		vi.stubEnv("ORG_MFA_MODE", "enforce");
+		const { config } = await import("@repo/config");
+		const mutableAuth = config.auth as unknown as {
+			enableTwoFactor: boolean;
+		};
+		const original = mutableAuth.enableTwoFactor;
+		mutableAuth.enableTwoFactor = false;
+		try {
+			mocks.memberFindUnique.mockResolvedValue(requiringMembership());
+			const mw = await loadMiddleware();
+
+			const { next } = await invokeMw(
+				mw,
+				makeCtx("session-mfa-global-off", ORG_ID, {
+					twoFactorEnabled: false,
+				}),
+			);
+
+			expect(next).toHaveBeenCalledTimes(1);
+			expect(mocks.warn).not.toHaveBeenCalled();
+		} finally {
+			mutableAuth.enableTwoFactor = original;
+		}
+	});
+
+	it("enforce: a session naming no workspace passes (no-org personal context)", async () => {
+		vi.stubEnv("ORG_MFA_MODE", "enforce");
+		const mw = await loadMiddleware();
+
+		const { next } = await invokeMw(
+			mw,
+			makeCtx("session-mfa-no-org", null, { twoFactorEnabled: false }),
+		);
+
+		expect(next).toHaveBeenCalledTimes(1);
+		expect(mocks.memberFindUnique).not.toHaveBeenCalled();
+	});
+
+	it("enforce: an impersonated session is exempt", async () => {
+		vi.stubEnv("ORG_MFA_MODE", "enforce");
+		mocks.memberFindUnique.mockResolvedValue(requiringMembership());
+		const mw = await loadMiddleware();
+
+		const { next } = await invokeMw(
+			mw,
+			makeCtx("session-mfa-impersonated", ORG_ID, {
+				twoFactorEnabled: false,
+				impersonatedBy: "admin-1",
+			}),
+		);
+
+		expect(next).toHaveBeenCalledTimes(1);
+		expect(mocks.warn).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		["organizations", "requireTwoFactor", "get"],
+		["organizations", "requireTwoFactor", "update"],
+	])(
+		"enforce: the MFA-setting procedure %s is exempt by exact path",
+		async (...path) => {
+			vi.stubEnv("ORG_MFA_MODE", "enforce");
+			mocks.memberFindUnique.mockResolvedValue(requiringMembership());
+			const mw = await loadMiddleware();
+
+			const { next } = await invokeMw(
+				mw,
+				makeCtx("session-mfa-exempt-path", ORG_ID, {
+					twoFactorEnabled: false,
+				}),
+				path,
+			);
+
+			expect(next).toHaveBeenCalledTimes(1);
+			expect(mocks.warn).not.toHaveBeenCalled();
+		},
+	);
+
+	it("a rejected membership lookup propagates — the gate fails closed, never open", async () => {
+		vi.stubEnv("ORG_MFA_MODE", "observe");
+		mocks.memberFindUnique.mockRejectedValue(new Error("db down"));
+		const mw = await loadMiddleware();
+
+		const next = vi.fn(async () => ({ output: "ok" }));
+		await expect(
+			invokeMwWithNext(
+				mw,
+				makeCtx("session-mfa-db-error", ORG_ID, {
+					twoFactorEnabled: false,
+				}),
+				next,
+			),
+		).rejects.toThrow("db down");
+		expect(next).not.toHaveBeenCalled();
 	});
 });

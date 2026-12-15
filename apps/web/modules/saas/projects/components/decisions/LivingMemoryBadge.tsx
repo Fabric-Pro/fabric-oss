@@ -30,7 +30,7 @@ function livingMemorySourcePath(sourceMetadata: unknown): string | null {
 }
 
 /** The feature or bug a Living Memory decision came from, read defensively. */
-function livingMemoryWorkItem(
+export function decisionWorkItem(
 	sourceMetadata: unknown,
 ): { id: string; identifier: string } | null {
 	if (
@@ -145,7 +145,7 @@ export function LivingMemorySourceNote({
 }) {
 	const t = useTranslations("projects.livingMemoryDecisions");
 	const path = livingMemorySourcePath(sourceMetadata);
-	const workItem = livingMemoryWorkItem(sourceMetadata);
+	const workItem = decisionWorkItem(sourceMetadata);
 	return (
 		<span
 			className={cn(

@@ -16,6 +16,12 @@
  *    edit of the same field.
  *  - Remove sends `remove` and is always offered.
  *
+ * An As Is value no remaining source supports would be stored as To Be: a
+ * classification resolved to As Is, or new text for an item that is As Is
+ * now (the server re-checks As Is when it applies text). The card says so
+ * and offers "Confirm as current", which sends the same accept with
+ * `confirmAsCurrent`.
+ *
  * An edit is a draft in this component only; a refused accept clears it.
  */
 
@@ -24,6 +30,7 @@ import {
 	OVERVIEW_GOAL_HORIZONS,
 	type OverviewClassification,
 	type OverviewGoalHorizon,
+	overviewLabelKey,
 } from "@repo/utils/project-overview";
 import { Button } from "@ui/components/button";
 import { Label } from "@ui/components/label";
@@ -61,6 +68,8 @@ type Props = {
 	 * be stored as To Be unless the reviewer confirms it as current.
 	 */
 	noAsIsSource: boolean;
+	/** The flagged item's classification; undefined when it is not found. */
+	targetClassification?: OverviewClassification;
 	busy: boolean;
 	onDecide: (
 		input: OverviewDecisionInput,
@@ -89,6 +98,7 @@ export function OverviewFlagResolution({
 	recommendation,
 	flagDetail,
 	noAsIsSource,
+	targetClassification,
 	busy,
 	onDecide,
 }: Props) {
@@ -97,8 +107,25 @@ export function OverviewFlagResolution({
 	const [draft, setDraft] = useState<string | null>(null);
 	const subject = flagDetail.conflictSubject;
 	const suggested = flagDetail.suggestedValue;
-	const asIsNeedsConfirmation = (value: string | null | undefined) =>
-		subject === "CLASSIFICATION" && value === "AS_IS" && noAsIsSource;
+	/** Whether resolving to `value` would store To Be where As Is was meant. */
+	const asIsNeedsConfirmation = (value: string | null | undefined) => {
+		if (!noAsIsSource) {
+			return false;
+		}
+		if (subject === "CLASSIFICATION") {
+			return value === "AS_IS";
+		}
+		// New text keeps the item's classification only while a source
+		// still supports As Is; without a value there is nothing to apply,
+		// and the same text (a case or spacing fix) changes nothing.
+		return (
+			subject === "TEXT" &&
+			value != null &&
+			targetClassification === "AS_IS" &&
+			overviewLabelKey(value) !==
+				overviewLabelKey(recommendation.targetLabel ?? "")
+		);
+	};
 	const needsConfirmation = asIsNeedsConfirmation(suggested);
 
 	/** A value as the reader reads it: a label, or a named classification or horizon. */
@@ -125,15 +152,19 @@ export function OverviewFlagResolution({
 		if (subject === "TEXT") {
 			setDraft(suggested ?? recommendation.targetLabel ?? "");
 		} else if (subject === "CLASSIFICATION") {
-			setDraft(suggested ?? "AS_IS");
+			// With no suggestion nothing is preselected: a disputed As Is item
+			// may be planned (To Be) or never true, and the reviewer decides.
+			setDraft(suggested ?? "");
 		} else {
 			setDraft(suggested ?? "UNSPECIFIED");
 		}
 	};
 
+	const noClassificationChosen = subject === "CLASSIFICATION" && draft === "";
+
 	const submitEdit = (event: FormEvent) => {
 		event.preventDefault();
-		if (draft === null) {
+		if (draft === null || noClassificationChosen) {
 			return;
 		}
 		void send({
@@ -189,6 +220,13 @@ export function OverviewFlagResolution({
 								value={draft}
 								onChange={setDraft}
 							/>
+							{/* With a suggestion the note already shows above. */}
+							{asIsNeedsConfirmation(draft) &&
+							!needsConfirmation ? (
+								<p className="text-xs text-muted-foreground">
+									{t("review.asIsUnsupported")}
+								</p>
+							) : null}
 						</div>
 					) : null}
 					{subject === "CLASSIFICATION" ? (
@@ -250,7 +288,11 @@ export function OverviewFlagResolution({
 						</div>
 					) : null}
 					<div className="flex flex-wrap gap-2">
-						<Button type="submit" size="sm" disabled={busy}>
+						<Button
+							type="submit"
+							size="sm"
+							disabled={busy || noClassificationChosen}
+						>
 							{t("review.flag.applyEdit")}
 						</Button>
 						{asIsNeedsConfirmation(draft) ? (

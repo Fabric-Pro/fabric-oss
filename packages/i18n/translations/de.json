@@ -1,4 +1,34 @@
 {
+	"projectBrief": {
+		"recent": "Zuletzt aktualisiert",
+		"roadmap": "Roadmap",
+		"decisions": "Entscheidungen",
+		"open": "Alle anzeigen",
+		"noWork": "Noch keine Einträge. Fügen Sie in der Roadmap einen Eintrag hinzu.",
+		"noDecisions": "Noch keine Entscheidungen. Halten Sie eine Entscheidung für das Team fest.",
+		"loading": "Wird geladen…",
+		"unavailable": "Der Abschnitt konnte nicht geladen werden.",
+		"retry": "Erneut versuchen",
+		"review": "PR #{number} prüfen",
+		"progress": "{percent}% abgeschlossen · {active} in Arbeit"
+	},
+	"manualRequirements": {
+		"requirements": "Anforderungen",
+		"criteria": "Akzeptanzkriterien",
+		"edit": "Anforderungen bearbeiten",
+		"noDescription": "Noch keine Anforderungen.",
+		"noCriteria": "Noch keine Akzeptanzkriterien.",
+		"title": "Titel",
+		"help": "Schreiben Sie in Klartext oder Markdown. Speichern aktualisiert den Eintrag.",
+		"rich": "Verwenden Sie für eingebettete Medien oder Formatierungen den vollständigen Editor.",
+		"save": "Änderungen speichern",
+		"saving": "Wird gespeichert…",
+		"cancel": "Abbrechen",
+		"saved": "Anforderungen gespeichert",
+		"discard": "Änderungen verwerfen?",
+		"conflict": "Eintrag oder Zugriffsrechte wurden geändert. Kopieren Sie Ihre Änderungen und öffnen Sie den Eintrag erneut.",
+		"failed": "Speichern fehlgeschlagen. Ihre Änderungen sind noch da. Versuchen Sie es erneut."
+	},
 	"appUpdate": {
 		"banner": {
 			"title": "Eine neue Version von Fabric ist verfügbar",
@@ -156,7 +186,18 @@
 			"search": "Nach Name oder E-Mail suchen...",
 			"title": "Benutzer verwalten",
 			"assignAdminRole": "Administration-Rolle zuweisen",
-			"removeAdminRole": "Adminstrator-Rolle entfernen"
+			"removeAdminRole": "Adminstrator-Rolle entfernen",
+			"stepUp": {
+				"prompt": "Gib deinen Code für die Zwei-Faktor-Authentifizierung ein, um fortzufahren:",
+				"twoFactorRequired": "Du musst dich für die Zwei-Faktor-Authentifizierung registrieren, bevor du Administratoraktionen ausführen kannst. Du wirst zu den Sicherheitseinstellungen weitergeleitet…",
+				"title": "Zwei-Faktor-Bestätigung",
+				"codeLabel": "Authentifizierungscode",
+				"backupCodeLabel": "Backup-Code",
+				"useBackupCode": "Backup-Code verwenden",
+				"useTotpCode": "Authenticator-Code verwenden",
+				"submit": "Bestätigen",
+				"cancel": "Abbrechen"
+			}
 		},
 		"description": "Verwalte deine Anwendung."
 	},
@@ -3171,6 +3212,7 @@
 			}
 		},
 		"settingsSearch": {
+			"shortLabel": "Einstellung suchen",
 			"label": "Projekteinstellungen durchsuchen",
 			"placeholder": "Beschreibe, was du konfigurieren möchtest",
 			"submit": "Suchen",
@@ -3265,7 +3307,7 @@
 				"copy": "MCP-URL kopieren",
 				"copied": "Projekt-MCP-URL kopiert",
 				"copyFailed": "MCP-URL konnte nicht kopiert werden. Zwischenablagezugriff erlauben und erneut versuchen.",
-				"remoteHelp": "Unten einen Server verbinden oder auswählen. Anschließend ein Feature wählen und über „Arbeit starten“ zuweisen. Der gewählte Server wird für diesen Dialog gespeichert. Anbieteranmeldung und Nutzungslimits werden auf dem Remote-Host verwaltet.",
+				"remoteHelp": "Wähle einen Server, um seine Weboberfläche zu öffnen. Den Standard für neue Aufgaben änderst du unter Maschinen und Ausführung.",
 				"organizationRequired": "Dieses Projekt in einer Organisation öffnen, um einen Server zu verbinden.",
 				"loading": "Remote-Server werden geladen…",
 				"loadFailed": "Remote-Server konnten nicht geladen werden. Erneut versuchen.",
@@ -4299,6 +4341,7 @@
 				"noTags": "Keine Tags."
 			},
 			"listRow": {
+				"openRun": "Lauf für PR #{number} öffnen",
 				"hiddenMetadata": "Ausgeblendet: {items}",
 				"tagCount": "{count, plural, one {# Tag} other {# Tags}}",
 				"categoryCount": "{name}: {count}",
@@ -4959,6 +5002,7 @@
 				}
 			},
 			"roadmapUi": {
+				"moreSources": "Arbeitselemente importieren oder vorschlagen",
 				"detailLoading": "Feature wird geladen…",
 				"detailLoadFailed": "Feature konnte nicht geladen werden. Bitte erneut versuchen.",
 				"descriptionSearch": {
@@ -4979,8 +5023,8 @@
 				"linked": "{count} mit PM verknüpft",
 				"unlinked": "{count} nicht verknüpft",
 				"lanes": "{count, plural, one {# Bereich} other {# Bereiche}}",
-				"moreFilters": "Mehr Filter",
-				"fewerFilters": "Weniger Filter",
+				"moreFilters": "Filter",
+				"fewerFilters": "Filter ausblenden",
 				"type": "Typ",
 				"priority": "Priorität",
 				"stage": "Phase",
@@ -7883,6 +7927,7 @@
 					"empty_brief": "Die Kurzbeschreibung darf nicht leer sein.",
 					"brief_too_long": "Die Kurzbeschreibung ist zu lang.",
 					"unreadable_recommendation": "Diese Empfehlung kann nicht gelesen werden.",
+					"evidence_restricted": "Sie stammt aus einer Quelle, die Sie nicht öffnen können. Sie können sie ablehnen oder einen markierten Eintrag unverändert lassen.",
 					"fallback": "Der Wert ist ungültig."
 				},
 				"errors": {

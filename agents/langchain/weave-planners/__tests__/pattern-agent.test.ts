@@ -1,3 +1,4 @@
+import { withOverviewPlannedMarker } from "@repo/database/src/project-overview-prompt-marking";
 import { retrieveProjectContexts } from "@repo/rag";
 import { afterEach, expect, it, vi } from "vitest";
 import { patternGraph } from "../src/pattern/agent.js";
@@ -157,3 +158,25 @@ it.each([true, false])(
 		);
 	},
 );
+
+it("searches with raw tech names when the stack carries the planned marker (Fizzy #2188)", async () => {
+	sendMessageSecure.mockResolvedValue({ messages: [] });
+	await patternGraph.invoke(
+		{
+			messages: [{ role: "user", content: "Request" }],
+			projectContext: {
+				projectId: "example-project",
+				projectName: "Example",
+				techStack: `React, ${withOverviewPlannedMarker("Kubernetes")}`,
+			},
+			tenantContext: {
+				userId: "example-user",
+				organizationId: "example-org",
+			},
+		},
+		{ interruptAfter: ["researchNode"] },
+	);
+	expect(retrieveProjectContexts).toHaveBeenCalledWith(
+		expect.objectContaining({ query: "Request React, Kubernetes" }),
+	);
+});

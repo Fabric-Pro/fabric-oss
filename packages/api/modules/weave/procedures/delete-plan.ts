@@ -67,6 +67,7 @@ export const deletePlanProcedure = protectedProcedure
 			plan.projectId,
 			userId,
 			Permissions.AGENT_DELETE,
+			{ user: context.user, session: context.session },
 		);
 		// The row's stored organization must be its project's — see
 		// `lib/plan-organization.ts`.

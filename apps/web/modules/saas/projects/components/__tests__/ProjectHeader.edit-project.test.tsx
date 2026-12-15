@@ -192,3 +192,25 @@ describe("Edit Project — simplified creation off", () => {
 		);
 	});
 });
+
+it("keeps project context in the full header and removes inactive controls", () => {
+	const project = {
+		...makeProject("ACTIVE"),
+		description: "Branch pickup policy",
+		_count: { documents: 3, contexts: 2 },
+	};
+	const { rerender } = render(
+		<ProjectHeader project={project} canEdit={false} />,
+	);
+	expect(screen.getByText("Branch pickup policy")).toBeTruthy();
+	expect(screen.getByText("3 documents")).toBeTruthy();
+	expect(
+		screen.queryByRole("button", { name: /Edit Project|Mark Complete/ }),
+	).toBeNull();
+	rerender(<ProjectHeader project={project} canEdit compact />);
+	expect(screen.getByRole("heading", { name: project.name })).toBeTruthy();
+	expect(screen.getByRole("button", { name: "Edit Project" })).toBeTruthy();
+	expect(screen.queryByText("Branch pickup policy")).toBeNull();
+	expect(screen.queryByText("3 documents")).toBeNull();
+	expect(screen.queryByRole("button", { name: /Mark Complete/ })).toBeNull();
+});

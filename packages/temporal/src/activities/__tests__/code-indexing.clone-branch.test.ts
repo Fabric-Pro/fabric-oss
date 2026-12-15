@@ -55,6 +55,20 @@ describe("redactCloneUrl", () => {
 		);
 	});
 
+	it("redacts multiple URLs including raw slashes and leaves unrelated paths intact", () => {
+		const msg = `https://user${colon}a/b${at}example.com/r //x${at}example.com //path/no-user //${at}example.com`;
+		expect(redactCloneUrl(msg)).toBe(
+			"https://***@example.com/r //***@example.com //path/no-user //***@example.com",
+		);
+	});
+
+	it("scans slash runs without credentials promptly", () => {
+		const message = "/".repeat(80_000);
+		const start = performance.now();
+		expect(redactCloneUrl(message)).toBe(message);
+		expect(performance.now() - start).toBeLessThan(1_000);
+	});
+
 	it("leaves credential-free messages untouched", () => {
 		const msg = "fatal: Remote branch main not found in upstream origin";
 		expect(redactCloneUrl(msg)).toBe(msg);

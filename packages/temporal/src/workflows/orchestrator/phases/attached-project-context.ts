@@ -28,7 +28,8 @@ export function buildClarityProjectContext(project: {
 		.join("\n");
 }
 
-const CURRENT_PAGE_PATTERN = /<current_page>[\s\S]*?<\/current_page>/;
+const PAGE_OPEN = "<current_page>";
+const PAGE_CLOSE = "</current_page>";
 
 /**
  * The page the user has open, as the Fabric Agent panel wrote it into the
@@ -37,7 +38,13 @@ const CURRENT_PAGE_PATTERN = /<current_page>[\s\S]*?<\/current_page>/;
  * the prompt has none.
  */
 export function currentPageBlock(systemPrompt: string | undefined): string {
-	return systemPrompt?.match(CURRENT_PAGE_PATTERN)?.[0] ?? "";
+	const prompt = systemPrompt ?? "";
+	const start = prompt.indexOf(PAGE_OPEN);
+	if (start === -1) {
+		return "";
+	}
+	const end = prompt.indexOf(PAGE_CLOSE, start + PAGE_OPEN.length);
+	return end === -1 ? "" : prompt.slice(start, end + PAGE_CLOSE.length);
 }
 
 /** One line inside `<project_context>` so the agent loop does not ask either. */

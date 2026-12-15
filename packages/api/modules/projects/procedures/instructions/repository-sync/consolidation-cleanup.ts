@@ -264,6 +264,7 @@ export async function getConsolidationCleanupPullRequestCommand(
 		input.projectId,
 		actor.userId,
 		Permissions.INSTRUCTION_READ,
+		{ user: actor.user, session: actor.session },
 	);
 	const access = await resolveHostingOrganizationAccess(
 		input.projectId,
@@ -380,6 +381,7 @@ export async function mergeConsolidationCleanupPullRequestCommand(
 			input.projectId,
 			actor.userId,
 			permission,
+			{ user: actor.user, session: actor.session },
 		);
 	}
 	const { organizationId } = await resolveHostingOrganizationAccess(

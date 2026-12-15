@@ -8,6 +8,8 @@ import {
 	ListChecksIcon,
 	MinusCircleIcon,
 } from "lucide-react";
+import type { ReactNode } from "react";
+import { toast } from "sonner";
 import {
 	type LoopCriterionStatus,
 	type LoopEvidenceView,
@@ -19,6 +21,11 @@ const STATUS: Record<
 	LoopCriterionStatus,
 	{ label: string; className: string; icon: typeof CheckCircleIcon }
 > = {
+	judged: {
+		label: "Judged by the reviewer",
+		className: "text-muted-foreground",
+		icon: MinusCircleIcon,
+	},
 	verified: {
 		label: "Verified",
 		className: "text-emerald-700 dark:text-emerald-400",
@@ -55,9 +62,13 @@ const FINDING_GROUPS: Array<{ state: LoopFindingState; title: string }> = [
  * one not built yet).
  */
 export function LoopEvidenceCard({
+	condensed = false,
 	evidence,
 	providerMetadata,
+	renderAction,
 }: {
+	condensed?: boolean;
+	renderAction?: (finding: LoopEvidenceView["findings"][number]) => ReactNode;
 	evidence: unknown;
 	providerMetadata?: unknown;
 }) {
@@ -68,50 +79,179 @@ export function LoopEvidenceCard({
 	return (
 		<section
 			aria-label="Evidence"
-			className="space-y-3 rounded-lg border border-border/60 bg-muted/20 p-3 text-sm"
+			className={
+				condensed
+					? "space-y-1 pt-3 text-sm"
+					: "space-y-3 rounded-lg border border-border/60 bg-muted/20 p-3 text-sm"
+			}
 		>
 			<header className="flex flex-wrap items-center gap-2">
-				<ListChecksIcon className="size-4 text-muted-foreground" />
-				<p className="font-medium">
-					{view.summary.verified} of {view.summary.total} criteria
-					verified
-				</p>
-				<Provenance view={view} />
+				{condensed ? (
+					<div className="space-y-1">
+						<h3 className="text-lg font-semibold tracking-tight">
+							{view.summary.verified === 0
+								? `${view.summary.total} acceptance ${view.summary.total === 1 ? "criterion" : "criteria"}`
+								: `${view.summary.verified} automated ${view.summary.verified === 1 ? "criterion" : "criteria"} passed`}
+						</h3>
+						{view.judged > 0 && (
+							<p className="text-muted-foreground">
+								{view.judged}{" "}
+								{view.summary.verified ? "additional " : ""}
+								{view.judged === 1 ? "criterion" : "criteria"}{" "}
+								assessed by the reviewer
+							</p>
+						)}
+						{view.summary.total >
+							view.summary.verified + view.judged && (
+							<p className="text-muted-foreground">
+								{view.summary.total -
+									view.summary.verified -
+									view.judged}{" "}
+								unresolved
+							</p>
+						)}
+					</div>
+				) : (
+					<>
+						<ListChecksIcon className="size-4 text-muted-foreground" />
+						<p className="font-medium">
+							{view.summary.verified > 0 && view.judged > 0
+								? `${view.summary.verified} automated ${view.summary.verified === 1 ? "criterion" : "criteria"} passed · ${view.judged} assessed by reviewer${view.summary.total > view.summary.verified + view.judged ? ` · ${view.summary.total - view.summary.verified - view.judged} unresolved` : ""}`
+								: view.judged > 0
+									? `${view.judged} of ${view.summary.total} criteria met by review`
+									: `${view.summary.verified} of ${view.summary.total} criteria verified`}
+						</p>
+					</>
+				)}
+				{(view.builtBy.length > 0 || view.checkedBy.length > 0) && (
+					<details className="text-xs text-muted-foreground">
+						<summary className="cursor-pointer">Models</summary>
+						<Provenance view={view} />
+					</details>
+				)}
 			</header>
 
+			{view.unlinked && (
+				<p>No linked commit is recorded for these results.</p>
+			)}
 			{view.criteria.length > 0 && (
-				<ul className="space-y-1.5">
+				<ul className="divide-y divide-border">
 					{view.criteria.map((criterion) => {
 						const status = STATUS[criterion.status];
 						const Icon = status.icon;
 						const reason =
 							criterion.status === "verified" ||
+							criterion.status === "judged" ||
 							criterion.status === "unmet"
 								? (criterion.why ?? criterion.how)
 								: criterion.how;
 						return (
-							<li key={criterion.id} className="flex gap-2">
-								<Icon
-									aria-hidden
-									className={`mt-0.5 size-4 shrink-0 ${status.className}`}
-								/>
-								<div className="min-w-0 space-y-0.5">
-									<p>
-										<span className="font-mono text-xs text-muted-foreground">
-											{criterion.id}
-										</span>{" "}
-										{criterion.text ?? ""}
-										<span
-											className={`ml-2 text-xs ${status.className}`}
-										>
-											{status.label}
-										</span>
-									</p>
-									{reason && (
-										<p className="text-xs text-muted-foreground">
-											{reason}
-										</p>
-									)}
+							<li key={criterion.id} className="flex gap-2 py-3">
+								{!condensed && (
+									<Icon
+										aria-hidden
+										className={`mt-0.5 size-4 shrink-0 ${status.className}`}
+									/>
+								)}
+								<div className="min-w-0 flex-1 space-y-1">
+									<details
+										className="group/criterion"
+										open={criterion.status === "unmet"}
+									>
+										<summary className="cursor-pointer rounded text-sm leading-6 marker:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring">
+											{condensed ? (
+												<>
+													<span className="font-medium">
+														{criterion.text ||
+															criterion.id}
+													</span>
+													<span
+														className={`ml-2 text-xs font-medium ${criterion.status === "judged" ? "text-emerald-700 dark:text-emerald-400" : status.className}`}
+													>
+														{criterion.status ===
+														"verified"
+															? "Passed"
+															: criterion.status ===
+																	"judged"
+																? "Reviewed"
+																: status.label}
+													</span>
+												</>
+											) : (
+												<>
+													<span className="mr-2 font-mono text-xs text-muted-foreground">
+														{criterion.id}
+													</span>
+													<span
+														className={
+															status.className
+														}
+													>
+														{status.label}
+													</span>
+													{criterion.text && (
+														<span className="mt-1 line-clamp-2 text-foreground group-open/criterion:line-clamp-none">
+															{criterion.text}
+														</span>
+													)}
+												</>
+											)}
+										</summary>
+										<div className="mt-2 space-y-2 rounded-md bg-muted/40 p-3">
+											{condensed && (
+												<p className="text-xs text-muted-foreground">
+													{criterion.id} ·{" "}
+													{status.label}
+												</p>
+											)}
+											{criterion.checks.map(
+												(check, index) => (
+													<details
+														key={`${criterion.id}-${index}`}
+														className="text-xs"
+													>
+														<summary className="cursor-pointer break-words">
+															{check.ok === null
+																? "Check pending"
+																: check.ok
+																	? "Check passed"
+																	: "Check failed"}{" "}
+															· Check {index + 1}
+														</summary>
+														<pre className="my-2 whitespace-pre-wrap break-all rounded bg-muted p-2">
+															<code>
+																{check.command}
+															</code>
+														</pre>
+														<p className="text-muted-foreground">
+															Directory{" "}
+															<code>
+																{check.cwd}
+															</code>{" "}
+															· Timeout{" "}
+															{
+																check.timeoutSeconds
+															}
+															s
+														</p>
+														{check.tail && (
+															<pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded bg-muted p-2">
+																{check.tail}
+															</pre>
+														)}
+													</details>
+												),
+											)}
+											{reason && (
+												<p className="text-xs text-muted-foreground">
+													<strong>
+														Agent explanation
+													</strong>{" "}
+													<span>{reason}</span>
+												</p>
+											)}
+										</div>
+									</details>
 								</div>
 							</li>
 						);
@@ -143,7 +283,14 @@ export function LoopEvidenceCard({
 					.map((finding) => {
 						// findings have no ids: keyed by what they say (and how
 						// often the same words came)
-						const base = `${finding.source}|${finding.where}|${finding.evidence.slice(0, 120)}`;
+						const base = JSON.stringify([
+							finding.head,
+							finding.source,
+							finding.kind,
+							finding.severity,
+							finding.where,
+							finding.evidence,
+						]);
 						const count = (seen.get(base) ?? 0) + 1;
 						seen.set(base, count);
 						return { finding, key: `${base}|${count}` };
@@ -181,6 +328,34 @@ export function LoopEvidenceCard({
 										</>
 									) : null}
 									: {finding.evidence}
+									{group.state !== "fixed" && (
+										<button
+											type="button"
+											className="ml-2 text-primary hover:underline"
+											onClick={async () => {
+												try {
+													await navigator.clipboard.writeText(
+														[
+															finding.where,
+															finding.evidence,
+														]
+															.filter(Boolean)
+															.join("\n"),
+													);
+													toast.success(
+														"Follow-up copied",
+													);
+												} catch {
+													toast.error(
+														"Could not copy. Select the finding text to copy it manually.",
+													);
+												}
+											}}
+										>
+											Copy follow-up
+										</button>
+									)}
+									{renderAction?.(finding)}
 								</li>
 							))}
 						</ul>
@@ -214,6 +389,14 @@ export function checkOutcome(check: LoopEvidenceView["checks"][number]): {
 	}
 	if (check.state === "skipped") {
 		return { label: "skipped", tone: "neutral" };
+	}
+	if (
+		check.name.toLowerCase() === "ci" &&
+		check.ok &&
+		check.state !== "success"
+	) {
+		// Older servers can report a passing gate without telling us if a job ran.
+		return { label: "result unavailable", tone: "neutral" };
 	}
 	if (check.ok) {
 		return { label: "passed", tone: "passed" };

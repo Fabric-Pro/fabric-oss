@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 
 const m = vi.hoisted(() => ({
 	config: vi.fn(),
-	findRuns: vi.fn(),
+	findRun: vi.fn(),
 	rateLimit: vi.fn(),
 	signal: vi.fn(),
 	getHandle: vi.fn(),
@@ -12,7 +12,7 @@ const m = vi.hoisted(() => ({
 
 vi.mock("@repo/database", () => ({
 	getLoopNotifyConfiguration: m.config,
-	db: { codingRun: { findMany: m.findRuns } },
+	db: { codingRun: { findFirst: m.findRun } },
 }));
 vi.mock("@repo/utils", () => ({
 	decryptApiKey: (value: string) => {
@@ -47,6 +47,7 @@ const event = {
 		checkpoint: { id: "cp-1", stage: "plan" },
 		external: {
 			system: "fabric",
+			storyId: "story-1",
 			runId: "run-1",
 			projectId: "example-project",
 		},
@@ -85,15 +86,14 @@ beforeEach(() => {
 		organizationId: "example-org",
 		encryptedNotifySecret: `enc:${SECRET}`,
 	});
-	m.findRuns.mockResolvedValue([
-		{
-			id: "run-1",
-			workflowId: "coding-run-run-1",
-			providerMetadata: {
-				executionTarget: { connectionId: "example-loop" },
-			},
+	m.findRun.mockResolvedValue({
+		id: "run-1",
+		storyId: "story-1",
+		workflowId: "coding-run-run-1",
+		providerMetadata: {
+			executionTarget: { connectionId: "example-loop" },
 		},
-	]);
+	});
 	m.getHandle.mockReturnValue({ signal: m.signal });
 	m.signal.mockResolvedValue(undefined);
 });
@@ -102,13 +102,24 @@ it("wakes the run's workflow for a signed, recent message", async () => {
 	const body = JSON.stringify(event);
 	const response = await post(body, sign(body));
 	expect(response.status).toBe(202);
-	expect(m.findRuns).toHaveBeenCalledWith(
+	expect(m.findRun).toHaveBeenCalledWith(
 		expect.objectContaining({
 			where: expect.objectContaining({
+				id: "run-1",
 				organizationId: "example-org",
 				projectId: "example-project",
 				provider: "LOOP",
 				providerSessionId: "item-1",
+				status: {
+					in: [
+						"QUEUED",
+						"STARTING",
+						"RUNNING",
+						"AWAITING_APPROVAL",
+						"AWAITING_REVIEW",
+						"PR_OPENED",
+					],
+				},
 			}),
 		}),
 	);
@@ -140,7 +151,7 @@ it.each([
 		const response = await post(body, signature(body));
 		expect(response.status).toBe(401);
 		expect(await response.json()).toEqual({ accepted: false });
-		expect(m.findRuns).not.toHaveBeenCalled();
+		expect(m.findRun).not.toHaveBeenCalled();
 		expect(m.signal).not.toHaveBeenCalled();
 	},
 );
@@ -159,15 +170,14 @@ it.each([
 });
 
 it("wakes a run whose workflow id wasn't saved, by its derived id", async () => {
-	m.findRuns.mockResolvedValue([
-		{
-			id: "run-1",
-			workflowId: null,
-			providerMetadata: {
-				executionTarget: { connectionId: "example-loop" },
-			},
+	m.findRun.mockResolvedValue({
+		id: "run-1",
+		storyId: "story-1",
+		workflowId: null,
+		providerMetadata: {
+			executionTarget: { connectionId: "example-loop" },
 		},
-	]);
+	});
 	const body = JSON.stringify(event);
 	expect((await post(body, sign(body))).status).toBe(202);
 	expect(m.getHandle).toHaveBeenCalledWith("coding-run-run-1");
@@ -190,7 +200,7 @@ it.each([
 	const response = await post(body, sign(body));
 	expect(response.status).toBe(401);
 	expect(await response.json()).toEqual({ accepted: false });
-	expect(m.findRuns).not.toHaveBeenCalled();
+	expect(m.findRun).not.toHaveBeenCalled();
 });
 
 it("answers 404 while the Loop is off, before anything else", async () => {
@@ -202,9 +212,8 @@ it("answers 404 while the Loop is off, before anything else", async () => {
 });
 
 it.each([
-	["another run", { runId: "run-2", projectId: "example-project" }],
-	["another project", { runId: "run-1", projectId: "other-project" }],
-	["no ids", undefined],
+	["another run", { ...event.item.external, runId: "run-2" }],
+	["another story", { ...event.item.external, storyId: "story-2" }],
 ])("wakes nothing for a message naming %s", async (_name, external) => {
 	const body = JSON.stringify({
 		...event,
@@ -212,6 +221,53 @@ it.each([
 	});
 	expect((await post(body, sign(body))).status).toBe(202);
 	expect(m.signal).not.toHaveBeenCalled();
+});
+
+it.each([
+	["another tracker", { ...event.item.external, system: "acme.tracker" }],
+	["no system", { ...event.item.external, system: undefined }],
+	["another project", { ...event.item.external, projectId: "other-project" }],
+	["no run", { ...event.item.external, runId: undefined }],
+	["no ids", undefined],
+] as const)(
+	"acknowledges %s without looking up a portal run",
+	async (_name, external) => {
+		const body = JSON.stringify({
+			...event,
+			item: {
+				...event.item,
+				external,
+			},
+		});
+		expect((await post(body, sign(body))).status).toBe(202);
+		expect(m.findRun).not.toHaveBeenCalled();
+		expect(m.signal).not.toHaveBeenCalled();
+	},
+);
+
+it("rejects a malformed signed hint even when it names another source", async () => {
+	const body = JSON.stringify({
+		...event,
+		item: {
+			...event.item,
+			external: { system: "acme.tracker", projectId: 42 },
+		},
+	});
+	expect((await post(body, sign(body))).status).toBe(400);
+	expect(m.findRun).not.toHaveBeenCalled();
+	expect(m.signal).not.toHaveBeenCalled();
+});
+
+it("still wakes a portal run from the original notification format without a story ID", async () => {
+	const body = JSON.stringify({
+		...event,
+		item: {
+			...event.item,
+			external: { ...event.item.external, storyId: undefined },
+		},
+	});
+	expect((await post(body, sign(body))).status).toBe(202);
+	expect(m.signal).toHaveBeenCalledWith("loopNudge");
 });
 
 it("wakes the run again for a repeated message", async () => {
@@ -235,19 +291,18 @@ it("refuses a tampered body", async () => {
 		item: { ...event.item, id: "item-2" },
 	});
 	expect((await post(tampered, signature)).status).toBe(401);
-	expect(m.findRuns).not.toHaveBeenCalled();
+	expect(m.findRun).not.toHaveBeenCalled();
 });
 
 it("wakes nothing for an item of another connection's run", async () => {
-	m.findRuns.mockResolvedValue([
-		{
-			id: "run-9",
-			workflowId: "coding-run-run-9",
-			providerMetadata: {
-				executionTarget: { connectionId: "other-loop" },
-			},
+	m.findRun.mockResolvedValue({
+		id: "run-1",
+		storyId: "story-1",
+		workflowId: "coding-run-run-1",
+		providerMetadata: {
+			executionTarget: { connectionId: "other-loop" },
 		},
-	]);
+	});
 	const body = JSON.stringify(event);
 	expect((await post(body, sign(body))).status).toBe(202);
 	expect(m.signal).not.toHaveBeenCalled();
@@ -256,7 +311,7 @@ it("wakes nothing for an item of another connection's run", async () => {
 it("answers 400 to a signed message of another shape", async () => {
 	const body = JSON.stringify({ type: "something.else" });
 	expect((await post(body, sign(body))).status).toBe(400);
-	expect(m.findRuns).not.toHaveBeenCalled();
+	expect(m.findRun).not.toHaveBeenCalled();
 });
 
 it("accepts the message when the workflow has ended", async () => {
@@ -293,7 +348,7 @@ it("accepts a signed pairing ping without looking for a run", async () => {
 	});
 	const response = await post(body, sign(body));
 	expect(response.status).toBe(202);
-	expect(m.findRuns).not.toHaveBeenCalled();
+	expect(m.findRun).not.toHaveBeenCalled();
 	expect(m.signal).not.toHaveBeenCalled();
 });
 

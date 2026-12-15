@@ -179,7 +179,9 @@ async function buildAgentContextSystemPrompt({
 	liveFeatureTools: boolean;
 }): Promise<{ systemPrompt?: string; projectContext?: string }> {
 	try {
-		const { db } = await import("@repo/database");
+		const { db, markPlannedOverviewFieldsForPrompt } = await import(
+			"@repo/database"
+		);
 		const staleBefore = new Date(
 			Date.now() - AGENT_CONTEXT_STALE_DAYS * 24 * 60 * 60 * 1000,
 		);
@@ -197,6 +199,7 @@ async function buildAgentContextSystemPrompt({
 					repositoryName: true,
 					defaultBranch: true,
 					updatedAt: true,
+					organizationId: true,
 				},
 			}),
 			db.userStory.findMany({
@@ -285,6 +288,14 @@ async function buildAgentContextSystemPrompt({
 				projectContext: undefined,
 			};
 		}
+
+		// Accepted To Be goals reach the model marked as planned (Fizzy
+		// #2188), scoped by the organization that owns the project, before
+		// the Goals line truncates them.
+		const { goals: promptGoals } = await markPlannedOverviewFieldsForPrompt(
+			{ goals: project.goals },
+			{ projectId, organizationId: project.organizationId },
+		);
 
 		// Full-fidelity context for the entity the user is CURRENTLY VIEWING
 		// (the page the Fabric Agent was opened on). The bounded lists below are
@@ -433,9 +444,7 @@ async function buildAgentContextSystemPrompt({
 			project.description
 				? `Description: ${truncateContextText(project.description)}`
 				: null,
-			project.goals
-				? `Goals: ${truncateContextText(project.goals)}`
-				: null,
+			promptGoals ? `Goals: ${truncateContextText(promptGoals)}` : null,
 			`Status: ${project.status}`,
 			project.repositoryUrl
 				? `Repository: ${project.repositoryOwner ? `${project.repositoryOwner}/` : ""}${project.repositoryName ?? ""} (${project.repositoryUrl})${project.defaultBranch ? ` on ${project.defaultBranch}` : ""}`

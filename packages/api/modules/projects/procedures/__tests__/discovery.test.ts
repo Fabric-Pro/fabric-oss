@@ -24,6 +24,7 @@ const { handlers, mocks } = vi.hoisted(() => ({
 		workflowStart: vi.fn(),
 		workflowDescribe: vi.fn(),
 		workflowSignal: vi.fn(),
+		markPlanned: vi.fn(),
 	},
 }));
 
@@ -55,6 +56,7 @@ vi.mock("@repo/database", () => {
 		},
 		getContextById: mocks.getContextById,
 		getMcpConfigById: mocks.getMcpConfigById,
+		markPlannedOverviewFieldsForPrompt: mocks.markPlanned,
 	};
 });
 
@@ -111,6 +113,7 @@ import "../discovery/list-discovery-runs"; // 1 list, 2 get
 import "../discovery/cancel-discovery"; // 3
 import "../discovery/mark-contract-complete"; // 4
 import { hasCompleteIntegrationContract } from "@repo/database/src/delivery/evidence-providers";
+import { OVERVIEW_PLANNED_MARKER } from "@repo/database/src/project-overview-prompt-marking";
 
 const [start, list, get, cancel, markComplete] = handlers as Array<
 	(args: { input: Record<string, unknown>; context: unknown }) => Promise<any>
@@ -137,6 +140,8 @@ const discoveryStory = {
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	// Planned marking off (Fizzy #2188): the fields come back untouched.
+	mocks.markPlanned.mockImplementation(async (fields: unknown) => fields);
 	mocks.userStoryFindFirst.mockResolvedValue(discoveryStory);
 	mocks.discoveryRunCreate.mockResolvedValue({ id: "run-1" });
 	mocks.discoveryRunUpdate.mockResolvedValue({});
@@ -324,6 +329,68 @@ describe("projects.discovery.start", () => {
 			where: { id: "run-1" },
 			data: { workflowId: "discovery-run-run-1" },
 		});
+	});
+
+	it("passes today's tech stack to the workflow with planned marking off (Fizzy #2188)", async () => {
+		mocks.userStoryFindFirst.mockResolvedValue({
+			...discoveryStory,
+			project: {
+				...discoveryStory.project,
+				techStack: ["React", "Kubernetes"],
+			},
+		});
+		await start({
+			input: {
+				projectId: "proj-1",
+				storyId: "story-1",
+				sources: { repo: true },
+			},
+			context: ctx,
+		});
+		expect(mocks.workflowStart.mock.calls[0]?.[1].args[0].project).toEqual({
+			name: "Acme",
+			description: null,
+			techStack: ["React", "Kubernetes"],
+		});
+	});
+
+	it("passes the marked tech stack as the same string array, with the project row's organization (Fizzy #2188)", async () => {
+		mocks.userStoryFindFirst.mockResolvedValue({
+			...discoveryStory,
+			project: {
+				...discoveryStory.project,
+				techStack: ["React", "Kubernetes"],
+				organizationId: "row-org",
+			},
+		});
+		mocks.markPlanned.mockImplementation(
+			async (fields: { techStack: string[] }) => ({
+				...fields,
+				techStack: fields.techStack.map((tech) =>
+					tech === "Kubernetes"
+						? `${tech} ${OVERVIEW_PLANNED_MARKER}`
+						: tech,
+				),
+			}),
+		);
+		await start({
+			input: {
+				projectId: "proj-1",
+				storyId: "story-1",
+				sources: { repo: true },
+			},
+			context: ctx,
+		});
+		const techStack =
+			mocks.workflowStart.mock.calls[0]?.[1].args[0].project.techStack;
+		expect(techStack).toEqual([
+			"React",
+			`Kubernetes ${OVERVIEW_PLANNED_MARKER}`,
+		]);
+		expect(mocks.markPlanned).toHaveBeenCalledWith(
+			expect.objectContaining({ techStack: ["React", "Kubernetes"] }),
+			{ projectId: "proj-1", organizationId: "row-org" },
+		);
 	});
 
 	it("releases the row only when Temporal confirms no execution exists", async () => {

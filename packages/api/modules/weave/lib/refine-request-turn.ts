@@ -7,7 +7,11 @@
 import { ORPCError } from "@orpc/server";
 import { getAIModelWithMetadata } from "@repo/ai";
 import { answerModelInfo } from "@repo/ai/lib/answer-model-info";
-import { db, hasProjectAccess } from "@repo/database";
+import {
+	db,
+	hasProjectAccess,
+	markPlannedOverviewFieldsForPrompt,
+} from "@repo/database";
 import {
 	type AuthorizedProject,
 	runWithProjectBindingHolder,
@@ -67,6 +71,9 @@ export function authorizeRefineRun(args: {
 	userId: string;
 	organizationId: string;
 	projectId: string;
+	/** Session facts for the org-MFA gate, from the runtime's audit context. */
+	user?: { twoFactorEnabled?: boolean | null };
+	session?: { impersonatedBy?: string | null };
 	onRefusal: (error: unknown) => void;
 }): Promise<RefineRunAuthorization> {
 	return runWithProjectBindingHolder(async () => {
@@ -75,6 +82,7 @@ export function authorizeRefineRun(args: {
 				args.projectId,
 				args.userId,
 				Permissions.AGENT_EXECUTE,
+				{ user: args.user, session: args.session },
 			);
 			assertInputOrgMatchesAuthorizedProject(
 				args.organizationId,
@@ -106,10 +114,23 @@ export async function buildRefinePrompt(input: {
 	history: ReadonlyArray<RefineHistoryEntry>;
 }): Promise<string> {
 	// Fetch project context for the LLM
-	const project = await db.project.findUnique({
+	const projectRow = await db.project.findUnique({
 		where: { id: input.projectId },
-		select: { name: true, description: true, techStack: true },
+		select: {
+			name: true,
+			description: true,
+			techStack: true,
+			organizationId: true,
+		},
 	});
+	// Accepted To Be entries reach the model marked as planned (Fizzy
+	// #2188), scoped by the organization that owns the project.
+	const project = projectRow
+		? await markPlannedOverviewFieldsForPrompt(projectRow, {
+				projectId: input.projectId,
+				organizationId: projectRow.organizationId,
+			})
+		: null;
 
 	const projectContext = project
 		? `Project: ${project.name}${project.techStack?.length ? `\nTech stack: ${project.techStack.join(", ")}` : ""}${project.description ? `\nDescription: ${project.description}` : ""}`

@@ -401,9 +401,9 @@ export function loadProjectDelegationPreferences(
 export function saveProjectDelegationPreferences(
 	projectId: string,
 	prefs: ProjectDelegationPreferences,
-): void {
+): boolean {
 	if (!projectId || typeof window === "undefined") {
-		return;
+		return false;
 	}
 	try {
 		window.localStorage.setItem(
@@ -415,8 +415,9 @@ export function saveProjectDelegationPreferences(
 				detail: { projectId, prefs },
 			}),
 		);
+		return true;
 	} catch {
-		// Ignore storage quota errors in restricted browsers.
+		return false;
 	}
 }
 

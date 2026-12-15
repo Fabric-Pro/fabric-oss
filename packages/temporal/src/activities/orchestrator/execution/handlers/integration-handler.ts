@@ -28,6 +28,7 @@ import {
 	getGitLabApiCredential,
 	gitlabOutboundFetch,
 } from "@repo/integrations/gitlab";
+import { graphSegment } from "@repo/integrations/microsoft/graph-segment";
 import {
 	dispatchBudgetSend,
 	rethrowIfDispatchStopped,
@@ -2191,7 +2192,7 @@ export class IntegrationHandler implements StepHandler {
 					if (!transcriptId) {
 						// List available transcripts
 						const transcriptsResponse = await fetch(
-							`${betaUrl}/me/onlineMeetings/${meetingId}/transcripts`,
+							`${betaUrl}/me/onlineMeetings/${graphSegment(meetingId)}/transcripts`,
 							{ headers },
 						);
 
@@ -2219,7 +2220,7 @@ export class IntegrationHandler implements StepHandler {
 
 					// Get transcript content
 					const contentResponse = await fetch(
-						`${betaUrl}/me/onlineMeetings/${meetingId}/transcripts/${transcriptId}/content?$format=text/vtt`,
+						`${betaUrl}/me/onlineMeetings/${graphSegment(meetingId)}/transcripts/${graphSegment(transcriptId)}/content?$format=text/vtt`,
 						{
 							headers: {
 								...headers,
@@ -2286,7 +2287,7 @@ export class IntegrationHandler implements StepHandler {
 
 					// Get transcripts for this meeting
 					const transcriptsResponse = await fetch(
-						`${betaUrl}/me/onlineMeetings/${meetingId}/transcripts`,
+						`${betaUrl}/me/onlineMeetings/${graphSegment(meetingId)}/transcripts`,
 						{ headers },
 					);
 
@@ -2317,7 +2318,7 @@ export class IntegrationHandler implements StepHandler {
 						outputFormat === "vtt" ? "text/vtt" : "text/plain";
 
 					const contentResponse = await fetch(
-						`${betaUrl}/me/onlineMeetings/${meetingId}/transcripts/${transcriptId}/content?$format=${formatParam}`,
+						`${betaUrl}/me/onlineMeetings/${graphSegment(meetingId)}/transcripts/${graphSegment(transcriptId)}/content?$format=${formatParam}`,
 						{
 							headers: {
 								...headers,
@@ -2368,7 +2369,7 @@ export class IntegrationHandler implements StepHandler {
 					}
 
 					const response = await fetch(
-						`${baseUrl}/me/mailFolders/${folder}/messages?${params.toString()}`,
+						`${baseUrl}/me/mailFolders/${graphSegment(folder)}/messages?${params.toString()}`,
 						{ headers },
 					);
 
@@ -2653,11 +2654,18 @@ export class IntegrationHandler implements StepHandler {
 					let url: string;
 
 					if (inputs.fileId) {
-						url = `${baseUrl}/me/drive/items/${inputs.fileId}/content`;
+						url = `${baseUrl}/me/drive/items/${graphSegment(inputs.fileId as string)}/content`;
 					} else if (inputs.filePath) {
-						const encodedPath = encodeURIComponent(
-							inputs.filePath as string,
-						).replace(/%2F/g, "/");
+						const encodedPath = (inputs.filePath as string)
+							.split("/")
+							.map((part, index) => {
+								// The leading slash belongs to Graph's root:/ syntax.
+								if (index === 0 && part === "") {
+									return "";
+								}
+								return graphSegment(part.trim() ? part : "");
+							})
+							.join("/");
 						url = `${baseUrl}/me/drive/root:${encodedPath}:/content`;
 					} else {
 						return {

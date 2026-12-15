@@ -7,8 +7,8 @@
  * existing-project) and any future consolidated wizard:
  *
  *   1. CONNECT step — a labeled `type="password"` PAT input + an
- *      organization/URL input. The organization is parsed with the same URL
- *      regex the Settings ADO PAT form uses (`parseAzureOrganization` below),
+ *      organization/URL input. The organization uses the shared repository URL
+ *      parser (`parseAzureOrganization` below),
  *      accepting either a bare org name or a full repo URL (both `dev.azure.com`
  *      and legacy `*.visualstudio.com`).
  *   2. REPO-LIST step — on submit we call `projects.azureDevOps.listRepos`
@@ -62,6 +62,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
+import { parseRepositoryUrl } from "../../lib/repository-provider";
 import { hasRoleTagErrors, RepoRoleTagFields } from "./RepoRoleTagFields";
 
 export type { AzureDevOpsRepo } from "@repo/connectors";
@@ -114,8 +115,8 @@ type Step = "connect" | "repos";
  * Parse the ADO organization from a raw org name OR a full repo URL.
  *
  * Mirrors the Settings ADO PAT form: a `dev.azure.com/{org}/...` or legacy
- * `{org}.visualstudio.com/...` URL yields `{org}`; anything without a slash or
- * dot is treated as a bare org name. Returns `null` when the value looks like a
+ * `{org}.visualstudio.com/...` URL yields `{org}`; other slash-free inputs remain bare
+ * organization names. Returns `null` when the value looks like a
  * URL but no org segment can be extracted.
  */
 function parseAzureOrganization(value: string): string | null {
@@ -124,27 +125,27 @@ function parseAzureOrganization(value: string): string | null {
 		return null;
 	}
 
-	const looksLikeUrl =
-		trimmed.includes("/") ||
-		trimmed.includes("dev.azure.com") ||
-		trimmed.includes("visualstudio.com");
-
-	if (!looksLikeUrl) {
-		// Bare organization name (e.g. "my-org").
-		return trimmed;
+	if (!trimmed.includes("/")) {
+		return /^(?:dev\.azure\.com|(?:[^.]+\.)?visualstudio\.com)$/i.test(
+			trimmed,
+		)
+			? null
+			: trimmed;
 	}
 
-	const adoMatch = trimmed.match(/dev\.azure\.com\/([^/]+)/i);
-	if (adoMatch) {
-		return decodeURIComponent(adoMatch[1]);
+	const url = parseRepositoryUrl(trimmed);
+	if (!url) {
+		return null;
 	}
-
-	const legacyMatch = trimmed.match(/\/\/([^.]+)\.visualstudio\.com/i);
-	if (legacyMatch) {
-		return legacyMatch[1];
+	if (url.hostname === "dev.azure.com") {
+		const org = url.pathname.split("/")[1];
+		try {
+			return org ? decodeURIComponent(org) : null;
+		} catch {
+			return null;
+		}
 	}
-
-	return null;
+	return url.hostname.match(/^([^.]+)\.visualstudio\.com$/)?.[1] ?? null;
 }
 
 export function AzureDevOpsPatRepoPicker({

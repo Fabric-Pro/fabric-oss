@@ -11,6 +11,7 @@ import {
 	db,
 	isProjectReadOnly,
 	markCodingRunRecoveryRequired,
+	markPlannedOverviewFieldsForPrompt,
 	updateCodingRunStatus,
 } from "@repo/database";
 import type {
@@ -392,6 +393,7 @@ export async function buildImplementationPrompt(
 					techStack: true,
 					repositoryUrl: true,
 					defaultBranch: true,
+					organizationId: true,
 				},
 			},
 		},
@@ -402,6 +404,15 @@ export async function buildImplementationPrompt(
 			`Story ${input.storyId} not found in project ${input.projectId}`,
 		);
 	}
+	// Accepted To Be tech reaches the agent marked as planned (Fizzy #2188),
+	// scoped by the organization that owns the project row.
+	const { techStack } = await markPlannedOverviewFieldsForPrompt(
+		{ techStack: story.project.techStack },
+		{
+			projectId: input.projectId,
+			organizationId: story.project.organizationId,
+		},
+	);
 
 	const focusedTask = input.storyTaskId
 		? (story.tasks.find((task) => task.id === input.storyTaskId) ?? null)
@@ -418,8 +429,8 @@ export async function buildImplementationPrompt(
 	if (story.project.description) {
 		parts.push(story.project.description);
 	}
-	if (story.project.techStack.length > 0) {
-		parts.push(`\nTech stack: ${story.project.techStack.join(", ")}`);
+	if (techStack.length > 0) {
+		parts.push(`\nTech stack: ${techStack.join(", ")}`);
 	}
 
 	parts.push("");

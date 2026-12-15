@@ -33,7 +33,21 @@ const target = {
 };
 
 it("scopes selectable connections to this project and this owner or its team", async () => {
-	await listRemoteAgentServers("example-project", "example-owner");
+	const row = {
+		kind: "FABRIC_LOOP",
+		url: "https://loop-relay.invalid",
+		createdAt: new Date(0),
+	};
+	f.findMany.mockResolvedValueOnce([
+		{ ...row, loopRelayPolledAt: null },
+		{ ...row, loopRelayPolledAt: new Date() },
+	]);
+	expect(
+		await listRemoteAgentServers("example-project", "example-owner"),
+	).toEqual([
+		{ kind: row.kind, url: row.url, dormant: true },
+		{ kind: row.kind, url: row.url, lastContactAt: expect.any(String) },
+	]);
 	expect(f.findMany).toHaveBeenCalledWith(
 		expect.objectContaining({
 			where: {
@@ -212,4 +226,24 @@ it.each([
 	await expect(
 		getLoopNotifyConfiguration("example-loop"),
 	).resolves.toBeNull();
+});
+
+it("reports dormant relay connections consistently when starting work", async () => {
+	f.findFirst.mockResolvedValueOnce({
+		kind: "FABRIC_LOOP",
+		url: "https://loop-relay.invalid",
+		createdAt: new Date(0),
+		loopRelayPolledAt: null,
+	});
+	expect(
+		await getRemoteAgentServerForActor(
+			"example-connection",
+			"example-project",
+			"example-owner",
+		),
+	).toEqual({
+		kind: "FABRIC_LOOP",
+		url: "https://loop-relay.invalid",
+		dormant: true,
+	});
 });

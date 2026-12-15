@@ -12,14 +12,27 @@ const searchDescriptions: Partial<Record<SettingsTab, string>> = {
 };
 
 /**
+ * What the AI assistant section adds while the Overview refresh is on for the
+ * project's organization: the card that sets the default refresh mode is
+ * mounted there only then (Fizzy #2188).
+ */
+const OVERVIEW_REFRESH_MODE_DESCRIPTION = "Overview refresh mode";
+const OVERVIEW_REFRESH_MODE_KEYWORDS =
+	"Overview refresh mode, default refresh mode, Determine from Context, Recommend To Be, Do Both";
+
+/**
  * The settings sections a caller with these project permissions can open,
  * with what each holds. Shared by the settings search and global search.
  */
 export function searchableSettingsSections(
 	permissions: readonly string[],
-	gates: { publishingEnabled: boolean; qaEnabled: boolean },
+	gates: {
+		publishingEnabled: boolean;
+		qaEnabled: boolean;
+		overviewRefreshEnabled: boolean;
+	},
 ) {
-	const { publishingEnabled, qaEnabled } = gates;
+	const { publishingEnabled, qaEnabled, overviewRefreshEnabled } = gates;
 	return PROJECT_SETTINGS_SECTIONS.filter((section) => {
 		switch (section.id) {
 			case "danger":
@@ -48,12 +61,22 @@ export function searchableSettingsSections(
 			default:
 				return section satisfies never;
 		}
-	}).map((section) => ({
-		id: section.id,
-		label: section.label,
-		description: searchDescriptions[section.id] ?? section.description,
-		keywords: section.keywords,
-	}));
+	}).map((section) => {
+		const description =
+			searchDescriptions[section.id] ?? section.description;
+		const namesRefreshMode =
+			section.id === "ai-assistant" && overviewRefreshEnabled;
+		return {
+			id: section.id,
+			label: section.label,
+			description: namesRefreshMode
+				? `${description}, ${OVERVIEW_REFRESH_MODE_DESCRIPTION}`
+				: description,
+			keywords: namesRefreshMode
+				? `${section.keywords}, ${OVERVIEW_REFRESH_MODE_KEYWORDS}`
+				: section.keywords,
+		};
+	});
 }
 
 /** Whether Testing and Environments are offered on this deployment. */

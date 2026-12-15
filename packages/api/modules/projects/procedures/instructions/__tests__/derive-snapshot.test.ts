@@ -896,6 +896,7 @@ describe("projects.instructions.derive: publish first, scan afterwards (Fizzy #2
 			"p",
 			"u",
 			"instruction:update",
+			{ user: ctx.user, session: ctx.session },
 		);
 		expect(m.createDerivedInstructionSnapshot).toHaveBeenCalledWith(
 			expect.objectContaining({

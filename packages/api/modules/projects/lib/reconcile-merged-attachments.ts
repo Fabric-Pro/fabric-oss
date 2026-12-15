@@ -25,13 +25,32 @@
 // copies anything itself; it re-appends keys the caller has already proven to
 // exist, and still emits nothing outside the survivor's own prefix.
 
+import { replaceStoryTags } from "@repo/utils/story-media-markup";
 import { appendAttachmentsSection } from "./append-attachments-section";
 import { extractStoryMediaKeysFromContent } from "./extract-story-media-keys";
 
-/** Markdown image OR link: `![alt](url)` / `[text](url)`. */
-const MD_LINK_OR_IMAGE_RE = /!?\[[^\]]*\]\([^)]*\)/g;
-/** HTML `<img ...>` tag (covers `data-s3-key` / `src` forms). */
-const HTML_IMG_RE = /<img\b[^>]*>/gi;
+/** Links and images here allow spaces and empty targets, unlike signed URLs. */
+function stripMediaLinks(text: string): string {
+	const label = /!?\[[^\]]*\]?/g;
+	let cursor = 0;
+	let result = "";
+	for (let m = label.exec(text); m; m = label.exec(text)) {
+		if (text[label.lastIndex] !== "(") {
+			continue;
+		}
+		const close = text.indexOf(")", label.lastIndex + 1);
+		if (close === -1) {
+			break;
+		}
+		label.lastIndex = close + 1;
+		if (text.slice(m.index, label.lastIndex).includes("story-media/")) {
+			result += text.slice(cursor, m.index);
+			cursor = label.lastIndex;
+		}
+	}
+	return result + text.slice(cursor);
+}
+
 /** Bare `story-media/<...>` substring (stops before query string / delimiters). */
 const BARE_KEY_RE = /story-media\/[^"'\s)?&]+/g;
 
@@ -44,12 +63,9 @@ export function stripStoryMediaImages(text: string | null | undefined): string {
 	if (!text) {
 		return "";
 	}
-	const cleaned = text
-		.replace(MD_LINK_OR_IMAGE_RE, (m) =>
-			m.includes("story-media/") ? "" : m,
-		)
-		.replace(HTML_IMG_RE, (m) => (m.includes("story-media/") ? "" : m))
-		.replace(BARE_KEY_RE, "");
+	const cleaned = replaceStoryTags(stripMediaLinks(text), "img", (tag) =>
+		tag.includes("story-media/") ? "" : tag,
+	).replace(BARE_KEY_RE, "");
 	return cleaned
 		.replace(/[ \t]+\n/g, "\n")
 		.replace(/\n{3,}/g, "\n\n")

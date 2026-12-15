@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
+	chmodSync,
 	copyFileSync,
 	existsSync,
 	mkdirSync,
@@ -21,6 +22,9 @@ const WRAPPER = fileURLToPath(
 );
 const RESOLVER = fileURLToPath(
 	new URL("../lib/resolve-base.mjs", import.meta.url),
+);
+const ROOT_PACKAGE = fileURLToPath(
+	new URL("../../package.json", import.meta.url),
 );
 
 /** @param {string} path @param {string} contents */
@@ -55,6 +59,15 @@ function writeMatchingLockfiles(root) {
 	write(join(root, "node_modules/.pnpm/lock.yaml"), lock);
 }
 
+/** @param {string} root @param {string} [version] */
+function writeCompiler(root, version = "7.1.1-rc") {
+	write(join(root, "tooling/tsgo/package.json"), '{"name":"tsgo"}');
+	write(
+		join(root, "tooling/tsgo/node_modules/typescript/package.json"),
+		JSON.stringify({ name: "typescript", version }),
+	);
+}
+
 /**
  * @param {import("node:test").TestContext} t
  * @param {string} name
@@ -68,6 +81,7 @@ function createFixture(t, name) {
 	write(join(root, "pnpm-workspace.yaml"), "packages:\n  - packages/*\n");
 	writeMatchingLockfiles(root);
 	writeTurbo(root);
+	writeCompiler(root);
 
 	if (existsSync(WRAPPER)) {
 		const copiedWrapper = join(root, "scripts/run-type-check.mjs");
@@ -630,3 +644,232 @@ test("propagates Turbo's nonzero exit code", (t) => {
 function requireRead(path) {
 	return readFileSync(realpathSync(path), "utf8");
 }
+
+const stampPath =
+	"node_modules/.cache/fabric-type-check/build-info-fingerprint.json";
+const notice =
+	/Type-check: pnpm-lock\.yaml or the TypeScript compiler changed since the last type-check here; removed (\d+) \.tsbuildinfo file\(s\) so tsgo starts fresh\./;
+
+test("clear-only clears and stamps without starting Turbo", (t) => {
+	const { root, invocation } = createFixture(t, "clear-only");
+	const path = join(root, "apps/web/.next/cache/web.tsbuildinfo");
+	write(path, "old");
+	const result = run(root, ["--clear-build-info"], {
+		TYPE_CHECK_INVOCATION: invocation,
+	});
+	assert.equal(result.code, 0, result.stderr);
+	assert.equal(existsSync(path), false);
+	assert.equal(existsSync(join(root, stampPath)), true);
+	assert.match(result.stderr, notice);
+	assert.equal(existsSync(invocation), false);
+});
+
+test("clear-only does not validate the installed lockfile snapshot", (t) => {
+	const { root, invocation } = createFixture(t, "clear-only-stale");
+	write(join(root, "node_modules/.pnpm/lock.yaml"), "different");
+	const result = run(root, ["--clear-build-info"], {
+		TYPE_CHECK_INVOCATION: invocation,
+	});
+	assert.equal(result.code, 0, result.stderr);
+	assert.equal(existsSync(join(root, stampPath)), true);
+	assert.equal(existsSync(invocation), false);
+});
+
+test("clear-only fingerprints installed dependencies across a lockfile change and install", (t) => {
+	const { root, invocation } = createFixture(t, "clear-only-install");
+	const args = ["--clear-build-info"];
+	const env = { TYPE_CHECK_INVOCATION: invocation };
+	assert.equal(run(root, args, env).code, 0);
+	const buildInfo = join(root, "apps/web/.next/cache/web.tsbuildinfo");
+	write(buildInfo, "old dependencies");
+	const lock = "lockfileVersion: '9.0'\nchanged: true\n";
+	write(join(root, "pnpm-lock.yaml"), lock);
+	const beforeInstall = run(root, args, env);
+	assert.equal(beforeInstall.code, 0, beforeInstall.stderr);
+	assert.equal(existsSync(buildInfo), true);
+	assert.doesNotMatch(beforeInstall.stderr, notice);
+	write(join(root, "node_modules/.pnpm/lock.yaml"), lock);
+	const afterInstall = run(root, args, env);
+	assert.equal(afterInstall.code, 0, afterInstall.stderr);
+	assert.equal(existsSync(buildInfo), false);
+	assert.match(afterInstall.stderr, notice);
+	assert.equal(existsSync(invocation), false);
+});
+
+test("clear-only rejects a missing installed snapshot before writing a stamp", (t) => {
+	const { root, invocation } = createFixture(
+		t,
+		"clear-only-missing-snapshot",
+	);
+	rmSync(join(root, "node_modules/.pnpm/lock.yaml"));
+	const result = run(root, ["--clear-build-info"], {
+		TYPE_CHECK_INVOCATION: invocation,
+	});
+	assert.equal(result.code, 3, result.stderr);
+	assert.match(
+		result.stderr,
+		/could not read node_modules\/.pnpm\/lock\.yaml/,
+	);
+	assert.match(result.stderr, /pnpm install --frozen-lockfile/);
+	assert.equal(existsSync(join(root, stampPath)), false);
+	assert.equal(existsSync(invocation), false);
+});
+
+test("clear-only rejects an unresolvable compiler", (t) => {
+	const { root, invocation } = createFixture(t, "clear-only-compiler");
+	rmSync(join(root, "tooling/tsgo/node_modules/typescript/package.json"));
+	const result = run(root, ["--clear-build-info"], {
+		TYPE_CHECK_INVOCATION: invocation,
+	});
+	assert.equal(result.code, 3, result.stderr);
+	assert.match(result.stderr, /pnpm install --frozen-lockfile/);
+	assert.equal(existsSync(join(root, stampPath)), false);
+	assert.equal(existsSync(invocation), false);
+});
+
+test("clear-only rejects extra arguments before doing anything", (t) => {
+	for (const extra of ["--changed", "--base=HEAD", "unexpected"]) {
+		const { root, invocation } = createFixture(t, "clear-only-extra");
+		const path = join(root, "apps/web/.next/cache/web.tsbuildinfo");
+		write(path, "old");
+		const result = run(root, ["--clear-build-info", extra], {
+			TYPE_CHECK_INVOCATION: invocation,
+		});
+		assert.equal(result.code, 1, result.stderr);
+		assert.match(result.stderr, /takes no arguments/);
+		assert.equal(existsSync(path), true);
+		assert.equal(existsSync(join(root, stampPath)), false);
+		assert.equal(existsSync(invocation), false);
+	}
+});
+
+test("root build starts by clearing stale build info", () => {
+	const pkg = JSON.parse(readFileSync(ROOT_PACKAGE, "utf8"));
+	assert.ok(
+		pkg.scripts.build.startsWith(
+			"node scripts/run-type-check.mjs --clear-build-info && ",
+		),
+	);
+});
+
+test("clears build info on the first run, excluding node_modules and symlinks", (t) => {
+	const { root, invocation } = createFixture(t, "build-info-first");
+	const paths = [
+		"packages/a/tsconfig.tsbuildinfo",
+		"packages/a/dist/tsconfig.tsbuildinfo",
+		"apps/x/.next/cache/tsconfig.tsbuildinfo",
+	];
+	for (const path of paths) {
+		write(join(root, path), "old");
+	}
+	const kept = join(root, "packages/a/node_modules/hidden/old.tsbuildinfo");
+	const target = join(root, "node_modules/external");
+	write(kept, "keep");
+	write(join(target, "linked.tsbuildinfo"), "keep");
+	symlinkSync(
+		target,
+		join(root, "linked-directory"),
+		process.platform === "win32" ? "junction" : "dir",
+	);
+	const result = run(root, [], { TYPE_CHECK_INVOCATION: invocation });
+	assert.equal(result.code, 0, result.stderr);
+	assert.match(result.stderr, notice);
+	assert.equal(result.stderr.match(notice)[1], "3");
+	for (const path of paths) {
+		assert.equal(existsSync(join(root, path)), false);
+	}
+	assert.equal(existsSync(kept), true);
+	assert.equal(existsSync(join(target, "linked.tsbuildinfo")), true);
+	assert.equal(
+		typeof JSON.parse(readFileSync(join(root, stampPath), "utf8")),
+		"string",
+	);
+	assert.equal(existsSync(invocation), true);
+});
+
+test("matching fingerprint retains new build info and prints no notice", (t) => {
+	const { root, invocation } = createFixture(t, "build-info-match");
+	const first = run(root, [], { TYPE_CHECK_INVOCATION: invocation });
+	assert.equal(first.code, 0, first.stderr);
+	assert.equal(first.stderr.match(notice)?.[1], "0");
+	const path = join(root, "packages/a/tsconfig.tsbuildinfo");
+	write(path, "new");
+	const result = run(root, [], { TYPE_CHECK_INVOCATION: invocation });
+	assert.equal(result.code, 0, result.stderr);
+	assert.equal(existsSync(path), true);
+	assert.doesNotMatch(result.stderr, notice);
+});
+
+for (const change of ["lockfile", "compiler"]) {
+	test(`clears build info after a ${change} change`, (t) => {
+		const { root, invocation } = createFixture(t, `build-info-${change}`);
+		assert.equal(
+			run(root, [], { TYPE_CHECK_INVOCATION: invocation }).code,
+			0,
+		);
+		const path = join(root, "packages/a/tsconfig.tsbuildinfo");
+		write(path, "old");
+		if (change === "lockfile") {
+			const lock = "lockfileVersion: '9.0'\nchanged: true\n";
+			write(join(root, "pnpm-lock.yaml"), lock);
+			write(join(root, "node_modules/.pnpm/lock.yaml"), lock);
+		} else {
+			writeCompiler(root, "7.1.2");
+		}
+		const result = run(root, [], { TYPE_CHECK_INVOCATION: invocation });
+		assert.equal(result.code, 0, result.stderr);
+		assert.equal(existsSync(path), false);
+		assert.match(result.stderr, notice);
+	});
+}
+
+test("rejects missing or invalid TypeScript compiler metadata before Turbo", (t) => {
+	for (const invalid of ["missing", "version", "json"]) {
+		const { root, invocation } = createFixture(t, `compiler-${invalid}`);
+		const path = join(
+			root,
+			"tooling/tsgo/node_modules/typescript/package.json",
+		);
+		if (invalid === "missing") {
+			rmSync(path);
+		} else {
+			write(path, invalid === "version" ? '{"version":42}' : "{");
+		}
+		const result = run(root, [], { TYPE_CHECK_INVOCATION: invocation });
+		assert.equal(result.code, 3, result.stderr);
+		assert.match(result.stderr, /pnpm install --frozen-lockfile/);
+		assert.equal(existsSync(invocation), false);
+	}
+});
+
+test(
+	"failed removal exits before Turbo without writing a stamp",
+	{ skip: process.getuid?.() === 0 },
+	(t) => {
+		const { root, invocation } = createFixture(t, "build-info-unlink");
+		const directory = join(root, "packages/a");
+		const path = join(directory, "old.tsbuildinfo");
+		write(path, "old");
+		chmodSync(directory, 0o555);
+		let result;
+		try {
+			result = run(root, [], { TYPE_CHECK_INVOCATION: invocation });
+		} finally {
+			chmodSync(directory, 0o755);
+		}
+		assert.equal(result.code, 1, result.stderr);
+		assert.match(result.stderr, /could not remove/);
+		assert.ok(result.stderr.includes(path));
+		assert.equal(existsSync(join(root, stampPath)), false);
+		assert.equal(existsSync(invocation), false);
+	},
+);
+
+test("failed stamp write exits before Turbo", (t) => {
+	const { root, invocation } = createFixture(t, "build-info-stamp");
+	write(join(root, "node_modules/.cache"), "not a directory");
+	const result = run(root, [], { TYPE_CHECK_INVOCATION: invocation });
+	assert.equal(result.code, 1, result.stderr);
+	assert.match(result.stderr, /could not write/);
+	assert.equal(existsSync(invocation), false);
+});

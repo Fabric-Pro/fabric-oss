@@ -106,7 +106,7 @@ describe("LaunchFabricDesktopBar", () => {
 			screen.getByRole("link", { name: "Open installed desktop app" }),
 		).toHaveAttribute("href", "fabricagents://sources");
 	});
-	it("loads registered servers in the explicit organization and retains the selection for real assignments", async () => {
+	it("loads registered servers in the explicit organization without overriding the project default", async () => {
 		show();
 		fireEvent.click(
 			screen.getByTestId("delegate-remote-agent-server-button"),
@@ -130,7 +130,7 @@ describe("LaunchFabricDesktopBar", () => {
 			localStorage.getItem(
 				"fabric-project-delegation-prefs-example-project",
 			),
-		).toBeTruthy();
+		).toBeNull();
 		expect(
 			screen.queryByText(/credits.*verified|credits active/i),
 		).not.toBeInTheDocument();

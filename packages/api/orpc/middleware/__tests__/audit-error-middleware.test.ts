@@ -858,7 +858,11 @@ describe("REDACTED_BODY_FIELDS (Fizzy #2946)", () => {
 				].map((path) => [path, REDACTED_BODY_FIELDS.get(path)]),
 			),
 		).toEqual({
-			"projects.stories.tasks.create": ["description"],
+			"projects.stories.tasks.create": [
+				"description",
+				"title",
+				"reviewFinding",
+			],
 			"projects.stories.tasks.update": ["description"],
 			"projects.testCases.create": ["description", "steps[]"],
 			"projects.testCases.update": [
@@ -2145,4 +2149,21 @@ describe("recordProcedureFailure — a call outside oRPC", () => {
 		]);
 		expect(JSON.stringify(row)).not.toContain("How does auth work?");
 	});
+});
+it("omits the finding and derived title on a failed task request", () => {
+	const input = {
+		storyId: "example-story",
+		title: "Review private.ts:12",
+		reviewFinding: { evidence: "Unshared text", where: "private.ts:12" },
+	};
+	const result = __redactBodyFieldsForTest(
+		"projects.stories.tasks.create",
+		input,
+	);
+	expect(result).toMatchObject({
+		storyId: input.storyId,
+		title: { redacted: true },
+		reviewFinding: { redacted: true },
+	});
+	expect(JSON.stringify(result)).not.toMatch(/private.ts|Unshared text/);
 });

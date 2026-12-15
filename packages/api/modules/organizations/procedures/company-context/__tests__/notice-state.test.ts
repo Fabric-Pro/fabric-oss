@@ -10,7 +10,7 @@
  * Project access runs through the real `assertProjectPermission`, against
  * mocked project, project-member and organization-member rows.
  */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@repo/database", async () =>
 	(await import("./support/harness")).databaseModule(),
@@ -219,5 +219,58 @@ describe("hidden is one answer for every case that must not be told apart", () =
 		);
 		expect(mocks.resolveCompanyEmbeddingModel).not.toHaveBeenCalled();
 		expect(mocks.getCompanyContextReadiness).not.toHaveBeenCalled();
+	});
+});
+
+/**
+ * The org-MFA gate against the PROJECT's host organization reads the session
+ * facts the handler threads (SOC 2 CC6.1). An impersonated caller must not be
+ * judged by the impersonated user's own 2FA row; a caller without 2FA who is
+ * not impersonated is still refused.
+ */
+describe("the org-MFA gate on the project's organization", () => {
+	afterEach(() => {
+		vi.unstubAllEnvs();
+	});
+
+	function projectRequiringTwoFactor() {
+		mocks.projectFindUnique.mockImplementation(
+			async ({ where }: { where: { id: string } }) => ({
+				id: where.id,
+				organizationId: ORG,
+				userId: "u_creator",
+				organization: { deletedAt: null, requireTwoFactor: true },
+			}),
+		);
+		mocks.userFindUnique.mockResolvedValue({ twoFactorEnabled: false });
+	}
+
+	it("enforce: an impersonated caller passes and the user row is never consulted", async () => {
+		vi.stubEnv("ORG_MFA_MODE", "enforce");
+		projectRequiringTwoFactor();
+
+		expect(
+			await call(
+				getCompanyContextNoticeStateProcedure,
+				{ projectId: PROJECT },
+				"u_member",
+				{ twoFactorEnabled: false, impersonatedBy: "admin-1" },
+			),
+		).toEqual({ state: "empty" });
+		expect(mocks.userFindUnique).not.toHaveBeenCalled();
+	});
+
+	it("enforce: a caller without 2FA who is not impersonated is still refused", async () => {
+		vi.stubEnv("ORG_MFA_MODE", "enforce");
+		projectRequiringTwoFactor();
+
+		expect(
+			await call(
+				getCompanyContextNoticeStateProcedure,
+				{ projectId: PROJECT },
+				"u_member",
+				{ twoFactorEnabled: false },
+			),
+		).toEqual(HIDDEN);
 	});
 });

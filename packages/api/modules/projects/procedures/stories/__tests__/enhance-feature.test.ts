@@ -15,6 +15,10 @@
  * procedure base so the handler can be invoked directly.
  */
 
+import {
+	OVERVIEW_PLANNED_MARKER,
+	withOverviewPlannedMarker,
+} from "@repo/database/src/project-overview-prompt-marking";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
@@ -46,6 +50,7 @@ const { handlers, mocks, generateObjectCalls } = vi.hoisted(() => {
 		loggerInfo: vi.fn(),
 		getProjectFunctionTagClause: vi.fn(),
 		resolveStoryAttachmentAiContexts: vi.fn(),
+		markPlannedOverviewFieldsForPrompt: vi.fn(),
 	};
 	return { handlers, mocks, generateObjectCalls };
 });
@@ -58,6 +63,8 @@ vi.mock("@repo/database", () => ({
 	updateStoryDraftingStage: mocks.updateStoryDraftingStage,
 	createFeatureVersion: mocks.createFeatureVersion,
 	setLastContextUpdateAt: mocks.setLastContextUpdateAt,
+	markPlannedOverviewFieldsForPrompt:
+		mocks.markPlannedOverviewFieldsForPrompt,
 	db: {
 		project: {
 			findUnique: mocks.projectFindUnique,
@@ -258,6 +265,12 @@ beforeEach(() => {
 	// pre-existing test in this file keeps asserting the pre-Stage-4 prompt
 	// shape unchanged.
 	mocks.getProjectFunctionTagClause.mockResolvedValue("");
+
+	// Planned-marking off by default: the loader hands its input back
+	// (Fizzy #2188).
+	mocks.markPlannedOverviewFieldsForPrompt.mockImplementation(
+		async (fields: unknown) => fields,
+	);
 });
 
 describe("enhanceFeatureProcedure — Surface B prompt assembly", () => {
@@ -684,3 +697,74 @@ it.each([true, false])(
 		);
 	},
 );
+
+describe("enhanceFeatureProcedure — techStack template variable (Fizzy #2188)", () => {
+	const input = {
+		projectId: "project-1",
+		storyId: "story-sb",
+		organizationId: "org-example-session",
+		targetStage: "PASSIVE_ANALYSIS",
+	};
+
+	beforeEach(() => {
+		mocks.projectFindUnique.mockResolvedValue({
+			name: "Test project",
+			description: "Test project description",
+			techStack: ["Node", "Kubernetes"],
+			organizationId: "org-example-owner",
+		});
+	});
+
+	function techStackVariable(): unknown {
+		const [args] = mocks.renderTemplate.mock.calls[0] as [
+			{ variables: Record<string, unknown> },
+		];
+		return args.variables.techStack;
+	}
+
+	it("flag off: the variable is today's join", async () => {
+		await handlers.enhance({ input, context: ctx });
+		expect(techStackVariable()).toBe("Node, Kubernetes");
+	});
+
+	it("flag on: the variable carries the marked join, scoped by the project row's organization", async () => {
+		mocks.markPlannedOverviewFieldsForPrompt.mockImplementation(
+			async (fields: { techStack?: string[] | null }) => ({
+				...fields,
+				techStack: fields.techStack?.map((entry) =>
+					entry === "Kubernetes"
+						? withOverviewPlannedMarker(entry)
+						: entry,
+				),
+			}),
+		);
+		await handlers.enhance({ input, context: ctx });
+		expect(techStackVariable()).toBe(
+			`Node, Kubernetes ${OVERVIEW_PLANNED_MARKER}`,
+		);
+		expect(
+			mocks.markPlannedOverviewFieldsForPrompt,
+		).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ techStack: ["Node", "Kubernetes"] }),
+			{ projectId: "project-1", organizationId: "org-example-owner" },
+		);
+	});
+	it("saves the model's text without a copied planned marker", async () => {
+		mocks.generateObject.mockResolvedValue({
+			object: {
+				description: `Build on ${withOverviewPlannedMarker("Kubernetes")}.`,
+				acceptanceCriteria: `- Runs on ${withOverviewPlannedMarker("Kubernetes")}`,
+			},
+			usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0 },
+		});
+		await handlers.enhance({ input, context: ctx });
+		const saved = JSON.stringify([
+			mocks.createFeatureVersion.mock.calls,
+			mocks.updateStory.mock.calls,
+			mocks.userStoryUpdate.mock.calls,
+		]);
+		expect(saved).toContain("Build on Kubernetes.");
+		expect(saved).toContain("- Runs on Kubernetes");
+		expect(saved).not.toContain(OVERVIEW_PLANNED_MARKER);
+	});
+});

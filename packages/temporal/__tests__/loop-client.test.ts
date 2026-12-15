@@ -9,7 +9,9 @@ import {
 	LoopClient,
 	LoopCredentialUnavailable,
 	LoopItemUnavailable,
+	loopItemSchema,
 	loopStatusRefusal,
+	loopSubmissionRefusal,
 	resolveLoopToken,
 } from "../src/lib/coding-execution/loop-client";
 import {
@@ -17,6 +19,15 @@ import {
 	loopExternalUrl,
 	truncateTitle,
 } from "../src/lib/coding-execution/loop-request";
+
+import {
+	deliveryProblem,
+	loopPullRequestFor,
+} from "../src/lib/coding-execution/loop-run-state";
+
+vi.mock("../src/lib/lifecycle-dispatcher", () => ({
+	dispatchLifecycleEvent: vi.fn(),
+}));
 
 const f = vi.hoisted(() => ({
 	binding: vi.fn(),
@@ -151,6 +162,22 @@ describe("LoopClient", () => {
 		expect(read.unmet).toBeUndefined();
 	});
 
+	it("keeps typed progress and drops malformed progress alone", async () => {
+		const recovery = {
+			executionId: "x",
+			role: "builder",
+			heartbeatAt: 55,
+			fallback: true,
+		};
+		for (const value of [recovery, { ...recovery, heartbeatAt: "bad" }]) {
+			const { client } = clientWith(
+				reply(200, { ...item, recovery: value }),
+			);
+			expect((await client.read("item-1")).recovery).toEqual(
+				value === recovery ? recovery : undefined,
+			);
+		}
+	});
 	it("reads an item's evidence fail-open: an unreadable entry is dropped, never the rest, and a bad record never the item", async () => {
 		const evidence = {
 			v: 1,
@@ -240,6 +267,20 @@ describe("LoopClient", () => {
 		await expect(client.read("item-1")).rejects.toBeInstanceOf(type);
 	});
 
+	it("keeps readiness errors even when a server reports bad capacity", async () => {
+		const { client } = clientWith(
+			reply(200, {
+				ready: false,
+				capacity: { available: 8, limit: 4 },
+				checks: [{ id: "enabled", status: "error" }],
+			}),
+		);
+		expect(await client.readiness("acme/app")).toMatchObject({
+			ready: false,
+			checks: [{ status: "error" }],
+			capacity: undefined,
+		});
+	});
 	it("reads readiness for one repository fail-open, and null from a server that doesn't answer it", async () => {
 		const { client, fetchImpl } = clientWith(
 			reply(200, {
@@ -367,6 +408,37 @@ describe("LoopClient", () => {
 	});
 });
 
+it("accepts judgement-only and checked evidence and drops an unreadable plan without losing the item", () => {
+	const criteria = [
+		{
+			id: "AC-1",
+			text: "Exports",
+			checks: [{ command: "bun test", cwd: "web", timeoutSeconds: 30 }],
+		},
+	];
+	const proof = [
+		{ id: "AC-1", status: "verified", checks: [{ ok: true, tail: "ok" }] },
+		{ id: "AC-2", status: "judged" },
+	];
+	const parsed = loopItemSchema.parse({
+		...item,
+		criteria,
+		evidence: {
+			v: 1,
+			head: "h",
+			criteria: proof,
+			summary: { verified: 1, total: 2 },
+		},
+	});
+	expect(parsed.criteria).toEqual(criteria);
+	expect(parsed.evidence?.criteria).toEqual(proof);
+	expect(
+		loopItemSchema.parse({
+			...item,
+			criteria: [{ id: "AC-1", text: "X", checks: [{}] }],
+		}).criteria,
+	).toBeNull();
+});
 describe("loopStatusRefusal", () => {
 	const caps = {
 		api: 1,
@@ -376,6 +448,14 @@ describe("loopStatusRefusal", () => {
 	};
 	it("accepts an app-mode Loop with plan gates and cancel", () => {
 		expect(loopStatusRefusal({ capabilities: caps }, false)).toBeNull();
+		expect(loopSubmissionRefusal({ capabilities: caps })).toMatch(
+			/acceptance checks/,
+		);
+		expect(
+			loopSubmissionRefusal({
+				capabilities: { ...caps, criterionChecks: 1 },
+			}),
+		).toBeNull();
 	});
 	it.each([
 		{ api: 2 },
@@ -652,4 +732,170 @@ describe("a Loop server without a public address", () => {
 			vi.useRealTimers();
 		}
 	});
+});
+
+describe("the portal delivery contract", () => {
+	const head = "a".repeat(40);
+	const external = {
+		system: "fabric",
+		projectId: "p",
+		storyId: "s",
+		runId: "r",
+	};
+	const request = {
+		repo: "acme/app",
+		title: "Export",
+		description: "Export a report",
+		criteria: ["Exports"],
+		external,
+		gates: [],
+	};
+	const done = loopItemSchema.parse({
+		id: "FL-1",
+		repo: request.repo,
+		state: "done",
+		revision: 10,
+		external,
+		pullRequest: {
+			number: 1,
+			url: "https://github.com/acme/app/pull/1",
+			head,
+		},
+		criteria: [
+			{
+				id: "AC-1",
+				text: "Exports",
+				checks: [{ command: "bun test", cwd: ".", timeoutSeconds: 60 }],
+			},
+		],
+		evidence: {
+			v: 1,
+			head,
+			criteria: [
+				{ id: "AC-1", status: "verified", checks: [{ ok: true }] },
+			],
+			summary: { verified: 1, total: 1 },
+		},
+	});
+	it("requires matching delegation, PR and per-criterion results even with a positive summary", () => {
+		const prompt = JSON.stringify(request);
+		expect(loopPullRequestFor(done, "ACME", "app")?.number).toBe(1);
+		expect(deliveryProblem(done, true, prompt)).toBeNull();
+		expect(deliveryProblem(done, false, prompt)).toBeTruthy();
+		for (const change of [
+			{ external: { ...external, storyId: "different" } },
+			{ repo: "other/app" },
+			{ gates: ["plan"] },
+			{ criteria: null },
+			{ evidence: { ...done.evidence, head: "b".repeat(40) } },
+			{
+				evidence: {
+					...done.evidence,
+					criteria: [
+						{
+							id: "AC-1",
+							status: "verified",
+							checks: [{ ok: false }],
+						},
+					],
+				},
+			},
+			{
+				evidence: {
+					...done.evidence,
+					criteria: [{ id: "AC-1", status: "verified" }],
+				},
+			},
+		]) {
+			expect(
+				deliveryProblem(
+					loopItemSchema.parse({ ...done, ...change }),
+					true,
+					prompt,
+				),
+			).toBeTruthy();
+		}
+	});
+	it("allows judgement only for the pinned approval mode and preserves older jobs", () => {
+		const judged = loopItemSchema.parse({
+			...done,
+			gates: ["plan"],
+			criteria: [{ id: "AC-1", text: "Readable" }],
+			evidence: {
+				...done.evidence,
+				criteria: [{ id: "AC-1", status: "judged", checks: [] }],
+				summary: { verified: 0, total: 1 },
+			},
+		});
+		expect(
+			deliveryProblem(
+				judged,
+				true,
+				JSON.stringify({ ...request, gates: ["plan"] }),
+			),
+		).toBeNull();
+		expect(
+			deliveryProblem(
+				{ ...judged, gates: [] },
+				true,
+				JSON.stringify(request),
+			),
+		).toBeTruthy();
+		expect(
+			deliveryProblem({ ...judged, pullRequest: null }, false, null),
+		).toBeNull();
+	});
+});
+
+it("keeps a PR if its optional build base or attempt history cannot be read", () => {
+	const pr = {
+		number: 7,
+		url: "https://github.com/example-org/example-repo/pull/7",
+		head: "b".repeat(40),
+	};
+	for (const base of [undefined, "main", "abc"]) {
+		const parsed = loopItemSchema.parse({
+			...item,
+			pullRequest: { ...pr, base },
+			attempts: [{ role: "unknown" }],
+		});
+		expect(parsed.pullRequest).toMatchObject(pr);
+		expect(parsed.pullRequest?.base).toBeUndefined();
+		expect(parsed.attempts).toBeUndefined();
+	}
+	const attempt = {
+		number: 1,
+		role: "planner",
+		state: "succeeded",
+		durationMs: 4200,
+		fallback: false,
+	};
+	const parsed = loopItemSchema.parse({
+		...item,
+		pullRequest: { ...pr, base: "A".repeat(40) },
+		attempts: [{ ...attempt, inputs: "excluded" }],
+	});
+	expect(parsed.pullRequest?.base).toBe("A".repeat(40));
+	expect(parsed.attempts).toEqual([attempt]);
+	expect(
+		loopItemSchema.parse({ ...item, attempts: Array(33).fill(attempt) })
+			.attempts,
+	).toBeUndefined();
+});
+
+it("keeps an optional runner check time and ignores malformed schedules", () => {
+	const input = {
+		id: "FL-4",
+		revision: 1,
+		state: "checking",
+		waitingFor: "CI has not started",
+	};
+	expect(
+		loopItemSchema.parse({ ...input, nextCheckAt: 180000 }).nextCheckAt,
+	).toBe(180000);
+	for (const nextCheckAt of [undefined, -1, "later", 1e20]) {
+		expect(
+			loopItemSchema.parse({ ...input, nextCheckAt }).nextCheckAt,
+		).toBeUndefined();
+	}
 });

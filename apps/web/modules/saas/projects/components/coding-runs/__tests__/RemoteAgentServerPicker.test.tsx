@@ -16,6 +16,7 @@ const f = vi.hoisted(() => ({
 	disconnect: vi.fn(),
 	rotate: vi.fn(),
 	createPairing: vi.fn(),
+	pairingStatus: vi.fn().mockResolvedValue({ state: "waiting" }),
 }));
 
 vi.mock("@shared/lib/orpc-client", () => ({
@@ -26,6 +27,7 @@ vi.mock("@shared/lib/orpc-client", () => ({
 				disconnect: f.disconnect,
 				rotateNotifySecret: f.rotate,
 				createPairing: f.createPairing,
+				pairingStatus: f.pairingStatus,
 			},
 		},
 	},
@@ -286,6 +288,7 @@ describe("Fabric Loop servers", () => {
 
 	it("pairs by a code by default: shows the code and the command, never asking for a token", async () => {
 		f.createPairing.mockResolvedValue({
+			requestId: "example-pairing",
 			code: "ABCD-2345",
 			expiresAt: new Date(Date.now() + 600_000).toISOString(),
 			portal: "https://app.example.com",
@@ -320,6 +323,7 @@ describe("Fabric Loop servers", () => {
 
 	it("chooses the paired server once it appears, and puts the spent code away", async () => {
 		f.createPairing.mockResolvedValue({
+			requestId: "example-pairing",
 			code: "ABCD-2345",
 			expiresAt: new Date(Date.now() + 600_000).toISOString(),
 			portal: "https://app.example.com",
@@ -365,8 +369,12 @@ describe("Fabric Loop servers", () => {
 		await screen.findByText("ABCD-2345");
 		view.rerender(picker([existing]));
 		expect(onChange).not.toHaveBeenCalled();
-		// a teammate's server of another name is not the paired one
-		const teammates = { ...existing, id: "team-loop", name: "Team Loop" };
+		// Even an identical name is not proof of a connection.
+		const teammates = {
+			...existing,
+			id: "team-loop",
+			name: "Build server",
+		};
 		view.rerender(picker([existing, teammates]));
 		expect(onChange).not.toHaveBeenCalled();
 		expect(screen.getByText("ABCD-2345")).toBeTruthy();
@@ -377,6 +385,12 @@ describe("Fabric Loop servers", () => {
 				{ ...existing, id: "paired-loop", name: "Build server" },
 			]),
 		);
+		expect(onChange).not.toHaveBeenCalled();
+		f.pairingStatus.mockResolvedValueOnce({
+			state: "connected",
+			connectionId: "paired-loop",
+		});
+		fireEvent.click(screen.getByRole("button", { name: "Check now" }));
 		await waitFor(() =>
 			expect(onChange).toHaveBeenCalledWith("paired-loop"),
 		);
@@ -589,4 +603,50 @@ it("shows a server without a public address as through the relay, and offers no 
 	).toMatch(/closes the relay/);
 	// (the same address @repo/database keeps relay connections under)
 	expect(LOOP_RELAY_ORIGIN).toBe("https://loop-relay.invalid");
+});
+
+it("hands off only a request reference and explicitly confirms a matching fingerprint", async () => {
+	f.createPairing.mockResolvedValue({
+		portal: window.location.origin,
+		requestId: "example-device",
+		expiresAt: new Date(Date.now() + 600000).toISOString(),
+		code: "",
+		command: "",
+	});
+	f.pairingStatus.mockResolvedValueOnce({
+		state: "confirm",
+		fingerprint: "012345abcdef",
+	});
+	renderPicker({
+		bridgeEnabled: false,
+		loopEnabled: true,
+		guidedPairing: true,
+		repo: "example/app",
+	});
+	fireEvent.change(screen.getByLabelText("Name"), {
+		target: { value: "Workstation" },
+	});
+	fireEvent.click(
+		screen.getByRole("button", { name: "Create connection request" }),
+	);
+	const link = new URL(
+		(await screen.findByText("Open Fabric Agents")).getAttribute("href") ??
+			"",
+	);
+	expect([...link.searchParams.keys()]).toEqual(["portal", "request"]);
+	expect(link.searchParams.get("request")).toBe("example-device");
+	expect(screen.queryByText(/fabric-cli/)).toBeNull();
+	await screen.findByText("012345abcdef");
+	expect(f.pairingStatus).toHaveBeenCalledTimes(1);
+	fireEvent.click(screen.getByRole("button", { name: "Numbers match" }));
+	await waitFor(() =>
+		expect(f.pairingStatus).toHaveBeenCalledWith(
+			expect.objectContaining({
+				action: "approve",
+				requestId: "example-device",
+				fingerprint: "012345abcdef",
+			}),
+		),
+	);
+	sessionStorage.clear();
 });

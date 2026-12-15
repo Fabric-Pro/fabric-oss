@@ -8,7 +8,7 @@
  */
 
 import { ORPCError } from "@orpc/server";
-import { db } from "@repo/database";
+import { db, markPlannedOverviewFieldsForPrompt } from "@repo/database";
 import { z } from "zod";
 import {
 	assertProjectPermission,
@@ -84,7 +84,12 @@ export const retryGenerationProcedure = protectedProcedure
 			},
 			include: {
 				project: {
-					select: { name: true, description: true, techStack: true },
+					select: {
+						name: true,
+						description: true,
+						techStack: true,
+						organizationId: true,
+					},
 				},
 				userStory: {
 					select: {
@@ -109,6 +114,7 @@ export const retryGenerationProcedure = protectedProcedure
 			plan.projectId,
 			userId,
 			Permissions.AGENT_UPDATE,
+			{ user: context.user, session: context.session },
 		);
 		// From here on the AUTHORIZED project's organization, not the one
 		// resolved from the input before the project was known. A row stamped
@@ -134,6 +140,13 @@ export const retryGenerationProcedure = protectedProcedure
 			serviceDescription: "The Weave planning service",
 		});
 
+		// Accepted To Be entries reach Pattern marked as planned (Fizzy
+		// #2188), scoped by the organization that owns the project.
+		const project = await markPlannedOverviewFieldsForPrompt(plan.project, {
+			projectId: plan.projectId,
+			organizationId: plan.project.organizationId,
+		});
+
 		const message = rebuildRetryMessage(plan);
 
 		await db.weavePlan.update({
@@ -156,9 +169,9 @@ export const retryGenerationProcedure = protectedProcedure
 				organizationId: projectOrganizationId,
 				projectContext: {
 					projectId: plan.projectId,
-					projectName: plan.project.name || plan.name,
-					description: plan.project.description || undefined,
-					techStack: plan.project.techStack?.join(", ") || undefined,
+					projectName: project.name || plan.name,
+					description: project.description || undefined,
+					techStack: project.techStack?.join(", ") || undefined,
 				},
 				isRevision: false,
 			}),

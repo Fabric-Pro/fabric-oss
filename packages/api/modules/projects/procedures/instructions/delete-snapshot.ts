@@ -121,6 +121,7 @@ export const deleteSnapshotProcedure = tenantProtectedProcedure
 				input.projectId,
 				context.user.id,
 				Permissions.INSTRUCTION_DELETE,
+				{ user: context.user, session: context.session },
 			);
 		}
 		// The proposal of a move into the repository is the pull request's own

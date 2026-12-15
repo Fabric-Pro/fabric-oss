@@ -15,6 +15,10 @@
  *     outcomes are tolerated).
  *   - A YAML alias bomb and a >50-level document are rejected.
  */
+import {
+	OVERVIEW_PLANNED_MARKER,
+	withOverviewPlannedMarker,
+} from "@repo/database/src/project-overview-prompt-marking";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { mocks, StageTransitionBlockedErrorMock } = vi.hoisted(() => {
@@ -577,6 +581,42 @@ describe("persistIntegrationContract", () => {
 			where: { id: "run-2", status: "RUNNING" },
 			data: { status: "CONTRACT_READY", documentId: "doc-new" },
 		});
+	});
+
+	it("saves the contract without the planned marker the prompt carried (Fizzy #2188)", async () => {
+		mocks.discoveryRunFindUnique.mockResolvedValue({
+			id: "run-3",
+			documentId: null,
+			status: "RUNNING",
+		});
+		mocks.projectDocumentFindMany.mockResolvedValue([]);
+		mocks.projectDocumentCreate.mockResolvedValue({ id: "doc-new" });
+		mocks.discoveryRunUpdateMany.mockResolvedValue({ count: 1 });
+
+		await persistIntegrationContract({
+			discoveryRunId: "run-3",
+			projectId: "proj-1",
+			storyId: "story-1",
+			userId: "user-1",
+			organizationId: "org-1",
+			markdown: `# Contract\n\nStack: React, ${withOverviewPlannedMarker("Kubernetes")}`,
+			contract: validContract,
+		});
+
+		const saved = "# Contract\n\nStack: React, Kubernetes";
+		expect(mocks.projectDocumentCreate).toHaveBeenCalledWith(
+			expect.objectContaining({
+				data: expect.objectContaining({ content: saved }),
+			}),
+		);
+		expect(mocks.documentVersionCreate).toHaveBeenCalledWith(
+			expect.objectContaining({
+				data: expect.objectContaining({ content: saved }),
+			}),
+		);
+		expect(
+			JSON.stringify(mocks.projectDocumentCreate.mock.calls),
+		).not.toContain(OVERVIEW_PLANNED_MARKER);
 	});
 
 	it("discards the contract when the run was cancelled while drafting (CAS)", async () => {

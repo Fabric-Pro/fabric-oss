@@ -5,6 +5,8 @@
  * the audit taxonomy declares:
  *   /sign-in/email (success)        -> auth.login.success
  *   /sign-in/email (failure)        -> auth.login.failure (known + unknown user)
+ *   /passkey/verify-authentication  -> auth.login.success (method passkey)
+ *   /passkey/verify-authentication  -> auth.login.failure (APIError, no session)
  *   /sign-out                       -> auth.logout
  *   /change-password                -> auth.password.changed
  *   /reset-password                 -> auth.password.changed
@@ -457,7 +459,7 @@ describe("emitAuthAuditEvent — MFA toggle paths", () => {
 
 describe("emitAuthAuditEvent — non-password login methods (H6)", () => {
 	it.each([
-		["/sign-in/passkey", "passkey"],
+		["/passkey/verify-authentication", "passkey"],
 		["/magic-link/verify", "magic_link"],
 		["/callback/google", "oauth"],
 		["/oauth2/callback/github", "oauth"],
@@ -483,10 +485,59 @@ describe("emitAuthAuditEvent — non-password login methods (H6)", () => {
 	});
 
 	it("does not emit for a non-password sign-in path with no new session", async () => {
+		// No APIError in `returned` either, so this is not a recorded failure
+		// (see the passkey-failure case below) — nothing happened to audit.
 		await emitAuthAuditEvent(
-			{ path: "/sign-in/passkey", context: { newSession: null } },
+			{
+				path: "/passkey/verify-authentication",
+				context: { newSession: null },
+			},
 			{ getUserByEmail },
 		);
+		expect(mocks.recordAuditMock).not.toHaveBeenCalled();
+	});
+
+	it("emits auth.login.failure for a failed passkey verification", async () => {
+		// The plugin throws APIError (bad assertion, UV not satisfied, …) and
+		// mints no session; Better Auth still runs hooks.after with that
+		// APIError in ctx.context.returned. The request body carries a WebAuthn
+		// response, not an email, so — like an unknown-user /sign-in/email
+		// failure — the row is a system actor with no user resource; the
+		// existing failure taxonomy is reused, not extended.
+		const ctx = {
+			path: "/passkey/verify-authentication",
+			context: {
+				newSession: null,
+				returned: new APIError("UNAUTHORIZED", {
+					message: "Authentication failed",
+					code: "AUTHENTICATION_FAILED",
+				}),
+			},
+		};
+		await emitAuthAuditEvent(ctx, { getUserByEmail });
+		expect(mocks.recordAuditMock).toHaveBeenCalledTimes(1);
+		expect(mocks.recordAuditMock.mock.calls[0][0]).toMatchObject({
+			action: "auth.login.failure",
+			category: "auth",
+			outcome: "failure",
+			severity: "warning",
+			actor: { type: "system" },
+			resource: { type: "user", id: null, name: null },
+			metadata: { method: "passkey", authMethod: "passkey" },
+		});
+	});
+
+	it("does not emit auth.login.success for /passkey/verify-registration (registration is not a login)", async () => {
+		const ctx = {
+			path: "/passkey/verify-registration",
+			context: {
+				newSession: {
+					session: { id: "sess-reg" },
+					user: { id: "user-1", email: "a@b.c", name: "A" },
+				},
+			},
+		};
+		await emitAuthAuditEvent(ctx, { getUserByEmail });
 		expect(mocks.recordAuditMock).not.toHaveBeenCalled();
 	});
 });
@@ -550,18 +601,16 @@ describe("emitAuthAuditEvent — suppresses premature auth.login.success on 2FA 
 		},
 	);
 
-	it("suppresses for a twoFactorEnabled user on /sign-in/passkey, which the gate would challenge", async () => {
-		// This branch is dead in production — `@better-auth/passkey`
-		// registers `/passkey/verify-authentication`, and THAT path is
-		// exempt (policy #2802: a user-verified passkey is the second
-		// factor). `/sign-in/passkey` is not exempt, so under the
-		// deny-by-default gate (issue #2825) a mint on it would be
-		// revoked and challenged — and an `auth.login.success` row for a
-		// login that never completes is exactly what this suppression
-		// exists to prevent. The prediction follows the gate rather than a
-		// second, hand-maintained path list.
+	it("still emits for a twoFactorEnabled user on /passkey/verify-authentication (gate-exempt, policy #2802)", async () => {
+		// `@better-auth/passkey` registers `/passkey/verify-authentication`, and
+		// THAT path is exempt in TWO_FACTOR_GATE_EXEMPT_PATHS (a user-verified
+		// passkey is the second factor; UV is enforced server-side in
+		// ./passkey-policy.ts). So the gate lets this session stand — unlike
+		// magic-link/OAuth above — and the success row describes a login that
+		// really completes. The suppression predicate follows the gate, so it
+		// reports this mint ungated.
 		const ctx = {
-			path: "/sign-in/passkey",
+			path: "/passkey/verify-authentication",
 			context: {
 				newSession: {
 					session: { id: "sess-passkey" },
@@ -575,7 +624,13 @@ describe("emitAuthAuditEvent — suppresses premature auth.login.success on 2FA 
 			},
 		};
 		await emitAuthAuditEvent(ctx, { getUserByEmail });
-		expect(mocks.recordAuditMock).not.toHaveBeenCalled();
+		expect(mocks.recordAuditMock).toHaveBeenCalledTimes(1);
+		expect(mocks.recordAuditMock.mock.calls[0][0]).toMatchObject({
+			action: "auth.login.success",
+			outcome: "success",
+			metadata: { method: "passkey", authMethod: "passkey" },
+			sessionId: "sess-passkey",
+		});
 	});
 
 	it("still emits when the session was refreshed rather than minted, since the gate leaves those alone", async () => {

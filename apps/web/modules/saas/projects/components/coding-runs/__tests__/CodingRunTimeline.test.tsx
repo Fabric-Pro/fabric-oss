@@ -74,6 +74,136 @@ beforeEach(() => {
 });
 
 describe("CodingRunTimeline", () => {
+	it("shows a single review link for a completed Loop PR and an attempt history", async () => {
+		const base = await mockGetCodingRun();
+		const run = {
+			...base,
+			provider: "LOOP",
+			organizationId: "org",
+			projectId: "project",
+			storyId: "story",
+			loopRequirements: {
+				state: "checked",
+				changed: ["criteria"],
+				restricted: false,
+				references: [],
+				missingDecision: false,
+			},
+			status: "COMPLETED",
+			repositoryOwner: "acme",
+			repositoryName: "app",
+			pullRequestNumber: 7,
+			pullRequestUrl: "https://github.com/acme/app/pull/7",
+			providerMetadata: {
+				loop: {
+					state: "done",
+					attempts: [
+						{
+							role: "builder",
+							number: 2,
+							state: "succeeded",
+							durationMs: 3000,
+							fallback: true,
+						},
+					],
+				},
+			},
+		};
+		await mockGetCodingRun.withImplementation(
+			async () => run as unknown as typeof base,
+			async () => {
+				renderWithQueryClient(
+					<CodingRunTimeline
+						codingRunId="loop"
+						organizationId="org"
+					/>,
+				);
+				expect(
+					(
+						await screen.findByRole("link", {
+							name: /Review PR #7/,
+						})
+					).getAttribute("href"),
+				).toBe(run.pullRequestUrl);
+				expect(screen.queryByText("View Pull Request")).toBeNull();
+				expect(
+					await screen.findByText("Requirements need review"),
+				).toBeTruthy();
+				expect(mockGetCodingRun).toHaveBeenCalledWith({
+					id: run.id,
+					organizationId: "org",
+					requirementCheck: {
+						projectId: "project",
+						storyId: "story",
+						sessionId: run.providerSessionId,
+					},
+				});
+				expect(screen.getByText(/Builder · 2/)).toBeTruthy();
+				expect(screen.getByText(/3s · fallback/)).toBeTruthy();
+			},
+		);
+	});
+	it("labels frozen recovery attempts as last seen", async () => {
+		const base = await mockGetCodingRun();
+		const run = {
+			...base,
+			status: "AWAITING_REVIEW",
+			provider: "LOOP",
+			events: [{ eventType: "cancellation_unknown" }],
+			providerMetadata: {
+				loop: {
+					state: "planned",
+					attempts: [
+						{
+							role: "builder",
+							number: 1,
+							state: "running",
+							durationMs: 12000,
+							fallback: false,
+						},
+					],
+				},
+			},
+		};
+		await mockGetCodingRun.withImplementation(
+			async () => run as unknown as typeof base,
+			async () => {
+				renderWithQueryClient(
+					<CodingRunTimeline codingRunId="frozen" />,
+				);
+				expect(
+					await screen.findByText("Recovery required"),
+				).toBeInTheDocument();
+				expect(screen.getByText(/Last seen · running/)).toBeTruthy();
+				expect(screen.queryByText("Building")).toBeNull();
+			},
+		);
+	});
+	it("keeps a remote done state distinct from portal delivery and ignores invalid history", async () => {
+		const base = await mockGetCodingRun();
+		await mockGetCodingRun.withImplementation(
+			async () => ({
+				...base,
+				status: "AWAITING_REVIEW",
+				provider: "LOOP",
+				providerMetadata: {
+					loop: {
+						state: "done",
+						attempts: [null, { role: "garbage" }],
+					},
+				},
+			}),
+			async () => {
+				renderWithQueryClient(
+					<CodingRunTimeline codingRunId="proof" />,
+				);
+				expect(
+					await screen.findByText("Awaiting delivery proof"),
+				).toBeInTheDocument();
+				expect(screen.queryByText(/Recent agent attempts/)).toBeNull();
+			},
+		);
+	});
 	it("shows no evidence for a Loop run on another member's private server", async () => {
 		const base = await mockGetCodingRun();
 		const evidence = {
@@ -103,6 +233,9 @@ describe("CodingRunTimeline", () => {
 				expect(
 					await screen.findByText("privateSession"),
 				).toBeInTheDocument();
+				expect(
+					screen.queryByLabelText("Run history"),
+				).not.toBeInTheDocument();
 				expect(
 					screen.queryByText(/criteria verified/),
 				).not.toBeInTheDocument();

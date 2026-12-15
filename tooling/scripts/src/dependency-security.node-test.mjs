@@ -39,6 +39,7 @@ import "./graphql-security.node-test.mjs";
 import "./dependency-upgrades.node-test.mjs";
 import "./agent-cli-security.node-test.mjs";
 
+const escapeRegExp = (s) => s.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const proxyConsumers = [["express", "5.2.1"]];
 const sourceMapConsumers = [
@@ -367,7 +368,7 @@ test("zod advisory exception is limited to reviewed versions in the real lockfil
 					validateLockfile(addPackage(mutableCopy(lockfile), key)),
 				),
 			new RegExp(
-				`Unreviewed or vulnerable zod resolution: ${key.replace(/[.]/g, "\\.")}`,
+				`Unreviewed or vulnerable zod resolution: ${escapeRegExp(key)}`,
 			),
 			key,
 		);
@@ -734,24 +735,25 @@ test("reviewed-site scans fail on unreviewed files, lines and counts, and on mis
 	);
 });
 
-// Identity 4.14.1 accepts fixed MSAL >=7.1.0. The separate agents-hosting
-// parent still pins 5.1.5. The guard restricts below-floor copies to the
-// reviewed parent and checks named first-party authorization-code entry points.
-// SECURITY.md describes the scan's limits and the remaining third-party risk.
-// Below the fixed floor, only reviewed 5.1.5 reached through the Teams
-// channel's agents-hosting parent is accepted; any other consumer fails.
+// GHSA-xcx6-jx8p-x3h5: every consumer must stay at the fixed floor (>=7.1.0).
+// The former exception for agents-hosting 1.8.1's 5.1.5 is RETIRED: the
+// hosting parent now resolves 1.10.2 (msal-node 7.1.1) on the Teams channel.
+// Any below-floor copy from any parent fails, so a regression that
+// reintroduces 5.x is caught here.
 const msalNodeRule = {
 	name: "@azure/msal-node",
 	floor: "7.1.0",
 	advisory: "GHSA-xcx6-jx8p-x3h5",
-	reviewed: { "5.1.5": ["@microsoft/agents-hosting@1.8.1"] },
+	reviewed: {},
 };
 
 // The text scan requires named MSAL and Azure Identity references and
 // authorization-code entry points in tracked code to be reviewed lines.
-// Log Analytics and Anthropic federation use DefaultAzureCredential; two
-// federation tests mock it. Bound-name lines are reviewed too. SECURITY.md
-// explains the credential chain and the scan's limits.
+// Log Analytics (the Azure Monitor log source and the audit-log exporter)
+// and Anthropic federation use DefaultAzureCredential for managed-identity
+// tokens only — never the MSAL authorization-code flow; two federation
+// tests mock it. Bound-name lines are reviewed too. SECURITY.md explains
+// the credential chain and the scan's limits.
 const msalScan = {
 	label: "MSAL or Azure Identity",
 	pattern:
@@ -801,6 +803,27 @@ const msalScan = {
 				},
 			],
 		},
+		// Audit-log exporter: Log Analytics Logs Ingestion token via the
+		// managed-identity credential chain (scope
+		// https://monitor.azure.com/.default); no MSAL authorization-code
+		// flow. Reviewed 2026-12-14 (SOC 2 CC7.2/CC7.3 export batch C1).
+		"packages/temporal/src/activities/audit-log-export.ts": {
+			lines: {
+				"*    `@azure/identity` pattern the Azure Monitor log source already uses —": 1,
+				"*    `@azure/identity` is an existing dependency of this package). A": 1,
+				'const { DefaultAzureCredential } = await import("@azure/identity");': 1,
+			},
+			bound: [
+				{
+					pattern: /\bDefaultAzureCredential\b/,
+					lines: {
+						"*    managed-identity bearer token (`DefaultAzureCredential`, the lazy": 1,
+						'const { DefaultAzureCredential } = await import("@azure/identity");': 1,
+						"const credential = new DefaultAzureCredential(": 1,
+					},
+				},
+			],
+		},
 		"packages/temporal/src/activities/backlog-context/azure-monitor-log-source.ts":
 			{
 				lines: {
@@ -825,6 +848,14 @@ test("MSAL and Azure Identity scan fails on any unreviewed first-party site", ()
 		"packages/temporal/src/activities/backlog-context/azure-monitor-log-source.ts";
 	const reviewed =
 		'/**\n * Auth uses `DefaultAzureCredential`, so the worker\'s managed identity is used\n */\nconst { DefaultAzureCredential } = await import("@azure/identity");\nconst credential = new DefaultAzureCredential(\n\t{},\n);\n';
+	const auditExportPath =
+		"packages/temporal/src/activities/audit-log-export.ts";
+	const auditExport =
+		"*    managed-identity bearer token (`DefaultAzureCredential`, the lazy\n" +
+		"*    `@azure/identity` pattern the Azure Monitor log source already uses —\n" +
+		"*    `@azure/identity` is an existing dependency of this package). A\n" +
+		'const { DefaultAzureCredential } = await import("@azure/identity");\n' +
+		"const credential = new DefaultAzureCredential(\n";
 	const mock =
 		'vi.mock("@azure/identity", () => ({\nDefaultAzureCredential: class {\n';
 	const federation =
@@ -836,6 +867,7 @@ test("MSAL and Azure Identity scan fails on any unreviewed first-party site", ()
 					mock,
 				"packages/ai/__tests__/anthropic-federation.test.ts": mock,
 				"packages/ai/lib/anthropic-federation.ts": federation,
+				[auditExportPath]: auditExport,
 				[reviewedPath]: reviewed,
 				...files,
 			},
@@ -908,16 +940,28 @@ test("MSAL and Azure Identity scan fails on any unreviewed first-party site", ()
 	}
 });
 
-test("msal-node exception permits only reviewed 5.1.5 under agents-hosting", () => {
-	belowFloorRuleChecks(msalNodeRule, "7.1.2", "5.6.0");
-	for (const version of ["6.0.0", "7.0.2", "7.1.0-beta.1", "7.2.0-beta.1"]) {
+test("msal-node below the fixed floor is rejected from every consumer", () => {
+	assert.doesNotThrow(() =>
+		verifyReviewedBelowFloor(
+			belowFloorSnippet(msalNodeRule.name, "7.1.2", "any-parent@1.0.0"),
+			msalNodeRule,
+		),
+	);
+	for (const version of [
+		"5.1.5",
+		"5.6.0",
+		"6.0.0",
+		"7.0.2",
+		"7.1.0-beta.1",
+		"7.2.0-beta.1",
+	]) {
 		assert.throws(
 			() =>
 				verifyReviewedBelowFloor(
 					belowFloorSnippet(
 						msalNodeRule.name,
 						version,
-						"@microsoft/agents-hosting@1.8.1",
+						"@microsoft/agents-hosting@1.10.2",
 					),
 					msalNodeRule,
 				),
@@ -930,22 +974,33 @@ test("msal-node exception permits only reviewed 5.1.5 under agents-hosting", () 
 			belowFloorSnippet(
 				msalNodeRule.name,
 				"invalid",
-				"@microsoft/agents-hosting@1.8.1",
+				"@microsoft/agents-hosting@1.10.2",
 			),
 		/could not check/,
 	);
 });
 
-test("msal-node 5.1.5 reached through a second consumer fails", () => {
+test("msal-node 5.1.5 reached through identity fails", () => {
 	const mutated = mutableCopy(readLockfile());
 	const identity = Object.keys(mutated.snapshots).find((key) =>
 		key.startsWith("@azure/identity@4.14.1"),
 	);
 	assert.ok(identity, "Missing @azure/identity@4.14.1 snapshot");
+	const fixed = Object.keys(mutated.packages).find((key) =>
+		key.startsWith("@azure/msal-node@7."),
+	);
+	assert.ok(fixed, "Missing fixed @azure/msal-node snapshot");
+	// No 5.1.5 copy exists in the real lockfile since the agents-hosting
+	// bump, so the synthetic one must be structurally valid (referential
+	// integrity) for the below-floor check to be what rejects it.
+	mutated.packages["@azure/msal-node@5.1.5"] = {
+		resolution: { ...mutated.packages[fixed].resolution },
+	};
+	mutated.snapshots["@azure/msal-node@5.1.5"] = {};
 	mutated.snapshots[identity].dependencies["@azure/msal-node"] = "5.1.5";
 	assert.throws(
 		() => verifyReviewedBelowFloor(validateLockfile(mutated), msalNodeRule),
-		/Unreviewed @azure\/msal-node@5\.1\.5 consumer: @azure\/identity@4\.14\.1/,
+		/Unreviewed @azure\/msal-node resolution: @azure\/msal-node@5\.1\.5/,
 	);
 });
 
@@ -1137,6 +1192,30 @@ test("unzipper exception permits only reviewed copies under their reviewed paren
 	belowFloorRuleChecks(unzipperRule, "0.12.5", "0.10.13");
 });
 
+// GHSA-c6wh-w8c3-cv3g: an absolute ignore pattern is dropped when the root
+// path contains braces. The advisory's range is every version below 14.0.6
+// and the 7.x line has no fixed release. The dismissal rests on no ignore
+// pattern reaching glob 7.2.3 through the reviewed callers of these three
+// direct parents (reviewed 2026-12-15). This check limits the copy and its
+// direct parents only: it does not re-read the parents' sources or see a new
+// package that calls one of them with an ignore option.
+const globRule = {
+	name: "glob",
+	floor: "14.0.6",
+	advisory: "GHSA-c6wh-w8c3-cv3g",
+	reviewed: {
+		"7.2.3": [
+			"archiver-utils@2.1.0",
+			"archiver-utils@3.0.4",
+			"rimraf@2.7.1",
+		],
+	},
+};
+
+test("glob exception permits only the reviewed copy under its reviewed parents", () => {
+	belowFloorRuleChecks(globRule, "14.0.6", "13.0.6");
+});
+
 test("tracked first-party source never names unzipper", () => {
 	assert.deepEqual(reviewedSiteFindings(unzipperScan).findings, []);
 	const caught = [
@@ -1174,7 +1253,7 @@ function verifyTransformOnlyEsbuild(source) {
 	const uses = [
 		...source.matchAll(
 			new RegExp(
-				`(?<![\\w$.])${binding.replace(/\$/g, "\\$")}(?![\\w$])[^;,)]{0,20}`,
+				`(?<![\\w$.])${escapeRegExp(binding)}(?![\\w$])[^;,)]{0,20}`,
 				"g",
 			),
 		),
@@ -1716,7 +1795,7 @@ test("a tracked file missing from the working tree could not be checked", () => 
 				assert.throws(
 					() => scan(cwd),
 					new RegExp(
-						`could not check: ${deleted.replace(/[.]/g, "\\.")} is not readable \\(ENOENT`,
+						`could not check: ${escapeRegExp(deleted)} is not readable \\(ENOENT`,
 					),
 					label,
 				);
@@ -1817,9 +1896,7 @@ test("PartyKit serve check fails on unreviewed launchers and on serve in any con
 		...["bin/collab.command", "bin/collab.mjs"].map((path) => [
 			`unrecognized extension ${path}`,
 			{ [path]: "#!/usr/bin/env node\nexec npx partykit dev\n" },
-			new RegExp(
-				`^${path.replace(/[.]/g, "\\.")}: unreviewed partykit mention`,
-			),
+			new RegExp(`^${escapeRegExp(path)}: unreviewed partykit mention`),
 		]),
 		[
 			"workflow",
@@ -2523,7 +2600,7 @@ test("fixed proxy and source-map versions cover every lockfile consumer", () => 
 		assert.throws(
 			() => verifyMetadata(validateLockfile(mutated)),
 			new RegExp(
-				`${name}@${version.replace(/[.]/g, "\\.")}|reference from`,
+				`${escapeRegExp(name)}@${escapeRegExp(version)}|reference from`,
 			),
 			owner,
 		);

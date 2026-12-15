@@ -36,6 +36,13 @@
  * upstream middleware — we look up membership directly via
  * `db.member.findUnique` against `input.organizationId`.
  *
+ * That also means the tenant middleware's org-MFA gate never sees these
+ * procedures (SOC 2 CC6.1): the gate is evaluated HERE, against the
+ * target organization named by the input, with `requireTwoFactor`
+ * folded into the membership select below. The deployment-admin bypass
+ * and the personal pass-through return before it, by design — neither
+ * is an org-member path.
+ *
  * Spec: docs/audit-log/README.md §5.3
  * (Risk #1).
  */
@@ -48,6 +55,7 @@ import {
 	Permissions,
 	resolveOrgPermissions,
 } from "@repo/permissions";
+import { enforceOrganizationTwoFactor } from "../../lib/org-mfa-gate";
 import { PERMISSION_MIDDLEWARE_TAG } from "./require-permission";
 
 /**
@@ -81,7 +89,12 @@ export function isDeploymentAdmin(email: string | null | undefined): boolean {
 }
 
 type AuditMiddlewareContext = {
-	user: { id: string; email: string };
+	user: {
+		id: string;
+		email: string;
+		twoFactorEnabled?: boolean | null;
+	};
+	session?: { impersonatedBy?: string | null };
 };
 
 type AuditMiddlewareInput = {
@@ -100,7 +113,7 @@ type TaggedMiddleware = ReturnType<typeof os.middleware> & {
 function buildAuditPermissionMiddleware(permission: Permission) {
 	const mw = os
 		.$context<AuditMiddlewareContext>()
-		.middleware(async ({ context, next }, input: unknown) => {
+		.middleware(async ({ context, next, path }, input: unknown) => {
 			const inputOrgId =
 				(input as AuditMiddlewareInput | undefined)?.organizationId ??
 				null;
@@ -125,13 +138,34 @@ function buildAuditPermissionMiddleware(permission: Permission) {
 						userId: context.user.id,
 					},
 				},
-				select: { role: true },
+				select: {
+					role: true,
+					organization: { select: { requireTwoFactor: true } },
+				},
 			});
 			if (!member) {
 				throw new ORPCError("FORBIDDEN", {
 					message: "You are not a member of this organization",
 				});
 			}
+
+			// ORG-WIDE MFA AGAINST THE TARGET ORGANIZATION (SOC 2 CC6.1).
+			// No tenant middleware runs on these procedures (see the header),
+			// so the flag folded into the membership select above is
+			// evaluated here, after membership is established and before
+			// the permission decision — the same posture as the other
+			// target-org gates. Membership was just proven, so the caller
+			// is a member of the target, never a project guest, here.
+			enforceOrganizationTwoFactor({
+				userId: context.user.id,
+				organizationId: inputOrgId,
+				path,
+				isGuest: false,
+				impersonated: Boolean(context.session?.impersonatedBy),
+				userHasTwoFactor: context.user.twoFactorEnabled === true,
+				orgRequiresTwoFactor:
+					member.organization?.requireTwoFactor ?? false,
+			});
 
 			const granted = resolveOrgPermissions(member.role);
 			if (hasPermission(granted, permission)) {

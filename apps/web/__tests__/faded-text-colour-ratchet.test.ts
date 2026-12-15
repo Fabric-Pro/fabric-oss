@@ -61,7 +61,6 @@ const CEILING: Record<string, number> = {
 	"modules/saas/payments/components/AiUsageActivityView.tsx": 2,
 	"modules/saas/projects/components/DocumentVersionHistory.tsx": 1,
 	"modules/saas/projects/components/ProjectDetails.tsx": 1,
-	"modules/saas/projects/components/ProjectImplementationDefaultsSettings.tsx": 1,
 	"modules/saas/projects/components/ProjectRepositoryIntegrationSettings.tsx": 2,
 	"modules/saas/projects/components/ProjectSettingsNav.tsx": 1,
 	"modules/saas/projects/components/RagSettingsForm.tsx": 1,

@@ -15,8 +15,11 @@ import { useState } from "react";
 
 export default function OrganizationAgentsPage() {
 	const t = useTranslations("agentDirectory");
-	const [showLegacyWork, setShowLegacyWork] = useState(false);
+
 	const searchParams = useSearchParams();
+	const [showLegacyWork, setShowLegacyWork] = useState(
+		searchParams.get("delegated") === "1",
+	);
 	const tab = searchParams.get("tab") === "tasks" ? "tasks" : "agents";
 	const router = useRouter();
 	const pathname = usePathname();
@@ -85,15 +88,18 @@ export default function OrganizationAgentsPage() {
 								const next = new URLSearchParams(
 									searchParams.toString(),
 								);
-								if (instanceId)
+								if (instanceId) {
 									next.set("runAgentId", instanceId);
-								else next.delete("runAgentId");
+								} else {
+									next.delete("runAgentId");
+								}
 								for (const key of [
 									"agentId",
 									"agentView",
 									"runId",
-								])
+								]) {
 									next.delete(key);
+								}
 								router.push(`${pathname}?${next}`, {
 									scroll: false,
 								});
@@ -112,6 +118,8 @@ export default function OrganizationAgentsPage() {
 						/>
 					)}
 					<details
+						id="delegated-work"
+						open={showLegacyWork}
 						className="mx-4 border-t border-border py-4"
 						onToggle={(event) =>
 							setShowLegacyWork(event.currentTarget.open)

@@ -95,6 +95,10 @@ describe("GET /api/weave/stream", () => {
 			"project-1",
 			USER_ID,
 			"agent:read",
+			{
+				user: { id: USER_ID },
+				session: { activeOrganizationId: active },
+			},
 		);
 		expect(mocks.createStream).toHaveBeenCalledWith(
 			"exec-1",

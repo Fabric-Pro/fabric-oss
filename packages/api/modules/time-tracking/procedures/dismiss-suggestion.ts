@@ -44,6 +44,7 @@ export const dismissTimeSuggestionProcedure = tenantProtectedProcedure
 			suggestion.projectId,
 			userId,
 			Permissions.TIME_LOG,
+			{ user: context.user, session: context.session },
 		);
 
 		if (suggestion.status !== "DISMISSED") {

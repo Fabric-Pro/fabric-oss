@@ -388,6 +388,47 @@ describe("AzureDevOpsPatRepoPicker", () => {
 	});
 
 	// ── org-parse error (no projectId path) ─────────────────────────────
+	it.each([
+		"https://example.com/dev.azure.com/example-org",
+		"https://example.visualstudio.com.example.com/repo",
+		"https://dev.azure.com/%ZZ",
+		"dev.azure.com",
+		"example-org.visualstudio.com",
+		"https://example.com:invalid",
+		"https://dev.azure.com/",
+	])("does not send a PAT for an invalid Azure URL %s", async (org) => {
+		render(
+			<AzureDevOpsPatRepoPicker
+				open
+				onOpenChange={vi.fn()}
+				onConfirm={vi.fn()}
+			/>,
+		);
+		await connectWith(userEvent.setup(), { org });
+		expect(
+			await screen.findByText(/enter an organization/i),
+		).toBeInTheDocument();
+		expect(listReposMock).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		"dev.azure.com/example-org/_git/repo",
+		"https://example-org.visualstudio.com/_git/repo",
+	])("extracts the organization from %s", async (org) => {
+		listReposMock.mockResolvedValue(GROUPED_RESULT);
+		render(
+			<AzureDevOpsPatRepoPicker
+				open
+				onOpenChange={vi.fn()}
+				onConfirm={vi.fn()}
+			/>,
+		);
+		await connectWith(userEvent.setup(), { org });
+		expect(listReposMock).toHaveBeenCalledWith(
+			expect.objectContaining({ azureOrganization: "example-org" }),
+		);
+	});
+
 	it("shows an org-parse error for a URL with no extractable organization", async () => {
 		const user = userEvent.setup();
 		render(

@@ -22,6 +22,7 @@ import type {
 	ScanTargetType,
 	ScanTrigger,
 } from "../../generated/client";
+import { markPlannedOverviewFieldsForPrompt } from "./overview-prompt-marking";
 import { orderStoriesBySemanticActivity } from "./story-semantic-activity";
 
 // =============================================================================
@@ -1260,15 +1261,26 @@ export async function getProjectScanContent(
 	const scannedItemKeys: string[] = [];
 	const items: ScanContentItem[] = [];
 
-	const project = await db.project.findUnique({
+	const projectRow = await db.project.findUnique({
 		where: { id: projectId },
 		select: {
 			name: true,
 			description: true,
 			goals: true,
 			techStack: true,
+			organizationId: true,
 		},
 	});
+	// The meta item reaches the scan prompt with accepted To Be entries marked
+	// as planned (Fizzy #2188), scoped by the organization that owns the
+	// project row. Its text is prompt-only: scanners reload the items and
+	// checkpoints keep item keys, never item text.
+	const project = projectRow
+		? await markPlannedOverviewFieldsForPrompt(projectRow, {
+				projectId,
+				organizationId: projectRow.organizationId,
+			})
+		: null;
 
 	if (project) {
 		const meta: string[] = [`Project: ${project.name}`];

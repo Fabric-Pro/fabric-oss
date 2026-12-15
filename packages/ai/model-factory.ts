@@ -612,17 +612,16 @@ function getOpenAIProviderWithKey(
 function getAnthropicProviderWithKey(
 	apiKey: string,
 ): ReturnType<typeof createAnthropic> {
-	const cacheKey = createHash("sha256").update(apiKey).digest("hex");
-	if (!anthropicProviderCache.has(cacheKey)) {
+	if (!anthropicProviderCache.has(apiKey)) {
 		if (anthropicProviderCache.size >= 64) {
 			const oldestKey = anthropicProviderCache.keys().next().value;
 			if (oldestKey !== undefined) {
 				anthropicProviderCache.delete(oldestKey);
 			}
 		}
-		anthropicProviderCache.set(cacheKey, createAnthropic({ apiKey }));
+		anthropicProviderCache.set(apiKey, createAnthropic({ apiKey }));
 	}
-	const provider = anthropicProviderCache.get(cacheKey);
+	const provider = anthropicProviderCache.get(apiKey);
 	if (!provider) {
 		throw new Error("Failed to create Anthropic provider");
 	}

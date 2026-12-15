@@ -3,6 +3,7 @@ import { db } from "@repo/database/prisma/client";
 import { listDecisionLogThreads } from "@repo/database/prisma/queries/feature-maturation";
 import { countArchitectureDecisionsByStatus } from "@repo/database/prisma/queries/projects/architecture-decisions";
 import { withVisibleStories } from "@repo/database/prisma/queries/projects/initiative-visibility";
+import { markPlannedOverviewFieldsForPrompt } from "@repo/database/prisma/queries/projects/overview-prompt-marking";
 import { hasProjectAccess } from "@repo/database/prisma/queries/projects/projects";
 import { getLatestProjectScan } from "@repo/database/prisma/queries/projects/scan";
 import { rankStoryIdsBySemanticActivity } from "@repo/database/prisma/queries/projects/story-activity-ranking";
@@ -265,6 +266,14 @@ async function loadAgentContext(
 		throw new ORPCError("NOT_FOUND", { message: "Project not found" });
 	}
 
+	// Accepted To Be goals reach the agent marked as planned (Fizzy #2188),
+	// scoped by the organization that owns the project, and before the
+	// 700-character cut below.
+	const { goals: promptGoals } = await markPlannedOverviewFieldsForPrompt(
+		{ goals: project.goals },
+		{ projectId: input.projectId, organizationId: project.organizationId },
+	);
+
 	const targetStory = input.storyId
 		? (stories.find((story) => story.id === input.storyId) ??
 			(await db.userStory.findFirst({
@@ -471,7 +480,7 @@ async function loadAgentContext(
 		project: {
 			...project,
 			description: truncateText(project.description, 700),
-			goals: truncateText(project.goals, 700),
+			goals: truncateText(promptGoals, 700),
 		},
 		statusCounts,
 		stories: stories.map((story) => ({
