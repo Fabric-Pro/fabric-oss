@@ -69,12 +69,16 @@ export function ImplementationCandidatesReview({
 		<Dialog open={open} onOpenChange={setOpen}>
 			<DialogTrigger asChild>
 				<Button
-					variant="outline"
+					variant="ghost"
+					title="Review implementation"
+					className="gap-1.5 px-2 text-xs text-muted-foreground max-sm:w-8"
 					size="sm"
 					data-onboarding-target="roadmap-implementation-review"
 				>
 					<GitPullRequestArrowIcon aria-hidden className="size-4" />
-					Review implementation
+					<span className="max-sm:sr-only">
+						Review implementation
+					</span>
 				</Button>
 			</DialogTrigger>
 			<DialogContent className="max-h-screen overflow-y-auto sm:max-w-2xl">

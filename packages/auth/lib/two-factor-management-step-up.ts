@@ -90,7 +90,7 @@ export const STEP_UP_GRANT_COOKIE_NAME = "two_factor_step_up";
 /** Separates the two payload fields. `!`, matching the plugin's own trusted-device cookie. */
 const GRANT_COOKIE_SEPARATOR = "!";
 
-const STEP_UP_REQUIRED_CODE = "STEP_UP_REQUIRED";
+export const STEP_UP_REQUIRED_CODE = "STEP_UP_REQUIRED";
 
 /**
  * Deliberately generic. It says a fresh verification is needed and nothing
@@ -176,11 +176,42 @@ export interface StepUpGrantStore {
 		now: Date,
 	): Promise<boolean>;
 	/**
+	 * Read-only counterpart of `consume` for compound callers that must admit
+	 * MORE THAN ONE action inside the grant TTL (the Tier-1 admin gate in
+	 * `./admin-step-up.ts`): true iff the named session row is still live
+	 * (`expiresAt > now`), belongs to `userId`, and its
+	 * `twoFactorStepUpGrantedAt` still exactly matches `grantedAt`. Never
+	 * clears the column. Optional on this base interface so existing store
+	 * doubles that only serve the single-use management flow need not grow
+	 * it; the Prisma store always provides it, and peek-requiring callers
+	 * depend on {@link StepUpGrantPeekStore}.
+	 */
+	peek?(
+		sessionId: string,
+		userId: string,
+		grantedAt: Date,
+		now: Date,
+	): Promise<boolean>;
+	/**
 	 * Put a consumed grant back after a rejection that changed nothing. Guarded
 	 * so it can never overwrite a newer grant.
 	 */
 	restore(sessionId: string, grantedAt: Date, now: Date): Promise<boolean>;
 }
+
+/**
+ * A grant store that can also PEEK. The production Prisma store implements
+ * this; the admin step-up gate depends on it so a missing peek can never
+ * silently degrade to "no grant" (or worse, to an admission).
+ */
+export type StepUpGrantPeekStore = StepUpGrantStore & {
+	peek: (
+		sessionId: string,
+		userId: string,
+		grantedAt: Date,
+		now: Date,
+	) => Promise<boolean>;
+};
 
 export interface StepUpGrantDeps {
 	store: StepUpGrantStore;
@@ -300,6 +331,50 @@ async function readGrantCookie(
 }
 
 /**
+ * The outcome of verifying a presented grant COOKIE against a resolved
+ * session, before any store call. `reason` strings are internal log
+ * vocabulary only — callers answer with the generic STEP_UP_REQUIRED
+ * refusal, never with the reason.
+ */
+export type StepUpGrantCookieCheck =
+	| { ok: true; grantedAt: Date }
+	| {
+			ok: false;
+			reason: "no_cookie" | "session_mismatch" | "expired";
+	  };
+
+/**
+ * Shared cookie-half verification for both grant consumers: the
+ * single-use 2FA-management gate below (which then ATOMICALLY CONSUMES
+ * the grant in the store) and the Tier-1 admin gate
+ * (`./admin-step-up.ts`, which PEEKS instead). One implementation so the
+ * two cannot drift apart on what counts as a presented grant: a signed
+ * cookie for THIS session, not older than the TTL. The store half —
+ * live session row carrying exactly this `grantedAt` — stays with each
+ * caller (`consume` there, `peek` in the admin gate), because spending
+ * vs. re-admitting inside the TTL is precisely where they differ.
+ */
+export async function checkStepUpGrantCookie(
+	ctx: StepUpGrantCtx,
+	sessionId: string,
+	now: Date,
+): Promise<StepUpGrantCookieCheck> {
+	const cookie = await readGrantCookie(ctx);
+	if (!cookie) {
+		return { ok: false, reason: "no_cookie" };
+	}
+	if (cookie.sessionId !== sessionId) {
+		// A cookie minted for another session — including one this browser
+		// used before `/two-factor/enable` or `/two-factor/disable` rotated it.
+		return { ok: false, reason: "session_mismatch" };
+	}
+	if (cookie.grantedAt.getTime() + STEP_UP_GRANT_TTL_MS <= now.getTime()) {
+		return { ok: false, reason: "expired" };
+	}
+	return { ok: true, grantedAt: cookie.grantedAt };
+}
+
+/**
  * `hooks.before` half: refuse a 2FA management call that carries no live
  * step-up grant, and spend the grant when it does.
  *
@@ -371,17 +446,9 @@ export async function requireStepUpGrant(
 		throw reject("missing_password");
 	}
 
-	const cookie = await readGrantCookie(ctx);
-	if (!cookie) {
-		throw reject("no_cookie");
-	}
-	if (cookie.sessionId !== sessionId) {
-		// A cookie minted for another session — including one this browser used
-		// before `/two-factor/enable` or `/two-factor/disable` rotated it.
-		throw reject("session_mismatch");
-	}
-	if (cookie.grantedAt.getTime() + STEP_UP_GRANT_TTL_MS <= now.getTime()) {
-		throw reject("expired");
+	const cookieCheck = await checkStepUpGrantCookie(ctx, sessionId, now);
+	if (!cookieCheck.ok) {
+		throw reject(cookieCheck.reason);
 	}
 
 	// ONE guarded write decides admission. The `expiresAt` predicate means a
@@ -393,7 +460,7 @@ export async function requireStepUpGrant(
 	const consumed = await deps.store.consume(
 		sessionId,
 		userId,
-		cookie.grantedAt,
+		cookieCheck.grantedAt,
 		now,
 	);
 	if (!consumed) {
@@ -402,7 +469,7 @@ export async function requireStepUpGrant(
 
 	consumedGrants.set(ctx.context, {
 		sessionId,
-		grantedAt: cookie.grantedAt,
+		grantedAt: cookieCheck.grantedAt,
 	});
 }
 
@@ -577,13 +644,18 @@ export interface StepUpGrantPrismaClient {
 		findFirst(args: unknown): Promise<{ id: string } | null>;
 	};
 	session: {
+		findUnique(args: unknown): Promise<{
+			userId: string;
+			expiresAt: Date;
+			twoFactorStepUpGrantedAt: Date | null;
+		} | null>;
 		updateMany(args: unknown): Promise<{ count: number }>;
 	};
 }
 
 export function createPrismaStepUpGrantStore(
 	client: StepUpGrantPrismaClient,
-): StepUpGrantStore {
+): StepUpGrantPeekStore {
 	return {
 		async isTwoFactorActive(userId) {
 			// Both halves read from the database at this security boundary. Enrollment
@@ -637,6 +709,34 @@ export function createPrismaStepUpGrantStore(
 				data: { twoFactorStepUpGrantedAt: null },
 			});
 			return count > 0;
+		},
+
+		async peek(sessionId, userId, grantedAt, now) {
+			// Read-only twin of `consume`: the same predicates (live row,
+			// owning user, exact grant match) minus the clearing write, so a
+			// grant admits repeated admin actions inside its TTL without
+			// being spent. A plain read suffices here — unlike consume there
+			// is no contested write to make atomic; the row either still
+			// carries this exact grant or it does not.
+			const row = await client.session.findUnique({
+				where: { id: sessionId },
+				select: {
+					userId: true,
+					expiresAt: true,
+					twoFactorStepUpGrantedAt: true,
+				},
+			});
+			if (!row || row.userId !== userId) {
+				return false;
+			}
+			if (!(new Date(row.expiresAt).getTime() > now.getTime())) {
+				return false;
+			}
+			return (
+				row.twoFactorStepUpGrantedAt !== null &&
+				new Date(row.twoFactorStepUpGrantedAt).getTime() ===
+					grantedAt.getTime()
+			);
 		},
 
 		async restore(sessionId, grantedAt, now) {

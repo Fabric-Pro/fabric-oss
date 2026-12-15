@@ -64,6 +64,17 @@ import { McpServerIcon } from "./McpServerIcon";
 import { McpServersListView } from "./McpServersListView";
 import { isReadOnlyMcpServer, ReadOnlyBadge } from "./ReadOnlyBadge";
 
+function isGitHubCopilotUrl(value: string): boolean {
+	try {
+		const host = new URL(value).hostname;
+		return (
+			host === "githubcopilot.com" || host.endsWith(".githubcopilot.com")
+		);
+	} catch {
+		return false;
+	}
+}
+
 type ViewMode = "grid" | "list";
 
 type McpServersViewProps = {
@@ -1455,7 +1466,7 @@ export function McpServersView({
 					<div className="space-y-4 overflow-y-auto flex-1 pr-2">
 						{(selectedServer?.key === "github-remote" ||
 							editingConfig?.mcpServer?.key === "github-remote" ||
-							baseUrl?.includes("githubcopilot.com")) && (
+							isGitHubCopilotUrl(baseUrl)) && (
 							<div className="flex gap-2 rounded-md border border-amber-200 bg-amber-50 p-3 dark:border-amber-800 dark:bg-amber-950/30">
 								<AlertTriangleIcon className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
 								<div className="text-sm text-amber-800 dark:text-amber-200">

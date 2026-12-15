@@ -1,6 +1,7 @@
 {
 	"exports": {
 		".": "./index.ts",
+		"./mfa-enforcement": "./mfa-enforcement.ts",
 		"./project-settings": "./project-settings.ts"
 	},
 	"main": "./index.ts",
@@ -10,6 +11,7 @@
 	},
 	"files": [
 		"index.ts",
+		"mfa-enforcement.ts",
 		"project-settings.ts",
 		"types.ts"
 	],

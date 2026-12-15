@@ -6,6 +6,7 @@ import {
 	logAgentUsageFromRunnableConfig,
 } from "@repo/agent-core";
 import { db } from "@repo/database/prisma/client";
+import { stripOverviewPlannedMarker } from "@repo/database/src/project-overview-prompt-marking";
 import { savePlanNode } from "./persistence.js";
 import { ANALYSIS_PROMPT, PLAN_CREATION_PROMPT } from "./prompts/system.js";
 
@@ -198,7 +199,12 @@ Focus on:
 				typeof userMessage === "string"
 					? userMessage
 					: String(userMessage),
-				state.projectContext.techStack,
+				// Fizzy #2188: the tech stack arrives with accepted To Be entries
+				// marked as planned for the prompt; the marker would skew the
+				// similarity search, so retrieval uses the raw names.
+				state.projectContext.techStack
+					? stripOverviewPlannedMarker(state.projectContext.techStack)
+					: state.projectContext.techStack,
 			]
 				.filter(Boolean)
 				.join(" ")

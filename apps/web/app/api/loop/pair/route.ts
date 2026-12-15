@@ -28,6 +28,10 @@ import {
 	normalizeLoopPairingCode,
 	trustedServerOrigin,
 } from "@repo/api/modules/coding-runs/lib/loop-connect";
+import {
+	deviceProof,
+	inspectDevice,
+} from "@repo/api/modules/coding-runs/lib/loop-device";
 import { requireOrgMembership } from "@repo/api/modules/organizations/lib/membership";
 import { assertProjectPermission } from "@repo/api/orpc/middleware/require-permission";
 import { consumeLoopPairing, db, LOOP_RELAY_ORIGIN } from "@repo/database";
@@ -43,7 +47,9 @@ const MAX_BODY_BYTES = 16 * 1024;
 // laptop) sends `relay: true` and its own status instead, and collects
 // Fabric's requests over the relay.
 const bodySchema = z.object({
-	code: z.string().min(1).max(20),
+	code: z.string().min(1).max(20).optional(),
+	device: deviceProof.optional(),
+	repo: z.string().min(3).max(201).optional(),
 	server: z.union([
 		z
 			.object({
@@ -113,9 +119,38 @@ export async function POST(request: Request) {
 	if (!isFabricLoopProviderEnabled()) {
 		return refuse(404, "Fabric Loop runs are not enabled here.");
 	}
-	const { limit, windowMs } = RATE_LIMIT_PRESETS.auth;
+	if (Number(request.headers.get("content-length") ?? 0) > MAX_BODY_BYTES) {
+		return refuse(413, "The request is too large.");
+	}
+	let text: string | null;
+	try {
+		text = await readBody(request, MAX_BODY_BYTES);
+	} catch {
+		return refuse(400, "The request could not be read.");
+	}
+	if (text === null) {
+		return refuse(413, "The request is too large.");
+	}
+	let data: unknown;
+	try {
+		data = JSON.parse(text);
+	} catch {
+		return refuse(400, "The request could not be read.");
+	}
+	const check = z.object({ probe: deviceProof }).strict().safeParse(data);
+	const parsed = bodySchema.safeParse(data);
+	// Only strict high-entropy device exchanges share this bucket. Never
+	// move a legacy one-use code out of its smaller auth allowance.
+	const guided =
+		check.success ||
+		(parsed.success &&
+			parsed.data.device &&
+			parsed.data.code === undefined);
+	const { limit, windowMs } = guided
+		? { limit: 30, windowMs: 60000 }
+		: RATE_LIMIT_PRESETS.auth;
 	let rateLimit = await checkRateLimit(
-		rateLimitKey(request),
+		guided ? `device-${rateLimitKey(request)}` : rateLimitKey(request),
 		limit,
 		windowMs,
 	);
@@ -135,21 +170,20 @@ export async function POST(request: Request) {
 			},
 		);
 	}
-	if (Number(request.headers.get("content-length") ?? 0) > MAX_BODY_BYTES) {
-		return refuse(413, "The request is too large.");
-	}
-	let text: string | null;
-	try {
-		text = await readBody(request, MAX_BODY_BYTES);
-	} catch {
-		return refuse(400, "The request could not be read.");
-	}
-	if (text === null) {
-		return refuse(413, "The request is too large.");
-	}
+
 	let body: z.infer<typeof bodySchema>;
 	try {
-		const parsed = bodySchema.safeParse(JSON.parse(text));
+		if (check.success) {
+			const answer = await inspectDevice(check.data.probe);
+			if (!answer) {
+				return refuse(404, NOT_VALID);
+			}
+			return NextResponse.json(
+				answer.pending ? { pending: true } : { grant: answer.grant },
+				{ headers: { "Cache-Control": "no-store" } },
+			);
+		}
+
 		if (!parsed.success) {
 			return refuse(
 				400,
@@ -161,10 +195,19 @@ export async function POST(request: Request) {
 		return refuse(400, "Send the code and the server's address and token.");
 	}
 
-	const code = normalizeLoopPairingCode(body.code);
-	const pairing = code
-		? await consumeLoopPairing(loopPairingCodeHash(code))
+	if (body.device && (body.code || !body.repo || !("relay" in body.server))) {
+		return refuse(400, NOT_VALID);
+	}
+	const device = body.device
+		? await inspectDevice(body.device, body.repo, body.server.token)
 		: null;
+	const code = body.code && normalizeLoopPairingCode(body.code);
+	const pairing =
+		device && !device.pending && device.claim
+			? device.pairing
+			: code
+				? await consumeLoopPairing(loopPairingCodeHash(code))
+				: null;
 	if (!pairing) {
 		return refuse(404, NOT_VALID);
 	}
@@ -235,6 +278,9 @@ export async function POST(request: Request) {
 				: { origin: trustedServerOrigin(body.server.url) }),
 			token: body.server.token,
 			pairingId: pairing.id,
+			...(device && !device.pending && device.claim
+				? { deviceClaim: device.claim }
+				: {}),
 		});
 		return NextResponse.json(
 			{

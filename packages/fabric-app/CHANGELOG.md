@@ -1,5 +1,39 @@
 # fabric-app
 
+## 1.19.1
+
+### Patch Changes
+
+- 1ea186c: Show recent work, review links and decisions on project Overview. Keep requirements visible when Portal AI is unavailable and allow authorized manual edits to text when no provider is configured.
+- 1ea186c: Cloud drive folder dialogs, the Dropbox connection page and the Dropbox setup guide now use clearer wording for how imported files stay in sync and who can see them.
+- 1ea186c: Open a completed Fabric run from the pull request number beside its Roadmap title, even after the recent activity badge expires. Roadmap and Settings now keep project details on Overview to leave more room for work.
+- 1ea186c: Connecting a repository now fills in missing owner and repository details when the project already has the same URL. This lets coding runs start on projects created through the API without replacing an existing primary repository.
+- 1ea186c: Review a run in one reading column. Open the checks, guide, diff or timeline from the same work item. Press / inside the workbench to search run actions. The project sidebar returns to its previous width when you leave.
+- 1ea186c: Story sync, prototype styling, project context extraction and code indexing now handle unusually long or malformed text without slow regex searches.
+- 1ea186c: Review planned acceptance commands and see which checks passed on the pull request commit. Fabric now distinguishes executable results from reviewer judgement and reuses the original task when a submission is retried.
+- 1ea186c: Show which Loop checks ran and which criteria a reviewer judged. Flag evidence for an older commit, show the next CI check while it is scheduled, and recover the estimate after an interrupted runner resumes. Clarify how to connect multiple clients to a shared runner.
+- 1ea186c: Inspect a Fabric Loop pull request by file and line in the story review workspace. Open a current finding in the diff or confirm a linked follow-up task for a shared run.
+- 1ea186c: Shared Fabric Agents runners can receive work from multiple trackers. Fabric now ignores notifications from other systems and checks the story ID when a runner supplies it.
+- 1ea186c: Review changes to the story, open tasks, acceptance criteria and selected project references after a Fabric Loop run starts. Rechecking leaves the submitted task untouched.
+- 1ea186c: Open a story workbench from a Fabric Loop session to switch between runs, inspect plans and attempts, and compare review evidence with the reported commit.
+- 1ea186c: Connect a Fabric Agents machine with an explicit repository approval, choose a machine for each project, and open run activity and review evidence from the roadmap. The portal now separates project setup from run readiness and checks for an existing submission when the connection drops.
+- 1ea186c: Link a meeting suggestion to a feature or bug while reviewing it in Decisions. Accepted decisions can be selected in the Fabric Loop preview. The preview shows the receiving server and asks you to revisit selections when the project context changes.
+- 1ea186c: Project Overview recommendations that cite a source the reviewer cannot open can no longer be accepted or used to remove an item, even through a direct API request; the reviewer can still reject them or keep a flagged item as it is.
+- 1ea186c: When Project Overview refresh is enabled, AI features that read a project's goals, tech stack, features and project types now see items accepted as future direction marked as planned, so generated documents and coding agents no longer treat them as current.
+- 1ea186c: The Overview review now warns that accepting a Tech Stack As Is recommendation stores it as To Be, and offers Confirm as current, when the code it cites is no longer in the project; project settings search also finds the Overview refresh mode setting.
+- 1ea186c: Project Overview refreshes now show the model the additions already waiting for review and those a reviewer rejected, and ask it not to propose them again; move As Is items the project's sources describe as planned to To Be, or flag them when the run may not propose To Be, and flag As Is items the sources describe as never true; store applied new text on an As Is item as To Be unless a source still supports it or the reviewer confirms it; and keep "Last refreshed" up to date while the page is open.
+- 1ea186c: Overview refresh no longer reads a copied planned-item label in a project's sources as evidence, so an accepted future direction is not mistaken for something the project already does.
+- 1ea186c: Find outstanding plans and pull requests across projects in Needs you, inspect the exact run, request a new plan with feedback, and check the selected machine from project settings.
+- 1ea186c: Open Ask Fabric from navigation, expand setup and filters when needed, and review roadmap items on narrow screens without scrolling across columns. Project settings now keep search alongside the section list.
+- 1ea186c: Remember your chosen project machine across browsers. Clearing it removes the old browser preference from consideration. Losing access prompts you to choose again.
+- 1ea186c: Dependencies glob, minimatch and protobufjs are updated to releases that fix published security advisories.
+- 1ea186c: Administrator actions such as impersonation and role changes gain a two-factor step-up prompt when enforcement is enabled; the safety check first runs in measurement mode with no visible change.
+- 1ea186c: Sealed audit-log windows can now be streamed to Log Analytics by a scheduled exporter, starting disabled until its Azure ingestion resources are provisioned.
+- 1ea186c: Login now fails with a retryable unavailable response instead of being allowed through unchecked when the brute-force lockout check itself errors.
+- 1ea186c: Organizations that require two-factor authentication now also enforce it for direct API calls, starting in a measurement mode that records would-be refusals before enforcement begins.
+- 1ea186c: Passkey sign-ins now emit the same login audit events as other sign-in methods, including recorded failures.
+- 1ea186c: Teams tools now keep message lookups within the project's linked chats and channels, and imported story text preserves literal HTML entities.
+
 ## 1.19.0
 
 ### Minor Changes

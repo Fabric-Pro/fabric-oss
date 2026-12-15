@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
 	FEATURE_FLAG_KEYS,
@@ -8,7 +9,11 @@ import {
 } from "../lib/feature-flag-registry";
 import {
 	DEFAULT_OVERVIEW_REFRESH_MODE,
+	isAsIsEvidenceKind,
+	OVERVIEW_DECISION_MAX_IDS,
+	OVERVIEW_EVIDENCE_KINDS,
 	OVERVIEW_GOAL_HORIZONS,
+	OVERVIEW_SECTIONS,
 	type OverviewClassification,
 	type OverviewFlagType,
 	overviewLabelKey,
@@ -234,5 +239,58 @@ describe("PROJECT_OVERVIEW_REFRESH flag", () => {
 			return other.envVar === definition.envVar;
 		});
 		expect(sharing).toEqual(["PROJECT_OVERVIEW_REFRESH"]);
+	});
+});
+
+describe("shared Overview rules (Fizzy #2188)", () => {
+	it("never counts a generated document as As Is evidence", () => {
+		for (const section of OVERVIEW_SECTIONS) {
+			expect(isAsIsEvidenceKind(section, "GENERATED_DOCUMENT")).toBe(
+				false,
+			);
+		}
+	});
+
+	it("counts only code as As Is evidence for the Tech Stack", () => {
+		const qualifying = OVERVIEW_EVIDENCE_KINDS.filter((kind) =>
+			isAsIsEvidenceKind("techStack", kind),
+		);
+		expect(qualifying).toEqual(["CODE_FILE", "CODE_MANIFEST"]);
+	});
+
+	it("counts every non-generated kind as As Is evidence elsewhere", () => {
+		for (const section of OVERVIEW_SECTIONS) {
+			if (section === "techStack") {
+				continue;
+			}
+			expect(
+				OVERVIEW_EVIDENCE_KINDS.filter((kind) =>
+					isAsIsEvidenceKind(section, kind),
+				),
+			).toEqual(
+				OVERVIEW_EVIDENCE_KINDS.filter(
+					(kind) => kind !== "GENERATED_DOCUMENT",
+				),
+			);
+		}
+	});
+
+	it("caps a decide call at 50 ids", () => {
+		expect(OVERVIEW_DECISION_MAX_IDS).toBe(50);
+	});
+
+	it("stays free of runtime imports so the browser can load it", () => {
+		const source = readFileSync(
+			new URL("../lib/project-overview.ts", import.meta.url),
+			"utf8",
+		);
+		// A runtime import or re-export, single- or multi-line; `import type`
+		// and `export type` are erased at build time and stay allowed.
+		expect(source).not.toMatch(
+			/^(import|export)(?!\s+type\b)[^;]*?\bfrom\s+["']/m,
+		);
+		expect(source).not.toMatch(/^import\s+["']/m);
+		expect(source).not.toMatch(/\bimport\(/);
+		expect(source).not.toMatch(/\brequire\(/);
 	});
 });

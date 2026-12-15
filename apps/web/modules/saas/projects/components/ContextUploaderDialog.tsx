@@ -828,7 +828,7 @@ export function ContextUploaderDialog({
 							<p className="mb-6 max-w-sm text-center text-muted-foreground text-sm">
 								Connect folders from your OneDrive or
 								SharePoint. Their files are imported as project
-								context and kept in step with each folder.
+								context and kept in sync with each folder.
 							</p>
 							<Button
 								ref={cloudDriveTrigger}
@@ -862,7 +862,7 @@ export function ContextUploaderDialog({
 								<p className="mb-6 max-w-sm text-center text-muted-foreground text-sm">
 									Connect folders from My Drive or a shared
 									drive. Their files are imported as project
-									context and kept in step with each folder.
+									context and kept in sync with each folder.
 									This is separate from picking single Google
 									Docs.
 								</p>
@@ -899,7 +899,7 @@ export function ContextUploaderDialog({
 							<p className="mb-6 max-w-sm text-center text-muted-foreground text-sm">
 								Connect folders from your Dropbox or your team's
 								space. Their files are imported as project
-								context and kept in step with each folder.
+								context and kept in sync with each folder.
 								Dropbox Paper docs are skipped.
 							</p>
 							<Button

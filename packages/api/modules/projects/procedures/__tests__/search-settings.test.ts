@@ -596,6 +596,57 @@ describe("project settings search", () => {
 		);
 	});
 
+	it("finds the Overview refresh mode under AI assistant only while the refresh is on for the project's organization (Fizzy #2188)", async () => {
+		const aiAssistant = (
+			sections: Array<{
+				id: string;
+				description: string;
+				keywords: string;
+			}>,
+		) => sections.find(({ id }) => id === "ai-assistant");
+		const promptedSections = () =>
+			JSON.parse(
+				mocks.generateText.mock.calls.at(-1)?.[0].prompt.split("\n")[1],
+			);
+		mocks.generateText.mockImplementation(async () => ({
+			output: { sectionIds: ["ai-assistant"] },
+		}));
+
+		const listedOff = await call(listSearchableSettingsProcedure, input, {
+			context,
+		});
+		await search("Overview refresh mode");
+		for (const section of [
+			aiAssistant(listedOff.sections),
+			aiAssistant(promptedSections()),
+		]) {
+			expect(section?.keywords).not.toContain("Overview refresh mode");
+			expect(section?.description).not.toContain("Overview refresh mode");
+		}
+
+		mocks.featureEnabled.mockImplementation(
+			async (flag: string) => flag === "PROJECT_OVERVIEW_REFRESH",
+		);
+		const listedOn = await call(listSearchableSettingsProcedure, input, {
+			context,
+		});
+		await expect(search("Overview refresh mode")).resolves.toEqual({
+			results: [{ id: "ai-assistant", label: "AI assistant" }],
+		});
+		for (const section of [
+			aiAssistant(listedOn.sections),
+			aiAssistant(promptedSections()),
+		]) {
+			expect(section?.keywords).toContain("Overview refresh mode");
+			expect(section?.keywords).toContain("Determine from Context");
+			expect(section?.description).toContain("Overview refresh mode");
+		}
+		expect(mocks.featureEnabled).toHaveBeenCalledWith(
+			"PROJECT_OVERVIEW_REFRESH",
+			"org_example",
+		);
+	});
+
 	it("checks current access at selection without invoking AI", async () => {
 		const destination = { ...input, sectionId: "development" };
 		await expect(

@@ -31,6 +31,10 @@ import {
 	SpikeRunStateError,
 } from "../prisma/queries/coding-runs";
 import { StageTransitionBlockedError } from "../src/delivery/transition-story";
+import {
+	OVERVIEW_PLANNED_MARKER,
+	withOverviewPlannedMarker,
+} from "../src/project-overview-prompt-marking";
 
 const client = mocks.client as any;
 
@@ -175,6 +179,23 @@ describe("applySpikeFindings", () => {
 			version: 4,
 			stageTransition: { outcome: "applied", toStage: "ACTIVE_ANALYSIS" },
 		});
+	});
+
+	it("saves findings without the planned marker the spike prompt carried (Fizzy #2188)", async () => {
+		client.codingRun.findFirst.mockResolvedValue({
+			...demoReadyRun,
+			findings: `## Answer\nYes, on ${withOverviewPlannedMarker("Kubernetes")}.`,
+		});
+
+		await applySpikeFindings(params);
+
+		const description =
+			client.userStory.update.mock.calls[0][0].data.description;
+		expect(description).toContain("Yes, on Kubernetes.");
+		expect(description).not.toContain(OVERVIEW_PLANNED_MARKER);
+		expect(
+			client.featureVersion.create.mock.calls[0][0].data.description,
+		).not.toContain(OVERVIEW_PLANNED_MARKER);
 	});
 
 	it("honours nextTrack as a HUMAN track change", async () => {

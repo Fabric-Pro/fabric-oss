@@ -65,7 +65,7 @@ import {
 	XIcon,
 } from "lucide-react";
 import dynamic from "next/dynamic";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
 import {
 	startTransition,
@@ -535,6 +535,9 @@ export function ProjectDetails(props: Props) {
 function ProjectDetailsTabs({ projectId, organizationSlug }: Props) {
 	const _t = useTranslations();
 	const router = useRouter();
+	const search = useSearchParams();
+	const loopStory = search.get("loopStory");
+	const requestedTab = search.get("tab");
 	const { user } = useSession();
 	const { organizationId, basePath } = useOrganizationContext();
 	const queryClient = useQueryClient();
@@ -682,6 +685,16 @@ function ProjectDetailsTabs({ projectId, organizationSlug }: Props) {
 	// Unrecognized values (`?tab=bogus`) are neither applied nor stripped — see
 	// the hook's doc comment. The sessionStorage persistence effect below then
 	// records the resolved tab as usual.
+	// A copied address may already have lost the one-shot tab parameter.
+	// Resolve each run link once so unrelated query writes cannot steal focus.
+	const lastRunLink = useRef<string | null>(null);
+	useEffect(() => {
+		if (loopStory && loopStory !== lastRunLink.current && !requestedTab) {
+			initialTabSourceRef.current = "stored";
+			setActiveTab("stories");
+		}
+		lastRunLink.current = loopStory;
+	}, [loopStory, requestedTab]);
 	const tabDeepLink = useProjectTabDeepLink(isTabId);
 	const warmupFor = useProjectTabWarmup(projectId, [
 		rawActiveTab,
@@ -1193,10 +1206,21 @@ function ProjectDetailsTabs({ projectId, organizationSlug }: Props) {
 		);
 	}
 
-	const shouldHideChrome = isFocusMode && activeTab === "atlas";
+	const compactHeader =
+		activeTab === "overview" ||
+		activeTab === "stories" ||
+		activeTab === "settings";
+	const inspectingRun = activeTab === "stories" && !!loopStory;
+	const shouldHideChrome =
+		inspectingRun || (isFocusMode && activeTab === "atlas");
 
 	return (
-		<div className={cn("flex-1 min-w-0 space-y-6")}>
+		<div
+			className={cn(
+				"flex-1 min-w-0",
+				compactHeader ? "space-y-2" : "space-y-6",
+			)}
+		>
 			{/* Per-project role confirmation (Fizzy #2264, AC6-AC10). Mounted
 			  BELOW the `!project` and `project.deletedAt` guards above, so it
 			  can never fire on a not-found or soft-deleted view — the same
@@ -1207,41 +1231,31 @@ function ProjectDetailsTabs({ projectId, organizationSlug }: Props) {
 				projectId={projectId}
 				organizationId={organizationId ?? null}
 			/>
+			{inspectingRun && <ProjectReadinessPanel hidden compact />}
 			{!shouldHideChrome && (
 				<>
-					{/* Breadcrumb. Off Overview, surface the section as a
-					  trailing crumb and turn the project name into a link back to the
-					  project — mirrors the feature editor's "… › {project} › Roadmap"
-					  trail so the location reads clearly.
-
-					  Driven by the tab's own `label` rather than a per-tab
-					  branch. It was a branch on `test-cases` alone, so every
-					  other section — Publishing Suite included — showed
-					  "Projects / {project}" and named nothing. Publishing Suite
-					  even has its own route that DOES carry the full trail, so
-					  the crumb appeared or vanished depending on how you
-					  arrived, which is worse than never having it. The active
-					  tab is client state, not the URL, so this is the only
-					  place that knows where the reader is. */}
-					<PageBreadcrumbs
-						items={[
-							{
-								label: "Projects",
-								href: basePath
-									? `${basePath}/projects`
-									: "/app/projects",
-							},
-							...(activeTabLabel
-								? [
-										{
-											label: project.name,
-											href: `${basePath || "/app"}/projects/${project.id}`,
-										},
-										{ label: activeTabLabel },
-									]
-								: [{ label: project.name }]),
-						]}
-					/>
+					{/* Roadmap and Settings use an editable project trail in the header. */}
+					{!compactHeader && (
+						<PageBreadcrumbs
+							items={[
+								{
+									label: "Projects",
+									href: basePath
+										? `${basePath}/projects`
+										: "/app/projects",
+								},
+								...(activeTabLabel
+									? [
+											{
+												label: project.name,
+												href: `${basePath || "/app"}/projects/${project.id}`,
+											},
+											{ label: activeTabLabel },
+										]
+									: [{ label: project.name }]),
+							]}
+						/>
+					)}
 
 					{/* The provider has to enclose every presence consumer on
 					    the page. Today that is just the avatar stack inside
@@ -1249,6 +1263,7 @@ function ProjectDetailsTabs({ projectId, organizationSlug }: Props) {
 					    inside here too rather than calling the hook again. */}
 					<ProjectPresenceProvider value={presence}>
 						<ProjectHeader
+							compact={compactHeader}
 							project={project}
 							currentUserId={user?.id}
 							organizationId={organizationId}
@@ -1264,7 +1279,7 @@ function ProjectDetailsTabs({ projectId, organizationSlug }: Props) {
 					    — rather than in the route-group layout, which can only
 					    render above the breadcrumb. Mounting it here also tells the
 					    layout's fallback to stand down. */}
-					<ProjectReadinessPanel />
+					<ProjectReadinessPanel compact={compactHeader} />
 				</>
 			)}
 
@@ -1365,7 +1380,7 @@ function ProjectDetailsTabs({ projectId, organizationSlug }: Props) {
 											aria-haspopup="menu"
 											aria-expanded={moreOpen}
 											className={cn(
-												"-mb-px relative flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 pt-2 pb-2.5 text-sm transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+												"-mb-px relative flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-2 pt-2 pb-2 text-[0.8125rem] transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
 												activeOverflowTab
 													? "border-foreground font-medium text-foreground"
 													: "border-transparent text-muted-foreground hover:text-foreground",
@@ -1498,7 +1513,7 @@ function ProjectDetailsTabs({ projectId, organizationSlug }: Props) {
 								onClick={() => setCustomizeOpen(true)}
 								aria-label="Customize tabs"
 								title="Customize tabs"
-								className="mb-1.5 flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground/70 transition-colors hover:bg-accent hover:text-foreground"
+								className="mb-1 flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground/70 transition-colors hover:bg-accent hover:text-foreground"
 							>
 								<Settings2Icon
 									aria-hidden="true"
@@ -1535,7 +1550,15 @@ function ProjectDetailsTabs({ projectId, organizationSlug }: Props) {
 				/>
 
 				{/* Tab Content with fade animation */}
-				<div className={shouldHideChrome ? undefined : "mt-6"}>
+				<div
+					className={
+						shouldHideChrome
+							? undefined
+							: compactHeader
+								? "mt-3"
+								: "mt-6"
+					}
+				>
 					<div
 						key={activeTab}
 						className="animate-stagger"
@@ -1543,6 +1566,7 @@ function ProjectDetailsTabs({ projectId, organizationSlug }: Props) {
 					>
 						{activeTab === "overview" && (
 							<ProjectOverview
+								visibleTabs={visibleTabs.map((tab) => tab.id)}
 								project={project}
 								projectId={projectId}
 								organizationId={organizationId}

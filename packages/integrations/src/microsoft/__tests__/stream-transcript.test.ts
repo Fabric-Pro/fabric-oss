@@ -320,7 +320,7 @@ describe("listRecordingTranscripts", () => {
 		expect(result.diagnostic).toMatch(/could not resolve/i);
 	});
 
-	it("addresses the channel folder without percent-encoding the thread id", async () => {
+	it("addresses the channel folder with the thread id encoded once", async () => {
 		const graphFetch = scriptGraph();
 		await listRecordingTranscripts({
 			...baseParams,
@@ -332,10 +332,10 @@ describe("listRecordingTranscripts", () => {
 			.map((call) => call[0] as string)
 			.find((url) => url.includes("/filesFolder"));
 
-		// `get_shared_files` interpolates the channel id raw, and that is the
-		// call shape proven in production.
-		expect(folderCall).toContain(`/channels/${THREAD_ID}/filesFolder`);
-		expect(folderCall).not.toContain("%40thread");
+		expect(folderCall).toContain(
+			`/channels/${encodeURIComponent(THREAD_ID)}/filesFolder`,
+		);
+		expect(folderCall).not.toContain("%2540thread");
 	});
 
 	it("blames the missing Recordings folder, not the account's team membership", async () => {

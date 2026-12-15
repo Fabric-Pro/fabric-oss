@@ -945,7 +945,7 @@ function DocumentFolderSection({
 				<p className="text-muted-foreground text-sm">
 					Supported files in these OneDrive, SharePoint, Google Drive
 					and Dropbox folders are imported as project context and kept
-					in step with the folder.
+					in sync with the folder.
 				</p>
 			</div>
 			<output aria-live="polite" className="sr-only">

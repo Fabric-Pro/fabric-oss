@@ -43,6 +43,7 @@ export async function completeCapturedDecision(
 		projectId: string;
 		user: { id: string; name?: string | null; email?: string | null };
 		organizationId: string | undefined;
+		manualOwner?: boolean;
 	},
 ): Promise<ArchitectureDecisionDetail> {
 	const { projectId, user, organizationId } = input;
@@ -99,6 +100,7 @@ export async function completeCapturedDecision(
 		decision,
 		user.id,
 		organizationId,
+		input.manualOwner,
 	);
 	return tagged ?? decision;
 }
@@ -113,6 +115,7 @@ async function applyCapturedDecisionTagging(
 	decision: ArchitectureDecisionDetail,
 	actorUserId: string,
 	organizationId: string | undefined,
+	manualOwner = false,
 ) {
 	try {
 		const { existingTypes, ownerCandidates } =
@@ -125,7 +128,7 @@ async function applyCapturedDecisionTagging(
 			contextProblem: decision.contextProblem,
 			participantsText: null,
 			existingTypes,
-			ownerCandidates,
+			ownerCandidates: manualOwner ? [] : ownerCandidates,
 			tenantFilter: { userId: actorUserId, organizationId },
 		});
 		if (!suggestion) {
@@ -143,6 +146,7 @@ async function applyCapturedDecisionTagging(
 		// runs. Re-check right before the write so a departed member is never
 		// made owner (and never notified about a project they cannot open).
 		const ownerStillActive =
+			!manualOwner &&
 			suggestion.ownerUserId !== null &&
 			(await isActiveProjectMember(projectId, suggestion.ownerUserId));
 

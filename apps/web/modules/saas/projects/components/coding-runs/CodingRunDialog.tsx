@@ -3,6 +3,7 @@
 import { orpcClient } from "@shared/lib/orpc-client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge } from "@ui/components/badge";
+import { Button } from "@ui/components/button";
 import {
 	Dialog,
 	DialogContent,
@@ -10,8 +11,9 @@ import {
 	DialogHeader,
 	DialogTitle,
 } from "@ui/components/dialog";
-import { CodeIcon, SparklesIcon } from "lucide-react";
+import { CodeIcon, PanelsTopLeftIcon, SparklesIcon } from "lucide-react";
 import { toast } from "sonner";
+import { asProviderMetadata } from "../../lib/implementation-session-runtime";
 import { CodingRunTimeline } from "./CodingRunTimeline";
 
 interface CodingRunDialogProps {
@@ -20,6 +22,7 @@ interface CodingRunDialogProps {
 	codingRunId: string;
 	organizationId?: string | null;
 	featureTitle?: string | null;
+	onExpand?: (storyId: string, runId: string) => void;
 }
 
 export function CodingRunDialog({
@@ -27,12 +30,14 @@ export function CodingRunDialog({
 	onOpenChange,
 	codingRunId,
 	organizationId,
+	onExpand,
 	featureTitle,
 }: CodingRunDialogProps) {
 	const queryClient = useQueryClient();
 	// The timeline's query: the same key and fetch, so this reads its cache.
-	const { data: run } = useQuery({
+	const { data: run, isError } = useQuery({
 		queryKey: ["codingRun", codingRunId],
+		enabled: open && !!codingRunId,
 		queryFn: () =>
 			orpcClient.codingRuns.get({
 				id: codingRunId,
@@ -81,6 +86,23 @@ export function CodingRunDialog({
 										? "Fabric Loop"
 										: "Fabric Agents Session"}
 								</Badge>
+								{isLoopRun &&
+									!isError &&
+									onExpand &&
+									run.storyId &&
+									asProviderMetadata(run.providerMetadata)
+										?.privateSession !== true && (
+										<Button
+											variant="outline"
+											size="sm"
+											onClick={() =>
+												onExpand(run.storyId, run.id)
+											}
+										>
+											<PanelsTopLeftIcon aria-hidden />
+											Open workbench
+										</Button>
+									)}
 							</div>
 							<DialogTitle className="text-xl leading-tight sm:text-2xl">
 								Implementation session

@@ -645,13 +645,9 @@ export const connectRepoIntegrationProcedure = tenantProtectedProcedure
 					}
 				}
 			} else {
-				// GITLAB — gitlab.com only. `parseRepoUrl` recognises GitLab by a
-				// `gitlab.com` SUBSTRING, so a crafted URL like
-				// `https://<internal-host>/gitlab.com/a/b` would classify as GitLab
-				// while its real host is attacker-controlled. Pin the API host to
-				// gitlab.com and REJECT any other host, so neither this validation
-				// fetch nor the later branch/pipeline fetches (which read the stored
-				// repositoryUrl) can be pointed at an internal host (SSRF).
+				// parseRepoUrl matches gitlab.com exactly. Recheck the host
+				// before sending credentials and storing the URL used for
+				// subsequent branch and pipeline requests.
 				let hostname: string;
 				try {
 					hostname = new URL(parsed.url).hostname.toLowerCase();

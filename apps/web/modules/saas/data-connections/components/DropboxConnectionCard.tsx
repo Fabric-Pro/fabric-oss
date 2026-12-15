@@ -360,7 +360,7 @@ export function DropboxHowToCard({
 				</ol>
 				<p className="text-sm text-muted-foreground">
 					Fabric imports the files in each folder as project context
-					and keeps them in step with the folder.
+					and keeps them in sync with the folder.
 				</p>
 				<a
 					href={DROPBOX_DOCS_HREF}

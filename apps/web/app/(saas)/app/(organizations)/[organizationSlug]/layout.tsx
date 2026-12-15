@@ -1,4 +1,5 @@
 import { config } from "@repo/config";
+import { shouldEnforceOrgTwoFactor } from "@repo/config/mfa-enforcement";
 import {
 	getAllFlagsForOrganization,
 	getOrganizationRequireTwoFactor,
@@ -11,7 +12,6 @@ import {
 } from "@saas/auth/lib/server";
 import { OrganizationThemeProvider } from "@saas/organizations/components/OrganizationThemeProvider";
 import { activeOrganizationQueryKey } from "@saas/organizations/lib/api";
-import { shouldEnforceOrgTwoFactor } from "@saas/organizations/lib/mfa-enforcement";
 import { OrganizationGuestProvider } from "@saas/organizations/lib/organization-guest-context";
 import { getSettingsSearchDestinations } from "@saas/settings/lib/workspace-settings-menu";
 import { AppWrapper } from "@saas/shared/components/AppWrapper";

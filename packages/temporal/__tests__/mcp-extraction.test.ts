@@ -299,10 +299,10 @@ describe("MCP Content Extraction Parsers", () => {
 
 			// Clean up entities
 			md = md.replace(/&nbsp;/g, " ");
-			md = md.replace(/&amp;/g, "&");
 			md = md.replace(/&lt;/g, "<");
 			md = md.replace(/&gt;/g, ">");
 			md = md.replace(/&quot;/g, '"');
+			md = md.replace(/&amp;/g, "&");
 
 			// Clean up whitespace
 			md = md.replace(/\n{3,}/g, "\n\n");
@@ -310,6 +310,12 @@ describe("MCP Content Extraction Parsers", () => {
 
 			return md;
 		}
+
+		it("preserves literal entity names", () => {
+			expect(
+				convertConfluenceXhtmlToMarkdown("&amp;quot; &amp;lt;"),
+			).toBe("&quot; &lt;");
+		});
 
 		it("should convert headings", () => {
 			const xhtml = "<h1>Title</h1><h2>Section</h2><h3>Subsection</h3>";

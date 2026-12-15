@@ -170,7 +170,7 @@ describe("reports.templates.preview", () => {
 			"example-project",
 			"example-member",
 			"REPORT_READ",
-			undefined,
+			{ user: ctx.user, session: ctx.session },
 			{ admitUnreachableOrganizationMember: true },
 		);
 		expect(mocks.getLatestProjectTemplateRun).toHaveBeenCalledWith({
@@ -294,7 +294,7 @@ describe("reports.templates.sample", () => {
 			"example-project",
 			"example-member",
 			"REPORT_READ",
-			undefined,
+			{ user: ctx.user, session: ctx.session },
 			{ admitUnreachableOrganizationMember: true },
 		);
 		expect(mocks.enforceAiRateLimit).not.toHaveBeenCalled();

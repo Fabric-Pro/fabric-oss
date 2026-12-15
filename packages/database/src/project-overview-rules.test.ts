@@ -566,6 +566,48 @@ describe("Fizzy #2188 overview refresh rules: section validation", () => {
 		expect(alreadyToBe.recommendations).toHaveLength(1);
 	});
 
+	// The refresh prompt tells a run that may not propose To Be to flag a
+	// planned As Is item instead of moving it (Fizzy #2188); this is the rule
+	// that drops the move if the model sends one anyway.
+	it("drops an update moving an As Is item to To Be in Determine only, and keeps it in Do Both", () => {
+		const moveToBe = verdict("i1", {
+			action: "UPDATE",
+			labels: ["Ship the mobile app"],
+			classification: "TO_BE",
+			horizon: "SHORT_TERM",
+			evidence: [ref("CONTEXT_SOURCE", "c1")],
+		});
+		const items = [
+			item("i1", "Ship the mobile app", {
+				section: "goals",
+				classification: "AS_IS",
+			}),
+		];
+
+		const determineOnly = validate("goals", {
+			plan: plan({ recommendToBe: false }),
+			items,
+			verdicts: [moveToBe],
+		});
+		expect(determineOnly.recommendations).toEqual([]);
+		expect(determineOnly.verdicts).toEqual([]);
+		expect(determineOnly.dropped.NOT_ALLOWED_IN_MODE).toBe(1);
+
+		const doBoth = validate("goals", {
+			plan: plan({ recommendToBe: true }),
+			items,
+			verdicts: [moveToBe],
+		});
+		expect(doBoth.recommendations).toHaveLength(1);
+		expect(doBoth.recommendations[0]).toMatchObject({
+			kind: "UPDATE_ITEM",
+			proposedValue: {
+				kind: "UPDATE_ITEM",
+				items: [expect.objectContaining({ classification: "TO_BE" })],
+			},
+		});
+	});
+
 	it("drops a flag with no evidence when absence may not be read, and its verdict with it", () => {
 		const result = validate("techStack", {
 			plan: plan({ absenceFlagsAllowed: false }),

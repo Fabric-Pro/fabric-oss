@@ -196,9 +196,11 @@ export function withPrototypeTokens(
 	tokens: PrototypeTokens,
 ): string {
 	const style = `${TOKENS_STYLE_OPEN}${prototypeTokensCss(tokens)}${STYLE_CLOSE}`;
-	const head = /<head(?:\s[^>]*)?>/i.exec(html);
-	if (head) {
-		const at = head.index + head[0].length;
+	// The first eligible opener owns the next ">", even in malformed HTML.
+	const head = /<head(?=[\s>])/i.exec(html);
+	const close = head ? html.indexOf(">", head.index + head[0].length) : -1;
+	if (close !== -1) {
+		const at = close + 1;
 		return `${html.slice(0, at)}${style}${html.slice(at)}`;
 	}
 	return `${style}${html}`;

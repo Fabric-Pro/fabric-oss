@@ -23,6 +23,7 @@ import {
 	OVERVIEW_GOAL_HORIZONS,
 	type OverviewItemSection,
 } from "@repo/utils/project-overview";
+import { useNow } from "@saas/parlume/lib/use-now";
 import type { TabId } from "@saas/projects/lib/project-tabs";
 import { Button } from "@ui/components/button";
 import { cn } from "@ui/lib";
@@ -122,15 +123,29 @@ type Props = {
 
 type Translate = ReturnType<typeof useTranslations>;
 
-/** When the last refresh completed; nothing while the Overview loads. */
+/** How often "Last refreshed {time}" is measured again while shown. */
+const LAST_REFRESHED_TICK_MS = 60_000;
+
+/**
+ * When the last refresh completed, measured against `now`; nothing while the
+ * Overview loads.
+ */
 function lastRefreshedText(
 	t: Translate,
 	format: ReturnType<typeof useFormatter>,
 	view: OverviewView | undefined,
+	now: number,
 ): string | null {
 	const completedAt = view?.lastCompletedRun?.completedAt;
 	if (completedAt) {
-		return t("lastRefreshed", { time: format.relativeTime(completedAt) });
+		// The clock ticks once a minute, so a refresh that completed since the
+		// last tick is newer than `now`: read it as just now, not "in 30 s".
+		return t("lastRefreshed", {
+			time: format.relativeTime(
+				completedAt,
+				Math.max(now, completedAt.getTime()),
+			),
+		});
 	}
 	return view ? t("neverRefreshed") : null;
 }
@@ -265,6 +280,11 @@ export function OverviewShapeSection({
 	const format = useFormatter();
 	const overviewQuery = useProjectOverview(projectId);
 	const view = overviewQuery.data;
+	// Ticks only while there is a completed refresh to measure from.
+	const now = useNow(
+		LAST_REFRESHED_TICK_MS,
+		Boolean(view?.lastCompletedRun?.completedAt),
+	);
 	const invalidate = useInvalidateOverview(projectId);
 	const refresh = useOverviewRefreshRun({
 		projectId,
@@ -505,7 +525,7 @@ export function OverviewShapeSection({
 						</span>
 					) : null}
 					<span className="text-xs text-muted-foreground">
-						{lastRefreshedText(t, format, view)}
+						{lastRefreshedText(t, format, view, now)}
 					</span>
 				</button>
 				<div className="flex flex-wrap items-center gap-2">

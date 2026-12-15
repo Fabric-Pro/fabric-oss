@@ -42,12 +42,13 @@ import {
 	getPendingCodingPrompt,
 } from "../../lib/pending-coding-prompt";
 import { asSpikeRunView } from "../../lib/spike-runs";
-import { LoopEvidenceCard } from "./LoopEvidenceCard";
 import {
 	LoopNeedsHumanNotice,
 	LoopPlanApprovalCard,
 	LoopUnreachableNotice,
 } from "./LoopPlanApprovalCard";
+import { LoopReviewWorkbench, loopPullRequestUrl } from "./LoopReviewWorkbench";
+import { LoopRunHistory } from "./LoopRunHistory";
 import { RemoteSessionConversation } from "./RemoteSessionConversation";
 import { SpikeRunCard } from "./SpikeRunCard";
 
@@ -215,8 +216,11 @@ export function CodingRunTimeline({
 		null;
 	const spikeProjectId =
 		projectId ?? (run as { projectId?: string | null }).projectId ?? null;
-	const pullRequestUrl =
-		run.pullRequestUrl ?? liveStatus?.liveStatus?.pullRequestUrl ?? null;
+	const pullRequestUrl = isLoopRun
+		? loopPullRequestUrl(run)
+		: (run.pullRequestUrl ??
+			liveStatus?.liveStatus?.pullRequestUrl ??
+			null);
 	const pullRequestNumber =
 		run.pullRequestNumber ??
 		(pullRequestUrl
@@ -417,12 +421,14 @@ export function CodingRunTimeline({
 					<LoopNeedsHumanNotice run={run} />
 				</>
 			)}
-			{isLoopRun && !privateSession && <LoopPlanApprovalCard run={run} />}
+			{isLoopRun && !privateSession && <LoopRunHistory run={run} />}
+			{isLoopRun &&
+				!privateSession &&
+				run.status === "AWAITING_APPROVAL" && (
+					<LoopPlanApprovalCard run={run} />
+				)}
 			{isLoopRun && !privateSession && (
-				<LoopEvidenceCard
-					evidence={run.loopEvidence}
-					providerMetadata={run.providerMetadata}
-				/>
+				<LoopReviewWorkbench key={run.id} run={run} />
 			)}
 
 			{isSpike && spikeRun && spikeStoryId && spikeProjectId && (
@@ -459,49 +465,51 @@ export function CodingRunTimeline({
 				</div>
 			)}
 
-			<section
-				className="rounded-lg border border-border/60 bg-background p-4"
-				aria-label="Execution progress"
-			>
-				<div className="flex items-center justify-between gap-2">
-					<p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-						Task &amp; execution progress
-					</p>
-					{activeBranch && (
-						<span className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-0.5 font-mono text-[11px] text-foreground">
-							<GitBranchIcon className="size-3 text-primary" />
-							{activeBranch}
-						</span>
-					)}
-				</div>
-				<ol className="mt-3 grid gap-2 sm:grid-cols-4">
-					{progressSteps.map((step) => (
-						<li
-							key={step.key}
-							className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-xs ${
-								step.state === "completed"
-									? "border-primary/25 bg-primary/[0.04] text-foreground"
-									: step.state === "active"
-										? "border-primary/40 bg-primary/[0.08] font-medium text-foreground"
-										: step.state === "failed"
-											? "border-destructive/30 bg-destructive/5 text-destructive"
-											: "border-border/50 bg-muted/20 text-muted-foreground"
-							}`}
-						>
-							{step.state === "completed" ? (
-								<CheckCircleIcon className="size-3.5 shrink-0 text-success" />
-							) : step.state === "active" ? (
-								<Loader2Icon className="size-3.5 shrink-0 animate-spin text-primary" />
-							) : step.state === "failed" ? (
-								<CircleXIcon className="size-3.5 shrink-0 text-destructive" />
-							) : (
-								<ClockIcon className="size-3.5 shrink-0 text-muted-foreground/60" />
-							)}
-							<span className="truncate">{step.label}</span>
-						</li>
-					))}
-				</ol>
-			</section>
+			{(!isLoopRun || privateSession) && (
+				<section
+					className="rounded-lg border border-border/60 bg-background p-4"
+					aria-label="Execution progress"
+				>
+					<div className="flex items-center justify-between gap-2">
+						<p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+							Task &amp; execution progress
+						</p>
+						{activeBranch && (
+							<span className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-0.5 font-mono text-[11px] text-foreground">
+								<GitBranchIcon className="size-3 text-primary" />
+								{activeBranch}
+							</span>
+						)}
+					</div>
+					<ol className="mt-3 grid gap-2 sm:grid-cols-4">
+						{progressSteps.map((step) => (
+							<li
+								key={step.key}
+								className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-xs ${
+									step.state === "completed"
+										? "border-primary/25 bg-primary/[0.04] text-foreground"
+										: step.state === "active"
+											? "border-primary/40 bg-primary/[0.08] font-medium text-foreground"
+											: step.state === "failed"
+												? "border-destructive/30 bg-destructive/5 text-destructive"
+												: "border-border/50 bg-muted/20 text-muted-foreground"
+								}`}
+							>
+								{step.state === "completed" ? (
+									<CheckCircleIcon className="size-3.5 shrink-0 text-success" />
+								) : step.state === "active" ? (
+									<Loader2Icon className="size-3.5 shrink-0 animate-spin text-primary" />
+								) : step.state === "failed" ? (
+									<CircleXIcon className="size-3.5 shrink-0 text-destructive" />
+								) : (
+									<ClockIcon className="size-3.5 shrink-0 text-muted-foreground/60" />
+								)}
+								<span className="truncate">{step.label}</span>
+							</li>
+						))}
+					</ol>
+				</section>
+			)}
 
 			{primaryTaskLabel && (
 				<div className="rounded-lg border border-highlight/20 bg-highlight/5 p-4">
@@ -650,7 +658,7 @@ export function CodingRunTimeline({
 					</a>
 				)}
 
-				{hasPR && pullRequestUrl && (
+				{hasPR && pullRequestUrl && (!isLoopRun || privateSession) && (
 					<a
 						href={pullRequestUrl}
 						target="_blank"
@@ -778,7 +786,7 @@ export function CodingRunTimeline({
 				</Button>
 			)}
 
-			{isCompleted && run.pullRequestUrl && (
+			{!isLoopRun && isCompleted && run.pullRequestUrl && (
 				<Button
 					variant="outline"
 					size="sm"

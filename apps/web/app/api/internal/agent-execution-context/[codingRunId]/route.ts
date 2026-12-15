@@ -13,6 +13,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import {
 	db,
 	findConfidentialTranscriptContextIds,
+	markPlannedOverviewFieldsForPrompt,
 	resolveModel,
 	withInheritedSourceGuidance,
 } from "@repo/database";
@@ -111,6 +112,21 @@ export async function GET(
 			{ status: 403 },
 		);
 	}
+
+	// The coding agent reads accepted To Be tech marked as planned
+	// (Fizzy #2188): still a string[] of the same length, scoped by the
+	// organization that owns the project row.
+	const techStack = project
+		? (
+				await markPlannedOverviewFieldsForPrompt(
+					{ techStack: project.techStack },
+					{
+						projectId: project.id,
+						organizationId: project.organizationId,
+					},
+				)
+			).techStack
+		: undefined;
 
 	// The focused task is the one linked via storyTaskId (if any)
 	const focusedTask =
@@ -323,7 +339,7 @@ export async function GET(
 					id: project.id,
 					name: project.name,
 					description: project.description,
-					techStack: project.techStack,
+					techStack,
 					repositoryUrl: project.repositoryUrl,
 					repositoryOwner: project.repositoryOwner,
 					repositoryName: project.repositoryName,

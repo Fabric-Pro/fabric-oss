@@ -2,6 +2,9 @@ import { beforeEach, expect, it, vi } from "vitest";
 
 const m = vi.hoisted(() => ({
 	consume: vi.fn(),
+	project: vi.fn(),
+	lookup: vi.fn(),
+	write: vi.fn(),
 	permission: vi.fn(),
 	user: vi.fn(),
 	member: vi.fn(),
@@ -15,6 +18,8 @@ vi.mock("@repo/database", () => ({
 	consumeLoopPairing: m.consume,
 	db: {
 		user: { findUnique: m.user },
+		project: { findUnique: m.project },
+		projectLoopPairing: { findUnique: m.lookup, updateMany: m.write },
 	},
 }));
 vi.mock("@repo/api/lib/rate-limit", () => ({
@@ -330,4 +335,87 @@ it("refuses a body that is neither a server with an address nor a relay one, and
 		).status,
 	).toBe(400);
 	expect(m.connect).not.toHaveBeenCalled();
+});
+
+it("only redeems the approved outbound device and validates access again before receipt recovery", async () => {
+	const { deviceGrant, newDeviceHash } = await import(
+		"@repo/api/modules/coding-runs/lib/loop-device"
+	);
+	m.project.mockResolvedValue({
+		name: "Pickup",
+		organizationId: "example-org",
+		organization: { name: "Sample" },
+		repositoryOwner: "example",
+		repositoryName: "repo",
+	});
+	const bound = await deviceGrant(
+		pairing.projectId,
+		pairing.userId,
+		pairing.scope,
+	);
+	if (!bound) {
+		throw new Error("Missing grant");
+	}
+	const row = {
+		...pairing,
+		codeHash: newDeviceHash(bound.digest),
+		connectionId: null,
+		consumedAt: null,
+	};
+	m.lookup.mockResolvedValue(row);
+	m.write.mockImplementation(async ({ data }) => {
+		Object.assign(row, data);
+		return { count: 1 };
+	});
+	const device = { requestId: row.id, verifier: "a".repeat(64) };
+	const body = {
+		device,
+		repo: "example/repo",
+		server: { token: TOKEN, relay: true, status: { ready: true } },
+	};
+	expect(await (await post({ probe: device })).json()).toEqual({
+		pending: true,
+	});
+	expect((await post(body)).status).toBe(404);
+	row.codeHash += ":approved";
+	expect(await (await post({ probe: device })).json()).toEqual({
+		grant: bound.grant,
+	});
+	expect((await post({ ...body, repo: "example/other" })).status).toBe(404);
+	const response = await post(body);
+	expect(response.status).toBe(201);
+	expect(m.consume).not.toHaveBeenCalled();
+	const claim = m.connect.mock.calls[0][0].deviceClaim;
+	expect(claim.codeHash).toBe(row.codeHash);
+	Object.assign(row, {
+		codeHash: claim.receipt,
+		consumedAt: new Date(),
+		connectionId: "example-loop",
+	});
+	expect((await post(body)).status).toBe(201);
+	expect(m.connect.mock.calls[1][0].deviceClaim).toMatchObject({
+		connectionId: "example-loop",
+		secret: claim.secret,
+	});
+	m.permission.mockRejectedValueOnce(new ORPCError("FORBIDDEN"));
+	expect((await post(body)).status).toBe(403);
+	expect(m.connect).toHaveBeenCalledTimes(2);
+});
+
+it("keeps guided probes out of the code bucket and preserves the deployment cap", async () => {
+	const proof = { requestId: "example-request", verifier: "b".repeat(64) };
+	m.rateLimit.mockResolvedValueOnce({
+		allowed: false,
+		statusCode: 429,
+		resetInSeconds: 5,
+	});
+	await post({ probe: proof });
+	expect(m.rateLimit.mock.calls[0]).toEqual([
+		"device-loop-pair:unknown",
+		30,
+		60000,
+	]);
+	await post({ ...good, device: proof });
+	expect(m.rateLimit.mock.calls[1]).toEqual(["loop-pair:unknown", 5, 60000]);
+	expect(m.rateLimit.mock.calls[2]?.[0]).toBe("loop-pair:deployment");
 });

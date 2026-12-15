@@ -1,3 +1,7 @@
+import {
+	OVERVIEW_PLANNED_MARKER,
+	withOverviewPlannedMarker,
+} from "@repo/database/src/project-overview-prompt-marking";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // ── Hoisted mocks ────────────────────────────────────────────────────────────
@@ -15,6 +19,7 @@ const {
 	mockScanFindingCount,
 	mockHasProjectAccess,
 	mockRankStoryIdsBySemanticActivity,
+	mockMarkPlannedOverviewFieldsForPrompt,
 } = vi.hoisted(() => ({
 	handlersByPath: new Map<string, (args: unknown) => unknown>(),
 	mockProjectFindFirst: vi.fn(),
@@ -28,6 +33,7 @@ const {
 	mockScanFindingCount: vi.fn(),
 	mockHasProjectAccess: vi.fn(),
 	mockRankStoryIdsBySemanticActivity: vi.fn(),
+	mockMarkPlannedOverviewFieldsForPrompt: vi.fn(),
 }));
 
 vi.mock("@repo/database/prisma/client", () => ({
@@ -69,6 +75,14 @@ vi.mock("@repo/database/prisma/queries/feature-maturation", () => ({
 	listDecisionLogThreads: (...a: unknown[]) =>
 		mockListDecisionLogThreads(...a),
 }));
+
+vi.mock(
+	"@repo/database/prisma/queries/projects/overview-prompt-marking",
+	() => ({
+		markPlannedOverviewFieldsForPrompt: (...a: unknown[]) =>
+			mockMarkPlannedOverviewFieldsForPrompt(...a),
+	}),
+);
 
 vi.mock("@repo/database/prisma/queries/projects/scan", () => ({
 	getLatestProjectScan: (...a: unknown[]) => mockGetLatestProjectScan(...a),
@@ -131,6 +145,10 @@ describe("getAgentProjectContext — architecture decisions risk signal", () => 
 	beforeEach(() => {
 		vi.clearAllMocks();
 		mockHasProjectAccess.mockResolvedValue(true);
+		// Planned-marking off: the loader hands its input back (Fizzy #2188).
+		mockMarkPlannedOverviewFieldsForPrompt.mockImplementation(
+			async (fields: unknown) => fields,
+		);
 		mockProjectFindFirst.mockResolvedValue({
 			id: "project_1",
 			name: "Fabric",
@@ -512,5 +530,85 @@ describe("getAgentProjectContext — architecture decisions risk signal", () => 
 			withVisibleStories({ projectId: "project_1" }),
 			expect.any(Number),
 		);
+	});
+
+	describe("goals planned-marking (Fizzy #2188)", () => {
+		const TO_BE_GOAL = "Run every service on Kubernetes";
+
+		function withGoals(goals: string) {
+			mockProjectFindFirst.mockResolvedValue({
+				id: "project_1",
+				name: "Fabric",
+				description: "desc",
+				goals,
+				status: "ACTIVE",
+				tags: [],
+				repositoryUrl: null,
+				repositoryOwner: null,
+				repositoryName: null,
+				defaultBranch: null,
+				updatedAt: new Date("2024-01-01"),
+				createdAt: new Date("2024-01-01"),
+				organizationId: "org-example-owner",
+			});
+		}
+
+		function markToBeGoal() {
+			mockMarkPlannedOverviewFieldsForPrompt.mockImplementation(
+				async (fields: { goals?: string | null }) => ({
+					...fields,
+					goals: fields.goals?.replace(
+						TO_BE_GOAL,
+						withOverviewPlannedMarker(TO_BE_GOAL),
+					),
+				}),
+			);
+		}
+
+		it("flag off: goals are returned exactly as today", async () => {
+			const result = (await callProjectHandler({
+				organizationId: "org-example-session",
+			})) as { project: { goals: string | null } };
+			expect(result.project.goals).toBe("goals");
+		});
+
+		it("flag on: a To Be goal is marked, scoped by the project row's organization", async () => {
+			withGoals(`Keep the API stable\n\n${TO_BE_GOAL}`);
+			markToBeGoal();
+			const result = (await callProjectHandler({
+				organizationId: "org-example-session",
+			})) as { project: { goals: string | null } };
+			expect(result.project.goals).toBe(
+				`Keep the API stable ${TO_BE_GOAL} ${OVERVIEW_PLANNED_MARKER}`,
+			);
+			expect(
+				mockMarkPlannedOverviewFieldsForPrompt,
+			).toHaveBeenCalledExactlyOnceWith(
+				{ goals: `Keep the API stable\n\n${TO_BE_GOAL}` },
+				{ projectId: "project_1", organizationId: "org-example-owner" },
+			);
+		});
+
+		it("flag on: long goals are marked before the 700-character cut, and the limit holds", async () => {
+			const filler = "Grow the example audience steadily. ".repeat(18);
+			const goals = `${filler.trim()}\n\n${TO_BE_GOAL}`;
+			expect(goals.length).toBeLessThan(700);
+			withGoals(goals);
+			markToBeGoal();
+
+			const result = (await callProjectHandler()) as {
+				project: { goals: string | null };
+			};
+
+			// The loader saw the whole column, original whitespace included.
+			expect(mockMarkPlannedOverviewFieldsForPrompt).toHaveBeenCalledWith(
+				{ goals },
+				expect.objectContaining({ projectId: "project_1" }),
+			);
+			const marked = `${filler.trim()} ${TO_BE_GOAL} ${OVERVIEW_PLANNED_MARKER}`;
+			expect(marked.length).toBeGreaterThan(700);
+			expect(result.project.goals).toBe(`${marked.slice(0, 699)}…`);
+			expect(result.project.goals?.length).toBe(700);
+		});
 	});
 });

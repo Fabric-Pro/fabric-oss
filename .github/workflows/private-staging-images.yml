@@ -200,12 +200,9 @@ jobs:
     name: Build and attest ${{ matrix.component }}
     needs: [policy-tests, plan]
     if: needs.policy-tests.outputs.build == 'true' && needs.plan.outputs.build_count != '0' && github.repository == 'Fabric-Pro/fabric-dev' && vars.STAGING_RELEASE_ENABLED == 'true' && (github.ref == 'refs/heads/staging' || startsWith(github.ref, 'refs/heads/promotion/'))
-    # Automatic staging pushes build on the GitHub-hosted 8-core x64 runner:
-    # the build and SBOM scan are faster and its disk needs no reclaim (see
-    # the first step). It costs more per run; the owner chose delivery speed
-    # on 2026-10-23 (the contract test records the measurement). Promotion and
-    # manual recovery builds keep the standard runner.
-    runs-on: ${{ github.event_name == 'push' && github.ref == 'refs/heads/staging' && 'ubuntu-8core' || 'ubuntu-latest' }}
+    # Use the same standard GitHub-hosted x64 runner for automatic, promotion
+    # and recovery builds. Keep disk reclaim and pruning for cold builds.
+    runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
       contents: read
@@ -236,9 +233,7 @@ jobs:
       # still starts with exactly the free space it had before. The runner
       # only reaps background processes when the job ends, not between steps.
       #
-      # It runs only below MIN_FREE_GB. The standard runner (13 GB) always
-      # reclaims, as before; the 8-core runner had 371 GB free in every
-      # measured job, including full dependency-layer rebuilds, and skips it.
+      # Skip reclaim if the disk already has at least MIN_FREE_GB.
       - name: Start freeing runner disk for the image build
         run: |
           set -euo pipefail
@@ -373,6 +368,13 @@ jobs:
           if (( $(df --output=avail -B1G / | tail -1) < MIN_FREE_GB )); then
             docker buildx prune --all --force
           fi
+
+      # Gate the pushed digest before anything attests it: a fixable OS
+      # critical fails this job here rather than attesting a bad image.
+      - name: Scan image (Trivy gate)
+        uses: ./.github/actions/scan-image
+        with:
+          image: ${{ env.IMAGE_NAME }}@${{ steps.build.outputs.digest }}
 
       # A failed layer pull from GHCR (`unexpected EOF`) fails Syft, and the
       # image would then stay unattested, blocking staging until a manual
@@ -601,8 +603,15 @@ jobs:
           REPOSITORY: ${{ github.repository }}
         run: bash .github/actions/oss-snapshot/reuse-snapshots.sh verify
 
-      # An attestation action takes one subject, so each slot has its own pair
-      # of steps; the verify step refuses more components than slots.
+      # An attestation action takes one subject, so each slot has its own scan
+      # and pair of steps; the verify step refuses more components than slots.
+      # Each slot's digest is scanned before either of its attestations.
+      - name: Scan reused image for ${{ steps.verify.outputs.component_0 }}
+        if: steps.verify.outputs.digest_0 != ''
+        uses: ./.github/actions/scan-image
+        with:
+          image: ${{ steps.verify.outputs.image_0 }}@${{ steps.verify.outputs.digest_0 }}
+
       - name: Attest build provenance for ${{ steps.verify.outputs.component_0 }}
         if: steps.verify.outputs.digest_0 != ''
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
@@ -623,6 +632,12 @@ jobs:
           sbom-path: ${{ steps.verify.outputs.sbom_0 }}
           push-to-registry: true
           create-storage-record: false
+
+      - name: Scan reused image for ${{ steps.verify.outputs.component_1 }}
+        if: steps.verify.outputs.digest_1 != ''
+        uses: ./.github/actions/scan-image
+        with:
+          image: ${{ steps.verify.outputs.image_1 }}@${{ steps.verify.outputs.digest_1 }}
 
       - name: Attest build provenance for ${{ steps.verify.outputs.component_1 }}
         if: steps.verify.outputs.digest_1 != ''
@@ -645,6 +660,12 @@ jobs:
           push-to-registry: true
           create-storage-record: false
 
+      - name: Scan reused image for ${{ steps.verify.outputs.component_2 }}
+        if: steps.verify.outputs.digest_2 != ''
+        uses: ./.github/actions/scan-image
+        with:
+          image: ${{ steps.verify.outputs.image_2 }}@${{ steps.verify.outputs.digest_2 }}
+
       - name: Attest build provenance for ${{ steps.verify.outputs.component_2 }}
         if: steps.verify.outputs.digest_2 != ''
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
@@ -665,6 +686,12 @@ jobs:
           sbom-path: ${{ steps.verify.outputs.sbom_2 }}
           push-to-registry: true
           create-storage-record: false
+
+      - name: Scan reused image for ${{ steps.verify.outputs.component_3 }}
+        if: steps.verify.outputs.digest_3 != ''
+        uses: ./.github/actions/scan-image
+        with:
+          image: ${{ steps.verify.outputs.image_3 }}@${{ steps.verify.outputs.digest_3 }}
 
       - name: Attest build provenance for ${{ steps.verify.outputs.component_3 }}
         if: steps.verify.outputs.digest_3 != ''

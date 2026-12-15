@@ -263,6 +263,21 @@ beforeEach(() => {
 });
 
 describe("ProjectDetails — ?tab= deep link wiring", () => {
+	it("gives a deep-linked run the project area and preserves its route", async () => {
+		nav.state.search = "tab=stories&loopStory=story-1&loopRun=run-1";
+		renderWithClient(<ProjectDetails projectId="proj-1" />);
+		await screen.findByTestId("dynamic-tab-stub-StoriesRoadmap");
+		expect(screen.queryByTestId("project-header-stub")).toBeNull();
+		expect(nav.state.search).toBe("loopStory=story-1&loopRun=run-1");
+	});
+	it("opens a run shared from the address bar after the tab parameter was consumed", async () => {
+		nav.state.search = "loopStory=story-1&loopRun=run-1";
+		renderWithClient(<ProjectDetails projectId="proj-1" />);
+		await screen.findByTestId("dynamic-tab-stub-StoriesRoadmap");
+		expect(screen.queryByTestId("project-header-stub")).toBeNull();
+		expect(nav.state.search).toBe("loopStory=story-1&loopRun=run-1");
+	});
+
 	it("lands on the deep-linked tab and strips the param from the URL", async () => {
 		nav.state.search = "tab=documents";
 

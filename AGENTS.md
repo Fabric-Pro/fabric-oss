@@ -381,3 +381,7 @@ stale.
   A project-scoped `pnpm add` can churn unrelated lockfile entries; rebuild the
   lockfile workspace-wide as
   [CONTRIBUTING.md](CONTRIBUTING.md#adding-a-dependency) describes.
+
+## Workbench visual acceptance
+
+For machine settings or activity changes, follow [the UI style guide](docs/ui-style-guide.md#10-machine-settings-and-delivery-review). Include the browser check results and review the signed-in project at the same dimensions as the reference. Distinguish synthetic examples from live run evidence.

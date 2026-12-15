@@ -1470,3 +1470,53 @@ it("localizes the complete German last-activity phrase", () => {
 	);
 	expect(screen.getByText(/^erstellt vor /)).toBeInTheDocument();
 });
+
+describe("Delivered Loop runs", () => {
+	const completed = {
+		id: "saved-run",
+		provider: "LOOP" as const,
+		status: "COMPLETED",
+		pullRequestNumber: 16,
+		createdAt: new Date("2020-01-01"),
+	};
+	it("keeps the PR reachable beyond the 24-hour status window and opens only that run", async () => {
+		const open = vi.fn();
+		const onSelect = vi.fn();
+		renderWithQueryClient(
+			<StoryCard
+				story={buildStory({ tasks: [], latestCodingRun: completed })}
+				projectId="project_1"
+				onSelect={onSelect}
+				onDelete={vi.fn()}
+				onCodingRunClick={open}
+			/>,
+		);
+		await userEvent.click(
+			screen.getByRole("button", { name: "Open run for PR #16" }),
+		);
+		expect(open).toHaveBeenCalledWith(completed.id);
+		expect(onSelect).not.toHaveBeenCalled();
+	});
+	it.each([
+		{ providerMetadata: { privateSession: true } },
+		{ pullRequestNumber: null },
+		{ status: "FAILED" },
+		{ provider: "BACKGROUND_AGENTS" as const },
+	])("omits the shortcut for %o", (override) => {
+		renderWithQueryClient(
+			<StoryCard
+				story={buildStory({
+					tasks: [],
+					latestCodingRun: { ...completed, ...override },
+				})}
+				projectId="project_1"
+				onSelect={vi.fn()}
+				onDelete={vi.fn()}
+				onCodingRunClick={vi.fn()}
+			/>,
+		);
+		expect(
+			screen.queryByRole("button", { name: /Open run for PR/ }),
+		).toBeNull();
+	});
+});

@@ -100,9 +100,29 @@ export function ProjectSettingsNav({
 	return (
 		<nav
 			data-onboarding-target="project-settings-nav"
-			className="flex flex-row gap-1 overflow-x-auto pb-2 lg:w-[200px] lg:shrink-0 lg:flex-col lg:overflow-x-visible lg:pb-0"
+			className="min-w-0 lg:flex lg:flex-col lg:gap-0.5"
 			aria-label="Settings sections"
 		>
+			<select
+				aria-label="Settings section"
+				className="h-10 w-full rounded-md border bg-background px-2 text-sm font-medium lg:hidden"
+				value={activeTab}
+				onChange={(event) => {
+					const tab = visibleTabs.find(
+						(t) => t.id === event.target.value,
+					);
+					if (tab) {
+						onTabChange(tab.id);
+					}
+				}}
+			>
+				{visibleTabs.map((tab) => (
+					<option key={tab.id} value={tab.id}>
+						{tab.label}
+						{attention?.[tab.id] ? ` · ${attention[tab.id]}` : ""}
+					</option>
+				))}
+			</select>
 			{visibleTabs.map((tab) => {
 				const Icon = TAB_ICONS[tab.id];
 				const isDestructive = tab.id === "danger";
@@ -114,11 +134,13 @@ export function ProjectSettingsNav({
 					<button
 						key={tab.id}
 						type="button"
+						aria-current={isActive ? "page" : undefined}
+						title={tab.description}
 						onClick={() => onTabChange(tab.id)}
 						className={cn(
-							"group flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-sm transition-colors whitespace-nowrap lg:whitespace-normal cursor-pointer",
+							"group hidden items-center gap-2 rounded-md lg:flex px-2 py-1.5 pointer-coarse:min-h-11 text-left text-sm transition-colors whitespace-nowrap lg:whitespace-normal cursor-pointer",
 							isActive
-								? "bg-primary/[0.12] dark:bg-primary/[0.20] font-semibold text-primary-active"
+								? "bg-foreground/[.075] font-medium text-foreground"
 								: "text-foreground hover:bg-foreground/[0.06]",
 							isDestructive &&
 								isActive &&
@@ -130,20 +152,20 @@ export function ProjectSettingsNav({
 					>
 						<Icon
 							className={cn(
-								"size-4 shrink-0",
+								"size-3.5 shrink-0",
 								isActive && !isDestructive
-									? "text-primary"
-									: "text-foreground",
+									? "text-foreground"
+									: "text-muted-foreground",
 								isDestructive && "text-destructive/70",
 							)}
 						/>
-						<div className="hidden min-w-0 lg:block">
+						<div className="min-w-0">
 							<div className="flex items-center gap-2">
 								<span
 									className={cn(
-										"text-[13px]",
+										"text-[0.8125rem]",
 										isActive
-											? "font-semibold text-primary"
+											? "font-medium text-foreground"
 											: "font-normal text-foreground",
 										isDestructive &&
 											isActive &&
@@ -153,38 +175,18 @@ export function ProjectSettingsNav({
 									{tab.label}
 								</span>
 								{isConfigured && !isDestructive && (
-									<span className="size-1.5 rounded-full bg-emerald-500" />
+									<span className="hidden size-1.5 rounded-full bg-emerald-500 lg:block" />
 								)}
 								{attentionLabel && (
 									<span
-										className="size-1.5 rounded-full bg-highlight"
+										className="hidden size-1.5 rounded-full bg-highlight lg:block"
 										aria-hidden="true"
 									/>
 								)}
 							</div>
-							<p
-								className={cn(
-									"text-xs text-muted-foreground truncate",
-									isActive && "text-muted-foreground",
-								)}
-							>
-								{tab.description}
-							</p>
 						</div>
-						{/* Mobile: show dot inline */}
-						{isConfigured && !isDestructive && (
-							<span className="size-1.5 rounded-full bg-emerald-500 lg:hidden" />
-						)}
 						{attentionLabel && (
-							<>
-								<span
-									className="size-1.5 rounded-full bg-highlight lg:hidden"
-									aria-hidden="true"
-								/>
-								<span className="sr-only">
-									{attentionLabel}
-								</span>
-							</>
+							<span className="sr-only">{attentionLabel}</span>
 						)}
 					</button>
 				);

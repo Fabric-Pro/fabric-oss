@@ -1,11 +1,22 @@
 import { GET_STARTED_PROJECT_TAB_EVENT } from "@saas/get-started/lib/tour-steps";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, waitFor } from "@testing-library/react";
+import {
+	act,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+} from "@testing-library/react";
+import { useEffect } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { ProjectReadinessProvider } from "../ProjectReadinessProvider";
+import {
+	ProjectReadinessProvider,
+	useProjectReadiness,
+} from "../ProjectReadinessProvider";
 
-const { get, organization } = vi.hoisted(() => ({
+const { get, markSeen, organization } = vi.hoisted(() => ({
 	get: vi.fn(),
+	markSeen: vi.fn(),
 	organization: {
 		organizationId: null as string | null,
 		isResolvingOrganization: false,
@@ -14,7 +25,7 @@ const { get, organization } = vi.hoisted(() => ({
 
 vi.mock("@shared/lib/orpc-client", () => ({
 	orpcClient: {
-		projects: { readiness: { get, markSeen: vi.fn() } },
+		projects: { readiness: { get, markSeen } },
 	},
 }));
 
@@ -106,3 +117,56 @@ describe("ProjectReadinessProvider reads", () => {
 		await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
 	});
 });
+
+function FocusedChecklist() {
+	const readiness = useProjectReadiness();
+	const claim = readiness?.claimInlineSlot;
+	useEffect(() => claim?.(true), [claim]);
+	if (!readiness?.data) {
+		return null;
+	}
+	return (
+		<button
+			type="button"
+			aria-expanded={readiness.isExpanded}
+			onClick={() => readiness.setExpanded(true)}
+		>
+			Setup
+		</button>
+	);
+}
+
+it.each([false, true])(
+	"keeps daily reminders compact and surfaces regressions (dropped %s)",
+	async (levelDropped) => {
+		get.mockReset();
+		markSeen.mockClear();
+		get.mockResolvedValue({
+			...payload,
+			enabled: true,
+			level: "NOT_READY",
+			attention: { ...payload.attention, levelDropped },
+		});
+		organization.organizationId = "org-1";
+		organization.isResolvingOrganization = false;
+		render(
+			<QueryClientProvider client={new QueryClient()}>
+				<ProjectReadinessProvider projectId="project-1">
+					<FocusedChecklist />
+				</ProjectReadinessProvider>
+			</QueryClientProvider>,
+		);
+		const setup = await screen.findByRole("button", { name: "Setup" });
+		if (!levelDropped) {
+			expect(setup.getAttribute("aria-expanded")).toBe("false");
+			expect(markSeen).not.toHaveBeenCalled();
+			fireEvent.click(setup);
+		}
+		await waitFor(() =>
+			expect(markSeen).toHaveBeenCalledWith(
+				expect.objectContaining({ autoExpanded: levelDropped }),
+			),
+		);
+		expect(setup.getAttribute("aria-expanded")).toBe("true");
+	},
+);

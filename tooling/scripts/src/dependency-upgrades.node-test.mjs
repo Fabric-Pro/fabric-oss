@@ -495,7 +495,7 @@ test("the lockfile excludes GHSA-866g-f22w-33x8 and the retired Mastra UI utilit
 	);
 });
 
-test("supported Azure parents use fixed Identity and MSAL while the Teams parent stays separately reviewed", () => {
+test("supported Azure parents and the Teams hosting parent use fixed Identity and MSAL", () => {
 	for (const [name, version] of [
 		["applicationinsights", "3.17.0"],
 		["@azure/monitor-opentelemetry", "1.20.1"],
@@ -525,14 +525,19 @@ test("supported Azure parents use fixed Identity and MSAL while the Teams parent
 			);
 		}
 	}
+	// agents-hosting 1.10.2 retired the separately reviewed MSAL 5.1.5 copy
+	// (see the RETIRED note in dependency-security.node-test.mjs).
 	for (const parent of installedConsumers(
 		"@microsoft/agents-hosting",
-		"1.8.1",
+		"1.10.2",
 	)) {
-		assert.equal(
-			installedDependency(parent.require, "@azure/msal-node").manifest
-				.version,
-			"5.1.5",
+		const msal = installedDependency(parent.require, "@azure/msal-node");
+		assert.ok(semver.gte(msal.manifest.version, "7.1.0"));
+		assert.ok(
+			semver.satisfies(
+				msal.manifest.version,
+				parent.manifest.dependencies["@azure/msal-node"],
+			),
 		);
 	}
 });
@@ -713,7 +718,7 @@ test("modern glob consumers retain object APIs, expansion, negation and minimatc
 	]) {
 		for (const parent of installedConsumers(name, version)) {
 			const dependency = installedDependency(parent.require, "glob");
-			assert.equal(dependency.manifest.version, "14.0.2");
+			assert.equal(dependency.manifest.version, "14.0.6");
 			const glob = parent.require("glob");
 			assert.equal(typeof glob, "object");
 			assert.ok(

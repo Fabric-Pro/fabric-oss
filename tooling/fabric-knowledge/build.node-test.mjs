@@ -6,6 +6,7 @@ import {
 	mkdtempSync,
 	readFileSync,
 	rmSync,
+	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -299,6 +300,26 @@ describe("the build", () => {
 		"packages/api/blob.ts": Buffer.from([0x65, 0x00, 0x66]),
 		"packages/api/untracked.ts": "export const u = 5;\n",
 	};
+
+	it("skips missing files, directories and symlinks to readable files", () => {
+		const repo = fixtureRepo({
+			"README.md": "# Example",
+			"packages/link.ts": "tracked",
+			"packages/missing.ts": "tracked",
+			"packages/directory.ts": "tracked",
+		});
+		for (const name of ["link.ts", "missing.ts", "directory.ts"]) {
+			rmSync(join(repo, "packages", name));
+		}
+		symlinkSync("../README.md", join(repo, "packages/link.ts"));
+		mkdirSync(join(repo, "packages/directory.ts"));
+		const result = runBuild(repo, { FABRIC_BLOCKED_TERMS: TERMS });
+		assert.equal(result.status, 0, result.stderr);
+		assert.deepEqual(
+			readIndex(result.out).chunks.map((chunk) => chunk.path),
+			["README.md"],
+		);
+	});
 
 	it("fails closed without blocked terms", () => {
 		const repo = fixtureRepo(files, ["packages/api/untracked.ts"]);

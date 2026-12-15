@@ -3,6 +3,10 @@ import {
 	ListObjectsV2Command,
 	S3Client,
 } from "@aws-sdk/client-s3";
+import {
+	graphSegment,
+	siteSegment,
+} from "@repo/integrations/microsoft/graph-segment";
 import { convertConfluenceXhtmlToMarkdown } from "@repo/utils/confluence-storage-markdown";
 import type { SyncCursor } from "../../../workflows/connector-sync/types";
 import {
@@ -739,7 +743,7 @@ async function fetchMicrosoftGraphText(input: {
 	itemId: string;
 }): Promise<string> {
 	const response = await fetch(
-		`https://graph.microsoft.com/v1.0/drives/${input.driveId}/items/${input.itemId}/content`,
+		`https://graph.microsoft.com/v1.0/drives/${graphSegment(input.driveId)}/items/${graphSegment(input.itemId)}/content`,
 		{
 			headers: {
 				Authorization: `Bearer ${input.token}`,
@@ -1714,7 +1718,7 @@ export async function discoverMicrosoftResources(input: {
 							webUrl?: string;
 						}>({
 							token,
-							path: `sites/${siteId}`,
+							path: `sites/${siteSegment(siteId)}`,
 							query: {
 								$select: "id,name,displayName,webUrl",
 							},
@@ -1751,7 +1755,7 @@ export async function discoverMicrosoftResources(input: {
 				parentReference?: { driveId?: string; path?: string };
 			}>({
 				token,
-				path: `sites/${site.id}/drive/root/children`,
+				path: `sites/${siteSegment(site.id)}/drive/root/children`,
 				query: {
 					$top: "100",
 					$select:
@@ -1831,7 +1835,7 @@ export async function discoverTeamsResources(input: {
 			membershipType?: string;
 		}>({
 			token,
-			path: `teams/${team.id}/channels`,
+			path: `teams/${graphSegment(team.id)}/channels`,
 		});
 
 		for (const channel of channels) {
@@ -2648,7 +2652,7 @@ export async function fetchMicrosoftResourceDocuments(input: {
 		parentReference?: { path?: string };
 	}>({
 		token,
-		path: `drives/${driveId}/items/${itemId}`,
+		path: `drives/${graphSegment(driveId)}/items/${graphSegment(itemId)}`,
 		query: {
 			$select:
 				"id,name,webUrl,lastModifiedDateTime,size,file,parentReference",
@@ -2748,7 +2752,7 @@ export async function fetchTeamsResourceDocuments(input: {
 		replyToId?: string | null;
 	}>({
 		token,
-		path: `teams/${teamId}/channels/${channelId}/messages`,
+		path: `teams/${graphSegment(teamId)}/channels/${graphSegment(channelId)}/messages`,
 		query: {
 			$top: "50",
 		},

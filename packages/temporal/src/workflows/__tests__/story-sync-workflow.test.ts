@@ -937,6 +937,41 @@ describe("storySyncWorkflow — push orchestration", () => {
 		activityStubs.updateStoryExternalRefs.mockResolvedValue(undefined);
 	});
 
+	it("pushes embedded notes and release headers across long whitespace promptly", async () => {
+		activityStubs.discoverPMToolCapabilities.mockResolvedValue({
+			...MCP_FIZZY_CAPABILITIES,
+			detectedType: "github",
+		});
+		const gap = "\n\t".repeat(40_000);
+		activityStubs.getStoriesToSync.mockResolvedValue([
+			{
+				id: "story-1",
+				identifier: "F-1",
+				title: "First story",
+				acceptanceCriteria: `${gap}Done###${gap}**Notes & Links**\nGuide\n##${gap}Release Notes\nShipped`,
+			},
+		]);
+		const start = performance.now();
+		await storySyncWorkflow({
+			projectId: "proj-5",
+			mcpServerId: "srv-1",
+			mcpConfigId: "cfg-1",
+			containerId: "board-xyz",
+			userId: "user-2",
+			organizationId: "org-2",
+			direction: "push",
+		});
+		expect(performance.now() - start).toBeLessThan(1_000);
+		expect(activityStubs.createStoryInPmWithClaim).toHaveBeenCalledWith(
+			expect.objectContaining({
+				createArgs: expect.objectContaining({
+					description:
+						"**Acceptance Criteria:**\n\nDone\n\n**Notes / Links:**\n\nGuide\n\n**Release Notes:**\n\nShipped",
+				}),
+			}),
+		);
+	});
+
 	it("REST push deferral: synthetic capabilities lack taskCreation → workflow surfaces failure", async () => {
 		// REST capabilities deliberately omit taskCreation/taskUpdate
 		// (per story-sync.ts:849) so the workflow's push branch falls

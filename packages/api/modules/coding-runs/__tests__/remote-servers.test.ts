@@ -3,8 +3,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const f = vi.hoisted(() => ({
 	handlers: {} as Record<string, (args: any) => Promise<any>>,
 	project: vi.fn(),
+	findPair: vi.fn(),
+	writePair: vi.fn(),
 	member: vi.fn(),
 	list: vi.fn(),
+	readPreference: vi.fn(),
+	writePreference: vi.fn(),
 	create: vi.fn(),
 	actor: vi.fn(),
 	disable: vi.fn(),
@@ -36,6 +40,15 @@ vi.mock("@repo/database", () => ({
 	LOOP_RELAY_ORIGIN: "https://loop-relay.invalid",
 	db: {
 		project: { findUnique: f.project },
+		projectUserPreference: {
+			findFirst: f.readPreference,
+			upsert: f.writePreference,
+		},
+		projectLoopPairing: {
+			findFirst: f.findPair,
+			findUnique: f.findPair,
+			updateMany: f.writePair,
+		},
 		projectRepositoryIntegration: { findMany: f.integrations },
 		storyTask: { findMany: f.tasks },
 		$transaction: (fn: (tx: unknown) => unknown) => fn({ tx: true }),
@@ -86,7 +99,7 @@ vi.mock("@repo/temporal/coding-execution", () => ({
 		readiness = f.loopReadiness;
 		static forTarget = f.forTarget;
 	},
-	loopStatusRefusal: f.loopRefusal,
+	loopSubmissionRefusal: f.loopRefusal,
 	parseLoopStatus: (raw: unknown) =>
 		raw && typeof raw === "object" && "capabilities" in raw ? raw : null,
 }));
@@ -710,7 +723,13 @@ describe("a Loop server's readiness (Check)", () => {
 	beforeEach(() => {
 		f.loop = true;
 		f.actor.mockResolvedValue(loopServer);
-		f.forTarget.mockResolvedValue({ readiness: f.loopReadiness });
+		f.loopStatus.mockResolvedValue({
+			capabilities: { api: 1, criterionChecks: 1 },
+		});
+		f.forTarget.mockResolvedValue({
+			status: f.loopStatus,
+			readiness: f.loopReadiness,
+		});
 		f.project.mockResolvedValue({
 			organizationId: "example-org",
 			repositoryOwner: "acme",
@@ -793,6 +812,7 @@ describe("a Loop server's readiness (Check)", () => {
 		]);
 		// ready is worked out again from what is shown
 		expect(answer.ready).toBe(true);
+		expect(answer.canDispatch).toBe(false);
 		// a project with no repository of its own: the server-wide checks only
 		f.project.mockResolvedValue({
 			organizationId: "example-org",
@@ -832,6 +852,14 @@ describe("a Loop server's readiness (Check)", () => {
 		expect(f.loopReadiness).not.toHaveBeenCalled();
 	});
 
+	it("refuses a server missing criterion checks before asking for repository readiness", async () => {
+		f.loopStatus.mockResolvedValueOnce({ capabilities: { api: 1 } });
+		await expect(check({ repo: "acme/app" })).rejects.toMatchObject({
+			code: "PRECONDITION_FAILED",
+		});
+		expect(f.loopReadiness).not.toHaveBeenCalled();
+	});
+
 	it("reads the server's checks for the repository asked, as the caller", async () => {
 		f.loopReadiness.mockResolvedValueOnce({
 			ready: true,
@@ -841,6 +869,7 @@ describe("a Loop server's readiness (Check)", () => {
 		});
 		await expect(check({ repo: "acme/app" })).resolves.toEqual({
 			available: true,
+			canDispatch: false,
 			ready: true,
 			checks: [
 				{ id: "enabled", status: "ok", title: "Loop", detail: "On" },
@@ -984,5 +1013,207 @@ describe("a Loop server without a public address (the relay)", () => {
 		expect(() =>
 			trustedServerOrigin("https://loop-relay.invalid"),
 		).toThrow();
+	});
+});
+
+describe("Guided connection requests", () => {
+	const requestId = "example-request";
+	const proof = { requestId, verifier: "c".repeat(64) };
+	const status = (action: string, fingerprint?: string) =>
+		f.handlers["POST /coding-runs/remote-servers/pairings/status"]({
+			input: {
+				projectId: input.projectId,
+				requestId,
+				action,
+				fingerprint,
+			},
+			context,
+		});
+	beforeEach(() => {
+		f.loop = true;
+		f.project.mockResolvedValue({
+			name: "Project",
+			organizationId: "example-org",
+			organization: { name: "Organization" },
+			repositoryOwner: "Example",
+			repositoryName: "Repo",
+		});
+		f.createPairing.mockImplementation(async (data) => ({
+			id: requestId,
+			expiresAt: data.expiresAt,
+		}));
+		f.writePair.mockResolvedValue({ count: 1 });
+	});
+	it("binds one fingerprint to the project and repository, with separate owner consent", async () => {
+		const { inspectDevice, hashProof } = await import("../lib/loop-device");
+		const opened = await f.handlers[
+			"POST /coding-runs/remote-servers/pairings"
+		]({ input: { ...input, guidedRepo: "example/repo" }, context });
+		expect(opened).toMatchObject({ requestId, code: "", command: "" });
+		const row = { ...f.createPairing.mock.calls[0][0], id: requestId };
+		f.findPair.mockResolvedValue(row);
+		f.writePair.mockImplementation(async ({ where, data }) => {
+			if (where.codeHash !== row.codeHash || row.consumedAt) {
+				return { count: 0 };
+			}
+			Object.assign(row, data);
+			return { count: 1 };
+		});
+		expect(await inspectDevice(proof)).toEqual({ pending: true });
+		expect(row.codeHash).not.toContain(proof.verifier);
+		expect(
+			await inspectDevice({ ...proof, verifier: "b".repeat(64) }),
+		).toBeNull();
+		const fingerprint = hashProof(proof.verifier).slice(0, 12);
+		expect(await status("status")).toMatchObject({
+			state: "confirm",
+			fingerprint,
+		});
+		expect(f.findPair).toHaveBeenLastCalledWith({
+			where: {
+				userId: context.user.id,
+				projectId: input.projectId,
+				id: requestId,
+			},
+		});
+		expect(await inspectDevice(proof, "example/repo")).toBeNull();
+		await expect(status("approve", "a".repeat(12))).rejects.toMatchObject({
+			code: "CONFLICT",
+		});
+		expect(await status("approve", fingerprint)).toMatchObject({
+			state: "approved",
+		});
+		expect(await inspectDevice(proof, "example/other")).toBeNull();
+		expect(await inspectDevice(proof, "example/repo")).toMatchObject({
+			grant: { scope: "PRIVATE", repo: "example/repo" },
+		});
+		f.project.mockResolvedValueOnce({
+			organizationId: "example-org",
+			repositoryOwner: "Example",
+			repositoryName: "Other",
+		});
+		expect(await inspectDevice(proof)).toBeNull();
+		await expect(status("approve", fingerprint)).rejects.toMatchObject({
+			code: "CONFLICT",
+		});
+		const grant = await inspectDevice(proof, "example/repo", "original");
+		if (!grant || grant.pending || !grant.claim) {
+			throw new Error("No approved claim");
+		}
+		Object.assign(row, {
+			consumedAt: new Date(),
+			connectionId: "first",
+			codeHash: grant.claim.receipt,
+		});
+		expect(await inspectDevice(proof)).toBeNull();
+		expect(await inspectDevice(proof, "example/repo", "other")).toBeNull();
+		expect(
+			await inspectDevice(proof, "example/repo", "original"),
+		).toMatchObject({
+			claim: { connectionId: "first", secret: grant.claim.secret },
+		});
+		Object.assign(row, {
+			consumedAt: null,
+			connectionId: null,
+			codeHash: grant.claim.codeHash,
+		});
+		await status("cancel");
+		expect(await inspectDevice(proof)).toBeNull();
+	});
+	it("checks expiry, team administration and losing a concurrent transition", async () => {
+		const row = {
+			id: requestId,
+			scope: "PRIVATE",
+			codeHash: "d".repeat(64),
+			expiresAt: new Date(0),
+		};
+		f.findPair.mockResolvedValue(row);
+		expect(await status("approve")).toEqual({ state: "expired" });
+		f.findPair.mockResolvedValue({
+			...row,
+			scope: "TEAM",
+			expiresAt: new Date(Date.now() + 10000),
+		});
+		await expect(status("approve")).rejects.toMatchObject({
+			code: "FORBIDDEN",
+		});
+		f.findPair.mockResolvedValue({
+			...row,
+			expiresAt: new Date(Date.now() + 10000),
+		});
+		f.writePair.mockResolvedValueOnce({ count: 0 });
+		await expect(status("cancel")).rejects.toMatchObject({
+			code: "CONFLICT",
+		});
+	});
+});
+
+describe("personal machine selection", () => {
+	const save = (serverId: string | null, organizationId = "example-org") =>
+		f.handlers["PUT /coding-runs/remote-servers/preference"]({
+			context,
+			input: { ...input, organizationId, serverId },
+		});
+	it("only changes the requesting person's preference and supports explicit clearing", async () => {
+		await save("example-server");
+		expect(f.writePreference).toHaveBeenCalledWith(
+			expect.objectContaining({
+				where: {
+					projectId_userId: {
+						projectId: input.projectId,
+						userId: context.user.id,
+					},
+				},
+				update: {
+					organizationId: "example-org",
+					preferredRemoteServerId: "example-server",
+				},
+			}),
+		);
+		await save(null);
+		expect(f.writePreference.mock.calls[1][0].update).toEqual({
+			organizationId: "example-org",
+			preferredRemoteServerId: "",
+		});
+		expect(f.audit).toHaveBeenCalledTimes(2);
+	});
+	it("declines missing, dormant or cross-organization selections", async () => {
+		await expect(save("other")).rejects.toMatchObject({
+			code: "NOT_FOUND",
+		});
+		await expect(save("example-server", "other")).rejects.toMatchObject({
+			code: "BAD_REQUEST",
+		});
+		f.list.mockResolvedValueOnce([{ id: "example-server", dormant: true }]);
+		await expect(save("example-server")).rejects.toMatchObject({
+			code: "NOT_FOUND",
+		});
+		expect(f.writePreference).not.toHaveBeenCalled();
+	});
+	it("distinguishes unset, cleared and inaccessible selections", async () => {
+		const list = () =>
+			f.handlers["GET /coding-runs/remote-servers"]({ input, context });
+		for (const preferredRemoteServerId of [null, "", "example-server"]) {
+			f.readPreference.mockResolvedValueOnce({ preferredRemoteServerId });
+			expect(await list()).toMatchObject({
+				preferredServerId: preferredRemoteServerId,
+				preferredServerUnavailable: false,
+			});
+		}
+		f.readPreference.mockResolvedValueOnce({
+			preferredRemoteServerId: "example-server",
+		});
+		f.list.mockResolvedValueOnce([{ id: "example-server", dormant: true }]);
+		expect(await list()).toMatchObject({
+			preferredServerId: "",
+			preferredServerUnavailable: true,
+		});
+		f.readPreference.mockResolvedValueOnce({
+			preferredRemoteServerId: "removed-id",
+		});
+		expect(await list()).toMatchObject({
+			preferredServerId: "",
+			preferredServerUnavailable: true,
+		});
 	});
 });

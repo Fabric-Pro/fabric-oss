@@ -30,7 +30,10 @@
 # First-party importers now resolve zod 4.6.7; third-party bundled v4 remains accepted.
 [[IgnoredVulns]]
 id = "GHSA-mrhx-c7xc-m3w5"
-ignoreUntil = 2026-12-31
+# Re-reviewed 2026-12-14: dependency-security lockfile guard passes (95/95);
+# lockfile still resolves only reviewed zod 3.25.75/3.25.76 third-party copies
+# and >= 4.6.6 elsewhere; no fixed v3 release. Renewed to 2027-03-31.
+ignoreUntil = 2027-03-31
 reason = "Remaining third-party Zod 3.25.75/3.25.76 and zod/v3 compatibility risk; no fixed v3 release exists. Mounted CopilotKit AG-UI CJS/ESM schemas and declarations use a reviewed exact-version patch plus isolated Zod 4.6.7 alias, with actual parser/capped-array/8MiB transport regression checks. CopilotKit direct v3 and other SDK v3 copies remain separately accepted; no all-copies closure is claimed. First-party and standalone v4 lockfile floors remain enforced. See SECURITY.md for scope and expiry."
 
 # The former deepmerge-ts entry (GHSA-ggr8-5vv4-36mx) was removed 2026-09-02:
@@ -45,14 +48,10 @@ reason = "Remaining third-party Zod 3.25.75/3.25.76 and zod/v3 compatibility ris
 # `@opentelemetry/core: ^2.2.0`) removed that island from the lockfile,
 # leaving nothing for the ignore to cover.
 
-# Identity 4.14.1 now accepts fixed MSAL 7.x. The separate Microsoft Agents
-# parent still pins reviewed 5.1.5; the source/lock guard retains this exception.
-# agents-hosting 1.10.2 moves to MSAL 7.1.1 but was published 2026-11-19,
-# inside the 24-hour minimumReleaseAge window when this was re-checked.
-[[IgnoredVulns]]
-id = "GHSA-xcx6-jx8p-x3h5"
-ignoreUntil = 2027-01-19
-reason = "MSAL 5.1.5 remains via Microsoft agents-hosting 1.8.1 (re-checked 2026-11-20; 1.10.2 with MSAL 7.1.1 is the planned replacement); Identity 4.14.1 and telemetry resolve fixed MSAL 7.1.2. The installed agents-hosting does not call acquireTokenByCode or acquireTokenInteractive. The dependency-security guard checks locked versions and named first-party auth-code credentials, calls and identity plugin registrations. Reviewed DefaultAzureCredential sites include Log Analytics and Anthropic federation. See SECURITY.md for the remaining third-party risk."
+# The former @azure/msal-node entry (GHSA-xcx6-jx8p-x3h5) was removed
+# 2026-12-14: @repo/web now depends on @microsoft/agents-hosting@1.10.2
+# (MSAL 7.1.1), so no vulnerable 5.x copy remains. The dependency-security
+# guard keeps the >=7.1.0 floor for every consumer. See SECURITY.md.
 
 # The former graphql-scalars entry (GHSA-x8rm-f576-gq67) was removed
 # 2026-11-20: a CopilotKit-scoped override pins graphql-scalars 1.24.0, which
@@ -91,3 +90,35 @@ reason = "picomatch 2.3.2/4.0.4/4.0.5 ReDoS needs an attacker-supplied glob patt
 id = "GHSA-2756-j7rr-9464"
 ignoreUntil = 2027-03-08
 reason = "unzipper 0.10.14 via exceljs 4.4.0 (@repo/rag). The Zip Slip is in unzipper's Extract (string-prefix path check); exceljs calls only Parse in its streaming WorkbookReader, which writes nothing to disk, and first-party code reads workbooks with exceljs's JSZip buffer loader and never names unzipper (reviewed 2026-12-08). The fixed 0.12.4 is outside exceljs's range. See SECURITY.md § Documented dismissals."
+
+# glob 7.2.3 has no fixed 7.x release: the advisory's range is every version
+# below 14.0.6, and the modern copies are overridden to 14.0.6. The
+# dependency-security check limits this ID-wide ignore to the reviewed 7.2.3
+# copy under its three reviewed direct parents; it does not check what calls
+# those parents.
+[[IgnoredVulns]]
+id = "GHSA-c6wh-w8c3-cv3g"
+ignoreUntil = 2027-03-15
+reason = "glob 7.2.3 under archiver-utils 2.1.0 / 3.0.4 and rimraf 2.7.1; no 7.x fix exists. The advisory's mechanism (the root path pasted into an absolute ignore pattern, tested on glob 14) is not in glob 7.2.3, but glob 7 brace-expands a caller-supplied ignore pattern, so an absolute ignore pattern built from a directory with braces fails there too. The dismissal rests on no ignore pattern reaching this copy: the parents' reviewed callers pass none. fstream 1.0.12 calls rimraf with a path and no options, and archiver 5.3.2 and zip-stream 4.1.1 never call the archiver-utils functions that reach glob (reviewed 2026-12-15). See SECURITY.md § Documented dismissals."
+
+# orjson has no fixed release: all three advisories affect the locked 3.11.9
+# and 3.13.0, the latest release when reviewed. It is locked only in packages/fabric-agent-python/uv.lock,
+# as a required dependency of langsmith. These entries repeat
+# packages/fabric-agent-python/osv-scanner.toml, which is the copy a scan
+# without --config (the OpenSSF Scorecard Vulnerabilities check) reads for that
+# lockfile; keep the two in step. No dependency-security guard backs them: that
+# check reads pnpm-lock.yaml only.
+[[IgnoredVulns]]
+id = "PYSEC-2026-4403"
+ignoreUntil = 2027-03-15
+reason = "orjson 3.11.9 via langsmith 0.10.9 (required by langchain-core); the advisory also affects 3.13.0, the latest release when reviewed. The key substitution needs attacker-chosen keys passed to orjson.loads. The reviewed langsmith call sites that reach orjson are in tracing and its exporters, the model-client wrappers, the testing helpers and dataset creation. This package uses none of them: it resolves model configuration and builds chat-model clients, never imports orjson or langsmith, runs no chain or agent, does not enable tracing, and no other code in this repository imports it (reviewed 2026-12-15). See SECURITY.md § Documented dismissals."
+
+[[IgnoredVulns]]
+id = "PYSEC-2026-4405"
+ignoreUntil = 2027-03-15
+reason = "orjson 3.11.9 via langsmith 0.10.9 (required by langchain-core); the advisory also affects 3.13.0, the latest release when reviewed. The use-after-free needs a released memoryview passed to orjson.loads. The reviewed langsmith call sites that reach orjson are in tracing and its exporters, the model-client wrappers, the testing helpers and dataset creation. This package uses none of them: it resolves model configuration and builds chat-model clients, never imports orjson or langsmith, runs no chain or agent, does not enable tracing, and no other code in this repository imports it (reviewed 2026-12-15). See SECURITY.md § Documented dismissals."
+
+[[IgnoredVulns]]
+id = "PYSEC-2026-4406"
+ignoreUntil = 2027-03-15
+reason = "orjson 3.11.9 via langsmith 0.10.9 (required by langchain-core); the advisory also affects 3.13.0, the latest release when reviewed. The overflow needs orjson.dumps to serialize nested arrays. The reviewed langsmith call sites that reach orjson are in tracing and its exporters, the model-client wrappers, the testing helpers and dataset creation. This package uses none of them: it resolves model configuration and builds chat-model clients, never imports orjson or langsmith, runs no chain or agent, does not enable tracing, and no other code in this repository imports it (reviewed 2026-12-15). See SECURITY.md § Documented dismissals."

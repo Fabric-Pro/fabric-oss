@@ -28,11 +28,11 @@ import type {
 	OverviewRecommendationView,
 	OverviewView,
 } from "@repo/api/modules/projects/lib/overview/view-schema";
-import type {
-	OverviewClassification,
-	OverviewDisplayState,
-	OverviewEvidenceKind,
-	OverviewGoalHorizon,
+import {
+	isAsIsEvidenceKind,
+	type OverviewClassification,
+	type OverviewDisplayState,
+	type OverviewGoalHorizon,
 } from "@repo/utils/project-overview";
 import { Badge } from "@ui/components/badge";
 import { Button } from "@ui/components/button";
@@ -71,16 +71,6 @@ export function overviewRecommendationDomId(recommendationId: string) {
 	return `overview-recommendation-${recommendationId}`;
 }
 
-/**
- * Evidence kinds that may support As Is, as the server's As Is rule counts
- * them (`asIsEvidenceFor` in the database package, which the browser cannot
- * import): never a document Fabric generated, and only code for Tech Stack.
- */
-const CODE_KINDS: ReadonlySet<OverviewEvidenceKind> = new Set([
-	"CODE_FILE",
-	"CODE_MANIFEST",
-]);
-
 function proposesAsIs(recommendation: OverviewRecommendationView): boolean {
 	const value = recommendation.proposedValue;
 	if (value?.kind === "ADD_ITEM") {
@@ -97,17 +87,15 @@ function proposesAsIs(recommendation: OverviewRecommendationView): boolean {
 }
 
 /**
- * Whether no source that may support As Is is still there, so an As Is value
- * would be stored as To Be unless the reviewer confirms it as current. A
- * source the reviewer may not open is not known to be gone, so it counts as
- * there.
+ * Whether no source that may support As Is (by the kind rule the server
+ * shares) is still there, so an As Is value would be stored as To Be unless
+ * the reviewer confirms it as current. A source the reviewer may not open is
+ * not known to be gone, so it counts as there.
  */
 function hasNoAsIsSource(recommendation: OverviewRecommendationView): boolean {
 	return !recommendation.evidence.some(
 		(entry) =>
-			entry.kind !== "GENERATED_DOCUMENT" &&
-			(recommendation.section !== "techStack" ||
-				CODE_KINDS.has(entry.kind)) &&
+			isAsIsEvidenceKind(recommendation.section, entry.kind) &&
 			entry.access !== "unavailable",
 	);
 }
@@ -203,10 +191,11 @@ export function overviewOutcomeText(
 	{
 		recommendation,
 		input,
+		targetClassification,
 		result,
 	}: Pick<
 		OverviewSettledRecommendation,
-		"recommendation" | "input" | "result"
+		"recommendation" | "input" | "targetClassification" | "result"
 	>,
 ): string {
 	switch (result.outcome) {
@@ -214,11 +203,24 @@ export function overviewOutcomeText(
 			if (result.section === "brief" || result.classification === null) {
 				return t("review.outcomes.appliedBrief");
 			}
-			// A text or horizon flag changes neither: say what it did.
+			// A text or horizon flag changes neither, except that new text on
+			// an As Is item is As Is again only on a source or a confirmation
+			// (Fizzy #2188): say what it did.
 			if (
 				recommendation.kind === "FLAG_ITEM" &&
 				recommendation.flagDetail?.conflictSubject !== "CLASSIFICATION"
 			) {
+				if (
+					recommendation.flagDetail?.conflictSubject === "TEXT" &&
+					targetClassification === "AS_IS"
+				) {
+					if (result.confirmedAsCurrent) {
+						return t("review.outcomes.appliedConfirmed");
+					}
+					if (result.classification === "TO_BE") {
+						return t("review.outcomes.appliedDowngraded");
+					}
+				}
 				return t("review.outcomes.appliedChange");
 			}
 			if (result.confirmedAsCurrent) {
@@ -463,12 +465,20 @@ function CardEditForm({
 
 type Props = {
 	recommendation: OverviewRecommendationView;
+	/**
+	 * The classification of the item a flag is about, from the Overview's
+	 * sections; undefined when the item is not found.
+	 */
+	targetClassification?: OverviewClassification;
 	projectId: string;
 	brief: OverviewView["brief"]["text"];
 } & (
 	| {
 			/** The server's outcome once it decided this recommendation. */
-			settled: Pick<OverviewSettledRecommendation, "input" | "result">;
+			settled: Pick<
+				OverviewSettledRecommendation,
+				"input" | "targetClassification" | "result"
+			>;
 	  }
 	| {
 			settled?: undefined;
@@ -494,7 +504,8 @@ type Props = {
 );
 
 export function OverviewRecommendationCard(props: Props) {
-	const { recommendation, projectId, brief, settled } = props;
+	const { recommendation, targetClassification, projectId, brief, settled } =
+		props;
 	/** The card's actions and their state; null once the server decided it. */
 	const open = props.settled === undefined ? props : null;
 	const t = useTranslations("projects.overviewRefresh");
@@ -585,6 +596,7 @@ export function OverviewRecommendationCard(props: Props) {
 					recommendation={recommendation}
 					flagDetail={recommendation.flagDetail}
 					noAsIsSource={noAsIsSource}
+					targetClassification={targetClassification}
 					busy={open.busy}
 					onDecide={open.onDecide}
 				/>

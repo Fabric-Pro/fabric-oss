@@ -50,6 +50,7 @@ import type {
 } from "../activities/pm-integration/story-sync-job";
 import type { PMToolCapabilities } from "../activities/pm-integration/tool-analyzer";
 import type { autoFillStoryCategories as AutoFillStoryCategoriesFn } from "../activities/story-categories/auto-fill";
+import { matchNotesLinks, RELEASE_NOTES_SECTION } from "../lib/story-sections";
 import { STORY_SYNC_CREATE_ACTIVITY_OPTIONS } from "./pm-create-activity-options";
 import { unwrapPmSyncError } from "./pm-sync-error-unwrap";
 
@@ -689,9 +690,7 @@ export async function storySyncWorkflow(
 		let extractedReleaseNotes = "";
 
 		// Extract and remove "Notes / Links" section from AC
-		const notesMatch = ac.match(
-			/\n?#{0,6}\s*\*{0,2}Notes\s*[/&]\s*Links\*{0,2}\s*\n([\s\S]*?)(?=\n#{0,6}\s*\*{0,2}Release Notes|$)/i,
-		);
+		const notesMatch = matchNotesLinks(ac);
 		if (notesMatch) {
 			extractedNotesLinks = notesMatch[1].trim();
 			ac = ac.replace(notesMatch[0], "");
@@ -709,9 +708,7 @@ export async function storySyncWorkflow(
 
 		// Extract and remove "Release Notes" section from AC (if not stored separately)
 		if (!story.releaseNotes) {
-			const rnMatch = ac.match(
-				/\n?#{0,6}\s*\*{0,2}Release Notes\*{0,2}\s*\n([\s\S]*?)$/i,
-			);
+			const rnMatch = ac.match(RELEASE_NOTES_SECTION);
 			if (rnMatch) {
 				extractedReleaseNotes = rnMatch[1].trim();
 				ac = ac.replace(rnMatch[0], "");

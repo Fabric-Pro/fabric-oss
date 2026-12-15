@@ -128,6 +128,36 @@ describe("McpServersView — initialRegistrySearch handoff (#2612)", () => {
 		mockListRegistry.mockResolvedValue(mockRegistryServers);
 	});
 
+	it.each([
+		["https://githubcopilot.com/mcp", true],
+		["https://api.githubcopilot.com/mcp", true],
+		["https://example.com/githubcopilot.com", false],
+		["https://examplegithubcopilot.com/mcp", false],
+		["invalid", false],
+	] as const)(
+		"checks the Copilot hostname for %s",
+		async (defaultUrl, showWarning) => {
+			mockListRegistry.mockResolvedValue([
+				{ ...mockRegistryServers[1], defaultUrl },
+			]);
+			renderWithClient(
+				<McpServersView
+					organizationId={MOCK_ORG_ID}
+					initialRegistrySearch="GitHub"
+					onServerParamConsumed={vi.fn()}
+				/>,
+			);
+			const dialog = await screen.findByRole("dialog", {
+				name: /add github/i,
+			});
+			expect(
+				!!within(dialog).queryByText(
+					/use the built-in GitHub integration instead/i,
+				),
+			).toBe(showWarning);
+		},
+	);
+
 	it("automatically opens setup dialog when initialRegistrySearch matches a registry server", async () => {
 		const onConsumed = vi.fn();
 

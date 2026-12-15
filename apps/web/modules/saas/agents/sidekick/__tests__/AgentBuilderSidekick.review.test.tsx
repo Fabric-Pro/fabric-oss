@@ -282,3 +282,13 @@ it("hides complete and streaming draft-transfer markers while preserving the rev
 		"Discuss <context> plainly.",
 	);
 });
+
+it("preserves literal entity names in Sidekick instruction drafts", () => {
+	const draft = parseSidekickDraftProposal(
+		"<sidekick_apply_instructions>&amp;quot; &amp;lt;</sidekick_apply_instructions>",
+	);
+	expect(draft?.instructions).toEqual({
+		text: "&quot; &lt;",
+		html: "<p>&amp;quot; &amp;lt;</p>",
+	});
+});

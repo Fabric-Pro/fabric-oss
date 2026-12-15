@@ -7,6 +7,7 @@
  */
 
 import type { OverviewRecommendationView } from "@repo/api/modules/projects/lib/overview/view-schema";
+import type { OverviewClassification } from "@repo/utils/project-overview";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -34,10 +35,14 @@ import { OverviewRecommendationCard } from "../OverviewRecommendationCard";
 
 const onDecide = vi.fn();
 
-function renderCard(recommendation: OverviewRecommendationView) {
+function renderCard(
+	recommendation: OverviewRecommendationView,
+	targetClassification?: OverviewClassification,
+) {
 	return render(
 		<OverviewRecommendationCard
 			recommendation={recommendation}
+			targetClassification={targetClassification}
 			projectId={PROJECT_ID}
 			brief="A synthetic brief."
 			selectable={recommendation.kind !== "FLAG_ITEM"}
@@ -134,6 +139,28 @@ describe("OverviewFlagResolution — Edit by what is in question (Fizzy #2188)",
 		});
 	});
 
+	it("preselects no classification when a classification flag has no suggestion", async () => {
+		renderCard(
+			makeFlag({
+				flagType: "CONFLICTING",
+				conflictSubject: "CLASSIFICATION",
+			}),
+			"AS_IS",
+		);
+
+		await userEvent.click(screen.getByRole("button", { name: "Edit" }));
+		expect(screen.getByRole("radio", { name: "To Be" })).not.toBeChecked();
+		expect(screen.getByRole("radio", { name: "As Is" })).not.toBeChecked();
+		expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
+
+		await userEvent.click(screen.getByRole("radio", { name: "To Be" }));
+		await userEvent.click(screen.getByRole("button", { name: "Apply" }));
+		expect(onDecide).toHaveBeenCalledWith({
+			decision: "accept",
+			editedValue: { field: "classification", value: "TO_BE" },
+		});
+	});
+
 	it("offers to confirm As Is as current when the editor picks As Is and no source supports it", async () => {
 		renderCard(
 			makeFlag(
@@ -206,6 +233,162 @@ describe("OverviewFlagResolution — Edit by what is in question (Fizzy #2188)",
 		onDecide.mockResolvedValueOnce("refused");
 		await userEvent.click(screen.getByRole("button", { name: "Apply" }));
 		expect(screen.queryByLabelText("New text")).not.toBeInTheDocument();
+	});
+});
+
+describe("OverviewFlagResolution — new text for an As Is item (Fizzy #2188)", () => {
+	const NOTE =
+		"No source still supports As Is, so applying it stores To Be unless you confirm it as current.";
+	const textFlag = (
+		overrides: Partial<OverviewRecommendationView> = {},
+	): OverviewRecommendationView =>
+		makeFlag(
+			{
+				flagType: "STALE",
+				conflictSubject: "TEXT",
+				suggestedValue: "Valkey",
+			},
+			overrides,
+		);
+
+	it("says the suggestion lands To Be and confirms it as current when no source supports As Is", async () => {
+		renderCard(
+			textFlag({
+				evidence: [
+					{ kind: "GENERATED_DOCUMENT", access: "unavailable" },
+				],
+			}),
+			"AS_IS",
+		);
+
+		expect(screen.getByText(NOTE)).toBeVisible();
+		await userEvent.click(
+			screen.getByRole("button", { name: "Confirm as current" }),
+		);
+		expect(onDecide).toHaveBeenCalledWith({
+			decision: "accept",
+			confirmAsCurrent: true,
+		});
+	});
+
+	it("confirms an edited text as current", async () => {
+		renderCard(textFlag(), "AS_IS");
+
+		await userEvent.click(screen.getByRole("button", { name: "Edit" }));
+		const field = screen.getByLabelText("New text");
+		await userEvent.clear(field);
+		await userEvent.type(field, "Valkey 8");
+		expect(screen.getByText(NOTE)).toBeVisible();
+		await userEvent.click(
+			screen.getByRole("button", { name: "Confirm as current" }),
+		);
+
+		expect(onDecide).toHaveBeenCalledWith({
+			decision: "accept",
+			editedValue: { field: "text", value: "Valkey 8" },
+			confirmAsCurrent: true,
+		});
+	});
+
+	it("offers no confirm without a suggestion until the reviewer changes the text", async () => {
+		renderCard(
+			makeFlag({ flagType: "STALE", conflictSubject: "TEXT" }),
+			"AS_IS",
+		);
+
+		expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
+		expect(
+			screen.queryByRole("button", { name: "Confirm as current" }),
+		).not.toBeInTheDocument();
+
+		// The editor opens on the current text: applying it changes nothing.
+		await userEvent.click(screen.getByRole("button", { name: "Edit" }));
+		expect(screen.getByLabelText("New text")).toHaveValue("Redis");
+		expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
+
+		await userEvent.type(screen.getByLabelText("New text"), " 7");
+		expect(screen.getByText(NOTE)).toBeVisible();
+		expect(
+			screen.getByRole("button", { name: "Confirm as current" }),
+		).toBeVisible();
+	});
+
+	it("treats a case or spacing fix as the same text", async () => {
+		renderCard(
+			makeFlag({
+				flagType: "STALE",
+				conflictSubject: "TEXT",
+				suggestedValue: "  redis ",
+			}),
+			"AS_IS",
+		);
+
+		expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
+		await userEvent.click(
+			screen.getByRole("button", { name: "Apply the suggestion" }),
+		);
+		expect(onDecide).toHaveBeenCalledWith({ decision: "accept" });
+	});
+
+	it("shows neither on a To Be item, nor with no item found", async () => {
+		const { unmount } = renderCard(textFlag(), "TO_BE");
+		expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
+		expect(
+			screen.queryByRole("button", { name: "Confirm as current" }),
+		).not.toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Edit" }));
+		expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
+		expect(
+			screen.queryByRole("button", { name: "Confirm as current" }),
+		).not.toBeInTheDocument();
+		unmount();
+
+		renderCard(textFlag());
+		expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
+		expect(
+			screen.queryByRole("button", { name: "Confirm as current" }),
+		).not.toBeInTheDocument();
+	});
+
+	it("shows neither while a source that supports As Is is still there", async () => {
+		renderCard(
+			textFlag({
+				evidence: [
+					{
+						kind: "CODE_FILE",
+						access: "open",
+						sourceId: "file-1",
+						label: "package.json",
+						sourceUpdatedAt: "2026-12-01T10:00:00.000Z",
+					},
+				],
+			}),
+			"AS_IS",
+		);
+
+		expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
+		await userEvent.click(
+			screen.getByRole("button", { name: "Apply the suggestion" }),
+		);
+		expect(onDecide).toHaveBeenCalledWith({ decision: "accept" });
+		expect(
+			screen.queryByRole("button", { name: "Confirm as current" }),
+		).not.toBeInTheDocument();
+	});
+
+	it("leaves a classification flag as it was: the target's classification does not matter", async () => {
+		renderCard(
+			makeFlag({
+				flagType: "CONFLICTING",
+				conflictSubject: "CLASSIFICATION",
+				suggestedValue: "TO_BE",
+			}),
+			"AS_IS",
+		);
+		expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
+		expect(
+			screen.queryByRole("button", { name: "Confirm as current" }),
+		).not.toBeInTheDocument();
 	});
 });
 

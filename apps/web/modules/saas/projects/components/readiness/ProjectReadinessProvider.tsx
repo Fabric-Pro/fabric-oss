@@ -93,7 +93,7 @@ interface ReadinessContextValue {
 	 * a page has claimed the slot.
 	 */
 	hasInlineSlot: boolean;
-	claimInlineSlot: () => () => void;
+	claimInlineSlot: (compact?: boolean) => () => void;
 	/**
 	 * Whether this viewer has minted a CLI key from THIS project view
 	 * (Fizzy #2457).
@@ -146,7 +146,13 @@ export function ProjectReadinessProvider({
 	const { organizationId } = useOrganizationContext();
 	const tenantResolved = useTenantScopeResolved();
 	const queryClient = useQueryClient();
-	const [isExpanded, setExpanded] = useState(false);
+	// Daily setup reminders stay in the summary on focused tabs. Keep
+	// regressions and deliberate opens visible, and only mark a reminder
+	// seen if it actually expands.
+	const [expansion, setExpansion] = useState<"daily" | "open" | null>(null);
+	const [compactSlots, setCompactSlots] = useState(0);
+	const isExpanded =
+		expansion === "open" || (expansion === "daily" && compactSlots === 0);
 	const [autoExpandedFor, setAutoExpandedFor] = useState<string | null>(null);
 
 	const { data, isLoading, refetch } = useQuery({
@@ -306,7 +312,13 @@ export function ProjectReadinessProvider({
 		}
 		setAutoExpandedFor(projectId);
 
-		if (data.level === "READY" || manuallyCollapsed === projectId) {
+		// Opening a run is a review action. Do not consume the daily setup
+		// reminder or mark checklist changes seen behind the workbench.
+		if (
+			new URLSearchParams(window.location.search).get("loopStory") ||
+			data.level === "READY" ||
+			manuallyCollapsed === projectId
+		) {
 			return;
 		}
 
@@ -314,7 +326,7 @@ export function ProjectReadinessProvider({
 			data.attention.levelDropped ||
 			data.attention.changes.some((c) => c.kind === "REGRESSED");
 		if (gotWorse || isFirstViewToday(data.attention.autoExpandedAt)) {
-			setExpanded(true);
+			setExpansion(gotWorse ? "open" : "daily");
 			autoExpandedRef.current = true;
 		}
 	}, [data, projectId, autoExpandedFor, manuallyCollapsed]);
@@ -357,7 +369,8 @@ export function ProjectReadinessProvider({
 
 	const handleSetExpanded = useCallback(
 		(next: boolean) => {
-			setExpanded(next);
+			autoExpandedRef.current = false;
+			setExpansion(next ? "open" : null);
 			// A deliberate close answers the question for this session.
 			setManuallyCollapsed(next ? null : projectId);
 		},
@@ -365,9 +378,17 @@ export function ProjectReadinessProvider({
 	);
 
 	const [inlineSlotCount, setInlineSlotCount] = useState(0);
-	const claimInlineSlot = useCallback(() => {
+	const claimInlineSlot = useCallback((compact = false) => {
 		setInlineSlotCount((n) => n + 1);
-		return () => setInlineSlotCount((n) => n - 1);
+		if (compact) {
+			setCompactSlots((n) => n + 1);
+		}
+		return () => {
+			setInlineSlotCount((n) => n - 1);
+			if (compact) {
+				setCompactSlots((n) => n - 1);
+			}
+		};
 	}, []);
 
 	// The one CLI fact both surfaces need — see `cliKeyIssued` on the context

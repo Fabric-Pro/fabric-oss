@@ -42,7 +42,7 @@ jobs:
 
   measure:
     needs: plan
-    runs-on: ${{ github.repository != 'Fabric-Pro/fabric-dev' && 'ubuntu-latest' || (github.event_name == 'pull_request' && 'namespace-profile-vitest-amd8' || 'ubuntu-8core-arm') }}
+    runs-on: ${{ github.repository == 'Fabric-Pro/fabric-dev' && github.event_name == 'pull_request' && 'namespace-profile-vitest-amd8' || 'ubuntu-latest' }}
     timeout-minutes: 60
     strategy:
       fail-fast: false

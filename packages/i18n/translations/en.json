@@ -1,4 +1,34 @@
 {
+	"projectBrief": {
+		"recent": "Recently updated",
+		"roadmap": "Roadmap",
+		"decisions": "Decisions",
+		"open": "View decisions",
+		"noWork": "No recent work. Open the roadmap to add a work item.",
+		"noDecisions": "No decisions yet. Record a decision to keep the team aligned.",
+		"loading": "Loading…",
+		"unavailable": "Couldn’t load this section.",
+		"retry": "Retry",
+		"review": "Review PR #{number}",
+		"progress": "{percent}% complete · {active} in progress"
+	},
+	"manualRequirements": {
+		"requirements": "Requirements",
+		"criteria": "Acceptance criteria",
+		"edit": "Edit requirements",
+		"noDescription": "No requirements yet.",
+		"noCriteria": "No acceptance criteria yet.",
+		"title": "Title",
+		"help": "Write in plain text or Markdown. Save to update this work item.",
+		"rich": "Use the full editor to change content with embedded media or formatting.",
+		"save": "Save changes",
+		"saving": "Saving…",
+		"cancel": "Cancel",
+		"saved": "Requirements saved",
+		"discard": "Discard your changes?",
+		"conflict": "The work item or your access changed. Copy your edits and reopen the item.",
+		"failed": "Couldn’t save. Your edits are still here. Try again."
+	},
 	"appUpdate": {
 		"banner": {
 			"title": "A new version of Fabric is available",
@@ -182,7 +212,18 @@
 			"search": "Search for name or email...",
 			"title": "Manage users",
 			"assignAdminRole": "Assign admin role",
-			"removeAdminRole": "Remove admin role"
+			"removeAdminRole": "Remove admin role",
+			"stepUp": {
+				"prompt": "Enter your two-factor authentication code to continue:",
+				"twoFactorRequired": "You must enrol in two-factor authentication before performing administrator actions. Redirecting to security settings…",
+				"title": "Two-factor verification",
+				"codeLabel": "Authentication code",
+				"backupCodeLabel": "Backup code",
+				"useBackupCode": "Use a backup code",
+				"useTotpCode": "Use an authenticator code",
+				"submit": "Verify",
+				"cancel": "Cancel"
+			}
 		},
 		"description": "Manage your application."
 	},
@@ -1133,7 +1174,7 @@
 				},
 				"agent-runs": {
 					"title": "Run an agent and follow its work",
-					"body": "Open a saved agent to try it in chat or run a background task with its project context and connections. The agent drawer keeps Overview, Runs and Triggers together. Edit opens the full-height builder with Sidekick, instruction Preview, and saved-run Insights. Runs & History names the agent on every row. Select an agent name to narrow its history, or All agents to return to the combined view; select a run for progress, output and steps. Start small, inspect the result, then schedule recurring work. On a completed project-bound run, Check this result tests exact phrases in the real recorded answer. Results stay private and do not rerun the agent. Edit current agent changes future runs only."
+					"body": "Choose Needs you for plans awaiting approval, blocked work and pull requests across your projects. Open a saved agent to try it in chat or run a background task with its project context and connections. The agent drawer keeps Overview, Runs and Triggers together. Edit opens the full-height builder with Sidekick, instruction Preview, and saved-run Insights. Runs & History names the agent on every row. Select an agent name to narrow its history, or All agents to return to the combined view; select a run for progress, output and steps. Start small, inspect the result, then schedule recurring work. On a completed project-bound run, Check this result tests exact phrases in the real recorded answer. Results stay private and do not rerun the agent. Edit current agent changes future runs only."
 				}
 			},
 			"welcome": {
@@ -3537,6 +3578,7 @@
 			}
 		},
 		"settingsSearch": {
+			"shortLabel": "Find settings",
 			"label": "Search project settings",
 			"placeholder": "Describe what you want to configure",
 			"submit": "Search",
@@ -3578,7 +3620,7 @@
 				"copy": "Copy MCP URL",
 				"copied": "Project MCP URL copied",
 				"copyFailed": "Could not copy the MCP URL. Allow clipboard access and try again.",
-				"remoteHelp": "Connect or select a server below, then choose a feature and use Start work to assign it. The selected server is saved for that assignment dialog. Provider sign-in and usage limits are managed on the remote host.",
+				"remoteHelp": "Choose a server to open its Web UI. Change your default for new work in Machines & execution.",
 				"organizationRequired": "Open this project in an organization to connect a server.",
 				"loading": "Loading remote servers…",
 				"loadFailed": "Could not load remote servers. Try again.",
@@ -4867,6 +4909,7 @@
 				"noTags": "No tags."
 			},
 			"listRow": {
+				"openRun": "Open run for PR #{number}",
 				"hiddenMetadata": "Hidden: {items}",
 				"tagCount": "{count, plural, one {# tag} other {# tags}}",
 				"categoryCount": "{name}: {count}",
@@ -6097,6 +6140,7 @@
 				}
 			},
 			"roadmapUi": {
+				"moreSources": "Import or suggest work items",
 				"detailLoading": "Loading feature…",
 				"detailLoadFailed": "Could not load feature. Please try again.",
 				"descriptionSearch": {
@@ -6117,8 +6161,8 @@
 				"linked": "{count} linked to PM",
 				"unlinked": "{count} unlinked",
 				"lanes": "{count, plural, one {# lane} other {# lanes}}",
-				"moreFilters": "More filters",
-				"fewerFilters": "Fewer filters",
+				"moreFilters": "Filters",
+				"fewerFilters": "Hide filters",
 				"type": "Type",
 				"priority": "Priority",
 				"stage": "Stage",
@@ -10777,6 +10821,7 @@
 					"empty_brief": "the brief cannot be empty.",
 					"brief_too_long": "the brief is too long.",
 					"unreadable_recommendation": "this recommendation cannot be read.",
+					"evidence_restricted": "it comes from a source you can't open. You can reject it, or keep a flagged item as it is.",
 					"fallback": "the value is not valid."
 				},
 				"errors": {
@@ -11872,7 +11917,7 @@
 			"ariaExpandOpen": "Project readiness: {level}. {count} open items. Select to expand the checklist."
 		},
 		"panel": {
-			"label": "Project readiness",
+			"label": "Project setup",
 			"progress": "{completed} / {total} complete · {percent}%",
 			"collapse": "Collapse the readiness checklist",
 			"expand": "Expand the readiness checklist",
@@ -11922,7 +11967,7 @@
 			"unseenChanges": "Something changed since you last looked"
 		},
 		"level": {
-			"NOT_READY": "Not ready",
+			"NOT_READY": "Setup incomplete",
 			"PARTIALLY_READY": "Partially ready",
 			"READY": "Ready"
 		},
@@ -11979,7 +12024,7 @@
 				"description": "Attach and index a repository for specs and scans.",
 				"tooltip": "Codebase access grounds technical documents against the real implementation and unlocks Atlas and security scans.",
 				"unmet": {
-					"analysis": "Still needed: the repository is connected, but its first analysis has not finished successfully yet.",
+					"analysis": "Connected. The first repository analysis is pending or failed.",
 					"connect": "Still needed: connect a repository in Settings → Development."
 				}
 			},

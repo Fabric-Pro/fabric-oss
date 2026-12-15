@@ -3,17 +3,18 @@
 import { PageTourButton } from "@saas/get-started/components/PageTourButton";
 import { useOrganizationContext } from "@saas/organizations/hooks/use-organization-context";
 import type { TabId } from "@saas/projects/lib/project-tabs";
+import { orpcClient } from "@shared/lib/orpc-client";
+import { useQuery } from "@tanstack/react-query";
 import { cn } from "@ui/lib";
 import {
-	Building2Icon,
 	ChevronDownIcon,
 	ChevronUpIcon,
-	LaptopIcon,
 	PencilIcon,
 	PlusIcon,
 	ServerCogIcon,
 } from "lucide-react";
 import Link from "next/link";
+import { useTranslations } from "next-intl";
 import { type ReactNode, useEffect, useState } from "react";
 import {
 	getDocumentMeta,
@@ -24,11 +25,11 @@ import {
 } from "../lib/document-pipeline";
 import {
 	DEFAULT_PROJECT_DELEGATION_PREFERENCES,
-	FABRIC_AGENT_CONNECTIONS,
 	loadProjectDelegationPreferences,
 	type ProjectDelegationPreferences,
 } from "../lib/implementation-session-labels";
 import { OverviewShapeSection } from "./overview/OverviewShapeSection";
+import { ProjectBrief } from "./overview/ProjectBrief";
 import {
 	useOverviewEditRequests,
 	useRememberedAboutOpen,
@@ -45,6 +46,7 @@ import { navigateToProjectSettingsTab } from "./settings-tab-navigation";
 type Project = {
 	id: string;
 	name: string;
+	tags?: string[] | null;
 	description: string | null;
 	projectTypes: string[];
 	techStack: string[] | null;
@@ -69,6 +71,7 @@ type Project = {
 };
 
 type Props = {
+	visibleTabs?: TabId[];
 	project: Project;
 	projectId: string;
 	organizationId?: string | null;
@@ -167,12 +170,16 @@ function Chips({
 }
 
 export function ProjectOverview({
+	visibleTabs = [],
 	project,
 	projectId,
 	organizationId,
 	onProjectUpdated,
 	onNavigateToTab,
 }: Props) {
+	const t = useTranslations("projectBrief");
+	const showWork = visibleTabs.includes("stories");
+	const showDecisions = visibleTabs.includes("decisions");
 	const { basePath } = useOrganizationContext();
 	const readiness = useProjectReadiness();
 	const [isDescriptionExpanded, setIsDescriptionExpanded] = useState(false);
@@ -207,11 +214,26 @@ export function ProjectOverview({
 		};
 	}, [project.id]);
 
-	const activeHarnessOption =
-		FABRIC_AGENT_CONNECTIONS.find(
-			(item) => item.value === delegationPrefs.defaultConnection,
-		) ?? FABRIC_AGENT_CONNECTIONS[0];
-
+	const machines = useQuery({
+		queryKey: ["remoteAgentServers", project.id, organizationId],
+		queryFn: () =>
+			orpcClient.codingRuns.remoteServers.list({
+				projectId: project.id,
+				organizationId,
+			}),
+		enabled: !!organizationId,
+		retry: false,
+	});
+	const preferredMachine =
+		machines.data?.preferredServerId ?? delegationPrefs.preferredServerId;
+	const unavailableMachine = machines.data?.preferredServerUnavailable;
+	const assigned =
+		machines.isError || unavailableMachine
+			? undefined
+			: machines.data?.servers.find(
+					(server) =>
+						server.id === preferredMachine && !server.dormant,
+				);
 	const activeDocs = (project.documents ?? []).filter(isActiveDocument);
 
 	// The brief, goals, features and stack were gathered once, at creation.
@@ -219,7 +241,7 @@ export function ProjectOverview({
 	// detail folds up by default; the viewer's own choice, once made, wins.
 	const [aboutOpen, setAboutOpen] = useRememberedAboutOpen(
 		project.id,
-		activeDocs.length === 0,
+		activeDocs.length === 0 && !showWork,
 	);
 
 	const overviewRefreshEnabled = project.overviewRefreshEnabled === true;
@@ -255,15 +277,16 @@ export function ProjectOverview({
 	).length;
 
 	// Total strictly matches the number of active documents
-	const totalDocs = activeDocs.length > 0 ? activeDocs.length : 1;
-	const coveragePercent = Math.round((completedDocs / totalDocs) * 100);
+	const totalDocs = activeDocs.length;
+	const coveragePercent = totalDocs
+		? Math.round((completedDocs / totalDocs) * 100)
+		: 0;
 
-	// The four counts the AI works from. Said once, here — the header already
-	// carries documents and contexts, so this row is the only other place.
+	// Show the actual source counts, including zero when the project is new.
 	const metrics = [
 		{
 			label: "Documents ready",
-			value: `${completedDocs}/${totalDocs}`,
+			value: totalDocs ? `${completedDocs}/${totalDocs}` : 0,
 		},
 		{ label: "Tech stack", value: project.techStack?.length || 0 },
 		{ label: "Features", value: project.features?.length || 0 },
@@ -279,7 +302,7 @@ export function ProjectOverview({
 	};
 
 	return (
-		<div className="space-y-6">
+		<div className="@container/brief space-y-5 pt-2">
 			<ChunkingCheckPrompt
 				projectId={projectId}
 				settingsHref={`${basePath}/projects/${projectId}?tab=settings&settingsTab=retrieval`}
@@ -289,55 +312,77 @@ export function ProjectOverview({
 				organizationId={organizationId}
 				onApplied={onProjectUpdated}
 			/>
-			{/* Status band: what the project has to work with, in one surface,
-			    with the pipeline beside it. Coverage, the four counts and the
-			    document list used to sit in a hero, an aside, four icon cards
-			    and a column; they now share two panels above the fold. */}
-			<div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1.2fr)_minmax(340px,0.9fr)]">
+			{(project.goals ||
+				project.description ||
+				!!project.tags?.length) && (
+				<div className="space-y-2">
+					{(project.goals || project.description) && (
+						<p className="line-clamp-3 max-w-prose break-words text-base leading-6 text-foreground">
+							{project.goals?.trim() || project.description}
+						</p>
+					)}
+					{!!project.tags?.length && (
+						<div className="flex flex-wrap gap-2 text-xs text-muted-foreground">
+							{project.tags.map((tag) => (
+								<span key={tag} className="break-all">
+									{tag}
+								</span>
+							))}
+						</div>
+					)}
+				</div>
+			)}
+			{organizationId &&
+				onNavigateToTab &&
+				(showWork || showDecisions) && (
+					<ProjectBrief
+						projectId={projectId}
+						organizationId={organizationId}
+						navigate={onNavigateToTab}
+						showWork={showWork}
+						showDecisions={showDecisions}
+					/>
+				)}
+			<div className="grid gap-5 border-t border-border pt-4 @3xl/brief:grid-cols-5 @3xl/brief:gap-10">
 				<section
 					data-onboarding-target="overview-readiness"
-					className="app-surface rounded-lg px-5 py-4 sm:px-6"
+					className="min-w-0 @3xl/brief:col-span-3"
 				>
 					<div className="flex items-center gap-1.5">
-						<p className="app-editorial-label">Document coverage</p>
+						<p className="text-sm font-semibold">
+							Document coverage
+						</p>
 						<PageTourButton pageId="overview" />
 					</div>
-					<div className="mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-1">
-						<p className="text-2xl tabular-nums text-foreground">
-							{coveragePercent}%
-						</p>
-						<p className="text-sm text-muted-foreground">
-							{completedDocs === totalDocs
-								? "Core planning documents are complete. The AI has enough to build from."
-								: `${completedDocs} of ${totalDocs} core planning documents complete, ${inFlightDocs} in progress.`}
-						</p>
-					</div>
-					<div
-						role="progressbar"
-						aria-label="Document coverage"
-						aria-valuemin={0}
-						aria-valuemax={100}
-						aria-valuenow={coveragePercent}
-						className="mt-3 h-1 overflow-hidden rounded-full bg-muted"
-					>
-						<div
-							className="h-full rounded-full bg-foreground"
-							style={{ width: `${coveragePercent}%` }}
-						/>
-					</div>
+					{totalDocs > 0 && (
+						<div className="mt-2 flex items-center gap-3">
+							<progress
+								aria-label="Document coverage"
+								value={completedDocs}
+								max={totalDocs}
+								className="h-1 w-24 accent-foreground"
+							/>
+							<p className="text-xs text-muted-foreground">
+								{t("progress", {
+									percent: coveragePercent,
+									active: inFlightDocs,
+								})}
+							</p>
+						</div>
+					)}
 					{/* The four counts the AI works from, on the same surface. */}
 					<dl
 						data-onboarding-target="overview-metrics"
-						className="mt-4 grid grid-cols-2 gap-x-6 gap-y-3 border-t border-border pt-4 sm:grid-cols-4"
+						className="mt-3 grid grid-cols-2 gap-3 @lg/brief:grid-cols-4"
 					>
 						{metrics.map((metric) => (
 							<div key={metric.label}>
-								<dd className="text-lg tabular-nums text-foreground">
-									{metric.value}
-								</dd>
 								<dt className="text-xs text-muted-foreground">
 									{metric.label}
 								</dt>
+								<dd className="text-sm font-medium tabular-nums text-foreground">
+									{metric.value}
+								</dd>
 							</div>
 						))}
 					</dl>
@@ -345,14 +390,14 @@ export function ProjectOverview({
 
 				{/* Document pipeline */}
 				<section
-					className="app-surface rounded-lg px-5 py-5 sm:px-6"
+					className="min-w-0 @3xl/brief:col-span-2"
 					data-onboarding-target="overview-pipeline"
 				>
-					<p className="app-editorial-label mb-4">
+					<p className="mb-3 text-sm font-semibold">
 						Document pipeline
 					</p>
 					{pipelineDocs.length === 0 ? (
-						<div className="rounded-lg border border-dashed border-border px-4 py-8 text-center">
+						<div className="text-left">
 							<p className="text-sm font-medium text-foreground">
 								No documents yet
 							</p>
@@ -471,8 +516,8 @@ export function ProjectOverview({
 					onNavigateToTab={onNavigateToTab}
 				/>
 			) : (
-				<section className="app-surface rounded-lg">
-					<div className="flex items-start gap-3 px-5 py-4 sm:px-6">
+				<section className="border-t border-border">
+					<div className="flex items-start gap-3 pt-4 pb-2">
 						<button
 							type="button"
 							onClick={toggleAbout}
@@ -481,7 +526,7 @@ export function ProjectOverview({
 							className="flex min-w-0 flex-1 flex-col gap-1.5 text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
 						>
 							<span className="flex items-center gap-2">
-								<span className="app-editorial-label">
+								<span className="text-sm font-semibold">
 									About this project
 								</span>
 								<ChevronDownIcon
@@ -509,7 +554,7 @@ export function ProjectOverview({
 						/>
 					</div>
 					{!aboutOpen ? (
-						<div className="flex flex-wrap items-center gap-1.5 border-t border-border px-5 py-3 sm:px-6">
+						<div className="flex flex-wrap items-center gap-1.5">
 							{project.projectTypes.map((type) => (
 								<span
 									key={type}
@@ -687,35 +732,28 @@ export function ProjectOverview({
 			{/* Quiet Agent Runtime summary — full configuration lives in Settings -> Agent Runtime */}
 			<section
 				aria-label="Agent runtime"
-				className="app-surface rounded-lg px-5 py-3.5 sm:px-6"
+				className="border-t border-border py-3 pr-10"
 			>
 				<div className="flex flex-wrap items-center justify-between gap-3">
 					<div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-xs">
 						<span className="inline-flex items-center gap-1.5 font-medium text-foreground">
 							<ServerCogIcon className="size-3.5 text-primary" />
-							Agent runtime
-						</span>
-						<span aria-hidden="true" className="text-border">
-							·
-						</span>
-						<span className="inline-flex items-center gap-1 text-muted-foreground">
-							{delegationPrefs.preferredServerScope === "TEAM" ? (
-								<Building2Icon className="size-3" />
-							) : (
-								<LaptopIcon className="size-3" />
-							)}
-							{delegationPrefs.preferredServerScope === "TEAM"
-								? "Company Server"
-								: "Fabric Desktop (:9100)"}
-						</span>
-						<span aria-hidden="true" className="text-border">
-							·
+							Machines &amp; execution
 						</span>
 						<span className="text-muted-foreground">
-							Harness:{" "}
-							<span className="font-medium text-foreground">
-								{activeHarnessOption.shortLabel}
-							</span>
+							{machines.isFetching && !machines.data
+								? "Loading…"
+								: machines.isError
+									? "Could not load machines"
+									: !preferredMachine && !unavailableMachine
+										? "No machine selected"
+										: assigned
+											? assigned.name +
+												" · " +
+												(assigned.scope === "TEAM"
+													? "Team"
+													: "Personal")
+											: "Selected machine unavailable"}
 						</span>
 					</div>
 					<button

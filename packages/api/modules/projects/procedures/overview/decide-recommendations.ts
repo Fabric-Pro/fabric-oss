@@ -18,7 +18,9 @@ import {
  * One call decides every id in one transaction and answers one typed outcome
  * per id: APPLIED, REJECTED, KEPT, REMOVED, OUTDATED, ALREADY_DECIDED (with
  * who decided and when), SUPERSEDED or INVALID (with a reason). A refused id
- * is an outcome, not an HTTP error, and the other ids still apply.
+ * is an outcome, not an HTTP error, and the other ids still apply. An accept
+ * or remove of a recommendation citing evidence the caller may not open is
+ * refused as INVALID `evidence_restricted`, matching the withheld read.
  *
  * AUTHORIZATION: the rollout gate first (off → NOT_FOUND for every caller),
  * then `PROJECT_UPDATE` at the gate (no tie → NOT_FOUND, a Viewer or

@@ -145,8 +145,8 @@ test.describe("Roadmap filters (Phase 2) — happy path", () => {
 
 		// ─── Step 5-6: toggle "Missing description" ────────────────────────
 		// "Missing description" is a secondary filter under the inline
-		// "More filters" disclosure (collapsed by default) — open it first.
-		await page.getByRole("button", { name: /more filters/i }).click();
+		// "Filters" disclosure (collapsed by default) — open it first.
+		await page.getByRole("button", { name: /^filters/i }).click();
 		await page.getByLabel("Missing description").check();
 
 		await expect

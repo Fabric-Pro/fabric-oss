@@ -74,25 +74,70 @@ interface PaletteEntry {
 	value: string;
 }
 
+/**
+ * Try the possible ends of the bold name in order. Multiple candidates can
+ * open a function before the same closing parenthesis. Reuse that close
+ * instead of scanning the rest of the line again for each candidate.
+ */
+function paletteBullet(line: string): { name: string; value: string } | null {
+	const prefix = /^\s*[-*]\s+\*\*(?=.)/.exec(line);
+	if (!prefix) {
+		return null;
+	}
+	const nameStart = prefix[0].length;
+	const nameEnd = /\*\*\s*\(/g;
+	nameEnd.lastIndex = nameStart + 1;
+	const valueStart = /`?([^`()]*)(\(|`?\))/y;
+	let close = -1;
+	for (let end = nameEnd.exec(line); end; end = nameEnd.exec(line)) {
+		valueStart.lastIndex = nameEnd.lastIndex;
+		const match = valueStart.exec(line);
+		if (!match) {
+			continue;
+		}
+		let value = match[1];
+		if (match[2] === "(") {
+			const open = valueStart.lastIndex - 1;
+			if (close < open) {
+				close = line.indexOf(")", open + 1);
+			}
+			if (close === -1) {
+				return null;
+			}
+			if (line[close + 1] !== ")" && !line.startsWith("`)", close + 1)) {
+				continue;
+			}
+			value += line.slice(open, close + 1);
+		}
+		const name = line.slice(nameStart, end.index);
+		// The original single-line name cannot cross a line separator.
+		return /^.+$/.test(name) ? { name, value } : null;
+	}
+	return null;
+}
+
 function paletteEntries(body: string): PaletteEntry[] {
 	const entries: PaletteEntry[] = [];
 	let subsection = "";
 	for (const line of body.split(/\r?\n/)) {
-		const heading = /^###\s+(.+)$/.exec(line);
+		// Keep the final character of a whitespace-only heading, but
+		// don't retry a long capture at each leading space.
+		const heading = /^###\s+(\S.*|.)$/.exec(line);
 		if (heading) {
 			subsection = heading[1].toLowerCase();
 			continue;
 		}
-		const bullet =
-			/^\s*[-*]\s+\*\*(.+?)\*\*\s*\(`?([^`()]*(?:\([^)]*\))?)`?\)/.exec(
-				line,
-			);
+		const bullet = paletteBullet(line);
 		if (!bullet) {
 			continue;
 		}
-		const value = concreteColor(bullet[2]);
+		const value = concreteColor(bullet.value);
 		if (value) {
-			entries.push({ subsection, name: bullet[1].toLowerCase(), value });
+			entries.push({
+				subsection,
+				name: bullet.name.toLowerCase(),
+				value,
+			});
 		}
 	}
 	return entries;
@@ -161,7 +206,9 @@ function concreteFontStack(raw: string): string | null {
 
 function parseFontFamily(body: string): string | undefined {
 	for (const line of body.split(/\r?\n/)) {
-		const primary = /^\s*[-*]\s+\*\*Primary:?\*\*:?\s*(.+)$/i.exec(line);
+		const primary = /^\s*[-*]\s+\*\*Primary:?\*\*:?\s*(\S.*|.)$/i.exec(
+			line,
+		);
 		if (primary) {
 			const stack = concreteFontStack(primary[1]);
 			if (stack) {
@@ -170,7 +217,7 @@ function parseFontFamily(body: string): string | undefined {
 		}
 	}
 	for (const line of body.split(/\r?\n/)) {
-		const row = /^\|\s*Body Text\s*\|\s*([^|]+)\|/i.exec(line);
+		const row = /^\|\s*Body Text\s*\|\s*([^\s|][^|]*|[^|])\|/i.exec(line);
 		if (row) {
 			const stack = concreteFontStack(row[1]);
 			if (stack) {

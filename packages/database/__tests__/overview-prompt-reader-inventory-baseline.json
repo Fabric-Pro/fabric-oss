@@ -1,0 +1,202 @@
+{
+	"agents/langchain/project-document-generator/unified-server.ts": {
+		"decision": "raw",
+		"reason": "Receives techStack and features in the A2A projectContext, already marked by the caller, and passes them into prompt text."
+	},
+	"agents/langchain/weave-planners/src/pattern/agent.ts": {
+		"decision": "raw",
+		"reason": "Receives a marked techStack for the prompt; strips the marker before using it in the retrieval query."
+	},
+	"agents/langchain/weave-readers/src/routes/spindle.ts": {
+		"decision": "raw",
+		"reason": "Research prompt text from a projectContext already marked by the caller."
+	},
+	"agents/langchain/weave-readers/src/routes/thread.ts": {
+		"decision": "raw",
+		"reason": "Prompt text from a projectContext already marked by the caller."
+	},
+	"agents/langchain/weave-shuttle/src/routes/a2a.ts": {
+		"decision": "raw",
+		"reason": "Forwards a projectContext already marked by the caller."
+	},
+	"apps/web/app/api/agents/fabric-ai/stream/direct-turn.ts": {
+		"decision": "marked",
+		"reason": "Chat system context: goals marked before truncation; also the producer of the direct-chat workflow projectContext."
+	},
+	"apps/web/app/api/internal/agent-execution-context/[codingRunId]/route.ts": {
+		"decision": "marked",
+		"reason": "Coding-agent context JSON: techStack stays a string[] of the same length."
+	},
+	"apps/web/modules/saas/projects/components/DocumentEditor.tsx": {
+		"decision": "raw",
+		"reason": "UI display only; no model prompt."
+	},
+	"apps/web/modules/saas/projects/components/ProjectCreationWizard.tsx": {
+		"decision": "raw",
+		"reason": "Creation form values before any Overview item exists."
+	},
+	"apps/web/modules/saas/projects/components/ProjectHeader.tsx": {
+		"decision": "raw",
+		"reason": "UI display only."
+	},
+	"apps/web/modules/saas/projects/components/ProjectOverview.tsx": {
+		"decision": "raw",
+		"reason": "UI display only; the Overview shows states itself."
+	},
+	"apps/web/modules/saas/projects/components/overview/OverviewShapeSection.tsx": {
+		"decision": "raw",
+		"reason": "UI display only; the Overview shows states itself."
+	},
+	"apps/web/modules/saas/projects/components/repository-import/RepositoryImportPanel.tsx": {
+		"decision": "raw",
+		"reason": "UI for the repository import, which writes the columns."
+	},
+	"apps/web/modules/saas/projects/components/stories/StoryWorkspace.tsx": {
+		"decision": "raw",
+		"reason": "UI display only."
+	},
+	"packages/api/modules/agents/procedures/context.ts": {
+		"decision": "marked",
+		"reason": "Agent context JSON: goals marked before the 700-character cut."
+	},
+	"packages/api/modules/coding-runs/lib/requirement-check.ts": {
+		"decision": "marked",
+		"reason": "Compares the Loop stack snapshot against the same marked join loop-context produces."
+	},
+	"packages/api/modules/projects/lib/readiness/evidence.ts": {
+		"decision": "raw",
+		"reason": "Readiness counts."
+	},
+	"packages/api/modules/projects/procedures/azure-devops/start-code-setup.ts": {
+		"decision": "raw",
+		"reason": "The analysis the value feeds is saved as project context, embedded and read back as Overview refresh evidence; a copied marker would persist."
+	},
+	"packages/api/modules/projects/procedures/discovery/start-discovery.ts": {
+		"decision": "marked",
+		"reason": "Marked at the API load; the workflow input keeps its string[] type."
+	},
+	"packages/api/modules/projects/procedures/get-document-recommendations.ts": {
+		"decision": "raw",
+		"reason": "Keyword matching for document recommendations, not a prompt."
+	},
+	"packages/api/modules/projects/procedures/stories/enhance-feature.ts": {
+		"decision": "marked",
+		"reason": "Prompt template variable techStack."
+	},
+	"packages/api/modules/projects/procedures/update-project.ts": {
+		"decision": "raw",
+		"reason": "Writes the columns."
+	},
+	"packages/api/modules/projects/utils/document-recommendations.ts": {
+		"decision": "raw",
+		"reason": "Keyword matching, not a prompt."
+	},
+	"packages/api/modules/prompts/procedures/render.ts": {
+		"decision": "raw",
+		"reason": "Prompt preview; projectContext is client-supplied and carries no state."
+	},
+	"packages/api/modules/weave/lib/refine-request-turn.ts": {
+		"decision": "marked",
+		"reason": "Weave refine prompt."
+	},
+	"packages/api/modules/weave/procedures/chat.ts": {
+		"decision": "marked",
+		"reason": "A2A projectContext for the Weave agents."
+	},
+	"packages/api/modules/weave/procedures/create-plan.ts": {
+		"decision": "marked",
+		"reason": "A2A projectContext; a client-supplied techStack stays raw."
+	},
+	"packages/api/modules/weave/procedures/retry-generation.ts": {
+		"decision": "marked",
+		"reason": "A2A projectContext for the Weave agents."
+	},
+	"packages/api/modules/weave/procedures/revise-plan.ts": {
+		"decision": "marked",
+		"reason": "A2A projectContext for the Weave agents."
+	},
+	"packages/database/prisma/queries/projects/conversations.ts": {
+		"decision": "raw",
+		"reason": "Returned to the chat UI and read for the project id only; no prompt consumer."
+	},
+	"packages/database/prisma/queries/projects/list-guest-projects.ts": {
+		"decision": "raw",
+		"reason": "Project list for the UI."
+	},
+	"packages/database/prisma/queries/projects/overview-items.ts": {
+		"decision": "raw",
+		"reason": "Overview sync and item writes."
+	},
+	"packages/database/prisma/queries/projects/overview-read.ts": {
+		"decision": "raw",
+		"reason": "Overview read model; carries states itself."
+	},
+	"packages/database/prisma/queries/projects/overview-refresh-context.ts": {
+		"decision": "raw",
+		"reason": "Overview refresh input; the refresh reads items with their classification."
+	},
+	"packages/database/prisma/queries/projects/projects.ts": {
+		"decision": "raw",
+		"reason": "Project CRUD and REST v1 row shape."
+	},
+	"packages/database/prisma/queries/projects/scan.ts": {
+		"decision": "marked",
+		"reason": "Project-meta scan item goes only into scanner prompts; nothing persists or embeds it."
+	},
+	"packages/temporal/src/activities/coding-run/index.ts": {
+		"decision": "marked",
+		"reason": "Coding-agent implementation request."
+	},
+	"packages/temporal/src/activities/coding-run/spike.ts": {
+		"decision": "marked",
+		"reason": "Spike prompt."
+	},
+	"packages/temporal/src/activities/delivery-track/classify.ts": {
+		"decision": "marked",
+		"reason": "Classifier prompt."
+	},
+	"packages/temporal/src/activities/discovery/index.ts": {
+		"decision": "raw",
+		"reason": "Formats values from the workflow input, already marked by start-discovery."
+	},
+	"packages/temporal/src/activities/orchestrator/execution/handlers/weave-query-handler.ts": {
+		"decision": "marked",
+		"reason": "A2A projectContext for agents."
+	},
+	"packages/temporal/src/activities/project-document-generation.ts": {
+		"decision": "marked",
+		"reason": "Document generation prompts; echo allowlist keeps raw and marked; marker stripped before save."
+	},
+	"packages/temporal/src/activities/project-import.ts": {
+		"decision": "raw",
+		"reason": "Writes the columns; marking would store the marker."
+	},
+	"packages/temporal/src/activities/project-metadata.ts": {
+		"decision": "marked",
+		"reason": "Shared loader for the orchestrator, direct chat and trigger system prompts."
+	},
+	"packages/temporal/src/activities/prompt-activities.ts": {
+		"decision": "raw",
+		"reason": "Formats a projectContext its only caller, document generation, has already marked."
+	},
+	"packages/temporal/src/activities/prototypes/assemble-prototype-context.ts": {
+		"decision": "marked",
+		"reason": "Prototype generation prompt."
+	},
+	"packages/temporal/src/activities/weave/enrich-delegation.ts": {
+		"decision": "marked",
+		"reason": "Weave delegation prompt."
+	},
+	"packages/temporal/src/lib/coding-execution/loop-context.ts": {
+		"decision": "marked",
+		"reason": "Reviewed stack source for Loop coding agents."
+	},
+	"packages/temporal/src/lib/company-context-retrieval.ts": {
+		"decision": "raw",
+		"reason": "Retrieval query text; a marker would skew similarity."
+	},
+	"packages/temporal/src/lib/story-category-classifier.ts": {
+		"decision": "marked",
+		"reason": "Classifier prompt."
+	}
+}

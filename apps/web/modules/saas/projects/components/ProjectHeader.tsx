@@ -11,11 +11,12 @@ import {
 	TooltipTrigger,
 } from "@ui/components/tooltip";
 import {
-	CheckCircleIcon,
+	ChevronRightIcon,
 	EditIcon,
 	FileTextIcon,
 	FolderIcon,
 } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { ProjectPresenceBar } from "./ProjectPresenceBar";
@@ -50,6 +51,7 @@ type Props = {
 	currentUserId?: string;
 	organizationId?: string | null;
 	canEdit?: boolean;
+	compact?: boolean;
 };
 
 export function ProjectHeader({
@@ -57,8 +59,8 @@ export function ProjectHeader({
 	currentUserId,
 	organizationId,
 	canEdit,
+	compact = false,
 }: Props) {
-	const _t = useTranslations();
 	const tTooltip = useTranslations("tooltips.projectHeader");
 	const router = useRouter();
 	const basePath = useBasePath() || "/app";
@@ -90,7 +92,22 @@ export function ProjectHeader({
 			{/* Identity row: title · status · meta · actions — one compact line
 			    that lets the page below breathe (replaces the tall hero card). */}
 			<div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-				<h1 className="min-w-0 text-xl font-semibold tracking-[-0.015em] text-foreground">
+				{compact && (
+					<Link
+						href={`${basePath}/projects`}
+						className="inline-flex items-center gap-2 rounded text-[0.8125rem] text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+					>
+						Projects{" "}
+						<ChevronRightIcon className="size-3.5" aria-hidden />
+					</Link>
+				)}
+				<h1
+					className={
+						compact
+							? "min-w-0 max-w-full text-base font-semibold tracking-tight [overflow-wrap:anywhere]"
+							: "min-w-0 max-w-full text-lg font-semibold tracking-tight text-foreground [overflow-wrap:anywhere]"
+					}
+				>
 					<ProjectTitleInlineEdit
 						projectId={project.id}
 						organizationId={organizationId}
@@ -99,51 +116,46 @@ export function ProjectHeader({
 						renderDisplay={(name) => (
 							<span className="text-foreground">{name}</span>
 						)}
-						inputClassName="h-9 bg-transparent text-xl font-semibold border-primary/40"
+						inputClassName="h-9 bg-transparent text-lg font-semibold border-primary/40"
 					/>
 				</h1>
 
-				<div className="flex flex-wrap items-center gap-2">
-					{/* The status badge is gone. Active said nothing — every
-					    project anyone opens is active — and beside the readiness
-					    indicator a green pill next to a checklist read as "you're
-					    fine". Draft, Completed and Archived were kept for a while
-					    on the grounds that they carry information, but a badge
-					    that appears only sometimes is a worse signal than none:
-					    the header now has exactly one status, and it is
-					    readiness. Project status still shows on the projects
-					    list, where it is what you are scanning for. */}
-					<ProjectReadinessIndicator />
-				</div>
+				{!compact && <ProjectReadinessIndicator compact />}
 
-				{/* Meta: documents · contexts · type chips */}
-				<div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-					{project._count && (
-						<>
-							<span className="flex items-center gap-1.5 text-muted-foreground text-sm">
-								<FileTextIcon className="size-3.5" />
-								{project._count.documents} document
-								{project._count.documents !== 1 ? "s" : ""}
-							</span>
-							<span className="flex items-center gap-1.5 text-muted-foreground text-sm">
-								<FolderIcon className="size-3.5" />
-								{project._count.contexts} context
-								{project._count.contexts !== 1 ? "s" : ""}
-							</span>
-						</>
+				{!compact &&
+					(project._count || project.projectTypes.length > 0) && (
+						<div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+							{project._count && (
+								<>
+									<span className="flex items-center gap-1.5 text-muted-foreground text-sm">
+										<FileTextIcon className="size-3.5" />
+										{project._count.documents} document
+										{project._count.documents !== 1
+											? "s"
+											: ""}
+									</span>
+									<span className="flex items-center gap-1.5 text-muted-foreground text-sm">
+										<FolderIcon className="size-3.5" />
+										{project._count.contexts} context
+										{project._count.contexts !== 1
+											? "s"
+											: ""}
+									</span>
+								</>
+							)}
+							{project.projectTypes.map((type) => (
+								<span
+									key={type}
+									className="app-soft-badge rounded-sm px-2 py-0.5 text-xs"
+								>
+									{type}
+								</span>
+							))}
+						</div>
 					)}
-					{project.projectTypes.map((type) => (
-						<span
-							key={type}
-							className="app-soft-badge rounded-sm px-2 py-0.5 text-xs"
-						>
-							{type}
-						</span>
-					))}
-				</div>
-
 				{/* Presence + actions */}
-				<div className="ml-auto flex min-w-0 flex-wrap items-center gap-2 max-sm:w-full max-sm:[&_button]:min-h-11 max-sm:[&_button]:min-w-11 pointer-coarse:[&_button]:min-h-11 pointer-coarse:[&_button]:min-w-11">
+				<div className="ml-auto flex min-w-0 flex-wrap items-center gap-2 max-sm:w-full max-sm:justify-end max-sm:[&>button:first-child]:mr-auto max-sm:[&_button]:min-h-11 max-sm:[&_button]:min-w-11 pointer-coarse:[&_button]:min-h-11 pointer-coarse:[&_button]:min-w-11">
+					{compact && <ProjectReadinessIndicator inlineSetup />}
 					{/* Quick-access favorite (#1694). Not gated by `canEdit` —
 					    favoriting is a per-user preference, not a project edit,
 					    so a viewer must be able to do it. Always visible here
@@ -158,61 +170,57 @@ export function ProjectHeader({
 					{currentUserId && (
 						<ProjectPresenceBar currentUserId={currentUserId} />
 					)}
-					{project.status !== "COMPLETED" && (
+					{canEdit && (
 						<Tooltip>
 							<TooltipTrigger asChild>
 								<Button
-									variant="outline"
+									variant={compact ? "ghost" : "outline"}
 									size="sm"
-									className="gap-2 border-success/25 bg-success/10 text-success hover:border-success/45 hover:bg-success/15"
+									onClick={handleEditProject}
+									className={
+										compact
+											? "size-8 p-0 text-muted-foreground"
+											: "gap-2"
+									}
 								>
-									<CheckCircleIcon className="size-4" />
-									Mark Complete
+									<EditIcon className="size-4" />
+									<span
+										className={
+											compact ? "sr-only" : undefined
+										}
+									>
+										Edit Project
+									</span>
 								</Button>
 							</TooltipTrigger>
 							<TooltipContent>
-								{tTooltip("markComplete")}
-							</TooltipContent>
-						</Tooltip>
-					)}
-					<Tooltip>
-						<TooltipTrigger asChild>
-							<Button
-								variant="outline"
-								size="sm"
-								onClick={handleEditProject}
-								className="gap-2"
-							>
-								<EditIcon className="size-4" />
-								Edit Project
-							</Button>
-						</TooltipTrigger>
-						<TooltipContent>
-							{/* The wizard's copy names the repository link and
+								{/* The wizard's copy names the repository link and
 							    integrations, which the edit screen does not
 							    touch — they moved to the project's own tabs and
 							    settings. Wrong copy under the new flow, right
 							    copy under the old one, so it follows the same
 							    switch the button's destination does. */}
-							{tTooltip(
-								simplifiedCreation && project.status !== "DRAFT"
-									? "editProjectBasics"
-									: "editProject",
-							)}
-						</TooltipContent>
-					</Tooltip>
+								{tTooltip(
+									simplifiedCreation &&
+										project.status !== "DRAFT"
+										? "editProjectBasics"
+										: "editProject",
+								)}
+							</TooltipContent>
+						</Tooltip>
+					)}
 				</div>
 			</div>
 
 			{/* Description — single truncated line, only when present */}
-			{project.description && (
+			{!compact && project.description && (
 				<p className="line-clamp-1 max-w-3xl text-muted-foreground text-sm">
 					{project.description}
 				</p>
 			)}
 
 			{/* Tags */}
-			{project.tags && project.tags.length > 0 && (
+			{!compact && project.tags && project.tags.length > 0 && (
 				<div className="flex flex-wrap gap-2">
 					{project.tags.map((tag) => (
 						<span

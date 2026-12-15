@@ -252,8 +252,8 @@ jobs:
     needs: [promotion_policy]
     name: build web image
     # The web Dockerfile grants Node a 12 GiB heap. Private standard runners
-    # cannot fit that build; use the larger native x64 tier for private PRs.
-    runs-on: ${{ github.repository == 'Fabric-Pro/fabric-dev' && 'ubuntu-8core' || 'ubuntu-latest' }}
+    # cannot fit that build; use the Namespace x64 8-vCPU runner instead of paid ubuntu-8core.
+    runs-on: ${{ github.repository == 'Fabric-Pro/fabric-dev' && 'namespace-profile-vitest-amd8' || 'ubuntu-latest' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

@@ -2355,3 +2355,12 @@ export async function listUserDraftProjects(opts: {
 		take: opts.limit ?? 5,
 	});
 }
+
+/** Re-check access before a worker forwards a reviewed project decision. */
+export function canReadLoopDecisions(projectId: string, userId: string) {
+	return projectPermissionHolds(
+		projectId,
+		userId,
+		Permissions.ARCHITECTURE_DECISION_READ,
+	);
+}

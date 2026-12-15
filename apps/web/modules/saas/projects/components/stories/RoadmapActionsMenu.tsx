@@ -139,7 +139,9 @@ export function RoadmapActionsMenu({
 		>
 			<DropdownMenuTrigger asChild>
 				<Button
-					variant="outline"
+					variant="ghost"
+					className="h-8 w-8 p-0 text-muted-foreground"
+					title={t("trigger")}
 					size="sm"
 					aria-label={t("trigger")}
 					data-onboarding-target="roadmap-actions"
@@ -149,7 +151,7 @@ export function RoadmapActionsMenu({
 						aria-hidden
 						className="size-4"
 					/>
-					{t("trigger")}
+					<span className="sr-only">{t("trigger")}</span>
 				</Button>
 			</DropdownMenuTrigger>
 			<DropdownMenuContent align="end" className="max-w-xs">

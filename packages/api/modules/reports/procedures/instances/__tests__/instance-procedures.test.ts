@@ -545,7 +545,7 @@ describe("createInstanceProcedure — project reports", () => {
 			"example-project",
 			ctx.user.id,
 			"REPORT_READ",
-			undefined,
+			{ user: ctx.user, session: ctx.session },
 			{ admitUnreachableOrganizationMember: true },
 		);
 		expect(mockCreateTemplateInstance).toHaveBeenCalledWith(

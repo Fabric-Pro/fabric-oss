@@ -267,6 +267,7 @@ export interface FabricAgentLaunchOptions {
 }
 
 interface FabricAgentLauncherContextValue {
+	sidebarShortcut?: string;
 	isOpen: boolean;
 	launchContext: FabricAgentLaunchContext | null;
 	openLauncher: (
@@ -1569,7 +1570,10 @@ function FabricAgentLauncherSheet({
 	);
 }
 
-export function FabricAgentLauncherProvider({ children }: PropsWithChildren) {
+export function FabricAgentLauncherProvider({
+	children,
+	sidebar = false,
+}: PropsWithChildren<{ sidebar?: boolean }>) {
 	const pathname = usePathname();
 	const shortcutLabel = useShortcutLabel();
 	const [isOpen, setIsOpen] = useState(false);
@@ -1760,8 +1764,17 @@ export function FabricAgentLauncherProvider({ children }: PropsWithChildren) {
 			document.removeEventListener("keydown", handleKeyDown, true);
 	}, [ambientContext, isOpen]);
 
+	// The workflow canvas has its own Ask AI bar in the same bottom-centre spot;
+	// the keyboard shortcut still opens the launcher there.
+	const showLauncherTrigger =
+		!pathname?.includes("/agents/fabric-ai") &&
+		!isWorkflowCanvasPath(pathname ?? "") &&
+		!isAgentBuilderPath(pathname ?? "");
+	const sidebarShortcut =
+		sidebar && showLauncherTrigger ? shortcutLabel : undefined;
 	const value = useMemo<FabricAgentLauncherContextValue>(
 		() => ({
+			sidebarShortcut,
 			isOpen,
 			launchContext,
 			openLauncher,
@@ -1775,6 +1788,7 @@ export function FabricAgentLauncherProvider({ children }: PropsWithChildren) {
 			clearExpandHandoff,
 		}),
 		[
+			sidebarShortcut,
 			ambientContext,
 			clearContext,
 			clearExpandHandoff,
@@ -1796,18 +1810,12 @@ export function FabricAgentLauncherProvider({ children }: PropsWithChildren) {
 		setDraftInput(undefined);
 	}, [pathname]);
 
-	// The workflow canvas has its own Ask AI bar in the same bottom-centre spot;
-	// the keyboard shortcut still opens the launcher there.
-	const shouldShowFloatingTrigger =
-		!pathname?.includes("/agents/fabric-ai") &&
-		!isWorkflowCanvasPath(pathname ?? "") &&
-		!isAgentBuilderPath(pathname ?? "");
 	const isMobile = useIsMobile();
 
 	return (
 		<FabricAgentLauncherContext.Provider value={value}>
 			{children}
-			{shouldShowFloatingTrigger ? (
+			{showLauncherTrigger && !sidebar ? (
 				<Button
 					type="button"
 					onClick={() => openLauncher()}

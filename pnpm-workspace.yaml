@@ -147,8 +147,9 @@ overrides:
   "katex@^0.16.0": "0.18.2"
   "shell-quote@^1.8.0": "^1.11.0"
   "handlebars@^4.0.0": "^4.7.10"
-  "protobufjs@^7.0.0": "^7.6.5"
-  "protobufjs@^8.0.0": "^8.6.6"
+  # GHSA-85hq-9rm8-3w8q, GHSA-vr58-973w-rrxh, GHSA-v773-3wx6-qc35.
+  "protobufjs@^7.0.0": "^7.6.6"
+  "protobufjs@^8.0.0": "^8.8.0"
   # GHSA-rmxm-3fg6-px4f: the 1.x line has no fixed release (affected
   # >=1.19.10 <2.1.3). Its consumers here are @modelcontextprotocol/sdk, which
   # declares `^1.19.9 || ^2.0.5`, and @copilotkit/runtime, which declares
@@ -173,8 +174,9 @@ overrides:
   "follow-redirects@^1.0.0": "^1.16.2"
   # Modern object APIs only; callable glob 7 and minimatch 3/5 stay separate.
   # Actual archiver-utils, rimraf and react-email consumers have Node guards.
-  "glob@^10.0.0": "14.0.2"
-  "glob@^11.0.0": "14.0.2"
+  # GHSA-c6wh-w8c3-cv3g, GHSA-qxr8-q827-836c.
+  "glob@^10.0.0": "14.0.6"
+  "glob@^11.0.0": "14.0.6"
   # 4.13.18 fixes GHSA-39q9-qp46-w8xg (`bodyLimit()` keeps every transfer chunk
   # in memory), which reaches the v1 API routes that use `hono/body-limit`, and
   # completes the validator fix for GHSA-92p4-j3wq-jmqx. This override decides
@@ -187,9 +189,11 @@ overrides:
   "minimatch@^3.0.0": "^3.1.4"
   # GHSA-cf2h-pxjq-68xw (minimatch 11.0.0-11.0.6: quadratic compile time for
   # long wildcard patterns); fixed in 11.0.7.
-  "minimatch@^9.0.0": "11.0.9"
-  "minimatch@^10.0.0": "11.0.9"
-  "minimatch@^11.0.0": "^11.0.7"
+  # GHSA-3924-r96c-gp9w (fixed in 11.0.10); the exact pins match the
+  # version `^11.0.10` resolves to, so one copy is installed.
+  "minimatch@^9.0.0": "11.0.12"
+  "minimatch@^10.0.0": "11.0.12"
+  "minimatch@^11.0.0": "^11.0.10"
   "@azure/monitor-opentelemetry@1.20.1>@azure/identity": "^4.14.1"
   "applicationinsights@3.17.0>@azure/identity": "^4.14.1"
   # GHSA-x8rm-f576-gq67: the PhoneNumber ReDoS affects graphql-scalars

@@ -120,11 +120,14 @@ export async function resolveParlumeTranscriptAccess(input: {
  * of every meeting they were not in. A caller has already checked that the
  * user reads the project.
  */
-export async function withheldParlumeTranscriptIds(input: {
-	projectId: string;
-	userId: string;
-}): Promise<Set<string>> {
-	const sessions = await db.parlumeMeetingSession.findMany({
+export async function withheldParlumeTranscriptIds(
+	input: {
+		projectId: string;
+		userId: string;
+	},
+	client: Prisma.TransactionClient = db,
+): Promise<Set<string>> {
+	const sessions = await client.parlumeMeetingSession.findMany({
 		where: {
 			projectId: input.projectId,
 			transcriptContextId: { not: null },

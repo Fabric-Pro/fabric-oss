@@ -23,6 +23,12 @@ export type SearchMatch = SearchDestination & { matchedAlias?: string };
  * and names the alias it matched.
  */
 const SEARCH_ALIASES: Record<string, readonly string[]> = {
+	"needs you": [
+		"agent inbox",
+		"approvals",
+		"blocked agents",
+		"review pull requests",
+	],
 	roadmap: ["backlog", "board", "sprint", "kanban"],
 	newsletter: ["release notes", "changelog", "what's new"],
 	projects: ["workspaces", "products"],

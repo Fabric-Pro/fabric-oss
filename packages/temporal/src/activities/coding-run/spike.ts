@@ -17,6 +17,7 @@ import {
 	applySpikeFindings as applySpikeFindingsQuery,
 	createFrame,
 	db,
+	markPlannedOverviewFieldsForPrompt,
 	type SpikeTrackChoice,
 	updateCodingRunStatus,
 } from "@repo/database";
@@ -111,6 +112,7 @@ export async function buildSpikePrompt(
 					visionCycle: true,
 					repositoryUrl: true,
 					defaultBranch: true,
+					organizationId: true,
 				},
 			},
 		},
@@ -121,6 +123,15 @@ export async function buildSpikePrompt(
 			"SpikeStoryNotFound",
 		);
 	}
+	// Accepted To Be tech reaches the agent marked as planned (Fizzy #2188),
+	// scoped by the organization that owns the project row.
+	const { techStack } = await markPlannedOverviewFieldsForPrompt(
+		{ techStack: story.project.techStack },
+		{
+			projectId: input.projectId,
+			organizationId: story.project.organizationId,
+		},
+	);
 
 	const branch = spikeBranchName(input.codingRunId);
 	const targetBranch = await resolveRunTargetBranch({
@@ -139,8 +150,8 @@ export async function buildSpikePrompt(
 	if (story.project.description) {
 		projectLines.push(`Description: ${story.project.description}`);
 	}
-	if (story.project.techStack.length > 0) {
-		projectLines.push(`Tech stack: ${story.project.techStack.join(", ")}`);
+	if (techStack.length > 0) {
+		projectLines.push(`Tech stack: ${techStack.join(", ")}`);
 	}
 	if (story.project.visionPurpose) {
 		projectLines.push(`Vision purpose: ${story.project.visionPurpose}`);

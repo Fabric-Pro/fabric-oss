@@ -57,12 +57,15 @@ vi.mock("@saas/organizations/hooks/use-organization-context", () => ({
 
 // The project the page registered with the ⌘J launcher (#2040). `null` is a
 // page without one, or a shell rendered outside the launcher's provider.
+const openLauncherMock = vi.hoisted(() => vi.fn());
 const launcherAmbientContext = vi.hoisted(() => ({
 	current: null as { projectId: string; projectName: string } | null,
 }));
 vi.mock("@saas/agents/components/FabricAgentLauncher", () => ({
 	useOptionalFabricAgentLauncher: () => ({
 		ambientContext: launcherAmbientContext.current,
+		sidebarShortcut: "Ctrl+J",
+		openLauncher: openLauncherMock,
 	}),
 }));
 
@@ -356,6 +359,31 @@ describe("NavBar — guest sidebar hygiene", () => {
 		guestMock.mockReturnValue(false);
 	}
 
+	it("opens the same contextual launcher from mobile and desktop navigation", async () => {
+		setupNonGuestOrgContext();
+		renderNavBar();
+		const triggers = screen.getAllByRole("button", {
+			name: /Open Fabric Agent/,
+		});
+		expect(triggers).toHaveLength(2);
+		for (const button of triggers) {
+			await userEvent.click(button);
+		}
+		expect(openLauncherMock).toHaveBeenCalledTimes(2);
+	});
+	it("offers the workspace inbox and keeps secondary commands available when folded", async () => {
+		setupNonGuestOrgContext();
+		renderNavBar();
+		const toggle = screen.getByRole("button", { name: "AI/ML" });
+		await userEvent.click(toggle);
+		expect(toggle).toHaveAttribute("aria-expanded", "false");
+		expect(captureSearchDestinations.mock.lastCall?.[0]).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({ href: "/app/org-1/agents/inbox" }),
+				expect.objectContaining({ href: "/app/org-1/agents" }),
+			]),
+		);
+	});
 	it("limits guest search links to account settings while visiting a host workspace", () => {
 		setupGuestOrgContext();
 		renderNavBar({ TODO_LIST: true });
@@ -791,8 +819,8 @@ describe("NavBar — project creation beside the Projects item", () => {
 		for (const create of creates) {
 			expect(create).toHaveAttribute("href", "/app/org-1/projects/new");
 			expect(create).toHaveAttribute("data-onboarding-target", "nav-new");
-			expect(create.className).toContain("bg-[var(--mkt-red)]");
-			expect(create.className).toContain("border-[var(--mkt-red)]");
+			expect(create).toHaveClass("text-muted-foreground");
+			expect(create).toHaveClass("hover:bg-foreground/10");
 			expect(create.className).toContain("focus-visible:ring-2");
 			const row = create.parentElement;
 			expect(

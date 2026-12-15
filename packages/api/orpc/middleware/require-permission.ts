@@ -37,6 +37,11 @@ import {
 import { DELETED_ORGANIZATION_ERROR_CODE } from "../../lib/deleted-organization";
 import { resolveEffectiveProjectPermissions } from "../../lib/effective-project-permissions";
 import { MISSING_ORGANIZATION_CONTEXT_ERROR_CODE } from "../../lib/missing-organization-context";
+import {
+	enforceOrganizationTwoFactor,
+	recordOrgMfaLookupFailure,
+	resolveOrgMfaMode,
+} from "../../lib/org-mfa-gate";
 import { PROJECT_NOT_FOUND_MESSAGE } from "./project-visibility";
 
 /**
@@ -160,7 +165,16 @@ export function requirePermission(permission: Permission) {
  */
 export async function assertSessionOrganizationPermission(
 	permission: Permission,
-	caller: { userId: string; activeOrganizationId: string | null },
+	caller: {
+		userId: string;
+		activeOrganizationId: string | null;
+		/** Session facts when the caller transports them (the oRPC door
+		 *  supplies both; the agent-runtime door supplies them from its
+		 *  audit context). Absent `twoFactorEnabled` is resolved from the
+		 *  user row below — only when the gate could apply. */
+		twoFactorEnabled?: boolean | null;
+		impersonatedBy?: string | null;
+	},
 ): Promise<void> {
 	if (!caller.activeOrganizationId) {
 		return;
@@ -179,6 +193,51 @@ export async function assertSessionOrganizationPermission(
 		throw new ORPCError("FORBIDDEN", {
 			message: "This organization has been deleted",
 			data: { errorCode: DELETED_ORGANIZATION_ERROR_CODE },
+		});
+	}
+	// ORG-WIDE MFA AGAINST THE SESSION ORGANIZATION (SOC 2 CC6.1). This
+	// check exists for requests with no oRPC tenant context, so no other
+	// gate sees them — the flag rides the membership lookup above (the
+	// organization row is already included; no second query). The
+	// fallback user lookup exists only for this gate: in observe mode its
+	// failure is recorded and the request proceeds as it would have
+	// before the gate; in enforce mode it propagates (fail closed). See
+	// `recordOrgMfaLookupFailure`.
+	const orgRequiresTwoFactor =
+		membership.organization?.requireTwoFactor ?? false;
+	const impersonated = Boolean(caller.impersonatedBy);
+	let userHasTwoFactor = caller.twoFactorEnabled === true;
+	let gateOutcomeKnown = true;
+	if (
+		orgRequiresTwoFactor &&
+		caller.twoFactorEnabled === undefined &&
+		!impersonated
+	) {
+		try {
+			const row = await db.user.findUnique({
+				where: { id: caller.userId },
+				select: { twoFactorEnabled: true },
+			});
+			userHasTwoFactor = row?.twoFactorEnabled === true;
+		} catch (error) {
+			if (resolveOrgMfaMode() === "enforce") {
+				throw error;
+			}
+			recordOrgMfaLookupFailure({
+				userId: caller.userId,
+				organizationId: caller.activeOrganizationId,
+			});
+			gateOutcomeKnown = false;
+		}
+	}
+	if (gateOutcomeKnown) {
+		enforceOrganizationTwoFactor({
+			userId: caller.userId,
+			organizationId: caller.activeOrganizationId,
+			isGuest: false,
+			impersonated,
+			userHasTwoFactor,
+			orgRequiresTwoFactor,
 		});
 	}
 	if (!hasPermission(resolveOrgPermissions(membership.role), permission)) {
@@ -292,7 +351,14 @@ export async function assertProjectPermission(
 	projectId: string,
 	userId: string,
 	permission: Permission,
-	context?: { allowedProjectIds?: string[] },
+	context?: {
+		allowedProjectIds?: string[];
+		/** Session user when the caller supplies one (the middleware always
+		 *  does). Its absence — handler-side callers passing only a userId —
+		 *  is resolved from the DB at the org-MFA gate below, not guessed. */
+		user?: { twoFactorEnabled?: boolean | null };
+		session?: { impersonatedBy?: string | null };
+	},
 	options?: {
 		/**
 		 * Admit an organization member who cannot open the project. Only for a
@@ -303,6 +369,8 @@ export async function assertProjectPermission(
 		 * with an empty result instead of an error.
 		 */
 		admitUnreachableOrganizationMember?: boolean;
+		/** oRPC path, when the caller is middleware, for the org-MFA record. */
+		procedurePath?: readonly string[];
 	},
 ): Promise<AuthorizedProject> {
 	const access = await resolveEffectiveProjectPermissions(projectId, userId);
@@ -365,6 +433,102 @@ export async function assertProjectPermission(
 	// different organization is refused here, with a typed error, rather than by
 	// the plain `Error` `grantProjectAccess` would throw after mutating.
 	assertProjectBindable(authorized);
+
+	// ORG-WIDE MFA AGAINST THE PROJECT'S ORGANIZATION (SOC 2 CC6.1). The
+	// tenant middleware gates the SESSION organization; a caller tied to a
+	// project in a different organization (a member of both, session in one,
+	// project in the other) is evaluated here against the host org whose
+	// flag the resolver folded into the project query. Runs before the
+	// permission decision and before any grant/binding side effect, so an
+	// enforce-mode refusal seeds nothing; like the deleted-org refusal
+	// above it is not a permission decision and is never downgraded by
+	// RBAC_DRY_RUN. A personal project has no host org to gate.
+	//
+	// GUEST means `!orgMembership && projectMembership` — the layout's
+	// definition — NOT merely source "project-member": the resolver's
+	// precedence returns that source for an org MEMBER who also holds a
+	// ProjectMember row, and a member is gated as a member. Folding that
+	// classification into the resolver is not clean (the host org id is
+	// only known once the project row returns, so it cannot join the
+	// resolver's initial parallel batch, and an unconditional membership
+	// lookup on the project-member path would tax every guest request
+	// even in orgs that do not require 2FA), so it is resolved here,
+	// narrowly: only when the gate could apply (project-member source,
+	// host org requires, caller without 2FA, not impersonated).
+	//
+	// Callers that supply no session user at all (several handler-side
+	// callers pass only a userId) get the flag resolved from the user row —
+	// but only when the gate could actually apply, so the common path adds
+	// no query. A supplied user whose `twoFactorEnabled` is absent/null
+	// counts as no 2FA, per the gate's contract. Both fallback lookups
+	// exist only for this gate: in observe mode a failure is recorded
+	// (ids only) and the request proceeds exactly as it would have before
+	// the gate — no gate outcome is known, and observe allows anyway; in
+	// enforce mode the original error propagates (fail closed). See
+	// `recordOrgMfaLookupFailure`. Residual of the user fallback:
+	// impersonation is only visible when the caller supplies the session,
+	// so a context-less call cannot claim the impersonation exemption.
+	if (access.organizationId) {
+		const organizationId = access.organizationId;
+		const orgRequiresTwoFactor =
+			access.organizationRequireTwoFactor ?? false;
+		const impersonated = Boolean(context?.session?.impersonatedBy);
+		let userHasTwoFactor = context?.user?.twoFactorEnabled === true;
+		let gateOutcomeKnown = true;
+		if (!context?.user && orgRequiresTwoFactor && !impersonated) {
+			try {
+				const row = await db.user.findUnique({
+					where: { id: userId },
+					select: { twoFactorEnabled: true },
+				});
+				userHasTwoFactor = row?.twoFactorEnabled === true;
+			} catch (error) {
+				if (resolveOrgMfaMode() === "enforce") {
+					throw error;
+				}
+				recordOrgMfaLookupFailure({ userId, organizationId });
+				gateOutcomeKnown = false;
+			}
+		}
+		if (gateOutcomeKnown) {
+			let isGuest = access.source === "project-member";
+			if (
+				isGuest &&
+				orgRequiresTwoFactor &&
+				!userHasTwoFactor &&
+				!impersonated
+			) {
+				try {
+					const membership = await db.member.findUnique({
+						where: {
+							organizationId_userId: {
+								organizationId,
+								userId,
+							},
+						},
+						select: { id: true },
+					});
+					isGuest = !membership;
+				} catch (error) {
+					if (resolveOrgMfaMode() === "enforce") {
+						throw error;
+					}
+					recordOrgMfaLookupFailure({ userId, organizationId });
+					// Outcome unknown: keep today's classification (guest)
+					// and let the observe-mode gate allow below.
+				}
+			}
+			enforceOrganizationTwoFactor({
+				userId,
+				organizationId,
+				path: options?.procedurePath,
+				isGuest,
+				impersonated,
+				userHasTwoFactor,
+				orgRequiresTwoFactor,
+			});
+		}
+	}
 
 	// A personal-project owner passes unconditionally, matching the middleware
 	// exactly — an owner is authorized for any project permission, including
@@ -430,8 +594,13 @@ export function requireProjectPermission(
 ) {
 	const key = options?.projectIdKey ?? "projectId";
 	const mw = os
-		.$context<PermissionContext & { user?: { id: string } }>()
-		.middleware(async ({ context, next }, input: unknown) => {
+		.$context<
+			PermissionContext & {
+				user?: { id: string; twoFactorEnabled?: boolean | null };
+				session?: { impersonatedBy?: string | null };
+			}
+		>()
+		.middleware(async ({ context, next, path }, input: unknown) => {
 			const projectId = (input as Record<string, unknown> | undefined)?.[
 				key
 			] as string | undefined;
@@ -463,6 +632,7 @@ export function requireProjectPermission(
 					userId,
 					permission,
 					context,
+					{ procedurePath: path },
 				);
 				// Refuse a caller-named organization that is not the authorized
 				// project's HERE, before the handler body runs. The resolvers
@@ -626,10 +796,17 @@ export async function authorizeInputOrganization(
 	permission: Permission,
 	inputOrgId: string | null | undefined,
 	context: Pick<PermissionContext, "tenantContext"> & {
-		user?: { id: string };
-		session: { activeOrganizationId?: string | null };
+		user?: { id: string; twoFactorEnabled?: boolean | null };
+		session: {
+			activeOrganizationId?: string | null;
+			impersonatedBy?: string | null;
+		};
 	},
-	options?: { requireOrganization?: boolean },
+	options?: {
+		requireOrganization?: boolean;
+		/** oRPC path, when the caller is middleware, for the org-MFA record. */
+		procedurePath?: readonly string[];
+	},
 ): Promise<string | undefined> {
 	const organizationId = resolveTargetOrganizationId(
 		inputOrgId,
@@ -701,6 +878,26 @@ export async function authorizeInputOrganization(
 		});
 	}
 
+	// ORG-WIDE MFA AGAINST THE TARGET ORGANIZATION (SOC 2 CC6.1). The
+	// tenant middleware gates the session organization; this check resolves
+	// the organization the handler will actually act on, which may be a
+	// different one named by the input, so the requirement is evaluated
+	// against THAT org's flag — read from the membership row's organization,
+	// no second query. Guests are exempt by construction here: a
+	// project-member guest holds no membership row and was refused above,
+	// so reaching this point means the caller IS a member of the target.
+	// Not a permission decision: never downgraded by RBAC_DRY_RUN.
+	enforceOrganizationTwoFactor({
+		userId,
+		organizationId,
+		path: options?.procedurePath,
+		isGuest: false,
+		impersonated: Boolean(context.session.impersonatedBy),
+		userHasTwoFactor: context.user?.twoFactorEnabled === true,
+		orgRequiresTwoFactor:
+			membership.organization?.requireTwoFactor ?? false,
+	});
+
 	// Role-level permission check mirrors requirePermission, but against
 	// the resolved org's role (not the session org's).
 	const granted = resolveOrgPermissions(membership.role);
@@ -753,20 +950,21 @@ export function requireInputOrgPermission(
 	const mw = os
 		.$context<
 			PermissionContext & {
-				user?: { id: string };
-				session: { activeOrganizationId?: string | null };
+				user?: { id: string; twoFactorEnabled?: boolean | null };
+				session: {
+					activeOrganizationId?: string | null;
+					impersonatedBy?: string | null;
+				};
 			}
 		>()
-		.middleware(async ({ context, next }, input: unknown) => {
+		.middleware(async ({ context, next, path }, input: unknown) => {
 			const inputOrgId = (input as Record<string, unknown> | undefined)?.[
 				key
 			] as string | null | undefined;
-			await authorizeInputOrganization(
-				permission,
-				inputOrgId,
-				context,
-				options,
-			);
+			await authorizeInputOrganization(permission, inputOrgId, context, {
+				requireOrganization: options?.requireOrganization,
+				procedurePath: path,
+			});
 			return next();
 		}) as TaggedMiddleware;
 	mw[PERMISSION_MIDDLEWARE_TAG] = permission;

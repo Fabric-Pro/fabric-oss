@@ -26,7 +26,7 @@ vi.mock("../../../lib/roadmap-recommendations/availability", async () => ({
 	).mocks.isRoadmapRecommendationProviderAvailable,
 }));
 
-import { OVERVIEW_DECISION_MAX_IDS } from "@repo/database";
+import { db, OVERVIEW_DECISION_MAX_IDS } from "@repo/database";
 import { INPUT_BOUNDS } from "../../../../../lib/zod-bounds";
 import { assertProjectPermission } from "../../../../../orpc/middleware/require-permission";
 import { decideOverviewRecommendations } from "../../../lib/overview/commands";
@@ -111,6 +111,82 @@ beforeEach(() => {
 });
 
 describe("projects.overview.decideRecommendations", () => {
+	it("hands the database the read's withholding rule: a meeting the decider did not attend is withheld, an attendee's and an open context are not (Fizzy #2188)", async () => {
+		world.contexts.set("ctx-call", {
+			projectId: PROJECT_A,
+			type: "MEETING_TRANSCRIPT",
+			title: "Pricing call",
+		});
+		world.contexts.set("ctx-arch", {
+			projectId: PROJECT_A,
+			type: "DOCUMENT",
+			title: "Architecture notes",
+		});
+		world.parlumeSessions.push({
+			projectId: PROJECT_A,
+			transcriptContextId: "ctx-call",
+			attendeeUserIds: [USERS.admin],
+		});
+		const fromCall = {
+			kind: "TRANSCRIPT",
+			sourceId: "ctx-call",
+			label: "Pricing call",
+			sourceUpdatedAt: BASE_TIME,
+		} as const;
+		const fromNotes = {
+			kind: "CONTEXT_SOURCE",
+			sourceId: "ctx-arch",
+			label: "Architecture notes",
+			sourceUpdatedAt: BASE_TIME,
+		} as const;
+		const gateFor = async (userId: string) => {
+			mocks.decideOverviewRecommendations.mockClear();
+			await decideAs(userId, [
+				{ recommendationId: "rec-1", decision: "accept" },
+			]);
+			const input =
+				mocks.decideOverviewRecommendations.mock.calls[0]?.[0];
+			const gate = input.citesWithheldEvidence as (
+				tx: unknown,
+				lists: ReadonlyArray<ReadonlyArray<unknown>>,
+			) => Promise<boolean[]>;
+			return (lists: ReadonlyArray<ReadonlyArray<unknown>>) =>
+				gate(lockedTx, lists);
+		};
+		// The rule reads through the transaction it is handed (the locked
+		// one), never through its own connection.
+		const lockedTx = {
+			projectContext: {
+				findMany: vi.fn((args: unknown) =>
+					db.projectContext.findMany(args as never),
+				),
+			},
+			parlumeMeetingSession: {
+				findMany: vi.fn((args: unknown) =>
+					db.parlumeMeetingSession.findMany(args as never),
+				),
+			},
+		};
+
+		const forEditor = await gateFor(USERS.editor);
+		expect(
+			await forEditor([
+				[fromCall],
+				[fromNotes],
+				[fromNotes, fromCall],
+				[],
+			]),
+		).toEqual([true, false, true, false]);
+		expect(lockedTx.projectContext.findMany).toHaveBeenCalled();
+		expect(lockedTx.parlumeMeetingSession.findMany).toHaveBeenCalled();
+
+		const forAttendee = await gateFor(USERS.admin);
+		expect(await forAttendee([[fromCall], [fromNotes]])).toEqual([
+			false,
+			false,
+		]);
+	});
+
 	it("declares PROJECT_UPDATE at the gate", () => {
 		expect(declaredPermission(decideOverviewRecommendationsProcedure)).toBe(
 			"project:update",
@@ -135,6 +211,7 @@ describe("projects.overview.decideRecommendations", () => {
 		expect(mocks.decideOverviewRecommendations).toHaveBeenCalledWith({
 			projectId: PROJECT_A,
 			decidedById: USERS.editor,
+			citesWithheldEvidence: expect.any(Function),
 			decisions: [
 				{ recommendationId: "rec-1", decision: "ACCEPT" },
 				{

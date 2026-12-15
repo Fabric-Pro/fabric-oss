@@ -7,7 +7,11 @@
  */
 
 import { ORPCError } from "@orpc/server";
-import { db, hasProjectAccess } from "@repo/database";
+import {
+	db,
+	hasProjectAccess,
+	markPlannedOverviewFieldsForPrompt,
+} from "@repo/database";
 import { z } from "zod";
 import {
 	Permissions,
@@ -102,10 +106,24 @@ export const createPlanProcedure = protectedProcedure
 			: null;
 
 		// Get project details for Pattern context
-		const project = await db.project.findUnique({
+		const projectRow = await db.project.findUnique({
 			where: { id: input.projectId },
-			select: { name: true, description: true, techStack: true },
+			select: {
+				name: true,
+				description: true,
+				techStack: true,
+				organizationId: true,
+			},
 		});
+		// Accepted To Be entries reach Pattern marked as planned (Fizzy
+		// #2188), scoped by the organization that owns the project. A
+		// client-supplied `input.techStack` is sent as given.
+		const project = projectRow
+			? await markPlannedOverviewFieldsForPrompt(projectRow, {
+					projectId: input.projectId,
+					organizationId: projectRow.organizationId,
+				})
+			: null;
 
 		// Create plan record in DRAFT status
 		const plan = await db.weavePlan.create({

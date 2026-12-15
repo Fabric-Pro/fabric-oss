@@ -17,6 +17,9 @@
  *    item with this normalized label" for an addition. A moved base marks the
  *    recommendation OUTDATED and nothing else is written.
  *
+ * Every value an accept writes as As Is passes the As Is rule (see
+ * `landClassification`), a text flag's new label on an As Is item included.
+ *
  * The item writes reuse the in-transaction helpers of `overview-items.ts`.
  * Each touched section's legacy column is rewritten ONCE, at the end, from
  * the items as they stand after every decision of the call. Every write
@@ -77,8 +80,8 @@ import {
 } from "./overview-items";
 import { isOverviewTransientError } from "./overview-refresh-runs";
 
-/** The most ids one decide call carries. */
-export const OVERVIEW_DECISION_MAX_IDS = 50;
+/** The most ids one decide call carries: one value with the portal (Fizzy #2188). */
+export { OVERVIEW_DECISION_MAX_IDS } from "@repo/utils/project-overview";
 
 /** `statusReason` written when a decision finds the base moved. */
 const OUTDATED = {
@@ -116,8 +119,9 @@ export interface OverviewDecisionRequest {
 	/** Accept only. */
 	editedValue?: OverviewEditedValue;
 	/**
-	 * Accept only: store an As Is proposal as As Is even when no qualifying
-	 * evidence source remains. The reviewer's explicit confirmation.
+	 * Accept only: store an As Is proposal, or an As Is item's text a flag
+	 * replaces, as As Is even when no qualifying evidence source remains.
+	 * The reviewer's explicit confirmation.
 	 */
 	confirmAsCurrent?: boolean;
 }
@@ -139,6 +143,12 @@ export type OverviewDecisionInvalidReason =
 	| "duplicate_label"
 	| "empty_brief"
 	| "brief_too_long"
+	/**
+	 * The recommendation cites evidence the decider may not open, so its text
+	 * is withheld from them: they may reject it or keep a flag, never apply or
+	 * remove what they cannot read.
+	 */
+	| "evidence_restricted"
 	/** The stored recommendation does not parse; it cannot be decided. */
 	| "unreadable_recommendation";
 
@@ -193,6 +203,18 @@ export interface DecideOverviewRecommendationsInput {
 	 * The API owns that bound and passes it in.
 	 */
 	briefMaxLength: number;
+	/**
+	 * For each evidence list, whether it cites a source the decider may not
+	 * open. Called under the project lock with the locked transaction, so the
+	 * verdict reflects the sources as they are when the decision is written,
+	 * and its reads use that transaction's connection, never another one from
+	 * the pool. A missing or non-`false` answer counts as withheld. The API
+	 * owns the permission rules and passes them in; every transport must.
+	 */
+	citesWithheldEvidence: (
+		tx: Prisma.TransactionClient,
+		evidence: ReadonlyArray<OverviewEvidence>,
+	) => Promise<readonly boolean[]>;
 	/** The clock; tests pass one. */
 	now?: Date;
 }
@@ -368,7 +390,8 @@ async function liveAsIsSources(
 /**
  * What an accepted value lands as. An As Is proposal stays As Is only with
  * a qualifying evidence source that still exists, or with the reviewer's
- * explicit confirmation; otherwise it lands as To Be.
+ * explicit confirmation; otherwise it lands as To Be. A text flag accepted
+ * on an As Is item goes through the same rule: its new text is a new value.
  */
 function landClassification(
 	proposed: OverviewClassification,
@@ -477,6 +500,21 @@ async function decideLocked(
 		}
 	}
 	const live = await liveAsIsSources(tx, projectId, [...parsedById.values()]);
+	// The read's withholding rule, asked under the lock: fail closed on any
+	// answer that is not exactly `false`.
+	const pending = [...parsedById.values()];
+	const flags =
+		pending.length > 0
+			? await input.citesWithheldEvidence(
+					tx,
+					pending.map((parsed) => parsed.evidence),
+				)
+			: [];
+	const withheld = new Set(
+		pending.flatMap((parsed, index) =>
+			flags[index] === false ? [] : [parsed.row.id],
+		),
+	);
 	const project = await tx.project.findFirstOrThrow({
 		where: { id: projectId, organizationId },
 		select: { description: true },
@@ -566,6 +604,7 @@ async function decideLocked(
 				parsed,
 				request,
 				live,
+				withheld: withheld.has(id),
 				briefMaxLength: input.briefMaxLength,
 				claim,
 				outdate,
@@ -608,6 +647,8 @@ interface DecideOneArgs {
 	parsed: ParsedRow;
 	request: OverviewDecisionRequest;
 	live: ReadonlySet<string>;
+	/** It cites evidence the decider may not open. */
+	withheld: boolean;
 	briefMaxLength: number;
 	claim: (
 		row: RecommendationRow,
@@ -716,6 +757,15 @@ async function decideOne(args: DecideOneArgs): Promise<OverviewDecisionResult> {
 		(request.editedValue !== undefined || request.confirmAsCurrent)
 	) {
 		return refuse("edit_not_applicable");
+	}
+	// Applying or removing what the decider cannot read would act on a hidden
+	// source's content (Fizzy #2188): the portal never offers it, and no
+	// other caller may either.
+	if (
+		args.withheld &&
+		(request.decision === "ACCEPT" || request.decision === "REMOVE")
+	) {
+		return refuse("evidence_restricted");
 	}
 
 	// A rejection deletes nothing and needs no base: it records the decision,
@@ -1095,6 +1145,24 @@ async function acceptFlag(args: AcceptArgs): Promise<OverviewDecisionResult> {
 			}
 			label = checked.label;
 			data = { label };
+			// An earlier As Is confirmation was of the old text, not this one:
+			// new text stays As Is only on the flag's live evidence or a fresh
+			// confirmation (Fizzy #2188). The same text (a case or spacing fix)
+			// and other classifications stay as they are.
+			if (
+				classification === "AS_IS" &&
+				overviewLabelKey(label) !== overviewLabelKey(target.label)
+			) {
+				const landed = landClassification(
+					"AS_IS",
+					parsed,
+					request.confirmAsCurrent === true,
+					args.live,
+				);
+				classification = landed.classification;
+				confirmedAsCurrent = landed.confirmedAsCurrent;
+				data = { label, classification };
+			}
 			break;
 		}
 		case "CLASSIFICATION": {

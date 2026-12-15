@@ -1094,6 +1094,7 @@ describe("updateSuggestion", () => {
 			"project-a",
 			USER_ID,
 			Permissions.TIME_LOG,
+			{ user: context.user, session: context.session },
 		);
 		expect(mocks.updatePendingTimeSuggestion).toHaveBeenCalledWith({
 			id: "suggestion-1",

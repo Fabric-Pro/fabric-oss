@@ -7,7 +7,11 @@
  */
 
 import { ORPCError } from "@orpc/server";
-import { db, hasProjectAccess } from "@repo/database";
+import {
+	db,
+	hasProjectAccess,
+	markPlannedOverviewFieldsForPrompt,
+} from "@repo/database";
 import { z } from "zod";
 import {
 	Permissions,
@@ -56,10 +60,23 @@ export const chatProcedure = protectedProcedure
 			});
 		}
 
-		const project = await db.project.findUnique({
+		const projectRow = await db.project.findUnique({
 			where: { id: input.projectId },
-			select: { name: true, description: true, techStack: true },
+			select: {
+				name: true,
+				description: true,
+				techStack: true,
+				organizationId: true,
+			},
 		});
+		// Accepted To Be entries reach the agent marked as planned (Fizzy
+		// #2188), scoped by the organization that owns the project.
+		const project = projectRow
+			? await markPlannedOverviewFieldsForPrompt(projectRow, {
+					projectId: input.projectId,
+					organizationId: projectRow.organizationId,
+				})
+			: null;
 
 		// Preflight the readers service so an unconfigured or unreachable
 		// target fails fast with a specific error instead of a 60 s timeout.

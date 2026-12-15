@@ -972,7 +972,7 @@ export const AUDIT_ACTIONS: AuditActionEntry[] = [
 		categoryId: "project",
 		labelKey: "settings.auditLog.actions.project.document_folder.connected",
 		description:
-			"A OneDrive or SharePoint folder was connected to a project as a document folder, so its files are imported as project context and kept in step with the source. The row names the folder and the reader whose Microsoft connection reads it; the folder's description is never recorded.",
+			"A OneDrive or SharePoint folder was connected to a project as a document folder, so its files are imported as project context and kept in sync with the source. The row names the folder and the reader whose Microsoft connection reads it; the folder's description is never recorded.",
 	},
 	{
 		key: "project.document_folder.reconnected",

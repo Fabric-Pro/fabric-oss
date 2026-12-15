@@ -568,6 +568,7 @@ export async function runOverviewRefreshEngine(
 				description: context.description,
 				section,
 				aliases,
+				reviewLabels: context.reviewLabels[section],
 				sourcesText,
 			}),
 			aliases.length,

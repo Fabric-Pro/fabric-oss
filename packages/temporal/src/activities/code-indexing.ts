@@ -72,7 +72,11 @@ function nonRetryable(message: string, type?: string): never {
  * Temporal history, and worker logs.
  */
 export function redactCloneUrl(message: string): string {
-	return message.replace(/\/\/[^@\s]*@/g, "//***@");
+	// Consume even an unterminated run once, so embedded slashes don't
+	// restart the same search. Only an @ ends a credential match.
+	return message.replace(/\/\/[^@\s]*@?/g, (part) =>
+		part.endsWith("@") ? "//***@" : part,
+	);
 }
 
 /**

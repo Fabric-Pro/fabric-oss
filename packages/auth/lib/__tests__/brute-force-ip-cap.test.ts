@@ -26,6 +26,7 @@ vi.mock("../redis-client", () => ({
 	}),
 }));
 
+import { logger } from "@repo/logs";
 import { recordFailedLogin } from "../brute-force";
 
 describe("recordFailedLogin per-IP lockout cap", () => {
@@ -98,6 +99,32 @@ describe("recordFailedLogin per-IP lockout cap", () => {
 		// No IP counter operations
 		expect(redisIncr).not.toHaveBeenCalled();
 		expect(redisGet).not.toHaveBeenCalled();
+	});
+
+	it("fails open and warns when the IP-cap lookup rejects, still locking the victim", async () => {
+		redisGet.mockRejectedValue(new Error("example redis failure"));
+		const result = await recordFailedLogin("victim@example.com", "1.2.3.4");
+		expect(result).toEqual({ locked: true, failedAttempts: 5 });
+		expect(dbUserUpdate).toHaveBeenCalledTimes(2);
+		expect(logger.warn).toHaveBeenCalledWith(
+			expect.objectContaining({
+				event: "auth.bruteforce.ipcap.unavailable",
+			}),
+			expect.any(String),
+		);
+	});
+
+	it("fails open and warns when the IP-cap increment rejects, still locking the victim", async () => {
+		redisIncr.mockRejectedValue(new Error("example redis failure"));
+		const result = await recordFailedLogin("victim@example.com", "1.2.3.4");
+		expect(result).toEqual({ locked: true, failedAttempts: 5 });
+		expect(dbUserUpdate).toHaveBeenCalledTimes(2);
+		expect(logger.warn).toHaveBeenCalledWith(
+			expect.objectContaining({
+				event: "auth.bruteforce.ipcap.unavailable",
+			}),
+			expect.any(String),
+		);
 	});
 
 	it("works when Redis client is unavailable (skips IP-cap path, still locks)", async () => {

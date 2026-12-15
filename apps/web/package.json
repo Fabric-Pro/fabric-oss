@@ -18,6 +18,8 @@
 		"@fumadocs/content-collections": "^1.2.4",
 		"@hookform/resolvers": "^5.2.2",
 		"@marsidev/react-turnstile": "^1.4.2",
+		"@microsoft/agents-activity": "1.10.2",
+		"@microsoft/agents-hosting": "1.10.2",
 		"@modelcontextprotocol/ext-apps": "^1.2.0",
 		"@modelcontextprotocol/sdk": "^1.32.1",
 		"@orpc/client": "^1.15.2",

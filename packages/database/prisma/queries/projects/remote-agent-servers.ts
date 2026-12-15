@@ -40,21 +40,44 @@ const publicFields = {
 	isActive: true,
 } as const;
 
+function isDormant(server: {
+	kind: string;
+	url: string;
+	createdAt: Date;
+	loopRelayPolledAt: Date | null;
+}) {
+	return (
+		server.kind === "FABRIC_LOOP" &&
+		server.url === "https://loop-relay.invalid" &&
+		(server.loopRelayPolledAt ?? server.createdAt).getTime() <
+			Date.now() - 30 * 86400000
+	);
+}
+
 export async function listRemoteAgentServers(
 	projectId: string,
 	userId: string,
 	kinds: readonly RemoteAgentServerKindName[] = ["SESSIONS_BRIDGE"],
 ) {
-	return db.projectRemoteAgentServer.findMany({
+	const servers = await db.projectRemoteAgentServer.findMany({
 		where: {
 			projectId,
 			isActive: true,
 			kind: { in: [...kinds] },
 			OR: [{ userId }, { scope: "TEAM" }],
 		},
-		select: publicFields,
+		select: { ...publicFields, createdAt: true, loopRelayPolledAt: true },
 		orderBy: { name: "asc" },
 	});
+	return servers.map(({ createdAt, loopRelayPolledAt, ...row }) => ({
+		...row,
+		...(loopRelayPolledAt
+			? { lastContactAt: loopRelayPolledAt.toISOString() }
+			: {}),
+		...(isDormant({ ...row, createdAt, loopRelayPolledAt })
+			? { dormant: true }
+			: {}),
+	}));
 }
 
 export async function getRemoteAgentServerForActor(
@@ -62,15 +85,24 @@ export async function getRemoteAgentServerForActor(
 	projectId: string,
 	userId: string,
 ) {
-	return db.projectRemoteAgentServer.findFirst({
+	const server = await db.projectRemoteAgentServer.findFirst({
 		where: {
 			id,
 			projectId,
 			isActive: true,
 			OR: [{ userId }, { scope: "TEAM" }],
 		},
-		select: publicFields,
+		select: { ...publicFields, createdAt: true, loopRelayPolledAt: true },
 	});
+	if (!server) {
+		return null;
+	}
+	const {
+		createdAt: _createdAt,
+		loopRelayPolledAt: _lastContact,
+		...row
+	} = server;
+	return { ...row, ...(isDormant(server) ? { dormant: true } : {}) };
 }
 
 export async function createRemoteAgentServer(input: {

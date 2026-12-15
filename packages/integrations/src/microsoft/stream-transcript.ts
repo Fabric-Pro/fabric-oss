@@ -31,6 +31,7 @@
  */
 
 import { resolveChannelIdentity } from "./channel-identity";
+import { graphSegment } from "./graph-segment";
 import { microsoftFetch } from "./request";
 
 /** Injected `graphRequest` — carries token refresh and throttle backoff. */
@@ -378,7 +379,7 @@ async function resolveChannelLocation(params: {
  * channel", and the fallback would then quietly never fire in any tenant while
  * every test stayed green. So: no `$top` on `joinedTeams`, the channel found by
  * matching a listing rather than addressed by id in a path, and the channel id
- * interpolated raw — exactly as `get_shared_files` has done all along.
+ * encoded as one segment, as in `get_shared_files`.
  */
 async function resolveChannelLocationUncached(params: {
 	graphFetch: GraphFetch;
@@ -395,7 +396,7 @@ async function resolveChannelLocationUncached(params: {
 		return null;
 	}
 	const folderRes = await graphFetch(
-		`${graphBaseUrl}/teams/${identity.teamId}/channels/${threadId}/filesFolder`,
+		`${graphBaseUrl}/teams/${graphSegment(identity.teamId)}/channels/${graphSegment(threadId)}/filesFolder`,
 	);
 	if (!folderRes.ok) {
 		console.warn(
@@ -437,7 +438,7 @@ async function findRecordingsFolderId(params: {
 }): Promise<string | null> {
 	const { graphFetch, graphBaseUrl, driveId, filesFolderId } = params;
 	const res = await graphFetch(
-		`${graphBaseUrl}/drives/${driveId}/items/${filesFolderId}/children?$select=id,name,folder`,
+		`${graphBaseUrl}/drives/${graphSegment(driveId)}/items/${graphSegment(filesFolderId)}/children?$select=id,name,folder`,
 	);
 	if (!res.ok) {
 		console.warn(
@@ -468,7 +469,7 @@ async function listRecentRecordings(params: {
 	recordingsFolderId: string;
 }): Promise<RecordingFile[]> {
 	const { graphFetch, graphBaseUrl, driveId, recordingsFolderId } = params;
-	const base = `${graphBaseUrl}/drives/${driveId}/items/${recordingsFolderId}/children?$select=id,name,webUrl,lastModifiedDateTime&$top=${RECORDINGS_PAGE_SIZE}`;
+	const base = `${graphBaseUrl}/drives/${graphSegment(driveId)}/items/${graphSegment(recordingsFolderId)}/children?$select=id,name,webUrl,lastModifiedDateTime&$top=${RECORDINGS_PAGE_SIZE}`;
 
 	let res = await graphFetch(`${base}&$orderby=lastModifiedDateTime desc`);
 	if (!res.ok && res.status !== 404) {

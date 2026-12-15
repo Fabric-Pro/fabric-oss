@@ -8,7 +8,9 @@
  * that dispatches the work to the selected execution provider.
  */
 
+import { createHash } from "node:crypto";
 import { ORPCError } from "@orpc/client";
+import { createId } from "@paralleldrive/cuid2";
 import {
 	canSteerLoopRun,
 	db,
@@ -27,13 +29,21 @@ import { z } from "zod";
 import { isUniqueConstraintViolation } from "../../../lib/prisma-unique-violation";
 import { withCorrelationMemo } from "../../../lib/temporal-correlation";
 import {
+	assertProjectPermission,
 	Permissions,
 	requireProjectPermission,
 	tenantProtectedProcedure,
 } from "../../../orpc/procedures";
 import { assertStoryReadyForRun } from "../../projects/lib/run-readiness";
+import { buildRef, loadComparison, matchesBuild } from "../lib/loop-comparison";
+import {
+	loopSelection,
+	previewLoopContext,
+	selectLoopContext,
+} from "../lib/loop-context";
 import {
 	blockingLoopChecks,
+	chooseLoopServer,
 	type LoopReadinessAnswer,
 	type LoopServerTargetInput,
 	loopReadinessError,
@@ -141,19 +151,29 @@ async function describeWorkflowStart(
 async function requireLoopReady(
 	target: LoopServerTargetInput,
 	repo: string,
+	requireContext = false,
 ): Promise<void> {
 	let readiness: LoopReadinessAnswer | null = null;
 	try {
 		readiness = await readLoopReadiness(target, repo);
 	} catch (error) {
 		const refusal = loopReadinessError(error, repo);
-		if (refusal.code === "PRECONDITION_FAILED") {
+		if (requireContext || refusal.code === "PRECONDITION_FAILED") {
 			throw refusal;
 		}
 		logger.warn("Fabric Loop readiness could not be read before a start", {
 			connectionId: target.connectionId,
 		});
 		return;
+	}
+	if (
+		requireContext &&
+		(!readiness.available || !readiness.supportsContext)
+	) {
+		throw new ORPCError("PRECONDITION_FAILED", {
+			message:
+				"Update Fabric Agents to send project references, or remove them and try again.",
+		});
 	}
 	if (!readiness.available) {
 		return;
@@ -194,6 +214,7 @@ export const startCodingRunProcedure = tenantProtectedProcedure
 			projectId: z.string(),
 			storyId: z.string(),
 			taskId: z.string().nullable().optional(),
+			submissionId: z.string().uuid().optional(),
 			organizationId: z.string().nullable().optional(),
 			executionChannel: z.enum(["BACKGROUND_AGENTS"]).optional(),
 			provider: z.enum(["BACKGROUND_AGENTS"]).optional(),
@@ -213,6 +234,20 @@ export const startCodingRunProcedure = tenantProtectedProcedure
 			/** Optional target machine / host identifier. */
 			targetMachine: z.string().min(1).max(200).optional(),
 			serverId: z.string().min(1).max(200).optional(),
+			loopContext: loopSelection.optional(),
+			// A fresh proposal. Never send a message to a terminal Loop session.
+			revisionOf: z
+				.strictObject({
+					runId: z.string().min(1).max(200),
+					build: buildRef,
+					feedback: z.string().trim().min(1).max(2000),
+				})
+				.optional(),
+			loopAlternates: z
+				.array(z.string().min(1).max(200))
+				.min(1)
+				.max(7)
+				.optional(),
 			/**
 			 * Fabric Loop servers only: wait for a person to approve the plan
 			 * before the Loop builds it (the Loop's `plan` gate).
@@ -346,7 +381,27 @@ export const startCodingRunProcedure = tenantProtectedProcedure
 						userId: user.id,
 					})
 				: undefined;
+		if (
+			selectedServer &&
+			"dormant" in selectedServer &&
+			selectedServer.dormant
+		) {
+			throw new ORPCError("PRECONDITION_FAILED", {
+				message:
+					"This machine is offline. Reconnect it or choose another machine.",
+			});
+		}
 		const isLoop = selectedServer?.kind === "FABRIC_LOOP";
+		if (input.loopContext && input.loopAlternates) {
+			throw new ORPCError("BAD_REQUEST", {
+				message: "Choose one server to send project references.",
+			});
+		}
+		if ((input.loopContext || input.loopAlternates) && !isLoop) {
+			throw new ORPCError("BAD_REQUEST", {
+				message: "Select a Loop server to use automatic routing.",
+			});
+		}
 		const provider = isLoop ? "LOOP" : "BACKGROUND_AGENTS";
 		if (isLoop) {
 			if (!loopEnabled) {
@@ -493,6 +548,137 @@ export const startCodingRunProcedure = tenantProtectedProcedure
 				})
 			: null;
 
+		// A new client gives one user gesture one opaque identity. The existing
+		// primary key serializes simultaneous retries, even after completion.
+		// Never look up a submission until project and runner access are checked.
+		const submission = input.submissionId;
+		const revision = input.revisionOf;
+		if (
+			revision &&
+			(!isLoop ||
+				!submission ||
+				!workflowOrgId ||
+				workflowOrgId !== input.organizationId ||
+				!input.approvePlan ||
+				input.loopAlternates ||
+				input.loopContext ||
+				selectedServer?.id !== revision.build.connectionId ||
+				repoOwner !== revision.build.owner ||
+				repoName !== revision.build.repo)
+		) {
+			throw new ORPCError("BAD_REQUEST", {
+				message:
+					"Revisions require the original Loop machine, repository and plan approval.",
+			});
+		}
+		if (submission && (!isLoop || !workflowOrgId)) {
+			throw new ORPCError("BAD_REQUEST", {
+				message:
+					"A submission ID requires an organization Loop machine.",
+			});
+		}
+		const runId = submission ? `sub_${submission}` : undefined;
+		const digest = submission
+			? createHash("sha256")
+					.update(
+						JSON.stringify({
+							// Bind the effective Loop request. The story supplies the
+							// organization, never the optional client hint.
+							projectId,
+							storyId,
+							taskId,
+							kind,
+							spikeQuestion: input.spikeQuestion,
+							serverId: input.serverId,
+							loopContext: input.loopContext,
+							revisionOf: revision,
+							loopAlternates: input.loopAlternates,
+							approvePlan: input.approvePlan,
+							actor: user.id,
+							workflowOrgId,
+							repoOwner,
+							repoName,
+							targetBranch,
+							version: story.version,
+							scope: implementationScopeHash(story),
+							selectedTask,
+						}),
+					)
+					.digest("hex")
+			: undefined;
+		async function replay() {
+			if (!runId || !digest) {
+				return null;
+			}
+			const row = await db.codingRun.findFirst({
+				where: {
+					id: runId,
+					organizationId: workflowOrgId,
+					projectId,
+					storyId,
+					userId: user.id,
+					provider: "LOOP",
+				},
+				select: {
+					id: true,
+					status: true,
+					providerMetadata: true,
+					workflowId: true,
+				},
+			});
+			if (!row) {
+				return null;
+			}
+			const meta = row.providerMetadata as {
+				submissionDigest?: string;
+				executionTarget?: { connectionId?: string };
+			} | null;
+			if (
+				meta?.submissionDigest !== digest ||
+				!meta.executionTarget?.connectionId
+			) {
+				throw new ORPCError("CONFLICT", {
+					message:
+						"The original submission used different requirements, machine or options. Open that run first.",
+				});
+			}
+			await requireRemoteServerAccess({
+				id: meta.executionTarget.connectionId,
+				projectId,
+				userId: user.id,
+			});
+			const workflowId = codingRunWorkflowId(row.id);
+			if (row.status === "FAILED") {
+				throw new ORPCError("PRECONDITION_FAILED", {
+					message:
+						"This submission failed. Open its history or start a new run.",
+				});
+			}
+			if (row.status === "QUEUED" && row.workflowId !== workflowId) {
+				// A parallel request may still be starting the execution. Never launch
+				// another workflow or release the row based on an unconfirmed start.
+				const state = await describeWorkflowStart(
+					await getTemporalClient(),
+					workflowId,
+				);
+				if (state.status !== "exists") {
+					throw new ORPCError("SERVICE_UNAVAILABLE", {
+						message:
+							"Submission recorded. The workflow start is unconfirmed. Check the run before retrying.",
+					});
+				}
+			}
+			return {
+				codingRunId: row.id,
+				workflowId,
+				status: row.status,
+			};
+		}
+		const previous = await replay();
+		if (previous) {
+			return previous;
+		}
+
 		// Check for active coding run on this story (tenant-scoped)
 		const activeRun = await db.codingRun.findFirst({
 			where: {
@@ -505,6 +691,12 @@ export const startCodingRunProcedure = tenantProtectedProcedure
 		});
 
 		if (activeRun) {
+			if (runId === activeRun.id && runId) {
+				const concurrent = await replay();
+				if (concurrent) {
+					return concurrent;
+				}
+			}
 			const awaitingDecision = activeRun.status === "DEMO_READY";
 			throw new ORPCError("CONFLICT", {
 				message: awaitingDecision
@@ -538,6 +730,7 @@ export const startCodingRunProcedure = tenantProtectedProcedure
 						| "pause_on_limit";
 			  }
 			| undefined;
+		let pinnedRequest: { id: string; promptText: string } | undefined;
 		let loopMetadata:
 			| {
 					executionRuntime: "fabric-loop";
@@ -552,14 +745,19 @@ export const startCodingRunProcedure = tenantProtectedProcedure
 					};
 			  }
 			| undefined;
+		let requirementsLength = 0;
 		const loopGates: "plan"[] = input.approvePlan ? ["plan"] : [];
 		if (isLoop && selectedServer && workflowOrgId) {
 			// The Loop's own limits, checked before anything is created.
-			const { buildLoopRequest } = await import(
+			const { buildLoopRequest, storyUrlFor } = await import(
 				"@repo/temporal/coding-execution"
 			);
 			const request = buildLoopRequest(story, {
 				codingRunId: "pending",
+				runUrl:
+					input.loopContext || submission
+						? await storyUrlFor(workflowOrgId, projectId, storyId)
+						: null,
 				storyId,
 				projectId,
 				storyTaskId: selectedTask?.id ?? null,
@@ -569,6 +767,65 @@ export const startCodingRunProcedure = tenantProtectedProcedure
 			});
 			if (!request.ok) {
 				throw new ORPCError("BAD_REQUEST", { message: request.reason });
+			}
+			// Keep the canonical story and open tasks intact as a prefix. The
+			// requirements comparison must never treat review feedback as a story edit.
+			if (revision) {
+				requirementsLength = request.body.description.length;
+				request.body.description += [
+					"",
+					"## Revision request",
+					`Prepare a separate proposal for the current requirements. Use PR #${revision.build.number} at ${revision.build.head} as reference. Do not modify that PR.`,
+					revision.feedback,
+				].join("\n\n");
+				if (request.body.description.length > 60000) {
+					throw new ORPCError("BAD_REQUEST", {
+						message:
+							"The story and revision exceed the server limit. Shorten the feedback.",
+					});
+				}
+			}
+			if (input.loopContext) {
+				const preview = await previewLoopContext(
+					projectId,
+					storyId,
+					workflowOrgId,
+					user.id,
+				);
+				const contextSnapshot = selectLoopContext(
+					preview,
+					input.loopContext,
+					projectId,
+					storyId,
+				);
+				if (
+					request.body.description.length +
+						JSON.stringify(contextSnapshot).length +
+						128 >
+					60000
+				) {
+					throw new ORPCError("BAD_REQUEST", {
+						message:
+							"Story and project references exceed the server limit. Select fewer references.",
+					});
+				}
+				const id = runId ?? createId();
+				pinnedRequest = {
+					id,
+					promptText: JSON.stringify({
+						...request.body,
+						external: { ...request.body.external, runId: id },
+						contextSnapshot,
+					}),
+				};
+			} else if (runId) {
+				pinnedRequest = {
+					id: runId,
+					promptText: JSON.stringify({
+						...request.body,
+						external: { ...request.body.external, runId },
+					}),
+				};
 			}
 			loopMetadata = {
 				executionRuntime: "fabric-loop",
@@ -582,10 +839,57 @@ export const startCodingRunProcedure = tenantProtectedProcedure
 					userId: user.id,
 				},
 			};
-			await requireLoopReady(
-				loopMetadata.executionTarget,
-				`${repoOwner}/${repoName}`,
-			);
+			const repo = `${repoOwner}/${repoName}`;
+			if (input.loopAlternates) {
+				const candidates = [loopMetadata.executionTarget];
+				for (const id of new Set(input.loopAlternates)) {
+					if (id === selectedServer.id) {
+						continue;
+					}
+					const alternate = await requireRemoteServerAccess({
+						id,
+						projectId,
+						userId: user.id,
+					});
+					if (
+						alternate.kind !== "FABRIC_LOOP" ||
+						("dormant" in alternate && alternate.dormant) ||
+						alternate.scope !== selectedServer.scope
+					) {
+						throw new ORPCError("FORBIDDEN", {
+							message:
+								"Choose Loop servers with the same sharing scope.",
+						});
+					}
+					candidates.push({
+						...loopMetadata.executionTarget,
+						name: alternate.name,
+						url: alternate.url,
+						connectionId: alternate.id,
+					});
+				}
+				loopMetadata.executionTarget = await chooseLoopServer(
+					candidates,
+					repo,
+					readLoopReadiness,
+				);
+			} else {
+				if (submission) {
+					// Require the same positive repo, role and capacity checks as a pool.
+					await chooseLoopServer(
+						[loopMetadata.executionTarget],
+						repo,
+						readLoopReadiness,
+					);
+				}
+				if (!submission || input.loopContext) {
+					await requireLoopReady(
+						loopMetadata.executionTarget,
+						repo,
+						!!input.loopContext,
+					);
+				}
+			}
 		}
 		if (!isLoop && fabricAgentsBridgeEnabled) {
 			const server = selectedServer;
@@ -639,6 +943,79 @@ export const startCodingRunProcedure = tenantProtectedProcedure
 			}
 		}
 
+		// Check after readiness and idempotent replay. Only read the projected
+		// build fields, never the previous prompt, private notes or project excerpts.
+		if (revision && workflowOrgId) {
+			const { build } = revision;
+			const verifySource = async () => {
+				await assertProjectPermission(
+					projectId,
+					user.id,
+					Permissions.AGENT_READ,
+					context,
+				);
+				await assertProjectPermission(
+					projectId,
+					user.id,
+					Permissions.REPOSITORY_READ,
+					context,
+				);
+				const machine = await requireRemoteServerAccess({
+					id: build.connectionId,
+					projectId,
+					userId: user.id,
+				});
+				const source = await db.codingRun.findFirst({
+					where: {
+						id: revision.runId,
+						organizationId: workflowOrgId,
+						projectId,
+						storyId,
+						storyTaskId: selectedTask?.id ?? null,
+						targetBranch,
+						provider: "LOOP",
+						kind: "IMPLEMENT",
+						status: "COMPLETED",
+						mergedAt: null,
+					},
+					select: {
+						provider: true,
+						repositoryOwner: true,
+						repositoryName: true,
+						pullRequestNumber: true,
+						pullRequestUrl: true,
+						providerMetadata: true,
+						loopEvidence: true,
+					},
+				});
+				if (
+					machine.kind !== "FABRIC_LOOP" ||
+					("dormant" in machine && machine.dormant) ||
+					!matchesBuild(source, build)
+				) {
+					throw new ORPCError("PRECONDITION_FAILED", {
+						message:
+							"The original run or machine is no longer available.",
+					});
+				}
+			};
+			await verifySource();
+			const result = await loadComparison(
+				build,
+				user.id,
+				workflowOrgId,
+				true,
+				true,
+			);
+			if (result.state !== "current" || result.head !== build.head) {
+				throw new ORPCError("PRECONDITION_FAILED", {
+					message:
+						"Check the latest open pull request before requesting changes.",
+				});
+			}
+			await verifySource();
+		}
+
 		// Create CodingRun record. The pre-check above is racy on its own;
 		// the partial unique index (plan §F2) is the real guard — a P2002
 		// here means a concurrent start won.
@@ -653,7 +1030,26 @@ export const startCodingRunProcedure = tenantProtectedProcedure
 					organizationId: workflowOrgId,
 					executionChannel,
 					provider,
-					providerMetadata: loopMetadata ?? nativeExecutionMetadata,
+					...pinnedRequest,
+					...(runId ? { id: runId } : {}),
+					providerMetadata:
+						digest && loopMetadata
+							? {
+									...loopMetadata,
+									submissionDigest: digest,
+									...(revision
+										? {
+												revisionOf: {
+													runId: revision.runId,
+													requirementsLength,
+													number: revision.build
+														.number,
+													head: revision.build.head,
+												},
+											}
+										: {}),
+								}
+							: (loopMetadata ?? nativeExecutionMetadata),
 					repositoryUrl: repoUrl,
 					repositoryOwner: repoOwner,
 					repositoryName: repoName,
@@ -668,6 +1064,12 @@ export const startCodingRunProcedure = tenantProtectedProcedure
 				},
 			});
 		} catch (error) {
+			if (runId && (error as { code?: string })?.code === "P2002") {
+				const winner = await replay();
+				if (winner) {
+					return winner;
+				}
+			}
 			if (isUniqueConstraintViolation(error, ACTIVE_RUN_INDEX)) {
 				throw new ORPCError("CONFLICT", {
 					message: `${ACTIVE_RUN_CONFLICT_MESSAGE} If a spike is awaiting a decision, accept or discard it first.`,

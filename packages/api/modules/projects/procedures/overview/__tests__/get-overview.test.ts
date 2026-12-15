@@ -21,7 +21,7 @@ vi.mock("../../../lib/roadmap-recommendations/availability", async () => ({
 	).mocks.isRoadmapRecommendationProviderAvailable,
 }));
 
-import { resolveProjectPermissions } from "@repo/permissions";
+import { Permissions, resolveProjectPermissions } from "@repo/permissions";
 import { PROJECT_NOT_FOUND_MESSAGE } from "../../../../../orpc/middleware/project-visibility";
 import { assertProjectPermission } from "../../../../../orpc/middleware/require-permission";
 import {
@@ -86,6 +86,13 @@ function seedUndecided() {
 		type: "FILE",
 		title: "Architecture notes",
 	});
+	// A code file the repository indexer stored as project context: code
+	// evidence names that context row.
+	world.contexts.set("ctx-code-cache", {
+		projectId: PROJECT_A,
+		type: "CODE_FILE",
+		title: "src/cache.ts",
+	});
 	const flag = recommendation({
 		targetItemId: react.id,
 		targetLabelSnapshot: "React",
@@ -109,7 +116,7 @@ function seedUndecided() {
 		evidence: [
 			{
 				kind: "CODE_FILE",
-				sourceId: "repo-1:src/cache.ts",
+				sourceId: "ctx-code-cache",
 				label: "src/cache.ts",
 				sourceUpdatedAt: EVIDENCE_AT,
 			},
@@ -850,7 +857,7 @@ describe("Overview evidence resolution (Fizzy #2188)", () => {
 			},
 			[
 				[
-					ref("CODE_FILE", "repo-1:src/secret.ts", "src/secret.ts"),
+					ref("CODE_FILE", "ctx-secret", "src/secret.ts"),
 					ref("CODE_MANIFEST", "atlas-1", "package.json"),
 					ref("CONTEXT_SOURCE", "ctx-1"),
 				],
@@ -870,25 +877,165 @@ describe("Overview evidence resolution (Fizzy #2188)", () => {
 				contextType: "FILE",
 			},
 		]);
+		// Not even looked up, so whether the code is still there stays hidden.
+		expect(evidenceQueries.analyses).not.toHaveBeenCalled();
+		expect(evidenceQueries.contexts).toHaveBeenCalledWith(
+			expect.objectContaining({
+				where: expect.objectContaining({ id: { in: ["ctx-1"] } }),
+			}),
+		);
 	});
 
-	it("opens code evidence for a repository reader", async () => {
+	it("opens code evidence for a repository reader by its stored label, with no context type", async () => {
+		world.contexts.set("ctx-code", {
+			projectId: PROJECT_A,
+			type: "CODE_FILE",
+			title: "indexed title",
+		});
+		world.analyses.set("atlas-1", { projectId: PROJECT_A });
+
 		const [resolved] = await resolveOverviewEvidence(
 			{
 				projectId: PROJECT_A,
 				userId: USERS.editor,
 				access: editorAccess,
 			},
-			[[ref("CODE_FILE", "repo-1:src/cache.ts", "src/cache.ts")]],
+			[
+				[
+					ref("CODE_FILE", "ctx-code", "src/cache.ts"),
+					ref("CODE_MANIFEST", "atlas-1", "package.json"),
+				],
+			],
 		);
 
 		expect(resolved).toEqual([
-			expect.objectContaining({
+			{
 				kind: "CODE_FILE",
 				access: "open",
+				sourceId: "ctx-code",
 				label: "src/cache.ts",
-			}),
+				sourceUpdatedAt: EVIDENCE_AT,
+			},
+			{
+				kind: "CODE_MANIFEST",
+				access: "open",
+				sourceId: "atlas-1",
+				label: "package.json",
+				sourceUpdatedAt: EVIDENCE_AT,
+			},
 		]);
+	});
+
+	it("marks code evidence whose source is gone as unavailable, with no label (Fizzy #2188)", async () => {
+		// The code file was removed from the index and the analysis deleted;
+		// a code file and an analysis of another project share nothing with
+		// this one.
+		world.analyses.set("atlas-other", { projectId: "proj-other" });
+		world.contexts.set("ctx-code-other", {
+			projectId: "proj-other",
+			type: "CODE_FILE",
+			title: "src/other.ts",
+		});
+
+		const [resolved] = await resolveOverviewEvidence(
+			{
+				projectId: PROJECT_A,
+				userId: USERS.editor,
+				access: editorAccess,
+			},
+			[
+				[
+					ref("CODE_FILE", "ctx-code-gone", "src/cache.ts"),
+					ref("CODE_FILE", "ctx-code-other", "src/other.ts"),
+					ref("CODE_MANIFEST", "atlas-gone", "package.json"),
+					ref("CODE_MANIFEST", "atlas-other", "package.json"),
+				],
+			],
+		);
+
+		expect(resolved).toEqual([
+			{ kind: "CODE_FILE", access: "unavailable" },
+			{ kind: "CODE_FILE", access: "unavailable" },
+			{ kind: "CODE_MANIFEST", access: "unavailable" },
+			{ kind: "CODE_MANIFEST", access: "unavailable" },
+		]);
+	});
+
+	it("restricts code evidence that names a transcript the caller was not in (Fizzy #2188)", async () => {
+		world.contexts.set("ctx-call", {
+			projectId: PROJECT_A,
+			type: "MEETING_TRANSCRIPT",
+			title: "Pricing call",
+		});
+		world.parlumeSessions.push({
+			projectId: PROJECT_A,
+			transcriptContextId: "ctx-call",
+			attendeeUserIds: [USERS.admin],
+		});
+
+		const [resolved] = await resolveOverviewEvidence(
+			{
+				projectId: PROJECT_A,
+				userId: USERS.editor,
+				access: editorAccess,
+			},
+			[[ref("CODE_FILE", "ctx-call", "src/cache.ts")]],
+		);
+
+		expect(resolved).toEqual([{ kind: "CODE_FILE", access: "restricted" }]);
+	});
+
+	it("restricts code evidence on a non-code context to a repository reader who may not read context (Fizzy #2188)", async () => {
+		world.contexts.set("ctx-analysis", {
+			projectId: PROJECT_A,
+			type: "FILE",
+			title: "Architecture analysis",
+		});
+		const codeOnlyAccess = {
+			...editorAccess,
+			permissions: editorAccess.permissions.filter(
+				(permission) => permission !== Permissions.CONTEXT_READ,
+			),
+		};
+		const references = [ref("CODE_FILE", "ctx-analysis", "analysis.md")];
+
+		const [withoutContextRead] = await resolveOverviewEvidence(
+			{
+				projectId: PROJECT_A,
+				userId: USERS.editor,
+				access: codeOnlyAccess,
+			},
+			[references],
+		);
+		const [withContextRead] = await resolveOverviewEvidence(
+			{
+				projectId: PROJECT_A,
+				userId: USERS.editor,
+				access: editorAccess,
+			},
+			[references],
+		);
+
+		expect(withoutContextRead).toEqual([
+			{ kind: "CODE_FILE", access: "restricted" },
+		]);
+		// A gone row reads the same for that caller, so "restricted" does not
+		// tell an existing non-code row apart from a missing one.
+		const [goneWithoutContextRead] = await resolveOverviewEvidence(
+			{
+				projectId: PROJECT_A,
+				userId: USERS.editor,
+				access: codeOnlyAccess,
+			},
+			[[ref("CODE_FILE", "ctx-gone", "analysis.md")]],
+		);
+		expect(goneWithoutContextRead).toEqual([
+			{ kind: "CODE_FILE", access: "restricted" },
+		]);
+		expect(withContextRead?.[0]).toMatchObject({
+			access: "open",
+			label: "analysis.md",
+		});
 	});
 
 	it("restricts a transcript of a meeting the caller was not in, opens it for an attendee, and marks a source that is gone as unavailable", async () => {
@@ -981,10 +1128,15 @@ describe("Overview evidence resolution (Fizzy #2188)", () => {
 					ref("GENERATED_DOCUMENT", "doc-a"),
 				],
 				[ref("PM_RECORD", "story-a")],
+				[
+					ref("CODE_MANIFEST", "atlas-a", "package.json"),
+					ref("CODE_MANIFEST", "atlas-b", "go.mod"),
+				],
 			],
 		);
 
 		expect(evidenceQueries.contexts).toHaveBeenCalledTimes(1);
+		expect(evidenceQueries.analyses).toHaveBeenCalledTimes(1);
 		expect(evidenceQueries.documents).toHaveBeenCalledTimes(1);
 		expect(evidenceQueries.stories).toHaveBeenCalledTimes(1);
 		expect(evidenceQueries.parlume).toHaveBeenCalledTimes(1);

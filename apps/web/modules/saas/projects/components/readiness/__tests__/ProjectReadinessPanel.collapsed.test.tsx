@@ -102,9 +102,13 @@ vi.mock("next-intl", async () => {
 	};
 });
 
-import { ProjectReadinessPanelSlot } from "../ProjectReadinessPanel";
+import { ProjectReadinessIndicator } from "../ProjectReadinessIndicator";
+import {
+	ProjectReadinessPanel,
+	ProjectReadinessPanelSlot,
+} from "../ProjectReadinessPanel";
 
-function mountCollapsed(level: string) {
+function mountCollapsed(level: string, compact = false) {
 	setExpandedMock.mockClear();
 	readinessRef.current = {
 		projectId: "p1",
@@ -149,7 +153,14 @@ function mountCollapsed(level: string) {
 				})
 			}
 		>
-			<ProjectReadinessPanelSlot />
+			{compact ? (
+				<>
+					<ProjectReadinessIndicator inlineSetup />
+					<ProjectReadinessPanel compact />
+				</>
+			) : (
+				<ProjectReadinessPanelSlot />
+			)}
 		</QueryClientProvider>,
 	);
 }
@@ -158,7 +169,7 @@ describe("the collapsed readiness panel", () => {
 	it("keeps the level, the progress and the next step on screen", () => {
 		mountCollapsed("NOT_READY");
 
-		expect(screen.getByText("Not ready")).toBeInTheDocument();
+		expect(screen.getByText("Setup incomplete")).toBeInTheDocument();
 		expect(screen.getByText(/10 \/ 17/)).toBeInTheDocument();
 		expect(
 			screen.getByText(/Product Requirement Document/),
@@ -187,4 +198,15 @@ describe("the collapsed readiness panel", () => {
 
 		expect(screen.queryByText("Ready")).toBeNull();
 	});
+});
+
+it("keeps one setup control on focused tabs and counts required gaps only", async () => {
+	mountCollapsed("NOT_READY", true);
+	const button = screen.getByRole("button", {
+		name: /Project setup.*1 required item outstanding/i,
+	});
+	expect(button).toHaveAttribute("aria-expanded", "false");
+	expect(screen.queryByText(/10 \/ 17/)).toBeNull();
+	await userEvent.click(button);
+	expect(setExpandedMock).toHaveBeenCalledWith(true);
 });

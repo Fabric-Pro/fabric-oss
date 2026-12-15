@@ -11,7 +11,42 @@ The audit logging system provides:
 - **External webhook support** for SIEM integration
 - **Type-safe event definitions** for consistency
 
-## Event Categories
+## Live taxonomy — sample this, not the tables below
+
+> **Read this first if you are sampling evidence.** The compliance ledger is the
+> `audit_log` table written via `recordAudit` / `recordAuditTx`, and its action
+> names use the closed **dot-taxonomy** (`auth.login.success`, `org.member.removed`, …).
+> The authoritative, current list is `AUDIT_ACTIONS` in
+> [`packages/database/prisma/queries/audit-log.ts`](../../packages/database/prisma/queries/audit-log.ts);
+> do not sample against this guide's tables. Authentication events are emitted
+> from [`packages/auth/lib/audit-events.ts`](../../packages/auth/lib/audit-events.ts)
+> (e.g. `auth.login.success` / `auth.login.failure`, `auth.logout`,
+> `auth.password.changed`, `auth.mfa.enabled` / `auth.mfa.disabled`) — including
+> **passkey** sign-ins, which emit `auth.login.success` / `auth.login.failure`
+> with `metadata.authMethod = "passkey"` (also mirrored as `method`).
+>
+> The `SCREAMING_SNAKE` tables in **Event Categories** below describe the older
+> `@repo/logs` taxonomy only. That logger is no longer the ledger writer: it now
+> serves as the emergency fallback when a DB audit write fails
+> (`onAuditWriteFailure` in `audit-log.ts` maps the action to the legacy type
+> and emits it via `logAuditEvent`), and the Usage examples below are that
+> legacy API. For ledger semantics (emission helpers, redaction, sealing,
+> retention) see [`docs/audit-log/architecture.md`](../audit-log/architecture.md).
+>
+> **Retention, sealing, and export are all opt-in gates, not defaults:**
+>
+> - Retention purge only runs when `FABRIC_AUDIT_LOG_RETENTION_ENABLED=true`
+>   registers the daily schedule, and `FABRIC_AUDIT_LOG_RETENTION_DAYS` unset,
+>   `0`, or invalid means retain-forever. Rows covered by a seal are **withheld
+>   from purge** (the purge stops at the sealed-through floor) so sealed history
+>   keeps verifying.
+> - Cryptographic sealing runs only when `FABRIC_AUDIT_LOG_SEALING_ENABLED=true`
+>   registers the hourly `audit-log-seal` schedule.
+> - Export of sealed windows to Log Analytics runs only when
+>   `FABRIC_AUDIT_LOG_EXPORT_ENABLED=true` (plus the DCE/DCR/stream settings in
+>   `architecture.md`); default off.
+
+## Event Categories (legacy `@repo/logs` taxonomy)
 
 ### Authentication Events
 
@@ -437,7 +472,10 @@ await logAuthEvent("AUTH_LOGIN_SUCCESS", userId, true, {
 
 - Audit logs support Change Management controls
 - Enable webhook for centralized logging
-- Maintain 90+ day retention
+- Retention is operator-chosen, not automatic: the purge schedule requires
+  `FABRIC_AUDIT_LOG_RETENTION_ENABLED=true` and a positive
+  `FABRIC_AUDIT_LOG_RETENTION_DAYS` (unset/`0` retains forever), and rows
+  covered by a seal are withheld from purge — see "Live taxonomy" above
 
 ### HIPAA
 
@@ -448,4 +486,7 @@ await logAuthEvent("AUTH_LOGIN_SUCCESS", userId, true, {
 ## Related Documentation
 
 - [Deployment Guide](../deployment.md)
-- [Audit Logger Implementation](../../packages/logs/lib/audit-logger.ts)
+- [Audit Logger Implementation](../../packages/logs/lib/audit-logger.ts) (legacy `@repo/logs` fallback logger)
+- [Live dot-taxonomy](../../packages/database/prisma/queries/audit-log.ts) — `AUDIT_ACTIONS`, the ledger write helpers, and the legacy fallback emit
+- [Auth audit events](../../packages/auth/lib/audit-events.ts) — `auth.*` emission incl. passkey
+- [Audit log architecture](../audit-log/architecture.md) — data model, sealing, exporter, retention

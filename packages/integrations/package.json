@@ -33,6 +33,10 @@
 			"types": "./src/microsoft/index.ts",
 			"default": "./src/microsoft/index.ts"
 		},
+		"./microsoft/graph-segment": {
+			"types": "./src/microsoft/graph-segment.ts",
+			"default": "./src/microsoft/graph-segment.ts"
+		},
 		"./microsoft/connection-errors": {
 			"types": "./src/microsoft/connection-errors.ts",
 			"default": "./src/microsoft/connection-errors.ts"

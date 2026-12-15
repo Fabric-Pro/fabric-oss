@@ -52,6 +52,11 @@ export async function authorizeAtlasChat(
 		userId: string;
 		organizationId: string;
 		activeOrganizationId: string | null;
+		/** Session 2FA facts for the org-MFA gates below (SOC 2 CC6.1).
+		 *  The runtime engine supplies them from its audit context; when
+		 *  absent, the gates resolve the user flag from the user row. */
+		twoFactorEnabled?: boolean | null;
+		impersonatedBy?: string | null;
 	},
 	projectId: string,
 ): Promise<void> {
@@ -61,6 +66,10 @@ export async function authorizeAtlasChat(
 		projectId,
 		caller.userId,
 		Permissions.PROJECT_READ,
+		{
+			user: { twoFactorEnabled: caller.twoFactorEnabled },
+			session: { impersonatedBy: caller.impersonatedBy },
+		},
 	);
 	// The refusal the middleware gives a request that names another
 	// organization than the project's.
@@ -76,8 +85,14 @@ export async function authorizeAtlasChat(
 		Permissions.AI_CHAT,
 		caller.organizationId,
 		{
-			user: { id: caller.userId },
-			session: { activeOrganizationId: caller.organizationId },
+			user: {
+				id: caller.userId,
+				twoFactorEnabled: caller.twoFactorEnabled,
+			},
+			session: {
+				activeOrganizationId: caller.organizationId,
+				impersonatedBy: caller.impersonatedBy,
+			},
 		},
 		{ requireOrganization: true },
 	);

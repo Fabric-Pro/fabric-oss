@@ -5,11 +5,8 @@
  * More filters disclosure live in RoadmapFilterToolbar; this view receives their
  * values and handlers. It can therefore render without oRPC or tenant context.
  *
- * Search, AI search, fixed-width primary facets and More/Fewer filters share one
- * wrapping row. Secondary facets and Dates expand below it, followed by active
- * chips and Clear all, which stay available when the extra controls collapse.
- *
- * Results, lane counts, hidden matches, sort and View share a wrapping row.
+ * Keep search, result count and view controls visible. The disclosure
+ * owns all facets, while active chips always remain visible and removable.
  */
 
 import { Badge } from "@ui/components/badge";
@@ -25,6 +22,7 @@ import {
 	ChevronDownIcon,
 	ChevronUpIcon,
 	EyeIcon,
+	ListFilterIcon,
 	SearchIcon,
 	SparklesIcon,
 } from "lucide-react";
@@ -64,7 +62,7 @@ function ResultCount({
 }) {
 	const t = useTranslations("projects.stories.roadmapUi");
 	return (
-		<span className="text-muted-foreground text-sm tabular-nums">
+		<span className="text-muted-foreground text-xs tabular-nums">
 			{/* innerText stays "N of M shown" / "M work items" for unit + E2E parsers. */}
 			<span data-testid="roadmap-filter-count">
 				{hasActiveFilters ? (
@@ -241,7 +239,7 @@ export function RoadmapFilterToolbarView({
 		<div className="space-y-2">
 			{/* Bar */}
 			<div className="flex flex-wrap items-center gap-2">
-				<div className="flex min-w-0 flex-1 basis-80 items-center gap-1.5 sm:min-w-80">
+				<div className="flex min-w-0 flex-1 basis-48 max-sm:basis-36 items-center gap-1">
 					<div className="relative min-w-0 flex-1">
 						<label htmlFor={searchInputId} className="sr-only">
 							{t("searchLabel")}
@@ -256,8 +254,9 @@ export function RoadmapFilterToolbarView({
 							onChange={(e) =>
 								onSearchValueChange(e.target.value)
 							}
-							placeholder={t("searchPlaceholder")}
-							className="h-8 pl-8"
+							placeholder={t("searchLabel")}
+							title={t("searchPlaceholder")}
+							className="h-8 border-transparent bg-foreground/[.04] pl-8 shadow-none md:text-[0.8125rem]"
 						/>
 					</div>
 					{onOpenAiSearch && (
@@ -286,12 +285,6 @@ export function RoadmapFilterToolbarView({
 						</Tooltip>
 					)}
 				</div>
-				<RoadmapFiltersPanel
-					tier="primary"
-					filters={filters}
-					onChange={onFiltersChange}
-					initiativesEnabled={initiativesEnabled}
-				/>
 				<Button
 					type="button"
 					variant="ghost"
@@ -301,6 +294,7 @@ export function RoadmapFilterToolbarView({
 					onClick={onToggleMore}
 					className="h-7 shrink-0 px-2 text-muted-foreground text-xs hover:text-foreground"
 				>
+					<ListFilterIcon aria-hidden className="size-3.5" />
 					{t(moreExpanded ? "fewerFilters" : "moreFilters")}
 					{moreCount > 0 && (
 						<Badge
@@ -318,13 +312,40 @@ export function RoadmapFilterToolbarView({
 						)}
 					/>
 				</Button>
+				<div
+					data-testid="roadmap-results-row"
+					className="ml-auto flex flex-wrap items-center justify-between gap-x-5 gap-y-1 max-sm:w-full"
+				>
+					<div className="flex flex-wrap items-center gap-x-3">
+						<ResultCount
+							lanesCount={lanesCount}
+							totalCount={totalCount}
+							filteredCount={filteredCount}
+							hasActiveFilters={hasActiveFilters}
+							hiddenMatchCount={hiddenMatchCount}
+							bodyMatchCount={bodyMatchCount}
+							bodyMatchesShown={bodyMatchesShown}
+							onToggleBodyMatches={onToggleBodyMatches}
+							onShowHidden={onShowHidden}
+						/>
+					</div>
+					<div className="ml-auto flex flex-wrap items-center gap-1">
+						{trailing}
+					</div>
+				</div>
 			</div>
 
 			{moreExpanded && (
 				<div
 					id={moreId}
-					className="border-border/50 border-t pt-2 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-top-1"
+					className="flex flex-wrap items-center gap-2 border-border/50 border-t pt-2 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-top-1"
 				>
+					<RoadmapFiltersPanel
+						tier="primary"
+						filters={filters}
+						onChange={onFiltersChange}
+						initiativesEnabled={initiativesEnabled}
+					/>
 					<RoadmapFiltersPanel
 						tier="more"
 						filters={filters}
@@ -343,28 +364,6 @@ export function RoadmapFilterToolbarView({
 				onRemoveFilter={onRemoveFilter}
 				onClearAll={onClearAll}
 			/>
-
-			<div
-				data-testid="roadmap-results-row"
-				className="flex flex-wrap items-center justify-between gap-2"
-			>
-				<div className="flex flex-wrap items-center gap-x-3">
-					<ResultCount
-						lanesCount={lanesCount}
-						totalCount={totalCount}
-						filteredCount={filteredCount}
-						hasActiveFilters={hasActiveFilters}
-						hiddenMatchCount={hiddenMatchCount}
-						bodyMatchCount={bodyMatchCount}
-						bodyMatchesShown={bodyMatchesShown}
-						onToggleBodyMatches={onToggleBodyMatches}
-						onShowHidden={onShowHidden}
-					/>
-				</div>
-				<div className="ml-auto flex flex-wrap items-center gap-2">
-					{trailing}
-				</div>
-			</div>
 		</div>
 	);
 }

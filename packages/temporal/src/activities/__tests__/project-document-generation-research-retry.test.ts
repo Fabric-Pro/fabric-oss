@@ -38,6 +38,8 @@ vi.mock("@langchain/langgraph-sdk", () => ({
 }));
 
 vi.mock("@repo/database", () => ({
+	// Fizzy #2188: prompts read the Overview fields through the planned marker; identity here.
+	markPlannedOverviewFieldsForPrompt: async (fields: unknown) => fields,
 	db: {
 		project: {
 			findUnique: (...args: unknown[]) =>

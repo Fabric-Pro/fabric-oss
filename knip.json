@@ -115,6 +115,8 @@
 				"playwright.mature-defaults.config.ts",
 				"playwright.qa-2104.config.ts",
 				"playwright.report-live.config.ts",
+				"scripts/workbench-fixture.jsx",
+				"scripts/workbench-sample.js",
 				"tests/*.setup.ts",
 				"tests/e2e/admin-feature-flags/retention.acceptance.ts",
 				"tests/e2e/admin-feature-flags/mature-defaults.acceptance.ts"
@@ -123,7 +125,9 @@
 				"sharp",
 				"@repo/code-validation",
 				"content-collections",
-				"@fabricorg/cli"
+				"@fabricorg/cli",
+				"@microsoft/agents-hosting",
+				"@microsoft/agents-activity"
 			]
 		},
 		"packages/agent-runtime": {

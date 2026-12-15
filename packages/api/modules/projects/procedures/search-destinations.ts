@@ -16,6 +16,7 @@ import {
 	resolveOrganizationIdForCaller,
 	tenantProtectedProcedure,
 } from "../../../orpc/procedures";
+import { isOverviewRefreshEnabledForOrganization } from "../lib/overview/feature";
 import {
 	qaSettingsEnabled,
 	searchableSettingsSections,
@@ -90,10 +91,17 @@ export const listSearchDestinationsProcedure = tenantProtectedProcedure
 		if (!organizationId) {
 			return { projects: [] };
 		}
-		const [projects, publishingEnabled] = await Promise.all([
-			listSearchableProjects({ organizationId, userId: context.user.id }),
-			isFeatureEnabled("PUBLISHING_SUITE", organizationId),
-		]);
+		// Every listed project belongs to this organization, so its flags are
+		// the projects' own.
+		const [projects, publishingEnabled, overviewRefreshEnabled] =
+			await Promise.all([
+				listSearchableProjects({
+					organizationId,
+					userId: context.user.id,
+				}),
+				isFeatureEnabled("PUBLISHING_SUITE", organizationId),
+				isOverviewRefreshEnabledForOrganization(organizationId),
+			]);
 		const qaEnabled = qaSettingsEnabled();
 		return {
 			projects: projects.map((project) => {
@@ -113,6 +121,7 @@ export const listSearchDestinationsProcedure = tenantProtectedProcedure
 					? searchableSettingsSections(project.permissions, {
 							publishingEnabled,
 							qaEnabled,
+							overviewRefreshEnabled,
 						})
 					: [];
 				return {

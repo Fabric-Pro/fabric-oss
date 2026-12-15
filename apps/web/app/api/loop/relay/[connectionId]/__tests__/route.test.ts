@@ -239,7 +239,7 @@ it("refuses a notification replayed here, another shape, an answer status out of
 
 it("is off while the Loop is, and rate limited per connection only once verified", async () => {
 	m.enabled = false;
-	expect((await post(poll)).status).toBe(404);
+	expect((await post(poll)).status).toBe(503);
 	m.enabled = true;
 	// (unsigned messages never touch the connection's own limit: Gemini 4
 	// Neon review, phase 3 round 1)

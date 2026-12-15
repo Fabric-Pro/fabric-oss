@@ -117,6 +117,12 @@ param monitoredContainerApps array = []
 @description('Application Insights resource ID — required to deploy LLM alert rules')
 param appInsightsId string = ''
 
+@description('Whether the Audit Log Export module is deployed (FabricAudit_CL exists). Gates the FabricAudit_CL audit alert rules below — a scheduled query rule against a nonexistent table must never be created. Passed through from main.bicep.')
+param enableAuditLogExport bool = false
+
+@description('Deploy the SOC 2 audit alert rules: the four FabricAudit_CL rules additionally require enableAuditLogExport; the interim audit.write_failed console-log rule requires only this flag (plus a workspace). Passed through from main.bicep.')
+param enableAuditAlerts bool = false
+
 // The sidecar's collector-only resource processor sets each app's service.name and the Azure
 // exporter combines it with service.namespace (`fabric`) as cloud_RoleName.
 // Keep this derived from the same input as replica monitoring so a newly-added
@@ -574,6 +580,249 @@ resource kvUnauthorizedAccessAlert 'Microsoft.Insights/scheduledQueryRules@2022-
     // Transient sliding-window burst counter: self-resolve once the denial
     // spike subsides so a later spike re-notifies (vs. the persistent-state
     // rules above, which stay open until the underlying condition clears).
+    autoMitigate: true
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Security alerts (SOC 2 CC7.2/CC7.3): audit-log signals over FabricAudit_CL
+// -----------------------------------------------------------------------------
+// The audit exporter (batch C1, modules/audit-log-export.bicep) streams
+// sealed audit_log windows into FabricAudit_CL in the workspace. These
+// four rules alert on the security-relevant actions in that stream; the
+// fifth is the interim signal for the exporter write path itself. All five
+// follow the Key Vault 403 rule above: severity 1, Count > 0 over the
+// query result, failingPeriods 1/1, the single canonical action group,
+// autoMitigate true (transient signals self-resolve so a later spike
+// re-notifies). Action strings are the closed taxonomy in
+// packages/database/prisma/queries/audit-log.ts — renaming one there
+// silently disarms the matching rule here.
+//
+// The FabricAudit_CL rules additionally require enableAuditLogExport: a
+// rule querying a table that was never created would fail validation (and
+// the exporter-stale rule would page forever on a deployment that never
+// enabled the exporter).
+
+// (a) Login-failure burst: >= 5 auth.login.failure rows from one
+// (IP, email) pair in 15 min — credential-stuffing / password-spraying
+// shape. Grouped like the KV-403 rule (summarize-by + where); no
+// dimension config needed because the threshold is Count > 0 over rows
+// the query itself already filtered to failures >= 5.
+resource auditLoginFailureBurstAlert 'Microsoft.Insights/scheduledQueryRules@2022-06-15' = if (enableAuditAlerts && enableAuditLogExport && logAnalyticsWorkspaceId != '') {
+  name: '${resourcePrefix}-audit-login-failure-burst'
+  location: location
+  properties: {
+    displayName: 'Security - Audit Login Failure Burst (>=5 in 15m)'
+    description: 'SOC 2 CC7.2 -- >= 5 failed-login audit events (auth.login.failure) from one IP + email pair in 15 minutes (possible credential stuffing / password spraying).'
+    severity: 1
+    enabled: true
+    scopes: [logAnalyticsWorkspaceId]
+    evaluationFrequency: 'PT15M'
+    windowSize: 'PT15M'
+    criteria: {
+      allOf: [
+        {
+          query: '''
+            FabricAudit_CL
+            | where TimeGenerated > ago(15m)
+            | where Action_s == 'auth.login.failure'
+            | summarize failures = count() by IpAddress_s, ActorEmailSnapshot_s
+            | where failures >= 5
+          '''
+          timeAggregation: 'Count'
+          threshold: 0
+          operator: 'GreaterThan'
+          failingPeriods: {
+            numberOfEvaluationPeriods: 1
+            minFailingPeriodsToAlert: 1
+          }
+        }
+      ]
+    }
+    actions: {
+      actionGroups: [actionGroup.id]
+    }
+    autoMitigate: true
+  }
+}
+
+// (b) MFA disabled: any auth.mfa.disabled row. A user turning off their
+// own second factor is legitimate but security-relevant enough to surface
+// every time (SOC 2 CC6.1/CC7.2); volume is inherently low.
+resource auditMfaDisabledAlert 'Microsoft.Insights/scheduledQueryRules@2022-06-15' = if (enableAuditAlerts && enableAuditLogExport && logAnalyticsWorkspaceId != '') {
+  name: '${resourcePrefix}-audit-mfa-disabled'
+  location: location
+  properties: {
+    displayName: 'Security - Audit MFA Disabled'
+    description: 'SOC 2 CC7.2 -- a user disabled MFA (auth.mfa.disabled). Verify the disable was the account holder\'s own action.'
+    severity: 1
+    enabled: true
+    scopes: [logAnalyticsWorkspaceId]
+    evaluationFrequency: 'PT5M'
+    windowSize: 'PT5M'
+    criteria: {
+      allOf: [
+        {
+          query: '''
+            FabricAudit_CL
+            | where TimeGenerated > ago(5m)
+            | where Action_s == 'auth.mfa.disabled'
+            | summarize events = count()
+            | where events > 0
+          '''
+          timeAggregation: 'Count'
+          threshold: 0
+          operator: 'GreaterThan'
+          failingPeriods: {
+            numberOfEvaluationPeriods: 1
+            minFailingPeriodsToAlert: 1
+          }
+        }
+      ]
+    }
+    actions: {
+      actionGroups: [actionGroup.id]
+    }
+    autoMitigate: true
+  }
+}
+
+// (c) Impersonation started: any auth.impersonation.started row. Admin
+// impersonation is a deliberate, logged action, but it is exactly the
+// privileged-access event SOC 2 wants independently alerted on (CC6.1).
+resource auditImpersonationStartedAlert 'Microsoft.Insights/scheduledQueryRules@2022-06-15' = if (enableAuditAlerts && enableAuditLogExport && logAnalyticsWorkspaceId != '') {
+  name: '${resourcePrefix}-audit-impersonation-started'
+  location: location
+  properties: {
+    displayName: 'Security - Audit Impersonation Started'
+    description: 'SOC 2 CC7.2 -- an admin started impersonating a user (auth.impersonation.started). Confirm against the expected support/admin activity.'
+    severity: 1
+    enabled: true
+    scopes: [logAnalyticsWorkspaceId]
+    evaluationFrequency: 'PT5M'
+    windowSize: 'PT5M'
+    criteria: {
+      allOf: [
+        {
+          query: '''
+            FabricAudit_CL
+            | where TimeGenerated > ago(5m)
+            | where Action_s == 'auth.impersonation.started'
+            | summarize events = count()
+            | where events > 0
+          '''
+          timeAggregation: 'Count'
+          threshold: 0
+          operator: 'GreaterThan'
+          failingPeriods: {
+            numberOfEvaluationPeriods: 1
+            minFailingPeriodsToAlert: 1
+          }
+        }
+      ]
+    }
+    actions: {
+      actionGroups: [actionGroup.id]
+    }
+    autoMitigate: true
+  }
+}
+
+// (d) Exporter stale: NO FabricAudit_CL rows at all in 90 minutes. The
+// exporter posts a heartbeat record every 15-minute tick when caught up
+// (and sealed windows otherwise), so silence means the exporter itself —
+// schedule, worker, DCR grant, or ingestion — is broken. Leftanti absence
+// pattern, same shape as the OTel collector heartbeat-missing rule above:
+// the expected singleton survives the anti-join only when nothing was
+// observed in the window.
+resource auditExportStaleAlert 'Microsoft.Insights/scheduledQueryRules@2022-06-15' = if (enableAuditAlerts && enableAuditLogExport && logAnalyticsWorkspaceId != '') {
+  name: '${resourcePrefix}-audit-export-stale'
+  location: location
+  properties: {
+    displayName: 'Security - Audit Export Stale (no rows in 90m)'
+    description: 'SOC 2 CC7.3 -- no audit-log export records (including the 15-minute heartbeat) reached FabricAudit_CL in 90 minutes. The exporter schedule, the temporal worker, or the DCR publisher grant is broken; audit events are not being copied out of Postgres.'
+    severity: 1
+    enabled: true
+    scopes: [logAnalyticsWorkspaceId]
+    evaluationFrequency: 'PT15M'
+    windowSize: 'PT90M'
+    criteria: {
+      allOf: [
+        {
+          query: '''
+            let expected = print marker = 1;
+            let observed = FabricAudit_CL
+              | where TimeGenerated > ago(90m)
+              | project marker = 1
+              | distinct marker;
+            expected
+            | join kind=leftanti observed on marker
+          '''
+          // One period, not 2-of-2: multiple violation periods need a
+          // datetime column in the result, and the query already proves
+          // 90 minutes of continuous absence on its own (same reasoning
+          // as the collector heartbeat-missing rule).
+          timeAggregation: 'Count'
+          threshold: 0
+          operator: 'GreaterThan'
+          failingPeriods: {
+            numberOfEvaluationPeriods: 1
+            minFailingPeriodsToAlert: 1
+          }
+        }
+      ]
+    }
+    actions: {
+      actionGroups: [actionGroup.id]
+    }
+    autoMitigate: true
+  }
+}
+
+// (e) Interim: audit writes failing in the temporal worker, from console
+// logs rather than FabricAudit_CL. `audit.write_failed` is the structured
+// logger.error event audit-log.ts emits when an audit insert fails; in
+// the worker it lands in ContainerAppConsoleLogs_CL. This catches the
+// failure mode where writes are broken BEFORE they can be sealed/exported
+// — the window the FabricAudit_CL rules above cannot see. `contains` (not
+// `has`) because the dotted literal sits inside a JSON log line whose
+// punctuation tokenizes unpredictably. Nowcast only: once export is
+// healthy, (d) is the durable exporter-liveness signal.
+resource auditWriteFailedAlert 'Microsoft.Insights/scheduledQueryRules@2022-06-15' = if (enableAuditAlerts && logAnalyticsWorkspaceId != '') {
+  name: '${resourcePrefix}-audit-write-failed'
+  location: location
+  properties: {
+    displayName: 'Security - Audit Write Failed (temporal-worker)'
+    description: 'SOC 2 CC7.2 -- the temporal worker logged an audit.write_failed event: an audit_log insert failed and that event may be missing entirely. Check the worker database path immediately.'
+    severity: 1
+    enabled: true
+    scopes: [logAnalyticsWorkspaceId]
+    evaluationFrequency: 'PT5M'
+    windowSize: 'PT5M'
+    criteria: {
+      allOf: [
+        {
+          query: '''
+            ContainerAppConsoleLogs_CL
+            | where TimeGenerated > ago(5m)
+            | where ContainerAppName_s endswith 'temporal-worker'
+            | where Log_s contains 'audit.write_failed'
+            | summarize failures = count()
+            | where failures > 0
+          '''
+          timeAggregation: 'Count'
+          threshold: 0
+          operator: 'GreaterThan'
+          failingPeriods: {
+            numberOfEvaluationPeriods: 1
+            minFailingPeriodsToAlert: 1
+          }
+        }
+      ]
+    }
+    actions: {
+      actionGroups: [actionGroup.id]
+    }
     autoMitigate: true
   }
 }
@@ -1340,4 +1589,8 @@ output actionGroupName string = actionGroup.name
 // 2 integration-event + 1 dependency + 2 collector + 2 Temporal = +16
 // when appInsightsId is set; + 1 Key Vault + 1 collector-pipeline + 2
 // repo-integration credential-health rules when logAnalyticsWorkspaceId is set.
-output alertRuleCount int = length(monitoredContainerApps) * 2 + (appInsightsId != '' ? 16 : 0) + (logAnalyticsWorkspaceId != '' ? 4 : 0)
+// Audit rules (SOC 2): + 4 FabricAudit_CL rules when enableAuditAlerts &&
+// enableAuditLogExport && logAnalyticsWorkspaceId is set, + 1 interim
+// audit.write_failed console-log rule when enableAuditAlerts &&
+// logAnalyticsWorkspaceId is set.
+output alertRuleCount int = length(monitoredContainerApps) * 2 + (appInsightsId != '' ? 16 : 0) + (logAnalyticsWorkspaceId != '' ? 4 : 0) + (enableAuditAlerts && enableAuditLogExport && logAnalyticsWorkspaceId != '' ? 4 : 0) + (enableAuditAlerts && logAnalyticsWorkspaceId != '' ? 1 : 0)

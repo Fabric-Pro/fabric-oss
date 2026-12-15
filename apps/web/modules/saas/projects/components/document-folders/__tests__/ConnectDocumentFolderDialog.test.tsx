@@ -837,7 +837,7 @@ describe("ConnectDocumentFolderDialog — Google Drive places", () => {
 		);
 		expect(disclosure).toHaveTextContent("10 MB");
 		expect(disclosure).toHaveTextContent(
-			"whatever their access in Google Drive",
+			"regardless of their access in Google Drive",
 		);
 	});
 });
@@ -1131,7 +1131,7 @@ describe("ConnectDocumentFolderDialog — Dropbox", () => {
 		const disclosure = screen.getByText(/subfolders down to 5 levels/);
 		expect(disclosure).toHaveTextContent("Dropbox Paper docs are skipped");
 		expect(disclosure).toHaveTextContent(
-			"whatever their access in Dropbox",
+			"regardless of their access in Dropbox",
 		);
 	});
 });

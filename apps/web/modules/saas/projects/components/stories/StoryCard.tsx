@@ -76,6 +76,7 @@ import {
 } from "../../lib/implementation-session-runtime";
 import { formatLastEditSource } from "../../lib/last-edit-source-copy";
 import { storyKindNoun } from "../../lib/roadmap-filters";
+import { deliveredPullRequest } from "../../lib/stories/delivered-pull-request";
 import { buildStoryDetailsRoute } from "../../lib/stories/routes";
 import type {
 	LatestCodingRun,
@@ -364,6 +365,11 @@ function StoryCardImpl({
 	const completedTasks = story.tasks.filter((t) => t.isCompleted).length;
 	const totalTasks = story.tasks.length;
 	const taskSessionSummary = summarizeTaskSessionVisibility(story.tasks);
+	// A finished change should still be reachable when transient status
+	// badges age out. Open the authorized workbench, never a runner URL.
+	const deliveredRun = onCodingRunClick
+		? deliveredPullRequest(story.latestCodingRun)
+		: null;
 	const storyRunLinks = story.latestCodingRun
 		? getImplementationSessionLinks({
 				provider: story.latestCodingRun.provider,
@@ -987,7 +993,8 @@ function StoryCardImpl({
 				</button>
 			)}
 
-			{shouldShowCodingRun(story.latestCodingRun) &&
+			{!deliveredRun &&
+				shouldShowCodingRun(story.latestCodingRun) &&
 				story.latestCodingRun && (
 					<div className="flex items-center gap-1 shrink-0">
 						<RowTooltip
@@ -1212,7 +1219,7 @@ function StoryCardImpl({
 					<div
 						className={cn(
 							STORY_LIST_GRID,
-							"border-b border-border/50 h-16 grid-rows-[1.5rem_1.5rem] gap-y-1 py-1 transition-colors cursor-pointer",
+							"border-b border-border/50 h-16 grid-rows-[1.5rem_1.5rem] gap-y-1 py-1 @max-[43rem]/stories:h-auto @max-[43rem]/stories:grid-rows-[auto_auto_auto_auto] @max-[43rem]/stories:gap-y-2 @max-[43rem]/stories:py-3 transition-colors cursor-pointer",
 							// Zebra striping: alternate rows get a subtle tint so
 							// the dense list scans row-by-row.
 							zebra ? "bg-muted/25" : "bg-background/35",
@@ -1354,7 +1361,7 @@ function StoryCardImpl({
 						{/* Title */}
 						<div
 							data-column="title"
-							className="col-start-3 row-start-1 min-w-0"
+							className="col-start-3 row-start-1 min-w-0 @max-[43rem]/stories:col-span-full @max-[43rem]/stories:row-start-2"
 						>
 							{isRenaming && !disableInlineRename ? (
 								<StoryRenameInput
@@ -1377,11 +1384,35 @@ function StoryCardImpl({
 										<span
 											data-testid="story-card-title"
 											title={story.title}
-											className="text-sm text-foreground truncate leading-none hover:text-primary transition-colors block"
+											className="text-[0.8125rem] font-medium text-foreground truncate leading-5 @max-[43rem]/stories:whitespace-normal @max-[43rem]/stories:[overflow-wrap:anywhere] hover:text-primary transition-colors block"
 										>
 											{story.title}
 										</span>
 									</button>
+									{deliveredRun && onCodingRunClick && (
+										<button
+											type="button"
+											className="ml-1 inline-flex min-h-6 shrink-0 items-center gap-1 rounded px-1 text-xs font-medium text-muted-foreground tabular-nums hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+											title={tRow("openRun", {
+												number: deliveredRun.number,
+											})}
+											aria-label={tRow("openRun", {
+												number: deliveredRun.number,
+											})}
+											onClick={(event) => {
+												event.stopPropagation();
+												onCodingRunClick(
+													deliveredRun.id,
+												);
+											}}
+										>
+											<GitPullRequestArrowIcon
+												className="size-3.5"
+												aria-hidden
+											/>
+											PR #{deliveredRun.number}
+										</button>
+									)}
 									{typeof matchPercent === "number" && (
 										<span
 											data-testid="story-match-percent"
@@ -1430,7 +1461,7 @@ function StoryCardImpl({
 						<div
 							data-row-secondary
 							ref={secondaryRef}
-							className="col-start-3 col-end-4 row-start-2 flex min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap text-xs text-muted-foreground [&>:empty]:hidden [&>*]:shrink-0 [&_[data-slot=badge]]:text-xs [&_[data-slot=badge]]:font-sans"
+							className="col-start-3 col-end-4 row-start-2 @max-[43rem]/stories:col-span-full @max-[43rem]/stories:row-start-4 flex min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap text-xs text-muted-foreground [&>:empty]:hidden [&>*]:shrink-0 [&_[data-slot=badge]]:text-xs [&_[data-slot=badge]]:font-sans"
 						>
 							{fieldOrder.map((key) => {
 								if (key === "title") {
@@ -1495,23 +1526,23 @@ function StoryCardImpl({
 						</div>
 						<div
 							data-column="priority"
-							className="col-start-4 row-start-1"
+							className="col-start-4 row-start-1 @max-[43rem]/stories:col-start-3 @max-[43rem]/stories:col-end-5 @max-[43rem]/stories:row-start-3 @max-[43rem]/stories:justify-self-end"
 						>
 							<PriorityBand
 								priority={story.priority}
-								className="text-xs normal-case tracking-normal"
+								className="text-xs normal-case tracking-normal bg-transparent border-transparent px-0 font-medium"
 							/>
 						</div>
 						<div
 							data-column="stage"
-							className="col-start-5 row-start-1 min-w-0 text-xs"
+							className="col-start-5 row-start-1 min-w-0 text-xs @max-[43rem]/stories:col-start-1 @max-[43rem]/stories:col-end-3 @max-[43rem]/stories:row-start-3"
 						>
 							{columns?.stage !== false && (
 								<span className="flex items-center gap-1.5">
 									<span
 										aria-hidden
 										className={cn(
-											"size-2 shrink-0 rounded-full",
+											"size-1.5 shrink-0 rounded-full",
 											getMaturationStatus(story) ===
 												"DISCOVERY"
 												? "bg-highlight"
@@ -1532,7 +1563,7 @@ function StoryCardImpl({
 						</div>
 						<div
 							data-column="pm"
-							className="col-start-6 row-start-1 flex min-w-0 items-center gap-1"
+							className="col-start-6 row-start-1 @max-[43rem]/stories:col-start-3 flex min-w-0 items-center gap-1"
 						>
 							<PmSyncCloudToggle
 								storyId={story.id}
@@ -1612,7 +1643,7 @@ function StoryCardImpl({
 
 						<div
 							data-column="actions"
-							className="col-start-7 row-start-1"
+							className="col-start-7 row-start-1 @max-[43rem]/stories:col-start-4"
 						>
 							{/* Kebab menu */}
 							<DropdownMenu>
@@ -1699,7 +1730,7 @@ function StoryCardImpl({
 
 			{/* Expandable Tasks List */}
 			{tasksExpanded && totalTasks > 0 && (
-				<div className="space-y-1.5 border-t border-border/50 bg-background/25 py-2 pl-48 pr-4">
+				<div className="space-y-1.5 border-t border-border/50 bg-background/25 py-2 pl-48 pr-4 @max-[43rem]/stories:pl-2">
 					{story.tasks.slice(0, 5).map((task) => (
 						<TaskPreviewItem
 							key={task.id}

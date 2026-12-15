@@ -261,7 +261,9 @@ export function AppWrapper({ children, searchSettings }: AppWrapperProps) {
 					 * only; the resolver filters by projectId so cross-tenant
 					 * lookups are impossible. */}
 					<TiptapEditorRegistryProvider>
-						<FabricAgentLauncherProvider>
+						<FabricAgentLauncherProvider
+							sidebar={config.ui.saas.useSidebarLayout}
+						>
 							<GlobalSearchProvider>
 								<AppWrapperContent
 									searchSettings={searchSettings}

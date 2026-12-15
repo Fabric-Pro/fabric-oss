@@ -92,7 +92,7 @@ describe("ProjectReadinessIndicator", () => {
 		});
 
 		const button = screen.getByRole("button", {
-			name: "Project readiness: Not ready. Select to collapse the checklist.",
+			name: "Project readiness: Setup incomplete. Select to collapse the checklist.",
 		});
 		expect(button).toHaveAttribute("aria-expanded", "true");
 		expect(button.textContent).not.toContain("assumed");

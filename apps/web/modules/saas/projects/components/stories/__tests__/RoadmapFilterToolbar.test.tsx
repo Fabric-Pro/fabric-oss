@@ -231,9 +231,15 @@ describe("RoadmapFilterToolbar — result count", () => {
 	});
 });
 
-describe("RoadmapFilterToolbar — primary facets (always inline)", () => {
-	it("renders Type / Priority / Stage inline by default", () => {
+describe("RoadmapFilterToolbar — primary facets", () => {
+	it("reveals Type / Priority / Stage together on demand", async () => {
 		renderToolbar();
+		expect(
+			screen.queryByRole("button", { name: /^Type:/ }),
+		).not.toBeInTheDocument();
+		await userEvent.click(
+			screen.getByRole("button", { name: /^Filters/i }),
+		);
 		expect(
 			screen.getByRole("button", { name: /^Type:/ }),
 		).toBeInTheDocument();
@@ -254,13 +260,14 @@ describe("RoadmapFilterToolbar — primary facets (always inline)", () => {
 			screen.queryByRole("button", { name: /^Sync:/ }),
 		).not.toBeInTheDocument();
 		expect(
-			screen.getByRole("button", { name: /more filters/i }),
+			screen.getByRole("button", { name: /^Filters/i }),
 		).toHaveAttribute("aria-expanded", "false");
 	});
 
 	it("selecting a Type option emits onFiltersChange", async () => {
 		const user = userEvent.setup();
 		const { onFiltersChange } = renderToolbar();
+		await user.click(screen.getByRole("button", { name: /^Filters/i }));
 		await user.click(screen.getByRole("button", { name: /^Type:/ }));
 		await user.click(await screen.findByRole("option", { name: "Bug" }));
 		expect(onFiltersChange).toHaveBeenCalledWith({ kind: ["BUG"] });
@@ -274,7 +281,7 @@ describe("RoadmapFilterToolbar — More filters disclosure", () => {
 		expect(
 			screen.queryByRole("button", { name: /^Source:/ }),
 		).not.toBeInTheDocument();
-		await user.click(screen.getByRole("button", { name: /more filters/i }));
+		await user.click(screen.getByRole("button", { name: /^Filters/i }));
 		expect(
 			screen.getByRole("button", { name: /^Sync:/ }),
 		).toBeInTheDocument();
@@ -282,27 +289,28 @@ describe("RoadmapFilterToolbar — More filters disclosure", () => {
 			screen.getByRole("button", { name: /^Source:/ }),
 		).toBeInTheDocument();
 		expect(
-			screen.getByRole("button", { name: /fewer filters/i }),
+			screen.getByRole("button", { name: /hide filters/i }),
 		).toHaveAttribute("aria-expanded", "true");
 	});
 
-	it("badges the count of active hidden (secondary) filters", () => {
+	it("counts primary and secondary filters even while collapsed", () => {
 		renderToolbar({
 			filters: {
 				...EMPTY_ROADMAP_FILTERS,
 				sync: ["synced"],
+				kind: ["BUG"],
 				source: ["jira"],
 			},
 			hasActiveFilters: true,
 		});
-		const trigger = screen.getByRole("button", { name: /more filters/i });
-		expect(within(trigger).getByText("2")).toBeInTheDocument();
+		const trigger = screen.getByRole("button", { name: /^Filters/i });
+		expect(within(trigger).getByText("3")).toBeInTheDocument();
 	});
 
 	it("remembers the expanded state across remounts (localStorage)", async () => {
 		const user = userEvent.setup();
 		const { unmount } = renderToolbar();
-		await user.click(screen.getByRole("button", { name: /more filters/i }));
+		await user.click(screen.getByRole("button", { name: /^Filters/i }));
 		expect(
 			screen.getByRole("button", { name: /^Source:/ }),
 		).toBeInTheDocument();
@@ -317,7 +325,7 @@ describe("RoadmapFilterToolbar — More filters disclosure", () => {
 	it("selecting a flag from the Flags dropdown inside More filters emits onFiltersChange", async () => {
 		const user = userEvent.setup();
 		const { onFiltersChange } = renderToolbar();
-		await user.click(screen.getByRole("button", { name: /more filters/i }));
+		await user.click(screen.getByRole("button", { name: /^Filters/i }));
 		await user.click(screen.getByRole("button", { name: /^Flags:/ }));
 		await user.click(
 			await screen.findByRole("option", { name: "Missing description" }),
@@ -334,7 +342,7 @@ describe("RoadmapFilterToolbar — More filters disclosure", () => {
 	it("renders 'Added' and 'Edited' (not 'Recently changed')", async () => {
 		const user = userEvent.setup();
 		renderToolbar();
-		await user.click(screen.getByRole("button", { name: /more filters/i }));
+		await user.click(screen.getByRole("button", { name: /^Filters/i }));
 		expect(
 			screen.getByRole("button", { name: /Approved/ }),
 		).toHaveTextContent("Approved: Any time");
@@ -350,7 +358,7 @@ describe("RoadmapFilterToolbar — More filters disclosure", () => {
 	it("selecting 'Added: 30d' emits onChange({ recentlyAdded: 30 })", async () => {
 		const user = userEvent.setup();
 		const { onFiltersChange } = renderToolbar();
-		await user.click(screen.getByRole("button", { name: /more filters/i }));
+		await user.click(screen.getByRole("button", { name: /^Filters/i }));
 		await user.click(screen.getByRole("button", { name: /Added/ }));
 		await user.click(screen.getByRole("option", { name: "Last 30 days" }));
 		expect(onFiltersChange).toHaveBeenCalledWith({ recentlyAdded: 30 });
@@ -451,7 +459,7 @@ it("shows facets and all date controls together with More filters, and hides bot
 	const user = userEvent.setup();
 	renderToolbar();
 	for (let attempt = 0; attempt < 2; attempt++) {
-		await user.click(screen.getByRole("button", { name: /More filters/ }));
+		await user.click(screen.getByRole("button", { name: /^Filters/ }));
 		expect(
 			screen.getByRole("button", { name: /^Sync:/ }),
 		).toBeInTheDocument();
@@ -472,7 +480,7 @@ it("shows facets and all date controls together with More filters, and hides bot
 			expect(screen.getByRole("button", { name })).toBeInTheDocument();
 		}
 
-		await user.click(screen.getByRole("button", { name: /Fewer filters/ }));
+		await user.click(screen.getByRole("button", { name: /Hide filters/ }));
 		expect(
 			screen.queryByRole("button", { name: /^Sync:/ }),
 		).not.toBeInTheDocument();
@@ -543,7 +551,7 @@ it("keeps the recency trigger mounted and focused after clearing its last active
 			<Filters />
 		</QueryClientProvider>,
 	);
-	await user.click(screen.getByRole("button", { name: /More filters/ }));
+	await user.click(screen.getByRole("button", { name: /^Filters/ }));
 	const trigger = screen.getByRole("button", { name: /Edited/ });
 	await user.click(trigger);
 	await user.click(screen.getByRole("option", { name: "Any time" }));
@@ -559,8 +567,9 @@ it("translates the search label, placeholder and passive hidden count into Germa
 	const search = screen.getByRole("searchbox", {
 		name: "Arbeitselemente suchen",
 	});
+	expect(search).toHaveAttribute("placeholder", "Arbeitselemente suchen");
 	expect(search).toHaveAttribute(
-		"placeholder",
+		"title",
 		"Nach Titel, ID oder Stichwort suchen…",
 	);
 });

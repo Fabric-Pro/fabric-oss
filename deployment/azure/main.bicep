@@ -66,6 +66,18 @@ param enableDropboxOAuth bool = false
 @description('Wire the Cloudflare sandbox worker (sandbox-worker-url, sandbox-auth-secret) from Key Vault into the temporal worker, which is what runs scripted QA cases. Enable ONLY after both secrets exist in the environment Key Vault — otherwise the deployment fails on unresolved references, the same trap enableFabricGitHubOAuth documents. While disabled, a scripted run blocks with "SANDBOX_WORKER_URL environment variable is required" rather than failing the deploy.')
 param enableSandboxWorker bool = false
 
+@description('Audit Log Export (SOC 2 CC7.2/CC7.3): provision the FabricAudit_CL custom table + Data Collection Endpoint/Rule and wire the temporal worker exporter env (FABRIC_AUDIT_LOG_EXPORT_*). Off by default in every environment — the deployment pipeline does not pass this parameter, so no environment exports until its copy of this template is updated AND this is set true. Enable dev first, run grant-audit-export-publisher.sh, and observe heartbeat rows before considering prod (see OBSERVABILITY.md). The worker identity also needs the one-time Monitoring Metrics Publisher grant on the DCR; until it lands the exporter retries without writing markers, so enabling ahead of the grant is safe.')
+param enableAuditLogExport bool = false
+
+@description('Audit-log retention sweep (FABRIC_AUDIT_LOG_RETENTION_ENABLED) on the temporal worker: when true the daily audit-log-retention schedule deletes Postgres audit_log rows older than auditLogRetentionDays — unsealed rows only, since the seal floor withholds sealed rows from the purge. The Log Analytics copy is retained independently (90d interactive / 365d total on FabricAudit_CL). Off by default here; the env var is always emitted as the literal true/false the worker compares against.')
+param auditLogRetentionEnabled bool = false
+
+@description('Days of audit_log history retained in Postgres before the retention sweep purges it (FABRIC_AUDIT_LOG_RETENTION_DAYS). 365 matches the FabricAudit_CL total retention. 0 means retain forever; 1-89 emit a non-fatal startup warning (below the documented 90-day minimum).')
+param auditLogRetentionDays int = 365
+
+@description('Deploy the SOC 2 audit alert rules (login-failure burst, MFA disabled, impersonation started, exporter stale, audit write failures) in modules/monitoring.bicep. The FabricAudit_CL rules only deploy when enableAuditLogExport is also true (the table must exist); the audit.write_failed console-log rule deploys on this flag alone. Off by default; the deployment pipeline does not pass it.')
+param enableAuditAlerts bool = false
+
 // HOW THE FLAG PARAMETERS BELOW ARE ACTUALLY SET
 // Two copies of this template exist. The automated deployment pipeline lives
 // outside this repository and deploys ITS OWN copy, so a parameter added here
@@ -166,6 +178,24 @@ resource logAnalytics 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
     // observation window is covered (was 30). Longer archival (365d) via a
     // per-table archive tier is a cost decision left to the DRI.
     retentionInDays: 90
+  }
+}
+
+// =============================================================================
+// Audit Log Export (SOC 2 CC7.2/CC7.3)
+// =============================================================================
+// FabricAudit_CL custom table + Data Collection Endpoint/Rule that the
+// temporal worker's audit-log-export schedule POSTs sealed audit windows
+// to. Conditional on enableAuditLogExport (default off); the worker env
+// wiring is further below (auditExportEnv), and monitoring depends on this
+// module so the table exists before any alert rule queries it.
+module auditLogExport 'modules/audit-log-export.bicep' = if (enableAuditLogExport) {
+  name: 'audit-log-export'
+  params: {
+    resourcePrefix: resourcePrefix
+    location: location
+    logAnalyticsRef: logAnalytics.id
+    tags: tags
   }
 }
 
@@ -601,6 +631,34 @@ var bugAnalysisLogSharedWorkspaceEnv = enableBugAnalysisLogContext && enableBugA
   { name: 'FABRIC_BUG_ANALYSIS_LOG_ALLOW_SHARED_WORKSPACE', value: 'true' }
 ] : []
 
+// Audit Log Export (SOC 2 CC7.2/CC7.3). Four variables move together: any
+// one alone leaves the exporter `not_configured` (it reports the missing
+// names and advances no marker). The DCR id is the rule's IMMUTABLE id from
+// the module output — the ingestion API addresses rules by immutableId,
+// and the exporter's URL builder expects exactly that. AZURE_CLIENT_ID is
+// the plain SDK-convention name, NOT the FABRIC_BUG_ANALYSIS_LOG_CLIENT_ID
+// alias above: the exporter activity reads `AZURE_CLIENT_ID` to select the
+// user-assigned managed identity in DefaultAzureCredential, and this
+// worker holds ONLY user-assigned identities, so without it the chain
+// falls through to a system-assigned identity that does not exist. Taken
+// from the identity resource, never hardcoded. Only emitted while the
+// exporter itself is enabled, so the credential chain for every other
+// feature is unchanged while export is off.
+// The module-output values carry their own enableAuditLogExport guard
+// (same shape as the aspireDashboard/actionGroupId outputs at the bottom
+// of this file) so a disabled export can never evaluate a reference to a
+// module that deployed nothing.
+var auditExportEnv = enableAuditLogExport ? [
+  { name: 'FABRIC_AUDIT_LOG_EXPORT_ENABLED', value: 'true' }
+  #disable-next-line BCP318
+  { name: 'FABRIC_AUDIT_LOG_EXPORT_DCE_ENDPOINT', value: enableAuditLogExport ? auditLogExport.outputs.dceEndpoint : '' }
+  #disable-next-line BCP318
+  { name: 'FABRIC_AUDIT_LOG_EXPORT_DCR_ID', value: enableAuditLogExport ? auditLogExport.outputs.dcrImmutableId : '' }
+  #disable-next-line BCP318
+  { name: 'FABRIC_AUDIT_LOG_EXPORT_STREAM_NAME', value: enableAuditLogExport ? auditLogExport.outputs.streamName : '' }
+  { name: 'AZURE_CLIENT_ID', value: managedIdentity.properties.clientId }
+] : []
+
 // QA / Test Cases suite (FABRIC_FEATURE_TEST_CASES). The worker reads it with
 // the STRICT literal-"true" reader and gates the pipeline-result sync sweep and
 // evidence retention on it; the web app carries its own copy of the flag for
@@ -732,6 +790,15 @@ var temporalWorkerBaseEnv = [
   // preferred, else derived from BETTER_AUTH_SECRET. Verify on demand with
   // `pnpm --filter @repo/database verify:audit-seals`.
   { name: 'FABRIC_AUDIT_LOG_SEALING_ENABLED', value: 'true' }
+  // Audit-log retention sweep (SOC 2 CC7.2). The daily `audit-log-retention`
+  // schedule is registered only when this reads exactly "true" (lowercase —
+  // string(bool) would yield 'True', which the worker's === "true" check
+  // rejects, so the ternary literal is load-bearing). Deletes unsealed
+  // Postgres audit_log rows older than FABRIC_AUDIT_LOG_RETENTION_DAYS in
+  // batches; sealed rows are withheld by the seal floor, and the exported
+  // LAW copy (FabricAudit_CL, 365d total) is retained independently.
+  { name: 'FABRIC_AUDIT_LOG_RETENTION_ENABLED', value: auditLogRetentionEnabled ? 'true' : 'false' }
+  { name: 'FABRIC_AUDIT_LOG_RETENTION_DAYS', value: string(auditLogRetentionDays) }
   // Dedicated signing key (preferred over the BETTER_AUTH_SECRET-derived fallback)
   // and its rotation partner, injected from Key Vault via secretRef — never emitted
   // in plaintext template output or env listings.
@@ -832,7 +899,7 @@ var mailEnv = [
 // Note: mcpWrapperSecrets is included so temporal-worker can authenticate with the standalone MCP STDIO wrapper
 var allTemporalSecrets = concat(temporalWorkerBaseSecrets, sandboxWorkerSecrets, agentUrlSecrets, enableRag ? ragSecrets : [], lettaSecrets, databricksSecrets, partykitSecrets, backgroundAgentsSecrets, microsoftGraphSecrets, fabricGitHubSecrets, gitLabSecrets, googleOAuthSecrets, dropboxOAuthSecrets, atlassianCloudSecrets, mcpWrapperSecrets, enableRedis ? redisSecrets : [], seedUserSecrets, mailSecrets)
 
-var allTemporalEnv = concat(temporalWorkerBaseEnv, sandboxWorkerEnv, agentUrlEnv, enableRag ? ragEnv : [], lettaEnv, databricksEnv, partykitEnv, backgroundAgentsEnv, microsoftGraphEnv, fabricGitHubEnv, livingDocsRefreshEnv, livingDocsRefreshRolloutEnv, publishingSuiteEnv, testCasesEnv, openApiSpecContextEnv, bugAnalysisLogContextEnv, bugAnalysisLogSharedWorkspaceEnv, statusAnnouncementNotificationsEnv, gitLabEnv, googleOAuthEnv, dropboxOAuthEnv, atlassianCloudEnv, enableRedis ? redisEnv : [], seedUserEnv, mailEnv)
+var allTemporalEnv = concat(temporalWorkerBaseEnv, sandboxWorkerEnv, agentUrlEnv, enableRag ? ragEnv : [], lettaEnv, databricksEnv, partykitEnv, backgroundAgentsEnv, microsoftGraphEnv, fabricGitHubEnv, livingDocsRefreshEnv, livingDocsRefreshRolloutEnv, publishingSuiteEnv, testCasesEnv, openApiSpecContextEnv, bugAnalysisLogContextEnv, bugAnalysisLogSharedWorkspaceEnv, auditExportEnv, statusAnnouncementNotificationsEnv, gitLabEnv, googleOAuthEnv, dropboxOAuthEnv, atlassianCloudEnv, enableRedis ? redisEnv : [], seedUserEnv, mailEnv)
 
 module temporalWorker 'modules/container-app-sidecar.bicep' = {
   name: 'temporal-worker'
@@ -1191,6 +1258,11 @@ module monitoring 'modules/monitoring.bicep' = if (enableMonitoring) {
     temporalWorker
     mcpStdioWrapperApp
     tsAgents
+    // The audit alert rules query FabricAudit_CL; the (conditional) export
+    // module must land first so the table exists when rules are created.
+    // When enableAuditLogExport is false the module deploys nothing and
+    // this dependency is inert.
+    auditLogExport
   ]
   params: {
     resourcePrefix: resourcePrefix
@@ -1202,6 +1274,8 @@ module monitoring 'modules/monitoring.bicep' = if (enableMonitoring) {
     alertsWebhookUrl: alertsWebhookUrl
     monitoredContainerApps: monitoredContainerApps
     appInsightsId: appInsights.outputs.id
+    enableAuditLogExport: enableAuditLogExport
+    enableAuditAlerts: enableAuditAlerts
   }
 }
 
@@ -1295,3 +1369,8 @@ output jaegerUiUrl string = ''
 
 #disable-next-line BCP318
 output actionGroupId string = enableMonitoring ? monitoring.outputs.actionGroupId : ''
+output auditLogExportEnabled bool = enableAuditLogExport
+// RBAC scope for grant-audit-export-publisher.sh (Monitoring Metrics
+// Publisher on the DCR). Empty while the exporter is disabled.
+#disable-next-line BCP318
+output auditLogExportDcrResourceId string = enableAuditLogExport ? auditLogExport.outputs.dcrResourceId : ''

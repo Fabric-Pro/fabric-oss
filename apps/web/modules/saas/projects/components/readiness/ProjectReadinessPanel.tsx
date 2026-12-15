@@ -283,11 +283,17 @@ function snoozeRemaining(until: string | Date | null): string | null {
  * same position the code-analysis banner occupies. Pages that have a title area
  * render this.
  */
-export function ProjectReadinessPanel() {
+export function ProjectReadinessPanel({
+	hidden = false,
+	compact = false,
+}: {
+	hidden?: boolean;
+	compact?: boolean;
+} = {}) {
 	const readiness = useProjectReadiness();
 	const claim = readiness?.claimInlineSlot;
-	useEffect(() => claim?.(), [claim]);
-	return <ReadinessPanelBody />;
+	useEffect(() => claim?.(compact), [claim, compact]);
+	return hidden ? null : <ReadinessPanelBody compact={compact} />;
 }
 
 /**
@@ -304,7 +310,7 @@ export function ProjectReadinessPanelSlot() {
 	return <ReadinessPanelBody />;
 }
 
-function ReadinessPanelBody() {
+function ReadinessPanelBody({ compact = false }: { compact?: boolean }) {
 	const t = useTranslations("readiness");
 	const readiness = useProjectReadiness();
 	// AC-8. Without this the panel only ever shows the next few gaps, so there is
@@ -454,6 +460,10 @@ function ReadinessPanelBody() {
 		return null;
 	}
 	const { data, isLoading, isExpanded, setExpanded } = readiness;
+	// On focused tabs ProjectHeader owns the setup disclosure, including its pending count.
+	if (compact && !isExpanded) {
+		return null;
+	}
 
 	// A skeleton rather than nothing while the first read is in flight: an empty
 	// frame that later fills is far less confusing than a panel that pops into
@@ -815,12 +825,17 @@ function ReadinessPanelBody() {
 									label={t(
 										`items.${readinessMessageKey(item.key)}.name` as never,
 									)}
-									ctaLabel={t(
-										item.ctaLabelKey.replace(
-											/^readiness\./,
-											"",
-										) as never,
-									)}
+									ctaLabel={
+										item.key === "codebase-connected" &&
+										item.unmetReason === "analysis"
+											? "View repository analysis"
+											: t(
+													item.ctaLabelKey.replace(
+														/^readiness\./,
+														"",
+													) as never,
+												)
+									}
 									itemDescription={t(
 										`items.${readinessMessageKey(item.key)}.description` as never,
 									)}

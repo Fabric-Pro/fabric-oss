@@ -129,6 +129,8 @@ vi.mock("@repo/database", () => {
 		hasOrganizationTie: vi.fn(async () => true),
 		hasProjectAccess: vi.fn(async () => true),
 		StoryVersionConflictError: class extends Error {},
+		// Planned-marking is off: the loader hands its input back (Fizzy #2188).
+		markPlannedOverviewFieldsForPrompt: async (fields: unknown) => fields,
 	};
 });
 vi.mock("@repo/temporal", () => ({

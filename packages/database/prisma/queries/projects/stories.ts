@@ -2458,8 +2458,11 @@ export async function deleteStory(storyId: string, projectId: string) {
 /**
  * Generate next task identifier for a story (e.g., "TASK-001")
  */
-export async function generateTaskIdentifier(storyId: string): Promise<string> {
-	const lastTask = await db.storyTask.findFirst({
+export async function generateTaskIdentifier(
+	storyId: string,
+	client: Prisma.TransactionClient = db,
+): Promise<string> {
+	const lastTask = await client.storyTask.findFirst({
 		where: { storyId },
 		orderBy: { createdAt: "desc" },
 		select: { identifier: true },
@@ -2492,24 +2495,29 @@ export async function listTasks(storyId: string) {
 /**
  * Create a task
  */
-export async function createTask(data: {
-	storyId: string;
-	title: string;
-	description?: string;
-	estimatedHours?: number;
-}) {
-	const identifier = await generateTaskIdentifier(data.storyId);
+export async function createTask(
+	data: {
+		storyId: string;
+		title: string;
+		description?: string;
+		estimatedHours?: number;
+	},
+	client: Prisma.TransactionClient = db,
+	stableId?: string,
+) {
+	const identifier = await generateTaskIdentifier(data.storyId, client);
 
 	// Get next order
-	const lastTask = await db.storyTask.findFirst({
+	const lastTask = await client.storyTask.findFirst({
 		where: { storyId: data.storyId },
 		orderBy: { order: "desc" },
 		select: { order: true },
 	});
 	const order = (lastTask?.order ?? 0) + 1;
 
-	return await db.storyTask.create({
+	return await client.storyTask.create({
 		data: {
+			...(stableId ? { id: stableId } : {}),
 			storyId: data.storyId,
 			identifier,
 			title: data.title,

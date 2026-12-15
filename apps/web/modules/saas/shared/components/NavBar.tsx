@@ -23,7 +23,6 @@ import {
 } from "@saas/organizations/hooks/use-organization-context";
 import { useProjectShortcuts } from "@saas/projects/hooks/use-project-shortcuts";
 import { ColorModeToggle } from "@saas/shared/components/ColorModeToggle";
-import { useContrastPreference } from "@saas/shared/components/ContrastPreferenceProvider";
 import { FabricLogo } from "@saas/shared/components/FabricLogo";
 import { useFeatureFlag } from "@saas/shared/components/FeatureFlagProvider";
 import { HighContrastToggle } from "@saas/shared/components/HighContrastToggle";
@@ -32,7 +31,6 @@ import { CloudArrowLeftRightIcon } from "@saas/shared/components/icons/CloudArro
 import { FolderOpenIcon as SparkFolderOpenIcon } from "@saas/shared/components/icons/FolderOpenIcon";
 import { PuzzleIcon } from "@saas/shared/components/icons/PuzzleIcon";
 import { RobotIcon } from "@saas/shared/components/icons/RobotIcon";
-import { SparklesIcon } from "@saas/shared/components/icons/SparklesIcon";
 import { Square3Stack3DIcon } from "@saas/shared/components/icons/Square3Stack3DIcon";
 import { WorkflowsIcon } from "@saas/shared/components/icons/WorkflowsIcon";
 import { SidebarEdgeHandle } from "@saas/shared/components/SidebarEdgeHandle";
@@ -44,7 +42,11 @@ import { isMonitoringFeatureEnabled } from "@saas/shared/lib/feature-flags";
 import { useTimerNavIndicator } from "@saas/time-tracking/components/TimerDot";
 import { Logo } from "@shared/components/Logo";
 import { TruncatedText } from "@shared/components/TruncatedText";
-
+import {
+	Popover,
+	PopoverContent,
+	PopoverTrigger,
+} from "@ui/components/popover";
 import { Sheet, SheetContent, SheetTitle } from "@ui/components/sheet";
 import {
 	Tooltip,
@@ -63,21 +65,24 @@ import {
 	FolderIcon,
 	HeartPulseIcon,
 	HomeIcon,
+	InboxIcon,
 	LayoutPanelTopIcon,
 	LayoutTemplateIcon,
 	ListTodoIcon,
 	LockIcon,
 	LogOutIcon,
 	MenuIcon,
+	PaletteIcon,
 	PlusIcon,
 	SettingsIcon,
 	ShieldCheckIcon,
+	SparklesIcon,
 	StarIcon,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
-import { type ComponentType, type ReactNode, useState } from "react";
+import { type ComponentType, type ReactNode, useEffect, useState } from "react";
 import { OrganzationSelect } from "../../organizations/components/OrganizationSelect";
 import {
 	GlobalSearchDialog,
@@ -214,8 +219,8 @@ export function NavBar({
 	const unifiedAgentInterface = useFeatureFlag("UNIFIED_AGENT_INTERFACE");
 	// The project the current page registered with the ⌘J launcher, so the
 	// AI chat entry opens the full page on it rather than contextless (#2040).
-	const launcherAmbientContext =
-		useOptionalFabricAgentLauncher()?.ambientContext ?? null;
+	const launcher = useOptionalFabricAgentLauncher();
+	const launcherAmbientContext = launcher?.ambientContext ?? null;
 	// Rollout gate for the consolidated To Do page (#2340). Read here because
 	// the entry has to be ABSENT when it is off — `todos.list` refuses the
 	// read with NOT_FOUND for an organization that is not enrolled, so a
@@ -406,6 +411,22 @@ export function NavBar({
 	// above — never in the host organization they are looking at.
 	// The pathname-based isActive checks keep items (e.g. Projects) lit
 	// while a guest views a shared project under /app/{slug}/projects/{id}.
+	const [preferences, setFolded] = useState<Record<string, boolean>>({});
+	const focusedPage =
+		pathname.includes("/projects/") || pathname.endsWith("/agents/inbox");
+	const folded: Record<string, boolean> = {
+		"AI/ML": focusedPage,
+		Operations: focusedPage,
+		...preferences,
+	};
+
+	useEffect(() => {
+		const revealAnchors = () =>
+			setFolded({ "AI/ML": false, Operations: false });
+		window.addEventListener(GET_STARTED_OPEN_EVENT, revealAnchors);
+		return () =>
+			window.removeEventListener(GET_STARTED_OPEN_EVENT, revealAnchors);
+	}, []);
 	const navSections: NavSection[] = [
 		{
 			items: [
@@ -416,6 +437,19 @@ export function NavBar({
 					onboardingId: "nav-home",
 					isActive: pathname === effectiveBasePath,
 				},
+				...(!rootInOwnOrg && organizationId
+					? [
+							{
+								label: "Needs you",
+								onboardingId: "nav-needs-you",
+								href: `${effectiveBasePath}/agents/inbox`,
+								icon: InboxIcon,
+								isActive:
+									pathname ===
+									`${effectiveBasePath}/agents/inbox`,
+							},
+						]
+					: []),
 				{
 					// The unified agent chat (#2040). This slot used to point
 					// at Nexus; Nexus is retired into this surface, and its
@@ -447,17 +481,6 @@ export function NavBar({
 						pathname.includes("/chatbot"),
 					onboardingId: "nav-nexus",
 				},
-				...(config.prompts.enabled
-					? [
-							{
-								label: t("app.menu.prompts"),
-								href: `${effectiveBasePath}/prompts`,
-								icon: FileTextIcon,
-								onboardingId: "nav-prompts",
-								isActive: pathname.includes("/prompts"),
-							},
-						]
-					: []),
 				{
 					label: "Projects",
 					href: `${effectiveBasePath}/projects`,
@@ -527,6 +550,18 @@ export function NavBar({
 		{
 			label: "AI/ML",
 			items: [
+				...(config.prompts.enabled
+					? [
+							{
+								label: t("app.menu.prompts"),
+								href: `${effectiveBasePath}/prompts`,
+								icon: FileTextIcon,
+								onboardingId: "nav-prompts",
+								isActive: pathname.includes("/prompts"),
+							},
+						]
+					: []),
+
 				{
 					label: "AI Agents",
 					href: `${effectiveBasePath}/agents`,
@@ -534,6 +569,7 @@ export function NavBar({
 					onboardingId: "nav-agents",
 					isActive:
 						pathname.includes("/agents") &&
+						!pathname.endsWith("/agents/inbox") &&
 						!pathname.includes("/settings/agents") &&
 						!pathname.includes("/agent-templates") &&
 						!pathname.includes("/agents/fabric-ai") &&
@@ -739,7 +775,7 @@ export function NavBar({
 								</div>
 							))}
 							{accountUtilities.length > 0 && (
-								<ul className="flex list-none flex-col gap-0.5 border-t border-border/35 pt-3">
+								<ul className="flex list-none flex-col gap-0.5 border-t border-border/35 pt-4">
 									{accountUtilities.map((item) => (
 										<li key={item.label}>
 											<AccountUtilityRow
@@ -774,17 +810,20 @@ export function NavBar({
 			>
 				<div
 					className={cn("container max-w-6xl py-4", {
-						"container max-w-6xl py-4 md:flex md:h-full md:flex-col md:px-3 md:pt-4 md:pb-0 md:overflow-hidden":
+						"container max-w-6xl py-4 md:flex md:h-full md:flex-col md:px-3 md:pt-3 md:pb-0 md:overflow-hidden":
 							useSidebarLayout,
 					})}
 				>
 					{/* Logo + Org selector */}
-					<div className="flex flex-wrap items-center justify-between gap-4">
+					<div className="flex flex-wrap items-center justify-between gap-2">
 						<div
-							className={cn("flex items-center gap-4 md:gap-2", {
-								"md:flex md:w-full md:flex-col md:items-stretch md:align-stretch md:gap-3 md:pb-3 md:border-b md:border-border/30":
-									useSidebarLayout,
-							})}
+							className={cn(
+								"flex min-w-0 max-w-full items-center gap-3 md:gap-2",
+								{
+									"md:flex md:w-full md:flex-col md:items-stretch md:align-stretch md:gap-2":
+										useSidebarLayout,
+								},
+							)}
 						>
 							{useSidebarLayout && !showLabels ? (
 								// Collapsed rail: the brand mark is the "Home" link;
@@ -798,7 +837,7 @@ export function NavBar({
 												aria-label="Home"
 												className="mx-auto flex size-9 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-muted/60"
 											>
-												<FabricLogo size={28} />
+												<FabricLogo size={20} />
 											</Link>
 										</TooltipTrigger>
 										<TooltipContent side="right">
@@ -810,11 +849,11 @@ export function NavBar({
 								<Link
 									href="/app"
 									className={cn("block shrink-0", {
-										"md:flex md:w-full md:items-center md:justify-center":
+										"md:flex md:w-full md:items-center md:justify-start md:pl-2":
 											useSidebarLayout,
 									})}
 								>
-									<Logo />
+									<Logo compact />
 								</Link>
 							)}
 
@@ -853,6 +892,7 @@ export function NavBar({
 										 * labelled workspace switcher. */}
 										<div
 											className={cn(
+												"min-w-0",
 												useSidebarLayout && !showLabels
 													? "md:hidden"
 													: "",
@@ -867,7 +907,8 @@ export function NavBar({
 										>
 											<OrganzationSelect
 												className={cn({
-													"md:mt-2": useSidebarLayout,
+													"md:[&_button]:border-transparent md:[&_button]:bg-transparent md:[&_button]:px-2 md:[&_button]:hover:bg-foreground/5 md:[&_button_span]:text-[0.8125rem]":
+														useSidebarLayout,
 												})}
 											/>
 										</div>
@@ -878,7 +919,7 @@ export function NavBar({
 						{/* Mobile: hamburger + user menu */}
 						<div
 							className={cn(
-								"mr-0 ml-auto flex items-center justify-end gap-2",
+								"mr-0 ml-auto flex flex-wrap items-center justify-end gap-1",
 								{
 									"md:hidden": useSidebarLayout,
 								},
@@ -893,7 +934,24 @@ export function NavBar({
 									<NotificationBell variant="mobile" />
 									<JobHubButton variant="mobile" />
 									<IncidentRailIndicator />
-									<ThemeToggle variant="inline" />
+									{launcher?.sidebarShortcut ? (
+										<button
+											type="button"
+											aria-label={`Ask Fabric · Open Fabric Agent (${launcher.sidebarShortcut})`}
+											title="Ask Fabric"
+											onClick={() =>
+												launcher.openLauncher()
+											}
+											className="grid size-9 place-items-center rounded-md text-primary hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+										>
+											<SparklesIcon
+												className="size-4"
+												aria-hidden
+											/>
+										</button>
+									) : (
+										<ThemeToggle variant="inline" />
+									)}
 									<button
 										type="button"
 										onClick={() =>
@@ -907,7 +965,9 @@ export function NavBar({
 									</button>
 								</>
 							)}
-							<UserMenu />
+							<div className="shrink-0">
+								<UserMenu />
+							</div>
 						</div>
 					</div>
 
@@ -953,32 +1013,93 @@ export function NavBar({
 					{/* ── SIDEBAR NAV (desktop) ── */}
 					{useSidebarLayout && (
 						<TooltipProvider delayDuration={500}>
-							<div className="mt-3 hidden shrink-0 justify-center md:flex">
+							<div className="mt-2 hidden shrink-0 justify-center md:flex">
 								<GlobalSearchTrigger
 									compact={!showLabels}
 									onboardingTarget="nav-global-search"
 									className={
 										showLabels
-											? "w-full justify-start"
-											: undefined
+											? "w-full justify-start border-transparent bg-foreground/[.045] px-2 text-[0.8125rem] text-muted-foreground shadow-none"
+											: "size-8 border-transparent bg-transparent text-muted-foreground shadow-none"
 									}
 								/>
 							</div>
-							<div className="no-scrollbar mt-2.5 hidden flex-1 flex-col gap-3.5 overflow-y-auto pb-4 md:flex">
+							{launcher?.sidebarShortcut && (
+								<button
+									type="button"
+									className={cn(
+										"hidden md:flex mt-1 min-h-8 shrink-0 items-center gap-2 rounded-md text-[0.8125rem] hover:bg-foreground/5 focus-visible:ring-2 focus-visible:ring-ring",
+										showLabels ? "px-2" : "justify-center",
+									)}
+									onClick={() => launcher.openLauncher()}
+									aria-label={`Ask Fabric · Open Fabric Agent (${launcher.sidebarShortcut})`}
+									title={`Open Fabric Agent (${launcher.sidebarShortcut})`}
+								>
+									<SparklesIcon
+										className="size-4 text-primary"
+										aria-hidden
+									/>
+									{showLabels && (
+										<>
+											Ask Fabric{" "}
+											<kbd className="ml-auto text-xs text-muted-foreground">
+												{launcher.sidebarShortcut}
+											</kbd>
+										</>
+									)}
+								</button>
+							)}
+							<div className="mt-2 hidden min-h-0 flex-1 flex-col gap-2 overflow-y-auto overscroll-contain pb-4 [scrollbar-width:thin] [scrollbar-color:var(--border)_transparent] md:flex">
 								{navSections.map((section) => (
 									<div key={section.label ?? "main"}>
 										{/* Section header — only when expanded */}
 										{section.label && showLabels && (
-											<p className="mb-1 px-2.5 text-xs font-normal text-muted-foreground select-none whitespace-nowrap overflow-hidden transition-opacity duration-200">
+											<button
+												type="button"
+												className="flex min-h-7 w-full items-center justify-between px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground"
+												aria-expanded={
+													!folded[section.label]
+												}
+												onClick={() => {
+													const key = section.label;
+													if (key) {
+														setFolded(
+															(current) => ({
+																...current,
+																[key]:
+																	!folded[
+																		key
+																	],
+															}),
+														);
+													}
+												}}
+											>
 												{section.label}
-											</p>
+												<ChevronRightIcon
+													className={cn(
+														"size-3",
+														!folded[
+															section.label
+														] && "rotate-90",
+													)}
+												/>
+											</button>
 										)}
 										{section.label && !showLabels && (
 											<div className="mb-2 h-px mx-2 bg-border" />
 										)}
 
 										{/* Section items */}
-										<ul className="flex list-none flex-col gap-0.5">
+										<ul
+											className={
+												showLabels &&
+												section.label &&
+												folded[section.label]
+													? "hidden"
+													: "flex list-none flex-col gap-0.5"
+											}
+										>
 											{section.items.map((item) => (
 												<li key={item.label}>
 													{/* Parent nav item */}
@@ -1020,7 +1141,7 @@ export function NavBar({
 									</div>
 								))}
 								{accountUtilities.length > 0 && (
-									<ul className="flex list-none flex-col gap-0.5 border-t border-border/35 pt-3">
+									<ul className="flex list-none flex-col gap-0.5 border-t border-border/35 pt-4">
 										{accountUtilities.map((item) => (
 											<li key={item.label}>
 												<AccountUtilityRow
@@ -1086,20 +1207,14 @@ function RailTooltip({
 }
 
 function SidebarControlsFooter({ collapsed }: { collapsed: boolean }) {
-	const t = useTranslations();
-	// The high-contrast control only exists inside the authenticated app's
-	// provider; without it the rail must not keep an empty tooltip slot.
-	const contrastAvailable = useContrastPreference() !== null;
 	const inner = (
 		<div
 			data-testid="sidebar-footer-controls"
 			className={cn(
 				"flex items-center",
-				// The wide sidebar is 232px and clips what overflows it. With
-				// the incident triangle shown, the controls do not fit on one
-				// line, so the appearance controls move to the next.
+				// Allow controls to wrap at high text zoom.
 				collapsed
-					? "flex-col gap-2"
+					? "flex-col gap-1"
 					: "flex-wrap justify-between gap-2",
 			)}
 		>
@@ -1110,7 +1225,7 @@ function SidebarControlsFooter({ collapsed }: { collapsed: boolean }) {
 			<div
 				className={cn(
 					"flex items-center",
-					collapsed ? "flex-col gap-2" : "flex-wrap gap-0.5",
+					collapsed ? "flex-col gap-1" : "flex-wrap gap-0.5",
 				)}
 			>
 				{collapsed ? (
@@ -1132,35 +1247,38 @@ function SidebarControlsFooter({ collapsed }: { collapsed: boolean }) {
 			<div
 				className={cn(
 					"flex items-center",
-					collapsed ? "flex-col gap-2" : "flex-wrap gap-0.5",
+					collapsed ? "flex-col gap-1" : "flex-wrap gap-0.5",
 				)}
 			>
-				{collapsed ? (
-					<>
-						<RailTooltip label="Toggle theme">
-							<ThemeToggle variant="inline" className="size-9" />
-						</RailTooltip>
-						{contrastAvailable && (
-							<RailTooltip label={t("app.userMenu.highContrast")}>
-								<HighContrastToggle
-									variant="rail"
-									className="size-9"
-								/>
-							</RailTooltip>
-						)}
-					</>
-				) : (
-					<>
-						<ColorModeToggle />
-						<HighContrastToggle className="ml-1" />
-					</>
-				)}
+				<Popover>
+					<PopoverTrigger asChild>
+						<button
+							type="button"
+							aria-label="Appearance"
+							title="Appearance"
+							className="grid size-8 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+						>
+							<PaletteIcon className="size-4" aria-hidden />
+						</button>
+					</PopoverTrigger>
+					<PopoverContent
+						side="top"
+						align="end"
+						className="w-auto p-3"
+					>
+						<p className="mb-2 text-xs font-medium">Appearance</p>
+						<div className="flex items-center gap-2">
+							<ColorModeToggle />
+							<HighContrastToggle />
+						</div>
+					</PopoverContent>
+				</Popover>
 			</div>
 		</div>
 	);
 
 	return (
-		<div className="border-t border-border bg-sidebar px-3 py-3">
+		<div className="border-t border-border/60 bg-sidebar px-3 py-2">
 			{/* Collapsed rail: a TooltipProvider so the bell + theme controls get
 			 * the same right-side hover tooltips as the nav items above. */}
 			{collapsed ? (
@@ -1217,7 +1335,7 @@ function SidebarUtilityItem({
 		destructive
 			? "text-destructive hover:bg-destructive/10"
 			: isActive
-				? "bg-primary/[0.12] dark:bg-primary/[0.20] font-semibold text-primary-active"
+				? "bg-foreground/[.075] font-medium text-foreground"
 				: "text-foreground hover:bg-foreground/[0.06]",
 	);
 
@@ -1229,7 +1347,7 @@ function SidebarUtilityItem({
 			<span className="relative flex shrink-0">
 				<Icon
 					className={cn(
-						"size-4 shrink-0 transition-colors",
+						"size-[15px] shrink-0 transition-colors",
 						destructive
 							? "text-destructive"
 							: isActive
@@ -1352,7 +1470,7 @@ function NavItemRow({
 				onClick={onNavigate}
 				aria-label={action.label}
 				title={action.label}
-				className="mr-1 flex size-6 shrink-0 items-center justify-center rounded-md border border-[var(--mkt-red)] bg-[var(--mkt-red)] text-white dark:text-background transition-colors duration-150 hover:border-[var(--mkt-red-dk)] hover:bg-[var(--mkt-red-dk)] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background"
+				className="mr-1 flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-foreground/10 hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background"
 			>
 				<PlusIcon
 					className="size-3.5"
@@ -1442,12 +1560,12 @@ function SidebarNavItem({
 			onFocus={prefetchOnIntent}
 			onClick={onNavigate}
 			className={cn(
-				"group relative flex min-h-[28px] items-center rounded-md px-2.5 py-1 text-sm transition-colors duration-150 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
+				"group relative flex min-h-[28px] items-center rounded-md px-2 py-1 text-[0.8125rem] transition-colors duration-150 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
 				collapsed ? "justify-center" : "gap-2.5",
 				item.isActive
-					? "bg-primary/[0.12] dark:bg-primary/[0.20] font-semibold text-primary-active"
+					? "bg-foreground/[.075] font-medium text-foreground"
 					: "text-foreground hover:bg-foreground/[0.06]",
-				isChild && "min-h-[26px] py-1",
+				isChild && "min-h-[26px] py-1 text-xs",
 			)}
 			aria-label={
 				collapsed
@@ -1460,10 +1578,10 @@ function SidebarNavItem({
 			<span className="relative flex shrink-0">
 				<item.icon
 					className={cn(
-						"size-4 shrink-0 transition-colors",
+						"size-[15px] shrink-0 transition-colors",
 						item.isActive
-							? "text-primary-active"
-							: "text-foreground",
+							? "text-foreground"
+							: "text-muted-foreground",
 					)}
 					aria-hidden="true"
 				/>

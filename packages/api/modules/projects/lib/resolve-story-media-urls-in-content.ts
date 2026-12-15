@@ -31,6 +31,10 @@
 import { config } from "@repo/config";
 import { logger } from "@repo/logs";
 import { getStorageProvider } from "@repo/storage";
+import {
+	replaceMarkdownImages,
+	replaceStoryTags,
+} from "@repo/utils/story-media-markup";
 import { extractStoryMediaKeysFromContent } from "./extract-story-media-keys";
 
 /** Default signed-URL TTL (1h) — matches `resolve-media-urls.ts`. */
@@ -68,7 +72,7 @@ export function rewriteStoryMediaToSignedImgTags(
 	}
 
 	// 1) <img ...> — re-sign src; ensure data-s3-key carries the canonical key.
-	let result = content.replace(/<img\b[^>]*>/gi, (tag) => {
+	let result = replaceStoryTags(content, "img", (tag) => {
 		const dataKeyMatch = tag.match(/\bdata-s3-key=["']([^"']+)["']/i);
 		const srcMatch = tag.match(/\bsrc=(["'])([^"']*)\1/i);
 		const dataKey = dataKeyMatch?.[1] ?? null;
@@ -100,8 +104,8 @@ export function rewriteStoryMediaToSignedImgTags(
 
 	// 2) Markdown ![alt](url) → keyed <img>. Conservative URL parse: stop at the
 	//    first whitespace / `)`; story-media keys never contain those.
-	result = result.replace(
-		/!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g,
+	result = replaceMarkdownImages(
+		result,
 		(whole, alt: string, url: string) => {
 			const key = extractStoryMediaKeyFromUrl(url);
 			if (!key) {

@@ -198,6 +198,13 @@ export const OVERVIEW_DECISIONS = [
 export type OverviewDecision = (typeof OVERVIEW_DECISIONS)[number];
 
 /**
+ * The most recommendation ids one decide call carries: the decide procedure's
+ * input schema enforces it and the portal's "Accept selected" chunking reads
+ * the same value (Fizzy #2188).
+ */
+export const OVERVIEW_DECISION_MAX_IDS = 50;
+
+/**
  * The typed result of deciding one recommendation. "Outdated" names a changed
  * base; Stale is an item state and is never used for this.
  */
@@ -299,6 +306,26 @@ export const OVERVIEW_EVIDENCE_KINDS = [
 ] as const;
 
 export type OverviewEvidenceKind = (typeof OVERVIEW_EVIDENCE_KINDS)[number];
+
+/**
+ * Whether evidence of `kind` may support an As Is classification in `section`
+ * (Fizzy #2188). A document Fabric generated never counts: it may restate the
+ * Overview it would confirm. Tech Stack needs code. The server's As Is rule
+ * and the portal's "stores it as To Be" preview both read this one rule.
+ */
+export function isAsIsEvidenceKind(
+	section: OverviewSection,
+	kind: OverviewEvidenceKind,
+): boolean {
+	if (kind === "GENERATED_DOCUMENT") {
+		return false;
+	}
+	return (
+		section !== "techStack" ||
+		kind === "CODE_FILE" ||
+		kind === "CODE_MANIFEST"
+	);
+}
 
 /** The state an Overview entry shows, always as text and not by colour alone. */
 export const OVERVIEW_DISPLAY_STATES = [

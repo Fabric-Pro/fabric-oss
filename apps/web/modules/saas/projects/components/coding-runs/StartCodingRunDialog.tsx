@@ -46,6 +46,7 @@ import {
 	getFabricAgentConnectionModels,
 } from "../../lib/implementation-session-labels";
 import type { UserStory } from "../../lib/stories/types";
+import { MachineDispatchGate } from "./LoopReadinessPanel";
 
 export interface StartCodingRunConfirmOptions {
 	serverId?: string;
@@ -62,6 +63,7 @@ type Props = {
 	onOpenChange: (open: boolean) => void;
 	story: UserStory | null;
 	projectId?: string;
+	dispatchGate?: { organizationId?: string | null };
 	projectName?: string;
 	repositoryOwner?: string;
 	repositoryName?: string;
@@ -92,6 +94,7 @@ export function StartCodingRunDialog({
 	onOpenChange,
 	story,
 	projectId,
+	dispatchGate,
 	projectName,
 	repositoryOwner,
 	repositoryName,
@@ -241,6 +244,31 @@ export function StartCodingRunDialog({
 		return lines.filter(Boolean).join("\n");
 	};
 
+	const confirmButton = (machineBlocked: boolean) => (
+		<Button
+			type="button"
+			onClick={handleConfirm}
+			disabled={
+				isLoading ||
+				machineBlocked ||
+				readinessBlocked ||
+				!hasRepositoryContext ||
+				serverLoading ||
+				(serverRequired && !serverId)
+			}
+		>
+			{isLoading ? (
+				<>
+					<Loader2Icon className="mr-2 size-4 animate-spin" />
+					Starting...
+				</>
+			) : loopPath ? (
+				"Send to the Fabric Loop"
+			) : (
+				"Start implementation session"
+			)}
+		</Button>
+	);
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
 			<DialogContent className="flex max-h-[90vh] flex-col sm:max-w-[640px]">
@@ -914,28 +942,24 @@ export function StartCodingRunDialog({
 						>
 							Cancel
 						</Button>
-						<Button
-							type="button"
-							onClick={handleConfirm}
-							disabled={
-								isLoading ||
-								readinessBlocked ||
-								!hasRepositoryContext ||
-								serverLoading ||
-								(serverRequired && !serverId)
-							}
-						>
-							{isLoading ? (
-								<>
-									<Loader2Icon className="mr-2 size-4 animate-spin" />
-									Starting...
-								</>
-							) : loopPath ? (
-								"Send to the Fabric Loop"
-							) : (
-								"Start implementation session"
-							)}
-						</Button>
+						{dispatchGate &&
+						projectId &&
+						loopServer &&
+						serverId &&
+						hasRepositoryContext ? (
+							<MachineDispatchGate
+								target={{
+									projectId,
+									organizationId: dispatchGate.organizationId,
+									serverId,
+									repo: `${effectiveRepoOwner}/${effectiveRepoName}`,
+								}}
+							>
+								{confirmButton}
+							</MachineDispatchGate>
+						) : (
+							confirmButton(false)
+						)}
 					</div>
 				</DialogFooter>
 			</DialogContent>

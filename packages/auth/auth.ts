@@ -29,6 +29,7 @@ import {
 	username,
 } from "better-auth/plugins";
 import { parse as parseCookies } from "cookie";
+import { enforceAdminStepUp } from "./lib/admin-step-up";
 import { emitAuthAuditEvent } from "./lib/audit-events";
 import { validateAuthBootEnv } from "./lib/boot-validate";
 import { checkLoginAllowed } from "./lib/brute-force";
@@ -209,6 +210,11 @@ export const authOptions = {
 	session: {
 		...sessionRevocationOptions.session,
 		expiresIn: config.auth.sessionCookieMaxAge,
+		// Pin updateAge explicitly (1 day): it is better-auth 1.7.7's current
+		// default, but pinning it here guards against upstream drift. It must
+		// stay > 3600 so 1-hour impersonation sessions are not refreshed past
+		// their intended lifetime.
+		updateAge: 60 * 60 * 24,
 		// Non-zero freshAge gates the endpoints that use Better Auth's
 		// `freshSessionMiddleware` behind a recent authentication instead of
 		// trusting any 30-day-old session. In 1.6.22 that is exactly one route,
@@ -1166,6 +1172,23 @@ export const authOptions = {
 				stepUpGrantDeps,
 			);
 
+			// Step-up gate for the Tier-1 admin endpoints (SOC 2 CC6.1):
+			// Better Auth's admin plugin authorizes on the session ROLE
+			// alone, so a stolen admin session could impersonate, remove,
+			// re-role or re-password accounts with no fresh factor proof.
+			// This requires an actively enrolled admin presenting a fresh
+			// step-up grant (peeked, not consumed — see
+			// ./lib/admin-step-up.ts). Runs after the operator-admin
+			// policy above and beside the management-grant gate; the paths
+			// are disjoint, so the order is about readability. Likewise
+			// NOT wrapped in a try/catch: in enforce mode a store failure
+			// refuses the call, and in observe mode (the default) the gate
+			// itself records and allows, never throwing.
+			await enforceAdminStepUp(
+				ctx as unknown as Parameters<typeof enforceAdminStepUp>[0],
+				stepUpGrantDeps,
+			);
+
 			// Organization deletion is a recoverable corridor now
 			// (Fizzy #2462), and it is OUR flow: request -> emailed
 			// confirmation -> deactivate -> scheduled purge, in
@@ -1365,7 +1388,9 @@ export const authOptions = {
 					if (error instanceof APIError) {
 						throw error;
 					}
-					// Log and swallow unexpected errors — don't break login
+					// Fail closed: without a lockout check we cannot tell a
+					// locked account from an unlocked one, so refuse with a
+					// retryable 503 rather than allowing the login attempt.
 					logger.error(
 						{
 							event: "auth.bruteforce.check.error",
@@ -1375,8 +1400,17 @@ export const authOptions = {
 									? error.message
 									: String(error),
 						},
-						"Brute force check failed, allowing login attempt",
+						"Brute force check failed, refusing login attempt",
 					);
+					throw new APIError("SERVICE_UNAVAILABLE", {
+						message:
+							"Login is temporarily unavailable. Please try again.",
+						body: {
+							code: "LOGIN_CHECK_UNAVAILABLE",
+							message:
+								"Login is temporarily unavailable. Please try again.",
+						},
+					});
 				}
 			}
 

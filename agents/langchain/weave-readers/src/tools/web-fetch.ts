@@ -92,11 +92,11 @@ function stripHtmlForSpec(html: string): string {
 		.replace(/<\/code>/gi, "`")
 		.replace(/<[^>]+>/g, " ")
 		.replace(/&nbsp;/g, " ")
-		.replace(/&amp;/g, "&")
 		.replace(/&lt;/g, "<")
 		.replace(/&gt;/g, ">")
 		.replace(/&quot;/g, '"')
 		.replace(/&#39;/g, "'")
+		.replace(/&amp;/g, "&")
 		.replace(/\n{3,}/g, "\n\n")
 		.replace(/[ \t]+/g, " ")
 		.trim();

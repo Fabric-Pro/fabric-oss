@@ -21,6 +21,16 @@ function occurrences(haystack: string, needle: string): number {
 }
 
 describe("stripStoryMediaImages", () => {
+	it("retains malformed links and skips unfinished images promptly", () => {
+		const suffix = "<img ".repeat(40_000) + "![".repeat(55_000);
+		const start = performance.now();
+		const output = stripStoryMediaImages(
+			`[bad]x${ownKey})[empty]()![nested [a](${ownKey} "title")[open](${suffix}`,
+		);
+		expect(performance.now() - start).toBeLessThan(1_000);
+		expect(output).toBe(`[bad]x)[empty]()[open](${suffix}`);
+	});
+
 	it("removes a markdown image referencing story-media", () => {
 		const out = stripStoryMediaImages(`Hello ![a](${ownKey}) world`);
 		expect(out).not.toContain("story-media/");

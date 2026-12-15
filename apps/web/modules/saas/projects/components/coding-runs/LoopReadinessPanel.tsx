@@ -4,7 +4,7 @@ import { orpcClient } from "@shared/lib/orpc-client";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@ui/components/button";
 import { AlertTriangleIcon, CircleXIcon, RefreshCwIcon } from "lucide-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
 type Check = {
 	id: string;
@@ -37,19 +37,10 @@ export function LoopReadinessPanel({
 	auto?: boolean;
 	afterConnect?: boolean;
 }) {
-	const query = useQuery({
-		queryKey: ["loopReadiness", projectId, serverId, repo ?? null],
-		queryFn: () =>
-			orpcClient.codingRuns.remoteServers.readiness({
-				projectId,
-				organizationId: organizationId ?? null,
-				id: serverId,
-				...(repo ? { repo } : {}),
-			}),
-		enabled: auto,
-		retry: false,
-		staleTime: 60_000,
-	});
+	const query = useMachineReadiness(
+		{ projectId, organizationId, serverId, repo },
+		auto,
+	);
 	// a Check pressed: its failure is said, never "press Check" again
 	const [checked, setChecked] = useState(false);
 	// a failed read is said even after an earlier answer (TanStack keeps the old
@@ -76,11 +67,17 @@ export function LoopReadinessPanel({
 								: "Readiness not checked yet"
 							: !answer.available
 								? "Readiness isn't available on this server (an older version)"
-								: answer.ready && attention.length === 0
-									? "Ready"
-									: answer.ready
-										? `Ready, with warnings (${attention.length})`
-										: `Needs attention (${attention.filter((check) => check.status === "error").length})`}
+								: answer.ready && answer.canDispatch === false
+									? !repo
+										? "Choose a repository to check dispatch"
+										: answer.capacity?.available === 0
+											? "Machine busy. Check again when a slot is free."
+											: "Cannot confirm repository access, agent roles or free capacity. Check the machine."
+									: answer.ready && attention.length === 0
+										? "Ready"
+										: answer.ready
+											? `Ready, with warnings (${attention.length})`
+											: `Needs attention (${attention.filter((check) => check.status === "error").length})`}
 				</p>
 				<Button
 					type="button"
@@ -97,6 +94,12 @@ export function LoopReadinessPanel({
 					Check
 				</Button>
 			</div>
+			{answer?.available && answer.capacity && (
+				<p>
+					{answer.capacity.available} of {answer.capacity.limit}{" "}
+					workers available for this repository
+				</p>
+			)}
 			{attention.length > 0 && (
 				<ul className="space-y-1.5">
 					{attention.map((check) => (
@@ -139,4 +142,53 @@ function readError(error: unknown): string {
 			? String((error as { message: unknown }).message)
 			: "";
 	return message || "Fabric could not read this server's readiness.";
+}
+
+type Target = {
+	projectId: string;
+	organizationId?: string | null;
+	serverId: string;
+	repo?: string | null;
+};
+export function useMachineReadiness(
+	{ projectId, organizationId, serverId, repo }: Target,
+	auto: boolean,
+) {
+	return useQuery({
+		queryKey: [
+			"loopReadiness",
+			projectId,
+			organizationId ?? null,
+			serverId,
+			repo ?? null,
+		],
+		queryFn: () =>
+			orpcClient.codingRuns.remoteServers.readiness({
+				projectId,
+				organizationId: organizationId ?? null,
+				id: serverId,
+				...(repo ? { repo } : {}),
+			}),
+		enabled: auto,
+		retry: false,
+		staleTime: 60_000,
+	});
+}
+
+// Observe the visible picker's cache entry. No second request or independent
+// state that can drift when switching tasks or machines.
+export function MachineDispatchGate({
+	target,
+	children,
+}: {
+	target: Target;
+	children: (blocked: boolean) => ReactNode;
+}) {
+	const query = useMachineReadiness(target, false);
+	return children(
+		query.isFetching ||
+			query.isError ||
+			!query.data?.available ||
+			!query.data.canDispatch,
+	);
 }

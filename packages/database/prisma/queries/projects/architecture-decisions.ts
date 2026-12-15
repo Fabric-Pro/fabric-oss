@@ -957,6 +957,59 @@ type RawMeetingDecision = {
 	relatedStoryIdentifier?: unknown;
 };
 
+// The extractor can reorder or replace rows. Original text follows an
+// unchanged suggestion across imports. Older records without an excerpt
+// retain their index-based behavior.
+function meetingCaptureKey(value: unknown) {
+	const meta = value as {
+		transcriptId?: unknown;
+		originalText?: unknown;
+		decisionIndex?: unknown;
+	} | null;
+	if (typeof meta?.transcriptId !== "string") {
+		return null;
+	}
+	if (typeof meta.originalText === "string") {
+		return JSON.stringify([meta.transcriptId, meta.originalText.trim()]);
+	}
+	return typeof meta.decisionIndex === "number"
+		? JSON.stringify([meta.transcriptId, meta.decisionIndex])
+		: null;
+}
+
+function isCaptured(
+	keys: Set<string>,
+	id: string,
+	index: number,
+	text: string,
+) {
+	return (
+		keys.has(JSON.stringify([id, text.trim()])) ||
+		keys.has(JSON.stringify([id, index]))
+	);
+}
+
+// First statement in the extraction transaction. Lock the row and remap
+// dismissed positions against the last committed excerpts, including any
+// dismissals that arrived while the extractor was running.
+export function remapMeetingDecisionDismissals(input: {
+	transcriptId: string;
+	projectId: string;
+	organizationId: string | null;
+	texts: string[];
+}) {
+	return db.$executeRaw`UPDATE project_meeting_transcript AS t
+ SET "dismissedDecisionIndexes" = ARRAY(
+ SELECT (fresh.pos - 1)::integer
+ FROM jsonb_array_elements_text(${JSON.stringify(input.texts)}::jsonb) WITH ORDINALITY AS fresh(body,pos)
+ WHERE EXISTS (
+ SELECT 1 FROM unnest(t."dismissedDecisionIndexes") AS old(idx)
+ WHERE trim(t."extractedDecisions" -> old.idx ->> 'text') = trim(fresh.body)
+ ) ORDER BY fresh.pos)
+ WHERE t.id=${input.transcriptId} AND t."projectId"=${input.projectId}
+ AND t."organizationId" IS NOT DISTINCT FROM ${input.organizationId}`;
+}
+
 /**
  * List extracted meeting decisions for a project as candidate draft ADL
  * entries, flagging ones already converted (tracked via ADL.sourceMetadata).
@@ -984,7 +1037,11 @@ export async function listMeetingDecisionCandidates(input: {
 		// Every live decision — used both for the meeting-pointer conversion check
 		// and for content-level de-dup against decisions logged manually.
 		db.architectureDecision.findMany({
-			where: { projectId: input.projectId, deletedAt: null },
+			where: {
+				projectId: input.projectId,
+				organizationId: input.organizationId ?? null,
+				deletedAt: null,
+			},
 			select: {
 				id: true,
 				identifier: true,
@@ -1001,12 +1058,9 @@ export async function listMeetingDecisionCandidates(input: {
 		if (c.sourceKind !== "meeting_decision") {
 			continue;
 		}
-		const meta = c.sourceMetadata as {
-			transcriptId?: string;
-			decisionIndex?: number;
-		} | null;
-		if (meta?.transcriptId != null && meta?.decisionIndex != null) {
-			convertedKeys.add(`${meta.transcriptId}:${meta.decisionIndex}`);
+		const key = meetingCaptureKey(c.sourceMetadata);
+		if (key) {
+			convertedKeys.add(key);
 		}
 	}
 
@@ -1043,7 +1097,7 @@ export async function listMeetingDecisionCandidates(input: {
 					typeof raw.relatedStoryIdentifier === "string"
 						? raw.relatedStoryIdentifier
 						: undefined,
-				alreadyConverted: convertedKeys.has(`${t.id}:${idx}`),
+				alreadyConverted: isCaptured(convertedKeys, t.id, idx, text),
 				dismissed: dismissed.has(idx),
 				alreadyExists: Boolean(match),
 				matchedDecision: match
@@ -1100,37 +1154,168 @@ export function isSimilarDecision(a: string, b: string): boolean {
 	return union > 0 && inter / union >= 0.5;
 }
 
-/** Mark a meeting decision (transcript + index) as dismissed so it isn't re-suggested. */
-export async function dismissMeetingDecision(input: {
+type MeetingSource = {
 	projectId: string;
+	organizationId: string;
 	transcriptId: string;
 	decisionIndex: number;
-	organizationId?: string | null;
-}): Promise<boolean> {
-	const t = await db.projectMeetingTranscript.findFirst({
+};
+
+// Serialize conversion and dismissal on the same source. Re-read the excerpt
+// after the lock, including on an identifier retry.
+async function claimMeetingSource(
+	tx: Prisma.TransactionClient,
+	input: MeetingSource,
+	text: string,
+) {
+	const locked = await tx.$queryRaw<
+		Array<{ id: string }>
+	>`SELECT id FROM project_meeting_transcript
+ WHERE id = ${input.transcriptId} AND "projectId" = ${input.projectId}
+ AND "organizationId" = ${input.organizationId} FOR UPDATE`;
+	if (!locked.length) {
+		return null;
+	}
+	const row = await tx.projectMeetingTranscript.findFirst({
 		where: {
 			id: input.transcriptId,
 			projectId: input.projectId,
-			organizationId: input.organizationId ?? null,
+			organizationId: input.organizationId,
 		},
-		select: { id: true, dismissedDecisionIndexes: true },
+		select: {
+			extractedDecisions: true,
+			dismissedDecisionIndexes: true,
+			transcriptId: true,
+			meetingId: true,
+			meetingSubject: true,
+			meetingDate: true,
+		},
 	});
-	if (!t) {
-		return false;
+	if (!row || !Array.isArray(row.extractedDecisions)) {
+		return null;
 	}
-	if (t.dismissedDecisionIndexes.includes(input.decisionIndex)) {
+	const entry = row.extractedDecisions[
+		input.decisionIndex
+	] as RawMeetingDecision | null;
+	if (
+		typeof entry?.text !== "string" ||
+		!text ||
+		entry.text.trim() !== text
+	) {
+		return null;
+	}
+	const captures = await tx.architectureDecision.findMany({
+		where: {
+			projectId: input.projectId,
+			organizationId: input.organizationId,
+			deletedAt: null,
+			sourceKind: "meeting_decision",
+			sourceMetadata: {
+				path: ["transcriptId"],
+				equals: input.transcriptId,
+			},
+		},
+		select: { sourceMetadata: true },
+	});
+	const keys = new Set<string>();
+	for (const capture of captures) {
+		const key = meetingCaptureKey(capture.sourceMetadata);
+		if (key) {
+			keys.add(key);
+		}
+	}
+	const exists = isCaptured(
+		keys,
+		input.transcriptId,
+		input.decisionIndex,
+		text,
+	);
+	return exists ? null : row;
+}
+
+export async function captureMeetingDecision(
+	input: MeetingSource & {
+		storyId?: string;
+		text: string;
+		title: string;
+		userId: string;
+		editedByName: string;
+		sourceRevision: string;
+	},
+) {
+	return retryOnIdentifierRace(() =>
+		db.$transaction(async (tx) => {
+			const row = await claimMeetingSource(tx, input, input.text);
+			if (
+				!row ||
+				row.dismissedDecisionIndexes.includes(input.decisionIndex)
+			) {
+				return null;
+			}
+			const workItem = input.storyId
+				? await tx.userStory.findFirst({
+						where: {
+							id: input.storyId,
+							projectId: input.projectId,
+							project: { organizationId: input.organizationId },
+						},
+						select: { id: true, identifier: true },
+					})
+				: null;
+			if (input.storyId && !workItem) {
+				return null;
+			}
+			return insertArchitectureDecision(tx, {
+				projectId: input.projectId,
+				organizationId: input.organizationId,
+				createdById: input.userId,
+				userId: input.userId,
+				editedByName: input.editedByName,
+				title: input.title,
+				decision: input.text,
+				contextProblem: `Captured from the meeting "${row.meetingSubject ?? "a meeting"}". Review and complete the context, rationale, and participants.`,
+				rationale: "",
+				status: "PROPOSED",
+				decisionDate: row.meetingDate ?? new Date(),
+				sourceKind: "meeting_decision",
+				sourceMetadata: {
+					transcriptId: input.transcriptId,
+					transcriptRef: row.transcriptId,
+					decisionIndex: input.decisionIndex,
+					meetingId: row.meetingId,
+					meetingSubject: row.meetingSubject,
+					meetingDate: row.meetingDate?.toISOString() ?? null,
+					originalText: input.text,
+					sourceRevision: input.sourceRevision,
+					...(workItem ? { workItem } : {}),
+				},
+			});
+		}),
+	);
+}
+
+export async function dismissMeetingDecision(
+	input: MeetingSource & { text: string },
+): Promise<boolean> {
+	return db.$transaction(async (tx) => {
+		const row = await claimMeetingSource(tx, input, input.text);
+		if (!row) {
+			return false;
+		}
+		if (!row.dismissedDecisionIndexes.includes(input.decisionIndex)) {
+			await tx.projectMeetingTranscript.update({
+				where: {
+					id: input.transcriptId,
+					projectId: input.projectId,
+					organizationId: input.organizationId,
+				},
+				data: {
+					dismissedDecisionIndexes: { push: input.decisionIndex },
+				},
+			});
+		}
 		return true;
-	}
-	await db.projectMeetingTranscript.update({
-		where: { id: t.id },
-		data: {
-			dismissedDecisionIndexes: [
-				...t.dismissedDecisionIndexes,
-				input.decisionIndex,
-			],
-		},
 	});
-	return true;
 }
 
 /** Fetch one transcript (scoped to the project/tenant) for the createFrom flow. */

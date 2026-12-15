@@ -86,7 +86,17 @@ export const loopEvidenceSchema = z.object({
 	criteria: tolerantArray(
 		z.object({
 			id: z.string().max(40),
-			status: z.enum(["verified", "unmet", "claimed", "pending"]),
+			status: z.enum([
+				"verified",
+				"judged",
+				"unmet",
+				"claimed",
+				"pending",
+			]),
+			checks: z
+				.array(z.object({ ok: z.boolean(), tail: evidenceText(500) }))
+				.max(3)
+				.optional(),
 			claimed: z.boolean().optional().catch(undefined),
 			how: evidenceText(1000),
 			why: evidenceText(1000),
@@ -140,21 +150,56 @@ export const loopItemSchema = z.object({
 	repo: z.string().catch(""),
 	state: itemStateSchema,
 	waitingFor: z.string().nullable().optional().catch(null),
+	nextCheckAt: z
+		.number()
+		.int()
+		.positive()
+		.max(8640000000000000)
+		.optional()
+		.catch(undefined),
 	pullRequest: z
 		.object({
 			number: z.number().int().nonnegative(),
 			url: z.string(),
 			branch: z.string().optional(),
+			base: z
+				.string()
+				.regex(/^[0-9a-f]{40}$/i)
+				.optional()
+				.catch(undefined),
 			head: z.string().nullable().optional(),
 		})
 		.nullable()
 		.optional()
 		.catch(null),
-	criteria: z
-		.array(z.object({ id: z.string(), text: z.string() }))
-		.nullable()
-		.optional()
-		.catch(null),
+	criteria: z.preprocess(
+		(value) => (Array.isArray(value) ? value : null),
+		z
+			.array(
+				z.object({
+					id: z.string(),
+					text: z.string(),
+					checks: z
+						.array(
+							z.object({
+								command: z.string().min(1).max(500),
+								cwd: z.string().min(1).max(200),
+								timeoutSeconds: z
+									.number()
+									.int()
+									.min(1)
+									.max(300),
+							}),
+						)
+						.min(1)
+						.max(3)
+						.optional(),
+				}),
+			)
+			.nullable()
+			.optional()
+			.catch(null),
+	),
 	risk: z.enum(["low", "medium", "high"]).nullable().optional().catch(null),
 	fileScope: z.array(z.string()).optional().catch(undefined),
 	revision: z.number().int().nonnegative(),
@@ -164,6 +209,15 @@ export const loopItemSchema = z.object({
 		.optional()
 		.catch(null),
 	gates: z.array(z.string()).optional().catch(undefined),
+	external: z
+		.object({
+			system: z.string(),
+			runId: z.string(),
+			projectId: z.string(),
+			storyId: z.string(),
+		})
+		.optional()
+		.catch(undefined),
 	checkpoint: z
 		.object({ id: z.string().min(1), stage: z.string(), since: z.string() })
 		.nullable()
@@ -176,6 +230,34 @@ export const loopItemSchema = z.object({
 	part: z.number().int().nonnegative().optional().catch(undefined),
 	updatedAt: z.string().optional().catch(undefined),
 	closedAt: z.string().nullable().optional().catch(null),
+	attempts: z
+		.array(
+			z.object({
+				role: z.enum(["planner", "builder", "reviewer", "red_team"]),
+				number: z.number().int().positive(),
+				state: z.enum([
+					"pending",
+					"running",
+					"succeeded",
+					"failed",
+					"abandoned",
+				]),
+				durationMs: z.number().int().nonnegative().nullable(),
+				fallback: z.boolean(),
+			}),
+		)
+		.max(32)
+		.optional()
+		.catch(undefined),
+	recovery: z
+		.object({
+			executionId: z.string().min(1).max(180),
+			role: z.string().max(30),
+			heartbeatAt: z.number().nullable(),
+			fallback: z.boolean(),
+		})
+		.optional()
+		.catch(undefined),
 	evidence: loopEvidenceSchema.optional().catch(undefined),
 });
 export type LoopItem = z.infer<typeof loopItemSchema>;
@@ -183,6 +265,8 @@ export type LoopItem = z.infer<typeof loopItemSchema>;
 const statusSchema = z.object({
 	capabilities: z.object({
 		api: z.number(),
+		contextSnapshot: z.number().optional().catch(undefined),
+		criterionChecks: z.number().optional().catch(undefined),
 		gates: z.array(z.string()),
 		cancel: z.boolean(),
 		notifications: z.boolean().optional(),
@@ -209,6 +293,14 @@ const readinessCheckSchema = z.object({
 	fix: z.string().max(2000).optional().catch(undefined),
 });
 const readinessSchema = z.object({
+	capacity: z
+		.object({
+			available: z.number().int().nonnegative(),
+			limit: z.number().int().positive(),
+		})
+		.refine((c) => c.available <= c.limit)
+		.optional()
+		.catch(undefined),
 	ready: z.boolean(),
 	checks: tolerantArray(readinessCheckSchema, 100),
 });
@@ -263,7 +355,48 @@ export type LoopCancelResult =
 	| { outcome: "cancelled"; stopped: boolean; item: LoopItem | null }
 	| { outcome: "refused" };
 
+const projectSnapshot = z
+	.object({
+		version: z.literal(1),
+		projectId: z.string().min(1),
+		storyId: z.string().min(1),
+		sources: z
+			.array(
+				z
+					.object({
+						kind: z.enum(["stack", "decision", "meeting-decision"]),
+						ref: z.string().regex(/^[A-Za-z0-9._-]{1,100}$/),
+						text: z.string().min(1).max(3000),
+					})
+					.strict(),
+			)
+			.min(1)
+			.max(8),
+	})
+	.strict();
+
+export const loopSubmitSnapshot = z
+	.object({
+		title: z.string(),
+		description: z.string(),
+		repo: z.string(),
+		criteria: z.array(z.string()),
+		contextSnapshot: projectSnapshot.optional(),
+		gates: z.array(z.literal("plan")).max(1),
+		external: z
+			.object({
+				system: z.literal("fabric"),
+				runId: z.string(),
+				storyId: z.string(),
+				projectId: z.string(),
+				url: z.string().optional(),
+			})
+			.strict(),
+	})
+	.strict();
+
 export interface LoopSubmitBody {
+	contextSnapshot?: z.infer<typeof projectSnapshot>;
 	title: string;
 	description: string;
 	repo: string;
@@ -307,6 +440,16 @@ export function loopStatusRefusal(
 	return caps.github === "token"
 		? "This Loop server publishes with a personal token; connect its GitHub App first."
 		: "This Loop server has no GitHub connection.";
+}
+
+/** Connection health can still be read for older servers. New work requires checked evidence. */
+export function loopSubmissionRefusal(status: LoopStatus): string | null {
+	return (
+		loopStatusRefusal(status) ??
+		(status.capabilities.criterionChecks === 1
+			? null
+			: "Update Fabric Agents before delegating. This Loop server cannot run acceptance checks.")
+	);
 }
 
 /** The run's pinned Loop server, the token resolved now. Never stored. */

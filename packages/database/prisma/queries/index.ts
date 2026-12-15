@@ -26,6 +26,8 @@ export * from "./approval-templates";
 export * from "./approvals";
 export * from "./atlas-plan-pause";
 export * from "./audit-log";
+export * from "./audit-log-export";
+export * from "./audit-log-export-store";
 export * from "./audit-log-seal";
 export * from "./audit-log-seal-store";
 export * from "./authority";

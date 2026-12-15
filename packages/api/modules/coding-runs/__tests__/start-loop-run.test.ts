@@ -24,6 +24,8 @@ const {
 } = vi.hoisted(() => {
 	const handlers: Record<string, (...args: unknown[]) => unknown> = {};
 	const mockDb = {
+		project: { findUnique: vi.fn() },
+		architectureDecision: { findMany: vi.fn() },
 		userStory: { findFirst: vi.fn() },
 		organization: { findUnique: vi.fn() },
 		codingRun: {
@@ -73,7 +75,11 @@ vi.mock("@repo/database", () => {
 	class StageApprovalError extends Error {}
 	return {
 		db: mockDb,
+		Prisma: { AnyNull: Symbol("AnyNull") },
 		canSteerLoopRun: steer,
+		canReadLoopDecisions: vi.fn().mockResolvedValue(true),
+		// Planned marking off (Fizzy #2188): the fields come back untouched.
+		markPlannedOverviewFieldsForPrompt: async (fields: unknown) => fields,
 		computeStoryReadiness: mockComputeStoryReadiness,
 		StageTransitionBlockedError,
 		GovernedActorRequiredError,
@@ -88,7 +94,29 @@ vi.mock("@repo/logs", () => ({
 }));
 
 vi.mock("../lib/remote-server-access", () => ({
-	requireRemoteServerAccess: async () => server.current,
+	requireRemoteServerAccess: async ({ id }: { id: string }) => {
+		if (id === "offline") {
+			return { ...server.current, id, dormant: true };
+		}
+		if (id === "other-project") {
+			throw new ORPCError("FORBIDDEN", { message: "different project" });
+		}
+		if (id === "alternate") {
+			return {
+				...server.current,
+				id,
+				name: "Alternate",
+				url: "https://alternate.example.com",
+			};
+		}
+		if (id === "other-scope") {
+			return { ...server.current, id, scope: "TEAM" };
+		}
+		if (id === "bridge") {
+			return { ...server.current, id, kind: "SESSIONS_BRIDGE" };
+		}
+		return server.current;
+	},
 }));
 vi.mock("@repo/temporal/coding-execution", async () => {
 	const { buildLoopRequest } = await import(
@@ -96,6 +124,10 @@ vi.mock("@repo/temporal/coding-execution", async () => {
 	);
 	return {
 		buildLoopRequest,
+		...(await import(
+			"../../../../temporal/src/lib/coding-execution/loop-context"
+		)),
+		storyUrlFor: async () => "https://portal.example.com/story",
 		FabricBackgroundAdapter: class {
 			constructor(private target: unknown) {}
 			executionReadiness = async () => ({ executionTarget: this.target });
@@ -127,6 +159,7 @@ vi.mock("../../../orpc/procedures", () => {
 		tenantProtectedProcedure: chainable,
 		Permissions: new Proxy({}, { get: (_t, p) => String(p) }),
 		requirePermission: () => (c: unknown) => c,
+		assertProjectPermission: vi.fn(),
 		requireProjectPermission: () => (c: unknown) => c,
 		resolveOrganizationId: vi.fn(
 			(organizationId: string | null) => organizationId,
@@ -134,6 +167,11 @@ vi.mock("../../../orpc/procedures", () => {
 	};
 });
 
+const comparison = vi.hoisted(() => vi.fn());
+vi.mock("../lib/loop-comparison", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../lib/loop-comparison")>()),
+	loadComparison: comparison,
+}));
 import "../procedures/start-coding-run";
 
 const context = {
@@ -238,6 +276,61 @@ beforeEach(() => {
 });
 
 describe("a Fabric Loop server", () => {
+	it("pins the ready alternate to the created run including its URL", async () => {
+		const checks = [
+			"enabled",
+			"agents:planner",
+			"agents:builder",
+			"agents:reviewer",
+			"approved:acme/repo",
+		].map((id) => ({ id, status: "ok" }));
+		readiness.mockImplementation(async ({ connectionId }) => ({
+			available: true,
+			ready: true,
+			checks,
+			capacity: {
+				limit: 4,
+				available: connectionId === "alternate" ? 4 : 1,
+			},
+		}));
+		await callStart({ ...baseInput, loopAlternates: ["alternate"] });
+		expect(
+			mockDb.codingRun.create.mock.calls[0]?.[0].data.providerMetadata
+				.executionTarget,
+		).toMatchObject({
+			connectionId: "alternate",
+			name: "Alternate",
+			url: "https://alternate.example.com",
+			projectId: "proj-1",
+			userId: "user-1",
+		});
+	});
+	it("declines a dormant primary before creating a run", async () => {
+		await expectORPCError(
+			callStart({ ...baseInput, serverId: "offline" }),
+			"PRECONDITION_FAILED",
+		);
+		expect(mockDb.codingRun.create).not.toHaveBeenCalled();
+	});
+	it.each(["other-scope", "bridge", "offline"])(
+		"refuses %s before probing readiness",
+		async (id) => {
+			await expectORPCError(
+				callStart({ ...baseInput, loopAlternates: [id] }),
+				"FORBIDDEN",
+			);
+			expect(readiness).not.toHaveBeenCalled();
+			expect(mockDb.codingRun.create).not.toHaveBeenCalled();
+		},
+	);
+	it("rejects a pool including a server outside the project before contacting it", async () => {
+		await expectORPCError(
+			callStart({ ...baseInput, loopAlternates: ["other-project"] }),
+			"FORBIDDEN",
+		);
+		expect(readiness).not.toHaveBeenCalled();
+		expect(mockDb.codingRun.create).not.toHaveBeenCalled();
+	});
 	it("starts a LOOP run with the server as its target and the plan gate", async () => {
 		const before = Date.now();
 		await callStart();
@@ -490,5 +583,367 @@ describe("a Fabric Loop server's readiness before a start", () => {
 			(await expectORPCError(callStart(), "PRECONDITION_FAILED")).message,
 		).toContain("was disconnected");
 		expect(mockDb.codingRun.create).not.toHaveBeenCalled();
+	});
+});
+
+describe("selected project context", () => {
+	const row = {
+		...storyRow,
+		sourceMeetingTranscriptId: "call-1",
+		project: { ...storyRow.project, techStack: ["TypeScript"] },
+	};
+	beforeEach(() => {
+		mockDb.userStory.findFirst.mockResolvedValue(row);
+		readiness.mockResolvedValue({
+			available: true,
+			ready: true,
+			checks: [],
+			supportsContext: true,
+		});
+		mockDb.architectureDecision.findMany.mockResolvedValue([
+			{
+				identifier: "ADR-003",
+				title: "Retention",
+				decision: "Keep audit logs",
+				sourceKind: "meeting_decision",
+				currentVersion: 2,
+				sourceMetadata: { originalText: "do not forward" },
+			},
+		]);
+	});
+	it("pins only server-rendered references before dispatch and keeps the workflow free of excerpts", async () => {
+		const { previewLoopContext } = await import("../lib/loop-context");
+		const preview = await previewLoopContext(
+			"proj-1",
+			"story-1",
+			"example-org",
+			"user-1",
+		);
+		expect(preview.sources.map((s) => s.ref)).toEqual([
+			"tech-stack",
+			"ADR-003.v2",
+		]);
+		expect(JSON.stringify(preview)).not.toContain("do not forward");
+		expect(mockDb.architectureDecision.findMany).toHaveBeenCalledWith(
+			expect.objectContaining({
+				where: expect.objectContaining({
+					projectId: "proj-1",
+					organizationId: "example-org",
+					status: "ACCEPTED",
+					deletedAt: null,
+				}),
+			}),
+		);
+		await callStart({
+			...baseInput,
+			loopContext: { refs: ["ADR-003.v2"], digest: preview.digest },
+		});
+		const data = mockDb.codingRun.create.mock.calls[0]?.[0].data;
+		const body = JSON.parse(data.promptText);
+		expect(body.external.runId).toBe(data.id);
+		expect(body.external.url).toBe("https://portal.example.com/story");
+		expect(body.contextSnapshot.sources).toEqual([preview.sources[1]]);
+		expect(JSON.stringify(workflowStart.mock.calls)).not.toContain(
+			"Keep audit logs",
+		);
+	});
+	it("checks the feature flag and organization for the preview endpoint", async () => {
+		const start = handlers.start;
+		try {
+			const { loopContextProcedure } = await import(
+				"../procedures/loop-context"
+			);
+			const { _handler } = loopContextProcedure as unknown as {
+				_handler: (args: unknown) => Promise<unknown>;
+			};
+			const preview = async () => _handler({ input: baseInput, context });
+			vi.stubEnv("FABRIC_LOOP_PROVIDER_ENABLED", "false");
+			await expectORPCError(preview(), "PRECONDITION_FAILED");
+			vi.stubEnv("FABRIC_LOOP_PROVIDER_ENABLED", "true");
+			mockDb.project.findUnique.mockResolvedValue({
+				organizationId: "example-org",
+			});
+			await expectORPCError(
+				_handler({
+					input: { ...baseInput, organizationId: "another-org" },
+					context,
+				}),
+				"BAD_REQUEST",
+			);
+			expect(steer).not.toHaveBeenCalled();
+			expect(mockDb.userStory.findFirst).not.toHaveBeenCalled();
+			mockDb.userStory.findFirst.mockResolvedValueOnce(null);
+			await expectORPCError(preview(), "NOT_FOUND");
+			expect(mockDb.userStory.findFirst).toHaveBeenCalledWith(
+				expect.objectContaining({
+					where: {
+						id: "story-1",
+						projectId: "proj-1",
+						project: { organizationId: "example-org" },
+					},
+				}),
+			);
+			expect(mockDb.architectureDecision.findMany).not.toHaveBeenCalled();
+		} finally {
+			if (start) {
+				handlers.start = start;
+			}
+		}
+	});
+	it("never routes selected project context to a pool", async () => {
+		await expectORPCError(
+			callStart({
+				...baseInput,
+				loopAlternates: ["alternate"],
+				loopContext: { refs: ["tech-stack"], digest: "a".repeat(64) },
+			}),
+			"BAD_REQUEST",
+		);
+		expect(readiness).not.toHaveBeenCalled();
+		expect(mockDb.codingRun.create).not.toHaveBeenCalled();
+	});
+	it("does not create a run when the target cannot consume the selected context", async () => {
+		const { previewLoopContext } = await import("../lib/loop-context");
+		const { digest } = await previewLoopContext(
+			"proj-1",
+			"story-1",
+			"example-org",
+			"user-1",
+		);
+		readiness.mockResolvedValueOnce({
+			available: true,
+			ready: true,
+			checks: [],
+		});
+		await expectORPCError(
+			callStart({
+				...baseInput,
+				loopContext: { refs: ["tech-stack"], digest },
+			}),
+			"PRECONDITION_FAILED",
+		);
+		expect(mockDb.codingRun.create).not.toHaveBeenCalled();
+	});
+	it("refuses stale or unauthorized references before creating a run", async () => {
+		const { previewLoopContext } = await import("../lib/loop-context");
+		const preview = await previewLoopContext(
+			"proj-1",
+			"story-1",
+			"example-org",
+			"user-1",
+		);
+		for (const refs of [["other"], ["tech-stack", "tech-stack"]]) {
+			await expectORPCError(
+				callStart({
+					...baseInput,
+					loopContext: { refs, digest: preview.digest },
+				}),
+				"PRECONDITION_FAILED",
+			);
+		}
+		const { canReadLoopDecisions } = await import("@repo/database");
+		vi.mocked(canReadLoopDecisions).mockResolvedValueOnce(false);
+		await expectORPCError(
+			callStart({
+				...baseInput,
+				loopContext: { refs: ["ADR-003.v2"], digest: preview.digest },
+			}),
+			"PRECONDITION_FAILED",
+		);
+		expect(mockDb.codingRun.create).not.toHaveBeenCalled();
+		steer.mockResolvedValueOnce({ ok: false, reason: "access" });
+		await expectORPCError(
+			previewLoopContext("proj-1", "story-1", "other", "user-1"),
+			"FORBIDDEN",
+		);
+	});
+});
+
+describe("Loop submission receipts", () => {
+	const input = {
+		...baseInput,
+		submissionId: "1913e390-f225-4806-95cb-05ac4b3ce66f",
+	};
+	function ready() {
+		readiness.mockResolvedValue({
+			available: true,
+			ready: true,
+			capacity: { limit: 1, available: 1 },
+			checks: [
+				"enabled",
+				"agents:planner",
+				"agents:builder",
+				"agents:reviewer",
+				"approved:acme/repo",
+			].map((id) => ({ id, status: "ok" })),
+		});
+	}
+
+	const build = {
+		owner: "acme",
+		repo: "repo",
+		number: 7,
+		connectionId: "example-loop",
+		base: "a".repeat(40),
+		head: "b".repeat(40),
+		revision: 2,
+	};
+	const revisionOf = {
+		runId: "first",
+		build,
+		feedback: "Keep the original column order",
+	};
+	const source = {
+		provider: "LOOP",
+		repositoryOwner: "acme",
+		repositoryName: "repo",
+		pullRequestNumber: 7,
+		pullRequestUrl: "https://github.com/acme/repo/pull/7",
+		providerMetadata: {
+			loop: build,
+			executionTarget: {
+				kind: "FABRIC_LOOP",
+				connectionId: build.connectionId,
+			},
+		},
+		loopEvidence: { head: build.head },
+	};
+	function prepareRevision() {
+		ready();
+		mockDb.codingRun.findFirst
+			.mockResolvedValueOnce(null)
+			.mockResolvedValueOnce(null)
+			.mockResolvedValueOnce(source);
+		comparison.mockResolvedValue({ state: "current", head: build.head });
+	}
+	it("pins the request to an approved plan on the original machine and keeps feedback out of list metadata and workflow arguments", async () => {
+		prepareRevision();
+		mockDb.codingRun.findFirst.mockResolvedValueOnce(source);
+		await callStart({ ...input, revisionOf });
+		const data = mockDb.codingRun.create.mock.calls[0][0].data;
+		const request = JSON.parse(data.promptText);
+		expect(request.gates).toEqual(["plan"]);
+		expect(request.description).toContain(revisionOf.feedback);
+		expect(
+			request.description.slice(
+				data.providerMetadata.revisionOf.requirementsLength,
+			),
+		).toMatch(/^\n\n## Revision request\n\n/);
+		expect(request.description).toContain(build.head);
+		expect(data.providerMetadata.revisionOf.runId).toBe("first");
+		expect(
+			JSON.stringify([workflowStart.mock.calls, data.providerMetadata]),
+		).not.toContain(revisionOf.feedback);
+		expect(comparison).toHaveBeenCalledWith(
+			build,
+			"user-1",
+			"example-org",
+			true,
+			true,
+		);
+		expect(mockDb.codingRun.findFirst).toHaveBeenLastCalledWith(
+			expect.objectContaining({
+				where: expect.objectContaining({
+					id: "first",
+					storyId: "story-1",
+					projectId: "proj-1",
+					organizationId: "example-org",
+					mergedAt: null,
+					status: "COMPLETED",
+					targetBranch: "main",
+				}),
+			}),
+		);
+		mockDb.codingRun.findFirst.mockResolvedValue(data);
+		await expectORPCError(
+			callStart({
+				...input,
+				revisionOf: { ...revisionOf, feedback: "Other" },
+			}),
+			"CONFLICT",
+		);
+		expect(mockDb.codingRun.create).toHaveBeenCalledTimes(1);
+	});
+	it.each(["changed", "connect", "unavailable"])(
+		"refuses a revision when the PR is %s",
+		async (state) => {
+			prepareRevision();
+			comparison.mockResolvedValue({ state });
+			await expectORPCError(
+				callStart({ ...input, revisionOf }),
+				"PRECONDITION_FAILED",
+			);
+			expect(mockDb.codingRun.create).not.toHaveBeenCalled();
+		},
+	);
+	it("rechecks the original after contacting GitHub", async () => {
+		prepareRevision();
+		mockDb.codingRun.findFirst.mockResolvedValueOnce(null);
+		await expectORPCError(
+			callStart({ ...input, revisionOf }),
+			"PRECONDITION_FAILED",
+		);
+		expect(mockDb.codingRun.create).not.toHaveBeenCalled();
+	});
+	it.each([
+		{ approvePlan: false },
+		{ submissionId: undefined },
+		{ loopAlternates: ["alternate"] },
+		{ organizationId: "other" },
+		{ serverId: "alternate" },
+	])(
+		"refuses modified routing, tenants and approval gates %j",
+		async (change) => {
+			ready();
+			await expectORPCError(
+				callStart({ ...input, revisionOf, ...change }),
+				"BAD_REQUEST",
+			);
+			expect(mockDb.codingRun.create).not.toHaveBeenCalled();
+		},
+	);
+	it("returns one run after a lost response and rejects changed approval or repository", async () => {
+		ready();
+		mockDb.codingRun.create.mockImplementationOnce(({ data }) => data);
+		const first = await callStart(input);
+		const row = mockDb.codingRun.create.mock.calls[0][0].data;
+		expect(row.id).toBe(`sub_${input.submissionId}`);
+		mockDb.codingRun.findFirst.mockResolvedValue(row);
+		await expectORPCError(callStart(input), "SERVICE_UNAVAILABLE");
+		mockDb.codingRun.findFirst.mockResolvedValueOnce({
+			...row,
+			status: "FAILED",
+		});
+		await expectORPCError(callStart(input), "PRECONDITION_FAILED");
+		workflowDescribe.mockResolvedValueOnce({ runId: "temporal-run" });
+		expect(await callStart(input)).toMatchObject({ codingRunId: row.id });
+		expect(first).toMatchObject({ codingRunId: row.id });
+		await expectORPCError(
+			callStart({ ...input, approvePlan: false }),
+			"CONFLICT",
+		);
+		mockDb.userStory.findFirst.mockResolvedValueOnce({
+			...storyRow,
+			project: { ...storyRow.project, defaultBranch: "changed" },
+		});
+		await expectORPCError(callStart(input), "CONFLICT");
+		expect(workflowStart).toHaveBeenCalledTimes(1);
+		expect(mockDb.codingRun.create).toHaveBeenCalledTimes(1);
+	});
+	it("does not start when no fresh approved repository is reported", async () => {
+		await expect(callStart(input)).rejects.toThrow();
+		expect(mockDb.codingRun.create).not.toHaveBeenCalled();
+	});
+	it("recovers the winning row on a concurrent insert", async () => {
+		workflowDescribe.mockResolvedValueOnce({ runId: "concurrent-run" });
+		ready();
+		mockDb.codingRun.create.mockImplementationOnce(({ data }) => {
+			mockDb.codingRun.findFirst.mockResolvedValue(data);
+			throw { code: "P2002" };
+		});
+		expect(await callStart(input)).toMatchObject({
+			codingRunId: `sub_${input.submissionId}`,
+		});
+		expect(workflowStart).not.toHaveBeenCalled();
 	});
 });

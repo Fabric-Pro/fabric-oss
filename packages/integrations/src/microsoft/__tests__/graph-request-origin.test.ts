@@ -15,6 +15,7 @@ vi.mock("@repo/utils", () => ({
 }));
 vi.mock("@repo/ai", () => ({ extractRelevantExcerpts: vi.fn() }));
 
+import { graphSegment } from "../graph-segment";
 import { executeMicrosoftTeamsTool } from "../index";
 
 const fetchMock = vi.fn();
@@ -113,6 +114,86 @@ describe.each(tools)("%s Graph request origin", (tool) => {
 					}),
 				}),
 			);
+		},
+	);
+});
+
+describe("Graph path segments", () => {
+	it.each([
+		["19:abc@thread.v2", "../../other/messages/1"],
+		["../other/chat?#", "12345"],
+		["example-chat", "a/b?query#fragment"],
+		["example-chat", "..\\other%2Fmessages"],
+	])(
+		"keeps chat %s and message %s in separate segments",
+		async (chatId, messageId) => {
+			await executeMicrosoftTeamsTool(
+				"get_full_message",
+				{ chatId, messageId },
+				"example-user",
+				"example-org",
+			);
+			expect(fetchMock.mock.calls[0][0]).toBe(
+				`https://graph.microsoft.com/v1.0/me/chats/${encodeURIComponent(chatId)}/messages/${encodeURIComponent(messageId)}`,
+			);
+		},
+	);
+
+	it("keeps the channel scope for a reply lookup", async () => {
+		await executeMicrosoftTeamsTool(
+			"list_message_replies",
+			{
+				teamId: "example/team",
+				channelId: "19:abc@thread.tacv2",
+				messageId: "../other?#",
+			},
+			"example-user",
+			"example-org",
+		);
+		expect(new URL(fetchMock.mock.calls[0][0]).pathname).toBe(
+			"/v1.0/teams/example%2Fteam/channels/19%3Aabc%40thread.tacv2/messages/..%2Fother%3F%23/replies",
+		);
+	});
+
+	it.each([
+		[{ chatId: "example-chat" }, "me/chats/example-chat"],
+		[
+			{ teamId: "example-team", channelId: "example-channel" },
+			"teams/example-team/channels/example-channel",
+		],
+	] as const)(
+		"keeps hosted content under %s for a traversal ID",
+		async (scope, path) => {
+			await executeMicrosoftTeamsTool(
+				"get_message_hosted_content",
+				{ ...scope, messageId: "../../x" },
+				"example-user",
+				"example-org",
+			);
+			const message = `https://graph.microsoft.com/v1.0/${path}/messages/..%2F..%2Fx`;
+			expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+				message,
+				`${message}/hostedContents`,
+			]);
+		},
+	);
+
+	it.each(["", ".", ".."])("rejects the bare segment %j", (id) => {
+		expect(() => graphSegment(id)).toThrow("Invalid Microsoft Graph ID");
+	});
+
+	it.each([".", "..", [".."]].map((messageId) => ({ messageId })))(
+		"rejects a non-segment %j before fetching",
+		async ({ messageId }) => {
+			await expect(
+				executeMicrosoftTeamsTool(
+					"get_full_message",
+					{ chatId: "example-chat", messageId },
+					"example-user",
+					"example-org",
+				),
+			).rejects.toThrow();
+			expect(fetchMock).not.toHaveBeenCalled();
 		},
 	);
 });

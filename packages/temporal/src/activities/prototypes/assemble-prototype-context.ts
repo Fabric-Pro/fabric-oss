@@ -1,3 +1,4 @@
+import { markPlannedOverviewFieldsForPrompt } from "@repo/database";
 import { db } from "@repo/database/prisma/client";
 import { untrustedBlock } from "../shared/untrusted";
 import { loadPrototypeRunAccess } from "./run-access";
@@ -28,10 +29,23 @@ export async function assemblePrototypeContext(
 	input: AssemblePrototypeContextInput,
 ): Promise<string> {
 	const access = await loadPrototypeRunAccess(input.runId);
-	const project = await db.project.findUnique({
+	const projectRow = await db.project.findUnique({
 		where: { id: access.projectId },
-		select: { name: true, description: true, techStack: true },
+		select: {
+			name: true,
+			description: true,
+			techStack: true,
+			organizationId: true,
+		},
 	});
+	// Accepted To Be tech reaches the model marked as planned (Fizzy #2188),
+	// scoped by the organization that owns the project row.
+	const project = projectRow
+		? await markPlannedOverviewFieldsForPrompt(projectRow, {
+				projectId: access.projectId,
+				organizationId: projectRow.organizationId,
+			})
+		: null;
 
 	const projectLines = [
 		project?.name ? `Project: ${project.name}` : null,

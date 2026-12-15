@@ -63,7 +63,7 @@ export const createInstanceProcedure = tenantProtectedProcedure
 				input.projectId,
 				context.user.id,
 				Permissions.REPORT_READ,
-				undefined,
+				{ user: context.user, session: context.session },
 				{ admitUnreachableOrganizationMember: true },
 			);
 			if (

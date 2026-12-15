@@ -24,6 +24,7 @@ vi.mock("@repo/ai", () => ({
 }));
 
 vi.mock("@repo/database", () => ({
+	remapMeetingDecisionDismissals: vi.fn(),
 	computeTodoItemKey: () => "key",
 	normalizeItemText: (text: string) => text,
 	draftProblemsFromContext: mocks.draftProblemsFromContext,

@@ -32,10 +32,17 @@
  * Not Synced to PM Tools — Content Is Lost or Stripped During Push"
  * (DSU 2026-05-21 known limitation).
  */
+
 import { config } from "@repo/config";
 import { gitlabOutboundFetch } from "@repo/integrations/gitlab";
 import { logger } from "@repo/logs";
 import { getStorageProvider } from "@repo/storage";
+import {
+	markdownImages,
+	replaceMarkdownImages,
+	replaceStoryTags,
+	storyImageTags,
+} from "@repo/utils/story-media-markup";
 import {
 	createOutboundHostAllowlist,
 	OutboundResponseRejectedError,
@@ -241,9 +248,8 @@ export function extractStoryMediaKeyFromUrl(url: string): string | null {
 /**
  * Find every distinct `story-media/...` key referenced anywhere in a story
  * description. Matches three shapes — `data-s3-key="..."`, `src="..."`, and
- * `](...)` (markdown image / link target) — in a single regex pass so the
- * returned keys are in document order (first-seen wins), even when the same
- * key appears across multiple shapes.
+ * `](...)` (markdown image / link target) — in document order, first-seen
+ * wins. A match consumes its contents, including any nested references.
  */
 export function extractStoryMediaKeysFromContent(content: string): string[] {
 	if (!content) {
@@ -251,26 +257,32 @@ export function extractStoryMediaKeysFromContent(content: string): string[] {
 	}
 	const keys = new Set<string>();
 
-	// Single combined regex with three alternatives. The capture-group index
-	// tells us which shape matched.
-	const re =
-		/\bdata-s3-key=["']([^"']+)["']|\bsrc=["']([^"']+)["']|\]\(([^)]+)\)/g;
-	for (const m of content.matchAll(re)) {
+	// Match only the Markdown opener. After the last closing parenthesis
+	// there can still be HTML attributes, but no more complete targets.
+	const lastClose = content.lastIndexOf(")");
+	const re = /\bdata-s3-key=["']([^"']+)["']|\bsrc=["']([^"']+)["']|\]\(/g;
+	for (let m = re.exec(content); m; m = re.exec(content)) {
 		const dataKey = m[1];
-		const srcVal = m[2];
-		const mdUrl = m[3];
-		if (dataKey?.startsWith(STORY_MEDIA_PREFIX)) {
-			keys.add(dataKey);
-		} else if (srcVal) {
-			const key = extractStoryMediaKeyFromUrl(srcVal);
-			if (key) {
-				keys.add(key);
+		if (dataKey) {
+			if (dataKey.startsWith(STORY_MEDIA_PREFIX)) {
+				keys.add(dataKey);
 			}
-		} else if (mdUrl) {
-			const key = extractStoryMediaKeyFromUrl(mdUrl);
-			if (key) {
-				keys.add(key);
+			continue;
+		}
+
+		let url = m[2];
+		if (!url) {
+			const start = re.lastIndex;
+			if (start > lastClose) {
+				continue;
 			}
+			const end = content.indexOf(")", start);
+			url = content.slice(start, end);
+			re.lastIndex = end + 1;
+		}
+		const key = extractStoryMediaKeyFromUrl(url);
+		if (key) {
+			keys.add(key);
 		}
 	}
 
@@ -363,7 +375,7 @@ export function rewriteStoryMediaSourcesToSignedUrls(
 	// 1) <img src="...story-media/...">  →  rewrite src to the signed URL.
 	//    Also handles the data-s3-key-only case: when an <img> has data-s3-key
 	//    but its src is empty/stale/relative, we still rewrite src.
-	let result = content.replace(/<img\b[^>]*>/gi, (tag) => {
+	let result = replaceStoryTags(content, "img", (tag) => {
 		const dataKeyMatch = tag.match(/\bdata-s3-key=["']([^"']+)["']/i);
 		const srcMatch = tag.match(/\bsrc=(["'])([^"']*)\1/i);
 		const dataKey = dataKeyMatch?.[1] ?? null;
@@ -390,11 +402,11 @@ export function rewriteStoryMediaSourcesToSignedUrls(
 	});
 
 	// 2) Markdown images: ![alt](url)  →  rewrite url to the signed URL.
-	//    Conservative regex: stops at the first `)` to avoid swallowing
+	//    The URL scan stops at the first `)` to avoid swallowing
 	//    surrounding markdown. URLs containing literal `)` are not in our
 	//    keyspace (S3 keys are restricted to URL-safe characters).
-	result = result.replace(
-		/!\[([^\]]*)\]\(([^)\s]+)((?:\s+"[^"]*")?\))/g,
+	result = replaceMarkdownImages(
+		result,
 		(_match, alt: string, url: string, tail: string) => {
 			const key = extractStoryMediaKeyFromUrl(url);
 			if (!key) {
@@ -414,7 +426,7 @@ export function rewriteStoryMediaSourcesToSignedUrls(
 	//    signed URL. These are non-image file attachments pulled from a PM
 	//    tool (the ingester emits `<a … data-s3-key download>`); mirrors the
 	//    <img> branch so the link points at a fresh download URL on push.
-	result = result.replace(/<a\b[^>]*>/gi, (tag) => {
+	result = replaceStoryTags(result, "a", (tag) => {
 		const dataKeyMatch = tag.match(/\bdata-s3-key=["']([^"']+)["']/i);
 		const dataKey = dataKeyMatch?.[1] ?? null;
 		const hrefMatch = tag.match(/\bhref=(["'])([^"']*)\1/i);
@@ -486,7 +498,7 @@ export function extractImagesFromHtml(html: string): {
 	images: ImageRef[];
 } {
 	const images: ImageRef[] = [];
-	const stripped = html.replace(/<img\b[^>]*?\/?>/gi, (tag) => {
+	const stripped = replaceStoryTags(html, "img", (tag) => {
 		images.push(parseImgTag(tag));
 		return "";
 	});
@@ -538,7 +550,7 @@ export function imageToMarkdown(image: ImageRef): string {
  * `src` is dropped (matches `imageToMarkdown`).
  */
 export function replaceHtmlImagesWithMarkdown(content: string): string {
-	return content.replace(/<img\b[^>]*?\/?>/gi, (tag) =>
+	return replaceStoryTags(content, "img", (tag) =>
 		imageToMarkdown(parseImgTag(tag)),
 	);
 }
@@ -706,16 +718,13 @@ function htmlCellToMarkdown(
 	);
 
 	// 5) Anchors → markdown link.
-	s = s.replace(
-		/<a\b[^>]*\bhref=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi,
-		(_m, href: string, inner: string) => {
-			const safeInner = inner.replace(/\]/g, "\\]");
-			return `[${safeInner}](${href})`;
-		},
-	);
+	s = replaceStoryAnchors(s, "cell", (_m, href: string, inner: string) => {
+		const safeInner = inner.replace(/\]/g, "\\]");
+		return `[${safeInner}](${href})`;
+	});
 
 	// 6) Images → markdown image (drop the tag if src is missing).
-	s = s.replace(/<img\b[^>]*?\/?>/gi, (tag) => {
+	s = replaceStoryTags(s, "img", (tag) => {
 		const src = tag.match(/\bsrc=["']([^"']+)["']/i)?.[1] ?? "";
 		const alt =
 			tag.match(/\balt=["']([^"']*)["']/i)?.[1].replace(/[[\]]/g, "") ??
@@ -734,12 +743,12 @@ function htmlCellToMarkdown(
 	//    `stripHtml`. `&lt;` / `&gt;` are intentionally re-emitted as `<`/`>`
 	//    here because cell text is plain text from this point on — not HTML.
 	s = s
-		.replace(/&amp;/g, "&")
 		.replace(/&lt;/g, "<")
 		.replace(/&gt;/g, ">")
 		.replace(/&quot;/g, '"')
 		.replace(/&#39;/g, "'")
-		.replace(/&nbsp;/g, " ");
+		.replace(/&nbsp;/g, " ")
+		.replace(/&amp;/g, "&");
 
 	// 9) Escape pipe characters that would otherwise break GFM table syntax.
 	s = s.replace(/\|/g, "\\|");
@@ -944,6 +953,130 @@ export function convertEmbeddedHtmlTablesToCleanHtml(content: string): string {
 	);
 }
 
+type AnchorSyntax = "file" | "cell" | "pull" | "attributes";
+
+/**
+ * Check one candidate per opening tag fragment, just as for image sources.
+ * Bound the greedy attribute match by the last possible closing tag. This
+ * matters when a quoted value spans '>' and a later attribute would otherwise
+ * consume the only closing tag. The pull converter also accepts empty hrefs
+ * and historically matches '<a' and 'href' without word boundaries.
+ */
+function* storyAnchors(text: string, syntax: AnchorSyntax) {
+	const close = /<\/a>/gi;
+	let lastClose = -1;
+	for (const end of text.matchAll(close)) {
+		lastClose = end.index;
+	}
+	if (lastClose < 0) {
+		return;
+	}
+	const prefix = text.slice(0, text.lastIndexOf(">", lastClose) + 1);
+	const fragment = syntax === "pull" ? /<a[^>]*/gi : /<a\b[^>]*/gi;
+	const opening = {
+		file: /[^>]*\bdata-s3-key=["'](story-media\/[^"']+)["'][^>]*>/iy,
+		cell: /[^>]*\bhref=["']([^"']+)["'][^>]*>/iy,
+		pull: /[^>]*href=["']([^"']*)["'][^>]*>/iy,
+		attributes: /([^>]*)>/iy,
+	}[syntax];
+	for (let tag = fragment.exec(prefix); tag; tag = fragment.exec(prefix)) {
+		opening.lastIndex = tag.index + 2;
+		const match = opening.exec(prefix);
+		if (!match) {
+			continue;
+		}
+		close.lastIndex = opening.lastIndex;
+		const end = close.exec(text);
+		if (!end) {
+			break;
+		}
+		fragment.lastIndex = close.lastIndex;
+		yield {
+			index: tag.index,
+			whole: text.slice(tag.index, close.lastIndex),
+			value: match[1],
+			inner: text.slice(opening.lastIndex, end.index),
+		};
+	}
+}
+
+export function replaceStoryAnchors(
+	text: string,
+	syntax: AnchorSyntax,
+	replace: (whole: string, value: string, inner: string) => string,
+): string {
+	let result = "";
+	let cursor = 0;
+	for (const { index, whole, value, inner } of storyAnchors(text, syntax)) {
+		result += text.slice(cursor, index) + replace(whole, value, inner);
+		cursor = index + whole.length;
+	}
+	return result + text.slice(cursor);
+}
+
+/**
+ * These readers also recognize src attributes on incomplete tags. Try the
+ * greedy attribute search once per tag fragment: later '<img' starts before
+ * the same '>' can only see a subset of its attributes.
+ */
+export function* imageSources(content: string, allowEmpty = false) {
+	const fragment = /<img\b[^>]*/gi;
+	const source = allowEmpty
+		? /[^>]*\bsrc=["']([^"']*)["']/iy
+		: /[^>]*\bsrc=["']([^"']+)["']/iy;
+	for (let img = fragment.exec(content); img; img = fragment.exec(content)) {
+		source.lastIndex = img.index + 4;
+		const match = source.exec(content);
+		if (match) {
+			yield match[1];
+			// The quoted value can itself contain '>'.
+			fragment.lastIndex = Math.max(fragment.lastIndex, source.lastIndex);
+		}
+	}
+}
+
+function hasStoryMediaSource(content: string): boolean {
+	const fragment = /<img\b[^>]*/gi;
+	const source = /[^>]*\bsrc=["'][^"']*story-media\//iy;
+	for (const img of content.matchAll(fragment)) {
+		source.lastIndex = img.index + 4;
+		if (source.test(content)) {
+			return true;
+		}
+	}
+
+	// This predicate accepts a prefix even when the target never closes.
+	const label = /!\[[^\]]*\]?/g;
+	const opener = /\(\s*/y;
+	const direct = /story-media\//iy;
+	const target = /[^\s)]+/y;
+	let scannedUntil = 0;
+	for (const match of content.matchAll(label)) {
+		opener.lastIndex = match.index + match[0].length;
+		if (!opener.test(content)) {
+			continue;
+		}
+		// A nested label may start a bare key inside a URL we already
+		// scanned for a slash-prefixed key.
+		direct.lastIndex = opener.lastIndex;
+		if (direct.test(content)) {
+			return true;
+		}
+		if (opener.lastIndex < scannedUntil) {
+			continue;
+		}
+		target.lastIndex = opener.lastIndex;
+		const url = target.exec(content);
+		if (url) {
+			if (/^.+\/story-media\//i.test(url[0])) {
+				return true;
+			}
+			scannedUntil = target.lastIndex;
+		}
+	}
+	return false;
+}
+
 /**
  * Detect whether a description was authored in Fabric (vs. pulled verbatim
  * from a PM tool). Used by the non-Fizzy push path to gate HTML→GFM table
@@ -976,8 +1109,7 @@ export function looksFabricAuthored(content: string): boolean {
 		/<colgroup\b/i.test(content) ||
 		/\bcolspan=["']\d+["']\s+rowspan=["']\d+["']/i.test(content) ||
 		/\bdata-s3-key=["']story-media\//i.test(content) ||
-		/!\[[^\]]*\]\(\s*(?:[^)\s]+\/)?story-media\//i.test(content) ||
-		/<img\b[^>]*\bsrc=["'][^"']*\/?story-media\//i.test(content) ||
+		hasStoryMediaSource(content) ||
 		hasMarkdownMarkers(content)
 	);
 }
@@ -1022,7 +1154,7 @@ export function extractFizzyImages(input: string): {
 	// 1) HTML <img> tags first — handle data-s3-key + src as a single unit.
 	//    Negative-lookbehind for `` ` `` skips inline-code references like
 	//    `` `<img src=...>` `` in surrounding prose.
-	let withTokens = input.replace(/(?<!`)<img\b[^>]*?\/?>/gi, (tag) => {
+	let withTokens = replaceStoryTags(input, "img-outside-code", (tag) => {
 		images.push(parseImgTag(tag));
 		return `\n\n${fizzyImgToken(images.length - 1)}\n\n`;
 	});
@@ -1032,8 +1164,8 @@ export function extractFizzyImages(input: string): {
 	//    preserved by ignoring the title (we only need src + alt). The
 	//    leading `(?<!`)` skips backtick-wrapped syntax references like
 	//    `` `![alt](url)` `` in surrounding prose.
-	withTokens = withTokens.replace(
-		/(?<!`)!\[([^\]]*)\]\(([^)\s"]+)(?:\s+"[^"]*")?\)/g,
+	withTokens = replaceMarkdownImages(
+		withTokens,
 		(_m, alt: string, src: string) => {
 			images.push({
 				src,
@@ -1042,6 +1174,7 @@ export function extractFizzyImages(input: string): {
 			});
 			return `\n\n${fizzyImgToken(images.length - 1)}\n\n`;
 		},
+		"outside-code",
 	);
 
 	return { withTokens, images };
@@ -1180,12 +1313,12 @@ export function extractAdoImages(input: string): {
 	images: ImageRef[];
 } {
 	const images: ImageRef[] = [];
-	let withTokens = input.replace(/(?<!`)<img\b[^>]*?\/?>/gi, (tag) => {
+	let withTokens = replaceStoryTags(input, "img-outside-code", (tag) => {
 		images.push(parseImgTag(tag));
 		return `\n\n${adoImgToken(images.length - 1)}\n\n`;
 	});
-	withTokens = withTokens.replace(
-		/(?<!`)!\[([^\]]*)\]\(([^)\s"]+)(?:\s+"[^"]*")?\)/g,
+	withTokens = replaceMarkdownImages(
+		withTokens,
 		(_m, alt: string, src: string) => {
 			images.push({
 				src,
@@ -1194,6 +1327,7 @@ export function extractAdoImages(input: string): {
 			});
 			return `\n\n${adoImgToken(images.length - 1)}\n\n`;
 		},
+		"outside-code",
 	);
 	return { withTokens, images };
 }
@@ -1504,14 +1638,14 @@ export async function uploadGitLabImagesAndRewriteDescription(
 		opts.projectId,
 	)}/uploads`;
 
-	const matches = [...description.matchAll(/!\[([^\]]*)\]\(([^)\s]+)\)/g)];
+	const matches = [...markdownImages(description, "no-title")];
 	if (matches.length === 0) {
 		return description;
 	}
 
 	let result = description;
 	for (const m of matches) {
-		const [whole, alt, src] = m;
+		const { whole, alt, url: src } = m;
 		// Already a GitLab upload — nothing to do.
 		if (/\/uploads\/[0-9a-f]{32}\//i.test(src)) {
 			continue;
@@ -1713,8 +1847,10 @@ export async function uploadGitLabFileAttachmentsAndRewrite(
 	}
 
 	// 2. HTML `<a … href data-s3-key="story-media/…">label</a>` links.
-	for (const m of [...result.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)]) {
-		const [whole, attrs, inner] = m;
+	for (const { whole, value: attrs, inner } of storyAnchors(
+		result,
+		"attributes",
+	)) {
 		const href = attrs.match(/\bhref=["']([^"']*)["']/i)?.[1] ?? "";
 		if (!shouldUpload(href)) {
 			continue;
@@ -1746,18 +1882,17 @@ export async function rewriteAdoInCellImagesToAttachments(
 	if (!html || !html.includes("<img")) {
 		return html;
 	}
-	const imgTagRe = /<img\b[^>]*?\/?>/gi;
-	const matches = [...html.matchAll(imgTagRe)];
+	const matches = storyImageTags(html);
 	if (matches.length === 0) {
 		return html;
 	}
 
-	const refs: ImageRef[] = matches.map((m) => parseImgTag(m[0]));
+	const refs: ImageRef[] = matches.map(parseImgTag);
 	const uploaded = await uploadAdoImageAttachments(refs, target);
 
 	let result = html;
 	for (let i = 0; i < matches.length; i++) {
-		const original = matches[i][0];
+		const original = matches[i];
 		const newSrc = uploaded[i].src;
 		const oldSrc = refs[i].src;
 		if (!newSrc || newSrc === oldSrc) {
@@ -1906,14 +2041,11 @@ export async function inlineJiraMarkdownImagesAsBase64DataUrls(
 		seen.add(src);
 		sources.push(src);
 	};
-	const mdRe = /!\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
-	const htmlRe = /<img\b[^>]*\bsrc=["']([^"']+)["']/gi;
-	let m: RegExpExecArray | null;
-	while ((m = mdRe.exec(description)) !== null) {
-		collect(m[1]);
+	for (const { url } of markdownImages(description)) {
+		collect(url);
 	}
-	while ((m = htmlRe.exec(description)) !== null) {
-		collect(m[1]);
+	for (const src of imageSources(description)) {
+		collect(src);
 	}
 
 	if (sources.length === 0) {
@@ -1953,18 +2085,17 @@ export async function rewriteInCellImagesToBase64DataUrls(
 	if (!html || !html.includes("<img")) {
 		return html;
 	}
-	const imgTagRe = /<img\b[^>]*?\/?>/gi;
-	const matches = [...html.matchAll(imgTagRe)];
+	const matches = storyImageTags(html);
 	if (matches.length === 0) {
 		return html;
 	}
 
-	const refs: ImageRef[] = matches.map((m) => parseImgTag(m[0]));
+	const refs: ImageRef[] = matches.map(parseImgTag);
 	const inlined = await inlineImagesAsBase64DataUrls(refs);
 
 	let result = html;
 	for (let i = 0; i < matches.length; i++) {
-		const original = matches[i][0];
+		const original = matches[i];
 		const newSrc = inlined[i].src;
 		const oldSrc = refs[i].src;
 		if (!newSrc || newSrc === oldSrc) {
@@ -2419,8 +2550,9 @@ export function extractFizzyFileAttachments(input: string): {
 	files: FileAttachmentRef[];
 } {
 	const files: FileAttachmentRef[] = [];
-	const withTokens = input.replace(
-		/<a\b[^>]*\bdata-s3-key=["'](story-media\/[^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi,
+	const withTokens = replaceStoryAnchors(
+		input,
+		"file",
 		(tag: string, s3Key: string, inner: string) => {
 			const href = tag.match(/\bhref=["']([^"']*)["']/i)?.[1] ?? "";
 			const filename =
@@ -2448,13 +2580,9 @@ export function extractFizzyFileAttachments(input: string): {
  * anchor carries no `data-s3-key`, so it is preserved.
  */
 export function stripStoryMediaFileAnchors(html: string): string {
+	// HTML anchor form: <a … data-s3-key="story-media/…" … download>name</a>
 	return (
-		html
-			// HTML anchor form: <a … data-s3-key="story-media/…" … download>name</a>
-			.replace(
-				/<a\b[^>]*\bdata-s3-key=["']story-media\/[^"']+["'][^>]*>[\s\S]*?<\/a>/gi,
-				"",
-			)
+		replaceStoryAnchors(html, "file", () => "")
 			// Markdown link form: [name](…story-media/…) — but NOT images (`![…]`,
 			// guarded by the negative lookbehind). A Fabric edit runs the pulled
 			// description through Turndown, turning the `<a data-s3-key download>`
@@ -2566,18 +2694,17 @@ export async function rewriteFizzyInCellImagesHybrid(
 	if (!html || !html.includes("<img")) {
 		return html;
 	}
-	const imgTagRe = /<img\b[^>]*?\/?>/gi;
-	const matches = [...html.matchAll(imgTagRe)];
+	const matches = storyImageTags(html);
 	if (matches.length === 0) {
 		return html;
 	}
 
-	const refs: ImageRef[] = matches.map((m) => parseImgTag(m[0]));
+	const refs: ImageRef[] = matches.map(parseImgTag);
 	const embeds = await resolveFizzyImageEmbeds(refs, target);
 
 	let result = html;
 	for (let i = 0; i < matches.length; i++) {
-		const original = matches[i][0];
+		const original = matches[i];
 		const embed = embeds[i];
 		if (!embed) {
 			continue;
@@ -3095,20 +3222,11 @@ export async function uploadJiraImagesAndRewriteDescription(
 		seen.add(src);
 		sources.push(src);
 	};
-	const mdRe = /!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
-	const htmlRe = /<img\b[^>]*\bsrc=["']([^"']+)["']/gi;
-	let m: RegExpExecArray | null;
-	while ((m = mdRe.exec(description)) !== null) {
-		const url = m[2];
-		if (url) {
-			collect(url);
-		}
+	for (const { url } of markdownImages(description)) {
+		collect(url);
 	}
-	while ((m = htmlRe.exec(description)) !== null) {
-		const url = m[1];
-		if (url) {
-			collect(url);
-		}
+	for (const src of imageSources(description)) {
+		collect(src);
 	}
 
 	if (sources.length === 0) {
@@ -3177,22 +3295,19 @@ export function stripImagesForJira(content: string): {
 		return { text: content, srcs: [] };
 	}
 	const srcs: string[] = [];
-	let text = content.replace(/<img\b[^>]*>/gi, (tag) => {
+	let text = replaceStoryTags(content, "img", (tag) => {
 		const m = tag.match(/\bsrc=["']([^"']+)["']/i);
 		if (m?.[1]) {
 			srcs.push(m[1]);
 		}
 		return "";
 	});
-	text = text.replace(
-		/!\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g,
-		(_m, url: string) => {
-			if (url) {
-				srcs.push(url);
-			}
-			return "";
-		},
-	);
+	text = replaceMarkdownImages(text, (_m, _alt, url) => {
+		if (url) {
+			srcs.push(url);
+		}
+		return "";
+	});
 	text = text
 		.replace(/[ \t]+\n/g, "\n")
 		.replace(/\n{3,}/g, "\n\n")

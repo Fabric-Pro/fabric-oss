@@ -81,6 +81,16 @@ describe("brute-force protection service", () => {
 		expect(result).toEqual({ allowed: true });
 	});
 
+	it("propagates lookup failures from the pre-login check", async () => {
+		(db.user.findFirst as Mock).mockRejectedValue(
+			new Error("example db failure"),
+		);
+
+		await expect(checkLoginAllowed(TEST_EMAIL, TEST_IP)).rejects.toThrow(
+			"example db failure",
+		);
+	});
+
 	it("increments failure count on failed login", async () => {
 		(db.user.findFirst as Mock).mockResolvedValue(mockUser());
 		(db.user.update as Mock).mockResolvedValue({ failedLoginAttempts: 1 });

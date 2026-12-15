@@ -117,12 +117,13 @@ export async function emitAuthAuditEvent(
 		const sessionId = sessionLike?.session?.id ?? null;
 
 		// Resolve the auth method from the request path. Defaults to
-		// `password` for /sign-in/email (the historical Better Auth
-		// flow). Future enhancement (item 7): branch on additional sign-in
-		// endpoints once those are wired (`/sign-in/passkey`,
-		// `/sign-in/magic-link`, OAuth callback paths).
+		// `password` for /sign-in/email (the historical Better Auth flow).
+		// `@better-auth/passkey` registers its sign-in endpoint as
+		// `/passkey/verify-authentication` (nothing registers
+		// `/sign-in/passkey`) — match that exactly, so registration paths
+		// such as `/passkey/verify-registration` are never mislabelled a login.
 		const authMethod = (() => {
-			if (path?.startsWith("/sign-in/passkey")) {
+			if (path === "/passkey/verify-authentication") {
 				return "passkey";
 			}
 			// Magic link / OAuth SUCCESS lands on the verify/callback path, not
@@ -250,12 +251,13 @@ export async function emitAuthAuditEvent(
 
 		// Login success for the non-password methods (SOC 2 CC7.2 — H6). Each
 		// creates a new session on success; the primary /sign-in/email path is
-		// handled above (with its failure branch). 2FA (/two-factor/verify-totp)
+		// handled above (with its failure branch), and a failed passkey
+		// verification is recorded in the else-if below. 2FA (/two-factor/verify-totp)
 		// is handled in its own block below because it must be disambiguated
 		// from MFA enrollment. Fire-and-forget: the outer try swallows errors,
 		// so a missing/extra row can never affect the login itself.
 		if (
-			path === "/sign-in/passkey" ||
+			path === "/passkey/verify-authentication" ||
 			path === "/magic-link/verify" ||
 			path === "/two-factor/verify-backup-code" ||
 			path?.startsWith("/callback/") ||
@@ -284,9 +286,11 @@ export async function emitAuthAuditEvent(
 			// and in the direction of recording logins that were denied.
 			// /two-factor/verify-backup-code falls through on its own — it IS
 			// the 2FA completion step, so the gate exempts it and the
-			// predicate reports it ungated. (/sign-in/passkey above is a dead
-			// branch: the passkey plugin registers
-			// /passkey/verify-authentication, so nothing ever reaches it.)
+			// predicate reports it ungated. The same holds for
+			// /passkey/verify-authentication: exempt per policy #2802 (a
+			// user-verified passkey satisfies 2FA; see ./two-factor-gate.ts),
+			// so the predicate reports it ungated even for twoFactorEnabled
+			// users and the success row below is a login that completes.
 			if (
 				isChallengeGatedMint({
 					path,
@@ -319,6 +323,34 @@ export async function emitAuthAuditEvent(
 					userAgent: reqCtx.userAgent,
 					requestId: reqCtx.requestId,
 					sessionId: newSession.session?.id ?? null,
+				});
+			} else if (
+				path === "/passkey/verify-authentication" &&
+				isAPIError(ctx.context?.returned)
+			) {
+				// Failed passkey sign-in: the plugin threw (unverified
+				// assertion, missing UV, expired challenge, …) and minted no
+				// session, and hooks.after still runs with that APIError in
+				// `returned`. The body carries a WebAuthn response, not an
+				// email, so there is no attempted identity to look up — mirror
+				// the unknown-user /sign-in/email failure row (system actor,
+				// empty user resource) under the existing failure taxonomy.
+				recordAudit({
+					action: "auth.login.failure",
+					category: "auth",
+					actor: { type: "system" },
+					organizationId: null,
+					resource: {
+						type: "user",
+						id: null,
+						name: null,
+					},
+					outcome: "failure",
+					severity: "warning",
+					metadata: { method: authMethod, authMethod },
+					ipAddress: reqCtx.ipAddress,
+					userAgent: reqCtx.userAgent,
+					requestId: reqCtx.requestId,
 				});
 			}
 			return;

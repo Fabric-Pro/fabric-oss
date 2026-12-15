@@ -16,11 +16,11 @@ export * from "./prisma/queries/lib/owner-scoped-schedule";
 // Report instance scheduling (pure: normalization + next-run math)
 export * from "./prisma/queries/lib/report-schedule";
 export * from "./prisma/queries/platform-admin";
-export * from "./prisma/queries/prompt-enforcement";
 export * from "./prisma/queries/projects/knowledge-search";
-export * from "./prisma/queries/projects/remote-agent-servers";
 export * from "./prisma/queries/projects/loop-pairings";
 export * from "./prisma/queries/projects/loop-relay";
+export * from "./prisma/queries/projects/remote-agent-servers";
+export * from "./prisma/queries/prompt-enforcement";
 // Code index cancel marker (pure: shared by the cancel writer and the list)
 export * from "./src/code-index-cancel";
 // Daily brief shared schemas
@@ -33,19 +33,19 @@ export * from "./src/document-refresh-cadence";
 export * from "./src/engagement-profiles";
 // PM custom-field read-mapping shared schema
 export * from "./src/field-mapping-schema";
-export * from "./src/implementation-scope";
 export * from "./src/function-tags";
+export * from "./src/implementation-scope";
 // Kanban column templates (shared with the web layer)
 export * from "./src/kanban-column-templates";
 export * from "./src/newsletter-cadence";
 // Newsletter shared schemas
 export * from "./src/newsletter-schema";
+// Planned-marker for accepted To Be Overview entries in prompts (pure)
+export * from "./src/project-overview-prompt-marking";
 // Overview refresh JSON column shapes (client-safe)
 export * from "./src/project-overview-schema";
 // Project-tab customization shared contract (visibility config + user prefs)
 export * from "./src/project-tabs";
-// Deployment shared log workspace (pure: env read + binding comparison)
-export * from "./src/shared-log-workspace";
 // Publishing suite cadence (pure: interval + due predicate maths)
 export * from "./src/publishing-cadence";
 // Publishing suite chat broadcast targets (pure: the persisted target triple)
@@ -61,6 +61,8 @@ export * from "./src/publishing-snooze";
 export * from "./src/publishing-suite-schema";
 // Frame templates seed (for scripts)
 export { seedFrameTemplates } from "./src/queries/frame-templates-seed";
+// Deployment shared log workspace (pure: env read + binding comparison)
+export * from "./src/shared-log-workspace";
 // Fabric-internal story tags (phase/area/priority markers kept out of PM labels)
 export * from "./src/story-internal-tags";
 export * from "./src/tenant-api-helper";

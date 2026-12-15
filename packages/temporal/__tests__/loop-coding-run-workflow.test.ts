@@ -26,6 +26,7 @@ type Summary = {
 	checkpointId: string | null;
 	hasPr: boolean;
 	terminal: boolean;
+	deliveryPending?: boolean;
 };
 const summary = (over: Partial<Summary> = {}): Summary => ({
 	itemId: "item-1",
@@ -145,6 +146,42 @@ describe("loopCodingRunWorkflow", () => {
 		expect(result).toEqual({ codingRunId: "run-1", result: "completed" });
 		expect(calls.map((c) => c.name)).toEqual(["start", "submit", "read"]);
 		expect(calls[1]?.input).toMatchObject({ gates: ["plan"] });
+	});
+
+	it("fails a finished item after two additional reads without delivery proof", async () => {
+		const { activities, calls } = fakes({
+			readLoopItem: async () =>
+				summary({
+					state: "done",
+					terminal: true,
+					deliveryPending: true,
+				}),
+		});
+		expect(await run(activities)).toMatchObject({ result: "failed" });
+		expect(calls.map((c) => c.name)).toEqual([
+			"start",
+			"submit",
+			"read",
+			"read",
+			"read",
+			"fail",
+		]);
+	});
+
+	it("accepts delivery proof that arrives on the next read", async () => {
+		let pending = true;
+		const { activities } = fakes({
+			readLoopItem: async () => {
+				const deliveryPending = pending;
+				pending = false;
+				return summary({
+					state: "done",
+					terminal: true,
+					deliveryPending,
+				});
+			},
+		});
+		expect(await run(activities)).toMatchObject({ result: "completed" });
 	});
 
 	it("fails the run when the submit is refused", async () => {
@@ -450,6 +487,37 @@ describe("loopCodingRunWorkflow", () => {
 		expect(secondStarted - firstEnded).toBeLessThan(30_000);
 	});
 
+	it("records recovery if proof settlement fails after a refused cancellation", async () => {
+		const pending = summary({
+			state: "done",
+			terminal: true,
+			deliveryPending: true,
+		});
+		const { activities, calls } = fakes({
+			cancelLoopItem: async () => ({
+				result: "refused",
+				summary: pending,
+			}),
+			readLoopItem: async () => pending,
+			failLoopRun: async () => {
+				throw ApplicationFailure.nonRetryable("DB unavailable", "X");
+			},
+		});
+		const result = await run(activities, undefined, {
+			resume: {
+				itemId: "item-1",
+				revision: 3,
+				nudged: false,
+				pollErrors: 0,
+				waitingForPerson: false,
+				finishing: false,
+				pendingDecisionIds: [],
+				cancelRequested: true,
+			},
+		});
+		expect(result).toMatchObject({ result: "recovery" });
+		expect(calls.at(-1)?.name).toBe("unknown");
+	});
 	it("sends the deadline's cancel again after the Loop refused it while finishing, one interval later", async () => {
 		const at: number[] = [];
 		const { activities, calls } = fakes({
@@ -511,3 +579,59 @@ describe("loopCodingRunWorkflow", () => {
 		},
 	);
 });
+
+it("resumes an active workflow on a replacement worker without another submission", async () => {
+	const taskQueue = "loop-restart";
+	let notify!: () => void;
+	const read = new Promise<void>((resolve) => {
+		notify = resolve;
+	});
+	const first = fakes({
+		readLoopItem: async () => {
+			notify();
+			return summary({ revision: 2 });
+		},
+	});
+	const make = (activities: Record<string, unknown>) =>
+		Worker.create({
+			maxCachedWorkflows: 0,
+			connection: env.nativeConnection,
+			workflowBundle: bundle,
+			taskQueue,
+			activities,
+		});
+	const worker = await make(first.activities);
+	const deadlineMs = (await env.currentTimeMs()) + 86_400_000;
+	const handle = await env.client.workflow.start("loopCodingRunWorkflow", {
+		taskQueue,
+		workflowId: "loop-worker-restart",
+		args: [
+			{
+				codingRunId: "run-1",
+				organizationId: "o",
+				projectId: "p",
+				storyId: "s",
+				userId: "u",
+				gates: [],
+				deadlineMs,
+				maxDays: 1,
+			},
+		],
+	});
+	await worker.runUntil(async () => {
+		await read;
+		await handle.query("codingRunStatus");
+	});
+	const next = fakes();
+	expect(
+		await (await make(next.activities)).runUntil(async () => {
+			await handle.signal("loopNudge");
+			return handle.result();
+		}),
+	).toMatchObject({ result: "completed" });
+	expect(
+		[...first.calls, ...next.calls].filter((c) => c.name === "submit"),
+	).toHaveLength(1);
+	expect(next.calls.map((c) => c.name)).toContain("read");
+	expect(next.calls.map((c) => c.name)).not.toContain("start");
+}, 60000);

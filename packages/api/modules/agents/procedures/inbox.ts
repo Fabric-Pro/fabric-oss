@@ -3,15 +3,17 @@ import { db, type Prisma } from "@repo/database";
 import { z } from "zod";
 import {
 	Permissions,
-	requirePermission,
+	requireInputOrgPermission,
 	resolveOrganizationId,
 	tenantProtectedProcedure,
 } from "../../../orpc/procedures";
+import { projectRuntimeVisibility } from "../../coding-runs/lib/public-run";
 import { verifyOrganizationMembership } from "../../organizations/lib/membership";
 import { stripRemoteCodingRunSummary } from "../../projects/lib/strip-internal-story-fields";
 
 const inboxStatusSchema = z.enum([
 	"all",
+	"attention",
 	"running",
 	"needs_review",
 	"failed",
@@ -21,7 +23,7 @@ const inboxStatusSchema = z.enum([
 
 const inputSchema = z.object({
 	organizationId: z.string().nullable().optional(),
-	limit: z.number().min(1).max(100).default(50),
+	limit: z.number().int().min(1).max(100).default(50),
 	status: inboxStatusSchema.default("all"),
 });
 
@@ -42,6 +44,7 @@ type InboxItem = {
 	updatedAt?: Date;
 	project?: { id: string; name: string | null };
 	target?: {
+		loopRunId?: string;
 		storyId?: string;
 		storyIdentifier?: string;
 		storyTitle?: string;
@@ -60,18 +63,60 @@ function truncate(value: string | null | undefined, max = 180) {
 	return value.length > max ? `${value.slice(0, max - 1)}…` : value;
 }
 
-function mapCodingRunStatus(status: string): InboxItemStatus {
-	if (["FAILED", "CANCELLED", "TERMINATED_STALE"].includes(status)) {
-		return "failed";
+export function codingInboxState(run: {
+	status: string;
+	provider: string;
+	providerMetadata: unknown;
+	pullRequestNumber: number | null;
+	mergedAt: Date | null;
+}): Pick<InboxItem, "status" | "description"> {
+	const loop =
+		run.provider === "LOOP"
+			? (
+					run.providerMetadata as {
+						loop?: {
+							unreachable?: boolean;
+							state?: string;
+							checkpoint?: { id?: string };
+						};
+					} | null
+				)?.loop
+			: undefined;
+	if (run.status === "COMPLETED") {
+		if (run.mergedAt) {
+			return { status: "completed", description: "Merged" };
+		}
+		if (run.pullRequestNumber) {
+			return {
+				status: "needs_review",
+				description: `Review PR #${run.pullRequestNumber}`,
+			};
+		}
+		return { status: "completed", description: "Delivered" };
 	}
-	if (["COMPLETED", "MERGED", "CLOSED"].includes(status)) {
-		return "completed";
+	if (run.status === "CANCELLED") {
+		return { status: "completed", description: "Cancelled" };
 	}
-	// A Fabric Loop run waiting for its plan to be answered.
-	if (status === "AWAITING_APPROVAL") {
-		return "needs_review";
+	if (["FAILED", "TERMINATED_STALE"].includes(run.status)) {
+		return { status: "failed", description: "Inspect failed run" };
 	}
-	return "running";
+	if (loop?.unreachable) {
+		return { status: "failed", description: "Check machine connection" };
+	}
+	if (run.status === "AWAITING_APPROVAL") {
+		return { status: "needs_review", description: "Review plan" };
+	}
+	if (loop?.state === "needs_human" || loop?.checkpoint?.id) {
+		return { status: "needs_review", description: "Decision needed" };
+	}
+	if (["AWAITING_REVIEW", "DEMO_READY"].includes(run.status)) {
+		return { status: "needs_review", description: "Review work" };
+	}
+	return {
+		status: "running",
+		description:
+			run.status === "PR_OPENED" ? "Pull request opened" : "In progress",
+	};
 }
 
 function getMetadataStatus(metadata: unknown) {
@@ -86,30 +131,156 @@ export function mapAgentReplyStatus(metadata: unknown): InboxItemStatus {
 	return getMetadataStatus(metadata) === "failed" ? "failed" : "completed";
 }
 
+const failedStatuses = ["failed", "error", "blocked", "timed_out"];
+const completedStatuses = [
+	"completed",
+	"complete",
+	"cancelled",
+	"canceled",
+	"success",
+	"succeeded",
+];
+const decisionStatuses = [
+	"waiting_input",
+	"awaiting_approval",
+	"needs_review",
+	"pending_approval",
+];
 function mapGenericStatus(status: string): InboxItemStatus {
-	const normalized = status.toLowerCase();
-	if (["failed", "error", "cancelled", "canceled"].includes(normalized)) {
+	const value = status.toLowerCase();
+	if (failedStatuses.includes(value)) {
 		return "failed";
 	}
-	if (
-		["completed", "complete", "success", "succeeded"].includes(normalized)
-	) {
+	if (completedStatuses.includes(value)) {
 		return "completed";
 	}
-	if (
-		["awaiting_approval", "needs_review", "pending_approval"].includes(
-			normalized,
-		)
-	) {
+	if (decisionStatuses.includes(value)) {
 		return "needs_review";
 	}
 	return "running";
+}
+
+type Filter = z.infer<typeof inboxStatusSchema>;
+function taskFilter(status: Filter): Prisma.AgentTaskWhereInput {
+	const approval = { approvals: { some: { status: "pending" } } };
+	const matching = (values: string[]): Prisma.AgentTaskWhereInput => ({
+		status: { in: values, mode: "insensitive" },
+	});
+	switch (status) {
+		case "attention":
+			return {
+				OR: [
+					approval,
+					matching([...failedStatuses, ...decisionStatuses]),
+				],
+			};
+		case "needs_review":
+			return { OR: [approval, matching(decisionStatuses)] };
+		case "completed":
+			return { ...matching(completedStatuses), NOT: approval };
+		case "failed":
+			return { ...matching(failedStatuses), NOT: approval };
+		case "running":
+			return {
+				NOT: [
+					approval,
+					matching([
+						...failedStatuses,
+						...completedStatuses,
+						...decisionStatuses,
+					]),
+				],
+			};
+		default:
+			return {};
+	}
+}
+
+function deploymentFilter(
+	status: Filter,
+): Prisma.AgentDeploymentExecutionWhereInput {
+	switch (status) {
+		case "attention":
+			return { status: { in: ["WAITING_INPUT", "FAILED", "TIMED_OUT"] } };
+		case "needs_review":
+			return { status: "WAITING_INPUT" };
+		case "completed":
+			return { status: { in: ["COMPLETED", "CANCELLED"] } };
+		case "failed":
+			return { status: { in: ["FAILED", "TIMED_OUT"] } };
+		case "running":
+			return { status: { in: ["PENDING", "RUNNING"] } };
+		default:
+			return {};
+	}
+}
+function runFilter(status: Filter): Prisma.CodingRunWhereInput {
+	const active: Prisma.CodingRunWhereInput = {
+		status: { in: ["RUNNING", "STARTING", "QUEUED", "PR_OPENED"] },
+	};
+	const offline: Prisma.CodingRunWhereInput = {
+		provider: "LOOP",
+		providerMetadata: { path: ["loop", "unreachable"], equals: true },
+	};
+	const failure: Prisma.CodingRunWhereInput[] = [
+		{ status: { in: ["FAILED", "TERMINATED_STALE"] } },
+		{
+			...offline,
+			status: {
+				in: [
+					"RUNNING",
+					"STARTING",
+					"QUEUED",
+					"PR_OPENED",
+					"AWAITING_REVIEW",
+					"AWAITING_APPROVAL",
+				],
+			},
+		},
+	];
+	// Loop normalizes checkpoints and needs_human to AWAITING_APPROVAL and AWAITING_REVIEW.
+	const decisions: Prisma.CodingRunWhereInput[] = [
+		{
+			status: {
+				in: ["AWAITING_APPROVAL", "AWAITING_REVIEW", "DEMO_READY"],
+			},
+		},
+		{
+			status: "COMPLETED",
+			mergedAt: null,
+			pullRequestNumber: { not: null },
+		},
+	];
+	switch (status) {
+		case "attention":
+			return { OR: [...decisions, ...failure] };
+		case "needs_review":
+			return { OR: decisions };
+		case "failed":
+			return { OR: failure };
+		case "running":
+			return active;
+		case "completed":
+			return { status: { in: ["COMPLETED", "CANCELLED"] } };
+		default:
+			return {};
+	}
 }
 
 function shouldInclude(
 	item: InboxItem,
 	status: z.infer<typeof inboxStatusSchema>,
 ) {
+	if (
+		status === "completed" &&
+		item.type === "coding_run" &&
+		item.metadata?.delivered === true
+	) {
+		return true;
+	}
+	if (status === "attention") {
+		return item.status === "failed" || item.status === "needs_review";
+	}
 	if (status === "all") {
 		return true;
 	}
@@ -120,7 +291,7 @@ function shouldInclude(
 }
 
 export const listAgentInbox = tenantProtectedProcedure
-	.use(requirePermission(Permissions.AGENT_READ))
+	.use(requireInputOrgPermission(Permissions.AGENT_READ))
 	.route({
 		method: "GET",
 		path: "/agents/inbox",
@@ -136,41 +307,56 @@ export const listAgentInbox = tenantProtectedProcedure
 			context.session,
 		);
 
-		if (organizationId) {
-			const membership = await verifyOrganizationMembership(
+		if (
+			!organizationId ||
+			!(await verifyOrganizationMembership(
 				organizationId,
 				context.user.id,
-			);
-			if (!membership) {
-				throw new ORPCError("FORBIDDEN", {
-					message: "You are not a member of this organization",
-				});
-			}
+			))
+		) {
+			throw new ORPCError("FORBIDDEN", {
+				message: "Organization membership required",
+			});
 		}
-
-		const tenantWhere = organizationId
-			? { organizationId }
-			: { organizationId: null, userId: context.user.id };
-		// Fabric AGENT replies are persisted with authorId = FABRIC_SYSTEM_USER_ID,
-		// not the summoner's id. In personal context, scope by the parent
-		// story/task ownership instead of comment.authorId.
-		const storyCommentTenantWhere: Prisma.UserStoryCommentWhereInput =
-			organizationId
-				? { organizationId }
-				: {
-						organizationId: null,
-						story: { project: { userId: context.user.id } },
-					};
-		const taskCommentTenantWhere: Prisma.StoryTaskCommentWhereInput =
-			organizationId
-				? { organizationId }
-				: {
-						organizationId: null,
-						task: {
-							story: { project: { userId: context.user.id } },
+		const userId = context.user.id;
+		const tenantWhere = { organizationId };
+		const project: Prisma.ProjectWhereInput = {
+			organizationId,
+			deletedAt: null,
+			OR: [
+				{ userId },
+				{
+					members: {
+						some: {
+							userId,
+							acceptedAt: { not: null },
+							OR: [
+								{ expiresAt: null },
+								{ expiresAt: { gt: new Date() } },
+							],
 						},
-					};
-
+					},
+				},
+			],
+		};
+		const storyCommentTenantWhere = { organizationId, story: { project } };
+		const taskCommentTenantWhere = {
+			organizationId,
+			task: { story: { project } },
+		};
+		// Restrict actionable rows before the per-source limit so active agents
+		// and update drafts cannot push an outstanding plan off the first page.
+		const attention =
+			input.status === "attention" || input.status === "needs_review";
+		const codingFilter = runFilter(input.status);
+		const failedReplies =
+			input.status === "attention" || input.status === "failed";
+		const replyFilter = failedReplies
+			? { metadata: { path: ["status"], equals: "failed" } }
+			: {};
+		const skipReplies =
+			input.status === "needs_review" || input.status === "running";
+		const repliesOnly = input.status === "agent_replies";
 		const [
 			storyAgentComments,
 			taskAgentComments,
@@ -179,53 +365,25 @@ export const listAgentInbox = tenantProtectedProcedure
 			deploymentExecutions,
 			projectUpdateDrafts,
 		] = await Promise.all([
-			db.userStoryComment.findMany({
-				where: {
-					authorType: "AGENT",
-					deletedAt: null,
-					...storyCommentTenantWhere,
-				},
-				orderBy: { createdAt: "desc" },
-				take: input.limit,
-				select: {
-					id: true,
-					content: true,
-					createdAt: true,
-					updatedAt: true,
-					sourceCommentId: true,
-					workflowId: true,
-					metadata: true,
-					story: {
-						select: {
-							id: true,
-							identifier: true,
-							title: true,
-							project: { select: { id: true, name: true } },
+			skipReplies
+				? []
+				: db.userStoryComment.findMany({
+						where: {
+							authorType: "AGENT",
+							deletedAt: null,
+							...storyCommentTenantWhere,
+							...replyFilter,
 						},
-					},
-				},
-			}),
-			db.storyTaskComment.findMany({
-				where: {
-					authorType: "AGENT",
-					deletedAt: null,
-					...taskCommentTenantWhere,
-				},
-				orderBy: { createdAt: "desc" },
-				take: input.limit,
-				select: {
-					id: true,
-					content: true,
-					createdAt: true,
-					updatedAt: true,
-					sourceCommentId: true,
-					workflowId: true,
-					metadata: true,
-					task: {
+						orderBy: { createdAt: "desc" },
+						take: input.limit,
 						select: {
 							id: true,
-							identifier: true,
-							title: true,
+							content: true,
+							createdAt: true,
+							updatedAt: true,
+							sourceCommentId: true,
+							workflowId: true,
+							metadata: true,
 							story: {
 								select: {
 									id: true,
@@ -237,92 +395,175 @@ export const listAgentInbox = tenantProtectedProcedure
 								},
 							},
 						},
-					},
-				},
-			}),
-			db.codingRun
-				.findMany({
-					where: tenantWhere,
-					orderBy: { updatedAt: "desc" },
-					take: input.limit,
-					select: {
-						id: true,
-						status: true,
-						provider: true,
-						executionChannel: true,
-						externalUrl: true,
-						providerMetadata: true,
-						pullRequestUrl: true,
-						createdAt: true,
-						updatedAt: true,
-						project: { select: { id: true, name: true } },
-						story: {
-							select: { id: true, identifier: true, title: true },
+					}),
+			skipReplies
+				? []
+				: db.storyTaskComment.findMany({
+						where: {
+							authorType: "AGENT",
+							deletedAt: null,
+							...taskCommentTenantWhere,
+							...replyFilter,
 						},
-						storyTask: {
-							select: { id: true, identifier: true, title: true },
+						orderBy: { createdAt: "desc" },
+						take: input.limit,
+						select: {
+							id: true,
+							content: true,
+							createdAt: true,
+							updatedAt: true,
+							sourceCommentId: true,
+							workflowId: true,
+							metadata: true,
+							task: {
+								select: {
+									id: true,
+									identifier: true,
+									title: true,
+									story: {
+										select: {
+											id: true,
+											identifier: true,
+											title: true,
+											project: {
+												select: {
+													id: true,
+													name: true,
+												},
+											},
+										},
+									},
+								},
+							},
 						},
-					},
-				})
-				.then((runs) => runs.map(stripRemoteCodingRunSummary)),
-			db.agentTask.findMany({
-				where: tenantWhere,
-				orderBy: { updatedAt: "desc" },
-				take: input.limit,
-				select: {
-					id: true,
-					agentId: true,
-					status: true,
-					stage: true,
-					error: true,
-					workflowId: true,
-					createdAt: true,
-					updatedAt: true,
-					completedAt: true,
-					approvals: {
-						where: { status: "pending" },
-						select: { id: true },
-						take: 1,
-					},
-				},
-			}),
-			db.agentDeploymentExecution.findMany({
-				where: tenantWhere,
-				orderBy: { updatedAt: "desc" },
-				take: input.limit,
-				select: {
-					id: true,
-					executionId: true,
-					triggerType: true,
-					status: true,
-					error: true,
-					workflowId: true,
-					createdAt: true,
-					updatedAt: true,
-					queuedAt: true,
-					startedAt: true,
-					completedAt: true,
-					deployment: { select: { id: true, name: true } },
-				},
-			}),
-			db.chatArtifact.findMany({
-				where: {
-					...tenantWhere,
-					type: "SUMMARY",
-				},
-				orderBy: { createdAt: "desc" },
-				take: input.limit,
-				select: {
-					id: true,
-					title: true,
-					description: true,
-					metadata: true,
-					projectId: true,
-					createdAt: true,
-					updatedAt: true,
-					project: { select: { id: true, name: true } },
-				},
-			}),
+					}),
+			repliesOnly
+				? []
+				: db.codingRun
+						.findMany({
+							where: { ...tenantWhere, project, ...codingFilter },
+							orderBy: { updatedAt: "desc" },
+							take: input.limit,
+							select: {
+								id: true,
+								status: true,
+								provider: true,
+								executionChannel: true,
+								projectId: true,
+								pullRequestNumber: true,
+								mergedAt: true,
+								externalUrl: true,
+								providerMetadata: true,
+								pullRequestUrl: true,
+								createdAt: true,
+								updatedAt: true,
+								project: { select: { id: true, name: true } },
+								story: {
+									select: {
+										id: true,
+										identifier: true,
+										title: true,
+										projectId: true,
+									},
+								},
+								storyTask: {
+									select: {
+										id: true,
+										identifier: true,
+										title: true,
+										storyId: true,
+									},
+								},
+							},
+						})
+						.then(async (runs) =>
+							(
+								await projectRuntimeVisibility(runs, userId)
+							).filter(
+								(run) =>
+									run.story.projectId === run.projectId &&
+									(!run.storyTask ||
+										run.storyTask.storyId ===
+											run.story.id) &&
+									!(
+										run.providerMetadata &&
+										typeof run.providerMetadata ===
+											"object" &&
+										"privateSession" in
+											run.providerMetadata &&
+										run.providerMetadata.privateSession
+									),
+							),
+						),
+			repliesOnly
+				? []
+				: db.agentTask.findMany({
+						where: { ...tenantWhere, ...taskFilter(input.status) },
+						orderBy: { updatedAt: "desc" },
+						take: input.limit,
+						select: {
+							id: true,
+							agentId: true,
+							status: true,
+							stage: true,
+							workflowId: true,
+							createdAt: true,
+							updatedAt: true,
+							completedAt: true,
+							approvals: {
+								where: { status: "pending" },
+								select: { id: true },
+								take: 1,
+							},
+						},
+					}),
+			repliesOnly
+				? []
+				: db.agentDeploymentExecution.findMany({
+						where: {
+							...tenantWhere,
+							...deploymentFilter(input.status),
+						},
+						orderBy: { updatedAt: "desc" },
+						take: input.limit,
+						select: {
+							id: true,
+							executionId: true,
+							triggerType: true,
+							status: true,
+							workflowId: true,
+							createdAt: true,
+							updatedAt: true,
+							queuedAt: true,
+							startedAt: true,
+							completedAt: true,
+							deployment: { select: { id: true, name: true } },
+						},
+					}),
+			attention ||
+			input.status === "failed" ||
+			repliesOnly ||
+			input.status === "running"
+				? []
+				: db.chatArtifact.findMany({
+						where: {
+							...tenantWhere,
+							OR: [{ project }, { projectId: null, userId }],
+							type: "SUMMARY",
+						},
+						orderBy: { createdAt: "desc" },
+						take: input.limit,
+						select: {
+							id: true,
+							title: true,
+							description: true,
+							metadata: true,
+							projectId: true,
+							createdAt: true,
+							updatedAt: true,
+							project: { select: { id: true, name: true } },
+						},
+					}),
 		]);
 
 		const items: InboxItem[] = [
@@ -372,15 +613,13 @@ export const listAgentInbox = tenantProtectedProcedure
 			...codingRuns.map((run) => ({
 				id: `coding-run-${run.id}`,
 				type: "coding_run" as const,
-				status: mapCodingRunStatus(run.status),
-				title: run.storyTask
-					? `Implementation session for ${run.storyTask.identifier}`
-					: `Implementation session for ${run.story.identifier}`,
-				description: `${run.provider} · ${run.status}`,
+				...codingInboxState(run),
+				title: run.storyTask?.title || run.story.title,
 				createdAt: run.createdAt,
 				updatedAt: run.updatedAt,
 				project: run.project,
 				target: {
+					loopRunId: run.provider === "LOOP" ? run.id : undefined,
 					storyId: run.story.id,
 					storyIdentifier: run.story.identifier,
 					storyTitle: run.story.title,
@@ -390,7 +629,8 @@ export const listAgentInbox = tenantProtectedProcedure
 				},
 				metadata: {
 					codingRunId: run.id,
-					externalUrl: run.externalUrl,
+					delivered: run.status === "COMPLETED",
+					externalUrl: stripRemoteCodingRunSummary(run).externalUrl,
 					pullRequestUrl: run.pullRequestUrl,
 					executionChannel: run.executionChannel,
 				},
@@ -403,7 +643,9 @@ export const listAgentInbox = tenantProtectedProcedure
 						? ("needs_review" as const)
 						: mapGenericStatus(task.status),
 				title: `Agent task: ${task.agentId}`,
-				description: task.error ?? task.stage,
+				description: task.approvals.length
+					? "Approval requested"
+					: task.stage,
 				createdAt: task.createdAt,
 				updatedAt: task.updatedAt,
 				metadata: {
@@ -418,8 +660,7 @@ export const listAgentInbox = tenantProtectedProcedure
 				type: "deployment_execution" as const,
 				status: mapGenericStatus(execution.status),
 				title: `Deployment run: ${execution.deployment.name}`,
-				description:
-					execution.error ?? `Triggered by ${execution.triggerType}`,
+				description: `Triggered by ${execution.triggerType}`,
 				createdAt: execution.createdAt,
 				updatedAt: execution.updatedAt,
 				metadata: {
@@ -454,8 +695,12 @@ export const listAgentInbox = tenantProtectedProcedure
 			.filter((item) => shouldInclude(item, input.status))
 			.sort(
 				(a, b) =>
+					(attention
+						? Number(b.status === "needs_review") -
+							Number(a.status === "needs_review")
+						: 0) ||
 					(b.updatedAt ?? b.createdAt).getTime() -
-					(a.updatedAt ?? a.createdAt).getTime(),
+						(a.updatedAt ?? a.createdAt).getTime(),
 			)
 			.slice(0, input.limit);
 

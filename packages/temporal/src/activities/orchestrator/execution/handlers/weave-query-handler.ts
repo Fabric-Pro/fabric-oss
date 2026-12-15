@@ -107,13 +107,28 @@ export class WeaveQueryHandler implements StepHandler {
 			throw new Error("weave_query requires a query");
 		}
 
-		const { db } = await import("@repo/database");
+		const { db, markPlannedOverviewFieldsForPrompt } = await import(
+			"@repo/database"
+		);
 		const { SecureA2AClient } = await import("@repo/agent-core");
 
-		const project = await db.project.findUnique({
+		const projectRow = await db.project.findUnique({
 			where: { id: input.projectId },
-			select: { name: true, description: true, techStack: true },
+			select: {
+				name: true,
+				description: true,
+				techStack: true,
+				organizationId: true,
+			},
 		});
+		// Accepted To Be tech reaches the agent marked as planned (Fizzy #2188),
+		// scoped by the organization that owns the project row.
+		const project = projectRow
+			? await markPlannedOverviewFieldsForPrompt(projectRow, {
+					projectId: input.projectId,
+					organizationId: projectRow.organizationId,
+				})
+			: null;
 
 		const prompt = [
 			"You are returning structured knowledge graph results for Fabric.",

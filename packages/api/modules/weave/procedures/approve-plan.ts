@@ -55,6 +55,7 @@ export const approvePlanProcedure = protectedProcedure
 			plan.projectId,
 			userId,
 			Permissions.AGENT_UPDATE,
+			{ user: context.user, session: context.session },
 		);
 		// The row's stored organization must be its project's — see
 		// `lib/plan-organization.ts`.

@@ -94,6 +94,64 @@ const TEMPLATE_ONLY_DOC = `## 3. Color Palette & Roles
 `;
 
 describe("parseDesignDocTokens", () => {
+	it("reads padded headings, functional colors and trimmed font stacks", () => {
+		const palette =
+			"## Colors\n###  \t Primary\n- **Brand** (rgb(10, 20, 30))";
+		const fonts = "## Typography\n| Body Text |   `Open Sans`   |";
+		expect(parseDesignDocTokens(`${palette}\n${fonts}`)).toEqual({
+			primary: "rgb(10, 20, 30)",
+			fontFamily: "Open Sans",
+		});
+		expect(
+			parseDesignDocTokens(`${fonts}\n* **Primary**:   \`Inter\`  `),
+		).toEqual({ fontFamily: "Inter" });
+	});
+
+	it("keeps the first complete bullet even when its nested color is invalid", () => {
+		const palette =
+			"## Colors\n### Primary\n- **Brand** (rgb(calc(1)) **Other** (#abc)";
+		expect(parseDesignDocTokens(palette)).toEqual({});
+		expect(
+			parseDesignDocTokens(
+				"## Colors\n### Primary\n- **Brand** (bad(x) **Other** (#abc)",
+			),
+		).toEqual({ primary: "#abc" });
+	});
+
+	it("handles line separators in padding but not inside a bullet name", () => {
+		expect(
+			parseDesignDocTokens(
+				"## Colors\n###  \r Primary\n- **Bad\rName** (#def)\n- **Brand** (#abc)\n## Typography\n- **Primary:**  \r Inter",
+			),
+		).toEqual({ primary: "#abc", fontFamily: "Inter" });
+	});
+
+	it("skips an incomplete value and accepts a later function with its own close", () => {
+		expect(
+			parseDesignDocTokens(
+				"## Colors\n### Primary\n- **Brand** (bad(x) **Other** (rgb(1, 2, 3))",
+			),
+		).toEqual({ primary: "rgb(1, 2, 3)" });
+	});
+
+	it.each([
+		["heading", `## Colors\n### ${" ".repeat(80_000)}x\r!`],
+		["color", `## Colors\n### Primary\n- **Brand${"** ((".repeat(52_000)}`],
+		[
+			"shared close",
+			`## Colors\n### Primary\n- **Brand${"** ((".repeat(52_000)})!`,
+		],
+		[
+			"primary font",
+			`## Typography\n- **Primary:** ${" ".repeat(80_000)}x\r!`,
+		],
+		["body row", `## Typography\n| Body Text |${" ".repeat(80_000)}`],
+	])("scans a malformed %s promptly", (_, markdown) => {
+		const start = performance.now();
+		expect(parseDesignDocTokens(markdown)).toEqual({});
+		expect(performance.now() - start).toBeLessThan(1_000);
+	});
+
 	it("reads every role a complete document names", () => {
 		expect(parseDesignDocTokens(COMPLETE_DOC)).toEqual({
 			primary: "#1D4ED8",
@@ -290,6 +348,27 @@ describe("prototype token stylesheet", () => {
 		expect(prototypeTokensCss(DEFAULT_PROTOTYPE_TOKENS)).toContain(
 			"--primary-foreground:#ffffff",
 		);
+	});
+
+	it("inserts after the first complete mixed-case head and preserves the suffix", () => {
+		const style = withPrototypeTokens("", DEFAULT_PROTOTYPE_TOKENS);
+		const prefix = '<header></header><HeAd\nlang="en">';
+		const suffix = "<head><head ";
+		expect(
+			withPrototypeTokens(prefix + suffix, DEFAULT_PROTOTYPE_TOKENS),
+		).toBe(prefix + style + suffix);
+		expect(withPrototypeTokens("<head ", DEFAULT_PROTOTYPE_TOKENS)).toBe(
+			`${style}<head `,
+		);
+	});
+
+	it("scans unfinished head tags promptly", () => {
+		const html = `<html>${"<head ".repeat(46_000)}`;
+		const start = performance.now();
+		expect(withPrototypeTokens(html, DEFAULT_PROTOTYPE_TOKENS)).toBe(
+			withPrototypeTokens("", DEFAULT_PROTOTYPE_TOKENS) + html,
+		);
+		expect(performance.now() - start).toBeLessThan(1_000);
 	});
 
 	it("goes inside the page's head, or first when there is none", () => {

@@ -68,6 +68,7 @@ export const signalApprovalProcedure = protectedProcedure
 			execution.projectId,
 			userId,
 			Permissions.AGENT_UPDATE,
+			{ user: context.user, session: context.session },
 		);
 		// The row's stored organization must be its project's — see
 		// `lib/plan-organization.ts`.
@@ -209,6 +210,7 @@ export const autoApproveAllProcedure = protectedProcedure
 			execution.projectId,
 			userId,
 			Permissions.AGENT_UPDATE,
+			{ user: context.user, session: context.session },
 		);
 		// The row's stored organization must be its project's — see
 		// `lib/plan-organization.ts`.
@@ -275,6 +277,7 @@ export const revokeAutoApproveProcedure = protectedProcedure
 			execution.projectId,
 			userId,
 			Permissions.AGENT_UPDATE,
+			{ user: context.user, session: context.session },
 		);
 		// The row's stored organization must be its project's — see
 		// `lib/plan-organization.ts`.
@@ -345,6 +348,7 @@ export const retryFromStepProcedure = protectedProcedure
 			execution.projectId,
 			userId,
 			Permissions.AGENT_UPDATE,
+			{ user: context.user, session: context.session },
 		);
 		// The row's stored organization must be its project's — see
 		// `lib/plan-organization.ts`.

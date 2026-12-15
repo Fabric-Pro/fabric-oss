@@ -27,6 +27,7 @@ import {
 	tenantProtectedProcedure,
 } from "../../../orpc/procedures";
 import { requireOrgMembership } from "../../organizations/lib/membership";
+import { resolveProjectOrganizationId } from "../../projects/lib/project-organization";
 import {
 	connectLoopServerAs,
 	LOOP_NOTIFY_FILES,
@@ -38,7 +39,14 @@ import {
 	trustedServerOrigin,
 } from "../lib/loop-connect";
 import {
+	deviceEnabled,
+	deviceGrant,
+	newDeviceHash,
+	parseDeviceHash,
+} from "../lib/loop-device";
+import {
 	checksFor,
+	dispatchCapacity,
 	isLoopRepo,
 	loopReadinessError,
 	projectLoopRepos,
@@ -165,19 +173,34 @@ export const listRemoteServersProcedure = base
 			...(bridgeEnabled ? (["SESSIONS_BRIDGE"] as const) : []),
 			...(loopEnabled ? (["FABRIC_LOOP"] as const) : []),
 		];
+		const [servers, preference] = await Promise.all([
+			listRemoteAgentServers(input.projectId, context.user.id, kinds),
+			db.projectUserPreference.findFirst({
+				where: {
+					projectId: input.projectId,
+					userId: context.user.id,
+					organizationId,
+				},
+				select: { preferredRemoteServerId: true },
+			}),
+		]);
+		const saved = preference?.preferredRemoteServerId;
+		// Null keeps the old browser choice until the person explicitly chooses.
+		// An inaccessible machine blocks implicit fallback without revealing its ID.
+		const unavailable =
+			!!saved &&
+			!servers.some((server) => server.id === saved && !server.dormant);
 		return {
+			preferredServerId: unavailable ? "" : (saved ?? null),
+			preferredServerUnavailable: unavailable,
+
 			hasDefaultServer,
 			enabled: true,
+			guidedPairing: loopEnabled && deviceEnabled(),
 			bridgeEnabled,
 			loopEnabled,
 			canShare: !!admin,
-			servers: (
-				await listRemoteAgentServers(
-					input.projectId,
-					context.user.id,
-					kinds,
-				)
-			).map(({ userId, ...row }) => ({
+			servers: servers.map(({ userId, ...row }) => ({
 				...row,
 				ownedByCaller: userId === context.user.id,
 			})),
@@ -393,12 +416,30 @@ export const createLoopPairingProcedure = base
 		projectInput.extend({
 			name: z.string().trim().min(1).max(80),
 			scope: z.enum(["PRIVATE", "TEAM"]),
+			guidedRepo: z.string().min(3).max(201).optional(),
 		}),
 	)
 	.handler(async ({ input, context }) => {
 		requireLoopEnabled();
 		const organizationId = await projectOrganization(input.projectId);
 		await requireTeamAdmin(context.user.id, organizationId, input.scope);
+		const bound =
+			input.guidedRepo && deviceEnabled()
+				? await deviceGrant(
+						input.projectId,
+						context.user.id,
+						input.scope,
+					)
+				: null;
+		if (
+			input.guidedRepo &&
+			(!bound || bound.grant.repo !== input.guidedRepo.toLowerCase())
+		) {
+			throw new ORPCError("PRECONDITION_FAILED", {
+				message:
+					"Check the primary project repository and refresh before connecting.",
+			});
+		}
 		await deleteExpiredLoopPairings().catch(() => 0);
 		// (a new code retires the maker's earlier ones for this project: only
 		// the one on screen works)
@@ -409,7 +450,9 @@ export const createLoopPairingProcedure = base
 			userId: context.user.id,
 			name: input.name,
 			scope: input.scope,
-			codeHash: loopPairingCodeHash(code),
+			codeHash: bound
+				? newDeviceHash(bound.digest)
+				: loopPairingCodeHash(code),
 			expiresAt: new Date(Date.now() + LOOP_PAIRING_MINUTES * 60_000),
 		});
 		recordAuditFromRequest(context, {
@@ -426,10 +469,13 @@ export const createLoopPairingProcedure = base
 		});
 		const portal = new URL(toAbsoluteUrl("/")).origin;
 		return {
-			code,
+			requestId: pairing.id,
+			code: bound ? "" : code,
 			expiresAt: pairing.expiresAt.toISOString(),
 			portal,
-			command: `fabric-cli loop pair ${portal} ${code} --server-url https://<this server>`,
+			command: bound
+				? ""
+				: `fabric-cli loop pair ${portal} ${code} --server-url https://<this server>`,
 		};
 	});
 
@@ -585,6 +631,7 @@ export const loopServerReadinessProcedure = base
 			const checks = checksFor(answer.checks, repo);
 			return {
 				...answer,
+				canDispatch: !!repo && dispatchCapacity(answer, repo) > 0,
 				ready: !checks.some((check) => check.status === "error"),
 				checks,
 			};
@@ -607,3 +654,195 @@ async function projectDefaultLoopRepo(
 			: null;
 	return slug && isLoopRepo(slug) ? slug : null;
 }
+
+// Read and transition only the current actor's exact request. A compare and
+// swap prevents approval of a replaced challenge or cancellation after claim.
+export const loopPairingStatusProcedure = base
+	.route({
+		method: "POST",
+		path: "/coding-runs/remote-servers/pairings/status",
+		tags: ["CodingRuns"],
+	})
+	.input(
+		projectInput.extend({
+			requestId: z.string().min(1).max(80),
+			action: z.enum(["status", "approve", "cancel"]).default("status"),
+			fingerprint: z
+				.string()
+				.regex(/^[a-f0-9]{12}$/)
+				.optional(),
+		}),
+	)
+	.handler(async ({ input, context }) => {
+		requireLoopEnabled();
+		const organizationId = await projectOrganization(input.projectId);
+		const where = {
+			id: input.requestId,
+			userId: context.user.id,
+			projectId: input.projectId,
+		};
+		const row = await db.projectLoopPairing.findFirst({ where });
+		if (!row) {
+			throw new ORPCError("NOT_FOUND", {
+				message: "Connection request not found.",
+			});
+		}
+		await requireTeamAdmin(
+			context.user.id,
+			organizationId,
+			row.scope === "TEAM" ? "TEAM" : "PRIVATE",
+		);
+		if (row.connectionId) {
+			const server = await requireRemoteServerAccess({
+				id: row.connectionId,
+				userId: context.user.id,
+				projectId: input.projectId,
+			});
+			return { state: "connected", connectionId: server.id };
+		}
+		if (row.expiresAt <= new Date()) {
+			return { state: "expired" };
+		}
+		if (row.consumedAt) {
+			return {
+				// Guided claims bind their connection in the same transaction.
+				// Only a legacy code has a short intermediate setup window.
+				state:
+					row.codeHash.startsWith("cancelled:") ||
+					!!parseDeviceHash(row.codeHash) ||
+					Date.now() - row.consumedAt.getTime() > 60000
+						? "cancelled"
+						: "configuring",
+			};
+		}
+		const device = parseDeviceHash(row.codeHash);
+		const fingerprint = device?.challenge?.slice(0, 12);
+		if (input.action === "status") {
+			return {
+				state: device?.approved
+					? "approved"
+					: fingerprint
+						? "confirm"
+						: "waiting",
+				fingerprint,
+			};
+		}
+		if (input.action === "approve") {
+			if (
+				!deviceEnabled() ||
+				!device ||
+				device.approved ||
+				!fingerprint ||
+				fingerprint !== input.fingerprint ||
+				(await deviceGrant(row.projectId, row.userId, row.scope))
+					?.digest !== device.digest
+			) {
+				throw new ORPCError("CONFLICT", {
+					message: "The request changed. Connect the machine again.",
+				});
+			}
+		}
+		const result = await db.projectLoopPairing.updateMany({
+			where: {
+				...where,
+				codeHash: row.codeHash,
+				consumedAt: null,
+				expiresAt: { gt: new Date() },
+			},
+			data:
+				input.action === "cancel"
+					? {
+							consumedAt: new Date(),
+							codeHash: `cancelled:${row.id}`,
+						}
+					: { codeHash: `${row.codeHash}:approved` },
+		});
+		if (result.count !== 1) {
+			throw new ORPCError("CONFLICT", {
+				message:
+					"The connection request changed. Refresh to check its status.",
+			});
+		}
+		recordAuditFromRequest(context, {
+			action: "project.updated",
+			category: "project",
+			organizationId,
+			projectId: row.projectId,
+			resource: { type: "project", id: row.projectId },
+			metadata: {
+				operation:
+					input.action === "cancel"
+						? "machine_pairing_cancelled"
+						: "machine_pairing_confirmed",
+				pairingId: row.id,
+			},
+		});
+		return { state: input.action === "cancel" ? "cancelled" : "approved" };
+	});
+
+/** Personal routing hint only. Dispatch always rechecks actor and machine. */
+export const saveRemotePreferenceProcedure = base
+	.route({
+		method: "PUT",
+		path: "/coding-runs/remote-servers/preference",
+		tags: ["CodingRuns"],
+		summary: "Remember or clear my machine for this project",
+	})
+	.input(
+		projectInput.extend({
+			serverId: z.string().min(1).max(120).nullable(),
+		}),
+	)
+	.handler(async ({ input, context }) => {
+		const organizationId = await resolveProjectOrganizationId(
+			input.organizationId,
+			input.projectId,
+		);
+		const { projectId, serverId } = input;
+		const userId = context.user.id;
+		if (serverId !== null) {
+			const kinds: RemoteAgentServerKindName[] = [];
+			if (isFabricLoopProviderEnabled()) {
+				kinds.push("FABRIC_LOOP");
+			}
+			if (isFabricAgentsBridgeEnabled()) {
+				kinds.push("SESSIONS_BRIDGE");
+			}
+			const servers = await listRemoteAgentServers(
+				projectId,
+				userId,
+				kinds,
+			);
+			if (
+				!servers.some(
+					(server) => server.id === serverId && !server.dormant,
+				)
+			) {
+				throw new ORPCError("NOT_FOUND", {
+					message: "Choose an available machine in this project.",
+				});
+			}
+		}
+		const preference = { preferredRemoteServerId: serverId ?? "" };
+		await db.projectUserPreference.upsert({
+			// Older preference rows may predate organization stamping. The
+			// authorized project and actor form the unique key, as for other
+			// preference writers. Realign the stamp on every explicit selection.
+			where: { projectId_userId: { projectId, userId } },
+			create: { projectId, userId, organizationId, ...preference },
+			update: { organizationId, ...preference },
+			select: { id: true },
+		});
+		recordAuditFromRequest(context, {
+			action: "project.updated",
+			category: "project",
+			organizationId,
+			projectId,
+			resource: { type: "project", id: projectId },
+			metadata: {
+				operation: "machine_preference_changed",
+				cleared: serverId === null,
+			},
+		});
+		return { saved: true };
+	});

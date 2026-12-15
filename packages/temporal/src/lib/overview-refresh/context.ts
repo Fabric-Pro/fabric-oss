@@ -25,10 +25,13 @@ import { createHash } from "node:crypto";
 import {
 	loadOverviewContextSourceRecords,
 	loadOverviewRefreshProjectState,
+	loadOverviewRefreshReviewLabels,
 	type OverviewRefreshAvailability,
 	type OverviewRefreshProjectState,
+	type OverviewRefreshReviewLabels,
 	readOverviewRefreshAvailability,
 } from "@repo/database/prisma/queries/projects/overview-refresh-context";
+import { stripOverviewPlannedMarker } from "@repo/database/src/project-overview-prompt-marking";
 import type { OverviewRefreshItem } from "@repo/database/src/project-overview-rules";
 import type {
 	OverviewEvidenceReference,
@@ -39,6 +42,7 @@ import { retrieveProjectContexts } from "@repo/rag";
 import {
 	OVERVIEW_EVIDENCE_KINDS,
 	type OverviewEvidenceKind,
+	type OverviewItemSection,
 	type OverviewRefreshMode,
 } from "@repo/utils/project-overview";
 import { OverviewRefreshEngineError } from "./errors";
@@ -79,6 +83,11 @@ export interface OverviewRefreshContext {
 	availability: OverviewRefreshAvailability;
 	sources: OverviewRefreshSource[];
 	sourceCategories: OverviewSourceCategories;
+	/**
+	 * Per section, the additions waiting for review and those a reviewer
+	 * rejected, so the model does not propose them again.
+	 */
+	reviewLabels: Record<OverviewItemSection, OverviewRefreshReviewLabels>;
 }
 
 export interface GatherOverviewRefreshContextInput {
@@ -121,8 +130,11 @@ function kindOfContext(
 	return "CONTEXT_SOURCE";
 }
 
+// A copied planned marker (Fizzy #2188) is a To Be label from a prompt, not
+// evidence: remove it before the cut, so the cut never splits it. A label is
+// shown above its text, so it loses the marker too.
 function clip(text: string): string {
-	const trimmed = text.trim();
+	const trimmed = stripOverviewPlannedMarker(text).trim();
 	return trimmed.length > SOURCE_TEXT_CHARS
 		? `${trimmed.slice(0, SOURCE_TEXT_CHARS)}\n[… truncated …]`
 		: trimmed;
@@ -194,12 +206,13 @@ async function retrieve(
 			if (kind === "CODE_FILE" && !codeReadable) {
 				return [];
 			}
-			const label =
+			const label = stripOverviewPlannedMarker(
 				hit.sourcePath ??
-				hit.filename ??
-				hit.sourceTitle ??
-				hit.sourceUrl ??
-				record.type.toLowerCase();
+					hit.filename ??
+					hit.sourceTitle ??
+					hit.sourceUrl ??
+					record.type.toLowerCase(),
+			);
 			return [
 				{
 					id: "",
@@ -247,7 +260,7 @@ function rowSources(
 			reference: {
 				kind: story.fromPm ? "PM_RECORD" : "ROADMAP_ITEM",
 				sourceId: story.id,
-				label: story.title,
+				label: stripOverviewPlannedMarker(story.title),
 				sourceUpdatedAt: story.updatedAt,
 			},
 			text: clip(
@@ -263,7 +276,7 @@ function rowSources(
 			reference: {
 				kind: "GENERATED_DOCUMENT",
 				sourceId: document.id,
-				label: document.title,
+				label: stripOverviewPlannedMarker(document.title),
 				sourceUpdatedAt: document.updatedAt,
 			},
 			text: clip(
@@ -308,9 +321,19 @@ export async function gatherOverviewRefreshContext(
 	// availability error instead.
 	let state: OverviewRefreshProjectState;
 	let availability: OverviewRefreshAvailability;
+	let reviewLabels: OverviewRefreshContext["reviewLabels"];
 	try {
 		state = await loadOverviewRefreshProjectState(input);
-		availability = await readOverviewRefreshAvailability(input);
+		// Unread, the lists would read as "nothing pending, nothing
+		// rejected": a failure fails the refresh instead.
+		[availability, reviewLabels] = await Promise.all([
+			readOverviewRefreshAvailability(input),
+			loadOverviewRefreshReviewLabels({
+				projectId: input.projectId,
+				organizationId: input.organizationId,
+				userId: input.userId,
+			}),
+		]);
 	} catch (error) {
 		// Matched by name: the classes live behind the query module boundary.
 		if (error instanceof Error && PROJECT_GONE_ERRORS.has(error.name)) {
@@ -320,7 +343,10 @@ export async function gatherOverviewRefreshContext(
 				{ cause: error },
 			);
 		}
-		retrievalFailed(error, "the project and its source availability");
+		retrievalFailed(
+			error,
+			"the project, its source availability and its review history",
+		);
 	}
 
 	const codeReadable = availability.codebaseState === "available";
@@ -369,5 +395,6 @@ export async function gatherOverviewRefreshContext(
 		availability,
 		sources,
 		sourceCategories,
+		reviewLabels,
 	};
 }

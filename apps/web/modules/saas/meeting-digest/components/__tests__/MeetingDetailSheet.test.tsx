@@ -820,6 +820,14 @@ describe("MeetingDetailSheet — jump to transcript (#1896)", () => {
 		const jump = await screen.findByRole("button", {
 			name: "Jump to transcript for: Ship it",
 		});
+		expect(
+			screen.getByRole("link", {
+				name: "Review suggestions in Decisions",
+			}),
+		).toHaveAttribute(
+			"href",
+			"/app/acme/projects/p1?tab=decisions&decisionMeeting=row1",
+		);
 		fireEvent.click(jump);
 
 		expect(screen.getByRole("tab", { name: /Transcript/ })).toHaveAttribute(

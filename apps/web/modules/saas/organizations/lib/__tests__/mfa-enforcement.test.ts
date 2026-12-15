@@ -1,5 +1,5 @@
+import { shouldEnforceOrgTwoFactor } from "@repo/config/mfa-enforcement";
 import { describe, expect, it } from "vitest";
-import { shouldEnforceOrgTwoFactor } from "../mfa-enforcement";
 
 const base = {
 	twoFactorGloballyEnabled: true,

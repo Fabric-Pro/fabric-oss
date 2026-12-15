@@ -1,9 +1,9 @@
 ---
 title: Dropbox
-description: Connect Dropbox folders to a project so Fabric imports their files as project context and keeps them in step with each folder.
+description: Connect Dropbox folders to a project so Fabric imports their files as project context and keeps them in sync with each folder.
 ---
 
-Connect folders from your Dropbox, or from your team's space in Dropbox Business, to a Fabric project. Fabric imports the supported files in each folder and its subfolders as project context and keeps them in step with the folder.
+Connect folders from your Dropbox, or from your team's space in Dropbox Business, to a Fabric project. Fabric imports the supported files in each folder and its subfolders as project context and keeps them in sync with the folder.
 
 The connection is **personal** and **read-only**: each person connects their own Dropbox, Fabric reads folders with that person's connection, and Fabric never writes to Dropbox.
 
@@ -33,7 +33,7 @@ You can connect your Dropbox ahead of time from **Connections**, or let Fabric a
 
 If the connection expired or was revoked in Dropbox, click **Reconnect** on the same page to sign in again.
 
-To stop Fabric using your Dropbox, click **Disconnect** on the same page and confirm. Folders that were read with your connection then show **Reconnect needed** until you connect Dropbox again; files already imported stay in their projects. Only organization owners and admins can disconnect from this page. Anyone else can remove Fabric from the connected apps in their Dropbox account settings.
+To stop Fabric from using your Dropbox, click **Disconnect** on the same page and confirm. Folders that were read with your connection then show **Reconnect needed** until you connect Dropbox again; files already imported stay in their projects. Only organization owners and admins can disconnect from this page. Anyone else can remove Fabric from the connected apps in their Dropbox account settings.
 
 ## Connecting a Dropbox Folder
 
@@ -70,7 +70,7 @@ To stop Fabric using your Dropbox, click **Disconnect** on the same page and con
 </Steps>
 
 <Callout type="warning">
-Imported files become visible to everyone with access to the project, whatever their access in Dropbox.
+Imported files become visible to everyone with access to the project, regardless of their access in Dropbox.
 </Callout>
 
 ## What Gets Imported
@@ -108,17 +108,17 @@ This section is for administrators who host Fabric themselves. Fabric signs ever
   <Step>
     ### Grant read permissions
 
-    Open the app's **Permissions** tab and tick **files.content.read**. Dropbox ticks **files.metadata.read** and **account_info.read** for you. Click **Save changes**.
+    Open the app's **Permissions** tab and select the **files.content.read** checkbox. Dropbox selects **files.metadata.read** and **account_info.read** for you. Click **Save changes**.
 
-    These three read permissions are all Fabric asks for. Leave every write permission unticked: Fabric never writes to Dropbox.
+    These three read permissions are all Fabric asks for. Leave every write permission unchecked: Fabric never writes to Dropbox.
 
-    ![The Permissions tab of a Dropbox app named Fabric: under Account Info, account_info.read is ticked and account_info.write is not; under Files and folders, files.metadata.read and files.content.read are ticked, while files.permanent_delete, files.metadata.write and files.content.write are not](/images/docs/dropbox/dropbox-permissions.png)
+    ![The Permissions tab of a Dropbox app named Fabric: under Account Info, account_info.read is checked and account_info.write is not; under Files and folders, files.metadata.read and files.content.read are checked, while files.permanent_delete, files.metadata.write and files.content.write are not](/images/docs/dropbox/dropbox-permissions.png)
   </Step>
 
   <Step>
     ### Register the redirect URI
 
-    Open the **Settings** tab. Under **OAuth 2**, enter `https://<your-fabric-host>/api/integrations/oauth/callback` in **Redirect URIs** and click **Add**. Fabric sends the address people opened it at, so add one URI for each address in use, such as a custom domain and the default one. For local development, add the address you open Fabric at, for example `http://localhost:3001/api/integrations/oauth/callback` when you run it with Aspire; Dropbox allows `http` only for `localhost`.
+    Open the **Settings** tab. Under **OAuth 2**, enter `https://<your-fabric-host>/api/integrations/oauth/callback` in the **Redirect URIs** field and click **Add**. Fabric uses the address people opened it at, so add one redirect URI per address in use (such as a custom domain and the default one). For local development, use your local address — for example, `http://localhost:3001/api/integrations/oauth/callback` when running with Aspire. Dropbox allows `http` only for `localhost`.
 
     ![The OAuth 2 section of the app's Settings tab: Redirect URIs lists https://fabric.example.com/api/integrations/oauth/callback, above an empty field for another URI and an Add button; below are the Allow public clients switch, turned on, and a Generate access token button](/images/docs/dropbox/dropbox-redirect-uri.png)
   </Step>
@@ -151,7 +151,7 @@ This section is for administrators who host Fabric themselves. Fabric signs ever
 </Steps>
 
 <Callout type="info">
-Fabric asks for exactly these three permissions at every sign-in, so ticking more in the app changes nothing. Keep all three ticked. If a later version of Fabric needs another permission, tick it in the app; everyone who connected before then must click **Reconnect** in **Connections → Dropbox** to grant it.
+Fabric asks for exactly these three permissions at every sign-in, so selecting more in the app changes nothing. Keep all three checked. If a later version of Fabric needs another permission, select it in the app; everyone who connected before then must click **Reconnect** in **Connections → Dropbox** to grant it.
 </Callout>
 
 ## Troubleshooting

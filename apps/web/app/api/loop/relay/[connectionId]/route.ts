@@ -11,7 +11,7 @@
  *   (method, path, headers with the token, body), each taken once;
  * - `loop.relay.answer`: the answer to one request it took.
  *
- * Answers: 404 while the Loop is off; one 401 for every message that can't
+ * Answers: 503 while the Loop is off; one 401 for every message that can't
  * be verified (an unknown, inactive, bridge or direct connection, an
  * unreadable secret, a bad or old signature, a poll no later than the last),
  * so it says nothing about which connections exist; 400 for a verified message of another shape; 413 past
@@ -132,7 +132,7 @@ export async function POST(
 ) {
 	const { connectionId } = await context.params;
 	if (!isFabricLoopProviderEnabled()) {
-		return NextResponse.json({ accepted: false }, { status: 404 });
+		return NextResponse.json({ accepted: false }, { status: 503 });
 	}
 	// by the caller before anything is checked; by the connection only once
 	// verified, so nobody can use up a server's own limit (Gemini 4 Neon

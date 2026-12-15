@@ -7,7 +7,6 @@ import {
 	buildFabricDesktopNewSessionUrl,
 	buildFabricDesktopViewUrl,
 	loadProjectDelegationPreferences,
-	saveProjectDelegationPreferences,
 } from "@saas/projects/lib/implementation-session-labels";
 import { orpcClient } from "@shared/lib/orpc-client";
 import { useQuery } from "@tanstack/react-query";
@@ -60,15 +59,13 @@ export function LaunchFabricDesktopBar({
 	const [panel, setPanel] = useState<"desktop" | "sources" | "remote" | null>(
 		null,
 	);
-	const [selected, setSelected] = useState("");
+	const [selected, setSelected] = useState<string | null>(null);
 	useEffect(() => {
 		setOrigin(window.location.origin);
 	}, []);
 
 	useEffect(() => {
-		setSelected(
-			loadProjectDelegationPreferences(projectId).preferredServerId ?? "",
-		);
+		setSelected(null);
 	}, [projectId]);
 	const servers = useQuery({
 		queryKey: ["remoteAgentServers", projectId, organizationId],
@@ -81,23 +78,13 @@ export function LaunchFabricDesktopBar({
 		retry: false,
 		gcTime: 0,
 	});
+	const bridgeId =
+		selected ??
+		servers.data?.preferredServerId ??
+		loadProjectDelegationPreferences(projectId).preferredServerId;
 	const selectedServer = servers.data?.servers.find(
-		(server) => server.id === selected && server.kind !== "FABRIC_LOOP",
+		(server) => server.id === bridgeId && server.kind !== "FABRIC_LOOP",
 	);
-	const chooseServer = (id: string) => {
-		setSelected(id);
-		const server = servers.data?.servers.find((item) => item.id === id);
-		saveProjectDelegationPreferences(projectId, {
-			...loadProjectDelegationPreferences(projectId),
-			preferredServerId: id,
-			...(server
-				? {
-						preferredServerScope:
-							server.scope === "TEAM" ? "TEAM" : "PRIVATE",
-					}
-				: {}),
-		});
-	};
 	// Only a registered server can supply a Web UI target. Never put tasks or tokens in its URL.
 	let serverUrl: string | null = null;
 	if (selectedServer) {
@@ -282,7 +269,7 @@ export function LaunchFabricDesktopBar({
 											servers.data.bridgeEnabled
 										}
 										value={selectedServer?.id ?? ""}
-										onChange={chooseServer}
+										onChange={setSelected}
 									/>
 									<div className="flex flex-wrap gap-2">
 										{basePath && (

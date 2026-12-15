@@ -8,9 +8,9 @@ import { settingsSectionPlace } from "@saas/agents/lib/fabric-location";
 import { PageTourButton } from "@saas/get-started/components/PageTourButton";
 import { useOrganizationContext } from "@saas/organizations/hooks/use-organization-context";
 import { CapabilityGateBanner } from "@saas/projects/components/capability-gates/CapabilityGateBanner";
+import { PrototypeKitSettings } from "@saas/prototypes/components/PrototypeKitSettings";
 import { useConfirmationAlert } from "@saas/shared/components/ConfirmationAlertProvider";
 import type { ClarifyingQuestionFrequency } from "@saas/shared/components/copilot/useClarifyingQuestions";
-import { PrototypeKitSettings } from "@saas/prototypes/components/PrototypeKitSettings";
 import { useFeatureFlag } from "@saas/shared/components/FeatureFlagProvider";
 import { isMonitoringFeatureEnabled } from "@saas/shared/lib/feature-flags";
 import { ProjectTimeTrackingSettings } from "@saas/time-tracking/components/ProjectTimeTrackingSettings";
@@ -488,57 +488,58 @@ export function ProjectSettings({
 	);
 
 	return (
-		<div className="grid grid-cols-1 gap-6 lg:grid-cols-[200px_minmax(0,1fr)]">
-			{project.organizationId && (
-				<ProjectSettingsSearch
-					key={`${project.id}:${project.organizationId}`}
-					projectId={project.id}
-					organizationId={project.organizationId}
-					getNavigationRevision={() => navigationRevision.current}
-					onOpenSection={(tab) => {
-						if (
-							tab === "danger" ||
-							resolveStoredSettingsTab(tab, gates) !== tab
-						) {
-							return false;
-						}
+		<div className="grid grid-cols-1 gap-3 pb-20 lg:grid-cols-[12rem_minmax(0,1fr)] lg:items-start lg:gap-x-8">
+			<div className="min-w-0 space-y-3">
+				{project.organizationId && (
+					<ProjectSettingsSearch
+						key={`${project.id}:${project.organizationId}`}
+						projectId={project.id}
+						organizationId={project.organizationId}
+						getNavigationRevision={() => navigationRevision.current}
+						onOpenSection={(tab) => {
+							if (
+								tab === "danger" ||
+								resolveStoredSettingsTab(tab, gates) !== tab
+							) {
+								return false;
+							}
+							setSettingsTab(tab);
+							scrollToWhenRendered(
+								settingsSectionId(project.id, tab),
+								{
+									focus: true,
+								},
+							);
+							return true;
+						}}
+					/>
+				)}
+				<ProjectSettingsNav
+					activeTab={settingsTab}
+					onTabChange={(tab) => {
+						navigationRevision.current += 1;
 						setSettingsTab(tab);
-						scrollToWhenRendered(
-							settingsSectionId(project.id, tab),
-							{
-								focus: true,
-							},
-						);
-						return true;
 					}}
+					status={navStatus}
+					attention={
+						project.readOnlyMode
+							? { "ai-assistant": "Read-only mode is on" }
+							: undefined
+					}
+					showDanger={canDelete}
+					showQa={ENVIRONMENT_SETTINGS_ENABLED}
+					showPublishing={publishingSuiteEnabled}
+					showTimeTracking={timeTrackingEnabled}
 				/>
-			)}
-			<ProjectSettingsNav
-				activeTab={settingsTab}
-				onTabChange={(tab) => {
-					navigationRevision.current += 1;
-					setSettingsTab(tab);
-				}}
-				status={navStatus}
-				attention={
-					project.readOnlyMode
-						? { "ai-assistant": "Read-only mode is on" }
-						: undefined
-				}
-				showDanger={canDelete}
-				showQa={ENVIRONMENT_SETTINGS_ENABLED}
-				showPublishing={publishingSuiteEnabled}
-				showTimeTracking={timeTrackingEnabled}
-			/>
-
+			</div>
 			<section
 				id={settingsSectionId(project.id, settingsTab)}
 				aria-label={activeSection?.label}
 				tabIndex={-1}
 				data-onboarding-target="project-settings-content"
-				className="min-w-0"
+				className="min-w-0 max-w-4xl pt-1"
 			>
-				<div className="mb-4 flex justify-end">
+				<div className="float-right ml-2">
 					<PageTourButton pageId="settings" />
 				</div>
 				{settingsTab === "general" && (
@@ -596,7 +597,7 @@ export function ProjectSettings({
 								<p className={sectionTitleClass}>
 									Project Knowledge
 								</p>
-								<h3 className="mt-2 text-xl font-semibold text-foreground">
+								<h3 className="mt-2 text-base font-semibold tracking-tight text-foreground">
 									Source material Fabric can search and reuse
 								</h3>
 								<p className="mt-2 max-w-3xl text-sm text-muted-foreground">
@@ -711,7 +712,7 @@ export function ProjectSettings({
 					<div className="space-y-6">
 						<div>
 							<p className={sectionTitleClass}>Development</p>
-							<h3 className="mt-2 text-xl font-semibold text-foreground">
+							<h3 className="mt-2 text-base font-semibold tracking-tight text-foreground">
 								Repositories
 							</h3>
 							<p className="mt-2 max-w-3xl text-sm text-muted-foreground">
@@ -736,7 +737,7 @@ export function ProjectSettings({
 					<div className="space-y-6">
 						<div>
 							<p className={sectionTitleClass}>Connections</p>
-							<h3 className="mt-2 text-xl font-semibold text-foreground">
+							<h3 className="mt-2 text-base font-semibold tracking-tight text-foreground">
 								Accounts &amp; credentials in use
 							</h3>
 							<p className="mt-2 max-w-3xl text-sm text-muted-foreground">
@@ -758,7 +759,7 @@ export function ProjectSettings({
 							<p className={sectionTitleClass}>
 								Project Management
 							</p>
-							<h3 className="mt-2 text-xl font-semibold text-foreground">
+							<h3 className="mt-2 text-base font-semibold tracking-tight text-foreground">
 								PM tool, feature stages &amp; work item types
 							</h3>
 							<p className="mt-2 max-w-3xl text-sm text-muted-foreground">
@@ -788,47 +789,30 @@ export function ProjectSettings({
 				)}
 
 				{settingsTab === "agent-runtime" && (
-					<div className="space-y-6">
-						<div>
-							<p className={sectionTitleClass}>Agent Runtime</p>
-							<h3 className="mt-2 text-xl font-semibold text-foreground">
-								Remote servers, Fabric Desktop &amp; harness
-								defaults
-							</h3>
-							<p className="mt-2 max-w-3xl text-sm text-muted-foreground">
-								Configure where coding tasks execute by default,
-								manage personal or team remote servers, and
-								connect Fabric Desktop on your machine.
-							</p>
-						</div>
+					<div className="max-w-3xl space-y-3">
+						<h3
+							id="machines-execution"
+							className="text-base font-semibold tracking-tight text-foreground"
+						>
+							Machines &amp; execution
+						</h3>
 						<ProjectImplementationDefaultsSettings
+							onRepository={() => {
+								navigationRevision.current += 1;
+								setSettingsTab("development");
+							}}
 							project={project}
 						/>
-						<Card className="rounded-lg border p-6">
-							<div className="space-y-4">
-								<div className="space-y-1">
-									<div className="flex flex-wrap items-center gap-2">
-										<h4 className="text-base font-semibold text-foreground">
-											Personal machine &amp; MCP
-											connection
-										</h4>
-										<span className="rounded-full border border-border bg-muted/40 px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
-											Personal to you
-										</span>
-									</div>
-									<p className="text-sm text-muted-foreground">
-										Launch Fabric Desktop locally, register
-										or delegate to a remote server, or copy
-										the MCP setup for your coding CLI.
-									</p>
-								</div>
-								<LaunchFabricDesktopBar
-									projectId={project.id}
-									projectName={project.name}
-									organizationId={project.organizationId}
-								/>
-							</div>
-						</Card>
+						<details className="space-y-4 border-t py-4">
+							<summary className="cursor-pointer text-sm font-medium">
+								Desktop and MCP connections
+							</summary>
+							<LaunchFabricDesktopBar
+								projectId={project.id}
+								projectName={project.name}
+								organizationId={project.organizationId}
+							/>
+						</details>
 					</div>
 				)}
 
@@ -838,7 +822,7 @@ export function ProjectSettings({
 							<p className={sectionTitleClass}>
 								Access & Collaboration
 							</p>
-							<h3 className="mt-2 text-xl font-semibold text-foreground">
+							<h3 className="mt-2 text-base font-semibold tracking-tight text-foreground">
 								Team access
 							</h3>
 						</div>
@@ -884,7 +868,7 @@ export function ProjectSettings({
 							<p className={sectionTitleClass}>
 								Stakeholder Updates
 							</p>
-							<h3 className="mt-2 text-xl font-semibold text-foreground">
+							<h3 className="mt-2 text-base font-semibold tracking-tight text-foreground">
 								Release notes newsletter
 							</h3>
 						</div>
@@ -904,7 +888,7 @@ export function ProjectSettings({
 					<div className="space-y-4">
 						<div>
 							<p className={sectionTitleClass}>Publishing</p>
-							<h3 className="mt-2 text-xl font-semibold text-foreground">
+							<h3 className="mt-2 text-base font-semibold tracking-tight text-foreground">
 								Topic suggestions
 							</h3>
 						</div>

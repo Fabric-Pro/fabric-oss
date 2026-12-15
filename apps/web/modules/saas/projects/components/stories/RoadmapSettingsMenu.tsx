@@ -246,7 +246,7 @@ export function RoadmapSettingsMenu({
 						<Button
 							variant="ghost"
 							size="sm"
-							className="relative gap-2"
+							className="relative gap-1.5 px-2 text-xs text-muted-foreground"
 							aria-label={viewLabel}
 						>
 							<SettingsIcon aria-hidden className="size-4" />

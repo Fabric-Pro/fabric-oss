@@ -37,6 +37,8 @@ vi.mock("@repo/database", () => ({
 		weavePlan: { create: mockPlanCreate },
 	},
 	hasProjectAccess: mockHasProjectAccess,
+	// Planned-marking is off: the loader hands its input back (Fizzy #2188).
+	markPlannedOverviewFieldsForPrompt: async (fields: unknown) => fields,
 }));
 
 vi.mock("../../lib/run-in-background", () => ({

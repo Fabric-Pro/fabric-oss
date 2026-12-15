@@ -115,6 +115,31 @@ describe("extractStoryMediaKeyFromUrl", () => {
 });
 
 describe("extractStoryMediaKeysFromContent", () => {
+	it("skips empty targets and takes the first closing parenthesis in document order", () => {
+		const content = `[]()![a](/story-media/a(1).png) src='story-media/b' [c](story-media/c) []() data-s3-key="story-media/b"`;
+		expect(extractStoryMediaKeysFromContent(content)).toEqual([
+			"story-media/a(1",
+			"story-media/b",
+			"story-media/c",
+		]);
+	});
+
+	it("skips nested matches but keeps attributes after an unclosed target", () => {
+		const content = `src="[](story-media/hidden)" [](src="story-media/hidden") ]( data-s3-key='story-media/visible'`;
+		expect(extractStoryMediaKeysFromContent(content)).toEqual([
+			"story-media/visible",
+		]);
+	});
+
+	it("scans unclosed markdown targets promptly", () => {
+		const content = `SRC ](${"](".repeat(40_000)}src="story-media/last"`;
+		const start = performance.now();
+		expect(extractStoryMediaKeysFromContent(content)).toEqual([
+			"story-media/last",
+		]);
+		expect(performance.now() - start).toBeLessThan(1_000);
+	});
+
 	it("extracts keys from data-s3-key attributes", () => {
 		const content =
 			'<p>Hello <img src="x" data-s3-key="story-media/p/s/a.png"></p>';
@@ -232,6 +257,51 @@ describe("rewriteStoryMediaSourcesToSignedUrls", () => {
 			"https://signed.example.com/story-media/p/s/b.png?Sig=def",
 		],
 	]);
+
+	it.each([
+		["image tags", "<img ".repeat(42_000)],
+		["image labels", "![".repeat(80_000)],
+		["anchor tags", "<a ".repeat(60_000)],
+		["invalid targets", `${"![](".repeat(40_000)} )`],
+	])("scans unfinished %s promptly", (_, suffix) => {
+		const input = `![ok](story-media/p/s/a.png)>${suffix}`;
+		const start = performance.now();
+		const result = rewriteStoryMediaSourcesToSignedUrls(input, signed);
+		expect(performance.now() - start).toBeLessThan(1_000);
+		expect(result).toEqual({
+			content: `![ok](${signed.get("story-media/p/s/a.png")})>${suffix}`,
+			unresolvedKeys: [],
+		});
+	});
+
+	it("preserves nested labels, malformed targets and unresolved pass order", () => {
+		const invalid = "![bad]xstory-media/p/s/a.png) ![bad](one two ";
+		expect(
+			rewriteStoryMediaSourcesToSignedUrls(
+				`${invalid}![valid](story-media/p/s/b.png)`,
+				signed,
+			).content,
+		).toBe(`${invalid}![valid](${signed.get("story-media/p/s/b.png")})`);
+		const input = [
+			'<A href="story-media/file">file</A>',
+			'![outer ![inner](story-media/p/s/a.png "a ) title")',
+			"![broken](a![good](story-media/p/s/b.png)",
+			"![empty]() ![missing](story-media/md)",
+			'<IMG src="story-media/html"> <img src="story-media/html">',
+			'![no](missing title) <img src="story-media/incomplete"',
+		].join("\n");
+		expect(rewriteStoryMediaSourcesToSignedUrls(input, signed)).toEqual({
+			content: input.replace(
+				"story-media/p/s/a.png",
+				signed.get("story-media/p/s/a.png") ?? "",
+			),
+			unresolvedKeys: [
+				"story-media/html",
+				"story-media/md",
+				"story-media/file",
+			],
+		});
+	});
 
 	it("rewrites <img src> in HTML", () => {
 		const input =
@@ -825,6 +895,13 @@ describe("convertEmbeddedHtmlTablesToMarkdown", () => {
 // -----------------------------------------------------------------------------
 
 describe("extractFizzyImages / restoreFizzyImages", () => {
+	it("skips inline code and quoted URLs but keeps a later titled image", () => {
+		const { images } = extractFizzyImages(
+			'`<img src="x">` `![y](y)` ![z]("url") ![ok](url "title")',
+		);
+		expect(images).toEqual([{ src: "url", alt: "ok", s3Key: null }]);
+	});
+
 	it("extracts HTML <img> tags into the image list and tokens into the text", () => {
 		const input =
 			'<p>before</p>\n\n<img src="a.png" alt="A">\n\n<p>after</p>';
@@ -876,6 +953,19 @@ describe("extractFizzyImages / restoreFizzyImages", () => {
 // -----------------------------------------------------------------------------
 
 describe("looksFabricAuthored", () => {
+	it("recognizes partial image sources including nested bare keys", () => {
+		expect(looksFabricAuthored('before <IMG src="xstory-media/')).toBe(
+			true,
+		);
+		expect(looksFabricAuthored("![](![](story-media/")).toBe(true);
+		expect(looksFabricAuthored("![](![](  story-media/")).toBe(true);
+		expect(
+			looksFabricAuthored("![x](https://example.com/story-media/"),
+		).toBe(true);
+		expect(looksFabricAuthored("![x]xstory-media/")).toBe(false);
+		expect(looksFabricAuthored("![x](/story-media/")).toBe(false);
+	});
+
 	it("returns true for Tiptap class marker", () => {
 		expect(
 			looksFabricAuthored(
@@ -1117,6 +1207,12 @@ describe("Base64 inline data URLs", () => {
 		expect(out).not.toContain("https://x.example/cell.png");
 		// Surrounding HTML preserved
 		expect(out).toContain("<p>before</p>");
+	});
+
+	it("does not fetch a source from an unfinished in-cell image", async () => {
+		const html = '<td><img src="https://example.com/cell.png"';
+		expect(await rewriteInCellImagesToBase64DataUrls(html)).toBe(html);
+		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
 	it("rewriteInCellImagesToBase64DataUrls leaves HTML untouched when there are no img tags", async () => {
@@ -2294,6 +2390,21 @@ describe("uploadJiraImagesAndRewriteDescription — multi-site target", () => {
 // -----------------------------------------------------------------------------
 
 describe("stripImagesForJira", () => {
+	it("leaves incomplete markup alone across story image readers", async () => {
+		const input = "<img ".repeat(40_000) + "![](".repeat(30_000);
+		const start = performance.now();
+		expect(looksFabricAuthored(input)).toBe(false);
+		expect(extractFizzyImages(input)).toEqual({
+			withTokens: input,
+			images: [],
+		});
+		expect(stripImagesForJira(input)).toEqual({ text: input, srcs: [] });
+		expect(await inlineJiraMarkdownImagesAsBase64DataUrls(input)).toBe(
+			input,
+		);
+		expect(performance.now() - start).toBeLessThan(1_000);
+	});
+
 	it("strips <img> tags and returns the src", () => {
 		const { text, srcs } = stripImagesForJira(
 			'Before\n\n<img data-s3-key="story-media/p/s/x.png" src="https://signed.example.com/x.png?Sig=1" alt="shot">\n\nAfter',
@@ -2326,4 +2437,12 @@ describe("stripImagesForJira", () => {
 		expect(text).toBe("just words, no pictures");
 		expect(srcs).toEqual([]);
 	});
+});
+
+it("htmlTableToMarkdownTable decodes only one layer of HTML entities", () => {
+	expect(
+		htmlTableToMarkdownTable(
+			"<table><tr><td>&amp;quot; &amp;lt; &amp;#39; &amp;nbsp;</td></tr></table>",
+		),
+	).toContain("&quot; &lt; &#39; &nbsp;");
 });

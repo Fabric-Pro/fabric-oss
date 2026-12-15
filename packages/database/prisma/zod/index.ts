@@ -1090,6 +1090,12 @@ export const AuditLogSealScalarFieldEnumSchema = z.enum(['id', 'sequence', 'peri
 
 export type AuditLogSealScalarFieldEnum = z.infer<typeof AuditLogSealScalarFieldEnumSchema>;
 
+// File: AuditLogExportScalarFieldEnum.schema.ts
+
+export const AuditLogExportScalarFieldEnumSchema = z.enum(['id', 'sealSequence', 'exportedAt', 'rowCount', 'contentHash'])
+
+export type AuditLogExportScalarFieldEnum = z.infer<typeof AuditLogExportScalarFieldEnumSchema>;
+
 // File: PmSyncLogScalarFieldEnum.schema.ts
 
 export const PmSyncLogScalarFieldEnumSchema = z.enum(['id', 'createdAt', 'direction', 'entityType', 'entityId', 'title', 'pmTool', 'status', 'errorPayload', 'batchId', 'actorUserId', 'correlationId', 'durationMs', 'externalId', 'externalUrl', 'organizationId', 'userId', 'projectId'])
@@ -1104,7 +1110,7 @@ export type RequestSpanScalarFieldEnum = z.infer<typeof RequestSpanScalarFieldEn
 
 // File: ProjectUserPreferenceScalarFieldEnum.schema.ts
 
-export const ProjectUserPreferenceScalarFieldEnumSchema = z.enum(['id', 'projectId', 'userId', 'organizationId', 'kanbanLocalRepoPath', 'inviteWidgetDismissedAt', 'inviteWidgetDismissedInviteExpiry', 'roadmapView', 'roadmapStoryOrder', 'decisionsView', 'favoritedAt', 'lastVisitedAt', 'projectTabPrefs', 'capabilityWarningSuppressions', 'readinessSeenAt', 'readinessSeenLevel', 'readinessAutoExpandedAt', 'instructionsSeenSnapshotId', 'instructionsSeenVersion', 'instructionsSeenAt', 'createdAt', 'updatedAt'])
+export const ProjectUserPreferenceScalarFieldEnumSchema = z.enum(['id', 'projectId', 'userId', 'organizationId', 'kanbanLocalRepoPath', 'preferredRemoteServerId', 'inviteWidgetDismissedAt', 'inviteWidgetDismissedInviteExpiry', 'roadmapView', 'roadmapStoryOrder', 'decisionsView', 'favoritedAt', 'lastVisitedAt', 'projectTabPrefs', 'capabilityWarningSuppressions', 'readinessSeenAt', 'readinessSeenLevel', 'readinessAutoExpandedAt', 'instructionsSeenSnapshotId', 'instructionsSeenVersion', 'instructionsSeenAt', 'createdAt', 'updatedAt'])
 
 export type ProjectUserPreferenceScalarFieldEnum = z.infer<typeof ProjectUserPreferenceScalarFieldEnumSchema>;
 
@@ -9116,6 +9122,19 @@ export const AuditLogSealSchema = z.object({
 export type AuditLogSealType = z.infer<typeof AuditLogSealSchema>;
 
 
+// File: AuditLogExport.schema.ts
+
+export const AuditLogExportSchema = z.object({
+  id: z.string(),
+  sealSequence: z.number().int(),
+  exportedAt: z.date(),
+  rowCount: z.number().int(),
+  contentHash: z.string(),
+});
+
+export type AuditLogExportType = z.infer<typeof AuditLogExportSchema>;
+
+
 // File: PmSyncLog.schema.ts
 
 export const PmSyncLogSchema = z.object({
@@ -9170,6 +9189,7 @@ export const ProjectUserPreferenceSchema = z.object({
   userId: z.string(),
   organizationId: z.string().nullish(),
   kanbanLocalRepoPath: z.string().nullish(),
+  preferredRemoteServerId: z.string().nullish(),
   inviteWidgetDismissedAt: z.date().nullish(),
   inviteWidgetDismissedInviteExpiry: z.date().nullish(),
   roadmapView: z.unknown().refine((val) => { const getDepth = (obj: unknown, depth: number = 0): number => { if (depth > 10) return depth; if (obj === null || typeof obj !== 'object') return depth; const values = Object.values(obj as Record<string, unknown>); if (values.length === 0) return depth; return Math.max(...values.map(v => getDepth(v, depth + 1))); }; return getDepth(val) <= 10; }, "JSON nesting depth exceeds maximum of 10").nullish(),

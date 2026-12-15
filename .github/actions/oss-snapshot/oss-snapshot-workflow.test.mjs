@@ -189,6 +189,30 @@ test("SBOM scans use the authenticated registry without duplicating local images
 	);
 });
 
+test("the build scans the pushed digest with Trivy before SBOM and attestation", () => {
+	assert.match(
+		workflow,
+		/- name: Scan image \(Trivy gate\)\n\s+uses: \.\/\.github\/actions\/scan-image\n\s+with:\n\s+image: \$\{\{ env\.IMAGE_NAME \}\}@\$\{\{ steps\.build\.outputs\.digest \}\}/,
+	);
+	assert.equal(
+		[...workflow.matchAll(/uses: \.\/\.github\/actions\/scan-image/g)]
+			.length,
+		1,
+	);
+	const scan = workflow.indexOf("- name: Scan image (Trivy gate)");
+	const prune = workflow.indexOf("docker buildx prune --all --force");
+	assert.ok(prune > -1 && prune < scan, "scan must follow the build prune");
+	assert.ok(
+		scan <
+			workflow.indexOf("- name: Generate SPDX SBOM from pushed digest"),
+		"scan must precede SBOM generation",
+	);
+	assert.ok(
+		scan < workflow.indexOf("- name: Attest build provenance"),
+		"scan must precede attestation",
+	);
+});
+
 test("matrix evidence is temporary while complete evidence is retained", () => {
 	assert.match(workflow, /name: oss-snapshot-part-[\s\S]+?retention-days: 1/);
 	assert.match(

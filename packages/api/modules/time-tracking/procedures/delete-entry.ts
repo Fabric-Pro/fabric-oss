@@ -43,6 +43,7 @@ export const deleteTimeEntryProcedure = tenantProtectedProcedure
 			existing.projectId,
 			context.user.id,
 			Permissions.TIME_LOG,
+			{ user: context.user, session: context.session },
 		);
 
 		const deleted = await deleteTimeEntry({

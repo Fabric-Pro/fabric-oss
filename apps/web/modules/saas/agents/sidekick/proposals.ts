@@ -27,10 +27,10 @@ export function parseSidekickDraftProposal(
 				.replace(/<\/(?:h[1-6]|p|div|ul|ol|li|pre|blockquote)>/gi, "\n")
 				.replace(/<br\s*\/?>/gi, "\n")
 				.replace(/<[^>]+>/g, "")
-				.replace(/&amp;/g, "&")
 				.replace(/&lt;/g, "<")
 				.replace(/&gt;/g, ">")
 				.replace(/&quot;/g, '"')
+				.replace(/&amp;/g, "&")
 				.replace(/\n{3,}/g, "\n\n")
 				.trim(),
 		};

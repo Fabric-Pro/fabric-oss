@@ -4,10 +4,20 @@
  * The global next-intl mock echoes keys, so a translated label renders as
  * its key.
  */
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 const items = [
+	{
+		id: "coding-run-new",
+		type: "coding_run",
+		status: "needs_review",
+		title: "Prepare branch pickup",
+		description: "Review plan",
+		project: { id: "p", name: "Warehouse" },
+		target: { storyId: "s", loopRunId: "run" },
+		createdAt: "2026-10-01T11:00:00.000Z",
+	},
 	{
 		id: "agent-task-1",
 		type: "agent_task",
@@ -81,4 +91,24 @@ describe("AgentInboxView", () => {
 
 		expect(screen.getByText("Deployment run: example")).toBeInTheDocument();
 	});
+});
+
+it("filters across projects and opens the specific run in the current workspace", () => {
+	render(<AgentInboxView initialStatus="attention" />);
+	expect(screen.getByRole("button", { name: /Needs you/ })).toHaveAttribute(
+		"aria-pressed",
+		"true",
+	);
+	const filter = screen.getByRole("searchbox", { name: "Filter inbox" });
+	fireEvent.change(filter, { target: { value: "warehouse" } });
+	expect(
+		screen.getByRole("link", { name: /Prepare branch pickup/ }),
+	).toHaveAttribute(
+		"href",
+		"/app/example-org/projects/p?loopStory=s&loopRun=run",
+	);
+	expect(screen.queryByText("Release Notes")).toBeNull();
+	fireEvent.change(filter, { target: { value: "missing" } });
+	fireEvent.click(screen.getByText("Clear filter"));
+	expect(screen.getByText("Release Notes")).toBeVisible();
 });

@@ -1,0 +1,27 @@
+# Dependency advisory exceptions for this package's uv.lock.
+#
+# osv-scanner applies a config only to lockfiles in the config's own directory,
+# so a scan that passes no --config (the OpenSSF Scorecard Vulnerabilities
+# check) reads this file for uv.lock and not the repository-root one. The
+# security workflow passes --config=osv-scanner.toml (the root file) for every
+# lockfile, so each entry here is repeated there. Keep the two in step, and
+# keep the reasoning in SECURITY.md § Documented dismissals.
+#
+# orjson has no fixed release: all three advisories affect the locked 3.11.9
+# and 3.13.0, the latest release when reviewed. It is installed only as a required dependency of
+# langsmith, which langchain-core requires.
+
+[[IgnoredVulns]]
+id = "PYSEC-2026-4403"
+ignoreUntil = 2027-03-15
+reason = "orjson 3.11.9 via langsmith 0.10.9 (required by langchain-core); the advisory also affects 3.13.0, the latest release when reviewed. The key substitution needs attacker-chosen keys passed to orjson.loads. The reviewed langsmith call sites that reach orjson are in tracing and its exporters, the model-client wrappers, the testing helpers and dataset creation. This package uses none of them: it resolves model configuration and builds chat-model clients, never imports orjson or langsmith, runs no chain or agent, does not enable tracing, and no other code in this repository imports it (reviewed 2026-12-15). See SECURITY.md § Documented dismissals."
+
+[[IgnoredVulns]]
+id = "PYSEC-2026-4405"
+ignoreUntil = 2027-03-15
+reason = "orjson 3.11.9 via langsmith 0.10.9 (required by langchain-core); the advisory also affects 3.13.0, the latest release when reviewed. The use-after-free needs a released memoryview passed to orjson.loads. The reviewed langsmith call sites that reach orjson are in tracing and its exporters, the model-client wrappers, the testing helpers and dataset creation. This package uses none of them: it resolves model configuration and builds chat-model clients, never imports orjson or langsmith, runs no chain or agent, does not enable tracing, and no other code in this repository imports it (reviewed 2026-12-15). See SECURITY.md § Documented dismissals."
+
+[[IgnoredVulns]]
+id = "PYSEC-2026-4406"
+ignoreUntil = 2027-03-15
+reason = "orjson 3.11.9 via langsmith 0.10.9 (required by langchain-core); the advisory also affects 3.13.0, the latest release when reviewed. The overflow needs orjson.dumps to serialize nested arrays. The reviewed langsmith call sites that reach orjson are in tracing and its exporters, the model-client wrappers, the testing helpers and dataset creation. This package uses none of them: it resolves model configuration and builds chat-model clients, never imports orjson or langsmith, runs no chain or agent, does not enable tracing, and no other code in this repository imports it (reviewed 2026-12-15). See SECURITY.md § Documented dismissals."

@@ -13,6 +13,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@ui/components/tabs";
 import { cn } from "@ui/lib";
 import { InfoIcon } from "lucide-react";
+import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
@@ -258,6 +259,7 @@ export function MeetingDetailSheet({
 		meetingDate: Date | string | null;
 	}) => void;
 }) {
+	const pathname = usePathname();
 	// Poll bookkeeping + trigger dedup are per opened meeting: the sheet stays
 	// mounted across open/close (only transcriptId changes), so everything
 	// resets when a meeting is (re)opened — including after a failed trigger,
@@ -754,6 +756,16 @@ export function MeetingDetailSheet({
 								</TabsTrigger>
 							</TabsList>
 							<TabsContent value="decisions">
+								{data.transcriptRef &&
+									Array.isArray(data.decisions) &&
+									data.decisions.length > 0 && (
+										<Link
+											className="mb-3 inline-flex text-sm font-medium text-primary hover:underline"
+											href={`${pathname}?${new URLSearchParams({ tab: "decisions", decisionMeeting: data.transcriptRef })}`}
+										>
+											Review suggestions in Decisions
+										</Link>
+									)}
 								<InsightList
 									raw={data.decisions}
 									pending={insightsPending}

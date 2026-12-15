@@ -41,6 +41,7 @@
  */
 
 import type { TeamsHostedContentRef } from "../shared/attachment-types";
+import { graphSegment } from "./graph-segment";
 import { DownloadFailedError } from "./hosted-content.errors";
 import { microsoftFetch } from "./request";
 
@@ -73,11 +74,24 @@ const GRAPH_HOST_PREFIX = "https://graph.microsoft.com/";
  */
 function decodeHtmlEntities(value: string): string {
 	return value
-		.replace(/&amp;/g, "&")
 		.replace(/&lt;/g, "<")
 		.replace(/&gt;/g, ">")
 		.replace(/&quot;/g, '"')
-		.replace(/&#39;/g, "'");
+		.replace(/&#39;/g, "'")
+		.replace(/&amp;/g, "&");
+}
+
+// Hosted references retain the segment from an HTML URL, including any
+// percent escapes. Decode once before rebuilding it, unlike a JSON Graph ID.
+export function hostedContentSegment(id: string): string {
+	let raw: string;
+	try {
+		raw = decodeURIComponent(id);
+	} catch {
+		// Treat malformed escapes in legacy references as literal text.
+		raw = id;
+	}
+	return graphSegment(raw);
 }
 
 /**
@@ -490,7 +504,7 @@ export async function downloadTeamsHostedContent(
 	const primaryUrl =
 		ref.srcUrl !== undefined
 			? ref.srcUrl
-			: `${messageUrl}/hostedContents/${ref.id}/$value`;
+			: `${messageUrl}/hostedContents/${hostedContentSegment(ref.id)}/$value`;
 
 	// HTTPS-only boundary.
 	if (!primaryUrl.startsWith("https://")) {

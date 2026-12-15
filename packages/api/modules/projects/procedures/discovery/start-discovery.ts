@@ -20,7 +20,12 @@
  */
 
 import { ORPCError } from "@orpc/client";
-import { db, getContextById, getMcpConfigById } from "@repo/database";
+import {
+	db,
+	getContextById,
+	getMcpConfigById,
+	markPlannedOverviewFieldsForPrompt,
+} from "@repo/database";
 import { logger } from "@repo/logs";
 import { getTemporalClient } from "@repo/temporal";
 import { getUnsafeUrlReason } from "@repo/utils/url-security";
@@ -138,6 +143,13 @@ export const startDiscoveryProcedure = tenantProtectedProcedure
 		// Project is the source of truth for tenant scope (never the session
 		// org, which would mis-scope a personal project run).
 		const workflowOrgId = story.project.organizationId ?? undefined;
+		// The drafting prompt marks accepted To Be tech as planned
+		// (Fizzy #2188). Marked here, at the load, so the workflow input keeps
+		// its `string[]` shape; scoped by the organization that owns the project.
+		const { techStack } = await markPlannedOverviewFieldsForPrompt(
+			{ techStack: story.project.techStack },
+			{ projectId, organizationId: story.project.organizationId },
+		);
 
 		if (
 			!sources.repo &&
@@ -285,7 +297,7 @@ export const startDiscoveryProcedure = tenantProtectedProcedure
 						project: {
 							name: story.project.name,
 							description: story.project.description,
-							techStack: story.project.techStack,
+							techStack,
 						},
 					},
 				],
