@@ -596,6 +596,28 @@ jobs:
           key: ${{ runner.os }}-turbo-vitest-${{ github.sha }}
           restore-keys: |
             ${{ runner.os }}-turbo-vitest-
+        if: github.event_name == 'pull_request'
+
+      # Dispatch shares these shards, but can publish into the staging scope.
+      # Split its save from restore so a failed trim can veto publication.
+      # Unlike the pull-request snapshot described above, a dispatch entry is
+      # trimmed to the first-finishing shard's own tasks. It is only saved
+      # when the push warmer has not already saved this commit's key.
+      - name: Restore Turbo cache for dispatch
+        if: github.event_name == 'workflow_dispatch'
+        id: turbo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo
+          key: ${{ runner.os }}-turbo-vitest-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-turbo-vitest-
+
+      - name: Record restored Turbo summaries
+        if: github.event_name == 'workflow_dispatch'
+        id: turbo-snapshot
+        continue-on-error: true
+        run: node .github/scripts/trim-turbo-cache.mjs snapshot .turbo "$RUNNER_TEMP/turbo-runs.json"
 
       - name: Install dependencies
         uses: ./.github/actions/pnpm-install
@@ -625,6 +647,8 @@ jobs:
       # committed. Also repo-wide, so also on one shard only.
       - name: Committed Prisma zod barrel matches the generate pipeline
         id: prisma_zod_check
+        env:
+          TURBO_RUN_SUMMARY: ${{ github.event_name == 'workflow_dispatch' }}
         if: matrix.checks == 'true'
         run: |
           pnpm turbo run generate --filter=@repo/database
@@ -664,6 +688,7 @@ jobs:
       # hash), so a Prisma change cannot replay a stale web result.
       - name: Run unit tests
         env:
+          TURBO_RUN_SUMMARY: ${{ github.event_name == 'workflow_dispatch' }}
           SHARD_PACKAGES: ${{ matrix.packages }}
           SHARD_PASSTHROUGH: ${{ matrix.passthrough }}
           # One Turbo task at a time: on a 4-core runner that is what gives
@@ -687,6 +712,27 @@ jobs:
           else
             pnpm turbo run test --concurrency="$TURBO_CONCURRENCY" "${filters[@]}"
           fi
+
+      - name: Trim Turbo cache for dispatch
+        id: turbo-trim
+        if: steps.turbo-snapshot.outcome == 'success'
+        continue-on-error: true
+        env:
+          CHECKS: ${{ matrix.checks }}
+          SHARD_PASSTHROUGH: ${{ matrix.passthrough }}
+        run: |
+          # One test run, plus the primary barrel check and/or separate generate.
+          expected=1
+          if [[ "$CHECKS" == true ]]; then ((expected+=1)); fi
+          if [[ -n "$SHARD_PASSTHROUGH" ]]; then ((expected+=1)); fi
+          node .github/scripts/trim-turbo-cache.mjs trim .turbo "$RUNNER_TEMP/turbo-runs.json" "$expected"
+
+      - name: Save Turbo cache for dispatch
+        if: github.event_name == 'workflow_dispatch' && steps.turbo-cache.outputs.cache-hit != 'true' && steps.turbo-trim.outcome == 'success'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo
+          key: ${{ runner.os }}-turbo-vitest-${{ github.sha }}
 
   # The browser relay's security regressions (`packages/temporal/__tests__/
   # browser-automation-redirect-credentials.e2e.test.ts`) only mean anything
@@ -938,12 +984,18 @@ jobs:
           check-latest: true
 
       - name: Restore Turbo cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: turbo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .turbo
           key: ${{ runner.os }}-turbo-vitest-${{ github.sha }}
           restore-keys: |
             ${{ runner.os }}-turbo-vitest-
+
+      - name: Record restored Turbo summaries
+        id: turbo-snapshot
+        continue-on-error: true
+        run: node .github/scripts/trim-turbo-cache.mjs snapshot .turbo "$RUNNER_TEMP/turbo-runs.json"
 
       - name: Install dependencies
         uses: ./.github/actions/pnpm-install
@@ -953,7 +1005,7 @@ jobs:
       # compiled client for the independent DB jobs.
       - name: Committed Prisma zod barrel matches the generate pipeline
         run: |
-          pnpm turbo run generate --filter=@repo/database
+          pnpm turbo run generate --filter=@repo/database --summarize
           if ! git diff --exit-code --stat -- packages/database/prisma/zod; then
             echo "::error::packages/database/prisma/zod is not the output of 'pnpm --filter @repo/database generate'. Run it and commit the result; never commit raw 'prisma generate' output."
             exit 1
@@ -965,14 +1017,27 @@ jobs:
           path: packages/database/prisma/generated
           key: prisma-client-${{ runner.os }}-${{ hashFiles('packages/database/prisma.config.ts', 'packages/database/prisma/schema.prisma', 'packages/database/prisma/zod-generator.config.json', 'packages/database/prisma/tsconfig.generated.json', 'packages/database/scripts/generate-client.mts', 'packages/database/scripts/fix-zod-imports.ts', 'packages/database/tsconfig.json', 'packages/database/package.json', 'tooling/typescript/base.json', 'tooling/typescript/package.json', 'package.json', 'pnpm-workspace.yaml', 'pnpm-lock.yaml') }}
 
-  # Publishes the apt archives browser-security restores (see there), once
+      - name: Trim Turbo cache
+        id: turbo-trim
+        if: steps.turbo-snapshot.outcome == 'success'
+        continue-on-error: true
+        run: node .github/scripts/trim-turbo-cache.mjs trim .turbo "$RUNNER_TEMP/turbo-runs.json" 1
+
+      - name: Save Turbo cache
+        if: steps.turbo-cache.outputs.cache-hit != 'true' && steps.turbo-trim.outcome == 'success'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo
+          key: ${{ runner.os }}-turbo-vitest-${{ github.sha }}
+
+  # Publishes Chromium and the apt archives browser-security restores,
   # per Playwright version and runner image. Same runner label as that job,
   # so the archives match its architecture and Ubuntu release. It is its own
   # job, rather than steps in warm-caches, because browser-security is pinned
   # to an older image than ubuntu-latest while warm-caches must share
   # ubuntu-latest with the DB jobs. It reads the Playwright version from the
   # lockfile instead of installing dependencies, so a run that finds the
-  # archives already published stops after the lookup. A slow mirror delays
+  # browser and archives already published stops after the lookup. A slow mirror delays
   # only this push run, which nobody waits on.
   warm-chromium-packages:
     needs: [promotion_policy]
@@ -1009,6 +1074,7 @@ jobs:
             exit 1
           fi
           echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "os=${ImageOS:-unknown}" >> "$GITHUB_OUTPUT"
           echo "image=${ImageOS:-unknown}-${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
 
       - name: Check published Chromium system packages
@@ -1020,11 +1086,32 @@ jobs:
           key: ${{ runner.os }}-${{ runner.arch }}-playwright-apt-${{ steps.playwright.outputs.version }}-${{ steps.playwright.outputs.image }}
           lookup-only: true
 
+      - name: Restore Chromium
+        id: playwright-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-${{ steps.playwright.outputs.os }}-playwright-chromium-${{ steps.playwright.outputs.version }}
+          lookup-only: true
+
       - name: Setup Node.js
-        if: startsWith(steps.playwright.outputs.image, 'ubuntu24-') && steps.playwright-apt.outputs.cache-hit != 'true'
+        if: steps.playwright-cache.outputs.cache-hit != 'true' || (startsWith(steps.playwright.outputs.image, 'ubuntu24-') && steps.playwright-apt.outputs.cache-hit != 'true')
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '24'
+
+      - name: Install Chromium
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        env:
+          PLAYWRIGHT_VERSION: ${{ steps.playwright.outputs.version }}
+        run: npx --yes "playwright@${PLAYWRIGHT_VERSION}" install chromium
+
+      - name: Save Chromium
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-${{ steps.playwright.outputs.os }}-playwright-chromium-${{ steps.playwright.outputs.version }}
 
       - name: Download Chromium system packages
         id: playwright-apt-download

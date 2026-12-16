@@ -480,7 +480,13 @@ export interface PrototypeGenerationCall {
 }
 
 const PROTOTYPE_SPEC_ABORT_MS = 180_000;
-const PROTOTYPE_HTML_ABORT_MS = 540_000;
+export const PROTOTYPE_HTML_ABORT_MS = 540_000;
+/**
+ * The edits of a small change run to a few hundred tokens. The cap keeps the
+ * edit call plus a full-page fallback inside the activity's ten minutes.
+ */
+export const PROTOTYPE_PATCH_ABORT_MS = 60_000;
+const PROTOTYPE_PATCH_CEILING_TOKENS = 8_000;
 /**
  * A rich prototype page runs to 20-30k tokens. Requesting more than the
  * maximal-mode default reserves more against provider output quotas
@@ -583,14 +589,31 @@ export async function generatePrototypeSpec(
 	});
 }
 
-export async function generatePrototypeHtml(
+/** The edits that make the next version of a page, instead of the whole page. */
+export async function generatePrototypePatch(
 	input: PrototypeGenerationCall,
+): Promise<PrototypeGenerationOutput> {
+	return await prototypeCompletion("prototype.patch", {
+		...input,
+		heartbeatPhase: "prototype.patch",
+		featureKey: "prototype",
+		abortAfterMs: PROTOTYPE_PATCH_ABORT_MS,
+		ceilingTokens: PROTOTYPE_PATCH_CEILING_TOKENS,
+		providerOptionsFor: buildPrototypePageProviderOptions,
+	});
+}
+
+export async function generatePrototypeHtml(
+	input: PrototypeGenerationCall & {
+		/** Less than the default when an earlier call already spent part of the activity's time. */
+		abortAfterMs?: number;
+	},
 ): Promise<PrototypeGenerationOutput> {
 	return await prototypeCompletion("prototype.html", {
 		...input,
 		heartbeatPhase: "prototype.html",
 		featureKey: "prototype",
-		abortAfterMs: PROTOTYPE_HTML_ABORT_MS,
+		abortAfterMs: input.abortAfterMs ?? PROTOTYPE_HTML_ABORT_MS,
 		ceilingTokens: PROTOTYPE_HTML_CEILING_TOKENS,
 		providerOptionsFor: buildPrototypePageProviderOptions,
 	});

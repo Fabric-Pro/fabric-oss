@@ -1,11 +1,17 @@
 import { getBoundPromptForAgent } from "@repo/database";
 import { logger } from "@repo/logs";
 import { renderTemplate, type TemplateFormat } from "@repo/utils";
+import { ApplicationFailure } from "@temporalio/activity";
 import {
 	PROTOTYPE_FALLBACK_BODY,
 	PROTOTYPE_PROMPT_AGENT_KEY,
 } from "@repo/utils/prototype-prompt";
 import {
+	applyPagePatches,
+	parsePatchReply,
+} from "../../lib/prototype/page-patches";
+import {
+	PROTOTYPE_PATCH_SYSTEM_PROMPT,
 	PROTOTYPE_REQUIRED_RULES,
 	PROTOTYPE_SPEC_SYSTEM_PROMPT,
 	prototypeModeFor,
@@ -18,7 +24,11 @@ import {
 } from "../../lib/prototype/validate-prototype";
 import {
 	generatePrototypeHtml,
+	generatePrototypePatch,
 	generatePrototypeSpec,
+	PROTOTYPE_GENERATION_EMPTY_TYPE,
+	PROTOTYPE_GENERATION_FAILED_TYPE,
+	PROTOTYPE_HTML_ABORT_MS,
 } from "../shared/frame-generation";
 import { untrustedBlock } from "../shared/untrusted";
 import { MAX_PAGE_TO_SEND_CHARS, pageToEdit } from "./base-page";
@@ -123,12 +133,106 @@ function repairInstructions(
 	return `\n\nThe previous page failed these checks. Fix every one:\n${problems}${previous}`;
 }
 
+interface PatchAttempt {
+	access: { userId: string; organizationId: string; projectId: string };
+	runId: string;
+	context: string;
+	current: string;
+}
+
+/**
+ * The next version of the page as edits to the current one (Fizzy #2611).
+ * Null whenever the edits cannot make it: the model asked to rewrite, the
+ * reply was cut off or had no usable edits, an edit's text was missing or
+ * repeated, or the call failed. The caller then writes the whole page, as
+ * before. A usage limit or a cancelled run still ends the run.
+ */
+async function pageFromPatches(input: PatchAttempt): Promise<string | null> {
+	let reply: Awaited<ReturnType<typeof generatePrototypePatch>>;
+	try {
+		reply = await generatePrototypePatch({
+			userId: input.access.userId,
+			organizationId: input.access.organizationId,
+			projectId: input.access.projectId,
+			systemPrompt: PROTOTYPE_PATCH_SYSTEM_PROMPT,
+			userPrompt: [
+				"Make the next version of this prototype by editing the current page.",
+				input.context,
+				untrustedBlock("current-page", input.current),
+			].join("\n\n"),
+		});
+	} catch (error) {
+		if (
+			error instanceof ApplicationFailure &&
+			(error.type === PROTOTYPE_GENERATION_FAILED_TYPE ||
+				error.type === PROTOTYPE_GENERATION_EMPTY_TYPE)
+		) {
+			logger.warn(
+				"[prototype] edit call failed; writing the whole page",
+				{
+					runId: input.runId,
+					type: error.type,
+				},
+			);
+			return null;
+		}
+		throw error;
+	}
+	const parsed = reply.truncated
+		? ({ kind: "unusable", reason: "the reply was cut off" } as const)
+		: parsePatchReply(reply.text);
+	if (parsed.kind === "document") {
+		logger.info("[prototype] new version returned as a whole page", {
+			runId: input.runId,
+		});
+		return parsed.html;
+	}
+	if (parsed.kind === "patches") {
+		const applied = applyPagePatches(input.current, parsed.patches);
+		if (applied.ok) {
+			logger.info("[prototype] new version made from edits", {
+				runId: input.runId,
+				edits: parsed.patches.length,
+			});
+			return applied.html;
+		}
+		logger.warn("[prototype] edits did not apply; writing the whole page", {
+			runId: input.runId,
+			reason: applied.reason,
+		});
+		return null;
+	}
+	logger.info("[prototype] no edits to apply; writing the whole page", {
+		runId: input.runId,
+		reason:
+			parsed.kind === "rewrite"
+				? "the model asked to rewrite"
+				: parsed.reason,
+	});
+	return null;
+}
+
+function checked(
+	html: string,
+	style: ResolvedPrototypeStyle,
+	truncated: boolean,
+): GeneratePrototypeResult {
+	const page = stripHabitualMeta(html);
+	const { problems } = validatePrototypeHtml(page, prototypeModeFor(style));
+	return {
+		html: page,
+		problems: truncated
+			? [PROTOTYPE_TRUNCATED_PROBLEM, ...problems]
+			: problems,
+	};
+}
+
 /**
  * Generates the page and runs the checks on it (Fizzy #2611). Returns null
  * when the run is no longer RUNNING. The workflow decides whether the problems
  * buy a repair; a page with problems is never saved. A new version that edits
- * the current page gets that page to change; its repair gets the attempt to fix
- * instead.
+ * the current page is first tried as edits to it, and written whole only when
+ * the edits cannot make it; its repair gets the attempt to fix instead.
  */
 export async function generatePrototype(
 	input: GeneratePrototypeInput,
@@ -137,13 +241,27 @@ export async function generatePrototype(
 	if (access.status !== "RUNNING") {
 		return null;
 	}
+	const current = await pageToEdit(access);
+	let spentOnEdits = 0;
+	if (current && !input.repair) {
+		const startedAt = Date.now();
+		const patched = await pageFromPatches({
+			access,
+			runId: input.runId,
+			context: input.context,
+			current,
+		});
+		if (patched !== null) {
+			return checked(patched, input.style, false);
+		}
+		spentOnEdits = Date.now() - startedAt;
+	}
 	const { systemPrompt, promptVersionId } = await prototypeSystemPrompt({
 		userId: access.userId,
 		organizationId: access.organizationId,
 		projectId: access.projectId,
 		style: input.style,
 	});
-	const current = await pageToEdit(access);
 	const userPrompt = [
 		current
 			? "Make the next version of this prototype."
@@ -166,16 +284,9 @@ export async function generatePrototype(
 			? `${userPrompt}${repairInstructions(input.repair)}`
 			: userPrompt,
 		promptVersionId,
+		...(spentOnEdits > 0
+			? { abortAfterMs: PROTOTYPE_HTML_ABORT_MS - spentOnEdits }
+			: {}),
 	});
-	const html = stripHabitualMeta(page.text);
-	const { problems } = validatePrototypeHtml(
-		html,
-		prototypeModeFor(input.style),
-	);
-	return {
-		html,
-		problems: page.truncated
-			? [PROTOTYPE_TRUNCATED_PROBLEM, ...problems]
-			: problems,
-	};
+	return checked(page.text, input.style, page.truncated);
 }

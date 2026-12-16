@@ -1,5 +1,12 @@
 # fabric-app
 
+## 1.19.2
+
+### Patch Changes
+
+- 8cdf764: A new prototype version from comments now edits only what the comments ask, so a small change takes seconds instead of rewriting the whole page.
+- 8cdf764: Fabric updates Vite to 7.3.8 to address a security advisory.
+
 ## 1.19.1
 
 ### Patch Changes

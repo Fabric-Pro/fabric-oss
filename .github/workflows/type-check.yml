@@ -440,8 +440,9 @@ jobs:
       # first heavy runs a cold web check; removing it early costs one cold run.
       #
       # Restore-only here; `Save Turbo cache` below saves on pushes and
-      # dispatches but not on PRs. Every PR push used to save a ~300 MB heavy
-      # entry under its own merge ref, where no other branch can restore it,
+      # dispatches but not on PRs. Local measurement: 196 MB across 373
+      # hashes, only 11 matching a heavy dry run (not a CI size estimate).
+      # PR pushes used to save entries under isolated merge refs,
       # and those entries pushed the repository past its 10 GB cache limit,
       # past which GitHub evicts the least recently used entries, seeds
       # included. A PR re-push now
@@ -489,6 +490,11 @@ jobs:
             ${{ runner.os }}-tc-shard-${{ matrix.slug }}-tsbuildinfo7-
             ${{ runner.os }}-tc-shard-${{ matrix.slug == 'heavy' && 'web' || matrix.slug }}-tsbuildinfo7-
 
+      - name: Record restored Turbo summaries
+        id: turbo-snapshot
+        continue-on-error: true
+        run: node .github/scripts/trim-turbo-cache.mjs snapshot .turbo "$RUNNER_TEMP/turbo-runs.json"
+
       # All shards of a run share one architecture, so one of them seeds the
       # dependency cache on a push; `heavy` is always planned on a full sweep.
       - name: Install dependencies
@@ -514,14 +520,20 @@ jobs:
           for pkg in "${shard_packages[@]}"; do
             filters+=("--filter=$pkg")
           done
-          pnpm turbo run type-check --continue=dependencies-successful --concurrency="$TURBO_CONCURRENCY" "${filters[@]}"
+          pnpm turbo run type-check --summarize --continue=dependencies-successful --concurrency="$TURBO_CONCURRENCY" "${filters[@]}"
+
+      - name: Trim Turbo cache
+        id: turbo-trim
+        if: steps.turbo-snapshot.outcome == 'success'
+        continue-on-error: true
+        run: node .github/scripts/trim-turbo-cache.mjs ${{ github.event_name == 'pull_request' && 'report' || 'trim' }} .turbo "$RUNNER_TEMP/turbo-runs.json" 1
 
       # The save half of `Restore Turbo cache` (see there for why PRs skip
       # it). The implicit success() keeps a failed check from seeding the
       # cache, as the combined action's post step did; an exact key hit means
       # this SHA is already saved.
       - name: Save Turbo cache
-        if: github.event_name != 'pull_request' && steps.turbo-cache.outputs.cache-hit != 'true'
+        if: github.event_name != 'pull_request' && steps.turbo-cache.outputs.cache-hit != 'true' && steps.turbo-trim.outcome == 'success'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .turbo
