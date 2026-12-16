@@ -1,3 +1,4 @@
+import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { normalizeForComparison } from "./normalize-for-comparison";
 
@@ -73,4 +74,20 @@ describe("normalizeForComparison", () => {
 			"line one\nline two",
 		);
 	});
+});
+
+it("preserves paragraph text across editor whitespace changes", () => {
+	fc.assert(
+		fc.property(
+			fc.array(fc.string(), { minLength: 2 }),
+			fc.integer({ min: 2, max: 10 }),
+			(texts, breaks) => {
+				const paragraphs = texts.map((text) => `[${text}]`);
+				const edited = paragraphs.join(` \t${"\r\n".repeat(breaks)}`);
+				expect(normalizeForComparison(edited)).toBe(
+					paragraphs.join("\n\n"),
+				);
+			},
+		),
+	);
 });

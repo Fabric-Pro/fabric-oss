@@ -29,16 +29,21 @@ inputs:
 #   * Linking about 3,000 packages from the store into node_modules: 14 s on
 #     arm64, and it runs alongside the verification.
 #
-# Restoring node_modules itself instead of the store removes the link phase:
-# the restore downloads and extracts about the same bytes as the store did,
-# and `pnpm install` then finds the tree already matching the lockfile.
+# An exact node_modules cache hit can skip most linking while transferring
+# about the same bytes as the store cache.
 #
-# CORRECTNESS. The install below always runs. It is what turns a restored
-# tree into the lockfile's tree: an exact hit leaves it nothing to do, and a
-# fallback hit (an older lockfile) is updated in place the way a developer's
-# `pnpm install` after a pull updates theirs. A tree that pnpm judges
-# incompatible is purged and reinstalled; pnpm skips the confirmation prompt
-# for that in CI. Native addons built during install (isolated-vm, allowed in
+# CORRECTNESS. The frozen install runs after both exact and fallback hits.
+# It updates links to match the lockfile. When the lockfile changed,
+# --config.modules-cache-max-age=0 makes that install remove the .pnpm folders
+# the new lockfile no longer references; by default pnpm keeps them for seven
+# days. When it did not change (an exact hit, or a key that differs only
+# through pnpm-workspace.yaml), pnpm 11 can report "Already up to date" and
+# remove nothing, flag or no flag, so the tree is only as clean as the entry
+# it restored. The `v2` key family holds only entries saved after an install
+# with this flag; `v1` entries could carry such leftovers. Change the family
+# again if the flag is ever removed.
+# pnpm purges and reinstalls incompatible trees without prompting in CI.
+# Native addons built during install (isolated-vm, allowed in
 # `allowBuilds`) are compiled against the running Node, so the Node and pnpm
 # versions are part of every key and of the fallback prefix: a fallback only
 # ever crosses lockfile changes, never a runtime change.
@@ -99,9 +104,9 @@ runs:
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.keys.outputs.modules }}
-        key: pnpm-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.runtime }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'patches/**') }}
+        key: pnpm-modules-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.runtime }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'patches/**') }}
         restore-keys: |
-          pnpm-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.runtime }}-
+          pnpm-modules-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.runtime }}-
 
     # The newest log under the prefix also carries every older lockfile's
     # record, so a pull request based on an earlier staging commit still finds
@@ -122,7 +127,7 @@ runs:
         VERIFICATION_LOG: ${{ steps.keys.outputs.verification-log }}
       run: |
         set -euo pipefail
-        pnpm install --frozen-lockfile --prefer-offline
+        pnpm install --frozen-lockfile --prefer-offline --config.modules-cache-max-age=0
         if [[ -f "$VERIFICATION_LOG" ]]; then
           echo "verification-log=true" >> "$GITHUB_OUTPUT"
         fi

@@ -1,3 +1,4 @@
+import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { cutAtCodeUnits } from "../lib/cut-at-code-units";
 import { fnv1a, fnv1aHex64 } from "../lib/fnv1a";
@@ -44,4 +45,22 @@ describe("cutAtCodeUnits", () => {
 		expect(cutAtCodeUnits("a😀b", 2)).toBe("a");
 		expect(cutAtCodeUnits("a😀b", 3)).toBe("a😀");
 	});
+});
+
+it("keeps the longest complete prefix at each cut around a supplementary character", () => {
+	fc.assert(
+		fc.property(
+			fc.string(),
+			fc.integer({ min: 0x10000, max: 0x10ffff }),
+			(prefix, codePoint) => {
+				const character = String.fromCodePoint(codePoint);
+				const text = `${prefix}${character}!`;
+				expect(cutAtCodeUnits(text, prefix.length)).toBe(prefix);
+				expect(cutAtCodeUnits(text, prefix.length + 1)).toBe(prefix);
+				expect(cutAtCodeUnits(text, prefix.length + 2)).toBe(
+					prefix + character,
+				);
+			},
+		),
+	);
 });

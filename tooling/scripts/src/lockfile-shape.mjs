@@ -9,18 +9,23 @@
 // guard that calls `requireLockfile`, refuses a plain parsed object.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { installedConsumers } from "./installed-consumers.mjs";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const lockfilePath = join(root, "pnpm-lock.yaml");
-const yaml = installedConsumers("@changesets/parse", "1.0.0")[0].require(
-	"yaml",
-);
-export const semver = installedConsumers("@changesets/cli", "3.0.1")[0].require(
-	"semver",
-);
+
+// installedConsumers needs this reader. Bootstrap through the root CLI's
+// dependency links so an orphan in the virtual store cannot supply a parser.
+const rootRequire = createRequire(join(root, "package.json"));
+const cli = createRequire(rootRequire.resolve("@changesets/cli"));
+const read = createRequire(cli.resolve("@changesets/read"));
+const parse = createRequire(read.resolve("@changesets/parse"));
+assert.equal(rootRequire("@changesets/cli/package.json").version, "3.0.1");
+assert.equal(read("@changesets/parse/package.json").version, "1.0.0");
+const yaml = parse("yaml");
+export const semver = cli("semver");
 
 const dependencyGroups = Object.freeze([
 	"dependencies",

@@ -1,3 +1,4 @@
+import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
 	effectiveHighlightIndexes,
@@ -90,4 +91,39 @@ describe("effectiveHighlightIndexes", () => {
 	it("handles no highlights", () => {
 		expect(effectiveHighlightIndexes(0, [], [0])).toEqual([]);
 	});
+});
+
+it("keeps unlisted highlights in their original order after reordering and removal", () => {
+	const indexes = fc.integer({ min: 1, max: 30 }).chain((count) => {
+		const natural = Array.from({ length: count }, (_, index) => index);
+		return fc.record({
+			natural: fc.constant(natural),
+			order: fc.shuffledSubarray(natural),
+			removed: fc.subarray(natural),
+		});
+	});
+	fc.assert(
+		fc.property(indexes, ({ natural, order, removed }) => {
+			const remaining = natural.filter(
+				(index) => !removed.includes(index),
+			);
+			const result = effectiveHighlightIndexes(
+				natural.length,
+				removed,
+				order,
+			);
+			const listed = order.filter((index) => !removed.includes(index));
+			const unlisted = remaining.filter(
+				(index) => !order.includes(index),
+			);
+			expect(result).toEqual([...listed, ...unlisted]);
+			expect(
+				effectiveHighlightIndexes(natural.length, removed, [
+					...order,
+					0,
+					0,
+				]),
+			).toEqual(remaining);
+		}),
+	);
 });

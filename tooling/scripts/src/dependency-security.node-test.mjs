@@ -32,6 +32,7 @@ import {
 	syntheticLockfile,
 	validateLockfile,
 } from "./lockfile-shape.mjs";
+import "./installed-consumers.node-test.mjs";
 import "./lockfile-shape.node-test.mjs";
 import "./chat-dependency-security.node-test.mjs";
 import "./pg-instrumentation-security.node-test.mjs";

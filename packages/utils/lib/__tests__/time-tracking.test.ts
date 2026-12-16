@@ -1,3 +1,4 @@
+import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
 	addDays,
@@ -608,4 +609,35 @@ describe("detectTimeEntryWarnings", () => {
 			{ code: "OVER_DAILY_LIMIT", totalMinutes: 961, limitMinutes: 960 },
 		]);
 	});
+});
+
+it("recovers the original minutes from display and invoice formats", () => {
+	fc.assert(
+		fc.property(fc.integer({ min: 1, max: 1440 }), (minutes) => {
+			const decimal = formatDecimalHours(minutes);
+			for (const value of [
+				formatDurationMinutes(minutes),
+				decimal,
+				decimal.replace(".", ","),
+			]) {
+				expect(parseDurationInput(value)).toBe(minutes);
+			}
+		}),
+		{ examples: [[1], [59], [60], [61], [1440]] },
+	);
+});
+
+it("keeps work dates in the same Monday-to-Sunday week across calendar boundaries", () => {
+	fc.assert(
+		fc.property(fc.integer({ min: 0, max: 36524 }), (offset) => {
+			const date = addDays("2000-01-01", offset);
+			const { from, to } = weekRange(date);
+			expect(new Date(from).getUTCDay()).toBe(1);
+			expect(new Date(to).getUTCDay()).toBe(0);
+			expect(inclusiveDaySpan(from, to)).toBe(7);
+			expect(from <= date && date <= to).toBe(true);
+			expect(addDays(date, -offset)).toBe("2000-01-01");
+		}),
+		{ examples: [[0], [59], [365], [366]] },
+	);
 });
