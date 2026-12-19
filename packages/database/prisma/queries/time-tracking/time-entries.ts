@@ -16,6 +16,7 @@
 
 import { db } from "../../client";
 import type {
+	Prisma,
 	ProjectBillingModel,
 	ProjectStatus,
 	TimeActivity,
@@ -143,7 +144,10 @@ export interface TimeAccessRows {
  * - `{ ids }`: these projects whatever their status, so entries logged before
  *   a project was archived or completed stay readable.
  */
-export type TimeAccessProjects = "loggable" | { ids: readonly string[] };
+export type TimeAccessProjects =
+	| "loggable"
+	| { ids: readonly string[] }
+	| { authoredBetween: { from: string; to: string } };
 
 /**
  * The organization's projects selected by `projects`, each with the caller's
@@ -151,28 +155,64 @@ export type TimeAccessProjects = "loggable" | { ids: readonly string[] };
  * however many projects there are, so the procedures can resolve the caller's
  * permission on every project without one lookup each.
  */
-export async function listTimeAccessRows(params: {
-	organizationId: string;
-	userId: string;
-	projects: TimeAccessProjects;
-}): Promise<TimeAccessRows> {
+export async function listTimeAccessRows(
+	params: {
+		organizationId: string;
+		userId: string;
+		projects: TimeAccessProjects;
+	},
+	client: Pick<
+		Prisma.TransactionClient,
+		"member" | "organization" | "project"
+	> = db,
+): Promise<TimeAccessRows> {
 	const projectFilter =
 		params.projects === "loggable"
 			? { status: "ACTIVE" as const }
-			: { id: { in: [...params.projects.ids] } };
+			: "ids" in params.projects
+				? { id: { in: [...params.projects.ids] } }
+				: {
+						timeEntries: {
+							some: {
+								organizationId: params.organizationId,
+								userId: params.userId,
+								workDate: {
+									gte: workDateToDb(
+										params.projects.authoredBetween.from,
+									),
+									lte: workDateToDb(
+										params.projects.authoredBetween.to,
+									),
+								},
+							},
+						},
+					};
 	const [membership, organization, projects] = await Promise.all([
-		db.member.findFirst({
+		client.member.findFirst({
 			where: {
 				organizationId: params.organizationId,
 				userId: params.userId,
+				...(typeof params.projects === "object" &&
+				"authoredBetween" in params.projects
+					? {
+							organization: { deletedAt: null },
+							user: {
+								OR: [
+									{ banned: null },
+									{ banned: false },
+									{ banExpires: { lte: new Date() } },
+								],
+							},
+						}
+					: {}),
 			},
 			select: { role: true },
 		}),
-		db.organization.findUnique({
+		client.organization.findUnique({
 			where: { id: params.organizationId },
 			select: { timeRequireStartStop: true, timeDefaultBillable: true },
 		}),
-		db.project.findMany({
+		client.project.findMany({
 			where: {
 				organizationId: params.organizationId,
 				deletedAt: null,

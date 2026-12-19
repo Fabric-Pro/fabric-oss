@@ -13,7 +13,7 @@
  */
 
 import { FabricAuthError, FabricClient, FabricError } from "@fabricorg/sdk";
-import { Command } from "commander";
+import { Command, Option } from "commander";
 import { getBaseUrl, getOAuth, saveApiKey } from "../../lib/config.js";
 import { REQUESTED_SCOPES } from "../../lib/oauth/flow.js";
 import { isProjectId } from "../../lib/oauth/project-resource.js";
@@ -118,6 +118,8 @@ async function loginInBrowser(opts: {
 	agentRuns?: boolean;
 	agentSchedules?: boolean;
 	dashboard?: boolean;
+	timeExport?: boolean;
+	timeScope?: string[];
 }): Promise<void> {
 	const baseUrl = opts.baseUrl ?? getBaseUrl() ?? DEFAULT_BASE_URL;
 	const effectiveBaseUrl = displayBaseUrl(baseUrl);
@@ -135,7 +137,11 @@ async function loginInBrowser(opts: {
 			origin,
 			explicit: chosenBaseUrl(opts) !== undefined,
 			project: opts.project,
-			...(opts.agentRuns || opts.agentSchedules || opts.dashboard
+			...(opts.agentRuns ||
+			opts.agentSchedules ||
+			opts.dashboard ||
+			opts.timeExport ||
+			opts.timeScope?.length
 				? {
 						scopes: [
 							...REQUESTED_SCOPES,
@@ -144,6 +150,10 @@ async function loginInBrowser(opts: {
 								: []),
 							...(opts.agentSchedules ? ["agents:schedule"] : []),
 							...(opts.dashboard ? ["dashboard:read"] : []),
+							...(opts.timeExport ? ["time:export:self"] : []),
+							...(opts.timeScope ?? []).map(
+								(scope) => `time:${scope}`,
+							),
 						],
 					}
 				: {}),
@@ -180,6 +190,21 @@ export function buildLoginCommand(): Command {
 			"--project <id>",
 			"Sign in for this one project only: the sign-in reaches that project and nothing else (browser sign-in only)",
 		)
+		.addOption(
+			new Option(
+				"--time-scope <capabilities...>",
+				"Explicitly authorize selected time report, query, or peer request operations",
+			).choices([
+				"report:read",
+				"report:export",
+				"queries:write",
+				"access:request",
+			]),
+		)
+		.option(
+			"--time-export",
+			"Explicitly authorize exporting your own time in the selected organization",
+		)
 		.option(
 			"--dashboard",
 			"Explicitly authorize private dashboard metrics and summaries for --project",
@@ -200,7 +225,18 @@ export function buildLoginCommand(): Command {
 				agentRuns?: boolean;
 				agentSchedules?: boolean;
 				dashboard?: boolean;
+				timeExport?: boolean;
+				timeScope?: string[];
 			}) => {
+				if (
+					(opts.timeExport || opts.timeScope?.length) &&
+					(opts.project !== undefined || opts.key !== undefined)
+				) {
+					printError(
+						"Time scopes require an organization browser sign-in, without --project or --key.",
+						2,
+					);
+				}
 				if (
 					opts.dashboard &&
 					(!opts.project || opts.key !== undefined)

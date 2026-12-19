@@ -8,7 +8,7 @@ import {
 import { cn } from "@ui/lib";
 import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
-import { Fragment, useState } from "react";
+import { Fragment, type ReactNode, useState } from "react";
 import { shortDateLabel } from "../lib/date-labels";
 import type {
 	ReportTableProject,
@@ -17,8 +17,8 @@ import type {
 } from "../lib/report-table";
 import { TimeEntryQuickView } from "./TimeEntryQuickView";
 
-/** Entries shown per project before "Show all", so a busy month stays light. */
-const ENTRY_PREVIEW_LIMIT = 50;
+/** Bound entry detail buttons per expanded project, including after navigating. */
+const ENTRIES_PER_PAGE = 50;
 
 function entrySummary(row: TimeReportRow, locale: string): string {
 	const workItem = [row.storyIdentifier, row.storyTitle]
@@ -27,8 +27,8 @@ function entrySummary(row: TimeReportRow, locale: string): string {
 	return [
 		shortDateLabel(row.workDate, locale),
 		row.userName,
-		TIME_ACTIVITY_LABELS[row.activity],
 		workItem,
+		TIME_ACTIVITY_LABELS[row.activity],
 		row.description ?? "",
 	]
 		.filter((part) => part !== "")
@@ -40,36 +40,36 @@ function entrySummary(row: TimeReportRow, locale: string): string {
  * An entry's duration sits in the Billable or the Non-billable column, which
  * is its billable mark.
  */
-export function TimeReportTable({
-	projects,
-	totals,
-	showTotal,
-	initiallyExpanded = [],
-}: {
-	projects: ReportTableProject[];
-	totals: TimeReport["totals"];
-	showTotal: boolean;
-	initiallyExpanded?: readonly string[];
-}) {
+export function TimeReportTable(
+	props:
+		| {
+				projects: ReportTableProject[];
+				totals: TimeReport["totals"];
+				showTotal: boolean;
+				initiallyExpanded?: readonly string[];
+		  }
+		| { pending: ReactNode },
+) {
 	const t = useTranslations("timeTracking.report.table");
 	const tEntry = useTranslations("timeTracking.entry");
 	const locale = useLocale();
-	const [expanded, setExpanded] = useState<ReadonlySet<string>>(
-		() => new Set(initiallyExpanded),
+	const [disclosure, setDisclosure] = useState<ReadonlyMap<string, boolean>>(
+		() => new Map(),
 	);
-	const [showingAll, setShowingAll] = useState<ReadonlySet<string>>(
-		() => new Set(),
+	const [pages, setPages] = useState<ReadonlyMap<string, number>>(
+		() => new Map(),
 	);
-	const toggle = (projectId: string) =>
-		setExpanded((current) => {
-			const next = new Set(current);
-			if (next.has(projectId)) {
-				next.delete(projectId);
-			} else {
-				next.add(projectId);
-			}
-			return next;
-		});
+
+	// While access is rechecked, keep only which groups/pages were opened.
+	// No entry, person, aggregate, or quick-view is rendered until it returns.
+	if ("pending" in props) {
+		return props.pending;
+	}
+	const { projects, totals, showTotal, initiallyExpanded = [] } = props;
+	const goToPage = (id: string, page: number) =>
+		setPages((current) => new Map(current).set(id, page));
+	const toggle = (id: string, open: boolean) =>
+		setDisclosure((current) => new Map(current).set(id, !open));
 
 	const numeric = "px-3 py-2.5 text-right tabular-nums";
 	const durationOrBlank = (minutes: number) =>
@@ -112,10 +112,23 @@ export function TimeReportTable({
 				</thead>
 				<tbody>
 					{projects.map((project) => {
-						const isOpen = expanded.has(project.projectId);
-						const entries = showingAll.has(project.projectId)
-							? project.entries
-							: project.entries.slice(0, ENTRY_PREVIEW_LIMIT);
+						const isOpen =
+							disclosure.get(project.projectId) ??
+							initiallyExpanded.includes(project.projectId);
+						const pageCount = Math.ceil(
+							project.entries.length / ENTRIES_PER_PAGE,
+						);
+						const page = Math.min(
+							pages.get(project.projectId) ?? 0,
+							Math.max(0, pageCount - 1),
+						);
+						const start = page * ENTRIES_PER_PAGE;
+						const entries = isOpen
+							? project.entries.slice(
+									start,
+									start + ENTRIES_PER_PAGE,
+								)
+							: [];
 						const Chevron = isOpen
 							? ChevronDownIcon
 							: ChevronRightIcon;
@@ -130,7 +143,10 @@ export function TimeReportTable({
 											type="button"
 											aria-expanded={isOpen}
 											onClick={() =>
-												toggle(project.projectId)
+												toggle(
+													project.projectId,
+													isOpen,
+												)
 											}
 											className="inline-flex items-center gap-2 rounded-sm text-left font-semibold focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
 										>
@@ -231,31 +247,69 @@ export function TimeReportTable({
 											</tr>
 										))
 									: null}
-								{isOpen &&
-								entries.length < project.entries.length ? (
+								{isOpen && pageCount > 1 ? (
 									<tr className="border-border border-b bg-muted/30 text-xs">
-										<td
-											colSpan={5}
-											className="py-2 pr-3 pl-9"
-										>
-											<button
-												type="button"
-												onClick={() =>
-													setShowingAll(
-														(current) =>
-															new Set([
-																...current,
-																project.projectId,
-															]),
-													)
-												}
-												className="rounded-sm text-primary hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-											>
-												{t("showAll", {
-													count: project.entries
-														.length,
+										<td colSpan={5} className="px-3 py-2">
+											<div className="flex flex-wrap items-center gap-3">
+												<output aria-atomic="true">
+													{t("entryRange", {
+														from: start + 1,
+														to:
+															start +
+															entries.length,
+														total: project.entries
+															.length,
+													})}
+												</output>
+												{(
+													[
+														"previous",
+														"next",
+													] as const
+												).map((direction) => {
+													const target =
+														page +
+														(direction ===
+														"previous"
+															? -1
+															: 1);
+													const unavailable =
+														target < 0 ||
+														target >= pageCount;
+													return (
+														<button
+															key={direction}
+															type="button"
+															aria-label={t(
+																direction ===
+																	"previous"
+																	? "previousEntries"
+																	: "nextEntries",
+																{
+																	project:
+																		project.projectName,
+																},
+															)}
+															aria-disabled={
+																unavailable
+															}
+															onClick={() => {
+																if (
+																	!unavailable
+																) {
+																	goToPage(
+																		project.projectId,
+																		target,
+																	);
+																}
+															}}
+															className="min-h-8 rounded-sm px-2 font-medium text-primary hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring aria-disabled:text-muted-foreground aria-disabled:no-underline"
+														>
+															{t(direction)}
+														</button>
+													);
 												})}
-											</button>
+											</div>
 										</td>
 									</tr>
 								) : null}

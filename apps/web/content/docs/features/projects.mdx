@@ -528,9 +528,9 @@ Create templates from existing projects:
 
 ### Find a setting
 
-In a project's **Settings** tab, enter what you want to configure in **Search project settings**. For example, search for “give a teammate access.” Select a result to open its section in the current project.
+In a project's **Settings** tab, type a setting's name in **Search project settings**, such as “categories.” Matching settings appear as you type, regardless of letter case, each under the section that holds it. Select a result, or press Enter for the first one, to open it in the current project. Settings with their own card, such as Categories, open at that card.
 
-Search uses AI to match your query to the sections you can access. Opening a result leaves your settings values unchanged. If search is unavailable, use the settings navigation.
+When no setting matches, select **Search with AI** and describe what you want to configure instead, for example “give a teammate access.” AI matches your query to the sections you can access. Opening a result leaves your settings values unchanged. If AI search is unavailable, use the settings navigation.
 
 From the CLI, run `fabric projects search-settings example-project "give a teammate access"`. The SDK exposes `projects.searchSettings` and MCP exposes `fabric_search_project_settings`. API credentials need `projects:read` and their owner must have access to the project's settings.
 

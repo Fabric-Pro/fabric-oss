@@ -112,6 +112,7 @@ export function ProjectCategoriesSettings({ project, canEdit }: Props) {
 	return (
 		<Card
 			id={PROJECT_SETTINGS_CARD_ANCHORS.categories}
+			tabIndex={-1}
 			className="rounded-lg border p-6"
 		>
 			<div className="space-y-5">

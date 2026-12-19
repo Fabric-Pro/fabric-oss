@@ -260,15 +260,19 @@ export function buildMcpCommand(): Command {
 
 	// -- serve ---------------------------------------------------------------
 	mcp.command("serve")
+		.option(
+			"--use-sign-in",
+			"Use the CLI credential for this deployment instead of the environment-only client",
+		)
 		.description(
 			"Run a stdio MCP server exposing this workspace's whole integration catalog. " +
 				"Point Claude Desktop, Cursor, or any MCP client at it.",
 		)
-		.action(async () => {
+		.action(async (opts: { useSignIn?: boolean }) => {
 			// Lazy import — avoids loading the MCP SDK when running other commands
 			// and keeps the CLI binary cold-start fast.
 			const { runStdio } = await import("@fabricorg/sdk-mcp/stdio");
-			await runStdio();
+			await runStdio(opts.useSignIn ? getClient() : undefined);
 		});
 
 	// -- tools ---------------------------------------------------------------

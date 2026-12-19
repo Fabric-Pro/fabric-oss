@@ -15,8 +15,7 @@ import { createFabric } from "@fabricorg/sdk";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { createFabricMcpServer } from "./index.js";
 
-export async function runStdio(): Promise<void> {
-	const fabric = createFabric({});
+export async function runStdio(fabric = createFabric({})): Promise<void> {
 	const server = createFabricMcpServer({ fabric });
 	const transport = new StdioServerTransport();
 	await server.connect(transport);

@@ -354,3 +354,26 @@ describe("ProjectInvitationModal — needs_login branch", () => {
 		expect(screen.getByDisplayValue("b@example.com")).toBeInTheDocument();
 	});
 });
+
+describe("ProjectInvitationModal — role label", () => {
+	it("names the project admin role Admin on the project card", () => {
+		const props = {
+			invitationId: "inv-1",
+			projectId: "proj-1",
+			projectName: "Phoenix",
+			organizationSlug: "acme",
+			role: "PROJECT_ADMIN",
+			state: {
+				type: "needs_login" as const,
+				invitationId: "inv-1",
+				email: "user@example.com",
+			},
+		};
+		render(<ProjectInvitationModal {...props} />);
+
+		expect(
+			screen.getByText("auth.projectInvitation.role(role=Admin)"),
+		).toBeInTheDocument();
+		expect(screen.queryByText(/Project Admin/)).not.toBeInTheDocument();
+	});
+});

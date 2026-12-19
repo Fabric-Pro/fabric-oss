@@ -415,7 +415,16 @@ describe("audit.taxonomy handler", () => {
 		// + 1 project.parlume.attendee_allowed (a project editor in the
 		// meeting allowed one participant for that meeting only; ids and the
 		// participant's printable name only) = 300.
-		expect(result.actions).toHaveLength(300);
+		// Four peer-consent transitions and three saved query actions.
+		expect(result.actions).toHaveLength(307);
+		expect(result.actions).toEqual(
+			expect.arrayContaining([
+				"time.access_requested",
+				"time.access_approved",
+				"time.access_denied",
+				"time.access_revoked",
+			]),
+		);
 		expect(result.actions).toContain("project.parlume.attendee_allowed");
 		expect(result.actions).toContain(
 			"project.overview.refresh_mode_changed",
@@ -447,6 +456,13 @@ describe("audit.taxonomy handler", () => {
 		);
 		expect(result.actions).toContain("newsletter.screenshots.unpublished");
 		expect(result.actions).toContain("time.report_exported");
+		expect(result.actions).toEqual(
+			expect.arrayContaining([
+				"time.query_saved",
+				"time.query_deleted",
+				"time.query_favorite_changed",
+			]),
+		);
 		expect(result.actions).toContain("project.instructions.removed");
 		expect(result.actions).toContain(
 			"project.instructions.consolidation_cleanup_merged",

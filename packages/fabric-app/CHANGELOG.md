@@ -1,5 +1,18 @@
 # fabric-app
 
+## 1.19.3
+
+### Patch Changes
+
+- 2255cb0: Pressing Ctrl+J while typing in a text field no longer opens the browser's Downloads panel; outside a field the shortcut still opens the AI assistant.
+- 2255cb0: The avatar uploader in account setup and account settings now says Upload photo and Replace photo instead of logo wording, and its remove button and crop dialog are translated.
+- 2255cb0: Export the day, week, or month shown in My Time. In the project time report, save filters, request access to a teammate’s entries, and export only the rows you can download.
+- 2255cb0: The project invitation screen now names the project admin role Admin, matching the project members page.
+- 2255cb0: On wider screens, the account setup screen now tells new users where to find the AI assistant once they are in Fabric and which keyboard shortcut opens it.
+- 2255cb0: You can now paste images straight from the clipboard into the create work item dialog, and they are attached to the new work item with the same type and size checks as dropped or picked images.
+- 2255cb0: The project members list now shows the project's creator as Owner, and the project admin role is labelled Admin everywhere it can be assigned.
+- 2255cb0: Project settings search now finds a setting by its name as you type, regardless of letter case, shows the section that holds it, and offers AI search when no setting matches.
+
 ## 1.19.2
 
 ### Patch Changes

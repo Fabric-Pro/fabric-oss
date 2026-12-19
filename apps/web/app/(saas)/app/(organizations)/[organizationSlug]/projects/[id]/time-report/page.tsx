@@ -1,3 +1,4 @@
+import { getOrganizationMembership } from "@repo/database";
 import { getActiveOrganization, getSession } from "@saas/auth/lib/server";
 import { PageBreadcrumbs } from "@saas/shared/components/PageBreadcrumbs";
 import { TopRightControls } from "@saas/shared/components/TopRightControls";
@@ -11,9 +12,7 @@ export const metadata = {
 
 /**
  * A project's time report, opened from Project settings → Time tracking.
- * Who may read it is the report procedure's decision: a member without the
- * report permission sees the report's no-access state rather than a second,
- * client-side opinion of it.
+ * Row visibility is decided on the server, including for saved queries.
  */
 export default async function ProjectTimeReportPage({
 	params,
@@ -39,10 +38,21 @@ export default async function ProjectTimeReportPage({
 
 	const project = result?.project;
 
-	if (!project) {
+	if (
+		!project ||
+		project.deletedAt != null ||
+		project.organizationId !== organization.id
+	) {
 		notFound();
 	}
 
+	const membership = await getOrganizationMembership(
+		organization.id,
+		session.user.id,
+	);
+	if (!membership && !project.canViewTimeReport) {
+		notFound();
+	}
 	return (
 		<div className="w-full space-y-6 py-6">
 			<TopRightControls />
@@ -63,6 +73,10 @@ export default async function ProjectTimeReportPage({
 				scope={{
 					kind: "project",
 					projectId: id,
+					actorId: session.user.id,
+					member: Boolean(membership),
+					teamReport: project.canViewTimeReport,
+					peerSharing: project.canRequestPeerTime,
 					organizationId: organization.id,
 				}}
 			/>

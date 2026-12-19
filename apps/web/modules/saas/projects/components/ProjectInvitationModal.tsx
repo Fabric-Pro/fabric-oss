@@ -18,6 +18,7 @@ import {
 	declineProjectInvitationAction,
 	signUpForProjectInvitationAction,
 } from "@saas/projects/lib/project-invitation-actions";
+import { projectRoleLabel } from "@saas/projects/lib/project-role-labels";
 import { useRouter } from "@shared/hooks/router";
 import { Alert, AlertDescription, AlertTitle } from "@ui/components/alert";
 import { Button } from "@ui/components/button";
@@ -85,14 +86,6 @@ const signInSchema = z.discriminatedUnion("mode", [
 ]);
 
 type SignInFormValues = z.infer<typeof signInSchema>;
-
-function formatRole(role: string): string {
-	return role
-		.toLowerCase()
-		.split("_")
-		.map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-		.join(" ");
-}
 
 export function ProjectInvitationModal({
 	invitationId,
@@ -175,7 +168,7 @@ export function ProjectInvitationModal({
 				<div className="font-medium text-lg">{projectName}</div>
 				<div className="text-muted-foreground text-sm">
 					{t("auth.projectInvitation.role", {
-						role: formatRole(role),
+						role: projectRoleLabel(role),
 					})}
 				</div>
 			</div>
@@ -313,7 +306,7 @@ export function ProjectInvitationModal({
 			</h1>
 			<p className="mt-1 mb-6 text-muted-foreground">
 				{t.rich("auth.projectInvitation.pendingMessage", {
-					role: () => <strong>{formatRole(role)}</strong>,
+					role: () => <strong>{projectRoleLabel(role)}</strong>,
 					projectName: () => <strong>{projectName}</strong>,
 				})}
 			</p>

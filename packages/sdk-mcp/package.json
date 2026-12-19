@@ -1,6 +1,6 @@
 {
 	"name": "@fabricorg/sdk-mcp",
-	"version": "0.4.1",
+	"version": "0.5.0",
 	"description": "MCP server adapter for @fabricorg/sdk — expose a Fabric workspace as MCP tools",
 	"keywords": [
 		"fabric",

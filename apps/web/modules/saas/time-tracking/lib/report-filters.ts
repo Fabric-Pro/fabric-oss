@@ -31,13 +31,26 @@ type ProjectReportInput = Parameters<
 
 export type ReportScope =
 	| { kind: "organization"; organizationId: string }
-	| { kind: "project"; projectId: string; organizationId: string };
+	| {
+			kind: "project";
+			projectId: string;
+			organizationId: string;
+			actorId: string;
+			member: boolean;
+			teamReport: boolean;
+			peerSharing: boolean;
+	  };
 
 /** A custom range of work dates, both inclusive. */
 export type ReportRange = ReportMonth;
 
 /** One report read, typed by the procedure that serves it. */
+type AccessibleReportInput = Parameters<
+	typeof orpcClient.timeTracking.accessibleReport
+>[0];
+
 export type ReportRequest =
+	| { kind: "accessible"; input: AccessibleReportInput }
 	| { kind: "organization"; input: OrganizationReportInput }
 	| { kind: "project"; input: ProjectReportInput };
 

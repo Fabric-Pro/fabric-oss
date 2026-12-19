@@ -1,8 +1,16 @@
 "use client";
 
+import { extensionForMime } from "@repo/utils/attachment";
 import { XIcon } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+	type RefObject,
+	useCallback,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import {
 	compressImageToBudget,
 	validateImageFile,
@@ -16,12 +24,40 @@ const SUPPORTED_IMAGE_MIMES = new Set([
 	"image/webp",
 ]);
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // matches validateImageFile
+// Clipboards name a screenshot `image.png` (or `blob`, or nothing), so two
+// pastes would collide. Anything else is a real file name and is kept.
+const GENERIC_CLIPBOARD_NAME = /^((image|blob|untitled)(\.\w+)?)?$/i;
+
+function nameForPastedImage(file: File, sequence: number): File {
+	if (!GENERIC_CLIPBOARD_NAME.test(file.name)) {
+		return file;
+	}
+	const extension = extensionForMime(file.type) ?? "png";
+	return new File(
+		[file],
+		`pasted-image-${Date.now()}-${sequence}.${extension}`,
+		{
+			type: file.type,
+			lastModified: file.lastModified,
+		},
+	);
+}
 
 export interface AttachmentsFieldProps {
 	files: File[];
 	onChange: (next: File[]) => void;
 	onValidationError?: (message: string) => void;
 	disabled?: boolean;
+	/**
+	 * Element whose `paste` events add clipboard images, e.g. the dialog that
+	 * holds this field. Without it, paste is not wired and no hint is shown.
+	 */
+	pasteTargetRef?: RefObject<HTMLElement | null>;
+	/**
+	 * Told when images start and stop being shrunk. A file still being shrunk
+	 * is not in `files` yet, so the caller should hold its submit until idle.
+	 */
+	onBusyChange?: (busy: boolean) => void;
 }
 
 function Thumb({
@@ -58,9 +94,42 @@ export function AttachmentsField({
 	onChange,
 	onValidationError,
 	disabled,
+	pasteTargetRef,
+	onBusyChange,
 }: AttachmentsFieldProps) {
 	const t = useTranslations("projects.stories.create.attachments");
-	const [compressing, setCompressing] = useState(false);
+	// A count, not a flag: a paste can start an accept while another is still
+	// shrinking, and the first to finish must not report the field idle.
+	const [shrinkingCount, setShrinkingCount] = useState(0);
+	const compressing = shrinkingCount > 0;
+	// The caller hears about busy changes in the same event that caused them,
+	// not from a later effect, so a click right after a paste already sees
+	// Create held.
+	const shrinkingRef = useRef(0);
+	// An accept still shrinking when the dialog closes must neither write its
+	// stale file set into the parent's next draft nor report idle over a
+	// reopened dialog's own paste.
+	const mountedRef = useRef(true);
+	useEffect(() => {
+		mountedRef.current = true;
+		return () => {
+			mountedRef.current = false;
+		};
+	}, []);
+	const adjustShrinking = useCallback(
+		(delta: number) => {
+			shrinkingRef.current += delta;
+			if (!mountedRef.current) {
+				return;
+			}
+			setShrinkingCount(shrinkingRef.current);
+			onBusyChange?.(shrinkingRef.current > 0);
+		},
+		[onBusyChange],
+	);
+	// Closing the dialog mid-shrink unmounts the field; do not leave the
+	// caller's submit held.
+	useEffect(() => () => onBusyChange?.(false), [onBusyChange]);
 
 	// Accepting a file is asynchronous now (images are shrunk to the provider's
 	// budget first), so two drops can overlap. Both would close over the same
@@ -102,14 +171,14 @@ export function AttachmentsField({
 				// third, so an image inside the 5 MB upload cap can still be
 				// refused by the model — and that refusal surfaces much later,
 				// as a failed AI request with no actionable message.
-				setCompressing(true);
+				adjustShrinking(1);
 				let shaped: File;
 				let withinBudget: boolean;
 				try {
 					({ file: shaped, withinBudget } =
 						await compressImageToBudget(f));
 				} finally {
-					setCompressing(false);
+					adjustShrinking(-1);
 				}
 				if (!withinBudget) {
 					// An animated GIF is never re-encoded — that would drop the
@@ -124,7 +193,7 @@ export function AttachmentsField({
 				}
 				accepted.push(shaped);
 			}
-			if (accepted.length > 0) {
+			if (accepted.length > 0 && mountedRef.current) {
 				const next = [...latestFilesRef.current, ...accepted];
 				// Claim the new set before yielding, so an accept still in
 				// flight appends to this rather than to its own stale capture.
@@ -132,8 +201,49 @@ export function AttachmentsField({
 				onChange(next);
 			}
 		},
-		[onChange, onValidationError, t],
+		[adjustShrinking, onChange, onValidationError, t],
 	);
+
+	// Read through a ref so the listener is registered once per target rather
+	// than on every render (`onValidationError` is usually an inline arrow).
+	const pasteStateRef = useRef({ acceptFiles, disabled });
+	useEffect(() => {
+		pasteStateRef.current = { acceptFiles, disabled };
+	});
+	const pastedCountRef = useRef(0);
+
+	useEffect(() => {
+		const target = pasteTargetRef?.current;
+		if (!target) {
+			return;
+		}
+		const handlePaste = (event: ClipboardEvent) => {
+			// Not gated on compression: a paste has no visible disabled state,
+			// and acceptFiles already appends overlapping accepts safely.
+			if (pasteStateRef.current.disabled || !event.clipboardData) {
+				return;
+			}
+			const images = Array.from(event.clipboardData.files).filter((f) =>
+				f.type.startsWith("image/"),
+			);
+			if (images.length === 0) {
+				return;
+			}
+			// Text copied alongside an image (a document, spreadsheet cells)
+			// still pastes into the focused field; only an image-only paste is
+			// taken over.
+			if (!event.clipboardData.getData("text/plain")) {
+				event.preventDefault();
+			}
+			const firstSequence = pastedCountRef.current + 1;
+			pastedCountRef.current += images.length;
+			void pasteStateRef.current.acceptFiles(
+				images.map((f, i) => nameForPastedImage(f, firstSequence + i)),
+			);
+		};
+		target.addEventListener("paste", handlePaste);
+		return () => target.removeEventListener("paste", handlePaste);
+	}, [pasteTargetRef]);
 
 	return (
 		<div className="space-y-2">
@@ -142,6 +252,7 @@ export function AttachmentsField({
 				accept="image/png,image/jpeg,image/gif,image/webp"
 				ariaLabel={t("dropzoneAriaLabel")}
 				dropHint={t("dropHint")}
+				pasteHint={pasteTargetRef ? t("pasteHint") : undefined}
 				attachButton={t("attachButton")}
 				limitsCaption={
 					compressing ? t("compressing") : t("limitsCaption")

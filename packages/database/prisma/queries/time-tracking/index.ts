@@ -6,8 +6,12 @@
  * member runs.
  */
 
+export * from "./accessible-report";
 export * from "./calendar-evidence";
 export * from "./github-identity";
+export * from "./own-export";
+export * from "./peer-access";
+export * from "./saved-queries";
 export * from "./time-entries";
 export * from "./time-evidence";
 export * from "./time-report";

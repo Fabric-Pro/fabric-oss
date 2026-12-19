@@ -7,7 +7,7 @@ import {
 } from "@repo/utils/time-tracking";
 import { PageTourButton } from "@saas/get-started/components/PageTourButton";
 import { orpc } from "@shared/lib/orpc-query-utils";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Button } from "@ui/components/button";
 import {
 	EmptyState,
@@ -52,6 +52,7 @@ import {
 	todayInZone,
 } from "../lib/zoned-time";
 import { DayView } from "./DayView";
+import { ExportOwnTimeButton } from "./ExportOwnTimeButton";
 import { InfoHint } from "./InfoHint";
 import { MonthCalendar } from "./MonthCalendar";
 import { StartTimerButton } from "./StartTimerButton";
@@ -166,9 +167,6 @@ export function MyTimePage({ organizationId }: { organizationId: string }) {
 			input: { organizationId, from: range.from, to: range.to },
 		}),
 		enabled: browser !== null,
-		// Stepping into another week or month keeps the page (and anything
-		// half typed in the entry line) on screen until the new range arrives.
-		placeholderData: keepPreviousData,
 	});
 
 	const suggestionsQuery = useQuery({
@@ -238,13 +236,11 @@ export function MyTimePage({ organizationId }: { organizationId: string }) {
 	const periodTotal = period.countsWholeRange
 		? (entriesQuery.data?.totalMinutes ?? 0)
 		: minutesByDate(entries, [date])[date];
-	// A whole week or month drawn from the previous range's entries would be
-	// wrong; one day may show from the week kept on screen.
+	const hasExportableEntries = period.countsWholeRange
+		? entries.length > 0
+		: entries.some((entry) => entry.workDate === date);
 	const loading =
-		browser === null ||
-		entriesQuery.isPending ||
-		projectsQuery.isPending ||
-		(period.countsWholeRange && entriesQuery.isPlaceholderData);
+		browser === null || entriesQuery.isPending || projectsQuery.isPending;
 	const failed = entriesQuery.isError || projectsQuery.isError;
 
 	return (
@@ -346,14 +342,24 @@ export function MyTimePage({ organizationId }: { organizationId: string }) {
 						</h2>
 					)}
 				</div>
-				<p className="flex items-baseline gap-3">
-					<span className="text-muted-foreground text-sm">
-						{t(period.total)}
-					</span>
-					<span className="font-semibold text-xl tabular-nums">
-						{loading ? "–" : formatDurationMinutes(periodTotal)}
-					</span>
-				</p>
+				<div className="flex flex-wrap items-center gap-3">
+					<p className="flex items-baseline gap-3">
+						<span className="text-muted-foreground text-sm">
+							{t(period.total)}
+						</span>
+						<span className="font-semibold text-xl tabular-nums">
+							{loading || failed
+								? "–"
+								: formatDurationMinutes(periodTotal)}
+						</span>
+					</p>
+					<ExportOwnTimeButton
+						organizationId={organizationId}
+						from={view === "day" ? date : range.from}
+						to={view === "day" ? date : range.to}
+						disabled={loading || failed || !hasExportableEntries}
+					/>
+				</div>
 			</div>
 
 			{loading ? (

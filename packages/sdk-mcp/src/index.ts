@@ -23,6 +23,10 @@ import {
 	readFabricMcpAppResource,
 	withFabricApp,
 } from "./mcp-apps.js";
+import {
+	registerTimeReportTools,
+	type TimeReportMethods,
+} from "./time-reports.js";
 
 export {
 	buildFabricVisualizePayload,
@@ -66,6 +70,13 @@ export type FabricLike = {
 				role?: string;
 			}>;
 		}>;
+	};
+	timeTracking?: TimeReportMethods & {
+		exportOwnCsv(input: {
+			from: string;
+			to: string;
+			org?: string;
+		}): Promise<{ filename: string; csv: string }>;
 	};
 	projects?: {
 		list(options?: Record<string, unknown>): Promise<
@@ -799,6 +810,37 @@ export function createFabricMcpServer(
 			};
 		},
 	);
+
+	if (fabric.timeTracking) {
+		registerTimeReportTools(server, fabric.timeTracking);
+	}
+
+	const exportOwnCsv = fabric.timeTracking?.exportOwnCsv.bind(
+		fabric.timeTracking,
+	);
+	if (exportOwnCsv) {
+		server.registerTool(
+			"fabric_export_my_time",
+			{
+				title: "Export My Time",
+				description:
+					"Export only your own time for up to 31 work dates in one organization. Does not include notes.",
+				inputSchema: {
+					from: z.iso.date(),
+					to: z.iso.date(),
+					org: z.string().min(1).max(128).optional(),
+				},
+				annotations: { readOnlyHint: true },
+			},
+			async (input) => {
+				const { filename, csv } = await exportOwnCsv(input);
+				return {
+					structuredContent: { filename, csv },
+					content: [{ type: "text", text: csv }],
+				};
+			},
+		);
+	}
 
 	const searchSettings = fabric.projects?.searchSettings?.bind(
 		fabric.projects,

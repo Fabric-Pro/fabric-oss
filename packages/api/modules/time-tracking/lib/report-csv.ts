@@ -40,25 +40,37 @@ export const TIME_REPORT_CSV_HEADER = [
  * ISO 8601 with the UTC offset in force in `timeZone` at that instant, such
  * as `2026-03-02T09:00:00+01:00`, so the value is unambiguous on its own.
  */
-function isoWithOffset(instant: Date, timeZone: string): string {
-	const parts = new Intl.DateTimeFormat("en-CA", {
-		timeZone,
-		year: "numeric",
-		month: "2-digit",
-		day: "2-digit",
-		hour: "2-digit",
-		minute: "2-digit",
-		second: "2-digit",
-		hourCycle: "h23",
-		timeZoneName: "longOffset",
-	}).formatToParts(instant);
+function isoWithOffset(
+	instant: Date,
+	timeZone: string,
+	formatters: Map<string, Intl.DateTimeFormat>,
+): string {
+	let formatter = formatters.get(timeZone);
+	if (!formatter) {
+		formatter = new Intl.DateTimeFormat("en-CA", {
+			timeZone,
+			year: "numeric",
+			month: "2-digit",
+			day: "2-digit",
+			hour: "2-digit",
+			minute: "2-digit",
+			second: "2-digit",
+			hourCycle: "h23",
+			timeZoneName: "longOffset",
+		});
+		formatters.set(timeZone, formatter);
+	}
+	const parts = formatter.formatToParts(instant);
 	const part = (type: Intl.DateTimeFormatPartTypes) =>
 		parts.find((p) => p.type === type)?.value ?? "";
 	const offset = part("timeZoneName").replace("GMT", "") || "+00:00";
 	return `${part("year")}-${part("month")}-${part("day")}T${part("hour")}:${part("minute")}:${part("second")}${offset}`;
 }
 
-function csvRow(row: TimeReportRow): CsvCell[] {
+function csvRow(
+	row: TimeReportRow,
+	formatters: Map<string, Intl.DateTimeFormat>,
+): CsvCell[] {
 	const timed = row.startAt !== null && row.stopAt !== null;
 	return [
 		row.workDate,
@@ -72,14 +84,20 @@ function csvRow(row: TimeReportRow): CsvCell[] {
 		formatDecimalHours(row.durationMinutes),
 		row.billable ? "billable" : "non-billable",
 		row.description,
-		row.startAt ? isoWithOffset(row.startAt, row.timezone) : null,
-		row.stopAt ? isoWithOffset(row.stopAt, row.timezone) : null,
+		row.startAt
+			? isoWithOffset(row.startAt, row.timezone, formatters)
+			: null,
+		row.stopAt ? isoWithOffset(row.stopAt, row.timezone, formatters) : null,
 		timed ? row.timezone : null,
 	];
 }
 
-export function buildTimeReportCsv(report: TimeReport): string {
-	return buildCsv(TIME_REPORT_CSV_HEADER, report.rows.map(csvRow));
+export function buildTimeReportCsv(report: Pick<TimeReport, "rows">): string {
+	const formatters = new Map<string, Intl.DateTimeFormat>();
+	return buildCsv(
+		TIME_REPORT_CSV_HEADER,
+		report.rows.map((row) => csvRow(row, formatters)),
+	);
 }
 
 /** `my-project` from `My Project!`, for a file name. */

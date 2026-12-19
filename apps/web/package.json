@@ -238,6 +238,6 @@
 		"type-check": "tsgo --noEmit --checkers 2",
 		"typegen": "next typegen"
 	},
-	"version": "0.0.29",
+	"version": "0.0.30",
 	"license": "Apache-2.0"
 }

@@ -1,5 +1,11 @@
 # @fabricorg/sdk
 
+## 0.12.0
+
+### Minor Changes
+
+- 2255cb0: Export the day, week, or month shown in My Time. In the project time report, save filters, request access to a teammate’s entries, and export only the rows you can download.
+
 ## 0.11.0
 
 ### Minor Changes

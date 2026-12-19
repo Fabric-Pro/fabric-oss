@@ -7,6 +7,10 @@ import {
 import { useSession } from "@saas/auth/hooks/use-session";
 import { ProjectOrgMemberPicker } from "@saas/projects/components/ProjectOrgMemberPicker";
 import {
+	PROJECT_ROLE_LABELS,
+	projectRoleLabel,
+} from "@saas/projects/lib/project-role-labels";
+import {
 	FunctionTagSelect,
 	type FunctionTagValue,
 } from "@saas/shared/components/FunctionTagSelect";
@@ -82,14 +86,6 @@ type ProjectMember = {
 	invitedAt: Date | null;
 	acceptedAt: Date | null;
 	expiresAt: Date | null;
-};
-
-const ROLE_LABELS: Record<string, string> = {
-	OWNER: "Owner",
-	PROJECT_ADMIN: "Project Admin",
-	EDITOR: "Editor",
-	COMMENTER: "Commenter",
-	VIEWER: "Viewer",
 };
 
 const ROLE_DESCRIPTIONS: Record<string, string> = {
@@ -661,32 +657,47 @@ export function ProjectMembersSettings({ projectId, organizationId }: Props) {
 												<SelectContent>
 													{currentUserIsOwner && (
 														<SelectItem value="OWNER">
-															Owner -{" "}
+															{
+																PROJECT_ROLE_LABELS.OWNER
+															}{" "}
+															-{" "}
 															{
 																ROLE_DESCRIPTIONS.OWNER
 															}
 														</SelectItem>
 													)}
 													<SelectItem value="PROJECT_ADMIN">
-														Project Admin -{" "}
+														{
+															PROJECT_ROLE_LABELS.PROJECT_ADMIN
+														}{" "}
+														-{" "}
 														{
 															ROLE_DESCRIPTIONS.PROJECT_ADMIN
 														}
 													</SelectItem>
 													<SelectItem value="EDITOR">
-														Editor -{" "}
+														{
+															PROJECT_ROLE_LABELS.EDITOR
+														}{" "}
+														-{" "}
 														{
 															ROLE_DESCRIPTIONS.EDITOR
 														}
 													</SelectItem>
 													<SelectItem value="COMMENTER">
-														Commenter -{" "}
+														{
+															PROJECT_ROLE_LABELS.COMMENTER
+														}{" "}
+														-{" "}
 														{
 															ROLE_DESCRIPTIONS.COMMENTER
 														}
 													</SelectItem>
 													<SelectItem value="VIEWER">
-														Viewer -{" "}
+														{
+															PROJECT_ROLE_LABELS.VIEWER
+														}{" "}
+														-{" "}
 														{
 															ROLE_DESCRIPTIONS.VIEWER
 														}
@@ -804,7 +815,9 @@ export function ProjectMembersSettings({ projectId, organizationId }: Props) {
 														className="text-xs"
 													>
 														<ShieldCheckIcon className="size-3 mr-1" />
-														Creator
+														{
+															PROJECT_ROLE_LABELS.OWNER
+														}
 													</Badge>
 												)}
 												{!member.isCreator && (
@@ -812,9 +825,9 @@ export function ProjectMembersSettings({ projectId, organizationId }: Props) {
 														variant="outline"
 														className="text-xs"
 													>
-														{ROLE_LABELS[
-															member.role
-														] || member.role}
+														{projectRoleLabel(
+															member.role,
+														)}
 													</Badge>
 												)}
 												{member.isGuest && (
@@ -1008,9 +1021,9 @@ export function ProjectMembersSettings({ projectId, organizationId }: Props) {
 													variant="outline"
 													className="text-xs"
 												>
-													{ROLE_LABELS[
-														invitation.role
-													] || invitation.role}
+													{projectRoleLabel(
+														invitation.role,
+													)}
 												</Badge>
 												<Badge
 													variant="secondary"
@@ -1160,22 +1173,25 @@ export function ProjectMembersSettings({ projectId, organizationId }: Props) {
 								<SelectContent>
 									{currentUserIsOwner && (
 										<SelectItem value="OWNER">
-											Owner - {ROLE_DESCRIPTIONS.OWNER}
+											{PROJECT_ROLE_LABELS.OWNER} -{" "}
+											{ROLE_DESCRIPTIONS.OWNER}
 										</SelectItem>
 									)}
 									<SelectItem value="PROJECT_ADMIN">
-										Project Admin -{" "}
+										{PROJECT_ROLE_LABELS.PROJECT_ADMIN} -{" "}
 										{ROLE_DESCRIPTIONS.PROJECT_ADMIN}
 									</SelectItem>
 									<SelectItem value="EDITOR">
-										Editor - {ROLE_DESCRIPTIONS.EDITOR}
+										{PROJECT_ROLE_LABELS.EDITOR} -{" "}
+										{ROLE_DESCRIPTIONS.EDITOR}
 									</SelectItem>
 									<SelectItem value="COMMENTER">
-										Commenter -{" "}
+										{PROJECT_ROLE_LABELS.COMMENTER} -{" "}
 										{ROLE_DESCRIPTIONS.COMMENTER}
 									</SelectItem>
 									<SelectItem value="VIEWER">
-										Viewer - {ROLE_DESCRIPTIONS.VIEWER}
+										{PROJECT_ROLE_LABELS.VIEWER} -{" "}
+										{ROLE_DESCRIPTIONS.VIEWER}
 									</SelectItem>
 								</SelectContent>
 							</Select>

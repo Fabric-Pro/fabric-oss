@@ -140,3 +140,31 @@ Draft generation has automatic retries disabled because a new call can consume A
 ## License
 
 [MIT](LICENSE).
+
+
+### Export your time
+
+With an individual credential authorized for `time:export:self`,
+`fabric.timeTracking.exportOwnCsv({ org, from, to })` returns `{ filename, csv }`.
+Supply inclusive work dates (YYYY-MM-DD, up to 31 days). Notes and work-item
+titles aren't included. Organization keys and project-bound sign-ins cannot
+export someone's personal time.
+
+### Project and accessible time reports
+
+Use an individual OAuth token for the organization API. Neither shared API keys, personal keys, nor project-bound tokens can act on peer consent or run these reports. Time operations never add a permission to the underlying project. Dates are inclusive; the longest report covers 366 days.
+
+| Scope | Methods on `fabric.timeTracking` | REST endpoint suffixes under `/api/v1/time-tracking/` (POST) |
+| --- | --- | --- |
+| `time:report:read` | `runReport`, `listQueries` | `reports/run`, `queries/list` |
+| `time:report:export` | `exportReportCsv` | `reports/export` |
+| `time:queries:write` | `saveQuery`, `favoriteQuery`, `removeQuery` | `queries/save`, `queries/favorite`, `queries/remove` |
+| `time:access:request` | `findPeople`, `requestAccess`, `listAccess`, `revokeAccess` | `access/people`, `access/request`, `access/list`, `access/revoke` |
+
+```ts
+const input = { scope: "all-accessible" as const, from: "2026-11-01", to: "2026-11-30" };
+const { rows, excludedRowCount } = await fabric.timeTracking.runReport(input);
+const { csv, exportedRowCount } = await fabric.timeTracking.exportReportCsv(input);
+```
+
+For one project use `scope: "project"` and `projectId`. The organization comes from the sign-in; an optional `org` slug must match. The report, export and filters are checked against current rights on each call. A saved query shares filters only. Access decisions are made by the entry owner in the app, not through automation.

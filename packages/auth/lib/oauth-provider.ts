@@ -213,12 +213,27 @@ async function liveProjectBinding(): Promise<OAuthAuthorizationResourceBinding |
 async function resolveConsentReferenceId(
 	userId: string,
 	activeOrganizationId: unknown,
+	appUrl: string,
 ): Promise<string> {
 	const binding = await liveProjectBinding();
 	const query = (await getOAuthProviderState())?.query;
 	const scopes =
 		new URLSearchParams(query ?? "").get("scope")?.split(/\s+/) ?? [];
 	authorizeOAuthDashboardScope(scopes, binding !== null);
+	if (scopes.some((scope) => scope.startsWith("time:"))) {
+		const audiences = new URLSearchParams(query ?? "").getAll("resource");
+		if (
+			binding ||
+			audiences.length !== 1 ||
+			audiences[0] !== new URL("/api/v1", appUrl).href
+		) {
+			throw new APIError("FORBIDDEN", {
+				error: "access_denied",
+				error_description:
+					"Time tracking requires consent for one organization through the Fabric API.",
+			});
+		}
+	}
 	if (!binding) {
 		const organizationId = await resolveConsentOrganizationId(
 			userId,
@@ -340,6 +355,7 @@ export function createOAuthProviderPlugin(appUrl: string) {
 				resolveConsentReferenceId(
 					user.id,
 					session.activeOrganizationId,
+					appUrl,
 				),
 		},
 		scopes: [...OAUTH_SCOPES],
@@ -347,7 +363,11 @@ export function createOAuthProviderPlugin(appUrl: string) {
 		clientRegistrationAllowedScopes: [...OAUTH_SCOPES],
 		resources: oauthValidAudiences(appUrl).map((identifier) => ({
 			identifier,
-			allowedScopes: [...OAUTH_SCOPES],
+			allowedScopes: OAUTH_SCOPES.filter(
+				(scope) =>
+					!scope.startsWith("time:") ||
+					identifier === new URL("/api/v1", appUrl).href,
+			),
 		})),
 		resourceSeedMode: "insertOnly",
 		clientRegistrationAllowedResources: oauthValidAudiences(appUrl),

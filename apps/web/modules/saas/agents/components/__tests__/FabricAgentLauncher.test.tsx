@@ -860,6 +860,29 @@ describe("FabricAgentLauncher", () => {
 
 		expect(screen.queryByLabelText("Fabric Agent")).not.toBeInTheDocument();
 	});
+
+	// Outside fields the launcher already claims Cmd/Ctrl+J. Inside one it
+	// must still stop the browser's own Ctrl+J, which opens the Downloads
+	// panel on Windows and Linux.
+	it("stops the browser's own Ctrl+J while typing in an input", () => {
+		render(
+			<FabricAgentLauncherProvider>
+				<input aria-label="Title" />
+			</FabricAgentLauncherProvider>,
+		);
+
+		const input = screen.getByRole("textbox", { name: /Title/i });
+		input.focus();
+
+		const notPrevented = fireEvent.keyDown(input, {
+			key: "j",
+			ctrlKey: true,
+			bubbles: true,
+		});
+
+		expect(notPrevented).toBe(false);
+		expect(screen.queryByLabelText("Fabric Agent")).not.toBeInTheDocument();
+	});
 });
 
 describe("FabricAgentLauncher — category settings Assist", () => {
