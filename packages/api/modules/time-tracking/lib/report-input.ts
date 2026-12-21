@@ -73,6 +73,13 @@ export const REPORT_RANGE_ERROR = {
 	path: ["to"],
 };
 
+export function timeReportLimitError(limit: number) {
+	return new ORPCError("BAD_REQUEST", {
+		message: `This report has more than ${limit} entries. Choose a shorter range or narrow the filters.`,
+		data: { reason: "TOO_MANY_ROWS", limit },
+	});
+}
+
 /**
  * The report, or a refusal when it has more entries than one report returns.
  * Refused rather than cut short, so a total on screen is never partial.
@@ -82,10 +89,7 @@ export function requireTimeReport(result: TimeReportResult): TimeReport {
 		case "ok":
 			return result.report;
 		case "too_many_rows":
-			throw new ORPCError("BAD_REQUEST", {
-				message: `This report has more than ${result.limit} entries. Choose a shorter range or narrow the filters.`,
-				data: { reason: "TOO_MANY_ROWS", limit: result.limit },
-			});
+			throw timeReportLimitError(result.limit);
 		default: {
 			const unhandled: never = result;
 			throw new Error(`Unhandled report result: ${String(unhandled)}`);

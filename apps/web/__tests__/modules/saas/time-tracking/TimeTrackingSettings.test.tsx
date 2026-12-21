@@ -109,28 +109,22 @@ function renderWithClient(ui: ReactNode) {
 	);
 }
 
-function renderProject(canEdit = true) {
+function renderProject(canEdit = true, canViewReport = true) {
 	return renderWithClient(
 		<ProjectTimeTrackingSettings
 			projectId="project-a"
 			canEdit={canEdit}
-			reportHref="/app/example-org/projects/project-a/time-report"
+			reportHref={
+				canViewReport
+					? "/app/example-org/projects/project-a/time-report"
+					: undefined
+			}
 		/>,
 	);
 }
 
 beforeEach(() => {
 	vi.clearAllMocks();
-	mockProjectReport.mockResolvedValue({
-		rows: [],
-		projects: [],
-		totals: {
-			billableMinutes: 0,
-			nonBillableMinutes: 0,
-			totalMinutes: 0,
-			peopleCount: 0,
-		},
-	});
 });
 
 describe("ProjectTimeTrackingSettings", () => {
@@ -230,9 +224,9 @@ describe("ProjectTimeTrackingSettings", () => {
 		expect(screen.getByText("readOnly")).toBeInTheDocument();
 	});
 
-	it("links the report only once the server lets the caller read it", async () => {
+	it("links read-only project settings to the report without probing team entries", async () => {
 		mockGetProject.mockResolvedValue(projectSettings);
-		renderProject();
+		renderProject(false, true);
 
 		expect(
 			await screen.findByRole("link", { name: /viewReport/ }),
@@ -240,6 +234,15 @@ describe("ProjectTimeTrackingSettings", () => {
 			"href",
 			"/app/example-org/projects/project-a/time-report",
 		);
+		expect(mockProjectReport).not.toHaveBeenCalled();
+	});
+
+	it("omits the report link when no destination is available", async () => {
+		mockGetProject.mockResolvedValue(projectSettings);
+		renderProject(true, false);
+		await screen.findByRole("radio", { name: "Fixed bid" });
+		expect(screen.queryByRole("link", { name: /viewReport/ })).toBeNull();
+		expect(mockProjectReport).not.toHaveBeenCalled();
 	});
 });
 

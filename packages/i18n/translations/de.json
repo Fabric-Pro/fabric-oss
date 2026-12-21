@@ -360,6 +360,24 @@
 		}
 	},
 	"auth": {
+		"oauth": {
+			"consent": {
+				"scopes": {
+					"time:report:read": "Zugängliche Zeitberichte und gespeicherte Filter lesen.",
+					"time:report:export": "Zeiteinträge mit Exportberechtigung herunterladen.",
+					"time:queries:write": "Zeitfilter anlegen, als Favoriten markieren und löschen, auch freigegebene Projektfilter.",
+					"time:access:request": "Zugriff auf Zeiteinträge anfragen, eigene Anfragen anzeigen oder Freigaben zurückziehen. Dies genehmigt keine Anfrage.",
+					"time:export:self": "Die eigenen Zeiteinträge aus lesbaren Projekten dieser Organisation exportieren, ohne Notizen oder Arbeitselementtitel."
+				},
+				"scopesProject": {
+					"time:report:read": "Erfordert die Anmeldung für eine Organisation, nicht für ein einzelnes Projekt.",
+					"time:report:export": "Erfordert die Anmeldung für eine Organisation, nicht für ein einzelnes Projekt.",
+					"time:queries:write": "Erfordert die Anmeldung für eine Organisation, nicht für ein einzelnes Projekt.",
+					"time:access:request": "Erfordert die Anmeldung für eine Organisation, nicht für ein einzelnes Projekt.",
+					"time:export:self": "Der Export eigener Zeiteinträge erfordert eine Anmeldung für eine Organisation, nicht für ein einzelnes Projekt."
+				}
+			}
+		},
 		"errors": {
 			"emailCanNotBeUpdated": "E-Mail konnte nicht aktualisiert werden.",
 			"emailNotVerified": "Bitte verifiziere zunächst deine E-Mail, bevor du dich anmeldest.",
@@ -847,6 +865,7 @@
 	},
 	"onboarding": {
 		"account": {
+			"assistantHint": "Sobald alles eingerichtet ist, klicke in der Seitenleiste auf „Ask Fabric“ oder drücke <kbd>{shortcut}</kbd>, um deinen KI-Assistenten um Hilfe zu bitten.",
 			"avatar": "Avatar",
 			"avatarDescription": "Klicke auf den Kreis oder ziehe ein Bild hinein, um deinen Avatar hochzuladen.",
 			"name": "Name",
@@ -1716,7 +1735,14 @@
 					"system_deleted": "System-Prompt gelöscht"
 				},
 				"time": {
-					"report_exported": "Zeitbericht exportiert"
+					"report_exported": "Zeitbericht exportiert",
+					"query_saved": "Zeitabfrage gespeichert",
+					"query_deleted": "Zeitabfrage gelöscht",
+					"query_favorite_changed": "Favoritenstatus der Zeitabfrage geändert",
+					"access_requested": "Zugriff auf Zeiteinträge angefragt",
+					"access_approved": "Zugriff auf Zeiteinträge genehmigt",
+					"access_denied": "Zugriff auf Zeiteinträge abgelehnt",
+					"access_revoked": "Freigabe für Zeiteinträge beendet"
 				},
 				"admin": {
 					"auditLog": {
@@ -2022,14 +2048,20 @@
 		},
 		"account": {
 			"avatar": {
+				"cropTitle": "Foto zuschneiden",
 				"description": "Um deinen Avatar zu ändern, klicke auf das Bild in diesem Block und wähle eine Datei von deinem Computer zum Hochladen aus.",
+				"hint": "PNG oder JPG, quadratisch passt am besten. Datei auf das Bild ziehen oder auswählen.",
 				"notifications": {
 					"error": "Avatar konnte nicht aktualisiert werden",
 					"success": "Avatar wurde erfolgreich aktualisiert",
 					"deleteError": "Avatar konnte nicht entfernt werden",
 					"deleteSuccess": "Avatar wurde erfolgreich entfernt"
 				},
-				"title": "Dein Avatar"
+				"remove": "Entfernen",
+				"removeLabel": "Avatar entfernen",
+				"replace": "Foto ersetzen",
+				"title": "Dein Avatar",
+				"upload": "Foto hochladen"
 			},
 			"changeEmail": {
 				"description": "Um deine E-Mail zu ändern, ändere sie im Eingabefeld und drücke auf Speichern. Du musst die neue E-Mail bestätigen, bevor sie aktiv wird.",
@@ -3214,13 +3246,15 @@
 		"settingsSearch": {
 			"shortLabel": "Einstellung suchen",
 			"label": "Projekteinstellungen durchsuchen",
-			"placeholder": "Beschreibe, was du konfigurieren möchtest",
-			"submit": "Suchen",
+			"placeholder": "Gib den Namen einer Einstellung ein oder beschreibe, was du konfigurieren möchtest",
+			"submit": "Mit KI suchen",
 			"searching": "Einstellungen werden durchsucht…",
+			"loadingSettings": "Einstellungen werden geladen…",
 			"opening": "Zugriff auf den Abschnitt wird geprüft…",
+			"noMatches": "Keine Einstellung passt. Versuche andere Wörter oder suche mit KI.",
 			"noResults": "Keine passenden Einstellungen. Beschreibe, was du konfigurieren möchtest.",
-			"resultCount": "{count, plural, one {# passender Abschnitt} other {# passende Abschnitte}}",
-			"results": "Passende Einstellungsabschnitte",
+			"resultCount": "{count, plural, one {# passende Einstellung} other {# passende Einstellungen}}",
+			"results": "Passende Einstellungen",
 			"location": "Projekteinstellungen",
 			"unavailable": "Die Einstellungssuche ist nicht verfügbar. Nutze die Einstellungsnavigation oder versuche es erneut.",
 			"destinationUnavailable": "Dieser Einstellungsabschnitt konnte nicht geöffnet werden."
@@ -4685,6 +4719,7 @@
 				"titleInsufficient": "Description was short — using placeholder title. You can edit it any time.",
 				"attachments": {
 					"dropHint": "Drop images here",
+					"pasteHint": "oder ein Bild aus der Zwischenablage einfügen",
 					"attachButton": "Attach images",
 					"limitsCaption": "PNG · JPEG · GIF · WebP · up to 5 MB each",
 					"removeAriaLabel": "Remove attachment {name}",
@@ -8507,6 +8542,7 @@
 			"date": "Arbeitstag",
 			"person": "Person",
 			"project": "Projekt",
+			"projectType": "Projektart",
 			"activity": "Tätigkeit",
 			"workItem": "Arbeitselement",
 			"time": "Uhrzeit",
@@ -8557,7 +8593,74 @@
 			"notBillable": "Nicht abrechenbar",
 			"viewReport": "Zeitbericht anzeigen"
 		},
+		"queries": {
+			"title": "Gespeicherte Abfragen",
+			"hint": "Gespeichert werden Zeitraum und Filter, nicht die Einträge. Beim Ausführen gelten deine aktuellen Rechte.",
+			"mine": "Meine Abfragen",
+			"project": "Im Projekt geteilt",
+			"favorites": "Favoriten",
+			"loadFailed": "Abfragen konnten nicht geladen werden.",
+			"loading": "Abfragen werden geladen…",
+			"empty": "Noch keine Abfragen vorhanden.",
+			"run": "{name} ausführen",
+			"favorite": "{name} als Favorit markieren",
+			"delete": "{name} löschen",
+			"confirmDelete": "Löschen bestätigen",
+			"deleteHint": "Nur die gespeicherten Filter werden gelöscht. Die Zeiteinträge bleiben erhalten.",
+			"cancel": "Abbrechen",
+			"name": "Name der Abfrage",
+			"share": "Diese Filter mit Projektmitgliedern teilen",
+			"saveAs": "Aktuelle Filter als Abfrage speichern",
+			"nameConflict": "Hier gibt es bereits eine Abfrage mit diesem Namen.",
+			"writeFailed": "Die Änderung konnte nicht gespeichert werden. Versuche es erneut.",
+			"more": "Weitere Abfragen laden"
+		},
+		"peerAccess": {
+			"manage": "Projektzeitfreigaben verwalten",
+			"title": "Zeitfreigaben",
+			"hint": "Frage Zeiten eines Teammitglieds nur für dieses Projekt an. Das Mitglied entscheidet über Lese- und Exportrechte.",
+			"loading": "Anfragen werden geladen…",
+			"unavailable": "Zeitfreigaben erfordern eine aktive Mitgliedschaft in Projekt und Organisation.",
+			"rosterUnavailable": "Die Projektmitgliederliste ist nicht verfügbar.",
+			"findingCandidates": "Projektmitglieder werden gesucht…",
+			"noCandidates": "Keine passenden Mitglieder auf dieser Seite.",
+			"person": "Projektmitglied wählen",
+			"request": "Zugriff anfragen",
+			"empty": "Keine Anfragen oder Freigaben.",
+			"previous": "Zurück",
+			"next": "Weiter",
+			"failed": "Zugriff konnte nicht geändert werden. Lade die Liste erneut.",
+			"inactiveHint": "Die Freigabe ist inaktiv. Über diesen Zugriff sind keine Einträge sichtbar. Beende ihn, damit er nicht wieder aktiv wird.",
+			"endAccess": "Zugriff beenden",
+			"incomingRequest": "{name} möchte deine Projektzeiten einsehen",
+			"outgoingRequest": "Du hast Zugriff auf die Projektzeiten von {name} angefragt",
+			"outgoingData": "Freigabe deiner Projektzeiten für {name}",
+			"incomingData": "Zugriff auf die Projektzeiten von {name}",
+			"member": "Projektmitglied",
+			"consentHint": "Du kannst den Zugriff jederzeit widerrufen. Er endet, wenn eine Mitgliedschaft endet. Bereits heruntergeladene CSV-Dateien bleiben erhalten.",
+			"from": "Einträge freigeben ab",
+			"allowExport": "Auch CSV-Export erlauben",
+			"approve": "Genehmigen",
+			"deny": "Ablehnen",
+			"waiting": "Genehmigung ausstehend",
+			"exportFrom": "Lesen und CSV-Export ab {date}",
+			"viewFrom": "Nur lesen ab {date}",
+			"cancel": "Anfrage zurückziehen",
+			"revoke": "Zugriff widerrufen",
+			"search": "Projektmitglied suchen",
+			"morePeople": "Weitere Mitglieder",
+			"firstPeople": "Erste Mitglieder"
+		},
 		"report": {
+			"aboutProject": "Der Bericht zeigt die für dich sichtbaren Einträge im gewählten Zeitraum. Die CSV enthält nur Einträge mit Exportrecht. Die Projektart entspricht der aktuellen Einstellung.",
+			"queryScope": "Zeitauswahl",
+			"thisProject": "Dieses Projekt",
+			"myEntries": "Meine Zeiten in dieser Organisation",
+			"allAccessible": "Alle freigegebenen Zeiten",
+			"savedWorkItem": "Gespeichertes Arbeitselement",
+			"myEntriesHint": "Deine eigenen Einträge in dieser Organisation für den angezeigten Zeitraum.",
+			"accessibleHint": "Enthält alle für dich sichtbaren Einträge dieser Organisation im angezeigten Zeitraum.",
+			"viewOnly": "{count, plural, one {# Eintrag mit Leserecht ist nicht in der CSV enthalten.} other {# Einträge mit Leserecht sind nicht in der CSV enthalten.}}",
 			"titleOrganization": "Zeitberichte",
 			"titleProject": "Zeitbericht",
 			"aboutTitle": "Über Zeitberichte",
@@ -8575,6 +8678,8 @@
 			"tooManyRows": "Dieser Bericht hat zu viele Einträge, um ihn auf einmal anzuzeigen. Grenzen Sie die Filter ein, um ihn zu sehen.",
 			"noAccess": "Sie haben keinen Zugriff auf diesen Zeitbericht.",
 			"filters": {
+				"me": "Ich",
+				"savedPerson": "Person im gespeicherten Filter",
 				"filter": "Filter",
 				"activeCount": "{count, plural, one {# aktiver Filter} other {# aktive Filter}}",
 				"project": "Projekt",
@@ -8606,7 +8711,11 @@
 				"billable": "Abrechenbar",
 				"nonBillable": "Nicht abrechenbar",
 				"total": "Gesamt",
-				"showAll": "Alle {count} Einträge anzeigen"
+				"entryRange": "Einträge {from}–{to} von {total}",
+				"previous": "Zurück",
+				"next": "Weiter",
+				"previousEntries": "Vorherige Seite der Einträge für {project}",
+				"nextEntries": "Nächste Seite der Einträge für {project}"
 			}
 		},
 		"timer": {

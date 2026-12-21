@@ -105,7 +105,87 @@ beforeEach(() => {
 	mocks.timeEntry.findMany.mockResolvedValue([]);
 });
 
+describe("own export rows", () => {
+	it("reads only export columns from the current actor's authorized projects, with a hard limit", async () => {
+		const { loadOwnTimeExportRows } = await import("../own-export");
+		const { MAX_TIME_REPORT_ROWS } = await import("../time-report");
+		const input = {
+			organizationId: "org-1",
+			userId: "user-1",
+			projectIds: ["project-a"],
+			from: "2026-11-01",
+			to: "2026-11-30",
+		};
+		mocks.timeEntry.findMany
+			.mockResolvedValueOnce([savedRow()])
+			.mockResolvedValueOnce(new Array(MAX_TIME_REPORT_ROWS + 1));
+		expect(await loadOwnTimeExportRows(input)).toMatchObject({
+			status: "ok",
+			rows: [{ workDate: "2026-11-10", projectName: "Project A" }],
+		});
+		const [query] = mocks.timeEntry.findMany.mock.calls[0];
+		expect(query.where).toEqual({
+			organizationId: "org-1",
+			userId: "user-1",
+			projectId: { in: ["project-a"] },
+			project: { organizationId: "org-1", deletedAt: null },
+			workDate: {
+				gte: new Date("2026-11-01T00:00:00Z"),
+				lte: new Date("2026-11-30T00:00:00Z"),
+			},
+		});
+		expect(Object.keys(query.select).sort()).toEqual(
+			[
+				"workDate",
+				"project",
+				"activity",
+				"durationMinutes",
+				"billable",
+			].sort(),
+		);
+		expect(query.take).toBe(MAX_TIME_REPORT_ROWS + 1);
+		expect(await loadOwnTimeExportRows(input)).toEqual({
+			status: "too_many_rows",
+			limit: MAX_TIME_REPORT_ROWS,
+		});
+	});
+});
+
 describe("listTimeAccessRows", () => {
+	it("limits export candidates to the author's dates and organization, including completed projects", async () => {
+		await listTimeAccessRows({
+			organizationId: "org-1",
+			userId: "user-1",
+			projects: {
+				authoredBetween: { from: "2026-11-01", to: "2026-11-30" },
+			},
+		});
+		expect(mocks.member.findFirst.mock.calls[0][0].where).toMatchObject({
+			organization: { deletedAt: null },
+			user: {
+				OR: [
+					{ banned: null },
+					{ banned: false },
+					{ banExpires: { lte: expect.any(Date) } },
+				],
+			},
+		});
+		expect(mocks.project.findMany.mock.calls[0][0].where).toEqual({
+			organizationId: "org-1",
+			deletedAt: null,
+			timeEntries: {
+				some: {
+					organizationId: "org-1",
+					userId: "user-1",
+					workDate: {
+						gte: new Date("2026-11-01T00:00:00Z"),
+						lte: new Date("2026-11-30T00:00:00Z"),
+					},
+				},
+			},
+		});
+	});
+
 	it("offers only live ACTIVE projects for new time", async () => {
 		await listTimeAccessRows({
 			organizationId: "org-1",

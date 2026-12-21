@@ -408,9 +408,9 @@ Vorlagen aus bestehenden Projekten erstellen:
 
 ### Eine Einstellung finden
 
-Öffnen Sie den Tab **Einstellungen** eines Projekts. Beschreiben Sie unter **Projekteinstellungen durchsuchen**, was Sie konfigurieren möchten. Suchen Sie zum Beispiel nach „einem Teammitglied Zugriff geben“. Wählen Sie ein Ergebnis aus, um den Abschnitt im aktuellen Projekt zu öffnen.
+Öffnen Sie den Tab **Einstellungen** eines Projekts. Geben Sie unter **Projekteinstellungen durchsuchen** den Namen einer Einstellung ein, zum Beispiel „Categories“. Passende Einstellungen erscheinen schon während der Eingabe, unabhängig von Groß- und Kleinschreibung, jeweils unter dem Abschnitt, der sie enthält. Wählen Sie ein Ergebnis aus oder drücken Sie die Eingabetaste für das erste, um es im aktuellen Projekt zu öffnen. Einstellungen mit eigener Karte, etwa Categories, öffnen sich direkt bei dieser Karte.
 
-Die KI sucht in den Abschnitten, auf die Sie Zugriff haben. Beim Öffnen eines Ergebnisses bleiben die Einstellungswerte unverändert. Ist die Suche nicht verfügbar, verwenden Sie die Einstellungsnavigation.
+Passt keine Einstellung, wählen Sie **Mit KI suchen** und beschreiben Sie stattdessen, was Sie konfigurieren möchten, zum Beispiel „einem Teammitglied Zugriff geben“. Die KI sucht in den Abschnitten, auf die Sie Zugriff haben. Beim Öffnen eines Ergebnisses bleiben die Einstellungswerte unverändert. Ist die KI-Suche nicht verfügbar, verwenden Sie die Einstellungsnavigation.
 
 In der CLI können Sie `fabric projects search-settings example-project "einem Teammitglied Zugriff geben"` ausführen. Im SDK verwenden Sie `projects.searchSettings`, in MCP `fabric_search_project_settings`. API-Zugangsdaten benötigen `projects:read`. Der Inhaber muss die Projekteinstellungen einsehen dürfen.
 

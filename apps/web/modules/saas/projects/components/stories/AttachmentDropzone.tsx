@@ -1,7 +1,7 @@
 "use client";
 
 import { Button } from "@ui/components/button";
-import { useRef } from "react";
+import { useId, useRef } from "react";
 
 export interface AttachmentDropzoneProps {
 	/** Prefix for the `-dropzone` / `-input` test ids (e.g. "attachments-field"). */
@@ -10,6 +10,8 @@ export interface AttachmentDropzoneProps {
 	accept: string;
 	ariaLabel: string;
 	dropHint: string;
+	/** Optional line saying images can be pasted; also the zone's description. */
+	pasteHint?: string;
 	attachButton: string;
 	limitsCaption: string;
 	disabled?: boolean;
@@ -28,12 +30,14 @@ export function AttachmentDropzone({
 	accept,
 	ariaLabel,
 	dropHint,
+	pasteHint,
 	attachButton,
 	limitsCaption,
 	disabled,
 	onFiles,
 }: AttachmentDropzoneProps) {
 	const inputRef = useRef<HTMLInputElement>(null);
+	const pasteHintId = useId();
 
 	return (
 		<div
@@ -41,6 +45,9 @@ export function AttachmentDropzone({
 			role="button"
 			tabIndex={disabled ? -1 : 0}
 			aria-label={ariaLabel}
+			// The aria-label replaces child text for assistive tech, so the
+			// paste hint is linked as the description to be announced at all.
+			aria-describedby={pasteHint ? pasteHintId : undefined}
 			onDragOver={(e) => e.preventDefault()}
 			onDrop={(e) => {
 				e.preventDefault();
@@ -63,6 +70,11 @@ export function AttachmentDropzone({
 			<p className="text-xs uppercase tracking-[0.2em] text-muted-foreground">
 				{dropHint}
 			</p>
+			{pasteHint && (
+				<p id={pasteHintId} className="text-xs text-muted-foreground">
+					{pasteHint}
+				</p>
+			)}
 			<Button
 				type="button"
 				variant="ghost"

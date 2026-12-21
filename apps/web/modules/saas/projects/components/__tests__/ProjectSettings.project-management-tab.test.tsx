@@ -1,5 +1,15 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const { scrollToWhenRendered, searchProps } = vi.hoisted(() => ({
+	scrollToWhenRendered: vi.fn(),
+	searchProps: {
+		onOpenSection: (() => false) as (
+			tab: string,
+			anchor?: string,
+		) => boolean,
+	},
+}));
 
 vi.mock("next-intl", () => ({
 	useTranslations: (namespace?: string) => {
@@ -143,6 +153,17 @@ vi.mock("../TeamsChatMonitorSettings", () => ({
 vi.mock("../coding-runs/LaunchFabricDesktopBar", () => ({
 	LaunchFabricDesktopBar: () => null,
 }));
+// Keeps the search box's callback so a test can open a result through it.
+vi.mock("../ProjectSettingsSearch", () => ({
+	ProjectSettingsSearch: (props: typeof searchProps) => {
+		searchProps.onOpenSection = props.onOpenSection;
+		return null;
+	},
+}));
+vi.mock("../settings-tab-navigation", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../settings-tab-navigation")>()),
+	scrollToWhenRendered,
+}));
 vi.mock(
 	"@saas/projects/components/capability-gates/CapabilityGateBanner",
 	() => ({
@@ -199,6 +220,52 @@ function renderSettings(
 
 beforeEach(() => {
 	sessionStorage.clear();
+	scrollToWhenRendered.mockReset();
+});
+
+describe("ProjectSettings — opening a settings search result", () => {
+	it("opens the section and focuses the card a keyword result names", () => {
+		renderSettings();
+		let opened = false;
+		act(() => {
+			opened = searchProps.onOpenSection(
+				"project-management",
+				"project-stage-visibility-settings",
+			);
+		});
+		expect(opened).toBe(true);
+		expect(
+			screen.getByRole("heading", { name: "Feature stages" }),
+		).toBeInTheDocument();
+		expect(scrollToWhenRendered).toHaveBeenCalledExactlyOnceWith(
+			"project-stage-visibility-settings",
+			{ focus: true },
+		);
+		// Focusable, so the focus lands on the card and Tab continues inside it.
+		expect(
+			document.getElementById("project-stage-visibility-settings"),
+		).toHaveAttribute("tabindex", "-1");
+		expect(
+			document.getElementById("project-initiatives-settings"),
+		).toHaveAttribute("tabindex", "-1");
+	});
+
+	it("opens and focuses the section itself for a result without a card", () => {
+		renderSettings();
+		act(() => {
+			searchProps.onOpenSection("members");
+		});
+		expect(scrollToWhenRendered).toHaveBeenCalledExactlyOnceWith(
+			"project-settings-section-project_example-members",
+			{ focus: true },
+		);
+	});
+
+	it("refuses to open the Danger Zone from search", () => {
+		renderSettings();
+		expect(searchProps.onOpenSection("danger")).toBe(false);
+		expect(scrollToWhenRendered).not.toHaveBeenCalled();
+	});
 });
 
 describe("ProjectSettings — Project Management tab", () => {

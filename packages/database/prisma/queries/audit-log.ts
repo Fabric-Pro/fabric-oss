@@ -719,6 +719,13 @@ export const AUDIT_ACTIONS = [
 	// shared with `audit.exported`) rather than derived from the action prefix.
 	// Reading the report on screen is not recorded.
 	"time.report_exported",
+	"time.query_saved",
+	"time.query_deleted",
+	"time.query_favorite_changed",
+	"time.access_requested",
+	"time.access_approved",
+	"time.access_denied",
+	"time.access_revoked",
 	// mcp (4) — MCP data-source credential-config lifecycle (SOC 2 CC7.2). A
 	// tenant creating/updating/deleting an MCP config manages stored credentials,
 	// so each mutation is recorded in the audit ledger.
@@ -1195,6 +1202,10 @@ export function mapToLegacyEventType(action: string): AuditEventType {
 		case "audit.api_request":
 			return "DATA_READ";
 		case "org.member.invited":
+		case "time.access_requested":
+		case "time.access_approved":
+		case "time.access_denied":
+		case "time.access_revoked":
 		case "org.member.role_changed":
 		case "org.member.removed":
 		case "org.member.left":
@@ -1237,11 +1248,13 @@ export function mapToLegacyEventType(action: string): AuditEventType {
 			return "DATA_EXPORT";
 		case "audit.retention.purged":
 			return "DATA_DELETE";
+		case "time.query_deleted":
 		case "org.deleted":
 		case "org.purged":
 		case "project.deleted":
 		case "story.deleted":
 			return "DATA_DELETE";
+		case "time.query_favorite_changed":
 		case "org.restored":
 		case "org.updated":
 		case "org.settings.updated":

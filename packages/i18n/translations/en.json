@@ -475,11 +475,21 @@
 					"memory:write": "Write files to this organization's project Living Memory folders in their repositories; may commit directly to the synced branch where a project admin allowed it.",
 					"agents:read": "Read your saved agents' background runs, results and recurring schedules in this organization.",
 					"agents:execute": "Run API-enabled saved agents and request cancellation of your background runs. Completed actions are not undone.",
+					"time:report:read": "View time reports and saved filters you can access.",
+					"time:report:export": "Download time entries you have permission to export.",
+					"time:queries:write": "Create, favorite, and delete saved time filters, including shared project filters.",
+					"time:access:request": "Request access to a teammate’s time, review your requests, or withdraw sharing. This does not approve a request.",
+					"time:export:self": "Export your own recorded time from projects you can read in this organization. Notes and work-item titles are excluded.",
 					"agents:schedule": "Create and change recurring runs for your API-enabled agents, or pause an existing schedule. Also requires Agents Execute.",
 					"dashboard:read": "Read your protected dashboard metrics and generate private summaries for the project selected at sign-in.",
 					"offline_access": "Stay signed in until you revoke it."
 				},
 				"scopesProject": {
+					"time:report:read": "Requires signing in for one organization, not a single project.",
+					"time:report:export": "Requires signing in for one organization, not a single project.",
+					"time:queries:write": "Requires signing in for one organization, not a single project.",
+					"time:access:request": "Requires signing in for one organization, not a single project.",
+					"time:export:self": "Time export requires an organization sign-in and is not available for a project sign-in.",
 					"dashboard:read": "Read your protected dashboard metrics and generate private summaries for this project.",
 					"mcp:read": "Read this project and its features, decisions, revisions, documents and context, and search its knowledge.",
 					"instructions:read": "Read this project's coding instructions.",
@@ -650,7 +660,7 @@
 			"expiredMessage": "Your invitation to <projectName></projectName> has expired. Ask the person who invited you to send a new one.",
 			"expiredNotice": "This invitation is no longer valid.",
 			"pendingTitle": "You're invited to a project",
-			"pendingMessage": "Accept to get access as a <role></role> on <projectName></projectName>.",
+			"pendingMessage": "Accept to join <projectName></projectName> as <role></role>.",
 			"decline": "Decline",
 			"accept": "Accept",
 			"invitationNotFound": "Invitation not found or expired",
@@ -1051,6 +1061,7 @@
 	},
 	"onboarding": {
 		"account": {
+			"assistantHint": "Once you are set up, click Ask Fabric in the sidebar or press <kbd>{shortcut}</kbd> to ask your AI assistant for help.",
 			"avatar": "Avatar",
 			"avatarDescription": "Click the circle or drop an image to it to upload your avatar.",
 			"name": "Name",
@@ -2124,7 +2135,14 @@
 					"system_deleted": "System prompt deleted"
 				},
 				"time": {
-					"report_exported": "Time report exported"
+					"report_exported": "Time report exported",
+					"query_saved": "Time query saved",
+					"query_deleted": "Time query deleted",
+					"query_favorite_changed": "Time query favorite changed",
+					"access_requested": "Time access requested",
+					"access_approved": "Time access approved",
+					"access_denied": "Time access denied",
+					"access_revoked": "Time access ended"
 				},
 				"admin": {
 					"auditLog": {
@@ -2436,14 +2454,20 @@
 		},
 		"account": {
 			"avatar": {
+				"cropTitle": "Crop your photo",
 				"description": "To change your avatar click the picture in this block and select a file from your computer to upload.",
+				"hint": "PNG or JPG, square works best. Drag a file onto the picture or choose one.",
 				"notifications": {
 					"error": "Could not update avatar",
 					"success": "Avatar was updated successfully",
 					"deleteError": "Could not remove avatar",
 					"deleteSuccess": "Avatar was removed successfully"
 				},
-				"title": "Your avatar"
+				"remove": "Remove",
+				"removeLabel": "Remove avatar",
+				"replace": "Replace photo",
+				"title": "Your avatar",
+				"upload": "Upload photo"
 			},
 			"changeEmail": {
 				"description": "To change your email, enter the new email and hit save. You will have to confirm the new email before it will become active.",
@@ -3580,13 +3604,15 @@
 		"settingsSearch": {
 			"shortLabel": "Find settings",
 			"label": "Search project settings",
-			"placeholder": "Describe what you want to configure",
-			"submit": "Search",
+			"placeholder": "Type a setting name, or describe what you want to configure",
+			"submit": "Search with AI",
 			"searching": "Searching settings…",
+			"loadingSettings": "Loading settings…",
 			"opening": "Checking section access…",
+			"noMatches": "No settings match. Try other words or search with AI.",
 			"noResults": "No matching settings. Try describing what you want to configure.",
-			"resultCount": "{count, plural, one {# matching section} other {# matching sections}}",
-			"results": "Matching settings sections",
+			"resultCount": "{count, plural, one {# matching setting} other {# matching settings}}",
+			"results": "Matching settings",
 			"location": "Project settings",
 			"unavailable": "Settings search is unavailable. Browse the settings sections or try again.",
 			"destinationUnavailable": "This settings section could not be opened."
@@ -5291,6 +5317,7 @@
 				},
 				"attachments": {
 					"dropHint": "Drop images here",
+					"pasteHint": "or paste an image from the clipboard",
 					"attachButton": "Attach images",
 					"limitsCaption": "PNG · JPEG · GIF · WebP · large images are shrunk automatically",
 					"removeAriaLabel": "Remove attachment {name}",
@@ -12351,6 +12378,7 @@
 			"date": "Date",
 			"person": "Person",
 			"project": "Project",
+			"projectType": "Project type",
 			"activity": "Activity",
 			"workItem": "Work item",
 			"time": "Time",
@@ -12401,7 +12429,74 @@
 			"notBillable": "Not billable",
 			"viewReport": "View time report"
 		},
+		"queries": {
+			"title": "Saved queries",
+			"hint": "Save the dates and filters, not the entries. Each run uses your current access.",
+			"mine": "My queries",
+			"project": "Shared in this project",
+			"favorites": "Favorites",
+			"loadFailed": "Could not load saved queries.",
+			"loading": "Loading queries…",
+			"empty": "No queries here yet.",
+			"run": "Run {name}",
+			"favorite": "Favorite {name}",
+			"delete": "Delete {name}",
+			"confirmDelete": "Confirm deletion",
+			"deleteHint": "This removes the saved filters, not the time entries.",
+			"cancel": "Cancel",
+			"name": "Query name",
+			"share": "Share these filters with project members",
+			"saveAs": "Save current filters as a query",
+			"nameConflict": "A query with that name already exists here.",
+			"writeFailed": "Could not save that change. Try again.",
+			"more": "Load more queries"
+		},
+		"peerAccess": {
+			"manage": "Manage project time access",
+			"title": "Time access",
+			"hint": "Request a teammate’s time for this project only. They decide what you can view and export.",
+			"loading": "Loading access requests…",
+			"unavailable": "Peer sharing requires active membership in this project and organization.",
+			"rosterUnavailable": "The project member list is unavailable.",
+			"findingCandidates": "Looking for project members…",
+			"noCandidates": "No eligible members on this page.",
+			"person": "Choose a project member",
+			"request": "Request access",
+			"empty": "No access requests or grants.",
+			"previous": "Previous",
+			"next": "Next",
+			"failed": "Could not update access. Refresh the list and try again.",
+			"inactiveHint": "Sharing is inactive. No entries are shared through this access. You can end it to prevent it from resuming.",
+			"endAccess": "End access",
+			"incomingRequest": "{name} requested access to your project time",
+			"outgoingRequest": "You requested access to project time from {name}",
+			"outgoingData": "Sharing your project time with {name}",
+			"incomingData": "Access to project time from {name}",
+			"member": "Project member",
+			"consentHint": "You can revoke access at any time. Sharing ends if either membership ends. CSV files already downloaded cannot be recalled.",
+			"from": "Share entries dated on or after",
+			"allowExport": "Also allow CSV export",
+			"approve": "Approve",
+			"deny": "Decline",
+			"waiting": "Waiting for approval",
+			"exportFrom": "View and CSV export from {date}",
+			"viewFrom": "View only from {date}",
+			"cancel": "Cancel request",
+			"revoke": "Revoke access",
+			"search": "Find a project member",
+			"morePeople": "Next members",
+			"firstPeople": "First members"
+		},
 		"report": {
+			"aboutProject": "This report shows the entries you can view for the selected dates. CSV includes only entries you can export. Project type uses the project’s current setting.",
+			"queryScope": "Time included",
+			"thisProject": "This project",
+			"myEntries": "My time in this organization",
+			"allAccessible": "All accessible time",
+			"savedWorkItem": "Saved work item",
+			"myEntriesHint": "Your own entries across this organization, for the dates shown.",
+			"accessibleHint": "Includes entries you can view across this organization, for the dates shown.",
+			"viewOnly": "{count, plural, one {# view-only entry is excluded from CSV.} other {# view-only entries are excluded from CSV.}}",
 			"titleOrganization": "Time reports",
 			"titleProject": "Time report",
 			"aboutTitle": "About time reports",
@@ -12419,6 +12514,8 @@
 			"tooManyRows": "This report has too many entries to show at once. Narrow the filters to see it.",
 			"noAccess": "You do not have access to this time report.",
 			"filters": {
+				"me": "Me",
+				"savedPerson": "Person in saved filter",
 				"filter": "Filter",
 				"activeCount": "{count, plural, one {# active filter} other {# active filters}}",
 				"project": "Project",
@@ -12450,7 +12547,11 @@
 				"billable": "Billable",
 				"nonBillable": "Non-billable",
 				"total": "Total",
-				"showAll": "Show all {count} entries"
+				"entryRange": "Entries {from}–{to} of {total}",
+				"previous": "Previous",
+				"next": "Next",
+				"previousEntries": "Previous page of {project} entries",
+				"nextEntries": "Next page of {project} entries"
 			}
 		},
 		"timer": {

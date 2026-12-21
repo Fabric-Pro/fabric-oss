@@ -25,12 +25,22 @@ const {
 	mockProjectReport,
 	mockExportOrganization,
 	mockTriggerDownload,
+	mockAccessible,
+	mockExportAccessible,
+	mockAccessList,
+	mockCandidates,
+	mockRequest,
 	procedure,
 } = vi.hoisted(() => ({
 	mockOrganizationReport: vi.fn(),
 	mockProjectReport: vi.fn(),
 	mockExportOrganization: vi.fn(),
 	mockTriggerDownload: vi.fn(),
+	mockAccessible: vi.fn(),
+	mockExportAccessible: vi.fn(),
+	mockAccessList: vi.fn(),
+	mockCandidates: vi.fn(),
+	mockRequest: vi.fn(),
 	/** A procedure's query utilities, keyed the way oRPC keys them. */
 	procedure: (path: string, call: (input: unknown) => unknown) => ({
 		key: () => [["timeTracking", path]],
@@ -38,6 +48,10 @@ const {
 			["timeTracking", path],
 			{ input, type: "query" },
 		],
+		queryOptions: ({ input }: { input: unknown }) => ({
+			queryKey: [["timeTracking", path], { input, type: "query" }],
+			queryFn: () => call(input),
+		}),
 		call,
 	}),
 }));
@@ -45,6 +59,16 @@ const {
 vi.mock("@shared/lib/orpc-query-utils", () => ({
 	orpc: {
 		timeTracking: {
+			peerAccess: {
+				list: procedure("peerAccess.list", mockAccessList),
+				candidates: procedure("peerAccess.candidates", mockCandidates),
+				request: procedure("peerAccess.request", mockRequest),
+			},
+			accessibleReport: procedure("accessibleReport", mockAccessible),
+			exportAccessibleReportCsv: procedure(
+				"exportAccessibleReportCsv",
+				mockExportAccessible,
+			),
 			organizationReport: procedure(
 				"organizationReport",
 				mockOrganizationReport,
@@ -173,15 +197,22 @@ function renderReport() {
 	);
 }
 
-function renderProjectReport() {
-	const queryClient = new QueryClient({
+function renderProjectReport(
+	teamReport = true,
+	member = true,
+	queryClient = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
-	});
+	}),
+) {
 	return render(
 		<QueryClientProvider client={queryClient}>
 			<TimeReport
 				scope={{
 					kind: "project",
+					peerSharing: true,
+					actorId: "me",
+					teamReport,
+					member,
 					projectId: "project-a",
 					organizationId: "org-1",
 				}}
@@ -404,5 +435,209 @@ describe("TimeReport for a project", () => {
 		expect(
 			await screen.findByRole("combobox", { name: "workItem" }),
 		).toBeInTheDocument();
+	});
+});
+
+describe("accessible project report", () => {
+	it("reads the current project only and disables CSV for view-only entries", async () => {
+		mockAccessible.mockResolvedValue({
+			...report,
+			excludedRowCount: 2,
+			exportableRowCount: 0,
+		});
+		renderProjectReport(false);
+		await screen.findByRole("table");
+		expect(mockProjectReport).not.toHaveBeenCalled();
+		expect(mockAccessible).toHaveBeenCalledWith({
+			organizationId: "org-1",
+			projectId: "project-a",
+			scope: "project",
+			from: "2026-11-01",
+			to: "2026-11-30",
+		});
+		expect(
+			screen.getByRole("button", { name: "exportCsv" }),
+		).toBeDisabled();
+		expect(screen.getByText(/viewOnly/)).toBeVisible();
+	});
+	it("a viewer without any grants requests project access without reading the team report", async () => {
+		mockAccessible.mockResolvedValue({
+			rows: [],
+			projects: [],
+			totals: {
+				totalMinutes: 0,
+				billableMinutes: 0,
+				nonBillableMinutes: 0,
+				peopleCount: 0,
+			},
+			exportableRowCount: 0,
+			excludedRowCount: 0,
+		});
+		mockAccessList.mockResolvedValue({
+			actorId: "me",
+			requests: [],
+			nextCursor: null,
+		});
+		mockCandidates.mockResolvedValue({
+			people: [{ id: "peer", name: "Rae" }],
+			nextCursor: null,
+		});
+		mockRequest.mockResolvedValue({ id: "r1" });
+		renderProjectReport(false, true);
+		await screen.findByText("empty");
+		expect(mockProjectReport).not.toHaveBeenCalled();
+		expect(screen.queryByRole("table")).toBeNull();
+		expect(mockCandidates).not.toHaveBeenCalled();
+		await userEvent.click(screen.getByRole("button", { name: "manage" }));
+		const dialog = await screen.findByRole("dialog");
+		const picker = await within(dialog).findByRole("combobox", {
+			name: "person",
+		});
+		await waitFor(() => expect(picker).toBeEnabled());
+		await userEvent.click(picker);
+		await userEvent.click(
+			await screen.findByRole("option", { name: "Rae" }),
+		);
+		await userEvent.click(
+			within(dialog).getByRole("button", { name: "request" }),
+		);
+		await waitFor(() =>
+			expect(mockRequest).toHaveBeenCalledWith({
+				organizationId: "org-1",
+				projectId: "project-a",
+				ownerId: "peer",
+			}),
+		);
+		expect(mockProjectReport).not.toHaveBeenCalled();
+		expect(mockExportAccessible).not.toHaveBeenCalled();
+	});
+	it("withholds previously authorized rows until the server rechecks them", async () => {
+		const client = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		const input = {
+			organizationId: "org-1",
+			projectId: "project-a",
+			from: "2026-11-01",
+			to: "2026-11-30",
+			scope: "project",
+		};
+		client.setQueryData(
+			[
+				["timeTracking", "accessibleReport"],
+				{ input, type: "query" },
+				{ viewer: "me" },
+			],
+			report,
+		);
+		mockAccessible.mockReturnValue(new Promise(() => {}));
+		renderProjectReport(false, true, client);
+		await waitFor(() => expect(mockAccessible).toHaveBeenCalled());
+		expect(screen.queryByText("Alpha")).toBeNull();
+		expect(screen.queryByRole("table")).toBeNull();
+		expect(
+			screen.getByRole("button", { name: "exportCsv" }),
+		).toBeDisabled();
+	});
+
+	it("keeps the page during a permission recheck without showing old rows", async () => {
+		const client = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		const initial = {
+			...report,
+			rows: Array.from({ length: 55 }, (_, i) =>
+				row({
+					id: `entry-${i}`,
+					description: `Detail ${i}`,
+				}),
+			),
+			projects: [report.projects[0]],
+		};
+		mockAccessible.mockResolvedValue(initial);
+		renderProjectReport(false, true, client);
+		const list = await screen.findByRole("table");
+		await userEvent.click(
+			within(list).getByRole("button", { name: /nextEntries/ }),
+		);
+		expect(
+			within(list).getAllByRole("button", { name: /details/i }),
+		).toHaveLength(5);
+
+		let complete: (value: typeof initial) => void = () => {};
+		mockAccessible.mockImplementation(
+			() =>
+				new Promise((resolve) => {
+					complete = resolve;
+				}),
+		);
+		void client.invalidateQueries();
+		await waitFor(() =>
+			expect(screen.queryByRole("table")).not.toBeInTheDocument(),
+		);
+		expect(screen.queryByText(/Detail 50/)).not.toBeInTheDocument();
+
+		complete(initial);
+		const checked = await screen.findByRole("table");
+		expect(
+			within(checked).getAllByRole("button", { name: /details/i }),
+		).toHaveLength(5);
+		mockAccessible.mockResolvedValue(initial);
+		await userEvent.click(
+			screen.getByRole("button", { name: "nextMonth" }),
+		);
+		const nextMonth = await screen.findByRole("table");
+		expect(
+			within(nextMonth).getAllByRole("button", { name: /details/i }),
+		).toHaveLength(50);
+	});
+
+	it("requires an explicit scope switch to export all accessible", async () => {
+		mockAccessible.mockResolvedValue({
+			...report,
+			excludedRowCount: 0,
+			exportableRowCount: 2,
+		});
+		mockExportAccessible.mockResolvedValue({
+			filename: "time.csv",
+			csv: "Hours",
+			excludedRowCount: 0,
+		});
+		renderProjectReport(false);
+		await screen.findByRole("table");
+		await userEvent.click(
+			screen.getByRole("combobox", { name: "queryScope" }),
+		);
+		await userEvent.click(
+			await screen.findByRole("option", { name: "allAccessible" }),
+		);
+		await screen.findByText("accessibleHint");
+		await userEvent.click(
+			screen.getByRole("button", { name: "exportCsv" }),
+		);
+		expect(mockExportAccessible).toHaveBeenCalledWith({
+			organizationId: "org-1",
+			scope: "all-accessible",
+			from: "2026-11-01",
+			to: "2026-11-30",
+		});
+		expect(mockTriggerDownload).toHaveBeenCalledTimes(1);
+	});
+	it("keeps project-only guest managers on the original report", async () => {
+		renderProjectReport(true, false);
+		await screen.findByRole("table");
+		expect(
+			screen.queryByRole("combobox", { name: "queryScope" }),
+		).toBeNull();
+		expect(mockAccessible).not.toHaveBeenCalled();
+	});
+	it("does not reveal request or query controls on denied reports", async () => {
+		mockAccessible.mockRejectedValue(new ORPCError("FORBIDDEN"));
+		renderProjectReport(false);
+		await screen.findByText("noAccess");
+		expect(
+			screen.queryByRole("combobox", { name: "queryScope" }),
+		).toBeNull();
+		expect(screen.queryByRole("button", { name: "exportCsv" })).toBeNull();
 	});
 });

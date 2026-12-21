@@ -55,6 +55,7 @@ import { registerKnowledgeRoutes } from "./knowledge";
 import { registerKnowledgeHubRoutes } from "./knowledge-hub";
 import { registerMcpRoutes } from "./mcp";
 import { registerMemoryWriteRoutes } from "./memory-writes";
+import { registerOwnTimeExportRoute } from "./own-time-export";
 import { registerProjectCodeRepositoryRoutes } from "./project-code-repositories";
 import { registerProjectSettingsRoutes } from "./project-settings";
 import { registerProjectRoutes } from "./projects";
@@ -64,6 +65,7 @@ import { registerPrototypeRoutes } from "./prototypes";
 import { registerPublishingRoutes } from "./publishing";
 import { registerReportRoutes } from "./reports";
 import { registerSkillRoutes } from "./skills";
+import { registerTimeReportRoutes } from "./time-reports";
 import { registerWorkflowRoutes } from "./workflows";
 import { registerWorkspaceRoutes } from "./workspaces";
 
@@ -92,6 +94,7 @@ const CLI_SCOPES = [
 	"instructions:write",
 	"repositories:read",
 	"memory:write",
+	"time:export:self",
 	"reports:read",
 	"reports:write",
 	"skills:read",
@@ -452,6 +455,8 @@ export function createPublicV1Routes() {
 	// Resource sub-modules
 	// =========================================================================
 	registerProjectRoutes(app);
+	registerOwnTimeExportRoute(app);
+	registerTimeReportRoutes(app);
 	registerProjectSettingsRoutes(app);
 	registerFeatureRoutes(app);
 	registerCategoryRoutes(app);

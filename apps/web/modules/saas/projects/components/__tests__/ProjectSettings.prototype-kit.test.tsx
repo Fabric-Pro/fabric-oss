@@ -23,6 +23,8 @@ vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 vi.mock("@tanstack/react-query", () => ({
 	useMutation: () => ({ mutate: vi.fn(), isPending: false }),
+	// The settings search box: its list is not loaded until the box is used.
+	useQuery: () => ({ data: undefined, isSuccess: false, isError: false }),
 	useQueryClient: () => ({
 		invalidateQueries: vi.fn(),
 		fetchQuery: vi.fn(),
@@ -37,6 +39,13 @@ vi.mock("@shared/lib/orpc-query-utils", () => ({
 			get: {
 				queryKey: () => ["projects", "get"],
 				queryOptions: () => ({ queryKey: ["projects", "get"] }),
+			},
+			// The settings search loads this list only once its box is used.
+			listSearchableSettings: {
+				queryOptions: () => ({
+					queryKey: ["projects", "listSearchableSettings"],
+					enabled: false,
+				}),
 			},
 		},
 	},

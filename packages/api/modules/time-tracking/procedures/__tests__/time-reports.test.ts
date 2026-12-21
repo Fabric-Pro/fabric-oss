@@ -82,7 +82,9 @@ const {
 	organizationTimeReportInputSchema,
 	organizationTimeReportProcedure,
 } = await import("../organization-report");
-const { TIME_REPORT_CSV_HEADER } = await import("../../lib/report-csv");
+const { buildTimeReportCsv, TIME_REPORT_CSV_HEADER } = await import(
+	"../../lib/report-csv"
+);
 
 type StubbedProcedure = { __handler: Handler; __declared: Declaration[] };
 
@@ -518,6 +520,33 @@ describe("CSV export", () => {
 		expect(parseLines(csv)[1]).toBe(
 			"2026-03-02,Ada Example,Example project,Fixed bid,F-12,Sign-in page,Code review,90,1.50,non-billable,Reviewed the form,2026-03-02T09:00:00+01:00,2026-03-02T10:30:00+01:00,Europe/Berlin",
 		);
+	});
+
+	it("reuses a formatter within an export without retaining zones across exports", () => {
+		const startAt = new Date("2026-03-01T09:00:00Z");
+		const stopAt = new Date("2026-03-01T10:00:00Z");
+		const rows = ["UTC", "Asia/Kathmandu", "UTC"].map((timezone) =>
+			reportRow({ startAt, stopAt, timezone }),
+		);
+		rows.push(reportRow({ timezone: "Europe/Berlin" }));
+		const original = Intl.DateTimeFormat;
+		let count = 0;
+		Intl.DateTimeFormat = new Proxy(original, {
+			construct(target, args) {
+				count++;
+				return Reflect.construct(target, args);
+			},
+		});
+		try {
+			expect(buildTimeReportCsv({ rows })).toContain(
+				"2026-03-01T14:45:00+05:45",
+			);
+			expect(count).toBe(2);
+			buildTimeReportCsv({ rows });
+			expect(count).toBe(4);
+		} finally {
+			Intl.DateTimeFormat = original;
+		}
 	});
 
 	it("writes the offset in force at each instant across a daylight-saving change", async () => {

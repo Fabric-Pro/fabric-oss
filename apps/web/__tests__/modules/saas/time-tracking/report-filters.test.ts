@@ -22,6 +22,10 @@ const organization: ReportScope = {
 };
 const project: ReportScope = {
 	kind: "project",
+	peerSharing: true,
+	actorId: "me",
+	teamReport: true,
+	member: true,
 	projectId: "project-a",
 	organizationId: "org-1",
 };

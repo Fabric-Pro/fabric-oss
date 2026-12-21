@@ -1615,7 +1615,56 @@ export const AUDIT_ACTIONS: AuditActionEntry[] = [
 		categoryId: "audit",
 		labelKey: "settings.auditLog.actions.time.report_exported",
 		description:
-			"Someone downloaded a project or organization time report as a CSV file, which holds the logged time of every member in it. `metadata` carries the scope, the project for a project report, the date range, the filters and how many entries the file had — never the entries themselves.",
+			"Someone exported time entries as a CSV for their own time, a project, an organization or everything they had permission to export. The audit row records the scope, date range, filters and row count, not the time entries.",
+	},
+	{
+		key: "time.query_saved",
+		categoryId: "audit",
+		labelKey: "settings.auditLog.actions.time.query_saved",
+		description:
+			"Someone saved a private or project-shared time query. The audit row records the query ID, not its name, filters or time entries.",
+	},
+	{
+		key: "time.query_deleted",
+		categoryId: "audit",
+		labelKey: "settings.auditLog.actions.time.query_deleted",
+		description:
+			"Someone deleted a saved time query. This removes the saved filters but does not delete any time entries.",
+	},
+	{
+		key: "time.query_favorite_changed",
+		categoryId: "audit",
+		labelKey: "settings.auditLog.actions.time.query_favorite_changed",
+		description:
+			"Someone added a saved time query to their favorites or removed it from their favorites.",
+	},
+	{
+		key: "time.access_requested",
+		categoryId: "audit",
+		labelKey: "settings.auditLog.actions.time.access_requested",
+		description:
+			"A project member asked to view another member's time entries in that project. The request does not grant access.",
+	},
+	{
+		key: "time.access_approved",
+		categoryId: "audit",
+		labelKey: "settings.auditLog.actions.time.access_approved",
+		description:
+			"A project member approved a request to share their time entries. The audit details record the approved start date and whether CSV export was allowed.",
+	},
+	{
+		key: "time.access_denied",
+		categoryId: "audit",
+		labelKey: "settings.auditLog.actions.time.access_denied",
+		description:
+			"A project member declined a request to share their time entries. No access was granted.",
+	},
+	{
+		key: "time.access_revoked",
+		categoryId: "audit",
+		labelKey: "settings.auditLog.actions.time.access_revoked",
+		description:
+			"One of the two members ended a time-sharing request or approval for the project.",
 	},
 	// ---- Admin / staff --------------------------------------------------
 	{

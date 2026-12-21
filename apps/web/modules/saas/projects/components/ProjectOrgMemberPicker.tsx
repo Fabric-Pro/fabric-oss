@@ -1,5 +1,6 @@
 "use client";
 
+import { PROJECT_ROLE_LABELS } from "@saas/projects/lib/project-role-labels";
 import { orpcClient } from "@shared/lib/orpc-client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@ui/components/button";
@@ -27,10 +28,10 @@ import { toast } from "sonner";
 
 // Owner is left out: it is the one role a project admin cannot grant.
 const ROLES = [
-	{ value: "PROJECT_ADMIN", label: "Project admin" },
-	{ value: "EDITOR", label: "Editor" },
-	{ value: "COMMENTER", label: "Commenter" },
-	{ value: "VIEWER", label: "Viewer" },
+	{ value: "PROJECT_ADMIN", label: PROJECT_ROLE_LABELS.PROJECT_ADMIN },
+	{ value: "EDITOR", label: PROJECT_ROLE_LABELS.EDITOR },
+	{ value: "COMMENTER", label: PROJECT_ROLE_LABELS.COMMENTER },
+	{ value: "VIEWER", label: PROJECT_ROLE_LABELS.VIEWER },
 ] as const;
 type PickerRole = (typeof ROLES)[number]["value"];
 

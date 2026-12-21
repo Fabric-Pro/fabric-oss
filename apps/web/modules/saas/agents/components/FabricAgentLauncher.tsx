@@ -23,6 +23,7 @@ import {
 	orchestratorPreferencesQueryKey,
 	setCachedUiMode,
 } from "@saas/agents/lib/interface-mode-preference";
+import { useShortcutLabel } from "@saas/agents/lib/shortcut-label";
 import { useOrganizationContext } from "@saas/organizations/hooks/use-organization-context";
 import type { AttachedFile } from "@saas/shared/components/copilot/use-copilot-document-upload";
 import { FabricLogo } from "@saas/shared/components/FabricLogo";
@@ -487,39 +488,6 @@ function buildLauncherSystemPrompt(
 		...(details ? [details] : []),
 		...(currentPage ? [currentPage] : []),
 	].join("\n\n");
-}
-
-// Platform-neutral default. The real server has no `navigator`, so SSR always
-// produces this — the client's first render must match it to avoid hydration
-// mismatches (see `useShortcutLabel`).
-const SHORTCUT_LABEL_FALLBACK = "Ctrl+J";
-
-function getShortcutLabel() {
-	if (typeof navigator !== "undefined") {
-		const platform = navigator.platform.toLowerCase();
-		if (platform.includes("mac")) {
-			return "⌘J";
-		}
-	}
-	return SHORTCUT_LABEL_FALLBACK;
-}
-
-/**
- * Hydration-safe keyboard-shortcut label.
- *
- * `getShortcutLabel()` reads `navigator.platform`, which only exists on the
- * client. Calling it during render makes a macOS client paint "⌘J" while the
- * server rendered "Ctrl+J" — a text mismatch that triggers React hydration
- * error #418 on every /app page (the launcher is global). Instead we render
- * the neutral fallback on the server and the first client render, then upgrade
- * to the platform-specific label after mount.
- */
-export function useShortcutLabel(): string {
-	const [label, setLabel] = useState(SHORTCUT_LABEL_FALLBACK);
-	useEffect(() => {
-		setLabel(getShortcutLabel());
-	}, []);
-	return label;
 }
 
 function buildWorkspaceContextBlock(context: FabricAgentLaunchContext | null) {
@@ -1745,6 +1713,10 @@ export function FabricAgentLauncherProvider({
 					"input, textarea, select, [contenteditable='true'], [contenteditable='']",
 				);
 				if (isInsideAgentChat || isEditableTarget) {
+					// Still claim the keystroke, as it is claimed outside
+					// fields; left alone, Ctrl+J opens the browser's
+					// Downloads panel on Windows and Linux.
+					event.preventDefault();
 					return;
 				}
 			}

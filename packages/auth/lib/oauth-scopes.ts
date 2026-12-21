@@ -42,6 +42,12 @@ export const OAUTH_SCOPES = [
 	OAUTH_SCOPE_REPOSITORIES_READ,
 	OAUTH_SCOPE_MEMORY_WRITE,
 	"dashboard:read",
+	"time:export:self",
+	"time:report:read",
+	"time:report:export",
+	"time:queries:write",
+	"time:access:request",
+
 	"agents:read",
 	"agents:execute",
 	"agents:schedule",

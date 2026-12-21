@@ -42,6 +42,7 @@ export const API_KEY_SCOPES = [
 	"prompts:write", // Create and update prompts
 	"frames:read", // Read frames
 	"frames:write", // Create and update frames
+	"time:export:self", // Export the current user's own timesheet
 	"reports:read", // Read report templates and executions
 	"reports:write", // Create and run reports
 	"skills:read", // Read skill definitions

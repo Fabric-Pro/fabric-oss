@@ -1,5 +1,7 @@
 /**
- * Unit tests for the Kanban `CreateStoryDialog` (StoriesRoadmap.tsx).
+ * Unit tests for the standalone `CreateStoryDialog` (CreateStoryDialog.tsx).
+ * The dialog the app mounts lives inside StoriesRoadmap.tsx; its paste wiring
+ * is pinned by roadmap-paste-wiring.test.ts.
  *
  * Verifies the spec §4.2 form-shape:
  *   - No title input is rendered (server generates the title).
@@ -19,7 +21,7 @@
  *     (the server message) with the same id.
  */
 
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -48,6 +50,19 @@ vi.mock("sonner", () => ({
 	},
 }));
 
+// Pass-through by default; one test holds a shrink open to check submit waits.
+vi.mock("../../../lib/image-upload-utils", async (importOriginal) => {
+	const actual =
+		await importOriginal<
+			typeof import("../../../lib/image-upload-utils")
+		>();
+	return {
+		...actual,
+		compressImageToBudget: vi.fn(actual.compressImageToBudget),
+	};
+});
+
+import { compressImageToBudget } from "../../../lib/image-upload-utils";
 import { CreateStoryDialog } from "../CreateStoryDialog";
 
 function makeProps(overrides: Partial<Record<string, unknown>> = {}) {
@@ -411,4 +426,132 @@ describe("CreateStoryDialog (Kanban)", () => {
 			expect(codeOnly).not.toMatch(/router\.push\s*\(/);
 		},
 	);
+
+	describe("pasting images", () => {
+		function pasteInto(target: Element, files: File[], text = ""): Event {
+			const list = Object.assign([...files], {
+				item: (i: number) => files[i] ?? null,
+			});
+			const event = new Event("paste", {
+				bubbles: true,
+				cancelable: true,
+			});
+			Object.defineProperty(event, "clipboardData", {
+				value: {
+					files: list,
+					getData: (format: string) =>
+						format === "text/plain" ? text : "",
+				},
+			});
+			fireEvent(target, event);
+			return event;
+		}
+
+		it("sends an image pasted into the description as an image attachment, not a document", async () => {
+			const onSubmit = vi.fn().mockResolvedValue({ titleSource: "ai" });
+			render(
+				<CreateStoryDialog
+					{...(makeProps({ onSubmit }) as React.ComponentProps<
+						typeof CreateStoryDialog
+					>)}
+				/>,
+			);
+
+			const description = screen.getByLabelText("descriptionLabel");
+			await userEvent.type(description, "the chart is cut off");
+			const shot = new File([new Uint8Array(1024)], "image.png", {
+				type: "image/png",
+			});
+			const event = pasteInto(description, [shot]);
+			expect(event.defaultPrevented).toBe(true);
+			await waitFor(() =>
+				expect(screen.getAllByRole("img")).toHaveLength(1),
+			);
+			await userEvent.click(
+				screen.getByRole("button", { name: /create/i }),
+			);
+
+			await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+			const [payload, files, docs] = onSubmit.mock.calls[0];
+			expect(payload.description).toBe("the chart is cut off");
+			expect(files).toHaveLength(1);
+			expect(files[0].name).toMatch(/^pasted-image-\d+-\d+\.png$/);
+			expect(docs).toEqual([]);
+		});
+
+		it("lets the text of a mixed paste reach the description and still adds the image", async () => {
+			render(
+				<CreateStoryDialog
+					{...(makeProps() as React.ComponentProps<
+						typeof CreateStoryDialog
+					>)}
+				/>,
+			);
+
+			const shot = new File([new Uint8Array(1024)], "image.png", {
+				type: "image/png",
+			});
+			const event = pasteInto(
+				screen.getByLabelText("descriptionLabel"),
+				[shot],
+				"copied text",
+			);
+			expect(event.defaultPrevented).toBe(false);
+			await waitFor(() =>
+				expect(screen.getAllByRole("img")).toHaveLength(1),
+			);
+		});
+
+		it("holds Create while a pasted image is still being shrunk", async () => {
+			let release: (() => void) | undefined;
+			vi.mocked(compressImageToBudget).mockImplementationOnce(
+				(file: File) =>
+					new Promise((resolve) => {
+						release = () => resolve({ file, withinBudget: true });
+					}) as ReturnType<typeof compressImageToBudget>,
+			);
+			render(
+				<CreateStoryDialog
+					{...(makeProps() as React.ComponentProps<
+						typeof CreateStoryDialog
+					>)}
+				/>,
+			);
+			const description = screen.getByLabelText("descriptionLabel");
+			await userEvent.type(description, "the chart is cut off");
+			pasteInto(description, [
+				new File([new Uint8Array(1024)], "image.png", {
+					type: "image/png",
+				}),
+			]);
+			await waitFor(() => expect(release).toBeDefined());
+			expect(
+				screen.getByRole("button", { name: /^create$/i }),
+			).toBeDisabled();
+
+			release?.();
+			await waitFor(() =>
+				expect(
+					screen.getByRole("button", { name: /^create$/i }),
+				).toBeEnabled(),
+			);
+		});
+
+		it("shows the paste hint on the image dropzone only", () => {
+			render(
+				<CreateStoryDialog
+					{...(makeProps() as React.ComponentProps<
+						typeof CreateStoryDialog
+					>)}
+				/>,
+			);
+
+			expect(
+				screen.getByTestId("attachments-field-dropzone"),
+			).toHaveAccessibleDescription("pasteHint");
+			expect(
+				screen.getByTestId("doc-attachments-field-dropzone"),
+			).not.toHaveAttribute("aria-describedby");
+		});
+	});
 });

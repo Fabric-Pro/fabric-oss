@@ -139,6 +139,15 @@ export const getProjectProcedure = tenantProtectedProcedure
 			// knows which Overview to render without a second request.
 			isOverviewRefreshEnabledForOrganization(projectOrganizationId),
 		]);
+		// Route existing team-report readers through their original report.
+		// The report procedure rechecks access when it runs.
+		const canViewTimeReport =
+			projectOrganizationId !== null &&
+			project.deletedAt === null &&
+			hasAccess &&
+			effective?.isVisible === true &&
+			!effective.organizationDeleted &&
+			hasPermission(effective.permissions, ProjectPerms.TIME_REPORT_VIEW);
 		const canPublish = hasPermission(
 			effective?.permissions ?? [],
 			ProjectPerms.PUBLISHING_TOPIC_CREATE,
@@ -220,6 +229,16 @@ export const getProjectProcedure = tenantProtectedProcedure
 				initiativeCount,
 				userRole,
 				canEditSettings,
+				canViewTimeReport,
+				canRequestPeerTime:
+					project.deletedAt === null &&
+					hasAccess &&
+					effective?.source === "project-member" &&
+					!effective.organizationDeleted &&
+					hasPermission(
+						effective.permissions,
+						Permissions.PROJECT_MEMBERS_READ,
+					),
 				canUpdateProject,
 				canEditDocuments,
 				canPublish,

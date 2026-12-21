@@ -186,6 +186,19 @@ describe("ProjectOrgMemberPicker", () => {
 		expect(screen.getByRole("option", { name: "Viewer" })).toBeTruthy();
 	});
 
+	it("labels the project admin role Admin", async () => {
+		const dialog = await open();
+
+		fireEvent.keyDown(within(dialog).getByRole("combobox"), {
+			key: "Enter",
+		});
+
+		expect(screen.getByRole("option", { name: "Admin" })).toBeTruthy();
+		expect(
+			screen.queryByRole("option", { name: /Project admin/i }),
+		).toBeNull();
+	});
+
 	it("reads eligibility again every time it opens", async () => {
 		const dialog = await open();
 		await within(dialog).findByText("Ada Example");

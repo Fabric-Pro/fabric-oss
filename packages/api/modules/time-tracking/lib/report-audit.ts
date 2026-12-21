@@ -9,6 +9,7 @@
 
 import {
 	type AuditRequestContext,
+	type RecordAuditFromRequestInput,
 	recordAuditFromRequest,
 } from "../../../lib/audit";
 
@@ -25,7 +26,9 @@ export function recordTimeReportExport(
 	context: AuditRequestContext,
 	params: {
 		organizationId: string;
-		/** Set for a project report, absent for the organization's. */
+		scope?: "self" | "accessible";
+		actor?: RecordAuditFromRequestInput["actor"];
+		/** Set for project reports only. */
 		projectId?: string;
 		from: string;
 		to: string;
@@ -35,13 +38,16 @@ export function recordTimeReportExport(
 ): void {
 	recordAuditFromRequest(context, {
 		action: "time.report_exported",
+		...(params.actor ? { actor: params.actor } : {}),
 		category: "audit",
 		organizationId: params.organizationId,
 		projectId: params.projectId ?? null,
 		outcome: "success",
 		severity: "info",
 		metadata: {
-			scope: params.projectId === undefined ? "organization" : "project",
+			scope:
+				params.scope ??
+				(params.projectId === undefined ? "organization" : "project"),
 			...(params.projectId === undefined
 				? {}
 				: { projectId: params.projectId }),

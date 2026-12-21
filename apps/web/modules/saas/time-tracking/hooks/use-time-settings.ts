@@ -4,18 +4,13 @@ import { orpc } from "@shared/lib/orpc-query-utils";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
-import { reportFailure } from "../lib/report-table";
 import {
 	applyOrganizationSettingsPatch,
 	applyProjectSettingsPatch,
 	type OrganizationTimeSettingsPatch,
 	type ProjectTimeSettingsPatch,
 } from "../lib/time-settings-model";
-import {
-	invalidateTimePolicy,
-	timeReportQuery,
-} from "../lib/time-tracking-api";
-import { todayInZone } from "../lib/zoned-time";
+import { invalidateTimePolicy } from "../lib/time-tracking-api";
 
 /*
  * Settings save as they change, with no Save button. Each change is shown at
@@ -125,23 +120,4 @@ export function useOrganizationTimeSettings(organizationId: string) {
 		update: (patch: OrganizationTimeSettingsPatch) =>
 			mutation.mutate(patch),
 	};
-}
-
-/**
- * Whether the caller may read this project's time report, asked of the
- * report itself over a single day so the answer is the server's own
- * permission check and costs almost nothing. Unknown until it answers.
- */
-export function useCanViewProjectTimeReport(projectId: string): boolean {
-	const today = todayInZone("UTC");
-	const query = useQuery(
-		timeReportQuery({
-			kind: "project",
-			input: { projectId, from: today, to: today },
-		}),
-	);
-	return (
-		query.isSuccess ||
-		(query.isError && reportFailure(query.error) !== "no-access")
-	);
 }

@@ -177,6 +177,66 @@ it.each([
 	},
 );
 
+describe("project time report permission", () => {
+	it.each([
+		["admin", true],
+		["member", false],
+	])(
+		"uses the organization %s grant for a project creator without a project role",
+		async (orgRole, allowed) => {
+			const row = {
+				id: PROJECT_ID,
+				organizationId: ORG_ID,
+				deletedAt: null,
+				userId: USER_ID,
+			};
+			mocks.getProjectById.mockResolvedValue(row);
+			mocks.projectFindUnique.mockResolvedValue(row);
+			mocks.projectMemberFindUnique.mockResolvedValue(null);
+			mocks.memberFindFirst.mockResolvedValue({ role: orgRole });
+			mocks.hasProjectAccess.mockResolvedValue(true);
+			const { project } = await handler({
+				input: { id: PROJECT_ID, organizationId: ORG_ID },
+				context: ctx,
+			});
+			expect(project.canViewTimeReport).toBe(allowed);
+			expect(project.canRequestPeerTime).toBe(false);
+		},
+	);
+	it.each([
+		{ role: "PROJECT_ADMIN", visible: true, deleted: false, allowed: true },
+		{ role: "OWNER", visible: true, deleted: false, allowed: true },
+		{ role: "VIEWER", visible: true, deleted: false, allowed: false },
+		{ role: "EDITOR", visible: true, deleted: false, allowed: false },
+		{ role: null, visible: false, deleted: false, allowed: false },
+		{ role: "PROJECT_ADMIN", visible: true, deleted: true, allowed: false },
+	])(
+		"checks role $role, visibility $visible, and deletion $deleted",
+		async ({ role, visible, deleted, allowed }) => {
+			mocks.getProjectById.mockResolvedValue({
+				id: PROJECT_ID,
+				organizationId: ORG_ID,
+				deletedAt: deleted ? new Date() : null,
+			});
+			mocks.projectFindUnique.mockResolvedValue({
+				id: PROJECT_ID,
+				organizationId: ORG_ID,
+				userId: OWNER_ID,
+			});
+			mocks.projectMemberFindUnique.mockResolvedValue(
+				role ? { role, acceptedAt: new Date(), expiresAt: null } : null,
+			);
+			mocks.memberFindFirst.mockResolvedValue({ role: "admin" });
+			mocks.hasProjectAccess.mockResolvedValue(visible);
+			const { project } = await handler({
+				input: { id: PROJECT_ID, organizationId: ORG_ID },
+				context: ctx,
+			});
+			expect(project.canViewTimeReport).toBe(allowed);
+		},
+	);
+});
+
 describe("getProjectProcedure — canPublish capability", () => {
 	it("an org Member granted PUBLISHING_TOPIC_CREATE via org role, with NO ProjectMember row, gets canPublish: true", async () => {
 		mocks.projectFindUnique.mockResolvedValue({

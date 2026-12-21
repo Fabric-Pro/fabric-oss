@@ -6,7 +6,7 @@
  */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -308,39 +308,43 @@ describe("ProjectMembersSettings — who can invite", () => {
 	});
 });
 
+function row(userId: string, name: string, role: string, isCreator = false) {
+	return {
+		id: `m-${userId}`,
+		userId,
+		role,
+		isOwner: role === "OWNER",
+		isCreator,
+		isGuest: false,
+		user: {
+			id: userId,
+			name,
+			email: `${userId}@example.com`,
+			image: null,
+		},
+		invitedAt: null,
+		acceptedAt: null,
+	};
+}
+
+function lineOf(userId: string) {
+	return screen
+		.getByText(`${userId}@example.com`)
+		.closest("div.flex.items-center.justify-between") as HTMLElement;
+}
+
+async function menuItemsFor(userId: string) {
+	const user = userEvent.setup();
+	await screen.findByText(`${userId}@example.com`);
+	await user.click(within(lineOf(userId)).getByLabelText("Member actions"));
+	const items = (await screen.findAllByRole("menuitem")).map(
+		(item) => item.textContent,
+	);
+	await user.keyboard("{Escape}");
+	return items;
+}
+
 describe("ProjectMembersSettings — who can change roles and remove members", () => {
-	function row(userId: string, name: string, role: string) {
-		return {
-			id: `m-${userId}`,
-			userId,
-			role,
-			isOwner: role === "OWNER",
-			isCreator: false,
-			isGuest: false,
-			user: {
-				id: userId,
-				name,
-				email: `${userId}@example.com`,
-				image: null,
-			},
-			invitedAt: null,
-			acceptedAt: null,
-		};
-	}
-
-	async function menuItemsFor(userId: string) {
-		const user = userEvent.setup();
-		const line = (await screen.findByText(`${userId}@example.com`)).closest(
-			"div.flex.items-center.justify-between",
-		) as HTMLElement;
-		await user.click(within(line).getByLabelText("Member actions"));
-		const items = (await screen.findAllByRole("menuitem")).map(
-			(item) => item.textContent,
-		);
-		await user.keyboard("{Escape}");
-		return items;
-	}
-
 	it("lets a project admin manage a non-owner but not an owner", async () => {
 		listMembers.mockResolvedValue({
 			members: [
@@ -394,5 +398,121 @@ describe("ProjectMembersSettings — who can change roles and remove members", (
 		expect(await menuItemsFor("user-2")).toEqual(
 			expect.arrayContaining(["Change Role", "Remove Member"]),
 		);
+	});
+});
+
+describe("ProjectMembersSettings — role labels", () => {
+	type User = ReturnType<typeof userEvent.setup>;
+
+	async function roleOptionsIn(open: (user: User) => Promise<void>) {
+		await open(userEvent.setup());
+		const dialog = await screen.findByRole("dialog");
+		fireEvent.keyDown(within(dialog).getByRole("combobox"), {
+			key: "Enter",
+		});
+		return screen.getAllByRole("option").map((o) => o.textContent ?? "");
+	}
+
+	beforeEach(() => {
+		listMembers.mockResolvedValue({
+			members: [
+				row("user-2", "Project Maker", "OWNER", true),
+				row("user-1", "Current User", "OWNER"),
+				row("user-3", "Some Admin", "PROJECT_ADMIN"),
+			],
+		});
+		getProject.mockResolvedValue({ project: { canManageMembers: true } });
+	});
+
+	it("shows the creator as Owner and never says Creator", async () => {
+		renderPage("org_example");
+
+		await screen.findByText("user-2@example.com");
+		// The creator keeps the shield badge that sets them apart from
+		// other owners; only the word changed.
+		const creatorBadge = within(lineOf("user-2")).getByText("Owner");
+		expect(creatorBadge.querySelector("svg")).not.toBeNull();
+		const ownerBadge = within(lineOf("user-1")).getByText("Owner");
+		expect(ownerBadge.querySelector("svg")).toBeNull();
+		expect(screen.queryByText(/Creator/)).toBeNull();
+		expect(document.querySelector('[aria-label*="Creator"]')).toBeNull();
+	});
+
+	// The creator's menu still offers function tags; only the role and
+	// removal entries are withheld.
+	it("still gives nobody a way to change or remove the creator", async () => {
+		renderPage("org_example");
+
+		const creatorItems = await menuItemsFor("user-2");
+		expect(creatorItems).not.toContain("Change Role");
+		expect(creatorItems).not.toContain("Remove Member");
+		expect(await menuItemsFor("user-3")).toEqual(
+			expect.arrayContaining(["Change Role", "Remove Member"]),
+		);
+	});
+
+	it("labels a project admin Admin", async () => {
+		renderPage("org_example");
+
+		await screen.findByText("user-3@example.com");
+		expect(within(lineOf("user-3")).getByText("Admin")).toBeTruthy();
+		expect(screen.queryByText(/Project Admin/)).toBeNull();
+	});
+
+	it("labels a pending admin invitation Admin", async () => {
+		listSentInvitations.mockResolvedValue({
+			invitations: [
+				{
+					id: "inv-1",
+					email: "invitee@example.com",
+					role: "PROJECT_ADMIN",
+					createdAt: new Date("2026-01-01"),
+					expiresAt: new Date("2099-01-01"),
+					inviterName: "Current User",
+					inviterEmail: "user-1@example.com",
+				},
+			],
+		});
+		renderPage("org_example");
+
+		const line = (await screen.findByText("invitee@example.com")).closest(
+			"div.flex.items-center.justify-between",
+		) as HTMLElement;
+		expect(within(line).getByText("Admin")).toBeTruthy();
+		expect(screen.queryByText(/Project Admin/)).toBeNull();
+	});
+
+	it.each([
+		[
+			"inviting",
+			async (user: User) => {
+				await user.click(
+					await screen.findByRole("button", {
+						name: "Invite Member",
+					}),
+				);
+			},
+		],
+		[
+			"changing a role",
+			async (user: User) => {
+				await screen.findByText("user-3@example.com");
+				await user.click(
+					within(lineOf("user-3")).getByLabelText("Member actions"),
+				);
+				await user.click(
+					await screen.findByRole("menuitem", {
+						name: "Change Role",
+					}),
+				);
+			},
+		],
+	])("offers Admin, not Project Admin, when %s", async (_, open) => {
+		renderPage("org_example");
+
+		const options = await roleOptionsIn(open);
+
+		expect(options.some((o) => o.startsWith("Admin - "))).toBe(true);
+		expect(options.some((o) => /Project Admin/i.test(o))).toBe(false);
 	});
 });

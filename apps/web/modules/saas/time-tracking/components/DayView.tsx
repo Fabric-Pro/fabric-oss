@@ -3,7 +3,7 @@
 import { formatDurationMinutes } from "@repo/utils/time-tracking";
 import { cn } from "@ui/lib";
 import { useLocale, useTranslations } from "next-intl";
-import { useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { longDateLabel, shortDayLabel } from "../lib/date-labels";
 import { type EntrySelection, emptyDraft } from "../lib/entry-draft";
 import {
@@ -57,9 +57,33 @@ export function DayView({
 	const defaults = newEntryDefaults(entries, projects);
 	const entriesRef = useRef<HTMLElement>(null);
 
+	const stripRef = useRef<HTMLDivElement>(null);
+	useEffect(() => {
+		const strip = stripRef.current;
+		const selected = strip?.querySelector<HTMLButtonElement>(
+			`button[data-work-date="${date}"]`,
+		);
+		if (!strip || !selected) {
+			return;
+		}
+		const revealDay = () => {
+			const bounds = strip.getBoundingClientRect();
+			const day = selected.getBoundingClientRect();
+			if (day.left < bounds.left) {
+				strip.scrollLeft += day.left - bounds.left;
+			} else if (day.right > bounds.right) {
+				strip.scrollLeft += day.right - bounds.right;
+			}
+		};
+		revealDay();
+		const resize = new ResizeObserver(revealDay);
+		resize.observe(strip);
+		return () => resize.disconnect();
+	}, [date]);
+
 	return (
 		<div className="space-y-4">
-			<div className="overflow-x-auto">
+			<div ref={stripRef} className="overflow-x-auto">
 				<div
 					className="grid min-w-[660px] grid-cols-7 gap-2"
 					data-onboarding-target="time-day-strip"
@@ -69,6 +93,7 @@ export function DayView({
 						return (
 							<button
 								key={day}
+								data-work-date={day}
 								type="button"
 								aria-pressed={selected}
 								onClick={() => onSelectDate(day)}

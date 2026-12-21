@@ -3,13 +3,20 @@
 import { formatDurationMinutes } from "@repo/utils/time-tracking";
 import { triggerBlobDownload } from "@saas/projects/lib/markdown-to-document";
 import { PageHeader } from "@saas/shared/components/PageHeader";
-import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
+import { hashKey, useMutation, useQuery } from "@tanstack/react-query";
 import { Button } from "@ui/components/button";
 import {
 	EmptyState,
 	EmptyStateIcon,
 	EmptyStateTitle,
 } from "@ui/components/empty-state";
+import {
+	Select,
+	SelectContent,
+	SelectItem,
+	SelectTrigger,
+	SelectValue,
+} from "@ui/components/select";
 import { Skeleton } from "@ui/components/skeleton";
 import {
 	ChevronLeftIcon,
@@ -21,10 +28,13 @@ import { useLocale, useTranslations } from "next-intl";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { monthLabel, weekRangeLabel } from "../lib/date-labels";
+import { captureQuery, type QueryScope, restoreQuery } from "../lib/query-view";
 import {
 	buildReportRequest,
 	defaultReportFilters,
 	NO_REPORT_FILTERS,
+	type ReportFilters,
+	type ReportRequest,
 	type ReportScope,
 } from "../lib/report-filters";
 import { monthRange, type ReportMonth, shiftMonth } from "../lib/report-month";
@@ -36,6 +46,8 @@ import {
 import { exportTimeReportCsv, timeReportQuery } from "../lib/time-tracking-api";
 import { browserTimeZone, todayInZone } from "../lib/zoned-time";
 import { InfoHint } from "./InfoHint";
+import { SavedTimeQueries } from "./SavedTimeQueries";
+import { TimeAccessDialog } from "./TimeAccessDialog";
 import { TimeReportFilters } from "./TimeReportFilters";
 import { TimeReportTable } from "./TimeReportTable";
 
@@ -55,7 +67,9 @@ function ReportHeader({
 					: t("titleProject")
 			}
 			titleAdornment={
-				<InfoHint label={t("aboutTitle")}>{t("about")}</InfoHint>
+				<InfoHint label={t("aboutTitle")}>
+					{t(scope === "project" ? "aboutProject" : "about")}
+				</InfoHint>
 			}
 			actions={action}
 		/>
@@ -103,13 +117,28 @@ export function TimeReport({ scope }: { scope: ReportScope }) {
 						</Button>
 					}
 				/>
-				<Skeleton className="h-8 w-80" />
+				<Skeleton className="h-8 w-80 max-w-full" />
 				<LoadingRows />
 			</div>
 		);
 	}
 
-	return <MonthReport scope={scope} month={month} onMonthChange={setMonth} />;
+	return (
+		<MonthReport
+			key={
+				scope.kind === "project"
+					? [
+							scope.organizationId,
+							scope.projectId,
+							scope.actorId,
+						].join("/")
+					: scope.organizationId
+			}
+			scope={scope}
+			month={month}
+			onMonthChange={setMonth}
+		/>
+	);
 }
 
 function MonthReport({
@@ -127,38 +156,76 @@ function MonthReport({
 		defaultReportFilters(scope.kind),
 	);
 
-	const request = buildReportRequest(scope, month, filters);
-	const reportQuery = useQuery({
-		...timeReportQuery(request),
-		placeholderData: keepPreviousData,
-	});
-	// The filter lists come from the period with no other filters, so choosing
-	// one filter does not empty the others. With no filters set it is the same
-	// read as the table's, which the cache serves once.
+	const [queryScope, setQueryScope] = useState<QueryScope>("project");
+	const [queryName, setQueryName] = useState("");
+	function makeRequest(active: ReportFilters): ReportRequest {
+		const base = buildReportRequest(scope, month, active);
+		if (
+			scope.kind !== "project" ||
+			base.kind !== "project" ||
+			(queryScope === "project" && scope.teamReport)
+		) {
+			return base;
+		}
+		const { projectId, ...rest } = base.input;
+		return {
+			kind: "accessible",
+			input: {
+				...rest,
+				organizationId: scope.organizationId,
+				...(queryScope === "project"
+					? { scope: "project", projectId }
+					: { scope: "all-accessible" }),
+				...(queryScope === "mine" ? { userIds: [scope.actorId] } : {}),
+			},
+		};
+	}
+	const request = makeRequest(filters);
+	const optionsFor = (read: ReportRequest) => {
+		const options = timeReportQuery(read);
+		if (scope.kind !== "project") {
+			return options;
+		}
+		return {
+			...options,
+			queryKey: [...options.queryKey, { viewer: scope.actorId }],
+			staleTime: 0,
+			gcTime: 0,
+			refetchOnWindowFocus: "always" as const,
+			...(read.kind === "accessible" ? { refetchInterval: 60_000 } : {}),
+		};
+	};
+	const reportOptions = optionsFor(request);
+	const tableKey = hashKey(reportOptions.queryKey);
+	const reportQuery = useQuery(reportOptions);
 	const optionsQuery = useQuery(
-		timeReportQuery(
-			buildReportRequest(scope, month, {
-				...NO_REPORT_FILTERS,
-				range: filters.range,
-			}),
-		),
+		optionsFor(makeRequest({ ...NO_REPORT_FILTERS, range: filters.range })),
 	);
-
-	const report = reportQuery.data;
+	const guarded = scope.kind === "project";
+	const awaitingReport = guarded && reportQuery.isFetching;
+	const awaitingOptions = guarded && optionsQuery.isFetching;
+	const report =
+		reportQuery.isError || awaitingReport ? undefined : reportQuery.data;
 	const table = useMemo(
 		() => (report ? buildReportTable(report) : []),
 		[report],
 	);
 	const options = useMemo(() => {
-		const source = optionsQuery.data ?? report;
+		const source =
+			awaitingOptions || optionsQuery.isError
+				? report
+				: (optionsQuery.data ?? report);
 		return source
 			? reportFilterOptions(source)
 			: { projects: [], people: [] };
-	}, [optionsQuery.data, report]);
+	}, [awaitingOptions, optionsQuery.data, optionsQuery.isError, report]);
 
 	const exportMutation = useMutation({
 		mutationFn: () => exportTimeReportCsv(request),
-		onSuccess: ({ filename, csv }) => {
+		onSuccess: ({ filename, csv, excludedRowCount }) => {
+			if (excludedRowCount) {
+				toast.info(t("viewOnly", { count: excludedRowCount }));
+			}
 			triggerBlobDownload(
 				// Excel reads a CSV as UTF-8 only when it starts with a byte-order mark.
 				new Blob(["﻿", csv], { type: "text/csv;charset=utf-8" }),
@@ -184,7 +251,7 @@ function MonthReport({
 		);
 	}
 
-	const loading = reportQuery.isPending || reportQuery.isPlaceholderData;
+	const loading = reportQuery.isPending || awaitingReport;
 	const empty = report !== undefined && report.rows.length === 0;
 
 	return (
@@ -198,6 +265,7 @@ function MonthReport({
 							exportMutation.isPending ||
 							loading ||
 							failure !== null ||
+							report?.exportableRowCount === 0 ||
 							empty
 						}
 						onClick={() => exportMutation.mutate()}
@@ -208,6 +276,81 @@ function MonthReport({
 				}
 			/>
 
+			{scope.kind === "project" && scope.member && (
+				<div className="flex flex-wrap items-center gap-2">
+					<Select
+						value={queryScope}
+						onValueChange={(value) => {
+							if (
+								value !== "mine" &&
+								value !== "project" &&
+								value !== "all-accessible"
+							) {
+								return;
+							}
+							setQueryScope(value);
+							setQueryName("");
+							setFilters({
+								...NO_REPORT_FILTERS,
+								range: filters.range,
+							});
+						}}
+					>
+						<SelectTrigger
+							aria-label={t("queryScope")}
+							className="w-fit"
+						>
+							<SelectValue />
+						</SelectTrigger>
+						<SelectContent>
+							<SelectItem value="project">
+								{t("thisProject")}
+							</SelectItem>
+							<SelectItem value="mine">
+								{t("myEntries")}
+							</SelectItem>
+							<SelectItem value="all-accessible">
+								{t("allAccessible")}
+							</SelectItem>
+						</SelectContent>
+					</Select>
+					<SavedTimeQueries
+						context={scope}
+						filters={captureQuery(
+							filters,
+							month,
+							queryScope,
+							scope.actorId,
+						)}
+						onRun={(q) => {
+							setQueryScope(q.filters.scope);
+							setFilters(
+								restoreQuery(
+									q.filters,
+									scope.actorId,
+									t("savedWorkItem"),
+								),
+							);
+							setQueryName(q.name);
+						}}
+					/>
+					{scope.peerSharing && queryScope === "project" && (
+						<TimeAccessDialog context={scope} />
+					)}
+					{queryName && (
+						<span className="break-all text-muted-foreground text-sm">
+							{queryName}
+						</span>
+					)}
+				</div>
+			)}
+			{scope.kind === "project" && queryScope !== "project" && (
+				<p className="text-sm text-muted-foreground">
+					{queryScope === "mine"
+						? t("myEntriesHint")
+						: t("accessibleHint")}
+				</p>
+			)}
 			<div className="flex flex-wrap items-center justify-between gap-3">
 				<div className="flex flex-wrap items-center gap-2">
 					{filters.range ? (
@@ -250,12 +393,26 @@ function MonthReport({
 					<div className="ml-2">
 						<TimeReportFilters
 							filters={filters}
-							onChange={setFilters}
+							onChange={(value) => {
+								setQueryName("");
+								setFilters(value);
+							}}
+							showPeriod={scope.kind === "project"}
+							actorId={
+								scope.kind === "project" && scope.member
+									? scope.actorId
+									: undefined
+							}
+							hidePerson={
+								scope.kind === "project" &&
+								queryScope === "mine"
+							}
 							showProjectFilter={scope.kind === "organization"}
 							projects={options.projects}
 							people={options.people}
 							project={
-								scope.kind === "project"
+								scope.kind === "project" &&
+								queryScope === "project"
 									? {
 											projectId: scope.projectId,
 											organizationId:
@@ -288,6 +445,11 @@ function MonthReport({
 				</p>
 			</div>
 
+			{!failure && !!report?.excludedRowCount && (
+				<p className="text-sm text-muted-foreground">
+					{t("viewOnly", { count: report.excludedRowCount })}
+				</p>
+			)}
 			{failure === "too-many-rows" ? (
 				<p className="rounded-lg border border-border bg-card px-4 py-6 text-center text-sm">
 					{t("tooManyRows")}
@@ -297,7 +459,7 @@ function MonthReport({
 					{t("loadFailed")}
 				</p>
 			) : loading || !report ? (
-				<LoadingRows />
+				<TimeReportTable key={tableKey} pending={<LoadingRows />} />
 			) : empty ? (
 				<EmptyState className="rounded-lg border border-border bg-card">
 					<EmptyStateIcon>
@@ -309,11 +471,15 @@ function MonthReport({
 				</EmptyState>
 			) : (
 				<TimeReportTable
+					key={tableKey}
 					projects={table}
 					totals={report.totals}
-					showTotal={scope.kind === "organization"}
+					showTotal={
+						scope.kind === "organization" ||
+						queryScope !== "project"
+					}
 					initiallyExpanded={
-						scope.kind === "project"
+						scope.kind === "project" && queryScope === "project"
 							? table.map((project) => project.projectId)
 							: []
 					}

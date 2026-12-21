@@ -34,12 +34,13 @@ import { buildMcpCommand } from "../commands/mcp/index.js";
 import { buildMemoryCommand } from "../commands/memory/index.js";
 import { buildOrgsCommand } from "../commands/orgs/index.js";
 import { buildProjectsCommand } from "../commands/projects/index.js";
-import { buildPublishingCommand } from "../commands/publishing.js";
 import { buildPromptsCommand } from "../commands/prompts/index.js";
 import { buildPrototypesCommand } from "../commands/prototypes/index.js";
+import { buildPublishingCommand } from "../commands/publishing.js";
 import { buildReportsCommand } from "../commands/reports/index.js";
 import { buildReposCommand } from "../commands/repos/index.js";
 import { buildSkillsCommand } from "../commands/skills/index.js";
+import { buildTimeCommand } from "../commands/time/index.js";
 import { buildWorkflowsCommand } from "../commands/workflows/index.js";
 import { buildWorkspacesCommand } from "../commands/workspaces/index.js";
 import { getConfigPath } from "../lib/config.js";
@@ -211,6 +212,7 @@ program.addCommand(buildChatsCommand());
 // fabric reports
 // ---------------------------------------------------------------------------
 program.addCommand(buildReportsCommand());
+program.addCommand(buildTimeCommand());
 
 // ---------------------------------------------------------------------------
 // fabric completion

@@ -186,6 +186,16 @@ overrides:
   "kysely@^0.28.0": "^0.28.17"
   "lodash@^4.0.0": "^4.18.0"
   "lodash-es@^4.0.0": "^4.18.0"
+  # GHSA-f763-mv98-7rv9 and subsequent mysql2 advisories. Prisma pins
+  # 3.24.4, which also supplies the better-auth and drizzle-orm peers.
+  "prisma@7.10.1>mysql2": "^3.27.0"
+  # GHSA-2m3w-6mh6-8j3w. The SDK's just-bash 2.x allows older CSV parsers.
+  "just-bash@2.14.5>papaparse": "^5.7.2"
+  # GHSA-wp8c-jm64-5g84 has no fix on parse5 7. Node 24 can require
+  # the ESM-only parser from jsdom 26's CommonJS HTML adapter.
+  "jsdom@26.1.0>parse5": "8.1.1"
+  # jsdom 29 already uses parse5 8 but permits the affected 8.0.0.
+  "jsdom@29.0.1>parse5": "^8.1.1"
   "minimatch@^3.0.0": "^3.1.4"
   # GHSA-cf2h-pxjq-68xw (minimatch 11.0.0-11.0.6: quadratic compile time for
   # long wildcard patterns); fixed in 11.0.7.

@@ -126,3 +126,29 @@ it("does not install RLS settings when called without a tenant context", async (
 	expect(executeRaw).not.toHaveBeenCalled();
 	expect(transaction).not.toHaveBeenCalled();
 });
+
+it.each([
+	["TimeQueryDefinition", "findMany"],
+	["TimeQueryDefinition", "create"],
+	["TimeQueryDefinition", "deleteMany"],
+	["TimeTrackingPeerAccess", "findMany"],
+	["TimeTrackingPeerAccess", "create"],
+	["TimeTrackingPeerAccess", "deleteMany"],
+])("keeps %s %s on the authorized helper path", async (model, operation) => {
+	const { run, executeRaw, transaction } = setup();
+	const query = vi.fn();
+
+	await expect(
+		runWithTenantContext(
+			createOrganizationContext(organizationId, userId),
+			() => {
+				grantProjectAccess(projectId, "other-org");
+				return run({ model, operation, args: {}, query });
+			},
+		),
+	).rejects.toThrow("Use the authorized time query helper for this model.");
+
+	expect(query).not.toHaveBeenCalled();
+	expect(executeRaw).not.toHaveBeenCalled();
+	expect(transaction).not.toHaveBeenCalled();
+});

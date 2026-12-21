@@ -722,6 +722,22 @@ describe("global search", () => {
 		);
 	});
 
+	it("keeps the card when the query also names the section holding it", async () => {
+		mocks.pathname = "/app/example";
+		renderSearch();
+		fireEvent.click(screen.getByRole("button", { name: "trigger" }));
+		const search = await screen.findByRole("combobox", { name: "input" });
+		fireEvent.change(search, { target: { value: "project categories" } });
+		fireEvent.click(
+			await screen.findByRole("option", {
+				name: /^Categories Project Management · project · Other project$/,
+			}),
+		);
+		expect(mocks.push).toHaveBeenCalledWith(
+			"/app/example/projects/other?tab=settings&settingsTab=project-management&settingsAnchor=project-categories-settings",
+		);
+	});
+
 	it("lists every project's pages from outside a project and leaves out pages not offered", async () => {
 		mocks.pathname = "/app/example";
 		renderSearch();

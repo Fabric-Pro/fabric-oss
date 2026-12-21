@@ -23,6 +23,24 @@ profiles in the local CLI config. Run `fabric config path` to locate the file.
 Use `--agent-runs` or `--agent-schedules` to request additional grants during
 an organization browser sign-in.
 
+To export your own time, run `fabric auth login --time-export` and select your
+organization in the browser. Then run
+`fabric time export --org <slug> --from YYYY-MM-DD --to YYYY-MM-DD > my-time.csv`.
+The dates are inclusive (up to 31 days). A project sign-in or a shared organization key
+cannot export an individual's timesheet. An existing personal API key also works if it
+includes `time:export:self`.
+
+For time reports, sign in for one organization and ask only for the capabilities you need:
+
+```sh
+fabric auth login --time-scope report:read report:export
+fabric time report run --project <id> --from 2026-11-01 --to 2026-11-30
+fabric time report export --all-accessible --from 2026-11-01 --to 2026-11-30 > time.csv
+```
+
+The CSV command writes excluded view-only counts to stderr. Add `queries:write` to manage saved filters with `fabric time queries`. Use `access:request` with `fabric time access` to look up teammates, request access, or withdraw it. These capabilities are optional and don't grant access to anyone else's entries by themselves. Approve or deny requests in the app. To use the same sign-in for the stdio MCP server, start it with `fabric mcp serve --use-sign-in`.
+
+
 Use `fabric auth login --project <id> --dashboard` to explicitly authorize
 private dashboard metrics and drafts for that project. The dashboard
 commands require this grant. If `FABRIC_API_KEY` is set, remove it for the
@@ -72,7 +90,7 @@ format (`json`, `yaml`, `csv`, `plain`, or `quiet`). Color output also honors
 | Command | Purpose | Options |
 | --- | --- | --- |
 | `auth` | Authenticate and manage API keys | — |
-| `auth login` | Sign in through your browser, or store an API key with --key | `-k, --key <api-key>`, `--base-url <url>`, `--project <id>`, `--dashboard`, `--agent-runs`, `--agent-schedules` |
+| `auth login` | Sign in through your browser, or store an API key with --key | `-k, --key <api-key>`, `--base-url <url>`, `--project <id>`, `--dashboard`, `--agent-runs`, `--agent-schedules`, `--time-export`, `--time-scope <capabilities...>` |
 | `auth logout` | Revoke a browser sign-in or remove a stored key. Use the project flag for a project sign-in. | `--project <id>`, `--base-url <url>` |
 | `auth whoami` | Show current authentication and identity | `--format <format>`, `--base-url <url>`, `--project <id>` |
 | `auth keys` | Manage API keys | — |

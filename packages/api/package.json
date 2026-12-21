@@ -76,6 +76,6 @@
 		"test:watch": "vitest",
 		"type-check": "tsgo --noEmit"
 	},
-	"version": "0.0.28",
+	"version": "0.0.29",
 	"license": "Apache-2.0"
 }

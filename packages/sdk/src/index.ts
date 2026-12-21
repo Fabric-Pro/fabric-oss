@@ -44,6 +44,7 @@ import { PrototypesResource } from "./resources/prototypes.js";
 import { PublishingResource } from "./resources/publishing.js";
 import { ReportsResource } from "./resources/reports.js";
 import { SkillsResource } from "./resources/skills.js";
+import { TimeTrackingResource } from "./resources/time-tracking.js";
 import { WorkflowsResource } from "./resources/workflows.js";
 import { WorkspacesResource } from "./resources/workspaces.js";
 
@@ -89,6 +90,7 @@ export class FabricClient {
 	readonly memory: MemoryResource;
 	readonly workspaces: WorkspacesResource;
 	readonly chats: ChatsResource;
+	readonly timeTracking: TimeTrackingResource;
 	readonly reports: ReportsResource;
 	readonly integrations: IntegrationsResource;
 	readonly channels: ChannelsResource;
@@ -128,6 +130,7 @@ export class FabricClient {
 		this.memory = new MemoryResource(this.http);
 		this.workspaces = new WorkspacesResource(this.http);
 		this.chats = new ChatsResource(this.http);
+		this.timeTracking = new TimeTrackingResource(this.http);
 		this.reports = new ReportsResource(this.http);
 		this.integrations = createIntegrationsResource(this.http);
 		this.channels = new ChannelsResource(this.http);
@@ -393,6 +396,10 @@ export type {
 	ListReportTemplatesOptions,
 } from "./resources/reports.js";
 export type { ListSkillsOptions } from "./resources/skills.js";
+export type {
+	TimeReportFilters,
+	TimeReportSelection,
+} from "./resources/time-reports.js";
 export type {
 	FabricExecutionStatus,
 	ListExecutionsOptions,

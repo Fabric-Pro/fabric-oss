@@ -78,6 +78,8 @@ const PER_USER_ORG_TABLES = new Set([
 	"ProjectUserPreference", // Per-user-per-project settings
 	"CliConnectionPromptDismissal", // One person's dismissal of the CLI connection prompt
 	"ChatGptPlanOrgUse", // One person's choice to use their ChatGPT plan in an org
+	"TimeQueryDefinition", // Typed shared reads use the project-aware query helper.
+	"TimeQueryFavorite",
 	"TimeTrackingPreference", // One person's timer widget and reminder choices in an org
 ]);
 
@@ -310,6 +312,7 @@ const USER_OWNED_TABLES = new Set([
  * Tables that are organization-only (no personal equivalent).
  */
 const ORG_ONLY_TABLES = new Set([
+	"TimeTrackingPeerAccess",
 	"ProjectWorkspaceDocumentLink", // References retain source permissions; projectId is independently authorized.
 	"NonMemberContact", // #2340 a contact has no owning user
 	"CloudProviderConfig",
@@ -416,7 +419,8 @@ const ORG_ONLY_TABLES = new Set([
  * DocumentVersion) are not listed here — they need relation filters and
  * are handled as a follow-up.
  */
-const PROJECT_SCOPED_TABLES: Record<string, string> = {
+// A false entry is registered here but can only be queried via its authorized helpers.
+const PROJECT_SCOPED_TABLES: Record<string, string | false> = {
 	ProjectRemoteAgentServer: "projectId",
 	ProjectLoopPairing: "projectId",
 	ProjectLoopRelayRequest: "projectId",
@@ -425,6 +429,8 @@ const PROJECT_SCOPED_TABLES: Record<string, string> = {
 	TimeSuggestion: "projectId",
 	TimeSuggestionEvidence: "projectId",
 	TimeTimer: "projectId",
+	TimeQueryDefinition: false,
+	TimeTrackingPeerAccess: false,
 	Project: "__id__",
 	ProjectDocument: "projectId",
 	ProjectContext: "projectId",
@@ -1009,6 +1015,11 @@ function createTenantDb(baseClient: PrismaClient) {
 					args: any;
 					query: (args: any) => Prisma.PrismaPromise<any>;
 				}) {
+					if (PROJECT_SCOPED_TABLES[model] === false) {
+						throw new Error(
+							"Use the authorized time query helper for this model.",
+						);
+					}
 					const ctx = getTenantContext();
 
 					// Execute the query and RLS context statement in one batch.

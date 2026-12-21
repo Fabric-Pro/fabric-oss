@@ -86,7 +86,9 @@ export function WorkItemPicker({
 					>
 						<span className="min-w-0 truncate">
 							{value
-								? `${value.identifier} · ${value.title}`
+								? [value.identifier, value.title]
+										.filter(Boolean)
+										.join(" · ")
 								: t("workItemPlaceholder")}
 						</span>
 						<ChevronsUpDownIcon

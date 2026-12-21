@@ -1,12 +1,14 @@
 ---
 title: Time Tracking
-description: Log your time on projects and work items, run a timer, confirm the time Fabric suggests from your own work, and export a month-end report.
+description: Log time, save report filters, request access to a teammate’s project time, and download CSV reports.
+audience: Project members and report administrators
+owner: Projects / Platform team
 ---
 
 Fabric records the time you spend on a project, and optionally on one work item in it. You log time on **My time**, run a timer from any page, or confirm the entries Fabric suggests from your own meetings, test work and work item edits. Organization admins read everyone's time in a monthly report and export it as CSV.
 
 <Callout type="info">
-**Where to find it.** **My time** in the sidebar holds your own time. Project and organization settings each have a **Time tracking** section, and **Organization Settings ▸ Time reports** holds the report. Only you see your My time page.
+**Where to find it.** Use **My time** in the sidebar for your own entries. For a project report, open **Project settings ▸ Time tracking ▸ View time report**. Organization owners and admins can also open **Organization settings ▸ Time reports**.
 </Callout>
 
 ## Log time
@@ -172,17 +174,17 @@ Each project has a **Time tracking** section in its settings:
 
 ## Reports and CSV export
 
-Project admins and organization owners and admins can read reports. A member who is not one of them sees only their own time.
+Project owners and admins can read team time for projects they manage. Organization owners and admins have a separate organization report. Other project members see their own time and the entries a teammate has shared with them for that project.
 
 ![Time reports for March 2026, filtered to Time and materials: a total of 142h 30m with 131h billable, and a table of projects with people, billable, non-billable and total columns, one project expanded to its entries](/images/docs/time-tracking/organization-report.png)
 
 **Organization Settings ▸ Time reports** opens on the current month, filtered to Time and materials projects. Each project row expands to its entries, and the footer shows the organization's total. Rest the pointer on an entry, or select it, to see its quick view with the person who logged it and the full note. The report uses each project's current type, so switching a project's type moves all of its past time into or out of this view.
 
-Each project has its own report under **Project settings ▸ View time report**.
+To open a project report, go to **Project settings ▸ Time tracking ▸ View time report**. Your project role and any time-sharing approvals determine which entries appear.
 
 ![The report filter: Custom range from 03/02/2026 to 03/13/2026, Person Everyone, Work item 12 Export the weekly summary, Billable All, Activity All activities and Project type All project types](/images/docs/time-tracking/report-filters.png)
 
-Filter a report by person, work item, activity, billable status and project type, over a month or a custom range of up to 366 days. Entries stay in reports after a member leaves the organization or deletes their account, under the name they had at the time.
+Filter a report by person, work item, activity, billable status and project type, over a month or a custom range of up to 366 days. For an authorized report administrator, historical entries remain in the report under the name recorded at the time. A peer sharing grant does not survive the loss of membership.
 
 **Export CSV** downloads the filtered report, one line per entry, with these columns:
 
@@ -197,12 +199,34 @@ start_at, stop_at, timezone
 - The file is UTF-8 with a byte-order mark, so Excel opens names with accents correctly.
 - A cell that a spreadsheet could run as a formula is written as plain text.
 
-Every export is recorded in the audit log as `time.report_exported`, with its scope, dates, filters and row count, but not the entries themselves.
+Expand a project to see its entries, up to 50 per page. Open an entry to see its details in the same order as the corresponding CSV fields. The report groups entries by project and shows summary totals; the CSV is a flat list of entries. Paging changes only the rows on screen: the report total and CSV use the whole filtered result, subject to your export permissions.
+
+Every export is recorded in the audit log as `time.report_exported`, with its scope, dates and row count, but not the entries themselves.
 
 ## Who can log time
 
 You can log time on a project when you can edit it. A project you cannot see answers **Project not found**, and nothing is saved. Guests on a project who are not members of the organization cannot log time.
 
-## Where time tracking is available
+## Personal CSV, saved queries and peer sharing
 
-Time tracking works in the Fabric app only. The Fabric API for API keys, the Fabric CLI and the MCP tools do not offer it yet.
+Use **My time** to log entries, run the timer, and export just the selected day, week, or month. The personal CSV lists the work date, project, activity, duration in minutes and decimal hours, and billable status in that order. It leaves out notes and work-item titles. The SDK and stdio MCP also offer personal exports. In the CLI, sign in with `fabric auth login --time-export`, choose the organization, then export up to 31 days. For example:
+
+```sh
+fabric time export --org acacia --from 2026-12-01 --to 2026-12-31 > my-time.csv
+```
+
+Replace `acacia` with your organization slug.
+
+In the project report, open **Saved queries** to save the current dates and filters to **My queries**. To share the filters, select **Share these filters with project members**. Shared queries stay in one project and cannot name a specific person or work item. Use **Me** to have the person filter follow whoever runs it. A shared query does not share any entries: each person runs it with their current permissions. You can favorite a query without changing it for anyone else.
+
+![Saved queries: the My queries tab, query name, project sharing checkbox and Save current filters as a query button](/images/docs/time-tracking/saved-query.png)
+
+The scope selector starts at **This project**. Choose **My time in this organization** to see just your entries, or **All accessible time** for entries you can view across projects in the same organization. Changing scope keeps the date range and clears the other filters. View-only time counts toward the on-screen total. It is left out of your CSV, and the report shows how many entries were excluded. An entry you can see through two roles appears only once.
+
+![All accessible time in a December report: Delivery Portal and Service Desk add up to 7h 35m across both projects](/images/docs/time-tracking/accessible-report.png)
+
+To see a teammate’s time, open **Time access** in the project report, choose the person, and select **Request access**. That person chooses the first work date to share and can approve or decline. **Also allow CSV export** is off by default. Sharing has no expiry, and either participant can end it. Leaving and rejoining does not restore an old grant. If sharing is inactive, it grants no access. Choose **End access** to prevent it from resuming. Ending sharing stops new reads and downloads; it can't recall a CSV that someone already downloaded.
+
+### Outside the app
+
+The REST API, SDK, CLI and stdio MCP support reports, saved queries and requesting or ending peer access. CLI ad hoc reports can filter multiple people or work items; a saved query accepts one of each. Only the person whose time was requested can approve or deny a request, in Fabric. An organization's report permissions remain separate from individual sharing. Time-entry editing and timers remain in the app.
