@@ -31,7 +31,7 @@
 		"html-to-text": "^9.0.5",
 		"js-tiktoken": "^1.0.21",
 		"jszip": "^3.10.1",
-		"mammoth": "^1.8.0",
+		"mammoth": "^1.12.3",
 		"pdf-parse": "^1.1.1",
 		"sharp": "^0.35.5",
 		"zod": "4.6.7"
