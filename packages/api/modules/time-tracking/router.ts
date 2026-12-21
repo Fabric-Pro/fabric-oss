@@ -1,7 +1,12 @@
+import {
+	accessibleReportProcedure,
+	exportAccessibleReportCsvProcedure,
+} from "./procedures/accessible-report";
 import { confirmTimeSuggestionProcedure } from "./procedures/confirm-suggestion";
 import { createTimeEntryProcedure } from "./procedures/create-entry";
 import { deleteTimeEntryProcedure } from "./procedures/delete-entry";
 import { dismissTimeSuggestionProcedure } from "./procedures/dismiss-suggestion";
+import { exportOwnTimeCsvProcedure } from "./procedures/export-own-time";
 import { generateTimeSuggestionsProcedure } from "./procedures/generate-suggestions";
 import { listTimeEntriesProcedure } from "./procedures/list-entries";
 import { listTimeEntriesForStoryProcedure } from "./procedures/list-for-story";
@@ -16,6 +21,7 @@ import {
 	getOrganizationTimeSettingsProcedure,
 	updateOrganizationTimeSettingsProcedure,
 } from "./procedures/organization-settings";
+import { peerAccessRouter } from "./procedures/peer-access";
 import {
 	exportProjectTimeReportCsvProcedure,
 	projectTimeReportProcedure,
@@ -24,6 +30,7 @@ import {
 	getProjectTimeSettingsProcedure,
 	updateProjectTimeSettingsProcedure,
 } from "./procedures/project-settings";
+import { savedTimeQueriesRouter } from "./procedures/saved-queries";
 import { timeSuggestionStatusProcedure } from "./procedures/suggestion-status";
 import { getTimerProcedure } from "./procedures/timer-get";
 import {
@@ -50,8 +57,11 @@ import { updateTimeSuggestionProcedure } from "./procedures/update-suggestion";
  * everyone's time in reports.
  */
 export const timeTrackingRouter = {
+	queries: savedTimeQueriesRouter,
+	peerAccess: peerAccessRouter,
 	listLoggableProjects: listLoggableProjectsProcedure,
 	listEntries: listTimeEntriesProcedure,
+	exportOwnTimeCsv: exportOwnTimeCsvProcedure,
 	listForStory: listTimeEntriesForStoryProcedure,
 	listRecentNotes: listRecentTimeNotesProcedure,
 	createEntry: createTimeEntryProcedure,
@@ -68,6 +78,8 @@ export const timeTrackingRouter = {
 	getOrganizationSettings: getOrganizationTimeSettingsProcedure,
 	updateOrganizationSettings: updateOrganizationTimeSettingsProcedure,
 	projectReport: projectTimeReportProcedure,
+	accessibleReport: accessibleReportProcedure,
+	exportAccessibleReportCsv: exportAccessibleReportCsvProcedure,
 	organizationReport: organizationTimeReportProcedure,
 	exportProjectReportCsv: exportProjectTimeReportCsvProcedure,
 	exportOrganizationReportCsv: exportOrganizationTimeReportCsvProcedure,

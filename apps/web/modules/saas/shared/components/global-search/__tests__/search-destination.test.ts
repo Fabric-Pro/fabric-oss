@@ -142,6 +142,47 @@ describe("findSearchDestinations", () => {
 		expect(matchedKeyword(development, "branch")).toBe("branches");
 		expect(matchedKeyword(development, "develop")).toBeUndefined();
 	});
+
+	it("names the keyword that matches the most of the query", () => {
+		const management: SearchDestination = {
+			title: "Project Management",
+			href: "/settings/project-management",
+			keywords: "ticket sync, auto-push, status sync, auto-fill",
+		};
+		expect(matchedKeyword(management, "auto-fill")).toBe("auto-fill");
+		expect(matchedKeyword(management, "status sync")).toBe("status sync");
+	});
+
+	it("keeps the title when no keyword names a query word the title leaves out", () => {
+		const members: SearchDestination = {
+			title: "Members",
+			href: "/settings/members",
+			keywords: "team members, access, invitations, invite",
+		};
+		expect(matchedKeyword(members, "how do i add members")).toBeUndefined();
+		expect(matchedKeyword(members, "members")).toBeUndefined();
+	});
+
+	it("names the keyword when the query names both the destination and the keyword", () => {
+		const management: SearchDestination = {
+			title: "Project Management",
+			href: "/settings/project-management",
+			keywords: "PM tool, categories",
+		};
+		expect(matchedKeyword(management, "project categories")).toBe(
+			"categories",
+		);
+		expect(matchedKeyword(management, "project management categ")).toBe(
+			"categories",
+		);
+		const members: SearchDestination = {
+			title: "Members",
+			href: "/settings/members",
+			keywords: "team, access, invitations, invite, roles, guests",
+		};
+		expect(matchedKeyword(members, "members access")).toBe("access");
+		expect(matchedKeyword(members, "team members")).toBe("team");
+	});
 });
 
 describe("destinationHref", () => {

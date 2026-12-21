@@ -372,6 +372,46 @@ describe("fabric auth login", () => {
 });
 
 describe("explicit saved-agent browser grants", () => {
+	it("adds self-export only to an explicit organization browser sign-in", async () => {
+		mocks.signInWithBrowser.mockResolvedValue({
+			name: "Example",
+			email: "dev@example.com",
+		});
+		await runLogin(["--time-export"]);
+		expect(mocks.signInWithBrowser.mock.calls.at(-1)?.[0].scopes).toContain(
+			"time:export:self",
+		);
+		await expect(
+			runLogin(["--time-export", "--project", "example-project"]),
+		).rejects.toMatchObject({ code: 2 });
+		await expect(
+			runLogin(["--time-export", "--key", "org_example_key"]),
+		).rejects.toMatchObject({ code: 2 });
+	});
+	it("requests only the named time capabilities and only for the organization API", async () => {
+		mocks.signInWithBrowser.mockResolvedValue({
+			name: "Example",
+			email: "viewer@example.test",
+		});
+		await runLogin(["--time-scope", "access:request", "report:read"]);
+		const scopes = mocks.signInWithBrowser.mock.calls.at(-1)?.[0]
+			.scopes as string[];
+		expect(scopes.filter((scope) => scope.startsWith("time:"))).toEqual([
+			"time:access:request",
+			"time:report:read",
+		]);
+		await expect(
+			runLogin(["--time-scope", "queries:write", "--key", "fab_example"]),
+		).rejects.toMatchObject({ code: 2 });
+		await expect(
+			runLogin([
+				"--time-scope",
+				"report:read",
+				"--project",
+				"project-example",
+			]),
+		).rejects.toMatchObject({ code: 2 });
+	});
 	it("requests dashboard consent only for an explicitly selected project", async () => {
 		mocks.signInWithBrowser.mockResolvedValue({
 			name: "Example",

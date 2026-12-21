@@ -50,7 +50,7 @@ vi.mock("@repo/database", async () =>
 );
 
 const organizationScopes = OAUTH_SCOPES.filter(
-	(scope) => scope !== "dashboard:read",
+	(scope) => scope !== "dashboard:read" && !scope.startsWith("time:"),
 );
 
 describe("project-only dashboard consent", () => {

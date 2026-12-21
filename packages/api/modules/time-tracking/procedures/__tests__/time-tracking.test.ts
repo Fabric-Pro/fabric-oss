@@ -20,6 +20,7 @@ import { ORPCError } from "@orpc/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
+	exportOwnCsv: vi.fn(),
 	loadTimeTrackingProject: vi.fn(),
 	listTimeAccessRows: vi.fn(),
 	listTimeEntriesForAuthor: vi.fn(),
@@ -55,6 +56,10 @@ vi.mock("@repo/database", async (importOriginal) => {
 		findUserProfileTimeZone: mocks.findUserProfileTimeZone,
 	};
 });
+
+vi.mock("../../lib/own-time-export", () => ({
+	exportOwnTimeCsv: mocks.exportOwnCsv,
+}));
 
 type Declaration = {
 	kind: string;
@@ -980,6 +985,57 @@ function accessProject(
 }
 
 const accepted = new Date("2026-01-01T00:00:00Z");
+
+describe("exportOwnTimeCsv", () => {
+	it("requires the organization permission and passes only the session actor to the CSV query", async () => {
+		const { exportOwnTimeCsvProcedure } = await import(
+			"../export-own-time"
+		);
+		const input = {
+			organizationId: ORG_ID,
+			from: "2026-11-01",
+			to: "2026-11-01",
+		};
+		const ctx = {
+			user: { id: "signed-in" },
+			session: { activeOrganizationId: ORG_ID },
+			resHeaders: new Headers(),
+		};
+		const procedure = stub(exportOwnTimeCsvProcedure);
+		expect(procedure.__declared).toEqual([
+			{
+				kind: "input-org",
+				permission: Permissions.PROJECT_READ,
+				options: { requireOrganization: true },
+			},
+		]);
+		await procedure.__handler({ input, context: ctx });
+		expect(mocks.exportOwnCsv).toHaveBeenCalledExactlyOnceWith(
+			input,
+			"signed-in",
+			ctx,
+		);
+		expect(ctx.resHeaders.get("Cache-Control")).toBe("private, no-store");
+	});
+	it("does not switch organizations based on a submitted id", async () => {
+		const { exportOwnTimeCsvProcedure } = await import(
+			"../export-own-time"
+		);
+		const input = {
+			organizationId: ORG_ID,
+			from: "2026-11-01",
+			to: "2026-11-01",
+		};
+		const ctx = {
+			user: { id: "signed-in" },
+			session: { activeOrganizationId: "different-org" },
+		};
+		expect(() =>
+			stub(exportOwnTimeCsvProcedure).__handler({ input, context: ctx }),
+		).toThrow("Select this organization");
+		expect(mocks.exportOwnCsv).not.toHaveBeenCalled();
+	});
+});
 
 describe("listEntries", () => {
 	const input = {

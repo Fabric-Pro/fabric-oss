@@ -2,6 +2,7 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { authClient } from "@repo/auth/client";
+import { useShortcutLabel } from "@saas/agents/lib/shortcut-label";
 import { useSession } from "@saas/auth/hooks/use-session";
 import { useAccountOrganization } from "@saas/organizations/hooks/use-organization-context";
 import { UserAvatarUpload } from "@saas/settings/components/UserAvatarUpload";
@@ -38,6 +39,7 @@ export function OnboardingStep1({ onCompleted }: { onCompleted: () => void }) {
 	// supposed to be in. Absent while the membership list loads — the step
 	// renders without it rather than blocking on it.
 	const workspace = useAccountOrganization();
+	const shortcutLabel = useShortcutLabel();
 	const form = useForm<FormValues>({
 		// eslint-disable-next-line @typescript-eslint/no-explicit-any
 		resolver: zodResolver(formSchema as any),
@@ -72,7 +74,7 @@ export function OnboardingStep1({ onCompleted }: { onCompleted: () => void }) {
 	return (
 		<div>
 			{workspace ? (
-				<div className="mb-8 rounded-lg border border-border bg-muted/40 px-4 py-3">
+				<div className="mb-8 rounded-lg border border-border bg-muted/40 px-4 py-3 md:mb-4">
 					<p className="font-medium text-sm">
 						{t("onboarding.account.workspaceReady", {
 							name: workspace.name,
@@ -83,6 +85,21 @@ export function OnboardingStep1({ onCompleted }: { onCompleted: () => void }) {
 					</p>
 				</div>
 			) : null}
+
+			{/* Text, not a button: the wizard renders outside the agent
+			    launcher's provider, so the launcher cannot open here. The
+			    copy points at the app that follows (Fizzy #2839). Hidden
+			    below md, like the labelled sidebar button it names. */}
+			<p className="mb-8 hidden text-muted-foreground text-sm md:block">
+				{t.rich("onboarding.account.assistantHint", {
+					shortcut: shortcutLabel,
+					kbd: (chunks) => (
+						<kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs">
+							{chunks}
+						</kbd>
+					),
+				})}
+			</p>
 
 			<Form {...form}>
 				<form

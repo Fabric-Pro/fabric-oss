@@ -493,3 +493,30 @@ export function buildFrameProjectOrUserPolicySQL(): string {
 							)
 						`;
 }
+
+/** Saved definitions reveal only filters. The project-sharing branch is read-only. */
+export function buildTimeQueryPolicies(): { owner: string; shared: string } {
+	const org = `current_tenant_type() = 'organization'
+		AND "time_query_definition"."organizationId" = current_tenant_id()
+		AND EXISTS (SELECT 1 FROM "member" m JOIN organization o ON o.id = m."organizationId" AND o."deletedAt" IS NULL JOIN "user" u ON u.id = m."userId" AND (u.banned IS NOT TRUE OR u."banExpires" <= timezone('UTC', statement_timestamp())) WHERE m."organizationId" = current_tenant_id() AND m."userId" = current_user_id())`;
+	const project = `EXISTS (SELECT 1 FROM "project" p
+		WHERE p.id = "time_query_definition"."projectId" AND p."organizationId" = current_tenant_id() AND p."deletedAt" IS NULL
+		AND (p."userId" = current_user_id() OR EXISTS (SELECT 1 FROM "project_member" pm
+			WHERE pm."projectId" = p.id AND pm."userId" = current_user_id()
+			AND pm."acceptedAt" IS NOT NULL AND (pm."expiresAt" IS NULL OR pm."expiresAt" > timezone('UTC', statement_timestamp())))))`;
+	const owner = `${org} AND "time_query_definition"."userId" = current_user_id()
+		AND ("time_query_definition"."projectId" IS NULL OR ${project})`;
+	return {
+		owner: `CREATE POLICY tenant_isolation ON time_query_definition FOR ALL USING (${owner}) WITH CHECK (${owner})`,
+		shared: `CREATE POLICY project_shared_read ON time_query_definition FOR SELECT USING (${org} AND shared AND ${project})`,
+	};
+}
+
+export function buildTimeQueryFavoritePolicy(): string {
+	const predicate = `current_tenant_type() = 'organization'
+							AND "time_query_favorite"."organizationId" = current_tenant_id()
+							AND "time_query_favorite"."userId" = current_user_id()
+							AND EXISTS (SELECT 1 FROM "time_query_definition" q
+								WHERE q.id = "time_query_favorite"."queryId" AND q."organizationId" = current_tenant_id())`;
+	return `CREATE POLICY tenant_isolation ON time_query_favorite FOR ALL USING (${predicate}) WITH CHECK (${predicate})`;
+}

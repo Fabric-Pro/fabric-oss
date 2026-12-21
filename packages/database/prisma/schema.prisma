@@ -16,6 +16,8 @@ datasource db {
 }
 
 model User {
+  timeQueryDefinitions TimeQueryDefinition[]
+  timeQueryFavorites TimeQueryFavorite[]
   id                         String                        @id @default(cuid())
   name                       String
   email                      String                        @unique
@@ -802,6 +804,8 @@ model TwoFactor {
 }
 
 model Organization {
+  timeSharingEpoch Int @default(0)
+  timeQueryDefinitions TimeQueryDefinition[]
   id                               String                           @id @default(cuid())
   name                             String
   slug                             String?                          @unique
@@ -1244,6 +1248,8 @@ model OrganizationRagSettings {
 }
 
 model Member {
+  receivedOrgTimeRequests TimeTrackingPeerAccess[] @relation("PeerTimeOrgOwner")
+  sentOrgTimeRequests TimeTrackingPeerAccess[] @relation("PeerTimeOrgViewer")
   id             String       @id @default(cuid())
   organizationId String
   userId         String
@@ -2435,6 +2441,9 @@ model SDLCPipeline {
 }
 
 model Project {
+  timeSharingEpoch Int @default(0)
+  peerTimeAccess TimeTrackingPeerAccess[]
+  timeQueryDefinitions TimeQueryDefinition[]
   id                                    String                      @id @default(cuid())
   name                                  String
   /// The Coding Instructions plugin's name in coding tools (`/<name>:<skill>`);
@@ -10402,6 +10411,9 @@ model DailyBriefReleaseNoteExclusion {
 
 // Project Member - For collaborative access to projects
 model ProjectMember {
+  timeSharingEpoch Int @default(0)
+  receivedTimeRequests TimeTrackingPeerAccess[] @relation("PeerTimeOwner")
+  sentTimeRequests TimeTrackingPeerAccess[] @relation("PeerTimeViewer")
   id         String            @id @default(cuid())
   projectId  String
   userId     String
@@ -24499,4 +24511,71 @@ model FabricKnowledgeChunk {
   searchText    String
 
   @@map("fabric_knowledge_chunk")
+}
+
+/// A reusable filter definition, never cached time entries or permission grants.
+model TimeQueryDefinition {
+  id             String @id
+  organizationId String
+  userId         String
+  projectId      String?
+  name           String
+  /// Unique within the owner's organization and chosen project (or no project).
+  nameKey        String
+  /// A database CHECK requires a projectId on every shared definition.
+  shared         Boolean @default(false)
+  filters        Json
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user           User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  project        Project? @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  favorites      TimeQueryFavorite[]
+
+  @@unique([organizationId, userId, nameKey])
+  @@unique([organizationId, id])
+  @@index([projectId, shared])
+  @@index([userId])
+  @@map("time_query_definition")
+}
+
+model TimeQueryFavorite {
+  organizationId String
+  queryId        String
+  userId         String
+  query          TimeQueryDefinition @relation(fields: [organizationId, queryId], references: [organizationId, id], onDelete: Cascade)
+  user           User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([organizationId, queryId, userId])
+  @@index([userId])
+  @@map("time_query_favorite")
+}
+
+/// Current request or consent for one pair of project memberships. History lives in the audit log.
+model TimeTrackingPeerAccess {
+  id             String @id
+  organizationId String
+  projectId      String
+  ownerOrgMemberId String
+  viewerOrgMemberId String
+  orgEpoch Int
+  ownerMemberId  String
+  viewerMemberId String
+  projectEpoch   Int
+  ownerEpoch     Int
+  viewerEpoch    Int
+  status         String @default("pending")
+  allowExport    Boolean @default(false)
+  fromDate       DateTime? @db.Date
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  ownerOrgMember Member @relation("PeerTimeOrgOwner", fields: [ownerOrgMemberId], references: [id], onDelete: Cascade)
+  viewerOrgMember Member @relation("PeerTimeOrgViewer", fields: [viewerOrgMemberId], references: [id], onDelete: Cascade)
+  owner ProjectMember @relation("PeerTimeOwner", fields: [ownerMemberId], references: [id], onDelete: Cascade)
+  viewer ProjectMember @relation("PeerTimeViewer", fields: [viewerMemberId], references: [id], onDelete: Cascade)
+
+  @@unique([ownerMemberId, viewerMemberId, orgEpoch, projectEpoch, ownerEpoch, viewerEpoch], map: "peer_time_access_pair_key")
+  @@index([organizationId, projectId], map: "peer_time_access_org_project_idx")
+  @@index([viewerMemberId], map: "peer_time_access_viewer_idx")
+  @@index([ownerOrgMemberId], map: "peer_time_access_org_owner_idx")
+  @@index([viewerOrgMemberId], map: "peer_time_access_org_viewer_idx")
+  @@map("time_tracking_peer_access")
 }

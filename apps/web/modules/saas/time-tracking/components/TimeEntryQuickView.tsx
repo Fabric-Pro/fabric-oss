@@ -3,6 +3,8 @@
 import { Slot } from "@radix-ui/react-slot";
 import {
 	formatDurationMinutes,
+	PROJECT_BILLING_MODEL_LABELS,
+	type ProjectBillingModel,
 	TIME_ACTIVITY_LABELS,
 } from "@repo/utils/time-tracking";
 import {
@@ -15,6 +17,7 @@ import {
 	PopoverContent,
 	PopoverTrigger,
 } from "@ui/components/popover";
+import { cn } from "@ui/lib";
 import { useLocale, useTranslations } from "next-intl";
 import {
 	type ComponentProps,
@@ -55,7 +58,7 @@ export type QuickViewEntry = Pick<
 	| "storyTitle"
 	| "startAt"
 	| "stopAt"
-> & { userName?: string };
+> & { userName?: string; billingModel?: ProjectBillingModel };
 
 /**
  * Everything saved on one entry, as a definition list. A field the entry
@@ -66,51 +69,55 @@ function TimeEntryDetails({ entry }: { entry: QuickViewEntry }) {
 	const t = useTranslations("timeTracking.quickView");
 	const locale = useLocale();
 	const range = entryTimeRange(entry);
-	const fields: [string, string][] = [
+	const fields: [string, string, boolean?][] = [
 		[t("date"), longDateLabel(entry.workDate, locale)],
 	];
 	if (entry.userName) {
 		fields.push([t("person"), entry.userName]);
 	}
-	fields.push(
-		[t("project"), entry.projectName],
-		[t("activity"), TIME_ACTIVITY_LABELS[entry.activity]],
-	);
+	// Keep the shared fields in export order without forcing CSV-only
+	// representations (decimal hours or split timestamps) into the UI.
+	fields.push([t("project"), entry.projectName]);
+	if (entry.billingModel) {
+		fields.push([
+			t("projectType"),
+			PROJECT_BILLING_MODEL_LABELS[entry.billingModel],
+		]);
+	}
 	if (entry.storyIdentifier) {
 		fields.push([
 			t("workItem"),
 			[entry.storyIdentifier, entry.storyTitle].filter(Boolean).join(" "),
 		]);
 	}
-	if (range) {
-		fields.push([t("time"), range]);
-	}
 	fields.push(
+		[t("activity"), TIME_ACTIVITY_LABELS[entry.activity]],
 		[t("duration"), formatDurationMinutes(entry.durationMinutes)],
 		[t("billing"), entry.billable ? t("billable") : t("nonBillable")],
 	);
+	if (entry.description) {
+		fields.push([t("note"), entry.description, true]);
+	}
+	if (range) {
+		fields.push([t("time"), `${range} · ${entry.timezone}`]);
+	}
 
 	return (
-		<div className="space-y-2 text-xs">
-			<dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
-				{fields.map(([label, value]) => (
-					<div key={label} className="contents">
-						<dt className="text-muted-foreground">{label}</dt>
-						<dd className="min-w-0 break-words tabular-nums">
-							{value}
-						</dd>
-					</div>
-				))}
-			</dl>
-			{entry.description ? (
-				<div>
-					<p className="text-muted-foreground">{t("note")}</p>
-					<p className="whitespace-pre-wrap break-words">
-						{entry.description}
-					</p>
+		<dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
+			{fields.map(([label, value, preserveWhitespace]) => (
+				<div key={label} className="contents">
+					<dt className="text-muted-foreground">{label}</dt>
+					<dd
+						className={cn(
+							"min-w-0 break-words tabular-nums",
+							preserveWhitespace && "whitespace-pre-wrap",
+						)}
+					>
+						{value}
+					</dd>
 				</div>
-			) : null}
-		</div>
+			))}
+		</dl>
 	);
 }
 

@@ -102,7 +102,7 @@ export type TwoFactorScalarFieldEnum = z.infer<typeof TwoFactorScalarFieldEnumSc
 
 // File: OrganizationScalarFieldEnum.schema.ts
 
-export const OrganizationScalarFieldEnumSchema = z.enum(['id', 'name', 'slug', 'logo', 'createdAt', 'metadata', 'paymentsCustomerId', 'timezone', 'azureAiApiKey', 'azureAiConfiguredAt', 'azureAiEnabled', 'azureAiEndpoint', 'azureAiLastUsedAt', 'azureAiModelRouterName', 'azureAiProjectName', 'azureAiRegion', 'azureAiResourceGroup', 'azureAiSubscriptionId', 'azureAiTenantId', 'azureAiUseModelRouter', 'useDelegatedExecution', 'documentAssistantHistoryEnabled', 'featureMaturationV2Enabled', 'aiAnswerRecommendationsEnabled', 'requireTwoFactor', 'attachmentRetentionDays', 'attachmentRetentionDaysUpdatedAt', 'timeRequireStartStop', 'timeDefaultBillable', 'deletedAt', 'deletedBy', 'scheduledPermanentDeleteAt', 'deletionReminderSentAt', 'instructionTemplateProjectId', 'canShareFramesPublicly', 'allowedFrameShareDomains'])
+export const OrganizationScalarFieldEnumSchema = z.enum(['timeSharingEpoch', 'id', 'name', 'slug', 'logo', 'createdAt', 'metadata', 'paymentsCustomerId', 'timezone', 'azureAiApiKey', 'azureAiConfiguredAt', 'azureAiEnabled', 'azureAiEndpoint', 'azureAiLastUsedAt', 'azureAiModelRouterName', 'azureAiProjectName', 'azureAiRegion', 'azureAiResourceGroup', 'azureAiSubscriptionId', 'azureAiTenantId', 'azureAiUseModelRouter', 'useDelegatedExecution', 'documentAssistantHistoryEnabled', 'featureMaturationV2Enabled', 'aiAnswerRecommendationsEnabled', 'requireTwoFactor', 'attachmentRetentionDays', 'attachmentRetentionDaysUpdatedAt', 'timeRequireStartStop', 'timeDefaultBillable', 'deletedAt', 'deletedBy', 'scheduledPermanentDeleteAt', 'deletionReminderSentAt', 'instructionTemplateProjectId', 'canShareFramesPublicly', 'allowedFrameShareDomains'])
 
 export type OrganizationScalarFieldEnum = z.infer<typeof OrganizationScalarFieldEnumSchema>;
 
@@ -330,7 +330,7 @@ export type SDLCPipelineScalarFieldEnum = z.infer<typeof SDLCPipelineScalarField
 
 // File: ProjectScalarFieldEnum.schema.ts
 
-export const ProjectScalarFieldEnumSchema = z.enum(['id', 'name', 'instructionPluginName', 'description', 'heroEmojis', 'heroImageUrl', 'goals', 'techStack', 'features', 'projectTypes', 'status', 'projectPhase', 'expectedDevelopmentStartDate', 'tags', 'color', 'icon', 'userId', 'organizationId', 'projectManagementMcpServerId', 'projectManagementMcpConfigId', 'projectManagementContainerId', 'projectManagementContainerName', 'projectManagementAdditionalContext', 'logSourceProvider', 'logSourceConfig', 'adoStatePollActive', 'autoPushPmSync', 'usesFabricUiKit', 'syncAttachments', 'attachmentRetentionDays', 'attachmentRetentionDaysUpdatedAt', 'readOnlyMode', 'lastAdoStatePollAt', 'pmTerminalStatuses', 'pmAutoCloseEnabled', 'pmStatusSyncEnabled', 'pmStatusSyncSessionAt', 'pmStatusSyncLastRun', 'pmFieldMappingEnabled', 'prdSourceTitle', 'prdSourceUrl', 'prdSourceContextId', 'prdSourceSyncedAt', 'meetingTranscriptSyncEnabled', 'meetingTranscriptSyncIntervalMin', 'meetingTranscriptSyncLastRun', 'meetingTranscriptSyncWorkflowId', 'meetingTranscriptSyncUserId', 'meetingTranscriptAutoAnalyzeEnabled', 'actionItemRoutingEnabled', 'teamsChannelMonitorEnabled', 'teamsChannelMonitorIntervalMin', 'teamsChannelMonitorQuietWindowMin', 'teamsChannelMonitorLastRun', 'teamsChannelMonitorWorkflowId', 'teamsChannelMonitorUserId', 'teamsChatMonitorEnabled', 'teamsChatMonitorIntervalMin', 'teamsChatMonitorQuietWindowMin', 'teamsChatMonitorLastRun', 'teamsChatMonitorWorkflowId', 'teamsChatMonitorUserId', 'slackChannelMonitorEnabled', 'slackChannelMonitorWorkflowId', 'slackChannelMonitorLastRun', 'slackChannelMonitorDebounceMs', 'slackChannelMonitorMaxHoldMs', 'slackChannelMonitorUserId', 'slackHuddleIngestEnabled', 'slackHuddleIngestEnabledAt', 'slackHuddleIngestIntervalMin', 'slackHuddleIngestLastRun', 'slackHuddleIngestWorkflowId', 'initiativesEnabled', 'repositoryUrl', 'repositoryOwner', 'repositoryName', 'defaultBranch', 'implementationDefaultChannel', 'implementationDefaultProvider', 'implementationDefaultWorkingDirectory', 'primaryWebsiteUrl', 'additionalWebsiteUrls', 'codeAnalysisStatus', 'codeAnalysisWorkflowId', 'draftKey', 'wizardState', 'nextStoryNumber', 'lastDuplicateScanAt', 'hiddenMaturationStatuses', 'clarifyingQuestionFrequency', 'qaStrategyLevel', 'generateManualTestCases', 'applyTddApproach', 'projectTabConfig', 'autoCreateBugsFromFailures', 'autoDetectRecurringErrors', 'recurringErrorThreshold', 'preInvestigateThreshold', 'preInvestigateAuto', 'recurringErrorWindowHours', 'recurringErrorSimilarityThreshold', 'recurringErrorLastScanAt', 'recurringErrorLastScanError', 'billingModel', 'timeRequireStartStop', 'timeDefaultBillable', 'createdAt', 'updatedAt', 'engagementProfile', 'engagementProfileUpdatedAt', 'quotedPhases', 'enforceSpecifyGate', 'enforceSpikeGate', 'enforceDiscoveryGate', 'documentTiersAdvisory', 'visionPurpose', 'visionCoreActions', 'visionCycle', 'outcomesShareToken', 'publishedInstructionSnapshotId', 'instructionSettings', 'deletedAt', 'deletedBy', 'scheduledPermanentDeleteAt', 'deletionReminderSentAt'])
+export const ProjectScalarFieldEnumSchema = z.enum(['timeSharingEpoch', 'id', 'name', 'instructionPluginName', 'description', 'heroEmojis', 'heroImageUrl', 'goals', 'techStack', 'features', 'projectTypes', 'status', 'projectPhase', 'expectedDevelopmentStartDate', 'tags', 'color', 'icon', 'userId', 'organizationId', 'projectManagementMcpServerId', 'projectManagementMcpConfigId', 'projectManagementContainerId', 'projectManagementContainerName', 'projectManagementAdditionalContext', 'logSourceProvider', 'logSourceConfig', 'adoStatePollActive', 'autoPushPmSync', 'usesFabricUiKit', 'syncAttachments', 'attachmentRetentionDays', 'attachmentRetentionDaysUpdatedAt', 'readOnlyMode', 'lastAdoStatePollAt', 'pmTerminalStatuses', 'pmAutoCloseEnabled', 'pmStatusSyncEnabled', 'pmStatusSyncSessionAt', 'pmStatusSyncLastRun', 'pmFieldMappingEnabled', 'prdSourceTitle', 'prdSourceUrl', 'prdSourceContextId', 'prdSourceSyncedAt', 'meetingTranscriptSyncEnabled', 'meetingTranscriptSyncIntervalMin', 'meetingTranscriptSyncLastRun', 'meetingTranscriptSyncWorkflowId', 'meetingTranscriptSyncUserId', 'meetingTranscriptAutoAnalyzeEnabled', 'actionItemRoutingEnabled', 'teamsChannelMonitorEnabled', 'teamsChannelMonitorIntervalMin', 'teamsChannelMonitorQuietWindowMin', 'teamsChannelMonitorLastRun', 'teamsChannelMonitorWorkflowId', 'teamsChannelMonitorUserId', 'teamsChatMonitorEnabled', 'teamsChatMonitorIntervalMin', 'teamsChatMonitorQuietWindowMin', 'teamsChatMonitorLastRun', 'teamsChatMonitorWorkflowId', 'teamsChatMonitorUserId', 'slackChannelMonitorEnabled', 'slackChannelMonitorWorkflowId', 'slackChannelMonitorLastRun', 'slackChannelMonitorDebounceMs', 'slackChannelMonitorMaxHoldMs', 'slackChannelMonitorUserId', 'slackHuddleIngestEnabled', 'slackHuddleIngestEnabledAt', 'slackHuddleIngestIntervalMin', 'slackHuddleIngestLastRun', 'slackHuddleIngestWorkflowId', 'initiativesEnabled', 'repositoryUrl', 'repositoryOwner', 'repositoryName', 'defaultBranch', 'implementationDefaultChannel', 'implementationDefaultProvider', 'implementationDefaultWorkingDirectory', 'primaryWebsiteUrl', 'additionalWebsiteUrls', 'codeAnalysisStatus', 'codeAnalysisWorkflowId', 'draftKey', 'wizardState', 'nextStoryNumber', 'lastDuplicateScanAt', 'hiddenMaturationStatuses', 'clarifyingQuestionFrequency', 'qaStrategyLevel', 'generateManualTestCases', 'applyTddApproach', 'projectTabConfig', 'autoCreateBugsFromFailures', 'autoDetectRecurringErrors', 'recurringErrorThreshold', 'preInvestigateThreshold', 'preInvestigateAuto', 'recurringErrorWindowHours', 'recurringErrorSimilarityThreshold', 'recurringErrorLastScanAt', 'recurringErrorLastScanError', 'billingModel', 'timeRequireStartStop', 'timeDefaultBillable', 'createdAt', 'updatedAt', 'engagementProfile', 'engagementProfileUpdatedAt', 'quotedPhases', 'enforceSpecifyGate', 'enforceSpikeGate', 'enforceDiscoveryGate', 'documentTiersAdvisory', 'visionPurpose', 'visionCoreActions', 'visionCycle', 'outcomesShareToken', 'publishedInstructionSnapshotId', 'instructionSettings', 'deletedAt', 'deletedBy', 'scheduledPermanentDeleteAt', 'deletionReminderSentAt'])
 
 export type ProjectScalarFieldEnum = z.infer<typeof ProjectScalarFieldEnumSchema>;
 
@@ -1182,7 +1182,7 @@ export type DailyBriefReleaseNoteExclusionScalarFieldEnum = z.infer<typeof Daily
 
 // File: ProjectMemberScalarFieldEnum.schema.ts
 
-export const ProjectMemberScalarFieldEnumSchema = z.enum(['id', 'projectId', 'userId', 'role', 'invitedBy', 'invitedAt', 'acceptedAt', 'expiresAt'])
+export const ProjectMemberScalarFieldEnumSchema = z.enum(['timeSharingEpoch', 'id', 'projectId', 'userId', 'role', 'invitedBy', 'invitedAt', 'acceptedAt', 'expiresAt'])
 
 export type ProjectMemberScalarFieldEnum = z.infer<typeof ProjectMemberScalarFieldEnumSchema>;
 
@@ -2691,6 +2691,24 @@ export type OrganizationFeatureFlagOverrideScalarFieldEnum = z.infer<typeof Orga
 export const FabricKnowledgeChunkScalarFieldEnumSchema = z.enum(['id', 'releaseTag', 'releaseCommit', 'path', 'startLine', 'endLine', 'kind', 'title', 'text', 'searchText'])
 
 export type FabricKnowledgeChunkScalarFieldEnum = z.infer<typeof FabricKnowledgeChunkScalarFieldEnumSchema>;
+
+// File: TimeQueryDefinitionScalarFieldEnum.schema.ts
+
+export const TimeQueryDefinitionScalarFieldEnumSchema = z.enum(['id', 'organizationId', 'userId', 'projectId', 'name', 'nameKey', 'shared', 'filters'])
+
+export type TimeQueryDefinitionScalarFieldEnum = z.infer<typeof TimeQueryDefinitionScalarFieldEnumSchema>;
+
+// File: TimeQueryFavoriteScalarFieldEnum.schema.ts
+
+export const TimeQueryFavoriteScalarFieldEnumSchema = z.enum(['organizationId', 'queryId', 'userId'])
+
+export type TimeQueryFavoriteScalarFieldEnum = z.infer<typeof TimeQueryFavoriteScalarFieldEnumSchema>;
+
+// File: TimeTrackingPeerAccessScalarFieldEnum.schema.ts
+
+export const TimeTrackingPeerAccessScalarFieldEnumSchema = z.enum(['id', 'organizationId', 'projectId', 'ownerOrgMemberId', 'viewerOrgMemberId', 'orgEpoch', 'ownerMemberId', 'viewerMemberId', 'projectEpoch', 'ownerEpoch', 'viewerEpoch', 'status', 'allowExport', 'fromDate'])
+
+export type TimeTrackingPeerAccessScalarFieldEnum = z.infer<typeof TimeTrackingPeerAccessScalarFieldEnumSchema>;
 
 // File: SortOrder.schema.ts
 
@@ -5057,6 +5075,7 @@ export type TwoFactorType = z.infer<typeof TwoFactorSchema>;
 // File: Organization.schema.ts
 
 export const OrganizationSchema = z.object({
+  timeSharingEpoch: z.number().int(),
   id: z.string(),
   name: z.string(),
   slug: z.string().nullish(),
@@ -5855,6 +5874,7 @@ export type SDLCPipelineType = z.infer<typeof SDLCPipelineSchema>;
 // File: Project.schema.ts
 
 export const ProjectSchema = z.object({
+  timeSharingEpoch: z.number().int(),
   id: z.string(),
   name: z.string(),
   instructionPluginName: z.string().nullish(),
@@ -9473,6 +9493,7 @@ export type DailyBriefReleaseNoteExclusionType = z.infer<typeof DailyBriefReleas
 // File: ProjectMember.schema.ts
 
 export const ProjectMemberSchema = z.object({
+  timeSharingEpoch: z.number().int(),
   id: z.string(),
   projectId: z.string(),
   userId: z.string(),
@@ -15283,4 +15304,53 @@ export const FabricKnowledgeChunkSchema = z.object({
 });
 
 export type FabricKnowledgeChunkType = z.infer<typeof FabricKnowledgeChunkSchema>;
+
+
+// File: TimeQueryDefinition.schema.ts
+
+export const TimeQueryDefinitionSchema = z.object({
+  id: z.string(),
+  organizationId: z.string(),
+  userId: z.string(),
+  projectId: z.string().nullish(),
+  name: z.string(),
+  nameKey: z.string(),
+  shared: z.boolean(),
+  filters: z.unknown().refine((val) => { const getDepth = (obj: unknown, depth: number = 0): number => { if (depth > 10) return depth; if (obj === null || typeof obj !== 'object') return depth; const values = Object.values(obj as Record<string, unknown>); if (values.length === 0) return depth; return Math.max(...values.map(v => getDepth(v, depth + 1))); }; return getDepth(val) <= 10; }, "JSON nesting depth exceeds maximum of 10"),
+});
+
+export type TimeQueryDefinitionType = z.infer<typeof TimeQueryDefinitionSchema>;
+
+
+// File: TimeQueryFavorite.schema.ts
+
+export const TimeQueryFavoriteSchema = z.object({
+  organizationId: z.string(),
+  queryId: z.string(),
+  userId: z.string(),
+});
+
+export type TimeQueryFavoriteType = z.infer<typeof TimeQueryFavoriteSchema>;
+
+
+// File: TimeTrackingPeerAccess.schema.ts
+
+export const TimeTrackingPeerAccessSchema = z.object({
+  id: z.string(),
+  organizationId: z.string(),
+  projectId: z.string(),
+  ownerOrgMemberId: z.string(),
+  viewerOrgMemberId: z.string(),
+  orgEpoch: z.number().int(),
+  ownerMemberId: z.string(),
+  viewerMemberId: z.string(),
+  projectEpoch: z.number().int(),
+  ownerEpoch: z.number().int(),
+  viewerEpoch: z.number().int(),
+  status: z.string().default("pending"),
+  allowExport: z.boolean(),
+  fromDate: z.date().nullish(),
+});
+
+export type TimeTrackingPeerAccessType = z.infer<typeof TimeTrackingPeerAccessSchema>;
 

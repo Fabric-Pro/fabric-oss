@@ -147,6 +147,54 @@ beforeEach(() => {
 });
 
 describe("DayView", () => {
+	it("shows personal CSV fields in the same order in entry details", async () => {
+		renderDay();
+		await userEvent.click(
+			screen.getByRole("button", { name: /^details / }),
+		);
+		const panel = await screen.findByTestId("time-entry-quick-view");
+		expect(
+			Array.from(
+				panel.querySelectorAll("dt"),
+				(cell) => cell.textContent,
+			),
+		).toEqual(["date", "project", "activity", "duration", "billing"]);
+	});
+
+	it("reveals an off-screen selected day without scrolling the page", () => {
+		// Layout is measured in Chromium separately; here exercise the
+		// horizontal adjustment with the strip and a card 104px past it.
+		const measure = vi
+			.spyOn(HTMLElement.prototype, "getBoundingClientRect")
+			.mockImplementation(function (this: HTMLElement) {
+				if (
+					this.querySelector(
+						":scope > [data-onboarding-target='time-day-strip']",
+					)
+				) {
+					return new DOMRect(16, 0, 288, 50);
+				}
+				if (
+					this.matches(
+						"[data-onboarding-target='time-day-strip'] > button[aria-pressed=true]",
+					)
+				) {
+					return new DOMRect(328, 0, 80, 50);
+				}
+				return new DOMRect(0, 0, 0, 0);
+			});
+		try {
+			renderDay();
+			const container = document.querySelector(
+				"[data-onboarding-target='time-day-strip']",
+			)?.parentElement;
+			expect(container?.scrollLeft).toBe(104);
+			expect(document.documentElement.scrollTop).toBe(0);
+		} finally {
+			measure.mockRestore();
+		}
+	});
+
 	it("moves focus to the day's entry list once an entry is deleted", async () => {
 		const user = userEvent.setup();
 		renderDay();

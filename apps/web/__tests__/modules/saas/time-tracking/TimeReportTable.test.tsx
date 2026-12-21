@@ -90,15 +90,33 @@ describe("TimeReportTable quick view", () => {
 		renderTable();
 
 		const [first] = screen.getAllByRole("button", { name: /^details/ });
+		expect(first).toHaveTextContent(/F-12 Invoice export · Development/);
 		await userEvent.click(first);
 
 		const panel = await screen.findByTestId("time-entry-quick-view");
 		expect(panel).toHaveTextContent("Member A");
 		expect(panel).toHaveTextContent("F-12 Invoice export");
 		expect(panel).toHaveTextContent("09:00 – 11:00");
-		expect(panel.querySelector(".whitespace-pre-wrap")?.textContent).toBe(
-			"Built the export\nThen paired on review",
-		);
+		expect(
+			Array.from(
+				panel.querySelectorAll("dt"),
+				(cell) => cell.textContent,
+			),
+		).toEqual([
+			"date",
+			"person",
+			"project",
+			"projectType",
+			"workItem",
+			"activity",
+			"duration",
+			"billing",
+			"note",
+			"time",
+		]);
+		expect(
+			Array.from(panel.querySelectorAll("dd")).at(-2)?.textContent,
+		).toBe("Built the export\nThen paired on review");
 		expect(panel).not.toHaveTextContent("Member B");
 	});
 
@@ -113,5 +131,47 @@ describe("TimeReportTable quick view", () => {
 		expect(panel).not.toHaveTextContent("note");
 		expect(panel).not.toHaveTextContent("workItem");
 		expect(panel).not.toHaveTextContent("Member A");
+	});
+});
+
+describe("TimeReportTable pagination", () => {
+	it("keeps detail rows bounded across keyboard navigation without changing the total", async () => {
+		const user = userEvent.setup();
+		const entries = Array.from({ length: 125 }, (_, i) =>
+			row({ id: `entry-${i + 1}`, description: `Note ${i + 1}.` }),
+		);
+		const totals = { ...report.totals, totalMinutes: 15_000 };
+		render(
+			<TimeReportTable
+				projects={[{ ...report.projects[0], entries }]}
+				totals={totals}
+				showTotal
+				initiallyExpanded={["project-a"]}
+			/>,
+		);
+		const details = () =>
+			screen.getAllByRole("button", { name: /^details/ });
+		expect(details()).toHaveLength(50);
+		const next = screen.getByRole("button", { name: "nextEntries" });
+		const previous = screen.getByRole("button", {
+			name: "previousEntries",
+		});
+		expect(previous).toHaveAttribute("aria-disabled", "true");
+		next.focus();
+		await user.keyboard("{Enter}");
+		expect(details()).toHaveLength(50);
+		expect(details()[0]).toHaveTextContent("Note 51.");
+		await user.keyboard("{Enter}");
+		expect(details()).toHaveLength(25);
+		expect(details()[0]).toHaveTextContent("Note 101.");
+		expect(next).toHaveAttribute("aria-disabled", "true");
+		expect(next).toHaveFocus();
+		await user.keyboard("{Enter}");
+		expect(details()).toHaveLength(25);
+		await user.click(previous);
+		expect(details()[0]).toHaveTextContent("Note 51.");
+		expect(screen.getByRole("row", { name: /^total/ })).toHaveTextContent(
+			"250h",
+		);
 	});
 });

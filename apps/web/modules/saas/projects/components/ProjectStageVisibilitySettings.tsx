@@ -100,6 +100,7 @@ export function ProjectStageVisibilitySettings({
 	return (
 		<Card
 			id={PROJECT_SETTINGS_CARD_ANCHORS.stageVisibility}
+			tabIndex={-1}
 			className="p-6"
 		>
 			<div className="space-y-4">

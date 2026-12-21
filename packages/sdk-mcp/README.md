@@ -25,6 +25,15 @@ For a ready-made stdio transport, call `runStdio()` from
 including `FABRIC_API_KEY`, `FABRIC_BASE_URL` and `FABRIC_ORG`. Keep stdout
 available for MCP messages.
 
+`fabric_export_my_time` is available through this SDK server and `fabric mcp serve`,
+not the hosted MCP gateway. For stdio, supply an individual API key with
+`time:export:self` through `FABRIC_API_KEY`. It accepts `from`, `to`, and an optional
+organization slug (`org`). It returns at most 31 days of the requesting person's
+time on projects they can still read, without notes or work-item titles.
+
+For reports and peer requests, sign in with the CLI for one organization and start this server with `fabric mcp serve --use-sign-in`. `fabric auth login --time-scope report:read report:export` allows reading and exporting only what the signed-in user can access. The tools are `fabric_run_time_report`, `fabric_export_time_report`, and `fabric_list_time_queries`. Optional `queries:write` enables saving, favoriting and removing filters; `access:request` enables looking up eligible people and listing, requesting or ending sharing on a project. No tool can approve or deny a peer request. These are stdio tools, not hosted gateway tools.
+
+
 `fabric_clear_prompt_overrides` is available through this SDK server and
 `fabric mcp serve`. Use a personal API key with `prompts:write`. Supply `org`
 with the selected organization slug. Set

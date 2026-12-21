@@ -149,7 +149,10 @@ export async function authorizeUrl(
 		redirect_uri: REDIRECT_URI,
 		scope: (
 			options.scopes ??
-			OAUTH_SCOPES.filter((scope) => scope !== "dashboard:read")
+			OAUTH_SCOPES.filter(
+				(scope) =>
+					scope !== "dashboard:read" && !scope.startsWith("time:"),
+			)
 		).join(" "),
 		state: "state-example",
 	});

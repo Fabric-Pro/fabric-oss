@@ -128,7 +128,11 @@ export function ProjectInitiativesSettings({ project, canEdit }: Props) {
 	};
 
 	return (
-		<Card id={PROJECT_SETTINGS_CARD_ANCHORS.initiatives} className="p-6">
+		<Card
+			id={PROJECT_SETTINGS_CARD_ANCHORS.initiatives}
+			tabIndex={-1}
+			className="p-6"
+		>
 			<div className="space-y-4">
 				<div className="flex items-center justify-between">
 					<h3 className="font-semibold text-foreground text-base">

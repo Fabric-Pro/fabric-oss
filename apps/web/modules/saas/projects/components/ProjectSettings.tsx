@@ -138,6 +138,7 @@ type Project = {
 	// admins/owners without an explicit ProjectMember row — see get-project.ts.
 	// Non-null boolean at runtime (from userHasProjectPermission).
 	canEditSettings?: boolean;
+	canViewTimeReport?: boolean;
 	canUpdateProject?: boolean;
 	// Publishing Suite manual-generate capability (PUBLISHING_TOPIC_CREATE),
 	// which Editors hold too — deliberately separate from `canEditSettings`
@@ -411,7 +412,7 @@ export function ProjectSettings({
 	const googleDocsContextEnabled = isMonitoringFeatureEnabled(
 		"feature-google-docs-context",
 	);
-	const { basePath } = useOrganizationContext();
+	const { basePath, isGuest } = useOrganizationContext();
 	const { confirm } = useConfirmationAlert();
 	const t = useTranslations("tooltips.projectSettings");
 	const deleteProjectCopy = t.raw("deleteProject") as DestructiveTooltipCopy;
@@ -496,7 +497,7 @@ export function ProjectSettings({
 						projectId={project.id}
 						organizationId={project.organizationId}
 						getNavigationRevision={() => navigationRevision.current}
-						onOpenSection={(tab) => {
+						onOpenSection={(tab, anchor) => {
 							if (
 								tab === "danger" ||
 								resolveStoredSettingsTab(tab, gates) !== tab
@@ -504,8 +505,10 @@ export function ProjectSettings({
 								return false;
 							}
 							setSettingsTab(tab);
+							// A setting found by a keyword with a card lands
+							// on that card, so the next Tab stays inside it.
 							scrollToWhenRendered(
-								settingsSectionId(project.id, tab),
+								anchor ?? settingsSectionId(project.id, tab),
 								{
 									focus: true,
 								},
@@ -837,7 +840,11 @@ export function ProjectSettings({
 					<ProjectTimeTrackingSettings
 						projectId={project.id}
 						canEdit={canEditSettings}
-						reportHref={`${basePath}/projects/${project.id}/time-report`}
+						reportHref={
+							!isGuest || project.canViewTimeReport
+								? `${basePath}/projects/${project.id}/time-report`
+								: undefined
+						}
 					/>
 				)}
 

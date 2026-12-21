@@ -64,9 +64,19 @@ export function invalidateTimePolicy(queryClient: QueryClient) {
 /** The cached read of one report, from whichever procedure serves its scope. */
 export function timeReportQuery(request: ReportRequest): {
 	queryKey: QueryKey;
-	queryFn: () => Promise<TimeReport>;
+	queryFn: () => Promise<
+		TimeReport & { exportableRowCount?: number; excludedRowCount?: number }
+	>;
 } {
 	switch (request.kind) {
+		case "accessible":
+			return {
+				queryKey: orpc.timeTracking.accessibleReport.queryKey({
+					input: request.input,
+				}),
+				queryFn: () =>
+					orpc.timeTracking.accessibleReport.call(request.input),
+			};
 		case "organization":
 			return {
 				queryKey: orpc.timeTracking.organizationReport.queryKey({
@@ -93,8 +103,12 @@ export function timeReportQuery(request: ReportRequest): {
 /** The same report as a CSV file, with the file name the server suggests. */
 export function exportTimeReportCsv(
 	request: ReportRequest,
-): Promise<{ filename: string; csv: string }> {
+): Promise<{ filename: string; csv: string; excludedRowCount?: number }> {
 	switch (request.kind) {
+		case "accessible":
+			return orpc.timeTracking.exportAccessibleReportCsv.call(
+				request.input,
+			);
 		case "organization":
 			return orpc.timeTracking.exportOrganizationReportCsv.call(
 				request.input,

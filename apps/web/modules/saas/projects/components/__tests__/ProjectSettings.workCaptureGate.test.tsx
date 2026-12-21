@@ -27,9 +27,25 @@ vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 vi.mock("@tanstack/react-query", () => ({
 	useMutation: () => ({ mutate: vi.fn(), isPending: false }),
+	// The settings search box: its list is not loaded until the box is used.
+	useQuery: () => ({ data: undefined, isSuccess: false, isError: false }),
 }));
 
 vi.mock("@shared/lib/orpc-client", () => ({ orpcClient: {} }));
+
+vi.mock("@shared/lib/orpc-query-utils", () => ({
+	orpc: {
+		projects: {
+			// The settings search loads this list only once its box is used.
+			listSearchableSettings: {
+				queryOptions: () => ({
+					queryKey: ["projects", "listSearchableSettings"],
+					enabled: false,
+				}),
+			},
+		},
+	},
+}));
 
 vi.mock("@saas/organizations/hooks/use-organization-context", () => ({
 	useOrganizationContext: () => ({ basePath: "/app/example-org" }),

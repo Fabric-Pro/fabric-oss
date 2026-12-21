@@ -20,10 +20,7 @@ import { BarChart3Icon } from "lucide-react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { useId } from "react";
-import {
-	useCanViewProjectTimeReport,
-	useProjectTimeSettings,
-} from "../hooks/use-time-settings";
+import { useProjectTimeSettings } from "../hooks/use-time-settings";
 import {
 	BILLABLE_DEFAULT_CHOICES,
 	type BillableDefaultChoice,
@@ -50,13 +47,12 @@ export function ProjectTimeTrackingSettings({
 	projectId: string;
 	canEdit: boolean;
 	/** The project's time report, linked only for those who may read it. */
-	reportHref: string;
+	reportHref?: string;
 }) {
 	const t = useTranslations("timeTracking.settings");
 	const id = useId();
 	const { settings, isPending, isError, update } =
 		useProjectTimeSettings(projectId);
-	const canViewReport = useCanViewProjectTimeReport(projectId);
 
 	const disabled = !canEdit || settings === undefined;
 	const startStop = settings ? startStopSwitch(settings) : null;
@@ -236,17 +232,16 @@ export function ProjectTimeTrackingSettings({
 							</TimeSettingRow>
 						</div>
 					</TimeSettingsSection>
-
-					{canViewReport ? (
-						<Button variant="outline" asChild>
-							<Link href={reportHref}>
-								<BarChart3Icon aria-hidden="true" />
-								{t("viewReport")}
-							</Link>
-						</Button>
-					) : null}
 				</>
 			)}
+			{reportHref ? (
+				<Button variant="outline" asChild>
+					<Link href={reportHref} prefetch={false}>
+						<BarChart3Icon aria-hidden="true" />
+						{t("viewReport")}
+					</Link>
+				</Button>
+			) : null}
 		</div>
 	);
 }

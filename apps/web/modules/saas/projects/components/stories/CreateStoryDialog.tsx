@@ -20,7 +20,7 @@ import {
 import { Textarea } from "@ui/components/textarea";
 import { Loader2Icon } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { getCreateStoryErrorMessage } from "../../lib/create-story-error-message";
 import {
@@ -110,6 +110,11 @@ export function CreateStoryDialog({
 	// in flight. `isOrchestrating` stays true until the awaited onSubmit
 	// resolves (Codex review of PR 1: double-submit guard).
 	const [isOrchestrating, setIsOrchestrating] = useState(false);
+	// An image still being shrunk is not in pendingFiles yet; submitting now
+	// would drop it and let it land in the next work item instead.
+	const [attachmentsBusy, setAttachmentsBusy] = useState(false);
+	// Pasting an image anywhere in the dialog adds it to the image attachments.
+	const dialogContentRef = useRef<HTMLDivElement>(null);
 
 	const titleText = "Create work item";
 	const subtitleText =
@@ -117,7 +122,7 @@ export function CreateStoryDialog({
 
 	const handleSubmit = async (e: React.FormEvent) => {
 		e.preventDefault();
-		if (!description.trim()) {
+		if (!description.trim() || attachmentsBusy) {
 			return;
 		}
 
@@ -168,7 +173,7 @@ export function CreateStoryDialog({
 
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
-			<DialogContent className="max-w-md">
+			<DialogContent ref={dialogContentRef} className="max-w-md">
 				<DialogHeader>
 					<DialogTitle>{titleText}</DialogTitle>
 					<DialogDescription>{subtitleText}</DialogDescription>
@@ -194,6 +199,8 @@ export function CreateStoryDialog({
 						onChange={setPendingFiles}
 						onValidationError={(msg) => toast.error(msg)}
 						disabled={isSubmitting || isOrchestrating}
+						pasteTargetRef={dialogContentRef}
+						onBusyChange={setAttachmentsBusy}
 					/>
 
 					<CreateStoryDocAttachmentsField
@@ -268,6 +275,7 @@ export function CreateStoryDialog({
 							disabled={
 								isSubmitting ||
 								isOrchestrating ||
+								attachmentsBusy ||
 								!description.trim()
 							}
 						>

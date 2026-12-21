@@ -9,6 +9,7 @@
 
 import { pathToFileURL } from "node:url";
 import { db } from "../prisma/client";
+import { buildPeerTimePolicies } from "./peer-time-policies";
 import {
 	buildFrameProjectOrUserPolicySQL,
 	buildOrgOnlyWithProjectGuestReadPolicySQL,
@@ -19,6 +20,8 @@ import {
 	buildProjectSelfMemberOrTenantPolicySQL,
 	buildRemoteAgentServerPolicySQL,
 	buildRemoteAgentServerWritePolicies,
+	buildTimeQueryFavoritePolicy,
+	buildTimeQueryPolicies,
 	ORGANIZATION_SHARED_READ_POLICY,
 	PROJECT_GUEST_READ_POLICY,
 } from "./rls-policy-sql";
@@ -179,6 +182,7 @@ async function applyRLS() {
 		console.log("\n🔐 Enabling RLS on tenant-aware tables...");
 
 		const tables = [
+			{ name: "time_tracking_peer_access", policy: "peer_time" },
 			// Migration-only export schema; no Prisma delegate or tenant-db model.
 			{
 				name: "decision_event",
@@ -447,6 +451,8 @@ async function applyRLS() {
 			{ name: "project_document_folder_file", policy: "user_owned" }, // Files seen in those folders (#2808)
 			{ name: "project_meeting_action_item", policy: "user_owned" }, // Action items extracted from meeting transcripts
 			{ name: "todo_item", policy: "user_owned" }, // #2340 consolidated To Do list rows
+			{ name: "time_query_definition", policy: "saved_time_queries" },
+			{ name: "time_query_favorite", policy: "saved_time_favorites" },
 			{ name: "time_entry", policy: "user_owned" }, // Members' logged time; authorship is narrowed by userId in queries
 			{ name: "time_suggestion", policy: "user_owned" }, // A member's own unconfirmed time suggestions; narrowed to the owner by userId in queries
 			{ name: "time_suggestion_evidence", policy: "user_owned" }, // Ids and times a suggestion was built from
@@ -1023,6 +1029,12 @@ async function applyRLS() {
 				let extraPolicies: { name: string; sql: string }[] = [];
 
 				switch (table.policy) {
+					case "peer_time": {
+						const [read, ...writes] = buildPeerTimePolicies();
+						policySQL = read.sql;
+						extraPolicies = writes;
+						break;
+					}
 					case "export_org_only":
 						policySQL = `CREATE POLICY tenant_isolation ON ${tableSql}
 							USING (current_setting('app.tenant_type', true) = 'organization'
@@ -1571,6 +1583,17 @@ async function applyRLS() {
 						`;
 						break;
 
+					case "saved_time_queries": {
+						const { owner, shared } = buildTimeQueryPolicies();
+						policySQL = owner;
+						extraPolicies = [
+							{ name: "project_shared_read", sql: shared },
+						];
+						break;
+					}
+					case "saved_time_favorites":
+						policySQL = buildTimeQueryFavoritePolicy();
+						break;
 					case "per_user_within_org":
 						// Per-user-within-org: userId always required, organizationId optional
 						// In org context: user's records within the org (userId + organizationId)

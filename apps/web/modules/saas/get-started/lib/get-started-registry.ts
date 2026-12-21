@@ -1712,7 +1712,7 @@ export const GET_STARTED_PAGES: readonly GsPage[] = [
 				id: "project-settings-search",
 				anchor: "project-settings-search",
 				title: "Find a setting",
-				body: "Describe what you want to configure. Select a result to open its section in this project.",
+				body: "Type a setting's name to see it as you type, or describe what you want to configure and search with AI. Select a result to open it in this project.",
 			},
 			{
 				id: "project-settings-nav",

@@ -231,6 +231,9 @@ export function TimeReportFilters({
 	filters,
 	onChange,
 	showProjectFilter,
+	showPeriod = false,
+	hidePerson = false,
+	actorId,
 	projects,
 	people,
 	project,
@@ -239,6 +242,9 @@ export function TimeReportFilters({
 	filters: ReportFilters;
 	onChange: (filters: ReportFilters) => void;
 	showProjectFilter: boolean;
+	showPeriod?: boolean;
+	hidePerson?: boolean;
+	actorId?: string;
 	projects: readonly ReportOption[];
 	people: readonly ReportOption[];
 	project: { projectId: string; organizationId: string } | null;
@@ -268,8 +274,13 @@ export function TimeReportFilters({
 					) : null}
 				</Button>
 			</PopoverTrigger>
-			<PopoverContent align="start" className="w-80 space-y-3">
-				{project ? (
+			<PopoverContent
+				align="start"
+				aria-label={t("filter")}
+				collisionPadding={8}
+				className="max-h-(--radix-popover-content-available-height) w-80 max-w-[min(calc(100vw-2rem),var(--radix-popover-content-available-width))] space-y-3 overflow-y-auto overscroll-contain"
+			>
+				{project || showPeriod ? (
 					<PeriodFilter
 						// Clearing the filters returns to the month, so the
 						// fields start over from what is applied.
@@ -298,23 +309,37 @@ export function TimeReportFilters({
 						))}
 					</FilterField>
 				) : null}
-				<FilterField
-					label={t("person")}
-					value={filters.userId ?? ANY}
-					onValueChange={(value) =>
-						onChange({
-							...filters,
-							userId: value === ANY ? null : value,
-						})
-					}
-				>
-					<SelectItem value={ANY}>{t("everyone")}</SelectItem>
-					{people.map((person) => (
-						<SelectItem key={person.id} value={person.id}>
-							{person.name}
-						</SelectItem>
-					))}
-				</FilterField>
+				{!hidePerson && (
+					<FilterField
+						label={t("person")}
+						value={filters.userId ?? ANY}
+						onValueChange={(value) =>
+							onChange({
+								...filters,
+								userId: value === ANY ? null : value,
+							})
+						}
+					>
+						<SelectItem value={ANY}>{t("everyone")}</SelectItem>
+						{actorId && (
+							<SelectItem value={actorId}>{t("me")}</SelectItem>
+						)}
+						{filters.userId &&
+							filters.userId !== actorId &&
+							!people.some((p) => p.id === filters.userId) && (
+								<SelectItem value={filters.userId}>
+									{t("savedPerson")}
+								</SelectItem>
+							)}
+						{people
+							.filter((p) => p.id !== actorId)
+							.map((person) => (
+								<SelectItem key={person.id} value={person.id}>
+									{person.name}
+								</SelectItem>
+							))}
+					</FilterField>
+				)}
 				{project ? (
 					<div className="space-y-1.5">
 						<span className="font-medium text-xs">

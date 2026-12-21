@@ -63,7 +63,10 @@ const FORM = { "content-type": "application/x-www-form-urlencoded" };
 /** A second PKCE verifier, so one client can run a second authorization. */
 const OTHER_VERIFIER = "w".repeat(43);
 const codingScopes = OAUTH_SCOPES.filter(
-	(scope) => !scope.startsWith("agents:") && scope !== "dashboard:read",
+	(scope) =>
+		!scope.startsWith("agents:") &&
+		scope !== "dashboard:read" &&
+		!scope.startsWith("time:"),
 );
 
 interface TokenBody {

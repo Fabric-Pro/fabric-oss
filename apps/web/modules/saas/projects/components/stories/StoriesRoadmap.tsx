@@ -4674,6 +4674,9 @@ function CreateStoryDialog({
 	const [duplicateResult, setDuplicateResult] =
 		useState<DuplicateWarningResult | null>(null);
 	const [isCheckingDuplicate, setIsCheckingDuplicate] = useState(false);
+	// An image still being shrunk is not in pendingFiles yet; submitting now
+	// would drop it and let it land in the next work item instead.
+	const [attachmentsBusy, setAttachmentsBusy] = useState(false);
 	// Set right before a "Back" that will restore the form, so the effect
 	// below focuses the description textarea only for that transition — not
 	// on the dialog's initial open, when Radix already handles focus.
@@ -4811,7 +4814,7 @@ function CreateStoryDialog({
 
 	const handleSubmit = async (e: React.FormEvent) => {
 		e.preventDefault();
-		if (!description.trim() || isAiNotConfigured) {
+		if (!description.trim() || isAiNotConfigured || attachmentsBusy) {
 			return;
 		}
 
@@ -4868,6 +4871,7 @@ function CreateStoryDialog({
 							setDuplicateResult(null);
 						}}
 						onCreateAnyway={() => {
+							if (attachmentsBusy) return;
 							setDuplicateResult(null);
 							void runCreate(
 								duplicateResult.decision === "create" &&
@@ -4968,10 +4972,16 @@ function CreateStoryDialog({
 						files={pendingFiles}
 						onChange={setPendingFiles}
 						onValidationError={(msg) => toast.error(msg)}
+						pasteTargetRef={dialogContentRef}
+						onBusyChange={setAttachmentsBusy}
+						// The form is only hidden behind the duplicate warning, so its
+						// paste listener stays live; an image pasted there would be
+						// invisible yet sent with "Update" or "Create anyway".
 						disabled={
 							isSubmitting ||
 							isOrchestrating ||
-							isCheckingDuplicate
+							isCheckingDuplicate ||
+							duplicateResult !== null
 						}
 					/>
 
@@ -5159,6 +5169,7 @@ function CreateStoryDialog({
 								isSubmitting ||
 								isOrchestrating ||
 								isCheckingDuplicate ||
+								attachmentsBusy ||
 								!description.trim() ||
 								isAiNotConfigured
 							}

@@ -2,35 +2,28 @@
  * The Fabric Agent launcher shows a keyboard-shortcut label ("⌘J" on macOS,
  * "Ctrl+J" elsewhere). The label is derived from `navigator.platform`, which
  * only exists on the client — so it must NOT be read during the initial
- * render. The server has no `navigator` and renders "Ctrl+J"; if a macOS
- * client's first render produced "⌘J", the text would mismatch and React
- * throws hydration error #418 on every /app page (the launcher is global).
+ * render. The server cannot know the client's platform and renders "Ctrl+J"; if
+ * a macOS client's first render produced "⌘J", the text would mismatch and
+ * React throws hydration error #418 on every /app page (the launcher is
+ * global).
  *
  * Contract: SSR + first client render are always the neutral fallback, and
  * the platform-specific label appears only after mount.
  */
 
+import { useShortcutLabel } from "@saas/agents/lib/shortcut-label";
 import { render } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, describe, expect, it } from "vitest";
-import { useShortcutLabel } from "../FabricAgentLauncher";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-const originalPlatform = Object.getOwnPropertyDescriptor(
-	window.navigator,
-	"platform",
-);
-
+// jsdom defines `platform` as a getter on Navigator.prototype, so spy on the
+// getter; `vi.restoreAllMocks()` then puts the prototype getter back.
 function setPlatform(value: string) {
-	Object.defineProperty(window.navigator, "platform", {
-		value,
-		configurable: true,
-	});
+	vi.spyOn(window.navigator, "platform", "get").mockReturnValue(value);
 }
 
 afterEach(() => {
-	if (originalPlatform) {
-		Object.defineProperty(window.navigator, "platform", originalPlatform);
-	}
+	vi.restoreAllMocks();
 });
 
 function ShortcutProbe() {

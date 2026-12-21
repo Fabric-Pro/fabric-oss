@@ -117,12 +117,14 @@ export function TimeEntryRow({
 					) : null}
 				</button>
 			</TimeEntryQuickView>
-			{entry.billable ? null : (
-				<Badge variant="info">{t("nonBillable")}</Badge>
-			)}
-			<span className="w-16 shrink-0 text-right font-semibold text-sm tabular-nums">
-				{duration}
-			</span>
+			<div className="flex min-w-16 shrink-0 items-center justify-end gap-2">
+				<span className="text-right font-semibold text-sm tabular-nums">
+					{duration}
+				</span>
+				{entry.billable ? null : (
+					<Badge variant="info">{t("nonBillable")}</Badge>
+				)}
+			</div>
 			<Button
 				type="button"
 				variant="ghost"

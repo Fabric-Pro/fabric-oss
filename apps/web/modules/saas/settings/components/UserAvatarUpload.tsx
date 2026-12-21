@@ -154,8 +154,8 @@ export function UserAvatarUpload({
 						>
 							<UploadIcon className="size-4" />
 							{user.image
-								? t("organizations.settings.logo.replace")
-								: t("organizations.settings.logo.change")}
+								? t("settings.account.avatar.replace")
+								: t("settings.account.avatar.upload")}
 						</Button>
 						{user.image ? (
 							<Button
@@ -164,22 +164,24 @@ export function UserAvatarUpload({
 								size="sm"
 								onClick={onDeleteAvatar}
 								disabled={busy}
-								aria-label="Remove avatar"
+								aria-label={t(
+									"settings.account.avatar.removeLabel",
+								)}
 								className="text-muted-foreground hover:text-destructive"
 							>
 								<Trash2Icon className="size-4" />
-								{t("organizations.settings.logo.remove")}
+								{t("settings.account.avatar.remove")}
 							</Button>
 						) : null}
 					</div>
 					<p className="max-w-xs text-muted-foreground text-xs">
-						{t("organizations.settings.logo.hint")}
+						{t("settings.account.avatar.hint")}
 					</p>
 				</div>
 			</div>
 
 			<CropImageDialog
-				title="Crop your photo"
+				title={t("settings.account.avatar.cropTitle")}
 				image={image}
 				open={cropDialogOpen}
 				onOpenChange={setCropDialogOpen}

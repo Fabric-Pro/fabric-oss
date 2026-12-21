@@ -84,6 +84,7 @@ beforeEach(() => resetOAuthFixtures());
 async function start(
 	resource: string | string[] | null,
 	method: "GET" | "POST" = "GET",
+	explicitScopes?: readonly string[],
 ) {
 	active = await boot();
 	const { body: client } = await register(active.call);
@@ -91,9 +92,19 @@ async function start(
 		typeof resource === "string" && resource.includes("/projects/");
 	const path = await authorizeUrl(client.client_id, {
 		resource,
-		scopes: isProjectBound
-			? OAUTH_SCOPES.filter((scope) => !scope.startsWith("agents:"))
-			: OAUTH_SCOPES.filter((scope) => scope !== "dashboard:read"),
+		scopes:
+			explicitScopes ??
+			(isProjectBound
+				? OAUTH_SCOPES.filter(
+						(scope) =>
+							!scope.startsWith("agents:") &&
+							!scope.startsWith("time:"),
+					)
+				: OAUTH_SCOPES.filter(
+						(scope) =>
+							scope !== "dashboard:read" &&
+							!scope.startsWith("time:"),
+					)),
 	});
 	const authorization =
 		method === "GET"
@@ -183,6 +194,51 @@ async function verify(token: string, audience: "api" | "mcp") {
 }
 
 describe("opaque token resource boundaries", () => {
+	const timeScopes = OAUTH_SCOPES.filter((scope) =>
+		scope.startsWith("time:"),
+	);
+	it.each(
+		timeScopes.flatMap((scope) =>
+			[MCP, `${API}/projects/project-example-one`].map(
+				(resource) => [scope, resource] as const,
+			),
+		),
+	)("does not grant %s on %s", async (scope, resource) => {
+		active = await boot();
+		const { body: client } = await register(active.call);
+		const result = await active.call(
+			await authorizeUrl(client.client_id, {
+				resource,
+				scopes: [scope],
+			}),
+			{ redirect: "manual", headers: { accept: "text/html" } },
+		);
+		if (result.status === 302) {
+			const refused = new URL(
+				result.headers.get("location") ?? "",
+				APP_URL,
+			);
+			expect(refused.searchParams.get("error")).toBe("invalid_scope");
+			expect(refused.searchParams.has("code")).toBe(false);
+		} else {
+			expect(result.status).toBe(403);
+		}
+		expect(await rowsOf(active, "oauthConsent")).toHaveLength(0);
+		expect(await rowsOf(active, "oauthAccessToken")).toHaveLength(0);
+	});
+
+	it.each(timeScopes)(
+		"issues exactly %s for the organization API on explicit consent",
+		async (scope) => {
+			const scopes = [scope];
+			const flow = await start(API, "GET", scopes);
+			await exchange(flow, API);
+			const [token] = await rowsOf(active, "oauthAccessToken");
+			expect(token.scopes).toEqual(scopes);
+			expect(token.resources).toEqual([API]);
+		},
+	);
+
 	it.each([
 		[API, "api", "mcp"],
 		[MCP, "mcp", "api"],

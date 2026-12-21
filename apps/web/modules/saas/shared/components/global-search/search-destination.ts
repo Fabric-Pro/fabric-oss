@@ -248,31 +248,36 @@ export function orderProjectGroups<
 /**
  * The keyword a destination was found by, when the query names something
  * inside it rather than the destination itself: "categ" finds Project
- * Management through its "categories" keyword. Undefined when the title
- * matches or no keyword does.
+ * Management through its "categories" keyword, and so does "project
+ * categories". The keyword starting the most query words the title does not
+ * wins, so "auto-fill" names Auto-fill rather than Auto-push; undefined when
+ * the title starts every query word a keyword would.
  */
 export function matchedKeyword(
 	destination: SearchDestination,
 	query: string,
 ): string | undefined {
-	const words = wordsOf(query);
-	const titleWords = wordsOf(destination.title);
-	if (
-		!destination.keywords ||
-		words.every((word) => titleWords.some((t) => t.startsWith(word)))
-	) {
+	if (!destination.keywords) {
 		return undefined;
 	}
-	return destination.keywords
-		.split(",")
-		.map((keyword) => keyword.trim())
-		.find((keyword) =>
-			words.some((word) =>
-				wordsOf(keyword).some((candidate) =>
-					candidate.startsWith(word),
-				),
-			),
-		);
+	const startsAWordOf = (text: string, word: string) =>
+		wordsOf(text).some((candidate) => candidate.startsWith(word));
+	const leftOut = wordsOf(query).filter(
+		(word) =>
+			!STOP_WORDS.has(word) && !startsAWordOf(destination.title, word),
+	);
+	let best: string | undefined;
+	let bestCount = 0;
+	for (const keyword of destination.keywords.split(",")) {
+		const count = leftOut.filter((word) =>
+			startsAWordOf(keyword, word),
+		).length;
+		if (count > bestCount) {
+			best = keyword.trim();
+			bestCount = count;
+		}
+	}
+	return best;
 }
 
 /**

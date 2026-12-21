@@ -1,5 +1,12 @@
 # @fabricorg/integrations-notion
 
+## 0.1.24
+
+### Patch Changes
+
+- Updated dependencies [a89f4f2]
+  - @fabricorg/sdk@0.12.0
+
 ## 0.1.23
 
 ### Patch Changes
