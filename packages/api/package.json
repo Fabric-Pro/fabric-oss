@@ -50,7 +50,7 @@
 		"@vercel/functions": "^3.6.2",
 		"ai": "^7.0.140",
 		"archiver": "^7.0.1",
-		"cron-parser": "^5.4.0",
+		"cron-parser": "^5.10.1",
 		"diff": "^8.0.3",
 		"fontkit": "2.0.4",
 		"hono": "^4.13.16",
