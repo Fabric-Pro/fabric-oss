@@ -129,7 +129,7 @@
 		"diff": "^8.0.3",
 		"docx": "^9.5.0",
 		"dompurify": "^3.5.1",
-		"es-toolkit": "^1.41.0",
+		"es-toolkit": "^1.53.1",
 		"fumadocs-core": "16.8.2",
 		"fumadocs-ui": "16.8.2",
 		"hono": "^4.13.16",
