@@ -15,7 +15,7 @@
 		"@zxcvbn-ts/core": "^3.0.4",
 		"@zxcvbn-ts/language-common": "^3.0.4",
 		"@zxcvbn-ts/language-en": "^3.0.2",
-		"better-auth": "1.7.7",
+		"better-auth": "1.7.16",
 		"cookie": "^1.0.2",
 		"jose": "^6.2.12"
 	},
