@@ -140,7 +140,7 @@ jobs:
     # Architecture-neutral steps; private PRs use Namespace amd64,
     # while other events retain the GitHub arm64 label.
     # Private PRs alone use Namespace; see the vitest job in unit-tests.yml.
-    runs-on: ${{ github.repository == 'Fabric-Pro/fabric-dev' && github.event_name == 'pull_request' && 'namespace-profile-amd1' || 'ubuntu-24.04-arm' }}
+    runs-on: ${{ (github.repository == 'Fabric-Pro/fabric-dev' || (github.repository == 'Fabric-Pro/fabric-oss' && vars.CI_RUNNER_AMD1 != '')) && github.event_name == 'pull_request' && (startsWith(vars.CI_RUNNER_AMD1, '[') && fromJSON(vars.CI_RUNNER_AMD1) || vars.CI_RUNNER_AMD1 || 'namespace-profile-amd1') || 'ubuntu-24.04-arm' }}
     timeout-minutes: 10
     outputs:
       code: ${{ steps.filter.outputs.code }}
@@ -521,7 +521,7 @@ jobs:
     # holds an API key, among them); the pull request's own code can already
     # do that, so what this adds is trust in Namespace's infrastructure.
     # The check allows the one event by name, so a new trigger lands on GitHub.
-    runs-on: ${{ github.repository != 'Fabric-Pro/fabric-dev' && 'ubuntu-latest' || (github.event_name == 'pull_request' && 'namespace-profile-vitest-amd8' || 'ubuntu-8core-arm') }}
+    runs-on: ${{ (github.repository != 'Fabric-Pro/fabric-dev' && !(github.repository == 'Fabric-Pro/fabric-oss' && vars.CI_RUNNER_AMD8 != '')) && 'ubuntu-latest' || (github.event_name == 'pull_request' && (startsWith(vars.CI_RUNNER_AMD8, '[') && fromJSON(vars.CI_RUNNER_AMD8) || vars.CI_RUNNER_AMD8 || 'namespace-profile-vitest-amd8') || 'ubuntu-8core-arm') }}
     timeout-minutes: 30
     env:
       # Placeholder so @repo/database's prisma singleton, which throws at
@@ -871,7 +871,7 @@ jobs:
     needs: [plan, promotion_policy]
     if: >-
       always() && !cancelled() && (needs.promotion_policy.result != 'success' || needs.promotion_policy.outputs.reduced != 'true') && needs.plan.outputs.filter_result == 'success' && (github.event_name != 'push' && (github.event_name != 'pull_request' || needs.plan.outputs.migrations == 'true'))
-    runs-on: ${{ github.repository == 'Fabric-Pro/fabric-dev' && github.event_name == 'pull_request' && 'namespace-profile-amd2' || 'ubuntu-latest' }}
+    runs-on: ${{ (github.repository == 'Fabric-Pro/fabric-dev' || (github.repository == 'Fabric-Pro/fabric-oss' && vars.CI_RUNNER_AMD2 != '')) && github.event_name == 'pull_request' && (startsWith(vars.CI_RUNNER_AMD2, '[') && fromJSON(vars.CI_RUNNER_AMD2) || vars.CI_RUNNER_AMD2 || 'namespace-profile-amd2') || 'ubuntu-latest' }}
     timeout-minutes: 15
     services:
       postgres:
@@ -1155,7 +1155,7 @@ jobs:
       always() && !cancelled() && (needs.promotion_policy.result != 'success' || needs.promotion_policy.outputs.reduced != 'true') && (always() && github.event_name != 'push')
     # Architecture-neutral steps; private PRs use Namespace amd64,
     # while other events retain the GitHub arm64 label.
-    runs-on: ${{ github.repository == 'Fabric-Pro/fabric-dev' && github.event_name == 'pull_request' && 'namespace-profile-amd1' || 'ubuntu-24.04-arm' }}
+    runs-on: ${{ (github.repository == 'Fabric-Pro/fabric-dev' || (github.repository == 'Fabric-Pro/fabric-oss' && vars.CI_RUNNER_AMD1 != '')) && github.event_name == 'pull_request' && (startsWith(vars.CI_RUNNER_AMD1, '[') && fromJSON(vars.CI_RUNNER_AMD1) || vars.CI_RUNNER_AMD1 || 'namespace-profile-amd1') || 'ubuntu-24.04-arm' }}
     env:
       EVENT_NAME: ${{ github.event_name }}
       CHANGES_RESULT: ${{ needs.plan.outputs.filter_result }}

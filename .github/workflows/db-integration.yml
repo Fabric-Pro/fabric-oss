@@ -127,7 +127,7 @@ jobs:
     # Only private pull requests use Namespace, by event allowlist. Pushes and
     # other events retain GitHub runners: their caches can be restored by other
     # branches, including secret-holding jobs. See unit-tests.yml vitest.
-    runs-on: ${{ github.repository == 'Fabric-Pro/fabric-dev' && github.event_name == 'pull_request' && 'namespace-profile-amd1' || 'ubuntu-24.04-arm' }}
+    runs-on: ${{ (github.repository == 'Fabric-Pro/fabric-dev' || (github.repository == 'Fabric-Pro/fabric-oss' && vars.CI_RUNNER_AMD1 != '')) && github.event_name == 'pull_request' && (startsWith(vars.CI_RUNNER_AMD1, '[') && fromJSON(vars.CI_RUNNER_AMD1) || vars.CI_RUNNER_AMD1 || 'namespace-profile-amd1') || 'ubuntu-24.04-arm' }}
     outputs:
       db: ${{ steps.filter.outputs.db }}
       temporal: ${{ steps.filter.outputs.temporal }}
@@ -197,7 +197,7 @@ jobs:
           (github.ref == 'refs/heads/staging' || startsWith(github.ref, 'refs/heads/fix/')))
       )
     # Compile the authenticated Next.js routes and run Chromium on one runner.
-    runs-on: namespace-profile-vitest-amd8
+    runs-on: ${{ (startsWith(vars.CI_RUNNER_AMD8, '[') && fromJSON(vars.CI_RUNNER_AMD8) || vars.CI_RUNNER_AMD8 || 'namespace-profile-vitest-amd8') }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -276,7 +276,7 @@ jobs:
         (github.event_name == 'workflow_dispatch' && inputs.feature_flag_retention_browser &&
           (github.ref == 'refs/heads/staging' || startsWith(github.ref, 'refs/heads/fix/')))
       )
-    runs-on: namespace-profile-vitest-amd8
+    runs-on: ${{ (startsWith(vars.CI_RUNNER_AMD8, '[') && fromJSON(vars.CI_RUNNER_AMD8) || vars.CI_RUNNER_AMD8 || 'namespace-profile-vitest-amd8') }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -350,7 +350,7 @@ jobs:
     # generates the client cold here, and that `prisma generate` was
     # OOM-killed on 4 GB (Fizzy #3562). Both labels are Linux x64, matching
     # the cache producer.
-    runs-on: ${{ github.repository == 'Fabric-Pro/fabric-dev' && github.event_name == 'pull_request' && 'namespace-profile-amd4' || 'ubuntu-latest' }}
+    runs-on: ${{ (github.repository == 'Fabric-Pro/fabric-dev' || (github.repository == 'Fabric-Pro/fabric-oss' && vars.CI_RUNNER_AMD4 != '')) && github.event_name == 'pull_request' && (startsWith(vars.CI_RUNNER_AMD4, '[') && fromJSON(vars.CI_RUNNER_AMD4) || vars.CI_RUNNER_AMD4 || 'namespace-profile-amd4') || 'ubuntu-latest' }}
     timeout-minutes: 20
     services:
       postgres:
@@ -2301,7 +2301,7 @@ jobs:
       always() && !cancelled() && (needs.promotion_policy.result != 'success' || needs.promotion_policy.outputs.reduced != 'true') && needs.changes.result == 'success' && ((github.event_name == 'workflow_dispatch' || needs.changes.outputs.temporal == 'true'))
     # 4-vCPU / 8 GB on private PRs for the same cold `prisma generate` as
     # db-tests above (Fizzy #3562).
-    runs-on: ${{ github.repository == 'Fabric-Pro/fabric-dev' && github.event_name == 'pull_request' && 'namespace-profile-amd4' || 'ubuntu-latest' }}
+    runs-on: ${{ (github.repository == 'Fabric-Pro/fabric-dev' || (github.repository == 'Fabric-Pro/fabric-oss' && vars.CI_RUNNER_AMD4 != '')) && github.event_name == 'pull_request' && (startsWith(vars.CI_RUNNER_AMD4, '[') && fromJSON(vars.CI_RUNNER_AMD4) || vars.CI_RUNNER_AMD4 || 'namespace-profile-amd4') || 'ubuntu-latest' }}
     timeout-minutes: 20
     services:
       postgres:
