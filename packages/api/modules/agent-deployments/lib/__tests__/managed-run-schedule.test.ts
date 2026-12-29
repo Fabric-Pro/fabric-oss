@@ -162,9 +162,17 @@ describe("managed agent schedules", () => {
 			dayOfWeek: ["MONDAY"],
 		});
 	});
+	it("reads ? as an unrestricted day field", () => {
+		expect(buildManagedRunCalendar("0 9 ? * MON", "UTC")).toEqual(
+			buildManagedRunCalendar("0 9 * * MON", "UTC"),
+		);
+	});
 	it.each([
 		["* * * *", "UTC"],
 		["0 9 1 * MON", "UTC"],
+		["0 9 * * 1#1", "UTC"],
+		["0 9 * * 5L", "UTC"],
+		["0 9 * * 0,7", "UTC"],
 		["0 9 * * *", "invalid/timezone"],
 	])(
 		"rejects unsupported calendar before mutation: %s",

@@ -221,6 +221,8 @@ const replayFailures = new Map<
 	string,
 	{ expiresAt: number; nextMarkerAttemptAt: number }
 >();
+const TEXT_BATCH_MS = 50;
+const startedText = new WeakSet<Context>();
 const replayEventNames = new Set([
 	"execution.text_delta",
 	"execution.iteration_start",
@@ -283,17 +285,36 @@ export function publishExecutionEvent<const Name extends string>(
 				text: "",
 				promise,
 				resolve,
-				timer: setTimeout(() => flushText(owner), 50),
+				startedAt: performance.now(),
+				timer: setTimeout(() => flushText(owner), TEXT_BATCH_MS),
 			};
 			pendingTexts.set(context, pending);
+			// Let synchronous fragments share the first write without waiting a
+			// full batch interval. A control event can flush this batch first.
+			if (!startedText.has(owner)) {
+				startedText.add(owner);
+				const first = pending;
+				queueMicrotask(() => {
+					if (pendingTexts.get(owner) === first) {
+						flushText(owner);
+					}
+				});
+			}
 		}
 		pending.text += event.data.text;
-		if (pending.text.length >= 8192) {
+		// Provider callbacks can keep arriving while the timer queue is stalled.
+		if (
+			pending.text.length >= 8192 ||
+			performance.now() - pending.startedAt >= TEXT_BATCH_MS
+		) {
 			flushText(context);
 		}
 		return pending.promise;
 	}
 	flushText(context);
+	if (event.event === "execution.iteration_start") {
+		startedText.delete(owner);
+	}
 	return queueReplayEvent(context, executionId, event);
 }
 
@@ -304,6 +325,7 @@ const pendingTexts = new WeakMap<
 		text: string;
 		promise: Promise<void>;
 		resolve: () => void;
+		startedAt: number;
 		timer: ReturnType<typeof setTimeout>;
 	}
 >();

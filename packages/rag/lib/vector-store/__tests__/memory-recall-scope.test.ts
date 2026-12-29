@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
+	scroll: vi.fn(),
 	search: vi.fn(),
 	upsert: vi.fn(),
 	projectAccess: vi.fn(),
@@ -8,9 +9,14 @@ const mocks = vi.hoisted(() => ({
 	ensureCollection: vi.fn(),
 }));
 vi.mock("../client", () => ({
-	qdrantClient: { search: mocks.search, upsert: mocks.upsert },
+	qdrantClient: {
+		scroll: mocks.scroll,
+		search: mocks.search,
+		upsert: mocks.upsert,
+	},
 }));
 vi.mock("../../collection-manager", () => ({
+	getCollectionName: () => "example-memory",
 	ensureCollection: mocks.ensureCollection,
 }));
 vi.mock("../../utils", () => ({ generatePointId: vi.fn() }));
@@ -31,7 +37,10 @@ vi.mock("@repo/database/prisma/queries/workspaces/workspaces", () => ({
 }));
 vi.mock("@repo/logs", () => ({ logger: { error: vi.fn(), info: vi.fn() } }));
 
-import { searchSimilarEpisodes } from "../episodic-memory-store";
+import {
+	hasEpisodeSearchCandidate,
+	searchSimilarEpisodes,
+} from "../episodic-memory-store";
 import {
 	searchSimilarExecutions,
 	storeExecutionSummary,
@@ -280,3 +289,43 @@ it.each(
 		).toEqual(["allowed"]);
 	},
 );
+
+describe("episode search preflight", () => {
+	const scope = {
+		userId: "example-user",
+		organizationId: "example-org",
+		excludeConversationIds: ["live"],
+	};
+	it("skips only a confirmed empty search with the same filters and no payload", async () => {
+		mocks.scroll.mockResolvedValueOnce({ points: [] });
+		expect(await hasEpisodeSearchCandidate(scope)).toBe(false);
+		await searchSimilarEpisodes({ ...options, ...scope });
+		expect(mocks.scroll).toHaveBeenCalledWith(
+			"example-memory",
+			expect.objectContaining({
+				filter: filter(),
+				limit: 1,
+				with_payload: false,
+				with_vector: false,
+			}),
+		);
+	});
+	it("keeps indexed history and falls back to retrieval on lookup errors", async () => {
+		mocks.scroll
+			.mockResolvedValueOnce({ points: [{ id: 1 }] })
+			.mockRejectedValueOnce(new Error("unavailable"));
+		expect(await hasEpisodeSearchCandidate(scope)).toBe(true);
+		expect(await hasEpisodeSearchCandidate(scope)).toBe(true);
+	});
+	it("bounds a stalled lookup without blocking the regular search", async () => {
+		vi.useFakeTimers();
+		try {
+			mocks.scroll.mockImplementationOnce(() => new Promise(() => {}));
+			const candidate = hasEpisodeSearchCandidate(scope);
+			await vi.advanceTimersByTimeAsync(120);
+			expect(await candidate).toBe(true);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+});

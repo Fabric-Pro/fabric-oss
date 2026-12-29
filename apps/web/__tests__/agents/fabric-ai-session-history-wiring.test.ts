@@ -22,15 +22,15 @@ const source = readFileSync(
 );
 
 describe("the full page's session history", () => {
-	it("shows the same history panel in the sidebar tab and in the history sheet", () => {
-		expect(source.match(/<ConversationHistoryPanel/g)).toHaveLength(2);
+	it("uses a single responsive history panel for sidebar and mobile", () => {
+		expect(source.match(/<ConversationHistoryPanel/g)).toHaveLength(1);
 		expect(source).not.toMatch(/<HistoryTabContent/);
 	});
 
 	it("lets go of the open session when it is deleted from the history", () => {
 		expect(
 			source.match(/onDeleted=\{handleConversationDeleted\}/g),
-		).toHaveLength(2);
+		).toHaveLength(1);
 		expect(source).toMatch(
 			/if \(deletedId === activeConversationId\) \{\s*selectConversation\(null\);/,
 		);
@@ -59,12 +59,13 @@ describe("the full page's session history", () => {
 	});
 
 	it("restores a chat continued from a shared one onto the engine it was continued on, and takes nothing from the shared one itself", () => {
-		expect(
-			source.match(
-				/continuedChat\.current\?\.id === (?:activeConversationId|activeConversation\.id)\s*\? continuedChat\.current\.engine\s*: undefined/g,
-			),
-		).toHaveLength(2);
-		expect(source).toMatch(/!activeConversation\.isOwn\s*\) \{\s*return;/);
-		expect(source).toMatch(/if \(activeConversation\?\.isOwn\) \{/);
+		expect(source).toMatch(
+			/if \(\s*activeConversation\?\.isOwn &&\s*activeConversation\.id === activeConversationId\s*\) \{/,
+		);
+		expect(source).toMatch(
+			/continuedChat\.current\?\.id === activeConversation\.id\s*\? continuedChat\.current\.engine\s*: undefined/,
+		);
+		expect(source).toContain("setConversationEngine(restored.engine)");
+		expect(source).toContain("setReasoningMode(restored.reasoningMode)");
 	});
 });

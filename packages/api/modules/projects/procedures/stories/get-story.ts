@@ -13,6 +13,7 @@ import {
 	resolveOrganizationId,
 	tenantProtectedProcedure,
 } from "../../../../orpc/procedures";
+import { privateStoryRuns } from "../../lib/private-story-runs";
 import { resolveStoryMediaUrlsInContent } from "../../lib/resolve-story-media-urls-in-content";
 import { stripInternalStoryFields } from "../../lib/strip-internal-story-fields";
 
@@ -67,7 +68,7 @@ export const getStoryProcedure = tenantProtectedProcedure
 		// bare relative keys) render in Fabric — the same way the PM push
 		// pipeline resolves them for external tools. Best-effort: returns the
 		// original text on any failure (see resolve-story-media-urls-in-content).
-		const [resolvedDescription, resolvedAcceptanceCriteria] =
+		const [resolvedDescription, resolvedAcceptanceCriteria, privateRuns] =
 			await Promise.all([
 				resolveStoryMediaUrlsInContent(
 					story.description,
@@ -79,6 +80,7 @@ export const getStoryProcedure = tenantProtectedProcedure
 					input.projectId,
 					input.storyId,
 				),
+				privateStoryRuns([story], input.projectId, user.id),
 			]);
 		// Map the raw sourceMeetingTranscript relation onto the flat `sourceMeeting`
 		// shape the ProvenanceSection component consumes. The name comes from the
@@ -89,7 +91,7 @@ export const getStoryProcedure = tenantProtectedProcedure
 		// row (summary, extracted decisions, etc.) to the client.
 		const { sourceMeetingTranscript, ...storyWithoutTranscript } = story;
 		const resolvedStory = {
-			...stripInternalStoryFields(storyWithoutTranscript),
+			...stripInternalStoryFields(storyWithoutTranscript, privateRuns),
 			description: resolvedDescription ?? story.description,
 			acceptanceCriteria:
 				resolvedAcceptanceCriteria ?? story.acceptanceCriteria,

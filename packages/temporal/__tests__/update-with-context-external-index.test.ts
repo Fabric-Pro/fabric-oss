@@ -52,6 +52,19 @@ beforeEach(() => {
 });
 
 describe("fetchProjectContextSources — EXTERNAL_INDEX attribution", () => {
+	it("reports a failed lookup to the caller without exposing the exception in source data", async () => {
+		const error = new Error("unavailable");
+		const onRetrievalError = vi.fn();
+		mocks.retrieveRelevantContextsForSpec.mockRejectedValueOnce(error);
+		const sources = await fetchProjectContextSources({
+			...BASE,
+			failOnRetrievalError: true,
+			onRetrievalError,
+		});
+		expect(onRetrievalError).toHaveBeenCalledWith(error);
+		expect(sources.retrievalFailed).toBe(true);
+		expect(sources).not.toHaveProperty("error");
+	});
 	it("labels a Databricks hit as EXTERNAL_INDEX with its index title and an explicit undated marker", async () => {
 		mocks.retrieveRelevantContextsForSpec.mockResolvedValue([
 			{
@@ -79,6 +92,32 @@ describe("fetchProjectContextSources — EXTERNAL_INDEX attribution", () => {
 		expect(item.sourceLinkOrId).toBe("databricks:int_1:cat.schema.idx_a:7");
 	});
 
+	it("distinguishes an upload date from a meeting date", async () => {
+		const ingestedAt = "2026-02-03T00:00:00.000Z";
+		mocks.retrieveRelevantContextsForSpec.mockResolvedValue([
+			{ id: "a", type: "DOCUMENT", content: "New upload", ingestedAt },
+			{
+				id: "h",
+				type: "SLACK_HUDDLE_NOTES",
+				content: "Call",
+				metadata: { huddleDateStart: "2026-01-02T12:00:00Z" },
+				ingestedAt,
+			},
+			{
+				id: "b",
+				type: "MEETING_TRANSCRIPT",
+				content: "Original decision",
+				metadata: { meetingDate: "2026-01-01" },
+				ingestedAt,
+			},
+		]);
+		const sources = await fetchProjectContextSources(BASE);
+		expect(sources.contextItems.map((item) => item.sourceDate)).toEqual([
+			`added ${ingestedAt}`,
+			"2026-01-02T12:00:00Z",
+			"2026-01-01",
+		]);
+	});
 	it("still labels internal documents as before (no regression)", async () => {
 		mocks.retrieveRelevantContextsForSpec.mockResolvedValue([
 			{

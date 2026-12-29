@@ -464,7 +464,10 @@ function serverResolvedAgentConfig<T extends Record<string, unknown>>(
 			? extractAIToken(headers) || undefined
 			: undefined;
 	const baseUrl =
-		credentials?.baseUrl || headers.get("X-AI-Base-URL") || undefined;
+		credentials?.baseUrl ||
+		(credentials?.modelPinned
+			? undefined
+			: headers.get("X-AI-Base-URL") || undefined);
 	return {
 		...effective,
 		thread_id:
@@ -492,8 +495,9 @@ function serverResolvedAgentConfig<T extends Record<string, unknown>>(
 		ai_gateway_url: baseUrl,
 		ai_deployment_name:
 			credentials?.deploymentName ||
-			headers.get("X-AI-Deployment-Name") ||
-			undefined,
+			(credentials?.modelPinned
+				? undefined
+				: headers.get("X-AI-Deployment-Name") || undefined),
 		ai_credential_kind: credentials?.credentialKind,
 		...(credentials?.credentialKind === "bearer" && {
 			ai_api_key: undefined,
@@ -2757,12 +2761,11 @@ export function createUnifiedServer(
 						error,
 					);
 					finishTiming("error");
-					return c.json(
-						{
-							error: "AI token exchange failed. Please check your AI provider configuration.",
-						},
-						401,
+					const failure = tokenExchangeFailure(
+						error,
+						"AI token exchange failed. Please check your AI provider configuration.",
 					);
+					return c.json(failure.body, failure.status);
 				}
 			}
 

@@ -154,6 +154,7 @@ const ACCESS = {
 const READY_SOURCES = [
 	{
 		id: "src_warehouse",
+		updatedAt: new Date("2026-01-01T00:00Z"),
 		sourceTitle: "Warehouse rollout case study",
 		originalFilename: null,
 		sourceUrl: null,
@@ -162,6 +163,7 @@ const READY_SOURCES = [
 	},
 	{
 		id: "src_banking",
+		updatedAt: new Date("2026-01-01T00:00Z"),
 		sourceTitle: "Banking app delivery",
 		originalFilename: null,
 		sourceUrl: null,
@@ -336,6 +338,7 @@ describe("executeCompanyContextSearch", () => {
 				"[Source: Warehouse rollout case study]",
 				"[Source type: Case study]",
 				`[Source guidance: ${GUIDANCE}]`,
+				"Saved in Fabric 2026-01-01T00:00:00.000Z",
 				"We rolled out scanning at a regional distributor.",
 			].join("\n"),
 		);
@@ -380,6 +383,13 @@ describe("executeCompanyContextSearch", () => {
 		);
 	});
 
+	it("withholds matches if access is revoked during search", async () => {
+		mocks.resolveAccess
+			.mockResolvedValueOnce(ACCESS)
+			.mockResolvedValueOnce(null);
+		expectEmpty(await executeCompanyContextSearch(CALL));
+		expect(searchCompanyContext).toHaveBeenCalled();
+	});
 	it("returns nothing when access is gone by the time the tool is called", async () => {
 		// Resolved for the hint, then the membership was revoked.
 		mocks.resolveAccess.mockResolvedValueOnce(null);

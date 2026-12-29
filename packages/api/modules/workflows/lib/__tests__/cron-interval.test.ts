@@ -1,3 +1,4 @@
+import { CronExpressionParser } from "cron-parser";
 import { describe, expect, it } from "vitest";
 import { minimumCronIntervalMinutes } from "../cron-interval";
 
@@ -32,5 +33,13 @@ describe("minimumCronIntervalMinutes", () => {
 		expect(minimumCronIntervalMinutes("99 * * * *")).toBeNull();
 		expect(minimumCronIntervalMinutes("every morning")).toBeNull();
 		expect(minimumCronIntervalMinutes("")).toBeNull();
+	});
+
+	it("refuses an oversized expression instead of expanding it", () => {
+		const minutes = Array(2_000).fill("H/1").join(",");
+		expect(() => CronExpressionParser.parse(`${minutes} * * * *`)).toThrow(
+			/too long/,
+		);
+		expect(minimumCronIntervalMinutes(`${minutes} * * * *`)).toBeNull();
 	});
 });

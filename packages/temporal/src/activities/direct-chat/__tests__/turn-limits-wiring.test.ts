@@ -20,8 +20,14 @@ describe("Direct turn-limit wiring", () => {
 		const build = activity.indexOf("history.forEach((h:");
 		expect(fit).toBeGreaterThan(-1);
 		expect(build).toBeGreaterThan(fit);
-		expect(activity.slice(fit, build)).toContain(
-			"contextWindow: resolveContextWindow(metadata, catalogContextWindow),",
+		expect(activity.slice(0, fit)).toMatch(
+			/const contextWindow = planningWindow\([\s\S]*?resolveContextWindow\(metadata, catalogContextWindow\)/,
+		);
+		expect(activity.slice(0, fit)).toContain(
+			"toolFootprint(allTools, discovery?.activeTools())",
+		);
+		expect(activity.slice(fit, build)).toMatch(
+			/contextWindow,\s*fixedPromptChars: fixedBytes \+ Buffer.byteLength\(fullSystemContext\)/,
 		);
 		// The raw request history is never replayed directly.
 		expect(activity).not.toMatch(

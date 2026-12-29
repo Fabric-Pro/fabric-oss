@@ -3,6 +3,7 @@ export interface ChartConfig {
 	yAxis: string | string[];
 	title?: string;
 	series?: string;
+	seriesLabels?: string[];
 	stacked?: boolean;
 	showLegend?: boolean;
 }

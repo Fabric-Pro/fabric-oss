@@ -17,7 +17,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const db = vi.hoisted(() => ({
-	getOrchestratorMemoryPreferences: vi.fn(),
+	hasStoredEpisodes: vi.fn().mockResolvedValue(true),
 	getRecentEpisodes: vi.fn(),
 	buildOrchestratorMemoryContext: vi.fn(),
 	getBoundPromptForAgent: vi.fn(),
@@ -121,7 +121,7 @@ const CHECK_WITH_A_TOOL = "check it now with a tool";
 
 beforeEach(() => {
 	vi.clearAllMocks();
-	db.getOrchestratorMemoryPreferences.mockResolvedValue(EMPTY_PREFERENCES);
+
 	db.getRecentEpisodes.mockResolvedValue([DELETED_WORKFLOW_EPISODE]);
 	db.buildOrchestratorMemoryContext.mockResolvedValue({
 		preferences: EMPTY_PREFERENCES,
@@ -134,6 +134,102 @@ beforeEach(() => {
 });
 
 describe("loadOrchestratorMemoryActivity", () => {
+	const plainQuestion = {
+		userId: MEMORY_INPUT.userId,
+		organizationId: MEMORY_INPUT.organizationId,
+		plainChatHistory: "empty" as const,
+		currentQuery: "What is a service catalog?",
+	};
+	it("loads the prompt while context is pending and keeps one binding per turn", async () => {
+		let release!: () => void;
+		const pending = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		db.buildOrchestratorMemoryContext.mockImplementationOnce(async () => {
+			await pending;
+			return {
+				preferences: EMPTY_PREFERENCES,
+				recentEpisodes: [],
+				projectEpisodes: [],
+				workspaceEpisodes: [],
+				relevantEpisodes: [],
+			};
+		});
+		const turn = loadOrchestratorMemoryActivity(plainQuestion);
+		await Promise.resolve();
+		const requests = db.getBoundPromptForAgent.mock.calls.length;
+		release();
+		expect((await turn).memoryContextPrompt).toBe("");
+		expect(requests).toBe(1);
+		expect(db.getBoundPromptForAgent).toHaveBeenCalledTimes(1);
+	});
+
+	it("retains matched memories, their historical warning and user preferences", async () => {
+		db.buildOrchestratorMemoryContext.mockResolvedValue({
+			preferences: { ...EMPTY_PREFERENCES, responseStyle: "concise" },
+			projectEpisodes: [],
+			workspaceEpisodes: [],
+			relevantEpisodes: [DELETED_WORKFLOW_EPISODE],
+			recentEpisodes: [
+				{
+					...DELETED_WORKFLOW_EPISODE,
+					id: "other",
+					conversationId: "other",
+					title: "Unrelated history",
+				},
+			],
+		});
+		const result = await loadOrchestratorMemoryActivity(plainQuestion);
+		expect(result.memoryContextPrompt).toContain("concise");
+		expect(result.memoryContextPrompt).not.toContain(
+			"## Memory-Enhanced Capabilities",
+		);
+		expect(result.memoryContextPrompt).toContain(RULE_HEADING);
+		expect(result.memoryContextPrompt).toContain(
+			"Weekly project status page",
+		);
+		expect(result.memoryContextPrompt).not.toContain("Unrelated history");
+		expect(result.relevantEpisodes).toHaveLength(1);
+	});
+
+	it("keeps a custom memory instruction even with no matching data", async () => {
+		db.getBoundPromptForAgent.mockResolvedValue({
+			format: "HANDLEBARS",
+			version: { version: 2, content: "Use the glossary." },
+		});
+		db.buildOrchestratorMemoryContext.mockResolvedValue({
+			preferences: EMPTY_PREFERENCES,
+			projectEpisodes: [],
+			workspaceEpisodes: [],
+			recentEpisodes: [],
+			relevantEpisodes: [],
+		});
+		const result = await loadOrchestratorMemoryActivity(plainQuestion);
+		expect(result.memoryContextPrompt).toBe("Use the glossary.");
+	});
+
+	it.each([
+		"What did we discuss yesterday?",
+		"What is the last decision we discussed?",
+		"What is a project plan?",
+	])(
+		"retains recency for contextual requests like %s",
+		async (currentQuery) => {
+			db.buildOrchestratorMemoryContext.mockResolvedValue({
+				preferences: EMPTY_PREFERENCES,
+				projectEpisodes: [],
+				workspaceEpisodes: [],
+				recentEpisodes: [DELETED_WORKFLOW_EPISODE],
+				relevantEpisodes: [],
+			});
+			const result = await loadOrchestratorMemoryActivity({
+				...plainQuestion,
+				currentQuery,
+			});
+			expect(result.recentEpisodes).toHaveLength(1);
+		},
+	);
+
 	it("frames a recalled episode that created a workflow as history to verify", async () => {
 		const { memoryContextPrompt } =
 			await loadOrchestratorMemoryActivity(MEMORY_INPUT);
@@ -267,6 +363,56 @@ describe("orchestrator initialization with only recalled memory", () => {
 			memoryPrompt: "",
 		});
 		activityStubs.getProjectMetadataActivity.mockResolvedValue(null);
+	});
+
+	it("keeps live history but removes recency-only noise from a plain explanation", async () => {
+		const input: OrchestratorWorkflowInput = {
+			executionId: "exec-example-1",
+			userId: "user-example-1",
+			organizationId: "org-example-1",
+			surface: "loom-orchestrator",
+			executionMode: "balanced",
+			message: "How can we use this to improve services?",
+			conversationId: DELETED_WORKFLOW_EPISODE.conversationId,
+			history: [
+				{ role: "user", content: "What is a service catalog?" },
+				{ role: "assistant", content: "An inventory of services." },
+			],
+		};
+		db.buildOrchestratorMemoryContext.mockResolvedValue({
+			preferences: EMPTY_PREFERENCES,
+			projectEpisodes: [],
+			workspaceEpisodes: [],
+			relevantEpisodes: [DELETED_WORKFLOW_EPISODE],
+			recentEpisodes: [
+				{
+					...DELETED_WORKFLOW_EPISODE,
+					id: "other",
+					conversationId: "other",
+					title: "Unrelated history",
+				},
+			],
+		});
+		activityStubs.loadOrchestratorMemoryActivity.mockImplementationOnce(
+			loadOrchestratorMemoryActivity,
+		);
+		const result = await executeInitializationPhase(
+			createInitialState(input),
+			input,
+			vi.fn(),
+		);
+		expect(result.success).toBe(true);
+		expect(
+			activityStubs.loadOrchestratorMemoryActivity,
+		).toHaveBeenCalledWith(
+			expect.objectContaining({ currentQuery: input.message }),
+		);
+		const memory =
+			await activityStubs.loadOrchestratorMemoryActivity.mock.results[0]
+				.value;
+		expect(memory.memoryContextPrompt).toBe("");
+		expect(memory.relevantEpisodes).toHaveLength(0);
+		expect(memory.recentEpisodes).toHaveLength(0);
 	});
 
 	it("gives the model the rule that a recalled outcome is not done in this turn", async () => {

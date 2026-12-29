@@ -2,8 +2,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
 	act,
 	fireEvent,
-	render as testingRender,
 	screen,
+	render as testingRender,
 } from "@testing-library/react";
 import type { ReactElement } from "react";
 import * as React from "react";
@@ -11,9 +11,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
 	action: null as null | {
-		renderAndWaitForResponse: (
-			props: unknown,
-		) => ReactElement<{ onConfirm: () => void; onReject: () => void }>;
+		renderAndWaitForResponse: (props: unknown) => ReactElement<{
+			onConfirm: () => boolean;
+			onReject: () => boolean;
+		}>;
 	},
 	confirmDraft: vi.fn(),
 	loading: false,
@@ -197,13 +198,14 @@ vi.mock("@saas/projects/lib/diff-utils", () => ({
 	focusOnAnchor: vi.fn(),
 	repairMarkdownDocument: (text: string) => text,
 }));
-const emptyMessages: [] = [];
+const emptyMessages: unknown[] = [];
 vi.mock("@saas/shared/components/copilot/CopilotChatSessionProvider", () => ({
 	useCopilotChatSessionActions: () => ({ setMessages: mocks.setState }),
 	useCopilotChatSessionSelector: (select: any) =>
 		select({ isLoading: mocks.loading, messages: emptyMessages }),
 }));
 beforeEach(() => {
+	emptyMessages.length = 0;
 	fake.listeners.clear();
 	fake.runtimeListeners.clear();
 	fake.agent.state = {};
@@ -213,7 +215,7 @@ beforeEach(() => {
 	mocks.ordinarySend.mockClear();
 	mocks.setState.mockClear();
 	mocks.extract.mockReturnValue("");
-	editor.commands.setContent.mockClear();
+	editor.commands.setContent.mockReset();
 });
 afterEach(() => vi.unstubAllGlobals());
 it("ignores unrelated agent updates but applies document updates for a custom agent", () => {
@@ -318,3 +320,118 @@ function render(ui: ReactElement) {
 		),
 	});
 }
+
+it("refuses an empty confirmation against an existing draft", () => {
+	mocks.loading = false;
+	mocks.extract.mockReturnValue("Keep this draft");
+	const view = render(<DocumentGeneratorEditor />);
+	mocks.loading = true;
+	view.rerender(<DocumentGeneratorEditor />);
+	editor.commands.setContent.mockClear();
+	mocks.extract.mockReturnValue("");
+	const card = mocks.action?.renderAndWaitForResponse({
+		args: {},
+		respond: vi.fn(),
+		status: "executing",
+	});
+	if (!card) {
+		throw new Error("Missing confirmation");
+	}
+	expect(card.props.onConfirm()).toBe(false);
+	expect(editor.commands.setContent).not.toHaveBeenCalled();
+	mocks.loading = false;
+	view.rerender(<DocumentGeneratorEditor />);
+	expect(fake.agent.state.document).toBe("Keep this draft");
+	editor.state.doc = {};
+	view.rerender(<DocumentGeneratorEditor />);
+	expect(fake.agent.state.document).toBe("");
+});
+
+it.each(["confirm-button", "reject-button", "failed"])(
+	"preserves the draft through the review and acknowledgment for %s",
+	async (button) => {
+		mocks.loading = false;
+		const original = "Original draft";
+		const proposal = "Proposed draft";
+		let text = original;
+		mocks.extract.mockImplementation(() => text);
+		editor.commands.setContent.mockImplementation((next: string) => {
+			editor.state.doc = {};
+			text = next;
+			return true;
+		});
+		const view = render(
+			<DocumentGeneratorEditor agentId="example-agent" />,
+		);
+		mocks.loading = true;
+		view.rerender(<DocumentGeneratorEditor agentId="example-agent" />);
+		act(() =>
+			fake.agent.setState({ ...fake.agent.state, document: proposal }),
+		);
+		expect(text).toBe(proposal);
+		emptyMessages.push({
+			role: "assistant",
+			toolCalls: [
+				{ id: "review", function: { name: "confirm_changes" } },
+			],
+		});
+		mocks.loading = false;
+		view.rerender(<DocumentGeneratorEditor agentId="example-agent" />);
+		expect(editor.setEditable).toHaveBeenLastCalledWith(false);
+		const respond = vi.fn();
+		const card = mocks.action?.renderAndWaitForResponse({
+			args: {},
+			respond,
+			status: "executing",
+		});
+		if (!card) {
+			throw new Error("Missing review");
+		}
+		render(card);
+		if (button === "failed") {
+			editor.commands.setContent.mockImplementation(() => {
+				throw new Error("Editor write failed");
+			});
+		}
+		await act(async () => {
+			fireEvent.click(
+				screen.getByTestId(
+					button === "failed" ? "confirm-button" : button,
+				),
+			);
+		});
+		const accepted = button === "confirm-button";
+		expect(respond).toHaveBeenCalledExactlyOnceWith({ accepted });
+		if (button !== "failed") {
+			expect(screen.getByTestId("status-display")).toHaveTextContent(
+				accepted ? "Changes accepted" : "Changes rejected",
+			);
+			expect(text).toBe(accepted ? proposal : original);
+			expect(fake.agent.state.document).toBe(text);
+		} else {
+			expect(screen.getByRole("alert")).toBeVisible();
+		}
+		editor.commands.setContent.mockClear();
+		emptyMessages.push({ role: "tool", toolCallId: "review" });
+		mocks.loading = true;
+		act(() => {
+			for (const listener of fake.listeners) {
+				listener.onRunStartedEvent?.({});
+			}
+		});
+		view.rerender(<DocumentGeneratorEditor agentId="example-agent" />);
+		mocks.loading = false;
+		act(() => {
+			for (const listener of fake.listeners) {
+				listener.onRunFinishedEvent?.({ outcome: "success" });
+			}
+		});
+		view.rerender(<DocumentGeneratorEditor agentId="example-agent" />);
+		expect(editor.commands.setContent).not.toHaveBeenCalled();
+		expect(editor.setEditable).toHaveBeenLastCalledWith(true);
+		text = "Edited by hand";
+		editor.state.doc = {};
+		view.rerender(<DocumentGeneratorEditor agentId="example-agent" />);
+		expect(fake.agent.state.document).toBe(text);
+	},
+);

@@ -1,14 +1,29 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, renderHook, waitFor } from "@testing-library/react";
-import type { ReactNode } from "react";
+import {
+	act,
+	cleanup,
+	fireEvent,
+	render,
+	renderHook,
+	screen,
+	waitFor,
+} from "@testing-library/react";
+import { type ReactNode, StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useCrossProjectDraftSession } from "../CrossProjectDraft";
+import {
+	CrossProjectAttachmentPicker,
+	useCrossProjectDraftSession,
+} from "../CrossProjectDraft";
 
 vi.mock("@saas/auth/lib/session-context", async () => {
 	const { createContext } = await import("react");
 	return { SessionContext: createContext({ user: { id: "example-user" } }) };
 });
 
+const enabled = vi.hoisted(() => vi.fn(() => false));
+vi.mock("@saas/shared/components/FeatureFlagProvider", () => ({
+	useFeatureFlag: enabled,
+}));
 vi.mock("../shared/ChatInput", () => ({ ChatInput: () => null }));
 
 const projects = [
@@ -134,5 +149,66 @@ describe("the active cross-project attachment", () => {
 		});
 		expect(result.current.projects).toEqual([]);
 		expect(result.current.draft.status).toBe("idle");
+	});
+});
+
+function Composer() {
+	const session = useCrossProjectDraftSession("example-org", "first");
+	return <CrossProjectAttachmentPicker session={session} />;
+}
+function renderPicker(enrolled: boolean) {
+	enabled.mockReturnValue(enrolled);
+	return render(
+		<QueryClientProvider client={new QueryClient()}>
+			<StrictMode>
+				<Composer />
+			</StrictMode>
+		</QueryClientProvider>,
+	);
+}
+describe("project picker availability", () => {
+	afterEach(() => {
+		cleanup();
+		enabled.mockReset();
+	});
+	it("skips the catalog entirely when the organization is not enrolled", () => {
+		renderPicker(false);
+		expect(enabled).toHaveBeenCalledWith("CROSS_PROJECT_AI_CONTEXT");
+		expect(fetchDraft).not.toHaveBeenCalled();
+		expect(screen.queryByRole("button")).toBeNull();
+	});
+	it("loads the catalog only on open and respects the server selection limit", async () => {
+		fetchDraft.mockResolvedValueOnce(
+			Response.json({ projects, maxProjects: 2, nextOffset: null }),
+		);
+		renderPicker(true);
+		expect(fetchDraft).not.toHaveBeenCalled();
+		fireEvent.click(
+			screen.getByRole("button", { name: "Attach multiple projects" }),
+		);
+		fireEvent.click(await screen.findByLabelText("Alpha"));
+		fireEvent.click(screen.getByLabelText("Beta"));
+		expect(screen.getByLabelText("Gamma")).toBeDisabled();
+		expect(
+			screen.getByRole("button", { name: "Apply project selection" }),
+		).toBeEnabled();
+		expect(fetchDraft).toHaveBeenCalledOnce();
+	});
+	it("recovers after a failed lookup and explains revoked availability", async () => {
+		fetchDraft
+			.mockResolvedValueOnce(new Response(null, { status: 503 }))
+			.mockResolvedValueOnce(new Response(null, { status: 404 }));
+		renderPicker(true);
+		fireEvent.click(
+			screen.getByRole("button", { name: "Attach multiple projects" }),
+		);
+		fireEvent.click(
+			await screen.findByRole("button", { name: "Try again" }),
+		);
+		expect(await screen.findByText(/no longer available/)).toBeTruthy();
+		expect(
+			screen.getByRole("button", { name: "Apply project selection" }),
+		).toBeDisabled();
+		expect(screen.queryByText("No matching projects.")).toBeNull();
 	});
 });

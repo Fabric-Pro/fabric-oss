@@ -13,73 +13,93 @@ import {
 	TooltipTrigger,
 } from "@ui/components/tooltip";
 import { cn } from "@ui/lib";
-import {
-	ExternalLinkIcon,
-	MaximizeIcon,
-	MinimizeIcon,
-	RefreshCwIcon,
-} from "lucide-react";
+import { MaximizeIcon, MinimizeIcon, RefreshCwIcon } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ExcalidrawEditor } from "./ExcalidrawEditor";
 import { ExcalidrawPreview } from "./ExcalidrawPreview";
 import { extractCheckpointId, normalizeToolArgs } from "./mcp-scene-utils";
 
-// Module-level HTML cache: keyed by "configId:resourceUri"
-// Survives React re-renders/remounts so the same MCP App loads instantly on repeat.
-const htmlCache = new Map<string, string>();
+// Each entry includes the asset base and permissions used on cold and warm
+// loads. Share the in-flight promise with prefetch, never a tool result.
+type AppResource = { html: string; allow: string };
+const resources = new Map<
+	string,
+	{ expires: number; request: Promise<AppResource> }
+>();
+const MAX_INLINE_HEIGHT = 800;
+const MAX_RESOURCES = 12;
+const RESOURCE_LIFETIME_MS = 5 * 60 * 1000;
 
-// Track in-flight prefetch promises to avoid duplicate requests
-const prefetchInFlight = new Map<string, Promise<void>>();
+function resourceKey({
+	organizationId,
+	configId,
+	resourceUri,
+}: McpAppFrameProps) {
+	return JSON.stringify([organizationId, configId, resourceUri]);
+}
 
-/**
- * Pre-fetch MCP App HTML so it's cached before any tool calls.
- * Call this when you know the user has an MCP server with apps enabled
- * (e.g., when Excalidraw is in the enabled MCP config list).
- *
- * Excalidraw resources are skipped: the public `McpAppFrame` dispatch
- * routes them to `ExcalidrawPreview` (a native-React renderer) instead
- * of the sandboxed iframe, so the iframe's HTML payload is never read.
- * Prefetching it wastes a `POST /api/mcp-app/resource` per visible
- * Excalidraw message in chat history — measurable in staging where a
- * single-thread reload was making one redundant call per Excalidraw
- * artifact.
- */
+async function requestResource({
+	organizationId,
+	configId,
+	resourceUri,
+}: McpAppFrameProps): Promise<AppResource> {
+	const response = await fetch("/api/mcp-app/resource", {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ configId, resourceUri, organizationId }),
+	});
+	if (!response.ok) {
+		const data = await response.json().catch(() => ({}));
+		throw new Error(
+			data.error || `Failed to load MCP App (${response.status})`,
+		);
+	}
+	const payload = (await response.json()) as McpAppHtmlPayload;
+	if (!payload.html) {
+		throw new Error("MCP App resource returned no HTML payload");
+	}
+	return {
+		html: injectBaseHref(payload.html, payload.assetBaseUrl),
+		allow: buildAllowAttribute(
+			payload.resourceMeta?.permissions as Parameters<
+				typeof buildAllowAttribute
+			>[0],
+		),
+	};
+}
+
+function loadResource(props: McpAppFrameProps) {
+	const key = resourceKey(props);
+	const existing = resources.get(key);
+	if (existing && existing.expires > Date.now()) {
+		return existing.request;
+	}
+	resources.delete(key);
+	if (resources.size >= MAX_RESOURCES) {
+		const oldest = resources.keys().next().value;
+		if (oldest !== undefined) {
+			resources.delete(oldest);
+		}
+	}
+	const request = requestResource(props);
+	resources.set(key, { request, expires: Date.now() + RESOURCE_LIFETIME_MS });
+	request.catch(() => {
+		if (resources.get(key)?.request === request) {
+			resources.delete(key);
+		}
+	});
+	return request;
+}
+
 export function prefetchMcpAppHtml(
 	configId: string,
 	resourceUri: string,
 	organizationId?: string | null,
 ): void {
-	if (resourceUri?.includes("excalidraw")) {
-		return;
+	if (!resourceUri?.includes("excalidraw")) {
+		void loadResource({ configId, resourceUri, organizationId });
 	}
-	const key = `${configId}:${resourceUri}`;
-	if (htmlCache.has(key) || prefetchInFlight.has(key)) {
-		return;
-	}
-
-	const promise = fetch("/api/mcp-app/resource", {
-		method: "POST",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({ configId, resourceUri, organizationId }),
-	})
-		.then(async (res) => {
-			if (!res.ok) {
-				return;
-			}
-			const payload = await res.json();
-			if (payload?.html) {
-				htmlCache.set(key, payload.html);
-			}
-		})
-		.catch(() => {})
-		.finally(() => {
-			prefetchInFlight.delete(key);
-		});
-
-	prefetchInFlight.set(key, promise);
 }
-
 export interface McpAppFrameProps {
 	/** MCP App resource URI (ui://...) — used to fetch the HTML */
 	resourceUri: string;
@@ -118,6 +138,8 @@ export interface McpAppFrameProps {
 	 * (e.g., user edits in fullscreen → diff sent back to agent context).
 	 */
 	onUpdateModelContext?: (content: unknown[]) => void;
+	/** Hosts with a chat can accept a user-reviewed, text-only ui/message. */
+	onSendMessage?: (text: string) => Promise<boolean>;
 }
 
 interface McpAppHtmlPayload {
@@ -237,17 +259,6 @@ function isMcpDebugEnabled(): boolean {
  * tool calls back through Fabric. The iframe is NEVER moved in the DOM (no
  * portals) to avoid reload/blank issues. Fullscreen is achieved by adding
  * a class to <body> that overrides stacking contexts.
- *
- * Excalidraw resources are NOT routed through here — the public
- * `McpAppFrame` wrapper at the bottom of this file dispatches them to
- * `ExcalidrawPreview` (a native-React renderer that owns the canvas, the
- * toolbar layout, and auto-fit-to-content). The Excalidraw-related code in
- * this inner function (default 560px height, bottom toolbar gated on
- * `isExcalidraw`, the `excalidraw-workspace` postMessage listener, the
- * `openFullEditor` → `ExcalidrawEditor` flow) is now reachable only when
- * the dispatch is bypassed, which keeps the iframe path bug-compatible
- * with the small fraction of users still relying on it for testing
- * workflows.
  */
 function McpAppIframeFrame({
 	resourceUri,
@@ -257,6 +268,7 @@ function McpAppIframeFrame({
 	toolResult,
 	className,
 	onUpdateModelContext,
+	onSendMessage,
 }: McpAppFrameProps) {
 	const tTooltips = useTranslations("tooltips.common");
 	const tFrames = useTranslations("tooltips.frames");
@@ -269,65 +281,32 @@ function McpAppIframeFrame({
 	const routeProjectId = useRouteProjectId();
 	const projectIdRef = useRef(routeProjectId);
 	projectIdRef.current = routeProjectId;
-	const cacheKey = `${configId}:${resourceUri}`;
-	const [html, setHtml] = useState<string | null>(
-		htmlCache.get(cacheKey) ?? null,
-	);
-	const [isLoading, setIsLoading] = useState(!htmlCache.has(cacheKey));
+
+	const [resource, setResource] = useState<AppResource | null>(null);
+	const html = resource?.html;
 	const [error, setError] = useState<string | null>(null);
-	const isExcalidraw = resourceUri?.includes("excalidraw");
 	const [isExpanded, setIsExpanded] = useState(false);
-	// Compact default height for the inline chat canvas. Users still get
-	// the full surface via the fullscreen "Edit in chat" expand affordance
-	// or by adding the diagram to the document. Per UX feedback the chat
-	// thumbnail should be a preview, not consume the whole chat column.
-	const [iframeHeight, setIframeHeight] = useState(isExcalidraw ? 320 : 480);
-	const [iframeAllow, setIframeAllow] = useState("");
-	const [fullEditorData, setFullEditorData] = useState<{
-		elements: Record<string, unknown>[];
-		appState?: Record<string, unknown>;
+	const [review, setReview] = useState<{
+		text: string;
+		finish: (approved: boolean) => void;
 	} | null>(null);
-	// Incremented when returning from the editor to force iframe remount + bridge reconnect
-	const [iframeGeneration, setIframeGeneration] = useState(0);
-	// Flag: when true, reconnect the inline widget after the fullscreen editor closes.
-	// Keep sending the original create_view result on reconnect; the Excalidraw MCP app
-	// expects that payload shape, and substituting read_checkpoint output leaves the
-	// inline canvas empty until a full page refresh.
-	const pendingCheckpointRefreshRef = useRef(false);
-	const blobUrlRef = useRef<string | null>(null);
+	const [iframeHeight, setIframeHeight] = useState(480);
+	const [reload, setReload] = useState(0);
+	const refresh = () => {
+		resources.delete(
+			resourceKey({ organizationId, configId, resourceUri }),
+		);
+		setError(null);
+		setIsExpanded(false);
+		setIframeHeight(480);
+		setResource(null);
+		setReload((n) => n + 1);
+	};
 	const bridgeRef = useRef<AppBridge | null>(null);
-	const appInitializedRef = useRef(false);
 	const lastPartialArgsRef = useRef<string | null>(null);
 	const lastFinalArgsRef = useRef<string | null>(null);
 	const lastResultRef = useRef<string | null>(null);
-	const directToolArgs = normalizeToolArgs(toolArgs);
-	// Args fetched via `read_checkpoint` when `toolArgs` is missing/garbage
-	// (e.g., the workflow output truncated them and the sentinel was
-	// rejected upstream). Set lazily by the effect below.
-	const [fallbackArgs, setFallbackArgs] = useState<
-		Record<string, unknown> | undefined
-	>(undefined);
-	const normalizedToolArgs = directToolArgs ?? fallbackArgs;
-
-	// Keep latest toolArgs/toolResult in refs so bridge callbacks can access them
-	// without stale closures (bridge setup effect captures these refs once).
-	const toolArgsRef = useRef<Record<string, unknown> | undefined>(
-		normalizedToolArgs,
-	);
-	const toolResultRef = useRef(toolResult);
-	useEffect(() => {
-		toolArgsRef.current = normalizedToolArgs;
-	}, [normalizedToolArgs]);
-	useEffect(() => {
-		toolResultRef.current = toolResult;
-	}, [toolResult]);
-
-	// Stable refs so bridge callbacks always use latest functions without causing bridge recreation.
-	// Initialized with no-ops because syncToolStateToBridge/debugLog are declared later in the component.
-	// The useEffects below keep them up to date.
-	const syncToolStateToBridgeRef = useRef<() => Promise<void>>(
-		async () => {},
-	);
+	const normalizedToolArgs = normalizeToolArgs(toolArgs);
 	const onUpdateModelContextRef = useRef(onUpdateModelContext);
 	useEffect(() => {
 		onUpdateModelContextRef.current = onUpdateModelContext;
@@ -335,11 +314,6 @@ function McpAppIframeFrame({
 	const debugLogRef = useRef<
 		(message: string, data?: Record<string, unknown>) => void
 	>(() => {});
-
-	// Extract checkpointId from the create_view tool result. Shape varies
-	// across MCP server implementations — see `extractCheckpointId` for the
-	// full list of probed locations.
-	const checkpointId = extractCheckpointId(toolResult);
 
 	const debugLog = useCallback(
 		(message: string, data?: Record<string, unknown>) => {
@@ -349,140 +323,11 @@ function McpAppIframeFrame({
 			console.info("[McpAppFrame debug]", message, {
 				resourceUri,
 				configId,
-				checkpointId,
 				...data,
 			});
 		},
-		[checkpointId, configId, resourceUri],
+		[configId, resourceUri],
 	);
-
-	// Checkpoint-based fallback for missing args.
-	//
-	// When `toolArgs` is missing — because the workflow output truncated it
-	// and the sentinel was rejected by the streaming hooks, or because an
-	// older chat persisted the sentinel and we just dropped it on reload —
-	// the inline iframe would render an empty canvas: the bridge's
-	// `sendToolInput` is called with `{}` and the Excalidraw widget has no
-	// elements to draw. Re-fetch the diagram from the MCP server's
-	// `read_checkpoint` (the same activity the dedicated panel uses) and
-	// synthesize a `create_view`-shaped args object so the inline widget
-	// renders identically to the panel.
-	useEffect(() => {
-		if (directToolArgs) {
-			return;
-		}
-		if (!checkpointId) {
-			return;
-		}
-		let cancelled = false;
-		(async () => {
-			try {
-				const res = await fetch("/api/mcp-app/call-tool", {
-					method: "POST",
-					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({
-						configId,
-						toolName: "read_checkpoint",
-						args: { id: checkpointId },
-						organizationId,
-						projectId: projectIdRef.current,
-					}),
-				});
-				if (!res.ok) {
-					return;
-				}
-				const data = await res.json();
-				let elements: unknown[] | undefined;
-				let appState: Record<string, unknown> | undefined;
-				if (Array.isArray(data?.elements)) {
-					elements = data.elements as unknown[];
-					appState = (data as { appState?: Record<string, unknown> })
-						.appState;
-				} else if (Array.isArray(data?.content)) {
-					const firstText = (
-						data.content[0] as { text?: string } | undefined
-					)?.text;
-					if (firstText) {
-						try {
-							const parsed = JSON.parse(firstText) as {
-								elements?: unknown[];
-								appState?: Record<string, unknown>;
-							};
-							elements = parsed.elements;
-							appState = parsed.appState;
-						} catch {
-							// not JSON — leave undefined; fallback gives up
-						}
-					}
-				}
-				if (cancelled) {
-					return;
-				}
-				if (Array.isArray(elements) && elements.length > 0) {
-					setFallbackArgs({
-						elements,
-						...(appState !== undefined ? { appState } : {}),
-					});
-				}
-			} catch {
-				// Network / parse failure — leave fallback undefined.
-				// The dedicated panel still works via its own openFullEditor.
-			}
-		})();
-		return () => {
-			cancelled = true;
-		};
-	}, [directToolArgs, checkpointId, configId, organizationId]);
-
-	const openFullEditor = useCallback(async () => {
-		if (!checkpointId) {
-			return;
-		}
-		try {
-			const res = await fetch("/api/mcp-app/call-tool", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({
-					configId,
-					toolName: "read_checkpoint",
-					args: { id: checkpointId },
-					organizationId,
-					projectId: projectIdRef.current,
-				}),
-			});
-			if (!res.ok) {
-				return;
-			}
-			const data = await res.json();
-			// The checkpoint result may be in data.elements or data.content[0].text (JSON)
-			let elements: Record<string, unknown>[] = [];
-			let appState: Record<string, unknown> | undefined;
-			if (Array.isArray(data.elements)) {
-				elements = data.elements as Record<string, unknown>[];
-				appState = data.appState as Record<string, unknown> | undefined;
-			} else {
-				// Try to parse from text content
-				const firstText = Array.isArray(data.content)
-					? (data.content[0] as { text?: string })?.text
-					: null;
-				if (firstText) {
-					try {
-						const parsed = JSON.parse(firstText) as {
-							elements?: Record<string, unknown>[];
-							appState?: Record<string, unknown>;
-						};
-						elements = parsed.elements ?? [];
-						appState = parsed.appState;
-					} catch {
-						// ignore
-					}
-				}
-			}
-			setFullEditorData({ elements, appState });
-		} catch (err) {
-			console.error("[McpAppFrame] Failed to open full editor:", err);
-		}
-	}, [checkpointId, configId, organizationId]);
 
 	const buildHostContext = useCallback((): McpUiHostContext => {
 		const isDark =
@@ -496,7 +341,9 @@ function McpAppIframeFrame({
 			containerDimensions: isExpanded
 				? undefined
 				: {
-						height: iframeHeight,
+						// The current size may only fit a loading indicator.
+						// Echoing it as a fixed height prevents later growth.
+						maxHeight: MAX_INLINE_HEIGHT,
 						width: containerRef.current?.clientWidth,
 					},
 			locale:
@@ -521,18 +368,23 @@ function McpAppIframeFrame({
 						: undefined,
 			},
 		};
-	}, [iframeHeight, isExpanded]);
+	}, [isExpanded]);
 
-	// Track when bridge is initialized to trigger re-sync
-	const [isBridgeInitialized, setIsBridgeInitialized] = useState(false);
+	// A fast handshake can batch cleanup and initialization in one render.
+	// Track the actual recipient so every new bridge gets its own replay.
+	const [initializedBridge, setInitializedBridge] =
+		useState<AppBridge | null>(null);
 
 	const syncToolStateToBridge = useCallback(async () => {
 		const bridge = bridgeRef.current;
-		if (!bridge || !appInitializedRef.current) {
+		if (!bridge || bridge !== initializedBridge) {
 			return;
 		}
 
-		const partialArgsKey = stableSerialize(normalizedToolArgs);
+		const partialArgsKey =
+			toolResult === undefined
+				? stableSerialize(normalizedToolArgs)
+				: null;
 		if (toolResult === undefined && normalizedToolArgs && partialArgsKey) {
 			if (partialArgsKey !== lastPartialArgsRef.current) {
 				lastPartialArgsRef.current = partialArgsKey;
@@ -560,6 +412,9 @@ function McpAppIframeFrame({
 				});
 			}
 
+			if (bridge !== bridgeRef.current) {
+				return;
+			}
 			const resultKey = stableSerialize(toolResult);
 			if (resultKey !== lastResultRef.current) {
 				lastResultRef.current = resultKey;
@@ -569,142 +424,62 @@ function McpAppIframeFrame({
 				await bridge.sendToolResult(toolResult as any);
 			}
 		}
-	}, [debugLog, normalizedToolArgs, toolResult]);
+	}, [debugLog, initializedBridge, normalizedToolArgs, toolResult]);
 
-	// Keep stable refs current whenever the functions change
+	const hostContextRef = useRef(buildHostContext);
 	useEffect(() => {
-		syncToolStateToBridgeRef.current = syncToolStateToBridge;
-	}, [syncToolStateToBridge]);
+		hostContextRef.current = buildHostContext;
+		bridgeRef.current?.setHostContext(buildHostContext());
+	}, [buildHostContext]);
 	useEffect(() => {
 		debugLogRef.current = debugLog;
 	}, [debugLog]);
 
-	const fetchHtml = useCallback(
-		async (bypassCache = false) => {
-			const key = `${configId}:${resourceUri}`;
-			if (!bypassCache && htmlCache.has(key)) {
-				const cached = htmlCache.get(key);
-				if (cached) {
-					setHtml(cached);
-					setIsLoading(false);
-					return;
+	useEffect(() => {
+		let cancelled = false;
+		loadResource({ organizationId, configId, resourceUri }).then(
+			(value) => {
+				if (!cancelled) {
+					setResource(value);
 				}
-			}
-
-			setIsLoading(true);
-			setError(null);
-			appInitializedRef.current = false;
-			try {
-				const response = await fetch("/api/mcp-app/resource", {
-					method: "POST",
-					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({
-						configId,
-						resourceUri,
-						organizationId,
-					}),
-				});
-				if (!response.ok) {
-					const data = await response.json().catch(() => ({}));
-					throw new Error(
-						data.error ||
-							`Failed to load MCP App (${response.status})`,
-					);
-				}
-				const payload = (await response.json()) as McpAppHtmlPayload;
-				if (!payload.html) {
-					throw new Error(
-						"MCP App resource returned no HTML payload",
-					);
-				}
-				debugLog("resourceLoaded", {
-					hasAssetBaseUrl: Boolean(payload.assetBaseUrl),
-					mimeType: payload.mimeType,
-					htmlLength: payload.html.length,
-					contentCount: payload.contents?.length ?? 0,
-				});
-				const hydratedHtml = injectBaseHref(
-					payload.html,
-					payload.assetBaseUrl,
-				);
-				setIframeAllow(
-					buildAllowAttribute(
-						payload.resourceMeta?.permissions as
-							| Parameters<typeof buildAllowAttribute>[0]
-							| undefined,
-					),
-				);
-				htmlCache.set(key, hydratedHtml);
-				setHtml(hydratedHtml);
-			} catch (err) {
-				debugLog("resourceLoadFailed", {
-					error:
+			},
+			(err) => {
+				if (!cancelled) {
+					setError(
 						err instanceof Error
 							? err.message
 							: "Failed to load MCP App",
-				});
-				setError(
-					err instanceof Error
-						? err.message
-						: "Failed to load MCP App",
-				);
-			} finally {
-				setIsLoading(false);
-			}
-		},
-		[configId, resourceUri, organizationId],
-	);
-
-	useEffect(() => {
-		fetchHtml();
-	}, [fetchHtml]);
-
-	useEffect(() => {
-		const iframe = iframeRef.current;
-		if (!iframe || !html) {
-			return;
-		}
-		appInitializedRef.current = false;
-		lastPartialArgsRef.current = null;
-		lastFinalArgsRef.current = null;
-		lastResultRef.current = null;
-		// Reset bridge initialization state when iframe remounts
-		setIsBridgeInitialized(false);
-
-		if (blobUrlRef.current) {
-			URL.revokeObjectURL(blobUrlRef.current);
-		}
-
-		const blob = new Blob([html], { type: "text/html" });
-		const blobUrl = URL.createObjectURL(blob);
-		blobUrlRef.current = blobUrl;
-		iframe.src = blobUrl;
-	}, [html, iframeGeneration]);
-
-	useEffect(() => {
+					);
+				}
+			},
+		);
 		return () => {
-			appInitializedRef.current = false;
-			bridgeRef.current?.close().catch(() => {});
-			bridgeRef.current = null;
-			if (blobUrlRef.current) {
-				URL.revokeObjectURL(blobUrlRef.current);
-			}
+			cancelled = true;
 		};
-	}, []);
+	}, [configId, resourceUri, organizationId, reload]);
 
 	useEffect(() => {
 		const iframe = iframeRef.current;
 		const contentWindow = iframe?.contentWindow;
-		if (!iframe || !contentWindow || !html) {
+		if (error || !iframe || !contentWindow || !html) {
 			return;
 		}
 
 		let cancelled = false;
 
+		const blobUrl = URL.createObjectURL(
+			new Blob([html], { type: "text/html" }),
+		);
+		iframe.src = blobUrl;
+		lastPartialArgsRef.current = null;
+		lastFinalArgsRef.current = null;
+		lastResultRef.current = null;
+
 		const bridge = new AppBridge(
 			null,
 			{ name: "Fabric", version: "1.0.0" },
 			{
+				...(onSendMessage && { message: { text: {} } }),
 				openLinks: {},
 				downloadFile: {},
 				serverTools: {},
@@ -713,57 +488,29 @@ function McpAppIframeFrame({
 				sandbox: {},
 			},
 			{
-				hostContext: buildHostContext(),
+				hostContext: hostContextRef.current(),
 			},
 		);
 
 		bridge.onsizechange = ({ height }) => {
 			debugLogRef.current("onsizechange", { height });
-			if (height && height > 0) {
-				setIframeHeight(height);
+			if (
+				typeof height === "number" &&
+				Number.isFinite(height) &&
+				height > 0
+			) {
+				setIframeHeight(Math.min(Math.ceil(height), MAX_INLINE_HEIGHT));
 			}
 		};
 
-		bridge.oninitialized = async () => {
-			appInitializedRef.current = true;
-			debugLogRef.current("oninitialized");
-
-			// If returning from the full editor, force a clean reconnect but keep
-			// the original create_view payload shape for the widget.
-			if (pendingCheckpointRefreshRef.current) {
-				pendingCheckpointRefreshRef.current = false;
-				debugLogRef.current("reconnecting after editor close", {
-					checkpointId,
-				});
+		// Initialization and subsequent updates use the same deduplicating
+		// effect. Sending here as well would replay every completed result.
+		bridge.oninitialized = () => {
+			if (cancelled) {
+				return;
 			}
-
-			// Send current tool state from refs immediately.
-			const currentArgs = toolArgsRef.current;
-			const currentResult = toolResultRef.current;
-			try {
-				if (currentResult !== undefined && currentArgs) {
-					await bridge.sendToolInput({
-						arguments: currentArgs,
-					});
-					await bridge.sendToolResult(currentResult as any);
-				} else if (currentArgs) {
-					await bridge.sendToolInputPartial({
-						arguments: currentArgs,
-					});
-				}
-			} catch (err) {
-				debugLogRef.current("oninitialized send failed", {
-					error: String(err),
-				});
-			}
-
-			// Trigger a re-sync to ensure any missed state is sent
-			// This handles the race condition where toolResult arrived before initialization
-			void syncToolStateToBridgeRef.current();
-			// Update state to trigger the sync effect
-			setIsBridgeInitialized(true);
+			setInitializedBridge(bridge);
 		};
-
 		bridge.onsandboxready = () => {
 			debugLogRef.current("onsandboxready");
 			void bridge.sendSandboxResourceReady({
@@ -773,8 +520,17 @@ function McpAppIframeFrame({
 		};
 
 		bridge.onopenlink = async ({ url }) => {
-			debugLogRef.current("onopenlink", { url });
-			window.open(url, "_blank", "noopener,noreferrer");
+			// Only hand browser destinations to the parent window.
+			const link = URL.canParse(url) ? new URL(url) : null;
+			if (
+				!link ||
+				!["https:", "http:"].includes(link.protocol) ||
+				link.username ||
+				link.password
+			) {
+				return { isError: true };
+			}
+			window.open(link.href, "_blank", "noopener,noreferrer");
 			return {};
 		};
 
@@ -857,10 +613,7 @@ function McpAppIframeFrame({
 								typeof content.mimeType === "string"
 									? content.mimeType
 									: undefined;
-							const _maybeUri =
-								typeof content.uri === "string"
-									? content.uri
-									: uri;
+
 							const text =
 								typeof content.text === "string" &&
 								shouldInjectBaseHref({
@@ -892,12 +645,47 @@ function McpAppIframeFrame({
 			};
 		};
 
-		bridge.onmessage = async ({ role, content }) => {
-			debugLogRef.current("onmessage", {
-				role,
-				contentType: Array.isArray(content) ? "array" : typeof content,
+		// Never send content supplied by a widget on the user's behalf without
+		// a separate action in Fabric. Only one request can own the review.
+		let decline: (() => void) | undefined;
+		bridge.onmessage = async ({ role, content }, extra) => {
+			if (
+				!onSendMessage ||
+				cancelled ||
+				decline ||
+				role !== "user" ||
+				!content.every((block) => block.type === "text")
+			) {
+				return { isError: true };
+			}
+			const text = content
+				.map((block) => block.text)
+				.join("\n")
+				.trim();
+			const signal = extra?.signal;
+			if (!text || signal?.aborted) {
+				return { isError: true };
+			}
+			const approved = await new Promise<boolean>((resolve) => {
+				const cancel = () => finish(false);
+				const finish = (accepted: boolean) => {
+					if (decline !== cancel) {
+						return;
+					}
+					decline = undefined;
+					signal?.removeEventListener("abort", cancel);
+					setReview(null);
+					resolve(accepted);
+				};
+				decline = cancel;
+				signal?.addEventListener("abort", cancel, { once: true });
+				setReview({ text, finish });
 			});
-			return {};
+			if (!approved || cancelled || signal?.aborted) {
+				return { isError: true };
+			}
+			const accepted = await onSendMessage(text).catch(() => false);
+			return accepted ? {} : { isError: true };
 		};
 
 		bridge.onupdatemodelcontext = async ({
@@ -971,12 +759,6 @@ function McpAppIframeFrame({
 			contentWindow,
 		);
 		bridgeRef.current = bridge;
-		debugLogRef.current("bridgeConnectStart", {
-			hasHtml: Boolean(html),
-			hasToolArgs: normalizedToolArgs !== undefined,
-			hasToolResult: toolResult !== undefined,
-		});
-
 		void bridge.connect(transport).catch((err) => {
 			if (!cancelled) {
 				debugLogRef.current("bridgeConnectFailed", {
@@ -995,37 +777,32 @@ function McpAppIframeFrame({
 
 		return () => {
 			cancelled = true;
-			appInitializedRef.current = false;
+			decline?.();
+			URL.revokeObjectURL(blobUrl);
+			setInitializedBridge(null);
 			debugLogRef.current("bridgeCleanup");
 			if (bridgeRef.current === bridge) {
 				bridgeRef.current = null;
 			}
 			void bridge.close().catch(() => {});
 		};
-	}, [
-		// Only recreate the bridge when the iframe content or connection config changes.
-		// toolArgs/toolResult/syncToolStateToBridge are intentionally excluded — they
-		// are handled by the syncToolStateToBridge effect below, using refs to stay fresh.
-		buildHostContext,
-		configId,
-		html,
-		organizationId,
-		iframeGeneration,
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	]);
+	}, [configId, error, html, organizationId, onSendMessage]);
 
 	useEffect(() => {
-		void syncToolStateToBridge();
-	}, [syncToolStateToBridge, isBridgeInitialized]);
-
-	useEffect(() => {
-		bridgeRef.current?.setHostContext(buildHostContext());
-	}, [buildHostContext]);
+		const bridge = bridgeRef.current;
+		void syncToolStateToBridge().catch(() => {
+			if (bridge && bridge === bridgeRef.current) {
+				setError(
+					"Could not send the result to the app. Reload to try again.",
+				);
+			}
+		});
+	}, [syncToolStateToBridge]);
 
 	// Fullscreen: inject/remove a <style> tag that makes our container fixed-position.
 	// This avoids portals (which remount the iframe and cause blank screens).
 	useEffect(() => {
-		if (!isExpanded) {
+		if (error || !isExpanded) {
 			return;
 		}
 		const id = "mcp-app-fullscreen-style";
@@ -1047,7 +824,7 @@ function McpAppIframeFrame({
 				box-shadow: 0 25px 50px -12px rgba(0,0,0,0.5) !important;
 			}
 			[data-mcp-expanded="true"] iframe {
-				height: 100% !important;
+				height: 0 !important;
 				flex: 1 !important;
 			}
 			.mcp-app-backdrop {
@@ -1069,49 +846,7 @@ function McpAppIframeFrame({
 				style.textContent = "";
 			}
 		};
-	}, [isExpanded]);
-
-	// Handle "excalidraw-workspace" messages from the MCP App widget.
-	// The widget's "Open in Workspace" button sends this when the user wants
-	// to edit the diagram in a dedicated editor (outside the iframe).
-	useEffect(() => {
-		const handler = (e: MessageEvent) => {
-			// Validate the message comes from our iframe
-			if (e.source !== iframeRef.current?.contentWindow) {
-				return;
-			}
-			if (
-				e.data?.type === "excalidraw-workspace" &&
-				e.data?.checkpointId
-			) {
-				openFullEditor();
-			}
-		};
-		window.addEventListener("message", handler);
-		return () => window.removeEventListener("message", handler);
-	}, [openFullEditor]);
-
-	if (fullEditorData) {
-		return (
-			<ExcalidrawEditor
-				elements={fullEditorData.elements}
-				appState={fullEditorData.appState}
-				checkpointId={checkpointId}
-				configId={configId}
-				organizationId={organizationId}
-				onClose={() => {
-					setFullEditorData(null);
-					// Signal the iframe to reconnect after the editor closes.
-					pendingCheckpointRefreshRef.current = true;
-					// Bump generation to force iframe remount + bridge reconnect.
-					setIframeGeneration((g) => g + 1);
-				}}
-				onElementsChange={() => {
-					// Elements saved to checkpoint by the editor's auto-save
-				}}
-			/>
-		);
-	}
+	}, [error, isExpanded]);
 
 	if (error) {
 		return (
@@ -1125,7 +860,7 @@ function McpAppIframeFrame({
 				<p className="mt-1 text-xs opacity-80">{error}</p>
 				<button
 					type="button"
-					onClick={() => fetchHtml(true)}
+					onClick={refresh}
 					className="mt-2 flex items-center gap-1 text-xs underline underline-offset-2 hover:opacity-80"
 				>
 					<RefreshCwIcon className="size-3" /> Retry
@@ -1154,9 +889,8 @@ function McpAppIframeFrame({
 					"relative w-full overflow-hidden rounded-lg border bg-background flex flex-col",
 					className,
 				)}
-				style={isExpanded ? undefined : { height: `${iframeHeight}px` }}
 			>
-				{isLoading && (
+				{!resource && (
 					<div className="absolute inset-0 z-10 flex items-center justify-center bg-background/90 pointer-events-none">
 						<div className="flex flex-col items-center gap-3">
 							<div className="size-6 rounded-full border-2 border-primary border-t-transparent animate-spin" />
@@ -1167,13 +901,16 @@ function McpAppIframeFrame({
 					</div>
 				)}
 
-				{/* Controls */}
-				<div className="absolute top-2 right-2 z-20 flex items-center gap-1">
+				{/* Reserve space for host actions outside the app's own controls. */}
+				<div className="flex shrink-0 items-center gap-1 border-b px-2 py-1">
+					<span className="mr-auto px-1 text-xs font-medium text-muted-foreground">
+						MCP App
+					</span>
 					<Tooltip>
 						<TooltipTrigger asChild>
 							<button
 								type="button"
-								onClick={() => fetchHtml(true)}
+								onClick={refresh}
 								className="rounded p-1.5 bg-background/70 backdrop-blur-sm border border-border/50 text-muted-foreground hover:text-foreground transition-colors"
 								aria-label={tTooltips("reload")}
 							>
@@ -1182,23 +919,6 @@ function McpAppIframeFrame({
 						</TooltipTrigger>
 						<TooltipContent>{tTooltips("reload")}</TooltipContent>
 					</Tooltip>
-					{checkpointId && (
-						<Tooltip>
-							<TooltipTrigger asChild>
-								<button
-									type="button"
-									onClick={openFullEditor}
-									className="rounded p-1.5 bg-background/70 backdrop-blur-sm border border-border/50 text-muted-foreground hover:text-foreground transition-colors"
-									aria-label={tFrames("openInExcalidraw")}
-								>
-									<ExternalLinkIcon className="size-3.5" />
-								</button>
-							</TooltipTrigger>
-							<TooltipContent>
-								{tFrames("openInExcalidraw")}
-							</TooltipContent>
-						</Tooltip>
-					)}
 					<Tooltip>
 						<TooltipTrigger asChild>
 							<button
@@ -1226,56 +946,46 @@ function McpAppIframeFrame({
 					</Tooltip>
 				</div>
 
+				{review && (
+					<section
+						className="shrink-0 space-y-2 border-b bg-muted/40 px-3 py-3 text-sm"
+						aria-label="Review app message"
+					>
+						<p className="font-medium" aria-live="polite">
+							Send this message to your agent?
+						</p>
+						<p
+							className="max-h-32 overflow-auto whitespace-pre-wrap break-words rounded-md border bg-background p-2"
+							dir="auto"
+						>
+							{review.text}
+						</p>
+						<div className="flex justify-end gap-2">
+							<button
+								type="button"
+								className="rounded-md px-3 py-1.5 font-medium hover:bg-muted"
+								onClick={() => review.finish(false)}
+							>
+								Cancel
+							</button>
+							<button
+								type="button"
+								className="rounded-md bg-primary px-3 py-1.5 font-medium text-primary-foreground"
+								onClick={() => review.finish(true)}
+							>
+								Send to chat
+							</button>
+						</div>
+					</section>
+				)}
 				<iframe
-					key={iframeGeneration}
 					ref={iframeRef}
 					sandbox={MCP_APP_IFRAME_SANDBOX}
-					allow={iframeAllow || undefined}
+					allow={resource?.allow || undefined}
 					style={{ height: `${iframeHeight}px` }}
-					className="w-full border-none block flex-1"
+					className="w-full min-h-0 border-none block shrink-0"
 					title="MCP App"
 				/>
-
-				{/* Excalidraw Studio toolbar — shown below the diagram for quick actions */}
-				{isExcalidraw && !isExpanded && checkpointId && (
-					<div className="flex items-center justify-between border-t bg-card/50 px-3 py-1.5">
-						<div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-							<svg
-								width="14"
-								height="14"
-								viewBox="0 0 24 24"
-								fill="currentColor"
-								className="text-[#6965DB]"
-								role="img"
-								aria-label="Excalidraw"
-							>
-								<title>Excalidraw</title>
-								<path d="M23.9428 19.8058a.1962.1962 0 0 0-.1679-.0337c-1.26-1.8552-2.8727-3.6104-4.4186-5.3152l-.2521-.284c-.0016-.0732-.0667-.1207-.1342-.1504-.0284-.0277-.0562-.0558-.0843-.0837-.0505-.1005-.1685-.1673-.2858-.1005-.4706.2347-.9068.5855-1.3274.9195-.5536.4345-1.1085.8695-1.6296 1.354a5.0577 5.0577 0 0 0-.5879.6185c-.0842.1168-.0168.2172.0843.2672-.3701.3677-.7402.736-1.109 1.1198a.1896.1896 0 0 0-.0506.1342c0 .05.0337.1.0668.1168l.6559.5012v.0169c.9237.9194 2.5538 2.1729 4.2844 3.5268.2515.201.5205.4014.7727.6017.1173.1342.2346.2847.3357.4182.0506.0662.1685.0837.2353.0331.0337.0337.0843.0668.118.1005a.2395.2395 0 0 0 .1004.0337.1534.1534 0 0 0 .1348-.0668.2371.2371 0 0 0 .0331-.1004c.0175 0 .0169.0168.0337.0168a.1915.1915 0 0 0 .1348-.0505l3.058-3.3265c.1198-.1159.0135-.2668-.0005-.2672z" />
-							</svg>
-							<span className="font-medium text-[#6965DB]">
-								Excalidraw
-							</span>
-						</div>
-						<div className="flex items-center gap-1">
-							<button
-								type="button"
-								onClick={() => setIsExpanded(true)}
-								className="flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
-							>
-								<MaximizeIcon className="size-3" />
-								Fullscreen
-							</button>
-							<button
-								type="button"
-								onClick={openFullEditor}
-								className="flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
-							>
-								<ExternalLinkIcon className="size-3" />
-								Edit in Excalidraw
-							</button>
-						</div>
-					</div>
-				)}
 			</div>
 		</>
 	);
@@ -1332,5 +1042,5 @@ export function McpAppFrame(props: McpAppFrameProps) {
 			/>
 		);
 	}
-	return <McpAppIframeFrame {...props} />;
+	return <McpAppIframeFrame key={resourceKey(props)} {...props} />;
 }

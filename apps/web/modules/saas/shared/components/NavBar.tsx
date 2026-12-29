@@ -31,6 +31,7 @@ import { CloudArrowLeftRightIcon } from "@saas/shared/components/icons/CloudArro
 import { FolderOpenIcon as SparkFolderOpenIcon } from "@saas/shared/components/icons/FolderOpenIcon";
 import { PuzzleIcon } from "@saas/shared/components/icons/PuzzleIcon";
 import { RobotIcon } from "@saas/shared/components/icons/RobotIcon";
+import { SparklesIcon } from "@saas/shared/components/icons/SparklesIcon";
 import { Square3Stack3DIcon } from "@saas/shared/components/icons/Square3Stack3DIcon";
 import { WorkflowsIcon } from "@saas/shared/components/icons/WorkflowsIcon";
 import { SidebarEdgeHandle } from "@saas/shared/components/SidebarEdgeHandle";
@@ -76,7 +77,6 @@ import {
 	PlusIcon,
 	SettingsIcon,
 	ShieldCheckIcon,
-	SparklesIcon,
 	StarIcon,
 } from "lucide-react";
 import Link from "next/link";
@@ -665,6 +665,7 @@ export function NavBar({
 			];
 	const searchDialog = (
 		<GlobalSearchDialog
+			allowWorkspace={!isGuest}
 			navigation={[
 				...workspaceSearchLinks,
 				...accountUtilities.flatMap(({ label, href }) =>
@@ -937,8 +938,8 @@ export function NavBar({
 									{launcher?.sidebarShortcut ? (
 										<button
 											type="button"
-											aria-label={`Ask Fabric · Open Fabric Agent (${launcher.sidebarShortcut})`}
-											title="Ask Fabric"
+											aria-label={`Open Stella (${launcher.sidebarShortcut})`}
+											title="Ask Stella"
 											onClick={() =>
 												launcher.openLauncher()
 											}
@@ -1032,8 +1033,8 @@ export function NavBar({
 										showLabels ? "px-2" : "justify-center",
 									)}
 									onClick={() => launcher.openLauncher()}
-									aria-label={`Ask Fabric · Open Fabric Agent (${launcher.sidebarShortcut})`}
-									title={`Open Fabric Agent (${launcher.sidebarShortcut})`}
+									aria-label={`Open Stella (${launcher.sidebarShortcut})`}
+									title={`Open Stella (${launcher.sidebarShortcut})`}
 								>
 									<SparklesIcon
 										className="size-4 text-primary"
@@ -1041,7 +1042,7 @@ export function NavBar({
 									/>
 									{showLabels && (
 										<>
-											Ask Fabric{" "}
+											Ask Stella{" "}
 											<kbd className="ml-auto text-xs text-muted-foreground">
 												{launcher.sidebarShortcut}
 											</kbd>

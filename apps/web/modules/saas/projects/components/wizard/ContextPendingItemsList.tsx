@@ -10,10 +10,7 @@
  * Empty state: `null` — no list, no empty-card placeholder — until the
  * user adds the first item. Keeps Step 1 visually clean.
  *
- * Polling: 2s interval while any row is PENDING/EXTRACTING, capped at
- * 5min from `createdAt` per `MAX_POLL_DURATION_MS` reused from
- * `ProjectContextsList`. Cap protects against stuck rows (worker crash,
- * lost workflow) burning ~765 KB per response indefinitely.
+ * Shares the project's adaptive polling and five-minute inactivity cap.
  *
  * Row-card extraction trade-off (spec §16, planning note
  * `group-8-card-extraction.md`): the LINK row reuses the exported
@@ -63,10 +60,12 @@ import {
 	TrashIcon,
 } from "lucide-react";
 import { toast } from "sonner";
-import { getContextIcon } from "../context-icon";
 import {
 	MAX_POLL_DURATION_MS,
-	shouldStopPolling,
+	projectContextPollInterval,
+} from "../../lib/project-context-polling";
+import { getContextIcon } from "../context-icon";
+import {
 	UrlContextCard,
 	type UrlContextRowFields,
 } from "../ProjectContextsList";
@@ -180,9 +179,8 @@ function StatusPill({
 	const visibleLabel = key === "FAILED" && error ? `Failed: ${error}` : label;
 
 	const pillContent = (
-		<span
+		<output
 			className={cn("flex items-center gap-1 text-xs", colorClass)}
-			role="status"
 			aria-label={visibleLabel}
 			data-testid={`status-pill-${key.toLowerCase()}`}
 		>
@@ -196,7 +194,7 @@ function StatusPill({
 			<span className="truncate">
 				{key === "FAILED" ? "Failed" : label}
 			</span>
-		</span>
+		</output>
 	);
 
 	// FAILED → tooltip carries the full `extractionError` so the user can
@@ -362,29 +360,11 @@ function OtherContextCard({
 export function ContextPendingItemsList({ projectId, organizationId }: Props) {
 	const queryClient = useQueryClient();
 
-	// Same 2s poll + 5min cap as `ProjectContextsList`.
-	// Reuses `MAX_POLL_DURATION_MS` + `shouldStopPolling` exported from
-	// `ProjectContextsList.tsx` so the cap stays single-source-of-truth.
 	const { data } = useQuery(
 		orpc.projects.contexts.list.queryOptions({
 			input: { projectId, organizationId },
-			refetchInterval: (query) => {
-				const contexts = query.state.data?.contexts ?? [];
-				const nowMs = Date.now();
-				const hasFreshInProgress = contexts.some((ctx) => {
-					if (
-						ctx.extractionStatus !== "PENDING" &&
-						ctx.extractionStatus !== "EXTRACTING"
-					) {
-						return false;
-					}
-					const createdAtMs = ctx.createdAt
-						? new Date(ctx.createdAt).getTime()
-						: nowMs;
-					return !shouldStopPolling(createdAtMs, nowMs);
-				});
-				return hasFreshInProgress ? 2000 : false;
-			},
+			refetchInterval: (query) =>
+				projectContextPollInterval(query.state.data?.contexts),
 		}),
 	);
 

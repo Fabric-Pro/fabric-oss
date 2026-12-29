@@ -22,6 +22,9 @@
     <!-- WithBrowserLogs is still gated behind ASPIREBROWSERLOGS001. -->
     <PackageReference Include="Aspire.Hosting.Browsers" Version="17.0.0-preview.1.26567.5" />
     <PackageReference Include="DotNetEnv" Version="3.1.1" />
+    <!-- Not used directly. Aspire 17.0.0 resolves YamlDotNet 18.1.0, which
+         GHSA-r5w3-c3gf-w53h affects. Remove once Aspire requires >= 18.1.2. -->
+    <PackageReference Include="YamlDotNet" Version="18.1.2" />
   </ItemGroup>
 
 </Project>

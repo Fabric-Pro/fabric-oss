@@ -11,7 +11,7 @@
  * - Content depth validation
  */
 
-import { createScorer } from "@mastra/core/evals";
+import type { createScorer as CreateScorer } from "@mastra/core/evals";
 import {
 	findSectionGroup,
 	getRequiredGroupsForDocType,
@@ -672,7 +672,7 @@ function getExtras(documentSections: string[]) {
 // Scorer Creators (Using Enhanced Logic)
 // ============================================================================
 
-export function createCompletenessScorer() {
+function createCompletenessScorer(createScorer: typeof CreateScorer) {
 	return createScorer({
 		id: "document-completeness",
 		description: "Checks required sections with content depth validation.",
@@ -715,7 +715,7 @@ export function createCompletenessScorer() {
 		});
 }
 
-export function createSimilarityScorer() {
+function createSimilarityScorer(createScorer: typeof CreateScorer) {
 	return createScorer({
 		id: "document-similarity",
 		description:
@@ -738,7 +738,7 @@ export function createSimilarityScorer() {
 		});
 }
 
-export function createKeywordCoverageScorer() {
+function createKeywordCoverageScorer(createScorer: typeof CreateScorer) {
 	return createScorer({
 		id: "document-keyword-coverage",
 		description: "Checks coverage of key phrases with semantic matching.",
@@ -762,7 +762,7 @@ export function createKeywordCoverageScorer() {
 		});
 }
 
-export function createStructureScorer() {
+function createStructureScorer(createScorer: typeof CreateScorer) {
 	return createScorer({
 		id: "document-structure",
 		description:
@@ -797,10 +797,16 @@ export async function runNLPMetrics(input: {
 }): Promise<NLPEvalResult> {
 	const startTime = Date.now();
 
-	const completenessScorer = createCompletenessScorer();
-	const similarityScorer = createSimilarityScorer();
-	const keywordScorer = createKeywordCoverageScorer();
-	const structureScorer = createStructureScorer();
+	// Only the Temporal worker runs this activity. Keep the lazy import in
+	// Node, but don't trace the scoring runtime into web routes that import
+	// the activity registry.
+	const { createScorer } = await import(
+		/* turbopackIgnore: true */ "@mastra/core/evals"
+	);
+	const completenessScorer = createCompletenessScorer(createScorer);
+	const similarityScorer = createSimilarityScorer(createScorer);
+	const keywordScorer = createKeywordCoverageScorer(createScorer);
+	const structureScorer = createStructureScorer(createScorer);
 
 	const scorerInput = {
 		documentType: input.documentType,

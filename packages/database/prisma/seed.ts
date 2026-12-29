@@ -14,6 +14,7 @@ import { getUserByEmail } from "../prisma/queries/users";
 import { isDirectRun } from "./lib/is-direct-run";
 import { addOperatorMembershipForAdmin } from "./queries/platform-admin";
 import { advanceSeededPromptBinding } from "./queries/prompt-enforcement";
+import { ensureSystemAgentCatalog } from "./seed-system-agents";
 
 /**
  * Document type bindings for system prompts
@@ -2166,7 +2167,7 @@ Continue with F-003, F-004, etc. for 15-25 total features.
 	);
 }
 
-async function seedSystemAgents() {
+async function seedLegacyAgents() {
 	logger.info("\nSeeding System Agents...");
 
 	// Log the URLs being used for agents (helps debug environment-specific issues)
@@ -2201,7 +2202,7 @@ async function seedSystemAgents() {
 	}
 
 	if (!systemUser) {
-		logger.warn("No admin user found, skipping system agents seeding");
+		logger.warn("No admin user found, skipping legacy agent rows");
 		return;
 	}
 
@@ -2364,8 +2365,6 @@ async function seedSystemAgents() {
 
 	let created = 0;
 	let updated = 0;
-	let registeredCreated = 0;
-	let registeredUpdated = 0;
 
 	for (const agent of agents) {
 		// Upsert into Agent table (legacy/system table)
@@ -2411,51 +2410,8 @@ async function seedSystemAgents() {
 			});
 			created++;
 		}
-
-		// Also upsert into RegisteredAgent table (used by UI agents page)
-		const existingRegistered = await db.registeredAgent.findUnique({
-			where: { agentId: agent.agentId },
-		});
-
-		if (existingRegistered) {
-			await db.registeredAgent.update({
-				where: { id: existingRegistered.id },
-				data: {
-					name: agent.name,
-					displayName: agent.displayName,
-					description: agent.description,
-					framework: agent.framework,
-					deploymentUrl: agent.deploymentUrl,
-					scope: agent.scope,
-					status: agent.status,
-					config: agent.config,
-					metadata: agent.metadata,
-				},
-			});
-			registeredUpdated++;
-		} else {
-			await db.registeredAgent.create({
-				data: {
-					agentId: agent.agentId,
-					name: agent.name,
-					displayName: agent.displayName,
-					description: agent.description,
-					framework: agent.framework,
-					deploymentUrl: agent.deploymentUrl,
-					scope: agent.scope,
-					status: agent.status,
-					config: agent.config,
-					metadata: agent.metadata,
-				},
-			});
-			registeredCreated++;
-		}
 	}
-
 	logger.success(`System Agents - created: ${created}, updated: ${updated}`);
-	logger.success(
-		`Registered Agents - created: ${registeredCreated}, updated: ${registeredUpdated}`,
-	);
 }
 
 async function seedFizzyMcpServer() {
@@ -2820,7 +2776,8 @@ async function seedAll() {
 	await seedOrganization(); // Create org and link users after users are created
 	await seedMcpServers();
 	await seedSystemPrompts();
-	await seedSystemAgents();
+	await ensureSystemAgentCatalog();
+	await seedLegacyAgents();
 	await seedFabricMcpServer();
 	await seedFizzyMcpServer();
 	await seedEnterpriseMcpServers();

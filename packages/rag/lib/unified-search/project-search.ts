@@ -17,7 +17,13 @@ import { boundQueryForEmbedding } from "../embedding/query-bound";
  * - Tenant isolation follows the XOR pattern (organizationId vs userId)
  */
 
-import { db, getConnectorBackedDocumentsForWorkspaces } from "@repo/database";
+import {
+	db,
+	filterSearchWorkspaceIds,
+	getConnectorBackedDocumentsForWorkspaces,
+	getProjectAccessContext,
+	readableWorkspaceWhere,
+} from "@repo/database";
 import { logger } from "@repo/logs";
 import { generateQueryEmbedding, generateSparseVector } from "../embedding";
 import type { RetrievedContext } from "../project-contexts";
@@ -57,13 +63,39 @@ export async function projectSearch(
 		perSourceLimit = DEFAULT_PER_SOURCE_LIMIT,
 		totalLimit = DEFAULT_TOTAL_LIMIT,
 		minSimilarity = DEFAULT_MIN_SIMILARITY,
-		workspaceIds,
+		workspaceIds: requestedWorkspaces,
 		sourceWeights = {},
 		federatedSearchFn,
 		webSearchFn,
 		codeSearchFn,
 	} = options;
 
+	async function verifyProjectRead() {
+		if (
+			!userId ||
+			!organizationId ||
+			!projectId ||
+			(
+				await getProjectAccessContext(projectId, userId, undefined, {
+					excludeDeleted: true,
+				})
+			)?.organizationId !== organizationId
+		) {
+			throw new Error(
+				"Project context is unavailable to the current user.",
+			);
+		}
+	}
+	await verifyProjectRead();
+	const workspaceIds = requestedWorkspaces?.length
+		? (
+				await filterSearchWorkspaceIds({
+					workspaceIds: requestedWorkspaces,
+					userId,
+					organizationId,
+				})
+			).allowed
+		: [];
 	// Determine which sources to search
 	const requestedSources = options.sources ?? [
 		"project-context",
@@ -107,11 +139,11 @@ export async function projectSearch(
 		artifact: 0,
 		web: 0,
 	};
-	const sourceErrors: Record<string, string> = {};
+	const sourceErrors: Partial<Record<UnifiedSearchSourceType, string>> = {};
 	const sourcesSearched: UnifiedSearchSourceType[] = [];
 
 	logger.info(
-		`[UnifiedSearch] Searching project ${projectId} for: "${query.slice(0, 80)}..." across ${requestedSources.join(", ")}`,
+		`[UnifiedSearch] Searching across ${requestedSources.join(", ")}`,
 	);
 
 	// Fan out to all sources in parallel
@@ -122,6 +154,7 @@ export async function projectSearch(
 		sourcesSearched.push("project-context");
 		searchPromises.push(
 			searchProjectContexts({
+				checkChatSources: options.checkChatSources,
 				conversationId: options.conversationId,
 				projectId,
 				query,
@@ -144,6 +177,19 @@ export async function projectSearch(
 		);
 	}
 
+	// Both searches use identical query vectors. Share only within this invocation.
+	let embedding: ReturnType<typeof generateQueryEmbedding> | undefined;
+	const getEmbedding = () => {
+		embedding ??= generateQueryEmbedding(query, {
+			conversationId: options.conversationId,
+			userId,
+			organizationId,
+			featureKey: "knowledge-search",
+			tags: ["rag-query", "workspace-search"],
+		});
+		return embedding;
+	};
+
 	// 2. Workspace documents
 	if (
 		requestedSources.includes("workspace") &&
@@ -153,7 +199,7 @@ export async function projectSearch(
 		sourcesSearched.push("workspace");
 		searchPromises.push(
 			searchWorkspaceDocs({
-				conversationId: options.conversationId,
+				getEmbedding,
 				workspaceIds,
 				query,
 				userId,
@@ -182,7 +228,7 @@ export async function projectSearch(
 		sourcesSearched.push("connector");
 		searchPromises.push(
 			searchWorkspaceDocs({
-				conversationId: options.conversationId,
+				getEmbedding,
 				workspaceIds: workspaceIds ?? [],
 				query,
 				userId,
@@ -195,7 +241,7 @@ export async function projectSearch(
 			})
 				.then((results) => {
 					allResults.push(...results);
-					sourceCounts.connector = results.length;
+					sourceCounts.connector += results.length;
 				})
 				.catch((err) => {
 					sourceErrors.connector =
@@ -209,6 +255,9 @@ export async function projectSearch(
 
 	// 3b. Federated live search (real-time Slack, GitHub, etc.)
 	if (requestedSources.includes("connector") && federatedSearchFn) {
+		if (!sourcesSearched.includes("connector")) {
+			sourcesSearched.push("connector");
+		}
 		searchPromises.push(
 			federatedSearchFn(query, perSourceLimit)
 				.then((results) => {
@@ -216,10 +265,9 @@ export async function projectSearch(
 					// Add to connector count (federated supplements indexed)
 					sourceCounts.connector += results.length;
 				})
-				.catch((err) => {
-					logger.warn(
-						`[UnifiedSearch] Federated search failed: ${err instanceof Error ? err.message : err}`,
-					);
+				.catch(() => {
+					sourceErrors.connector = "Live search unavailable";
+					logger.warn("[UnifiedSearch] Live search unavailable");
 				}),
 		);
 	}
@@ -264,6 +312,7 @@ export async function projectSearch(
 
 	// Wait for all sources
 	await Promise.all(searchPromises);
+	await verifyProjectRead();
 
 	// Rank: apply source-type weights and sort
 	const rankedResults = rankResults(allResults, weights, totalLimit);
@@ -279,9 +328,7 @@ export async function projectSearch(
 		searchTimeMs,
 		sourcesSearched,
 		sourceErrors:
-			Object.keys(sourceErrors).length > 0
-				? (sourceErrors as Record<UnifiedSearchSourceType, string>)
-				: undefined,
+			Object.keys(sourceErrors).length > 0 ? sourceErrors : undefined,
 	};
 }
 
@@ -290,6 +337,7 @@ export async function projectSearch(
 // =============================================================================
 
 async function searchProjectContexts(options: {
+	checkChatSources?: ProjectSearchOptions["checkChatSources"];
 	projectId: string;
 	query: string;
 	userId: string;
@@ -299,6 +347,9 @@ async function searchProjectContexts(options: {
 	minSimilarity: number;
 }): Promise<UnifiedSearchResult[]> {
 	const contexts = await retrieveProjectContexts({
+		...(options.checkChatSources
+			? { chatSources: true, scopeHydratedContext: true }
+			: {}),
 		conversationId: options.conversationId,
 		projectId: options.projectId,
 		query: options.query,
@@ -314,7 +365,21 @@ async function searchProjectContexts(options: {
 		maxContexts: options.topK,
 	});
 
-	return contexts.map(contextToUnifiedResult);
+	if (!options.checkChatSources) {
+		return contexts.map(contextToUnifiedResult);
+	}
+	const { results, notes, denied } = await options.checkChatSources(contexts);
+	if (denied) {
+		throw new Error("Project context is unavailable to the current user.");
+	}
+	return results.map((c) => {
+		const result = contextToUnifiedResult(c);
+		return {
+			...result,
+			contentHeader:
+				(notes.get(c.id) ?? "") + (result.contentHeader ?? ""),
+		};
+	});
 }
 
 function contextToUnifiedResult(ctx: RetrievedContext): UnifiedSearchResult {
@@ -348,7 +413,7 @@ async function searchWorkspaceDocs(options: {
 	workspaceIds: string[];
 	query: string;
 	userId: string;
-	conversationId?: string;
+	getEmbedding: () => ReturnType<typeof generateQueryEmbedding>;
 	organizationId?: string;
 	topK: number;
 	minSimilarity: number;
@@ -372,14 +437,7 @@ async function searchWorkspaceDocs(options: {
 		}
 	>;
 }): Promise<UnifiedSearchResult[]> {
-	const embeddingResult = await generateQueryEmbedding(options.query, {
-		conversationId: options.conversationId,
-		userId: options.userId,
-		organizationId: options.organizationId,
-		featureKey: "knowledge-search",
-		tags: ["rag-query", "workspace-search"],
-	});
-
+	const embeddingResult = await options.getEmbedding();
 	if (!embeddingResult?.embedding?.length) {
 		return [];
 	}
@@ -403,8 +461,20 @@ async function searchWorkspaceDocs(options: {
 					!options.excludeDocumentIds?.includes(result.documentId),
 			)
 		: results;
-	const limitedResults = filteredResults.slice(0, options.topK);
-	const chunkContentByKey = await getWorkspaceChunkContentMap(limitedResults);
+	const limitedResults = filteredResults
+		.filter(
+			(hit) =>
+				options.workspaceIds.includes(hit.workspaceId) &&
+				(options.sourceType !== "connector" ||
+					options.connectorDocsById?.get(hit.documentId)
+						?.workspaceId === hit.workspaceId),
+		)
+		.slice(0, options.topK);
+	const chunkContentByKey = await getWorkspaceChunkContentMap(
+		limitedResults,
+		options.userId,
+		options.organizationId,
+	);
 	const mappedResults: Array<UnifiedSearchResult | null> = limitedResults.map(
 		(result): UnifiedSearchResult | null => {
 			const chunk = chunkContentByKey.get(
@@ -481,7 +551,13 @@ async function searchWorkspaceDocs(options: {
 }
 
 async function getWorkspaceChunkContentMap(
-	results: Array<{ documentId: string; chunkIndex: number }>,
+	results: Array<{
+		workspaceId: string;
+		documentId: string;
+		chunkIndex: number;
+	}>,
+	userId: string,
+	organizationId?: string,
 ) {
 	if (results.length === 0) {
 		return new Map<string, { content: string }>();
@@ -489,7 +565,12 @@ async function getWorkspaceChunkContentMap(
 
 	const chunks = await db.workspaceDocumentChunk.findMany({
 		where: {
-			OR: results.map(({ documentId, chunkIndex }) => ({
+			document: {
+				status: "READY",
+				workspace: readableWorkspaceWhere(userId, organizationId),
+			},
+			OR: results.map(({ documentId, chunkIndex, workspaceId }) => ({
+				document: { workspaceId },
 				documentId,
 				chunkIndex,
 			})),

@@ -1,9 +1,6 @@
 import { config } from "@repo/config";
 import { shouldEnforceOrgTwoFactor } from "@repo/config/mfa-enforcement";
-import {
-	getAllFlagsForOrganization,
-	getOrganizationRequireTwoFactor,
-} from "@repo/database";
+import { getOrganizationRequireTwoFactor } from "@repo/database";
 import {
 	getActiveOrganization,
 	getOrganizationDeletedAt,
@@ -17,6 +14,7 @@ import { getSettingsSearchDestinations } from "@saas/settings/lib/workspace-sett
 import { AppWrapper } from "@saas/shared/components/AppWrapper";
 import { FeatureFlagProvider } from "@saas/shared/components/FeatureFlagProvider";
 import { measureCatalogRequestPhase } from "@saas/shared/lib/catalog-request-timing";
+import { getOrganizationFeatureFlags } from "@saas/shared/lib/organization-feature-flags";
 import { orpc } from "@shared/lib/orpc-query-utils";
 import { getServerQueryClient } from "@shared/lib/server";
 import { dehydrate, HydrationBoundary } from "@tanstack/react-query";
@@ -186,7 +184,7 @@ export default async function OrganizationLayout({
 	// same async-parallel rule, independent read, no reason to serialize it.
 	const [featureFlags] = await Promise.all([
 		measureCatalogRequestPhase("organization_feature_flags", () =>
-			getAllFlagsForOrganization(organization.id),
+			getOrganizationFeatureFlags(organization.id),
 		),
 		measureCatalogRequestPhase("organization_prefetch", () =>
 			Promise.all(prefetchPromises),
@@ -207,6 +205,7 @@ export default async function OrganizationLayout({
 							user: session?.user,
 							companyContextEnabled: featureFlags.COMPANY_CONTEXT,
 							parlumeEnabled: featureFlags.PARLUME_MEETINGS,
+							chatgptPlanEnabled: featureFlags.CHATGPT_PLAN,
 						},
 			);
 

@@ -10,12 +10,18 @@ const UNAVAILABLE_MESSAGE =
 	"Email verification is temporarily unavailable. Please try again.";
 
 function revokedError(): APIError {
-	return new APIError("BAD_REQUEST", { message: REVOKED_MESSAGE });
+	// ConfirmEmailForm shows its text by code: this link can never work, while
+	// the unavailable one below is worth another try.
+	return new APIError("BAD_REQUEST", {
+		message: REVOKED_MESSAGE,
+		code: "VERIFICATION_LINK_REVOKED",
+	});
 }
 
 function unavailableError(): APIError {
 	return new APIError("SERVICE_UNAVAILABLE", {
 		message: UNAVAILABLE_MESSAGE,
+		code: "VERIFICATION_UNAVAILABLE",
 	});
 }
 

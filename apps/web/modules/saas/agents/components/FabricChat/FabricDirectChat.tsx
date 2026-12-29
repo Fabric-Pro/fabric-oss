@@ -1,7 +1,12 @@
 "use client";
+import { sourceTitles } from "@repo/ai/lib/stella-evidence";
+import { stellaConversationTitle } from "@saas/prompts/lib/prompt-starters";
 
 import { LiveAnnouncerRegion } from "@saas/shared/components/LiveAnnouncer";
 import { sharedDocumentChat } from "./orchestrator/shared-document-chat";
+import { chatStarters } from "./shared/ChatWelcome";
+import { StellaPrompt, StellaReplyLabel } from "./shared/StellaPrompt";
+import { useStellaDraft } from "./shared/use-stella-draft";
 
 /**
  * FabricDirectChat - Direct chat component with streaming MCP tool execution
@@ -41,10 +46,10 @@ import { deriveDiagramTitle } from "@saas/projects/components/excalidraw-auto-in
 import { useActiveTipTapEditor } from "@saas/projects/components/excalidraw-auto-insert/useActiveTipTapEditor";
 import { useChatScopedProjectFromLauncher } from "@saas/projects/components/excalidraw-auto-insert/useChatScopedProject";
 import { prepareImageForAi } from "@saas/projects/lib/image-upload-utils";
+import { buildStoryDetailsRoute } from "@saas/projects/lib/stories/routes";
 import { CopilotSidebarAttachments } from "@saas/shared/components/copilot/CopilotSidebarAttachments";
 import type { AttachedFile as CopilotAttachedFile } from "@saas/shared/components/copilot/use-copilot-document-upload";
 import { RobotIcon } from "@saas/shared/components/icons/RobotIcon";
-import { SparklesIcon as GenieSparklesIcon } from "@saas/shared/components/icons/SparklesIcon";
 import { orpcClient } from "@shared/lib/orpc-client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge } from "@ui/components/badge";
@@ -73,21 +78,14 @@ import {
 	File as FileIcon,
 	FilePenLineIcon,
 	GitBranch,
-	GitPullRequest,
-	ListChecksIcon,
-	ListFilter,
 	Loader2,
-	NotebookPen,
 	Paperclip,
-	ScrollText,
-	SlidersHorizontal,
 	Sparkles,
-	SquareTerminal,
-	Workflow,
 	Wrench,
 	XCircle,
 	XIcon,
 } from "lucide-react";
+import Link from "next/link";
 import { useTranslations } from "next-intl";
 import {
 	Fragment,
@@ -121,14 +119,12 @@ import {
 	ConversationContent,
 	ConversationScrollButton,
 } from "../../../../../components/ai-elements/conversation";
-import { DeferredResponse as Response } from "../../../../../components/ai-elements/deferred-response";
 import { McpAppFrame } from "../../../../../components/ai-elements/McpAppFrame";
 import { extractCheckpointId } from "../../../../../components/ai-elements/mcp-scene-utils";
 import {
 	Message,
 	MessageContent,
 } from "../../../../../components/ai-elements/message";
-import { Sources } from "../../../../../components/ai-elements/sources";
 import { useChatConfirmation } from "../../hooks/useChatConfirmation";
 import { useDirectChatStream } from "../../hooks/useDirectChatStream";
 import type { DirectStreamMessage } from "../../hooks/useDirectStream";
@@ -170,11 +166,9 @@ import {
 	ChatWelcome,
 	getLatestSuccessfulFrameFromGroups,
 	InteractiveContentPanel,
-	type QuickSuggestion,
 	type SelectedAgent,
 	type ToolCallItem,
 	ToolCallList,
-	useTypewriterPlaceholder,
 } from "./shared";
 import { AnsweredByModel } from "./shared/AnsweredByModel";
 import { ApiBillingNotice } from "./shared/ApiBillingNotice";
@@ -188,9 +182,12 @@ import {
 import { shouldShowAssistantActionCards } from "./shared/assistant-action-cards";
 import { ChatComposerHeader } from "./shared/ChatComposerHeader";
 import { ChatRestoreLoading } from "./shared/ChatRestoreLoading";
+import { type DrawerStart, DrawerSuggestions } from "./shared/DrawerWelcome";
 import { MemoizedRow } from "./shared/MemoizedRow";
 import { SkillAutocomplete } from "./shared/SkillAutocomplete";
 import { SkillSuggestionChips } from "./shared/SkillSuggestionChips";
+import { StellaResponse as Response } from "./shared/StellaResponse";
+import { StellaSources } from "./shared/StellaSources";
 import { TruncationNotice } from "./shared/TruncationNotice";
 import { toToolCallItems } from "./shared/tool-call-items";
 import { useProviderPickStatus } from "./shared/use-provider-pick-status";
@@ -212,11 +209,6 @@ interface PendingProjectUpdateDraft {
 	messageId: string;
 	title: string;
 	content: string;
-}
-
-interface PendingImplementationSession {
-	messageId: string;
-	summary: string;
 }
 
 interface PendingSkillDraft {
@@ -320,60 +312,6 @@ export interface DirectChatTokenUsage {
 	modelLabel?: string;
 }
 
-/**
- * Advisor starters. Same shape as the Cosmos advisor's list: a label, a
- * one-line description, an icon in its own colour, and the prompt the row
- * puts in the composer. Clicking fills the composer; the user sends.
- */
-const ADVISOR_STARTERS: QuickSuggestion[] = [
-	{
-		label: "Fabric introduction",
-		description: "Learn what you can do with Fabric.",
-		icon: <Sparkles />,
-		color: "#3c83f6",
-		value: "What can I do with Fabric?",
-	},
-	{
-		label: "Software factory",
-		description:
-			"Get merge-ready PRs that have been automatically reviewed, fixed, and analyzed.",
-		icon: <Workflow />,
-		color: "#208858",
-		value: "Set up a software factory: review every open PR, fix what the review finds, and hand me merge-ready PRs with an analysis of each.",
-	},
-	{
-		label: "Feedback triage",
-		description:
-			"Classify Slack feedback and file or update issues without duplicates.",
-		icon: <ListFilter />,
-		color: "#cf8b17",
-		value: "Triage the feedback in our Slack channels: classify each message, file a new issue or update the existing one, and never create a duplicate.",
-	},
-	{
-		label: "PR Digest",
-		description: "Overview of open PRs, review requests, and blocked PRs.",
-		icon: <GitPullRequest />,
-		color: "#7c3bed",
-		value: "Give me a digest of our open PRs: what is waiting on review, who is requested, and which PRs are blocked and why.",
-	},
-	{
-		label: "Improve Fabric",
-		description:
-			"Review the last 7 days of sessions and suggest configuration changes.",
-		icon: <SlidersHorizontal />,
-		color: "#dc2828",
-		value: "Review my Advisor sessions from the last 7 days and suggest configuration changes: agents, connections, skills and workflows we should add or adjust.",
-	},
-];
-
-/** Example prompts the idle composer types out, one after another. */
-const ADVISOR_PLACEHOLDERS = [
-	"Set up a daily digest of open PRs for my team",
-	"Deploy the right agent for code review on every PR",
-	"Triage Slack feedback into features without duplicates",
-	"Wire GitHub and Linear into a software factory",
-];
-
 interface FabricDirectChatProps {
 	organizationId?: string;
 	/** Undefined uses the drawer context; null explicitly clears a full-page origin. */
@@ -429,25 +367,9 @@ interface FabricDirectChatProps {
 	} | null;
 	/** GitHub repository URL for resolving file:line references */
 	repositoryUrl?: string | null;
-	/**
-	 * Whether to offer the agent and model picker in the composer header.
-	 *
-	 * The simple interface mode hides it (#2040). Defaults to `true` so
-	 * surfaces with no interface-mode concept of their own — the floating
-	 * launcher, the document assistant — keep the picker until they grow one.
-	 */
+	/** Embedded surfaces may restrict the available composer controls. */
 	showAgentPicker?: boolean;
-	/**
-	 * What the picker lists — see `InterfaceModeChrome.agentPickerCatalog`.
-	 * Defaults to the full catalog.
-	 */
 	agentPickerCatalog?: "all" | "models";
-	/**
-	 * Whether to offer the chat-tools (MCP) picker in the composer.
-	 *
-	 * Simple mode hides it (#2040), same as the agent picker. Defaults to
-	 * `true` so surfaces with no interface-mode concept keep it.
-	 */
 	showToolPicker?: boolean;
 	/** System prompt / instructions for agent template instances */
 	systemPrompt?: string;
@@ -470,6 +392,7 @@ interface FabricDirectChatProps {
 	onAttachmentsChange?: (attachments: CopilotAttachedFile[]) => void;
 	/** Use a compact welcome layout for constrained surfaces like side sheets */
 	compactMode?: boolean;
+	drawerStart?: DrawerStart;
 	/**
 	 * The most recent conversation, shown under the composer on the landing
 	 * with a Resume link. The page passes it only while no conversation is
@@ -612,6 +535,7 @@ export const FabricDirectChat = forwardRef<
 		onDraftChange,
 		onAttachmentsChange,
 		compactMode = false,
+		drawerStart,
 		recentConversation = null,
 		onResumeConversation,
 		surface,
@@ -682,14 +606,13 @@ export const FabricDirectChat = forwardRef<
 	const [pendingSend, setPendingSend] = useState<string | null>(null);
 	const preparingSendRef = useRef(false);
 	const queryClient = useQueryClient();
-	const [input, setInput] = useState(initialInput ?? "");
+	const { input, setInput, notes, editNotes, starter } =
+		useStellaDraft(initialInput);
 	const [conversationId, setConversationId] = useState<string | null>(null);
 	const [pendingTaskDraft, setPendingTaskDraft] =
 		useState<PendingTaskDraft | null>(null);
 	const [pendingProjectUpdateDraft, setPendingProjectUpdateDraft] =
 		useState<PendingProjectUpdateDraft | null>(null);
-	const [pendingImplementationSession, setPendingImplementationSession] =
-		useState<PendingImplementationSession | null>(null);
 	const [pendingSkillDraft, setPendingSkillDraft] =
 		useState<PendingSkillDraft | null>(null);
 	const [savedSkillAutomationPrompt, setSavedSkillAutomationPrompt] =
@@ -697,10 +620,7 @@ export const FabricDirectChat = forwardRef<
 	const [isCreatingTasks, setIsCreatingTasks] = useState(false);
 	const [isSavingProjectUpdateDraft, setIsSavingProjectUpdateDraft] =
 		useState(false);
-	const [
-		isStartingImplementationSession,
-		setIsStartingImplementationSession,
-	] = useState(false);
+
 	const [isSavingSkillDraft, setIsSavingSkillDraft] = useState(false);
 	const [isSavingAutomationTag, setIsSavingAutomationTag] = useState(false);
 	// Track loaded messages from history (separate from streaming)
@@ -812,9 +732,9 @@ export const FabricDirectChat = forwardRef<
 			} else {
 				skillSlash.close();
 			}
-			setInput(value);
+			editNotes(value);
 		},
-		[setInput, skillSlash],
+		[editNotes, skillSlash],
 	);
 
 	// Handle skill selection — fetch full content and prepend to input
@@ -1240,6 +1160,7 @@ export const FabricDirectChat = forwardRef<
 		isInFlight: isLoading,
 		onStop: handleStopFromEsc,
 		onClose: onEscClose,
+		enabled: !compactMode || Boolean(onEscClose),
 	});
 
 	// Set mounted state after hydration
@@ -1249,11 +1170,11 @@ export const FabricDirectChat = forwardRef<
 
 	// Tool suggestions - only show when not loading and input has content
 	const { suggestions: toolSuggestions, isLoading: suggestionsLoading } =
-		useToolSuggestions(input, {
+		useToolSuggestions(notes, {
 			organizationId,
 			enabledMcpConfigIds:
 				selectedConversationMcpIds ?? enabledMcpConfigIds,
-			enabled: !isLoading && input.trim().length >= 5,
+			enabled: !isLoading && !starter && notes.trim().length >= 5,
 			debounceMs: 400,
 			minLength: 5,
 		});
@@ -1682,9 +1603,7 @@ export const FabricDirectChat = forwardRef<
 							// seed-system-agents.ts — not the "fabric-ai" URL-slug
 							// form, which drifted from the catalog.
 							agentId: FABRIC_AGENT_ID,
-							title:
-								userMsg.content.slice(0, 50) +
-								(userMsg.content.length > 50 ? "..." : ""),
+							title: stellaConversationTitle(userMsg.content),
 							messages: [
 								{
 									id: userMsg.id,
@@ -1851,7 +1770,8 @@ export const FabricDirectChat = forwardRef<
 					cancelledAt: assistantMsg.cancelledAt,
 					// Usage and model of the turn, so the context meter can be
 					// restored when the conversation is reopened.
-					...(assistantMsg.usage ||
+					...(assistantMsg.sources?.length ||
+					assistantMsg.usage ||
 					assistantMsg.model ||
 					assistantMsg.errorMessage ||
 					assistantMsg.toolsFailed ||
@@ -1859,6 +1779,13 @@ export const FabricDirectChat = forwardRef<
 					assistantMsg.apiBilling
 						? {
 								metadata: {
+									...(assistantMsg.sources?.length
+										? {
+												sourceTitles: sourceTitles(
+													assistantMsg.sources,
+												),
+											}
+										: {}),
 									...(assistantMsg.usage
 										? { usage: assistantMsg.usage }
 										: {}),
@@ -2111,13 +2038,13 @@ export const FabricDirectChat = forwardRef<
 		}
 
 		const timestamp = new Date().toISOString().slice(0, 10);
-		const lines = [`# Fabric Agent Conversation — ${timestamp}`, ""];
+		const lines = [`# Stella Conversation — ${timestamp}`, ""];
 
 		for (const msg of messages) {
 			if (!msg.content) {
 				continue;
 			}
-			const role = msg.role === "user" ? "You" : "Fabric Agent";
+			const role = msg.role === "user" ? "You" : "Stella";
 			lines.push(`## ${role}`);
 			lines.push("");
 			lines.push(msg.content);
@@ -2618,7 +2545,7 @@ export const FabricDirectChat = forwardRef<
 	const sendMessage = async (prompt?: unknown) => {
 		const text = typeof prompt === "string" ? prompt : input;
 		if (!text.trim() || isLoading || preparingSendRef.current) {
-			return;
+			return false;
 		}
 		preparingSendRef.current = true;
 		setPendingSend(text.trim());
@@ -2645,6 +2572,7 @@ export const FabricDirectChat = forwardRef<
 				setPendingSend(null);
 			}
 		}
+		return handedOff;
 	};
 
 	const autoSentRef = useRef(false);
@@ -2692,7 +2620,7 @@ export const FabricDirectChat = forwardRef<
 			setResolvedCodeReferences([]);
 			setResolvedCodeReferencePreviews([]);
 			toast.info(
-				`Found ${unresolvedRefs.length} code reference${unresolvedRefs.length > 1 ? "s" : ""}, but Fabric Agent could not load them from the connected repository.`,
+				`Found ${unresolvedRefs.length} code reference${unresolvedRefs.length > 1 ? "s" : ""}, but Stella could not load them from the connected repository.`,
 			);
 		} else if (!hasCodeReferences(messageContent)) {
 			setResolvedCodeReferences([]);
@@ -2799,44 +2727,30 @@ export const FabricDirectChat = forwardRef<
 		});
 	};
 
-	// Starters for the welcome screen. The Advisor gets the five Cosmos-style
-	// rows (icon in its own colour, label, one-line description); an agent
-	// instance keeps the three generic chips, since its purpose is its own.
-	const quickSuggestions: QuickSuggestion[] = instanceId
-		? [
-				{
-					label: "Plan",
-					icon: <NotebookPen className="h-4 w-4" />,
-					value: "Help me plan a new feature",
-				},
-				{
-					label: "Code",
-					icon: <SquareTerminal className="h-4 w-4" />,
-					value: "Write code to implement this",
-				},
-				{
-					label: "Document",
-					icon: <ScrollText className="h-4 w-4" />,
-					value: "Generate documentation",
-				},
-			]
-		: ADVISOR_STARTERS;
+	const quickSuggestions = chatStarters;
 
 	// The landing is the empty, full-size chat: heading, composer, starters.
-	const isWelcome =
-		pendingSend === null && messages.length === 0 && !compactMode;
-	const [composerFocused, setComposerFocused] = useState(false);
-	const typedPlaceholder = useTypewriterPlaceholder(
-		ADVISOR_PLACEHOLDERS,
-		isWelcome && !composerFocused && input.length === 0,
+	const isEmptyThread = pendingSend === null && messages.length === 0;
+	const isWelcome = isEmptyThread && !compactMode;
+	// The picker itself displays a single model. Keep a separate badge for
+	// an agent, an inactive choice or a multi-agent comparison.
+	const showPickBadge = Boolean(
+		selectedAgent && (!selectedAgent.modelOverride || inactiveProviderNote),
 	);
-
+	const hasHeaderSelection = Boolean(
+		activeInstanceId || (showAgentPicker && (!isWelcome || showPickBadge)),
+	);
+	const modelPicker =
+		hasMounted && showAgentPicker ? (
+			<AgentModelPicker
+				selectedAgents={selectedAgent ? [selectedAgent] : []}
+				onToggleAgent={handleToggleAgent}
+				organizationId={organizationId}
+				catalog={agentPickerCatalog}
+			/>
+		) : null;
+	const isDrawerStart = isEmptyThread && compactMode;
 	const handleSuggestionClick = (value: string) => {
-		setInput(value);
-		inputRef.current?.focus();
-	};
-
-	const handleActionPrompt = (value: string) => {
 		setInput(value);
 		inputRef.current?.focus();
 	};
@@ -2891,7 +2805,7 @@ export const FabricDirectChat = forwardRef<
 		if (tasks.length === 0) {
 			toast.info("No clear task list found", {
 				description:
-					"Ask Fabric to create an implementation checklist first, then preview tasks again.",
+					"Ask Stella to create an implementation checklist first, then preview tasks again.",
 			});
 			return;
 		}
@@ -2975,7 +2889,7 @@ export const FabricDirectChat = forwardRef<
 				type: "SUMMARY",
 				title: pendingProjectUpdateDraft.title,
 				description:
-					"Draft project update created from a Fabric Agent response.",
+					"Draft project update created from a response by Stella.",
 				content: pendingProjectUpdateDraft.content,
 				mimeType: "text/markdown",
 				metadata: {
@@ -2999,15 +2913,6 @@ export const FabricDirectChat = forwardRef<
 		}
 	};
 
-	const handlePreviewImplementationSession = (
-		message: DirectStreamMessage,
-	) => {
-		setPendingImplementationSession({
-			messageId: message.id,
-			summary: message.content.trim().slice(0, 1200),
-		});
-	};
-
 	const handlePreviewSkillDraft = (message: DirectStreamMessage) => {
 		const name = buildSkillNameFromMessage(message);
 		const tags = ["fabric-agent"];
@@ -3018,12 +2923,12 @@ export const FabricDirectChat = forwardRef<
 			messageId: message.id,
 			name,
 			slug: slugifySkillName(name),
-			description: `Reusable workflow saved from Fabric Agent: ${message.content
+			description: `Reusable workflow saved from Stella: ${message.content
 				.replace(/\s+/g, " ")
 				.trim()
 				.slice(0, 160)}`,
 			content: [
-				"# Saved Fabric Agent Skill",
+				"# Saved Stella Skill",
 				"",
 				"Use this workflow when the user asks for a similar outcome. Keep outputs advisory, cite sources where available, and ask for approval before making changes.",
 				"",
@@ -3112,134 +3017,53 @@ export const FabricDirectChat = forwardRef<
 		}
 	};
 
-	const handleStartImplementationSession = async () => {
-		if (
-			!pendingImplementationSession ||
-			!attachedProjectId ||
-			!attachedStoryId
-		) {
-			return;
-		}
-
-		setIsStartingImplementationSession(true);
-		try {
-			const result = await orpcClient.codingRuns.start({
-				projectId: attachedProjectId,
-				storyId: attachedStoryId,
-				taskId: attachedTaskId ?? undefined,
-				organizationId: organizationId ?? null,
-				executionChannel: "BACKGROUND_AGENTS",
-				provider: "BACKGROUND_AGENTS",
-			});
-			toast.success("Implementation session started", {
-				description: `Coding run ${result.codingRunId} is queued.`,
-			});
-			setPendingImplementationSession(null);
-		} catch (error) {
-			toast.error("Failed to start implementation session", {
-				description:
-					error instanceof Error ? error.message : "Unknown error",
-			});
-		} finally {
-			setIsStartingImplementationSession(false);
-		}
-	};
-
-	const buildAssistantActionCards = (message: DirectStreamMessage) => {
-		if (!shouldShowAssistantActionCards(message, attachedProjectId)) {
-			return [];
-		}
-
-		return [
-			...(attachedStoryId
-				? [
-						{
-							label: "Preview tasks",
-							description:
-								"Review extracted tasks, then approve creation.",
-							icon: <ListChecksIcon className="size-3.5" />,
-							onClick: () => rowActions.previewTasks(message),
-						},
-					]
-				: []),
-			{
-				label: "Preview update draft",
-				description:
-					"Review this answer as a project update draft before saving.",
-				icon: <FilePenLineIcon className="size-3.5" />,
-				onClick: () => rowActions.previewProjectUpdate(message),
-			},
-			{
-				label: "Draft project update",
-				description: "Ask Fabric to rewrite this as an update first.",
-				icon: <ScrollText className="size-3.5" />,
-				onClick: () =>
-					rowActions.actionPrompt(
-						"Using your previous response and the active project context, draft a concise project update. Keep it editable, cite source records, and do not publish it.",
-					),
-			},
-			{
-				label: "Create checklist",
-				description:
-					"Convert the recommendation into reviewable tasks/checks.",
-				icon: <CheckCircle2 className="size-3.5" />,
-				onClick: () =>
-					rowActions.actionPrompt(
-						"Using your previous response and the active project context, turn this into a concise implementation checklist with validation steps. Do not create or update tasks unless I explicitly approve it. Put each proposed task on its own bullet line.",
-					),
-			},
-			...(attachedStoryId
-				? [
-						{
-							label: "Preview implementation handoff",
-							description:
-								"Review before starting a background implementation session.",
-							icon: <SquareTerminal className="size-3.5" />,
-							onClick: () =>
-								rowActions.previewImplementationSession(
-									message,
-								),
-						},
-					]
-				: []),
-			{
-				label: "Save workflow as Skill",
-				description: "Preview reusable Skill metadata before saving.",
-				icon: <BookmarkIcon className="size-3.5" />,
-				onClick: () => rowActions.previewSkillDraft(message),
-			},
-			{
-				label: "Plan implementation",
-				description:
-					"Prepare a safe implementation plan before any handoff.",
-				icon: <GitBranch className="size-3.5" />,
-				onClick: () =>
-					rowActions.actionPrompt(
-						"Using your previous response and the active project context, propose an implementation plan. Recommend whether planning, local agents, workspace agents, or background agents fit best, and ask for approval before starting anything.",
-					),
-			},
-		];
-	};
-
 	// Message rows render only when their own message or the shared state
 	// below changes, so a streamed token re-renders the streaming row alone
 	// (Fizzy #2430). Every handler a row calls goes through `rowActions`,
 	// whose identities are stable, so a skipped row never holds a stale one.
 	const rowActions = useStableHandlers({
+		// A widget must never consume a draft or piggyback on pending uploads.
+		sendAppMessage: async (text: string) => {
+			if (
+				input.trim() ||
+				attachedFiles.length ||
+				isLoading ||
+				preparingSendRef.current
+			) {
+				toast.info(
+					"Finish your current message before sending from an app.",
+				);
+				return false;
+			}
+			return sendMessage(text);
+		},
 		confirmExecution: approveConfirmation,
 		declineExecution: declineConfirmation,
 		confirmWorkflowExecution: handleConfirmExecution,
 		declineWorkflowExecution: handleDeclineExecution,
 		createApprovedTasks: handleCreateApprovedTasks,
 		saveProjectUpdateDraft: handleSaveProjectUpdateDraft,
-		startImplementationSession: handleStartImplementationSession,
+
 		saveApprovedSkill: handleSaveApprovedSkill,
 		saveAutomationTag: handleSaveAutomationTag,
 		previewSkillDraft: handlePreviewSkillDraft,
 		previewTasks: handlePreviewTasks,
 		previewProjectUpdate: handlePreviewProjectUpdate,
-		previewImplementationSession: handlePreviewImplementationSession,
-		actionPrompt: handleActionPrompt,
+
+		actionPrompt: (text: string) => {
+			if (
+				input.trim() ||
+				attachedFiles.length ||
+				isLoading ||
+				preparingSendRef.current
+			) {
+				toast.info(
+					"Finish your current message before starting a draft.",
+				);
+				return;
+			}
+			handleSuggestionClick(text);
+		},
 		openFrame,
 		sendMessage,
 	});
@@ -3250,12 +3074,12 @@ export const FabricDirectChat = forwardRef<
 		workflowConfirmation,
 		pendingTaskDraft,
 		pendingProjectUpdateDraft,
-		pendingImplementationSession,
+
 		pendingSkillDraft,
 		savedSkillAutomationPrompt,
 		isCreatingTasks,
 		isSavingProjectUpdateDraft,
-		isStartingImplementationSession,
+
 		isSavingSkillDraft,
 		isSavingAutomationTag,
 		workflowConfirmationDisabled,
@@ -3394,7 +3218,15 @@ export const FabricDirectChat = forwardRef<
 				<div onKeyDown={handleInputAreaKeyDown}>
 					<ChatInput
 						ref={inputRef}
-						value={input}
+						value={notes}
+						starter={starter}
+						pinHeader={Boolean(
+							hasActiveContext(composerContext) ||
+								showPickBadge ||
+								activeInstanceId ||
+								attachedCodeContext?.filePath ||
+								resolvedCodeReferences.length,
+						)}
 						onChange={handleInputChange}
 						onSend={sendMessage}
 						onStop={isLoading ? handleStopFromButton : undefined}
@@ -3406,17 +3238,13 @@ export const FabricDirectChat = forwardRef<
 						organizationId={organizationId}
 						enableTemplateMentions={true}
 						variant={isWelcome ? "hero" : "default"}
-						onFocusChange={setComposerFocused}
+						modelPickerSlot={isWelcome ? modelPicker : undefined}
 						placeholder={
 							attachedFiles.length > 0
 								? "Ask about your documents..."
-								: isWelcome
-									? composerFocused
-										? "Ask Advisor..."
-										: typedPlaceholder
-									: repositoryUrl
-										? "Ask Fabric anything... Type / for skills or mention file.ts:42"
-										: "Ask Fabric anything... Type / for skills"
+								: isDrawerStart && drawerStart?.placeholder
+									? drawerStart.placeholder
+									: "Message Stella…"
 						}
 						onAttachClick={() => fileInputRef.current?.click()}
 						attachTooltip="Attach documents or images"
@@ -3436,45 +3264,24 @@ export const FabricDirectChat = forwardRef<
 								/>
 							)
 						}
+						hasHeaderContent={Boolean(
+							hasHeaderSelection ||
+								showComposerActions ||
+								resolvedCodeReferencePreviews.length,
+						)}
 						headerSlot={
 							<div className="flex w-full min-w-0 flex-col gap-2">
 								<ChatComposerHeader
-									showSelection={
-										showAgentPicker ||
-										Boolean(activeInstanceId)
-									}
+									compact={compactMode}
+									showSelection={hasHeaderSelection}
 									showActions={showComposerActions}
 									selection={
 										hasMounted && (
 											<>
-												{showAgentPicker ? (
-													<AgentModelPicker
-														selectedAgents={
-															selectedAgent
-																? [
-																		selectedAgent,
-																	]
-																: []
-														}
-														onToggleAgent={
-															handleToggleAgent
-														}
-														organizationId={
-															organizationId
-														}
-														catalog={
-															agentPickerCatalog
-														}
-													/>
-												) : null}
-												{/* The picker's own trigger is a
-										    static label, so without this
-										    the only way to see what is
-										    picked is to reopen the
-										    popover. */}
+												{!isWelcome && modelPicker}
 												{activeInstanceId ||
 												(showAgentPicker &&
-													selectedAgent) ? (
+													showPickBadge) ? (
 													<Badge
 														variant="secondary"
 														className="gap-1 rounded-full"
@@ -3527,7 +3334,11 @@ export const FabricDirectChat = forwardRef<
 									{hasMounted && (
 										<>
 											<ActiveContextIndicator
-												className="flex-nowrap"
+												className={
+													compactMode
+														? undefined
+														: "flex-nowrap"
+												}
 												{...composerContext}
 												onProjectRemove={
 													onProjectRemove ||
@@ -3596,9 +3407,8 @@ export const FabricDirectChat = forwardRef<
 													Code context preview
 												</p>
 												<p className="text-xs text-muted-foreground">
-													Fabric Agent will use this
-													code context in the next
-													reply.
+													Stella will use this code
+													context in the next reply.
 												</p>
 											</div>
 											<Badge
@@ -3810,7 +3620,13 @@ export const FabricDirectChat = forwardRef<
 	}
 	return (
 		<div className="flex h-full overflow-hidden">
-			<div className="flex min-w-0 flex-1 flex-col">
+			<div
+				className={cn(
+					"flex min-w-0 flex-1 flex-col",
+					isDrawerStart &&
+						"overflow-y-auto pt-[clamp(1rem,15dvh,8rem)] pb-4 [&>*]:shrink-0",
+				)}
+			>
 				<LiveAnnouncerRegion
 					data-testid="send-preparation-status"
 					announcement={
@@ -3819,71 +3635,17 @@ export const FabricDirectChat = forwardRef<
 				/>
 
 				{/* Messages Area */}
-				{messages.length === 0 && pendingSend === null ? (
+				{isEmptyThread ? (
 					compactMode ? (
-						/* The launcher's empty state: Databricks Genie style
-						   centered hero + structured starter rows, sized for a drawer. */
-						<div className="flex h-full flex-col overflow-y-auto px-4 py-6 sm:px-6">
-							<div className="mx-auto my-auto flex w-full max-w-2xl flex-col gap-6">
-								<div className="flex flex-col items-center gap-2 text-center">
-									<GenieSparklesIcon
-										className="size-9"
-										aria-hidden="true"
-									/>
-									<h2 className="mt-1 text-[20px] font-semibold leading-7 tracking-[-0.015em] text-foreground">
-										{instanceId
-											? "What should this agent do?"
-											: "What can I help you with?"}
-									</h2>
-									<p className="text-[13px] text-muted-foreground">
-										{instanceId
-											? "This chat uses the agent's own instructions and attached tools"
-											: "Ask questions, analyze workspace data, or run multi-step tasks"}
-									</p>
-								</div>
-								<div className="flex flex-col gap-2">
-									<div className="px-1 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
-										Suggested prompts
-									</div>
-									<ul className="flex flex-col divide-y divide-border overflow-hidden rounded-lg border border-border bg-card shadow-2xs">
-										{quickSuggestions.map((suggestion) => (
-											<li key={suggestion.label}>
-												<button
-													type="button"
-													onClick={() =>
-														handleSuggestionClick(
-															suggestion.value,
-														)
-													}
-													className="flex w-full items-start gap-3 px-3.5 py-3 text-left text-[13px] leading-5 text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
-												>
-													<span
-														className="mt-0.5 flex size-4 shrink-0 items-center justify-center [&_svg]:size-4"
-														style={{
-															color:
-																suggestion.color ??
-																"var(--fab-accent)",
-														}}
-													>
-														{suggestion.icon}
-													</span>
-													<span className="min-w-0">
-														<span className="font-medium text-foreground">
-															{suggestion.label}
-														</span>{" "}
-														&mdash;{" "}
-														{suggestion.description ??
-															suggestion.value}
-													</span>
-												</button>
-											</li>
-										))}
-									</ul>
-								</div>
-							</div>
-						</div>
+						<h2 className="mx-auto w-full max-w-3xl px-4 text-portal-section font-medium text-foreground">
+							{drawerStart?.title ??
+								(instanceId
+									? "What should this agent do?"
+									: "What can I help you with?")}
+						</h2>
 					) : (
 						<ChatWelcome
+							drafting={Boolean(input.trim())}
 							title={
 								instanceId
 									? "What should this agent do?"
@@ -3892,7 +3654,7 @@ export const FabricDirectChat = forwardRef<
 							subtitle={
 								instanceId
 									? "This chat uses the agent's own instructions and attached tools."
-									: undefined
+									: ""
 							}
 							suggestions={quickSuggestions}
 							categories={[]} // No categories for direct mode - keep it simple
@@ -3929,8 +3691,6 @@ export const FabricDirectChat = forwardRef<
 										...messageRowDeps,
 									]}
 									render={() => {
-										const actionCards =
-											buildAssistantActionCards(message);
 										// Caption rendered OUTSIDE the bubble for parity
 										// with the AI Feature Assistant (PR #727):
 										// paperclip + 11px filename, right-aligned,
@@ -3966,12 +3726,7 @@ export const FabricDirectChat = forwardRef<
 																trajectorySteps.length >
 																	0
 															) && (
-																<div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-																	<Sparkles className="size-3.5 shrink-0 text-primary" />
-																	<span>
-																		Genie
-																	</span>
-																</div>
+																<StellaReplyLabel />
 															)}
 														{showTrajectorySteps &&
 															trajectorySteps.length >
@@ -4208,6 +3963,9 @@ export const FabricDirectChat = forwardRef<
 																		}
 																	>
 																		<McpAppFrame
+																			onSendMessage={
+																				rowActions.sendAppMessage
+																			}
 																			resourceUri={
 																				tc.mcpAppResourceUri
 																			}
@@ -4304,15 +4062,24 @@ export const FabricDirectChat = forwardRef<
 												    dropped, instead of a bordered box inside a tinted
 												    bubble. */}
 														{message.content ? (
-															<Response
-																streaming={
-																	message.isStreaming
-																}
-															>
-																{
-																	message.content
-																}
-															</Response>
+															message.role ===
+															"user" ? (
+																<StellaPrompt>
+																	{
+																		message.content
+																	}
+																</StellaPrompt>
+															) : (
+																<Response
+																	streaming={
+																		message.isStreaming
+																	}
+																>
+																	{
+																		message.content
+																	}
+																</Response>
+															)
 														) : (
 															/* Show "AI is thinking..." for streaming assistant with no content yet */
 															message.role ===
@@ -4378,6 +4145,12 @@ export const FabricDirectChat = forwardRef<
 														{message.role ===
 															"assistant" && (
 															<AnsweredByModel
+																assistantName={
+																	activeInstanceId ||
+																	selectedAgent?.instanceId
+																		? undefined
+																		: "Stella"
+																}
 																model={
 																	message.model
 																}
@@ -4451,103 +4224,135 @@ export const FabricDirectChat = forwardRef<
 																<StoppedIndicator />
 															)}
 
-														{/* RAG Sources - show document citations when available */}
-														{message.sources &&
-															message.sources
-																.length > 0 && (
-																<div className="mt-3 pt-3 border-t border-muted">
-																	<Sources
-																		sources={
-																			message.sources
-																		}
-																		defaultOpen={
-																			false
-																		}
-																	/>
-																</div>
-															)}
-
-														{actionCards.length >
-															0 && (
-															<div className="mt-3 rounded-lg border border-border/70 bg-muted/25 p-3">
-																<div className="mb-2 flex items-center justify-between gap-2">
-																	<div>
-																		<p className="text-xs font-semibold text-foreground">
-																			Suggested
-																			next
-																			actions
-																		</p>
-																		<p className="text-[11px] text-muted-foreground">
-																			Draft-only.
-																			Nothing
-																			changes
-																			until
-																			you
-																			approve
-																			it.
-																		</p>
-																	</div>
-																	<Badge
-																		variant="secondary"
-																		className="text-[10px]"
-																	>
-																		Preview
-																	</Badge>
-																</div>
-																<div className="grid gap-2 sm:grid-cols-3">
-																	{actionCards.map(
-																		(
-																			action,
-																		) => (
-																			<button
-																				key={
-																					action.label
-																				}
+														<StellaSources
+															sources={
+																message.sources
+															}
+															calls={
+																message.toolCalls
+															}
+														/>
+														{message.id ===
+															lastMessageId &&
+															shouldShowAssistantActionCards(
+																message,
+																attachedProjectId,
+															) && (
+																<details className="mt-2 text-sm">
+																	<summary className="w-fit cursor-pointer rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-ring">
+																		Use this
+																		answer
+																	</summary>
+																	<div className="mt-2 flex flex-wrap gap-1">
+																		<Button
+																			type="button"
+																			variant="ghost"
+																			size="sm"
+																			onClick={() =>
+																				rowActions.actionPrompt(
+																					"Draft a project document in this chat using your last answer. State the goal, cite the supporting sources, and separate decisions from open questions. Leave records unchanged.",
+																				)
+																			}
+																		>
+																			Draft
+																			a
+																			document
+																		</Button>
+																		<Button
+																			type="button"
+																			variant="ghost"
+																			size="sm"
+																			onClick={() =>
+																				rowActions.previewProjectUpdate(
+																					message,
+																				)
+																			}
+																		>
+																			Preview
+																			project
+																			update
+																		</Button>
+																		<Button
+																			type="button"
+																			variant="ghost"
+																			size="sm"
+																			onClick={() =>
+																				rowActions.previewSkillDraft(
+																					message,
+																				)
+																			}
+																		>
+																			Save
+																			as
+																			skill
+																		</Button>
+																		{attachedStoryId && (
+																			<Button
 																				type="button"
-																				onClick={
-																					action.onClick
+																				variant="ghost"
+																				size="sm"
+																				onClick={() =>
+																					rowActions.previewTasks(
+																						message,
+																					)
 																				}
-																				className="rounded-lg border border-border/70 bg-background/70 p-2 text-left transition-colors hover:border-primary/35 hover:bg-accent/40 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
 																			>
-																				<div className="mb-1 flex items-center gap-1.5 text-xs font-medium text-foreground">
-																					<span className="text-primary">
-																						{
-																							action.icon
-																						}
-																					</span>
-																					{
-																						action.label
+																				Preview
+																				tasks
+																			</Button>
+																		)}
+																		<Button
+																			type="button"
+																			variant="ghost"
+																			size="sm"
+																			onClick={() =>
+																				rowActions.actionPrompt(
+																					"Turn your last answer into an implementation brief here. Cite the sources, propose a checklist with acceptance tests, identify affected repositories and linked issues, and flag unknowns. Do not change records or start work.",
+																				)
+																			}
+																		>
+																			Draft
+																			implementation
+																			brief
+																		</Button>
+																	</div>
+																	{activeOrgSlug &&
+																		attachedProjectId &&
+																		attachedStoryId && (
+																			<p className="mt-2 text-muted-foreground">
+																				<Link
+																					className="text-foreground underline underline-offset-4"
+																					prefetch={
+																						false
 																					}
-																				</div>
-																				<p className="text-[11px] leading-4 text-muted-foreground">
-																					{
-																						action.description
-																					}
-																				</p>
-																			</button>
-																		),
-																	)}
-																</div>
-																<div className="mt-2 flex justify-end">
-																	<Button
-																		type="button"
-																		variant="ghost"
-																		size="sm"
-																		className="h-7 px-2 text-[11px]"
-																		onClick={() =>
-																			rowActions.previewSkillDraft(
-																				message,
-																			)
-																		}
-																	>
-																		<BookmarkIcon className="mr-1 size-3" />
-																		Save as
-																		Skill
-																	</Button>
-																</div>
-															</div>
-														)}
-
+																					href={buildStoryDetailsRoute(
+																						`/app/${encodeURIComponent(activeOrgSlug)}`,
+																						encodeURIComponent(
+																							attachedProjectId,
+																						),
+																						encodeURIComponent(
+																							attachedStoryId,
+																						),
+																					)}
+																				>
+																					Open
+																					work
+																					item
+																				</Link>{" "}
+																				to
+																				review
+																				factory
+																				options
+																				under
+																				Start
+																				work
+																				on
+																				eligible
+																				features.
+																			</p>
+																		)}
+																</details>
+															)}
 														{pendingTaskDraft?.messageId ===
 															message.id && (
 															<Confirmation
@@ -4694,101 +4499,6 @@ export const FabricDirectChat = forwardRef<
 																			disabled={
 																				isLoading ||
 																				isSavingProjectUpdateDraft
-																			}
-																			variant="outline"
-																			className="border-red-300 text-destructive hover:bg-red-50 hover:text-red-700 dark:hover:bg-red-950 dark:hover:text-red-300"
-																		>
-																			<XCircle className="mr-2 h-4 w-4" />
-																			Cancel
-																		</ConfirmationAction>
-																	</ConfirmationActions>
-																</ConfirmationRequest>
-															</Confirmation>
-														)}
-
-														{pendingImplementationSession?.messageId ===
-															message.id && (
-															<Confirmation
-																approvalState="requested"
-																className="mt-3"
-															>
-																<ConfirmationTitle>
-																	<ConfirmationIcon />
-																	Start
-																	implementation
-																	session
-																</ConfirmationTitle>
-																<ConfirmationDescription>
-																	Fabric will
-																	start a
-																	Background
-																	Agents
-																	implementation
-																	session for
-																	this feature
-																	only after
-																	you approve.
-																</ConfirmationDescription>
-																<div className="mt-3 space-y-2 rounded-lg border border-border/70 bg-background/70 p-3 text-xs">
-																	<div className="grid gap-2 sm:grid-cols-2">
-																		<div>
-																			<p className="font-medium text-foreground">
-																				Provider
-																			</p>
-																			<p className="text-muted-foreground">
-																				Background
-																				Agents
-																			</p>
-																		</div>
-																		<div>
-																			<p className="font-medium text-foreground">
-																				Scope
-																			</p>
-																			<p className="text-muted-foreground">
-																				{attachedTaskId
-																					? "Current task"
-																					: "Current feature"}
-																			</p>
-																		</div>
-																	</div>
-																	<div>
-																		<p className="font-medium text-foreground">
-																			Agent
-																			context
-																			preview
-																		</p>
-																		<div className="mt-1 max-h-36 overflow-y-auto whitespace-pre-wrap rounded border border-border/50 bg-muted/20 p-2 text-muted-foreground">
-																			{
-																				pendingImplementationSession.summary
-																			}
-																		</div>
-																	</div>
-																</div>
-																<ConfirmationRequest>
-																	<ConfirmationActions>
-																		<ConfirmationAction
-																			onClick={
-																				rowActions.startImplementationSession
-																			}
-																			disabled={
-																				isLoading ||
-																				isStartingImplementationSession
-																			}
-																			className="bg-green-600 text-white hover:bg-green-700"
-																		>
-																			<CheckCircle2 className="mr-2 h-4 w-4" />
-																			Start
-																			session
-																		</ConfirmationAction>
-																		<ConfirmationAction
-																			onClick={() =>
-																				setPendingImplementationSession(
-																					null,
-																				)
-																			}
-																			disabled={
-																				isLoading ||
-																				isStartingImplementationSession
 																			}
 																			variant="outline"
 																			className="border-red-300 text-destructive hover:bg-red-50 hover:text-red-700 dark:hover:bg-red-950 dark:hover:text-red-300"
@@ -5105,9 +4815,9 @@ export const FabricDirectChat = forwardRef<
 								)}
 							{pendingSend !== null && !isLoading && (
 								<div className="space-y-2 p-4">
-									<p className="whitespace-pre-wrap text-sm">
+									<StellaPrompt pending>
 										{pendingSend}
-									</p>
+									</StellaPrompt>
 									<div
 										aria-hidden="true"
 										className="flex items-center gap-2 text-sm text-muted-foreground"
@@ -5199,6 +4909,14 @@ export const FabricDirectChat = forwardRef<
 				)}
 
 				{isWelcome ? null : composer}
+				{isDrawerStart && !input.trim() && !autoSendPrompt && (
+					<DrawerSuggestions
+						suggestions={
+							drawerStart?.suggestions ?? quickSuggestions
+						}
+						onChoose={handleSuggestionClick}
+					/>
+				)}
 			</div>
 			{activeFrame ? (
 				<InteractiveContentPanel

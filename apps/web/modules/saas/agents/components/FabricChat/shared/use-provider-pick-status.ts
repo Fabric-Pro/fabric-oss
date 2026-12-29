@@ -16,6 +16,7 @@ export function chatModelQueryOptions(organizationId?: string | null) {
 				// Advisor and Nexus run tool calling; use that task's plan model.
 				planTaskType: "TOOL_CALLING",
 			}),
+		staleTime: 15_000,
 		refetchOnWindowFocus: false,
 	});
 }
@@ -60,11 +61,17 @@ export function useProviderPickStatus(
 		...chatModelQueryOptions(organizationId),
 		enabled: providerPicks.length > 0,
 		// Plan controls open in another tab; refresh when the member returns.
-		refetchOnWindowFocus: true,
+		refetchOnWindowFocus: "always",
 	});
 	// The server accounts for spent plans and billing fallbacks in this field.
 	// Keep the last listing through a background refetch so the status holds.
 	const source = isSuccess ? data.chatgptPlan?.source : undefined;
+	const fixedEndpoint =
+		isSuccess &&
+		data.defaultProvider === "CUSTOM" &&
+		data.configuredProviders?.some(
+			(p) => p.provider === "CUSTOM" && p.hasFixedModel,
+		);
 	const isUnavailable = (agent: SelectedAgent) =>
 		isSuccess &&
 		!data.models.some(
@@ -83,7 +90,7 @@ export function useProviderPickStatus(
 		source,
 		canManagePlan,
 		inactiveProviderPicks: providerPicks.filter(
-			(agent) => source || isUnavailable(agent),
+			(agent) => source || fixedEndpoint || isUnavailable(agent),
 		),
 		getInactiveNote: (agent: SelectedAgent | null | undefined) =>
 			agent?.agentId.startsWith("model:")
@@ -93,9 +100,11 @@ export function useProviderPickStatus(
 							source,
 							canManagePlan,
 						)
-					: isUnavailable(agent)
-						? `${agent.name} isn't available from your organization's AI provider — pick another model.`
-						: undefined
+					: fixedEndpoint
+						? "Your endpoint uses a fixed model. This saved choice doesn’t change it."
+						: isUnavailable(agent)
+							? `${agent.name} isn't available from your organization's AI provider — pick another model.`
+							: undefined
 				: undefined,
 	};
 }

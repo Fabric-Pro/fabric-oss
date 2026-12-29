@@ -1035,3 +1035,22 @@ it("starts the grouped task continuation at the first affected index", async () 
 		"Longer".repeat(100),
 	]);
 });
+const gates = vi.hoisted(() => ({ allowed: vi.fn(), verify: vi.fn() }));
+vi.mock("../src/activities/shared/stella-context", () => ({
+	canReadStellaTicket: gates.allowed,
+}));
+vi.mock("../src/activities/shared/stella-verification", () => ({
+	verifyTicket: gates.verify,
+}));
+it("withholds the entire feature if the reader loses story access during verification", async () => {
+	const actor = { ...CTX, organizationId: "org-1" };
+	h.getVisibleStoryById.mockResolvedValueOnce(story);
+	gates.allowed.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+	gates.verify.mockResolvedValueOnce("External status unverified.");
+	expect(await getProjectFeature({ feature: "s-1" }, actor)).toEqual({
+		error: "Project not found or access denied.",
+	});
+	expect(gates.verify).toHaveBeenCalledWith(actor, "s-1");
+	expect(gates.allowed).toHaveBeenCalledTimes(2);
+	expect(gates.allowed).toHaveBeenLastCalledWith(actor);
+});

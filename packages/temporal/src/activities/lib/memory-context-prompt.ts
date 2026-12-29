@@ -22,25 +22,38 @@ import {
 } from "@repo/utils/orchestrator-memory-prompt";
 import {
 	type BoundPromptScope,
-	type ResolvedBoundPrompt,
+	loadBoundPrompt,
 	resolveBoundPromptText,
 } from "./bound-prompt";
 import { renderBoundPromptBody } from "./render-bound-prompt-body";
 
-/** One activity load uses one prompt version while trimming its episodes. */
-export type MemoryPromptBindingSnapshot = { resolved?: ResolvedBoundPrompt };
+// Focused turns still need all preferences, historical cautions and
+// recalled facts. Trim only the stock tutorial, before interpolating data.
+const focusedBody = ORCHESTRATOR_MEMORY_FALLBACK_BODY.split(
+	"\n---\n## Memory-Enhanced Capabilities",
+)[0];
 
-export async function resolveOrchestratorMemoryPrompt(
-	input: BoundPromptScope & {
-		variables: Record<string, unknown>;
-		bindingSnapshot?: MemoryPromptBindingSnapshot;
-	},
-): Promise<string> {
-	const { variables, bindingSnapshot, ...scope } = input;
-	if (bindingSnapshot?.resolved) {
-		const prompt = bindingSnapshot.resolved.prompt;
+/** Resolve one binding per turn, including any retries to fit the context window. */
+export async function loadOrchestratorMemoryPrompt(
+	scope: BoundPromptScope,
+	focused: boolean,
+) {
+	const prompt = await loadBoundPrompt({
+		agentKey: ORCHESTRATOR_MEMORY_PROMPT_AGENT_KEY,
+		scope,
+	});
+	const stock =
+		!prompt || prompt.version.content === ORCHESTRATOR_MEMORY_FALLBACK_BODY;
+	const body =
+		focused && stock
+			? focusedBody
+			: (prompt?.version.content ?? ORCHESTRATOR_MEMORY_FALLBACK_BODY);
+	return async (variables: Record<string, unknown>) => {
+		if (focused && stock && !variables.has_memory) {
+			return "";
+		}
 		const rendered = await renderBoundPromptBody({
-			body: prompt?.version.content ?? ORCHESTRATOR_MEMORY_FALLBACK_BODY,
+			body,
 			format: prompt?.format ?? "HANDLEBARS",
 			fallbackBody: ORCHESTRATOR_MEMORY_FALLBACK_BODY,
 			variables,
@@ -48,18 +61,7 @@ export async function resolveOrchestratorMemoryPrompt(
 			logTag: ORCHESTRATOR_MEMORY_PROMPT_AGENT_KEY,
 		});
 		return rendered.text.trim();
-	}
-	const resolved = await resolveBoundPromptText({
-		agentKey: ORCHESTRATOR_MEMORY_PROMPT_AGENT_KEY,
-		fallbackBody: ORCHESTRATOR_MEMORY_FALLBACK_BODY,
-		variables,
-		scope,
-		escape: false,
-	});
-	if (bindingSnapshot) {
-		bindingSnapshot.resolved = resolved;
-	}
-	return resolved.text.trim();
+	};
 }
 
 /** Trusted guidance only: the recalled executions are fenced elsewhere. */

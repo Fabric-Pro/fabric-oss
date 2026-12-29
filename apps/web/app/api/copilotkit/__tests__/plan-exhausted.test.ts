@@ -713,3 +713,39 @@ it.each(["info", "agent/connect"])(
 		]);
 	},
 );
+
+describe("runtime discovery without a configured AI provider", () => {
+	beforeEach(() => {
+		mocks.resolveCopilotOrgModel.mockRejectedValue(
+			new Error("No AI provider configured."),
+		);
+	});
+	it.each(["info", "agent/connect", "agent/stop"])(
+		"serves %s without preparing or billing a run",
+		async (method) => {
+			const response = await call(method, JSON.stringify({ method }));
+			expect(response.status).toBe(200);
+			expect(mocks.handleRequest).toHaveBeenCalledTimes(1);
+			expect(mocks.resolveCopilotOrgModel).not.toHaveBeenCalled();
+			expect(mocks.pickChatGptPlanSource).not.toHaveBeenCalled();
+			expect(mocks.trackUsage).not.toHaveBeenCalled();
+			expect(mocks.issueAIToken).not.toHaveBeenCalled();
+			expect(mocks.copilotDurableRuntime).toHaveBeenCalledWith(
+				{ userId: "user-1", organizationId: `org-${orgCounter}` },
+				null,
+				expect.any(ProposalPropsRedactingRunner),
+			);
+		},
+	);
+	it.each(["agent/run", "agent/suggest"])(
+		"returns the provider error for %s",
+		async (method) => {
+			const response = await call(method);
+			expect(response.status).toBe(400);
+			expect(await response.json()).toMatchObject({
+				code: "AI_GATEWAY_MISSING",
+			});
+			expect(mocks.handleRequest).not.toHaveBeenCalled();
+		},
+	);
+});

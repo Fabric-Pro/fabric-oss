@@ -562,7 +562,7 @@ describe("FabricTemporalRunner — approvals", () => {
 			);
 			expect(errorCode(list)).toBe("DIRECT_APPROVAL_UNSUPPORTED");
 			expect(JSON.stringify(list)).toContain(
-				"Advisor Simple (Orchestrator)",
+				"choose Stella under Chat options",
 			);
 		}
 		expect(w.state.starts).toHaveLength(1);

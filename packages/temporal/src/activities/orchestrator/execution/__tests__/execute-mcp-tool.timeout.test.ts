@@ -157,7 +157,7 @@ describe("executeMcpTool timeoutMs", () => {
 		error.mockRestore();
 	});
 
-	it("keeps generic executor logging for default callers", async () => {
+	it("logs the failed tool for default callers without the service response", async () => {
 		const error = vi
 			.spyOn(console, "error")
 			.mockImplementation(() => undefined);
@@ -177,8 +177,10 @@ describe("executeMcpTool timeoutMs", () => {
 		expect(res.success).toBe(false);
 		expect(error).toHaveBeenCalledWith(
 			expect.stringContaining(
-				'MCP tool "fizzy_get_card" returned isError:',
+				'MCP tool "fizzy_get_card" reported a failure',
 			),
+		);
+		expect(JSON.stringify(error.mock.calls)).not.toContain(
 			"HTTP 404 Not Found",
 		);
 		error.mockRestore();

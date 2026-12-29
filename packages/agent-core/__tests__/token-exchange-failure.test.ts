@@ -79,3 +79,16 @@ describe("tokenExchangeFailure", () => {
 		).toBe(401);
 	});
 });
+
+it("keeps model selection refusals actionable without exposing raw errors", () => {
+	const error = new TokenExchangeError("failed", {
+		status: 412,
+		code: "AI_MODEL_UNAVAILABLE",
+		reason: "internal detail",
+		resetAt: null,
+	});
+	expect(tokenExchangeFailure(error, "credentials")).toMatchObject({
+		status: 412,
+		body: { error: expect.stringContaining("Choose another model") },
+	});
+});

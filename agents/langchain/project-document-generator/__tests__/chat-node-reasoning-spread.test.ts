@@ -45,14 +45,27 @@ const CHAT_NODE_PATH = join(__dirname, "..", "nodes", "chat-node.ts");
 describe("chat-node — reasoningByTurnUpdate spread regression guard", () => {
 	const source = readFileSync(CHAT_NODE_PATH, "utf-8");
 
-	// Two call sites, one resulting variable. The second exists only because the
+	// Reading returns before retry or tool processing. Guard this direct
+	// update separately so it cannot mask a missing main-path capture.
+	const readStart = source.indexOf("if (reading) {");
+	const readEnd = source.indexOf("\n\t\t}", readStart);
+	const readOnly = source.slice(readStart, readEnd);
+	const main = source.slice(0, readStart) + source.slice(readEnd);
+
+	it("captures once on the independent read-only return", () => {
+		expect(readOnly).toContain("return new Command(");
+		expect(readOnly).toContain("...buildReasoningUpdate(");
+		expect(readOnly.match(/buildReasoningUpdate\(/g)).toHaveLength(1);
+	});
+
+	// Two main-path call sites, one resulting variable. The second exists only because the
 	// truncation-recovery retry (issue #2976) REPLACES `response`: the failed
 	// attempt's reasoning has to be extracted before that, or the trace of what
 	// the model spent its whole output budget on is lost. The main capture then
 	// coalesces the two. Anything beyond these two is the duplicate-emission
 	// hazard this guard was written for.
 	it("computes reasoningByTurnUpdate via exactly two buildReasoningUpdate(...) calls (main + pre-retry carry-over)", () => {
-		const callMatches = source.match(/buildReasoningUpdate\(/g) ?? [];
+		const callMatches = main.match(/buildReasoningUpdate\(/g) ?? [];
 		expect(callMatches.length).toBe(2);
 	});
 
@@ -63,8 +76,8 @@ describe("chat-node — reasoningByTurnUpdate spread regression guard", () => {
 	});
 
 	it("calls stripRawResponseEnvelope after buildReasoningUpdate (protocol P1)", () => {
-		const buildIdx = source.indexOf("buildReasoningUpdate(");
-		const stripIdx = source.indexOf("stripRawResponseEnvelope(");
+		const buildIdx = main.indexOf("buildReasoningUpdate(");
+		const stripIdx = main.indexOf("stripRawResponseEnvelope(");
 		expect(buildIdx).toBeGreaterThanOrEqual(0);
 		expect(stripIdx).toBeGreaterThan(buildIdx);
 	});

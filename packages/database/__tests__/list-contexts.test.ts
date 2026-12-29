@@ -71,7 +71,6 @@ describe("listContexts", () => {
 	it('returns every row when limit is "none" (Fizzy #1023 regression)', async () => {
 		const all = seedMixedContexts(67);
 		findManyMock.mockResolvedValue(all);
-		countMock.mockResolvedValue(all.length);
 
 		const result = await listContexts({
 			projectId: "proj-1",
@@ -96,6 +95,7 @@ describe("listContexts", () => {
 			orderBy: { createdAt: "desc" },
 		});
 
+		expect(countMock).not.toHaveBeenCalled();
 		expect(result.contexts).toHaveLength(67);
 		expect(result.total).toBe(67);
 		expect(result.hasMore).toBe(false);
@@ -197,17 +197,27 @@ describe("listContexts", () => {
 			const findManyArgs = findManyMock.mock.calls[0]?.[0] as {
 				where: Record<string, unknown>;
 			};
-			// The count must use the same filter, or `total` would disagree
-			// with the rows returned.
-			expect(countMock.mock.calls[0]?.[0]).toEqual({
-				where: findManyArgs.where,
-			});
+			expect(countMock).not.toHaveBeenCalled();
 			return findManyArgs.where;
 		}
 
 		beforeEach(() => {
 			findManyMock.mockResolvedValue([]);
 			countMock.mockResolvedValue(0);
+		});
+
+		it("counts only matching rows when reading a page", async () => {
+			countMock.mockResolvedValue(3);
+			const result = await listContexts({
+				projectId: "proj-1",
+				excludeLinkedDocuments: true,
+				limit: 2,
+				sourcePathPrefix: "./docs/guides",
+			});
+			expect(countMock).toHaveBeenCalledWith({
+				where: findManyMock.mock.calls[0]?.[0].where,
+			});
+			expect(result).toMatchObject({ total: 3, hasMore: true });
 		});
 
 		it("filters a folder as a directory prefix ending in one slash", async () => {

@@ -1,3 +1,8 @@
+import { ragToolResultText } from "../../../../lib/rag-tool-result";
+import {
+	canUseProjectSources,
+	checkProjectSources,
+} from "../../../shared/stella-context";
 /**
  * Unified Search Handler
  *
@@ -24,6 +29,10 @@ import type {
 import { getOwnGitHubSearchToken } from "@repo/integrations/github";
 import { getOwnSlackSearchSignIn } from "@repo/integrations/slack";
 import { rethrowIfDispatchStopped } from "@repo/utils/dispatch-guard";
+import {
+	attachedWorkspaces,
+	canReadChatProject,
+} from "../../../shared/chat-project-access";
 import type { ExecuteStepInput, ExecuteStepOutput } from "../../types";
 import type {
 	HandlerContext,
@@ -83,15 +92,14 @@ export class UnifiedSearchHandler implements StepHandler {
 			if (usageLimitError) {
 				throw usageLimitError;
 			}
-			const errorMessage =
-				error instanceof Error ? error.message : String(error);
+
 			console.error(
 				"[UnifiedSearchHandler] Unified search failed:",
 				error,
 			);
 			return {
 				handled: false,
-				error: `Unified search failed: ${errorMessage}`,
+				error: "This knowledge source is unavailable. Check access or try again.",
 				shouldFallback: false,
 			};
 		}
@@ -109,10 +117,24 @@ export class UnifiedSearchHandler implements StepHandler {
 		const query =
 			(stepInputs?.query as string) || input.step.description || "";
 		const projectId = input.projectId;
-		const workspaceIds =
-			(stepInputs?.workspaceIds as string[]) ||
-			(input as any).workspaceIds ||
-			[];
+		const workspaceIds = attachedWorkspaces(
+			input.workspaceIds,
+			stepInputs?.workspaceIds,
+		);
+		if (
+			!input.organizationId ||
+			!input.userId ||
+			(projectId &&
+				!(await canReadChatProject(
+					projectId,
+					input.userId,
+					input.organizationId,
+				)))
+		) {
+			throw new Error(
+				"This knowledge source is unavailable to the current user.",
+			);
+		}
 
 		if (!query) {
 			throw new Error("Query is required for unified search");
@@ -123,7 +145,8 @@ export class UnifiedSearchHandler implements StepHandler {
 
 		if (
 			!projectId &&
-			toolName.startsWith("workspace_rag") &&
+			(toolName.startsWith("workspace_rag") ||
+				toolName === "unified_search") &&
 			workspaceIds.length > 0
 		) {
 			const { retrieveWorkspaceDocumentsActivity } = await import(
@@ -139,9 +162,10 @@ export class UnifiedSearchHandler implements StepHandler {
 				0.3,
 				{ usageConversationId: input.conversationId },
 			);
-			result =
-				ragResult.context ||
-				`No relevant content found in workspace documents for query: "${query}".`;
+			result = ragResult.unavailable
+				? ragToolResultText("workspace", query, ragResult)
+				: ragResult.context ||
+					ragToolResultText("workspace", query, ragResult);
 			toolCalls.push({
 				id: `unified-search-${Date.now()}`,
 				name: toolName,
@@ -149,8 +173,9 @@ export class UnifiedSearchHandler implements StepHandler {
 				result: {
 					chunkCount: ragResult.chunkCount,
 					sources: ragResult.sources,
+					...(ragResult.unavailable ? { message: result } : {}),
 				},
-				status: "success",
+				status: ragResult.unavailable ? "error" : "success",
 				durationMs: Date.now() - startTime,
 			});
 		} else if (!projectId) {
@@ -167,7 +192,7 @@ export class UnifiedSearchHandler implements StepHandler {
 			});
 		} else {
 			console.log(
-				`[UnifiedSearchHandler] Searching project ${projectId} for: "${query.slice(0, 100)}..."`,
+				"[UnifiedSearchHandler] Searching authorized project sources",
 			);
 
 			const { projectSearch, formatUnifiedResultsForPrompt } =
@@ -272,7 +297,16 @@ export class UnifiedSearchHandler implements StepHandler {
 				}
 			}
 
+			let liveUnavailable = false;
+			const actor = { projectId, userId, organizationId };
+			const readsContext = requestedSources.includes("project-context");
+			if (readsContext && !(await canUseProjectSources(actor))) {
+				throw new Error(
+					"Project context is unavailable to the current user.",
+				);
+			}
 			const searchResponse = await projectSearch({
+				checkChatSources: (rows) => checkProjectSources(actor, rows),
 				conversationId: input.conversationId,
 				projectId,
 				query,
@@ -289,6 +323,9 @@ export class UnifiedSearchHandler implements StepHandler {
 									searchQuery,
 									federatedConfigMap,
 									maxResults,
+									() => {
+										liveUnavailable = true;
+									},
 								);
 								return results.map((result) => ({
 									id: result.id,
@@ -316,7 +353,38 @@ export class UnifiedSearchHandler implements StepHandler {
 						: undefined,
 			});
 
+			if (liveUnavailable) {
+				searchResponse.sourceErrors = {
+					...searchResponse.sourceErrors,
+					connector: "Live search unavailable",
+				};
+			}
+			const unavailableSources = Object.keys(
+				searchResponse.sourceErrors ?? {},
+			);
 			if (searchResponse.results.length > 0) {
+				if (readsContext && !(await canUseProjectSources(actor))) {
+					throw new Error("Project access changed.");
+				}
+				if (
+					federatedConfigMap.size &&
+					!(await canUseWorkflowIntegrations(userId, organizationId))
+				) {
+					throw new Error("Live search access has changed.");
+				}
+				if (
+					!input.organizationId ||
+					!input.userId ||
+					!(await canReadChatProject(
+						projectId,
+						input.userId,
+						input.organizationId,
+					))
+				) {
+					throw new Error(
+						"Project context is unavailable to the current user.",
+					);
+				}
 				result = formatUnifiedResultsForPrompt(searchResponse);
 
 				toolCalls.push({
@@ -330,9 +398,14 @@ export class UnifiedSearchHandler implements StepHandler {
 					},
 					result: {
 						totalResults: searchResponse.results.length,
+						...(unavailableSources.length
+							? { unavailableSources }
+							: {}),
 						sourceCounts: searchResponse.sourceCounts,
 						searchTimeMs: searchResponse.searchTimeMs,
-						sources: searchResponse.results.map((r) => ({
+						sources: searchResponse.results.map((r, index) => ({
+							reference: index + 1,
+							title: r.source.filename ?? r.source.name,
 							name: r.source.name,
 							type: r.source.type,
 							badge: r.source.badge,
@@ -347,7 +420,9 @@ export class UnifiedSearchHandler implements StepHandler {
 					`[UnifiedSearchHandler] Found ${searchResponse.results.length} results across ${searchResponse.sourcesSearched.join(", ")} in ${searchResponse.searchTimeMs}ms`,
 				);
 			} else {
-				result = `No relevant content found across project knowledge sources for query: "${query}".`;
+				result = unavailableSources.length
+					? "Some sources were unavailable. No matches were found in the sources that responded."
+					: "No matches were found in the accessible sources.";
 
 				toolCalls.push({
 					id: `unified-search-${Date.now()}`,
@@ -361,7 +436,7 @@ export class UnifiedSearchHandler implements StepHandler {
 					result: {
 						totalResults: 0,
 						sourcesSearched: searchResponse.sourcesSearched,
-						sourceErrors: searchResponse.sourceErrors,
+						unavailableSources,
 					},
 					status: "success",
 					durationMs: searchResponse.searchTimeMs,

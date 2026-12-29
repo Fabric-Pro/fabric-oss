@@ -63,12 +63,12 @@ const assistantBody = stringAt("onboarding.tour.steps.assistant.body");
 const allItems = GET_STARTED_GROUPS.flatMap((group) => group.items);
 
 describe("Get Started — Advisor rename", () => {
-	it("the tour step introduces Genie by name", () => {
-		expect(assistantTitle).toBe("Meet Genie, your AI assistant");
+	it("the tour step introduces Stella by name", () => {
+		expect(assistantTitle).toBe("Meet Stella, your AI assistant");
 	});
 
-	it("the tour step body names Genie and not Nexus", () => {
-		expect(assistantBody).toContain("Genie");
+	it("the tour step body names Stella and not Nexus", () => {
+		expect(assistantBody).toContain("Stella");
 		expect(assistantBody).not.toContain("Nexus");
 	});
 

@@ -33,6 +33,7 @@ import {
 import { runWithAiInteractiveContext } from "@repo/ai/lib/chatgpt-plan/interactive-context";
 import { parseExchangedPlanSource } from "@repo/ai/lib/chatgpt-plan/plan-source-key";
 import { asAiJobKey } from "@repo/ai/lib/job-context";
+import { resolveOllamaPick } from "@repo/ai/lib/ollama-servers";
 import {
 	AI_TOKEN_HEADER,
 	getRemainingValidity,
@@ -183,7 +184,10 @@ export async function POST(
 			const resolve = () =>
 				getAIModelWithMetadata(
 					{
-						taskType: "COMPLEX",
+						taskType:
+							source === "copilotkit-document"
+								? "TOOL_CALLING"
+								: "COMPLEX",
 						...(claims.mo ? { modelOverride: claims.mo } : {}),
 					},
 					// Only a token minted for the member's own interactive work
@@ -234,10 +238,12 @@ export async function POST(
 					status: exhausted.status,
 				});
 			}
+			if (source === "copilotkit-document" && claims.mo) {
+				return unavailableModel(claims.mo.startsWith("ollama:"));
+			}
 			console.warn("[AI Exchange] No AI provider configured", {
 				userId,
 				organizationId,
-				error: error instanceof Error ? error.message : error,
 			});
 			// A job's own reason (a bulk run with no shared plan to run on)
 			// says what to do; otherwise the generic sentence.
@@ -273,6 +279,48 @@ export async function POST(
 			!!claims.mo &&
 			(metadata.selectionSource === "override" || planPick !== null);
 
+		// A local pick is a separate, member-checked route. Never put
+		// organization credentials or deployment hints on that connection.
+		if (claims.mo?.startsWith("ollama:")) {
+			if (
+				metadata.provider === "CUSTOM" &&
+				metadata.selectionSource === "ollama" &&
+				metadata.modelString === claims.mo &&
+				metadata.answerSnapshot
+			) {
+				const local = await resolveOllamaPick(
+					claims.mo,
+					userId,
+					organizationId,
+					metadata.answerSnapshot,
+				).catch(() => null);
+				if (local) {
+					trackUsage();
+					return NextResponse.json(
+						{
+							modelPinned: true,
+							provider: local.provider,
+							model: local.deploymentName,
+							canonicalModelName: local.canonicalName,
+							baseUrl: local.baseUrl,
+							deploymentName: local.deploymentName,
+							apiKey: local.apiKey,
+							expiresIn: getRemainingValidity(claims),
+							billingMode: metadata.billingMode,
+						},
+						{ headers: { "Cache-Control": "no-store" } },
+					);
+				}
+			}
+			return unavailableModel(true);
+		}
+		if (
+			source === "copilotkit-document" &&
+			claims.mo &&
+			(!modelPinned || metadata.planSpentPersonalKey)
+		) {
+			return unavailableModel();
+		}
 		// Overrides and plan resolutions can omit caps; fill them from the
 		// resolved canonical model, rather than from the organization task model.
 		// A plan resolution's canonical name is the plan's model ID, so a served
@@ -325,6 +373,17 @@ export async function POST(
 			{ userId, organizationId },
 			metadata,
 		);
+
+		if (
+			source === "copilotkit-document" &&
+			claims.mo &&
+			(providerConfig.provider !== metadata.provider ||
+				((metadata.provider === "CUSTOM" ||
+					metadata.provider === "AZURE_AI_FOUNDRY") &&
+					providerConfig.deploymentName?.trim()))
+		) {
+			return unavailableModel();
+		}
 
 		// providerConfig.apiKey is already decrypted by getRAGProviderConfig()
 		const decryptedApiKey = providerConfig.apiKey;
@@ -421,18 +480,14 @@ export async function POST(
 			expiresIn,
 		});
 
-		return NextResponse.json(
-			response,
-			bearer ? { headers: { "Cache-Control": "no-store" } } : undefined,
-		);
-	} catch (error) {
-		console.error("[AI Exchange] Error:", error);
+		return NextResponse.json(response, {
+			headers: { "Cache-Control": "no-store" },
+		});
+	} catch {
+		console.error("[AI Exchange] Could not exchange AI token");
 		return NextResponse.json(
 			{
-				error:
-					error instanceof Error
-						? error.message
-						: "Internal server error",
+				error: "Could not exchange AI token.",
 			},
 			{ status: 500 },
 		);
@@ -454,9 +509,9 @@ async function lookupJinaApiKey(
 			console.log("[AI Exchange] Jina API key found for user");
 			return decryptApiKey(jinaConfig.encryptedApiKey);
 		}
-	} catch (error) {
+	} catch {
 		// Non-critical - Jina key is optional
-		console.warn("[AI Exchange] Failed to get Jina API key:", error);
+		console.warn("[AI Exchange] Failed to get Jina API key");
 	}
 	return undefined;
 }
@@ -505,24 +560,27 @@ async function exchangeChatGptPlan(params: {
 		provider: plan.config.provider,
 		model: plan.config.model,
 	});
-	return NextResponse.json({
-		...(params.modelPinned && {
-			modelPinned: true,
-			isReasoningModel: params.isReasoningModel,
-			maxOutputTokens: params.maxOutputTokens,
-			contextWindow: params.contextWindow,
-		}),
-		apiKey: plan.config.apiKey,
-		provider: plan.config.provider,
-		model: plan.config.model,
-		expiresIn: Math.max(
-			0,
-			Math.min(params.tokenValiditySeconds, tokenSeconds),
-		),
-		billingMode: params.billingMode,
-		planSource: plan.planSource,
-		...(params.jinaApiKey && { jinaApiKey: params.jinaApiKey }),
-	});
+	return NextResponse.json(
+		{
+			...(params.modelPinned && {
+				modelPinned: true,
+				isReasoningModel: params.isReasoningModel,
+				maxOutputTokens: params.maxOutputTokens,
+				contextWindow: params.contextWindow,
+			}),
+			apiKey: plan.config.apiKey,
+			provider: plan.config.provider,
+			model: plan.config.model,
+			expiresIn: Math.max(
+				0,
+				Math.min(params.tokenValiditySeconds, tokenSeconds),
+			),
+			billingMode: params.billingMode,
+			planSource: plan.planSource,
+			...(params.jinaApiKey && { jinaApiKey: params.jinaApiKey }),
+		},
+		{ headers: { "Cache-Control": "no-store" } },
+	);
 }
 
 /**
@@ -537,4 +595,16 @@ export async function OPTIONS(): Promise<NextResponse> {
 			"Access-Control-Max-Age": "86400",
 		},
 	});
+}
+
+function unavailableModel(local = false) {
+	return NextResponse.json(
+		{
+			code: "AI_MODEL_UNAVAILABLE",
+			error: local
+				? "The selected local model is unavailable."
+				: "The selected model is no longer available.",
+		},
+		{ status: 412 },
+	);
 }

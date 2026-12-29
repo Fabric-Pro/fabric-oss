@@ -13,20 +13,6 @@ import type {
 } from "./types";
 
 /**
- * Get the secret key for verifying tokens
- * Uses AI_TOKEN_SECRET environment variable
- */
-function getSecretKey(): Uint8Array {
-	const secret = process.env.AI_TOKEN_SECRET;
-	if (!secret) {
-		throw new Error(
-			"AI_TOKEN_SECRET environment variable is required for token verification",
-		);
-	}
-	return new TextEncoder().encode(secret);
-}
-
-/**
  * Verify an AI token and extract its claims
  *
  * @param token - The JWT token string to verify
@@ -54,8 +40,16 @@ export async function verifyAIToken(
 		};
 	}
 
+	const secret = process.env.AI_TOKEN_SECRET;
+	if (!secret) {
+		return {
+			valid: false,
+			error: "AI_TOKEN_SECRET environment variable is required for token verification",
+			code: "MALFORMED",
+		};
+	}
 	try {
-		const secretKey = getSecretKey();
+		const secretKey = new TextEncoder().encode(secret);
 
 		const { payload } = await jwtVerify(token, secretKey, {
 			issuer: "fabric-portal",
@@ -131,7 +125,7 @@ export async function verifyAIToken(
 		if (error instanceof errors.JWTClaimValidationFailed) {
 			return {
 				valid: false,
-				error: `Token claim validation failed: ${error.message}`,
+				error: "Token claim validation failed",
 				code: "INVALID_SIGNATURE",
 			};
 		}
@@ -152,14 +146,10 @@ export async function verifyAIToken(
 			};
 		}
 
-		// Unknown error
-		console.error("[AI Token] Verification error:", error);
+		console.error("[AI Token] Verification failed");
 		return {
 			valid: false,
-			error:
-				error instanceof Error
-					? error.message
-					: "Unknown verification error",
+			error: "Token verification failed",
 			code: "MALFORMED",
 		};
 	}

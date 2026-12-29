@@ -1,6 +1,6 @@
 /**
  * The Personal tab of AI Providers (Fizzy #3087): a member with no keys of
- * their own is told "No AI Provider Configured" only when the organization
+ * their own is told "Choose a provider to enable AI drafting and agents." only when the organization
  * has nothing that serves their chat and generation either — no provider key
  * the server's resolver lands on, and no ChatGPT plan serving their work.
  */
@@ -69,7 +69,7 @@ vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 import { AccountAiProvidersSettings } from "../../modules/saas/settings/components/chatgpt-plan/AccountAiProvidersSettings";
 
-const WARNING = "No AI Provider Configured";
+const WARNING = "Choose a provider to enable AI drafting and agents.";
 
 const PERSONAL_NONE = {
 	isConfigured: false,
@@ -133,7 +133,7 @@ async function settled() {
 	await act(async () => {});
 }
 
-describe("Personal tab: No AI Provider Configured", () => {
+describe("Personal tab: Choose a provider to enable AI drafting and agents.", () => {
 	it("is hidden when the organization's provider serves the member (AC1)", async () => {
 		serve(ORG_SERVES);
 		renderTab();

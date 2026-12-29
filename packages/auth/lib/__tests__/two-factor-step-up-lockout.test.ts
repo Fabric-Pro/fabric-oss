@@ -39,8 +39,10 @@ import {
 } from "../two-factor-step-up-lockout";
 import {
 	currentTOTPFor,
+	enrollSecondAccountWithChallenge,
 	enrollTwoFactorAndAuthenticate,
 	expectAPIErrorCode,
+	revokeSessionsAfterReservation,
 	WRONG_TOTP_CODE,
 	wrongOTPCode,
 } from "./two-factor-test-helpers";
@@ -643,6 +645,215 @@ describe("step-up 2FA lockout — behavioral", () => {
 		const replacement = instance.memory.findByUserId(userId);
 		expect(replacement.id).not.toBe(row.id);
 		expect(replacement.stepUpFailedCount).toBe(0);
+	});
+
+	it("compares nothing and keeps the budget when the session is revoked between the hook and the endpoint", async () => {
+		const instance = await setup();
+		const auth = instance.auth as TestAuth;
+		const { userId, sessionCookie, row } =
+			await enrollAndAuthenticate(instance);
+		const observed = revokeSessionsAfterReservation(
+			instance.db,
+			instance.memory.store,
+			userId,
+		);
+
+		// The endpoint reads the session again, so even the right code is
+		// refused for want of a sign-in challenge.
+		const response = await postVerifyTOTP(
+			auth,
+			sessionCookie,
+			await currentTOTPFor(instance, userId),
+		);
+
+		expect(observed.reservedCount).toBe(1);
+		expect(response.status).toBe(401);
+		expect((await response.json()).code).toBe("INVALID_TWO_FACTOR_COOKIE");
+		expect(instance.memory.read(row.id).stepUpFailedCount).toBe(0);
+	});
+
+	it("does not take two sessions without an id for the same session", async () => {
+		const { store, seedRow } = createMemoryStore();
+		const row = seedRow("user-1");
+		row.stepUpFailedCount = 3;
+		const context = {
+			session: { session: {}, user: { id: "user-1" } },
+			returned: { token: "token", user: { id: "user-1" } },
+		};
+		const request = { path: "/two-factor/verify-totp", context };
+
+		await enforceStepUpLockout(request, { store });
+		expect(row.stepUpFailedCount).toBe(4);
+		await recordStepUpVerificationOutcome(request, { store });
+
+		expect(row.stepUpFailedCount).toBe(3);
+		expect(row.stepUpEpoch).toBe(0);
+	});
+
+	describe("when the session is revoked between the hook and the endpoint, and the request carries a sign-in challenge", () => {
+		/** Better Auth's own sign-in counter, which the harness schema carries. */
+		async function signInFailures(
+			instance: Awaited<ReturnType<typeof setup>>,
+			userId: string,
+		) {
+			const row = (await instance.db.findOne({
+				model: "twoFactor",
+				where: [{ field: "userId", value: userId }],
+			})) as { failedVerificationCount: number | null } | null;
+			return row?.failedVerificationCount ?? 0;
+		}
+
+		async function stage(challengeFor: "another account" | "same account") {
+			const instance = await setup();
+			const auth = instance.auth as TestAuth;
+			const first = await enrollAndAuthenticate(instance);
+			const challenged =
+				challengeFor === "same account"
+					? {
+							userId: first.userId,
+							backupCodes: first.backupCodes,
+							challengeCookie: await first.startChallenge(),
+						}
+					: await enrollSecondAccountWithChallenge(instance);
+			// Three wrong step-up codes already stand against the first account.
+			const row = instance.memory.read(first.row.id);
+			row.stepUpFailedCount = 3;
+			const observed = revokeSessionsAfterReservation(
+				instance.db,
+				instance.memory.store,
+				first.userId,
+			);
+			return {
+				instance,
+				auth,
+				challenged,
+				row,
+				observed,
+				cookies: `${first.sessionCookie}; ${challenged.challengeCookie}`,
+			};
+		}
+
+		it("leaves the first account's count, epoch and lock alone when the code was right for another account", async () => {
+			const { instance, auth, challenged, row, observed, cookies } =
+				await stage("another account");
+			// A lock another request writes while this one is in flight.
+			const lockedUntil = new Date(clock.getTime() + LOCK_MS);
+			const reserve = instance.memory.store.incrementFailure;
+			instance.memory.store.incrementFailure = async (rowId) => {
+				const reserved = await reserve(rowId);
+				row.stepUpLockedUntil = lockedUntil;
+				return reserved;
+			};
+
+			const response = await postVerifyTOTP(
+				auth,
+				cookies,
+				await currentTOTPFor(instance, challenged.userId),
+			);
+
+			// The endpoint signed the other account in.
+			expect(response.status).toBe(200);
+			expect((await response.json()).user.id).toBe(challenged.userId);
+			expect(observed.reservedCount).toBe(4);
+			expect(row.stepUpFailedCount).toBe(3);
+			expect(row.stepUpLockedUntil).toEqual(lockedUntil);
+			expect(row.stepUpEpoch).toBe(0);
+		});
+
+		it("does the same when the session store fails instead of the session being revoked", async () => {
+			const faultable = createFaultableDatabase();
+			const instance = await setup({ database: faultable.database });
+			const auth = instance.auth as TestAuth;
+			const first = await enrollAndAuthenticate(instance);
+			const second = await enrollSecondAccountWithChallenge(instance);
+			const row = instance.memory.read(first.row.id);
+			row.stepUpFailedCount = 3;
+			const reserve = instance.memory.store.incrementFailure;
+			instance.memory.store.incrementFailure = async (rowId) => {
+				faultable.setFailSessionReads(true);
+				return reserve(rowId);
+			};
+
+			const response = await postVerifyTOTP(
+				auth,
+				`${first.sessionCookie}; ${second.challengeCookie}`,
+				await currentTOTPFor(instance, second.userId),
+			);
+
+			expect(response.status).toBe(200);
+			expect((await response.json()).user.id).toBe(second.userId);
+			expect(row.stepUpFailedCount).toBe(3);
+			expect(row.stepUpEpoch).toBe(0);
+		});
+
+		it("does the same for a backup code", async () => {
+			const { auth, challenged, row, cookies } =
+				await stage("another account");
+
+			const result = await stepUpBackupCode(
+				auth,
+				cookies,
+				challenged.backupCodes[0],
+			);
+
+			expect(result.user.id).toBe(challenged.userId);
+			expect(row.stepUpFailedCount).toBe(3);
+			expect(row.stepUpEpoch).toBe(0);
+		});
+
+		it("charges both accounts for a wrong code", async () => {
+			const { instance, auth, challenged, row, cookies } =
+				await stage("another account");
+
+			const response = await postVerifyTOTP(
+				auth,
+				cookies,
+				WRONG_TOTP_CODE,
+			);
+
+			expect(response.status).toBe(401);
+			expect((await response.json()).code).toBe("INVALID_CODE");
+			expect(await signInFailures(instance, challenged.userId)).toBe(1);
+			expect(row.stepUpFailedCount).toBe(4);
+			expect(row.stepUpEpoch).toBe(0);
+		});
+
+		it("scores a right code for the same account as a sign-in: the sign-in budget resets and the step-up budget stands", async () => {
+			const { instance, auth, challenged, row, cookies } =
+				await stage("same account");
+			await instance.db.update({
+				model: "twoFactor",
+				where: [{ field: "userId", value: challenged.userId }],
+				update: { failedVerificationCount: 2 },
+			});
+
+			const response = await postVerifyTOTP(
+				auth,
+				cookies,
+				await currentTOTPFor(instance, challenged.userId),
+			);
+
+			expect(response.status).toBe(200);
+			expect((await response.json()).user.id).toBe(challenged.userId);
+			expect(await signInFailures(instance, challenged.userId)).toBe(0);
+			expect(row.stepUpFailedCount).toBe(3);
+			expect(row.stepUpEpoch).toBe(0);
+		});
+
+		it("counts a wrong code for the same account in both budgets", async () => {
+			const { instance, auth, challenged, row, cookies } =
+				await stage("same account");
+
+			const response = await postVerifyTOTP(
+				auth,
+				cookies,
+				WRONG_TOTP_CODE,
+			);
+
+			expect(response.status).toBe(401);
+			expect(await signInFailures(instance, challenged.userId)).toBe(1);
+			expect(row.stepUpFailedCount).toBe(4);
+		});
 	});
 
 	it("fails closed when the reservation cannot be written, before any comparison", async () => {

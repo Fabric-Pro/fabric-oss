@@ -42,9 +42,11 @@ import {
 } from "../two-factor-step-up-lockout";
 import {
 	currentTOTPFor,
+	enrollSecondAccountWithChallenge,
 	enrollTwoFactorAndAuthenticate,
 	expectAPIErrorCode,
 	extractCookie,
+	revokeSessionsAfterReservation,
 } from "./two-factor-test-helpers";
 
 // The instance type varies with the plugin list passed to getTestInstance;
@@ -593,6 +595,49 @@ describe("2FA management step-up — spending a grant", () => {
 			"STEP_UP_REQUIRED",
 		);
 	});
+
+	it.each(["another account", "the same account"])(
+		"mints nothing when the session is revoked mid-request and the code completes a sign-in for %s",
+		async (challengeFor) => {
+			const instance = await setup();
+			const auth = instance.auth as TestAuth;
+			const first = await enrolled(instance);
+			const challenged =
+				challengeFor === "the same account"
+					? {
+							userId: first.userId,
+							challengeCookie: await first.startChallenge(),
+						}
+					: await enrollSecondAccountWithChallenge(instance);
+			// The grant store below accepts any session, so a grant is refused by
+			// the outcome check or not at all.
+			const observed = revokeSessionsAfterReservation(
+				instance.db,
+				instance.stores.lockoutStore,
+				first.userId,
+			);
+			const granted: string[] = [];
+			instance.stores.grantStore.grant = async (sessionId) => {
+				granted.push(sessionId);
+				return true;
+			};
+
+			const res = await auth.api.verifyTOTP({
+				body: {
+					code: await currentTOTPFor(instance, challenged.userId),
+				},
+				headers: new Headers({
+					cookie: `${first.sessionCookie}; ${challenged.challengeCookie}`,
+				}),
+				returnHeaders: true,
+			});
+
+			expect(observed.reservedCount).toBe(1);
+			expect(res.response.user.id).toBe(challenged.userId);
+			expect(granted).toEqual([]);
+			expect(() => extractCookie(res.headers, STEP_UP_COOKIE)).toThrow();
+		},
+	);
 
 	it("cannot spend a grant whose session has been revoked", async () => {
 		const instance = await setup();

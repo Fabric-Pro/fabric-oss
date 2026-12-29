@@ -54,6 +54,15 @@ export interface ChatPlanModel {
 
 /** The selection a plan model picked for this chat makes. */
 export function planModelPick(model: ChatPlanModel): SelectedAgent {
+	if (/^ollama:[a-f0-9]{64}$/.test(model.canonicalName)) {
+		return {
+			agentId: model.canonicalName,
+			modelOverride: model.canonicalName,
+			name: model.name,
+			vendor: "Ollama",
+			chatOnly: true,
+		};
+	}
 	return {
 		agentId: `${PLAN_MODEL_AGENT_PREFIX}${model.canonicalName}`,
 		name: model.name,
@@ -67,6 +76,9 @@ export function planModelPick(model: ChatPlanModel): SelectedAgent {
 export function chatPlanModel(
 	agent: SelectedAgent | null,
 ): ChatPlanModel | null {
+	if (agent?.chatOnly && agent.agentId.startsWith("ollama:")) {
+		return { canonicalName: agent.agentId, name: agent.name };
+	}
 	return agent?.chatOnly && agent.agentId.startsWith(PLAN_MODEL_AGENT_PREFIX)
 		? {
 				canonicalName: agent.agentId.slice(
@@ -100,6 +112,7 @@ export function selectionForConversation({
 /** A model picked as the chat's agent: a provider model or a plan pick. */
 export function isModelSelectionId(agentId: string): boolean {
 	return (
+		agentId.startsWith("ollama:") ||
 		agentId.startsWith("model:") ||
 		agentId.startsWith(PLAN_MODEL_AGENT_PREFIX)
 	);

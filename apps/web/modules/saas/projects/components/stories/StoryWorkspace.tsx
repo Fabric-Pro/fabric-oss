@@ -272,6 +272,7 @@ import {
 	StoryPreInvestigation,
 	storyPreInvestigationQueryKey,
 } from "./StoryPreInvestigation";
+import { StoryRunLink } from "./StoryRunLink";
 import { useConsumeSearchParam } from "./use-consume-search-param";
 import { useProposalTicketReview } from "./useProposalTicketReview";
 import {
@@ -6474,6 +6475,14 @@ export function StoryWorkspace({
 							{actionSlot &&
 								createPortal(
 									<>
+										{!isSaving && !hasUnsavedChanges && (
+											<StoryRunLink
+												basePath={basePath}
+												projectId={projectId}
+												storyId={story.id}
+												run={story.latestCodingRun}
+											/>
+										)}
 										<GeneratePrototypeButton
 											projectId={projectId}
 											storyId={story.id}

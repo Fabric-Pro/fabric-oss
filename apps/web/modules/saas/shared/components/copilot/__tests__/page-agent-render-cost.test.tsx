@@ -97,7 +97,10 @@ describe("page agent render cost", () => {
 			emit("onCustomEvent", { event: { name: "on_interrupt" } });
 			emit("onRunFinishedEvent", { outcome: "success" });
 			expect(hook.result.current.nodeName).toBe("write");
-			emit("onRunStartedEvent");
+			emit("onRunStartedEvent", {
+				input: { runId: "live" },
+				event: { runId: "live" },
+			});
 			expect(hook.result.current.nodeName).toBe("start");
 			emit("onRunFinishedEvent", { outcome: "success" });
 			expect(hook.result.current.nodeName).toBe("end");
@@ -105,6 +108,25 @@ describe("page agent render cost", () => {
 			expect(fake.listeners.size).toBe(0);
 		});
 	}
+	it("distinguishes old document frames on reconnect from the next live edit", () => {
+		const hook = renderHook(() =>
+			usePageAgent("example", seed, ["document"]),
+		);
+		emit("onRunStartedEvent", {
+			input: { runId: "reconnect" },
+			event: { runId: "old" },
+		});
+		act(() => fake.agent.setState({ document: "Old draft" }));
+		expect(hook.result.current.isHistoryReplay).toBe(true);
+		emit("onRunFinishedEvent", { outcome: "success" });
+		expect(hook.result.current.isHistoryReplay).toBe(true);
+		emit("onRunStartedEvent", {
+			input: { runId: "live" },
+			event: { runId: "live" },
+		});
+		expect(hook.result.current.isHistoryReplay).toBe(false);
+		hook.unmount();
+	});
 	it("merges partial writes with live state and replaces functional writes", () => {
 		const hook = renderHook(() =>
 			usePageAgent("example", seed, ["document"]),

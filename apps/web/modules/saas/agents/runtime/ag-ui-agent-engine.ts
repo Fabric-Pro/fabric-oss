@@ -298,7 +298,7 @@ export class AgUiAgentEngine implements RuntimeEngine {
 
 	constructor(
 		private readonly caller: EngineCaller,
-		private readonly settings: AgUiRunSettings,
+		private readonly settings: AgUiRunSettings | null,
 		private readonly options: AgUiAgentEngineOptions,
 	) {
 		this.agentName = options.agentName ?? AG_UI_DURABLE_AGENT_ID;
@@ -307,6 +307,16 @@ export class AgUiAgentEngine implements RuntimeEngine {
 	}
 
 	async run(request: RunRequest, stream: RunStream): Promise<void> {
+		// A connection can replay or stop a run even after its provider
+		// has been removed. It cannot start another run, including via fallback.
+		if (!this.settings) {
+			stream.emit({
+				type: EventType.RUN_ERROR,
+				message: "This connection cannot start a run.",
+				code: "RUN_SETTINGS_REQUIRED",
+			});
+			return;
+		}
 		const { threadId, input } = request;
 		if (!RUN_ID_PATTERN.test(input.runId) || input.threadId !== threadId) {
 			stream.emit({
@@ -370,6 +380,7 @@ export class AgUiAgentEngine implements RuntimeEngine {
 				threadId,
 				input,
 				workflowId,
+				this.settings,
 			);
 			switch (start.kind) {
 				case "forbidden":
@@ -637,6 +648,7 @@ export class AgUiAgentEngine implements RuntimeEngine {
 		threadId: string,
 		input: RunAgentInput,
 		workflowId: string,
+		settings: AgUiRunSettings,
 	): Promise<WorkflowStart> {
 		let inputRef: string;
 		try {
@@ -645,7 +657,7 @@ export class AgUiAgentEngine implements RuntimeEngine {
 			// workflow's input or history.
 			inputRef = await store.writeInput(input.runId, {
 				input,
-				aiToken: this.settings.aiToken,
+				aiToken: settings.aiToken,
 			});
 		} catch (error) {
 			return { kind: "unavailable", reason: "input not stored", error };
@@ -657,7 +669,7 @@ export class AgUiAgentEngine implements RuntimeEngine {
 			userId: this.caller.userId,
 			organizationId: this.caller.organizationId,
 			inputRef,
-			modelHints: this.settings.modelHints,
+			modelHints: settings.modelHints,
 		};
 		try {
 			const temporal = await getTemporalClient();

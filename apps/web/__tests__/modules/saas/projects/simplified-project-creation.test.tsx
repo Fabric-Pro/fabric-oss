@@ -1,51 +1,11 @@
-/**
- * Component tests for `SimplifiedProjectCreationForm` (Fizzy #2247).
- *
- * The form replaces the five-step wizard when SIMPLIFIED_PROJECT_CREATION is
- * on. Three things are worth pinning, because each one is a way the change
- * could silently destroy a user's data or their work:
- *
- *  (a) The description floor. The wizard's live predicate is
- *      `trim().length > MIN_DESCRIPTION_LENGTH`, so the effective floor is 51
- *      characters, not 50. Porting it as `>=` would re-open the gap #2165
- *      closed, and no other test in the repo pins the boundary.
- *  (b) Resuming a DRAFT submits through `projects.update`, never
- *      `projects.create({ draftKey })`. Create's activation branch writes
- *      `techStack: input.techStack || []` (and the same for features,
- *      projectTypes and tags), so a four-field payload would blank whatever a
- *      draft abandoned in the old wizard had saved.
- *  (c) A resumed DRAFT autosaves under the draftKey already on the row, and a
- *      draft that has none (written by the v1 API or the agent tool) does not
- *      autosave at all. Minting a fresh key in either case would upsert a
- *      SECOND draft beside the one being resumed.
- */
-
+/** Creating a project requires only its title. Keep the draft and its sources together. */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// ── jsdom polyfills (Radix Select needs these) ───────────────────────────
-beforeAll(() => {
-	if (typeof globalThis.ResizeObserver === "undefined") {
-		class ResizeObserverPolyfill {
-			observe(): void {}
-			unobserve(): void {}
-			disconnect(): void {}
-		}
-		(
-			globalThis as unknown as {
-				ResizeObserver: typeof ResizeObserverPolyfill;
-			}
-		).ResizeObserver = ResizeObserverPolyfill;
-	}
-	if (typeof Element.prototype.hasPointerCapture === "undefined") {
-		Element.prototype.hasPointerCapture = () => false;
-	}
-	if (typeof Element.prototype.scrollIntoView === "undefined") {
-		Element.prototype.scrollIntoView = () => undefined;
-	}
-});
+// These tests cover interactions between hydration, debounce and saves.
+vi.unmock("usehooks-ts");
 
 const {
 	createProjectMock,
@@ -94,7 +54,28 @@ vi.mock("sonner", () => ({
 
 vi.mock("@shared/lib/orpc-query-utils", () => ({
 	orpc: {
+		reports: {
+			organizationProjects: {
+				key: ({ input }: { input: unknown }) => [
+					"reports.organizationProjects",
+					input,
+				],
+			},
+		},
 		projects: {
+			contexts: {
+				list: {
+					queryOptions: ({ input }: { input: unknown }) => ({
+						queryKey: ["projects.contexts.list", input],
+					}),
+				},
+			},
+			list: {
+				key: ({ input }: { input: unknown }) => [
+					"projects.list",
+					input,
+				],
+			},
 			create: {
 				mutationOptions: (opts: Record<string, unknown>) => ({
 					mutationFn: async (input: unknown) =>
@@ -122,7 +103,11 @@ vi.mock("@shared/lib/orpc-query-utils", () => ({
 				}),
 			},
 			get: {
-				call: (input: unknown) => projectGetMock(input),
+				key: ({ input }: { input: unknown }) => ["projects.get", input],
+				queryOptions: ({ input }: { input: unknown }) => ({
+					queryKey: ["projects.get", input],
+					queryFn: () => projectGetMock(input),
+				}),
 			},
 			checkName: {
 				queryOptions: ({ input }: { input: unknown }) => ({
@@ -142,7 +127,8 @@ function renderForm(
 	const queryClient = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
 	});
-	return render(
+	const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+	const view = render(
 		<QueryClientProvider client={queryClient}>
 			<SimplifiedProjectForm
 				organizationId="org_1"
@@ -151,28 +137,43 @@ function renderForm(
 			/>
 		</QueryClientProvider>,
 	);
+	return { invalidate, queryClient, view };
 }
 
-/** 51 characters — one past the floor, so it is accepted. */
-const BRIEF_51 = "x".repeat(51);
-/** 50 characters — exactly the threshold, so it is rejected. */
-const BRIEF_50 = "x".repeat(50);
-
-function tomorrowIso(): string {
-	const d = new Date();
-	d.setDate(d.getDate() + 1);
-	return d.toLocaleDateString("en-CA");
-}
-
-async function chooseDevelopmentPhase(
-	user: ReturnType<typeof userEvent.setup>,
-) {
-	await user.click(screen.getByTestId("simplified-project-phase"));
-	await user.click(
-		await screen.findByRole("option", { name: /Development \/ Execution/ }),
-	);
-}
-
+const BRIEF = "Simple brief";
+vi.mock("@saas/projects/components/wizard/ContextPendingItemsList", () => ({
+	ContextPendingItemsList: ({ projectId }: { projectId: string }) => (
+		<p>Sources for {projectId}</p>
+	),
+}));
+vi.mock("@saas/projects/components/ContextUploaderDialog", () => ({
+	ContextUploaderDialog: ({
+		projectId,
+		initialSource,
+		onOpenChange,
+	}: {
+		projectId: string;
+		initialSource: string;
+		onOpenChange: (value: boolean) => void;
+	}) => (
+		<button type="button" onClick={() => onOpenChange(false)}>
+			Close {initialSource} for {projectId}
+		</button>
+	),
+}));
+vi.mock("@saas/projects/components/meeting-sources/AddMeetingMenu", () => ({
+	UploadTranscriptDialog: ({
+		projectId,
+		onOpenChange,
+	}: {
+		projectId: string;
+		onOpenChange: (value: boolean) => void;
+	}) => (
+		<button type="button" onClick={() => onOpenChange(false)}>
+			Close transcript for {projectId}
+		</button>
+	),
+}));
 beforeEach(() => {
 	vi.clearAllMocks();
 	createProjectMock.mockResolvedValue({ project: { id: "proj_new" } });
@@ -186,130 +187,142 @@ beforeEach(() => {
 });
 
 describe("SimplifiedProjectCreationForm — the fields it asks for", () => {
-	it("asks for the start date only while the project is in Discovery", async () => {
+	it("needs only a nonblank name, with stale duplicate checks ignored", async () => {
 		const user = userEvent.setup();
+		checkNameMock.mockResolvedValue({ available: false });
 		renderForm();
-
+		const name = screen.getByLabelText("Project title");
+		const submit = screen.getByRole("button", { name: "Create project" });
+		expect(screen.queryByLabelText(/phase/i)).toBeNull();
+		expect(screen.queryByLabelText(/development/i)).toBeNull();
 		expect(
-			screen.queryByTestId("simplified-expected-dev-start"),
-		).not.toBeInTheDocument();
-
-		await user.click(screen.getByTestId("simplified-project-phase"));
+			screen.getByLabelText("Description (optional)"),
+		).not.toBeRequired();
+		await user.type(name, "  ");
+		expect(submit).toBeDisabled();
+		await user.type(name, "Portal");
+		expect(submit).toBeEnabled();
+		await screen.findByText("A project with this name already exists");
+		expect(submit).toBeDisabled();
+		await user.type(name, "s");
+		expect(submit).toBeEnabled();
+	});
+	it.each([
+		["Upload files", "file"],
+		["Meeting transcript", "transcript"],
+		["Connectors", "connectors"],
+	])(
+		"opens %s on the saved draft and preserves the source on activation",
+		async (label, kind) => {
+			const user = userEvent.setup();
+			renderForm();
+			const add = screen.getByRole("button", { name: label });
+			expect(add).toBeDisabled();
+			await user.type(screen.getByLabelText("Project title"), "Portal");
+			await user.click(add);
+			const close = await screen.findByRole("button", {
+				name: `Close ${kind} for proj_draft`,
+			});
+			expect(
+				screen.getByRole("button", { name: "Create project" }),
+			).toBeDisabled();
+			expect(screen.getByText("Sources for proj_draft")).toBeVisible();
+			await user.click(close);
+			await user.click(
+				screen.getByRole("button", { name: "Create project" }),
+			);
+			await waitFor(() =>
+				expect(pushMock).toHaveBeenCalledWith(
+					"/app/example-org/projects/proj_new?tab=context",
+				),
+			);
+			expect(saveDraftMock).toHaveBeenCalledTimes(1);
+			expect(createProjectMock.mock.calls[0][0].draftKey).toBe(
+				saveDraftMock.mock.calls[0][0].draftKey,
+			);
+		},
+	);
+	it("keeps creation available after a failed source draft and retries on demand", async () => {
+		const user = userEvent.setup();
+		saveDraftMock.mockRejectedValueOnce(new Error("Unavailable"));
+		renderForm();
+		await user.type(screen.getByLabelText("Project title"), "Portal");
+		const add = screen.getByRole("button", { name: "Upload files" });
+		await user.click(add);
+		await screen.findByText(/Draft not saved/);
+		expect(screen.getByTestId("simplified-create-project")).toBeEnabled();
+		await user.click(add);
 		await user.click(
-			await screen.findByRole("option", {
-				name: /Discovery \/ Planning/,
+			await screen.findByRole("button", {
+				name: "Close file for proj_draft",
 			}),
 		);
-
-		expect(
-			await screen.findByTestId("simplified-expected-dev-start"),
-		).toBeInTheDocument();
+		await waitFor(() => expect(add).toHaveFocus());
+		expect(saveDraftMock).toHaveBeenCalledTimes(2);
 	});
-
-	// The card's Data Rules say only "non-empty", but creation has enforced a
-	// real floor since #2165 so the readiness checklist and the form agree
-	// about what counts as a brief. The boundary is the whole assertion.
-	it("rejects a 50-character brief and accepts a 51-character one", async () => {
+	it("starts with just a title without assigning a phase or generating anything", async () => {
 		const user = userEvent.setup();
 		renderForm();
-
+		expect(screen.getByTestId("simplified-create-project")).toBeDisabled();
 		await user.type(
 			screen.getByTestId("simplified-project-name"),
 			"Portal",
 		);
-		await chooseDevelopmentPhase(user);
-
-		const description = screen.getByTestId(
-			"simplified-project-description",
-		);
-		await user.clear(description);
-		await user.type(description, BRIEF_50);
-
-		await waitFor(() => {
-			expect(
-				screen.getByTestId("simplified-create-project"),
-			).toBeDisabled();
-		});
-
-		await user.type(description, "x");
-
-		await waitFor(() => {
-			expect(
-				screen.getByTestId("simplified-create-project"),
-			).toBeEnabled();
-		});
-	});
-
-	// FR11: the picker's `min` stops the calendar offering a past day, but a
-	// typed one still gets through, and a start date already in the past would
-	// immediately un-quiet the codebase items the date exists to quiet.
-	it("holds a Discovery project until it has a future start date", async () => {
-		const user = userEvent.setup();
-		renderForm();
-
-		await user.type(
-			screen.getByTestId("simplified-project-name"),
-			"Portal",
-		);
-		await user.type(
-			screen.getByTestId("simplified-project-description"),
-			BRIEF_51,
-		);
-		await user.click(screen.getByTestId("simplified-project-phase"));
 		await user.click(
-			await screen.findByRole("option", {
-				name: /Discovery \/ Planning/,
-			}),
+			screen.getByRole("button", { name: "Create project" }),
 		);
-
-		// No date yet.
-		expect(screen.getByTestId("simplified-create-project")).toBeDisabled();
-
-		const dateInput = await screen.findByTestId(
-			"simplified-expected-dev-start",
+		await waitFor(() =>
+			expect(pushMock).toHaveBeenCalledWith(
+				"/app/example-org/projects/proj_new",
+			),
 		);
-		expect(dateInput).toHaveAttribute(
-			"min",
-			new Date().toLocaleDateString("en-CA"),
-		);
-
-		await user.type(dateInput, "2020-01-01");
-		await waitFor(() => {
-			expect(
-				screen.getByTestId("simplified-create-project"),
-			).toBeDisabled();
-		});
-
-		await user.clear(dateInput);
-		await user.type(dateInput, tomorrowIso());
-		await waitFor(() => {
-			expect(
-				screen.getByTestId("simplified-create-project"),
-			).toBeEnabled();
-		});
-	});
-
-	it("will not submit without a phase", async () => {
-		const user = userEvent.setup();
-		renderForm();
-
-		await user.type(
-			screen.getByTestId("simplified-project-name"),
-			"Portal",
-		);
-		await user.type(
-			screen.getByTestId("simplified-project-description"),
-			BRIEF_51,
-		);
-
-		expect(screen.getByTestId("simplified-create-project")).toBeDisabled();
+		expect(createProjectMock).toHaveBeenCalledTimes(1);
+		const input = createProjectMock.mock.calls[0][0];
+		expect(input.name).toBe("Portal");
+		expect(input).not.toHaveProperty("projectPhase");
+		expect(input.expectedDevelopmentStartDate).toBeUndefined();
+		expect(input.selectedDocumentTypes).toBeUndefined();
 	});
 });
 
 describe("SimplifiedProjectCreationForm — creating a new project", () => {
-	it("creates the project and generates nothing", async () => {
+	it("recovers draft saving after failed creation and offers retry for a failed save", async () => {
 		const user = userEvent.setup();
 		renderForm();
+		await user.type(
+			screen.getByTestId("simplified-project-name"),
+			"Portal",
+		);
+		await user.type(
+			screen.getByTestId("simplified-project-description"),
+			BRIEF,
+		);
+		await screen.findByText("Draft saved", {}, { timeout: 3000 });
+		createProjectMock.mockRejectedValueOnce(new Error("Unavailable"));
+		await user.click(screen.getByTestId("simplified-create-project"));
+		await waitFor(() =>
+			expect(
+				screen.getByTestId("simplified-create-project"),
+			).toBeEnabled(),
+		);
+		saveDraftMock.mockRejectedValueOnce(new Error("Unavailable"));
+		await user.type(screen.getByTestId("simplified-project-name"), "s");
+		await user.click(
+			await screen.findByRole(
+				"button",
+				{ name: "Retry" },
+				{ timeout: 3000 },
+			),
+		);
+		await screen.findByText("Draft saved");
+		expect(saveDraftMock).toHaveBeenLastCalledWith(
+			expect.objectContaining({ name: "Portals" }),
+		);
+	});
+
+	it("creates the project and generates nothing", async () => {
+		const user = userEvent.setup();
+		const { invalidate } = renderForm();
 
 		await user.type(
 			screen.getByTestId("simplified-project-name"),
@@ -317,9 +330,8 @@ describe("SimplifiedProjectCreationForm — creating a new project", () => {
 		);
 		await user.type(
 			screen.getByTestId("simplified-project-description"),
-			BRIEF_51,
+			BRIEF,
 		);
-		await chooseDevelopmentPhase(user);
 		await user.click(screen.getByTestId("simplified-create-project"));
 
 		await waitFor(() => {
@@ -329,17 +341,26 @@ describe("SimplifiedProjectCreationForm — creating a new project", () => {
 		const payload = createProjectMock.mock.calls[0]?.[0];
 		expect(payload).toMatchObject({
 			name: "Portal",
-			projectPhase: "DEVELOPMENT_EXECUTION",
+			description: BRIEF,
 			organizationId: "org_1",
 		});
-		// A Development project has no expected start date to give.
+		expect(payload).not.toHaveProperty("projectPhase");
 		expect(payload.expectedDevelopmentStartDate).toBeUndefined();
-		// The four fields on the form and nothing that would start a job:
+		// The two fields on the form and nothing that would start a job:
 		// no repository, no backlog, no document selection or prompts.
 		expect(payload).not.toHaveProperty("selectedDocumentTypes");
 		expect(payload).not.toHaveProperty("documentPrompts");
 		expect(payload).not.toHaveProperty("repositoryUrl");
 
+		for (const key of [
+			"projects.list",
+			"reports.organizationProjects",
+			"projects.listDrafts",
+		]) {
+			expect(invalidate).toHaveBeenCalledWith({
+				queryKey: [key, { organizationId: "org_1" }],
+			});
+		}
 		// Lands on the project, where the readiness checklist takes over.
 		expect(pushMock).toHaveBeenCalledWith(
 			"/app/example-org/projects/proj_new",
@@ -358,9 +379,8 @@ describe("SimplifiedProjectCreationForm — creating a new project", () => {
 		);
 		await user.type(
 			screen.getByTestId("simplified-project-description"),
-			BRIEF_51,
+			BRIEF,
 		);
-		await chooseDevelopmentPhase(user);
 
 		await waitFor(() => {
 			expect(saveDraftMock).toHaveBeenCalled();
@@ -407,32 +427,6 @@ describe("SimplifiedProjectCreationForm — creating a new project", () => {
 			expect(calls[calls.length - 1]?.[0]?.name).toBe("Portal rewrite");
 		});
 	});
-
-	// FR34: neither field was persisted to a draft before this change, so a
-	// draft resumed after a browser restart lost the two fields the form makes
-	// required.
-	it("persists the phase and start date to the draft", async () => {
-		const user = userEvent.setup();
-		renderForm();
-
-		await user.type(
-			screen.getByTestId("simplified-project-name"),
-			"Portal",
-		);
-		await chooseDevelopmentPhase(user);
-
-		await waitFor(() => {
-			expect(saveDraftMock).toHaveBeenCalled();
-		});
-		const lastCall =
-			saveDraftMock.mock.calls[saveDraftMock.mock.calls.length - 1]?.[0];
-		expect(lastCall).toMatchObject({
-			projectPhase: "DEVELOPMENT_EXECUTION",
-			// Cleared rather than left stale — a Development project has no
-			// expected start date.
-			expectedDevelopmentStartDate: null,
-		});
-	});
 });
 
 describe("SimplifiedProjectCreationForm — resuming a draft", () => {
@@ -440,7 +434,7 @@ describe("SimplifiedProjectCreationForm — resuming a draft", () => {
 		project: {
 			id: "proj_draft",
 			name: "Half-finished",
-			description: BRIEF_51,
+			description: BRIEF,
 			status: "DRAFT",
 			draftKey: "draft-key-from-server",
 			projectPhase: "DEVELOPMENT_EXECUTION",
@@ -448,6 +442,47 @@ describe("SimplifiedProjectCreationForm — resuming a draft", () => {
 		},
 	};
 
+	it.each([true, false])(
+		"returns to Context only when the resumed draft contains sources (%s)",
+		async (hasSources) => {
+			const user = userEvent.setup();
+			projectGetMock.mockResolvedValue(draft);
+			const { queryClient } = renderForm({ projectId: "proj_draft" });
+			await screen.findByDisplayValue(draft.project.name);
+			queryClient.setQueryData(
+				[
+					"projects.contexts.list",
+					{ organizationId: "org_1", projectId: "proj_draft" },
+				],
+				{ contexts: hasSources ? [{ id: "source_a" }] : [] },
+			);
+			await user.click(screen.getByTestId("simplified-create-project"));
+			await waitFor(() =>
+				expect(pushMock).toHaveBeenCalledWith(
+					`/app/example-org/projects/proj_draft${hasSources ? "?tab=context" : ""}`,
+				),
+			);
+		},
+	);
+	it("does not write back a resumed draft until the user edits it", async () => {
+		projectGetMock.mockResolvedValue(draft);
+		renderForm({ projectId: "proj_draft" });
+		const name = await screen.findByDisplayValue(draft.project.name);
+		// Wait through the 500 ms autosave window before making a real edit.
+		await act(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 600));
+		});
+		expect(saveDraftMock).not.toHaveBeenCalled();
+		await userEvent.setup().type(name, "!");
+		await waitFor(() =>
+			expect(saveDraftMock).toHaveBeenCalledWith(
+				expect.objectContaining({
+					draftKey: draft.project.draftKey,
+					name: `${draft.project.name}!`,
+				}),
+			),
+		);
+	});
 	it("prepopulates from the saved draft", async () => {
 		projectGetMock.mockResolvedValue(draft);
 		renderForm({ projectId: "proj_draft" });
@@ -459,7 +494,7 @@ describe("SimplifiedProjectCreationForm — resuming a draft", () => {
 		});
 		expect(
 			screen.getByTestId("simplified-project-description"),
-		).toHaveValue(BRIEF_51);
+		).toHaveValue(BRIEF);
 	});
 
 	// The load-bearing assertion. `projects.create({ draftKey })` would take
@@ -548,7 +583,7 @@ describe("SimplifiedProjectForm — editing a live project", () => {
 		project: {
 			id: "proj_live",
 			name: "Customer portal",
-			description: BRIEF_51,
+			description: BRIEF,
 			status: "ACTIVE",
 			draftKey: null,
 			projectPhase: "DEVELOPMENT_EXECUTION",
@@ -563,20 +598,34 @@ describe("SimplifiedProjectForm — editing a live project", () => {
 	});
 
 	async function renderEditor() {
-		renderForm({ projectId: "proj_live", mode: "edit" });
+		const form = renderForm({ projectId: "proj_live", mode: "edit" });
 		await waitFor(() => {
 			expect(screen.getByTestId("simplified-project-name")).toHaveValue(
 				"Customer portal",
 			);
 		});
+		return form;
 	}
 
-	it("prefills the same four fields from the live project", async () => {
+	it("does not present a blank edit form when the project read fails", async () => {
+		projectGetMock.mockRejectedValueOnce(new Error("unavailable"));
+		renderForm({ projectId: "proj_live", mode: "edit" });
+		const retry = await screen.findByRole("button", { name: "Try again" });
+		expect(screen.queryByTestId("simplified-project-name")).toBeNull();
+		await userEvent.click(retry);
+		await waitFor(() =>
+			expect(screen.getByTestId("simplified-project-name")).toHaveValue(
+				"Customer portal",
+			),
+		);
+	});
+
+	it("prefills the name and description from the live project", async () => {
 		await renderEditor();
 
 		expect(
 			screen.getByTestId("simplified-project-description"),
-		).toHaveValue(BRIEF_51);
+		).toHaveValue(BRIEF);
 		expect(
 			screen.getByTestId("simplified-create-project"),
 		).toHaveTextContent("Save changes");
@@ -587,7 +636,7 @@ describe("SimplifiedProjectForm — editing a live project", () => {
 	// been archived.
 	it("saves without writing the project's status", async () => {
 		const user = userEvent.setup();
-		await renderEditor();
+		const { invalidate, queryClient, view } = await renderEditor();
 
 		await user.clear(screen.getByTestId("simplified-project-name"));
 		await user.type(
@@ -605,9 +654,43 @@ describe("SimplifiedProjectForm — editing a live project", () => {
 			name: "Partner portal",
 		});
 		expect(payload).not.toHaveProperty("status");
+		expect(payload).not.toHaveProperty("projectPhase");
+		expect(payload).not.toHaveProperty("expectedDevelopmentStartDate");
 		expect(createProjectMock).not.toHaveBeenCalled();
+		for (const key of ["projects.list", "reports.organizationProjects"]) {
+			expect(invalidate).toHaveBeenCalledWith({
+				queryKey: [key, { organizationId: "org_1" }],
+			});
+		}
+		expect(invalidate).toHaveBeenCalledWith({
+			queryKey: [
+				"projects.get",
+				{ id: "proj_live", organizationId: "org_1" },
+			],
+			refetchType: "none",
+		});
 		expect(pushMock).toHaveBeenCalledWith(
 			"/app/example-org/projects/proj_live",
+		);
+		// A stale refetch is too late if the previous name already seeded
+		// the new editor. Reopen against the very same client.
+		view.unmount();
+		projectGetMock.mockResolvedValue({
+			project: { ...liveProject.project, name: "Partner portal" },
+		});
+		render(
+			<QueryClientProvider client={queryClient}>
+				<SimplifiedProjectForm
+					organizationId="org_1"
+					projectId="proj_live"
+					mode="edit"
+				/>
+			</QueryClientProvider>,
+		);
+		await waitFor(() =>
+			expect(screen.getByTestId("simplified-project-name")).toHaveValue(
+				"Partner portal",
+			),
 		);
 	});
 

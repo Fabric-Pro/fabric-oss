@@ -1,3 +1,15 @@
+import {
+	answerPrompt,
+	needSource,
+	recallPrompt,
+	topicQuestion,
+	tutorStart,
+} from "@repo/utils/socratic-tutor";
+import {
+	guideAwaitingReply,
+	guideStart,
+	isProjectBriefStarter,
+} from "@repo/utils/stella-guide";
 /**
  * Intent-clarity activity for the Fabric Agent orchestrator.
  *
@@ -14,6 +26,7 @@
 import { AI_CALL_PURPOSES } from "@repo/ai/lib/call-purpose";
 import { logger } from "@repo/logs";
 import { usageOriginFields } from "../../workflows/orchestrator/usage-attribution";
+import { isFocusedChat } from "../lib/definition-question";
 import { resolveFabricSelfKnowledgeIntakeRule } from "../lib/fabric-self-knowledge";
 import {
 	activityAbortSignal,
@@ -37,6 +50,7 @@ const CLARITY_HEARTBEAT_INTERVAL_MS = 5_000;
 const PROJECT_CONTEXT_CHARS = 8000;
 
 export interface AnalyzeIntentClarityInput {
+	plainChat?: boolean;
 	message: string;
 	projectContext?: string;
 	/**
@@ -133,8 +147,45 @@ export async function analyzeIntentClarityActivity(
 	input: AnalyzeIntentClarityInput,
 ): Promise<AnalyzeIntentClarityResult> {
 	const message = (input.message || "").trim();
+	const summary = input.conversationSummary?.trimEnd();
+	// The clarity model only sees the raw request, never the authorized
+	// excerpts. The selected project and the starter already define the task.
+	if (input.projectId && isProjectBriefStarter(message)) {
+		return {
+			needsClarification: false,
+			reasoning: "The project brief has an explicit scope.",
+		};
+	}
+	if (
+		guideStart(message) !== null ||
+		(summary && guideAwaitingReply(summary)) ||
+		tutorStart(message) !== null ||
+		summary?.endsWith(answerPrompt) ||
+		summary?.endsWith(recallPrompt) ||
+		summary?.endsWith(topicQuestion) ||
+		summary?.endsWith(needSource)
+	) {
+		return {
+			needsClarification: false,
+			reasoning: "Stella is following a guided conversation.",
+		};
+	}
 	if (!message) {
 		return { needsClarification: false, reasoning: "Empty message." };
+	}
+
+	if (
+		input.plainChat &&
+		!input.projectId &&
+		!input.projectContext &&
+		!input.organizationContext &&
+		!input.frameId &&
+		isFocusedChat(message, Boolean(summary))
+	) {
+		return {
+			needsClarification: false,
+			reasoning: "Clear conversational request.",
+		};
 	}
 
 	// Outside the model's try: the resolver never throws, and falls back to

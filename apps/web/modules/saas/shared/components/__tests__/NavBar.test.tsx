@@ -363,7 +363,7 @@ describe("NavBar — guest sidebar hygiene", () => {
 		setupNonGuestOrgContext();
 		renderNavBar();
 		const triggers = screen.getAllByRole("button", {
-			name: /Open Fabric Agent/,
+			name: /Open Stella/,
 		});
 		expect(triggers).toHaveLength(2);
 		for (const button of triggers) {

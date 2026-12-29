@@ -600,6 +600,8 @@ function ProjectDetailsTabs({ projectId, organizationSlug }: Props) {
 
 	const tabGates = useProjectTabGates();
 
+	const parlumeEnabled = useFeatureFlag("PARLUME_MEETINGS");
+
 	// Decoration, not a gate — deliberately separate from `tabGates`, which
 	// decides which tabs EXIST for this viewer. A beta tab is a visible tab.
 	const showBetaLabel = useFeatureFlag("PUBLISHING_SUITE_BETA_LABEL");
@@ -1703,6 +1705,8 @@ function ProjectDetailsTabs({ projectId, organizationSlug }: Props) {
 								meetingActions={
 									canManageMeetingSources ? (
 										<ContextMeetingActions
+											parlumeEnabled={parlumeEnabled}
+											basePath={basePath}
 											projectId={projectId}
 											organizationId={
 												organizationId ?? null

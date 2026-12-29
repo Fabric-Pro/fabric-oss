@@ -10,7 +10,7 @@ import {
 	type TimeReport,
 	type TimeReportRow,
 } from "@saas/time-tracking/lib/report-table";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
@@ -85,9 +85,58 @@ function renderTable() {
 	);
 }
 
+describe("TimeReportTable people", () => {
+	it("lists each person's totals, closed, and opens only their entries", async () => {
+		renderTable();
+
+		const member = screen.getByRole("button", { name: "Member A" });
+		expect(member).toHaveAttribute("aria-expanded", "false");
+		expect(member.closest("tr")).toHaveTextContent("Member A2h0m2h");
+		expect(screen.queryByRole("button", { name: /^details/ })).toBeNull();
+
+		await userEvent.click(member);
+
+		expect(member).toHaveAttribute("aria-expanded", "true");
+		const entry = screen.getByRole("button", { name: /^details/ });
+		expect(entry).not.toHaveTextContent("Member A");
+		const cells = within(
+			entry.closest("tr") as HTMLTableRowElement,
+		).getAllByRole("cell");
+		expect(cells.slice(1).map((cell) => cell.textContent)).toEqual([
+			"2h",
+			"",
+			"2h",
+		]);
+
+		await userEvent.click(member);
+		expect(screen.queryByRole("button", { name: /^details/ })).toBeNull();
+	});
+
+	it("opens a person in one project without opening them in another", async () => {
+		const [alpha] = buildReportTable(report);
+		render(
+			<TimeReportTable
+				projects={[alpha, { ...alpha, projectId: "project-b" }]}
+				totals={report.totals}
+				showTotal
+				initiallyExpanded={["project-a", "project-b"]}
+			/>,
+		);
+
+		const [first, second] = screen.getAllByRole("button", {
+			name: "Member A",
+		});
+		await userEvent.click(first);
+
+		expect(first).toHaveAttribute("aria-expanded", "true");
+		expect(second).toHaveAttribute("aria-expanded", "false");
+	});
+});
+
 describe("TimeReportTable quick view", () => {
 	it("opens an entry's full details, with whose entry it is", async () => {
 		renderTable();
+		await userEvent.click(screen.getByRole("button", { name: "Member A" }));
 
 		const [first] = screen.getAllByRole("button", { name: /^details/ });
 		expect(first).toHaveTextContent(/F-12 Invoice export · Development/);
@@ -122,9 +171,8 @@ describe("TimeReportTable quick view", () => {
 
 	it("leaves out what an entry does not have", async () => {
 		renderTable();
-
-		const [, second] = screen.getAllByRole("button", { name: /^details/ });
-		await userEvent.click(second);
+		await userEvent.click(screen.getByRole("button", { name: "Member B" }));
+		await userEvent.click(screen.getByRole("button", { name: /^details/ }));
 
 		const panel = await screen.findByTestId("time-entry-quick-view");
 		expect(panel).toHaveTextContent("Member B");
@@ -143,12 +191,13 @@ describe("TimeReportTable pagination", () => {
 		const totals = { ...report.totals, totalMinutes: 15_000 };
 		render(
 			<TimeReportTable
-				projects={[{ ...report.projects[0], entries }]}
+				projects={buildReportTable({ ...report, rows: entries })}
 				totals={totals}
 				showTotal
 				initiallyExpanded={["project-a"]}
 			/>,
 		);
+		await user.click(screen.getByRole("button", { name: "Member A" }));
 		const details = () =>
 			screen.getAllByRole("button", { name: /^details/ });
 		expect(details()).toHaveLength(50);
@@ -173,5 +222,76 @@ describe("TimeReportTable pagination", () => {
 		expect(screen.getByRole("row", { name: /^total/ })).toHaveTextContent(
 			"250h",
 		);
+	});
+
+	function entriesOf(name: string, userId: string, count: number) {
+		return Array.from({ length: count }, (_, i) =>
+			row({
+				id: `${userId}-${i + 1}`,
+				userId,
+				userName: name,
+				description: `${name} note ${i + 1}.`,
+			}),
+		);
+	}
+
+	function table(rows: TimeReportRow[]) {
+		return (
+			<TimeReportTable
+				projects={buildReportTable({ ...report, rows })}
+				totals={report.totals}
+				showTotal
+				initiallyExpanded={["project-a"]}
+			/>
+		);
+	}
+
+	it("falls back to the last page when fewer entries come back", async () => {
+		const { rerender } = render(
+			table(entriesOf("Member A", "user-1", 125)),
+		);
+		await userEvent.click(screen.getByRole("button", { name: "Member A" }));
+		const next = screen.getByRole("button", { name: "nextEntries" });
+		await userEvent.click(next);
+		await userEvent.click(next);
+
+		rerender(table(entriesOf("Member A", "user-1", 60)));
+
+		const details = screen.getAllByRole("button", { name: /^details/ });
+		expect(details).toHaveLength(10);
+		expect(details[0]).toHaveTextContent("note 51.");
+	});
+
+	it("pages one person without moving another", async () => {
+		render(
+			table([
+				...entriesOf("Member A", "user-1", 60),
+				...entriesOf("Member B", "user-2", 60),
+			]),
+		);
+		await userEvent.click(screen.getByRole("button", { name: "Member A" }));
+		await userEvent.click(screen.getByRole("button", { name: "Member B" }));
+
+		await userEvent.click(
+			screen.getAllByRole("button", { name: "nextEntries" })[0],
+		);
+
+		expect(screen.getAllByText(/Member A note/)).toHaveLength(10);
+		expect(screen.getAllByText(/Member B note/)).toHaveLength(50);
+	});
+
+	it("opens namesakes independently", async () => {
+		render(
+			table([
+				...entriesOf("Sam", "user-1", 1),
+				...entriesOf("Sam", "user-2", 1),
+			]),
+		);
+		const [first, second] = screen.getAllByRole("button", { name: "Sam" });
+
+		await userEvent.click(first);
+
+		expect(first).toHaveAttribute("aria-expanded", "true");
+		expect(second).toHaveAttribute("aria-expanded", "false");
 	});
 });

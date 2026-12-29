@@ -95,7 +95,10 @@ const records = [
 
 /** Model the database helper: folder files without guidance take their folder's. */
 const folderDescriptions = new Map<string, string>();
-const optOut = { inheritFolderGuidance: false };
+const optOut = {
+	inheritFolderGuidance: false,
+	project: { id: tenant.projectId, organizationId: tenant.organizationId },
+};
 
 beforeEach(() => {
 	vi.clearAllMocks();
@@ -177,6 +180,7 @@ describe("project-scoped URL-page hydration", () => {
 		expect(h.pages.mock.calls[0][0].where).toEqual({
 			id: { in: ["own-page", "foreign-org", "foreign-project"] },
 			parentContext: {
+				indexingExcluded: false,
 				project: {
 					id: tenant.projectId,
 					organizationId: tenant.organizationId,
@@ -199,7 +203,19 @@ describe("project-scoped URL-page hydration", () => {
 		expect(
 			result.flatMap(({ context }) => (context ? [context.id] : [])),
 		).toEqual(["personal-page"]);
-		expect(h.context.mock.calls).toEqual([["personal-page", optOut]]);
+		expect(h.context.mock.calls).toEqual([
+			[
+				"personal-page",
+				{
+					...optOut,
+					project: {
+						id: tenant.projectId,
+						userId: tenant.userId,
+						organizationId: null,
+					},
+				},
+			],
+		]);
 		expect(h.pages.mock.calls[0][0].where.parentContext.project).toEqual({
 			id: tenant.projectId,
 			userId: tenant.userId,
@@ -215,6 +231,7 @@ describe("project-scoped URL-page hydration", () => {
 		});
 		expect(h.rows.mock.calls[0][0].where).toEqual({
 			id: { in: ["own-page"] },
+			indexingExcluded: false,
 			project: {
 				id: tenant.projectId,
 				organizationId: tenant.organizationId,

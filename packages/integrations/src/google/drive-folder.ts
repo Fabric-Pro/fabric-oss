@@ -573,13 +573,16 @@ export async function lookupGoogleDriveItemsInFolder(
 	params: {
 		folderItemId: string;
 		itemIds: string[];
+		includeVersion?: boolean;
 		maxDepth?: number;
 		onProgress?: (progress: DriveReadProgress) => void;
 	},
 ): Promise<{ items: DriveItemPlacement[] }> {
 	const { itemIds, onProgress } = params;
 	const maxDepth = params.maxDepth ?? DRIVE_TREE_MAX_DEPTH;
-	const fields = "id,parents,trashed,driveId";
+	const fields = params.includeVersion
+		? "id,parents,trashed,driveId,md5Checksum,version"
+		: "id,parents,trashed,driveId";
 
 	const placements: DriveItemPlacement[] = [];
 	let requests = 0;
@@ -634,7 +637,15 @@ export async function lookupGoogleDriveItemsInFolder(
 				return { itemId, state: "outside" };
 			}
 			if (parentId === folder.file.id) {
-				return { itemId, state: "inside" };
+				return {
+					itemId,
+					state: "inside",
+					...(params.includeVersion &&
+					item.file.id === itemId &&
+					(item.file.md5Checksum || item.file.version)
+						? { contentVersion: contentVersion(item.file) }
+						: {}),
+				};
 			}
 			if (depth === maxDepth) {
 				return { itemId, state: "outside" };

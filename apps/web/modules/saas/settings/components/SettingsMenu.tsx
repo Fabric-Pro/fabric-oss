@@ -26,10 +26,12 @@ export type SettingsMenuSection = {
 	/** Omitted or empty: the menu draws a hairline instead of a label. */
 	title?: string;
 	avatar?: ReactNode;
+	secondary?: boolean;
 	items: {
 		title: string;
 		href: string;
 		icon?: ReactNode;
+		keywords?: string;
 	}[];
 };
 
@@ -50,6 +52,11 @@ export function SettingsMenu({
 
 	const isActiveMenuItem = (href: string) =>
 		pathname === href || pathname.startsWith(`${href}/`);
+
+	const currentItem = menuItems
+		.flatMap((group) => group.items)
+		.filter((item) => isActiveMenuItem(item.href))
+		.sort((a, b) => b.href.length - a.href.length)[0];
 
 	// Keep the active settings item in view when navigating to sections further
 	// down the list (such as Account settings under `/settings/account/*`).
@@ -73,62 +80,63 @@ export function SettingsMenu({
 				className="min-w-0 lg:h-full"
 			>
 				<div className="rounded-lg border border-border bg-card lg:flex lg:h-full lg:flex-col lg:rounded-none lg:border-0 lg:bg-transparent">
-					{/* Mobile horizontal strip — hidden on desktop so collapsing/expanding
-					    the settings rail never shifts the vertical position of icons. */}
-					<div className="border-b border-border/60 px-3 py-3 lg:hidden">
-						<div className="lg:hidden">
-							{menuItems.map((item, index) => (
+					<details key={pathname} className="group lg:hidden">
+						<summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 px-3 text-sm [&::-webkit-details-marker]:hidden">
+							<span className="text-muted-foreground [&_svg]:size-4">
+								{currentItem?.icon}
+							</span>
+							<span className="min-w-0 truncate font-medium">
+								{currentItem?.title ?? "Settings"}
+							</span>
+							<ChevronDownIcon
+								className="ml-auto size-4 shrink-0 text-muted-foreground group-open:rotate-180"
+								aria-hidden
+							/>
+						</summary>
+						<div className="border-t p-2">
+							{menuItems.map((group, index) => (
 								<div
-									key={item.title || `group-${index}`}
-									className="space-y-2"
+									key={group.title || `group-${index}`}
+									className="border-b py-1 last:border-b-0"
 								>
-									<div className="flex min-w-0 items-center gap-2">
-										<div className="shrink-0 text-muted-foreground">
-											{item.avatar}
-										</div>
-										<p className="text-xs font-normal text-muted-foreground truncate">
-											{item.title}
+									{group.title && (
+										<p className="flex items-center gap-2 px-2 py-1 text-xs text-muted-foreground">
+											{group.avatar}
+											{group.title}
 										</p>
-									</div>
-									<ul className="no-scrollbar -mx-1 flex list-none gap-1 overflow-x-auto px-1 py-1">
-										{item.items.map((subitem) => (
-											<li
-												key={subitem.href}
-												className="shrink-0"
-											>
+									)}
+									<ul className="list-none">
+										{group.items.map((item) => (
+											<li key={item.href}>
 												<Link
-													href={subitem.href}
-													className={cn(
-														"flex min-h-[32px] items-center gap-2 whitespace-nowrap rounded-md px-2.5 py-1.5 text-sm transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
-														isActiveMenuItem(
-															subitem.href,
-														)
-															? "bg-primary/[0.12] dark:bg-primary/[0.20] font-semibold text-primary-active"
-															: "text-foreground hover:bg-foreground/[0.06]",
-													)}
+													href={item.href}
 													aria-current={
-														isActiveMenuItem(
-															subitem.href,
-														)
+														currentItem?.href ===
+														item.href
 															? "page"
 															: undefined
 													}
+													className="flex min-h-11 items-center gap-2 rounded-md px-2 text-sm hover:bg-muted aria-[current=page]:bg-muted aria-[current=page]:font-medium [&_svg]:size-4"
+													onClick={(e) => {
+														if (
+															item.href ===
+															pathname
+														) {
+															const menu =
+																e.currentTarget.closest(
+																	"details",
+																);
+															if (menu) {
+																menu.open = false;
+																menu.querySelector(
+																	"summary",
+																)?.focus();
+															}
+														}
+													}}
 												>
-													{subitem.icon ? (
-														<span
-															className={cn(
-																"shrink-0 [&_svg]:size-4 [&_svg]:opacity-100",
-																isActiveMenuItem(
-																	subitem.href,
-																)
-																	? "text-primary [&_svg]:text-primary"
-																	: "text-foreground [&_svg]:text-foreground",
-															)}
-														>
-															{subitem.icon}
-														</span>
-													) : null}
-													<span>{subitem.title}</span>
+													{item.icon}
+													{item.title}
 												</Link>
 											</li>
 										))}
@@ -136,8 +144,7 @@ export function SettingsMenu({
 								</div>
 							))}
 						</div>
-					</div>
-
+					</details>
 					<div className="hidden lg:flex lg:min-h-0 lg:flex-1 lg:flex-col">
 						<div className="relative flex min-h-0 flex-1 flex-col">
 							<div
@@ -172,16 +179,14 @@ export function SettingsMenu({
 																collapsed
 																	? "justify-center px-2"
 																	: "gap-2.5",
-																isActiveMenuItem(
-																	subitem.href,
-																)
-																	? "bg-primary/[0.12] dark:bg-primary/[0.20] font-semibold text-primary-active"
-																	: "text-foreground hover:bg-foreground/[0.06]",
+																currentItem?.href ===
+																	subitem.href
+																	? "bg-portal-selected font-medium text-foreground"
+																	: "text-foreground hover:bg-portal-hover",
 															)}
 															aria-current={
-																isActiveMenuItem(
-																	subitem.href,
-																)
+																currentItem?.href ===
+																subitem.href
 																	? "page"
 																	: undefined
 															}
@@ -195,11 +200,10 @@ export function SettingsMenu({
 																<span
 																	className={cn(
 																		"flex shrink-0 items-center justify-center transition-colors [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:opacity-100",
-																		isActiveMenuItem(
-																			subitem.href,
-																		)
-																			? "text-primary [&_svg]:text-primary"
-																			: "text-foreground [&_svg]:text-foreground",
+																		currentItem?.href ===
+																			subitem.href
+																			? "text-foreground"
+																			: "text-muted-foreground",
 																	)}
 																>
 																	{

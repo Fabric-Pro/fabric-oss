@@ -53,9 +53,9 @@ import {
 	budgetContinuationSeed,
 	InvalidBudgetContinuationError,
 } from "./budget-continuation";
+import { projectBriefEvidence } from "./project-brief-evidence";
 import { resolveRequestTenant } from "./stream/resolve-request-tenant";
 import {
-	executionModeUsesTurns,
 	resolveClientRequestKey,
 	resolveTurnOrganization,
 } from "./turn-admission";
@@ -237,11 +237,14 @@ export async function resolveOrchestratorTurnRequest({
 		typeof requestedConversationId === "string" && requestedConversationId
 			? requestedConversationId
 			: undefined;
+	let privateChat = false;
 	if (conversationId) {
 		const owned = await db.agentConversation.findFirst({
 			where: { id: conversationId, userId, organizationId },
-			select: { id: true },
+			select: { id: true, visibility: true, status: true },
 		});
+		privateChat =
+			owned?.visibility === "PRIVATE" && owned.status === "ACTIVE";
 		if (!owned) {
 			console.warn(
 				"[Orchestrator Stream] Conversation is not accessible to the caller; refusing",
@@ -307,10 +310,7 @@ export async function resolveOrchestratorTurnRequest({
 				: null;
 	if (
 		continueFromTurnId === null ||
-		(continueFromTurnId &&
-			(!conversationId ||
-				requestedExecutionId ||
-				!executionModeUsesTurns(executionMode)))
+		(continueFromTurnId && (!conversationId || requestedExecutionId))
 	) {
 		return new InvalidBudgetContinuationError().response();
 	}
@@ -364,6 +364,7 @@ export async function resolveOrchestratorTurnRequest({
 
 	// Resolve project ID from conversation if not provided
 	let projectId = providedProjectId;
+	let projectLookupFailed = false;
 	if (!projectId && conversationId) {
 		try {
 			const { getConversationProject } = await import("@repo/database");
@@ -377,6 +378,7 @@ export async function resolveOrchestratorTurnRequest({
 				);
 			}
 		} catch (err) {
+			projectLookupFailed = true;
 			console.warn(
 				"[Orchestrator API] Failed to resolve project from conversation:",
 				err instanceof Error ? err.message : String(err),
@@ -384,6 +386,28 @@ export async function resolveOrchestratorTurnRequest({
 		}
 	}
 
+	// Decide before filtering inaccessible attachments. A rejected project or
+	// workspace must never turn a scoped request into a broader search.
+	const allowContextDiscovery =
+		privateChat &&
+		advisorOrigin === true &&
+		surface === "loom-orchestrator" &&
+		Array.isArray(enabledFabricToolIds) &&
+		enabledFabricToolIds.includes("search_fabric_context") &&
+		!instanceId &&
+		!policyContext &&
+		!launchWorkspaceId &&
+		!launchFrameId &&
+		!projectId &&
+		!projectLookupFailed &&
+		workspaceIds.length === 0 &&
+		(rawWorkspaceIds == null ||
+			(Array.isArray(rawWorkspaceIds) && rawWorkspaceIds.length === 0)) &&
+		Array.isArray(attachedDocumentIds) &&
+		!attachedDocumentIds.length &&
+		Array.isArray(inlineAttachmentContexts) &&
+		!inlineAttachmentContexts.length &&
+		!attachedImageUrls.length;
 	// The project access check below admits an invited guest and ignores
 	// the organization, so it cannot tell that a project belongs to a
 	// different organization than the one this chat runs in. A project
@@ -485,6 +509,25 @@ export async function resolveOrchestratorTurnRequest({
 		organizationId,
 		conversationId,
 		clientRequestKey: clientRequestKey.key,
+		// A new, private project chat may use its explicitly selected project.
+		// Never fall back to it after dropping another requested scope.
+		canStartProjectBrief:
+			privateChat &&
+			advisorOrigin === true &&
+			surface === "loom-orchestrator" &&
+			executionMode === "iterative" &&
+			!effectiveHistory.length &&
+			Array.isArray(enabledFabricToolIds) &&
+			enabledFabricToolIds.includes("search_fabric_context") &&
+			!policyContext &&
+			!launchWorkspaceId &&
+			!launchFrameId &&
+			!continueFromTurnId &&
+			(rawWorkspaceIds == null ||
+				(Array.isArray(rawWorkspaceIds) && !rawWorkspaceIds.length)),
+		...(allowContextDiscovery
+			? { allowContextDiscovery: true as const }
+			: {}),
 		continueFromTurnId,
 		executionMode,
 		message: normalizedMessage,
@@ -733,6 +776,22 @@ export async function buildOrchestratorWorkflowInput({
 				: (message ?? "");
 
 	let messageWithDocumentContext = rawUserMessage;
+	let briefEvidence: Awaited<ReturnType<typeof projectBriefEvidence>>;
+	if (
+		projectId &&
+		organizationId &&
+		!instanceId &&
+		!hasAnyAttachments &&
+		!workspaceIds.length &&
+		request.canStartProjectBrief &&
+		!replayTrajectoryId
+	) {
+		briefEvidence = await projectBriefEvidence(rawUserMessage, {
+			projectId,
+			organizationId,
+			userId,
+		});
+	}
 
 	// Files the user attached this turn, delivered whole.
 	//
@@ -945,6 +1004,7 @@ export async function buildOrchestratorWorkflowInput({
 	const workflowInput: OrchestratorWorkflowInput = {
 		executionId,
 		message: messageWithDocumentContext,
+		...briefEvidence,
 		...(messageWithDocumentContext !== rawUserMessage
 			? { rawUserMessage }
 			: {}),
@@ -1014,6 +1074,9 @@ export async function buildOrchestratorWorkflowInput({
 		// and the feature gate itself (Fizzy #2719). The body is parsed by
 		// hand, so only a literal `true` counts.
 		...(advisorOrigin === true ? { companyContextAdvisor: true } : {}),
+		...(request.allowContextDiscovery
+			? { allowContextDiscovery: true }
+			: {}),
 	};
 	return workflowInput;
 }

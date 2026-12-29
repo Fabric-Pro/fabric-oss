@@ -144,3 +144,34 @@ describe("organization AI model preferences — local models", () => {
 		).not.toBeInTheDocument();
 	});
 });
+
+it("replaces the text catalog with the fixed endpoint while keeping other tasks", async () => {
+	mockGetStatus.mockResolvedValue({
+		localModels: {
+			embedding: { provider: "Ollama", model: "example-embed" },
+		},
+	});
+	mockListAvailable.mockResolvedValue({
+		...anthropicOnly,
+		defaultProvider: "CUSTOM",
+		organizationDefaultProvider: "CUSTOM",
+		configuredProviders: [
+			{
+				...anthropicOnly.configuredProviders[0],
+				provider: "CUSTOM",
+				hasFixedModel: true,
+			},
+		],
+	});
+	renderForm();
+	expect(
+		await screen.findByText("One model for all text tasks"),
+	).toBeVisible();
+	expect(screen.queryByTestId("ai-models-row-CHAT")).toBeNull();
+	expect(screen.getByTestId("local-model-EMBEDDING")).toHaveTextContent(
+		"example-embed",
+	);
+	const imageRow = screen.getByTestId("ai-models-row-IMAGE");
+	expect(within(imageRow).getByText(NO_MODELS)).toBeVisible();
+	expect(within(imageRow).queryByRole("combobox")).toBeNull();
+});

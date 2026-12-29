@@ -1,6 +1,5 @@
 /**
- * Organization settings → Company context (Fizzy #2719): the server page and
- * its breadcrumb.
+ * Organization settings → Company context (Fizzy #2719): the server page and its selected navigation link.
  *
  * With the COMPANY_CONTEXT gate off for the organization in the URL, the page
  * does not exist — the menu entry's absence is pinned in
@@ -30,6 +29,7 @@ vi.mock("next/navigation", () => ({
 	notFound: () => {
 		throw new Error("NEXT_NOT_FOUND");
 	},
+	useSearchParams: () => new URLSearchParams(),
 	usePathname: () => state.pathname,
 }));
 
@@ -72,26 +72,16 @@ vi.mock(
 	}),
 );
 
-vi.mock("@saas/shared/components/PageBreadcrumbs", () => ({
-	PageBreadcrumbs: ({ items }: { items: { label: string }[] }) => (
-		<nav aria-label="Breadcrumb">
-			{items.map((item) => (
-				<span key={item.label}>{item.label}</span>
-			))}
-		</nav>
+vi.mock("next/link", () => ({
+	default: ({ href, children, ...props }: React.ComponentProps<"a">) => (
+		<a href={href} {...props}>
+			{children}
+		</a>
 	),
 }));
 
-vi.mock("@saas/shared/components/TopRightControls", () => ({
-	TopRightControls: () => null,
-}));
-
-vi.mock("@saas/settings/components/SettingsReturnBanner", () => ({
-	SettingsReturnBanner: () => null,
-}));
-
 import CompanyContextPage from "../../app/(saas)/app/(organizations)/[organizationSlug]/settings/company-context/page";
-import { OrgSettingsLayoutClient } from "../../modules/saas/settings/components/OrgSettingsLayoutClient";
+import { SettingsSidebarLayout } from "../../modules/saas/settings/components/SettingsSidebarLayout";
 
 function renderPage() {
 	return CompanyContextPage({
@@ -142,24 +132,31 @@ describe("company context settings page", () => {
 	});
 });
 
-describe("organization settings breadcrumb", () => {
-	it("ends with the page title on the company context page", () => {
-		state.pathname = "/app/example-org/settings/company-context";
-
-		render(
-			<OrgSettingsLayoutClient
-				organizationSlug="example-org"
-				organizationName="Example Org"
-			>
-				<div />
-			</OrgSettingsLayoutClient>,
-		);
-
-		const breadcrumb = screen.getByRole("navigation", {
-			name: "Breadcrumb",
-		});
-		expect(breadcrumb).toHaveTextContent(
-			"Example OrgSettingsCompany context",
-		);
-	});
+it("marks Company context as the current destination in the settings navigation", () => {
+	render(
+		<SettingsSidebarLayout
+			labels={{
+				search: "Find",
+				empty: "None",
+				more: "More",
+				settings: "Settings",
+			}}
+			menuItems={[
+				{
+					title: "Example Org",
+					items: [
+						{
+							title: "Company context",
+							href: "/app/example-org/settings/company-context",
+						},
+					],
+				},
+			]}
+		>
+			<div />
+		</SettingsSidebarLayout>,
+	);
+	expect(
+		screen.getByRole("link", { name: "Company context" }),
+	).toHaveAttribute("aria-current", "page");
 });

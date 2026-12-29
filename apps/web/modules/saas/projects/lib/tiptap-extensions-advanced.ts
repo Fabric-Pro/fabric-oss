@@ -12,6 +12,7 @@ import {
 	mergeAttributes,
 } from "@tiptap/core";
 import { CodeBlockLowlight } from "@tiptap/extension-code-block-lowlight";
+import { isChangeOrigin } from "@tiptap/extension-collaboration";
 import { Color } from "@tiptap/extension-color";
 import { Highlight } from "@tiptap/extension-highlight";
 import { Link } from "@tiptap/extension-link";
@@ -26,6 +27,7 @@ import { TextAlign } from "@tiptap/extension-text-align";
 import { TextStyle } from "@tiptap/extension-text-style";
 import { Typography } from "@tiptap/extension-typography";
 import { Underline } from "@tiptap/extension-underline";
+import { isHistoryTransaction } from "@tiptap/pm/history";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { ReplaceStep } from "@tiptap/pm/transform";
 import { StarterKit } from "@tiptap/starter-kit";
@@ -351,7 +353,11 @@ const MarkUserTypedAsDiffInsert = Extension.create({
 						// already holds; it is not typing.
 						if (
 							!transaction.docChanged ||
-							transaction.getMeta(DIFF_ANSWER_META)
+							transaction.getMeta(DIFF_ANSWER_META) ||
+							// History and Yjs (including room Undo/Redo) bring
+							// their own marks. Never treat those as newly typed.
+							isHistoryTransaction(transaction) ||
+							isChangeOrigin(transaction)
 						) {
 							continue;
 						}

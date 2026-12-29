@@ -10,7 +10,7 @@
  * needs — no fresh factor proof — to take over the deployment. This gate
  * adds the missing precondition, in `hooks.before`, for the destructive
  * Tier-1 paths only (`ADMIN_TIER1_PATHS`, pinned against the installed
- * better-auth@1.7.7 admin plugin):
+ * better-auth@1.7.16 admin plugin):
  *
  *  - the caller must have an ACTIVE second factor (the shared
  *    `isTwoFactorActive` predicate: user flag OR verified enrolment row,
@@ -56,7 +56,7 @@
  *  - Only callers whose resolved session user ACTUALLY carries the
  *    `admin` role. The role check mirrors the plugin's own: it splits
  *    the session user's comma-joined `role` string
- *    (`hasPermission` in better-auth 1.7.7 falls back to the default
+ *    (`hasPermission` in better-auth 1.7.16 falls back to the default
  *    `"user"` role), and this deployment mounts `admin()` with no
  *    options (`../auth.ts`), so no `adminUserIds` shortcut exists to
  *    mirror. A non-admin caller is left to the endpoint's own 403 —
@@ -125,7 +125,7 @@ export const ADMIN_TWO_FACTOR_REQUIRED_ERROR_CODE = "ADMIN_TWO_FACTOR_REQUIRED";
 
 /**
  * The Tier-1 `/admin/*` paths: every destructive or account-affecting
- * admin endpoint in better-auth 1.7.7, pinned by the drift/behavioral
+ * admin endpoint in better-auth 1.7.16, pinned by the drift/behavioral
  * suites. Reads (`list-users`, `get-user`, `list-user-sessions`,
  * `has-permission`) and `/admin/stop-impersonating` are deliberately
  * absent (see the module docblock).

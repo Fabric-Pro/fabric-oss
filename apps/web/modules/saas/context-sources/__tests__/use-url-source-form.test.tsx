@@ -1129,6 +1129,47 @@ describe("describeUnusableProviders (Fizzy #3068)", () => {
 });
 
 describe("useUrlSourceForm — mixed bulk results", () => {
+	it("caps a full batch at four active submissions and continues after a failed URL", async () => {
+		const user = userEvent.setup();
+		const adapter = stubAdapter();
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		let active = 0;
+		let peak = 0;
+		processLinkOf(adapter).mockImplementation(
+			async ({ url }: { url: string }) => {
+				peak = Math.max(peak, ++active);
+				await gate;
+				active--;
+				if (url.endsWith("/7")) {
+					throw new Error("Example failure");
+				}
+			},
+		);
+		const { onComplete, invalidateSpy } = renderHost(adapter);
+		await waitForPreflight();
+		await user.click(screen.getByRole("tab", { name: /Multiple URLs/i }));
+		await user.click(
+			await screen.findByLabelText(/URLs \(one per line\)/i),
+		);
+		await user.paste(
+			Array.from(
+				{ length: 50 },
+				(_, i) => `https://example.com/${i}`,
+			).join("\n"),
+		);
+		await user.click(screen.getByRole("button", { name: /^Add 50 URLs$/ }));
+		expect(adapter.processLink).toHaveBeenCalledTimes(4);
+		release();
+		await screen.findByText(/Example failure/);
+		expect(peak).toBe(4);
+		expect(adapter.processLink).toHaveBeenCalledTimes(50);
+		expect(invalidateSpy).toHaveBeenCalledTimes(1);
+		expect(onComplete).not.toHaveBeenCalled();
+	});
+
 	it("invalidates the list for the URLs that landed even though the batch also hit the provider gate", async () => {
 		const user = userEvent.setup();
 		const adapter = stubAdapter();

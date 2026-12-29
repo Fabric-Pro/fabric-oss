@@ -831,3 +831,80 @@ export async function hasDocumentCapacity(
 
 	return workspace._count.documents < workspace.documentLimit;
 }
+
+// One batched equivalent of getWorkspaceAccessContext for retrieval. Repeat
+// this predicate when hydrating hits: the index may outlive a permission.
+export function readableWorkspaceWhere(
+	userId: string,
+	organizationId?: string | null,
+): Prisma.WorkspaceWhereInput {
+	if (!userId || !organizationId) {
+		return { id: { in: [] } };
+	}
+	return {
+		organizationId,
+		organization: { deletedAt: null, members: { some: { userId } } },
+		OR: [
+			{ userId },
+			{ administrators: { some: { userId } } },
+			{ contributors: { some: { userId } } },
+			{ stakeholders: { some: { userId } } },
+		],
+	};
+}
+
+export async function filterSearchWorkspaceIds(params: {
+	workspaceIds: string[];
+	includeSettings?: boolean;
+	userId: string;
+	organizationId?: string | null;
+}) {
+	const { userId, organizationId } = params;
+	const ids = [...new Set(params.workspaceIds)];
+	if (!organizationId || !userId || !ids.length) {
+		return { allowed: [] as string[], dropped: ids };
+	}
+	const settingsSelect = {
+		select: { topK: true, similarityThreshold: true },
+	};
+
+	const where = {
+		...readableWorkspaceWhere(userId, organizationId),
+		id: { in: ids },
+	};
+	const settings = new Map<
+		string,
+		{ topK: number | null; similarityThreshold: number | null }
+	>();
+	const allowed = new Set<string>();
+	if (params.includeSettings) {
+		const rows = await db.workspace.findMany({
+			where,
+			select: {
+				id: true,
+				ragSettings: settingsSelect,
+				organization: { select: { ragSettings: settingsSelect } },
+			},
+		});
+		for (const row of rows) {
+			allowed.add(row.id);
+			const effective = row.ragSettings ?? row.organization?.ragSettings;
+			if (effective) {
+				settings.set(row.id, effective);
+			}
+		}
+	} else {
+		const rows = await db.workspace.findMany({
+			where,
+			select: { id: true },
+		});
+		for (const row of rows) {
+			allowed.add(row.id);
+		}
+	}
+	return {
+		settings,
+		allowed: ids.filter((id) => allowed.has(id)),
+		dropped: ids.filter((id) => !allowed.has(id)),
+	};
+}

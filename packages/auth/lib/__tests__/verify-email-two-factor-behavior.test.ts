@@ -9,9 +9,10 @@
  * WHY THIS FILE EXISTS. The gate no longer enumerates the paths it challenges;
  * it challenges every fresh session mint for a `twoFactorEnabled` user and
  * exempts a listed few (`../two-factor-gate.ts`). That inversion closes the
- * fail-open hole — `/verify-email` alone mints on three branches, only one of
- * which honours `autoSignInAfterVerification` — but it puts every
- * session-touching endpoint in the blast radius. So the negative half of this
+ * fail-open hole — `/verify-email` mints whenever `autoSignInAfterVerification`
+ * is on, and before better-auth 1.7.16 a signed-out change-email click minted
+ * too, whatever that option said — but it puts every session-touching endpoint
+ * in the blast radius. So the negative half of this
  * suite matters as much as the positive half: a refresh-shaped request from a
  * 2FA user (a cookie rewrite, an org switch, a sliding-expiry bump) must come
  * through untouched, or the gate logs the whole product out.
@@ -541,11 +542,43 @@ async function makeSessionRefreshDue(instance: Instance, token: string) {
 	});
 }
 
-/** Mint the JWT the second click of a change-email flow carries. */
-function changeEmailVerificationToken(fromEmail: string, toEmail: string) {
+/**
+ * Mint the JWT the second click of a change-email flow carries. Better Auth
+ * 1.7.16 binds it to the account it was issued to and refuses one without a
+ * `userId`.
+ */
+function changeEmailVerificationToken(
+	fromEmail: string,
+	toEmail: string,
+	userId?: string,
+) {
 	return createEmailVerificationToken(TEST_SECRET, fromEmail, toEmail, 3600, {
 		requestType: "change-email-verification",
+		...(userId ? { userId } : {}),
 	});
+}
+
+/** Mint the JWT an ordinary sign-up verification link carries. */
+function plainVerificationToken(email: string, userId: string) {
+	return createEmailVerificationToken(TEST_SECRET, email, undefined, 3600, {
+		userId,
+	});
+}
+
+async function readUser(instance: Instance, userId: string) {
+	return (await instance.db.findOne({
+		model: "user",
+		where: [{ field: "id", value: userId }],
+	})) as { email: string; emailVerified: boolean } | null;
+}
+
+async function testUserId(instance: Instance): Promise<string> {
+	const user = (await instance.db.findOne({
+		model: "user",
+		where: [{ field: "email", value: instance.testUser.email }],
+	})) as { id: string } | null;
+	expect(user).toBeTruthy();
+	return user?.id as string;
 }
 
 function lastObservationFor(instance: Instance, path: string) {
@@ -555,14 +588,20 @@ function lastObservationFor(instance: Instance, path: string) {
 }
 
 describe("/verify-email 2FA enforcement — behavioral", () => {
-	it("challenges a sessionless change-email verification for a 2FA user: no usable session survives, both challenge rows exist, and the response is the twoFactorRedirect payload", async () => {
+	it("challenges a sessionless verification for a 2FA user: no usable session survives, both challenge rows exist, and the response is the twoFactorRedirect payload", async () => {
 		const instance = await setup();
 		const auth = instance.auth as TestAuth;
 		const enrolled = await enrollTwoFactor(instance);
 
-		const token = await changeEmailVerificationToken(
+		// The default test user signs up unverified, which is what makes the
+		// verification reach its `autoSignInAfterVerification` mint rather than
+		// short-circuiting on `user.emailVerified`.
+		const before = await readUser(instance, enrolled.userId);
+		expect(before?.emailVerified).toBe(false);
+
+		const token = await plainVerificationToken(
 			instance.testUser.email,
-			NEW_EMAIL,
+			enrolled.userId,
 		);
 
 		// No cookie header: this is the "clicked the link on a signed-out
@@ -623,13 +662,9 @@ describe("/verify-email 2FA enforcement — behavioral", () => {
 		);
 		expect(twoFactorCookie?.value).toBeTruthy();
 
-		// Containment must not roll the verification back: the email change
-		// itself still committed.
-		const updated = (await instance.db.findOne({
-			model: "user",
-			where: [{ field: "id", value: enrolled.userId }],
-		})) as { email: string; emailVerified: boolean } | null;
-		expect(updated?.email).toBe(NEW_EMAIL);
+		// Containment must not roll the verification back: it still
+		// committed.
+		const updated = await readUser(instance, enrolled.userId);
 		expect(updated?.emailVerified).toBe(true);
 	});
 
@@ -642,9 +677,9 @@ describe("/verify-email 2FA enforcement — behavioral", () => {
 		const auth = instance.auth as TestAuth;
 		const enrolled = await enrollTwoFactor(instance);
 
-		const token = await changeEmailVerificationToken(
+		const token = await plainVerificationToken(
 			instance.testUser.email,
-			NEW_EMAIL,
+			enrolled.userId,
 		);
 
 		const response: Response = await auth.api.verifyEmail({
@@ -704,6 +739,7 @@ describe("/verify-email 2FA enforcement — behavioral", () => {
 		const token = await changeEmailVerificationToken(
 			instance.testUser.email,
 			NEW_EMAIL,
+			enrolled.userId,
 		);
 
 		const response: Response = await auth.api.verifyEmail({
@@ -734,13 +770,62 @@ describe("/verify-email 2FA enforcement — behavioral", () => {
 		expect(await findChallengeRows(instance)).toHaveLength(0);
 	});
 
-	it("does not over-fire: a user without 2FA keeps the session the sessionless change-email verification mints", async () => {
+	// Links sent by better-auth 1.7.7 and earlier carry no `userId`; 1.7.16
+	// still accepts them for an ordinary verification.
+	it("challenges a 2FA user whose verification link predates the userId claim", async () => {
+		const instance = await setup();
+		const auth = instance.auth as TestAuth;
+		const enrolled = await enrollTwoFactor(instance);
+		const token = await createEmailVerificationToken(
+			TEST_SECRET,
+			instance.testUser.email,
+		);
+
+		const response: Response = await auth.api.verifyEmail({
+			query: { token },
+			headers: new Headers(),
+			asResponse: true,
+		});
+
+		expect(
+			((await response.json()) as Record<string, unknown>)
+				.twoFactorRedirect,
+		).toBe(true);
+		expect(lastObservationFor(instance, "/verify-email")?.challenged).toBe(
+			true,
+		);
+		expect((await readUser(instance, enrolled.userId))?.emailVerified).toBe(
+			true,
+		);
+	});
+
+	it("refuses an ordinary verification link bound to another account", async () => {
+		const instance = await setup();
+		const auth = instance.auth as TestAuth;
+		const userId = await testUserId(instance);
+
+		const response: Response = await auth.api.verifyEmail({
+			query: {
+				token: await plainVerificationToken(
+					instance.testUser.email,
+					"another-user-id",
+				),
+			},
+			headers: new Headers(),
+			asResponse: true,
+		});
+
+		expect(response.ok).toBe(false);
+		expect((await readUser(instance, userId))?.emailVerified).toBe(false);
+	});
+
+	it("does not over-fire: a user without 2FA keeps the session a sessionless verification mints", async () => {
 		const instance = await setup();
 		const auth = instance.auth as TestAuth;
 
-		const token = await changeEmailVerificationToken(
+		const token = await plainVerificationToken(
 			instance.testUser.email,
-			NEW_EMAIL,
+			await testUserId(instance),
 		);
 
 		const response: Response = await auth.api.verifyEmail({
@@ -763,48 +848,97 @@ describe("/verify-email 2FA enforcement — behavioral", () => {
 		expect(await findChallengeRows(instance)).toHaveLength(0);
 	});
 
-	it("covers the autoSignInAfterVerification branch too: a 2FA user verifying a still-unverified address sessionless is challenged", async () => {
+	// Before better-auth 1.7.16 this click handed a signed-out visitor a full
+	// session, which is how the gate came to exist. Upstream now commits the
+	// change and signs nobody in; the gate stays for every other mint.
+	it.each([
+		["a 2FA user", true],
+		["a user without 2FA", false],
+	])(
+		"signs nobody in on a sessionless change-email verification for %s",
+		async (_name, enroll) => {
+			const instance = await setup();
+			const auth = instance.auth as TestAuth;
+			const userId = enroll
+				? (await enrollTwoFactor(instance)).userId
+				: await testUserId(instance);
+			const sessionsBefore = await instance.db.findMany({
+				model: "session",
+			});
+
+			const token = await changeEmailVerificationToken(
+				instance.testUser.email,
+				NEW_EMAIL,
+				userId,
+			);
+			const response: Response = await auth.api.verifyEmail({
+				query: { token },
+				headers: new Headers(),
+				asResponse: true,
+			});
+
+			expect(response.status).toBe(200);
+			const body = (await response.json()) as Record<string, unknown>;
+			expect(body.status).toBe(true);
+			expect(body.twoFactorRedirect).toBeUndefined();
+
+			const observation = lastObservationFor(instance, "/verify-email");
+			expect(observation).toBeDefined();
+			expect(observation?.newSessionToken).toBeNull();
+			expect(observation?.challenged).toBe(false);
+			expect(
+				await instance.db.findMany({ model: "session" }),
+			).toHaveLength(sessionsBefore.length);
+			expect(
+				readSetCookies(response.headers).filter(
+					(cookie) =>
+						cookie.name.includes("session_token") ||
+						cookie.name.includes("session_data"),
+				),
+			).toEqual([]);
+
+			// The change itself committed, and it verified nothing: the flag is
+			// the old address's. ConfirmEmailForm tells the two apart by `user`.
+			const changed = await readUser(instance, userId);
+			expect(changed?.email).toBe(NEW_EMAIL);
+			expect(body.user).toMatchObject({
+				email: NEW_EMAIL,
+				emailVerified: changed?.emailVerified,
+			});
+		},
+	);
+
+	it("refuses a change-email link that names no account, or another account", async () => {
 		const instance = await setup();
 		const auth = instance.auth as TestAuth;
-		const enrolled = await enrollTwoFactor(instance);
-
-		// The default test user signs up unverified, which is what makes the
-		// plain path reach its `autoSignInAfterVerification` mint rather than
-		// short-circuiting on `user.emailVerified`.
-		const before = (await instance.db.findOne({
-			model: "user",
-			where: [{ field: "id", value: enrolled.userId }],
-		})) as { emailVerified: boolean } | null;
-		expect(before?.emailVerified).toBe(false);
-
-		// No `updateTo`: the plain verification token.
-		const token = await createEmailVerificationToken(
-			TEST_SECRET,
-			instance.testUser.email,
-		);
-
-		const response: Response = await auth.api.verifyEmail({
-			query: { token },
-			headers: new Headers(),
-			asResponse: true,
+		const userId = await testUserId(instance);
+		const other = await auth.api.signUpEmail({
+			body: {
+				email: "other@example.com",
+				name: "Example Other",
+				password: "example-password-123",
+			},
 		});
 
-		expect(await response.json()).toEqual({ twoFactorRedirect: true });
-
-		const observation = lastObservationFor(instance, "/verify-email");
-		expect(observation?.gated).toBe(true);
-		expect(observation?.challenged).toBe(true);
-
-		const mintedToken = observation?.newSessionToken as string;
-		expect(await findSessionByToken(instance, mintedToken)).toBeNull();
-		expect((await findChallengeRows(instance)).length).toBeGreaterThan(0);
-
-		// The verification itself still committed.
-		const after = (await instance.db.findOne({
-			model: "user",
-			where: [{ field: "id", value: enrolled.userId }],
-		})) as { emailVerified: boolean } | null;
-		expect(after?.emailVerified).toBe(true);
+		for (const boundTo of [undefined, other.user.id as string]) {
+			const token = await changeEmailVerificationToken(
+				instance.testUser.email,
+				NEW_EMAIL,
+				boundTo,
+			);
+			const response: Response = await auth.api.verifyEmail({
+				query: { token },
+				headers: new Headers(),
+				asResponse: true,
+			});
+			expect(response.ok, String(boundTo)).toBe(false);
+			expect((await readUser(instance, userId))?.email).toBe(
+				instance.testUser.email,
+			);
+			expect((await readUser(instance, other.user.id))?.email).toBe(
+				"other@example.com",
+			);
+		}
 	});
 });
 

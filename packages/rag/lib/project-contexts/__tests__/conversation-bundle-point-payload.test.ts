@@ -85,7 +85,11 @@ vi.mock("@repo/logs", () => ({
 }));
 
 import { embedProjectContext } from "../auto-embed";
-import { searchSimilarProjectContexts, storeProjectContext } from "../store";
+import {
+	searchSimilarProjectContexts,
+	storeProjectContext,
+	storeProjectContexts,
+} from "../store";
 
 /** The payload the implementation handed Qdrant on its only upsert. */
 function upsertedPayload(): Record<string, unknown> {
@@ -230,5 +234,66 @@ describe("embedProjectContext — bundle marker", () => {
 			parentContextId: "ctx-channel",
 			sourceTitle: "#delivery",
 		});
+	});
+});
+
+describe("storeProjectContexts", () => {
+	const rows = Array.from({ length: 65 }, (_, i) => ({
+		...STORE_BASE,
+		organizationId: "example-org",
+		contextId: `example-chunk-${i}`,
+		embedding: [i, 1],
+		metadata: {
+			originalContextId: "example",
+			conversationBundleId: "bundle",
+			parentContextId: "channel",
+		},
+	}));
+
+	it("resolves the collection once and preserves order and bundle scope across bounded writes", async () => {
+		const ids = await storeProjectContexts(rows);
+		expect(ensureCollectionMock).toHaveBeenCalledExactlyOnceWith(
+			"project-contexts",
+			"example-org",
+		);
+		expect(getLayoutMock).toHaveBeenCalledTimes(1);
+		const writes = upsertMock.mock.calls.map(([, options]) => options);
+		expect(writes.map((write) => write.points.length)).toEqual([32, 32, 1]);
+		expect(writes.every((write) => write.wait)).toBe(true);
+		const points = writes.flatMap((write) => write.points);
+		expect(new Set(ids).size).toBe(65);
+		for (const [i, row] of rows.entries()) {
+			expect(points[i]).toMatchObject({
+				id: ids[i],
+				vector: row.embedding,
+				payload: {
+					contextId: row.contextId,
+					organizationId: row.organizationId,
+					projectId: row.projectId,
+					content: row.content,
+					...row.metadata,
+				},
+			});
+		}
+	});
+
+	it.each(["projectId", "userId", "organizationId"])(
+		"refuses a mixed %s before the first write",
+		async (field) => {
+			await expect(
+				storeProjectContexts([
+					...rows,
+					{ ...rows[0], [field]: "other" },
+				]),
+			).rejects.toThrow("one project");
+			expect(upsertMock).not.toHaveBeenCalled();
+		},
+	);
+	it("stops at the first rejected write", async () => {
+		upsertMock
+			.mockResolvedValueOnce(undefined)
+			.mockRejectedValueOnce(new Error("unavailable"));
+		await expect(storeProjectContexts(rows)).rejects.toThrow("unavailable");
+		expect(upsertMock).toHaveBeenCalledTimes(2);
 	});
 });

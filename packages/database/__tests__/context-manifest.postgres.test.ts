@@ -69,7 +69,7 @@ describe.skipIf(!configuredUrl)(
 			client = new Client({ connectionString: configuredUrl });
 			await client.connect();
 			await client.query(`
-			CREATE TEMP TABLE project_context (id text PRIMARY KEY, "projectId" text, "organizationId" text, type text DEFAULT 'TEXT', content text DEFAULT '', "sourceTitle" text, "originalFilename" text, "extractionStatus" text DEFAULT 'COMPLETED', "indexingExcluded" boolean DEFAULT false, "urlScope" text, metadata jsonb, "createdAt" timestamptz DEFAULT '2026-01-01', "updatedAt" timestamptz DEFAULT '2026-01-01');
+			CREATE TEMP TABLE project_context (id text PRIMARY KEY, "projectId" text, "organizationId" text, type text DEFAULT 'TEXT', content text DEFAULT '', "sourceTitle" text, "originalFilename" text, "extractionStatus" text DEFAULT 'COMPLETED', "indexingExcluded" boolean DEFAULT false, "urlScope" text, metadata jsonb, "contentUpdatedAt" timestamptz, "extractedAt" timestamptz, "createdAt" timestamptz DEFAULT '2026-01-01', "updatedAt" timestamptz DEFAULT '2026-01-01');
 			CREATE TEMP TABLE project_context_url_page (id text, "parentContextId" text, "projectId" text, "organizationId" text, content text);
 			CREATE TEMP TABLE project_context_conversation_bundle (id text, "parentContextId" text, "projectId" text, "organizationId" text, content text);
 		`);
@@ -114,6 +114,33 @@ describe.skipIf(!configuredUrl)(
 				],
 			);
 		}
+		it("prioritizes newly edited sources for briefs without moving public pages", async () => {
+			await insert("earlier");
+			await insert("later");
+			await insert("outside", "hidden", { organizationId: "other-org" });
+			await client.query(`
+				UPDATE pg_temp.project_context SET
+					"createdAt" = CASE WHEN id = 'earlier' THEN '2025-01-01' ELSE '2025-06-01' END::timestamptz,
+					"contentUpdatedAt" = CASE WHEN id = 'earlier' THEN '2025-12-01' END::timestamptz,
+					"updatedAt" = CASE WHEN id = 'later' THEN '2026-03-01' ELSE '2025-12-01' END::timestamptz
+			`);
+			const first = { ...scope, limit: 1 };
+			expect(await listContextManifestMetadata(first)).toMatchObject({
+				rows: [{ sourceId: "later" }],
+				total: 2,
+				hasMore: true,
+			});
+			expect(
+				await listContextManifestMetadata({
+					...first,
+					recentlyUpdated: true,
+				}),
+			).toMatchObject({
+				rows: [{ sourceId: "earlier" }],
+				total: 2,
+				hasMore: true,
+			});
+		});
 		it("returns exact inline UTF-8 hashes/bytes, bounded titles and no body/provider/storage bytes", async () => {
 			const text = "Exact 😀\n";
 			await insert("source-a", text, {

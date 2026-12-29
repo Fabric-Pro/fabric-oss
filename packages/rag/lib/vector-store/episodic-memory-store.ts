@@ -200,6 +200,90 @@ export async function storeEpisodeEmbedding(
 	}
 }
 
+type EpisodeScope = Omit<
+	SearchEpisodesOptions,
+	"queryEmbedding" | "topK" | "minSimilarity"
+>;
+
+function episodeFilter({
+	userId,
+	organizationId,
+	projectId,
+	workspaceId,
+	agentId,
+	excludeConversationIds = [],
+}: EpisodeScope): Schemas["Filter"] {
+	// Scope recall to the requesting user within the resolved tenant.
+	const mustConditions: NonNullable<Schemas["Filter"]["must"]> = [
+		{ key: "userId", match: { value: userId } },
+		organizationId
+			? { key: "organizationId", match: { value: organizationId } }
+			: { is_empty: { key: "organizationId" } },
+	];
+
+	// Each resource scope accepts that resource or an unscoped episode.
+	for (const [key, value] of [
+		["projectId", projectId],
+		["workspaceId", workspaceId],
+	] as const) {
+		if (value) {
+			mustConditions.push({
+				should: [{ key, match: { value } }, { is_empty: { key } }],
+			});
+		}
+	}
+	if (agentId) {
+		mustConditions.push({
+			key: "agentId",
+			match: { value: agentId },
+		});
+	}
+
+	const filter: Schemas["Filter"] = { must: mustConditions };
+	if (excludeConversationIds.length > 0) {
+		filter.must_not = [
+			{
+				key: "conversationId",
+				match: { any: excludeConversationIds },
+			},
+		];
+	}
+
+	return filter;
+}
+
+// A saved summary can be waiting for indexing. Conversely a vector can
+// exist even if saving its database reference failed. Only a successful,
+// empty read of the same scope can rule out a match.
+export async function hasEpisodeSearchCandidate(
+	scope: EpisodeScope,
+): Promise<boolean> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		const collection = getCollectionName(
+			EPISODIC_MEMORY_COLLECTION_PREFIX,
+			scope.organizationId,
+		);
+		const probe = qdrantClient.scroll(collection, {
+			filter: episodeFilter(scope),
+			limit: 1,
+			with_payload: false,
+			with_vector: false,
+			timeout: 1,
+		});
+		return await Promise.race([
+			probe.then(({ points }) => points.length > 0),
+			new Promise<boolean>((resolve) => {
+				timer = setTimeout(() => resolve(true), 100);
+			}),
+		]);
+	} catch {
+		return true;
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
 /**
  * Search for similar past episodes using semantic similarity
  */
@@ -208,61 +292,18 @@ export async function searchSimilarEpisodes(
 ): Promise<EpisodeSearchResult[]> {
 	const {
 		queryEmbedding,
-		userId,
 		organizationId,
-		projectId,
-		workspaceId,
-		agentId,
 		topK = 5,
 		minSimilarity = 0.5,
-		excludeConversationIds = [],
 	} = options;
-
 	try {
 		const collectionName =
 			await getEpisodicMemoryCollection(organizationId);
-
-		// Scope recall to the requesting user within the resolved tenant.
-		const mustConditions: NonNullable<Schemas["Filter"]["must"]> = [
-			{ key: "userId", match: { value: userId } },
-			organizationId
-				? { key: "organizationId", match: { value: organizationId } }
-				: { is_empty: { key: "organizationId" } },
-		];
-
-		// Each resource scope accepts that resource or an unscoped episode.
-		for (const [key, value] of [
-			["projectId", projectId],
-			["workspaceId", workspaceId],
-		] as const) {
-			if (value) {
-				mustConditions.push({
-					should: [{ key, match: { value } }, { is_empty: { key } }],
-				});
-			}
-		}
-		if (agentId) {
-			mustConditions.push({
-				key: "agentId",
-				match: { value: agentId },
-			});
-		}
-
-		const filter: Schemas["Filter"] = { must: mustConditions };
-		if (excludeConversationIds.length > 0) {
-			filter.must_not = [
-				{
-					key: "conversationId",
-					match: { any: excludeConversationIds },
-				},
-			];
-		}
-
 		const searchResult = await qdrantClient.search(collectionName, {
 			vector: queryEmbedding,
 			limit: topK,
 			score_threshold: minSimilarity,
-			filter: Object.keys(filter).length > 0 ? filter : undefined,
+			filter: episodeFilter(options),
 		});
 
 		if (searchResult.length === 0) {

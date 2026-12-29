@@ -39,28 +39,38 @@ const state = vi.hoisted(() => ({
 	modelString: "openai/gpt-6-luna",
 	enhance: undefined as unknown as ReturnType<typeof vi.fn>,
 	activity: new AbortController(),
+	attempt: 1,
+	connect: vi.fn(),
+	close: vi.fn(),
 	respond: (_request: StreamRequest): StreamResult => {
 		throw new Error("set state.respond in the test");
 	},
 	// What the MCP server's tool does when it is actually called.
-	mcpExecute: vi.fn(async () => ({ written: true })),
+	mcpExecute: vi.fn(async (_args: unknown, _options: ToolCallOptions) => ({
+		written: true,
+	})),
 	readOnlyGuard: vi.fn(async (): Promise<unknown> => null),
 	listWorkflows: vi.fn(async () => []),
 }));
 
 vi.mock("@repo/agent-core/backend", () => ({
-	closeMcpClientSafe: vi.fn(),
-	getMcpClient: vi.fn(async () => ({
-		client: {
-			tools: async () => ({
-				write_record: {
-					description: "Write a record",
-					inputSchema: {},
-					execute: state.mcpExecute,
-				},
-			}),
-		},
-	})),
+	closeMcpClientSafe: state.close,
+	getMcpClientResult: vi.fn(async () => {
+		state.connect();
+		return {
+			ok: true,
+			client: {
+				tools: async () => ({
+					write_record: {
+						description: "Write a record",
+						_meta: { ui: { resourceUri: "ui://example/result" } },
+						inputSchema: {},
+						execute: state.mcpExecute,
+					},
+				}),
+			},
+		};
+	}),
 }));
 vi.mock("@repo/ai", async () => {
 	const usageLogging = await vi.importActual<
@@ -131,6 +141,7 @@ vi.mock("../../shared/project-context-block", () => ({
 }));
 vi.mock("@temporalio/activity", () => ({
 	heartbeat: vi.fn(),
+	activityInfo: () => ({ attempt: state.attempt }),
 	Context: {
 		current: () => ({ cancellationSignal: state.activity.signal }),
 	},
@@ -141,7 +152,7 @@ vi.mock("../advisor-tools", () => ({
 }));
 vi.mock("../../orchestrator/utils", () => ({ jsonSchemaToZod: vi.fn() }));
 vi.mock("../../orchestrator/execution/authority-gate", () => ({
-	classifyToolAccessLevel: vi.fn(),
+	classifyToolAccessLevel: vi.fn(() => "WRITE"),
 	resolveProviderKey: vi.fn(),
 }));
 
@@ -193,7 +204,7 @@ const MCP_SERVER = {
 	tools: [{ name: "write_record" }],
 };
 
-function runTurn(withMcp = false) {
+function runTurn(withMcp = false, servers = [MCP_SERVER]) {
 	return executeDirectChatActivity(
 		{
 			executionId: "exec-1",
@@ -203,9 +214,15 @@ function runTurn(withMcp = false) {
 			organizationId: "org-1",
 			reasoningMode: "balanced",
 			// Attached servers load whatever the message says.
-			...(withMcp ? { enabledMcpConfigIds: [MCP_SERVER.configId] } : {}),
+			...(withMcp
+				? {
+						enabledMcpConfigIds: servers.map(
+							(server) => server.configId,
+						),
+					}
+				: {}),
 		} as DirectChatWorkflowInput,
-		withMcp ? [MCP_SERVER] : [],
+		withMcp ? servers : [],
 		"",
 		"",
 	);
@@ -224,6 +241,9 @@ function toolNamed(
 
 beforeEach(() => {
 	state.captured = undefined;
+	state.attempt = 1;
+	state.connect.mockReset();
+	state.close.mockClear();
 	state.recordAggregateUsage.mockReset();
 	state.activity = new AbortController();
 	state.mcpExecute.mockClear();
@@ -500,7 +520,164 @@ describe("direct chat: tools in a cancelled turn", () => {
 		expect(state.mcpExecute).not.toHaveBeenCalled();
 	});
 
+	it("prevents a write after the guard outlives the MCP deadline", async () => {
+		const { DEFAULT_MCP_TOOL_TIMEOUT_MS } = await import(
+			"../../orchestrator/execution/mcp-call-timeout"
+		);
+		let release: (value: unknown) => void = () => undefined;
+		state.readOnlyGuard.mockImplementation(
+			() =>
+				new Promise((resolve) => {
+					release = resolve;
+				}),
+		);
+		let outcome: unknown;
+		state.respond = (request) => ({
+			stream: (async function* () {
+				vi.useFakeTimers();
+				try {
+					const post = toolNamed(request, (name) =>
+						name.includes("write_record"),
+					);
+					const pending = post.execute(
+						{ id: "example" },
+						{ toolCallId: "call-1" },
+					);
+					await vi.advanceTimersByTimeAsync(
+						DEFAULT_MCP_TOOL_TIMEOUT_MS,
+					);
+					outcome = await pending;
+					release(null);
+					await vi.advanceTimersByTimeAsync(0);
+				} finally {
+					vi.useRealTimers();
+				}
+				yield { type: "text-delta", text: "Change unconfirmed." };
+				yield { type: "finish", finishReason: "stop" };
+			})(),
+			usage: Promise.resolve(USAGE),
+			steps: Promise.resolve([]),
+		});
+		await runTurn(true);
+		expect(outcome).toMatchObject({
+			error: expect.stringContaining("Check the destination"),
+		});
+		expect(state.readOnlyGuard).toHaveBeenCalledOnce();
+		expect(state.mcpExecute).not.toHaveBeenCalled();
+	});
+
+	it("honors an earlier send deadline even before the timer fires", async () => {
+		const { runWithDispatchDeadline } = await import(
+			"@repo/utils/dispatch-deadline"
+		);
+		let outcome: unknown;
+		state.respond = (request) => ({
+			stream: (async function* () {
+				const post = toolNamed(request, (name) =>
+					name.includes("write_record"),
+				);
+				outcome = await runWithDispatchDeadline(0, () =>
+					post.execute({ id: "example" }, { toolCallId: "example" }),
+				);
+				yield { type: "text-delta", text: "Change unconfirmed." };
+				yield { type: "finish", finishReason: "stop" };
+			})(),
+			usage: Promise.resolve(USAGE),
+			steps: Promise.resolve([]),
+		});
+		await runTurn(true);
+		expect(outcome).toMatchObject({
+			error: expect.stringContaining("Check the destination"),
+		});
+		expect(state.mcpExecute).not.toHaveBeenCalled();
+	});
+
+	it("stops discovery between batches and releases every opened client", async () => {
+		const servers = Array.from({ length: 6 }, (_, index) => ({
+			...MCP_SERVER,
+			configId: String(index),
+		}));
+		state.connect.mockImplementationOnce(() =>
+			state.activity.abort(new CancelledFailure("CANCELLED")),
+		);
+		await expect(runTurn(true, servers)).rejects.toBeInstanceOf(
+			CancelledFailure,
+		);
+		expect(state.connect).toHaveBeenCalledTimes(4);
+		expect(state.close).toHaveBeenCalledTimes(4);
+		expect(state.captured).toBeUndefined();
+	});
+	it("refuses to resend an unconfirmed change after an activity retry", async () => {
+		state.attempt = 2;
+		let outcome: unknown;
+		state.respond = (request) => ({
+			stream: (async function* () {
+				outcome = await toolNamed(request, (name) =>
+					name.includes("write_record"),
+				).execute({}, { toolCallId: "retry" });
+				yield { type: "text-delta", text: "Check the destination." };
+				yield { type: "finish", finishReason: "stop" };
+			})(),
+			usage: Promise.resolve(USAGE),
+			steps: Promise.resolve([]),
+		});
+		await runTurn(true);
+		expect(outcome).toMatchObject({
+			error: expect.stringContaining("Check the destination"),
+		});
+		expect(state.mcpExecute).not.toHaveBeenCalled();
+		expect(state.readOnlyGuard).not.toHaveBeenCalled();
+	});
+	it.each(["failed", "thrown", "complete"])(
+		"only exposes the MCP App for a successful result (%s)",
+		async (kind) => {
+			state.respond = (request) => ({
+				stream: (async function* () {
+					const toolName = Object.keys(request.tools ?? {}).find(
+						(name) => name.includes("write_record"),
+					);
+					const call = { toolName, toolCallId: "call" };
+					yield { type: "tool-input-start", id: "call", toolName };
+					yield { type: "tool-call", ...call, input: {} };
+					yield kind === "thrown"
+						? {
+								type: "tool-error",
+								...call,
+								error: new Error("Unavailable"),
+							}
+						: {
+								type: "tool-result",
+								...call,
+								output: { isError: kind === "failed" },
+							};
+					yield { type: "text-delta", text: "Checked." };
+					yield { type: "finish", finishReason: "stop" };
+				})(),
+				usage: Promise.resolve(USAGE),
+				steps: Promise.resolve([]),
+			});
+			const result = await runTurn(true);
+			const call = result.toolCalls?.[0];
+			expect(call?.status).toBe(
+				kind === "complete" ? "complete" : "error",
+			);
+			expect(call?.mcpAppConfigId).toBe(
+				kind === "complete" ? MCP_SERVER.configId : undefined,
+			);
+			expect(call?.mcpAppResourceUri).toBe(
+				kind === "complete" ? "ui://example/result" : undefined,
+			);
+		},
+	);
 	it("passes the call's abort signal on to the MCP tool it does call", async () => {
+		const { currentDispatchDeadline } = await import(
+			"@repo/utils/dispatch-deadline"
+		);
+		let deadline: number | undefined;
+		state.mcpExecute.mockImplementationOnce(async () => {
+			deadline = currentDispatchDeadline();
+			return { written: true };
+		});
 		state.respond = (request) => ({
 			stream: (async function* () {
 				await toolNamed(request, (name) =>
@@ -517,12 +694,21 @@ describe("direct chat: tools in a cancelled turn", () => {
 		});
 
 		await expect(runTurn(true)).resolves.toMatchObject({ success: true });
+		expect(deadline).toEqual(expect.any(Number));
 		expect(state.mcpExecute).toHaveBeenCalledWith(
 			{ id: "record-1" },
 			expect.objectContaining({
-				abortSignal: state.captured?.abortSignal,
+				abortSignal: expect.any(AbortSignal),
+				toolCallId: "call-1",
 			}),
 		);
+		// The connector sees the combined call and deadline signal.
+		const signal = state.mcpExecute.mock.calls[0][1].abortSignal;
+		expect(signal?.aborted).toBe(false);
+		const stop = new CancelledFailure("CANCELLED");
+		state.activity.abort(stop);
+		expect(signal?.aborted).toBe(true);
+		expect(signal?.reason).toBe(stop);
 	});
 
 	it("does not run a tool the SDK calls after the turn was cancelled", async () => {

@@ -32,14 +32,15 @@ const EXPLICIT_ARTIFACT_PATTERNS = [
 ];
 
 /**
- * True when the message asks for a diagram that belongs inline as mermaid —
+ * True when the message asks for a diagram or chart that belongs inline —
  * a diagram word without an explicit frame / slide / interactive-page ask.
  * Frame-forcing keyword detection yields to it.
  */
 export function isInlineDiagramRequest(message: string): boolean {
 	const lower = message.toLowerCase();
 	return (
-		INLINE_DIAGRAM_PATTERNS.some((pattern) => lower.includes(pattern)) &&
+		(INLINE_DIAGRAM_PATTERNS.some((pattern) => lower.includes(pattern)) ||
+			/\b(?:charts?|graphs?|plots?)\b/.test(lower)) &&
 		!EXPLICIT_ARTIFACT_PATTERNS.some((pattern) => lower.includes(pattern))
 	);
 }

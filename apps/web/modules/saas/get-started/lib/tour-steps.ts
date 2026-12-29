@@ -205,6 +205,7 @@ type OnboardingStepTarget =
  * the same split the Get Started registry documents for `GsRuntimeGates`.
  */
 export type TourStepGates = {
+	chatgptPlan: boolean;
 	/** `TODO_LIST`, resolved for the viewer's organization (Fizzy #2340). */
 	todoList: boolean;
 	/** `GLOSSY_EDITION`, resolved for the viewer's organization (Fizzy #2589). */
@@ -252,6 +253,11 @@ export type OnboardingStep = {
 	body?: string;
 };
 
+export const aiSetupPath: NavHref = (base, viewer) =>
+	viewer.isOrganizationAdmin
+		? `${base}/settings/ai-providers`
+		: `${base}/${PERSONAL_AI_PROVIDERS_PATH}`;
+
 export const ONBOARDING_STEPS: readonly OnboardingStep[] = [
 	{
 		id: "welcome",
@@ -259,39 +265,21 @@ export const ONBOARDING_STEPS: readonly OnboardingStep[] = [
 		icon: RocketIcon,
 		target: { kind: "center" },
 	},
-	// Fizzy #2361. The first thing the tour actually SAYS, ahead of every
-	// feature step: nothing here works until an AI provider key exists.
-	//
-	// Shown unconditionally, including to a viewer who already has a key.
-	// Skipping it would need a third tri-state probe in the controller
-	// alongside `hasProject`, and #2360 is the standing lesson on what an
-	// unsettled probe does to a step list — it must never strip steps. The
-	// slide is one sentence and the tour is replayable; the trade is not
-	// close.
-	//
-	// The DESTINATION is not unconditional, though. Fizzy #1875 already
-	// established that these are two surfaces for two audiences, now two tabs
-	// of one page (Fizzy #3082): the Organization tab is where an admin
-	// configures the keys the whole tenant runs on and renders read-only for
-	// everyone else, while the Personal tab is where any member adds a key of
-	// their own — which resolves for them when their organization has none.
-	// Sending both audiences to the Organization tab would put a form a
-	// member cannot submit behind a button that promises they can.
+	// Send members straight to their own provider tab. Organization settings
+	// are read-only for them, even when their shared provider is already set up.
 	{
 		id: "aiKey",
 		area: "aiKey",
+		gatedCopy: { runtimeGate: "chatgptPlan", copyId: "aiSubscription" },
 		icon: KeyRoundIcon,
 		target: {
 			kind: "center",
-			navigate: (base, viewer) =>
-				viewer.isOrganizationAdmin
-					? `${base}/settings/ai-providers`
-					: `${base}/${PERSONAL_AI_PROVIDERS_PATH}`,
+			navigate: aiSetupPath,
 		},
 	},
-	// Fizzy #3740. Search gets its own step, ahead of Genie's, so the two are
+	// Fizzy #3740. Search gets its own step, ahead of Stella's, so the two are
 	// not read as one interaction: search matches names and document text,
-	// Genie answers questions. No `inMobileNav`: on small screens the trigger
+	// Stella answers questions. No `inMobileNav`: on small screens the trigger
 	// sits in the top bar, not in the drawer, and the spotlight picks whichever
 	// of the triggers sharing this anchor is visible. No `navigate`: search is
 	// on every page, so there is nowhere to go.

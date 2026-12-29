@@ -155,7 +155,10 @@ describe("retrieveRelevantContextsForSpec and document-folder guidance", () => {
 		expect(folderGuidanceMock).toHaveBeenCalledTimes(1);
 		expect(folderGuidanceMock.mock.calls[0]?.[0].projectId).toBe("proj_1");
 		for (const call of getContextMock.mock.calls) {
-			expect(call[1]).toEqual({ inheritFolderGuidance: false });
+			expect(call[1]).toEqual({
+				inheritFolderGuidance: false,
+				project: { id: "proj_1", organizationId: "org_1" },
+			});
 		}
 	});
 });

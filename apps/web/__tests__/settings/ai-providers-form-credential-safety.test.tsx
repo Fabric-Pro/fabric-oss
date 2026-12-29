@@ -106,10 +106,7 @@ async function openConfigureDialog(
 	expectReconfigure = false,
 ) {
 	const findButton = () => {
-		const cards = screen.queryAllByText(providerName);
-		const card = cards[0]?.closest("div.relative") as
-			| HTMLElement
-			| undefined;
+		const card = screen.queryByRole("group", { name: providerName });
 		return Array.from(card?.querySelectorAll("button") ?? []).find((b) =>
 			/configure/i.test(b.textContent ?? ""),
 		);
@@ -598,4 +595,44 @@ describe("Anthropic federation", () => {
 			}),
 		).toBeNull();
 	});
+});
+
+it("discovers Ollama chat models, requires a visible response and invalidates selection on endpoint change", async () => {
+	mockTestConnection.mockResolvedValueOnce({
+		success: true,
+		message: "Listed",
+		models: ["embed-model", "chat:1", "chat:2"],
+	});
+	renderForm(OrgAiProvidersSettingsForm);
+	await openConfigureDialog("OpenAI-Compatible Endpoint");
+	fireEvent.click(screen.getByLabelText("Use Ollama without an API key"));
+	fireEvent.click(screen.getByRole("button", { name: "Find models" }));
+	const picker = await screen.findByRole("combobox", { name: "Chat model" });
+	expect(screen.queryByText("embed-model")).toBeNull();
+	expect(getSaveButton()).toBeDisabled();
+	fireEvent.change(picker, { target: { value: "chat:2" } });
+	fireEvent.click(screen.getByRole("button", { name: "Test model" }));
+	await waitFor(() => expect(getSaveButton()).toBeEnabled());
+	expect(mockTestConnection).toHaveBeenLastCalledWith(
+		expect.objectContaining({ apiKey: "ollama", deploymentName: "chat:2" }),
+	);
+	fireEvent.change(screen.getByLabelText(/Endpoint URL/), {
+		target: { value: "https://model.example.com/v1" },
+	});
+	expect(getSaveButton()).toBeDisabled();
+	expect(screen.queryByText("chat:2")).toBeNull();
+});
+
+it("opens Ollama setup directly without preloading the existing provider or exposing an API key", async () => {
+	renderForm(OrgAiProvidersSettingsForm);
+	fireEvent.click(
+		await screen.findByRole("button", { name: "Set up Ollama" }),
+	);
+	expect(screen.getByRole("dialog")).toHaveAccessibleName("Set up Ollama");
+	expect(screen.queryByLabelText("API Key")).toBeNull();
+	expect(screen.getByLabelText(/Endpoint URL/)).toHaveValue(
+		"http://127.0.0.1:11434/v1",
+	);
+	expect(screen.getByRole("button", { name: "Find models" })).toBeEnabled();
+	expect(getSaveButton()).toBeDisabled();
 });

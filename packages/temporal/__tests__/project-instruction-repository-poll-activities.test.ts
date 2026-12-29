@@ -326,6 +326,29 @@ describe("checkInstructionSyncRemoteHead (spec §6.1)", () => {
 		expectNoRepositoryAccess();
 	});
 
+	it("pins the chat credential read to the checked URL and propagates cancellation before Git", async () => {
+		const { readRemoteHead } = await import(
+			"../src/activities/lib/repository-remote-head"
+		);
+		const controller = new AbortController();
+		m.resolveFreshRepoToken.mockImplementationOnce(async () => {
+			controller.abort();
+			return { token: "example" };
+		});
+		expect(
+			await readRemoteHead(ROW, Date.now() + 3000, controller.signal),
+		).toEqual({ kind: "expired" });
+		expect(m.resolveFreshRepoToken).toHaveBeenCalledWith(
+			expect.objectContaining({
+				signal: controller.signal,
+				expectedRepository: {
+					url: INTEGRATION.repositoryUrl,
+					organizationId: ROW.organizationId,
+				},
+			}),
+		);
+		expect(m.lsRemoteHead).not.toHaveBeenCalled();
+	});
 	it("resolves the claimed kind's subject, checks the lease and the delegate's permission first, then reads the head over a credential-free URL with the token only in the child env", async () => {
 		await checkInstructionSyncRemoteHead(CHECK);
 		expect(m.subjectFor).toHaveBeenCalledWith("instructions");
@@ -341,6 +364,10 @@ describe("checkInstructionSyncRemoteHead (spec §6.1)", () => {
 			projectId: "proj_1",
 			userId: "user_1",
 			organizationId: "org_1",
+			expectedRepository: {
+				url: INTEGRATION.repositoryUrl,
+				organizationId: ROW.organizationId,
+			},
 		});
 		expect(m.lsRemoteHead).toHaveBeenCalledWith({
 			cwd: RUN_DIR,

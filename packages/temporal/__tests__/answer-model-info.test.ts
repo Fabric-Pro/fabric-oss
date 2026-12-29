@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import { answerModelInfo } from "../src/answer-model-info";
+import { answerModelInfo, chatAnswerModelInfo } from "../src/answer-model-info";
 
 vi.mock("@temporalio/workflow", () => ({
 	proxyActivities: () => ({}),
@@ -44,16 +44,16 @@ describe("served model identity", () => {
 			provider: "OPENAI_CHATGPT_PLAN",
 			answerSnapshot: snapshot,
 		};
-		expect(answerModelInfo(metadata.answerSnapshot ?? metadata).id).toBe(
-			"example-served",
-		);
+		expect(
+			chatAnswerModelInfo(metadata.answerSnapshot ?? metadata).id,
+		).toBe("example-served");
 		metadata.answerSnapshot = {
 			...snapshot,
 			modelString: "example-api",
 			provider: "OPENAI_DIRECT" as never,
 		};
 		expect(
-			answerModelInfo(metadata.answerSnapshot ?? metadata),
+			chatAnswerModelInfo(metadata.answerSnapshot ?? metadata),
 		).toMatchObject({ id: "example-api", viaPlan: false });
 		const source = readFileSync(
 			new URL(
@@ -63,7 +63,7 @@ describe("served model identity", () => {
 			"utf8",
 		);
 		expect(source).toContain(
-			"model: answerModelInfo(metadata.answerSnapshot ?? metadata)",
+			"model: chatAnswerModelInfo(metadata.answerSnapshot ?? metadata)",
 		);
 	});
 	it("adds the Advisor snapshot model to output, and omits it for older state", () => {

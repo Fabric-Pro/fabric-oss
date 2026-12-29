@@ -233,6 +233,20 @@ export function useMultiAgentChat(options: {
 		(agent: SelectedAgent) => {
 			const { first, setFirst, persist } = optionsRef.current;
 			const extras = extrasRef.current;
+			// A private server selection is exclusive. Never fan out a local
+			// question to the previous agents or save this pick as the workspace default.
+			if (
+				agent.agentId.startsWith("ollama:") ||
+				first?.agentId.startsWith("ollama:")
+			) {
+				setExtras([]);
+				const next = agent.agentId === first?.agentId ? null : agent;
+				setFirst(next);
+				if (next && !next.chatOnly) {
+					persist([next]);
+				}
+				return;
+			}
 			if (enabled && first && first.agentId !== agent.agentId) {
 				const picked = extras.some(
 					(pick) => pick.agentId === agent.agentId,
@@ -273,9 +287,19 @@ export function useMultiAgentChat(options: {
 	 * turn's agents were picked already: a model kept in this chat only is
 	 * never saved, so the saved picks would drop it.
 	 */
+	const restoreChatModel = useCallback(
+		(agent: SelectedAgent) => {
+			setExtras([]);
+			optionsRef.current.setFirst(agent);
+		},
+		[setExtras],
+	);
 	const restoreSaved = useCallback(
 		(first: SelectedAgent | undefined, rest: SelectedAgent[]) => {
-			if (pickedFromTurnRef.current) {
+			if (
+				pickedFromTurnRef.current ||
+				optionsRef.current.first?.chatOnly
+			) {
 				return;
 			}
 			if (first) {
@@ -444,6 +468,7 @@ export function useMultiAgentChat(options: {
 		enabled,
 		extraAgents: enabled ? extraAgents : [],
 		toggle,
+		restoreChatModel,
 		restoreSaved,
 		showsLive,
 		liveView,

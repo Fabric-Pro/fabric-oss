@@ -1,3 +1,5 @@
+import { listOllamaServers } from "@repo/ai/lib/ollama-servers";
+import { db, getModelForTask } from "@repo/database";
 /**
  * List Available Models for User
  *
@@ -64,6 +66,19 @@ export const listAvailableModelsProcedure = tenantProtectedProcedure
 	)
 	.output(
 		z.object({
+			taskModelLabel: z.string().optional(),
+			usingPersonalFallback: z.boolean().optional(),
+			ollamaServers: z
+				.array(
+					z.object({
+						name: z.string(),
+						online: z.boolean(),
+						models: z.array(
+							z.object({ id: z.string(), tag: z.string() }),
+						),
+					}),
+				)
+				.optional(),
 			// Configured gateways with their enabled providers
 			configuredProviders: z.array(
 				z.object({
@@ -71,6 +86,8 @@ export const listAvailableModelsProcedure = tenantProtectedProcedure
 					provider: z.string(),
 					displayName: z.string().nullable(),
 					isDefault: z.boolean(),
+					hasFixedModel: z.boolean().optional(),
+					fixedModelLabel: z.string().optional(),
 					priority: z.number(),
 					enabledProviders: z.array(z.string()),
 					purpose: AiProviderPurposeSchema,
@@ -195,14 +212,68 @@ export const listAvailableModelsProcedure = tenantProtectedProcedure
 			),
 		}),
 	)
-	.handler(async ({ context: { user, session }, input }) =>
-		listAvailableModels({
-			...input,
-			userId: user.id,
-			organizationId: resolveOrganizationId(
-				input.organizationId,
-				session,
-			),
-			sessionOrganizationId: resolveOrganizationId(undefined, session),
-		}),
-	);
+	.handler(async ({ context: { user, session }, input }) => {
+		const organizationId = resolveOrganizationId(
+			input.organizationId,
+			session,
+		);
+		const sessionOrganizationId = resolveOrganizationId(undefined, session);
+		const [result, ollamaServers] = await Promise.all([
+			listAvailableModels({
+				...input,
+				userId: user.id,
+				organizationId,
+				sessionOrganizationId,
+			}),
+			organizationId &&
+			organizationId === sessionOrganizationId &&
+			(input.taskType === "CHAT" || input.taskType === "TOOL_CALLING")
+				? listOllamaServers(user.id, organizationId)
+				: [],
+		]);
+		if (result.chatgptPlan || result.usingPersonalFallback) {
+			return result;
+		}
+		const provider = result.configuredProviders.find(
+			(p) => p.provider === result.defaultProvider,
+		);
+		const connection =
+			input.taskType === "TOOL_CALLING" &&
+			organizationId &&
+			provider &&
+			!provider.hasFixedModel
+				? await db.cloudProviderConfig.findFirst({
+						where: {
+							id: provider.id,
+							organizationId,
+							enabled: true,
+							provider: provider.provider,
+						},
+						select: {
+							id: true,
+							provider: true,
+							taskDefaultsSnapshot: true,
+						},
+					})
+				: null;
+		const taskModel = connection
+			? await getModelForTask(
+					user.id,
+					connection.provider,
+					"TOOL_CALLING",
+					organizationId,
+					"MEDIUM",
+					{ ...connection, configId: connection.id },
+				)
+			: null;
+		if (!ollamaServers.length && !taskModel?.model) {
+			return result;
+		}
+		return {
+			...result,
+			...(ollamaServers.length && { ollamaServers }),
+			...(taskModel?.model && {
+				taskModelLabel: taskModel.model.displayName,
+			}),
+		};
+	});

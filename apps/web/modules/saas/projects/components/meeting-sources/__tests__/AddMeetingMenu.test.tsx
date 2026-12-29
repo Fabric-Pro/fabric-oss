@@ -130,6 +130,25 @@ afterEach(() => {
 });
 
 describe("AddMeetingMenu", () => {
+	it("opens the project assistant without sending a bot", async () => {
+		const href = "/app/org/projects/project-1/parlume";
+		render(
+			<AddMeetingMenu
+				onAddFromCalendar={vi.fn()}
+				onUpload={vi.fn()}
+				onConfigureSeries={vi.fn()}
+				onConnectFolder={vi.fn()}
+				parlumeHref={href}
+			/>,
+		);
+		await userEvent.click(
+			screen.getByRole("button", { name: /add meeting/i }),
+		);
+		expect(
+			await screen.findByRole("menuitem", { name: /Parlume/ }),
+		).toHaveAttribute("href", href);
+	});
+
 	it("offers the four ways in", async () => {
 		renderPage();
 		await userEvent.click(

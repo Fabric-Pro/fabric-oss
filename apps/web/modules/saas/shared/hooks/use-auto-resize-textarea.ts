@@ -21,12 +21,58 @@ export function useAutoResizeTextarea(
 		if (!el) {
 			return;
 		}
-		el.style.height = "auto";
-		const overflows = el.scrollHeight > maxHeight;
-		// scrollHeight leaves out the borders, which a border-box height
-		// includes; without them a bordered textarea is cut short.
-		const borders = el.offsetHeight - el.clientHeight;
-		el.style.height = `${(overflows ? maxHeight : el.scrollHeight) + borders}px`;
-		el.style.overflowY = overflows ? "auto" : "hidden";
+		measure(el, maxHeight);
 	}, [ref, value, maxHeight, layoutKey]);
+
+	// A sidebar opening, zoom or switching orientation reflows unchanged text.
+	// Ignore height-only notifications from our own writes.
+	useEffect(() => {
+		const el = ref.current;
+		if (!el || typeof ResizeObserver === "undefined") {
+			return;
+		}
+		let width = el.offsetWidth;
+		let frame: number | undefined;
+		const observer = new ResizeObserver(([entry]) => {
+			if (!entry) {
+				return;
+			}
+			const next =
+				entry.borderBoxSize?.[0]?.inlineSize ?? entry.contentRect.width;
+			if (next === width) {
+				return;
+			}
+			width = next;
+			if (frame !== undefined) {
+				cancelAnimationFrame(frame);
+			}
+			if (width) {
+				// Writing the observed element's height during observer delivery can
+				// produce a resize loop. Coalesce width changes into the next paint.
+				frame = requestAnimationFrame(() => {
+					frame = undefined;
+					if (ref.current === el) {
+						measure(el, maxHeight);
+					}
+				});
+			}
+		});
+		observer.observe(el, { box: "border-box" });
+		return () => {
+			observer.disconnect();
+			if (frame !== undefined) {
+				cancelAnimationFrame(frame);
+			}
+		};
+	}, [ref, maxHeight, layoutKey]);
+}
+
+function measure(el: HTMLTextAreaElement, maxHeight: number) {
+	el.style.height = "auto";
+	const overflows = el.scrollHeight > maxHeight;
+	// scrollHeight leaves out the borders, which a border-box height
+	// includes; without them a bordered textarea is cut short.
+	const borders = el.offsetHeight - el.clientHeight;
+	el.style.height = `${(overflows ? maxHeight : el.scrollHeight) + borders}px`;
+	el.style.overflowY = overflows ? "auto" : "hidden";
 }

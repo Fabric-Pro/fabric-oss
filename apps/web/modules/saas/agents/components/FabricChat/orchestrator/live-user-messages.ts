@@ -121,3 +121,28 @@ export function stoppedAnswerText(
 	}
 	return undefined;
 }
+
+// Completed executions own a whole exchange, including its assistant reply.
+// The streaming buffer can retain several exchanges after resuming a chat.
+// Compare live ids, since a second identical user answer is a distinct turn.
+export function selectUnpersistedHistory<
+	T extends { id: string; role: string; metadata?: Record<string, unknown> },
+>(messages: readonly T[], completed: readonly CompletedExecution[]) {
+	const saved = new Set(
+		completed
+			.filter(
+				(e) => !e.inProgress && e.userMessageId && e.response?.trim(),
+			)
+			.map((e) => e.userMessageId),
+	);
+	if (!saved.size) {
+		return messages;
+	}
+	let persisted = false;
+	return messages.filter((message) => {
+		if (message.role === "user" && !clarificationOf(message)) {
+			persisted = saved.has(message.id);
+		}
+		return !persisted;
+	});
+}

@@ -14,7 +14,6 @@ import {
 	ListTree,
 	Loader2,
 	RefreshCw,
-	Route,
 	Search,
 	XCircle,
 	Zap,
@@ -26,25 +25,21 @@ interface PhaseInfo {
 }
 
 const PHASE_INFO: Record<string, PhaseInfo> = {
-	routing: {
-		label: "Routing to agent...",
-		icon: <Route className="h-3.5 w-3.5 text-blue-500" />,
-	},
 	planning: {
 		label: "Creating task plan...",
-		icon: <ListTree className="h-3.5 w-3.5 text-purple-500" />,
+		icon: <ListTree className="h-3.5 w-3.5" />,
 	},
 	executing: {
-		label: "Executing tasks...",
+		label: "Working on the plan…",
 		icon: <Zap className="h-3.5 w-3.5 text-highlight" />,
 	},
 	executing_tool: {
-		label: "Executing tool...",
+		label: "Using a tool…",
 		icon: <Zap className="h-3.5 w-3.5 text-highlight" />,
 	},
 	thinking: {
-		label: "Thinking...",
-		icon: <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-500" />,
+		label: "Thinking…",
+		icon: <Loader2 className="h-3.5 w-3.5 motion-safe:animate-spin" />,
 	},
 	iterating: {
 		label: "Working...",
@@ -52,36 +47,40 @@ const PHASE_INFO: Record<string, PhaseInfo> = {
 	},
 	synthesizing: {
 		label: "Summarizing findings...",
-		icon: <Loader2 className="h-3.5 w-3.5 animate-spin text-success" />,
+		icon: (
+			<Loader2 className="h-3.5 w-3.5 motion-safe:animate-spin text-success" />
+		),
 	},
 	reflecting: {
-		label: "Reflecting on output...",
+		label: "Checking the answer…",
 		icon: <RefreshCw className="h-3.5 w-3.5 text-success" />,
 	},
 	awaiting_approval: {
 		label: "Waiting for approval...",
-		icon: <Clock className="h-3.5 w-3.5 text-orange-500" />,
+		icon: <Clock className="h-3.5 w-3.5" />,
 	},
 	// Deep Research phases
 	analyzing_complexity: {
 		label: "Understanding your question...",
-		icon: <BrainCircuit className="h-3.5 w-3.5 text-blue-500" />,
+		icon: <BrainCircuit className="h-3.5 w-3.5" />,
 	},
 	awaiting_clarification: {
 		label: "Need your input...",
-		icon: <HelpCircle className="h-3.5 w-3.5 text-amber-500" />,
+		icon: <HelpCircle className="h-3.5 w-3.5" />,
 	},
 	decomposing: {
 		label: "Planning research approach...",
-		icon: <ListTree className="h-3.5 w-3.5 text-purple-500" />,
+		icon: <ListTree className="h-3.5 w-3.5" />,
 	},
 	executing_subagents: {
 		label: "Researching...",
-		icon: <Search className="h-3.5 w-3.5 text-blue-500" />,
+		icon: <Search className="h-3.5 w-3.5" />,
 	},
 	aggregating: {
 		label: "Synthesizing findings...",
-		icon: <Loader2 className="h-3.5 w-3.5 animate-spin text-success" />,
+		icon: (
+			<Loader2 className="h-3.5 w-3.5 motion-safe:animate-spin text-success" />
+		),
 	},
 	evaluating: {
 		label: "Checking completeness...",
@@ -99,50 +98,47 @@ const PHASE_INFO: Record<string, PhaseInfo> = {
 
 const DEFAULT_PHASE_INFO: PhaseInfo = {
 	label: "Processing...",
-	icon: <Loader2 className="h-3.5 w-3.5 animate-spin" />,
+	icon: <Loader2 className="h-3.5 w-3.5 motion-safe:animate-spin" />,
 };
 
-function getPhaseInfo(phase: string): PhaseInfo {
-	return PHASE_INFO[phase] || DEFAULT_PHASE_INFO;
-}
+// Keep the status steady through internal startup events. Preserve real
+// progress, including tool names, approval requests and research phases.
+const startup = new Set([
+	"Routing to agent...",
+	"Preparing workspace and context...",
+	"Checking request details...",
+	"Starting iterative execution...",
+	"Analyzing request...",
+]);
 
 interface PhaseIndicatorProps {
 	phase: string;
-	showDots?: boolean;
 	/** Custom message from workflow progress - overrides generic phase label */
 	message?: string;
 }
 
-export function PhaseIndicator({
-	phase,
-	showDots = true,
-	message,
-}: PhaseIndicatorProps) {
-	const phaseInfo = getPhaseInfo(phase);
+export function PhaseIndicator({ phase, message }: PhaseIndicatorProps) {
+	const preparing =
+		(phase === "routing" ||
+			phase === "iterating" ||
+			phase === "thinking") &&
+		(message ? startup.has(message) : phase === "routing");
+	const phaseInfo =
+		PHASE_INFO[preparing ? "thinking" : phase] ?? DEFAULT_PHASE_INFO;
 	const isErrorPhase = phase === "error";
-	const isCompletePhase = phase === "complete";
 	// Use progress message if available, otherwise fall back to generic phase label
-	const displayLabel = message || phaseInfo.label;
+	const displayLabel = preparing
+		? phaseInfo.label
+		: message || phaseInfo.label;
 
 	return (
-		<div className="flex items-center gap-3">
-			{showDots && !isErrorPhase && !isCompletePhase && (
-				<div className="flex items-center gap-1">
-					<div className="w-2 h-2 rounded-full bg-blue-600 animate-bounce [animation-delay:0ms]" />
-					<div className="w-2 h-2 rounded-full bg-blue-600 animate-bounce [animation-delay:150ms]" />
-					<div className="w-2 h-2 rounded-full bg-blue-600 animate-bounce [animation-delay:300ms]" />
-				</div>
-			)}
-			<span
-				className={`text-sm font-medium flex items-center gap-2 ${
-					isErrorPhase
-						? "text-destructive"
-						: "text-blue-700 dark:text-blue-300"
-				}`}
-			>
-				{phaseInfo.icon}
-				{displayLabel}
-			</span>
-		</div>
+		<span
+			className={`text-sm font-medium flex items-center gap-2 ${
+				isErrorPhase ? "text-destructive" : "text-muted-foreground"
+			}`}
+		>
+			{phaseInfo.icon}
+			{displayLabel}
+		</span>
 	);
 }

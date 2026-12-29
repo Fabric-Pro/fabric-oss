@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
+	findFirst: vi.fn(),
 	findMany: vi.fn(),
 	pageFindMany: vi.fn(),
 	transaction: vi.fn(),
@@ -14,7 +15,11 @@ vi.mock("../prisma/client", () => ({
 	db: {
 		$transaction: mocks.transaction,
 		conversationTurn: { groupBy: mocks.turnCounts },
-		episodicMemory: { findMany: mocks.findMany, count: mocks.count },
+		episodicMemory: {
+			findFirst: mocks.findFirst,
+			findMany: mocks.findMany,
+			count: mocks.count,
+		},
 		orchestratorMemoryPreferences: { findFirst: mocks.preferences },
 	},
 }));
@@ -38,6 +43,7 @@ import {
 	getProjectEpisodes,
 	getRecentEpisodes,
 	getWorkspaceEpisodes,
+	hasStoredEpisodes,
 	renderOrchestratorMemoryContext,
 	searchEpisodicMemories,
 } from "../prisma/queries/orchestrator-memory";
@@ -441,4 +447,58 @@ describe("settings episode pagination", () => {
 			expect(second.total).toBe(3);
 		},
 	);
+});
+
+it.each(["example-org", null])(
+	"checks only this actor's memory in the exact scope %s",
+	async (organizationId) => {
+		mocks.findFirst
+			.mockResolvedValueOnce(null)
+			.mockResolvedValueOnce({ id: "example-episode" });
+		expect(await hasStoredEpisodes("example-user", organizationId)).toBe(
+			false,
+		);
+		expect(await hasStoredEpisodes("example-user", organizationId)).toBe(
+			true,
+		);
+		expect(mocks.findFirst).toHaveBeenCalledWith({
+			where: { userId: "example-user", organizationId },
+			select: { id: true },
+		});
+	},
+);
+
+it("looks beyond the live thread without broadening the actor or tenant", async () => {
+	mocks.findFirst.mockResolvedValueOnce(null);
+	expect(await hasStoredEpisodes("example-user", "example-org", "live")).toBe(
+		false,
+	);
+	expect(mocks.findFirst).toHaveBeenLastCalledWith({
+		where: {
+			userId: "example-user",
+			organizationId: "example-org",
+			conversationId: { not: "live" },
+		},
+		select: { id: true },
+	});
+});
+
+it("skips the recent page but checks access for every semantic hit", async () => {
+	mocks.findMany.mockResolvedValueOnce([
+		episode("example-hit"),
+		episode("example-inaccessible", "example-private"),
+	]);
+	mocks.projectAccess.mockResolvedValueOnce(false);
+	const context = await buildOrchestratorMemoryContext({
+		userId: "example-user",
+		organizationId: "example-org",
+		skipRecent: true,
+		relevantEpisodeIds: ["example-hit", "example-inaccessible"],
+	});
+	expect(mocks.findMany).toHaveBeenCalledTimes(1);
+	expect(mocks.preferences).toHaveBeenCalledTimes(1);
+	expect(context.recentEpisodes).toEqual([]);
+	expect(context.relevantEpisodes.map(({ id }) => id)).toEqual([
+		"example-hit",
+	]);
 });

@@ -136,6 +136,10 @@ vi.mock("@shared/lib/orpc-query-utils", () => ({
 // Mutable so individual tests can drive `roleTagEnforcement` /
 // `roleTagGateUp` in the controller (Fizzy #2264 stand-down). Same style as
 // `FunctionTagsRequiredGate.test.tsx`, which this predicate is shared with.
+let bannerVisible = false;
+vi.mock("@shared/hooks/cookie-consent", () => ({
+	useCookieConsent: () => ({ isBannerVisible: bannerVisible }),
+}));
 let flagValue = false;
 let snapshotValue: boolean | null = false;
 vi.mock("@saas/shared/components/FeatureFlagProvider", () => ({
@@ -216,6 +220,11 @@ import { GetStartedController } from "../GetStartedController";
 // Fixtures / helpers
 // ----------------------------------------------------------------------------
 
+let pathname = "/app/example";
+vi.mock("next/navigation", () => ({
+	usePathname: () => pathname,
+	useRouter: () => ({}),
+}));
 function renderController() {
 	const client = new QueryClient({
 		defaultOptions: {
@@ -267,6 +276,7 @@ async function settle(ms = 50) {
 }
 
 beforeEach(() => {
+	pathname = "/app/example";
 	getState.mockReset();
 	update.mockReset();
 	setMyDefault.mockReset();
@@ -274,6 +284,7 @@ beforeEach(() => {
 	getMyDefault.mockResolvedValue({ tags: [] });
 	setMyDefault.mockResolvedValue({ tags: [] });
 	sessionStorage.clear();
+	bannerVisible = false;
 	mockUserId = "user-1";
 	// Default: enforcement off, matching the flag's production default —
 	// every pre-existing test in this file exercises that behavior.
@@ -360,6 +371,56 @@ describe("GetStartedController — no-tags prompt (FR4)", () => {
 		).toBeInTheDocument();
 	});
 
+	it("waits for the privacy choice and lets a user explore without unsolicited page tours", async () => {
+		bannerVisible = true;
+		getState.mockResolvedValue(
+			makeStateData({
+				state: { autoLaunched: false },
+				eligibleForAutoLaunch: true,
+				autoLaunchCohort: true,
+				eligibleForFunctionTagsPrompt: false,
+			}),
+		);
+		const { client, rerender } = renderController();
+		await waitFor(() => expect(getState).toHaveBeenCalled());
+		await settle();
+		expect(screen.queryByTestId("welcome")).toBeNull();
+		expect(update).not.toHaveBeenCalled();
+		bannerVisible = false;
+		rerender(
+			<QueryClientProvider client={client}>
+				<GetStartedController />
+			</QueryClientProvider>,
+		);
+		fireEvent.click(await screen.findByText("Explore alone"));
+		await dispatchProjectTab("overview");
+		await settle(1000);
+		expect(screen.queryByTestId("spotlight")).toBeNull();
+		expect(update).not.toHaveBeenCalledWith({
+			action: { type: "markPageSeen", pageId: "overview" },
+		});
+		await dispatchTourPage("overview");
+		expect(await screen.findByTestId("spotlight")).toBeInTheDocument();
+	});
+	it.each(["connections", "settings/ai-providers"])(
+		"keeps %s clear of first-run dialogs",
+		async (page) => {
+			pathname = `/app/example/${page}`;
+			getState.mockResolvedValue(
+				makeStateData({
+					state: { autoLaunched: false },
+					eligibleForAutoLaunch: true,
+					autoLaunchCohort: true,
+					eligibleForFunctionTagsPrompt: true,
+				}),
+			);
+			const { client } = renderController();
+			await waitFor(() => expect(getState).toHaveBeenCalled());
+			await waitFor(() => expect(client.isFetching()).toBe(0));
+			expect(screen.queryByTestId("welcome")).toBeNull();
+			expect(update).not.toHaveBeenCalled();
+		},
+	);
 	it("sequencing: opens after the first-login welcome dialog closes, not on top of it", async () => {
 		const autoLaunchGate = deferred<{ state: typeof DEFAULT_TOUR_STATE }>();
 		update.mockImplementation((args: { action: { type: string } }) => {

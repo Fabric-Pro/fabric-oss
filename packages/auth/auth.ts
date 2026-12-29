@@ -210,7 +210,7 @@ export const authOptions = {
 	session: {
 		...sessionRevocationOptions.session,
 		expiresIn: config.auth.sessionCookieMaxAge,
-		// Pin updateAge explicitly (1 day): it is better-auth 1.7.7's current
+		// Pin updateAge explicitly (1 day): it is better-auth 1.7.16's current
 		// default, but pinning it here guards against upstream drift. It must
 		// stay > 3600 so 1-hour impersonation sessions are not refreshed past
 		// their intended lifetime.
@@ -578,9 +578,9 @@ export const authOptions = {
 			// before the after hook runs. The Hono handler looks up the email
 			// from the verification table before auth.handler processes the request.
 
-			// Passkey sign-in options: rewrite the plugin's hardcoded
-			// `userVerification: "preferred"` hint to "required" so browsers
-			// prompt for PIN/biometric up front. UX companion to the
+			// Passkey sign-in options: make sure the `userVerification` hint is
+			// "required" whatever the plugin sent, so browsers prompt for
+			// PIN/biometric up front. UX companion to the
 			// server-side enforcement in ./lib/passkey-policy.ts.
 			if (ctx.path === "/passkey/generate-authenticate-options") {
 				patchPasskeyAuthOptionsUserVerification(

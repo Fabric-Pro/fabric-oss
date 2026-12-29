@@ -77,6 +77,7 @@ import {
 	documentAssistantHistoryKeys,
 	useDocumentAssistantConversationById,
 } from "../../hooks/useDocumentAssistantHistory";
+import { useProjectRealtimeAvailable } from "../ProjectRealtimeAvailability";
 
 /**
  * Persisted message shape coming from the SSR loader. Loose by design
@@ -177,6 +178,8 @@ export function HydratedMessagesProvider({
 		organizationId,
 	]);
 
+	// With no Redis, the existing focus and reconnect refetches still run.
+	const realtimeAvailable = useProjectRealtimeAvailable();
 	// Only open the realtime SSE once the conversation is confirmed to exist
 	// server-side. Subscribing for an id the server can't resolve (a stale,
 	// not-yet-persisted, or cross-tenant id) makes the SSE route return 404 —
@@ -189,7 +192,10 @@ export function HydratedMessagesProvider({
 	// and the cache remains the source of truth regardless.
 	useConversationRealtime({
 		conversationId: activeConversationId,
-		enabled: Boolean(activeConversationId) && data?.conversation != null,
+		enabled:
+			realtimeAvailable &&
+			Boolean(activeConversationId) &&
+			data?.conversation != null,
 		onMessageAppended,
 	});
 

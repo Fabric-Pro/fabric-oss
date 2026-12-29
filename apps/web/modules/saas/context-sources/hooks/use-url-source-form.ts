@@ -3,8 +3,9 @@
 import { ORPCError } from "@orpc/client";
 import { orpcClient } from "@shared/lib/orpc-client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { runSourceBatch } from "../lib/source-batch";
 import type {
 	ContextSourceAdded,
 	ContextSourceSubmitAdapter,
@@ -172,7 +173,7 @@ export function useUrlSourceForm({
 	// button stay in lock-step with what the user typed.
 	const [bulkRaw, setBulkRaw] = useState("");
 	// Per-URL progress + summary for the multi-URL submit. Driven by the
-	// Promise.allSettled handler below; the in-dialog progress card reads
+	// bounded batch below; the in-dialog progress card reads
 	// `submitted` / `total`, and the post-settle summary reads `results`.
 	const [bulkProgress, setBulkProgress] = useState<{
 		total: number;
@@ -361,13 +362,17 @@ export function useUrlSourceForm({
 		}
 	};
 
-	// Bulk URL submit (Commit 4) — fires N parallel `processLink` calls and
+	// Bulk URL submit runs a bounded number of processLink calls and
 	// reports per-URL outcomes back through `bulkProgress` + `bulkResults`.
 	// We deliberately do NOT use the single-URL payload extras
 	// (label, maxPages) for individual lines — every URL in a batch shares
 	// the same scope / refreshMode picked from the existing form values, and
 	// each scraped title becomes that row's label server-side.
+	const batchRunning = useRef(false);
 	const submitBulk = async () => {
+		if (batchRunning.current) {
+			return;
+		}
 		setNoticeOverride(null);
 		const parsedLines = parseBulkUrlLines(bulkRaw);
 		const validLines = parsedLines.filter((l) => l.url !== null);
@@ -407,63 +412,64 @@ export function useUrlSourceForm({
 
 		const results: BulkSubmitResult[] = new Array(validLines.length);
 		let notice: ProviderNotConfiguredData | null = null;
-		await Promise.allSettled(
-			validLines.map(async (line, idx) => {
-				const url = line.url as string;
-				const link: LinkSourceSubmission = {
-					url,
-					scope,
-					refreshMode,
-					// One classification covers the batch, the same way scope
-					// and refresh already do.
-					...knowledgeBaseCategoryPayload(values),
-				};
-				if (maxPages !== undefined) {
-					link.maxPages = maxPages;
+		batchRunning.current = true;
+		await runSourceBatch(validLines, async (line, idx) => {
+			const url = line.url as string;
+			const link: LinkSourceSubmission = {
+				url,
+				scope,
+				refreshMode,
+				// One classification covers the batch, the same way scope
+				// and refresh already do.
+				...knowledgeBaseCategoryPayload(values),
+			};
+			if (maxPages !== undefined) {
+				link.maxPages = maxPages;
+			}
+			try {
+				await adapter.processLink(link);
+				results[idx] = { url, ok: true, error: null };
+			} catch (error) {
+				let message =
+					error instanceof Error && error.message
+						? error.message
+						: "Failed";
+				if (isProviderNotConfiguredError(error)) {
+					// Capture once — same provider gate would fire for
+					// every URL. We surface the notice card after settle
+					// instead of repeating the error inline 50 times.
+					if (notice === null) {
+						notice = error.data;
+					}
+					// The server's message sends the viewer to settings
+					// only an admin can change; the card says who can fix
+					// it, so the row only says what happened.
+					message =
+						error.data.code === "CRAWL_PROVIDER_NOT_CONFIGURED"
+							? "No connected search provider can crawl this path."
+							: "No connected search provider can add this URL.";
 				}
+				results[idx] = { url, ok: false, error: message };
+			} finally {
+				setBulkProgress((prev) =>
+					prev ? { ...prev, submitted: prev.submitted + 1 } : prev,
+				);
+			}
+			if (results[idx].ok) {
 				try {
-					await adapter.processLink(link);
-					results[idx] = { url, ok: true, error: null };
-					// Mirror the single-URL branch: one report per successful
-					// bulk-paste row so N pasted URLs ⇒ N reports. Failed rows
-					// skip it naturally because the throwing call
-					// short-circuits to `catch`.
 					onSourceAdded?.({
 						contextType: "LINK",
 						scope,
 						refreshMode,
 						maxPages: link.maxPages ?? null,
 					});
-				} catch (error) {
-					let message =
-						error instanceof Error && error.message
-							? error.message
-							: "Failed";
-					if (isProviderNotConfiguredError(error)) {
-						// Capture once — same provider gate would fire for
-						// every URL. We surface the notice card after settle
-						// instead of repeating the error inline 50 times.
-						if (notice === null) {
-							notice = error.data;
-						}
-						// The server's message sends the viewer to settings
-						// only an admin can change; the card says who can fix
-						// it, so the row only says what happened.
-						message =
-							error.data.code === "CRAWL_PROVIDER_NOT_CONFIGURED"
-								? "No connected search provider can crawl this path."
-								: "No connected search provider can add this URL.";
-					}
-					results[idx] = { url, ok: false, error: message };
-				} finally {
-					setBulkProgress((prev) =>
-						prev
-							? { ...prev, submitted: prev.submitted + 1 }
-							: prev,
-					);
+				} catch {
+					// Analytics failure must not invite a duplicate submission.
 				}
-			}),
-		);
+			}
+		}).finally(() => {
+			batchRunning.current = false;
+		});
 
 		setBulkResults(results);
 		const successCount = results.filter((r) => r.ok).length;

@@ -73,6 +73,8 @@ type Findings = {
 		documents: number;
 		contextPaths: number;
 		contextSynced: boolean;
+		contextSyncFailed?: boolean;
+		automaticContextSync?: boolean;
 		contexts: number;
 		decisions: number;
 		backlogProposals: number;
@@ -350,7 +352,9 @@ function Guide({
 		lines.push({
 			what: "Reference docs",
 			where: "The repository, synced to Fabric context",
-			habit: "Keep writing them in the repository; sync again from Living Memory after changes.",
+			habit: applied.automaticContextSync
+				? "Automatic updates were on at import. Check the latest sync in Context."
+				: "Keep editing in the repository. Manage updates in Context.",
 		});
 	} else if (applied.contexts > 0) {
 		lines.push({
@@ -407,9 +411,21 @@ function Guide({
 					<p className="text-muted-foreground text-xs">
 						Imported from {findings.repository.name}
 						{applied.failed > 0
-							? ` · ${applied.failed} items could not be created`
+							? ` · ${applied.failed} ${applied.failed === 1 ? "item" : "items"} could not be created`
 							: ""}
 					</p>
+					{applied.contextSyncFailed && (
+						<p role="alert" className="mt-2 text-sm">
+							Repository sync could not start.{" "}
+							<Link
+								className="underline"
+								href={`${projectsHref}?tab=context#repository-sync`}
+							>
+								Check access and selected files in Context
+							</Link>
+							.
+						</p>
+					)}
 				</div>
 				<Button
 					type="button"
@@ -466,9 +482,16 @@ export function RepositoryImportPanel({
 		...orpc.projects.repositoryImport.get.queryOptions({
 			input: { projectId, organizationId },
 		}),
+		refetchOnWindowFocus: true,
 		refetchInterval: (q) => {
+			if (q.state.status === "error") {
+				return false;
+			}
 			const status = q.state.data?.run?.status;
-			return status === "RUNNING" || status === "APPLYING" ? 3000 : false;
+			if (status === "RUNNING" || status === "APPLYING") {
+				return 3000;
+			}
+			return status === "REVIEW" ? 60_000 : false;
 		},
 	});
 	const run = query.data?.run ?? null;
@@ -479,6 +502,7 @@ export function RepositoryImportPanel({
 	const restart = useMutation(
 		orpc.projects.repositoryImport.start.mutationOptions(),
 	);
+	const [manualRunId, setManualRunId] = useState<string | null>(null);
 	const [chosen, setChosen] = useState<Record<string, Destination>>({});
 	const [fields, setFields] = useState({
 		description: true,
@@ -506,13 +530,26 @@ export function RepositoryImportPanel({
 	// Once applied, the project's fields and counts changed: refresh them,
 	// when this page saw the apply finish (not on every visit afterwards).
 	const status = run?.status;
-	const previous = useRef(status);
+	const previous = useRef({ id: run?.id, status });
 	useEffect(() => {
-		if (status === "COMPLETED" && previous.current === "APPLYING") {
+		if (
+			status === "COMPLETED" &&
+			previous.current.id === run?.id &&
+			(previous.current.status === "APPLYING" ||
+				previous.current.status === "REVIEW")
+		) {
+			if (organizationId) {
+				void queryClient.invalidateQueries({
+					queryKey:
+						orpc.projects.contexts.repositorySync.get.queryOptions({
+							input: { projectId, organizationId },
+						}).queryKey,
+				});
+			}
 			onApplied?.();
 		}
-		previous.current = status;
-	}, [status, onApplied]);
+		previous.current = { id: run?.id, status };
+	}, [status, run?.id, onApplied, queryClient, organizationId, projectId]);
 
 	const groups = useMemo(
 		() => (findings ? groupForReview(findings.documents, chosen) : null),
@@ -522,6 +559,13 @@ export function RepositoryImportPanel({
 	if (!run) {
 		return null;
 	}
+	const waitingForStarter = run.canApply === false;
+	const contextDenied =
+		run.canImportContext === false && groups?.has("context");
+	const offerAutomatic =
+		run.canEnableContextSync &&
+		!findings?.contextSyncConfigured &&
+		groups?.has("context");
 	const steps = run.steps as Step[];
 	const busy = run.status === "RUNNING" || run.status === "APPLYING";
 	const doneCount = steps.filter(
@@ -547,6 +591,9 @@ export function RepositoryImportPanel({
 				organizationId,
 				runId: run.id,
 				selection: {
+					...(offerAutomatic
+						? { automaticContextSync: manualRunId !== run.id }
+						: {}),
 					projectFields: fields,
 					documents: findings.documents.map((d) => ({
 						path: d.path,
@@ -617,7 +664,9 @@ export function RepositoryImportPanel({
 						aria-live="polite"
 					>
 						{run.status === "REVIEW"
-							? "Review what Fabric found, then create it."
+							? waitingForStarter
+								? "Waiting for the person who started this import to review it."
+								: "Review what Fabric found, then create it."
 							: run.status === "APPLYING"
 								? "Creating what you kept…"
 								: run.status === "FAILED"
@@ -680,120 +729,132 @@ export function RepositoryImportPanel({
 				</ol>
 			) : null}
 
-			{run.status === "REVIEW" && findings && groups ? (
+			{run.status === "REVIEW" &&
+			!waitingForStarter &&
+			findings &&
+			groups ? (
 				<div className="flex flex-col gap-4 border-t pt-4">
-					<fieldset className="flex flex-col gap-2">
-						<legend className="font-medium text-sm">
-							Project details
-						</legend>
-						{findings.summary.description ? (
-							<label
-								htmlFor={`${id}-description`}
-								className="flex items-start gap-2 text-sm"
-							>
-								<Checkbox
-									id={`${id}-description`}
-									checked={fields.description}
-									onCheckedChange={(c) =>
-										setFields((f) => ({
-											...f,
-											description: c === true,
-										}))
-									}
-								/>
-								<span>
-									<span className="font-medium">
-										Description
+					{(findings.summary.description ||
+						findings.summary.goals ||
+						findings.stack.length > 0 ||
+						findings.summary.features.length > 0) && (
+						<fieldset className="flex flex-col gap-2">
+							<legend className="font-medium text-sm">
+								Project details
+							</legend>
+							{findings.summary.description ? (
+								<label
+									htmlFor={`${id}-description`}
+									className="flex items-start gap-2 text-sm"
+								>
+									<Checkbox
+										id={`${id}-description`}
+										checked={fields.description}
+										onCheckedChange={(c) =>
+											setFields((f) => ({
+												...f,
+												description: c === true,
+											}))
+										}
+									/>
+									<span>
+										<span className="font-medium">
+											Description
+										</span>
+										<span className="block text-muted-foreground">
+											{findings.summary.description}
+										</span>
 									</span>
-									<span className="block text-muted-foreground">
-										{findings.summary.description}
+								</label>
+							) : null}
+							{findings.summary.goals ? (
+								<label
+									htmlFor={`${id}-goals`}
+									className="flex items-start gap-2 text-sm"
+								>
+									<Checkbox
+										id={`${id}-goals`}
+										checked={fields.goals}
+										onCheckedChange={(c) =>
+											setFields((f) => ({
+												...f,
+												goals: c === true,
+											}))
+										}
+									/>
+									<span>
+										<span className="font-medium">
+											Goals
+										</span>
+										<span className="block text-muted-foreground">
+											{findings.summary.goals}
+										</span>
 									</span>
-								</span>
-							</label>
-						) : null}
-						{findings.summary.goals ? (
-							<label
-								htmlFor={`${id}-goals`}
-								className="flex items-start gap-2 text-sm"
-							>
-								<Checkbox
-									id={`${id}-goals`}
-									checked={fields.goals}
-									onCheckedChange={(c) =>
-										setFields((f) => ({
-											...f,
-											goals: c === true,
-										}))
-									}
-								/>
-								<span>
-									<span className="font-medium">Goals</span>
-									<span className="block text-muted-foreground">
-										{findings.summary.goals}
+								</label>
+							) : null}
+							{findings.stack.length > 0 ? (
+								<label
+									htmlFor={`${id}-techStack`}
+									className="flex items-start gap-2 text-sm"
+								>
+									<Checkbox
+										id={`${id}-techStack`}
+										checked={fields.techStack}
+										onCheckedChange={(c) =>
+											setFields((f) => ({
+												...f,
+												techStack: c === true,
+											}))
+										}
+									/>
+									<span className="flex flex-col gap-1">
+										<span className="font-medium">
+											Tech stack ({findings.stack.length})
+										</span>
+										<span className="flex flex-wrap gap-1">
+											{findings.stack.map((t) => (
+												<Badge
+													key={t.name}
+													status="secondary"
+													title={`${t.category}: ${t.evidence.join(", ")}`}
+												>
+													{t.name}
+												</Badge>
+											))}
+										</span>
 									</span>
-								</span>
-							</label>
-						) : null}
-						{findings.stack.length > 0 ? (
-							<label
-								htmlFor={`${id}-techStack`}
-								className="flex items-start gap-2 text-sm"
-							>
-								<Checkbox
-									id={`${id}-techStack`}
-									checked={fields.techStack}
-									onCheckedChange={(c) =>
-										setFields((f) => ({
-											...f,
-											techStack: c === true,
-										}))
-									}
-								/>
-								<span className="flex flex-col gap-1">
-									<span className="font-medium">
-										Tech stack ({findings.stack.length})
+								</label>
+							) : null}
+							{findings.summary.features.length > 0 ? (
+								<label
+									htmlFor={`${id}-features`}
+									className="flex items-start gap-2 text-sm"
+								>
+									<Checkbox
+										id={`${id}-features`}
+										checked={fields.features}
+										onCheckedChange={(c) =>
+											setFields((f) => ({
+												...f,
+												features: c === true,
+											}))
+										}
+									/>
+									<span>
+										<span className="font-medium">
+											Features (
+											{findings.summary.features.length})
+										</span>
+										<span className="block text-muted-foreground">
+											{findings.summary.features.join(
+												" · ",
+											)}
+										</span>
 									</span>
-									<span className="flex flex-wrap gap-1">
-										{findings.stack.map((t) => (
-											<Badge
-												key={t.name}
-												status="secondary"
-												title={`${t.category}: ${t.evidence.join(", ")}`}
-											>
-												{t.name}
-											</Badge>
-										))}
-									</span>
-								</span>
-							</label>
-						) : null}
-						{findings.summary.features.length > 0 ? (
-							<label
-								htmlFor={`${id}-features`}
-								className="flex items-start gap-2 text-sm"
-							>
-								<Checkbox
-									id={`${id}-features`}
-									checked={fields.features}
-									onCheckedChange={(c) =>
-										setFields((f) => ({
-											...f,
-											features: c === true,
-										}))
-									}
-								/>
-								<span>
-									<span className="font-medium">
-										Features (
-										{findings.summary.features.length})
-									</span>
-									<span className="block text-muted-foreground">
-										{findings.summary.features.join(" · ")}
-									</span>
-								</span>
-							</label>
-						) : null}
-					</fieldset>
+								</label>
+							) : null}
+						</fieldset>
+					)}
 
 					{DESTINATIONS.map(({ value }) => {
 						const folders = groups.get(value);
@@ -809,11 +870,12 @@ export function RepositoryImportPanel({
 								<p className="font-medium text-sm">
 									{GROUP_TITLES[value]}{" "}
 									<span className="text-muted-foreground text-xs">
-										{fileCount} files
+										{fileCount}{" "}
+										{fileCount === 1 ? "file" : "files"}
 										{value === "context"
 											? findings.contextSyncConfigured
 												? " · copied once"
-												: " · synced from the repository"
+												: " · from the repository"
 											: ""}
 									</span>
 								</p>
@@ -837,6 +899,43 @@ export function RepositoryImportPanel({
 						);
 					})}
 
+					{contextDenied && (
+						<p role="alert" className="text-sm">
+							You need permission to add context. Move these files
+							to another destination or skip them.
+						</p>
+					)}
+					{offerAutomatic && (
+						<div className="flex items-start gap-2">
+							<Checkbox
+								id={`${id}-automatic`}
+								aria-describedby={`${id}-automatic-hint`}
+								checked={manualRunId !== run.id}
+								disabled={apply.isPending || busy}
+								onCheckedChange={(value) =>
+									setManualRunId(
+										value === true ? null : run.id,
+									)
+								}
+							/>
+							<div>
+								<label
+									htmlFor={`${id}-automatic`}
+									className="font-medium text-sm"
+								>
+									Keep context files up to date
+								</label>
+								<p
+									id={`${id}-automatic-hint`}
+									className="text-muted-foreground text-xs"
+								>
+									Fabric uses your access to sync changes,
+									including new files in selected folders.
+									Turn this off to sync manually after import.
+								</p>
+							</div>
+						</div>
+					)}
 					<div className="flex flex-wrap items-center justify-end gap-2 border-t pt-3">
 						<p className="mr-auto text-muted-foreground text-xs">
 							Backlog items arrive as proposals you approve in the
@@ -844,7 +943,7 @@ export function RepositoryImportPanel({
 						</p>
 						<Button
 							type="button"
-							disabled={apply.isPending || busy}
+							disabled={apply.isPending || busy || contextDenied}
 							onClick={() => void submit()}
 						>
 							{apply.isPending ? (

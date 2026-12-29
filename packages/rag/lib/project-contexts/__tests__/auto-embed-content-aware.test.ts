@@ -8,10 +8,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
 	storeProjectContext: vi.fn(),
+	storeProjectContexts: vi.fn(),
 	get generateQueryEmbedding() {
 		return (this as { generateEmbedding: unknown }).generateEmbedding;
 	},
 	generateEmbedding: vi.fn(),
+	generateEmbeddings: vi.fn(),
 	getProjectRagSettings: vi.fn(),
 	markContextAsEmbedded: vi.fn(),
 	markProjectContextChunkingVersion: vi.fn(),
@@ -27,6 +29,7 @@ vi.mock("@repo/ai", async () => ({
 
 vi.mock("../store", () => ({
 	storeProjectContext: mocks.storeProjectContext,
+	storeProjectContexts: mocks.storeProjectContexts,
 	listProjectContextPointIds: vi.fn(async () => []),
 	deleteProjectContextPoints: vi.fn(),
 	deleteProjectContext: vi.fn(),
@@ -41,7 +44,7 @@ vi.mock("../../embedding", () => ({
 		return (this as { generateEmbedding: unknown }).generateEmbedding;
 	},
 	generateEmbedding: mocks.generateEmbedding,
-	generateEmbeddings: vi.fn(),
+	generateEmbeddings: mocks.generateEmbeddings,
 }));
 
 vi.mock("../../chunking", async () => {
@@ -104,6 +107,13 @@ function options() {
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	mocks.generateEmbeddings.mockImplementation(async (texts: string[]) => ({
+		embeddings: texts.map(() => [0.1, 0.2]),
+	}));
+	mocks.storeProjectContexts.mockImplementation(
+		async (points: Array<{ contextId: string }>) =>
+			points.map((point) => `pt:${point.contextId}`),
+	);
 	mocks.generateEmbedding.mockResolvedValue({
 		embedding: [0.1, 0.2],
 		model: "text-embedding-3-small",
@@ -128,8 +138,11 @@ describe("embedProjectContext with content-type chunking", () => {
 		const result = await embedProjectContext(options());
 
 		expect(result.success).toBe(true);
-		expect(mocks.storeProjectContext.mock.calls.length).toBeGreaterThan(1);
-		for (const [call] of mocks.storeProjectContext.mock.calls) {
+		expect(mocks.storeProjectContexts).toHaveBeenCalledTimes(1);
+		expect(
+			mocks.storeProjectContexts.mock.calls[0][0].length,
+		).toBeGreaterThan(1);
+		for (const call of mocks.storeProjectContexts.mock.calls[0][0]) {
 			expect(call.metadata).toMatchObject({
 				profile: "items",
 				profileReason: "kind",
@@ -148,7 +161,7 @@ describe("embedProjectContext with content-type chunking", () => {
 		const result = await embedProjectContext(options());
 
 		expect(result.success).toBe(true);
-		for (const [call] of mocks.storeProjectContext.mock.calls) {
+		for (const call of mocks.storeProjectContexts.mock.calls[0][0]) {
 			expect(call.metadata).not.toHaveProperty("profile");
 		}
 		expect(mocks.markProjectContextChunkingVersion).not.toHaveBeenCalled();
@@ -169,23 +182,24 @@ it.each([401, 429])(
 		expect(result.success).toBe(false);
 		expect(result.permanentFailure ?? false).toBe(statusCode === 401);
 		expect(mocks.storeProjectContext).not.toHaveBeenCalled();
+		expect(mocks.storeProjectContexts).not.toHaveBeenCalled();
 	},
 );
 
 it.each([401, 429])(
 	"stops the chunk loop if HTTP %i begins after the probe",
 	async (statusCode) => {
-		mocks.generateEmbedding
-			.mockResolvedValueOnce({ embedding: [0.1, 0.2] })
-			.mockRejectedValue(
-				Object.assign(new Error("Provider rejected request"), {
-					statusCode,
-				}),
-			);
+		mocks.generateEmbeddings.mockRejectedValue(
+			Object.assign(new Error("Provider rejected request"), {
+				statusCode,
+			}),
+		);
 		const result = await embedProjectContext(options());
-		expect(mocks.generateEmbedding).toHaveBeenCalledTimes(2);
+		expect(mocks.generateEmbedding).toHaveBeenCalledTimes(1);
+		expect(mocks.generateEmbeddings).toHaveBeenCalledTimes(1);
 		expect(result.success).toBe(false);
 		expect(result.permanentFailure ?? false).toBe(statusCode === 401);
 		expect(mocks.storeProjectContext).not.toHaveBeenCalled();
+		expect(mocks.storeProjectContexts).not.toHaveBeenCalled();
 	},
 );

@@ -1,4 +1,9 @@
 "use client";
+import {
+	FABRIC_AI_TOOLS,
+	readEnabledFabricTools,
+	STELLA_SEARCH,
+} from "../lib/stella-tools";
 
 /**
  * OrchestratorConfigPanel
@@ -39,8 +44,10 @@ import {
 	getFromLocalStorage,
 	getOrganizationStorageKey,
 	hasLocalStorageKey,
+	readAgentSelection,
 	removeLegacyOrganizationStorage,
 	STORAGE_KEYS,
+	saveAgentSelection,
 	setToLocalStorage,
 } from "../hooks/useAgentConfigPersistence";
 import { integrationCredentialBadge } from "../lib/integration-credential-badge";
@@ -51,199 +58,6 @@ import {
 	type OrchestratorPreferenceFields,
 	subscribeOrchestratorPreferenceSaveQueue,
 } from "../lib/orchestrator-preference-save-queue";
-
-// Fabric AI tools available for semantic routing
-const FABRIC_AI_TOOLS = [
-	{
-		id: "fabric_pattern",
-		name: "Apply Pattern",
-		description:
-			"Apply Fabric AI patterns to text content for analysis, summarization, or transformation",
-		category: "Patterns",
-	},
-	{
-		id: "fabric_analyze_youtube",
-		name: "Analyze YouTube Video",
-		description:
-			"Extract transcript and apply a pattern to summarize or analyze YouTube videos",
-		category: "YouTube",
-	},
-	{
-		id: "fabric_youtube_transcript",
-		name: "YouTube Transcript",
-		description:
-			"Extract plain transcript from YouTube videos without pattern analysis",
-		category: "YouTube",
-	},
-	{
-		id: "fabric_youtube_metadata",
-		name: "YouTube Metadata",
-		description:
-			"Get video title, channel, views, duration, and other metadata",
-		category: "YouTube",
-	},
-	{
-		id: "fabric_youtube_comments",
-		name: "YouTube Comments",
-		description: "Retrieve comments and discussions from YouTube videos",
-		category: "YouTube",
-	},
-	{
-		id: "fabric_youtube_playlist",
-		name: "YouTube Playlist",
-		description: "Get all video IDs and details from a YouTube playlist",
-		category: "YouTube",
-	},
-	{
-		id: "fabric_scrape_url",
-		name: "Scrape URL",
-		description: "Extract readable content from web pages using Jina AI",
-		category: "Web",
-	},
-	{
-		id: "fabric_readability",
-		name: "HTML Readability",
-		description: "Extract main readable content from raw HTML",
-		category: "Web",
-	},
-	{
-		id: "fabric_transcribe_audio",
-		name: "Transcribe Audio",
-		description: "Convert audio files to text using whisper transcription",
-		category: "Audio",
-	},
-	{
-		id: "fabric_list_patterns",
-		name: "List Patterns",
-		description: "List all available Fabric patterns for content analysis",
-		category: "Discovery",
-	},
-	{
-		id: "fabric_list_models",
-		name: "List Models",
-		description: "List available AI models configured in Fabric",
-		category: "Discovery",
-	},
-	{
-		id: "fabric_get_context",
-		name: "Get Context",
-		description: "Retrieve a context definition from Fabric",
-		category: "Contexts",
-	},
-	{
-		id: "fabric_list_contexts",
-		name: "List Contexts",
-		description: "List all available Fabric contexts",
-		category: "Contexts",
-	},
-	{
-		id: "fabric_get_strategy",
-		name: "Get Strategy",
-		description: "Retrieve a strategy definition from Fabric",
-		category: "Strategies",
-	},
-	{
-		id: "fabric_list_strategies",
-		name: "List Strategies",
-		description: "List all available Fabric strategies",
-		category: "Strategies",
-	},
-	{
-		id: "fabric_template_plugins",
-		name: "Template Plugins",
-		description:
-			"List available template plugins for pattern customization",
-		category: "Discovery",
-	},
-	// Web search and analysis tools
-	{
-		id: "fabric_web_search",
-		name: "Web Search",
-		description: "Search the web using Jina AI and return relevant results",
-		category: "Web",
-	},
-	{
-		id: "fabric_search_and_analyze",
-		name: "Search & Analyze",
-		description:
-			"Search the web and analyze combined results using a Fabric pattern",
-		category: "Web",
-	},
-	{
-		id: "fabric_scrape_and_analyze",
-		name: "Scrape & Analyze",
-		description:
-			"Scrape content from a web page and analyze it using a Fabric pattern",
-		category: "Web",
-	},
-	// Library RAG tools
-	{
-		id: "workspace_rag_query",
-		name: "Library Query",
-		description:
-			"Search and retrieve information from your library documents",
-		category: "Library",
-	},
-	{
-		id: "workspace_rag_summarize",
-		name: "Library Summarize",
-		description:
-			"Summarize or get an overview of documents in your library",
-		category: "Library",
-	},
-	// Image generation tools
-	{
-		id: "fabric_generate_image",
-		name: "Image Generation",
-		description: "Generate and edit images using AI with text prompts",
-		category: "Image",
-	},
-	// First-class Frame tools
-	{
-		id: "fabric_create_frame",
-		name: "Create Frame",
-		description:
-			"Generate an interactive frame with HTML, Mermaid, or Markdown content",
-		category: "Frames",
-	},
-	{
-		id: "fabric_create_slideshow",
-		name: "Create Slideshow",
-		description:
-			"Generate a multi-slide interactive slideshow presentation",
-		category: "Frames",
-	},
-	{
-		id: "fabric_update_frame",
-		name: "Update Frame",
-		description: "Update the content or metadata of an existing frame",
-		category: "Frames",
-	},
-	{
-		id: "fabric_edit_frame_block",
-		name: "Edit Frame Block",
-		description: "Apply text edits to one saved frame block",
-		category: "Frames",
-	},
-	{
-		id: "fabric_get_frame",
-		name: "Get Frame",
-		description: "Retrieve a frame by ID to view its content",
-		category: "Frames",
-	},
-	{
-		id: "fabric_list_frames",
-		name: "List Frames",
-		description: "List all frames created in the current context",
-		category: "Frames",
-	},
-	{
-		id: "fabric_share_frame",
-		name: "Share Frame",
-		description: "Publish a frame with a public share link",
-		category: "Frames",
-	},
-];
 
 // Integration provider display info
 const INTEGRATION_PROVIDERS: Record<
@@ -496,7 +310,7 @@ export function OrchestratorConfigPanel({
 	const t = useTranslations("tooltips.agents");
 	const [agentsOpen, setAgentsOpen] = useState(true);
 	const [mcpOpen, setMcpOpen] = useState(false);
-	const [fabricOpen, setFabricOpen] = useState(true);
+	const [fabricOpen, setFabricOpen] = useState(sectionMode !== "tools");
 	const [integrationsOpen, setIntegrationsOpen] = useState(false);
 	const [agentSearch, setAgentSearch] = useState("");
 	const [mcpSearch, setMcpSearch] = useState("");
@@ -791,9 +605,9 @@ export function OrchestratorConfigPanel({
 				<Collapsible
 					open={agentsOpen}
 					onOpenChange={setAgentsOpen}
-					className="rounded-md border border-border bg-card"
+					className="border-b border-border"
 				>
-					<CollapsibleTrigger className="flex w-full items-center justify-between rounded-md px-3 py-2 text-left transition-colors hover:bg-muted/40">
+					<CollapsibleTrigger className="flex w-full items-center justify-between rounded-md px-2 py-3 text-left transition-colors hover:bg-muted/40">
 						<div className="flex min-w-0 items-center gap-2">
 							{agentsOpen ? (
 								<ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
@@ -804,11 +618,11 @@ export function OrchestratorConfigPanel({
 								className="h-3.5 w-3.5 shrink-0"
 								size={14}
 							/>
-							<span className="truncate text-xs font-semibold text-foreground">
+							<span className="truncate text-sm font-medium text-foreground">
 								Specialist Agents
 							</span>
 						</div>
-						<span className="ml-2 shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted-foreground">
+						<span className="ml-2 shrink-0 text-xs tabular-nums text-muted-foreground">
 							{hasMounted
 								? `${enabledAgentsCount}/${totalAgents}`
 								: "—"}
@@ -963,9 +777,9 @@ export function OrchestratorConfigPanel({
 				<Collapsible
 					open={fabricOpen}
 					onOpenChange={setFabricOpen}
-					className="rounded-md border border-border bg-card"
+					className="border-b border-border"
 				>
-					<CollapsibleTrigger className="flex w-full items-center justify-between rounded-md px-3 py-2 text-left transition-colors hover:bg-muted/40">
+					<CollapsibleTrigger className="flex w-full items-center justify-between rounded-md px-2 py-3 text-left transition-colors hover:bg-muted/40">
 						<div className="flex min-w-0 items-center gap-2">
 							{fabricOpen ? (
 								<ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
@@ -973,11 +787,11 @@ export function OrchestratorConfigPanel({
 								<ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
 							)}
 							<FabricLogo size={14} className="shrink-0" />
-							<span className="truncate text-xs font-semibold text-foreground">
+							<span className="truncate text-sm font-medium text-foreground">
 								Built-in Tools
 							</span>
 						</div>
-						<span className="ml-2 shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted-foreground">
+						<span className="ml-2 shrink-0 text-xs tabular-nums text-muted-foreground">
 							{hasMounted
 								? `${enabledFabricCount}/${totalFabric}`
 								: "—"}
@@ -1028,6 +842,7 @@ export function OrchestratorConfigPanel({
 														tool.id,
 													);
 												const isPrioritized =
+													tool.id !== STELLA_SEARCH &&
 													hasMounted &&
 													prioritizedToolIds.includes(
 														tool.id,
@@ -1043,28 +858,31 @@ export function OrchestratorConfigPanel({
 														)}
 													>
 														<div className="mr-2 flex min-w-0 flex-1 items-center gap-1.5">
-															<PriorityStarButton
-																isPrioritized={
-																	isPrioritized
-																}
-																onToggle={() =>
-																	onToolPrioritize(
-																		tool.id,
-																		!isPrioritized,
-																	)
-																}
-																copy={
-																	isPrioritized
-																		? t(
-																				"removePriorityTool",
-																			)
-																		: t(
-																				"prioritizeTool",
-																			)
-																}
-																activeClassName="text-primary"
-																idleClassName="text-muted-foreground hover:text-primary"
-															/>
+															{tool.id !==
+																STELLA_SEARCH && (
+																<PriorityStarButton
+																	isPrioritized={
+																		isPrioritized
+																	}
+																	onToggle={() =>
+																		onToolPrioritize(
+																			tool.id,
+																			!isPrioritized,
+																		)
+																	}
+																	copy={
+																		isPrioritized
+																			? t(
+																					"removePriorityTool",
+																				)
+																			: t(
+																					"prioritizeTool",
+																				)
+																	}
+																	activeClassName="text-primary"
+																	idleClassName="text-muted-foreground hover:text-primary"
+																/>
+															)}
 															<Tooltip>
 																<TooltipTrigger
 																	asChild
@@ -1119,9 +937,9 @@ export function OrchestratorConfigPanel({
 				<Collapsible
 					open={mcpOpen}
 					onOpenChange={setMcpOpen}
-					className="rounded-md border border-border bg-card"
+					className="border-b border-border"
 				>
-					<CollapsibleTrigger className="flex w-full items-center justify-between rounded-md px-3 py-2 text-left transition-colors hover:bg-muted/40">
+					<CollapsibleTrigger className="flex w-full items-center justify-between rounded-md px-2 py-3 text-left transition-colors hover:bg-muted/40">
 						<div className="flex min-w-0 items-center gap-2">
 							{mcpOpen ? (
 								<ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
@@ -1129,11 +947,11 @@ export function OrchestratorConfigPanel({
 								<ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
 							)}
 							<McpLogo size={14} className="shrink-0" />
-							<span className="truncate text-xs font-semibold text-foreground">
+							<span className="truncate text-sm font-medium text-foreground">
 								MCP Servers
 							</span>
 						</div>
-						<span className="ml-2 shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted-foreground">
+						<span className="ml-2 shrink-0 text-xs tabular-nums text-muted-foreground">
 							{hasMounted
 								? `${enabledMcpCount}/${totalMcp}`
 								: "—"}
@@ -1303,9 +1121,9 @@ export function OrchestratorConfigPanel({
 				<Collapsible
 					open={integrationsOpen}
 					onOpenChange={setIntegrationsOpen}
-					className="rounded-md border border-border bg-card"
+					className="border-b border-border"
 				>
-					<CollapsibleTrigger className="flex w-full items-center justify-between rounded-md px-3 py-2 text-left transition-colors hover:bg-muted/40">
+					<CollapsibleTrigger className="flex w-full items-center justify-between rounded-md px-2 py-3 text-left transition-colors hover:bg-muted/40">
 						<div className="flex min-w-0 items-center gap-2">
 							{integrationsOpen ? (
 								<ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
@@ -1313,11 +1131,11 @@ export function OrchestratorConfigPanel({
 								<ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
 							)}
 							<Plug2 className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-							<span className="truncate text-xs font-semibold text-foreground">
+							<span className="truncate text-sm font-medium text-foreground">
 								Integrations
 							</span>
 						</div>
-						<span className="ml-2 shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted-foreground">
+						<span className="ml-2 shrink-0 text-xs tabular-nums text-muted-foreground">
 							{hasMounted
 								? `${enabledIntegrationsCount}/${totalIntegrations}`
 								: "—"}
@@ -1587,11 +1405,8 @@ export function useOrchestratorConfig(
 
 	// Initialize from localStorage or defaults
 	const [enabledAgentIds, setEnabledAgentIds] = useState<string[]>(() => {
-		const saved = getFromLocalStorage<string[]>(
-			organizationStorageKeys.AGENTS,
-			[],
-		);
-		if (saved.length > 0) {
+		const saved = readAgentSelection(organizationStorageKeys.AGENTS);
+		if (saved !== undefined) {
 			return saved;
 		}
 		// Default: all system agents enabled
@@ -1613,62 +1428,7 @@ export function useOrchestratorConfig(
 	// Fabric AI tools - default to all enabled except YouTube and Frames.
 	// Frames are off-by-default; users must opt in via the orchestrator tools panel.
 	const [enabledFabricToolIds, setEnabledFabricToolIds] = useState<string[]>(
-		() => {
-			const FRAMES_OFF_MIGRATION_FLAG =
-				"fabric-orchestrator-frames-off-migrated";
-			const markMigrated = () => {
-				if (typeof window !== "undefined") {
-					window.localStorage?.setItem(
-						FRAMES_OFF_MIGRATION_FLAG,
-						"1",
-					);
-				}
-			};
-			const frameToolIds = new Set(
-				FABRIC_AI_TOOLS.filter((t) => t.category === "Frames").map(
-					(t) => t.id,
-				),
-			);
-			const defaultIds = FABRIC_AI_TOOLS.filter(
-				(t) => t.category !== "YouTube" && t.category !== "Frames",
-			).map((t) => t.id);
-
-			const saved = getFromLocalStorage<string[]>(
-				STORAGE_KEYS.FABRIC_TOOLS,
-				[],
-			);
-			if (saved.length === 0) {
-				// Fresh user — already starts with the new default. Set the
-				// migration flag so a subsequent opt-in to a Frame tool isn't
-				// pruned away on the next load.
-				markMigrated();
-				return defaultIds;
-			}
-
-			// One-time migration: existing users had Frames in their saved set
-			// because the prior default included them. Prune Frames and persist
-			// so the next refresh doesn't re-hydrate them. The migration flag
-			// prevents re-pruning if the user later opts in.
-			const migrated =
-				typeof window !== "undefined" &&
-				window.localStorage?.getItem(FRAMES_OFF_MIGRATION_FLAG) === "1";
-			let working = saved;
-			if (!migrated) {
-				working = saved.filter((id) => !frameToolIds.has(id));
-				setToLocalStorage(STORAGE_KEYS.FABRIC_TOOLS, working);
-				markMigrated();
-			}
-
-			// Auto-enable newly added non-Frame tools that weren't in the saved set.
-			const workingSet = new Set(working);
-			const newToolIds = defaultIds.filter((id) => !workingSet.has(id));
-			if (newToolIds.length > 0) {
-				const merged = [...working, ...newToolIds];
-				setToLocalStorage(STORAGE_KEYS.FABRIC_TOOLS, merged);
-				return merged;
-			}
-			return working;
-		},
+		readEnabledFabricTools,
 	);
 
 	// Workflow integrations - default to all with credentials enabled
@@ -1715,9 +1475,7 @@ export function useOrchestratorConfig(
 
 	// Track if we loaded from localStorage (separate for agents, MCP, and workspaces)
 	const [loadedAgentsFromStorage] = useState(
-		() =>
-			getFromLocalStorage<string[]>(organizationStorageKeys.AGENTS, [])
-				.length > 0,
+		() => readAgentSelection(organizationStorageKeys.AGENTS) !== undefined,
 	);
 	const [loadedMcpFromStorage] = useState(() =>
 		hasLocalStorageKey(organizationStorageKeys.MCP),
@@ -1925,7 +1683,7 @@ export function useOrchestratorConfig(
 		// The agent hydration guard preserves this selection during DB loading.
 		// Clear intent before syncing so callback identity changes cannot requeue it.
 		agentSavePending.current = false;
-		setToLocalStorage(organizationStorageKeys.AGENTS, enabledAgentIds);
+		saveAgentSelection(organizationStorageKeys.AGENTS, enabledAgentIds);
 		syncToDatabase({ enabledAgentIds });
 	}, [enabledAgentIds, initialized, syncToDatabase, organizationStorageKeys]);
 
@@ -2131,7 +1889,7 @@ export function useOrchestratorConfig(
 				dbAgentPreferencesApplied.current = true;
 				agentSeedingDecided.current = true;
 				setEnabledAgentIds(savedAgents);
-				setToLocalStorage(organizationStorageKeys.AGENTS, savedAgents);
+				saveAgentSelection(organizationStorageKeys.AGENTS, savedAgents);
 			}
 			return;
 		}
@@ -2238,16 +1996,13 @@ export function useOrchestratorConfig(
 		});
 	};
 
-	const handleEnableAllFabricTools = () => {
-		const allIds = FABRIC_AI_TOOLS.map((t) => t.id);
-		setEnabledFabricToolIds(allIds);
-		setToLocalStorage(STORAGE_KEYS.FABRIC_TOOLS, allIds);
+	const selectFabricTools = (enabled: boolean) => {
+		const ids = enabled ? FABRIC_AI_TOOLS.map((tool) => tool.id) : [];
+		setEnabledFabricToolIds(ids);
+		setToLocalStorage(STORAGE_KEYS.FABRIC_TOOLS, ids);
 	};
-
-	const handleDisableAllFabricTools = () => {
-		setEnabledFabricToolIds([]);
-		setToLocalStorage(STORAGE_KEYS.FABRIC_TOOLS, []);
-	};
+	const handleEnableAllFabricTools = () => selectFabricTools(true);
+	const handleDisableAllFabricTools = () => selectFabricTools(false);
 
 	const handleIntegrationToggle = (
 		integrationId: string,

@@ -92,3 +92,12 @@ describe("degraded retry wiring", () => {
 		);
 	});
 });
+
+it("gives recovery guidance even when no connection is available", () => {
+	const line = describeToolAvailability({
+		toolsEnabled: false,
+		connectionFailures: ["Example needs a new sign-in."],
+	});
+	expect(line).toContain("new sign-in");
+	expect(line).not.toContain("No tools connected");
+});

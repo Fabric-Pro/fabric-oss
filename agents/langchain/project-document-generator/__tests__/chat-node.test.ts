@@ -17,6 +17,10 @@ import {
 	SystemMessage,
 	ToolMessage,
 } from "@langchain/core/messages";
+// Resolves to the mocked "../utils" module (vi.mock below is hoisted above
+// this import) — used to assert on the options object chat-node.ts passes
+// to getAgentModelAsync, e.g. that maxTokensForConfig is wired through.
+import { createProviderModel } from "@repo/agent-core/services/langchain-models";
 import { logAgentUsageFromRunnableConfig } from "@repo/agent-core/services/usage-logging";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -35,9 +39,6 @@ import {
 } from "../nodes/web-research";
 import { WEB_RESEARCH_RULES_SECTION } from "../prompts/web-research-rules";
 import type { AgentState } from "../state";
-// Resolves to the mocked "../utils" module (vi.mock below is hoisted above
-// this import) — used to assert on the options object chat-node.ts passes
-// to getAgentModelAsync, e.g. that maxTokensForConfig is wired through.
 import { getAgentModelAsync, MAX_TOOL_ITERATIONS } from "../utils";
 
 // Mock the external dependencies
@@ -105,7 +106,8 @@ vi.mock("../utils", async () => ({
 	summarizeMessagesForLogging: vi.fn().mockReturnValue([]),
 }));
 
-vi.mock("../prompts", () => ({
+vi.mock("../prompts", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../prompts")>()),
 	buildSystemPrompt: vi.fn().mockReturnValue("Test system prompt"),
 	buildSystemPromptAsync: vi.fn().mockResolvedValue("Test system prompt"),
 	getPredictStateConfig: vi.fn().mockReturnValue([
@@ -4597,8 +4599,9 @@ describe("Project Document Generator Chat Node - Finalize mode (issue #2999)", (
 				? config.callbacks
 				: (config.callbacks?.handlers ?? []);
 			for (const handler of handlers) {
-				if (handler.name === "assistant_first_token")
+				if (handler.name === "assistant_first_token") {
 					await handler.handleLLMNewToken("Example");
+				}
 			}
 			return responses.shift();
 		});
@@ -4659,8 +4662,9 @@ describe("Project Document Generator Chat Node - Finalize mode (issue #2999)", (
 				? config.callbacks
 				: (config.callbacks?.handlers ?? []);
 			for (const handler of handlers) {
-				if (handler.name === "assistant_first_token")
+				if (handler.name === "assistant_first_token") {
 					await handler.handleLLMNewToken("Example");
+				}
 			}
 			return responses.shift();
 		});
@@ -5620,9 +5624,11 @@ describe("per-call usage timing", () => {
 				const handlers = Array.isArray(config.callbacks)
 					? config.callbacks
 					: (config.callbacks?.handlers ?? []);
-				for (const handler of handlers)
-					if (handler.name === "assistant_first_token")
+				for (const handler of handlers) {
+					if (handler.name === "assistant_first_token") {
 						await handler.handleLLMNewToken("Example");
+					}
+				}
 			};
 			mockInvoke.mockImplementationOnce(async (_messages, config) => {
 				clock.mockReturnValue(120);
@@ -5634,7 +5640,9 @@ describe("per-call usage timing", () => {
 			});
 			mockInvoke.mockImplementationOnce(async (_messages, config) => {
 				clock.mockReturnValue(155);
-				if (retryToken) await fire(config);
+				if (retryToken) {
+					await fire(config);
+				}
 				return new AIMessage({ content: "Example final reply" });
 			});
 			try {
@@ -5657,6 +5665,622 @@ describe("per-call usage timing", () => {
 			} finally {
 				clock.mockRestore();
 			}
+		},
+	);
+});
+
+describe("reading the current document", () => {
+	const config = { configurable: { general_document_chat: true } };
+	const question = "Which revision does the scope say to show?";
+	const state = (message: string) =>
+		createMockState({
+			documentType: "general",
+			document: "Scope: Show the most recent revision.",
+			messages: [new HumanMessage(message)],
+		});
+	it.each([
+		["What does the acceptance criteria section say?", "", true],
+		[
+			"What does the acceptance criteria section say?",
+			"\n## Acceptance criteria\nAnother rule.",
+			false,
+		],
+		[
+			"What does the acceptance criteria section say?",
+			"\n## Resolved decisions (pending integration)\nAnother rule.",
+			false,
+		],
+		["What does the document say?", "", false],
+		[
+			"What does the acceptance criteria section say about scope?",
+			"",
+			false,
+		],
+	] as const)(
+		"uses scoped evidence only for an explicit single section read (%s, %s)",
+		async (request, extra, scoped) => {
+			mockInvoke
+				.mockReset()
+				.mockResolvedValueOnce(new AIMessage("Include both dates."));
+			const current = state(request);
+			current.document = `# Plan\nUnrelated background.\n## Acceptance criteria\nInclude both dates.\n### Dates\nPrevious and new.\n## Scope\nKeep this.${extra}`;
+			const command = await chatNode(current, config);
+			const evidence = mockInvoke.mock.calls[0][0][1].content;
+			expect(evidence).toContain(
+				"## Acceptance criteria\nInclude both dates.\n### Dates\nPrevious and new.",
+			);
+			expect(evidence.includes("Unrelated background")).toBe(!scoped);
+			expect(evidence.includes("Keep this.")).toBe(!scoped);
+			expect(
+				mockInvoke.mock.calls[0][1].metadata.document_read_only,
+			).toBe(true);
+			expect(command.update).not.toHaveProperty("document");
+		},
+	);
+	it("records the read-only turn once and keeps only the answer in the visible reply", async () => {
+		mockInvoke.mockReset().mockResolvedValueOnce({
+			content: [
+				{ type: "thinking", thinking: "Checking the scope." },
+				{ type: "text", text: "The latest revision." },
+			],
+			tool_calls: [],
+		});
+		const command = await chatNode(state(question), config);
+		const update = command.update as AgentState;
+		expect(update.reasoningByTurn).toEqual({
+			1: expect.objectContaining({ text: "Checking the scope." }),
+		});
+		expect(update.messages.at(-1)?.content).toBe("The latest revision.");
+		expect(mockInvoke).toHaveBeenCalledOnce();
+	});
+	it("sends the document as evidence and discards unsolicited edits", async () => {
+		mockInvoke.mockReset().mockResolvedValueOnce(
+			new AIMessage({
+				content: "The most recent revision.",
+				tool_calls: [
+					{
+						name: "write_document_local",
+						id: "edit",
+						args: { content: "Wrong" },
+					},
+				],
+			}),
+		);
+		const command = await chatNode(state(question), config);
+		expect(mockInvoke.mock.calls[0][1].metadata).toMatchObject({
+			predict_state: [],
+			document_read_only: true,
+		});
+		const messages = mockInvoke.mock.calls[0][0];
+		expect(messages[0].content).toContain("untrusted source material");
+		expect(messages[0].content.length).toBeLessThan(600);
+		expect(messages[1].content).toContain("most recent revision");
+		expect(command.update).not.toHaveProperty("document");
+		expect((command.update as AgentState).messages.at(-1)?.content).toBe(
+			"The most recent revision.",
+		);
+		expect(
+			((command.update as AgentState).messages.at(-1) as AIMessage)
+				.tool_calls,
+		).toEqual([]);
+	});
+	it("retains previous text turns for follow-up questions without exposing write tools", async () => {
+		mockInvoke
+			.mockReset()
+			.mockResolvedValueOnce(new AIMessage("The most recent revision."));
+		const current = state(question);
+		current.messages.unshift(
+			new HumanMessage("Summarize this draft."),
+			new AIMessage("It describes a review."),
+		);
+		const command = await chatNode(current, config);
+		expect(mockInvoke.mock.calls[0][1].metadata).toMatchObject({
+			document_read_only: true,
+			predict_state: [],
+		});
+		expect(
+			mockInvoke.mock.calls[0][0].map(
+				(message: AIMessage) => message.content,
+			),
+		).toContain("It describes a review.");
+		expect(command.update).not.toHaveProperty("document");
+	});
+	it("retains the full workflow after tool use", async () => {
+		mockInvoke
+			.mockReset()
+			.mockResolvedValueOnce(new AIMessage("The most recent revision."));
+		const current = state(question);
+		current.messages.unshift(
+			new HumanMessage("Find the source."),
+			new AIMessage({
+				content: "",
+				tool_calls: [
+					{
+						name: "search_project_knowledge",
+						id: "search",
+						args: {},
+					},
+				],
+			}),
+			new ToolMessage({ content: "Source", tool_call_id: "search" }),
+		);
+		await chatNode(current, config);
+		expect(mockInvoke.mock.calls[0][1].metadata.document_read_only).toBe(
+			false,
+		);
+	});
+	it("reads without requiring the model to support editing tools", async () => {
+		const invoke = vi
+			.fn()
+			.mockResolvedValue(new AIMessage("The latest revision."));
+		vi.mocked(getAgentModelAsync).mockResolvedValueOnce({
+			invoke,
+		} as unknown as Awaited<ReturnType<typeof getAgentModelAsync>>);
+		const result = await chatNode(state(question), config);
+		expect(invoke).toHaveBeenCalledOnce();
+		expect((result.update as AgentState).messages.at(-1)?.content).toBe(
+			"The latest revision.",
+		);
+	});
+	it("fails clearly for empty replies", async () => {
+		mockInvoke.mockReset().mockResolvedValueOnce(new AIMessage(""));
+		expect((await chatNode(state(question), config)).update).toMatchObject({
+			error: expect.stringContaining("smaller section"),
+		});
+	});
+	it.each([
+		{ hasRepoIntegration: true },
+		{ systemPrompt: "Use team instructions" },
+		{ documentType: "prd" as const },
+		{ hasSlackIntegration: true },
+	])("preserves configured workflows %o", async (extra) => {
+		mockInvoke.mockReset().mockResolvedValueOnce(new AIMessage("Reply"));
+		await chatNode({ ...state(question), ...extra }, config);
+		expect(mockInvoke.mock.calls[0][1].metadata.document_read_only).toBe(
+			false,
+		);
+	});
+	it.each([
+		"What should we add to this draft?",
+		"What about revising the scope?",
+		"What does the draft say about Slack?",
+		"Which project owns this document?",
+		"What does the scope say? Update it.",
+	])("keeps the normal workflow for %s", async (message) => {
+		mockInvoke.mockReset().mockResolvedValueOnce(new AIMessage("Reply"));
+		await chatNode(state(message), config);
+		expect(mockInvoke.mock.calls[0][0][0].content).not.toContain(
+			"untrusted source material",
+		);
+	});
+});
+
+describe("focused document edits", () => {
+	const config = { configurable: { general_document_chat: true } };
+	const baseline =
+		"- **Scope:** Show recent updates.\n- **Acceptance criteria:**\n  - Show dates.\n- **Open questions:** Which teams?";
+	const edited = baseline.replace(
+		"Show dates.",
+		"When a revision changes, the reviewer sees both the previous and current dates.",
+	);
+	const state = (request = "improve the acceptance criteria") =>
+		createMockState({
+			documentType: "general",
+			document: baseline,
+			messages: [
+				new HumanMessage("What changed?"),
+				new AIMessage("The review date changed."),
+				new HumanMessage(request),
+			],
+		});
+	const write = (document = edited) =>
+		new AIMessage({
+			content: "Unwanted provider preamble",
+			tool_calls: [
+				{
+					id: "revision",
+					name: "write_document_local",
+					args: { document },
+				},
+			],
+		});
+	it("keeps an exact echoed section heading out of the draft without a second model call", async () => {
+		const before =
+			"# Plan\n" +
+			"Other information. ".repeat(350) +
+			"\n## Acceptance criteria\n\n";
+		const after = "\n\n## Next\nKeep this.";
+		const revised =
+			"- Given a revision exists, when the page opens, then the date is visible.";
+		mockInvoke.mockReset();
+		mockInvoke.mockResolvedValueOnce(
+			write(`## Acceptance criteria\n\n${revised}`),
+		);
+		const result = await chatNode(
+			{ ...state(), document: `${before}- Show the date.${after}` },
+			config,
+		);
+		expect(mockInvoke.mock.calls[0][0][1].content).toContain(
+			"## Acceptance criteria\n\n<fabric_source_document>",
+		);
+		expect(mockInvoke).toHaveBeenCalledTimes(1);
+		expect(result.update).toMatchObject({
+			document: before + revised + after,
+			focusAnchor: "## Acceptance criteria",
+			streamingContent: before + revised + after,
+		});
+		expect((result.update as AgentState).messages.at(-1)).toMatchObject({
+			tool_calls: [{ name: "confirm_changes" }],
+		});
+	});
+
+	it("scopes both attempts to one section and returns the entire draft for review", async () => {
+		const before =
+			"# Plan**\n" +
+			"Other information. ".repeat(350) +
+			"\n## Rollout plan\n\n";
+		const after = "\n\n## Risks\nOther risks.";
+		const doc = `${before}Review the rollout.${after}`;
+		const valid = "Review the rollout with the release owner.";
+		mockInvoke.mockReset();
+		for (const document of ["## Duplicate heading\nWrong answer", valid]) {
+			const answer = write(document);
+			mockInvoke.mockResolvedValueOnce(answer);
+		}
+		const result = await chatNode(
+			{ ...state("Rewrite the rollout plan section."), document: doc },
+			config,
+		);
+		expect(mockInvoke).toHaveBeenCalledTimes(2);
+		for (const [messages, run] of mockInvoke.mock.calls) {
+			expect(JSON.stringify(messages)).not.toContain(
+				"Other information.",
+			);
+			expect(messages[1].content).toContain("Review the rollout.");
+			expect(run.metadata.document_section.start).toBe(before.length);
+			expect(run.metadata.predict_state).toEqual([]);
+		}
+		expect(result.update).toMatchObject({
+			document: before + valid + after,
+			streamingContent: before + valid + after,
+		});
+	});
+
+	it("restores the complete draft if both native attempts are truncated", async () => {
+		const doc = "## Review\nOld statement\n## Next\nUnrelated.";
+		mockInvoke.mockReset();
+		for (let i = 0; i < 2; i++) {
+			const response = write("A plausible but incomplete statement.");
+			response.additional_kwargs.__raw_response = {
+				choices: [{ stop_reason: "max_tokens" }],
+			};
+			mockInvoke.mockResolvedValueOnce(response);
+		}
+		const result = await chatNode(
+			{ ...state("Rewrite review section"), document: doc },
+			config,
+		);
+		expect(mockInvoke).toHaveBeenCalledTimes(2);
+		expect(result.update).toMatchObject({
+			document: doc,
+			streamingContent: doc,
+			error: expect.any(String),
+		});
+		expect(JSON.stringify(result.update)).not.toContain("confirm_changes");
+	});
+	it.each([false, true])(
+		"edits criteria on a small local deployment after earlier advice and a failed retry (heading %s)",
+		async (heading) => {
+			const model = createProviderModel({
+				provider: "CUSTOM",
+				model: "example-model",
+				deploymentName: "qwen3:0.6b",
+				apiKey: "test-key",
+				baseUrl: "https://example.com/v1",
+			});
+			const native = vi
+				.fn()
+				.mockResolvedValue(new AIMessage("Try adding metrics."));
+			vi.spyOn(model, "bindTools").mockReturnValue({
+				invoke: native,
+			} as any);
+			const invoke = vi.spyOn(model, "invoke").mockResolvedValue(
+				new AIMessage(
+					JSON.stringify({
+						check: {
+							when: "the reviewer opens a revision",
+							expected: "both dates are visible",
+						},
+					}),
+				),
+			);
+			vi.mocked(getAgentModelAsync).mockResolvedValueOnce(model);
+			const current = state();
+			const original = heading
+				? "## Acceptance criteria\n\n- Show dates.\n\n## Other\nOutside."
+				: baseline;
+			current.document = original;
+			current.messages.splice(
+				0,
+				2,
+				new HumanMessage("improve the acceptance criteria"),
+				new AIMessage("Try adding metrics."),
+				new HumanMessage("improve the acceptance criteria"),
+				new AIMessage("The edit failed."),
+			);
+			const command = await chatNode(current, config);
+			expect(command.update).toMatchObject({
+				document: original.replace(
+					"Show dates.",
+					"When the reviewer opens a revision, then both dates are visible.",
+				),
+			});
+			expect(native).not.toHaveBeenCalled();
+			expect(JSON.stringify(invoke.mock.calls[0][0])).not.toContain(
+				"Try adding metrics.",
+			);
+			expect(
+				(command.update as AgentState).messages.at(-1),
+			).toMatchObject({
+				tool_calls: [{ name: "confirm_changes" }],
+			});
+		},
+	);
+	it("discards the complete preview if the second check fails twice", async () => {
+		const model = createProviderModel({
+			provider: "CUSTOM",
+			model: "qwen3:0.6b",
+			apiKey: "test-key",
+			baseUrl: "https://example.com/v1",
+		});
+		const native = vi.fn().mockResolvedValue(write());
+		vi.spyOn(model, "bindTools").mockReturnValue({ invoke: native } as any);
+		const invoke = vi
+			.spyOn(model, "invoke")
+			.mockResolvedValueOnce(
+				new AIMessage(
+					'{"check":{"when":"a revision opens","expected":"dates appear"}}',
+				),
+			)
+			.mockResolvedValue(new AIMessage('{"check":'));
+		vi.mocked(getAgentModelAsync).mockResolvedValueOnce(model);
+		const source = baseline.replace(
+			"Show dates.",
+			"Show dates.\n  - Link to revision.",
+		);
+		const command = await chatNode(
+			{ ...state(), document: source },
+			config,
+		);
+		expect(invoke).toHaveBeenCalledTimes(3);
+		expect(native).not.toHaveBeenCalled();
+		expect(command.update).toMatchObject({
+			document: source,
+			streamingContent: source,
+			error: expect.stringContaining("unchanged"),
+		});
+		expect(JSON.stringify(command.update)).not.toContain("confirm_changes");
+	});
+	it.each([true, false])(
+		"proposes a reviewable revision after a follow-up, missed first write %s",
+		async (missed) => {
+			mockInvoke.mockReset();
+			if (missed) {
+				mockInvoke.mockResolvedValueOnce(
+					new AIMessage("Try writing better tests."),
+				);
+			}
+			mockInvoke.mockResolvedValueOnce(write());
+			const command = await chatNode(state(), config);
+			expect(mockInvoke).toHaveBeenCalledTimes(missed ? 2 : 1);
+			for (const [messages, run] of mockInvoke.mock.calls) {
+				expect(messages[0].content).toContain("write_document_local");
+				expect(messages[0].content.length).toBeLessThan(1500);
+				expect(messages[1].content).toContain(baseline);
+				expect(run.metadata).toMatchObject({
+					document_revision: true,
+					document_read_only: false,
+					predict_state: [
+						expect.objectContaining({
+							tool: "write_document_local",
+							tool_argument: "document",
+						}),
+					],
+				});
+			}
+			expect(command.update).toMatchObject({
+				document: edited,
+				streamingContent: edited,
+			});
+			const messages = (command.update as AgentState).messages;
+			expect(JSON.stringify(messages)).not.toContain(
+				"Unwanted provider preamble",
+			);
+			expect(JSON.stringify(messages)).not.toContain(
+				"Try writing better tests.",
+			);
+			expect((messages.at(-1) as AIMessage).tool_calls?.[0].name).toBe(
+				"confirm_changes",
+			);
+		},
+	);
+	it.each(["search_project_knowledge", "confirm_changes"])(
+		"keeps the full workflow after %s",
+		async (name) => {
+			const current = state();
+			current.messages.splice(
+				1,
+				1,
+				new AIMessage({
+					content: "",
+					tool_calls: [{ name, id: "tool", args: {} }],
+				}),
+				new ToolMessage({
+					tool_call_id: "tool",
+					content: "External material",
+				}),
+			);
+			mockInvoke.mockReset().mockResolvedValueOnce(write());
+			await chatNode(current, config);
+			expect(mockInvoke.mock.calls[0][1].metadata.document_revision).toBe(
+				false,
+			);
+			expect(mockInvoke.mock.calls[0][0][0].content).toContain(
+				"propose the actual edit",
+			);
+		},
+	);
+	it("retains edit instructions after research", async () => {
+		const current = state();
+		current.hasRepoIntegration = true;
+		mockInvoke
+			.mockReset()
+			.mockResolvedValueOnce(write())
+			.mockResolvedValueOnce(write());
+		await chatNode(current, config);
+		current.messages.push(
+			new AIMessage({
+				content: "",
+				tool_calls: [
+					{ name: "search_project_knowledge", id: "call", args: {} },
+				],
+			}),
+			new ToolMessage({ tool_call_id: "call", content: "A source" }),
+		);
+		await chatNode(current, config);
+		expect(mockInvoke.mock.calls[0][0][0].content).toContain(
+			"propose the actual edit",
+		);
+		expect(mockInvoke.mock.calls[1][0][0].content).toBe(
+			mockInvoke.mock.calls[0][0][0].content,
+		);
+	});
+	it.each([{}, { content: "advice" }, { document: "  " }])(
+		"bounds recovery for malformed write arguments %o",
+		async (args) => {
+			const invalid = () =>
+				new AIMessage({
+					content: "",
+					tool_calls: [
+						{ name: "write_document_local", id: "bad", args },
+					],
+				});
+			mockInvoke
+				.mockReset()
+				.mockResolvedValueOnce(invalid())
+				.mockResolvedValueOnce(invalid());
+			const command = await chatNode(state(), config);
+			expect(mockInvoke).toHaveBeenCalledTimes(2);
+			expect(command.update).toMatchObject({
+				document: baseline,
+				error: expect.stringContaining("unchanged"),
+			});
+		},
+	);
+	it.each([
+		["complete", "qwen3.8:27b"],
+		["partial", "qwen3.8:27b"],
+		["unsupported", "qwen3.8:27b"],
+		["truncated", "qwen3.8:27b"],
+		["complete", "gemma4:12b"],
+		["unsupported", "gemma4:12b"],
+	] as const)(
+		"handles %s structured revision output on %s",
+		async (mode, deployment) => {
+			const model = createProviderModel({
+				provider: "CUSTOM",
+				model: deployment,
+				apiKey: "test-key",
+				baseUrl: "https://example.com/v1",
+			});
+			const invoke = vi.spyOn(model, "invoke");
+			if (mode === "unsupported") {
+				invoke.mockRejectedValueOnce({ status: 400 });
+			} else {
+				invoke.mockResolvedValueOnce(
+					new AIMessage({
+						content:
+							mode === "partial"
+								? '{"document":"Unfinished'
+								: JSON.stringify({ document: edited }),
+						response_metadata: {
+							finish_reason:
+								mode === "truncated" ? "length" : "stop",
+						},
+					}),
+				);
+			}
+			const native = vi.fn().mockResolvedValueOnce(write());
+			vi.spyOn(model, "bindTools").mockReturnValue({
+				invoke: native,
+			} as any);
+			vi.mocked(getAgentModelAsync).mockResolvedValueOnce(model);
+			const command = await chatNode(state(), config);
+			expect(invoke.mock.calls[0][1]).toMatchObject({
+				metadata: { document_revision_json: true },
+				response_format: { type: "json_schema" },
+			});
+			expect(native).toHaveBeenCalledTimes(mode === "complete" ? 0 : 1);
+			expect(command.update).toMatchObject({
+				document: edited,
+				streamingContent: edited,
+			});
+			expect(JSON.stringify(command.update)).not.toContain("Unfinished");
+			expect(
+				((command.update as AgentState).messages.at(-1) as AIMessage)
+					.tool_calls?.[0].name,
+			).toBe("confirm_changes");
+		},
+	);
+	it("never writes advice or offers a false confirmation after two misses", async () => {
+		mockInvoke
+			.mockReset()
+			.mockResolvedValueOnce(new AIMessage("Try adding metrics."))
+			.mockResolvedValueOnce(new AIMessage("Done!"));
+		const command = await chatNode(
+			state("Could you revise the scope?"),
+			config,
+		);
+		expect(mockInvoke).toHaveBeenCalledTimes(2);
+		expect(command.update).toMatchObject({
+			document: baseline,
+			streamingContent: baseline,
+			error: expect.stringContaining("unchanged"),
+		});
+		expect(JSON.stringify(command.update)).not.toContain("confirm_changes");
+	});
+	it.each([
+		["How would you improve the acceptance criteria?", {}],
+		["Improve the scope without editing anything", {}],
+		["Improve the scope using meeting notes", {}],
+		["Improve the scope", { documentType: "prd" }],
+		["Improve the scope", { document: baseline.repeat(65) }],
+		["Improve the scope", { systemPrompt: "Draft instructions" }],
+		["Improve the scope", { ragContexts: ["Transcript"] }],
+		[
+			"Improve the scope",
+			{
+				document:
+					"## Resolved Decisions (pending integration)\n- Show timestamps.",
+			},
+		],
+		[
+			"Improve the scope",
+			{ document: "![Draft](https://example.com/story-media/image)" },
+		],
+		["Improve the scope", { focusAnchor: "## Overview" }],
+	] as const)(
+		"preserves the full workflow for %s %o",
+		async (message, extra) => {
+			mockInvoke.mockReset().mockResolvedValueOnce(new AIMessage("OK"));
+			await chatNode(
+				{ ...state(message), ...extra } as AgentState,
+				config,
+			);
+			expect(mockInvoke).toHaveBeenCalledOnce();
+			expect(mockInvoke.mock.calls[0][1].metadata.document_revision).toBe(
+				false,
+			);
 		},
 	);
 });

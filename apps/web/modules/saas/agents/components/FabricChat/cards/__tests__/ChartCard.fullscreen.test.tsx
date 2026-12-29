@@ -7,7 +7,7 @@ import {
 	within,
 } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { Legend, Pie, Tooltip } from "recharts";
+import { Legend, Line, Pie, Tooltip } from "recharts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChartCard } from "../ChartCard";
 import type { ChartArtifact } from "../chart-artifact";
@@ -41,7 +41,7 @@ vi.mock("recharts", () => {
 		CartesianGrid: Chart,
 		Cell: Chart,
 		Legend: vi.fn(Chart),
-		Line: Chart,
+		Line: vi.fn(Chart),
 		LineChart: Chart,
 		Pie: vi.fn(Chart),
 		PieChart: Chart,
@@ -304,4 +304,43 @@ describe("pie chart labels", () => {
 			).toBeInTheDocument();
 		},
 	);
+});
+
+it("keeps multi-series labels and CSV headers aligned even when columns arrive out of order", async () => {
+	const makeUrl = vi.fn((_blob: Blob) => "blob:example");
+	vi.stubGlobal("URL", {
+		createObjectURL: makeUrl,
+		revokeObjectURL: vi.fn(),
+	});
+	vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+	render(
+		<ChartCard
+			artifact={{
+				...artifact,
+				chartType: "line",
+				data: [{ week: "W1", b: 11, a: 8 }],
+				config: {
+					xAxis: "week",
+					yAxis: ["a", "b"],
+					seriesLabels: ["Actual", "Plan"],
+				},
+			}}
+		/>,
+	);
+	expect(
+		vi
+			.mocked(Line)
+			.mock.calls.map(([props]) => [props.dataKey, props.name]),
+	).toEqual([
+		["a", "Actual"],
+		["b", "Plan"],
+	]);
+	fireEvent.click(screen.getByTitle("Download data as CSV"));
+	const csv = await new Promise((resolve, reject) => {
+		const reader = new FileReader();
+		reader.onload = () => resolve(reader.result);
+		reader.onerror = reject;
+		reader.readAsText(makeUrl.mock.calls[0][0]);
+	});
+	expect(csv).toBe("week,Plan,Actual\r\nW1,11,8\r\n");
 });

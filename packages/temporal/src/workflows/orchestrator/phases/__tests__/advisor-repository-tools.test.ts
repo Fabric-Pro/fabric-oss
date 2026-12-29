@@ -310,3 +310,27 @@ describe("story creation in a project chat", () => {
 		},
 	);
 });
+
+it.each([true, false])(
+	"uses search_tools for oversized MCP catalogs only on patched histories (%s)",
+	async (enabled) => {
+		if (!enabled) {
+			mocks.off.add("orch-mcp-schema-budget-v1");
+		}
+		const preload = preloaded(["read_diagram"], "cfg-drawing", "Drawing");
+		preload[0].inputSchema.properties = {
+			title: { type: "string", description: "field".repeat(3000) },
+		};
+		const { seen } = await runTurn(mocks, {
+			message: "Read my diagram.",
+			enabledMcpConfigIds: ["cfg-drawing"],
+			preload,
+			steps: [{ answer: "Done." }],
+		});
+		expect(seen[0].tools.includes("read_diagram")).toBe(!enabled);
+		if (enabled) {
+			expect(seen[0].systemPrompt).toContain("read_diagram");
+			expect(seen[0].tools).toContain("search_tools");
+		}
+	},
+);

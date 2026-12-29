@@ -1,62 +1,20 @@
-import { type SVGProps, useId } from "react";
+import type { SVGProps } from "react";
 
-/**
- * Databricks Genie lamp + 4-point sparkle icon with the signature
- * blue → violet → coral-red gradient.
- */
+/** The Stella mark shared with Fabric Studio. */
 export function SparklesIcon(props: SVGProps<SVGSVGElement>) {
-	const rawId = useId();
-	const gradientId = `genie-grad-${rawId.replace(/:/g, "")}`;
-
 	return (
 		<svg
-			xmlns="http://www.w3.org/2000/svg"
+			data-icon="stella"
+			viewBox="0 0 48 48"
 			width="1em"
 			height="1em"
-			fill="none"
-			viewBox="0 0 24 24"
 			aria-hidden="true"
 			{...props}
 		>
-			<defs>
-				<linearGradient
-					id={gradientId}
-					x1="3"
-					y1="4"
-					x2="21"
-					y2="20"
-					gradientUnits="userSpaceOnUse"
-				>
-					<stop offset="0%" stopColor="#4285F4" />
-					<stop offset="48%" stopColor="#A855F7" />
-					<stop offset="100%" stopColor="#FF5F46" />
-				</linearGradient>
-			</defs>
-			{/* Top 4-point Genie sparkle star */}
-			<path
-				d="M12.5 2.5C12.9 5.1 14.1 6.3 16.7 6.7C14.1 7.1 12.9 8.3 12.5 10.9C12.1 8.3 10.9 7.1 8.3 6.7C10.9 6.3 12.1 5.1 12.5 2.5Z"
-				fill={`url(#${gradientId})`}
-				stroke={`url(#${gradientId})`}
-				strokeWidth={1.6}
-				strokeLinejoin="round"
-			/>
-			{/* Curved Genie lamp handle, bowl, and spout */}
-			<path
-				d="M4.5 14.8V12A1.85 1.85 0 0 1 8.2 11.6C9.1 15.2 10.8 16.4 12.5 16.4C14.2 16.4 16.1 14.8 17.2 10.8H20.8"
-				stroke={`url(#${gradientId})`}
-				strokeWidth={2.4}
-				strokeLinecap="butt"
-				strokeLinejoin="round"
-			/>
-			{/* Lamp base bar */}
-			<rect
-				x="9.2"
-				y="19"
-				width="6.6"
-				height="2.4"
-				rx="0.4"
-				fill={`url(#${gradientId})`}
-			/>
+			<g className="fill-(--fab-accent)">
+				<path d="M26.8 7.4C17.1 3.7 5.5 10.7 5.5 20c0 6.6 6.8 9.1 14.2 7.4l5.5-1.2c8.1-1.8 7.3 5.5 1.4 9.2-5.5 3.5-12.6 3.2-13.7-1.2-.9-3.7-5.4-3.9-7.7-1C-.3 40.4 9.7 46 18 46c10.7 0 22.3-7.8 22.3-18.4 0-7.4-7.2-11.1-16.1-9l-4.8 1.1c-7.4 1.7-6.2-3.5-1.8-5.7 3.8-1.9 7.4-1.5 10.2 1.5 2.1 2.3 5.1-.8 2.9-2.4-1.6-1.2-5.7-.6-3.3-4 .5-.7.1-1.4-.6-1.7Z" />
+				<path d="M36 3.4Q37.5-.3 39 3.4C40 7 41 8 44.6 9Q48.3 10.5 44.6 12C41 13 40 14 39 17.6Q37.5 21.3 36 17.6C35 14 34 13 30.4 12Q26.7 10.5 30.4 9C34 8 35 7 36 3.4Z" />
+			</g>
 		</svg>
 	);
 }

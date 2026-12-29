@@ -1,22 +1,4 @@
-/**
- * Route tests for the new-project page's SIMPLIFIED_PROJECT_CREATION branch
- * (Fizzy #2247).
- *
- * The flag is a rollback lever, so both directions matter equally. Off, the
- * page must behave exactly as it did before this change — the five-step
- * wizard, the same props, the legacy `?step=` still honoured, an ACTIVE
- * project still reaching the wizard. On, the simplified form serves instead
- * and an ACTIVE project is sent to the project itself rather than to a
- * creation form.
- *
- * The flag is resolved server-side here on purpose: a NEXT_PUBLIC_ mirror is
- * inlined at build time, which would put the rollback behind a redeploy. The
- * last test pins that the page asks `isFeatureEnabled` on every render.
- *
- * The page is a React Server Component, so it is invoked directly with mocked
- * session / org / database / navigation imports and asserted on the element
- * tree it returns — the same approach as the publishing-suite page guards.
- */
+/** All new projects and drafts use one short form. Only live-project edits use the rollout switch. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const {
@@ -139,91 +121,38 @@ function childOfType(result: unknown, type: unknown): RenderedElement | null {
 }
 
 describe("new-project page — SIMPLIFIED_PROJECT_CREATION", () => {
-	it("serves the five-step wizard when the flag is off", async () => {
-		mockIsFeatureEnabled.mockResolvedValue(false);
-
-		const result = await callPage();
-
-		expect(childOfType(result, WizardStub)).not.toBeNull();
-		expect(childOfType(result, SimplifiedStub)).toBeNull();
-	});
-
-	it("serves the simplified form when the flag is on", async () => {
-		mockIsFeatureEnabled.mockResolvedValue(true);
-
-		const result = await callPage();
-
-		expect(childOfType(result, SimplifiedStub)).not.toBeNull();
-		expect(childOfType(result, WizardStub)).toBeNull();
-	});
-
-	// Rollback has to be exact, so the wizard's props are pinned as they were
-	// before the branch existed: a legacy `?step=` still reaches it, and so
-	// does `freshStart` for a visit carrying neither parameter.
-	it("passes the legacy step through to the wizard unchanged", async () => {
-		mockIsFeatureEnabled.mockResolvedValue(false);
-
-		const result = await callPage({ step: "3" });
-
-		expect(childOfType(result, WizardStub)?.props).toMatchObject({
-			organizationId: ORG_ID,
-			initialStep: 3,
-			freshStart: false,
-		});
-	});
-
-	it("flags a visit with no parameters as a fresh start", async () => {
-		mockIsFeatureEnabled.mockResolvedValue(false);
-
-		const result = await callPage();
-
-		expect(childOfType(result, WizardStub)?.props).toMatchObject({
-			freshStart: true,
-		});
-	});
-
-	// The simplified form is one step, so a `?step=` left over from an old
-	// link means nothing to it and must not be forwarded.
-	it("does not forward a legacy step to the simplified form", async () => {
-		mockIsFeatureEnabled.mockResolvedValue(true);
-
-		const result = await callPage({ step: "3" });
-
-		const props = childOfType(result, SimplifiedStub)?.props;
-		expect(props).not.toHaveProperty("initialStep");
-		expect(props).toMatchObject({ organizationId: ORG_ID });
-	});
-
-	// Repository-import spec §6a: a fresh visit chooses between this form and
-	// an import, in both variants; resume and edit go straight to the form.
-	it.each([
-		[false, WizardStub],
-		[true, SimplifiedStub],
-	])(
-		"offers the import beside the form on a fresh visit (flag %s)",
-		async (flag, form) => {
+	it.each([false, true])(
+		"offers the short form and repository import on a fresh visit (editing flag %s)",
+		async (flag) => {
 			mockIsFeatureEnabled.mockResolvedValue(flag);
-
 			const result = await callPage();
-
 			const start = childOfType(result, StartStub);
 			expect(start?.props).toMatchObject({
 				organizationId: ORG_ID,
 				projectsBasePath: `/app/${ORG_SLUG}/projects`,
 			});
-			expect(childOfType(start, form)).not.toBeNull();
+			expect(childOfType(start, SimplifiedStub)?.props).toMatchObject({
+				organizationId: ORG_ID,
+				hideHeading: true,
+			});
+			expect(childOfType(result, WizardStub)).toBeNull();
+			expect(mockIsFeatureEnabled).not.toHaveBeenCalled();
 		},
 	);
-
-	it("does not offer the import to a resumed wizard", async () => {
+	it("resumes an old draft without the wizard even when the editing flag is off", async () => {
 		mockIsFeatureEnabled.mockResolvedValue(false);
-
-		const result = await callPage({ step: "2" });
-
+		mockGetProjectSummaryById.mockResolvedValue({
+			id: "proj-1",
+			name: "Draft",
+			status: "DRAFT",
+		});
+		const result = await callPage({ step: "3", projectId: "proj-1" });
 		expect(childOfType(result, StartStub)).toBeNull();
-		expect(childOfType(result, WizardStub)).not.toBeNull();
+		expect(childOfType(result, WizardStub)).toBeNull();
+		expect(childOfType(result, SimplifiedStub)?.props).toMatchObject({
+			projectId: "proj-1",
+		});
 	});
-
 	it("does not offer the import when continuing a project", async () => {
 		mockIsFeatureEnabled.mockResolvedValue(true);
 		mockGetProjectSummaryById.mockResolvedValue({
@@ -314,7 +243,14 @@ describe("new-project page — where the flag is read", () => {
 	it("asks the runtime resolver, scoped to the organization", async () => {
 		mockIsFeatureEnabled.mockResolvedValue(true);
 
-		await callPage();
+		mockGetProjectSummaryById.mockResolvedValue({
+			id: "proj-1",
+			name: "Live",
+			status: "ACTIVE",
+		});
+		await expect(callPage({ projectId: "proj-1" })).rejects.toThrow(
+			/__REDIRECT__/,
+		);
 
 		expect(mockIsFeatureEnabled).toHaveBeenCalledWith(
 			"SIMPLIFIED_PROJECT_CREATION",

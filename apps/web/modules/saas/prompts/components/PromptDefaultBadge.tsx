@@ -18,12 +18,13 @@ import { CheckCircle2, Link2Icon } from "lucide-react";
 
 /** Matches the tier vocabulary the binding dialogs use. PROJECT is an ORG
  *  binding narrowed to one project — it outranks Organization, beneath Personal. */
-const TIER_LABEL: Record<"SYSTEM" | "ORG" | "PROJECT" | "USER", string> = {
-	SYSTEM: "System",
-	ORG: "Organization",
-	PROJECT: "Project",
-	USER: "Personal",
-};
+export const TIER_LABEL: Record<"SYSTEM" | "ORG" | "PROJECT" | "USER", string> =
+	{
+		SYSTEM: "System",
+		ORG: "Organization",
+		PROJECT: "Project",
+		USER: "Personal",
+	};
 
 /** Outlined tier colours. The label is ink on the card, not a fill, so the tiers
  *  whose brand colour is tuned for filled chips use their `-ink` variant: plain

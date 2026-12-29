@@ -48,11 +48,9 @@ vi.mock("@repo/auth/lib/helper", () => ({
 const getSession = vi.fn();
 const getActiveOrganization = vi.fn();
 const isGuestInOrg = vi.fn();
-const isFeatureEnabled = vi.fn();
-
+const getAllFlagsForOrganization = vi.fn();
 vi.mock("@repo/database", () => ({
-	isFeatureEnabled: (key: string, organizationId?: string) =>
-		isFeatureEnabled(key, organizationId),
+	getAllFlagsForOrganization: (id: string) => getAllFlagsForOrganization(id),
 }));
 
 vi.mock("@saas/auth/lib/server", () => ({
@@ -80,16 +78,15 @@ vi.mock("@saas/mcp/components/McpLogo", () => ({
 	McpLogo: () => <span />,
 }));
 
-vi.mock("@saas/settings/components/OrgSettingsLayoutClient", () => ({
-	OrgSettingsLayoutClient: ({ children }: { children: ReactNode }) => (
-		<>{children}</>
-	),
+vi.mock("@saas/settings/components/SettingsReturnBanner", () => ({
+	SettingsReturnBanner: () => null,
 }));
 
 vi.mock("next/navigation", () => ({
 	redirect: (to: string) => {
 		throw new Error(`redirect:${to}`);
 	},
+	useSearchParams: () => new URLSearchParams(),
 	usePathname: () => "/app/example-org/settings/general",
 }));
 
@@ -134,10 +131,10 @@ async function buildMenu(): Promise<MenuGroup[]> {
 		children: null,
 		params: Promise.resolve({ organizationSlug: "example-org" }),
 	})) as React.ReactElement<{
-		children: React.ReactElement<{ menuItems: MenuGroup[] }>;
+		menuItems: MenuGroup[];
 	}>;
 
-	return element.props.children.props.menuItems;
+	return element.props.menuItems;
 }
 
 describe("organization settings menu — account group", () => {
@@ -159,8 +156,46 @@ describe("organization settings menu — account group", () => {
 			members: [],
 		});
 		isGuestInOrg.mockResolvedValue(false);
-		isFeatureEnabled.mockResolvedValue(false);
+		getAllFlagsForOrganization.mockResolvedValue({});
 		organizationBillingEnabled = false;
+	});
+
+	it("opens the GitHub and MCP setup paths directly and gates subscription search and navigation together", async () => {
+		const paths = async () =>
+			(await buildMenu()).flatMap((group) =>
+				group.items.map((item) => item.href),
+			);
+		const subscription =
+			"/app/example-org/settings/ai-providers?tab=personal";
+		const base = await paths();
+		expect(base).toContain(
+			"/app/example-org/settings/integrations/actions/GITHUB",
+		);
+		expect(base).toContain("/app/example-org/connections?tab=mcp");
+		expect(base).not.toContain(subscription);
+		getAllFlagsForOrganization.mockResolvedValue({ CHATGPT_PLAN: true });
+		expect(await paths()).toContain(subscription);
+		const workspace = {
+			organization: await getActiveOrganization(),
+			user: (await getSession()).user,
+			parlumeEnabled: false,
+			companyContextEnabled: false,
+		};
+		expect(
+			await getSettingsSearchDestinations(workspace),
+		).not.toContainEqual(expect.objectContaining({ href: subscription }));
+		const enabled = await getSettingsSearchDestinations({
+			...workspace,
+			chatgptPlanEnabled: true,
+		});
+		expect(enabled).toContainEqual(
+			expect.objectContaining({ href: subscription }),
+		);
+		expect(
+			enabled.some((entry) =>
+				entry.href.endsWith("/connections?tab=mcp"),
+			),
+		).toBe(false);
 	});
 
 	it("offers security and notifications from organization context", async () => {
@@ -195,6 +230,10 @@ describe("organization settings menu — account group", () => {
 			scope: "organization",
 			scopeName: "Example Org",
 		});
+		expect(
+			results.find((item) => item.href.endsWith("/rag-providers"))
+				?.keywords,
+		).toContain("ocr");
 		const hrefs = results.map(({ href }) => href);
 		expect(hrefs).not.toContain("/app/example-org/settings/usage");
 		expect(hrefs).not.toContain("/app/example-org/settings/audit-log");
@@ -277,6 +316,7 @@ describe("organization settings menu — account group", () => {
 			})) as React.ReactElement,
 		);
 
+		screen.getByText("Account").click();
 		expect(
 			screen
 				.getAllByRole("link", { name: "Security" })
@@ -327,7 +367,7 @@ describe("organization settings menu — company context gate", () => {
 	const COMPANY_CONTEXT_HREF = "/app/example-org/settings/company-context";
 
 	it("has no Company context entry while the gate is off for the organization", async () => {
-		isFeatureEnabled.mockResolvedValue(false);
+		getAllFlagsForOrganization.mockResolvedValue({});
 
 		const menuItems = await buildMenu();
 		const hrefs = menuItems.flatMap((group) =>
@@ -336,24 +376,21 @@ describe("organization settings menu — company context gate", () => {
 
 		expect(hrefs).not.toContain(COMPANY_CONTEXT_HREF);
 		// Read for the organization in the URL, not a session default.
-		expect(isFeatureEnabled).toHaveBeenCalledWith(
-			"COMPANY_CONTEXT",
-			"org-1",
-		);
+		expect(getAllFlagsForOrganization).toHaveBeenCalledWith("org-1");
 	});
 
-	it("lists Company context in the AI group, after AI Memory, while the gate is on", async () => {
-		isFeatureEnabled.mockImplementation(
-			async (key: string) => key === "COMPANY_CONTEXT",
-		);
+	it("lists Company context in AI and context, after AI Models, while the gate is on", async () => {
+		getAllFlagsForOrganization.mockResolvedValue({ COMPANY_CONTEXT: true });
 
 		const menuItems = await buildMenu();
-		const aiGroup = menuItems.find((group) => group.title === "AI");
+		const aiGroup = menuItems.find(
+			(group) => group.title === "settings.menu.contextAI",
+		);
 		const aiHrefs = aiGroup?.items.map((item) => item.href) ?? [];
 
 		expect(aiHrefs).toContain(COMPANY_CONTEXT_HREF);
 		expect(aiHrefs.indexOf(COMPANY_CONTEXT_HREF)).toBe(
-			aiHrefs.indexOf("/app/example-org/settings/ai-memory") + 1,
+			aiHrefs.indexOf("/app/example-org/settings/ai-models") + 1,
 		);
 		expect(
 			aiGroup?.items.find((item) => item.href === COMPANY_CONTEXT_HREF)
@@ -364,7 +401,7 @@ describe("organization settings menu — company context gate", () => {
 	it("shows the entry to a member who is not an admin — the page is read-only for them, not hidden", async () => {
 		// `isOrganizationAdmin` and `isOrganizationOwner` are mocked false for
 		// this whole file.
-		isFeatureEnabled.mockResolvedValue(true);
+		getAllFlagsForOrganization.mockResolvedValue({ COMPANY_CONTEXT: true });
 
 		const menuItems = await buildMenu();
 		const hrefs = menuItems.flatMap((group) =>
@@ -376,10 +413,10 @@ describe("organization settings menu — company context gate", () => {
 
 	it("never reads the gate for a project guest, who is redirected first", async () => {
 		isGuestInOrg.mockResolvedValue(true);
-		isFeatureEnabled.mockResolvedValue(true);
+		getAllFlagsForOrganization.mockResolvedValue({ COMPANY_CONTEXT: true });
 
 		await expect(buildMenu()).rejects.toThrow("redirect:/app/example-org");
-		expect(isFeatureEnabled).not.toHaveBeenCalled();
+		expect(getAllFlagsForOrganization).not.toHaveBeenCalled();
 	});
 });
 
@@ -406,15 +443,20 @@ describe("organization settings menu — time tracking", () => {
 			members: [],
 		});
 		isGuestInOrg.mockResolvedValue(false);
-		isFeatureEnabled.mockResolvedValue(false);
+		getAllFlagsForOrganization.mockResolvedValue({});
 	});
 
-	it("shows every member the time policy in the organization's own group", async () => {
+	it("keeps the time policy in advanced settings for every member", async () => {
 		const menuItems = await buildMenu();
 
-		expect(menuItems[0].items.map((item) => item.href)).toContain(
+		expect(menuItems[0].items.map((item) => item.href)).not.toContain(
 			TIME_TRACKING_HREF,
 		);
+		expect(
+			menuItems
+				.find((group) => group.title === "settings.menu.advanced")
+				?.items.map((item) => item.href),
+		).toContain(TIME_TRACKING_HREF);
 	});
 
 	it("offers time reports only to owners and admins", async () => {

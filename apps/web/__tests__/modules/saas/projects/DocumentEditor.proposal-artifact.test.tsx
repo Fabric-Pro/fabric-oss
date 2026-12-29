@@ -452,7 +452,12 @@ describe("DocumentEditor — generation overlay", () => {
 	it("keeps the overlay off when the page hosts the progress", async () => {
 		renderEditor({ suppressGenerationOverlay: true });
 
-		// The editor rendered its body: the prompt row is there.
+		// The document actions, including the prompt selector, remain available.
+		fireEvent.click(
+			await screen.findByRole("button", {
+				name: "More document actions",
+			}),
+		);
 		expect(
 			await screen.findByRole("combobox", { name: "Prompt selector" }),
 		).toBeInTheDocument();
@@ -483,6 +488,11 @@ describe("DocumentEditor — prompt selector replacement", () => {
 		fixture.document = { ...fixture.document, status: "COMPLETE" };
 		renderEditor({});
 
+		fireEvent.click(
+			await screen.findByRole("button", {
+				name: "More document actions",
+			}),
+		);
 		expect(
 			await screen.findByRole("combobox", { name: "Prompt selector" }),
 		).toBeInTheDocument();

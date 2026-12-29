@@ -5,6 +5,7 @@ import {
 } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ProjectRealtimeAvailability } from "../../ProjectRealtimeAvailability";
 
 const getByIdForDocument = vi.fn();
 vi.mock("@shared/lib/orpc-client", () => ({
@@ -54,11 +55,14 @@ function Probe() {
 		</div>
 	);
 }
-function renderProvider(props: {
-	initialMessages: Array<Record<string, unknown>>;
-	ssrConversationId: string | null;
-	activeConversationId: string | null;
-}) {
+function renderProvider(
+	props: {
+		initialMessages: Array<Record<string, unknown>>;
+		ssrConversationId: string | null;
+		activeConversationId: string | null;
+	},
+	available = true,
+) {
 	// Disable the QueryClient's focus-refetch + stale defaults so the focus
 	// refetch in test (d) can ONLY be driven by the provider's per-observer
 	// overrides (refetchOnWindowFocus:true + staleTime:0). TanStack Query v5
@@ -77,15 +81,17 @@ function renderProvider(props: {
 	});
 	return render(
 		<QueryClientProvider client={qc}>
-			<HydratedMessagesProvider
-				documentRefKind="USER_STORY"
-				documentRefId="s1"
-				projectId="p1"
-				organizationId={null}
-				{...props}
-			>
-				<Probe />
-			</HydratedMessagesProvider>
+			<ProjectRealtimeAvailability available={available}>
+				<HydratedMessagesProvider
+					documentRefKind="USER_STORY"
+					documentRefId="s1"
+					projectId="p1"
+					organizationId={null}
+					{...props}
+				>
+					<Probe />
+				</HydratedMessagesProvider>
+			</ProjectRealtimeAvailability>
 		</QueryClientProvider>,
 	);
 }
@@ -264,50 +270,67 @@ describe("HydratedMessagesProvider — AC-2 reactive history (byId)", () => {
 		);
 	});
 
-	it("focus refetch: window focus triggers refetch that surfaces new message (requires staleTime:0 + refetchOnWindowFocus:true)", async () => {
-		// Initial fetch: SSR messages only
-		getByIdForDocument.mockResolvedValueOnce({
-			conversation: { id: "da1", conversationId: "c1", messages: SSR },
-		});
-		renderProvider({
-			initialMessages: SSR,
-			ssrConversationId: "c1",
-			activeConversationId: "c1",
-		});
-		await waitFor(() =>
-			expect(screen.getByTestId("ids").textContent).toBe("ssr1"),
-		);
+	it.each([true, false])(
+		"refetches on focus with realtime available=%s",
+		async (available) => {
+			// Initial fetch: SSR messages only
+			getByIdForDocument.mockResolvedValueOnce({
+				conversation: {
+					id: "da1",
+					conversationId: "c1",
+					messages: SSR,
+				},
+			});
+			renderProvider(
+				{
+					initialMessages: SSR,
+					ssrConversationId: "c1",
+					activeConversationId: "c1",
+				},
+				available,
+			);
+			await waitFor(() =>
+				expect(screen.getByTestId("ids").textContent).toBe("ssr1"),
+			);
 
-		// Change mock to return new message (arrived while tab was away)
-		getByIdForDocument.mockResolvedValueOnce({
-			conversation: {
-				id: "da1",
-				conversationId: "c1",
-				messages: [
-					...SSR,
-					{
-						id: "sys1",
-						role: "system",
-						content: "SYSTEM\n\nDone.",
-						metadata: {
-							kind: "operation_result",
-							outcome: "success",
+			await waitFor(() =>
+				expect(getByIdForDocument).toHaveBeenCalledTimes(1),
+			);
+			// Change mock to return new message (arrived while tab was away)
+			getByIdForDocument.mockResolvedValueOnce({
+				conversation: {
+					id: "da1",
+					conversationId: "c1",
+					messages: [
+						...SSR,
+						{
+							id: "sys1",
+							role: "system",
+							content: "SYSTEM\n\nDone.",
+							metadata: {
+								kind: "operation_result",
+								outcome: "success",
+							},
 						},
-					},
-				],
-			},
-		});
+					],
+				},
+			});
 
-		// Simulate window focus return — TanStack's focusManager triggers refetch
-		// when refetchOnWindowFocus:true and staleTime:0 (query is immediately stale)
-		await act(async () => {
-			focusManager.setFocused(true);
-		});
+			// Simulate window focus return — TanStack's focusManager triggers refetch
+			// when refetchOnWindowFocus:true and staleTime:0 (query is immediately stale)
+			await act(async () => {
+				focusManager.setFocused(true);
+			});
 
-		await waitFor(() =>
-			expect(screen.getByTestId("ids").textContent).toBe("ssr1,sys1"),
-		);
-	});
+			await waitFor(() =>
+				expect(screen.getByTestId("ids").textContent).toBe("ssr1,sys1"),
+			);
+			expect(capturedEnabledHistory.at(-1)).toBe(available);
+			if (!available) {
+				expect(capturedEnabledHistory).not.toContain(true);
+			}
+		},
+	);
 
 	it("passes a STABLE onMessageAppended reference across re-renders (keeps SSE connection from churning)", async () => {
 		getByIdForDocument.mockResolvedValue({

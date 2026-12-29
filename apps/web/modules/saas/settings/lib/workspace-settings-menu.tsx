@@ -9,13 +9,11 @@ import {
 	resolveOrgPermissions,
 } from "@repo/permissions";
 import type { getActiveOrganization, getSession } from "@saas/auth/lib/server";
-import { OrganizationLogo } from "@saas/organizations/components/OrganizationLogo";
 import type { SettingsMenuSection } from "@saas/settings/components/SettingsMenu";
 import { isDeploymentAdminEmail } from "@saas/settings/lib/deployment-admin";
 import { isUserActivityDashboardEnabled } from "@saas/settings/lib/user-activity-flag";
 import type { SearchDestination } from "@saas/shared/components/global-search/search-destination";
 import { RobotIcon } from "@saas/shared/components/icons/RobotIcon";
-import { UserAvatar } from "@shared/components/UserAvatar";
 import {
 	ActivityIcon,
 	BarChart3Icon,
@@ -28,13 +26,16 @@ import {
 	ContrastIcon,
 	CreditCardIcon,
 	FileTextIcon,
+	GitBranchIcon,
 	HistoryIcon,
 	KeyIcon,
 	LinkIcon,
 	LockKeyholeIcon,
+	MessageCircleIcon,
 	MicIcon,
 	ScrollTextIcon,
 	SearchIcon,
+	ServerIcon,
 	Settings2Icon,
 	SettingsIcon,
 	SparklesIcon,
@@ -43,6 +44,7 @@ import {
 	Users2Icon,
 } from "lucide-react";
 import { getTranslations } from "next-intl/server";
+import { PERSONAL_AI_PROVIDERS_PATH } from "./personal-ai-providers-path";
 
 type Organization = NonNullable<
 	Awaited<ReturnType<typeof getActiveOrganization>>
@@ -53,12 +55,11 @@ type WorkspaceSettingsSection = SettingsMenuSection & { scope?: "account" };
 function accountSettingsMenu(
 	organizationSettingsBasePath: string,
 	t: Awaited<ReturnType<typeof getTranslations>>,
-	user?: User,
 ): WorkspaceSettingsSection {
 	return {
 		scope: "account",
 		title: t("settings.menu.account.title"),
-		avatar: <UserAvatar name={user?.name ?? ""} avatarUrl={user?.image} />,
+		secondary: true,
 		items: [
 			{
 				title: t("settings.menu.account.general"),
@@ -99,11 +100,13 @@ export async function getWorkspaceSettingsMenu({
 	user,
 	companyContextEnabled,
 	parlumeEnabled,
+	chatgptPlanEnabled,
 }: {
 	organization: Organization;
 	user: User | undefined;
 	companyContextEnabled: boolean;
 	parlumeEnabled: boolean;
+	chatgptPlanEnabled?: boolean;
 }): Promise<WorkspaceSettingsSection[]> {
 	const t = await getTranslations();
 	const organizationSettingsBasePath = `/app/${organization.slug}/settings`;
@@ -129,15 +132,11 @@ export async function getWorkspaceSettingsMenu({
 	const menuItems = [
 		{
 			title: organization.name,
-			avatar: (
-				<OrganizationLogo
-					name={organization.name}
-					logoUrl={organization.logo}
-				/>
-			),
 			items: [
 				{
 					title: t("settings.menu.organization.general"),
+					keywords:
+						"name slug branding logo attachment retention instructions two-factor",
 					href: `${organizationSettingsBasePath}/general`,
 					icon: <Settings2Icon className="size-4" />,
 				},
@@ -151,33 +150,35 @@ export async function getWorkspaceSettingsMenu({
 					href: `${organizationSettingsBasePath}/api-keys`,
 					icon: <KeyIcon className="size-4" />,
 				},
-				// Every member sees the organization's time policy; the page is
-				// read-only for those who cannot update the organization.
-				{
-					title: t("settings.menu.organization.timeTracking"),
-					href: `${organizationSettingsBasePath}/time-tracking`,
-					icon: <ClockIcon className="size-4" />,
-				},
 			],
 		},
 		{
-			title: "AI",
-			avatar: null,
+			title: t("settings.menu.contextAI"),
 			items: [
+				...(chatgptPlanEnabled
+					? [
+							{
+								title: t("settings.chatgptPlan.title"),
+								keywords: t(
+									"settings.menu.subscriptionKeywords",
+								),
+								href: `/app/${organization.slug}/${PERSONAL_AI_PROVIDERS_PATH}`,
+								icon: <MessageCircleIcon />,
+							},
+						]
+					: []),
 				{
 					title: "AI Providers",
+					keywords: "openai anthropic claude keys",
 					href: `${organizationSettingsBasePath}/ai-providers`,
 					icon: <BrainCircuitIcon className="size-4" />,
 				},
 				{
 					title: "AI Models",
+					keywords:
+						"routing model preferences task defaults embeddings",
 					href: `${organizationSettingsBasePath}/ai-models`,
 					icon: <SparklesIcon className="size-4" />,
-				},
-				{
-					title: "AI Memory",
-					href: `${organizationSettingsBasePath}/ai-memory`,
-					icon: <HistoryIcon className="size-4" />,
 				},
 				...(companyContextEnabled
 					? [
@@ -190,16 +191,6 @@ export async function getWorkspaceSettingsMenu({
 							},
 						]
 					: []),
-				{
-					title: "RAG Providers",
-					href: `${organizationSettingsBasePath}/rag-providers`,
-					icon: <FileTextIcon className="size-4" />,
-				},
-				{
-					title: "Search Providers",
-					href: `${organizationSettingsBasePath}/search-providers`,
-					icon: <SearchIcon className="size-4" />,
-				},
 				...(parlumeEnabled
 					? [
 							{
@@ -214,9 +205,55 @@ export async function getWorkspaceSettingsMenu({
 			],
 		},
 		{
-			title: "Extensions",
-			avatar: null,
+			title: t("settings.menu.connections"),
 			items: [
+				{
+					title: "GitHub",
+					keywords: "git repositories issues pull requests sync",
+					href: `${organizationSettingsBasePath}/integrations/actions/GITHUB`,
+					icon: <GitBranchIcon />,
+				},
+				{
+					title: t("settings.menu.mcpServers"),
+					keywords: "model context protocol factories tools",
+					href: `/app/${organization.slug}/connections?tab=mcp`,
+					icon: <ServerIcon />,
+				},
+				{
+					title: t("settings.menu.allConnections"),
+					href: `/app/${organization.slug}/connections`,
+					keywords: "integrations connectors jira linear slack teams",
+					icon: <LinkIcon />,
+				},
+			],
+		},
+		{
+			title: t("settings.menu.advanced"),
+			secondary: true,
+			items: [
+				{
+					title: "AI Memory",
+					href: `${organizationSettingsBasePath}/ai-memory`,
+					icon: <HistoryIcon className="size-4" />,
+				},
+				{
+					title: t("settings.menu.documents"),
+					keywords: "rag providers ocr extraction",
+					href: `${organizationSettingsBasePath}/rag-providers`,
+					icon: <FileTextIcon className="size-4" />,
+				},
+				{
+					title: "Search Providers",
+					href: `${organizationSettingsBasePath}/search-providers`,
+					icon: <SearchIcon className="size-4" />,
+				},
+				// Every member sees the organization's time policy; the page is
+				// read-only for those who cannot update the organization.
+				{
+					title: t("settings.menu.organization.timeTracking"),
+					href: `${organizationSettingsBasePath}/time-tracking`,
+					icon: <ClockIcon className="size-4" />,
+				},
 				{
 					title: "OpenAPI Services",
 					href: `${organizationSettingsBasePath}/openapi`,
@@ -232,11 +269,23 @@ export async function getWorkspaceSettingsMenu({
 					href: `${organizationSettingsBasePath}/prompts`,
 					icon: <ScrollTextIcon className="size-4" />,
 				},
+				...(userIsOrganizationOwner
+					? [
+							{
+								title: t(
+									"settings.menu.organization.dangerZone",
+								),
+								href: `${organizationSettingsBasePath}/danger-zone`,
+								icon: <TriangleAlertIcon className="size-4" />,
+								keywords: "delete organization",
+							},
+						]
+					: []),
 			],
 		},
 		{
 			title: "Activity",
-			avatar: null,
+			secondary: true,
 			items: [
 				// AI Usage is read-only visibility (not billing), so it's
 				// available even when org billing is disabled. The page
@@ -298,27 +347,7 @@ export async function getWorkspaceSettingsMenu({
 					: []),
 			],
 		},
-		// Danger Zone is OWNER-only — it is the only way to delete the
-		// organization, and the server accepts owners alone. Untitled group:
-		// the menu draws a hairline instead of a label, so it sits apart.
-		...(userIsOrganizationOwner
-			? [
-					{
-						title: "",
-						avatar: null,
-						items: [
-							{
-								title: t(
-									"settings.menu.organization.dangerZone",
-								),
-								href: `${organizationSettingsBasePath}/danger-zone`,
-								icon: <TriangleAlertIcon className="size-4" />,
-							},
-						],
-					},
-				]
-			: []),
-		accountSettingsMenu(organizationSettingsBasePath, t, user),
+		accountSettingsMenu(organizationSettingsBasePath, t),
 	];
 	return menuItems;
 }
@@ -346,7 +375,14 @@ export async function getSettingsSearchDestinations(
 	);
 
 	return sections.flatMap(({ items, scope }) =>
-		items.flatMap<SearchDestination>(({ title, href }) => {
+		items.flatMap<SearchDestination>(({ title, href, keywords }) => {
+			// Connections and MCP servers have their own search destinations.
+			if (
+				href.endsWith("/connections") ||
+				href.endsWith("/connections?tab=mcp")
+			) {
+				return [];
+			}
 			if (
 				(href.endsWith("/settings/usage") && !canViewOrgActivity) ||
 				((href.endsWith("/settings/audit-log") ||
@@ -362,6 +398,7 @@ export async function getSettingsSearchDestinations(
 				{
 					title,
 					href,
+					keywords,
 					scope: scope ?? "organization",
 					scopeName:
 						scope === "account"

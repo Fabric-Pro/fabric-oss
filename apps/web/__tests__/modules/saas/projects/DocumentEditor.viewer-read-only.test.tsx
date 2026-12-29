@@ -5,6 +5,7 @@
  * Regenerate and Update using context stayed enabled while the server
  * refused every write.
  */
+import { fireEvent } from "@testing-library/react";
 import {
 	BODY_A,
 	beforeEach,
@@ -47,6 +48,7 @@ describe("a project viewer with the room flag off", () => {
 
 		expect(mainEditor(tab)?.isEditable).toBe(false);
 		expect(saveButton(tab)).toBeDisabled();
+		fireEvent.click(toolbarButton(tab, "More document actions"));
 		expect(toolbarButton(tab, "Regenerate")).toBeDisabled();
 		expect(toolbarButton(tab, "Update using context")).toBeDisabled();
 	});
@@ -65,6 +67,7 @@ describe("a project viewer with the room flag off", () => {
 		await settle(100);
 
 		expect(mainEditor(tab)?.isEditable).toBe(true);
+		fireEvent.click(toolbarButton(tab, "More document actions"));
 		expect(toolbarButton(tab, "Regenerate")).not.toBeDisabled();
 		expect(toolbarButton(tab, "Update using context")).not.toBeDisabled();
 	});
@@ -80,6 +83,7 @@ describe("an organization admin with no project role", () => {
 			await settle(100);
 
 			expect(mainEditor(tab)?.isEditable).toBe(true);
+			fireEvent.click(toolbarButton(tab, "More document actions"));
 			expect(toolbarButton(tab, "Regenerate")).not.toBeDisabled();
 		},
 	);

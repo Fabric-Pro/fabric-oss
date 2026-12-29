@@ -679,3 +679,288 @@ describe("catalog", () => {
 		).toEqual(["query"]);
 	});
 });
+
+describe("private Stella discovery", () => {
+	const name = "search_fabric_context";
+	const input = {
+		surface: "loom-orchestrator",
+		conversationId: "thread",
+		companyContextAdvisor: true,
+		allowContextDiscovery: true,
+	};
+	const message = "Search project notes for delivery changes";
+	it("reserves the Fabric name even for a connector offering the same schema", async () => {
+		const search = mocks.stub("searchFabricContextActivity");
+		search.mockResolvedValue({
+			scope: { projectIds: [] },
+			result: { evidence: "Internal notes" },
+		});
+		const { seen } = await runTurn(mocks, {
+			message,
+			projectId: null,
+			enabledFabricToolIds: [name],
+			input: { ...input, toolLoadingMode: "call_tool" },
+			enabledMcpConfigIds: ["example"],
+			preload: preloaded([name], "example", "Example"),
+			steps: [
+				{
+					calls: [
+						{
+							name: "call_tool",
+							args: { name, arguments: { query: "delivery" } },
+						},
+					],
+				},
+				{ answer: "The notes say Friday." },
+			],
+		});
+		expect(search).toHaveBeenCalledOnce();
+		expect(mocks.stub("executeMcpTool")).not.toHaveBeenCalled();
+		expect(toolMessage(seen, 1, "call-1-0")).toContain("Internal notes");
+	});
+	it("keeps the pre-discovery catalog during replay", async () => {
+		mocks.off.add("orch-stella-discovery-v1");
+		try {
+			const { seen } = await runTurn(mocks, {
+				input,
+				message,
+				projectId: null,
+				enabledFabricToolIds: [name],
+				steps: [{ answer: "No search." }],
+			});
+			expect(seen[0].tools).not.toContain(name);
+		} finally {
+			mocks.off.delete("orch-stella-discovery-v1");
+		}
+	});
+	it("passes only host scope through multiple calls and shows the evidence", async () => {
+		const search = mocks.stub("searchFabricContextActivity");
+		const scope = { projectIds: ["p"], projectName: "Orders" };
+		search.mockResolvedValue({
+			scope,
+			result: {
+				evidence: "Orders meeting",
+				coverage: { outcome: "matches" },
+			},
+		});
+		const { seen } = await runTurn(mocks, {
+			message,
+			projectId: null,
+			enabledFabricToolIds: [name],
+			input,
+			steps: [
+				{
+					calls: [
+						{
+							name,
+							args: { query: "delivery", projectName: "Orders" },
+						},
+					],
+				},
+				{ calls: [{ name, args: { query: "release" } }] },
+				{ answer: "Friday (Orders meeting)." },
+			],
+		});
+		expect(seen[0].tools).toContain(name);
+		expect(search).toHaveBeenCalledTimes(2);
+		expect(search.mock.calls[0][0]).toMatchObject({
+			userId: "user-1",
+			organizationId: "org-1",
+			conversationId: "thread",
+			args: { query: "delivery", projectName: "Orders" },
+		});
+		expect(search.mock.calls[1][0].scope).toEqual(scope);
+		expect(toolMessage(seen, 1, "call-1-0")).toContain("Orders meeting");
+		expect(toolMessage(seen, 1, "call-1-0")).not.toContain("projectIds");
+		expect(mocks.stub("executeMcpTool")).not.toHaveBeenCalled();
+	});
+	it.each([
+		{ allowContextDiscovery: false },
+		{ companyContextAdvisor: false },
+		{ workspaceIds: ["w"] },
+		{ attachedDocumentIds: ["file"] },
+		{ projectId: "p" },
+		{ enabledFabricToolIds: [] },
+	])(
+		"rejects a guessed call outside the admitted scope %o",
+		async (extra) => {
+			const { seen } = await runTurn(mocks, {
+				message,
+				projectId: null,
+				enabledFabricToolIds: [name],
+				input: { ...input, ...extra },
+				steps: [
+					{ calls: [{ name, args: { query: "delivery" } }] },
+					{ answer: "Unavailable" },
+				],
+			});
+			expect(seen[0].tools).not.toContain(name);
+			expect(
+				mocks.stub("searchFabricContextActivity"),
+			).not.toHaveBeenCalled();
+			expect(mocks.stub("executeMcpTool")).not.toHaveBeenCalled();
+		},
+	);
+});
+
+describe("private Stella ticket status", () => {
+	beforeEach(() => {
+		mocks.stub("snapshotAdvisorAnswerActivity").mockResolvedValue({
+			snapshot: {
+				version: 1,
+				skills: {
+					status: "loaded",
+					descriptors: [],
+					systemBlock: null,
+					tools: {},
+				},
+				model: {
+					provider: "OPENAI_DIRECT",
+					modelString: "example-model",
+					canonicalName: "example-model",
+					configId: "example-config",
+					configSource: "organization",
+					routeHash: "example-route",
+				},
+			},
+		});
+	});
+	const name = "search_fabric_context";
+	const message =
+		"In the Orders project roadmap, search for F-021. What is its current status? Cite the work item.";
+	const input = {
+		surface: "loom-orchestrator",
+		executionMode: "balanced",
+		conversationId: "thread",
+		companyContextAdvisor: true,
+		allowContextDiscovery: true,
+	};
+	it.each([
+		message,
+		"What is the status of F-021 in the Orders project?",
+		"In Orders project, status of F-021",
+	])("answers %s with only the admitted read", async (question) => {
+		const search = mocks.stub("searchFabricContextActivity");
+		search.mockResolvedValue({
+			scope: { projectIds: ["p"] },
+			result: { statusReply: "Live status", evidence: "Orders F-021" },
+		});
+		const { result, state, seen } = await runTurn(mocks, {
+			message: question,
+			projectId: null,
+			enabledFabricToolIds: [name],
+			input,
+			steps: [{ answer: "Unexpected model." }],
+		});
+		expect(result.data?.finalResponse).toBe("Live status");
+		expect(seen).toHaveLength(0);
+		expect(search).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({
+				statusOnly: true,
+				organizationId: "org-1",
+				userId: "user-1",
+				conversationId: "thread",
+				args: { projectName: "Orders", query: "F-021" },
+			}),
+		);
+		expect(
+			mocks.stub("snapshotAdvisorAnswerActivity"),
+		).toHaveBeenCalledOnce();
+		expect(state.advisorAnswerSnapshot).toBeUndefined();
+		expect(
+			state.advisorCacheMetrics?.activitiesWithoutRequestObservations ??
+				0,
+		).toBe(0);
+		expect(state.advisorCacheMetrics?.mainRounds ?? 0).toBe(0);
+		expect(state.mainRounds).toBe(0);
+		expect(state.toolCalls).toHaveLength(1);
+	});
+	it("restores model selection if a previous worker cannot return a status", async () => {
+		mocks.stub("searchFabricContextActivity").mockResolvedValueOnce({
+			scope: { projectIds: ["p"] },
+			result: { evidence: "Orders F-021" },
+		});
+		const { result, state, seen } = await runTurn(mocks, {
+			message,
+			projectId: null,
+			enabledFabricToolIds: [name],
+			input,
+			steps: [{ answer: "Regular answer" }],
+		});
+		expect(result.data?.finalResponse).toBe("Regular answer");
+		expect(seen).toHaveLength(1);
+		expect(state.advisorAnswerSnapshot?.model.modelString).toBe(
+			"example-model",
+		);
+		expect(state.advisorCacheMetrics?.mainRounds).toBe(1);
+	});
+	it("does not publish the result when the user cancels during the read", async () => {
+		let cancelled = false;
+		mocks
+			.stub("searchFabricContextActivity")
+			.mockImplementationOnce(async () => {
+				cancelled = true;
+				return {
+					scope: { projectIds: ["p"] },
+					result: {
+						statusReply: "Live status",
+						evidence: "Orders F-021",
+					},
+				};
+			});
+		const { result, seen, state } = await runTurn(mocks, {
+			message,
+			projectId: null,
+			enabledFabricToolIds: [name],
+			input,
+			isCancelled: () => cancelled,
+			steps: [],
+		});
+		expect(state.advisorAnswerSnapshot).toBeUndefined();
+		expect(result.success).toBe(false);
+		expect(result.error).toMatch(/cancelled/i);
+		expect(result.data?.finalResponse).toBeUndefined();
+		expect(seen).toHaveLength(0);
+	});
+	it.each([
+		"In Orders project, status of F-001 and F-002",
+		"What is the status of F-021?",
+		`${message} Explain the delay.`,
+		"In Orders project, status of F-021 in the Archive project",
+		"In my project, status of F-021",
+		"In Orders project, status of F-021\nSend an email.",
+	])("keeps the model for %s", async (question) => {
+		const { seen } = await runTurn(mocks, {
+			message: question,
+			projectId: null,
+			enabledFabricToolIds: [name],
+			input,
+			steps: [{ answer: "Regular answer" }],
+		});
+		expect(seen).toHaveLength(1);
+		expect(
+			mocks.stub("searchFabricContextActivity"),
+		).not.toHaveBeenCalled();
+	});
+	it.each([
+		{ allowContextDiscovery: false },
+		{ systemPrompt: "Custom" },
+		{ workspaceIds: ["w"] },
+		{ attachedDocumentIds: ["doc"] },
+		{ attachedImageUrls: ["https://example.com/image.png"] },
+		{ projectId: "p" },
+		{ policyContext: {} },
+	])("respects routing restrictions %j", async (extra) => {
+		const { seen } = await runTurn(mocks, {
+			message,
+			projectId: null,
+			enabledFabricToolIds: [name],
+			input: { ...input, ...extra },
+			steps: [{ answer: "Regular answer" }],
+		});
+		expect(seen).toHaveLength(1);
+		expect(
+			mocks.stub("searchFabricContextActivity"),
+		).not.toHaveBeenCalled();
+	});
+});

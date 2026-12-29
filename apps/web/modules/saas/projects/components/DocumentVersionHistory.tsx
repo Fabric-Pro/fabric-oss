@@ -459,7 +459,7 @@ export function DocumentVersionHistory({
 							Version History
 						</SheetTitle>
 						<SheetDescription>
-							Click a version to compare with current document
+							Choose an earlier version to highlight changes.
 						</SheetDescription>
 					</SheetHeader>
 					{restoreBlockedText !== null && (
@@ -576,7 +576,13 @@ export function DocumentVersionHistory({
 														</div>
 
 														<div className="flex items-center gap-1 shrink-0">
-															<span className="text-xs text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1">
+															<span
+																className={cn(
+																	"text-xs text-muted-foreground flex items-center gap-1",
+																	!isLatest &&
+																		"[@media(hover:hover)]:opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity",
+																)}
+															>
 																<ArrowLeftRight className="h-3 w-3" />
 																Compare
 															</span>

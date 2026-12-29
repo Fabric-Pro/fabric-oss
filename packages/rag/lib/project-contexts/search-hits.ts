@@ -16,7 +16,7 @@ import type {
 	ProjectRetrievalResult,
 } from "./types";
 
-type ContextRow = NonNullable<
+type ContextRow = { updatedAt?: Date; pageParent?: string } & NonNullable<
 	Awaited<ReturnType<typeof getRetrievableContextById>>
 >;
 
@@ -83,8 +83,8 @@ export async function withoutConfidentialTranscripts(
  * Resolve distinct hits in relevance order through context, URL-page and bundle bodies.
  * A document-folder file without guidance of its own takes its folder's description,
  * resolved once for the whole batch.
- * Individual lookups preserve the main retrieval path. Activity batch lookups retain
- * their existing query scope; task retrieval also checks URL pages against that scope.
+ * All lookups verify the project and tenant. The scoped batch path also
+ * prefilters page ids before fetching their content.
  * Callers normalize legacy chunk ids before calling when their contract requires it.
  */
 export async function hydrateProjectContextHits(options: {
@@ -110,28 +110,35 @@ export async function hydrateProjectContextHits(options: {
 		seen.add(hit.contextId);
 		return true;
 	});
+	const project = {
+		id: projectId,
+		...(organizationId
+			? { organizationId }
+			: { userId, organizationId: null }),
+	};
+	const parents = new Map<string, string>();
 	const rowsById = new Map<string, ContextRow>();
 	if (lookup !== "individual") {
 		const rowIds = hits
 			.filter((hit) => !hit.conversationBundleId)
 			.map((hit) => hit.contextId);
-		const project = {
-			id: projectId,
-			...(organizationId
-				? { organizationId }
-				: { userId, organizationId: null }),
-		};
 		if (rowIds.length > 0) {
 			const rows = await db.projectContext.findMany({
 				where: {
 					id: { in: rowIds },
-					...(lookup === "project-scoped-batch" ? { project } : {}),
+					project,
+					...(lookup === "project-scoped-batch"
+						? { indexingExcluded: false }
+						: {}),
 				},
 				select: {
 					id: true,
 					content: true,
 					type: true,
 					createdAt: true,
+					...(lookup === "project-scoped-batch"
+						? { updatedAt: true }
+						: {}),
 					metadata: true,
 					originalFilename: true,
 					sourceUrl: true,
@@ -150,22 +157,30 @@ export async function hydrateProjectContextHits(options: {
 				const pages = await db.projectContextUrlPage.findMany({
 					where: {
 						id: { in: missingIds },
-						parentContext: { project },
+						parentContext: { project, indexingExcluded: false },
 					},
-					select: { id: true },
+					select: { id: true, parentContextId: true },
 				});
+				for (const page of pages) {
+					parents.set(page.id, page.parentContextId);
+				}
 				missingIds = pages.map((page) => page.id);
 			}
 			const pages = await Promise.all(
 				missingIds.map((id) =>
 					getRetrievableContextById(id, {
 						inheritFolderGuidance: false,
+						project,
 					}),
 				),
 			);
 			pages.forEach((page, i) => {
 				if (page) {
-					rowsById.set(missingIds[i], page);
+					const parent = parents.get(missingIds[i]);
+					rowsById.set(
+						missingIds[i],
+						parent ? { ...page, pageParent: parent } : page,
+					);
 				}
 			});
 		}
@@ -182,6 +197,7 @@ export async function hydrateProjectContextHits(options: {
 				: lookup === "individual"
 					? await getRetrievableContextById(hit.contextId, {
 							inheritFolderGuidance: false,
+							project,
 						})
 					: (rowsById.get(hit.contextId) ?? null),
 		})),

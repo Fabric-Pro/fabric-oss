@@ -15,9 +15,13 @@ const mocks = vi.hoisted(() => ({
 	getAIModelWithMetadata: vi.fn(),
 	getRAGProviderConfig: vi.fn(),
 	getPlanToken: vi.fn(),
+	local: vi.fn(),
 	exhausted: vi.fn(),
 }));
 
+vi.mock("@repo/ai/lib/ollama-servers", () => ({
+	resolveOllamaPick: mocks.local,
+}));
 vi.mock("@repo/ai-token", () => ({
 	AI_TOKEN_HEADER: "X-AI-Token",
 	verifyAIToken: mocks.verifyAIToken,
@@ -105,6 +109,38 @@ beforeEach(() => {
 	});
 });
 
+it.each(["resolution", "exchange"])(
+	"keeps unexpected %s errors private",
+	async (stage) => {
+		const failure = new Error(ORG_KEY);
+		mocks.verifyAIToken.mockResolvedValue(claims());
+		if (stage === "resolution") {
+			mocks.getAIModelWithMetadata.mockRejectedValueOnce(failure);
+		} else {
+			mocks.getAIModelWithMetadata.mockResolvedValueOnce(
+				resolved("OPENAI", "example"),
+			);
+			mocks.getRAGProviderConfig.mockRejectedValueOnce(failure);
+		}
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const logError = vi
+			.spyOn(console, "error")
+			.mockImplementation(() => {});
+		try {
+			const response = await exchange();
+			expect(response.status).toBe(stage === "resolution" ? 404 : 500);
+			expect(await response.text()).not.toContain(ORG_KEY);
+			for (const call of [...warn.mock.calls, ...logError.mock.calls]) {
+				expect(call).not.toContain(failure);
+				expect(JSON.stringify(call)).not.toContain(ORG_KEY);
+			}
+		} finally {
+			warn.mockRestore();
+			logError.mockRestore();
+		}
+	},
+);
+
 describe("POST /api/ai/keys/exchange — ChatGPT plan", () => {
 	it("hands over the plan access token, never the organization key", async () => {
 		mocks.verifyAIToken.mockResolvedValue(claims({ pe: true }));
@@ -113,6 +149,7 @@ describe("POST /api/ai/keys/exchange — ChatGPT plan", () => {
 		);
 
 		const response = await exchange();
+		expect(response.headers.get("cache-control")).toBe("no-store");
 		const body = await response.json();
 
 		expect(response.status).toBe(200);
@@ -550,5 +587,138 @@ describe("Anthropic Bearer exchange", () => {
 		});
 		expect(body.expiresIn).toBeGreaterThan(100);
 		expect(body.expiresIn).toBeLessThanOrEqual(120);
+	});
+});
+
+describe("document model selection", () => {
+	it("uses the same tool task for a document default as its label and preserves fixed deployments", async () => {
+		mocks.verifyAIToken.mockResolvedValue(
+			claims({ src: "copilotkit-document" }),
+		);
+		mocks.getAIModelWithMetadata.mockResolvedValue(
+			resolved("CUSTOM", "default"),
+		);
+		mocks.getRAGProviderConfig.mockResolvedValue({
+			provider: "CUSTOM",
+			apiKey: ORG_KEY,
+			deploymentName: "fixed",
+		});
+		const response = await exchange();
+		expect(response.status).toBe(200);
+		expect(mocks.getAIModelWithMetadata).toHaveBeenCalledWith(
+			{ taskType: "TOOL_CALLING" },
+			expect.anything(),
+		);
+		expect(await response.json()).toMatchObject({
+			deploymentName: "fixed",
+		});
+	});
+	it("runs an available hosted pick on its own provider", async () => {
+		mocks.verifyAIToken.mockResolvedValue(
+			claims({ src: "copilotkit-document", mo: "chosen" }),
+		);
+		const result = resolved("OPENAI_DIRECT", "selected-id");
+		mocks.getAIModelWithMetadata.mockResolvedValue({
+			...result,
+			metadata: { ...result.metadata, selectionSource: "override" },
+		});
+		mocks.getRAGProviderConfig.mockResolvedValue({
+			provider: "OPENAI_DIRECT",
+			apiKey: ORG_KEY,
+		});
+		const response = await exchange();
+		expect(response.status).toBe(200);
+		expect(await response.json()).toMatchObject({
+			provider: "OPENAI_DIRECT",
+			model: "selected-id",
+			modelPinned: true,
+		});
+	});
+	it("refuses fallback when a selected model disappears", async () => {
+		mocks.verifyAIToken.mockResolvedValue(
+			claims({ src: "copilotkit-document", mo: "gone" }),
+		);
+		mocks.getAIModelWithMetadata.mockResolvedValue(
+			resolved("OPENROUTER", "other"),
+		);
+		expect((await exchange()).status).toBe(412);
+		expect(mocks.getRAGProviderConfig).not.toHaveBeenCalled();
+	});
+	it("classifies a local failure during the first resolution", async () => {
+		mocks.verifyAIToken.mockResolvedValue(
+			claims({ src: "copilotkit-document", mo: "ollama:offline" }),
+		);
+		mocks.getAIModelWithMetadata.mockRejectedValueOnce(
+			new Error("unreachable"),
+		);
+		const response = await exchange();
+		expect(response.status).toBe(412);
+		expect(await response.json()).toMatchObject({
+			code: "AI_MODEL_UNAVAILABLE",
+		});
+		expect(mocks.getRAGProviderConfig).not.toHaveBeenCalled();
+	});
+	it.each(["CUSTOM", "AZURE_AI_FOUNDRY", "OPENAI_DIRECT"])(
+		"refuses a changed deployment or personal billing route for %s",
+		async (provider) => {
+			mocks.verifyAIToken.mockResolvedValue(
+				claims({ src: "copilotkit-document", mo: "chosen" }),
+			);
+			const result = resolved(provider, "chosen");
+			mocks.getAIModelWithMetadata.mockResolvedValue({
+				...result,
+				metadata: {
+					...result.metadata,
+					selectionSource: "override",
+					planSpentPersonalKey:
+						provider === "OPENAI_DIRECT" ? { provider } : undefined,
+				},
+			});
+			mocks.getRAGProviderConfig.mockResolvedValue({
+				provider,
+				deploymentName: "fixed",
+			});
+			expect((await exchange()).status).toBe(412);
+		},
+	);
+	it("uses only the revalidated local route without looking up the workspace key", async () => {
+		const id = `ollama:${"b".repeat(64)}`;
+		const snapshot = { modelString: id };
+		mocks.verifyAIToken.mockResolvedValue(
+			claims({ src: "copilotkit-document", mo: id }),
+		);
+		const result = resolved("CUSTOM", id);
+		mocks.getAIModelWithMetadata.mockResolvedValue({
+			...result,
+			metadata: {
+				...result.metadata,
+				selectionSource: "ollama",
+				answerSnapshot: snapshot,
+			},
+		});
+		mocks.local.mockResolvedValueOnce({
+			provider: "CUSTOM",
+			apiKey: "ollama",
+			baseUrl: "http://localhost:11434/v1",
+			deploymentName: "local-model",
+			canonicalName: "Local",
+		});
+		const response = await exchange();
+		expect(response.headers.get("cache-control")).toBe("no-store");
+		expect(await response.json()).toMatchObject({
+			modelPinned: true,
+			model: "local-model",
+			apiKey: "ollama",
+			baseUrl: "http://localhost:11434/v1",
+		});
+		expect(mocks.local).toHaveBeenCalledWith(
+			id,
+			"user-1",
+			"org-1",
+			snapshot,
+		);
+		expect(mocks.getRAGProviderConfig).not.toHaveBeenCalled();
+		mocks.local.mockRejectedValueOnce(new Error("moved"));
+		expect((await exchange()).status).toBe(412);
 	});
 });

@@ -42,15 +42,16 @@ import {
 	CloudIcon,
 	FileIcon,
 	FolderSyncIcon,
+	GitBranchIcon,
 	LinkIcon,
 	LoaderIcon,
+	PlugIcon,
 	SettingsIcon,
-	SparklesIcon,
 	TextIcon,
 } from "lucide-react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { isConfluenceMcpConfig } from "../lib/confluence-mcp-config";
 import { DOCUMENT_TAG_OPTIONS } from "../lib/document-tag-options";
 import { ConfluenceResourceBrowser } from "./ConfluenceResourceBrowser";
@@ -82,6 +83,10 @@ export {
 // the DRAFT/ACTIVE projectId. `WizardTempContext` is intentionally
 // bypassed by the wizard surface after that spec.
 type Props = {
+	initialSource?: (typeof sourceTabs)[number]["id"];
+	meetingActions?: React.ReactNode;
+	onConnectRepository?: () => void;
+	onCloseAutoFocus?: (event: Event) => void;
 	projectId: string;
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
@@ -141,14 +146,14 @@ function SlackIcon({ className }: { className?: string }) {
 	);
 }
 
-// Static base list — full superset of tab IDs. The Google Docs tab is
-// rendered (in both the tablist and the panels) only when its kill-switch
-// flag is on. Keeping all IDs in the type lets `activeTab === "google-docs"`
-// stay a real union member rather than a string drift.
-const allTabs = [
+const sourceTabs = [
 	{ id: "file", label: "File", icon: FileIcon },
 	{ id: "link", label: "Link", icon: LinkIcon },
-	{ id: "text", label: "Text", icon: TextIcon },
+	{ id: "text", label: "notes", icon: TextIcon },
+	{ id: "connectors", label: "connectors", icon: PlugIcon },
+] as const;
+
+const connectorTabs = [
 	{ id: "teams", label: "Teams", icon: MicrosoftTeamsIcon },
 	{ id: "slack", label: "Slack", icon: SlackIcon },
 	{ id: "notion", label: "Notion", icon: NotionIcon },
@@ -161,7 +166,7 @@ const allTabs = [
 	{ id: "dropbox-folders", label: "Dropbox", icon: DropboxBrandIcon },
 ] as const;
 
-type TabId = (typeof allTabs)[number]["id"];
+type TabId = (typeof connectorTabs)[number]["id"];
 
 /** The document-folder tabs, offered only where cloud drive folders are on. */
 const CLOUD_DRIVE_TABS: ReadonlySet<TabId> = new Set([
@@ -171,12 +176,16 @@ const CLOUD_DRIVE_TABS: ReadonlySet<TabId> = new Set([
 ]);
 
 export function ContextUploaderDialog({
+	initialSource = "file",
+	meetingActions,
+	onConnectRepository,
+	onCloseAutoFocus,
 	projectId,
 	open,
 	onOpenChange,
 	surface = "post-creation",
 }: Props) {
-	const _t = useTranslations();
+	const labels = useTranslations("projects.contexts.selection");
 	const t = useTranslations("tooltips.contextSources");
 	const queryClient = useQueryClient();
 
@@ -191,7 +200,7 @@ export function ContextUploaderDialog({
 	// picked up without further plumbing.
 	const tabs = useMemo(
 		() =>
-			allTabs.filter(
+			connectorTabs.filter(
 				(tab) =>
 					(tab.id !== "google-docs" ||
 						isMonitoringFeatureEnabled(
@@ -202,7 +211,13 @@ export function ContextUploaderDialog({
 		[cloudDriveFolders],
 	);
 
-	const [activeTab, setActiveTab] = useState<TabId>("file");
+	const [source, setSource] =
+		useState<(typeof sourceTabs)[number]["id"]>(initialSource);
+	const [connector, setConnector] = useState<TabId>("teams");
+	const currentConnector = tabs.some((tab) => tab.id === connector)
+		? connector
+		: "teams";
+	const activeTab = source === "connectors" ? currentConnector : source;
 	const [googleDocsDialogOpen, setGoogleDocsDialogOpen] = useState(false);
 	const [cloudDrivePickerOpen, setCloudDrivePickerOpen] = useState(false);
 	const cloudDriveTrigger = useRef<HTMLButtonElement>(null);
@@ -247,7 +262,7 @@ export function ContextUploaderDialog({
 	// Get organization context
 	const { organizationId, organizationSlug, basePath, userRole } =
 		useOrganizationContext();
-	const buildReturnUrl = useSettingsReturnUrl();
+	const buildReturnUrl = useSettingsReturnUrl(projectId);
 
 	// Analytics — `project_context_url_added` (URL Context Sources spec §13,
 	// Group 10.1) fires for every accepted link, and
@@ -334,6 +349,7 @@ export function ContextUploaderDialog({
 	};
 
 	const fileForm = useFileSourceForm({
+		projectId,
 		adapter,
 		onSourceAdded: handleSourceAdded,
 		onComplete: closeAndReset,
@@ -358,58 +374,92 @@ export function ContextUploaderDialog({
 		onComplete: closeAndReset,
 	});
 
-	// Fetch MCP configs that have Notion tools
-	const { data: notionMcpConfigs, isLoading: notionConfigsLoading } =
-		useQuery({
-			queryKey: ["mcp-configs-notion", organizationId],
-			queryFn: async () => {
-				// Fetch configs for current context (personal or org)
-				const allConfigs = await orpcClient.mcp.configs.list({
-					organizationId: organizationId ?? undefined,
-				});
-
-				// Also fetch personal configs if in org context
-				let personalMcpConfigs: typeof allConfigs = [];
-				if (organizationId) {
-					try {
-						personalMcpConfigs = await orpcClient.mcp.configs.list(
-							{},
-						);
-					} catch {
-						// Ignore personal config fetch errors
-					}
+	// These two pickers use the same organization catalog and integration rows.
+	// Keep one observer active across tab switches. A new visit rechecks access.
+	const browsingPages =
+		open &&
+		!!organizationId &&
+		(activeTab === "notion" || activeTab === "confluence");
+	const { data: pageConnectors, isLoading: configsLoading } = useQuery({
+		enabled: browsingPages,
+		queryKey: ["project-page-connectors", organizationId],
+		queryFn: async () => {
+			if (!organizationId) {
+				throw new Error("Organization required");
+			}
+			const configs = await orpcClient.mcp.configs.list({
+				organizationId,
+			});
+			// Cache only the IDs needed to open the two resource browsers.
+			return {
+				notion: configs.find(
+					(cfg: (typeof configs)[number]) =>
+						cfg.enabled &&
+						(cfg.mcpServer?.key?.toLowerCase().includes("notion") ||
+							cfg.mcpServer?.name
+								?.toLowerCase()
+								.includes("notion")),
+				)?.id as string | undefined,
+				confluence: configs.find(
+					(cfg: (typeof configs)[number]) =>
+						cfg.enabled && isConfluenceMcpConfig(cfg),
+				)?.id as string | undefined,
+			};
+		},
+	});
+	const notionConfigId = pageConnectors?.notion;
+	const confluenceConfigId = pageConnectors?.confluence;
+	const pageIdsKey = [
+		"project-connected-page-ids",
+		organizationId,
+		projectId,
+	] as const;
+	const { data: pageIds } = useQuery({
+		enabled: browsingPages,
+		queryKey: pageIdsKey,
+		queryFn: async () => {
+			if (!organizationId) {
+				throw new Error("Organization required");
+			}
+			const { contexts } = await orpcClient.projects.contexts.list({
+				organizationId,
+				projectId,
+				type: "INTEGRATION",
+			});
+			const notion: string[] = [];
+			const confluence: string[] = [];
+			for (const row of contexts) {
+				if (row.type !== "INTEGRATION") {
+					continue;
 				}
-
-				const combinedConfigs = organizationId
-					? [...allConfigs, ...personalMcpConfigs]
-					: allConfigs;
-
-				// Filter to configs that likely have Notion tools
-				return combinedConfigs.filter(
-					(cfg: (typeof allConfigs)[number]) => {
-						if (!cfg.enabled) {
-							return false;
-						}
-						const server = cfg.mcpServer;
-						if (!server) {
-							return false;
-						}
-						const key = server.key?.toLowerCase() || "";
-						const name = server.name?.toLowerCase() || "";
-						return (
-							key.includes("notion") || name.includes("notion")
-						);
-					},
-				);
-			},
-		});
+				const metadata = row.metadata as Record<string, unknown> | null;
+				if (
+					!metadata?.isPrdSource &&
+					typeof metadata?.notionPageId === "string" &&
+					metadata.notionPageId
+				) {
+					notion.push(metadata.notionPageId);
+				}
+				if (
+					typeof metadata?.confluencePageId === "string" &&
+					metadata.confluencePageId
+				) {
+					confluence.push(metadata.confluencePageId);
+				}
+			}
+			return { notion, confluence };
+		},
+	});
 
 	// Fetch Notion data connections
 	const { data: notionConnections, isLoading: notionConnectionsLoading } =
 		useQuery({
 			queryKey: ["data-connections-notion", organizationId],
 			enabled:
-				!notionConfigsLoading && (notionMcpConfigs?.length ?? 0) === 0,
+				browsingPages &&
+				activeTab === "notion" &&
+				!configsLoading &&
+				!notionConfigId,
 			queryFn: async () => {
 				const res = await orpcClient.dataConnections.list({
 					organizationId: organizationId ?? undefined,
@@ -423,64 +473,6 @@ export function ContextUploaderDialog({
 		return notionConnections?.find((c) => c.status === "CONNECTED") ?? null;
 	}, [notionConnections]);
 
-	// Fetch existing Notion contexts for this project (to pass syncedPageIds)
-	const { data: notionContexts } = useQuery({
-		queryKey: ["project-notion-contexts", projectId],
-		queryFn: async () => {
-			const result = await orpcClient.projects.contexts.list({
-				projectId,
-				organizationId: organizationId ?? undefined,
-			});
-			// Filter to INTEGRATION type with Notion metadata, excluding PRD source
-			return (result?.contexts || []).filter((ctx) => {
-				if (ctx.type !== "INTEGRATION") {
-					return false;
-				}
-				const metadata = ctx.metadata as Record<string, unknown>;
-				if (!metadata?.notionPageId) {
-					return false;
-				}
-				if (metadata?.isPrdSource) {
-					return false;
-				}
-				return true;
-			});
-		},
-	});
-
-	// Fetch MCP configs that have Confluence tools. Detection uses the stable
-	// linked-catalog signal (server tags / key "atlassian") — never the
-	// user-editable config name (see `isConfluenceMcpConfig`).
-	const { data: confluenceMcpConfigs, isLoading: confluenceConfigsLoading } =
-		useQuery({
-			queryKey: ["mcp-configs-confluence", organizationId],
-			queryFn: async () => {
-				const allConfigs = await orpcClient.mcp.configs.list({
-					organizationId: organizationId ?? undefined,
-				});
-
-				let personalMcpConfigs: typeof allConfigs = [];
-				if (organizationId) {
-					try {
-						personalMcpConfigs = await orpcClient.mcp.configs.list(
-							{},
-						);
-					} catch {
-						// Ignore personal config fetch errors
-					}
-				}
-
-				const combinedConfigs = organizationId
-					? [...allConfigs, ...personalMcpConfigs]
-					: allConfigs;
-
-				return combinedConfigs.filter(
-					(cfg: (typeof allConfigs)[number]) =>
-						cfg.enabled && isConfluenceMcpConfig(cfg),
-				);
-			},
-		});
-
 	// Fetch Confluence workflow integrations (tenant-wide status)
 	const {
 		data: confluenceIntegrations,
@@ -488,8 +480,10 @@ export function ContextUploaderDialog({
 	} = useQuery({
 		queryKey: ["workflow-integrations-status-confluence", organizationId],
 		enabled:
-			!confluenceConfigsLoading &&
-			(confluenceMcpConfigs?.length ?? 0) === 0,
+			browsingPages &&
+			activeTab === "confluence" &&
+			!configsLoading &&
+			!confluenceConfigId,
 		queryFn: async () => {
 			const res = await orpcClient.workflows.integrations.listStatus({
 				organizationId: organizationId ?? undefined,
@@ -502,64 +496,110 @@ export function ContextUploaderDialog({
 	const hasActiveConfluenceIntegration =
 		(confluenceIntegrations?.length ?? 0) > 0;
 
-	// Fetch existing Confluence contexts for this project (to pass syncedPageIds)
-	const { data: confluenceContexts } = useQuery({
-		queryKey: ["project-confluence-contexts", projectId],
-		queryFn: async () => {
-			const result = await orpcClient.projects.contexts.list({
-				projectId,
-				organizationId: organizationId ?? undefined,
-			});
-			return (result?.contexts || []).filter((ctx) => {
-				if (ctx.type !== "INTEGRATION") {
-					return false;
-				}
-				const metadata = ctx.metadata as Record<string, unknown>;
-				return !!metadata?.confluencePageId;
-			});
-		},
-	});
-
-	const confluenceSyncedPageIds = useMemo(() => {
-		return (
-			confluenceContexts
-				?.map(
-					(ctx) =>
-						(ctx.metadata as Record<string, unknown>)
-							?.confluencePageId as string,
-				)
-				.filter(Boolean) ?? []
-		);
-	}, [confluenceContexts]);
-
-	const handleConfluenceResourcesAdded = useCallback(() => {
+	function resourcesAdded(integrationKind: "NOTION" | "CONFLUENCE") {
 		trackEvent("project_context_added_during_wizard", {
 			surface,
 			contextType: "INTEGRATION",
-			integrationKind: "CONFLUENCE",
+			integrationKind,
 		});
-		queryClient.invalidateQueries({
-			queryKey: ["project-confluence-contexts", projectId],
+		void queryClient.invalidateQueries({
+			queryKey: pageIdsKey,
+			refetchType: "none",
 		});
-		queryClient.invalidateQueries({
+		void queryClient.invalidateQueries({
 			queryKey: orpc.projects.contexts.list.queryKey({
 				input: { projectId },
 			}),
 		});
 		onOpenChange(false);
-	}, [trackEvent, surface, queryClient, projectId, onOpenChange]);
+	}
 
 	const resetForm = () => {
 		fileForm.reset();
 		setFileDocumentTag("");
 		linkForm.reset();
 		textForm.reset();
-		setActiveTab("file");
+		setSource(initialSource);
+		setConnector("teams");
 	};
 
 	const isLoading =
 		fileForm.isLoading || linkForm.isLoading || textForm.isLoading;
 
+	function tabList<T extends string>(
+		items: readonly {
+			id: T;
+			label: string;
+			icon:
+				| (typeof connectorTabs)[number]["icon"]
+				| (typeof sourceTabs)[number]["icon"];
+		}[],
+		selected: T,
+		activate: (id: T) => void,
+		name: string,
+	) {
+		return (
+			<div
+				role="tablist"
+				aria-label={name}
+				className="flex min-w-0 flex-wrap gap-1 rounded-lg bg-muted/60 p-1"
+			>
+				{items.map(({ id, label, icon: Icon }, index) => {
+					const active = id === selected;
+					return (
+						<button
+							type="button"
+							key={id}
+							role="tab"
+							id={`context-tab-${id}`}
+							aria-selected={active}
+							aria-controls={
+								active ? `context-tabpanel-${id}` : undefined
+							}
+							disabled={isLoading}
+							tabIndex={active ? 0 : -1}
+							onClick={() => activate(id)}
+							onKeyDown={(event) => {
+								const positions: Record<string, number> = {
+									Home: 0,
+									End: items.length - 1,
+									ArrowRight: (index + 1) % items.length,
+									ArrowLeft:
+										(index + items.length - 1) %
+										items.length,
+								};
+								const next = positions[event.key];
+								if (!Number.isInteger(next)) {
+									return;
+								}
+								event.preventDefault();
+								event.currentTarget.parentElement
+									?.querySelectorAll<HTMLButtonElement>(
+										'[role="tab"]',
+									)
+									[next]?.focus();
+								activate(items[next].id);
+							}}
+							className={cn(
+								"flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-2 font-medium text-sm focus-visible:outline-ring disabled:opacity-50",
+								active
+									? "bg-card text-foreground"
+									: "text-muted-foreground hover:text-foreground",
+							)}
+						>
+							<Icon
+								className="size-4 shrink-0"
+								aria-hidden="true"
+							/>
+							{label === "notes" || label === "connectors"
+								? labels(label)
+								: label}
+						</button>
+					);
+				})}
+			</div>
+		);
+	}
 	return (
 		<Dialog
 			open={open}
@@ -576,84 +616,55 @@ export function ContextUploaderDialog({
 				onOpenChange(next);
 			}}
 		>
-			{/* `max-w-3xl` gives the seven-tab row enough room to sit on one
-			    line without scrolling at desktop widths.
-			    `grid-cols-[minmax(0,1fr)]` caps the grid column at the dialog
-			    width so the tab row can't grow the column past the dialog box
-			    and crop content off the right edge; on narrower viewports the
-			    tab row scrolls (see below) rather than overflowing. */}
-			<DialogContent className="grid-cols-[minmax(0,1fr)] max-h-[90vh] max-w-3xl overflow-y-auto">
+			<DialogContent
+				onCloseAutoFocus={onCloseAutoFocus}
+				className="grid-cols-[minmax(0,1fr)] max-h-[90vh] max-w-2xl overflow-y-auto"
+			>
 				<DialogHeader>
-					<DialogTitle className="flex items-center gap-2">
-						<div className="rounded-lg border border-border bg-card p-2 text-primary">
-							<SparklesIcon className="size-4" />
-						</div>
-						Add Context
-					</DialogTitle>
+					<DialogTitle>Add Context</DialogTitle>
 					<DialogDescription>
-						Add context to your project by uploading files, adding
-						links, or pasting text. This helps generate better, more
-						accurate documents.
+						{labels("addDescription")}
 					</DialogDescription>
 				</DialogHeader>
-
-				{/* Custom Tabs */}
-				<div role="tablist" aria-label="Context source">
-					{/* The tabs wrap onto another row when they do not fit, and
-					    no label breaks or is cut. The row used to scroll behind
-					    a hidden scrollbar, which left the last tab past the
-					    dialog's edge with nothing to show it was there. Each tab
-					    keeps its own width, so a short last row is spaced like
-					    the full one instead of stretched across the dialog. */}
-					<div className="flex min-w-0 flex-wrap items-center justify-center gap-1 rounded-lg border border-border bg-card p-1.5">
-						{tabs.map((tab) => {
-							const Icon = tab.icon;
-							const isActive = activeTab === tab.id;
-
-							return (
-								<button
-									key={tab.id}
-									type="button"
-									role="tab"
-									aria-selected={isActive}
-									aria-controls={`context-tabpanel-${tab.id}`}
-									id={`context-tab-${tab.id}`}
-									onClick={() => setActiveTab(tab.id)}
-									disabled={isLoading}
-									className={cn(
-										"relative flex flex-none items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-2.5 font-medium text-sm transition-colors",
-										isActive
-											? "bg-accent text-foreground"
-											: "text-muted-foreground hover:text-foreground",
-										isLoading &&
-											"cursor-not-allowed opacity-50",
-									)}
-								>
-									<Icon
-										className={cn(
-											"size-4 shrink-0",
-											isActive && "text-primary",
-										)}
-									/>
-									<span>{tab.label}</span>
-									{/* Editorial underline — single primary token,
-									    no gradient. On the tab, because tabs differ
-									    in width and can be on any row. */}
-									{isActive && (
-										<span
-											aria-hidden="true"
-											data-tab-indicator=""
-											className="absolute inset-x-2 bottom-0.5 h-0.5 rounded-full bg-primary"
-										/>
-									)}
-								</button>
-							);
-						})}
+				{!isLoading && (meetingActions || onConnectRepository) && (
+					<div className="flex flex-wrap items-center gap-2">
+						{meetingActions && (
+							<div
+								className="flex flex-wrap items-center gap-2"
+								data-onboarding-target="context-add-meeting"
+							>
+								{meetingActions}
+							</div>
+						)}
+						{onConnectRepository && (
+							<Button
+								type="button"
+								variant="outline"
+								size="sm"
+								onClick={onConnectRepository}
+							>
+								<GitBranchIcon className="size-4" aria-hidden />
+								{labels("repository")}
+							</Button>
+						)}
 					</div>
-				</div>
-
-				{/* Tab Content */}
-				<div className="mt-4">
+				)}
+				{tabList(sourceTabs, source, setSource, "Context source")}
+				{source === "connectors" && (
+					<div
+						role="tabpanel"
+						id="context-tabpanel-connectors"
+						aria-labelledby="context-tab-connectors"
+					>
+						{tabList(
+							tabs,
+							currentConnector,
+							setConnector,
+							labels("connectors"),
+						)}
+					</div>
+				)}
+				<div>
 					{/* File upload tab — multi-file */}
 					{activeTab === "file" && (
 						<FileSourceTabContent
@@ -672,7 +683,7 @@ export function ContextUploaderDialog({
 										setFileDocumentTag(e.target.value)
 									}
 									disabled={isLoading}
-									className="mt-2 flex h-9 w-full rounded-md border border-input bg-background text-foreground px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
+									className="mt-2 flex h-9 w-full rounded-md border border-input bg-background text-foreground px-3 py-1 text-sm transition-colors focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
 								>
 									{DOCUMENT_TAG_OPTIONS.map((opt) => (
 										<option
@@ -828,7 +839,7 @@ export function ContextUploaderDialog({
 							<p className="mb-6 max-w-sm text-center text-muted-foreground text-sm">
 								Connect folders from your OneDrive or
 								SharePoint. Their files are imported as project
-								context and kept in sync with each folder.
+								context and kept in step with each folder.
 							</p>
 							<Button
 								ref={cloudDriveTrigger}
@@ -862,7 +873,7 @@ export function ContextUploaderDialog({
 								<p className="mb-6 max-w-sm text-center text-muted-foreground text-sm">
 									Connect folders from My Drive or a shared
 									drive. Their files are imported as project
-									context and kept in sync with each folder.
+									context and kept in step with each folder.
 									This is separate from picking single Google
 									Docs.
 								</p>
@@ -899,7 +910,7 @@ export function ContextUploaderDialog({
 							<p className="mb-6 max-w-sm text-center text-muted-foreground text-sm">
 								Connect folders from your Dropbox or your team's
 								space. Their files are imported as project
-								context and kept in sync with each folder.
+								context and kept in step with each folder.
 								Dropbox Paper docs are skipped.
 							</p>
 							<Button
@@ -934,20 +945,19 @@ export function ContextUploaderDialog({
 								Sync Notion pages to include as context for
 								document generation.
 							</p>
-							{notionConfigsLoading ||
-							notionConnectionsLoading ? (
+							{configsLoading || notionConnectionsLoading ? (
 								<div className="flex items-center gap-2 text-muted-foreground">
 									<LoaderIcon className="size-4 motion-safe:animate-spin" />
 									<span>Loading...</span>
 								</div>
-							) : (notionMcpConfigs?.length ?? 0) > 0 ? (
+							) : notionConfigId ? (
 								<Tooltip>
 									<TooltipTrigger asChild>
 										<Button
 											onClick={() => {
-												if (notionMcpConfigs?.[0]) {
+												if (notionConfigId) {
 													setSelectedNotionMcpConfigId(
-														notionMcpConfigs[0].id,
+														notionConfigId,
 													);
 													setNotionDialogOpen(true);
 												}
@@ -1006,7 +1016,7 @@ export function ContextUploaderDialog({
 												>
 													<Link
 														href={buildReturnUrl(
-															`${basePath}/mcp-servers`,
+															`${basePath}/connections?tab=mcp`,
 														)}
 													>
 														<SettingsIcon className="size-4 mr-2" />
@@ -1042,22 +1052,21 @@ export function ContextUploaderDialog({
 								Sync Confluence pages to include as context for
 								document generation.
 							</p>
-							{confluenceConfigsLoading ||
-							((confluenceMcpConfigs?.length ?? 0) === 0 &&
+							{configsLoading ||
+							(!confluenceConfigId &&
 								confluenceIntegrationsLoading) ? (
 								<div className="flex items-center gap-2 text-muted-foreground">
 									<LoaderIcon className="size-4 motion-safe:animate-spin" />
 									<span>Loading...</span>
 								</div>
-							) : (confluenceMcpConfigs?.length ?? 0) > 0 ? (
+							) : confluenceConfigId ? (
 								<Tooltip>
 									<TooltipTrigger asChild>
 										<Button
 											onClick={() => {
-												if (confluenceMcpConfigs?.[0]) {
+												if (confluenceConfigId) {
 													setSelectedConfluenceMcpConfigId(
-														confluenceMcpConfigs[0]
-															.id,
+														confluenceConfigId,
 													);
 													setConfluenceDialogOpen(
 														true,
@@ -1118,7 +1127,7 @@ export function ContextUploaderDialog({
 												>
 													<Link
 														href={buildReturnUrl(
-															`${basePath}/mcp-servers`,
+															`${basePath}/connections?tab=mcp`,
 														)}
 													>
 														<SettingsIcon className="size-4 mr-2" />
@@ -1256,32 +1265,8 @@ export function ContextUploaderDialog({
 				mcpConfigId={selectedNotionMcpConfigId}
 				projectId={projectId}
 				organizationId={organizationId ?? null}
-				syncedPageIds={
-					notionContexts
-						?.map(
-							(ctx) =>
-								(ctx.metadata as Record<string, unknown>)
-									?.notionPageId as string,
-						)
-						.filter(Boolean) ?? []
-				}
-				onResourcesAdded={() => {
-					trackEvent("project_context_added_during_wizard", {
-						surface,
-						contextType: "INTEGRATION",
-						integrationKind: "NOTION",
-					});
-					// Invalidate contexts and close dialog
-					queryClient.invalidateQueries({
-						queryKey: ["project-notion-contexts", projectId],
-					});
-					queryClient.invalidateQueries({
-						queryKey: orpc.projects.contexts.list.queryKey({
-							input: { projectId },
-						}),
-					});
-					onOpenChange(false);
-				}}
+				syncedPageIds={pageIds?.notion ?? []}
+				onResourcesAdded={() => resourcesAdded("NOTION")}
 			/>
 			{/* Notion integration page browser dialog */}
 			<IntegrationPageBrowser
@@ -1291,34 +1276,11 @@ export function ContextUploaderDialog({
 				connectionId={connectedNotionConnection?.id ?? null}
 				projectId={projectId}
 				organizationId={organizationId ?? null}
-				syncedPageIds={
-					notionContexts
-						?.map(
-							(ctx) =>
-								(ctx.metadata as Record<string, unknown>)
-									?.notionPageId as string,
-						)
-						.filter(Boolean) ?? []
-				}
+				syncedPageIds={pageIds?.notion ?? []}
 				reconnectUrl={buildReturnUrl(
 					`${basePath}/settings/integrations/providers/NOTION`,
 				)}
-				onResourcesAdded={() => {
-					trackEvent("project_context_added_during_wizard", {
-						surface,
-						contextType: "INTEGRATION",
-						integrationKind: "NOTION",
-					});
-					queryClient.invalidateQueries({
-						queryKey: ["project-notion-contexts", projectId],
-					});
-					queryClient.invalidateQueries({
-						queryKey: orpc.projects.contexts.list.queryKey({
-							input: { projectId },
-						}),
-					});
-					onOpenChange(false);
-				}}
+				onResourcesAdded={() => resourcesAdded("NOTION")}
 			/>
 			{/* Confluence resource browser dialog */}
 			<ConfluenceResourceBrowser
@@ -1327,8 +1289,8 @@ export function ContextUploaderDialog({
 				mcpConfigId={selectedConfluenceMcpConfigId}
 				projectId={projectId}
 				organizationId={organizationId ?? null}
-				syncedPageIds={confluenceSyncedPageIds}
-				onResourcesAdded={handleConfluenceResourcesAdded}
+				syncedPageIds={pageIds?.confluence ?? []}
+				onResourcesAdded={() => resourcesAdded("CONFLUENCE")}
 			/>
 			{/* Confluence integration page browser dialog */}
 			<IntegrationPageBrowser
@@ -1337,11 +1299,11 @@ export function ContextUploaderDialog({
 				provider="confluence"
 				projectId={projectId}
 				organizationId={organizationId ?? null}
-				syncedPageIds={confluenceSyncedPageIds}
+				syncedPageIds={pageIds?.confluence ?? []}
 				reconnectUrl={buildReturnUrl(
 					`${basePath}/settings/integrations/providers/CONFLUENCE`,
 				)}
-				onResourcesAdded={handleConfluenceResourcesAdded}
+				onResourcesAdded={() => resourcesAdded("CONFLUENCE")}
 			/>
 		</Dialog>
 	);

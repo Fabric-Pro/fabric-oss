@@ -3,6 +3,7 @@ import {
 	type DocumentRefreshCadence,
 	getAutoRefreshSettings,
 } from "@repo/database";
+import { contentIdentity } from "@repo/utils/content-identity";
 import { z } from "zod";
 import {
 	Permissions,
@@ -54,7 +55,7 @@ export const getDocumentAutoRefreshProcedure = tenantProtectedProcedure
 			context.session,
 		);
 
-		await loadDocumentForAutoRefresh({
+		const document = await loadDocumentForAutoRefresh({
 			documentId: input.id,
 			projectId: input.projectId,
 			userId: context.user.id,
@@ -74,6 +75,12 @@ export const getDocumentAutoRefreshProcedure = tenantProtectedProcedure
 					summary: settings.pendingSummary,
 					proposedAt: settings.pendingProposedAt,
 					baselineVersion: settings.pendingBaselineVersion,
+					stale:
+						settings.pendingBaselineVersion == null ||
+						settings.pendingBaselineVersion !== document.version ||
+						!settings.pendingBaselineContentHash ||
+						settings.pendingBaselineContentHash !==
+							contentIdentity(document.content ?? ""),
 				}
 			: null;
 

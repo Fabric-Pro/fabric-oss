@@ -1,3 +1,4 @@
+import { projectBriefStarters } from "@repo/utils/stella-guide";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // The activity dynamically imports `ai` (generateText) + `@repo/ai`
@@ -31,6 +32,102 @@ describe("analyzeIntentClarityActivity", () => {
 		// assertions below read the prompt as it was before the rule.
 		resolveIntakeRule.mockReset().mockResolvedValue(null);
 	});
+
+	it.each(Object.values(projectBriefStarters))(
+		"skips clarification for an attached project brief",
+		async (message) => {
+			expect(
+				await analyzeIntentClarityActivity({
+					message,
+					userId: "example",
+					projectId: "example-project",
+				}),
+			).toMatchObject({ needsClarification: false });
+			expect(generateText).not.toHaveBeenCalled();
+		},
+	);
+	it.each([
+		"What is an ontology and what's the purpose of it?",
+		"How does photosynthesis work?",
+		"What does API mean?",
+		"What is a service catalog and how does it help with approvals and access?",
+		"Explain event sourcing.",
+	])(
+		"skips the extra model round for a standalone definition %s",
+		async (message) => {
+			expect(
+				await analyzeIntentClarityActivity({
+					message,
+					plainChat: true,
+					userId: "example-user",
+				}),
+			).toMatchObject({ needsClarification: false });
+			expect(generateText).not.toHaveBeenCalled();
+			expect(resolveIntakeRule).not.toHaveBeenCalled();
+		},
+	);
+	it.each([
+		["Compare January (12) and February (8) as a chart", undefined],
+		["Show this comparison as a chart", "User: January 12 and February 8"],
+		["Draw a sequence diagram of client authentication", undefined],
+	])(
+		"answers an inline visual request without another model round: %s",
+		async (message, conversationSummary) => {
+			expect(
+				await analyzeIntentClarityActivity({
+					message,
+					conversationSummary,
+					plainChat: true,
+					userId: "example",
+				}),
+			).toMatchObject({ needsClarification: false });
+			expect(generateText).not.toHaveBeenCalled();
+		},
+	);
+	it("answers explanatory follow-ups using the existing conversation", async () => {
+		const response = await analyzeIntentClarityActivity({
+			message:
+				"How can we use this to build better services? How can a catalog help here?",
+			conversationSummary: "User: Explain service ownership",
+			plainChat: true,
+			userId: "example-user",
+		});
+		expect(response.needsClarification).toBe(false);
+		expect(generateText).not.toHaveBeenCalled();
+	});
+	it.each([
+		{ message: "What is an ontology?", plainChat: false },
+		{ message: "Show this as a chart" },
+		{ message: "Draw a diagram and send it to the team" },
+		{ message: "Plot the latest company figures as a chart" },
+		{ message: "What is this?" },
+		{ message: "How can we use this to model access?" },
+		{ message: "What is a service? Send it to the team?" },
+		{
+			message: "How does our company manage access?",
+			conversationSummary: "Discussion of access",
+		},
+		{ message: "What is our release plan?" },
+		{ message: "What is an API and delete it?" },
+		{ message: "What is a branch?", projectContext: "Example" },
+		{ message: "Explain branches", conversationSummary: "A follow-up" },
+		{ message: "Explain branches", organizationContext: "Company sources" },
+		{ message: "Explain branches", projectId: "example-project" },
+	])(
+		"keeps clarification for ambiguous, contextual and mixed requests %s",
+		async (input) => {
+			generateText.mockResolvedValue({
+				text: '{"needsClarification":true,"question":"Which one?"}',
+			});
+			expect(
+				await analyzeIntentClarityActivity({
+					plainChat: true,
+					...input,
+					userId: "example-user",
+				}),
+			).toMatchObject({ needsClarification: true });
+		},
+	);
 
 	it("returns needsClarification:false for an empty message without calling the model", async () => {
 		const res = await analyzeIntentClarityActivity({

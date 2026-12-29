@@ -532,7 +532,7 @@ import {
 	MAX_POLL_DURATION_MS,
 	pollClockMs,
 	shouldStopPolling,
-} from "../ProjectContextsList";
+} from "../../lib/project-context-polling";
 
 describe("ProjectContextsList — polling cap (sub-bug 3)", () => {
 	it("exposes a 5-minute cap", () => {

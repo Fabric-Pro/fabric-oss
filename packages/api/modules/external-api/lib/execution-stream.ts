@@ -141,6 +141,11 @@ export function createExecutionEventStream(
 			if (redisUrl) {
 				try {
 					const Redis = (await import("ioredis")).default;
+					// The client can leave during the import, before there is a
+					// subscriber for teardown() to release.
+					if (closed) {
+						return;
+					}
 					redisSubscriber = new Redis(redisUrl, {
 						maxRetriesPerRequest: 1,
 						// Without this, ioredis disables TCP keepalive and an idle
@@ -253,14 +258,22 @@ export function createExecutionEventStream(
 			// =====================================================================
 			// Temporal Query Poller (phase transitions, status events)
 			// =====================================================================
-			const temporalClient = await getTemporalClient();
+			let temporalClient: Awaited<ReturnType<typeof getTemporalClient>>;
+			try {
+				temporalClient = await getTemporalClient();
+			} catch (err) {
+				// A start() rejection errors the stream without calling
+				// cancel(), so release the subscriber here.
+				closed = true;
+				teardown();
+				throw err;
+			}
 
-			const scheduleNextPoll = () => {
+			// The client can leave during any await in a poll, so the closed
+			// check sits with the timer it protects.
+			const schedulePoll = (poll: () => Promise<void>) => {
 				if (!closed) {
-					pollTimer = setTimeout(
-						pollTemporalEvents,
-						TEMPORAL_POLL_INTERVAL_MS,
-					);
+					pollTimer = setTimeout(poll, TEMPORAL_POLL_INTERVAL_MS);
 				}
 			};
 
@@ -360,7 +373,7 @@ export function createExecutionEventStream(
 					) {
 						// Workflow finished but we may not have received all events yet.
 						// Do one more poll to query final events, then cleanup.
-						pollTimer = setTimeout(async () => {
+						schedulePoll(async () => {
 							if (closed) {
 								return;
 							}
@@ -436,7 +449,7 @@ export function createExecutionEventStream(
 								}
 							}
 							cleanup();
-						}, TEMPORAL_POLL_INTERVAL_MS);
+						});
 						return;
 					}
 				} catch (err) {
@@ -447,7 +460,7 @@ export function createExecutionEventStream(
 				}
 
 				// Schedule next poll after this one completes
-				scheduleNextPoll();
+				schedulePoll(pollTemporalEvents);
 			};
 
 			// Initial poll immediately

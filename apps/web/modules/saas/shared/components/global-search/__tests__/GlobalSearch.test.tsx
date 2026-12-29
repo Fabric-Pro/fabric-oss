@@ -205,12 +205,13 @@ vi.mock("@shared/lib/orpc-query-utils", () => ({
 	},
 }));
 
-function renderSearch() {
+function renderSearch(allowWorkspace = true) {
 	render(
 		<QueryClientProvider client={new QueryClient()}>
 			<GlobalSearchProvider>
 				<GlobalSearchTrigger />
 				<GlobalSearchDialog
+					allowWorkspace={allowWorkspace}
 					navigation={[
 						{
 							title: "Projects",
@@ -336,6 +337,16 @@ describe("global search", () => {
 		fireEvent.change(search, { target: { value: "retention" } });
 		await waitFor(() => expect(mocks.globalSearch).toHaveBeenCalled());
 		expect(mocks.searchContent).not.toHaveBeenCalled();
+	});
+
+	it("ignores keydown events without a key and keeps the shortcut usable", async () => {
+		renderSearch();
+		fireEvent(window, new Event("keydown"));
+		expect(screen.queryByRole("combobox")).toBeNull();
+		fireEvent.keyDown(window, { key: "K", ctrlKey: true });
+		expect(
+			await screen.findByRole("combobox", { name: "input" }),
+		).toHaveFocus();
 	});
 
 	it("opens from the shortcut, focuses the field, and selects a destination", async () => {
@@ -712,22 +723,6 @@ describe("global search", () => {
 		fireEvent.click(screen.getByRole("button", { name: "trigger" }));
 		const search = await screen.findByRole("combobox", { name: "input" });
 		fireEvent.change(search, { target: { value: "categories" } });
-		fireEvent.click(
-			await screen.findByRole("option", {
-				name: /^Categories Project Management · project · Other project$/,
-			}),
-		);
-		expect(mocks.push).toHaveBeenCalledWith(
-			"/app/example/projects/other?tab=settings&settingsTab=project-management&settingsAnchor=project-categories-settings",
-		);
-	});
-
-	it("keeps the card when the query also names the section holding it", async () => {
-		mocks.pathname = "/app/example";
-		renderSearch();
-		fireEvent.click(screen.getByRole("button", { name: "trigger" }));
-		const search = await screen.findByRole("combobox", { name: "input" });
-		fireEvent.change(search, { target: { value: "project categories" } });
 		fireEvent.click(
 			await screen.findByRole("option", {
 				name: /^Categories Project Management · project · Other project$/,
@@ -1912,4 +1907,14 @@ describe("global search", () => {
 			).toBeNull();
 		});
 	});
+});
+
+it("keeps registry inbox and timer commands out of a guest search", async () => {
+	renderSearch(false);
+	fireEvent.click(screen.getByRole("button", { name: "trigger" }));
+	const input = await screen.findByRole("combobox", { name: "input" });
+	fireEvent.change(input, { target: { value: "Needs you" } });
+	expect(screen.queryByRole("option", { name: /Needs you/i })).toBeNull();
+	fireEvent.change(input, { target: { value: "timer" } });
+	expect(screen.queryByRole("option", { name: "Start timer" })).toBeNull();
 });

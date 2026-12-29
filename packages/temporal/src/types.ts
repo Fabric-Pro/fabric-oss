@@ -435,6 +435,8 @@ export interface DirectChatWorkflowInput {
 	 * before it existed, which is the same as unset.
 	 */
 	companyContextAdvisor?: boolean;
+	/** Server opt-in before inaccessible attachments are discarded. */
+	allowContextDiscovery?: boolean;
 	/**
 	 * When true, the activity skips all tool-calling (built-in + MCP). Used by
 	 * the workflow's degraded retry after a tools-related failure (#1644).

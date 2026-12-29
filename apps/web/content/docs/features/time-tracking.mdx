@@ -178,7 +178,7 @@ Project owners and admins can read team time for projects they manage. Organizat
 
 ![Time reports for March 2026, filtered to Time and materials: a total of 142h 30m with 131h billable, and a table of projects with people, billable, non-billable and total columns, one project expanded to its entries](/images/docs/time-tracking/organization-report.png)
 
-**Organization Settings ▸ Time reports** opens on the current month, filtered to Time and materials projects. Each project row expands to its entries, and the footer shows the organization's total. Rest the pointer on an entry, or select it, to see its quick view with the person who logged it and the full note. The report uses each project's current type, so switching a project's type moves all of its past time into or out of this view.
+**Organization Settings ▸ Time reports** opens on the current month, filtered to Time and materials projects. Each project row expands to its people with their totals, each person expands to their entries, and the footer shows the organization's total. Rest the pointer on an entry, or select it, to see its quick view with the person who logged it and the full note. The report uses each project's current type, so switching a project's type moves all of its past time into or out of this view.
 
 To open a project report, go to **Project settings ▸ Time tracking ▸ View time report**. Your project role and any time-sharing approvals determine which entries appear.
 
@@ -199,7 +199,7 @@ start_at, stop_at, timezone
 - The file is UTF-8 with a byte-order mark, so Excel opens names with accents correctly.
 - A cell that a spreadsheet could run as a formula is written as plain text.
 
-Expand a project to see its entries, up to 50 per page. Open an entry to see its details in the same order as the corresponding CSV fields. The report groups entries by project and shows summary totals; the CSV is a flat list of entries. Paging changes only the rows on screen: the report total and CSV use the whole filtered result, subject to your export permissions.
+Expand a project to see each person's total, then expand a person to see their entries, up to 50 per page. Open an entry to see its details in the same order as the corresponding CSV fields. The report groups entries by project and person and shows summary totals; the CSV is a flat list of entries. Paging changes only the rows on screen: the report total and CSV use the whole filtered result, subject to your export permissions.
 
 Every export is recorded in the audit log as `time.report_exported`, with its scope, dates and row count, but not the entries themselves.
 

@@ -28,7 +28,7 @@
  */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render } from "@testing-library/react";
+import { act, render } from "@testing-library/react";
 import type { Editor } from "@tiptap/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -221,11 +221,12 @@ const streamMessages: Array<{
 	}>;
 }> = [];
 
+const streamSend = vi.fn();
 vi.mock("@saas/agents/hooks/useDirectStream", () => ({
 	useDirectStream: () => ({
 		messages: streamMessages,
 		isLoading: false,
-		sendMessage: vi.fn(),
+		sendMessage: streamSend,
 		reset: vi.fn(),
 		stop: vi.fn(),
 		contextInfo: {
@@ -305,7 +306,6 @@ vi.mock("@saas/agents/components/FabricChat/shared", () => ({
 	getLatestSuccessfulFrameFromGroups: () => null,
 	InteractiveContentPanel: () => null,
 	ToolCallList: () => null,
-	useTypewriterPlaceholder: () => "",
 }));
 
 vi.mock("@saas/agents/components/FabricChat/shared/SkillAutocomplete", () => ({
@@ -467,6 +467,7 @@ beforeEach(() => {
 	launcherScope.projectId = "proj_feature_1";
 	insertDiagramButtonMock.mockReset();
 	mcpAppFrameMock.mockReset();
+	streamSend.mockReset();
 	streamMessages.length = 0;
 });
 
@@ -652,4 +653,21 @@ describe("FabricDirectChat — F3 Excalidraw button wiring", () => {
 		expect(queryByTestId("chat-message-insert-diagram-button")).toBeNull();
 		expect(insertDiagramButtonMock).not.toHaveBeenCalled();
 	});
+});
+
+it("hands an approved app message to the regular direct chat send path", async () => {
+	streamMessages.push(
+		buildExcalidrawMessage({ resourceUri: "ui://techfabric/draft" }),
+	);
+	renderFabricDirectChat();
+	expect(streamSend).not.toHaveBeenCalled();
+	await act(async () => {
+		expect(
+			await mcpAppFrameMock.mock.lastCall?.[0].onSendMessage(
+				"Draft a brief",
+			),
+		).toBe(true);
+	});
+	expect(streamSend).toHaveBeenCalledTimes(1);
+	expect(streamSend.mock.calls[0][0]).toBe("Draft a brief");
 });

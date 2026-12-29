@@ -34,8 +34,31 @@ async function resolveText(input: {
 	fallbackBody: string;
 	variables: Record<string, unknown>;
 	scope: BoundPromptScope;
-}): Promise<string> {
-	const resolved = await resolveBoundPromptText({ ...input, escape: false });
+	omitStockHint?: boolean;
+}): Promise<string | null> {
+	const { omitStockHint, ...promptInput } = input;
+	const resolved = await resolveBoundPromptText({
+		...promptInput,
+		escape: false,
+	});
+	// Older installations have an insert-only SYSTEM prompt. Upgrade the
+	// exact shipped text for this turn without rewriting custom bindings.
+	const previous = "- Genie is the conversation for the organization.";
+	const current = "- Stella is the workspace assistant.";
+	const content = resolved.prompt?.version.content;
+	const oldStock =
+		input.agentKey === FABRIC_SELF_KNOWLEDGE_PROMPT_AGENT_KEY &&
+		content === input.fallbackBody.replace(current, previous);
+	// A custom binding may carry instructions even on a general question.
+	if (
+		omitStockHint &&
+		(!resolved.prompt || content === input.fallbackBody || oldStock)
+	) {
+		return null;
+	}
+	if (oldStock) {
+		return resolved.text.replace(previous, current).trim();
+	}
 	return resolved.text.trim();
 }
 
@@ -45,9 +68,12 @@ async function resolveText(input: {
  * without it the hint never names the tool.
  */
 export async function resolveFabricSelfKnowledgeHint(
-	input: BoundPromptScope & { docsToolAvailable: boolean },
+	input: BoundPromptScope & {
+		docsToolAvailable: boolean;
+		omitStockHint?: boolean;
+	},
 ): Promise<string | null> {
-	const { docsToolAvailable, ...scope } = input;
+	const { docsToolAvailable, omitStockHint, ...scope } = input;
 	if (!(await selfKnowledgeEnabled(scope.organizationId))) {
 		return null;
 	}
@@ -55,6 +81,7 @@ export async function resolveFabricSelfKnowledgeHint(
 		agentKey: FABRIC_SELF_KNOWLEDGE_PROMPT_AGENT_KEY,
 		fallbackBody: FABRIC_SELF_KNOWLEDGE_FALLBACK_BODY,
 		variables: { docs_tool_available: docsToolAvailable },
+		omitStockHint,
 		scope,
 	});
 }

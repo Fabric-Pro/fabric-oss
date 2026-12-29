@@ -32,6 +32,10 @@ export const Response = memo(
 		streaming = false,
 		normalizeMarkdown = true,
 	}: ResponseProps) => {
+		const renderers = useMemo(
+			() => ({ ...chatMarkdownComponents, ...components }),
+			[components],
+		);
 		const rehypePlugins = useMemo(getChatMarkdownRehypePlugins, []);
 		// Normalize text to convert Unicode formatting to markdown
 		const normalizedText = useMemo(() => {
@@ -41,13 +45,13 @@ export const Response = memo(
 			if (!normalizeMarkdown || typeof children !== "string") {
 				return children;
 			}
-			return normalizeTextToMarkdown(children);
-		}, [children, normalizeMarkdown]);
+			return normalizeTextToMarkdown(children, streaming);
+		}, [children, normalizeMarkdown, streaming]);
 
 		return (
 			<Streamdown
 				className={getChatMarkdownClassName(className)}
-				components={{ ...chatMarkdownComponents, ...components }}
+				components={renderers}
 				rehypePlugins={rehypePlugins}
 				remarkPlugins={remarkPlugins}
 				parseIncompleteMarkdown={streaming}
@@ -61,6 +65,7 @@ export const Response = memo(
 		prevProps.className === nextProps.className &&
 		prevProps.streaming === nextProps.streaming &&
 		prevProps.normalizeMarkdown === nextProps.normalizeMarkdown &&
+		prevProps.components === nextProps.components &&
 		prevProps.remarkPlugins === nextProps.remarkPlugins,
 );
 

@@ -121,6 +121,7 @@ describe("DocumentEditor — mentioned-document org context", () => {
 
 		expect(docQueryOptions).toHaveBeenCalledWith({
 			input: {
+				includeVersions: false,
 				id: "doc-1",
 				projectId: "proj-1",
 				organizationId: "org-acme",
@@ -135,6 +136,7 @@ describe("DocumentEditor — mentioned-document org context", () => {
 
 		expect(docQueryOptions).toHaveBeenCalledWith({
 			input: {
+				includeVersions: false,
 				id: "doc-1",
 				projectId: "proj-1",
 				organizationId: null,

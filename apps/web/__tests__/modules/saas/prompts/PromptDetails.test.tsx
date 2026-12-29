@@ -88,6 +88,11 @@ vi.mock("sonner", () => ({
 	toast: { success: vi.fn(), error: vi.fn() },
 }));
 
+const openLauncher = vi.hoisted(() => vi.fn());
+vi.mock("@saas/agents/components/FabricAgentLauncher", () => ({
+	useOptionalFabricAgentLauncher: () => ({ openLauncher }),
+}));
+
 const { push } = vi.hoisted(() => ({ push: vi.fn() }));
 
 vi.mock("next/navigation", () => ({
@@ -633,5 +638,27 @@ describe("PromptDetails — a prompt the Proposal artifact no longer runs for Pr
 		await open([LEGACY]);
 
 		expect(note()).not.toBeInTheDocument();
+	});
+});
+
+it("passes the filled variable values to a Fabric draft only on request", async () => {
+	const user = userEvent.setup();
+	getById.mockResolvedValue({
+		...basePrompt,
+		versions: [
+			{
+				...basePrompt.versions[0],
+				// biome-ignore lint/suspicious/noTemplateCurlyInString: literal Fabric prompt variable
+				content: "Help me learn ${topic}.",
+			},
+		],
+	});
+	listForPrompt.mockResolvedValue({ actions: [] });
+	wrap(<PromptDetails promptId="p-1" />);
+	await user.type(await screen.findByLabelText("topic"), "event queues");
+	expect(openLauncher).not.toHaveBeenCalled();
+	await user.click(screen.getByRole("button", { name: "open" }));
+	expect(openLauncher).toHaveBeenCalledExactlyOnceWith({
+		prompt: "Help me learn event queues.",
 	});
 });

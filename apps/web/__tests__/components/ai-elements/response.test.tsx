@@ -85,3 +85,25 @@ describe("Response links", () => {
 		expect(container.textContent).not.toContain("[blocked]");
 	});
 });
+
+it("renders a structured reply with a navigable table and a list", () => {
+	render(
+		<Response>
+			{[
+				"## Review",
+				"",
+				"| Team | Open |",
+				"| --- | --- |",
+				"| Support | 3 |",
+				"",
+				"- Confirm the next release",
+			].join("\n")}
+		</Response>,
+	);
+	expect(screen.getByRole("heading", { name: "Review" })).toBeVisible();
+	expect(screen.getByRole("columnheader", { name: "Open" })).toBeVisible();
+	expect(screen.getByRole("cell", { name: "Support" })).toBeVisible();
+	expect(screen.getByRole("listitem")).toHaveTextContent(
+		"Confirm the next release",
+	);
+});

@@ -1,0 +1,14 @@
+diff --git a/dist/authorize-BnSO_Slc.mjs b/dist/authorize-BnSO_Slc.mjs
+index ad180217ca750e4dcba1992ebc9a588b1d80a196..373ce901dd959b6173c8df0fdb1d3ac47976b11c 100644
+--- a/dist/authorize-BnSO_Slc.mjs
++++ b/dist/authorize-BnSO_Slc.mjs
+@@ -4344,7 +4344,9 @@ async function resolveClientRegistrationResources(ctx, opts, requestedResources)
+ 	}
+ 	return resources;
+ }
++const PRE_RFC8252_NATIVE_REDIRECT_URIS = new Set(["cursor://anysphere.cursor-mcp/oauth/callback"]); // keep in sync with packages/auth/lib/oauth-registration-policy.ts
+ function validateClientRedirectUri(redirectUri, applicationType) {
++	if (PRE_RFC8252_NATIVE_REDIRECT_URIS.has(redirectUri)) return;
+ 	let url;
+ 	try {
+ 		url = new URL(redirectUri);

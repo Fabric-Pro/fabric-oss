@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
 	selectLiveStoppedAssistantMessages,
 	selectLiveUserMessages,
+	selectUnpersistedHistory,
 	stoppedAnswerText,
 	turnQuestionMessageId,
 } from "../orchestrator/live-user-messages";
@@ -205,4 +206,20 @@ it("leaves completed clarification exchanges to their execution", () => {
 			},
 		]),
 	).toEqual([]);
+});
+
+it("removes the saved exchange from follow-up history but keeps a repeated live answer", () => {
+	const messages = [
+		{ id: "u1", role: "user", content: "Back" },
+		{ id: "a1", role: "assistant", content: "First" },
+		{ id: "u2", role: "user", content: "Back" },
+		{ id: "a2", role: "assistant", content: "Second" },
+	];
+	const earlier = { ...completed("one", "Back", "u1"), response: "First" };
+	expect(selectUnpersistedHistory(messages, [earlier])).toEqual(
+		messages.slice(2),
+	);
+	expect(
+		selectUnpersistedHistory(messages, [{ ...earlier, inProgress: true }]),
+	).toEqual(messages);
 });

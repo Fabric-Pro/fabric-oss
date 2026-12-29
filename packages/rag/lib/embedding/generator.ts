@@ -450,6 +450,22 @@ export async function generateEmbeddings(
 				abortSignal,
 				...(maxParallelCalls ? { maxParallelCalls } : {}),
 			});
+			// Never let a missing piece shift every subsequent vector onto
+			// another passage when the batches are folded back together.
+			const width = (pieceEmbeddings[0] ?? result.embeddings[0])?.length;
+			if (
+				!width ||
+				result.embeddings.length !== batch.length ||
+				batch.some((_, i) => {
+					const vector = result.embeddings[i];
+					return (
+						vector?.length !== width ||
+						!vector.every(Number.isFinite)
+					);
+				})
+			) {
+				throw new Error("Incomplete embedding batch from provider");
+			}
 			pieceEmbeddings.push(...result.embeddings);
 			totalTokens += result.usage.tokens;
 			onBatch?.(index + 1, batches.length);

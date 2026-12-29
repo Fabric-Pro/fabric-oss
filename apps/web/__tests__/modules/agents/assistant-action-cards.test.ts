@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
 import { shouldShowAssistantActionCards } from "@saas/agents/components/FabricChat/shared/assistant-action-cards";
+import { describe, expect, it } from "vitest";
 
 const base = {
 	role: "assistant" as const,
@@ -36,5 +36,17 @@ describe("shouldShowAssistantActionCards", () => {
 			shouldShowAssistantActionCards({ ...base, role: "user" }, "proj_1"),
 		).toBe(false);
 		expect(shouldShowAssistantActionCards(base, undefined)).toBe(false);
+	});
+	it.each([
+		{ content: "   " },
+		{ cancelledAt: "2026-01-01" },
+		{ truncated: {} },
+		{ toolsFailed: {} },
+		{ limit: {} },
+		{ pendingConfirmation: {} },
+	])("does not offer a handoff for incomplete answers %j", (state) => {
+		expect(
+			shouldShowAssistantActionCards({ ...base, ...state }, "proj_1"),
+		).toBe(false);
 	});
 });

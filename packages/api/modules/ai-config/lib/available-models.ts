@@ -33,6 +33,7 @@ export async function listAvailableModels(input: {
 	// is unverified here, and a plan lookup must never be pointed at an
 	// organization the caller does not work in.
 	const planTaskType = input.planTaskType ?? input.taskType;
+	const fallback: { usingPersonalFallback?: boolean } = {};
 	const chatgptPlan =
 		input.sessionOrganizationId &&
 		input.sessionOrganizationId === organizationId &&
@@ -41,6 +42,11 @@ export async function listAvailableModels(input: {
 					userId: input.userId,
 					organizationId: input.sessionOrganizationId,
 					taskType: planTaskType ?? "CHAT",
+					...(input.taskType === "TOOL_CALLING" && {
+						onPersonalFallback: () => {
+							fallback.usingPersonalFallback = true;
+						},
+					}),
 				})
 			: null;
 
@@ -89,6 +95,7 @@ export async function listAvailableModels(input: {
 			providerIds: [],
 			models: [],
 			chatgptPlan,
+			...fallback,
 			modelsByProvider: {},
 			modelsByGatewayAndProvider: {},
 		};
@@ -397,6 +404,7 @@ export async function listAvailableModels(input: {
 		defaultProvider: defaultProviderType,
 		providerIds: effectiveProviders,
 		chatgptPlan,
+		...fallback,
 		models: models.map((model) => ({
 			id: model.id,
 			canonicalName: model.canonicalName,

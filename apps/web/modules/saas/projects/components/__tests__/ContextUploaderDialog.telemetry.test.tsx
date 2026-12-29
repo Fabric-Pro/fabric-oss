@@ -383,6 +383,7 @@ describe("ContextUploaderDialog — project_context_added_during_wizard", () => 
 			/>,
 		);
 
+		await user.click(getTabTrigger("connectors"));
 		await user.click(getTabTrigger("teams"));
 
 		// Find and click the "Select Teams Chats" CTA inside the Teams

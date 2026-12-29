@@ -16,20 +16,16 @@
  *
  * That decision is only sound if user verification actually happened.
  * `@better-auth/passkey` (exact-pinned — see `packages/auth/package.json`)
- * does NOT guarantee that on its own:
+ * enforces it only when asked: under its default `"preferred"`, an
+ * authenticator may assert on possession alone (no PIN, no biometric) — one
+ * factor — and the server accepts it. Before 1.7.16 it did not enforce it
+ * even when asked, so this module also checks for itself.
  *
- *  - `/passkey/generate-authenticate-options` hardcodes the client hint
- *    `userVerification: "preferred"`, under which an authenticator may
- *    assert on possession alone (no PIN, no biometric) — one factor;
- *  - `/passkey/verify-authentication` and `/passkey/verify-registration`
- *    both call simplewebauthn with `requireUserVerification: false`, so
- *    the server would accept such a possession-only assertion.
+ * User verification is enforced at every layer the plugin exposes:
  *
- * This module therefore enforces user verification at every layer the
- *  plugin exposes:
- *
- *  1. registration options: `authenticatorSelection.userVerification:
- *     "required"` (the one knob the plugin does expose);
+ *  1. `authenticatorSelection.userVerification: "required"`, which since
+ *     1.7.16 covers the registration and sign-in options and makes both
+ *     verify endpoints pass `requireUserVerification: true`;
  *  2. sign-in, server-side (the actual security boundary):
  *     `authentication.afterVerification` throws when the authenticator
  *     data's UV flag is false. The plugin's own try/catch converts the
@@ -39,9 +35,9 @@
  *     so a credential that could never sign in under (2) is rejected at
  *     add-time instead of stranding the user at login;
  *  4. authentication options: `patchPasskeyAuthOptionsUserVerification`
- *     (wired in `auth.ts`'s `hooks.after`) rewrites the hardcoded
- *     "preferred" hint to "required" in the
- *     `/passkey/generate-authenticate-options` response, so browsers
+ *     (wired in `auth.ts`'s `hooks.after`) sets the hint to "required" in
+ *     the `/passkey/generate-authenticate-options` response whatever the
+ *     plugin sent (1.7.16 already sends "required" under (1)), so browsers
  *     prompt for PIN/biometric up front (a PIN-less security key gets a
  *     PIN-enrollment prompt) instead of producing an assertion that (2)
  *     rejects with a generic failure.
@@ -51,7 +47,7 @@
  * installs this configured plugin. What no test here can prove is that
  * the plugin still INVOKES `afterVerification` — and does so before
  * session creation, inside a failure-converting try/catch. That control
- * flow was verified by hand against the exact-pinned 1.6.2 dist; any
+ * flow was verified by hand against the exact-pinned 1.7.16 dist; any
  * upgrade of `@better-auth/passkey` must re-verify the callback's
  * ordering and error handling in `verifyPasskeyAuthentication` /
  * `verifyPasskeyRegistration` before bumping the pin.
@@ -104,8 +100,8 @@ export function assertPasskeyRegistrationUserVerified(verification: {
 
 /**
  * Rewrites the `userVerification` hint in a
- * `/passkey/generate-authenticate-options` response body from the
- * plugin's hardcoded "preferred" to "required". Purely a UX layer — the
+ * `/passkey/generate-authenticate-options` response body to "required",
+ * whatever the plugin sent. Purely a UX layer — the
  * server-side check above is the actual boundary — but without it a
  * possession-only authenticator produces an assertion the server then
  * rejects with a generic failure, instead of the browser prompting for

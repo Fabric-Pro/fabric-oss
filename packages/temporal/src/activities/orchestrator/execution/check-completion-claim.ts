@@ -57,6 +57,8 @@ export interface CheckCompletionClaimInput {
 	frameId?: string;
 	/** What the user asked in this turn. */
 	userRequest: string;
+	/** Only set by the workflow for a standalone definition in plain chat. */
+	plainExplanation?: boolean;
 	/** The reply the turn produced without calling any tool. */
 	reply: string;
 	/** The chat turn this check belongs to (see turn-dispatch.ts). */
@@ -89,6 +91,34 @@ const MAX_REPLY_CHARS = 4_000;
 
 const NO_USAGE = { inputTokens: 0, outputTokens: 0 };
 
+// Recognize only short, present-tense definitions. Leave action language,
+// status reports, links, mixed formatting and longer answers to the judge.
+function isDefinitionReply(reply: string): boolean {
+	if (reply.length > 1200) {
+		return false;
+	}
+	const text = reply.trim().replaceAll("**", "");
+	if (
+		!/^[a-z][a-z ,.'()-]*\.$/i.test(text) ||
+		/\b(?:i|me|we|our|my|you|your|was|were|been|has|have|had|now|already|currently|just|done|sent|set|ran|run|built|found|wrote|made|put|took|got|read|saw|ready|complete|active|live|available|running|in place|in effect|up to date|[a-z]+ed)\b/i.test(
+			text,
+		)
+	) {
+		return false;
+	}
+	const [first, ...rest] = text.slice(0, -1).split(/\. +/);
+	return (
+		/^(?:[a-z-]+ ){1,8}(?:is|are|means|refers to|describes|defines) /i.test(
+			first,
+		) &&
+		rest.every((sentence) =>
+			/^(?:it|they|this) (?:is|are|helps?|allows?|enables?|provides?|defines?|describes?|means?) /i.test(
+				sentence,
+			),
+		)
+	);
+}
+
 export async function checkCompletionClaimActivity(
 	input: CheckCompletionClaimInput,
 ): Promise<CheckCompletionClaimResult> {
@@ -106,6 +136,13 @@ export async function checkCompletionClaimActivity(
 			escape: false,
 		})
 	).text.trim();
+	if (
+		input.plainExplanation &&
+		question === COMPLETION_CLAIM_JUDGE_FALLBACK_BODY.trim() &&
+		isDefinitionReply(input.reply)
+	) {
+		return { unbackedClaim: false, judgedBy: "none", usage: NO_USAGE };
+	}
 	const userRequest = input.userRequest.slice(0, MAX_REQUEST_CHARS);
 	const reply = input.reply.slice(0, MAX_REPLY_CHARS);
 

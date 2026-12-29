@@ -1265,13 +1265,16 @@ describe("a personal key opted in for when the plan is spent (Fizzy #3085)", () 
 	});
 
 	it("names no spent plan model while the personal key serves, so its models are offered", async () => {
+		const onPersonalFallback = vi.fn();
 		await expect(
 			interactivePlanModel({
+				onPersonalFallback,
 				userId: "user_1",
 				organizationId: "org_a",
 				taskType: "TOOL_CALLING",
 			}),
 		).resolves.toBeNull();
+		expect(onPersonalFallback).toHaveBeenCalledOnce();
 	});
 });
 

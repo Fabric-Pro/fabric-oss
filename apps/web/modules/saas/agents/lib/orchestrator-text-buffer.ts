@@ -4,6 +4,7 @@ import type { OrchestratorStreamEvent } from "./orchestrator-stream-protocol";
 export class OrchestratorTextBuffer {
 	private pending: string[] = [];
 	private messageId = "";
+	private lastPaintedId = "";
 	private timer: ReturnType<typeof setTimeout> | undefined;
 
 	constructor(
@@ -34,7 +35,12 @@ export class OrchestratorTextBuffer {
 		}
 		this.messageId = id;
 		this.pending.push(event.content);
-		this.timer ??= setTimeout(() => this.flush(), 100);
+		// Coalesce siblings from the same network read, but let the first
+		// batch paint on the next task instead of waiting a full interval.
+		this.timer ??= setTimeout(
+			() => this.flush(),
+			id === this.lastPaintedId ? 24 : 0,
+		);
 	}
 
 	get pendingText(): string {
@@ -44,13 +50,19 @@ export class OrchestratorTextBuffer {
 	flush(): void {
 		const content = this.pending.join("");
 		const id = this.messageId;
-		this.drop();
+		this.clearPending();
 		if (content) {
+			this.lastPaintedId = id;
 			this.apply({ type: "text_delta", content }, id);
 		}
 	}
 
 	drop(): void {
+		this.lastPaintedId = "";
+		this.clearPending();
+	}
+
+	private clearPending(): void {
 		clearTimeout(this.timer);
 		this.timer = undefined;
 		this.pending = [];

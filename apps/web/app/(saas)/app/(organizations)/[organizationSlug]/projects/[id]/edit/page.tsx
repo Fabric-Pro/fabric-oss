@@ -1,11 +1,7 @@
 /**
  * Edit a live project's basics (Fizzy #2247).
  *
- * The counterpart to the simplified creation form: the same four fields, asked
- * of a project that already exists. It writes name, brief, phase and expected
- * development start date and nothing else — the project's status is never
- * touched, and everything the old wizard collected beyond these lives in the
- * project's own tabs and settings.
+ * Only the name and description are edited here. Other fields stay intact.
  *
  * Two gates, both server-side and both resolved before anything renders:
  * `SIMPLIFIED_PROJECT_CREATION`, because this screen only exists as part of

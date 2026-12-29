@@ -20,8 +20,10 @@ import { LinkedMeetingSelector } from "@saas/meetings/components";
 import { orpcClient } from "@shared/lib/orpc-client";
 import { orpc } from "@shared/lib/orpc-query-utils";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Button } from "@ui/components/button";
 import { AlertTriangleIcon, ClockIcon } from "lucide-react";
-import { useCallback, useState } from "react";
+import { useTranslations } from "next-intl";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
 	AddMeetingMenu,
 	type MeetingSourcesProject,
@@ -53,10 +55,17 @@ export function ContextMeetingActions({
 	projectId,
 	organizationId,
 	project,
+	parlumeEnabled,
+	basePath,
 }: {
 	projectId: string;
 	organizationId: string | null;
-	project: MeetingSourcesProject;
+	parlumeEnabled: boolean;
+	basePath: string;
+	project: MeetingSourcesProject & {
+		canManageMembers?: boolean;
+		readOnlyMode?: boolean;
+	};
 }) {
 	const queryClient = useQueryClient();
 	const [pickerOpen, setPickerOpen] = useState(false);
@@ -77,7 +86,9 @@ export function ContextMeetingActions({
 					],
 				}),
 				queryClient.invalidateQueries({
-					queryKey: orpc.projects.contexts.list.key(),
+					queryKey: orpc.projects.contexts.list.key({
+						input: { projectId, organizationId },
+					}),
 				}),
 			]).then(() => undefined),
 		[queryClient, projectId, organizationId],
@@ -93,6 +104,15 @@ export function ContextMeetingActions({
 	return (
 		<>
 			<AddMeetingMenu
+				parlumeHref={
+					parlumeEnabled &&
+					organizationId &&
+					basePath &&
+					project.canManageMembers === true &&
+					!project.readOnlyMode
+						? `${basePath}/projects/${encodeURIComponent(projectId)}/parlume`
+						: undefined
+				}
 				onAddFromCalendar={() => setPickerOpen(true)}
 				onUpload={sourceDialogs.openUpload}
 				onConfigureSeries={sourceDialogs.openSeries}
@@ -122,11 +142,12 @@ export function ContextMeetingPlaceholders({
 	project?: MeetingSourcesProject;
 }) {
 	const queryClient = useQueryClient();
+	const t = useTranslations("projectMeetingStatus");
 	// The Knowledge settings and the calendar picker read this same query, so a
 	// link made anywhere shows up here on the next read. A transcript arrives
 	// from a background sync that nothing here hears about, so while a meeting
 	// is waiting the list is read again on a slow interval.
-	const { data } = useQuery({
+	const { data, isError, refetch, isFetching } = useQuery({
 		queryKey: [LINKED_MEETINGS_QUERY_KEY, projectId, organizationId],
 		queryFn: () =>
 			orpcClient.projects.meetingTranscriptSync.listLinkedMeetings({
@@ -134,6 +155,7 @@ export function ContextMeetingPlaceholders({
 				organizationId,
 			}),
 		refetchInterval: (query) =>
+			query.state.status === "success" &&
 			meetingsAwaitingFirstTranscript(
 				(query.state.data ?? []) as LinkedMeetingRow[],
 			).length > 0
@@ -145,9 +167,44 @@ export function ContextMeetingPlaceholders({
 	// folder progress tells it when to look again.
 	const refreshContexts = useCallback(() => {
 		void queryClient.invalidateQueries({
-			queryKey: orpc.projects.contexts.list.key(),
+			queryKey: orpc.projects.contexts.list.key({
+				input: { projectId, organizationId },
+			}),
 		});
-	}, [queryClient]);
+	}, [queryClient, projectId, organizationId]);
+	// The calendar sync runs independently of the contexts query. Refresh it
+	// on a confirmed first transcript, never on unlink or a failed check.
+	const previous = useRef<{
+		projectId: string;
+		organizationId: string | null;
+		waiting: Set<string>;
+	} | null>(null);
+	useEffect(() => {
+		if (!data || isError) {
+			return;
+		}
+		const last = previous.current;
+		const rows = data as LinkedMeetingRow[];
+		previous.current = {
+			projectId,
+			organizationId,
+			waiting: new Set(
+				meetingsAwaitingFirstTranscript(rows).map((row) => row.id),
+			),
+		};
+		if (
+			last?.projectId === projectId &&
+			last.organizationId === organizationId &&
+			rows.some(
+				(row) =>
+					!row.deactivatedAt &&
+					(row._count?.transcripts ?? 0) > 0 &&
+					last.waiting.has(row.id),
+			)
+		) {
+			refreshContexts();
+		}
+	}, [data, isError, projectId, organizationId, refreshContexts]);
 	const sourceDialogs = useMeetingSourceDialogs({
 		projectId,
 		organizationId,
@@ -155,7 +212,7 @@ export function ContextMeetingPlaceholders({
 		onSourcesChanged: refreshContexts,
 	});
 	const waiting = meetingsAwaitingFirstTranscript(
-		(data ?? []) as LinkedMeetingRow[],
+		(isError ? [] : (data ?? [])) as LinkedMeetingRow[],
 	);
 
 	return (
@@ -170,6 +227,23 @@ export function ContextMeetingPlaceholders({
 				onReview={project ? sourceDialogs.openSeries : undefined}
 			/>
 			{sourceDialogs.dialogs}
+			{isError && (
+				<div
+					aria-live="polite"
+					className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground"
+				>
+					{t("checkFailed")}
+					<Button
+						size="sm"
+						type="button"
+						variant="outline"
+						disabled={isFetching}
+						onClick={() => void refetch()}
+					>
+						{t("checkAgain")}
+					</Button>
+				</div>
+			)}
 			{waiting.length > 0 && (
 				<section
 					aria-label="Meetings waiting for a transcript"
@@ -198,10 +272,21 @@ export function ContextMeetingPlaceholders({
 									</p>
 									<p className="text-muted-foreground text-xs">
 										{meeting.lastErrorMessage
-											? `Not syncing: ${meeting.lastErrorMessage} A project admin can repair it under Configure meeting series.`
+											? `Not syncing: ${meeting.lastErrorMessage}${project ? "" : " Ask a project admin to review the series."}`
 											: "Linked. Waiting for its first transcript, which is added here once Teams publishes it."}
 									</p>
 								</div>
+								{project && meeting.lastErrorMessage && (
+									<Button
+										size="sm"
+										variant="outline"
+										type="button"
+										className="ml-auto shrink-0"
+										onClick={sourceDialogs.openSeries}
+									>
+										{t("reviewSync")}
+									</Button>
+								)}
 							</li>
 						))}
 					</ul>

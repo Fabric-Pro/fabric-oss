@@ -42,8 +42,8 @@ const LOOPBACK_HOSTNAMES: readonly string[] = [
  * Native callbacks that predate RFC 8252's reverse-domain naming. Matched
  * exactly: these are public PKCE clients, open registration already permits
  * arbitrary https redirects, so an exact match adds no new capability. The
- * same list is patched into `@better-auth/oauth-provider` (patches/), whose
- * own registration check would otherwise refuse them, and is written into the
+ * same list is patched into `@better-auth/oauth-provider` (patches/), so its
+ * own registration check cannot refuse them, and is written into the
  * database's client trigger; `oauth-redirect-allowlist-parity.test.ts` fails
  * when any copy differs.
  */
@@ -177,7 +177,9 @@ export function assertAllowedRedirectUri(raw: string): void {
 	}
 
 	// Native private-use callbacks follow RFC 8252's reverse-domain scheme and
-	// have no naming authority. This matches the provider's registration check.
+	// have no naming authority. The provider is looser since 1.7.8: it also
+	// takes any custom scheme with a host and a path, so this check is what
+	// refuses those.
 	const schemeSpecificPart = url.href.slice(url.protocol.length);
 	if (
 		!PRIVATE_USE_SCHEME.test(url.protocol.slice(0, -1)) ||

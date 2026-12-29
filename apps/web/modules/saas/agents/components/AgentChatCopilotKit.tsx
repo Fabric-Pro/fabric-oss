@@ -112,7 +112,7 @@ export function AgentChatCopilotKit({
 	// For orchestrator mode, use a default config
 	const orchestratorConfig = useOrchestrator
 		? {
-				displayName: "Advisor",
+				displayName: "Stella",
 				description:
 					"Your intelligent assistant that automatically routes tasks to specialized agents",
 				status: "ACTIVE",

@@ -2,6 +2,7 @@
 
 import { FABRIC_AGENT_ID } from "@repo/utils/page-limits";
 import { useOrganizationContext } from "@saas/organizations/hooks/use-organization-context";
+import { CollectionViewSwitch } from "@saas/shared/components/CollectionViewSwitch";
 import { SparklesIcon } from "@saas/shared/components/icons/SparklesIcon";
 import { Spinner } from "@shared/components/Spinner";
 import { orpc } from "@shared/lib/orpc-query-utils";
@@ -9,22 +10,18 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, AlertDescription, AlertTitle } from "@ui/components/alert";
 import { Button } from "@ui/components/button";
 import { SearchInput } from "@ui/components/search-input";
-import { cn } from "@ui/lib";
+
 import {
 	AlertCircle,
 	BadgeCheck,
 	BrainIcon,
-	ChevronDown,
 	CodeIcon,
 	FileTextIcon,
 	Flame,
-	GridIcon,
 	ListChecksIcon,
-	ListIcon,
 	Network,
 	Plus,
 	Search,
-	SlidersHorizontal,
 	Star,
 } from "lucide-react";
 import Link from "next/link";
@@ -311,15 +308,12 @@ export function UnifiedAgentView() {
 				className="border-b-0 pb-1"
 				actions={
 					<div className="flex items-center gap-2">
-						<Link
-							href={`${basePath}/register`}
-							className="hidden sm:block"
-						>
-							<Button variant="outline" size="sm">
-								<Network className="mr-1.5 h-3.5 w-3.5" />
+						<Button asChild variant="outline" size="sm">
+							<Link href={`${basePath}/register`}>
+								<Network className="size-3.5" />
 								Register External
-							</Button>
-						</Link>
+							</Link>
+						</Button>
 
 						<Button
 							asChild
@@ -336,13 +330,13 @@ export function UnifiedAgentView() {
 			/>
 
 			{/* Agent search */}
-			<div className="relative w-full">
+			<div className="relative w-full max-w-sm">
 				<Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
 				<SearchInput
 					placeholder="Search agents..."
 					value={searchQuery}
 					onChange={(e) => updateDirectory({ q: e.target.value })}
-					className="h-10 w-full rounded-full border-border bg-background pl-10 pr-4 text-[13px] shadow-2xs"
+					className="w-full pl-10 pr-4"
 				/>
 			</div>
 
@@ -351,28 +345,16 @@ export function UnifiedAgentView() {
 				data-onboarding-target="agents-scope-filter"
 				className="flex flex-wrap items-center gap-2"
 			>
-				<span
-					aria-hidden="true"
-					className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-border bg-background text-muted-foreground"
-				>
-					<SlidersHorizontal className="h-3.5 w-3.5" />
-				</span>
-
 				{chips.map(({ value, label, count }) => (
 					<button
 						key={value}
 						type="button"
 						onClick={() => updateDirectory({ scope: value })}
 						aria-pressed={scopeFilter === value}
-						className={cn(
-							"inline-flex h-8 items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
-							scopeFilter === value
-								? "border-primary/40 bg-primary/[0.08] text-primary-active dark:bg-primary/[0.15]"
-								: "border-border bg-background text-foreground hover:bg-muted/60",
-						)}
+						className="portal-filter"
 					>
 						<span>{label}</span>
-						<span className="font-mono text-[11px] text-muted-foreground">
+						<span className="tabular-nums text-xs text-muted-foreground">
 							{count}
 						</span>
 					</button>
@@ -382,14 +364,9 @@ export function UnifiedAgentView() {
 					type="button"
 					onClick={() => setFavoritedOnly((v) => !v)}
 					aria-pressed={favoritedOnly}
-					className={cn(
-						"inline-flex h-8 items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
-						favoritedOnly
-							? "border-primary/40 bg-primary/[0.08] text-primary-active dark:bg-primary/[0.15]"
-							: "border-border bg-background text-foreground hover:bg-muted/60",
-					)}
+					className="portal-filter"
 				>
-					<Star className="h-3.5 w-3.5 text-amber-500" />
+					<Star className="h-3.5 w-3.5 text-muted-foreground" />
 					<span>Favorited</span>
 				</button>
 
@@ -397,14 +374,9 @@ export function UnifiedAgentView() {
 					type="button"
 					onClick={() => setCertifiedOnly((v) => !v)}
 					aria-pressed={certifiedOnly}
-					className={cn(
-						"inline-flex h-8 items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
-						certifiedOnly
-							? "border-primary/40 bg-primary/[0.08] text-primary-active dark:bg-primary/[0.15]"
-							: "border-border bg-background text-foreground hover:bg-muted/60",
-					)}
+					className="portal-filter"
 				>
-					<BadgeCheck className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+					<BadgeCheck className="h-3.5 w-3.5 text-muted-foreground" />
 					<span>Certified</span>
 				</button>
 
@@ -412,25 +384,18 @@ export function UnifiedAgentView() {
 					type="button"
 					onClick={() => setPopularOnly((v) => !v)}
 					aria-pressed={popularOnly}
-					className={cn(
-						"inline-flex h-8 items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
-						popularOnly
-							? "border-primary/40 bg-primary/[0.08] text-primary-active dark:bg-primary/[0.15]"
-							: "border-border bg-background text-foreground hover:bg-muted/60",
-					)}
+					className="portal-filter"
 				>
-					<Flame className="h-3.5 w-3.5 text-rose-500" />
+					<Flame className="h-3.5 w-3.5 text-muted-foreground" />
 					<span>Popular</span>
 				</button>
 			</div>
 
-			{/* Fabric Loom, the orchestrator, always first and full width.
-			    Product kept this card's name when the assistant became
-			    Genie; the page it opens is Genie. */}
+			{/* Keep the workspace assistant above the registered agents. */}
 			<div data-onboarding-target="agents-featured">
 				<FeaturedAgentCard
-					name="Fabric Loom"
-					description="Advisor is the AI coworker for engineering & product teams. Start a conversation across your agents, codebases, documents, and workflows."
+					name="Stella"
+					description="Ask about your project, draft a document, or plan a feature with your workspace context."
 					href={`${basePath}/fabric-ai`}
 					icon={<SparklesIcon className="h-6 w-6" />}
 					badge="Orchestrator"
@@ -462,55 +427,20 @@ export function UnifiedAgentView() {
 						"Supports Fast, Balanced & Thorough reasoning modes",
 					]}
 					isPrimary
-					ctaLabel="Open Advisor"
+					ctaLabel="Open Stella"
 				/>
 			</div>
 
-			{/* Section header bar: All Agents + Sort & View Switcher */}
+			{/* Section header bar: All Agents + View Switcher */}
 			<div className="flex items-center justify-between pt-2">
 				<h2 className="text-[14px] font-semibold text-foreground">
 					All Agents
 				</h2>
 
-				<div className="flex items-center gap-2">
-					<button
-						type="button"
-						onClick={() => setPopularOnly((v) => !v)}
-						className="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-					>
-						<span>{popularOnly ? "Popular" : "Relevance"}</span>
-						<ChevronDown className="h-3.5 w-3.5" />
-					</button>
-
-					<div className="flex gap-0.5 rounded-[6px] border border-border bg-background p-0.5">
-						<Button
-							variant={
-								viewMode === "list" ? "secondary" : "ghost"
-							}
-							size="sm"
-							onClick={() => updateDirectory({ view: "list" })}
-							aria-label="List view"
-							aria-pressed={viewMode === "list"}
-							className="h-7 gap-1.5 px-2 text-xs"
-						>
-							<ListIcon className="h-3.5 w-3.5" />
-							<span>List</span>
-						</Button>
-						<Button
-							variant={
-								viewMode === "grid" ? "secondary" : "ghost"
-							}
-							size="sm"
-							onClick={() => updateDirectory({ view: "grid" })}
-							aria-label="Grid view"
-							aria-pressed={viewMode === "grid"}
-							className="h-7 gap-1.5 px-2 text-xs"
-						>
-							<GridIcon className="h-3.5 w-3.5" />
-							<span>Grid</span>
-						</Button>
-					</div>
-				</div>
+				<CollectionViewSwitch
+					value={viewMode}
+					onChange={(view) => updateDirectory({ view })}
+				/>
 			</div>
 
 			{/* No Results */}
@@ -537,7 +467,7 @@ export function UnifiedAgentView() {
 			{/* Agent Grid / List */}
 			{filteredItems.length > 0 &&
 				(viewMode === "grid" ? (
-					<div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+					<div className="portal-collection">
 						{filteredItems.map((item: any) =>
 							item._type === "instance" ? (
 								<InstanceAgentCard

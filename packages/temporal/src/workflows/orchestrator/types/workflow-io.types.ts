@@ -121,6 +121,12 @@ export interface TurnLedgerSnapshot {
 export const ORCHESTRATOR_TURN_CONTRACT_VERSION = 1;
 
 export interface OrchestratorWorkflowInput {
+	/** Authorized source excerpts for the first brief request only. Never user intent or memory. */
+	projectBriefEvidence?: string;
+	/** Display titles in the same order as the verified excerpts. */
+	projectBriefSources?: string[];
+	/** Server-derived status for each source, aligned by its citation number. */
+	projectBriefNotes?: string[];
 	/** Set by starters that submit acknowledged approval Updates. */
 	approvalProtocol?: 2;
 	/** Unique execution ID */
@@ -196,6 +202,8 @@ export interface OrchestratorWorkflowInput {
 	enabledAgentIds?: string[] | null;
 	/** Enabled Fabric AI tool IDs (null = all) */
 	enabledFabricToolIds?: string[] | null;
+	/** Set at admission for an owned private chat with no selected sources. */
+	allowContextDiscovery?: boolean;
 	/** Enabled workflow integration IDs (null = all) */
 	enabledIntegrationIds?: string[] | null;
 	/** Prioritized tool IDs - these get boosted confidence in semantic search */

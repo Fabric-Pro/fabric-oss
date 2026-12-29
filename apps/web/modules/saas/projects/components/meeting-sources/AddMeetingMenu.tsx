@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * "Add meeting", the same four ways in wherever meetings are added (Fizzy
+ * "Add meeting", shared ways to bring in transcripts (Fizzy
  * #3507): the calendar picker, a transcript file, the project's meeting series
  * settings, and a OneDrive transcript folder.
  *
@@ -35,6 +35,7 @@ import {
 	DropdownMenuTrigger,
 } from "@ui/components/dropdown-menu";
 import {
+	BotIcon,
 	CalendarPlusIcon,
 	ChevronDownIcon,
 	FolderInputIcon,
@@ -42,6 +43,7 @@ import {
 	SettingsIcon,
 	UploadIcon,
 } from "lucide-react";
+import Link from "next/link";
 import { type ComponentProps, useState } from "react";
 import { ConnectTranscriptFolderDialog } from "./ConnectTranscriptFolderDialog";
 
@@ -58,7 +60,7 @@ interface DialogProps {
 	onOpenChange: (open: boolean) => void;
 }
 
-function UploadTranscriptDialog({
+export function UploadTranscriptDialog({
 	projectId,
 	organizationId,
 	open,
@@ -198,12 +200,14 @@ export function AddMeetingMenu({
 	onUpload,
 	onConfigureSeries,
 	onConnectFolder,
+	parlumeHref,
 	variant = "outline",
 }: {
 	onAddFromCalendar: () => void;
 	onUpload: () => void;
 	onConfigureSeries: () => void;
 	onConnectFolder: () => void;
+	parlumeHref?: string;
 	/** `link` matches the text actions in the Meeting Digest header. */
 	variant?: "outline" | "link";
 }) {
@@ -243,6 +247,17 @@ export function AddMeetingMenu({
 					/>
 					Add from calendar
 				</DropdownMenuItem>
+				{parlumeHref && (
+					<DropdownMenuItem asChild>
+						<Link href={parlumeHref} prefetch={false}>
+							<BotIcon
+								aria-hidden="true"
+								className="mr-2 size-4"
+							/>
+							Open Parlume meeting assistant
+						</Link>
+					</DropdownMenuItem>
+				)}
 				<DropdownMenuItem onSelect={onUpload}>
 					<UploadIcon aria-hidden="true" className="mr-2 size-4" />
 					Upload transcript

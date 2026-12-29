@@ -264,3 +264,116 @@ it("records the skill bindings added by the activity registry beside physical re
 		skillToolNames: ["list_skills", "load_skill", "read_skill_file"],
 	});
 });
+
+it.each([
+	"project_rag_query",
+	"fabric_get_project_source",
+	"call_tool",
+	"unrelated",
+])(
+	"grounds only current retrieval results when tools close (%s)",
+	async (name) => {
+		mocks.model = {};
+		mocks.streamText.mockImplementation(() => ({
+			stream: (async function* () {
+				yield { type: "text-delta", text: "Thursday." };
+			})(),
+			usage: Promise.resolve({ inputTokens: 8, outputTokens: 3 }),
+			finishReason: Promise.resolve("stop"),
+		}));
+		const timestamp = "2026-01-01";
+		await runAgentIteration({
+			conversationHistory: [
+				{ role: "user", content: "When do orders ship?", timestamp },
+				{ role: "assistant", content: "Tuesday.", timestamp },
+				{ role: "user", content: "And returns?", timestamp },
+				{
+					role: "assistant",
+					content: "",
+					timestamp,
+					toolCalls: [
+						{
+							id: "call",
+							name,
+							args: { query: "order returns" },
+						},
+					],
+				},
+				{
+					role: "tool",
+					toolCallId: "call",
+					content: "Example source",
+					timestamp,
+				},
+			],
+			availableTools: {},
+			...(name === "call_tool"
+				? {
+						callToolMode: true as const,
+						effectiveToolCalls: {
+							call: {
+								id: "call",
+								name: "workspace_rag_query",
+								args: {},
+								binding: { kind: "loop" as const },
+							},
+						},
+					}
+				: {}),
+			systemPrompt: "Stable\nVariable",
+			systemPromptParts: { reusable: "Stable", variable: "Variable" },
+			userId: "example-user",
+			executionId: "example-execution",
+			iteration: 2,
+			enableSkillTools: false,
+		});
+		const instructions = mocks.streamText.mock.calls[0][0].instructions;
+		expect(instructions[0].content).toBe("Stable");
+		expect(
+			instructions[1].content.includes("last relevant user question"),
+		).toBe(name !== "unrelated");
+		expect(instructions[1].content).not.toContain("Example source");
+	},
+);
+
+it.each(["wrapper", "attachment"])(
+	"grounds %s without follow-up instructions on the first turn",
+	async (source) => {
+		mocks.model = {};
+		mocks.streamText.mockImplementation(() => ({
+			stream: (async function* () {
+				yield { type: "text-delta", text: "Example" };
+			})(),
+			usage: Promise.resolve({ inputTokens: 8, outputTokens: 3 }),
+			finishReason: Promise.resolve("stop"),
+		}));
+		await runAgentIteration({
+			conversationHistory: [
+				{
+					role: "user",
+					content: "Compare delivery in a chart and sequence diagram",
+					timestamp: "2026-01-01",
+				},
+			],
+			...(source === "wrapper"
+				? {
+						callToolMode: true as const,
+						admittedWrapperTargets: ["unified_search"],
+					}
+				: { attachedDocumentIds: ["file"] }),
+			availableTools: {},
+			systemPrompt: "Stable",
+			userId: "example",
+			executionId: "example",
+			iteration: 1,
+			enableSkillTools: false,
+		});
+		const instructions = JSON.stringify(
+			mocks.streamText.mock.calls[0][0].instructions,
+		);
+		expect(instructions).toContain("cite each claim");
+		expect(instructions).toContain("stella-chart");
+		expect(instructions).toContain("mermaid");
+		expect(instructions).not.toContain("last relevant user question");
+	},
+);

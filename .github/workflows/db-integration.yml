@@ -2479,8 +2479,8 @@ jobs:
         run: |
           node <<'EOF'
           const fs = require("node:fs");
-          // Taken from an observed run: 13 mocked cases and 2 real-database cases.
-          const EXPECTED = 15;
+          // Taken from an observed run: 29 mocked cases and 2 real-database cases.
+          const EXPECTED = 31;
           const report = JSON.parse(fs.readFileSync("packages/temporal/project-import-apply-lock-results.json", "utf8"));
           const files = report.testResults?.length ?? 0;
           const passed = report.numPassedTests ?? 0;

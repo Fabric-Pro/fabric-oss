@@ -38,17 +38,17 @@ const state = vi.hoisted(() => ({
 	closeMcpClientSafe: undefined as unknown as ReturnType<
 		typeof import("vitest").vi.fn
 	>,
-	getMcpClient: undefined as unknown as ReturnType<
+	getMcpClientResult: undefined as unknown as ReturnType<
 		typeof import("vitest").vi.fn
 	>,
 }));
 
 vi.mock("@repo/agent-core/backend", () => {
 	state.closeMcpClientSafe = vi.fn();
-	state.getMcpClient = vi.fn();
+	state.getMcpClientResult = vi.fn();
 	return {
 		closeMcpClientSafe: state.closeMcpClientSafe,
-		getMcpClient: state.getMcpClient,
+		getMcpClientResult: state.getMcpClientResult,
 	};
 });
 vi.mock("@repo/ai", () => ({
@@ -212,7 +212,9 @@ async function runTurn(overrides: Partial<DirectChatWorkflowInput> = {}) {
 		"",
 		"",
 	);
-	if (!overrides.approvedToolCall) expect(state.captured).toBeDefined();
+	if (!overrides.approvedToolCall) {
+		expect(state.captured).toBeDefined();
+	}
 	return result;
 }
 
@@ -355,7 +357,10 @@ describe("the interactive chat takes its workflow tools from Fabric MCP", () => 
 
 	it("closes the MCP and Fabric clients when model resolution throws", async () => {
 		const mcpClient = { tools: async () => ({}) };
-		state.getMcpClient.mockResolvedValue({ client: mcpClient });
+		state.getMcpClientResult.mockResolvedValue({
+			ok: true,
+			client: mcpClient,
+		});
 		state.modelResolutionError = new Error("No provider is configured");
 
 		await expect(
@@ -384,7 +389,7 @@ describe("the interactive chat takes its workflow tools from Fabric MCP", () => 
 			),
 		).rejects.toThrow("No provider is configured");
 
-		expect(state.getMcpClient).toHaveBeenCalledTimes(1);
+		expect(state.getMcpClientResult).toHaveBeenCalledTimes(1);
 		expect(state.closeMcpClientSafe).toHaveBeenCalledTimes(1);
 		expect(state.closeMcpClientSafe).toHaveBeenCalledWith(mcpClient);
 		expect(state.fabric?.close).toHaveBeenCalledTimes(1);
@@ -468,7 +473,9 @@ describe("a call the person approved", () => {
 			const result = await runTurn({ approvedToolCall });
 			expect(result).toMatchObject({
 				success: false,
-				error: expect.stringContaining("Advisor Simple (Orchestrator)"),
+				error: expect.stringContaining(
+					"choose Stella under Chat options",
+				),
 			});
 		}
 		expect(state.fabric?.runApproved).not.toHaveBeenCalled();

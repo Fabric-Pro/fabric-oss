@@ -400,3 +400,15 @@ describe("resolveTourPosition — the viewer keeps their place", () => {
 		}
 	});
 });
+
+it("teaches plan setup only where subscription connections are enabled", () => {
+	const aiStep = (chatgptPlan: boolean) =>
+		resolveTourSteps({
+			hasProject: false,
+			isTabVisible: allVisible,
+			gates: { chatgptPlan },
+		}).find((s) => s.id === "aiKey");
+	expect(aiStep(true)?.copyId).toBe("aiSubscription");
+	expect(aiStep(false)).toBeDefined();
+	expect(aiStep(false)?.copyId).toBeUndefined();
+});

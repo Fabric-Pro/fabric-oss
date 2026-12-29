@@ -49,6 +49,7 @@ export const getRecentTeamsMessagesProcedure = tenantProtectedProcedure
 	.input(
 		z.object({
 			projectId: z.string(),
+			includeMessages: z.boolean().optional(),
 			limit: z.number().min(1).max(50).default(10),
 			organizationId: z.string().nullable().optional(),
 		}),
@@ -107,6 +108,15 @@ export const getRecentTeamsMessagesProcedure = tenantProtectedProcedure
 			return {
 				messages: [] as TeamsMessage[],
 				hasTeamsIntegration: false,
+				error: null,
+			};
+		}
+
+		// The editor only needs to know whether to enable the search tool.
+		if (input.includeMessages === false) {
+			return {
+				messages: [] as TeamsMessage[],
+				hasTeamsIntegration: true,
 				error: null,
 			};
 		}

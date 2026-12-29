@@ -111,8 +111,10 @@ describe("LoginForm after a password was set (Fizzy #2221)", () => {
 		);
 	});
 
-	it("says nothing on an ordinary visit", () => {
-		searchParams.query = "";
+	// The confirmation page reports the verification itself, so a `verified`
+	// carried in a link must not add a second, possibly contrary, message.
+	it.each(["", "verified=1"])("says nothing for the query '%s'", (query) => {
+		searchParams.query = query;
 
 		render(<LoginForm />);
 

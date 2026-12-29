@@ -5,9 +5,9 @@ import {
 	ChatgptPlanOnlyNotice,
 	ChatgptPlanProviderNote,
 } from "@saas/settings/components/chatgpt-plan/ChatgptPlanProviderStatus";
+import { ProviderRow } from "@saas/settings/components/ProviderRow";
 import { useReturnToRedirect } from "@saas/settings/hooks/use-return-to-redirect";
 import { aiProviderSiteUrl } from "@saas/settings/lib/provider-sites";
-import { SettingsItem } from "@saas/shared/components/SettingsItem";
 import { SiteFavicon } from "@saas/shared/components/SiteFavicon";
 import { orpcClient } from "@shared/lib/orpc-client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -23,7 +23,6 @@ import {
 } from "@ui/components/alert-dialog";
 import { Badge } from "@ui/components/badge";
 import { Button } from "@ui/components/button";
-import { Card } from "@ui/components/card";
 import { Checkbox } from "@ui/components/checkbox";
 import {
 	Dialog,
@@ -39,7 +38,6 @@ import { RadioGroup, RadioGroupItem } from "@ui/components/radio-group";
 import {
 	Tooltip,
 	TooltipContent,
-	TooltipProvider,
 	TooltipTrigger,
 } from "@ui/components/tooltip";
 import {
@@ -48,26 +46,19 @@ import {
 	DatabaseIcon,
 	EyeIcon,
 	EyeOffIcon,
-	HelpCircleIcon,
 	LoaderIcon,
 	PlayIcon,
-	ServerIcon,
-	SettingsIcon,
 	StarIcon,
 	Trash2Icon,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
 	type AuthMode,
 	canProviderSupportEmbeddings,
 	embeddingsOnlyTakenBy,
 	GATEWAY_SUB_PROVIDERS,
-	getCloudProviders,
 	getConfiguredProviderLabel,
-	getCustomRemoteProvider,
-	getDirectProviders,
-	getGatewayProviders,
 	hasCompleteCredentials,
 	isEmbeddingCapableProvider,
 	isProviderEmbeddingsOnly,
@@ -81,6 +72,7 @@ import {
 	EmbeddingsOnlyToggle,
 } from "./EmbeddingsOnlyControls";
 import { PlanSpentFallbackToggle } from "./PlanSpentFallbackToggle";
+import { ProviderCatalog } from "./ProviderCatalog";
 
 export function AiProvidersSettingsForm({
 	chatgptPlan = null,
@@ -93,7 +85,7 @@ export function AiProvidersSettingsForm({
 	chatgptPlan?: { organizationName: string } | null;
 	/**
 	 * Whether the organization on screen already serves the member's chat and
-	 * generation (Fizzy #3087): true hides "No AI Provider Configured" for a
+	 * generation (Fizzy #3087): true hides the provider setup prompt for a
 	 * member with no keys of their own, null means not known yet and shows
 	 * nothing rather than a warning that may be wrong.
 	 */
@@ -773,1277 +765,332 @@ export function AiProvidersSettingsForm({
 		}
 	};
 
-	// Use memoized provider lists from centralized config
-	const customRemoteProvider = useMemo(() => getCustomRemoteProvider(), []);
-	const gatewayProviders = useMemo(() => getGatewayProviders(), []);
-	const directProviders = useMemo(() => getDirectProviders(), []);
-	const cloudProviders = useMemo(() => getCloudProviders(), []);
-
 	return (
 		<>
-			<SettingsItem
-				title="AI Providers"
-				description="Gateways give one key for many models. Direct providers connect straight to the source."
-			>
-				<div className="space-y-6">
-					{/* Status Overview */}
-					{isLoadingStatus ? (
-						<div className="flex items-center justify-center py-4">
-							<LoaderIcon className="size-5 animate-spin text-muted-foreground" />
-						</div>
-					) : configStatus?.isConfigured ? (
-						<div className="rounded-md border border-success/20 bg-success/5 p-4">
-							<div className="flex items-start gap-3">
-								<CheckCircleIcon className="size-5 shrink-0 text-success" />
-								<div className="space-y-1">
-									<p className="font-medium text-foreground">
-										AI Providers Configured
-									</p>
-									{chatgptPlan ? (
-										<ChatgptPlanProviderNote
-											organizationName={
-												chatgptPlan.organizationName
-											}
-										/>
-									) : null}
-									<p className="text-success text-sm">
-										{configStatus.message}
-									</p>
-									{configStatus.configuredProviders.length >
-										0 && (
-										<div className="mt-2 space-y-2">
-											<div className="flex flex-wrap gap-2">
-												{configStatus.configuredProviders.map(
-													(p) => (
-														<div
-															key={p.provider}
-															className="flex items-center gap-1"
-														>
-															<Badge
-																variant={
-																	p.isDefault
-																		? "default"
-																		: "secondary"
-																}
-																className="text-xs"
-															>
-																{getConfiguredProviderLabel(
-																	p.provider,
-																	p.displayName,
-																)}
-																{p.isDefault &&
-																	" (Default)"}
-															</Badge>
-															{!p.isDefault &&
-																p.purpose !==
-																	"EMBEDDINGS_ONLY" &&
-																configStatus
-																	.configuredProviders
-																	.length >
-																	1 && (
-																	<Button
-																		variant="ghost"
-																		size="sm"
-																		className="h-5 px-1 text-xs text-muted-foreground hover:text-foreground"
-																		onClick={() => {
-																			setDefaultMutation.mutate(
-																				p.provider,
-																			);
-																			toast.success(
-																				"Default provider updated",
-																			);
-																		}}
-																	>
-																		Set
-																		Default
-																	</Button>
-																)}
-														</div>
-													),
-												)}
-											</div>
-											{/* Embedding Provider Status */}
-											<div className="flex items-center gap-2 text-sm flex-wrap">
-												<DatabaseIcon className="size-4 text-success" />
-												<span className="text-success">
-													Document Search:
-												</span>
-												{configStatus.embeddingProvider ? (
-													<div className="flex items-center gap-1.5">
-														<Badge
-															variant="outline"
-															className="text-xs border-success/30 bg-success/10 text-success"
-														>
-															{getConfiguredProviderLabel(
-																configStatus.embeddingProvider,
-																configStatus.configuredProviders.find(
-																	(p) =>
-																		p.provider ===
-																		configStatus.embeddingProvider,
-																)?.displayName,
-															)}
-														</Badge>
-														{configStatus.embeddingModel && (
-															<>
-																<span className="text-muted-foreground">
-																	→
-																</span>
-																{configStatus
-																	.embeddingModel
-																	.subProvider && (
-																	<Badge
-																		variant="secondary"
-																		className="text-xs"
-																	>
-																		{
-																			configStatus
-																				.embeddingModel
-																				.subProvider
-																		}
-																	</Badge>
-																)}
-																<span className="text-success text-xs">
-																	{
-																		configStatus
-																			.embeddingModel
-																			.displayName
-																	}
-																</span>
-															</>
-														)}
-													</div>
-												) : (
-													<span className="text-highlight text-xs">
-														Not configured - set a
-														provider below
-													</span>
-												)}
-											</div>
-										</div>
-									)}
-								</div>
-							</div>
-						</div>
-					) : organizationServesWork !==
-						false ? null : chatgptPlan ? (
-						<ChatgptPlanOnlyNotice
-							organizationName={chatgptPlan.organizationName}
-						/>
-					) : (
-						<div className="rounded-md border border-highlight/20 bg-highlight/5 p-4">
-							<div className="flex items-start gap-3">
-								<AlertCircleIcon className="size-5 shrink-0 text-highlight" />
-								<div className="space-y-1">
-									<p className="font-medium text-foreground">
-										No AI Provider Configured
-									</p>
-									<p className="text-highlight text-sm">
-										Configure at least one AI provider below
-										to enable AI-powered features.
-									</p>
-								</div>
-							</div>
-						</div>
-					)}
+			<div className="space-y-6">
+				{/* Status Overview */}
+				{isLoadingStatus ? (
+					<div className="flex items-center justify-center py-4">
+						<LoaderIcon className="size-5 animate-spin text-muted-foreground" />
+					</div>
+				) : configStatus?.isConfigured ? (
+					<div className="space-y-1 text-sm">
+						{chatgptPlan && (
+							<ChatgptPlanProviderNote
+								organizationName={chatgptPlan.organizationName}
+							/>
+						)}
+						<p className="flex items-center gap-2">
+							<CheckCircleIcon
+								aria-hidden
+								className="size-4 shrink-0 text-success"
+							/>
+							{configStatus.message || "AI Providers Configured"}
+						</p>
+						<p className="text-muted-foreground">
+							<span>Document Search:</span>{" "}
+							{configStatus.embeddingProvider
+								? [
+										getConfiguredProviderLabel(
+											configStatus.embeddingProvider,
+											configStatus.configuredProviders.find(
+												(p) =>
+													p.provider ===
+													configStatus.embeddingProvider,
+											)?.displayName,
+										),
+										configStatus.embeddingModel
+											?.subProvider,
+										configStatus.embeddingModel
+											?.displayName,
+									]
+										.filter(Boolean)
+										.join(" · ")
+								: "No provider selected"}
+						</p>
+					</div>
+				) : organizationServesWork !== false ? null : chatgptPlan ? (
+					<ChatgptPlanOnlyNotice
+						organizationName={chatgptPlan.organizationName}
+					/>
+				) : (
+					<p className="flex items-center gap-2 text-[13px] text-muted-foreground">
+						<AlertCircleIcon className="size-4 shrink-0 text-highlight" />
+						Choose a provider to enable AI drafting and agents.
+					</p>
+				)}
 
-					{/* Embedding Provider Info Banner */}
-					{configStatus?.isConfigured &&
-						!configStatus?.embeddingProvider && (
-							<div className="rounded-md border border-border bg-muted/40 p-4">
-								<div className="flex gap-3">
-									<DatabaseIcon className="size-5 shrink-0 text-muted-foreground" />
-									<div className="space-y-1 text-sm">
-										<p className="font-medium text-foreground">
-											Set an Embedding Provider for
-											Document Search
-										</p>
-										<p className="text-muted-foreground">
-											When you upload documents, they are
-											converted into searchable vectors
-											using an{" "}
-											<strong>embedding model</strong>. To
-											ensure your documents remain
-											searchable even if you change your
-											default AI provider, set a dedicated
-											embedding provider below.
-										</p>
-										<p className="text-muted-foreground mt-1">
-											<strong>Recommended:</strong> OpenAI
-											or Vercel Gateway (with OpenAI
-											enabled) for best results.
+				{configStatus?.isConfigured &&
+					!configStatus?.embeddingProvider && (
+						<p className="text-sm text-muted-foreground">
+							Choose <strong>Use for Documents</strong> on a
+							connected provider to enable document search.
+						</p>
+					)}
+				<ProviderCatalog
+					saved={configStatus?.configuredProviders}
+					onSwitch={handleSetDefault}
+					canSwitch={() => true}
+					switchPending={setDefaultMutation.isPending}
+					renderProvider={(provider) => {
+						const isConfigured = isProviderConfigured(provider.id);
+						const isDefault = isProviderDefault(provider.id);
+						const isEmbedding = isProviderEmbedding(provider.id);
+						const isEmbeddingsOnly = isProviderEmbeddingsOnly(
+							provider.id,
+							configStatus,
+						);
+						const Icon = provider.icon;
+
+						return (
+							<ProviderRow key={provider.id} name={provider.name}>
+								<div className="flex min-w-0 flex-[1_1_18rem] items-start gap-3">
+									<SiteFavicon
+										url={aiProviderSiteUrl(
+											provider.id,
+											provider.docsUrl,
+										)}
+										name={provider.name}
+										size={28}
+										fallback={<Icon className="size-4" />}
+									/>
+									<div className="min-w-0 flex-1">
+										<div className="flex min-w-0 flex-wrap items-center gap-1.5">
+											<h4
+												className="truncate font-medium text-sm"
+												title={provider.name}
+											>
+												{provider.name}
+											</h4>
+											{isDefault && (
+												<Badge
+													variant="success"
+													className="shrink-0 text-xs"
+												>
+													<StarIcon className="mr-1 size-3" />
+													Default
+												</Badge>
+											)}
+											{isConfigured && (
+												<Badge
+													variant="outline"
+													className="shrink-0 border-success/40 text-xs text-success"
+												>
+													<CheckCircleIcon className="mr-1 size-3" />
+													Active
+												</Badge>
+											)}
+											{isEmbedding && (
+												<EmbeddingsBadge
+													onlyForDocuments={false}
+													embeddingsOnly={
+														isEmbeddingsOnly
+													}
+												/>
+											)}
+										</div>
+										<p
+											className="mt-0.5 max-w-prose text-muted-foreground text-xs leading-5"
+											title={provider.description}
+										>
+											{provider.description}
+											{provider.id === "CUSTOM" && (
+												<>
+													{" "}
+													<a
+														className="text-portal-focus underline underline-offset-2"
+														href="/docs/features/ai-providers#openai-compatible-endpoint"
+														target="_blank"
+														rel="noopener noreferrer"
+														aria-label="OpenAI-compatible endpoint documentation"
+													>
+														Setup guide
+													</a>
+												</>
+											)}
 										</p>
 									</div>
 								</div>
-							</div>
-						)}
 
-					{/* Self-Hosted Providers Section */}
-					<div>
-						<div className="mb-3 flex flex-wrap items-center gap-2">
-							<h4 className="app-editorial-label">
-								Self-Hosted Providers
-							</h4>
-							<TooltipProvider delayDuration={150}>
-								<Tooltip>
-									<TooltipTrigger asChild>
-										<a
-											href="/docs/features/ai-providers#openai-compatible-endpoint"
-											target="_blank"
-											rel="noopener noreferrer"
-											data-testid="ai-providers-bridges-docs-link"
-											aria-label="OpenAI-compatible endpoint documentation"
-											className="inline-flex items-center gap-1 rounded-full border border-border/70 bg-muted/40 px-2 py-0.5 text-[10px] font-medium text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
-										>
-											<HelpCircleIcon className="size-3" />
-											Docs
-										</a>
-									</TooltipTrigger>
-									<TooltipContent className="max-w-xs space-y-1 text-xs leading-relaxed">
-										<p className="font-semibold">
-											OpenAI-Compatible Endpoint
-										</p>
-										<p>
-											Connect a self-hosted /v1 endpoint,
-											such as Ollama, vLLM or LM Studio.
-										</p>
-									</TooltipContent>
-								</Tooltip>
-							</TooltipProvider>
-						</div>
-						<div className="grid auto-rows-fr gap-4 md:grid-cols-2">
-							{(() => {
-								const provider = customRemoteProvider;
-								const isConfigured = isProviderConfigured(
-									provider.id,
-								);
-								const isDefault = isProviderDefault(
-									provider.id,
-								);
-								const Icon = provider.icon;
-
-								return (
-									<Card
-										key={provider.id}
-										className={`relative flex h-full min-h-[210px] flex-col justify-between p-4 transition-all hover:border-primary/50 hover:shadow-xs ${isDefault ? "border-success/40" : ""}`}
+								{provider.category === "direct" && (
+									<AnthropicCapabilityNotice
+										providerId={provider.id}
+									/>
+								)}
+								<div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1.5">
+									<Button
+										variant="outline"
+										size="sm"
+										onClick={() =>
+											handleConfigureProvider(provider)
+										}
 									>
-										<div className="flex flex-1 flex-col justify-between gap-3">
-											<div className="flex items-start gap-3">
-												<div className="flex size-9 shrink-0 items-center justify-center rounded-md border border-border/60 bg-muted/40">
-													<ServerIcon className="size-4 text-primary" />
-												</div>
-												<div className="min-w-0 flex-1">
-													<div className="flex min-w-0 flex-wrap items-center gap-1.5">
-														<h4
-															className="font-semibold text-sm leading-snug"
-															title={
-																provider.name
-															}
-														>
-															{provider.name}
-														</h4>
-														{isDefault && (
-															<Badge
-																variant="success"
-																className="shrink-0 text-xs"
-															>
-																<StarIcon className="mr-1 size-3" />
-																Default
-															</Badge>
-														)}
-														{isConfigured && (
-															<Badge
-																variant="outline"
-																className="shrink-0 border-success/40 text-xs text-success"
-															>
-																<CheckCircleIcon className="mr-1 size-3" />
-																Active
-															</Badge>
-														)}
-														<Icon className="sr-only" />
-													</div>
-													<p className="mt-1 text-muted-foreground text-xs leading-relaxed">
-														{provider.description}
-													</p>
-												</div>
-											</div>
-
-											<div className="mt-auto flex flex-wrap items-center gap-2 border-t border-border/40 pt-3">
+										{isConfigured
+											? "Reconfigure"
+											: "Configure"}
+									</Button>
+									{provider.category === "gateway" &&
+										isConfigured && (
+											<Button
+												variant="secondary"
+												size="sm"
+												type="button"
+												autoLoading={false}
+												onClick={() =>
+													handleOpenEnabledProviders(
+														provider.id,
+													)
+												}
+											>
+												Providers
+											</Button>
+										)}
+									{isConfigured && (
+										<Tooltip>
+											<TooltipTrigger asChild>
 												<Button
 													variant="outline"
 													size="sm"
-													className="flex-1"
+													type="button"
+													autoLoading={false}
 													onClick={() =>
-														handleConfigureProvider(
-															provider,
+														handleTestSavedConnection(
+															provider.id,
 														)
 													}
+													disabled={
+														testingProviderId ===
+														provider.id
+													}
 												>
-													<SettingsIcon className="mr-2 size-4" />
-													{isConfigured
-														? "Reconfigure"
-														: "Configure"}
+													{testingProviderId ===
+													provider.id ? (
+														<LoaderIcon className="mr-1 size-3 animate-spin" />
+													) : (
+														<PlayIcon className="mr-1 size-3" />
+													)}
+													Test
 												</Button>
-												{isConfigured && (
-													<Tooltip>
-														<TooltipTrigger asChild>
-															<Button
-																variant="outline"
-																size="sm"
-																type="button"
-																autoLoading={
-																	false
-																}
-																onClick={() =>
-																	handleTestSavedConnection(
-																		provider.id,
-																	)
-																}
-																disabled={
-																	testingProviderId ===
-																	provider.id
-																}
-															>
-																{testingProviderId ===
-																provider.id ? (
-																	<LoaderIcon className="mr-1 size-3 animate-spin" />
-																) : (
-																	<PlayIcon className="mr-1 size-3" />
-																)}
-																Test
-															</Button>
-														</TooltipTrigger>
-														<TooltipContent side="bottom">
-															<p>
-																Verify the
-																connection is
-																working
-															</p>
-														</TooltipContent>
-													</Tooltip>
-												)}
-												{isConfigured && !isDefault && (
+											</TooltipTrigger>
+											<TooltipContent side="bottom">
+												<p>
+													Verify the connection is
+													working
+												</p>
+											</TooltipContent>
+										</Tooltip>
+									)}
+									{isConfigured &&
+										!isDefault &&
+										!isEmbeddingsOnly && (
+											<Button
+												variant="outline"
+												size="sm"
+												onClick={() =>
+													handleSetDefault(
+														provider.id,
+													)
+												}
+												disabled={
+													setDefaultMutation.isPending
+												}
+											>
+												<StarIcon className="mr-1 size-3" />
+												Set Default
+											</Button>
+										)}
+									{isConfigured &&
+										!isEmbedding &&
+										canProviderSupportEmbeddings(
+											provider.id,
+											configStatus,
+										) && (
+											<Tooltip>
+												<TooltipTrigger asChild>
 													<Button
 														variant="outline"
 														size="sm"
 														onClick={() =>
-															handleSetDefault(
+															handleSetEmbedding(
 																provider.id,
 															)
 														}
 														disabled={
-															setDefaultMutation.isPending
+															setEmbeddingMutation.isPending
 														}
 													>
-														<StarIcon className="mr-1 size-3" />
-														Set Default
+														<DatabaseIcon className="mr-1 size-3" />
+														Use for Documents
 													</Button>
-												)}
-												{isConfigured && (
-													<PlanSpentFallbackToggle
-														provider={provider.id}
-														checked={isProviderPlanSpentFallback(
-															provider.id,
-															configStatus,
-														)}
-													/>
-												)}
-												{isConfigured && (
-													<Tooltip>
-														<TooltipTrigger asChild>
-															<Button
-																variant="outline"
-																size="sm"
-																type="button"
-																autoLoading={
-																	false
-																}
-																onClick={() =>
-																	setProviderToDelete(
-																		provider,
-																	)
-																}
-																disabled={
-																	deleteProviderMutation.isPending &&
-																	deleteProviderMutation.variables ===
-																		provider.id
-																}
-																className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-															>
-																<Trash2Icon className="mr-1 size-3" />
-																Delete
-															</Button>
-														</TooltipTrigger>
-														<TooltipContent side="bottom">
-															<p>
-																Remove this
-																provider from
-																your profile
-															</p>
-														</TooltipContent>
-													</Tooltip>
-												)}
-											</div>
-										</div>
-									</Card>
-								);
-							})()}
-						</div>
-					</div>
-
-					{/* AI Gateways Section */}
-					<div>
-						<h4 className="app-editorial-label mb-3">
-							AI Gateways
-						</h4>
-						<div className="grid auto-rows-fr gap-4 md:grid-cols-2">
-							{gatewayProviders.map((provider) => {
-								const isConfigured = isProviderConfigured(
-									provider.id,
-								);
-								const isDefault = isProviderDefault(
-									provider.id,
-								);
-								const isEmbedding = isProviderEmbedding(
-									provider.id,
-								);
-								const isEmbeddingsOnly =
-									isProviderEmbeddingsOnly(
-										provider.id,
-										configStatus,
-									);
-								const Icon = provider.icon;
-
-								return (
-									<Card
-										key={provider.id}
-										className={`relative flex h-full min-h-[210px] flex-col justify-between p-4 transition-all hover:border-primary/50 hover:shadow-xs ${isDefault ? "border-success/40" : ""}`}
-									>
-										<div className="flex flex-1 flex-col justify-between gap-3">
-											<div className="flex items-start gap-3">
-												<SiteFavicon
-													url={aiProviderSiteUrl(
-														provider.id,
-														provider.docsUrl,
-													)}
-													name={provider.name}
-													size={36}
-													fallback={
-														<Icon className="size-4" />
-													}
-												/>
-												<div className="min-w-0 flex-1">
-													<div className="flex min-w-0 flex-wrap items-center gap-1.5">
-														<h4
-															className="truncate font-semibold text-sm"
-															title={
-																provider.name
-															}
-														>
-															{provider.name}
-														</h4>
-														{isDefault && (
-															<Badge
-																variant="success"
-																className="shrink-0 text-xs"
-															>
-																<StarIcon className="mr-1 size-3" />
-																Default
-															</Badge>
-														)}
-														{isConfigured && (
-															<Badge
-																variant="outline"
-																className="shrink-0 border-success/40 text-xs text-success"
-															>
-																<CheckCircleIcon className="mr-1 size-3" />
-																Active
-															</Badge>
-														)}
-														{isEmbedding && (
-															<EmbeddingsBadge
-																onlyForDocuments={
-																	false
-																}
-																embeddingsOnly={
-																	isEmbeddingsOnly
-																}
-															/>
-														)}
-													</div>
-													<p
-														className="mt-1 text-muted-foreground text-xs leading-relaxed"
-														title={
-															provider.description
-														}
-													>
-														{provider.description}
+												</TooltipTrigger>
+												<TooltipContent
+													side="bottom"
+													className="max-w-xs"
+												>
+													<p>
+														Use this provider to
+														index and search your
+														documents. Documents are
+														converted to vectors for
+														semantic search.
 													</p>
-												</div>
-											</div>
-
-											<div className="mt-auto flex flex-wrap items-center gap-2 border-t border-border/40 pt-3">
+												</TooltipContent>
+											</Tooltip>
+										)}
+									{isConfigured && isEmbedding && (
+										<EmbeddingsOnlyToggle
+											provider={provider.id}
+											organizationId={null}
+											checked={isEmbeddingsOnly}
+										/>
+									)}
+									{isConfigured && !isEmbeddingsOnly && (
+										<PlanSpentFallbackToggle
+											provider={provider.id}
+											checked={isProviderPlanSpentFallback(
+												provider.id,
+												configStatus,
+											)}
+										/>
+									)}
+									{isConfigured && (
+										<Tooltip>
+											<TooltipTrigger asChild>
 												<Button
 													variant="outline"
 													size="sm"
-													className="flex-1"
+													type="button"
+													autoLoading={false}
 													onClick={() =>
-														handleConfigureProvider(
+														setProviderToDelete(
 															provider,
 														)
 													}
+													disabled={
+														deleteProviderMutation.isPending &&
+														deleteProviderMutation.variables ===
+															provider.id
+													}
+													className="text-destructive hover:bg-destructive/10 hover:text-destructive"
 												>
-													<SettingsIcon className="mr-2 size-4" />
-													{isConfigured
-														? "Reconfigure"
-														: "Configure"}
+													<Trash2Icon className="mr-1 size-3" />
+													Delete
 												</Button>
-												{isConfigured && (
-													<Button
-														variant="secondary"
-														size="sm"
-														type="button"
-														autoLoading={false}
-														onClick={() =>
-															handleOpenEnabledProviders(
-																provider.id,
-															)
-														}
-													>
-														Providers
-													</Button>
-												)}
-												{isConfigured && (
-													<Tooltip>
-														<TooltipTrigger asChild>
-															<Button
-																variant="outline"
-																size="sm"
-																type="button"
-																autoLoading={
-																	false
-																}
-																onClick={() =>
-																	handleTestSavedConnection(
-																		provider.id,
-																	)
-																}
-																disabled={
-																	testingProviderId ===
-																	provider.id
-																}
-															>
-																{testingProviderId ===
-																provider.id ? (
-																	<LoaderIcon className="mr-1 size-3 animate-spin" />
-																) : (
-																	<PlayIcon className="mr-1 size-3" />
-																)}
-																Test
-															</Button>
-														</TooltipTrigger>
-														<TooltipContent side="bottom">
-															<p>
-																Verify the
-																connection is
-																working
-															</p>
-														</TooltipContent>
-													</Tooltip>
-												)}
-												{isConfigured &&
-													!isDefault &&
-													!isEmbeddingsOnly && (
-														<Button
-															variant="outline"
-															size="sm"
-															onClick={() =>
-																handleSetDefault(
-																	provider.id,
-																)
-															}
-															disabled={
-																setDefaultMutation.isPending
-															}
-														>
-															<StarIcon className="mr-1 size-3" />
-															Set Default
-														</Button>
-													)}
-												{isConfigured &&
-													!isEmbedding &&
-													canProviderSupportEmbeddings(
-														provider.id,
-														configStatus,
-													) && (
-														<Tooltip>
-															<TooltipTrigger
-																asChild
-															>
-																<Button
-																	variant="outline"
-																	size="sm"
-																	onClick={() =>
-																		handleSetEmbedding(
-																			provider.id,
-																		)
-																	}
-																	disabled={
-																		setEmbeddingMutation.isPending
-																	}
-																>
-																	<DatabaseIcon className="mr-1 size-3" />
-																	Use for
-																	Documents
-																</Button>
-															</TooltipTrigger>
-															<TooltipContent
-																side="bottom"
-																className="max-w-xs"
-															>
-																<p>
-																	Use this
-																	provider to
-																	index and
-																	search your
-																	documents.
-																	Documents
-																	are
-																	converted to
-																	vectors for
-																	semantic
-																	search.
-																</p>
-															</TooltipContent>
-														</Tooltip>
-													)}
-												{isConfigured &&
-													isEmbedding && (
-														<EmbeddingsOnlyToggle
-															provider={
-																provider.id
-															}
-															organizationId={
-																null
-															}
-															checked={
-																isEmbeddingsOnly
-															}
-														/>
-													)}
-												{isConfigured &&
-													!isEmbeddingsOnly && (
-														<PlanSpentFallbackToggle
-															provider={
-																provider.id
-															}
-															checked={isProviderPlanSpentFallback(
-																provider.id,
-																configStatus,
-															)}
-														/>
-													)}
-												{isConfigured && (
-													<Tooltip>
-														<TooltipTrigger asChild>
-															<Button
-																variant="outline"
-																size="sm"
-																type="button"
-																autoLoading={
-																	false
-																}
-																onClick={() =>
-																	setProviderToDelete(
-																		provider,
-																	)
-																}
-																disabled={
-																	deleteProviderMutation.isPending &&
-																	deleteProviderMutation.variables ===
-																		provider.id
-																}
-																className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-															>
-																<Trash2Icon className="mr-1 size-3" />
-																Delete
-															</Button>
-														</TooltipTrigger>
-														<TooltipContent side="bottom">
-															<p>
-																Remove this
-																provider from
-																your profile
-															</p>
-														</TooltipContent>
-													</Tooltip>
-												)}
-											</div>
-										</div>
-									</Card>
-								);
-							})}
-						</div>
-					</div>
-
-					{/* Direct Providers Section */}
-					<div>
-						<h4 className="app-editorial-label mb-3">
-							Direct Providers
-						</h4>
-						<div className="grid auto-rows-fr gap-4 md:grid-cols-2 lg:grid-cols-3">
-							{directProviders.map((provider) => {
-								const isConfigured = isProviderConfigured(
-									provider.id,
-								);
-								const isDefault = isProviderDefault(
-									provider.id,
-								);
-								const isEmbedding = isProviderEmbedding(
-									provider.id,
-								);
-								const isEmbeddingsOnly =
-									isProviderEmbeddingsOnly(
-										provider.id,
-										configStatus,
-									);
-								const Icon = provider.icon;
-
-								return (
-									<Card
-										key={provider.id}
-										className={`relative flex h-full min-h-[210px] flex-col justify-between p-4 transition-all hover:border-primary/50 hover:shadow-xs ${isDefault ? "border-success/40" : ""}`}
-									>
-										<div className="flex flex-1 flex-col justify-between gap-3">
-											<div className="flex items-start gap-3">
-												<SiteFavicon
-													url={aiProviderSiteUrl(
-														provider.id,
-														provider.docsUrl,
-													)}
-													name={provider.name}
-													size={36}
-													fallback={
-														<Icon className="size-4" />
-													}
-												/>
-												<div className="min-w-0 flex-1">
-													<div className="flex min-w-0 flex-wrap items-center gap-1.5">
-														<h4
-															className="truncate font-semibold text-sm"
-															title={
-																provider.name
-															}
-														>
-															{provider.name}
-														</h4>
-														{isDefault && (
-															<Badge
-																variant="success"
-																className="shrink-0 text-xs"
-															>
-																<StarIcon className="mr-1 size-3" />
-																Default
-															</Badge>
-														)}
-														{isConfigured && (
-															<Badge
-																variant="outline"
-																className="shrink-0 border-success/40 text-xs text-success"
-															>
-																Active
-															</Badge>
-														)}
-														{isEmbedding && (
-															<EmbeddingsBadge
-																onlyForDocuments={
-																	false
-																}
-																embeddingsOnly={
-																	isEmbeddingsOnly
-																}
-															/>
-														)}
-													</div>
-													<p
-														className="mt-1 text-muted-foreground text-xs leading-relaxed"
-														title={
-															provider.description
-														}
-													>
-														{provider.description}
-													</p>
-												</div>
-											</div>
-
-											<AnthropicCapabilityNotice
-												providerId={provider.id}
-											/>
-
-											<div className="mt-auto flex flex-wrap items-center gap-2 border-t border-border/40 pt-3">
-												<Button
-													variant="outline"
-													size="sm"
-													className="flex-1"
-													onClick={() =>
-														handleConfigureProvider(
-															provider,
-														)
-													}
-												>
-													<SettingsIcon className="mr-2 size-3" />
-													{isConfigured
-														? "Reconfigure"
-														: "Configure"}
-												</Button>
-												{isConfigured && (
-													<Tooltip>
-														<TooltipTrigger asChild>
-															<Button
-																variant="outline"
-																size="sm"
-																onClick={() =>
-																	handleTestSavedConnection(
-																		provider.id,
-																	)
-																}
-																disabled={
-																	testingProviderId ===
-																	provider.id
-																}
-															>
-																{testingProviderId ===
-																provider.id ? (
-																	<LoaderIcon className="mr-1 size-3 animate-spin" />
-																) : (
-																	<PlayIcon className="mr-1 size-3" />
-																)}
-																Test
-															</Button>
-														</TooltipTrigger>
-														<TooltipContent side="bottom">
-															<p>
-																Verify the
-																connection is
-																working
-															</p>
-														</TooltipContent>
-													</Tooltip>
-												)}
-												{isConfigured &&
-													!isDefault &&
-													!isEmbeddingsOnly && (
-														<Button
-															variant="outline"
-															size="sm"
-															onClick={() =>
-																handleSetDefault(
-																	provider.id,
-																)
-															}
-															disabled={
-																setDefaultMutation.isPending
-															}
-														>
-															<StarIcon className="mr-1 size-3" />
-															Set Default
-														</Button>
-													)}
-												{isConfigured &&
-													!isEmbedding &&
-													canProviderSupportEmbeddings(
-														provider.id,
-														configStatus,
-													) && (
-														<Tooltip>
-															<TooltipTrigger
-																asChild
-															>
-																<Button
-																	variant="outline"
-																	size="sm"
-																	onClick={() =>
-																		handleSetEmbedding(
-																			provider.id,
-																		)
-																	}
-																	disabled={
-																		setEmbeddingMutation.isPending
-																	}
-																>
-																	<DatabaseIcon className="mr-1 size-3" />
-																	Use for
-																	Documents
-																</Button>
-															</TooltipTrigger>
-															<TooltipContent
-																side="bottom"
-																className="max-w-xs"
-															>
-																<p>
-																	Use this
-																	provider to
-																	index and
-																	search your
-																	documents.
-																	Documents
-																	are
-																	converted to
-																	vectors for
-																	semantic
-																	search.
-																</p>
-															</TooltipContent>
-														</Tooltip>
-													)}
-												{isConfigured &&
-													isEmbedding && (
-														<EmbeddingsOnlyToggle
-															provider={
-																provider.id
-															}
-															organizationId={
-																null
-															}
-															checked={
-																isEmbeddingsOnly
-															}
-														/>
-													)}
-												{isConfigured &&
-													!isEmbeddingsOnly && (
-														<PlanSpentFallbackToggle
-															provider={
-																provider.id
-															}
-															checked={isProviderPlanSpentFallback(
-																provider.id,
-																configStatus,
-															)}
-														/>
-													)}
-												{isConfigured && (
-													<Tooltip>
-														<TooltipTrigger asChild>
-															<Button
-																variant="outline"
-																size="sm"
-																type="button"
-																autoLoading={
-																	false
-																}
-																onClick={() =>
-																	setProviderToDelete(
-																		provider,
-																	)
-																}
-																disabled={
-																	deleteProviderMutation.isPending &&
-																	deleteProviderMutation.variables ===
-																		provider.id
-																}
-																className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-															>
-																<Trash2Icon className="mr-1 size-3" />
-																Delete
-															</Button>
-														</TooltipTrigger>
-														<TooltipContent side="bottom">
-															<p>
-																Remove this
-																provider from
-																your profile
-															</p>
-														</TooltipContent>
-													</Tooltip>
-												)}
-											</div>
-										</div>
-									</Card>
-								);
-							})}
-						</div>
-					</div>
-
-					{/* Cloud Providers Section */}
-					<div>
-						<h4 className="app-editorial-label mb-3">
-							Cloud Providers
-						</h4>
-						<p className="mb-3 text-muted-foreground text-xs">
-							Enterprise cloud AI services that require additional
-							configuration like resource endpoints.
-						</p>
-						<div className="grid auto-rows-fr gap-4 md:grid-cols-2 lg:grid-cols-3">
-							{cloudProviders.map((provider) => {
-								const isConfigured = isProviderConfigured(
-									provider.id,
-								);
-								const isDefault = isProviderDefault(
-									provider.id,
-								);
-								const isEmbedding = isProviderEmbedding(
-									provider.id,
-								);
-								const isEmbeddingsOnly =
-									isProviderEmbeddingsOnly(
-										provider.id,
-										configStatus,
-									);
-								const Icon = provider.icon;
-
-								return (
-									<Card
-										key={provider.id}
-										className={`relative flex h-full min-h-[210px] flex-col justify-between p-4 transition-all hover:border-primary/50 hover:shadow-xs ${isDefault ? "border-success/40" : ""}`}
-									>
-										<div className="flex flex-1 flex-col justify-between gap-3">
-											<div className="flex items-start gap-3">
-												<SiteFavicon
-													url={aiProviderSiteUrl(
-														provider.id,
-														provider.docsUrl,
-													)}
-													name={provider.name}
-													size={36}
-													fallback={
-														<Icon className="size-4" />
-													}
-												/>
-												<div className="min-w-0 flex-1">
-													<div className="flex min-w-0 flex-wrap items-center gap-1.5">
-														<h4
-															className="truncate font-semibold text-sm"
-															title={
-																provider.name
-															}
-														>
-															{provider.name}
-														</h4>
-														{isDefault && (
-															<Badge
-																variant="success"
-																className="shrink-0 text-xs"
-															>
-																<StarIcon className="mr-1 size-3" />
-																Default
-															</Badge>
-														)}
-														{isConfigured && (
-															<Badge
-																variant="outline"
-																className="shrink-0 border-success/40 text-xs text-success"
-															>
-																Active
-															</Badge>
-														)}
-														{isEmbedding && (
-															<EmbeddingsBadge
-																onlyForDocuments={
-																	false
-																}
-																embeddingsOnly={
-																	isEmbeddingsOnly
-																}
-															/>
-														)}
-													</div>
-													<p
-														className="mt-1 text-muted-foreground text-xs leading-relaxed"
-														title={
-															provider.description
-														}
-													>
-														{provider.description}
-													</p>
-												</div>
-											</div>
-
-											<div className="mt-auto flex flex-wrap items-center gap-2 border-t border-border/40 pt-3">
-												<Button
-													variant="outline"
-													size="sm"
-													className="flex-1"
-													onClick={() =>
-														handleConfigureProvider(
-															provider,
-														)
-													}
-												>
-													<SettingsIcon className="mr-2 size-3" />
-													{isConfigured
-														? "Reconfigure"
-														: "Configure"}
-												</Button>
-												{isConfigured && (
-													<Tooltip>
-														<TooltipTrigger asChild>
-															<Button
-																variant="outline"
-																size="sm"
-																onClick={() =>
-																	handleTestSavedConnection(
-																		provider.id,
-																	)
-																}
-																disabled={
-																	testingProviderId ===
-																	provider.id
-																}
-															>
-																{testingProviderId ===
-																provider.id ? (
-																	<LoaderIcon className="mr-1 size-3 animate-spin" />
-																) : (
-																	<PlayIcon className="mr-1 size-3" />
-																)}
-																Test
-															</Button>
-														</TooltipTrigger>
-														<TooltipContent side="bottom">
-															<p>
-																Verify the
-																connection is
-																working
-															</p>
-														</TooltipContent>
-													</Tooltip>
-												)}
-												{isConfigured &&
-													!isDefault &&
-													!isEmbeddingsOnly && (
-														<Button
-															variant="outline"
-															size="sm"
-															onClick={() =>
-																handleSetDefault(
-																	provider.id,
-																)
-															}
-															disabled={
-																setDefaultMutation.isPending
-															}
-														>
-															<StarIcon className="mr-1 size-3" />
-															Set Default
-														</Button>
-													)}
-												{isConfigured &&
-													!isEmbedding &&
-													canProviderSupportEmbeddings(
-														provider.id,
-														configStatus,
-													) && (
-														<Tooltip>
-															<TooltipTrigger
-																asChild
-															>
-																<Button
-																	variant="outline"
-																	size="sm"
-																	onClick={() =>
-																		handleSetEmbedding(
-																			provider.id,
-																		)
-																	}
-																	disabled={
-																		setEmbeddingMutation.isPending
-																	}
-																>
-																	<DatabaseIcon className="mr-1 size-3" />
-																	Use for
-																	Documents
-																</Button>
-															</TooltipTrigger>
-															<TooltipContent
-																side="bottom"
-																className="max-w-xs"
-															>
-																<p>
-																	Use this
-																	provider to
-																	index and
-																	search your
-																	documents.
-																	Documents
-																	are
-																	converted to
-																	vectors for
-																	semantic
-																	search.
-																</p>
-															</TooltipContent>
-														</Tooltip>
-													)}
-												{isConfigured &&
-													isEmbedding && (
-														<EmbeddingsOnlyToggle
-															provider={
-																provider.id
-															}
-															organizationId={
-																null
-															}
-															checked={
-																isEmbeddingsOnly
-															}
-														/>
-													)}
-												{isConfigured &&
-													!isEmbeddingsOnly && (
-														<PlanSpentFallbackToggle
-															provider={
-																provider.id
-															}
-															checked={isProviderPlanSpentFallback(
-																provider.id,
-																configStatus,
-															)}
-														/>
-													)}
-												{isConfigured && (
-													<Tooltip>
-														<TooltipTrigger asChild>
-															<Button
-																variant="outline"
-																size="sm"
-																type="button"
-																autoLoading={
-																	false
-																}
-																onClick={() =>
-																	setProviderToDelete(
-																		provider,
-																	)
-																}
-																disabled={
-																	deleteProviderMutation.isPending &&
-																	deleteProviderMutation.variables ===
-																		provider.id
-																}
-																className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-															>
-																<Trash2Icon className="mr-1 size-3" />
-																Delete
-															</Button>
-														</TooltipTrigger>
-														<TooltipContent side="bottom">
-															<p>
-																Remove this
-																provider from
-																your profile
-															</p>
-														</TooltipContent>
-													</Tooltip>
-												)}
-											</div>
-										</div>
-									</Card>
-								);
-							})}
-						</div>
-					</div>
-				</div>
-			</SettingsItem>
+											</TooltipTrigger>
+											<TooltipContent side="bottom">
+												<p>
+													Remove this provider from
+													your profile
+												</p>
+											</TooltipContent>
+										</Tooltip>
+									)}
+								</div>
+							</ProviderRow>
+						);
+					}}
+				/>
+			</div>
 
 			{/* Delete confirmation — opened from any of the per-provider
 			    Delete buttons. Two-step confirm: clicking Delete sets
@@ -2210,6 +1257,9 @@ export function AiProvidersSettingsForm({
 								<div className="relative">
 									<Input
 										id="apiKey"
+										autoComplete="new-password"
+										data-1p-ignore
+										data-lpignore="true"
 										type={showApiKey ? "text" : "password"}
 										value={apiKey}
 										onChange={(e) =>
@@ -2392,7 +1442,7 @@ export function AiProvidersSettingsForm({
 						{selectedProvider?.id === "CUSTOM" && (
 							<div className="space-y-2">
 								<Label htmlFor="deploymentName">
-									Default Model / Deployment ID (Optional)
+									Fixed model ID (optional)
 								</Label>
 								<Input
 									id="deploymentName"
@@ -2406,11 +1456,12 @@ export function AiProvidersSettingsForm({
 									placeholder="e.g., gpt-4o, llama3.3, qwen2.5-coder"
 								/>
 								<p className="text-muted-foreground text-xs">
-									When set, requests to this endpoint use this
-									model/deployment identifier. Leave blank to
-									pass the selected catalog model ID directly
-									(probed with <code>gpt-4o</code> during
-									connection tests).
+									For Ollama, enter the exact chat model tag
+									installed on your server. This pins all text
+									tasks on this endpoint to one model. Leave
+									blank only if your server accepts Fabric’s
+									catalog IDs. The connection test then uses{" "}
+									<code>gpt-4o</code>.
 								</p>
 							</div>
 						)}

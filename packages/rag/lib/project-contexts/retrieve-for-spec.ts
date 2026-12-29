@@ -110,8 +110,8 @@ export interface RetrieveForSpecOptions {
  * which is an ordinary empty result.
  */
 export class RetrievalUnavailableError extends Error {
-	constructor(message: string) {
-		super(message);
+	constructor(message: string, options?: ErrorOptions) {
+		super(message, options);
 		this.name = "RetrievalUnavailableError";
 	}
 }
@@ -928,8 +928,12 @@ export async function retrieveRelevantContextsForSpec(
 		// for an unattended job it must be an error, or the outage is recorded as a
 		// completed no-change cycle.
 		if (throwOnRetrievalError) {
-			throw new RetrievalUnavailableError(
-				`No embedding provider for project ${projectId}`,
+			throw Object.assign(
+				new RetrievalUnavailableError(
+					"Document search provider unavailable",
+					{ cause: error },
+				),
+				{ providerConfiguration: true },
 			);
 		}
 		return applySummary([]);
@@ -1071,21 +1075,33 @@ export async function retrieveRelevantContextsForSpec(
 				);
 				continue;
 			}
-			result.value
-				.filter((hit) => retrievable.has(hit.contextId))
-				.forEach((hit, rank) => {
+			// One rank per source per query. Repeated chunks still compete
+			// for the cited passage, never for extra votes. A source matched
+			// independently by another query earns that query's vote too.
+			const seen = new Set<string>();
+			for (const hit of result.value) {
+				if (
+					!retrievable.has(hit.contextId) ||
+					!Number.isFinite(hit.score)
+				) {
+					continue;
+				}
+				if (!seen.has(hit.contextId)) {
+					const rank = seen.size;
+					seen.add(hit.contextId);
 					const prev = rrfScores.get(hit.contextId) ?? 0;
 					rrfScores.set(hit.contextId, prev + 1 / (RRF_K + rank));
-					if (hit.content) {
-						const prevBest = bestChunkByContext.get(hit.contextId);
-						if (!prevBest || hit.score > prevBest.score) {
-							bestChunkByContext.set(hit.contextId, {
-								content: hit.content,
-								score: hit.score,
-							});
-						}
+				}
+				if (hit.content?.trim()) {
+					const prevBest = bestChunkByContext.get(hit.contextId);
+					if (!prevBest || hit.score > prevBest.score) {
+						bestChunkByContext.set(hit.contextId, {
+							content: hit.content,
+							score: hit.score,
+						});
 					}
-				});
+				}
+			}
 		}
 
 		// Await the external and code-index branches before assembling results.
@@ -1097,6 +1113,15 @@ export async function retrieveRelevantContextsForSpec(
 			databricksPromise,
 			codeIndexPromise,
 		]);
+		if (
+			throwOnRetrievalError &&
+			searches.length > 0 &&
+			searches.every((result) => result.status === "rejected")
+		) {
+			throw new RetrievalUnavailableError(
+				"All project context searches failed",
+			);
+		}
 		if (
 			throwOnRetrievalError &&
 			databricks.attempted &&
@@ -1154,6 +1179,9 @@ export async function retrieveRelevantContextsForSpec(
 				rankedContextIds.map((id) =>
 					getRetrievableContextById(id, {
 						inheritFolderGuidance: false,
+						project: organizationId
+							? { id: projectId, organizationId }
+							: { id: projectId, organizationId: null, userId },
 					}),
 				),
 			);
@@ -1203,6 +1231,7 @@ export async function retrieveRelevantContextsForSpec(
 					item: {
 						id: ctx.id,
 						type: ctx.type,
+						ingestedAt: ctx.createdAt.toISOString(),
 						content,
 						score: rrfScores.get(rankedContextIds[i]) ?? 0,
 						metadata: meta ?? undefined,

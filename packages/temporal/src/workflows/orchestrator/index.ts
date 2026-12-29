@@ -4,6 +4,16 @@ import {
 	recordedResultForPresentation,
 } from "./advisor-result-read";
 import { advisorResultReuseEnabled } from "./advisor-result-reuse";
+import {
+	canOfferDiscovery,
+	explicitFabricLookup,
+	TICKET_STATUS_PATCH,
+	ticketStatusRequest,
+} from "./stella-discovery";
+import {
+	isPlainDefinitionTurn,
+	STELLA_EXPLANATION_PATCH,
+} from "./stella-explanation";
 /**
  * Orchestrator Workflow - Modular Implementation
  *
@@ -48,6 +58,7 @@ import { installApprovalController } from "./approval-controller";
 import {
 	buildClarityUserMessage,
 	GROUNDED_ATTACHMENT_FASTPATH_PATCH,
+	isPlainChatTurn,
 	isSimpleGroundedAttachmentQa,
 	resolveIntentUserMessage,
 } from "./attachment-fast-path";
@@ -999,7 +1010,28 @@ async function runOrchestratorExecution(
 				upfrontClarificationEnabled &&
 				!isResuming &&
 				!state.cancelled &&
-				!skipClarityForGroundedAttachment
+				!skipClarityForGroundedAttachment &&
+				!(
+					input.allowContextDiscovery &&
+					isPlainChatTurn(
+						input,
+						state.preloadedResources?.companyContext?.hint,
+					) &&
+					!input.policyContext &&
+					canOfferDiscovery(input) &&
+					((explicitFabricLookup(resolveIntentUserMessage(input)) &&
+						patched("orch-stella-lookup-intake-v1")) ||
+						(ticketStatusRequest(resolveIntentUserMessage(input)) &&
+							patched(TICKET_STATUS_PATCH)))
+				) &&
+				// The activity would return immediately for this question. Preserve
+				// its schedule when replaying a run started before this optimization.
+				!(
+					isPlainDefinitionTurn(
+						input,
+						state.preloadedResources?.companyContext?.hint,
+					) && patched(STELLA_EXPLANATION_PATCH)
+				)
 			) {
 				updateProgress("routing", "Checking request details...");
 				// The prior turns MUST travel with the message. Each completed turn
@@ -1035,6 +1067,9 @@ async function runOrchestratorExecution(
 					: state.enrichedMessage || input.message;
 				const clarity = await analyzeIntentClarityActivity({
 					message: clarityMessage,
+					...(isPlainChatTurn(input, companyContextHint)
+						? { plainChat: true }
+						: {}),
 					conversationSummary: buildConversationSummary(
 						input.history,
 					),

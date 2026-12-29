@@ -33,6 +33,11 @@ import type { DocumentType, ProjectContext } from "@repo/agent-types";
 import { v4 as uuidv4 } from "uuid";
 import { projectDocumentGeneratorGraph } from "./agent.js";
 import {
+	replaceBody,
+	type SectionRange,
+	sectionBody,
+} from "./nodes/focused-section";
+import {
 	offeredFrontendActions,
 	selectFrontendActions,
 } from "./nodes/frontend-actions.js";
@@ -1043,6 +1048,22 @@ const { app, start } = createUnifiedServer(
 			return readable.value;
 		};
 
+		// CopilotKit replaces co-agent state with the preceding node's update.
+		// A fresh editor can also send just { document }. Its one-way readable
+		// keeps the explicit type across both cases. Never rely on a default
+		// or resolve conflicting editor types in favor of the short path.
+		const sidebarTypes = [
+			copilotKitState?.documentType,
+			findReadableValue("the current document being edited")
+				?.documentType,
+		].filter((type) => type !== undefined);
+		const generalDocumentChat =
+			documentType === "general" &&
+			sidebarTypes.length > 0 &&
+			sidebarTypes.every(
+				(type) => type === "GENERAL" || type === "general",
+			);
+
 		// Extract ragContexts from readable context first (Fix 1.5d)
 		// useCopilotReadable sends: { ragContexts: string[], ragContextsCount: number }
 		const readableRagData = findReadableValue("rag context");
@@ -1334,7 +1355,10 @@ const { app, start } = createUnifiedServer(
 				signal: config?.signal,
 				streamMode: ["updates", "messages", "custom"] as const,
 				// Pass AI provider configuration from CopilotKit
-				configurable: config?.configurable,
+				configurable: {
+					...config?.configurable,
+					general_document_chat: generalDocumentChat,
+				},
 				recursionLimit: DEFAULT_RECURSION_LIMIT,
 			},
 		);
@@ -1356,6 +1380,7 @@ const { app, start } = createUnifiedServer(
 			toolName: "write_document_local",
 			argKey: "document",
 		});
+		let jsonAttempt: string | undefined;
 		let streamUpdateCount = 0;
 
 		// Iterate over stream and yield events
@@ -1365,11 +1390,29 @@ const { app, start } = createUnifiedServer(
 			// 2. Message chunks: [streamMode, messageChunk]
 			const [streamMode, data] = chunk as [string, unknown];
 
-			if (streamMode === "custom" && streamReplies) {
+			if (streamMode === "custom") {
 				const custom = data as {
+					criterionPreview?: string;
 					replyAttempt?: string;
 					replyCompletion?: { retry: boolean; text: string };
 				};
+				if (
+					generalDocumentChat &&
+					!artifactProposal &&
+					typeof custom.criterionPreview === "string"
+				) {
+					yield {
+						nodeName: lastNodeName,
+						state: {
+							document: custom.criterionPreview,
+							streamingContent: custom.criterionPreview,
+						},
+						droppable: true,
+					};
+				}
+				if (!streamReplies) {
+					continue;
+				}
 				if (custom.replyAttempt) {
 					if (attemptId) {
 						yield {
@@ -1461,6 +1504,7 @@ const { app, start } = createUnifiedServer(
 					metadata?.langgraph_node === "chat_node" &&
 					typeof metadata.reply_attempt === "string" &&
 					metadata.reply_attempt === attemptId &&
+					metadata.document_revision !== true &&
 					replyMessage.constructor?.name === "AIMessageChunk"
 				) {
 					// Completed chain messages are reconciliation input, not token deltas.
@@ -1515,35 +1559,66 @@ const { app, start } = createUnifiedServer(
 				// document that never applies, and for a guest unchecked text
 				// as the model writes it.
 				const msgAny = message as any;
+				let toolChunks = msgAny?.tool_call_chunks;
+				if (metadata?.document_revision_json === true) {
+					// Adapt streamed JSON to the same accumulator as native arguments.
+					// A retry always starts a new buffer. Never forward raw JSON to chat.
+					toolChunks = [];
+					if (
+						metadata.langgraph_node === "chat_node" &&
+						typeof metadata.reply_attempt === "string" &&
+						replyMessage.constructor?.name === "AIMessageChunk" &&
+						typeof replyMessage.content === "string" &&
+						replyMessage.content
+					) {
+						toolChunks.push({
+							name:
+								jsonAttempt === metadata.reply_attempt
+									? undefined
+									: "write_document_local",
+							args: replyMessage.content,
+						});
+						jsonAttempt = metadata.reply_attempt;
+					}
+				}
 				if (
 					!artifactProposal &&
-					msgAny?.tool_call_chunks &&
-					msgAny.tool_call_chunks.length > 0
+					metadata?.document_read_only !== true &&
+					metadata?.document_criterion !== true &&
+					toolChunks?.length
 				) {
-					for (const toolChunk of msgAny.tool_call_chunks) {
+					for (const toolChunk of toolChunks) {
 						const partialDoc = predictiveArgs.push(
 							toolChunk,
 							Date.now(),
 						);
-						if (partialDoc !== null) {
-							// Emit intermediate streaming update for predictive state
-							console.log(
-								"[Project Document Generator] Predictive state update:",
-								{
-									partialDocLength: partialDoc.length,
-									...(redactContent
-										? {}
-										: {
-												preview: `${partialDoc.substring(0, 50)}...`,
-											}),
-								},
+						const range = metadata?.document_section as
+							| SectionRange
+							| undefined;
+						let preview = partialDoc;
+						if (range && partialDoc !== null) {
+							if (
+								!generalDocumentChat ||
+								metadata?.document_revision !== true
+							) {
+								continue;
+							}
+							const body = sectionBody(
+								currentDocument,
+								range,
+								partialDoc,
+								true,
 							);
-
+							preview = body.trim()
+								? replaceBody(currentDocument, range, body)
+								: null;
+						}
+						if (preview !== null) {
 							yield {
 								nodeName: lastNodeName,
 								state: {
-									streamingContent: partialDoc,
-									document: partialDoc, // Also update document for UI consistency
+									streamingContent: preview,
+									document: preview, // Also update document for UI consistency
 								},
 								// Preview-only: each partial supersedes the last, and the
 								// authoritative content arrives via the node "updates"

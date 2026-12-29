@@ -11,11 +11,29 @@ vi.mock("../src/lib/redis-publisher", () => ({
 describe("publishOrchestratorEvent", () => {
 	beforeEach(() => {
 		vi.resetModules();
+		vi.stubEnv("NEXT_PUBLIC_PARTYKIT_HOST", "live.example.com");
 	});
 
 	afterEach(() => {
 		vi.unstubAllGlobals();
+		vi.unstubAllEnvs();
 		vi.restoreAllMocks();
+	});
+
+	it("skips publishing when there is no live service", async () => {
+		vi.stubEnv("NEXT_PUBLIC_PARTYKIT_HOST", "");
+		vi.stubEnv("NEXT_PUBLIC_ENABLE_COLLABORATION", "false");
+		const fetchMock = vi.fn();
+		vi.stubGlobal("fetch", fetchMock);
+		const { publishOrchestratorEvent } = await import(
+			"../src/activities/orchestrator/utils/partykit-publisher"
+		);
+		await publishOrchestratorEvent({
+			type: "heartbeat",
+			executionId: "exec-1",
+			data: {},
+		});
+		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
 	it("resolves and warns when fetch rejects", async () => {

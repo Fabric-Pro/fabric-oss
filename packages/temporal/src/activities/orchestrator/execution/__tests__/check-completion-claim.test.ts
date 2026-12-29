@@ -83,6 +83,45 @@ beforeEach(() => {
 	});
 });
 
+const definition = {
+	userId: INPUT.userId,
+	organizationId: INPUT.organizationId,
+	userRequest: "What is a service catalog?",
+	plainExplanation: true,
+	reply: "A **service catalog** is a directory of services. It helps teams find owners.",
+};
+it("answers standalone definitions without another model call", async () => {
+	expect(await checkCompletionClaimActivity(definition)).toEqual({
+		unbackedClaim: false,
+		judgedBy: "none",
+		usage: { inputTokens: 0, outputTokens: 0 },
+	});
+	expect(h.getDecisionModel).not.toHaveBeenCalled();
+	expect(h.getLanguageModel).not.toHaveBeenCalled();
+});
+it.each([
+	"I checked the catalog.",
+	"Done. A catalog is a directory.",
+	"A catalog is a directory. I sent the report.",
+	"A catalog is a directory and is now active.",
+	"A catalog is already in place.",
+	"A catalog is a directory. It is configured.",
+	"A catalog is a directory. It is at https://example.com.",
+])("still checks a possible action in %s", async (reply) => {
+	decisionAnswer(0.99);
+	expect(
+		(await checkCompletionClaimActivity({ ...definition, reply }))
+			.unbackedClaim,
+	).toBe(true);
+});
+it("requires the workflow's standalone question signal", async () => {
+	decisionAnswer(0.02);
+	await checkCompletionClaimActivity({
+		...definition,
+		plainExplanation: undefined,
+	});
+	expect(h.getDecisionModel).toHaveBeenCalledOnce();
+});
 describe("with a decision model", () => {
 	it("finds a confident claim and returns the correction for the next round", async () => {
 		decisionAnswer(0.97);
@@ -178,7 +217,7 @@ describe("with a decision model", () => {
 					: null,
 		);
 
-		await checkCompletionClaimActivity(INPUT);
+		await checkCompletionClaimActivity(definition);
 
 		expect(
 			h.decide.mock.calls[0][0].questions.claimsAction.instructions,

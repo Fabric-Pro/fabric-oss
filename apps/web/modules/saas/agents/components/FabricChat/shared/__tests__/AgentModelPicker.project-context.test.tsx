@@ -46,7 +46,7 @@ it("preserves configured Project Context when selecting an instance in the share
 			/>
 		</QueryClientProvider>,
 	);
-	fireEvent.click(screen.getByRole("button", { name: "Agents" }));
+	fireEvent.click(screen.getByRole("button", { name: "Model & agents" }));
 	fireEvent.click(
 		await screen.findByRole("button", { name: /Example Agent/ }),
 	);

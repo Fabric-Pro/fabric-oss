@@ -1,7 +1,7 @@
 /**
  * Pure shaping of a loaded time report for the report screen: one expandable
- * row per project with its entries, the people and projects the filters offer,
- * and what a failed read means.
+ * row per project with its people and their entries, the people and projects
+ * the filters offer, and what a failed read means.
  */
 
 import { ORPCError } from "@orpc/client";
@@ -15,12 +15,51 @@ export type TimeReportRow = TimeReport["rows"][number];
 
 type TimeReportProject = TimeReport["projects"][number];
 
-export interface ReportTableProject extends TimeReportProject {
-	/** The project's entries, in the report's order (by work date). */
+export interface ReportTablePerson {
+	/** The user id, or the saved name once the account is deleted. */
+	key: string;
+	userName: string;
+	billableMinutes: number;
+	nonBillableMinutes: number;
+	totalMinutes: number;
+	/** The person's entries on the project, in the report's order. */
 	entries: TimeReportRow[];
 }
 
-/** The report's projects, in its order, each with its own entries. */
+export interface ReportTableProject extends TimeReportProject {
+	/** Everyone with time on the project, by name. */
+	people: ReportTablePerson[];
+}
+
+/** Matches how the server counts people, so the rows add up to `peopleCount`. */
+function groupByPerson(rows: TimeReportRow[]): ReportTablePerson[] {
+	const people = new Map<string, ReportTablePerson>();
+	for (const row of rows) {
+		const key = row.userId ?? `deleted:${row.userName}`;
+		const person = people.get(key) ?? {
+			key,
+			userName: row.userName,
+			billableMinutes: 0,
+			nonBillableMinutes: 0,
+			totalMinutes: 0,
+			entries: [],
+		};
+		if (row.billable) {
+			person.billableMinutes += row.durationMinutes;
+		} else {
+			person.nonBillableMinutes += row.durationMinutes;
+		}
+		person.totalMinutes += row.durationMinutes;
+		person.entries.push(row);
+		people.set(key, person);
+	}
+	return [...people.values()].sort(
+		(a, b) =>
+			a.userName.localeCompare(b.userName) || a.key.localeCompare(b.key),
+	);
+}
+
+/** The report's projects, in its order, each with its people's entries. */
 export function buildReportTable(report: TimeReport): ReportTableProject[] {
 	const entries = new Map<string, TimeReportRow[]>();
 	for (const row of report.rows) {
@@ -33,7 +72,7 @@ export function buildReportTable(report: TimeReport): ReportTableProject[] {
 	}
 	return report.projects.map((project) => ({
 		...project,
-		entries: entries.get(project.projectId) ?? [],
+		people: groupByPerson(entries.get(project.projectId) ?? []),
 	}));
 }
 

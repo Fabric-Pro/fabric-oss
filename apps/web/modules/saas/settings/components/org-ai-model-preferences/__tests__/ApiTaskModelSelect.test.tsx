@@ -106,10 +106,11 @@ async function open(user: ReturnType<typeof userEvent.setup>) {
 		name: /^Complex work on API billing/,
 	});
 	await user.click(trigger);
-	return {
-		trigger,
-		input: screen.getByRole("combobox", { name: "Search models" }),
-	};
+	const input = screen.getByRole("combobox", { name: "Search models" });
+	// The popover focuses its search box in the next animation frame. A key
+	// pressed before that goes to the trigger, and cmdk never handles it.
+	await waitFor(() => expect(input).toHaveFocus());
+	return { trigger, input };
 }
 
 describe("searchable API task picker", () => {
@@ -316,7 +317,6 @@ it("focuses search on open without scrolling, including cmdk keyboard selection"
 	try {
 		const { user } = setup();
 		const { input } = await open(user);
-		await waitFor(() => expect(input).toHaveFocus());
 		const callsForInput = () =>
 			focus.mock.calls.filter(
 				(_, index) => focus.mock.instances[index] === input,

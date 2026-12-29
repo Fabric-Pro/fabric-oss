@@ -9,9 +9,16 @@ import {
 	DialogHeader,
 	DialogTitle,
 } from "@ui/components/dialog";
+import dynamic from "next/dynamic";
 import { useTranslations } from "next-intl";
 
+const WorkspaceSetup = dynamic(() =>
+	import("./WorkspaceSetup").then((m) => m.WorkspaceSetup),
+);
+
 type Props = {
+	guided?: boolean;
+	connections?: React.ReactNode;
 	/** Start the guided tour. */
 	onStartTour: () => void;
 	/**
@@ -22,20 +29,16 @@ type Props = {
 	onDismiss: () => void;
 };
 
-/**
- * The first moment a new account sees. One centred choice — take the tour, or
- * go it alone — instead of the area-listing drawer that used to open here,
- * where the tour button sat in a footer below everything else.
- *
- * Purely presentational: it owns no onboarding state and reads no query. The
- * controller decides when it is mounted and what each action does, which is why
- * the one-shot behaviour needs no new flag — the existing first-login marker
- * already records that this surface has fired.
- */
-export function GetStartedWelcomeDialog({ onStartTour, onDismiss }: Props) {
+/** The controller owns the one-time welcome and its tour actions. */
+export function GetStartedWelcomeDialog({
+	onStartTour,
+	onDismiss,
+	guided,
+	connections,
+}: Props) {
 	const t = useTranslations();
 
-	return (
+	const fallback = (
 		<Dialog
 			open
 			onOpenChange={(next) => {
@@ -46,7 +49,7 @@ export function GetStartedWelcomeDialog({ onStartTour, onDismiss }: Props) {
 				}
 			}}
 		>
-			<DialogContent className="sm:max-w-[420px]">
+			<DialogContent className="sm:max-w-lg">
 				<DialogHeader>
 					<DialogTitle>
 						{t("onboarding.tour.welcome.title")}
@@ -55,6 +58,7 @@ export function GetStartedWelcomeDialog({ onStartTour, onDismiss }: Props) {
 						{t("onboarding.tour.welcome.body")}
 					</DialogDescription>
 				</DialogHeader>
+				{connections}
 				<DialogFooter className="sm:justify-between">
 					<Button type="button" variant="ghost" onClick={onDismiss}>
 						{t("onboarding.tour.welcome.dismiss")}
@@ -65,5 +69,14 @@ export function GetStartedWelcomeDialog({ onStartTour, onDismiss }: Props) {
 				</DialogFooter>
 			</DialogContent>
 		</Dialog>
+	);
+	return guided ? (
+		<WorkspaceSetup
+			onStartTour={onStartTour}
+			onDismiss={onDismiss}
+			fallback={fallback}
+		/>
+	) : (
+		fallback
 	);
 }

@@ -717,51 +717,68 @@ export const ensureBuckets = async (bucketNames: string[]): Promise<void> => {
 
 	await Promise.all(
 		bucketNames.map(async (bucket) => {
+			let exists: boolean;
 			try {
-				await withProviderBreaker("aws_s3", "head_bucket", () =>
-					client.send(new HeadBucketCommand({ Bucket: bucket })),
-				);
-			} catch (e: unknown) {
-				const httpStatus = (
-					e as { $metadata?: { httpStatusCode?: number } }
-				).$metadata?.httpStatusCode;
-				const name = (e as { name?: string }).name;
-				const code = httpStatus ?? name;
-
-				// Bucket doesn't exist (404) or we got NotFound/NoSuchBucket.
-				// S3-compatible endpoints (MinIO, R2) may return UnknownError when
-				// the 404 response body isn't parseable AWS XML — treat it the same.
-				if (
-					code === 404 ||
-					code === "NotFound" ||
-					code === "NoSuchBucket" ||
-					name === "UnknownError"
-				) {
-					logger.info(`Creating missing storage bucket: ${bucket}`);
-					try {
-						await withProviderBreaker(
-							"aws_s3",
-							"create_bucket",
-							() =>
-								client.send(
-									new CreateBucketCommand({ Bucket: bucket }),
-								),
-						);
-					} catch (createErr: unknown) {
-						// BucketAlreadyOwnedByYou is fine (race condition)
-						if (
-							(createErr as { name?: string }).name !==
-							"BucketAlreadyOwnedByYou"
-						) {
-							logger.error(
-								`Failed to create bucket ${bucket}:`,
-								createErr,
+				exists = await withProviderBreaker(
+					"aws_s3",
+					"head_bucket",
+					async () => {
+						try {
+							await client.send(
+								new HeadBucketCommand({ Bucket: bucket }),
 							);
+							return true;
+						} catch (error) {
+							// Missing buckets are expected during startup. Count only real
+							// provider failures against the shared storage circuit breaker.
+							const failure = error as {
+								name?: string;
+								$metadata?: { httpStatusCode?: number };
+							};
+							const code =
+								failure?.$metadata?.httpStatusCode ??
+								failure?.name;
+							if (
+								code === 404 ||
+								code === "NotFound" ||
+								code === "NoSuchBucket"
+							) {
+								return false;
+							}
+							throw error;
 						}
-					}
-				} else {
-					logger.error(`Failed to check bucket ${bucket}:`, e);
-				}
+					},
+				);
+			} catch (error) {
+				logger.error(`Failed to check bucket ${bucket}:`, error);
+				return;
+			}
+			if (exists) {
+				return;
+			}
+			logger.info(`Creating missing storage bucket: ${bucket}`);
+			try {
+				await withProviderBreaker(
+					"aws_s3",
+					"create_bucket",
+					async () => {
+						try {
+							await client.send(
+								new CreateBucketCommand({ Bucket: bucket }),
+							);
+						} catch (error) {
+							// Another server may have created the same bucket after HEAD.
+							if (
+								(error as { name?: string })?.name !==
+								"BucketAlreadyOwnedByYou"
+							) {
+								throw error;
+							}
+						}
+					},
+				);
+			} catch (error) {
+				logger.error(`Failed to create bucket ${bucket}:`, error);
 			}
 		}),
 	);

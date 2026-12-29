@@ -1,3 +1,4 @@
+import { runWithDispatchGuard } from "@repo/utils/dispatch-guard";
 /**
  * Tests for Direct Chat Activities
  *
@@ -252,8 +253,20 @@ describe("Direct Chat Activities", () => {
 					["example-document"],
 				);
 				await vi.runAllTimersAsync();
+				expect(findDocuments).toHaveBeenCalledWith(
+					expect.objectContaining({
+						where: expect.objectContaining({
+							chatId: "example-chat",
+							chat: {
+								userId: "example-user",
+								organizationId: "example-org",
+							},
+						}),
+					}),
+				);
 				await expect(result).resolves.toEqual({
-					context: "",
+					context:
+						"The attachments could not be read. Ask the user to check access or processing status.",
 					chunkCount: 0,
 				});
 			} finally {
@@ -288,6 +301,62 @@ describe("Direct Chat Activities", () => {
 			expect(result.chunkCount).toBe(0);
 		});
 
+		it.each([true, false])(
+			"distinguishes a partial attachment miss from losing access during retrieval (%s)",
+			async (remaining) => {
+				const ready = {
+					id: "doc-a",
+					filename: "Example.pdf",
+					status: "READY",
+				};
+				findDocuments
+					.mockResolvedValueOnce([ready])
+					.mockResolvedValueOnce(remaining ? [ready] : []);
+				vi.mocked(retrieveContext).mockResolvedValueOnce([]);
+				const result = await retrieveRagContextForDirectChatActivity(
+					"query",
+					"user",
+					"org",
+					"chat",
+					["doc-a", "doc-b"],
+				);
+				expect(result.context).toContain(
+					remaining
+						? "Some attachments were unavailable"
+						: "could not be read",
+				);
+				expect(result.context.includes("Example.pdf")).toBe(remaining);
+				expect(
+					vi.mocked(retrieveContext).mock.calls[0][0].documentIds,
+				).toEqual(["doc-a"]);
+			},
+		);
+		it("propagates a dispatch stop through attachment retrieval", async () => {
+			const stop = new Error("turn stopped");
+			findDocuments.mockRejectedValueOnce(stop);
+			await expect(
+				runWithDispatchGuard(
+					{
+						key: "example",
+						assertDispatchable: async () => {},
+						abortSignal: () => undefined,
+						rethrowIfStopped(error) {
+							if (error === stop) {
+								throw stop;
+							}
+						},
+					},
+					() =>
+						retrieveRagContextForDirectChatActivity(
+							"query",
+							"user",
+							"org",
+							"chat",
+							["file"],
+						),
+				),
+			).rejects.toBe(stop);
+		});
 		it("should retrieve RAG context when documents are attached", async () => {
 			// Mock document status check - documents are ready
 			(
@@ -308,13 +377,17 @@ describe("Direct Chat Activities", () => {
 					id: "chunk-1",
 					content: "This is relevant content from the document.",
 					documentId: "doc-123",
-					score: 0.95,
+					filename: "test.pdf",
+					metadata: { pageNumber: 3 },
+					similarity: 0.95,
 				},
 				{
 					id: "chunk-2",
 					content: "Another relevant section.",
 					documentId: "doc-123",
-					score: 0.85,
+					filename: "test.pdf",
+					metadata: { pageNumber: 3 },
+					similarity: 0.85,
 				},
 			];
 			(retrieveContext as ReturnType<typeof vi.fn>).mockResolvedValueOnce(
@@ -339,6 +412,9 @@ describe("Direct Chat Activities", () => {
 			);
 
 			expect(result.chunkCount).toBe(2);
+			expect(result.sources?.map((source) => source.title)).toEqual([
+				"test.pdf, page 3",
+			]);
 			expect(result.context).toContain("Context from Attached Documents");
 			expect(retrieveContext).toHaveBeenCalledWith({
 				chatId: "chat-123",
@@ -398,12 +474,13 @@ describe("Direct Chat Activities", () => {
 			const result = await retrieveRagContextForDirectChatActivity(
 				"Search query",
 				"user-123",
-				undefined,
+				"org-456",
 				"chat-123",
 				["doc-123"],
 			);
 
-			expect(result.context).toContain("Document Processing Error");
+			expect(result.context).toContain("Document search was unavailable");
+			expect(result.context).not.toContain("Vector database");
 			expect(result.chunkCount).toBe(0);
 		});
 
@@ -434,7 +511,7 @@ describe("Direct Chat Activities", () => {
 			const result = await retrieveRagContextForDirectChatActivity(
 				"Completely unrelated query",
 				"user-123",
-				undefined,
+				"org-456",
 				"chat-123",
 				["doc-456"],
 			);
@@ -445,56 +522,26 @@ describe("Direct Chat Activities", () => {
 			expect(result.chunkCount).toBe(0);
 		});
 
-		it("should use placeholder chatId when not provided", async () => {
-			// Mock document status check - documents are ready
-			(
-				db.chatDocument.findMany as ReturnType<typeof vi.fn>
-			).mockResolvedValue([
-				{
-					id: "doc-123",
-					filename: "test.pdf",
-					status: "READY",
-				},
-			]);
-
-			// getRAGProviderConfig is already mocked in @repo/ai mock to return test-api-key
-
-			const mockChunks = [
-				{
-					id: "chunk-1",
-					content: "Test",
-					documentId: "doc-1",
-					score: 0.9,
-				},
-			];
-			(retrieveContext as ReturnType<typeof vi.fn>).mockResolvedValueOnce(
-				mockChunks,
-			);
-			(
-				formatContextForLLM as ReturnType<typeof vi.fn>
-			).mockReturnValueOnce("Formatted");
-
-			await retrieveRagContextForDirectChatActivity(
-				"Query",
-				"user-123",
-				undefined,
-				undefined, // No chatId
-				["doc-123"],
-			);
-
-			// Should have been called with a generated chatId and the documents provider
-			expect(retrieveContext).toHaveBeenCalledWith(
-				expect.objectContaining({
-					chatId: expect.stringContaining("direct-chat-"),
-					providerConfig: {
-						apiKey: "test-api-key",
-						provider: "OPENAI_DIRECT",
-					},
-				}),
-			);
-		});
+		it.each([
+			["org-456", undefined],
+			[undefined, "chat-123"],
+		])(
+			"refuses an attachment without a complete organization and chat scope (%s, %s)",
+			async (org, chat) => {
+				const result = await retrieveRagContextForDirectChatActivity(
+					"Query",
+					"user-123",
+					org,
+					chat,
+					["doc-123"],
+				);
+				expect(result.chunkCount).toBe(0);
+				expect(result.context).toContain("could not be checked");
+				expect(findDocuments).not.toHaveBeenCalled();
+				expect(retrieveContext).not.toHaveBeenCalled();
+			},
+		);
 	});
-
 	describe("TokenUsage type", () => {
 		it("should have correct structure for token usage", async () => {
 			// TokenUsage should have these optional fields

@@ -45,6 +45,10 @@ describe("CopilotSidebarLauncher", () => {
 		render(<CopilotSidebarLauncher />);
 
 		const button = screen.getByRole("button", { name: "AI Assistant" });
+		expect(button.querySelector('svg[data-icon="stella"]')).toHaveAttribute(
+			"aria-hidden",
+			"true",
+		);
 		fireEvent.click(button);
 		expect(setOpenMock).toHaveBeenCalledWith(true);
 	});

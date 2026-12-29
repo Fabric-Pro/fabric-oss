@@ -49,7 +49,7 @@ const {
 vi.mock("@repo/database", () => ({
 	DocumentGenerationInProgressError: DocumentGenerationInProgressErrorMock,
 	DocumentVersionConflictError: DocumentVersionConflictErrorMock,
-	getDocumentById: vi.fn(),
+	getDocumentVersionTarget: vi.fn(),
 	hasProjectAccess: vi.fn(),
 	isProposalClientDocument: vi.fn(),
 	restoreDocumentVersion: vi.fn(),
@@ -72,7 +72,7 @@ vi.mock("../../../../../orpc/procedures", () => {
 });
 
 import {
-	getDocumentById,
+	getDocumentVersionTarget,
 	hasProjectAccess,
 	isProposalClientDocument,
 	restoreDocumentVersion,
@@ -110,7 +110,7 @@ const RESTORED_BODY = "## Scope\n\nThe body of version 2.";
 beforeEach(() => {
 	vi.clearAllMocks();
 	vi.mocked(hasProjectAccess).mockResolvedValue(true);
-	vi.mocked(getDocumentById).mockResolvedValue({
+	vi.mocked(getDocumentVersionTarget).mockResolvedValue({
 		id: "doc-1",
 		projectId: "p1",
 	} as never);
@@ -165,7 +165,7 @@ describe("restoreVersionProcedure", () => {
 	});
 
 	it("refuses a document from another project before restoring or emitting", async () => {
-		vi.mocked(getDocumentById).mockResolvedValue({
+		vi.mocked(getDocumentVersionTarget).mockResolvedValue({
 			id: "doc-1",
 			projectId: "p-other",
 		} as never);
@@ -178,7 +178,7 @@ describe("restoreVersionProcedure", () => {
 	});
 
 	it("restores a document that is not a Proposal even while it is generating", async () => {
-		vi.mocked(getDocumentById).mockResolvedValue({
+		vi.mocked(getDocumentVersionTarget).mockResolvedValue({
 			id: "doc-1",
 			projectId: "p1",
 			type: "PRD",
@@ -219,7 +219,7 @@ describe("restoreVersionProcedure on a Proposal", () => {
 		"refuses a restore while the run is %s (Proposal gate on: %s), writing and emitting nothing",
 		async (status, gateOn) => {
 			vi.mocked(isProposalClientDocument).mockResolvedValue(gateOn);
-			vi.mocked(getDocumentById).mockResolvedValue(
+			vi.mocked(getDocumentVersionTarget).mockResolvedValue(
 				proposal(status) as never,
 			);
 
@@ -238,7 +238,7 @@ describe("restoreVersionProcedure on a Proposal", () => {
 	// the query's default for a Proposal's content write, with no option.
 	it("restores a finished Proposal with the Proposal gate off, without consulting it", async () => {
 		vi.mocked(isProposalClientDocument).mockResolvedValue(false);
-		vi.mocked(getDocumentById).mockResolvedValue(
+		vi.mocked(getDocumentVersionTarget).mockResolvedValue(
 			proposal("COMPLETE") as never,
 		);
 
@@ -252,7 +252,7 @@ describe("restoreVersionProcedure on a Proposal", () => {
 	});
 
 	it("restores a finished Proposal and tells open editors", async () => {
-		vi.mocked(getDocumentById).mockResolvedValue(
+		vi.mocked(getDocumentVersionTarget).mockResolvedValue(
 			proposal("COMPLETE") as never,
 		);
 
@@ -266,7 +266,7 @@ describe("restoreVersionProcedure on a Proposal", () => {
 	});
 
 	it("refuses a restore when a run is queued between the read and the write", async () => {
-		vi.mocked(getDocumentById).mockResolvedValue(
+		vi.mocked(getDocumentVersionTarget).mockResolvedValue(
 			proposal("COMPLETE") as never,
 		);
 		vi.mocked(restoreDocumentVersion).mockRejectedValue(
@@ -281,7 +281,7 @@ describe("restoreVersionProcedure on a Proposal", () => {
 	});
 
 	it("answers CONFLICT when a save lands between the read and the guarded write", async () => {
-		vi.mocked(getDocumentById).mockResolvedValue(
+		vi.mocked(getDocumentVersionTarget).mockResolvedValue(
 			proposal("COMPLETE") as never,
 		);
 		vi.mocked(restoreDocumentVersion).mockRejectedValue(

@@ -81,3 +81,61 @@ describe("ChatWelcome flat starters", () => {
 		},
 	);
 });
+
+it("starts the tutor from the shared library without putting example data in the composer", async () => {
+	const { findPromptStarter } = await import(
+		"@saas/prompts/lib/prompt-starters"
+	);
+	const onChoose = vi.fn();
+	render(<ChatWelcome onSuggestionClick={onChoose} />);
+	fireEvent.click(screen.getByRole("button", { name: "More prompts" }));
+	fireEvent.click(screen.getByRole("button", { name: /Socratic tutor/ }));
+	expect(onChoose).toHaveBeenCalledExactlyOnceWith(
+		findPromptStarter("tutor")?.content,
+	);
+});
+
+it("keeps specialist starters behind More prompts and opens the exact draft", async () => {
+	const { findPromptStarter } = await import(
+		"@saas/prompts/lib/prompt-starters"
+	);
+	const choose = vi.fn();
+	render(<ChatWelcome onSuggestionClick={choose} />);
+	expect(screen.queryByText("Check release readiness")).toBeNull();
+	fireEvent.click(screen.getByRole("button", { name: "More prompts" }));
+	for (const id of ["discovery", "prd", "design", "release"]) {
+		const starter = findPromptStarter(id);
+		if (!starter) {
+			throw new Error(id);
+		}
+		fireEvent.click(screen.getByText(starter.name));
+		expect(choose).toHaveBeenLastCalledWith(starter.content);
+	}
+	fireEvent.click(screen.getByRole("button", { name: "Show fewer prompts" }));
+	expect(screen.queryByText("Review a PRD")).toBeNull();
+});
+it("keeps the draft clear of suggestions and old prompt boilerplate", async () => {
+	const { findPromptStarter } = await import(
+		"@saas/prompts/lib/prompt-starters"
+	);
+	const resume = {
+		title: `${findPromptStarter("meeting")?.content.slice(0, 50)}...`,
+		lastActiveLabel: "Yesterday",
+		onResume: vi.fn(),
+	};
+	const view = (drafting: boolean) => (
+		<ChatWelcome
+			composer={<textarea aria-label="Draft" />}
+			drafting={drafting}
+			onSuggestionClick={vi.fn()}
+			resume={resume}
+		/>
+	);
+	const { rerender } = render(view(false));
+	expect(screen.queryByText(/Work in this chat only/)).toBeNull();
+	fireEvent.click(screen.getByRole("button", { name: /Resume/ }));
+	expect(resume.onResume).toHaveBeenCalledOnce();
+	rerender(view(true));
+	expect(screen.getByRole("textbox")).toBeVisible();
+	expect(screen.queryByRole("button")).toBeNull();
+});

@@ -181,6 +181,12 @@ export function createWeaveExecutionStream(
 				}
 			}
 
+			// The client can leave during the replay query, before there is a
+			// keepalive timer for teardown() to clear.
+			if (closed) {
+				return;
+			}
+
 			// Send SSE comments as keepalives every 25s to prevent
 			// proxy/load-balancer idle timeouts during long weave executions
 			keepaliveTimer = setInterval(() => {
@@ -199,6 +205,11 @@ export function createWeaveExecutionStream(
 			if (redisUrl) {
 				try {
 					const Redis = (await import("ioredis")).default;
+					// The client can leave during the import, before there is a
+					// subscriber for teardown() to release.
+					if (closed) {
+						return;
+					}
 					redisSubscriber = new Redis(redisUrl, {
 						maxRetriesPerRequest: 1,
 						// Without this, ioredis disables TCP keepalive and an idle

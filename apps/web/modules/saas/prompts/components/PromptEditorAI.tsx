@@ -92,7 +92,8 @@ type Props = {
 	}) => void;
 	onCancel: () => void;
 	isLoading?: boolean;
-	canEditScope?: boolean;
+	canPublishTeam?: boolean;
+	canPublishSystem?: boolean;
 	organizationId?: string;
 };
 
@@ -323,15 +324,15 @@ function PromptEditorAIInner({
 	onSave,
 	onCancel,
 	isLoading = false,
-	canEditScope = true,
-	organizationId,
+	canPublishTeam = false,
+	canPublishSystem = false,
 }: Props) {
 	const [name, setName] = useState(initialData?.name ?? "");
 	const [description, setDescription] = useState(
 		initialData?.description ?? "",
 	);
 	const [scope, setScope] = useState<PromptScope>(
-		initialData?.scope ?? (organizationId ? "ORG" : "USER"),
+		initialData?.scope ?? "USER",
 	);
 	const [format, setFormat] = useState<PromptFormat>(
 		initialData?.format ?? "PLAIN_TEXT",
@@ -617,25 +618,24 @@ function PromptEditorAIInner({
 	);
 	return (
 		<div className="flex gap-6">
-			<div className="flex-1">
+			<div className="min-w-0 flex-1">
 				<form onSubmit={handleSubmit} className="space-y-6">
 					<Collapsible
 						open={isMetadataOpen}
 						onOpenChange={setIsMetadataOpen}
 					>
-						<Card className="p-6">
+						<Card className="p-4">
 							<CollapsibleTrigger asChild>
 								<button
 									type="button"
 									className="flex items-center justify-between w-full text-left"
 								>
 									<div>
-										<h2 className="text-xl font-semibold">
-											Prompt Details
+										<h2 className="text-[0.9375rem] leading-normal font-medium">
+											Prompt details
 										</h2>
 										<p className="text-sm text-muted-foreground mt-1">
-											{name || "Untitled Prompt"} •{" "}
-											{format} • {scope}
+											{name || "Untitled prompt"}
 										</p>
 									</div>
 									{isMetadataOpen ? (
@@ -649,7 +649,7 @@ function PromptEditorAIInner({
 							<CollapsibleContent className="mt-6">
 								<div className="space-y-4">
 									{/* Name */}
-									<div className="grid grid-cols-[200px_1fr] gap-4 items-start">
+									<div className="grid gap-2 sm:grid-cols-[120px_minmax(0,1fr)] sm:gap-4 items-start">
 										<Label htmlFor="name" className="pt-2">
 											Name{" "}
 											<span className="text-destructive">
@@ -668,7 +668,7 @@ function PromptEditorAIInner({
 									</div>
 
 									{/* Description */}
-									<div className="grid grid-cols-[200px_1fr] gap-4 items-start">
+									<div className="grid gap-2 sm:grid-cols-[120px_minmax(0,1fr)] sm:gap-4 items-start">
 										<Label
 											htmlFor="description"
 											className="pt-2"
@@ -686,7 +686,7 @@ function PromptEditorAIInner({
 									</div>
 
 									{/* Scope */}
-									<div className="grid grid-cols-[200px_1fr] gap-4 items-start">
+									<div className="grid gap-2 sm:grid-cols-[120px_minmax(0,1fr)] sm:gap-4 items-start">
 										<Label htmlFor="scope" className="pt-2">
 											Scope{" "}
 											<span className="text-destructive">
@@ -698,31 +698,34 @@ function PromptEditorAIInner({
 											onValueChange={(value) =>
 												setScope(value as PromptScope)
 											}
-											disabled={!canEditScope}
+											disabled={
+												!canPublishTeam &&
+												!canPublishSystem
+											}
 										>
 											<SelectTrigger id="scope">
 												<SelectValue />
 											</SelectTrigger>
 											<SelectContent>
-												{!organizationId && (
-													<SelectItem value="USER">
-														Personal
-													</SelectItem>
-												)}
-												{organizationId && (
-													<SelectItem value="ORG">
-														Organization
-													</SelectItem>
-												)}
-												<SelectItem value="SYSTEM">
-													System
+												<SelectItem value="USER">
+													My prompts
 												</SelectItem>
+												{canPublishTeam && (
+													<SelectItem value="ORG">
+														Team
+													</SelectItem>
+												)}
+												{canPublishSystem && (
+													<SelectItem value="SYSTEM">
+														System
+													</SelectItem>
+												)}
 											</SelectContent>
 										</Select>
 									</div>
 
 									{/* Format */}
-									<div className="grid grid-cols-[200px_1fr] gap-4 items-start">
+									<div className="grid gap-2 sm:grid-cols-[120px_minmax(0,1fr)] sm:gap-4 items-start">
 										<Label
 											htmlFor="format"
 											className="pt-2"
@@ -765,7 +768,7 @@ function PromptEditorAIInner({
 									</div>
 
 									{/* Category */}
-									<div className="grid grid-cols-[200px_1fr] gap-4 items-start">
+									<div className="grid gap-2 sm:grid-cols-[120px_minmax(0,1fr)] sm:gap-4 items-start">
 										<Label
 											htmlFor="category"
 											className="pt-2"
@@ -783,7 +786,7 @@ function PromptEditorAIInner({
 									</div>
 
 									{/* Tags */}
-									<div className="grid grid-cols-[200px_1fr] gap-4 items-start">
+									<div className="grid gap-2 sm:grid-cols-[120px_minmax(0,1fr)] sm:gap-4 items-start">
 										<Label htmlFor="tags" className="pt-2">
 											Tags
 										</Label>
@@ -845,10 +848,10 @@ function PromptEditorAIInner({
 
 					{/* Content Editor */}
 					<Card className="overflow-hidden">
-						<div className="flex items-center justify-between p-6 pb-4">
+						<div className="flex flex-wrap items-center justify-between gap-2 p-4 pb-0">
 							<div className="flex items-center gap-3">
-								<h2 className="text-xl font-semibold">
-									Prompt Content
+								<h2 className="text-[0.9375rem] leading-normal font-medium">
+									Instructions
 								</h2>
 								<Badge variant="secondary" className="text-xs">
 									{format === "PLAIN_TEXT"
@@ -956,15 +959,16 @@ function PromptEditorAIInner({
 								</div>
 							</>
 						) : (
-							<div className="p-6">
+							<div className="p-4">
 								<Textarea
 									value={rawContent}
 									onChange={(e) =>
 										handleRawContentChange(e.target.value)
 									}
 									placeholder={`Enter your ${format.toLowerCase().replace("_", " ")} prompt here...`}
-									rows={20}
-									className="font-mono text-sm resize-none"
+									aria-label="Prompt instructions"
+									rows={12}
+									className="text-sm resize-y"
 									disabled={isAILoading}
 								/>
 								<div className="mt-4 space-y-2">

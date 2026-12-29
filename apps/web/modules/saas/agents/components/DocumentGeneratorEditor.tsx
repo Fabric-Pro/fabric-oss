@@ -89,7 +89,9 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { toast } from "sonner";
+import { isEmptyExtractionAgainstBaseline } from "../../projects/lib/confirm-noop-guards";
 import { getEditorMarkdownForSave } from "../../projects/lib/editor-markdown-save";
+import { hasUnansweredConfirmCall } from "../../projects/lib/has-unanswered-confirm-call";
 
 const EMPTY_MESSAGES: [] = [];
 const PAGE_AGENT_KEYS = [
@@ -235,6 +237,9 @@ export function DocumentGeneratorEditor({
 		session.isLoading ? EMPTY_MESSAGES : session.messages,
 	);
 
+	// The stream ends before the user decides. A pending diff is not a saved draft.
+	const awaitingDecision = hasUnansweredConfirmCall(internalMessages);
+
 	// Organization context for document uploads
 	const { organizationId } = useOrganizationContext();
 
@@ -320,6 +325,13 @@ export function DocumentGeneratorEditor({
 	// Declared here (above the session-persistence handlers) so those handlers
 	// can reset the baseline on "New conversation" / load-history.
 	const baselineRef = useRef<string>("");
+	// A failed review can leave a transient diff in the editor. Do not promote
+	// it to the baseline when the tool reply ends loading. A manual edit creates
+	// a new immutable ProseMirror document and resumes normal synchronization.
+	const failedReviewDoc = useRef<unknown>(null);
+	// A tool response starts another run which can echo the original proposal.
+	// Never render that echo as a new edit.
+	const reviewedProposal = useRef<string | null>(null);
 	const wasLoadingRef = useRef(false);
 
 	// === SESSION PERSISTENCE (AgentConversation) ===
@@ -454,6 +466,8 @@ export function DocumentGeneratorEditor({
 		hydratedIdsRef.current = new Set();
 		// Reset the streaming baseline so the next turn diffs from a clean slate.
 		baselineRef.current = "";
+		failedReviewDoc.current = null;
+		reviewedProposal.current = null;
 		toast.success("Started a new conversation");
 	}, [setCopilotMessages]);
 
@@ -499,6 +513,8 @@ export function DocumentGeneratorEditor({
 				setConversationId(id);
 				conversationIdRef.current = id;
 				baselineRef.current = "";
+				failedReviewDoc.current = null;
+				reviewedProposal.current = null;
 			} catch (err) {
 				const message =
 					err instanceof Error
@@ -530,7 +546,7 @@ export function DocumentGeneratorEditor({
 		extensions,
 		immediatelyRender: false,
 		editorProps: {
-			attributes: { class: "p-10 tiptap" },
+			attributes: { class: "tiptap" },
 		},
 	});
 
@@ -538,6 +554,7 @@ export function DocumentGeneratorEditor({
 		state: agentState,
 		setState: setAgentState,
 		nodeName,
+		isHistoryReplay,
 	} = usePageAgent<AgentState>(
 		agentId,
 		{
@@ -557,6 +574,20 @@ export function DocumentGeneratorEditor({
 	const setAgentStateRef = useRef(setAgentState);
 	setAgentStateRef.current = setAgentState;
 
+	function readDraft() {
+		if (
+			!editor ||
+			editor.isDestroyed ||
+			!editor.state?.doc ||
+			editor.state.doc === failedReviewDoc.current ||
+			awaitingDecision
+		) {
+			return null;
+		}
+		failedReviewDoc.current = null;
+		return getEditorMarkdownForSave(editor);
+	}
+
 	// Keep the before-send sync closure (handed to the input factory above as
 	// `handleBeforeSend`) pointing at the latest `editor` + `setAgentStateRef`.
 	// Flushes the current editor markdown into `state.document` synchronously
@@ -567,10 +598,9 @@ export function DocumentGeneratorEditor({
 		if (!editor) {
 			return;
 		}
-		// This component has no persistence path of its own (the
-		// generated doc is exported/applied elsewhere) — it only mirrors editor
-		// content into agent context, so `?? ""` is fine on a failed read.
-		const markdown = getEditorMarkdownForSave(editor) ?? "";
+		// Keep the last readable draft if serialization is temporarily unavailable.
+		const markdown = readDraft() ?? baselineRef.current;
+		reviewedProposal.current = null;
 		flushSync(() => {
 			setAgentStateRef.current({ document: markdown } as AgentState);
 		});
@@ -616,19 +646,15 @@ export function DocumentGeneratorEditor({
 			// This clears the "user scrolled away" flag so auto-scroll works
 			resetScrollTracking();
 
-			// No persistence path here (see note above); `?? ""`
-			// preserves prior behavior on a failed read.
-			const baseline = getEditorMarkdownForSave(editor) ?? "";
+			const baseline = readDraft() ?? baselineRef.current;
 			baselineRef.current = baseline;
-			setCurrentDocument(baseline); // Keep state in sync for other uses
-			console.log("[DocumentGeneratorEditor] Baseline captured:", {
-				length: baseline.length,
-				preview: baseline.substring(0, 100),
-			});
+			setCurrentDocument(baseline);
 		}
 		wasLoadingRef.current = isLoading;
-		editor?.setEditable(!isLoading);
-	}, [isLoading, editor]);
+		if (editor && !editor.isDestroyed) {
+			editor.setEditable(!isLoading && !awaitingDecision);
+		}
+	}, [isLoading, editor, awaitingDecision]);
 
 	// Effect 2: Final diff when nodeName becomes "end"
 	// Uses baselineRef instead of currentDocument state to avoid stale closure
@@ -639,7 +665,12 @@ export function DocumentGeneratorEditor({
 	// VisualSlotControlsGate), so it holds no Glossy visual slot to keep whole
 	// (Fizzy #2589).
 	useEffect(() => {
-		if (nodeName === "end") {
+		if (
+			!isHistoryReplay &&
+			nodeName === "end" &&
+			agentState?.document !== reviewedProposal.current &&
+			!editor?.isDestroyed
+		) {
 			const baseline = baselineRef.current;
 			const newDocument = agentState?.document || "";
 
@@ -667,13 +698,18 @@ export function DocumentGeneratorEditor({
 			}
 		}
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [nodeName, agentState?.document]);
+	}, [isHistoryReplay, nodeName, agentState?.document]);
 
 	// Effect 3: Streaming diff updates
 	// CRITICAL: Uses baselineRef.current instead of currentDocument state
 	// This fixes the race condition where state hasn't updated yet
 	useEffect(() => {
-		if (isLoading) {
+		if (
+			!isHistoryReplay &&
+			isLoading &&
+			agentState?.document !== reviewedProposal.current &&
+			!editor?.isDestroyed
+		) {
 			const baseline = baselineRef.current;
 			const newDocument = agentState?.document || "";
 
@@ -700,16 +736,17 @@ export function DocumentGeneratorEditor({
 			focusOnLastDiff(editor);
 		}
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [agentState?.document, isLoading]);
+	}, [isHistoryReplay, agentState?.document, isLoading]);
 
 	// Effect 4: Sync editor to state when not loading
 	// Also updates baselineRef so it's ready for the next streaming session
 	const editorDocRef = editor?.state?.doc;
 	useEffect(() => {
 		if (!isLoading && editor) {
-			// No persistence path here (see note above); `?? ""`
-			// preserves prior behavior on a failed read.
-			const editorMarkdown = getEditorMarkdownForSave(editor) ?? "";
+			const editorMarkdown = readDraft();
+			if (editorMarkdown === null) {
+				return;
+			}
 			setCurrentDocument(editorMarkdown);
 			baselineRef.current = editorMarkdown; // Keep ref in sync
 			if (agentState?.document !== editorMarkdown) {
@@ -717,7 +754,7 @@ export function DocumentGeneratorEditor({
 			}
 		}
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [editorDocRef, isLoading]);
+	}, [editorDocRef, isLoading, awaitingDecision]);
 
 	// Sync raw content when currentDocument changes
 	useEffect(() => {
@@ -775,50 +812,54 @@ export function DocumentGeneratorEditor({
 			name: "confirm_changes",
 			renderAndWaitForResponse: ({ args, respond, status }) => {
 				const recordVerdict = verdictFactoryRef.current();
+				function applyReview(accept: boolean) {
+					reviewedProposal.current = agentState?.document ?? null;
+					if (!editor || editor.isDestroyed || !editor.state?.doc) {
+						return false;
+					}
+					const baseline = baselineRef.current;
+					const content = accept
+						? getEditorMarkdownForSave(editor)
+						: baseline;
+					const draft = editor.state.doc;
+					try {
+						if (
+							content === null ||
+							(accept &&
+								isEmptyExtractionAgainstBaseline(
+									content,
+									baseline,
+								)) ||
+							!editor.commands.setContent(fromMarkdown(content))
+						) {
+							failedReviewDoc.current =
+								editor.state?.doc ?? draft;
+							return false;
+						}
+					} catch {
+						failedReviewDoc.current = editor.state?.doc ?? draft;
+						return false;
+					}
+					failedReviewDoc.current = null;
+					setCurrentDocument(content);
+					baselineRef.current = content;
+					setAgentStateRef.current({ document: content });
+					void recordVerdict(accept);
+					return true;
+				}
 				return (
 					<ConfirmChanges
 						recordVerdict={recordVerdict}
 						args={args}
 						respond={respond}
 						status={status}
-						onReject={() => {
-							void recordVerdict(false);
-							// Revert to baseline
-							const baseline = baselineRef.current;
-							editor?.commands.setContent(fromMarkdown(baseline));
-							setCurrentDocument(baseline);
-							setAgentState({ document: baseline });
-							console.log(
-								"[DocumentGeneratorEditor] Changes rejected, reverted to baseline",
-							);
-						}}
-						onConfirm={() => {
-							// Confirm: Get the merged content from editor (strips diff tags)
-							// This gives us: original content - deletions + additions
-							// No persistence path here (see note above);
-							// `?? ""` preserves prior behavior on a failed read.
-							const extracted = getEditorMarkdownForSave(editor);
-							if (extracted !== null) {
-								void recordVerdict(true);
-							}
-							const finalContent = extracted ?? "";
-
-							// Set editor to clean content (no diff highlighting)
-							editor?.commands.setContent(
-								fromMarkdown(finalContent),
-							);
-							setCurrentDocument(finalContent);
-							baselineRef.current = finalContent; // CRITICAL: Update baseline for follow-ups
-							setAgentState({ document: finalContent });
-							console.log(
-								"[DocumentGeneratorEditor] Changes accepted, baseline updated",
-							);
-						}}
+						onReject={() => applyReview(false)}
+						onConfirm={() => applyReview(true)}
 					/>
 				);
 			},
 		},
-		[agentState?.document],
+		[agentState?.document, editor],
 	);
 
 	// Patch-mode UX cue: the agent holds state.document at the baseline until
@@ -895,7 +936,7 @@ export function DocumentGeneratorEditor({
 								<CompactDocumentTypeSelector
 									value={documentType}
 									onChange={setDocumentType}
-									disabled={isLoading}
+									disabled={isLoading || awaitingDecision}
 								/>
 							</div>
 							<div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -919,7 +960,10 @@ export function DocumentGeneratorEditor({
 												}
 												size="sm"
 												onClick={handleViewModeToggle}
-												disabled={isLoading}
+												disabled={
+													isLoading ||
+													awaitingDecision
+												}
 											>
 												{viewMode === "rich" ? (
 													<>
@@ -971,7 +1015,7 @@ export function DocumentGeneratorEditor({
 						{editor && <EditorBubbleMenu editor={editor} />}
 						<EditorContent
 							editor={editor}
-							className="prose prose-sm max-w-none dark:prose-invert"
+							className="project-document-prose prose max-w-none dark:prose-invert"
 						/>
 					</div>
 				) : (
@@ -983,7 +1027,7 @@ export function DocumentGeneratorEditor({
 							}
 							placeholder="Enter your document content in markdown format..."
 							className="font-mono text-sm resize-none min-h-[calc(100vh-300px)] w-full"
-							disabled={isLoading}
+							disabled={isLoading || awaitingDecision}
 						/>
 						<div className="mt-4 space-y-2">
 							<p className="text-xs text-muted-foreground">
@@ -1021,8 +1065,8 @@ interface ConfirmChangesProps {
 	args: any;
 	respond: any;
 	status: any;
-	onReject: () => void;
-	onConfirm: () => void;
+	onReject: () => boolean;
+	onConfirm: () => boolean;
 }
 
 function ConfirmChanges({
@@ -1034,80 +1078,71 @@ function ConfirmChanges({
 	onConfirm,
 }: ConfirmChangesProps) {
 	useConfirmChangesVerdictCard(recordVerdict, args?.draftId);
-	const [accepted, setAccepted] = useState<boolean | null>(null);
-	const [hidden, setHidden] = useState(false);
-
-	// Auto-dismiss after user makes a choice
-	useEffect(() => {
-		if (accepted !== null) {
-			const timer = setTimeout(() => setHidden(true), 2000);
-			return () => clearTimeout(timer);
-		}
-	}, [accepted]);
-
-	// If status is not "executing" and user hasn't made a choice,
-	// this is a stale/re-registered component - hide it
-	if (status !== "executing" && accepted === null) {
+	const [decision, setDecision] = useState<
+		"accepted" | "rejected" | "failed" | null
+	>(null);
+	if (decision === "failed") {
+		return (
+			<p role="alert" className="text-sm text-destructive">
+				Couldn’t update the draft. Copy your draft before reloading the
+				editor.
+			</p>
+		);
+	}
+	if (decision !== null) {
+		return (
+			<output
+				data-testid="status-display"
+				className="text-sm text-muted-foreground"
+			>
+				{decision === "accepted"
+					? "Changes accepted"
+					: "Changes rejected"}
+			</output>
+		);
+	}
+	if (status !== "executing" || !respond) {
 		return null;
 	}
 
-	if (hidden) {
-		return null;
+	function decide(accept: boolean) {
+		const applied = accept ? onConfirm() : onReject();
+		if (!applied) {
+			setDecision("failed");
+			toast.error(
+				"Couldn’t update the draft. Copy your draft before reloading.",
+			);
+		} else {
+			setDecision(accept ? "accepted" : "rejected");
+		}
+		respond({ accepted: applied && accept });
 	}
 
 	return (
 		<div
 			data-testid="confirm-changes-modal"
-			className="bg-card text-card-foreground p-6 rounded-lg shadow-lg border border-border mt-5 mb-5"
+			className="my-4 flex flex-wrap items-center gap-2 border-t pt-3"
 		>
-			<h2 className="text-lg font-bold mb-4 text-foreground">
-				Confirm Changes
-			</h2>
-			<p className="mb-6 text-foreground">
-				Do you want to accept the changes?
+			<p className="mr-auto text-sm font-medium">
+				Apply the highlighted changes?
 			</p>
-			{accepted === null && (
-				<div className="flex justify-end space-x-4">
-					<button
-						type="button"
-						data-testid="reject-button"
-						className="bg-muted text-muted-foreground py-2 px-4 rounded cursor-pointer hover:bg-muted/80"
-						onClick={() => {
-							if (respond) {
-								setAccepted(false);
-								onReject();
-								respond({ accepted: false });
-							}
-						}}
-					>
-						Reject
-					</button>
-					<button
-						type="button"
-						data-testid="confirm-button"
-						className="bg-primary text-primary-foreground py-2 px-4 rounded cursor-pointer hover:bg-primary/90"
-						onClick={() => {
-							if (respond) {
-								setAccepted(true);
-								onConfirm();
-								respond({ accepted: true });
-							}
-						}}
-					>
-						Confirm
-					</button>
-				</div>
-			)}
-			{accepted !== null && (
-				<div className="flex justify-end">
-					<div
-						data-testid="status-display"
-						className="mt-4 bg-muted text-muted-foreground py-2 px-4 rounded inline-block"
-					>
-						{accepted ? "✓ Accepted" : "✗ Rejected"}
-					</div>
-				</div>
-			)}
+			<Button
+				type="button"
+				variant="outline"
+				size="sm"
+				data-testid="reject-button"
+				onClick={() => decide(false)}
+			>
+				Reject
+			</Button>
+			<Button
+				type="button"
+				size="sm"
+				data-testid="confirm-button"
+				onClick={() => decide(true)}
+			>
+				Accept
+			</Button>
 		</div>
 	);
 }

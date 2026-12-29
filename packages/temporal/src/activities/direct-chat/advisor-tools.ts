@@ -1,7 +1,7 @@
 /**
- * Advisor tools: what the Advisor knows about itself and the workspace.
+ * Stella tools: what Stella knows about itself and the workspace.
  *
- * The "Improve Fabric" starter asks the Advisor to review the last week of
+ * The "Improve Fabric" starter asks Stella to review the last week of
  * sessions and suggest configuration changes. Before these tools existed the
  * model had nothing to read and reached for workspace-document RAG, which
  * failed with "No workspaces are attached". These four tools give it the
@@ -150,7 +150,7 @@ export function createAdvisorTools(
 	return {
 		list_recent_sessions: tool({
 			description:
-				"List the Advisor's own recent conversations (sessions) in this workspace: when they happened, what the user asked, which tools were called and where errors occurred. Use this to review how Fabric is being used and to suggest configuration changes. Do not use workspace document tools for this.",
+				"List Stella's own recent conversations (sessions) in this workspace: when they happened, what the user asked, which tools were called and where errors occurred. Use this to review how Fabric is being used and to suggest configuration changes. Do not use workspace document tools for this.",
 			inputSchema: z.object({
 				days: z
 					.number()
@@ -172,7 +172,7 @@ export function createAdvisorTools(
 					.boolean()
 					.optional()
 					.describe(
-						"Include conversations with other agents, not only the Advisor. Default false.",
+						"Include conversations with other agents, not only Stella. Default false.",
 					),
 			}) as any,
 			execute: async (params: {
@@ -208,7 +208,7 @@ export function createAdvisorTools(
 
 					if (rows.length === 0) {
 						return {
-							message: `No Advisor sessions in the last ${days} days.`,
+							message: `No Stella sessions in the last ${days} days.`,
 							days,
 							sessions: [],
 						};
@@ -235,7 +235,7 @@ export function createAdvisorTools(
 
 		get_session: tool({
 			description:
-				"Read one Advisor conversation in full (trimmed): every user and assistant message with the tools that were called. Use the id from list_recent_sessions.",
+				"Read one Stella conversation in full (trimmed): every user and assistant message with the tools that were called. Use the id from list_recent_sessions.",
 			inputSchema: z.object({
 				conversationId: z.string().describe("Conversation id."),
 			}) as any,

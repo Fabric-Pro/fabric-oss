@@ -1,4 +1,3 @@
-import { detailOf } from "../../../../../../../../../packages/api/modules/agents/procedures/conversations/conversation-view";
 /**
  * A conversation someone else shared: read-only, with one way on, a chat of the
  * reader's own.
@@ -9,6 +8,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { detailOf } from "../../../../../../../../../packages/api/modules/agents/procedures/conversations/conversation-view";
 
 const mocks = vi.hoisted(() => ({
 	continueInNewChat: vi.fn(),
@@ -107,7 +107,7 @@ describe("reading a shared conversation", () => {
 		expect(screen.getByTestId("markdown")).toHaveTextContent(
 			"Here is **a plan**.",
 		);
-		expect(screen.getByText("Fabric Agent")).toBeInTheDocument();
+		expect(screen.getByText("Stella")).toBeInTheDocument();
 	});
 
 	it("leaves out the system rows the workflow records", () => {
@@ -290,7 +290,7 @@ it("shows a projected clarification exchange with owner attribution", () => {
 	});
 	renderView(projected);
 	const exchange = screen.getByRole("group", { name: "Clarifying question" });
-	expect(exchange).toHaveTextContent("Advisor asked:");
+	expect(exchange).toHaveTextContent("Stella asked:");
 	expect(exchange).toHaveTextContent("↳ Sam Example:");
 	expect(screen.getByText("staging").closest(".is-user")).toBeNull();
 	expect(screen.getByText("Which branch?")).toBeInTheDocument();

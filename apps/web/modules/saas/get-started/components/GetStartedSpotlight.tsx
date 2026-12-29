@@ -115,7 +115,8 @@ function observeForAnchor(
 	anchorId: string,
 	onFound: (el: HTMLElement) => void,
 ): () => void {
-	const selector = `[data-onboarding-target="${anchorId}"]`;
+	// When the tool is tucked away, highlight the control that reveals it.
+	const selector = `[data-onboarding-target="${anchorId}"], [data-onboarding-contains~="${anchorId}"]`;
 	const findAnchor = () => {
 		const matches = Array.from(
 			document.querySelectorAll<HTMLElement>(selector),

@@ -73,9 +73,12 @@ connection to live-only.
 
 Primary-run activity publishers append text, tool, iteration, limit and compaction
 output before notifying Redis. Cursor-bearing Redis notifications wake a serialized
-journal drain independently of slower workflow status polling, with wake-driven drains throttled to about once per second. Multi-page drains check integrity once per page. Terminal observation forces a final integrity check.
-A one-second journal poll covers lost notifications without adding a database
-read to every 200 ms workflow-status poll. Small text chunks are coalesced for up to 50 ms
+journal drain independently of slower workflow status polling. Live notifications
+are coalesced over 150 ms, with one trailing wake if output arrives during a read. Multi-page drains check integrity once per page. Terminal observation forces a final integrity check.
+When no live notifications have arrived, each journal read ending in a text
+delta schedules one more read on the same 150 ms clock. An empty read stops
+that timer. The status poll also checks for missing output once a second while
+idle and at its usual 200 ms cadence for one second after a text start or delta. The terminal poll always drains the journal. Small text chunks are coalesced for up to 50 ms
 or 8 KiB of text; buffers drain before a later event or activity completion.
 The database serializes append commits under the
 parent turn lock; a source key makes a retried physical publication idempotent.
@@ -104,8 +107,7 @@ activity in `chatReplayProducerActivities`, including failures from old workers 
 journal state is unknown; failed non-producers do not flag. Missing metadata from the
 output activity families in `chatReplayProducerActivities` also disables replay during
 mixed-worker rollout. Readers check that flag after reading journal rows
-with wake-driven drains throttled to about once per second; a multi-page drain
-checks once per page, and terminal delivery checks again, so readers detect recorded producer failures even if the database gap-marker
+on each nonempty page. Terminal delivery checks again, so readers detect recorded producer failures even if the database gap-marker
 write also failed. Legacy histories
 without the flag retain their results and command sequence. Journal appends retry
 one transient failure with the same source key; definitive output limits stop

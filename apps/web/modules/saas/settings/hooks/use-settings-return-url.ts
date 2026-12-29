@@ -14,13 +14,17 @@ import { useCallback } from "react";
  * <Link href={settingsHref("/app/settings/ai-providers")}>Configure</Link>
  * ```
  */
-export function useSettingsReturnUrl() {
+export function useSettingsReturnUrl(projectId?: string) {
 	const pathname = usePathname();
 	const searchParams = useSearchParams();
 
-	const currentUrl = searchParams.toString()
-		? `${pathname}?${searchParams.toString()}`
-		: pathname;
+	// A new project's id only exists after autosave. Carry it on the
+	// return link so setup can resume that draft without another create.
+	const query = new URLSearchParams(searchParams.toString());
+	if (projectId && pathname.endsWith("/projects/new")) {
+		query.set("projectId", projectId);
+	}
+	const currentUrl = query.size ? `${pathname}?${query}` : pathname;
 
 	return useCallback(
 		(settingsHref: string) => withReturnTo(settingsHref, currentUrl),

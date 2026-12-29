@@ -14,8 +14,17 @@ function payloadTooLarge(): Response {
 export async function withBoundedAgentRequestBody(
 	request: Request,
 ): Promise<Request | Response> {
+	const result = await readBoundedAgentRequest(request);
+	return result instanceof Response ? result : result.request;
+}
+
+// Inspect the same bounded bytes that the SDK receives. Cloning a streamed
+// request can fail on a development reload, obscuring the discovery method.
+export async function readBoundedAgentRequest(
+	request: Request,
+): Promise<{ request: Request; bytes: Uint8Array } | Response> {
 	if (request.method === "GET" || request.method === "HEAD") {
-		return request;
+		return { request, bytes: new Uint8Array() };
 	}
 	const declaredLength = Number(request.headers.get("content-length"));
 	if (
@@ -26,7 +35,7 @@ export async function withBoundedAgentRequestBody(
 		return payloadTooLarge();
 	}
 	if (!request.body) {
-		return request;
+		return { request, bytes: new Uint8Array() };
 	}
 	const reader = request.body.getReader();
 	const chunks: Uint8Array[] = [];
@@ -56,7 +65,7 @@ export async function withBoundedAgentRequestBody(
 	const headers = new Headers(request.headers);
 	headers.set("content-length", String(size));
 	// Next proxies the incoming request; native private fields cannot read through it.
-	return new Request(request.url, {
+	const bounded = new Request(request.url, {
 		method: request.method,
 		headers,
 		body,
@@ -70,4 +79,5 @@ export async function withBoundedAgentRequestBody(
 		integrity: request.integrity,
 		keepalive: request.keepalive,
 	});
+	return { request: bounded, bytes: body };
 }

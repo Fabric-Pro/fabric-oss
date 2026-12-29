@@ -8,6 +8,7 @@ import { directChatWorkflow } from "./direct-chat";
 export interface FabricMentionReplyWorkflowInput {
 	workflowId: string;
 	targetType: "story" | "task";
+	previousExchange?: { question: string; answer: string };
 	targetId: string;
 	commentId: string;
 	userId: string;
@@ -39,7 +40,7 @@ const { loadFabricMentionContextActivity, persistFabricMentionReplyActivity } =
 function failedReplyContent(failureReason: "usage_limit" | "error") {
 	return failureReason === "usage_limit"
 		? "I couldn't generate a reply: an AI usage limit was reached."
-		: "I couldn't generate a reply: Fabric Agent ran into an error.";
+		: "I couldn't generate a reply: Stella ran into an error.";
 }
 
 export async function fabricMentionReplyWorkflow(
@@ -63,12 +64,23 @@ export async function fabricMentionReplyWorkflow(
 				? `Task: ${context.taskIdentifier} ${context.taskTitle}\nFeature: ${context.storyIdentifier} ${context.storyTitle}`
 				: `Feature: ${context.storyIdentifier} ${context.storyTitle}`;
 
-		const systemPrompt = `You are Fabric Agent replying inside a project comment thread.\n\nProject: ${context.projectName}\n${targetBlock}\n\nReply directly to the user's comment. Keep the response concise, grounded in the project context, and do not claim to have changed data unless a tool/action actually did so.`;
+		const systemPrompt = `You are Stella replying inside a project comment thread.\n\nProject: ${context.projectName}\n${targetBlock}\n\nReply directly to the user's comment. Keep the response concise, grounded in the project context, and do not claim to have changed data unless a tool/action actually did so.`;
 
 		const directChatInput: DirectChatWorkflowInput = {
 			executionId: `${input.workflowId}-direct-chat`,
 			message,
-			history: [],
+			history: input.previousExchange
+				? [
+						{
+							role: "user",
+							content: input.previousExchange.question,
+						},
+						{
+							role: "assistant",
+							content: input.previousExchange.answer,
+						},
+					]
+				: [],
 			userId: input.userId,
 			organizationId: input.organizationId,
 			reasoningMode: "balanced",
@@ -83,7 +95,7 @@ export async function fabricMentionReplyWorkflow(
 
 		if (!result.success || !result.responseText) {
 			const errorMessage =
-				result.error ?? "Fabric Agent did not return a response.";
+				result.error ?? "Stella did not return a response.";
 			const failureReason = result.usageLimit ? "usage_limit" : "error";
 			log.warn("Fabric mention reply failed", {
 				workflowId: input.workflowId,
@@ -100,7 +112,7 @@ export async function fabricMentionReplyWorkflow(
 				content: failedReplyContent(failureReason),
 				metadata: {
 					agentId: FABRIC_AGENT_ID,
-					agentDisplayName: "Fabric",
+					agentDisplayName: "Stella",
 					directChatWorkflowId: `${input.workflowId}-direct-chat`,
 					targetType: input.targetType,
 					status: "failed",
@@ -124,7 +136,7 @@ export async function fabricMentionReplyWorkflow(
 			content: result.responseText,
 			metadata: {
 				agentId: FABRIC_AGENT_ID,
-				agentDisplayName: "Fabric",
+				agentDisplayName: "Stella",
 				directChatWorkflowId: `${input.workflowId}-direct-chat`,
 				targetType: input.targetType,
 			},
@@ -153,7 +165,7 @@ export async function fabricMentionReplyWorkflow(
 				content: failedReplyContent("error"),
 				metadata: {
 					agentId: FABRIC_AGENT_ID,
-					agentDisplayName: "Fabric",
+					agentDisplayName: "Stella",
 					targetType: input.targetType,
 					status: "failed",
 					failureReason: "error",

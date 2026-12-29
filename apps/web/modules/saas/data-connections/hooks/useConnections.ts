@@ -20,6 +20,7 @@ interface UseConnectionsOptions {
 	provider?: DataConnectionProvider;
 	status?: DataConnectionStatus;
 	enabled?: boolean;
+	refreshOnReturn?: boolean;
 }
 
 export function useConnections(options: UseConnectionsOptions = {}) {
@@ -42,6 +43,9 @@ export function useConnections(options: UseConnectionsOptions = {}) {
 		},
 		enabled: options.enabled,
 		refetchOnMount: "always",
+		...(options.refreshOnReturn
+			? { refetchOnWindowFocus: "always" as const }
+			: {}),
 	});
 }
 

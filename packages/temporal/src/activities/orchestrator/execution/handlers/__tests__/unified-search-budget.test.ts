@@ -1,13 +1,17 @@
 import type { ProjectSearchResponse } from "@repo/rag/lib/unified-search/types";
 import { expect, it, vi } from "vitest";
 
-const h = vi.hoisted(() => ({ search: vi.fn() }));
+const h = vi.hoisted(() => ({
+	search: vi.fn(),
+	allowed: vi.fn(async () => true),
+}));
 vi.mock("@repo/rag", async () => ({
 	projectSearch: h.search,
 	...(await import("@repo/rag/lib/unified-search/format")),
 }));
 vi.mock("@repo/connectors", () => ({ searchAllFederated: vi.fn() }));
 vi.mock("@repo/database", () => ({
+	getProjectAccessContext: async () => ({ organizationId: "example-org" }),
 	canUseWorkflowIntegrations: vi.fn(),
 	getFederatedGitHubSearchScope: vi.fn(),
 	getFederatedSearchConnections: vi.fn(async () => []),
@@ -18,7 +22,7 @@ vi.mock("@repo/integrations/github", () => ({
 
 import { UnifiedSearchHandler } from "../unified-search-handler";
 
-it("returns bounded prompt text with unchanged selected-source metadata", async () => {
+it("returns bounded prompt text with numbered source metadata", async () => {
 	const search: ProjectSearchResponse = {
 		results: Array.from({ length: 10 }, (_, i) => ({
 			id: `example-source-${i}`,
@@ -75,6 +79,10 @@ it("returns bounded prompt text with unchanged selected-source metadata", async 
 		startTime: Date.now(),
 	});
 	expect(result.handled).toBe(true);
+	expect(h.allowed).toHaveBeenCalledTimes(2);
+	expect(h.search).toHaveBeenCalledWith(
+		expect.objectContaining({ checkChatSources: expect.any(Function) }),
+	);
 	const output = result.output;
 	if (!output) {
 		throw new Error("Expected successful handler output");
@@ -87,7 +95,9 @@ it("returns bounded prompt text with unchanged selected-source metadata", async 
 		totalResults: 10,
 		sourceCounts: search.sourceCounts,
 		searchTimeMs: 12,
-		sources: search.results.map((r) => ({
+		sources: search.results.map((r, index) => ({
+			reference: index + 1,
+			title: r.source.name,
 			name: r.source.name,
 			type: r.source.type,
 			badge: r.source.badge,
@@ -96,6 +106,11 @@ it("returns bounded prompt text with unchanged selected-source metadata", async 
 	});
 	for (let i = 0; i < 10; i++) {
 		expect(output.response).toContain(`Example ${i}`);
+		expect(output.response).toContain(`[S${i + 1}]`);
 		expect(output.response).toContain(`MATCH-${i}`);
 	}
 });
+vi.mock("../../../../shared/stella-context", () => ({
+	canUseProjectSources: h.allowed,
+	checkProjectSources: vi.fn(),
+}));

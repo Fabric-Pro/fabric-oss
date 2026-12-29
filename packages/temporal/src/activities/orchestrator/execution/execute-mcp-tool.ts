@@ -34,6 +34,7 @@ import {
 } from "@repo/mcp";
 import { getBaseUrl } from "@repo/utils";
 import {
+	dispatchDeadlineIn,
 	dispatchDeadlinePassed,
 	dispatchDeadlineRemainingMs,
 	isDispatchDeadlinePassedError,
@@ -63,6 +64,7 @@ import {
 import { createdWorkflowId } from "../../shared/fabric-confirmation";
 import { executeMicrosoftTeamsTool } from "../../shared/oauth-tool-executors";
 import { guardToolWriteForReadOnly } from "../../shared/read-only-gate";
+import { toolFailure } from "../../shared/tool-failure";
 import { HEARTBEAT_INTERVALS } from "../config";
 import { assertTurnDispatchable, rethrowIfTurnStopped } from "../turn-dispatch";
 import type {
@@ -675,7 +677,16 @@ export async function executeMcpTool(
 	input: ExecuteMcpToolInput,
 ): Promise<ExecuteMcpToolOutput> {
 	const startTime = Date.now();
-	const deadline = input.dispatchDeadline;
+	const requestedTimeoutMs = effectiveMcpToolTimeoutMs(
+		input.timeoutMs,
+		isFirstPartyFabricTool(input.toolName),
+	);
+	const deadline = requestedTimeoutMs
+		? Math.min(
+				input.dispatchDeadline ?? Number.POSITIVE_INFINITY,
+				dispatchDeadlineIn(requestedTimeoutMs),
+			)
+		: input.dispatchDeadline;
 
 	// A send deadline that has already passed (a PM create whose claim took
 	// longer than its send ceiling to take): nothing is started or sent.
@@ -705,25 +716,13 @@ export async function executeMcpTool(
 	// unsent request is not sent and one in flight is torn down. Abort
 	// cannot recall a request the server already received, so a call that
 	// times out may still complete upstream.
-	const requestedTimeoutMs = effectiveMcpToolTimeoutMs(
-		input.timeoutMs,
-		isFirstPartyFabricTool(input.toolName),
-	);
-	// With a send deadline, the timer also ends at it, so Fabric stops waiting
-	// for a request still in flight there and aborts it (see above). The
-	// deadline itself is enforced by the explicit clock checks before each
-	// send, not by this timer, which can fire late when the event loop
-	// stalls.
+	// The earlier of the caller's send deadline and the tool ceiling also
+	// bounds in-flight work. The transport checks the clock even if the timer
+	// callback is delayed by a busy event loop.
 	const timeoutMs =
 		deadline === undefined
-			? requestedTimeoutMs
-			: Math.min(
-					requestedTimeoutMs ?? Number.POSITIVE_INFINITY,
-					Math.max(
-						1,
-						Math.ceil(dispatchDeadlineRemainingMs(deadline)),
-					),
-				);
+			? undefined
+			: Math.max(1, Math.ceil(dispatchDeadlineRemainingMs(deadline)));
 	const abortController = timeoutMs ? new AbortController() : undefined;
 
 	try {
@@ -739,7 +738,11 @@ export async function executeMcpTool(
 			await assertTurnDispatchable(input.turnScope);
 		}
 		const runImpl = () =>
-			executeMcpToolImpl(input, startTime, abortController?.signal);
+			executeMcpToolImpl(
+				{ ...input, dispatchDeadline: deadline },
+				startTime,
+				abortController?.signal,
+			);
 		// The deadline is also read by the checks inside the clients that send
 		// (the MCP transport fetch, the STDIO wrapper call), which a cached
 		// client shares between calls: they read it from this scope.
@@ -866,15 +869,27 @@ function withReadableError(output: unknown): unknown {
 		return output;
 	}
 	const record = output as Record<string, unknown>;
-	if ("error" in record) {
-		return typeof record.error === "string"
-			? output
-			: { ...record, error: describeError(record.error) };
+	if (typeof record.error === "string" && record.error.trim()) {
+		return output;
 	}
-	if (record.isError === true) {
-		return { ...record, error: describeError(record) };
+	if (record.error && typeof record.error !== "string") {
+		const message = describeError(record.error).trim();
+		if (message && message !== "Unknown error") {
+			return { ...record, error: message };
+		}
 	}
-	return output;
+	const failure = toolFailure(record);
+	if (!failure) {
+		return output;
+	}
+	const detail =
+		Array.isArray(record.content) &&
+		record.content.some(
+			(part) => typeof part?.text === "string" && part.text.trim(),
+		)
+			? describeError({ content: record.content }).trim()
+			: undefined;
+	return { ...record, error: detail || failure };
 }
 
 /**
@@ -1565,6 +1580,7 @@ async function executeMcpToolImpl(
 	if (input.lettaAgentId) {
 		try {
 			const cached = await getCachedToolResult({
+				organizationId: input.organizationId,
 				lettaAgentId: input.lettaAgentId,
 				userId: input.userId,
 				toolName: input.toolName,
@@ -1652,6 +1668,7 @@ async function executeMcpToolImpl(
 			if (input.lettaAgentId) {
 				try {
 					await cacheToolResult({
+						organizationId: input.organizationId,
 						lettaAgentId: input.lettaAgentId,
 						userId: input.userId,
 						toolName: input.toolName,
@@ -1690,27 +1707,6 @@ async function executeMcpToolImpl(
 			);
 
 			const durationMs = Date.now() - startTime;
-
-			// Cache failed OAuth result
-			if (input.lettaAgentId) {
-				try {
-					await cacheToolResult({
-						lettaAgentId: input.lettaAgentId,
-						userId: input.userId,
-						toolName: input.toolName,
-						toolArgs: input.args,
-						result: { error: errorMessage },
-						durationMs,
-						success: false,
-					});
-				} catch (cacheError) {
-					rethrowIfDispatchStopped(cacheError);
-					console.warn(
-						"[Letta Cache] Failed to cache OAuth error result",
-						cacheError,
-					);
-				}
-			}
 
 			// IMPORTANT: Return error as result instead of throwing
 			// This allows the LLM to see the error and correct its tool call
@@ -1779,6 +1775,7 @@ async function executeMcpToolImpl(
 			if (input.lettaAgentId) {
 				try {
 					await cacheToolResult({
+						organizationId: input.organizationId,
 						lettaAgentId: input.lettaAgentId,
 						userId: input.userId,
 						toolName: input.toolName,
@@ -1818,26 +1815,6 @@ async function executeMcpToolImpl(
 			);
 
 			const durationMs = Date.now() - startTime;
-
-			if (input.lettaAgentId) {
-				try {
-					await cacheToolResult({
-						lettaAgentId: input.lettaAgentId,
-						userId: input.userId,
-						toolName: input.toolName,
-						toolArgs: input.args,
-						result: { error: errorMessage },
-						durationMs,
-						success: false,
-					});
-				} catch (cacheError) {
-					rethrowIfDispatchStopped(cacheError);
-					console.warn(
-						"[Letta Cache] Failed to cache GitHub error result",
-						cacheError,
-					);
-				}
-			}
 
 			return {
 				...(isDatabaseError(error)
@@ -1895,6 +1872,7 @@ async function executeMcpToolImpl(
 			if (input.lettaAgentId) {
 				try {
 					await cacheToolResult({
+						organizationId: input.organizationId,
 						lettaAgentId: input.lettaAgentId,
 						userId: input.userId,
 						toolName: input.toolName,
@@ -1933,26 +1911,6 @@ async function executeMcpToolImpl(
 			);
 
 			const durationMs = Date.now() - startTime;
-
-			if (input.lettaAgentId) {
-				try {
-					await cacheToolResult({
-						lettaAgentId: input.lettaAgentId,
-						userId: input.userId,
-						toolName: input.toolName,
-						toolArgs: input.args,
-						result: { error: errorMessage },
-						durationMs,
-						success: false,
-					});
-				} catch (cacheError) {
-					rethrowIfDispatchStopped(cacheError);
-					console.warn(
-						"[Letta Cache] Failed to cache Slack error result",
-						cacheError,
-					);
-				}
-			}
 
 			return {
 				...(isDatabaseError(error)
@@ -2156,16 +2114,17 @@ async function executeMcpToolImpl(
 					typeof output === "object" &&
 					output !== null &&
 					"error" in output;
-				if (input.lettaAgentId) {
+				if (input.lettaAgentId && !isError) {
 					try {
 						await cacheToolResult({
+							organizationId: input.organizationId,
 							lettaAgentId: input.lettaAgentId,
 							userId: input.userId,
 							toolName: input.toolName,
 							toolArgs: input.args,
 							result: output,
 							durationMs,
-							success: !isError,
+							success: true,
 						});
 						console.log(
 							`[Letta Cache] Stored Fabric AI result for ${input.toolName}`,
@@ -2390,39 +2349,27 @@ async function executeMcpToolImpl(
 
 			const durationMs = Date.now() - startTime;
 
-			// MCP tools return { content: [...], isError: true } on failure - they don't throw
-			// We must check isError so callers (e.g. story sync) get correct success/failure
-			const mcpOutput = output as {
-				content?: Array<{ type?: string; text?: string }>;
-				isError?: boolean;
-			} | null;
-			const isMcpError =
-				mcpOutput &&
-				typeof mcpOutput === "object" &&
-				mcpOutput.isError === true;
+			const isMcpError = toolFailure(output) !== undefined;
 			if (isMcpError && input.failureLogging !== "caller") {
-				const errText =
-					mcpOutput?.content?.find((c) => c.type === "text")?.text ??
-					"MCP tool returned error";
 				console.error(
-					`[Orchestrator] MCP tool "${input.toolName}" returned isError:`,
-					errText,
+					`[Orchestrator] MCP tool "${input.toolName}" reported a failure`,
 				);
 			}
 
 			// =======================================================
 			// LETTA CACHE STORE: Save successful result for future use
 			// =======================================================
-			if (input.lettaAgentId) {
+			if (input.lettaAgentId && !isMcpError) {
 				try {
 					await cacheToolResult({
+						organizationId: input.organizationId,
 						lettaAgentId: input.lettaAgentId,
 						userId: input.userId,
 						toolName: input.toolName,
 						toolArgs: input.args,
 						result: output,
 						durationMs,
-						success: !isMcpError,
+						success: true,
 					});
 					console.log(
 						`[Letta Cache] Stored successful result for ${input.toolName}`,
@@ -2447,8 +2394,9 @@ async function executeMcpToolImpl(
 				// acted (a wrapper can report an upstream timeout this way).
 				...(isMcpError ? { failureKind: "error_result" as const } : {}),
 				// MCP App support: pass through resource URI and config ID for iframe rendering
-				mcpAppResourceUri,
-				mcpAppConfigId: mcpAppResourceUri ? configId : undefined,
+				...(!isMcpError && mcpAppResourceUri
+					? { mcpAppResourceUri, mcpAppConfigId: configId }
+					: {}),
 			};
 		} catch (execError) {
 			// A turn stop or a token-allowance refusal is not a tool failure.
@@ -2628,30 +2576,6 @@ async function executeMcpToolImpl(
 					toolName: input.toolName,
 					errorMessage,
 				});
-			}
-
-			// Cache failed result to avoid retries (but not for OAuth errors)
-			if (input.lettaAgentId) {
-				try {
-					await cacheToolResult({
-						lettaAgentId: input.lettaAgentId,
-						userId: input.userId,
-						toolName: input.toolName,
-						toolArgs: input.args,
-						result: { error: errorMessage },
-						durationMs: Date.now() - startTime,
-						success: false,
-					});
-					console.log(
-						`[Letta Cache] Stored failed result for ${input.toolName}`,
-					);
-				} catch (cacheError) {
-					rethrowIfDispatchStopped(cacheError);
-					console.warn(
-						"[Letta Cache] Failed to cache error result",
-						cacheError,
-					);
-				}
 			}
 
 			// IMPORTANT: Return error as result instead of throwing

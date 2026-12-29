@@ -163,7 +163,7 @@ function openDrawerAndStartTurn() {
 			<div>page content</div>
 		</FabricAgentLauncherProvider>,
 	);
-	fireEvent.click(screen.getByRole("button", { name: /Fabric Agent/i }));
+	fireEvent.click(screen.getByRole("button", { name: /Stella/i }));
 	fireEvent.click(screen.getByRole("button", { name: "start turn" }));
 }
 
@@ -186,7 +186,7 @@ describe("FabricAgentLauncher — expand while streaming (#2040)", () => {
 		// Still open: the page underneath can only render what is persisted, so
 		// closing now would show the question alone, looking idle, and invite a
 		// second send into a conversation already mid-turn.
-		expect(screen.getByLabelText("Fabric Agent")).toHaveAttribute(
+		expect(screen.getByLabelText("Stella")).toHaveAttribute(
 			"aria-hidden",
 			"false",
 		);
@@ -194,7 +194,7 @@ describe("FabricAgentLauncher — expand while streaming (#2040)", () => {
 
 		fireEvent.click(screen.getByRole("button", { name: "finish turn" }));
 
-		expect(screen.getByLabelText("Fabric Agent")).toHaveAttribute(
+		expect(screen.getByLabelText("Stella")).toHaveAttribute(
 			"aria-hidden",
 			"true",
 		);
@@ -206,11 +206,11 @@ describe("FabricAgentLauncher — expand while streaming (#2040)", () => {
 				<div>page content</div>
 			</FabricAgentLauncherProvider>,
 		);
-		fireEvent.click(screen.getByRole("button", { name: /Fabric Agent/i }));
+		fireEvent.click(screen.getByRole("button", { name: /Stella/i }));
 
 		fireEvent.click(screen.getByRole("link", { name: "Expand" }));
 
-		expect(screen.getByLabelText("Fabric Agent")).toHaveAttribute(
+		expect(screen.getByLabelText("Stella")).toHaveAttribute(
 			"aria-hidden",
 			"true",
 		);
@@ -249,7 +249,7 @@ describe("FabricAgentLauncher — expand while streaming (#2040)", () => {
 				<div>page content</div>
 			</FabricAgentLauncherProvider>,
 		);
-		fireEvent.click(screen.getByRole("button", { name: /Fabric Agent/i }));
+		fireEvent.click(screen.getByRole("button", { name: /Stella/i }));
 
 		expect(screen.getByRole("link", { name: "Expand" })).toHaveAttribute(
 			"href",
@@ -366,7 +366,7 @@ describe("FabricAgentLauncher — Expand hands the composer to the page (#2040)"
 				<HandoffProbe />
 			</FabricAgentLauncherProvider>,
 		);
-		fireEvent.click(screen.getByRole("button", { name: /Fabric Agent/i }));
+		fireEvent.click(screen.getByRole("button", { name: /Stella/i }));
 		fireEvent.click(screen.getByRole("button", { name: "start turn" }));
 		fireEvent.click(screen.getByRole("button", { name: "finish turn" }));
 		fireEvent.click(screen.getByRole("button", { name: "compose" }));

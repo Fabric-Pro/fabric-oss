@@ -14,9 +14,10 @@
 import { generateText } from "@repo/ai";
 import { AI_CALL_PURPOSES } from "@repo/ai/lib/call-purpose";
 import { db } from "@repo/database";
-import { isInlineDiagramRequest } from "../../../workflows/orchestrator/diagram-rendering";
+
 import { usageOriginFields } from "../../../workflows/orchestrator/usage-attribution";
 import { getTaskPlanningSystemPrompt } from "../../prompts";
+import { artifactTools, requestedArtifact } from "../../shared/stella-turn";
 import { startTurnHeartbeat } from "../turn-dispatch";
 import type {
 	CapabilityMatch,
@@ -36,44 +37,6 @@ import {
 	type RiskAssessment,
 } from "./operation-risk-detector";
 import { assignStepExecutors } from "./step-assigner";
-
-function detectRequestedFrameOutput(
-	message: string,
-): "frame" | "slideshow" | null {
-	const lower = message.toLowerCase();
-	const slideshowPatterns = [
-		"slideshow",
-		"slide deck",
-		"slide-deck",
-		"presentation",
-		"presentation deck",
-		"deck",
-		"slides",
-		"5-slide",
-		"5 slide",
-	];
-	if (slideshowPatterns.some((pattern) => lower.includes(pattern))) {
-		return "slideshow";
-	}
-
-	const framePatterns = [
-		"create a frame",
-		"make a frame",
-		"build a frame",
-		"interactive frame",
-		"fabric frame",
-		"wireframe",
-		"dashboard",
-	];
-	if (
-		framePatterns.some((pattern) => lower.includes(pattern)) &&
-		!isInlineDiagramRequest(message)
-	) {
-		return "frame";
-	}
-
-	return null;
-}
 
 function deriveFrameTitle(
 	message: string,
@@ -128,13 +91,10 @@ async function planTask(input: CreateTaskPlanInput): Promise<TaskPlan> {
 
 	const requestedFrameOutput =
 		input.routingDecision.userIntent?.requestedFrameOutput ??
-		detectRequestedFrameOutput(input.message);
-	const requestedFrameTool =
-		requestedFrameOutput === "slideshow"
-			? "fabric_create_slideshow"
-			: requestedFrameOutput === "frame"
-				? "fabric_create_frame"
-				: null;
+		requestedArtifact(input.message);
+	const requestedFrameTool = requestedFrameOutput
+		? artifactTools[requestedFrameOutput]
+		: undefined;
 	const matchedToolNames = new Set(
 		(input.routingDecision.matchedMcpTools || []).map(
 			(tool) => tool.toolName,

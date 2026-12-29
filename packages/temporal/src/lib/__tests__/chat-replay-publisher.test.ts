@@ -195,6 +195,37 @@ describe("worker replay publication", () => {
 			"FirstSecond",
 		]);
 	});
+	it("releases the first text immediately and bounds subsequent batches when timers are delayed", async () => {
+		const { publishExecutionEvent } = await import("../redis-publisher");
+		const { flushExecutionEvents } = await import(
+			"../execution-output-drain"
+		);
+		const send = (text: string) =>
+			publishExecutionEvent(executionId, {
+				event: "execution.text_delta",
+				data: { text },
+			});
+		const chunks = () =>
+			h.append.mock.calls.map(([input]) => input.data.text);
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+		try {
+			const first = send("Start");
+			await vi.advanceTimersByTimeAsync(0);
+			expect(chunks()).toEqual(["Start"]);
+			const next = send(" of");
+			clock.mockReturnValue(55);
+			const last = send(" answer");
+			await vi.advanceTimersByTimeAsync(0);
+			expect(chunks()).toEqual(["Start", " of answer"]);
+			await flushExecutionEvents();
+			await Promise.all([first, next, last]);
+			expect(chunks()).toEqual(["Start", " of answer"]);
+		} finally {
+			clock.mockRestore();
+			vi.useRealTimers();
+		}
+	});
 	it("drains buffered text ahead of a later tool/iteration event and activity completion", async () => {
 		const { publishExecutionEvent } = await import("../redis-publisher");
 		const { flushExecutionEvents } = await import(

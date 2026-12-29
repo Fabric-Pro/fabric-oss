@@ -40,7 +40,7 @@ describe("the full page's Deep Research", () => {
 
 	it("starts New Research by leaving the open conversation", () => {
 		expect(source).toMatch(
-			/const handleNewResearch = useCallback\(\(\) => \{\s*selectConversation\(null\);\s*deepResearchStream\.reset\(\);/,
+			/const handleNewResearch = useCallback\(\(\) => \{\s*selectConversation\(null, "research"\);\s*onResearchChange\(true\);\s*deepResearchStream\.reset\(\);/,
 		);
 		expect(source).toMatch(/onReset=\{handleNewResearch\}/);
 	});

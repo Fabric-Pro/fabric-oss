@@ -1,3 +1,4 @@
+import { ollamaOverride, resolveOllamaPick } from "./ollama-servers";
 /**
  * Dynamic Model Selection from Database
  * This module provides model selection that reads from the database,
@@ -1878,6 +1879,10 @@ export async function getAIModelWithMetadata(
 	options: GetAIModelWithMetadataOptions,
 	callerContext: AIOperationContext,
 ): Promise<AIModelResult | AggregateAIModelResult> {
+	// A local choice must never recover onto a different server or cloud provider.
+	if (ollamaOverride(options.modelOverride, options.answerSnapshot)) {
+		return resolveAIModelWithMetadata(options, callerContext);
+	}
 	const changes: AnswerRouteChange[] = [];
 	const pinned = options.answerSnapshot;
 	let resolved: AIModelResult | AggregateAIModelResult;
@@ -2105,7 +2110,15 @@ async function resolveAIModelWithMetadata(
 	// organization shares. Embeddings also stay on the organization's provider
 	// because vectors from different models would not be comparable.
 	const pinned = options.answerSnapshot;
+	const localPick = ollamaOverride(options.modelOverride, pinned);
 	if (
+		localPick &&
+		(onProvider || NON_TEXT_TASK_TYPES.has(String(taskType).toUpperCase()))
+	) {
+		throw new AnswerModelUnavailableError();
+	}
+	if (
+		!localPick &&
 		pinned &&
 		(await getModelByCanonicalName(pinned.canonicalName))?.isActive ===
 			false
@@ -2135,6 +2148,11 @@ async function resolveAIModelWithMetadata(
 			preferredSource: pinned?.planSource,
 		});
 		if (plan && "source" in plan) {
+			if (localPick) {
+				throw new Error(
+					"A ChatGPT plan is active. Clear the Ollama selection or turn off the plan.",
+				);
+			}
 			return getChatGptPlanModelWithMetadata(
 				options,
 				routingContext,
@@ -2142,7 +2160,7 @@ async function resolveAIModelWithMetadata(
 				context.callPurpose,
 			);
 		}
-		personalKey = plan;
+		personalKey = localPick ? null : plan;
 	}
 
 	// No credit/payment pre-check: whether this tenant may use AI is decided
@@ -2150,8 +2168,16 @@ async function resolveAIModelWithMetadata(
 	// `AIProviderNotConfiguredError` in step 2 (Fizzy #1875).
 
 	// Step 1: Resolve model configuration (model string, API key, provider, baseUrl)
+	const local = localPick
+		? await resolveOllamaPick(
+				localPick,
+				context.userId,
+				context.organizationId,
+				pinned,
+			)
+		: null;
 	const livePinnedConfig =
-		pinned && pinned.provider !== "OPENAI_CHATGPT_PLAN"
+		!local && pinned && pinned.provider !== "OPENAI_CHATGPT_PLAN"
 			? pinned.personalKeyFallback
 				? await getPlanSpentPersonalProviderConfig({
 						userId: context.userId,
@@ -2167,6 +2193,7 @@ async function resolveAIModelWithMetadata(
 					})
 			: undefined;
 	if (
+		!local &&
 		pinned &&
 		pinned.provider !== "OPENAI_CHATGPT_PLAN" &&
 		(!livePinnedConfig ||
@@ -2181,7 +2208,8 @@ async function resolveAIModelWithMetadata(
 		? await getTenantConfigForProvider(onProvider, context)
 		: personalKey?.personalKey;
 	const config: ResolvedModelConfig =
-		livePinnedConfig && pinned
+		local ??
+		(livePinnedConfig && pinned
 			? {
 					...livePinnedConfig,
 					provider: pinned.provider,
@@ -2205,7 +2233,7 @@ async function resolveAIModelWithMetadata(
 						requiresToolCalling,
 						...(providerConfig && { providerConfig }),
 					},
-				);
+				));
 
 	// Step 2: Validate configuration. A Databricks service-principal config has
 	// no apiKey — check for either credential shape.
@@ -2232,9 +2260,11 @@ async function resolveAIModelWithMetadata(
 	// workspace access token minted from a Databricks service principal.
 	// Downstream sees a plain string either way.
 	const anthropicBearerSource = getAnthropicBearerSource(config);
-	const decryptedApiKey = anthropicBearerSource
-		? undefined
-		: await resolveProviderApiKey(config);
+	const decryptedApiKey = local
+		? local.apiKey
+		: anthropicBearerSource
+			? undefined
+			: await resolveProviderApiKey(config);
 	const billingState = getTenantAiGatewayBillingState({
 		provider: config.provider,
 		configSource: config.configSource,
@@ -2243,7 +2273,7 @@ async function resolveAIModelWithMetadata(
 	// Step 4: Apply overrides only with an available mapping on this provider,
 	// either by catalog canonical name or by the provider's own model ID.
 	let finalModelString = config.modelString;
-	let apiModelOverride = pinned ? undefined : modelOverride;
+	let apiModelOverride = pinned || local ? undefined : modelOverride;
 	let canonicalName = config.canonicalName;
 	if (apiModelOverride) {
 		const mapping = config.provider

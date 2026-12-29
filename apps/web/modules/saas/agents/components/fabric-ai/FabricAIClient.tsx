@@ -9,7 +9,7 @@ import type { ContinuedChat } from "./components/SharedSessionView";
  * Fullscreen dedicated page with:
  * - Breadcrumb navigation back to agents list
  * - Left sidebar for history/settings/tools
- * - Main chat area (Direct mode or Orchestrator mode)
+ * - Stella chat and saved conversations
  * - Direct MCP tool execution (no CopilotKit dependency)
  *
  * This page completely removes CopilotKit and uses custom streaming
@@ -29,7 +29,6 @@ import {
 	FabricTemporalOrchestratorChat,
 	type TemporalOrchestratorActivityState,
 } from "@saas/agents/components/FabricChat/FabricTemporalOrchestratorChat";
-import { InterfaceModeToggle } from "@saas/agents/components/InterfaceModeToggle";
 import { useOrchestratorConfig } from "@saas/agents/components/OrchestratorConfigPanel";
 import type { MentionableTemplate } from "@saas/agents/hooks/useTemplateMention";
 import { restoreFromConversationMetadata } from "@saas/agents/lib/conversation-restore";
@@ -39,17 +38,12 @@ import {
 	expandedFrameOriginReducer,
 	isExpandHandoffFor,
 } from "@saas/agents/lib/expand-handoff";
-import { getInterfaceModeChrome } from "@saas/agents/lib/interface-mode-chrome";
 import {
 	type ChatEngine,
 	resolveChatEngine,
-	showsEngineMismatchNotice,
+	stellaExecutionMode,
 } from "@saas/agents/lib/interface-mode-engine";
-import {
-	orchestratorPreferencesQueryKey,
-	resolveInitialUiMode,
-	setCachedUiMode,
-} from "@saas/agents/lib/interface-mode-preference";
+import { orchestratorPreferencesQueryKey } from "@saas/agents/lib/interface-mode-preference";
 import {
 	pendingProjectOnNewChat,
 	pendingProjectOnOpen,
@@ -88,12 +82,13 @@ import {
 	useCrossProjectDraftSession,
 } from "@saas/agents/components/FabricChat/CrossProjectDraft";
 import { ProjectAttachmentPanel } from "@saas/agents/components/FabricChat/ProjectAttachmentPanel";
+import { StellaChatOptions } from "@saas/agents/components/StellaChatOptions";
 import {
 	type WorkspaceFile,
 	WorkspacePanel,
 } from "@saas/agents/components/WorkspacePanel";
 import { useConversationHistory } from "@saas/agents/hooks/useConversationHistory";
-import { useLoomModePersistence } from "@saas/agents/hooks/useLoomModePersistence";
+
 import { useMultiAgentOffered } from "@saas/agents/hooks/useMultiAgentChat";
 import { useResearchRunStream } from "@saas/agents/hooks/useResearchRunStream";
 import { useSavedAgentUnavailableNotice } from "@saas/agents/hooks/useSavedAgentUnavailableNotice";
@@ -110,51 +105,46 @@ import { PageBreadcrumbs } from "@saas/shared/components/PageBreadcrumbs";
 import { SidebarEdgeHandle } from "@saas/shared/components/SidebarEdgeHandle";
 import { useFullscreen } from "@saas/shared/contexts/FullscreenContext";
 import { useSidebarCollapse } from "@saas/shared/contexts/SidebarCollapseContext";
+import { shellDockOffsetClass } from "@saas/shared/lib/shell-layout";
 import { orpcClient } from "@shared/lib/orpc-client";
 import { orpc } from "@shared/lib/orpc-query-utils";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+
 import { Badge } from "@ui/components/badge";
 import { Button } from "@ui/components/button";
 import {
-	Sheet,
-	SheetContent,
-	SheetHeader,
-	SheetTitle,
-} from "@ui/components/sheet";
+	Select,
+	SelectContent,
+	SelectItem,
+	SelectTrigger,
+	SelectValue,
+} from "@ui/components/select";
 import { Switch } from "@ui/components/switch";
 import {
 	Tooltip,
 	TooltipContent,
-	TooltipProvider,
 	TooltipTrigger,
 } from "@ui/components/tooltip";
 import { cn } from "@ui/lib";
 import type { LucideIcon } from "lucide-react";
 import {
-	Brain,
 	CheckCircle2,
 	ChevronLeft,
-	ChevronRight,
 	File as FileIcon,
 	FolderKanban,
 	FolderOpen,
-	Globe,
 	GripVertical,
 	History,
-	Layers,
 	LayoutGrid,
 	Maximize2,
 	Minimize2,
 	PanelLeft,
 	Plus,
-	Scale,
-	ScanSearch,
 	Settings2,
 	Wrench,
-	Zap,
 } from "lucide-react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import {
 	type CSSProperties,
 	useCallback,
@@ -177,7 +167,6 @@ import {
 	ContextReasoningUsage,
 	ContextTrigger,
 } from "../../../../../components/ai-elements/context";
-import { EngineMismatchNotice } from "../EngineMismatchNotice";
 import { ConversationHistoryPanel, FramesPanel } from "./components";
 import deckLayout from "./control-deck-layout.module.css";
 import { DeepResearchInlineChat } from "./DeepResearchInlineChat";
@@ -251,7 +240,7 @@ interface TaskPlanDisplay {
 }
 
 // Orchestrator state for sidebar display
-export interface OrchestratorActivityState {
+interface OrchestratorActivityState {
 	isActive: boolean;
 	currentStage: string;
 	routingDecision?: {
@@ -297,6 +286,8 @@ interface CompletedPlanDisplay {
  * client falls back to the existing query path.
  */
 interface FabricAIClientProps {
+	initialOrganizationId?: string;
+	initialUserId?: string;
 	initialPreferences: {
 		exists: boolean;
 		enabledMcpConfigIds: string[];
@@ -309,9 +300,26 @@ interface FabricAIClientProps {
 	} | null;
 }
 
-export default function FabricAIPage({
+export default function FabricAIPage(props: FabricAIClientProps) {
+	const { user } = useSession();
+	const { organizationId } = useOrganizationContext();
+	return (
+		<WorkspaceChat
+			key={JSON.stringify([user?.id, organizationId])}
+			initialPreferences={
+				organizationId &&
+				organizationId === props.initialOrganizationId &&
+				user?.id === props.initialUserId
+					? props.initialPreferences
+					: null
+			}
+		/>
+	);
+}
+
+function WorkspaceChat({
 	initialPreferences,
-}: FabricAIClientProps) {
+}: Pick<FabricAIClientProps, "initialPreferences">) {
 	const { user } = useSession();
 	const { isCollapsed: sidebarCollapsed } = useSidebarCollapse();
 	// Full-screen chat: the rail folds to its icon strip, the breadcrumb bar
@@ -340,7 +348,6 @@ export default function FabricAIPage({
 
 	// URL state — declared early so initial useState calls can read search params
 	const searchParams = useSearchParams();
-	const router = useRouter();
 	const conversationIdFromUrl = searchParams.get("c");
 	const instanceIdFromUrl = searchParams.get("instanceId");
 	const modeFromUrl = searchParams.get("mode");
@@ -350,13 +357,8 @@ export default function FabricAIPage({
 	const [deepResearchEnabled, setDeepResearchEnabled] = useState(
 		modeFromUrl === "research",
 	);
-	const [sidebarOpen, setSidebarOpen] = useState(true);
-	// Open sidebar by default on desktop only
-	useEffect(() => {
-		setSidebarOpen(window.innerWidth >= 768);
-	}, []);
-	// Default to history so the page lands on prior runs first.
-	const [activeTab, setActiveTab] = useState<TabType>("tools");
+	const [sidebarOpen, setSidebarOpen] = useState(false);
+	const [activeTab, setActiveTab] = useState<TabType>("history");
 	const contextProjectId = searchParams.get("projectId");
 	const contextProjectName = searchParams.get("projectName");
 	const contextStoryId = searchParams.get("storyId");
@@ -532,39 +534,16 @@ export default function FabricAIPage({
 		};
 	}, [agentInstance]);
 
-	// Track whether the current chat should use orchestrator or direct execution.
-	// Instance-backed agent chats now default to direct execution so the agent's
-	// own instructions drive tool selection from the first model call.
-	const [useOrchestrator, setUseOrchestrator] = useState(
-		modeFromUrl === "research"
-			? false
-			: !(modeFromUrl === "agent" && Boolean(instanceIdFromUrl)),
-	);
-
-	// Keep state in sync when navigating between generic Fabric AI and instance-backed agent chats
+	// Research is a task for this chat only. A saved transport preference
+	// must never silently turn a new question into a research job.
 	useEffect(() => {
-		if (modeFromUrl === "agent" && instanceIdFromUrl) {
-			setUseOrchestrator(false);
-			setDeepResearchEnabled(false);
-		} else if (modeFromUrl === "research") {
-			setDeepResearchEnabled(true);
-			setUseOrchestrator(false);
-		}
+		setDeepResearchEnabled(
+			modeFromUrl === "research" && !instanceIdFromUrl,
+		);
 	}, [modeFromUrl, instanceIdFromUrl]);
 
-	// Persistent Loom UI prefs — `chatMode` (Direct / Orchestrator / Research)
-	// and `reasoningMode` (lite / balanced / deep / planner) survive page
-	// reload via `user_orchestrator_preferences`. Mirrors the Nexus
-	// persist-on-pick contract from PR #820: hydrate exactly once on mount,
-	// then fire-and-forget update on every user-initiated change. Ordering
-	// rules:
-	//   1. URL `?mode=` deep links always win on initial load (existing
-	//      behavior — useEffect above runs after this hook and overrides).
-	//   2. Instance-backed chats (`?mode=agent&instanceId=...`) skip
-	//      hydration entirely — they need a known boot state.
-	//   3. Otherwise hydrate from the persisted value once the query
-	//      resolves; if the user has clicked something else in the meantime,
-	//      respect their choice and skip the seed (race-window guard).
+	// Share one request across the page, drawer and panel. Deep links and
+	// instance-backed chats take precedence over saved choices.
 	const queryClient = useQueryClient();
 	const persistedPrefsQuery = useQuery({
 		// Shared cache key with `OrchestratorConfigPanel` (the Loom settings
@@ -584,15 +563,7 @@ export default function FabricAIPage({
 			orpcClient.users.orchestratorPreferences.get({
 				organizationId: organizationId ?? undefined,
 			}),
-		// SSR `initialData` short-circuits the client-side fetch on first
-		// mount. With `staleTime: Infinity` and `refetchOnMount: false`,
-		// the query treats the SSR-provided value as fresh and never
-		// fires a redundant round-trip. The hydration effect below sees
-		// `persistedPrefsQuery.data` populated on the first render and
-		// runs in the same commit as the `loomPrefsHydrated` flag flip
-		// from PR #824 — so the very first render that paints any active
-		// mode highlight already paints the correct persisted one. No
-		// flash, no fetch wait.
+		// Share server-loaded preferences with the drawer and workspace panel.
 		initialData: initialPreferences ?? undefined,
 		staleTime: Number.POSITIVE_INFINITY,
 		refetchOnMount: false,
@@ -601,74 +572,30 @@ export default function FabricAIPage({
 		retry: 1,
 	});
 
-	// Simple / advanced interface mode (#2040). Orthogonal to `chatMode`:
-	// simple hides the engine control and starts new chats on the Orchestrator
-	// (iterative preset), advanced restores the full surface. Persisted per
-	// (user × org) alongside the Loom prefs above.
-	const [uiMode, setUiMode] = useState<"simple" | "advanced">(
-		resolveInitialUiMode(initialPreferences, modeFromUrl),
-	);
-	const lastPersistedUiModeRef = useRef<"simple" | "advanced" | null>(null);
-	// The last `uiMode` seen in the shared preferences cache — see the
-	// adoption effect below the hydration effect.
-	const observedUiModeRef = useRef<"simple" | "advanced" | null>(null);
-
 	const loomPrefsHydratedRef = useRef(false);
-	// Mirror of `loomPrefsHydratedRef` as React state so the mode-tab
-	// renderer can gate its "active" highlight on it. Without this, the
-	// initial paint shows the default (`Orchestrator`) highlighted, then
-	// — after the persisted-prefs query resolves and the hydration effect
-	// commits new state — the highlight snaps to the persisted mode. The
-	// user-visible result is a brief "wrong → right" flash on every page
-	// load. The fix is to render NO active highlight until hydration
-	// completes, then commit the persisted state and the flag in the same
-	// React batch so the first render that paints any active highlight
-	// already paints the correct one (no transitional wrong state).
-	//
-	// We keep the ref too: the persist effects below read hydration
-	// status synchronously without needing to re-fire on every state
-	// change, and the userTouched guard does the same.
 	const [loomPrefsHydrated, setLoomPrefsHydrated] = useState(false);
-	// Race-window guard: if the user clicks a mode tab BEFORE the hydration
-	// query resolves, we MUST NOT then overwrite their choice with the
-	// persisted value. The persist effects below flip this true on the
-	// first user interaction (any mode / reasoning change) and the
-	// hydration effect treats it as a hard skip — same shape as the Nexus
-	// `selectedAgents.length === 0` race-window guard in CopilotPage, just
-	// expressed as an explicit ref because Loom modes have non-empty
-	// defaults and we cannot infer "untouched" from value alone.
-	const userTouchedLoomPrefsRef = useRef(false);
 	useEffect(() => {
 		if (loomPrefsHydratedRef.current) {
 			return;
 		}
 		const data = persistedPrefsQuery.data;
 		if (!data) {
+			if (persistedPrefsQuery.isError) {
+				loomPrefsHydratedRef.current = true;
+				setLoomPrefsHydrated(true);
+			}
 			return;
 		}
 		// Deep link / instance-backed chat overrides persisted prefs — see
 		// the comment block above and the matching useEffect below.
 		const hasModeOverride =
+			Boolean(conversationIdFromUrl) ||
 			modeFromUrl === "research" ||
 			(modeFromUrl === "agent" && Boolean(instanceIdFromUrl));
-		if (
-			!hasModeOverride &&
-			data.exists &&
-			!userTouchedLoomPrefsRef.current
-		) {
+		if (!hasModeOverride && data.exists) {
 			// Closed-set check — coercion already happened in the query
 			// layer, but defending against a future schema drift here is
 			// cheap and keeps the picker from landing on `undefined`.
-			if (data.chatMode === "direct") {
-				setUseOrchestrator(false);
-				setDeepResearchEnabled(false);
-			} else if (data.chatMode === "research") {
-				setUseOrchestrator(false);
-				setDeepResearchEnabled(true);
-			} else if (data.chatMode === "orchestrator") {
-				setUseOrchestrator(true);
-				setDeepResearchEnabled(false);
-			}
 			if (
 				data.reasoningMode === "lite" ||
 				data.reasoningMode === "balanced" ||
@@ -677,76 +604,33 @@ export default function FabricAIPage({
 			) {
 				setReasoningMode(data.reasoningMode);
 			}
-			// Seed the "last persisted" refs so the persist effects (which
-			// will fire next render because we just changed state) treat the
-			// hydrated value as already-persisted and skip the round-trip.
-			lastPersistedChatModeRef.current = data.chatMode;
-			lastPersistedReasoningModeRef.current = data.reasoningMode;
-		}
-		// `uiMode` hydrates independently of the `hasModeOverride` guard above.
-		// That guard exists because a `?mode=` deep link names a *chat* mode,
-		// which says nothing about whether the user wants the simple or the
-		// advanced surface — their saved interface preference should still be
-		// honoured when they follow one.
-		//
-		// One exception: `?mode=research` names a mode that only EXISTS in the
-		// advanced surface. Honouring a saved `simple` there would force the
-		// chat back to Direct and the link would silently do nothing, with no
-		// way for the user to tell why. So a research deep link implies
-		// advanced. It is not persisted — this is a per-visit override, so the
-		// user's saved preference is intact next time they open Loom normally.
-		if (data.exists && !userTouchedLoomPrefsRef.current) {
-			if (modeFromUrl === "research") {
-				setUiMode("advanced");
-				lastPersistedUiModeRef.current = data.uiMode;
-			} else if (data.uiMode === "simple" || data.uiMode === "advanced") {
-				setUiMode(data.uiMode);
-				lastPersistedUiModeRef.current = data.uiMode;
-			}
 		}
 		loomPrefsHydratedRef.current = true;
-		// React batches setState calls inside the same effect into one
-		// render, so this state flip commits in the SAME render that
-		// applies the chatMode / reasoning state above. The mode-tab UI
-		// reads `loomPrefsHydrated` to decide whether to paint an active
-		// highlight at all — so the first render with any active
-		// highlight is always already the correct one. No flash.
-		observedUiModeRef.current = data.uiMode;
 		setLoomPrefsHydrated(true);
-	}, [persistedPrefsQuery.data, modeFromUrl, instanceIdFromUrl]);
-
-	// The ⌘J drawer writes the same preference into the same cache entry, so
-	// a switch made there arrives here as a changed `uiMode` after hydration
-	// (#2040). Only a CHANGE is adopted — re-applying the first value would
-	// undo the per-visit `?mode=research` override above.
-	const cachedUiMode = persistedPrefsQuery.data?.uiMode;
-	useEffect(() => {
-		if (!loomPrefsHydratedRef.current) {
-			return;
-		}
-		if (cachedUiMode !== "simple" && cachedUiMode !== "advanced") {
-			return;
-		}
-		if (observedUiModeRef.current === cachedUiMode) {
-			return;
-		}
-		observedUiModeRef.current = cachedUiMode;
-		lastPersistedUiModeRef.current = cachedUiMode;
-		setUiMode(cachedUiMode);
-	}, [cachedUiMode]);
+	}, [
+		persistedPrefsQuery.data,
+		persistedPrefsQuery.isError,
+		conversationIdFromUrl,
+		modeFromUrl,
+		instanceIdFromUrl,
+	]);
 
 	const persistLoomPrefsMutation = useMutation({
+		scope: { id: `stella-options-${organizationId}` },
 		mutationFn: async (input: {
-			chatMode?: "direct" | "orchestrator" | "research";
-			reasoningMode?: "lite" | "balanced" | "deep" | "planner";
-		}) => {
-			if (!organizationId) {
+			organizationId: string;
+			reasoningMode: ReasoningMode;
+		}) => orpcClient.users.orchestratorPreferences.update(input),
+		// A failed initial read has no cached settings to update optimistically.
+		// Populate that entry only, without reverting any subsequent selection.
+		onSuccess: (saved, { organizationId: owner }) => {
+			if (!saved) {
 				return;
 			}
-			return orpcClient.users.orchestratorPreferences.update({
-				...input,
-				organizationId,
-			});
+			const key = orchestratorPreferencesQueryKey(owner);
+			if (queryClient.getQueryData(key) === undefined) {
+				queryClient.setQueryData(key, { ...saved, exists: true });
+			}
 		},
 		// Fire-and-forget — write failures must NEVER surface to the user
 		// (matches Nexus chat-agent-selection persistence in CopilotPage and
@@ -760,52 +644,6 @@ export default function FabricAIPage({
 		},
 	});
 
-	// Interface-mode persistence is deliberately NOT fire-and-forget like the
-	// prefs above. Those recover invisibly: a failed `chatMode` write just
-	// rehydrates the old value next reload, and the user is unlikely to notice
-	// or care. The interface mode is a deliberate, visible choice about how
-	// much of the product is on screen — silently losing it means the surface
-	// reverts on next load with no explanation. So the write failure is
-	// surfaced, non-blockingly: the local switch still stands for this session.
-	const persistUiModeMutation = useMutation({
-		mutationFn: async (next: "simple" | "advanced") => {
-			if (!organizationId) {
-				return;
-			}
-			return orpcClient.users.orchestratorPreferences.update({
-				uiMode: next,
-				organizationId,
-			});
-		},
-		onError: (err) => {
-			// eslint-disable-next-line no-console -- intentional dev signal
-			console.warn("[FabricAI] Interface mode persist failed", err);
-			toast.message("Couldn't save your interface mode.", {
-				description:
-					"The change applies for now, but may not survive a reload.",
-			});
-		},
-	});
-
-	const handleUiModeChange = useCallback(
-		(next: "simple" | "advanced") => {
-			if (!organizationId) {
-				return;
-			}
-			userTouchedLoomPrefsRef.current = true;
-			setUiMode(next);
-			if (lastPersistedUiModeRef.current === next) {
-				return;
-			}
-			lastPersistedUiModeRef.current = next;
-			observedUiModeRef.current = next;
-			// Into the cache the drawer reads too, so it follows (#2040).
-			setCachedUiMode(queryClient, organizationId, next);
-			persistUiModeMutation.mutate(next);
-		},
-		[persistUiModeMutation, queryClient, organizationId],
-	);
-
 	// Orchestrator activity state for sidebar display
 	const [orchestratorActivity, setOrchestratorActivity] =
 		useState<OrchestratorActivityState>({
@@ -814,128 +652,44 @@ export default function FabricAIPage({
 			toolCalls: [],
 		});
 
-	// Persist mode + reasoning to `user_orchestrator_preferences` AFTER
-	// hydration is complete. Watching the resolved state (vs. wrapping the
-	// individual setters) is the only race-free option here: every mode-tab
-	// click in `FabricChatContent` calls BOTH `setUseOrchestrator` AND
-	// `setDeepResearchEnabled` in sequence, so wrapped setters would fire
-	// two mutations per click and the second one's chatMode would clobber
-	// the first. React batches both setState calls into one render, so this
-	// effect runs ONCE per click with the final state — and a single
-	// `mutate()` call persists the canonical chatMode.
-	//
-	// The `?mode=agent&instanceId=...` path bypasses persistence (instance-
-	// backed chats are not a persistable user choice — they're per-launch),
-	// so we skip the write while in that mode. Instance state already
-	// flips `useOrchestrator=false`, so without this guard a launch from a
-	// template instance would silently overwrite the user's persisted
-	// "orchestrator" preference with "direct".
-	const isInstanceBackedChat =
-		modeFromUrl === "agent" && Boolean(instanceIdFromUrl);
-	// Last-persisted snapshot: set on hydration to whatever was just
-	// hydrated, then to whatever we just wrote. A persist effect that
-	// observes the current state matches this snapshot is a no-op echo
-	// (the hydration setState triggered the effect; we don't need to
-	// round-trip the same value back to the server).
-	const lastPersistedChatModeRef = useRef<
-		"direct" | "orchestrator" | "research" | null
-	>(null);
-	const lastPersistedReasoningModeRef = useRef<ReasoningMode | null>(null);
-	// Conversation-restore handshake.
-	//
-	// When the child loads an existing conversation, it calls this with the
-	// conversation's stored mode + reasoning so we can update the
-	// "last persisted" snapshot in the same render that the child applies
-	// the values via setUseOrchestrator / setDeepResearchEnabled /
-	// setReasoningMode. Without this, the persist effects below would fire
-	// on the next render (state changed) and write the conversation's mode
-	// back to the user's persistent default — turning "I clicked an old
-	// chat to look at it" into "I changed my default mode."
-	//
-	// The semantic invariant: opening a chat shows that chat's mode but
-	// leaves the user's persistent default untouched. Same shape as the
-	// Nexus side, where `activateChatFromHistory` calls `setSelectedAgents`
-	// directly (bypassing `handleToggleAgent` which is the only path that
-	// fires `chatAgentSelection.set`).
-	const onConversationRestoredMode = useCallback(
-		(restored: {
-			chatMode: "direct" | "orchestrator" | "research" | null;
-			reasoningMode: ReasoningMode | null;
-		}) => {
-			if (restored.chatMode) {
-				lastPersistedChatModeRef.current = restored.chatMode;
-			}
-			if (restored.reasoningMode) {
-				lastPersistedReasoningModeRef.current = restored.reasoningMode;
-			}
-		},
-		[],
-	);
-	useLoomModePersistence({
-		hydrated: loomPrefsHydrated,
-		disabled: isInstanceBackedChat,
-		chatMode: deepResearchEnabled
-			? "research"
-			: useOrchestrator
-				? "orchestrator"
-				: "direct",
-		reasoningMode,
-		lastPersistedChatModeRef,
-		lastPersistedReasoningModeRef,
-		onPersist: (input) => {
-			userTouchedLoomPrefsRef.current = true;
-			persistLoomPrefsMutation.mutate(input);
-		},
-	});
-
-	// "New run" reset → snap mode + reasoning back to the user's persistent
-	// default. Without this, clicking New after viewing an existing
-	// conversation kept the conversation's mode (because the chat-restore
-	// effect from PR #826 sets the page state to match the loaded chat),
-	// which surprises the user — fresh page load goes to the persisted
-	// default, so New should too. We update the lastPersisted refs in
-	// lockstep so the persist effects see no diff and skip the round-trip
-	// (the user didn't *set* a default — they're just *resetting* to it).
-	const resetLoomModeToUserDefault = useCallback(() => {
-		const data = persistedPrefsQuery.data;
-		const targetChatMode: "direct" | "orchestrator" | "research" =
-			data?.exists && data.chatMode ? data.chatMode : "orchestrator";
-		const targetReasoning: ReasoningMode =
-			data?.exists && data.reasoningMode
-				? data.reasoningMode
-				: "balanced";
-
-		if (targetChatMode === "direct") {
-			setUseOrchestrator(false);
-			setDeepResearchEnabled(false);
-		} else if (targetChatMode === "research") {
-			setUseOrchestrator(false);
-			setDeepResearchEnabled(true);
-		} else {
-			setUseOrchestrator(true);
-			setDeepResearchEnabled(false);
+	// Persist only explicit choices. Opening history, following a link and
+	// hydrating preferences must never change a user's default.
+	const saveReasoning = (reasoningMode: ReasoningMode) => {
+		if (!organizationId || effectiveInstanceId) {
+			return;
 		}
-		setReasoningMode(targetReasoning);
-		lastPersistedChatModeRef.current = targetChatMode;
-		lastPersistedReasoningModeRef.current = targetReasoning;
-	}, [persistedPrefsQuery.data]);
+		queryClient.setQueryData(
+			orchestratorPreferencesQueryKey(organizationId),
+			(previous: typeof persistedPrefsQuery.data) =>
+				previous && { ...previous, reasoningMode, exists: true },
+		);
+		persistLoomPrefsMutation.mutate({ reasoningMode, organizationId });
+	};
+	const resetChatOptions = () => {
+		setDeepResearchEnabled(false);
+		setReasoningMode(persistedPrefsQuery.data?.reasoningMode ?? "balanced");
+	};
 
 	// Update URL when conversation changes
 	const updateUrlWithConversation = useCallback(
-		(convId: string | null) => {
-			const params = new URLSearchParams(searchParams.toString());
+		(convId: string | null, task?: "research") => {
+			// Chat selection is client state. Commit it before the composer
+			// changes so an immediate reload cannot reopen the previous task.
+			const url = new URL(window.location.href);
+			const params = url.searchParams;
 			if (convId) {
 				params.set("c", convId);
 			} else {
 				params.delete("c");
+				if (task === "research") {
+					params.set("mode", "research");
+				} else if (params.get("mode") === "research") {
+					params.delete("mode");
+				}
 			}
-			// Use organization path if in org context, otherwise personal path
-			const agentPath = `${basePath}/agents/fabric-ai`;
-			router.replace(`${agentPath}?${params.toString()}`, {
-				scroll: false,
-			});
+			window.history.replaceState(null, "", url.href);
 		},
-		[searchParams, router, basePath],
+		[],
 	);
 
 	const breadcrumbItems = [
@@ -959,20 +713,17 @@ export default function FabricAIPage({
 					},
 					{ label: agentInstance.name },
 				]
-			: [{ label: "Genie" }]),
+			: [{ label: "Stella" }]),
 	];
 
 	return (
 		<div
 			className={cn(
 				"fixed inset-y-0 right-0 top-16 left-0 md:top-0",
-				// The page pins itself to the viewport, so it has to step
-				// past the rail itself: 232px expanded, 72px collapsed. In
-				// fullscreen the rail is collapsed unless its edge handle opened it.
-				(isFullscreen ? !isRailExpanded : sidebarCollapsed)
-					? "md:left-[72px]"
-					: "md:left-[232px]",
-				"bg-background",
+				shellDockOffsetClass(
+					isFullscreen ? !isRailExpanded : sidebarCollapsed,
+				),
+				"bg-background flex flex-col",
 			)}
 		>
 			{/* Breadcrumbs - hidden on mobile, shown from sm up */}
@@ -983,18 +734,10 @@ export default function FabricAIPage({
 				)}
 			>
 				<PageBreadcrumbs items={breadcrumbItems} />
-				<div className="flex items-center gap-2">
-					<Badge
-						variant="secondary"
-						className="bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400"
-					>
-						Active
-					</Badge>
-				</div>
 			</div>
 
 			{/* Content - Full height */}
-			<div className={isFullscreen ? "h-screen" : "h-[calc(100vh-48px)]"}>
+			<div className="min-h-0 flex-1 max-xl:[main:has([data-stella-setup])_&]:pb-14">
 				<AgentErrorBoundary>
 					<FabricChatContent
 						key={JSON.stringify([
@@ -1007,24 +750,24 @@ export default function FabricAIPage({
 						reasoningMode={reasoningMode}
 						setReasoningMode={setReasoningMode}
 						deepResearchEnabled={deepResearchEnabled}
-						setDeepResearchEnabled={setDeepResearchEnabled}
-						// Simple mode keeps the control deck — MCP servers,
-						// Fabric tools, integrations, frames — off screen. Held
-						// closed rather than reset, so returning to advanced
-						// restores whatever the user had open (#2040).
-						sidebarOpen={uiMode === "simple" ? false : sidebarOpen}
+						onResearchChange={(enabled) => {
+							setDeepResearchEnabled(enabled);
+							if (!conversationIdFromUrl) {
+								updateUrlWithConversation(
+									null,
+									enabled ? "research" : undefined,
+								);
+							}
+						}}
+						sidebarOpen={sidebarOpen}
 						isFullscreen={isFullscreen}
 						onToggleFullscreen={toggleFullscreen}
 						setSidebarOpen={setSidebarOpen}
 						activeTab={activeTab}
 						setActiveTab={setActiveTab}
-						useOrchestrator={useOrchestrator}
-						setUseOrchestrator={setUseOrchestrator}
-						uiMode={uiMode}
-						onUiModeChange={handleUiModeChange}
 						loomPrefsHydrated={loomPrefsHydrated}
-						onConversationRestoredMode={onConversationRestoredMode}
-						resetLoomModeToUserDefault={resetLoomModeToUserDefault}
+						saveReasoning={saveReasoning}
+						resetChatOptions={resetChatOptions}
 						conversationIdFromUrl={conversationIdFromUrl}
 						onConversationChange={updateUrlWithConversation}
 						orchestratorActivity={orchestratorActivity}
@@ -1065,7 +808,7 @@ interface FabricChatContentProps {
 	reasoningMode: ReasoningMode;
 	setReasoningMode: (mode: ReasoningMode) => void;
 	deepResearchEnabled: boolean;
-	setDeepResearchEnabled: (enabled: boolean) => void;
+	onResearchChange: (enabled: boolean) => void;
 	sidebarOpen: boolean;
 	/** Whether the chat currently fills the viewport. */
 	isFullscreen: boolean;
@@ -1074,53 +817,11 @@ interface FabricChatContentProps {
 	setSidebarOpen: (open: boolean) => void;
 	activeTab: TabType;
 	setActiveTab: (tab: TabType) => void;
-	/**
-	 * The user's engine tabs. They pick the engine for a new advanced chat
-	 * only — the engine that actually runs is `resolveChatEngine`'s answer.
-	 */
-	useOrchestrator: boolean;
-	setUseOrchestrator: (use: boolean) => void;
-	/**
-	 * Interface mode. Simple hides the engine and reasoning controls and runs
-	 * new chats on the Orchestrator's iterative preset; advanced restores the
-	 * full surface. Orthogonal to `chatMode` — the engine tabs are kept while
-	 * hidden, so returning to advanced lands on whatever was set.
-	 */
-	uiMode: "simple" | "advanced";
-	onUiModeChange: (next: "simple" | "advanced") => void;
-	/**
-	 * `true` once the persisted-prefs query has resolved AND the hydration
-	 * effect has applied its values. Until then, the mode and reasoning-mode
-	 * pills render with NO active highlight (instead of the default
-	 * Orchestrator/balanced) so we never paint a "wrong" mode that the user
-	 * sees flip after the network round-trip. See the matching comment on
-	 * `loomPrefsHydrated` in the parent component.
-	 */
 	loomPrefsHydrated: boolean;
-	/**
-	 * Invoked when an existing conversation loads, so the parent can update
-	 * its `lastPersisted*` snapshot refs in lockstep with the mode setters
-	 * called below. This prevents the persist effects from echoing the
-	 * loaded conversation's mode/reasoning back to the server (i.e.,
-	 * silently overwriting the user's persistent default with the mode of
-	 * a chat they just opened to look at). Both refs must be updated in
-	 * the same render the setters fire so the persist effect's lookup
-	 * sees no diff.
-	 */
-	onConversationRestoredMode: (restored: {
-		chatMode: "direct" | "orchestrator" | "research" | null;
-		reasoningMode: ReasoningMode | null;
-	}) => void;
-	/**
-	 * Resets the page-level mode + reasoning back to the user's persistent
-	 * default. Called by the "New" button so clicking New after viewing an
-	 * existing conversation snaps back to the user's default (consistent
-	 * with fresh page load), instead of keeping the conversation's
-	 * mode/reasoning that the chat-restore effect installed.
-	 */
-	resetLoomModeToUserDefault: () => void;
+	saveReasoning: (reasoning: ReasoningMode) => void;
+	resetChatOptions: () => void;
 	conversationIdFromUrl: string | null;
-	onConversationChange: (convId: string | null) => void;
+	onConversationChange: (convId: string | null, task?: "research") => void;
 	orchestratorActivity: OrchestratorActivityState;
 	setOrchestratorActivity: (activity: OrchestratorActivityState) => void;
 	// Agent template instance props
@@ -1156,20 +857,16 @@ function FabricChatContent({
 	reasoningMode,
 	setReasoningMode,
 	deepResearchEnabled: deepResearchTabSelected,
-	setDeepResearchEnabled,
+	onResearchChange,
 	sidebarOpen,
 	isFullscreen,
 	onToggleFullscreen,
 	setSidebarOpen,
 	activeTab,
 	setActiveTab,
-	useOrchestrator: orchestratorTabSelected,
-	setUseOrchestrator,
-	uiMode,
-	onUiModeChange,
 	loomPrefsHydrated,
-	onConversationRestoredMode,
-	resetLoomModeToUserDefault,
+	saveReasoning,
+	resetChatOptions,
 	conversationIdFromUrl,
 	onConversationChange,
 	orchestratorActivity: _orchestratorActivity,
@@ -1183,9 +880,6 @@ function FabricChatContent({
 	contextLaunch,
 	onInstanceIdRestored,
 }: FabricChatContentProps) {
-	// Past conversations, reachable in both interface modes. Simple mode
-	// hides the control deck that used to be the only way to them.
-	const [historyOpen, setHistoryOpen] = useState(false);
 	const [initialConversationId] = useState(conversationIdFromUrl);
 	// Key to force remount of chat component when starting new chat
 	// This ensures all state is completely reset
@@ -1200,8 +894,6 @@ function FabricChatContent({
 	const [conversationEngine, setConversationEngine] =
 		useState<ChatEngine | null>(null);
 	const chatEngine = resolveChatEngine({
-		uiMode,
-		useOrchestrator: orchestratorTabSelected,
 		deepResearch: deepResearchTabSelected,
 		conversationEngine,
 		isAgentInstance: isAgentInstanceMode,
@@ -1209,9 +901,7 @@ function FabricChatContent({
 	// The engine a chat of the reader's own starts on now, whatever conversation
 	// is open: a chat continued from a shared conversation opens on this one.
 	const readerEngine = resolveChatEngine({
-		uiMode,
-		useOrchestrator: orchestratorTabSelected,
-		deepResearch: deepResearchTabSelected,
+		deepResearch: false,
 		conversationEngine: null,
 		isAgentInstance: isAgentInstanceMode,
 	});
@@ -1221,7 +911,7 @@ function FabricChatContent({
 	const useOrchestrator = chatEngine === "orchestrator";
 	const deepResearchEnabled = chatEngine === "research";
 	// Whether the mounted Direct / Orchestrator chat has a turn in flight.
-	// Switching the interface mode is held meanwhile: a switch can change
+	// Changing chat options is blocked during a turn because it can change
 	// which engine is mounted, and the reply would go with it (#2040).
 	const [isChatStreaming, setIsChatStreaming] = useState(false);
 	// A remount starts idle; an unmounting chat never reports its own stop.
@@ -1389,81 +1079,9 @@ function FabricChatContent({
 		agentId: FABRIC_AGENT_ID,
 	});
 
-	// Restore mode + reasoning from a loaded conversation's metadata.
-	//
-	// When the user opens an existing conversation (sidebar click, URL deep
-	// link, or refresh on a `?c=...` URL), the page should reflect the mode
-	// and reasoning that conversation was conducted in — not the user's
-	// global default. The conversation's metadata holds:
-	//
-	//   metadata.mode          → "direct" | "orchestrator" | "research"
-	//   metadata.executionMode → "lite" | "balanced" | "deep" | "planner"
-	//
-	// Without this effect, opening (e.g.) a Direct conversation while the
-	// user's persisted default is Orchestrator would render the Orchestrator
-	// chat component trying to load a Direct conversation — visibly the
-	// wrong UI for the chat the user just clicked.
-	//
-	// Critical: we MUST notify the parent via `onConversationRestoredMode`
-	// so the parent can sync its `lastPersisted*` snapshot refs in the
-	// same render. Otherwise the parent's persist effects would observe
-	// the state change, see a diff vs. last-persisted, and silently
-	// overwrite the user's persistent default with the conversation's
-	// mode — i.e. "I clicked an old chat" would change my default.
+	// Restore reasoning once per selection. A background metadata refresh
+	// must not undo a choice the reader made during this chat.
 	const restoredConversationIdRef = useRef<string | null>(null);
-	useEffect(() => {
-		// Another member's shared conversation is only read here; it does not
-		// set the reader's own mode.
-		if (
-			!activeConversation ||
-			!activeConversationId ||
-			!activeConversation.isOwn
-		) {
-			return;
-		}
-		if (restoredConversationIdRef.current === activeConversationId) {
-			return;
-		}
-		const { mode: restoredMode, reasoningMode: restoredReasoning } =
-			restoreFromConversationMetadata(
-				activeConversation.metadata,
-				continuedChat.current?.id === activeConversationId
-					? continuedChat.current.engine
-					: undefined,
-			);
-
-		if (restoredMode === "direct") {
-			setUseOrchestrator(false);
-			setDeepResearchEnabled(false);
-		} else if (restoredMode === "research") {
-			setUseOrchestrator(false);
-			setDeepResearchEnabled(true);
-		} else if (restoredMode === "orchestrator") {
-			setUseOrchestrator(true);
-			setDeepResearchEnabled(false);
-		}
-		if (restoredReasoning) {
-			setReasoningMode(restoredReasoning);
-		}
-
-		// Hand off to the parent so it can suppress the persist echo this
-		// state change would otherwise trigger.
-		if (restoredMode || restoredReasoning) {
-			onConversationRestoredMode({
-				chatMode: restoredMode,
-				reasoningMode: restoredReasoning,
-			});
-		}
-		restoredConversationIdRef.current = activeConversationId;
-	}, [
-		activeConversation,
-		activeConversationId,
-		setUseOrchestrator,
-		setDeepResearchEnabled,
-		setReasoningMode,
-		onConversationRestoredMode,
-	]);
-
 	useUrlConversationSync({
 		urlConversationId: conversationIdFromUrl,
 		activeConversationId,
@@ -1476,34 +1094,22 @@ function FabricChatContent({
 	// Auto-switch mode based on conversation metadata when loading from history
 	// Also restore documentChatId for uploaded documents
 	useEffect(() => {
-		if (activeConversation?.isOwn) {
+		if (
+			activeConversation?.isOwn &&
+			activeConversation.id === activeConversationId
+		) {
 			const restored = restoreFromConversationMetadata(
 				activeConversation.metadata,
 				continuedChat.current?.id === activeConversation.id
 					? continuedChat.current.engine
 					: undefined,
 			);
-			// Lock the engine to the one this conversation was created on, so
-			// simple mode keeps an old Direct thread on Direct (Fizzy #2040).
 			setConversationEngine(restored.engine);
-			if (restored.mode === "research") {
-				setDeepResearchEnabled(true);
-				setUseOrchestrator(false);
-			} else if (
-				restored.mode === "orchestrator" &&
-				!orchestratorTabSelected
-			) {
-				setDeepResearchEnabled(false);
-				setUseOrchestrator(true);
-				setActiveTab("agents");
-			} else if (
-				(restored.mode === "direct" || restored.mode === null) &&
-				orchestratorTabSelected
-			) {
-				// Switch to direct mode for direct conversations or legacy conversations without mode metadata
-				setDeepResearchEnabled(false);
-				setUseOrchestrator(false);
-				setActiveTab("history");
+			if (restoredConversationIdRef.current !== activeConversation.id) {
+				restoredConversationIdRef.current = activeConversation.id;
+				if (restored.reasoningMode) {
+					setReasoningMode(restored.reasoningMode);
+				}
 			}
 			// Restore documentChatId if it was saved with the conversation
 			if (restored.documentChatId) {
@@ -1517,17 +1123,22 @@ function FabricChatContent({
 			// restoredInstanceId, so a URL param always takes precedence.
 			onInstanceIdRestored?.(restored.instanceId);
 		} else {
-			// No active conversation at all — clear restored instanceId
+			restoredConversationIdRef.current = null;
 			onInstanceIdRestored?.(null);
 		}
-	}, [activeConversation, orchestratorTabSelected, onInstanceIdRestored]);
+	}, [
+		activeConversation,
+		activeConversationId,
+		setReasoningMode,
+		onInstanceIdRestored,
+	]);
 
 	// Wrapper that also updates URL
 	const selectConversation = useCallback(
-		(convId: string | null) => {
+		(convId: string | null, task?: "research") => {
 			dispatchFrameOrigin({ type: "clear" });
 			selectConversationInternal(convId);
-			onConversationChange(convId);
+			onConversationChange(convId, task);
 		},
 		[selectConversationInternal, onConversationChange],
 	);
@@ -1573,9 +1184,10 @@ function FabricChatContent({
 
 	// "New Research": leave the reopened conversation, if any, and start over.
 	const handleNewResearch = useCallback(() => {
-		selectConversation(null);
+		selectConversation(null, "research");
+		onResearchChange(true);
 		deepResearchStream.reset();
-	}, [selectConversation, deepResearchStream.reset]);
+	}, [selectConversation, onResearchChange, deepResearchStream.reset]);
 
 	const handleContinuedChat = useCallback(
 		(chat: ContinuedChat) => {
@@ -1595,10 +1207,9 @@ function FabricChatContent({
 		[activeConversationId, selectConversation],
 	);
 
-	const chrome = getInterfaceModeChrome(uiMode);
 	useSavedAgentUnavailableNotice({
 		organizationId,
-		enabled: chrome.showAgentPicker,
+		enabled: true,
 	});
 	// Multi-agent turns are offered on this page only (not the drawer).
 	const multiAgentOffered = useMultiAgentOffered(organizationId);
@@ -1619,15 +1230,8 @@ function FabricChatContent({
 		};
 	}, [activeConversationId, conversations]);
 
-	// A conversation is bound to the engine it was created on: the effect above
-	// restores that engine from the conversation's metadata whenever one is
-	// active, so a click on another engine pill is set and then immediately
-	// reverted — the send still goes to the original engine's endpoint. The
-	// binding is deliberate; answering the click by doing nothing is not, so
-	// the pills say so instead of pretending to be live (Fizzy #2040).
-	const engineLockedToConversation = Boolean(activeConversationId);
-	const engineLockNote =
-		"This chat runs on the engine it was started with — use New to pick a different one.";
+	const engineLockedToConversation =
+		Boolean(activeConversationId) || isAgentInstanceMode;
 
 	// The Agents tab configures which specialists the orchestrator may plan
 	// with and delegate to, so Direct has nothing to put in it — and the panel
@@ -1718,6 +1322,11 @@ function FabricChatContent({
 		instanceToolConfig && instanceToolConfig.enabledFabricToolIds.length > 0
 			? instanceToolConfig.enabledFabricToolIds
 			: enabledFabricToolIds;
+
+	const prioritizableTools = useMemo(
+		() => prioritizedToolIds.filter((id) => id !== "search_fabric_context"),
+		[prioritizedToolIds],
+	);
 
 	const [selectedWorkspaceFile, setSelectedWorkspaceFile] =
 		useState<WorkspaceFile | null>(null);
@@ -2206,34 +1815,7 @@ function FabricChatContent({
 		};
 	}, [isResizing, sidebarWidth, viewportWidth]);
 
-	const modeConfig = {
-		lite: {
-			label: "Fast",
-			icon: Zap,
-			color: "text-highlight",
-			bgColor: "bg-highlight/10",
-		},
-		balanced: {
-			label: "Balanced",
-			icon: Scale,
-			color: "text-muted-foreground",
-			bgColor: "bg-muted",
-		},
-		deep: {
-			label: "Thorough",
-			icon: ScanSearch,
-			color: "text-primary",
-			bgColor: "bg-primary/10",
-		},
-		planner: {
-			label: "Planner",
-			icon: Layers,
-			color: "text-success",
-			bgColor: "bg-success/10",
-		},
-	};
-
-	// The "New" button, also offered by the engine-mismatch notice.
+	// Start a fresh conversation.
 	const handleNewChat = () => {
 		selectConversation(null);
 		setOrchestratorActivity({
@@ -2243,15 +1825,7 @@ function FabricChatContent({
 		});
 		setCompletedPlans([]);
 		setCollapsedPlans(new Set());
-		// Reset mode + reasoning back to the user's
-		// persistent default (matches fresh-page-load
-		// behavior). Replaces the previous hardcoded
-		// `setUseOrchestrator(true) +
-		// setDeepResearchEnabled(false)` which forced
-		// Orchestrator regardless of the user's
-		// preference and surprised users whose default
-		// was Direct or Research.
-		resetLoomModeToUserDefault();
+		resetChatOptions();
 		setConversationEngine(null);
 		setExpandHandoff(null);
 		dispatchFrameOrigin({ type: "clear" });
@@ -2260,18 +1834,6 @@ function FabricChatContent({
 		handleClearAllPrioritized();
 		setChatInstanceKey((prev) => prev + 1);
 	};
-
-	// Simple mode hides the engine pills, so say when the open chat runs on an
-	// engine other than the one a new chat would (#3093). Not for a chat another
-	// member shared, which is read-only.
-	const engineMismatch =
-		showsEngineMismatchNotice({
-			uiMode,
-			chatEngine,
-			newChatEngine: readerEngine,
-			hasOpenConversation: Boolean(activeConversationId),
-			isAgentInstance: isAgentInstanceMode,
-		}) && !(activeConversation && !activeConversation.isOwn);
 
 	const crossProject = useCrossProjectDraftSession(
 		organizationId ?? null,
@@ -2296,8 +1858,7 @@ function FabricChatContent({
 		!restorePending &&
 		(!activeConversationId || activeConversation?.isOwn === true) &&
 		!instanceToolConfig?.boundProjectId;
-	const showCrossProjectInPanel =
-		chrome.showControlDeck && sidebarOpen && activeTab === "projects";
+	const showCrossProjectInPanel = sidebarOpen && activeTab === "projects";
 	const picker = canAttachCrossProject && (
 		<CrossProjectAttachmentPicker
 			session={crossProject}
@@ -2326,14 +1887,13 @@ function FabricChatContent({
 			{sidebarOpen && isCompactViewport && (
 				<button
 					type="button"
-					aria-label="Close control deck"
+					aria-label="Close workspace panel"
 					className="absolute inset-0 z-10 bg-background/55 backdrop-blur-[2px]"
 					onClick={() => setSidebarOpen(false)}
 				/>
 			)}
 
-			{/* Simple mode omits the control deck and its collapsed rail. */}
-			{chrome.showControlDeck && (
+			{sidebarOpen && (
 				<div
 					ref={sidebarRef}
 					style={deckStyle}
@@ -2348,370 +1908,227 @@ function FabricChatContent({
 						"transition-[width,min-width,max-width] duration-200 ease-out",
 					)}
 				>
-					{sidebarOpen ? (
-						<div
-							className={cn(
-								deckLayout.panel,
-								"h-full min-w-0 flex-1 flex-col border-r border-border bg-sidebar",
-							)}
-						>
-							<div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border px-3">
-								<p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-									Workspace
-								</p>
-								<Button
-									variant="ghost"
-									size="icon"
-									aria-label="Collapse control deck"
-									className="h-7 w-7 rounded text-muted-foreground hover:text-foreground"
-									onClick={() => setSidebarOpen(false)}
+					<div
+						className={cn(
+							deckLayout.panel,
+							"h-full min-w-0 flex-1 flex-col border-r border-border bg-sidebar",
+						)}
+					>
+						<div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border px-3">
+							<Select
+								value={activeTab}
+								onValueChange={(value) =>
+									setActiveTab(value as TabType)
+								}
+							>
+								<SelectTrigger
+									aria-label="Workspace section"
+									className="h-8 w-auto gap-2 border-0 bg-transparent px-1 font-medium shadow-none"
 								>
-									<ChevronLeft className="h-3.5 w-3.5" />
-								</Button>
-							</div>
-
-							<div className="border-b border-border px-2.5 py-2">
-								{/* Balanced 3-column DuBois segmented tab grid for History, Agents, Tools, Files, Projects, Frames */}
-								<div
-									className={cn(
-										"grid gap-1 rounded-md border border-border/80 bg-muted/40 p-1",
-										tabs.length >= 5
-											? "grid-cols-3"
-											: "grid-cols-2",
-									)}
-								>
+									<SelectValue />
+								</SelectTrigger>
+								<SelectContent align="start">
 									{tabs.map((tab) => (
-										<button
-											key={tab.id}
-											type="button"
-											onClick={() => setActiveTab(tab.id)}
-											aria-pressed={activeTab === tab.id}
-											className={cn(
-												"flex h-7 w-full cursor-pointer items-center justify-center gap-1.5 rounded px-1.5 text-[11px] font-medium whitespace-nowrap transition-colors",
-												activeTab === tab.id
-													? "bg-card font-semibold text-primary shadow-2xs ring-1 ring-border/60"
-													: "text-muted-foreground hover:bg-background/60 hover:text-foreground",
-											)}
-										>
-											<tab.icon
-												className={cn(
-													"h-3 w-3 shrink-0",
-													activeTab === tab.id
-														? "text-primary"
-														: "text-muted-foreground",
-												)}
-											/>
-											<span className="truncate">
+										<SelectItem key={tab.id} value={tab.id}>
+											<span className="flex items-center gap-2">
+												<tab.icon
+													className="size-4 text-muted-foreground"
+													aria-hidden
+												/>
 												{tab.label}
 											</span>
-										</button>
+										</SelectItem>
 									))}
-								</div>
-							</div>
+								</SelectContent>
+							</Select>
+							<Button
+								variant="ghost"
+								size="icon"
+								aria-label="Collapse workspace panel"
+								className="h-7 w-7 rounded text-muted-foreground hover:text-foreground"
+								onClick={() => setSidebarOpen(false)}
+							>
+								<ChevronLeft className="h-3.5 w-3.5" />
+							</Button>
+						</div>
 
-							{/* Tab Content */}
-							<div className="flex-1 overflow-y-auto overflow-x-hidden">
-								{activeTab === "history" && (
-									<ConversationHistoryPanel
-										organizationId={organizationId ?? null}
-										activeConversationId={
-											activeConversationId
+						{/* Tab Content */}
+						<div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
+							{activeTab === "history" && (
+								<ConversationHistoryPanel
+									className="h-full"
+									organizationId={organizationId ?? null}
+									activeConversationId={activeConversationId}
+									onSelect={(conversation) => {
+										selectConversation(conversation.id);
+										if (isCompactViewport) {
+											setSidebarOpen(false);
 										}
-										onSelect={(conversation) =>
-											selectConversation(conversation.id)
-										}
-										onDeleted={handleConversationDeleted}
-									/>
-								)}
+									}}
+									onDeleted={handleConversationDeleted}
+								/>
+							)}
 
-								{activeTab === "agents" && (
-									<div className="p-3">
-										<OrchestratorConfigPanel
-											organizationId={organizationId}
-											enabledAgentIds={enabledAgentIds}
-											enabledMcpConfigIds={
-												enabledMcpConfigIds
-											}
-											enabledFabricToolIds={
-												enabledFabricToolIds
-											}
-											enabledIntegrationIds={
-												enabledIntegrationIds
-											}
-											prioritizedToolIds={
-												prioritizedToolIds
-											}
-											prioritizedAgentIds={
-												prioritizedAgentIds
-											}
-											prioritizedMcpConfigIds={
-												prioritizedMcpConfigIds
-											}
-											prioritizedIntegrationIds={
-												prioritizedIntegrationIds
-											}
-											onAgentToggle={handleAgentToggle}
-											onMcpToggle={handleMcpToggle}
-											onFabricToolToggle={
-												handleFabricToolToggle
-											}
-											onIntegrationToggle={
-												handleIntegrationToggle
-											}
-											onAgentPrioritize={
-												handleAgentPrioritize
-											}
-											onMcpPrioritize={
-												handleMcpPrioritize
-											}
-											onToolPrioritize={
-												handleToolPrioritize
-											}
-											onIntegrationPrioritize={
-												handleIntegrationPrioritize
-											}
-											onEnableAllAgents={
-												handleEnableAllAgents
-											}
-											onDisableAllAgents={
-												handleDisableAllAgents
-											}
-											onEnableAllMcp={handleEnableAllMcp}
-											onDisableAllMcp={
-												handleDisableAllMcp
-											}
-											onEnableAllFabricTools={
-												handleEnableAllFabricTools
-											}
-											onDisableAllFabricTools={
-												handleDisableAllFabricTools
-											}
-											onEnableAllIntegrations={
-												handleEnableAllIntegrations
-											}
-											onDisableAllIntegrations={
-												handleDisableAllIntegrations
-											}
-											showAgents={useOrchestrator}
-											sectionMode="agents"
-										/>
-									</div>
-								)}
-
-								{activeTab === "tools" && (
-									<div className="p-3">
-										<OrchestratorConfigPanel
-											organizationId={organizationId}
-											enabledAgentIds={enabledAgentIds}
-											enabledMcpConfigIds={
-												enabledMcpConfigIds
-											}
-											enabledFabricToolIds={
-												enabledFabricToolIds
-											}
-											enabledIntegrationIds={
-												enabledIntegrationIds
-											}
-											prioritizedToolIds={
-												prioritizedToolIds
-											}
-											prioritizedAgentIds={
-												prioritizedAgentIds
-											}
-											prioritizedMcpConfigIds={
-												prioritizedMcpConfigIds
-											}
-											prioritizedIntegrationIds={
-												prioritizedIntegrationIds
-											}
-											onAgentToggle={handleAgentToggle}
-											onMcpToggle={handleMcpToggle}
-											onFabricToolToggle={
-												handleFabricToolToggle
-											}
-											onIntegrationToggle={
-												handleIntegrationToggle
-											}
-											onAgentPrioritize={
-												handleAgentPrioritize
-											}
-											onMcpPrioritize={
-												handleMcpPrioritize
-											}
-											onToolPrioritize={
-												handleToolPrioritize
-											}
-											onIntegrationPrioritize={
-												handleIntegrationPrioritize
-											}
-											onEnableAllAgents={
-												handleEnableAllAgents
-											}
-											onDisableAllAgents={
-												handleDisableAllAgents
-											}
-											onEnableAllMcp={handleEnableAllMcp}
-											onDisableAllMcp={
-												handleDisableAllMcp
-											}
-											onEnableAllFabricTools={
-												handleEnableAllFabricTools
-											}
-											onDisableAllFabricTools={
-												handleDisableAllFabricTools
-											}
-											onEnableAllIntegrations={
-												handleEnableAllIntegrations
-											}
-											onDisableAllIntegrations={
-												handleDisableAllIntegrations
-											}
-											showAgents={false}
-											sectionMode="tools"
-										/>
-									</div>
-								)}
-
-								{activeTab === "workspace" && (
-									<div className="h-full flex flex-col">
-										{/* Document Workspaces Section */}
-										<DocumentWorkspacesSection
-											conversationId={
-												activeConversationId
-											}
-											organizationId={organizationId}
-											pendingWorkspaceIds={
-												pendingWorkspaceIds
-											}
-											onPendingChange={
-												setPendingWorkspaceIds
-											}
-										/>
-
-										{/* Divider */}
-										<div className="border-t mx-3" />
-
-										{/* Workspace Panel with uploaded documents integrated as a folder */}
-										<div className="flex-1 min-h-0">
-											<WorkspacePanel
-												files={combinedWorkspaceFiles}
-												isLoading={isLoadingWorkspace}
-												selectedFileId={
-													selectedWorkspaceFile?.id
-												}
-												onSelectFile={
-													setSelectedWorkspaceFile
-												}
-												onCreateFile={(
-													parentPath,
-													name,
-												) => {
-													createWorkspaceFile({
-														path: parentPath
-															? `${parentPath}/${name}`
-															: name,
-														name,
-														content: "",
-														fileType: "DOCUMENT",
-													});
-												}}
-												onDeleteFile={(fileId) => {
-													// Don't allow deleting uploaded documents from workspace
-													if (
-														fileId.startsWith(
-															"doc-",
-														)
-													) {
-														return;
-													}
-													deleteWorkspaceFile(fileId);
-													if (
-														selectedWorkspaceFile?.id ===
-														fileId
-													) {
-														setSelectedWorkspaceFile(
-															null,
-														);
-													}
-												}}
-												onRefresh={refetchWorkspace}
-												className="h-full border-0 rounded-none"
-											/>
-										</div>
-									</div>
-								)}
-
-								{activeTab === "projects" &&
-									(crossProject.active ? (
-										<div className="p-3">{picker}</div>
-									) : (
-										<ProjectAttachmentPanel
-											conversationId={
-												activeConversationId || null
-											}
-											organizationId={organizationId}
-											onProjectChange={
-												setPendingProjectId
-											}
-											selectedProjectId={pendingProjectId}
-											crossProjectPicker={picker}
-										/>
-									))}
-
-								{activeTab === "frames" && (
-									<FramesPanel
+							{(activeTab === "agents" ||
+								activeTab === "tools") && (
+								<div className="p-2">
+									<OrchestratorConfigPanel
+										key={activeTab}
 										organizationId={organizationId}
+										enabledAgentIds={enabledAgentIds}
+										enabledMcpConfigIds={
+											enabledMcpConfigIds
+										}
+										enabledFabricToolIds={
+											enabledFabricToolIds
+										}
+										enabledIntegrationIds={
+											enabledIntegrationIds
+										}
+										prioritizedToolIds={prioritizableTools}
+										prioritizedAgentIds={
+											prioritizedAgentIds
+										}
+										prioritizedMcpConfigIds={
+											prioritizedMcpConfigIds
+										}
+										prioritizedIntegrationIds={
+											prioritizedIntegrationIds
+										}
+										onAgentToggle={handleAgentToggle}
+										onMcpToggle={handleMcpToggle}
+										onFabricToolToggle={
+											handleFabricToolToggle
+										}
+										onIntegrationToggle={
+											handleIntegrationToggle
+										}
+										onAgentPrioritize={
+											handleAgentPrioritize
+										}
+										onMcpPrioritize={handleMcpPrioritize}
+										onToolPrioritize={handleToolPrioritize}
+										onIntegrationPrioritize={
+											handleIntegrationPrioritize
+										}
+										onEnableAllAgents={
+											handleEnableAllAgents
+										}
+										onDisableAllAgents={
+											handleDisableAllAgents
+										}
+										onEnableAllMcp={handleEnableAllMcp}
+										onDisableAllMcp={handleDisableAllMcp}
+										onEnableAllFabricTools={
+											handleEnableAllFabricTools
+										}
+										onDisableAllFabricTools={
+											handleDisableAllFabricTools
+										}
+										onEnableAllIntegrations={
+											handleEnableAllIntegrations
+										}
+										onDisableAllIntegrations={
+											handleDisableAllIntegrations
+										}
+										showAgents={useOrchestrator}
+										sectionMode={activeTab}
+									/>
+								</div>
+							)}
+
+							{activeTab === "workspace" && (
+								<div className="h-full flex flex-col">
+									{/* Document Workspaces Section */}
+									<DocumentWorkspacesSection
+										conversationId={activeConversationId}
+										organizationId={organizationId}
+										pendingWorkspaceIds={
+											pendingWorkspaceIds
+										}
+										onPendingChange={setPendingWorkspaceIds}
+									/>
+
+									{/* Divider */}
+									<div className="border-t mx-3" />
+
+									{/* Workspace Panel with uploaded documents integrated as a folder */}
+									<div className="flex-1 min-h-0">
+										<WorkspacePanel
+											files={combinedWorkspaceFiles}
+											isLoading={isLoadingWorkspace}
+											selectedFileId={
+												selectedWorkspaceFile?.id
+											}
+											onSelectFile={
+												setSelectedWorkspaceFile
+											}
+											onCreateFile={(
+												parentPath,
+												name,
+											) => {
+												createWorkspaceFile({
+													path: parentPath
+														? `${parentPath}/${name}`
+														: name,
+													name,
+													content: "",
+													fileType: "DOCUMENT",
+												});
+											}}
+											onDeleteFile={(fileId) => {
+												// Don't allow deleting uploaded documents from workspace
+												if (fileId.startsWith("doc-")) {
+													return;
+												}
+												deleteWorkspaceFile(fileId);
+												if (
+													selectedWorkspaceFile?.id ===
+													fileId
+												) {
+													setSelectedWorkspaceFile(
+														null,
+													);
+												}
+											}}
+											onRefresh={refetchWorkspace}
+											className="h-full border-0 rounded-none"
+										/>
+									</div>
+								</div>
+							)}
+
+							{activeTab === "projects" &&
+								(crossProject.active ? (
+									<div className="p-3">{picker}</div>
+								) : (
+									<ProjectAttachmentPanel
 										conversationId={
 											activeConversationId || null
 										}
+										organizationId={organizationId}
+										onProjectChange={setPendingProjectId}
+										selectedProjectId={pendingProjectId}
+										crossProjectPicker={picker}
 									/>
-								)}
-							</div>
-						</div>
-					) : (
-						<div className="flex h-full w-full flex-col items-center border-r border-border/70 bg-sidebar/60">
-							<div className="flex h-11 w-full shrink-0 items-center justify-center border-b border-border">
-								<Button
-									variant="ghost"
-									size="icon"
-									aria-label="Expand control deck"
-									className="h-7 w-7 rounded text-muted-foreground hover:text-foreground"
-									onClick={() => setSidebarOpen(true)}
-								>
-									<ChevronRight className="h-3.5 w-3.5" />
-								</Button>
-							</div>
-							<div className="flex flex-col items-center gap-1 px-1 py-2">
-								{tabs.map((tab) => (
-									<Button
-										key={tab.id}
-										variant="ghost"
-										size="icon-sm"
-										onClick={() => {
-											setActiveTab(tab.id);
-											setSidebarOpen(true);
-										}}
-										className={cn(
-											"h-8 w-8 rounded-md text-muted-foreground hover:bg-accent hover:text-foreground",
-											activeTab === tab.id &&
-												"bg-primary/[0.12] text-primary-active",
-										)}
-										title={tab.label}
-										aria-label={tab.label}
-									>
-										<tab.icon className="h-3.5 w-3.5" />
-									</Button>
 								))}
-							</div>
-						</div>
-					)}
 
+							{activeTab === "frames" && (
+								<FramesPanel
+									organizationId={organizationId}
+									conversationId={
+										activeConversationId || null
+									}
+								/>
+							)}
+						</div>
+					</div>
 					{!isMobileViewport ? (
 						<SidebarEdgeHandle
 							isExpanded={sidebarOpen}
 							onClick={() => setSidebarOpen(!sidebarOpen)}
-							expandLabel="Expand control deck"
-							collapseLabel="Collapse control deck"
+							expandLabel="Expand workspace panel"
+							collapseLabel="Collapse workspace panel"
 							// The rail's handle sits at the viewport's middle. This
 							// column starts under the 48px (h-12) breadcrumb bar, so its
 							// own middle is 24px lower; lift the handle to match.
@@ -2753,41 +2170,39 @@ function FabricChatContent({
 			<div className="flex-1 flex flex-col min-w-0 min-[1180px]:min-w-[400px]">
 				{/* Header */}
 				<header className="no-scrollbar flex items-center gap-2 border-b border-border bg-background px-3 py-1.5 sm:px-4 md:px-5 lg:h-11 lg:py-0 overflow-x-auto overflow-y-hidden">
-					<div className="flex shrink-0 items-center gap-2">
-						{chrome.showControlDeck && (
-							<Tooltip>
-								<TooltipTrigger asChild>
-									<Button
-										variant="ghost"
-										size="icon-sm"
-										aria-label={
-											sidebarOpen
-												? "Hide workspace panel"
-												: "Show workspace panel"
-										}
-										aria-pressed={sidebarOpen}
-										onClick={() =>
-											setSidebarOpen(!sidebarOpen)
-										}
-										className={cn(
-											"h-7 w-7 text-muted-foreground hover:text-foreground",
-											sidebarOpen &&
-												"bg-accent text-foreground",
-										)}
-									>
-										<PanelLeft className="h-3.5 w-3.5" />
-									</Button>
-								</TooltipTrigger>
-								<TooltipContent side="bottom">
-									{sidebarOpen
-										? "Hide workspace panel"
-										: "Show workspace panel"}
-								</TooltipContent>
-							</Tooltip>
-						)}
+					<div className="flex min-w-0 items-center gap-2">
+						<Tooltip>
+							<TooltipTrigger asChild>
+								<Button
+									variant="ghost"
+									size="icon-sm"
+									aria-label={
+										sidebarOpen
+											? "Hide workspace panel"
+											: "Show workspace panel"
+									}
+									aria-pressed={sidebarOpen}
+									onClick={() => setSidebarOpen(!sidebarOpen)}
+									className={cn(
+										"h-7 w-7 text-muted-foreground hover:text-foreground",
+										sidebarOpen &&
+											"bg-accent text-foreground",
+									)}
+								>
+									<PanelLeft className="h-3.5 w-3.5" />
+								</Button>
+							</TooltipTrigger>
+							<TooltipContent side="bottom">
+								{sidebarOpen
+									? "Hide workspace panel"
+									: "Show workspace panel"}
+							</TooltipContent>
+						</Tooltip>
 						<SparklesIcon className="h-4 w-4 shrink-0 text-primary" />
-						<h1 className="text-[13px] font-semibold leading-none text-foreground">
-							{agentInstanceName || "Genie"}
+						<h1 className="truncate text-sm font-medium text-foreground">
+							{agentInstanceName ||
+								activeConversation?.title?.trim() ||
+								"Stella"}
 						</h1>
 						{!showCrossProjectInPanel && picker}
 					</div>
@@ -2797,7 +2212,8 @@ function FabricChatContent({
 							variant="outline"
 							size="sm"
 							className="h-7 px-2 text-xs"
-							title="New run"
+							title="New chat"
+							aria-label="New chat"
 							onClick={handleNewChat}
 						>
 							<Plus className="h-3.5 w-3.5" />
@@ -2812,7 +2228,10 @@ function FabricChatContent({
 									size="sm"
 									className="h-7 w-7 px-0"
 									aria-label="Conversation history"
-									onClick={() => setHistoryOpen(true)}
+									onClick={() => {
+										setActiveTab("history");
+										setSidebarOpen(true);
+									}}
 								>
 									<History className="h-3.5 w-3.5" />
 								</Button>
@@ -2851,298 +2270,75 @@ function FabricChatContent({
 							</TooltipContent>
 						</Tooltip>
 
-						{/*
-						 * Interface mode (#2040). Simple is the reduced surface:
-						 * the engine control and the reasoning control come off
-						 * screen and new chats run on the Orchestrator's
-						 * iterative preset. Advanced restores everything. The
-						 * two are orthogonal — the engine tabs are preserved
-						 * while hidden, so returning to advanced lands back on
-						 * whatever was set. An open conversation stays on the
-						 * engine it was created on in both modes.
-						 */}
-						<InterfaceModeToggle
-							compact
-							value={uiMode}
-							onChange={onUiModeChange}
-							disabled={
-								isChatStreaming || deepResearchStream.isLoading
-							}
-						/>
-
-						{uiMode === "advanced" && !crossProject.active && (
-							<>
-								{/* Agent Mode Toggle — Databricks segmented pills */}
-								<TooltipProvider>
-									<div className="flex items-center gap-0.5 rounded-full border border-border bg-muted/60 p-0.5">
-										<Tooltip>
-											<TooltipTrigger asChild>
-												<button
-													type="button"
-													aria-label="Direct"
-													disabled={
-														engineLockedToConversation
-													}
-													onClick={() => {
-														setUseOrchestrator(
-															false,
-														);
-														setDeepResearchEnabled(
-															false,
-														);
-													}}
-													className={cn(
-														"flex h-6 items-center justify-center rounded-full px-2.5 gap-1 transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
-														// Suppress active highlight until persisted prefs
-														// hydrate, otherwise the tab paints "Orchestrator
-														// is active" on first render and visibly snaps to
-														// the correct mode after the network round-trip.
-														// See `loomPrefsHydrated` comment in the parent.
-														loomPrefsHydrated &&
-															!useOrchestrator &&
-															!deepResearchEnabled
-															? "border border-border bg-card shadow-2xs text-foreground"
-															: "border border-transparent hover:text-foreground text-muted-foreground",
-													)}
-												>
-													<Wrench className="h-3 w-3" />
-													<span className="hidden text-xs font-medium sm:inline">
-														Direct
-													</span>
-												</button>
-											</TooltipTrigger>
-											<TooltipContent>
-												<p>
-													{engineLockedToConversation
-														? engineLockNote
-														: "Direct mode — tools execute inline"}
-												</p>
-											</TooltipContent>
-										</Tooltip>
-										<Tooltip>
-											<TooltipTrigger asChild>
-												<button
-													type="button"
-													aria-label="Orchestrator"
-													disabled={
-														engineLockedToConversation
-													}
-													onClick={() => {
-														setUseOrchestrator(
-															true,
-														);
-														setDeepResearchEnabled(
-															false,
-														);
-														// Switch to config tab when entering orchestrator mode in a new chat
-														if (
-															!activeConversationId
-														) {
-															setActiveTab(
-																"agents",
-															);
-														}
-													}}
-													className={cn(
-														"flex h-6 items-center justify-center rounded-full px-2.5 gap-1 transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
-														// See "Direct" branch above — same hydration gate.
-														loomPrefsHydrated &&
-															useOrchestrator &&
-															!deepResearchEnabled
-															? "border border-border bg-card shadow-2xs text-foreground"
-															: "border border-transparent hover:text-foreground text-muted-foreground",
-													)}
-												>
-													<Brain className="h-3 w-3" />
-													<span className="hidden text-xs font-medium sm:inline">
-														Orchestrator
-													</span>
-												</button>
-											</TooltipTrigger>
-											<TooltipContent>
-												<p>
-													{engineLockedToConversation
-														? engineLockNote
-														: "Orchestrator mode — plans and executes multi-step tasks"}
-												</p>
-											</TooltipContent>
-										</Tooltip>
-										<Tooltip>
-											<TooltipTrigger asChild>
-												<button
-													type="button"
-													aria-label="Research"
-													disabled={
-														engineLockedToConversation
-													}
-													onClick={() => {
-														setDeepResearchEnabled(
-															true,
-														);
-														setUseOrchestrator(
-															false,
-														);
-													}}
-													className={cn(
-														"flex h-6 items-center justify-center rounded-full px-2.5 gap-1 transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
-														// See "Direct" branch above — same hydration gate.
-														loomPrefsHydrated &&
-															deepResearchEnabled
-															? "border border-border bg-card shadow-2xs text-foreground"
-															: "border border-transparent hover:text-foreground text-muted-foreground",
-													)}
-												>
-													<Globe className="h-3 w-3" />
-													<span className="hidden text-xs font-medium sm:inline">
-														Research
-													</span>
-												</button>
-											</TooltipTrigger>
-											<TooltipContent>
-												<p>
-													{engineLockedToConversation
-														? engineLockNote
-														: "Deep Research — parallel sub-agent investigation"}
-												</p>
-											</TooltipContent>
-										</Tooltip>
-									</div>
-								</TooltipProvider>
-
-								{/* Reasoning Mode Selector — hidden below md */}
-								<TooltipProvider>
-									<div className="hidden md:flex items-center gap-0.5 rounded-full border border-border bg-muted/60 p-0.5">
-										{(
-											[
-												"lite",
-												"balanced",
-												"deep",
-												"planner",
-											] as const
-										).map((mode) => {
-											const config = modeConfig[mode];
-											const Icon = config.icon;
-											return (
-												<Tooltip key={mode}>
-													<TooltipTrigger asChild>
-														<button
-															type="button"
-															aria-label={
-																config.label
-															}
-															aria-pressed={
-																loomPrefsHydrated &&
-																reasoningMode ===
-																	mode
-															}
-															onClick={() =>
-																setReasoningMode(
-																	mode,
-																)
-															}
-															className={cn(
-																"flex h-6 w-6 items-center justify-center rounded-full transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
-																// Same hydration gate as the chat-mode tabs.
-																loomPrefsHydrated &&
-																	reasoningMode ===
-																		mode
-																	? "border border-border bg-card shadow-2xs"
-																	: "border border-transparent hover:bg-background/50",
-															)}
-														>
-															<Icon
-																className={cn(
-																	"h-3 w-3",
-																	config.color,
-																)}
-															/>
-														</button>
-													</TooltipTrigger>
-													<TooltipContent>
-														<p>{config.label}</p>
-													</TooltipContent>
-												</Tooltip>
-											);
-										})}
-									</div>
-								</TooltipProvider>
-							</>
+						{!crossProject.active && (
+							<StellaChatOptions
+								engine={chatEngine}
+								locked={engineLockedToConversation}
+								busy={
+									!loomPrefsHydrated ||
+									isChatStreaming ||
+									deepResearchStream.isLoading
+								}
+								reasoning={reasoningMode}
+								onResearchChange={onResearchChange}
+								onReasoningChange={(next) => {
+									setReasoningMode(next);
+									saveReasoning(next);
+								}}
+							/>
 						)}
-
 						{/* Context Usage Indicator — hidden below md */}
-						<div className="hidden md:block">
-							<Context
-								maxTokens={tokenUsage.maxTokens}
-								usedTokens={tokenUsage.totalTokens}
-								usage={
-									tokenUsage.totalTokens > 0
-										? {
-												inputTokens:
-													tokenUsage.inputTokens,
-												outputTokens:
-													tokenUsage.outputTokens,
-												totalTokens:
-													tokenUsage.totalTokens,
-												reasoningTokens:
-													tokenUsage.reasoningTokens,
-												cachedInputTokens:
-													tokenUsage.cachedInputTokens,
-											}
-										: undefined
-								}
-								// The model that actually answered. Cost shows only
-								// when the pricing table knows it.
-								modelId={
-									tokenUsage.modelId
-										? (tokenUsage.modelId as ModelId)
-										: undefined
-								}
-							>
-								<ContextTrigger />
-								<ContextContent>
-									<ContextContentHeader />
-									<ContextContentBody>
-										<ContextInputUsage />
-										<ContextOutputUsage />
-										<ContextReasoningUsage />
-									</ContextContentBody>
-									<ContextContentFooter />
-								</ContextContent>
-							</Context>
-						</div>
+						{tokenUsage.totalTokens > 0 && (
+							<div className="hidden md:block">
+								<Context
+									maxTokens={tokenUsage.maxTokens}
+									usedTokens={tokenUsage.totalTokens}
+									usage={
+										tokenUsage.totalTokens > 0
+											? {
+													inputTokens:
+														tokenUsage.inputTokens,
+													outputTokens:
+														tokenUsage.outputTokens,
+													totalTokens:
+														tokenUsage.totalTokens,
+													reasoningTokens:
+														tokenUsage.reasoningTokens,
+													cachedInputTokens:
+														tokenUsage.cachedInputTokens,
+												}
+											: undefined
+									}
+									// The model that actually answered. Cost shows only
+									// when the pricing table knows it.
+									modelId={
+										tokenUsage.modelId
+											? (tokenUsage.modelId as ModelId)
+											: undefined
+									}
+								>
+									<ContextTrigger />
+									<ContextContent>
+										<ContextContentHeader />
+										<ContextContentBody>
+											<ContextInputUsage />
+											<ContextOutputUsage />
+											<ContextReasoningUsage />
+										</ContextContentBody>
+										<ContextContentFooter />
+									</ContextContent>
+								</Context>
+							</div>
+						)}
 					</div>
 				</header>
-
-				<Sheet open={historyOpen} onOpenChange={setHistoryOpen}>
-					<SheetContent
-						side="right"
-						className="flex w-full flex-col gap-0 p-0 sm:max-w-md"
-					>
-						<SheetHeader className="border-b border-border px-4 py-3">
-							<SheetTitle className="text-sm font-medium">
-								History
-							</SheetTitle>
-						</SheetHeader>
-						<div className="min-h-0 flex-1 overflow-y-auto">
-							<ConversationHistoryPanel
-								organizationId={organizationId ?? null}
-								activeConversationId={activeConversationId}
-								onSelect={(conversation) => {
-									selectConversation(conversation.id);
-									setHistoryOpen(false);
-								}}
-								onDeleted={handleConversationDeleted}
-							/>
-						</div>
-					</SheetContent>
-				</Sheet>
 
 				{contextLaunch?.projectId && !activeConversationId && (
 					<div className="border-b border-border/60 bg-primary/[0.04] px-4 py-3">
 						<div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
 							<div className="space-y-1">
 								<p className="text-sm font-medium text-foreground">
-									Context ready for Fabric Agent
+									Context ready for Stella
 								</p>
 								<p className="text-sm text-muted-foreground">
 									{contextLaunch.taskIdentifier
@@ -3179,9 +2375,6 @@ function FabricChatContent({
 						</div>
 					</div>
 				)}
-				{engineMismatch && (
-					<EngineMismatchNotice onNewChat={handleNewChat} />
-				)}
 				{/* Chat Area */}
 				<div className="flex-1 min-h-0">
 					{restorePending ? (
@@ -3210,10 +2403,10 @@ function FabricChatContent({
 									/>
 								</div>
 							) : (
-								<p role="status" className="px-4 pb-4 text-sm">
+								<output className="block px-4 pb-4 text-sm">
 									Multi-project context is unavailable for
 									this chat.
-								</p>
+								</output>
 							)}
 						</div>
 					) : deepResearchEnabled ? (
@@ -3259,9 +2452,9 @@ function FabricChatContent({
 							onUsageChange={setTokenUsage}
 							enabledMcpConfigIds={effectiveMcpConfigIds}
 							enabledFabricToolIds={effectiveFabricToolIds}
-							showAgentPicker={chrome.showAgentPicker}
-							agentPickerCatalog={chrome.agentPickerCatalog}
-							showToolPicker={chrome.showToolPicker}
+							showAgentPicker
+							agentPickerCatalog="all"
+							showToolPicker
 							onDocumentChatCreated={handleDocumentChatCreated}
 							documentChatId={documentChatId}
 							attachedWorkspaceIds={effectiveWorkspaceIds}
@@ -3299,12 +2492,9 @@ function FabricChatContent({
 							advisorOrigin
 							organizationId={organizationId}
 							reasoningMode={reasoningMode}
-							// Simple mode hides the reasoning control, so it
-							// runs the iterative preset: step by step, no
-							// up-front plan or reflection pass (#2040).
-							executionModeOverride={
-								uiMode === "simple" ? "iterative" : undefined
-							}
+							executionModeOverride={stellaExecutionMode(
+								reasoningMode,
+							)}
 							activeConversation={activeConversation}
 							activeConversationId={activeConversationId}
 							onConversationSaved={refetchList}
@@ -3320,11 +2510,11 @@ function FabricChatContent({
 							onStreamingChange={setIsChatStreaming}
 							onActivityChange={handleTemporalActivityChange}
 							onUsageChange={setTokenUsage}
-							showAgentPicker={chrome.showAgentPicker}
-							agentPickerCatalog={chrome.agentPickerCatalog}
+							showAgentPicker
+							agentPickerCatalog="all"
 							// The page only: the launcher drawer keeps one pick.
 							multiAgentOffered={multiAgentOffered}
-							showToolPicker={chrome.showToolPicker}
+							showToolPicker
 							onDocumentChatCreated={handleDocumentChatCreated}
 							documentChatId={documentChatId}
 							recentConversation={recentConversation}
@@ -3334,7 +2524,7 @@ function FabricChatContent({
 							enabledToolIds={effectiveMcpConfigIds}
 							enabledAgentIds={enabledAgentIds}
 							enabledFabricToolIds={effectiveFabricToolIds}
-							prioritizedToolIds={prioritizedToolIds}
+							prioritizedToolIds={prioritizableTools}
 							prioritizedAgentIds={prioritizedAgentIds}
 							prioritizedMcpConfigIds={
 								effectivePrioritizedMcpConfigIds
@@ -3357,7 +2547,7 @@ function FabricChatContent({
 							systemPrompt={systemPrompt}
 							instanceId={instanceId}
 							starterMessages={resolvedAgentStarterMessages}
-							agentName={agentInstanceName || "Genie"}
+							agentName={agentInstanceName || "Stella"}
 							agentDescription={
 								agentInstanceDescription ||
 								"Durable multi-agent orchestration powered by Temporal."
@@ -3408,9 +2598,9 @@ function FabricChatContent({
 							// Pass empty array when all disabled to explicitly disable all MCP servers
 							enabledMcpConfigIds={effectiveMcpConfigIds}
 							enabledFabricToolIds={effectiveFabricToolIds}
-							showAgentPicker={chrome.showAgentPicker}
-							agentPickerCatalog={chrome.agentPickerCatalog}
-							showToolPicker={chrome.showToolPicker}
+							showAgentPicker
+							agentPickerCatalog="all"
+							showToolPicker
 							onDocumentChatCreated={handleDocumentChatCreated}
 							documentChatId={documentChatId}
 							attachedWorkspaceIds={effectiveWorkspaceIds}

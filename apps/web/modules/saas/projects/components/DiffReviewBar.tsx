@@ -1,15 +1,33 @@
 "use client";
 
 import type { Editor } from "@tiptap/react";
+import {
+	AlertDialog,
+	AlertDialogAction,
+	AlertDialogCancel,
+	AlertDialogContent,
+	AlertDialogDescription,
+	AlertDialogFooter,
+	AlertDialogHeader,
+	AlertDialogTitle,
+} from "@ui/components/alert-dialog";
 import { Button } from "@ui/components/button";
 import {
 	Tooltip,
 	TooltipContent,
 	TooltipTrigger,
 } from "@ui/components/tooltip";
-import { Check, ChevronDown, ChevronUp, Keyboard, X } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, Loader2, X } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+	useCallback,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+	useSyncExternalStore,
+} from "react";
+import { useCurrentDiff } from "../hooks/use-current-diff";
 import {
 	type DiffOutcomeAudit,
 	useDiffOutcomeStamp,
@@ -17,7 +35,8 @@ import {
 import type { DiffViewMode } from "../lib/diff-view-modes";
 import {
 	acceptChange,
-	findDiffRanges,
+	documentWithoutUndecidedChanges,
+	findReviewChanges,
 	rejectChange,
 } from "../lib/editor-diff-marks";
 
@@ -56,6 +75,11 @@ interface DiffReviewBarProps {
 	 * Reject All remain (they act on the whole pending diff).
 	 */
 	mode?: DiffViewMode;
+	onReviewInline?: () => void;
+	/** Keep this review mounted while its decision is being saved. */
+	isApplying?: boolean;
+	/** Preserve review progress while the room is temporarily read-only. */
+	paused?: boolean;
 }
 
 export function DiffReviewBar({
@@ -66,15 +90,18 @@ export function DiffReviewBar({
 	onAfterChange,
 	outcomeAudit,
 	mode,
+	onReviewInline,
+	isApplying = false,
+	paused = false,
 }: DiffReviewBarProps) {
 	const t = useTranslations("tooltips.documentEditor");
 	// Inline is the only mode where the live editor — and thus per-change
 	// navigation / accept-reject — is visible. Side-by-side / full-preview hide
 	// the editor behind read-only panes, so those controls are suppressed.
 	const isInline = !mode || mode === "inline";
-	const [currentIndex, setCurrentIndex] = useState(0);
-	// Increment to force re-scan after per-change accept/reject
-	const [revision, setRevision] = useState(0);
+	const [selectedIndex, setCurrentIndex] = useState(0);
+	const reviewedEditor = useRef<Editor | null>(null);
+	const [discarding, setDiscarding] = useState(false);
 	const barRef = useRef<HTMLDivElement>(null);
 
 	// The outcome is stamped fire-and-forget AFTER the editor's diff
@@ -86,34 +113,99 @@ export function DiffReviewBar({
 		[outcomeAudit, stampDiffOutcome],
 	);
 
-	const ranges = useMemo(() => {
-		if (!editor) {
-			return [];
+	// Typing and Undo can change the marks without re-rendering the parent.
+	// ProseMirror retains the document object across selection-only changes.
+	const subscribe = useCallback(
+		(notify: () => void) => {
+			editor?.on?.("transaction", notify);
+			return () => {
+				editor?.off?.("transaction", notify);
+			};
+		},
+		[editor],
+	);
+	const doc = useSyncExternalStore(
+		subscribe,
+		() => editor?.state.doc,
+		() => undefined,
+	);
+	const ranges = useMemo(() => (doc ? findReviewChanges(doc) : []), [doc]);
+	// Only report a rejection when the result really is the original body.
+	// A manual edit during review must survive Finish, even after every rejection.
+	const initialDoc = useRef<typeof doc>(undefined);
+	const rejectedBody = useRef<typeof doc>(undefined);
+	const currentButton = useRef<HTMLButtonElement>(null);
+	const currentIndex = Math.min(
+		selectedIndex,
+		Math.max(0, ranges.length - 1),
+	);
+	useEffect(() => {
+		if (ranges.length && editor && reviewedEditor.current !== editor) {
+			initialDoc.current = editor.state.doc;
+			rejectedBody.current = undefined;
+			reviewedEditor.current = editor;
+		} else if (reviewedEditor.current !== editor) {
+			reviewedEditor.current = null;
 		}
-		// revision dependency forces re-computation
-		void revision;
-		return findDiffRanges(editor.state.doc);
-	}, [editor, revision, editor?.state.doc]);
+	}, [editor, ranges.length]);
+	const current = ranges[currentIndex];
+	const reveal = useCurrentDiff(
+		editor,
+		doc,
+		isInline && !isApplying && !paused ? current : undefined,
+	);
+	const finished =
+		!!editor && reviewedEditor.current === editor && ranges.length === 0;
+	const allRejected = finished && !!doc && !!rejectedBody.current?.eq(doc);
+	const canConfirm = finished || ranges.length > 0;
+	const finishRef = useRef<HTMLButtonElement>(null);
+	useEffect(() => {
+		if (finished && !isApplying && !paused) {
+			finishRef.current?.focus({ preventScroll: true });
+		}
+	}, [finished, isApplying, paused]);
 
+	const replacements = ranges.filter((r) => r.replacement).length;
 	const additions = ranges.filter((r) => r.type === "addition").length;
-	const deletions = ranges.filter((r) => r.type === "deletion").length;
+	const deletions = ranges.filter(
+		(r) => r.type === "deletion" && !r.replacement,
+	).length;
 
 	const scrollToRange = useCallback(
 		(index: number) => {
 			const range = ranges[index];
-			if (!range || !editor) {
+			if (!range || !editor || editor.isDestroyed) {
 				return;
 			}
-			// Chain focus → selection → scroll in a single transaction
-			editor
-				.chain()
-				.focus()
-				.setTextSelection(range.from)
-				.scrollIntoView()
-				.run();
+
+			if (index === currentIndex) {
+				editor.view.dom
+					.querySelector("[data-current-edit]")
+					?.scrollIntoView?.({
+						block: "center",
+						inline: "nearest",
+					});
+			} else {
+				reveal.current = true;
+			}
 		},
-		[editor, ranges],
+		[editor, ranges, currentIndex, reveal],
 	);
+
+	// Wait for the parent to reveal the live editor before moving focus.
+	const requestedInline = useRef<Editor | null>(null);
+	useEffect(() => {
+		if (!requestedInline.current) {
+			return;
+		}
+		if (paused || isApplying || requestedInline.current !== editor) {
+			requestedInline.current = null;
+		} else if (isInline) {
+			requestedInline.current = null;
+			scrollToRange(currentIndex);
+			currentButton.current?.focus({ preventScroll: true });
+		}
+	}, [currentIndex, editor, isApplying, isInline, paused, scrollToRange]);
 
 	const goNext = useCallback(() => {
 		if (ranges.length === 0) {
@@ -133,51 +225,52 @@ export function DiffReviewBar({
 		scrollToRange(prev);
 	}, [currentIndex, ranges.length, scrollToRange]);
 
-	// Direct edits to the editor (typing while the bar is open) move the
-	// absolute positions of every diff hunk but don't re-render this component,
-	// so the memoized `ranges` array can hold pre-shift positions. Using those
-	// stale positions in a `tr.delete(...)` call removes the wrong characters
-	// — that's the "next approval omits characters" bug. Recompute fresh from
-	// the live editor state at action time so accept/reject always operates on
-	// the current positions, no matter what the user typed in between.
-	const handleAcceptCurrent = useCallback(() => {
-		if (!editor) {
-			return;
-		}
-		const freshRanges = findDiffRanges(editor.state.doc);
-		const range = freshRanges[currentIndex];
-		if (!range) {
-			return;
-		}
-		onBeforeChange?.();
-		acceptChange(editor, range);
-		onAfterChange?.();
-		setRevision((r) => r + 1);
-		if (currentIndex >= freshRanges.length - 1) {
-			setCurrentIndex(Math.max(0, freshRanges.length - 2));
-		}
-		// Fire-and-forget audit AFTER the editor transaction succeeds.
-		void recordOutcome("accepted");
-	}, [editor, currentIndex, onBeforeChange, onAfterChange, recordOutcome]);
-
-	const handleRejectCurrent = useCallback(() => {
-		if (!editor) {
-			return;
-		}
-		const freshRanges = findDiffRanges(editor.state.doc);
-		const range = freshRanges[currentIndex];
-		if (!range) {
-			return;
-		}
-		onBeforeChange?.();
-		rejectChange(editor, range);
-		onAfterChange?.();
-		setRevision((r) => r + 1);
-		if (currentIndex >= freshRanges.length - 1) {
-			setCurrentIndex(Math.max(0, freshRanges.length - 2));
-		}
-		void recordOutcome("rejected");
-	}, [editor, currentIndex, onBeforeChange, onAfterChange, recordOutcome]);
+	// Positions are valid for the immutable document the bar rendered. Only
+	// rescan when a transaction arrived before React caught up.
+	const decideCurrent = useCallback(
+		(outcome: "accepted" | "rejected") => {
+			if (!editor || editor.isDestroyed) {
+				return;
+			}
+			const freshRanges =
+				editor.state.doc === doc
+					? ranges
+					: findReviewChanges(editor.state.doc);
+			const range = freshRanges[currentIndex];
+			if (!range) {
+				return;
+			}
+			if (
+				outcome === "rejected" &&
+				!rejectedBody.current &&
+				initialDoc.current?.eq(editor.state.doc)
+			) {
+				rejectedBody.current = documentWithoutUndecidedChanges(editor);
+			}
+			const decide = outcome === "accepted" ? acceptChange : rejectChange;
+			onBeforeChange?.();
+			try {
+				reveal.current = true;
+				decide(editor, range);
+			} finally {
+				onAfterChange?.();
+			}
+			if (currentIndex >= freshRanges.length - 1) {
+				setCurrentIndex(Math.max(0, freshRanges.length - 2));
+			}
+			void recordOutcome(outcome);
+		},
+		[
+			editor,
+			doc,
+			ranges,
+			currentIndex,
+			onBeforeChange,
+			onAfterChange,
+			recordOutcome,
+			reveal,
+		],
+	);
 
 	// Bulk accept / reject — wrap the parent's existing callback so the
 	// audit fires AFTER the parent handler completes, with what it answered
@@ -194,18 +287,46 @@ export function DiffReviewBar({
 		[recordOutcome],
 	);
 	const handleAcceptAll = useCallback(() => {
-		stampAnswered(onAcceptAll());
-	}, [onAcceptAll, stampAnswered]);
+		if (canConfirm) {
+			stampAnswered(allRejected ? onRejectAll() : onAcceptAll());
+		}
+	}, [canConfirm, allRejected, onAcceptAll, onRejectAll, stampAnswered]);
 
 	const handleRejectAll = useCallback(() => {
+		// The parent restores the full original body, including individual decisions.
+		if (
+			initialDoc.current &&
+			editor &&
+			!allRejected &&
+			initialDoc.current !== editor.state.doc &&
+			!initialDoc.current.eq(editor.state.doc)
+		) {
+			setDiscarding(true);
+			return;
+		}
 		stampAnswered(onRejectAll());
-	}, [onRejectAll, stampAnswered]);
+	}, [editor, allRejected, onRejectAll, stampAnswered]);
 
 	// Keyboard shortcuts — scoped to the editor container and the bar itself.
 	// Only fires when the active element is inside the editor's DOM or this bar,
 	// so typing in the CopilotKit sidebar or other inputs is not intercepted.
 	useEffect(() => {
+		if (isApplying || paused) {
+			setDiscarding(false);
+			return;
+		}
+		if (discarding) {
+			return;
+		}
 		const handleKeyDown = (e: KeyboardEvent) => {
+			if (
+				e.defaultPrevented ||
+				e.isComposing ||
+				e.repeat ||
+				editor?.isDestroyed
+			) {
+				return;
+			}
 			const target = e.target as HTMLElement;
 			const editorDom = editor?.view?.dom;
 			const barDom = barRef.current;
@@ -222,16 +343,22 @@ export function DiffReviewBar({
 				goPrev();
 			} else if (isInline && e.altKey && e.key === "Enter") {
 				e.preventDefault();
-				handleAcceptCurrent();
+				decideCurrent("accepted");
 			} else if (isInline && e.altKey && e.key === "Backspace") {
 				e.preventDefault();
-				handleRejectCurrent();
+				decideCurrent("rejected");
 			} else if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
 				e.preventDefault();
 				handleAcceptAll();
 			} else if (e.key === "Escape") {
 				e.preventDefault();
-				handleRejectAll();
+				if (!canConfirm) {
+					onRejectAll();
+				} else if (allRejected) {
+					handleAcceptAll();
+				} else {
+					setDiscarding(true);
+				}
 			}
 		};
 		window.addEventListener("keydown", handleKeyDown);
@@ -240,35 +367,114 @@ export function DiffReviewBar({
 		editor,
 		goNext,
 		goPrev,
-		handleAcceptCurrent,
-		handleRejectCurrent,
+		decideCurrent,
 		handleAcceptAll,
-		handleRejectAll,
+		canConfirm,
+		onRejectAll,
+		allRejected,
+		discarding,
 		isInline,
+		isApplying,
+		paused,
 	]);
 
-	// Zero diff marks while a parent still believes a review is active (e.g. a
-	// preview that normalized to no changes, or a diff that got discarded on an
-	// editor re-init). Rather than a dead end (a review state with no exit
-	// affordance), render a compact bar with a single dismiss that exits the
-	// review via the parent's reject-all path.
+	if (isApplying) {
+		return (
+			<output className="flex items-center gap-2 border-b border-border bg-muted/50 px-4 py-2 text-sm">
+				<Loader2 aria-hidden className="size-4 animate-spin" />
+				{t("savingReview")}
+			</output>
+		);
+	}
+
+	if (paused) {
+		return null;
+	}
+
+	const discardDialog = (
+		<AlertDialog open={discarding} onOpenChange={setDiscarding}>
+			<AlertDialogContent
+				onCloseAutoFocus={(e) => {
+					const control =
+						finishRef.current ??
+						currentButton.current ??
+						barRef.current?.querySelector("button");
+					if (control) {
+						e.preventDefault();
+						control.focus({ preventScroll: true });
+					}
+				}}
+			>
+				<AlertDialogHeader>
+					<AlertDialogTitle>{t("discardQuestion")}</AlertDialogTitle>
+					<AlertDialogDescription>
+						{t("discardExplanation")}
+					</AlertDialogDescription>
+				</AlertDialogHeader>
+				<AlertDialogFooter>
+					<AlertDialogCancel>{t("continueReview")}</AlertDialogCancel>
+					<AlertDialogAction
+						onClick={() => stampAnswered(onRejectAll())}
+					>
+						{t("discardReview")}
+					</AlertDialogAction>
+				</AlertDialogFooter>
+			</AlertDialogContent>
+		</AlertDialog>
+	);
+	if (!ranges.length && finished) {
+		return (
+			<div
+				ref={barRef}
+				className="flex flex-wrap items-center gap-2 border-b border-border bg-muted/50 px-4 py-2 text-sm"
+			>
+				{discardDialog}
+				<output className="mr-auto text-muted-foreground">
+					{allRejected ? t("allRejected") : t("allReviewed")}
+				</output>
+				<div className="ml-auto flex flex-wrap justify-end gap-2">
+					{!allRejected && (
+						<Button
+							type="button"
+							variant="outline"
+							size="sm"
+							onClick={handleRejectAll}
+						>
+							{t("discardReview")}
+						</Button>
+					)}
+					<Button
+						type="button"
+						size="sm"
+						ref={finishRef}
+						onClick={handleAcceptAll}
+					>
+						<Check aria-hidden className="size-4" />
+						{t("finishReview")}
+					</Button>
+				</div>
+			</div>
+		);
+	}
+
 	if (ranges.length === 0) {
 		return (
 			<div
 				ref={barRef}
-				className="sticky top-0 z-10 flex items-center gap-3 px-4 py-2 bg-muted/50 border-b border-border text-sm backdrop-blur-sm"
+				className="sticky top-0 z-10 flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2 bg-background border-b border-border text-sm"
 			>
+				{discardDialog}
 				<span className="text-muted-foreground">
 					{t("noChangesToReview")}
 				</span>
 				<Button
 					variant="outline"
 					size="sm"
-					className="h-7 gap-1 text-xs ml-auto"
+					className="h-7 gap-1 px-2 text-xs ml-auto"
 					onClick={onRejectAll}
 					aria-label={t("rejectAll")}
 				>
-					<X className="h-3.5 w-3.5" />
+					<X aria-hidden className="hidden size-3.5 sm:block" />
 					{t("dismiss")}
 				</Button>
 			</div>
@@ -278,20 +484,23 @@ export function DiffReviewBar({
 	return (
 		<div
 			ref={barRef}
-			className="sticky top-0 z-10 flex items-center gap-3 px-4 py-2 bg-muted/50 border-b border-border text-sm backdrop-blur-sm"
+			className="sticky top-0 z-10 flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2 bg-background border-b border-border text-sm"
 		>
-			{/* Change summary */}
-			<div className="flex items-center gap-2 text-muted-foreground">
+			{discardDialog}
+			<div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
 				<span className="font-medium text-foreground">
 					{ranges.length} {ranges.length === 1 ? "change" : "changes"}
 				</span>
-				{additions > 0 && (
-					<span className="text-emerald-700 dark:text-emerald-400">
-						+{additions} added
+				{replacements > 0 && (
+					<span>
+						{replacements} {t("replaced")}
 					</span>
 				)}
+				{additions > 0 && (
+					<span className="text-portal-done">+{additions} added</span>
+				)}
 				{deletions > 0 && (
-					<span className="text-red-700 dark:text-red-400">
+					<span className="text-destructive">
 						-{deletions} removed
 					</span>
 				)}
@@ -300,16 +509,34 @@ export function DiffReviewBar({
 			{/* Navigation */}
 			{isInline && (
 				<div className="flex items-center gap-1 ml-auto">
-					<span className="text-xs text-muted-foreground mr-1">
-						{ranges.length > 0 ? currentIndex + 1 : 0}/
-						{ranges.length}
-					</span>
+					<button
+						type="button"
+						className="min-h-8 rounded-md px-1 text-xs tabular-nums hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+						ref={currentButton}
+						title={t("showCurrentChange")}
+						onClick={() => scrollToRange(currentIndex)}
+					>
+						<span className="sr-only">
+							{t("showCurrentChange")}{" "}
+						</span>
+						<span aria-live="polite">
+							{current?.replacement
+								? t("replacement")
+								: current?.moved
+									? t("move")
+									: current?.type === "addition"
+										? t("insertion")
+										: t("removal")}{" "}
+							· {currentIndex + 1}/{ranges.length}
+						</span>
+					</button>
 					<Tooltip>
 						<TooltipTrigger asChild>
 							<Button
 								variant="ghost"
 								size="sm"
-								className="h-7 w-7 p-0"
+								type="button"
+								className="size-8 p-0"
 								onClick={goPrev}
 								aria-label={t("diffPrevious")}
 							>
@@ -323,7 +550,8 @@ export function DiffReviewBar({
 							<Button
 								variant="ghost"
 								size="sm"
-								className="h-7 w-7 p-0"
+								type="button"
+								className="size-8 p-0"
 								onClick={goNext}
 								aria-label={t("diffNext")}
 							>
@@ -337,17 +565,21 @@ export function DiffReviewBar({
 
 			{/* Per-change actions */}
 			{isInline && (
-				<div className="flex items-center gap-1 border-l border-border pl-3">
+				<div className="flex items-center gap-1 sm:border-l sm:border-border sm:pl-3">
 					<Tooltip>
 						<TooltipTrigger asChild>
 							<Button
 								variant="ghost"
 								size="sm"
-								className="h-7 gap-1 text-xs text-emerald-700 hover:bg-emerald-50 dark:text-emerald-400 dark:hover:bg-emerald-950"
-								onClick={handleAcceptCurrent}
+								type="button"
+								className="h-8 gap-1 px-2 text-xs text-portal-done"
+								onClick={() => decideCurrent("accepted")}
 								aria-label={t("approve")}
 							>
-								<Check className="h-3.5 w-3.5" />
+								<Check
+									aria-hidden
+									className="hidden size-3.5 sm:block"
+								/>
 								Accept
 							</Button>
 						</TooltipTrigger>
@@ -358,11 +590,15 @@ export function DiffReviewBar({
 							<Button
 								variant="ghost"
 								size="sm"
-								className="h-7 gap-1 text-xs text-red-700 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950"
-								onClick={handleRejectCurrent}
+								type="button"
+								className="h-8 gap-1 px-2 text-xs text-destructive"
+								onClick={() => decideCurrent("rejected")}
 								aria-label={t("reject")}
 							>
-								<X className="h-3.5 w-3.5" />
+								<X
+									aria-hidden
+									className="hidden size-3.5 sm:block"
+								/>
 								Reject
 							</Button>
 						</TooltipTrigger>
@@ -370,24 +606,42 @@ export function DiffReviewBar({
 					</Tooltip>
 				</div>
 			)}
-			{!isInline && (
+			{!isInline && onReviewInline && (
+				<Button
+					type="button"
+					className="ml-auto"
+					size="sm"
+					variant="outline"
+					onClick={() => {
+						requestedInline.current = editor;
+						onReviewInline();
+					}}
+				>
+					{t("reviewIndividually")}
+				</Button>
+			)}
+			{!isInline && !onReviewInline && (
 				<span className="ml-auto text-xs text-muted-foreground">
 					{t("diffPerChangeInInlineHint")}
 				</span>
 			)}
 
 			{/* Bulk actions */}
-			<div className="flex items-center gap-1 border-l border-border pl-3">
+			<div className="flex items-center gap-1 sm:border-l sm:border-border sm:pl-3">
 				<Tooltip>
 					<TooltipTrigger asChild>
 						<Button
 							variant="default"
 							size="sm"
-							className="h-7 gap-1 text-xs"
+							type="button"
+							className="h-8 gap-1 px-2 text-xs"
 							onClick={handleAcceptAll}
 							aria-label={t("approveAll")}
 						>
-							<Check className="h-3.5 w-3.5" />
+							<Check
+								aria-hidden
+								className="hidden size-3.5 sm:block"
+							/>
 							Accept All
 						</Button>
 					</TooltipTrigger>
@@ -398,25 +652,21 @@ export function DiffReviewBar({
 						<Button
 							variant="outline"
 							size="sm"
-							className="h-7 gap-1 text-xs"
+							type="button"
+							className="h-8 gap-1 px-2 text-xs"
 							onClick={handleRejectAll}
 							aria-label={t("rejectAll")}
 						>
-							<X className="h-3.5 w-3.5" />
+							<X
+								aria-hidden
+								className="hidden size-3.5 sm:block"
+							/>
 							Reject All
 						</Button>
 					</TooltipTrigger>
 					<TooltipContent>{t("rejectAll")}</TooltipContent>
 				</Tooltip>
 			</div>
-
-			{/* Keyboard shortcut hint */}
-			{isInline && (
-				<div className="hidden lg:flex items-center gap-1 text-xs text-muted-foreground border-l border-border pl-3">
-					<Keyboard className="h-3 w-3" />
-					<span>Alt+Arrows navigate</span>
-				</div>
-			)}
 		</div>
 	);
 }

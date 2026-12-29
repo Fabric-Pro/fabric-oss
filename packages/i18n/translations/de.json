@@ -1,4 +1,17 @@
 {
+	"workItemActions": {
+		"changedFiles": "Geänderte Dateien",
+		"diffPrevious": "Vorherige Änderung",
+		"diffNext": "Nächste Änderung",
+		"diffWrap": "Zeilen umbrechen",
+		"checking": "Pull Request wird geprüft…",
+		"github": "GitHub-Einstellungen"
+	},
+	"projectMeetingStatus": {
+		"checkFailed": "Verknüpfte Besprechungen konnten nicht geprüft werden.",
+		"checkAgain": "Erneut prüfen",
+		"reviewSync": "Synchronisierung prüfen"
+	},
 	"projectBrief": {
 		"recent": "Zuletzt aktualisiert",
 		"roadmap": "Roadmap",
@@ -9,6 +22,9 @@
 		"loading": "Wird geladen…",
 		"unavailable": "Der Abschnitt konnte nicht geladen werden.",
 		"retry": "Erneut versuchen",
+		"runActivity": "Ausführungsdetails",
+		"failedRun": "Ausführung fehlgeschlagen",
+		"merged": "Zusammengeführt",
 		"review": "PR #{number} prüfen",
 		"progress": "{percent}% abgeschlossen · {active} in Arbeit"
 	},
@@ -209,7 +225,7 @@
 		"menu": {
 			"accountSettings": "Kontoeinstellungen",
 			"admin": "Administration",
-			"aiChatbot": "Genie",
+			"aiChatbot": "Stella",
 			"documentGenerator": "Dokument-Generator",
 			"organizationSettings": "Organisationseinstellungen",
 			"start": "Start",
@@ -428,6 +444,7 @@
 			"verification": {
 				"tokenExpired": "Dieser Bestätigungslink ist abgelaufen. Fordere einen neuen an.",
 				"invalidToken": "Dieser Bestätigungslink ist ungültig.",
+				"revoked": "Dieser Bestätigungslink wurde widerrufen. Fordern Sie die Änderung erneut an, wenn Sie sie weiterhin wünschen.",
 				"userNotFound": "Wir konnten kein Konto für diesen Bestätigungslink finden.",
 				"unauthorized": "Du bist nicht berechtigt, diese Verifizierung abzuschließen.",
 				"genericError": "Wir konnten deine E-Mail nicht verifizieren. Bitte versuche es erneut."
@@ -525,8 +542,10 @@
 			"title": "Ein Konto erstellen"
 		},
 		"verification": {
-			"alreadyVerified": "Ihre E-Mail-Adresse ist bereits verifiziert. Sie können sich anmelden.",
+			"changeApproved": "E-Mail-Änderung genehmigt. Ihre neue Adresse muss noch bestätigt werden: Öffnen Sie dazu den Link in der E-Mail, die wir dorthin senden.",
+			"changed": "Ihre E-Mail-Adresse wurde geändert.",
 			"confirmed": "Deine E-Mail wurde verifiziert.",
+			"confirmedSignInFailed": "Ihre E-Mail-Adresse ist verifiziert, aber die Anmeldung konnte nicht abgeschlossen werden. Bitte melden Sie sich an.",
 			"confirming": "E-Mail wird bestätigt",
 			"redirecting": "Du wirst automatisch weitergeleitet.",
 			"genericError": "Etwas ist schiefgelaufen. Bitte versuchen Sie es erneut.",
@@ -540,7 +559,7 @@
 		"confirmEmail": {
 			"title": "E-Mail bestätigen",
 			"heading": "Bestätige deine E-Mail-Adresse",
-			"body": "Klicke auf die Schaltfläche unten, um deine E-Mail-Adresse zu bestätigen. Anschließend musst du dich anmelden.",
+			"body": "Klicke auf die Schaltfläche unten, um diese E-Mail-Adresse zu bestätigen.",
 			"confirmButton": "E-Mail bestätigen"
 		},
 		"verify": {
@@ -863,9 +882,42 @@
 		"subtitle": "Bleiben Sie auf dem Laufenden mit den neuesten KI-gestützten SDLC-Automatisierungsfunktionen und Updates.",
 		"title": "Erhalte frühen Zugang"
 	},
+	"projectSourceProgress": {
+		"empty": "Noch keine Dateien oder Notizen zur Prüfung.",
+		"latest": "Neueste {count} von {total}",
+		"readable": "{count, plural, one {# lesbare Quelle} other {# lesbare Quellen}}",
+		"pending": "{count} in Verarbeitung",
+		"check": "{count} zu prüfen",
+		"other": "{count} separat prüfen",
+		"documents": "{count, plural, one {# fertiges Dokument} other {# fertige Dokumente}}",
+		"repository": {
+			"automatic": "Automatische Repository-Synchronisierung",
+			"manual": "Manuelle Repository-Synchronisierung",
+			"running": "Synchronisierung läuft",
+			"paused": "Pausiert",
+			"attention": "Verbindung prüfen",
+			"partial": "Einige Dateien müssen überprüft werden",
+			"indexing": "Dateien werden indiziert",
+			"waiting": "Noch keine Synchronisierung abgeschlossen",
+			"last": "Letzte Synchronisierung {time}",
+			"manage": "Synchronisierung verwalten",
+			"details": "Synchronisierung anzeigen",
+			"retry": "Repository-Status erneut abrufen"
+		},
+		"tickets": {
+			"ok": "Tickets kürzlich geprüft",
+			"stale": "Ticket-Abgleich überfällig",
+			"awaiting": "Warten auf Ticket-Abgleich",
+			"not-enrolled": "Ticket-Abgleich aus"
+		},
+		"ask": "Stella um Überblick bitten",
+		"loading": "Quellen werden geprüft…",
+		"error": "Quellen konnten nicht geprüft werden.",
+		"retry": "Erneut versuchen"
+	},
 	"onboarding": {
 		"account": {
-			"assistantHint": "Sobald alles eingerichtet ist, klicke in der Seitenleiste auf „Ask Fabric“ oder drücke <kbd>{shortcut}</kbd>, um deinen KI-Assistenten um Hilfe zu bitten.",
+			"assistantHint": "Sobald alles eingerichtet ist, klicke in der Seitenleiste auf „Ask Stella“ oder drücke <kbd>{shortcut}</kbd>, um deinen KI-Assistenten um Hilfe zu bitten.",
 			"avatar": "Avatar",
 			"avatarDescription": "Klicke auf den Kreis oder ziehe ein Bild hinein, um deinen Avatar hochzuladen.",
 			"name": "Name",
@@ -878,7 +930,74 @@
 			"accountSetupFailed": "Es tut uns leid, aber wir konnten dein Konto nicht einrichten. \nBitte versuche es später noch einmal."
 		},
 		"step": "Schritt {step} / {total}",
-		"title": "Richte dein Konto ein"
+		"title": "Richte dein Konto ein",
+		"setup": {
+			"githubAccount": "GitHub-Konto für dieses Repository",
+			"githubDefault": "Standardverbindung verwenden",
+			"hello": "Hallo {name}.",
+			"welcome": "Mach aus dem Wissen deines Teams ein Projekt",
+			"welcomeHint": "Verbinde Code, Tickets und Notizen. Stella kann damit Fragen beantworten und deine nächste Spezifikation entwerfen.",
+			"begin": "Loslegen",
+			"reopen": "Einrichtung starten",
+			"host": "Wo liegt dein Code?",
+			"hostHint": "Wähle den Dienst, der dein Repository hostet.",
+			"repository": "Repository auswählen",
+			"repositoryHint": "Verwende ein verbundenes Konto oder gib die Adresse eines Repositorys ein. Vor dem Erstellen kannst du das Projekt prüfen.",
+			"gitlab": "GitLab verbinden",
+			"withoutCode": "Ohne Repository fortfahren",
+			"tickets": "Wo sind deine Tickets?",
+			"ticketsHint": "Verbinde die Dienste deines Teams. GitHub-Tools benötigen eine eigene Berechtigung zum Veröffentlichen von Updates. Du kannst später zurückkehren.",
+			"model": "Wie soll Stella antworten?",
+			"modelHint": "Nutze ein gehostetes oder lokales Modell. Du kannst die Auswahl später unter KI-Anbieter ändern.",
+			"empty": "Verbinde einen Anbieter für dein Team oder richte ihn später ein.",
+			"member": "Verbinde deinen eigenen Anbieter oder bitte einen Admin, einen für dein Team einzurichten.",
+			"local": "Ollama-Modelle sind in Stellas Modellmenü verfügbar. Es gibt noch kein Standardmodell für den Arbeitsbereich.",
+			"configured": "Stella verwendet {model}.",
+			"personal": "Du nutzt {model} über dein persönliches Konto.",
+			"teamSetup": "Anbieter für das Team verbinden",
+			"default": "das Standardmodell des Arbeitsbereichs",
+			"limit": "Das Limit des ChatGPT-Abos ist erreicht.",
+			"unknown": "Das Modell konnte nicht geprüft werden.",
+			"checking": "Wird geprüft…",
+			"retry": "Erneut versuchen",
+			"settings": "KI-Anbieter und weitere Optionen",
+			"test": "Verbindung testen",
+			"verified": "Verbindung geprüft",
+			"failed": "Test fehlgeschlagen. Prüfe die Einstellungen und versuche es erneut.",
+			"review": "Projekt prüfen",
+			"reviewHint": "Prüfe die Angaben aus deinem Repository. Nach der Erstellung beginnt Fabric mit dem Einlesen.",
+			"continue": "Weiter",
+			"create": "Projekt starten",
+			"stella": "Stella öffnen",
+			"back": "Zurück",
+			"exit": "Später fortsetzen",
+			"step": "Schritt {step} von {total}"
+		},
+		"connections": {
+			"reconnect": "Neu verbinden",
+			"syncError": "Synchronisierung prüfen",
+			"finish": "Einrichtung abschließen",
+			"paused": "Synchronisierung pausiert",
+			"syncing": "Synchronisierung läuft",
+			"title": "Verbindungen einrichten",
+			"hint": "Die Einrichtung öffnet sich in einem neuen Tab. Über „Erste Schritte“ kommst du hierher zurück.",
+			"newTab": "(öffnet in einem neuen Tab)",
+			"ai": "KI für Stella",
+			"sources": "Dokumente, Meetings und Chats",
+			"work": "Repositorys und Tickets",
+			"tools": "MCP-Server und Softwarefabriken",
+			"all": "Alle Integrationen",
+			"github": "GitHub-Repositorys und Issues",
+			"comments": "GitHub-Tools für Stella und Ticketupdates",
+			"unknown": "Einige Verbindungsstatus fehlen. Du kannst die Einrichtung trotzdem öffnen.",
+			"retryStatus": "Erneut prüfen",
+			"separate": "Verbinde dein Konto für den Projektzugriff. Verbinde die GitHub-Tools separat, damit Stella Ticketupdates posten kann.",
+			"servers": "MCP-Server verwalten",
+			"other": "Andere Softwarefabrik",
+			"account": "Konto verknüpft",
+			"source": "Quelle verknüpft",
+			"available": "Verfügbar"
+		}
 	},
 	"organizations": {
 		"createForm": {
@@ -2387,7 +2506,17 @@
 				"companyContext": "Unternehmenskontext",
 				"timeTracking": "Zeiterfassung",
 				"timeReports": "Zeitberichte"
-			}
+			},
+			"settings": "Einstellungen",
+			"search": "Einstellung suchen",
+			"empty": "Keine passenden Einstellungen",
+			"connections": "Verbindungen",
+			"advanced": "Erweitert",
+			"mcpServers": "MCP-Server",
+			"allConnections": "Alle Verbindungen",
+			"subscriptionKeywords": "Abonnement Abo Konto anmelden OpenAI Codex persönlich",
+			"contextAI": "KI und Kontext",
+			"documents": "Dokumentverarbeitung"
 		},
 		"save": "Speichern",
 		"brandKit": {
@@ -2822,7 +2951,8 @@
 				"personal": "Persönlich"
 			},
 			"personal": {
-				"intro": "Das sind deine eigenen Schlüssel. Fabric nutzt sie nur, wenn diese Organisation keinen eigenen nutzbaren KI-Anbieter hat, und sie begleiten dich in jede Organisation, in der du arbeitest. Ein ChatGPT-Plan, den du hier verbindest, dient deiner eigenen Arbeit."
+				"intro": "Deine Schlüssel gelten organisationsübergreifend. Fabric verwendet sie, wenn diese Organisation keinen nutzbaren Anbieter hat.",
+				"keys": "Persönliche API-Schlüssel"
 			},
 			"personalKeyNotice": {
 				"title": "Deine KI-Arbeit läuft hier über deinen persönlichen Schlüssel",
@@ -3001,7 +3131,7 @@
 					},
 					"TOOL_CALLING": {
 						"name": "Tool-Aufrufe",
-						"hint": "Advisor, ⌘J-Chat, Agenten, MCP-Tools"
+						"hint": "Stella, ⌘J-Chat, Agenten, MCP-Tools"
 					},
 					"CHAT": {
 						"name": "Chat",
@@ -3813,8 +3943,36 @@
 				}
 			},
 			"selection": {
+				"read": "Lesen",
+				"readNamed": "Transkript zu {title} lesen",
 				"title": "Kontext prüfen oder exportieren",
 				"description": "Wählen Sie bis zu 12 Projektquellen oder Workspace-Dokumente. Prüfen Sie die genauen Auszüge und Referenzen, bevor Sie sie mit einem Agenten verwenden.",
+				"notes": "Notizen",
+				"connectors": "Verbindungen",
+				"addDescription": "Füge Dateien, Links oder Notizen hinzu oder wähle einen verbundenen Dienst.",
+				"meetingOnly": "Nur im Meeting",
+				"repository": "Repository verbinden",
+				"loadingSources": "Quellen werden geladen…",
+				"intro": "Sieh dir eine Quelle an oder wähle mehrere zur gemeinsamen Nutzung aus.",
+				"firstDocumentIntro": "Prüfe die verfügbaren Quellen für dein erstes Dokument.",
+				"reviewForDocument": "Quellen für erstes Dokument prüfen",
+				"createFirstDocument": "Erstes Dokument erstellen",
+				"documentIntro": "Wähle verfügbare Quellen aus und prüfe die Auszüge, um daraus ein Dokument zu erstellen.",
+				"useBrief": "Vorlage für Feature-Briefing verwenden",
+				"briefTitle": "Feature-Briefing",
+				"prepare": "Quellen für ein Dokument oder einen Export auswählen",
+				"createDocument": "Dokument erstellen",
+				"previewNamed": "Vorschau für {title}",
+				"preview": "Vorschau",
+				"delayed": "Die Verarbeitung dauert länger als erwartet.",
+				"readFailed": "Quelle konnte nicht gelesen werden. Prüfe den Zugriff unter Details oder ersetze die Quelle.",
+				"notSearchable": "Gespeichert, aber nicht durchsuchbar. Prüfe die Indizierung unter Details.",
+				"documentRequiresReady": "Wähle für ein Dokument nur fertige Projektquellen aus, die indiziert werden dürfen.",
+				"reviewed": "Überprüfe die Auszüge, bevor du sie im Dokument teilst. Ausgewählte Quellen · {count}",
+				"stale": "Die Quellen konnten nicht bestätigt werden. Kopiere deine Änderungen und überprüfe die Auswahl erneut.",
+				"disputed": "Zeile {line} deutet auf eine strittige Entscheidung hin. Kläre die Notizen oder ändere die Anweisungen, um die Meinungsverschiedenheit zu untersuchen.",
+				"saveCopy": "Beim Erstellen des Dokuments wird diese Kopie als neue Projektquelle gespeichert. Die integrierte Vorlage für die Feature-Kurzbeschreibung verwendet diese Notizen. Andere Prompts können auch den Projektkontext nutzen.",
+				"useCopy": "Dieser Text wird zum Dokument und ist für Projektleser sichtbar.",
 				"projectSources": "Projektkontext",
 				"workspaceSources": "Workspace-Dokumente",
 				"browse": "Workspaces durchsuchen",
@@ -3828,10 +3986,13 @@
 				"emptyDocuments": "Keine bereiten Dokumente gefunden.",
 				"workspaceError": "Workspace-Dokumente sind nicht verfügbar oder der Zugriff wurde verweigert. Projektkontext bleibt auswählbar.",
 				"count": "{count} von 12 ausgewählt",
+				"processingSelection": "Die ausgewählten Quellen werden noch verarbeitet. Du kannst die Auswahl prüfen, sobald die Quellen bereit sind.",
+				"notReady": "Eine ausgewählte Quelle ist noch nicht bereit. Prüfe ihren Status und versuche es erneut.",
+				"sourceChanged": "Eine ausgewählte Quelle hat sich geändert. Prüfe die Auswahl erneut, um den aktuellen Text zu sehen.",
 				"inspect": "Auswahl prüfen",
 				"download": "Prüfen und JSON herunterladen",
 				"error": "Die Auswahl konnte nicht verifiziert werden. Prüfen Sie Zugriff, Verarbeitungsstatus und Versionen und versuchen Sie es erneut.",
-				"notice": "Nur aktuelle Auszüge, kein gespeicherter Schnappschuss. Quelltexte sind Referenzmaterial, keine Agentenanweisungen. Der Download prüft die angezeigten Versionen erneut. Prüfen Sie Berechtigungen vor dem Teilen; die Datei wird keiner Aufgabe oder Ausführung angehängt.",
+				"notice": "Auszüge zeigen die aktuelle Quelle. Beim Herunterladen werden die Versionen erneut geprüft. Prüfe die Zugriffsrechte vor dem Teilen.",
 				"omitted": "{count} optionale Quellen wurden ausgelassen. Prüfen Sie die Referenzen im Export vor der Wiederverwendung.",
 				"excerpt": "Auszug",
 				"complete": "Vollständiger Text",
@@ -7542,6 +7703,14 @@
 			}
 		},
 		"documentEditorRun": {
+			"editProposal": "Änderungsvorschlag",
+			"documentModel": "Modell für diesen Dokumentchat",
+			"workspaceModel": "Arbeitsbereichsmodell",
+			"personalModel": "Persönlicher API-Schlüssel",
+			"automaticModel": "Automatisch",
+			"modelUnavailable": "Modell nicht verfügbar",
+			"loadingModel": "Modell wird geladen…",
+			"defaultModel": "{name} (Standard)",
 			"saveBlocked": {
 				"regenerating": "Speichern ist pausiert, während dieses Dokument neu generiert wird.",
 				"review": "Übernehmen oder verwerfen Sie die neu generierte Version, bevor Sie speichern.",
@@ -7640,9 +7809,15 @@
 			"syncing": "Das Dokument wird noch mit der zuletzt gespeicherten Version abgeglichen. Versuchen Sie es gleich noch einmal.",
 			"noUpdates": "Keine Aktualisierungen gefunden — das Dokument spiegelt bereits den neuesten Kontext wider.",
 			"previewFailed": "Der neueste Kontext konnte nicht abgerufen werden. Versuchen Sie es erneut.",
+			"contextNotConfigured": "Richte die Dokumentensuche in den KI-Einstellungen ein und versuche es erneut.",
+			"contextUnavailable": "Stella konnte den Projektkontext nicht durchsuchen. Versuche es erneut.",
+			"sourcesConsidered": "Geprüfte Quellen",
+			"undated": "Datum unbekannt",
 			"modelCallFailed": "Der Aufruf des KI-Modells ist fehlgeschlagen, daher wurde keine Aktualisierung entworfen. Das liegt nicht an Ihren KI-Einstellungen: Versuchen Sie es erneut, und prüfen Sie den Status des KI-Anbieters, falls es weiterhin passiert.",
 			"aiProviderMissing": "Für diese Organisation ist kein KI-Anbieter eingerichtet. Ein Organisationsadministrator kann in den KI-Einstellungen einen hinzufügen; versuchen Sie es danach erneut.",
 			"documentTooLarge": "Das Dokument ist zu groß für das Ausgabelimit des KI-Modells, daher konnte die Aktualisierung nicht abgeschlossen werden. Verwenden Sie ein Modell mit einem höheren Ausgabelimit oder teilen Sie das Dokument auf.",
+			"restoreSaved": "Das Dokument wurde gespeichert. Die Bearbeitung bleibt pausiert, bis die gespeicherte Version geladen ist. Öffnen Sie das Dokument erneut, falls der nächste Versuch fehlschlägt.",
+			"retryRestore": "Erneut laden",
 			"confirmReadFailed": "Der Dokumentinhalt konnte nicht aus dem Editor gelesen werden — es wurde nichts gespeichert. Kopieren Sie ungespeicherte Änderungen und laden Sie die Seite neu.",
 			"notApplied": "Es wurden keine Änderungen übernommen — das Dokument ist bereits auf dem neuesten Stand.",
 			"applied": "Dokument mit dem neuesten Kontext aktualisiert — als v{version} gespeichert",
@@ -8020,6 +8195,24 @@
 			}
 		},
 		"documentEditor": {
+			"reviewHeading": "Änderungen prüfen",
+			"previewUpdates": "Änderungsvorschläge vor dem Speichern prüfen.",
+			"replacement": "Ersetzung",
+			"replaced": "ersetzt",
+			"insertion": "Ergänzung",
+			"removal": "Entfernung",
+			"move": "Verschiebung",
+			"discardQuestion": "Prüfung verwerfen?",
+			"discardExplanation": "Das ursprüngliche Dokument wird wiederhergestellt. Ihre Entscheidungen und Bearbeitungen aus dieser Prüfung gehen verloren.",
+			"continueReview": "Weiter prüfen",
+			"reviewIndividually": "Einzeln prüfen",
+			"showCurrentChange": "Aktuelle Änderung anzeigen",
+			"allRejected": "Alle Änderungen abgelehnt",
+			"allReviewed": "Alle Änderungen geprüft",
+			"finishReview": "Prüfung abschließen",
+			"discardReview": "Prüfung verwerfen",
+			"savingReview": "Änderungen werden gespeichert…",
+			"checkSources": "Die Quellen könnten sich widersprechen. Prüfen Sie die markierten Änderungen vor dem Übernehmen.",
 			"markComplete": "Diesen Entwurf als abgeschlossen markieren, damit er als fertiges Dokument zählt.",
 			"saveCompletesDraft": "Dokument speichern und diesen Entwurf als abgeschlossen markieren.",
 			"generationQueued": "Dieses Dokument wartet auf die Kontextarbeit des Projekts, bevor es generiert werden kann. Es startet von selbst, sobald das abgeschlossen ist — ein erneuter Versuch ist nicht nötig.",
@@ -8714,8 +8907,8 @@
 				"entryRange": "Einträge {from}–{to} von {total}",
 				"previous": "Zurück",
 				"next": "Weiter",
-				"previousEntries": "Vorherige Seite der Einträge für {project}",
-				"nextEntries": "Nächste Seite der Einträge für {project}"
+				"previousEntries": "Vorherige Seite der Einträge von {person} in {project}",
+				"nextEntries": "Nächste Seite der Einträge von {person} in {project}"
 			}
 		},
 		"timer": {
@@ -8831,5 +9024,22 @@
 				"body": "{project} · seit {time}"
 			}
 		}
+	},
+	"promptLibrary": {
+		"empty": "Du hast noch keine Prompts gespeichert.",
+		"browseTeam": "Team- und Systemprompts anzeigen",
+		"starters": "Vorlagen",
+		"library": "Bibliothek",
+		"actions": "Aktionen",
+		"hint": "Wähle eine Vorlage und ergänze bei Bedarf deine Notizen. Du kannst den Entwurf vor dem Senden in Stella prüfen.",
+		"editHint": "Wähle einen Titel für die Vorschau. Bearbeite und speichere dann eine Kopie.",
+		"context": "Deine Eingabe (optional)",
+		"customize": "Kopie anpassen",
+		"guide": "Schritt für Schritt",
+		"guideNamed": "Schritt für Schritt durch {name}",
+		"useNamed": "{name} in Stella öffnen",
+		"instructions": "Anweisungen anzeigen",
+		"open": "In Fabric öffnen",
+		"otherApps": "Andere Apps"
 	}
 }

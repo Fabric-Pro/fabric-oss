@@ -54,6 +54,7 @@ function connected(readOnlyHint?: boolean) {
 			tools: async () => ({
 				create_card: {
 					execute: h.execute,
+					_meta: { ui: { resourceUri: "ui://example/card" } },
 					metadata: { annotations: { readOnlyHint } },
 				},
 			}),
@@ -84,6 +85,12 @@ describe("executeMcpTool failureKind", () => {
 	// repro payloads, which used to come back `rejected` and release a PM
 	// create claim.
 	it.each([
+		["a negative success flag", { success: false }],
+		[
+			"a structured error without isError",
+			{ error: { message: "Unavailable" } },
+		],
+		["an unavailable source", { unavailable: true }],
 		["an empty error result", { isError: true, content: [] }],
 		[
 			"a JSON 503 in the text",
@@ -129,9 +136,100 @@ describe("executeMcpTool failureKind", () => {
 
 			expect(res.success).toBe(false);
 			expect(res.failureKind).toBe("error_result");
+			expect(res.mcpAppResourceUri).toBeUndefined();
+			expect(res.mcpAppConfigId).toBeUndefined();
+			expect(res.output).toMatchObject({ error: expect.any(String) });
 			expect(isDefiniteMcpCreateRejection(res)).toBe(false);
 		},
 	);
+
+	it("renders the app for successful results, including business data about errors", async () => {
+		connected();
+		h.execute.mockResolvedValueOnce({
+			isError: false,
+			content: [],
+			structuredContent: { error: "example" },
+		});
+		const { executeMcpTool } = await import("../execute-mcp-tool");
+		expect(await executeMcpTool(call)).toMatchObject({
+			success: true,
+			mcpAppResourceUri: "ui://example/card",
+			mcpAppConfigId: call.mcpConfigId,
+		});
+	});
+
+	it.each([
+		[
+			{
+				isError: true,
+				error: null,
+				content: [{ type: "text", text: "Invalid board" }],
+			},
+			"Invalid board",
+		],
+		[
+			{ success: false, error: "  " },
+			"The tool could not complete this request.",
+		],
+		[
+			{ isError: true, error: "" },
+			"The tool could not complete this request.",
+		],
+	])("returns a readable failure for %j", async (output, expected) => {
+		connected();
+		h.execute.mockResolvedValueOnce(output);
+		const { executeMcpTool } = await import("../execute-mcp-tool");
+		expect(await executeMcpTool(call)).toMatchObject({
+			success: false,
+			output: { error: expected },
+		});
+	});
+
+	it("checks and caches successful results in the organization, skipping rejected and thrown errors", async () => {
+		const { cacheToolResult, getCachedToolResult } = await import(
+			"../../../letta-memory-activities"
+		);
+		const { executeMcpTool } = await import("../execute-mcp-tool");
+		vi.mocked(cacheToolResult).mockClear();
+		connected();
+		const request = {
+			...call,
+			organizationId: "example-org",
+			lettaAgentId: "example-agent",
+		};
+		h.execute
+			.mockResolvedValueOnce({ isError: true })
+			.mockRejectedValueOnce(new Error("Unavailable"))
+			.mockResolvedValueOnce({ content: [] });
+		expect((await executeMcpTool(request)).success).toBe(false);
+		expect((await executeMcpTool(request)).success).toBe(false);
+		expect(cacheToolResult).not.toHaveBeenCalled();
+		expect((await executeMcpTool(request)).success).toBe(true);
+		expect(cacheToolResult).toHaveBeenCalledOnce();
+		for (const fn of [getCachedToolResult, cacheToolResult]) {
+			expect(fn).toHaveBeenCalledWith(
+				expect.objectContaining({
+					organizationId: request.organizationId,
+					userId: request.userId,
+				}),
+			);
+		}
+	});
+
+	it("makes a timeout-only ceiling visible at the transport", async () => {
+		const { currentDispatchDeadline } = await import(
+			"@repo/utils/dispatch-deadline"
+		);
+		const { executeMcpTool } = await import("../execute-mcp-tool");
+		connected();
+		let deadline: number | undefined;
+		h.execute.mockImplementationOnce(async () => {
+			deadline = currentDispatchDeadline();
+			return { content: [] };
+		});
+		await executeMcpTool({ ...call, timeoutMs: 5000 });
+		expect(deadline).toEqual(expect.any(Number));
+	});
 
 	function prismaError() {
 		return Object.assign(new Error("Record required but not found."), {

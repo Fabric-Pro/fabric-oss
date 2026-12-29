@@ -852,6 +852,45 @@ describe("ContextUploaderDialog — multi-file upgrade (File tab)", () => {
 		});
 	});
 
+	it("restarts only the saved file and never repeats either PUT in a mixed batch", async () => {
+		const user = userEvent.setup();
+		const onOpenChange = vi.fn();
+		processFileMock.mockRejectedValueOnce(
+			new Error("Internal server error"),
+		);
+		wrap(
+			<ContextUploaderDialog
+				projectId="proj_1"
+				open
+				onOpenChange={onOpenChange}
+			/>,
+		);
+		const input = document.getElementById(
+			"context-file-input",
+		) as HTMLInputElement;
+		await user.upload(input, [
+			makeFile("a.pdf", "application/pdf"),
+			makeFile("b.pdf", "application/pdf"),
+		]);
+		await user.click(
+			screen.getByRole("button", { name: /Upload 2 files/i }),
+		);
+		const restart = await screen.findByRole("button", {
+			name: "Retry processing a.pdf",
+		});
+		expect(screen.queryByText("Internal server error")).toBeNull();
+		expect(onOpenChange).not.toHaveBeenCalledWith(false);
+		await user.click(restart);
+		await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+		expect(processFileMock).toHaveBeenCalledTimes(3);
+		expect(processFileMock).toHaveBeenLastCalledWith({
+			projectId: "proj_1",
+			contextId: "ctx_a.pdf",
+		});
+		expect(createUploadUrlMock).toHaveBeenCalledTimes(2);
+		expect(fetch).toHaveBeenCalledTimes(2);
+	});
+
 	// ── (c) all-success batch closes the dialog + invalidates the contexts query ──
 	it("invalidates contexts query and closes the dialog after a successful batch", async () => {
 		const user = userEvent.setup();

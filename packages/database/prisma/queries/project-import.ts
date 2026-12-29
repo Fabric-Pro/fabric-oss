@@ -101,6 +101,10 @@ export type ProjectImportFindings = {
 	aiFileCount: number;
 	/** Whether the project already has a Living Memory repository sync (the import then copies context once). */
 	contextSyncConfigured: boolean;
+	/** Only proposals that observed no configuration may offer first-time enrollment. */
+	canStartContextSync?: boolean;
+	/** The same-repository configuration the reviewer saw. Absent on older proposals. */
+	contextSyncBase?: { id: string; generation: number } | null;
 	/** `owner/name` of the separate repository the project's coding instructions sync from; its AI files are then not offered for moving. Absent on older runs. */
 	instructionsRepository?: string | null;
 	/**
@@ -119,6 +123,8 @@ export type ProjectImportAppliedCounts = {
 	documents: number;
 	contextPaths: number;
 	contextSynced: boolean;
+	contextSyncFailed?: boolean;
+	automaticContextSync?: boolean;
 	contexts: number;
 	decisions: number;
 	backlogProposals: number;
@@ -129,6 +135,8 @@ export type ProjectImportAppliedCounts = {
 
 /** What the person kept from the proposal. */
 export type ProjectImportSelection = {
+	/** Absent on older signals. Never overrides an existing schedule. */
+	automaticContextSync?: boolean;
 	projectFields: {
 		description: boolean;
 		goals: boolean;

@@ -15,15 +15,22 @@ function createResetFixture(options?: { failSessionDeletion?: boolean }) {
 	};
 	const base = memoryAdapter(data);
 	const events: string[] = [];
-	const database = (authOptions: BetterAuthOptions) => {
-		const adapter = base(authOptions);
-		return new Proxy(adapter, {
+	const observe = <T extends object>(adapter: T): T =>
+		new Proxy(adapter, {
 			get(target, property, receiver) {
 				const value = Reflect.get(target, property, receiver);
 				if (typeof value !== "function") {
 					return value;
 				}
 				return (...args: unknown[]) => {
+					// Better Auth 1.7.16 revokes inside a transaction, whose
+					// callback receives its own adapter.
+					if (property === "transaction") {
+						const run = args[0] as (trx: object) => unknown;
+						return (
+							value as (...parameters: unknown[]) => unknown
+						).call(target, (trx: object) => run(observe(trx)));
+					}
 					const model = (args[0] as { model?: string } | undefined)
 						?.model;
 					if (property === "deleteMany" && model === "session") {
@@ -45,7 +52,8 @@ function createResetFixture(options?: { failSessionDeletion?: boolean }) {
 				};
 			},
 		});
-	};
+	const database = (authOptions: BetterAuthOptions) =>
+		observe(base(authOptions));
 
 	return { data, database, events };
 }

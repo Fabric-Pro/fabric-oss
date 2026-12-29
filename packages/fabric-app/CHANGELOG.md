@@ -1,5 +1,33 @@
 # fabric-app
 
+## 1.19.4
+
+### Patch Changes
+
+- c9da28d: Update the sign-in library, the axios HTTP client and the es-toolkit utility library to releases that fix published security advisories, and make the message after you open an email confirmation link match what happened.
+- c9da28d: Update the axios HTTP client used by the Slack connector to 1.23.0, which fixes a case where a request that reused an open connection could fail with a "socket hang up" error.
+- c9da28d: Fabric now batches embeddings and search index writes for long project sources. It rejects incomplete embedding responses before replacing existing search results.
+- c9da28d: The page that opens from an email confirmation link no longer says you will need to sign in afterwards, which was often not the case.
+- c9da28d: Oversized cron expressions are now refused instead of exhausting the server's memory, and saving a managed agent run schedule with the unsupported `#` modifier (such as "first Monday of the month") is refused instead of setting up a weekly run.
+- c9da28d: Guide new teams through choosing a repository, connecting ticket tools and configuring Stella before they review their first project. Members can return to setup from Get started.
+- c9da28d: Updated the API, agent and MCP wrapper servers to `hono` 4.13.28, which cancels streaming responses to `HEAD` requests instead of leaving them running (GHSA-mw99-gmf7-9h45). Execution and Weave event streams also no longer open a Redis connection after the client has left, and an execution stream releases its Redis connection if it cannot create its Temporal client.
+- c9da28d: Initialize document and chat storage on a fresh installation without treating missing buckets as service outages.
+- c9da28d: Find settings by name in a full-height sidebar, keep high contrast during sign-in and use Search Fabric even when a keyboard event has no key. Guest searches omit workspace shortcuts and timers.
+- c9da28d: Prepare project storage for links to meeting excerpts, blueprint decisions, per-user delivery settings and factory delivery receipts.
+- c9da28d: New repository imports can keep selected project context files up to date automatically. Review the setting before importing or choose manual updates.
+- c9da28d: Project Context refreshes when a linked meeting receives its first transcript. Retry failed checks in place or open meeting settings to repair a sync. Eligible project managers can open Parlume from Add meeting.
+- c9da28d: Project pages load with fewer repeated permission lookups and refresh access to settings and approvals on every visit.
+- c9da28d: Open run activity from a project or story and see when a pull request has merged. Review links now exclude merged changes, private sessions, research runs, and individual tasks.
+- c9da28d: Project Overview shows which recent sources are readable, still processing or need attention. Open repository sync details or prepare a project brief in Stella for review before sending.
+- c9da28d: Create a project with just a title, attach files, meeting transcripts or connected sources to the draft or resume setup after connecting an account.
+- c9da28d: Preview prompt starters with your own notes, open a draft in Stella, and find saved prompts or action defaults from the same library.
+- c9da28d: Review focused Stella edits in the document, choose a model for the current conversation, and accept or reject individual changes before saving. Document history loads on demand and context search failures are explained before a revision is applied.
+- c9da28d: Review a project run’s pull request by file, jump between changes and wrap long lines. If GitHub needs to be connected, eligible reviewers can open settings without leaving the run.
+- c9da28d: Stella now checks source access and freshness when answering project questions, distinguishes repeated results from additional evidence, and cites conflicting decisions. Chat shows the selected model, streams replies incrementally, and keeps source links, diagrams and charts with the answer.
+- c9da28d: Time reports group each project's entries by person, with every person's billable, non-billable and total hours on a row that opens onto their entries.
+- c9da28d: Fabric reduces web deployment size by packaging the CLI manifest separately and keeping local model settings, the knowledge index and worker-only document scoring out of web bundles.
+- c9da28d: Update YamlDotNet to 18.1.2 in the local Aspire AppHost to clear a high-severity advisory
+
 ## 1.19.3
 
 ### Patch Changes

@@ -46,6 +46,28 @@ export interface ResolvedBoundPrompt {
 	prompt: BoundPrompt | null;
 }
 
+export async function loadBoundPrompt(input: {
+	agentKey: string;
+	scope: BoundPromptScope;
+}): Promise<BoundPrompt | null> {
+	try {
+		return await getBoundPromptForAgent({
+			agentName: input.agentKey,
+			documentType: "GENERAL",
+			storyKind: null,
+			userId: input.scope.userId,
+			organizationId: input.scope.organizationId,
+			projectId: input.scope.projectId,
+		});
+	} catch (error) {
+		logger.warn(
+			`[${input.agentKey}] could not read the bound prompt; using the default body`,
+			{ error: error instanceof Error ? error.message : String(error) },
+		);
+		return null;
+	}
+}
+
 /**
  * The text of the prompt bound to `agentKey` for `scope` (user, project or
  * organization, as the library resolves it), rendered against `variables`.
@@ -63,24 +85,7 @@ export async function resolveBoundPromptText(input: {
 	escape?: boolean;
 }): Promise<ResolvedBoundPrompt> {
 	const logTag = input.agentKey;
-	let prompt: BoundPrompt | null;
-	try {
-		prompt = await getBoundPromptForAgent({
-			agentName: input.agentKey,
-			documentType: "GENERAL",
-			storyKind: null,
-			userId: input.scope.userId,
-			organizationId: input.scope.organizationId,
-			projectId: input.scope.projectId,
-		});
-	} catch (error) {
-		logger.warn(
-			`[${logTag}] could not read the bound prompt; using the default body`,
-			{ error: error instanceof Error ? error.message : String(error) },
-		);
-		prompt = null;
-	}
-
+	const prompt = await loadBoundPrompt(input);
 	const rendered = await renderBoundPromptBody({
 		body: prompt?.version.content ?? input.fallbackBody,
 		format: prompt?.format ?? "HANDLEBARS",

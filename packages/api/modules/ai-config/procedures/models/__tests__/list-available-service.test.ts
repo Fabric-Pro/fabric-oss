@@ -2,8 +2,17 @@ import { describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
 	service: vi.fn(),
+	connection: vi.fn(),
+	task: vi.fn(),
 	permission: vi.fn(),
 	handler: vi.fn(),
+}));
+vi.mock("@repo/database", () => ({
+	db: { cloudProviderConfig: { findFirst: mocks.connection } },
+	getModelForTask: mocks.task,
+}));
+vi.mock("@repo/ai/lib/ollama-servers", () => ({
+	listOllamaServers: async () => [],
 }));
 vi.mock("../../../lib/available-models", () => ({
 	listAvailableModels: mocks.service,
@@ -34,6 +43,7 @@ vi.mock("../../../../../orpc/procedures", () => {
 	};
 });
 
+import { customModelPolicy } from "../../../lib/custom-endpoint";
 import "../list-available";
 
 describe("available-model route/service parity", () => {
@@ -71,4 +81,47 @@ describe("available-model route/service parity", () => {
 			planTaskType: "TOOL_CALLING",
 		});
 	});
+});
+
+it("uses the active provider snapshot for the default document label", async () => {
+	const provider = { id: "provider", provider: "OPENAI_DIRECT" };
+	const taskDefaultsSnapshot = { version: 1 };
+	mocks.service.mockResolvedValueOnce({
+		configuredProviders: [provider],
+		defaultProvider: provider.provider,
+	});
+	mocks.connection.mockResolvedValueOnce({
+		...provider,
+		taskDefaultsSnapshot,
+	});
+	mocks.task.mockResolvedValueOnce({ model: { displayName: "Configured" } });
+	const result = await mocks.handler.mock.calls[0][0]({
+		context: {
+			user: { id: "user" },
+			session: { activeOrganizationId: "org" },
+		},
+		input: { taskType: "TOOL_CALLING" },
+	});
+	expect(result.taskModelLabel).toBe("Configured");
+	expect(mocks.connection).toHaveBeenCalledWith(
+		expect.objectContaining({
+			where: { ...provider, organizationId: "org", enabled: true },
+		}),
+	);
+	expect(mocks.task).toHaveBeenCalledWith(
+		"user",
+		provider.provider,
+		"TOOL_CALLING",
+		"org",
+		"MEDIUM",
+		expect.objectContaining({ configId: "provider", taskDefaultsSnapshot }),
+	);
+});
+it("hides fixed Azure deployment identifiers", () => {
+	expect(
+		customModelPolicy({
+			provider: "AZURE_AI_FOUNDRY",
+			config: { deploymentName: "example" },
+		}),
+	).toEqual({ hasFixedModel: true });
 });

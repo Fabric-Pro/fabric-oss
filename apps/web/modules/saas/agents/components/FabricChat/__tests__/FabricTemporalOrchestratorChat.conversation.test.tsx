@@ -196,7 +196,24 @@ vi.mock("@tanstack/react-query", async (importOriginal) => {
 						? {
 								models: [{ canonicalName: "claude-sonnet-5" }],
 								chatgptPlan: modelBadge.hasPlan
-									? { source: "shared", models: [] }
+									? {
+											source: "shared",
+											models: [
+												{
+													canonicalName:
+														"example-chat",
+													displayName: "Example Chat",
+													isDefault: false,
+												},
+												{
+													canonicalName:
+														"example-default",
+													displayName:
+														"Example Default",
+													isDefault: true,
+												},
+											],
+										}
 									: null,
 							}
 						: undefined,
@@ -272,11 +289,13 @@ vi.mock("../shared", async (importOriginal) => {
 			onSend,
 			topSlot,
 			headerSlot,
+			modelPickerSlot,
 		}: {
 			value: string;
 			onChange: (value: string) => void;
 			onSend: () => void;
 			headerSlot?: ReactNode;
+			modelPickerSlot?: ReactNode;
 			topSlot?: ReactNode;
 		}) => (
 			<div>
@@ -289,6 +308,7 @@ vi.mock("../shared", async (importOriginal) => {
 					Send
 				</button>
 				{headerSlot}
+				{modelPickerSlot}
 				{topSlot}
 			</div>
 		),
@@ -2555,6 +2575,35 @@ describe("FabricTemporalOrchestratorChat — landing", () => {
 		expect(onResumeConversation).toHaveBeenCalledWith("conv_recent");
 	});
 
+	it("fills a new artifact draft without submitting or replacing an edit", () => {
+		render(
+			<FabricTemporalOrchestratorChat
+				reasoningMode="balanced"
+				compactMode
+				drawerStart={{
+					title: "Create an artifact",
+					suggestions: [
+						{
+							label: "Weekly report",
+							value: "Summarize this week",
+						},
+					],
+				}}
+			/>,
+		);
+		const input = screen.getByRole("textbox", { name: "Message" });
+		expect(
+			screen.getByRole("heading", { name: "Create an artifact" }),
+		).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Weekly report" }));
+		expect(input).toHaveValue("Summarize this week");
+		fireEvent.change(input, { target: { value: "My own report" } });
+		expect(
+			screen.queryByRole("button", { name: "Weekly report" }),
+		).toBeNull();
+		expect(screen.getByRole("textbox", { name: "Message" })).toBe(input);
+		expect(input).toHaveValue("My own report");
+	});
 	it("uses the compact empty state in the drawer, without the Resume link", () => {
 		render(
 			<FabricTemporalOrchestratorChat
@@ -2762,6 +2811,55 @@ it("ignores a malformed saved clarification and retains the valid exchange in hi
 });
 
 describe("Advisor provider model badge", () => {
+	it.each([
+		{ canonicalName: "example-chat", name: "Example Chat", hasPlan: true },
+		{
+			canonicalName: `ollama:${"a".repeat(64)}`,
+			name: "Desk · chat:1",
+			hasPlan: false,
+		},
+	])(
+		"restores $name on the closed picker only in the owning conversation",
+		async ({ canonicalName, name, hasPlan }) => {
+			modelBadge.enabled = true;
+			modelBadge.hasPlan = hasPlan;
+			const common = {
+				showAgentPicker: true,
+				organizationId: "example-org",
+				reasoningMode: "balanced" as const,
+			};
+			const { rerender } = render(
+				<FabricTemporalOrchestratorChat
+					{...common}
+					activeConversationId="conv_existing"
+					activeConversation={{
+						id: "conv_existing",
+						messages: [],
+						metadata: { planModel: { name, canonicalName } },
+					}}
+				/>,
+			);
+			expect(
+				await screen.findByRole("button", { name: `Model, ${name}` }),
+			).toHaveTextContent(name);
+			rerender(
+				<FabricTemporalOrchestratorChat
+					{...common}
+					activeConversationId={null}
+				/>,
+			);
+			expect(
+				await screen.findByRole("button", {
+					name: hasPlan
+						? "Model, Example Default"
+						: "Model, Claude Sonnet 5",
+				}),
+			).toBeVisible();
+			expect(
+				screen.queryByRole("button", { name: `Model, ${name}` }),
+			).toBeNull();
+		},
+	);
 	it.each([true, false])(
 		"marks a provider pick not applied only with a serving plan: %s",
 		async (hasPlan) => {
@@ -2774,21 +2872,22 @@ describe("Advisor provider model badge", () => {
 					reasoningMode="balanced"
 				/>,
 			);
+			if (!hasPlan) {
+				const picker = await screen.findByRole("button", {
+					name: "Model, Claude Sonnet 5",
+				});
+				expect(picker).toHaveTextContent("Claude Sonnet 5");
+				expect(screen.getAllByText("Claude Sonnet 5")).toHaveLength(1);
+				return;
+			}
 			const name = await screen.findByText("Claude Sonnet 5");
 			const badge = name.closest('[data-slot="badge"]');
 			expect(badge).toBeInTheDocument();
-			if (hasPlan) {
-				await waitFor(() =>
-					expect(badge).toHaveTextContent("not applied"),
-				);
-				expect(badge).toHaveAttribute(
-					"title",
-					"Your organization's shared ChatGPT plan is on — ask an organization admin to turn it off to use Claude Sonnet 5.",
-				);
-			} else {
-				expect(badge).not.toHaveTextContent("not applied");
-				expect(badge).not.toHaveAttribute("title");
-			}
+			await waitFor(() => expect(badge).toHaveTextContent("not applied"));
+			expect(badge).toHaveAttribute(
+				"title",
+				"Your organization's shared ChatGPT plan is on — ask an organization admin to turn it off to use Claude Sonnet 5.",
+			);
 		},
 	);
 });

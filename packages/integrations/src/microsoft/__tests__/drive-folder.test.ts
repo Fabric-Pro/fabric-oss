@@ -1437,6 +1437,32 @@ describe("getDriveItemDetails", () => {
 });
 
 describe("lookupDriveItemsInFolder", () => {
+	it("returns an imported version only when requested for an inside file", async () => {
+		const { graphFetch } = graphRoutes({
+			"/drives/drive-1/items/root": () => json({ id: "root" }),
+			"/drives/drive-1/items/file": () =>
+				json({
+					id: "file",
+					parentReference: { id: "root" },
+					file: { hashes: { quickXorHash: "sample" } },
+				}),
+		});
+		const result = await lookupDriveItemsInFolder({
+			graphFetch,
+			graphBaseUrl: GRAPH,
+			driveId: "drive-1",
+			folderItemId: "root",
+			itemIds: ["file"],
+			includeVersion: true,
+		});
+		expect(result.items).toEqual([
+			{
+				itemId: "file",
+				state: "inside",
+				contentVersion: "quickXorHash:sample",
+			},
+		]);
+	});
 	const item = (id: string, parentId?: string) => () =>
 		json({
 			id,

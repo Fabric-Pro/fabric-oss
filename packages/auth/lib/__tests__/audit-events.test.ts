@@ -356,6 +356,87 @@ describe("emitAuthAuditEvent — MFA toggle paths", () => {
 		expect(mocks.recordAuditMock).not.toHaveBeenCalled();
 	});
 
+	it.each([
+		["no session, so it signed another account in", null, true],
+		[
+			"a session other than the one the hook read, so it signed nobody in",
+			{
+				session: { id: "sess-9" },
+				user: { id: "user-9", email: "x@example.com", name: "X" },
+			},
+			false,
+		],
+	])(
+		"never records an enrollment when the endpoint resolved %s",
+		async (_name, endpointSession, isLogin) => {
+			const context: Record<string, unknown> = {
+				session: {
+					session: { id: "sess-1" },
+					user: { id: "user-1", email: "a@b.c", name: "A" },
+				},
+				returned: SUCCESS_RESPONSE,
+			};
+			await stagePreState(context, false);
+			context.session = endpointSession;
+			context.newSession = {
+				session: { id: "sess-2" },
+				user: { id: "user-2", email: "b@example.com", name: "B" },
+			};
+			context.returned = { token: "tok", user: { id: "user-2" } };
+
+			await emitAuthAuditEvent(
+				{ path: "/two-factor/verify-totp", context } as never,
+				{ getUserByEmail },
+			);
+
+			expect(
+				mocks.recordAuditMock.mock.calls.map(([row]) => [
+					row.action,
+					row.actor.userId,
+				]),
+			).toEqual(isLogin ? [["auth.login.success", "user-2"]] : []);
+		},
+	);
+
+	// Reading a session that is due for its sliding refresh sets `newSession`
+	// before any code is compared.
+	const refused = (code: string) =>
+		new APIError("UNAUTHORIZED", { message: "Refused", code });
+	const refreshed = {
+		session: { id: "sess-1" },
+		user: { id: "user-1", email: "a@b.c", name: "A" },
+	};
+	it.each(
+		(
+			[
+				["/two-factor/verify-totp", "INVALID_CODE"],
+				["/two-factor/verify-backup-code", "INVALID_BACKUP_CODE"],
+			] as const
+		).flatMap(([path, wrongCode]) => [
+			[path, "a wrong code", refreshed, refused(wrongCode)] as const,
+			[path, "a step-up", refreshed, SUCCESS_RESPONSE] as const,
+			[
+				path,
+				"a lost session",
+				null,
+				refused("INVALID_TWO_FACTOR_COOKIE"),
+			] as const,
+		]),
+	)(
+		"records no login on %s when a refreshed session meets %s",
+		async (path, _name, session, returned) => {
+			await emitAuthAuditEvent(
+				{
+					path,
+					context: { session, newSession: refreshed, returned },
+				} as never,
+				{ getUserByEmail },
+			);
+
+			expect(mocks.recordAuditMock).not.toHaveBeenCalled();
+		},
+	);
+
 	it("emits NOTHING when an enrollment-shaped verify-totp actually FAILED", async () => {
 		const context: Record<string, unknown> = {
 			session: {
@@ -385,6 +466,7 @@ describe("emitAuthAuditEvent — MFA toggle paths", () => {
 					session: { id: "sess-2" },
 					user: { id: "user-1", email: "a@b.c", name: "A" },
 				},
+				returned: SUCCESS_RESPONSE,
 			},
 		};
 
@@ -472,6 +554,7 @@ describe("emitAuthAuditEvent — non-password login methods (H6)", () => {
 					session: { id: "sess-x" },
 					user: { id: "user-1", email: "a@b.c", name: "A" },
 				},
+				returned: { token: "tok", user: { id: "user-1" } },
 			},
 		};
 		await emitAuthAuditEvent(ctx, { getUserByEmail });
@@ -672,6 +755,7 @@ describe("emitAuthAuditEvent — suppresses premature auth.login.success on 2FA 
 						twoFactorEnabled: true,
 					},
 				},
+				returned: { token: "tok", user: { id: "user-1" } },
 			},
 		};
 		await emitAuthAuditEvent(ctx, { getUserByEmail });

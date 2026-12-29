@@ -13,6 +13,7 @@ import { ConfirmationAlertProvider } from "@saas/shared/components/ConfirmationA
 import { ContrastPreferenceProvider } from "@saas/shared/components/ContrastPreferenceProvider";
 import { ContrastPreferenceScript } from "@saas/shared/components/ContrastPreferenceScript";
 import { CopilotFetchErrorInterceptor } from "@saas/shared/components/copilot/CopilotFetchErrorInterceptor";
+import { EnglishMessages } from "@saas/shared/components/EnglishMessages";
 import { measureCatalogRequestPhase } from "@saas/shared/lib/catalog-request-timing";
 import { sessionContrastPreference } from "@saas/shared/lib/session-contrast-preference";
 import { orpc } from "@shared/lib/orpc-query-utils";
@@ -21,18 +22,14 @@ import { dehydrate, HydrationBoundary } from "@tanstack/react-query";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { NextIntlClientProvider } from "next-intl";
-import { getLocale, getMessages } from "next-intl/server";
+import { getLocale, getMessages, getTimeZone } from "next-intl/server";
 import type { PropsWithChildren } from "react";
 
 export default async function SaaSLayout({ children }: PropsWithChildren) {
-	const [messages, locale] = await Promise.all([
-		measureCatalogRequestPhase("saas_messages", getMessages),
+	const [locale, session] = await Promise.all([
 		measureCatalogRequestPhase("saas_locale", getLocale),
+		measureCatalogRequestPhase("saas_session", getSession),
 	]);
-	const session = await measureCatalogRequestPhase(
-		"saas_session",
-		getSession,
-	);
 
 	if (!session) {
 		redirect(loginPathReturningTo((await headers()).get(RETURN_TO_HEADER)));
@@ -87,8 +84,8 @@ export default async function SaaSLayout({ children }: PropsWithChildren) {
 		Promise.all(prefetchPromises),
 	);
 
-	return (
-		<NextIntlClientProvider locale={locale} messages={messages}>
+	const content = (
+		<>
 			{/* First, so the class is on <html> before any app content parses. */}
 			<ContrastPreferenceScript
 				preference={contrastPreference}
@@ -126,6 +123,23 @@ export default async function SaaSLayout({ children }: PropsWithChildren) {
 					</SessionProvider>
 				</ContrastPreferenceProvider>
 			</HydrationBoundary>
+		</>
+	);
+	if (locale === "en" && config.i18n.defaultLocale === "en") {
+		return (
+			<EnglishMessages timeZone={await getTimeZone()}>
+				{content}
+			</EnglishMessages>
+		);
+	}
+	// Other locales use the server's merged translations and fallback rules.
+	const messages = await measureCatalogRequestPhase(
+		"saas_messages",
+		getMessages,
+	);
+	return (
+		<NextIntlClientProvider locale={locale} messages={messages}>
+			{content}
 		</NextIntlClientProvider>
 	);
 }

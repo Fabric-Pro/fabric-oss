@@ -101,8 +101,8 @@ function mountAnchor() {
 	return el;
 }
 
-describe("GetStartedSpotlight — the assistant slide names Advisor", () => {
-	it("renders the Advisor title from the shipped catalogue", async () => {
+describe("GetStartedSpotlight — the assistant slide names Stella", () => {
+	it("renders Stella title from the shipped catalogue", async () => {
 		mountAnchor();
 		render(
 			<GetStartedSpotlight
@@ -118,11 +118,11 @@ describe("GetStartedSpotlight — the assistant slide names Advisor", () => {
 		);
 
 		expect(
-			await screen.findByText("Meet Genie, your AI assistant"),
+			await screen.findByText("Meet Stella, your AI assistant"),
 		).toBeInTheDocument();
 	});
 
-	it("renders body copy that names Advisor and never Nexus", async () => {
+	it("renders body copy that names Stella and never Nexus", async () => {
 		mountAnchor();
 		render(
 			<GetStartedSpotlight
@@ -140,7 +140,7 @@ describe("GetStartedSpotlight — the assistant slide names Advisor", () => {
 		// Wait for the card before asserting absence, so "no Nexus" cannot pass
 		// simply because nothing has rendered yet.
 		expect(
-			await screen.findByText(/Genie is your always-on AI teammate/),
+			await screen.findByText(/Stella is your always-on AI teammate/),
 		).toBeInTheDocument();
 		expect(document.body.textContent).not.toContain("Nexus");
 	});

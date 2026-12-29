@@ -212,7 +212,7 @@ export function EditorToolbar({
 
 	return (
 		<div className="border-b border-border bg-card/50 sticky top-0 z-40">
-			<div className="flex flex-wrap items-center gap-1 p-2">
+			<div className="flex items-center gap-1 px-3 py-1.5 overflow-x-auto [&_button]:shrink-0 [&_button]:size-7 [&_button]:p-0">
 				<fieldset disabled={!editable} className="contents">
 					{/* Undo/Redo */}
 					<Tooltip>

@@ -84,6 +84,11 @@ const COMPANY_SEARCH_TOP_K = MAX_COMPANY_ENTRIES * MAX_CHUNKS_PER_ENTRY;
 const TIMED_OUT = Symbol("company-context-search-timed-out");
 
 const READY_SOURCE_SELECT = {
+	updatedAt: true,
+	urlLastSyncedAt: true,
+	urlNextRefreshAt: true,
+	urlRefreshMode: true,
+	urlActiveWorkflowId: true,
 	id: true,
 	sourceTitle: true,
 	originalFilename: true,
@@ -93,6 +98,11 @@ const READY_SOURCE_SELECT = {
 } as const;
 
 interface ReadySource {
+	updatedAt: Date;
+	urlLastSyncedAt: Date | null;
+	urlNextRefreshAt: Date | null;
+	urlRefreshMode: string | null;
+	urlActiveWorkflowId: string | null;
 	id: string;
 	sourceTitle: string | null;
 	originalFilename: string | null;
@@ -152,6 +162,33 @@ function sourceLabel(source: ReadySource): string {
 	);
 }
 
+function companySnapshot(source: ReadySource) {
+	if (source.urlActiveWorkflowId) {
+		return "Refresh in progress. This is the saved copy.\n";
+	}
+	if (!source.urlLastSyncedAt) {
+		if (source.urlRefreshMode) {
+			return "Freshness unknown.\n";
+		}
+		return source.updatedAt
+			? `Saved in Fabric ${source.updatedAt.toISOString()}\n`
+			: "";
+	}
+	const last = source.urlLastSyncedAt;
+	const next =
+		source.urlRefreshMode === "MONTHLY"
+			? Date.UTC(last.getUTCFullYear(), last.getUTCMonth() + 1, 1)
+			: source.urlNextRefreshAt?.getTime();
+	const state =
+		source.urlRefreshMode === "ONCE"
+			? "One-time copy"
+			: next == null
+				? "Freshness unknown"
+				: next < Date.now() - 3600000
+					? "Refresh overdue"
+					: "Saved page";
+	return `${state} · ${source.urlLastSyncedAt.toISOString()}\n`;
+}
 function formatVendorEntry(source: ReadySource, chunks: string[]): string {
 	const header = [
 		VENDOR_CONTEXT_MARKER,
@@ -164,7 +201,7 @@ function formatVendorEntry(source: ReadySource, chunks: string[]): string {
 		.filter((line): line is string => line !== null)
 		.join("\n");
 	return neutralizeAiChatAttachmentBody(
-		`${header}\n${chunks.join("\n\n[...]\n\n")}`,
+		`${header}\n${companySnapshot(source)}${chunks.join("\n\n[...]\n\n")}`,
 	);
 }
 
@@ -403,7 +440,29 @@ async function findCompanyContextEntries(
 			sourceIds: [...readySources.keys()],
 			embeddingModel: model.identity,
 		});
-		const entries = selectVendorEntries(liveHits, readySources);
+		if (!liveHits.length || signal.aborted) {
+			return [];
+		}
+		// A source can be removed or replaced during the vector lookup.
+		const current = await db.companyContextSource.findMany({
+			where: {
+				organizationId,
+				...companyContextReadyWhere(model.identity),
+				id: { in: [...new Set(liveHits.map((hit) => hit.sourceId))] },
+			},
+			select: READY_SOURCE_SELECT,
+		});
+		const verified = new Map<string, ReadySource>();
+		for (const source of current) {
+			const prior = readySources.get(source.id);
+			if (
+				prior &&
+				source.updatedAt.getTime() === prior.updatedAt.getTime()
+			) {
+				verified.set(source.id, source);
+			}
+		}
+		const entries = selectVendorEntries(liveHits, verified);
 		// Ids and counts only: never the query or the company text.
 		logger.info("[CompanyContext] Company context searched", {
 			...logContext,

@@ -209,10 +209,17 @@ export function openFabricGateway(
 				return cached.definitions;
 			}
 			try {
+				const discovery = new AbortController();
 				const listed = await runWithTimeout(
-					getClient().then((client) => client.listTools()),
+					getClient().then((client) => {
+						discovery.signal.throwIfAborted();
+						return client.listTools({
+							options: { signal: discovery.signal },
+						});
+					}),
 					CONNECT_TIMEOUT_MS,
 					() => {
+						discovery.abort();
 						throw new Error("Timed out listing Fabric tools");
 					},
 				);
@@ -232,10 +239,11 @@ export function openFabricGateway(
 								: String(error),
 					},
 				);
-				await connection.client?.then(
-					closeMcpClientSafe,
-					() => undefined,
-				);
+				// Detach before the caller closes the gateway. A late handshake
+				// still needs cleanup, but waiting here defeats the deadline.
+				const failed = connection.client;
+				connection.client = null;
+				void failed?.then(closeMcpClientSafe, () => undefined);
 				return null;
 			}
 		},

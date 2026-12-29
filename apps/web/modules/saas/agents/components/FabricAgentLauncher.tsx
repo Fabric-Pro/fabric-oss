@@ -1,8 +1,11 @@
 "use client";
 
 import { FABRIC_AGENT_IDENTITY } from "@repo/ai/lib/fabric-agent-identity";
-import type { UiMode } from "@repo/database";
-import { InterfaceModeToggle } from "@saas/agents/components/InterfaceModeToggle";
+import {
+	getOrganizationStorageKey,
+	readAgentSelection,
+	STORAGE_KEYS,
+} from "@saas/agents/hooks/useAgentConfigPersistence";
 import { useFloatingAgentPanel } from "@saas/agents/hooks/useFloatingAgentPanel";
 import { useLauncherHistoryFocus } from "@saas/agents/hooks/useLauncherHistoryFocus";
 import { useResumedSession } from "@saas/agents/hooks/useResumedSession";
@@ -13,21 +16,20 @@ import {
 	type ExpandHandoff,
 } from "@saas/agents/lib/expand-handoff";
 import type { ResizeEdge } from "@saas/agents/lib/floating-panel";
-import { getInterfaceModeChrome } from "@saas/agents/lib/interface-mode-chrome";
 import {
 	type ChatEngine,
 	resolveChatEngine,
-	showsEngineMismatchNotice,
+	stellaExecutionMode,
 } from "@saas/agents/lib/interface-mode-engine";
-import {
-	orchestratorPreferencesQueryKey,
-	setCachedUiMode,
-} from "@saas/agents/lib/interface-mode-preference";
+import { orchestratorPreferencesQueryKey } from "@saas/agents/lib/interface-mode-preference";
+import { getUnsentOrchestratorPreferences } from "@saas/agents/lib/orchestrator-preference-save-queue";
 import { useShortcutLabel } from "@saas/agents/lib/shortcut-label";
+import { readEnabledFabricTools } from "@saas/agents/lib/stella-tools";
+import { useSession } from "@saas/auth/hooks/use-session";
 import { useOrganizationContext } from "@saas/organizations/hooks/use-organization-context";
 import type { AttachedFile } from "@saas/shared/components/copilot/use-copilot-document-upload";
 import { FabricLogo } from "@saas/shared/components/FabricLogo";
-import { SparklesIcon as GenieSparklesIcon } from "@saas/shared/components/icons/SparklesIcon";
+import { SparklesIcon as StellaIcon } from "@saas/shared/components/icons/SparklesIcon";
 import {
 	isAgentBuilderPath,
 	isWorkflowCanvasPath,
@@ -38,23 +40,19 @@ import { orpc } from "@shared/lib/orpc-query-utils";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@ui/components/button";
 import { DestructiveTooltip } from "@ui/components/destructive-tooltip";
+import {
+	Popover,
+	PopoverContent,
+	PopoverTrigger,
+} from "@ui/components/popover";
 import { cn } from "@ui/lib";
 import {
-	AlertTriangleIcon,
-	CalendarCheckIcon,
-	FileCodeIcon,
-	GithubIcon,
 	HistoryIcon,
-	LayersIcon,
-	ListChecksIcon,
-	MessageSquarePlusIcon,
+	Maximize2Icon,
+	MoreHorizontalIcon,
 	PanelRightIcon,
 	PictureInPicture2Icon,
-	PlayIcon,
 	RotateCcwIcon,
-	SearchIcon,
-	SparklesIcon,
-	WorkflowIcon,
 	XIcon,
 } from "lucide-react";
 import dynamic from "next/dynamic";
@@ -80,33 +78,12 @@ import {
 	useLivePageSnapshot,
 } from "../lib/agent-page-view";
 import { placeFromAddress } from "../lib/fabric-location";
-import { EngineMismatchNotice } from "./EngineMismatchNotice";
+import type { DrawerStart } from "./FabricChat/shared/DrawerWelcome";
 import type { ContinuedChat } from "./fabric-ai/components/SharedSessionView";
 import {
 	LauncherChatLoading,
 	LauncherSessionPane,
 } from "./LauncherSessionPane";
-
-/**
- * The attached project's name when the launch context carried only its id
- * (review F46). Reads "Project" until the name arrives — never the raw id.
- */
-function LauncherProjectName({
-	projectId,
-	organizationId,
-}: {
-	projectId: string;
-	organizationId: string | null;
-}) {
-	const { data } = useQuery({
-		...orpc.projects.get.queryOptions({
-			input: { id: projectId, organizationId },
-		}),
-		enabled: Boolean(projectId),
-		staleTime: 5 * 60_000,
-	});
-	return <>{data?.project?.name || "Project"}</>;
-}
 
 const FabricDirectChat = dynamic(
 	() =>
@@ -130,22 +107,18 @@ const FabricTemporalOrchestratorChat = dynamic(
 const PROJECT_QUICK_ACTIONS = [
 	{
 		label: "Catch me up",
-		icon: <SparklesIcon className="size-3.5" />,
 		prompt: "Catch me up on this project. Summarize recent progress, decisions, open risks, blockers, and the next actions you recommend. Cite the source records you use.",
 	},
 	{
 		label: "Draft project update",
-		icon: <CalendarCheckIcon className="size-3.5" />,
 		prompt: "Draft a concise project update for this project. Include what changed recently, completed work, active risks/blockers, and suggested next steps. Keep it editable and cite source records.",
 	},
 	{
 		label: "What’s at risk?",
-		icon: <AlertTriangleIcon className="size-3.5" />,
 		prompt: "Review this project for work that may be at risk or falling behind. Look for stale items, blockers, unclear ownership, failed or long-running agent work, and upcoming deadlines. Explain why each item is a concern.",
 	},
 	{
 		label: "Analyze backlog",
-		icon: <LayersIcon className="size-3.5" />,
 		prompt: "Analyze this project backlog. Group related features or tasks by theme, identify duplicates or stale items, and suggest candidates for the next planning cycle. Do not make changes without asking for approval.",
 	},
 ] as const;
@@ -153,17 +126,14 @@ const PROJECT_QUICK_ACTIONS = [
 const FEATURE_QUICK_ACTIONS = [
 	{
 		label: "Summarize feature",
-		icon: <SearchIcon className="size-3.5" />,
 		prompt: "Summarize this feature: current state, known requirements, open questions, risks, and recommended next steps. Cite relevant project records.",
 	},
 	{
 		label: "Create subtasks",
-		icon: <ListChecksIcon className="size-3.5" />,
 		prompt: "Break this feature into a practical implementation checklist with clear subtasks, dependencies, likely test coverage, and any assumptions to confirm before work starts.",
 	},
 	{
 		label: "Start work plan",
-		icon: <PlayIcon className="size-3.5" />,
 		prompt: "Create an implementation plan for this feature. Recommend whether to use planning, a local agent, a workspace agent, or a background implementation session, and explain the trade-offs before taking action.",
 	},
 ] as const;
@@ -171,12 +141,10 @@ const FEATURE_QUICK_ACTIONS = [
 const TASK_QUICK_ACTIONS = [
 	{
 		label: "Explain task",
-		icon: <MessageSquarePlusIcon className="size-3.5" />,
 		prompt: "Explain this task in context. Clarify the expected outcome, dependencies, likely edge cases, and a suggested first step.",
 	},
 	{
 		label: "Implementation checklist",
-		icon: <WorkflowIcon className="size-3.5" />,
 		prompt: "Turn this task into a concise implementation checklist with validation steps and suggested tests. Do not start execution unless I explicitly approve it.",
 	},
 ] as const;
@@ -184,7 +152,6 @@ const TASK_QUICK_ACTIONS = [
 const REPOSITORY_QUICK_ACTIONS = [
 	{
 		label: "Ask about codebase",
-		icon: <FileCodeIcon className="size-3.5" />,
 		prompt: "Use the linked repository context to answer a codebase question. First summarize what code context is available, then ask me what system area, file, or feature I want to inspect. Cite files and line ranges whenever you use code.",
 	},
 ] as const;
@@ -568,27 +535,71 @@ function buildCodeContextPrompt(
 		.join("\n\n");
 }
 
-function _ContextChip({
-	label,
-	value,
-	icon,
-}: {
-	label: string;
-	value: string;
-	icon?: React.ReactNode;
-}) {
-	return (
-		<div className="inline-flex items-center gap-1 rounded border border-border/60 bg-muted/40 px-2 py-0.5 text-[11px]">
-			{icon ? (
-				<span className="text-muted-foreground">{icon}</span>
-			) : (
-				<span className="text-muted-foreground">{label}:</span>
-			)}
-			<span className="max-w-[160px] truncate font-medium text-foreground/80">
-				{value}
-			</span>
-		</div>
-	);
+function drawerStartFor(
+	context: FabricAgentLaunchContext | null,
+): DrawerStart | undefined {
+	if (context?.surface === "artifact" && context.projectId) {
+		return {
+			title: context.prompt
+				? "Work on this artifact"
+				: "What would you like to create?",
+			placeholder: "Describe an artifact for this project…",
+			suggestions: context.prompt
+				? []
+				: [
+						{
+							label: "Status board",
+							value: "Create a status board for this project with current work, owners, and a refresh button.",
+						},
+						{
+							label: "Weekly report",
+							value: "Create a weekly report for this project with progress, blockers, and next steps.",
+						},
+						{
+							label: "Decision log",
+							value: "Create a decision log from this project's meeting notes. Include dates, owners, and links to the sources.",
+						},
+					],
+		};
+	}
+	if (context?.surface === "workspace") {
+		return {
+			title: context.workspaceId
+				? "What would you like to change?"
+				: "What should this page show?",
+			placeholder: "Describe the page…",
+			suggestions: [],
+		};
+	}
+	if (!context) {
+		return undefined;
+	}
+	const actions = [
+		...(context.taskId || context.taskIdentifier ? TASK_QUICK_ACTIONS : []),
+		...(context.storyId || context.storyIdentifier
+			? FEATURE_QUICK_ACTIONS
+			: []),
+		...(context.repositoryUrl || context.repositoryName
+			? REPOSITORY_QUICK_ACTIONS
+			: []),
+		...(context.projectId ? PROJECT_QUICK_ACTIONS : []),
+	];
+	const suggestions: DrawerStart["suggestions"] =
+		context.codeContext?.snippet || context.codeContext?.filePath
+			? CODE_QUICK_ACTIONS.map(({ label, prompt }) => ({
+					label,
+					value: buildCodeContextPrompt(prompt, context),
+				}))
+			: [];
+	for (const { label, prompt } of actions) {
+		suggestions.push({
+			label,
+			value: buildQuickActionPrompt(prompt, context),
+		});
+	}
+	return suggestions.length
+		? { title: "What can I help you with?", suggestions }
+		: undefined;
 }
 
 const RESIZE_HANDLES: { edge: ResizeEdge; className: string }[] = [
@@ -632,7 +643,6 @@ function FabricAgentLauncherSheet({
 	onClearContext,
 	onResetConversation,
 	onRemoveProject,
-	onPrefillInput,
 	launcherKey,
 	draftInput,
 	autoSendInput,
@@ -646,7 +656,6 @@ function FabricAgentLauncherSheet({
 	onClearContext: () => void;
 	onResetConversation: () => void;
 	onRemoveProject: () => void;
-	onPrefillInput: (value: string) => void;
 	launcherKey: number;
 	draftInput?: string;
 	autoSendInput?: string;
@@ -656,8 +665,11 @@ function FabricAgentLauncherSheet({
 }) {
 	const { organizationId, basePath } = useOrganizationContext();
 	const t = useTranslations("tooltips.agents");
-	const shortcutLabel = useShortcutLabel();
-	const hasContext = !!launchContext;
+	const [optionsOpen, setOptionsOpen] = useState(false);
+	const drawerStart = useMemo(
+		() => drawerStartFor(launchContext),
+		[launchContext],
+	);
 	const panel = useFloatingAgentPanel();
 	// Floating is a desktop layout; a phone keeps its bottom sheet.
 	const floating = panel.layout === "floating" && !isMobile && !!panel.rect;
@@ -674,7 +686,7 @@ function FabricAgentLauncherSheet({
 	// streaming.
 	const session = useResumedSession(organizationId ?? null);
 	const [historyOpen, setHistoryOpen] = useState(false);
-	const historyFocus = useLauncherHistoryFocus(historyOpen);
+	const historyFocus = useLauncherHistoryFocus(historyOpen, isOpen, isMobile);
 
 	/**
 	 * Whether expanding mid-reply keeps the reply alive.
@@ -726,11 +738,7 @@ function FabricAgentLauncherSheet({
 		});
 	}, [queryClient]);
 
-	// Simple / advanced applies "independent of whether the user is in drawer
-	// or full-page view" (#2040 § Overview), so the drawer reads the same
-	// stored preference the full page does. Shares the full page's query key
-	// so the two observers hit one cache entry rather than each fetching.
-	const interfaceModeQuery = useQuery({
+	const preferencesQuery = useQuery({
 		queryKey: orchestratorPreferencesQueryKey(organizationId),
 		enabled: Boolean(organizationId),
 		queryFn: async () =>
@@ -743,16 +751,9 @@ function FabricAgentLauncherSheet({
 		refetchOnReconnect: false,
 		retry: 1,
 	});
-	// Advanced only once the preference has actually resolved and says so.
-	// Defaulting the other way would flash the advanced surface on every open
-	// for a simple-mode user, which is the surface the mode exists to hide.
-	const isAdvancedMode = interfaceModeQuery.data?.uiMode === "advanced";
-	const chrome = getInterfaceModeChrome(
-		isAdvancedMode ? "advanced" : "simple",
-	);
 	useSavedAgentUnavailableNotice({
 		organizationId,
-		enabled: isOpen && chrome.showAgentPicker,
+		enabled: isOpen,
 	});
 	// The same stored selection the full page runs on. Sending nothing left
 	// the drawer with only the always-on managed servers, so the identical
@@ -760,40 +761,65 @@ function FabricAgentLauncherSheet({
 	// from — and the servers the user had enabled were simply absent here.
 	// `undefined` while the preference is still resolving means "not stated",
 	// which the backend reads as its own default rather than as "none".
-	const storedMcpConfigIds = interfaceModeQuery.data?.enabledMcpConfigIds;
-	const reasoningMode = interfaceModeQuery.data?.reasoningMode ?? "balanced";
+	const needsToolSelection = isOpen || isDrawerStreaming;
+	const { user } = useSession();
+	const storedAgents = preferencesQuery.data?.enabledAgentIds;
+	const drawerAgentIds = useMemo(() => {
+		if (
+			!needsToolSelection ||
+			!organizationId ||
+			!user?.id ||
+			preferencesQuery.isError
+		) {
+			return [];
+		}
+		const unsent = getUnsentOrchestratorPreferences({
+			userId: user.id,
+			organizationId,
+		}).enabledAgentIds;
+		return (
+			unsent ??
+			(storedAgents?.length
+				? storedAgents
+				: readAgentSelection(
+						getOrganizationStorageKey(
+							STORAGE_KEYS.AGENTS,
+							organizationId,
+							user.id,
+						),
+					))
+		);
+	}, [
+		needsToolSelection,
+		organizationId,
+		user?.id,
+		preferencesQuery.isError,
+		storedAgents,
+	]);
+	const storedMcpConfigIds = preferencesQuery.data?.enabledMcpConfigIds;
+	// The drawer stays mounted. Re-read the full page's local tool choices
+	// when it opens, including an explicit empty selection.
+
+	const storedFabricToolIds = useMemo(
+		() => (needsToolSelection ? readEnabledFabricTools() : undefined),
+		[needsToolSelection],
+	);
+	const reasoningMode = preferencesQuery.data?.reasoningMode ?? "balanced";
 	// The engine a drawer conversation started on. It keeps that engine until
 	// the drawer starts a fresh chat, even if the mode changes meanwhile:
 	// each engine only knows how to continue its own threads (#2040).
 	const [drawerConversationEngine, setDrawerConversationEngine] =
 		useState<ChatEngine | null>(null);
-	// The drawer has no Research surface, so a saved Research choice runs
-	// the orchestrator here.
-	const engineChoice = {
-		uiMode: isAdvancedMode ? ("advanced" as const) : ("simple" as const),
-		useOrchestrator: interfaceModeQuery.data?.chatMode !== "direct",
-		deepResearch: false,
-		isAgentInstance: false,
-	};
-	// A reopened conversation runs on the engine it was conducted with.
-	const drawerEngine = resolveChatEngine({
-		...engineChoice,
-		conversationEngine: session.resumed?.engine ?? drawerConversationEngine,
-	});
-	// The engine a chat of the reader's own starts on now, whatever conversation
-	// is open: a chat continued from a shared conversation opens on this one.
 	const newChatEngine = drawerEngineFor(
-		resolveChatEngine({ ...engineChoice, conversationEngine: null }),
+		resolveChatEngine({
+			deepResearch: false,
+			conversationEngine: null,
+			isAgentInstance: false,
+		}),
 	);
-	// A chat still on the engine it started on, in a mode whose new chats run
-	// elsewhere: simple mode hides the pills that would say so (#3093).
-	const engineMismatch = showsEngineMismatchNotice({
-		uiMode: engineChoice.uiMode,
-		chatEngine: drawerEngineFor(drawerEngine),
-		newChatEngine,
-		hasOpenConversation: Boolean(drawerConversationId),
-		isAgentInstance: engineChoice.isAgentInstance,
-	});
+	const drawerEngine = drawerEngineFor(
+		session.resumed?.engine ?? drawerConversationEngine ?? newChatEngine,
+	);
 	const chatConversation =
 		session.pane.kind === "chat"
 			? (session.pane.conversation ?? undefined)
@@ -848,30 +874,6 @@ function FabricAgentLauncherSheet({
 			}
 		},
 		[drawerConversationId, onResetConversation],
-	);
-	// Same preference and same cache entry as the page's toggle, so a switch
-	// here shows on the page without a reload and vice versa (#2040). Held
-	// while a turn streams. An open conversation keeps its engine through
-	// `drawerConversationEngine`, so a switch never remounts the chat.
-	const handleUiModeChange = useCallback(
-		(next: UiMode) => {
-			if (isDrawerStreaming || !organizationId) {
-				return;
-			}
-			setCachedUiMode(queryClient, organizationId, next);
-			orpcClient.users.orchestratorPreferences
-				.update({
-					uiMode: next,
-					organizationId,
-				})
-				.catch(() => {
-					toast.message("Couldn't save your interface mode.", {
-						description:
-							"The change applies for now, but may not survive a reload.",
-					});
-				});
-		},
-		[isDrawerStreaming, organizationId, queryClient],
 	);
 	// The composer's unsent text and files, kept here — not in provider
 	// state, which would re-render the whole shell on every keystroke — and
@@ -930,6 +932,7 @@ function FabricAgentLauncherSheet({
 	// Keyed on launcherKey by design — a new key IS a new conversation.
 	useEffect(() => {
 		setDrawerConversationId(null);
+		setOptionsOpen(false);
 		setDrawerConversationEngine(null);
 		setIsDrawerStreaming(false);
 		setCloseAfterStream(false);
@@ -956,16 +959,8 @@ function FabricAgentLauncherSheet({
 		| "FAILED"
 		| undefined;
 	const contextSummary = [
-		launchContext?.projectName || launchContext?.projectId
-			? {
-					label: "Project",
-					value: launchContext.projectName ?? (
-						<LauncherProjectName
-							projectId={launchContext.projectId ?? ""}
-							organizationId={organizationId ?? null}
-						/>
-					),
-				}
+		launchContext?.projectName && !launchContext.projectId
+			? { label: "Project", value: launchContext.projectName }
 			: null,
 		launchContext?.storyIdentifier || launchContext?.storyTitle
 			? {
@@ -991,12 +986,6 @@ function FabricAgentLauncherSheet({
 			: null,
 	].filter(Boolean) as Array<{ label: string; value: React.ReactNode }>;
 
-	// Build code context chips separately
-	const codeContextChips: Array<{
-		label: string;
-		value: string;
-		icon: React.ReactNode;
-	}> = [];
 	if (launchContext?.codeContext?.filePath) {
 		const lineInfo = launchContext.codeContext.lineStart
 			? `:${launchContext.codeContext.lineStart}${
@@ -1007,27 +996,19 @@ function FabricAgentLauncherSheet({
 						: ""
 				}`
 			: "";
-		codeContextChips.push({
+		contextSummary.push({
 			label: "Code",
 			value: `${launchContext.codeContext.filePath}${lineInfo}`,
-			icon: <FileCodeIcon className="size-3" />,
 		});
 	}
 
-	// Build repository chips
-	const repoChips: Array<{
-		label: string;
-		value: string;
-		icon: React.ReactNode;
-	}> = [];
 	if (launchContext?.repositoryName) {
 		const repoFullName = launchContext.repositoryOwner
 			? `${launchContext.repositoryOwner}/${launchContext.repositoryName}`
 			: launchContext.repositoryName;
-		repoChips.push({
+		contextSummary.push({
 			label: "Repository",
 			value: repoFullName,
-			icon: <GithubIcon className="size-3" />,
 		});
 
 		// Surface code-index state so users know whether `code_search` will
@@ -1040,36 +1021,12 @@ function FabricAgentLauncherSheet({
 				READY: "Code indexed",
 				FAILED: "Index failed",
 			};
-			repoChips.push({
+			contextSummary.push({
 				label: "Code Index",
 				value: statusLabel[codeIndexStatus],
-				icon: <FileCodeIcon className="size-3" />,
 			});
 		}
 	}
-
-	const hasAttachedContextData =
-		contextSummary.length > 0 ||
-		codeContextChips.length > 0 ||
-		repoChips.length > 0 ||
-		!!launchContext?.prompt ||
-		!!launchContext?.repositoryUrl;
-
-	const workspaceQuickActions = [
-		...(launchContext?.projectId ? PROJECT_QUICK_ACTIONS : []),
-		...(launchContext?.storyId || launchContext?.storyIdentifier
-			? FEATURE_QUICK_ACTIONS
-			: []),
-		...(launchContext?.taskId || launchContext?.taskIdentifier
-			? TASK_QUICK_ACTIONS
-			: []),
-		...(launchContext?.repositoryUrl || launchContext?.repositoryName
-			? REPOSITORY_QUICK_ACTIONS
-			: []),
-		// General actions (plan a feature, save a workflow) used to fill the
-		// header when there was no page context; the empty state's starters
-		// cover them, so the header stays a single row instead.
-	];
 
 	// Render a custom sliding panel instead of Radix Sheet so the chat
 	// component stays mounted (preserving conversation state) across toggles.
@@ -1078,7 +1035,7 @@ function FabricAgentLauncherSheet({
 			{/* Backdrop overlay; a floating panel leaves the page visible and usable */}
 			{isOpen && !floating && (
 				<div
-					className="fixed inset-0 z-50 bg-background/80 backdrop-blur-xs animate-in fade-in-0"
+					className="fixed inset-0 z-50 bg-black/25 animate-in fade-in-0"
 					onClick={() => onOpenChange(false)}
 					onKeyDown={(e) => {
 						if (e.key === "Escape") {
@@ -1090,12 +1047,23 @@ function FabricAgentLauncherSheet({
 			)}
 			<div
 				role="dialog"
-				aria-label="Fabric Agent"
+				aria-label="Stella"
 				aria-describedby="fabric-agent-desc"
 				aria-hidden={!isOpen}
 				// `inert` prevents focus/interaction when the panel is offscreen,
 				// which also stops keyboard shortcuts from being swallowed.
 				inert={!isOpen || undefined}
+				onKeyDown={(event) => {
+					if (
+						event.key === "Escape" &&
+						historyOpen &&
+						!optionsOpen &&
+						!event.defaultPrevented
+					) {
+						event.preventDefault();
+						closeHistoryToToggle();
+					}
+				}}
 				data-fabric-agent-chat
 				data-layout={floating ? "floating" : "docked"}
 				className={cn(
@@ -1110,7 +1078,7 @@ function FabricAgentLauncherSheet({
 								"fixed z-50 border-l bg-background shadow-lg transition-transform duration-300 ease-in-out",
 								isMobile
 									? "inset-x-0 bottom-0 h-[85dvh] w-full rounded-t-lg border-t border-l-0"
-									: "inset-y-0 right-0 w-full max-w-full sm:max-w-[920px] xl:max-w-[1040px]",
+									: "inset-y-0 right-0 w-full max-w-full sm:max-w-2xl",
 								isOpen
 									? "translate-x-0 translate-y-0"
 									: isMobile
@@ -1142,7 +1110,7 @@ function FabricAgentLauncherSheet({
 					)}
 					{/* Header */}
 					<div className="border-b border-border bg-sidebar/40">
-						{/* Row 1: identity + actions; a floating panel is dragged by it */}
+						{/* Drag a floating panel by its header. */}
 						<div
 							className={cn(
 								"flex min-h-12 items-center justify-between gap-3 px-4 py-2",
@@ -1156,62 +1124,38 @@ function FabricAgentLauncherSheet({
 							}
 						>
 							<div className="flex min-w-0 flex-1 items-center gap-2.5">
-								<GenieSparklesIcon className="size-5 shrink-0" />
+								<StellaIcon className="size-5 shrink-0" />
 								<div className="min-w-0 flex-1">
-									<div className="flex items-center gap-2">
-										<h2
-											id="fabric-agent-desc"
-											className="text-[13px] font-semibold tracking-tight text-foreground"
-										>
-											Fabric Agent
-										</h2>
-										<kbd className="hidden items-center rounded border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted-foreground sm:inline-flex">
-											{shortcutLabel}
-										</kbd>
-									</div>
-									{hasAttachedContextData && (
+									<h2
+										id="fabric-agent-desc"
+										className="truncate text-sm font-medium text-foreground"
+									>
+										Stella
+									</h2>
+									{contextSummary.length > 0 && (
 										<div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 text-[11px] text-muted-foreground">
-											{[
-												...contextSummary,
-												...codeContextChips,
-												...repoChips,
-											].map((item, i) => (
+											{contextSummary.map((item, i) => (
 												<span
 													key={`${item.label}-${i}`}
-													className="max-w-[180px] truncate rounded bg-muted/70 px-1.5 py-0.2 text-muted-foreground"
+													className="max-w-full truncate text-xs text-muted-foreground"
+													title={String(item.value)}
 												>
 													{item.value}
 												</span>
 											))}
-											{hasContext && (
-												<button
-													type="button"
-													onClick={onClearContext}
-													className="rounded p-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-													aria-label="Clear context"
-												>
-													<XIcon className="size-2.5" />
-												</button>
-											)}
+											<button
+												type="button"
+												onClick={onClearContext}
+												className="rounded p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+												aria-label="Clear context"
+											>
+												<XIcon className="size-3.5" />
+											</button>
 										</div>
 									)}
 								</div>
 							</div>
 							<div className="flex shrink-0 items-center gap-1">
-								{interfaceModeQuery.data ? (
-									<div className="mr-0.5">
-										<InterfaceModeToggle
-											value={
-												isAdvancedMode
-													? "advanced"
-													: "simple"
-											}
-											onChange={handleUiModeChange}
-											disabled={isDrawerStreaming}
-											compact
-										/>
-									</div>
-								) : null}
 								{/*
 								 * Expand to the full page carrying the
 								 * conversation (#2040). Both surfaces key
@@ -1235,10 +1179,14 @@ function FabricAgentLauncherSheet({
 										type="button"
 										disabled
 										aria-disabled="true"
-										className="inline-flex h-7 items-center rounded-md border border-border/60 bg-card/50 px-2.5 text-xs font-medium text-muted-foreground"
+										className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
 										title="Expanding would end the reply being written. Available as soon as it finishes."
 									>
-										Expand
+										<Maximize2Icon
+											className="size-4"
+											aria-hidden
+										/>
+										<span className="sr-only">Expand</span>
 									</button>
 								) : (
 									<Link
@@ -1258,7 +1206,7 @@ function FabricAgentLauncherSheet({
 											}
 											onOpenChange(false);
 										}}
-										className="inline-flex h-7 items-center rounded-md border border-border bg-card px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted"
+										className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
 										title={
 											closeAfterStream
 												? "Opening the full page as soon as this reply finishes"
@@ -1267,39 +1215,16 @@ function FabricAgentLauncherSheet({
 													: "Open the full page"
 										}
 									>
-										{closeAfterStream
-											? "Expanding…"
-											: "Expand"}
+										<Maximize2Icon
+											className="size-4"
+											aria-hidden
+										/>
+										<span className="sr-only">
+											{closeAfterStream
+												? "Expanding…"
+												: "Expand"}
+										</span>
 									</Link>
-								)}
-								{!isMobile && (
-									<button
-										type="button"
-										onClick={() =>
-											panel.setLayout(
-												floating
-													? "docked"
-													: "floating",
-											)
-										}
-										aria-label={
-											floating
-												? "Dock to the side"
-												: "Float over the page"
-										}
-										title={
-											floating
-												? "Dock to the side"
-												: "Float over the page: move it by its header, resize it by its edges"
-										}
-										className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-									>
-										{floating ? (
-											<PanelRightIcon className="size-3.5" />
-										) : (
-											<PictureInPicture2Icon className="size-3.5" />
-										)}
-									</button>
 								)}
 								<button
 									type="button"
@@ -1311,7 +1236,7 @@ function FabricAgentLauncherSheet({
 									aria-label="Conversation history"
 									title="Conversation history"
 									className={cn(
-										"inline-flex size-7 items-center justify-center rounded-md transition-colors hover:bg-muted hover:text-foreground",
+										"inline-flex size-8 items-center justify-center rounded-md transition-colors hover:bg-muted hover:text-foreground",
 										historyOpen
 											? "bg-muted text-foreground"
 											: "text-muted-foreground",
@@ -1319,88 +1244,93 @@ function FabricAgentLauncherSheet({
 								>
 									<HistoryIcon className="size-3.5" />
 								</button>
-								<DestructiveTooltip
-									copy={
-										t.raw("resetConversation") as {
-											label: string;
-											warning: string;
-										}
-									}
+								<Popover
+									open={optionsOpen && isOpen}
+									onOpenChange={setOptionsOpen}
 								>
-									<button
-										type="button"
-										onClick={onResetConversation}
-										className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-										aria-label="Reset conversation"
+									<PopoverTrigger asChild>
+										<Button
+											variant="ghost"
+											size="icon"
+											className="size-8"
+											aria-label="Chat options"
+											title="Chat options"
+										>
+											<MoreHorizontalIcon className="size-4" />
+										</Button>
+									</PopoverTrigger>
+									<PopoverContent
+										align="end"
+										aria-label="Chat options"
+										className="w-fit min-w-52 space-y-1 p-2"
 									>
-										<RotateCcwIcon className="size-3.5" />
-									</button>
-								</DestructiveTooltip>
+										{!isMobile && (
+											<button
+												type="button"
+												onClick={() => {
+													setOptionsOpen(false);
+													panel.setLayout(
+														floating
+															? "docked"
+															: "floating",
+													);
+												}}
+												aria-label={
+													floating
+														? "Dock to the side"
+														: "Float over the page"
+												}
+												title={
+													floating
+														? "Dock to the side"
+														: "Float over the page: move it by its header, resize it by its edges"
+												}
+												className="flex min-h-9 w-full items-center gap-2 rounded-md px-2 text-left text-sm hover:bg-muted"
+											>
+												{floating ? (
+													<PanelRightIcon className="size-3.5" />
+												) : (
+													<PictureInPicture2Icon className="size-3.5" />
+												)}
+												{floating
+													? "Dock to the side"
+													: "Float over the page"}
+											</button>
+										)}
+										<DestructiveTooltip
+											copy={
+												t.raw("resetConversation") as {
+													label: string;
+													warning: string;
+												}
+											}
+										>
+											<button
+												type="button"
+												onClick={() => {
+													setOptionsOpen(false);
+													onResetConversation();
+												}}
+												className="flex min-h-9 w-full items-center gap-2 rounded-md px-2 text-left text-sm hover:bg-muted"
+												aria-label="Reset conversation"
+											>
+												<RotateCcwIcon className="size-3.5" />
+												Reset conversation
+											</button>
+										</DestructiveTooltip>
+									</PopoverContent>
+								</Popover>
 								<button
 									type="button"
 									onClick={() => onOpenChange(false)}
-									className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+									className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
 									aria-label="Close"
 								>
 									<XIcon className="size-3.5" />
 								</button>
 							</div>
 						</div>
-
-						<div className="space-y-2 px-4 pb-3 empty:hidden">
-							{workspaceQuickActions.length > 0 && (
-								<div className="grid grid-cols-2 gap-1.5 sm:flex sm:flex-wrap">
-									{workspaceQuickActions.map((action) => (
-										<button
-											key={action.label}
-											type="button"
-											onClick={() =>
-												onPrefillInput(
-													buildQuickActionPrompt(
-														action.prompt,
-														launchContext,
-													),
-												)
-											}
-											className="inline-flex min-h-8 items-center gap-1.5 rounded-[4px] border border-border bg-transparent px-2.5 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-accent"
-										>
-											<span className="text-muted-foreground">
-												{action.icon}
-											</span>
-											<span className="truncate">
-												{action.label}
-											</span>
-										</button>
-									))}
-								</div>
-							)}
-
-							{/* Code quick actions (only when code context present) */}
-							{(launchContext?.codeContext?.snippet ||
-								launchContext?.codeContext?.filePath) && (
-								<div className="flex flex-wrap gap-1.5">
-									{CODE_QUICK_ACTIONS.map((action) => (
-										<button
-											key={action.label}
-											type="button"
-											onClick={() =>
-												onPrefillInput(
-													buildCodeContextPrompt(
-														action.prompt,
-														launchContext,
-													),
-												)
-											}
-											className="rounded border border-border/60 bg-muted/40 px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-										>
-											{action.label}
-										</button>
-									))}
-								</div>
-							)}
-						</div>
 					</div>
-
 					<LauncherSessionPane
 						pane={session.pane}
 						resumedTitle={session.resumed?.title ?? null}
@@ -1415,15 +1345,8 @@ function FabricAgentLauncherSheet({
 						onContinue={handleContinuedChat}
 						onRetry={() => void session.retry()}
 						onStartOver={onResetConversation}
-						notice={
-							engineMismatch ? (
-								<EngineMismatchNotice
-									onNewChat={onResetConversation}
-								/>
-							) : null
-						}
 					>
-						{interfaceModeQuery.isLoading ? (
+						{preferencesQuery.isLoading ? (
 							<LauncherChatLoading />
 						) : drawerEngine === "direct" ? (
 							<FabricDirectChat
@@ -1432,6 +1355,7 @@ function FabricAgentLauncherSheet({
 								activeConversation={chatConversation}
 								organizationId={organizationId ?? undefined}
 								enabledMcpConfigIds={storedMcpConfigIds}
+								enabledFabricToolIds={storedFabricToolIds}
 								onConversationCreated={
 									handleDrawerConversationCreated
 								}
@@ -1439,10 +1363,11 @@ function FabricAgentLauncherSheet({
 									handleDrawerConversationSaved
 								}
 								onStreamingChange={setIsDrawerStreaming}
-								showAgentPicker={chrome.showAgentPicker}
-								agentPickerCatalog={chrome.agentPickerCatalog}
-								showToolPicker={chrome.showToolPicker}
+								showAgentPicker
+								agentPickerCatalog="all"
+								showToolPicker
 								compactMode
+								drawerStart={drawerStart}
 								// Surface tag for the cancel telemetry event
 								// (spec § 10.1, task 3.3 wiring).
 								surface="fabric-agent-launcher"
@@ -1483,7 +1408,11 @@ function FabricAgentLauncherSheet({
 								// turn is in flight the chat's shared
 								// `useEscToStopOrClose` binding stops it
 								// instead (spec § 8.8 / AC-7 / decision 9).
-								onEscClose={() => onOpenChange(false)}
+								onEscClose={
+									optionsOpen || !isOpen || historyOpen
+										? undefined
+										: () => onOpenChange(false)
+								}
 							/>
 						) : (
 							<FabricTemporalOrchestratorChat
@@ -1493,12 +1422,13 @@ function FabricAgentLauncherSheet({
 								advisorOrigin
 								organizationId={organizationId ?? undefined}
 								reasoningMode={reasoningMode}
-								// Simple mode runs the iterative preset, as
-								// on the full page (#2040).
-								executionModeOverride={
-									isAdvancedMode ? undefined : "iterative"
-								}
+								// Match the full page’s default for new conversations.
+								executionModeOverride={stellaExecutionMode(
+									reasoningMode,
+								)}
+								enabledAgentIds={drawerAgentIds}
 								enabledToolIds={storedMcpConfigIds}
+								enabledFabricToolIds={storedFabricToolIds}
 								onConversationCreated={
 									handleDrawerConversationCreated
 								}
@@ -1506,10 +1436,11 @@ function FabricAgentLauncherSheet({
 									handleDrawerConversationSaved
 								}
 								onStreamingChange={setIsDrawerStreaming}
-								showAgentPicker={chrome.showAgentPicker}
-								agentPickerCatalog={chrome.agentPickerCatalog}
-								showToolPicker={chrome.showToolPicker}
+								showAgentPicker
+								agentPickerCatalog="all"
+								showToolPicker
 								compactMode
+								drawerStart={drawerStart}
 								telemetrySurface="fabric-agent-launcher"
 								// The orchestrator has no story, task, code or
 								// repository fields; that launch context
@@ -1528,7 +1459,11 @@ function FabricAgentLauncherSheet({
 									handleComposerAttachmentsChange
 								}
 								systemPrompt={systemPrompt}
-								onEscClose={() => onOpenChange(false)}
+								onEscClose={
+									optionsOpen || !isOpen || historyOpen
+										? undefined
+										: () => onOpenChange(false)
+								}
 							/>
 						)}
 					</LauncherSessionPane>
@@ -1618,6 +1553,7 @@ export function FabricAgentLauncherProvider({
 
 	const clearContext = useCallback(() => {
 		setLaunchContext(null);
+		setAutoSendInput(undefined);
 		setDraftInput(undefined);
 		setLauncherKey((current) => current + 1);
 	}, []);
@@ -1639,6 +1575,7 @@ export function FabricAgentLauncherProvider({
 			}
 			return previous ? { projectId: null, projectName: null } : null;
 		});
+		setAutoSendInput(undefined);
 		setDraftInput(undefined);
 		setLauncherKey((current) => current + 1);
 	}, [ambientContext]);
@@ -1650,6 +1587,8 @@ export function FabricAgentLauncherProvider({
 	const removeLaunchProject = useCallback(() => {
 		setLaunchContext((previous) => ({
 			...(previous ?? {}),
+			surface:
+				previous?.surface === "artifact" ? null : previous?.surface,
 			projectId: null,
 			projectName: null,
 		}));
@@ -1779,6 +1718,7 @@ export function FabricAgentLauncherProvider({
 	// We do NOT reset launcherKey so the conversation persists.
 	useEffect(() => {
 		setLaunchContext(null);
+		setAutoSendInput(undefined);
 		setDraftInput(undefined);
 	}, [pathname]);
 
@@ -1795,7 +1735,7 @@ export function FabricAgentLauncherProvider({
 						"fixed bottom-4 left-1/2 -translate-x-1/2 z-40 size-11 rounded-full p-0 shadow-lg sm:bottom-5",
 						"bg-primary text-primary-foreground hover:bg-primary/90",
 					)}
-					aria-label={`Open Fabric Agent (${shortcutLabel})`}
+					aria-label={`Open Stella (${shortcutLabel})`}
 				>
 					<FabricLogo size={16} variant="inverse" />
 				</Button>
@@ -1808,10 +1748,6 @@ export function FabricAgentLauncherProvider({
 					onClearContext={clearContext}
 					onResetConversation={resetConversation}
 					onRemoveProject={removeLaunchProject}
-					onPrefillInput={(value) => {
-						setDraftInput(value);
-						setLauncherKey((current) => current + 1);
-					}}
 					launcherKey={launcherKey}
 					draftInput={draftInput}
 					autoSendInput={autoSendInput}

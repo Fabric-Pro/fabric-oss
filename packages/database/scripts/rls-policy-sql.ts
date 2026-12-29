@@ -520,3 +520,24 @@ export function buildTimeQueryFavoritePolicy(): string {
 								WHERE q.id = "time_query_favorite"."queryId" AND q."organizationId" = current_tenant_id())`;
 	return `CREATE POLICY tenant_isolation ON time_query_favorite FOR ALL USING (${predicate}) WITH CHECK (${predicate})`;
 }
+
+// Run admission needs to see a pause for every authorized project member.
+// The policy ledger permits owner append only. No tenant update or delete.
+export function blueprintDecisionPolicies() {
+	const table = "project_blueprint_decision";
+	const read = projectMemberOrTenantPredicate(table, "projectId");
+	return {
+		select: `CREATE POLICY tenant_isolation ON "${table}" FOR SELECT USING (${read})`,
+		insert: {
+			name: "blueprint_decision_insert",
+			sql: `CREATE POLICY blueprint_decision_insert ON "${table}" FOR INSERT WITH CHECK (
+ current_tenant_type()='organization' AND "organizationId"=current_tenant_id()
+ AND "actorId"=current_user_id()
+ AND EXISTS (SELECT 1 FROM "project" AS p JOIN "member" AS m
+ ON m."organizationId"=p."organizationId" AND m."userId"=p."userId"
+ WHERE p.id="${table}"."projectId" AND p."organizationId"="${table}"."organizationId"
+ AND p."userId"=current_user_id() AND p."deletedAt" IS NULL)
+ )`,
+		},
+	};
+}

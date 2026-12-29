@@ -320,6 +320,24 @@ describe("CompanyContextPanel — gate and explanatory copy", () => {
 	});
 });
 
+it("retries a failed company list once and shows the recovered sources", async () => {
+	const retry = Promise.withResolvers<CompanyContextListResult>();
+	state.list
+		.mockRejectedValueOnce(new Error("private backend detail"))
+		.mockReturnValueOnce(retry.promise);
+	renderPanel();
+	expect(await screen.findByText("list.loadFailed")).toBeVisible();
+	expect(screen.queryByText("private backend detail")).toBeNull();
+	const button = screen.getByRole("button", { name: "list.retry" });
+	await userEvent.setup().click(button);
+	await waitFor(() => expect(state.list).toHaveBeenCalledTimes(2));
+	expect(button.isConnected && !button.hasAttribute("disabled")).toBe(false);
+	retry.resolve(listResult([CASE_STUDY]));
+	await row(CASE_STUDY.id);
+	expect(screen.queryByText("list.loadFailed")).toBeNull();
+	expect(state.list).toHaveBeenCalledTimes(2);
+});
+
 describe("CompanyContextPanel — admins and owners", () => {
 	it.each(["admin", "owner"])(
 		"an %s sees add, edit and delete controls and no read-only note",
@@ -1003,7 +1021,8 @@ describe("CompanyContextPanel — polling after a delete and during a crawl", ()
 				}),
 			]),
 		);
-		await tick(COMPANY_CONTEXT_POLL_INTERVAL_MS);
+		// After twenty seconds, the source list checks every five seconds.
+		await tick(5_000);
 		await waitFor(() =>
 			expect(state.listUrlPages).toHaveBeenCalledTimes(4),
 		);
@@ -1054,6 +1073,27 @@ describe("company context state helpers", () => {
 			embeddedAt: null,
 		});
 
+		expect(
+			companyContextPollInterval(
+				listResult([{ ...pending, updatedAt: new Date(Number.NaN) }]),
+				now,
+			),
+		).toBe(false);
+		let elapsed = 0;
+		let reads = 0;
+		while (elapsed < MAX_COMPANY_CONTEXT_POLL_MS) {
+			const delay = companyContextPollInterval(
+				listResult([pending]),
+				now + elapsed,
+			);
+			if (!delay) {
+				throw new Error("stopped before final check");
+			}
+			elapsed += delay;
+			reads++;
+		}
+		expect(elapsed).toBe(MAX_COMPANY_CONTEXT_POLL_MS);
+		expect(reads).toBe(42);
 		expect(companyContextPollInterval(listResult([pending]), now)).toBe(
 			COMPANY_CONTEXT_POLL_INTERVAL_MS,
 		);
@@ -1062,7 +1102,7 @@ describe("company context state helpers", () => {
 				listResult([pending]),
 				now + MAX_COMPANY_CONTEXT_POLL_MS - 1,
 			),
-		).toBe(COMPANY_CONTEXT_POLL_INTERVAL_MS);
+		).toBe(1);
 		expect(
 			companyContextPollInterval(
 				listResult([pending]),
@@ -1104,7 +1144,7 @@ describe("company context state helpers", () => {
 				listResult([crawling]),
 				now + MAX_COMPANY_CONTEXT_POLL_MS - 1,
 			),
-		).toBe(COMPANY_CONTEXT_POLL_INTERVAL_MS);
+		).toBe(1);
 		// Past the cap, before its first page: it started recently.
 		expect(
 			companyContextPollInterval(

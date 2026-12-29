@@ -1,42 +1,50 @@
 "use client";
 
-import { MIN_DESCRIPTION_LENGTH } from "@repo/api/modules/projects/lib/readiness/thresholds";
 import { useOrganizationContext } from "@saas/organizations/hooks/use-organization-context";
 import { orpc } from "@shared/lib/orpc-query-utils";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@ui/components/button";
 import { Input } from "@ui/components/input";
 import { Label } from "@ui/components/label";
-import {
-	Select,
-	SelectContent,
-	SelectItem,
-	SelectTrigger,
-	SelectValue,
-} from "@ui/components/select";
 import { Textarea } from "@ui/components/textarea";
-import { Loader2Icon } from "lucide-react";
+import { FileUpIcon, Loader2Icon, MicIcon, PlugIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+	lazy,
+	Suspense,
+	useCallback,
+	useEffect,
+	useRef,
+	useState,
+} from "react";
 import { toast } from "sonner";
 import { useDebounceValue } from "usehooks-ts";
 
-type ProjectPhase = "DISCOVERY_PLANNING" | "DEVELOPMENT_EXECUTION";
+const ContextUploaderDialog = lazy(() =>
+	import("./ContextUploaderDialog").then(({ ContextUploaderDialog }) => ({
+		default: ContextUploaderDialog,
+	})),
+);
+const UploadTranscriptDialog = lazy(() =>
+	import("./meeting-sources/AddMeetingMenu").then(
+		({ UploadTranscriptDialog }) => ({ default: UploadTranscriptDialog }),
+	),
+);
+const ContextPendingItemsList = lazy(() =>
+	import("./wizard/ContextPendingItemsList").then(
+		({ ContextPendingItemsList }) => ({ default: ContextPendingItemsList }),
+	),
+);
 
-interface SimplifiedFormData {
-	name: string;
-	description: string;
-	projectPhase: ProjectPhase | "";
-	/** `YYYY-MM-DD`, as the native date input produces it. */
-	expectedDevelopmentStartDate: string;
-}
+const sources = [
+	["file", "Upload files", FileUpIcon],
+	["transcript", "Meeting transcript", MicIcon],
+	["connectors", "Connectors", PlugIcon],
+] as const;
+type Source = (typeof sources)[number][0];
 
-const EMPTY_FORM: SimplifiedFormData = {
-	name: "",
-	description: "",
-	projectPhase: "",
-	expectedDevelopmentStartDate: "",
-};
+const EMPTY_FORM = { name: "", description: "" };
+type SimplifiedFormData = typeof EMPTY_FORM;
 
 function createDraftKey(): string {
 	return crypto.randomUUID
@@ -46,11 +54,6 @@ function createDraftKey(): string {
 				const v = c === "x" ? r : (r & 0x3) | 0x8;
 				return v.toString(16);
 			});
-}
-
-/** Local calendar day, not UTC — the same basis the date input's `min` uses. */
-function todayIsoDate(): string {
-	return new Date().toLocaleDateString("en-CA");
 }
 
 type SimplifiedProjectFormMode = "create" | "edit";
@@ -71,28 +74,7 @@ export interface SimplifiedProjectFormProps {
 	hideHeading?: boolean;
 }
 
-/**
- * The single-step form for a project's basics (Fizzy #2247).
- *
- * Asks only for what the readiness checklist cannot infer or collect later —
- * title, brief, phase, and a development start date while the project is still
- * in Discovery. Everything the five-step wizard used to gather beyond these has
- * a home in the project's own tabs and settings.
- *
- * It serves two screens, because they ask the same four questions and differ
- * only in what they do with the answers. `create` activates a project, whether
- * fresh or resumed from a DRAFT, and lands on the project Overview where the
- * checklist takes over. `edit` changes a project that is already live and never
- * writes its status. Keeping them as one component is what stops the two
- * screens drifting into asking for different things.
- *
- * Both are served only when SIMPLIFIED_PROJECT_CREATION resolves true. The
- * wizard is left intact behind that switch, so turning it off restores the
- * previous flow exactly — and the edit screen simply ceases to exist, because
- * the wizard is the edit surface again.
- *
- * It deliberately starts nothing: no codebase analysis, no document generation.
- */
+/** Optional sources attach to the same draft that Create activates. */
 export function SimplifiedProjectForm({
 	organizationId: propsOrganizationId,
 	projectId,
@@ -115,13 +97,13 @@ export function SimplifiedProjectForm({
 	 * project that is no longer a DRAFT.
 	 */
 	const hasActivatedRef = useRef(false);
-	const hasHydratedRef = useRef(false);
+	const [hasHydrated, setHasHydrated] = useState(false);
 
 	/**
 	 * The DRAFT being resumed, if any. Submitting one goes through
 	 * `projects.update`, never `projects.create({ draftKey })`: create's
 	 * activation branch writes `techStack: input.techStack || []` — and the
-	 * same for features, projectTypes and tags — so a four-field payload would
+	 * same for features, projectTypes and tags — so a title and description would
 	 * blank whatever a draft abandoned in the five-step wizard had saved.
 	 * `projects.update` passes those fields bare, so absent means untouched.
 	 */
@@ -136,34 +118,35 @@ export function SimplifiedProjectForm({
 		}
 	}, [projectId, isEditMode]);
 
-	const { data: existingProjectData, isLoading: isLoadingProject } = useQuery(
-		{
-			queryKey: ["project", projectId, effectiveOrganizationId],
-			queryFn: () =>
-				orpc.projects.get.call({
-					id: projectId as string,
-					organizationId: effectiveOrganizationId ?? null,
-				}),
-			enabled: !!projectId,
-		},
-	);
+	// This form seeds its fields once. A cached project may predate a
+	// successful save, so wait for a fresh read before accepting edits.
+	const {
+		data: existingProjectData,
+		isFetchedAfterMount,
+		isError,
+		refetch,
+		isFetching,
+	} = useQuery({
+		...orpc.projects.get.queryOptions({
+			input: {
+				id: projectId ?? "",
+				organizationId: effectiveOrganizationId ?? null,
+			},
+		}),
+		enabled: !!projectId,
+		refetchOnMount: "always",
+	});
 
 	useEffect(() => {
 		const project = existingProjectData?.project;
-		if (!project || hasHydratedRef.current) {
+		if (!isFetchedAfterMount || isError || !project || hasHydrated) {
 			return;
 		}
-		hasHydratedRef.current = true;
+		setHasHydrated(true);
 
 		setFormData({
 			name: project.name ?? "",
 			description: project.description ?? "",
-			projectPhase: (project.projectPhase as ProjectPhase | null) ?? "",
-			expectedDevelopmentStartDate: project.expectedDevelopmentStartDate
-				? new Date(project.expectedDevelopmentStartDate)
-						.toISOString()
-						.slice(0, 10)
-				: "",
 		});
 
 		if (isEditMode) {
@@ -183,9 +166,13 @@ export function SimplifiedProjectForm({
 				setDraftKey(project.draftKey);
 			}
 		}
-	}, [existingProjectData, isEditMode]);
-
-	const todayIso = todayIsoDate();
+	}, [
+		existingProjectData,
+		isEditMode,
+		isFetchedAfterMount,
+		isError,
+		hasHydrated,
+	]);
 
 	// Mirrors the uniqueness rules creation itself applies, so the message
 	// cannot disagree with the failure.
@@ -208,32 +195,38 @@ export function SimplifiedProjectForm({
 		!resumedDraftId &&
 		!isEditMode &&
 		trimmedDebouncedName.length >= 1 &&
+		trimmedDebouncedName === formData.name.trim() &&
 		nameCheckData?.available === false;
 
-	const briefLength = formData.description.trim().length;
-	const briefTooShort = briefLength <= MIN_DESCRIPTION_LENGTH;
+	const canSubmit = !!formData.name.trim() && !isDuplicateName;
+	const [source, setSource] = useState<Source | null>(null);
+	const [savedId, setSavedId] = useState<string | null>(null);
+	const [showSources, setShowSources] = useState(false);
+	const sourceProjectId = resumedDraftId ?? savedId;
+	const sourceTrigger = useRef<HTMLButtonElement | null>(null);
+	const onSourceOpenChange = (open: boolean) => {
+		if (!open) {
+			setSource(null);
+			requestAnimationFrame(() => sourceTrigger.current?.focus());
+		}
+	};
 
-	/**
-	 * Ported verbatim from the wizard's `basicsAnswered`. Note the predicate is
-	 * `>` and not `>=`: the effective floor is MIN_DESCRIPTION_LENGTH + 1
-	 * characters, and loosening it here would re-open the gap #2165 closed.
-	 */
-	const canSubmit =
-		formData.name.trim().length > 0 &&
-		!isDuplicateName &&
-		!briefTooShort &&
-		!!formData.projectPhase &&
-		(formData.projectPhase !== "DISCOVERY_PLANNING" ||
-			(!!formData.expectedDevelopmentStartDate &&
-				formData.expectedDevelopmentStartDate >= todayIso));
-
+	const lastDraft = useRef<SimplifiedFormData | null>(null);
+	const edited = useRef(false);
 	const updateFormData = (patch: Partial<SimplifiedFormData>) => {
+		edited.current = true;
 		setFormData((prev) => ({ ...prev, ...patch }));
 	};
 
 	const saveDraftMutation = useMutation(
 		orpc.projects.saveDraft.mutationOptions({
-			onSuccess: () => {
+			onError: () => {
+				if (!sourceProjectId) {
+					setSource(null);
+				}
+			},
+			onSuccess: ({ project }) => {
+				setSavedId(project.id);
 				queryClient.invalidateQueries({
 					queryKey: orpc.projects.listDrafts.queryOptions({
 						input: {
@@ -256,27 +249,19 @@ export function SimplifiedProjectForm({
 			// saves are a case the server already handles.
 			if (
 				isEditMode ||
+				!edited.current ||
 				hasActivatedRef.current ||
 				!draftKey ||
 				!data.name.trim()
 			) {
 				return;
 			}
+			lastDraft.current = data;
 			saveDraftMutation.mutate({
 				draftKey,
 				name: data.name.trim(),
 				organizationId: effectiveOrganizationId ?? null,
 				description: data.description,
-				// The two fields the simplified form makes required. Sent as
-				// typed columns so a resumed draft can submit without the user
-				// re-answering them; `null` clears a start date a Development
-				// project no longer has a use for.
-				projectPhase: data.projectPhase || null,
-				expectedDevelopmentStartDate:
-					data.projectPhase === "DISCOVERY_PLANNING" &&
-					data.expectedDevelopmentStartDate
-						? new Date(data.expectedDevelopmentStartDate)
-						: null,
 				currentStep: 1,
 			});
 		},
@@ -288,17 +273,34 @@ export function SimplifiedProjectForm({
 		],
 	);
 
-	// A ref keeps the effect's dependency list stable, so the debounce is not
-	// restarted by every re-render of the callback.
-	const saveDraftRef = useRef(saveDraftToServer);
-	saveDraftRef.current = saveDraftToServer;
-	const [debouncedFormData] = useDebounceValue(formData, 500);
-	useEffect(() => {
-		saveDraftRef.current(debouncedFormData);
-	}, [debouncedFormData]);
-
 	const goToProject = (id: string) => {
 		hasActivatedRef.current = true;
+		// All filters (including the status counts) can be stale on return.
+		void queryClient.invalidateQueries({
+			queryKey: orpc.projects.list.key({
+				input: { organizationId: effectiveOrganizationId ?? null },
+			}),
+		});
+		if (effectiveOrganizationId) {
+			void queryClient.invalidateQueries({
+				queryKey: orpc.reports.organizationProjects.key({
+					input: { organizationId: effectiveOrganizationId },
+				}),
+			});
+		}
+		// Mark the shared overview and edit query stale without refetching
+		// the form we are about to leave.
+		if (projectId) {
+			void queryClient.invalidateQueries({
+				queryKey: orpc.projects.get.key({
+					input: {
+						id,
+						organizationId: effectiveOrganizationId ?? null,
+					},
+				}),
+				refetchType: "none",
+			});
+		}
 		if (isEditMode) {
 			toast.success("Project updated");
 			router.push(`${projectsBasePath}/${id}`);
@@ -309,42 +311,71 @@ export function SimplifiedProjectForm({
 				input: { organizationId: effectiveOrganizationId ?? null },
 			}).queryKey,
 		});
+		// After returning from a connector the draft already owns its sources.
+		// Reuse the list the user saw rather than fetching again on activation.
+		const openContext =
+			showSources ||
+			(resumedDraftId &&
+				queryClient.getQueryData(
+					orpc.projects.contexts.list.queryOptions({
+						input: {
+							projectId: resumedDraftId,
+							organizationId: effectiveOrganizationId ?? null,
+						},
+					}).queryKey,
+				)?.contexts.length);
 		toast.success("Project created successfully");
-		// Overview is the first tab and the readiness checklist mounts above the
-		// tab bar, so the checklist is on screen the moment the project opens.
-		router.push(`${projectsBasePath}/${id}`);
+		router.push(
+			`${projectsBasePath}/${id}${openContext ? "?tab=context" : ""}`,
+		);
 	};
 
+	const onSubmitError = (error: unknown) => {
+		hasActivatedRef.current = false;
+		toast.error(
+			error instanceof Error
+				? error.message
+				: isEditMode
+					? "Could not update the project"
+					: "Could not create the project",
+		);
+	};
 	const createMutation = useMutation(
 		orpc.projects.create.mutationOptions({
 			onSuccess: (data) => goToProject(data.project.id),
-			onError: (error: unknown) => {
-				toast.error(
-					error instanceof Error
-						? error.message
-						: "Could not create the project",
-				);
-			},
+			onError: onSubmitError,
 		}),
 	);
-
 	const updateMutation = useMutation(
 		orpc.projects.update.mutationOptions({
 			onSuccess: (data) => goToProject(data.project.id),
-			onError: (error: unknown) => {
-				toast.error(
-					error instanceof Error
-						? error.message
-						: "Could not create the project",
-				);
-			},
+			onError: onSubmitError,
 		}),
 	);
 
-	const isSubmitting = createMutation.isPending || updateMutation.isPending;
+	const isSubmitting =
+		createMutation.isPending ||
+		updateMutation.isPending ||
+		createMutation.isSuccess ||
+		updateMutation.isSuccess;
 
+	// A debounce that fires during activation must be replayed on failure.
+	// Only save the latest edit, never a previous value from draft hydration.
+	const [debouncedFormData] = useDebounceValue(formData, 500);
+	useEffect(() => {
+		if (
+			!isSubmitting &&
+			debouncedFormData === formData &&
+			lastDraft.current !== formData
+		) {
+			saveDraftToServer(formData);
+		}
+	}, [isSubmitting, debouncedFormData, formData, saveDraftToServer]);
 	const handleSubmit = (event: React.FormEvent) => {
 		event.preventDefault();
+		if (source || isSubmitting || hasActivatedRef.current) {
+			return;
+		}
 
 		if (!formData.name.trim()) {
 			toast.error("Please enter a project name");
@@ -354,53 +385,17 @@ export function SimplifiedProjectForm({
 			toast.error("A project with this name already exists");
 			return;
 		}
-		if (briefTooShort) {
-			toast.error(
-				`Give the project a brief of more than ${MIN_DESCRIPTION_LENGTH} characters — it is the first thing Fabric reads`,
-			);
-			return;
-		}
-		if (!formData.projectPhase) {
-			toast.error("Choose which phase this project is in");
-			return;
-		}
-		if (formData.projectPhase === "DISCOVERY_PLANNING") {
-			if (!formData.expectedDevelopmentStartDate) {
-				toast.error("Choose when development is expected to start");
-				return;
-			}
-			// The picker's `min` stops the calendar offering a past day; typing
-			// one still gets through.
-			if (formData.expectedDevelopmentStartDate < todayIso) {
-				toast.error(
-					"Expected development start can't be in the past — pick today or later",
-				);
-				return;
-			}
-		}
-
 		// Stop the debounced autosave before either write, so a trailing
 		// `saveDraft` cannot land on the project once it is no longer a DRAFT.
 		hasActivatedRef.current = true;
 
-		const startDate =
-			formData.projectPhase === "DISCOVERY_PLANNING" &&
-			formData.expectedDevelopmentStartDate
-				? new Date(formData.expectedDevelopmentStartDate)
-				: undefined;
-
-		// Editing a live project: same four fields, but its status is never
-		// written — that is the whole difference between this and activating a
-		// draft, and sending `status` here would let an edit re-activate a
-		// project someone had archived.
+		// Keep legacy planning fields intact. Only resuming a draft changes status.
 		if (isEditMode && projectId) {
 			updateMutation.mutate({
 				id: projectId,
 				organizationId: effectiveOrganizationId ?? null,
 				name: formData.name.trim(),
 				description: formData.description,
-				projectPhase: formData.projectPhase as ProjectPhase,
-				expectedDevelopmentStartDate: startDate ?? null,
 			});
 			return;
 		}
@@ -411,8 +406,6 @@ export function SimplifiedProjectForm({
 				organizationId: effectiveOrganizationId ?? null,
 				name: formData.name.trim(),
 				description: formData.description,
-				projectPhase: formData.projectPhase as ProjectPhase,
-				expectedDevelopmentStartDate: startDate ?? null,
 				status: "ACTIVE",
 			});
 			return;
@@ -421,8 +414,6 @@ export function SimplifiedProjectForm({
 		createMutation.mutate({
 			name: formData.name.trim(),
 			description: formData.description,
-			projectPhase: formData.projectPhase as ProjectPhase,
-			expectedDevelopmentStartDate: startDate,
 			organizationId: effectiveOrganizationId ?? null,
 			// Activates the draft this form has been autosaving instead of
 			// leaving it behind as a second row.
@@ -430,7 +421,31 @@ export function SimplifiedProjectForm({
 		});
 	};
 
-	if (projectId && isLoadingProject) {
+	if (
+		projectId &&
+		!hasHydrated &&
+		(isError || (isFetchedAfterMount && !existingProjectData?.project))
+	) {
+		return (
+			<div
+				role="alert"
+				className="flex flex-wrap items-center justify-center gap-3 py-16 text-sm"
+			>
+				Couldn’t load this project.
+				<Button
+					type="button"
+					size="sm"
+					variant="outline"
+					disabled={isFetching}
+					onClick={() => void refetch()}
+				>
+					Try again
+				</Button>
+			</div>
+		);
+	}
+
+	if (projectId && !hasHydrated) {
 		return (
 			<div
 				className="flex items-center justify-center py-16"
@@ -454,26 +469,29 @@ export function SimplifiedProjectForm({
 					</h1>
 					<p className="mt-2 text-muted-foreground text-sm">
 						{isEditMode
-							? "The basics Fabric works from. Everything else lives in the project's own tabs and settings."
-							: "Start a project with the basics. Fabric will guide setup after creation."}
+							? "Update your project name or description."
+							: "Start with a name and add context when you’re ready."}
 					</p>
 				</div>
 			)}
 
 			<form
 				onSubmit={handleSubmit}
-				className="space-y-6"
+				className="space-y-4 rounded-lg border border-border bg-card p-4 sm:p-6"
 				data-testid="simplified-project-creation-form"
 			>
 				<div className="space-y-2">
 					<Label htmlFor="project-name">Project title</Label>
 					<Input
 						id="project-name"
+						maxLength={255}
+						disabled={isSubmitting}
 						value={formData.name}
 						onChange={(e) =>
 							updateFormData({ name: e.target.value })
 						}
 						placeholder="e.g. Customer portal"
+						aria-required="true"
 						aria-invalid={isDuplicateName || undefined}
 						aria-describedby={
 							isDuplicateName ? "project-name-error" : undefined
@@ -492,116 +510,114 @@ export function SimplifiedProjectForm({
 
 				<div className="space-y-2">
 					<Label htmlFor="project-description">
-						What is this project?
+						Description (optional)
 					</Label>
 					<Textarea
 						id="project-description"
+						disabled={isSubmitting}
 						value={formData.description}
 						onChange={(e) =>
 							updateFormData({ description: e.target.value })
 						}
-						rows={4}
-						placeholder="A couple of sentences on what you are building and who it is for."
-						aria-describedby="project-description-help"
+						rows={3}
+						maxLength={5000}
+						placeholder="What are you working on, and who is it for?"
 						data-testid="simplified-project-description"
 					/>
-					<p
-						id="project-description-help"
-						className="text-muted-foreground text-xs"
-					>
-						{briefTooShort
-							? `A little more — ${
-									MIN_DESCRIPTION_LENGTH + 1 - briefLength
-								} character${
-									MIN_DESCRIPTION_LENGTH + 1 - briefLength ===
-									1
-										? ""
-										: "s"
-								} to go. It is the first thing Fabric reads.`
-							: "It is the first thing Fabric reads."}
-					</p>
 				</div>
-
-				<div className="grid gap-4 sm:grid-cols-2">
-					<div className="space-y-2">
-						<Label htmlFor="project-phase">
-							Where is this project now?
-						</Label>
-						<Select
-							value={formData.projectPhase}
-							onValueChange={(value) => {
-								// Radix re-emits the empty value while it syncs
-								// a controlled value that changed from outside
-								// the trigger — which is what hydrating a
-								// resumed draft does. No SelectItem carries an
-								// empty value, so a real choice never looks like
-								// this, and without the guard the phase restored
-								// from a draft is wiped one render later.
-								if (!value) {
-									return;
-								}
-								updateFormData({
-									projectPhase: value as ProjectPhase,
-									// A development project has no expected
-									// start date to give.
-									...(value === "DEVELOPMENT_EXECUTION"
-										? { expectedDevelopmentStartDate: "" }
-										: {}),
-								});
-							}}
-						>
-							<SelectTrigger
-								id="project-phase"
-								data-testid="simplified-project-phase"
-							>
-								<SelectValue placeholder="Choose a phase" />
-							</SelectTrigger>
-							<SelectContent>
-								<SelectItem value="DISCOVERY_PLANNING">
-									Discovery / Planning
-								</SelectItem>
-								<SelectItem value="DEVELOPMENT_EXECUTION">
-									Development / Execution
-								</SelectItem>
-							</SelectContent>
-						</Select>
-						<p className="text-muted-foreground text-xs">
-							Fabric asks for different things in each phase. You
-							can change this later.
-						</p>
-					</div>
-
-					{formData.projectPhase === "DISCOVERY_PLANNING" && (
-						<div className="space-y-2">
-							<Label htmlFor="expected-dev-start">
-								When is development expected to start?
-							</Label>
-							<Input
-								id="expected-dev-start"
-								type="date"
-								min={todayIso}
-								aria-describedby="expected-dev-start-help"
-								value={formData.expectedDevelopmentStartDate}
-								onChange={(e) =>
-									updateFormData({
-										expectedDevelopmentStartDate:
-											e.target.value,
-									})
-								}
-								data-testid="simplified-expected-dev-start"
-							/>
-							<p
-								id="expected-dev-start-help"
-								className="text-muted-foreground text-xs"
-							>
-								Until then, Fabric will not ask you to connect a
-								codebase.
-							</p>
+				{!isEditMode && (
+					<fieldset className="min-w-0 space-y-2">
+						<legend className="font-medium text-sm">
+							Project context (optional)
+						</legend>
+						<div className="flex flex-wrap gap-2">
+							{sources.map(([kind, label, Icon]) => (
+								<Button
+									key={kind}
+									type="button"
+									variant="outline"
+									size="sm"
+									disabled={
+										!canSubmit ||
+										isSubmitting ||
+										source !== null ||
+										!(sourceProjectId || draftKey)
+									}
+									aria-describedby="project-context-help"
+									onClick={(event) => {
+										sourceTrigger.current =
+											event.currentTarget;
+										setSource(kind);
+										setShowSources(true);
+										if (
+											!sourceProjectId &&
+											(!saveDraftMutation.isPending ||
+												lastDraft.current !== formData)
+										) {
+											saveDraftToServer(formData);
+										}
+									}}
+								>
+									<Icon
+										aria-hidden="true"
+										className="size-4"
+									/>
+									{label}
+								</Button>
+							))}
 						</div>
-					)}
-				</div>
-
-				<div className="flex items-center justify-end gap-3 border-t pt-6">
+						<p
+							className="text-xs text-muted-foreground"
+							id="project-context-help"
+						>
+							{formData.name.trim()
+								? "Sources are saved with your draft. You can add more later."
+								: "Enter a project title to add sources."}
+						</p>
+						{source && !sourceProjectId && (
+							<output className="text-xs text-muted-foreground">
+								Preparing your draft…
+							</output>
+						)}
+						{sourceProjectId && (showSources || resumedDraftId) && (
+							<Suspense fallback={null}>
+								<ContextPendingItemsList
+									projectId={sourceProjectId}
+									organizationId={
+										effectiveOrganizationId ?? null
+									}
+								/>
+							</Suspense>
+						)}
+					</fieldset>
+				)}
+				<div className="flex flex-wrap items-center justify-end gap-3 border-t pt-4">
+					{!isEditMode &&
+						draftKey &&
+						!isSubmitting &&
+						formData === debouncedFormData &&
+						!!formData.name.trim() && (
+							<output className="mr-auto text-xs text-muted-foreground">
+								{saveDraftMutation.isPending ? (
+									"Saving draft…"
+								) : saveDraftMutation.isError ? (
+									<span className="text-destructive">
+										Draft not saved.{" "}
+										<button
+											className="underline"
+											type="button"
+											onClick={() =>
+												saveDraftToServer(formData)
+											}
+										>
+											Retry
+										</button>
+									</span>
+								) : saveDraftMutation.isSuccess ? (
+									"Draft saved"
+								) : null}
+							</output>
+						)}
 					<Button
 						type="button"
 						variant="ghost"
@@ -618,16 +634,42 @@ export function SimplifiedProjectForm({
 					</Button>
 					<Button
 						type="submit"
-						disabled={!canSubmit || isSubmitting}
+						disabled={!canSubmit || isSubmitting || source !== null}
 						data-testid="simplified-create-project"
 					>
 						{isSubmitting && (
 							<Loader2Icon className="mr-2 size-4 animate-spin" />
 						)}
-						{isEditMode ? "Save changes" : "Create Project"}
+						{isEditMode ? "Save changes" : "Create project"}
 					</Button>
 				</div>
 			</form>
+			{source && sourceProjectId && (
+				<Suspense
+					fallback={
+						<output className="text-sm text-muted-foreground">
+							Opening sources…
+						</output>
+					}
+				>
+					{source === "transcript" ? (
+						<UploadTranscriptDialog
+							projectId={sourceProjectId}
+							organizationId={effectiveOrganizationId ?? null}
+							open
+							onOpenChange={onSourceOpenChange}
+						/>
+					) : (
+						<ContextUploaderDialog
+							projectId={sourceProjectId}
+							open
+							initialSource={source}
+							surface="wizard"
+							onOpenChange={onSourceOpenChange}
+						/>
+					)}
+				</Suspense>
+			)}
 		</div>
 	);
 }

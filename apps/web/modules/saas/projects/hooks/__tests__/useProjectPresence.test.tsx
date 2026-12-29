@@ -16,8 +16,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // Every call is recorded as [projectId, action, activeTab, editingDocId] so
 // the project-switch test can tell which project a request belonged to —
 // the real `sendPresence` is keyed on the project it was created for.
-const { presenceCalls, senders } = vi.hoisted(() => ({
+const { presenceCalls, senders, enabledFlag } = vi.hoisted(() => ({
 	presenceCalls: [] as unknown[][],
+	enabledFlag: vi.fn(),
 	senders: new Map<string, (...args: unknown[]) => void>(),
 }));
 
@@ -25,7 +26,14 @@ const { presenceCalls, senders } = vi.hoisted(() => ({
 // keyed on `projectId`; a fresh function per render would itself re-run the
 // join effect and hide the regression these tests exist to catch.
 vi.mock("../useProjectRealtime", () => ({
-	useProjectRealtime: ({ projectId }: { projectId: string }) => {
+	useProjectRealtime: ({
+		projectId,
+		enabled,
+	}: {
+		projectId: string;
+		enabled: boolean;
+	}) => {
+		enabledFlag(enabled);
 		let sendPresence = senders.get(projectId);
 		if (!sendPresence) {
 			sendPresence = (...args: unknown[]) => {
@@ -42,6 +50,7 @@ vi.mock("../useProjectRealtime", () => ({
 	},
 }));
 
+import { ProjectRealtimeAvailability } from "../../components/ProjectRealtimeAvailability";
 import { useProjectPresence } from "../useProjectPresence";
 
 const DEBOUNCE_MS = 300;
@@ -63,6 +72,24 @@ describe("useProjectPresence request volume", () => {
 		vi.useRealTimers();
 	});
 
+	it("skips presence traffic when the project has no realtime service", () => {
+		const view = renderHook(
+			() =>
+				useProjectPresence({ projectId: "p1", activeTab: "overview" }),
+			{
+				wrapper: ({ children }) => (
+					<ProjectRealtimeAvailability available={false}>
+						{children}
+					</ProjectRealtimeAvailability>
+				),
+			},
+		);
+		act(() => vi.advanceTimersByTime(HEARTBEAT_INTERVAL_MS * 2));
+		view.unmount();
+		expect(enabledFlag).toHaveBeenCalledWith(false);
+		expect(enabledFlag).not.toHaveBeenCalledWith(true);
+		expect(presenceCalls).toEqual([]);
+	});
 	it("joins once and never leaves/rejoins when the active tab changes", () => {
 		const { rerender } = renderHook(
 			({ activeTab }) =>

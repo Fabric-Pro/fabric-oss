@@ -6,7 +6,7 @@
  * handle agent/tool selection.
  */
 
-import { isInlineDiagramRequest } from "../../../../workflows/orchestrator/diagram-rendering";
+import { requestedArtifact } from "../../../shared/stella-turn";
 import type { UserIntent } from "./types";
 
 // YouTube URL patterns
@@ -169,52 +169,6 @@ const DOC_GENERATION_INDICATORS = [
 	"create report",
 ];
 
-const SLIDESHOW_PATTERNS = [
-	"slideshow",
-	"slide deck",
-	"slide-deck",
-	"slide presentation",
-	"presentation deck",
-	"5-slide",
-	"5 slide",
-	"slides about",
-	"create slides",
-	"create a deck",
-	"make slides",
-	"make a presentation",
-	"create a presentation",
-];
-
-const FRAME_PATTERNS = [
-	"create a frame",
-	"make a frame",
-	"build a frame",
-	"generate a frame",
-	"interactive frame",
-	"fabric frame",
-	"dashboard frame",
-	"wireframe",
-	// Visualization / chart / dashboard
-	"create a visualization",
-	"make a visualization",
-	"generate a visualization",
-	"build a visualization",
-	"data visualization",
-	"interactive visualization",
-	"create a chart",
-	"make a chart",
-	"generate a chart",
-	"build a chart",
-	"interactive chart",
-	"create a graph",
-	"make a graph",
-	"interactive graph",
-	"create a dashboard",
-	"make a dashboard",
-	"build a dashboard",
-	"interactive dashboard",
-];
-
 /**
  * Detects explicit user intent from the message.
  *
@@ -287,16 +241,9 @@ export function detectUserIntent(message: string): UserIntent {
 		mentionedCapabilities.push("document_generation");
 	}
 
-	if (SLIDESHOW_PATTERNS.some((p) => messageLower.includes(p))) {
-		result.requestedFrameOutput = "slideshow";
-		result.requestedFabricAi = true;
-		mentionedCapabilities.push("create_frames");
-		mentionedCapabilities.push("fabric_ai");
-	} else if (
-		FRAME_PATTERNS.some((p) => messageLower.includes(p)) &&
-		!isInlineDiagramRequest(message)
-	) {
-		result.requestedFrameOutput = "frame";
+	const artifact = requestedArtifact(message);
+	if (artifact) {
+		result.requestedFrameOutput = artifact;
 		result.requestedFabricAi = true;
 		mentionedCapabilities.push("create_frames");
 		mentionedCapabilities.push("fabric_ai");

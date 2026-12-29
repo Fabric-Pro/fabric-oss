@@ -59,3 +59,7 @@ export function useSessionFlag(
 
 	return [shown, markShown];
 }
+
+// Suppress automatic page tours and the navigation callout in this tab.
+// Manual help remains available through the compass.
+export const exploring = createSessionFlag("fabric:explore-without-tour");

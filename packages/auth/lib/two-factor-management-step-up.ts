@@ -56,7 +56,7 @@ import { logger } from "@repo/logs";
 import { APIError, isAPIError } from "better-auth/api";
 import { expireCookie } from "better-auth/cookies";
 import {
-	isStepUpSuccessResponse,
+	isStepUpSuccess,
 	readStepUpFactorPreState,
 	resolveSessionOrThrow,
 	STEP_UP_GATED_PATHS,
@@ -516,7 +516,9 @@ async function mintGrant(
 	ctx: StepUpGrantCtx,
 	deps: StepUpGrantDeps,
 ): Promise<void> {
-	if (!isStepUpSuccessResponse(ctx.context.returned)) {
+	if (!isStepUpSuccess(ctx.context)) {
+		// Refused, or a sign-in for whichever account the request's challenge
+		// cookie names, which may not be the one this session belongs to.
 		return;
 	}
 

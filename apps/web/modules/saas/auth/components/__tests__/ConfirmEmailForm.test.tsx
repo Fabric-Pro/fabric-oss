@@ -24,6 +24,7 @@
 import { withEmailVerificationCallback } from "@repo/auth/lib/email-verification-callback";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ConfirmEmailForm } from "../ConfirmEmailForm";
 
@@ -144,6 +145,169 @@ describe("ConfirmEmailForm — verification link destination", () => {
 		const target = new URL(mockPush.mock.calls[0][0], APP_URL);
 		expect(target.pathname).toBe("/auth/email-verified");
 		expect(target.searchParams.get("redirectTo")).toBe(INVITATION_PATH);
+	});
+
+	const COMPLETED = [["success", "auth.verification.confirmed"]];
+	const CHANGED = [["success", "auth.verification.changed"]];
+	const PENDING = [["info", "auth.verification.changeApproved"]];
+
+	/** Every toast shown, as [type, text]. */
+	function shownToasts() {
+		return (["success", "info", "error"] as const).flatMap((type) =>
+			vi.mocked(toast[type]).mock.calls.map(([text]) => [type, text]),
+		);
+	}
+
+	it.each([
+		[
+			"an ordinary verification",
+			{ status: true, user: null },
+			COMPLETED,
+			mockPush,
+		],
+		[
+			"a completed email change",
+			{ status: true, user: { id: "user-1", emailVerified: true } },
+			CHANGED,
+			mockPush,
+		],
+		[
+			"a completed email change on an account that was never verified",
+			{ status: true, user: { id: "user-1", emailVerified: false } },
+			CHANGED,
+			mockPush,
+		],
+		[
+			"an approved change the new address has not confirmed",
+			{ status: true },
+			PENDING,
+			mockPush,
+		],
+		[
+			"an ordinary verification that goes through two-factor",
+			{ twoFactorRedirect: true },
+			COMPLETED,
+			mockReplace,
+		],
+	])(
+		"reports what the server said, whatever the callback carries: %s",
+		async (_name, data, expected, navigate) => {
+			mockVerifyEmail.mockResolvedValue({ data, error: null });
+			currentSearchParams = new URLSearchParams({
+				callbackURL: `/auth/email-verified?redirectTo=${encodeURIComponent(INVITATION_PATH)}&error=invalid_token&keep=yes`,
+			});
+			render(<ConfirmEmailForm token={TOKEN} />);
+
+			await clickConfirm();
+
+			expect(shownToasts()).toEqual(expected);
+			expect(navigate).toHaveBeenCalledTimes(1);
+			const target = new URL(navigate.mock.calls[0][0], APP_URL);
+			const next =
+				target.pathname === "/auth/verify"
+					? new URL(
+							target.searchParams.get("redirectTo") ?? "",
+							APP_URL,
+						)
+					: target;
+			expect(next.pathname).toBe("/auth/email-verified");
+			expect(next.searchParams.get("error")).toBeNull();
+			expect(next.searchParams.get("redirectTo")).toBe(INVITATION_PATH);
+			expect(next.searchParams.get("keep")).toBe("yes");
+		},
+	);
+
+	it.each([
+		["TOKEN_EXPIRED", "auth.errors.verification.tokenExpired"],
+		["INVALID_TOKEN", "auth.errors.verification.invalidToken"],
+		["USER_NOT_FOUND", "auth.errors.verification.userNotFound"],
+		["VERIFICATION_LINK_REVOKED", "auth.errors.verification.revoked"],
+		["VERIFICATION_UNAVAILABLE", "auth.errors.verification.genericError"],
+		["INVALID_USER", "auth.errors.verification.unauthorized"],
+		["constructor", "auth.errors.verification.genericError"],
+		[undefined, "auth.errors.verification.genericError"],
+	])(
+		"stays on the page with the reason when the server refuses: %s",
+		async (code, text) => {
+			mockVerifyEmail.mockResolvedValue({ data: null, error: { code } });
+			renderFromEmailedLink(INVITATION_PATH);
+
+			await clickConfirm();
+
+			expect(shownToasts()).toEqual([["error", text]]);
+			expect(mockPush).not.toHaveBeenCalled();
+			expect(mockReplace).not.toHaveBeenCalled();
+		},
+	);
+
+	it.each([
+		"TWO_FACTOR_CHALLENGE_FAILED",
+		"FAILED_TO_CREATE_SESSION",
+		"BANNED_USER",
+	])(
+		"says the email is verified and goes to the login page when only the sign-in failed: %s",
+		async (code) => {
+			mockVerifyEmail.mockResolvedValue({ data: null, error: { code } });
+			renderFromEmailedLink(INVITATION_PATH);
+
+			await clickConfirm();
+
+			expect(shownToasts()).toEqual([
+				["info", "auth.verification.confirmedSignInFailed"],
+			]);
+			expect(mockPush).not.toHaveBeenCalled();
+			expect(mockReplace).toHaveBeenCalledTimes(1);
+			const target = new URL(mockReplace.mock.calls[0][0], APP_URL);
+			expect(target.pathname).toBe("/auth/login");
+			const next = new URL(
+				target.searchParams.get("redirectTo") ?? "",
+				APP_URL,
+			);
+			expect(next.pathname).toBe("/auth/email-verified");
+			expect(next.searchParams.get("redirectTo")).toBe(INVITATION_PATH);
+		},
+	);
+
+	it("does not take an answer it cannot read for a success", async () => {
+		mockVerifyEmail.mockResolvedValue({ data: null, error: null });
+		renderFromEmailedLink(INVITATION_PATH);
+
+		await clickConfirm();
+
+		expect(shownToasts()).toEqual([
+			["error", "auth.errors.verification.genericError"],
+		]);
+		expect(mockPush).not.toHaveBeenCalled();
+	});
+
+	it("does not turn a callback into an off-site address while removing its error", async () => {
+		mockVerifyEmail.mockResolvedValue({
+			data: { status: true, user: null },
+			error: null,
+		});
+		// A URL parser resolves this path to `//evil.example`.
+		currentSearchParams = new URLSearchParams({
+			callbackURL: "/.//evil.example?error=invalid_token",
+		});
+		render(<ConfirmEmailForm token={TOKEN} />);
+
+		await clickConfirm();
+
+		expect(mockPush).toHaveBeenCalledWith("/auth/login");
+	});
+
+	it("goes to the login page when the link has no usable callback", async () => {
+		mockVerifyEmail.mockResolvedValue({
+			data: { status: true, user: null },
+			error: null,
+		});
+		currentSearchParams = new URLSearchParams();
+		render(<ConfirmEmailForm token={TOKEN} />);
+
+		await clickConfirm();
+
+		expect(shownToasts()).toEqual(COMPLETED);
+		expect(mockPush).toHaveBeenCalledWith("/auth/login");
 	});
 
 	it("falls back to the default landing path when the link carries no destination", async () => {

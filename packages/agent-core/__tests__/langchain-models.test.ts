@@ -31,6 +31,8 @@ import {
 	isGatewayReasoningCapableModel,
 	isReasoningCapableModel,
 	MODEL_FAMILIES,
+	prefersSingleCriterionEdits,
+	prefersStreamingDocumentJson,
 	REASONING_OUTPUT_TOKEN_ALLOWANCE,
 	reasoningOutputAllowance,
 	reasoningOutputAllowanceForConfig,
@@ -1362,6 +1364,36 @@ describe("createProviderModel — base-URL-required provider without a base URL"
 		).toThrow(/requires a base URL/i);
 	});
 
+	it.each([
+		["qwen3.8:27b", true, "none"],
+		["qwen3:0.6b", true, "none"],
+		["qwen3:0.6b", false, undefined],
+		["gemma4:12b", true, "none"],
+		["qwen3.8:27b", false, undefined],
+		["other", true, undefined],
+	] as const)(
+		"limits the quick document option to the resolved deployment %s (%s)",
+		(deploymentName, quickDocumentTurn, expected) => {
+			const model = createProviderModel(
+				{
+					provider: "CUSTOM",
+					apiKey: "test-key",
+					baseUrl: "https://example.com/v1",
+					model: "qwen3.8:27b",
+					deploymentName,
+				},
+				{ quickDocumentTurn },
+			) as ChatOpenAI;
+			expect(model.modelKwargs?.reasoning_effort).toBe(expected);
+			expect(prefersSingleCriterionEdits(model)).toBe(
+				deploymentName === "qwen3:0.6b",
+			);
+			expect(prefersStreamingDocumentJson(model)).toBe(
+				deploymentName === "qwen3.8:27b" ||
+					deploymentName === "gemma4:12b",
+			);
+		},
+	);
 	it("still builds a model against the custom base URL when one is provided", () => {
 		const model = createProviderModel(
 			{

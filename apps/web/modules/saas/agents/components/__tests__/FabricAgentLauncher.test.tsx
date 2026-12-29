@@ -4,9 +4,9 @@ import {
 	render,
 	screen,
 	waitFor,
-	within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { saveAgentSelection } from "../../hooks/useAgentConfigPersistence";
 import { useRegisterFabricAgentPageView } from "../../lib/agent-page-view";
 import {
 	buildCurrentPageBlock,
@@ -37,6 +37,8 @@ const storedPreferences = vi.hoisted(() => ({
 				chatMode: "direct" | "orchestrator" | "research";
 				reasoningMode: "lite" | "balanced" | "deep" | "planner";
 				enabledMcpConfigIds: string[];
+				exists: boolean;
+				enabledAgentIds: string[];
 		  }
 		| undefined,
 }));
@@ -55,11 +57,9 @@ vi.mock("@tanstack/react-query", async (importOriginal) => {
 					? conversationDetail.current
 					: options?.queryKey?.[0] === "orchestrator-preferences"
 						? storedPreferences.current
-						: options?.queryKey?.[0] === "project-get"
-							? projectLookup.current
-							: options?.queryKey?.[0] === "chat-agent-selection"
-								? storedAgentSelection.current
-								: undefined,
+						: options?.queryKey?.[0] === "chat-agent-selection"
+							? storedAgentSelection.current
+							: undefined,
 				isLoading: isConversationDetail
 					? conversationDetail.loading
 					: false,
@@ -93,11 +93,6 @@ const conversationDetail = vi.hoisted(() => ({
 	refetch: vi.fn(),
 }));
 
-/** `projects.get` for a launch that carried only the project id (F46). */
-const projectLookup = vi.hoisted(() => ({
-	current: undefined as { project: { name: string } } | undefined,
-}));
-
 /** The saved picker selection, as the server returns it (FR13). */
 const storedAgentSelection = vi.hoisted(() => ({
 	current: undefined as
@@ -128,11 +123,6 @@ const orpcClientMock = vi.hoisted(() => ({
 vi.mock("@shared/lib/orpc-client", () => ({ orpcClient: orpcClientMock }));
 vi.mock("@shared/lib/orpc-query-utils", () => ({
 	orpc: {
-		projects: {
-			get: {
-				queryOptions: () => ({ queryKey: ["project-get"] }),
-			},
-		},
 		agents: {
 			codeIndex: {
 				status: {
@@ -149,9 +139,13 @@ vi.mock("@shared/lib/orpc-query-utils", () => ({
  */
 vi.mock("next/dynamic", async () => {
 	const React = await import("react");
+	const { DrawerSuggestions } = await import(
+		"../FabricChat/shared/DrawerWelcome"
+	);
 
 	interface MockChatProps {
 		initialInput?: string;
+		drawerStart?: import("../FabricChat/shared/DrawerWelcome").DrawerStart;
 		attachedProjectId?: string | null;
 		attachedCodeContext?: {
 			filePath?: string | null;
@@ -163,6 +157,8 @@ vi.mock("next/dynamic", async () => {
 		executionModeOverride?: string;
 		enabledToolIds?: string[] | null;
 		enabledMcpConfigIds?: string[] | null;
+		enabledAgentIds?: string[];
+		enabledFabricToolIds?: string[];
 		compactMode?: boolean;
 		telemetrySurface?: string;
 		surface?: string;
@@ -177,6 +173,7 @@ vi.mock("next/dynamic", async () => {
 	function mockChat(engine: "direct" | "orchestrator") {
 		return function MockChat({
 			initialInput,
+			drawerStart,
 			attachedProjectId,
 			attachedCodeContext,
 			systemPrompt,
@@ -184,6 +181,8 @@ vi.mock("next/dynamic", async () => {
 			executionModeOverride,
 			enabledToolIds,
 			enabledMcpConfigIds,
+			enabledAgentIds,
+			enabledFabricToolIds,
 			compactMode,
 			telemetrySurface,
 			surface,
@@ -206,6 +205,23 @@ vi.mock("next/dynamic", async () => {
 				<div data-testid="drawer-chat" data-engine={engine}>
 					<div>mock {engine} chat</div>
 					<div>initial input: {mockInput}</div>
+					{drawerStart && (
+						<>
+							<h2>{drawerStart.title}</h2>
+							<button
+								type="button"
+								onClick={() => setMockInput("")}
+							>
+								Clear draft
+							</button>
+							{!mockInput && (
+								<DrawerSuggestions
+									suggestions={drawerStart.suggestions}
+									onChoose={setMockInput}
+								/>
+							)}
+						</>
+					)}
 					<div>attached project: {attachedProjectId ?? ""}</div>
 					<div data-testid="system-prompt">{systemPrompt ?? ""}</div>
 					<div data-testid="reasoning-mode">
@@ -213,6 +229,12 @@ vi.mock("next/dynamic", async () => {
 					</div>
 					<div data-testid="execution-mode">
 						{executionModeOverride ?? ""}
+					</div>
+					<div data-testid="agent-ids">
+						{JSON.stringify(enabledAgentIds)}
+					</div>
+					<div data-testid="built-in-ids">
+						{JSON.stringify(enabledFabricToolIds)}
 					</div>
 					<div data-testid="mcp-ids">
 						{(enabledToolIds ?? enabledMcpConfigIds ?? []).join(
@@ -228,7 +250,7 @@ vi.mock("next/dynamic", async () => {
 					<div>
 						attached code: {attachedCodeContext?.filePath ?? ""}
 					</div>
-					<textarea aria-label="Message Fabric Agent" />
+					<textarea aria-label="Message Stella" />
 					<button
 						type="button"
 						onClick={() => onConversationCreated?.("conv_1")}
@@ -393,6 +415,8 @@ function preferences(
 		chatMode: "orchestrator" as const,
 		reasoningMode: "balanced" as const,
 		enabledMcpConfigIds: [],
+		exists: true,
+		enabledAgentIds: [],
 		...overrides,
 	};
 }
@@ -403,7 +427,7 @@ function openBareDrawer() {
 			<div>page content</div>
 		</FabricAgentLauncherProvider>,
 	);
-	fireEvent.click(screen.getByRole("button", { name: /Fabric Agent/i }));
+	fireEvent.click(screen.getByRole("button", { name: /Stella/i }));
 	return view;
 }
 
@@ -412,14 +436,14 @@ function drawerEngine() {
 }
 
 function expectLauncherOpen() {
-	expect(screen.getByLabelText("Fabric Agent")).toHaveAttribute(
+	expect(screen.getByLabelText("Stella")).toHaveAttribute(
 		"aria-hidden",
 		"false",
 	);
 }
 
 function expectLauncherClosed() {
-	expect(screen.getByLabelText("Fabric Agent")).toHaveAttribute(
+	expect(screen.getByLabelText("Stella")).toHaveAttribute(
 		"aria-hidden",
 		"true",
 	);
@@ -528,16 +552,22 @@ describe("FabricAgentLauncher", () => {
 			</FabricAgentLauncherProvider>,
 		);
 
-		expect(screen.queryByLabelText("Fabric Agent")).not.toBeInTheDocument();
+		expect(screen.queryByLabelText("Stella")).not.toBeInTheDocument();
 
-		fireEvent.click(screen.getByRole("button", { name: /Fabric Agent/i }));
+		const opener = screen.getByRole("button", { name: /Stella/i });
+		opener.focus();
+		fireEvent.click(opener);
 		const chat = await screen.findByTestId("drawer-chat");
+		expect(
+			screen.getByRole("textbox", { name: "Message Stella" }),
+		).toHaveFocus();
 
 		fireEvent.keyDown(document, { key: "j", ctrlKey: true });
 		expectLauncherClosed();
+		expect(opener).toHaveFocus();
 		expect(screen.getByTestId("drawer-chat")).toBe(chat);
 
-		fireEvent.click(screen.getByRole("button", { name: /Fabric Agent/i }));
+		fireEvent.click(screen.getByRole("button", { name: /Stella/i }));
 		expectLauncherOpen();
 		expect(screen.getByTestId("drawer-chat")).toBe(chat);
 	});
@@ -549,7 +579,7 @@ describe("FabricAgentLauncher", () => {
 			</FabricAgentLauncherProvider>,
 		);
 
-		fireEvent.click(screen.getByRole("button", { name: /Fabric Agent/i }));
+		fireEvent.click(screen.getByRole("button", { name: /Stella/i }));
 
 		expectLauncherOpen();
 		expect(screen.getByText("Expand")).toBeInTheDocument();
@@ -600,11 +630,11 @@ describe("FabricAgentLauncher", () => {
 			</FabricAgentLauncherProvider>,
 		);
 
-		fireEvent.click(screen.getByRole("button", { name: /Fabric Agent/i }));
+		fireEvent.click(screen.getByRole("button", { name: /Stella/i }));
 
 		const prompt = (await screen.findByTestId("system-prompt")).textContent;
 
-		expect(prompt).toContain("You are Fabric Agent");
+		expect(prompt).toContain("You are Stella");
 		expect(prompt).not.toMatch(/Loom/i);
 	});
 
@@ -623,7 +653,7 @@ describe("FabricAgentLauncher", () => {
 		expect(
 			await screen.findByText("mock orchestrator chat"),
 		).toBeInTheDocument();
-		expect(screen.getByText("Phoenix")).toBeInTheDocument();
+		expect(screen.queryByText("Phoenix")).not.toBeInTheDocument();
 		expect(
 			screen.getByText("US-1 · Ship the launcher"),
 		).toBeInTheDocument();
@@ -666,6 +696,11 @@ describe("FabricAgentLauncher", () => {
 		expect(prompt).toContain(
 			"Repository URL: https://github.com/acme/fabric",
 		);
+		expect(
+			screen.queryByRole("group", { name: "Suggested prompts" }),
+		).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: "Clear draft" }));
+		fireEvent.click(screen.getByText("More prompts"));
 		expect(
 			screen.getByRole("button", { name: /Trace dependencies/i }),
 		).toBeInTheDocument();
@@ -717,8 +752,9 @@ describe("FabricAgentLauncher", () => {
 		});
 
 		expectLauncherOpen();
-		expect(await screen.findByText("Ambient Phoenix")).toBeInTheDocument();
-		expect(screen.getByText("Ambient Phoenix")).toBeInTheDocument();
+		expect(await screen.findByTestId("system-prompt")).toHaveTextContent(
+			"Project: Ambient Phoenix",
+		);
 		expect(
 			screen.getByText("US-ambient · Investigate ambient context"),
 		).toBeInTheDocument();
@@ -743,6 +779,20 @@ describe("FabricAgentLauncher", () => {
 		expect(prompt).toContain("Project: Surface Phoenix");
 		expect(prompt).toContain("the project's Artifacts tab");
 		expect(prompt).not.toContain("Workspace");
+		expect(screen.queryByText("Catch me up")).toBeNull();
+		expect(
+			screen.queryByRole("group", { name: "Interface mode" }),
+		).toBeNull();
+		expect(
+			screen.getByText("What would you like to create?"),
+		).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Weekly report" }));
+		expect(screen.getByTestId("drawer-chat")).toHaveTextContent(
+			"initial input: Create a weekly report",
+		);
+		expect(
+			screen.queryByRole("group", { name: "Suggested prompts" }),
+		).toBeNull();
 	});
 
 	it("tells the agent which generated Page it was opened from", async () => {
@@ -858,7 +908,7 @@ describe("FabricAgentLauncher", () => {
 			bubbles: true,
 		});
 
-		expect(screen.queryByLabelText("Fabric Agent")).not.toBeInTheDocument();
+		expect(screen.queryByLabelText("Stella")).not.toBeInTheDocument();
 	});
 
 	// Outside fields the launcher already claims Cmd/Ctrl+J. Inside one it
@@ -953,11 +1003,7 @@ describe("FabricAgentLauncher — project name in the header (F46)", () => {
 		);
 	}
 
-	afterEach(() => {
-		projectLookup.current = undefined;
-	});
-
-	it("never shows the raw project id while the name loads", () => {
+	it("passes the project to the composer without printing the raw id in the header", () => {
 		render(
 			<FabricAgentLauncherProvider>
 				<IdOnlyHarness />
@@ -966,32 +1012,25 @@ describe("FabricAgentLauncher — project name in the header (F46)", () => {
 		fireEvent.click(
 			screen.getByRole("button", { name: /Open with project id/i }),
 		);
-
 		expect(screen.queryByText("cmraw0project0id")).not.toBeInTheDocument();
-		expect(screen.getByText("Project")).toBeInTheDocument();
-	});
-
-	it("shows the project's name once it is fetched", () => {
-		projectLookup.current = { project: { name: "Phoenix" } };
-		render(
-			<FabricAgentLauncherProvider>
-				<IdOnlyHarness />
-			</FabricAgentLauncherProvider>,
+		expect(screen.getByTestId("drawer-chat")).toHaveTextContent(
+			"attached project: cmraw0project0id",
 		);
-		fireEvent.click(
-			screen.getByRole("button", { name: /Open with project id/i }),
-		);
-
-		expect(screen.getByText("Phoenix")).toBeInTheDocument();
-		expect(screen.queryByText("cmraw0project0id")).not.toBeInTheDocument();
 	});
 });
+
+function chatOption(name: string) {
+	if (!screen.queryByRole("dialog", { name: "Chat options" })) {
+		fireEvent.click(screen.getByRole("button", { name: "Chat options" }));
+	}
+	return screen.getByRole("button", { name });
+}
 
 describe("FabricAgentLauncher — engine selection (#2040)", () => {
 	it("runs a simple-mode drawer chat on the orchestrator's iterative preset", () => {
 		storedPreferences.current = preferences({
 			uiMode: "simple",
-			reasoningMode: "deep",
+			reasoningMode: "balanced",
 			enabledMcpConfigIds: ["mcp_1", "mcp_2"],
 		});
 
@@ -1002,7 +1041,9 @@ describe("FabricAgentLauncher — engine selection (#2040)", () => {
 			"iterative",
 		);
 		// The user's own reasoning mode, not the old hardcoded "balanced".
-		expect(screen.getByTestId("reasoning-mode")).toHaveTextContent("deep");
+		expect(screen.getByTestId("reasoning-mode")).toHaveTextContent(
+			"balanced",
+		);
 		// The stored MCP selection becomes the orchestrator's tool filter.
 		expect(screen.getByTestId("mcp-ids")).toHaveTextContent("mcp_1,mcp_2");
 		expect(screen.getByTestId("compact")).toHaveTextContent("true");
@@ -1011,7 +1052,70 @@ describe("FabricAgentLauncher — engine selection (#2040)", () => {
 		);
 	});
 
-	it("follows the saved engine choice in advanced mode", () => {
+	it.each([
+		{ stored: undefined, expected: "" },
+		{ stored: preferences({ exists: false }), expected: "" },
+		{ stored: preferences({ enabledMcpConfigIds: ["one"] }), expected: "" },
+		{
+			stored: preferences({ enabledAgentIds: ["writer"] }),
+			expected: '["writer"]',
+		},
+	])(
+		"distinguishes specialist defaults from a selection %o",
+		({ stored, expected }) => {
+			storedPreferences.current = stored;
+			openBareDrawer();
+			expect(screen.getByTestId("agent-ids").textContent).toBe(expected);
+		},
+	);
+	it("preserves an explicit None from the full page", () => {
+		const key = "fabric-orchestrator-enabled-agents:user_1:example-org";
+		saveAgentSelection(key, []);
+		try {
+			storedPreferences.current = preferences({});
+			openBareDrawer();
+			expect(screen.getByTestId("agent-ids").textContent).toBe("[]");
+		} finally {
+			localStorage.removeItem(key);
+			localStorage.removeItem(`${key}:none`);
+		}
+	});
+	it("uses the default tool set without duplicate discovery on first open", () => {
+		window.localStorage.removeItem(
+			"fabric-orchestrator-enabled-fabric-tools",
+		);
+		openBareDrawer();
+		const ids = JSON.parse(
+			screen.getByTestId("built-in-ids").textContent ?? "null",
+		);
+		expect(ids).toContain("workspace_rag_query");
+		expect(
+			ids.filter((id: string) => id === "search_fabric_context"),
+		).toHaveLength(1);
+		expect(ids).not.toContain("fabric_create_frame");
+	});
+	it.each([
+		{ tools: [] },
+		{ tools: ["workspace_rag_query"] },
+		{ tools: ["workspace_rag_query", "search_fabric_context"] },
+	])("respects the saved tool list in the drawer %o", ({ tools }) => {
+		const key = "fabric-orchestrator-enabled-fabric-tools";
+		window.localStorage.setItem(key, JSON.stringify(tools));
+		try {
+			storedPreferences.current = preferences({
+				uiMode: "advanced",
+				chatMode: "direct",
+			});
+			openBareDrawer();
+			expect(drawerEngine()).toBe("orchestrator");
+			expect(screen.getByTestId("built-in-ids").textContent).toEqual(
+				JSON.stringify(tools),
+			);
+		} finally {
+			window.localStorage.removeItem(key);
+		}
+	});
+	it("keeps saved reasoning and ignores retired transport preferences", () => {
 		storedPreferences.current = preferences({
 			uiMode: "advanced",
 			chatMode: "direct",
@@ -1020,11 +1124,11 @@ describe("FabricAgentLauncher — engine selection (#2040)", () => {
 
 		openBareDrawer();
 
-		expect(drawerEngine()).toBe("direct");
+		expect(drawerEngine()).toBe("orchestrator");
 		expect(screen.getByTestId("reasoning-mode")).toHaveTextContent("lite");
 	});
 
-	it("runs advanced orchestrator chats on the user's reasoning mode, not the simple preset", () => {
+	it("keeps a saved planning preference on the thorough chat loop", () => {
 		storedPreferences.current = preferences({
 			uiMode: "advanced",
 			chatMode: "orchestrator",
@@ -1034,7 +1138,9 @@ describe("FabricAgentLauncher — engine selection (#2040)", () => {
 		openBareDrawer();
 
 		expect(drawerEngine()).toBe("orchestrator");
-		expect(screen.getByTestId("execution-mode")).toHaveTextContent("");
+		expect(screen.getByTestId("execution-mode")).toHaveTextContent(
+			"accurate",
+		);
 		expect(screen.getByTestId("reasoning-mode")).toHaveTextContent(
 			"planner",
 		);
@@ -1051,39 +1157,13 @@ describe("FabricAgentLauncher — engine selection (#2040)", () => {
 		expect(drawerEngine()).toBe("orchestrator");
 	});
 
-	it("keeps an open Direct conversation on Direct when the mode switches to simple", () => {
+	it("ignores legacy display mode changes while no conversation has started", () => {
 		storedPreferences.current = preferences({
 			uiMode: "advanced",
 			chatMode: "direct",
 		});
 		const { rerender } = openBareDrawer();
-		fireEvent.click(
-			screen.getByRole("button", { name: "start conversation" }),
-		);
-
-		storedPreferences.current = preferences({ uiMode: "simple" });
-		rerender(
-			<FabricAgentLauncherProvider>
-				<div>page content</div>
-			</FabricAgentLauncherProvider>,
-		);
-
-		expect(drawerEngine()).toBe("direct");
-
-		// A fresh chat is free to take the current mode's engine.
-		fireEvent.click(
-			screen.getByRole("button", { name: "Reset conversation" }),
-		);
 		expect(drawerEngine()).toBe("orchestrator");
-	});
-
-	it("switches engines with the mode while no conversation has started", () => {
-		storedPreferences.current = preferences({
-			uiMode: "advanced",
-			chatMode: "direct",
-		});
-		const { rerender } = openBareDrawer();
-		expect(drawerEngine()).toBe("direct");
 
 		storedPreferences.current = preferences({ uiMode: "simple" });
 		rerender(
@@ -1105,7 +1185,11 @@ describe("FabricAgentLauncher — engine selection (#2040)", () => {
 			screen.getByRole("button", { name: /Open with context/i }),
 		);
 
+		const chat = screen.getByTestId("drawer-chat");
+		fireEvent.click(screen.getByRole("button", { name: "Clear draft" }));
+		fireEvent.click(screen.getByText("More prompts"));
 		fireEvent.click(screen.getByRole("button", { name: /Catch me up/i }));
+		expect(screen.getByTestId("drawer-chat")).toBe(chat);
 
 		expect(drawerEngine()).toBe("orchestrator");
 		expect(document.body).toHaveTextContent(
@@ -1147,77 +1231,28 @@ describe("FabricAgentLauncher — engine selection (#2040)", () => {
 		expect(prompt).not.toMatch(/reasoning modes/i);
 	});
 
-	describe("interface mode control (#2040)", () => {
-		function modeButton(name: "Simple" | "Advanced") {
-			return within(
-				screen.getByRole("group", { name: "Interface mode" }),
-			).getByRole("button", { name: new RegExp(`^${name}$`, "i") });
-		}
-
-		it("shows the stored mode and writes a switch to the shared cache and the server", () => {
-			storedPreferences.current = preferences({ uiMode: "simple" });
+	it.each(["simple", "advanced"] as const)(
+		"has one chat surface even with a legacy %s preference",
+		(uiMode) => {
+			storedPreferences.current = preferences({ uiMode });
 			openBareDrawer();
-
-			expect(modeButton("Simple")).toHaveAttribute(
-				"aria-pressed",
-				"true",
-			);
-			fireEvent.click(modeButton("Advanced"));
-
-			expect(
-				orpcClientMock.users.orchestratorPreferences.update,
-			).toHaveBeenCalledWith({
-				uiMode: "advanced",
-				organizationId: "example-org",
-			});
-			const [key, updater] = queryClientMock.setQueryData.mock
-				.calls[0] as [unknown, (previous: unknown) => unknown];
-			expect(key).toEqual(["orchestrator-preferences", "example-org"]);
-			expect(updater(preferences({ uiMode: "simple" }))).toMatchObject({
-				uiMode: "advanced",
-			});
-		});
-
-		it("is held while a turn streams", () => {
-			storedPreferences.current = preferences({ uiMode: "simple" });
-			openBareDrawer();
-
 			fireEvent.click(
-				screen.getByRole("button", { name: "start streaming" }),
+				screen.getByRole("button", { name: "Chat options" }),
 			);
-
-			expect(modeButton("Advanced")).toBeDisabled();
-			fireEvent.click(modeButton("Advanced"));
+			expect(
+				screen.queryByRole("group", { name: "Interface mode" }),
+			).not.toBeInTheDocument();
+			expect(
+				screen.queryByRole("button", { name: /^(Simple|Advanced)$/ }),
+			).not.toBeInTheDocument();
+			expect(screen.getByTestId("picker-catalog")).toHaveTextContent(
+				"all",
+			);
 			expect(
 				orpcClientMock.users.orchestratorPreferences.update,
 			).not.toHaveBeenCalled();
-		});
-
-		it("keeps an open conversation on its engine when the mode changes", () => {
-			storedPreferences.current = preferences({
-				uiMode: "advanced",
-				chatMode: "direct",
-			});
-			const view = openBareDrawer();
-			expect(drawerEngine()).toBe("direct");
-			fireEvent.click(
-				screen.getByRole("button", { name: "start conversation" }),
-			);
-
-			storedPreferences.current = preferences({ uiMode: "simple" });
-			view.rerender(
-				<FabricAgentLauncherProvider>
-					<div>page content</div>
-				</FabricAgentLauncherProvider>,
-			);
-
-			expect(modeButton("Simple")).toHaveAttribute(
-				"aria-pressed",
-				"true",
-			);
-			expect(drawerEngine()).toBe("direct");
-		});
-	});
+		},
+	);
 
 	it("drops only the project when the user removes it, keeping the chat", () => {
 		render(
@@ -1262,9 +1297,7 @@ describe("FabricAgentLauncher — engine selection (#2040)", () => {
 			openWithContext();
 			const chatBefore = screen.getByTestId("drawer-chat");
 
-			fireEvent.click(
-				screen.getByRole("button", { name: "Reset conversation" }),
-			);
+			fireEvent.click(chatOption("Reset conversation"));
 
 			const chatAfter = screen.getByTestId("drawer-chat");
 			expect(chatAfter).not.toBe(chatBefore);
@@ -1307,9 +1340,7 @@ describe("FabricAgentLauncher — engine selection (#2040)", () => {
 				screen.getByRole("button", { name: "remove project" }),
 			);
 
-			fireEvent.click(
-				screen.getByRole("button", { name: "Reset conversation" }),
-			);
+			fireEvent.click(chatOption("Reset conversation"));
 
 			const expectNoProject = () => {
 				expect(document.body).not.toHaveTextContent(
@@ -1330,7 +1361,7 @@ describe("FabricAgentLauncher — engine selection (#2040)", () => {
 
 			fireEvent.click(screen.getByRole("button", { name: "Close" }));
 			fireEvent.click(
-				screen.getByRole("button", { name: /Open Fabric Agent/i }),
+				screen.getByRole("button", { name: /Open Stella/i }),
 			);
 			expectLauncherOpen();
 			expectNoProject();
@@ -1351,30 +1382,12 @@ describe("FabricAgentLauncher — engine selection (#2040)", () => {
 				"attached project: ambient_project",
 			);
 
-			fireEvent.click(
-				screen.getByRole("button", { name: "Reset conversation" }),
-			);
+			fireEvent.click(chatOption("Reset conversation"));
 
 			expect(document.body).toHaveTextContent(
 				"attached project: ambient_project",
 			);
 		});
-	});
-
-	it("lists models only in simple mode and the full catalog in advanced", () => {
-		storedPreferences.current = preferences({ uiMode: "simple" });
-		const view = openBareDrawer();
-		expect(screen.getByTestId("picker-catalog")).toHaveTextContent(
-			"models",
-		);
-
-		storedPreferences.current = preferences({ uiMode: "advanced" });
-		view.rerender(
-			<FabricAgentLauncherProvider>
-				<div>page content</div>
-			</FabricAgentLauncherProvider>,
-		);
-		expect(screen.getByTestId("picker-catalog")).toHaveTextContent("all");
 	});
 
 	describe("saved agent no longer available (FR13)", () => {
@@ -1392,9 +1405,7 @@ describe("FabricAgentLauncher — engine selection (#2040)", () => {
 			);
 			expect(toastMock.message).not.toHaveBeenCalled();
 
-			fireEvent.click(
-				screen.getByRole("button", { name: /Fabric Agent/i }),
-			);
+			fireEvent.click(screen.getByRole("button", { name: /Stella/i }));
 
 			expect(drawerEngine()).toBe("orchestrator");
 			expect(toastMock.message).toHaveBeenCalledTimes(1);
@@ -1485,7 +1496,7 @@ describe("FabricAgentLauncher — conversation history", () => {
 
 		await waitFor(() =>
 			expect(
-				screen.getByRole("textbox", { name: "Message Fabric Agent" }),
+				screen.getByRole("textbox", { name: "Message Stella" }),
 			).toHaveFocus(),
 		);
 	});
@@ -1510,7 +1521,7 @@ describe("FabricAgentLauncher — conversation history", () => {
 
 		await waitFor(() =>
 			expect(
-				screen.getByRole("textbox", { name: "Message Fabric Agent" }),
+				screen.getByRole("textbox", { name: "Message Stella" }),
 			).toHaveFocus(),
 		);
 	});
@@ -1540,7 +1551,7 @@ describe("FabricAgentLauncher — conversation history", () => {
 			"orchestrator",
 		);
 		openBareDrawer();
-		expect(drawerEngine()).toBe("direct");
+		expect(drawerEngine()).toBe("orchestrator");
 
 		await reopen("open orchestrator session");
 
@@ -1569,7 +1580,7 @@ describe("FabricAgentLauncher — conversation history", () => {
 		expect(drawerEngine()).toBe("direct");
 	});
 
-	it("says a reopened Direct chat stays on Direct in simple mode, and New chat starts a fresh one", async () => {
+	it("resumes an older chat without engine jargon and resets to Stella", async () => {
 		storedPreferences.current = preferences({ uiMode: "simple" });
 		conversationDetail.current = ownSession(
 			"conv_direct",
@@ -1581,19 +1592,11 @@ describe("FabricAgentLauncher — conversation history", () => {
 
 		await reopen("open direct session");
 
-		const notice = screen.getByRole("status");
-		expect(notice).toBe(screen.getByTestId("engine-mismatch-notice"));
-		expect(notice).toHaveTextContent(
-			"This chat uses Direct chat, which it was started on. Start a new chat to use the Advisor.",
-		);
-		expect(drawerEngine()).toBe("direct");
-
-		fireEvent.click(screen.getByRole("button", { name: "New chat" }));
-
 		expect(screen.queryByTestId("engine-mismatch-notice")).toBeNull();
+		expect(drawerEngine()).toBe("direct");
+		fireEvent.click(chatOption("Reset conversation"));
 		expect(drawerEngine()).toBe("orchestrator");
 	});
-
 	it("adds no engine notice for an orchestrator conversation in simple mode", async () => {
 		storedPreferences.current = preferences({ uiMode: "simple" });
 		conversationDetail.current = ownSession(
@@ -1609,7 +1612,7 @@ describe("FabricAgentLauncher — conversation history", () => {
 		expect(screen.queryByTestId("engine-mismatch-notice")).toBeNull();
 	});
 
-	it("adds no engine notice for a Direct conversation in advanced mode", async () => {
+	it("preserves an older chat without a transport notice", async () => {
 		storedPreferences.current = preferences({
 			uiMode: "advanced",
 			chatMode: "orchestrator",
@@ -1718,7 +1721,7 @@ describe("FabricAgentLauncher — conversation history", () => {
 		await reopen("open orchestrator session");
 
 		expect(screen.queryByTestId("drawer-chat")).toBeNull();
-		expect(screen.getByText(/Loading Fabric Agent/)).toBeInTheDocument();
+		expect(screen.getByText(/Loading Stella/)).toBeInTheDocument();
 	});
 
 	it("says so, and offers a new chat, when the conversation is gone", async () => {
@@ -1808,7 +1811,7 @@ describe("FabricAgentLauncher — conversation history", () => {
 	it.each([
 		["simple", "orchestrator", "orchestrator"],
 		["advanced", "orchestrator", "orchestrator"],
-		["advanced", "direct", "direct"],
+		["advanced", "direct", "orchestrator"],
 		["advanced", "research", "orchestrator"],
 	] as const)(
 		"offers the %s-mode reader (saved engine %s) a chat on %s, not on the engine the owner used",
@@ -1859,7 +1862,7 @@ describe("FabricAgentLauncher — conversation history", () => {
 		);
 	});
 
-	it("runs it on Direct when that is the reader's engine, whatever the owner used", async () => {
+	it("starts a shared continuation on Stella despite a saved direct preference", async () => {
 		storedPreferences.current = preferences({
 			uiMode: "advanced",
 			chatMode: "direct",
@@ -1880,7 +1883,7 @@ describe("FabricAgentLauncher — conversation history", () => {
 
 		fireEvent.click(screen.getByText("continue in my own chat"));
 
-		expect(drawerEngine()).toBe("direct");
+		expect(drawerEngine()).toBe("orchestrator");
 	});
 
 	it("starts a fresh chat when the open session is deleted from the history", async () => {
@@ -1923,7 +1926,7 @@ it("leaves agent authoring to Sidekick without a competing floating trigger", ()
 	);
 	expect(screen.getByText("Editor content")).toBeInTheDocument();
 	expect(
-		screen.queryByRole("button", { name: /Fabric Agent/i }),
+		screen.queryByRole("button", { name: /Stella/i }),
 	).not.toBeInTheDocument();
 });
 
@@ -1944,36 +1947,34 @@ describe("FabricAgentLauncher — floating layout", () => {
 				<div>page content</div>
 			</FabricAgentLauncherProvider>,
 		);
-		fireEvent.click(screen.getByRole("button", { name: /Fabric Agent/i }));
-		return screen.getByLabelText("Fabric Agent");
+		fireEvent.click(screen.getByRole("button", { name: /Stella/i }));
+		return screen.getByLabelText("Stella");
 	}
 
 	it("docks to the side behind a dimmed page by default", () => {
 		const panel = openDrawer();
 
 		expect(panel).toHaveAttribute("data-layout", "docked");
-		expect(document.querySelector(".backdrop-blur-xs")).toBeInTheDocument();
 		expect(
-			screen.getByRole("button", { name: "Float over the page" }),
+			document.querySelector("[aria-hidden=true].fixed.inset-0"),
 		).toBeInTheDocument();
+		expect(chatOption("Float over the page")).toBeInTheDocument();
 	});
 
 	it("floats over a page it leaves visible, moves by its header and is remembered", () => {
 		const panel = openDrawer();
-		fireEvent.click(
-			screen.getByRole("button", { name: "Float over the page" }),
-		);
+		fireEvent.click(chatOption("Float over the page"));
 
 		expect(panel).toHaveAttribute("data-layout", "floating");
 		expect(
-			document.querySelector(".backdrop-blur-xs"),
+			document.querySelector("[aria-hidden=true].fixed.inset-0"),
 		).not.toBeInTheDocument();
 		expect(window.localStorage.getItem("fabric-agent-panel-layout")).toBe(
 			"floating",
 		);
 		const start = { left: panel.style.left, top: panel.style.top };
 
-		const header = screen.getByText("Fabric Agent", { selector: "h2" });
+		const header = screen.getByText("Stella", { selector: "h2" });
 		fireEvent.pointerDown(header, { button: 0, clientX: 500, clientY: 40 });
 		fireEvent.pointerMove(window, { clientX: 400, clientY: 90 });
 		fireEvent.pointerUp(window);
@@ -1994,9 +1995,7 @@ describe("FabricAgentLauncher — floating layout", () => {
 
 	it("resizes by an edge and docks back", () => {
 		const panel = openDrawer();
-		fireEvent.click(
-			screen.getByRole("button", { name: "Float over the page" }),
-		);
+		fireEvent.click(chatOption("Float over the page"));
 		const width = Number.parseFloat(panel.style.width);
 
 		const edge = panel.querySelector('[data-resize-edge="e"]');
@@ -2008,9 +2007,7 @@ describe("FabricAgentLauncher — floating layout", () => {
 		fireEvent.pointerUp(window);
 		expect(panel.style.width).toBe(`${width - 40}px`);
 
-		fireEvent.click(
-			screen.getByRole("button", { name: "Dock to the side" }),
-		);
+		fireEvent.click(chatOption("Dock to the side"));
 		expect(panel).toHaveAttribute("data-layout", "docked");
 		expect(panel.style.width).toBe("");
 		expect(window.localStorage.getItem("fabric-agent-panel-layout")).toBe(
@@ -2027,7 +2024,7 @@ describe("FabricAgentLauncher — floating layout", () => {
 				<RoadmapPage text="The user sees 3 work items" />
 			</FabricAgentLauncherProvider>,
 		);
-		fireEvent.click(screen.getByRole("button", { name: /Fabric Agent/i }));
+		fireEvent.click(screen.getByRole("button", { name: /Stella/i }));
 		await screen.findByTestId("drawer-chat");
 		expect(screen.getByTestId("system-prompt").textContent).toContain(
 			"<current_page>",

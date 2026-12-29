@@ -1,66 +1,19 @@
 ---
 title: AI Chat
 description: Conversational AI interface with document context, tool integration, and multiple reasoning modes.
-audience: Organization members who use Genie
+audience: Organization members who use Stella
 owner: Platform team
 ---
 
 AI Chat is the primary way to interact with Fabric's AI capabilities. It supports real-time streaming, document uploads for context, MCP tool execution, and multiple reasoning depths.
 
-## Chat Modes
+## Chat with Stella
 
-Fabric offers two chat modes, each suited to different tasks:
+Choose **Stella** in the sidebar or press **Ctrl+J** (**⌘J** on Mac). Ask a question or choose a suggested prompt and edit it before sending.
 
-### Direct Chat
+Stella handles quick questions and multi-step work in one conversation. In **Chat options**, choose **Deep research** for an investigation or adjust **Reasoning** for a regular reply.
 
-Best for quick conversations and straightforward tasks:
-
-- Real-time streaming responses
-- Direct MCP tool execution
-- Document upload and RAG context
-- Semantic memory integration
-- Conversation persistence
-
-### Orchestrator Chat
-
-Best for complex, multi-step tasks:
-
-- Durable workflow-based execution
-- Multi-agent task coordination
-- Human-in-the-loop approval flows
-- Task plan visualization and progress tracking
-- Step-by-step reasoning with verification
-
-## Reasoning Depth
-
-The depth of AI reasoning depends on the model and task type you have configured. Models with reasoning capabilities (such as o1 or DeepSeek R1) provide deeper analysis with step-by-step verification, while fast models (such as GPT-4o-mini or Llama via Groq) optimize for speed.
-
-Configure model preferences per task type in **Settings → AI Providers**. See [AI Providers](/docs/features/ai-providers) for details.
-
-## Starting a Conversation
-
-<Steps>
-  <Step>
-    ### Open AI Chat
-
-Select **Genie** in the left sidebar to open AI Chat.
-  </Step>
-
-  <Step>
-    ### Choose Your Approach
-
-    You can start from:
-
-    - **Free text** — Type your question or task directly
-    - **With documents** — Upload files for context before asking
-  </Step>
-
-  <Step>
-    ### Send Your Message
-
-    Type your message and press Enter. The AI streams its response in real-time.
-  </Step>
-</Steps>
+Open **History** to resume a conversation. Use the section menu at the top of the workspace panel to switch between history, files, projects, frames, tools and, with Stella, specialist agents.
 
 ## Document Upload
 
@@ -91,9 +44,21 @@ Upload documents to give the AI context about your work. The AI uses RAG (Retrie
 | **Ready** | Document available for RAG retrieval |
 | **Failed** | Processing encountered an error |
 
+### Check an answer against project sources
+
+In a private direct chat, Stella can look for evidence without an attachment when library search is enabled. A search checks one relevant or recently visited project (up to three if your organization enables cross-project drafting) and twelve recently updated workspaces with processed documents. Name a project to narrow the search. For follow-ups, Stella can recall up to five earlier questions in the same private conversation.
+
+For a chart, ask for a comparison with units and sources. Open **View data table** to check the values. On the latest complete project answer, expand **Use this answer** to prepare a document or implementation brief in the composer. Review the prompt before sending it. For a linked feature, open the work item and choose **Start work** to review the factory and repositories.
+
+Attach the project and any workspaces you want Stella to search. Try asking, “Compare the launch criteria in the requirements document and the meeting notes. Cite each source and flag any disagreement.” Then ask, “Which of those criteria still needs a decision?”
+
+Stella checks your access when searching. A project invitation alone does not grant access to a linked workspace. If a source is missing, check that you can open it and that processing is complete. A partial search means some sources were unavailable. Ask for the relevant passage before treating a missing result as evidence that a decision was never made.
+
 ## MCP Tool Integration
 
-When MCP servers are configured, the AI can use their tools during conversations.
+### Use a saved GitHub account
+
+Open **Connections → MCP servers → Add connection** and choose **GitHub**. If your organization enables the credential manager and you have a supported GitHub account saved, choose it or select **Use another account**. Fabric checks that GitHub returns tools before it saves the connection. Select repositories separately in each project.
 
 ### Tool Suggestions
 
@@ -121,17 +86,17 @@ You can also ask how Fabric is implemented, for example "Where are feature flags
 
 ## Docked or floating panel
 
-The Fabric Agent drawer opens docked to the right edge, over a dimmed page. On a computer, **Float over the page** in its header turns it into a window over the page instead: the page stays visible and you can keep working in it. Move the window by its header and resize it by any edge or corner. **Dock to the side** puts it back. Fabric remembers the choice, position and size on this device. On a phone the drawer always opens from the bottom.
+The Stella drawer opens docked to the right edge, over a dimmed page. On a computer, **Chat options → Float over the page** turns it into a window over the page instead: the page stays visible and you can keep working in it. Move the window by its header and resize it by any edge or corner. **Dock to the side** puts it back. Fabric remembers the choice, position and size on this device. On a phone the drawer always opens from the bottom.
 
 ## What the agent sees of the page
 
-The Fabric Agent reads every message in the context of the place you ask from. With each message it gets where you are in Fabric, named the way Fabric names it (for example the project, its **Settings** tab and the **Project Management** section, or a work item's page), and what the page shows: its title, address and visible text. "Here", "this" and "these" then refer to that page. On a project's **Roadmap** it gets the layout, the filters in effect and the work items you see (the first 30) with their categories such as Area, so "the bugs here" or "the ones without an area" need no explanation. It also knows the project's categories and their values, so it can suggest and set them. Text you type into a field is not sent.
+Stella reads every message in the context of the place you ask from. With each message it gets where you are in Fabric, named the way Fabric names it (for example the project, its **Settings** tab and the **Project Management** section, or a work item's page), and what the page shows: its title, address and visible text. "Here", "this" and "these" then refer to that page. On a project's **Roadmap** it gets the layout, the filters in effect and the work items you see (the first 30) with their categories such as Area, so "the bugs here" or "the ones without an area" need no explanation. It also knows the project's categories and their values, so it can suggest and set them. Text you type into a field is not sent.
 
 ## Conversation Management
 
 ### History
 
-On the Genie page, open **History** in the sidebar. In the Genie drawer, select **Conversation history** in the header. Both show the same list.
+On the Stella page, open **History** in the sidebar. In the Stella drawer, select **Conversation history** in the header. Both show the same list.
 
 - **Mine**, **Shared with your organization** and **Archived** switch which conversations are listed.
 - **Search** finds words or phrases in either the title or the messages of conversations in the selected view.
@@ -147,7 +112,7 @@ Opening a conversation reopens it on the engine it ran on, Direct or Orchestrato
 A conversation is private to the person who started it. Choose **Share with your organization** from its menu to let everyone in your organization read it. The same menu item reads **Sharing settings** once a conversation is shared, and you can make it private again at any time.
 
 <Callout type="warning">
-  A shared transcript can include results Fabric Agent read from your own connected servers. Everyone you share it with sees what is in the transcript. Reading it does not give them access to those servers.
+  A shared transcript can include results Stella read from your own connected servers. Everyone you share it with sees what is in the transcript. Reading it does not give them access to those servers.
 </Callout>
 
 Conversations others shared appear under **Shared with your organization**, marked **Shared by** and the name of the person who shared them. One you shared yourself reads **Shared with your organization** in your own list. A conversation someone else shared opens read-only: there is nothing to send and nothing to approve. **Continue in my own chat** starts a new conversation of your own that begins from it and runs with your tools and permissions, not theirs, on the engine your own chats use now rather than the one the owner used. Only the person who started a conversation can rename, archive, share or delete it.
@@ -186,7 +151,7 @@ The AI can suggest and execute workflows during a conversation:
 
 ## Multi-Tenant Support
 
-Genie keeps a separate history for each organization. **Mine** shows the conversations you started in the current organization. Conversations you start stay private unless you share them with that organization.
+Stella keeps a separate history for each organization. **Mine** shows the conversations you started in the current organization. Conversations you start stay private unless you share them with that organization.
 
 ---
 

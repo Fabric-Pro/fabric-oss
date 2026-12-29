@@ -49,6 +49,31 @@ function setScrollMetrics(
 const scrollLabel = "Scroll to more settings";
 
 describe("SettingsMenu scroll hint", () => {
+	it("collapses mobile navigation to the current page and keeps links available", () => {
+		const { container } = render(<SettingsMenu menuItems={menuItems} />);
+		const menu = container.querySelector("details");
+		const summary = menu?.querySelector("summary");
+		if (!menu || !summary) {
+			throw new Error("Missing settings disclosure");
+		}
+		expect(menu.open).toBe(false);
+		expect(summary).toHaveTextContent("General");
+		summary.click();
+		expect(menu.open).toBe(true);
+		expect(
+			menu.querySelector('a[href$="/ai-providers"]'),
+		).toHaveTextContent("AI providers");
+		const current = menu.querySelector('a[aria-current="page"]');
+		if (!current) {
+			throw new Error("Missing current settings link");
+		}
+		current.addEventListener("click", (e) => e.preventDefault(), {
+			once: true,
+		});
+		fireEvent.click(current);
+		expect(menu.open).toBe(false);
+		expect(summary).toHaveFocus();
+	});
 	it("shows a labelled button when the nav overflows", () => {
 		render(<SettingsMenu menuItems={menuItems} />);
 		const scroller = screen.getByTestId("settings-nav-scroll");

@@ -714,6 +714,8 @@ export interface PreloadedResources {
 
 	// Agent registry (loaded once)
 	agents: Array<{
+		/** Eligible for first-round suggestions. Absent on older activity results. */
+		systemSpecialist?: boolean;
 		agentId: string;
 		displayName: string;
 		description: string;

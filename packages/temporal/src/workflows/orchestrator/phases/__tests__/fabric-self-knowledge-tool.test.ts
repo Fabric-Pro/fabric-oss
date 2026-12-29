@@ -187,7 +187,7 @@ describe("initialization", () => {
 		stubInitialization({ hint: HINT });
 		const { prompt } = await initialize({ systemPrompt: undefined });
 
-		expect(prompt.startsWith("You are Advisor")).toBe(true);
+		expect(prompt.startsWith("You are Stella")).toBe(true);
 		expect(prompt).toContain(HINT);
 	});
 

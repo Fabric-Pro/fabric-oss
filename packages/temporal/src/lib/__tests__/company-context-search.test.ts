@@ -118,6 +118,10 @@ const TOPIC_VECTORS: Record<Topic, number[]> = {
 };
 
 interface SourceRow {
+	updatedAt: Date;
+	urlRefreshMode?: string;
+	urlActiveWorkflowId?: string;
+	urlLastSyncedAt?: Date;
 	id: string;
 	organizationId: string;
 	extractionStatus: string;
@@ -157,6 +161,7 @@ let memberships: Set<string>;
 
 function source(id: string, overrides: Partial<SourceRow> = {}): SourceRow {
 	return {
+		updatedAt: new Date("2026-01-01T00:00Z"),
 		id,
 		organizationId: ORG,
 		extractionStatus: "COMPLETED",
@@ -386,6 +391,7 @@ describe("searchCompanyContext", () => {
 						"[Source: Warehouse rollout case study]",
 						"[Source type: Case study]",
 						"[Source guidance: Name the client only as a regional distributor]",
+						"Saved in Fabric 2026-01-01T00:00:00.000Z",
 						"We rolled out scanning at a regional distributor.",
 					].join("\n"),
 				},
@@ -461,6 +467,48 @@ describe("searchCompanyContext", () => {
 		});
 	});
 
+	it("keeps the vendor marker first and identifies a missed monthly refresh", async () => {
+		sources = [
+			{
+				...sources[0],
+				...{
+					urlRefreshMode: "MONTHLY",
+					urlLastSyncedAt: new Date("2025-01-03T12:00Z"),
+					urlNextRefreshAt: new Date("2030-01-01T12:00Z"),
+				},
+			},
+		];
+		const { entries } = await searchCompanyContext(SEARCH);
+		expect(entries[0].text.startsWith(VENDOR_CONTEXT_MARKER)).toBe(true);
+		expect(entries[0].text).toContain("Refresh overdue · 2025-01-03");
+	});
+	it.each([
+		["DAILY", undefined, "Freshness unknown"],
+		["DAILY", "active", "Refresh in progress"],
+	] as const)(
+		"labels saved company pages with missing refresh information %s %s",
+		async (urlRefreshMode, urlActiveWorkflowId, label) => {
+			sources = [
+				source("src_warehouse", {
+					urlRefreshMode,
+					urlActiveWorkflowId,
+					urlLastSyncedAt: new Date(),
+				}),
+			];
+			const { entries } = await searchCompanyContext(SEARCH);
+			expect(entries[0].text).toContain(label);
+		},
+	);
+	it("excludes a company source that changed while retrieving its vectors", async () => {
+		mocks.companyContextSourceFindMany
+			.mockResolvedValueOnce([{ ...sources[0], updatedAt: new Date(0) }])
+			.mockResolvedValueOnce([
+				{ ...sources[0], updatedAt: new Date(100) },
+			]);
+		const { entries } = await searchCompanyContext(SEARCH);
+		expect(entries).toEqual([]);
+		expect(mocks.companyContextSourceFindMany).toHaveBeenCalledTimes(2);
+	});
 	it("writes no guidance or type line for a source without them", async () => {
 		sources = [source("src_warehouse", { sourceTitle: "Warehouse notes" })];
 
@@ -468,7 +516,7 @@ describe("searchCompanyContext", () => {
 
 		expect(entries).toHaveLength(1);
 		expect(entries[0].text).toBe(
-			`${VENDOR_CONTEXT_MARKER}\n[Source: Warehouse notes]\nWe rolled out scanning at a regional distributor.`,
+			`${VENDOR_CONTEXT_MARKER}\n[Source: Warehouse notes]\nSaved in Fabric 2026-01-01T00:00:00.000Z\nWe rolled out scanning at a regional distributor.`,
 		);
 		expect(entries[0].text).not.toContain("[Source guidance:");
 	});

@@ -2,15 +2,15 @@
 
 import { useOrganizationContext } from "@saas/organizations/hooks/use-organization-context";
 import type { TabId } from "@saas/projects/lib/project-tabs";
-import { deliveredPullRequest } from "@saas/projects/lib/stories/delivered-pull-request";
 import { buildStoryDetailsRoute } from "@saas/projects/lib/stories/routes";
 import { orpc } from "@shared/lib/orpc-query-utils";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@ui/components/button";
-import { ArrowRightIcon, GitPullRequestIcon } from "lucide-react";
+import { ArrowRightIcon } from "lucide-react";
 import Link from "next/link";
 import { useFormatter, useTranslations } from "next-intl";
 import { STATUS_CONFIG } from "../decisions/constants";
+import { StoryRunLink } from "../stories/StoryRunLink";
 
 type Props = {
 	projectId: string;
@@ -94,9 +94,6 @@ export function ProjectBrief({
 					) : (
 						<ul className="divide-y divide-border">
 							{work.data.map((story) => {
-								const run = deliveredPullRequest(
-									story.codingRuns[0],
-								);
 								return (
 									<li
 										key={story.id}
@@ -136,36 +133,12 @@ export function ProjectBrief({
 												</time>
 											</span>
 										</Link>
-										{run && (
-											<Link
-												prefetch={false}
-												className="inline-flex shrink-0 items-center gap-1 rounded-md bg-muted px-2 py-1.5 text-xs font-medium hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
-												aria-label={t("review", {
-													number: run.number,
-												})}
-												href={{
-													pathname: `${basePath}/projects/${projectId}`,
-													query: {
-														tab: "stories",
-														loopStory: story.id,
-														loopRun: run.id,
-													},
-												}}
-											>
-												<GitPullRequestIcon
-													className="size-3.5"
-													aria-hidden
-												/>
-												<span className="hidden sm:inline">
-													{t("review", {
-														number: run.number,
-													})}
-												</span>
-												<span className="sm:hidden">
-													PR #{run.number}
-												</span>
-											</Link>
-										)}
+										<StoryRunLink
+											basePath={basePath}
+											projectId={projectId}
+											storyId={story.id}
+											run={story.codingRuns[0]}
+										/>
 									</li>
 								);
 							})}

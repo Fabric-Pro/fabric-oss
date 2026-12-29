@@ -75,10 +75,15 @@ export const googleDriveDocumentFolderAdapter: DocumentFolderDriveAdapter = {
 		});
 	},
 
-	lookupItemsInFolder(connection, { folderItemId, itemIds }, options) {
+	lookupItemsInFolder(
+		connection,
+		{ folderItemId, itemIds, includeVersion },
+		options,
+	) {
 		return lookupGoogleDriveItemsInFolder(driveClient(connection), {
 			folderItemId,
 			itemIds,
+			...(includeVersion ? { includeVersion } : {}),
 			onProgress: options?.onProgress,
 		});
 	},

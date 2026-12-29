@@ -164,6 +164,63 @@ describe("planEmbeddingBatches", () => {
 });
 
 describe("generateEmbeddings", () => {
+	it.each([
+		{ embeddings: [] },
+		{ embeddings: [[]] },
+		{ embeddings: [[0]] },
+		{ embeddings: [[0], []] },
+		{ embeddings: [[0], [1, 2]] },
+		{ embeddings: [[0], [Number.NaN]] },
+		{ embeddings: [[0], [Number.POSITIVE_INFINITY]] },
+		{ embeddings: [[0], [1], [2]] },
+	])(
+		"rejects malformed provider batches before mapping vectors to inputs %#",
+		async ({ embeddings }) => {
+			countTokensBatchMock.mockReturnValue([10, 10]);
+			embedManyMock.mockResolvedValueOnce({
+				embeddings,
+				usage: { tokens: 20 },
+			});
+			await expect(
+				generateEmbeddings(markerTexts(2), TENANT),
+			).rejects.toThrow("Incomplete embedding batch");
+		},
+	);
+
+	it.each(["short", "changed width"])(
+		"stops before the third request when the second batch is malformed (%s)",
+		async (failure) => {
+			const texts = markerTexts(SPLITTING_TEXT_COUNT);
+			countTokensBatchMock.mockReturnValue(
+				texts.map(() => PER_TEXT_TOKENS),
+			);
+			const first = Array.from({ length: TEXTS_PER_REQUEST }, () => [1]);
+			const second =
+				failure === "short" ? first.slice(1) : first.map(() => [1, 2]);
+			embedManyMock
+				.mockResolvedValueOnce({
+					embeddings: first,
+					usage: { tokens: 10 },
+				})
+				.mockResolvedValueOnce({
+					embeddings: second,
+					usage: { tokens: 10 },
+				});
+			const onBatch = vi.fn();
+			await expect(
+				generateEmbeddings(
+					texts,
+					TENANT,
+					undefined,
+					undefined,
+					onBatch,
+				),
+			).rejects.toThrow("Incomplete embedding batch");
+			expect(embedManyMock).toHaveBeenCalledTimes(2);
+			expect(onBatch).toHaveBeenCalledExactlyOnceWith(1, 3);
+		},
+	);
+
 	/**
 	 * Guards the two tests below. They claim to exercise the TOKEN ceiling, but
 	 * a large enough text count would split on the input-count ceiling instead

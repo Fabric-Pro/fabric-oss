@@ -56,6 +56,7 @@ import {
 import { findDiffProposal } from "../hooks/find-diff-proposal";
 import { CustomMessages } from "./copilot/CustomMessages";
 import { DocumentAssistantOutcomesProvider } from "./copilot/DocumentAssistantOutcomesProvider";
+import { DocumentModel } from "./copilot/DocumentModel";
 import {
 	equalDocumentAssistantMessages,
 	selectDocumentAssistantMessages,
@@ -79,8 +80,9 @@ import { useSession } from "@saas/auth/hooks/use-session";
 import { useOrganizationContext } from "@saas/organizations/hooks/use-organization-context";
 import { useRegisterTiptapEditor } from "@saas/projects/components/excalidraw-auto-insert/TiptapEditorRegistry";
 import { usePickerIntentConsumer } from "@saas/projects/components/excalidraw-auto-insert/usePickerIntentConsumer";
-import { FabricLogo } from "@saas/shared/components/FabricLogo";
+
 import { useFeatureFlag } from "@saas/shared/components/FeatureFlagProvider";
+import { SparklesIcon as StellaIcon } from "@saas/shared/components/icons/SparklesIcon";
 import { orpcClient } from "@shared/lib/orpc-client";
 import { orpc } from "@shared/lib/orpc-query-utils";
 import {
@@ -123,7 +125,6 @@ import {
 	RefreshCcwDotIcon,
 	RefreshCw,
 	SaveIcon,
-	SparklesIcon,
 	X as XIcon,
 } from "lucide-react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
@@ -184,8 +185,10 @@ import {
 	editorHoldsDiffMarks,
 	rejectAllChanges,
 } from "../lib/editor-diff-marks";
+import { editorDocumentInput } from "../lib/editor-document-input";
 import { getEditorMarkdownForSave } from "../lib/editor-markdown-save";
 import { extractMentionIdsFromHtml } from "../lib/extract-mention-ids";
+import { hasUnansweredConfirmCall } from "../lib/has-unanswered-confirm-call";
 import {
 	extractDocumentS3KeyFromImgSrc,
 	keyWithinPrefix,
@@ -513,72 +516,6 @@ type RegenerationCallOutcome =
 	| "heldUnanswered";
 
 /**
- * Whether the chat's last turn holds a `confirm_changes` call that nothing
- * has answered yet: its confirm card is on its way (Fizzy #2946). Reads both
- * shapes the chat keeps a call in — an action execution message, or an
- * assistant message's `toolCalls` — and its answer as a later message that
- * names the call.
- */
-function hasUnansweredConfirmCall(
-	messages: ReadonlyArray<unknown> | null | undefined,
-): boolean {
-	if (!messages) {
-		return false;
-	}
-	const answered = new Set<string>();
-	for (let i = messages.length - 1; i >= 0; i--) {
-		const message = messages[i] as {
-			role?: unknown;
-			id?: unknown;
-			name?: unknown;
-			toolCallId?: unknown;
-			actionExecutionId?: unknown;
-			toolCalls?: unknown;
-			isActionExecutionMessage?: () => boolean;
-		} | null;
-		if (!message) {
-			continue;
-		}
-		if (message.role === "user") {
-			return false;
-		}
-		for (const id of [message.toolCallId, message.actionExecutionId]) {
-			if (typeof id === "string") {
-				answered.add(id);
-			}
-		}
-		const calls: Array<{ id: unknown; name: unknown }> = [];
-		if (
-			typeof message.isActionExecutionMessage === "function" &&
-			message.isActionExecutionMessage()
-		) {
-			calls.push({ id: message.id, name: message.name });
-		} else if (Array.isArray(message.toolCalls)) {
-			for (const raw of message.toolCalls as Array<{
-				id?: unknown;
-				name?: unknown;
-				function?: { name?: unknown };
-			} | null>) {
-				calls.push({
-					id: raw?.id,
-					name: raw?.name ?? raw?.function?.name,
-				});
-			}
-		}
-		for (const call of calls) {
-			if (
-				call.name === "confirm_changes" &&
-				typeof call.id === "string" &&
-				!answered.has(call.id)
-			) {
-				return true;
-			}
-		}
-	}
-	return false;
-}
-
-/**
  * What became of an answered `regenerate_document` call, from its answer:
  * the object the editor answered with, or its JSON once the chat was read
  * back from the conversation. An answer that says nothing reads as
@@ -657,17 +594,8 @@ type Props = {
 	projectId: string;
 	documentId: string;
 	/**
-	 * When true, the action bar collapses its inline buttons into the
-	 * overflow menu regardless of viewport width. The page-level wrapper
-	 * (DocumentEditorPage) sets this when the AI sidebar is expanded — at
-	 * that point the page is shifted but the lg: media query (viewport-based)
-	 * doesn't know that the *available* width has shrunk, so without this
-	 * flag the wide-tier inline buttons would overlap each other.
-	 */
-	isAiSidebarExpanded?: boolean;
-	/**
 	 * DOM mount points for the page-chrome action bar (Line 3). DocumentEditor
-	 * portals its state-coupled chrome controls (Raw toggle + Version history
+	 * portals its context, prompt, raw view and history controls (actions
 	 * into actionSlot, Save split-button into saveSlot) so the masthead stays
 	 * consistent with the feature editor's layout while the state for those
 	 * controls (viewMode, isSaving, hasUnsavedChanges) keeps living here where
@@ -892,7 +820,6 @@ type SaveBlockReason =
 export function DocumentEditor({
 	projectId,
 	documentId,
-	isAiSidebarExpanded = false,
 	actionSlot,
 	saveSlot,
 	syncSlot,
@@ -1014,7 +941,7 @@ export function DocumentEditor({
 			// the fetch falls back to the viewer's session active-org, which
 			// 404s for a mentioned user whose active org differs from the
 			// route (Fizzy #1187, fixed in DocumentEditorPage but not here).
-			input: { id: documentId, projectId, organizationId },
+			input: editorDocumentInput(documentId, projectId, organizationId),
 		}),
 		enabled: orgContextReady,
 		// Poll when actively regenerating OR when the run is under way — QUEUED
@@ -1131,7 +1058,6 @@ export function DocumentEditor({
 				roomConvergence={roomConvergence}
 				canEdit={canEdit}
 				shouldGenerateOnMount={shouldGenerateOnMount}
-				isAiSidebarExpanded={isAiSidebarExpanded}
 				actionSlot={actionSlot}
 				saveSlot={saveSlot}
 				syncSlot={syncSlot}
@@ -1186,7 +1112,6 @@ export function DocumentEditor({
 			collaborators={[]}
 			userColor="#4ECDC4"
 			shouldGenerateOnMount={shouldGenerateOnMount}
-			isAiSidebarExpanded={isAiSidebarExpanded}
 			actionSlot={actionSlot}
 			saveSlot={saveSlot}
 			syncSlot={syncSlot}
@@ -1343,7 +1268,6 @@ function CollaborativeDocumentEditor({
 	roomConvergence,
 	canEdit,
 	shouldGenerateOnMount = false,
-	isAiSidebarExpanded = false,
 	actionSlot,
 	saveSlot,
 	syncSlot,
@@ -1404,7 +1328,6 @@ function CollaborativeDocumentEditor({
 	setIsRegenerating: (value: boolean) => void;
 	runState: GenerationRunState;
 	shouldGenerateOnMount?: boolean;
-	isAiSidebarExpanded?: boolean;
 	actionSlot?: HTMLElement | null;
 	saveSlot?: HTMLElement | null;
 	syncSlot?: HTMLElement | null;
@@ -1707,7 +1630,6 @@ function CollaborativeDocumentEditor({
 				collaborators={[]}
 				userColor="#4ECDC4"
 				shouldGenerateOnMount={shouldGenerateOnMount}
-				isAiSidebarExpanded={isAiSidebarExpanded}
 				actionSlot={actionSlot}
 				saveSlot={saveSlot}
 				syncSlot={syncSlot}
@@ -1840,7 +1762,6 @@ function CollaborativeDocumentEditor({
 				collaborators={collaborators ?? []}
 				userColor={userColor}
 				shouldGenerateOnMount={shouldGenerateOnMount}
-				isAiSidebarExpanded={isAiSidebarExpanded}
 				actionSlot={actionSlot}
 				saveSlot={saveSlot}
 				syncSlot={syncSlot}
@@ -1889,8 +1810,6 @@ interface DocumentEditorInnerProps {
 	setIsRegenerating: (value: boolean) => void;
 	/** Held by the outer `DocumentEditor`; see `GenerationRunState`. */
 	runState: GenerationRunState;
-	/** See note on the public DocumentEditor `isAiSidebarExpanded` prop. */
-	isAiSidebarExpanded?: boolean;
 	document: {
 		id: string;
 		title: string;
@@ -2082,26 +2001,6 @@ function followTextOffset(
 	return Math.min(offset, after.length - suffix);
 }
 
-function formatTranscriptContexts(
-	transcripts: Array<{
-		meetingSubject: string;
-		meetingDate: string | null;
-		speakerNames: string[];
-		content: string;
-	}>,
-): string[] {
-	return transcripts.map((t) => {
-		const date = t.meetingDate
-			? new Date(t.meetingDate).toLocaleDateString()
-			: "";
-		const speakers =
-			t.speakerNames.length > 0
-				? `Speakers: ${t.speakerNames.join(", ")}\n`
-				: "";
-		return `[Meeting Transcript - ${t.meetingSubject}${date ? ` (${date})` : ""}]\n${speakers}${t.content}`;
-	});
-}
-
 function DocumentEditorInner({
 	projectId,
 	documentId,
@@ -2121,7 +2020,6 @@ function DocumentEditorInner({
 	userColor,
 	// Auto-generation on mount (from Create Document with AI)
 	shouldGenerateOnMount = false,
-	isAiSidebarExpanded = false,
 	actionSlot,
 	saveSlot,
 	syncSlot,
@@ -2308,13 +2206,6 @@ function DocumentEditorInner({
 	);
 	useRegisterFabricAgentContext(fabricAgentContext);
 
-	// RAG contexts are no longer pre-fetched and injected into the system prompt.
-	// The agent uses search_project_knowledge tool for on-demand retrieval,
-	// which returns only relevant contexts per query instead of all 20+ contexts.
-	// This reduces the system prompt from ~250K tokens to ~50K tokens.
-	const documentContextData = { ragContexts: [] as string[] };
-	const isLoadingContexts = false;
-
 	// Check if code search is enabled for this project (controls hasRepoIntegration)
 	const { data: ragSettingsData } = useQuery({
 		...orpc.projects.ragSettings.get.queryOptions({
@@ -2326,18 +2217,17 @@ function DocumentEditorInner({
 	const codeSearchEnabled =
 		(ragSettingsData?.settings?.codeSearchMode ?? "OFF") !== "OFF";
 
-	// Fetch recent Teams messages for chat editing
-	// This provides the last 10 messages from linked Teams chats
-	// staleTime: 30s — fresh enough for AI context; explicit refetch on AI-start handles updates
+	// Only the linked-source flags enable agent tools. Reading the messages
+	// here would contact each channel on every editor open.
 	const {
 		data: teamsMessagesData,
 		isLoading: isLoadingTeams,
-		refetch: refetchTeamsMessages,
+		refetch: refreshTeamsLink,
 	} = useQuery({
 		...orpc.integrations.teams.getRecentMessages.queryOptions({
 			input: {
 				projectId,
-				limit: 10,
+				includeMessages: false,
 				organizationId: organizationId ?? null,
 			},
 		}),
@@ -2345,38 +2235,21 @@ function DocumentEditorInner({
 		staleTime: 30_000,
 	});
 
-	// Fetch recent Slack messages for chat editing
-	// Mirrors the Teams pattern above for Slack parity
 	const {
 		data: slackMessagesData,
 		isLoading: isLoadingSlack,
-		refetch: refetchSlackMessages,
+		refetch: refreshSlackLink,
 	} = useQuery({
 		...orpc.integrations.slack.getRecentMessages.queryOptions({
 			input: {
 				projectId,
-				limit: 10,
+				includeMessages: false,
 				organizationId: organizationId ?? null,
 			},
 		}),
 		enabled: !!projectId,
 		staleTime: 30_000,
 	});
-
-	// Fetch meeting transcript context for chat editing
-	// Provides recent meeting transcript summaries/content for AI context
-	const { data: transcriptContextData, isLoading: isLoadingTranscripts } =
-		useQuery({
-			...orpc.projects.meetingTranscriptSync.getContext.queryOptions({
-				input: {
-					projectId,
-					limit: 10,
-					organizationId: organizationId ?? null,
-				},
-			}),
-			enabled: !!projectId,
-			staleTime: 300000, // Cache for 5 minutes (transcripts sync infrequently)
-		});
 
 	// Fetch project repository integrations
 	const { data: repoIntegrationsData } = useQuery({
@@ -2775,15 +2648,7 @@ function DocumentEditorInner({
 	const diffOutcomeAuditRef = useRef(diffOutcomeAudit);
 	diffOutcomeAuditRef.current = diffOutcomeAudit;
 
-	// Chat-session attachment contexts. Kept separate from `localRagContexts`
-	// (which holds project-level vector-searched docs + Teams/Slack and is
-	// intentionally NOT published via `useCopilotReadable` — see comment at
-	// the readable site below) so we can publish *just* the freshly-uploaded
-	// files via the rag-context channel the agent actually reads. Without
-	// this separate channel, paperclip uploads on this surface vanish into
-	// `localRagContexts` and never reach the agent — which is why the user
-	// saw "I cannot access the attached screenshot" replies even though the
-	// chip showed in the bubble.
+	// Paperclip attachments are sent directly. Project knowledge is retrieved on demand.
 	const [chatAttachmentContexts, setChatAttachmentContexts] = useState<
 		string[]
 	>([]);
@@ -2864,6 +2729,7 @@ function DocumentEditorInner({
 				organizationId: organizationId ?? null,
 				onContentExtracted: handleContentExtracted,
 				surface: "document",
+				ModelControl: DocumentModel,
 				compressionMaxDimension: 1024,
 				compressionQuality: 0.8,
 				onAttachmentsForNextMessage: handleAttachmentsForNextMessage,
@@ -2969,7 +2835,7 @@ function DocumentEditorInner({
 			return undefined;
 		}
 		return createCopilotSidebarHeader({
-			title: "AI Assistant",
+			title: "Stella",
 			documentRefKind,
 			documentRefId: documentId,
 			projectId,
@@ -3008,7 +2874,7 @@ function DocumentEditorInner({
 		if (!documentAssistantHistoryEnabled) {
 			return undefined;
 		}
-		return createCopilotSidebarLauncher();
+		return createCopilotSidebarLauncher({ label: "Ask Stella" });
 	}, [documentAssistantHistoryEnabled]);
 
 	// isConfirming is used for the regeneration confirmation dialog (different from streaming).
@@ -3222,10 +3088,12 @@ function DocumentEditorInner({
 	// under review for them from the first frame (see `proposalUnderReviewHere`)
 	// until the card takes it over, or the run ends without one.
 	const [assistantWritesHere, setAssistantWritesHere] = useState(false);
+	const soloPreview = !enableCollaboration && assistantWritesHere;
+	const heldPreview = soloPreview || (roomStampsOn && assistantWritesHere);
 	// An assistant proposal under review holds saves back as a regeneration's
 	// review does (Fizzy #2946): the editor holds the proposal, which a save
 	// would write before anyone accepted it, and a Reject would not undo.
-	// So do the frames a room's editor holds while their run's card is on
+	// So do the frames the editor holds while their run's card is on
 	// its way: they are that proposal, unanswered. Also one under review in
 	// another editor in the room, or one nobody reviews any more (see
 	// `orphanedProposal`).
@@ -3235,7 +3103,7 @@ function DocumentEditorInner({
 		hasPendingConfirm ||
 		aiAcceptHeld ||
 		sectionRevisionShown ||
-		(roomStampsOn && assistantWritesHere && !isLoading);
+		(heldPreview && !isLoading);
 	const runSaveBlockBesidesOwnReview: SaveBlockReason | null = isRegenerating
 		? "regenerating"
 		: showConfirmDialog || isConfirming || rejectPending
@@ -3340,18 +3208,11 @@ function DocumentEditorInner({
 	// adopted when it ends, never reviewed.
 	const attachedRunRef = runState.attachedRunRef;
 
-	// LOCAL STATE for RAG contexts and project context
-	// These are stored locally and sent via useCopilotReadable (one-way to agent)
-	// This prevents them from being overwritten when useCoAgent syncs back from agent response
-	const [localRagContexts, setLocalRagContexts] = useState<string[]>([]);
 	const [localProjectContext, setLocalProjectContext] =
 		useState<ProjectContext | null>(null);
 
 	// Announcement text for the scroll-to-mention live region (screen reader)
 	const [scrollAnnouncement, setScrollAnnouncement] = useState("");
-	// Store document contexts separately so Teams messages can be updated independently
-	const documentContextsRef = useRef<string[]>([]);
-
 	// === STREAMING BASELINE REFS (fixes race condition with async state) ===
 	// The baseline must be captured synchronously when loading starts.
 	// Using state alone causes race conditions because setCurrentDocument is async
@@ -3370,13 +3231,18 @@ function DocumentEditorInner({
 	// starts with nothing held.
 	const assistantRunHeldRef = useRef(false);
 	const assistantProposalHeld = useCallback((): boolean => {
-		if (peerReviewHoldsNowRef.current()) {
+		if (
+			isContextUpdateActiveRef.current ||
+			peerReviewHoldsNowRef.current()
+		) {
 			assistantRunHeldRef.current = true;
 		}
 		return assistantRunHeldRef.current;
 	}, []);
 
 	// View mode state for raw/rich toggle
+	const documentOptionsId = useId();
+	const [showDocumentOptions, setShowDocumentOptions] = useState(false);
 	const [viewMode, setViewMode] = useState<"rich" | "raw">("rich");
 	const [rawContent, setRawContent] = useState(
 		repairMarkdownDocument(document?.content || ""),
@@ -3491,7 +3357,7 @@ function DocumentEditorInner({
 			extensions: editorExtensions,
 			immediatelyRender: false,
 			editorProps: {
-				attributes: { class: "p-10 tiptap" },
+				attributes: { class: "tiptap" },
 				// Intercept paste to route image files through S3 upload (not base64)
 				handlePaste: (_view, event) => {
 					const files = event.clipboardData?.files;
@@ -3958,7 +3824,11 @@ function DocumentEditorInner({
 	const refetchSavedDocument = useCallback(() => {
 		void queryClient.invalidateQueries({
 			queryKey: orpc.projects.documents.get.queryKey({
-				input: { id: documentId, projectId, organizationId },
+				input: editorDocumentInput(
+					documentId,
+					projectId,
+					organizationId,
+				),
 			}),
 		});
 	}, [queryClient, documentId, projectId, organizationId]);
@@ -4164,8 +4034,6 @@ function DocumentEditorInner({
 			: roomConvergence && (adoptingBase || roomStatus !== "inSync")
 				? "updatingToLatest"
 				: null;
-	const saveBlockReason: SaveBlockReason | null =
-		runSaveBlockReason ?? roomSaveBlockReason;
 	// What holds a save besides this editor's own review (see above).
 	const saveBlockBesidesOwnReview: SaveBlockReason | null =
 		runSaveBlockBesidesOwnReview ?? roomSaveBlockReason;
@@ -4201,6 +4069,69 @@ function DocumentEditorInner({
 				roomStatus === "behindReadOnly" ||
 				(roomStatus === "checking" && checkingView !== "room") ||
 				proposalUnderReviewElsewhere));
+	const isContextApplyingNowRef = useRef<() => boolean>(() => false);
+	const editorCanTakeInput =
+		!soloPreview &&
+		!isLoading &&
+		!isRegenerating &&
+		!roomFreezesEditor &&
+		!rejectPending &&
+		!aiAcceptHeld &&
+		!sectionRevisionShown &&
+		!sectionRevisionActive;
+
+	const canReviewContext =
+		editorCanTakeInput && !hasPendingConfirm && !assistantWritesHere;
+	// Update using context — reviews meeting transcripts + Teams/Slack chatter
+	// since the doc was created and proposes in-editor diff edits.
+	const tContextReview = useTranslations("projects.updateWithContext");
+	const contextUpdate = useUpdateDocumentWithContext({
+		canEdit: canReviewContext,
+		projectId,
+		documentId,
+		// Its confirm names the base the editor's saves name (Fizzy #2946);
+		// the ref is read when the confirm runs.
+		resolveBase: () => resolveSaveBaseRef.current(),
+		organizationId: organizationId ?? null,
+		editor,
+		getEditorMarkdownForSave,
+		fromMarkdown,
+		// Its review diff is rendered into this editor too, so a slot the
+		// proposal re-anchors must not be split by the word diff.
+		diffPartialText: diffKeepingVisualSlotsWhole,
+		// Nothing of it goes into the room while another editor reviews a
+		// proposal, judged when it would go; and this editor's own review
+		// is published before its diff does (Fizzy #2946).
+		heldElsewhere: () => peerReviewHoldsNowRef.current(),
+		heldUnanswered: () => heldUnansweredNowRef.current(),
+		beforePreview: () => publishOwnReviewNowRef.current(),
+		onSaved: (savedVersion, savedContent) => {
+			// The hook puts the confirmed body in the editor.
+			editorBodyVersionRef.current = savedVersion;
+			editorBodyHashRef.current = undefined;
+			void adoptServerBase({ body: savedContent, version: savedVersion });
+		},
+		onCommitted: () => {
+			queryClient.invalidateQueries({ queryKey: documentGetQueryKey });
+			queryClient.invalidateQueries({
+				queryKey: orpc.projects.documents.list.queryKey({
+					input: { projectId, organizationId },
+				}),
+			});
+			queryClient.invalidateQueries({
+				queryKey: orpc.projects.documents.versions.list.queryKey({
+					input: { projectId, documentId, organizationId },
+				}),
+			});
+		},
+	});
+	// Keep the ref in sync so the onUpdate + triggerAutoSave guards can read it.
+	isContextUpdateActiveRef.current = contextUpdate.isActive;
+	isContextApplyingNowRef.current = contextUpdate.isApplyingNow;
+
+	const saveBlockReason: SaveBlockReason | null =
+		runSaveBlockReason ??
+		(contextUpdate.isActive ? "proposal" : roomSaveBlockReason);
 	// Typing that waited for the room, or for the answer to an assistant
 	// proposal, is saved once saves may go again: the autosave that fell
 	// due meanwhile stood down without rescheduling (Fizzy #2946). After a
@@ -4264,7 +4195,11 @@ function DocumentEditorInner({
 			try {
 				const fresh = await queryClient.fetchQuery({
 					...orpc.projects.documents.get.queryOptions({
-						input: { id: documentId, projectId, organizationId },
+						input: editorDocumentInput(
+							documentId,
+							projectId,
+							organizationId,
+						),
 					}),
 					staleTime: 0,
 				});
@@ -4364,6 +4299,7 @@ function DocumentEditorInner({
 		state: agentState,
 		setState: setCoAgentState,
 		nodeName,
+		isHistoryReplay,
 	} = usePageAgent<AgentState>(
 		"project_document_generator",
 		initialAgentState,
@@ -4416,6 +4352,10 @@ function DocumentEditorInner({
 		if (!editor) {
 			return;
 		}
+		// A new request may legitimately propose the same change again.
+		if (!hasPendingConfirm && !confirmArmedRef.current) {
+			reviewedProposalRef.current = null;
+		}
 		// This only mirrors editor content into the agent's
 		// context state (not a save) — `?? ""` is fine; a failed read just
 		// means the agent temporarily sees an empty document.
@@ -4437,92 +4377,18 @@ function DocumentEditorInner({
 	// Track whether we've initialized the agent state
 	const agentStateInitializedRef = useRef(false);
 	const yjsInitializedRef = useRef(false);
-	const ragContextsInitializedRef = useRef(false);
+	const projectContextInitializedRef = useRef(false);
 	const contentRepairAppliedRef = useRef(false);
 
-	// Populate agent state with RAG contexts, Teams messages, and project context when data loads
-	// This enables the chat sidebar to reference uploaded documents, Notion pages, and Teams discussions
-	// IMPORTANT: Wait for BOTH queries to complete to avoid race condition where Teams messages
-	// arrive after initial state is set (ragContextsInitializedRef would block the update)
+	// Initialize project details once the integration flags are available.
 	useEffect(() => {
-		// Wait for all queries to finish loading before initializing
-		// This prevents the race condition where contexts arrive before Teams/Slack/transcript data
-		const bothQueriesComplete =
-			!isLoadingContexts &&
+		if (
+			project &&
 			!isLoadingTeams &&
 			!isLoadingSlack &&
-			!isLoadingTranscripts;
-
-		if (
-			bothQueriesComplete &&
-			documentContextData &&
-			project &&
-			!ragContextsInitializedRef.current
+			!projectContextInitializedRef.current
 		) {
-			// Vector-searched RAG contexts (already filtered and ranked by Qdrant)
-			const documentContexts = documentContextData.ragContexts || [];
-
-			// Format Teams messages as context strings
-			// Format: [Teams - ChatName] Author (Date): Message
-			const teamsContexts: string[] = [];
-			if (
-				teamsMessagesData?.messages &&
-				teamsMessagesData.messages.length > 0
-			) {
-				for (const msg of teamsMessagesData.messages) {
-					const date = msg.createdAt
-						? new Date(msg.createdAt).toLocaleDateString()
-						: "";
-					const formattedMsg = `[Teams - ${msg.chatName}] ${msg.from}${date ? ` (${date})` : ""}: ${msg.content}`;
-					teamsContexts.push(formattedMsg);
-				}
-			}
-
-			// Format Slack messages as context strings
-			// Format: [Slack - #channelName] Author (Date): Message
-			const slackContexts: string[] = [];
-			if (
-				slackMessagesData?.messages &&
-				slackMessagesData.messages.length > 0
-			) {
-				for (const msg of slackMessagesData.messages) {
-					const date = msg.createdAt
-						? new Date(msg.createdAt).toLocaleDateString()
-						: "";
-					const formattedMsg = `[Slack - #${msg.channelName}] ${msg.from}${date ? ` (${date})` : ""}: ${msg.content}`;
-					slackContexts.push(formattedMsg);
-				}
-			}
-
-			const transcriptContexts = formatTranscriptContexts(
-				transcriptContextData?.transcripts ?? [],
-			);
-
-			// Combine all contexts: vector-searched documents first, then transcripts, then Teams/Slack messages
-			const ragContexts = [
-				...documentContexts,
-				...transcriptContexts,
-				...teamsContexts,
-				...slackContexts,
-			];
-
-			// Clear features when DOCUMENT RAG exists (features vs RAG fix)
-			// This prevents wizard-generated features from overriding actual uploaded content
-			// Note: We only check documentContexts, not teamsContexts, because Teams messages
-			// are discussion context, not document specifications that would replace features
-			const hasDocumentRag = documentContexts.length > 0;
-
-			ragContextsInitializedRef.current = true;
-			// Store document contexts in ref for later Teams updates
-			documentContextsRef.current = documentContexts;
-
-			// Sync integration flags into agent state so the agent can bind the right search tools.
-			// hasTeamsIntegration / hasSlackIntegration default to false in useCoAgent's initial state
-			// and are never updated otherwise, so Teams/Slack search tools are never bound.
-			// Recompute repo-related flags unconditionally — `prev?.hasRepoIntegration`
-			// can be `false` (not undefined) from useCoAgent's initialState when this
-			// component renders before the `ragSettings` query resolves, and `??`
-			// would strand that stale `false` even after the toggle/URL are known.
+			projectContextInitializedRef.current = true;
 			const repoUrlPresent = Boolean(
 				(project as Record<string, unknown>)?.repositoryUrl ||
 					hasActiveRepoIntegration,
@@ -4546,13 +4412,12 @@ function DocumentEditorInner({
 
 			// Store in LOCAL state (not agent state) so it doesn't get overwritten
 			// when useCoAgent syncs back from agent response
-			setLocalRagContexts(ragContexts);
 			setLocalProjectContext({
 				name: project.name,
 				description: project.description ?? undefined,
 				goals: project.goals ?? undefined,
 				techStack: project.techStack ?? [],
-				features: hasDocumentRag ? [] : (project.features ?? []),
+				features: project.features ?? [],
 				projectTypes: project.projectTypes ?? [],
 				repositoryUrl: (project as Record<string, unknown>)
 					.repositoryUrl as string | undefined,
@@ -4565,15 +4430,11 @@ function DocumentEditorInner({
 			});
 		}
 	}, [
-		documentContextData,
-		teamsMessagesData?.messages,
-		slackMessagesData?.messages,
-		transcriptContextData?.transcripts,
 		project,
-		isLoadingContexts,
 		isLoadingTeams,
 		isLoadingSlack,
-		isLoadingTranscripts,
+		teamsMessagesData?.hasTeamsIntegration,
+		slackMessagesData?.hasSlackIntegration,
 	]);
 
 	// Sync integration flags into agent state whenever their source queries change.
@@ -4603,69 +4464,6 @@ function DocumentEditorInner({
 		repoUrlForSync,
 		hasActiveRepoIntegration,
 		codeSearchEnabled,
-	]);
-
-	// Update localRagContexts when Teams/Slack/transcript data changes AFTER initialization
-	// This allows fresh messages to be included in subsequent AI requests
-	useEffect(() => {
-		// Only run after initialization and when messages change
-		if (
-			!ragContextsInitializedRef.current ||
-			isLoadingTeams ||
-			isLoadingSlack
-		) {
-			return;
-		}
-
-		const transcriptContexts = formatTranscriptContexts(
-			transcriptContextData?.transcripts ?? [],
-		);
-
-		// Format Teams messages
-		const teamsContexts: string[] = [];
-		if (
-			teamsMessagesData?.messages &&
-			teamsMessagesData.messages.length > 0
-		) {
-			for (const msg of teamsMessagesData.messages) {
-				const date = msg.createdAt
-					? new Date(msg.createdAt).toLocaleDateString()
-					: "";
-				const formattedMsg = `[Teams - ${msg.chatName}] ${msg.from}${date ? ` (${date})` : ""}: ${msg.content}`;
-				teamsContexts.push(formattedMsg);
-			}
-		}
-
-		// Format Slack messages
-		const slackContexts: string[] = [];
-		if (
-			slackMessagesData?.messages &&
-			slackMessagesData.messages.length > 0
-		) {
-			for (const msg of slackMessagesData.messages) {
-				const date = msg.createdAt
-					? new Date(msg.createdAt).toLocaleDateString()
-					: "";
-				const formattedMsg = `[Slack - #${msg.channelName}] ${msg.from}${date ? ` (${date})` : ""}: ${msg.content}`;
-				slackContexts.push(formattedMsg);
-			}
-		}
-
-		// Combine document contexts (from ref) with fresh transcripts/Teams/Slack messages
-		const updatedRagContexts = [
-			...documentContextsRef.current,
-			...transcriptContexts,
-			...teamsContexts,
-			...slackContexts,
-		];
-
-		setLocalRagContexts(updatedRagContexts);
-	}, [
-		teamsMessagesData?.messages,
-		slackMessagesData?.messages,
-		transcriptContextData?.transcripts,
-		isLoadingTeams,
-		isLoadingSlack,
 	]);
 
 	// Initialize Yjs document with content when first synced (only in collaborative mode)
@@ -5013,18 +4811,15 @@ function DocumentEditorInner({
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [isLoading]);
 
-	// Refetch Teams/Slack messages when AI request starts (rising edge only)
-	// This ensures the next request has the latest context
+	// Refresh linked-source flags in the background for the next turn.
 	const prevIsLoadingRef = useRef(false);
 	useEffect(() => {
 		if (isLoading && !prevIsLoadingRef.current) {
-			// Refetch messages in the background
-			// The updated messages will be available for the NEXT AI request
-			refetchTeamsMessages();
-			refetchSlackMessages();
+			refreshTeamsLink();
+			refreshSlackLink();
 		}
 		prevIsLoadingRef.current = isLoading;
-	}, [isLoading, refetchTeamsMessages, refetchSlackMessages]);
+	}, [isLoading, refreshTeamsLink, refreshSlackLink]);
 
 	// Cleanup auto-save and dirty-check timeouts on unmount
 	useEffect(() => {
@@ -5599,7 +5394,9 @@ function DocumentEditorInner({
 			// Reset scroll tracking for new streaming session
 			// This clears the "user scrolled away" flag so auto-scroll works
 			resetScrollTracking();
-			assistantRunHeldRef.current = peerReviewHoldsNowRef.current();
+			assistantRunHeldRef.current =
+				isContextUpdateActiveRef.current ||
+				peerReviewHoldsNowRef.current();
 
 			const baseline = getEditorMarkdownForSave(editor);
 			// Null means serialization failed. Do NOT overwrite the
@@ -5609,12 +5406,11 @@ function DocumentEditorInner({
 			// that empty string, wiping real content. Keep the last-known-good
 			// baseline instead.
 			// A run started while the frames of one before it that ended
-			// without a card are still in a room's editor, not yet taken back
+			// without a card are still in the editor, not yet taken back
 			// (Fizzy #2946): both are diffed against, and taken back to, the
 			// body from before the first.
 			const carriesOver =
-				roomStampsOn &&
-				assistantWritesHere &&
+				heldPreview &&
 				!hasPendingConfirm &&
 				assistantRunBaselineRef.current !== "";
 			if (carriesOver) {
@@ -5632,29 +5428,29 @@ function DocumentEditorInner({
 		}
 		wasLoadingRef.current = isLoading;
 		editor.setEditable(
-			!isLoading &&
-				!isRegenerating &&
-				!roomFreezesEditor &&
-				!rejectPending &&
-				!aiAcceptHeld &&
-				!sectionRevisionShown &&
-				!sectionRevisionActive,
+			editorCanTakeInput &&
+				!contextUpdate.isLoading &&
+				!isContextApplyingNowRef.current(),
 		);
 	}, [
 		isLoading,
 		isRegenerating,
 		editor,
-		roomFreezesEditor,
-		rejectPending,
-		aiAcceptHeld,
-		sectionRevisionShown,
-		sectionRevisionActive,
+		editorCanTakeInput,
+		contextUpdate.isLoading,
 	]);
 
 	// Effect 2: Final diff when nodeName becomes "end"
 	// Uses baselineRef instead of currentDocument state to avoid stale closure
 	useEffect(() => {
-		if (nodeName === "end" && !isRegenerating) {
+		// The run that acknowledges a decision can echo the reviewed text.
+		// It must not open another preview or overwrite the resolved draft.
+		if (
+			!isHistoryReplay &&
+			agentState?.document !== reviewedProposalRef.current &&
+			nodeName === "end" &&
+			!isRegenerating
+		) {
 			const baseline = baselineRef.current;
 			const newDocument = agentState?.document || "";
 
@@ -5699,7 +5495,7 @@ function DocumentEditorInner({
 			}
 		}
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [nodeName, isRegenerating, agentState?.document]);
+	}, [isHistoryReplay, nodeName, isRegenerating, agentState?.document]);
 
 	// Effect 3: Streaming diff updates
 	// CRITICAL: Uses baselineRef.current instead of currentDocument state
@@ -5714,7 +5510,12 @@ function DocumentEditorInner({
 	// slot the person placed; a collaborator's mid-run change is replaced by
 	// the next frame, slots included, like the rest of the editor.
 	useEffect(() => {
-		if (isLoading && !isRegenerating) {
+		if (
+			!isHistoryReplay &&
+			agentState?.document !== reviewedProposalRef.current &&
+			isLoading &&
+			!isRegenerating
+		) {
 			const baseline = baselineRef.current;
 			const newDocument = agentState?.document || "";
 
@@ -5757,7 +5558,7 @@ function DocumentEditorInner({
 			focusOnLastDiff(editor);
 		}
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [agentState?.document, isRegenerating, isLoading]);
+	}, [isHistoryReplay, agentState?.document, isRegenerating, isLoading]);
 
 	// Effect 4: Sync editor to state when not loading
 	// Also updates baselineRef so it's ready for the next streaming session
@@ -6002,7 +5803,7 @@ function DocumentEditorInner({
 			projectId,
 			projectName: project?.name,
 			onMentionTrigger: () => {
-				toast.info("Opening Fabric Agent...");
+				toast.info("Opening Stella...");
 			},
 		});
 
@@ -6233,7 +6034,7 @@ function DocumentEditorInner({
 	// would write the optimistic save into a phantom cache entry and make the
 	// error rollback a silent no-op.
 	const documentGetQueryKey = orpc.projects.documents.get.queryKey({
-		input: { id: documentId, projectId, organizationId },
+		input: editorDocumentInput(documentId, projectId, organizationId),
 	});
 	// One id for the refusal of this document's save (Fizzy #2946): an
 	// error toast stays until it is closed, so a later refusal replaces
@@ -6301,6 +6102,12 @@ function DocumentEditorInner({
 					}
 					return {
 						...old,
+						// Authoring and citation links must never read pending text with an older hash.
+						confirmedSource: old.confirmedSource ?? {
+							content: old.document.content,
+							contentHash: old.document.contentHash,
+							version: old.document.version,
+						},
 						document: {
 							...old.document,
 							content: variables.content,
@@ -6754,18 +6561,17 @@ function DocumentEditorInner({
 					}
 					return {
 						...old,
+						confirmedSource: undefined,
 						document: {
 							...old.document,
-							content: variables.content,
+							content:
+								data?.document?.content ?? variables.content,
 							...(data?.document?.version != null
 								? { version: data.document.version }
 								: {}),
 							// The identity of the body now saved, beside its
 							// version: the room's stamp is compared with both.
-							...(roomConvergence &&
-							typeof data?.document?.contentHash === "string"
-								? { contentHash: data.document.contentHash }
-								: {}),
+							contentHash: data?.document?.contentHash,
 							// The document is complete — by this save or by
 							// someone else before it. The Save button reads
 							// the status to know there is nothing left to
@@ -6862,43 +6668,6 @@ function DocumentEditorInner({
 			},
 		}),
 	);
-
-	// Update using context — reviews meeting transcripts + Teams/Slack chatter
-	// since the doc was created and proposes in-editor diff edits.
-	const contextUpdate = useUpdateDocumentWithContext({
-		projectId,
-		documentId,
-		// Its confirm names the base the editor's saves name (Fizzy #2946);
-		// the ref is read when the confirm runs.
-		resolveBase: () => resolveSaveBaseRef.current(),
-		organizationId: organizationId ?? null,
-		editor,
-		getEditorMarkdownForSave,
-		fromMarkdown,
-		// Its review diff is rendered into this editor too, so a slot the
-		// proposal re-anchors must not be split by the word diff.
-		diffPartialText: diffKeepingVisualSlotsWhole,
-		// Nothing of it goes into the room while another editor reviews a
-		// proposal, judged when it would go; and this editor's own review
-		// is published before its diff does (Fizzy #2946).
-		heldElsewhere: () => peerReviewHoldsNowRef.current(),
-		heldUnanswered: () => heldUnansweredNowRef.current(),
-		beforePreview: () => publishOwnReviewNowRef.current(),
-		onSaved: (savedVersion) => {
-			// The hook puts the confirmed body in the editor.
-			editorBodyVersionRef.current = savedVersion;
-			editorBodyHashRef.current = undefined;
-			void adoptServerBase({ body: null, version: savedVersion });
-			queryClient.invalidateQueries({ queryKey: documentGetQueryKey });
-			queryClient.invalidateQueries({
-				queryKey: orpc.projects.documents.versions.list.queryKey({
-					input: { projectId, documentId, organizationId },
-				}),
-			});
-		},
-	});
-	// Keep the ref in sync so the onUpdate + triggerAutoSave guards can read it.
-	isContextUpdateActiveRef.current = contextUpdate.isActive;
 
 	// A revision of one section of a client-document Proposal, asked for by
 	// the Internal Analysis or by a member's instruction on a heading (Fizzy
@@ -7048,18 +6817,15 @@ function DocumentEditorInner({
 
 	// The confirm card takes over a proposal the assistant streamed in. A run
 	// that ends without one leaves nothing to answer, once the card has had
-	// a moment to render after the run's last frame. In a room, what it
-	// streamed is taken back out then, as a Reject would (Fizzy #2946): it
-	// was never offered for an answer, and once this editor's review leaves
-	// the room the other editors would save it. The editor alone keeps it,
-	// as it always did: nobody else saves it unseen there.
+	// a moment to render after the run's last frame. Restore the draft
+	// before unlocking the editor so a cancelled stream cannot become a
+	// saved edit, even when there are no other editors (Fizzy #2946).
 	// A card on its way is waited for: while the chat's last turn holds a
 	// `confirm_changes` call nothing has answered, the frames stay under
 	// review until the card takes them over — for at most
 	// `proposalCardLateLimitMs` after the run ended. A run that failed after
 	// its last update named the call never runs it, so the call stays
-	// unanswered for good; past the limit its frames are taken back too (in
-	// a room; alone, the editor keeps them and stops waiting).
+	// unanswered for good. Past the limit its frames are taken back too.
 	const internalMessagesRef = useRef(internalMessagesForToolCallMatcher);
 	internalMessagesRef.current = internalMessagesForToolCallMatcher;
 	useEffect(() => {
@@ -7403,16 +7169,17 @@ function DocumentEditorInner({
 	// take back; nor does an update using context whose confirm is being
 	// saved: it is answered.
 	const putBackBodyBeforeOwnReview = (): PutBack | null => {
-		if (
-			!roomStampsOn ||
-			!ydoc ||
-			peerReviewHoldsNowRef.current() ||
-			assistantRunHeldRef.current
-		) {
+		if (!roomStampsOn || !ydoc || peerReviewHoldsNowRef.current()) {
 			return null;
 		}
+		// A held assistant stream contributed no frames. Its hold does not
+		// cancel a separate context or section review already in this room.
+		const assistantOwnsBody =
+			assistantWritesHere && !assistantRunHeldRef.current;
 		const cardWaits =
-			hasPendingConfirm && confirmCallbacksRef.current !== null;
+			!assistantRunHeldRef.current &&
+			hasPendingConfirm &&
+			confirmCallbacksRef.current !== null;
 		const contextWaits =
 			contextUpdate.isActive && !contextUpdate.isApplyingNow();
 		// A section revision under review goes back to the body it was
@@ -7421,7 +7188,7 @@ function DocumentEditorInner({
 			sectionReview.isReviewingNow() && !sectionReview.isApplyingNow();
 		if (
 			!cardWaits &&
-			!assistantWritesHere &&
+			!assistantOwnsBody &&
 			!contextWaits &&
 			!revisionWaits
 		) {
@@ -7432,10 +7199,10 @@ function DocumentEditorInner({
 			return null;
 		}
 		let body: string | null = null;
-		if (revisionWaits && !cardWaits && !assistantWritesHere) {
+		if (revisionWaits && !cardWaits && !assistantOwnsBody) {
 			body = sectionReview.baseline();
 			sectionReview.reject();
-		} else if (cardWaits || assistantWritesHere) {
+		} else if (cardWaits || assistantOwnsBody) {
 			// The card's proposal goes back to the body its review started
 			// from, as its Reject does; frames with no card yet, to the body
 			// the run started from (the editor's own follows them once the
@@ -7449,6 +7216,9 @@ function DocumentEditorInner({
 			applyProgrammaticContent(ed, fromMarkdown(before), "server");
 			body = before;
 		} else if (contextUpdate.showingDiff) {
+			if (!canReviewContext) {
+				return null;
+			}
 			contextUpdate.reject();
 		} else {
 			// Still drafting: the editor holds the body it is drafted from.
@@ -7465,8 +7235,15 @@ function DocumentEditorInner({
 	// them, so the run its next turn starts does not stream them in again.
 	// Said, unless the idle limit says why.
 	const takeBackRunFrames = (say: boolean) => {
-		const putBack = putBackBodyBeforeOwnReviewRef.current();
-		const body = putBack?.body;
+		let body = putBackBodyBeforeOwnReviewRef.current()?.body;
+		if (soloPreview && !hasPendingConfirm) {
+			const ed = liveEditorOrNull(editorRef.current);
+			const before = assistantRunBaselineRef.current;
+			if (ed && before) {
+				applyProgrammaticContent(ed, fromMarkdown(before), "server");
+				body = before;
+			}
+		}
 		if (typeof body === "string") {
 			setAgentStateRef.current((prev) => ({ ...prev, document: body }));
 			if (say) {
@@ -7512,8 +7289,6 @@ function DocumentEditorInner({
 			(sectionReview.isReviewing && !sectionReview.isApplying));
 	const rejectContextUpdateRef = useRef(contextUpdate.reject);
 	rejectContextUpdateRef.current = contextUpdate.reject;
-	const isContextApplyingNowRef = useRef(contextUpdate.isApplyingNow);
-	isContextApplyingNowRef.current = contextUpdate.isApplyingNow;
 	const hasPendingConfirmRef = useRef(hasPendingConfirm);
 	hasPendingConfirmRef.current = hasPendingConfirm;
 	const stampReviewOutcome = useDiffOutcomeStamp();
@@ -8601,6 +8376,7 @@ function DocumentEditorInner({
 		// the save would write that proposal as accepted.
 		const blockReason: SaveBlockReason | null =
 			saveBlockReason ??
+			(isContextUpdateActiveRef.current ? "proposal" : null) ??
 			roomHoldNow() ??
 			(unansweredProposalNow() ? "proposalOrphaned" : null);
 		if (blockReason !== null) {
@@ -8741,7 +8517,7 @@ function DocumentEditorInner({
 		value: documentReadableValue,
 	});
 
-	// Project-level RAG contexts (`localRagContexts`) are intentionally NOT
+	// Project-level RAG contexts are intentionally NOT
 	// sent via `useCopilotReadable` — the agent uses the
 	// `search_project_knowledge` tool for on-demand retrieval against the
 	// Qdrant index instead.
@@ -8818,7 +8594,11 @@ function DocumentEditorInner({
 		orpc.projects.documents.generate.mutationOptions({
 			onSuccess: (result, variables) => {
 				const documentQueryKey = orpc.projects.documents.get.queryKey({
-					input: { id: documentId, projectId, organizationId },
+					input: editorDocumentInput(
+						documentId,
+						projectId,
+						organizationId,
+					),
 				});
 
 				// A run already holds this document, or the server could not
@@ -9051,7 +8831,11 @@ function DocumentEditorInner({
 				// render instead of leaving the user with only this toast.
 				void queryClient.invalidateQueries({
 					queryKey: orpc.projects.documents.get.queryKey({
-						input: { id: documentId, projectId, organizationId },
+						input: editorDocumentInput(
+							documentId,
+							projectId,
+							organizationId,
+						),
 					}),
 				});
 			},
@@ -9264,7 +9048,11 @@ function DocumentEditorInner({
 		try {
 			const fresh = await queryClient.fetchQuery({
 				...orpc.projects.documents.get.queryOptions({
-					input: { id: documentId, projectId, organizationId },
+					input: editorDocumentInput(
+						documentId,
+						projectId,
+						organizationId,
+					),
 				}),
 				staleTime: 0,
 			});
@@ -10326,7 +10114,6 @@ function DocumentEditorInner({
 					<ConfirmChanges
 						recordVerdict={recordVerdict}
 						args={args}
-						respond={respond}
 						status={status}
 						onMount={() => {
 							// Mounted again while its call is executing — the
@@ -10444,39 +10231,28 @@ function DocumentEditorInner({
 	// but props become stale during render
 	const chatLabels = useMemo(
 		() => ({
-			title: "AI Assistant",
+			title: "Stella",
 			initial:
-				"Hi! I can help you edit this document in place. Try asking me to:\n\n• Expand a specific section\n• Add technical details, examples, or edge cases\n• Fill in missing sections or clarify requirements\n• Draw an Excalidraw diagram (architecture, flow, etc.)\n\nUse the 'Regenerate' button above the editor only for full document regeneration.",
+				"What would you like to change? Ask for a revision, then review the suggested edits in your document.",
 		}),
 		[],
 	);
-	// Suggestion chips shown in the chat sidebar
 	const suggestions = useMemo(
 		() => [
 			{
-				title: "Update from meeting notes",
+				title: "Use meeting notes",
 				message:
-					"Update this document with insights from my recent meetings. Show me the meeting selector so I can choose which meetings to include.",
+					"Let me choose meeting notes first. Then propose only changes supported by those notes. Keep unrelated sections intact and flag conflicting decisions for my review.",
 			},
 			{
-				title: "Expand technical details",
+				title: "Clarify this draft",
 				message:
-					"Add more technical details to the architecture section",
+					"Suggest small edits that make this draft clearer. Preserve its meaning, numbers and commitments. Ask about any ambiguity that would change a requirement.",
 			},
 			{
-				title: "Add implementation details",
+				title: "Find gaps",
 				message:
-					"Add implementation details, constraints, and assumptions to the relevant sections without regenerating the whole document.",
-			},
-			{
-				title: "Fill missing sections",
-				message:
-					"Identify thin or missing sections and expand them in place with concrete details, examples, and edge cases.",
-			},
-			{
-				title: "Suggest a diagram",
-				message:
-					"Analyze this document and suggest a Mermaid diagram that could help illustrate the architecture, workflow, or relationships described in the content.",
+					"Identify the most important missing decision or acceptance criterion in this draft. Ask me one focused question at a time before proposing edits. Do not invent requirements.",
 			},
 		],
 		[],
@@ -10499,6 +10275,76 @@ function DocumentEditorInner({
 		);
 	}
 
+	const generating = isUserGenerationActive && !hasPendingConfirm;
+	const heldDescription = proposalUnderReviewElsewhere
+		? proposalElsewhereHeldId
+		: undefined;
+	const documentControls =
+		!isDiffReviewActive &&
+		(generating ? (
+			<output className="inline-flex items-center gap-2 text-xs">
+				<Loader2
+					aria-hidden
+					className="size-3.5 motion-safe:animate-spin"
+				/>
+				Generating
+			</output>
+		) : (
+			<>
+				{enableCollaboration && !actionSlot && (
+					<CollaborationStatus
+						isConnected={isCollabConnected}
+						isSynced={isCollabSynced}
+						collaborators={collaborators ?? []}
+					/>
+				)}
+				{!isArtifactProposal && (
+					<Button
+						type="button"
+						variant="ghost"
+						size="sm"
+						aria-label="Update using context"
+						title="Review changes from project context"
+						onClick={() => void contextUpdate.start()}
+						disabled={
+							!canReviewContext ||
+							isSaving ||
+							isRegenerating ||
+							isGenerationRunning ||
+							contextUpdate.isActive ||
+							proposalUnderReviewElsewhere ||
+							viewMode === "raw"
+						}
+						aria-describedby={heldDescription}
+					>
+						{contextUpdate.isLoading ? (
+							<Loader2 className="size-3.5 animate-spin" />
+						) : (
+							<RefreshCcwDotIcon className="size-3.5" />
+						)}
+						<span className="document-context-action-label">
+							Update using context
+						</span>
+					</Button>
+				)}
+				{!promptSelectorReplacement && (
+					<Button
+						type="button"
+						variant="ghost"
+						size="sm"
+						aria-label="More document actions"
+						title="Prompt and regeneration settings"
+						aria-expanded={showDocumentOptions}
+						aria-controls={documentOptionsId}
+						onClick={() =>
+							setShowDocumentOptions((value) => !value)
+						}
+					>
+						<MoreHorizontalIcon className="size-4" />
+					</Button>
+				)}
+			</>
+		));
 	return (
 		<MentionStatusContext.Provider value={activeIdsSet}>
 			{repositoryTools}
@@ -10586,404 +10432,98 @@ function DocumentEditorInner({
 								tabIndex={-1}
 								className="flex flex-col h-full focus:outline-none"
 							>
-								{/* Header */}
-								<div className="relative flex items-center justify-between px-6 py-2 border-b bg-background gap-4">
-									{/* AI Generating Indicator - Centered when active */}
-									{isUserGenerationActive &&
-									!hasPendingConfirm ? (
-										<>
-											{/* Shimmer progress line at bottom of header */}
-											<div className="absolute bottom-0 left-0 right-0 h-0.5 overflow-hidden">
-												<div className="generating-shimmer-line" />
-											</div>
-											<div className="flex-1 flex justify-center">
-												<div className="flex items-center gap-2.5 px-5 py-2 rounded-full bg-foreground shadow-md">
-													<FabricLogo
-														className="size-3.5 opacity-80"
-														size={14}
-														variant="inverse"
-													/>
-													<span className="text-sm font-medium text-background">
-														Generating
-													</span>
-													<span className="flex items-center gap-1">
-														<span className="size-1.5 rounded-full bg-background/40 animate-bounce [animation-delay:0ms]" />
-														<span className="size-1.5 rounded-full bg-background/40 animate-bounce [animation-delay:150ms]" />
-														<span className="size-1.5 rounded-full bg-background/40 animate-bounce [animation-delay:300ms]" />
-													</span>
-												</div>
-											</div>
-										</>
-									) : (
-										<>
-											{/* The page-level header (lines 1 & 2) already carries the
-								  document title and document-type chip, so this row carries
-								  prompt-related controls (selector + Manage Prompts gear +
-								  Regenerate + Update using context) flush-LEFT, sitting
-								  underneath the document type on Line 3. */}
-											<div className="flex items-center gap-2 min-w-0 flex-1 justify-start">
-												<div className="flex min-w-0 lg:flex-initial">
-													{promptSelectorReplacement ?? (
-														<PromptSelector
-															agentName="project_document_generator"
-															documentType={
-																document.type
-															}
-															projectId={
-																projectId
-															}
-															value={
-																selectedPromptId
-															}
-															onValueChange={
-																setSelectedPromptId
-															}
-															onPromptVersionChange={
-																setSelectedPromptVersionId
-															}
-															disabled={
-																isSaving ||
-																isRegenerating
-															}
-															placeholder="Use default prompt"
-															// Always show the "Update Binding" action so
-															// users can re-bind their prompt selection as
-															// the default for this document type. The
-															// action bar is lean enough now that there's
-															// always room for it.
-															showBindAction={
-																true
-															}
-															// PromptSelector renders its own Manage
-															// Prompts gear inline. Action slot on Line 3
-															// no longer mirrors this control — it lives
-															// here next to the selector where prompt-
-															// management actions belong.
-															hideManagePromptsAction={
-																false
-															}
-															// Compact sizing matches the 32-px buttons in
-															// the prompt row (Line 4) — non-doc-editor
-															// usages (form contexts in ExistingProjectFlow
-															// etc.) keep the default Radix h-9/text-base.
-															compact={true}
-														/>
-													)}
-												</div>
-
-												{/* Spacer pushes Regenerate + Update using
-									  context to the right edge of the row so the
-									  prompt-related cluster (selector + Manage
-									  Prompts gear + Update Binding) stays
-									  flush-left underneath the document type. */}
-												<div className="flex-1" />
-
-												{/* Wide tier: inline action buttons.
-									  Normally shown at lg+ (1024). When the AI sidebar
-									  is expanded the *available* width shrinks by 28rem
-									  (448px) on top of the 72px nav rail, so even at
-									  the xl breakpoint (1280) only ~760px is left —
-									  not enough for the full inline tier. We bump to
-									  2xl (1536) for the wide tier in that case so the
-									  overflow menu kicks in earlier. */}
-												<div
-													className={`items-center gap-2 ${
-														isAiSidebarExpanded
-															? "hidden 2xl:flex"
-															: "hidden lg:flex"
-													}`}
-												>
-													<TooltipProvider>
-														<Tooltip>
-															<TooltipTrigger
-																asChild
-															>
-																<Button
-																	type="button"
-																	variant="outline"
-																	size="sm"
-																	onClick={
-																		handleDirectRegenerate
-																	}
-																	disabled={
-																		viewOnly ||
-																		isSaving ||
-																		isRegenerating ||
-																		isGenerationRunning ||
-																		proposalUnderReviewElsewhere
-																	}
-																	aria-describedby={
-																		proposalUnderReviewElsewhere
-																			? proposalElsewhereHeldId
-																			: undefined
-																	}
-																	className="h-8 gap-1.5 text-xs"
-																>
-																	<RefreshCw
-																		className={`size-3 ${isRegenerating ? "animate-spin" : ""}`}
-																	/>
-																	<span className="hidden xl:inline">
-																		Regenerate
-																	</span>
-																</Button>
-															</TooltipTrigger>
-															<TooltipContent>
-																{isWaitingForContext ? (
-																	<p>
-																		{tTooltips(
-																			"generationQueued",
-																		)}
-																	</p>
-																) : (
-																	<>
-																		<p>
-																			Regenerate
-																			the
-																			entire
-																			document
-																			using
-																			AI
-																		</p>
-																		<p className="text-xs text-muted-foreground">
-																			Uses
-																			Temporal
-																			workflow
-																			for
-																			reliable
-																			processing
-																		</p>
-																	</>
-																)}
-															</TooltipContent>
-														</Tooltip>
-													</TooltipProvider>
-													{/* Not on a client-document Proposal, which is changed from
-												    the chat or regenerated (Fizzy #2946). */}
-													{!isArtifactProposal && (
-														<TooltipProvider>
-															<Tooltip>
-																<TooltipTrigger
-																	asChild
-																>
-																	<Button
-																		type="button"
-																		variant="outline"
-																		size="sm"
-																		onClick={() =>
-																			void contextUpdate.start()
-																		}
-																		disabled={
-																			viewOnly ||
-																			isSaving ||
-																			isRegenerating ||
-																			isGenerationRunning ||
-																			contextUpdate.isActive ||
-																			proposalUnderReviewElsewhere ||
-																			viewMode ===
-																				"raw"
-																		}
-																		aria-describedby={
-																			proposalUnderReviewElsewhere
-																				? proposalElsewhereHeldId
-																				: undefined
-																		}
-																		className="h-8 gap-1.5 text-xs"
-																	>
-																		{contextUpdate.isLoading ? (
-																			<Loader2 className="size-3 animate-spin" />
-																		) : (
-																			<RefreshCcwDotIcon className="size-3" />
-																		)}
-																		<span className="hidden xl:inline">
-																			Update
-																			using
-																			context
-																		</span>
-																	</Button>
-																</TooltipTrigger>
-																<TooltipContent>
-																	<p>
-																		Update
-																		this
-																		document
-																		with the
-																		latest
-																		context
-																	</p>
-																	<p className="text-xs text-muted-foreground">
-																		{viewMode ===
-																		"raw"
-																			? "Switch to Rich mode to review proposed changes"
-																			: "Reviews recent meeting transcripts and team messages"}
-																	</p>
-																</TooltipContent>
-															</Tooltip>
-														</TooltipProvider>
-													)}
-													{enableCollaboration &&
-														!actionSlot && (
-															<CollaborationStatus
-																isConnected={
-																	isCollabConnected
-																}
-																isSynced={
-																	isCollabSynced
-																}
-																collaborators={
-																	collaborators ??
-																	[]
-																}
-															/>
-														)}
-												</div>
-
-												{/* Narrow tier: overflow menu — visible at the
-									  same widths the wide tier hides. */}
-												<div
-													className={`flex ${
-														isAiSidebarExpanded
-															? "2xl:hidden"
-															: "lg:hidden"
-													}`}
-												>
-													{enableCollaboration &&
-														!actionSlot && (
-															<CollaborationStatus
-																isConnected={
-																	isCollabConnected
-																}
-																isSynced={
-																	isCollabSynced
-																}
-																collaborators={
-																	collaborators ??
-																	[]
-																}
-															/>
-														)}
-													<DropdownMenu>
-														<TooltipProvider>
-															<Tooltip>
-																<TooltipTrigger
-																	asChild
-																>
-																	<DropdownMenuTrigger
-																		asChild
-																	>
-																		<Button
-																			type="button"
-																			variant="outline"
-																			size="sm"
-																			aria-label="More document actions"
-																			disabled={
-																				isSaving
-																			}
-																		>
-																			<MoreHorizontalIcon
-																				strokeWidth={
-																					2.5
-																				}
-																				className="h-4 w-4"
-																			/>
-																		</Button>
-																	</DropdownMenuTrigger>
-																</TooltipTrigger>
-																<TooltipContent>
-																	<p>
-																		More
-																		document
-																		actions
-																	</p>
-																</TooltipContent>
-															</Tooltip>
-														</TooltipProvider>
-														<DropdownMenuContent
-															align="end"
-															className="w-56"
-														>
-															{/* Same gate as the wide-tier button
-																above — this is that action at a
-																narrower breakpoint, not a second
-																opinion on it. */}
-															<DropdownMenuItem
-																onSelect={() =>
-																	handleDirectRegenerate()
-																}
-																disabled={
-																	viewOnly ||
-																	isSaving ||
-																	isRegenerating ||
-																	isGenerationRunning ||
-																	proposalUnderReviewElsewhere
-																}
-																aria-describedby={
-																	proposalUnderReviewElsewhere
-																		? proposalElsewhereHeldId
-																		: undefined
-																}
-															>
-																<RefreshCw
-																	className={`mr-2 h-4 w-4 ${isRegenerating ? "animate-spin" : ""}`}
-																/>
-																Regenerate
-															</DropdownMenuItem>
-															{!isArtifactProposal && (
-																<DropdownMenuItem
-																	onSelect={() =>
-																		void contextUpdate.start()
-																	}
-																	disabled={
-																		viewOnly ||
-																		isSaving ||
-																		isRegenerating ||
-																		isGenerationRunning ||
-																		contextUpdate.isActive ||
-																		proposalUnderReviewElsewhere ||
-																		viewMode ===
-																			"raw"
-																	}
-																	aria-describedby={
-																		proposalUnderReviewElsewhere
-																			? proposalElsewhereHeldId
-																			: undefined
-																	}
-																>
-																	{contextUpdate.isLoading ? (
-																		<Loader2 className="mr-2 h-4 w-4 animate-spin" />
-																	) : (
-																		<RefreshCcwDotIcon className="mr-2 h-4 w-4" />
-																	)}
-																	Update using
-																	context
-																</DropdownMenuItem>
-															)}
-														</DropdownMenuContent>
-													</DropdownMenu>
-												</div>
-											</div>
-										</>
-									)}
+								{actionSlot ? (
+									createPortal(documentControls, actionSlot)
+								) : (
+									<div className="document-actions-container flex items-center justify-end gap-2 px-3">
+										{documentControls}
+									</div>
+								)}
+								{/* Keep the selector mounted so the chosen prompt and version stay bound. */}
+								<div
+									id={documentOptionsId}
+									hidden={
+										isDiffReviewActive ||
+										generating ||
+										(!showDocumentOptions &&
+											!promptSelectorReplacement)
+									}
+									className="border-b px-3 py-2"
+								>
+									<div className="flex items-center flex-wrap gap-2">
+										{promptSelectorReplacement ?? (
+											<PromptSelector
+												agentName="project_document_generator"
+												documentType={document.type}
+												projectId={projectId}
+												value={selectedPromptId}
+												onValueChange={
+													setSelectedPromptId
+												}
+												onPromptVersionChange={
+													setSelectedPromptVersionId
+												}
+												disabled={
+													isSaving || isRegenerating
+												}
+												placeholder="Use default prompt"
+												showBindAction={true}
+												hideManagePromptsAction={false}
+												compact={true}
+											/>
+										)}
+										<Button
+											type="button"
+											variant="outline"
+											size="sm"
+											onClick={handleDirectRegenerate}
+											disabled={
+												viewOnly ||
+												isSaving ||
+												isRegenerating ||
+												isGenerationRunning ||
+												proposalUnderReviewElsewhere
+											}
+											aria-describedby={heldDescription}
+											title={
+												isWaitingForContext
+													? tTooltips(
+															"generationQueued",
+														)
+													: "Regenerate the entire document"
+											}
+										>
+											<RefreshCw
+												className={cn(
+													"size-3.5",
+													isRegenerating &&
+														"animate-spin",
+												)}
+											/>{" "}
+											Regenerate
+										</Button>
+									</div>
 								</div>
-
 								{/* Toolbar - Only show in rich mode. Visual-slot
 								    insert controls (toolbar and slash command)
 								    need the Glossy gate and an eligible type. */}
-								{viewMode === "rich" && (
-									<VisualSlotControlsGate
-										editor={editor}
-										documentType={document.type}
-									>
-										{(visualSlots) => (
-											<EditorToolbar
-												editor={editor}
-												onImageUpload={
-													handleImageUpload
-												}
-												visualSlots={visualSlots}
-											/>
-										)}
-									</VisualSlotControlsGate>
-								)}
+								{viewMode === "rich" &&
+									!showDiffPreviewPanes && (
+										<VisualSlotControlsGate
+											editor={editor}
+											documentType={document.type}
+										>
+											{(visualSlots) => (
+												<EditorToolbar
+													editor={editor}
+													onImageUpload={
+														handleImageUpload
+													}
+													visualSlots={visualSlots}
+												/>
+											)}
+										</VisualSlotControlsGate>
+									)}
 
 								{/* Non-blocking banner when generation progress overlay is dismissed */}
 								{isProgressDismissed &&
@@ -11824,7 +11364,12 @@ function DocumentEditorInner({
 							    scroll area while a long document is reviewed. */}
 											<div className="sticky top-0 z-20 bg-background">
 												{isDiffReviewActive && (
-													<div className="flex items-center justify-end border-b border-border bg-muted/30 px-4 py-2">
+													<div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-background px-3 py-2">
+														<span className="text-sm font-medium">
+															{tTooltips(
+																"reviewHeading",
+															)}
+														</span>
 														<DiffViewModeToggle
 															value={diffViewMode}
 															onChange={
@@ -11835,6 +11380,11 @@ function DocumentEditorInner({
 												)}
 												{hasPendingConfirm && (
 													<DiffReviewBar
+														onReviewInline={() =>
+															setDiffViewMode(
+																"inline",
+															)
+														}
 														editor={editor}
 														mode={
 															effectiveDiffViewMode
@@ -11857,7 +11407,7 @@ function DocumentEditorInner({
 													/>
 												)}
 												{contextUpdate.isLoading && (
-													<div className="sticky top-0 z-10 flex items-center gap-3 px-4 py-2 bg-muted/50 border-b border-border text-sm backdrop-blur-sm">
+													<div className="sticky top-0 z-10 flex flex-wrap items-center gap-3 px-4 py-2 bg-muted/50 border-b border-border text-sm backdrop-blur-sm">
 														<Loader2 className="h-4 w-4 animate-spin text-primary shrink-0" />
 														<span className="font-medium text-foreground">
 															{
@@ -11877,25 +11427,64 @@ function DocumentEditorInner({
 														</span>
 													</div>
 												)}
-												{contextUpdate.showingDiff && (
-													<DiffReviewBar
-														editor={editor}
-														mode={
-															effectiveDiffViewMode
-														}
-														onAcceptAll={() => {
-															void contextUpdate.confirm();
-														}}
-														onRejectAll={() => {
-															contextUpdate.reject();
-														}}
-														onBeforeChange={() => {
-															isDiffReviewEditRef.current = true;
-														}}
-														onAfterChange={() => {
-															isDiffReviewEditRef.current = false;
-														}}
-													/>
+												{contextUpdate.needsRestore ? (
+													<div
+														role="alert"
+														className="sticky top-0 z-10 flex flex-wrap items-center gap-2 border-b bg-card px-4 py-2 text-sm"
+													>
+														<span className="min-w-0 flex-1">
+															{tContextReview(
+																"restoreSaved",
+															)}
+														</span>
+														<Button
+															type="button"
+															size="sm"
+															variant="outline"
+															disabled={
+																!canReviewContext
+															}
+															onClick={
+																contextUpdate.retryRestore
+															}
+														>
+															{tContextReview(
+																"retryRestore",
+															)}
+														</Button>
+													</div>
+												) : (
+													contextUpdate.showingDiff && (
+														<DiffReviewBar
+															onReviewInline={() =>
+																setDiffViewMode(
+																	"inline",
+																)
+															}
+															paused={
+																!canReviewContext
+															}
+															isApplying={
+																contextUpdate.isApplying
+															}
+															editor={editor}
+															mode={
+																effectiveDiffViewMode
+															}
+															onAcceptAll={() => {
+																void contextUpdate.confirm();
+															}}
+															onRejectAll={() => {
+																contextUpdate.reject();
+															}}
+															onBeforeChange={() => {
+																isDiffReviewEditRef.current = true;
+															}}
+															onAfterChange={() => {
+																isDiffReviewEditRef.current = false;
+															}}
+														/>
+													)
 												)}
 												{sectionReview.isRequesting && (
 													<output
@@ -11954,6 +11543,14 @@ function DocumentEditorInner({
 															</output>
 														</section>
 														<DiffReviewBar
+															isApplying={
+																sectionReview.isApplying
+															}
+															onReviewInline={() =>
+																setDiffViewMode(
+																	"inline",
+																)
+															}
 															editor={editor}
 															mode={
 																effectiveDiffViewMode
@@ -12000,19 +11597,88 @@ function DocumentEditorInner({
 											)}
 											{contextUpdate.showingDiff &&
 												contextUpdate.preview
+													?.needsHumanResolution && (
+													<p
+														role="alert"
+														className="mx-4 mt-2 flex items-start gap-2 text-sm font-medium text-foreground"
+													>
+														<AlertTriangle
+															aria-hidden
+															className="mt-0.5 size-4 shrink-0 text-highlight"
+														/>
+														{tTooltips(
+															"checkSources",
+														)}
+													</p>
+												)}
+											{contextUpdate.showingDiff &&
+												contextUpdate.preview
 													?.summary && (
-													<div className="mx-4 mt-2 rounded-md border border-border bg-card px-3 py-2">
-														<p className="text-xs font-medium text-muted-foreground uppercase tracking-[0.2em]">
-															AI Summary
-														</p>
-														<p className="mt-1 text-sm text-foreground/80">
+													<p className="mx-4 mt-2 text-sm text-muted-foreground">
+														{
+															contextUpdate
+																.preview.summary
+														}
+													</p>
+												)}
+											{contextUpdate.showingDiff &&
+												Boolean(
+													contextUpdate.preview
+														?.sources?.length,
+												) && (
+													<details
+														className="mx-4 mt-2 text-xs text-muted-foreground"
+														open={
+															contextUpdate
+																.preview
+																?.needsHumanResolution ||
+															undefined
+														}
+													>
+														<summary className="cursor-pointer font-medium text-foreground">
+															{tContextReview(
+																"sourcesConsidered",
+															)}{" "}
+															(
 															{
 																contextUpdate
 																	.preview
-																	.summary
+																	?.sources
+																	.length
 															}
-														</p>
-													</div>
+															)
+														</summary>
+														<ul className="mt-2 max-h-32 overflow-y-auto space-y-1">
+															{contextUpdate.preview?.sources.map(
+																({
+																	label,
+																	date,
+																}) => (
+																	<li
+																		key={JSON.stringify(
+																			[
+																				label,
+																				date,
+																			],
+																		)}
+																		className="flex justify-between gap-3"
+																	>
+																		<bdi className="break-words min-w-0">
+																			{
+																				label
+																			}
+																		</bdi>
+																		<span className="shrink-0">
+																			{date ??
+																				tContextReview(
+																					"undated",
+																				)}
+																		</span>
+																	</li>
+																),
+															)}
+														</ul>
+													</details>
 												)}
 											<div
 												{...contentThemeProps}
@@ -12060,7 +11726,7 @@ function DocumentEditorInner({
 													<EditorContent
 														editor={editor}
 														className={cn(
-															"prose prose-sm max-w-none dark:prose-invert",
+															"project-document-prose prose max-w-none dark:prose-invert",
 															showsSavedBody &&
 																"hidden",
 														)}
@@ -12151,7 +11817,7 @@ function DocumentEditorInner({
 													disabled={isLoading}
 													className="gap-1.5"
 												>
-													<SparklesIcon className="size-3.5" />
+													<StellaIcon className="size-3.5" />
 													Ask About Selection
 												</Button>
 											</div>
@@ -12258,11 +11924,11 @@ function DocumentEditorInner({
 										queryKey:
 											orpc.projects.documents.get.queryKey(
 												{
-													input: {
-														id: documentId,
+													input: editorDocumentInput(
+														documentId,
 														projectId,
 														organizationId,
-													},
+													),
 												},
 											),
 									});
@@ -12732,13 +12398,9 @@ function DocumentEditorInner({
 							</span>
 						)}
 						{/* Polite live region — announces scroll-to-mention navigation to screen readers */}
-						<div
-							role="status"
-							aria-live="polite"
-							className="sr-only"
-						>
+						<output aria-live="polite" className="sr-only">
 							{scrollAnnouncement}
-						</div>
+						</output>
 					</HydratedMessagesProvider>
 				</DocumentAssistantOutcomesProvider>
 			</AttachmentRegistryProvider>
@@ -12907,7 +12569,6 @@ function RegenerationConfirmDialog({
 interface ConfirmChangesProps {
 	recordVerdict: DraftVerdictRecorder;
 	args: any;
-	respond: any;
 	status: any;
 	/**
 	 * Each says what the proposal was answered with; `null` from an Accept
@@ -12926,7 +12587,6 @@ interface ConfirmChangesProps {
 function ConfirmChanges({
 	args,
 	recordVerdict,
-	respond,
 	status,
 	onConfirm,
 	onReject,

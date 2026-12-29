@@ -1,7 +1,7 @@
 import { ORPCError } from "@orpc/client";
 import {
-	getDocumentById,
 	getDocumentVersions,
+	getDocumentVersionTarget,
 	hasProjectAccess,
 } from "@repo/database";
 import { z } from "zod";
@@ -49,7 +49,10 @@ export const listVersionsProcedure = tenantProtectedProcedure
 		}
 
 		// Verify document belongs to project
-		const document = await getDocumentById(input.documentId);
+		const document = await getDocumentVersionTarget(
+			input.projectId,
+			input.documentId,
+		);
 
 		if (!document || document.projectId !== input.projectId) {
 			throw new ORPCError("NOT_FOUND", {

@@ -244,6 +244,31 @@ describe("how it reaches the gateway", () => {
 		expect(mocks.closeClient).not.toHaveBeenCalled();
 	});
 
+	it("finishes discovery on timeout and closes a late connection exactly once", async () => {
+		vi.useFakeTimers();
+		try {
+			const client = { listTools: mocks.listTools };
+			let connect!: (value: typeof client) => void;
+			mocks.createMcpClient.mockReturnValueOnce(
+				new Promise<typeof client>((resolve) => {
+					connect = resolve;
+				}),
+			);
+			const completed = vi.fn();
+			const pending = loadFabricPlatformTools(ACTOR).then(completed);
+			await vi.advanceTimersByTimeAsync(8000);
+			expect(completed).toHaveBeenCalledWith(null);
+			expect(mocks.closeClient).not.toHaveBeenCalled();
+			connect(client);
+			await vi.advanceTimersByTimeAsync(0);
+			await pending;
+			expect(mocks.closeClient).toHaveBeenCalledExactlyOnceWith(client);
+			expect(mocks.listTools).not.toHaveBeenCalled();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("goes on without the tools when the gateway cannot be reached, and does not retry every turn", async () => {
 		mocks.listTools.mockRejectedValue(new Error("connection refused"));
 
@@ -886,7 +911,9 @@ describe("Direct confirmation is unavailable without a durable action receipt", 
 		const platform = await loadFabricPlatformTools(ACTOR, {
 			confirmationMode: "unavailable",
 		});
-		if (!platform) throw new Error("Expected tools");
+		if (!platform) {
+			throw new Error("Expected tools");
+		}
 		return platform;
 	}
 	it("keeps read-only tool calls available", async () => {
@@ -908,10 +935,11 @@ describe("Direct confirmation is unavailable without a durable action receipt", 
 		).resolves.toMatchObject({
 			code: "DIRECT_APPROVAL_UNSUPPORTED",
 			requiresConfirmation: false,
-			error: expect.stringContaining("Advisor Simple (Orchestrator)"),
+			error: expect.stringContaining("choose Stella under Chat options"),
 		});
-		for (const [call] of mocks.callTool.mock.calls)
+		for (const [call] of mocks.callTool.mock.calls) {
 			expect(call).toMatchObject({ arguments: { dryRun: true } });
+		}
 	});
 	it("never accepts runApproved on the unavailable surface", async () => {
 		const platform = await direct();

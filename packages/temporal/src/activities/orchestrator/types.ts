@@ -421,6 +421,8 @@ export interface RuntimeAuthorityRequest {
 export interface ExecuteAgentAsToolInput extends SecondaryUsageInput {
 	/** Model selected for the Advisor delegation. */
 	modelOverride?: string;
+	/** An automatically offered specialist must still resolve to the exact system agent. */
+	systemSpecialist?: boolean;
 	agentId: string;
 	input: Record<string, unknown>;
 	userId: string;
@@ -677,6 +679,8 @@ export interface AgentCardCapabilities {
 export interface DelegateToAgentInput extends SecondaryUsageInput {
 	/** Model selected for the Advisor delegation. */
 	modelOverride?: string;
+	/** An automatically offered specialist must still resolve to the exact system agent. */
+	systemSpecialist?: boolean;
 	agentId: string;
 	message: string;
 	/**

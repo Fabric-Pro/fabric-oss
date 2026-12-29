@@ -532,7 +532,7 @@ describe("Advisor document retrieval attribution", () => {
 						userId: SESSION_USER_ID,
 						organizationId: ORGANIZATION_ID,
 					},
-					select: { id: true },
+					select: { id: true, status: true, visibility: true },
 				});
 			}
 		},

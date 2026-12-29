@@ -2,6 +2,9 @@
 
 import { LiveAnnouncerRegion } from "@saas/shared/components/LiveAnnouncer";
 import { sharedDocumentChat } from "./orchestrator/shared-document-chat";
+import { chatStarters } from "./shared/ChatWelcome";
+import { StellaPrompt, StellaReplyLabel } from "./shared/StellaPrompt";
+import { useStellaDraft } from "./shared/use-stella-draft";
 
 /**
  * FabricTemporalOrchestratorChat - Temporal-based orchestrator chat component
@@ -26,12 +29,20 @@ import {
 	DEFAULT_AI_CHAT_MIME_ALLOWLIST,
 	isClientRenderableAiChatImage,
 } from "@repo/utils/ai-chat-attachment";
+import { hasTutorQuestion } from "@repo/utils/socratic-tutor";
+import { guideActions, guideCheckpoint } from "@repo/utils/stella-guide";
 import { useOptionalFabricAgentLauncher } from "@saas/agents/components/FabricAgentLauncher";
 import { AgentVersionIdentity } from "@saas/agents/components/FabricChat/shared/AgentVersionIdentity";
-import { getSelectedAgentInstanceId } from "@saas/agents/components/FabricChat/shared/agent-selection";
+import {
+	chatPlanModel,
+	getSelectedAgentInstanceId,
+	planModelPick,
+	selectionForConversation,
+} from "@saas/agents/components/FabricChat/shared/agent-selection";
 import { StoppedIndicator } from "@saas/agents/components/StoppedIndicator";
 import { useMultiAgentChat } from "@saas/agents/hooks/useMultiAgentChat";
 import { useStableHandlers } from "@saas/agents/hooks/useStableHandlers";
+import { getConversationPlanModel } from "@saas/agents/lib/direct-chat-tools";
 import { multiAgentExecutionFields } from "@saas/agents/lib/multi-agent-turn";
 import { LimitBanner } from "@saas/ai/components/shared/LimitBanner";
 import { useSession } from "@saas/auth/hooks/use-session";
@@ -56,7 +67,6 @@ import { ClarifyingQuestionCard } from "@saas/shared/components/copilot/Clarifyi
 import { CopilotSidebarAttachments } from "@saas/shared/components/copilot/CopilotSidebarAttachments";
 import type { AttachedFile as CopilotAttachedFile } from "@saas/shared/components/copilot/use-copilot-document-upload";
 import { RobotIcon } from "@saas/shared/components/icons/RobotIcon";
-import { SparklesIcon as GenieSparklesIcon } from "@saas/shared/components/icons/SparklesIcon";
 import { orpcClient } from "@shared/lib/orpc-client";
 import { orpc } from "@shared/lib/orpc-query-utils";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -105,7 +115,6 @@ import {
 	ConversationContent,
 	ConversationScrollButton,
 } from "../../../../../components/ai-elements/conversation";
-import { DeferredResponse as Response } from "../../../../../components/ai-elements/deferred-response";
 import {
 	McpAppFrame,
 	prefetchMcpAppHtml,
@@ -193,6 +202,7 @@ import { ApprovalPanel } from "./orchestrator/ApprovalPanel";
 import {
 	selectLiveStoppedAssistantMessages,
 	selectLiveUserMessages,
+	selectUnpersistedHistory,
 	stoppedAnswerText,
 	turnQuestionMessageId,
 } from "./orchestrator/live-user-messages";
@@ -219,7 +229,10 @@ import { hasActiveContext } from "./shared/active-context";
 import { ChatComposerHeader } from "./shared/ChatComposerHeader";
 import { ChatFailureNotice } from "./shared/ChatFailureNotice";
 import { ChatRestoreLoading } from "./shared/ChatRestoreLoading";
+import { DrawerSuggestions } from "./shared/DrawerWelcome";
 import { MemoizedRow } from "./shared/MemoizedRow";
+import { StellaResponse as Response } from "./shared/StellaResponse";
+import { StellaSources } from "./shared/StellaSources";
 import { TruncationNotice } from "./shared/TruncationNotice";
 import { toToolCallItems } from "./shared/tool-call-items";
 import { useProviderPickStatus } from "./shared/use-provider-pick-status";
@@ -321,7 +334,7 @@ export function FabricTemporalOrchestratorChat({
 	onActivityChange,
 	onUsageChange: _onUsageChange, // TODO: Implement usage tracking for Temporal orchestrator
 	agentId: _agentId = "fabric-ai",
-	agentName: _agentName = "Advisor",
+	agentName: _agentName = "Stella",
 	agentDescription:
 		_agentDescription = "Durable multi-agent orchestration powered by Temporal.",
 	attachedWorkspaceIds,
@@ -345,6 +358,7 @@ export function FabricTemporalOrchestratorChat({
 	onEscClose,
 	onStreamingChange,
 	compactMode = false,
+	drawerStart,
 	showToolPicker = true,
 	telemetrySurface,
 	recentConversation = null,
@@ -387,7 +401,8 @@ export function FabricTemporalOrchestratorChat({
 	const [pendingSend, setPendingSend] = useState<string | null>(null);
 	const preparingSendRef = useRef(false);
 	const queryClient = useQueryClient();
-	const [input, setInput] = useState(initialInput ?? "");
+	const { input, setInput, notes, editNotes, starter } =
+		useStellaDraft(initialInput);
 	const [completedExecutions, setCompletedExecutions] = useState<
 		CompletedExecution[]
 	>([]);
@@ -733,11 +748,13 @@ export function FabricTemporalOrchestratorChat({
 			Boolean(user?.id) && Boolean(organizationId) && showAgentPicker,
 	});
 
+	const savedAgent = useRef<SelectedAgent | null>(null);
 	const persistAgentSelection = useMutation({
 		mutationFn: async (agents: SelectedAgent[]) => {
 			if (!organizationId) {
 				return;
 			}
+			savedAgent.current = agents[0] ?? null;
 			return orpcClient.users.chatAgentSelection.set({
 				organizationId,
 				selectedAgents: agents.map((agent) => ({
@@ -789,6 +806,7 @@ export function FabricTemporalOrchestratorChat({
 		agentSelectionHydratedRef.current = true;
 		const [first, ...rest] = data.selectedAgents;
 		const initial = first ?? data.defaultAgent;
+		savedAgent.current = (initial as SelectedAgent | undefined) ?? null;
 		restoreSavedAgents(
 			initial ? (initial as SelectedAgent) : undefined,
 			rest as SelectedAgent[],
@@ -799,6 +817,48 @@ export function FabricTemporalOrchestratorChat({
 	// turns (`COPILOTKIT_MULTI_AGENT_CHAT`) agents picked after it send the
 	// next message to each of them.
 	const handleToggleAgent = multiAgent.toggle;
+	// Reuse the conversation's chat-only selection, never the account preference.
+	const restoredModelThread = useRef<string | null>(null);
+	const storedPick = getConversationPlanModel(activeConversation?.metadata);
+	useEffect(() => {
+		if (!showAgentPicker) {
+			return;
+		}
+		const id = activeConversationId ?? null;
+		if (restoredModelThread.current === id) {
+			return;
+		}
+		if (id && activeConversation?.id !== id) {
+			return;
+		}
+		restoredModelThread.current = id;
+		if (id && id === selfCreatedConversationIdRef.current) {
+			return;
+		}
+		if (id && storedPick) {
+			multiAgent.restoreChatModel(planModelPick(storedPick));
+		} else {
+			const saved = savedAgent.current;
+			setSelectedAgent((current) =>
+				selectionForConversation({ current, kept: null, saved }),
+			);
+		}
+	}, [
+		showAgentPicker,
+		activeConversationId,
+		activeConversation?.id,
+		storedPick,
+		multiAgent.restoreChatModel,
+	]);
+	const conversationModel = useMemo(
+		() =>
+			selectedAgent?.chatOnly
+				? chatPlanModel(selectedAgent)
+				: storedPick
+					? null
+					: undefined,
+		[selectedAgent, storedPick?.canonicalName],
+	);
 
 	// Undefined for a registered agent, which carries no model of its own. The
 	// run then resolves the workspace default exactly as it did before the
@@ -945,6 +1005,7 @@ export function FabricTemporalOrchestratorChat({
 		isInFlight: isLoading || isAwaitingApproval,
 		onStop: handleStopFromEsc,
 		onClose: onEscClose,
+		enabled: !compactMode || Boolean(onEscClose),
 	});
 
 	// Pre-fetch MCP App HTML when streaming tool calls arrive with a resourceUri.
@@ -2029,6 +2090,9 @@ export function FabricTemporalOrchestratorChat({
 					// with the execution, preventing a race where the metadata
 					// update effect fires first and corrupts the metadata.
 					await saveExecution({
+						...(conversationModel !== undefined
+							? { planModel: conversationModel }
+							: {}),
 						conversationId: result.id,
 						execution,
 						messages: [userMsg, ...clarificationMsgs, assistantMsg],
@@ -2054,6 +2118,9 @@ export function FabricTemporalOrchestratorChat({
 					].filter((id): id is string => typeof id === "string");
 
 					await saveExecution({
+						...(conversationModel !== undefined
+							? { planModel: conversationModel }
+							: {}),
 						conversationId,
 						execution,
 						messages: [userMsg, ...clarificationMsgs, assistantMsg],
@@ -2101,6 +2168,7 @@ export function FabricTemporalOrchestratorChat({
 			messages,
 			convertStepResults,
 			createOrchestratorConversation,
+			conversationModel,
 			saveExecution,
 			onConversationCreated,
 			onConversationSaved,
@@ -2880,7 +2948,7 @@ export function FabricTemporalOrchestratorChat({
 	) => {
 		const text = typeof prompt === "string" ? prompt : input;
 		if (!text.trim() || isLoading || preparingSendRef.current) {
-			return;
+			return false;
 		}
 		preparingSendRef.current = true;
 		setPendingSend(text.trim());
@@ -2916,6 +2984,7 @@ export function FabricTemporalOrchestratorChat({
 				setPendingSend(null);
 			}
 		}
+		return handedOff;
 	};
 
 	const autoSentRef = useRef(false);
@@ -2952,6 +3021,7 @@ export function FabricTemporalOrchestratorChat({
 			const isModification = hasModificationIndicators(content);
 			const success = await sendFollowUp(content, isModification);
 			if (success) {
+				endPreparation();
 				toast.info(
 					isModification
 						? "Modification request sent"
@@ -3079,7 +3149,7 @@ export function FabricTemporalOrchestratorChat({
 
 						return threadMessages;
 					}),
-					...messages
+					...selectUnpersistedHistory(messages, completedExecutions)
 						.filter(
 							(m) =>
 								!m.isStreaming &&
@@ -3253,30 +3323,6 @@ export function FabricTemporalOrchestratorChat({
 		}
 	};
 
-	// Quick suggestion chips for welcome screen
-	const quickSuggestions = [
-		{
-			label: "Plan",
-			icon: <NotebookPen className="h-4 w-4" />,
-			value: "Help me plan a new feature",
-		},
-		{
-			label: "Query",
-			icon: <Search className="h-4 w-4" />,
-			value: "Query my connected services",
-		},
-		{
-			label: "Document",
-			icon: <ScrollText className="h-4 w-4" />,
-			value: "Generate documentation",
-		},
-		{
-			label: "Tasks",
-			icon: <SquareCheckBig className="h-4 w-4" />,
-			value: "Create tasks in my project management tool",
-		},
-	];
-
 	const handleSuggestionClick = (value: string) => {
 		setInput(value);
 		inputRef.current?.focus();
@@ -3308,8 +3354,12 @@ export function FabricTemporalOrchestratorChat({
 	const composerContext = {
 		workspaceIds: attachedWorkspaceIds,
 		mcpConfigIds: selectedConversationMcpIds ?? enabledToolIds ?? undefined,
-		agentIds: enabledAgentIds || undefined,
-		fabricToolIds: enabledFabricToolIds || undefined,
+		agentIds: prioritizedAgentIds?.length
+			? (enabledAgentIds ?? undefined)
+			: undefined,
+		fabricToolIds: prioritizedToolIds?.length
+			? (enabledFabricToolIds ?? undefined)
+			: undefined,
 		integrationIds: enabledIntegrationIds || undefined,
 		projectId: attachedProjectId,
 	};
@@ -3325,7 +3375,7 @@ export function FabricTemporalOrchestratorChat({
 		welcomeMode === "focused-agent"
 			? _agentDescription ||
 				"Fabric will keep this run focused on the selected external agent and its capabilities."
-			: "Ask Fabric to plan, research, generate, and coordinate work across your tools.";
+			: "";
 	// Use agent-configured starter messages if available, otherwise defaults.
 	// Legacy emoji strings (🤖, 🔍, ⚖️, ✍️, etc.) are mapped to crisp modern vector icons.
 	const renderStarterIcon = (emoji?: string, label?: string) => {
@@ -3380,24 +3430,39 @@ export function FabricTemporalOrchestratorChat({
 		agentSuggestions ??
 		(welcomeMode === "focused-agent"
 			? focusedAgentSuggestions
-			: quickSuggestions);
+			: chatStarters);
 	const welcomeTips =
 		welcomeMode === "focused-agent"
 			? [
 					{
-						text: "This workspace runs through the Temporal orchestrator, but delegation is constrained to the selected agent.",
+						text: "Only the selected agent can receive work from this chat.",
 					},
 				]
-			: [
-					{
-						text: "Runs keep plan state, approvals, and execution history together.",
-					},
-				];
-
+			: [];
 	// Completed turns sit still during streamed updates unless their data or
 	// shared render inputs change (Fizzy #3443). Row events use the latest
 	// handlers through useStableHandlers, including after a skipped render.
 	const rowActions = useStableHandlers({
+		// A widget must never consume a draft or piggyback on pending uploads.
+		sendAppMessage: async (text: string) => {
+			if (
+				input.trim() ||
+				attachedImages.length ||
+				attachedDocuments.length ||
+				templateInstructions ||
+				templateIntegrationIds.length ||
+				templateMcpConfigIds.length ||
+				templateFabricToolIds.length ||
+				isLoading ||
+				preparingSendRef.current
+			) {
+				toast.info(
+					"Finish your current message before sending from an app.",
+				);
+				return false;
+			}
+			return handleSendMessage(text);
+		},
 		openFrame,
 		continue: (prompt: string) => void handleSendMessage(prompt),
 		setLightboxImageUrl,
@@ -3420,7 +3485,51 @@ export function FabricTemporalOrchestratorChat({
 		!liveMultiAgentView &&
 		!(state.status === "failed" && state.result?.error);
 	const isWelcome = isEmptyThread && !compactMode;
+	// The picker itself displays a single model. Keep a separate badge for
+	// an agent, an inactive choice or a multi-agent comparison.
+	const showPickBadge = Boolean(
+		selectedAgent &&
+			(!selectedAgent.modelOverride ||
+				inactiveProviderNote ||
+				multiAgent.extraAgents.length),
+	);
+	const hasHeaderSelection =
+		showAgentPicker &&
+		(!isWelcome || showPickBadge || multiAgent.extraAgents.length > 0);
+	const modelPicker =
+		hasMounted && showAgentPicker ? (
+			<AgentModelPicker
+				selectedAgents={[
+					...(selectedAgent ? [selectedAgent] : []),
+					...multiAgent.extraAgents,
+				]}
+				onToggleAgent={handleToggleAgent}
+				organizationId={organizationId}
+				catalog={agentPickerCatalog}
+			/>
+		) : null;
+	const isDrawerStart = isEmptyThread && compactMode;
 
+	const latestSessionReply =
+		messages.at(-1)?.role === "assistant"
+			? messages.at(-1)?.content
+			: completedExecutions.at(-1)?.response;
+	const guide = latestSessionReply
+		? guideCheckpoint(latestSessionReply)
+		: null;
+	const showSessionActions =
+		!input.trim() &&
+		!isLoading &&
+		!isPreparingSend &&
+		!pendingSend &&
+		!attachedImages.length &&
+		!attachedDocuments.length &&
+		!templateInstructions &&
+		!!latestSessionReply &&
+		!templateIntegrationIds.length &&
+		!templateMcpConfigIds.length &&
+		!templateFabricToolIds.length &&
+		(guide || hasTutorQuestion(latestSessionReply));
 	const composer = (
 		<div
 			className={cn(
@@ -3442,11 +3551,12 @@ export function FabricTemporalOrchestratorChat({
 							busy={isPreparingSend || isLoading}
 							onContinueInChat={
 								shownBudgetStop && stoppedTurnId
-									? () =>
-											handleSendMessage(
+									? async () => {
+											await handleSendMessage(
 												"Continue",
 												stoppedTurnId,
-											)
+											);
+										}
 									: undefined
 							}
 							onContinue={(newConversationId) => {
@@ -3457,10 +3567,56 @@ export function FabricTemporalOrchestratorChat({
 							}}
 						/>
 					)}
+				{showSessionActions && (
+					<fieldset
+						aria-label={
+							guide ? "Guide controls" : "Answer the tutor"
+						}
+						className="mb-2 flex flex-wrap items-center gap-1"
+					>
+						{(guide
+							? guideActions(guide.step)
+							: [
+									"A",
+									"B",
+									"C",
+									latestSessionReply.includes("· Try again")
+										? "Show answer"
+										: "Hint",
+									"Wrap up",
+								]
+						).map((answer) => (
+							<Button
+								key={answer}
+								size="sm"
+								variant={
+									answer.length === 1 ? "outline" : "ghost"
+								}
+								aria-label={
+									answer.length === 1
+										? `Choose ${answer}`
+										: answer
+								}
+								onClick={() =>
+									void rowActions.sendAppMessage(answer)
+								}
+							>
+								{answer}
+							</Button>
+						))}
+					</fieldset>
+				)}
 				<ChatInput
 					ref={inputRef}
-					value={input}
-					onChange={setInput}
+					value={notes}
+					starter={starter}
+					pinHeader={Boolean(
+						hasActiveContext(composerContext) ||
+							showPickBadge ||
+							multiAgent.extraAgents.length ||
+							lockConversationToolPicker,
+					)}
+					onChange={editNotes}
 					onSend={handleSendMessage}
 					onStop={
 						isLoading || isAwaitingApproval
@@ -3473,7 +3629,12 @@ export function FabricTemporalOrchestratorChat({
 					pendingApproval={isAwaitingApproval}
 					isLoading={isLoading || pendingSend !== null}
 					variant={isWelcome ? "hero" : "default"}
-					placeholder="Ask Fabric anything... (type @ to mention a template)"
+					modelPickerSlot={isWelcome ? modelPicker : undefined}
+					hasHeaderContent={hasHeaderSelection || showComposerActions}
+					placeholder={
+						(isDrawerStart && drawerStart?.placeholder) ||
+						"Message Stella…"
+					}
 					attachTooltip="Attach files"
 					attachDisabled={false}
 					onAttachClick={handleAttachClick}
@@ -3550,24 +3711,15 @@ export function FabricTemporalOrchestratorChat({
 					onMergedFabricToolIdsChange={setTemplateFabricToolIds}
 					headerSlot={
 						<ChatComposerHeader
-							showSelection={showAgentPicker}
+							compact={compactMode}
+							showSelection={hasHeaderSelection}
 							showActions={showComposerActions}
 							selection={
 								hasMounted &&
 								showAgentPicker && (
 									<div className="flex items-center gap-2">
-										<AgentModelPicker
-											selectedAgents={[
-												...(selectedAgent
-													? [selectedAgent]
-													: []),
-												...multiAgent.extraAgents,
-											]}
-											onToggleAgent={handleToggleAgent}
-											organizationId={organizationId}
-											catalog={agentPickerCatalog}
-										/>
-										{selectedAgent ? (
+										{!isWelcome && modelPicker}
+										{selectedAgent && showPickBadge ? (
 											<Badge
 												variant="secondary"
 												className="gap-1 rounded-full"
@@ -3628,7 +3780,11 @@ export function FabricTemporalOrchestratorChat({
 							{hasMounted && (
 								<>
 									<ActiveContextIndicator
-										className="flex-nowrap"
+										className={
+											compactMode
+												? undefined
+												: "flex-nowrap"
+										}
 										{...composerContext}
 										onProjectRemove={removeProject}
 										projectRemoveDisabled={
@@ -3656,15 +3812,16 @@ export function FabricTemporalOrchestratorChat({
 										!lockConversationToolPicker && (
 											<Button
 												type="button"
-												variant="outline"
+												variant="ghost"
 												size="sm"
+												className="h-7 gap-1.5 px-2 text-xs text-muted-foreground"
 												onClick={() =>
 													setConversationToolPickerOpen(
 														true,
 													)
 												}
 											>
-												<Wrench className="mr-2 h-4 w-4" />
+												<Wrench className="size-3.5" />
 												Chat tools
 											</Button>
 										)}
@@ -3714,7 +3871,13 @@ export function FabricTemporalOrchestratorChat({
 	}
 	return (
 		<div className="flex h-full overflow-hidden">
-			<div className="flex min-w-0 flex-1 flex-col">
+			<div
+				className={cn(
+					"flex min-w-0 flex-1 flex-col",
+					isDrawerStart &&
+						"overflow-y-auto pt-[clamp(1rem,15dvh,8rem)] pb-4 [&>*]:shrink-0",
+				)}
+			>
 				<LiveAnnouncerRegion
 					data-testid="send-preparation-status"
 					announcement={
@@ -3728,62 +3891,12 @@ export function FabricTemporalOrchestratorChat({
 
 				{isEmptyThread ? (
 					compactMode ? (
-						/* The drawer's empty state: Databricks Genie style
-						   centered hero + structured starter rows, sized for a side panel. */
-						<div className="flex h-full flex-col overflow-y-auto px-4 py-6 sm:px-6">
-							<div className="mx-auto my-auto flex w-full max-w-2xl flex-col gap-6">
-								<div className="flex flex-col items-center gap-2 text-center">
-									<GenieSparklesIcon
-										className="size-9"
-										aria-hidden="true"
-									/>
-									<h2 className="mt-1 text-xl font-semibold leading-7 tracking-[-0.015em] text-foreground">
-										What can I help you with?
-									</h2>
-									<p className="text-[13px] text-muted-foreground">
-										Ask questions, analyze workspace data,
-										or run multi-step tasks
-									</p>
-								</div>
-								<div className="flex flex-col gap-2">
-									<div className="px-1 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
-										Suggested prompts
-									</div>
-									<ul className="flex flex-col divide-y divide-border overflow-hidden rounded-lg border border-border bg-card shadow-2xs">
-										{welcomeSuggestions.map(
-											(suggestion) => (
-												<li key={suggestion.label}>
-													<button
-														type="button"
-														onClick={() =>
-															handleSuggestionClick(
-																suggestion.value,
-															)
-														}
-														className="flex w-full items-start gap-3 px-3.5 py-3 text-left text-[13px] leading-5 text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
-													>
-														<span className="mt-0.5 flex size-4 shrink-0 items-center justify-center text-primary [&_svg]:size-4">
-															{suggestion.icon}
-														</span>
-														<span className="min-w-0">
-															<span className="font-medium text-foreground">
-																{
-																	suggestion.label
-																}
-															</span>{" "}
-															&mdash;{" "}
-															{suggestion.value}
-														</span>
-													</button>
-												</li>
-											),
-										)}
-									</ul>
-								</div>
-							</div>
-						</div>
+						<h2 className="mx-auto w-full max-w-3xl px-4 text-portal-section font-medium text-foreground">
+							{drawerStart?.title ?? "What can I help you with?"}
+						</h2>
 					) : (
 						<ChatWelcome
+							drafting={Boolean(input.trim())}
 							title={welcomeTitle}
 							subtitle={welcomeSubtitle}
 							suggestions={welcomeSuggestions}
@@ -3928,11 +4041,11 @@ export function FabricTemporalOrchestratorChat({
 																				)}
 																			</div>
 																		)}
-																	<Response>
+																	<StellaPrompt>
 																		{
 																			execution.userMessage
 																		}
-																	</Response>
+																	</StellaPrompt>
 																</MessageContent>
 															</Message>
 														)
@@ -3947,6 +4060,7 @@ export function FabricTemporalOrchestratorChat({
 														),
 													)}
 
+													<StellaReplyLabel />
 													{/* Execution Plan (if available) */}
 													{execution.plan &&
 														execution.plan.steps
@@ -4128,6 +4242,9 @@ export function FabricTemporalOrchestratorChat({
 																							key={`completed-${execution.id}-${result.stepId}-${tc.id}`}
 																						>
 																							<McpAppFrame
+																								onSendMessage={
+																									rowActions.sendAppMessage
+																								}
 																								resourceUri={
 																									(
 																										tc as any
@@ -4430,7 +4547,17 @@ export function FabricTemporalOrchestratorChat({
 																),
 															)}
 
+															<StellaSources
+																steps={
+																	execution.stepResults
+																}
+															/>
 															<AnsweredByModel
+																assistantName={
+																	selectedAgent?.instanceId
+																		? undefined
+																		: _agentName
+																}
 																model={
 																	execution.model
 																}
@@ -4561,13 +4688,13 @@ export function FabricTemporalOrchestratorChat({
 															}
 														</p>
 													)}
-													<Response>
+													<StellaPrompt>
 														{message.clarification
 															? message
 																	.clarification
 																	.answer
 															: message.content}
-													</Response>
+													</StellaPrompt>
 												</MessageContent>
 											</Message>
 										);
@@ -4868,6 +4995,9 @@ export function FabricTemporalOrchestratorChat({
 																			}
 																		>
 																			<McpAppFrame
+																				onSendMessage={
+																					rowActions.sendAppMessage
+																				}
 																				resourceUri={
 																					tc.mcpAppResourceUri
 																				}
@@ -4969,14 +5099,12 @@ export function FabricTemporalOrchestratorChat({
 												stepResults.length > 0 &&
 												completedSteps < totalSteps && (
 													<div className="flex items-center gap-2 text-xs text-muted-foreground pl-6 py-2">
-														<div className="flex items-center gap-1">
-															<div className="w-1.5 h-1.5 rounded-full bg-primary animate-bounce [animation-delay:0ms]" />
-															<div className="w-1.5 h-1.5 rounded-full bg-primary animate-bounce [animation-delay:150ms]" />
-															<div className="w-1.5 h-1.5 rounded-full bg-primary animate-bounce [animation-delay:300ms]" />
-														</div>
+														<Loader2
+															aria-hidden
+															className="size-3.5 motion-safe:animate-spin"
+														/>
 														<span>
-															Preparing next
-															step...
+															Preparing next step…
 														</span>
 													</div>
 												)}
@@ -5081,6 +5209,9 @@ export function FabricTemporalOrchestratorChat({
 																	key={`streaming-${tc.id}`}
 																>
 																	<McpAppFrame
+																		onSendMessage={
+																			rowActions.sendAppMessage
+																		}
 																		resourceUri={
 																			tc.mcpAppResourceUri
 																		}
@@ -5171,6 +5302,9 @@ export function FabricTemporalOrchestratorChat({
 														key={`persist-${tc.id}`}
 													>
 														<McpAppFrame
+															onSendMessage={
+																rowActions.sendAppMessage
+															}
 															resourceUri={
 																tc.mcpAppResourceUri
 															}
@@ -5227,6 +5361,7 @@ export function FabricTemporalOrchestratorChat({
 									const hasStreamingText =
 										!!streamingMsg?.content;
 									const showPhaseIndicator =
+										(!hasStreamingText || totalSteps > 0) &&
 										currentPhase &&
 										currentPhase !== "complete" &&
 										currentPhase !== "error" &&
@@ -5255,14 +5390,11 @@ export function FabricTemporalOrchestratorChat({
 													{streamingMsg.content}
 												</Response>
 											)}
-											{/* Phase indicator - shows below text after it finishes, or with dots when waiting */}
+											{/* Show the current phase below the response. */}
 											{showPhaseIndicator && (
 												<div className="flex items-center gap-3">
 													<PhaseIndicator
 														phase={currentPhase}
-														showDots={
-															!hasStreamingText
-														}
 														message={
 															progressMessage
 														}
@@ -5387,13 +5519,23 @@ export function FabricTemporalOrchestratorChat({
 							{/* The model that answered the live turn. Once it
 							    moves into the completed list, that entry
 							    shows it instead. */}
-							{state.model &&
+							{(state.model ||
+								(state.executionId &&
+									stepResults.length > 0)) &&
 								!completedExecutions.some(
 									(execution) =>
 										execution?.id === state.executionId,
 								) && (
 									<div className="w-full min-w-0">
-										<AnsweredByModel model={state.model} />
+										<StellaSources steps={stepResults} />
+										<AnsweredByModel
+											assistantName={
+												selectedAgent?.instanceId
+													? undefined
+													: _agentName
+											}
+											model={state.model}
+										/>
 									</div>
 								)}
 							{/* The live turn runs on API billing (Fizzy
@@ -5514,9 +5656,9 @@ export function FabricTemporalOrchestratorChat({
 											/>
 										))}
 									</div>
-									<p className="whitespace-pre-wrap text-sm">
+									<StellaPrompt pending>
 										{pendingSend}
-									</p>
+									</StellaPrompt>
 									<div
 										aria-hidden="true"
 										className="flex items-center gap-2 text-sm text-muted-foreground"
@@ -5536,6 +5678,14 @@ export function FabricTemporalOrchestratorChat({
 
 				{/* Input Area - Using shared ChatInput component */}
 				{isWelcome ? null : composer}
+				{isDrawerStart && !input.trim() && !autoSendPrompt && (
+					<DrawerSuggestions
+						suggestions={
+							drawerStart?.suggestions ?? welcomeSuggestions
+						}
+						onChoose={handleSuggestionClick}
+					/>
+				)}
 			</div>
 			{activeFrame ? (
 				<InteractiveContentPanel

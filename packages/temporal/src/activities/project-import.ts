@@ -25,12 +25,15 @@ import {
 } from "@repo/connectors";
 import {
 	addKnowledgeEntry,
+	canCreateProjectContexts,
+	canEditProject,
 	createArchitectureDecision,
 	createContext,
 	createPendingBacklogProposal,
 	db,
 	getContextRepositorySync,
 	getInstructionRepositorySync,
+	getProjectAccessContext,
 	getProjectImportRun,
 	getProjectRepoIntegration,
 	isLockNotAvailableError,
@@ -738,12 +741,15 @@ export async function analyzeProjectImportActivity(
 	);
 	const syncConfigured =
 		existingSync !== null &&
-		existingSync.repositoryIntegrationId !== run.repositoryIntegrationId;
+		(existingSync.repositoryIntegrationId !== run.repositoryIntegrationId ||
+			existingSync.userId !== input.userId ||
+			!!existingSync.automaticPausedReason ||
+			existingSync.ref !== repository.branch);
 	await step(
 		input,
 		"context",
 		"DONE",
-		`${plural(count("context"), "document")} proposed as context${count("context") > 0 ? (syncConfigured ? ", copied once (another repository's sync is already set up)" : ", synced from the repository") : ""}.`,
+		`${plural(count("context"), "document")} proposed as context${count("context") > 0 ? (syncConfigured ? ", copied once to preserve the current sync" : ", synced from the repository") : ""}.`,
 	);
 	await step(
 		input,
@@ -819,6 +825,11 @@ export async function analyzeProjectImportActivity(
 		unreadDocumentCount: allDocuments.length - texts.size,
 		aiFileCount,
 		contextSyncConfigured: syncConfigured,
+		canStartContextSync: existingSync === null,
+		contextSyncBase:
+			existingSync && !syncConfigured
+				? { id: existingSync.id, generation: existingSync.generation }
+				: null,
 		instructionsRepository,
 	};
 	await step(input, "review", "RUNNING", "Waiting for your review.");
@@ -977,6 +988,32 @@ async function writeImportedProjectFields(
 	);
 }
 
+async function maySyncImport(
+	input: ProjectImportWorkflowInput,
+	run: { organizationId: string | null; userId: string },
+) {
+	if (
+		!input.organizationId ||
+		run.organizationId !== input.organizationId ||
+		run.userId !== input.userId
+	) {
+		return false;
+	}
+	// Resolve the current hosting organization, including both deletion
+	// checks. The optional org argument of hasProjectAccess is ignored.
+	const access = await getProjectAccessContext(
+		input.projectId,
+		input.userId,
+		db,
+		{ excludeDeleted: true },
+	);
+	return (
+		access?.organizationId === input.organizationId &&
+		(await canEditProject(input.projectId, input.userId)) &&
+		(await canCreateProjectContexts(input.projectId, input.userId))
+	);
+}
+
 /**
  * Step 14: create what the person kept. Each kind is created through its
  * existing path; a failure of one item is counted and logged, never fatal
@@ -991,6 +1028,18 @@ export async function applyProjectImportActivity(
 		throw ApplicationFailure.nonRetryable(
 			"The import has nothing to apply.",
 			"IMPORT_NOTHING_TO_APPLY",
+		);
+	}
+	if (
+		(input.selection.automaticContextSync ||
+			input.selection.documents.some(
+				(d) => d.destination === "context",
+			)) &&
+		!(await maySyncImport(input, run))
+	) {
+		throw ApplicationFailure.nonRetryable(
+			"Repository context import is no longer authorized.",
+			"IMPORT_CONTEXT_ACCESS_REVOKED",
 		);
 	}
 	const repository = await openRepository(input, run.repositoryIntegrationId);
@@ -1124,10 +1173,18 @@ export async function applyProjectImportActivity(
 	if (contextPaths.length > 0) {
 		if (!findings.contextSyncConfigured) {
 			try {
+				// The review can stay open for a week. Recheck the run's actor
+				// and organization immediately before enrolling any files.
+				if (!(await maySyncImport(input, run))) {
+					throw new Error(
+						"Repository context import is no longer authorized.",
+					);
+				}
 				const proposed = contextSyncPaths({
 					documents: findings.documents.map((d) => d.path),
 					chosen: contextPaths,
-					limit: CONTEXT_SYNC_PATH_LIMIT,
+					// Keep the complete proposal until we can validate the union.
+					limit: contextPaths.length,
 				});
 				// A sync this repository already has (an earlier import, or
 				// one set up by hand) keeps what it syncs; the import adds to it.
@@ -1135,6 +1192,18 @@ export async function applyProjectImportActivity(
 					input.projectId,
 					input.organizationId,
 				);
+				// Check both windows: review to apply here, and apply to write
+				// under the configuration lock. Never add opted-out files to
+				// an automatic schedule someone created during review.
+				const base = findings.contextSyncBase;
+				if (
+					(findings.canStartContextSync && current) ||
+					(base !== undefined &&
+						(base?.id !== current?.id ||
+							base?.generation !== current?.generation))
+				) {
+					throw new Error("Repository sync changed during review.");
+				}
 				const same =
 					current?.repositoryIntegrationId ===
 					run.repositoryIntegrationId
@@ -1142,7 +1211,7 @@ export async function applyProjectImportActivity(
 						: null;
 				const paths = [
 					...new Set([...(same?.paths ?? []), ...proposed.paths]),
-				].slice(0, CONTEXT_SYNC_PATH_LIMIT);
+				];
 				// A file chosen now is never left out, even if it was before.
 				const chosenNow = new Set(contextPaths);
 				const covered = (path: string) =>
@@ -1153,20 +1222,36 @@ export async function applyProjectImportActivity(
 						...proposed.excludedPaths,
 					]),
 				].filter((path) => !covered(path));
+				// Truncating paths would silently drop reviewed files. Truncating
+				// exclusions could enroll files the reviewer explicitly skipped.
+				if (
+					paths.length > CONTEXT_SYNC_PATH_LIMIT ||
+					excludedPaths.length > CONTEXT_SYNC_EXCLUDED_LIMIT
+				) {
+					throw new Error(
+						"The repository selection exceeds the sync limits.",
+					);
+				}
 				const written = await upsertContextRepositorySync({
+					importBase: current
+						? { id: current.id, generation: current.generation }
+						: null,
+					...(current === null &&
+					findings.canStartContextSync &&
+					input.selection.automaticContextSync === true
+						? { automatic: true }
+						: {}),
 					projectId: input.projectId,
 					organizationId: input.organizationId,
 					userId: input.userId,
 					repositoryIntegrationId: run.repositoryIntegrationId,
 					ref: same?.ref ?? repository.branch,
 					paths,
-					excludedPaths: excludedPaths.slice(
-						0,
-						CONTEXT_SYNC_EXCLUDED_LIMIT,
-					),
+					excludedPaths,
 				});
 				if (written.status === "configured") {
 					counts.contextPaths = paths.length;
+					counts.automaticContextSync = written.sync.automatic;
 					recordAudit({
 						action: "project.context.repository_sync_configured",
 						actor: { type: "user", userId: input.userId },
@@ -1182,6 +1267,7 @@ export async function applyProjectImportActivity(
 							pathCount: paths.length,
 							origin: "repository-import",
 							generation: written.sync.generation,
+							automatic: written.sync.automatic,
 						},
 					});
 					try {
@@ -1226,9 +1312,11 @@ export async function applyProjectImportActivity(
 					}
 					counts.contextSynced = true;
 				} else {
+					counts.contextSyncFailed = true;
 					failed("context sync", new Error(written.status));
 				}
 			} catch (error) {
+				counts.contextSyncFailed = true;
 				failed("context sync", error);
 			}
 		} else {
@@ -1516,12 +1604,14 @@ export async function applyProjectImportActivity(
 	await step(
 		input,
 		"context",
-		"DONE",
-		counts.contextSynced
-			? `Synced from ${plural(counts.contextPaths, "repository path")}.`
-			: counts.contexts > 0
-				? `${plural(counts.contexts, "document")} copied to context.`
-				: "None kept.",
+		counts.contextSyncFailed ? "FAILED" : "DONE",
+		counts.contextSyncFailed
+			? "Sync could not start. Review access and file selection in Context."
+			: counts.contextSynced
+				? `Sync requested for ${plural(counts.contextPaths, "repository path")}.`
+				: counts.contexts > 0
+					? `${plural(counts.contexts, "document")} copied to context.`
+					: "None kept.",
 	);
 	await step(
 		input,

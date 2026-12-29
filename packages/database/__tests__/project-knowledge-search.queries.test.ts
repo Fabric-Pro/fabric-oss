@@ -37,7 +37,7 @@ it("parameterizes the project, host organization, literal needle and continuatio
 	expect(sql.text).toContain('COLLATE "C"');
 	expect(sql.values).toContain(11);
 });
-it("narrows the search to the requested source kinds as parameters", async () => {
+it("omits unrequested sources before materializing document search", async () => {
 	raw.mockClear();
 	await searchProjectKnowledge({
 		projectId: "example-project",
@@ -47,8 +47,10 @@ it("narrows the search to the requested source kinds as parameters", async () =>
 		sourceKinds: ["document"],
 	});
 	const sql = raw.mock.calls[0][0];
-	expect(sql.text).toMatch(/AND "sourceKind" IN \(\$\d+\)/);
-	expect(sql.values).toContain("document");
+	expect(sql.text).toContain("FROM project_document");
+	expect(sql.text).not.toMatch(/user_story|regexp_matches|project_context/);
+	expect(sql.values).toContain("example-org");
+	expect(sql.values).toContain("example-project");
 });
 it("searches every source kind when none is requested", async () => {
 	raw.mockClear();
@@ -58,7 +60,16 @@ it("searches every source kind when none is requested", async () => {
 		query: "needle",
 		limit: 10,
 	});
-	expect(raw.mock.calls[0][0].text).not.toMatch(/AND "sourceKind" IN/);
+	const text = raw.mock.calls[0][0].text;
+	for (const table of [
+		"user_story",
+		"project_document",
+		"project_context",
+		"project_context_url_page",
+		"project_context_conversation_bundle",
+	]) {
+		expect(text).toContain(`FROM ${table} `);
+	}
 });
 it("leaves Store only rows out of the context source", async () => {
 	raw.mockClear();

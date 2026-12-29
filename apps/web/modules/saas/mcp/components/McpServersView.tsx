@@ -81,6 +81,7 @@ type McpServersViewProps = {
 	organizationId?: string | null;
 	/** Server name, key, or ID to auto-open from a tile on the Connections page. */
 	initialRegistrySearch?: string;
+	factorySetup?: "happypath" | "superplane-cloud" | "custom";
 	/** Callback invoked once initialRegistrySearch has been acted upon (e.g. to clear query params) */
 	onServerParamConsumed?: () => void;
 };
@@ -249,6 +250,7 @@ const TWILIO_KEY_PATTERN = /^(AC[0-9a-fA-F]{32})\/(SK[0-9a-fA-F]{32}):(\S+)$/;
 export function McpServersView({
 	organizationId,
 	initialRegistrySearch = "",
+	factorySetup,
 	onServerParamConsumed,
 }: McpServersViewProps = {}) {
 	const qc = useQueryClient();
@@ -322,6 +324,31 @@ export function McpServersView({
 	const [cShowApiKey, setCShowApiKey] = useState(false);
 	const [cEnabled, setCEnabled] = useState(true);
 
+	// A setup link only fills the dialog. Connecting always requires confirmation.
+	useEffect(() => {
+		if (!factorySetup) {
+			return;
+		}
+		const cloud = factorySetup === "superplane-cloud";
+		setCName(
+			cloud
+				? "SuperPlane Cloud"
+				: factorySetup === "happypath"
+					? "HappyPath Factory"
+					: "",
+		);
+		setCDefaultUrl(cloud ? "https://app.superplane.com/mcp" : "");
+		setCAuthType(cloud ? "OAUTH2" : "NONE");
+		setCDescription("");
+		setCDocsUrl("");
+		setCTransport("HTTP");
+		setCApiKey("");
+		setCShowApiKey(false);
+		setCApiKeyMethod("BEARER");
+		setCEnabled(true);
+		setOpenCustom(true);
+		onServerParamConsumed?.();
+	}, [factorySetup, onServerParamConsumed]);
 	// Registry selection dialog state
 	const [openRegistryDialog, setOpenRegistryDialog] = useState(false);
 	const [registrySearchQuery, setRegistrySearchQuery] = useState("");

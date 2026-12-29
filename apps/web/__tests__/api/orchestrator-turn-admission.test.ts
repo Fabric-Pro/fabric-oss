@@ -109,6 +109,10 @@ vi.mock("@repo/database", () => ({
 		aiChat: { findFirst: vi.fn(async () => null) },
 	},
 	getConversationWorkspaces: vi.fn(async () => []),
+	filterAccessibleWorkspaceIds: vi.fn(async () => ({
+		allowed: [],
+		dropped: ["forbidden"],
+	})),
 	getConversationProject: vi.fn(async () => null),
 	hasProjectAccess: vi.fn(async () => true),
 	hasOrganizationTie: (...args: unknown[]) => m.hasOrganizationTie(...args),
@@ -815,6 +819,66 @@ describe("POST orchestrator-temporal/stream — turn admission", () => {
 		}
 	});
 
+	it.each([
+		[{}, true],
+		[{ enabledFabricToolIds: [] }, false],
+		[{ advisorOrigin: false }, false],
+		[{ projectId: "other" }, false],
+		[{ workspaceIds: ["forbidden"] }, false],
+		[{ instanceId: "custom" }, false],
+		[
+			{
+				inlineAttachmentContexts: [
+					{ name: "source", content: "notes" },
+				],
+			},
+			false,
+		],
+	])(
+		"reserves discovery only for private, unscoped Stella turns %o",
+		async (overrides, expected) => {
+			m.conversationFindFirst.mockResolvedValue({
+				id: CONVERSATION_ID,
+				visibility: "PRIVATE",
+				status: "ACTIVE",
+			});
+			const response = await post(
+				newTurnBody({
+					surface: "loom-orchestrator",
+					advisorOrigin: true,
+					enabledFabricToolIds: ["search_fabric_context"],
+					allowContextDiscovery: true,
+					...overrides,
+				}),
+			);
+			expect(response.status).toBe(200);
+			await readEvents(response);
+			expect(
+				m.start.mock.calls[0]?.[1]?.args[0].allowContextDiscovery ===
+					true,
+			).toBe(expected);
+		},
+	);
+	it("does not authorize discovery for a shared chat even if requested", async () => {
+		m.conversationFindFirst.mockResolvedValue({
+			id: CONVERSATION_ID,
+			visibility: "ORGANIZATION",
+			status: "ACTIVE",
+		});
+		const response = await post(
+			newTurnBody({
+				surface: "loom-orchestrator",
+				advisorOrigin: true,
+				enabledFabricToolIds: ["search_fabric_context"],
+				allowContextDiscovery: true,
+			}),
+		);
+		expect(response.status).toBe(200);
+		await readEvents(response);
+		expect(m.start.mock.calls[0][1].args[0]).not.toHaveProperty(
+			"allowContextDiscovery",
+		);
+	});
 	it("admits the turn and starts the workflow with its executionId and turnId", async () => {
 		const response = await post(newTurnBody());
 		expect(response.status).toBe(200);

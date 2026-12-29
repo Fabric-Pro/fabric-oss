@@ -1,4 +1,5 @@
 import {
+	FABRIC_SELF_KNOWLEDGE_FALLBACK_BODY,
 	FABRIC_SELF_KNOWLEDGE_INTAKE_AGENT_KEY,
 	FABRIC_SELF_KNOWLEDGE_INTAKE_FALLBACK_BODY,
 	FABRIC_SELF_KNOWLEDGE_PROMPT_AGENT_KEY,
@@ -40,6 +41,39 @@ beforeEach(() => {
 });
 
 describe("resolveFabricSelfKnowledgeHint", () => {
+	it("omits only stock product documentation on a standalone explanation", async () => {
+		const input = {
+			...SCOPE,
+			docsToolAvailable: true,
+			omitStockHint: true,
+		};
+		expect(await resolveFabricSelfKnowledgeHint(input)).toBeNull();
+		mocks.getBoundPromptForAgent.mockResolvedValueOnce(
+			bound(FABRIC_SELF_KNOWLEDGE_FALLBACK_BODY),
+		);
+		expect(await resolveFabricSelfKnowledgeHint(input)).toBeNull();
+		mocks.getBoundPromptForAgent.mockResolvedValueOnce(
+			bound("Team instructions."),
+		);
+		expect(await resolveFabricSelfKnowledgeHint(input)).toBe(
+			"Team instructions.",
+		);
+	});
+	it("uses Stella on old stock bindings without renaming custom text", async () => {
+		const oldLine = "- Genie is the conversation for the organization.";
+		const previous = FABRIC_SELF_KNOWLEDGE_FALLBACK_BODY.replace(
+			"- Stella is the workspace assistant.",
+			oldLine,
+		);
+		mocks.getBoundPromptForAgent.mockResolvedValueOnce(bound(previous));
+		const input = { ...SCOPE, docsToolAvailable: false };
+		const hint = await resolveFabricSelfKnowledgeHint(input);
+		expect(hint).toContain("Stella is the workspace assistant");
+		expect(hint).not.toContain("Genie");
+		mocks.getBoundPromptForAgent.mockResolvedValueOnce(bound(oldLine));
+		expect(await resolveFabricSelfKnowledgeHint(input)).toBe(oldLine);
+	});
+
 	it("returns the default hint, naming the docs tool, when the turn has it", async () => {
 		const hint = await resolveFabricSelfKnowledgeHint({
 			...SCOPE,

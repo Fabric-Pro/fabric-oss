@@ -78,6 +78,11 @@ export function buildManagedRunCalendar(
 			return [...new Set(items as number[])].sort((a, b) => a - b);
 		};
 		const f = expression.fields;
+		// `1#1` lists its weekday as a plain number, so without this check it
+		// would compile to every Monday instead of the first of the month.
+		if (f.dayOfWeek.nthDay > 0) {
+			throw Error("Unsupported calendar modifier");
+		}
 		return {
 			second: values(f.second.values),
 			minute: values(f.minute.values),

@@ -2945,6 +2945,7 @@ model Project {
   deletionReminderSentAt     DateTime? // Track when reminder email was sent
   deletedMeetingArchives     DeletedMeetingArchive[]
 
+  blueprintDecisions ProjectBlueprintDecision[]
   remoteAgentServers ProjectRemoteAgentServer[]
   loopPairings       ProjectLoopPairing[]
   loopRelayRequests  ProjectLoopRelayRequest[]
@@ -9940,6 +9941,8 @@ model ProjectUserPreference {
   kanbanLocalRepoPath               String?
   /// Personal selection only. Never grants access. Empty means explicitly cleared.
   preferredRemoteServerId           String?
+  /// Personal external factory default. A connection prefix and opaque workspace ID, never a grant.
+  factoryDestination                Json?
   // Welcome-widget dismissal. Set together when the invitee
   // dismisses the dashboard welcome widget. The widget is suppressed only for
   // invites whose expiresAt <= inviteWidgetDismissedInviteExpiry, so a re-invite
@@ -9950,6 +9953,8 @@ model ProjectUserPreference {
   // order). JSON so the shape can evolve without a migration; the client
   // sanitizes on read. See apps/web .../hooks/useRoadmapView.ts.
   roadmapView                       Json?
+  /// Per-status automation choices for moves by this actor in this project. Absent entries inherit matching published tags.
+  columnAutomations                 Json?
   // Per-user manual roadmap ordering — a { storyId: order } map so each user's
   // drag-to-reorder sequence is personal (the shared story.roadmapOrder stays
   // the default/fallback). Persists immediately on drag (not draft-gated).
@@ -10854,7 +10859,29 @@ model ProjectStoryStatus {
   @@map("project_story_status")
 }
 
+// One active receipt per feature. A null task is an unresolved send.
+// Only routing identifiers are shared. Never store briefs, grants or report bodies.
+model FactoryDelivery {
+  id           String   @id @default(cuid())
+  projectId    String
+  storyId      String   @unique
+  server       String
+  connectionId String
+  workspace    String
+  task         String?
+  state        String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  story UserStory @relation(fields: [storyId, projectId], references: [id, projectId], onDelete: Cascade)
+
+  @@unique([storyId, projectId])
+  @@index([projectId])
+  @@map("factory_delivery")
+}
+
 model UserStory {
+  factoryDelivery           FactoryDelivery?
   id                        String               @id @default(cuid())
   projectId                 String
   statusId                  String
@@ -10935,6 +10962,9 @@ model UserStory {
   // (which stays APPROVED_PROPOSAL). SetNull so deleting a transcript never
   // deletes stories.
   sourceMeetingTranscriptId String?
+  // Versioned citation (context id, UTF-16 range, content digest). No transcript text.
+  // Partial unique index on (projectId, meetingExcerptRef) deduplicates repeated imports.
+  meetingExcerptRef         String?
   // The PendingBacklogProposal this item was created from, so the roadmap can
   // link back to the proposal that produced it — `source` alone only says "a
   // proposal made me", not which one. Nullable: most items have no proposal,
@@ -17307,6 +17337,26 @@ enum WorkflowIntegrationUsageScope {
 enum RemoteAgentServerKind {
   SESSIONS_BRIDGE
   FABRIC_LOOP
+}
+
+/// Append-only project policy history. Drafts retain the existing required version.
+/// Only DRAFT rows contain a snapshot. Approval and withdrawal reference it by version.
+model ProjectBlueprintDecision {
+  id              String   @id @default(cuid())
+  projectId       String
+  organizationId  String
+  actorId         String
+  version         Int
+  action          String
+  digest          String
+  snapshot        Json?
+  requiredVersion Int?
+  createdAt       DateTime @default(now())
+  project         Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, version])
+  @@index([organizationId, projectId])
+  @@map("project_blueprint_decision")
 }
 
 /// A project connection to a Fabric Agents execution profile. Provider/Git

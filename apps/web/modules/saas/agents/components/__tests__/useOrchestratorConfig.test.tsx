@@ -178,8 +178,9 @@ describe("saved orchestrator agent preferences", () => {
 				"custom-cuga",
 				"template-instance:example-instance",
 			];
-			if (source === "local")
+			if (source === "local") {
 				localStorage.setItem(orgAgentKey, JSON.stringify(saved));
+			}
 			localStorage.setItem(
 				getOrganizationStorageKey(
 					STORAGE_KEYS.PRIORITIZED_AGENTS,
@@ -189,10 +190,11 @@ describe("saved orchestrator agent preferences", () => {
 				JSON.stringify(saved),
 			);
 			const { result } = mountConfig(saved);
-			if (source === "local")
+			if (source === "local") {
 				expect(result.current.enabledAgentIds).not.toContain(
 					"cuga_generalist",
 				);
+			}
 			await settleLoad();
 			expect(result.current.enabledAgentIds).toEqual(saved.slice(1));
 			expect(result.current.prioritizedAgentIds).toEqual(saved.slice(1));
@@ -1032,6 +1034,16 @@ describe("saved orchestrator agent preferences", () => {
 		}
 	});
 
+	it("honors an explicit None after reopening Stella on the same device", async () => {
+		const first = mountConfig([]);
+		await settleLoad();
+		act(() => first.result.current.handleDisableAllAgents());
+		await settleLoad();
+		first.unmount();
+		const second = mountConfig([]);
+		await settleLoad();
+		expect(second.result.current.enabledAgentIds).toEqual([]);
+	});
 	it("seeds active A2A and system agents when localStorage holds an empty list", async () => {
 		localStorage.setItem(orgAgentKey, "[]");
 		registry.agents = [
@@ -1824,4 +1836,52 @@ describe("failed orchestrator preference recovery", () => {
 		expect(options).toMatchObject({ duration: Number.POSITIVE_INFINITY });
 		expect(notifications.dismiss).not.toHaveBeenCalled();
 	});
+});
+
+describe("Stella search preferences", () => {
+	it("offers discovery to a new user and respects opt-out on reload", () => {
+		const first = mountConfig([]);
+		expect(first.result.current.enabledFabricToolIds).toContain(
+			"search_fabric_context",
+		);
+		act(() =>
+			first.result.current.handleFabricToolToggle(
+				"search_fabric_context",
+				false,
+			),
+		);
+		first.unmount();
+		const second = mountConfig([]);
+		expect(second.result.current.enabledFabricToolIds).not.toContain(
+			"search_fabric_context",
+		);
+		expect(second.result.current.enabledFabricToolIds).toContain(
+			"workspace_rag_query",
+		);
+		act(() => second.result.current.handleDisableAllFabricTools());
+		second.unmount();
+		expect(mountConfig([]).result.current.enabledFabricToolIds).toEqual([]);
+	});
+	it("keeps a workspace-only tool selection narrow", () => {
+		localStorage.setItem(
+			STORAGE_KEYS.FABRIC_TOOLS,
+			JSON.stringify(["workspace_rag_query"]),
+		);
+		expect(mountConfig([]).result.current.enabledFabricToolIds).toEqual([
+			"workspace_rag_query",
+		]);
+	});
+});
+
+it("includes search in the same All and None choices across Stella", () => {
+	const { result } = mountConfig([]);
+	act(() => result.current.handleDisableAllFabricTools());
+	expect(result.current.enabledFabricToolIds).toEqual([]);
+	act(() => result.current.handleEnableAllFabricTools());
+	expect(result.current.enabledFabricToolIds).toContain(
+		"search_fabric_context",
+	);
+	expect(result.current.enabledFabricToolIds).toContain(
+		"workspace_rag_query",
+	);
 });

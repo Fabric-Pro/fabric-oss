@@ -165,7 +165,8 @@ overrides:
   # line itself.
   "sharp@^0.35.0": "^0.35.5"
   "@xmldom/xmldom@^0.8.0": "^0.8.15"
-  "axios": "^1.20.0"
+  # GHSA-6746-99mh-37fc needs >=1.21.0 and GHSA-vwp8-gcp6-rrjw >=1.22.0.
+  "axios": "^1.23.0"
   "browserslist": "^4.28.8"
   "defu@^6.0.0": "^6.1.5"
   "effect@^3.0.0": "^3.22.1"
@@ -177,11 +178,11 @@ overrides:
   # GHSA-c6wh-w8c3-cv3g, GHSA-qxr8-q827-836c.
   "glob@^10.0.0": "14.0.6"
   "glob@^11.0.0": "14.0.6"
-  # 4.13.18 fixes GHSA-39q9-qp46-w8xg (`bodyLimit()` keeps every transfer chunk
-  # in memory), which reaches the v1 API routes that use `hono/body-limit`, and
-  # completes the validator fix for GHSA-92p4-j3wq-jmqx. This override decides
-  # the resolved version, so the manifests' own `hono` ranges do not set the floor.
-  "hono@^4.0.0": "^4.13.18"
+  # 4.13.28 fixes GHSA-mw99-gmf7-9h45 (a HEAD request leaves a streaming GET
+  # handler running), which reaches the execution event stream in the v1 API.
+  # This override decides the resolved version, so the manifests' own `hono`
+  # ranges do not set the floor.
+  "hono@^4.0.0": "^4.13.28"
   "immutable@^4.0.0": "^4.3.9"
   "kysely@^0.28.0": "^0.28.17"
   "lodash@^4.0.0": "^4.18.0"
@@ -266,6 +267,10 @@ overrides:
   # CLI tooling (execa, foreground-child, eslint, …), so a floor is simpler
   # than chasing each parent.
   "cross-spawn@^7.0.0": "^7.1.0"
+  # GHSA-mc5p-3gj7-h877 (es-toolkit >=1.26.0 <1.53.1: compat `template` compiles
+  # its options into source). recharts and mermaid declare ^1 ranges that allow
+  # the fix but stay on the older copies already locked.
+  "es-toolkit@^1.0.0": "^1.53.1"
   # GHSA-86w9-cpqp-85rv (node-forge <= 1.4.0, no patched release). node-forge
   # reaches the tree only through gtoken 6's optional `google-p12-pem`
   # (@copilotkit/runtime -> @langchain/google-gauth 0.1 -> google-auth-library 8
@@ -303,9 +308,9 @@ overrides:
   # settings component. These pins hold the compatible auth peer versions
   # together so a Next bump cannot silently fork the
   # island. Drop them if better-auth ever stops declaring `next` as a peer.
-  "@better-fetch/fetch": "1.3.2"
-  "better-call": "1.4.0"
-  "@better-auth/utils": "0.4.2"
+  "@better-fetch/fetch": "1.3.3"
+  "better-call": "1.4.5"
+  "@better-auth/utils": "0.5.1"
   "js-yaml@^3.0.0": "^3.15.2"
   "js-yaml@^4.0.0": "^4.3.2"
   "postcss@^8.0.0": "^8.5.26"
@@ -377,5 +382,5 @@ packageExtensions:
 
 patchedDependencies:
   '@ag-ui/core@1.0.2': patches/@ag-ui__core@1.0.2.patch
-  '@better-auth/oauth-provider@1.7.7': patches/@better-auth__oauth-provider@1.7.7.patch
+  '@better-auth/oauth-provider@1.7.16': patches/@better-auth__oauth-provider@1.7.16.patch
   prisma@7.10.1: patches/prisma@7.10.1.patch

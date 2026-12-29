@@ -34,6 +34,7 @@
 
 import { FABRIC_AGENT_ID } from "@repo/utils/page-limits";
 import { db } from "./client";
+import { isDirectRun } from "./lib/is-direct-run";
 
 /**
  * Agent capabilities - determines UI behavior
@@ -114,7 +115,7 @@ const SYSTEM_AGENTS: SystemAgentDefinition[] = [
 	{
 		agentId: FABRIC_AGENT_ID,
 		name: "fabric_workspace_assistant",
-		displayName: "Fabric",
+		displayName: "Stella",
 		description:
 			"Canonical workspace assistant for grounded project Q&A, planning, approved actions, implementation handoffs, Skills, and automations across Fabric.",
 		deploymentUrl: getUnifiedUrl(
@@ -186,7 +187,7 @@ const SYSTEM_AGENTS: SystemAgentDefinition[] = [
 	{
 		agentId: "fabric-ai",
 		name: "fabric_ai",
-		displayName: "Fabric",
+		displayName: "Stella",
 		description:
 			"Compatibility alias of `fabric-workspace-assistant` — kept during a graceful-deprecation window so stale browser tabs and legacy integrations continue to work post-cleanup. New code MUST use `fabric-workspace-assistant`. To be removed in a follow-up PR once observability confirms zero callers.",
 		deploymentUrl: getUnifiedUrl(
@@ -795,6 +796,94 @@ async function validateA2AEndpoint(
 	}
 }
 
+function registration(agent: SystemAgentDefinition) {
+	// Build metadata as a plain JSON object (using JSON.parse/stringify to ensure it's serializable)
+	const metadata = JSON.parse(
+		JSON.stringify({
+			skills: agent.skills,
+			tags: agent.tags || [],
+			protocols: agent.protocols,
+			capabilities: agent.capabilities,
+			isSystemAgent: true,
+		}),
+	);
+
+	return {
+		name: agent.name,
+		displayName: agent.displayName,
+		description: agent.description,
+		framework: agent.framework,
+		deploymentUrl: agent.deploymentUrl,
+		scope: "SYSTEM",
+		status: "ACTIVE",
+		config: {},
+		metadata,
+	};
+}
+
+const systemOwner = { scope: "SYSTEM", userId: null, organizationId: null };
+
+// Standard setup can run without an administrator. Keep operator settings and
+// health state intact, including on upgrades from the legacy six-agent seed.
+export async function ensureSystemAgentCatalog() {
+	const inserted = await db.registeredAgent.createMany({
+		data: SYSTEM_AGENTS.map((agent) => ({
+			agentId: agent.agentId,
+			...registration(agent),
+		})),
+		skipDuplicates: true,
+	});
+	const ids = SYSTEM_AGENTS.map((agent) => agent.agentId);
+	const rows = await db.registeredAgent.findMany({
+		where: { ...systemOwner, agentId: { in: ids } },
+		select: {
+			agentId: true,
+			displayName: true,
+			framework: true,
+			metadata: true,
+		},
+	});
+	if (rows.length !== ids.length) {
+		throw new Error(
+			"A reserved system agent ID conflicts with an existing agent. Check the agent catalog before continuing.",
+		);
+	}
+	for (const row of rows) {
+		const agent = SYSTEM_AGENTS.find(
+			(item) => item.agentId === row.agentId,
+		);
+		if (!agent) {
+			continue;
+		}
+		const where = { ...systemOwner, agentId: row.agentId };
+		if (row.framework === "LANGGRAPH" && agent.framework === "LangGraph") {
+			const legacy =
+				row.metadata &&
+				typeof row.metadata === "object" &&
+				!Array.isArray(row.metadata)
+					? row.metadata
+					: {};
+			await db.registeredAgent.update({
+				where: { ...where, framework: row.framework },
+				data: {
+					framework: agent.framework,
+					deploymentUrl: agent.deploymentUrl,
+					metadata: { ...legacy, ...registration(agent).metadata },
+				},
+			});
+		} else if (
+			(row.agentId === FABRIC_AGENT_ID || row.agentId === "fabric-ai") &&
+			row.displayName === "Fabric"
+		) {
+			await db.registeredAgent.update({
+				where: { ...where, displayName: row.displayName },
+				data: { displayName: agent.displayName },
+			});
+		}
+	}
+	return inserted;
+}
+
 /**
  * Register or update a system agent
  */
@@ -824,33 +913,13 @@ async function upsertSystemAgent(
 			where: { agentId: agent.agentId },
 		});
 
-		// Build metadata as a plain JSON object (using JSON.parse/stringify to ensure it's serializable)
-		const metadata = JSON.parse(
-			JSON.stringify({
-				skills: agent.skills,
-				tags: agent.tags || [],
-				protocols: agent.protocols,
-				capabilities: agent.capabilities,
-				isSystemAgent: true,
-			}),
-		);
-
-		const agentData = {
-			name: agent.name,
-			displayName: agent.displayName,
-			description: agent.description,
-			framework: agent.framework,
-			deploymentUrl: agent.deploymentUrl,
-			scope: "SYSTEM",
-			status: "ACTIVE",
-			config: {},
-			metadata,
-		};
-
+		const agentData = registration(agent);
 		if (existing) {
-			// Update existing agent
 			await db.registeredAgent.update({
-				where: { agentId: agent.agentId },
+				where: {
+					agentId: agent.agentId,
+					...systemOwner,
+				},
 				data: {
 					...agentData,
 					lastHealthCheck: new Date(),
@@ -876,7 +945,7 @@ async function upsertSystemAgent(
 /**
  * Main seed function
  */
-async function seedSystemAgents() {
+export async function seedSystemAgents() {
 	console.log("=== Seeding System Agents ===\n");
 
 	const validateA2A = process.env.VALIDATE_A2A === "true";
@@ -921,19 +990,23 @@ async function seedSystemAgents() {
 	console.log(`Updated: ${results.updated}`);
 	console.log(`Failed: ${results.failed}`);
 	console.log(`Total: ${SYSTEM_AGENTS.length}`);
+	if (results.failed) {
+		throw new Error("System agent catalog is incomplete.");
+	}
 
 	console.log(
 		"\nNote: Embeddings will be generated automatically by the health monitor on first startup.",
 	);
 }
 
-// Run if executed directly
-seedSystemAgents()
-	.then(() => {
-		console.log("\nSystem agents seeding complete!");
-		process.exit(0);
-	})
-	.catch((error) => {
-		console.error("Error seeding system agents:", error);
-		process.exit(1);
-	});
+if (isDirectRun(import.meta.url)) {
+	seedSystemAgents()
+		.then(() => {
+			console.log("\nSystem agents seeding complete!");
+			process.exit(0);
+		})
+		.catch((error) => {
+			console.error("Error seeding system agents:", error);
+			process.exit(1);
+		});
+}

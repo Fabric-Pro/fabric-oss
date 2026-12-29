@@ -10,7 +10,11 @@
  */
 
 import { getAIEmbeddingModel } from "@repo/ai";
-import { createEpisodicMemory } from "@repo/database";
+import {
+	buildOrchestratorMemoryContext,
+	createEpisodicMemory,
+	hasStoredEpisodes,
+} from "@repo/database";
 import { ApplicationFailure } from "@temporalio/common";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -27,29 +31,35 @@ vi.mock("@repo/ai", () => ({
 
 vi.mock("@repo/database", () => ({
 	checkConversationTurnDispatchable: vi.fn(),
-	buildOrchestratorMemoryContext: vi
-		.fn()
-		.mockResolvedValue({ relevantEpisodes: [] }),
+	hasStoredEpisodes: vi.fn().mockResolvedValue(true),
+	buildOrchestratorMemoryContext: vi.fn().mockResolvedValue({
+		preferences: {
+			preferences: {},
+			recentProjectIds: [],
+			recentWorkspaceIds: [],
+		},
+		recentEpisodes: [],
+		projectEpisodes: [],
+		workspaceEpisodes: [],
+		relevantEpisodes: [],
+	}),
 	createEpisodicMemory: vi
 		.fn()
 		.mockImplementation(async (data: Record<string, unknown>) => ({
 			...data,
 			id: "episode-example",
 		})),
-	buildMemoryContextPromptVariables: vi.fn(() => ({})),
-	getOrchestratorMemoryPreferences: vi.fn().mockResolvedValue({
-		preferences: {},
-		recentProjectIds: [],
-		recentWorkspaceIds: [],
-	}),
-	getRecentEpisodes: vi.fn().mockResolvedValue([]),
+	renderOrchestratorMemoryContext: vi.fn(async (context: unknown) => ({
+		text: "",
+		context,
+	})),
 	learnPattern: vi.fn(),
 	updateOrchestratorMemoryPreferences: vi.fn(),
 	updateRecentActivity: vi.fn(),
 }));
 
 vi.mock("../../lib/memory-context-prompt", () => ({
-	resolveOrchestratorMemoryPrompt: vi.fn().mockResolvedValue(""),
+	loadOrchestratorMemoryPrompt: vi.fn().mockResolvedValue(async () => ""),
 }));
 
 vi.mock("@repo/logs", () => ({
@@ -57,11 +67,15 @@ vi.mock("@repo/logs", () => ({
 }));
 
 vi.mock("@repo/rag/lib/vector-store", () => ({
+	hasEpisodeSearchCandidate: vi.fn().mockResolvedValue(true),
 	searchSimilarEpisodes: vi.fn().mockResolvedValue([]),
 	storeEpisodeEmbedding: vi.fn(),
 }));
 
-import { searchSimilarEpisodes } from "@repo/rag/lib/vector-store";
+import {
+	hasEpisodeSearchCandidate,
+	searchSimilarEpisodes,
+} from "@repo/rag/lib/vector-store";
 import { runWithTurnDispatch } from "../../orchestrator/turn-dispatch";
 import {
 	createEpisodeFromExecutionActivity,
@@ -95,6 +109,155 @@ beforeEach(() => {
 });
 
 describe("loadOrchestratorMemoryActivity", () => {
+	const followUp = {
+		...INPUT,
+		currentQuery: "How does this work?",
+		plainChatHistory: "included" as const,
+		usageConversationId: "example-live",
+	};
+
+	it("keeps preferences without retrieving past chats when the answer source is complete", async () => {
+		await loadOrchestratorMemoryActivity({
+			...followUp,
+			currentQuery: undefined,
+			preferencesOnly: true,
+		});
+		expect(mocks.embed).not.toHaveBeenCalled();
+		expect(hasStoredEpisodes).not.toHaveBeenCalled();
+		expect(buildOrchestratorMemoryContext).toHaveBeenCalledWith(
+			expect.objectContaining({
+				skipRecent: true,
+				relevantEpisodeIds: [],
+			}),
+		);
+	});
+	it("avoids embedding when the only episode is already in live history", async () => {
+		vi.mocked(hasStoredEpisodes).mockResolvedValueOnce(false);
+		await loadOrchestratorMemoryActivity(followUp);
+		expect(hasStoredEpisodes).toHaveBeenCalledWith(
+			INPUT.userId,
+			INPUT.organizationId,
+			"example-live",
+		);
+		expect(mocks.embed).not.toHaveBeenCalled();
+		expect(buildOrchestratorMemoryContext).toHaveBeenCalledWith(
+			expect.objectContaining({ skipRecent: true }),
+		);
+	});
+
+	it("avoids embedding stored but unindexed history on a plain follow-up", async () => {
+		vi.mocked(hasEpisodeSearchCandidate).mockResolvedValueOnce(false);
+		await loadOrchestratorMemoryActivity(followUp);
+		expect(hasEpisodeSearchCandidate).toHaveBeenCalledWith(
+			expect.objectContaining({
+				userId: INPUT.userId,
+				organizationId: INPUT.organizationId,
+				excludeConversationIds: ["example-live"],
+			}),
+		);
+		expect(getAIEmbeddingModel).not.toHaveBeenCalled();
+		expect(mocks.embed).not.toHaveBeenCalled();
+		expect(buildOrchestratorMemoryContext).toHaveBeenCalledWith(
+			expect.objectContaining({
+				skipRecent: true,
+				relevantEpisodeIds: [],
+			}),
+		);
+	});
+
+	it("keeps semantic matches from other threads for plain follow-ups", async () => {
+		mocks.embed.mockResolvedValue({ embedding: [0.1] });
+		await loadOrchestratorMemoryActivity(followUp);
+		expect(searchSimilarEpisodes).toHaveBeenCalledWith(
+			expect.objectContaining({
+				excludeConversationIds: ["example-live"],
+			}),
+		);
+	});
+
+	it.each([
+		"In the Orders project roadmap, search for shipment review and verify any delay.",
+		"What is the status of F-021 in the Orders project?",
+		"In Orders project, status of F-021",
+		"In the Équipe project roadmap, search for F-021. What is its current status?",
+		"In the History project, status of F-021",
+	])(
+		"skips unrelated episodes and embeddings for %s",
+		async (currentQuery) => {
+			await loadOrchestratorMemoryActivity({
+				...followUp,
+				currentQuery,
+			});
+			expect(hasStoredEpisodes).not.toHaveBeenCalled();
+			expect(mocks.embed).not.toHaveBeenCalled();
+			expect(buildOrchestratorMemoryContext).toHaveBeenCalledWith(
+				expect.objectContaining({
+					skipRecent: true,
+					relevantEpisodeIds: [],
+				}),
+			);
+		},
+	);
+	it.each(["empty", "included"] as const)(
+		"keeps preferences without searching other chats for a definition (%s)",
+		async (plainChatHistory) => {
+			await loadOrchestratorMemoryActivity({
+				...followUp,
+				plainChatHistory,
+				currentQuery: "What is a service catalog?",
+			});
+			expect(hasStoredEpisodes).not.toHaveBeenCalled();
+			expect(mocks.embed).not.toHaveBeenCalled();
+			expect(searchSimilarEpisodes).not.toHaveBeenCalled();
+			expect(buildOrchestratorMemoryContext).toHaveBeenCalledWith(
+				expect.objectContaining({
+					skipRecent: true,
+					relevantEpisodeIds: [],
+					userId: INPUT.userId,
+					organizationId: INPUT.organizationId,
+				}),
+			);
+		},
+	);
+	it.each([
+		{
+			plainChatHistory: "empty" as const,
+			currentQuery:
+				"Show a bar chart of receipts in May (4) and June (5)",
+		},
+		{ currentQuery: "Show a chart of previous decisions" },
+		{ currentQuery: "What is the decision from earlier?" },
+		{
+			currentQuery:
+				"Search project notes for the launch we discussed yesterday",
+		},
+		{ projectId: "example-project" },
+		{ workspaceId: "example-workspace" },
+		{ plainChatHistory: undefined },
+		{
+			projectId: "example-project",
+			currentQuery: "What is a service catalog?",
+		},
+		{ currentQuery: "What is the last decision?" },
+	])(
+		"does not exclude the live thread from recall for %o",
+		async (overrides) => {
+			mocks.embed.mockResolvedValue({ embedding: [0.1] });
+			await loadOrchestratorMemoryActivity({ ...followUp, ...overrides });
+			expect(hasStoredEpisodes).toHaveBeenCalledWith(
+				INPUT.userId,
+				INPUT.organizationId,
+				undefined,
+			);
+			expect(
+				vi.mocked(buildOrchestratorMemoryContext).mock.calls[0][0]
+					.skipRecent,
+			).toBe(overrides.plainChatHistory === "empty" ? true : undefined);
+			expect(searchSimilarEpisodes).toHaveBeenCalledWith(
+				expect.objectContaining({ excludeConversationIds: [] }),
+			);
+		},
+	);
 	it("carries execution origin through episode creation without using its binding", async () => {
 		mocks.embed.mockResolvedValue({ embedding: [0.1] });
 		const usageOrigin = {

@@ -165,7 +165,12 @@ export interface DocumentFolderDriveAdapter {
 	/** Where each item is now relative to the folder, looked up by id. */
 	lookupItemsInFolder(
 		connection: DocumentFolderConnection,
-		lookup: { driveId: string; folderItemId: string; itemIds: string[] },
+		lookup: {
+			driveId: string;
+			folderItemId: string;
+			itemIds: string[];
+			includeVersion?: boolean;
+		},
 		options?: DocumentFolderReadOptions,
 	): Promise<{ items: DriveItemPlacement[] }>;
 	/** One file's bytes, refused past `maxBytes`. */

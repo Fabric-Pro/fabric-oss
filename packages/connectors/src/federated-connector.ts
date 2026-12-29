@@ -114,6 +114,7 @@ export async function searchAllFederated(
 	query: string,
 	configs: ReadonlyMap<ConnectorProvider, FederatedSearchConfig>,
 	maxResultsPerProvider = 5,
+	onUnavailable?: () => void,
 ): Promise<FederatedSearchResult[]> {
 	const providers = listFederatedConnectors();
 	const results: FederatedSearchResult[] = [];
@@ -132,13 +133,13 @@ export async function searchAllFederated(
 					query,
 					config,
 					maxResults: maxResultsPerProvider,
+					onUnavailable,
 				});
 				results.push(...providerResults);
-			} catch (error) {
-				// Non-fatal: log and continue with other providers
+			} catch {
+				onUnavailable?.();
 				console.warn(
-					`[FederatedSearch] ${provider} search failed:`,
-					error instanceof Error ? error.message : error,
+					`[FederatedSearch] ${provider} search unavailable`,
 				);
 			}
 		});

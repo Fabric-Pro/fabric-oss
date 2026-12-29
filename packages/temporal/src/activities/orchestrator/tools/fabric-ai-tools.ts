@@ -212,7 +212,7 @@ function getFabricAiToolsInternal(): FabricAiTool[] {
 					query: {
 						type: "string",
 						description:
-							"The search query to find relevant project context. Be specific for better results.",
+							"Use a standalone question. Resolve pronouns from the conversation and keep exact names and IDs. For comparisons, search each subject separately. If evidence is missing, try one alternative phrasing before stating what is unknown.",
 					},
 				},
 				required: ["query"],

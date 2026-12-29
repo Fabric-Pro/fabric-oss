@@ -249,6 +249,32 @@ function lookup(dropbox: FakeDropbox, itemIds: string[]) {
 const PLANS = { "id:plans": folder("plans", "/Plans") };
 
 describe("lookupDropboxItemsInFolder", () => {
+	it("returns the same version format as imports on request", async () => {
+		const result = await lookupDropboxItemsInFolder(
+			fakeDropbox({
+				metadata: {
+					...PLANS,
+					"id:a": {
+						...pdf("a", "/Plans/a.pdf"),
+						content_hash: "example",
+					},
+				},
+			}),
+			{
+				driveId: NAMESPACE,
+				folderItemId: "id:plans",
+				itemIds: ["id:a"],
+				includeVersion: true,
+			},
+		);
+		expect(result.items).toEqual([
+			{
+				itemId: "id:a",
+				state: "inside",
+				contentVersion: "dropbox:example",
+			},
+		]);
+	});
 	it("places a file two levels below the folder inside, and a not-found file gone", async () => {
 		const result = await lookup(
 			{

@@ -221,7 +221,7 @@ export function CompanyContextList({
 		() => new Map(),
 	);
 
-	const { data, isLoading, error, refetch } = useQuery({
+	const { data, isLoading, error, refetch, isFetching } = useQuery({
 		queryKey: listKey,
 		queryFn: () => client.list({ organizationId }),
 		refetchInterval: (query) =>
@@ -450,6 +450,9 @@ export function CompanyContextList({
 						<Button
 							variant="outline"
 							size="sm"
+							type="button"
+							disabled={isFetching}
+							loading={isFetching}
 							onClick={() => void refetch()}
 						>
 							{t("list.retry")}

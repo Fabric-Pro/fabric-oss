@@ -54,6 +54,7 @@ type Priority = (typeof PRIORITIES)[number];
 type Kind = (typeof KINDS)[number];
 
 interface FeatureReadContext {
+	organizationId?: string;
 	projectId?: string;
 	userId: string;
 }
@@ -465,7 +466,14 @@ export async function getProjectFeature(
 			error: "feature is required — pass an identifier such as F-040, or an id from fabric_list_project_features.",
 		};
 	}
-	if (!(await canReadProject(projectId, userId))) {
+	const actor = context.organizationId
+		? { projectId, userId, organizationId: context.organizationId }
+		: undefined;
+	const canRead = async () =>
+		actor
+			? (await import("./stella-context")).canReadStellaTicket(actor)
+			: canReadProject(projectId, userId);
+	if (!(await canRead())) {
 		return NO_ACCESS;
 	}
 
@@ -541,7 +549,17 @@ export async function getProjectFeature(
 		(await storyCategoryValuesByStory(projectId, [story.id])).get(
 			story.id,
 		) ?? {};
+	const verification = actor
+		? await (await import("./stella-verification")).verifyTicket(
+				actor,
+				story.id,
+			)
+		: undefined;
+	if (actor && !(await canRead())) {
+		return NO_ACCESS;
+	}
 	const result = {
+		...(verification ? { providerCheck: verification } : {}),
 		id: story.id,
 		identifier: story.identifier,
 		title: story.title,

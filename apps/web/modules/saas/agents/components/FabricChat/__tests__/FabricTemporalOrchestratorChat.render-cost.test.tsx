@@ -295,6 +295,32 @@ async function loaded() {
 }
 
 describe("orchestrator completed-turn render cost", () => {
+	it("removes intake progress when an answer starts streaming", async () => {
+		streamState.current = idleStream({
+			isLoading: true,
+			isRunning: true,
+			currentPhase: "thinking",
+			progressMessage: "Checking the request",
+			messages: [{ id: "user", role: "user", content: "Question" }],
+		});
+		const view = await loaded();
+		expect(screen.getByText("Checking the request")).toBeVisible();
+		streamState.current = {
+			...streamState.current,
+			messages: [
+				{ id: "user", role: "user", content: "Question" },
+				{
+					id: "reply",
+					role: "assistant",
+					content: "Streaming",
+					isStreaming: true,
+				},
+			],
+		};
+		view.rerender(ui());
+		expect(screen.getByText("Streaming")).toBeVisible();
+		expect(screen.queryByText("Checking the request")).toBeNull();
+	});
 	it("skips completed bodies while the live answer streams and refreshes shared render inputs", async () => {
 		streamState.current = idleStream({
 			isLoading: true,
@@ -372,4 +398,43 @@ describe("orchestrator completed-turn render cost", () => {
 			before.map((count, index) => count + (index === 3 ? 1 : 0)),
 		);
 	});
+});
+
+it("shows live retrieval sources before the model is known", async () => {
+	const stream = idleStream();
+	streamState.current = {
+		...stream,
+		state: {
+			...stream.state,
+			executionId: "example-live",
+			status: "running",
+		},
+		isLoading: true,
+		isRunning: true,
+		messages: [
+			{ id: "question", role: "user", content: "Review delivery" },
+		],
+		stepResults: [
+			{
+				stepId: "retrieval",
+				stepName: "Search",
+				status: "completed",
+				durationMs: 2,
+				toolCalls: [
+					{
+						id: "search",
+						name: "unified_search",
+						args: {},
+						result: { sources: [{ title: "Delivery notes" }] },
+						status: "success",
+					},
+				],
+			},
+		],
+	};
+	await loaded();
+	fireEvent.click(
+		await screen.findByRole("button", { name: /Sources \(1\)/ }),
+	);
+	expect(screen.getByText("Delivery notes")).toBeVisible();
 });

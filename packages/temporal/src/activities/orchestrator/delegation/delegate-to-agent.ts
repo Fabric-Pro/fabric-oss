@@ -29,6 +29,7 @@ import {
 	throwIfDispatchStopped,
 } from "@repo/utils/dispatch-guard";
 import { Context } from "@temporalio/activity";
+import { ApplicationFailure } from "@temporalio/common";
 import { secondaryUsageFields } from "../../../workflows/orchestrator/usage-attribution";
 import {
 	activityAbortSignal,
@@ -137,6 +138,17 @@ export async function delegateToAgent(
 		input.organizationId,
 	);
 
+	if (
+		input.systemSpecialist &&
+		(!agent ||
+			agent.isExternal !== false ||
+			agent.agentId !== input.agentId)
+	) {
+		throw ApplicationFailure.nonRetryable(
+			"The selected specialist is no longer available.",
+			"SpecialistUnavailable",
+		);
+	}
 	if (!agent) {
 		throw new Error(
 			`Agent not found or no A2A endpoint configured: ${input.agentId}. All agents must expose A2A protocol endpoints.`,

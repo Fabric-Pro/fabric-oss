@@ -86,6 +86,8 @@ describe.each(["code_tree", "code_file_get", "code_search"])(
 			expect(h.access).toHaveBeenCalledWith(
 				"project-example",
 				"user-example",
+				undefined,
+				{ excludeDeleted: true },
 			);
 			expect(h.repositories).toHaveBeenCalledWith("project-example");
 			const connector =
@@ -157,6 +159,8 @@ describe.each(["code_tree", "code_file_get"])(
 			expect(h.access).toHaveBeenCalledWith(
 				"project-example",
 				"user-example",
+				undefined,
+				{ excludeDeleted: true },
 			);
 			expect(h.repositories).not.toHaveBeenCalled();
 			expect(h.token).not.toHaveBeenCalled();

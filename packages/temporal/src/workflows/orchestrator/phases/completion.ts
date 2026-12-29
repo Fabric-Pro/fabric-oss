@@ -21,9 +21,10 @@ import type * as orchestratorActivities from "../../../activities/orchestrator";
 import type * as orchestratorMemoryActivities from "../../../activities/orchestrator-memory";
 import type * as postOperationResultModule from "../../../activities/post-operation-result";
 import type * as weaveActivities from "../../../activities/weave";
-import { answerModelInfo } from "../../../answer-model-info";
+import { chatAnswerModelInfo } from "../../../answer-model-info";
 import { AI_NON_RETRYABLE_ERROR_TYPES } from "../../ai-non-retryable-errors";
 import { recordedResultForPresentation } from "../advisor-result-read";
+import { COMPANY_CONTEXT_SEARCH_TOOL_NAME } from "../company-context-tool-schemas";
 import { advisorChargedUsage } from "../turn-budget";
 import { orchestratorErrorMessage } from "../usage-limit";
 
@@ -66,6 +67,8 @@ import {
  * WorkflowState + OrchestratorWorkflowInput.
  */
 export interface CompletionWorkflowInput {
+	/** Do not learn from a response that can quote permission-scoped project sources. */
+	projectBrief?: true;
 	executionId: string;
 	userId: string;
 	organizationId?: string;
@@ -171,18 +174,7 @@ const { postOperationResultActivity } = proxyActivities<
 // Completion Child Workflow
 // =============================================================================
 
-/**
- * Fire-and-forget child workflow that runs all completion activities.
- *
- * This workflow is started with ParentClosePolicy.ABANDON so it continues
- * running even after the parent orchestrator workflow completes and returns
- * the response to the user. This eliminates the 5-30s completion latency.
- *
- * All 5 activities are independent and errors are non-fatal.
- */
-export async function orchestratorCompletionWorkflow(
-	input: CompletionWorkflowInput,
-): Promise<void> {
+async function learnFromCompletion(input: CompletionWorkflowInput) {
 	const {
 		executionId,
 		userId,
@@ -207,12 +199,6 @@ export async function orchestratorCompletionWorkflow(
 	const isIterativeMode =
 		taskPlanSteps.length > 0 &&
 		taskPlanSteps[0]?.id?.startsWith("iterative-");
-
-	log.info("Starting completion child workflow", {
-		executionId,
-		isIterativeMode,
-		stepCount: taskPlanSteps.length,
-	});
 
 	// Step 1: Final Reflection (if enabled)
 	try {
@@ -456,6 +442,44 @@ export async function orchestratorCompletionWorkflow(
 				error: orchestratorErrorMessage(error),
 			});
 		}
+	}
+}
+
+/**
+ * Fire-and-forget child workflow that runs all completion activities.
+ *
+ * This workflow is started with ParentClosePolicy.ABANDON so it continues
+ * running even after the parent orchestrator workflow completes and returns
+ * the response to the user. This eliminates the 5-30s completion latency.
+ *
+ * All 5 activities are independent and errors are non-fatal.
+ */
+export async function orchestratorCompletionWorkflow(
+	input: CompletionWorkflowInput,
+): Promise<void> {
+	const {
+		executionId,
+		userId,
+		organizationId,
+		message,
+		finalResponse,
+		executionMode,
+		conversationId,
+		taskPlanSteps,
+	} = input;
+	const isIterativeMode =
+		taskPlanSteps.length > 0 &&
+		taskPlanSteps[0]?.id?.startsWith("iterative-");
+	log.info("Starting completion child workflow", {
+		executionId,
+		isIterativeMode,
+		stepCount: taskPlanSteps.length,
+	});
+
+	// Still post the result to its conversation. A project brief must
+	// never be promoted to organization-wide memory or reusable trajectories.
+	if (!input.projectBrief) {
+		await learnFromCompletion(input);
 	}
 
 	// Step 6: Persistent operation-result system message.
@@ -753,6 +777,9 @@ export async function executeCompletionPhase(
 			userId: input.userId,
 			organizationId: input.organizationId,
 			message: input.message,
+			...(input.projectBriefEvidence
+				? { projectBrief: true as const }
+				: {}),
 			finalResponse,
 			executionMode: input.executionMode,
 			conversationId: input.conversationId,
@@ -969,6 +996,7 @@ function resultCapForToolCall(
 function truncateResult(
 	value: unknown,
 	maxSize: number = MAX_RESULT_SIZE,
+	toolName?: string,
 ): unknown {
 	if (value === undefined || value === null) {
 		return value;
@@ -987,6 +1015,26 @@ function truncateResult(
 	if (typeof value === "object") {
 		const str = JSON.stringify(value);
 		if (str.length > maxSize) {
+			// Preserve a bounded citation summary in the final presentation only.
+			// The model still receives the original company passages.
+			if (
+				toolName === COMPANY_CONTEXT_SEARCH_TOOL_NAME &&
+				"sources" in value &&
+				Array.isArray(value.sources) &&
+				value.sources.length &&
+				"context" in value &&
+				typeof value.context === "string" &&
+				value.sources.every((name) => typeof name === "string")
+			) {
+				const summary = {
+					sources: value.sources
+						.slice(0, 4)
+						.map((name) => name.slice(0, 160)),
+				};
+				if (JSON.stringify(summary).length <= maxSize) {
+					return summary;
+				}
+			}
 			return `[Object truncated, ${str.length} bytes - too large for workflow output]`;
 		}
 		return value;
@@ -1033,7 +1081,7 @@ export function buildWorkflowOutput(
 			...tc,
 			result: recordedResultForPresentation(
 				tc.name,
-				truncateResult(tc.result, cap),
+				truncateResult(tc.result, cap, tc.name),
 				state.advisorResultReadsEnabled,
 			),
 			args: truncateResult(tc.args, cap),
@@ -1056,7 +1104,7 @@ export function buildWorkflowOutput(
 					...tc,
 					result: recordedResultForPresentation(
 						tc.name,
-						truncateResult(tc.result, cap),
+						truncateResult(tc.result, cap, tc.name),
 						state.advisorResultReadsEnabled,
 					),
 					args: truncateResult(tc.args, cap),
@@ -1180,7 +1228,7 @@ export function buildWorkflowOutput(
 		...(state.budgetStop ? { budgetStop: state.budgetStop } : {}),
 		...(state.truncated ? { truncated: state.truncated } : {}),
 		...(state.advisorAnswerSnapshot?.model
-			? { model: answerModelInfo(state.advisorAnswerSnapshot.model) }
+			? { model: chatAnswerModelInfo(state.advisorAnswerSnapshot.model) }
 			: {}),
 		...(state.apiBilling ? { apiBilling: state.apiBilling } : {}),
 	};

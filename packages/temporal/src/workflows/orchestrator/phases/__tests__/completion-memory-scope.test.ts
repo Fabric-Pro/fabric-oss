@@ -197,3 +197,29 @@ it.each([
 		buildWorkflowOutput(state, "completed").planningAudit?.sourcesUsed,
 	).toEqual([label]);
 });
+
+it("does not learn from a permission-scoped project brief or its quoted answer", async () => {
+	await orchestratorCompletionWorkflow({
+		executionId: "example-run",
+		userId: "example-user",
+		organizationId: "example-org",
+		projectId: "example-project",
+		projectBrief: true,
+		message: "Summarize the project",
+		finalResponse: "A fact from project notes",
+		executionMode: "iterative",
+		startTime: 0,
+		lettaAgentId: null,
+		taskPlanSteps: [],
+		trajectorySteps: [],
+		toolCalls: [],
+		stepResults: [],
+		reflectionEnabled: false,
+		reflectionOnFinalOutput: false,
+	});
+	expect(activities.embedAndStoreTrajectory).not.toHaveBeenCalled();
+	expect(
+		activities.createEpisodeFromExecutionActivity,
+	).not.toHaveBeenCalled();
+	expect(activities.extractAndLearnPatternsActivity).not.toHaveBeenCalled();
+});

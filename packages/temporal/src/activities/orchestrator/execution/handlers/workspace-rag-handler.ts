@@ -1,3 +1,5 @@
+import { ragToolResultText } from "../../../../lib/rag-tool-result";
+import { attachedWorkspaces } from "../../../shared/chat-project-access";
 /**
  * Workspace RAG Handler
  *
@@ -84,11 +86,6 @@ export class WorkspaceRagHandler implements StepHandler {
 			| Record<string, unknown>
 			| undefined;
 
-		console.log(`[WorkspaceRagHandler] Workspace RAG tool: ${toolName}`, {
-			stepId: input.step.id,
-			inputs: stepInputs,
-		});
-
 		// Import RAG activity dynamically to avoid circular deps
 		const { retrieveWorkspaceDocumentsActivity } = await import(
 			"../../../direct-chat/rag-retrieval"
@@ -100,8 +97,10 @@ export class WorkspaceRagHandler implements StepHandler {
 		// Extract parameters
 		const query =
 			(stepInputs?.query as string) || input.step.description || "";
-		const workspaceIds =
-			(stepInputs?.workspaceIds as string[]) || input.workspaceIds || [];
+		const workspaceIds = attachedWorkspaces(
+			input.workspaceIds,
+			stepInputs?.workspaceIds,
+		);
 		const topK =
 			(stepInputs?.topK as number) ||
 			(stepInputs?.maxResults as number) ||
@@ -125,10 +124,6 @@ export class WorkspaceRagHandler implements StepHandler {
 				durationMs: Date.now() - startTime,
 			});
 		} else {
-			console.log(
-				`[WorkspaceRagHandler] Searching ${workspaceIds.length} workspace(s) for: "${query.slice(0, 100)}..."`,
-			);
-
 			const ragStartTime = Date.now();
 			const ragResult = await retrieveWorkspaceDocumentsActivity(
 				query,
@@ -143,7 +138,17 @@ export class WorkspaceRagHandler implements StepHandler {
 
 			const ragDurationMs = Date.now() - ragStartTime;
 
-			if (ragResult.context && ragResult.chunkCount > 0) {
+			if (ragResult.unavailable) {
+				result = ragToolResultText("workspace", query, ragResult);
+				toolCalls.push({
+					id: `workspace-rag-${Date.now()}`,
+					name: toolName,
+					args: { query, workspaceIds, topK, minSimilarity },
+					result: { chunkCount: 0, message: result },
+					status: "error",
+					durationMs: ragDurationMs,
+				});
+			} else if (ragResult.context && ragResult.chunkCount > 0) {
 				result = ragResult.context;
 				console.log(
 					`[WorkspaceRagHandler] Found ${ragResult.chunkCount} relevant chunks in ${ragDurationMs}ms`,

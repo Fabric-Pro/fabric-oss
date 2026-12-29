@@ -591,7 +591,7 @@ describe("plan and API provider", () => {
 		renderPage();
 		expect(
 			await screen.findByTestId("ai-models-row-TOOL_CALLING"),
-		).toHaveTextContent("Advisor, ⌘J chat, agents, MCP tools");
+		).toHaveTextContent("Stella, ⌘J chat, agents, MCP tools");
 		expect(screen.getByTestId("ai-models-row-CHAT")).toHaveTextContent(
 			"Workspace document chat, Atlas assistant, Agent Builder Sidekick",
 		);
@@ -2675,4 +2675,40 @@ it("returns focus to the model picker after its trigger was disabled during the 
 		}),
 	);
 	await waitFor(() => expect(trigger).toHaveFocus());
+});
+
+it("keeps plan controls when the API uses a fixed text model and search runs locally", async () => {
+	const custom = {
+		...OPENAI,
+		provider: "CUSTOM",
+		displayName: null,
+		hasFixedModel: true,
+		isEmbeddingProvider: false,
+	};
+	api.status.mockResolvedValue({
+		...statusWith([custom]),
+		localModels: {
+			embedding: { provider: "Ollama", model: "example-embed" },
+		},
+	});
+	api.listAvailable.mockResolvedValue({
+		...available([custom]),
+		configuredProviders: [custom],
+		defaultProvider: "CUSTOM",
+		organizationDefaultProvider: "CUSTOM",
+	});
+	renderPage();
+	await waitFor(() =>
+		expect(screen.getByTestId("ai-models-row-CHAT")).toHaveTextContent(
+			"Fixed in AI Providers",
+		),
+	);
+	expect(screen.getByTestId("local-model-EMBEDDING")).toHaveTextContent(
+		"example-embed",
+	);
+	expect(
+		screen.getByRole("combobox", {
+			name: "Complex work on a ChatGPT plan",
+		}),
+	).toBeVisible();
 });

@@ -10,7 +10,7 @@ const mocks = vi.hoisted(() => {
 		chunks: vi.fn(),
 		project: vi.fn(),
 		workspace: vi.fn(),
-		settings: vi.fn(),
+
 		slack: vi.fn(),
 		teams: vi.fn(),
 		extract: vi.fn(),
@@ -55,10 +55,18 @@ vi.mock("@repo/database", () => ({
 		projectContext: { findMany: mocks.contexts },
 		workspaceDocumentChunk: { findMany: mocks.chunks },
 	},
-	filterWorkspaceIdsForTenant: mocks.filter,
+	readableWorkspaceWhere: (userId: string, organizationId: string) => ({
+		userId,
+		organizationId,
+	}),
+	filterSearchWorkspaceIds: mocks.filter,
 	getDefaultRagSettings: () => ({ topK: 5, similarityThreshold: 0.3 }),
-	getEffectiveRagSettings: mocks.settings,
+
 	hasProjectAccess: mocks.access,
+	getProjectAccessContext: async (...args: unknown[]) =>
+		(await mocks.access(...args))
+			? { organizationId: owner.organizationId }
+			: null,
 	listMeetingTranscriptsByDate: mocks.meetings,
 }));
 vi.mock("@repo/ai", () => ({
@@ -344,7 +352,7 @@ beforeEach(() => {
 	mocks.project.mockResolvedValue(projectPassages);
 	mocks.workspace.mockResolvedValue(workspaceHits);
 	mocks.chunks.mockResolvedValue(workspaceChunks);
-	mocks.settings.mockResolvedValue({ topK: 5, similarityThreshold: 0.3 });
+
 	mocks.access.mockResolvedValue(true);
 	mocks.meetings.mockResolvedValue(transcripts);
 	mocks.slack.mockResolvedValue({ messages: slackMessages, count: 1 });
@@ -462,11 +470,14 @@ describe("Advisor storage at each built-in activity", () => {
 		expect(mocks.write).not.toHaveBeenCalled();
 	});
 
-	it("skips a workspace settings fallback even with populated passages", async () => {
-		mocks.settings.mockRejectedValue(
+	it("never stores passages when the batched permission and settings lookup fails", async () => {
+		mocks.filter.mockRejectedValueOnce(
 			new Error("example settings unavailable"),
 		);
-		await cases[1][2](scope("workspace_rag_query"));
+		await expect(cases[1][2](scope("workspace_rag_query"))).rejects.toThrow(
+			"example settings unavailable",
+		);
+		expect(mocks.workspace).not.toHaveBeenCalled();
 		expect(mocks.write).not.toHaveBeenCalled();
 	});
 	it("skips Teams extractor fallbacks without changing the returned messages", async () => {
@@ -571,3 +582,12 @@ describe("built-in producers through the real workflow loop", () => {
 		},
 	);
 });
+
+// Exercise packing, cancellation and storage with an authorized context reader.
+vi.mock("../shared/stella-context", () => ({
+	canUseProjectSources: async () => true,
+	checkProjectSources: async (_actor: unknown, results: unknown[]) => ({
+		results,
+		notes: new Map(),
+	}),
+}));

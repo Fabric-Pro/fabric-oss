@@ -106,7 +106,7 @@ describe("fabricMentionReplyWorkflow failure replies", () => {
 
 		const reply = persistedReply();
 		expect(reply.content).toBe(
-			"I couldn't generate a reply: Fabric Agent ran into an error.",
+			"I couldn't generate a reply: Stella ran into an error.",
 		);
 		expect(reply.metadata).toMatchObject({
 			status: "failed",
@@ -126,7 +126,7 @@ describe("fabricMentionReplyWorkflow failure replies", () => {
 
 		const reply = persistedReply();
 		expect(reply.content).toBe(
-			"I couldn't generate a reply: Fabric Agent ran into an error.",
+			"I couldn't generate a reply: Stella ran into an error.",
 		);
 		expect(reply.metadata).toMatchObject({
 			status: "failed",
@@ -134,7 +134,7 @@ describe("fabricMentionReplyWorkflow failure replies", () => {
 		});
 		expect(result).toMatchObject({
 			success: false,
-			error: "Fabric Agent did not return a response.",
+			error: "Stella did not return a response.",
 		});
 	});
 
@@ -147,7 +147,7 @@ describe("fabricMentionReplyWorkflow failure replies", () => {
 
 		const reply = persistedReply();
 		expect(reply.content).toBe(
-			"I couldn't generate a reply: Fabric Agent ran into an error.",
+			"I couldn't generate a reply: Stella ran into an error.",
 		);
 		expect(reply.metadata).toMatchObject({
 			status: "failed",
@@ -176,5 +176,26 @@ describe("fabricMentionReplyWorkflow failure replies", () => {
 		await fabricMentionReplyWorkflow(INPUT);
 
 		expect(persistedReply().content).toBe("Two tasks remain.");
+	});
+});
+
+it("supplies the selected exchange only for follow-ups and keeps legacy messages stateless", async () => {
+	stubs.executeChild.mockResolvedValue({
+		success: true,
+		responseText: "Friday",
+	});
+	await fabricMentionReplyWorkflow(INPUT);
+	expect(stubs.executeChild.mock.calls[0][1].args[0].history).toEqual([]);
+	await fabricMentionReplyWorkflow({
+		...INPUT,
+		previousExchange: { question: "Pickup?", answer: "Thursday" },
+	});
+	expect(stubs.executeChild.mock.calls[1][1].args[0]).toMatchObject({
+		organizationId: INPUT.organizationId,
+		message: "what is left?",
+		history: [
+			{ role: "user", content: "Pickup?" },
+			{ role: "assistant", content: "Thursday" },
+		],
 	});
 });

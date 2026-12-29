@@ -677,6 +677,8 @@ export async function upsertContextRepositorySync(input: {
 	paths: string[];
 	excludedPaths?: string[];
 	automatic?: boolean;
+	/** Import only. Null means the import observed no sync, including on a unique-key retry. */
+	importBase?: { id: string; generation: number } | null;
 }): Promise<UpsertContextRepositorySyncResult> {
 	try {
 		return await runUpsertContextRepositorySync(input);
@@ -697,6 +699,8 @@ function runUpsertContextRepositorySync(input: {
 	paths: string[];
 	excludedPaths?: string[];
 	automatic?: boolean;
+	/** Import only. Null means the import observed no sync, including on a unique-key retry. */
+	importBase?: { id: string; generation: number } | null;
 }): Promise<UpsertContextRepositorySyncResult> {
 	const scope = {
 		projectId: input.projectId,
@@ -708,6 +712,24 @@ function runUpsertContextRepositorySync(input: {
 				tx,
 				scope,
 			);
+
+			// Do not let a concurrent configuration or a retry turn a manual
+			// sync on, clear a pause, change its actor or replace its paths.
+			if (
+				input.importBase !== undefined &&
+				((input.importBase?.id ?? null) !== (existing?.id ?? null) ||
+					input.importBase?.generation !== existing?.generation ||
+					(existing &&
+						(existing.automaticPausedReason ||
+							existing.repositoryIntegrationId !==
+								input.repositoryIntegrationId ||
+							existing.userId !== input.userId ||
+							input.automatic !== undefined)))
+			) {
+				throw new Error(
+					"Repository sync changed during import. Review the selection in Context.",
+				);
+			}
 
 			const integration = await tx.projectRepositoryIntegration.findFirst(
 				{

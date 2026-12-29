@@ -5,7 +5,7 @@ import { AI_PROVIDER_NOT_CONFIGURED } from "@saas/shared/lib/ai-provider-missing
 import { orpcClient } from "@shared/lib/orpc-client";
 import type { useEditor } from "@tiptap/react";
 import { useTranslations } from "next-intl";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useElapsedTimer } from "../../hooks/use-elapsed-timer";
 import {
@@ -39,6 +39,8 @@ function previewFailureKey(
 ):
 	| "aiProviderMissing"
 	| "documentTooLarge"
+	| "contextNotConfigured"
+	| "contextUnavailable"
 	| "modelCallFailed"
 	| "useChatOrRegenerate"
 	| null {
@@ -49,6 +51,10 @@ function previewFailureKey(
 			return "aiProviderMissing";
 		case CONTEXT_UPDATE_TRUNCATED:
 			return "documentTooLarge";
+		case "CONTEXT_SEARCH_NOT_CONFIGURED":
+			return "contextNotConfigured";
+		case "CONTEXT_SEARCH_UNAVAILABLE":
+			return "contextUnavailable";
 		case CONTEXT_UPDATE_FAILED:
 			return "modelCallFailed";
 		default:
@@ -59,6 +65,7 @@ function previewFailureKey(
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 export interface DocumentContextUpdatePreview {
+	sources: { label: string; date: string | null }[];
 	hasRelevantContext: boolean;
 	summary: string;
 	needsHumanResolution: boolean;
@@ -66,13 +73,15 @@ export interface DocumentContextUpdatePreview {
 	documentVersion: number;
 }
 
-type Phase = "idle" | "loading" | "diff" | "applying";
+type Phase = "idle" | "loading" | "diff" | "applying" | "restore";
 
 interface UseUpdateDocumentWithContextOptions {
 	projectId: string;
 	documentId: string;
 	organizationId: string | null;
 	editor: ReturnType<typeof useEditor> | null;
+	/** The reader, room and other editor operations must still allow editing when a request ends. */
+	canEdit?: boolean;
 	/** Extract clean markdown (diff tags stripped) from the editor. */
 	getEditorMarkdownForSave: (
 		editor: ReturnType<typeof useEditor> | null,
@@ -85,8 +94,10 @@ interface UseUpdateDocumentWithContextOptions {
 		newText: string,
 		isComplete?: boolean,
 	) => string;
-	/** Called after a confirm is saved, with the version the server answered. */
-	onSaved: (documentVersion: number) => void;
+	/** Invalidate server data even when the editor cannot accept the clean body. */
+	onCommitted?: () => void;
+	/** Adopt this base only after the editor contains the saved body. */
+	onSaved: (documentVersion: number, content: string) => void;
 	/**
 	 * The base an editor save names right now (Fizzy #2946): the saved body
 	 * the editor's content descends from, `null`/`undefined` when saves name
@@ -120,10 +131,12 @@ export function useUpdateDocumentWithContext({
 	documentId,
 	organizationId,
 	editor,
+	canEdit = true,
 	getEditorMarkdownForSave,
 	fromMarkdown,
 	diffPartialText,
 	onSaved,
+	onCommitted,
 	resolveBase,
 	heldElsewhere,
 	heldUnanswered,
@@ -156,18 +169,123 @@ export function useUpdateDocumentWithContext({
 	// later request replaced, is stale: its answer touches neither the
 	// hook's state nor the editor.
 	const requestRef = useRef(0);
-	// Whether a confirm is being saved right now, read when it is asked —
-	// not from a render that may predate it (Fizzy #2946).
+	// Each callback belongs to a mounted editor and document. An editor
+	// can remain alive briefly after the component using it was removed.
+	const owner = useMemo(
+		() => ({ editor, projectId, organizationId, documentId }),
+		[editor, projectId, organizationId, documentId],
+	);
+	const currentOwner = useRef<typeof owner | null>(null);
+	const canEditRef = useRef(canEdit);
+	canEditRef.current = canEdit;
 	const applyingRef = useRef(false);
 	const isApplyingNow = useCallback(() => applyingRef.current, []);
+	const [confirmed, setConfirmed] = useState<{
+		request: number;
+		content: string;
+		version: number;
+		applied: boolean;
+		wasEditable: boolean;
+	} | null>(null);
+	useLayoutEffect(() => {
+		currentOwner.current = owner;
+		applyingRef.current = false;
+		setConfirmed(null);
+		setPhase("idle");
+		setPreview(null);
+		return () => {
+			currentOwner.current = null;
+			requestRef.current += 1;
+		};
+	}, [owner]);
+
+	// A chat reconnect may briefly pause editing as the save finishes.
+	// Hold the review and its lock until the clean body is in place. Never
+	// stamp a room as synchronized while it still contains review markup.
+	useLayoutEffect(() => {
+		if (
+			phase !== "applying" ||
+			!confirmed ||
+			confirmed.request !== requestRef.current ||
+			currentOwner.current !== owner ||
+			!editor ||
+			editor.isDestroyed ||
+			!canEdit ||
+			isHeldElsewhere()
+		) {
+			return;
+		}
+		let clean = false;
+		try {
+			clean =
+				editor.commands.setContent(fromMarkdown(confirmed.content)) !==
+				false;
+		} catch {
+			// A schema error must not stamp a marked room with the saved version.
+		}
+		if (!clean) {
+			// Keep the lock and the submitted text. A retry is local only.
+			setPhase("restore");
+			return;
+		}
+		setConfirmed(null);
+		applyingRef.current = false;
+		setPhase("idle");
+		setPreview(null);
+		if (confirmed.wasEditable) {
+			editor.setEditable(true, false);
+		}
+		onSaved(confirmed.version, confirmed.content);
+		if (confirmed.applied) {
+			toast.success(t("applied", { version: confirmed.version }));
+		} else {
+			toast.info(t("notApplied"));
+		}
+	}, [
+		phase,
+		confirmed,
+		owner,
+		editor,
+		canEdit,
+		isHeldElsewhere,
+		fromMarkdown,
+		onSaved,
+		t,
+	]);
+
+	const retryRestore = useCallback(() => {
+		if (
+			phase === "restore" &&
+			confirmed?.request === requestRef.current &&
+			currentOwner.current === owner &&
+			canEditRef.current &&
+			editor &&
+			!editor.isDestroyed &&
+			!isHeldElsewhere()
+		) {
+			setPhase((previous) =>
+				previous === "restore" ? "applying" : previous,
+			);
+		}
+	}, [phase, confirmed, owner, editor, isHeldElsewhere]);
 
 	const start = useCallback(async () => {
-		if (!editor) {
+		if (
+			currentOwner.current !== owner ||
+			!editor ||
+			editor.isDestroyed ||
+			applyingRef.current ||
+			phase !== "idle"
+		) {
 			return;
 		}
 		// Unlocked again unless another editor's review holds it now.
 		const unlock = () => {
-			if (!isHeldElsewhere()) {
+			if (
+				canEditRef.current &&
+				!editor.isDestroyed &&
+				!isHeldElsewhere()
+			) {
 				editor.setEditable(true);
 			}
 		};
@@ -182,6 +300,9 @@ export function useUpdateDocumentWithContext({
 			return;
 		}
 
+		if (!canEditRef.current) {
+			return;
+		}
 		const baseline = getEditorMarkdownForSave(editor);
 		// Null means serialization failed — there is no baseline
 		// to safely diff against or send to the server. Bail before touching
@@ -223,7 +344,21 @@ export function useUpdateDocumentWithContext({
 				return;
 			}
 
+			if (
+				editor.isDestroyed ||
+				(!canEditRef.current && !isHeldElsewhere())
+			) {
+				setPhase("idle");
+				if (!editor.isDestroyed) {
+					toast.info(t("syncing"));
+				}
+				return;
+			}
 			const previewData: DocumentContextUpdatePreview = {
+				sources:
+					("previewSources" in result
+						? result.previewSources
+						: undefined) ?? [],
 				hasRelevantContext: result.hasRelevantContext,
 				summary: result.summary,
 				needsHumanResolution: result.needsHumanResolution,
@@ -312,7 +447,9 @@ export function useUpdateDocumentWithContext({
 			);
 		}
 	}, [
+		owner,
 		editor,
+		phase,
 		projectId,
 		documentId,
 		organizationId,
@@ -326,7 +463,14 @@ export function useUpdateDocumentWithContext({
 	]);
 
 	const confirm = useCallback(async () => {
-		if (!editor || !preview) {
+		if (
+			currentOwner.current !== owner ||
+			!editor ||
+			editor.isDestroyed ||
+			!preview ||
+			phase !== "diff" ||
+			applyingRef.current
+		) {
 			return;
 		}
 		// Not while another editor reviews a proposal: the review stays open.
@@ -341,6 +485,10 @@ export function useUpdateDocumentWithContext({
 			return;
 		}
 
+		if (!canEditRef.current) {
+			toast.info(t("syncing"));
+			return;
+		}
 		const finalContent = getEditorMarkdownForSave(editor);
 
 		// Null means serialization failed outright (distinct from
@@ -363,8 +511,15 @@ export function useUpdateDocumentWithContext({
 			return;
 		}
 
+		const request = requestRef.current;
 		setPhase("applying");
 		applyingRef.current = true;
+		// A successful confirm replaces the marked editor with the submitted
+		// Markdown. Do not accept keystrokes that would disappear on success.
+		const wasEditable = editor.isEditable;
+		if (wasEditable) {
+			editor.setEditable(false, false);
+		}
 		const base = previewBaseRef.current;
 		try {
 			const response =
@@ -383,27 +538,21 @@ export function useUpdateDocumentWithContext({
 						: {}),
 				});
 
-			setPhase("idle");
-			setPreview(null);
-			// The server's summary of a confirm is fixed English, so the
-			// reader's own sentence is shown instead.
-			if (response.applied === false) {
-				toast.info(t("notApplied"));
-			} else {
-				toast.success(
-					t("applied", { version: response.documentVersion }),
-				);
-			}
-			onSaved(response.documentVersion);
-
-			// Replace the diff view with the clean final content.
-			try {
-				editor.commands.setContent(fromMarkdown(finalContent));
-			} catch {
-				// Structural error from tiptap — the save still succeeded; the
-				// cache refetch above will re-sync the editor on next render.
+			// Only the original editor can adopt the response. A document switch
+			// must still let onCommitted refresh the original queries below.
+			if (request === requestRef.current) {
+				setConfirmed({
+					request,
+					content: finalContent,
+					version: response.documentVersion,
+					applied: response.applied !== false,
+					wasEditable,
+				});
 			}
 		} catch (err) {
+			if (request !== requestRef.current) {
+				return;
+			}
 			// A run writing the document, a save since the preview, or a page
 			// too old to name its base: each is said in the reader's words,
 			// and the review stays open.
@@ -413,25 +562,42 @@ export function useUpdateDocumentWithContext({
 					? t("useChatOrRegenerate")
 					: describeDocumentWriteRefusal(err, tRefusal).message,
 			);
-		} finally {
 			applyingRef.current = false;
+			if (
+				wasEditable &&
+				request === requestRef.current &&
+				canEditRef.current &&
+				!editor.isDestroyed &&
+				!isHeldElsewhere()
+			) {
+				editor.setEditable(true, false);
+			}
+			return;
 		}
+		onCommitted?.();
 	}, [
+		owner,
 		editor,
 		preview,
+		phase,
 		projectId,
 		documentId,
 		organizationId,
 		getEditorMarkdownForSave,
-		fromMarkdown,
-		onSaved,
+		onCommitted,
 		isHeldElsewhere,
 		t,
 		tRefusal,
 	]);
 
 	const reject = useCallback(() => {
-		if (!editor) {
+		if (
+			currentOwner.current !== owner ||
+			!editor ||
+			editor.isDestroyed ||
+			applyingRef.current ||
+			phase !== "diff"
+		) {
 			return;
 		}
 		// Nor a reject, which puts the body from before it back over the
@@ -447,6 +613,10 @@ export function useUpdateDocumentWithContext({
 			return;
 		}
 
+		if (!canEditRef.current) {
+			toast.info(t("syncing"));
+			return;
+		}
 		setPhase("idle");
 		setPreview(null);
 
@@ -456,28 +626,38 @@ export function useUpdateDocumentWithContext({
 			// Table structure error — phase is already idle so the user can
 			// continue manually.
 		}
-	}, [editor, fromMarkdown, isHeldElsewhere, t]);
+	}, [owner, editor, phase, fromMarkdown, isHeldElsewhere, t]);
 
 	// Another editor's review, begun at the same moment as this one, holds
 	// over it (Fizzy #2946): this one withdraws without writing the editor —
 	// the room holds that review's proposal, which putting this one's
 	// baseline back would replace. A confirm already being saved goes on.
 	const withdraw = useCallback(() => {
-		if (phase === "applying") {
+		if (
+			currentOwner.current !== owner ||
+			applyingRef.current ||
+			phase === "applying"
+		) {
 			return;
 		}
 		// A preview still being drafted is withdrawn with it.
 		requestRef.current += 1;
 		setPhase("idle");
 		setPreview(null);
-	}, [phase]);
+	}, [owner, phase]);
 
 	// This review holds over another begun at the same moment, whose editor
 	// wrote into the room before it withdrew (Fizzy #2946): the room gets
 	// this one's again — its diff while it shows one, the body it is drafted
 	// from while it drafts.
 	const reassert = useCallback(() => {
-		if (!editor) {
+		if (
+			currentOwner.current !== owner ||
+			!editor ||
+			editor.isDestroyed ||
+			applyingRef.current ||
+			!canEditRef.current
+		) {
 			return;
 		}
 		const proposed = preview?.proposedContent;
@@ -494,7 +674,7 @@ export function useUpdateDocumentWithContext({
 		} catch {
 			// Table structure error — as for the preview itself.
 		}
-	}, [editor, phase, preview, fromMarkdown, diffPartialText]);
+	}, [owner, editor, phase, preview, fromMarkdown, diffPartialText]);
 
 	// Time-based stage heuristic — the server doesn't emit progress, so we
 	// approximate from elapsed time. RAG fetch + live-integration fetch
@@ -516,8 +696,11 @@ export function useUpdateDocumentWithContext({
 		preview,
 		isActive: phase !== "idle",
 		isLoading: phase === "loading",
-		showingDiff: phase === "diff" || phase === "applying",
-		isApplying: phase === "applying",
+		showingDiff:
+			phase === "diff" || phase === "applying" || phase === "restore",
+		isApplying: phase === "applying" || phase === "restore",
+		needsRestore: phase === "restore",
+		retryRestore,
 		loadingStage,
 		elapsedSeconds,
 	};

@@ -132,6 +132,7 @@ describe("POST fabric-ai/stream — the Advisor's company-context opt-in", () =>
 
 	afterEach(() => {
 		vi.restoreAllMocks();
+		vi.unstubAllEnvs();
 	});
 
 	it("starts the Direct workflow opted in", async () => {
@@ -143,6 +144,7 @@ describe("POST fabric-ai/stream — the Advisor's company-context opt-in", () =>
 		expect(response.status).toBe(200);
 		const { workflowType, input } = started();
 		expect(workflowType).toBe("directChatWorkflow");
+		expect(input.allowContextDiscovery).toBe(true);
 		expect(input.companyContextAdvisor).toBe(true);
 		expect(input).toMatchObject({
 			userId: SESSION_USER_ID,
@@ -150,6 +152,20 @@ describe("POST fabric-ai/stream — the Advisor's company-context opt-in", () =>
 		});
 	});
 
+	it.each([
+		[undefined, "fabric-worker"],
+		["unknown", "fabric-worker"],
+		["fabric-direct-chat", "fabric-direct-chat"],
+	])(
+		"routes Direct chat only to the configured queue (%s)",
+		async (value, expected) => {
+			vi.stubEnv("TEMPORAL_DIRECT_CHAT_TASK_QUEUE", value);
+			await post({ message: "Hello", organizationId: ORGANIZATION_ID });
+			expect(startWorkflowMock.mock.calls[0]?.[1]?.taskQueue).toBe(
+				expected,
+			);
+		},
+	);
 	// A custom agent picked in the Advisor runs through the same route.
 	it("opts in a custom agent's turn too", async () => {
 		await post({
@@ -160,6 +176,7 @@ describe("POST fabric-ai/stream — the Advisor's company-context opt-in", () =>
 
 		const { input } = started();
 		expect(input.instanceId).toBe("instance-1");
+		expect(input.allowContextDiscovery).toBeUndefined();
 		expect(input.companyContextAdvisor).toBe(true);
 	});
 	it("refuses an unavailable implementation before workflow admission", async () => {

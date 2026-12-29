@@ -8,6 +8,7 @@
  */
 
 import { useCallback, useEffect, useRef } from "react";
+import { useProjectRealtimeAvailable } from "../components/ProjectRealtimeAvailability";
 import {
 	type ActiveUser,
 	type ActivityEvent,
@@ -51,12 +52,13 @@ export function useProjectPresence(
 		projectId,
 		activeTab,
 		editingDocId,
-		enabled = true,
+		enabled: requested = true,
 		onDocumentChange,
 		onContextChange,
 		onActivity,
 	} = options;
 
+	const enabled = useProjectRealtimeAvailable() && requested;
 	const hasJoined = useRef(false);
 	const heartbeatIntervalRef = useRef<NodeJS.Timeout | null>(null);
 

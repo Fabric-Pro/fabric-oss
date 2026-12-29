@@ -30,6 +30,11 @@ vi.mock("@saas/organizations/hooks/use-organization-context", () => ({
 	useOrganizationContext: () => organizationContext,
 }));
 
+// All scenarios below exercise an organization member or their own account.
+vi.mock("@saas/organizations/hooks/use-is-guest-in-org", () => ({
+	useIsGuestInOrg: () => false,
+}));
+
 const push = vi.fn();
 
 vi.mock("next/navigation", () => ({

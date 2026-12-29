@@ -3,7 +3,7 @@
 /**
  * New Project → "Import from a repository" (specs/2026-10-23-repository-import
  * §6a). Pick or paste the product repository; the preview proposes the
- * title, description and tech stack, which stay editable. Create creates the
+ * title and description. The detected stack stays in the background. Create saves the
  * project, connects the repositories with the same GitHub connection, starts
  * the code analysis (`existingSetup.start`) and the repository import
  * (`repositoryImport.start`), then opens the project's overview, where the
@@ -55,24 +55,23 @@ import {
 	needsGitHubTokenConfirmation,
 	readGitHubTokenRefusal,
 } from "@saas/credential-manager/components/GitHubTokenChecklist";
+import { savedGitHubAccounts } from "@saas/credential-manager/lib/saved-github-accounts";
 import { useFeatureFlag } from "@saas/shared/components/FeatureFlagProvider";
 import { openOAuthPopup, POPUP_BLOCKED_MESSAGE } from "@shared/lib/oauth-popup";
 import { orpcClient } from "@shared/lib/orpc-client";
 import { orpc } from "@shared/lib/orpc-query-utils";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { Button } from "@ui/components/button";
 import { Checkbox } from "@ui/components/checkbox";
 import { Input } from "@ui/components/input";
 import { Label } from "@ui/components/label";
-import {
-	Select,
-	SelectContent,
-	SelectItem,
-	SelectTrigger,
-	SelectValue,
-} from "@ui/components/select";
 import { Textarea } from "@ui/components/textarea";
-import { Loader2Icon, TriangleAlertIcon } from "lucide-react";
+import {
+	GithubIcon,
+	Loader2Icon,
+	LockIcon,
+	TriangleAlertIcon,
+} from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
@@ -116,13 +115,6 @@ type RepositoryReference = {
 
 const GITHUB_REFERENCE =
 	/^(?:(?:https?:\/\/)?(?:www\.)?github\.com\/)?([A-Za-z0-9-]{1,100})\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?\/?$/;
-
-type ProjectPhase = "DISCOVERY_PLANNING" | "DEVELOPMENT_EXECUTION";
-
-/** Local calendar day, not UTC — the same basis the date input's `min` uses. */
-function todayIsoDate(): string {
-	return new Date().toLocaleDateString("en-CA");
-}
 
 /**
  * A repository as typed: GitHub's `owner/name` or `github.com/owner/name`, or
@@ -213,18 +205,6 @@ function displayName(reference: RepositoryReference): string {
 		: reference.url;
 }
 
-/** "React, Vite" → ["React", "Vite"]: trimmed, without blanks or repeats. */
-export function parseTechStack(value: string): string[] {
-	const names: string[] = [];
-	for (const part of value.split(",")) {
-		const name = part.trim();
-		if (name !== "" && !names.includes(name)) {
-			names.push(name);
-		}
-	}
-	return names;
-}
-
 function sameRepository(
 	a: { owner: string; name: string; provider?: RepositoryProvider },
 	b: { repositoryOwner: string; repositoryName: string; provider?: string },
@@ -259,16 +239,28 @@ export function parseMemoryFolders(value: string): string[] {
 }
 
 export function RepositoryImportForm({
+	active = true,
 	organizationId,
 	projectsBasePath,
 	initialSource = "",
+	setup,
 }: {
+	active?: boolean;
 	organizationId: string;
 	projectsBasePath: string;
 	/** A repository to read on mount: the return from a GitHub sign-in. */
 	initialSource?: string;
+	/** Keep the authorized preview in this form while the workspace connects tools. */
+	setup?: {
+		host: RepositoryProvider;
+		choosing: boolean;
+		onPreview: () => void;
+		onCreated: () => void;
+		onBusy: (busy: boolean) => void;
+	};
 }) {
 	const t = useTranslations("projects.newProjectStart.import");
+	const onboarding = useTranslations("onboarding.setup");
 	const tSync = useTranslations("projects.codingInstructions.repositorySync");
 	const tMemory = useTranslations(
 		"projects.contexts.livingMemory.repositorySync",
@@ -281,8 +273,47 @@ export function RepositoryImportForm({
 	const [productReference, setProductReference] =
 		useState<RepositoryReference | null>(null);
 	const [source, setSource] = useState(initialSource);
+	const moreOptions = useRef<HTMLDetailsElement>(null);
+	// Query the existing authorized GitHub catalog only on the import surface.
+	const github = useQuery({
+		...orpc.projects.github.listRepos.queryOptions({
+			input: { organizationId },
+		}),
+		enabled:
+			active &&
+			(!setup || setup.host === "GITHUB") &&
+			!repo &&
+			(!initialSource || !source),
+		retry: false,
+		staleTime: 60_000,
+		refetchOnWindowFocus: false,
+	});
+	const search = source.trim().toLowerCase();
+	const previewLimit = 20;
+	const matches =
+		setup && setup.host !== "GITHUB"
+			? []
+			: (github.data?.groups.flatMap((group) =>
+					group.repos.filter((item) =>
+						item.fullName.toLowerCase().includes(search),
+					),
+				) ?? []);
+
 	/** GitHub could not be reached with the saved connection: offer one here. */
 	const [needsAccess, setNeedsAccess] = useState(false);
+	// Listing saved repositories and signing in are separate capabilities.
+	const githubSignIn = useQuery({
+		queryKey: ["github-oauth-configured", organizationId],
+		queryFn: async () =>
+			(await orpcClient.integrations.github.isConfigured({})).configured,
+		enabled:
+			active &&
+			(!setup || setup.host === "GITHUB") &&
+			!repo &&
+			(needsAccess || github.data?.configured === false),
+		retry: false,
+		staleTime: 60_000,
+	});
 	const [token, setToken] = useState("");
 	const [savingToken, setSavingToken] = useState(false);
 	const credentialManagerEnabled = useFeatureFlag("CREDENTIAL_MANAGER");
@@ -301,6 +332,11 @@ export function RepositoryImportForm({
 	 */
 	const [credentialId, setCredentialId] = useState<string | null>(null);
 	const credentialIdRef = useRef<string | null>(null);
+	const offerAccounts = credentialManagerEnabled && setup?.host === "GITHUB";
+	const accounts = useQuery({
+		...savedGitHubAccounts(organizationId),
+		enabled: offerAccounts && active && !repo && !needsAccess,
+	});
 	/** Which field the repository picker fills while it is open. */
 	const [pickerFor, setPickerFor] = useState<
 		"product" | "instructions" | "code" | "memory" | null
@@ -336,11 +372,6 @@ export function RepositoryImportForm({
 	const [memoryProblem, setMemoryProblem] = useState<string | null>(null);
 	const [name, setName] = useState("");
 	const [description, setDescription] = useState("");
-	const [techStack, setTechStack] = useState("");
-	/** Proposed by the preview, or chosen; required, as on the scratch form. */
-	const [phase, setPhase] = useState<ProjectPhase | "">("");
-	const [expectedStart, setExpectedStart] = useState("");
-	const [phaseProblem, setPhaseProblem] = useState<string | null>(null);
 	const [separateInstructions, setSeparateInstructions] = useState(false);
 	const [instructionsSource, setInstructionsSource] = useState("");
 	/** The picker knows the default branch; a pasted name does not. */
@@ -428,13 +459,12 @@ export function RepositoryImportForm({
 			);
 			setName(proposed.name);
 			setDescription(proposed.description);
-			setTechStack(proposed.techStack.join(", "));
-			setPhase(proposed.projectPhase ?? "");
-			setExpectedStart("");
-			setPhaseProblem(null);
+			setup?.onPreview();
 		} catch (error) {
-			setProblem(errorMessage(error));
 			const code = (error as { data?: { code?: string } }).data?.code;
+			setProblem(
+				code === "GITHUB_NOT_CONNECTED" ? null : errorMessage(error),
+			);
 			// Signing in or pasting a token here is GitHub's; GitLab is
 			// connected in the integrations, and Azure DevOps reads with the
 			// PAT field above.
@@ -446,6 +476,24 @@ export function RepositoryImportForm({
 		}
 	}
 
+	// Preserve the project draft in memory across mode switches, never pasted secrets.
+	useEffect(() => {
+		if (!active) {
+			clearPastedToken();
+			setAzureDevOpsPat("");
+			azureDevOpsPatRef.current = "";
+			setPickerFor(null);
+		}
+	}, [active]);
+
+	function clearPastedToken() {
+		setTokenProblem(null);
+		setToken("");
+		setTokenLabel("");
+		setTokenCheck(null);
+		setExistingSavedToken(null);
+		setPermissionsConfirmed(false);
+	}
 	// Back from a GitHub sign-in with the repository in the address: read it,
 	// once, on mount.
 	useEffect(() => {
@@ -454,12 +502,14 @@ export function RepositoryImportForm({
 		}
 	}, []);
 
-	function adoptSavedCredential(id: string) {
+	function chooseCredential(id: string | null) {
 		credentialIdRef.current = id;
 		setCredentialId(id);
-		setExistingSavedToken(null);
-		setToken("");
-		setTokenLabel("");
+		clearPastedToken();
+		setProblem(null);
+	}
+	function adoptSavedCredential(id: string) {
+		chooseCredential(id);
 		readTyped();
 	}
 
@@ -503,7 +553,8 @@ export function RepositoryImportForm({
 				credentials: { GITHUB_TOKEN: token.trim() },
 				organizationId,
 			});
-			setToken("");
+			chooseCredential(null);
+			void github.refetch();
 			readTyped();
 		} catch (error) {
 			const refusal = readGitHubTokenRefusal(error);
@@ -517,12 +568,21 @@ export function RepositoryImportForm({
 		}
 	}
 
+	const signInListener = useRef<AbortController | null>(null);
+	useEffect(
+		() => () => {
+			signInListener.current?.abort();
+		},
+		[active, source],
+	);
+
 	/**
 	 * GitHub sign-in in a popup, so this form keeps its state; when the
 	 * popup reports success the repository is read again. The popup opens
 	 * on the click itself (before the start request) so it is not blocked.
 	 */
 	async function signInWithGitHub() {
+		signInListener.current?.abort();
 		const popup = openOAuthPopup({
 			url: "about:blank",
 			name: "github-oauth-import",
@@ -532,7 +592,16 @@ export function RepositoryImportForm({
 			// sign in in this tab, and come back to this form with the
 			// repository, which is read again on return.
 			const back = new URL(window.location.href);
-			back.searchParams.set("import", source.trim());
+			if (setup) {
+				back.pathname = `${projectsBasePath}/new`;
+				back.search = "";
+			}
+			back.searchParams.set(
+				"import",
+				setup
+					? (parseRepositoryReference(source)?.url ?? "")
+					: source.trim(),
+			);
 			try {
 				const { authorizationUrl } =
 					await orpcClient.integrations.github.start({
@@ -547,6 +616,8 @@ export function RepositoryImportForm({
 			}
 			return;
 		}
+		const listener = new AbortController();
+		signInListener.current = listener;
 		const onMessage = (event: MessageEvent) => {
 			const data = event.data as {
 				type?: string;
@@ -554,19 +625,26 @@ export function RepositoryImportForm({
 			} | null;
 			if (
 				event.origin !== window.location.origin ||
+				event.source !== popup ||
 				(data?.type !== "github_oauth_success" &&
 					data?.type !== "github_oauth_error")
 			) {
 				return;
 			}
-			window.removeEventListener("message", onMessage);
+			listener.abort();
 			if (data.type === "github_oauth_success") {
-				readTypedRef.current();
+				chooseCredential(null);
+				void github.refetch();
+				if (source.trim()) {
+					readTypedRef.current();
+				}
 			} else {
 				setProblem(t("errors.signInIncomplete"));
 			}
 		};
-		window.addEventListener("message", onMessage);
+		window.addEventListener("message", onMessage, {
+			signal: listener.signal,
+		});
 		try {
 			const { authorizationUrl } =
 				await orpcClient.integrations.github.start({
@@ -575,17 +653,22 @@ export function RepositoryImportForm({
 					organizationId,
 					targetType: "user",
 				});
-			popup.location.href = authorizationUrl;
+			if (!listener.signal.aborted) {
+				popup.location.href = authorizationUrl;
+			}
 		} catch (error) {
+			if (listener.signal.aborted) {
+				return;
+			}
 			popup.close();
-			window.removeEventListener("message", onMessage);
+			listener.abort();
 			setProblem(errorMessage(error));
 		}
 	}
 
 	function readTyped() {
 		const parsed = parseRepositoryReference(source);
-		if (!parsed) {
+		if (!parsed || (setup && parsed.provider !== setup.host)) {
 			setProblem(t("errors.repositoryFormat"));
 			return;
 		}
@@ -963,33 +1046,18 @@ export function RepositoryImportForm({
 		}
 	}
 
-	/** Why the phase cannot be saved as chosen, if it cannot (the scratch form's rules). */
-	function phaseRefusal(): string | null {
-		if (phase === "") {
-			return t("errors.phaseRequired");
-		}
-		if (phase === "DISCOVERY_PLANNING") {
-			if (expectedStart === "") {
-				return t("errors.expectedStartRequired");
-			}
-			if (expectedStart < todayIsoDate()) {
-				return t("errors.expectedStartPast");
-			}
-		}
-		return null;
-	}
-
 	async function createProject() {
 		if (!repo) {
 			return;
 		}
-		const phaseIssue = phaseRefusal();
-		setPhaseProblem(phaseIssue);
 		const refusal = instructionsRefusal();
 		setInstructionsProblem(refusal);
 		const memoryIssue = memoryRefusal();
 		setMemoryProblem(memoryIssue);
-		if (phaseIssue || refusal || memoryIssue || phase === "") {
+		if (refusal || memoryIssue) {
+			if (moreOptions.current) {
+				moreOptions.current.open = true;
+			}
 			return;
 		}
 		if (
@@ -1006,12 +1074,7 @@ export function RepositoryImportForm({
 			const { project } = await orpcClient.projects.create({
 				name: name.trim(),
 				description: description.trim() || undefined,
-				techStack: parseTechStack(techStack),
-				projectPhase: phase,
-				expectedDevelopmentStartDate:
-					phase === "DISCOVERY_PLANNING"
-						? new Date(expectedStart)
-						: undefined,
+				techStack: preview.data?.techStack,
 				organizationId,
 				repositoryUrl: repo.htmlUrl,
 				repositoryOwner: repo.owner,
@@ -1127,6 +1190,7 @@ export function RepositoryImportForm({
 				);
 			}
 			toast.success(t("created"));
+			setup?.onCreated();
 			router.push(`${projectsBasePath}/${project.id}?tab=overview`);
 		} catch (error) {
 			setProblem(errorMessage(error));
@@ -1162,8 +1226,15 @@ export function RepositoryImportForm({
 
 	/** "Or browse repositories on GitHub · GitLab · Azure DevOps", for one field. */
 	function browseLinks(target: NonNullable<typeof pickerFor>) {
+		if (
+			target === "product" &&
+			setup?.host === "GITHUB" &&
+			!github.data?.configured
+		) {
+			return null;
+		}
 		return (
-			<p className="flex flex-wrap items-center gap-x-2 text-muted-foreground text-xs">
+			<p className="flex flex-wrap items-center gap-2 text-muted-foreground text-xs">
 				<span>{t("browseOn")}</span>
 				{(
 					[
@@ -1171,26 +1242,41 @@ export function RepositoryImportForm({
 						["GITLAB", "GitLab"],
 						["AZURE_DEVOPS", "Azure DevOps"],
 					] as const
-				).map(([provider, label]) => (
-					<button
-						key={provider}
-						type="button"
-						className="underline"
-						disabled={pending}
-						onClick={() => {
-							setPickerProvider(provider);
-							setPickerFor(target);
-						}}
-					>
-						{label}
-					</button>
-				))}
+				)
+					.filter(
+						([provider]) =>
+							target !== "product" ||
+							((!setup || provider === setup.host) &&
+								(provider !== "GITHUB" ||
+									github.data?.configured !== false)),
+					)
+					.map(([provider, label]) => (
+						<Button
+							key={provider}
+							type="button"
+							size="sm"
+							variant={target === "product" ? "outline" : "ghost"}
+							disabled={pending}
+							onClick={() => {
+								setPickerProvider(provider);
+								setPickerFor(target);
+							}}
+						>
+							{provider === "GITHUB" && target === "product"
+								? t("allGitHub")
+								: label}
+						</Button>
+					))}
 			</p>
 		);
 	}
 
 	const aiFileCount = preview.data?.aiFileCount ?? 0;
 	const pending = preview.isPending || importing;
+	const reportBusy = setup?.onBusy;
+	useEffect(() => {
+		reportBusy?.(pending || savingToken);
+	}, [reportBusy, pending, savingToken]);
 	const ids = {
 		source: `${id}-source`,
 		token: `${id}-token`,
@@ -1200,13 +1286,6 @@ export function RepositoryImportForm({
 		tokenError: `${id}-token-error`,
 		name: `${id}-name`,
 		description: `${id}-description`,
-		techStack: `${id}-tech-stack`,
-		techStackHint: `${id}-tech-stack-hint`,
-		phase: `${id}-phase`,
-		phaseHint: `${id}-phase-hint`,
-		phaseError: `${id}-phase-error`,
-		expectedStart: `${id}-expected-start`,
-		expectedStartHint: `${id}-expected-start-hint`,
 		separate: `${id}-separate`,
 		instructionsSource: `${id}-instructions-source`,
 		instructionsBranch: `${id}-instructions-branch`,
@@ -1266,59 +1345,256 @@ export function RepositoryImportForm({
 					)
 				}
 			/>
-			<AzureDevOpsPatRepoPicker
-				open={pickerFor !== null && pickerProvider === "AZURE_DEVOPS"}
-				onOpenChange={(next) => {
-					if (!next) {
-						setPickerFor(null);
-					}
-				}}
-				organizationId={organizationId}
-				onConfirm={(repos, creds) => {
-					if (creds?.pat) {
-						// Read in this same tick, before the state has rendered:
-						// the PAT typed in the picker, not a saved one.
-						azureDevOpsPatRef.current = creds.pat;
-						setAzureDevOpsPat(creds.pat);
-						azureDevOpsCredentialIdRef.current = null;
-						setAzureDevOpsCredentialId(null);
-					}
-					applyPicked(
-						repos.map((picked) => ({
-							source: picked.htmlUrl,
-							defaultBranch: picked.defaultBranch ?? "",
-						})),
-					);
-				}}
-			/>
-			<div className="flex flex-col gap-6">
+			{active &&
+				pickerFor !== null &&
+				pickerProvider === "AZURE_DEVOPS" && (
+					<AzureDevOpsPatRepoPicker
+						open
+						onOpenChange={(next) => {
+							if (!next) {
+								setPickerFor(null);
+							}
+						}}
+						organizationId={organizationId}
+						onConfirm={(repos, creds) => {
+							if (creds?.pat) {
+								// Read in this same tick, before the state has rendered:
+								// the PAT typed in the picker, not a saved one.
+								azureDevOpsPatRef.current = creds.pat;
+								setAzureDevOpsPat(creds.pat);
+								azureDevOpsCredentialIdRef.current = null;
+								setAzureDevOpsCredentialId(null);
+							}
+							applyPicked(
+								repos.map((picked) => ({
+									source: picked.htmlUrl,
+									defaultBranch: picked.defaultBranch ?? "",
+								})),
+							);
+						}}
+					/>
+				)}
+			<div
+				className={
+					setup
+						? "flex min-w-0 flex-col gap-4"
+						: "flex flex-col gap-4 rounded-lg border bg-card p-4 sm:p-6"
+				}
+			>
 				<form
-					className="flex flex-col gap-1.5"
+					className={
+						setup && !setup.choosing && repo
+							? "hidden"
+							: "flex flex-col gap-1.5"
+					}
 					onSubmit={(event) => {
 						event.preventDefault();
-						if (!pending) {
+						if (!pending && !savingToken) {
+							if (
+								(!setup || setup.host === "GITHUB") &&
+								typedReference?.provider === "GITHUB" &&
+								githubSignIn.data === false &&
+								github.data?.configured === false &&
+								!credentialIdRef.current &&
+								!github.isFetching
+							) {
+								setProblem(null);
+								setNeedsAccess(true);
+								return;
+							}
+
 							readTyped();
 						}
 					}}
 				>
+					{offerAccounts &&
+						!repo &&
+						!needsAccess &&
+						!!accounts.data?.length && (
+							<label className="mb-2 flex flex-col gap-1.5 text-sm">
+								{onboarding("githubAccount")}
+								<select
+									className="h-9 w-full min-w-0 rounded-md border border-input bg-background px-2 text-sm"
+									value={credentialId ?? ""}
+									disabled={pending || savingToken}
+									onChange={(event) =>
+										chooseCredential(
+											event.target.value || null,
+										)
+									}
+								>
+									<option value="">
+										{onboarding("githubDefault")}
+									</option>
+									{accounts.data.map((account) => (
+										<option
+											key={account.id}
+											value={account.id}
+										>
+											{account.externalAccountLogin
+												? `@${account.externalAccountLogin} · `
+												: ""}
+											{account.label}
+										</option>
+									))}
+								</select>
+							</label>
+						)}
 					<Label htmlFor={ids.source}>{t("repositoryLabel")}</Label>
 					<div className="flex gap-2">
 						<Input
 							id={ids.source}
 							value={source}
-							disabled={pending}
-							placeholder={t("repositoryPlaceholder")}
-							onChange={(e) => setSource(e.target.value)}
+							disabled={pending || savingToken}
+							placeholder={
+								setup
+									? {
+											GITHUB: "owner/repository",
+											GITLAB: "https://gitlab.com/group/repository",
+											AZURE_DEVOPS:
+												"https://dev.azure.com/org/project/_git/repository",
+										}[setup.host]
+									: t("repositoryPlaceholder")
+							}
+							onChange={(e) => {
+								setSource(e.target.value);
+								// Keep an explicit account while typing. Clear credentials
+								// obtained through recovery for a different repository.
+								if (
+									!offerAccounts ||
+									!accounts.data?.some(
+										(a) => a.id === credentialId,
+									)
+								) {
+									chooseCredential(null);
+								}
+								setRepo(null);
+								setProductReference(null);
+								setNeedsAccess(false);
+								setProblem(null);
+							}}
 						/>
 						<Button
 							type="submit"
 							variant="outline"
-							disabled={pending || source.trim() === ""}
+							disabled={
+								pending || savingToken || source.trim() === ""
+							}
 						>
 							{t("read")}
 						</Button>
 					</div>
-					{browseLinks("product")}
+					{/* The catalog is served by the default connection, not a picked account. */}
+					{!repo && !needsAccess && !pending && !credentialId && (
+						<>
+							{(!setup || setup.host === "GITHUB") && (
+								<>
+									{github.isLoading && (
+										<output className="py-2 text-xs text-muted-foreground">
+											{t("loadingRepositories")}
+										</output>
+									)}
+									{matches.length > 0 && (
+										<ul
+											className="max-h-60 divide-y overflow-y-auto rounded-md border"
+											aria-label={t("repositories")}
+										>
+											{matches
+												.slice(0, previewLimit)
+												.map((item) => (
+													<li key={item.fullName}>
+														<Button
+															variant="ghost"
+															type="button"
+															className="w-full justify-start"
+															onClick={() =>
+																choose(item)
+															}
+														>
+															<GithubIcon
+																aria-hidden
+																className="size-4 shrink-0"
+															/>
+															<span className="truncate">
+																{item.fullName}
+															</span>
+															{item.isPrivate && (
+																<LockIcon
+																	aria-label={t(
+																		"private",
+																	)}
+																	className="size-3.5 shrink-0 text-muted-foreground"
+																/>
+															)}
+															<span className="ml-auto shrink-0 max-w-32 truncate text-xs text-muted-foreground">
+																{
+																	item.defaultBranch
+																}
+															</span>
+														</Button>
+													</li>
+												))}
+										</ul>
+									)}
+									{matches.length > previewLimit && (
+										<p className="text-xs text-muted-foreground">
+											{t("narrowSearch", {
+												limit: previewLimit,
+											})}
+										</p>
+									)}
+									{github.data?.configured === false &&
+									!source.trim() ? (
+										githubSignIn.data ? (
+											<div className="flex flex-wrap items-center justify-between gap-2 border-b py-3 text-sm">
+												<span>{t("connectHint")}</span>
+												<Button
+													variant="outline"
+													size="sm"
+													type="button"
+													onClick={signInWithGitHub}
+												>
+													<GithubIcon
+														aria-hidden
+														className="size-4"
+													/>
+													{t("connect")}
+												</Button>
+											</div>
+										) : githubSignIn.isLoading ? null : (
+											<p className="py-2 text-xs text-muted-foreground">
+												{t("tokenConnectionHint")}
+											</p>
+										)
+									) : github.isError ||
+										(github.data?.configured &&
+											github.data.error &&
+											!matches.length) ? (
+										<div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+											{t("loadError")}{" "}
+											<Button
+												variant="ghost"
+												size="sm"
+												type="button"
+												disabled={github.isFetching}
+												onClick={() =>
+													void github.refetch()
+												}
+											>
+												{t("retry")}
+											</Button>
+										</div>
+									) : github.data?.configured &&
+										!matches.length ? (
+										<p className="py-2 text-xs text-muted-foreground">
+											{t("empty")}
+										</p>
+									) : null}
+								</>
+							)}
+							{browseLinks("product")}
+						</>
+					)}
 				</form>
 				{usesAzureDevOps ? (
 					<div className="flex flex-col gap-3">
@@ -1406,14 +1682,32 @@ export function RepositoryImportForm({
 						<p className="font-medium text-sm">
 							{t("access.title")}
 						</p>
-						<Button
-							type="button"
-							variant="outline"
-							disabled={pending || savingToken}
-							onClick={() => void signInWithGitHub()}
-						>
-							{t("access.signIn")}
-						</Button>
+						{githubSignIn.data && (
+							<Button
+								type="button"
+								variant="outline"
+								disabled={pending || savingToken}
+								onClick={() => void signInWithGitHub()}
+							>
+								{t("access.signIn")}
+							</Button>
+						)}
+						{credentialManagerEnabled && (
+							<CredentialPicker
+								organizationId={organizationId}
+								provider="GITHUB"
+								kinds={["PAT", "OAUTH", "GITHUB_APP_USER"]}
+								label={t("access.saved")}
+								connectionLabel={t("access.choose")}
+								disabled={savingToken || pending}
+								value={credentialId}
+								onChange={(id) =>
+									id
+										? adoptSavedCredential(id)
+										: chooseCredential(null)
+								}
+							/>
+						)}
 						<form
 							className="flex flex-col gap-1.5"
 							onSubmit={(event) => {
@@ -1431,7 +1725,9 @@ export function RepositoryImportForm({
 							}}
 						>
 							<Label htmlFor={ids.token}>
-								{t("access.tokenLabel")}
+								{githubSignIn.data || credentialManagerEnabled
+									? t("access.tokenLabel")
+									: t("access.plainTokenLabel")}
 							</Label>
 							<div className="flex gap-2">
 								<Input
@@ -1532,9 +1828,20 @@ export function RepositoryImportForm({
 						</form>
 					</div>
 				) : null}
-				{repo ? (
+				{repo && setup?.choosing ? (
+					<Button onClick={setup.onPreview} type="button">
+						<span className="truncate">
+							{repo.owner}/{repo.name}
+						</span>{" "}
+						→
+					</Button>
+				) : repo ? (
 					<form
-						className="flex flex-col gap-6"
+						className={
+							setup
+								? "flex flex-col gap-3 [overflow-wrap:anywhere]"
+								: "flex flex-col gap-6"
+						}
 						aria-label={t("detailsLabel")}
 						onSubmit={(event) => {
 							event.preventDefault();
@@ -1560,6 +1867,7 @@ export function RepositoryImportForm({
 							<Label htmlFor={ids.name}>{t("nameLabel")}</Label>
 							<Input
 								id={ids.name}
+								maxLength={255}
 								value={name}
 								required
 								disabled={pending}
@@ -1573,455 +1881,379 @@ export function RepositoryImportForm({
 							<Textarea
 								id={ids.description}
 								value={description}
-								rows={5}
+								rows={3}
+								maxLength={5000}
 								disabled={pending}
 								onChange={(e) => setDescription(e.target.value)}
 							/>
 						</div>
-						<div className="flex flex-col gap-1.5">
-							<Label htmlFor={ids.techStack}>
-								{t("techStackLabel")}
-							</Label>
-							<Input
-								id={ids.techStack}
-								value={techStack}
-								disabled={pending}
-								aria-describedby={ids.techStackHint}
-								onChange={(e) => setTechStack(e.target.value)}
-							/>
-							<p
-								id={ids.techStackHint}
-								className="text-muted-foreground text-xs"
-							>
-								{t("techStackHint")}
-							</p>
-						</div>
-						<div className="grid gap-4 sm:grid-cols-2">
-							<div className="flex flex-col gap-1.5">
-								<Label htmlFor={ids.phase}>
-									{t("phaseLabel")}
-								</Label>
-								<Select
-									value={phase}
-									disabled={pending}
-									onValueChange={(value) => {
-										// Radix re-emits an empty value while it
-										// syncs a controlled value set from outside
-										// the trigger (the preview); no item has one.
-										if (!value) {
-											return;
-										}
-										setPhase(value as ProjectPhase);
-										setPhaseProblem(null);
-										if (value === "DEVELOPMENT_EXECUTION") {
-											setExpectedStart("");
-										}
-									}}
-								>
-									<SelectTrigger
-										id={ids.phase}
-										aria-invalid={
-											phaseProblem && phase === ""
-												? true
-												: undefined
-										}
-										aria-describedby={
-											phaseProblem
-												? `${ids.phaseHint} ${ids.phaseError}`
-												: ids.phaseHint
-										}
-									>
-										<SelectValue
-											placeholder={t("phasePlaceholder")}
-										/>
-									</SelectTrigger>
-									<SelectContent>
-										<SelectItem value="DISCOVERY_PLANNING">
-											{t("phases.DISCOVERY_PLANNING")}
-										</SelectItem>
-										<SelectItem value="DEVELOPMENT_EXECUTION">
-											{t("phases.DEVELOPMENT_EXECUTION")}
-										</SelectItem>
-									</SelectContent>
-								</Select>
-								<p
-									id={ids.phaseHint}
-									className="text-muted-foreground text-xs"
-								>
-									{t("phaseHint")}
-								</p>
-							</div>
-							{phase === "DISCOVERY_PLANNING" ? (
-								<div className="flex flex-col gap-1.5">
-									<Label htmlFor={ids.expectedStart}>
-										{t("expectedStartLabel")}
-									</Label>
-									<Input
-										id={ids.expectedStart}
-										type="date"
-										min={todayIsoDate()}
-										value={expectedStart}
+						<details
+							ref={moreOptions}
+							className="space-y-4 border-y py-3 text-sm"
+						>
+							<summary className="cursor-pointer font-medium">
+								{t("moreRepositories")}
+							</summary>
+							<div className="flex flex-col gap-3">
+								<div className="flex items-start gap-2">
+									<Checkbox
+										id={ids.separate}
+										checked={separateInstructions}
 										disabled={pending}
-										aria-invalid={
-											phaseProblem ? true : undefined
-										}
-										aria-describedby={
-											phaseProblem
-												? `${ids.expectedStartHint} ${ids.phaseError}`
-												: ids.expectedStartHint
-										}
-										onChange={(e) => {
-											setExpectedStart(e.target.value);
-											setPhaseProblem(null);
+										onCheckedChange={(checked) => {
+											setSeparateInstructions(
+												checked === true,
+											);
+											setInstructionsProblem(null);
 										}}
 									/>
-									<p
-										id={ids.expectedStartHint}
-										className="text-muted-foreground text-xs"
+									<Label
+										htmlFor={ids.separate}
+										className="font-normal leading-snug"
 									>
-										{t("expectedStartHint")}
-									</p>
+										{t("instructions.separate")}
+									</Label>
 								</div>
-							) : null}
-						</div>
-						{phaseProblem ? (
-							<p
-								id={ids.phaseError}
-								role="alert"
-								className="text-destructive text-xs"
-							>
-								{phaseProblem}
-							</p>
-						) : null}
-						<div className="flex flex-col gap-3">
-							<div className="flex items-start gap-2">
-								<Checkbox
-									id={ids.separate}
-									checked={separateInstructions}
-									disabled={pending}
-									onCheckedChange={(checked) => {
-										setSeparateInstructions(
-											checked === true,
-										);
-										setInstructionsProblem(null);
-									}}
-								/>
-								<Label
-									htmlFor={ids.separate}
-									className="font-normal leading-snug"
-								>
-									{t("instructions.separate")}
-								</Label>
+								{separateInstructions ? (
+									<fieldset className="flex flex-col gap-4 rounded-md border p-3">
+										<legend className="px-1 font-medium text-sm">
+											{t("instructions.legend")}
+										</legend>
+										<div className="flex flex-col gap-1.5">
+											<Label
+												htmlFor={ids.instructionsSource}
+											>
+												{t("repositoryLabel")}
+											</Label>
+											<Input
+												id={ids.instructionsSource}
+												value={instructionsSource}
+												disabled={pending}
+												placeholder={t(
+													"repositoryPlaceholder",
+												)}
+												aria-invalid={
+													instructionsProblem
+														? true
+														: undefined
+												}
+												aria-describedby={
+													instructionsProblem
+														? ids.instructionsError
+														: undefined
+												}
+												onChange={(e) => {
+													setInstructionsSource(
+														e.target.value,
+													);
+													setInstructionsBranch("");
+													setInstructionsProblem(
+														null,
+													);
+												}}
+											/>
+											{browseLinks("instructions")}
+										</div>
+										<div className="grid gap-4 sm:grid-cols-2">
+											<div className="flex flex-col gap-1.5">
+												<Label
+													htmlFor={
+														ids.instructionsBranch
+													}
+												>
+													{t(
+														"instructions.branchLabel",
+													)}
+												</Label>
+												<Input
+													id={ids.instructionsBranch}
+													value={instructionsBranch}
+													disabled={pending}
+													placeholder={t(
+														"instructions.branchPlaceholder",
+													)}
+													onChange={(e) =>
+														setInstructionsBranch(
+															e.target.value,
+														)
+													}
+												/>
+											</div>
+											<div className="flex flex-col gap-1.5">
+												<Label
+													htmlFor={
+														ids.instructionsFolder
+													}
+												>
+													{t(
+														"instructions.folderLabel",
+													)}
+												</Label>
+												<Input
+													id={ids.instructionsFolder}
+													value={instructionsFolder}
+													disabled={pending}
+													placeholder={t(
+														"instructions.folderPlaceholder",
+													)}
+													aria-describedby={
+														ids.instructionsFolderHint
+													}
+													onChange={(e) =>
+														setInstructionsFolder(
+															e.target.value,
+														)
+													}
+												/>
+											</div>
+										</div>
+										<p
+											id={ids.instructionsFolderHint}
+											className="text-muted-foreground text-xs"
+										>
+											{t("instructions.folderHint")}
+										</p>
+										{instructionsProblem ? (
+											<p
+												id={ids.instructionsError}
+												role="alert"
+												className="text-destructive text-xs"
+											>
+												{instructionsProblem}
+											</p>
+										) : null}
+									</fieldset>
+								) : null}
 							</div>
-							{separateInstructions ? (
-								<fieldset className="flex flex-col gap-4 rounded-md border p-3">
-									<legend className="px-1 font-medium text-sm">
-										{t("instructions.legend")}
-									</legend>
-									<div className="flex flex-col gap-1.5">
-										<Label htmlFor={ids.instructionsSource}>
-											{t("repositoryLabel")}
-										</Label>
+							<fieldset className="flex flex-col gap-3">
+								<legend className="font-medium text-sm">
+									{t("code.legend")}
+								</legend>
+								<p
+									id={ids.codeHint}
+									className="text-muted-foreground text-xs"
+								>
+									{t("code.hint")}
+								</p>
+								{codeRepositories.length > 0 ? (
+									<ul className="flex flex-col gap-1">
+										{codeRepositories.map((value) => (
+											<li
+												key={value}
+												className="flex items-center justify-between gap-2 rounded-md border px-3 py-1.5 text-sm"
+											>
+												<span>{value}</span>
+												<Button
+													type="button"
+													variant="ghost"
+													size="sm"
+													disabled={pending}
+													aria-label={t(
+														"code.remove",
+														{
+															repository: value,
+														},
+													)}
+													onClick={() =>
+														setCodeRepositories(
+															(list) =>
+																list.filter(
+																	(item) =>
+																		item !==
+																		value,
+																),
+														)
+													}
+												>
+													{t("code.removeShort")}
+												</Button>
+											</li>
+										))}
+									</ul>
+								) : null}
+								<div className="flex flex-col gap-1.5">
+									<Label htmlFor={ids.codeSource}>
+										{t("repositoryLabel")}
+									</Label>
+									<div className="flex gap-2">
 										<Input
-											id={ids.instructionsSource}
-											value={instructionsSource}
+											id={ids.codeSource}
+											value={codeSource}
 											disabled={pending}
 											placeholder={t(
 												"repositoryPlaceholder",
 											)}
 											aria-invalid={
-												instructionsProblem
-													? true
-													: undefined
+												codeProblem ? true : undefined
 											}
 											aria-describedby={
-												instructionsProblem
-													? ids.instructionsError
-													: undefined
+												codeProblem
+													? `${ids.codeHint} ${ids.codeError}`
+													: ids.codeHint
 											}
 											onChange={(e) => {
-												setInstructionsSource(
-													e.target.value,
-												);
-												setInstructionsBranch("");
-												setInstructionsProblem(null);
+												setCodeSource(e.target.value);
+												setCodeProblem(null);
+											}}
+											onKeyDown={(e) => {
+												if (e.key === "Enter") {
+													e.preventDefault();
+													if (
+														codeSource.trim() !== ""
+													) {
+														addCodeRepository(
+															codeSource,
+														);
+													}
+												}
 											}}
 										/>
-										{browseLinks("instructions")}
+										<Button
+											type="button"
+											variant="outline"
+											disabled={
+												pending ||
+												codeSource.trim() === ""
+											}
+											onClick={() =>
+												addCodeRepository(codeSource)
+											}
+										>
+											{t("code.add")}
+										</Button>
 									</div>
-									<div className="grid gap-4 sm:grid-cols-2">
-										<div className="flex flex-col gap-1.5">
-											<Label
-												htmlFor={ids.instructionsBranch}
-											>
-												{t("instructions.branchLabel")}
-											</Label>
-											<Input
-												id={ids.instructionsBranch}
-												value={instructionsBranch}
-												disabled={pending}
-												placeholder={t(
-													"instructions.branchPlaceholder",
-												)}
-												onChange={(e) =>
-													setInstructionsBranch(
-														e.target.value,
-													)
-												}
-											/>
-										</div>
-										<div className="flex flex-col gap-1.5">
-											<Label
-												htmlFor={ids.instructionsFolder}
-											>
-												{t("instructions.folderLabel")}
-											</Label>
-											<Input
-												id={ids.instructionsFolder}
-												value={instructionsFolder}
-												disabled={pending}
-												placeholder={t(
-													"instructions.folderPlaceholder",
-												)}
-												aria-describedby={
-													ids.instructionsFolderHint
-												}
-												onChange={(e) =>
-													setInstructionsFolder(
-														e.target.value,
-													)
-												}
-											/>
-										</div>
-									</div>
-									<p
-										id={ids.instructionsFolderHint}
-										className="text-muted-foreground text-xs"
-									>
-										{t("instructions.folderHint")}
-									</p>
-									{instructionsProblem ? (
+									{browseLinks("code")}
+									{codeProblem ? (
 										<p
-											id={ids.instructionsError}
+											id={ids.codeError}
 											role="alert"
 											className="text-destructive text-xs"
 										>
-											{instructionsProblem}
+											{codeProblem}
 										</p>
 									) : null}
-								</fieldset>
-							) : null}
-						</div>
-						<fieldset className="flex flex-col gap-3">
-							<legend className="font-medium text-sm">
-								{t("code.legend")}
-							</legend>
-							<p
-								id={ids.codeHint}
-								className="text-muted-foreground text-xs"
-							>
-								{t("code.hint")}
-							</p>
-							{codeRepositories.length > 0 ? (
-								<ul className="flex flex-col gap-1">
-									{codeRepositories.map((value) => (
-										<li
-											key={value}
-											className="flex items-center justify-between gap-2 rounded-md border px-3 py-1.5 text-sm"
-										>
-											<span>{value}</span>
-											<Button
-												type="button"
-												variant="ghost"
-												size="sm"
-												disabled={pending}
-												aria-label={t("code.remove", {
-													repository: value,
-												})}
-												onClick={() =>
-													setCodeRepositories(
-														(list) =>
-															list.filter(
-																(item) =>
-																	item !==
-																	value,
-															),
-													)
-												}
-											>
-												{t("code.removeShort")}
-											</Button>
-										</li>
-									))}
-								</ul>
-							) : null}
-							<div className="flex flex-col gap-1.5">
-								<Label htmlFor={ids.codeSource}>
-									{t("repositoryLabel")}
-								</Label>
-								<div className="flex gap-2">
-									<Input
-										id={ids.codeSource}
-										value={codeSource}
+								</div>
+							</fieldset>
+							<div className="flex flex-col gap-3">
+								<div className="flex items-start gap-2">
+									<Checkbox
+										id={ids.memory}
+										checked={livingMemory}
 										disabled={pending}
-										placeholder={t("repositoryPlaceholder")}
-										aria-invalid={
-											codeProblem ? true : undefined
-										}
-										aria-describedby={
-											codeProblem
-												? `${ids.codeHint} ${ids.codeError}`
-												: ids.codeHint
-										}
-										onChange={(e) => {
-											setCodeSource(e.target.value);
-											setCodeProblem(null);
-										}}
-										onKeyDown={(e) => {
-											if (e.key === "Enter") {
-												e.preventDefault();
-												if (codeSource.trim() !== "") {
-													addCodeRepository(
-														codeSource,
-													);
-												}
-											}
+										onCheckedChange={(checked) => {
+											setLivingMemory(checked === true);
+											setMemoryProblem(null);
 										}}
 									/>
-									<Button
-										type="button"
-										variant="outline"
-										disabled={
-											pending || codeSource.trim() === ""
-										}
-										onClick={() =>
-											addCodeRepository(codeSource)
-										}
+									<Label
+										htmlFor={ids.memory}
+										className="font-normal leading-snug"
 									>
-										{t("code.add")}
-									</Button>
+										{t("memory.toggle")}
+									</Label>
 								</div>
-								{browseLinks("code")}
-								{codeProblem ? (
-									<p
-										id={ids.codeError}
-										role="alert"
-										className="text-destructive text-xs"
-									>
-										{codeProblem}
-									</p>
+								{livingMemory ? (
+									<fieldset className="flex flex-col gap-4 rounded-md border p-3">
+										<legend className="px-1 font-medium text-sm">
+											{t("memory.legend")}
+										</legend>
+										<div className="flex flex-col gap-1.5">
+											<Label htmlFor={ids.memorySource}>
+												{t("repositoryLabel")}
+											</Label>
+											<Input
+												id={ids.memorySource}
+												value={memorySource}
+												disabled={pending}
+												placeholder={t(
+													"memory.repositoryPlaceholder",
+												)}
+												aria-invalid={
+													memoryProblem
+														? true
+														: undefined
+												}
+												aria-describedby={
+													memoryProblem
+														? ids.memoryError
+														: undefined
+												}
+												onChange={(e) => {
+													setMemorySource(
+														e.target.value,
+													);
+													setMemoryBranch("");
+													setMemoryProblem(null);
+												}}
+											/>
+											{browseLinks("memory")}
+										</div>
+										<div className="grid gap-4 sm:grid-cols-2">
+											<div className="flex flex-col gap-1.5">
+												<Label
+													htmlFor={ids.memoryBranch}
+												>
+													{t(
+														"instructions.branchLabel",
+													)}
+												</Label>
+												<Input
+													id={ids.memoryBranch}
+													value={memoryBranch}
+													disabled={pending}
+													placeholder={t(
+														"instructions.branchPlaceholder",
+													)}
+													onChange={(e) =>
+														setMemoryBranch(
+															e.target.value,
+														)
+													}
+												/>
+											</div>
+											<div className="flex flex-col gap-1.5">
+												<Label
+													htmlFor={ids.memoryFolders}
+												>
+													{t("memory.foldersLabel")}
+												</Label>
+												<Input
+													id={ids.memoryFolders}
+													value={memoryFolders}
+													disabled={pending}
+													placeholder={t(
+														"instructions.folderPlaceholder",
+													)}
+													aria-describedby={
+														ids.memoryFoldersHint
+													}
+													onChange={(e) =>
+														setMemoryFolders(
+															e.target.value,
+														)
+													}
+												/>
+											</div>
+										</div>
+										<p
+											id={ids.memoryFoldersHint}
+											className="text-muted-foreground text-xs"
+										>
+											{t("memory.foldersHint")}
+										</p>
+										{memoryProblem ? (
+											<p
+												id={ids.memoryError}
+												role="alert"
+												className="text-destructive text-xs"
+											>
+												{memoryProblem}
+											</p>
+										) : null}
+									</fieldset>
 								) : null}
 							</div>
-						</fieldset>
-						<div className="flex flex-col gap-3">
-							<div className="flex items-start gap-2">
-								<Checkbox
-									id={ids.memory}
-									checked={livingMemory}
-									disabled={pending}
-									onCheckedChange={(checked) => {
-										setLivingMemory(checked === true);
-										setMemoryProblem(null);
-									}}
-								/>
-								<Label
-									htmlFor={ids.memory}
-									className="font-normal leading-snug"
-								>
-									{t("memory.toggle")}
-								</Label>
-							</div>
-							{livingMemory ? (
-								<fieldset className="flex flex-col gap-4 rounded-md border p-3">
-									<legend className="px-1 font-medium text-sm">
-										{t("memory.legend")}
-									</legend>
-									<div className="flex flex-col gap-1.5">
-										<Label htmlFor={ids.memorySource}>
-											{t("repositoryLabel")}
-										</Label>
-										<Input
-											id={ids.memorySource}
-											value={memorySource}
-											disabled={pending}
-											placeholder={t(
-												"memory.repositoryPlaceholder",
-											)}
-											aria-invalid={
-												memoryProblem ? true : undefined
-											}
-											aria-describedby={
-												memoryProblem
-													? ids.memoryError
-													: undefined
-											}
-											onChange={(e) => {
-												setMemorySource(e.target.value);
-												setMemoryBranch("");
-												setMemoryProblem(null);
-											}}
-										/>
-										{browseLinks("memory")}
-									</div>
-									<div className="grid gap-4 sm:grid-cols-2">
-										<div className="flex flex-col gap-1.5">
-											<Label htmlFor={ids.memoryBranch}>
-												{t("instructions.branchLabel")}
-											</Label>
-											<Input
-												id={ids.memoryBranch}
-												value={memoryBranch}
-												disabled={pending}
-												placeholder={t(
-													"instructions.branchPlaceholder",
-												)}
-												onChange={(e) =>
-													setMemoryBranch(
-														e.target.value,
-													)
-												}
-											/>
-										</div>
-										<div className="flex flex-col gap-1.5">
-											<Label htmlFor={ids.memoryFolders}>
-												{t("memory.foldersLabel")}
-											</Label>
-											<Input
-												id={ids.memoryFolders}
-												value={memoryFolders}
-												disabled={pending}
-												placeholder={t(
-													"instructions.folderPlaceholder",
-												)}
-												aria-describedby={
-													ids.memoryFoldersHint
-												}
-												onChange={(e) =>
-													setMemoryFolders(
-														e.target.value,
-													)
-												}
-											/>
-										</div>
-									</div>
-									<p
-										id={ids.memoryFoldersHint}
-										className="text-muted-foreground text-xs"
-									>
-										{t("memory.foldersHint")}
-									</p>
-									{memoryProblem ? (
-										<p
-											id={ids.memoryError}
-											role="alert"
-											className="text-destructive text-xs"
-										>
-											{memoryProblem}
-										</p>
-									) : null}
-								</fieldset>
-							) : null}
-						</div>
+						</details>
 						{aiFileCount > 0 ? (
 							<p className="text-sm">
 								{separateInstructions
@@ -2032,7 +2264,13 @@ export function RepositoryImportForm({
 						<p className="text-muted-foreground text-sm">
 							{t("next")}
 						</p>
-						<div className="flex justify-end">
+						<div
+							className={
+								setup
+									? "sticky bottom-0 flex justify-end bg-background py-2"
+									: "flex justify-end"
+							}
+						>
 							<Button
 								type="submit"
 								disabled={pending || name.trim() === ""}

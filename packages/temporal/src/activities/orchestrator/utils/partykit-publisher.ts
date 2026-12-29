@@ -50,8 +50,16 @@ export interface StepProgressEvent {
 /**
  * Get the PartyKit host URL
  */
-function getPartykitUrl(executionId: string): string {
-	const host = process.env.NEXT_PUBLIC_PARTYKIT_HOST || "localhost:1999";
+function getPartykitUrl(executionId: string): string | null {
+	// Match useScopedPartyKitConnection for stream-only installations.
+	const host =
+		process.env.NEXT_PUBLIC_PARTYKIT_HOST?.trim() ||
+		(process.env.NEXT_PUBLIC_ENABLE_COLLABORATION === "true"
+			? "localhost:1999"
+			: null);
+	if (!host) {
+		return null;
+	}
 	// PartyKit uses /parties/<party-name>/<room-id> for HTTP requests
 	const protocol = host.startsWith("localhost") ? "http" : "https";
 	return `${protocol}://${host}/parties/orchestrator/${executionId}`;
@@ -68,6 +76,9 @@ export async function publishOrchestratorEvent(
 	try {
 		eventType = event.type;
 		const url = getPartykitUrl(event.executionId);
+		if (!url) {
+			return;
+		}
 		const secret = process.env.AGENT_SERVICE_SECRET || "";
 
 		const response = await fetch(url, {

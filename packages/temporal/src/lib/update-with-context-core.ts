@@ -78,6 +78,7 @@ Source Index & Citations (required behavior):
   - Instead, refer to sources descriptively (e.g., "April 8 DSU & RGS transcript") without bracketed IDs.
 
 Recency guidance (lightweight):
+- A source_date starting with "added" is when the source entered the project. Never infer when an event happened or a decision was approved from that date. A later upload alone cannot supersede a dated decision. Flag incompatible claims for review.
 - Prefer the most recent context when multiple sources cover the same topic, unless an older source is clearly the authoritative/approved decision.
 - If the baseline date is old and many items are newer, focus on decisions, scope changes, and constraints first.
 - Items with source_date "undated (external index)" come from an external knowledge corpus and carry NO baseline-relevant timestamp. Use them as background reference only — never as evidence that something changed since the baseline, and never as more recent than any dated internal source.
@@ -652,6 +653,7 @@ export async function fetchProjectContextSources({
 	slackLimit = 30,
 	excludeDocumentChunks = false,
 	failOnRetrievalError = false,
+	onRetrievalError,
 	includeRepositoryCode = true,
 	unseenSince,
 }: {
@@ -678,6 +680,8 @@ export async function fetchProjectContextSources({
 	 * on its own and must not record an outage as a completed no-change cycle.
 	 */
 	failOnRetrievalError?: boolean;
+	/** Interactive callers can classify the failure without serializing provider errors into workflow results. */
+	onRetrievalError?: (error: unknown) => void;
 	/** Indexed repository code. Off for the unattended refresh: no person reviews what it writes. */
 	includeRepositoryCode?: boolean;
 	/**
@@ -734,10 +738,8 @@ export async function fetchProjectContextSources({
 	);
 
 	if (ragSettled.status === "rejected") {
-		console.error(
-			"[UpdateWithContext] RAG retrieval failed:",
-			ragSettled.reason,
-		);
+		onRetrievalError?.(ragSettled.reason);
+		console.error("[UpdateWithContext] Project search unavailable");
 	}
 	if (liveSettled.status === "rejected") {
 		console.error(
@@ -774,7 +776,12 @@ export async function fetchProjectContextSources({
 
 	for (const ctx of ragContexts) {
 		const meta = ctx.metadata ?? undefined;
-		const meetingDate = meta?.meetingDate as string | undefined;
+		const eventDate =
+			ctx.type === "SLACK_HUDDLE_NOTES"
+				? (meta?.huddleDateStart ?? meta?.meetingDate)
+				: meta?.meetingDate;
+		const meetingDate =
+			typeof eventDate === "string" ? eventDate.trim() : "";
 		const meetingId = meta?.meetingId as string | undefined;
 		if (ctx.type === "MEETING_TRANSCRIPT") {
 			transcriptCount += 1;
@@ -799,7 +806,8 @@ export async function fetchProjectContextSources({
 			sourceDate:
 				ctx.type === EXTERNAL_INDEX_CONTEXT_TYPE
 					? "undated (external index)"
-					: (meetingDate ?? ""),
+					: meetingDate ||
+						(ctx.ingestedAt ? `added ${ctx.ingestedAt}` : ""),
 			// Code ids are internal (`code:<project>:<integration>:…`); cite the file.
 			sourceLinkOrId:
 				meetingId ??

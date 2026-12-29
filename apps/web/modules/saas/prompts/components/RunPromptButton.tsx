@@ -1,5 +1,6 @@
 "use client";
 
+import { useOptionalFabricAgentLauncher } from "@saas/agents/components/FabricAgentLauncher";
 import { Button } from "@ui/components/button";
 import {
 	Dialog,
@@ -16,8 +17,10 @@ import {
 	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 } from "@ui/components/dropdown-menu";
-import { Clipboard, ExternalLink, Play, Zap } from "lucide-react";
+import { Clipboard, ExternalLink, Zap } from "lucide-react";
+import { useTranslations } from "next-intl";
 import { useCallback, useState } from "react";
+import { toast } from "sonner";
 
 interface Platform {
 	id: string;
@@ -121,21 +124,9 @@ function buildUrl(
 	}
 }
 
-interface RunPromptButtonProps {
-	content: string;
-	variant?: "default" | "ghost" | "outline";
-	size?: "default" | "sm" | "icon";
-	className?: string;
-	emphasized?: boolean;
-}
-
-export function RunPromptButton({
-	content,
-	variant = "default",
-	size = "sm",
-	className,
-	emphasized = false,
-}: RunPromptButtonProps) {
+export function RunPromptButton({ content }: { content: string }) {
+	const launcher = useOptionalFabricAgentLauncher();
+	const t = useTranslations("promptLibrary");
 	const [dialogOpen, setDialogOpen] = useState(false);
 	const [activeTab, setActiveTab] = useState<"chat" | "code">("chat");
 	const [pendingPlatform, setPendingPlatform] = useState<Platform | null>(
@@ -143,14 +134,21 @@ export function RunPromptButton({
 	);
 
 	const handleRun = useCallback(
-		(platform: Platform) => {
+		async (platform: Platform) => {
 			if (platform.supportsQuerystring === false) {
-				navigator.clipboard.writeText(content);
+				try {
+					await navigator.clipboard.writeText(content);
+				} catch {
+					toast.error(
+						"Could not copy this prompt. Select and copy the text manually.",
+					);
+					return;
+				}
 				setPendingPlatform(platform);
 				setDialogOpen(true);
 			} else {
 				const url = buildUrl(platform.id, platform.baseUrl, content);
-				window.open(url, "_blank");
+				window.open(url, "_blank", "noopener,noreferrer");
 			}
 		},
 		[content],
@@ -158,7 +156,11 @@ export function RunPromptButton({
 
 	const handleOpenPlatform = () => {
 		if (pendingPlatform) {
-			window.open(pendingPlatform.baseUrl, "_blank");
+			window.open(
+				pendingPlatform.baseUrl,
+				"_blank",
+				"noopener,noreferrer",
+			);
 			setDialogOpen(false);
 			setPendingPlatform(null);
 		}
@@ -169,19 +171,24 @@ export function RunPromptButton({
 
 	return (
 		<>
+			{launcher && (
+				<Button
+					size="sm"
+					disabled={!content.trim()}
+					onClick={() => launcher.openLauncher({ prompt: content })}
+				>
+					{t("open")}
+				</Button>
+			)}
 			<DropdownMenu>
 				<DropdownMenuTrigger asChild>
 					<Button
-						variant={emphasized ? "default" : variant}
-						size={size}
-						className={
-							emphasized
-								? `bg-green-600 hover:bg-green-700 text-white ${className || ""}`
-								: className
-						}
+						variant="outline"
+						size="sm"
+						disabled={!content.trim()}
 					>
-						<Play className="h-4 w-4" />
-						{size !== "icon" && <span className="ml-1.5">Run</span>}
+						<ExternalLink className="size-3.5" aria-hidden />
+						{t("otherApps")}
 					</Button>
 				</DropdownMenuTrigger>
 				<DropdownMenuContent align="end" className="w-52">

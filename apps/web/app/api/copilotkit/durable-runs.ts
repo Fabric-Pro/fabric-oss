@@ -115,7 +115,7 @@ export interface CopilotDurableRuntime {
  */
 export async function copilotDurableRuntime(
 	caller: { userId: string; organizationId: string },
-	settings: AgUiRunSettings,
+	settings: AgUiRunSettings | null,
 	inProcess: AgentRunner,
 ): Promise<CopilotDurableRuntime | null> {
 	if (

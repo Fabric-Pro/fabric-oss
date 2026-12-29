@@ -216,3 +216,29 @@ it("uses passage scores within a result before extending the next result", () =>
 	expect((output.match(/B/g) ?? []).length).toBe(800);
 	expect(JSON.stringify(output).length).toBeLessThanOrEqual(10000);
 });
+
+it("gives the model stable evidence links and a safe partial-result notice", () => {
+	const item = result("Task", "connector", "Example");
+	item.source.url =
+		"https://github.com/example-org/example/issues/42?token=private#secret";
+	const input = {
+		...response([item]),
+		sourceErrors: {
+			connector: "private error",
+		} as ProjectSearchResponse["sourceErrors"],
+	};
+	const output = formatUnifiedResultsForPrompt(input);
+	expect(output).toContain(
+		"[S1] https://github.com/example-org/example/issues/42",
+	);
+	expect(output).toContain("Results are partial");
+	expect(output).not.toMatch(/private|secret/);
+	for (const url of [
+		"https://github.com.example.com/example-org/example/issues/42",
+		"https://example@github.com/example-org/example/issues/42",
+		"javascript:example",
+	]) {
+		item.source.url = url;
+		expect(formatUnifiedResultsForPrompt(input)).not.toContain(url);
+	}
+});

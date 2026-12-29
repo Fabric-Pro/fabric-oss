@@ -101,6 +101,59 @@
   font-size: 1rem;
 }
 
+/* Keep the editable and saved views on the same scale. Other TipTap
+   surfaces (prompts, stories) have their own typography. */
+.project-document-prose {
+  font-size: var(--text-base);
+  line-height: 1.6;
+}
+
+.project-document-prose .tiptap {
+  padding: 1rem 1rem 5rem; /* Clear the floating assistant on the last line. */
+}
+
+@media (min-width: 40rem) {
+  .project-document-prose .tiptap {
+    padding-inline: 1.5rem;
+    padding-top: 1.5rem;
+  }
+}
+
+@media (min-width: 64rem) {
+  .project-document-prose .tiptap {
+    padding-inline: 2rem;
+    padding-top: 2rem;
+  }
+}
+
+@media (min-width: 48rem) {
+  .project-document-prose {
+    font-size: 0.875rem;
+  }
+}
+
+.project-document-prose :is(h1, h2, h3, h4, h5, h6) {
+  margin-block: 1.5em 0.5em;
+  font-size: var(--text-base);
+  line-height: 1.4;
+}
+
+.project-document-prose h1 {
+  font-size: var(--text-xl);
+}
+
+.project-document-prose h2 {
+  font-size: var(--text-lg);
+}
+
+.project-document-prose :is(ul, ol) {
+  margin-block: 0.75em;
+}
+
+.project-document-prose li :is(ul, ol) {
+  margin-block: 0.375em;
+}
+
 /* Code and preformatted text styles */
 .tiptap code {
   background-color: #f3f4f6;
@@ -150,7 +203,13 @@
   padding: 2px;
   font-weight: bold;
   color: rgba(0, 0, 0, 0.7);
-  text-decoration: none; /* Remove default strikethrough during diff highlighting */
+  text-decoration: line-through;
+}
+
+/* Keep adjacent old and new values distinct without changing the saved text. */
+.streaming-diff-active .tiptap del.diff-del + ins.diff-ins,
+.streaming-diff-active .tiptap ins.diff-ins + del.diff-del {
+  margin-inline-start: 0.25em;
 }
 
 .streaming-diff-active .tiptap ins {
@@ -408,6 +467,26 @@
    Custom CopilotSidebar Input Styles
    ============================================ */
 
+/* CopilotKit sets its own rem sizes on both bubbles and paragraphs. */
+.copilotKitMessages.document-chat-messages .copilotKitMessage,
+.document-chat-messages .copilotKitMessage .copilotKitParagraph {
+  font-size: 0.875rem;
+  line-height: 1.55;
+}
+
+.document-chat-messages .copilotKitMessage .copilotKitParagraph:not(:last-child) {
+  margin-bottom: 0.75em;
+}
+
+.document-chat-messages .copilotKitMessage ol.copilotKitMarkdownElement {
+  list-style-type: decimal;
+  padding-inline-start: 1.4em;
+}
+
+.document-chat-messages .copilotKitMessage li + li {
+  margin-top: 0.35em;
+}
+
 .copilot-sidebar-input-wrapper {
   padding: 0.75rem;
   border-top: 1px solid var(--border);
@@ -440,10 +519,16 @@
   border-radius: 0;
   background-color: transparent;
   color: var(--foreground);
-  font-size: 0.9375rem;
+  font-size: 1rem;
   line-height: 1.5;
   resize: none;
   outline: none;
+}
+
+@media (min-width: 48rem) {
+  .copilot-sidebar-textarea {
+    font-size: 0.875rem;
+  }
 }
 
 .copilot-sidebar-textarea::placeholder {
@@ -589,22 +674,14 @@
   animation: caret-blink 1s step-end infinite;
 }
 
-/* Shimmer line shown at the bottom of the header during AI generation */
-.generating-shimmer-line {
-  height: 100%;
-  width: 35%;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    color-mix(in srgb, var(--foreground) 50%, transparent) 50%,
-    transparent 100%
-  );
-  animation: shimmer-slide 1.2s ease-in-out infinite;
+.document-actions-container {
+  container: document-actions / inline-size;
 }
 
-@keyframes shimmer-slide {
-  0% { transform: translateX(-200%); }
-  100% { transform: translateX(400%); }
+@container document-actions (width < 60rem) {
+  .document-context-action-label {
+    display: none;
+  }
 }
 
 @keyframes caret-blink {

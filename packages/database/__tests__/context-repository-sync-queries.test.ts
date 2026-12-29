@@ -687,6 +687,65 @@ describe("upsertContextRepositorySync (configure, §5.1)", () => {
 		paths: ["docs", "notes/glossary.md"],
 	};
 
+	it("only enables automatic imports on a fresh configuration", async () => {
+		seedIntegration();
+		const enrollment = { ...input, importBase: null, automatic: true };
+		expect(await upsertContextRepositorySync(enrollment)).toMatchObject({
+			sync: { automatic: true },
+		});
+		await upsertContextRepositorySync({ ...input, automatic: false });
+		await expect(upsertContextRepositorySync(enrollment)).rejects.toThrow(
+			"Repository sync changed",
+		);
+		expect(committed().sync[0]?.automatic).toBe(false);
+	});
+
+	it("preserves the other configuration on a unique-key retry from import", async () => {
+		seedIntegration();
+		h.models.projectContextRepositorySync.create.mockImplementationOnce(
+			async () => {
+				seedSync({
+					generation: 1,
+					activeRunKey: null,
+					userId: input.userId,
+				});
+				throw Object.assign(new Error("Unique constraint failed"), {
+					code: "P2002",
+				});
+			},
+		);
+		await expect(
+			upsertContextRepositorySync({
+				...input,
+				importBase: null,
+				automatic: true,
+			}),
+		).rejects.toThrow("Repository sync changed");
+		expect(committed().sync).toMatchObject([
+			{ automatic: false, generation: 1, paths: ["docs"] },
+		]);
+	});
+	it.each([
+		{ userId: "another-user" },
+		{ automaticPausedReason: "REF_MISSING" },
+		{ repositoryIntegrationId: "int-2" },
+		{ generation: 4 },
+	])(
+		"keeps a changed or paused configuration untouched (%o)",
+		async (overrides) => {
+			seedIntegration();
+			seedSync({ userId: input.userId, ...overrides });
+			await expect(
+				upsertContextRepositorySync({
+					...input,
+					importBase: { id: SYNC, generation: 3 },
+				}),
+			).rejects.toThrow("Repository sync changed");
+			expect(committed().sync).toMatchObject([
+				{ paths: ["docs"], ...overrides },
+			]);
+		},
+	);
 	it("creates the configuration at generation 1 with the caller as its user, under a 30-second transaction", async () => {
 		seedIntegration();
 

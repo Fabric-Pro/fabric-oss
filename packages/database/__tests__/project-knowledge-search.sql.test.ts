@@ -42,6 +42,9 @@ describe.skipIf(!hasReachableDatabaseUrl())(
    CREATE TEMP TABLE user_story (id text, "projectId" text, title text, description text, identifier text, kind text);
    CREATE TEMP TABLE project_document (id text, "projectId" text, "organizationId" text, title text, content text, type text);
    CREATE TEMP TABLE project_context (id text, "projectId" text, "organizationId" text, type text, content text, "sourceTitle" text, "originalFilename" text, "sourceUrl" text, "urlScope" text, metadata jsonb, "indexingExcluded" boolean NOT NULL DEFAULT false);
+   CREATE TEMP TABLE project_meeting_transcript ("contextId" text, "linkedMeetingId" text);
+   CREATE TEMP TABLE project_linked_meeting (id text, confidential boolean);
+   CREATE TEMP TABLE parlume_meeting_session ("transcriptContextId" text);
    CREATE TEMP TABLE project_context_url_page (id text, "parentContextId" text, "projectId" text, "organizationId" text, "pageTitle" text, "pageUrl" text, content text);
    CREATE TEMP TABLE project_context_conversation_bundle (id text, "parentContextId" text, "projectId" text, "organizationId" text, content text);
    INSERT INTO project VALUES ('example-project','example-org'), ('other-project','example-org');
@@ -50,6 +53,12 @@ describe.skipIf(!hasReachableDatabaseUrl())(
    INSERT INTO project_document VALUES ('doc-exact','example-project','example-org','needle','text needle','PRD'), ('doc-body','example-project','example-org','Document','needle inside body','GENERAL'), ('doc-title','example-project','example-org','needle overview','unrelated prose','GENERAL'), ('foreign-project','other-project','example-org','needle','needle','PRD'), ('foreign-tenant','example-project','other-org','needle','needle','PRD');
    INSERT INTO project_context VALUES ('ctx-direct','example-project','example-org','TEXT','direct needle','Notes',NULL,NULL,NULL,NULL), ('ctx-link','example-project','example-org','LINK','','Site',NULL,'https://example.com','PATH_PREFIX',NULL), ('ctx-chat','example-project','example-org','INTEGRATION','','Channel',NULL,NULL,NULL,NULL), ('ctx-code','example-project','example-org','CODE_FILE','needle','Code',NULL,NULL,NULL,NULL), ('ctx-empty','example-project','example-org','FILE','   ','needle unavailable',NULL,NULL,NULL,NULL), ('ctx-metadata','example-project','example-org','TEXT','unrelated',NULL,NULL,NULL,NULL,'{"title":{"needle":true},"filename":"Notes"}');
    INSERT INTO project_context ("id","projectId","organizationId","type","content","indexingExcluded") VALUES ('ctx-store-only','example-project','example-org','TEXT','store only needle',true);
+   INSERT INTO project_context ("id","projectId","organizationId","type","content") VALUES
+    ('ctx-private','example-project','example-org','MEETING_TRANSCRIPT','needle private'),
+    ('ctx-session','example-project','example-org','MEETING_TRANSCRIPT','needle session');
+   INSERT INTO project_linked_meeting VALUES ('linked', true);
+   INSERT INTO project_meeting_transcript VALUES ('ctx-private','linked');
+   INSERT INTO parlume_meeting_session VALUES ('ctx-session');
    INSERT INTO project_context_url_page VALUES ('page','ctx-link','example-project','example-org','Page','https://example.com/page','page needle'), ('foreign-page','ctx-link','example-project','other-org','needle','https://example.com/foreign','needle');
    INSERT INTO project_context_conversation_bundle VALUES ('bundle','ctx-chat','example-project','example-org','captured needle'), ('foreign-bundle','ctx-chat','other-project','example-org','needle');
   `);
@@ -140,8 +149,45 @@ describe.skipIf(!hasReachableDatabaseUrl())(
 			expect(seen).toContain("context_page:page");
 			expect(seen).toContain("context_bundle:bundle");
 			expect([...seen].join(" ")).not.toMatch(
-				/foreign|ctx-code|ctx-empty|ctx-store-only|malformed/,
+				/foreign|ctx-code|ctx-empty|ctx-store-only|ctx-private|ctx-session|malformed/,
 			);
+		});
+		it.each([
+			[["document"], ["doc-exact", "doc-title", "doc-body"]],
+			[["context"], ["ctx-direct"]],
+			[["context_page"], ["page"]],
+			[["context_bundle"], ["bundle"]],
+			[
+				["document", "context", "document"],
+				["doc-exact", "doc-title", "ctx-direct", "doc-body"],
+			],
+		] as const)(
+			"searches %j with the same ranking and exclusions",
+			async (sourceKinds, expected) => {
+				const sql = buildProjectKnowledgeSearchQuery({
+					...base,
+					sourceKinds,
+				});
+				const { rows } = await client.query(sql.text, sql.values);
+				expect(rows.map((row) => row.sourceId)).toEqual(expected);
+			},
+		);
+		it("keeps the feature-only column names and source metadata", async () => {
+			const sql = buildProjectKnowledgeSearchQuery({
+				...base,
+				query: "F-9999",
+				sourceKinds: ["feature"],
+			});
+			const { rows } = await client.query(sql.text, sql.values);
+			expect(rows).toMatchObject([
+				{
+					sourceId: "tiptap",
+					sourceKind: "feature",
+					sourceType: "FEATURE",
+					identifier: "F-9999",
+					rank: 3,
+				},
+			]);
 		});
 		it("searches readable TipTap text rather than structural JSON attributes", async () => {
 			const rows = await search({ ...base, query: 'quoted " text' });

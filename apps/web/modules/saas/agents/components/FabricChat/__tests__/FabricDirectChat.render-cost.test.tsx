@@ -278,7 +278,6 @@ vi.mock("@saas/agents/components/FabricChat/shared", () => ({
 	getLatestSuccessfulFrameFromGroups: () => null,
 	InteractiveContentPanel: () => null,
 	ToolCallList: () => null,
-	useTypewriterPlaceholder: () => "",
 }));
 
 vi.mock("@saas/agents/components/FabricChat/shared/SkillAutocomplete", () => ({
@@ -370,7 +369,7 @@ class ResizeObserverStub {
 
 const { FabricDirectChat } = await import("../FabricDirectChat");
 
-function ui(attachedProjectId: string | null = null) {
+function ui(attachedProjectId: string | null = null, attachedStoryId?: string) {
 	const queryClient = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
 	});
@@ -382,6 +381,7 @@ function ui(attachedProjectId: string | null = null) {
 				activeConversationId={null}
 				activeConversation={null}
 				attachedProjectId={attachedProjectId}
+				attachedStoryId={attachedStoryId}
 				compactMode={false}
 			/>
 		</QueryClientProvider>
@@ -465,15 +465,34 @@ describe("FabricDirectChat — streaming render cost", () => {
 		expect(rendersOf("first answer")).toBe(2);
 	});
 
-	it("rebuilds an earlier answer's action cards when the project changes", () => {
-		hookState.messages = [...settled];
+	it("updates the latest answer when the project changes and retires its actions on the next question", () => {
+		hookState.messages = settled.slice(0, 2);
 		const view = render(ui());
-		expect(view.container.textContent).not.toContain(
-			"Suggested next actions",
-		);
-
+		expect(view.queryByText("Use this answer")).toBeNull();
 		view.rerender(ui("proj_1"));
-
-		expect(view.container.textContent).toContain("Suggested next actions");
+		expect(view.getByText("Use this answer")).toBeTruthy();
+		expect(view.getByText("Draft a document")).toBeTruthy();
+		expect(view.getAllByText("Save as skill")).toHaveLength(1);
+		expect(view.queryByText("Open work item")).toBeNull();
+		hookState.messages = [...settled];
+		view.rerender(ui("proj_1"));
+		expect(view.queryByText("Use this answer")).toBeNull();
+		hookState.messages = [
+			...settled,
+			{
+				...streaming("second answer"),
+				isStreaming: false,
+				streamStatus: "completed",
+			},
+		];
+		view.rerender(ui("proj_1"));
+		expect(view.getAllByText("Use this answer")).toHaveLength(1);
+		view.rerender(ui("proj_1", "item_2"));
+		expect(view.getByText("Open work item").getAttribute("href")).toBe(
+			"/app/example-org/projects/proj_1/stories/item_2",
+		);
+		expect(view.queryByText("Preview implementation handoff")).toBeNull();
+		view.rerender(ui());
+		expect(view.queryByText("Use this answer")).toBeNull();
 	});
 });

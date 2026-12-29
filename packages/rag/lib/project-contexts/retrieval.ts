@@ -1,3 +1,4 @@
+import { currentChatPassages } from "./chat-passages";
 import { compactProjectContextPassages } from "./project-context-passages";
 import { projectContextSourceName } from "./source-name";
 /**
@@ -50,6 +51,8 @@ const DIVERSE_CANDIDATE_CHUNKS = 120;
 export interface ProjectContextRetrievalOptions {
 	/** Retain matching chunk text and scores alongside the full body (opt-in). */
 	includeMatchedPassages?: boolean;
+	/** Include trusted SQL identities for chat freshness checks only. */
+	chatSources?: boolean;
 	/** Recheck SQL project and tenant scope before loading vector hit bodies. */
 	scopeHydratedContext?: boolean;
 	conversationId?: string;
@@ -107,6 +110,9 @@ export interface ProjectContextRetrievalOptions {
 }
 
 export interface RetrievedContext {
+	/** Time of ingestion, not necessarily the source event or approval. */
+	ingestedAt?: string;
+	chatSource?: { id: string; updatedAt?: string; child?: "bundle" | "page" };
 	/** Matching chunks in source order, followed by unpositioned matches in relevance order; absent unless requested. */
 	matchedPassages?: Array<{
 		content: string;
@@ -202,7 +208,14 @@ export async function retrieveProjectContexts(
 		// is on and a summary exists, the covered raw context is swapped for the
 		// prepended summary block; otherwise the list passes through unchanged.
 		const applySummary = (list: RetrievedContext[]) =>
-			applyContextSummary(list, { projectId, userId, organizationId });
+			// Aggregate summaries cannot prove each contributing source is still readable.
+			options.chatSources
+				? list
+				: applyContextSummary(list, {
+						projectId,
+						userId,
+						organizationId,
+					});
 
 		// Get project's RAG settings (or defaults)
 		const ragSettings = await getProjectRagSettings(projectId);
@@ -286,7 +299,7 @@ export async function retrieveProjectContexts(
 			projectId,
 			userId,
 			organizationId,
-			...(options.scopeHydratedContext
+			...(options.scopeHydratedContext || options.chatSources
 				? { lookup: "project-scoped-batch" }
 				: {}),
 		});
@@ -335,8 +348,41 @@ export async function retrieveProjectContexts(
 
 			contexts.push({
 				id: context.id,
+				...(options.chatSources
+					? {
+							chatSource: hit.conversationBundleId
+								? // The bundle reader overwrites parentContextId with its relational FK.
+									typeof meta?.parentContextId === "string"
+									? {
+											id: meta.parentContextId,
+											child: "bundle" as const,
+										}
+									: undefined
+								: context.pageParent
+									? {
+											id: context.pageParent,
+											child: "page" as const,
+										}
+									: {
+											id: context.id,
+											updatedAt:
+												context.updatedAt?.toISOString(),
+										},
+						}
+					: {}),
 				...(options.includeMatchedPassages
-					? { matchedPassages: passagesById.get(hit.contextId) ?? [] }
+					? {
+							matchedPassages: options.chatSources
+								? await currentChatPassages(
+										context.content,
+										passagesById.get(hit.contextId) ?? [],
+										hit.type,
+										context.originalFilename ||
+											hit.filename ||
+											context.id,
+									)
+								: (passagesById.get(hit.contextId) ?? []),
+						}
 					: {}),
 				type: effectiveType,
 				content: context.content,

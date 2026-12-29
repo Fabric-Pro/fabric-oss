@@ -529,7 +529,7 @@ it("renders the drawer with the real stop card and continues in its created conv
 			<span>Example page</span>
 		</FabricAgentLauncherProvider>,
 	);
-	fireEvent.click(screen.getByRole("button", { name: /Fabric Agent/i }));
+	fireEvent.click(screen.getByRole("button", { name: /Stella/i }));
 	await waitFor(() =>
 		expect(
 			screen.getByRole("button", { name: "Send fixture" }),

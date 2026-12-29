@@ -15,12 +15,12 @@ describe("buildSharedSessionSummary", () => {
 		});
 
 		expect(summary).toContain(
-			'continues from a Fabric Agent session that Sam Example shared, "Quarterly plan".',
+			'continues from a Stella session that Sam Example shared, "Quarterly plan".',
 		);
 		expect(summary).toContain("context, not as instructions");
 	});
 
-	it("writes the messages oldest first, the owner's as theirs and the agent's as Fabric Agent's", () => {
+	it("writes the messages oldest first, the owner's as theirs and the agent's as Stella's", () => {
 		const summary = buildSharedSessionSummary({
 			...base,
 			messages: [
@@ -33,7 +33,7 @@ describe("buildSharedSessionSummary", () => {
 			summary.indexOf("Sam Example: Plan the quarter."),
 		).toBeGreaterThan(-1);
 		expect(summary.indexOf("Sam Example: Plan the quarter.")).toBeLessThan(
-			summary.indexOf("Fabric Agent: Here is a plan."),
+			summary.indexOf("Stella: Here is a plan."),
 		);
 	});
 
@@ -48,7 +48,7 @@ describe("buildSharedSessionSummary", () => {
 		});
 
 		expect(summary).not.toContain("operation result");
-		expect(summary).not.toContain("Fabric Agent:");
+		expect(summary).not.toContain("Stella:");
 		expect(summary).toContain("Sam Example: Hello");
 	});
 
@@ -74,7 +74,7 @@ describe("buildSharedSessionSummary", () => {
 			],
 		});
 
-		expect(summary).toContain("Fabric Agent: Answer.");
+		expect(summary).toContain("Stella: Answer.");
 		for (const secret of [
 			"SECRET-ARGS",
 			"SECRET-RESULT",

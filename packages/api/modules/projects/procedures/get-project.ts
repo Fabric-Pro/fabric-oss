@@ -16,14 +16,13 @@ import {
 } from "@repo/utils/attachment";
 import { z } from "zod";
 import { resolveEffectiveProjectPermissions } from "../../../lib/effective-project-permissions";
+import { projectPermissionDecision } from "../../../lib/project-permission-decision";
 import {
 	Permissions,
 	requireProjectPermission,
 	resolveOrganizationId,
 	tenantProtectedProcedure,
-	userHasProjectPermission,
 } from "../../../orpc/procedures";
-import { userHasProjectPermissionStrict } from "../lib/governance";
 import { isOverviewRefreshEnabledForOrganization } from "../lib/overview/feature";
 import { findActivePmStorySync } from "../lib/pm-story-sync-job";
 import { isRoadmapRecommendationProviderAvailable } from "../lib/roadmap-recommendations/availability";
@@ -81,16 +80,6 @@ export const getProjectProcedure = tenantProtectedProcedure
 			});
 		}
 
-		// Get user's role in the project for authorization checks
-		const userRole = await getProjectRole(input.id, user.id);
-
-		// Match the project settings mutation gate when showing edit controls.
-		const canEditSettings = await userHasProjectPermission({
-			projectId: input.id,
-			userId: user.id,
-			permission: Permissions.PROJECT_SETTINGS_EDIT,
-		});
-
 		// Publishing Suite & Update capabilities use the authoritative project resolver.
 		// `hasProjectAccess` (used by canManageMembers below) is independent of
 		// the permission resolver, so run both in parallel — getProject is a hot
@@ -99,6 +88,8 @@ export const getProjectProcedure = tenantProtectedProcedure
 		// PROJECT's organization, never the caller's session.
 		const projectOrganizationId = project.organizationId ?? null;
 		const [
+			userRole,
+			windows,
 			effective,
 			hasAccess,
 			canEditDocuments,
@@ -109,6 +100,8 @@ export const getProjectProcedure = tenantProtectedProcedure
 			initiativeCount,
 			overviewRefreshEnabled,
 		] = await Promise.all([
+			getProjectRole(input.id, user.id),
+			resolveAttachmentRetentionOverrides([project.id]),
 			resolveEffectiveProjectPermissions(input.id, user.id),
 			hasProjectAccess(input.id, user.id),
 			// Whether the caller may change the project's documents: the very
@@ -209,19 +202,19 @@ export const getProjectProcedure = tenantProtectedProcedure
 		// form can show what it inherits without the browser holding its own copy
 		// of the default — and so an unusable stored value is displayed the way
 		// the purge would treat it, as the default, rather than at face value.
-		const windows = await resolveAttachmentRetentionOverrides([project.id]);
 		const effectiveAttachmentRetentionDays =
 			sanitizeRetentionDays(windows.get(project.id)?.days) ??
 			DEFAULT_ATTACHMENT_RETENTION_DAYS;
 
-		// Governance (engagement profile, enforcement flags, approvers) uses
-		// the strict middleware-order check so the UI gate matches what
-		// `projects.update` and `governance.setStageApprovers` enforce.
-		const canManageGovernance = await userHasProjectPermissionStrict(
-			input.id,
-			user.id,
+		// Match the mutation gates using only this request's permission lookup.
+		const canEditSettings = projectPermissionDecision(
+			effective,
+			Permissions.PROJECT_SETTINGS_EDIT,
+		).allowed;
+		const canManageGovernance = projectPermissionDecision(
+			effective,
 			Permissions.PROJECT_GOVERNANCE_MANAGE,
-		);
+		).allowed;
 
 		return {
 			project: {

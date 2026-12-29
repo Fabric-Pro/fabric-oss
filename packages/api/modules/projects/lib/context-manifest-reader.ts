@@ -120,6 +120,7 @@ export function createContextManifestReader(dependencies: Dependencies) {
 export async function readContextManifest(
 	actor: ContextManifestActor,
 	page: unknown,
+	order: "created" | "updated" = "created",
 ) {
 	const [database, permissions, metadata, transcripts] = await Promise.all([
 		import("@repo/database"),
@@ -131,7 +132,11 @@ export async function readContextManifest(
 		resolveAccess: permissions.resolveEffectiveProjectPermissions,
 		hasAccess: database.hasProjectAccess,
 		isDeleted: database.isProjectSoftDeleted,
-		list: metadata.listContextManifestMetadata,
+		list: (input) =>
+			metadata.listContextManifestMetadata({
+				...input,
+				recentlyUpdated: order === "updated",
+			}),
 		withheldTranscriptIds: (reader) =>
 			transcripts.withheldParlumeTranscriptIds({
 				projectId: reader.projectId,

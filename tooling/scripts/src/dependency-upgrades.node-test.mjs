@@ -241,39 +241,61 @@ test("mounted CopilotKit parsers use AG-UI's supported fixed Zod dependency whil
 });
 
 test("both mounted endpoints retain the 8 MiB byte guard before SDK parsing", async () => {
-	const { MAX_AGENT_REQUEST_BODY_BYTES, withBoundedAgentRequestBody } =
-		await import(
-			"../../../apps/web/modules/saas/agents/runtime/request-body.ts"
-		);
+	const {
+		MAX_AGENT_REQUEST_BODY_BYTES,
+		withBoundedAgentRequestBody,
+		readBoundedAgentRequest,
+	} = await import(
+		"../../../apps/web/modules/saas/agents/runtime/request-body.ts"
+	);
 	assert.equal(MAX_AGENT_REQUEST_BODY_BYTES, 8 * 1024 * 1024);
-	for (const headers of [{}, { "content-length": "1" }]) {
-		const request = new Request("https://example.test/agent", {
-			method: "POST",
-			headers,
-			body: "x".repeat(MAX_AGENT_REQUEST_BODY_BYTES + 1),
-		});
-		const result = await withBoundedAgentRequestBody(request);
-		assert.ok(result instanceof Response);
-		assert.equal(result.status, 413);
-	}
-	const request = new Request("https://example.test/agent", {
-		method: "POST",
-		body: '{"messages":[]}',
-	});
-	const result = await withBoundedAgentRequestBody(request);
-	assert.ok(result instanceof Request);
-	assert.equal(await result.text(), '{"messages":[]}');
-	for (const [route, parameter] of [
-		["apps/web/app/api/copilotkit/route.ts", "req"],
-		["apps/web/app/api/agents/runtime/[[...path]]/route.ts", "request"],
+	for (const guard of [
+		withBoundedAgentRequestBody,
+		readBoundedAgentRequest,
 	]) {
-		assert.ok(
-			readFileSync(join(root, route), "utf8").includes(
-				`await withBoundedAgentRequestBody(${parameter})`,
-			),
-			`${route}: retain the body guard`,
+		for (const headers of [{}, { "content-length": "1" }]) {
+			const request = new Request("https://example.test/agent", {
+				method: "POST",
+				headers,
+				body: "x".repeat(MAX_AGENT_REQUEST_BODY_BYTES + 1),
+			});
+			const result = await guard(request);
+			assert.ok(result instanceof Response);
+			assert.equal(result.status, 413);
+		}
+		const body = '{"messages":[]}';
+		const result = await guard(
+			new Request("https://example.test/agent", {
+				method: "POST",
+				body,
+			}),
 		);
+		if (guard === withBoundedAgentRequestBody) {
+			assert.ok(result instanceof Request);
+			assert.equal(await result.text(), body);
+		} else {
+			assert.ok(result.request instanceof Request);
+			assert.equal(await result.request.text(), body);
+			assert.equal(new TextDecoder().decode(result.bytes), body);
+		}
 	}
+	const copilot = readFileSync(
+		join(root, "apps/web/app/api/copilotkit/route.ts"),
+		"utf8",
+	);
+	const bound = copilot.indexOf("await readBoundedAgentRequest(req)");
+	assert.ok(
+		bound >= 0 && bound < copilot.indexOf("readSingleRouteEnvelope(bytes)"),
+		"CopilotKit must bound the body before parsing its envelope",
+	);
+	const runtime = readFileSync(
+		join(root, "apps/web/app/api/agents/runtime/[[...path]]/route.ts"),
+		"utf8",
+	);
+	assert.ok(
+		runtime.includes("await withBoundedAgentRequestBody(request)"),
+		"Agent runtime must retain the body guard",
+	);
 });
 
 for (const [alias, version] of [

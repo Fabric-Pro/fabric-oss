@@ -48,6 +48,7 @@ export const getRecentSlackMessagesProcedure = tenantProtectedProcedure
 	.input(
 		z.object({
 			projectId: z.string(),
+			includeMessages: z.boolean().optional(),
 			limit: z.number().min(1).max(50).default(10),
 			organizationId: z.string().nullable().optional(),
 		}),
@@ -118,6 +119,15 @@ export const getRecentSlackMessagesProcedure = tenantProtectedProcedure
 			return {
 				messages: [] as SlackMessage[],
 				hasSlackIntegration: false,
+				error: null,
+			};
+		}
+
+		// The editor only needs to know whether to enable the search tool.
+		if (input.includeMessages === false) {
+			return {
+				messages: [] as SlackMessage[],
+				hasSlackIntegration: true,
 				error: null,
 			};
 		}

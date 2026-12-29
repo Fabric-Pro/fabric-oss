@@ -1,6 +1,7 @@
 "use client";
 
 import { useSession } from "@saas/auth/hooks/use-session";
+import { useIsGuestInOrg } from "@saas/organizations/hooks/use-is-guest-in-org";
 import { useOrganizationContext } from "@saas/organizations/hooks/use-organization-context";
 import {
 	Sheet,
@@ -33,6 +34,7 @@ import {
 const DOCS_HREF = "/docs";
 
 type Props = {
+	connections?: React.ReactNode;
 	onClose: () => void;
 	onStartTour: () => void;
 	onShowComponent: (item: GsItem) => void;
@@ -66,6 +68,7 @@ function activeContextFor(pathname: string | null): GsContext {
 }
 
 export function GetStartedDrawer({
+	connections,
 	onClose,
 	onStartTour,
 	onShowComponent,
@@ -76,8 +79,12 @@ export function GetStartedDrawer({
 	const t = useTranslations("onboarding.getStarted");
 	const pathname = usePathname();
 	const router = useRouter();
-	const { basePath, isOrgContext } = useOrganizationContext();
+	const { basePath, isOrgContext, userRole, isResolvingOrganization } =
+		useOrganizationContext();
 	const { user } = useSession();
+	const guest = useIsGuestInOrg();
+	const [setup, setSetup] = useState(false);
+	const tSetup = useTranslations("onboarding.connections");
 	const isAdmin = user?.role === "admin";
 
 	const activeContext = useMemo(() => activeContextFor(pathname), [pathname]);
@@ -112,16 +119,20 @@ export function GetStartedDrawer({
 			}
 			return true;
 		};
-		const groups = GET_STARTED_GROUPS.map((g) => ({
-			group: g,
-			items: g.items.filter(isVisible),
-		})).filter((g) => g.items.length > 0);
+		const groups = GET_STARTED_GROUPS
+			// A shared project does not grant access to the host workspace or its settings.
+			.filter((group) => !guest || group.context === "project")
+			.map((g) => ({
+				group: g,
+				items: g.items.filter(isVisible),
+			}))
+			.filter((g) => g.items.length > 0);
 		return groups.sort((a, b) => {
 			const aw = a.group.context === activeContext ? 0 : 1;
 			const bw = b.group.context === activeContext ? 0 : 1;
 			return aw - bw;
 		});
-	}, [activeContext, isOrgContext, isAdmin, isTabVisible, gates]);
+	}, [activeContext, guest, isOrgContext, isAdmin, isTabVisible, gates]);
 
 	const openHref = (item: GsItem) => {
 		if (item.href) {
@@ -159,6 +170,32 @@ export function GetStartedDrawer({
 				</SheetHeader>
 
 				<div className="flex-1 space-y-3 overflow-y-auto px-4 py-4">
+					{connections &&
+						!guest &&
+						isOrgContext &&
+						userRole &&
+						userRole !== "viewer" &&
+						!isResolvingOrganization && (
+							<section>
+								<button
+									type="button"
+									className="flex w-full items-center justify-between rounded-md px-3 py-2 text-sm font-medium hover:bg-muted focus-visible:ring-2"
+									aria-expanded={setup}
+									onClick={() => setSetup(!setup)}
+								>
+									{tSetup("title")}
+									<ChevronDownIcon
+										aria-hidden
+										className={
+											setup
+												? "size-4 rotate-180"
+												: "size-4"
+										}
+									/>
+								</button>
+								{setup && connections}
+							</section>
+						)}
 					{orderedGroups.map(({ group, items }) => {
 						const isOpen = expanded.has(group.id);
 						return (

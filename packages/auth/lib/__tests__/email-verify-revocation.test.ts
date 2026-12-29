@@ -30,11 +30,15 @@ async function expectAPIError(
 	status: string,
 	message: string,
 ) {
+	const code =
+		status === "BAD_REQUEST"
+			? "VERIFICATION_LINK_REVOKED"
+			: "VERIFICATION_UNAVAILABLE";
 	try {
 		await operation;
 	} catch (error) {
 		expect(error).toBeInstanceOf(APIError);
-		expect(error).toMatchObject({ status, message });
+		expect(error).toMatchObject({ status, message, body: { code } });
 		return;
 	}
 	throw new Error("Expected verification guard to throw an APIError");

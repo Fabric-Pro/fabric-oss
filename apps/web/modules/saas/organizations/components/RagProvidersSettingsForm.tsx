@@ -1,14 +1,16 @@
 "use client";
 
 import { useOrganizationId } from "@saas/organizations/hooks/use-organization-context";
+import {
+	ProviderRow,
+	ProviderSection,
+} from "@saas/settings/components/ProviderRow";
 import { ragProviderSiteUrl } from "@saas/settings/lib/provider-sites";
-import { SettingsItem } from "@saas/shared/components/SettingsItem";
 import { SiteFavicon } from "@saas/shared/components/SiteFavicon";
 import { orpcClient } from "@shared/lib/orpc-client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge } from "@ui/components/badge";
 import { Button } from "@ui/components/button";
-import { Card } from "@ui/components/card";
 import {
 	Dialog,
 	DialogContent,
@@ -27,7 +29,6 @@ import {
 	FileTextIcon,
 	LoaderIcon,
 	LockIcon,
-	SettingsIcon,
 	StarIcon,
 } from "lucide-react";
 import { useState } from "react";
@@ -231,7 +232,7 @@ export function RagProvidersSettingsForm({
 
 	return (
 		<>
-			<SettingsItem
+			<ProviderSection
 				title="RAG Extraction Providers"
 				description="Configure document extraction providers for your organization. These providers are used to extract text from uploaded documents."
 			>
@@ -263,10 +264,10 @@ export function RagProvidersSettingsForm({
 							{Object.entries(groupedProviders).map(
 								([category, providers]) => (
 									<div key={category}>
-										<h4 className="app-editorial-label mb-3">
+										<h4 className="mb-2 text-xs font-medium text-muted-foreground">
 											{category}
 										</h4>
-										<div className="grid gap-3 md:grid-cols-2">
+										<div>
 											{providers.map((provider) => {
 												const config =
 													getProviderConfig(
@@ -277,147 +278,126 @@ export function RagProvidersSettingsForm({
 													config?.enabled ?? false;
 
 												return (
-													<Card
+													<ProviderRow
 														key={provider.name}
-														className="relative p-4 transition-colors hover:border-primary/50"
+														name={
+															provider.displayName
+														}
 													>
-														{/* Default Badge */}
-														{config?.isDefault && (
-															<div className="absolute top-2 right-2">
-																<Badge
-																	variant="default"
-																	className="flex items-center gap-1"
-																>
-																	<StarIcon className="size-3" />
-																	Default
-																</Badge>
-															</div>
-														)}
-
-														<div className="space-y-3">
-															{/* Provider Header */}
-															<div className="flex items-start gap-3">
-																<SiteFavicon
-																	url={ragProviderSiteUrl(
-																		provider.name,
-																	)}
-																	name={
+														<div className="flex min-w-0 flex-[1_1_18rem] items-start gap-3">
+															<SiteFavicon
+																url={ragProviderSiteUrl(
+																	provider.name,
+																)}
+																name={
+																	provider.displayName
+																}
+																size={28}
+																fallback={
+																	<FileTextIcon className="size-4" />
+																}
+															/>
+															<div className="min-w-0 flex-1">
+																<h5 className="text-sm font-medium text-foreground">
+																	{
 																		provider.displayName
 																	}
-																	size={32}
-																	fallback={
-																		<FileTextIcon className="size-4" />
+																</h5>
+																<p className="mt-0.5 text-muted-foreground text-xs">
+																	{
+																		provider.description
 																	}
-																/>
-																<div className="min-w-0 flex-1">
-																	<h5 className="text-sm font-medium text-foreground">
-																		{
-																			provider.displayName
-																		}
-																	</h5>
-																	<p className="mt-0.5 text-muted-foreground text-xs">
-																		{
-																			provider.description
-																		}
-																	</p>
-																</div>
-															</div>
+																</p>
+																{/* Cost */}
+																<div className="mt-1 flex flex-wrap items-center gap-1.5">
+																	{config?.isDefault && (
+																		<div>
+																			<Badge
+																				variant="default"
+																				className="flex items-center gap-1"
+																			>
+																				<StarIcon className="size-3" />
+																				Default
+																			</Badge>
+																		</div>
+																	)}
 
-															{/* Cost */}
-															<div className="flex items-center gap-2">
-																<Badge
-																	variant="secondary"
-																	className="text-xs"
-																>
-																	{provider.costPerPage ===
-																	0
-																		? "Free"
-																		: `$${provider.costPerPage}/page`}
-																</Badge>
-																{isConfigured && (
 																	<Badge
-																		variant={
-																			isEnabled
-																				? "default"
-																				: "outline"
-																		}
+																		variant="secondary"
 																		className="text-xs"
 																	>
-																		{isEnabled ? (
-																			<>
-																				<CheckCircleIcon className="mr-1 size-3" />
-																				Enabled
-																			</>
-																		) : (
-																			"Disabled"
-																		)}
+																		{provider.costPerPage ===
+																		0
+																			? "Free"
+																			: `$${provider.costPerPage}/page`}
 																	</Badge>
+																	{isConfigured && (
+																		<Badge
+																			variant={
+																				isEnabled
+																					? "default"
+																					: "outline"
+																			}
+																			className="text-xs"
+																		>
+																			{isEnabled ? (
+																				<>
+																					<CheckCircleIcon className="mr-1 size-3" />
+																					Enabled
+																				</>
+																			) : (
+																				"Disabled"
+																			)}
+																		</Badge>
+																	)}
+																	<span className="text-xs text-muted-foreground">
+																		{provider.features
+																			.slice(
+																				0,
+																				3,
+																			)
+																			.join(
+																				" · ",
+																			)}
+																	</span>
+																</div>
+																{/* Usage Stats */}
+																{config && (
+																	<div className="text-muted-foreground text-xs">
+																		<p>
+																			Documents:{" "}
+																			{
+																				config.documentsProcessed
+																			}{" "}
+																			|
+																			Cost:
+																			$
+																			{config.totalCost.toFixed(
+																				4,
+																			)}
+																		</p>
+																	</div>
 																)}
 															</div>
-
-															{/* Features */}
-															<div className="flex flex-wrap gap-1">
-																{provider.features
-																	.slice(0, 3)
-																	.map(
-																		(
-																			feature,
-																		) => (
-																			<Badge
-																				key={
-																					feature
-																				}
-																				variant="outline"
-																				className="text-xs"
-																			>
-																				{
-																					feature
-																				}
-																			</Badge>
-																		),
-																	)}
-															</div>
-
-															{/* Usage Stats */}
-															{config && (
-																<div className="text-muted-foreground text-xs">
-																	<p>
-																		Documents:{" "}
-																		{
-																			config.documentsProcessed
-																		}{" "}
-																		| Cost:
-																		$
-																		{config.totalCost.toFixed(
-																			4,
-																		)}
-																	</p>
-																</div>
-															)}
-
-															{/* Configure Button */}
-															<Button
-																variant="outline"
-																size="sm"
-																className="w-full"
-																onClick={() =>
-																	handleConfigureProvider(
-																		provider,
-																	)
-																}
-																disabled={
-																	readOnly
-																}
-															>
-																<SettingsIcon className="mr-2 size-4" />
-																{readOnly
-																	? "View Details"
-																	: isConfigured
-																		? "Edit Configuration"
-																		: "Configure"}
-															</Button>
 														</div>
-													</Card>
+														<Button
+															variant="outline"
+															size="sm"
+															className="ml-auto"
+															onClick={() =>
+																handleConfigureProvider(
+																	provider,
+																)
+															}
+															disabled={readOnly}
+														>
+															{readOnly
+																? "View Details"
+																: isConfigured
+																	? "Edit Configuration"
+																	: "Configure"}
+														</Button>
+													</ProviderRow>
 												);
 											})}
 										</div>
@@ -427,7 +407,7 @@ export function RagProvidersSettingsForm({
 						</div>
 					)}
 				</div>
-			</SettingsItem>
+			</ProviderSection>
 
 			{/* Configuration Dialog */}
 			<Dialog
