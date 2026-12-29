@@ -712,6 +712,26 @@ export async function searchEpisodicMemories(params: {
 	);
 }
 
+// Existence only. Recall still resolves current project and workspace
+// access when loading matches. A filtered recent page can miss older matches.
+export async function hasStoredEpisodes(
+	userId: string,
+	organizationId: string | null | undefined,
+	excludeConversationId?: string,
+): Promise<boolean> {
+	const row = await getTenantDb().episodicMemory.findFirst({
+		where: {
+			userId,
+			organizationId: organizationId ?? null,
+			...(excludeConversationId
+				? { conversationId: { not: excludeConversationId } }
+				: {}),
+		},
+		select: { id: true },
+	});
+	return row !== null;
+}
+
 /**
  * Get recent episodes for context loading
  * Fetches the most recent episodes for the user/org context
@@ -1032,6 +1052,8 @@ export async function buildOrchestratorMemoryContext(params: {
 	workspaceId?: string | null;
 	currentQuery?: string;
 	relevantEpisodeIds?: string[];
+	/** Plain explanations use only semantic matches and live history. */
+	skipRecent?: boolean;
 }): Promise<{
 	preferences: OrchestratorMemoryPreferencesData;
 	recentEpisodes: EpisodeSummary[];
@@ -1056,7 +1078,7 @@ export async function buildOrchestratorMemoryContext(params: {
 		relevantEpisodes,
 	] = await Promise.all([
 		getOrchestratorMemoryPreferences(userId, organizationId),
-		getRecentEpisodes(userId, organizationId, 3),
+		params.skipRecent ? [] : getRecentEpisodes(userId, organizationId, 3),
 		projectId
 			? getProjectEpisodes(projectId, userId, organizationId, 5)
 			: Promise.resolve([]),

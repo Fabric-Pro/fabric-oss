@@ -42,9 +42,11 @@ function bundledPath(env: NodeJS.ProcessEnv): string {
 }
 
 async function openBundled(env: NodeJS.ProcessEnv): Promise<Readable | null> {
+	// The worker image supplies this index. Web routes importing the activity
+	// registry must not trace the workspace to resolve a worker-only path.
 	const path = bundledPath(env);
 	try {
-		await stat(path);
+		await stat(/*turbopackIgnore: true*/ path);
 	} catch (error) {
 		if (
 			error instanceof Error &&
@@ -56,7 +58,7 @@ async function openBundled(env: NodeJS.ProcessEnv): Promise<Readable | null> {
 		}
 		throw error;
 	}
-	return createReadStream(path);
+	return createReadStream(/*turbopackIgnore: true*/ path);
 }
 
 /**

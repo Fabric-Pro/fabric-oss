@@ -160,3 +160,113 @@ describe("searchSimilarChunks — attached-document similarity floor", () => {
 		]);
 	});
 });
+
+it("runs only the scoped search and rechecks current document ownership before returning content", async () => {
+	vi.clearAllMocks();
+	const { db } = await import("@repo/database");
+	mockSearch.mockResolvedValueOnce([
+		{ score: 0.9, payload: { chunkId: "example-chunk" } },
+		{ score: 0.8, payload: {} },
+	]);
+	const scope = {
+		chatId: "example-chat",
+		userId: "example-user",
+		organizationId: "example-org",
+	};
+	const results = await searchSimilarChunks({
+		...scope,
+		queryEmbedding: [0.1],
+		documentIds: ["example-file"],
+	});
+	expect(mockScroll).not.toHaveBeenCalled();
+	expect(mockGetCollection).not.toHaveBeenCalled();
+	expect(mockSearch).toHaveBeenCalledTimes(1);
+	expect(realSearchOptions().filter).toMatchObject({
+		must: expect.arrayContaining(
+			Object.entries(scope).map(([key, value]) => ({
+				key,
+				match: { value },
+			})),
+		),
+	});
+	expect(db.documentChunk.findMany).toHaveBeenCalledWith(
+		expect.objectContaining({
+			where: {
+				...scope,
+				id: { in: ["example-chunk"] },
+				document: {
+					...scope,
+					id: { in: ["example-file"] },
+					status: "READY",
+					chat: {
+						userId: scope.userId,
+						organizationId: scope.organizationId,
+					},
+				},
+			},
+		}),
+	);
+	expect(results).toEqual([]);
+});
+
+it.each([false, true])(
+	"scopes both hybrid prefetches and live hydration (dense fallback %s)",
+	async (fallback) => {
+		vi.clearAllMocks();
+		const { getCollectionLayout } = await import(
+			"../../collection-manager"
+		);
+		vi.mocked(getCollectionLayout).mockResolvedValueOnce({
+			collectionName: "chat-documents",
+			denseVectorName: "dense",
+			sparseVectorName: "sparse",
+			supportsHybrid: true,
+		} as Awaited<ReturnType<typeof getCollectionLayout>>);
+		const { db } = await import("@repo/database");
+		const points = [{ score: 0.95, payload: { chunkId: "chunk" } }];
+		if (fallback) {
+			mockQuery.mockRejectedValueOnce(new Error("hybrid unavailable"));
+			mockSearch.mockResolvedValueOnce(points);
+		} else {
+			mockQuery.mockResolvedValueOnce({ points });
+		}
+		const scope = { chatId: "chat", userId: "user", organizationId: "org" };
+		await searchSimilarChunks({
+			...scope,
+			queryEmbedding: [1],
+			querySparseVector: { indices: [1], values: [1] },
+			documentIds: ["file"],
+			explicitAttachment: true,
+		});
+		const filter = {
+			must: expect.arrayContaining([
+				...Object.entries(scope).map(([key, value]) => ({
+					key,
+					match: { value },
+				})),
+				{ key: "documentId", match: { any: ["file"] } },
+			]),
+		};
+		expect(mockQuery.mock.calls[0][1].prefetch).toMatchObject([
+			{ filter },
+			{ filter },
+		]);
+		expect(mockSearch).toHaveBeenCalledTimes(fallback ? 1 : 0);
+		if (fallback) {
+			expect(realSearchOptions().filter).toEqual(filter);
+		}
+		expect(db.documentChunk.findMany).toHaveBeenCalledWith(
+			expect.objectContaining({
+				where: expect.objectContaining({
+					...scope,
+					document: expect.objectContaining({
+						...scope,
+						status: "READY",
+						id: { in: ["file"] },
+						chat: { userId: "user", organizationId: "org" },
+					}),
+				}),
+			}),
+		);
+	},
+);

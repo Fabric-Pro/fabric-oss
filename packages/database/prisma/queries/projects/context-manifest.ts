@@ -34,6 +34,8 @@ export async function listContextManifestMetadata(input: {
 	offset: number;
 	includeCodeContexts: boolean;
 	type?: string;
+	/** Internal first-page brief reads only. Public pagination stays creation-ordered. */
+	recentlyUpdated?: boolean;
 }) {
 	if (
 		![input.userId, input.organizationId, input.projectId].every(
@@ -47,6 +49,11 @@ export async function listContextManifestMetadata(input: {
 		input.offset > 2147483646
 	)
 		throw new Error("Invalid context manifest scope or page.");
+	// Embedding and analysis jobs also bump updatedAt. Prefer the synced
+	// file content clock, then extraction, then creation for legacy rows.
+	const sortColumn = input.recentlyUpdated
+		? Prisma.sql`COALESCE("contentUpdatedAt", "extractedAt", "createdAt")`
+		: Prisma.sql`"createdAt"`;
 	const hideCode = !input.type && !input.includeCodeContexts;
 	const base = Prisma.sql`"projectId" = ${input.projectId} AND "organizationId" = ${input.organizationId}`;
 	const filter = Prisma.sql`${base} AND (${input.type ?? null}::text IS NULL OR type::text = ${input.type ?? null}::text) AND (NOT ${hideCode}::boolean OR type NOT IN ('CODE_FILE', 'CODE_FILE_SUMMARY'))`;
@@ -58,9 +65,9 @@ export async function listContextManifestMetadata(input: {
 					ContextManifestMetadata[]
 				>(Prisma.sql`
 			WITH page AS (
-				SELECT id, "projectId", "organizationId", type, content, "sourceTitle", "originalFilename", "extractionStatus", "indexingExcluded", "urlScope", metadata, "createdAt", "updatedAt"
+				SELECT id, "projectId", "organizationId", type, content, "sourceTitle", "originalFilename", "extractionStatus", "indexingExcluded", "urlScope", metadata, "createdAt", "updatedAt", ${sortColumn} AS "manifestOrder"
 				FROM project_context WHERE ${filter}
-				ORDER BY "createdAt" DESC, id DESC LIMIT ${input.limit + 1}::integer OFFSET ${input.offset}::integer
+				ORDER BY "manifestOrder" DESC, id DESC LIMIT ${input.limit + 1}::integer OFFSET ${input.offset}::integer
 			), state AS (
 				SELECT p.*,
 					(p.type <> 'INTEGRATION' OR p.metadata->>'source' = 'google-docs') IS TRUE AS lifecycle,
@@ -83,7 +90,7 @@ export async function listContextManifestMetadata(input: {
 				CASE WHEN NOT p.composite THEN octet_length(COALESCE(p.content, '')) END AS "byteLength",
 				CASE WHEN NOT p.composite AND p.inline_text AND (NOT p.lifecycle OR p."extractionStatus" = 'COMPLETED') AND octet_length(p.content) <= 98304
 				THEN encode(sha256(convert_to(p.content, 'UTF8')), 'hex') END AS revision
-			FROM state p ORDER BY p."createdAt" DESC, p.id DESC
+			FROM state p ORDER BY p."manifestOrder" DESC, p.id DESC
 		`);
 				const [counts] = await tx.$queryRaw<
 					{ total: number; excludedCodeContexts: number }[]

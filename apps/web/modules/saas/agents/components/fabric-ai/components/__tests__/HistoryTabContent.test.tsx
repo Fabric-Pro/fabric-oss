@@ -56,19 +56,19 @@ function renderRows(
 }
 
 describe("what a row says", () => {
-	it("shows the title, the engine, how long ago it changed and the last message", () => {
+	it("shows the title, the chat type, how long ago it changed and the last message", () => {
 		renderRows([session()]);
 
 		expect(screen.getByText("Quarterly plan")).toBeInTheDocument();
-		expect(screen.getByText("Orchestrator")).toBeInTheDocument();
+		expect(screen.getByText("Chat")).toBeInTheDocument();
 		expect(screen.getByText(/ago$/)).toBeInTheDocument();
 		expect(screen.getByText("Here is the plan.")).toBeInTheDocument();
 	});
 
 	it.each([
-		["direct", "Direct"],
-		["research", "Research"],
-	] as const)("names a %s session's engine %s", (engine, label) => {
+		["direct", "Chat"],
+		["research", "Deep research"],
+	] as const)("describes a %s session as %s", (engine, label) => {
 		renderRows([session({ engine })]);
 
 		expect(screen.getByText(label)).toBeInTheDocument();

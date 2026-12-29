@@ -140,6 +140,29 @@ beforeEach(() => {
 });
 
 describe("a reply that claims an action with no tool call behind it", () => {
+	it.each([true, false])(
+		"only skips the judge for fixed guide prompts under the new marker (%s)",
+		async (enabled) => {
+			if (!enabled) {
+				mocks.off.add("stella-guide-prompt-v1");
+			}
+			await runTurn(mocks, {
+				message: "Back",
+				preload: preloaded([TOOL], "cfg-workflows", "Workflows"),
+				enabledMcpConfigIds: ["cfg-workflows"],
+				steps: [],
+				runIteration: async () => ({
+					type: "response",
+					content: "Which decisions were confirmed, if any?",
+					guidePrompt: true,
+					usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+				}),
+			});
+			expect(
+				mocks.stub("checkCompletionClaimActivity"),
+			).toHaveBeenCalledTimes(enabled ? 0 : 1);
+		},
+	);
 	it("gets one corrective round, whose answer replaces the claim", async () => {
 		claimFound();
 

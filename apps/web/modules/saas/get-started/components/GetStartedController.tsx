@@ -8,10 +8,12 @@ import {
 } from "@saas/projects/lib/project-tab-preferences";
 import { useFeatureFlag } from "@saas/shared/components/FeatureFlagProvider";
 import { useRoleTagSnapshot } from "@saas/shared/components/RoleTagSnapshotProvider";
+import { useCookieConsent } from "@shared/hooks/cookie-consent";
 import { orpcClient } from "@shared/lib/orpc-client";
 import { orpc } from "@shared/lib/orpc-query-utils";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { SparklesIcon } from "lucide-react";
+import dynamic from "next/dynamic";
 import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -23,7 +25,11 @@ import {
 	pageForTab,
 } from "../lib/get-started-registry";
 import { useOnboardingViewClaim } from "../lib/onboarding-claim";
-import { createSessionFlag, useSessionFlag } from "../lib/session-flag";
+import {
+	createSessionFlag,
+	exploring,
+	useSessionFlag,
+} from "../lib/session-flag";
 import {
 	GET_STARTED_OPEN_EVENT,
 	GET_STARTED_PAGES_REVEALED_EVENT,
@@ -52,6 +58,12 @@ import { isEnforcementLive, shouldEnforce } from "./FunctionTagsRequiredGate";
 import { GetStartedDrawer } from "./GetStartedDrawer";
 import { GetStartedSpotlight } from "./GetStartedSpotlight";
 import { GetStartedWelcomeDialog } from "./GetStartedWelcomeDialog";
+
+const OnboardingConnections = dynamic(() =>
+	import("./OnboardingConnections").then(
+		(module) => module.OnboardingConnections,
+	),
+);
 
 /** Per-tab-session suppression for the recurring no-tags prompt (FR4). */
 const tagsPromptShown = createSessionFlag("fabric:function-tags-prompt-shown");
@@ -154,6 +166,11 @@ export function GetStartedController() {
 	const { data, user } = useOnboardingState();
 	const queryClient = useQueryClient();
 	const pathname = usePathname();
+	// A setup link may open before the first tab has persisted its welcome
+	// state. Never cover a connection or consent dialog with an optional tour.
+	const inSetup = /^\/app\/[^/]+\/(?:connections|settings)(?:\/|$)/.test(
+		pathname ?? "",
+	);
 
 	// The project currently on screen (tracked via ProjectDetails' tab event —
 	// the active tab is client state, not the URL). Keys the tab-visibility
@@ -167,6 +184,7 @@ export function GetStartedController() {
 	// Per-organization flags the registry hands to whoever renders it; the
 	// same hook feeds global search, so both offer the same destinations.
 	const gsGates = useGsRuntimeGates();
+	const chatgptPlan = useFeatureFlag("CHATGPT_PLAN");
 	// A tour step / drawer entry pointing at a project tab this viewer can't
 	// see would navigate nowhere or spotlight a missing anchor — drop it.
 	const isTabVisible = useCallback(
@@ -236,6 +254,13 @@ export function GetStartedController() {
 	// `userId` is stable across the in-place org switch and a different-user
 	// login remounts this tree, so this is belt-and-suspenders — it keeps the
 	// per-user session key honest if an in-place account switcher is ever added.
+	// Let the privacy notice keep its controls accessible before starting
+	// optional onboarding. Both responses allow tours.
+	const { isBannerVisible } = useCookieConsent();
+	const [exploringThisSession, exploreOnMyOwn] = useSessionFlag(
+		exploring,
+		userId,
+	);
 	const [tagsPromptShownThisSession, markTagsPromptShown] = useSessionFlag(
 		tagsPromptShown,
 		userId,
@@ -327,12 +352,20 @@ export function GetStartedController() {
 				// Partial, so a gate added to `TourStepGates` later would
 				// silently default to off here without it.
 				gates: {
+					chatgptPlan,
 					todoList: gsGates.todoList,
 					glossyEdition: gsGates.glossyEdition,
 					proposalArtifact: gsGates.proposalArtifact,
 				} satisfies TourStepGates,
 			}),
-		[mode, frozenHasProject, hasProject, isTabVisible, gsGates],
+		[
+			mode,
+			frozenHasProject,
+			hasProject,
+			isTabVisible,
+			gsGates,
+			chatgptPlan,
+		],
 	);
 	const [adHocStep, setAdHocStep] = useState<OnboardingStep | null>(null);
 	const [pageTourSteps, setPageTourSteps] = useState<OnboardingStep[]>([]);
@@ -487,7 +520,14 @@ export function GetStartedController() {
 		// `roleTagGateUp`: don't run the welcome tour underneath a modal the
 		// user cannot dismiss. Once they set a tag the gate closes and this
 		// fires normally.
-		if (!data || startedRef.current || mode !== "idle" || roleTagGateUp) {
+		if (
+			inSetup ||
+			isBannerVisible ||
+			!data ||
+			startedRef.current ||
+			mode !== "idle" ||
+			roleTagGateUp
+		) {
 			return;
 		}
 		if (data.eligibleForAutoLaunch) {
@@ -506,7 +546,15 @@ export function GetStartedController() {
 			persist({ type: "markAutoLaunched" });
 			setMode("welcome");
 		}
-	}, [data, mode, persist, queryClient, roleTagGateUp]);
+	}, [
+		data,
+		mode,
+		persist,
+		queryClient,
+		roleTagGateUp,
+		isBannerVisible,
+		inSetup,
+	]);
 
 	// Open the function-tags prompt once per tab session, strictly after the
 	// welcome drawer (see `functionTagsPromptPending`) and only when nothing else
@@ -514,12 +562,23 @@ export function GetStartedController() {
 	// so a reopen after a plain dismiss ("Not now" / X / Esc) is suppressed
 	// without any server write.
 	useEffect(() => {
-		if (mode !== "idle" || !functionTagsPromptPending) {
+		if (
+			inSetup ||
+			isBannerVisible ||
+			mode !== "idle" ||
+			!functionTagsPromptPending
+		) {
 			return;
 		}
 		markTagsPromptShown();
 		setMode("tagsPrompt");
-	}, [mode, functionTagsPromptPending, markTagsPromptShown]);
+	}, [
+		mode,
+		functionTagsPromptPending,
+		markTagsPromptShown,
+		isBannerVisible,
+		inSetup,
+	]);
 
 	// Track which project page is on screen, from ProjectDetails' tab event.
 	useEffect(() => {
@@ -576,6 +635,8 @@ export function GetStartedController() {
 		if (
 			!data ||
 			mode !== "idle" ||
+			isBannerVisible ||
+			exploringThisSession ||
 			data.state.pageToursOptedOut ||
 			functionTagsPromptPending ||
 			// Fizzy #2264: don't spotlight in-page components underneath the
@@ -629,6 +690,8 @@ export function GetStartedController() {
 		data,
 		mode,
 		activeTab,
+		isBannerVisible,
+		exploringThisSession,
 		launchPageTour,
 		functionTagsPromptPending,
 		roleTagGateUp,
@@ -836,12 +899,21 @@ export function GetStartedController() {
 		<>
 			{mode === "welcome" && (
 				<GetStartedWelcomeDialog
+					guided
 					onStartTour={startTour}
-					onDismiss={() => setMode("idle")}
+					onDismiss={() => {
+						exploreOnMyOwn();
+						setMode("idle");
+					}}
 				/>
 			)}
 			{mode === "drawer" && (
 				<GetStartedDrawer
+					connections={
+						<OnboardingConnections
+							onSetup={() => setMode("welcome")}
+						/>
+					}
 					onClose={() => setMode("idle")}
 					onStartTour={startTour}
 					onShowComponent={showComponent}

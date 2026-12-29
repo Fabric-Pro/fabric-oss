@@ -546,3 +546,26 @@ it("does not send a Vercel endpoint hint for Cloudflare", async () => {
 	expect(headers?.get("X-AI-Provider")).toBe("CLOUDFLARE_AI");
 	expect(headers?.has("X-AI-Base-URL")).toBe(false);
 });
+
+it.each([
+	{ external: true, id: "agent-1" },
+	{ external: false, id: "different-agent" },
+])(
+	"rejects a replacement specialist without retrying %o",
+	async ({ external, id }) => {
+		h.isExternal = external;
+		await expect(
+			new MockActivityEnvironment().run(executeAgentAsTool, {
+				agentId: id,
+				systemSpecialist: true,
+				input: { message: "Draft a PRD" },
+				userId: TURN_SCOPE.userId,
+				organizationId: TURN_SCOPE.organizationId,
+			}),
+		).rejects.toMatchObject({
+			nonRetryable: true,
+			type: "SpecialistUnavailable",
+		});
+		expect(h.requests).toHaveLength(0);
+	},
+);

@@ -26,7 +26,7 @@ export default function DocumentError({
 		: "/app";
 
 	return (
-		<div className="fixed inset-y-0 right-0 left-0 bg-background flex items-center justify-center md:left-[72px]">
+		<div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-background p-4">
 			<div className="max-w-md text-center space-y-4">
 				<AlertTriangle className="h-10 w-10 text-destructive mx-auto" />
 				<h2 className="text-lg font-semibold">

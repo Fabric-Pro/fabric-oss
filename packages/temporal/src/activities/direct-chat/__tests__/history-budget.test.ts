@@ -4,6 +4,7 @@ import {
 	fitHistoryToContext,
 	historyCharBudget,
 	omittedHistoryNote,
+	reserveHistory,
 	resolveContextWindow,
 } from "../history-budget";
 
@@ -86,14 +87,27 @@ describe("fitHistoryToContext", () => {
 });
 
 describe("fitHistoryToContext — floors and empty turns", () => {
-	it("keeps recent turns when a heavy system context leaves no room on paper", () => {
+	it("never adds a history floor when the fixed prompt exhausts the window", () => {
 		const history = Array.from({ length: 20 }, (_, i) => turn(i, 200));
 		const fitted = fitHistoryToContext({
 			history,
 			fixedPromptChars: 100_000,
 		});
-		expect(fitted.history.length).toBeGreaterThanOrEqual(15);
-		expect(fitted.history.at(-1)).toBe(history.at(-1));
+		expect(fitted.history).toEqual([]);
+		expect(fitted.omittedCount).toBe(history.length);
+	});
+	it("counts framing, the cut marker, Unicode and the omission note within a small budget", () => {
+		const opts = { contextWindow: 1024, fixedPromptChars: 1000 };
+		const fitted = fitHistoryToContext({
+			...opts,
+			history: [{ role: "user", content: "猫".repeat(2000) }],
+		});
+		expect(fitted.truncatedNewest).toBe(true);
+		expect(
+			Buffer.byteLength(
+				fitted.history[0].content + (omittedHistoryNote(fitted) ?? ""),
+			) + 32,
+		).toBeLessThanOrEqual(historyCharBudget(opts));
 	});
 
 	it("skips empty turns, which the provider refuses", () => {
@@ -154,4 +168,10 @@ describe("omittedHistoryNote", () => {
 			omittedHistoryNote({ omittedCount: 12, truncatedNewest: false }),
 		).toMatch(/12 earliest messages/);
 	});
+});
+
+it("reserves at most a quarter of usable space and scales with the transcript", () => {
+	expect(reserveHistory([turn(0, 20000)], 4000)).toBe(1000);
+	expect(reserveHistory([turn(0, 20000)], 200000)).toBe(12000);
+	expect(reserveHistory([turn(0, 100)], 200000)).toBe(134);
 });

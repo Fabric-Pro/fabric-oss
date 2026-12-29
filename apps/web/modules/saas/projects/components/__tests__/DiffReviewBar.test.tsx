@@ -137,6 +137,81 @@ describe("DiffReviewBar — review-mode control matrix", () => {
 		).toBeInTheDocument();
 	});
 
+	it.each(["sideBySide", "fullPreview"] as const)(
+		"returns from %s to the current change without deciding it",
+		(mode) => {
+			const editor = fakeDiffEditor();
+			const marker = document.createElement("span");
+			marker.dataset.currentEdit = "true";
+			marker.scrollIntoView = vi.fn();
+			editor.view.dom.appendChild(marker);
+			const props = {
+				editor,
+				onReviewInline: vi.fn(),
+				onAcceptAll: vi.fn(),
+				onRejectAll: vi.fn(),
+			};
+			const { rerender } = render(
+				<DiffReviewBar {...props} mode="inline" />,
+			);
+			const next = screen.getByRole("button", {
+				name: docEditor.diffNext,
+			});
+			next.focus();
+			fireEvent.click(next);
+			expect(next).toHaveFocus();
+			expect(
+				screen.getByRole("button", { name: /Show current change/ }),
+			).toHaveTextContent("2/2");
+			rerender(<DiffReviewBar {...props} mode={mode} />);
+			const control = screen.getByRole("button", {
+				name: docEditor.reviewIndividually,
+			});
+			fireEvent.keyDown(control, { key: "Enter", altKey: true });
+			fireEvent.keyDown(control, { key: "ArrowUp", altKey: true });
+			fireEvent.click(control);
+			expect(props.onReviewInline).toHaveBeenCalledOnce();
+			expect(marker.scrollIntoView).not.toHaveBeenCalled();
+			rerender(<DiffReviewBar {...props} mode="inline" />);
+			const current = screen.getByRole("button", {
+				name: /Show current change/,
+			});
+			expect(current).toHaveFocus();
+			expect(
+				screen.getByRole("button", { name: /Show current change/ }),
+			).toHaveTextContent("2/2");
+			fireEvent.click(current);
+			expect(marker.scrollIntoView).toHaveBeenCalledTimes(2);
+			rerender(<DiffReviewBar {...props} mode="inline" isApplying />);
+			fireEvent.keyDown(editor.view.dom, { key: "Enter", ctrlKey: true });
+			expect(
+				screen.queryByRole("button", { name: docEditor.approve }),
+			).toBeNull();
+			expect(props.onAcceptAll).not.toHaveBeenCalled();
+			expect(props.onRejectAll).not.toHaveBeenCalled();
+		},
+	);
+
+	it.each(["paused", "isApplying"] as const)(
+		"closes discard confirmation while %s",
+		(state) => {
+			const props = {
+				editor: fakeDiffEditor(),
+				onAcceptAll: vi.fn(),
+				onRejectAll: vi.fn(),
+			};
+			const { rerender } = render(<DiffReviewBar {...props} />);
+			fireEvent.keyDown(
+				screen.getByRole("button", { name: docEditor.approve }),
+				{ key: "Escape" },
+			);
+			expect(screen.getByRole("alertdialog")).toBeVisible();
+			rerender(<DiffReviewBar {...props} {...{ [state]: true }} />);
+			rerender(<DiffReviewBar {...props} />);
+			expect(screen.queryByRole("alertdialog")).toBeNull();
+			expect(props.onRejectAll).not.toHaveBeenCalled();
+		},
+	);
 	it("defaults to inline behavior when mode is omitted (backward-compatible)", () => {
 		render(
 			<DiffReviewBar

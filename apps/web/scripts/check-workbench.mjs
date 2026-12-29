@@ -30,9 +30,14 @@ const bundle = await build({
 		{
 			name: "synthetic-project",
 			setup(api) {
-				api.onResolve({ filter: /orpc-client$|^next-intl$/ }, () => ({
-					path: resolve("scripts/workbench-sample.js"),
-				}));
+				api.onResolve(
+					{
+						filter: /orpc-client$|^next-intl$|use-organization-context$|organization-guest-context$/,
+					},
+					() => ({
+						path: resolve("scripts/workbench-sample.js"),
+					}),
+				);
 			},
 		},
 	],
@@ -211,6 +216,46 @@ try {
 					.evaluate((el) => el.getBoundingClientRect().top);
 				assert(top >= -1, "Review tabs were clipped");
 				await capture("evidence");
+				await page
+					.getByRole("tab", { name: "Diff", exact: true })
+					.click();
+				const wrap = page.getByRole("checkbox", { name: "Wrap lines" });
+				await wrap.waitFor();
+				await wrap.scrollIntoViewIfNeeded();
+				assert(await wrap.isChecked());
+				await capture("diff");
+				await page.getByRole("button", { name: "Next change" }).click();
+				assert(
+					await page
+						.getByRole("button", { name: "Select old line 1" })
+						.evaluate((el) => document.activeElement === el),
+				);
+				await wrap.click();
+				assert(!(await wrap.isChecked()));
+				const compact = page.getByRole("combobox", {
+					name: "Changed file",
+				});
+				const wide = page.getByRole("navigation", {
+					name: "Changed files",
+				});
+				assert.notEqual(
+					await compact.isVisible(),
+					await wide.isVisible(),
+				);
+				if (width === 390) {
+					assert(await compact.isVisible());
+				}
+				if (width === 1440) {
+					assert(await wide.isVisible());
+				}
+				if (await compact.isVisible()) {
+					await compact.selectOption("icon.png");
+				} else {
+					await wide
+						.getByRole("button", { name: /icon.png/ })
+						.click();
+				}
+				await page.getByText(/No text patch/).waitFor();
 				await page.getByRole("tab", { name: "Activity" }).click();
 				await page.getByText("Plan approved").waitFor();
 				await page

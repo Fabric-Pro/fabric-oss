@@ -42,7 +42,7 @@ describe("Direct approval boundary", () => {
 			toolName: "private-example-tool",
 			args: { secret: "private-example-secret" },
 		});
-		expect(result?.message).toContain("Advisor Simple (Orchestrator)");
+		expect(result?.message).toContain("choose Stella under Chat options");
 		expect(result?.message).toContain("unknown outcome");
 		expect(JSON.stringify(result)).not.toContain("private-example");
 		expect(directApprovalUnavailableResult()).toMatchObject({

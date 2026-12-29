@@ -27,22 +27,38 @@
 // rather than teaching this helper to swallow null.
 export function stripInternalStoryFields<T extends object>(
 	story: T,
+	privateRuns?: ReadonlySet<string>,
 ): Omit<T, "labels"> {
 	const { labels: _labels, ...rest } = story as T & { labels?: unknown };
-	stripRemoteCodingSummaryDetails(rest);
+	stripRemoteCodingSummaryDetails(rest, privateRuns);
 	return rest as Omit<T, "labels">;
 }
 
 /** Runtime bindings belong to the authorized session endpoint, not shared story cards. */
-function stripRemoteCodingSummaryDetails(value: object): void {
+function stripRemoteCodingSummaryDetails(
+	value: object,
+	privateRuns?: ReadonlySet<string>,
+): void {
 	const record = value as Record<string, unknown>;
 	if (Array.isArray(record.codingRuns)) {
-		record.codingRuns = record.codingRuns.map(stripRemoteCodingRunSummary);
+		record.codingRuns = record.codingRuns.map((run) => {
+			const summary = stripRemoteCodingRunSummary(run);
+			if (!privateRuns?.has(run.id)) {
+				return summary;
+			}
+			return {
+				...summary,
+				providerMetadata: {
+					executionRuntime: "fabric-loop",
+					privateSession: true,
+				},
+			};
+		});
 	}
 	if (Array.isArray(record.tasks)) {
 		record.tasks = record.tasks.map((task: object) => {
 			const result = { ...task };
-			stripRemoteCodingSummaryDetails(result);
+			stripRemoteCodingSummaryDetails(result, privateRuns);
 			return result;
 		});
 	}
@@ -51,8 +67,9 @@ function stripRemoteCodingSummaryDetails(value: object): void {
 /** Array convenience wrapper — same contract as stripInternalStoryFields. */
 export function stripInternalStoryFieldsFromMany<T extends object>(
 	stories: T[],
+	privateRuns?: ReadonlySet<string>,
 ): Omit<T, "labels">[] {
-	return stories.map((story) => stripInternalStoryFields(story));
+	return stories.map((story) => stripInternalStoryFields(story, privateRuns));
 }
 
 /** Shared feeds and AI context expose progress/PRs, never registered host bindings.

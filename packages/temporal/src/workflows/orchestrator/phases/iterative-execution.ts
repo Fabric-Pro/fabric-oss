@@ -1,3 +1,4 @@
+import { formatProjectBrief } from "@repo/utils/stella-guide";
 import { ragToolResultText } from "../../../lib/rag-tool-result";
 import {
 	exactResultHead,
@@ -12,6 +13,25 @@ import {
 } from "../advisor-result-read";
 import { storedResultId } from "../advisor-result-reuse";
 import { advisorResultStoreFields } from "../advisor-result-store";
+import {
+	canOfferDiscovery,
+	DISCOVERY_NAME,
+	type DiscoveryScope,
+	discoveryDefinition,
+	TICKET_STATUS_PATCH,
+	ticketStatusRequest,
+} from "../stella-discovery";
+import {
+	isPlainDefinitionTurn,
+	STELLA_EXPLANATION_PATCH,
+} from "../stella-explanation";
+import {
+	DELEGATION_PREFIX,
+	delegationDefinition,
+	preferredSpecialist,
+	STELLA_TURN_PATCH,
+} from "../stella-specialists";
+import { searchToolsDescription, toolUsageGuidance } from "../tool-guidance";
 /**
  * Iterative Execution Phase
  *
@@ -92,7 +112,12 @@ import {
 	recordAdvisorToolExecution,
 	recordAdvisorToolSet,
 } from "../advisor-request-log";
-import { resolveIntentUserMessage } from "../attachment-fast-path";
+import {
+	FOCUSED_READ_PATCH,
+	isFocusedInlineRead,
+	isPlainChatTurn,
+	resolveIntentUserMessage,
+} from "../attachment-fast-path";
 import {
 	COMPANY_CONTEXT_SEARCH_DESCRIPTION,
 	COMPANY_CONTEXT_SEARCH_INPUT_SCHEMA,
@@ -376,6 +401,7 @@ const {
 	executeDatabricksKnowledgeSearchActivity,
 	retrieveWorkspaceDocumentsActivity,
 	retrieveProjectContextsActivity,
+	searchFabricContextActivity,
 	listMeetingTranscriptsActivity,
 	searchProjectSlackMessages,
 	searchProjectTeamsMessages,
@@ -528,23 +554,7 @@ function getMetaTools(): Record<string, unknown> {
 	const neutralExamples = patched(PROMPT_AUDIT_PATCH);
 	return {
 		search_tools: {
-			description: `Search for available MCP tools, capabilities, and AI agents that can help with your task.
-Use this BEFORE attempting to call any tool you're not familiar with.
-Returns matching tools with their inputSchema — always call tools exactly as their schema specifies.
-
-Tips for effective queries:
-${
-	neutralExamples
-		? `- Include the service/server name when you know it (e.g., "GitHub create issue", "Jira create ticket", "Slack send message")
-- Describe the action you want to perform (e.g., "create a card", "send a message", "query data")
-- Be specific — "Jira create bug ticket" finds better results than "create ticket"`
-		: `- Include the service/server name when you know it (e.g., "Excalidraw create diagram", "GitHub create issue", "Jira create ticket")
-- Describe the action you want to perform (e.g., "create a card", "send a message", "query data")
-- Be specific — "create Excalidraw architecture diagram" finds better results than "create diagram"`
-}
-
-IMPORTANT: Always call this when you need to interact with external systems,
-databases, project management tools, or any capability you're uncertain about.`,
+			description: searchToolsDescription(neutralExamples),
 			inputSchema: {
 				type: "object",
 				properties: {
@@ -2382,6 +2392,36 @@ async function runIterativeLoop(
 		(metaTools.search_tools as { description: string }).description =
 			"Search for tools and agents enabled for this request. Found tools are callable with call_tool(name, arguments) from the next model request. Use get_tool_schema(name) to retrieve an admitted definition.";
 	}
+	// Replay pre-consolidation histories with the same initial tool set.
+	const stellaChat =
+		input.surface === "loom-orchestrator" &&
+		!input.instanceId &&
+		!input.parentExecutionId &&
+		!input.policyContext &&
+		patched(STELLA_TURN_PATCH);
+	const reservedDiscovery = stellaChat && patched("orch-stella-discovery-v1");
+	const discoveryEnabled = reservedDiscovery && canOfferDiscovery(input);
+	let discoveryScope: DiscoveryScope | undefined;
+	// Only the agent registry owns the delegation namespace. Remove a
+	// connector lookalike from both the model catalog and dispatch bindings.
+	const connectorAllowed = (name: string) =>
+		(!stellaChat || !name.startsWith(DELEGATION_PREFIX)) &&
+		(!reservedDiscovery || name !== DISCOVERY_NAME);
+	const resources = state.preloadedResources;
+	if (
+		stellaChat &&
+		resources?.toolMap &&
+		Object.keys(resources.toolMap).some((name) => !connectorAllowed(name))
+	) {
+		state.preloadedResources = {
+			...resources,
+			toolMap: Object.fromEntries(
+				Object.entries(resources.toolMap).filter(([name]) =>
+					connectorAllowed(name),
+				),
+			),
+		};
+	}
 	const discoveredTools: Record<string, unknown> = {}; // Tools found via search_tools
 	// Rebuilt from recorded calls during replay. Inherited results without captured
 	// approval options remain unclassified and are retained by the v2 reset.
@@ -2404,18 +2444,26 @@ async function runIterativeLoop(
 			{ configCount: input.enabledMcpConfigIds.length },
 		);
 		try {
-			const preloadedMcpTools = await preloadMcpToolsForConfigsActivity({
+			const loadedMcpTools = await preloadMcpToolsForConfigsActivity({
 				enabledMcpConfigIds: input.enabledMcpConfigIds,
 				userId: input.userId,
 				organizationId: input.organizationId,
 			});
 
+			const preloadedMcpTools = loadedMcpTools.filter((tool) =>
+				connectorAllowed(tool.toolName),
+			);
 			preloadedServerNames = [
 				...new Set(preloadedMcpTools.map((t) => t.serverName)),
 			];
 
-			// Decide eager vs. stub-catalog by total preloaded count.
-			if (preloadedMcpTools.length <= TOOLS.eagerLoadThreshold) {
+			// A handful of verbose definitions can outweigh a large catalog.
+			// Older histories must retain the original count-only decision.
+			const eager =
+				preloadedMcpTools.length <= TOOLS.eagerLoadThreshold &&
+				(!patched("orch-mcp-schema-budget-v1") ||
+					JSON.stringify(preloadedMcpTools).length <= 12_000);
+			if (eager) {
 				for (const tool of preloadedMcpTools) {
 					discoveredTools[tool.toolName] = {
 						description: tool.description,
@@ -2440,7 +2488,7 @@ async function runIterativeLoop(
 						buildPreloadedToolCatalog(preloadedMcpTools);
 				}
 				log.warn(
-					`[IterativeExecution] Pre-loaded MCP tool count (${preloadedMcpTools.length}) exceeds eager threshold (${TOOLS.eagerLoadThreshold}); injecting stub catalog into system prompt — schemas load on demand via search_tools`,
+					"[IterativeExecution] MCP catalog exceeds eager count or size budget; injecting stub catalog into system prompt — schemas load on demand via search_tools",
 					{
 						preloaded: preloadedMcpTools.length,
 						threshold: TOOLS.eagerLoadThreshold,
@@ -2703,6 +2751,10 @@ async function runIterativeLoop(
 	// context record none; a history from before the field reads it as absent.
 	// Hidden tools registered up front, named to a focused agent as attached.
 	const directlyAttachedTools: string[] = [];
+	if (discoveryEnabled) {
+		discoveredTools[DISCOVERY_NAME] = discoveryDefinition;
+		directlyAttachedTools.push(DISCOVERY_NAME);
+	}
 	let companyContextToolRegistered = false;
 	if (
 		state.preloadedResources?.companyContext &&
@@ -2754,6 +2806,33 @@ async function runIterativeLoop(
 	}
 
 	// Start with meta-tools + any OAuth tools + any pre-loaded MCP tools
+	const intent = resolveIntentUserMessage(input);
+	const candidate =
+		stellaChat &&
+		(!input.systemPrompt || input.companyContextAdvisor === true) &&
+		!input.usageFrameId
+			? preferredSpecialist(
+					intent,
+					state.preloadedResources?.agents ?? [],
+					input.enabledAgentIds,
+				)
+			: undefined;
+	const admittedAgents = new Set<string>();
+	const specialistName = candidate
+		? DELEGATION_PREFIX + candidate.agentId
+		: undefined;
+	if (
+		candidate &&
+		specialistName &&
+		!Object.hasOwn(discoveredTools, specialistName) &&
+		!Object.hasOwn(state.preloadedResources?.toolMap ?? {}, specialistName)
+	) {
+		admittedAgents.add(specialistName);
+		discoveredTools[specialistName] = delegationDefinition(
+			`Use this specialist for the requested task: ${candidate.skill}. Supply only the necessary task details. Do not delegate ordinary questions or calls the user declined. Check its result before answering.`,
+		);
+	}
+
 	let availableTools = {
 		...metaTools,
 		...formatToolsForLLM(state.preloadedResources, discoveredTools),
@@ -2976,6 +3055,20 @@ async function runIterativeLoop(
 	// recorded activity results on replay, so it is deterministic.
 	const observationsByCall = new Map<string, Map<string, number>>();
 
+	// A named status check needs one authorized read. Feed it through
+	// the regular tool gates, logging, source and cancellation paths.
+	const ticket =
+		discoveryEnabled &&
+		isPlainChatTurn(
+			input,
+			state.preloadedResources?.companyContext?.hint,
+		) &&
+		!specialistName &&
+		Object.hasOwn(availableTools, DISCOVERY_NAME) &&
+		ticketStatusRequest(intent);
+	const statusRequest =
+		ticket && patched(TICKET_STATUS_PATCH) ? ticket : undefined;
+
 	const answerSnapshotEnabled = patched(ADVISOR_ANSWER_SNAPSHOT_PATCH);
 	if (answerSnapshotEnabled) {
 		try {
@@ -2998,6 +3091,14 @@ async function runIterativeLoop(
 			log.warn("advisor.answer_snapshot_unavailable", { errorType });
 		}
 	}
+	// Preserve the snapshot activity for replay and possible model fallback.
+	// Never credit a candidate on a deterministic answer or cancellation.
+	let pendingSnapshot = statusRequest
+		? state.advisorAnswerSnapshot
+		: undefined;
+	if (statusRequest) {
+		state.advisorAnswerSnapshot = undefined;
+	}
 	// Read once for the whole turn, so a history that crosses the deploy
 	// mid-turn keeps one prompt shape until the turn ends.
 	const turnStableSystemPrompt =
@@ -3006,6 +3107,20 @@ async function runIterativeLoop(
 	let stableSystemPrompt: string | undefined;
 	let stableSystemPromptParts: WorkflowState["systemPromptParts"];
 	// Read once for the whole turn, for the same reason.
+	const inlineRead =
+		stellaChat &&
+		isFocusedInlineRead(
+			input,
+			state.preloadedResources?.companyContext?.hint,
+		) &&
+		patched(FOCUSED_READ_PATCH);
+	const plainExplanation =
+		stellaChat &&
+		isPlainDefinitionTurn(
+			input,
+			state.preloadedResources?.companyContext?.hint,
+		) &&
+		patched(STELLA_EXPLANATION_PATCH);
 	const completionClaimCheck = patched(COMPLETION_CLAIM_CHECK_PATCH);
 	let completionClaimChecked = false;
 	let toolRoundSeen = false;
@@ -3044,8 +3159,10 @@ async function runIterativeLoop(
 		// in the message rather than as a frame or an Excalidraw canvas (#2040
 		// review F34). `patched()` keeps pre-patch histories' prompt bytes; the
 		// unpatched branch appends nothing.
-		if (patched("orch-diagram-inline-mermaid-v1")) {
-			systemPrompt += `\n\n${DIAGRAM_RENDERING_GUIDANCE}`;
+		if (!plainExplanation) {
+			if (patched("orch-diagram-inline-mermaid-v1")) {
+				systemPrompt += `\n\n${DIAGRAM_RENDERING_GUIDANCE}`;
+			}
 		}
 
 		// Focused-agent mode: when tools were pre-loaded from assigned MCP servers,
@@ -3114,12 +3231,7 @@ async function runIterativeLoop(
 			Object.keys(discoveredTools).length > 0 ||
 			options.toolUsageAtTurnStart
 		) {
-			systemPrompt += `\n\nTool usage: call every tool exactly as its inputSchema specifies. If a parameter is typed as "string" but its description says it expects JSON or an array, JSON.stringify() the value before passing it. Never call a tool with empty args {}${promptAuditApplied ? " when its inputSchema lists required parameters" : ""}.
-
-CRITICAL: NEVER fill tool parameters with placeholder or example values (e.g. "your-repo-owner", "example-org", "my-repo", "YOUR_VALUE", "<owner>"). When required information like a repository owner, repo name, channel ID, or similar identifier is not explicitly stated by the user:
-1. FIRST try to discover it using available tools (e.g. use "search_commits" with the commit SHA to find owner/repo, use "get_authenticated_user" to find the current user's GitHub login, use "list_repositories" to list available repos).
-2. Only ask the user if the information cannot be discovered through tool calls.
-Never guess or use example values — always use real data from API responses.`;
+			systemPrompt += toolUsageGuidance(promptAuditApplied);
 		}
 
 		return systemPrompt;
@@ -3382,7 +3494,15 @@ Never guess or use example values — always use real data from API responses.`;
 			? BUDGET.budgetWarningStepsPerIteration
 			: BUDGET.defaultMaxStepsPerIteration;
 
-		if (mainRoundBudget) {
+		const statusLookup =
+			iteration === 1 && Object.hasOwn(availableTools, DISCOVERY_NAME)
+				? statusRequest
+				: undefined;
+		if (!statusLookup && pendingSnapshot) {
+			state.advisorAnswerSnapshot = pendingSnapshot;
+			pendingSnapshot = undefined;
+		}
+		if (mainRoundBudget && !statusLookup) {
 			state.mainRounds++;
 		}
 		const requestTargets: CallableRegistry = new Map(
@@ -3394,7 +3514,31 @@ Never guess or use example values — always use real data from API responses.`;
 					)
 				: [],
 		);
+		// Keep project excerpts out of the shared conversation history,
+		// which is also used for routing, completion and pattern learning.
+		const brief = iteration === 1 ? input.projectBriefEvidence : undefined;
 		const iterationInput: Parameters<typeof runAgentIteration>[0] = {
+			...(stellaChat
+				? {
+						stellaTurn: {
+							...(inlineRead && iteration === 1
+								? { inlineRead: true as const }
+								: {}),
+							...(intent !== userContent
+								? { question: intent }
+								: {}),
+							readers: [
+								...(discoveryEnabled ? [DISCOVERY_NAME] : []),
+								...(input.projectId
+									? ["project_rag_query"]
+									: []),
+								...(companyContextToolRegistered
+									? [COMPANY_CONTEXT_SEARCH_TOOL_NAME]
+									: []),
+							],
+						},
+					}
+				: {}),
 			...(callToolMode
 				? {
 						callToolMode: true as const,
@@ -3408,9 +3552,25 @@ Never guess or use example values — always use real data from API responses.`;
 				? { preserveTurnMessages: true as const }
 				: {}),
 			...(keepTurnImages ? { preserveTurnImages: true as const } : {}),
-			conversationHistory,
-			availableTools,
+			conversationHistory: brief
+				? conversationHistory.map((entry, i) =>
+						i === conversationHistory.length - 1 &&
+						entry.role === "user"
+							? {
+									...entry,
+									content: `${entry.content}\n\n${brief}`,
+								}
+							: entry,
+					)
+				: conversationHistory,
+			availableTools: brief ? {} : availableTools,
 			systemPrompt: iterationSystemPrompt,
+			...(isPlainChatTurn(
+				input,
+				state.preloadedResources?.companyContext?.hint,
+			)
+				? { plainChat: true }
+				: {}),
 			...(stableSystemPromptParts
 				? { systemPromptParts: stableSystemPromptParts }
 				: {}),
@@ -3610,26 +3770,45 @@ Never guess or use example values — always use real data from API responses.`;
 		if (iteration === 1) {
 			recordAdvisorToolSet(state, availableTools, 1);
 		}
-		recordAdvisorMainRound(state);
+		let statusReply: string | undefined;
+		if (!statusLookup) {
+			recordAdvisorMainRound(state);
+		}
 		// Add request-only data after history retention and sizing have finished.
-		const iterationResult = await runAgentIteration({
-			...iterationInput,
-			...(state.advisorResultReuseEnabled &&
-			state.preloadedResources?.advisorStoredResults?.length
+		const iterationResult: Awaited<ReturnType<typeof runAgentIteration>> =
+			statusLookup
 				? {
-						advisorStoredResults:
-							state.preloadedResources.advisorStoredResults,
+						type: "tool_calls",
+						toolCalls: [
+							{
+								id: `status-${state.executionId}`,
+								name: DISCOVERY_NAME,
+								args: statusLookup,
+							},
+						],
+						usage: { inputTokens: 0, outputTokens: 0 },
 					}
-				: {}),
-		}).catch((error: unknown) => {
-			recordAdvisorFailureRequests(state, error);
-			throw error;
-		});
+				: await runAgentIteration({
+						...iterationInput,
+						...(state.advisorResultReuseEnabled &&
+						state.preloadedResources?.advisorStoredResults?.length
+							? {
+									advisorStoredResults:
+										state.preloadedResources
+											.advisorStoredResults,
+								}
+							: {}),
+					}).catch((error: unknown) => {
+						recordAdvisorFailureRequests(state, error);
+						throw error;
+					});
 		if (keepTurnImages) {
 			applyImageAttachmentUpdates(conversationHistory, iterationResult);
 		}
-		recordAdvisorRequests(state, iterationResult);
-		recordApiBilling(state, iterationResult.apiBilling);
+		if (!statusLookup) {
+			recordAdvisorRequests(state, iterationResult);
+			recordApiBilling(state, iterationResult.apiBilling);
+		}
 		if (callToolMode) {
 			// The activity reports the final provider set, including skills and suppression.
 			// Missing metadata from an older worker admits no initial wrapper targets.
@@ -3744,10 +3923,23 @@ Never guess or use example values — always use real data from API responses.`;
 			// the same tools, whose answer replaces this one.
 			if (
 				shouldCheckCompletionClaim({
-					enabled: completionClaimCheck,
+					// A fixed question or cancellation cannot assert tool success.
+					// Preserve the check for generated drafts and pre-marker histories.
+					enabled:
+						completionClaimCheck &&
+						!(
+							iterationResult.guidePrompt &&
+							patched("stella-guide-prompt-v1")
+						),
 					alreadyChecked: completionClaimChecked,
 					toolRoundSeen,
-					boundToolCount: Object.keys(availableTools).length,
+					// Briefs bind no tools. A corrective round would lose their
+					// evidence and restore the general tool set. Replay older
+					// histories with the original activity decision.
+					boundToolCount:
+						brief && patched("stella-brief-tool-free-v1")
+							? 0
+							: Object.keys(availableTools).length,
 				})
 			) {
 				completionClaimChecked = true;
@@ -3760,6 +3952,7 @@ Never guess or use example values — always use real data from API responses.`;
 						...usageOriginFields(input),
 						userRequest: input.message,
 						reply: iterationResult.content,
+						...(plainExplanation ? { plainExplanation: true } : {}),
 						...turnScopeField(turn),
 					},
 					turn,
@@ -3784,7 +3977,15 @@ Never guess or use example values — always use real data from API responses.`;
 				}
 			}
 
-			let finalResponse = iterationResult.content;
+			let finalResponse =
+				brief && input.projectBriefSources?.length
+					? formatProjectBrief(
+							iterationResult.content,
+							input.projectBriefSources,
+							input.message,
+							input.projectBriefNotes,
+						)
+					: iterationResult.content;
 
 			// Inject generated image URLs that the LLM may have omitted from its response
 			const generatedImageUrls = state.toolCalls
@@ -3914,6 +4115,28 @@ Never guess or use example values — always use real data from API responses.`;
 					return { ...call, ...resolved.call };
 				})
 			: wrapperCalls;
+		// Check before handling any calls in this batch: a parallel search
+		// cannot retroactively admit a guessed tool name in the same response.
+		if (stellaChat) {
+			for (const [index, call] of toolCalls.entries()) {
+				if (
+					reservedDiscovery &&
+					call.name === DISCOVERY_NAME &&
+					!discoveryEnabled
+				) {
+					refusals.set(call.id, "not_admitted");
+				}
+				if (
+					call.name.startsWith(DELEGATION_PREFIX) &&
+					(!admittedAgents.has(call.name) ||
+						(callToolMode &&
+							call.name !== specialistName &&
+							wrapperCalls[index].name !== "call_tool"))
+				) {
+					refusals.set(call.id, "not_admitted");
+				}
+			}
+		}
 		if (keepTurnMessages) {
 			conversationHistory.push({
 				role: "assistant",
@@ -4044,6 +4267,8 @@ Never guess or use example values — always use real data from API responses.`;
 							"orch-risk-image-content-exempt-v1",
 						),
 						fabricRouted:
+							(discoveryEnabled &&
+								toolCall.name === DISCOVERY_NAME) ||
 							isLoopBuiltInReadTool(
 								toolCall.name,
 								callToolMode,
@@ -4294,7 +4519,7 @@ Never guess or use example values — always use real data from API responses.`;
 					// Execute semantic search for relevant tools
 					// CRITICAL: Use workflow input's enabledMcpConfigIds and enabledIntegrationIds
 					// NOT database preferences - workflow input represents the user's current session preferences
-					const searchResult = await searchAvailableTools({
+					const search = await searchAvailableTools({
 						...secondaryUsageOriginFields(input),
 						...(input.conversationId
 							? { usageConversationId: input.conversationId }
@@ -4319,6 +4544,14 @@ Never guess or use example values — always use real data from API responses.`;
 						...turnScopeField(turn),
 					});
 
+					const searchResult = stellaChat
+						? {
+								...search,
+								results: search.results.filter((tool) =>
+									connectorAllowed(tool.toolName),
+								),
+							}
+						: search;
 					// Old histories scheduled both secondary searches. Evaluate the
 					// marker here, before either activity scheduling decision.
 					const relevantDiscovery = patched(
@@ -4391,7 +4624,12 @@ Never guess or use example values — always use real data from API responses.`;
 									userId: input.userId,
 									organizationId: input.organizationId,
 									enabledAgentIds:
-										input.enabledAgentIds ?? undefined,
+										stellaChat &&
+										input.enabledAgentIds != null &&
+										!Array.isArray(input.enabledAgentIds)
+											? []
+											: (input.enabledAgentIds ??
+												undefined),
 									...turnScopeField(turn),
 								});
 
@@ -4404,20 +4642,8 @@ Never guess or use example values — always use real data from API responses.`;
 										: "";
 								const delegationDescription = `Delegate a task to the "${agent.displayName}" AI agent. ${agent.description}${skillsSummary} Use this when you need to hand off a complex sub-task to this specialized agent.`;
 
-								searchDefinitions[delegationToolName] = {
-									description: delegationDescription,
-									inputSchema: {
-										type: "object",
-										properties: {
-											message: {
-												type: "string",
-												description:
-													"Detailed task description to delegate to this agent. Be specific about what you need done.",
-											},
-										},
-										required: ["message"],
-									},
-								};
+								searchDefinitions[delegationToolName] =
+									delegationDefinition(delegationDescription);
 
 								agentToolsFound.push({
 									name: delegationToolName,
@@ -4731,6 +4957,20 @@ Never guess or use example values — always use real data from API responses.`;
 						);
 					}
 
+					if (stellaChat) {
+						for (const agent of agentToolsFound) {
+							if (
+								callToolMode
+									? callableRegistry.get(agent.name)
+											?.provenance === "search" &&
+										callableRegistry.get(agent.name)
+											?.binding.kind === "agent"
+									: Object.hasOwn(availableTools, agent.name)
+							) {
+								admittedAgents.add(agent.name);
+							}
+						}
+					}
 					finishAdvisorToolSearch(
 						state,
 						toolSearch,
@@ -4861,7 +5101,7 @@ Never guess or use example values — always use real data from API responses.`;
 
 					log.info("Delegating to agent", {
 						agentId,
-						messagePreview: delegationMessage.substring(0, 200),
+						messageLength: delegationMessage.length,
 					});
 					updateProgress(
 						"executing_tool",
@@ -4869,6 +5109,9 @@ Never guess or use example values — always use real data from API responses.`;
 					);
 
 					const agentResult = await executeAgentAsTool({
+						...(specialistName === toolCall.name
+							? { systemSpecialist: true }
+							: {}),
 						...secondaryUsageOriginFields(input),
 						...(input.modelOverride
 							? { modelOverride: input.modelOverride }
@@ -4949,7 +5192,7 @@ Never guess or use example values — always use real data from API responses.`;
 
 					log.info("Executing workspace RAG", {
 						toolName: toolCall.name,
-						query: query.substring(0, 100),
+						queryLength: query.length,
 						workspaceCount: workspaceIds.length,
 					});
 
@@ -4997,6 +5240,33 @@ Never guess or use example values — always use real data from API responses.`;
 							);
 						}
 					}
+				} else if (
+					reservedDiscovery &&
+					toolCall.name === DISCOVERY_NAME
+				) {
+					if (
+						!discoveryEnabled ||
+						!input.organizationId ||
+						!input.conversationId
+					) {
+						throw new Error(
+							"Search Fabric is unavailable in this chat.",
+						);
+					}
+					const search = await searchFabricContextActivity({
+						userId: input.userId,
+						organizationId: input.organizationId,
+						conversationId: input.conversationId,
+						args: toolCall.args,
+						scope: discoveryScope,
+						...(statusLookup ? { statusOnly: true as const } : {}),
+					});
+					if (statusLookup) {
+						statusReply = search.result.statusReply;
+					}
+					discoveryScope = search.scope;
+					toolResult = search.result;
+					toolResultReadOnly = true;
 				} else if (toolCall.name === "project_rag_query") {
 					// Project RAG tool — execute directly without MCP
 					const query = (toolCall.args.query as string) || "";
@@ -5008,7 +5278,7 @@ Never guess or use example values — always use real data from API responses.`;
 
 					log.info("Executing project RAG", {
 						toolName: toolCall.name,
-						query: query.substring(0, 100),
+						queryLength: query.length,
 						projectId,
 					});
 
@@ -5129,7 +5399,7 @@ Never guess or use example values — always use real data from API responses.`;
 
 					log.info("Executing search_slack_messages", {
 						toolName: toolCall.name,
-						query: query.substring(0, 100),
+						queryLength: query.length,
 						projectId,
 						limit,
 					});
@@ -5166,7 +5436,7 @@ Never guess or use example values — always use real data from API responses.`;
 
 					log.info("Executing search_teams_messages", {
 						toolName: toolCall.name,
-						query: query.substring(0, 100),
+						queryLength: query.length,
 						projectId,
 						limit,
 					});
@@ -5775,7 +6045,8 @@ Never guess or use example values — always use real data from API responses.`;
 			log.info("Adding tool result to conversation", {
 				toolName: toolCall.name,
 				toolCallId: toolCall.id,
-				...(toolCall.name === COMPANY_CONTEXT_SEARCH_TOOL_NAME ||
+				...(toolCall.name === DISCOVERY_NAME ||
+				toolCall.name === COMPANY_CONTEXT_SEARCH_TOOL_NAME ||
 				isResultPage
 					? {}
 					: { resultPreview: resultContent.substring(0, 500) }),
@@ -5804,6 +6075,22 @@ Never guess or use example values — always use real data from API responses.`;
 			state.advisorBudgetEnabled || keepTurnMessages
 				? conversationHistory
 				: [...conversationHistory];
+
+		if (statusReply && state.toolCalls.at(-1)?.status === "success") {
+			await flushMcpDefaultToolSignals(state);
+			if (isCancelled()) {
+				return {
+					success: false,
+					error: "Execution cancelled",
+					shouldContinue: false,
+				};
+			}
+			return {
+				success: true,
+				data: { finalResponse: statusReply },
+				shouldContinue: true,
+			};
+		}
 
 		// Per-round breaker verdict, once every call in the round has its
 		// result in the history (so nothing is left without its answer): a

@@ -12,7 +12,12 @@ export async function canReadChatProject(
 ): Promise<boolean> {
 	try {
 		const { getProjectAccessContext } = await import("@repo/database");
-		const access = await getProjectAccessContext(projectId, userId);
+		const access = await getProjectAccessContext(
+			projectId,
+			userId,
+			undefined,
+			{ excludeDeleted: true },
+		);
 		return (
 			access !== null &&
 			(access.organizationId ?? null) === (organizationId ?? null)
@@ -24,4 +29,20 @@ export async function canReadChatProject(
 		});
 		return false;
 	}
+}
+
+/** A tool may narrow the chat attachments. Only the chat supplies the scope. */
+export function attachedWorkspaces(
+	ids: string[] | undefined,
+	requested: unknown,
+) {
+	const attached = ids ?? [];
+	if (requested === undefined) {
+		return attached;
+	}
+	if (!Array.isArray(requested)) {
+		return [];
+	}
+	const wanted = new Set(requested);
+	return attached.filter((id) => wanted.has(id));
 }

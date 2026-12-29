@@ -10,13 +10,21 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
 	action: null as null | {
-		renderAndWaitForResponse: (
-			props: unknown,
-		) => ReactElement<{ onConfirm: () => void; onReject: () => void }>;
+		renderAndWaitForResponse: (props: unknown) => ReactElement<{
+			onConfirm: () => boolean;
+			onReject: () => boolean;
+		}>;
 	},
 	confirmDraft: vi.fn(),
 	loading: false,
 	extract: vi.fn(),
+	missingEditor: false,
+	editor: {
+		isDestroyed: false,
+		state: { doc: {} },
+		setEditable: vi.fn(),
+		commands: { setContent: vi.fn(() => true) },
+	},
 	setState: vi.fn(),
 }));
 vi.mock("@shared/lib/orpc-client", () => ({
@@ -35,7 +43,7 @@ vi.mock("@copilotkit/react-core", () => ({
 }));
 vi.mock("@copilotkit/react-ui", () => ({ CopilotSidebar: () => null }));
 vi.mock("@tiptap/react", () => ({
-	useEditor: () => null,
+	useEditor: () => (mocks.missingEditor ? null : mocks.editor),
 	EditorContent: () => null,
 }));
 vi.mock("@saas/organizations/hooks/use-organization-context", () => ({
@@ -76,6 +84,8 @@ import { DocumentGeneratorEditor } from "../../components/DocumentGeneratorEdito
 beforeEach(() => {
 	vi.clearAllMocks();
 	mocks.action = null;
+	mocks.missingEditor = false;
+	mocks.editor.isDestroyed = false;
 	mocks.loading = false;
 	mocks.extract.mockReturnValue("Example draft");
 });
@@ -167,14 +177,71 @@ describe("projectless draft buttons", () => {
 			);
 		},
 	);
-	it("document generator preserves the empty fallback and emits no verdict on null extraction", async () => {
-		mocks.extract.mockReturnValue(null);
-		render(<DocumentGeneratorEditor />);
-		const props = callbacks();
-		await act(async () => props.onConfirm());
-		expect(mocks.confirmDraft).not.toHaveBeenCalled();
-		expect(mocks.setState).toHaveBeenCalledWith({ document: "" });
-	});
+	it.each(["confirm-button", "reject-button"])(
+		"handles failed editor writes from %s",
+		(button) => {
+			render(<DocumentGeneratorEditor />);
+			const respond = vi.fn();
+			const card = mocks.action?.renderAndWaitForResponse({
+				args: {},
+				status: "executing",
+				respond,
+			});
+			if (!card) {
+				throw new Error("Missing review");
+			}
+			const view = render(card);
+			mocks.setState.mockClear();
+			mocks.editor.commands.setContent.mockImplementationOnce(() => {
+				if (button === "confirm-button") {
+					return false;
+				}
+				throw new Error("Editor unavailable");
+			});
+			fireEvent.click(within(view.container).getByTestId(button));
+			expect(respond).toHaveBeenCalledExactlyOnceWith({
+				accepted: false,
+			});
+			expect(within(view.container).getByRole("alert")).toHaveTextContent(
+				"Copy your draft",
+			);
+			expect(mocks.confirmDraft).not.toHaveBeenCalled();
+			expect(mocks.setState).not.toHaveBeenCalled();
+		},
+	);
+	it.each(["failed extraction", "unmounted editor", "destroyed editor"])(
+		"keeps the draft and releases the tool on %s",
+		(failure) => {
+			mocks.missingEditor = failure === "unmounted editor";
+			if (failure === "failed extraction") {
+				mocks.extract.mockReturnValue(null);
+			}
+			render(<DocumentGeneratorEditor />);
+			const respond = vi.fn();
+			const card = mocks.action?.renderAndWaitForResponse({
+				args: {},
+				status: "executing",
+				respond,
+			});
+			if (!card) {
+				throw new Error("Missing review");
+			}
+			const view = render(card);
+			mocks.setState.mockClear();
+			mocks.editor.isDestroyed = failure === "destroyed editor";
+			fireEvent.click(
+				within(view.container).getByTestId("confirm-button"),
+			);
+			expect(respond).toHaveBeenCalledExactlyOnceWith({
+				accepted: false,
+			});
+			expect(within(view.container).getByRole("alert")).toHaveTextContent(
+				"Copy your draft",
+			);
+			expect(mocks.confirmDraft).not.toHaveBeenCalled();
+			expect(mocks.setState).not.toHaveBeenCalled();
+		},
+	);
 	it.each([true, false])(
 		"prompt enhancer records %s with no project or chat write",
 		async (accepted) => {

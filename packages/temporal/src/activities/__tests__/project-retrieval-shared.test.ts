@@ -133,7 +133,15 @@ for (const operation of [
 
 		it("hydrates a URL-page hit into the activity result", async () => {
 			expect(await operation.call()).toEqual([page.content]);
+			expect(h.rows.mock.calls[0][0].where.project).toEqual({
+				id: tenant.projectId,
+				organizationId: tenant.organizationId,
+			});
 			expect(h.context).toHaveBeenCalledWith(page.id, {
+				project: {
+					id: tenant.projectId,
+					organizationId: tenant.organizationId,
+				},
 				inheritFolderGuidance: false,
 			});
 		});

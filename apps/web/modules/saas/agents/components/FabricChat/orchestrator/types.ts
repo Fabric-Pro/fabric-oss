@@ -123,11 +123,11 @@ export interface FabricTemporalOrchestratorChatProps {
 	 * because two of this component's three mount points — the registered-agent
 	 * try workspace and the MCP chat dialog — exist to exercise one fixed
 	 * agent. Offering to swap the model there would contradict the surface.
-	 * The unified interface opts in for its Orchestrator tab.
+	 * Stella opts in through its composer.
 	 */
 	showAgentPicker?: boolean;
 	/**
-	 * What the picker lists — see `InterfaceModeChrome.agentPickerCatalog`.
+	 * Which entries appear in the picker.
 	 * Defaults to models only. A picked agent or template applies only its
 	 * model override here: its instructions would replace the orchestrator's
 	 * own, so the chip says "not applied" when it carries no model.
@@ -208,9 +208,10 @@ export interface FabricTemporalOrchestratorChatProps {
 	 * artifacts triggers, and interactive frames open only on request.
 	 */
 	compactMode?: boolean;
+	drawerStart?: import("../shared/DrawerWelcome").DrawerStart;
 	/**
 	 * Whether to offer the "Chat tools" (MCP) picker in the composer.
-	 * Simple mode hides it (#2040). Defaults to `true`.
+	 * Defaults to `true`.
 	 */
 	showToolPicker?: boolean;
 	/**

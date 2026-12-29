@@ -196,6 +196,8 @@ const harness = await vi.hoisted(async () => {
 		contextUpdateOptions: {} as Record<string, any>,
 		/** The tab whose update using context is under way, if any. */
 		contextUpdateIn: null as string | null,
+		contextLoading: false,
+		contextConflict: false,
 		/** What the editor asked of that update using context. */
 		contextWithdraw: (() => {}) as () => void,
 		contextReassert: (() => {}) as () => void,
@@ -938,12 +940,15 @@ vi.mock(
 					tab !== null && tab.name === harness.contextUpdateIn;
 				return {
 					isActive,
-					showingDiff: isActive,
+					showingDiff: isActive && !harness.contextLoading,
 					isApplying: false,
-					isLoading: false,
+					isLoading: isActive && harness.contextLoading,
 					loadingStage: null,
 					elapsedSeconds: 0,
-					preview: null,
+					preview:
+						isActive && harness.contextConflict
+							? { needsHumanResolution: true }
+							: null,
 					start: vi.fn(),
 					confirm: vi.fn(),
 					reject: () => {
@@ -1468,6 +1473,8 @@ beforeEach(() => {
 	harness.uploadImage = null;
 	generate.calls = 0;
 	harness.contextUpdateIn = null;
+	harness.contextLoading = false;
+	harness.contextConflict = false;
 	harness.contextWithdraw = vi.fn();
 	harness.contextReassert = vi.fn();
 	harness.contextReject = vi.fn();

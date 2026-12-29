@@ -142,6 +142,7 @@ function renderDialog(
 			/>
 		</QueryClientProvider>,
 	);
+	fireEvent.click(screen.getByRole("tab", { name: "connectors" }));
 	return { onOpenChange };
 }
 

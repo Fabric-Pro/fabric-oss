@@ -29,9 +29,11 @@ vi.mock("../../../client", () => ({
 	Prisma: { DbNull: Symbol("DbNull") },
 }));
 
-const { computeDocumentContentHash, getDocumentById } = await import(
-	"../documents"
-);
+const {
+	computeDocumentContentHash,
+	getDocumentById,
+	getDocumentVersionTarget,
+} = await import("../documents");
 
 // Independent reference implementation of the hash the pre-check activity uses
 // (`@repo/rag`'s `generateContentHash`): sha256, first 16 hex chars.
@@ -91,4 +93,40 @@ describe("getDocumentById currentContentHash", () => {
 
 		expect(await getDocumentById("missing")).toBeNull();
 	});
+});
+
+it("checks a version target inside the project without loading any body", async () => {
+	findUniqueMock.mockResolvedValue(null);
+	expect(await getDocumentVersionTarget("project-1", "doc-1")).toBeNull();
+	expect(findUniqueMock).toHaveBeenCalledExactlyOnceWith({
+		where: { id: "doc-1", projectId: "project-1" },
+		select: { projectId: true, type: true, status: true },
+	});
+});
+
+it("keeps version bodies out of editor reads, with the full history preview still available by default", async () => {
+	const body = "x".repeat(64 * 1024);
+	const versions = Array.from({ length: 10 }, (_, i) => ({
+		version: i + 1,
+		content: body,
+	}));
+	findUniqueMock.mockImplementation(async ({ include }) =>
+		docRow({
+			content: body,
+			versions: include.versions ? versions : undefined,
+		}),
+	);
+	const current = await getDocumentById("doc-1", { includeVersions: false });
+	expect(findUniqueMock.mock.calls[0][0].include.versions).toBe(false);
+	expect(current?.currentContentHash).toBe(expectedHash(body));
+	expect(current?.versions).toEqual([]);
+	const complete = await getDocumentById("doc-1");
+	expect(findUniqueMock.mock.calls[1][0].include.versions).toEqual({
+		orderBy: { version: "desc" },
+		take: 10,
+	});
+	expect(complete?.versions).toEqual(versions);
+	expect(JSON.stringify(current).length * 10).toBeLessThan(
+		JSON.stringify(complete).length,
+	);
 });

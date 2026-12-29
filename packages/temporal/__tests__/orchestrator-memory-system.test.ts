@@ -16,7 +16,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // =============================================================================
 
 // Mock database queries
-const mockGetOrchestratorMemoryPreferences = vi.fn();
+const mockHasStoredEpisodes = vi.fn().mockResolvedValue(true);
 const mockUpdateOrchestratorMemoryPreferences = vi.fn();
 const mockGetRecentEpisodes = vi.fn();
 const mockSearchEpisodicMemories = vi.fn();
@@ -32,8 +32,7 @@ vi.mock("@repo/database", async () => ({
 		await vi.importActual<typeof import("@repo/database")>("@repo/database")
 	).renderOrchestratorMemoryContext,
 	setAiUsageRecorder: vi.fn(),
-	getOrchestratorMemoryPreferences: (...args: unknown[]) =>
-		mockGetOrchestratorMemoryPreferences(...args),
+	hasStoredEpisodes: (...args: unknown[]) => mockHasStoredEpisodes(...args),
 	updateOrchestratorMemoryPreferences: (...args: unknown[]) =>
 		mockUpdateOrchestratorMemoryPreferences(...args),
 	getRecentEpisodes: (...args: unknown[]) => mockGetRecentEpisodes(...args),
@@ -53,7 +52,7 @@ vi.mock("@repo/database", async () => ({
 }));
 
 vi.mock("../src/activities/lib/memory-context-prompt", () => ({
-	resolveOrchestratorMemoryPrompt: vi.fn().mockResolvedValue(""),
+	loadOrchestratorMemoryPrompt: vi.fn().mockResolvedValue(async () => ""),
 }));
 
 // Mock RAG vector store
@@ -98,14 +97,6 @@ describe("Orchestrator Memory System", () => {
 		vi.clearAllMocks();
 
 		// Default mock implementations
-		mockGetOrchestratorMemoryPreferences.mockResolvedValue({
-			preferences: {},
-			recentProjectIds: [],
-			recentWorkspaceIds: [],
-			responseStyle: null,
-			verbosity: null,
-			codeLanguage: null,
-		});
 
 		mockGetRecentEpisodes.mockResolvedValue([]);
 		mockSearchSimilarEpisodes.mockResolvedValue([]);
@@ -139,20 +130,28 @@ describe("Orchestrator Memory System", () => {
 			expect(result.preferences).toBeDefined();
 			expect(result.recentEpisodes).toEqual([]);
 			expect(result.relevantEpisodes).toEqual([]);
-			expect(mockGetOrchestratorMemoryPreferences).toHaveBeenCalledWith(
-				"user-1",
-				null,
+			expect(mockBuildOrchestratorMemoryContext).toHaveBeenLastCalledWith(
+				expect.objectContaining({
+					userId: "user-1",
+					organizationId: null,
+				}),
 			);
 		});
 
 		it("should load user preferences with recent activity", async () => {
-			mockGetOrchestratorMemoryPreferences.mockResolvedValue({
-				preferences: { learnedPatterns: ["prefers TypeScript"] },
-				recentProjectIds: ["proj-1"],
-				recentWorkspaceIds: ["ws-1"],
-				responseStyle: "concise",
-				verbosity: "standard",
-				codeLanguage: "typescript",
+			mockBuildOrchestratorMemoryContext.mockResolvedValue({
+				recentEpisodes: [],
+				projectEpisodes: [],
+				workspaceEpisodes: [],
+				relevantEpisodes: [],
+				preferences: {
+					preferences: { learnedPatterns: ["prefers TypeScript"] },
+					recentProjectIds: ["proj-1"],
+					recentWorkspaceIds: ["ws-1"],
+					responseStyle: "concise",
+					verbosity: "standard",
+					codeLanguage: "typescript",
+				},
 			});
 
 			const { loadOrchestratorMemoryActivity } = await import(
@@ -166,6 +165,32 @@ describe("Orchestrator Memory System", () => {
 
 			expect(result.preferences.responseStyle).toBe("concise");
 			expect(result.preferences.codeLanguage).toBe("typescript");
+		});
+
+		it("loads preferences without starting an embedding model for an empty history", async () => {
+			const { loadOrchestratorMemoryActivity } = await import(
+				"../src/activities/orchestrator-memory/index"
+			);
+			mockHasStoredEpisodes.mockResolvedValueOnce(false);
+			const scope = {
+				userId: "example-user",
+				organizationId: "example-org",
+			};
+			const result = await loadOrchestratorMemoryActivity({
+				...scope,
+				currentQuery: "What is an ontology?",
+			});
+			expect(mockHasStoredEpisodes).toHaveBeenCalledWith(
+				scope.userId,
+				scope.organizationId,
+				undefined,
+			);
+			expect(mockGetAIEmbeddingModel).not.toHaveBeenCalled();
+			expect(mockSearchSimilarEpisodes).not.toHaveBeenCalled();
+			expect(mockBuildOrchestratorMemoryContext).toHaveBeenCalledWith(
+				expect.objectContaining(scope),
+			);
+			expect(result.preferences.recentWorkspaceIds).toEqual([]);
 		});
 
 		it("should search for relevant episodes when query is provided", async () => {
@@ -201,7 +226,7 @@ describe("Orchestrator Memory System", () => {
 		});
 
 		it("should handle database errors gracefully", async () => {
-			mockGetOrchestratorMemoryPreferences.mockRejectedValue(
+			mockBuildOrchestratorMemoryContext.mockRejectedValueOnce(
 				new Error("DB error"),
 			);
 
@@ -793,11 +818,7 @@ describe("Orchestrator Memory System", () => {
 describe("Memory Evaluation", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		mockGetOrchestratorMemoryPreferences.mockResolvedValue({
-			preferences: {},
-			recentProjectIds: [],
-			recentWorkspaceIds: [],
-		});
+
 		mockGetRecentEpisodes.mockResolvedValue([]);
 		mockBuildOrchestratorMemoryContext.mockResolvedValue({
 			preferences: {
@@ -877,9 +898,11 @@ describe("Memory Evaluation", () => {
 				organizationId: null,
 			});
 
-			expect(mockGetOrchestratorMemoryPreferences).toHaveBeenCalledWith(
-				"user-1",
-				null, // null for personal context
+			expect(mockBuildOrchestratorMemoryContext).toHaveBeenLastCalledWith(
+				expect.objectContaining({
+					userId: "user-1",
+					organizationId: null,
+				}),
 			);
 
 			// Load organization context
@@ -888,9 +911,11 @@ describe("Memory Evaluation", () => {
 				organizationId: "org-1",
 			});
 
-			expect(mockGetOrchestratorMemoryPreferences).toHaveBeenCalledWith(
-				"user-1",
-				"org-1", // org context
+			expect(mockBuildOrchestratorMemoryContext).toHaveBeenLastCalledWith(
+				expect.objectContaining({
+					userId: "user-1",
+					organizationId: "org-1",
+				}),
 			);
 		});
 

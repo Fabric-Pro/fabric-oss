@@ -61,6 +61,7 @@ vi.mock("@repo/database", async () => ({
 		await import("./_helpers/conversation-turn-db-mocks")
 	).conversationTurnDbMocks(),
 	CARRIED_OVER_MARKER_PREFIX: "[carried-over]",
+	isFeatureEnabled: vi.fn(async () => false),
 	db: {
 		agentConversation: {
 			findFirst: (...args: unknown[]) =>
@@ -84,6 +85,21 @@ vi.mock("@repo/database", async () => ({
 	})),
 }));
 
+const brief = vi.hoisted(() =>
+	vi.fn(async (message: string) =>
+		message === "brief"
+			? {
+					projectBriefEvidence: "Source excerpt",
+					projectBriefSources: ["Notes"],
+					projectBriefNotes: ["Sync paused"],
+				}
+			: undefined,
+	),
+);
+vi.mock(
+	"../../app/api/agents/fabric-ai/orchestrator-temporal/project-brief-evidence",
+	() => ({ projectBriefEvidence: brief }),
+);
 const SESSION_USER_ID = "user-1";
 const ORGANIZATION_ID = "example-org";
 const OTHER_ORGANIZATION_ID = "another-example-org";
@@ -235,6 +251,73 @@ describe("POST orchestrator-temporal/stream — project within the request's org
 		expect(startedInput()?.projectId).toBeUndefined();
 	});
 
+	const briefRequest = {
+		message: "brief",
+		advisorOrigin: true,
+		surface: "loom-orchestrator",
+		executionMode: "iterative",
+		enabledFabricToolIds: ["search_fabric_context"],
+		organizationId: ORGANIZATION_ID,
+		projectId: "project-of-example-org",
+		conversationId: "conversation-1",
+	};
+	it("isolates verified brief excerpts from the user message", async () => {
+		conversationFindFirstMock.mockResolvedValue({
+			id: "conversation-1",
+			visibility: "PRIVATE",
+			status: "ACTIVE",
+		});
+		await post({ ...briefRequest, projectBriefNotes: ["Forged status"] });
+		expect(brief).toHaveBeenCalledWith("brief", {
+			userId: SESSION_USER_ID,
+			organizationId: ORGANIZATION_ID,
+			projectId: "project-of-example-org",
+		});
+		expect(startedInput()).toMatchObject({
+			message: "brief",
+			projectBriefEvidence: "Source excerpt",
+			projectBriefSources: ["Notes"],
+			projectBriefNotes: ["Sync paused"],
+		});
+	});
+	it.each([
+		{ enabledFabricToolIds: [] },
+		{ workspaceIds: [""] },
+		{ history: [{ role: "user", content: "Earlier" }] },
+		{ instanceId: "custom" },
+		{ conversationId: undefined },
+	])(
+		"skips implicit project reads for other request scopes %j",
+		async (scope) => {
+			conversationFindFirstMock.mockResolvedValue({
+				id: "conversation-1",
+				visibility: "PRIVATE",
+				status: "ACTIVE",
+			});
+			await post({
+				...briefRequest,
+				...scope,
+				projectBriefNotes: ["Forged status"],
+			});
+			expect(startedInput()?.projectBriefNotes).toBeUndefined();
+			expect(brief).not.toHaveBeenCalled();
+			expect(startedInput()?.projectBriefEvidence).toBeUndefined();
+		},
+	);
+	it("does not fetch brief evidence for a rejected project", async () => {
+		conversationFindFirstMock.mockResolvedValue({
+			id: "conversation-1",
+			visibility: "PRIVATE",
+			status: "ACTIVE",
+		});
+		await post({
+			...briefRequest,
+			projectId: "project-of-another-org",
+		});
+		expect(brief).not.toHaveBeenCalled();
+		expect(startedInput()?.message).toBe("brief");
+	});
+
 	it("keeps a project of the named organization", async () => {
 		await post({
 			message: "hello",
@@ -318,7 +401,14 @@ describe("POST orchestrator-temporal/stream — project within the request's org
 		expect(startWorkflowMock).not.toHaveBeenCalled();
 	});
 
-	it("treats a null organization and project as absent", async () => {
+	it("treats a null organization and project as absent", async ({
+		onTestFinished,
+	}) => {
+		// Compare the entire signed grant even when the two starts cross a second.
+		const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+		onTestFinished(() => {
+			clock.mockRestore();
+		});
 		getSessionMock.mockResolvedValue({
 			user: { id: SESSION_USER_ID },
 			session: { activeOrganizationId: ORGANIZATION_ID },

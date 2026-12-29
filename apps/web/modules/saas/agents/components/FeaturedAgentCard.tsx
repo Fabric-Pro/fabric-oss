@@ -50,7 +50,7 @@ export function FeaturedAgentCard({
 	badge,
 	badgeVariant = "default",
 	isPrimary = false,
-	ctaLabel = "Explore Advisor",
+	ctaLabel = "Explore Stella",
 }: FeaturedAgentCardProps) {
 	const [dismissed, setDismissed] = useState(false);
 

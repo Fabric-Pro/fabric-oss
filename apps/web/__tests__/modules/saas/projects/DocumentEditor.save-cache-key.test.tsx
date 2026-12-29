@@ -272,7 +272,12 @@ import { orpc } from "@shared/lib/orpc-query-utils";
 // `getQueryData` — which match a key EXACTLY, unlike `invalidateQueries`/
 // `cancelQueries` — will silently miss this key.
 const documentQueryKey = orpc.projects.documents.get.queryKey({
-	input: { id: "doc-1", projectId: "proj-1", organizationId: "org-acme" },
+	input: {
+		id: "doc-1",
+		projectId: "proj-1",
+		includeVersions: false,
+		organizationId: "org-acme",
+	},
 });
 
 describe("DocumentEditor save mutation — cache key consistency", () => {
@@ -312,6 +317,23 @@ describe("DocumentEditor save mutation — cache key consistency", () => {
 			| undefined;
 		expect(seeded?.document?.content).toBe("<p>hello</p>");
 
+		// Search tools need only the integration flags on open.
+		const keys = queryClient
+			.getQueryCache()
+			.getAll()
+			.map((query) => query.queryKey);
+		for (const provider of ["teams", "slack"]) {
+			expect(keys).toContainEqual([
+				"integrations",
+				provider,
+				"getRecentMessages",
+				expect.objectContaining({ includeMessages: false }),
+			]);
+		}
+		expect(keys.some((key) => key.includes("meetingTranscriptSync"))).toBe(
+			false,
+		);
+
 		// Exercise the optimistic update.
 		let context: { previous: unknown } | undefined;
 		await act(async () => {
@@ -327,6 +349,9 @@ describe("DocumentEditor save mutation — cache key consistency", () => {
 			| undefined;
 		expect(afterMutate?.document?.content).toBe("<p>edited content</p>");
 		expect(afterMutate).not.toBe(seeded);
+		expect(afterMutate).toMatchObject({
+			confirmedSource: { content: "<p>hello</p>" },
+		});
 
 		// Exercise the rollback.
 		await act(async () => {

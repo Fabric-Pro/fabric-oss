@@ -11,6 +11,11 @@
 	"main": "./index.ts",
 	"type": "module",
 	"exports": {
+		"./socratic-tutor": "./lib/socratic-tutor.ts",
+		"./stella-guide": "./lib/stella-guide.ts",
+		"./mcp-tool-access": "./lib/mcp-tool-access.ts",
+		"./mcp-prefixes": "./lib/mcp-prefixes.ts",
+		"./fabric-mention": "./lib/fabric-mention.ts",
 		"./strip-trailing-slashes": "./strip-trailing-slashes.ts",
 		"./notion-error-reasons": "./lib/notion-error-reasons.ts",
 		"./chat-event-cursor": "./lib/chat-event-cursor.ts",

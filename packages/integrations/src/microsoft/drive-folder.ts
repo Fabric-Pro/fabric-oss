@@ -712,7 +712,7 @@ export async function getDriveItemDetails(params: {
  * did not say: it is neither gone nor present.
  */
 export type DriveItemPlacement =
-	| { itemId: string; state: "inside" }
+	| { itemId: string; state: "inside"; contentVersion?: string }
 	| { itemId: string; state: "outside" }
 	| { itemId: string; state: "gone" }
 	| {
@@ -739,6 +739,7 @@ export async function lookupDriveItemsInFolder(params: {
 	driveId: string;
 	folderItemId: string;
 	itemIds: string[];
+	includeVersion?: boolean;
 	maxDepth?: number;
 	onProgress?: (progress: DriveReadProgress) => void;
 }): Promise<{ items: DriveItemPlacement[] }> {
@@ -746,25 +747,47 @@ export async function lookupDriveItemsInFolder(params: {
 	const maxDepth = params.maxDepth ?? DRIVE_TREE_MAX_DEPTH;
 
 	type Read =
-		| { ok: true; id: string; parentId: string | null }
+		| {
+				ok: true;
+				id: string;
+				parentId: string | null;
+				contentVersion?: string;
+		  }
 		| { ok: false; httpStatus: number; retryAfterSeconds: number | null };
 	const placements: DriveItemPlacement[] = [];
 	let requests = 0;
 	const read = async (id: string): Promise<Read> => {
 		const response = await graphFetch(
-			`${itemUrl(graphBaseUrl, driveId, id)}?$select=id,parentReference`,
+			`${itemUrl(graphBaseUrl, driveId, id)}?$select=id,parentReference${params.includeVersion ? ",file,size,lastModifiedDateTime" : ""}`,
 		);
 		requests++;
 		let result: Read;
 		if (response.ok) {
 			const item = (await response.json()) as {
 				id: string;
+				file?: { hashes?: { quickXorHash?: string } };
+				size?: number;
+				lastModifiedDateTime?: string;
 				parentReference?: { id?: string };
 			};
 			result = {
 				ok: true,
 				id: item.id,
 				parentId: item.parentReference?.id ?? null,
+				...(params.includeVersion &&
+				item.id === id &&
+				item.file &&
+				(item.file.hashes?.quickXorHash ||
+					(item.size !== undefined && item.lastModifiedDateTime))
+					? {
+							contentVersion: driveItemContentVersion({
+								quickXorHash:
+									item.file.hashes?.quickXorHash ?? null,
+								size: item.size ?? null,
+								lastModified: item.lastModifiedDateTime ?? null,
+							}),
+						}
+					: {}),
 			};
 		} else {
 			result = {
@@ -815,7 +838,13 @@ export async function lookupDriveItemsInFolder(params: {
 				return { itemId, state: "outside" };
 			}
 			if (parentId === folder.id) {
-				return { itemId, state: "inside" };
+				return {
+					itemId,
+					state: "inside",
+					...(item.contentVersion
+						? { contentVersion: item.contentVersion }
+						: {}),
+				};
 			}
 			if (depth === maxDepth) {
 				return { itemId, state: "outside" };

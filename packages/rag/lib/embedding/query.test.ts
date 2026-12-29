@@ -44,7 +44,9 @@ describe("query embedding bounds", () => {
 		expect(countTokens(text)).toBe(MAX_TOKENS_PER_INPUT);
 		expect(boundQueryForEmbedding(text)).toBe(text);
 	});
-	const callers: Array<[string, string, string]> = [
+	const callers: Array<
+		[file: string, call: string, argument: string, sparseArgument?: string]
+	> = [
 		[
 			"apps/web/modules/saas/mcp/lib/gateway/platform-tools.ts",
 			"generateQueryEmbedding",
@@ -78,6 +80,7 @@ describe("query embedding bounds", () => {
 		[
 			"packages/rag/lib/unified-search/project-search.ts",
 			"generateQueryEmbedding",
+			"query",
 			"options.query",
 		],
 		[
@@ -171,7 +174,7 @@ describe("query embedding bounds", () => {
 			"questions.map((q)=>boundQueryForEmbedding(q.question))",
 		],
 	];
-	for (const [file, call, argument] of callers) {
+	for (const [file, call, argument, sparseArgument = argument] of callers) {
 		it(`bounds retrieval query in ${file}`, () => {
 			const source = readFileSync(
 				resolve(import.meta.dirname, "../../../..", file),
@@ -190,7 +193,7 @@ describe("query embedding bounds", () => {
 				source.includes("generateSparseVector(")
 			) {
 				expect(compact).toContain(
-					`generateSparseVector(boundQueryForEmbedding(${argument.replace(/\s+/g, "")}))`,
+					`generateSparseVector(boundQueryForEmbedding(${sparseArgument.replace(/\s+/g, "")}))`,
 				);
 			}
 			if (argument === "boundedQuery" && call === "value") {

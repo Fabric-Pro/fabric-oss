@@ -113,13 +113,18 @@ vi.mock("../document-folders/ConnectDocumentFolderDialog", () => ({
 
 import { ContextUploaderDialog } from "../ContextUploaderDialog";
 
-function renderDialog() {
+function renderDialog(
+	meetingActions?: React.ReactNode,
+	onConnectRepository?: () => void,
+) {
 	const queryClient = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
 	});
 	render(
 		<QueryClientProvider client={queryClient}>
 			<ContextUploaderDialog
+				meetingActions={meetingActions}
+				onConnectRepository={onConnectRepository}
 				open
 				onOpenChange={vi.fn()}
 				projectId="proj-1"
@@ -144,15 +149,25 @@ describe("ContextUploaderDialog — source tabs", () => {
 	it.each([
 		["the standard sources", false],
 		["the document-folder sources as well", true],
-	])("keeps every label on one line, with %s", (_, cloudDrive) => {
+	])("keeps every label on one line, with %s", async (_, cloudDrive) => {
 		if (cloudDrive) {
 			mocks.flags.add("CLOUD_DRIVE_FOLDERS");
 		}
 		renderDialog();
 
-		const tabs = sourceTabs();
+		expect(sourceTabs().map((tab) => tab.textContent)).toEqual([
+			"File",
+			"Link",
+			"notes",
+			"connectors",
+		]);
+		expect(screen.queryByRole("tab", { name: "Google Docs" })).toBeNull();
+		await userEvent.click(sourceTabs()[3]);
+		const tabs = within(
+			screen.getByRole("tablist", { name: "connectors" }),
+		).getAllByRole("tab");
 		expect(tabs.map((tab) => tab.textContent)).toContain("Google Docs");
-		expect(tabs).toHaveLength(cloudDrive ? 11 : 8);
+		expect(tabs).toHaveLength(cloudDrive ? 8 : 5);
 		for (const tab of tabs) {
 			expect(tab).toHaveClass("whitespace-nowrap");
 			expect(tab.querySelector("svg")).toHaveClass("shrink-0");
@@ -177,33 +192,61 @@ describe("ContextUploaderDialog — source tabs", () => {
 		expect(row).not.toHaveClass("no-scrollbar");
 	});
 
-	it("marks the selected tab on the tab itself, so the mark follows it to any row", async () => {
-		renderDialog();
-		const marked = () =>
-			sourceTabs()
-				.filter((tab) => tab.querySelector("[data-tab-indicator]"))
-				.map((tab) => tab.textContent);
-
-		expect(marked()).toEqual(["File"]);
-		await userEvent.click(screen.getByRole("tab", { name: /Google Docs/ }));
-		expect(marked()).toEqual(["Google Docs"]);
-	});
-
-	it("reaches and selects Google Docs with the keyboard", async () => {
+	it("navigates source types and enabled connectors by keyboard", async () => {
 		const user = userEvent.setup();
 		renderDialog();
-		const googleDocs = screen.getByRole("tab", { name: /Google Docs/ });
-
 		sourceTabs()[0].focus();
-		for (let i = 1; i < sourceTabs().length; i++) {
-			await user.tab();
-		}
+		await user.keyboard("{ArrowLeft}");
+		expect(sourceTabs()[3]).toHaveFocus();
+		expect(sourceTabs()[3]).toHaveAttribute("aria-selected", "true");
+		await user.tab();
+		expect(screen.getByRole("tab", { name: "Teams" })).toHaveFocus();
+		await user.keyboard("{End}");
+		const googleDocs = screen.getByRole("tab", { name: /Google Docs/ });
 		expect(googleDocs).toHaveFocus();
-		await user.keyboard("{Enter}");
-
 		expect(googleDocs).toHaveAttribute("aria-selected", "true");
 		expect(
 			screen.getByRole("button", { name: /Pick Google Docs/ }),
 		).toBeInTheDocument();
 	});
+});
+
+it("keeps meeting import available and defers provider lookups until the provider is chosen", async () => {
+	const { orpcClient } = await import("@shared/lib/orpc-client");
+	const meeting = vi.fn();
+	renderDialog(
+		<button type="button" onClick={meeting}>
+			Add meeting
+		</button>,
+	);
+	expect(orpcClient.mcp.configs.list).not.toHaveBeenCalled();
+	await userEvent.click(screen.getByRole("button", { name: "Add meeting" }));
+	expect(meeting).toHaveBeenCalledOnce();
+	await userEvent.click(screen.getByRole("tab", { name: "connectors" }));
+	expect(orpcClient.mcp.configs.list).not.toHaveBeenCalled();
+	await userEvent.click(screen.getByRole("tab", { name: "Notion" }));
+	expect(orpcClient.mcp.configs.list).toHaveBeenCalled();
+});
+
+it("shares organization lookups between the two page connectors and never sends an unscoped request", async () => {
+	const { orpcClient } = await import("@shared/lib/orpc-client");
+	const user = userEvent.setup();
+	renderDialog();
+	await user.click(sourceTabs()[3]);
+	await user.click(screen.getByRole("tab", { name: "Notion" }));
+	await user.click(screen.getByRole("tab", { name: "Confluence" }));
+	expect(orpcClient.mcp.configs.list).toHaveBeenCalledExactlyOnceWith({
+		organizationId: "org-1",
+	});
+	expect(orpcClient.projects.contexts.list).toHaveBeenCalledExactlyOnceWith({
+		organizationId: "org-1",
+		projectId: "proj-1",
+		type: "INTEGRATION",
+	});
+});
+it("offers the repository picker only with an authorized callback", async () => {
+	const connect = vi.fn();
+	renderDialog(undefined, connect);
+	await userEvent.click(screen.getByRole("button", { name: "repository" }));
+	expect(connect).toHaveBeenCalledOnce();
 });

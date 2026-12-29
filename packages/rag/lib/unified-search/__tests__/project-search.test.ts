@@ -3,10 +3,17 @@ import { projectSearch } from "../project-search";
 
 const mocks = vi.hoisted(() => ({
 	retrieveProjectContexts: vi.fn(),
+	access: vi.fn(),
 }));
 
 vi.mock("@repo/database", () => ({
 	db: {},
+	getProjectAccessContext: mocks.access,
+	filterSearchWorkspaceIds: async ({
+		workspaceIds,
+	}: {
+		workspaceIds: string[];
+	}) => ({ allowed: workspaceIds, dropped: [] }),
 	getConnectorBackedDocumentsForWorkspaces: vi.fn(),
 }));
 vi.mock("@repo/logs", () => ({
@@ -29,6 +36,7 @@ vi.mock("../../project-contexts", () => ({
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	mocks.access.mockResolvedValue({ organizationId: "example-org" });
 });
 
 describe("projectSearch project-context results", () => {
@@ -45,6 +53,7 @@ describe("projectSearch project-context results", () => {
 		]);
 
 		const res = await projectSearch({
+			organizationId: "example-org",
 			projectId: "p-1",
 			query: "KESTREL",
 			userId: "u-1",
@@ -90,6 +99,7 @@ describe("workspace and connector usage siblings", () => {
 			});
 			vi.mocked(searchMultipleWorkspaces).mockResolvedValue([]);
 			await projectSearch({
+				organizationId: "example-org",
 				projectId: "project-example",
 				userId: "user-example",
 				query: "query",
@@ -97,7 +107,7 @@ describe("workspace and connector usage siblings", () => {
 				sources: ["workspace", "connector"],
 				conversationId,
 			});
-			expect(generateEmbedding).toHaveBeenCalledTimes(2);
+			expect(generateEmbedding).toHaveBeenCalledTimes(1);
 			for (const call of vi.mocked(generateEmbedding).mock.calls) {
 				expect(call[1]?.conversationId).toBe(conversationId);
 			}
@@ -120,6 +130,7 @@ it("requests matched text and preserves passage scores through cross-source rank
 		},
 	]);
 	const res = await projectSearch({
+		organizationId: "example-org",
 		projectId: "example-project",
 		query: "match",
 		userId: "example-user",
@@ -156,6 +167,7 @@ it("carries summary identity so the formatter can reserve its reference legend",
 		},
 	]);
 	const res = await projectSearch({
+		organizationId: "example-org",
 		projectId: "example-project",
 		userId: "example-user",
 		query: "summary",
@@ -163,4 +175,75 @@ it("carries summary identity so the formatter can reserve its reference legend",
 	});
 	expect(res.results[0].metadata?.isSummary).toBe(true);
 	expect(res.results[0].content).toContain("SOURCE REFERENCES");
+});
+
+it("preserves successful live sources and reports partial coverage without disclosing provider failures", async () => {
+	mocks.retrieveProjectContexts.mockRejectedValueOnce(new Error("sensitive"));
+	const res = await projectSearch({
+		projectId: "project",
+		userId: "member",
+		organizationId: "example-org",
+		query: "launch",
+		sources: ["project-context", "connector"],
+		federatedSearchFn: async () => [
+			{
+				id: "item",
+				content: "Example",
+				source: { type: "connector", name: "Launch", badge: "Live" },
+				relevance: 0.8,
+			},
+		],
+	});
+	expect(res.sourcesSearched).toEqual(["project-context", "connector"]);
+	expect(res.sourceCounts.connector).toBe(1);
+	const { formatUnifiedResultsForPrompt } = await import("../format");
+	const prompt = formatUnifiedResultsForPrompt(res);
+	expect(prompt).toContain("Results are partial");
+	expect(prompt).toContain("Launch");
+	expect(prompt).not.toContain("sensitive");
+});
+
+it("checks project access before fan-out and after retrieval", async () => {
+	const options = {
+		projectId: "example-project",
+		query: "test",
+		userId: "example-user",
+		organizationId: "example-org",
+		sources: ["project-context" as const],
+	};
+	mocks.access.mockResolvedValueOnce({ organizationId: "another-org" });
+	await expect(projectSearch(options)).rejects.toThrow("unavailable");
+	expect(mocks.retrieveProjectContexts).not.toHaveBeenCalled();
+	mocks.access
+		.mockResolvedValueOnce({ organizationId: "example-org" })
+		.mockResolvedValueOnce(null);
+	mocks.retrieveProjectContexts.mockResolvedValueOnce([]);
+	await expect(projectSearch(options)).rejects.toThrow("unavailable");
+	expect(mocks.retrieveProjectContexts).toHaveBeenCalledOnce();
+});
+it("retains only authorized current passages and their sync information during chat", async () => {
+	const rows = [
+		{ id: "saved", type: "TEXT", score: 0.9, content: "current notes" },
+		{ id: "removed", type: "TEXT", score: 0.8, content: "withdrawn notes" },
+	];
+	mocks.retrieveProjectContexts.mockResolvedValueOnce(rows);
+	const result = await projectSearch({
+		projectId: "example-project",
+		organizationId: "example-org",
+		query: "notes",
+		userId: "example-user",
+		sources: ["project-context"],
+		checkChatSources: async (contexts) => ({
+			results: contexts.slice(0, 1),
+			notes: new Map([["saved", "Refresh overdue"]]),
+		}),
+	});
+	expect(mocks.retrieveProjectContexts).toHaveBeenCalledWith(
+		expect.objectContaining({
+			chatSources: true,
+			scopeHydratedContext: true,
+		}),
+	);
+	expect(result.results.map((r) => r.id)).toEqual(["saved"]);
+	expect(result.results[0].contentHeader).toContain("Refresh overdue");
 });

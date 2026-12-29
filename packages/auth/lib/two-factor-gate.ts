@@ -38,7 +38,7 @@
  * ## Enforcement boundaries
  *
  * (a) An endpoint handler that returns a raw `Response` short-circuits the
- *     whole after-hook pipeline (`dist/api/dispatch.mjs:239`), so this gate
+ *     whole after-hook pipeline (`dist/api/dispatch.mjs:244`), so this gate
  *     never sees it. No enabled minting endpoint does that today; re-check on
  *     every better-auth upgrade.
  * (b) `runAfterHooks` is not terminal: config `hooks.after` runs FIRST
@@ -142,7 +142,7 @@ export const TWO_FACTOR_GATE_EXEMPT_PATHS: ReadonlySet<string> = new Set([
 	// sign-in satisfies 2FA rather than being challenged by it. That holds only
 	// because user verification is enforced SERVER-SIDE, in ./passkey-policy.ts's
 	// `authentication.afterVerification`, which `@better-auth/passkey` invokes
-	// before it creates the session (dist/index.mjs:432,445) inside a
+	// before it creates the session (dist/index.mjs:570,583) inside a
 	// failure-converting try/catch — so a possession-only assertion never
 	// reaches a mint at all.
 	"/passkey/verify-authentication",

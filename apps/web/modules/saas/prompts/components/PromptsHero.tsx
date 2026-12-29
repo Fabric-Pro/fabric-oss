@@ -2,13 +2,13 @@
 
 import { PageHeader } from "@saas/shared/components/PageHeader";
 
-export function PromptsHero() {
+export function PromptsHero({ actions }: { actions?: React.ReactNode }) {
 	return (
 		<PageHeader
 			label="Prompt library"
 			title="Prompts"
 			getStartedPageId="prompts"
-			description="Reusable instructions for agents, workflows, and repeatable AI work."
+			actions={actions}
 		/>
 	);
 }

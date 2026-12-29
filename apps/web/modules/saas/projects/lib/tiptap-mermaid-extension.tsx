@@ -53,7 +53,6 @@ import {
 	TooltipContent,
 	TooltipTrigger,
 } from "@ui/components/tooltip";
-import DOMPurify from "dompurify";
 import {
 	AlertCircle,
 	Check,
@@ -81,10 +80,6 @@ import {
 	useState,
 	useSyncExternalStore,
 } from "react";
-import {
-	cleanDiagramStylesheet,
-	isInertDiagramAttribute,
-} from "./diagram-svg-url-guard";
 import { getEditorMarkdownForSave } from "./editor-markdown-save";
 import {
 	diagramEditVisualId,
@@ -104,77 +99,11 @@ import {
 	livePrintability,
 } from "./mermaid-proposal-figure";
 import { useMermaidVisualContext } from "./mermaid-visual-context";
+import { sanitizeDiagramSvg } from "./sanitize-diagram-svg";
 import { useMermaidDiagramSizing } from "./use-mermaid-diagram-sizing";
 import { useEditorEditable } from "./when-editor-editable";
 
-/**
- * Sanitize rendered diagram markup before it is injected as HTML.
- *
- * Diagram source is user-authored and rendered for every other member of the
- * project, so it is stored cross-user content. The markup reaches the DOM
- * through `dangerouslySetInnerHTML`, and until this existed nothing sanitized
- * it: the suppression comment at that call site asserted the SVG "is
- * sanitized", which was never true. Mermaid's own guard was off — see
- * `securityLevel` below — and the primary renderer is a different library
- * altogether, so a guard tied to either one would cover only half the paths.
- *
- * Applying it at the single assignment point instead covers both renderers by
- * construction: DOMPurify drops `on*` handlers, script content, and
- * `javascript:` targets, while the SVG profile keeps geometry, `<style>`, and
- * `<text>`.
- *
- * The profile deliberately does NOT admit `foreignObject`, and that is coupled
- * to `htmlLabels: false` below. `foreignObject` is the bridge from SVG back
- * into HTML, so admitting it would reopen most of what this closes — and
- * DOMPurify strips its HTML children on the way through anyway, which fails
- * silently: the diagram still draws, every node just loses its text. Neither
- * renderer needs it. The primary one emits `<text>`; the fallback is configured
- * to do the same. If a future renderer starts emitting `foreignObject`, labels
- * will disappear rather than render unsafely, and the test named for it says so.
- *
- * The profile removes what runs, not what loads, so a dedicated DOMPurify
- * instance adds two hooks (`diagram-svg-url-guard.ts`): an attribute whose
- * value loads anything (a `url()` other than a same-document `#id`) is
- * dropped, and every `<style>` loses its at-rules and loading declarations.
- * The instance is the sanitizer's own, so no other DOMPurify caller sees them.
- */
-export function sanitizeDiagramSvg(dirty: string): string {
-	return diagramPurifier().sanitize(dirty, {
-		USE_PROFILES: { svg: true, svgFilters: true },
-		// The SVG profile drops `role`, an HTML attribute; a figure template
-		// names itself an image with it, and it carries no behaviour.
-		ADD_ATTR: ["role"],
-	});
-}
-
-let purifier: typeof DOMPurify | null = null;
-
-/** The diagram sanitizer's own DOMPurify, made on first use in the browser. */
-function diagramPurifier(): typeof DOMPurify {
-	if (purifier === null) {
-		const instance = DOMPurify();
-		instance.addHook("uponSanitizeElement", (node, data) => {
-			if (data.tagName === "style") {
-				node.textContent = cleanDiagramStylesheet(
-					node.textContent ?? "",
-				);
-			}
-		});
-		instance.addHook("uponSanitizeAttribute", (node, data) => {
-			if (
-				!isInertDiagramAttribute(
-					node.nodeName,
-					data.attrName,
-					data.attrValue,
-				)
-			) {
-				data.keepAttr = false;
-			}
-		});
-		purifier = instance;
-	}
-	return purifier;
-}
+export { sanitizeDiagramSvg } from "./sanitize-diagram-svg";
 
 // Initialize mermaid as fallback only — beautiful-mermaid is the primary renderer
 mermaid.initialize({

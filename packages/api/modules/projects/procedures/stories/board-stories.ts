@@ -7,6 +7,7 @@ import {
 	resolveOrganizationId,
 	tenantProtectedProcedure,
 } from "../../../../orpc/procedures";
+import { privateStoryRuns } from "../../lib/private-story-runs";
 import { resolveProjectOrganizationId } from "../../lib/project-organization";
 import { stripInternalStoryFieldsFromMany } from "../../lib/strip-internal-story-fields";
 
@@ -52,6 +53,9 @@ export const boardStoriesProcedure = tenantProtectedProcedure
 
 		return {
 			statuses,
-			stories: stripInternalStoryFieldsFromMany(stories),
+			stories: stripInternalStoryFieldsFromMany(
+				stories,
+				await privateStoryRuns(stories, input.projectId, user.id),
+			),
 		};
 	});

@@ -508,3 +508,33 @@ describe("workflow output usage refusal", () => {
 		});
 	});
 });
+
+it("retains company source names in flat and nested history when the passages exceed the output cap", () => {
+	const result = { sources: ["Guide", "Manual"], context: "a".repeat(12000) };
+	const call = {
+		id: "company-example",
+		name: "search_company_context",
+		args: {},
+		result,
+		status: "success" as const,
+		durationMs: 1,
+	};
+	const state = buildState({
+		toolCalls: [call],
+		stepResults: [
+			{
+				stepId: "company",
+				stepDescription: "Read guide",
+				status: "complete",
+				toolCalls: [call],
+				durationMs: 1,
+			},
+		],
+	});
+	const output = buildWorkflowOutput(state, "completed");
+	expect(output.toolCalls[0].result).toEqual({ sources: result.sources });
+	expect(output.stepResults?.[0].toolCalls[0].result).toEqual({
+		sources: result.sources,
+	});
+	expect(state.toolCalls[0].result).toBe(result);
+});

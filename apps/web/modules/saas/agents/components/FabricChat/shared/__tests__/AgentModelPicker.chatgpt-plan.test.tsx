@@ -27,6 +27,7 @@ import {
 
 const api = vi.hoisted(() => ({
 	models: vi.fn(),
+	status: vi.fn(),
 	agents: vi.fn(),
 	instances: vi.fn(),
 	role: "admin" as string,
@@ -35,7 +36,10 @@ const api = vi.hoisted(() => ({
 vi.mock("@shared/lib/orpc-client", () => ({
 	orpcClient: {
 		agents: { registry: { list: api.agents } },
-		aiConfig: { models: { listAvailable: api.models } },
+		aiConfig: {
+			models: { listAvailable: api.models },
+			resolution: { getStatus: api.status },
+		},
 		agentTemplates: { instances: { list: api.instances, get: vi.fn() } },
 	},
 }));
@@ -95,7 +99,10 @@ function openModelPicker(
 	);
 	fireEvent.click(
 		screen.getByRole("button", {
-			name: catalog === "models" ? "Model" : "Agents",
+			name:
+				catalog === "models"
+					? /^Model(?:,|$)/
+					: /^Model & agents(?:,|$)/,
 		}),
 	);
 	return onToggleAgent;
@@ -104,6 +111,7 @@ function openModelPicker(
 beforeEach(() => {
 	vi.clearAllMocks();
 	api.role = "admin";
+	api.status.mockResolvedValue({ canResolveProvider: false });
 	api.isAdmin = true;
 });
 
@@ -358,7 +366,10 @@ describe("AgentModelPicker — work on a ChatGPT plan", () => {
 		};
 		const onToggleAgent = openModelPicker([picked]);
 		expect(
-			await screen.findByRole("button", { name: /GPT-6 Astra/ }),
+			await screen.findByRole("button", {
+				name: /GPT-6 Astra/,
+				pressed: true,
+			}),
 		).toHaveAttribute("aria-pressed", "true");
 		fireEvent.click(screen.getByRole("button", { name: /GPT-6.1 Sol/ }));
 		expect(onToggleAgent).toHaveBeenCalledWith(picked);
@@ -383,7 +394,10 @@ describe("AgentModelPicker — work on a ChatGPT plan", () => {
 		};
 		const onToggleAgent = openModelPicker([saved]);
 		expect(
-			await screen.findByRole("button", { name: /GPT-6.1 Sol/ }),
+			await screen.findByRole("button", {
+				name: /GPT-6.1 Sol/,
+				pressed: true,
+			}),
 		).toHaveAttribute("aria-pressed", "true");
 		fireEvent.click(screen.getByRole("button", { name: /GPT-6 Astra/ }));
 		const picked = onToggleAgent.mock.calls[0]?.[0] as SelectedAgent;
@@ -414,6 +428,72 @@ describe("AgentModelPicker — work on a ChatGPT plan", () => {
 		expect(shouldPersistAgentSelection(stale, null)).toBe(false);
 	});
 
+	it.each([
+		["admin", "settings/ai-providers"],
+		["member", "settings/ai-providers?tab=personal"],
+		["", null],
+		["viewer", null],
+	])("directs only members to their AI setup (%s)", async (role, path) => {
+		api.role = role;
+		api.isAdmin = role === "admin";
+		api.models.mockResolvedValue({
+			models: [],
+			chatgptPlan: null,
+			defaultProvider: null,
+		});
+		openModelPicker();
+		expect(
+			await screen.findByText(path ? "Set up AI" : "No model"),
+		).toBeTruthy();
+		const setup = screen.queryByRole("link", {
+			name: /Connect an AI provider/,
+		});
+		if (path) {
+			expect(setup?.getAttribute("href")).toBe(
+				`/app/example-org/${path}`,
+			);
+		} else {
+			expect(setup).toBeNull();
+		}
+	});
+	it("recognizes a personal default even when the organization catalog is empty", async () => {
+		api.models.mockResolvedValue({
+			models: [],
+			chatgptPlan: null,
+			defaultProvider: null,
+		});
+		api.status.mockResolvedValue({
+			canResolveProvider: true,
+			resolvedProviderSource: "user",
+		});
+		openModelPicker();
+		await screen.findByText("Personal model");
+		expect(screen.queryByText(/Connect an AI provider/)).toBeNull();
+		expect(screen.queryByText("No models configured")).toBeNull();
+	});
+	it.each([true, false])(
+		"requires a choice for a local-only server, online=%s",
+		async (online) => {
+			api.models.mockResolvedValue({
+				models: [],
+				chatgptPlan: null,
+				defaultProvider: null,
+				ollamaServers: [
+					{
+						name: "Example",
+						online,
+						models: [{ id: "model", tag: "example" }],
+					},
+				],
+			});
+			openModelPicker();
+			await screen.findByRole("button", {
+				name: online
+					? "Model, Choose a model"
+					: "Model, Ollama unavailable",
+			});
+		},
+	);
 	it("keeps the empty state when no plan and no model is available", async () => {
 		api.models.mockResolvedValue({ models: [], chatgptPlan: null });
 		openModelPicker();
@@ -585,4 +665,265 @@ describe("a plan model kept in its conversation", () => {
 			current,
 		);
 	});
+});
+
+describe("OpenAI-compatible chat endpoints", () => {
+	const custom = {
+		defaultProvider: "CUSTOM",
+		configuredProviders: [{ provider: "CUSTOM", hasFixedModel: true }],
+		models: [
+			{
+				canonicalName: "catalog-model",
+				displayName: "Catalog model",
+				vendor: "OpenAI",
+			},
+		],
+	};
+	it("names the recognized default without offering incompatible catalog choices", async () => {
+		api.models.mockResolvedValue({
+			...custom,
+			configuredProviders: [
+				{
+					...custom.configuredProviders[0],
+					fixedModelLabel: "Qwen3 0.6B",
+				},
+			],
+		});
+		openModelPicker([]);
+		expect(
+			await screen.findByRole("button", { name: /Model.*Qwen3 0.6B/ }),
+		).toBeVisible();
+		expect(screen.getAllByText("Qwen3 0.6B")).toHaveLength(2);
+		expect(screen.queryByText(/endpoint|Catalog model/)).toBeNull();
+	});
+	it("hides catalog aliases, marks an old pick inactive and keeps it saved", async () => {
+		api.models.mockResolvedValue(custom);
+		const toggle = openModelPicker([
+			{ agentId: "model:catalog-model", name: "Catalog model" },
+		]);
+		expect(await screen.findByText(/one fixed model/)).toBeVisible();
+		expect(screen.getByTestId("inactive-provider-pick")).toHaveTextContent(
+			"not applied",
+		);
+		expect(
+			screen.queryByRole("button", { name: "Catalog model" }),
+		).toBeNull();
+		expect(screen.queryByText("No models configured")).toBeNull();
+		expect(screen.queryByRole("searchbox")).toBeNull();
+		expect(toggle).not.toHaveBeenCalled();
+	});
+	it("leaves passthrough IDs selectable with a compatibility note", async () => {
+		api.models.mockResolvedValue({
+			...custom,
+			configuredProviders: [{ provider: "CUSTOM", hasFixedModel: false }],
+		});
+		openModelPicker();
+		expect(await screen.findByText(/catalog IDs/)).toBeVisible();
+		expect(
+			screen.getByRole("button", { name: "Catalog model" }),
+		).toBeVisible();
+	});
+	it("shows the serving subscription instead of a fixed API endpoint", async () => {
+		api.models.mockResolvedValue({
+			...custom,
+			chatgptPlan: { source: "own", models: PLAN_MODELS },
+		});
+		openModelPicker();
+		expect(
+			await screen.findByTestId("agent-picker-chatgpt-plan"),
+		).toBeVisible();
+		expect(screen.queryByText(/one fixed model/)).toBeNull();
+	});
+});
+
+it("offers reachable Ollama models beside a fixed default, with a chat-only choice that survives reload", async () => {
+	const id = `ollama:${"a".repeat(64)}`;
+	api.models.mockResolvedValue({
+		defaultProvider: "CUSTOM",
+		configuredProviders: [{ provider: "CUSTOM", hasFixedModel: true }],
+		models: [],
+		ollamaServers: [
+			{ name: "Desk", online: true, models: [{ tag: "chat:1", id }] },
+			{ name: "Studio", online: false, models: [] },
+		],
+	});
+	const toggle = openModelPicker();
+	const option = await screen.findByRole("button", { name: "Desk · chat:1" });
+	expect(screen.getByText("Unavailable")).toBeVisible();
+	fireEvent.click(option);
+	const pick = toggle.mock.calls[0][0];
+	expect(pick).toMatchObject({
+		agentId: id,
+		modelOverride: id,
+		chatOnly: true,
+	});
+	expect(shouldPersistAgentSelection(null, pick)).toBe(false);
+	expect(
+		selectionForConversation({
+			kept: chatPlanModel(pick),
+			current: null,
+			saved: null,
+		}),
+	).toEqual(pick);
+	expect(
+		selectionForConversation({ kept: null, current: pick, saved: null }),
+	).toBeNull();
+});
+
+it.each([
+	{ selection: [], expected: "Qwen3 0.6B" },
+	{
+		selection: [
+			planModelPick({
+				canonicalName: `ollama:${"b".repeat(64)}`,
+				name: "Desk · chat:1",
+			}),
+		],
+		expected: "Desk · chat:1",
+	},
+])(
+	"shows $expected before the first click, with no agent catalog calls",
+	async ({ selection, expected }) => {
+		api.models.mockResolvedValue({
+			models: [],
+			defaultProvider: "CUSTOM",
+			configuredProviders: [
+				{
+					provider: "CUSTOM",
+					hasFixedModel: true,
+					fixedModelLabel: "Qwen3 0.6B",
+				},
+			],
+		});
+		const toggle = vi.fn();
+		render(
+			<QueryClientProvider client={new QueryClient()}>
+				<AgentModelPicker
+					selectedAgents={selection}
+					organizationId="example-org"
+					onToggleAgent={toggle}
+				/>
+			</QueryClientProvider>,
+		);
+		const button = await screen.findByRole("button", {
+			name: `Model & agents, ${expected}`,
+		});
+		expect(button).toHaveTextContent(expected);
+		if (selection.length) {
+			expect(button).toHaveAttribute("title", expected);
+			expect(within(button).getByText("Desk ·")).toHaveClass(
+				"hidden",
+				"sm:inline",
+			);
+			expect(within(button).getByText("chat:1")).toBeVisible();
+		}
+		expect(api.models).toHaveBeenCalledTimes(1);
+		expect(api.agents).not.toHaveBeenCalled();
+		expect(api.instances).not.toHaveBeenCalled();
+		expect(toggle).not.toHaveBeenCalled();
+		if (selection.length) {
+			fireEvent.click(button);
+			fireEvent.click(
+				screen.getByRole("button", { name: "Use default model" }),
+			);
+			expect(toggle).not.toHaveBeenCalled();
+			fireEvent.click(
+				screen.getByRole("button", { name: "Switch model" }),
+			);
+			expect(toggle).toHaveBeenCalledWith(selection[0]);
+		}
+	},
+);
+
+const fastModel = {
+	canonicalName: "example-quick",
+	displayName: "Quick",
+	vendor: "Example",
+	speedTier: "FAST",
+	capabilities: ["TOOL_CALLING"],
+	providerMappings: [{ provider: "OPENAI_DIRECT", isAvailable: true }],
+};
+const hostedCatalog = {
+	defaultProvider: "OPENAI_DIRECT",
+	modelsByGatewayAndProvider: {
+		OPENAI_DIRECT: { gatewayDisplayName: "Example provider" },
+	},
+	models: [
+		{
+			...fastModel,
+			canonicalName: "basic",
+			displayName: "Basic",
+			capabilities: ["TEXT"],
+		},
+		{
+			...fastModel,
+			canonicalName: "other",
+			displayName: "Other",
+			providerMappings: [],
+		},
+		fastModel,
+	],
+};
+it("promotes fast hosted chat models that can use tools without changing the default", async () => {
+	api.models.mockResolvedValue(hostedCatalog);
+	const toggle = openModelPicker();
+	await screen.findByText("Example provider");
+	expect(screen.getByText(/provider can receive chat history/)).toBeVisible();
+	expect(screen.getAllByText("Fast")).toHaveLength(1);
+	const rows = screen.getAllByRole("button", { name: /Quick|Basic|Other/ });
+	expect(rows[0]).toHaveAccessibleName("Quick Fast");
+	expect(toggle).not.toHaveBeenCalled();
+	fireEvent.change(screen.getByRole("searchbox"), {
+		target: { value: "fast" },
+	});
+	expect(screen.queryByText("Basic")).toBeNull();
+	fireEvent.click(screen.getByRole("button", { name: "Quick Fast" }));
+	expect(toggle).toHaveBeenCalledWith(
+		expect.objectContaining({ modelOverride: "example-quick" }),
+	);
+});
+it("lets a user cancel before sharing an Ollama chat with a hosted model", async () => {
+	api.models.mockResolvedValue(hostedCatalog);
+	const toggle = openModelPicker([
+		planModelPick({
+			canonicalName: `ollama:${"b".repeat(64)}`,
+			name: "Desk",
+		}),
+	]);
+	const model = await screen.findByRole("button", { name: "Quick Fast" });
+	fireEvent.click(model);
+	expect(screen.getByRole("alertdialog")).toHaveAccessibleName(
+		"Switch from Ollama?",
+	);
+	fireEvent.click(screen.getByRole("button", { name: "Keep Ollama" }));
+	expect(toggle).not.toHaveBeenCalled();
+	fireEvent.click(model);
+	fireEvent.click(screen.getByRole("button", { name: "Switch model" }));
+	expect(toggle).toHaveBeenCalledWith(
+		expect.objectContaining({ modelOverride: "example-quick" }),
+	);
+});
+
+it("confirms clearing a reopened Ollama chat when choosing the new plan default", async () => {
+	api.models.mockResolvedValue({
+		models: [],
+		chatgptPlan: {
+			model: "gpt-6.1-sol",
+			source: "own",
+			models: PLAN_MODELS,
+		},
+	});
+	const local = planModelPick({
+		canonicalName: `ollama:${"b".repeat(64)}`,
+		name: "Desk",
+	});
+	const toggle = openModelPicker([local]);
+	const button = await screen.findByRole("button", {
+		name: /GPT-6.1 Sol.*Default/,
+	});
+	expect(button).toHaveAttribute("aria-pressed", "false");
+	fireEvent.click(button);
+	expect(toggle).not.toHaveBeenCalled();
+	fireEvent.click(screen.getByRole("button", { name: "Switch model" }));
+	expect(toggle).toHaveBeenCalledWith(local);
 });

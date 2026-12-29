@@ -6,33 +6,26 @@ import {
 	getReturnToFromUrl,
 } from "@saas/settings/lib/settings-return-url";
 import { Button } from "@ui/components/button";
-import { ArrowLeftIcon, CheckCircle2Icon } from "lucide-react";
+import {
+	Dialog,
+	DialogContent,
+	DialogDescription,
+	DialogFooter,
+	DialogHeader,
+	DialogTitle,
+} from "@ui/components/dialog";
+import { ArrowLeftIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
-/**
- * Banner + overlay shown on Settings pages when the user arrived
- * via a `?returnTo=<path>` link from the project setup flow.
- *
- * Without `returnTo` in the URL, nothing is rendered at all,
- * so direct visits to settings are completely unaffected.
- *
- * Two UI elements:
- * 1. **Idle banner** -- always visible when returnTo is present.
- *    Shows a manual "Return to project" link as a backup.
- * 2. **Center overlay** -- appears after a setting is saved.
- *    Shows a success message with a countdown progress bar
- *    and a "Stay here" cancel option. Can be dismissed by clicking
- *    the backdrop, pressing Escape, or clicking "Stay here".
- */
+/** Keep a draft accessible while connecting services, including OAuth returns. */
 export function SettingsReturnBanner() {
 	const router = useRouter();
 	const [returnTo, setReturnTo] = useState<string | null>(null);
 	const [redirecting, setRedirecting] = useState(false);
 	const [cancelled, setCancelled] = useState(false);
-	const dialogRef = useRef<HTMLDivElement>(null);
 	const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
 	useEffect(() => {
@@ -46,11 +39,7 @@ export function SettingsReturnBanner() {
 		// no window.opener (i.e. not a popup).
 		if (params.get("oauth") === "error") {
 			const message = params.get("message");
-			toast.error(
-				message
-					? decodeURIComponent(message)
-					: "OAuth connection failed",
-			);
+			toast.error(message || "OAuth connection failed");
 		}
 
 		// Auto-trigger redirect if returning from a successful OAuth flow
@@ -67,13 +56,18 @@ export function SettingsReturnBanner() {
 
 	// Listen for redirect trigger from useReturnToRedirect hook
 	useEffect(() => {
-		const handler = () => {
+		const handler = (event: Event) => {
+			if (!returnTo) {
+				return;
+			}
+			// Only one component should schedule the navigation.
+			event.preventDefault();
 			setRedirecting(true);
 			setCancelled(false);
 		};
 		window.addEventListener(RETURN_REDIRECT_EVENT, handler);
 		return () => window.removeEventListener(RETURN_REDIRECT_EVENT, handler);
-	}, []);
+	}, [returnTo]);
 
 	// Listen for OAuth popup postMessage (covers all popup OAuth flows).
 	// Mounted unconditionally so failures surface even when the user
@@ -113,7 +107,7 @@ export function SettingsReturnBanner() {
 		return () => window.removeEventListener("message", handler);
 	}, [returnTo]);
 
-	// Auto-navigate after 3s countdown (matches progress bar animation)
+	// Auto-navigate after 3s countdown
 	useEffect(() => {
 		if (!redirecting || cancelled || !returnTo) {
 			return;
@@ -143,117 +137,44 @@ export function SettingsReturnBanner() {
 		window.dispatchEvent(new CustomEvent("settings:return-cancel"));
 	};
 
-	// Close overlay on Escape key + focus trap
-	useEffect(() => {
-		if (!redirecting || cancelled) {
-			return;
-		}
-
-		const handler = (e: KeyboardEvent) => {
-			if (e.key === "Escape") {
-				handleStay();
-			}
-		};
-		window.addEventListener("keydown", handler);
-
-		// Move focus into the dialog when it opens
-		dialogRef.current?.focus();
-
-		return () => window.removeEventListener("keydown", handler);
-	}, [redirecting, cancelled]); // eslint-disable-line react-hooks/exhaustive-deps
-
-	// Only render for the project-setup wizard — new AND edit both live at
-	// `/projects/new` (edit is `/projects/new?projectId=…`). Scoping to
-	// `/projects/new` (not the broader `/projects/`) keeps the banner OUT of
-	// the in-project "Add Context" chip flow, whose returnTo is the project
-	// detail page `/projects/{id}` — there the "continue project setup" copy
-	// would be wrong. (Requirement: switch-back applies to the wizard only.)
-	if (!returnTo || !returnTo.includes("/projects/new")) {
+	if (!returnTo || !returnTo.split("?")[0].endsWith("/projects/new")) {
 		return null;
 	}
-
-	const showOverlay = redirecting && !cancelled;
-
 	return (
 		<>
-			{/* Idle banner — manual "Return to project" backup */}
-			<div className="mb-4 flex items-center justify-between rounded-lg border border-primary/20 bg-primary/5 px-4 py-3">
+			<div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-4 py-3">
 				<p className="text-sm text-muted-foreground">
-					Complete your configuration, then return to continue project
-					setup.
+					Finish connecting, then return to project setup.
 				</p>
 				<Button variant="outline" size="sm" asChild>
-					<Link href={returnTo}>
-						<ArrowLeftIcon className="mr-2 h-4 w-4" />
+					<Link href={returnTo} onClick={clearReturnTo}>
+						<ArrowLeftIcon className="size-4" aria-hidden />
 						Return to project
 					</Link>
 				</Button>
 			</div>
-
-			{/* Center overlay — appears after save with countdown */}
-			{showOverlay && (
-				<div
-					className="fixed inset-0 z-50 flex items-center justify-center bg-black/30"
-					onClick={handleStay}
-					onKeyDown={(e) => {
-						if (e.key === "Escape") {
-							handleStay();
-						}
-					}}
-					role="presentation"
-				>
-					<div
-						ref={dialogRef}
-						className="w-[420px] overflow-hidden rounded-lg bg-background shadow-2xl"
-						onClick={(e) => e.stopPropagation()}
-						onKeyDown={(e) => e.stopPropagation()}
-						role="dialog"
-						aria-modal="true"
-						aria-labelledby="settings-return-dialog-title"
-						tabIndex={-1}
-					>
-						<div className="px-8 pb-6 pt-8 text-center">
-							<div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-success/10">
-								<CheckCircle2Icon className="h-7 w-7 text-success" />
-							</div>
-							<h3
-								id="settings-return-dialog-title"
-								className="mb-2 text-lg font-semibold text-foreground"
-							>
-								Configuration saved!
-							</h3>
-							<p className="mb-6 text-sm text-muted-foreground">
-								Returning to project setup in 3 seconds...
-							</p>
-							<Button
-								variant="outline"
-								size="sm"
-								onClick={handleStay}
-								className="rounded-lg px-6"
-							>
-								Stay here
-							</Button>
-						</div>
-						{/* Animated progress bar */}
-						<div className="h-1 w-full bg-success/10">
-							<div
-								className="h-full bg-success"
-								style={{
-									animation:
-										"settings-return-shrink 3s linear forwards",
-								}}
-							/>
-						</div>
-						{/* Global keyframes — plain <style> tag avoids styled-jsx dependency */}
-						{/* biome-ignore lint/security/noDangerouslySetInnerHtml: keyframe injection for progress animation */}
-						<style
-							dangerouslySetInnerHTML={{
-								__html: "@keyframes settings-return-shrink{from{width:100%}to{width:0%}}",
-							}}
-						/>
-					</div>
-				</div>
-			)}
+			<Dialog
+				open={redirecting && !cancelled}
+				onOpenChange={(open) => {
+					if (!open) {
+						handleStay();
+					}
+				}}
+			>
+				<DialogContent className="max-w-sm">
+					<DialogHeader>
+						<DialogTitle>Settings saved</DialogTitle>
+						<DialogDescription>
+							Returning to project setup in 3 seconds.
+						</DialogDescription>
+					</DialogHeader>
+					<DialogFooter>
+						<Button variant="outline" onClick={handleStay}>
+							Stay here
+						</Button>
+					</DialogFooter>
+				</DialogContent>
+			</Dialog>
 		</>
 	);
 }

@@ -13,16 +13,26 @@
  * `ChatInput` renders it through `headerSlot`, which takes arbitrary content, so
  * no change to that component's API is required.
  *
- * Catalogs load when opened; a saved provider pick also checks plan availability
- * while closed so the chat can show whether that pick applies.
+ * The closed picker resolves the serving model. Only opening it loads agents.
  */
 
+import { FABRIC_AGENT_ID } from "@repo/utils/page-limits";
 import { useActiveOrganization } from "@saas/organizations/hooks/use-active-organization";
 import { PERSONAL_AI_PROVIDERS_PATH } from "@saas/settings/lib/personal-ai-providers-path";
 import { RobotIcon } from "@saas/shared/components/icons/RobotIcon";
 import { formatPlanResetTime } from "@saas/shared/lib/ai-error-message";
 import { orpcClient } from "@shared/lib/orpc-client";
 import { useQuery } from "@tanstack/react-query";
+import {
+	AlertDialog,
+	AlertDialogAction,
+	AlertDialogCancel,
+	AlertDialogContent,
+	AlertDialogDescription,
+	AlertDialogFooter,
+	AlertDialogHeader,
+	AlertDialogTitle,
+} from "@ui/components/alert-dialog";
 import {
 	Popover,
 	PopoverContent,
@@ -105,6 +115,10 @@ export function AgentModelPicker({
 	const modelsOnly = catalog === "models";
 	const [agentPickerOpen, setAgentPickerOpen] = useState(false);
 	const [agentSearch, setAgentSearch] = useState("");
+	const [pending, setPending] = useState<SelectedAgent | null>(null);
+	const localPick = selectedAgents.find((agent) =>
+		agent.agentId.startsWith("ollama:"),
+	);
 
 	// Fetch agents and models for the inline popover
 	const { data: agentsData } = useQuery({
@@ -136,13 +150,30 @@ export function AgentModelPicker({
 		refetchOnWindowFocus: false,
 	});
 
-	const { data: modelsData } = useQuery({
+	const {
+		data: modelsData,
+		isLoading: loadingModels,
+		isError: modelsFailed,
+	} = useQuery({
 		...chatModelQueryOptions(organizationId),
-		enabled: agentPickerOpen,
+		// Resolve the label as soon as the composer mounts. Agent and template
+		// queries still wait for the menu. Reuse this catalog on the first send.
+		enabled: Boolean(organizationId) || agentPickerOpen,
+		refetchOnWindowFocus: (query) =>
+			query.state.data &&
+			!query.state.data.defaultProvider &&
+			!query.state.data.chatgptPlan &&
+			!query.state.data.models.length
+				? "always"
+				: false,
 	});
 	const { inactiveProviderPicks, source, getInactiveNote, canManagePlan } =
 		useProviderPickStatus(organizationId, selectedAgents);
-	const { activeOrganization } = useActiveOrganization();
+	const {
+		activeOrganization,
+		activeOrganizationUserRole,
+		isOrganizationAdmin,
+	} = useActiveOrganization();
 	const planSettingsHref =
 		canManagePlan &&
 		activeOrganization?.slug &&
@@ -154,14 +185,23 @@ export function AgentModelPicker({
 	// query key shared with every other picker instance, so a catalog="all"
 	// picker elsewhere on the page populates that cache and React Query hands
 	// the cached value to a disabled observer too.
+	// The legacy slug still exists for older clients. Keep any saved pick removable.
+	const registered = agentsData?.agents ?? [];
+	const hideAlias =
+		registered.some((agent) => agent.agentId === FABRIC_AGENT_ID) &&
+		!selectedAgents.some((agent) => agent.agentId === "fabric-ai");
 	const availableAgents: AvailableAgent[] = modelsOnly
 		? []
 		: [
-				...(agentsData?.agents ?? []).map((agent) => ({
-					agentId: agent.agentId,
-					displayName: agent.displayName,
-					description: agent.description,
-				})),
+				...registered
+					.filter(
+						(agent) => !hideAlias || agent.agentId !== "fabric-ai",
+					)
+					.map((agent) => ({
+						agentId: agent.agentId,
+						displayName: agent.displayName,
+						description: agent.description,
+					})),
 				...(instanceAgentsData?.instances ?? []).map(
 					(instance: any) => {
 						const config = buildInstanceAgentConfig(instance);
@@ -182,7 +222,30 @@ export function AgentModelPicker({
 					},
 				),
 			];
-	const availableModels = modelsData?.models ?? [];
+	const endpoint =
+		modelsData?.defaultProvider === "CUSTOM" && !modelsData.chatgptPlan
+			? modelsData.configuredProviders?.find(
+					(p) => p.provider === "CUSTOM",
+				)
+			: undefined;
+	const fixedEndpoint = endpoint?.hasFixedModel;
+	const localServers = (modelsData?.ollamaServers ?? [])
+		.map((server) => ({
+			...server,
+			models: server.models.filter((model) =>
+				`${server.name} ${model.tag}`
+					.toLowerCase()
+					.includes(agentSearch.trim().toLowerCase()),
+			),
+		}))
+		.filter((server) => server.models.length || !agentSearch);
+	const hasLocal = Boolean(modelsData?.ollamaServers?.length);
+	const searchLabel = modelsOnly
+		? "Search models"
+		: fixedEndpoint && !hasLocal
+			? "Search agents"
+			: "Search agents and models";
+	const availableModels = fixedEndpoint ? [] : (modelsData?.models ?? []);
 	// The ChatGPT plan that runs the member's own work here instead of any
 	// provider model (Fizzy #2770). Its models replace the provider list: a
 	// provider model never runs while a plan serves the chat (F13).
@@ -224,7 +287,7 @@ export function AgentModelPicker({
 	const handleTogglePlanModel = (
 		model: NonNullable<typeof chatgptPlan>["models"][number],
 	) => {
-		onToggleAgent?.(
+		choose(
 			planModelPick({
 				canonicalName: model.canonicalName,
 				name: model.displayName,
@@ -232,19 +295,48 @@ export function AgentModelPicker({
 		);
 	};
 
-	const filteredModels = availableModels.filter((m) => {
-		if (chatgptPlan) {
-			return false;
-		}
-		if (!agentSearch) {
-			return true;
-		}
-		const q = agentSearch.toLowerCase();
-		return (
-			m.displayName.toLowerCase().includes(q) ||
-			m.vendor.toLowerCase().includes(q)
+	// Recommend only chat models with a live catalog mapping on the effective
+	// provider. The speed tier is a catalog hint, never a measured latency.
+	const provider = modelsData?.defaultProvider;
+	const hosted =
+		provider && provider !== "CUSTOM" && !chatgptPlan ? provider : null;
+	const providerLabel =
+		hosted &&
+		modelsData?.modelsByGatewayAndProvider?.[hosted]?.gatewayDisplayName;
+	const fast = new Set(
+		availableModels
+			.filter(
+				(model) =>
+					hosted &&
+					model.speedTier === "FAST" &&
+					model.capabilities?.includes("TOOL_CALLING") &&
+					model.providerMappings.some(
+						(mapping) =>
+							mapping.provider === hosted && mapping.isAvailable,
+					),
+			)
+			.map((model) => model.canonicalName),
+	);
+	const filteredModels = availableModels
+		.filter((m) => {
+			if (chatgptPlan) {
+				return false;
+			}
+			if (!agentSearch) {
+				return true;
+			}
+			const q = agentSearch.toLowerCase();
+			return (
+				m.displayName.toLowerCase().includes(q) ||
+				m.vendor.toLowerCase().includes(q) ||
+				(q.trim() === "fast" && fast.has(m.canonicalName))
+			);
+		})
+		.sort(
+			(a, b) =>
+				Number(fast.has(b.canonicalName)) -
+				Number(fast.has(a.canonicalName)),
 		);
-	});
 
 	const filteredAgents = availableAgents.filter((a) => {
 		if (!agentSearch) {
@@ -259,11 +351,37 @@ export function AgentModelPicker({
 
 	const selectedAgentIds = selectedAgents.map((a) => a.agentId);
 
+	// Leaving an explicit Ollama selection can send the existing conversation
+	// to a different provider on the next turn. A model click alone shouldn't
+	// do that, even if it just deselects the current server.
+	function choose(agent: SelectedAgent) {
+		if (!onToggleAgent) {
+			return;
+		}
+		if (
+			localPick &&
+			(agent.agentId === localPick.agentId ||
+				!agent.agentId.startsWith("ollama:"))
+		) {
+			setPending(agent);
+			return;
+		}
+		onToggleAgent(agent);
+		if (agent.agentId.startsWith("ollama:")) {
+			closePicker();
+		}
+	}
+	function closePicker() {
+		setAgentPickerOpen(false);
+		setAgentSearch("");
+		setPending(null);
+	}
+
 	const handleToggleModelAgent = (model: (typeof availableModels)[0]) => {
 		if (!onToggleAgent) {
 			return;
 		}
-		onToggleAgent({
+		choose({
 			agentId: `model:${model.canonicalName}`,
 			name: model.displayName,
 			description: model.description ?? undefined,
@@ -280,7 +398,7 @@ export function AgentModelPicker({
 		if (!onToggleAgent) {
 			return;
 		}
-		onToggleAgent({
+		choose({
 			agentId: agent.agentId,
 			name: agent.displayName,
 			description: agent.description ?? undefined,
@@ -294,45 +412,210 @@ export function AgentModelPicker({
 		});
 	};
 
+	// Never infer the default from the first catalog result. Routing can
+	// depend on the task, provider policy and available subscription.
+	const primary = selectedAgents[0];
+	const choice =
+		primary?.modelOverride && !inactiveProviderPicks.includes(primary)
+			? primary
+			: undefined;
+	const emptyCatalog =
+		modelsData &&
+		!modelsFailed &&
+		!chatgptPlan &&
+		!provider &&
+		!modelsData.usingPersonalFallback &&
+		!availableModels.length;
+	const memberHere = Boolean(
+		activeOrganizationUserRole &&
+			activeOrganizationUserRole !== "viewer" &&
+			activeOrganization?.slug &&
+			activeOrganization.id === organizationId,
+	);
+	// An empty organization catalog can still be served by the member's
+	// own key. Use the same resolution as onboarding before offering setup.
+	const resolution = useQuery({
+		queryKey: ["aiConfigStatus", organizationId],
+		queryFn: () =>
+			orpcClient.aiConfig.resolution.getStatus({
+				organizationId: organizationId ?? null,
+			}),
+		enabled: Boolean(emptyCatalog && memberHere),
+		refetchOnWindowFocus: "always",
+		retry: false,
+	});
+	const hasResolvedDefault =
+		emptyCatalog &&
+		memberHere &&
+		resolution.isSuccess &&
+		resolution.data.canResolveProvider;
+	const missingModel =
+		emptyCatalog &&
+		(!memberHere || (resolution.isSuccess && !hasResolvedDefault));
+	const localAvailable = modelsData?.ollamaServers?.some(
+		(s) => s.online && s.models.length,
+	);
+	const setupHref =
+		missingModel &&
+		memberHere &&
+		activeOrganization?.slug &&
+		activeOrganization.id === organizationId
+			? `/app/${activeOrganization.slug}/${isOrganizationAdmin ? "settings/ai-providers" : PERSONAL_AI_PROVIDERS_PATH}`
+			: undefined;
+	const emptyLabel = hasResolvedDefault
+		? resolution.data.resolvedProviderSource === "user"
+			? "Personal model"
+			: "Workspace model"
+		: missingModel
+			? localAvailable
+				? "Choose a model"
+				: hasLocal
+					? "Ollama unavailable"
+					: setupHref
+						? "Set up AI"
+						: "No model"
+			: resolution.isError
+				? "Check model"
+				: "Checking model…";
+	const label =
+		chatgptPlan && localPick
+			? "Ollama unavailable"
+			: chatgptPlan
+				? chatgptPlan.spent
+					? "Plan limit reached"
+					: (servedPick?.name ??
+						chatgptPlan.models.find((model) => model.isDefault)
+							?.displayName ??
+						"ChatGPT plan")
+				: modelsData && pickedPlanModel
+					? "Plan unavailable"
+					: (choice?.name ??
+						endpoint?.fixedModelLabel ??
+						(modelsData
+							? fixedEndpoint
+								? "Workspace model"
+								: emptyCatalog
+									? emptyLabel
+									: "Automatic"
+							: undefined));
+	// On narrow screens prioritize the tag over a long server name.
+	const separator =
+		!chatgptPlan && choice?.agentId.startsWith("ollama:") && label
+			? label.lastIndexOf(" · ")
+			: -1;
+	const pickerName = modelsOnly ? "Model" : "Model & agents";
 	return (
-		<Popover open={agentPickerOpen} onOpenChange={setAgentPickerOpen}>
+		<Popover
+			open={agentPickerOpen}
+			onOpenChange={(open) =>
+				open ? setAgentPickerOpen(true) : closePicker()
+			}
+		>
 			<PopoverTrigger asChild>
 				<button
 					type="button"
-					className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors"
+					aria-label={label ? `${pickerName}, ${label}` : pickerName}
+					title={label}
+					className="inline-flex min-w-0 max-w-36 items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground sm:max-w-64"
 				>
-					<RobotIcon className="size-3.5" />
-					<span>{modelsOnly ? "Model" : "Agents"}</span>
-					<ChevronDownIcon className="size-3 opacity-60" />
+					<RobotIcon
+						aria-hidden
+						className="hidden size-3.5 shrink-0 sm:block"
+					/>
+					<span
+						className={cn("truncate", label && "text-foreground")}
+					>
+						{label && separator >= 0 ? (
+							<>
+								<span className="hidden sm:inline">
+									{label.slice(0, separator + 3)}
+								</span>
+								{label.slice(separator + 3)}
+							</>
+						) : (
+							(label ?? "Model")
+						)}
+					</span>
+					<ChevronDownIcon
+						aria-hidden
+						className="size-3 shrink-0 opacity-60"
+					/>
 				</button>
 			</PopoverTrigger>
 			<PopoverContent align="start" sideOffset={8} className="w-72 p-0">
-				{/* Search */}
-				<div className="p-2 border-b border-border/60">
-					<div className="relative">
-						<SearchIcon className="absolute left-2.5 top-1/2 -translate-y-1/2 size-3 text-muted-foreground/50 pointer-events-none" />
-						<input
-							type="search"
-							autoComplete="off"
-							aria-label={
-								modelsOnly
-									? "Search models"
-									: "Search agents and models"
-							}
-							placeholder={
-								modelsOnly
-									? "Search models..."
-									: "Search agents and models..."
-							}
-							value={agentSearch}
-							onChange={(e) => setAgentSearch(e.target.value)}
-							className="w-full pl-7 pr-3 py-1.5 text-xs bg-card rounded-sm border border-input outline-hidden focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring text-foreground placeholder:text-muted-foreground transition-colors"
-						/>
+				{!(modelsOnly && fixedEndpoint && !hasLocal) && (
+					<div className="p-2 border-b border-border/60">
+						<div className="relative">
+							<SearchIcon className="absolute left-2.5 top-1/2 -translate-y-1/2 size-3 text-muted-foreground/50 pointer-events-none" />
+							<input
+								type="search"
+								autoComplete="off"
+								aria-label={searchLabel}
+								placeholder={searchLabel}
+								value={agentSearch}
+								onChange={(e) => setAgentSearch(e.target.value)}
+								className="w-full pl-7 pr-3 py-1.5 text-xs bg-card rounded-sm border border-input outline-hidden focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring text-foreground placeholder:text-muted-foreground transition-colors"
+							/>
+						</div>
 					</div>
-				</div>
-
+				)}
+				{pending && localPick && (
+					<AlertDialog
+						open
+						onOpenChange={(open) => {
+							if (!open) {
+								setPending(null);
+							}
+						}}
+					>
+						<AlertDialogContent>
+							<AlertDialogHeader>
+								<AlertDialogTitle>
+									Switch from Ollama?
+								</AlertDialogTitle>
+								<AlertDialogDescription>
+									{pending.agentId === localPick.agentId
+										? "The default model"
+										: pending.name}{" "}
+									may use a hosted provider. Your next message
+									can send chat history, attached content and
+									search results to that provider.
+									{!pending.chatOnly &&
+										" This choice also applies to new chats."}
+								</AlertDialogDescription>
+							</AlertDialogHeader>
+							<AlertDialogFooter>
+								<AlertDialogCancel>
+									Keep Ollama
+								</AlertDialogCancel>
+								<AlertDialogAction
+									onClick={() => {
+										onToggleAgent?.(pending);
+										closePicker();
+									}}
+								>
+									Switch model
+								</AlertDialogAction>
+							</AlertDialogFooter>
+						</AlertDialogContent>
+					</AlertDialog>
+				)}
 				{/* Scrollable list */}
 				<div className="max-h-72 overflow-y-auto py-1">
+					{choice && selectedAgents.length === 1 && onToggleAgent && (
+						<button
+							type="button"
+							className="flex w-full items-center px-3 py-2 text-left text-xs hover:bg-portal-hover"
+							onClick={() => {
+								choose(choice);
+								if (!localPick) {
+									closePicker();
+								}
+							}}
+						>
+							Use default model
+						</button>
+					)}
 					{inactiveProviderPicks.map((agent) => (
 						<div
 							key={agent.agentId}
@@ -381,7 +664,7 @@ export function AgentModelPicker({
 								const isSelected = servedPick
 									? servedPick.agentId ===
 										`${PLAN_MODEL_AGENT_PREFIX}${model.canonicalName}`
-									: model.isDefault;
+									: !localPick && model.isDefault;
 								return (
 									<button
 										aria-pressed={isSelected}
@@ -394,8 +677,10 @@ export function AgentModelPicker({
 											// The default needs no override: picking it
 											// clears this chat's choice.
 											if (model.isDefault) {
-												if (servedPick) {
-													onToggleAgent?.(servedPick);
+												const override =
+													localPick ?? servedPick;
+												if (override) {
+													choose(override);
 												}
 												return;
 											}
@@ -425,14 +710,105 @@ export function AgentModelPicker({
 							})}
 						</div>
 					)}
+					{localServers.map((server) => (
+						<section
+							key={server.name}
+							aria-label={server.name}
+							className="py-1"
+						>
+							<div className="flex items-center justify-between gap-2 px-3 py-1 text-xs text-muted-foreground">
+								<span className="truncate font-medium">
+									{server.name}
+								</span>
+								<span className="shrink-0">
+									{!server.online
+										? "Unavailable"
+										: server.models.length
+											? "Ollama · This chat"
+											: "No chat models"}
+								</span>
+							</div>
+							{server.models.map((model) => {
+								const selected = selectedAgentIds.includes(
+									model.id,
+								);
+								return (
+									<button
+										key={model.id}
+										type="button"
+										aria-label={`${server.name} · ${model.tag}`}
+										aria-pressed={selected}
+										className="flex min-h-8 w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-xs hover:bg-portal-hover aria-pressed:bg-muted"
+										onClick={() => {
+											choose(
+												planModelPick({
+													canonicalName: model.id,
+													name: `${server.name} · ${model.tag}`,
+												}),
+											);
+										}}
+									>
+										<span className="break-all">
+											{model.tag}
+										</span>
+										{selected && (
+											<CheckCircle2Icon
+												aria-hidden
+												className="size-3.5 shrink-0"
+											/>
+										)}
+									</button>
+								);
+							})}
+						</section>
+					))}
+					{endpoint &&
+						(!fixedEndpoint || !agentSearch || modelsOnly) && (
+							<div className="px-3 py-2 text-xs">
+								<p className="font-medium">
+									{endpoint.fixedModelLabel ||
+										endpoint.displayName ||
+										"OpenAI-compatible endpoint"}
+								</p>
+								<p className="mt-1 leading-relaxed text-muted-foreground">
+									{endpoint.fixedModelLabel
+										? "Default model for this workspace"
+										: fixedEndpoint
+											? "This endpoint uses one fixed model. An administrator can change it in AI Providers."
+											: "These are catalog IDs. Check which ones your server supports."}
+								</p>
+								{fixedEndpoint &&
+									activeOrganization?.slug &&
+									activeOrganization.id ===
+										organizationId && (
+										<a
+											className="mt-2 inline-block text-portal-focus underline underline-offset-4"
+											href={`/app/${activeOrganization.slug}/settings/ai-providers`}
+											target="_blank"
+											rel="noopener noreferrer"
+										>
+											Open AI Providers
+										</a>
+									)}
+							</div>
+						)}
 					{/* Models section */}
 					{filteredModels.length > 0 && (
 						<div>
-							{/* Redundant when it is the only section. */}
-							{!modelsOnly && (
-								<p className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-									Models
+							{hosted ? (
+								<p className="px-3 py-1.5 text-xs text-muted-foreground">
+									<span className="block font-medium text-foreground">
+										{providerLabel || "Hosted models"}
+									</span>
+									Your provider can receive chat history,
+									attachments and search results.
 								</p>
+							) : (
+								!modelsOnly && (
+									<p className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+										Models
+									</p>
+								)
 							)}
 							{filteredModels.map((model) => {
 								const modelAgentId = `model:${model.canonicalName}`;
@@ -458,6 +834,11 @@ export function AgentModelPicker({
 										<span className="flex-1 min-w-0 text-xs text-foreground truncate">
 											{model.displayName}
 										</span>
+										{fast.has(model.canonicalName) && (
+											<span className="text-xs text-muted-foreground">
+												Fast
+											</span>
+										)}
 										{isSelected && (
 											<CheckCircle2Icon className="size-3.5 text-primary shrink-0" />
 										)}
@@ -509,29 +890,61 @@ export function AgentModelPicker({
 					)}
 
 					{/* Empty state */}
-					{filteredModels.length === 0 &&
+					{localServers.length === 0 &&
+						!hasResolvedDefault &&
+						filteredModels.length === 0 &&
 						filteredAgents.length === 0 &&
-						!chatgptPlan && (
+						!chatgptPlan &&
+						(!fixedEndpoint ||
+							(agentSearch && (!modelsOnly || hasLocal))) && (
 							<p className="px-3 py-4 text-xs text-muted-foreground text-center">
-								{agentSearch
-									? "No matches found"
-									: modelsOnly
-										? "No models configured"
-										: "No agents or models configured"}
+								{loadingModels
+									? "Loading models…"
+									: modelsFailed
+										? "Couldn’t load models. Reopen to retry."
+										: emptyCatalog &&
+												memberHere &&
+												!resolution.isSuccess
+											? emptyLabel
+											: agentSearch
+												? "No matches found"
+												: modelsOnly
+													? "No models configured"
+													: "No agents or models configured"}
 							</p>
 						)}
 				</div>
 
 				{/* Plan settings above open in a new tab to preserve the chat. */}
-				<div className="border-t border-border/60 px-3 py-2">
-					<p className="text-[11px] leading-relaxed text-muted-foreground">
-						{scopeNote(Boolean(chatgptPlan), modelsOnly)}
-						<span className="text-foreground">
-							Settings → AI Models
-						</span>
-						.
-					</p>
-				</div>
+				{setupHref ? (
+					<a
+						href={setupHref}
+						className="block border-t border-border px-3 py-3 text-sm underline underline-offset-4"
+						target="_blank"
+						rel="noopener noreferrer"
+					>
+						Connect an AI provider
+						<span className="sr-only"> (opens in a new tab)</span>
+					</a>
+				) : (
+					!fixedEndpoint &&
+					!missingModel && (
+						<div className="border-t border-border/60 px-3 py-2">
+							<p className="text-[11px] leading-relaxed text-muted-foreground">
+								{hasLocal && !chatgptPlan
+									? "Ollama applies to this chat. Other picks carry over to new chats. Manage defaults in "
+									: scopeNote(
+											Boolean(chatgptPlan),
+											modelsOnly,
+										)}
+								<span className="text-foreground">
+									Settings → AI Models
+								</span>
+								.
+							</p>
+						</div>
+					)
+				)}
 			</PopoverContent>
 		</Popover>
 	);

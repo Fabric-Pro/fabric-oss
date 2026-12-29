@@ -168,7 +168,7 @@ function ExcalidrawEmbedNodeView({ node, editor, getPos }: ReactNodeViewProps) {
 										// Best-effort: scroll the right-side AI sidebar
 										// into view if mounted.
 										const sidebar = document.querySelector(
-											'[aria-label="Fabric Agent"], [data-fabric-agent-chat="true"]',
+											'[aria-label="Stella"], [data-fabric-agent-chat="true"]',
 										);
 										if (sidebar) {
 											e.preventDefault();

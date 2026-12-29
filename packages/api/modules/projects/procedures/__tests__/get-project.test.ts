@@ -83,7 +83,7 @@ vi.mock("../../lib/pm-story-sync-job", () => ({
 // (real resolver) and "@repo/permissions" (real hasPermission + role
 // tables) — both run for real against the mocked DB layer above.
 
-vi.mock("../../../../orpc/procedures", async () => {
+vi.mock("../../../../orpc/procedures", () => {
 	const chainable: Record<string, unknown> = {};
 	Object.assign(chainable, {
 		use: () => chainable,
@@ -96,9 +96,6 @@ vi.mock("../../../../orpc/procedures", async () => {
 		},
 	});
 	return {
-		userHasProjectPermission: (
-			await import("../../../../lib/project-permission-decision")
-		).userHasProjectPermission,
 		tenantProtectedProcedure: chainable,
 		requireProjectPermission: () => () => chainable,
 		resolveOrganizationId: (
@@ -109,6 +106,7 @@ vi.mock("../../../../orpc/procedures", async () => {
 			PROJECT_READ: "project:read",
 			PROJECT_UPDATE: "project:update",
 			PROJECT_SETTINGS_EDIT: "project:settings:edit",
+			PROJECT_GOVERNANCE_MANAGE: "project:governance:manage",
 			PUBLISHING_TOPIC_CREATE: "publishing-topic:create",
 			PROJECT_MEMBERS_MANAGE: "project:members:manage",
 		},
@@ -151,6 +149,47 @@ beforeEach(() => {
 	mocks.findActivePmStorySync.mockResolvedValue(null);
 });
 
+it("does not start dependent reads when project access is denied", async () => {
+	mocks.getProjectById.mockResolvedValueOnce(null);
+	await expect(
+		handler({ input: { id: PROJECT_ID }, context: ctx }),
+	).rejects.toMatchObject({ code: "NOT_FOUND" });
+	expect(mocks.projectFindUnique).not.toHaveBeenCalled();
+	expect(mocks.getProjectRole).not.toHaveBeenCalled();
+	expect(mocks.resolveAttachmentRetentionOverrides).not.toHaveBeenCalled();
+});
+
+it("propagates permission resolution errors", async () => {
+	mocks.projectFindUnique.mockRejectedValueOnce(new Error("lookup failed"));
+	await expect(
+		handler({ input: { id: PROJECT_ID }, context: ctx }),
+	).rejects.toThrow("lookup failed");
+});
+
+it("checks access again on the next load, including organization deletion", async () => {
+	mocks.projectMemberFindUnique.mockResolvedValue({
+		role: "OWNER",
+		acceptedAt: new Date(),
+		expiresAt: null,
+	});
+	for (const deletedAt of [null, new Date()]) {
+		mocks.projectFindUnique.mockResolvedValue({
+			id: PROJECT_ID,
+			organizationId: ORG_ID,
+			userId: USER_ID,
+			organization: { deletedAt },
+		});
+		const { project } = await handler({
+			input: { id: PROJECT_ID },
+			context: ctx,
+		});
+		expect(project.canManageGovernance).toBe(deletedAt === null);
+		expect(project.canEditSettings).toBe(deletedAt === null);
+	}
+	expect(mocks.projectFindUnique).toHaveBeenCalledTimes(2);
+	expect(mocks.projectMemberFindUnique).toHaveBeenCalledTimes(2);
+});
+
 it.each([
 	["VIEWER", false],
 	["PROJECT_ADMIN", true],
@@ -174,6 +213,10 @@ it.each([
 			context: ctx,
 		});
 		expect(result.project.canEditSettings).toBe(allowed);
+		expect(result.project.canManageGovernance).toBe(false);
+		expect(mocks.projectFindUnique).toHaveBeenCalledTimes(1);
+		expect(mocks.projectMemberFindUnique).toHaveBeenCalledTimes(1);
+		expect(mocks.memberFindFirst).not.toHaveBeenCalled();
 	},
 );
 

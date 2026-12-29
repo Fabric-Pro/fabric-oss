@@ -35,10 +35,8 @@ import { useTranslations } from "next-intl";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { usePromptDeletion } from "../hooks/use-prompt-deletion";
-import { hasVariables } from "../lib/variable-detection";
 import { PromptDefaultBadge } from "./PromptDefaultBadge";
 import { PromptPreviewSheet } from "./PromptPreviewSheet";
-import { PromptTag } from "./PromptTag";
 import { SetAsDefaultDialog } from "./SetAsDefaultDialog";
 import { UpvoteButton } from "./UpvoteButton";
 
@@ -122,46 +120,6 @@ type Props = {
 	storyKindContext?: import("@repo/database").StoryKind;
 };
 
-// Render content with variable highlighting
-function renderContentWithVariables(content: string): React.ReactNode[] {
-	const parts: React.ReactNode[] = [];
-	const regex = /\$\{([^:}]+)(?::([^}]*))?\}/g;
-	let lastIndex = 0;
-	let match: RegExpExecArray | null;
-	let keyIndex = 0;
-
-	while (
-		// biome-ignore lint/suspicious/noAssignInExpressions: standard regex iteration idiom
-		(match = regex.exec(content)) !== null
-	) {
-		if (match.index > lastIndex) {
-			parts.push(
-				<span key={keyIndex++}>
-					{content.slice(lastIndex, match.index)}
-				</span>,
-			);
-		}
-
-		const name = match[1].trim();
-		parts.push(
-			<span
-				key={keyIndex++}
-				className="bg-primary/10 text-primary-active px-0.5 rounded text-[10px]"
-			>
-				{name}
-			</span>,
-		);
-
-		lastIndex = match.index + match[0].length;
-	}
-
-	if (lastIndex < content.length) {
-		parts.push(<span key={keyIndex++}>{content.slice(lastIndex)}</span>);
-	}
-
-	return parts;
-}
-
 export function PromptCard({
 	prompt,
 	onUpdate,
@@ -191,7 +149,6 @@ export function PromptCard({
 
 	const [imageError, setImageError] = useState(false);
 	const videoRef = useRef<HTMLVideoElement>(null);
-	const [_isVisible, setIsVisible] = useState(false);
 
 	const promptType = prompt.promptType || "TEXT";
 	const isVideo = promptType === "VIDEO";
@@ -203,7 +160,6 @@ export function PromptCard({
 		(isStructuredInput && !!prompt.mediaUrl && !isAudio);
 
 	const content = prompt.versions?.[0]?.content || "";
-	const contentHasVariables = hasVariables(content);
 
 	// Autoplay video when visible
 	useEffect(() => {
@@ -213,7 +169,6 @@ export function PromptCard({
 
 		const observer = new IntersectionObserver(
 			([entry]) => {
-				setIsVisible(entry.isIntersecting);
 				if (entry.isIntersecting) {
 					videoRef.current?.play().catch(() => {});
 				} else {
@@ -243,7 +198,7 @@ export function PromptCard({
 
 	return (
 		<div
-			className={`group border rounded-[var(--radius)] overflow-hidden hover:border-foreground/20 transition-colors flex flex-col ${hasMediaBackground || isAudio ? "" : "p-4"}`}
+			className={`min-w-0 bg-card border rounded-lg overflow-hidden hover:border-foreground/20 transition-colors flex flex-col ${hasMediaBackground || isAudio ? "" : "p-4"}`}
 		>
 			{/* Image/Video Background */}
 			{hasMediaBackground && (
@@ -284,14 +239,14 @@ export function PromptCard({
 					<div className="absolute top-2 right-2 flex items-center gap-1.5">
 						<Badge
 							variant="secondary"
-							className="text-[10px] bg-background/80 backdrop-blur-sm"
+							className="text-xs bg-background/80 backdrop-blur-sm"
 						>
 							{promptType.toLowerCase()}
 						</Badge>
 						{prompt.format && prompt.format !== "PLAIN_TEXT" && (
 							<Badge
 								variant="outline"
-								className="text-[10px] bg-background/80 backdrop-blur-sm"
+								className="text-xs bg-background/80 backdrop-blur-sm"
 							>
 								{getFormatDisplayName(prompt.format)}
 							</Badge>
@@ -316,7 +271,7 @@ export function PromptCard({
 						<Link
 							href={getPromptUrl()}
 							prefetch={false}
-							className="min-w-0 flex-1 font-medium text-sm leading-snug hover:underline line-clamp-2"
+							className="min-w-0 flex-1 font-medium text-sm leading-snug hover:underline wrap-anywhere line-clamp-2"
 						>
 							{!prompt.isPublic && (
 								<Lock
@@ -328,18 +283,11 @@ export function PromptCard({
 						</Link>
 						<div className="flex items-center gap-1 shrink-0">
 							<DropdownMenu>
-								{/* Stays visible while it is busy: the menu has
-							    already closed, so a trigger that faded out
-							    would leave the wait with no on-screen home. */}
 								<DropdownMenuTrigger asChild>
 									<button
 										type="button"
 										{...deletion.triggerProps}
-										className={`p-1 rounded hover:bg-accent transition-opacity focus:opacity-100 ${
-											deletion.isPreparing
-												? "opacity-100"
-												: "md:opacity-0 md:group-hover:opacity-100"
-										}`}
+										className="flex size-7 items-center justify-center rounded-md hover:bg-foreground/5 focus-visible:ring-2 focus-visible:ring-ring"
 									>
 										{deletion.isPreparing ? (
 											<Spinner className="size-3.5 motion-reduce:animate-none" />
@@ -416,76 +364,32 @@ export function PromptCard({
 							isDefault={prompt.isDefault}
 							isBound={prompt.isBound}
 							defaultScope={prompt.defaultScope}
-							className="text-[10px]"
+							className="text-xs"
 						/>
-						{!hasMediaBackground && (
-							<>
-								<Badge
-									variant="outline"
-									className="text-[10px]"
-								>
-									{promptType.toLowerCase()}
-								</Badge>
-								{prompt.format &&
-									prompt.format !== "PLAIN_TEXT" && (
-										<Badge
-											variant="secondary"
-											className="text-[10px]"
-										>
-											{getFormatDisplayName(
-												prompt.format,
-											)}
-										</Badge>
-									)}
-							</>
+						{!hasMediaBackground && promptType !== "TEXT" && (
+							<Badge variant="outline">
+								{promptType.toLowerCase()}
+							</Badge>
 						)}
 					</div>
 				</div>
-
-				{/* Description */}
-				{prompt.description && (
-					<p className="text-xs text-muted-foreground line-clamp-2 mb-2">
-						{prompt.description}
-					</p>
-				)}
-
-				{/* Content Preview */}
-				<div className="relative flex-1 mb-3 min-h-0">
-					<pre
-						className={`text-xs text-muted-foreground bg-muted p-2 rounded overflow-hidden font-mono h-full whitespace-pre-wrap break-words ${hasMediaBackground ? "line-clamp-2" : "line-clamp-4"}`}
-					>
-						{contentHasVariables
-							? renderContentWithVariables(content)
-							: content || "No content yet"}
-					</pre>
-				</div>
-
-				{/* Tags */}
-				{prompt.tags && prompt.tags.length > 0 && (
-					<div className="flex flex-wrap gap-1 mb-3">
-						{prompt.tags.slice(0, 3).map((tag) => (
-							<PromptTag key={tag}>{tag}</PromptTag>
-						))}
-						{prompt.tags.length > 3 && (
-							<span className="text-[10px] text-muted-foreground">
-								+{prompt.tags.length - 3}
-							</span>
-						)}
-					</div>
-				)}
-
+				<p className="flex-1 mb-4 text-sm text-muted-foreground leading-relaxed wrap-anywhere">
+					<span className="line-clamp-3">
+						{prompt.description?.trim() || content}
+					</span>
+				</p>
 				{/* Footer */}
-				<div className="flex items-center justify-between text-[11px] text-muted-foreground pt-2 border-t mt-auto">
-					<div className="flex items-center gap-1.5">
+				<div className="flex items-center justify-between text-xs text-muted-foreground pt-2 border-t mt-auto">
+					<div className="flex min-w-0 items-center gap-1.5">
 						<Avatar className="h-4 w-4">
 							<AvatarImage
 								src={prompt.author?.avatar || undefined}
 							/>
-							<AvatarFallback className="text-[8px]">
+							<AvatarFallback className="text-xs">
 								{authorInitial}
 							</AvatarFallback>
 						</Avatar>
-						<span>{authorName}</span>
+						<span className="truncate">{authorName}</span>
 					</div>
 					<div className="flex items-center gap-2">
 						<UpvoteButton
@@ -499,7 +403,7 @@ export function PromptCard({
 								<button
 									type="button"
 									onClick={copyToClipboard}
-									className="p-1 rounded hover:bg-accent"
+									className="flex size-7 items-center justify-center rounded-md hover:bg-foreground/5"
 									aria-label={tTooltips("copy")}
 								>
 									<Copy className="h-3 w-3" />
@@ -509,7 +413,7 @@ export function PromptCard({
 						</Tooltip>
 						<Link
 							href={getPromptUrl()}
-							className="h-6 w-6 rounded hover:bg-accent flex items-center justify-center"
+							className="size-7 rounded-md hover:bg-foreground/5 flex items-center justify-center"
 							title="View prompt"
 						>
 							<Play className="h-4 w-4" />

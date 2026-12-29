@@ -36,12 +36,32 @@ export class GitHubFederatedConnector extends FederatedConnector {
 		const owner = githubConfig?.owner;
 
 		// Search code, issues, and PRs in parallel
-		const [codeResults, issueResults] = await Promise.all([
+		const searches = await Promise.allSettled([
 			this.searchCode(query, token, owner, Math.ceil(maxResults / 2)),
-			this.searchIssues(query, token, owner, Math.floor(maxResults / 2)),
+			...(maxResults > 1
+				? [
+						this.searchIssues(
+							query,
+							token,
+							owner,
+							Math.floor(maxResults / 2),
+						),
+					]
+				: []),
 		]);
 
-		return [...codeResults, ...issueResults].slice(0, maxResults);
+		if (searches.every((search) => search.status === "rejected")) {
+			throw new Error("GitHub search unavailable");
+		}
+		return searches
+			.flatMap((search) => {
+				if (search.status === "fulfilled") {
+					return search.value;
+				}
+				options.onUnavailable?.();
+				return [];
+			})
+			.slice(0, maxResults);
 	}
 
 	private async searchCode(
@@ -67,7 +87,7 @@ export class GitHubFederatedConnector extends FederatedConnector {
 		);
 
 		if (!response.ok) {
-			return [];
+			throw new Error("GitHub search unavailable");
 		}
 
 		const data = (await response.json()) as {
@@ -127,7 +147,7 @@ export class GitHubFederatedConnector extends FederatedConnector {
 		);
 
 		if (!response.ok) {
-			return [];
+			throw new Error("GitHub search unavailable");
 		}
 
 		const data = (await response.json()) as {

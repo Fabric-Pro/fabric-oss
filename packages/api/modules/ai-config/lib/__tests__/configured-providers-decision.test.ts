@@ -200,3 +200,49 @@ it.each(["CHAT", "EMBEDDING", undefined] as const)(
 		);
 	},
 );
+
+describe("custom model visibility", () => {
+	it.each([
+		["private-deployment", true, undefined],
+		["qwen3:0.6b", true, "Qwen3 0.6B"],
+		["qwen3.8:27b", true, "Qwen3.8 27B"],
+		["gemma4:12b", true, "Gemma 4 12B"],
+		["gemma4:12b-64k", true, undefined],
+		["private/gemma4:12b", true, undefined],
+		["private/qwen3.8:27b", true, undefined],
+		["private-qwen3:4b", true, undefined],
+		["  ", false, undefined],
+		[undefined, false, undefined],
+	] as const)(
+		"reports a public model label only for recognized tags (%s)",
+		async (deploymentName, fixed, label) => {
+			mockDefault.mockResolvedValue("CUSTOM");
+			mockDb.cloudProviderConfig.findMany.mockResolvedValue([
+				{
+					id: "sample",
+					provider: "CUSTOM",
+					displayName: null,
+					isDefault: true,
+					priority: 1,
+					config: {
+						deploymentName,
+						baseUrl: "https://example.com/v1",
+					},
+				},
+			]);
+			const { defaultProvider } = await getConfiguredProviders(
+				"user-1",
+				"org-1",
+				"CHAT",
+			);
+			expect(defaultProvider?.hasFixedModel).toBe(fixed);
+			expect(defaultProvider?.fixedModelLabel).toBe(label);
+			expect(JSON.stringify(defaultProvider)).not.toMatch(
+				/private-deployment|example\.com|qwen3:/,
+			);
+			expect(
+				mockDb.userCloudProviderConfig.findMany,
+			).not.toHaveBeenCalled();
+		},
+	);
+});

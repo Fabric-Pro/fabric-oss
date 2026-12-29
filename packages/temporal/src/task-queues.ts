@@ -12,6 +12,14 @@
  * or the workflow bundle along.
  */
 
+/**
+ * Opt-in isolation for interactive Direct turns. Start a worker with
+ * WORKER_TASK_QUEUES=fabric-direct-chat before setting
+ * TEMPORAL_DIRECT_CHAT_TASK_QUEUE=fabric-direct-chat on the web process.
+ * Leave the general queue running to drain existing turns during rollout.
+ */
+export const DIRECT_CHAT_TASK_QUEUE = "fabric-direct-chat" as const;
+
 /** Queue the CUGA-inspired orchestrator worker polls. */
 export const ORCHESTRATOR_TASK_QUEUE = "fabric-orchestrator" as const;
 

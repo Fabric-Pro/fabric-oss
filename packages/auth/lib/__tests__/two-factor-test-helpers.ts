@@ -24,6 +24,7 @@ import { parseSetCookieHeader } from "better-auth/cookies";
 import { symmetricDecrypt } from "better-auth/crypto";
 import { expect } from "vitest";
 import { createTwoFactorChallenge } from "../two-factor-challenge";
+import type { StepUpLockoutStore } from "../two-factor-step-up-lockout";
 
 /**
  * A TOTP body value guaranteed to fail the account's TOTP comparison, with
@@ -37,7 +38,7 @@ import { createTwoFactorChallenge } from "../two-factor-challenge";
  * no throw. A 7-digit value therefore can never equal the real 6-digit
  * code in ANY time window, unlike a fixed 6-digit guess (even one
  * excluding the current window's code): Better Auth's `verify()` checks a
- * window of ±1 step (`@better-auth/utils@0.4.2` otp.mjs, `verifyTOTP`'s
+ * window of ±1 step (`@better-auth/utils@0.5.1` otp.mjs, `verifyTOTP`'s
  * `window = 1` default), so a 6-digit guess could still coincide with the
  * previous or next 30s step's code, and a boundary crossed between
  * deriving and submitting it would reopen that race. This still reaches
@@ -182,6 +183,50 @@ export async function enrollTwoFactorAndAuthenticate(instance: TestInstance) {
 		backupCodes: enabled.response.backupCodes as string[],
 		startChallenge,
 	};
+}
+
+/**
+ * Create a SECOND account with 2FA enabled and return a pending sign-in
+ * challenge for it, so one request can carry the default test user's session
+ * together with another account's challenge cookie.
+ */
+export async function enrollSecondAccountWithChallenge(instance: TestInstance) {
+	const testUser = {
+		email: "second@example.com",
+		password: instance.testUser.password,
+	};
+	await instance.auth.api.signUpEmail({
+		body: { ...testUser, name: "Second account" },
+	});
+	const { userId, startChallenge, backupCodes } =
+		await enrollTwoFactorAndAuthenticate({
+			auth: instance.auth,
+			testUser,
+		});
+	return { userId, backupCodes, challengeCookie: await startChallenge() };
+}
+
+/**
+ * Revoke every session of `userId` right after the step-up before-hook has
+ * reserved an attempt, i.e. between its session read and the endpoint's own.
+ */
+export function revokeSessionsAfterReservation(
+	db: any,
+	store: StepUpLockoutStore,
+	userId: string,
+) {
+	const reserve = store.incrementFailure;
+	const observed: { reservedCount?: number } = {};
+	store.incrementFailure = async (rowId) => {
+		const reserved = await reserve(rowId);
+		observed.reservedCount = reserved?.count;
+		await db.deleteMany({
+			model: "session",
+			where: [{ field: "userId", value: userId }],
+		});
+		return reserved;
+	};
+	return observed;
 }
 
 /**

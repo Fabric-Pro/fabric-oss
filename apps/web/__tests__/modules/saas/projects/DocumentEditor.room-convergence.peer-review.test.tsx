@@ -834,6 +834,93 @@ describe("an assistant proposal under review in another tab (Fizzy #2946)", () =
 		card.unmount();
 	});
 
+	it("holds an expired autosave timer and Save & Close during a dirty preview", async () => {
+		harness.autosave.delayMs = 650;
+		const { reviewing } = await openRoom();
+		await type(reviewing, " Unsaved draft.");
+		const options = () =>
+			within(reviewing.saveSlot).getByRole("button", {
+				name: "More save options",
+			});
+		expect(options()).not.toBeDisabled();
+		await showContextPreview(reviewing);
+		expect(options()).toBeDisabled();
+		await settle(1200);
+		expect(saveCalls).toHaveLength(0);
+	});
+	it("autosaves the same dirty draft without a preview", async () => {
+		harness.autosave.delayMs = 650;
+		const { reviewing } = await openRoom();
+		await type(reviewing, " Unsaved draft.");
+		await settle(1200);
+		expect(saveCalls.length).toBeGreaterThan(0);
+	});
+	it("prevents a second assistant stream from replacing a context preview", async () => {
+		const { reviewing } = await openRoom();
+		await showContextPreview(reviewing);
+		expect(editorBody(reviewing)).toContain(PROPOSED);
+		await stream(reviewing, "Unrelated new assistant body");
+		await settle(200);
+		expect(editorBody(reviewing)).toContain(PROPOSED);
+		expect(editorBody(reviewing)).not.toContain(
+			"Unrelated new assistant body",
+		);
+		expect(saveCalls).toHaveLength(0);
+	});
+	it("save held during a preview of an unsaved draft", async () => {
+		const { reviewing } = await openRoom();
+		await type(reviewing, " Unsaved draft.");
+		expect(saveButton(reviewing)).not.toBeDisabled();
+		harness.contextConflict = true;
+		await showContextPreview(reviewing);
+		expect(
+			within(reviewing.view?.container as HTMLElement)
+				.getByText(/checkSources|sources may conflict/i)
+				.closest('[role="alert"]'),
+		).not.toBeNull();
+		const save = saveButton(reviewing);
+		if (!save.hasAttribute("disabled")) {
+			await act(async () => {
+				save.click();
+			});
+			await settle(240);
+		}
+		expect(saveCalls).toHaveLength(0);
+		expect(save).toBeDisabled();
+	});
+	it("context update held during an assistant proposal", async () => {
+		const { reviewing } = await openRoom();
+		await cardFor(reviewing).open();
+		expect(
+			within(reviewing.view?.container as HTMLElement).queryByRole(
+				"button",
+				{ name: /Update using context/i },
+			),
+		).not.toBeInTheDocument();
+	});
+	it("context preview stays locked when the chat reconnects", async () => {
+		const { reviewing } = await openRoom();
+		const editor = mainEditor(reviewing);
+		if (!editor) {
+			throw new Error("Missing document editor");
+		}
+		harness.contextUpdateIn = reviewing.name;
+		harness.contextLoading = true;
+		act(() => editor.setEditable(false));
+		rerender(reviewing);
+		await settle(20);
+		expect(editor.isEditable).toBe(false);
+		harness.chatIn = reviewing.name;
+		harness.chatLoading = true;
+		rerender(reviewing);
+		await settle(20);
+		expect(editor.isEditable).toBe(false);
+		harness.chatLoading = false;
+		rerender(reviewing);
+		await settle(20);
+		expect(editor.isEditable).toBe(false);
+	});
+
 	it("holds the other tab, Update using context included, while an update using context is under way in the reviewing tab", async () => {
 		const { reviewing, other } = await openRoom();
 		// The other tab's own button: a view's queries reach every tab.
@@ -928,6 +1015,27 @@ describe("an assistant proposal under review in another tab (Fizzy #2946)", () =
 			await leave(reviewing);
 			await expectProposalTakenBack(other);
 			await expectTypingSavedWithoutProposal(other);
+		});
+
+		it("restores the body when leaving a context review after chat reconnects", async () => {
+			const { reviewing, other } = await openRoom();
+			await showContextPreview(reviewing);
+			await expectHeld(other);
+			expect(await roomBody()).toContain(PROPOSED);
+
+			harness.chatIn = reviewing.name;
+			harness.chatLoading = true;
+			rerender(reviewing);
+			await settle(40);
+			harness.chatLoading = false;
+			rerender(reviewing);
+			await settle(40);
+			await leave(reviewing);
+			expect(harness.contextReject).toHaveBeenCalledTimes(1);
+			expect(
+				reviewing.awareness.own[PROPOSAL_REVIEW_AWARENESS_FIELD],
+			).toBeNull();
+			await expectProposalTakenBack(other);
 		});
 
 		it("with an update using context's diff on screen: it is rejected, and the room gets the body from before it back", async () => {

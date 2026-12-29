@@ -36,6 +36,10 @@ import {
 	stripRawResponseEnvelope,
 } from "@repo/agent-core/reasoning-trace";
 import { isSyntheticToolImageMessage } from "@repo/agent-core/recursion";
+import {
+	prefersSingleCriterionEdits,
+	prefersStreamingDocumentJson,
+} from "@repo/agent-core/services/langchain-models";
 import { logAgentUsageFromRunnableConfig } from "@repo/agent-core/services/usage-logging";
 import {
 	applyPatches,
@@ -68,7 +72,13 @@ import {
 } from "@repo/utils/proposal-artifact/visual-placeholders";
 import { providerFailureMessageFromText } from "@repo/utils/provider-failure-text";
 import { v4 as uuidv4 } from "uuid";
-import { buildSystemPromptAsync, getPredictStateConfig } from "../prompts";
+import {
+	buildSystemPromptAsync,
+	DOCUMENT_READING_PROMPT,
+	DOCUMENT_REVISION_PROMPT,
+	getPredictStateConfig,
+	STREAMED_REVISION_PROMPT,
+} from "../prompts";
 import {
 	buildResearchNoticeGuidance,
 	buildWebResearchEvidenceGuidance,
@@ -99,7 +109,20 @@ import {
 	sleep,
 	summarizeMessagesForLogging,
 } from "../utils";
+import {
+	CHECK_FORMAT,
+	criteriaPlan,
+	criterionMessages,
+	renderCheck,
+} from "./acceptance-criteria";
 import { reconcileToolCalls } from "./chat-node-tools";
+import {
+	planSection,
+	replaceBody,
+	SECTION_RULES,
+	sectionBody,
+	sectionEvidence,
+} from "./focused-section";
 import {
 	buildGuestEchoCheck,
 	buildProposalAnchorList,
@@ -154,6 +177,51 @@ import {
  * worth it below this threshold. Tunable based on production metrics.
  */
 const PATCH_MODE_MIN_DOC_CHARS = 4000;
+
+const REVISION_FORMAT = {
+	type: "json_schema",
+	json_schema: {
+		name: "write_document_local",
+		strict: true,
+		schema: {
+			type: "object",
+			properties: { document: { type: "string" } },
+			required: ["document"],
+			additionalProperties: false,
+		},
+	},
+} as const;
+
+// A partial JSON frame is never a write. Adapt a complete schema response
+// to the same validated write and human confirmation path as native calls.
+function revisionDocument(content: MessageContent): string | undefined {
+	if (typeof content !== "string") {
+		return;
+	}
+	try {
+		const parsed = JSON.parse(content);
+		if (
+			typeof parsed?.document === "string" &&
+			parsed.document.trim() &&
+			Object.keys(parsed).length === 1
+		) {
+			return parsed.document;
+		}
+	} catch {
+		// An incompatible provider gets the ordinary tool attempt below.
+	}
+}
+
+// Deliberately closed grammar. Advice, compound requests, references to
+// external evidence and quoted commands stay on the full workflow.
+function isFocusedRevision(text: string): boolean {
+	return (
+		text.length <= 180 &&
+		/^(?:please )?(?:(?:can|could|would) you (?:please )?)?(?:improve|tighten|revise|rewrite|edit|refine|clarify|polish|simplify|strengthen|update) (?:(?:the|this|my|our|these) )?(?:acceptance criteria|requirements|scope|problem(?: statement)?|summary|introduction|overview|open questions|draft|document)(?: section)?(?: (?:in|of) (?:this|the) (?:document|draft))?[.!?]?$/i.test(
+			text.trim(),
+		)
+	);
+}
 
 // 3_200_000 chars ≈ 800K tokens at ~4 chars/token — safety net below
 // Anthropic's 1M ctx. The primary fix is the integration-layer extractor.
@@ -3132,8 +3200,80 @@ export async function chatNode(
 		// catch branch can report it if the provider rejects vision input.
 		attemptedImageCount = pendingImages.length;
 
-		let contextualPrompt =
-			proposalView && proposalConfig.clientPrompt
+		// Restrict the compact prompts to the general document sidebar. Never
+		// reinterpret a tool continuation or a quoted earlier request as a new edit.
+		const latestRequest = state.messages[latestPersonIdx]?.content;
+		const localTurn = Boolean(
+			config?.configurable?.general_document_chat === true &&
+				!state.hasSlackIntegration &&
+				!state.hasTeamsIntegration &&
+				!state.hasRepoIntegration &&
+				!proposalView &&
+				!state.publishingTopic &&
+				!webResearchAllowed &&
+				!state.systemPrompt?.trim() &&
+				!state.activeSkill &&
+				!state.isRegeneration &&
+				!state.focusAnchor &&
+				!state.retryCount &&
+				!state.ragContexts?.length &&
+				state.documentType === "general" &&
+				hasExistingDocument &&
+				latestPersonIdx >= 0 &&
+				latestPersonIdx === state.messages.length - 1 &&
+				state.messages.every((message) => {
+					const kind = getMessageType(message);
+					return (
+						typeof message.content === "string" &&
+						(kind === "human" ||
+							(kind === "ai" &&
+								!(message as AIMessage).tool_calls?.length))
+					);
+				}),
+		);
+		const editRequested =
+			typeof latestRequest === "string" &&
+			isFocusedRevision(latestRequest);
+		// Documents with embedded assets, code or pending decisions need the
+		// full builder's preservation and decision integration instructions.
+		const section =
+			localTurn &&
+			preEditDocument === nodeEntryDocument &&
+			typeof latestRequest === "string"
+				? planSection(preEditDocument, latestRequest)
+				: undefined;
+		const sectionRules = section ? SECTION_RULES : "";
+		const revision =
+			!!section ||
+			(localTurn &&
+				editRequested &&
+				preEditDocument.length < PATCH_MODE_MIN_DOC_CHARS &&
+				!/story-media\/|!\[|<img\b|<excalidraw|```|~~~|resolved decisions \(pending integration\)/i.test(
+					preEditDocument,
+				));
+		// A follow-up that explicitly asks about the visible draft can use
+		// the same read-only path. Keep prior dialogue, but never collapse
+		// research or action history into this tool-free exchange.
+		const questionText = latestRequest;
+		const reading = Boolean(
+			localTurn &&
+				typeof questionText === "string" &&
+				questionText.length <= 240 &&
+				/^(?:what|which|when|who|where|how many)(?: [\w-]+){0,3} (?:is|are|does|do|did|was|were) (?:[\w-]+ ){0,4}(?:this document|this draft|the document|the draft|the scope|the acceptance criteria|the requirements|the brief)(?: [\w-]+){0,6}\?(?: answer in one sentence\.?)?$/i.test(
+					questionText.trim(),
+				) &&
+				!/\b(?:slack|teams|github|gitlab|code\w*|ticket\w*|channel|thread|transcript\w*|pr|commit\w*|project|meeting\w*|external|repository|jira|and|also|then|search|edit\w*|updat\w*|revising|rewrit\w*|chang\w*|add\w*|remov\w*|delet\w*|publish\w*|regenerat\w*|compar\w*)\b/i.test(
+					questionText,
+				),
+		);
+		const compactPrompt = revision
+			? DOCUMENT_REVISION_PROMPT + sectionRules
+			: reading
+				? DOCUMENT_READING_PROMPT
+				: undefined;
+		let contextualPrompt = compactPrompt
+			? compactPrompt
+			: proposalView && proposalConfig.clientPrompt
 				? buildProposalClientSystemPrompt({
 						clientPrompt: proposalConfig.clientPrompt,
 						settledBlock: proposalConfig.settledBlock,
@@ -3434,6 +3574,23 @@ The \`create_view\` tool's own description in your tool spec lists the
 exact schema. Read it before invoking.`;
 		}
 
+		if (
+			editRequested &&
+			isEditing &&
+			!revision &&
+			!proposalView &&
+			!state.systemPrompt?.trim() &&
+			!state.activeSkill &&
+			!state.isRegeneration
+		) {
+			contextualPrompt +=
+				"\n\nThe latest message requests a revision. After any required research, propose the actual edit with " +
+				(patchModeAvailable
+					? "apply_document_patches"
+					: "write_document_local") +
+				". Keep unrelated content intact. For acceptance criteria, write observable checks using the draft’s facts. Advice alone does not produce an editor diff.";
+		}
+
 		// NOTE: finalize mode deliberately adds NOTHING to the system prompt.
 		// The system message is message 0 of the request and therefore the head
 		// of the provider's cacheable prefix; changing it on the final turn
@@ -3443,7 +3600,7 @@ exact schema. Read it before invoking.`;
 		// invocation site.
 
 		logger.info("[Project Document Generator] System prompt built", {
-			promptLength: contextualPrompt.length,
+			promptLength: (compactPrompt ?? contextualPrompt).length,
 			hasExistingDocument,
 			isEditing,
 			documentBodyInUserMessage: isEditing,
@@ -3485,7 +3642,8 @@ exact schema. Read it before invoking.`;
 		// where `maxTokensForConfig` is unset.
 		let baseMaxTokens: number;
 		{
-			const existingDocChars = preEditDocument.length;
+			const existingDocChars =
+				section?.body.length ?? preEditDocument.length;
 			const estimatedReproduceTokens = Math.ceil(existingDocChars / 3);
 			baseMaxTokens = Math.max(16000, estimatedReproduceTokens + 4000);
 			logger.info(
@@ -3507,7 +3665,8 @@ exact schema. Read it before invoking.`;
 		// Create model with provider config
 		const modelLookupStart = Date.now();
 		const model = await getAgentModelAsync(config, {
-			temperature: 0.5,
+			quickDocumentTurn: reading || revision,
+			temperature: revision ? 0.1 : 0.5,
 			maxTokens: Math.min(NORMAL_OUTPUT_TOKEN_CEILING, baseMaxTokens),
 			maxTokensForConfig: (resolvedConfig: ProviderConfig) =>
 				Math.min(
@@ -3539,13 +3698,8 @@ exact schema. Read it before invoking.`;
 		// model picks apply_document_patches it simply doesn't fire — patches
 		// have no `document` arg to extract. Setting it always means the live
 		// preview works for the write_document_local escape hatch in patch mode.
-		runnableConfig.metadata.predict_state = getPredictStateConfig();
-
-		if (!model.bindTools) {
-			throw new Error(
-				"[Project Document Generator] Model does not support tool binding",
-			);
-		}
+		runnableConfig.metadata.predict_state =
+			reading || section ? [] : getPredictStateConfig();
 
 		// In patch mode, bind BOTH tools and let the model choose:
 		// - apply_document_patches (preferred): targeted edits that preserve
@@ -3573,7 +3727,7 @@ exact schema. Read it before invoking.`;
 		// An artifact Proposal binds only its heading-anchored patches tool.
 		const documentTools = proposalView
 			? [PROPOSAL_PATCHES_TOOL]
-			: patchModeAvailable
+			: patchModeAvailable && !section
 				? [APPLY_DOCUMENT_PATCHES_TOOL, WRITE_DOCUMENT_TOOL]
 				: [WRITE_DOCUMENT_TOOL];
 		// Inline tools handled by chat_node itself (never routed to
@@ -3582,7 +3736,9 @@ exact schema. Read it before invoking.`;
 		// pushed onto `tools` after this point is outside the set and is
 		// therefore rejected in finalize mode automatically — no per-tool
 		// guard to remember.
-		const inlineTools: any[] = [...copilotKitTools, ...documentTools];
+		const inlineTools: any[] = revision
+			? documentTools
+			: [...copilotKitTools, ...documentTools];
 		const inlineToolNames = [
 			...copilotKitActions.map((a: any) => a.name || "unknown"),
 			...documentTools.map((t) => t.function.name),
@@ -4411,10 +4567,25 @@ After saving, reference the artifact in the markdown body with: <!-- asset:<file
 		// authoritative. `parallel_tool_calls: false` is preserved because
 		// it's a no-op for non-Anthropic providers and a sensible default
 		// for Claude (we never want parallel calls in this orchestration).
-		const modelWithTools = model.bindTools(tools, {
-			parallel_tool_calls: false,
-		} as Record<string, unknown>);
+		const bindDocumentTools = (selected: typeof tools) => {
+			if (!model.bindTools) {
+				throw new Error(
+					"[Project Document Generator] Model does not support tool binding",
+				);
+			}
 
+			return model.bindTools(selected, {
+				parallel_tool_calls: false,
+			} as Record<string, unknown>);
+		};
+		const modelWithTools = reading
+			? model
+			: bindDocumentTools(revision ? documentTools : tools);
+		const activeToolNames = reading
+			? []
+			: revision
+				? ["write_document_local"]
+				: boundToolNames;
 		logger.info("[Project Document Generator] Invoking model", {
 			modelLookupMs,
 			msSinceNodeStart: Date.now() - generationStart,
@@ -4422,7 +4593,7 @@ After saving, reference the artifact in the markdown body with: <!-- asset:<file
 			documentLength: state.document?.length || 0,
 			documentType: state.documentType,
 			retryCount: state.retryCount,
-			boundTools: boundToolNames,
+			boundTools: activeToolNames,
 			hasTeamsIntegration: state.hasTeamsIntegration,
 			hasSlackIntegration: state.hasSlackIntegration,
 			allowWebResearch: webResearchAllowed,
@@ -4431,7 +4602,7 @@ After saving, reference the artifact in the markdown body with: <!-- asset:<file
 
 		// Build set of recognized tool names (graph tools + CopilotKit actions)
 		// so sanitization preserves their tool call/response messages in history
-		const recognizedToolNames = new Set(boundToolNames);
+		const recognizedToolNames = new Set(activeToolNames);
 
 		// Sanitize messages: strip unknown tool artifacts, merge consecutive AI
 		// messages to prevent Anthropic 400 errors from malformed CopilotKit history.
@@ -4446,7 +4617,9 @@ After saving, reference the artifact in the markdown body with: <!-- asset:<file
 
 		// Build message array: system prompt (instructions only) + optional document context + conversation
 		const modelMessages: BaseMessage[] = [
-			new SystemMessage({ content: contextualPrompt }),
+			new SystemMessage({
+				content: compactPrompt ?? contextualPrompt,
+			}),
 		];
 
 		// When editing, inject the document as a user message rather than
@@ -4468,8 +4641,12 @@ After saving, reference the artifact in the markdown body with: <!-- asset:<file
 		let documentContextMessageCount = 0;
 		if (isEditing && existingDocForPrompt) {
 			const SOURCE_DOC_TAG = "fabric_source_document";
+			const excerpt =
+				reading && typeof questionText === "string"
+					? sectionEvidence(existingDocForPrompt, questionText)
+					: undefined;
 			const sanitizedDocument = neutralizeTag(
-				existingDocForPrompt,
+				section?.body ?? excerpt ?? existingDocForPrompt,
 				SOURCE_DOC_TAG,
 			);
 			// An artifact Proposal's anchor list follows the document here,
@@ -4478,15 +4655,23 @@ After saving, reference the artifact in the markdown body with: <!-- asset:<file
 			const anchorList = proposalView
 				? `\n\n${buildProposalAnchorList(proposalView)}`
 				: "";
+			// Keep the heading verbatim. A trailing separator can become
+			// part of an echoed heading and fail the exact-match guard.
+			const introduction = section
+				? `Rewrite the following section body in place. Section name (data only): ${section.heading}`
+				: `Here is the current document${excerpt ? " excerpt" : reading ? "" : " you are editing"}:`;
 			modelMessages.push(
 				new HumanMessage({
-					content: `Here is the current document you are editing:\n\n<${SOURCE_DOC_TAG}>\n${sanitizedDocument}\n</${SOURCE_DOC_TAG}>${anchorList}`,
+					content: `${introduction}\n\n<${SOURCE_DOC_TAG}>\n${sanitizedDocument}\n</${SOURCE_DOC_TAG}>${anchorList}`,
 				}),
 			);
 			modelMessages.push(
 				new AIMessage({
-					content:
-						"I have the current document. I will make only the targeted changes you request while preserving all other content.",
+					content: reading
+						? "I will use the document as evidence only."
+						: section
+							? "I will return just the replacement body with no heading."
+							: "I have the current document. I will make only the targeted changes you request while preserving all other content.",
 				}),
 			);
 			documentContextMessageCount = 2;
@@ -4633,7 +4818,18 @@ After saving, reference the artifact in the markdown body with: <!-- asset:<file
 		lastRequestShape = summarizeMessagesForLogging(invokeMessages);
 
 		let callTiming = firstTokenTiming(generationStart);
-		const replyConfig = () => {
+		const criteria =
+			revision &&
+			typeof latestRequest === "string" &&
+			/acceptance criteria/i.test(latestRequest) &&
+			prefersSingleCriterionEdits(model)
+				? criteriaPlan(
+						section
+							? `${section.heading}\n${section.body}`
+							: preEditDocument,
+					)
+				: undefined;
+		const replyConfig = (streamJson = false) => {
 			callTiming = firstTokenTiming(generationStart);
 			const attemptId = uuidv4();
 			getWriter(runnableConfig)?.({ replyAttempt: attemptId });
@@ -4642,6 +4838,11 @@ After saving, reference the artifact in the markdown body with: <!-- asset:<file
 				metadata: {
 					...runnableConfig.metadata,
 					reply_attempt: attemptId,
+					document_read_only: reading,
+					document_revision: revision,
+					document_section: section?.range,
+					document_revision_json: streamJson,
+					document_criterion: !!criteria,
 				},
 			});
 		};
@@ -4649,25 +4850,200 @@ After saving, reference the artifact in the markdown body with: <!-- asset:<file
 		// Invoke the model. Provider errors propagate as-is; the frontend
 		// interceptor (CopilotFetchErrorInterceptor) surfaces them as toasts.
 		const turnStart = Date.now();
-		let response = await modelWithTools.invoke(
-			invokeMessages,
-			replyConfig(),
-		);
-		// Fire-and-forget; the usage logger orders writes for this reply id.
-		void logAgentUsageFromRunnableConfig(runnableConfig, response, {
-			model,
-			taskType: "TOOL_CALLING",
-			agentId: "project_document_generator",
-			latencyMs: Date.now() - generationStart,
-			firstTokenMs: callTiming.firstTokenMs,
-			conversationId: conversationIdForUsage(runnableConfig),
-			projectId: state.projectId || undefined,
-			outputMessageId:
-				typeof runnableConfig.configurable?.output_message_id ===
-				"string"
-					? runnableConfig.configurable.output_message_id
-					: undefined,
-		});
+		const invokeTurn = async (
+			input: BaseMessage[],
+			format?: typeof REVISION_FORMAT | typeof CHECK_FORMAT,
+		) => {
+			const run = replyConfig(format === REVISION_FORMAT);
+			const options = { ...run, response_format: format };
+			const response = format
+				? await model.invoke(input, options)
+				: await modelWithTools.invoke(input, run);
+			// Fire-and-forget; the usage logger orders writes for this reply id.
+			void logAgentUsageFromRunnableConfig(runnableConfig, response, {
+				model,
+				taskType: "TOOL_CALLING",
+				agentId: "project_document_generator",
+				latencyMs: Date.now() - generationStart,
+				firstTokenMs: callTiming.firstTokenMs,
+				conversationId: conversationIdForUsage(runnableConfig),
+				projectId: state.projectId || undefined,
+				outputMessageId:
+					typeof runnableConfig.configurable?.output_message_id ===
+					"string"
+						? runnableConfig.configurable.output_message_id
+						: undefined,
+			});
+
+			return response;
+		};
+		const invokeRevisionJson = async () => {
+			let draft: AIMessage;
+			let document: string | undefined;
+			if (criteria) {
+				// Keep the number of calls bounded. Each validated check previews
+				// against the original draft with the previous changes applied.
+				const revise = async (text: string) => {
+					runnableConfig.signal?.throwIfAborted();
+					const check = await invokeTurn(
+						criterionMessages(criteria.scope, text),
+						CHECK_FORMAT,
+					);
+					hoistRawStopReason(check);
+					return isOutputTruncated(check)
+						? undefined
+						: renderCheck(check.content);
+				};
+				let retried = false;
+				for (const row of criteria.rows) {
+					let text = await revise(row.text);
+					// One retry total. Never let a partial list become a proposal
+					// or ask this model to regenerate unrelated parts of the draft.
+					if (!text && !retried) {
+						retried = true;
+						text = await revise(row.text);
+					}
+					if (!text) {
+						return new AIMessage("");
+					}
+					criteria.lines[row.index] = row.prefix + text + row.suffix;
+					document = criteria.lines.slice(section ? 1 : 0).join("\n");
+					const preview = section
+						? replaceBody(preEditDocument, section.range, document)
+						: document;
+					if (preview) {
+						getWriter(runnableConfig)?.({
+							criterionPreview: preview,
+						});
+					}
+				}
+				draft = new AIMessage("");
+			} else {
+				draft = await invokeTurn(
+					[
+						new SystemMessage(
+							STREAMED_REVISION_PROMPT + sectionRules,
+						),
+						...invokeMessages.slice(1),
+					],
+					REVISION_FORMAT,
+				);
+				hoistRawStopReason(draft);
+				document = revisionDocument(draft.content);
+			}
+			draft.content = "";
+			draft.tool_calls =
+				document && !isOutputTruncated(draft)
+					? [
+							{
+								id: uuidv4(),
+								name: "write_document_local",
+								type: "tool_call",
+								args: { document },
+							},
+						]
+					: [];
+			return draft;
+		};
+		const cleanBody = (body: string) => {
+			const original = section?.body ?? preEditDocument;
+			const replacement = section
+				? sectionBody(preEditDocument, section.range, body)
+				: body;
+			return finalizeEditedDocument(
+				stripToolDefinitions(replacement, original, {
+					stripResearchEnvelopes: webResearchAllowed,
+				}),
+				original,
+			);
+		};
+		let response =
+			criteria || (revision && prefersStreamingDocumentJson(model))
+				? await invokeRevisionJson().catch((error: unknown) => {
+						// Some gateways exposing the same deployment reject response_format.
+						// Never replay credentials, quota or cancellation errors.
+						const status = (error as { status?: number } | null)
+							?.status;
+						if (status !== 400 && status !== 422) {
+							throw error;
+						}
+						return new AIMessage("");
+					})
+				: await invokeTurn(invokeMessages);
+		if (revision) {
+			// Some providers ignore tool instructions. Never turn prose into
+			// document content or let it masquerade as a successful edit.
+			const validSection = (body: string) => {
+				hoistRawStopReason(response);
+				if (isOutputTruncated(response)) {
+					return false;
+				}
+				if (!section) {
+					return true;
+				}
+				const candidate = cleanBody(body).trimEnd();
+				return (
+					section.accepts(candidate) &&
+					!validateMarkdownStructure(candidate)
+				);
+			};
+			const wroteDraft = () =>
+				response.tool_calls?.length === 1 &&
+				response.tool_calls[0].name === "write_document_local" &&
+				typeof response.tool_calls[0].args?.document === "string" &&
+				response.tool_calls[0].args.document.trim().length > 0 &&
+				validSection(response.tool_calls[0].args.document);
+			if (!criteria && !wroteDraft()) {
+				response = await invokeTurn([
+					new SystemMessage(
+						`${DOCUMENT_REVISION_PROMPT}${sectionRules}\nThe previous attempt did not return an edit. Respond only with the write_document_local tool call containing the full revised draft.`,
+					),
+					...invokeMessages.slice(1),
+				]);
+			}
+			if (!wroteDraft()) {
+				const error =
+					"Stella couldn’t prepare an edit. Your draft is unchanged. Try selecting the passage and asking for a rewrite.";
+				return new Command({
+					goto: END,
+					update: {
+						document: nodeEntryDocument,
+						streamingContent: nodeEntryDocument,
+						messages: [...state.messages, new AIMessage(error)],
+						error,
+					},
+				});
+			}
+		}
+		// A document read cannot execute even an unsolicited tool call or
+		// interpret a quoted action card as a request for an edit.
+		if (reading) {
+			hoistRawStopReason(response);
+			const text = visibleReplyText(response.content).trim();
+			const failed = !text || isOutputTruncated(response);
+			const fallback =
+				"I couldn’t finish reading this document. Try asking about a smaller section.";
+			return new Command({
+				goto: END,
+				update: {
+					...buildReasoningUpdate({
+						response,
+						existingByTurn: state.reasoningByTurn,
+						stateMessages: state.messages,
+						turnStart,
+						loggerLabel: "[Project Document Generator]",
+					}),
+					messages: [
+						...state.messages,
+						new AIMessage({
+							id: response.id,
+							content: failed ? fallback : text,
+						}),
+					],
+					error: failed ? fallback : undefined,
+				},
+			});
+		}
 
 		// Lift the gateway's stop/finish reason out of the raw response envelope
 		// (before `stripRawResponseEnvelope` removes it further down) so both the
@@ -4912,9 +5288,7 @@ After saving, reference the artifact in the markdown body with: <!-- asset:<file
 					},
 				);
 
-				const fallbackModelWithTools = model.bindTools(inlineTools, {
-					parallel_tool_calls: false,
-				} as Record<string, unknown>);
+				const fallbackModelWithTools = bindDocumentTools(inlineTools);
 				const fallbackMessages: BaseMessage[] = [
 					new SystemMessage({
 						content: `${contextualPrompt}\n\n---\n\n## Research Budget Exhausted\n\nYou have used your available tool-calling budget for this turn (${toolRounds} rounds). Search, browse, and lookup tools are no longer available. Do NOT attempt to call them. Produce your final ${finalEditLabel({ patchModeAvailable, patchOnly })} now using only the information you have already gathered.`,
@@ -5295,7 +5669,7 @@ After saving, reference the artifact in the markdown body with: <!-- asset:<file
 			// its server-only prompt (Fizzy #2946). A research run logs none
 			// either: a tool-call content block can carry a search query, which
 			// may hold text from the project context.
-			...(redactModelText || webResearchAllowed
+			...(redactModelText || webResearchAllowed || revision
 				? {}
 				: {
 						contentPreview:
@@ -5333,6 +5707,14 @@ After saving, reference the artifact in the markdown body with: <!-- asset:<file
 		// Update messages with response (includes any summary in response.content).
 		// NOTE: `response` is appended by reference — any mutation below (e.g. the
 		// __raw_response cleanup after extraction) also propagates into this array.
+		// The tool is the proposal. A provider can still emit a preamble or
+		// scratch text beside it. Keep it out of both history and the card,
+		// retaining signed tool and thinking blocks for provider replay.
+		if (revision) {
+			response.content = Array.isArray(response.content)
+				? response.content.filter((block) => block.type !== "text")
+				: "";
+		}
 		const messages = [...state.messages, response];
 
 		// === Reasoning capture ===
@@ -5645,12 +6027,14 @@ After saving, reference the artifact in the markdown body with: <!-- asset:<file
 				// Open Questions. Deterministic and behaviour-preserving; runs
 				// before validation so the model isn't retried for damage the
 				// repair already fixed.
-				const document = finalizeEditedDocument(
-					stripToolDefinitions(rawDocument, preEditDocument, {
-						stripResearchEnvelopes: webResearchAllowed,
-					}),
-					preEditDocument,
-				);
+				const replacement = cleanBody(rawDocument);
+				const document = section
+					? (replaceBody(
+							preEditDocument,
+							section.range,
+							replacement.trimEnd(),
+						) ?? preEditDocument)
+					: replacement;
 
 				// Structural sanity check on the whole document, backed by an
 				// mdast AST traversal. Catches: literal `**` in text nodes
@@ -5663,7 +6047,11 @@ After saving, reference the artifact in the markdown body with: <!-- asset:<file
 				// list markers (`- 2. ...`). Without this, write-mode
 				// silently accepts malformed markdown that patch-mode would
 				// have rejected.
-				const structureDefect = validateMarkdownStructure(document);
+				// Scoped writes already validated the complete replacement. A
+				// pre-existing defect outside it must never widen a retry.
+				const structureDefect = section
+					? null
+					: validateMarkdownStructure(document);
 				if (structureDefect) {
 					const truncated = isOutputTruncated(response);
 					logger.warn(
@@ -5723,7 +6111,7 @@ After saving, reference the artifact in the markdown body with: <!-- asset:<file
 					document,
 					baselineDocument: preEditDocument,
 					response,
-					focusAnchor: toolCall.args.focusAnchor,
+					focusAnchor: section?.heading ?? toolCall.args.focusAnchor,
 					logMode: "write",
 					sectionWarning: writeSectionGuard.warning,
 					extraStateUpdate: {

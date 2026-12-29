@@ -12,9 +12,19 @@
  */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+	cleanup,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+} from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("next-intl", async () =>
+	(await import("../../../__tests__/en-copy")).nextIntlMock(),
+);
 
 const mocks = vi.hoisted(() => ({
 	listLinkedMeetings: vi.fn(),
@@ -32,7 +42,11 @@ vi.mock("@shared/lib/orpc-client", () => ({
 }));
 
 vi.mock("@shared/lib/orpc-query-utils", () => ({
-	orpc: { projects: { contexts: { list: { key: () => ["contexts"] } } } },
+	orpc: {
+		projects: {
+			contexts: { list: { key: (opts: unknown) => ["contexts", opts] } },
+		},
+	},
 }));
 
 vi.mock("@saas/meetings/components", () => ({
@@ -49,7 +63,8 @@ vi.mock("../TranscriptFolderProgress", () => ({
 }));
 
 vi.mock("../AddMeetingMenu", () => ({
-	AddMeetingMenu: () => null,
+	AddMeetingMenu: ({ parlumeHref }: { parlumeHref?: string }) =>
+		parlumeHref ? <a href={parlumeHref}>Parlume</a> : null,
 	useMeetingSourceDialogs: ({ project }: { project?: unknown }) => ({
 		openSeries: mocks.openSeries,
 		dialogs: project ? <p>source dialogs</p> : null,
@@ -57,6 +72,7 @@ vi.mock("../AddMeetingMenu", () => ({
 }));
 
 import {
+	ContextMeetingActions,
 	ContextMeetingPlaceholders,
 	meetingsAwaitingFirstTranscript,
 } from "../ContextMeetingSources";
@@ -79,7 +95,7 @@ function renderPlaceholders(project?: { id: string }) {
 	const wrapper = ({ children }: { children: ReactNode }) => (
 		<QueryClientProvider client={client}>{children}</QueryClientProvider>
 	);
-	return render(
+	const view = render(
 		<ContextMeetingPlaceholders
 			projectId="project-1"
 			organizationId="org-1"
@@ -87,6 +103,7 @@ function renderPlaceholders(project?: { id: string }) {
 		/>,
 		{ wrapper },
 	);
+	return { ...view, client };
 }
 
 beforeEach(() => {
@@ -96,6 +113,87 @@ beforeEach(() => {
 
 afterEach(() => {
 	cleanup();
+});
+
+describe("meeting assistant navigation", () => {
+	it.each([
+		{
+			enabled: true,
+			org: "org-1",
+			basePath: "/app/demo",
+			manager: true,
+			readOnly: false,
+			visible: true,
+		},
+		{
+			enabled: false,
+			org: "org-1",
+			basePath: "/app/demo",
+			manager: true,
+			readOnly: false,
+			visible: false,
+		},
+		{
+			enabled: true,
+			org: null,
+			basePath: "/app",
+			manager: true,
+			readOnly: false,
+			visible: false,
+		},
+		{
+			enabled: true,
+			org: "org-1",
+			basePath: "",
+			manager: true,
+			readOnly: false,
+			visible: false,
+		},
+		{
+			enabled: true,
+			org: "org-1",
+			basePath: "/app/demo",
+			manager: false,
+			readOnly: false,
+			visible: false,
+		},
+		{
+			enabled: true,
+			org: "org-1",
+			basePath: "/app/demo",
+			manager: true,
+			readOnly: true,
+			visible: false,
+		},
+	])(
+		"enforces flag, workspace and project controls %j",
+		({ enabled, org, basePath, manager, readOnly, visible }) => {
+			mocks.listLinkedMeetings.mockResolvedValue([]);
+			render(
+				<QueryClientProvider client={new QueryClient()}>
+					<ContextMeetingActions
+						projectId="p/1"
+						organizationId={org}
+						basePath={basePath}
+						parlumeEnabled={enabled}
+						project={{
+							canManageMembers: manager,
+							readOnlyMode: readOnly,
+						}}
+					/>
+				</QueryClientProvider>,
+			);
+			const link = screen.queryByRole("link", { name: "Parlume" });
+			if (visible) {
+				expect(link).toHaveAttribute(
+					"href",
+					"/app/demo/projects/p%2F1/parlume",
+				);
+			} else {
+				expect(link).toBeNull();
+			}
+		},
+	);
 });
 
 describe("meetingsAwaitingFirstTranscript", () => {
@@ -112,6 +210,106 @@ describe("meetingsAwaitingFirstTranscript", () => {
 });
 
 describe("ContextMeetingPlaceholders", () => {
+	it("refreshes this project's sources once when a waiting meeting receives a transcript", async () => {
+		mocks.listLinkedMeetings.mockResolvedValue([linked("a"), linked("b")]);
+		const { client } = renderPlaceholders();
+		await screen.findByText("Series a");
+		const invalidate = vi.spyOn(client, "invalidateQueries");
+		mocks.listLinkedMeetings.mockResolvedValue([
+			linked("a", { _count: { transcripts: 1 } }),
+		]);
+		await client.refetchQueries();
+		await waitFor(() => expect(screen.queryByRole("region")).toBeNull());
+		expect(invalidate).toHaveBeenCalledWith({
+			queryKey: [
+				"contexts",
+				{ input: { projectId: "project-1", organizationId: "org-1" } },
+			],
+		});
+		await client.refetchQueries();
+		expect(invalidate).toHaveBeenCalledTimes(1);
+	});
+
+	it.each([
+		{ rows: [] },
+		{
+			rows: [
+				linked("a", {
+					deactivatedAt: new Date(),
+					_count: { transcripts: 1 },
+				}),
+			],
+		},
+	])(
+		"does not refresh sources when a meeting is unlinked (%#)",
+		async ({ rows }) => {
+			mocks.listLinkedMeetings
+				.mockResolvedValueOnce([linked("a")])
+				.mockResolvedValue(rows);
+			const { client } = renderPlaceholders();
+			await screen.findByText("Series a");
+			const invalidate = vi.spyOn(client, "invalidateQueries");
+			await client.refetchQueries();
+			await waitFor(() =>
+				expect(screen.queryByText("Series a")).toBeNull(),
+			);
+			expect(invalidate).not.toHaveBeenCalled();
+		},
+	);
+
+	it.each([
+		["project-2", "org-1"],
+		["project-1", "org-2"],
+	])(
+		"does not transfer meeting transitions across %s in %s",
+		async (projectId, organizationId) => {
+			mocks.listLinkedMeetings
+				.mockResolvedValueOnce([linked("a")])
+				.mockResolvedValue([
+					linked("a", { _count: { transcripts: 1 } }),
+					linked("b"),
+				]);
+			const { client, rerender } = renderPlaceholders();
+			await screen.findByText("Series a");
+			const invalidate = vi.spyOn(client, "invalidateQueries");
+			rerender(
+				<ContextMeetingPlaceholders
+					projectId={projectId}
+					organizationId={organizationId}
+				/>,
+			);
+			await screen.findByText("Series b");
+			expect(invalidate).not.toHaveBeenCalled();
+		},
+	);
+
+	it("offers series repair to managers on sync failure", async () => {
+		mocks.listLinkedMeetings.mockResolvedValue([
+			linked("a", { lastErrorMessage: "Reconnect Teams." }),
+		]);
+		renderPlaceholders({ id: "project-1" });
+		fireEvent.click(
+			await screen.findByRole("button", { name: "Review sync" }),
+		);
+		expect(mocks.openSeries).toHaveBeenCalledTimes(1);
+	});
+
+	it("recovers a failed status check without displaying stale subjects", async () => {
+		mocks.listLinkedMeetings
+			.mockResolvedValueOnce([linked("a")])
+			.mockRejectedValueOnce(new Error("denied"))
+			.mockResolvedValue([linked("b")]);
+		const { client } = renderPlaceholders();
+		await screen.findByText("Series a");
+		await client.refetchQueries();
+		const retry = await screen.findByRole("button", {
+			name: "Check again",
+		});
+		expect(screen.queryByText("Series a")).toBeNull();
+		fireEvent.click(retry);
+		expect(await screen.findByText("Series b")).toBeVisible();
+	});
+
 	it("opens the folder settings from a folder that needs attention", async () => {
 		mocks.listLinkedMeetings.mockResolvedValue([]);
 		renderPlaceholders({ id: "project-1" });

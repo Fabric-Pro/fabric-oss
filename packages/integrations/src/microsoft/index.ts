@@ -2942,6 +2942,9 @@ export async function executeMicrosoftTeamsTool(
 				driveId,
 				folderItemId,
 				itemIds,
+				...(args.includeVersion === true
+					? { includeVersion: true }
+					: {}),
 				onProgress: options.onProgress,
 			});
 		}

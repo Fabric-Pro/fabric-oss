@@ -23,6 +23,7 @@ export const ConsentContext = createContext<{
 	consentState: ConsentState;
 	preferences: ConsentPreferences;
 	hasResponded: boolean;
+	isBannerVisible: boolean;
 	allowAllCookies: () => void;
 	declineAllCookies: () => void;
 	savePreferences: (prefs: Partial<ConsentPreferences>) => void;
@@ -34,6 +35,7 @@ export const ConsentContext = createContext<{
 	consentState: "pending",
 	preferences: { essential: true, analytics: false, marketing: false },
 	hasResponded: false,
+	isBannerVisible: false,
 	allowAllCookies: () => {},
 	declineAllCookies: () => {},
 	savePreferences: () => {},
@@ -375,6 +377,7 @@ export function ConsentProvider({
 	const pathname = usePathname();
 
 	const hasResponded = consentState !== "pending";
+	const isBannerVisible = !hasResponded && !isEmbed;
 
 	const saveConsentState = useCallback(
 		(state: ConsentState, prefs: ConsentPreferences) => {
@@ -495,6 +498,7 @@ export function ConsentProvider({
 				consentState,
 				preferences,
 				hasResponded,
+				isBannerVisible,
 				allowAllCookies,
 				declineAllCookies,
 				savePreferences,
@@ -505,7 +509,7 @@ export function ConsentProvider({
 			}}
 		>
 			{children}
-			{!hasResponded && !isEmbed ? (
+			{isBannerVisible ? (
 				<ConsentBanner
 					onAllowAnalytics={allowAnalytics}
 					onDecline={declineAllCookies}

@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
 	assertEmbeddingModelUsable: vi.fn(),
 	storeCompanyContextPoints: vi.fn(),
 	storeProjectContext: vi.fn(),
+	storeProjectContexts: vi.fn(),
 	get generateQueryEmbedding() {
 		return (this as { generateEmbedding: unknown }).generateEmbedding;
 	},
@@ -45,6 +46,7 @@ vi.mock("@repo/ai", async () => ({
 
 vi.mock("../store", () => ({
 	storeProjectContext: mocks.storeProjectContext,
+	storeProjectContexts: mocks.storeProjectContexts,
 	deleteProjectContext: vi.fn(),
 }));
 
@@ -146,6 +148,10 @@ beforeEach(() => {
 			points.map((point) => `point-${point.chunkIndex}`),
 	);
 	mocks.storeProjectContext.mockResolvedValue("project-point");
+	mocks.storeProjectContexts.mockResolvedValue([
+		"project-point",
+		"project-point-2",
+	]);
 	mocks.getOrganizationRagSettings.mockResolvedValue(null);
 	mocks.getProjectRagSettings.mockResolvedValue({
 		chunkSize: 3000,
@@ -454,7 +460,7 @@ describe("embedProjectContext is unchanged", () => {
 		expect(mocks.generateEmbeddings).not.toHaveBeenCalled();
 	});
 
-	it("still embeds long content chunk by chunk, with the key it was handed", async () => {
+	it("batches enriched content with the project key and stores original passages in order", async () => {
 		const result = await embedProjectContext({
 			contextId: "ctx-1",
 			projectId: "proj-1",
@@ -469,7 +475,7 @@ describe("embedProjectContext is unchanged", () => {
 			success: true,
 			qdrantId: "project-point",
 			chunksCreated: 2,
-			pointIds: ["project-point", "project-point"],
+			pointIds: ["project-point", "project-point-2"],
 		});
 		expect(mocks.generateEmbedding.mock.calls).toEqual([
 			[
@@ -483,35 +489,32 @@ describe("embedProjectContext is unchanged", () => {
 				},
 				{ apiKey: "key" },
 			],
-			[
-				"ctx: part one",
-				{
-					userId: "user-1",
-					organizationId: ORG,
-					projectId: "proj-1",
-					tags: ["project-context", "text", "chunk-0"],
-					featureKey: "knowledge-index",
-				},
-				{ apiKey: "key" },
-			],
-			[
-				"ctx: part two",
-				{
-					userId: "user-1",
-					organizationId: ORG,
-					projectId: "proj-1",
-					tags: ["project-context", "text", "chunk-1"],
-					featureKey: "knowledge-index",
-				},
-				{ apiKey: "key" },
-			],
 		]);
-		expect(mocks.storeProjectContext).toHaveBeenCalledTimes(2);
+		expect(mocks.generateEmbeddings).toHaveBeenCalledExactlyOnceWith(
+			["ctx: part one", "ctx: part two"],
+			{
+				userId: "user-1",
+				organizationId: ORG,
+				projectId: "proj-1",
+				tags: ["project-context", "text"],
+				featureKey: "knowledge-index",
+			},
+			{ apiKey: "key" },
+		);
+		expect(mocks.storeProjectContexts).toHaveBeenCalledExactlyOnceWith([
+			expect.objectContaining({
+				contextId: "ctx-1-chunk-0",
+				content: "part one",
+			}),
+			expect.objectContaining({
+				contextId: "ctx-1-chunk-1",
+				content: "part two",
+			}),
+		]);
 		expect(mocks.markContextAsEmbedded).toHaveBeenCalledWith(
 			"ctx-1",
 			"project-point",
 		);
-		expect(mocks.generateEmbeddings).not.toHaveBeenCalled();
 		expect(mocks.storeCompanyContextPoints).not.toHaveBeenCalled();
 	});
 

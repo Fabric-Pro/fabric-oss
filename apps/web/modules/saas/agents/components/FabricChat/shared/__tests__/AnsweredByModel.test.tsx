@@ -1,5 +1,10 @@
 vi.unmock("next-intl");
 
+import {
+	answerModelInfo,
+	chatAnswerModelInfo,
+} from "@repo/ai/lib/answer-model-info";
+
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { TooltipProvider } from "@ui/components/tooltip";
@@ -23,6 +28,7 @@ function show(
 	},
 	emptyCache = false,
 	client = new QueryClient(),
+	assistantName?: string,
 ) {
 	if (!emptyCache) {
 		client.setQueryData(
@@ -49,12 +55,19 @@ function show(
 				locale="en"
 				messages={{
 					tooltips: {
-						agents: { answeredByModel: "Answered by {model}" },
+						agents: {
+							answeredByAssistant:
+								"Answered by your AI assistant",
+							answeredByModel: "Answered by {model}",
+						},
 					},
 				}}
 			>
 				<TooltipProvider delayDuration={0}>
-					<AnsweredByModel model={model} />
+					<AnsweredByModel
+						assistantName={assistantName}
+						model={model}
+					/>
 				</TooltipProvider>
 			</NextIntlClientProvider>
 		</QueryClientProvider>,
@@ -180,3 +193,45 @@ describe("AnsweredByModel", () => {
 		expect(show().container.textContent).toBe("");
 	});
 });
+
+const privateModel = answerModelInfo({
+	provider: "CUSTOM",
+	modelString: "example-model",
+	deploymentName: "qwen3:4b",
+});
+it("credits the assistant without assuming a custom agent is Stella", () => {
+	fetchModels.mockClear();
+	show(privateModel, true);
+	expect(screen.getByText("Answered by your AI assistant")).toBeVisible();
+	expect(fetchModels).not.toHaveBeenCalled();
+});
+
+it("credits Stella without exposing a private endpoint or fetching a catalog", () => {
+	fetchModels.mockClear();
+	show(privateModel, true, new QueryClient(), "Stella");
+	expect(screen.getByText("Answered by Stella")).toBeVisible();
+	expect(screen.queryByText(/endpoint/i)).toBeNull();
+	expect(fetchModels).not.toHaveBeenCalled();
+});
+
+it.each([
+	["qwen3:0.6b", "Qwen3 0.6B"],
+	["gemma4:12b", "Gemma 4 12B"],
+])(
+	"labels a verified served tag even when the catalog lists another model (%s)",
+	(tag, name) => {
+		fetchModels.mockClear();
+		show(
+			chatAnswerModelInfo({
+				provider: "CUSTOM",
+				modelString: "example-picked",
+				deploymentName: tag,
+			}),
+			true,
+			new QueryClient(),
+			"Stella",
+		);
+		expect(screen.getByText(`Answered by ${name}`)).toBeVisible();
+		expect(fetchModels).not.toHaveBeenCalled();
+	},
+);

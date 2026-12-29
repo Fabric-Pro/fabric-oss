@@ -57,9 +57,14 @@ export function useReturnToRedirect() {
 		}
 
 		// Dispatch event for SettingsReturnBanner to show countdown
-		window.dispatchEvent(new CustomEvent(RETURN_REDIRECT_EVENT));
+		const unhandled = window.dispatchEvent(
+			new CustomEvent(RETURN_REDIRECT_EVENT, { cancelable: true }),
+		);
+		if (!unhandled) {
+			return;
+		}
 
-		// Navigate after countdown (matches banner animation duration)
+		// Fallback for pages without a mounted banner
 		timerRef.current = setTimeout(() => {
 			router.push(returnTo);
 		}, 3000);

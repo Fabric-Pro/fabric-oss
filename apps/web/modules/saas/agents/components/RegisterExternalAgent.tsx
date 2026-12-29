@@ -720,8 +720,7 @@ export function RegisterExternalAgent() {
 									</CardTitle>
 									<CardDescription>
 										Once registered, this agent will be
-										available to Advisor for task
-										delegation.
+										available to Stella for task delegation.
 									</CardDescription>
 								</CardHeader>
 								<CardContent>

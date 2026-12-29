@@ -463,3 +463,42 @@ describe("useFabricToolQuery", () => {
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 });
+
+it("discovers only compatible issue comment tools in the current workspace", async () => {
+	const { issueCommentConnections } = await freshClient();
+	const inputSchema = {
+		properties: {
+			owner: { type: "string" },
+			repo: { type: "string" },
+			issue_number: { type: "integer" },
+			body: { type: "string" },
+		},
+	};
+	fetchMock
+		.mockResolvedValueOnce(
+			toolListResponse([
+				{ name: "github__add_issue_comment", inputSchema },
+				{
+					name: "readonly__add_issue_comment",
+					inputSchema,
+					annotations: { readOnlyHint: true },
+				},
+				{
+					name: "incompatible__add_issue_comment",
+					inputSchema: { ...inputSchema, required: ["other"] },
+				},
+				{ name: "fabric__add_issue_comment", inputSchema },
+			]),
+		)
+		.mockResolvedValueOnce(toolListResponse([]));
+	const signal = new AbortController().signal;
+	expect(await issueCommentConnections("example-org", signal)).toEqual([
+		"github",
+	]);
+	expect(await issueCommentConnections("another-org", signal)).toEqual([]);
+	expect(
+		new Headers(fetchMock.mock.calls.at(-1)?.[1].headers).get(
+			"x-organization-id",
+		),
+	).toBe("another-org");
+});

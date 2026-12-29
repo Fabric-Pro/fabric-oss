@@ -1,7 +1,10 @@
 import type { Prisma } from "@repo/database";
 import { logger } from "@repo/logs";
 import { hasPermission, type Permission } from "@repo/permissions";
-import { resolveEffectiveProjectPermissions } from "./effective-project-permissions";
+import {
+	type EffectiveProjectAccess,
+	resolveEffectiveProjectPermissions,
+} from "./effective-project-permissions";
 
 type ProjectPermissionInput = {
 	userId: string;
@@ -24,6 +27,14 @@ export async function resolveProjectPermissionDecision(
 		userId,
 		client,
 	);
+	return projectPermissionDecision(access, permission);
+}
+
+/** Apply the same gate to multiple controls from one request's access read. */
+export function projectPermissionDecision(
+	access: EffectiveProjectAccess | null,
+	permission: Permission,
+): ProjectPermissionDecision {
 	if (!access) {
 		return { allowed: false, organizationId: null };
 	}

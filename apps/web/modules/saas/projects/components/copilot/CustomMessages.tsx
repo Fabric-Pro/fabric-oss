@@ -407,7 +407,10 @@ export const CustomMessages = ({
 
 	return (
 		<AssistantRunContext.Provider value={inProgress}>
-			<div className="copilotKitMessages" ref={messagesContainerRef}>
+			<div
+				className="copilotKitMessages document-chat-messages"
+				ref={messagesContainerRef}
+			>
 				<div className="copilotKitMessagesContainer">
 					{messages.map((message, index) => {
 						const isCurrentMessage = index === messages.length - 1;

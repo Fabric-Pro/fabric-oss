@@ -68,10 +68,15 @@ export function usePageAgent<T extends object>(
 		[agent],
 	);
 	const [nodeName, setNodeName] = useState("start");
+	// Connecting restores previous RUN_STARTED events, including document
+	// state snapshots. Only the event for the current request represents
+	// a new edit. Replayed frames may hydrate chat, never the editor.
+	const [isHistoryReplay, setHistoryReplay] = useState(false);
 	const previousAgent = useRef(agent);
 	useEffect(() => {
 		if (previousAgent.current !== agent) {
 			previousAgent.current = agent;
+			setHistoryReplay(false);
 			setNodeName("start");
 		}
 		let lastActive = "start";
@@ -81,7 +86,14 @@ export function usePageAgent<T extends object>(
 				lastActive = event.stepName;
 				setNodeName(lastActive);
 			},
-			onRunStartedEvent: () => {
+			onRunStartedEvent: ({ input, event }) => {
+				setHistoryReplay(
+					Boolean(
+						input?.runId &&
+							event?.runId &&
+							input.runId !== event.runId,
+					),
+				);
 				lastActive = "start";
 				interrupted = false;
 				setNodeName("start");
@@ -104,5 +116,5 @@ export function usePageAgent<T extends object>(
 		});
 		return () => subscription?.unsubscribe();
 	}, [agent]);
-	return { state, setState, nodeName, agent };
+	return { state, setState, nodeName, agent, isHistoryReplay };
 }

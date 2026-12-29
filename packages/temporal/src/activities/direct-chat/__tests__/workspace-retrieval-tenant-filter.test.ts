@@ -1,3 +1,4 @@
+import { readEvidenceIndex } from "@repo/ai/lib/stella-evidence";
 /**
  * `retrieveWorkspaceDocumentsActivity` narrows its workspace ids to the call's
  * tenant before it reads anything for them.
@@ -6,7 +7,7 @@
  * some callers hand it ids read back from rows saved long before the run: an
  * agent instance's stored `workspaceIds` could name another organization's
  * workspace until instance writes started refusing it. The rule itself is
- * unit-tested with `filterWorkspaceIdsForTenant` in `@repo/database`; these
+ * unit-tested with `filterSearchWorkspaceIds` in `@repo/database`; these
  * tests pin the activity to it, so a foreign id never reaches the settings
  * lookup, the embedding call or the Qdrant search.
  */
@@ -21,8 +22,7 @@ import { MockEmbeddingModelV4 } from "ai/test";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-	filterWorkspaceIdsForTenant: vi.fn(),
-	getEffectiveRagSettings: vi.fn(),
+	filterSearchWorkspaceIds: vi.fn(),
 	searchMultipleWorkspaces: vi.fn(),
 	get generateQueryEmbedding() {
 		return (this as { generateEmbedding: unknown }).generateEmbedding;
@@ -35,6 +35,10 @@ const mocks = vi.hoisted(() => ({
 // directly so its purpose scope runs without loading the RAG barrel.
 vi.mock("@repo/database", () => ({
 	logAiUsageAsync: mocks.rows,
+	readableWorkspaceWhere: (userId: string, organizationId: string) => ({
+		userId,
+		organizationId,
+	}),
 	db: {
 		workspaceDocumentChunk: { findMany: vi.fn() },
 		chatDocument: {
@@ -43,11 +47,9 @@ vi.mock("@repo/database", () => ({
 			]),
 		},
 	},
-	filterWorkspaceIdsForTenant: (...args: unknown[]) =>
-		mocks.filterWorkspaceIdsForTenant(...args),
+	filterSearchWorkspaceIds: (...args: unknown[]) =>
+		mocks.filterSearchWorkspaceIds(...args),
 	getDefaultRagSettings: () => ({ topK: 5, similarityThreshold: 0.3 }),
-	getEffectiveRagSettings: (...args: unknown[]) =>
-		mocks.getEffectiveRagSettings(...args),
 }));
 
 vi.mock("@repo/ai", () => ({
@@ -119,13 +121,16 @@ const HOSTING_ORGANIZATION: Record<string, string | null> = {
 describe("retrieveWorkspaceDocumentsActivity tenant filter", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		mocks.filterWorkspaceIdsForTenant.mockImplementation(
+		mocks.filterSearchWorkspaceIds.mockImplementation(
 			async (params: {
 				workspaceIds: string[];
 				organizationId: string | null | undefined;
 			}) => {
 				const tenant = params.organizationId ?? null;
 				return {
+					settings: new Map([
+						["ws-a", { topK: 4, similarityThreshold: 0.35 }],
+					]),
 					allowed: params.workspaceIds.filter(
 						(id) => HOSTING_ORGANIZATION[id] === tenant,
 					),
@@ -135,10 +140,6 @@ describe("retrieveWorkspaceDocumentsActivity tenant filter", () => {
 				};
 			},
 		);
-		mocks.getEffectiveRagSettings.mockResolvedValue({
-			topK: 5,
-			similarityThreshold: 0.3,
-		});
 		mocks.generateEmbedding.mockResolvedValue({ embedding: [0.1, 0.2] });
 		mocks.searchMultipleWorkspaces.mockResolvedValue([]);
 	});
@@ -189,7 +190,8 @@ describe("retrieveWorkspaceDocumentsActivity tenant filter", () => {
 			["ws-a", "ws-b"],
 		);
 
-		expect(mocks.filterWorkspaceIdsForTenant).toHaveBeenCalledWith({
+		expect(mocks.filterSearchWorkspaceIds).toHaveBeenCalledWith({
+			includeSettings: true,
 			workspaceIds: ["ws-a", "ws-b"],
 			userId: "user-1",
 			organizationId: "example-org-a",
@@ -198,13 +200,129 @@ describe("retrieveWorkspaceDocumentsActivity tenant filter", () => {
 		expect(mocks.searchMultipleWorkspaces).toHaveBeenCalledWith(
 			expect.objectContaining({
 				workspaceIds: ["ws-a"],
+				topK: 4,
+				minSimilarity: 0.35,
 				organizationId: "example-org-a",
 			}),
 		);
-		expect(mocks.getEffectiveRagSettings).toHaveBeenCalledTimes(1);
-		expect(mocks.getEffectiveRagSettings).toHaveBeenCalledWith("ws-a");
 	});
 
+	it("hydrates only live authorized chunks, with page attribution, and drops revoked hits", async () => {
+		const { db } = await import("@repo/database");
+		const find = vi.mocked(db.workspaceDocumentChunk.findMany);
+		mocks.searchMultipleWorkspaces.mockResolvedValue([
+			{
+				score: 0.99,
+				chunkIndex: 2,
+				chunkId: "opaque-id",
+				workspaceId: "ws-a",
+				documentId: "doc-a",
+				filename: "restricted.txt",
+			},
+			{
+				score: 0.92,
+				chunkIndex: 5,
+				chunkId: "other",
+				workspaceId: "ws-a",
+				documentId: "not-requested",
+				filename: "unselected.txt",
+			},
+		]);
+		const retrieve = () =>
+			retrieveWorkspaceDocumentsActivity(
+				"what changed?",
+				"user-1",
+				"example-org-a",
+				["ws-a"],
+				["doc-a"],
+			);
+		find.mockResolvedValueOnce([]);
+		expect(await retrieve()).toMatchObject({
+			unavailable: true,
+			chunkCount: 0,
+		});
+		expect(find.mock.calls.at(-1)?.[0]?.where).toMatchObject({
+			document: {
+				status: "READY",
+				workspace: {
+					userId: "user-1",
+					organizationId: "example-org-a",
+				},
+			},
+			OR: [
+				{
+					documentId: "doc-a",
+					chunkIndex: 2,
+					document: { workspaceId: "ws-a" },
+				},
+			],
+		});
+		find.mockResolvedValueOnce([
+			{
+				documentId: "doc-a",
+				chunkIndex: 2,
+				pageNumber: 7,
+				content: "Example citation",
+				document: { filename: "current.txt" },
+			},
+		] as never);
+		const answer = await retrieve();
+		expect(answer.context).toContain("current.txt, page 7");
+		expect(readEvidenceIndex(answer.context)).toEqual([
+			"current.txt, page 7",
+		]);
+		expect(answer.context).toContain("Example citation");
+	});
+	it.each([36, 800])(
+		"keeps the matched decision and page in bounded discovery at offset %i",
+		async (offset) => {
+			const { db } = await import("@repo/database");
+			mocks.searchMultipleWorkspaces.mockResolvedValue([
+				{
+					score: 0.98,
+					chunkIndex: 2,
+					chunkId: "hit",
+					workspaceId: "ws-a",
+					documentId: "doc-a",
+				},
+			]);
+			vi.mocked(db.workspaceDocumentChunk.findMany).mockResolvedValueOnce(
+				[
+					{
+						documentId: "doc-a",
+						chunkIndex: 2,
+						pageNumber: 7,
+						content:
+							"x".repeat(offset) +
+							"Shipment review moved to Friday." +
+							"y".repeat(200),
+						document: { filename: "plan.txt" },
+					},
+				] as never,
+			);
+			const answer = await retrieveWorkspaceDocumentsActivity(
+				"Shipment review",
+				"user-1",
+				"example-org-a",
+				["ws-a"],
+				undefined,
+				5,
+				undefined,
+				{ discoveryBudget: 130 },
+			);
+			expect(answer.context).toContain(
+				"Shipment review moved to Friday.",
+			);
+			expect(readEvidenceIndex(answer.context)).toEqual([
+				"plan.txt, page 7",
+			]);
+			expect(answer.discoverySourceIds).toEqual(["doc-a"]);
+			expect(answer.limited).toBe(true);
+			expect(
+				answer.context.split("\n").slice(1).join("\n").length,
+			).toBeLessThanOrEqual(130);
+		},
+	);
 	it("returns the empty result without searching when every id is foreign", async () => {
 		const result = await retrieveWorkspaceDocumentsActivity(
 			"what changed?",
@@ -213,10 +331,9 @@ describe("retrieveWorkspaceDocumentsActivity tenant filter", () => {
 			["ws-b"],
 		);
 
-		expect(result).toEqual({ context: "", chunkCount: 0 });
+		expect(result).toMatchObject({ unavailable: true, chunkCount: 0 });
 		expect(mocks.searchMultipleWorkspaces).not.toHaveBeenCalled();
 		expect(mocks.generateEmbedding).not.toHaveBeenCalled();
-		expect(mocks.getEffectiveRagSettings).not.toHaveBeenCalled();
 	});
 
 	it("attributes the query embedding without widening the workspace tenant filter", async () => {
@@ -250,7 +367,7 @@ describe("retrieveWorkspaceDocumentsActivity tenant filter", () => {
 		"attributes workspace query embeddings to the supplied conversation (%s)",
 		async (usageConversationId) => {
 			mocks.generateEmbedding.mockResolvedValue({ embedding: [0.1] });
-			mocks.filterWorkspaceIdsForTenant.mockResolvedValue({
+			mocks.filterSearchWorkspaceIds.mockResolvedValue({
 				allowed: ["ws-a"],
 				dropped: [],
 			});
@@ -322,13 +439,9 @@ it.each([
 			apiKey: authMode === "apiKey" ? "example-text-key" : "",
 			...(authMode === "federated" && { anthropicBearerSource: vi.fn() }),
 		} as never);
-		mocks.filterWorkspaceIdsForTenant.mockResolvedValue({
+		mocks.filterSearchWorkspaceIds.mockResolvedValue({
 			allowed: ["ws-a"],
 			dropped: [],
-		});
-		mocks.getEffectiveRagSettings.mockResolvedValue({
-			topK: 5,
-			similarityThreshold: 0.3,
 		});
 		mocks.generateEmbedding.mockResolvedValue({ embedding: [0.1] });
 		mocks.generateEmbedding.mockClear();

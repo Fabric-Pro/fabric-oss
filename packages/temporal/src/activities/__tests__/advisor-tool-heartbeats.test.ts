@@ -18,7 +18,7 @@ const mocks = vi.hoisted(() => ({
 	contexts: vi.fn(),
 	chunks: vi.fn(),
 	filter: vi.fn(),
-	settings: vi.fn(),
+
 	access: vi.fn(),
 	meetings: vi.fn(),
 	project: vi.fn(),
@@ -38,10 +38,18 @@ vi.mock("@repo/database", () => ({
 		projectContext: { findMany: mocks.contexts },
 		workspaceDocumentChunk: { findMany: mocks.chunks },
 	},
-	filterWorkspaceIdsForTenant: mocks.filter,
+	readableWorkspaceWhere: (userId: string, organizationId: string) => ({
+		userId,
+		organizationId,
+	}),
+	filterSearchWorkspaceIds: mocks.filter,
 	getDefaultRagSettings: () => ({ topK: 5, similarityThreshold: 0.3 }),
-	getEffectiveRagSettings: mocks.settings,
+
 	hasProjectAccess: mocks.access,
+	getProjectAccessContext: async (...args: unknown[]) =>
+		(await mocks.access(...args))
+			? { organizationId: owner.organizationId }
+			: null,
 	listMeetingTranscriptsByDate: mocks.meetings,
 }));
 vi.mock("@repo/ai", () => ({
@@ -228,7 +236,7 @@ beforeEach(() => {
 		allowed: ["example-workspace"],
 		dropped: [],
 	});
-	mocks.settings.mockResolvedValue({ topK: 5, similarityThreshold: 0.3 });
+
 	mocks.chunks.mockResolvedValue([]);
 	mocks.extract.mockResolvedValue({
 		excerpts: [],
@@ -461,3 +469,12 @@ describe("listMeetingTranscriptsActivity", () => {
 		expect(vi.getTimerCount()).toBe(0);
 	});
 });
+
+// Exercise packing, cancellation and storage with an authorized context reader.
+vi.mock("../shared/stella-context", () => ({
+	canUseProjectSources: async () => true,
+	checkProjectSources: async (_actor: unknown, results: unknown[]) => ({
+		results,
+		notes: new Map(),
+	}),
+}));

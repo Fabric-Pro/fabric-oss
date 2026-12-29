@@ -6,7 +6,7 @@
  * as "no relevant content" and the turn went on. With `options.turnScope`
  * (the trailing argument the orchestrator passes) the retrieval runs inside
  * the turn's dispatch guard and a stop leaves the activity; the other
- * callers, which pass no options, keep the empty result.
+ * callers, which pass no options, report an unavailable search.
  */
 
 import { getDispatchGuard } from "@repo/utils/dispatch-guard";
@@ -21,6 +21,9 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@repo/database", () => ({
+	getProjectAccessContext: vi.fn(async () => ({
+		organizationId: TURN_SCOPE.organizationId,
+	})),
 	checkConversationTurnDispatchable: vi.fn(),
 	db: {},
 	getProjectContextAvailability: vi.fn(),
@@ -157,11 +160,12 @@ describe("retrieveProjectContextsActivity", () => {
 		});
 	});
 
-	it("keeps the empty result for a caller with no turn", async () => {
+	it("reports a retrieval failure for a caller with no turn", async () => {
 		mocks.retrieveProjectContexts.mockRejectedValue(turnStopped());
 
 		await expect(retrieve()).resolves.toEqual({
-			context: "",
+			context: expect.stringContaining("unavailable"),
+			unavailable: true,
 			chunkCount: 0,
 		});
 	});
@@ -362,3 +366,12 @@ it("falls back to the body when matched passage text is empty", async () => {
 	expect(result.context).toContain("Opening".repeat(10));
 	expect(result.context).not.toContain("Opening".repeat(11));
 });
+
+// Exercise packing, cancellation and storage with an authorized context reader.
+vi.mock("../shared/stella-context", () => ({
+	canUseProjectSources: async () => true,
+	checkProjectSources: async (_actor: unknown, results: unknown[]) => ({
+		results,
+		notes: new Map(),
+	}),
+}));

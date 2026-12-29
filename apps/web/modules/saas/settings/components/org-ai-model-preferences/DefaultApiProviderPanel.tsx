@@ -120,6 +120,7 @@ export function DefaultApiProviderSwitchDialog({
 				[
 					"aiConfigStatus",
 					"aiAvailableModels",
+					"ai-models-available",
 					"aiTaskDefaults",
 					"aiOrgPreferences",
 					"aiDefaultProviderSwitch",

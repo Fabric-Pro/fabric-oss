@@ -22,6 +22,7 @@
 
 import { db, loadProjectDatabricksKnowledgeBinding } from "@repo/database";
 import type { AccountDefinition } from "@repo/mcp-registry";
+import { FABRIC_AGENT_ID } from "@repo/utils/page-limits";
 import type { StoredResultEntry } from "../../../workflows/orchestrator/advisor-result-reuse";
 import type { PreloadedHint } from "../../../workflows/orchestrator/types";
 import {
@@ -35,6 +36,7 @@ import {
 	loadAgentDatabricksBindings,
 	mergeDatabricksBindings,
 } from "../../shared/databricks-knowledge";
+import { isRegisteredAgentEndpointAvailable } from "../delegation/resolve-endpoint";
 
 /**
  * Preloaded resources structure
@@ -76,6 +78,8 @@ export interface PreloadedResources {
 	>;
 
 	agents: Array<{
+		/** Eligible for first-round suggestions. Absent on older activity results. */
+		systemSpecialist?: boolean;
 		agentId: string;
 		displayName: string;
 		description: string;
@@ -134,6 +138,8 @@ export interface PreloadResourcesInput {
 	 * what the assistant is told about Fabric itself.
 	 */
 	runsIterativeLoop?: boolean;
+	/** Omit the built-in product overview and docs tool on a standalone definition. */
+	omitStockProductHint?: boolean;
 }
 
 /**
@@ -291,6 +297,7 @@ async function loadFabricSelfKnowledge(
 		organizationId: input.organizationId,
 		projectId: input.projectId,
 		docsToolAvailable: true,
+		...(input.omitStockProductHint ? { omitStockHint: true } : {}),
 	});
 	return hint ? { hint } : undefined;
 }
@@ -518,6 +525,12 @@ async function loadAgents(
 			const metadata = agent.metadata as Record<string, unknown> | null;
 
 			agents.push({
+				...(agent.scope === "SYSTEM" &&
+				agent.agentId !== FABRIC_AGENT_ID &&
+				agent.agentId !== "fabric-ai" &&
+				isRegisteredAgentEndpointAvailable(agent)
+					? { systemSpecialist: true }
+					: {}),
 				agentId: agent.agentId,
 				displayName: agent.displayName,
 				description: agent.description || "",

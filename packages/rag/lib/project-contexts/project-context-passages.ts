@@ -1,3 +1,4 @@
+import { evidenceLabel } from "@repo/ai/lib/stella-evidence";
 import { packPassageBlocks } from "../passage-packer";
 import type { RetrievedContext } from "./retrieval";
 
@@ -9,7 +10,7 @@ const SEPARATOR = "\n\n---\n\n";
 /** Reserve every source opening, then spend spare room by passage relevance. */
 export function compactProjectContextPassages(
 	results: RetrievedContext[],
-	header: string,
+	header: string | ((sourceCount: number) => string),
 	contextMetaHeader: (context: RetrievedContext) => string,
 	options: {
 		maxChars?: number;
@@ -22,13 +23,15 @@ export function compactProjectContextPassages(
 		((id: string) =>
 			`Read the full source with fabric_get_project_source({"source":${JSON.stringify(id)}}).`);
 	const blocks = results.map((r, i) => {
-		const source =
+		const source = evidenceLabel(
 			r.sourcePath ||
-			r.filename ||
-			r.sourceTitle ||
-			r.sourceUrl ||
-			(r.metadata?.filename as string | undefined) ||
-			`Context ${i + 1}`;
+				r.filename ||
+				r.sourceTitle ||
+				r.sourceUrl ||
+				(typeof r.metadata?.filename === "string" &&
+					r.metadata.filename) ||
+				`Context ${i + 1}`,
+		);
 		const summary =
 			r.type === "PROJECT_SUMMARY" || r.metadata?.isSummary === true;
 		const matched = Boolean(r.matchedPassages?.length);
@@ -74,7 +77,7 @@ export function compactProjectContextPassages(
 		omittedNote:
 			"\n[Content omitted to fit the result budget; use the full-source route above where available.]",
 		render: (rendered, omittedBlocks) => ({
-			context: `${header}\n\n${rendered.join(SEPARATOR)}${omittedBlocks ? `\n[${omittedBlocks} source blocks omitted because their headers exceed the result budget; narrow the search to retrieve them.]` : ""}`,
+			context: `${typeof header === "string" ? header : header(rendered.length)}\n\n${rendered.join(SEPARATOR)}${omittedBlocks ? `\n[${omittedBlocks} source blocks omitted because their headers exceed the result budget; narrow the search to retrieve them.]` : ""}`,
 			chunkCount: rendered.length,
 		}),
 		measure: (output) => JSON.stringify(output).length,

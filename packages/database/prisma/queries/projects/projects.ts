@@ -1301,6 +1301,7 @@ export async function getProjectAccessContext(
 	projectId: string,
 	userId: string,
 	client: Prisma.TransactionClient = db,
+	options?: { excludeDeleted?: boolean },
 ): Promise<{ organizationId: string | null } | null> {
 	if (!isNonEmptyId(projectId) || !isNonEmptyId(userId)) {
 		return null;
@@ -1309,6 +1310,9 @@ export async function getProjectAccessContext(
 	const project = await client.project.findFirst({
 		where: {
 			id: projectId,
+			...(options?.excludeDeleted
+				? { deletedAt: null, organization: { deletedAt: null } }
+				: {}),
 		},
 		select: {
 			id: true,
@@ -1406,7 +1410,7 @@ export async function hasProjectAccess(
  * Whether the project is in the trash (soft-deleted, awaiting purge or
  * restore).
  *
- * Deliberately not part of `getProjectAccessContext`: the web app's trash and
+ * By default `getProjectAccessContext` includes these rows because the web app's trash and
  * restore flows resolve access to a deleted project on purpose. A surface that
  * should treat a trashed project as gone, such as the MCP gateway, asks this
  * separately.

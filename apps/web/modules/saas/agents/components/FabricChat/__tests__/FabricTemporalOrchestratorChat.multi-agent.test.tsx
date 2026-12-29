@@ -312,6 +312,7 @@ vi.mock("../shared", async (importOriginal) => ({
 		isLoading,
 		onStop,
 		headerSlot,
+		modelPickerSlot,
 	}: {
 		value: string;
 		onChange: (value: string) => void;
@@ -319,9 +320,13 @@ vi.mock("../shared", async (importOriginal) => ({
 		isLoading?: boolean;
 		onStop?: () => void;
 		headerSlot?: ReactNode;
+		modelPickerSlot?: ReactNode;
 	}) => (
 		<div>
 			{headerSlot}
+			{modelPickerSlot && (
+				<div data-testid="welcome-picker">{modelPickerSlot}</div>
+			)}
 			<textarea
 				aria-label="Message"
 				value={value}
@@ -916,4 +921,12 @@ it("hands preparation to the pending multi-agent turn before its send settles", 
 	await waitFor(() => expect(screen.getByLabelText("Message")).toBeEnabled());
 	expect(screen.getByTestId("send-preparation-status")).toBeEmptyDOMElement();
 	await act(async () => release());
+});
+
+it("offers one model picker outside Options at the start of a chat", async () => {
+	renderChat();
+	const slot = await screen.findByTestId("welcome-picker");
+	expect(
+		slot.contains(screen.getByRole("button", { name: "Pick Alpha" })),
+	).toBe(true);
 });

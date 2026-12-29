@@ -188,7 +188,10 @@ const { POST } = await import("../route");
 const { ProposalPropsRedactingRunner } = await import("../proposal-run-runner");
 const { threadOwners } = await import("../thread-owners");
 
+const allowModel = vi.hoisted(() => vi.fn());
+vi.mock("../document-model", () => ({ allowsDocumentModel: allowModel }));
 interface CallOptions {
+	documentModel?: string;
 	method?: string;
 	organizationId?: string;
 	documentId?: string | null;
@@ -201,6 +204,9 @@ function call(options: CallOptions = {}): Promise<Response> {
 	const query = new URLSearchParams({
 		organizationId: options.organizationId ?? OWNING_ORG,
 	});
+	if (options.documentModel) {
+		query.set("documentModel", options.documentModel);
+	}
 	const documentId =
 		options.documentId === undefined ? DOCUMENT_ID : options.documentId;
 	if (documentId !== null) {
@@ -314,6 +320,46 @@ beforeEach(() => {
 });
 
 describe("/api/copilotkit — chat on a client Proposal", () => {
+	it("uses the document task for the default without an explicit override", async () => {
+		expect((await call()).status).toBe(200);
+		expect(mocks.issueAIToken).toHaveBeenCalledWith(
+			expect.objectContaining({ source: "copilotkit-document" }),
+		);
+		expect(mocks.trackUsage).not.toHaveBeenCalled();
+	});
+	it("does not require or meter a cloud provider for a local pick", async () => {
+		allowModel.mockResolvedValueOnce(true);
+		expect((await call({ documentModel: "ollama:local" })).status).toBe(
+			200,
+		);
+		expect(mocks.trackUsage).not.toHaveBeenCalled();
+		expect(mocks.issueAIToken).toHaveBeenCalledWith(
+			expect.objectContaining({
+				planEligible: true,
+				modelOverride: "ollama:local",
+			}),
+		);
+	});
+	it("signs only authorized model ids on document runs", async () => {
+		allowModel.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+		expect((await call({ documentModel: "invalid" })).status).toBe(412);
+		expect(mocks.issueAIToken).not.toHaveBeenCalled();
+		expect((await call({ documentModel: "selected" })).status).toBe(200);
+		expect(mocks.trackUsage).not.toHaveBeenCalled();
+		expect(allowModel).toHaveBeenCalledWith(
+			expect.objectContaining({
+				agentId: "project_document_generator",
+				documentId: DOCUMENT_ID,
+				pick: "selected",
+			}),
+		);
+		expect(mocks.issueAIToken).toHaveBeenCalledWith(
+			expect.objectContaining({
+				source: "copilotkit-document",
+				modelOverride: "selected",
+			}),
+		);
+	});
 	it("gives a member's run the bound prompt, the settled block and the echo text, and strips steering state", async () => {
 		const response = await call({
 			state: {

@@ -398,6 +398,26 @@ describe("fusion quality", () => {
 });
 
 describe("throwOnRetrievalError — whole-source outage", () => {
+	it("fails strict retrieval when every internal search failed even without an external binding", async () => {
+		loadBindingMock.mockResolvedValue(null);
+		searchMock.mockRejectedValue(new Error("offline"));
+		await expect(
+			retrieveRelevantContextsForSpec({
+				...BASE,
+				throwOnRetrievalError: true,
+			}),
+		).rejects.toThrow("All project context searches failed");
+	});
+	it("distinguishes a missing embeddings provider and preserves the cause", async () => {
+		const cause = new Error("no provider");
+		getProviderConfigMock.mockRejectedValueOnce(cause);
+		await expect(
+			retrieveRelevantContextsForSpec({
+				...BASE,
+				throwOnRetrievalError: true,
+			}),
+		).rejects.toMatchObject({ providerConfiguration: true, cause });
+	});
 	it("throws RetrievalUnavailableError when every Databricks query fails for an enabled binding", async () => {
 		searchMock.mockResolvedValue([qdrantHit("ctx_1")]);
 		queryDbxMock.mockRejectedValue(new Error("workspace unreachable"));

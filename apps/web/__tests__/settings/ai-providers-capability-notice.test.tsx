@@ -122,22 +122,8 @@ function renderOrgForm() {
 	);
 }
 
-/**
- * The card for one provider, found by its own heading rather than by a class,
- * so the assertions stay scoped to a single card in a grid of eleven.
- */
 function getProviderCard(providerName: string): HTMLElement {
-	const heading = screen
-		.getAllByRole("heading", { level: 4 })
-		.find((node) => node.textContent?.trim() === providerName);
-	if (!heading) {
-		throw new Error(`No provider card found for ${providerName}`);
-	}
-	const card = heading.closest("div.relative");
-	if (!card) {
-		throw new Error(`Provider card for ${providerName} has no container`);
-	}
-	return card as HTMLElement;
+	return screen.getByRole("group", { name: providerName });
 }
 
 /**

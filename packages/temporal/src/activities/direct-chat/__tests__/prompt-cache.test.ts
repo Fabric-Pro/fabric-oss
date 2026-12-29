@@ -18,7 +18,7 @@ describe("buildLegacyDirectChatSystemInstructions", () => {
 				frameOutputInstructions: "",
 				currentDateContext: "Today is September 9, 2026.",
 			}),
-		).toBe(`You are Advisor, Fabric's AI assistant that helps users accomplish tasks.
+		).toBe(`You are Stella, Fabric's AI assistant that helps users accomplish tasks.
 
 CAPABILITIES:
 - No tools connected.
@@ -75,7 +75,7 @@ describe("DIRECT_CHAT_CACHEABLE_SYSTEM_PROMPT", () => {
 	// warm cache. Change this literal only when the prefix is meant to change.
 	it("is byte-for-byte the pinned cache prefix", () => {
 		expect(DIRECT_CHAT_CACHEABLE_SYSTEM_PROMPT).toBe(
-			`You are Advisor, Fabric's AI assistant that helps users accomplish tasks.
+			`You are Stella, Fabric's AI assistant that helps users accomplish tasks.
 
 TOOL USAGE GUIDELINES:
 - CAREFULLY read the tool's input schema to understand ALL available filter/query parameters

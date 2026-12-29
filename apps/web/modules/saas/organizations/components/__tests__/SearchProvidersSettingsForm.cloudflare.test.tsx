@@ -94,15 +94,9 @@ function renderForm() {
 async function openDialog(providerHeading: string) {
 	const user = userEvent.setup();
 	renderForm();
-	const heading = await screen.findByRole("heading", {
-		name: providerHeading,
-	});
-	const tile = heading.closest(".app-surface");
-	if (!(tile instanceof HTMLElement)) {
-		throw new Error("provider tile not found");
-	}
+	const row = await screen.findByRole("group", { name: providerHeading });
 	await user.click(
-		within(tile).getByRole("button", { name: /Configure|Edit/ }),
+		within(row).getByRole("button", { name: /Configure|Edit/ }),
 	);
 	return { user, dialog: await screen.findByRole("dialog") };
 }

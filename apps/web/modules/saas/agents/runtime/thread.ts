@@ -10,6 +10,7 @@ import {
 	db,
 	getAgentConversationById,
 } from "@repo/database";
+import { stellaConversationTitle } from "@saas/prompts/lib/prompt-starters";
 import type { RuntimeCaller } from "./engine";
 
 /**
@@ -141,7 +142,7 @@ export async function ensureThread(
 
 /** A conversation title from the first question, as the Direct chat names its own. */
 export function threadTitle(question: string): string {
-	return question.length > 50 ? `${question.slice(0, 50)}...` : question;
+	return stellaConversationTitle(question);
 }
 
 function storedMessages(value: unknown): ConversationMessage[] {

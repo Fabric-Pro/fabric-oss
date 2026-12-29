@@ -58,6 +58,12 @@ it("selects all scalar columns except classified heavy/internal fields and omits
 		createdById: true,
 	});
 	expect(query.select.codingRuns.take).toBe(1);
+	expect(query.select.codingRuns.select).toMatchObject({
+		kind: true,
+		mergedAt: true,
+		providerMetadata: true,
+		storyTask: { select: { id: true } },
+	});
 	expect(query.select.tasks.include.codingRuns.take).toBe(1);
 	expect(query.where).toEqual(
 		withVisibleStories({ projectId: "example-project" }),

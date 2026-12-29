@@ -178,15 +178,12 @@ interface SingleRouteEnvelope {
 	body?: unknown;
 }
 
-/**
- * The single-route `{ method, params, body }` envelope, read from a clone so
- * the runtime can still read the original; null when the body is not JSON.
- */
-export async function readSingleRouteEnvelope(
-	req: Request,
-): Promise<SingleRouteEnvelope | null> {
+/** Parse the bounded transport body without consuming the SDK request. */
+export function readSingleRouteEnvelope(
+	bytes: Uint8Array,
+): SingleRouteEnvelope | null {
 	try {
-		const parsed = JSON.parse(await req.clone().text()) as unknown;
+		const parsed: unknown = JSON.parse(new TextDecoder().decode(bytes));
 		return isRecord(parsed) ? (parsed as SingleRouteEnvelope) : null;
 	} catch {
 		return null;

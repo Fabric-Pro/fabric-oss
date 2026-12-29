@@ -2,6 +2,7 @@ import {
 	type ChatGptPlanChatPreflight,
 	chatGptPlanApiBillingMarker,
 } from "@repo/ai/lib/chatgpt-plan/plan-spent-response";
+import { sourceTitles } from "@repo/ai/lib/stella-evidence";
 import { maybeStripReasoning } from "@repo/api/modules/agents/procedures/conversations/update-conversation";
 import {
 	type ConversationMessage,
@@ -251,6 +252,9 @@ function completedAnswer(
 	const metadata: Record<string, unknown> = {
 		...(result.usage ? { usage: result.usage } : {}),
 		...(result.model ? { model: result.model } : {}),
+		...(result.sources?.length
+			? { sourceTitles: sourceTitles(result.sources) }
+			: {}),
 		...(errorMessage ? { errorMessage } : {}),
 		...(limit ? { limit } : {}),
 		...(result.toolsFailedThisTurn

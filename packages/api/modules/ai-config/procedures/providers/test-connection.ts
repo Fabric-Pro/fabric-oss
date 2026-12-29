@@ -798,6 +798,74 @@ function getProviderTester(
 						message: urlError,
 					};
 				}
+				const model =
+					typeof config?.deploymentName === "string"
+						? config.deploymentName.trim()
+						: "";
+				const endpoint = rawBaseUrl.replace(/\/+$/, "");
+				if (model) {
+					// A model list can contain embeddings, unavailable tags, and reasoning-only
+					// responses. Only a visible chat response verifies a pinned chat model.
+					const start = Date.now();
+					try {
+						const reply = await fetchAgentEndpoint(
+							`${endpoint}/chat/completions`,
+							{
+								method: "POST",
+								headers: {
+									"Content-Type": "application/json",
+									Authorization: `Bearer ${apiKey}`,
+								},
+								body: JSON.stringify({
+									model,
+									messages: [
+										{
+											role: "user",
+											content: "Reply with just OK.",
+										},
+									],
+									stream: false,
+									max_tokens: 256,
+								}),
+								signal: AbortSignal.timeout(45000),
+							},
+						);
+						if (!reply.ok) {
+							return {
+								success: false,
+								message:
+									reply.status === 401 || reply.status === 403
+										? "Check the endpoint credentials."
+										: "The endpoint rejected the chat request. Check the model ID and chat support.",
+							};
+						}
+						const body = (await reply.json()) as {
+							choices?: Array<{
+								message?: { content?: unknown };
+							}>;
+						};
+						const text = body?.choices?.[0]?.message?.content;
+						if (typeof text !== "string" || !text.trim()) {
+							return {
+								success: false,
+								message:
+									"The model returned no visible text in the short test. Try another chat model.",
+							};
+						}
+						return {
+							success: true,
+							message:
+								"The selected model replied to a chat request.",
+							latencyMs: Date.now() - start,
+						};
+					} catch {
+						return {
+							success: false,
+							message:
+								"The chat test failed. Check that Fabric can reach the server and the model is loaded.",
+						};
+					}
+				}
 				return await testOpenAICompatible(
 					apiKey,
 					rawBaseUrl.replace(/\/+$/, ""),

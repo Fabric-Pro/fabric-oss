@@ -63,6 +63,7 @@ type CopilotSidebarSurface =
 	| "loom";
 
 interface CopilotSidebarInputConfig {
+	ModelControl?: import("react").ComponentType<{ disabled: boolean }>;
 	organizationId?: string | null;
 	/**
 	 * Called when extracted content becomes available for a file, with the
@@ -236,7 +237,7 @@ export function createCopilotSidebarInput(config: CopilotSidebarInputConfig) {
 		config.surface ?? "feature-assistant";
 
 	return function CopilotSidebarInput(props: CopilotInputProps) {
-		const { inProgress, onSend, onStop, onUpload, hideStopButton } = props;
+		const { inProgress, onSend, onStop, hideStopButton } = props;
 		const [text, setText] = useState("");
 		const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -735,6 +736,10 @@ export function createCopilotSidebarInput(config: CopilotSidebarInputConfig) {
 								</Tooltip>
 							)}
 
+							{config.ModelControl && (
+								<config.ModelControl disabled={!!inProgress} />
+							)}
+
 							{/* Single paperclip handles both files and images.
 							    The CopilotKit `imageUploadsEnabled` channel is no
 							    longer wired — images flow through the same upload
@@ -852,9 +857,7 @@ export function createCopilotSidebarInput(config: CopilotSidebarInputConfig) {
 				 * input must be technically rendered (any layout-present
 				 * style) for the picker to surface, which `sr-only` provides
 				 * (position:absolute, 1×1 clipped, off-screen) while keeping
-				 * the control invisible to sighted users. The same pattern is
-				 * already used in `WizardFileUploader` and
-				 * `ContextUploaderDialog` for the same reason.
+				 * the control invisible to sighted users.
 				 *
 				 * See https://chromestatus.com/feature/5079176222605312
 				 * (Restrict programmatic click() on hidden file inputs).

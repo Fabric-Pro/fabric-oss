@@ -20,6 +20,7 @@
 
 import { describe, expect, it } from "vitest";
 import {
+	blueprintDecisionPolicies,
 	buildOrgOnlyWithProjectGuestReadPolicySQL,
 	buildParentScopedPolicySQL,
 	buildProjectMemberOrTenantConsistentPolicySQL,
@@ -699,4 +700,19 @@ describe.each([
 			});
 		});
 	});
+});
+
+it("exposes pauses to admitted project members but restricts ledger inserts to the current owner in this tenant", () => {
+	const { select, insert } = blueprintDecisionPolicies();
+	expect(select).toContain("FOR SELECT");
+	expect(select).toContain(
+		'm."projectId" = "project_blueprint_decision"."projectId"',
+	);
+	expect(insert.sql).toContain("FOR INSERT WITH CHECK");
+	expect(insert.sql).toContain('"organizationId"=current_tenant_id()');
+	expect(insert.sql).toContain('"actorId"=current_user_id()');
+	expect(insert.sql).toContain('p."userId"=current_user_id()');
+	expect(insert.sql).toContain(
+		'p."organizationId"="project_blueprint_decision"."organizationId"',
+	);
 });

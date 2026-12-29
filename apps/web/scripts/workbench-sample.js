@@ -1,3 +1,5 @@
+import en from "../../../packages/i18n/translations/en.json";
+
 // Synthetic transport and project data for the visual check.
 const head = "b".repeat(40);
 const base = "a".repeat(40);
@@ -90,13 +92,36 @@ export const orpcClient = {
 			comparison
 				? {
 						...row,
-						loopComparison: {
-							state:
-								location.hash === "#changed"
-									? "changed"
-									: "current",
-							head,
-						},
+						loopComparison:
+							!comparison.headOnly && location.hash !== "#changed"
+								? {
+										state: "ready",
+										head,
+										base,
+										files: [
+											{
+												path: "src/availability.ts",
+												status: "modified",
+												additions: 1,
+												deletions: 1,
+												patch: `@@ -1 +1 @@\n-return requested;\n+return Math.min(requested, available); // ${"Long line ".repeat(12)}`,
+											},
+											{
+												path: "icon.png",
+												status: "added",
+												additions: 0,
+												deletions: 0,
+												patch: null,
+											},
+										],
+									}
+								: {
+										state:
+											location.hash === "#changed"
+												? "changed"
+												: "current",
+										head,
+									},
 					}
 				: row,
 		remoteServers: {
@@ -127,4 +152,11 @@ export const orpcClient = {
 		},
 	},
 };
-export const useTranslations = () => (key) => key;
+export const useOrganizationContext = () => ({
+	organizationId: "org",
+	basePath: "/app/example",
+	isOrgContext: true,
+});
+export const useSeededGuestFlag = () => false;
+export const useTranslations = (namespace) => (key) =>
+	namespace === "workItemActions" ? en.workItemActions[key] : key;

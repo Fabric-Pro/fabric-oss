@@ -1,7 +1,7 @@
 /**
  * The onboarding step tells a new user where the AI assistant lives before
  * they reach the app. The wizard renders outside `FabricAgentLauncherProvider`,
- * so the hint is text, not a button: it names the sidebar "Ask Fabric" button
+ * so the hint is text, not a button: it names the sidebar "Ask Stella" button
  * and shows the launcher's own shortcut label, which must stay in step with
  * the launcher ("⌘J" on macOS, "Ctrl+J" elsewhere).
  *
@@ -75,7 +75,7 @@ const repoRoot = path.resolve(
 
 /** The paragraph's own text holds the button name; the shortcut is in its `<kbd>`. */
 function getHint() {
-	return screen.getByText(/Ask Fabric/);
+	return screen.getByText(/Ask Stella/);
 }
 
 describe("OnboardingStep1 — AI assistant hint", () => {
@@ -87,7 +87,7 @@ describe("OnboardingStep1 — AI assistant hint", () => {
 		vi.restoreAllMocks();
 	});
 
-	it("names the Ask Fabric button and shows the macOS shortcut in a <kbd>", async () => {
+	it("names the Ask Stella button and shows the macOS shortcut in a <kbd>", async () => {
 		setPlatform("MacIntel");
 		renderStep();
 
@@ -150,9 +150,9 @@ describe("OnboardingStep1 — AI assistant hint", () => {
 			"utf8",
 		);
 
-		expect(navSource).toContain('Ask Fabric{" "}');
-		expect(en.onboarding.account.assistantHint).toContain("Ask Fabric");
-		expect(de.onboarding.account.assistantHint).toContain("Ask Fabric");
+		expect(navSource).toContain('Ask Stella{" "}');
+		expect(en.onboarding.account.assistantHint).toContain("Ask Stella");
+		expect(de.onboarding.account.assistantHint).toContain("Ask Stella");
 	});
 
 	// The launcher module is large and the step needs only the label, so it
@@ -171,7 +171,7 @@ describe("OnboardingStep1 — AI assistant hint", () => {
 		expect(stepSource).not.toContain("FabricAgentLauncher");
 	});
 
-	// Below `md` the sidebar shows no "Ask Fabric" label and a phone has no
+	// Below `md` the sidebar shows no "Ask Stella" label and a phone has no
 	// keyboard, so the hint follows the labelled button's own breakpoint.
 	it("is hidden on small screens, where the labelled button is not shown", () => {
 		renderStep();

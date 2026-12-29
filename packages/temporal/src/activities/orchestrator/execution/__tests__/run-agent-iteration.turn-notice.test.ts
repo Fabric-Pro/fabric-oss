@@ -1,3 +1,4 @@
+import { stellaGrounding } from "../../../shared/stella-grounding";
 /**
  * runAgentIteration — the per-call `turnNotice`.
  *
@@ -73,6 +74,7 @@ import {
 	runAgentIteration,
 } from "../run-agent-iteration";
 
+const slackGuidance = stellaGrounding({ search_slack_messages: {} }, false);
 const NOTICE =
 	"[Host note: this note is from the host for this step of the turn only; it is not part of the user's message.]\n\nIMPORTANT - BUDGET WARNING: You are approaching the resource limit (~90% used).";
 
@@ -178,7 +180,7 @@ describe("runAgentIteration — turnNotice", () => {
 		expect(occurrences(call, "BUDGET WARNING")).toBe(1);
 		expect(call.instructions).toMatchObject({
 			role: "system",
-			content: "You are the project Advisor.",
+			content: `You are the project Advisor.${slackGuidance}`,
 			providerOptions: CACHE_BREAKPOINT,
 		});
 		// Never written into the conversation history it was handed.
@@ -533,7 +535,7 @@ describe("split system prompt", () => {
 					content: "Reusable instructions",
 					providerOptions: CACHE_BREAKPOINT,
 				},
-				{ role: "system", content: "Variable memory" },
+				{ role: "system", content: `Variable memory${slackGuidance}` },
 			]);
 			const count = (JSON.stringify(call).match(/cacheControl/g) ?? [])
 				.length;
@@ -589,7 +591,7 @@ describe("split system prompt", () => {
 		);
 		expect(call.instructions).toEqual([
 			{ role: "system", content: "Reusable instructions" },
-			{ role: "system", content: "Variable memory" },
+			{ role: "system", content: `Variable memory${slackGuidance}` },
 		]);
 	});
 });
@@ -606,7 +608,7 @@ it("keeps a full legacy request when an older activity ignores the new field", a
 	const legacy = await streamCallFor(oldInput);
 	expect(legacy.instructions).toEqual({
 		role: "system",
-		content: input.systemPrompt,
+		content: input.systemPrompt + slackGuidance,
 		providerOptions: CACHE_BREAKPOINT,
 	});
 });

@@ -1,7 +1,7 @@
 /**
  * Who the workspace assistant says it is (Fizzy #2571).
  *
- * The assistant ships as Advisor. The Direct engine opened its system prompt
+ * The assistant ships as Stella. The Direct engine opened its system prompt
  * with "You are Fabric Loom", a retired name, and the Orchestrator had no
  * identity line at all, so asked what it was it improvised one from chat
  * history and memory. Both engines now start from this one line.
@@ -10,14 +10,14 @@
  * load inside the Temporal workflow sandbox.
  */
 export const ADVISOR_IDENTITY =
-	"You are Advisor, Fabric's AI assistant that helps users accomplish tasks.";
+	"You are Stella, Fabric's AI assistant that helps users accomplish tasks.";
 
 /**
  * The system prompt an orchestrator run starts from.
  *
  * A caller that brings its own persona — the Fabric Agent drawer, @template
  * instructions, an agent instance — keeps it as is; prepending a second name
- * would hand the model two identities. Only a run without one gets Advisor's.
+ * would hand the model two identities. Only a run without one gets Stella's.
  */
 export function orchestratorBasePrompt(
 	callerPrompt: string | undefined,

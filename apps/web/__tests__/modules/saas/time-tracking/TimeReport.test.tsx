@@ -1,7 +1,8 @@
 /**
  * The organization time report: one row per project with the grand total,
- * a row that opens onto its entries, the message for a month with too many
- * entries, and a CSV export that carries the filters on screen.
+ * a row that opens onto its people and their entries, the message for a
+ * month with too many entries, and a CSV export that carries the filters
+ * on screen.
  */
 
 import { ORPCError } from "@orpc/client";
@@ -261,18 +262,23 @@ describe("TimeReport", () => {
 		});
 	});
 
-	it("opens a project row onto its entries", async () => {
+	it("opens a project row onto its people, and a person onto their entries", async () => {
 		renderReport();
 
 		const alpha = await screen.findByRole("button", { name: "Alpha" });
 		expect(alpha).toHaveAttribute("aria-expanded", "false");
+		expect(screen.queryByRole("button", { name: "Member A" })).toBeNull();
 		expect(screen.queryByText(/Invoice export/)).toBeNull();
 
 		await userEvent.click(alpha);
 
 		expect(alpha).toHaveAttribute("aria-expanded", "true");
+		expect(screen.queryByText(/Invoice export/)).toBeNull();
+
+		await userEvent.click(screen.getByRole("button", { name: "Member A" }));
+
 		expect(
-			screen.getByText(/Member A · Development · Invoice export/),
+			screen.getByText(/Development · Invoice export/),
 		).toBeInTheDocument();
 	});
 
@@ -558,6 +564,9 @@ describe("accessible project report", () => {
 		renderProjectReport(false, true, client);
 		const list = await screen.findByRole("table");
 		await userEvent.click(
+			within(list).getByRole("button", { name: "Member A" }),
+		);
+		await userEvent.click(
 			within(list).getByRole("button", { name: /nextEntries/ }),
 		);
 		expect(
@@ -587,6 +596,9 @@ describe("accessible project report", () => {
 			screen.getByRole("button", { name: "nextMonth" }),
 		);
 		const nextMonth = await screen.findByRole("table");
+		await userEvent.click(
+			within(nextMonth).getByRole("button", { name: "Member A" }),
+		);
 		expect(
 			within(nextMonth).getAllByRole("button", { name: /details/i }),
 		).toHaveLength(50);

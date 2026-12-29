@@ -1,8 +1,12 @@
 import {
 	AzureDevOpsProjectReadError,
+	type AzureDevOpsProjectTarget,
 	dateField,
 	listField,
+	pathSegment,
 	positiveInteger,
+	projectReader,
+	readCanonicalProject,
 	record,
 	stringField,
 } from "./project-read";
@@ -106,4 +110,28 @@ export function storyItemMetadata(
 		requirementsAsOf,
 		sourceUrl,
 	};
+}
+
+/** Read just the state. A project-scoped URL alone does not constrain work item ids. */
+export async function readAzureDevOpsTicketState(
+	target: AzureDevOpsProjectTarget,
+	pat: string,
+	id: number,
+	signal: AbortSignal,
+) {
+	const key = positiveInteger(id);
+	const read = projectReader(
+		target,
+		pat,
+		{ responseBytes: 65536, totalBytes: 131072, totalCharacters: 131072 },
+		signal,
+	);
+	const project = await readCanonicalProject(read, target);
+	const body = await read(`${pathSegment(project.id)}/_apis/wit/workitems`, {
+		ids: String(key),
+		fields: "System.TeamProject,System.State",
+		errorPolicy: "Fail",
+	});
+	const [item] = validateItems(body, [key], project.name);
+	return stringField(record(item.fields)["System.State"]);
 }

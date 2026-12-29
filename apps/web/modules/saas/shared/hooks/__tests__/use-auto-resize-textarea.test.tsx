@@ -6,7 +6,7 @@
 
 import { render, screen } from "@testing-library/react";
 import { useRef } from "react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { useAutoResizeTextarea } from "../use-auto-resize-textarea";
 
 // jsdom does no layout, so scrollHeight is always 0. Model it the way a
@@ -82,4 +82,50 @@ describe("useAutoResizeTextarea", () => {
 
 		expect(textarea.style.height).toBe(`${3 * LINE_HEIGHT}px`);
 	});
+});
+
+it("reflows unchanged text on width changes and disconnects on unmount", () => {
+	let notify = (_width: number) => {};
+	let flush = () => {};
+	const schedule = vi.fn((callback: () => void) => {
+		flush = callback;
+		return 1;
+	});
+	const cancel = vi.fn();
+	vi.stubGlobal("requestAnimationFrame", schedule);
+	vi.stubGlobal("cancelAnimationFrame", cancel);
+	const disconnect = vi.fn();
+	vi.stubGlobal(
+		"ResizeObserver",
+		class {
+			constructor(callback: (entries: unknown[]) => void) {
+				notify = (width: number) =>
+					callback([{ borderBoxSize: [{ inlineSize: width }] }]);
+			}
+			observe() {}
+			disconnect = disconnect;
+		},
+	);
+	try {
+		const { unmount } = render(<Composer value="one line" rows={1} />);
+		const textarea = screen.getByRole("textbox");
+		Object.defineProperty(textarea, "scrollHeight", {
+			value: 96,
+			configurable: true,
+		});
+		notify(0);
+		expect(schedule).not.toHaveBeenCalled();
+		notify(250);
+		notify(250);
+		expect(schedule).toHaveBeenCalledTimes(1);
+		expect(textarea.style.height).toBe("24px");
+		flush();
+		expect(textarea.style.height).toBe("96px");
+		notify(300);
+		unmount();
+		expect(cancel).toHaveBeenCalledWith(1);
+		expect(disconnect).toHaveBeenCalled();
+	} finally {
+		vi.unstubAllGlobals();
+	}
 });

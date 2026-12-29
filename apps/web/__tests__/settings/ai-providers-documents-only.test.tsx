@@ -200,9 +200,7 @@ it.each(["company", "project", "empty", "unavailable"] as const)(
 			})),
 		});
 		renderForm();
-		const card = (await screen.findAllByText("OpenAI"))[0].closest(
-			"div.relative",
-		) as HTMLElement;
+		const card = await screen.findByRole("group", { name: "OpenAI" });
 		await waitFor(() =>
 			expect(
 				within(card).getByRole("button", { name: /Use for Documents/ }),
@@ -344,10 +342,7 @@ it.each([
 			},
 		});
 		renderForm();
-		const heading = await screen.findByRole("heading", {
-			name: displayName,
-		});
-		const card = heading.closest("div.relative") as HTMLElement;
+		const card = await screen.findByRole("group", { name: displayName });
 		expect(await within(card).findByText("Embeddings")).toBeInTheDocument();
 		expect(screen.getByText("Document Search:")).toBeInTheDocument();
 		expect(within(card).queryByRole("switch")).toBeNull();
@@ -377,8 +372,7 @@ it("does not offer the destructive embeddings-only action on an unflagged Anthro
 		},
 	});
 	renderForm();
-	const heading = await screen.findByRole("heading", { name: "Anthropic" });
-	const card = heading.closest("div.relative") as HTMLElement;
+	const card = await screen.findByRole("group", { name: "Anthropic" });
 	expect(await within(card).findByText("Embeddings")).toBeInTheDocument();
 	expect(within(card).queryByRole("switch")).toBeNull();
 });
@@ -405,9 +399,7 @@ it("returns focus to Use for Documents after a Safari-style unfocused click and 
 		},
 	});
 	renderForm();
-	const card = (
-		await screen.findByRole("heading", { name: "OpenAI" })
-	).closest("div.relative") as HTMLElement;
+	const card = await screen.findByRole("group", { name: "OpenAI" });
 	const trigger = await within(card).findByRole("button", {
 		name: /Use for Documents/,
 	});
@@ -424,4 +416,23 @@ it("returns focus to Use for Documents after a Safari-style unfocused click and 
 		within(dialog).getByRole("button", { name: "embeddingsChangeCancel" }),
 	);
 	await waitFor(() => expect(trigger).toHaveFocus());
+});
+
+it("separates a fixed endpoint from the local document search override", async () => {
+	mockGetStatus.mockResolvedValue({
+		...status(false),
+		configuredProviders: [
+			{ provider: "CUSTOM", isDefault: true, hasFixedModel: true },
+		],
+		organizationEmbedding: { source: null, provider: null },
+		localModels: {
+			embedding: { provider: "Ollama", model: "example-embed" },
+		},
+	});
+	renderForm();
+	expect(await screen.findByTestId("local-models-notice")).toHaveTextContent(
+		"Document search · Ollama · example-embed",
+	);
+	expect(screen.queryByText(/No provider selected/)).toBeNull();
+	expect(screen.getByText(/One model handles all text tasks/)).toBeVisible();
 });

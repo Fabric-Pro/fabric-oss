@@ -51,7 +51,7 @@ import {
 } from "@repo/api/lib/requested-organization";
 import { auth } from "@repo/auth";
 import { logger } from "@repo/logs";
-import { withBoundedAgentRequestBody } from "@saas/agents/runtime/request-body";
+import { readBoundedAgentRequest } from "@saas/agents/runtime/request-body";
 import { readThreadAccess } from "@saas/agents/runtime/thread";
 import { headers } from "next/headers";
 import type { NextRequest } from "next/server";
@@ -60,6 +60,7 @@ import {
 	issueCopilotAgentRequest,
 	resolveCopilotTenant,
 } from "./agent-request";
+
 import { copilotDurableRuntime } from "./durable-runs";
 import {
 	readDocumentIdParam,
@@ -488,7 +489,6 @@ export async function POST(req: NextRequest) {
 			);
 		}
 
-		// Resolve per-tenant AI config (cached for TENANT_CACHE_TTL_MS)
 		// An omitted id resolves to the session's active organization, tie
 		// checked the same way; a session with none is refused (ADR-018).
 		const organizationResolution = await resolveRequestedOrganization({
@@ -504,28 +504,43 @@ export async function POST(req: NextRequest) {
 			return forbiddenOrganizationResponse(organizationResolution);
 		}
 		const organizationId = organizationResolution.organizationId;
-		const boundedRequest = await withBoundedAgentRequestBody(req);
-		if (boundedRequest instanceof Response) {
-			return boundedRequest;
+		const result = await readBoundedAgentRequest(req);
+		if (result instanceof Response) {
+			return result;
 		}
+		const { request: boundedRequest, bytes } = result;
 
 		// Only a turn (`agent/run`) is refused for a spent ChatGPT plan and
 		// has its run input rewritten: the mount-time `info` /
 		// `agent/connect` calls must still succeed and resolve nothing.
-		const envelope = await readSingleRouteEnvelope(boundedRequest);
+		const envelope = readSingleRouteEnvelope(bytes);
 		const isAgentRun = envelope?.method === "agent/run";
 		// A suggestion runs the agent too, so it gets the same resolution.
 		const invokesAgent = isAgentRun || envelope?.method === "agent/suggest";
 
-		const resolution = await resolveCopilotTenant({
-			userId: session.user.id,
-			organizationId,
-			isAgentRun,
-		});
-		if (!resolution.ok) {
+		// Discovery and thread control neither start model work nor need a
+		// provider. Keep the real runtime, including thread authorization and
+		// durable replay, but never mint an AI token for these calls. Unknown
+		// envelopes still go through the normal execution checks.
+		const controlRequest =
+			envelope?.method === "info" ||
+			envelope?.method === "agent/connect" ||
+			envelope?.method === "agent/stop";
+		const documentModel = isAgentRun
+			? url.searchParams.get("documentModel")
+			: null;
+		const resolution =
+			controlRequest || documentModel?.startsWith("ollama:")
+				? null
+				: await resolveCopilotTenant({
+						userId: session.user.id,
+						organizationId,
+						isAgentRun,
+					});
+		if (resolution && !resolution.ok) {
 			return resolution.response;
 		}
-		const { tenant } = resolution;
+		const tenant = resolution?.tenant;
 
 		// What the chat may do on its document (Fizzy #2946), resolved per
 		// run and written into the run input the agent receives. The editor
@@ -586,19 +601,54 @@ export async function POST(req: NextRequest) {
 			}
 		}
 
-		const issued = await issueCopilotAgentRequest({
-			userId: session.user.id,
-			organizationId,
-			tenant,
-		});
-		if (!issued.ok) {
+		const agentId = (envelope?.params as { agentId?: unknown } | undefined)
+			?.agentId;
+		const documentId = readDocumentIdParam(url);
+		if (
+			documentModel &&
+			!(await (
+				await import("./document-model")
+			).allowsDocumentModel({
+				userId: session.user.id,
+				organizationId,
+				activeOrganizationId: session.session.activeOrganizationId,
+				impersonatedBy: session.session.impersonatedBy,
+				agentId,
+				documentId,
+				pick: documentModel,
+			}))
+		) {
+			return Response.json(
+				{
+					error: "This model is unavailable. Choose another model or use the default.",
+				},
+				{ status: 412 },
+			);
+		}
+		const issued =
+			tenant || documentModel
+				? await issueCopilotAgentRequest({
+						documentRun:
+							isAgentRun &&
+							agentId === "project_document_generator" &&
+							!!documentId,
+						...(documentModel && { documentModel }),
+						userId: session.user.id,
+						organizationId,
+						tenant,
+					})
+				: null;
+		if (issued && !issued.ok) {
 			return issued.response;
 		}
-		const { headers: agentHeaders, settings } = issued.request;
-		if (isAgentRun)
+		const agentHeaders: Record<string, string> =
+			issued?.request.headers ?? {};
+		const settings = issued?.request.settings ?? null;
+		if (isAgentRun) {
 			agentHeaders["x-fabric-route-setup-ms"] = String(
 				Date.now() - routeStart,
 			);
+		}
 
 		// Build LangGraphHttpAgent wrappers from the module-scope registry.
 		// Cheap: each is just a {url, headers} container.
@@ -708,8 +758,8 @@ export async function POST(req: NextRequest) {
 				userId: session.user.id,
 				organizationId,
 				retryAfter: upstreamResponse.headers.get("Retry-After"),
-				provider: tenant.config.metadata.provider,
-				gatewayUrl: tenant.config.aiGatewayUrl,
+				provider: tenant?.config.metadata.provider,
+				gatewayUrl: tenant?.config.aiGatewayUrl,
 			});
 			const taggedHeaders = new Headers(upstreamResponse.headers);
 			taggedHeaders.set("X-Rate-Limit-Source", "upstream");

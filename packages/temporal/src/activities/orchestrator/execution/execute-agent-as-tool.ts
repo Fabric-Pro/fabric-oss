@@ -4,7 +4,7 @@
  * Executes agents as composable tools within the orchestrator.
  */
 
-import { delegateToAgent, resolveAgentEndpoint } from "../delegation";
+import { delegateToAgent } from "../delegation";
 import { assertTurnDispatchable } from "../turn-dispatch";
 import type { ExecuteAgentAsToolInput } from "../types";
 
@@ -24,25 +24,13 @@ export async function executeAgentAsTool(
 	console.log(`[Orchestrator] Executing agent as tool: ${input.agentId}`);
 	const _startTime = Date.now();
 
-	// First, try to delegate to a real agent via A2A
-	const agent = await resolveAgentEndpoint(
-		input.agentId,
-		input.userId,
-		input.organizationId,
-	);
-
-	if (!agent) {
-		throw new Error(
-			`Agent not found: ${input.agentId}. Ensure the agent is registered in the database. Run 'pnpm --filter @repo/database seed:system-agents' to register system agents.`,
-		);
-	}
-
 	// A delegated agent runs its own model calls; a stopped turn must not
 	// launch one.
 	await assertTurnDispatchable(input.turnScope);
 
 	// Delegate to the agent via A2A protocol
 	const result = await delegateToAgent({
+		...(input.systemSpecialist ? { systemSpecialist: true } : {}),
 		agentId: input.agentId,
 		...(input.modelOverride ? { modelOverride: input.modelOverride } : {}),
 		message:

@@ -1,7 +1,7 @@
 /**
  * How a loaded report becomes the screen: entries grouped under their
- * project in the report's order, the filter lists, and what a failed read
- * means to the user.
+ * project and person in the report's order, the filter lists, and what a
+ * failed read means to the user.
  */
 
 import { ORPCError } from "@orpc/client";
@@ -73,7 +73,7 @@ function report(rows: TimeReportRow[]): TimeReport {
 }
 
 describe("buildReportTable", () => {
-	it("puts each entry under its project, keeping the report's order", () => {
+	it("puts each entry under its project and person, keeping the report's order", () => {
 		const first = row({ workDate: "2026-11-02" });
 		const other = row({
 			projectId: "project-b",
@@ -89,13 +89,77 @@ describe("buildReportTable", () => {
 			"project-a",
 			"project-b",
 		]);
-		expect(table[0].entries).toEqual([first, second]);
-		expect(table[1].entries).toEqual([other]);
+		expect(table[0].people.map((person) => person.entries)).toEqual([
+			[first],
+			[second],
+		]);
+		expect(table[1].people.map((person) => person.entries)).toEqual([
+			[other],
+		]);
 		expect(table[0].peopleCount).toBe(2);
 	});
 
-	it("gives a project with no rows an empty list", () => {
-		expect(buildReportTable(report([]))[1].entries).toEqual([]);
+	it("lists people by name with their own totals, entries in date order", () => {
+		const zoe = row({ userId: "user-2", userName: "Zoe" });
+		const early = row({ userName: "Ana", durationMinutes: 45 });
+		const late = row({
+			userName: "Ana",
+			workDate: "2026-11-05",
+			billable: false,
+			durationMinutes: 30,
+		});
+
+		const { people } = buildReportTable(report([zoe, early, late]))[0];
+
+		expect(people.map((person) => person.userName)).toEqual(["Ana", "Zoe"]);
+		expect(people[0]).toMatchObject({
+			billableMinutes: 45,
+			nonBillableMinutes: 30,
+			totalMinutes: 75,
+			entries: [early, late],
+		});
+	});
+
+	it("keeps namesakes apart and groups deleted accounts by saved name", () => {
+		const { people } = buildReportTable(
+			report([
+				row({ userId: "user-1", userName: "Sam" }),
+				row({ userId: "user-2", userName: "Sam" }),
+				row({ userId: null, userName: "Sam" }),
+				row({ userId: null, userName: "Sam" }),
+			]),
+		)[0];
+
+		expect(
+			people.map((person) => [person.key, person.entries.length]),
+		).toEqual([
+			["deleted:Sam", 2],
+			["user-1", 1],
+			["user-2", 1],
+		]);
+	});
+
+	it("adds the people, deleted accounts included, up to the project", () => {
+		const { people, ...project } = buildReportTable(
+			report([
+				row({ durationMinutes: 45 }),
+				row({ userId: null, userName: "Ann", durationMinutes: 55 }),
+				row({ userId: null, userName: "Bob", durationMinutes: 20 }),
+			]),
+		)[0];
+
+		expect(people.map((person) => person.userName)).toEqual([
+			"Ann",
+			"Bob",
+			"Member A",
+		]);
+		expect(
+			people.reduce((sum, person) => sum + person.totalMinutes, 0),
+		).toBe(project.totalMinutes);
+	});
+
+	it("gives a project with no rows no people", () => {
+		expect(buildReportTable(report([]))[1].people).toEqual([]);
 	});
 });
 

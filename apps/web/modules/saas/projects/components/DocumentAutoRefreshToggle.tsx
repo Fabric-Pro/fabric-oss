@@ -40,6 +40,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { ChangePreview } from "./ChangePreview";
 import { getOrpcCode } from "./field-mapping/orpc-error";
 
 type DocumentRefreshCadence =
@@ -112,6 +113,8 @@ const READ_FAILED_LABEL =
 	"Auto-refresh unavailable — settings could not be loaded";
 
 type DocumentAutoRefreshToggleProps = {
+	savedContent?: string | null;
+	savedVersion?: number | null;
 	documentId: string;
 	projectId: string;
 	className?: string;
@@ -152,6 +155,8 @@ export function DocumentAutoRefreshToggle(
 }
 
 function DocumentAutoRefreshToggleInner({
+	savedVersion,
+	savedContent,
 	documentId,
 	projectId,
 	className,
@@ -223,7 +228,11 @@ function DocumentAutoRefreshToggleInner({
 	const cadence = (query.data?.cadence ??
 		DEFAULT_CADENCE) as DocumentRefreshCadence;
 	const pending = query.data?.pending ?? null;
-
+	const outdated =
+		pending &&
+		(pending.stale ||
+			pending.baselineVersion == null ||
+			(savedVersion != null && pending.baselineVersion !== savedVersion));
 	// A proposal has its own affordance, so repeating "Update drafted for review"
 	// in the settings popover would be noise. Every other outcome has nowhere else
 	// to be seen.
@@ -605,7 +614,10 @@ function DocumentAutoRefreshToggleInner({
 								Review update
 							</Button>
 						</PopoverTrigger>
-						<PopoverContent align="end" className="w-96 space-y-3">
+						<PopoverContent
+							align="end"
+							className="w-[min(32rem,calc(100vw-2rem))] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto space-y-3"
+						>
 							<div className="space-y-1">
 								<p className="font-medium text-sm">
 									Proposed update
@@ -630,11 +642,40 @@ function DocumentAutoRefreshToggleInner({
 									"Fabric drafted an update to this document based on recent project context."}
 							</p>
 
-							<p className="text-muted-foreground text-xs leading-relaxed">
-								Applying creates a new version of this document,
-								authored by you.
-							</p>
-
+							{outdated ? (
+								<p role="alert" className="text-sm">
+									{pending.baselineVersion == null
+										? "This draft has no saved baseline."
+										: `This draft was based on version ${pending.baselineVersion} and may be out of date.`}{" "}
+									Discard it and refresh again.
+								</p>
+							) : (
+								<p className="text-xs text-muted-foreground">
+									Applying creates a new version of this
+									document, authored by you.
+								</p>
+							)}
+							{typeof savedContent !== "string" && (
+								<p className="text-sm">
+									The saved document is unavailable for
+									comparison. Reopen it to review this draft.
+								</p>
+							)}
+							{proposalOpen &&
+								typeof savedContent === "string" &&
+								typeof pending.content === "string" && (
+									<div>
+										<p className="mb-1 text-xs font-medium">
+											Changes from the saved document
+										</p>
+										<div className="max-h-64 overflow-auto rounded-md border py-1">
+											<ChangePreview
+												before={savedContent}
+												after={pending.content}
+											/>
+										</div>
+									</div>
+								)}
 							<div className="flex items-center justify-end gap-2 border-border border-t pt-3">
 								<Button
 									type="button"
@@ -659,7 +700,11 @@ function DocumentAutoRefreshToggleInner({
 									variant="primary"
 									size="sm"
 									className="h-8 gap-1.5 text-xs"
-									disabled={isResolving}
+									disabled={
+										isResolving ||
+										Boolean(outdated) ||
+										typeof savedContent !== "string"
+									}
 									onClick={() => applyMutation.mutate()}
 								>
 									{applyMutation.isPending ? (

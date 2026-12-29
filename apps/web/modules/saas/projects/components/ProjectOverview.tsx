@@ -31,6 +31,10 @@ import {
 import { OverviewShapeSection } from "./overview/OverviewShapeSection";
 import { ProjectBrief } from "./overview/ProjectBrief";
 import {
+	ProjectSourceProgress,
+	type TicketSyncFields,
+} from "./overview/ProjectSourceProgress";
+import {
 	useOverviewEditRequests,
 	useRememberedAboutOpen,
 } from "./overview/useAboutSection";
@@ -43,7 +47,7 @@ import { useProjectReadiness } from "./readiness/ProjectReadinessProvider";
 import { RepositoryImportPanel } from "./repository-import/RepositoryImportPanel";
 import { navigateToProjectSettingsTab } from "./settings-tab-navigation";
 
-type Project = {
+type Project = TicketSyncFields & {
 	id: string;
 	name: string;
 	tags?: string[] | null;
@@ -180,7 +184,20 @@ export function ProjectOverview({
 	const t = useTranslations("projectBrief");
 	const showWork = visibleTabs.includes("stories");
 	const showDecisions = visibleTabs.includes("decisions");
-	const { basePath } = useOrganizationContext();
+	const {
+		basePath,
+		organizationId: currentOrganization,
+		isGuest,
+		userRole,
+		isResolvingOrganization,
+	} = useOrganizationContext();
+	const showSources =
+		visibleTabs.includes("context") &&
+		projectId === project.id &&
+		currentOrganization === organizationId &&
+		!isResolvingOrganization &&
+		isGuest === false &&
+		(userRole === "owner" || userRole === "admin" || userRole === "member");
 	const readiness = useProjectReadiness();
 	const [isDescriptionExpanded, setIsDescriptionExpanded] = useState(false);
 	const [editSection, setEditSection] = useState<EditSection | null>(null);
@@ -371,21 +388,39 @@ export function ProjectOverview({
 						</div>
 					)}
 					{/* The four counts the AI works from, on the same surface. */}
-					<dl
-						data-onboarding-target="overview-metrics"
-						className="mt-3 grid grid-cols-2 gap-3 @lg/brief:grid-cols-4"
-					>
-						{metrics.map((metric) => (
-							<div key={metric.label}>
-								<dt className="text-xs text-muted-foreground">
-									{metric.label}
-								</dt>
-								<dd className="text-sm font-medium tabular-nums text-foreground">
-									{metric.value}
-								</dd>
-							</div>
-						))}
-					</dl>
+					<div data-onboarding-target="overview-metrics">
+						<dl className="mt-3 grid grid-cols-2 gap-3 @lg/brief:grid-cols-4">
+							{metrics.map((metric) => (
+								<div key={metric.label}>
+									<dt className="text-xs text-muted-foreground">
+										{metric.label}
+									</dt>
+									<dd className="text-sm font-medium tabular-nums text-foreground">
+										{metric.value}
+									</dd>
+								</div>
+							))}
+						</dl>
+						{showSources && organizationId && (
+							<ProjectSourceProgress
+								key={JSON.stringify([
+									organizationId,
+									projectId,
+									project._count?.contexts,
+								])}
+								projectId={projectId}
+								organizationId={organizationId}
+								basePath={basePath}
+								sourceCount={project._count?.contexts ?? 0}
+								completeDocuments={
+									visibleTabs.includes("documents")
+										? completedDocs
+										: 0
+								}
+								tickets={showWork ? project : {}}
+							/>
+						)}
+					</div>
 				</section>
 
 				{/* Document pipeline */}

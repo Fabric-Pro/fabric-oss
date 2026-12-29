@@ -373,6 +373,7 @@ vi.mock(
 			isActive: false,
 			showingDiff: false,
 			isApplying: false,
+			isApplyingNow: () => false,
 			isLoading: false,
 			loadingStage: null,
 			elapsedSeconds: 0,
@@ -452,13 +453,20 @@ function tree() {
 	);
 }
 
-async function mount() {
+async function mount(expand = true) {
 	mockEditor = makeEditor(STORED);
 	const view = render(tree());
 	await waitFor(() => {
 		expect(saveMutationReady).toBe(true);
 	});
 	await flush();
+	if (expand) {
+		await userEvent
+			.setup()
+			.click(
+				screen.getByRole("button", { name: "More document actions" }),
+			);
+	}
 	return view;
 }
 
@@ -706,20 +714,22 @@ describe("DocumentEditor — Allow web research in the regenerate confirmation",
 		expect(optionIn(dialog)).toHaveAttribute("aria-checked", "false");
 	});
 
-	it("keeps focus in the confirmation opened from the overflow menu, and gives it back to the menu's button", async () => {
+	it("keeps focus in the confirmation and returns to the expanded regeneration action", async () => {
 		const user = userEvent.setup();
-		await mount();
+		await mount(false);
 		const more = screen.getByRole("button", {
 			name: "More document actions",
 		});
-
+		expect(more).toHaveAttribute("aria-expanded", "false");
+		expect(
+			screen.queryByRole("button", { name: "Regenerate" }),
+		).not.toBeInTheDocument();
 		await user.click(more);
-		await user.click(
-			await screen.findByRole("menuitem", { name: "Regenerate" }),
-		);
+		expect(more).toHaveAttribute("aria-expanded", "true");
+		const regenerate = toolbarRegenerate();
+		await user.click(regenerate);
 		const dialog = await screen.findByRole("dialog", { name: DIALOG_NAME });
-		// The menu hands focus back to its button as it closes; the
-		// confirmation takes it back, onto Cancel as when it opened.
+
 		await flush();
 		expect(dialog).toContainElement(
 			window.document.activeElement as HTMLElement,
@@ -731,7 +741,7 @@ describe("DocumentEditor — Allow web research in the regenerate confirmation",
 		await user.keyboard("{Escape}");
 
 		expect(confirmation()).not.toBeInTheDocument();
-		expect(more).toHaveFocus();
+		expect(regenerate).toHaveFocus();
 	});
 
 	it("gives focus to the editor's frame, not the page body, when the Regenerate that opened it is disabled by the run it starts", async () => {

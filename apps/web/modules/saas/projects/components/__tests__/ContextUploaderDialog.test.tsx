@@ -145,13 +145,12 @@ vi.mock("sonner", () => ({
 	toast: { success: vi.fn(), error: vi.fn() },
 }));
 
-// useOrganizationContext provides org id + slug + basePath. Personal context →
-// organizationId: null, organizationSlug: null, basePath: "/app".
+const org = vi.hoisted(() => ({ id: null as string | null }));
 vi.mock("@saas/organizations/hooks/use-organization-context", () => ({
 	useOrganizationContext: () => ({
-		organizationId: null,
-		organizationSlug: null,
-		basePath: "/app",
+		organizationId: org.id,
+		organizationSlug: org.id ? "example-org" : null,
+		basePath: org.id ? "/app/example-org" : "/app",
 	}),
 }));
 
@@ -253,6 +252,7 @@ const FIRECRAWL_CONFIGURED_ROW = {
 describe("ContextUploaderDialog — editorial cleanup", () => {
 	beforeEach(() => {
 		processLinkMock.mockReset();
+		org.id = null;
 		mcpConfigsListMock.mockReset();
 		contextsListMock.mockReset();
 		getUserSearchProvidersMock.mockReset();
@@ -295,6 +295,7 @@ describe("ContextUploaderDialog — editorial cleanup", () => {
 			/>,
 		);
 
+		await user.click(getTabTrigger("connectors"));
 		const tabIds = [
 			"file",
 			"link",
@@ -317,6 +318,7 @@ describe("ContextUploaderDialog — editorial cleanup", () => {
 		await user.click(getTabTrigger("text"));
 		expect(screen.getByLabelText("Content")).toBeInTheDocument();
 
+		await user.click(getTabTrigger("connectors"));
 		await user.click(getTabTrigger("teams"));
 		expect(
 			screen.getByRole("button", { name: /Select Teams Chats/i }),
@@ -352,6 +354,7 @@ describe("ContextUploaderDialog — editorial cleanup", () => {
 			/>,
 		);
 
+		await user.click(getTabTrigger("connectors"));
 		// Tab is present regardless of config (always in allTabs).
 		expect(getTabTrigger("confluence").getAttribute("role")).toBe("tab");
 
@@ -368,8 +371,23 @@ describe("ContextUploaderDialog — editorial cleanup", () => {
 		).not.toBeInTheDocument();
 	});
 
+	it("never lists unscoped MCP grants while the organization is unresolved", async () => {
+		const user = userEvent.setup();
+		wrap(
+			<ContextUploaderDialog
+				projectId="proj_1"
+				open
+				onOpenChange={vi.fn()}
+			/>,
+		);
+		await user.click(getTabTrigger("connectors"));
+		await user.click(getTabTrigger("confluence"));
+		await user.click(getTabTrigger("notion"));
+		expect(mcpConfigsListMock).not.toHaveBeenCalled();
+	});
 	it("Confluence tab: shows Browse when a Confluence config is detected via catalog tags (AC1.4/AC3.1)", async () => {
 		const user = userEvent.setup();
+		org.id = "example-organization";
 		// Detected by the stable catalog signal (tags), NOT the user-set name.
 		mcpConfigsListMock.mockResolvedValue([
 			{
@@ -387,6 +405,7 @@ describe("ContextUploaderDialog — editorial cleanup", () => {
 			/>,
 		);
 
+		await user.click(getTabTrigger("connectors"));
 		await user.click(getTabTrigger("confluence"));
 		await waitFor(() => {
 			expect(
@@ -411,7 +430,14 @@ describe("ContextUploaderDialog — editorial cleanup", () => {
 		// whole dialog, not just the default tab.
 		assertNoBannedTokens(container);
 
-		for (const id of ["link", "text", "teams", "slack", "notion"]) {
+		for (const id of [
+			"link",
+			"text",
+			"connectors",
+			"teams",
+			"slack",
+			"notion",
+		]) {
 			await user.click(getTabTrigger(id));
 			assertNoBannedTokens(container);
 		}

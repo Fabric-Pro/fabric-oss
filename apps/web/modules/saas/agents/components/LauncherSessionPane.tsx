@@ -15,7 +15,7 @@ import {
 export function LauncherChatLoading() {
 	return (
 		<div className="flex flex-1 items-center justify-center p-8 text-sm text-muted-foreground">
-			Loading Fabric Agent…
+			Loading Stella…
 		</div>
 	);
 }
@@ -57,7 +57,6 @@ export function LauncherSessionPane({
 	onContinue,
 	onRetry,
 	onStartOver,
-	notice,
 	children,
 }: {
 	pane: LauncherPane;
@@ -76,8 +75,6 @@ export function LauncherSessionPane({
 	onContinue: (chat: ContinuedChat) => void;
 	onRetry: () => void;
 	onStartOver: () => void;
-	/** Said above the chat while it shows, such as the engine it runs on. */
-	notice?: ReactNode;
 	children: ReactNode;
 }) {
 	return (
@@ -85,7 +82,7 @@ export function LauncherSessionPane({
 			{!historyOpen && pane.kind === "chat" && pane.conversation ? (
 				<ResumedSessionNote title={resumedTitle} />
 			) : null}
-			{!historyOpen && pane.kind === "chat" ? notice : null}
+
 			{historyOpen ? (
 				<div className="min-h-0 flex-1">
 					<LauncherSessionHistory

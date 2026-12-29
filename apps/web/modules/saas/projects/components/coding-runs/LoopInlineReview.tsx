@@ -4,6 +4,7 @@ import { orpcClient } from "@shared/lib/orpc-client";
 import { orpc } from "@shared/lib/orpc-query-utils";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@ui/components/button";
+import { Checkbox } from "@ui/components/checkbox";
 import {
 	Dialog,
 	DialogContent,
@@ -14,7 +15,9 @@ import {
 	DialogTrigger,
 } from "@ui/components/dialog";
 import { Input } from "@ui/components/input";
+import { Skeleton } from "@ui/components/skeleton";
 import { cn } from "@ui/lib";
+import { useTranslations } from "next-intl";
 import {
 	useEffect,
 	useId,
@@ -23,6 +26,7 @@ import {
 	useSyncExternalStore,
 } from "react";
 import type { LoopEvidenceView } from "../../lib/loop-runs";
+import { RunGitHubSettings } from "./RunGitHubSettings";
 
 export type ReviewTarget = {
 	runId: string;
@@ -256,7 +260,10 @@ export function InlineComparison({
 }) {
 	const { projectId, storyId, runId, organizationId, build } = target;
 	const offline = useOffline();
+	const t = useTranslations("workItemActions");
 	const [selected, select] = useState<string | null>(null);
+	const wrapId = useId();
+	const [wrap, setWrap] = useState(true);
 	const [line, setLine] = useState<string | null>(null);
 	const selectedRow = useRef<HTMLButtonElement>(null);
 	const focusRequested = useRef(!!where);
@@ -299,10 +306,30 @@ export function InlineComparison({
 	const rows = file?.patch ? patchRows(file.patch) : [];
 	const active = line ?? (selected === null && match ? `R${match[2]}` : null);
 	const first = rows.find((r) => r.right !== null || r.left !== null);
-	const hasAnchor = rows.some(
-		(row) =>
-			active === (row.right === null ? `L${row.left}` : `R${row.right}`),
+	function rowId(row: (typeof rows)[number]) {
+		return row.right !== null
+			? `R${row.right}`
+			: row.left !== null
+				? `L${row.left}`
+				: null;
+	}
+	const currentIndex = active
+		? rows.findIndex((row) => active === rowId(row))
+		: -1;
+	const hasAnchor = currentIndex >= 0;
+	const changes = rows.filter(
+		(row, i) =>
+			/^[+-]/.test(row.line) && !/^[+-]/.test(rows[i - 1]?.line ?? ""),
 	);
+	const previous = changes.findLast((r) => r.index < currentIndex);
+	const next = changes.find((r) => r.index > currentIndex);
+	function jump(row: (typeof rows)[number] | undefined) {
+		if (!row) {
+			return;
+		}
+		focusRequested.current = true;
+		setLine(rowId(row));
+	}
 	useEffect(() => {
 		if (
 			active &&
@@ -323,7 +350,18 @@ export function InlineComparison({
 		return <p role="alert">Reconnect to check the diff.</p>;
 	}
 	if (comparison.isFetching) {
-		return <output>Checking the pull request and loading the diff…</output>;
+		return (
+			<div className="space-y-3">
+				<output className="text-sm text-muted-foreground">
+					{t("checking")}
+				</output>
+				<div aria-hidden className="space-y-2 rounded-md border p-3">
+					<Skeleton className="h-4 w-1/3" />
+					<Skeleton className="h-3 w-3/4" />
+					<Skeleton className="h-3 w-1/2" />
+				</div>
+			</div>
+		);
 	}
 	if (comparison.isError || !files) {
 		return (
@@ -337,6 +375,9 @@ export function InlineComparison({
 								? "Connect your GitHub account to view the diff here."
 								: "Inline comparison is unavailable for this change. Review the files on GitHub."}
 				</p>
+				{!comparison.isError && data?.state === "connect" && (
+					<RunGitHubSettings organizationId={organizationId} />
+				)}
 				<Button
 					type="button"
 					size="sm"
@@ -364,168 +405,303 @@ export function InlineComparison({
 					Recheck PR
 				</Button>
 			</div>
-			{files.length > 0 && (
-				<select
-					aria-label="Changed file"
-					value={file?.path ?? ""}
-					onChange={(event) => {
-						select(event.currentTarget.value);
-						setLine(null);
-					}}
-					className="w-full min-w-0 rounded-md border bg-background p-2 text-sm"
-				>
-					{!file && (
-						<option value="" disabled>
-							Choose a changed file
-						</option>
+			<div className="@container">
+				<div
+					className={cn(
+						"min-w-0",
+						files.length > 1 && "@2xl:flex @2xl:gap-3",
 					)}
-					{files.map((f) => (
-						<option key={f.path} value={f.path}>
-							{f.path} (+{f.additions} −{f.deletions})
-						</option>
-					))}
-				</select>
-			)}
-			{!!path && !file && (
-				<output>
-					This finding’s location is outside the displayed changes.
-				</output>
-			)}
-			{file && (
-				<div className="min-w-0 overflow-hidden rounded-md border">
-					<div className="flex flex-wrap items-center gap-2 border-b bg-muted/40 px-3 py-2 text-xs">
-						<span className="min-w-0 flex-1 break-all font-mono">
-							{file.previous && file.previous !== file.path
-								? `${file.previous} → `
-								: ""}
-							{file.path}
-						</span>
-						<span>{file.status}</span>
-						<span className="text-emerald-700 dark:text-emerald-400">
-							+{file.additions}
-						</span>
-						<span className="text-destructive">
-							−{file.deletions}
-						</span>
-					</div>
-					{!file.patch ? (
-						<p className="p-3 text-muted-foreground">
-							No text patch available. Open this file on GitHub.
-						</p>
-					) : (
-						<div className="max-h-[48dvh] overflow-auto font-mono text-xs leading-5">
-							<div className="w-max min-w-full">
-								{rows.map((row) => {
-									const id =
-										row.right !== null
-											? `R${row.right}`
-											: row.left !== null
-												? `L${row.left}`
-												: null;
-									const highlighted = !!id && active === id;
-									return (
+				>
+					{files.length > 1 && (
+						<nav
+							aria-label={t("changedFiles")}
+							className="hidden w-56 shrink-0 space-y-1 @2xl:block"
+						>
+							{files.map((entry) => (
+								<Button
+									variant="ghost"
+									size="sm"
+									type="button"
+									key={entry.path}
+									aria-current={
+										entry.path === file?.path
+											? "true"
+											: undefined
+									}
+									className="h-auto w-full items-baseline gap-2 whitespace-normal text-left text-xs aria-current:bg-muted"
+									onClick={() => {
+										select(entry.path);
+										setLine(null);
+									}}
+								>
+									<span className="min-w-0 flex-1 break-all font-mono">
+										{entry.path}
+									</span>
+									<span className="shrink-0 tabular-nums">
+										<span className="text-success">
+											+{entry.additions}
+										</span>{" "}
+										<span className="text-destructive">
+											−{entry.deletions}
+										</span>
+									</span>
+								</Button>
+							))}
+						</nav>
+					)}
+					<div className="min-w-0 flex-1 space-y-2">
+						{(files.length > 1 || (!file && files.length > 0)) && (
+							<select
+								aria-label="Changed file"
+								value={file?.path ?? ""}
+								onChange={(event) => {
+									select(event.currentTarget.value);
+									setLine(null);
+								}}
+								className={cn(
+									"w-full min-w-0 rounded-lg border bg-background p-2 text-sm",
+									files.length > 1 && "@2xl:hidden",
+								)}
+							>
+								{!file && (
+									<option value="" disabled>
+										Choose a changed file
+									</option>
+								)}
+								{files.map((f) => (
+									<option key={f.path} value={f.path}>
+										{f.path} (+{f.additions} −{f.deletions})
+									</option>
+								))}
+							</select>
+						)}
+						{!!path && !file && (
+							<output>
+								This finding’s location is outside the displayed
+								changes.
+							</output>
+						)}
+						{file && (
+							<div className="min-w-0 overflow-clip rounded-xl border">
+								<div className="flex flex-wrap items-center gap-2 border-b bg-muted/40 px-3 py-2 text-xs">
+									<span className="min-w-0 flex-1 break-all font-mono">
+										{file.previous &&
+										file.previous !== file.path
+											? `${file.previous} → `
+											: ""}
+										{file.path}
+									</span>
+									<span>{file.status}</span>
+									<span className="text-success">
+										+{file.additions}
+									</span>
+									<span className="text-destructive">
+										−{file.deletions}
+									</span>
+								</div>
+								{!file.patch ? (
+									<p className="p-3 text-muted-foreground">
+										No text patch available. Open this file
+										on GitHub.
+									</p>
+								) : (
+									<div className="min-w-0">
+										<div className="sticky top-12 z-1 flex flex-wrap items-center gap-1 border-b bg-background px-2 py-1 text-xs">
+											{changes.length > 0 && (
+												<>
+													<Button
+														size="xs"
+														variant="ghost"
+														type="button"
+														disabled={!previous}
+														onClick={() =>
+															jump(previous)
+														}
+													>
+														↑ {t("diffPrevious")}
+													</Button>
+													<Button
+														size="xs"
+														variant="ghost"
+														type="button"
+														disabled={!next}
+														onClick={() =>
+															jump(next)
+														}
+													>
+														↓ {t("diffNext")}
+													</Button>
+												</>
+											)}
+											<label
+												htmlFor={wrapId}
+												className="ml-auto flex items-center gap-1.5"
+											>
+												<Checkbox
+													id={wrapId}
+													checked={wrap}
+													onCheckedChange={(
+														checked,
+													) =>
+														setWrap(
+															checked === true,
+														)
+													}
+												/>
+												{t("diffWrap")}
+											</label>
+										</div>
 										<div
-											key={row.index}
 											className={cn(
-												"flex items-start",
-												row.line.startsWith("+")
-													? "bg-emerald-500/10"
-													: row.line.startsWith("-")
-														? "bg-red-500/10"
-														: !id
-															? "bg-muted text-muted-foreground"
-															: "",
-												highlighted &&
-													"ring-1 ring-inset ring-primary bg-primary/15",
+												"overflow-x-auto font-mono text-xs leading-5",
+												!wrap && "max-h-96",
 											)}
 										>
-											{id ? (
-												<button
-													type="button"
-													aria-label={`Select ${row.right === null ? "old" : "new"} line ${row.right ?? row.left}`}
-													aria-pressed={highlighted}
-													tabIndex={
-														(
-															hasAnchor
-																? highlighted
-																: row === first
-														)
-															? 0
-															: -1
-													}
-													onKeyDown={(event) => {
-														if (
-															event.key !==
-																"ArrowUp" &&
-															event.key !==
-																"ArrowDown"
-														) {
-															return;
-														}
-														event.preventDefault();
-														const step =
-															event.key ===
-															"ArrowUp"
-																? -1
-																: 1;
-														for (
-															let i =
-																row.index +
-																step;
-															rows[i];
-															i += step
-														) {
-															const next =
-																rows[i];
-															if (
-																next.right !==
-																	null ||
-																next.left !==
-																	null
-															) {
-																focusRequested.current = true;
-																setLine(
-																	next.right ===
-																		null
-																		? `L${next.left}`
-																		: `R${next.right}`,
-																);
-																break;
-															}
-														}
-													}}
-													ref={
-														highlighted
-															? selectedRow
-															: undefined
-													}
-													onClick={() => setLine(id)}
-													className="grid w-20 shrink-0 grid-cols-2 text-right text-muted-foreground hover:text-primary focus-visible:outline-primary"
-												>
-													<span>{row.left}</span>
-													<span>{row.right}</span>
-												</button>
-											) : (
-												<span className="w-20 shrink-0" />
-											)}
-											<span className="whitespace-pre px-3">
-												{row.line}
-											</span>
+											<div
+												className={
+													wrap
+														? "w-full"
+														: "w-max min-w-full"
+												}
+											>
+												{rows.map((row) => {
+													const id = rowId(row);
+													const highlighted =
+														!!id && active === id;
+													return (
+														<div
+															key={row.index}
+															className={cn(
+																"flex items-start",
+																row.line.startsWith(
+																	"+",
+																)
+																	? "bg-success/10"
+																	: row.line.startsWith(
+																				"-",
+																			)
+																		? "bg-destructive/10"
+																		: !id
+																			? "bg-muted text-muted-foreground"
+																			: "",
+																highlighted &&
+																	"ring-1 ring-inset ring-primary bg-primary/15",
+															)}
+														>
+															{id ? (
+																<button
+																	type="button"
+																	aria-label={`Select ${row.right === null ? "old" : "new"} line ${row.right ?? row.left}`}
+																	aria-pressed={
+																		highlighted
+																	}
+																	tabIndex={
+																		(
+																			hasAnchor
+																				? highlighted
+																				: row ===
+																					first
+																		)
+																			? 0
+																			: -1
+																	}
+																	onKeyDown={(
+																		event,
+																	) => {
+																		if (
+																			event.key !==
+																				"ArrowUp" &&
+																			event.key !==
+																				"ArrowDown"
+																		) {
+																			return;
+																		}
+																		event.preventDefault();
+																		const step =
+																			event.key ===
+																			"ArrowUp"
+																				? -1
+																				: 1;
+																		for (
+																			let i =
+																				row.index +
+																				step;
+																			rows[
+																				i
+																			];
+																			i +=
+																				step
+																		) {
+																			const next =
+																				rows[
+																					i
+																				];
+																			if (
+																				rowId(
+																					next,
+																				)
+																			) {
+																				jump(
+																					next,
+																				);
+																				break;
+																			}
+																		}
+																	}}
+																	ref={
+																		highlighted
+																			? selectedRow
+																			: undefined
+																	}
+																	onClick={() =>
+																		setLine(
+																			id,
+																		)
+																	}
+																	className="grid w-20 scroll-mt-32 scroll-mb-12 shrink-0 grid-cols-2 text-right text-muted-foreground hover:text-primary focus-visible:outline-primary"
+																>
+																	<span>
+																		{
+																			row.left
+																		}
+																	</span>
+																	<span>
+																		{
+																			row.right
+																		}
+																	</span>
+																</button>
+															) : (
+																<span className="w-20 shrink-0" />
+															)}
+															<span
+																className={
+																	wrap
+																		? "min-w-0 whitespace-pre-wrap wrap-anywhere px-3"
+																		: "whitespace-pre px-3"
+																}
+															>
+																{row.line}
+															</span>
+														</div>
+													);
+												})}
+											</div>
 										</div>
-									);
-								})}
+									</div>
+								)}
+								{active && (
+									<output className="block break-all border-t px-3 py-2 text-xs">
+										{hasAnchor
+											? `${file.path} · ${active.startsWith("L") ? "old" : "new"} line ${active.slice(1)}`
+											: "The requested line is outside these hunks."}
+									</output>
+								)}
 							</div>
-						</div>
-					)}
-					{active && (
-						<output className="block break-all border-t px-3 py-2 text-xs">
-							{hasAnchor
-								? `${file.path} · ${active.startsWith("L") ? "old" : "new"} line ${active.slice(1)}`
-								: "The requested line is outside these hunks."}
-						</output>
-					)}
+						)}
+					</div>
 				</div>
-			)}
+			</div>
 		</div>
 	);
 }

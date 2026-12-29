@@ -19,6 +19,7 @@ import {
 	getOrganizationDefaultProvider,
 } from "@repo/database";
 import type { AiProviderPurpose } from "@repo/database/prisma/zod";
+import { customModelPolicy } from "./custom-endpoint";
 
 const SPECIALIZED_TASK_TYPES = [
 	"IMAGE",
@@ -61,6 +62,8 @@ export interface ConfiguredGateway {
 	id: string;
 	provider: AIProvider;
 	displayName: string | null;
+	hasFixedModel?: boolean;
+	fixedModelLabel?: string;
 	isDefault: boolean;
 	priority: number;
 	enabledProviders: AIProvider[];
@@ -131,6 +134,7 @@ export async function getConfiguredProviders(
 				id: config.id,
 				provider: config.provider,
 				displayName: config.displayName,
+				...customModelPolicy(config),
 				isDefault:
 					config.isDefault && config.provider === organizationDefault,
 				priority: config.priority,
@@ -170,6 +174,7 @@ export async function getConfiguredProviders(
 				id: config.id,
 				provider: config.provider,
 				displayName: config.displayName,
+				...customModelPolicy(config),
 				isDefault: config.isDefault,
 				priority: config.priority,
 				enabledProviders: providers,

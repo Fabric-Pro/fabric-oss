@@ -460,6 +460,7 @@ vi.mock(
 			isActive: false,
 			showingDiff: false,
 			isApplying: false,
+			isApplyingNow: () => false,
 			isLoading: false,
 			loadingStage: null,
 			elapsedSeconds: 0,

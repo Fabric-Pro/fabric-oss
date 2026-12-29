@@ -64,5 +64,11 @@ export default async function OrganizationFabricAIPage({
 				};
 	}
 
-	return <FabricAIClient initialPreferences={initialPreferences} />;
+	return (
+		<FabricAIClient
+			initialPreferences={initialPreferences}
+			initialOrganizationId={organization.id}
+			initialUserId={session?.user?.id}
+		/>
+	);
 }

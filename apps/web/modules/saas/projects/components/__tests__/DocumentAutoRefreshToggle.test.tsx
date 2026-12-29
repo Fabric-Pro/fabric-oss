@@ -116,7 +116,10 @@ function makeClient() {
  * can drive a REFETCH (the only way to reach the "failed background refetch"
  * branch without also succeeding at something else first).
  */
-function renderToggle(queryClient: QueryClient = makeClient()) {
+function renderToggle(
+	queryClient: QueryClient = makeClient(),
+	savedVersion = 3,
+) {
 	function wrapper({ children }: { children: ReactNode }) {
 		return (
 			<QueryClientProvider client={queryClient}>
@@ -128,6 +131,8 @@ function renderToggle(queryClient: QueryClient = makeClient()) {
 		...render(
 			<DocumentAutoRefreshToggle
 				documentId={DOCUMENT_ID}
+				savedContent="# Existing PRD"
+				savedVersion={savedVersion}
 				projectId={PROJECT_ID}
 			/>,
 			{ wrapper },
@@ -399,6 +404,29 @@ describe("DocumentAutoRefreshToggle — pending proposal", () => {
 		).toBeInTheDocument();
 	});
 
+	it("compares the proposed text with the saved document and prevents applying a stale draft", async () => {
+		const user = userEvent.setup();
+		getAutoRefreshMock.mockResolvedValue(enrolledWithProposal());
+		renderToggle(makeClient(), 4);
+		await openProposal(user);
+		expect(
+			await screen.findByText(/based on version 3/),
+		).toBeInTheDocument();
+		expect(screen.getByText(/− # Existing PRD/)).toBeInTheDocument();
+		expect(screen.getByText(/\+ # Refreshed PRD/)).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
+		expect(screen.getByRole("button", { name: "Discard" })).toBeEnabled();
+		expect(applyProposalMock).not.toHaveBeenCalled();
+	});
+	it("respects a server-side body mismatch even at the same version", async () => {
+		const user = userEvent.setup();
+		getAutoRefreshMock.mockResolvedValue(
+			enrolledWithProposal({ pending: { ...PROPOSAL, stale: true } }),
+		);
+		renderToggle();
+		await openProposal(user);
+		expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
+	});
 	it("shows no proposal affordance when there is nothing pending", async () => {
 		getAutoRefreshMock.mockResolvedValue(settings({ enabled: true }));
 

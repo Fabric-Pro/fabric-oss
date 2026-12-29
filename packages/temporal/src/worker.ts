@@ -33,6 +33,7 @@ import { AiInteractiveActivityInboundInterceptor } from "./lib/ai-interactive-in
 import { AiUsageLimitActivityInboundInterceptor } from "./lib/ai-usage-limit-interceptor";
 import { validateAuditRetentionDays } from "./lib/audit-log-env";
 import { CorrelationActivityInboundInterceptor } from "./lib/correlation-interceptor";
+import { startLocalOllamaWarmup } from "./lib/local-ollama-warmup";
 import { validatePmSyncLogRetentionDays } from "./lib/pm-sync-log-env";
 import { ProjectContextActivityInboundInterceptor } from "./lib/project-context-interceptor";
 import { disconnectRedisPublisher } from "./lib/redis-publisher";
@@ -48,6 +49,7 @@ import {
 	COMPANY_URL_SOURCE_SCRAPER_ACTIVITY_TASK_QUEUE,
 	CONNECTOR_SYNC_ACTIVITY_TASK_QUEUE,
 	CONTEXT_QUALITY_TASK_QUEUE,
+	DIRECT_CHAT_TASK_QUEUE,
 	GLOSSY_EDITION_TASK_QUEUE,
 	ORCHESTRATOR_TASK_QUEUE,
 	PROJECT_DOCUMENT_GENERATION_ACTIVITY_TASK_QUEUE,
@@ -529,17 +531,27 @@ export function selectTaskQueueWorkers(
 		taskQueue === CODE_INDEX_REPOSITORY_ACTIVITY_TASK_QUEUE
 			? CODE_INDEXING_TASK_QUEUE
 			: taskQueue;
+	// Only a worker explicitly assigned to Direct should reserve these slots.
+	const dedicated = env.WORKER_TASK_QUEUES?.split(",").some(
+		(name) => name.trim() === DIRECT_CHAT_TASK_QUEUE,
+	);
+	const queues: readonly TaskQueueWorkerOptions[] = dedicated
+		? [
+				...TASK_QUEUE_WORKERS,
+				{
+					taskQueue: DIRECT_CHAT_TASK_QUEUE,
+					maxConcurrentActivityTaskExecutions: ACTIVITY_SLOTS.fabric,
+					maxConcurrentWorkflowTaskExecutions: 5,
+					// Direct streams cumulative text via activity heartbeats.
+					maxHeartbeatThrottleInterval: "200ms",
+				},
+			]
+		: TASK_QUEUE_WORKERS;
 	const selected = selectTaskQueues(
-		[
-			...new Set(
-				TASK_QUEUE_WORKERS.map((queue) =>
-					selectedQueueName(queue.taskQueue),
-				),
-			),
-		],
+		[...new Set(queues.map((queue) => selectedQueueName(queue.taskQueue)))],
 		env,
 	);
-	return TASK_QUEUE_WORKERS.filter((queue) =>
+	return queues.filter((queue) =>
 		selected.includes(selectedQueueName(queue.taskQueue)),
 	);
 }
@@ -618,6 +630,12 @@ let workersRunning: Promise<unknown> | null = null;
 
 /** Guards against SIGINT and SIGTERM both arriving. */
 let shuttingDown = false;
+let stopWarmup: (() => void) | undefined;
+
+function stopLocalModelsWarmup() {
+	stopWarmup?.();
+	stopWarmup = undefined;
+}
 
 /**
  * How long to let in-flight work finish before exiting anyway. Container
@@ -833,7 +851,19 @@ async function run() {
 		);
 
 		workersRunning = startWorkerRuntime(activeWorkers);
-		await workersRunning;
+		const servesChat = SELECTED_TASK_QUEUE_WORKERS.some(
+			({ taskQueue }) =>
+				taskQueue === ORCHESTRATOR_TASK_QUEUE ||
+				taskQueue === DIRECT_CHAT_TASK_QUEUE,
+		);
+		if (servesChat && !shuttingDown) {
+			stopWarmup = startLocalOllamaWarmup();
+		}
+		try {
+			await workersRunning;
+		} finally {
+			stopLocalModelsWarmup();
+		}
 	} catch (error) {
 		console.error("[Worker] Failed to start worker:", error);
 		process.exit(1);
@@ -849,6 +879,7 @@ function setupShutdownHandlers() {
 			return;
 		}
 		shuttingDown = true;
+		stopLocalModelsWarmup();
 		console.log(`[Worker] Received ${signal}, shutting down gracefully...`);
 
 		// Ask every worker to stop accepting tasks and finish what it holds.

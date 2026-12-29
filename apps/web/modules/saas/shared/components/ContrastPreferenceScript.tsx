@@ -1,14 +1,14 @@
+"use client";
+
 import type { ContrastPreference } from "@repo/utils/contrast-preference";
 import { contrastPreferenceBootstrapScript } from "@saas/shared/lib/contrast-preference-dom";
+import { useServerInsertedHTML } from "next/navigation";
+import { useRef } from "react";
 
 /**
- * Sets the high-contrast class before the authenticated app paints (Fizzy
- * #1444). Rendered by the server layout ahead of any page content, so the
- * browser runs it while parsing, before it lays out what follows.
- *
- * A server component on purpose: an inline script only runs when it arrives in
- * the HTML. On a client-side navigation React inserts it without running it,
- * and `ContrastPreferenceProvider` applies the class on mount instead.
+ * Apply contrast before the authenticated page paints. Only the server HTML
+ * stream needs the script. On client navigation ContrastPreferenceProvider
+ * applies the class in its layout effect.
  */
 export function ContrastPreferenceScript({
 	preference,
@@ -17,12 +17,24 @@ export function ContrastPreferenceScript({
 	preference: ContrastPreference;
 	userId: string;
 }) {
-	return (
-		<script
-			// biome-ignore lint/security/noDangerouslySetInnerHtml: a fixed bootstrap built from module constants and a two-value union (see contrastPreferenceBootstrapScript)
-			dangerouslySetInnerHTML={{
-				__html: contrastPreferenceBootstrapScript(preference, userId),
-			}}
-		/>
-	);
+	const inserted = useRef(false);
+	useServerInsertedHTML(() => {
+		// Next can flush multiple chunks for the same document.
+		if (inserted.current) {
+			return null;
+		}
+		inserted.current = true;
+		return (
+			<script
+				// biome-ignore lint/security/noDangerouslySetInnerHtml: the bootstrap serializes and escapes its inputs in contrastPreferenceBootstrapScript.
+				dangerouslySetInnerHTML={{
+					__html: contrastPreferenceBootstrapScript(
+						preference,
+						userId,
+					),
+				}}
+			/>
+		);
+	});
+	return null;
 }

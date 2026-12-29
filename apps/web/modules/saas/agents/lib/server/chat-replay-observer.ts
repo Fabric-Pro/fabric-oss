@@ -35,9 +35,16 @@ export function createChatReplayObserver(input: {
 	let integrity: (() => Promise<void>) | undefined;
 	let stopped = false;
 	let wakePending = false;
+	let wakeAgain = false;
 	let wakeTimer: ReturnType<typeof setTimeout> | undefined;
 	let lastPoll = 0;
-	let forceIntegrity = false;
+	let textActiveUntil = 0;
+	let firstTextUntil = 0;
+	let receivedNotification = false;
+	let followText = false;
+	let waitingForFirstText = true;
+	let integrityChecks = 0;
+	let pollPending = false;
 	let liveOnly = !input.enabled;
 	let notice: OrchestratorStreamInput = { type: "replay_unavailable" };
 	let delivered: ChatEventCursor | undefined = input.after;
@@ -82,19 +89,57 @@ export function createChatReplayObserver(input: {
 			action: "reattach",
 			expectedOrganizationId: input.organizationId,
 		});
-	const wake = () => {
-		if (liveOnly || !replay || wakePending || stopped || input.isClosed()) {
+	function flushTrailing() {
+		if (wakePending || pollPending) {
 			return;
 		}
-		const delay = 1000 - (Date.now() - lastPoll);
-		if (delay > 0) {
-			if (!wakeTimer) {
-				wakeTimer = setTimeout(() => {
-					wakeTimer = undefined;
-					wake();
-				}, delay);
+		const trailing = wakeAgain && pending.length > 0;
+		wakeAgain = false;
+		// Without notifications, one committed delta earns one more read.
+		// Reuse the same clock and serialized cursor drain as live events.
+		// An empty read ends the chain until the status poll sees more text.
+		const nextBatch = followText && !receivedNotification;
+		followText = false;
+		if (trailing || nextBatch) {
+			wake();
+		}
+	}
+	const wake = (immediate = false) => {
+		if (liveOnly || !replay || stopped || input.isClosed()) {
+			return;
+		}
+		if (wakePending || pollPending) {
+			wakeAgain = true;
+			return;
+		}
+		// A phase or text-start poll may have just missed the first words.
+		// Give that notification one immediate authorized journal read,
+		// then keep the normal cadence even if the journal is lagging.
+		const firstText =
+			waitingForFirstText &&
+			pending.some((event) => event.event === "execution.text_delta");
+		const delay = 150 - (Date.now() - lastPoll);
+		if (!immediate && delay > 0) {
+			if (!wakeTimer || firstText) {
+				// Coalesce notifications arriving in the same tick.
+				clearTimeout(wakeTimer);
+				if (firstText) {
+					waitingForFirstText = false;
+				}
+				wakeTimer = setTimeout(
+					() => {
+						wakeTimer = undefined;
+						wake(firstText);
+					},
+					firstText ? 0 : delay,
+				);
 			}
 			return;
+		}
+		clearTimeout(wakeTimer);
+		wakeTimer = undefined;
+		if (firstText) {
+			waitingForFirstText = false;
 		}
 		wakePending = true;
 		lastPoll = Date.now();
@@ -108,6 +153,7 @@ export function createChatReplayObserver(input: {
 			})
 			.finally(() => {
 				wakePending = false;
+				flushTrailing();
 			});
 	};
 	return {
@@ -131,7 +177,15 @@ export function createChatReplayObserver(input: {
 				return authorized;
 			}
 			const handle = authorized.handle;
+			// The first status poll often arrives before the worker has written
+			// iteration_start. Give fresh turns a short window at the normal
+			// streaming cadence, without scheduling background reads.
+			if (!input.after) {
+				firstTextUntil = Date.now() + 2000;
+			}
 			integrity = async () => {
+				// A check already underway cannot attest to the final state.
+				integrityChecks++;
 				let status: unknown;
 				try {
 					let timer: ReturnType<typeof setTimeout> | undefined;
@@ -165,7 +219,7 @@ export function createChatReplayObserver(input: {
 					}
 					throw error;
 				}
-				forceIntegrity = false;
+
 				if (
 					!status ||
 					typeof status !== "object" ||
@@ -195,6 +249,19 @@ export function createChatReplayObserver(input: {
 				},
 				validateIntegrity: () => integrity?.() ?? Promise.resolve(),
 				send: (event) => {
+					if (
+						event.type === "text_start" ||
+						event.type === "text_delta"
+					) {
+						textActiveUntil = Date.now() + 1000;
+					}
+					if (event.type === "text_start" && waitingForFirstText) {
+						firstTextUntil = Date.now() + 4000;
+					}
+					followText = event.type === "text_delta";
+					if (followText) {
+						waitingForFirstText = false;
+					}
 					input.send(event);
 					delivered = event.eventCursor ?? delivered;
 					pending = pending.filter(
@@ -235,6 +302,7 @@ export function createChatReplayObserver(input: {
 					event.data.provider,
 				);
 			}
+			receivedNotification = true;
 			pending.push(event);
 			if (event.replayUnavailable || pending.length >= 200) {
 				degrade();
@@ -247,18 +315,39 @@ export function createChatReplayObserver(input: {
 			if (liveOnly) {
 				return;
 			}
-			if (terminal || Date.now() - lastPoll >= 1000) {
-				forceIntegrity = terminal;
+			// Status polling recovers missing notifications and restarts
+			// a paused stream. Idle turns continue to back off.
+			const now = Date.now();
+			const awaitingText =
+				waitingForFirstText &&
+				!receivedNotification &&
+				now < firstTextUntil;
+			const interval = awaitingText || now < textActiveUntil ? 150 : 1000;
+			if (
+				terminal ||
+				(!wakePending && !pollPending && now - lastPoll >= interval)
+			) {
+				clearTimeout(wakeTimer);
+				wakeTimer = undefined;
+				pollPending = true;
+				const priorChecks = integrityChecks;
 				try {
 					await replay?.();
-					if (terminal && forceIntegrity) {
+					if (
+						terminal &&
+						!liveOnly &&
+						priorChecks === integrityChecks
+					) {
 						await integrity?.();
 					}
 				} catch (error) {
 					failed(error);
 				} finally {
 					lastPoll = Date.now();
-					forceIntegrity = false;
+					pollPending = false;
+					if (!terminal) {
+						flushTrailing();
+					}
 				}
 			}
 			if (terminal) {

@@ -28,7 +28,7 @@ export function AnsweredClarification({
 						aria-hidden="true"
 					/>
 					<span className="whitespace-pre-wrap break-words">
-						<span className="sr-only">Advisor asked: </span>
+						<span className="sr-only">Stella asked: </span>
 						{turn.question}
 					</span>
 				</p>

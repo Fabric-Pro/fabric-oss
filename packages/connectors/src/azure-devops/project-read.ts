@@ -114,6 +114,7 @@ export function projectReader(
 	target: AzureDevOpsProjectTarget,
 	pat: string,
 	limits?: ProjectReadBodyLimits,
+	signal?: AbortSignal,
 ) {
 	if (
 		!azureDevOpsOrganization([target.organization]) ||
@@ -204,7 +205,9 @@ export function projectReader(
 			const response = await fetch(url, {
 				method: query === undefined ? "GET" : "POST",
 				redirect: "error",
-				signal: AbortSignal.timeout(timeout),
+				signal: signal
+					? AbortSignal.any([signal, AbortSignal.timeout(timeout)])
+					: AbortSignal.timeout(timeout),
 				headers: {
 					Authorization: `Basic ${Buffer.from(`:${pat}`).toString("base64")}`,
 					Accept: "application/json",

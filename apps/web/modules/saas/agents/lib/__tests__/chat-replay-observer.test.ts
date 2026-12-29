@@ -243,3 +243,206 @@ it.each([
 		expect(run.send).not.toHaveBeenCalled();
 	},
 );
+
+it("delivers initial text immediately after a status poll and batches later tokens", async () => {
+	const run = observer();
+	await run.observer.initialize();
+	await run.observer.beforeState(false);
+	h.read.mockResolvedValueOnce([{ ...event(), cursor: cursor() }]);
+	run.observer.onExecutionEvent(event());
+	await vi.advanceTimersByTimeAsync(0);
+	expect(run.send.mock.calls.map(([e]) => e.content)).toEqual(["1"]);
+	h.read.mockResolvedValueOnce([{ ...event("2"), cursor: cursor("2") }]);
+	run.observer.onExecutionEvent(event("2"));
+	await vi.advanceTimersByTimeAsync(100);
+	expect(h.read).toHaveBeenCalledTimes(2);
+	await vi.advanceTimersByTimeAsync(50);
+	expect(run.send.mock.calls.map(([e]) => e.content)).toEqual(["1", "2"]);
+});
+
+it("streams committed words in small batches between status polls without idle reads", async () => {
+	const run = observer();
+	await run.observer.initialize();
+	await run.observer.beforeState(false);
+	h.read.mockResolvedValueOnce([{ ...event(), cursor: cursor() }]);
+	for (let i = 1; i <= 4; i++) {
+		run.observer.onExecutionEvent(event(String(i)));
+	}
+	await vi.advanceTimersByTimeAsync(180);
+	expect(run.send).toHaveBeenCalledWith({
+		type: "text_delta",
+		content: "1",
+		eventCursor: cursor(),
+	});
+	expect(h.read).toHaveBeenCalledTimes(2);
+	h.read.mockResolvedValueOnce(
+		["2", "3", "4"].map((i) => ({ ...event(i), cursor: cursor(i) })),
+	);
+	run.observer.onExecutionEvent(event("4"));
+	await vi.advanceTimersByTimeAsync(180);
+	expect(run.send.mock.calls.map(([e]) => e.content)).toEqual([
+		"1",
+		"2",
+		"3",
+		"4",
+	]);
+	await vi.advanceTimersByTimeAsync(2000);
+	expect(h.read).toHaveBeenCalledTimes(3);
+});
+it("schedules a trailing text notification received while reading the journal", async () => {
+	const run = observer();
+	await run.observer.initialize();
+	h.read
+		.mockImplementationOnce(async () => {
+			run.observer.onExecutionEvent(event("2"));
+			return [{ ...event(), cursor: cursor() }];
+		})
+		.mockResolvedValueOnce([{ ...event("2"), cursor: cursor("2") }]);
+	run.observer.onExecutionEvent(event());
+	await vi.advanceTimersByTimeAsync(250);
+	expect(run.send.mock.calls.map(([e]) => e.content)).toEqual(["1", "2"]);
+});
+
+it("follows committed text without waiting for workflow status when notifications are absent", async () => {
+	const run = observer();
+	await run.observer.initialize();
+	h.read
+		.mockResolvedValueOnce([{ ...event(), cursor: cursor() }])
+		.mockResolvedValueOnce([{ ...event("2"), cursor: cursor("2") }]);
+	await run.observer.beforeState(false);
+	await vi.advanceTimersByTimeAsync(149);
+	expect(h.read).toHaveBeenCalledTimes(1);
+	await vi.advanceTimersByTimeAsync(1);
+	expect(run.send.mock.calls.map(([e]) => e.content)).toEqual(["1", "2"]);
+	expect(h.read).toHaveBeenLastCalledWith(
+		expect.objectContaining({ after: cursor() }),
+	);
+	await vi.advanceTimersByTimeAsync(2000);
+	expect(h.read).toHaveBeenCalledTimes(3);
+	expect(h.query).toHaveBeenCalledTimes(2);
+});
+it("cancels unattended text reads when the turn completes", async () => {
+	const run = observer();
+	await run.observer.initialize();
+	h.read.mockResolvedValueOnce([{ ...event(), cursor: cursor() }]);
+	await run.observer.beforeState(false);
+	await run.observer.beforeState(true);
+	await vi.advanceTimersByTimeAsync(1000);
+	expect(h.read).toHaveBeenCalledTimes(2);
+	expect(vi.getTimerCount()).toBe(0);
+});
+it("streams between polls without Redis and backs off after output stops", async () => {
+	const run = observer();
+	await run.observer.initialize();
+	h.read.mockResolvedValueOnce([
+		{
+			event: "execution.iteration_start",
+			data: { iteration: 1 },
+			cursor: cursor(),
+		},
+	]);
+	await run.observer.beforeState(false);
+	for (const i of ["2", "3"]) {
+		// Commit each row before the next read, whether triggered by
+		// the text timer or the status poll.
+		h.read.mockResolvedValueOnce([{ ...event(i), cursor: cursor(i) }]);
+		await vi.advanceTimersByTimeAsync(200);
+		await run.observer.beforeState(false);
+		expect(run.send).toHaveBeenLastCalledWith({
+			type: "text_delta",
+			content: i,
+			eventCursor: cursor(i),
+		});
+	}
+	await vi.advanceTimersByTimeAsync(1500);
+	// Three rows plus one empty trailing read, then no idle timer.
+	expect(h.read).toHaveBeenCalledTimes(4);
+	await run.observer.beforeState(false);
+	await vi.advanceTimersByTimeAsync(200);
+	await run.observer.beforeState(false);
+	expect(h.read).toHaveBeenCalledTimes(5);
+	expect(h.query).toHaveBeenCalledTimes(3);
+});
+
+it("requires a fresh integrity check when a live query was already running at completion", async () => {
+	const run = observer();
+	await run.observer.initialize();
+	let release!: (value: unknown) => void;
+	h.read.mockResolvedValueOnce([{ ...event(), cursor: cursor() }]);
+	h.query
+		.mockReturnValueOnce(
+			new Promise((resolve) => {
+				release = resolve;
+			}),
+		)
+		.mockResolvedValueOnce({ version: 1, unavailable: true });
+	run.observer.onExecutionEvent(event());
+	await vi.advanceTimersByTimeAsync(0);
+	expect(h.query).toHaveBeenCalledTimes(1);
+	const terminal = run.observer.beforeState(true);
+	release({ version: 1, unavailable: false });
+	await terminal;
+	expect(run.send).toHaveBeenLastCalledWith({ type: "replay_unavailable" });
+});
+
+it("does not re-read a row when notified during a status poll that includes it", async () => {
+	const run = observer();
+	await run.observer.initialize();
+	h.read.mockImplementationOnce(async () => {
+		run.observer.onExecutionEvent(event());
+		return [{ ...event(), cursor: cursor() }];
+	});
+	await run.observer.beforeState(false);
+	await vi.advanceTimersByTimeAsync(300);
+	expect(h.read).toHaveBeenCalledTimes(1);
+});
+
+it("catches a fast answer starting just after an empty poll without Redis", async () => {
+	const run = observer();
+	await run.observer.initialize();
+	await run.observer.beforeState(false);
+	h.read.mockResolvedValueOnce([
+		{
+			event: "execution.iteration_start",
+			data: { iteration: 1 },
+			cursor: cursor(),
+		},
+	]);
+	await vi.advanceTimersByTimeAsync(200);
+	await run.observer.beforeState(false);
+	expect(run.send).toHaveBeenLastCalledWith(
+		expect.objectContaining({ type: "text_start" }),
+	);
+	await vi.advanceTimersByTimeAsync(200);
+	h.read.mockResolvedValueOnce([{ ...event("2"), cursor: cursor("2") }]);
+	await run.observer.beforeState(false);
+	expect(run.send).toHaveBeenLastCalledWith(
+		expect.objectContaining({ type: "text_delta", content: "2" }),
+	);
+	expect(h.query).toHaveBeenCalledTimes(2);
+});
+
+it("keeps checking during a short model delay and backs off when idle", async () => {
+	const run = observer();
+	await run.observer.initialize();
+	h.read.mockResolvedValueOnce([
+		{
+			event: "execution.iteration_start",
+			data: { iteration: 1 },
+			cursor: cursor(),
+		},
+	]);
+	await run.observer.beforeState(false);
+	await vi.advanceTimersByTimeAsync(1200);
+	await run.observer.beforeState(false);
+	await vi.advanceTimersByTimeAsync(200);
+	await run.observer.beforeState(false);
+	expect(h.read).toHaveBeenCalledTimes(3);
+	await vi.advanceTimersByTimeAsync(5000);
+	await run.observer.beforeState(false);
+	await vi.advanceTimersByTimeAsync(200);
+	await run.observer.beforeState(false);
+	expect(h.read).toHaveBeenCalledTimes(4);
+	expect(h.query).toHaveBeenCalledTimes(1);
+	expect(vi.getTimerCount()).toBe(0);
+});

@@ -27,6 +27,10 @@ export const getDocumentProcedure = tenantProtectedProcedure
 			projectId: z.string(),
 			id: z.string(),
 			organizationId: z.string().nullable().optional(),
+			includeVersions: z
+				.boolean()
+				.optional()
+				.describe("Include the ten latest versions (default true)."),
 		}),
 	)
 	.handler(async ({ input, context }) => {
@@ -50,7 +54,9 @@ export const getDocumentProcedure = tenantProtectedProcedure
 		}
 
 		// Get document
-		const document = await getDocumentById(input.id);
+		const document = await getDocumentById(input.id, {
+			includeVersions: input.includeVersions,
+		});
 
 		if (!document || document.projectId !== input.projectId) {
 			throw new ORPCError("NOT_FOUND", {

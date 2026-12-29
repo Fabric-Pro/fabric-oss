@@ -156,6 +156,43 @@ beforeEach(() => {
 const ids = (results: Array<{ id: string }>) => results.map((r) => r.id);
 
 describe("without the quota", () => {
+	it("rewards independent matches and ignores unusable passages and invalid scores", async () => {
+		chunkTextMock.mockReturnValue([{ content: "one" }, { content: "two" }]);
+		searchMock
+			.mockResolvedValueOnce([
+				{ contextId: "ctx_3", score: Number.NaN, content: "broken" },
+				{ contextId: "ctx_1", score: 0.98, content: "single" },
+				{ contextId: "ctx_2", score: 0.8, content: "usable" },
+			])
+			.mockResolvedValueOnce([
+				{
+					contextId: "ctx_3",
+					score: Number.POSITIVE_INFINITY,
+					content: "broken",
+				},
+				{ contextId: "ctx_2", score: 0.99, content: "  " },
+				{ contextId: "ctx_4", score: 0.7, content: "  " },
+			]);
+		const results = await retrieveRelevantContextsForSpec(BASE);
+		expect(ids(results)).toEqual(["ctx_2", "ctx_1", "ctx_4"]);
+		expect(results[0].content).toBe("usable");
+		expect(results[2].content).toBe("transcript ctx_4");
+	});
+	it("counts a source once per query and cites its strongest passage", async () => {
+		searchMock.mockResolvedValueOnce([
+			{ contextId: "ctx_1", score: 0.99, content: "Best" },
+			{ contextId: "ctx_2", score: 0.8, content: "Older" },
+			{ contextId: "ctx_2", score: 0.95, content: "More relevant" },
+			{ contextId: "ctx_2", score: 0.2, content: "Noise" },
+			{ contextId: "ctx_3", score: 0.6, content: "Third" },
+		]);
+		const results = await retrieveRelevantContextsForSpec(BASE);
+		expect(ids(results)).toEqual(["ctx_1", "ctx_2", "ctx_3"]);
+		expect(results[1]).toMatchObject({
+			content: "More relevant",
+			ingestedAt: OLD.toISOString(),
+		});
+	});
 	it("takes the top topK by rank, exactly as before", async () => {
 		// The untouched path every other caller is on — v1 knowledge search, the
 		// story path. The newest material losing the cut here is the bug, not a

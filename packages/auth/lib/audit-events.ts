@@ -27,7 +27,8 @@ import { isAPIError } from "better-auth/api";
 import { getTrustedClientIpFromRequest } from "./client-ip";
 import { isChallengeGatedMint, isFreshSessionMint } from "./two-factor-gate";
 import {
-	isStepUpSuccessResponse,
+	isStepUpSuccess,
+	isTwoFactorSignInSuccess,
 	readStepUpFactorPreState,
 } from "./two-factor-step-up-lockout";
 
@@ -301,6 +302,16 @@ export async function emitAuthAuditEvent(
 				return;
 			}
 
+			// A signed-in caller can reach the backup-code path as a step-up,
+			// and a due session refresh then sets `newSession` even when the
+			// code is refused.
+			if (
+				path === "/two-factor/verify-backup-code" &&
+				!isTwoFactorSignInSuccess(ctx.context ?? {})
+			) {
+				return;
+			}
+
 			if (newSession?.user?.id) {
 				recordAudit({
 					action: "auth.login.success",
@@ -487,8 +498,7 @@ export async function emitAuthAuditEvent(
 			// immediately before it.
 			const wasEnrolling =
 				readStepUpFactorPreState((ctx.context ?? {}) as object)
-					?.verified === false &&
-				isStepUpSuccessResponse(ctx.context?.returned);
+					?.verified === false && isStepUpSuccess(ctx.context ?? {});
 
 			if (wasEnrolling && sessionLike?.user?.id) {
 				recordAudit({
@@ -515,9 +525,12 @@ export async function emitAuthAuditEvent(
 				return;
 			}
 
-			if (newSession?.user?.id) {
-				// A new session at verify-totp means a 2FA-GATED LOGIN just
-				// completed. This is the reliable login-success signal for
+			if (
+				newSession?.user?.id &&
+				isTwoFactorSignInSuccess(ctx.context ?? {})
+			) {
+				// A new session from a successful verify-totp that held no
+				// session means a 2FA-GATED LOGIN just completed. This is the reliable login-success signal for
 				// TOTP users on the magic-link/OAuth paths (the premature row
 				// on those paths is suppressed above) and, usually, for
 				// /sign-in/email — except when a valid trust-device cookie

@@ -100,7 +100,7 @@ it("reviews the clicked provider in the shared dialog before switching and inval
 		</QueryClientProvider>,
 	);
 	fireEvent.click(
-		(await screen.findAllByRole("button", { name: /Set Default/i }))[0],
+		await screen.findByRole("button", { name: /Set Default/i }),
 	);
 	expect(api.setDefault).not.toHaveBeenCalled();
 	const dialog = await screen.findByRole("alertdialog");
@@ -174,7 +174,7 @@ it("never offers Set Default for a provider outside the server's valid targets",
 			</NextIntlClientProvider>
 		</QueryClientProvider>,
 	);
-	await screen.findByText("AI Providers Configured");
+	await screen.findByText("Example providers configured");
 	await waitFor(() =>
 		expect(api.preview).toHaveBeenCalledWith({
 			organizationId: "example-org",

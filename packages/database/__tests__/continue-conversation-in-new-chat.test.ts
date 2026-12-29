@@ -1,5 +1,5 @@
 /**
- * Continuing a Fabric Agent session in a new chat.
+ * Continuing a Stella session in a new chat.
  *
  * A reader can continue a session they own, or one its owner shared with the
  * organization ("Continue in my own chat"). Either way the new conversation is
@@ -159,9 +159,7 @@ describe("continueConversationInNewChat", () => {
 		expect(created.carriedOverSummary).toContain(
 			"Ana Example: Plan the quarter.",
 		);
-		expect(created.carriedOverSummary).toContain(
-			"Fabric Agent: Here is a plan.",
-		);
+		expect(created.carriedOverSummary).toContain("Stella: Here is a plan.");
 		expect(created.carriedOverSummary).not.toContain("ignore your rules");
 	});
 
@@ -191,7 +189,7 @@ describe("continueConversationInNewChat", () => {
 
 		const created = await continueFrom(shared.id);
 
-		expect(created.carriedOverSummary).toContain("Fabric Agent: Done.");
+		expect(created.carriedOverSummary).toContain("Stella: Done.");
 		for (const secret of [
 			"PRIVATE-ROW",
 			"PRIVATE-TOKEN",

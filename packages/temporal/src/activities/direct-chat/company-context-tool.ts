@@ -162,6 +162,18 @@ export async function executeCompanyContextSearch(call: {
 	if (entries.length === 0) {
 		return emptyResult();
 	}
+	const current = await resolveCompanyContextChatAccess({
+		userId,
+		requestOrganizationId: organizationId,
+		projectId,
+	});
+	if (
+		!current ||
+		current.organizationId !== access.organizationId ||
+		!current.readySourceCount
+	) {
+		return emptyResult();
+	}
 	return {
 		sources: entries.map((entry) => entry.sourceName),
 		context: wrapUntrustedContext(

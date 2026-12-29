@@ -76,7 +76,7 @@ vi.mock("@saas/organizations/hooks/use-organization-context", () => ({
 
 vi.mock("@saas/settings/hooks/use-settings-return-url", () => ({
 	useSettingsReturnUrl: () => (path: string) =>
-		`${path}?returnTo=/projects/p1`,
+		`${path}${path.includes("?") ? "&" : "?"}returnTo=/projects/p1`,
 }));
 
 vi.mock("@analytics", () => ({
@@ -155,6 +155,7 @@ describe("ContextUploaderDialog — Notion Tab Priority Rendering", () => {
 		});
 
 		renderDialog();
+		await userEvent.click(screen.getByRole("tab", { name: "connectors" }));
 
 		const notionTabTrigger = screen.getByRole("tab", { name: /Notion/i });
 		await userEvent.click(notionTabTrigger);
@@ -184,6 +185,7 @@ describe("ContextUploaderDialog — Notion Tab Priority Rendering", () => {
 		});
 
 		renderDialog();
+		await userEvent.click(screen.getByRole("tab", { name: "connectors" }));
 
 		const notionTabTrigger = screen.getByRole("tab", { name: /Notion/i });
 		await userEvent.click(notionTabTrigger);
@@ -209,6 +211,7 @@ describe("ContextUploaderDialog — Notion Tab Priority Rendering", () => {
 		});
 
 		renderDialog();
+		await userEvent.click(screen.getByRole("tab", { name: "connectors" }));
 
 		const notionTabTrigger = screen.getByRole("tab", { name: /Notion/i });
 		await userEvent.click(notionTabTrigger);
@@ -232,7 +235,7 @@ describe("ContextUploaderDialog — Notion Tab Priority Rendering", () => {
 		});
 		expect(configureMcpBtn).toHaveAttribute(
 			"href",
-			"/app/example-org/mcp-servers?returnTo=/projects/p1",
+			"/app/example-org/connections?tab=mcp&returnTo=/projects/p1",
 		);
 	});
 
@@ -255,6 +258,7 @@ describe("ContextUploaderDialog — Notion Tab Priority Rendering", () => {
 		});
 
 		renderDialog();
+		await userEvent.click(screen.getByRole("tab", { name: "connectors" }));
 
 		const notionTabTrigger = screen.getByRole("tab", { name: /Notion/i });
 		await userEvent.click(notionTabTrigger);

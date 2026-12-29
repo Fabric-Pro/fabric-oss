@@ -2,9 +2,7 @@
 
 import { useOrganizationContext } from "@saas/organizations/hooks/use-organization-context";
 import { Spinner } from "@shared/components/Spinner";
-import { Badge } from "@ui/components/badge";
 import { Button } from "@ui/components/button";
-import { Card } from "@ui/components/card";
 import {
 	DropdownMenu,
 	DropdownMenuContent,
@@ -12,14 +10,9 @@ import {
 	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 } from "@ui/components/dropdown-menu";
-import {
-	Tooltip,
-	TooltipContent,
-	TooltipProvider,
-	TooltipTrigger,
-} from "@ui/components/tooltip";
 import { formatDistanceToNow } from "date-fns";
 import {
+	ChevronRightIcon,
 	CopyIcon,
 	EditIcon,
 	EyeIcon,
@@ -28,14 +21,13 @@ import {
 	MoreVerticalIcon,
 	TrashIcon,
 } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { usePromptDeletion } from "../hooks/use-prompt-deletion";
 import { PromptDefaultBadge } from "./PromptDefaultBadge";
 import { PromptFormatBadge } from "./PromptFormatBadge";
 import { PromptPreviewSheet } from "./PromptPreviewSheet";
-import { PromptScopeBadge } from "./PromptScopeBadge";
-import { PromptTag } from "./PromptTag";
 import { SetAsDefaultDialog } from "./SetAsDefaultDialog";
 
 type Prompt = {
@@ -78,29 +70,59 @@ type Props = {
 	onUpdate: () => void;
 };
 
+const scopes = { SYSTEM: "System", ORG: "Team", USER: "Personal" };
+
 export function PromptsListView({ prompts, onUpdate }: Props) {
+	const [selectedId, setSelectedId] = useState<string>();
 	return (
-		<TooltipProvider>
-			<div className="space-y-3">
+		<div className="overflow-hidden rounded-lg border bg-card">
+			<div
+				aria-hidden
+				className="hidden items-center gap-4 border-b bg-muted/30 pl-4 py-2 text-xs font-medium text-muted-foreground sm:flex"
+			>
+				<span className="flex-1 pl-7">Name</span>
+				<span className="w-24">Scope</span>
+				<span className="w-32">Updated</span>
+				<span className="w-8" />
+			</div>
+			<ul className="divide-y">
 				{prompts.map((prompt) => (
 					<PromptListItem
 						key={prompt.id}
 						prompt={prompt}
 						onUpdate={onUpdate}
+						selected={selectedId === prompt.id}
+						onSelect={() =>
+							setSelectedId(
+								selectedId === prompt.id
+									? undefined
+									: prompt.id,
+							)
+						}
 					/>
 				))}
-			</div>
-		</TooltipProvider>
+			</ul>
+		</div>
 	);
 }
 
 function PromptListItem({
 	prompt,
 	onUpdate,
+	onSelect,
+	selected,
 }: {
 	prompt: Prompt;
 	onUpdate: () => void;
+	onSelect: () => void;
+	selected: boolean;
 }) {
+	const label = scopes[prompt.scope];
+	const region = useId();
+	const version = prompt.versions?.[0];
+	const updated = formatDistanceToNow(new Date(prompt.updatedAt), {
+		addSuffix: true,
+	});
 	const router = useRouter();
 	const { basePath: orgBasePath } = useOrganizationContext();
 	const [setDefaultOpen, setSetDefaultOpen] = useState(false);
@@ -114,7 +136,7 @@ function PromptListItem({
 	// R3 forbids. Delete gets its own answer, from the shared hook every
 	// listing surface asks (Fizzy #2328).
 	const isEditable = prompt.scope !== "SYSTEM";
-	const latestVersionId = prompt.versions?.[0]?.id;
+	const latestVersionId = version?.id;
 
 	const deletion = usePromptDeletion({ prompt, onDeleted: onUpdate });
 
@@ -123,198 +145,184 @@ function PromptListItem({
 	};
 
 	return (
-		<Card
-			className="hover:shadow-md transition-all group cursor-pointer"
-			onClick={() => router.push(`${basePath}/${prompt.id}`)}
-		>
-			<div className="w-full p-4">
-				<div className="flex items-start justify-between gap-4">
-					<div className="flex-1 min-w-0">
-						<div className="mb-2 space-y-1.5">
-							<Tooltip delayDuration={500}>
-								<TooltipTrigger asChild>
-									<span className="inline-block">
-										<h3 className="font-semibold text-lg leading-snug line-clamp-2">
-											{prompt.name}
-										</h3>
-									</span>
-								</TooltipTrigger>
-								<TooltipContent>
-									<p>{prompt.name}</p>
-								</TooltipContent>
-							</Tooltip>
-							<div className="flex flex-wrap items-center gap-2">
-								<PromptDefaultBadge
-									isDefault={prompt.isDefault}
-									isBound={prompt.isBound}
-									defaultScope={prompt.defaultScope}
-									className="text-xs"
-								/>
-								<PromptScopeBadge scope={prompt.scope} />
-								<PromptFormatBadge format={prompt.format} />
-								{prompt.isPublic && (
-									<Badge variant="outline">
-										<EyeIcon className="mr-1 size-3" />
-										Public
-									</Badge>
-								)}
-							</div>
-						</div>
-
-						{/* Description */}
-						{prompt.description && (
-							<p className="text-sm text-muted-foreground line-clamp-1 mb-2">
-								{prompt.description}
-							</p>
-						)}
-
-						<div className="flex items-center gap-6 text-sm text-muted-foreground flex-wrap">
-							{/* Category */}
-							{prompt.category && (
-								<div className="flex items-center gap-2">
-									<Badge variant="secondary">
-										{prompt.category}
-									</Badge>
-								</div>
-							)}
-
-							{/* Tags */}
-							{prompt.tags && prompt.tags.length > 0 && (
-								<div className="flex items-center gap-2 flex-wrap">
-									{prompt.tags.slice(0, 3).map((tag) => (
-										<PromptTag key={tag}>{tag}</PromptTag>
-									))}
-									{prompt.tags.length > 3 && (
-										<Badge
-											variant="outline"
-											className="text-xs"
-										>
-											+{prompt.tags.length - 3}
-										</Badge>
-									)}
-								</div>
-							)}
-
-							{/* Stats */}
-							<div className="text-xs text-muted-foreground">
-								Used {prompt.usageCount} times
-							</div>
-
-							<div className="text-xs text-muted-foreground">
-								Updated{" "}
-								{formatDistanceToNow(
-									new Date(prompt.updatedAt),
-								)}{" "}
-								ago
-							</div>
-						</div>
-					</div>
-
-					<div className="flex items-center gap-2">
-						<DropdownMenu>
-							{/* Stays visible while it is busy: the menu has
-							    already closed, so a trigger that faded out
-							    would leave the wait with no on-screen home. */}
-							<DropdownMenuTrigger
-								asChild
-								onClick={(e) => e.stopPropagation()}
+		<li>
+			<div className="flex min-w-0 items-center gap-2 pr-2 hover:bg-foreground/5">
+				<button
+					type="button"
+					aria-label={`Preview ${prompt.name}`}
+					aria-describedby={`${region}-meta`}
+					aria-expanded={selected}
+					aria-controls={selected ? region : undefined}
+					onClick={onSelect}
+					className="flex min-w-0 flex-1 items-center gap-4 py-3 pl-4 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+				>
+					<span className="flex min-w-0 flex-1 items-center gap-3">
+						<ChevronRightIcon
+							aria-hidden
+							className={`size-4 shrink-0 transition-transform motion-reduce:transition-none ${selected ? "rotate-90 text-foreground" : "text-muted-foreground"}`}
+						/>
+						<span className="min-w-0">
+							<span
+								className={
+									selected
+										? "block text-sm font-medium wrap-anywhere"
+										: "block truncate text-sm font-medium"
+								}
 							>
-								<Button
-									variant="ghost"
-									size="sm"
-									{...deletion.triggerProps}
-									className={`transition-opacity focus:opacity-100 ${
-										deletion.isPreparing
-											? "opacity-100"
-											: "md:opacity-0 md:group-hover:opacity-100"
-									}`}
-								>
-									{deletion.isPreparing ? (
-										<Spinner className="motion-reduce:animate-none" />
-									) : (
-										<MoreVerticalIcon
-											strokeWidth={2.5}
-											className="h-4 w-4"
-										/>
-									)}
-								</Button>
-							</DropdownMenuTrigger>
-							<DropdownMenuContent align="end">
+								{prompt.name}
+							</span>
+							{!selected && prompt.description?.trim() && (
+								<span className="mt-0.5 block truncate text-xs text-muted-foreground">
+									{prompt.description}
+								</span>
+							)}
+							<span
+								id={`${region}-meta`}
+								className="block text-xs text-muted-foreground sm:sr-only"
+							>
+								{label} · {updated}
+							</span>
+						</span>
+					</span>
+					<span className="hidden w-24 text-xs text-muted-foreground sm:block">
+						{label}
+					</span>
+					<span className="hidden w-32 text-xs text-muted-foreground sm:block">
+						{updated}
+					</span>
+				</button>
+				<DropdownMenu>
+					<DropdownMenuTrigger
+						asChild
+						onClick={(e) => e.stopPropagation()}
+					>
+						<Button
+							variant="ghost"
+							size="sm"
+							{...deletion.triggerProps}
+							className="size-8 shrink-0 p-0 text-muted-foreground"
+						>
+							{deletion.isPreparing ? (
+								<Spinner className="motion-reduce:animate-none" />
+							) : (
+								<MoreVerticalIcon
+									strokeWidth={2.5}
+									className="h-4 w-4"
+								/>
+							)}
+						</Button>
+					</DropdownMenuTrigger>
+					<DropdownMenuContent align="end">
+						<DropdownMenuItem
+							onClick={(e) => {
+								e.stopPropagation();
+								setPreviewOpen(true);
+							}}
+						>
+							<EyeIcon className="mr-2 h-4 w-4" />
+							Preview
+						</DropdownMenuItem>
+						{isEditable && (
+							<DropdownMenuItem
+								onClick={(e) => {
+									e.stopPropagation();
+									router.push(`${basePath}/${prompt.id}`);
+								}}
+							>
+								<EditIcon className="mr-2 h-4 w-4" />
+								Edit
+							</DropdownMenuItem>
+						)}
+						<DropdownMenuItem
+							onClick={(e) => {
+								e.stopPropagation();
+								handleDuplicate();
+							}}
+						>
+							<CopyIcon className="mr-2 h-4 w-4" />
+							Duplicate
+						</DropdownMenuItem>
+						{latestVersionId && (
+							<DropdownMenuItem
+								onClick={(e) => {
+									e.stopPropagation();
+									setSetDefaultOpen(true);
+								}}
+							>
+								<Link2Icon className="mr-2 h-4 w-4" />
+								Set as Default
+							</DropdownMenuItem>
+						)}
+						<DropdownMenuItem
+							onClick={(e) => {
+								e.stopPropagation();
+								router.push(
+									`${basePath}/catalog?prompt=${prompt.id}`,
+								);
+							}}
+						>
+							<LibraryIcon className="mr-2 h-4 w-4" />
+							View in Catalog
+						</DropdownMenuItem>
+						{deletion.canDelete && (
+							<>
+								<DropdownMenuSeparator />
 								<DropdownMenuItem
 									onClick={(e) => {
 										e.stopPropagation();
-										setPreviewOpen(true);
+										deletion.requestDelete();
 									}}
+									className="text-destructive"
 								>
-									<EyeIcon className="mr-2 h-4 w-4" />
-									Preview
+									<TrashIcon className="mr-2 h-4 w-4" />
+									Delete
 								</DropdownMenuItem>
-								{isEditable && (
-									<DropdownMenuItem
-										onClick={(e) => {
-											e.stopPropagation();
-											router.push(
-												`${basePath}/${prompt.id}`,
-											);
-										}}
-									>
-										<EditIcon className="mr-2 h-4 w-4" />
-										Edit
-									</DropdownMenuItem>
-								)}
-								<DropdownMenuItem
-									onClick={(e) => {
-										e.stopPropagation();
-										handleDuplicate();
-									}}
-								>
-									<CopyIcon className="mr-2 h-4 w-4" />
-									Duplicate
-								</DropdownMenuItem>
-								{latestVersionId && (
-									<DropdownMenuItem
-										onClick={(e) => {
-											e.stopPropagation();
-											setSetDefaultOpen(true);
-										}}
-									>
-										<Link2Icon className="mr-2 h-4 w-4" />
-										Set as Default
-									</DropdownMenuItem>
-								)}
-								<DropdownMenuItem
-									onClick={(e) => {
-										e.stopPropagation();
-										router.push(
-											`${basePath}/catalog?prompt=${prompt.id}`,
-										);
-									}}
-								>
-									<LibraryIcon className="mr-2 h-4 w-4" />
-									View in Catalog
-								</DropdownMenuItem>
-								{deletion.canDelete && (
-									<>
-										<DropdownMenuSeparator />
-										<DropdownMenuItem
-											onClick={(e) => {
-												e.stopPropagation();
-												deletion.requestDelete();
-											}}
-											className="text-destructive"
-										>
-											<TrashIcon className="mr-2 h-4 w-4" />
-											Delete
-										</DropdownMenuItem>
-									</>
-								)}
-							</DropdownMenuContent>
-						</DropdownMenu>
-						{deletion.announcement}
+							</>
+						)}
+					</DropdownMenuContent>
+				</DropdownMenu>
+			</div>
+			{selected && (
+				<div id={region} className="space-y-3 px-4 pb-4 sm:pl-11">
+					{prompt.description && (
+						<p className="max-w-prose text-sm text-muted-foreground wrap-anywhere">
+							{prompt.description}
+						</p>
+					)}
+					<div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+						{version && <span>Version {version.version}</span>}
+						<PromptDefaultBadge
+							isDefault={prompt.isDefault}
+							isBound={prompt.isBound}
+							defaultScope={prompt.defaultScope}
+						/>
+						<PromptFormatBadge format={prompt.format} />
+					</div>
+					<div className="max-h-64 overflow-auto whitespace-pre-wrap rounded-md bg-muted/50 p-3 text-sm leading-relaxed wrap-anywhere">
+						{version?.content || "No instructions saved."}
+					</div>
+					<div className="flex flex-wrap items-center gap-2">
+						<Button size="sm" variant="outline" asChild>
+							<Link
+								href={`${basePath}/${prompt.id}`}
+								prefetch={false}
+							>
+								Open prompt
+							</Link>
+						</Button>
+						<Button size="sm" variant="ghost" asChild>
+							<Link
+								href={`${basePath}/new?duplicateFrom=${prompt.id}`}
+								prefetch={false}
+							>
+								<CopyIcon aria-hidden className="size-3.5" />{" "}
+								Make a copy
+							</Link>
+						</Button>
 					</div>
 				</div>
-			</div>
-
+			)}
+			{deletion.announcement}
 			{/* Set as Default Dialog */}
 			{latestVersionId && (
 				<SetAsDefaultDialog
@@ -335,6 +343,6 @@ function PromptListItem({
 				promptId={prompt.id}
 				onPromptUpdated={onUpdate}
 			/>
-		</Card>
+		</li>
 	);
 }

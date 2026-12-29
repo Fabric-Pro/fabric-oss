@@ -18,6 +18,10 @@ import { DOCUMENT_VERSION_CHANGE_DESCRIPTIONS } from "@repo/utils/document-versi
 import { preserveVisualSlots } from "@repo/utils/glossy/visual-slots";
 import { preserveVisualMarkers } from "@repo/utils/proposal-artifact/visual-identity";
 import { PROPOSAL_USE_CHAT_OR_REGENERATE } from "@repo/utils/proposal-artifact/whole-body-writers";
+import {
+	findProviderCredentialRejection,
+	ProviderCredentialRejectedError,
+} from "@repo/utils/provider-credential-error";
 import { normalizeQuoteArtifacts } from "@repo/utils/quote-artifacts";
 import { z } from "zod";
 import { applyDocumentUpdateSideEffects } from "../../../../lib/document-side-effects";
@@ -290,6 +294,7 @@ export const updateDocumentWithContextProcedure = tenantProtectedProcedure
 
 		const documentMarkdown = input.currentContent ?? document.content ?? "";
 
+		let providerMissing = false;
 		const sources = await fetchProjectContextSources({
 			projectId: input.projectId,
 			userId: user.id,
@@ -304,7 +309,38 @@ export const updateDocumentWithContextProcedure = tenantProtectedProcedure
 			// written from out-rank the ones it has never read. This reserves slots
 			// for the latter without taking the wide net away.
 			unseenSince: document.updatedAt ?? document.createdAt,
+			failOnRetrievalError: true,
+			onRetrievalError(error) {
+				const refusal = findProviderCredentialRejection(error);
+				if (refusal) {
+					throw new ProviderCredentialRejectedError(refusal);
+				}
+				providerMissing =
+					error instanceof Error &&
+					"providerConfiguration" in error &&
+					error.providerConfiguration === true;
+			},
 		});
+
+		const partialSearch =
+			sources.retrievalFailed &&
+			sources.contextItems.some(
+				(item) => !item.overview && !item.unavailable,
+			);
+		if (sources.retrievalFailed && !partialSearch) {
+			if (providerMissing) {
+				throw new ORPCError("PRECONDITION_FAILED", {
+					message:
+						"Configure a document search provider in AI settings, then try again.",
+					data: { code: "CONTEXT_SEARCH_NOT_CONFIGURED" },
+				});
+			}
+			throw new ORPCError("SERVICE_UNAVAILABLE", {
+				message:
+					"Project context could not be searched. Try again before reviewing changes.",
+				data: { code: "CONTEXT_SEARCH_UNAVAILABLE" },
+			});
+		}
 
 		let aiResult: Awaited<ReturnType<typeof runContextUpdate>>;
 		try {
@@ -350,12 +386,41 @@ export const updateDocumentWithContextProcedure = tenantProtectedProcedure
 			});
 		}
 
+		// Describe only evidence supplied to this preview. A retrieved source
+		// isn't necessarily cited by the model. Keep contents and internal IDs out.
+		const evidence = new Map<
+			string,
+			{ label: string; date: string | null }
+		>();
+		for (const item of sources.contextItems) {
+			if (
+				item.overview ||
+				item.unavailable ||
+				typeof item.sourceLabel !== "string"
+			) {
+				continue;
+			}
+			const label = item.sourceLabel.trim().slice(0, 160);
+			if (!label) {
+				continue;
+			}
+			const date =
+				typeof item.sourceDate === "string" &&
+				/^\d{4}-\d{2}-\d{2}(?:T|$)/.test(item.sourceDate)
+					? item.sourceDate.slice(0, 10)
+					: null;
+			evidence.set(JSON.stringify([label, date]), { label, date });
+		}
+
 		return {
 			applied: false,
 			document: null,
+			previewSources: [...evidence.values()],
 			documentVersion: document.version,
 			hasRelevantContext: aiResult.hasRelevantContext,
-			summary: aiResult.summary,
+			summary: partialSearch
+				? `Document search was unavailable. Only the remaining sources were checked. ${aiResult.summary}`
+				: aiResult.summary,
 			needsHumanResolution: aiResult.needsHumanResolution,
 			proposedContent: aiResult.hasRelevantContext
 				? aiResult.updatedDocument

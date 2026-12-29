@@ -214,6 +214,40 @@ function asViewer(globalRole: string | null, organizationRole: string | null) {
 	state.organizationId = "org-1";
 }
 
+it("keeps the preview and its actions on the same prompt when navigating by keyboard", async () => {
+	asViewer(null, "member");
+	wrap(
+		<PromptsListView
+			prompts={[systemPrompt, orgPrompt]}
+			onUpdate={() => {}}
+		/>,
+	);
+	const open = () => screen.getByRole("link", { name: "Open prompt" });
+	expect(screen.queryByRole("link", { name: "Open prompt" })).toBeNull();
+	expect(screen.queryByText("body")).toBeNull();
+	const user = userEvent.setup();
+	const first = screen.getByRole("button", {
+		name: "Preview Draft Generator",
+	});
+	await user.click(first);
+	expect(open()).toHaveAttribute("href", "/app/example-org/prompts/p-sys");
+	const row = screen.getByRole("button", {
+		name: "Preview Team Draft Generator",
+	});
+	row.focus();
+	await user.keyboard("{Enter}");
+	expect(row).toHaveFocus();
+	expect(first).toHaveAttribute("aria-expanded", "false");
+	expect(row).toHaveAttribute("aria-expanded", "true");
+	expect(open()).toHaveAttribute("href", "/app/example-org/prompts/p-org");
+	expect(screen.getByRole("link", { name: "Make a copy" })).toHaveAttribute(
+		"href",
+		"/app/example-org/prompts/new?duplicateFrom=p-org",
+	);
+	await user.keyboard(" ");
+	expect(screen.queryByRole("link", { name: "Open prompt" })).toBeNull();
+});
+
 describe.each(surfaces)("$name", (surface) => {
 	beforeEach(() => {
 		state.prompts = [];

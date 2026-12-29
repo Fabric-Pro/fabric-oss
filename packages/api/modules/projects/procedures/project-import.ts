@@ -37,6 +37,7 @@ import {
 	requireProjectPermission,
 	tenantProtectedProcedure,
 } from "../../../orpc/procedures";
+import { resolveContextSyncAccess } from "./contexts/repository-sync/access";
 import { requireHostingOrganizationId } from "./instructions/hosting-organization";
 
 const destination = z.enum([
@@ -48,7 +49,10 @@ const destination = z.enum([
 	"skip",
 ]);
 
-function view(run: Awaited<ReturnType<typeof getLatestProjectImportRun>>) {
+function view(
+	run: Awaited<ReturnType<typeof getLatestProjectImportRun>>,
+	access?: { canApply: boolean; canImportContext: boolean },
+) {
 	if (!run) {
 		return { run: null };
 	}
@@ -56,6 +60,12 @@ function view(run: Awaited<ReturnType<typeof getLatestProjectImportRun>>) {
 		run: {
 			id: run.id,
 			status: run.status,
+			canApply: access?.canApply ?? false,
+			canImportContext: access?.canImportContext ?? false,
+			canEnableContextSync:
+				!!access?.canImportContext &&
+				(run.findings as ProjectImportFindings | null)
+					?.canStartContextSync === true,
 			steps: run.steps as unknown as ProjectImportStep[],
 			findings: (run.findings ?? null) as ProjectImportFindings | null,
 			error: run.error,
@@ -185,6 +195,24 @@ export const startProjectImportProcedure = tenantProtectedProcedure
 		return view(await getProjectImportRun(run.id, input.projectId));
 	});
 
+// The workflow uses the initiating member's credentials and audit identity.
+// Recheck that identity for every selection, including manual and old clients.
+async function importReviewAccess(
+	run: NonNullable<Awaited<ReturnType<typeof getLatestProjectImportRun>>>,
+	userId: string,
+) {
+	if (run.status !== "REVIEW" || run.userId !== userId) {
+		return { canApply: false, canImportContext: false };
+	}
+	const access = await resolveContextSyncAccess(
+		run.projectId,
+		userId,
+		Permissions.PROJECT_READ,
+	);
+	const canApply = access.organizationId === run.organizationId;
+	return { canApply, canImportContext: canApply && access.canConfigure };
+}
+
 export const getProjectImportProcedure = tenantProtectedProcedure
 	.use(projectNotFoundUnlessVisible)
 	.use(requireProjectPermission(Permissions.PROJECT_READ))
@@ -201,9 +229,13 @@ export const getProjectImportProcedure = tenantProtectedProcedure
 			organizationId: z.string().nullable().optional(),
 		}),
 	)
-	.handler(async ({ input }) =>
-		view(await getLatestProjectImportRun(input.projectId)),
-	);
+	.handler(async ({ input, context }) => {
+		const run = await getLatestProjectImportRun(input.projectId);
+		return view(
+			run,
+			run ? await importReviewAccess(run, context.user.id) : undefined,
+		);
+	});
 
 export const applyProjectImportProcedure = tenantProtectedProcedure
 	.use(projectNotFoundUnlessVisible)
@@ -221,6 +253,7 @@ export const applyProjectImportProcedure = tenantProtectedProcedure
 			organizationId: z.string().nullable().optional(),
 			runId: z.string().min(1).max(128),
 			selection: z.object({
+				automaticContextSync: z.boolean().optional(),
 				projectFields: z.object({
 					description: z.boolean(),
 					goals: z.boolean(),
@@ -238,7 +271,7 @@ export const applyProjectImportProcedure = tenantProtectedProcedure
 			}),
 		}),
 	)
-	.handler(async ({ input }) => {
+	.handler(async ({ input, context }) => {
 		const run = await getProjectImportRun(input.runId, input.projectId);
 		if (!run) {
 			throw new ORPCError("NOT_FOUND", { message: "Import not found" });
@@ -250,6 +283,32 @@ export const applyProjectImportProcedure = tenantProtectedProcedure
 						? "This import was already applied."
 						: "This import is not waiting for review.",
 				data: { code: "IMPORT_NOT_IN_REVIEW" },
+			});
+		}
+		const access = await importReviewAccess(run, context.user.id);
+		if (!access.canApply) {
+			throw new ORPCError("FORBIDDEN", {
+				message:
+					"Only the member who started this import can apply it.",
+			});
+		}
+		const wantsContext = input.selection.documents.some(
+			(d) => d.destination === "context",
+		);
+		if (wantsContext && !access.canImportContext) {
+			throw new ORPCError("FORBIDDEN", {
+				message: "You need permission to add project context.",
+			});
+		}
+		if (
+			input.selection.automaticContextSync &&
+			(!wantsContext ||
+				(run.findings as ProjectImportFindings | null)
+					?.canStartContextSync !== true)
+		) {
+			throw new ORPCError("PRECONDITION_FAILED", {
+				message:
+					"Start a new import to review automatic updates for context files.",
 			});
 		}
 		try {

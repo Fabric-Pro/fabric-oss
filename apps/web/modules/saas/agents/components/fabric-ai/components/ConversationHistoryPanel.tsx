@@ -7,6 +7,7 @@ import type {
 	ConversationView,
 } from "@saas/agents/lib/conversation-list";
 import { RenameChatDialog } from "@saas/ai/components/RenameChatDialog";
+import { recentChatLabel } from "@saas/prompts/lib/prompt-starters";
 import { userMessageOf } from "@saas/shared/lib/user-message-of";
 import {
 	AlertDialog,
@@ -154,29 +155,7 @@ export function ConversationHistoryPanel({
 
 	return (
 		<div className={cn("flex min-h-0 flex-col", className)}>
-			<div className="space-y-3 border-b border-border px-3 py-3">
-				<fieldset className="flex flex-wrap gap-1 border-0 p-0">
-					<legend className="sr-only">
-						Which conversations to list
-					</legend>
-					{VIEWS.map((option) => (
-						<button
-							key={option.id}
-							type="button"
-							aria-pressed={view === option.id}
-							onClick={() => setView(option.id)}
-							className={cn(
-								"cursor-pointer rounded-[4px] border px-2 py-1 text-[12px] motion-safe:transition-colors",
-								"focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
-								view === option.id
-									? "border-border bg-accent text-foreground"
-									: "border-transparent text-muted-foreground hover:bg-accent/60 hover:text-foreground",
-							)}
-						>
-							{option.label}
-						</button>
-					))}
-				</fieldset>
+			<div className="space-y-2 px-3 pt-3 pb-1">
 				<SearchInput
 					value={searchText}
 					onChange={(event) => setSearchText(event.target.value)}
@@ -185,6 +164,29 @@ export function ConversationHistoryPanel({
 					maxLength={100}
 					className="h-8 text-sm"
 				/>
+				<fieldset className="flex items-center gap-1 border-0 p-0">
+					<legend className="sr-only">
+						Which conversations to list
+					</legend>
+					{VIEWS.map((option) => (
+						<button
+							key={option.id}
+							type="button"
+							aria-label={option.label}
+							aria-pressed={view === option.id}
+							onClick={() => setView(option.id)}
+							className={cn(
+								"cursor-pointer rounded-md px-2 py-1 text-xs motion-safe:transition-colors",
+								"focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
+								view === option.id
+									? "bg-muted font-medium text-foreground"
+									: "border-transparent text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+							)}
+						>
+							{option.id === "shared" ? "Shared" : option.label}
+						</button>
+					))}
+				</fieldset>
 			</div>
 
 			<div className="min-h-0 flex-1 overflow-y-auto">
@@ -194,7 +196,7 @@ export function ConversationHistoryPanel({
 						aria-label="Loading history"
 					>
 						{[0, 1, 2].map((key) => (
-							<Skeleton key={key} className="h-16 rounded-lg" />
+							<Skeleton key={key} className="h-12 rounded-lg" />
 						))}
 					</output>
 				) : list.isError && list.items.length === 0 ? (
@@ -332,8 +334,7 @@ export function ConversationHistoryPanel({
 						</AlertDialogTitle>
 						<AlertDialogDescription>
 							&ldquo;
-							{deletingShown?.title?.trim() ||
-								"Untitled conversation"}
+							{recentChatLabel(deletingShown?.title)}
 							&rdquo; and its messages are removed for good.
 							Archive it instead to keep it out of the way and
 							bring it back later.

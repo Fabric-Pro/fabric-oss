@@ -29,6 +29,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { AiUsageLimitActivityInboundInterceptor } from "../src/lib/ai-usage-limit-interceptor";
 
 const mocks = vi.hoisted(() => ({
+	startLocalOllamaWarmup: vi.fn(),
 	create: vi.fn(async (options: Record<string, unknown>) => ({
 		options,
 		run: vi.fn(),
@@ -46,6 +47,9 @@ vi.mock("@temporalio/worker", () => ({
 	bundleWorkflowCode: vi.fn(async () => ({ code: "" })),
 }));
 vi.mock("../src/activities", () => ({ exampleActivity: vi.fn() }));
+vi.mock("../src/lib/local-ollama-warmup", () => ({
+	startLocalOllamaWarmup: mocks.startLocalOllamaWarmup,
+}));
 vi.mock("../src/worker-startup", () => ({
 	startWorkerRuntime: mocks.startWorkerRuntime,
 }));
@@ -149,6 +153,13 @@ function createdQueues(): string[] {
 }
 
 describe("worker bootstrap", () => {
+	it("starts the optional warm-up once after polling begins", () => {
+		expect(mocks.startLocalOllamaWarmup).toHaveBeenCalledTimes(1);
+		expect(mocks.startWorkerRuntime).toHaveBeenCalledBefore(
+			mocks.startLocalOllamaWarmup,
+		);
+	});
+
 	it("never exits during startup", () => {
 		expect(process.exit).not.toHaveBeenCalled();
 	});
@@ -439,6 +450,26 @@ describe("task queue selection (Fizzy #2730)", () => {
 		).toBe(total());
 	});
 
+	it("isolates Direct chat only on an explicitly selected worker", () => {
+		const taskQueue = "fabric-direct-chat";
+		expect(
+			worker
+				.selectTaskQueueWorkers({})
+				.some((q) => q.taskQueue === taskQueue),
+		).toBe(false);
+		const dedicated = worker.selectTaskQueueWorkers({
+			WORKER_TASK_QUEUES: taskQueue,
+		});
+		expect(dedicated).toEqual([
+			expect.objectContaining({
+				taskQueue,
+				maxHeartbeatThrottleInterval: "200ms",
+			}),
+		]);
+		expect(worker.databaseSlotTotal(dedicated)).toBe(
+			worker.ACTIVITY_SLOTS.fabric,
+		);
+	});
 	it("refuses a queue name the worker does not declare", () => {
 		expect(() =>
 			worker.selectTaskQueueWorkers({ WORKER_TASK_QUEUES: "atlass" }),
@@ -460,6 +491,7 @@ describe("booting the CPU-bound copy (WORKER_TASK_QUEUES=atlas,code-indexing)", 
 	beforeAll(async () => {
 		mocks.create.mockClear();
 		mocks.startWorkerRuntime.mockClear().mockReturnValueOnce(drain);
+		mocks.startLocalOllamaWarmup.mockClear();
 		process.env.WORKER_TASK_QUEUES = "atlas,code-indexing";
 		delete process.env.DATABASE_POOL_MAX;
 		vi.resetModules();
@@ -475,6 +507,10 @@ describe("booting the CPU-bound copy (WORKER_TASK_QUEUES=atlas,code-indexing)", 
 		} else {
 			process.env.WORKER_TASK_QUEUES = savedSelection;
 		}
+	});
+
+	it("does not warm models for a worker without chat queues", () => {
+		expect(mocks.startLocalOllamaWarmup).not.toHaveBeenCalled();
 	});
 
 	it("creates and runs workers for the selected queues and checkout companion", async () => {
@@ -528,4 +564,36 @@ describe("booting the CPU-bound copy (WORKER_TASK_QUEUES=atlas,code-indexing)", 
 			vi.useRealTimers();
 		}
 	});
+});
+
+it("stops the chat warm-up as soon as shutdown starts even if draining stalls", async () => {
+	const stop = vi.fn();
+	const saved = process.env.WORKER_TASK_QUEUES;
+	try {
+		process.env.WORKER_TASK_QUEUES = "fabric-direct-chat";
+		mocks.startLocalOllamaWarmup.mockReturnValueOnce(stop);
+		mocks.startWorkerRuntime.mockClear();
+		vi.resetModules();
+		await import("../src/worker");
+		await vi.waitFor(() =>
+			expect(mocks.startWorkerRuntime).toHaveBeenCalledOnce(),
+		);
+		const shutdown = vi
+			.mocked(process.on)
+			.mock.calls.filter(([signal]) => signal === "SIGTERM")
+			.at(-1)?.[1] as () => Promise<void>;
+		vi.useFakeTimers();
+		const draining = shutdown();
+		expect(stop).toHaveBeenCalledOnce();
+		await vi.runAllTimersAsync();
+		await draining;
+		expect(stop).toHaveBeenCalledOnce();
+	} finally {
+		vi.useRealTimers();
+		if (saved === undefined) {
+			delete process.env.WORKER_TASK_QUEUES;
+		} else {
+			process.env.WORKER_TASK_QUEUES = saved;
+		}
+	}
 });

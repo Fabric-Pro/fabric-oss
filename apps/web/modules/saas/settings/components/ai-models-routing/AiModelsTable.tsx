@@ -22,6 +22,7 @@ import {
 	useSetChatgptPlanModel,
 } from "../chatgpt-plan-models/chatgpt-plan-models-queries";
 import { useEmbeddingsChangeConfirmation } from "../EmbeddingsChangeConfirmDialog";
+import { LocalTaskModel } from "../LocalModelsNotice";
 import {
 	API_DEFAULT_VALUE,
 	ApiTaskModelSelect,
@@ -189,6 +190,26 @@ export function AiModelsTable({
 	const noApi = !data.hasApiProvider;
 
 	const apiCell = (taskType: RowTask, taskName: string) => {
+		const local = data.status.data?.localModels;
+		const override =
+			taskType === "DECISION"
+				? local?.decision
+				: taskType === "IMAGE"
+					? local?.image
+					: null;
+		if (override) {
+			return <LocalTaskModel task={taskType} model={override} />;
+		}
+		if (
+			api.customEndpoint?.hasFixedModel &&
+			(TEXT_TASK_IDS as readonly string[]).includes(taskType)
+		) {
+			return (
+				<span className="text-sm text-muted-foreground">
+					Fixed in AI Providers
+				</span>
+			);
+		}
 		// No choice can exist here, so no control that looks clickable.
 		if (noApi) {
 			return (
@@ -468,7 +489,12 @@ function EmbeddingsRow({
 					{t("embeddingsHint")}
 				</span>
 			</div>
-			{data.organizationEmbedding?.source === "platform" ? (
+			{data.status.data?.localModels?.embedding ? (
+				<LocalTaskModel
+					task="EMBEDDING"
+					model={data.status.data.localModels.embedding}
+				/>
+			) : data.organizationEmbedding?.source === "platform" ? (
 				<p className="text-muted-foreground text-sm">
 					{t("embeddingsPlatform")}
 				</p>

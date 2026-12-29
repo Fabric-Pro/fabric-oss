@@ -821,6 +821,8 @@ export interface InteractivePlanModelChoice {
  * on. Before that plan's list was ever read, only the organization's model.
  */
 export async function interactivePlanModel(params: {
+	/** Catalog callers must not offer organization picks on personal billing. */
+	onPersonalFallback?: () => void;
 	userId: string;
 	organizationId?: string;
 	taskType: string;
@@ -844,12 +846,15 @@ export async function interactivePlanModel(params: {
 			// Under "Use API billing" the organization's provider runs it;
 			// otherwise a personal key the member opted in may (Fizzy #3085).
 			if (
-				(await chatGptPlanInteractiveApiFallback(
+				await chatGptPlanInteractiveApiFallback(
 					pick,
 					params.organizationId,
-				)) ||
-				(await chatGptPlanPersonalKeyFallback(pick, params))?.config
+				)
 			) {
+				return null;
+			}
+			if ((await chatGptPlanPersonalKeyFallback(pick, params))?.config) {
+				params.onPersonalFallback?.();
 				return null;
 			}
 			return {

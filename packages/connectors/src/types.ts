@@ -522,6 +522,8 @@ export type FederatedSearchConfig = Pick<
 >;
 
 export interface FederatedSearchOptions {
+	/** Signal partial coverage without exposing provider diagnostics. */
+	onUnavailable?: () => void;
 	/** Search query */
 	query: string;
 	/** Max results to return (default: 10) */

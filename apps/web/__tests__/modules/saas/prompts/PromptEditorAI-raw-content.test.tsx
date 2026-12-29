@@ -1,3 +1,6 @@
+import { PromptCreator } from "@saas/prompts/components/PromptCreator";
+import { findPromptStarter } from "@saas/prompts/lib/prompt-starters";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 /**
  * The prompt editor opens in its raw view, where the textarea is the
  * content. The hidden rich editor, when it holds text of its own, re-applies
@@ -128,4 +131,97 @@ describe("PromptEditorAI — raw view content", () => {
 			expect.objectContaining({ name: "Draft", content: undefined }),
 		);
 	});
+});
+
+const { getById, create, route } = vi.hoisted(() => ({
+	getById: vi.fn(),
+	create: vi.fn(),
+	route: { search: "" },
+}));
+vi.mock("next/navigation", () => ({
+	useRouter: () => ({ push: vi.fn() }),
+	useSearchParams: () => new URLSearchParams(route.search),
+}));
+vi.mock("@saas/auth/hooks/use-session", () => ({
+	useSession: () => ({ user: { role: "member" } }),
+}));
+vi.mock("@saas/organizations/hooks/use-organization-context", () => ({
+	useOrganizationContext: () => ({
+		basePath: "/app/team",
+		isOrganizationAdmin: false,
+	}),
+}));
+vi.mock("@shared/lib/orpc-client", () => ({
+	orpcClient: { prompts: { create } },
+}));
+vi.mock("@shared/lib/orpc-query-utils", () => ({
+	orpc: {
+		prompts: {
+			list: { key: () => ["prompts"] },
+			get: {
+				byId: {
+					queryOptions: ({ input }: { input: unknown }) => ({
+						queryKey: ["get", input],
+						queryFn: () => getById(input),
+					}),
+				},
+			},
+		},
+	},
+}));
+function renderCreator(search: string) {
+	route.search = search;
+	render(
+		<QueryClientProvider client={new QueryClient()}>
+			<PromptCreator organizationId="team" />
+		</QueryClientProvider>,
+	);
+}
+
+it("customizes a starter as a private draft without fetching system rules", async () => {
+	const user = userEvent.setup();
+	create.mockResolvedValue({ prompt: { id: "new" } });
+	renderCreator("starter=tutor");
+	expect(screen.getByLabelText("Prompt instructions")).toHaveValue(
+		findPromptStarter("tutor")?.content,
+	);
+	expect(getById).not.toHaveBeenCalled();
+	expect(create).not.toHaveBeenCalled();
+	await user.click(screen.getByRole("button", { name: /save prompt/i }));
+	expect(create).toHaveBeenCalledWith(
+		expect.objectContaining({
+			name: "Socratic tutor",
+			initialContent: findPromptStarter("tutor")?.content,
+			scope: "USER",
+			organizationId: "team",
+			isPublic: false,
+		}),
+	);
+});
+
+it("uses the latest accessible version for a copy without copying its publication settings", async () => {
+	getById.mockResolvedValue({
+		name: "Shared",
+		scope: "SYSTEM",
+		isPublic: true,
+		versions: [{ content: BODY }, { content: "old" }],
+	});
+	renderCreator("duplicateFrom=example");
+	expect(await screen.findByLabelText("Prompt instructions")).toHaveValue(
+		BODY,
+	);
+	expect(screen.getByDisplayValue("Copy of Shared")).toBeVisible();
+	expect(getById).toHaveBeenCalledWith({
+		id: "example",
+		organizationId: "team",
+	});
+	expect(screen.getByRole("combobox", { name: /scope/i })).toHaveTextContent(
+		"My prompts",
+	);
+});
+it("avoids a blank editor for an unavailable source", async () => {
+	getById.mockResolvedValue(null);
+	renderCreator("duplicateFrom=missing");
+	expect(await screen.findByRole("alert")).toHaveTextContent("unavailable");
+	expect(screen.queryByLabelText("Prompt instructions")).toBeNull();
 });

@@ -168,3 +168,30 @@ describe("runAgentIteration — forced frame toolChoice by model", () => {
 		},
 	);
 });
+
+it.each([
+	[1, true, "claude-opus-5", "project_rag_query"],
+	[1, false, "claude-opus-5", null],
+	[2, true, "claude-opus-5", null],
+	[1, true, "claude-opus-5-5", null],
+] as const)(
+	"uses a verified reader only at opening (%s, %s, %s)",
+	async (iteration, admitted, modelId, expected) => {
+		const tool = await toolChoiceFor(modelId, {
+			iteration,
+			stellaTurn: {
+				question: "Find the release date in project notes",
+				readers: admitted ? ["project_rag_query"] : [],
+			},
+			availableTools: {
+				project_rag_query: {
+					description: "Search project notes",
+					inputSchema: { type: "object", properties: {} },
+				},
+			},
+		});
+		expect(tool).toEqual(
+			expected ? { type: "tool", toolName: expected } : "auto",
+		);
+	},
+);

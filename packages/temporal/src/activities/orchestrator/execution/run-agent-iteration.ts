@@ -1,7 +1,32 @@
+import { SANDBOX_WORKFLOW_GUIDANCE } from "@repo/mcp-registry";
 import {
 	type StoredResultEntry,
 	storedResultCatalog,
 } from "../../../workflows/orchestrator/advisor-result-reuse";
+import { needsFullReadGuidance } from "../../../workflows/orchestrator/attachment-fast-path";
+import { DIAGRAM_RENDERING_GUIDANCE } from "../../../workflows/orchestrator/diagram-rendering";
+import {
+	DISCOVERY_NAME,
+	explicitFabricLookup,
+} from "../../../workflows/orchestrator/stella-discovery";
+import {
+	continuesGeneralExplanation,
+	isSelfContainedExplanation,
+} from "../../../workflows/orchestrator/stella-explanation";
+import {
+	searchToolsDescription,
+	toolUsageGuidance,
+} from "../../../workflows/orchestrator/tool-guidance";
+import {
+	fitPlainExchanges,
+	planningWindow,
+	promptSpace,
+	toolFootprint,
+} from "../../lib/chat-context-budget";
+import { explanationOptions } from "../../lib/definition-question";
+import { retrievalNames } from "../../shared/stella-grounding";
+import { planStellaTurn } from "../../shared/stella-turn";
+import { readStellaSession, runStellaSession } from "../../stella-session";
 /**
  * Run Agent Iteration Activity
  *
@@ -51,7 +76,7 @@ import type {
 } from "../../../workflows/orchestrator/advisor-answer-snapshot";
 import { estimateIterationInputTokens } from "../../../workflows/orchestrator/advisor-history-retention";
 import { normalizeAdvisorToolDefinition } from "../../../workflows/orchestrator/advisor-tool-definition";
-import { isInlineDiagramRequest } from "../../../workflows/orchestrator/diagram-rendering";
+
 import type {
 	AssistantResponsePart,
 	ImageAttachmentReference,
@@ -86,63 +111,6 @@ import {
 	spliceImagePartsIntoLastUserMessage,
 	spliceImagePartsIntoMessage,
 } from "./vision-image-attachments";
-
-function detectRequestedFrameOutput(
-	message: string,
-): "frame" | "slideshow" | null {
-	const lower = message.toLowerCase();
-	const slideshowPatterns = [
-		"slideshow",
-		"slide deck",
-		"slide-deck",
-		"presentation",
-		"presentation deck",
-		"deck",
-		"5-slide",
-		"5 slide",
-		"slides",
-	];
-	if (slideshowPatterns.some((pattern) => lower.includes(pattern))) {
-		return "slideshow";
-	}
-
-	const framePatterns = [
-		"create a frame",
-		"make a frame",
-		"build a frame",
-		"interactive frame",
-		"fabric frame",
-		"wireframe",
-		"dashboard",
-		// Visualization / chart / dashboard
-		"create a visualization",
-		"make a visualization",
-		"generate a visualization",
-		"build a visualization",
-		"data visualization",
-		"interactive visualization",
-		"create a chart",
-		"make a chart",
-		"generate a chart",
-		"build a chart",
-		"interactive chart",
-		"create a graph",
-		"make a graph",
-		"interactive graph",
-		"create a dashboard",
-		"make a dashboard",
-		"build a dashboard",
-		"interactive dashboard",
-	];
-	if (
-		framePatterns.some((pattern) => lower.includes(pattern)) &&
-		!isInlineDiagramRequest(message)
-	) {
-		return "frame";
-	}
-
-	return null;
-}
 
 /**
  * Tool call from LLM response
@@ -199,6 +167,8 @@ interface IterationAccounting {
  * Result of a single agent iteration
  */
 export type AgentIterationResult = {
+	/** Server-rendered guide replies only. Never set from model output. */
+	guidePrompt?: true;
 	answerUpdate?: AdvisorAnswerUpdate;
 	offeredToolDefinitions?: Record<
 		string,
@@ -261,6 +231,9 @@ export type AgentIterationResult = {
  * Input for the agent iteration activity
  */
 export interface RunAgentIterationInput {
+	plainChat?: boolean;
+	/** Original intent and host-bound readers, separate from attachment text and MCP names. */
+	stellaTurn?: { question?: string; readers: string[]; inlineRead?: true };
 	callToolMode?: true;
 	admittedWrapperTargets?: string[];
 	effectiveToolCalls?: import("../../../workflows/orchestrator/advisor-call-tool").EffectiveToolCalls;
@@ -888,7 +861,24 @@ async function runAgentIterationRound(
 	// Convert raw tool definitions to AI SDK format up-front so the
 	// effective tool count (including any bound skill tools) can drive
 	// model resolution below.
-	const hasCallerTools = Object.keys(availableTools).length > 0;
+	const stellaSession =
+		iteration === 1 && input.budgetAttemptKind !== "FINALIZATION"
+			? readStellaSession(
+					conversationHistory,
+					!input.projectId &&
+						!input.frameId &&
+						!attachedDocumentIds.length &&
+						!input.synthesisOutput &&
+						!conversationHistory[0]?.imageAttachments?.length &&
+						!conversationHistory[0]?.imageAttachmentDocumentIds
+							?.length &&
+						!conversationHistory[0]?.imageAttachmentNote
+						? modelOverride
+						: undefined,
+				)
+			: null;
+	const hasCallerTools =
+		!stellaSession && Object.keys(availableTools).length > 0;
 	const aiSdkTools: Record<string, unknown> = hasCallerTools
 		? convertToolsToAiSdkFormat(availableTools)
 		: {};
@@ -902,13 +892,13 @@ async function runAgentIterationRound(
 	// Skipped when `enableSkillTools === false`, e.g. the synthesis phase
 	// which passes `availableTools: {}` to force a pure text response.
 	let skillsSystemBlock: string | null = null;
-	if (enableSkillTools && input.answerSnapshot) {
+	if (!stellaSession && enableSkillTools && input.answerSnapshot) {
 		Object.assign(
 			aiSdkTools,
 			convertToolsToAiSdkFormat(input.answerSnapshot.skills.tools),
 		);
 		skillsSystemBlock = input.answerSnapshot.skills.systemBlock;
-	} else if (enableSkillTools) {
+	} else if (!stellaSession && enableSkillTools) {
 		try {
 			const availableSkills = await listAvailableSkills({
 				userId,
@@ -981,7 +971,7 @@ async function runAgentIterationRound(
 	// Resolve the model AFTER the effective tool set is known so a
 	// tool-capable model is chosen whenever any tool (caller-supplied or
 	// skill) is bound on this call.
-	const hasTools = aiSdkToolCount > 0;
+	const hasTools = !stellaSession && aiSdkToolCount > 0;
 	let selection: Awaited<ReturnType<typeof getAiModelWithSelection>>;
 	try {
 		selection = await getAiModelWithSelection(
@@ -1022,9 +1012,20 @@ async function runAgentIterationRound(
 		selection,
 	);
 
-	setRequestContextWindow(
+	const catalogWindow =
 		selection.contextWindow ??
-			requestModelContextWindow(modelCanonicalName ?? modelString),
+		requestModelContextWindow(modelCanonicalName ?? modelString);
+	const deployment =
+		selection.answerSnapshot?.()?.deploymentName ??
+		(typeof model === "string" ? model : model.modelId);
+	const windowBudget = planningWindow(
+		modelProvider,
+		modelString,
+		deployment,
+		catalogWindow,
+	);
+	setRequestContextWindow(
+		modelProvider === "CUSTOM" ? windowBudget : catalogWindow,
 	);
 
 	// The model every provider request of this round goes through: checked
@@ -1040,6 +1041,7 @@ async function runAgentIterationRound(
 	const imageAttachmentUpdates: NonNullable<
 		IterationAccounting["imageAttachmentUpdates"]
 	> = [];
+	let hasImagesOrResolutionFailure = false;
 	const hasImageAttachments = conversationHistory.some(
 		(message) =>
 			message.imageAttachments?.length ||
@@ -1147,12 +1149,15 @@ async function runAgentIterationRound(
 								.map((outcome) => outcome.documentId)
 						: undefined;
 					note ??= omittedImagesNote(omitted) ?? undefined;
+					hasImagesOrResolutionFailure ||=
+						incompleteCapture || resolved.length > 0;
 					spliceImagePartsIntoMessage(
 						messages[messageIndex],
 						kept,
 						note,
 					);
 				} catch {
+					hasImagesOrResolutionFailure = true;
 					console.warn(
 						"[AgentIteration] Turn image resolution failed; omitting images from this request",
 					);
@@ -1190,12 +1195,15 @@ async function runAgentIterationRound(
 					images,
 					omittedImagesNote(omitted),
 				);
+				hasImagesOrResolutionFailure ||=
+					images.length > 0 || omitted.length > 0;
 				if (attached > 0) {
 					console.log(
 						`[AgentIteration] Attached ${attached} image(s) as vision input for model ${modelId}`,
 					);
 				}
 			} catch (err) {
+				hasImagesOrResolutionFailure = true;
 				console.warn(
 					"[AgentIteration] Vision image splice failed — proceeding with RAG description only",
 					err,
@@ -1253,7 +1261,7 @@ async function runAgentIterationRound(
 	);
 
 	console.log(
-		`[AgentIteration] Calling LLM with ${aiSdkToolCount} tools, ${messages.length} messages`,
+		`[AgentIteration] Calling LLM with ${stellaSession ? 0 : aiSdkToolCount} tools, ${messages.length} messages`,
 	);
 
 	try {
@@ -1271,18 +1279,47 @@ async function runAgentIterationRound(
 			}
 		}, BACKGROUND_HEARTBEAT_INTERVAL_MS);
 
+		if (stellaSession) {
+			const reply = await runStellaSession(
+				stellaSession,
+				guardedModel.model,
+				systemPrompt,
+				activityAbortSignal(),
+			);
+			return {
+				type: "response",
+				content: reply.content,
+				...("action" in stellaSession &&
+				(stellaSession.action !== "draft" || reply.draftTimedOut)
+					? { guidePrompt: true as const }
+					: {}),
+				usage: reply.usage,
+			};
+		}
 		const latestUserMessage = [...conversationHistory]
 			.reverse()
 			.find((message) => message.role === "user")?.content;
-		const requestedFrameOutput = latestUserMessage
-			? detectRequestedFrameOutput(latestUserMessage)
-			: null;
-		const forcedFrameToolName =
-			requestedFrameOutput === "slideshow"
-				? "fabric_create_slideshow"
-				: requestedFrameOutput === "frame"
-					? "fabric_create_frame"
-					: undefined;
+		const explanation =
+			input.plainChat &&
+			iteration === 1 &&
+			latestUserMessage &&
+			!input.synthesisOutput &&
+			!input.frameId &&
+			!input.projectId &&
+			!attachedDocumentIds.length &&
+			!conversationHistory.some(
+				(turn) =>
+					turn.imageAttachments?.length ||
+					turn.imageAttachmentDocumentIds?.length,
+			) &&
+			input.budgetAttemptKind !== "FINALIZATION"
+				? explanationOptions(
+						modelProvider,
+						deployment,
+						latestUserMessage,
+						conversationHistory.length > 1,
+					)
+				: undefined;
 		// Only force the frame tool on the FIRST call — if a frame was already
 		// created successfully in this conversation, revert to "auto" so the LLM
 		// can return a final response instead of creating duplicate frames.
@@ -1300,6 +1337,203 @@ async function runAgentIterationRound(
 				return false;
 			}
 		});
+		// Use streamText to enable real-time text delta publishing via Redis
+		// maxTokens set high to allow long outputs (e.g. full HTML pages).
+		// Without this the provider default may silently truncate responses.
+		setRequestAdditions({
+			systemCharacters: skillsSystemBlock
+				? skillsSystemBlock.length + 2
+				: 0,
+			callerToolNames: Object.keys(availableTools),
+			skillToolNames: skillsSystemBlock
+				? Object.keys(aiSdkTools).filter((name) =>
+						[
+							"list_skills",
+							"load_skill",
+							"read_skill_file",
+						].includes(name),
+					)
+				: [],
+		});
+		// The incoming user question precedes every round of tool calls. Host
+		// notices and correction prompts are never replacements for that question.
+		let question = conversationHistory.length - 1;
+		while (
+			question > 0 &&
+			(conversationHistory[question].role !== "user" ||
+				conversationHistory[question].iteration !== undefined)
+		) {
+			question--;
+		}
+		const hasRetrievalResult = messages.slice(question + 1).some((row) => {
+			if (row.role !== "tool" || !Array.isArray(row.content)) {
+				return false;
+			}
+			return row.content.some((part) => {
+				if (part.type !== "tool-result") {
+					return false;
+				}
+				// Use only the host-recorded target, never model-supplied wrapper arguments.
+				const name =
+					part.toolName === "call_tool"
+						? input.effectiveToolCalls?.[part.toolCallId]?.name
+						: part.toolName;
+				return name !== undefined && retrievalNames.has(name);
+			});
+		});
+		const questionText =
+			input.stellaTurn?.question ??
+			conversationHistory[question]?.content ??
+			"";
+		const lookup =
+			input.plainChat &&
+			!input.frameId &&
+			!input.projectId &&
+			!input.synthesisOutput &&
+			!attachedDocumentIds.length &&
+			input.stellaTurn?.readers.includes(DISCOVERY_NAME) &&
+			Object.hasOwn(aiSdkTools, DISCOVERY_NAME) &&
+			explicitFabricLookup(questionText);
+		const inlineRead =
+			input.stellaTurn?.inlineRead &&
+			iteration === 1 &&
+			!input.frameId &&
+			!input.projectId &&
+			!input.synthesisOutput &&
+			!needsFullReadGuidance(questionText) &&
+			// The current pending IDs also include fully extracted text files.
+			// Keep full guidance for prior images even on text-only models.
+			!hasImagesOrResolutionFailure &&
+			!conversationHistory.some(
+				(turn, index) =>
+					turn.imageAttachments?.length ||
+					turn.imageAttachmentNote ||
+					(index !== question &&
+						turn.imageAttachmentDocumentIds?.length),
+			) &&
+			input.budgetAttemptKind !== "FINALIZATION";
+		// The registry includes the full coding walkthrough even on a read
+		// with no sandbox. Remove only that exact built-in block. Preserve
+		// all approval rules, bound prompts and actual tool schemas.
+		const omitWalkthrough =
+			(explanation || lookup || inlineRead) &&
+			!input.callToolMode &&
+			!Object.keys(aiSdkTools).some((name) => /sandbox/i.test(name));
+		// Only the two built-in lookup tools are in play. Keep both schemas,
+		// permission checks and result handling. Later rounds need the full
+		// tool guidance once a search has discovered actual integrations.
+		const search = aiSdkTools.search_tools;
+		const shortGuidance =
+			omitWalkthrough &&
+			search &&
+			typeof search === "object" &&
+			"description" in search &&
+			search.description === searchToolsDescription(true) &&
+			Object.keys(aiSdkTools).every(
+				(name) =>
+					name === "search_tools" || name === "advisor_result_read",
+			) &&
+			(inlineRead ||
+				(latestUserMessage &&
+					!/\b(?:flowcharts?|graphs?|plots?|visuals?|frames?|slides?|dashboards?|excalidraw|whiteboards?)\b/i.test(
+						latestUserMessage,
+					) &&
+					(conversationHistory.length === 1
+						? isSelfContainedExplanation(latestUserMessage)
+						: conversationHistory.length === 3 &&
+							continuesGeneralExplanation(
+								latestUserMessage,
+								conversationHistory.slice(0, -1),
+							))));
+		if (shortGuidance) {
+			aiSdkTools.search_tools = {
+				...search,
+				description:
+					"Find enabled tools or agents by service and action. Search before using external systems or unfamiliar capabilities. Follow the returned inputSchema.",
+			};
+		}
+		const trimGuidance = (text: string) => {
+			if (!omitWalkthrough) {
+				return text;
+			}
+			const prompt = text.replace(SANDBOX_WORKFLOW_GUIDANCE, "");
+			if (!shortGuidance || !prompt.endsWith(toolUsageGuidance(true))) {
+				return prompt;
+			}
+			const base = prompt.slice(0, -toolUsageGuidance(true).length);
+			const diagrams = `\n\n${DIAGRAM_RENDERING_GUIDANCE}`;
+			const prefix =
+				(inlineRead || conversationHistory.length > 1) &&
+				base.endsWith(diagrams)
+					? base.slice(0, -diagrams.length)
+					: base;
+			const answerStyle =
+				explanation && !inlineRead
+					? "\nUnless asked for more, answer in one short paragraph of 2–4 sentences. Give one concrete example."
+					: "";
+			return `${prefix}${answerStyle}\n\nFollow tool schemas. Supply required arguments and stringify JSON for string fields. Never guess or use placeholders. Look up missing identifiers with tools first, then ask if needed.`;
+		};
+		let instructions = trimGuidance(systemPrompt);
+		let parts = input.systemPromptParts;
+		if (omitWalkthrough && parts) {
+			parts = { ...parts, reusable: trimGuidance(parts.reusable) };
+		}
+		const plan = planStellaTurn({
+			question: questionText,
+			readers: Object.fromEntries(
+				(input.stellaTurn?.readers ?? [])
+					.filter((name) => Object.hasOwn(aiSdkTools, name))
+					.map((name) => [name, aiSdkTools[name]]),
+			),
+			tools: aiSdkTools,
+			hasHistory: conversationHistory
+				.slice(0, question)
+				.some(
+					(row) => row.role === "user" && row.iteration === undefined,
+				),
+			hasEvidence:
+				Boolean(input.stellaTurn?.inlineRead) ||
+				attachedDocumentIds.length > 0 ||
+				hasRetrievalResult ||
+				Boolean(
+					input.callToolMode &&
+						input.admittedWrapperTargets?.some((name) =>
+							retrievalNames.has(name),
+						),
+				),
+
+			visuals:
+				!input.frameId && !input.synthesisOutput ? "inline" : "off",
+		});
+		const { frameTool: forcedFrameToolName } = plan;
+		// Preserve the evidence and the complete set of admitted tools. Only the
+		// two known hybrid local deployments opt out of extended reasoning here.
+		const localHybrid =
+			modelProvider === "CUSTOM" &&
+			(deployment === "qwen3.8:27b" || deployment === "gemma4:12b");
+		const quickLocalRead = (lookup || inlineRead) && localHybrid;
+		const providerOptions = quickLocalRead
+			? { openai: { reasoningEffort: "none" as const } }
+			: explanation;
+		const guidance =
+			plan.guidance +
+			(inlineRead
+				? "\nAnswer from the attached text. Give the requested fact first and cite the file by name. Keep the answer brief unless more detail is requested."
+				: "") +
+			(quickLocalRead
+				? '\nWhen ready to answer, start the final response with "Answer: " and then give the answer directly. Do not prefix tool calls.'
+				: "") +
+			(lookup
+				? "\nUse search_fabric_context with the short subject alone as query. If asked to verify a change, put that term in verificationQuery in the same call. If the user named a project, copy its name exactly into projectName. Once the evidence answers the question, answer with source names and any relevant work item identifiers."
+				: "");
+
+		const opening =
+			iteration === 1 &&
+			!input.synthesisOutput &&
+			!input.frameId &&
+			input.budgetAttemptKind !== "FINALIZATION"
+				? plan.openingTool
+				: undefined;
 		// If the prompt-heuristic-derived forced tool is in the suppressed
 		// set, NEVER force it via toolChoice: the AI SDK throws a no-tool
 		// error if `toolChoice.toolName` doesn't exist in `tools`. Fall
@@ -1331,10 +1565,11 @@ async function runAgentIterationRound(
 			forcedFrameToolName !== undefined &&
 			suppressedToolNameSet.has(forcedFrameToolName);
 		const toolChoice = decideForcedToolChoice({
-			forcedToolName:
-				!forcedFrameToolNameIsSuppressed && !frameAlreadyCreated
+			forcedToolName: forcedFrameToolName
+				? !forcedFrameToolNameIsSuppressed && !frameAlreadyCreated
 					? forcedFrameToolName
-					: undefined,
+					: undefined
+				: opening,
 			availableTools: aiSdkTools,
 			thinkingEnabled: false,
 			modelNames: [
@@ -1344,30 +1579,62 @@ async function runAgentIterationRound(
 			],
 		});
 
-		// Use streamText to enable real-time text delta publishing via Redis
-		// maxTokens set high to allow long outputs (e.g. full HTML pages).
-		// Without this the provider default may silently truncate responses.
-		setRequestAdditions({
-			systemCharacters: skillsSystemBlock
-				? skillsSystemBlock.length + 2
-				: 0,
-			callerToolNames: Object.keys(availableTools),
-			skillToolNames: skillsSystemBlock
-				? Object.keys(aiSdkTools).filter((name) =>
-						[
-							"list_skills",
-							"load_skill",
-							"read_skill_file",
-						].includes(name),
-					)
-				: [],
-		});
+		if (guidance) {
+			instructions += guidance;
+			if (parts) {
+				parts = { ...parts, variable: parts.variable + guidance };
+			}
+		}
+		if (
+			input.plainChat &&
+			!input.synthesisOutput &&
+			input.budgetAttemptKind !== "FINALIZATION" &&
+			question > 0 &&
+			!hasImageAttachments &&
+			!attachedDocumentIds.length
+		) {
+			const prefix = messages.slice(0, question + 1);
+			const tail = messages.slice(question + 1);
+			const space =
+				promptSpace(windowBudget) -
+				Buffer.byteLength(instructions) -
+				Buffer.byteLength(skillsSystemBlock ?? "") -
+				toolFootprint(aiSdkTools) -
+				tail.reduce(
+					(sum, row) =>
+						sum +
+						Buffer.byteLength(
+							typeof row.content === "string"
+								? row.content
+								: JSON.stringify(row.content),
+						) +
+						32,
+					0,
+				);
+			const note =
+				"\n\nEarlier exchanges were omitted to fit this request. Ask for missing details instead of guessing.";
+			const kept = fitPlainExchanges(
+				prefix,
+				space,
+				Buffer.byteLength(note),
+			);
+			if (kept.length < prefix.length) {
+				console.info("[AgentIteration] Trimmed prior exchanges", {
+					omitted: prefix.length - kept.length,
+				});
+				messages = [...kept, ...tail];
+				instructions += note;
+				if (parts) {
+					parts = { ...parts, variable: parts.variable + note };
+				}
+			}
+		}
 		const effectiveSystemPrompt = skillsSystemBlock
-			? `${systemPrompt}\n\n${skillsSystemBlock}`
-			: systemPrompt;
+			? `${instructions}\n\n${skillsSystemBlock}`
+			: instructions;
 		const system = buildIterationSystemPrompt({
-			systemPrompt,
-			systemPromptParts: input.systemPromptParts,
+			systemPrompt: instructions,
+			systemPromptParts: parts,
 			skillsSystemBlock: skillsSystemBlock ?? "",
 			promptCacheTarget,
 		});
@@ -1500,6 +1767,7 @@ async function runAgentIterationRound(
 
 			const stream = streamText({
 				model: guardedModel.model,
+				...(providerOptions ? { providerOptions } : {}),
 				instructions: system.instructions,
 				messages: messages as any,
 				tools: aiSdkToolCount > 0 ? (aiSdkTools as any) : undefined,
@@ -1522,6 +1790,27 @@ async function runAgentIterationRound(
 				abortSignal: activityAbortSignal(),
 			});
 
+			const localText = quickLocalRead ? localLookupStream() : null;
+			// Publish and retain the same text, including on retries and replay.
+			function appendText(text: string) {
+				if (!text) {
+					return;
+				}
+				responseText += text;
+				const previous = assistantParts.at(-1);
+				if (previous?.type === "text") {
+					previous.text += text;
+				} else {
+					assistantParts.push({ type: "text", text });
+				}
+				if (input.executionId) {
+					void publishExecutionEvent(input.executionId, {
+						event: "execution.text_delta",
+						data: { text },
+					});
+				}
+			}
+
 			// Process the full stream for text deltas, tool calls, and errors
 			for await (const part of stream.stream) {
 				if (part.type === "text-start") {
@@ -1539,33 +1828,19 @@ async function runAgentIterationRound(
 						!/^\s/.test(text)
 							? "\n\n"
 							: "";
-					responseText += separator + text;
-					if (separator || text) {
-						const previous = assistantParts.at(-1);
-						if (previous?.type === "text") {
-							previous.text += separator + text;
-						} else {
-							assistantParts.push({
-								type: "text",
-								text: separator + text,
-							});
-						}
-					}
-					if (text) {
+					const delta = localText
+						? localText.push(text)
+						: separator + text;
+					if (delta) {
+						appendText(delta);
 						lastTextSegmentId = segmentId;
-					}
-
-					// Publish text delta via Redis pub/sub for real-time streaming
-					if (input.executionId && part.text) {
-						void publishExecutionEvent(input.executionId, {
-							event: "execution.text_delta",
-							data: { text: separator + part.text },
-						});
 					}
 
 					// Send heartbeat periodically during text streaming
 					sendPeriodicHeartbeat();
 				} else if (part.type === "tool-call") {
+					// Never include a tentative local draft in later tool history.
+					localText?.reset();
 					// AI SDK 7 keeps the v6 behaviour: an unparsable tool call
 					// or a call to a tool that doesn't exist arrives as a
 					// DynamicToolCall with `invalid: true` + `error` instead of
@@ -1657,6 +1932,10 @@ async function runAgentIterationRound(
 				}
 			}
 
+			if (localText && !streamError && !toolCallsToExecute.length) {
+				throwIfActivityCancelled();
+				appendText(localText.finish());
+			}
 			await flushExecutionEvents();
 			elapsed = Date.now() - attemptStartTime;
 
@@ -1995,6 +2274,68 @@ async function runAgentIterationRound(
 			}
 		}
 	}
+}
+
+// These local hybrid endpoints sometimes send an unmarked draft before a
+// standalone closing tag. Hold only unclassified text: once the answer begins,
+// stream normally. A plain unmarked reply is safe at end of stream.
+function localLookupStream() {
+	let pending = "";
+	let offset = 0;
+	let fence = "";
+	let answering = false;
+	let closed = false;
+	return {
+		reset() {
+			pending = "";
+			fence = "";
+			offset = 0;
+			answering = false;
+			closed = false;
+		},
+		push(delta: string) {
+			if (answering) {
+				return delta;
+			}
+			pending += delta;
+			// Only a complete, standalone marker outside Markdown fences
+			// separates a draft. Do not reinterpret examples in the answer.
+			while (!closed && delta.includes("\n")) {
+				const end = pending.indexOf("\n", offset);
+				if (end < 0) {
+					break;
+				}
+				const row = pending.slice(offset, end).trimEnd();
+				offset = end + 1;
+				if (fence) {
+					if (
+						row.trimStart().startsWith(fence) &&
+						/^ {0,3}(?:`+|~+)$/.test(row)
+					) {
+						fence = "";
+					}
+				} else if (row === "</think>") {
+					closed = true;
+					pending = pending.slice(offset);
+				} else {
+					fence = /^ {0,3}(`{3,}|~{3,})/.exec(row)?.[1] ?? "";
+				}
+			}
+			const start = pending.trimStart();
+			const prefix = /^Answer:\s+/i.exec(start);
+			if (
+				prefix ||
+				(closed &&
+					!"answer:".startsWith(start.slice(0, 8).toLowerCase()))
+			) {
+				answering = true;
+				pending = "";
+				return prefix ? start.slice(prefix[0].length) : start;
+			}
+			return "";
+		},
+		finish: () => pending,
+	};
 }
 
 /** Removes a synthesis preamble and separates its required section headings. */

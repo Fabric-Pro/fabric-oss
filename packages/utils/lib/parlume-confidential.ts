@@ -120,4 +120,4 @@ export function parlumeConfidentialReply(input: {
  * looks nothing up, because every lookup runs with the asker's own access.
  */
 export const PARLUME_UNCONFIRMED_REQUESTER_REPLY =
-	"I couldn't tell who asked, so I didn't look anything up. Ask me again, or type the question in the meeting chat, where I can see who is asking. For an answer only you see, ask the Fabric Agent in Fabric.";
+	"I couldn't tell who asked, so I didn't look anything up. Ask me again, or type the question in the meeting chat, where I can see who is asking. For an answer only you see, ask Stella in Fabric.";

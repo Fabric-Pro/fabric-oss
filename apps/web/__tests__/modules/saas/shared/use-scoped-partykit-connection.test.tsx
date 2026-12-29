@@ -80,6 +80,16 @@ describe("useScopedPartyKitConnection", () => {
 		vi.unstubAllEnvs();
 	});
 
+	it("uses the response stream alone without a configured live service", async () => {
+		vi.stubEnv("NEXT_PUBLIC_PARTYKIT_HOST", "");
+		vi.stubEnv("NEXT_PUBLIC_ENABLE_COLLABORATION", "false");
+		renderHook(() => useScopedPartyKitConnection(options));
+		await flush();
+		await advance(60_000);
+		expect(fetchMock).not.toHaveBeenCalled();
+		expect(FakeSocket.instances).toHaveLength(0);
+	});
+
 	it("bounds token failures and never connects remotely without a token", async () => {
 		fetchMock.mockRejectedValue(new Error("network unavailable"));
 		renderHook(() => useScopedPartyKitConnection(options));

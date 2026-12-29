@@ -852,3 +852,13 @@ describe("AgUiAgentEngine — stop", () => {
 		expect(w.state.cancels).toEqual([]);
 	});
 });
+
+it("does not run or fall back on a connection without run settings", async () => {
+	const { stream, emitted } = response();
+	await new AgUiAgentEngine(me, null, { inProcess }).run(
+		{ threadId: THREAD, input: input(RUN_1), agent: AGENT },
+		stream,
+	);
+	expect(errorCode(valid(emitted))).toBe("RUN_SETTINGS_REQUIRED");
+	expect(inProcess.runs).toHaveLength(0);
+});

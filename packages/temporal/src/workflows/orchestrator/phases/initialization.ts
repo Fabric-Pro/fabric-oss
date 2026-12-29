@@ -20,10 +20,18 @@ import { formatRepositoryRoleMap } from "../../../lib/repository-role-formatter"
 import { AI_NON_RETRYABLE_ERROR_TYPES } from "../../ai-non-retryable-errors";
 import {
 	buildAttachmentMemoryQuery,
+	FOCUSED_READ_PATCH,
 	GROUNDED_ATTACHMENT_FASTPATH_PATCH,
+	isFocusedInlineRead,
+	isPlainChatTurn,
 	isSimpleGroundedAttachmentQa,
 	resolveIntentUserMessage,
 } from "../attachment-fast-path";
+import {
+	continuesGeneralExplanation,
+	isPlainDefinitionTurn,
+	STELLA_EXPLANATION_PATCH,
+} from "../stella-explanation";
 import {
 	type IterativeTurnOptions,
 	rethrowFirstTurnStop,
@@ -159,6 +167,15 @@ export async function executeInitializationPhase(
 		const projectId = input.projectId ?? null;
 		const workspaceId = input.workspaceIds?.[0] ?? null;
 
+		const inlineRead =
+			isFocusedInlineRead(input) && patched(FOCUSED_READ_PATCH);
+		const explanationFollowUp =
+			!input.policyContext &&
+			isPlainChatTurn(input) &&
+			continuesGeneralExplanation(intentMessage, input.history) &&
+			patched("orch-stella-explanation-follow-up-v1");
+		const preferencesOnly =
+			inlineRead || (explanationFollowUp && patched(FOCUSED_READ_PATCH));
 		const preloadInput = {
 			...(state.advisorResultReuseEnabled
 				? {
@@ -182,6 +199,13 @@ export async function executeInitializationPhase(
 			// Only the loop pre-registers `fabric_search_docs`, so only a run
 			// that reaches it asks what to tell the model about Fabric itself.
 			...(runsIterativeLoop ? { runsIterativeLoop: true } : {}),
+			...((!input.history?.length &&
+				isPlainDefinitionTurn(input) &&
+				patched(STELLA_EXPLANATION_PATCH)) ||
+			explanationFollowUp ||
+			inlineRead
+				? { omitStockProductHint: true }
+				: {}),
 		};
 		const skipSemanticMemoryEmbedding =
 			fastAttachmentPatch &&
@@ -201,14 +225,23 @@ export async function executeInitializationPhase(
 				organizationId: input.organizationId,
 				projectId,
 				workspaceId,
-				currentQuery: skipSemanticMemoryEmbedding
-					? undefined
-					: fastAttachmentPatch
-						? buildAttachmentMemoryQuery(
-								intentMessage,
-								input.attachmentManifest,
-							)
-						: input.message,
+				...(isPlainChatTurn(input) && !input.policyContext
+					? {
+							plainChatHistory: input.history?.length
+								? ("included" as const)
+								: ("empty" as const),
+						}
+					: {}),
+				...(preferencesOnly ? { preferencesOnly: true as const } : {}),
+				currentQuery:
+					preferencesOnly || skipSemanticMemoryEmbedding
+						? undefined
+						: fastAttachmentPatch
+							? buildAttachmentMemoryQuery(
+									intentMessage,
+									input.attachmentManifest,
+								)
+							: input.message,
 				...turnScopeField(turn),
 			});
 		const lettaInput = {

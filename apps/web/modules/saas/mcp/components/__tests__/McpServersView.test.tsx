@@ -128,6 +128,27 @@ describe("McpServersView — initialRegistrySearch handoff (#2612)", () => {
 		mockListRegistry.mockResolvedValue(mockRegistryServers);
 	});
 
+	it("prefills a factory without creating a connection", async () => {
+		const consumed = vi.fn();
+		renderWithClient(
+			<McpServersView
+				organizationId={MOCK_ORG_ID}
+				factorySetup="superplane-cloud"
+				onServerParamConsumed={consumed}
+			/>,
+		);
+		const dialog = await screen.findByRole("dialog", {
+			name: "Add Custom MCP Server",
+		});
+		expect(
+			within(dialog).getByDisplayValue("SuperPlane Cloud"),
+		).toBeInTheDocument();
+		expect(
+			within(dialog).getByDisplayValue("https://app.superplane.com/mcp"),
+		).toBeInTheDocument();
+		expect(consumed).toHaveBeenCalled();
+		expect(mockUpsertConfig).not.toHaveBeenCalled();
+	});
 	it.each([
 		["https://githubcopilot.com/mcp", true],
 		["https://api.githubcopilot.com/mcp", true],

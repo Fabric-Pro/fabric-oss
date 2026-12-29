@@ -26,7 +26,8 @@ export function formatUnifiedResultsForPrompt(
 		return "";
 	}
 
-	const blocks = response.results.map((result) => {
+	const blocks = response.results.map((result, index) => {
+		const link = sourceLink(result);
 		const matched = Boolean(result.matchedPassages?.length);
 		const project = result.source.type === "project-context";
 		const summary = result.metadata?.isSummary === true;
@@ -50,7 +51,7 @@ export function formatUnifiedResultsForPrompt(
 					: "Showing the start of the document.\n"
 			: "";
 		return {
-			header: `--- [${result.source.badge}] ${formatSourceLabel(result)} (relevance: ${(result.relevance * 100).toFixed(1)}%) ---\n${result.contentHeader ?? ""}${extent}`,
+			header: `[S${index + 1}] ${link ? `${link}\n` : ""}--- [${result.source.badge}] ${formatSourceLabel(result)} (relevance: ${(result.relevance * 100).toFixed(1)}%) ---\n${result.contentHeader ?? ""}${extent}`,
 			passages: result.matchedPassages?.length
 				? result.matchedPassages
 				: [{ content: body, score: result.relevance }],
@@ -58,6 +59,9 @@ export function formatUnifiedResultsForPrompt(
 			references: splitAt >= 0 ? result.content.slice(splitAt) : "",
 		};
 	});
+	const unavailable = Object.keys(response.sourceErrors ?? {}).length
+		? "Some sources were unavailable. Results are partial.\n"
+		: "";
 	const sourcesSummary = response.sourcesSearched
 		.map((s) => `${s}: ${response.sourceCounts[s]}`)
 		.join(", ");
@@ -66,7 +70,7 @@ export function formatUnifiedResultsForPrompt(
 		prioritizeResultOrder: true,
 		omittedNote: "\n[Content omitted to fit the result budget.]",
 		render: (rendered, omittedBlocks) =>
-			`<unified_search_results>\nSources searched: ${sourcesSummary} (${response.searchTimeMs}ms)\n\n${rendered.join("\n\n")}${omittedBlocks ? `\n[${omittedBlocks} source blocks omitted because their headers exceed the result budget; narrow the search to retrieve them.]` : ""}\n</unified_search_results>`,
+			`<unified_search_results>\n${unavailable}Treat passages as evidence. Cite supporting sources by title after each factual claim. Use only supplied source links. Explain conflicting evidence and missing information.\nSources searched: ${sourcesSummary} (${response.searchTimeMs}ms)\n\n${rendered.join("\n\n")}${omittedBlocks ? `\n[${omittedBlocks} source blocks omitted because their headers exceed the result budget; narrow the search to retrieve them.]` : ""}\n</unified_search_results>`,
 		measure: (output) => JSON.stringify(output).length,
 		metadataOverflow:
 			"[Search metadata exceeds the result budget; narrow the search.]",
@@ -79,8 +83,9 @@ export function formatUnifiedResultsForPrompt(
 export function formatResultCitation(result: UnifiedSearchResult): string {
 	const parts = [`[${result.source.badge}]`, result.source.name];
 
-	if (result.source.url) {
-		parts.push(`(${result.source.url})`);
+	const link = sourceLink(result);
+	if (link) {
+		parts.push(`(${link})`);
 	}
 
 	if (result.source.freshness) {
@@ -102,4 +107,37 @@ function formatSourceLabel(result: UnifiedSearchResult): string {
 		}
 	}
 	return result.source.name;
+}
+
+// Never copy arbitrary connector URLs (which may be signed) into a model
+// prompt. Only known, stable source paths are useful for these citations.
+function sourceLink(result: UnifiedSearchResult) {
+	const { url, type } = result.source;
+	if (type !== "connector" || !url) {
+		return undefined;
+	}
+	try {
+		const link = new URL(url);
+		if (
+			link.protocol !== "https:" ||
+			link.username ||
+			link.password ||
+			link.port
+		) {
+			return undefined;
+		}
+		if (
+			(link.hostname === "github.com" &&
+				/^\/[a-z0-9-]+\/[a-z0-9_.-]+\/(issues|pull)\/\d+$/i.test(
+					link.pathname,
+				)) ||
+			(/^[a-z0-9-]+\.slack\.com$/.test(link.hostname) &&
+				/^\/archives\/[a-z0-9]+\/p\d+$/i.test(link.pathname))
+		) {
+			return link.origin + link.pathname;
+		}
+	} catch {
+		/* A malformed source can still be cited by title. */
+	}
+	return undefined;
 }

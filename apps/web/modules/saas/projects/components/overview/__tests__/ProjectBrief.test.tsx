@@ -85,10 +85,12 @@ it("opens the project editor and the scoped review for delivered work", async ()
 });
 it.each([
 	{ providerMetadata: { privateSession: true } },
-	{ status: "RUNNING" },
+	{ kind: "SPIKE" },
+	{ storyTask: { id: "task" } },
+	{ status: "CANCELLED" },
 	{ provider: "OTHER" },
 	{ pullRequestNumber: 0 },
-])("omits private, unfinished or invalid runs", async (change) => {
+])("omits private, task, spike, cancelled or invalid runs", async (change) => {
 	api.board.mockResolvedValue({
 		stories: [{ ...entry, codingRuns: [{ ...run, ...change }] }],
 	});
@@ -97,6 +99,37 @@ it.each([
 	expect(screen.getAllByRole("link")).toHaveLength(1);
 	expect(api.decisions).not.toHaveBeenCalled();
 });
+it.each([
+	[{ status: "RUNNING" }, "runActivity"],
+	[{ status: "FAILED" }, "failedRun"],
+	[{ mergedAt: new Date() }, "merged"],
+] as const)(
+	"links %o to the scoped run without asking for review",
+	async (change, label) => {
+		api.board.mockResolvedValue({
+			stories: [
+				{
+					...entry,
+					codingRuns: [
+						{
+							...run,
+							...change,
+							pullRequestUrl: "https://example.org/untrusted",
+						},
+					],
+				},
+			],
+		});
+		mount(true, false);
+		expect(
+			await screen.findByRole("link", { name: label }),
+		).toHaveAttribute(
+			"href",
+			"/app/acme/projects/p?tab=stories&loopStory=one&loopRun=run",
+		);
+		expect(screen.queryByText("PR #16")).toBeNull();
+	},
+);
 it("avoids requesting hidden work and recovers from a failed decision read", async () => {
 	api.decisions.mockRejectedValueOnce(new Error("temporary"));
 	mount(false, true);

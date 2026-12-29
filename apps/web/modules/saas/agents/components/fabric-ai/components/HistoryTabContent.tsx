@@ -1,9 +1,10 @@
 "use client";
+import { recentChatLabel } from "@saas/prompts/lib/prompt-starters";
 
 /**
  * HistoryTabContent - the rows of Fabric Agent's conversation history.
  *
- * A row shows a conversation's title, the engine it ran on, when it last
+ * A row shows a conversation's title, whether it was research, when it last
  * changed, a line of its last message and, where it matters, that it is pinned
  * or shared with the organization and by whom. A conversation the viewer owns
  * offers the changes the viewer can make to it (pin, rename, share, archive or
@@ -13,7 +14,7 @@
  */
 
 import type { ConversationListItem } from "@saas/agents/lib/conversation-list";
-import type { ChatEngine } from "@saas/agents/lib/interface-mode-engine";
+
 import { Button } from "@ui/components/button";
 import {
 	DropdownMenu,
@@ -29,13 +30,11 @@ import {
 	ArchiveRestoreIcon,
 	Bookmark,
 	BookmarkCheck,
-	Brain,
 	HistoryIcon,
 	MoreHorizontalIcon,
 	PencilIcon,
 	Trash,
 	UsersIcon,
-	Zap,
 } from "lucide-react";
 
 export interface HistoryTabContentProps {
@@ -52,20 +51,6 @@ export interface HistoryTabContentProps {
 	onArchiveConversation?: (conversation: ConversationListItem) => void;
 	onRestoreConversation?: (conversation: ConversationListItem) => void;
 	onDeleteConversation?: (conversation: ConversationListItem) => void;
-}
-
-const ENGINE_LABEL: Record<ChatEngine, string> = {
-	direct: "Direct",
-	orchestrator: "Orchestrator",
-	research: "Research",
-};
-
-function EngineIcon({ engine }: { engine: ChatEngine }) {
-	return engine === "orchestrator" ? (
-		<Brain className="h-3.5 w-3.5" aria-hidden />
-	) : (
-		<Zap className="h-3.5 w-3.5" aria-hidden />
-	);
 }
 
 function RowMenu({
@@ -85,7 +70,7 @@ function RowMenu({
 }) {
 	const archived = conversation.status === "ARCHIVED";
 	const shared = conversation.visibility === "ORGANIZATION";
-	const title = conversation.title?.trim() || "Untitled conversation";
+	const title = recentChatLabel(conversation.title);
 	if (!(onRename || onShare || onArchive || onRestore || onDelete)) {
 		return null;
 	}
@@ -187,10 +172,10 @@ export function HistoryTabContent({
 	}
 
 	return (
-		<ul className="space-y-1 px-3 py-3">
+		<ul className="space-y-0.5 px-2 py-1">
 			{conversations.map((conv) => {
 				const isActive = activeConversationId === conv.id;
-				const title = conv.title?.trim() || "Untitled conversation";
+				const title = recentChatLabel(conv.title);
 				const preview =
 					conv.lastMessage?.trim() ||
 					"Open this run to review the conversation.";
@@ -211,32 +196,37 @@ export function HistoryTabContent({
 								"focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
 								isActive
 									? "bg-muted text-foreground"
-									: "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+									: "text-foreground hover:bg-muted/60",
 							)}
 						>
-							<div className="flex items-start gap-3 px-2.5 py-2">
-								<div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
-									<EngineIcon engine={conv.engine} />
-								</div>
-
-								<div className="min-w-0 flex-1 overflow-hidden pr-14">
-									<p className="truncate text-[13px] font-medium leading-5 text-inherit">
+							<div className="px-2.5 py-2">
+								<div className="min-w-0">
+									<p
+										title={title}
+										className={cn(
+											"line-clamp-2 text-sm leading-5 [overflow-wrap:anywhere]",
+											mine && "pr-14",
+											isActive && "font-medium",
+										)}
+									>
 										{title}
 									</p>
-
-									<div className="mt-1.5 flex items-center gap-1.5 text-[10px] text-muted-foreground">
-										<span className="inline-flex items-center rounded-full border border-border px-1.5 py-0.5 font-medium leading-none">
-											{ENGINE_LABEL[conv.engine]}
-										</span>
-										<span>{timeAgo}</span>
-									</div>
-
-									<p className="mt-1.5 line-clamp-1 text-[12px] leading-5 text-muted-foreground">
-										{preview}
-									</p>
-
+									<span className="sr-only">
+										{conv.engine === "research"
+											? "Deep research"
+											: "Chat"}
+									</span>
+									<span className="sr-only">{preview}</span>
+									<time
+										dateTime={new Date(
+											conv.updatedAt,
+										).toISOString()}
+										className="text-xs text-muted-foreground"
+									>
+										{timeAgo}
+									</time>
 									{conv.pinned || shared || !mine ? (
-										<div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-muted-foreground">
+										<div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
 											{conv.pinned ? (
 												<span className="inline-flex items-center gap-1 text-foreground">
 													<BookmarkCheck
@@ -264,7 +254,7 @@ export function HistoryTabContent({
 						</button>
 
 						{mine ? (
-							<div className="absolute right-1.5 top-2 z-10 flex items-center gap-0.5 opacity-100 motion-safe:transition-opacity sm:opacity-0 sm:group-focus-within:opacity-100 sm:group-hover:opacity-100">
+							<div className="absolute right-1 top-1 z-10 flex items-center gap-0.5 opacity-100 motion-safe:transition-opacity sm:opacity-0 sm:group-focus-within:opacity-100 sm:group-hover:opacity-100">
 								{onTogglePin && conv.status === "ACTIVE" ? (
 									<Button
 										variant="ghost"

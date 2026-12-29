@@ -1,4 +1,5 @@
 "use client";
+import { stellaConversationTitle } from "@saas/prompts/lib/prompt-starters";
 
 /**
  * Orchestrator Conversation Hook
@@ -164,6 +165,7 @@ interface CreateConversationInput {
 }
 
 interface SaveExecutionInput {
+	planModel?: { canonicalName: string; name: string } | null;
 	conversationId: string;
 	execution: OrchestratorExecution;
 	/**
@@ -347,6 +349,9 @@ export function useOrchestratorConversation(
 						? removeMessageIds
 						: undefined,
 				settings: {
+					...(input.planModel !== undefined
+						? { planModel: input.planModel }
+						: {}),
 					// Used only when the conversation has none stored.
 					executionMode,
 					instanceId,
@@ -376,7 +381,7 @@ export function useOrchestratorConversation(
 
 			// Generate title from initial message
 			const title = content
-				? content.slice(0, 50) + (content.length > 50 ? "..." : "")
+				? stellaConversationTitle(content)
 				: undefined;
 
 			return createMutation.mutateAsync({

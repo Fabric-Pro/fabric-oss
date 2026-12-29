@@ -7,7 +7,7 @@
 export const DIRECT_RUNTIME_AGENT_ID = "fabric-direct";
 
 export const DIRECT_APPROVAL_UNSUPPORTED_MESSAGE =
-	"Direct chat cannot resume actions that need approval. Switch to Advisor Simple (Orchestrator), describe the action and review its approval there. This approval request was not dispatched. If an earlier attempt has an unknown outcome, check its status before trying again.";
+	"Direct chat cannot resume actions that need approval. Start a new chat, choose Stella under Chat options, then describe the action and review its approval there. This approval request was not dispatched. If an earlier attempt has an unknown outcome, check its status before trying again.";
 
 export const DIRECT_APPROVAL_CAPABILITIES = {
 	approvalResume: false,

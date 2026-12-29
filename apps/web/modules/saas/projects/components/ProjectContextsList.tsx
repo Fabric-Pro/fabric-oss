@@ -129,6 +129,7 @@ import {
 	triggerBlobDownload,
 	triggerUrlDownload,
 } from "../lib/markdown-to-document";
+import { projectContextPollInterval } from "../lib/project-context-polling";
 import { ContextQualityDialog } from "./ContextQualityDialog";
 import { ContextSelectionPanel } from "./ContextSelectionPanel";
 import {
@@ -167,42 +168,6 @@ const SCOPE_INTAKE_TYPES = new Set(["FILE", "DOCUMENT", "TEXT"]);
  * One deadline over both requests, like the Download all button's.
  */
 const DOWNLOAD_TIMEOUT_MS = 60_000;
-
-/**
- * Maximum window during which we'll keep polling a still-in-flight context
- * row. After this, a stuck PENDING/EXTRACTING row is considered abandoned
- * (worker crash, lost Temporal workflow, etc.) and we stop polling so the
- * page doesn't keep transferring ~765 KB every 2s indefinitely. The user
- * can manually re-sync to recover. Exported for tests.
- */
-export const MAX_POLL_DURATION_MS = 5 * 60 * 1000;
-
-/**
- * True when a row created at `createdAtMs` is past the polling cap.
- * Exported so the unit test can assert the boundary without rendering the
- * whole component. Defensive against bogus future timestamps (clock skew):
- * those just keep polling normally — the cap only kicks in once enough
- * real elapsed time has accumulated.
- */
-export function shouldStopPolling(createdAtMs: number, nowMs: number): boolean {
-	const elapsed = nowMs - createdAtMs;
-	return elapsed >= MAX_POLL_DURATION_MS;
-}
-
-/**
- * The clock the Context tab's polling cap is measured from: the row's latest
- * write, falling back to its creation. Not creation alone — a source retried
- * long after it was added (Fizzy #2886) is in flight again, and measured from
- * `createdAt` it would never re-enter polling and would read "Processing"
- * until the page was reloaded. Exported for tests.
- */
-export function pollClockMs(
-	row: { createdAt?: Date | string | null; updatedAt?: Date | string | null },
-	nowMs: number,
-): number {
-	const clock = row.updatedAt ?? row.createdAt;
-	return clock ? new Date(clock).getTime() : nowMs;
-}
 
 type RowContext = {
 	id: string;
@@ -1422,31 +1387,8 @@ export function ProjectContextsList({
 	const { data, isLoading, error } = useQuery(
 		orpc.projects.contexts.list.queryOptions({
 			input: { projectId, organizationId },
-			// Bug #1039: poll while any context is still being processed so the
-			// user sees PENDING/EXTRACTING → COMPLETED transition without manual
-			// refresh. Stop polling once everything settled.
-			//
-			// `MAX_POLL_DURATION_MS` caps the polling at 5 minutes from the
-			// row's latest write (`pollClockMs`). Without this, a context stuck in PENDING /
-			// EXTRACTING (worker crash, lost workflow, etc.) keeps the list
-			// polling every 2s indefinitely — at ~765 KB per response that
-			// burned several MB per session for nothing. After the cap
-			// elapses the row is treated as stale; the user can manually
-			// re-sync (LINK rows) or re-upload (other types) to recover.
-			refetchInterval: (query) => {
-				const contexts = query.state.data?.contexts ?? [];
-				const nowMs = Date.now();
-				const hasFreshInProgress = contexts.some((ctx) => {
-					if (
-						ctx.extractionStatus !== "PENDING" &&
-						ctx.extractionStatus !== "EXTRACTING"
-					) {
-						return false;
-					}
-					return !shouldStopPolling(pollClockMs(ctx, nowMs), nowMs);
-				});
-				return hasFreshInProgress ? 2000 : false;
-			},
+			refetchInterval: (query) =>
+				projectContextPollInterval(query.state.data?.contexts),
 		}),
 	);
 

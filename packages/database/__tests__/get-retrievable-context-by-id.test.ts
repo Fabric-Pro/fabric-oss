@@ -55,6 +55,29 @@ describe("getRetrievableContextById", () => {
 		vi.clearAllMocks();
 	});
 
+	it.each([
+		{ id: "p", organizationId: "org" },
+		{ id: "p", organizationId: null, userId: "owner" },
+	] as const)(
+		"checks the requested project and tenant on both the source and fallback page %o",
+		async (project) => {
+			mockProjectContextFindUnique.mockResolvedValueOnce(null);
+			mockUrlPageFindUnique.mockResolvedValueOnce(null);
+			expect(
+				await getRetrievableContextById("other", { project }),
+			).toBeNull();
+			expect(mockProjectContextFindUnique.mock.calls[0][0].where).toEqual(
+				{
+					id: "other",
+					project,
+				},
+			);
+			expect(mockUrlPageFindUnique.mock.calls[0][0].where).toEqual({
+				id: "other",
+				parentContext: { project },
+			});
+		},
+	);
 	it("returns the ProjectContext row when the id matches a top-level context", async () => {
 		mockProjectContextFindUnique.mockResolvedValueOnce({
 			id: "ctx-1",
@@ -163,6 +186,12 @@ describe("getRetrievableContextById", () => {
 		mockUrlPageFindUnique.mockResolvedValueOnce(null);
 
 		const result = await getRetrievableContextById("ghost-id");
+		expect(mockProjectContextFindUnique.mock.calls[0][0].where).toEqual({
+			id: "ghost-id",
+		});
+		expect(mockUrlPageFindUnique.mock.calls[0][0].where).toEqual({
+			id: "ghost-id",
+		});
 
 		expect(result).toBeNull();
 	});

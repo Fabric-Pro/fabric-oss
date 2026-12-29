@@ -17,10 +17,42 @@ import {
 import { useTranslations } from "next-intl";
 import { chatModelQueryOptions } from "./use-provider-pick-status";
 
-export function AnsweredByModel({ model }: { model?: StreamModelInfo }) {
+export function AnsweredByModel({
+	model,
+	assistantName,
+}: {
+	model?: StreamModelInfo;
+	assistantName?: string;
+}) {
+	const servedName =
+		model?.provider === "CUSTOM" &&
+		model.viaPlan === false &&
+		(model.id.startsWith("qwen3-") ||
+			model.id === "qwen3.8-27b" ||
+			model.id === "gemma-4-12b") &&
+		model.canonicalName;
+	if (servedName) {
+		return <AssistantCredit name={servedName} />;
+	}
+	if (model?.id === "custom-endpoint" && typeof model.viaPlan === "boolean") {
+		return <AssistantCredit name={assistantName} />;
+	}
 	return model && typeof model.viaPlan === "boolean" ? (
 		<AnsweredByModelLabel model={model} />
 	) : null;
+}
+
+// Private deployments have no public model identity. Avoid a catalog
+// request and a tooltip with no useful model details.
+function AssistantCredit({ name }: { name?: string }) {
+	const t = useTranslations("tooltips.agents");
+	return (
+		<p className="mt-2 text-muted-foreground text-xs">
+			{name
+				? t("answeredByModel", { model: name })
+				: t("answeredByAssistant")}
+		</p>
+	);
 }
 
 function AnsweredByModelLabel({ model }: { model: StreamModelInfo }) {

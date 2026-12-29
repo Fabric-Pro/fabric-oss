@@ -15,7 +15,7 @@ import {
 	buildOrchestratorMemoryContext,
 	createEpisodicMemory,
 	type EpisodeSummary,
-	getOrchestratorMemoryPreferences,
+	hasStoredEpisodes,
 	learnPattern,
 	type OrchestratorMemoryPreferencesData,
 	renderOrchestratorMemoryContext,
@@ -27,19 +27,26 @@ import { logger } from "@repo/logs";
 import {
 	deleteEpisodeEmbedding,
 	type EpisodeSearchResult,
+	hasEpisodeSearchCandidate,
 	searchSimilarEpisodes,
 	storeEpisodeEmbedding,
 } from "@repo/rag/lib/vector-store";
 import { truncateWellFormed } from "@repo/utils/cut-at-code-units";
 import { rethrowIfDispatchStopped } from "@repo/utils/dispatch-guard";
 import {
+	explicitFabricLookup,
+	ticketStatusRequest,
+} from "../../workflows/orchestrator/stella-discovery";
+import {
+	isSelfContainedExplanation,
+	refersToPastConversation,
+} from "../../workflows/orchestrator/stella-explanation";
+import {
 	type SecondaryUsageInput,
 	secondaryUsageFields,
 } from "../../workflows/orchestrator/usage-attribution";
-import {
-	type MemoryPromptBindingSnapshot,
-	resolveOrchestratorMemoryPrompt,
-} from "../lib/memory-context-prompt";
+import { isFocusedChat } from "../lib/definition-question";
+import { loadOrchestratorMemoryPrompt } from "../lib/memory-context-prompt";
 import {
 	rethrowIfTurnStopped,
 	startTurnHeartbeat,
@@ -79,6 +86,10 @@ export interface LoadOrchestratorMemoryInput extends SecondaryUsageInput {
 	projectId?: string | null;
 	workspaceId?: string | null;
 	currentQuery?: string;
+	/** Only plain Stella turns. Never assume the current thread is in the input. */
+	plainChatHistory?: "empty" | "included";
+	/** The complete source or the sole antecedent is already in the live chat. */
+	preferencesOnly?: true;
 	/**
 	 * The chat turn this load serves. When set, the activity runs inside the
 	 * turn's dispatch guard (set by the worker's turn-dispatch interceptor):
@@ -168,6 +179,59 @@ export async function loadOrchestratorMemoryActivity(
 	}
 }
 
+async function loadEpisodeContext(
+	input: LoadOrchestratorMemoryInput,
+	focused: boolean,
+	liveConversationId?: string,
+) {
+	const { userId, organizationId, projectId, workspaceId, currentQuery } =
+		input;
+	const scope = {
+		userId,
+		organizationId,
+		projectId,
+		workspaceId,
+		excludeConversationIds: liveConversationId ? [liveConversationId] : [],
+	};
+	// Avoid loading an embedding model and opening a vector collection
+	// when the live thread is the only candidate. Preferences come from the context query below.
+	let relevantEpisodeIds: string[] = [];
+
+	if (
+		currentQuery &&
+		currentQuery.trim().length > 10 &&
+		!(
+			focused &&
+			(isSelfContainedExplanation(currentQuery) ||
+				explicitFabricLookup(currentQuery) ||
+				ticketStatusRequest(currentQuery))
+		) &&
+		(await hasStoredEpisodes(userId, organizationId, liveConversationId)) &&
+		(!liveConversationId || (await hasEpisodeSearchCandidate(scope)))
+	) {
+		const searchResults = await searchEpisodicMemoryActivity({
+			usageConversationId: input.usageConversationId,
+			usageOrigin: input.usageOrigin,
+			...scope,
+			query: currentQuery,
+			topK: 5,
+			minSimilarity: 0.6,
+		});
+
+		relevantEpisodeIds = searchResults.map((r) => r.id);
+	}
+
+	return buildOrchestratorMemoryContext({
+		userId,
+		organizationId,
+		projectId,
+		workspaceId,
+		currentQuery,
+		relevantEpisodeIds,
+		...(focused ? { skipRecent: true } : {}),
+	});
+}
+
 async function loadOrchestratorMemory(
 	input: LoadOrchestratorMemoryInput,
 ): Promise<LoadOrchestratorMemoryOutput> {
@@ -183,53 +247,53 @@ async function loadOrchestratorMemory(
 	});
 
 	try {
-		// Step 1: Get hot preferences
-		const preferences = await getOrchestratorMemoryPreferences(
-			userId,
-			organizationId,
-		);
+		// Keep preferences and live history. Standalone definitions and explicit source lookups need
+		// neither a recent-chat list nor a similarity search across threads.
+		const focused =
+			!projectId &&
+			!workspaceId &&
+			((input.preferencesOnly === true && !currentQuery) ||
+				(input.plainChatHistory !== undefined &&
+					!!currentQuery &&
+					(Boolean(ticketStatusRequest(currentQuery)) ||
+						((isFocusedChat(
+							currentQuery,
+							input.plainChatHistory === "included",
+						) ||
+							explicitFabricLookup(currentQuery)) &&
+							!refersToPastConversation(currentQuery)))));
+		const liveConversationId =
+			focused && input.plainChatHistory === "included"
+				? input.usageConversationId
+				: undefined;
 
-		// Search for semantically relevant episodes when a query is available.
-		let relevantEpisodeIds: string[] = [];
-
-		if (currentQuery && currentQuery.trim().length > 10) {
-			const searchResults = await searchEpisodicMemoryActivity({
-				usageConversationId: input.usageConversationId,
-				usageOrigin: input.usageOrigin,
-				userId,
-				organizationId,
-				projectId,
-				workspaceId,
-				query: currentQuery,
-				topK: 5,
-				minSimilarity: 0.6,
-			});
-
-			relevantEpisodeIds = searchResults.map((r) => r.id);
-		}
-
-		// Step 4: Build full memory context
-		const memoryContext = await buildOrchestratorMemoryContext({
-			userId,
-			organizationId,
-			projectId,
-			workspaceId,
-			currentQuery,
-			relevantEpisodeIds,
-		});
-
-		// Step 5: Render the memory-context prompt against the recalled data
-		const bindingSnapshot: MemoryPromptBindingSnapshot = {};
-		const rendered = await renderOrchestratorMemoryContext(
-			memoryContext,
-			(variables) =>
-				resolveOrchestratorMemoryPrompt({
+		const [renderMemory, memoryContext] = await Promise.all([
+			loadOrchestratorMemoryPrompt(
+				{
 					userId,
 					organizationId: organizationId ?? undefined,
 					projectId: projectId ?? undefined,
-					variables,
-					bindingSnapshot,
-				}),
+				},
+				focused,
+			),
+			loadEpisodeContext(input, focused, liveConversationId),
+		]);
+
+		const { preferences } = memoryContext;
+
+		const rendered = await renderOrchestratorMemoryContext(
+			focused
+				? {
+						...memoryContext,
+						recentEpisodes: [],
+						relevantEpisodes: memoryContext.relevantEpisodes.filter(
+							(episode) =>
+								!liveConversationId ||
+								episode.conversationId !== liveConversationId,
+						),
+					}
+				: memoryContext,
+			renderMemory,
 		);
 		const memoryContextPrompt = rendered.text;
 		// Include retained scoped episodes in the existing relevant-count bucket.

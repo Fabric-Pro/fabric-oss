@@ -123,7 +123,7 @@ describe("AI Providers status banner with a ChatGPT plan", () => {
 			"Your own AI work in Example Org runs on your ChatGPT plan.",
 		);
 		expect(note).toHaveTextContent(copy.everythingElse);
-		expect(screen.getByText("AI Providers Configured")).toBeInTheDocument();
+		expect(screen.getByText("Document Search:")).toBeInTheDocument();
 		expect(
 			screen.getByText("Using Anthropic as AI provider"),
 		).toBeInTheDocument();
@@ -137,14 +137,20 @@ describe("AI Providers status banner with a ChatGPT plan", () => {
 		expect(notice).toHaveTextContent(
 			"Background work and document search need an AI provider",
 		);
-		expect(screen.queryByText("No AI Provider Configured")).toBeNull();
+		expect(
+			screen.queryByText(
+				"Choose a provider to enable AI drafting and agents.",
+			),
+		).toBeNull();
 	});
 
 	it("keeps both banners as they were without a plan", async () => {
 		mockGetStatus.mockResolvedValue(UNCONFIGURED);
 		renderForm(null);
 		expect(
-			await screen.findByText("No AI Provider Configured"),
+			await screen.findByText(
+				"Choose a provider to enable AI drafting and agents.",
+			),
 		).toBeInTheDocument();
 		expect(screen.queryByTestId("chatgpt-plan-only-notice")).toBeNull();
 	});

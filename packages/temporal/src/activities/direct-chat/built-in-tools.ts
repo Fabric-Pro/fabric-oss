@@ -1003,6 +1003,7 @@ export async function createFabricTool(
 					);
 
 					return {
+						...(result.unavailable ? { unavailable: true } : {}),
 						response: result.context.replace(/^[\s\n]*/, "").trim(),
 						chunkCount: result.chunkCount,
 						sources: result.sources,
@@ -1044,7 +1045,9 @@ export async function createFabricTool(
 					);
 
 					return {
+						...(result.unavailable ? { unavailable: true } : {}),
 						response: result.context.replace(/^[\s\n]*/, "").trim(),
+						chunkCount: result.chunkCount,
 						documentsProcessed: result.sources?.length || 0,
 						sources: result.sources,
 					};
@@ -1083,6 +1086,7 @@ export async function createFabricTool(
 					);
 
 					return {
+						...(result.unavailable ? { unavailable: true } : {}),
 						response: result.context.replace(/^[\s\n]*/, "").trim(),
 						contextCount: result.chunkCount,
 					};
@@ -1140,7 +1144,13 @@ export async function createFabricTool(
 						toolId === "fabric_list_project_features"
 							? listProjectFeatures
 							: getProjectFeature;
-					return read(args, { projectId, userId });
+					return read(args, {
+						projectId,
+						userId,
+						...(toolId === "fabric_get_project_feature"
+							? { organizationId }
+							: {}),
+					});
 				},
 			} as unknown as Parameters<typeof tool>[0]),
 		};

@@ -67,11 +67,16 @@ import {
 } from "react";
 import { contentSnippet, sourceTypeLabel } from "./content-snippet";
 import { readRecentLocations, recordRecentLocation } from "./recent-locations";
-import { limitRoadmapMatches } from "./roadmap-limit";
 import {
 	mergeDestinations,
 	registrySearchDestinations,
 } from "./registry-search";
+import { limitRoadmapMatches } from "./roadmap-limit";
+import {
+	type SearchGroup,
+	type SearchOption,
+	SearchResultRow,
+} from "./SearchResultRow";
 import {
 	destinationHref,
 	findSearchDestinations,
@@ -83,11 +88,6 @@ import {
 	type SearchMatch,
 	searchScore,
 } from "./search-destination";
-import {
-	type SearchGroup,
-	type SearchOption,
-	SearchResultRow,
-} from "./SearchResultRow";
 import { usePendingNavigation } from "./use-pending-navigation";
 import { useRecentLocations } from "./use-recent-locations";
 
@@ -102,7 +102,7 @@ const subscribeToNothing = () => () => {};
 function useModifierLabel() {
 	const isMac = useSyncExternalStore(
 		subscribeToNothing,
-		() => navigator.platform.toLowerCase().includes("mac"),
+		() => navigator.platform?.toLowerCase().includes("mac") ?? false,
 		() => false,
 	);
 	return isMac ? "⌘" : "Ctrl+";
@@ -134,6 +134,7 @@ const SearchContext = createContext<SearchControls | null>(null);
 
 function isShortcut(event: KeyboardEvent, key: string) {
 	return (
+		typeof event.key === "string" &&
 		event.key.toLowerCase() === key &&
 		(event.metaKey || event.ctrlKey) &&
 		!event.altKey &&
@@ -248,9 +249,11 @@ export function GlobalSearchTrigger({
 }
 
 export function GlobalSearchDialog({
+	allowWorkspace = true,
 	navigation,
 	settings,
 }: {
+	allowWorkspace?: boolean;
 	navigation: readonly SearchDestination[];
 	settings: readonly SearchDestination[];
 }) {
@@ -276,6 +279,7 @@ export function GlobalSearchDialog({
 		>
 			{controls.open && (
 				<SearchDialogContent
+					allowWorkspace={allowWorkspace}
 					navigation={navigation}
 					settings={settings}
 					controls={controls}
@@ -287,6 +291,7 @@ export function GlobalSearchDialog({
 }
 
 function SearchDialogContent({
+	allowWorkspace,
 	navigation: shellNavigation,
 	settings: shellSettings,
 	controls,
@@ -294,6 +299,7 @@ function SearchDialogContent({
 }: {
 	navigation: readonly SearchDestination[];
 	settings: readonly SearchDestination[];
+	allowWorkspace: boolean;
 	controls: SearchControls;
 	userId: string | undefined;
 }) {
@@ -319,12 +325,20 @@ function SearchDialogContent({
 		[basePath, gsGates, user?.role, isOrgContext],
 	);
 	const navigation = useMemo(
-		() => mergeDestinations(shellNavigation, registry.navigation),
-		[shellNavigation, registry.navigation],
+		() =>
+			mergeDestinations(
+				shellNavigation,
+				allowWorkspace ? registry.navigation : [],
+			),
+		[shellNavigation, allowWorkspace, registry.navigation],
 	);
 	const settings = useMemo(
-		() => mergeDestinations(shellSettings, registry.settings),
-		[shellSettings, registry.settings],
+		() =>
+			mergeDestinations(
+				shellSettings,
+				allowWorkspace ? registry.settings : [],
+			),
+		[shellSettings, allowWorkspace, registry.settings],
 	);
 	const tabGates = useProjectTabGates();
 	const currentProjectId = projectIdForPath(pathname, basePath);
@@ -337,7 +351,7 @@ function SearchDialogContent({
 	const [chosenScope, setChosenScope] = useState<SearchScope | null>();
 	const [scopeHighlighted, setScopeHighlighted] = useState(false);
 	const [includeHidden, setIncludeHidden] = useState(false);
-	const isMac = navigator.platform.toLowerCase().includes("mac");
+	const isMac = navigator.platform?.toLowerCase().includes("mac") ?? false;
 	const query = input.trim();
 	const settledQuery = useSettledValue(query, SEARCH_DELAY_MS);
 	const canSearchProjects =
@@ -836,10 +850,12 @@ function SearchDialogContent({
 		})),
 	};
 	const searchActions = [
-		...timeActions.map(({ id, title, keywords, run, opensWindow }) => ({
-			match: { title, href: id, description: keywords },
-			option: { title, href: id, Icon: ClockIcon, run, opensWindow },
-		})),
+		...(allowWorkspace ? timeActions : []).map(
+			({ id, title, keywords, run, opensWindow }) => ({
+				match: { title, href: id, description: keywords },
+				option: { title, href: id, Icon: ClockIcon, run, opensWindow },
+			}),
+		),
 		...readiness.actions.map(
 			({ id, title, keywords, subtitle, run, opensWindow }) => ({
 				match: { title, href: id, keywords },

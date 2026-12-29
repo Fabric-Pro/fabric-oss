@@ -28,18 +28,6 @@ export default async function NewProjectPage({
 		redirect("/app");
 	}
 
-	// Resolved server-side, and deliberately never mirrored into a
-	// NEXT_PUBLIC_ variable: those are inlined at build time, which would put
-	// the rollback lever back behind a redeploy (Fizzy #2247).
-	const simplifiedCreation = await isFeatureEnabled(
-		"SIMPLIFIED_PROJECT_CREATION",
-		organization.id,
-	);
-
-	// Both paths need the project's name for the breadcrumb; the simplified
-	// path also needs its status, to tell an unfinished DRAFT from a project
-	// that is already live. `null` covers "no such project" and "no access"
-	// alike, which is the behaviour we want at both call sites.
 	const project = projectId
 		? await getProjectSummaryById(
 				projectId,
@@ -49,43 +37,30 @@ export default async function NewProjectPage({
 		: null;
 	const projectName = project?.name ?? null;
 
-	// An ACTIVE project has nothing to do on a creation form. The old "Edit
-	// Project" link sends one here with `?step=1`, which is the
-	// requirements/code mismatch the card names; it now lands on the edit
-	// screen, which asks for the same four fields against the live project.
-	// Gated on the flag so that turning the flag off restores the previous
-	// route behaviour exactly, byte for byte.
-	if (simplifiedCreation && project && project.status !== "DRAFT") {
-		redirect(`/app/${organizationSlug}/projects/${project.id}/edit`);
+	// The old flag only controls how already-created projects are edited.
+	// Fresh projects and resumed drafts always share the same context-first form.
+	const liveProject = project && project.status !== "DRAFT" ? project : null;
+	if (
+		liveProject &&
+		(await isFeatureEnabled("SIMPLIFIED_PROJECT_CREATION", organization.id))
+	) {
+		redirect(`/app/${organizationSlug}/projects/${liveProject.id}/edit`);
 	}
-
-	// The unified wizard renders at `projects/new` — there is no New-vs-Existing
-	// chooser (unified-project-setup spec §4.1); the only choice is from
-	// scratch vs. import from a repository, on a fresh visit. Resume/edit is
-	// preserved: a valid `?projectId=` or a `?step=` short-circuits the
-	// fresh-start path so progress is restored. A genuine fresh visit (neither
-	// present) flags `freshStart` so the wizard drops any stale sessionStorage
-	// snapshot before it can race `draftKey` into a duplicate DRAFT (§11).
-	const isEditMode = !!projectId && !!projectName;
-	const isContinuingWizard = !!step;
-	const isFreshStart = !isEditMode && !isContinuingWizard;
-
-	const creationForm = simplifiedCreation ? (
-		// `step` is deliberately not passed through: the simplified
-		// form is one step, and a legacy `?step=` on the URL means
-		// nothing to it.
-		<SimplifiedProjectForm
-			organizationId={organization.id}
-			projectId={isEditMode ? projectId : undefined}
-			// On a fresh visit New Project's start choice titles the page.
-			hideHeading={isFreshStart}
-		/>
-	) : (
+	const isEditMode = !!project;
+	const isFreshStart = !project;
+	const creationForm = liveProject ? (
 		<ProjectCreationWizard
 			organizationId={organization.id}
 			initialStep={step ? Number.parseInt(step, 10) : undefined}
-			projectId={projectId}
-			freshStart={isFreshStart}
+			projectId={liveProject.id}
+			freshStart={false}
+		/>
+	) : (
+		<SimplifiedProjectForm
+			key={project?.id ?? "new"}
+			organizationId={organization.id}
+			projectId={project?.id}
+			hideHeading={isFreshStart}
 		/>
 	);
 

@@ -13,13 +13,15 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({ rows: vi.fn() }));
 vi.mock("@repo/database", () => ({
+	getProjectAccessContext: async () => ({ organizationId: "example-org" }),
+	findConfidentialTranscriptContextIds: async () => new Set(),
 	logAiUsageAsync: h.rows,
 	db: {
 		companyContextSource: {
 			findMany: async () => [{ id: "example-source" }],
 		},
 	},
-	filterWorkspaceIdsForTenant: async ({
+	filterSearchWorkspaceIds: async ({
 		workspaceIds,
 	}: {
 		workspaceIds: string[];
@@ -512,3 +514,11 @@ it.each(
 		expect(currentAiCallPurpose()).toBeUndefined();
 	},
 );
+// Exercise packing, cancellation and storage with an authorized context reader.
+vi.mock("../../shared/stella-context", () => ({
+	canUseProjectSources: async () => true,
+	checkProjectSources: async (_actor: unknown, results: unknown[]) => ({
+		results,
+		notes: new Map(),
+	}),
+}));

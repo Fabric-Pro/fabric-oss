@@ -90,7 +90,7 @@ describe("floating drawer tool parity", () => {
 
 	it("passes the stored MCP selection into the chat", () => {
 		expect(source).toMatch(
-			/const storedMcpConfigIds = interfaceModeQuery\.data\?\.enabledMcpConfigIds/,
+			/const storedMcpConfigIds = preferencesQuery\.data\?\.enabledMcpConfigIds/,
 		);
 		expect(source).toMatch(/enabledMcpConfigIds=\{storedMcpConfigIds\}/);
 	});

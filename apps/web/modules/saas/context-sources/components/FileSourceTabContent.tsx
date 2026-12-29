@@ -36,7 +36,7 @@ import {
 } from "lucide-react";
 import { useTranslations } from "next-intl";
 import type { ReactNode } from "react";
-import { useCallback } from "react";
+import { memo, useCallback } from "react";
 import type {
 	FileSourceForm,
 	UploadedFileRow,
@@ -225,9 +225,12 @@ export function FileSourceTabContent({
 		e.target.value = "";
 	};
 
-	const removeFileRow = (id: string) => {
-		setFiles((prev) => prev.filter((row) => row.id !== id));
-	};
+	const removeFileRow = useCallback(
+		(id: string) => {
+			setFiles((prev) => prev.filter((row) => row.id !== id));
+		},
+		[setFiles],
+	);
 
 	return (
 		<div
@@ -304,7 +307,10 @@ export function FileSourceTabContent({
 						<FileQueueRow
 							key={row.id}
 							row={row}
-							onRemove={() => removeFileRow(row.id)}
+							onRemove={removeFileRow}
+							onRetry={
+								row.stored ? form.retryProcessing : undefined
+							}
 							disabled={isLoading}
 						/>
 					))}
@@ -361,7 +367,7 @@ function getFileIcon(mimeType: string) {
 //
 // Per-file row in the multi-file upload list. Surfaces filename + size +
 // status pill + a remove button. Status copy maps:
-//   - queued       → "Ready"
+//   - queued       → "Ready" before submit, "Queued" while waiting
 //   - uploading    → "Uploading…"
 //   - processing   → "Processing…"
 //   - completed    → "Done"
@@ -378,12 +384,19 @@ function getFileIcon(mimeType: string) {
 // success done-state.
 
 type FileQueueRowProps = {
+	onRetry?: (id: string) => Promise<void>;
 	row: UploadedFileRow;
-	onRemove: () => void;
+	onRemove: (id: string) => void;
 	disabled: boolean;
 };
 
-function FileQueueRow({ row, onRemove, disabled }: FileQueueRowProps) {
+// Each upload changes just its own row. Keep the rest of the list stable.
+const FileQueueRow = memo(function FileQueueRow({
+	row,
+	onRemove,
+	onRetry,
+	disabled,
+}: FileQueueRowProps) {
 	// Pick the icon from the resolved type, not the browser's claim: an untyped
 	// file carries the octet-stream placeholder, which would show every one of
 	// them as a generic document. #2139.
@@ -400,7 +413,7 @@ function FileQueueRow({ row, onRemove, disabled }: FileQueueRowProps) {
 	const pillText: string = (() => {
 		switch (row.status) {
 			case "queued":
-				return "Ready";
+				return disabled ? "Queued" : "Ready";
 			case "uploading":
 				return "Uploading…";
 			case "processing":
@@ -410,7 +423,7 @@ function FileQueueRow({ row, onRemove, disabled }: FileQueueRowProps) {
 			case "failed":
 				// Marker only. The reason renders on its own line below the
 				// filename — see the error paragraph in the content column.
-				return "Failed";
+				return row.stored ? "Review" : "Failed";
 		}
 	})();
 
@@ -449,15 +462,29 @@ function FileQueueRow({ row, onRemove, disabled }: FileQueueRowProps) {
 				/>
 				<p className="text-xs text-muted-foreground">{sizeLabel}</p>
 				{isFailed ? (
-					<p className="mt-1 text-destructive text-xs">
-						{failureReason}
-					</p>
+					<>
+						<p className="mt-1 text-destructive text-xs">
+							{failureReason}
+						</p>
+						{row.stored && onRetry && (
+							<Button
+								type="button"
+								size="sm"
+								variant="outline"
+								className="mt-2"
+								disabled={disabled}
+								aria-label={`Retry processing ${row.name}`}
+								onClick={() => void onRetry(row.id)}
+							>
+								Retry processing
+							</Button>
+						)}
+					</>
 				) : null}
 			</div>
 
 			{/* Status pill */}
-			<span
-				role="status"
+			<output
 				aria-label={pillAriaLabel}
 				className={cn(
 					// `shrink-0`: the pill sits beside a `min-w-0 flex-1` name
@@ -482,13 +509,13 @@ function FileQueueRow({ row, onRemove, disabled }: FileQueueRowProps) {
 					<AlertCircleIcon className="size-3" />
 				) : null}
 				<span>{pillText}</span>
-			</span>
+			</output>
 
 			<Button
 				variant="ghost"
 				size="sm"
-				onClick={onRemove}
-				disabled={disabled && isInFlight}
+				onClick={() => onRemove(row.id)}
+				disabled={disabled && (isInFlight || row.status === "queued")}
 				aria-label={`Remove ${row.name}`}
 				className="shrink-0"
 			>
@@ -496,4 +523,4 @@ function FileQueueRow({ row, onRemove, disabled }: FileQueueRowProps) {
 			</Button>
 		</li>
 	);
-}
+});

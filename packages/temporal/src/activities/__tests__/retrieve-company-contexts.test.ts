@@ -178,6 +178,10 @@ function resolvedModelOf(organizationId: string) {
 }
 
 interface SourceRow {
+	updatedAt: Date;
+	urlRefreshMode?: string;
+	urlActiveWorkflowId?: string;
+	urlLastSyncedAt?: Date;
 	id: string;
 	organizationId: string;
 	embeddingModel: string;
@@ -190,6 +194,7 @@ interface SourceRow {
 
 function source(id: string, overrides: Partial<SourceRow> = {}): SourceRow {
 	return {
+		updatedAt: new Date("2026-01-01T00:00Z"),
 		id,
 		organizationId: ORG_X,
 		embeddingModel: MODEL_X,
@@ -638,7 +643,16 @@ describe("retrieveProjectContexts — company context", () => {
 	it("reads readiness through the shared ready predicate for the organization's current model", async () => {
 		await retrieveProjectContexts(PROPOSAL);
 
-		expect(mocks.companyContextSourceFindMany).toHaveBeenCalledTimes(1);
+		expect(mocks.companyContextSourceFindMany).toHaveBeenCalledTimes(2);
+		expect(
+			mocks.companyContextSourceFindMany.mock.calls[1][0].where,
+		).toEqual({
+			organizationId: ORG_X,
+			...companyContextReadyWhere(MODEL_X),
+			id: {
+				in: expect.arrayContaining(["src_case_study", "src_services"]),
+			},
+		});
 		const { where } = mocks.companyContextSourceFindMany.mock.calls[0][0];
 		expect(where).toEqual({
 			organizationId: ORG_X,
@@ -884,6 +898,7 @@ describe("retrieveProjectContexts — company context", () => {
 				"[Source: Title of src_case_study]",
 				"[Source type: Case study]",
 				"[Source guidance: anonymize the client name]",
+				"Saved in Fabric 2026-01-01T00:00:00.000Z",
 				"Chunk one.\n\n[...]\n\nChunk two.",
 			].join("\n"),
 		]);
@@ -904,7 +919,7 @@ describe("retrieveProjectContexts — company context", () => {
 		const [entry] = vendorEntries(await retrieveProjectContexts(PROPOSAL));
 
 		expect(entry).toBe(
-			`${VENDOR_CONTEXT_MARKER}\n[Source: Title of src_case_study]\nIntro.\n${VENDOR_CONTEXT_MARKER}\nQuoted label.`,
+			`${VENDOR_CONTEXT_MARKER}\n[Source: Title of src_case_study]\nSaved in Fabric 2026-01-01T00:00:00.000Z\nIntro.\n${VENDOR_CONTEXT_MARKER}\nQuoted label.`,
 		);
 	});
 

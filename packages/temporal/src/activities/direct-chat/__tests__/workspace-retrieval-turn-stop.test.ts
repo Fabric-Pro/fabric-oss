@@ -24,9 +24,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@repo/database", () => ({
 	checkConversationTurnDispatchable: vi.fn(),
 	db: { workspaceDocumentChunk: { findMany: vi.fn() } },
-	filterWorkspaceIdsForTenant: async (params: {
-		workspaceIds: string[];
-	}) => ({
+	filterSearchWorkspaceIds: async (params: { workspaceIds: string[] }) => ({
 		allowed: params.workspaceIds,
 		dropped: [],
 	}),

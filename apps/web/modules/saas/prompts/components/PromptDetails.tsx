@@ -921,11 +921,11 @@ export function PromptDetails({
 						{/* Interactive Prompt Content */}
 						<div>
 							{/* Header with actions */}
-							<div className="flex items-center justify-between mb-3">
-								<h3 className="text-base font-semibold">
-									Prompt Content
+							<div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+								<h3 className="text-[0.9375rem] leading-normal font-medium">
+									Instructions
 								</h3>
-								<div className="flex items-center gap-2">
+								<div className="flex flex-wrap items-center gap-2">
 									{isModified && (
 										<Button
 											variant="ghost"
@@ -951,6 +951,7 @@ export function PromptDetails({
 									<Button
 										variant="ghost"
 										size="sm"
+										aria-label="Copy prompt"
 										onClick={copyToClipboard}
 									>
 										{copied ? (
@@ -961,7 +962,6 @@ export function PromptDetails({
 									</Button>
 									<RunPromptButton
 										content={getFinalContent()}
-										emphasized
 									/>
 								</div>
 							</div>

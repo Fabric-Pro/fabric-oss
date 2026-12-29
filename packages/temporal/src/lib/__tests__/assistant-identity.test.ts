@@ -1,5 +1,5 @@
 /**
- * The assistant introduces itself as Advisor on both engines (Fizzy #2571).
+ * The assistant introduces itself as Stella on both engines (Fizzy #2571).
  *
  * Asked what it was, the Direct engine answered "I'm Fabric Loom" — its system
  * prompt opened with that retired name — and the Orchestrator, which had no
@@ -25,8 +25,8 @@ import {
 const RETIRED_NAMES = /\b(Loom|Nexus)\b/;
 
 describe("ADVISOR_IDENTITY", () => {
-	it("names Advisor and no retired product name", () => {
-		expect(ADVISOR_IDENTITY).toMatch(/\bAdvisor\b/);
+	it("names Stella and no retired product name", () => {
+		expect(ADVISOR_IDENTITY).toMatch(/\bStella\b/);
 		expect(ADVISOR_IDENTITY).not.toMatch(RETIRED_NAMES);
 	});
 });
@@ -54,7 +54,7 @@ describe("Direct engine identity", () => {
 });
 
 describe("orchestratorBasePrompt", () => {
-	it("gives a run with no caller persona the Advisor identity", () => {
+	it("gives a run with no caller persona the Stella identity", () => {
 		expect(orchestratorBasePrompt(undefined)).toBe(ADVISOR_IDENTITY);
 		expect(orchestratorBasePrompt("")).toBe(ADVISOR_IDENTITY);
 	});
@@ -83,7 +83,7 @@ describe("orchestrator initialization wiring", () => {
 	);
 
 	// A history recorded before the marker must replay with the base it ran
-	// with; only a run that records the marker starts from Advisor's identity.
+	// with; only a run that records the marker starts from Stella's identity.
 	it("seeds the system prompt through the helper behind the patch marker", () => {
 		expect(initialization).toMatch(
 			/let enrichedSystemPrompt = patched\("orchestrator-advisor-identity-v1"\)\s*\?\s*orchestratorBasePrompt\(input\.systemPrompt\)\s*:\s*input\.systemPrompt \|\| "";/,

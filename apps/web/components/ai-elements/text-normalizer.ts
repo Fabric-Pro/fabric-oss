@@ -1,3 +1,5 @@
+import { fencedMarkdown } from "./visual-fences";
+
 /**
  * Text Normalizer for AI Responses
  *
@@ -164,7 +166,13 @@ function normalizeEmphasis(text: string): string {
  * Applies all text normalizations to convert Unicode formatting
  * to standard markdown syntax.
  */
-export function normalizeTextToMarkdown(text: string): string {
+export function normalizeTextToMarkdown(
+	text: string,
+	streaming = false,
+): string {
+	return fencedMarkdown(text, normalizeProse, streaming);
+}
+function normalizeProse(text: string): string {
 	if (!text) {
 		return text;
 	}

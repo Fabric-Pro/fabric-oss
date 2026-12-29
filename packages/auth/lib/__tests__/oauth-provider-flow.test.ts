@@ -231,6 +231,7 @@ describe("the OAuth authorization server as configured for Fabric", () => {
 			["/oauth2/end-session", "GET"],
 			["/oauth2/end-session/confirm", "POST"],
 			["/oauth2/userinfo", "GET"],
+			["/oauth2/client/rotate-keys", "POST"],
 			["/admin/oauth2/resources", "POST"],
 			["/admin/oauth2/resources", "GET"],
 			["/admin/oauth2/resources/example-resource", "GET"],

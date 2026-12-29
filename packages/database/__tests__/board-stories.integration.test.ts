@@ -29,10 +29,19 @@ describe.skipIf(!enabled)("board text flags on local Postgres", () => {
 		await client.connect();
 		state.client = client;
 		await client.query(
-			'CREATE TEMP TABLE user_story (id text, "projectId" text, description text)',
+			'CREATE TEMP TABLE project (id text, "initiativesEnabled" boolean)',
 		);
 		await client.query(
-			"INSERT INTO user_story VALUES ($1,$2,$3),($4,$5,$6),($7,$8,$9)",
+			`INSERT INTO project VALUES ('example-project',false),('other-project',true)`,
+		);
+		await client.query(
+			`CREATE TEMP TABLE user_story (id text, "projectId" text, description text, kind text DEFAULT 'FEATURE')`,
+		);
+		await client.query(
+			`INSERT INTO user_story VALUES ('hidden','example-project','alpha','INITIATIVE')`,
+		);
+		await client.query(
+			'INSERT INTO user_story(id, "projectId", description) VALUES ($1,$2,$3),($4,$5,$6),($7,$8,$9)',
 			[
 				"example-one",
 				"example-project",

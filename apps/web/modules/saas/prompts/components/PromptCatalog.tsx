@@ -13,7 +13,7 @@ import {
 import { useOrganizationContext } from "@saas/organizations/hooks/use-organization-context";
 import { orpcClient } from "@shared/lib/orpc-client";
 import { useQuery } from "@tanstack/react-query";
-import { Card } from "@ui/components/card";
+
 import { Input } from "@ui/components/input";
 import { ChevronRightIcon, SearchIcon } from "lucide-react";
 import Link from "next/link";
@@ -23,7 +23,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useOfferedPromptActions } from "../hooks/use-offered-prompt-actions";
 import { ActionPromptList } from "./ActionPromptList";
 import { LoadFailure } from "./LoadFailure";
-import { PromptDefaultBadge } from "./PromptDefaultBadge";
+import { TIER_LABEL } from "./PromptDefaultBadge";
 import { SystemPromptEnforcementControl } from "./SystemPromptEnforcementControl";
 
 /**
@@ -206,10 +206,19 @@ export function PromptCatalog() {
 						(a) =>
 							a.label.toLowerCase().includes(query) ||
 							a.agentLabel.toLowerCase().includes(query) ||
-							a.targetKey.toLowerCase().includes(query),
+							a.targetKey.toLowerCase().includes(query) ||
+							bindingsByAction
+								.get(a.id)
+								?.prompts.some(
+									(p) =>
+										p.isEffective &&
+										p.promptName
+											.toLowerCase()
+											.includes(query),
+								),
 					)
 				: offered.actions,
-		[query, offered.actions],
+		[query, offered.actions, bindingsByAction],
 	);
 
 	const unlisted = useMemo(
@@ -248,13 +257,14 @@ export function PromptCatalog() {
 	}
 
 	return (
-		<div className="space-y-6">
-			<div className="relative">
+		<div className="@container/actions" aria-busy={isPending}>
+			{isPending && <output className="sr-only">Loading prompts…</output>}
+			<div className="relative mb-4 max-w-md">
 				<SearchIcon className="-translate-y-1/2 absolute top-1/2 left-3 size-4 text-muted-foreground" />
 				<Input
 					value={search}
 					onChange={(e) => setSearch(e.target.value)}
-					placeholder="Search actions — for example “test case” or “PRD”"
+					placeholder="Search actions or active prompts"
 					className="pl-9"
 					aria-label="Search prompt actions"
 				/>
@@ -285,7 +295,10 @@ export function PromptCatalog() {
 					openFeatureType === featureType.key;
 
 				return (
-					<section key={featureType.key} className="space-y-3">
+					<section
+						key={featureType.key}
+						className="border-border border-b first-of-type:border-t"
+					>
 						{/* A plain disclosure row. The marketing editorial label
 						    (uppercase, wide tracking, red bar) belongs to section
 						    eyebrows, not to a list of collapsible groups, where
@@ -298,7 +311,7 @@ export function PromptCatalog() {
 								)
 							}
 							aria-expanded={expanded}
-							className="-mx-2 flex w-[calc(100%+1rem)] items-center gap-2 rounded-md px-2 py-2 text-left transition-colors hover:bg-accent/60"
+							className="flex min-h-11 w-full items-center gap-2 px-2 py-2 text-left hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring"
 						>
 							<ChevronRightIcon
 								className={`size-4 shrink-0 text-muted-foreground transition-transform ${
@@ -308,17 +321,22 @@ export function PromptCatalog() {
 							<span className="font-medium text-foreground text-sm">
 								{featureType.label}
 							</span>
-							<span className="fab-label ml-1 text-muted-foreground">
+							<span className="ml-auto text-muted-foreground text-xs tabular-nums">
 								{actions.length}
 							</span>
 						</button>
 
 						{expanded && (
 							<>
-								<p className="pl-6 text-muted-foreground text-sm">
-									{featureType.description}
-								</p>
-								<ul className="space-y-2 pl-6">
+								<div
+									aria-hidden="true"
+									className="hidden grid-cols-[minmax(0,2fr)_minmax(0,3fr)_8rem] gap-4 border-border border-y bg-muted/40 px-3 py-2 font-medium text-muted-foreground text-xs @min-[43rem]/actions:grid"
+								>
+									<span>Action</span>
+									<span>Active prompt</span>
+									<span className="text-right">Default</span>
+								</div>
+								<ul className="divide-y divide-border">
 									{actions.map((action) => (
 										<li key={action.id}>
 											<ActionRow
@@ -368,7 +386,7 @@ export function PromptCatalog() {
 						Actions Fabric no longer lists here. Review existing
 						defaults and clear overrides that no longer apply.
 					</p>
-					<ul className="space-y-2">
+					<ul className="divide-y divide-border">
 						{unlisted.map((action) => (
 							<li key={action.id}>
 								<ActionRow
@@ -432,7 +450,7 @@ function ActionRow({
 	const others = (entry?.prompts.length ?? 0) - (effective ? 1 : 0);
 	const showDefaultDetails =
 		allowSwitching && effective?.scope === "ORG" && !effective.projectId;
-	const ref = useRef<HTMLDivElement>(null);
+	const ref = useRef<HTMLElement>(null);
 	// FR9/FR10: Tier 3. Collapsed by default so a catalog of sixty actions
 	// stays scannable, and opened automatically when a deep link points here —
 	// the FR8 notification lands on this row expressly so the reader can switch.
@@ -462,26 +480,30 @@ function ActionRow({
 		: [];
 
 	return (
-		// The ref lives on a wrapper because Card does not forward one.
 		// tabIndex -1 so the deep-link effect can move focus here without
 		// inserting the row into the tab order for everyone else.
-		<div
+		<article
 			ref={ref}
 			data-action-id={action.id}
 			tabIndex={-1}
 			aria-label={
 				isFocused ? `${action.label} — from your link` : undefined
 			}
-			className="outline-none"
+			className="scroll-mt-4 focus-visible:ring-2 focus-visible:ring-ring"
 		>
-			<Card
-				className={`flex flex-wrap items-center justify-between gap-3 p-3 ${
+			<div
+				className={`grid min-w-0 grid-cols-1 items-center gap-1 px-3 py-3 hover:bg-accent/30 @min-[43rem]/actions:grid-cols-[minmax(0,2fr)_minmax(0,3fr)_8rem] @min-[43rem]/actions:gap-x-4 ${
 					isFocused ? "ring-2 ring-primary" : ""
 				}`}
 			>
 				<div className="min-w-0">
-					<p className="truncate font-medium text-sm">
-						{action.label}
+					<p className="break-words font-medium text-sm">
+						{!allowSwitching
+							? action.label
+							: action.label.replace(
+									/^Project Document Generator — /,
+									"",
+								)}
 					</p>
 					{note && (
 						<p
@@ -491,15 +513,18 @@ function ActionRow({
 							{note}
 						</p>
 					)}
+				</div>
+				<div className="min-w-0">
 					{isPending ? (
-						<p className="text-muted-foreground text-xs">
-							Loading…
-						</p>
+						<div
+							className="h-3 w-2/3 rounded bg-muted"
+							aria-hidden="true"
+						/>
 					) : effective ? (
-						<p className="truncate text-muted-foreground text-xs">
+						<p className="break-words text-muted-foreground text-sm">
 							<Link
 								href={`${basePath}/prompts/${effective.promptId}`}
-								className="hover:underline"
+								className="underline-offset-4 hover:text-foreground hover:underline focus-visible:underline"
 							>
 								{effective.promptName}
 							</Link>
@@ -508,7 +533,7 @@ function ActionRow({
 									type="button"
 									onClick={() => setExpanded((v) => !v)}
 									aria-expanded={expanded}
-									className="ml-1 underline underline-offset-2 hover:text-foreground"
+									className="ml-1 text-xs underline underline-offset-2 hover:text-foreground"
 								>
 									{" · "}
 									{others > 0
@@ -546,32 +571,44 @@ function ActionRow({
 					)}
 				</div>
 
-				{!isPending && (
-					<PromptDefaultBadge
-						isDefault={Boolean(effective)}
-						isBound={Boolean(entry?.prompts.length)}
-						defaultScope={entry?.effectiveScope ?? null}
-					/>
-				)}
-
-				{system?.bindingId && system.bindingUpdatedAt && (
-					<SystemPromptEnforcementControl
-						actionLabel={action.label}
-						binding={{
-							bindingId: system.bindingId,
-							bindingUpdatedAt: system.bindingUpdatedAt,
-							promptVersionId: system.promptVersionId,
-							systemEnforced: system.systemEnforced === true,
-						}}
-						canManage={canManageSystemEnforcement}
-						onChanged={onChanged}
-					/>
-				)}
+				<div className="text-muted-foreground text-xs @min-[43rem]/actions:text-right">
+					{!isPending && effective && (
+						<span>
+							<span className="sr-only">Default · </span>
+							{
+								TIER_LABEL[
+									effective.projectId
+										? "PROJECT"
+										: (entry?.effectiveScope ??
+											effective.scope)
+								]
+							}
+						</span>
+					)}
+				</div>
+				{system?.bindingId &&
+					system.bindingUpdatedAt &&
+					(system.systemEnforced || canManageSystemEnforcement) && (
+						<div className="col-span-full flex @min-[43rem]/actions:justify-end">
+							<SystemPromptEnforcementControl
+								actionLabel={action.label}
+								binding={{
+									bindingId: system.bindingId,
+									bindingUpdatedAt: system.bindingUpdatedAt,
+									promptVersionId: system.promptVersionId,
+									systemEnforced:
+										system.systemEnforced === true,
+								}}
+								canManage={canManageSystemEnforcement}
+								onChanged={onChanged}
+							/>
+						</div>
+					)}
 
 				{/* FR9/FR10: every prompt bound to this action, and a way to
 				    switch to one of them. */}
 				{expanded && !isPending && (
-					<div className="w-full">
+					<div className="col-span-full min-w-0 pt-2">
 						<ActionPromptList
 							targetKey={action.targetKey}
 							documentType={action.documentType}
@@ -583,7 +620,7 @@ function ActionRow({
 						/>
 					</div>
 				)}
-			</Card>
-		</div>
+			</div>
+		</article>
 	);
 }

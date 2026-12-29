@@ -328,3 +328,69 @@ export function useFabricToolQuery<T>(
 		enabled: organizationId !== null && enabled,
 	});
 }
+
+type Row = Record<string, unknown>;
+function issueCommentServers(tools: Row[]) {
+	const servers = new Set<string>();
+	for (const tool of tools) {
+		const match =
+			typeof tool.name === "string" &&
+			/^([a-z0-9]+(?:_[a-z0-9]+)*)__add_issue_comment$/.exec(tool.name);
+		if (
+			!match ||
+			match[1] === "fabric" ||
+			match[1].length > 64 ||
+			(tool.annotations as Row | undefined)?.readOnlyHint
+		) {
+			continue;
+		}
+		const schema = tool.inputSchema as Row | undefined;
+		const properties = schema?.properties as
+			| Record<string, Row>
+			| undefined;
+		const required = schema?.required ?? [];
+		if (
+			properties?.owner?.type === "string" &&
+			properties.repo?.type === "string" &&
+			properties.body?.type === "string" &&
+			(properties.issue_number?.type === "integer" ||
+				properties.issue_number?.type === "number") &&
+			Array.isArray(required) &&
+			required.every((name) =>
+				["owner", "repo", "issue_number", "body"].includes(name),
+			)
+		) {
+			servers.add(match[1]);
+		}
+	}
+	return [...servers].sort();
+}
+
+async function connectedTools(organizationId: string, signal: AbortSignal) {
+	const result = z
+		.object({
+			tools: z.array(
+				ToolDescriptorSchema.extend({
+					inputSchema: z.unknown().optional(),
+				}),
+			),
+		})
+		.parse(
+			await rpc({
+				method: "tools/list",
+				subject: "tools/list",
+				label: "Listing connections",
+				organizationId,
+				signal,
+			}),
+		);
+	return result;
+}
+
+export async function issueCommentConnections(
+	organizationId: string,
+	signal: AbortSignal,
+) {
+	const { tools } = await connectedTools(organizationId, signal);
+	return issueCommentServers(tools);
+}

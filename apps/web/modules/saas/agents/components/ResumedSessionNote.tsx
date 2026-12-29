@@ -1,4 +1,5 @@
 "use client";
+import { recentChatLabel } from "@saas/prompts/lib/prompt-starters";
 
 import { Button } from "@ui/components/button";
 import { HistoryIcon } from "lucide-react";
@@ -20,7 +21,7 @@ export function ResumedSessionNote({ title }: { title: string | null }) {
 					<>
 						Continuing{" "}
 						<span className="font-medium text-foreground">
-							{title.trim()}
+							{recentChatLabel(title)}
 						</span>
 						.{" "}
 					</>

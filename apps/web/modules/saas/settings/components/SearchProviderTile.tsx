@@ -1,5 +1,6 @@
 "use client";
 
+import { ProviderRow } from "@saas/settings/components/ProviderRow";
 import { SiteFavicon } from "@saas/shared/components/SiteFavicon";
 import { Button } from "@ui/components/button";
 import { cn } from "@ui/lib";
@@ -83,53 +84,55 @@ export function SearchProviderTile({
 				: `$${provider.costPerSearch}/search`;
 
 	return (
-		<div className="app-surface flex items-start gap-3 rounded-lg p-4">
-			<SiteFavicon
-				url={siteFor(provider)}
-				name={provider.displayName}
-				size={32}
-				fallback={<SearchIcon className="size-4" />}
-			/>
-			<div className="min-w-0 flex-1">
-				<div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-					<h4 className="truncate text-sm font-medium text-foreground">
-						{provider.displayName}
-					</h4>
-					{config?.isDefault ? (
-						<span className="fab-label text-highlight-ink">
-							Default
-						</span>
-					) : null}
-					{isConfigured ? (
-						<span
-							className={cn(
-								"fab-label",
-								isEnabled
-									? "text-success"
-									: "text-muted-foreground",
-							)}
-						>
-							{isEnabled ? "Enabled" : "Disabled"}
-						</span>
-					) : null}
+		<ProviderRow name={provider.displayName}>
+			<div className="flex min-w-0 flex-[1_1_18rem] items-start gap-3">
+				<SiteFavicon
+					url={siteFor(provider)}
+					name={provider.displayName}
+					size={28}
+					fallback={<SearchIcon className="size-4" />}
+				/>
+				<div className="min-w-0 flex-1">
+					<div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+						<h4 className="truncate text-sm font-medium text-foreground">
+							{provider.displayName}
+						</h4>
+						{config?.isDefault ? (
+							<span className="fab-label text-highlight-ink">
+								Default
+							</span>
+						) : null}
+						{isConfigured ? (
+							<span
+								className={cn(
+									"fab-label",
+									isEnabled
+										? "text-success"
+										: "text-muted-foreground",
+								)}
+							>
+								{isEnabled ? "Enabled" : "Disabled"}
+							</span>
+						) : null}
+					</div>
+					<p className="mt-0.5 text-xs leading-5 text-muted-foreground">
+						{provider.description}
+					</p>
+					<p className="fab-label mt-1 flex flex-wrap items-center gap-x-2">
+						<span>{price}</span>
+						{features.slice(0, 3).map((feature) => (
+							<span key={feature}>· {feature}</span>
+						))}
+						{config ? (
+							<span>
+								· {config.searchesCount} searches · $
+								{config.totalCost.toFixed(2)}
+							</span>
+						) : null}
+					</p>
 				</div>
-				<p className="mt-0.5 line-clamp-2 text-xs leading-5 text-muted-foreground">
-					{provider.description}
-				</p>
-				<p className="fab-label mt-2 flex flex-wrap items-center gap-x-2">
-					<span>{price}</span>
-					{features.slice(0, 3).map((feature) => (
-						<span key={feature}>· {feature}</span>
-					))}
-					{config ? (
-						<span>
-							· {config.searchesCount} searches · $
-							{config.totalCost.toFixed(2)}
-						</span>
-					) : null}
-				</p>
 			</div>
-			<div className="flex shrink-0 items-center gap-1">
+			<div className="ml-auto flex shrink-0 items-center gap-1">
 				<Button
 					variant="outline"
 					size="sm"
@@ -151,6 +154,6 @@ export function SearchProviderTile({
 					</Button>
 				) : null}
 			</div>
-		</div>
+		</ProviderRow>
 	);
 }

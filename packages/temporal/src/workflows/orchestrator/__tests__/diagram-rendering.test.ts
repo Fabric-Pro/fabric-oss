@@ -52,6 +52,14 @@ describe("orchestrator frame intent", () => {
 		).toBeUndefined();
 	});
 
+	it.each(["Make a chart of weekly orders", "Create a graph of sales"])(
+		"keeps %s in the answer",
+		(message) => {
+			expect(
+				detectUserIntent(message).requestedFrameOutput,
+			).toBeUndefined();
+		},
+	);
 	it("still routes explicit frame and dashboard requests to a frame", () => {
 		expect(
 			detectUserIntent("create a frame with a mermaid diagram")

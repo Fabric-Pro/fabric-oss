@@ -90,9 +90,9 @@ function LoadingRows() {
 
 /**
  * A time report for the organization or for one project: a month at a time,
- * one row per project opening onto its entries, filters, and a CSV export of
- * exactly what is shown. A project report can swap the month for a custom
- * range of work dates from its filters.
+ * one row per project opening onto its people and their entries, filters,
+ * and a CSV export of exactly what is shown. A project report can swap the
+ * month for a custom range of work dates from its filters.
  *
  * The month starts as the current one in the browser's time zone, so nothing
  * dated renders until the page has mounted there: a server guess would be

@@ -15,7 +15,7 @@ export type LocalModels = {
 
 /** The task types a local model can serve, with their labels. */
 const LOCAL_TASKS = [
-	["embedding", "Embeddings"],
+	["embedding", "Document search"],
 	["decision", "Decisions"],
 	["image", "Image generation"],
 ] as const;
@@ -47,32 +47,44 @@ export function LocalModelsNotice({ models }: { models: LocalModels }) {
 	}
 	return (
 		<div
-			className="rounded-md border border-success/20 bg-success/5 p-4"
+			className="flex items-start gap-2 text-sm text-muted-foreground"
 			data-testid="local-models-notice"
 		>
-			<div className="flex gap-3">
-				<CpuIcon className="size-5 shrink-0 text-success" />
-				<div className="space-y-1 text-sm">
-					<p className="font-medium text-foreground">
-						Local models (development)
-					</p>
-					<ul className="text-success">
-						{active.map(({ label, model, provider }) => (
-							<li key={label}>
-								{label}:{" "}
-								<code className="font-mono">{model}</code> on{" "}
-								{provider}
-							</li>
-						))}
-					</ul>
-					<p className="text-success">
-						Set in .env.local (FABRIC_LOCAL_OLLAMA,
-						FABRIC_LOCAL_LOCALAI). The providers and models chosen
-						here apply again to a task when its local model is
-						switched off.
-					</p>
-				</div>
+			<CpuIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
+			<div className="min-w-0 space-y-1">
+				<p className="font-medium text-foreground">
+					Local development overrides
+				</p>
+				<ul>
+					{active.map(({ label, model, provider }) => (
+						<li key={label} className="break-words">
+							{label} · {provider} ·{" "}
+							<code className="font-mono text-xs">{model}</code>
+						</li>
+					))}
+				</ul>
+				<p className="text-xs">
+					These settings apply only to the tasks above. Chat uses its
+					own model.
+				</p>
 			</div>
 		</div>
+	);
+}
+
+export function LocalTaskModel({
+	model,
+	task,
+}: {
+	model: LocalModel;
+	task: string;
+}) {
+	return (
+		<p data-testid={`local-model-${task}`} className="text-sm break-words">
+			{model.model}{" "}
+			<span className="text-xs text-muted-foreground">
+				via local {model.provider} (dev)
+			</span>
+		</p>
 	);
 }

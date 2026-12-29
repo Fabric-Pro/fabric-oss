@@ -451,3 +451,29 @@ describe("testProviderConnectionProcedure — personal vs organization RBAC", ()
 		expect(fetchMock).toHaveBeenCalled();
 	});
 });
+
+describe("custom model chat verification", () => {
+	it.each([
+		["OK", true],
+		[" ", false],
+		[null, false],
+	])(
+		"requires visible text for a pinned model (%s)",
+		async (content, success) => {
+			azureResponds(200, { choices: [{ message: { content } }] });
+			const result = await testNew({
+				provider: "CUSTOM",
+				deploymentName: "example-chat",
+				baseUrl: "https://model.example.com/v1/",
+			});
+			expect(result.success).toBe(success);
+			expect(fetchMock).toHaveBeenCalledWith(
+				"https://model.example.com/v1/chat/completions",
+				expect.objectContaining({
+					method: "POST",
+					body: expect.stringContaining("example-chat"),
+				}),
+			);
+		},
+	);
+});

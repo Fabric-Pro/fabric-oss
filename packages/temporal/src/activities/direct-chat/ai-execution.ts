@@ -1,3 +1,9 @@
+import { throwIfDispatchDeadlinePassed } from "@repo/utils/dispatch-deadline";
+import { planStellaTurn } from "../shared/stella-turn";
+
+import { readStellaSession, runStellaSession } from "../stella-session";
+import { threadTools } from "./stella-recall";
+import { discoveryTools } from "./stella-search";
 /**
  * AI Execution Activity
  *
@@ -12,7 +18,10 @@
  * This dramatically reduces latency for simple queries.
  */
 
-import { closeMcpClientSafe, getMcpClient } from "@repo/agent-core/backend";
+import {
+	closeMcpClientSafe,
+	getMcpClientResult,
+} from "@repo/agent-core/backend";
 import { getAgentImplementationAvailability } from "@repo/agent-types/agent-implementation";
 import { guardToolsAgainstRepeatedCalls } from "@repo/agent-types/repeated-tool-call-guard";
 import type { AggregateUsageRecord } from "@repo/ai";
@@ -54,15 +63,14 @@ import {
 	listWorkflows,
 	loadProjectDatabricksKnowledgeBinding,
 } from "@repo/database";
-import type { McpClientType } from "@repo/mcp";
 import {
 	getDispatchGuard,
 	runWithDispatchGuard,
 } from "@repo/utils/dispatch-guard";
-import { heartbeat } from "@temporalio/activity";
+import { activityInfo, heartbeat } from "@temporalio/activity";
 import { NoOutputGeneratedError } from "ai";
 import { z } from "zod";
-import { answerModelInfo } from "../../answer-model-info";
+import { chatAnswerModelInfo } from "../../answer-model-info";
 import { resolveCompanyContextChatAccess } from "../../lib/company-context-chat-access";
 import { companyContextHintLine } from "../../lib/company-context-hint";
 import { directApprovalRefusal } from "../../lib/direct-approval-policy";
@@ -72,11 +80,22 @@ import type {
 	DirectChatWorkflowInput,
 	DirectChatWorkflowOutput,
 } from "../../types";
+import { DIAGRAM_RENDERING_GUIDANCE } from "../../workflows/orchestrator/diagram-rendering";
+import { continuesGeneralExplanation } from "../../workflows/orchestrator/stella-explanation";
 import {
-	DIAGRAM_RENDERING_GUIDANCE,
-	isInlineDiagramRequest,
-} from "../../workflows/orchestrator/diagram-rendering";
-import { activityCancellationSignal } from "../lib/activity-liveness";
+	activityCancellationSignal,
+	inActivityContext,
+} from "../lib/activity-liveness";
+import {
+	fitRetrievedText,
+	planningWindow,
+	promptSpace,
+	toolFootprint,
+} from "../lib/chat-context-budget";
+import {
+	explanationOptions,
+	isExplanatoryQuestion,
+} from "../lib/definition-question";
 import { resolveFabricSelfKnowledgeHint } from "../lib/fabric-self-knowledge";
 import { resolveDirectChatMemoryPrompt } from "../lib/memory-context-prompt";
 import {
@@ -109,6 +128,7 @@ import {
 	mergeDatabricksBindings,
 } from "../shared/databricks-knowledge";
 import { guardToolWriteForReadOnly } from "../shared/read-only-gate";
+import { toolFailure } from "../shared/tool-failure";
 import {
 	recordTurnUsage,
 	recordTurnValue,
@@ -144,6 +164,7 @@ import {
 import {
 	fitHistoryToContext,
 	omittedHistoryNote,
+	reserveHistory,
 	resolveContextWindow,
 } from "./history-budget";
 import type { McpToolInfo } from "./mcp-tools";
@@ -168,6 +189,8 @@ import {
 	throwIfTurnCancelled,
 	turnCancellationGuard,
 } from "./turn-cancellation";
+import { planToolDiscovery } from "./turn-tool-discovery";
+import { createTurnToolPolicy } from "./turn-tool-policy";
 import { collectUntrustedContextSections } from "./untrusted-context";
 import { toUsageLimitRefusal } from "./usage-limit-refusal";
 
@@ -179,64 +202,6 @@ const logger = {
 	warn: (message: string, data?: Record<string, unknown>) =>
 		console.warn(`[DirectChat AI] ${message}`, data || ""),
 };
-
-function detectRequestedFrameOutput(
-	message: string,
-): "frame" | "slideshow" | null {
-	const lower = message.toLowerCase();
-	const slideshowPatterns = [
-		"slideshow",
-		"slide deck",
-		"slide-deck",
-		"slides about",
-		"create slides",
-		"make slides",
-		"presentation",
-		"presentation deck",
-		"deck about",
-		"5-slide",
-		"5 slide",
-	];
-	if (slideshowPatterns.some((pattern) => lower.includes(pattern))) {
-		return "slideshow";
-	}
-
-	const framePatterns = [
-		"create a frame",
-		"make a frame",
-		"build a frame",
-		"interactive frame",
-		"fabric frame",
-		"wireframe",
-		// Visualization / chart / dashboard
-		"create a visualization",
-		"make a visualization",
-		"generate a visualization",
-		"build a visualization",
-		"data visualization",
-		"interactive visualization",
-		"create a chart",
-		"make a chart",
-		"generate a chart",
-		"build a chart",
-		"interactive chart",
-		"create a graph",
-		"make a graph",
-		"interactive graph",
-		"create a dashboard",
-		"make a dashboard",
-		"build a dashboard",
-		"interactive dashboard",
-	];
-	if (
-		framePatterns.some((pattern) => lower.includes(pattern)) &&
-		!isInlineDiagramRequest(message)
-	) {
-		return "frame";
-	}
-
-	return null;
-}
 
 function isExecutableToolDefinition(toolDef: unknown): toolDef is {
 	description?: string;
@@ -468,7 +433,9 @@ function analyzeToolNeed(
 async function loadMcpToolsFromServers(
 	servers: McpToolInfo[],
 	userId: string,
-	organizationId?: string,
+	organizationId: string | undefined,
+	cancellation: AbortSignal | undefined,
+	cleanups: Array<() => Promise<void>>,
 ): Promise<{
 	tools: Record<string, unknown>;
 	toolToServerMap: Record<
@@ -480,7 +447,7 @@ async function loadMcpToolsFromServers(
 			originalName: string;
 		}
 	>;
-	clients: McpClientType[];
+	failures: string[];
 }> {
 	const tools: Record<string, unknown> = {};
 	const toolToServerMap: Record<
@@ -492,52 +459,105 @@ async function loadMcpToolsFromServers(
 			originalName: string;
 		}
 	> = {};
-	const clients: McpClientType[] = [];
 	// Shared across every server: the names key `tools` and `toolToServerMap`,
 	// so a name repaired into one another server already holds must not silently
 	// replace it (see `buildMcpToolName`).
 	const takenNames = new Set<string>();
 
-	for (const server of servers) {
-		try {
-			const result = await getMcpClient(
-				server.configId,
-				userId,
-				organizationId,
-			);
-			if (result) {
-				clients.push(result.client);
-				const serverTools = await result.client.tools();
-
-				for (const [toolName, toolDef] of Object.entries(serverTools)) {
-					const prefixedName = buildMcpToolName(
-						server.serverName,
-						toolName,
-						takenNames,
+	const failures: string[] = [];
+	// Fetch a bounded batch concurrently. Register in selection order so
+	// colliding names never depend on which connection responded first.
+	const batchSize = 4;
+	for (let start = 0; start < servers.length; start += batchSize) {
+		throwIfTurnCancelled(cancellation);
+		const batch = servers.slice(start, start + batchSize);
+		const results = await Promise.all(
+			batch.map(async (server) => {
+				try {
+					const result = await getMcpClientResult(
+						server.configId,
+						userId,
+						organizationId,
 					);
-					tools[prefixedName] = toolDef;
-					// Capture MCP App resourceUri from tool _meta if present
-					const resourceUri = (
-						toolDef as { _meta?: { ui?: { resourceUri?: string } } }
-					)._meta?.ui?.resourceUri;
-					toolToServerMap[prefixedName] = {
-						configId: server.configId,
-						serverName: server.serverName,
-						resourceUri,
-						originalName: toolName,
-					};
+					if (!result.ok) {
+						return { code: result.error.code };
+					}
+					cleanups.push(() => closeMcpClientSafe(result.client));
+					if (cancellation?.aborted) {
+						return { code: "CANCELLED" };
+					}
+					return { tools: await result.client.tools() };
+				} catch {
+					return { code: "UNKNOWN" };
 				}
-
-				logger.info(`Loaded tools from ${server.serverName}`, {
-					count: Object.keys(serverTools).length,
+			}),
+		);
+		throwIfTurnCancelled(cancellation);
+		for (const [index, result] of results.entries()) {
+			const server = batch[index];
+			const serverTools = result.tools;
+			if (!serverTools) {
+				const label = JSON.stringify(server.serverName.slice(0, 80));
+				logger.warn("MCP connection setup failed", {
+					code: result.code,
 				});
+				switch (result.code) {
+					case "CONFIG_DISABLED":
+						failures.push(
+							`${label} is disabled. Enable it under Connections.`,
+						);
+						break;
+					case "API_KEY_MISSING":
+					case "AUTH_ERROR":
+						failures.push(
+							`${label} needs credentials under Connections.`,
+						);
+						break;
+					case "OAUTH_ERROR":
+					case "OAUTH_REFRESH_FAILED":
+					case "OAUTH_AUTH_REQUIRED":
+					case "AUTH_FAILED":
+						failures.push(
+							`${label} needs a new sign-in under Connections.`,
+						);
+						break;
+					case "MCP_PERMISSION_DENIED":
+					case "ORGANIZATION_MEMBERSHIP_REQUIRED":
+						failures.push(
+							"A requested connection is unavailable with your current permissions.",
+						);
+						break;
+					case "RATE_LIMIT":
+						failures.push(`${label} is rate limited. Try later.`);
+						break;
+					default:
+						failures.push(
+							`${label} could not be reached. Check Connections.`,
+						);
+				}
+				continue;
 			}
-		} catch (error) {
-			logger.error(`Failed to connect to ${server.serverName}`, error);
+			for (const [toolName, toolDef] of Object.entries(serverTools)) {
+				const prefixedName = buildMcpToolName(
+					server.serverName,
+					toolName,
+					takenNames,
+				);
+				tools[prefixedName] = toolDef;
+				// Capture MCP App resourceUri from tool _meta if present
+				const resourceUri = (
+					toolDef as { _meta?: { ui?: { resourceUri?: string } } }
+				)._meta?.ui?.resourceUri;
+				toolToServerMap[prefixedName] = {
+					configId: server.configId,
+					serverName: server.serverName,
+					resourceUri,
+					originalName: toolName,
+				};
+			}
 		}
 	}
-
-	return { tools, toolToServerMap, clients };
+	return { tools, toolToServerMap, failures };
 }
 
 /**
@@ -922,6 +942,108 @@ async function runDirectChatTurnBody(
 			};
 		}
 	}
+	const resolveModel = async (toolsEnabled: boolean) => {
+		// Dynamic model selection with centralized AI model access
+		const taskType = mapReasoningModeToTaskType(
+			reasoningMode as "lite" | "balanced" | "pro",
+			toolsEnabled,
+		);
+		const complexity = mapReasoningModeToComplexity(
+			reasoningMode as "lite" | "balanced" | "pro",
+		);
+
+		// Use centralized single entry point for AI model access.
+		// `executeDirectChatActivity` is what `directChatWorkflow` runs, so THIS is
+		// the model the user's chat answer is generated with — traced from
+		// /api/agents/fabric-ai/stream rather than assumed (Fizzy #2230).
+		const modelResolveStartedAt = Date.now();
+		const { model, metadata, trackUsage, recordAggregateUsage } =
+			await getAIModelWithMetadata(
+				{
+					taskType: taskType as any,
+					complexity,
+					requiresToolCalling: toolsEnabled,
+					modelOverride: input.modelOverride,
+					usageLogging: "aggregate",
+				},
+				{
+					userId,
+					organizationId,
+					projectId,
+					featureKey: input.featureKey ?? "chat-agent",
+					callPurpose: AI_CALL_PURPOSES.directMain,
+					conversationId: input.usageConversationId ?? conversationId,
+					...(input.usageFrameId
+						? { frameId: input.usageFrameId }
+						: {}),
+					// Unset, not false: inside a run a person started, the run's own
+					// marker decides (Fizzy #2939).
+					planEligible:
+						input.planEligible === true ? true : undefined,
+				},
+			);
+
+		recordTurnValue(
+			"direct.modelResolveMs",
+			Date.now() - modelResolveStartedAt,
+		);
+
+		logger.info("Dynamic model selected for direct chat", {
+			modelName: metadata.modelString,
+			selectionSource: metadata.selectionSource,
+			provider: metadata.provider,
+			taskType,
+			reasoningMode,
+			hasTools: toolsEnabled,
+		});
+
+		// Track usage (fire-and-forget)
+		trackUsage();
+
+		return { model, metadata, recordAggregateUsage };
+	};
+	// Guides and tutoring have their own tool-free model loop. Keep approvals
+	// on the ordinary execution path, even if their text looks like a guide.
+	const stellaSession = input.approvedToolCall
+		? null
+		: readStellaSession(
+				[...(requestHistory ?? []), { role: "user", content: message }],
+				!instanceId &&
+					!projectId &&
+					!input.systemPrompt &&
+					!input.attachedDocumentIds?.length &&
+					!workspaceIds?.length &&
+					!enabledMcpConfigIds?.length &&
+					!input.forceDisableTools &&
+					!isVoiceTurn(input.featureKey)
+					? input.modelOverride
+					: undefined,
+			);
+	if (stellaSession) {
+		const { model, metadata, recordAggregateUsage } =
+			await resolveModel(false);
+		const reply = await runStellaSession(
+			stellaSession,
+			model,
+			input.systemPrompt ?? "",
+			agentToolAbortSignal(cancellation),
+		);
+		const durationMs = Date.now() - startTime;
+		recordAggregateUsage({
+			usage: reply.usage,
+			latencyMs: durationMs,
+			success: true,
+		});
+
+		return {
+			success: true,
+			responseText: reply.content,
+			durationMs,
+			usage: reply.usage,
+			model: chatAnswerModelInfo(metadata.answerSnapshot ?? metadata),
+		};
+	}
+
 	// A grant approved in this chat binds to the conversation, not the turn,
 	// so "approve, then ask again" does not prompt a second time.
 	const authorityRunId = conversationId ?? executionId;
@@ -947,6 +1069,11 @@ async function runDirectChatTurnBody(
 	// ==========================================================================
 	// SMART MCP TOOL LOADING: Only connect to servers that are likely needed
 	// ==========================================================================
+	const toolPolicy = createTurnToolPolicy(
+		inActivityContext() && activityInfo().attempt > 1,
+		(name) => logger.warn("MCP dispatch failed", { toolName: name }),
+	);
+	let connectionFailures: string[] = [];
 	let mcpTools: Record<string, unknown> = {};
 	let toolToServerMap: Record<
 		string,
@@ -981,6 +1108,7 @@ async function runDirectChatTurnBody(
 		(Array.isArray(enabledMcpConfigIds) && enabledMcpConfigIds.length > 0);
 
 	if (
+		!input.forceDisableTools &&
 		mcpToolInfo.length > 0 &&
 		(shouldForceLoadAttachedMcpTools || toolAnalysis.needsTools)
 	) {
@@ -998,13 +1126,17 @@ async function runDirectChatTurnBody(
 		});
 
 		const mcpResult = await timeTurnStep("direct.mcpLoadMs", () =>
-			loadMcpToolsFromServers(serversToLoad, userId, organizationId),
+			loadMcpToolsFromServers(
+				serversToLoad,
+				userId,
+				organizationId,
+				cancellation,
+				cleanups,
+			),
 		);
+		connectionFailures = mcpResult.failures;
 		mcpTools = mcpResult.tools;
 		toolToServerMap = mcpResult.toolToServerMap;
-		for (const client of mcpResult.clients) {
-			cleanups.push(() => closeMcpClientSafe(client));
-		}
 
 		logger.info("MCP tools loaded (smart selection)", {
 			toolCount: Object.keys(mcpTools).length,
@@ -1032,111 +1164,127 @@ async function runDirectChatTurnBody(
 					tool({
 						description: toolDef.description || toolName,
 						inputSchema: toolDef.inputSchema,
-						execute: async (
-							args: Record<string, unknown>,
-							options?: { abortSignal?: AbortSignal },
-						) => {
-							// The ceiling covers the WHOLE call, not just
-							// `toolDef.execute`: the read-only guard and the
-							// authority check below both await the database,
-							// and a hang in either leaves the tool card on
-							// `Running` with nothing rendered — the same dead
-							// turn, from a different await. A tool result (not
-							// a throw) keeps the turn alive so the assistant
-							// can say what happened.
-							const call = (async () => {
-								// Read-only mode: block external
-								// write tools before the authority flow — the
-								// structured error is relayed by the assistant in
-								// its reply (no toast; this is the chat surface).
-								const readOnlyBlock =
-									await guardToolWriteForReadOnly(
-										projectId,
-										serverInfo.originalName,
+						execute: toolPolicy.protectMcp(
+							toolName,
+							accessLevel,
+							async (args, options, abort) => {
+								// The ceiling covers the WHOLE call, not just
+								// `toolDef.execute`: the read-only guard and the
+								// authority check below both await the database,
+								// and a hang in either leaves the tool card on
+								// `Running` with nothing rendered — the same dead
+								// turn, from a different await. A tool result (not
+								// a throw) keeps the turn alive so the assistant
+								// can say what happened.
+								const call = (async () => {
+									// Read-only mode: block external
+									// write tools before the authority flow — the
+									// structured error is relayed by the assistant in
+									// its reply (no toast; this is the chat surface).
+									const readOnlyBlock =
+										await guardToolWriteForReadOnly(
+											projectId,
+											serverInfo.originalName,
+										);
+									throwIfTurnCancelled(
+										options.abortSignal,
+										cancellation,
 									);
-								if (readOnlyBlock) {
-									logger.info(
-										"Direct chat: write tool blocked — project in Read-only mode",
-										{ toolName, projectId },
-									);
-									return readOnlyBlock;
-								}
-								const authority = hasExactAgentToolApproval({
-									userId,
-									organizationId,
-									configId: serverInfo.configId,
-									originalName: serverInfo.originalName,
-									args,
-								})
-									? { authorized: true }
-									: await ensureSensitiveOperationAuthority({
+									if (readOnlyBlock) {
+										logger.info(
+											"Direct chat: write tool blocked — project in Read-only mode",
+											{ toolName, projectId },
+										);
+										return readOnlyBlock;
+									}
+									const authority = hasExactAgentToolApproval(
+										{
 											userId,
 											organizationId,
+											configId: serverInfo.configId,
+											originalName:
+												serverInfo.originalName,
+											args,
+										},
+									)
+										? { authorized: true }
+										: await ensureSensitiveOperationAuthority(
+												{
+													userId,
+													organizationId,
+													providerKey,
+													accessLevel,
+													providerType: "MCP",
+													providerRefId:
+														serverInfo.configId,
+													providerDisplayName:
+														serverInfo.serverName,
+													runType: "AGENT_INSTANCE",
+													runId: authorityRunId,
+													toolName:
+														serverInfo.originalName,
+												},
+											);
+
+									if (!authority.authorized) {
+										logger.info(
+											"Direct chat: sensitive tool blocked pending authority",
+											{
+												toolName,
+												providerKey,
+												action: authority.action,
+												pendingSessionId:
+													authority.pendingSessionId,
+											},
+										);
+										return buildAuthorityRequiredResult({
 											providerKey,
 											accessLevel,
-											providerType: "MCP",
-											providerRefId: serverInfo.configId,
-											providerDisplayName:
-												serverInfo.serverName,
-											runType: "AGENT_INSTANCE",
-											runId: authorityRunId,
-											toolName: serverInfo.originalName,
-										});
-
-								if (!authority.authorized) {
-									logger.info(
-										"Direct chat: sensitive tool blocked pending authority",
-										{
-											toolName,
-											providerKey,
+											serverName: serverInfo.serverName,
 											action: authority.action,
 											pendingSessionId:
 												authority.pendingSessionId,
-										},
-									);
-									return buildAuthorityRequiredResult({
-										providerKey,
-										accessLevel,
-										serverName: serverInfo.serverName,
-										action: authority.action,
-										pendingSessionId:
-											authority.pendingSessionId,
-										reason: authority.reason,
-									});
-								}
+											reason: authority.reason,
+										});
+									}
 
-								// Immediately before the dispatch: the turn may
-								// have been cancelled while the guards above
-								// were awaited. The SDK's options carry the
-								// call's abort signal on to the MCP request.
-								throwIfTurnCancelled(
-									options?.abortSignal,
-									cancellation,
+									// Immediately before the dispatch: the turn may
+									// have been cancelled while the guards above
+									// were awaited. The SDK's options carry the
+									// call's abort signal on to the MCP request.
+									throwIfTurnCancelled(
+										options?.abortSignal,
+										cancellation,
+									);
+									throwIfDispatchDeadlinePassed();
+									return toolDef.execute(args, options);
+								})();
+
+								return runWithTimeout<unknown>(
+									call,
+									DEFAULT_MCP_TOOL_TIMEOUT_MS,
+									() => {
+										abort();
+										logger.warn(
+											"Direct chat: MCP tool timed out",
+											{
+												toolName,
+												serverName:
+													serverInfo.serverName,
+												timeoutMs:
+													DEFAULT_MCP_TOOL_TIMEOUT_MS,
+											},
+										);
+										return {
+											error: `MCP tool "${serverInfo.originalName}" did not respond within ${
+												DEFAULT_MCP_TOOL_TIMEOUT_MS /
+												1000
+											}s. ${accessLevel === "WRITE" ? "The change may have gone through. Check the destination before trying again." : "Report the missing data and continue with available sources."}`,
+										};
+									},
 								);
-								return toolDef.execute(args, options);
-							})();
-
-							return runWithTimeout<unknown>(
-								call,
-								DEFAULT_MCP_TOOL_TIMEOUT_MS,
-								() => {
-									logger.warn(
-										"Direct chat: MCP tool timed out",
-										{
-											toolName,
-											serverName: serverInfo.serverName,
-											timeoutMs:
-												DEFAULT_MCP_TOOL_TIMEOUT_MS,
-										},
-									);
-									return {
-										error: `MCP tool "${serverInfo.originalName}" did not respond within ${
-											DEFAULT_MCP_TOOL_TIMEOUT_MS / 1000
-										}s. The server may be unreachable — retry, or turn it off under Chat tools.`,
-									};
-								},
-							);
-						},
+							},
+						),
 					}),
 				];
 			}),
@@ -1199,14 +1347,28 @@ async function runDirectChatTurnBody(
 	// the prompt has to name the tool the model was actually given.
 	const webSearchToolName =
 		"webSearch" in builtInTools ? "webSearch" : "fabric_web_search";
-	const requestedFrameOutput = detectRequestedFrameOutput(message);
-	const hasFrameTool =
-		"fabric_create_frame" in builtInTools ||
-		"fabric_create_slideshow" in builtInTools;
+
 	// What the model is told about Fabric itself (FABRIC_SELF_KNOWLEDGE):
 	// asked here, once the docs tool is known, and read when the prompt is
 	// assembled. Null when the feature is off; it never throws.
+	const plainConversation =
+		!workspaceIds?.length &&
+		!input.workspaceDocumentIds?.length &&
+		!input.inlineAttachmentContexts?.length &&
+		!ragContext?.trim() &&
+		!input.projectContext?.trim() &&
+		!input.workspaceId &&
+		!input.usageFrameId &&
+		!projectId &&
+		!instanceId &&
+		!input.systemPrompt &&
+		!input.attachedDocumentIds?.length &&
+		!input.approvedToolCall &&
+		!isVoiceTurn(input.featureKey);
 	const fabricSelfKnowledgeHintPromise = resolveFabricSelfKnowledgeHint({
+		omitStockHint:
+			plainConversation &&
+			continuesGeneralExplanation(message, requestHistory),
 		userId,
 		organizationId: organizationId ?? undefined,
 		projectId: projectId ?? undefined,
@@ -1373,15 +1535,73 @@ async function runDirectChatTurnBody(
 			: {};
 
 	// Combine all tools
+	const researchTools = isVoiceTurn(input.featureKey)
+		? {}
+		: discoveryTools(input);
 	const allTools = {
 		...builtInTools,
 		...mcpTools,
 		...workflowTools,
 		...advisorTools,
+		...(isVoiceTurn(input.featureKey)
+			? {}
+			: { ...threadTools(input), ...researchTools }),
 		...companyContextTools,
 		...skillTools,
 		...databricksKnowledgeTools,
 	};
+	// Check the merged tool before cancellation/approval wrappers replace it.
+	// A similarly named connector is never a preferred internal reader.
+	const readers: Record<string, unknown> = {
+		...builtInTools,
+		...companyContextTools,
+		...researchTools,
+	};
+	const turnPlan = planStellaTurn({
+		question: message,
+		readers,
+		tools: input.forceDisableTools ? {} : allTools,
+		hasHistory: Boolean(requestHistory?.some((row) => row.role === "user")),
+		hasEvidence: Boolean(
+			ragContext?.trim() ||
+				input.inlineAttachmentContexts?.length ||
+				input.attachedDocumentIds?.length,
+		),
+		visuals: input.fabricPlatformTools
+			? "interactive"
+			: !instanceId && !input.systemPrompt
+				? "inline"
+				: "off",
+	});
+	const { artifact: requestedFrameOutput, frameTool } = turnPlan;
+	const forcedFrameToolName =
+		frameTool &&
+		Object.hasOwn(builtInTools, frameTool) &&
+		(allTools as Record<string, unknown>)[frameTool] === readers[frameTool]
+			? frameTool
+			: undefined;
+	const discovery =
+		input.forceDisableTools ||
+		isVoiceTurn(input.featureKey) ||
+		input.approvedToolCall
+			? undefined
+			: planToolDiscovery(
+					allTools,
+					Object.keys(mcpTools),
+					!instanceId &&
+						!input.systemPrompt &&
+						!requestedFrameOutput &&
+						(Boolean(
+							projectId ||
+								input.projectContext ||
+								ragContext ||
+								requestHistory?.length,
+						) ||
+							isExplanatoryQuestion(message, false)),
+					message,
+					toolPolicy.writes,
+					toolPolicy.unavailable,
+				);
 	// Before the runtime wraps them (Parlume), so its own checks run first and
 	// the cancellation check sits closest to each tool's dispatch.
 	guardToolsAgainstCancellation(allTools, cancellation);
@@ -1420,63 +1640,12 @@ async function runDirectChatTurnBody(
 			? "fabric_list_workflows"
 			: "list_workflows";
 
-	// Dynamic model selection with centralized AI model access
-	const taskType = mapReasoningModeToTaskType(
-		reasoningMode as "lite" | "balanced" | "pro",
-		toolsEnabled,
-	);
-	const complexity = mapReasoningModeToComplexity(
-		reasoningMode as "lite" | "balanced" | "pro",
-	);
-
-	// Use centralized single entry point for AI model access.
-	// `executeDirectChatActivity` is what `directChatWorkflow` runs, so THIS is
-	// the model the user's chat answer is generated with — traced from
-	// /api/agents/fabric-ai/stream rather than assumed (Fizzy #2230).
-	const modelResolveStartedAt = Date.now();
 	const {
 		model,
 		metadata,
-		trackUsage,
 		recordAggregateUsage: recordResolvedAggregateUsage,
-	} = await getAIModelWithMetadata(
-		{
-			taskType: taskType as any,
-			complexity,
-			requiresToolCalling: toolsEnabled,
-			modelOverride: input.modelOverride,
-			usageLogging: "aggregate",
-		},
-		{
-			userId,
-			organizationId,
-			projectId,
-			featureKey: input.featureKey ?? "chat-agent",
-			callPurpose: AI_CALL_PURPOSES.directMain,
-			conversationId: input.usageConversationId ?? conversationId,
-			...(input.usageFrameId ? { frameId: input.usageFrameId } : {}),
-			// Unset, not false: inside a run a person started, the run's own
-			// marker decides (Fizzy #2939).
-			planEligible: input.planEligible === true ? true : undefined,
-		},
-	);
+	} = await resolveModel(toolsEnabled);
 	recordAggregateUsage = recordResolvedAggregateUsage;
-	recordTurnValue(
-		"direct.modelResolveMs",
-		Date.now() - modelResolveStartedAt,
-	);
-
-	logger.info("Dynamic model selected for direct chat", {
-		modelName: metadata.modelString,
-		selectionSource: metadata.selectionSource,
-		provider: metadata.provider,
-		taskType,
-		reasoningMode,
-		hasTools,
-	});
-
-	// Track usage (fire-and-forget)
-	trackUsage();
 
 	// Appended to the Advisor tools' line rather than given its own, so a
 	// turn without it renders exactly the bytes it did before.
@@ -1488,14 +1657,17 @@ async function runDirectChatTurnBody(
 			: "";
 
 	const capabilitiesInstructions = `CAPABILITIES:
+${discovery ? "For listed tools without a definition, call load_chat_tools first, then call the loaded tool. Loading alone performs no action.\n" : ""}${toolsEnabled && "search_fabric_context" in allTools ? "For questions about our internal work, search_fabric_context before asking for an attachment. Use short terms and a separate verificationQuery for comparisons. If coverage is limited or unavailable, explain what you checked and ask for a specific project or file. Do not send private search terms or evidence to web search." : ""}
+${toolsEnabled && "recall_thread_questions" in allTools ? "Use recall_thread_questions only if recent messages are insufficient. Recheck current sources before reporting facts." : ""}${!isVoiceTurn(input.featureKey) ? turnPlan.guidance : ""}
 ${describeToolAvailability({
 	toolsEnabled,
+	connectionFailures,
 	forceDisableTools: input.forceDisableTools,
 	toolFailureSummary: input.toolFailureSummary,
 })}
 ${
 	mcpToolsEnabled
-		? `- External MCP tools are connected. You MUST call the relevant tool when it matches the user's request — do NOT describe how to use it, just call it directly.
+		? `- Use connected tools for the user's request. Verify prerequisites before dependent actions. If a tool fails, continue independent work. Report what succeeded and what remains unverified. Never repeat an uncertain change through another tool or claim it succeeded. Respect approval requests.
 
 AVAILABLE MCP TOOLS:
 ${mcpToolNames.map((name) => `  • ${name}`).join("\n")}
@@ -1539,10 +1711,10 @@ ${DIAGRAM_RENDERING_GUIDANCE}`;
 		.join("\n\n");
 
 	const frameOutputInstructions =
-		hasFrameTool && requestedFrameOutput
+		toolsEnabled && forcedFrameToolName && requestedFrameOutput
 			? `FRAME OUTPUT REQUIREMENT:
 - The user explicitly asked for a ${requestedFrameOutput}.
-- You MUST call ${requestedFrameOutput === "slideshow" ? "fabric_create_slideshow" : "fabric_create_frame"} instead of answering with plain-text slide/frame content.
+- You MUST call ${forcedFrameToolName} instead of answering with plain-text slide/frame content.
 - Do not outline the ${requestedFrameOutput} in prose first. Produce the first-class Fabric artifact directly.`
 			: "";
 	const currentDateContext = getCurrentDateContext();
@@ -1612,28 +1784,69 @@ ${DIAGRAM_RENDERING_GUIDANCE}`;
 			Date.now() - projectBlockStartedAt,
 		);
 	}
-	const { sections: contextSections } = collectUntrustedContextSections({
-		projectBlock,
-		projectContext: input.projectContext,
-		ragContext,
-		memoryContext,
-	});
-	// How to read recalled executions is an instruction, so it sits outside
-	// the untrusted session_memory block it governs.
-	if (memoryContext && memoryContext.length > 0) {
-		contextSections.push(
-			await resolveDirectChatMemoryPrompt({
+	const contextWindow = planningWindow(
+		metadata.provider,
+		metadata.modelString,
+		metadata.answerSnapshot?.deploymentName ??
+			(typeof model === "string" ? model : model.modelId),
+		resolveContextWindow(metadata, catalogContextWindow),
+	);
+	const fixedBytes =
+		Buffer.byteLength(message) +
+		(promptCacheEnabled
+			? Buffer.byteLength(DIRECT_CHAT_CACHEABLE_SYSTEM_PROMPT)
+			: 0) +
+		(toolsEnabled ? toolFootprint(allTools, discovery?.activeTools()) : 0);
+	const skillsBlock = buildSkillsSystemBlock(availableSkills);
+	const memoryInstructions = memoryContext
+		? await resolveDirectChatMemoryPrompt({
 				userId,
 				organizationId: organizationId ?? undefined,
 				projectId: projectId ?? undefined,
-			}),
+			})
+		: "";
+	// Reserve room for fencing, memory instructions and recent history.
+	const availableSpace = Math.max(
+		0,
+		promptSpace(contextWindow) -
+			fixedBytes -
+			Buffer.byteLength(systemInstructions) -
+			Buffer.byteLength(skillsBlock ?? "") -
+			Buffer.byteLength(approvedAction ?? "") -
+			Buffer.byteLength(toolSuggestionContext ?? "") -
+			Buffer.byteLength(memoryInstructions) -
+			1200,
+	);
+	const historyReserve = reserveHistory(requestHistory ?? [], availableSpace);
+	const retrievalSpace = availableSpace - historyReserve;
+	const sources = [
+		projectBlock,
+		input.projectContext,
+		ragContext,
+		memoryContext,
+	];
+	const excerpts = fitRetrievedText(sources, retrievalSpace);
+	const [project, focused, documents, memory] = excerpts;
+	const { sections: contextSections } = collectUntrustedContextSections({
+		projectBlock: project,
+		projectContext: focused,
+		ragContext: documents,
+		memoryContext: memory,
+	});
+	if (sources.some((source, i) => source && !excerpts[i])) {
+		contextSections.push(
+			"Some sources did not fit this request. Mention missing evidence when relevant and ask for a smaller excerpt instead of guessing.",
 		);
+	}
+	// How to read recalled executions is an instruction, so it sits outside
+	// the untrusted session_memory block it governs.
+	if (memory) {
+		contextSections.push(memoryInstructions);
 	}
 	if (toolSuggestionContext && toolSuggestionContext.length > 0) {
 		contextSections.push(`## Suggested Tools:\n${toolSuggestionContext}`);
 	}
 
-	const skillsBlock = buildSkillsSystemBlock(availableSkills);
 	if (skillsBlock) {
 		contextSections.push(skillsBlock);
 	}
@@ -1665,7 +1878,12 @@ ${DIAGRAM_RENDERING_GUIDANCE}`;
 			fabricEnhancement.fabricUsed &&
 			(fabricEnhancement.components.pattern ||
 				fabricEnhancement.components.context ||
-				fabricEnhancement.components.strategy)
+				fabricEnhancement.components.strategy) &&
+			// Enrichment is optional and must not displace recent messages.
+			Buffer.byteLength(fabricEnhancement.systemPrompt) +
+				fixedBytes +
+				historyReserve <=
+				promptSpace(contextWindow)
 		) {
 			fullSystemContext = fabricEnhancement.systemPrompt;
 			logger.info("Fabric AI prompt enhancement applied", {
@@ -1715,20 +1933,15 @@ ${DIAGRAM_RENDERING_GUIDANCE}`;
 	// provider (review F38). Newest turns win; the model is told what went.
 	const fittedHistory = fitHistoryToContext({
 		history: requestHistory ?? [],
-		contextWindow: resolveContextWindow(metadata, catalogContextWindow),
-		fixedPromptChars:
-			(promptCacheEnabled
-				? DIRECT_CHAT_CACHEABLE_SYSTEM_PROMPT.length
-				: 0) +
-			fullSystemContext.length +
-			message.length,
+		contextWindow,
+		fixedPromptChars: fixedBytes + Buffer.byteLength(fullSystemContext),
 	});
 	const history = fittedHistory.history;
 	const historyNote = omittedHistoryNote(fittedHistory);
 	if (historyNote) {
 		fullSystemContext = `${fullSystemContext}\n\n${historyNote}`;
 		logger.warn("Direct chat history trimmed to fit the context window", {
-			contextWindow: metadata.contextWindow,
+			contextWindow,
 			requestedEntries: requestHistory?.length ?? 0,
 			omittedCount: fittedHistory.omittedCount,
 			truncatedNewest: fittedHistory.truncatedNewest,
@@ -1931,13 +2144,6 @@ ${DIAGRAM_RENDERING_GUIDANCE}`;
 
 		const shouldUseTools = toolsEnabled;
 
-		const forcedFrameToolName =
-			requestedFrameOutput === "slideshow"
-				? "fabric_create_slideshow"
-				: requestedFrameOutput === "frame"
-					? "fabric_create_frame"
-					: undefined;
-
 		// Compute providerOptions FIRST so the forcedToolChoice decision
 		// below can see whether Anthropic extended thinking will be
 		// enabled on this request. Order matters: see PR #1177 (excalidraw
@@ -1979,8 +2185,19 @@ ${DIAGRAM_RENDERING_GUIDANCE}`;
 			metadata.canonicalName,
 			metadata.modelString,
 		];
+		const researchTool =
+			shouldUseTools &&
+			!forcedFrameToolName &&
+			!input.approvedToolCall &&
+			!instanceId &&
+			!input.systemPrompt &&
+			!isVoiceTurn(input.featureKey)
+				? turnPlan.openingTool
+				: undefined;
 		const forcedToolChoice = decideForcedToolChoice({
-			forcedToolName: shouldUseTools ? forcedFrameToolName : undefined,
+			forcedToolName: shouldUseTools
+				? (forcedFrameToolName ?? researchTool)
+				: undefined,
 			availableTools: shouldUseTools
 				? (allTools as Record<string, unknown>)
 				: {},
@@ -2029,12 +2246,46 @@ ${DIAGRAM_RENDERING_GUIDANCE}`;
 
 		const llmStartedAt = Date.now();
 		recordTurnValue("direct.preLlmMs", llmStartedAt - startTime);
+		const quickExplanation =
+			!providerOptions &&
+			plainConversation &&
+			!companyContextHint &&
+			!imageBudget.kept.length &&
+			reasoningMode !== "pro"
+				? explanationOptions(
+						metadata.provider,
+						metadata.answerSnapshot?.deploymentName ??
+							(typeof model === "string" ? model : model.modelId),
+						message,
+						Boolean(requestHistory?.length),
+					)
+				: undefined;
 		const result = streamText({
 			model: model as Parameters<typeof streamText>[0]["model"],
 			instructions: promptCacheRequest.system,
 			stopWhen: isStepCount(maxSteps),
 			messages: promptCacheRequest.messages,
-			...(prepareStep ? { prepareStep } : {}),
+			...(shouldUseTools
+				? {
+						prepareStep: (step) => {
+							const cached = prepareStep?.(step);
+							return {
+								...cached,
+								...toolPolicy.step(
+									step.stepNumber,
+									maxSteps,
+									allTools,
+									discovery?.activeTools(),
+									promptCacheEnabled
+										? (cached?.messages ?? step.messages)
+										: undefined,
+								),
+							};
+						},
+					}
+				: prepareStep
+					? { prepareStep }
+					: {}),
 			// Anthropic's mid-conversation-system rolling-history path (only
 			// active when both prompt caching and the mid-conversation-system
 			// beta are supported) appends the variable system context as the
@@ -2049,7 +2300,9 @@ ${DIAGRAM_RENDERING_GUIDANCE}`;
 			// caller installed (Parlume) adds its own signal to it.
 			abortSignal: agentToolAbortSignal(cancellation),
 			...(forcedToolChoice ? { toolChoice: forcedToolChoice } : {}),
-			...(providerOptions ? { providerOptions } : {}),
+			...(providerOptions || quickExplanation
+				? { providerOptions: providerOptions ?? quickExplanation }
+				: {}),
 			...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
 			// Allow multi-tool workflows - AI will chain tools as needed
 			// isStepCount(maxSteps) provides the safety limit
@@ -2072,9 +2325,11 @@ ${DIAGRAM_RENDERING_GUIDANCE}`;
 			  }
 			| undefined;
 
-		// Heartbeat helper - sends progress updates every 2 seconds
+		// Send the first visible text immediately, then batch cumulative
+		// snapshots at the dedicated chat worker’s heartbeat cadence.
 		let lastHeartbeatTime = Date.now();
-		const HEARTBEAT_INTERVAL_MS = 350;
+		const HEARTBEAT_INTERVAL_MS = 200;
+		let sentText = false;
 
 		let currentPhase = {
 			phase: "streaming",
@@ -2085,10 +2340,15 @@ ${DIAGRAM_RENDERING_GUIDANCE}`;
 			phase: string,
 			message: string,
 			progress: number,
+			visibleText = false,
 		) => {
 			const now = Date.now();
 			currentPhase = { phase, message, progress };
-			if (now - lastHeartbeatTime >= HEARTBEAT_INTERVAL_MS) {
+			if (
+				(!sentText && visibleText) ||
+				now - lastHeartbeatTime >= HEARTBEAT_INTERVAL_MS
+			) {
+				sentText ||= visibleText;
 				const details: ActivityHeartbeatDetails = {
 					phase,
 					message,
@@ -2101,10 +2361,6 @@ ${DIAGRAM_RENDERING_GUIDANCE}`;
 				};
 				heartbeat(details);
 				lastHeartbeatTime = now;
-				logger.info("Heartbeat sent", {
-					phase,
-					toolCallCount: toolCalls.length,
-				});
 			}
 		};
 
@@ -2194,7 +2450,12 @@ ${DIAGRAM_RENDERING_GUIDANCE}`;
 				textPartCount++;
 				responseText += part.text || "";
 				// Send heartbeat periodically during text streaming
-				sendHeartbeat("streaming", "Generating response...", 70);
+				sendHeartbeat(
+					"streaming",
+					"Generating response...",
+					70,
+					!sentText && /\S/.test(part.text || ""),
+				);
 			} else if (part.type === "tool-input-start") {
 				const serverInfo = toolToServerMap[part.toolName];
 				partialToolInputs.set(part.id, "");
@@ -2206,10 +2467,6 @@ ${DIAGRAM_RENDERING_GUIDANCE}`;
 						serverName: serverInfo?.serverName,
 						args: {},
 						status: "pending",
-						mcpAppResourceUri: serverInfo?.resourceUri,
-						mcpAppConfigId: serverInfo?.resourceUri
-							? serverInfo.configId
-							: undefined,
 					});
 				}
 
@@ -2252,11 +2509,6 @@ ${DIAGRAM_RENDERING_GUIDANCE}`;
 						unknown
 					>;
 					existingToolCall.status = "running";
-					existingToolCall.mcpAppResourceUri =
-						serverInfo?.resourceUri;
-					existingToolCall.mcpAppConfigId = serverInfo?.resourceUri
-						? serverInfo.configId
-						: undefined;
 				} else {
 					toolCalls.push({
 						id: part.toolCallId,
@@ -2264,10 +2516,6 @@ ${DIAGRAM_RENDERING_GUIDANCE}`;
 						serverName: serverInfo?.serverName,
 						args: part.input as Record<string, unknown>,
 						status: "running",
-						mcpAppResourceUri: serverInfo?.resourceUri,
-						mcpAppConfigId: serverInfo?.resourceUri
-							? serverInfo.configId
-							: undefined,
 					});
 				}
 				// Send immediate heartbeat for tool call start
@@ -2328,34 +2576,16 @@ ${DIAGRAM_RENDERING_GUIDANCE}`;
 				);
 				if (toolCall) {
 					toolCall.result = part.output;
-					// Tools in this file report failures as structured
-					// results ({ error: string }) rather than throwing, so
-					// the AI SDK never emits a tool-error part for them —
-					// classify those as errors here or the client renders a
-					// failed call with the success state.
-					const output =
-						part.output && typeof part.output === "object"
-							? (part.output as {
-									authorityRequired?: boolean;
-									error?: unknown;
-								})
-							: undefined;
-					const outputError =
-						typeof output?.error === "string" &&
-						output.error.length > 0
-							? output.error
-							: undefined;
-					if (output?.authorityRequired || outputError) {
+					const outputError = toolFailure(part.output);
+					if (outputError) {
 						toolCall.status = "error";
-						if (outputError) {
-							toolCall.error = outputError;
-						}
+						toolCall.error = outputError;
 					} else {
 						toolCall.status = "complete";
 					}
 					// Attach MCP App metadata if this tool has an interactive UI resource
 					const serverInfo = toolToServerMap[part.toolName];
-					if (serverInfo?.resourceUri) {
+					if (!outputError && serverInfo?.resourceUri) {
 						toolCall.mcpAppResourceUri = serverInfo.resourceUri;
 						toolCall.mcpAppConfigId = serverInfo.configId;
 						logger.info(
@@ -2369,7 +2599,9 @@ ${DIAGRAM_RENDERING_GUIDANCE}`;
 					lastHeartbeatTime = 0; // Force heartbeat
 					sendHeartbeat(
 						"tool_complete",
-						`Tool completed: ${toolCall.name}`,
+						outputError
+							? `Tool failed: ${toolCall.name}`
+							: `Tool completed: ${toolCall.name}`,
 						80,
 					);
 
@@ -2623,7 +2855,10 @@ ${DIAGRAM_RENDERING_GUIDANCE}`;
 			responseText = await withUnbackedClaimNotice({
 				reply: responseText,
 				userRequest: message,
-				toolCallCount: streamOutcome.toolCalls.length,
+				// Loading schemas cannot substantiate an action claim.
+				toolCallCount: streamOutcome.toolCalls.filter(
+					(call) => call.name !== discovery?.name,
+				).length,
 				toolsEnabled,
 				voiceTurn: isVoiceTurn(input.featureKey),
 				userId,
@@ -2669,7 +2904,7 @@ ${DIAGRAM_RENDERING_GUIDANCE}`;
 						},
 					}
 				: {}),
-			model: answerModelInfo(metadata.answerSnapshot ?? metadata),
+			model: chatAnswerModelInfo(metadata.answerSnapshot ?? metadata),
 			...(metadata.planSpentApiBilling && {
 				apiBilling: {
 					resetAt:

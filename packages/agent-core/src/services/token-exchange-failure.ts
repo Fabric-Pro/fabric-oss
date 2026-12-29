@@ -7,7 +7,7 @@ import { TokenExchangeError } from "@repo/ai-token";
  * out, or a connection to renew — rather than as a configuration error.
  */
 export interface TokenExchangeFailure {
-	status: 401 | 409 | 429;
+	status: 401 | 409 | 412 | 429;
 	body: {
 		error: string;
 		code?: string;
@@ -27,6 +27,15 @@ export function tokenExchangeFailure(
 ): TokenExchangeFailure {
 	if (!(error instanceof TokenExchangeError)) {
 		return { status: 401, body: { error: fallbackMessage } };
+	}
+	if (error.status === 412 && error.code === "AI_MODEL_UNAVAILABLE") {
+		return {
+			status: 412,
+			body: {
+				code: error.code,
+				error: "The selected model is unavailable. Choose another model or use the default.",
+			},
+		};
 	}
 	const message = error.reason ?? fallbackMessage;
 	if (error.code === "CHATGPT_PLAN_EXHAUSTED") {

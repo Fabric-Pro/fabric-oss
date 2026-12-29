@@ -84,7 +84,9 @@ import {
 	isDocumentGenerationRunning,
 	type VersionStepWatch,
 } from "../lib/document-pipeline";
+import { editorDocumentInput } from "../lib/editor-document-input";
 import { buildGlossyEditionRoute } from "../lib/stories/routes";
+import { DocumentModelContext } from "./copilot/DocumentModel";
 import { DocumentAutoRefreshToggle } from "./DocumentAutoRefreshToggle";
 import { DocumentDownloadDropdown } from "./DocumentDownloadDropdown";
 import { DocumentEditor, getDocumentTypeLabel } from "./DocumentEditor";
@@ -376,7 +378,11 @@ function ProposalLiveMain({
 				}
 				void queryClient.invalidateQueries({
 					queryKey: orpc.projects.documents.get.queryKey({
-						input: { id: documentId, projectId, organizationId },
+						input: editorDocumentInput(
+							documentId,
+							projectId,
+							organizationId,
+						),
 					}),
 				});
 			},
@@ -731,7 +737,7 @@ export function DocumentEditorPage({
 	} | null>(null);
 	const { data: documentData, isLoading: isDocumentLoading } = useQuery({
 		...orpc.projects.documents.get.queryOptions({
-			input: { id: documentId, projectId, organizationId },
+			input: editorDocumentInput(documentId, projectId, organizationId),
 		}),
 		enabled: orgContextReady,
 		refetchInterval: (query) => {
@@ -864,7 +870,10 @@ export function DocumentEditorPage({
 	// in artifact mode, every other nudge, since a run nudges each section it
 	// writes, refetch at once.
 	const queryClient = useQueryClient();
-	const sessionUserId = useContext(SessionContext)?.user?.id ?? null;
+	const viewer = useContext(SessionContext);
+	const sessionUserId = viewer?.user?.id ?? null;
+	const activeOrganizationId = viewer?.session?.activeOrganizationId;
+	const impersonatedBy = viewer?.session?.impersonatedBy;
 	const sessionUserIdRef = useRef(sessionUserId);
 	sessionUserIdRef.current = sessionUserId;
 	const claimedOwnSavesRef = useRef(new Set<number>());
@@ -907,11 +916,11 @@ export function DocumentEditorPage({
 				}
 				void queryClient.invalidateQueries({
 					queryKey: orpc.projects.documents.get.queryKey({
-						input: {
-							id: documentId,
+						input: editorDocumentInput(
+							documentId,
 							projectId,
-							organizationId: organizationIdRef.current,
-						},
+							organizationIdRef.current,
+						),
 					}),
 				});
 			};
@@ -1139,6 +1148,18 @@ export function DocumentEditorPage({
 	// Include org context loading in overall loading state
 	const isLoading = isDocumentLoading || isProjectLoading || !orgContextReady;
 	const document = documentData?.document;
+	const savedSource =
+		(
+			documentData as
+				| {
+						confirmedSource?: {
+							content: string;
+							contentHash: string;
+							version: number;
+						};
+				  }
+				| undefined
+		)?.confirmedSource ?? document;
 	const project = projectData?.project;
 
 	// Filter out others editing this document (current user is tracked by session)
@@ -1156,6 +1177,43 @@ export function DocumentEditorPage({
 	// (Fizzy #2946), so a project document names itself beside the
 	// organization. A story's id names no project document: the route would
 	// refuse it.
+	const [modelPick, setModelPick] = useState<{ scope: string; id: string }>();
+	const modelScope = JSON.stringify([
+		sessionUserId,
+		activeOrganizationId,
+		impersonatedBy,
+		project?.organizationId,
+		documentId,
+		assistantThread.threadId,
+	]);
+	const documentModel = useMemo(() => {
+		const organizationId = project?.organizationId;
+		if (
+			!organizationId ||
+			!sessionUserId ||
+			activeOrganizationId !== organizationId ||
+			impersonatedBy ||
+			isGuestInOrg ||
+			documentRefKind !== "PROJECT_DOCUMENT"
+		) {
+			return null;
+		}
+		return {
+			organizationId,
+			sessionUserId,
+			value: modelPick?.scope === modelScope ? modelPick.id : "",
+			choose: (id: string) => setModelPick({ scope: modelScope, id }),
+		};
+	}, [
+		project?.organizationId,
+		isGuestInOrg,
+		documentRefKind,
+		modelPick,
+		modelScope,
+		sessionUserId,
+		activeOrganizationId,
+		impersonatedBy,
+	]);
 	const copilotRuntimeUrl = useMemo(() => {
 		const orgId = project?.organizationId;
 		if (!orgId) {
@@ -1164,9 +1222,17 @@ export function DocumentEditorPage({
 		const params = new URLSearchParams({ organizationId: orgId });
 		if (documentRefKind === "PROJECT_DOCUMENT") {
 			params.set("documentId", documentId);
+			if (documentModel?.value) {
+				params.set("documentModel", documentModel.value);
+			}
 		}
 		return `/api/copilotkit?${params.toString()}`;
-	}, [project?.organizationId, documentRefKind, documentId]);
+	}, [
+		project?.organizationId,
+		documentRefKind,
+		documentId,
+		documentModel?.value,
+	]);
 
 	if (isLoading) {
 		return (
@@ -1261,7 +1327,7 @@ export function DocumentEditorPage({
 						title={document.title}
 						canEdit={canEdit}
 						alwaysEditable
-						inputClassName="h-auto py-1.5 px-3 text-xl md:text-2xl font-semibold tracking-tight border border-transparent shadow-none w-full transition-colors hover:bg-muted/40 hover:border-border focus-visible:bg-background focus-visible:border-input focus-visible:ring-1 focus-visible:ring-ring cursor-text truncate"
+						inputClassName="h-auto py-1.5 px-3 text-base md:text-lg font-medium tracking-tight border border-transparent shadow-none w-full transition-colors hover:bg-muted/40 hover:border-border focus-visible:bg-background focus-visible:border-input focus-visible:ring-1 focus-visible:ring-ring cursor-text truncate"
 					/>
 				</div>
 			</div>
@@ -1403,6 +1469,7 @@ export function DocumentEditorPage({
 							<TooltipTrigger asChild>
 								<span
 									className="size-2 rounded-full bg-green-500 animate-pulse shrink-0"
+									role="img"
 									aria-label="Connected to project presence"
 								/>
 							</TooltipTrigger>
@@ -1423,7 +1490,7 @@ export function DocumentEditorPage({
 			  Back arrow on the left, then the document type chip (analog of
 			  the feature editor's F-### badge), then a spacer, then the
 			  portaled action buttons (Settings, Raw, Version history, Save). */}
-			<div className="flex items-center gap-2 px-6 py-2 border-b bg-background min-w-0 overflow-x-auto">
+			<div className="document-actions-container flex items-center gap-2 px-6 py-2 border-b bg-background min-w-0 overflow-x-auto">
 				<TooltipProvider>
 					<Tooltip>
 						<TooltipTrigger asChild>
@@ -1446,6 +1513,7 @@ export function DocumentEditorPage({
 							<TooltipTrigger asChild>
 								<div
 									className="flex items-center gap-2 shrink-0 h-8 px-2"
+									role="img"
 									aria-label={`Document type: ${getDocumentTypeLabel(
 										document.type,
 									)}${isTypeDeprecated ? " (deprecated)" : ""}`}
@@ -1481,6 +1549,8 @@ export function DocumentEditorPage({
 				  nobody — member or guest — is offered it. */}
 				{!isArtifactProposal && (
 					<DocumentAutoRefreshToggle
+						savedContent={savedSource?.content}
+						savedVersion={savedSource?.version}
 						documentId={documentId}
 						projectId={projectId}
 					/>
@@ -1627,89 +1697,94 @@ export function DocumentEditorPage({
 								/>
 							)}
 						>
-							<CopilotKit
-								runtimeUrl={copilotRuntimeUrl}
-								useSingleEndpoint
-								agent="project_document_generator"
-								threadId={assistantThread.threadId}
-								showDevConsole={false}
-								enableInspector={false}
-								onError={onCopilotError}
+							<DocumentModelContext.Provider
+								value={documentModel}
 							>
-								{/* One `useCopilotChatInternal()` for the whole
+								<CopilotKit
+									runtimeUrl={copilotRuntimeUrl}
+									useSingleEndpoint
+									agent="project_document_generator"
+									threadId={assistantThread.threadId}
+									showDevConsole={false}
+									enableInspector={false}
+									onError={onCopilotError}
+								>
+									{/* One `useCopilotChatInternal()` for the whole
 						  surface — every call site of that hook (and of
 						  `useCopilotChat`) opens its own agent/connect on
 						  1.70, so the consumers inside share this one
 						  instead of each connecting (Fizzy #2389). */}
-								<AssistantThreadProvider
-									value={assistantThread}
-								>
-									<CopilotChatSessionProvider>
-										<DocumentEditor
-											projectId={projectId}
-											documentId={documentId}
-											isAiSidebarExpanded={
-												isAiSidebarExpanded
-											}
-											actionSlot={actionSlotEl}
-											saveSlot={saveSlotEl}
-											syncSlot={syncSlotEl}
-											documentRefKind={documentRefKind}
-											initialAssistantConversationId={
-												initialAssistantConversationId
-											}
-											initialAssistantVisibility={
-												initialAssistantVisibility
-											}
-											initialAssistantVisibilityLockedAt={
-												initialAssistantVisibilityLockedAt
-											}
-											initialAssistantMessages={
-												initialAssistantMessages as ReadonlyArray<
-													Record<string, unknown>
-												>
-											}
-											initialPersistedMessageIds={
-												initialPersistedMessageIds
-											}
-											initialAttachmentsByMessageId={
-												initialAttachmentsByMessageId
-											}
-											suppressGenerationOverlay={
-												artifactMode
-											}
-											attachToServerRun={
-												showLiveMain && canEdit
-											}
-											promptSelectorReplacement={
-												promptSelectorReplacement
-											}
-											contentThemeProps={
-												proposalTheme.rootProps
-											}
-											statTiles={isArtifactProposal}
-											proposalVisuals={proposalVisuals}
-											sectionRevisionRequest={
-												sectionRevisionRequest
-											}
-											onSectionRevisionSettled={
-												handleSectionRevisionSettled
-											}
-											onSectionRevisionShown={
-												handleSectionRevisionShown
-											}
-											onRequestSectionRevision={
-												artifactMode && canEdit
-													? handleRequestInstructionRevision
-													: undefined
-											}
-											sectionRevisionPending={
-												revisionRequest !== null
-											}
-										/>
-									</CopilotChatSessionProvider>
-								</AssistantThreadProvider>
-							</CopilotKit>
+									<AssistantThreadProvider
+										value={assistantThread}
+									>
+										<CopilotChatSessionProvider>
+											<DocumentEditor
+												projectId={projectId}
+												documentId={documentId}
+												actionSlot={actionSlotEl}
+												saveSlot={saveSlotEl}
+												syncSlot={syncSlotEl}
+												documentRefKind={
+													documentRefKind
+												}
+												initialAssistantConversationId={
+													initialAssistantConversationId
+												}
+												initialAssistantVisibility={
+													initialAssistantVisibility
+												}
+												initialAssistantVisibilityLockedAt={
+													initialAssistantVisibilityLockedAt
+												}
+												initialAssistantMessages={
+													initialAssistantMessages as ReadonlyArray<
+														Record<string, unknown>
+													>
+												}
+												initialPersistedMessageIds={
+													initialPersistedMessageIds
+												}
+												initialAttachmentsByMessageId={
+													initialAttachmentsByMessageId
+												}
+												suppressGenerationOverlay={
+													artifactMode
+												}
+												attachToServerRun={
+													showLiveMain && canEdit
+												}
+												promptSelectorReplacement={
+													promptSelectorReplacement
+												}
+												contentThemeProps={
+													proposalTheme.rootProps
+												}
+												statTiles={isArtifactProposal}
+												proposalVisuals={
+													proposalVisuals
+												}
+												sectionRevisionRequest={
+													sectionRevisionRequest
+												}
+												onSectionRevisionSettled={
+													handleSectionRevisionSettled
+												}
+												onSectionRevisionShown={
+													handleSectionRevisionShown
+												}
+												onRequestSectionRevision={
+													artifactMode && canEdit
+														? handleRequestInstructionRevision
+														: undefined
+												}
+												sectionRevisionPending={
+													revisionRequest !== null
+												}
+											/>
+										</CopilotChatSessionProvider>
+									</AssistantThreadProvider>
+								</CopilotKit>
+							</DocumentModelContext.Provider>
 						</CopilotErrorBoundary>
 					</div>
 				</div>

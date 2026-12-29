@@ -1026,6 +1026,7 @@ export {
 	preloadMcpToolsForConfigsActivity,
 	preloadResourcesActivity,
 	readAdvisorStoredResult,
+	searchFabricContextActivity,
 	// Publishes MCP default-tool analytics signals to the SSE pipeline
 	// via Redis pub/sub.
 	publishMcpDefaultToolSignalActivity,

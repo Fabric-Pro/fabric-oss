@@ -47,25 +47,49 @@ function focusChatInput(container: HTMLElement | null): () => void {
  * choosing a conversation goes to the chat input once the chat is showing.
  * Closing with the header button itself moves nothing: focus is already there.
  */
-export function useLauncherHistoryFocus(historyOpen: boolean) {
+export function useLauncherHistoryFocus(
+	historyOpen: boolean,
+	open: boolean,
+	mobile: boolean,
+) {
 	const toggleRef = useRef<HTMLButtonElement>(null);
 	const chatRef = useRef<HTMLDivElement>(null);
 	const returnTo = useRef<ReturnTarget | null>(null);
 
+	// Opening with the keyboard should put typing directly in the composer.
+	// On phones, wait for an explicit tap before raising the keyboard.
+	const wasOpen = useRef(false);
+	const opener = useRef<HTMLElement | null>(null);
 	useEffect(() => {
+		const opening = open && !wasOpen.current;
+		wasOpen.current = open;
+		if (opening) {
+			opener.current =
+				document.activeElement instanceof HTMLElement
+					? document.activeElement
+					: null;
+		}
+		if (!open) {
+			opener.current?.focus({ preventScroll: true });
+			opener.current = null;
+			return;
+		}
 		const target = returnTo.current;
 		returnTo.current = null;
 		if (historyOpen) {
+			if (opening) {
+				toggleRef.current?.focus();
+			}
 			return;
 		}
 		if (target === "toggle") {
 			toggleRef.current?.focus();
 			return;
 		}
-		if (target === "chat") {
+		if (target === "chat" || (opening && !mobile)) {
 			return focusChatInput(chatRef.current);
 		}
-	}, [historyOpen]);
+	}, [historyOpen, open, mobile]);
 
 	const closingTo = useCallback((target: ReturnTarget) => {
 		returnTo.current = target;

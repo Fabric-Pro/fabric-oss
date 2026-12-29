@@ -55,6 +55,7 @@ vi.mock("next-intl", () => ({
 const m = vi.hoisted(() => ({
 	push: vi.fn(),
 	preview: vi.fn(),
+	repos: vi.fn(),
 	create: vi.fn(),
 	existingSetup: vi.fn(),
 	importStart: vi.fn(),
@@ -67,6 +68,7 @@ const m = vi.hoisted(() => ({
 	searchParams: new URLSearchParams(),
 	credentialManager: false,
 	saveGitHubToken: vi.fn(),
+	accounts: vi.fn(),
 	saveConnection: vi.fn(),
 	connectRepository: vi.fn(),
 }));
@@ -127,7 +129,24 @@ vi.mock("@saas/credential-manager/components/CredentialPicker", () => ({
 }));
 vi.mock("@shared/lib/orpc-query-utils", () => ({
 	orpc: {
+		credentialManager: {
+			list: {
+				queryOptions: ({ input, ...options }: { input: unknown }) => ({
+					queryKey: ["accounts", input],
+					queryFn: () => m.accounts(input),
+					...options,
+				}),
+			},
+		},
 		projects: {
+			github: {
+				listRepos: {
+					queryOptions: ({ input }: { input: unknown }) => ({
+						queryKey: ["repos", input],
+						queryFn: () => m.repos(input),
+					}),
+				},
+			},
 			previewRepositoryImport: {
 				mutationOptions: () => ({ mutationFn: m.preview }),
 			},
@@ -152,8 +171,10 @@ vi.mock("@shared/lib/orpc-client", () => ({
 			},
 		},
 		workflows: { integrations: { save: m.saveConnection } },
-		credentialManager: { saveGitHubToken: m.saveGitHubToken },
-		integrations: { github: { start: vi.fn() } },
+		credentialManager: {
+			saveGitHubToken: m.saveGitHubToken,
+		},
+		integrations: { github: { start: vi.fn(), isConfigured: vi.fn() } },
 	},
 }));
 
@@ -161,7 +182,6 @@ import { NewProjectStart } from "../NewProjectStart";
 import {
 	parseMemoryFolders,
 	parseRepositoryReference,
-	parseTechStack,
 	RepositoryImportForm,
 } from "../RepositoryImportForm";
 
@@ -191,13 +211,17 @@ async function readProduct(user: ReturnType<typeof userEvent.setup>) {
 		screen.getByLabelText("Repository"),
 		"example-org/booking-app",
 	);
-	await user.click(screen.getByRole("button", { name: "Read" }));
+	await user.click(screen.getByRole("button", { name: "Preview" }));
 	await screen.findByLabelText("Project title");
 }
 
 beforeEach(() => {
 	vi.clearAllMocks();
 	m.searchParams = new URLSearchParams();
+	m.repos.mockResolvedValue({ configured: false, groups: [] });
+	vi.mocked(orpcClient.integrations.github.isConfigured).mockResolvedValue({
+		configured: true,
+	});
 	m.credentialManager = false;
 	m.saveConnection.mockResolvedValue({});
 	m.preview.mockResolvedValue({
@@ -455,15 +479,6 @@ describe("other code repositories and Living Memory", () => {
 	});
 });
 
-describe("parseTechStack", () => {
-	it("splits on commas, dropping blanks and repeats", () => {
-		expect(parseTechStack(" React, ,Vite,React ")).toEqual([
-			"React",
-			"Vite",
-		]);
-	});
-});
-
 describe("RepositoryImportForm", () => {
 	it("fills the project from the preview and creates it as edited", async () => {
 		const user = userEvent.setup();
@@ -481,15 +496,13 @@ describe("RepositoryImportForm", () => {
 		expect(screen.getByLabelText("Description")).toHaveValue(
 			"A booking app for small studios.",
 		);
-		expect(screen.getByLabelText("Tech stack")).toHaveValue(
-			"TypeScript, React",
-		);
+		expect(screen.queryByLabelText("Tech stack")).toBeNull();
 		expect(screen.getByText(/offers to move them/)).toBeInTheDocument();
 
 		const title = screen.getByLabelText("Project title");
 		await user.clear(title);
 		await user.type(title, "Booking");
-		await user.type(screen.getByLabelText("Tech stack"), ", Vite");
+
 		await user.click(
 			screen.getByRole("button", { name: "Create project" }),
 		);
@@ -498,9 +511,8 @@ describe("RepositoryImportForm", () => {
 		expect(m.create.mock.calls[0]?.[0]).toMatchObject({
 			name: "Booking",
 			description: "A booking app for small studios.",
-			techStack: ["TypeScript", "React", "Vite"],
+			techStack: ["TypeScript", "React"],
 			organizationId: "org_1",
-			projectPhase: "DEVELOPMENT_EXECUTION",
 			repositoryUrl: PRODUCT_URL,
 			repositoryOwner: "example-org",
 			repositoryName: "booking-app",
@@ -654,7 +666,7 @@ describe("RepositoryImportForm", () => {
 		const user = userEvent.setup();
 		renderForm();
 		await user.type(screen.getByLabelText("Repository"), "nope");
-		await user.click(screen.getByRole("button", { name: "Read" }));
+		await user.click(screen.getByRole("button", { name: "Preview" }));
 		expect(await screen.findByRole("alert")).toHaveTextContent(
 			"Enter a GitHub repository as owner/name",
 		);
@@ -678,7 +690,7 @@ describe("RepositoryImportForm", () => {
 			screen.getByLabelText("Repository"),
 			"example-org/booking-app",
 		);
-		await user.click(screen.getByRole("button", { name: "Read" }));
+		await user.click(screen.getByRole("button", { name: "Preview" }));
 		await user.click(
 			await screen.findByRole("button", { name: "Sign in with GitHub" }),
 		);
@@ -686,10 +698,23 @@ describe("RepositoryImportForm", () => {
 			expect(popup.location.href).toContain("github.com/login"),
 		);
 
+		// A separate same-origin popup cannot satisfy this import.
+		act(() => {
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					data: { type: "github_oauth_success", success: true },
+					origin: window.location.origin,
+					source: window,
+				}),
+			);
+		});
+		expect(m.preview).toHaveBeenCalledTimes(1);
+
 		// What the GitHub OAuth callback page posts to its opener.
 		act(() => {
 			window.dispatchEvent(
 				new MessageEvent("message", {
+					source: popup as unknown as Window,
 					data: { type: "github_oauth_success", success: true },
 					origin: window.location.origin,
 				}),
@@ -703,101 +728,144 @@ describe("RepositoryImportForm", () => {
 	});
 });
 
-describe("RepositoryImportForm — phase", () => {
-	function phaseTrigger() {
-		return screen.getByRole("combobox", {
-			name: "Where is this project now?",
-		});
-	}
-
-	it("proposes development for a code repository", async () => {
+describe("RepositoryImportForm — inline GitHub catalog", () => {
+	it("loads only permitted repositories and previews the choice with one click", async () => {
 		const user = userEvent.setup();
+		const repo = {
+			owner: "example-org",
+			name: "booking-app",
+			fullName: "example-org/booking-app",
+			defaultBranch: "main",
+			description: null,
+			language: "TypeScript",
+		};
+		m.repos.mockResolvedValue({
+			configured: true,
+			groups: [
+				{ repos: [repo, { ...repo, fullName: "example-org/other" }] },
+			],
+		});
 		renderForm();
-		await readProduct(user);
-		expect(phaseTrigger()).toHaveTextContent("Development / Execution");
+		await screen.findByRole("button", { name: /example-org\/other/ });
+		expect(m.repos).toHaveBeenCalledWith({ organizationId: "org_1" });
+		const mainSource = screen.getByLabelText("Repository");
+		await user.type(mainSource, "booking");
 		expect(
-			screen.queryByLabelText("When is development expected to start?"),
-		).not.toBeInTheDocument();
-	});
-
-	it("proposes planning for a docs repository and asks when development starts", async () => {
-		m.preview.mockResolvedValueOnce({
-			...(await m.preview.getMockImplementation()?.()),
-			projectPhase: "DISCOVERY_PLANNING",
-		});
-		const user = userEvent.setup();
-		renderForm();
-		await readProduct(user);
-		expect(phaseTrigger()).toHaveTextContent("Discovery / Planning");
-
+			screen.queryByRole("button", { name: /example-org\/other/ }),
+		).toBeNull();
 		await user.click(
-			screen.getByRole("button", { name: "Create project" }),
+			screen.getByRole("button", { name: /example-org\/booking-app/ }),
 		);
-		expect(await screen.findByRole("alert")).toHaveTextContent(
-			"Choose when development is expected to start.",
+		await screen.findByLabelText("Project title");
+		expect(m.preview).toHaveBeenCalledWith(
+			expect.objectContaining({
+				owner: "example-org",
+				repo: "booking-app",
+				defaultBranch: "main",
+			}),
+			expect.anything(),
 		);
 		expect(m.create).not.toHaveBeenCalled();
-
-		await user.type(
-			screen.getByLabelText("When is development expected to start?"),
-			"2999-01-15",
-		);
-		await user.click(
-			screen.getByRole("button", { name: "Create project" }),
-		);
-		await waitFor(() => expect(m.create).toHaveBeenCalled());
-		const sent = m.create.mock.calls[0]?.[0];
-		expect(sent.projectPhase).toBe("DISCOVERY_PLANNING");
-		expect(sent.expectedDevelopmentStartDate).toEqual(
-			new Date("2999-01-15"),
-		);
+		await user.clear(mainSource);
+		expect(screen.queryByLabelText("Project title")).toBeNull();
 	});
-
-	it("requires a phase when the preview proposes none", async () => {
-		m.preview.mockResolvedValueOnce({
-			...(await m.preview.getMockImplementation()?.()),
-			projectPhase: null,
-		});
+	it("offers a working token path without an OAuth app and discards stale inputs", async () => {
+		vi.mocked(
+			orpcClient.integrations.github.isConfigured,
+		).mockResolvedValue({ configured: false });
 		const user = userEvent.setup();
 		renderForm();
-		await readProduct(user);
-		expect(phaseTrigger()).toHaveTextContent("Choose a phase");
-
-		await user.click(
-			screen.getByRole("button", { name: "Create project" }),
+		await screen.findByText(/choose Preview to connect with a token/);
+		expect(
+			screen.queryByRole("button", { name: "Connect GitHub" }),
+		).toBeNull();
+		const field = screen.getByLabelText("Repository");
+		await user.type(field, "example-org/booking-app");
+		await user.click(screen.getByRole("button", { name: "Preview" }));
+		expect(
+			screen.queryByRole("button", { name: "Sign in with GitHub" }),
+		).toBeNull();
+		expect(m.preview).not.toHaveBeenCalled();
+		await user.type(
+			screen.getByLabelText("GitHub personal access token"),
+			"sample",
 		);
-		expect(await screen.findByRole("alert")).toHaveTextContent(
-			"Choose which phase this project is in.",
+		await user.type(field, "-other");
+		await user.click(screen.getByRole("button", { name: "Preview" }));
+		expect(
+			screen.getByLabelText("GitHub personal access token"),
+		).toHaveValue("");
+		await user.type(
+			screen.getByLabelText("GitHub personal access token"),
+			"sample",
 		);
-		expect(phaseTrigger()).toHaveAttribute("aria-invalid", "true");
-		expect(m.create).not.toHaveBeenCalled();
+		await user.click(screen.getByRole("button", { name: "Save and read" }));
+		await screen.findByLabelText("Project title");
+		expect(m.preview).toHaveBeenCalledTimes(1);
 	});
-
-	it("keeps the person's choice over the proposal", async () => {
+	it("reads and binds the same saved GitHub credential without a new token", async () => {
+		m.credentialManager = true;
+		vi.mocked(
+			orpcClient.integrations.github.isConfigured,
+		).mockResolvedValue({ configured: false });
 		const user = userEvent.setup();
 		renderForm();
-		await readProduct(user);
-
-		await user.click(phaseTrigger());
-		await user.click(
-			await screen.findByRole("option", { name: "Discovery / Planning" }),
-		);
+		await screen.findByText(/choose Preview to connect with a token/);
 		await user.type(
-			screen.getByLabelText("When is development expected to start?"),
-			"2999-03-01",
+			screen.getByLabelText("Repository"),
+			"example-org/booking-app",
 		);
+		await user.click(screen.getByRole("button", { name: "Preview" }));
+		await user.selectOptions(
+			screen.getByLabelText("Saved GitHub credential"),
+			"cred-github",
+		);
+		await screen.findByLabelText("Project title");
 		await user.click(
 			screen.getByRole("button", { name: "Create project" }),
 		);
-
-		await waitFor(() => expect(m.create).toHaveBeenCalled());
-		expect(m.create.mock.calls[0]?.[0]).toMatchObject({
-			projectPhase: "DISCOVERY_PLANNING",
-			expectedDevelopmentStartDate: new Date("2999-03-01"),
-		});
+		await waitFor(() => expect(m.push).toHaveBeenCalled());
+		expect(m.preview.mock.calls[0][0].credentialId).toBe("cred-github");
+		expect(m.existingSetup.mock.calls[0][0].credentialId).toBe(
+			"cred-github",
+		);
+		expect(m.saveGitHubToken).not.toHaveBeenCalled();
+		expect(m.saveConnection).not.toHaveBeenCalled();
 	});
+	it("offers GitHub sign-in and URL paste when disconnected", async () => {
+		renderForm();
+		expect(
+			await screen.findByRole("button", { name: "Connect GitHub" }),
+		).toBeEnabled();
+		expect(screen.getByLabelText("Repository")).toBeEnabled();
+	});
+	it.each(["DISCOVERY_PLANNING", null])(
+		"imports without assigning a phase, even when the proposal is %s",
+		async (projectPhase) => {
+			m.preview.mockResolvedValueOnce({
+				...(await m.preview.getMockImplementation()?.()),
+				projectPhase,
+			});
+			const user = userEvent.setup();
+			renderForm();
+			await readProduct(user);
+			expect(
+				screen.queryByLabelText(/where is this project/i),
+			).toBeNull();
+			expect(screen.queryByLabelText(/development expected/i)).toBeNull();
+			await user.click(
+				screen.getByRole("button", { name: "Create project" }),
+			);
+			await waitFor(() => expect(m.create).toHaveBeenCalled());
+			expect(m.create.mock.calls[0][0]).not.toHaveProperty(
+				"projectPhase",
+			);
+			expect(m.create.mock.calls[0][0]).not.toHaveProperty(
+				"expectedDevelopmentStartDate",
+			);
+		},
+	);
 });
-
 describe("NewProjectStart", () => {
 	function renderStart() {
 		return wrap(
@@ -806,6 +874,7 @@ describe("NewProjectStart", () => {
 				projectsBasePath="/app/example-org/projects"
 			>
 				<p>scratch form</p>
+				<input aria-label="Brief title" />
 			</NewProjectStart>,
 		);
 	}
@@ -820,13 +889,19 @@ describe("NewProjectStart", () => {
 		expect(
 			screen.getByRole("radio", { name: /Start from scratch/ }),
 		).toBeChecked();
-		expect(screen.getByText("scratch form")).toBeInTheDocument();
+		await user.type(screen.getByLabelText("Brief title"), "Branch pickup");
 
 		await user.click(
 			screen.getByRole("radio", { name: /Import from a repository/ }),
 		);
-		expect(screen.queryByText("scratch form")).not.toBeInTheDocument();
-		expect(screen.getByLabelText("Repository")).toBeInTheDocument();
+		expect(screen.getByText("scratch form")).not.toBeVisible();
+		expect(await screen.findByLabelText("Repository")).toBeInTheDocument();
+		await user.click(
+			screen.getByRole("radio", { name: /Start from scratch/ }),
+		);
+		expect(screen.getByLabelText("Brief title")).toHaveValue(
+			"Branch pickup",
+		);
 		// One page heading above the choice, whichever way the user starts.
 		expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
 		expect(
@@ -834,6 +909,38 @@ describe("NewProjectStart", () => {
 		).toBeInTheDocument();
 	});
 
+	it("keeps the repository draft and clears pasted secrets when switching modes", async () => {
+		const user = userEvent.setup();
+		m.preview.mockRejectedValueOnce(
+			Object.assign(new Error("Connect GitHub"), {
+				data: { code: "GITHUB_NOT_CONNECTED" },
+			}),
+		);
+		renderStart();
+		const selectImport = () =>
+			user.click(
+				screen.getByRole("radio", { name: /Import from a repository/ }),
+			);
+		await selectImport();
+		await user.type(
+			await screen.findByLabelText("Repository"),
+			"example-org/booking-app",
+		);
+		await user.click(screen.getByRole("button", { name: "Preview" }));
+		const token = await screen.findByLabelText(
+			"Or paste a personal access token",
+		);
+		await user.type(token, "example");
+		await user.click(
+			screen.getByRole("radio", { name: /Start from scratch/ }),
+		);
+		await selectImport();
+		expect(screen.getByLabelText("Repository")).toHaveValue(
+			"example-org/booking-app",
+		);
+		expect(token).toHaveValue("");
+		expect(m.preview).toHaveBeenCalledTimes(1);
+	});
 	it("returns from a GitHub sign-in on the import, reading the repository", async () => {
 		m.searchParams = new URLSearchParams("import=example-org/booking-app");
 		renderStart();
@@ -861,7 +968,7 @@ describe("a pasted token saved in the credential manager", () => {
 			screen.getByLabelText("Repository"),
 			"example-org/booking-app",
 		);
-		await user.click(screen.getByRole("button", { name: "Read" }));
+		await user.click(screen.getByRole("button", { name: "Preview" }));
 		await user.type(
 			await screen.findByLabelText("Or paste a personal access token"),
 			TOKEN,
@@ -1171,7 +1278,7 @@ describe("RepositoryImportForm — GitLab and Azure DevOps", () => {
 		const user = userEvent.setup();
 		renderForm();
 		await user.type(screen.getByLabelText("Repository"), ADO_URL);
-		await user.click(screen.getByRole("button", { name: "Read" }));
+		await user.click(screen.getByRole("button", { name: "Preview" }));
 
 		expect(
 			await screen.findByText(
@@ -1202,7 +1309,7 @@ describe("RepositoryImportForm — GitLab and Azure DevOps", () => {
 			screen.getByLabelText("Azure DevOps personal access token"),
 			"ado-pat",
 		);
-		await user.click(screen.getByRole("button", { name: "Read" }));
+		await user.click(screen.getByRole("button", { name: "Preview" }));
 		await screen.findByLabelText("Project title");
 
 		expect(m.preview.mock.calls[0]?.[0]).toEqual({
@@ -1245,7 +1352,7 @@ describe("RepositoryImportForm — GitLab and Azure DevOps", () => {
 		const user = userEvent.setup();
 		renderForm();
 		await user.type(screen.getByLabelText("Repository"), GITLAB_URL);
-		await user.click(screen.getByRole("button", { name: "Read" }));
+		await user.click(screen.getByRole("button", { name: "Preview" }));
 		await screen.findByLabelText("Project title");
 
 		expect(m.preview.mock.calls[0]?.[0]).toEqual({
@@ -1275,7 +1382,7 @@ describe("RepositoryImportForm — GitLab and Azure DevOps", () => {
 		const user = userEvent.setup();
 		renderForm();
 		await user.type(screen.getByLabelText("Repository"), GITLAB_URL);
-		await user.click(screen.getByRole("button", { name: "Read" }));
+		await user.click(screen.getByRole("button", { name: "Preview" }));
 
 		expect(
 			await screen.findByText("Connect GitLab in your integrations."),
@@ -1372,7 +1479,7 @@ describe("RepositoryImportForm — the credential manager for GitLab and Azure D
 			screen.getByLabelText("Azure DevOps personal access token"),
 			"ado-pat",
 		);
-		await user.click(screen.getByRole("button", { name: "Read" }));
+		await user.click(screen.getByRole("button", { name: "Preview" }));
 		await screen.findByLabelText("Project title");
 		expect(m.preview.mock.calls[0]?.[0]).toMatchObject({
 			provider: "AZURE_DEVOPS",
@@ -1424,7 +1531,7 @@ describe("RepositoryImportForm — the credential manager for GitLab and Azure D
 				name: "Save in the credential manager",
 			}),
 		);
-		await user.click(screen.getByRole("button", { name: "Read" }));
+		await user.click(screen.getByRole("button", { name: "Preview" }));
 		await screen.findByLabelText("Project title");
 		await user.click(
 			screen.getByRole("button", { name: "Create project" }),
@@ -1452,7 +1559,7 @@ describe("RepositoryImportForm — the credential manager for GitLab and Azure D
 		expect(
 			screen.queryByLabelText("Azure DevOps personal access token"),
 		).toBeNull();
-		await user.click(screen.getByRole("button", { name: "Read" }));
+		await user.click(screen.getByRole("button", { name: "Preview" }));
 		await screen.findByLabelText("Project title");
 
 		expect(m.preview.mock.calls[0]?.[0]).toEqual({
@@ -1484,7 +1591,7 @@ describe("RepositoryImportForm — the credential manager for GitLab and Azure D
 			screen.getByLabelText("GitLab credential"),
 			"cred-gitlab",
 		);
-		await user.click(screen.getByRole("button", { name: "Read" }));
+		await user.click(screen.getByRole("button", { name: "Preview" }));
 		await screen.findByLabelText("Project title");
 
 		expect(m.preview.mock.calls[0]?.[0]).toEqual({
@@ -1512,7 +1619,7 @@ describe("RepositoryImportForm — the credential manager for GitLab and Azure D
 		const user = userEvent.setup();
 		renderForm();
 		await user.type(screen.getByLabelText("Repository"), GITLAB_URL);
-		await user.click(screen.getByRole("button", { name: "Read" }));
+		await user.click(screen.getByRole("button", { name: "Preview" }));
 		await screen.findByLabelText("Project title");
 		expect(m.preview.mock.calls[0]?.[0]).not.toHaveProperty("credentialId");
 		await user.click(
@@ -1521,4 +1628,139 @@ describe("RepositoryImportForm — the credential manager for GitLab and Azure D
 		await waitFor(() => expect(m.push).toHaveBeenCalled());
 		expect(m.connectRepository).not.toHaveBeenCalled();
 	});
+});
+
+it("previews without creating during onboarding, then reuses that preview on the review step", async () => {
+	const user = userEvent.setup();
+	const onPreview = vi.fn();
+	const onCreated = vi.fn();
+	const onBusy = vi.fn();
+	const client = new QueryClient();
+	const form = (choosing: boolean) => (
+		<QueryClientProvider client={client}>
+			<RepositoryImportForm
+				organizationId="org_1"
+				projectsBasePath="/app/example-org/projects"
+				setup={{
+					host: "GITHUB",
+					choosing,
+					onPreview,
+					onCreated,
+					onBusy,
+				}}
+			/>
+		</QueryClientProvider>
+	);
+	const view = render(form(true));
+	await user.type(
+		screen.getByLabelText("Repository"),
+		"example-org/booking-app",
+	);
+	await user.click(screen.getByRole("button", { name: "Preview" }));
+	await waitFor(() => expect(onPreview).toHaveBeenCalledOnce());
+	expect(screen.queryByRole("button", { name: "Create project" })).toBeNull();
+	expect(m.create).not.toHaveBeenCalled();
+	view.rerender(form(false));
+	expect(screen.getByLabelText("Project title")).toHaveValue("booking-app");
+	await user.click(screen.getByRole("button", { name: "Create project" }));
+	await waitFor(() => expect(onCreated).toHaveBeenCalledOnce());
+	expect(m.preview).toHaveBeenCalledOnce();
+	expect(m.create).toHaveBeenCalledOnce();
+});
+
+it("ignores cached GitHub token setup after switching to GitLab", async () => {
+	vi.mocked(orpcClient.integrations.github.isConfigured).mockResolvedValue({
+		configured: false,
+	});
+	const user = userEvent.setup();
+	const client = new QueryClient();
+	const form = (host: "GITHUB" | "GITLAB") => (
+		<QueryClientProvider client={client}>
+			<RepositoryImportForm
+				key={host}
+				organizationId="org_1"
+				projectsBasePath="/app/example-org/projects"
+				setup={{
+					host,
+					choosing: true,
+					onPreview: vi.fn(),
+					onCreated: vi.fn(),
+					onBusy: vi.fn(),
+				}}
+			/>
+		</QueryClientProvider>
+	);
+	const view = render(form("GITHUB"));
+	await screen.findByText(/choose Preview to connect with a token/);
+	view.rerender(form("GITLAB"));
+	await user.type(
+		screen.getByLabelText("Repository"),
+		"example-org/booking-app",
+	);
+	await user.click(screen.getByRole("button", { name: "Preview" }));
+	await screen.findByRole("alert");
+	expect(screen.queryByLabelText("GitHub personal access token")).toBeNull();
+	expect(m.preview).not.toHaveBeenCalled();
+});
+
+it("reuses a chosen personal GitHub account for guided preview and import without mixing default results", async () => {
+	const user = userEvent.setup();
+	m.credentialManager = true;
+	const account = {
+		id: "cred-1",
+		label: "Example",
+		externalAccountLogin: "example",
+		ownedByMe: true,
+		status: "ACTIVE",
+		kind: "OAUTH",
+		principal: "USER",
+		origin: "https://github.com",
+	};
+	m.accounts.mockResolvedValue({
+		credentials: [
+			account,
+			{ ...account, id: "shared", ownedByMe: false },
+			{ ...account, id: "revoked", status: "REVOKED" },
+			{ ...account, id: "other", origin: "https://example.com" },
+		],
+	});
+	const setup = {
+		host: "GITHUB" as const,
+		choosing: true,
+		onPreview: vi.fn(),
+		onBusy: vi.fn(),
+		onCreated: vi.fn(),
+	};
+	const client = new QueryClient();
+	const form = (choosing: boolean) => (
+		<QueryClientProvider client={client}>
+			<RepositoryImportForm
+				organizationId="org_1"
+				projectsBasePath="/app/example-org/projects"
+				setup={{ ...setup, choosing }}
+			/>
+		</QueryClientProvider>
+	);
+	const view = render(form(true));
+	const select = await screen.findByLabelText(
+		"GitHub account for this repository",
+	);
+	expect(screen.getAllByRole("option")).toHaveLength(2);
+	await user.selectOptions(select, "cred-1");
+	await user.type(
+		screen.getByLabelText("Repository"),
+		"example-org/booking-app",
+	);
+	expect(select).toHaveValue("cred-1");
+	expect(screen.queryByRole("button", { name: "Connect GitHub" })).toBeNull();
+	expect(m.preview).not.toHaveBeenCalled();
+	await user.click(screen.getByRole("button", { name: "Preview" }));
+	await waitFor(() => expect(setup.onPreview).toHaveBeenCalledOnce());
+	expect(m.preview.mock.calls[0][0].credentialId).toBe("cred-1");
+	view.rerender(form(false));
+	await user.click(screen.getByRole("button", { name: "Create project" }));
+	await waitFor(() => expect(setup.onCreated).toHaveBeenCalledOnce());
+	expect(m.existingSetup.mock.calls[0][0].credentialId).toBe("cred-1");
+	expect(m.saveConnection).not.toHaveBeenCalled();
+	expect(m.saveGitHubToken).not.toHaveBeenCalled();
 });

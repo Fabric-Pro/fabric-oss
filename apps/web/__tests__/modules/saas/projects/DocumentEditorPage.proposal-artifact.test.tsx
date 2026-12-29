@@ -312,6 +312,7 @@ vi.mock("@saas/projects/components/DocumentEditor", async () => {
 					id: props.documentId,
 					projectId: props.projectId,
 					organizationId: "org-1",
+					includeVersions: false,
 				},
 			}),
 		);
@@ -379,7 +380,12 @@ const pageCopy = messages.projects.proposalArtifactPage;
 const LIBRARY_PROMPT = messages.projects.proposalArtifactEntry.libraryPrompt;
 
 const DOCUMENT_KEY = orpc.projects.documents.get.queryKey({
-	input: { id: "doc-1", projectId: "proj-1", organizationId: "org-1" },
+	input: {
+		id: "doc-1",
+		projectId: "proj-1",
+		organizationId: "org-1",
+		includeVersions: false,
+	},
 });
 
 function proposal(overrides: Record<string, unknown> = {}) {

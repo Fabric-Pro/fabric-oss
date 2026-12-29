@@ -184,6 +184,7 @@ beforeEach(() => {
 				createdAt: new Date("2026-08-01T10:00:00Z"),
 				metadata: {
 					provider: "SLACK",
+					parentContextId: "channel",
 					conversationBundleId: row.bundleId,
 				},
 				originalFilename: null,
@@ -260,6 +261,10 @@ describe("retrieveProjectContexts — captured conversation bundles", () => {
 		});
 		expect(getRetrievableContextById).toHaveBeenCalledWith("ctx-prd", {
 			inheritFolderGuidance: false,
+			project: {
+				id: orgOptions.projectId,
+				organizationId: orgOptions.organizationId,
+			},
 		});
 		expect(getRetrievableConversationBundleById).not.toHaveBeenCalled();
 	});
@@ -339,4 +344,23 @@ it("keeps bundle chunk passages with the same opt-in and older-point fallback as
 		],
 	});
 	expect(result[1]).toHaveProperty("matchedPassages", []);
+});
+
+it("anchors chat bundle evidence to its channel and excludes superseded vector text", async () => {
+	vi.mocked(searchSimilarProjectContexts).mockResolvedValue([
+		{
+			...bundleHit("bundle-org", 0.9),
+			content: "An obsolete private message",
+		},
+		{ ...bundleHit("bundle-org", 0.8), content: BUNDLE_TEXT },
+	]);
+	const [result] = await retrieveProjectContexts({
+		...orgOptions,
+		includeMatchedPassages: true,
+		chatSources: true,
+	});
+	expect(result.chatSource).toEqual({ id: "channel", child: "bundle" });
+	expect(result.matchedPassages).toEqual([
+		{ content: BUNDLE_TEXT, score: 0.8 },
+	]);
 });

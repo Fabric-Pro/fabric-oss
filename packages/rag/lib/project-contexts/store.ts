@@ -66,12 +66,11 @@ function buildProjectPointVector(
 ):
 	| number[]
 	| Record<string, number[] | { indices: number[]; values: number[] }> {
-	const sparse = sparseVector ?? generateSparseVector(content);
-
 	if (!layout.supportsHybrid) {
 		return embedding;
 	}
 
+	const sparse = sparseVector ?? generateSparseVector(content);
 	if (layout.denseVectorName) {
 		return {
 			[layout.denseVectorName]: embedding,
@@ -94,16 +93,31 @@ function buildProjectPointVector(
 export async function storeProjectContext(
 	options: ProjectContextStoreOptions,
 ): Promise<string> {
-	const {
-		contextId,
-		projectId,
-		userId,
-		organizationId,
-		content,
-		embedding,
-		metadata,
-	} = options;
+	const [id] = await storeProjectContexts([options]);
+	return id;
+}
 
+// Bound the number of dense and sparse vectors serialized at once. Keep the
+// writes sequential so a failed upsert never leaves a sibling request running.
+const POINTS_PER_WRITE = 32;
+
+export async function storeProjectContexts(
+	rows: readonly ProjectContextStoreOptions[],
+): Promise<string[]> {
+	if (!rows.length) {
+		return [];
+	}
+	const { projectId, organizationId, userId } = rows[0];
+	if (
+		rows.some(
+			(row) =>
+				row.organizationId !== organizationId ||
+				row.projectId !== projectId ||
+				row.userId !== userId,
+		)
+	) {
+		throw new Error("A context write must belong to one project and actor");
+	}
 	logger.info(
 		`[ProjectContextStore] Storing context for project ${projectId}`,
 	);
@@ -116,112 +130,126 @@ export async function storeProjectContext(
 			organizationId,
 		);
 
-		// Generate deterministic point ID from contextId
-		const pointId = generatePointId(contextId);
-
-		const payload = {
-			contextId,
-			projectId,
-			userId,
-			organizationId: organizationId || null,
-			type: metadata?.type || "unknown",
-			filename: metadata?.filename,
-			originalContextId: metadata?.originalContextId,
-			provider: metadata?.provider || null,
-			sourceUrl: metadata?.sourceUrl || null,
-			sourceTitle: metadata?.sourceTitle || null,
-			documentId: metadata?.documentId || null,
-			documentType: metadata?.documentType || null,
-			// OpenAPI spec chunks (Fizzy #2236). Present only on API_SPEC
-			// contexts; every other point carries nulls here, so existing
-			// points and existing filters are unaffected. These make an
-			// endpoint chunk identifiable without re-reading its text --
-			// which is what lets a multi-spec project tell "the legacy
-			// system exposes X" apart from "the new API needs Y".
-			specTitle: metadata?.specTitle || null,
-			specVersion: metadata?.specVersion || null,
-			specChunkKind: metadata?.specChunkKind || null,
-			httpMethod: metadata?.httpMethod || null,
-			path: metadata?.path || null,
-			operationId: metadata?.operationId || null,
-			operationTags: metadata?.operationTags || null,
-			// Captured conversation bundles (Fizzy #2228). A monitored channel's
-			// messages live in `ProjectContextConversationBundle`, not in the
-			// channel's `ProjectContext` pointer row, so a hit on one of these
-			// points has to be refetched from a different table — and the point
-			// is the only thing that knows which. Null on every other point, so
-			// existing points and existing filters are unaffected.
-			//
-			// Deliberately NOT declared as a payload index: it is read off the
-			// search result and never filtered on. Only indexed keys may appear
-			// in a delete-by-filter (Qdrant answers 400 otherwise), and the
-			// channel-unlink delete reaches these same points through the
-			// already-indexed `contextId` / `originalContextId` instead.
-			conversationBundleId: metadata?.conversationBundleId || null,
-			// The bundle's channel — a grouping key back to the pointer row,
-			// read the same way and filtered on just as little.
-			parentContextId: metadata?.parentContextId || null,
-			// Store the chunk text in the payload so retrieval can return the
-			// actual matched passage (via searchSimilarProjectContexts) instead
-			// of re-fetching the entire parent document from Postgres. Adds ~1
-			// KB per chunk; Qdrant storage is dominated by vectors, not payload.
-			content,
-			// Version of the source ProjectDocument at the time of embedding.
-			// Used by the zombie-sweep workflow to find and delete chunks
-			// that were upserted by a superseded embed run (their version
-			// will be < the document's current version). See
-			// projectDocumentEmbeddingSweepWorkflow.
-			documentVersion:
-				typeof metadata?.documentVersion === "number"
-					? metadata.documentVersion
-					: null,
-			// Content-type chunking (spec 2026-10-28): the profile that cut
-			// this chunk, why, and where it sits. Only on points written with
-			// content-type chunking on, so every other point keeps exactly
-			// the payload it had.
-			...(typeof metadata?.profile === "string"
-				? {
-						profile: metadata.profile,
-						profileReason: metadata.profileReason ?? null,
-						section: metadata.section ?? null,
-						itemKey: metadata.itemKey ?? null,
-						date: metadata.date ?? null,
-						chunkingVersion:
-							typeof metadata.chunkingVersion === "number"
-								? metadata.chunkingVersion
-								: null,
-					}
-				: {}),
-			createdAt: new Date().toISOString(),
-		};
-
-		await qdrantClient.upsert(collectionName, {
-			wait: true,
-			points: [
-				{
-					id: pointId,
-					vector: buildProjectPointVector(
-						layout,
-						embedding,
-						content,
-						options.sparseVector,
-					),
-					payload,
-				},
-			],
-		});
-
-		logger.info(
-			`[ProjectContextStore] Context stored successfully with point ID: ${pointId}`,
-		);
-
-		return pointId;
+		const ids: string[] = [];
+		for (let start = 0; start < rows.length; start += POINTS_PER_WRITE) {
+			const points = rows
+				.slice(start, start + POINTS_PER_WRITE)
+				.map((row) => buildProjectPoint(layout, row));
+			await qdrantClient.upsert(collectionName, { wait: true, points });
+			ids.push(...points.map((point) => point.id));
+		}
+		return ids;
 	} catch (error) {
 		logger.error(`[ProjectContextStore] Failed to store context: ${error}`);
 		throw new Error(
 			`Failed to store project context: ${error instanceof Error ? error.message : "Unknown error"}`,
 		);
 	}
+}
+
+function buildProjectPoint(
+	layout: CollectionLayout,
+	options: ProjectContextStoreOptions,
+) {
+	const {
+		contextId,
+		projectId,
+		userId,
+		organizationId,
+		content,
+		embedding,
+		metadata,
+	} = options;
+
+	// Generate deterministic point ID from contextId
+	const pointId = generatePointId(contextId);
+
+	const payload = {
+		contextId,
+		projectId,
+		userId,
+		organizationId: organizationId || null,
+		type: metadata?.type || "unknown",
+		filename: metadata?.filename,
+		originalContextId: metadata?.originalContextId,
+		provider: metadata?.provider || null,
+		sourceUrl: metadata?.sourceUrl || null,
+		sourceTitle: metadata?.sourceTitle || null,
+		documentId: metadata?.documentId || null,
+		documentType: metadata?.documentType || null,
+		// OpenAPI spec chunks (Fizzy #2236). Present only on API_SPEC
+		// contexts; every other point carries nulls here, so existing
+		// points and existing filters are unaffected. These make an
+		// endpoint chunk identifiable without re-reading its text --
+		// which is what lets a multi-spec project tell "the legacy
+		// system exposes X" apart from "the new API needs Y".
+		specTitle: metadata?.specTitle || null,
+		specVersion: metadata?.specVersion || null,
+		specChunkKind: metadata?.specChunkKind || null,
+		httpMethod: metadata?.httpMethod || null,
+		path: metadata?.path || null,
+		operationId: metadata?.operationId || null,
+		operationTags: metadata?.operationTags || null,
+		// Captured conversation bundles (Fizzy #2228). A monitored channel's
+		// messages live in `ProjectContextConversationBundle`, not in the
+		// channel's `ProjectContext` pointer row, so a hit on one of these
+		// points has to be refetched from a different table — and the point
+		// is the only thing that knows which. Null on every other point, so
+		// existing points and existing filters are unaffected.
+		//
+		// Deliberately NOT declared as a payload index: it is read off the
+		// search result and never filtered on. Only indexed keys may appear
+		// in a delete-by-filter (Qdrant answers 400 otherwise), and the
+		// channel-unlink delete reaches these same points through the
+		// already-indexed `contextId` / `originalContextId` instead.
+		conversationBundleId: metadata?.conversationBundleId || null,
+		// The bundle's channel — a grouping key back to the pointer row,
+		// read the same way and filtered on just as little.
+		parentContextId: metadata?.parentContextId || null,
+		// Store the chunk text in the payload so retrieval can return the
+		// actual matched passage (via searchSimilarProjectContexts) instead
+		// of re-fetching the entire parent document from Postgres. Adds ~1
+		// KB per chunk; Qdrant storage is dominated by vectors, not payload.
+		content,
+		// Version of the source ProjectDocument at the time of embedding.
+		// Used by the zombie-sweep workflow to find and delete chunks
+		// that were upserted by a superseded embed run (their version
+		// will be < the document's current version). See
+		// projectDocumentEmbeddingSweepWorkflow.
+		documentVersion:
+			typeof metadata?.documentVersion === "number"
+				? metadata.documentVersion
+				: null,
+		// Content-type chunking (spec 2026-10-28): the profile that cut
+		// this chunk, why, and where it sits. Only on points written with
+		// content-type chunking on, so every other point keeps exactly
+		// the payload it had.
+		...(typeof metadata?.profile === "string"
+			? {
+					profile: metadata.profile,
+					profileReason: metadata.profileReason ?? null,
+					section: metadata.section ?? null,
+					itemKey: metadata.itemKey ?? null,
+					date: metadata.date ?? null,
+					chunkingVersion:
+						typeof metadata.chunkingVersion === "number"
+							? metadata.chunkingVersion
+							: null,
+				}
+			: {}),
+		createdAt: new Date().toISOString(),
+	};
+
+	return {
+		id: pointId,
+		vector: buildProjectPointVector(
+			layout,
+			embedding,
+			content,
+			options.sparseVector,
+		),
+		payload,
+	};
 }
 
 /**

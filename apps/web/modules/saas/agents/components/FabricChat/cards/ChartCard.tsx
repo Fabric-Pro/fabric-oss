@@ -1,4 +1,5 @@
 "use client";
+import { buildCsv } from "@repo/utils/csv";
 
 /**
  * ChartCard - Renders chart artifacts from agents using Recharts
@@ -143,15 +144,6 @@ function processChartData(
 		};
 	}
 
-	// Log received data for debugging
-	console.log("[ChartCard] Processing data:", {
-		rowCount: data.length,
-		firstRow: data[0],
-		allKeys: Object.keys(data[0] || {}),
-		yAxisFields,
-		xAxis: config.xAxis,
-	});
-
 	const firstRow = data[0];
 	const allKeys = Object.keys(firstRow);
 
@@ -184,10 +176,6 @@ function processChartData(
 				}
 				return newRow;
 			});
-			console.log(
-				"[ChartCard] Using configured yAxis fields:",
-				processedData,
-			);
 			return {
 				data: processedData,
 				yAxisFields,
@@ -228,15 +216,6 @@ function processChartData(
 					? row[autoYAxis]
 					: Number(row[autoYAxis]) || 0,
 		}));
-
-		console.log(
-			"[ChartCard] Auto-detected fields - xAxis:",
-			autoXAxis,
-			"yAxis:",
-			autoYAxis,
-			"data:",
-			processedData,
-		);
 		return {
 			data: processedData,
 			yAxisFields: [autoYAxis],
@@ -257,13 +236,6 @@ function processChartData(
 		[labelField]: name,
 		count,
 	}));
-
-	console.log(
-		"[ChartCard] Created count-based data with label field:",
-		labelField,
-		"data:",
-		countData,
-	);
 	return {
 		data: countData,
 		yAxisFields: ["count"],
@@ -295,17 +267,23 @@ export function ChartCard({ artifact, className }: ChartCardProps) {
 			case "line":
 				return (
 					<LineChart {...commonProps}>
-						<CartesianGrid strokeDasharray="3 3" stroke="#e5e5e5" />
+						<CartesianGrid
+							strokeDasharray="3 3"
+							stroke="var(--border)"
+						/>
 						<XAxis
 							dataKey={xAxisField}
 							className="text-xs"
-							tick={{ fill: "#666" }}
+							tick={{ fill: "var(--muted-foreground)" }}
 						/>
-						<YAxis className="text-xs" tick={{ fill: "#666" }} />
+						<YAxis
+							className="text-xs"
+							tick={{ fill: "var(--muted-foreground)" }}
+						/>
 						<Tooltip
 							contentStyle={{
-								backgroundColor: "#fff",
-								border: "1px solid #e5e5e5",
+								backgroundColor: "var(--card)",
+								border: "1px solid var(--border)",
 								borderRadius: "6px",
 							}}
 						/>
@@ -315,6 +293,8 @@ export function ChartCard({ artifact, className }: ChartCardProps) {
 								key={field}
 								type="monotone"
 								dataKey={field}
+								name={config.seriesLabels?.[idx]}
+								isAnimationActive={false}
 								stroke={getColor(idx)}
 								strokeWidth={2}
 								dot={{ r: 4, fill: getColor(idx) }}
@@ -330,17 +310,23 @@ export function ChartCard({ artifact, className }: ChartCardProps) {
 					yAxisFields.length === 1 && data.length <= 10;
 				return (
 					<BarChart {...commonProps}>
-						<CartesianGrid strokeDasharray="3 3" stroke="#e5e5e5" />
+						<CartesianGrid
+							strokeDasharray="3 3"
+							stroke="var(--border)"
+						/>
 						<XAxis
 							dataKey={xAxisField}
 							className="text-xs"
-							tick={{ fill: "#666" }}
+							tick={{ fill: "var(--muted-foreground)" }}
 						/>
-						<YAxis className="text-xs" tick={{ fill: "#666" }} />
+						<YAxis
+							className="text-xs"
+							tick={{ fill: "var(--muted-foreground)" }}
+						/>
 						<Tooltip
 							contentStyle={{
-								backgroundColor: "#fff",
-								border: "1px solid #e5e5e5",
+								backgroundColor: "var(--card)",
+								border: "1px solid var(--border)",
 								borderRadius: "6px",
 							}}
 						/>
@@ -350,6 +336,8 @@ export function ChartCard({ artifact, className }: ChartCardProps) {
 							<Bar
 								key={field}
 								dataKey={field}
+								name={config.seriesLabels?.[idx]}
+								isAnimationActive={false}
 								fill={getColor(idx)}
 								stackId={config.stacked ? "stack" : undefined}
 								radius={[4, 4, 0, 0]}
@@ -370,17 +358,23 @@ export function ChartCard({ artifact, className }: ChartCardProps) {
 			case "area":
 				return (
 					<AreaChart {...commonProps}>
-						<CartesianGrid strokeDasharray="3 3" stroke="#e5e5e5" />
+						<CartesianGrid
+							strokeDasharray="3 3"
+							stroke="var(--border)"
+						/>
 						<XAxis
 							dataKey={xAxisField}
 							className="text-xs"
-							tick={{ fill: "#666" }}
+							tick={{ fill: "var(--muted-foreground)" }}
 						/>
-						<YAxis className="text-xs" tick={{ fill: "#666" }} />
+						<YAxis
+							className="text-xs"
+							tick={{ fill: "var(--muted-foreground)" }}
+						/>
 						<Tooltip
 							contentStyle={{
-								backgroundColor: "#fff",
-								border: "1px solid #e5e5e5",
+								backgroundColor: "var(--card)",
+								border: "1px solid var(--border)",
 								borderRadius: "6px",
 							}}
 						/>
@@ -390,6 +384,8 @@ export function ChartCard({ artifact, className }: ChartCardProps) {
 								key={field}
 								type="monotone"
 								dataKey={field}
+								name={config.seriesLabels?.[idx]}
+								isAnimationActive={false}
 								stroke={getColor(idx)}
 								fill={getColor(idx)}
 								fillOpacity={0.4}
@@ -405,6 +401,7 @@ export function ChartCard({ artifact, className }: ChartCardProps) {
 						margin={{ top: 5, right: 48, bottom: 5, left: 48 }}
 					>
 						<Pie
+							isAnimationActive={false}
 							data={data as any[]}
 							cx="50%"
 							cy="50%"
@@ -427,8 +424,8 @@ export function ChartCard({ artifact, className }: ChartCardProps) {
 						</Pie>
 						<Tooltip
 							contentStyle={{
-								backgroundColor: "#fff",
-								border: "1px solid #e5e5e5",
+								backgroundColor: "var(--card)",
+								border: "1px solid var(--border)",
 								borderRadius: "6px",
 							}}
 						/>
@@ -439,30 +436,34 @@ export function ChartCard({ artifact, className }: ChartCardProps) {
 			case "scatter":
 				return (
 					<ScatterChart {...commonProps}>
-						<CartesianGrid strokeDasharray="3 3" stroke="#e5e5e5" />
+						<CartesianGrid
+							strokeDasharray="3 3"
+							stroke="var(--border)"
+						/>
 						<XAxis
 							type="number"
 							dataKey={xAxisField}
-							name={config.xAxis}
+							name={config.seriesLabels ? "X" : config.xAxis}
 							className="text-xs"
-							tick={{ fill: "#666" }}
+							tick={{ fill: "var(--muted-foreground)" }}
 						/>
 						<YAxis
 							type="number"
 							dataKey={yAxisFields[0]}
-							name={yAxisFields[0]}
+							name={config.seriesLabels?.[0] ?? yAxisFields[0]}
 							className="text-xs"
-							tick={{ fill: "#666" }}
+							tick={{ fill: "var(--muted-foreground)" }}
 						/>
 						<Tooltip
 							cursor={{ strokeDasharray: "3 3" }}
 							contentStyle={{
-								backgroundColor: "#fff",
-								border: "1px solid #e5e5e5",
+								backgroundColor: "var(--card)",
+								border: "1px solid var(--border)",
 								borderRadius: "6px",
 							}}
 						/>
 						<Scatter
+							isAnimationActive={false}
 							name={config.title || "Data"}
 							data={data as any[]}
 							fill={getColor(0)}
@@ -476,11 +477,29 @@ export function ChartCard({ artifact, className }: ChartCardProps) {
 	}, [data, config, chartType, yAxisFields]);
 
 	const handleDownload = () => {
-		const csvContent = [
-			Object.keys(data[0] || {}).join(","),
-			...data.map((row) => Object.values(row).join(",")),
-		].join("\n");
-
+		const fields = Object.keys(data[0] ?? {});
+		const series = Array.isArray(config.yAxis)
+			? config.yAxis
+			: [config.yAxis];
+		const csvContent = buildCsv(
+			fields.map((key) => {
+				const index = series.indexOf(key);
+				return index < 0 ? key : (config.seriesLabels?.[index] ?? key);
+			}),
+			data.map((row) =>
+				fields.map((key) => {
+					const value = row[key];
+					if (
+						value == null ||
+						typeof value === "number" ||
+						typeof value === "boolean"
+					) {
+						return value;
+					}
+					return String(value);
+				}),
+			),
+		);
 		const blob = new Blob([csvContent], { type: "text/csv" });
 		const url = URL.createObjectURL(blob);
 		const a = document.createElement("a");
@@ -557,7 +576,7 @@ export function ChartCard({ artifact, className }: ChartCardProps) {
 
 				{/* Chart */}
 				{isExpanded && (
-					<div className="p-4">
+					<div className="p-4 [&_.recharts-legend-item-text]:text-foreground! [&_.recharts-pie-label-text]:fill-foreground!">
 						<ResponsiveContainer width="100%" height={300}>
 							{renderChart}
 						</ResponsiveContainer>
@@ -582,7 +601,7 @@ export function ChartCard({ artifact, className }: ChartCardProps) {
 						Expanded chart. Resize the window to adjust the view.
 					</DialogDescription>
 				</DialogHeader>
-				<div className="min-h-0 min-w-0 flex-1 p-4">
+				<div className="min-h-0 min-w-0 flex-1 p-4 [&_.recharts-legend-item-text]:text-foreground! [&_.recharts-pie-label-text]:fill-foreground!">
 					<FullscreenChart>{renderChart}</FullscreenChart>
 				</div>
 			</DialogContent>

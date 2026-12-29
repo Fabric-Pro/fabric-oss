@@ -1,3 +1,8 @@
+import { canReadChatProject } from "../../../shared/chat-project-access";
+import {
+	canUseProjectSources,
+	checkProjectSources,
+} from "../../../shared/stella-context";
 /**
  * Project RAG Handler
  *
@@ -80,12 +85,6 @@ export class ProjectRagHandler implements StepHandler {
 			| Record<string, unknown>
 			| undefined;
 
-		console.log(`[ProjectRagHandler] Project RAG tool: ${toolName}`, {
-			stepId: input.step.id,
-			inputs: stepInputs,
-			projectId: input.projectId,
-		});
-
 		const toolCalls: ToolCallRecord[] = [];
 		let result: string;
 
@@ -112,26 +111,75 @@ export class ProjectRagHandler implements StepHandler {
 				durationMs: Date.now() - startTime,
 			});
 		} else {
-			console.log(
-				`[ProjectRagHandler] Searching project ${projectId} for: "${query.slice(0, 100)}..."`,
-			);
-
+			if (
+				!input.organizationId ||
+				!input.userId ||
+				!(await canReadChatProject(
+					projectId,
+					input.userId,
+					input.organizationId,
+				))
+			) {
+				throw new Error(
+					"Project context is unavailable to the current user.",
+				);
+			}
+			const actor = {
+				projectId,
+				userId: input.userId,
+				organizationId: input.organizationId,
+			};
+			if (!(await canUseProjectSources(actor))) {
+				throw new Error(
+					"Project context is unavailable to the current user.",
+				);
+			}
 			const { retrieveProjectContexts, formatContextsForPrompt } =
 				await import("@repo/rag");
 
 			const ragStartTime = Date.now();
-			const contexts = await retrieveProjectContexts({
+			const hits = await retrieveProjectContexts({
+				chatSources: true,
+				scopeHydratedContext: true,
 				projectId,
 				query,
 				userId: input.userId,
 				organizationId: input.organizationId,
 			});
 
+			const {
+				results: contexts,
+				notes,
+				denied,
+			} = await checkProjectSources(actor, hits);
+			if (denied) {
+				throw new Error(
+					"Project context is unavailable to the current user.",
+				);
+			}
 			const ragDurationMs = Date.now() - ragStartTime;
 
 			if (contexts.length > 0) {
+				if (
+					!input.organizationId ||
+					!input.userId ||
+					!(await canReadChatProject(
+						projectId,
+						input.userId,
+						input.organizationId,
+					))
+				) {
+					throw new Error(
+						"Project context is unavailable to the current user.",
+					);
+				}
 				// Format contexts with source attribution
-				result = formatContextsForPrompt(contexts);
+				result = formatContextsForPrompt(
+					contexts.map((c) => ({
+						...c,
+						content: (notes.get(c.id) ?? "") + c.content,
+					})),
+				);
 				console.log(
 					`[ProjectRagHandler] Found ${contexts.length} relevant contexts in ${ragDurationMs}ms`,
 				);

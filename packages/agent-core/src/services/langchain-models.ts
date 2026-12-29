@@ -63,7 +63,7 @@ import {
 	reportChatGptPlanExhausted,
 } from "./chatgpt-plan-reexchange";
 import { createLangChainTelemetryCallback } from "./langchain-telemetry";
-import { recordServedModel } from "./served-model";
+import { recordServedModel, servedModelIdentity } from "./served-model";
 
 /**
  * Shared emergency kill switch for Anthropic prompt caching.
@@ -498,6 +498,8 @@ export interface RuntimeProviderConfig {
  * Model creation options
  */
 export interface ModelOptions {
+	/** Skip extended reasoning on known hybrid deployments for short document questions and focused revisions. */
+	quickDocumentTurn?: boolean;
 	/** Conversation or run key for ChatGPT plan prompt caching. */
 	sessionKey?: string;
 	/** Temperature for generation (default: 0.7) */
@@ -1940,6 +1942,12 @@ function buildProviderModel(
 			const isReasoning = isReasoningModel(customModel);
 			const baseKwargs: Record<string, unknown> = {
 				model: customModel,
+				...(options.quickDocumentTurn &&
+				(customModel === "qwen3.8:27b" ||
+					customModel === "gemma4:12b" ||
+					customModel === SMALL_QWEN_MODEL)
+					? { modelKwargs: { reasoning_effort: "none" } }
+					: {}),
 				apiKey,
 				...(isReasoning ? {} : { temperature, maxTokens }),
 				maxRetries,
@@ -2016,6 +2024,27 @@ function buildProviderModel(
 				maxRetries,
 			});
 	}
+}
+
+const SMALL_QWEN_MODEL = "qwen3:0.6b";
+
+/** This deployment often replies with advice even on tool-call retries. */
+export function prefersSingleCriterionEdits(model: BaseChatModel): boolean {
+	return (
+		servedModelIdentity(model)?.provider === "CUSTOM" &&
+		model instanceof ChatOpenAI &&
+		model.model === SMALL_QWEN_MODEL
+	);
+}
+
+/** These deployments buffer native tool arguments but stream schema
+ * output. Decide on the actual client after task and deployment overrides. */
+export function prefersStreamingDocumentJson(model: BaseChatModel): boolean {
+	return (
+		servedModelIdentity(model)?.provider === "CUSTOM" &&
+		model instanceof ChatOpenAI &&
+		(model.model === "qwen3.8:27b" || model.model === "gemma4:12b")
+	);
 }
 
 /**

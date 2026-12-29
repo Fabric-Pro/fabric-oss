@@ -20,6 +20,8 @@ interface SearchInput {
 	scopeProjectId?: string;
 	/** Include closed work items, which the roadmap hides by default. */
 	includeHidden?: boolean;
+	/** Bounded Stella retrieval. Only the final project-scoped read includes live state. */
+	discovery?: boolean;
 }
 
 interface ProjectSearchInput {
@@ -27,6 +29,8 @@ interface ProjectSearchInput {
 	userId: string;
 	/** Partial project name; omit to list visited projects by recency. */
 	query?: string;
+	/** Rank literal names ahead of partial matches before applying the limit. */
+	preferExactName?: boolean;
 	limit: number;
 }
 
@@ -153,12 +157,36 @@ function visibleRoadmap(userId: string) {
 	};
 }
 
+function discoveryTicket(input: SearchInput) {
+	const parts =
+		input.discovery && /^(F|B|US|TASK)-([0-9]+)$/i.exec(input.query.trim());
+	if (!parts) {
+		return;
+	}
+	const prefix = parts[1].toUpperCase();
+	const digits = `0*${parts[2].replace(/^0+/, "") || "0"}$`;
+	return {
+		local: `^(${prefix}-)?${digits}`,
+		typed: `^${prefix}-${digits}`,
+		kind: prefix === "F" ? "FEATURE" : prefix === "B" ? "BUG" : null,
+	};
+}
+
 /**
  * The roadmap items the caller can open that match the query. Expects the
  * work item aliased as `s` and its project as `p`.
  */
 function matchingStories(input: SearchInput) {
 	const { ticketNumber, tokens } = parseStoryQuery(input.query);
+	// A legacy ID may have been migrated to decimal. Don't let a substring
+	// match on a different ticket displace it in a bounded evidence set.
+	const legacy = discoveryTicket(input);
+	const match = legacy
+		? Prisma.sql`(s.identifier ~* ${legacy.local}
+			OR s."externalId" ~* ${legacy.typed})`
+		: ticketNumber
+			? storyNumberMatches(ticketNumber)
+			: storyTextMatches(tokens);
 	// Access checks and work-item reads use the same database snapshot.
 	const access = accessibleProjects(
 		input.organizationId,
@@ -178,7 +206,7 @@ function matchingStories(input: SearchInput) {
 			AND ${roadmap.where}
 			AND NOT (s.kind = 'INITIATIVE' AND p."initiativesEnabled" = false)
 			${scope}
-			AND ${ticketNumber ? storyNumberMatches(ticketNumber) : storyTextMatches(tokens)}`;
+			AND ${match}`;
 }
 
 /** Search only roadmap items the caller can open within the selected organization. */
@@ -199,15 +227,41 @@ export async function searchRoadmapItems(input: SearchInput) {
 	const hiddenFirst = input.includeHidden
 		? Prisma.sql`(s."draftingStage" = 'CLOSED') DESC,`
 		: Prisma.empty;
-	const rows = await db.$queryRaw<(SearchRow & { hidden: boolean })[]>(
+	// Keep status in the authorized statement and constrain even a malformed
+	// status reference to the same project. No extra query per result.
+	const state =
+		input.discovery && input.scopeProjectId
+			? Prisma.sql`, s."updatedAt", (SELECT st.name FROM project_story_status st
+			WHERE st.id = s."statusId" AND st."projectId" = p.id) AS status`
+			: Prisma.empty;
+	// Discovery also returns numeric candidates. Only certify a migrated
+	// number for the right kind, or a typed local or linked ID. Keep the
+	// linked identifier itself private and use the same authorized snapshot.
+	const ticket = input.scopeProjectId && discoveryTicket(input);
+	const exact = ticket
+		? Prisma.sql`, (s.identifier ~* ${ticket.typed}
+			OR COALESCE(s."externalId" ~* ${ticket.typed}, false)
+			OR (s.identifier ~* ${ticket.local} AND s.kind::text = ${ticket.kind ?? ""})) AS "exactTicket"`
+		: Prisma.empty;
+	const recency = input.discovery
+		? Prisma.sql`s."updatedAt" DESC NULLS LAST,`
+		: Prisma.empty;
+	const rows = await db.$queryRaw<
+		(SearchRow & {
+			hidden: boolean;
+			updatedAt?: Date;
+			status?: string | null;
+			exactTicket?: boolean;
+		})[]
+	>(
 		Prisma.sql`
 		SELECT s.id, p.id AS "projectId", p.name AS "projectName", s.title, s.identifier,
-			s."draftingStage" = 'CLOSED' AS hidden
+			s."draftingStage" = 'CLOSED' AS hidden ${state} ${exact}
 		${matchingStories(input)}
 			${visibility}
 		ORDER BY ${hiddenFirst} (p.id = ${input.currentProjectId ?? null}) DESC NULLS LAST,
-			${rankOrder} LOWER(s.title), s.id
-		${ticketNumber ? Prisma.empty : Prisma.sql`LIMIT ${TEXT_RESULT_LIMIT}`}
+			${rankOrder} ${recency} LOWER(s.title), s.id
+		${ticketNumber && !input.discovery ? Prisma.empty : Prisma.sql`LIMIT ${TEXT_RESULT_LIMIT}`}
 	`,
 	);
 
@@ -242,6 +296,13 @@ export async function searchProjects(input: ProjectSearchInput) {
 		PROJECT_READ_ROLES,
 		ORGANIZATION_READ_ROLES,
 	);
+	const preferExact = query && input.preferExactName;
+	const exactColumn = preferExact
+		? Prisma.sql`p.name ILIKE ${escapeLikeLiteral(query)} AS "exactName",`
+		: Prisma.empty;
+	const exactOrder = preferExact
+		? Prisma.sql`"exactName" DESC,`
+		: Prisma.empty;
 	// Without a name to match, list only projects the user has visited.
 	const nameMatch = query
 		? Prisma.sql`AND p.name ILIKE ${contains(query)}`
@@ -250,12 +311,13 @@ export async function searchProjects(input: ProjectSearchInput) {
 		{
 			id: string;
 			name: string;
+			exactName?: boolean;
 			canReadRoadmap: boolean;
 			projectTabConfig: Prisma.JsonValue;
 			projectTabPrefs: Prisma.JsonValue;
 		}[]
 	>(Prisma.sql`
-		SELECT p.id, p.name, p."projectTabConfig", pup."projectTabPrefs",
+		SELECT p.id, p.name, ${exactColumn} p."projectTabConfig", pup."projectTabPrefs",
 			CASE WHEN pm.id IS NOT NULL
 				THEN pm.role::text = ANY(ARRAY[${PROJECT_ROLES}]::text[])
 				ELSE om.role = ANY(ARRAY[${ORGANIZATION_ROLES}]::text[])
@@ -266,7 +328,7 @@ export async function searchProjects(input: ProjectSearchInput) {
 			AND pup."userId" = ${input.userId}
 		WHERE ${access.where}
 			${nameMatch}
-		ORDER BY pup."lastVisitedAt" DESC NULLS LAST, LOWER(p.name), p.id
+		ORDER BY ${exactOrder} pup."lastVisitedAt" DESC NULLS LAST, LOWER(p.name), p.id
 		LIMIT ${input.limit}
 	`);
 }

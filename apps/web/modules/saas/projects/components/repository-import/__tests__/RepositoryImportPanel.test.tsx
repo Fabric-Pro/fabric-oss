@@ -1,10 +1,17 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+	act,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+} from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { RepositoryImportPanel } from "../RepositoryImportPanel";
 
 const state: { run: unknown } = { run: null };
 const applied = vi.fn();
+const readImport = vi.fn(async () => ({ run: state.run }));
 
 vi.mock("@saas/organizations/hooks/use-organization-context", () => ({
 	useOrganizationContext: () => ({ basePath: "/app/example-org" }),
@@ -13,11 +20,16 @@ vi.mock("sonner", () => ({ toast: { error: vi.fn() } }));
 vi.mock("@shared/lib/orpc-query-utils", () => ({
 	orpc: {
 		projects: {
+			contexts: {
+				repositorySync: {
+					get: { queryOptions: () => ({ queryKey: ["sync", "p1"] }) },
+				},
+			},
 			repositoryImport: {
 				get: {
 					queryOptions: () => ({
 						queryKey: ["repositoryImport", "get"],
-						queryFn: async () => ({ run: state.run }),
+						queryFn: readImport,
 					}),
 					key: () => ["repositoryImport", "get"],
 				},
@@ -102,6 +114,87 @@ describe("RepositoryImportPanel", () => {
 		await waitFor(() => expect(container).toBeEmptyDOMElement());
 	});
 
+	it.each([true, false])(
+		"accepts the reviewed automatic sync choice (%s)",
+		async (automatic) => {
+			state.run = {
+				id: "r1",
+				status: "REVIEW",
+				steps,
+				canEnableContextSync: true,
+				findings: {
+					...findings,
+					documents: [
+						{ ...findings.documents[0], destination: "context" },
+					],
+				},
+			};
+			renderPanel();
+			const choice = await screen.findByRole("checkbox", {
+				name: "Keep context files up to date",
+			});
+			expect(choice).toBeChecked();
+			if (!automatic) {
+				fireEvent.click(choice);
+			}
+			fireEvent.click(
+				screen.getByRole("button", { name: "Create in Fabric" }),
+			);
+			await waitFor(() => expect(applied).toHaveBeenCalledOnce());
+			expect(applied.mock.calls[0]?.[0]).toMatchObject({
+				selection: { automaticContextSync: automatic },
+			});
+		},
+	);
+
+	it("shows a waiting state for a teammate instead of applying as the starter", async () => {
+		state.run = {
+			id: "r1",
+			status: "REVIEW",
+			steps,
+			canApply: false,
+			findings,
+		};
+		renderPanel();
+		expect(await screen.findByText(/Waiting for the person/)).toBeVisible();
+		expect(
+			screen.queryByRole("button", { name: "Create in Fabric" }),
+		).toBeNull();
+	});
+	it("refreshes a cached empty schedule on completion and surfaces refused enrollment", async () => {
+		state.run = {
+			id: "r1",
+			status: "REVIEW",
+			steps,
+			canApply: true,
+			findings,
+		};
+		const client = new QueryClient();
+		client.setQueryData(["sync", "p1"], { configured: null });
+		render(
+			<QueryClientProvider client={client}>
+				<RepositoryImportPanel projectId="p1" organizationId="org_1" />
+			</QueryClientProvider>,
+		);
+		await screen.findByRole("button", { name: "Create in Fabric" });
+		await act(async () => {
+			client.setQueryData(["repositoryImport", "get"], {
+				run: {
+					id: "r1",
+					status: "COMPLETED",
+					steps,
+					findings: {
+						...findings,
+						applied: { contextSyncFailed: true, failed: 1 },
+					},
+				},
+			});
+		});
+		expect(await screen.findByRole("alert")).toHaveTextContent(
+			"Repository sync could not start",
+		);
+		expect(client.getQueryState(["sync", "p1"])?.isInvalidated).toBe(true);
+	});
 	it("shows the checklist and sends the reviewed selection", async () => {
 		state.run = {
 			id: "r1",
@@ -211,4 +304,21 @@ describe("RepositoryImportPanel", () => {
 			screen.queryByRole("link", { name: /AI files out/ }),
 		).not.toBeInTheDocument();
 	});
+});
+
+it("does not repeatedly fetch an absent import on an idle overview", async () => {
+	state.run = null;
+	readImport.mockClear();
+	vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+	const view = renderPanel();
+	try {
+		await waitFor(() => expect(readImport).toHaveBeenCalledOnce());
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(120_000);
+		});
+		expect(readImport).toHaveBeenCalledOnce();
+	} finally {
+		view.unmount();
+		vi.useRealTimers();
+	}
 });

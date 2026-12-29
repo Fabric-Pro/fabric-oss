@@ -25,7 +25,7 @@ describe("stream coalescing", () => {
 		expect(emitted).toEqual(["streaming"]);
 		expect(phases.changed("workflow", "completed")).toBe(true);
 	});
-	it("commits deltas together at 100ms and flushes before other events", () => {
+	it("paints the first batch immediately and coalesces later deltas until a boundary", () => {
 		vi.useFakeTimers();
 		const apply = vi.fn();
 		const buffer = new OrchestratorTextBuffer(apply);
@@ -33,11 +33,13 @@ describe("stream coalescing", () => {
 			buffer.push({ type: "text_delta", content }, "m");
 		}
 		expect(apply).not.toHaveBeenCalled();
-		vi.advanceTimersByTime(100);
+		vi.advanceTimersByTime(0);
 		expect(apply.mock.calls).toEqual([
 			[{ type: "text_delta", content: "abc" }, "m"],
 		]);
 		buffer.push({ type: "text_delta", content: "d" }, "m");
+		vi.advanceTimersByTime(10);
+		expect(apply).toHaveBeenCalledOnce();
 		buffer.push({ type: "text_start" }, "m");
 		expect(apply.mock.calls.slice(1)).toEqual([
 			[{ type: "text_delta", content: "d" }, "m"],

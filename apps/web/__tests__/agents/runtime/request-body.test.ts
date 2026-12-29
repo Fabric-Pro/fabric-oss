@@ -2,6 +2,7 @@
 import { createRequire } from "node:module";
 import {
 	MAX_AGENT_REQUEST_BODY_BYTES,
+	readBoundedAgentRequest,
 	withBoundedAgentRequestBody,
 } from "@saas/agents/runtime/request-body";
 import { ReflectAdapter } from "next/dist/server/web/spec-extension/adapters/reflect";
@@ -198,4 +199,16 @@ describe("agent request transport bound", () => {
 			expect(await withBoundedAgentRequestBody(request)).toBe(request);
 		}
 	});
+});
+
+it("exposes the exact discovery bytes and leaves the SDK body readable without cloning", async () => {
+	const data = JSON.stringify({ method: "info", params: { title: "Å" } });
+	const bytes = new TextEncoder().encode(data);
+	const { request } = streamedRequest([bytes.slice(0, 7), bytes.slice(7)]);
+	const result = await readBoundedAgentRequest(request);
+	if (result instanceof Response) {
+		throw Error("Unexpected rejection");
+	}
+	expect(result.bytes).toEqual(bytes);
+	expect(await result.request.text()).toBe(data);
 });

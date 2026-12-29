@@ -244,7 +244,7 @@ describe("POST orchestrator-temporal/stream — workspace access", () => {
 				userId: SESSION_USER_ID,
 				organizationId: ORGANIZATION_ID,
 			},
-			select: { id: true },
+			select: { id: true, visibility: true, status: true },
 		});
 		expect(getConversationWorkspacesMock).not.toHaveBeenCalled();
 		expect(getConversationProjectMock).not.toHaveBeenCalled();

@@ -482,3 +482,5 @@ export {
 export { preloadFrameToolsActivity } from "./tools/preload-frame-tools";
 
 export { readAdvisorStoredResult } from "../advisor-result-reuse";
+
+export { searchFabricContextActivity } from "../direct-chat/stella-search";

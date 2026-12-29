@@ -136,14 +136,8 @@ describe("DiffReviewBar — tables the AI replaced", () => {
 	it("rejecting both table changes one by one keeps the original table", () => {
 		// Arrange
 		const editor = reviewEditor(BASELINE, NEXT);
-		render(
-			<DiffReviewBar
-				editor={editor}
-				onAcceptAll={() => {}}
-				onRejectAll={() => {}}
-			/>,
-		);
-
+		const props = { editor, onAcceptAll: vi.fn(), onRejectAll: vi.fn() };
+		const { rerender } = render(<DiffReviewBar {...props} />);
 		// Act
 		fireEvent.click(screen.getByRole("button", { name: docEditor.reject }));
 		fireEvent.click(screen.getByRole("button", { name: docEditor.reject }));
@@ -151,5 +145,14 @@ describe("DiffReviewBar — tables the AI replaced", () => {
 		// Assert
 		expect(editor.view.dom.querySelectorAll("table")).toHaveLength(1);
 		expect(getEditorMarkdownForSave(editor)).toBe(loadDirect(BASELINE));
+		expect(screen.getByText(docEditor.allRejected)).toBeVisible();
+		rerender(<DiffReviewBar {...props} paused />);
+		expect(screen.queryByText(docEditor.finishReview)).toBeNull();
+		rerender(<DiffReviewBar {...props} />);
+		const finish = screen.getByText(docEditor.finishReview);
+		expect(finish).toHaveFocus();
+		fireEvent.click(finish);
+		expect(props.onRejectAll).toHaveBeenCalledOnce();
+		expect(props.onAcceptAll).not.toHaveBeenCalled();
 	});
 });

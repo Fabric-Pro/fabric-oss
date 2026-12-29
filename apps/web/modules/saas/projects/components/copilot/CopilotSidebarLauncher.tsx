@@ -1,7 +1,7 @@
 "use client";
 
 import { useChatContext } from "@copilotkit/react-ui";
-import { SparklesIcon } from "lucide-react";
+import { SparklesIcon as StellaIcon } from "@saas/shared/components/icons/SparklesIcon";
 
 /**
  * Branded launcher for the AI Assistant `<CopilotSidebar>`, passed through the
@@ -45,7 +45,7 @@ export function CopilotSidebarLauncher({
 			onClick={() => setOpen(true)}
 			className="fixed bottom-4 right-4 z-30 inline-flex items-center gap-2 rounded-full bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground shadow-sm transition-colors duration-150 hover:bg-primary/90 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
 		>
-			<SparklesIcon className="size-4" aria-hidden="true" />
+			<StellaIcon className="size-4" aria-hidden="true" />
 			<span>{label}</span>
 		</button>
 	);

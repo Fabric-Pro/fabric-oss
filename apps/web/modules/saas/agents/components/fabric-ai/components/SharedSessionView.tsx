@@ -145,7 +145,7 @@ export function SharedSessionView({
 									<p className="text-xs font-medium text-muted-foreground">
 										{message.role === "user"
 											? ownerName
-											: "Fabric Agent"}
+											: "Stella"}
 									</p>
 									{message.role === "assistant" ? (
 										<Response components={SHARED_MARKDOWN}>

@@ -113,6 +113,7 @@ export interface StoryTask {
  * Latest coding run summary (included from kanban query)
  */
 export interface LatestCodingRun {
+	mergedAt?: Date | null;
 	id: string;
 	/** IMPLEMENT (default) or SPIKE (inverted-loop Slice 3). */
 	kind?: "IMPLEMENT" | "SPIKE" | null;
@@ -802,6 +803,8 @@ export function transformStory(
 			}
 		>;
 		codingRuns?: Array<{
+			kind?: "IMPLEMENT" | "SPIKE" | null;
+			mergedAt?: Date | null;
 			id: string;
 			executionChannel?: "BACKGROUND_AGENTS" | "LOCAL_AGENTS";
 			provider?: "BACKGROUND_AGENTS" | "KANBAN_LOCAL" | "LOOP";

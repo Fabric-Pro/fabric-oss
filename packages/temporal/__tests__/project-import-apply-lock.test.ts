@@ -55,6 +55,11 @@ const h = vi.hoisted(() => ({
 	recordAudit: vi.fn(),
 	resolveFreshRepoToken: vi.fn(),
 	getTemporalClient: vi.fn(),
+	access: vi.fn(),
+	canEdit: vi.fn(),
+	canCreate: vi.fn(),
+	upsertSync: vi.fn(),
+	getSync: vi.fn(async (): Promise<unknown> => null),
 }));
 
 const fakeDb = vi.hoisted(() => {
@@ -230,7 +235,11 @@ vi.mock("@repo/database", async (importOriginal) => {
 				defaultBranch: "main",
 			};
 		}),
-		getContextRepositorySync: vi.fn(async () => null),
+		getContextRepositorySync: h.getSync,
+		getProjectAccessContext: h.access,
+		canEditProject: h.canEdit,
+		canCreateProjectContexts: h.canCreate,
+		upsertContextRepositorySync: h.upsertSync,
 	};
 });
 
@@ -370,6 +379,190 @@ beforeEach(() => {
 	h.getTemporalClient.mockImplementation(async () => {
 		h.log.push("outside.getTemporalClient");
 		return { workflow: { start: vi.fn() } };
+	});
+});
+
+describe("repository context enrollment", () => {
+	const contextInput = (automatic?: boolean) => {
+		const args = input();
+		args.selection.automaticContextSync = automatic;
+		args.selection.documents = [
+			{ path: "guide.md", destination: "context" },
+		];
+		return args;
+	};
+	beforeEach(() => {
+		h.access.mockResolvedValue({ organizationId: "org-example" });
+		h.canEdit.mockResolvedValue(true);
+		h.canCreate.mockResolvedValue(true);
+		h.upsertSync.mockImplementation(async (args) => ({
+			status: "configured",
+			sync: { generation: 1, automatic: !!args.automatic },
+		}));
+		h.getProjectImportRun.mockResolvedValue({
+			id: "run-1",
+			repositoryIntegrationId: "integration-1",
+			userId: "user-example",
+			organizationId: "org-example",
+			findings: {
+				...findings,
+				canStartContextSync: true,
+				documents: [{ path: "guide.md", destination: "context" }],
+			},
+		});
+	});
+	it.each([true, false, undefined])(
+		"keeps the reviewed schedule for automatic=%s",
+		async (automatic) => {
+			const start = vi.fn();
+			h.getTemporalClient.mockResolvedValue({ workflow: { start } });
+			await new MockActivityEnvironment().run(
+				applyProjectImportActivity,
+				contextInput(automatic),
+			);
+			expect(h.upsertSync).toHaveBeenCalledOnce();
+			expect(h.upsertSync.mock.calls[0]?.[0]).toMatchObject({
+				importBase: null,
+				paths: ["guide.md"],
+				organizationId: "org-example",
+			});
+			expect(h.upsertSync.mock.calls[0]?.[0].automatic).toBe(
+				automatic || undefined,
+			);
+			expect(start).toHaveBeenCalledWith(
+				"projectContextRepositorySyncWorkflow",
+				expect.anything(),
+			);
+			expect(h.recordAudit).toHaveBeenCalledWith(
+				expect.objectContaining({
+					action: "project.context.repository_sync_configured",
+					metadata: expect.objectContaining({
+						automatic: !!automatic,
+					}),
+				}),
+			);
+		},
+	);
+	it.each(["tenant", "actor", "invisible", "editor", "creator"])(
+		"rejects lost access before touching the repository (%s)",
+		async (reason) => {
+			const args = contextInput(true);
+			if (reason === "tenant") {
+				h.access.mockResolvedValue({ organizationId: "another-org" });
+			}
+			if (reason === "actor") {
+				args.userId = "another-user";
+			}
+			if (reason === "invisible") {
+				h.access.mockResolvedValue(null);
+			}
+			if (reason === "editor") {
+				h.canEdit.mockResolvedValue(false);
+			}
+			if (reason === "creator") {
+				h.canCreate.mockResolvedValue(false);
+			}
+			await expect(
+				new MockActivityEnvironment().run(
+					applyProjectImportActivity,
+					args,
+				),
+			).rejects.toThrow(/no longer authorized/);
+			expect(h.resolveFreshRepoToken).not.toHaveBeenCalled();
+			expect(h.upsertSync).not.toHaveBeenCalled();
+		},
+	);
+	it.each([true, false, undefined])(
+		"never merges into a sync added after review (%s)",
+		async (automatic) => {
+			h.getSync.mockResolvedValueOnce({
+				id: "new-sync",
+				generation: 1,
+				repositoryIntegrationId: "integration-1",
+				paths: ["notes.md"],
+				automatic: true,
+			});
+			const counts = await new MockActivityEnvironment().run(
+				applyProjectImportActivity,
+				contextInput(automatic),
+			);
+			expect(counts).toMatchObject({
+				contextSynced: false,
+				contextSyncFailed: true,
+				failed: 1,
+			});
+			expect(h.upsertSync).not.toHaveBeenCalled();
+		},
+	);
+	it.each([false, undefined])(
+		"checks context permission before reading files for manual imports (%s)",
+		async (automatic) => {
+			h.canCreate.mockResolvedValue(false);
+			await expect(
+				new MockActivityEnvironment().run(
+					applyProjectImportActivity,
+					contextInput(automatic),
+				),
+			).rejects.toThrow(/no longer authorized/);
+			expect(h.resolveFreshRepoToken).not.toHaveBeenCalled();
+		},
+	);
+	it.each(["paths", "exclusions"])(
+		"does not truncate reviewed %s at the sync limits",
+		async (kind) => {
+			const config = { id: "sync", generation: 3 };
+			h.getSync.mockResolvedValueOnce({
+				...config,
+				repositoryIntegrationId: "integration-1",
+				paths:
+					kind === "paths"
+						? Array.from({ length: 200 }, (_, i) => `file-${i}.md`)
+						: ["notes"],
+				excludedPaths:
+					kind === "exclusions"
+						? Array.from({ length: 400 }, (_, i) => `notes/${i}.md`)
+						: [],
+			});
+			const selected = ["docs/a.md", "docs/b.md", "docs/c.md"];
+			h.getProjectImportRun.mockResolvedValueOnce({
+				id: "run-1",
+				repositoryIntegrationId: "integration-1",
+				userId: "user-example",
+				organizationId: "org-example",
+				findings: {
+					...findings,
+					canStartContextSync: false,
+					contextSyncBase: config,
+					documents: [...selected, "docs/private.md"].map((path) => ({
+						path,
+						destination: "context",
+					})),
+				},
+			});
+			const args = contextInput();
+			args.selection.documents = selected.map((path) => ({
+				path,
+				destination: "context",
+			}));
+			const counts = await new MockActivityEnvironment().run(
+				applyProjectImportActivity,
+				args,
+			);
+			expect(counts).toMatchObject({
+				contextSyncFailed: true,
+				contextSynced: false,
+			});
+			expect(h.upsertSync).not.toHaveBeenCalled();
+		},
+	);
+	it("rechecks context permission after preparing the import", async () => {
+		h.canCreate.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+		await new MockActivityEnvironment().run(
+			applyProjectImportActivity,
+			contextInput(true),
+		);
+		expect(h.upsertSync).not.toHaveBeenCalled();
+		expect(h.canCreate).toHaveBeenCalledTimes(2);
 	});
 });
 

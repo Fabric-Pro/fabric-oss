@@ -182,8 +182,6 @@ interface ActiveContextIndicatorProps {
 	integrationIds?: string[];
 	/** Attached project ID */
 	projectId?: string | null;
-	/** Callback when project pill is clicked */
-	onProjectClick?: () => void;
 	/**
 	 * Removes the attached project. The pill shows its × only when set, so a
 	 * surface that cannot drop the project never offers to.
@@ -435,7 +433,6 @@ export function ActiveContextIndicator({
 	fabricToolIds = [],
 	integrationIds = [],
 	projectId,
-	onProjectClick,
 	onProjectRemove,
 	projectRemoveDisabled = false,
 	prioritizedToolIds = [],
@@ -579,7 +576,7 @@ export function ActiveContextIndicator({
 
 	// Fetch project name when projectId is set
 	const { data: projectData } = useQuery({
-		queryKey: ["context-project", projectId],
+		queryKey: ["context-project", organizationId, projectId],
 		queryFn: async () => {
 			if (!projectId) {
 				return null;
@@ -687,29 +684,29 @@ export function ActiveContextIndicator({
 
 			{projectId && (
 				<span className="inline-flex items-center gap-0.5 rounded-full border border-primary/25 bg-primary/10 pr-0.5 text-[11px] font-medium text-primary-active">
-					<button
-						type="button"
-						onClick={onProjectClick}
+					<span
 						className={cn(
-							"inline-flex items-center gap-1 rounded-full py-0.5 pl-2 transition-opacity hover:opacity-80",
+							"inline-flex items-center gap-1 py-0.5 pl-2",
 							onProjectRemove ? "pr-0.5" : "pr-2",
-							onProjectClick
-								? "cursor-pointer"
-								: "cursor-default",
 						)}
 					>
-						<FolderKanban className="h-2.5 w-2.5" />
-						{projectName}
-					</button>
+						<FolderKanban className="size-3 shrink-0" />
+						<span
+							className="max-w-[min(44vw,18rem)] truncate"
+							title={projectName}
+						>
+							{projectName}
+						</span>
+					</span>
 					{onProjectRemove ? (
 						<button
 							type="button"
 							onClick={onProjectRemove}
 							disabled={projectRemoveDisabled}
 							aria-label={`Remove project ${projectName}`}
-							className="rounded-full p-0.5 text-primary transition-colors hover:text-primary disabled:cursor-not-allowed disabled:opacity-50"
+							className="rounded-full p-1.5 text-primary transition-colors hover:text-primary disabled:cursor-not-allowed disabled:opacity-50"
 						>
-							<X className="h-2.5 w-2.5" />
+							<X className="size-3" />
 						</button>
 					) : null}
 				</span>
@@ -725,7 +722,7 @@ export function ActiveContextIndicator({
 					className="max-w-[380px] p-3"
 				>
 					<div className="space-y-3 text-xs">
-						<p className="font-medium">How Genie Context Works</p>
+						<p className="font-medium">How Stella uses context</p>
 						<ul className="space-y-1.5 text-muted-foreground">
 							<li className="flex gap-2">
 								<span className="text-primary">•</span>

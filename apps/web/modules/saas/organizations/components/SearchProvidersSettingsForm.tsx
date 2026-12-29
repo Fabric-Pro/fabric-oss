@@ -6,8 +6,8 @@ import {
 	parseCloudflareAccountId,
 } from "@repo/utils/cloudflare-browser-rendering";
 import { useActiveOrganization } from "@saas/organizations/hooks/use-active-organization";
+import { ProviderSection } from "@saas/settings/components/ProviderRow";
 import { SearchProviderTile } from "@saas/settings/components/SearchProviderTile";
-import { SettingsItem } from "@saas/shared/components/SettingsItem";
 import { orpcClient } from "@shared/lib/orpc-client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@ui/components/button";
@@ -278,20 +278,20 @@ export function SearchProvidersSettingsForm({
 
 	if (!organization) {
 		return (
-			<SettingsItem
+			<ProviderSection
 				title="Organization Search Providers"
 				description="Configure search providers for your organization."
 			>
 				<div className="flex items-center justify-center py-8">
 					<LoaderIcon className="size-6 animate-spin text-muted-foreground" />
 				</div>
-			</SettingsItem>
+			</ProviderSection>
 		);
 	}
 
 	return (
 		<>
-			<SettingsItem
+			<ProviderSection
 				title="Providers"
 				description="Shared keys for the organization. Members can override them with their own."
 			>
@@ -323,10 +323,10 @@ export function SearchProvidersSettingsForm({
 							{Object.entries(groupedProviders).map(
 								([category, providers]) => (
 									<div key={category}>
-										<h4 className="app-editorial-label mb-3">
+										<h4 className="mb-2 text-xs font-medium text-muted-foreground">
 											{category}
 										</h4>
-										<div className="grid gap-3 md:grid-cols-2">
+										<div>
 											{providers.map((provider) => {
 												const config =
 													getProviderConfig(
@@ -357,7 +357,7 @@ export function SearchProvidersSettingsForm({
 						</div>
 					)}
 				</div>
-			</SettingsItem>
+			</ProviderSection>
 
 			{/* Configuration Dialog */}
 			<Dialog

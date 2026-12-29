@@ -290,24 +290,6 @@ export async function searchSimilarChunks(
 	const effectiveMinSimilarity =
 		hasExplicitDocumentFilter && explicitAttachment ? 0 : minSimilarity;
 
-	logger.info(
-		`[VectorStore] Searching for similar chunks in chat ${chatId} (topK=${topK}, minSimilarity=${minSimilarity}, effectiveMinSimilarity=${effectiveMinSimilarity})`,
-	);
-	if (documentIds && documentIds.length > 0) {
-		logger.info(
-			`[VectorStore] Filtering by specific documents: ${documentIds.join(", ")}`,
-		);
-	}
-	console.log("[VectorStore] Search params:", {
-		chatId,
-		userId,
-		organizationId,
-		topK,
-		minSimilarity,
-		vectorDimensions: queryEmbedding.length,
-		documentIds,
-	});
-
 	try {
 		// Get collection name (org data is in separate collection = physical isolation)
 		const collectionName = await getChatCollection(organizationId);
@@ -316,138 +298,25 @@ export async function searchSimilarChunks(
 			organizationId,
 		);
 
-		// First, let's check what's actually in Qdrant for this chat
-		console.log(
-			"[VectorStore] Checking Qdrant for points with this chatId...",
-		);
-		const scrollResult = await qdrantClient.scroll(collectionName, {
-			limit: 100,
-			with_payload: true,
-			with_vector: false,
-			filter: {
-				must: [
-					{
-						key: "chatId",
-						match: { value: chatId },
-					},
-				],
-			},
-		});
-		console.log(
-			`[VectorStore] Found ${scrollResult.points.length} points with chatId=${chatId}`,
-		);
-		if (scrollResult.points.length > 0) {
-			console.log("[VectorStore] Sample point:", scrollResult.points[0]);
-		}
-
-		// Build filter for searching within the tenant's collection
-		// Physical isolation (separate collections per org) provides primary security
-		// This filter provides additional scoping within the collection:
-		// - Personal context: Filter by chatId + userId
-		// - Org context: Filter by chatId + organizationId
-		const filter: any = {
+		// A vector match is a candidate only. Restrict every search, including
+		// hybrid prefetch and fallback, then check the live rows below.
+		const filter = {
 			must: [
-				{
-					key: "chatId",
-					match: { value: chatId },
-				},
+				{ key: "chatId", match: { value: chatId } },
+				{ key: "userId", match: { value: userId } },
+				...(organizationId
+					? [
+							{
+								key: "organizationId",
+								match: { value: organizationId },
+							},
+						]
+					: []),
+				...(documentIds?.length
+					? [{ key: "documentId", match: { any: documentIds } }]
+					: []),
 			],
 		};
-
-		if (organizationId) {
-			// Organization context: filter by organizationId
-			filter.must.push({
-				key: "organizationId",
-				match: { value: organizationId },
-			});
-		} else {
-			// Personal context: filter by userId only
-			// Physical collection isolation (separate collections per org) already prevents cross-org leakage
-			// NOTE: We don't add is_null check for organizationId because:
-			// 1. Personal data doesn't include organizationId field in payload (it's omitted, not null)
-			// 2. Qdrant's is_null only matches fields that EXIST with null value, not missing fields
-			// 3. This caused RAG to return 0 results for personal chats
-			filter.must.push({
-				key: "userId",
-				match: { value: userId },
-			});
-		}
-
-		// If specific document IDs are provided, add them to the filter
-		if (documentIds && documentIds.length > 0) {
-			// `should` nested in `must` has subtly different semantics
-			// to `match.any` and can leak rows when composed with other
-			// filter bugs — keep this as a simple AND-with-OR.
-			filter.must.push({
-				key: "documentId",
-				match: { any: documentIds },
-			});
-			console.log("[VectorStore] Added documentIds filter:", documentIds);
-		}
-
-		// Check collection info
-		const collectionInfo = await qdrantClient.getCollection(collectionName);
-		console.log(
-			`[VectorStore] Collection info: ${collectionInfo.points_count} points, vector size: ${collectionInfo.config.params.vectors?.size}`,
-		);
-
-		// Check what chatIds exist in the collection
-		const allPointsSample = await qdrantClient.scroll(collectionName, {
-			limit: 5,
-			with_payload: true,
-			with_vector: false,
-		});
-		console.log(
-			"[VectorStore] Sample chatIds in collection:",
-			allPointsSample.points.map((p) => p.payload?.chatId),
-		);
-
-		console.log("[VectorStore] Search parameters:");
-		console.log(`  chatId: ${chatId}`);
-		console.log(`  userId: ${userId}`);
-		console.log(`  organizationId: ${organizationId}`);
-		console.log(
-			"[VectorStore] Search filter:",
-			JSON.stringify(filter, null, 2),
-		);
-		console.log(
-			`[VectorStore] Query embedding dimensions: ${queryEmbedding.length}`,
-		);
-
-		// First, let's try searching WITHOUT the filter AND without score threshold
-		const searchResultNoFilter = await qdrantClient.search(collectionName, {
-			vector: layout.denseVectorName
-				? { name: layout.denseVectorName, vector: queryEmbedding }
-				: queryEmbedding,
-			limit: topK,
-			// Remove score_threshold to see ALL results
-		});
-
-		console.log(
-			`[VectorStore] Search WITHOUT filter (no threshold) returned ${searchResultNoFilter.length} results`,
-		);
-		if (searchResultNoFilter.length > 0) {
-			console.log(
-				"[VectorStore] First result (no filter):",
-				JSON.stringify(searchResultNoFilter[0], null, 2),
-			);
-		}
-
-		// Try with a very low threshold
-		const searchResultLowThreshold = await qdrantClient.search(
-			collectionName,
-			{
-				vector: layout.denseVectorName
-					? { name: layout.denseVectorName, vector: queryEmbedding }
-					: queryEmbedding,
-				limit: topK,
-				score_threshold: 0.1, // Very low threshold
-			},
-		);
-
-		console.log(
-			`[VectorStore] Search with threshold=0.1 returned ${searchResultLowThreshold.length} results`,
-		);
 
 		// Hybrid search: if sparse vector provided, use prefetch + RRF fusion
 		// Otherwise fall back to standard dense-only search
@@ -461,9 +330,6 @@ export async function searchSimilarChunks(
 		}>;
 
 		if (useHybrid && options.querySparseVector && layout.supportsHybrid) {
-			console.log(
-				"[VectorStore] Using HYBRID search (dense + sparse RRF)",
-			);
 			try {
 				// Query API takes a bare VectorInput in prefetch.query; named-vector selection is via `using`.
 				const densePrefetch = layout.denseVectorName
@@ -494,12 +360,9 @@ export async function searchSimilarChunks(
 					with_payload: true,
 				});
 				searchResult = hybridResults.points;
-				console.log(
-					`[VectorStore] Hybrid search returned ${searchResult.length} results`,
-				);
-			} catch (hybridError) {
-				console.warn(
-					`[VectorStore] Hybrid search failed, falling back to dense-only: ${hybridError}`,
+			} catch {
+				logger.warn(
+					"[VectorStore] Hybrid search failed, falling back to dense-only",
 				);
 				const vector = layout.denseVectorName
 					? { name: layout.denseVectorName, vector: queryEmbedding }
@@ -510,9 +373,6 @@ export async function searchSimilarChunks(
 					score_threshold: effectiveMinSimilarity,
 					filter,
 				});
-				console.log(
-					`[VectorStore] Dense-only fallback returned ${searchResult.length} results`,
-				);
 			}
 		} else {
 			// Standard dense-only search (try named vector first, fall back to unnamed)
@@ -535,9 +395,6 @@ export async function searchSimilarChunks(
 					filter,
 				});
 			}
-			console.log(
-				`[VectorStore] Dense search returned ${searchResult.length} results`,
-			);
 		}
 
 		if (searchResult.length === 0) {
@@ -545,49 +402,48 @@ export async function searchSimilarChunks(
 			return [];
 		}
 
-		// Step 2: Get chunk IDs from Qdrant results (from payload, not point ID)
-		const chunkIds = searchResult.map(
-			(result) => result.payload?.chunkId as string,
-		);
+		const scores = new Map<string, number>();
+		for (const hit of searchResult) {
+			const id = hit.payload?.chunkId;
+			if (typeof id === "string" && id && !scores.has(id)) {
+				scores.set(id, hit.score);
+			}
+		}
+		if (!scores.size) {
+			return [];
+		}
 
-		// Step 3: Fetch full chunk data from PostgreSQL (with document info)
-		// Use tenant-isolated db if context is available for defense-in-depth
-		// We use raw db here since the tenant context filtering already happened via Qdrant
-		// and the chunk IDs returned from Qdrant are pre-filtered by tenant context
+		// The index can lag a removal, re-upload or ownership change.
+		const actor = { userId, organizationId: organizationId ?? null };
 		const chunks = await db.documentChunk.findMany({
 			where: {
-				id: { in: chunkIds },
-			},
-			include: {
+				...actor,
+				chatId,
+				id: { in: [...scores.keys()] },
 				document: {
-					select: {
-						id: true,
-						filename: true,
-						status: true,
-					},
+					...actor,
+					chatId,
+					chat: actor,
+					status: "READY",
+					...(documentIds?.length ? { id: { in: documentIds } } : {}),
 				},
 			},
+			select: {
+				id: true,
+				content: true,
+				documentId: true,
+				metadata: true,
+				document: { select: { filename: true } },
+			},
 		});
-
-		// Filter out chunks from non-READY documents
-		const readyChunks = chunks.filter(
-			(chunk) => chunk.document.status === "READY",
-		);
-
-		// Step 4: Combine Qdrant scores with PostgreSQL data
-		const results: RetrievalResult[] = readyChunks.map((chunk) => {
-			const qdrantResult = searchResult.find(
-				(result) => result.payload?.chunkId === chunk.id,
-			);
-			return {
-				id: chunk.id,
-				content: chunk.content,
-				similarity: qdrantResult?.score || 0,
-				documentId: chunk.documentId,
-				filename: chunk.document.filename,
-				metadata: chunk.metadata as Record<string, unknown>,
-			};
-		});
+		const results: RetrievalResult[] = chunks.map((chunk) => ({
+			id: chunk.id,
+			content: chunk.content,
+			similarity: scores.get(chunk.id) ?? 0,
+			documentId: chunk.documentId,
+			filename: chunk.document.filename,
+			metadata: chunk.metadata as Record<string, unknown>,
+		}));
 
 		// Sort by similarity (highest first)
 		results.sort((a, b) => b.similarity - a.similarity);
@@ -596,7 +452,7 @@ export async function searchSimilarChunks(
 
 		return results;
 	} catch (error) {
-		logger.error(`[VectorStore] Failed to search chunks: ${error}`);
+		logger.error("[VectorStore] Failed to search chunks");
 		throw new Error(
 			`Failed to search chunks: ${error instanceof Error ? error.message : "Unknown error"}`,
 		);

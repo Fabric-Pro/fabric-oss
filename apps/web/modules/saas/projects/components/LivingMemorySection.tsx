@@ -2,7 +2,7 @@
 
 import { FolderSyncIcon } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { type ReactNode, useId } from "react";
+import { type ReactNode, useEffect, useId, useRef } from "react";
 import type { ContextSyncState } from "../lib/context-repository-sync";
 import { ContextRepositorySyncStatus } from "./ContextRepositorySyncStatus";
 import { ResetLivingMemory } from "./ResetLivingMemory";
@@ -40,10 +40,26 @@ export function LivingMemorySection({
 }) {
 	const t = useTranslations("projects.contexts.livingMemory");
 	const titleId = useId();
+	const section = useRef<HTMLElement>(null);
+	// The tab mounts after navigation and after its sync query resolves.
+	useEffect(() => {
+		if (window.location.hash === "#repository-sync") {
+			section.current?.focus({ preventScroll: true });
+			section.current?.scrollIntoView?.({ block: "start" });
+			window.history.replaceState(
+				window.history.state,
+				"",
+				window.location.pathname + window.location.search,
+			);
+		}
+	}, []);
 	return (
 		<section
+			id="repository-sync"
+			ref={section}
+			tabIndex={-1}
 			aria-labelledby={titleId}
-			className="space-y-3"
+			className="scroll-mt-20 space-y-3"
 			data-testid="context-living-memory"
 		>
 			<div className="flex flex-wrap items-start justify-between gap-3">

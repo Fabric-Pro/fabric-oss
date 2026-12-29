@@ -78,13 +78,14 @@ export const dropboxDocumentFolderAdapter: DocumentFolderDriveAdapter = {
 
 	lookupItemsInFolder(
 		connection,
-		{ driveId, folderItemId, itemIds },
+		{ driveId, folderItemId, itemIds, includeVersion },
 		options,
 	) {
 		return lookupDropboxItemsInFolder(dropboxClient(connection), {
 			driveId,
 			folderItemId,
 			itemIds,
+			...(includeVersion ? { includeVersion } : {}),
 			onProgress: options?.onProgress,
 		});
 	},

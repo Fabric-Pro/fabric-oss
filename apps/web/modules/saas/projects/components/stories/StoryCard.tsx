@@ -76,7 +76,6 @@ import {
 } from "../../lib/implementation-session-runtime";
 import { formatLastEditSource } from "../../lib/last-edit-source-copy";
 import { storyKindNoun } from "../../lib/roadmap-filters";
-import { deliveredPullRequest } from "../../lib/stories/delivered-pull-request";
 import { buildStoryDetailsRoute } from "../../lib/stories/routes";
 import type {
 	LatestCodingRun,
@@ -92,6 +91,7 @@ import {
 	getSizeLabel,
 	MATURATION_STATUS_META,
 } from "../../lib/stories/types";
+import { isPrivateRun, workItemRun } from "../../lib/stories/work-item-run";
 import {
 	categoryValueNames,
 	freeTags,
@@ -367,9 +367,13 @@ function StoryCardImpl({
 	const taskSessionSummary = summarizeTaskSessionVisibility(story.tasks);
 	// A finished change should still be reachable when transient status
 	// badges age out. Open the authorized workbench, never a runner URL.
-	const deliveredRun = onCodingRunClick
-		? deliveredPullRequest(story.latestCodingRun)
+	const runAction = onCodingRunClick
+		? workItemRun(story.latestCodingRun)
 		: null;
+	const deliveredRun = runAction?.kind === "pr" ? runAction : null;
+	const mergedRun =
+		runAction?.kind === "activity" && story.latestCodingRun?.mergedAt;
+	const tRun = useTranslations("projectBrief");
 	const storyRunLinks = story.latestCodingRun
 		? getImplementationSessionLinks({
 				provider: story.latestCodingRun.provider,
@@ -980,7 +984,7 @@ function StoryCardImpl({
 				    session/PR links are available inside that dialog,
 				    so the badge here is kept as a pure status indicator
 				    to avoid nesting <a> inside <button>. */}
-			{primaryTaskLabel && (
+			{primaryTaskLabel && !isPrivateRun(story.latestCodingRun) && (
 				<button
 					type="button"
 					onClick={(e) => {
@@ -994,23 +998,29 @@ function StoryCardImpl({
 			)}
 
 			{!deliveredRun &&
-				shouldShowCodingRun(story.latestCodingRun) &&
+				!isPrivateRun(story.latestCodingRun) &&
+				(runAction?.kind === "activity" ||
+					shouldShowCodingRun(story.latestCodingRun)) &&
 				story.latestCodingRun && (
 					<div className="flex items-center gap-1 shrink-0">
-						<RowTooltip
-							armed={tooltipsArmed}
-							content={() => <>View coding run details</>}
+						{/* A lazy tooltip remounts its trigger on first pointer entry,
+losing that click. Keep the run button mounted. */}
+						<button
+							title={tRun("runActivity")}
+							type="button"
+							onClick={(e) => {
+								e.stopPropagation();
+								onCodingRunClick?.(
+									story.latestCodingRun?.id ?? "",
+								);
+							}}
+							className="shrink-0"
 						>
-							<button
-								type="button"
-								onClick={(e) => {
-									e.stopPropagation();
-									onCodingRunClick?.(
-										story.latestCodingRun?.id ?? "",
-									);
-								}}
-								className="shrink-0"
-							>
+							{mergedRun ? (
+								<span className="text-xs font-medium text-muted-foreground">
+									{tRun("merged")}
+								</span>
+							) : (
 								<CodingRunStatusBadge
 									status={
 										story.latestCodingRun
@@ -1026,8 +1036,8 @@ function StoryCardImpl({
 										story.latestCodingRun.providerMetadata
 									}
 								/>
-							</button>
-						</RowTooltip>
+							)}
+						</button>
 
 						{storyRunLinks?.projectUrl && (
 							<RowTooltip

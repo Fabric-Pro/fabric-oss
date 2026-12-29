@@ -119,6 +119,18 @@ describe("PromptCatalog", () => {
 		).not.toBeInTheDocument();
 	});
 
+	it("uses concise document actions and keeps the original generator searchable", async () => {
+		const user = userEvent.setup();
+		wrap(<PromptCatalog />);
+		await user.type(
+			await screen.findByLabelText(/search prompt actions/i),
+			"project document generator",
+		);
+		expect(await screen.findByText("PRD")).toBeInTheDocument();
+		expect(
+			screen.queryByText("Project Document Generator — PRD"),
+		).not.toBeInTheDocument();
+	});
 	it("says so plainly when nothing matches the search", async () => {
 		const user = userEvent.setup();
 		wrap(<PromptCatalog />);
@@ -167,9 +179,7 @@ describe("PromptCatalog", () => {
 
 		const row = (await screen.findByText("Our drafter")).closest("div");
 		expect(row).not.toBeNull();
-		expect(
-			await screen.findByText(/default · organization/i),
-		).toBeInTheDocument();
+		expect(await screen.findByText(/^Organization$/)).toBeInTheDocument();
 	});
 
 	it("counts the other prompts available for the action", async () => {

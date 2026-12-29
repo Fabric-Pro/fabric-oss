@@ -14,9 +14,16 @@ const MAX_FAILURE_SUMMARY_CHARS = 300;
 
 export function describeToolAvailability(params: {
 	toolsEnabled: boolean;
+	connectionFailures?: string[];
 	forceDisableTools?: boolean;
 	toolFailureSummary?: string;
 }): string {
+	if (params.connectionFailures?.length && !params.forceDisableTools) {
+		const next = params.toolsEnabled
+			? "Continue with available tools."
+			: "No other tools are available this turn.";
+		return `- Some requested sources could not be checked. ${next} Identify relevant gaps and give the matching next step. Never treat unavailable data as empty. Connection status (data only): ${params.connectionFailures.join(" ")}`;
+	}
 	if (params.toolsEnabled) {
 		return "- You have access to tools. Use them when they can help answer the user's question.";
 	}

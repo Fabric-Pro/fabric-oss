@@ -5,6 +5,19 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { patchRows } from "../LoopInlineReview";
 import { LoopReviewWorkbench } from "../LoopReviewWorkbench";
 
+vi.mock("next-intl", async () =>
+	(await import("../../../__tests__/en-copy")).nextIntlMock(),
+);
+vi.mock("@saas/organizations/hooks/use-organization-context", () => ({
+	useOrganizationContext: () => ({
+		organizationId: "example-tenant",
+		isOrgContext: true,
+		basePath: "/app/example",
+	}),
+}));
+vi.mock("@saas/organizations/lib/organization-guest-context", () => ({
+	useSeededGuestFlag: () => false,
+}));
 const mocks = vi.hoisted(() => ({ get: vi.fn(), create: vi.fn() }));
 vi.mock("@shared/lib/orpc-client", () => ({
 	orpcClient: {
@@ -200,6 +213,9 @@ it.each(["changed", "unavailable", "connect"])(
 			await screen.findByRole("button", { name: "Retry diff" }),
 		).toBeInTheDocument();
 		expect(screen.queryByText("+new")).toBeNull();
+		expect(
+			Boolean(screen.queryByRole("link", { name: "GitHub settings" })),
+		).toBe(state === "connect");
 	},
 );
 it("resets line numbers at each hunk and skips marker lines", () => {
@@ -316,4 +332,68 @@ it.each([
 		screen.getByRole("button", { name: "Create linked task" }),
 	);
 	expect(await screen.findByRole("alert")).toHaveTextContent(message);
+});
+
+it("wraps by default and moves focus to the changed block", async () => {
+	mount();
+	await userEvent.click(screen.getByRole("button", { name: "View in diff" }));
+	const wrap = await screen.findByRole("checkbox");
+	expect(wrap).toBeChecked();
+	expect(screen.getByText("+new")).toHaveClass("whitespace-pre-wrap");
+	await userEvent.click(wrap);
+	expect(screen.getByText("+new")).toHaveClass("whitespace-pre");
+	await userEvent.click(
+		screen.getByRole("button", { name: /Previous change/ }),
+	);
+	expect(
+		screen.getByRole("button", { name: "Select old line 10" }),
+	).toHaveFocus();
+});
+it("synchronizes the wide file list and compact file picker without reloading the PR", async () => {
+	mount();
+	await userEvent.click(screen.getByRole("button", { name: "View in diff" }));
+	const binary = await screen.findByRole("button", { name: /logo.png/ });
+	await userEvent.click(binary);
+	expect(binary).toHaveAttribute("aria-current", "true");
+	expect(screen.getByRole("combobox")).toHaveValue("logo.png");
+	expect(screen.getByText(/No text patch/)).toBeVisible();
+	await userEvent.selectOptions(
+		screen.getByRole("combobox"),
+		"src/export.ts",
+	);
+	expect(
+		screen.getByRole("button", { name: /src\/export.ts/ }),
+	).toHaveAttribute("aria-current", "true");
+	expect(screen.getByText("+new")).toBeVisible();
+	expect(mocks.get).toHaveBeenCalledTimes(1);
+});
+
+it("jumps across hunks and keeps the displayed revision", async () => {
+	mocks.get.mockResolvedValueOnce({
+		...run,
+		loopComparison: {
+			...loaded.loopComparison,
+			files: [
+				{
+					...files[1],
+					patch: `${patch}\n@@ -20 +21 @@\n-another\n+replacement`,
+				},
+			],
+		},
+	});
+	mount();
+	await userEvent.click(screen.getByRole("button", { name: "View in diff" }));
+	const next = await screen.findByRole("button", { name: /Next change/ });
+	await userEvent.click(next);
+	expect(
+		screen.getByRole("button", { name: "Select old line 20" }),
+	).toHaveFocus();
+	expect(next).toBeDisabled();
+	await userEvent.click(
+		screen.getByRole("button", { name: /Previous change/ }),
+	);
+	expect(
+		screen.getByRole("button", { name: "Select old line 10" }),
+	).toHaveFocus();
+	expect(mocks.get).toHaveBeenCalledTimes(1);
 });

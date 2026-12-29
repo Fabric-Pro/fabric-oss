@@ -1,13 +1,14 @@
-import { isFeatureEnabled } from "@repo/database";
 import {
 	getActiveOrganization,
 	getSession,
 	isGuestInOrg,
 } from "@saas/auth/lib/server";
-import { OrgSettingsLayoutClient } from "@saas/settings/components/OrgSettingsLayoutClient";
+import { SettingsReturnBanner } from "@saas/settings/components/SettingsReturnBanner";
 import { SettingsSidebarLayout } from "@saas/settings/components/SettingsSidebarLayout";
 import { getWorkspaceSettingsMenu } from "@saas/settings/lib/workspace-settings-menu";
+import { getOrganizationFeatureFlags } from "@saas/shared/lib/organization-feature-flags";
 import { redirect } from "next/navigation";
+import { getTranslations } from "next-intl/server";
 import type { PropsWithChildren } from "react";
 
 export default async function SettingsLayout({
@@ -31,25 +32,30 @@ export default async function SettingsLayout({
 		redirect(`/app/${organizationSlug}`);
 	}
 
-	const [companyContextEnabled, parlumeEnabled] = await Promise.all([
-		isFeatureEnabled("COMPANY_CONTEXT", organization.id),
-		isFeatureEnabled("PARLUME_MEETINGS", organization.id),
+	const [flags, t] = await Promise.all([
+		getOrganizationFeatureFlags(organization.id),
+		getTranslations("settings.menu"),
 	]);
 	const menuItems = await getWorkspaceSettingsMenu({
 		organization,
 		user: session?.user,
-		companyContextEnabled,
-		parlumeEnabled,
+		companyContextEnabled: flags.COMPANY_CONTEXT,
+		parlumeEnabled: flags.PARLUME_MEETINGS,
+		chatgptPlanEnabled: flags.CHATGPT_PLAN,
 	});
 
 	return (
-		<OrgSettingsLayoutClient
-			organizationSlug={organizationSlug}
-			organizationName={organization.name}
+		<SettingsSidebarLayout
+			menuItems={menuItems}
+			labels={{
+				settings: t("settings"),
+				search: t("search"),
+				more: t("advanced"),
+				empty: t("empty"),
+			}}
 		>
-			<SettingsSidebarLayout menuItems={menuItems}>
-				{children}
-			</SettingsSidebarLayout>
-		</OrgSettingsLayoutClient>
+			<SettingsReturnBanner />
+			{children}
+		</SettingsSidebarLayout>
 	);
 }

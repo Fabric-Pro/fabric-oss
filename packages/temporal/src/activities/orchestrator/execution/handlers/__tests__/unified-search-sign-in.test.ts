@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
 	connections: vi.fn(),
+	access: vi.fn(),
 	scope: vi.fn(),
 	findFirst: vi.fn(),
 	member: vi.fn(),
@@ -11,6 +12,7 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock("@repo/database", () => ({
+	getProjectAccessContext: h.access,
 	getDataConnections: h.connections,
 	getFederatedSearchConnections: h.connections,
 	getFederatedGitHubSearchScope: h.scope,
@@ -119,6 +121,7 @@ function search(input = context.input) {
 
 beforeEach(() => {
 	vi.resetAllMocks();
+	h.access.mockResolvedValue({ organizationId: "example-org" });
 	vi.stubGlobal("fetch", h.fetch);
 	h.fetch.mockImplementation(async () => Response.json({ ok: true }));
 	h.member.mockResolvedValue(true);
@@ -364,3 +367,109 @@ it("skips all federated connectors if the searcher is no longer a member", async
 	expect(h.connections).not.toHaveBeenCalled();
 	expect(h.fetch).not.toHaveBeenCalled();
 });
+
+it("checks project access before querying any credential or sending a search", async () => {
+	const result = await search({
+		...context.input,
+		organizationId: "other-org",
+	});
+	expect(result.handled).toBe(false);
+	expect(h.search).not.toHaveBeenCalled();
+	expect(h.connections).not.toHaveBeenCalled();
+	expect(h.findFirst).not.toHaveBeenCalled();
+	expect(h.fetch).not.toHaveBeenCalled();
+});
+it("never expands an attachment list from tool arguments", async () => {
+	await search({
+		...context.input,
+		workspaceIds: ["attached", "other"],
+		step: {
+			...context.input.step,
+			inputs: {
+				query: "example",
+				workspaceIds: ["attached", "injected"],
+			},
+		},
+	});
+	expect(h.search).toHaveBeenCalledWith(
+		expect.objectContaining({ workspaceIds: ["attached"] }),
+	);
+});
+
+it("discards in-flight results when the project was revoked during search", async () => {
+	h.access
+		.mockResolvedValueOnce({ organizationId: "example-org" })
+		.mockResolvedValueOnce(null);
+	const result = await search();
+	expect(h.search).toHaveBeenCalledOnce();
+	expect(result.handled).toBe(false);
+	expect(result.output).toBeUndefined();
+	expect(result.shouldFallback).toBe(false);
+});
+
+it("discards live results after loss of organization membership", async () => {
+	grant();
+	h.member.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+	const result = await search();
+	expect(h.search).toHaveBeenCalledOnce();
+	expect(result.output).toBeUndefined();
+	expect(result.shouldFallback).toBe(false);
+});
+
+it("preserves partial coverage on successful planned searches without error details", async () => {
+	h.search.mockResolvedValueOnce({
+		results: [
+			{
+				source: { name: "Minutes", type: "project-context" },
+				relevance: 0.75,
+			},
+		],
+		sourceErrors: { connector: "private diagnostic" },
+		sourceCounts: { "project-context": 1 },
+		sourcesSearched: ["project-context", "connector"],
+	});
+	const calls = (await search()).output?.toolCalls;
+	expect(calls).toMatchObject([
+		{
+			status: "success",
+			result: {
+				totalResults: 1,
+				unavailableSources: ["connector"],
+				sources: [{ title: "Minutes" }],
+			},
+		},
+	]);
+	expect(JSON.stringify(calls)).not.toContain("private diagnostic");
+});
+
+it.each(["SLACK", "GITHUB"])(
+	"reports gaps in live %s search while keeping other hits",
+	async (provider) => {
+		if (provider === "GITHUB") {
+			h.connections.mockResolvedValue([githubConnection]);
+			grant({
+				provider,
+				credentials: JSON.stringify({ access_token: "example-token" }),
+			});
+		} else {
+			grant();
+		}
+		h.fetch.mockResolvedValueOnce(
+			new Response("private diagnostic", { status: 503 }),
+		);
+		const result = await search();
+		expect(result.output?.toolCalls).toMatchObject([
+			{
+				status: "success",
+				result: { unavailableSources: ["connector"], totalResults: 1 },
+			},
+		]);
+		expect(JSON.stringify(result.output)).not.toContain(
+			"private diagnostic",
+		);
+	},
+);
+vi.mock("../../../../shared/stella-context", () => ({
+	canUseProjectSources: async () => true,
+	checkProjectSources: vi.fn(),
+}));

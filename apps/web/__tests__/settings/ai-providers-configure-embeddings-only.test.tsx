@@ -92,10 +92,7 @@ async function openConfigureDialog(
 	expectReconfigure = false,
 ) {
 	const findButton = () => {
-		const cards = screen.queryAllByText(providerName);
-		const card = cards[0]?.closest("div.relative") as
-			| HTMLElement
-			| undefined;
+		const card = screen.queryByRole("group", { name: providerName });
 		return Array.from(card?.querySelectorAll("button") ?? []).find((b) =>
 			/configure/i.test(b.textContent ?? ""),
 		);

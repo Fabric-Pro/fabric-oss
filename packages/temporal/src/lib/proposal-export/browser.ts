@@ -19,12 +19,11 @@
  */
 
 import { tmpdir } from "node:os";
-import {
-	type Browser,
-	type BrowserContextOptions,
-	chromium,
-	type LaunchOptions,
-	type Page,
+import type {
+	Browser,
+	BrowserContextOptions,
+	LaunchOptions,
+	Page,
 } from "playwright";
 import { PRINT_CHROMIUM_ARGS } from "../print-chromium-args";
 import { exportFailure } from "./failures";
@@ -91,6 +90,7 @@ export async function withExportBrowser<T>(
 	deadline: number,
 	work: (browser: ExportBrowser) => Promise<T>,
 ): Promise<T> {
+	const { chromium } = await import("playwright");
 	const remaining = () => deadline - Date.now();
 	if (remaining() <= 0) {
 		throw exportFailure("EXPORT_TIMED_OUT");

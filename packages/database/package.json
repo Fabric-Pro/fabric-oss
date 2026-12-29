@@ -11,7 +11,7 @@
 		"@repo/storage": "workspace:*",
 		"@repo/utils": "workspace:*",
 		"@vercel/functions": "^3.6.2",
-		"better-auth": "1.7.7",
+		"better-auth": "1.7.16",
 		"date-fns": "^4.1.0",
 		"drizzle-orm": "^0.45.2",
 		"pg": "^8.16.0",

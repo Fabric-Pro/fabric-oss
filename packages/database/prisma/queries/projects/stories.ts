@@ -752,6 +752,8 @@ export async function getStoriesForKanban(projectId: string) {
 						externalUrl: true,
 						externalStatus: true,
 						providerMetadata: true,
+						kind: true,
+						mergedAt: true,
 						storyTask: {
 							select: {
 								id: true,
@@ -850,6 +852,8 @@ export async function getStoriesForBoard(projectId: string) {
 						externalUrl: true,
 						externalStatus: true,
 						providerMetadata: true,
+						kind: true,
+						mergedAt: true,
 						storyTask: {
 							select: {
 								id: true,
@@ -958,6 +962,8 @@ const getStoryByIdInclude = {
 			externalUrl: true,
 			externalStatus: true,
 			providerMetadata: true,
+			kind: true,
+			mergedAt: true,
 			storyTask: {
 				select: {
 					id: true,

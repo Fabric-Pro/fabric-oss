@@ -104,10 +104,12 @@ export function ConnectionsTabs({
 	);
 	const serverParam = params.get("server") ?? "";
 
+	const setup = serverParam ? null : params.get("setup");
 	const handleServerParamConsumed = useCallback(() => {
 		const query = new URLSearchParams(params.toString());
-		if (query.has("server")) {
+		if (query.has("server") || query.has("setup")) {
 			query.delete("server");
+			query.delete("setup");
 			const qs = query.toString();
 			router.replace(qs ? `${pathname}?${qs}` : pathname, {
 				scroll: false,
@@ -118,6 +120,7 @@ export function ConnectionsTabs({
 	const select = (next: Tab) => {
 		const query = new URLSearchParams(params.toString());
 		query.delete("server");
+		query.delete("setup");
 		if (next === "all") {
 			query.delete("tab");
 		} else {
@@ -278,6 +281,13 @@ export function ConnectionsTabs({
 								<McpServersView
 									organizationId={organizationId}
 									initialRegistrySearch={serverParam}
+									factorySetup={
+										setup === "happypath" ||
+										setup === "superplane-cloud" ||
+										setup === "custom"
+											? setup
+											: undefined
+									}
 									onServerParamConsumed={
 										handleServerParamConsumed
 									}

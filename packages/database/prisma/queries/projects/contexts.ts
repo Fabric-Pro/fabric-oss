@@ -436,10 +436,17 @@ export async function getRetrievableContextById(
 		 * batch with one `withInheritedSourceGuidance` call instead.
 		 */
 		inheritFolderGuidance?: boolean;
+		/** Recheck the owning project when hydrating an external search hit. */
+		project?:
+			| { id: string; organizationId: string }
+			| { id: string; organizationId: null; userId: string };
 	} = {},
 ): Promise<RetrievableContext | null> {
 	const projectContext = await db.projectContext.findUnique({
-		where: { id: contextId },
+		where: {
+			id: contextId,
+			...(options.project && { project: options.project }),
+		},
 		select: {
 			id: true,
 			projectId: true,
@@ -484,7 +491,12 @@ export async function getRetrievableContextById(
 	// carry the user's parent label through to the LLM prompt — much more
 	// useful than the raw article URL alone.
 	const urlPage = await db.projectContextUrlPage.findUnique({
-		where: { id: contextId },
+		where: {
+			id: contextId,
+			...(options.project && {
+				parentContext: { project: options.project },
+			}),
+		},
 		select: {
 			id: true,
 			content: true,
@@ -793,7 +805,7 @@ export async function listContexts(options: {
 
 	const paginate = limit !== "none";
 
-	const [contexts, total] = await Promise.all([
+	const [contexts, pageTotal] = await Promise.all([
 		db.projectContext.findMany({
 			where,
 			// Metadata only. `content` can be megabytes per row across thousands
@@ -804,8 +816,11 @@ export async function listContexts(options: {
 			orderBy: { createdAt: "desc" },
 			...(paginate ? { take: limit, skip: offset } : {}),
 		}),
-		db.projectContext.count({ where }),
+		paginate ? db.projectContext.count({ where }) : undefined,
 	]);
+	// An unpaginated list already contains every match, including when a
+	// concurrent upload or deletion would make a second count disagree.
+	const total = pageTotal ?? contexts.length;
 
 	// A bounded preview and the character length stand in for the body: what a
 	// row's snippet, its "has text" checks and a size total need, at the cost of

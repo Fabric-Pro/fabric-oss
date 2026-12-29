@@ -33,6 +33,7 @@ import {
 	isTemporalAvailable,
 } from "@repo/temporal";
 import { directApprovalRefusal } from "@repo/temporal/direct-approval-policy";
+import { DIRECT_CHAT_TASK_QUEUE } from "@repo/temporal/task-queues";
 import type { AssertAssignable } from "@saas/agents/lib/chat-stream-protocol";
 import type { DirectStreamInput } from "@saas/agents/lib/direct-stream-protocol";
 import { encodeDirectStreamEvent } from "@saas/agents/lib/direct-stream-protocol";
@@ -721,6 +722,18 @@ export async function admitDirectChatTurn(
 
 		// Fetch workspace IDs from database if not provided but conversation exists
 		// This handles the race condition where frontend sends request before query returns
+		let discoveryAllowed =
+			(!requestedConversationId || !!conversationId) &&
+			!instanceId &&
+			!providedProjectId &&
+			!storyId &&
+			!documentId &&
+			!taskId &&
+			!repositoryUrl &&
+			!workspaceId &&
+			!attachedDocumentIds.length &&
+			!inlineAttachmentContexts.length &&
+			!workspaceDocumentIds.length;
 		let workspaceIds = providedWorkspaceIds;
 		if (
 			(!providedWorkspaceIds || providedWorkspaceIds.length === 0) &&
@@ -741,6 +754,7 @@ export async function admitDirectChatTurn(
 		// open. Inaccessible ones are dropped (and logged) rather than failing
 		// the whole turn, mirroring the project-access handling below.
 		if (workspaceIds.length > 0) {
+			discoveryAllowed = false;
 			const { filterAccessibleWorkspaceIds } = await import(
 				"@repo/database"
 			);
@@ -774,9 +788,11 @@ export async function admitDirectChatTurn(
 				const conversationProject =
 					await getConversationProject(conversationId);
 				if (conversationProject?.project) {
+					discoveryAllowed = false;
 					projectId = conversationProject.project.id;
 				}
 			} catch (error) {
+				discoveryAllowed = false;
 				console.warn(
 					"[Fabric AI Stream] Failed to resolve conversation project:",
 					error,
@@ -976,6 +992,7 @@ export async function admitDirectChatTurn(
 		// SECURITY: Credentials are fetched internally by activities, NOT passed in workflow inputs
 		// Workflow inputs are stored in Temporal's database and visible in Web UI
 		const turn: DirectChatTurn = {
+			allowContextDiscovery: discoveryAllowed,
 			message,
 			history: effectiveHistory,
 			userId,
@@ -1067,6 +1084,7 @@ async function cancelWorkflowBounded(
 
 /** An admitted Direct turn: what the workflow input is built from. */
 export interface DirectChatTurn {
+	allowContextDiscovery?: boolean;
 	message: string;
 	history: Array<{ role: "user" | "assistant"; content: string }>;
 	userId: string;
@@ -1182,6 +1200,7 @@ export async function buildDirectChatWorkflowInput(
 		// company context; the activity checks membership and the
 		// feature gate itself (Fizzy #2719).
 		companyContextAdvisor: true,
+		...(turn.allowContextDiscovery ? { allowContextDiscovery: true } : {}),
 		reasoningMode: normalizeReasoningMode(reasoningMode),
 		chatId,
 		// Forward the optional AgentConversation
@@ -1241,7 +1260,11 @@ export async function startDirectChatWorkflow(
 ) {
 	const temporalClient = await getTemporalClient();
 	return temporalClient.workflow.start("directChatWorkflow", {
-		taskQueue: "fabric-worker",
+		taskQueue:
+			process.env.TEMPORAL_DIRECT_CHAT_TASK_QUEUE ===
+			DIRECT_CHAT_TASK_QUEUE
+				? DIRECT_CHAT_TASK_QUEUE
+				: "fabric-worker",
 		workflowId: workflowInput.executionId,
 		args: [workflowInput],
 		memo: {

@@ -1,11 +1,8 @@
 "use client";
 
 import { SessionContext } from "@saas/auth/lib/session-context";
-import {
-	useInfiniteQuery,
-	useQuery,
-	useQueryClient,
-} from "@tanstack/react-query";
+import { useFeatureFlag } from "@saas/shared/components/FeatureFlagProvider";
+import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@ui/components/button";
 import {
 	Dialog,
@@ -72,6 +69,9 @@ async function fetchProjectPage(
 	offset: number,
 	signal: AbortSignal,
 ) {
+	// Skip the network if the picker unmounted during this render cycle.
+	await Promise.resolve();
+	signal.throwIfAborted();
 	const params = new URLSearchParams({
 		organizationId,
 		search,
@@ -186,13 +186,6 @@ export function useCrossProjectDraftSession(
 							organizationId,
 						],
 					});
-					void queryClient.invalidateQueries({
-						queryKey: [
-							"cross-project-context-availability",
-							userId,
-							organizationId,
-						],
-					});
 					setState({
 						scope,
 						projects: [],
@@ -280,25 +273,11 @@ export function CrossProjectAttachmentPicker({
 			: scope;
 	const [openScope, setOpenScope] = useState<string | null>(null);
 	useEffect(() => setOpenScope(null), [pickerScope]);
-	const { data } = useQuery({
-		queryKey: [
-			"cross-project-context-availability",
-			userId,
-			organizationId,
-		],
-		queryFn: ({ signal }) =>
-			organizationId
-				? fetchProjectPage(organizationId, "", 0, signal)
-				: null,
-		enabled: Boolean(userId && organizationId),
-		gcTime: 0,
-		retry: false,
-	});
+	const enabled = useFeatureFlag("CROSS_PROJECT_AI_CONTEXT");
 
-	if (!data || !userId || !organizationId) {
+	if (!enabled || !userId || !organizationId) {
 		return null;
 	}
-
 	return (
 		<Dialog
 			open={openScope === pickerScope}
@@ -320,15 +299,13 @@ export function CrossProjectAttachmentPicker({
 				<DialogHeader>
 					<DialogTitle>Project context</DialogTitle>
 					<DialogDescription>
-						Attach up to {data.maxProjects} projects for read-only
-						drafting.
+						Choose projects to use as sources for a read-only draft.
 					</DialogDescription>
 				</DialogHeader>
 				{openScope === pickerScope && (
 					<ProjectPicker
 						organizationId={organizationId}
 						userId={userId}
-						maxProjects={data.maxProjects}
 						initialProjects={session.projects}
 						disabled={disabled}
 						onConfirm={async (projects) => {
@@ -355,7 +332,6 @@ export function CrossProjectAttachmentPicker({
 function ProjectPicker({
 	organizationId,
 	userId,
-	maxProjects,
 	initialProjects,
 	disabled,
 	onConfirm,
@@ -363,7 +339,6 @@ function ProjectPicker({
 }: {
 	organizationId: string;
 	userId: string;
-	maxProjects: number;
 	initialProjects: Project[];
 	disabled?: boolean;
 	onConfirm: (projects: Project[]) => Promise<void>;
@@ -393,11 +368,18 @@ function ProjectPicker({
 		gcTime: 0,
 		retry: false,
 	});
-	const available =
-		projects.data?.pages.flatMap((page) => page?.projects ?? []) ?? [];
+	const pages = projects.data?.pages;
+	const unavailable = pages?.includes(null);
+	const maxProjects = pages?.[0]?.maxProjects;
+	const available = unavailable
+		? []
+		: (pages?.flatMap((page) => page?.projects ?? []) ?? []);
 	const canConfirm =
-		selected.length >= 2 || (canUseSingleProject && selected.length === 1);
-
+		!unavailable &&
+		!!maxProjects &&
+		(!projects.isError || projects.isFetchNextPageError) &&
+		((selected.length >= 2 && selected.length <= maxProjects) ||
+			(canUseSingleProject && selected.length === 1));
 	async function confirm() {
 		setSaving(true);
 		try {
@@ -421,7 +403,8 @@ function ProjectPicker({
 		>
 			<fieldset disabled={disabled || saving} className="space-y-2">
 				<legend className="text-sm font-medium">
-					Selected projects ({selected.length}/{maxProjects})
+					Selected projects ({selected.length}
+					{maxProjects ? `/${maxProjects}` : ""})
 				</legend>
 				{selected.length > 0 && (
 					<ul
@@ -476,7 +459,7 @@ function ProjectPicker({
 									checked={checked}
 									disabled={
 										!checked &&
-										selected.length >= maxProjects
+										selected.length >= (maxProjects ?? 0)
 									}
 									onChange={() =>
 										setSelected((current) =>
@@ -494,15 +477,37 @@ function ProjectPicker({
 						);
 					})}
 				</div>
-				{projects.isPending && <p role="status">Loading projects…</p>}
-				{projects.isError && (
-					<p role="alert">Could not load projects.</p>
-				)}
-				{projects.isSuccess && available.length === 0 && (
-					<p className="text-sm text-muted-foreground">
-						No matching projects.
+				{projects.isPending && <output>Loading projects…</output>}
+				{unavailable && (
+					<p role="alert">
+						Multiple project sources are no longer available for
+						this team.
 					</p>
 				)}
+				{projects.isError && !projects.isFetchNextPageError && (
+					<>
+						<p role="alert">Could not load projects.</p>
+						<Button
+							type="button"
+							variant="outline"
+							size="sm"
+							disabled={projects.isFetching}
+							onClick={() => void projects.refetch()}
+						>
+							Try again
+						</Button>
+					</>
+				)}
+				{projects.isFetchNextPageError && (
+					<p role="alert">Could not load more projects. Try again.</p>
+				)}
+				{projects.isSuccess &&
+					!unavailable &&
+					available.length === 0 && (
+						<p className="text-sm text-muted-foreground">
+							No matching projects.
+						</p>
+					)}
 				{projects.hasNextPage && (
 					<Button
 						type="button"
@@ -557,15 +562,11 @@ export function CrossProjectDraftResult({
 			>
 				Clear multi-project context
 			</Button>
-			{draft.status === "pending" && (
-				<p role="status">Generating draft…</p>
-			)}
+			{draft.status === "pending" && <output>Generating draft…</output>}
 			{draft.status === "error" && <p role="alert">{draft.message}</p>}
 			{draft.status === "success" && (
 				<>
-					<p role="status" className="sr-only">
-						Draft ready
-					</p>
+					<output className="sr-only">Draft ready</output>
 					<ul aria-label="Project source status" className="text-sm">
 						{draft.data.sources.map(
 							({ projectId, projectName, status }) => (

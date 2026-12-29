@@ -46,6 +46,7 @@ export type {
 	AzureDevOpsStoryComment,
 	AzureDevOpsStoryCommentsCapture,
 } from "./azure-devops/story-comments";
+export { readAzureDevOpsTicketState } from "./azure-devops/story-items";
 export {
 	type AzureDevOpsStorySnapshot,
 	type AzureDevOpsStorySnapshotsInput,
@@ -191,8 +192,8 @@ export {
 // Slack connector
 export {
 	listRepositoryPullRequests,
-	readGitHubPullRequestMerge,
 	type RepositoryPullRequest,
+	readGitHubPullRequestMerge,
 } from "./repository-pull-requests";
 // Repository tree listing (request-path helper)
 export type {

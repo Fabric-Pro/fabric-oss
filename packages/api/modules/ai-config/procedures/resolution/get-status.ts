@@ -30,6 +30,7 @@ import {
 	resolveOrganizationId,
 	tenantProtectedProcedure,
 } from "../../../../orpc/procedures";
+import { customModelPolicy } from "../../lib/custom-endpoint";
 
 import {
 	organizationEmbeddingSchema,
@@ -84,6 +85,7 @@ function localModelSummary(
 interface ConfiguredProvider {
 	provider: AIProvider;
 	displayName: string | null;
+	hasFixedModel?: boolean;
 	isDefault: boolean;
 	isEmbeddingProvider: boolean;
 	purpose: AiProviderPurpose;
@@ -367,6 +369,7 @@ export const getAiConfigStatusProcedure = tenantProtectedProcedure
 					provider: z.string(),
 					displayName: z.string().nullable(),
 					isDefault: z.boolean(),
+					hasFixedModel: z.boolean().optional(),
 					isEmbeddingProvider: z.boolean(),
 					purpose: AiProviderPurposeSchema,
 					/**
@@ -517,6 +520,7 @@ export const getAiConfigStatusProcedure = tenantProtectedProcedure
 					configuredProviders.push({
 						provider: p.provider,
 						displayName: p.displayName,
+						...customModelPolicy(p),
 						isDefault:
 							p.isDefault && p.provider === defaultProvider,
 						isEmbeddingProvider: p.isEmbeddingProvider,
@@ -546,6 +550,7 @@ export const getAiConfigStatusProcedure = tenantProtectedProcedure
 					configuredProviders.push({
 						provider: p.provider,
 						displayName: p.displayName,
+						...customModelPolicy(p),
 						isDefault: p.isDefault,
 						isEmbeddingProvider: p.isEmbeddingProvider,
 						purpose: p.purpose,

@@ -10,6 +10,11 @@
  * shared forms speak `contextId`, so the adapters translate at the seam.
  */
 
+import {
+	CONTEXT_POLL_CAP_MS,
+	FAST_POLL_MS,
+	sourcePollDelay,
+} from "@saas/context-sources/lib/poll-interval";
 import type {
 	ContextSourceDetailsAdapter,
 	ContextSourceSubmitAdapter,
@@ -261,7 +266,7 @@ function isCompanySourceInFlight(
 
 // ── Polling ──────────────────────────────────────────────────────────────
 
-export const COMPANY_CONTEXT_POLL_INTERVAL_MS = 2000;
+export const COMPANY_CONTEXT_POLL_INTERVAL_MS = FAST_POLL_MS;
 
 /**
  * How long a source may sit in flight before the list stops polling for it —
@@ -269,7 +274,7 @@ export const COMPANY_CONTEXT_POLL_INTERVAL_MS = 2000;
  * pending (a lost workflow, an upload that never finished) is left for the
  * admin to re-process instead of polling forever.
  */
-export const MAX_COMPANY_CONTEXT_POLL_MS = 5 * 60 * 1000;
+export const MAX_COMPANY_CONTEXT_POLL_MS = CONTEXT_POLL_CAP_MS;
 
 /**
  * The slower pace the list keeps while a website crawl outlives the cap. A
@@ -299,16 +304,8 @@ export const MAX_COMPANY_CRAWL_IDLE_MS = 90 * 60 * 1000;
  */
 export type PendingCompanyDeletes = ReadonlyMap<string, number>;
 
-/**
- * The list's refetch interval: every 2s while any source is in flight and was
- * last written within the cap, or a deleted source is still returned within
- * the cap of its delete; past the cap, every 15s while a website crawl still
- * holds its slot and has fetched a page, or started, within the idle limit;
- * otherwise off. In-flight sources are measured from
- * `updatedAt` rather than the project list's `createdAt`, because a re-sync or
- * re-process puts an old source back in flight and must be followed again.
- * Timestamps in the future (clock skew) keep polling.
- */
+/** A new write or deletion restarts fast checks. After the normal
+ * cutoff, follow only crawls with recent page activity. */
 export function companyContextPollInterval(
 	result: CompanyContextListResult | undefined,
 	nowMs: number,
@@ -317,34 +314,38 @@ export function companyContextPollInterval(
 	if (!result) {
 		return false;
 	}
-	let liveCrawl = false;
-	const followed = result.sources.some((source) => {
+	let delay: number | false = false;
+	for (const source of result.sources) {
 		const deletedAtMs = pendingDeletes.get(source.id);
-		if (deletedAtMs !== undefined) {
-			return nowMs - deletedAtMs < MAX_COMPANY_CONTEXT_POLL_MS;
-		}
-		if (!isCompanySourceInFlight(source, result.embeddingModel)) {
-			return false;
+		if (
+			deletedAtMs === undefined &&
+			!isCompanySourceInFlight(source, result.embeddingModel)
+		) {
+			continue;
 		}
 		const lastWrite = source.updatedAt ?? source.createdAt;
-		const lastWriteMs = lastWrite ? new Date(lastWrite).getTime() : nowMs;
-		if (nowMs - lastWriteMs < MAX_COMPANY_CONTEXT_POLL_MS) {
-			return true;
+		const lastWriteMs =
+			deletedAtMs ?? (lastWrite ? new Date(lastWrite).getTime() : nowMs);
+		let interval = sourcePollDelay(nowMs - lastWriteMs);
+		if (interval === FAST_POLL_MS) {
+			return interval;
 		}
-		if (source.crawlInProgress) {
+		if (!interval && deletedAtMs === undefined && source.crawlInProgress) {
 			const lastFetchMs = source.crawlLastFetchedAt
 				? new Date(source.crawlLastFetchedAt).getTime()
 				: 0;
-			liveCrawl ||=
+			if (
 				nowMs - Math.max(lastWriteMs, lastFetchMs) <
-				MAX_COMPANY_CRAWL_IDLE_MS;
+				MAX_COMPANY_CRAWL_IDLE_MS
+			) {
+				interval = COMPANY_CONTEXT_CRAWL_POLL_INTERVAL_MS;
+			}
 		}
-		return false;
-	});
-	if (followed) {
-		return COMPANY_CONTEXT_POLL_INTERVAL_MS;
+		if (interval !== false && (delay === false || interval < delay)) {
+			delay = interval;
+		}
 	}
-	return liveCrawl ? COMPANY_CONTEXT_CRAWL_POLL_INTERVAL_MS : false;
+	return delay;
 }
 
 /** The sources the list shows: every returned one not already deleted. */

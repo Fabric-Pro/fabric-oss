@@ -251,6 +251,29 @@ describe("getDocumentAutoRefreshProcedure — capability on", () => {
 		});
 	});
 
+	it.each([
+		["First", false],
+		["Changed", true],
+	])(
+		"checks the baseline against the saved body at the same version (%s)",
+		async (content, stale) => {
+			const { contentIdentity } = await import(
+				"@repo/utils/content-identity"
+			);
+			mocks.getDocumentById.mockResolvedValue(
+				makeDocument({ content, version: 4 }),
+			);
+			mocks.getAutoRefreshSettings.mockResolvedValue(
+				makeSettings({
+					pendingContent: "Next",
+					pendingBaselineVersion: 4,
+					pendingBaselineContentHash: contentIdentity("First"),
+				}),
+			);
+			const result = await getHandler({ input: input(), context: ctx() });
+			expect(result.pending).toMatchObject({ stale });
+		},
+	);
 	it("returns a pending proposal only when there is content behind it", async () => {
 		mocks.getAutoRefreshSettings.mockResolvedValue(
 			makeSettings({
@@ -268,6 +291,7 @@ describe("getDocumentAutoRefreshProcedure — capability on", () => {
 			summary: "Removed SSO from scope.",
 			proposedAt: PROPOSED_AT,
 			baselineVersion: 4,
+			stale: true,
 		});
 	});
 

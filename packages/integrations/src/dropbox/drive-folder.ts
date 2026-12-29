@@ -572,6 +572,7 @@ export async function lookupDropboxItemsInFolder(
 		driveId: string;
 		folderItemId: string;
 		itemIds: string[];
+		includeVersion?: boolean;
 		maxDepth?: number;
 		onProgress?: (progress: DriveReadProgress) => void;
 	},
@@ -646,7 +647,15 @@ export async function lookupDropboxItemsInFolder(
 		// The folders between the connected folder and the file.
 		const between = segments.length - folderSegments.length - 1;
 		return below && between <= maxDepth
-			? { itemId, state: "inside" }
+			? {
+					itemId,
+					state: "inside",
+					...(params.includeVersion &&
+					item.entry.id === itemId &&
+					(item.entry.content_hash || item.entry.rev)
+						? { contentVersion: contentVersion(item.entry) }
+						: {}),
+				}
 			: { itemId, state: "outside" };
 	};
 

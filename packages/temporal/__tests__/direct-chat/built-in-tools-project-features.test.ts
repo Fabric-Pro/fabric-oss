@@ -217,7 +217,7 @@ describe("createBuiltInTools — live roadmap reads", () => {
 
 		expect(h.getProjectFeature).toHaveBeenCalledWith(
 			{ feature: "F-040" },
-			{ projectId: "p-1", userId: "user-1" },
+			CTX,
 		);
 		expect(result).toEqual({ identifier: "F-040" });
 	});
@@ -263,6 +263,7 @@ it.each(["Direct", "Advisor catalog"] as const)(
 		}
 		expect(h.getProjectFeature).toHaveBeenCalledWith(args, {
 			projectId: "p-1",
+			organizationId: "org-1",
 			userId: "user-1",
 		});
 	},

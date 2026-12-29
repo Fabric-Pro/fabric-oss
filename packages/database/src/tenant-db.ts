@@ -421,6 +421,7 @@ const ORG_ONLY_TABLES = new Set([
  */
 // A false entry is registered here but can only be queried via its authorized helpers.
 const PROJECT_SCOPED_TABLES: Record<string, string | false> = {
+	ProjectBlueprintDecision: "projectId",
 	ProjectRemoteAgentServer: "projectId",
 	ProjectLoopPairing: "projectId",
 	ProjectLoopRelayRequest: "projectId",
@@ -585,6 +586,8 @@ const PARENT_SCOPED_TABLES: Record<
 		projectPath: "projectId" | "proposal.projectId" | "write.projectId";
 	}
 > = {
+	FactoryDelivery: { relation: "story", projectPath: "projectId" },
+	ProjectBlueprintDecision: { relation: "project", projectPath: "projectId" },
 	ProjectRemoteAgentServer: { relation: "project", projectPath: "projectId" },
 	// A Loop pairing: private to its maker within the organization, like the
 	// connection it creates (`withVisibility` below).
@@ -668,7 +671,14 @@ export function getParentScopedFilter(
 		ctx.type === "organization"
 			? { organizationId: ctx.organizationId }
 			: { userId: ctx.userId, organizationId: null };
-	const tenantFilter = { [parent.relation]: parentWhere };
+	// A delivery has no tenant fields. Its composite key binds the story
+	// to the same project, which supplies the organization.
+	const tenantFilter = {
+		[parent.relation]:
+			modelName === "FactoryDelivery"
+				? { project: parentWhere }
+				: parentWhere,
+	};
 	// Remote execution credentials are private even within an organization.
 	// Keep this boundary when the application role bypasses database RLS.
 	const withVisibility = (filter: Record<string, any>) => {

@@ -254,6 +254,9 @@ describe("DocumentVersionHistory — author", () => {
 
 		await screen.findByText("Fabric Refresh Agent");
 
+		for (const compare of screen.getAllByText("Compare")) {
+			expect(compare).not.toHaveClass("opacity-0");
+		}
 		const agent = authorLine("Fabric Refresh Agent");
 		const human = authorLine("Ada Lovelace");
 

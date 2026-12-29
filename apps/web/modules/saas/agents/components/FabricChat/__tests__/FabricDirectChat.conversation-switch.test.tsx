@@ -323,9 +323,22 @@ vi.mock("@saas/agents/components/FabricChat/ConversationToolPicker", () => ({
 
 vi.mock("@saas/agents/components/FabricChat/shared", () => ({
 	ActiveContextIndicator: () => null,
-	AgentModelPicker: () => null,
-	ChatInput: ({ headerSlot }: { headerSlot?: React.ReactNode }) => (
-		<div>{headerSlot}</div>
+	AgentModelPicker: ({
+		selectedAgents,
+	}: {
+		selectedAgents: { name: string }[];
+	}) => <button type="button">{selectedAgents[0]?.name}</button>,
+	ChatInput: ({
+		headerSlot,
+		modelPickerSlot,
+	}: {
+		headerSlot?: React.ReactNode;
+		modelPickerSlot?: React.ReactNode;
+	}) => (
+		<div>
+			{headerSlot}
+			{modelPickerSlot}
+		</div>
 	),
 	ChatWelcome: ({ composer }: { composer?: React.ReactNode }) => (
 		<div>{composer}</div>
@@ -333,7 +346,6 @@ vi.mock("@saas/agents/components/FabricChat/shared", () => ({
 	getLatestSuccessfulFrameFromGroups: () => null,
 	InteractiveContentPanel: () => null,
 	ToolCallList: () => null,
-	useTypewriterPlaceholder: () => "",
 }));
 
 vi.mock("@saas/agents/components/FabricChat/shared/SkillAutocomplete", () => ({
@@ -742,7 +754,7 @@ describe("Direct provider model badge under a plan", () => {
 			render(ui(null, null));
 			await waitFor(() => expect(listModelsMock).toHaveBeenCalled());
 			expect(
-				await screen.findByText("Claude Sonnet 5"),
+				await screen.findByRole("button", { name: "Claude Sonnet 5" }),
 			).toBeInTheDocument();
 			if (hasPlan) {
 				expect(await screen.findByText("not applied")).toHaveAttribute(
@@ -751,6 +763,7 @@ describe("Direct provider model badge under a plan", () => {
 				);
 			} else {
 				expect(screen.queryByText("not applied")).toBeNull();
+				expect(screen.getAllByText("Claude Sonnet 5")).toHaveLength(1);
 			}
 		},
 	);

@@ -99,7 +99,7 @@ describe("what Parlume says about the confidential part", () => {
 			"didn't look anything up",
 		);
 		expect(PARLUME_UNCONFIRMED_REQUESTER_REPLY).toContain(
-			"Fabric Agent in Fabric",
+			"Stella in Fabric",
 		);
 	});
 });

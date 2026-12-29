@@ -44,6 +44,20 @@ vi.mock("../rag-settings/ChunkingCheckPrompt", () => ({
 vi.mock("../repository-import/RepositoryImportPanel", () => ({
 	RepositoryImportPanel: () => null,
 }));
+const membership = vi.hoisted(() => vi.fn());
+vi.mock("../overview/ProjectSourceProgress", () => ({
+	ProjectSourceProgress: ({
+		sourceCount,
+		completeDocuments,
+	}: {
+		sourceCount: number;
+		completeDocuments: number;
+	}) => (
+		<output data-testid="source-progress">
+			{sourceCount} sources and {completeDocuments} documents
+		</output>
+	),
+}));
 // The pipeline rows link to their documents, and the link is built from the
 // organization's route base.
 vi.mock("@saas/organizations/hooks/use-organization-context", () => ({
@@ -51,6 +65,7 @@ vi.mock("@saas/organizations/hooks/use-organization-context", () => ({
 		organizationId: "org_1",
 		organizationSlug: "example-org",
 		basePath: "/app/example-org",
+		...membership(),
 	}),
 }));
 
@@ -426,4 +441,72 @@ it("shows the saved machine on a new browser", async () => {
 		/>,
 	);
 	expect(await screen.findByText("Office laptop · Personal")).toBeVisible();
+});
+
+describe("project source status", () => {
+	it.each([
+		{ member: {}, projectId: "p1", visible: true },
+		{ member: { isGuest: true }, projectId: "p1", visible: false },
+		{
+			member: { isResolvingOrganization: true },
+			projectId: "p1",
+			visible: false,
+		},
+		{ member: { userRole: undefined }, projectId: "p1", visible: false },
+		{
+			member: { organizationId: "another-org" },
+			projectId: "p1",
+			visible: false,
+		},
+		{ member: {}, projectId: "another-project", visible: false },
+	])(
+		"only shows status in a resolved project membership %j",
+		({ member, projectId, visible }) => {
+			membership.mockReturnValue({
+				userRole: "member",
+				isGuest: false,
+				isResolvingOrganization: false,
+				...member,
+			});
+			const project = makeProject([
+				{
+					id: "doc",
+					type: "GENERAL",
+					title: "Example",
+					status: "COMPLETE",
+				},
+			]);
+			project._count.contexts = 2;
+			const view = (visibleTabs: ("context" | "documents")[]) => (
+				<ProjectOverview
+					project={project}
+					projectId={projectId}
+					organizationId="org_1"
+					visibleTabs={visibleTabs}
+				/>
+			);
+			const client = new QueryClient();
+			const { rerender } = baseRender(view([]), {
+				wrapper: ({ children }) => (
+					<QueryClientProvider client={client}>
+						{children}
+					</QueryClientProvider>
+				),
+			});
+			expect(screen.queryByTestId("source-progress")).toBeNull();
+			rerender(view(["context"]));
+			if (visible) {
+				expect(screen.getByTestId("source-progress")).toHaveTextContent(
+					"2 sources and 0 documents",
+				);
+				rerender(view(["context", "documents"]));
+				expect(screen.getByTestId("source-progress")).toHaveTextContent(
+					"2 sources and 1 documents",
+				);
+			} else {
+				expect(screen.queryByTestId("source-progress")).toBeNull();
+			}
+			membership.mockReset();
+		},
+	);
 });

@@ -664,38 +664,19 @@ describe("an update using context (Fizzy #2946)", () => {
 		});
 	});
 
-	it("cannot be started from the narrow layout's menu while a run is generating the document", async () => {
+	it("keeps one disabled context action when the extra controls are expanded during generation", async () => {
 		const user = userEvent.setup();
-		/** The menu's item, once the menu is open. */
-		async function menuItem(tab: Tab): Promise<HTMLElement> {
-			await user.click(
-				(tab.view as ReturnType<typeof render>).getByRole("button", {
-					name: "More document actions",
-				}),
-			);
-			return waitFor(() => {
-				const item = [
-					...window.document.body.querySelectorAll<HTMLElement>(
-						'[role="menuitem"]',
-					),
-				].find((element) =>
-					/Update\s+using\s+context/.test(element.textContent ?? ""),
-				);
-				expect(item).toBeDefined();
-				return item as HTMLElement;
-			});
-		}
-
 		await persistRoom(BODY_A, savedStamp());
-		const idle = await openTab("idle");
-		expect(await menuItem(idle)).not.toHaveAttribute("aria-disabled");
-		idle.view?.unmount();
-		idle.view = null;
-		room.tabs.splice(room.tabs.indexOf(idle), 1);
-
 		server.status = "GENERATING";
-		const during = await openTab("during");
-		expect(await menuItem(during)).toHaveAttribute("aria-disabled", "true");
+		const tab = await openTab("during");
+		const view = tab.view as ReturnType<typeof render>;
+		await user.click(
+			view.getByRole("button", { name: "More document actions" }),
+		);
+		expect(
+			view.getByRole("button", { name: "Update using context" }),
+		).toBeDisabled();
+		expect(view.getByRole("button", { name: "Regenerate" })).toBeDisabled();
 	});
 });
 

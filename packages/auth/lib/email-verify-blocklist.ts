@@ -1,11 +1,12 @@
 /**
  * Server-side revocation for Better Auth's stateless email-change JWTs.
  *
- * Better Auth 1.7.7 issues two JWTs during a change-email flow, both with
- * payload `{email: OLD, updateTo: NEW}` and differing only in `requestType`:
+ * Better Auth 1.7.16 issues two JWTs during a change-email flow, both with
+ * payload `{email: OLD, updateTo: NEW, userId}` and differing only in
+ * `requestType`:
  *   1. `change-email-confirmation` — sent to OLD address; click spawns JWT 2
  *   2. `change-email-verification` — sent to NEW address; click commits the
- *      email update and creates a fresh session
+ *      email update (signing nobody in when the visitor is signed out)
  *
  * We never see JWT 2 (Better Auth mints it server-side on JWT 1 click), so
  * blocklisting JWT 1 alone leaves JWT 2 valid in the new-address inbox. The
@@ -58,7 +59,7 @@ function jwtKey(jwt: string): string {
 }
 
 // Both JWT 1 (change-email-confirmation) and JWT 2 (change-email-verification)
-// in Better Auth 1.7.7 carry the same `{email: OLD, updateTo: NEW}` payload —
+// in Better Auth 1.7.16 carry the same `email: OLD, updateTo: NEW` pair —
 // only `requestType` differs. A single tuple marker covers both, including
 // JWT 2 which we never see directly (Better Auth mints it on JWT 1 click).
 function tupleKey(oldEmail: string, newEmail: string): string {

@@ -236,7 +236,7 @@ const WORKSPACE_GROUP: GsGroup = {
 			id: "global-search",
 			label: "Search Fabric",
 			description:
-				"Select Search Fabric beside the navigation, or press Command+K or Ctrl+K. Try searching for Members or Roadmap. Inside a project, it also finds documents by their text. To ask Genie instead, choose Ask Genie at the end of the list or press Command+0 or Ctrl+0.",
+				"Select Search Fabric beside the navigation, or press Command+K or Ctrl+K. Try searching for Members or Roadmap. Inside a project, it also finds documents by their text. To ask Stella instead, choose Ask Stella at the end of the list or press Command+0 or Ctrl+0.",
 			icon: SearchIcon,
 			anchor: "nav-global-search",
 			inMobileNav: false,
@@ -261,7 +261,7 @@ const WORKSPACE_GROUP: GsGroup = {
 		},
 		{
 			id: "nexus",
-			label: "Genie",
+			label: "Stella",
 			description:
 				"Your always-on AI assistant — plan work, draft specs, and answer questions about your projects. The same conversation the floating button opens, as a full page.",
 			icon: SparklesIcon,
@@ -964,7 +964,7 @@ export const GET_STARTED_PAGES: readonly GsPage[] = [
 				id: "overview-metrics",
 				anchor: "overview-metrics",
 				title: "What the AI has to work with",
-				body: "These four counts are the raw material behind every generated doc and roadmap item. A low Context number is usually why AI output feels thin — top it up in the Context tab.",
+				body: "Check how many sources are readable or still processing. Open Context to review files and repository sync. When material is ready, you can prepare a brief in Stella and review the request before sending it.",
 			},
 			{
 				id: "overview-pipeline",
@@ -1616,7 +1616,7 @@ export const GET_STARTED_PAGES: readonly GsPage[] = [
 				id: "artifacts-header",
 				anchor: "artifacts-header",
 				title: "Pages Fabric Agent writes for you",
-				body: "Nothing here is a template. Ask Fabric Agent for a status board, a report or a small tool and it writes the whole page, saves it to this list and explains what it shows. Everyone on the project can open it.",
+				body: "Nothing here is a template. Ask Stella Agent for a status board, a report or a small tool and it writes the whole page, saves it to this list and explains what it shows. Everyone on the project can open it.",
 			},
 			{
 				id: "artifacts-ask",
@@ -1796,20 +1796,20 @@ export const GET_STARTED_PAGES: readonly GsPage[] = [
 			{
 				id: "prompts-tabs",
 				anchor: "prompts-tabs",
-				title: "The control panel for Fabric's AI",
-				body: "Prompts is the library: every prompt you and your team own, filtered by whose default is in force. Actions flips to the same prompts grouped by the work they do — pick the thing you are trying to do and see every prompt that could serve it, with the one currently running marked.",
+				title: "Start with a task",
+				body: "Preview a starter or open it as a draft in Stella. Add your own context before sending.",
 			},
 			{
-				id: "prompts-scope",
-				anchor: "prompts-scope",
-				title: "System, org, or yours",
-				body: "Prompts come in three scopes. You can't edit a SYSTEM prompt in place — the pattern is Duplicate → edit → 'Set as Default', which makes your version win by precedence without touching the global one.",
+				id: "prompts-library",
+				anchor: "prompts-library",
+				title: "Find saved prompts",
+				body: "Open Library for your own, team and system prompts. Actions shows which prompts Fabric uses by default.",
 			},
 			{
 				id: "prompts-new",
 				anchor: "prompts-new",
-				title: "Reusable and templated",
-				body: "Prompts support variables and Handlebars/Mustache/Liquid/Jinja templating, and the same prompt can drive documents, agents, or workflows — write once, parameterize everywhere.",
+				title: "Write your own prompt",
+				body: "Start from scratch or customize a starter. Saving a copy leaves the original unchanged.",
 			},
 		],
 	},

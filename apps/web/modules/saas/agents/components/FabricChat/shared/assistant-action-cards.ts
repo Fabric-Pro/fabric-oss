@@ -3,13 +3,14 @@ interface ActionCardMessage {
 	content?: string;
 	isStreaming?: boolean;
 	isError?: boolean;
+	cancelledAt?: string;
+	truncated?: unknown;
+	toolsFailed?: unknown;
+	pendingConfirmation?: unknown;
+	limit?: unknown;
 }
 
-/**
- * Whether to render the "Suggested next actions" cards for a message. Cards are
- * only for completed, non-error assistant answers with a project attached.
- * (#1644: never show cards on an errored message.)
- */
+/** Only offer follow-up actions on a completed project answer. */
 export function shouldShowAssistantActionCards(
 	message: ActionCardMessage,
 	attachedProjectId: string | undefined | null,
@@ -18,7 +19,12 @@ export function shouldShowAssistantActionCards(
 		message.role === "assistant" &&
 		!message.isStreaming &&
 		!message.isError &&
-		Boolean(message.content) &&
+		!message.cancelledAt &&
+		!message.truncated &&
+		!message.toolsFailed &&
+		!message.pendingConfirmation &&
+		!message.limit &&
+		Boolean(message.content?.trim()) &&
 		Boolean(attachedProjectId)
 	);
 }

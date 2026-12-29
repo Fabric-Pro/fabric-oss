@@ -1,32 +1,13 @@
-/**
- * Fits a Direct turn's conversation history to the model's context window.
- *
- * Direct replays the whole text transcript every turn. Nothing measured it
- * against the model: once a thread with a few large pasted documents grew
- * past the window, the provider refused every following turn and the
- * conversation stayed dead — New chat was the only way out (review F38).
- *
- * The estimate is characters, not tokens: a tokenizer per provider is too
- * heavy for this path. Three characters a token undercounts English prose
- * (~4) on purpose, so the estimate errs toward trimming, and only part of
- * the window is given to the prompt — tool definitions, images and the
- * answer need the rest.
- */
+import {
+	DEFAULT_CONTEXT_WINDOW_TOKENS,
+	promptSpace,
+} from "../lib/chat-context-budget";
+export { DEFAULT_CONTEXT_WINDOW_TOKENS };
 
-/** Used when the resolved model has no catalog context window (an override). */
-export const DEFAULT_CONTEXT_WINDOW_TOKENS = 32_000;
-
-/** Share of the context window the text prompt (system + history + message) may use. */
-const PROMPT_SHARE_OF_CONTEXT = 0.7;
-
-const CHARS_PER_TOKEN = 3;
-
-/**
- * History always gets at least this much, however large the system context
- * (RAG hits, project block) grew — otherwise a heavy context would silently
- * cost the model the whole conversation. Small next to any real window.
- */
-const MIN_HISTORY_CHARS = 12_000;
+/** Reserve the omission note and per-message framing inside the prompt share. */
+const NOTE_SPACE = 320;
+const CUT =
+	"[…earlier part of this message omitted to fit the context window]\n";
 
 /**
  * The model's context window. A model picked in the chat's model picker
@@ -67,6 +48,20 @@ export interface FittedHistory<T extends HistoryEntry> {
 	truncatedNewest: boolean;
 }
 
+// Keep the most recent exchanges ahead of optional retrieval and enrichment.
+// Reserve at most a quarter of usable space and never more than the transcript.
+export function reserveHistory(
+	history: readonly HistoryEntry[],
+	available: number,
+) {
+	const cap = Math.min(12_000, Math.max(0, Math.floor(available / 4)));
+	let bytes = 0;
+	for (let i = history.length - 1; i >= 0 && bytes < cap; i--) {
+		bytes += Buffer.byteLength(history[i].content) + 32;
+	}
+	return Math.min(bytes, cap);
+}
+
 export function historyCharBudget(opts: {
 	contextWindow?: number;
 	fixedPromptChars: number;
@@ -75,10 +70,7 @@ export function historyCharBudget(opts: {
 		opts.contextWindow && opts.contextWindow > 0
 			? opts.contextWindow
 			: DEFAULT_CONTEXT_WINDOW_TOKENS;
-	const promptChars = Math.floor(
-		window * PROMPT_SHARE_OF_CONTEXT * CHARS_PER_TOKEN,
-	);
-	return Math.max(MIN_HISTORY_CHARS, promptChars - opts.fixedPromptChars);
+	return Math.max(0, promptSpace(window) - opts.fixedPromptChars);
 }
 
 /**
@@ -93,28 +85,39 @@ export function historyCharBudget(opts: {
 export function fitHistoryToContext<T extends HistoryEntry>(opts: {
 	history: T[];
 	contextWindow?: number;
-	/** System prompt plus the current message, in characters. */
+	/** Fixed input including the current message and active tool schemas in UTF-8 bytes. */
 	fixedPromptChars: number;
 }): FittedHistory<T> {
-	const budget = historyCharBudget(opts);
+	let budget = historyCharBudget(opts);
 	const nonEmpty = opts.history.filter(
 		(entry) => entry.content.trim().length > 0,
 	);
+	const cost = (entry: T) => Buffer.byteLength(entry.content) + 32;
+	const sizes = nonEmpty.map(cost);
+	if (sizes.reduce((sum, size) => sum + size, 0) > budget) {
+		budget = Math.max(0, budget - NOTE_SPACE);
+	}
 	const kept: T[] = [];
 	let used = 0;
 	let truncatedNewest = false;
 
 	for (let i = nonEmpty.length - 1; i >= 0; i--) {
 		const entry = nonEmpty[i];
-		if (used + entry.content.length <= budget) {
-			kept.unshift(entry);
-			used += entry.content.length;
+		if (used + sizes[i] <= budget) {
+			kept.push(entry);
+			used += sizes[i];
 			continue;
 		}
-		if (kept.length === 0) {
-			kept.unshift({
+		const tail = budget - Buffer.byteLength(CUT) - 32;
+		if (kept.length === 0 && tail > 0) {
+			kept.push({
 				...entry,
-				content: `[…earlier part of this message omitted to fit the context window]\n${entry.content.slice(entry.content.length - budget)}`,
+				content:
+					CUT +
+					Buffer.from(entry.content)
+						.subarray(-tail)
+						.toString()
+						.replace(/^\uFFFD+/, ""),
 			});
 			truncatedNewest = true;
 		}
@@ -122,7 +125,7 @@ export function fitHistoryToContext<T extends HistoryEntry>(opts: {
 	}
 
 	return {
-		history: kept,
+		history: kept.reverse(),
 		omittedCount: nonEmpty.length - kept.length,
 		truncatedNewest,
 	};

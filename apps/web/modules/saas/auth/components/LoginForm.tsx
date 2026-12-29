@@ -84,7 +84,7 @@ export function LoginForm({
 
 	const [showPassword, setShowPassword] = useState(false);
 	const [mounted, setMounted] = useState(false);
-	const verifiedShownRef = useRef(false);
+	const passwordSetShownRef = useRef(false);
 	const [authErrorCode, setAuthErrorCode] = useState<string | null>(null);
 	const [isLockedOut, setIsLockedOut] = useState(false);
 	const [captchaToken, setCaptchaToken] = useState<string | null>(null);
@@ -161,15 +161,11 @@ export function LoginForm({
 	}, []);
 
 	useEffect(() => {
-		if (verifiedShownRef.current) {
+		if (passwordSetShownRef.current) {
 			return;
 		}
-		if (searchParams.get("verified") === "1") {
-			verifiedShownRef.current = true;
-			toast.success(t("auth.verification.confirmed"));
-		}
 		if (searchParams.get("passwordSet") === "1") {
-			verifiedShownRef.current = true;
+			passwordSetShownRef.current = true;
 			toast.success(t("auth.login.hints.passwordSet"));
 		}
 	}, [searchParams, t]);

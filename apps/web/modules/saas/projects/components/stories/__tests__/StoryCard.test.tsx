@@ -34,7 +34,10 @@ vi.mock("next-intl", async (importOriginal) => {
 	return {
 		useLocale: () => fixtureLocale.value,
 		useTranslations: (namespace: string) => {
-			if (namespace === "projects.stories.listRow") {
+			if (
+				namespace === "projects.stories.listRow" ||
+				namespace === "projectBrief"
+			) {
 				return actual.createTranslator({
 					locale: fixtureLocale.value,
 					messages: fixtureLocale.value === "de" ? de : en,
@@ -1497,7 +1500,57 @@ describe("Delivered Loop runs", () => {
 		expect(open).toHaveBeenCalledWith(completed.id);
 		expect(onSelect).not.toHaveBeenCalled();
 	});
+	it("keeps even a recent private task out of run shortcuts", () => {
+		renderWithQueryClient(
+			<StoryCard
+				story={buildStory({
+					tasks: [],
+					latestCodingRun: {
+						...completed,
+						createdAt: new Date(),
+						providerMetadata: { privateSession: true },
+						storyTask: {
+							id: "task",
+							identifier: "T",
+							title: "Task",
+						},
+					},
+				})}
+				projectId="project_1"
+				onSelect={vi.fn()}
+				onDelete={vi.fn()}
+				onCodingRunClick={vi.fn()}
+			/>,
+		);
+		expect(
+			screen.queryByRole("button", {
+				name: /Primary task|Open run for PR/,
+			}),
+		).toBeNull();
+	});
+	it("opens merged work as activity even after transient badges expire", async () => {
+		const open = vi.fn();
+		renderWithQueryClient(
+			<StoryCard
+				story={buildStory({
+					tasks: [],
+					latestCodingRun: { ...completed, mergedAt: new Date() },
+				})}
+				projectId="project_1"
+				onSelect={vi.fn()}
+				onDelete={vi.fn()}
+				onCodingRunClick={open}
+			/>,
+		);
+		expect(
+			screen.queryByRole("button", { name: /Open run for PR/ }),
+		).toBeNull();
+		await userEvent.click(screen.getByRole("button", { name: "Merged" }));
+		expect(open).toHaveBeenCalledWith(completed.id);
+	});
 	it.each([
+		{ kind: "SPIKE" as const },
+		{ storyTask: { id: "task", identifier: "T", title: "Task" } },
 		{ providerMetadata: { privateSession: true } },
 		{ pullRequestNumber: null },
 		{ status: "FAILED" },

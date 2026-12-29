@@ -74,13 +74,9 @@ id = "GHSA-3v2p-hm54-8qcq"
 ignoreUntil = 2027-01-19
 reason = "instrumentation-http 0.221.0 remains only under @azure/monitor-opentelemetry 1.20.1 (latest 1.21.0 still declares ^0.221.0). Its instrumentations are registered only by useAzureMonitor; first-party code builds its only TelemetryClient with useGlobalProviders false, whose provider loads no instrumentation. The registered NodeSDK instrumentation resolves fixed 0.223.2. See SECURITY.md § Documented dismissals."
 
-# No fixed picomatch release exists; every version through 4.0.7 is affected.
-# The dependency-security check limits this ID-wide ignore to the reviewed
-# lockfile versions and fails if first-party source imports a glob compiler.
-[[IgnoredVulns]]
-id = "GHSA-fc5q-39xc-vjpf"
-ignoreUntil = 2027-02-17
-reason = "picomatch 2.3.2/4.0.4/4.0.5 ReDoS needs an attacker-supplied glob pattern. First-party code imports no glob-compiling library; every consumer (build, test, watch and changeset tooling, next-intl's watcher, Vercel microfrontends config, Next.js's bundled copy for images.remotePatterns) compiles patterns from package code or repository config, not from request input (reviewed 2026-11-17). No fixed release exists. See SECURITY.md § Documented dismissals."
+# The former picomatch entry (GHSA-fc5q-39xc-vjpf) was removed 2026-12-21:
+# GitHub withdrew the advisory as not a security issue and osv-scanner flagged
+# the ignore as unused. Its version guard and source scan were retired with it.
 
 # exceljs 4.4.0, the latest release, still declares unzipper ^0.10.11, so the
 # fixed 0.12.4 is out of its range. The dependency-security check limits this
@@ -91,15 +87,27 @@ id = "GHSA-2756-j7rr-9464"
 ignoreUntil = 2027-03-08
 reason = "unzipper 0.10.14 via exceljs 4.4.0 (@repo/rag). The Zip Slip is in unzipper's Extract (string-prefix path check); exceljs calls only Parse in its streaming WorkbookReader, which writes nothing to disk, and first-party code reads workbooks with exceljs's JSZip buffer loader and never names unzipper (reviewed 2026-12-08). The fixed 0.12.4 is outside exceljs's range. See SECURITY.md § Documented dismissals."
 
-# glob 7.2.3 has no fixed 7.x release: the advisory's range is every version
-# below 14.0.6, and the modern copies are overridden to 14.0.6. The
-# dependency-security check limits this ID-wide ignore to the reviewed 7.2.3
-# copy under its three reviewed direct parents; it does not check what calls
-# those parents.
+# domutils has no fixed 3.x release: the fix is 4.1.0, outside htmlparser2 8's
+# range. The dependency-security check limits these two ID-wide ignores to the
+# reviewed copy under html-to-text. It fails if first-party source (outside the
+# guard files) contains the literal name domutils, removeSubsets, getFeed or
+# parseFeed, if a package in that installed chain does not have exactly its
+# reviewed code files, or if those files contain one of the function names
+# anywhere but the reviewed lines: domutils' definitions and exports, and
+# htmlparser2's feed entry point.
 [[IgnoredVulns]]
-id = "GHSA-c6wh-w8c3-cv3g"
-ignoreUntil = 2027-03-15
-reason = "glob 7.2.3 under archiver-utils 2.1.0 / 3.0.4 and rimraf 2.7.1; no 7.x fix exists. The advisory's mechanism (the root path pasted into an absolute ignore pattern, tested on glob 14) is not in glob 7.2.3, but glob 7 brace-expands a caller-supplied ignore pattern, so an absolute ignore pattern built from a directory with braces fails there too. The dismissal rests on no ignore pattern reaching this copy: the parents' reviewed callers pass none. fstream 1.0.12 calls rimraf with a path and no options, and archiver 5.3.2 and zip-stream 4.1.1 never call the archiver-utils functions that reach glob (reviewed 2026-12-15). See SECURITY.md § Documented dismissals."
+id = "GHSA-42h4-gpjh-8xhf"
+ignoreUntil = 2027-03-22
+reason = "domutils 3.2.2 via htmlparser2 8.0.2 and html-to-text 9.0.5 (@repo/rag). The excessive CPU use is in removeSubsets(), which nothing in html-to-text's installed dependency chain names outside domutils' own definition and CommonJS export, and which first-party source outside the dependency guard files never names (reviewed 2026-12-22). The fix is only in 4.1.0; htmlparser2 8.0.2 declares ^3.0.1, and html-to-text 10.0.1, the latest, still reaches domutils 3 through htmlparser2 10. See SECURITY.md § Documented dismissals."
+
+[[IgnoredVulns]]
+id = "GHSA-67qx-9g9r-35qr"
+ignoreUntil = 2027-03-22
+reason = "domutils 3.2.2 via htmlparser2 8.0.2 and html-to-text 9.0.5 (@repo/rag). The multiplied media objects come from getFeed(), which in html-to-text's installed dependency chain only htmlparser2's parseFeed() calls. Outside domutils' and htmlparser2's own definitions, imports and exports, nothing in that chain names either function, and neither does first-party source outside the dependency guard files (reviewed 2026-12-22). The fix is only in 4.1.0, as for GHSA-42h4-gpjh-8xhf above. See SECURITY.md § Documented dismissals."
+
+# The former glob entry (GHSA-c6wh-w8c3-cv3g) was removed 2026-12-21: the
+# advisory now covers only glob 14.0.0 to 14.0.5, so it no longer matches the
+# locked 7.2.3 and osv-scanner flagged the ignore as unused.
 
 # orjson has no fixed release: all three advisories affect the locked 3.11.9
 # and 3.13.0, the latest release when reviewed. It is locked only in packages/fabric-agent-python/uv.lock,

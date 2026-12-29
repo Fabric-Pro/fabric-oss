@@ -17,6 +17,7 @@ vi.mock("../prisma/client", async (original) => ({
 import {
 	countHiddenRoadmapItems,
 	findAccessibleRecent,
+	searchProjects,
 	searchRoadmapItems,
 } from "../prisma/queries/projects/global-search";
 
@@ -45,13 +46,14 @@ describe.skipIf(process.env.RUN_DB_INTEGRATION !== "1")(
 					"deletedAt" timestamp, status text, "initiativesEnabled" boolean,
 					"projectTabConfig" jsonb);
 				CREATE TEMP TABLE project_user_preference ("projectId" text, "userId" text,
-					"projectTabPrefs" jsonb);
+					"projectTabPrefs" jsonb, "lastVisitedAt" timestamp);
 				CREATE TEMP TABLE project_member (id text, "projectId" text, "userId" text,
 					role text, "acceptedAt" timestamp, "expiresAt" timestamp);
 				CREATE TEMP TABLE member (id text, "organizationId" text, "userId" text, role text);
+				CREATE TEMP TABLE project_story_status (id text, "projectId" text, name text);
 				CREATE TEMP TABLE user_story (id text, "projectId" text, title text, identifier text,
 					kind text, "externalId" text, "externalUrl" text, description text,
-					"draftingStage" text DEFAULT 'DRAFT');
+					"draftingStage" text DEFAULT 'DRAFT', "statusId" text, "updatedAt" timestamp);
 
 				INSERT INTO organization VALUES ('org', NULL), ('foreign-org', NULL), ('deleted-org', NOW());
 				INSERT INTO member VALUES ('org-reader', 'org', 'reader', 'admin'),
@@ -73,6 +75,8 @@ describe.skipIf(process.env.RUN_DB_INTEGRATION !== "1")(
 				INSERT INTO user_story VALUES
 					('imported', 'current', 'Imported card', '11', 'FEATURE', 'stable-card-id',
 						'https://app.fizzy.do/example/cards/42?source=test', NULL),
+					('linked', 'mine', 'Linked ticket', '938', 'FEATURE', 'US-123', NULL, NULL),
+					('other-linked', 'mine', 'Other ticket', '939', 'FEATURE', 'US-1230', NULL, NULL),
 					('legacy', 'mine', 'Legacy work item', 'B-042', 'BUG', NULL, NULL, NULL),
 					('plain', 'mine', 'Local work item', '42', 'FEATURE', NULL, NULL, NULL),
 					('external-id', 'mine', 'Synced work item', '10', 'FEATURE', '#42', NULL, NULL),
@@ -103,13 +107,119 @@ describe.skipIf(process.env.RUN_DB_INTEGRATION !== "1")(
 					('pref-hidden', 'reader', '{"hidden":["stories"]}'),
 					('mine', 'reader', '{"hidden":["documents"]}');
 				INSERT INTO user_story VALUES
-					('admin-hidden-item', 'admin-hidden', 'Search design', '17', 'FEATURE', NULL, NULL, NULL),
+					('admin-hidden-item', 'admin-hidden', 'Search design', '17', 'FEATURE', NULL, NULL, NULL, DEFAULT),
 					('admin-hidden-closed', 'admin-hidden', 'Search design', '18', 'FEATURE', NULL, NULL, NULL, 'CLOSED'),
-					('pref-hidden-item', 'pref-hidden', 'Search design', '19', 'FEATURE', NULL, NULL, NULL);
+					('pref-hidden-item', 'pref-hidden', 'Search design', '19', 'FEATURE', NULL, NULL, NULL, DEFAULT);
+				INSERT INTO project_story_status VALUES ('live', 'current', 'In review'), ('other', 'mine', 'Private label');
+				UPDATE user_story SET "updatedAt" = '2026-06-07', "statusId" = 'live' WHERE id = 'feature';
+				UPDATE user_story SET "statusId" = 'other' WHERE id = 'title-match';
 			`);
 		});
 
+		it("ranks a literal project name above recent partial matches before limiting", async () => {
+			await state.client?.query(`
+				INSERT INTO project VALUES
+					('archive', 'Orders_1 archive', 'org', 'reader', NULL, 'ACTIVE', false),
+					('orders', 'Orders_1', 'org', 'reader', NULL, 'ACTIVE', false),
+					('wildcard', 'OrdersX1', 'org', 'reader', NULL, 'ACTIVE', false),
+					('outside', 'Orders_1', 'foreign-org', 'reader', NULL, 'ACTIVE', false);
+				INSERT INTO project_user_preference VALUES ('archive', 'reader', NULL, NOW());
+			`);
+			const lookup = { ...input, query: "orders_1", limit: 1 };
+			const recent = await searchProjects(lookup);
+			expect(recent.map((p) => p.id)).toEqual(["archive"]);
+			expect(recent[0]).not.toHaveProperty("exactName");
+			const named = { ...lookup, preferExactName: true };
+			expect(await searchProjects(named)).toMatchObject([
+				{ id: "orders", exactName: true },
+			]);
+			await state.client?.query(`
+				INSERT INTO project VALUES
+					('orders-copy', 'Orders_1', 'org', 'reader', NULL, 'ACTIVE', false)
+			`);
+			expect(await searchProjects({ ...named, limit: 5 })).toMatchObject([
+				{ id: "orders", exactName: true },
+				{ id: "orders-copy", exactName: true },
+				{ id: "archive", exactName: false },
+			]);
+		});
+
 		afterAll(async () => state.client?.end());
+
+		it("ranks recent equal matches and reads status only inside the authorized project", async () => {
+			const request = {
+				...input,
+				discovery: true,
+				query: "search design",
+			};
+			const candidates = await searchRoadmapItems({
+				...request,
+				currentProjectId: undefined,
+			});
+			expect(candidates.map((row) => row.id)).toEqual([
+				"feature",
+				"other-project-title-match",
+				"title-match",
+				"keyword",
+			]);
+			expect(candidates[0]).not.toHaveProperty("status");
+			const visible = await searchRoadmapItems({
+				...request,
+				scopeProjectId: "current",
+			});
+			expect(visible[0]).toMatchObject({
+				status: "In review",
+				updatedAt: expect.any(Date),
+			});
+			expect(visible[1]).toMatchObject({
+				id: "title-match",
+				status: null,
+			});
+			expect(
+				await searchRoadmapItems({
+					...request,
+					scopeProjectId: "foreign",
+				}),
+			).toEqual([]);
+		});
+		it.each([
+			["F-001", "feature"],
+			["B-42", "legacy"],
+			["TASK-001", "feature"],
+			["us-0123", "linked"],
+		])("matches migrated identifiers exactly for %s", async (query, id) => {
+			const hits = await searchRoadmapItems({
+				...input,
+				discovery: true,
+				query,
+			});
+			if (query === "B-42") {
+				expect(hits.map((row) => row.id)).toEqual(["legacy", "plain"]);
+			} else {
+				expect(hits.map((row) => row.id)).toEqual([id]);
+			}
+		});
+
+		it.each([
+			["current", "F-001", true],
+			["current", "TASK-001", false],
+			["current", "B-001", false],
+			["mine", "us-0123", true],
+		] as const)(
+			"verifies scoped identifiers only for the requested kind or link (%s, %s)",
+			async (scopeProjectId, query, exactTicket) => {
+				const request = { ...input, query, discovery: true };
+				const [hit] = await searchRoadmapItems({
+					...request,
+					scopeProjectId,
+				});
+				expect(hit.exactTicket).toBe(exactTicket);
+				expect(hit).not.toHaveProperty("externalId");
+				expect(
+					(await searchRoadmapItems(request))[0],
+				).not.toHaveProperty("exactTicket");
+			},
+		);
 
 		it.each(["42", "#42", "#042"])(
 			"finds exact ticket numbers in project order for %s",

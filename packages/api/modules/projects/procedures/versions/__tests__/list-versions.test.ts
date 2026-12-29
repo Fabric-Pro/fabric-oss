@@ -16,8 +16,9 @@ import { AI_REFRESH_AUTHOR_ID } from "@repo/utils/document-version-author";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@repo/database", () => ({
-	getDocumentById: vi.fn(),
+	getDocumentVersionTarget: vi.fn(),
 	getDocumentVersions: vi.fn(),
+	getDocumentVersion: vi.fn(),
 	hasProjectAccess: vi.fn(),
 }));
 vi.mock("../../../../../orpc/procedures", () => {
@@ -41,10 +42,12 @@ vi.mock("../../../../../orpc/procedures", () => {
 });
 
 import {
-	getDocumentById,
+	getDocumentVersion,
 	getDocumentVersions,
+	getDocumentVersionTarget,
 	hasProjectAccess,
 } from "@repo/database";
+import { getVersionProcedure } from "../get-version";
 import { listVersionsProcedure } from "../list-versions";
 
 const handler = (
@@ -94,7 +97,7 @@ const givenVersions = (versions: Record<string, unknown>[]) => {
 beforeEach(() => {
 	vi.clearAllMocks();
 	vi.mocked(hasProjectAccess).mockResolvedValue(true as never);
-	vi.mocked(getDocumentById).mockResolvedValue({
+	vi.mocked(getDocumentVersionTarget).mockResolvedValue({
 		id: "doc-1",
 		projectId: "p1",
 	} as never);
@@ -172,7 +175,7 @@ describe("listVersionsProcedure", () => {
 	});
 
 	it("rejects a document that belongs to a different project", async () => {
-		vi.mocked(getDocumentById).mockResolvedValue({
+		vi.mocked(getDocumentVersionTarget).mockResolvedValue({
 			id: "doc-1",
 			projectId: "other-project",
 		} as never);
@@ -181,5 +184,39 @@ describe("listVersionsProcedure", () => {
 			/not found/i,
 		);
 		expect(getDocumentVersions).not.toHaveBeenCalled();
+	});
+});
+
+describe("getVersionProcedure", () => {
+	const get = (
+		getVersionProcedure as unknown as {
+			handler: (request: {
+				input: typeof input & { versionNumber: number };
+				context: typeof ctx;
+			}) => Promise<unknown>;
+		}
+	).handler;
+	const request = { input: { ...input, versionNumber: 1 }, context: ctx };
+	it("checks the scoped target before returning the requested body", async () => {
+		const selected = version();
+		vi.mocked(getDocumentVersion).mockResolvedValueOnce(selected as never);
+		expect(await get(request)).toEqual({ version: selected });
+		expect(getDocumentVersionTarget).toHaveBeenCalledWith(
+			input.projectId,
+			input.documentId,
+		);
+		expect(getDocumentVersion).toHaveBeenCalledWith(input.documentId, 1);
+		expect(getDocumentVersions).not.toHaveBeenCalled();
+	});
+	it("does not read metadata or bodies without project access", async () => {
+		vi.mocked(hasProjectAccess).mockResolvedValueOnce(false);
+		await expect(get(request)).rejects.toMatchObject({ code: "FORBIDDEN" });
+		expect(getDocumentVersionTarget).not.toHaveBeenCalled();
+		expect(getDocumentVersion).not.toHaveBeenCalled();
+	});
+	it("does not fetch a version from another project", async () => {
+		vi.mocked(getDocumentVersionTarget).mockResolvedValueOnce(null);
+		await expect(get(request)).rejects.toMatchObject({ code: "NOT_FOUND" });
+		expect(getDocumentVersion).not.toHaveBeenCalled();
 	});
 });

@@ -19,13 +19,16 @@ export function PersonalAiProvidersTab() {
 	const t = useTranslations("settings.aiProviders.personal");
 	return (
 		<>
-			<p className="mt-4 max-w-2xl text-muted-foreground text-sm leading-6">
+			<ChatgptPlanSettings />
+			<h2 className="mt-6 font-medium text-portal-section">
+				{t("keys")}
+			</h2>
+			<p className="mt-1 max-w-2xl text-muted-foreground text-sm leading-6">
 				{t("intro")}
 			</p>
 			<SettingsList>
 				<AccountAiProvidersSettings />
 			</SettingsList>
-			<ChatgptPlanSettings />
 		</>
 	);
 }

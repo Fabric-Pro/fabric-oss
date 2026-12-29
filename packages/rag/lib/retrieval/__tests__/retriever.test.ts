@@ -109,6 +109,22 @@ describe("RAG Retrieval Module", () => {
 			);
 		});
 
+		it("propagates an outage when an attachment is required", async () => {
+			mockGenerateEmbedding.mockRejectedValueOnce(
+				new Error("embedding unavailable"),
+			);
+			await expect(
+				retrieveContext({
+					chatId: "example-chat",
+					userId: "example-user",
+					organizationId: "example-org",
+					documentIds: ["example-file"],
+					explicitAttachment: true,
+					apiKey: "test-api-key",
+					query: "test",
+				}),
+			).rejects.toThrow("embedding unavailable");
+		});
 		it("should return empty array on error", async () => {
 			mockGenerateEmbedding.mockRejectedValue(
 				new Error("Embedding service unavailable"),
@@ -191,6 +207,13 @@ describe("RAG Retrieval Module", () => {
 			},
 		];
 
+		it("includes verified page metadata in attribution", () => {
+			expect(
+				formatContextForLLM([
+					{ ...mockResults[0], metadata: { pageNumber: 5 } },
+				]),
+			).toContain("ai-overview.pdf, page 5");
+		});
 		it("should return empty string for empty results", () => {
 			const formatted = formatContextForLLM([]);
 			expect(formatted).toBe("");

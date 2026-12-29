@@ -238,6 +238,20 @@ export async function adoptDocumentIntoProjectTenant(document: {
 }
 
 /**
+ * After project authorization, check ownership and the restore guard without
+ * reading the live body, hashing it, or loading the ten latest versions.
+ */
+export function getDocumentVersionTarget(
+	projectId: string,
+	documentId: string,
+) {
+	return db.projectDocument.findUnique({
+		where: { id: documentId, projectId },
+		select: { projectId: true, type: true, status: true },
+	});
+}
+
+/**
  * Get document by ID
  *
  * Returns `currentContentHash`, a hash freshly computed from the live content,
@@ -245,7 +259,10 @@ export async function adoptDocumentIntoProjectTenant(document: {
  * content rather than on the embed-owned `contentHash` column (which stays null
  * until — and is absent/stale whenever — the separate embed step succeeds).
  */
-export async function getDocumentById(documentId: string) {
+export async function getDocumentById(
+	documentId: string,
+	{ includeVersions = true }: { includeVersions?: boolean } = {},
+) {
 	const document = await db.projectDocument.findUnique({
 		where: { id: documentId },
 		// The Proposal artifact's run token and attempt (Fizzy #2801) guard
@@ -262,7 +279,7 @@ export async function getDocumentById(documentId: string) {
 					organizationId: true,
 				},
 			},
-			versions: {
+			versions: includeVersions && {
 				orderBy: { version: "desc" },
 				take: 10, // Last 10 versions
 			},
@@ -275,6 +292,8 @@ export async function getDocumentById(documentId: string) {
 
 	return {
 		...document,
+		// The editor loads history separately when the user opens it.
+		versions: document.versions ?? [],
 		currentContentHash: computeDocumentContentHash(document.content),
 	};
 }

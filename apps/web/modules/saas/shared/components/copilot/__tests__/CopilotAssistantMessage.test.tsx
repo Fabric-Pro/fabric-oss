@@ -12,6 +12,12 @@ function render(ui: Parameters<typeof rtlRender>[0]) {
 import { describe, expect, it, vi } from "vitest";
 import { CopilotAssistantMessage } from "../CopilotAssistantMessage";
 
+const outcomes = vi.hoisted(() => vi.fn());
+vi.mock(
+	"../../../../projects/components/copilot/DocumentAssistantOutcomesProvider",
+	() => ({ useDocumentAssistantOutcomes: outcomes }),
+);
+
 // Mock CopilotKit hooks
 vi.mock("@copilotkit/react-core", () => ({
 	useCopilotChatInternal: vi.fn(),
@@ -605,4 +611,21 @@ describe("CopilotAssistantMessage — Thinking spinner", () => {
 		);
 		expect(screen.queryByRole("status")).not.toBeInTheDocument();
 	});
+});
+
+it("describes a suggested edit without rendering an internal action id", () => {
+	vi.mocked(useCopilotChatInternal).mockReturnValue({
+		messages: [],
+	} as ReturnType<typeof useCopilotChatInternal>);
+	vi.mocked(useAgentStateReadOnly).mockReturnValue({
+		state: { messages: [] },
+	} as ReturnType<typeof useAgentStateReadOnly>);
+	outcomes.mockReturnValueOnce({
+		getOutcomesForMessageId: () => [
+			{ id: "write", name: "confirm_changes" },
+		],
+	});
+	render(<CopilotAssistantMessage {...baseProps} />);
+	expect(screen.queryByText("confirm_changes")).toBeNull();
+	expect(screen.getByText(/Suggested edit|editProposal/)).toBeVisible();
 });

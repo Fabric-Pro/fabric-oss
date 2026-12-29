@@ -47,7 +47,7 @@ export function Sources({
 				<Button
 					variant="ghost"
 					size="sm"
-					className="w-full justify-between px-4 py-2 h-auto font-medium text-sm"
+					className="h-auto max-w-full gap-1.5 px-2 py-1 font-medium text-muted-foreground text-sm"
 				>
 					<span className="flex items-center gap-2">
 						<FileTextIcon className="size-4" />
@@ -74,10 +74,12 @@ export function Sources({
 					</svg>
 				</Button>
 			</CollapsibleTrigger>
-			<CollapsibleContent className="px-4 py-2 space-y-2">
-				{sources.map((source) => (
-					<SourceItem key={source.id} source={source} />
-				))}
+			<CollapsibleContent className="mt-1 border-y border-border">
+				<ul className="m-0 list-none divide-y divide-border p-0">
+					{sources.map((source) => (
+						<SourceItem key={source.id} source={source} />
+					))}
+				</ul>
 			</CollapsibleContent>
 		</Collapsible>
 	);
@@ -88,64 +90,50 @@ interface SourceItemProps {
 }
 
 function SourceItem({ source }: SourceItemProps) {
-	const getIcon = () => {
-		switch (source.type) {
-			case "web":
-				return <LinkIcon className="size-4 text-blue-500" />;
-			case "document":
-				return <FileTextIcon className="size-4 text-green-500" />;
-			case "code":
-				return <FileTextIcon className="size-4 text-purple-500" />;
-			default:
-				return (
-					<FileTextIcon className="size-4 text-muted-foreground" />
-				);
-		}
-	};
+	const Icon = source.type === "web" ? LinkIcon : FileTextIcon;
 
 	return (
-		<div className="rounded-lg border bg-card p-3 hover:bg-accent/50 transition-colors">
-			<div className="flex items-start gap-3">
-				<div className="mt-0.5">{getIcon()}</div>
-				<div className="flex-1 min-w-0 space-y-1">
-					<div className="flex items-start justify-between gap-2">
-						<h4 className="font-medium text-sm leading-tight">
-							{source.title}
-						</h4>
-						{source.url && (
-							<a
-								href={source.url}
-								target="_blank"
-								rel="noopener noreferrer"
-								className="text-primary hover:text-primary/80 transition-colors shrink-0"
-								onClick={(e) => e.stopPropagation()}
-							>
-								<ExternalLinkIcon className="size-3.5" />
-							</a>
-						)}
+		<li className="grid grid-cols-[1rem_minmax(0,1fr)_1.5rem] items-start gap-2 px-2 py-2">
+			<Icon
+				aria-hidden="true"
+				className="mt-1 size-4 text-muted-foreground"
+			/>
+			<div className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
+				<span className="block font-medium text-sm leading-6">
+					{source.title}
+				</span>
+				{source.excerpt && (
+					<p className="text-xs text-muted-foreground line-clamp-2">
+						{source.excerpt}
+					</p>
+				)}
+				{source.metadata && Object.keys(source.metadata).length > 0 && (
+					<div className="flex flex-wrap gap-1 mt-1">
+						{Object.entries(source.metadata)
+							.slice(0, 3)
+							.map(([key, value]) => (
+								<span
+									key={key}
+									className="inline-flex items-center px-2 py-0.5 rounded-full text-xs bg-muted text-muted-foreground"
+								>
+									{key}: {String(value)}
+								</span>
+							))}
 					</div>
-					{source.excerpt && (
-						<p className="text-xs text-muted-foreground line-clamp-2">
-							{source.excerpt}
-						</p>
-					)}
-					{source.metadata &&
-						Object.keys(source.metadata).length > 0 && (
-							<div className="flex flex-wrap gap-1 mt-1">
-								{Object.entries(source.metadata)
-									.slice(0, 3)
-									.map(([key, value]) => (
-										<span
-											key={key}
-											className="inline-flex items-center px-2 py-0.5 rounded-full text-xs bg-muted text-muted-foreground"
-										>
-											{key}: {String(value)}
-										</span>
-									))}
-							</div>
-						)}
-				</div>
+				)}
 			</div>
-		</div>
+			{source.url && (
+				<a
+					aria-label={`Open ${source.title} in a new tab`}
+					href={source.url}
+					target="_blank"
+					rel="noopener noreferrer"
+					className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+					onClick={(e) => e.stopPropagation()}
+				>
+					<ExternalLinkIcon className="size-3.5" />
+				</a>
+			)}
+		</li>
 	);
 }

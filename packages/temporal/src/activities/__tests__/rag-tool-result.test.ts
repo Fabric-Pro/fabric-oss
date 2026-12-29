@@ -32,3 +32,17 @@ describe("recorded RAG tool text", () => {
 		},
 	);
 });
+
+it.each(["project", "workspace"] as const)(
+	"distinguishes a failed %s search from zero matches",
+	(owner) => {
+		const response = ragToolResultText(owner, "query", {
+			unavailable: true,
+			chunkCount: 0,
+			context: "internal diagnostic",
+		});
+		expect(response).toContain("unavailable");
+		expect(response).not.toContain("No relevant");
+		expect(response).not.toContain("internal diagnostic");
+	},
+);

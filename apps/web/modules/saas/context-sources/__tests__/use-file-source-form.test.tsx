@@ -25,9 +25,9 @@ vi.mock("sonner", () => ({
 
 import { FileSourceTabContent } from "../components/FileSourceTabContent";
 import {
-	useFileSourceForm,
 	type FileSourceForm,
 	type UploadedFileRow,
+	useFileSourceForm,
 } from "../hooks/use-file-source-form";
 import type { ContextSourceSubmitAdapter } from "../lib/submit-adapter";
 
@@ -159,8 +159,74 @@ describe("useFileSourceForm — auto-close after a batch settles clean", () => {
 	}) {
 		const form = useFileSourceForm({ adapter, onComplete });
 		formRef.current = form;
-		return null;
+		return <FileSourceTabContent form={form} isLoading={form.isLoading} />;
 	}
+
+	it("bounds the full file pipeline and leaves waiting rows queued across duplicate submits", async () => {
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const adapter: ContextSourceSubmitAdapter = {
+			createUploadUrl: vi.fn(
+				async ({ filename }: { filename: string }) => ({
+					signedUploadUrl: `https://storage.example.com/put/${filename}`,
+					contextId: filename,
+				}),
+			),
+			processFile: vi.fn(async ({ contextId }: { contextId: string }) => {
+				await gate;
+				if (contextId === "7.pdf") {
+					throw new Error("Processing failed");
+				}
+			}),
+			processLink: vi.fn(),
+			createText: vi.fn(),
+			listQueryKey: LIST_KEY,
+		};
+		const client = newQueryClient();
+		const invalidate = vi.spyOn(client, "invalidateQueries");
+		const onComplete = vi.fn();
+		const formRef: { current: FileSourceForm | null } = { current: null };
+		render(
+			<QueryClientProvider client={client}>
+				<HookHarness
+					adapter={adapter}
+					onComplete={onComplete}
+					formRef={formRef}
+				/>
+			</QueryClientProvider>,
+		);
+		const rows = Array.from({ length: 50 }, (_, i) =>
+			makeRow(`${i}.pdf`, "queued"),
+		);
+		let done: Promise<void> | undefined;
+		await act(async () => {
+			formRef.current?.setFiles(rows);
+			done = formRef.current?.upload();
+			await formRef.current?.upload();
+		});
+		expect(adapter.createUploadUrl).toHaveBeenCalledTimes(4);
+		expect(adapter.processFile).toHaveBeenCalledTimes(4);
+		expect(formRef.current?.queueableCount).toBe(46);
+		expect(screen.getAllByLabelText("Queued")).toHaveLength(46);
+		expect(
+			screen.getByRole("button", { name: "Remove 49.pdf" }),
+		).toBeDisabled();
+		await act(async () => {
+			release();
+			await done;
+		});
+		expect(adapter.createUploadUrl).toHaveBeenCalledTimes(50);
+		expect(adapter.processFile).toHaveBeenCalledTimes(50);
+		expect(formRef.current?.files[7].status).toBe("failed");
+		expect(
+			formRef.current?.files.filter((row) => row.status === "completed"),
+		).toHaveLength(49);
+		expect(formRef.current?.isLoading).toBe(false);
+		expect(invalidate).toHaveBeenCalledTimes(1);
+		expect(onComplete).not.toHaveBeenCalled();
+	});
 
 	it("does not close the dialog when a row lands after the settled batch's own snapshot", async () => {
 		const adapter: ContextSourceSubmitAdapter = {

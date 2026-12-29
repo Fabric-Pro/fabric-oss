@@ -506,6 +506,23 @@ describe("listGoogleDriveFolderTree", () => {
 });
 
 describe("lookupGoogleDriveItemsInFolder", () => {
+	it("returns the same version format as imports on request", async () => {
+		const result = await lookupGoogleDriveItemsInFolder(
+			fakeDrive({
+				items: {
+					...TOP,
+					file: pdf("file", {
+						parents: ["top"],
+						md5Checksum: "example",
+					}),
+				},
+			}),
+			{ folderItemId: "top", itemIds: ["file"], includeVersion: true },
+		);
+		expect(result.items).toEqual([
+			{ itemId: "file", state: "inside", contentVersion: "md5:example" },
+		]);
+	});
 	function lookup(
 		items: Record<string, DriveFileRecord | Response>,
 		itemIds: string[],

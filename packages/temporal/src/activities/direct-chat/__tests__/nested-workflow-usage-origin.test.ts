@@ -152,3 +152,24 @@ describe("nested workflow tool usage", () => {
 		},
 	);
 });
+
+it.each([
+	"workspace_rag_query",
+	"workspace_rag_summarize",
+	"project_rag_query",
+])("distinguishes failed retrieval from no matches for %s", async (name) => {
+	const tools = await createBuiltInTools({
+		...context,
+		enabledFabricToolIds: [name],
+	});
+	const fetch =
+		name === "project_rag_query" ? mocks.project : mocks.workspace;
+	fetch.mockResolvedValueOnce({
+		context: "Unavailable",
+		unavailable: true,
+		chunkCount: 0,
+	});
+	expect(await execute(tools, name)).toMatchObject({ unavailable: true });
+	fetch.mockResolvedValueOnce({ context: "", chunkCount: 0 });
+	expect(await execute(tools, name)).not.toHaveProperty("unavailable");
+});

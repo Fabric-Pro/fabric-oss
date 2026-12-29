@@ -486,7 +486,8 @@ describe("ContextPendingItemsList", () => {
 					},
 				},
 			});
-			expect(insideCap).toBe(2000);
+			// Back off without missing the final refresh at the five-minute cap.
+			expect(insideCap).toBe(5000);
 		} finally {
 			Date.now = realNow;
 		}

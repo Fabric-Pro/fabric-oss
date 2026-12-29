@@ -45,6 +45,8 @@ it("renders authorized catalog versions without per-row instance reads", async (
 	api.list.mockResolvedValue({ instances });
 	api.registry.mockResolvedValue({
 		agents: [
+			{ agentId: "fabric-workspace-assistant", displayName: "Stella" },
+			{ agentId: "fabric-ai", displayName: "Stella" },
 			{ agentId: "registered-agent", displayName: "Registered Agent" },
 		],
 	});
@@ -68,9 +70,10 @@ it("renders authorized catalog versions without per-row instance reads", async (
 			/>
 		</QueryClientProvider>,
 	);
-	fireEvent.click(screen.getByRole("button", { name: "Agents" }));
+	fireEvent.click(screen.getByRole("button", { name: "Model & agents" }));
 	await screen.findByRole("button", { name: /Example Agent 99/ });
 	await waitFor(() => expect(client.isFetching()).toBe(0));
+	expect(screen.getAllByRole("button", { name: "Stella" })).toHaveLength(1);
 	expect(api.get).not.toHaveBeenCalled();
 	expect(api.list).toHaveBeenCalledTimes(1);
 	expect(api.registry).toHaveBeenCalledTimes(1);

@@ -240,7 +240,13 @@ export async function loadMcpTools(
 				? { id: { in: mcpFilterIds } }
 				: {}),
 		},
-		include: { mcpServer: true },
+		include: {
+			mcpServer: true,
+			toolConfigs: {
+				where: { isEnabled: false },
+				select: { toolName: true },
+			},
+		},
 	});
 
 	// Filter by step.app prefix if specified
@@ -305,6 +311,9 @@ export async function loadMcpTools(
 						);
 					}
 					const tools = await result.client.tools();
+					for (const denied of config.toolConfigs ?? []) {
+						Reflect.deleteProperty(tools, denied.toolName);
+					}
 					return { config, result, tools };
 				}
 				return null;

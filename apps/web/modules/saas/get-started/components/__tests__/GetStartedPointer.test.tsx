@@ -45,6 +45,10 @@ import {
 } from "../../lib/__tests__/onboarding-state-fixtures";
 import { GetStartedPointer } from "../GetStartedPointer";
 
+let bannerVisible = false;
+vi.mock("@shared/hooks/cookie-consent", () => ({
+	useCookieConsent: () => ({ isBannerVisible: bannerVisible }),
+}));
 const MARKER = "onboarding.tour.pointer.badge";
 const TITLE = "onboarding.tour.pointer.title";
 const CTA = "onboarding.tour.pointer.cta";
@@ -116,6 +120,7 @@ function stubClippedByScroll() {
 }
 
 beforeEach(() => {
+	bannerVisible = false;
 	getState.mockReset();
 	update.mockReset();
 	update.mockResolvedValue({ state: DEFAULT_TOUR_STATE });
@@ -124,6 +129,28 @@ beforeEach(() => {
 });
 
 describe("GetStartedPointer visibility", () => {
+	it("waits for the privacy banner without consuming the session callout", async () => {
+		bannerVisible = true;
+		getState.mockResolvedValue(
+			makeOnboardingStateData({ eligibleForPointer: true }),
+		);
+		const { unmount } = renderPointer();
+		expect(await screen.findByText(MARKER)).toBeInTheDocument();
+		expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
+		unmount();
+		bannerVisible = false;
+		renderPointer();
+		expect(await screen.findByText(TITLE)).toBeInTheDocument();
+	});
+	it("respects Explore on my own after navigation while keeping the launcher", async () => {
+		sessionStorage.setItem("fabric:explore-without-tour:user-1", "1");
+		getState.mockResolvedValue(
+			makeOnboardingStateData({ eligibleForPointer: true }),
+		);
+		renderPointer();
+		expect(await screen.findByText(MARKER)).toBeInTheDocument();
+		expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
+	});
 	it("shows the callout and the marker to an eligible user (AE1)", async () => {
 		getState.mockResolvedValue(
 			makeOnboardingStateData({ eligibleForPointer: true }),

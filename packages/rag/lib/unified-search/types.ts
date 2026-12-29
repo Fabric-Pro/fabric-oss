@@ -72,6 +72,14 @@ export interface UnifiedSearchResult {
 // =============================================================================
 
 export interface ProjectSearchOptions {
+	/** Optional caller-side authorization and freshness checks applied before ranking. */
+	checkChatSources?: (
+		rows: import("../project-contexts/retrieval").RetrievedContext[],
+	) => Promise<{
+		results: import("../project-contexts/retrieval").RetrievedContext[];
+		notes: Map<string, string>;
+		denied?: boolean;
+	}>;
 	/** Project to scope search to */
 	projectId: string;
 	conversationId?: string;
@@ -171,7 +179,7 @@ export interface ProjectSearchResponse {
 	sourcesSearched: UnifiedSearchSourceType[];
 
 	/** Errors from individual sources (non-fatal — other sources still return) */
-	sourceErrors?: Record<UnifiedSearchSourceType, string>;
+	sourceErrors?: Partial<Record<UnifiedSearchSourceType, string>>;
 }
 
 // =============================================================================

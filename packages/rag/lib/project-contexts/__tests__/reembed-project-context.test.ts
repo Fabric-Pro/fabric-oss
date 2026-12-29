@@ -11,10 +11,12 @@ import { UnsupportedEmbeddingModelError } from "@repo/ai/lib/embedding-dimension
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { EmbeddingGenerationError } from "../../embedding/errors";
 
 const mocks = vi.hoisted(() => ({
 	assertEmbeddingModelUsable: vi.fn(),
 	storeProjectContext: vi.fn(),
+	storeProjectContexts: vi.fn(),
 	listProjectContextPointIds: vi.fn(),
 	deleteProjectContextPoints: vi.fn(),
 	deleteProjectContext: vi.fn(),
@@ -22,6 +24,7 @@ const mocks = vi.hoisted(() => ({
 		return (this as { generateEmbedding: unknown }).generateEmbedding;
 	},
 	generateEmbedding: vi.fn(),
+	generateEmbeddings: vi.fn(),
 	chunkText: vi.fn(),
 	enrichChunksWithTenantContext: vi.fn(),
 	routeContentForChunking: vi.fn(),
@@ -39,6 +42,7 @@ vi.mock("@repo/ai", async () => ({
 
 vi.mock("../store", () => ({
 	storeProjectContext: mocks.storeProjectContext,
+	storeProjectContexts: mocks.storeProjectContexts,
 	listProjectContextPointIds: mocks.listProjectContextPointIds,
 	deleteProjectContextPoints: mocks.deleteProjectContextPoints,
 	deleteProjectContext: mocks.deleteProjectContext,
@@ -53,7 +57,7 @@ vi.mock("../../embedding", () => ({
 		return (this as { generateEmbedding: unknown }).generateEmbedding;
 	},
 	generateEmbedding: mocks.generateEmbedding,
-	generateEmbeddings: vi.fn(),
+	generateEmbeddings: mocks.generateEmbeddings,
 }));
 
 vi.mock("../../chunking", () => ({
@@ -116,6 +120,13 @@ function pointFor(storedContextId: string) {
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	mocks.generateEmbeddings.mockImplementation(async (texts: string[]) => ({
+		embeddings: texts.map(() => [0.1, 0.2]),
+	}));
+	mocks.storeProjectContexts.mockImplementation(
+		async (points: Array<{ contextId: string }>) =>
+			points.map((point) => `pt:${point.contextId}`),
+	);
 	mocks.assertEmbeddingModelUsable.mockResolvedValue(undefined);
 	mocks.routeContentForChunking.mockResolvedValue({ kind: "text" });
 	mocks.getProjectRagSettings.mockResolvedValue({
@@ -149,7 +160,7 @@ describe("reembedProjectContext", () => {
 			pointFor("ctx-1-chunk-1"),
 		]);
 		mocks.chunkText.mockReturnValue(chunks(3));
-		mocks.storeProjectContext.mockRejectedValue(
+		mocks.storeProjectContexts.mockRejectedValue(
 			new Error("Wrong input: Vector dimension error"),
 		);
 
@@ -203,9 +214,9 @@ describe("reembedProjectContext", () => {
 		// Snapshot before the first write; delete only after the last.
 		expect(
 			mocks.listProjectContextPointIds.mock.invocationCallOrder[0],
-		).toBeLessThan(mocks.storeProjectContext.mock.invocationCallOrder[0]);
+		).toBeLessThan(mocks.storeProjectContexts.mock.invocationCallOrder[0]);
 		expect(
-			mocks.storeProjectContext.mock.invocationCallOrder.at(-1),
+			mocks.storeProjectContexts.mock.invocationCallOrder.at(-1),
 		).toBeLessThan(
 			mocks.deleteProjectContextPoints.mock.invocationCallOrder[0],
 		);
@@ -320,7 +331,7 @@ describe("embedProjectContext — enrichment owed after a spent ChatGPT plan (Fi
 	});
 
 	it("records nothing when the embed fails", async () => {
-		mocks.storeProjectContext.mockRejectedValue(new Error("qdrant down"));
+		mocks.storeProjectContexts.mockRejectedValue(new Error("qdrant down"));
 
 		await reembedProjectContext(options(LONG));
 
@@ -391,10 +402,10 @@ for (const [label, embed] of [
 	["first embed", embedProjectContext],
 	["re-embed", reembedProjectContext],
 ] as const) {
-	it.each([401, 429, 500])(
-		`${label} writes no points when chunk 1 fails with HTTP %i after chunk 0 embedded`,
+	it.each([401, 403, 429, 500])(
+		`${label} writes no points when the second batch fails with HTTP %i`,
 		async (statusCode) => {
-			mocks.chunkText.mockReturnValue(chunks(3));
+			mocks.chunkText.mockReturnValue(chunks(65));
 			mocks.listProjectContextPointIds.mockResolvedValue([
 				pointFor("ctx-1-chunk-0"),
 				pointFor("ctx-1-chunk-1"),
@@ -409,30 +420,62 @@ for (const [label, embed] of [
 				points.clear();
 			}
 			const before = [...points];
-			mocks.storeProjectContext.mockImplementation(
-				async ({ contextId, content }) => {
-					points.set(pointFor(contextId), content);
-					return pointFor(contextId);
-				},
-			);
-			mocks.generateEmbedding
-				.mockResolvedValueOnce({ embedding: [0.1, 0.2] })
-				.mockResolvedValueOnce({ embedding: [0.3, 0.4] })
-				.mockRejectedValueOnce(
-					Object.assign(new Error("Provider failed on chunk 1"), {
-						statusCode,
+			mocks.storeProjectContexts.mockImplementation(
+				async (rows: Array<{ contextId: string; content: string }>) =>
+					rows.map(({ contextId, content }) => {
+						points.set(pointFor(contextId), content);
+						return pointFor(contextId);
 					}),
+			);
+			mocks.generateEmbeddings
+				.mockResolvedValueOnce({
+					embeddings: Array.from({ length: 32 }, () => [0.3, 0.4]),
+				})
+				.mockRejectedValueOnce(
+					new EmbeddingGenerationError(
+						"Batch embedding generation failed",
+						{
+							credentialSource: "organization",
+							cause: Object.assign(
+								new Error("Provider failed on second batch"),
+								{ statusCode },
+							),
+						},
+					),
 				);
 			const result = await embed(options(LONG));
 			expect(result.success).toBe(false);
-			expect(result.permanentFailure ?? false).toBe(statusCode === 401);
-			expect(mocks.generateEmbedding).toHaveBeenCalledTimes(3);
+			expect(result.permanentFailure ?? false).toBe(
+				statusCode === 401 || statusCode === 403,
+			);
+			expect(
+				mocks.generateEmbeddings.mock.calls.map(
+					([texts]) => texts.length,
+				),
+			).toEqual([32, 32]);
+			expect(mocks.storeProjectContexts).not.toHaveBeenCalled();
 			expect(mocks.storeProjectContext).not.toHaveBeenCalled();
 			expect(mocks.deleteProjectContextPoints).not.toHaveBeenCalled();
 			expect([...points]).toEqual(before);
 		},
 	);
 }
+
+it("keeps old points when the provider changes dimensions between batches", async () => {
+	mocks.chunkText.mockReturnValue(chunks(33));
+	mocks.listProjectContextPointIds.mockResolvedValue([
+		pointFor("ctx-1-chunk-0"),
+	]);
+	mocks.generateEmbeddings
+		.mockResolvedValueOnce({
+			embeddings: Array.from({ length: 32 }, () => [0.3, 0.4]),
+		})
+		.mockResolvedValueOnce({ embeddings: [[0.5]] });
+	const result = await reembedProjectContext(options(LONG));
+	expect(result.success).toBe(false);
+	expect(mocks.storeProjectContexts).not.toHaveBeenCalled();
+	expect(mocks.deleteProjectContextPoints).not.toHaveBeenCalled();
+});
 
 it.each([embedProjectContext, reembedProjectContext])(
 	"rejects an empty later vector before writing any point %#",
@@ -441,12 +484,12 @@ it.each([embedProjectContext, reembedProjectContext])(
 		mocks.listProjectContextPointIds.mockResolvedValue([
 			pointFor("ctx-1-chunk-0"),
 		]);
-		mocks.generateEmbedding
-			.mockResolvedValueOnce({ embedding: [0.1] })
-			.mockResolvedValueOnce({ embedding: [0.2] })
-			.mockResolvedValueOnce({ embedding: [] });
+		mocks.generateEmbeddings.mockResolvedValueOnce({
+			embeddings: [[0.1], []],
+		});
 		const result = await embed(options(LONG));
 		expect(result.success).toBe(false);
+		expect(mocks.storeProjectContexts).not.toHaveBeenCalled();
 		expect(mocks.storeProjectContext).not.toHaveBeenCalled();
 		expect(mocks.deleteProjectContextPoints).not.toHaveBeenCalled();
 	},

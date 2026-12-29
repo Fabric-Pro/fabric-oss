@@ -80,7 +80,16 @@ export function useScopedPartyKitConnection(
 			return;
 		}
 
-		const host = process.env.NEXT_PUBLIC_PARTYKIT_HOST || "localhost:1999";
+		// The response stream works without a live service. Only use the
+		// local fallback when collaboration was explicitly enabled.
+		const host =
+			process.env.NEXT_PUBLIC_PARTYKIT_HOST?.trim() ||
+			(process.env.NEXT_PUBLIC_ENABLE_COLLABORATION === "true"
+				? "localhost:1999"
+				: null);
+		if (!host) {
+			return;
+		}
 		const isLocalHost = isLocalPartyKitHost(host);
 		const resolvedUserId = userId || "anonymous";
 		const requestController = new AbortController();

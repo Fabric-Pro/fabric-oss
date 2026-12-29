@@ -155,6 +155,29 @@ describe("GetStartedSpotlight — centered step CTA", () => {
 	});
 });
 
+it("points to a closed Workbench when a tour step names a grouped tool", async () => {
+	render(
+		<button
+			type="button"
+			data-onboarding-contains="nav-time nav-todos nav-agents"
+		>
+			Workbench
+		</button>,
+	);
+	const group = screen.getByRole("button", { name: "Workbench" });
+	group.scrollIntoView = vi.fn();
+	vi.spyOn(group, "getBoundingClientRect").mockReturnValue(
+		new DOMRect(20, 40, 32, 32),
+	);
+	renderStep({
+		id: "todos",
+		area: "todos",
+		icon: KeyIcon,
+		target: { kind: "anchor", anchorId: "nav-todos", side: "bottom" },
+	});
+	await waitFor(() => expect(group.scrollIntoView).toHaveBeenCalledOnce());
+});
+
 it("spotlights the visible search trigger when a hidden trigger shares its anchor", async () => {
 	render(
 		<>

@@ -379,6 +379,12 @@ vi.mock("@tiptap/react", () => ({
 	EditorContent: () => null,
 }));
 
+vi.mock("@saas/subscriptions/components/SubscribeToggle", () => ({
+	SubscribeToggle: () => null,
+}));
+vi.mock("@saas/prototypes/components/GeneratePrototypeButton", () => ({
+	GeneratePrototypeButton: () => null,
+}));
 vi.mock("next/navigation", () => ({
 	useParams: () => ({}),
 	useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
@@ -571,6 +577,41 @@ beforeEach(() => {
 // ---------------------------------------------------------------------------
 // Clean Spec refresh — "Update Full Spec"
 // ---------------------------------------------------------------------------
+
+it("links a saved story to its own review in the authorized workbench", async () => {
+	const slot = document.createElement("div");
+	document.body.append(slot);
+	try {
+		render(
+			<StoryWorkspace
+				story={
+					{
+						...staleCachedStory,
+						latestCodingRun: {
+							id: "run-1",
+							status: "COMPLETED",
+							provider: "LOOP",
+							createdAt: new Date(),
+							pullRequestNumber: 7,
+						},
+					} as Parameters<typeof StoryWorkspace>[0]["story"]
+				}
+				canEdit
+				projectId="proj-1"
+				projectName="Test Project"
+				maturationV2={false}
+				onClose={vi.fn()}
+				actionSlot={slot}
+			/>,
+		);
+		expect((await screen.findByText("PR #7")).closest("a")).toHaveAttribute(
+			"href",
+			"/app/example-org/projects/proj-1?tab=stories&loopStory=story-1&loopRun=run-1",
+		);
+	} finally {
+		slot.remove();
+	}
+});
 
 describe("StoryWorkspace — Clean Spec refresh resolves its prompt server-side", () => {
 	it.each(["complete", "fail", "post-flush abort"])(

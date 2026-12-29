@@ -198,6 +198,7 @@ const TASK_CAPABILITY_REQUIREMENTS: Record<
 
 // Provider display names
 export const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
+	CUSTOM: "OpenAI-compatible endpoint",
 	GROQ: "Groq",
 	OPENAI_DIRECT: "OpenAI",
 	ANTHROPIC_DIRECT: "Anthropic",
@@ -305,7 +306,7 @@ export function useOrgApiModelPreferences({
 	});
 
 	const generalModels = availableModelsData?.models ?? [];
-	const _modelsByProvider = availableModelsData?.modelsByProvider ?? {};
+
 	const modelsByGatewayAndProvider =
 		availableModelsData?.modelsByGatewayAndProvider ?? {};
 	const configuredProviders = availableModelsData?.configuredProviders ?? [];
@@ -379,6 +380,10 @@ export function useOrgApiModelPreferences({
 	) => {
 		if (taskType === "DECISION") {
 			return provider === "VERCEL_GATEWAY" || provider === "DATABRICKS";
+		}
+		// A compatible text endpoint does not inherit OpenAI transcription.
+		if (taskType === "AUDIO" && provider === "CUSTOM") {
+			return false;
 		}
 		if (taskType === "IMAGE") {
 			return provider !== null && IMAGE_RUNTIME_PROVIDERS.has(provider);
@@ -983,6 +988,12 @@ export function useOrgApiModelPreferences({
 		organizationId,
 		organizationEmbedding,
 		embeddingChoiceChangesIdentity,
+		customEndpoint:
+			defaultProvider === "CUSTOM"
+				? configuredProviders.find(
+						(entry) => entry.provider === "CUSTOM",
+					)
+				: undefined,
 		defaultProvider,
 		clearPendingChanges: () => setPendingChanges({}),
 		organizationSlug,

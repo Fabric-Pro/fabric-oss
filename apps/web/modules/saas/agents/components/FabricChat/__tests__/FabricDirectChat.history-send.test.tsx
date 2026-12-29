@@ -15,7 +15,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import type { Editor } from "@tiptap/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getInterfaceModeChrome } from "../../../lib/interface-mode-chrome";
 
 // Capture every render of the button so the test can assert on its
 // props. We re-export a vi.fn from the mock and read it back below.
@@ -372,10 +371,14 @@ vi.mock("@saas/agents/components/FabricChat/shared", () => ({
 	ChatInput: (props: {
 		onSend: (prompt: string) => void;
 		headerSlot?: React.ReactNode;
+		modelPickerSlot?: React.ReactNode;
+		hasHeaderContent?: boolean;
 	}) => (
 		<>
-			{" "}
-			{props.headerSlot}
+			{props.hasHeaderContent && props.headerSlot}
+			{props.modelPickerSlot && (
+				<div data-testid="welcome-picker">{props.modelPickerSlot}</div>
+			)}
 			<button
 				type="button"
 				onClick={() => props.onSend("third question")}
@@ -388,7 +391,6 @@ vi.mock("@saas/agents/components/FabricChat/shared", () => ({
 	getLatestSuccessfulFrameFromGroups: () => null,
 	InteractiveContentPanel: () => null,
 	ToolCallList: () => null,
-	useTypewriterPlaceholder: () => "",
 }));
 
 vi.mock("@saas/agents/components/FabricChat/shared/SkillAutocomplete", () => ({
@@ -974,19 +976,18 @@ describe("FabricDirectChat dedicated instance scope", () => {
 		expect(streamBodies[0].instanceId).toBe(savedAgent.id);
 		expect(view.container.textContent).toContain("Saved Agent · v2");
 	});
-	it.each(["simple", "advanced"] as const)(
-		"uses the launched saved version instead of a cached global selection in %s mode",
-		async (mode) => {
+	it.each(["models", "all"] as const)(
+		"uses the launched saved version instead of a cached global selection in the %s catalog",
+		async (catalog) => {
 			mockVersionedInstances();
-			const chrome = getInterfaceModeChrome(mode);
 			const { ui, queryClient } = harness({
 				instanceId: savedAgent.id,
 				enabledFabricToolIds: [
 					"project_rag_query",
 					"fabric_create_story",
 				],
-				showAgentPicker: chrome.showAgentPicker,
-				agentPickerCatalog: chrome.agentPickerCatalog,
+				showAgentPicker: true,
+				agentPickerCatalog: catalog,
 			});
 			queryClient.setQueryData(
 				["chat-agent-selection", "user_1", "org_example"],
@@ -1846,4 +1847,21 @@ it("shows a text-only question before Direct begins the turn", async () => {
 	);
 	expect(view.queryByTestId("send-preparation-status")).toBeEmptyDOMElement();
 	expect(view.getAllByText("third question")).toHaveLength(1);
+});
+
+it("shows one model picker without a spare Options row before the first message and keeps it in a thread", async () => {
+	const { ui } = harness({ showAgentPicker: true, showToolPicker: false });
+	const view = render(ui(null, null));
+	const button = { name: "choose plan model" };
+	expect(
+		(await view.findByTestId("welcome-picker")).contains(
+			view.getByRole("button", button),
+		),
+	).toBe(true);
+	view.rerender(ui("conv_old", convOld));
+	await waitFor(() =>
+		expect(view.container.textContent).toContain("second answer"),
+	);
+	expect(view.queryByTestId("welcome-picker")).toBeNull();
+	expect(view.getAllByRole("button", button)).toHaveLength(1);
 });

@@ -4,7 +4,7 @@
  * prompt scrolled inside a sliver of a text box.
  */
 
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { TooltipProvider } from "@ui/components/tooltip";
 import { describe, expect, it, vi } from "vitest";
 import { ChatInput } from "../ChatInput";
@@ -125,4 +125,80 @@ describe("ChatInput textarea auto-size", () => {
 		expect(textarea).toHaveAttribute("rows", "1");
 		expect(textarea.style.height).toBe(`${LINE_HEIGHT}px`);
 	});
+});
+it("discloses options on demand and keeps active context visible", () => {
+	const send = vi.fn();
+	const remove = vi.fn();
+	const editPrompt = vi.fn();
+	const view = (pin: boolean) => (
+		<TooltipProvider>
+			<ChatInput
+				variant="hero"
+				pinHeader={pin}
+				modelPickerSlot={<button type="button">Model</button>}
+				headerSlot={<button type="button">Chat tools</button>}
+				starter={{
+					name: "Review",
+					question: "What changed?",
+					prompt: "Full instructions",
+					remove,
+					editPrompt,
+				}}
+				value=""
+				onChange={vi.fn()}
+				onSend={send}
+			/>
+		</TooltipProvider>
+	);
+	const { rerender } = render(view(false));
+	expect(screen.queryByRole("button", { name: "Chat tools" })).toBeNull();
+	expect(screen.getByRole("button", { name: "Model" })).toBeVisible();
+	const options = screen.getByRole("button", { name: "Options" });
+	fireEvent.click(options);
+	expect(screen.getByRole("button", { name: "Chat tools" })).toBeVisible();
+	fireEvent.click(options);
+	rerender(view(true));
+	expect(screen.getByRole("button", { name: "Chat tools" })).toBeVisible();
+	expect(send).not.toHaveBeenCalled();
+	fireEvent.keyDown(screen.getByRole("textbox", { name: "What changed?" }), {
+		key: "Enter",
+	});
+	expect(send).toHaveBeenCalledOnce();
+	fireEvent.click(screen.getByText("Instructions"));
+	fireEvent.click(screen.getByRole("button", { name: "Edit full prompt" }));
+	expect(editPrompt).toHaveBeenCalledOnce();
+	expect(screen.getByRole("textbox")).toHaveFocus();
+	fireEvent.click(screen.getByRole("button", { name: "Remove starter" }));
+	expect(remove).toHaveBeenCalledOnce();
+	expect(screen.getByRole("textbox")).toHaveFocus();
+});
+
+it("does not offer an empty options panel and lets long drawer questions wrap", () => {
+	const props = {
+		value: "",
+		onChange: vi.fn(),
+		onSend: vi.fn(),
+		headerSlot: <div />,
+		hasHeaderContent: false,
+	};
+	const { rerender } = render(
+		<TooltipProvider>
+			<ChatInput {...props} variant="hero" />
+		</TooltipProvider>,
+	);
+	expect(screen.queryByRole("button", { name: "Options" })).toBeNull();
+	const starter = {
+		name: "Diagnose",
+		prompt: "Prompt",
+		question:
+			"What did you expect the software to do, and what happened instead?",
+		remove: vi.fn(),
+		editPrompt: vi.fn(),
+	};
+	rerender(
+		<TooltipProvider>
+			<ChatInput {...props} starter={starter} />
+		</TooltipProvider>,
+	);
+	expect(screen.getByText(starter.question)).toBeVisible();
 });

@@ -1,66 +1,19 @@
 ---
 title: KI-Chat
 description: Konversationelle KI-Oberfläche mit Dokumentenkontext, Tool-Integration und mehreren Reasoning-Modi.
-audience: Organisationsmitglieder, die Genie verwenden
+audience: Organisationsmitglieder, die Stella verwenden
 owner: Platform team
 ---
 
 Der KI-Chat ist die primäre Möglichkeit, mit Fabrics KI-Fähigkeiten zu interagieren. Er unterstützt Echtzeit-Streaming, Dokument-Uploads für Kontext, MCP-Tool-Ausführung und mehrere Reasoning-Tiefen.
 
-## Chat-Modi
+## Mit Stella chatten
 
-Fabric bietet zwei Chat-Modi, die jeweils für unterschiedliche Aufgaben geeignet sind:
+Wählen Sie **Stella** in der Seitenleiste oder drücken Sie **Strg+J** (Mac **⌘J**). Stellen Sie Ihre Frage oder wählen Sie einen Vorschlag und bearbeiten Sie ihn vor dem Senden.
 
-### Direkter Chat
+Stella beantwortet kurze Fragen und bearbeitet mehrstufige Aufgaben im selben Chat. Unter **Chat options** können Sie für eine Recherche **Deep research** wählen oder für normale Antworten **Reasoning** anpassen.
 
-Am besten für schnelle Gespräche und einfache Aufgaben geeignet:
-
-- Echtzeit-Streaming-Antworten
-- Direkte MCP-Tool-Ausführung
-- Dokument-Upload und RAG-Kontext
-- Semantische Gedächtnis-Integration
-- Gesprächspersistenz
-
-### Orchestrator-Chat
-
-Am besten für komplexe, mehrstufige Aufgaben geeignet:
-
-- Dauerhafte, workflow-basierte Ausführung
-- Multi-Agenten-Aufgabenkoordination
-- Mensch-im-Prozess-Genehmigungsflüsse
-- Aufgabenplan-Visualisierung und Fortschriftsverfolgung
-- Schrittweises Reasoning mit Überprüfung
-
-## Reasoning-Tiefe
-
-Die Tiefe des KI-Reasonings hängt vom Modell und Aufgabentyp ab, den Sie konfiguriert haben. Modelle mit Reasoning-Fähigkeiten (wie o1 oder DeepSeek R1) bieten tiefere Analyse mit schrittweiser Überprüfung, während schnelle Modelle (wie GPT-4o-mini oder Llama über Groq) auf Geschwindigkeit optimieren.
-
-Konfigurieren Sie Modellpräferenzen pro Aufgabentyp unter **Einstellungen → KI-Anbieter**. Details unter [KI-Anbieter](/docs/features/ai-providers).
-
-## Ein Gespräch starten
-
-<Steps>
-  <Step>
-    ### KI-Chat öffnen
-
-    Wählen Sie in der linken Seitenleiste **Genie**, um den KI-Chat zu öffnen.
-  </Step>
-
-  <Step>
-    ### Ihren Ansatz wählen
-
-    Sie können starten mit:
-
-    - **Freitext** — Geben Sie Ihre Frage oder Aufgabe direkt ein
-    - **Mit Dokumenten** — Laden Sie Dateien für Kontext hoch, bevor Sie fragen
-  </Step>
-
-  <Step>
-    ### Ihre Nachricht senden
-
-    Geben Sie Ihre Nachricht ein und drücken Sie die Eingabetaste. Die KI streamt ihre Antwort in Echtzeit.
-  </Step>
-</Steps>
+Über **History** öffnen Sie frühere Gespräche. Im Arbeitsbereich können Sie auch **Files**, **Projects**, **Frames**, **Tools** und bei Stella **Agents** auswählen.
 
 ## Dokument-Upload
 
@@ -91,9 +44,21 @@ Laden Sie Dokumente hoch, um der KI Kontext über Ihre Arbeit zu geben. Die KI v
 | **Bereit** | Dokument für RAG-Abruf verfügbar |
 | **Fehlgeschlagen** | Verarbeitung hat einen Fehler gefunden |
 
+### Antworten anhand von Projektquellen prüfen
+
+In einem privaten Direktchat kann Stella bei aktivierter Bibliothekssuche auch ohne Anhang nach Quellen suchen. Die Suche berücksichtigt ein passendes oder kürzlich besuchtes Projekt (bis zu drei bei aktivierten projektübergreifenden Entwürfen) und zwölf zuletzt aktualisierte Arbeitsbereiche mit verarbeiteten Dokumenten. Nenne ein Projekt, um die Suche einzuschränken. Bei Rückfragen kann Stella bis zu fünf frühere Fragen aus demselben privaten Chat abrufen.
+
+Bitte für ein Diagramm um einen Vergleich mit Einheiten und Quellen. Öffne die Datentabelle, um die Werte zu prüfen. Unter der letzten vollständigen Projektantwort kannst du den Entwurf für ein Dokument oder einen Umsetzungsplan vorbereiten. Prüfe die Anfrage vor dem Absenden. Öffne das verknüpfte Feature, um vor dem Start die Factory und die Repositorys zu prüfen.
+
+Füge das Projekt und die Arbeitsbereiche hinzu, die Stella durchsuchen soll. Frage zum Beispiel „Vergleiche die Freigabekriterien im Anforderungsdokument und in den Besprechungsnotizen. Nenne die Quellen und zeige Widersprüche auf.“ Frage anschließend „Bei welchen Kriterien steht noch eine Entscheidung aus?“
+
+Stella prüft bei der Suche deine Zugriffsrechte. Eine Projekteinladung allein gewährt keinen Zugriff auf einen verknüpften Arbeitsbereich. Fehlt eine Quelle, prüfe, ob du sie öffnen kannst und die Verarbeitung abgeschlossen ist. Bei einer unvollständigen Suche waren einzelne Quellen nicht verfügbar. Ein fehlender Treffer belegt nicht, dass eine Entscheidung ausgeblieben ist.
+
 ## MCP-Tool-Integration
 
-Wenn MCP-Server konfiguriert sind, kann die KI ihre Tools während Gesprächen nutzen.
+### Gespeichertes GitHub-Konto verwenden
+
+Öffne **Connections → MCP servers → Add connection** und wähle **GitHub**. Wenn deine Organisation die Verwaltung von Zugangsdaten aktiviert hat und du ein unterstütztes GitHub-Konto gespeichert hast, wähle es aus oder klicke auf **Use another account**. Fabric prüft vor dem Speichern, ob GitHub Tools bereitstellt. Wähle die Repositories in jedem Projekt separat aus.
 
 ### Tool-Vorschläge
 
@@ -131,7 +96,7 @@ Der Fabric Agent liest jede Nachricht im Kontext der Stelle, von der aus Sie fra
 
 ### Verlauf
 
-Öffnen Sie auf der Genie-Seite **History** in der Seitenleiste. Wählen Sie im Genie-Drawer **Conversation history** in der Kopfzeile. Beide Ansichten zeigen dieselbe Liste.
+Öffnen Sie auf der Stella-Seite **History** in der Seitenleiste. Wählen Sie im Stella-Drawer **Conversation history** in der Kopfzeile. Beide Ansichten zeigen dieselbe Liste.
 
 - **Mine**, **Shared with your organization** und **Archived** wechseln, welche Gespräche aufgelistet werden.
 - Die **Suche** findet Wörter oder Wortgruppen in Titeln und Nachrichten der Gespräche in der ausgewählten Ansicht.
@@ -186,7 +151,7 @@ Die KI kann während eines Gesprächs Workflows vorschlagen und ausführen:
 
 ## Mandantenfähige Unterstützung
 
-Genie führt für jede Organisation einen eigenen Verlauf. Unter **Mine** sehen Sie die Gespräche, die Sie in der aktuellen Organisation begonnen haben. Diese Gespräche bleiben privat, solange Sie sie nicht für die Organisation freigeben.
+Stella führt für jede Organisation einen eigenen Verlauf. Unter **Mine** sehen Sie die Gespräche, die Sie in der aktuellen Organisation begonnen haben. Diese Gespräche bleiben privat, solange Sie sie nicht für die Organisation freigeben.
 
 ---
 

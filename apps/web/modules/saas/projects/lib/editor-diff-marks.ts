@@ -36,6 +36,8 @@ export interface DiffRange {
 	type: "addition" | "deletion";
 	/** A whole table the AI added or removed, carried as the table's `diff` attribute. */
 	table?: boolean;
+	/** Adjacent deleted and inserted prose reviewed as one replacement. */
+	replacement?: [DiffRange, DiffRange];
 	/**
 	 * A list block moved to another level: the whole-line deletions and
 	 * additions it is shown as, answered together as one change. The range
@@ -60,9 +62,16 @@ export interface DiffRange {
  * A list block moved to another level is one change (`withMovedBlocks`).
  */
 export function findDiffRanges(doc: ProseMirrorNode): DiffRange[] {
+	return collectRanges(doc);
+}
+
+function collectRanges(
+	doc: ProseMirrorNode,
+	nonProse?: Set<number>,
+): DiffRange[] {
 	const ranges: MarkedRange[] = [];
 
-	doc.descendants((node, pos) => {
+	doc.descendants((node, pos, parent) => {
 		if (!node.isText && !node.isInline) {
 			const diff = node.type.name === "table" ? node.attrs.diff : null;
 			if (diff !== "added" && diff !== "deleted") {
@@ -81,6 +90,16 @@ export function findDiffRanges(doc: ProseMirrorNode): DiffRange[] {
 		for (const mark of node.marks) {
 			const type = DIFF_MARK_TYPES.get(mark.type.name);
 			if (type !== undefined) {
+				if (
+					nonProse &&
+					(!node.isText ||
+						parent?.type.spec.code ||
+						node.marks.some(
+							(m) => m.type.name === "link" || m.type.spec?.code,
+						))
+				) {
+					nonProse.add(pos);
+				}
 				const { move } = mark.attrs;
 				ranges.push({
 					from: pos,
@@ -104,6 +123,9 @@ export function findDiffRanges(doc: ProseMirrorNode): DiffRange[] {
 			prev.move === range.move &&
 			prev.to === range.from
 		) {
+			if (nonProse?.has(range.from)) {
+				nonProse.add(prev.from);
+			}
 			prev.to = range.to;
 		} else {
 			merged.push({ ...range });
@@ -111,6 +133,37 @@ export function findDiffRanges(doc: ProseMirrorNode): DiffRange[] {
 	}
 
 	return withMovedBlocks(doc, merged);
+}
+
+/** Pair adjacent prose edits only for review. Both halves still use the
+ * original marks and a single transaction, so Undo restores the whole edit. */
+export function findReviewChanges(doc: ProseMirrorNode): DiffRange[] {
+	const changes: DiffRange[] = [];
+	const nonProse = new Set<number>();
+	for (const range of collectRanges(doc, nonProse)) {
+		const prev = changes.at(-1);
+		if (
+			prev?.type === "deletion" &&
+			range.type === "addition" &&
+			prev.to === range.from &&
+			!prev.table &&
+			!range.table &&
+			!prev.moved &&
+			!range.moved &&
+			!prev.replacement &&
+			!nonProse.has(prev.from) &&
+			!nonProse.has(range.from)
+		) {
+			changes[changes.length - 1] = {
+				...prev,
+				to: range.to,
+				replacement: [prev, range],
+			};
+			continue;
+		}
+		changes.push(range);
+	}
+	return changes;
 }
 
 /** A change found in the document, with the moved block it is part of. */
@@ -383,7 +436,9 @@ function deleteChangeText(tr: Transaction, from: number, to: number) {
  * - A moved list block: each of its lines, as above
  */
 function acceptRange(tr: Transaction, range: DiffRange) {
-	if (range.moved) {
+	if (range.replacement) {
+		answerLastToFirst(tr, range.replacement, acceptRange);
+	} else if (range.moved) {
 		answerLastToFirst(tr, range.moved, acceptRange);
 	} else if (range.table) {
 		if (range.type === "addition") {
@@ -409,7 +464,9 @@ function acceptRange(tr: Transaction, range: DiffRange) {
  * - A moved list block: each of its lines, as above
  */
 function rejectRange(tr: Transaction, range: DiffRange) {
-	if (range.moved) {
+	if (range.replacement) {
+		answerLastToFirst(tr, range.replacement, rejectRange);
+	} else if (range.moved) {
 		answerLastToFirst(tr, range.moved, rejectRange);
 	} else if (range.table) {
 		if (range.type === "addition") {

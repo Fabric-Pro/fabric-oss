@@ -133,6 +133,94 @@ beforeEach(() => {
 });
 
 describe("updateDocumentWithContextProcedure — preview failures a person can act on (Fizzy #2946)", () => {
+	it("distinguishes an unavailable index from a successful empty search", async () => {
+		mocks.fetchProjectContextSources.mockResolvedValueOnce({
+			contextItems: [],
+			retrievalFailed: true,
+		});
+		await expect(
+			handlers.updateWithContext(previewInput()),
+		).rejects.toMatchObject({
+			code: "SERVICE_UNAVAILABLE",
+			data: { code: "CONTEXT_SEARCH_UNAVAILABLE" },
+		});
+		expect(mocks.fetchProjectContextSources).toHaveBeenCalledWith(
+			expect.objectContaining({ failOnRetrievalError: true }),
+		);
+		expect(mocks.runContextUpdate).not.toHaveBeenCalled();
+	});
+	it("limits the evidence list to distinct labels and dates from this preview", async () => {
+		const item = {
+			sourceLabel: "Release notes",
+			sourceDate: "2026-03-01T05:00:00Z",
+			sourceLinkOrId: "internal",
+			content: "raw",
+		};
+		mocks.fetchProjectContextSources.mockResolvedValueOnce({
+			contextItems: [
+				item,
+				item,
+				{ ...item, sourceLabel: "Overview", overview: true },
+				{ ...item, sourceLabel: "Offline", unavailable: true },
+				{ ...item, sourceDate: "undated" },
+			],
+		});
+		mocks.runContextUpdate.mockResolvedValueOnce({
+			hasRelevantContext: true,
+			updatedDocument: "New",
+			needsHumanResolution: true,
+			summary: "Review",
+		});
+		expect(await handlers.updateWithContext(previewInput())).toMatchObject({
+			previewSources: [
+				{ label: item.sourceLabel, date: "2026-03-01" },
+				{ label: item.sourceLabel, date: null },
+			],
+			needsHumanResolution: true,
+		});
+	});
+	it("distinguishes provider setup from a search outage", async () => {
+		mocks.fetchProjectContextSources.mockImplementationOnce(
+			({ onRetrievalError }) => {
+				onRetrievalError(
+					Object.assign(new Error("setup"), {
+						providerConfiguration: true,
+					}),
+				);
+				return { retrievalFailed: true, contextItems: [] };
+			},
+		);
+		await expect(
+			handlers.updateWithContext(previewInput()),
+		).rejects.toMatchObject({
+			code: "PRECONDITION_FAILED",
+			data: { code: "CONTEXT_SEARCH_NOT_CONFIGURED" },
+		});
+	});
+	it("keeps the live sources usable and warns that search was incomplete", async () => {
+		mocks.fetchProjectContextSources.mockResolvedValueOnce({
+			retrievalFailed: true,
+			contextItems: [{ sourceLabel: "Chat" }],
+		});
+		mocks.runContextUpdate.mockResolvedValueOnce({
+			hasRelevantContext: true,
+			updatedDocument: "New",
+			summary: "Review",
+		});
+		expect(await handlers.updateWithContext(previewInput())).toMatchObject({
+			summary: expect.stringContaining("Only the remaining sources"),
+			proposedContent: "New",
+		});
+	});
+	it("keeps rejected provider credentials classifiable by the API boundary", async () => {
+		mocks.fetchProjectContextSources.mockImplementationOnce(
+			({ onRetrievalError }) =>
+				onRetrievalError(new Error("Invalid API key")),
+		);
+		await expect(
+			handlers.updateWithContext(previewInput()),
+		).rejects.toMatchObject({ name: "ProviderCredentialRejectedError" });
+	});
 	it("codes the missing AI provider, keeping its oRPC code and message", async () => {
 		// `runContextUpdate` answers null for exactly one thing: no provider.
 		mocks.runContextUpdate.mockResolvedValue(null);

@@ -24,7 +24,11 @@ vi.mock("@repo/database", () => ({
 		},
 	},
 	waitForDocumentsReady: vi.fn(),
-	filterWorkspaceIdsForTenant: vi.fn(),
+	readableWorkspaceWhere: (userId: string, organizationId: string) => ({
+		userId,
+		organizationId,
+	}),
+	filterSearchWorkspaceIds: vi.fn(),
 	getDefaultRagSettings: vi.fn(),
 	getEffectiveRagSettings: vi.fn(),
 }));

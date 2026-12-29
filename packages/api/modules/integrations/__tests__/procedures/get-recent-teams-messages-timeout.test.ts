@@ -79,3 +79,61 @@ it("keeps successful messages and reports the timed-out context as an error", as
 		message,
 	);
 });
+
+vi.mock("@repo/integrations/slack", () => ({ executeSlackTool: execute }));
+
+import { hasProjectAccess } from "@repo/database";
+import { getRecentSlackMessagesProcedure } from "../../procedures/get-recent-slack-messages";
+
+it.each([
+	[getRecentTeamsMessagesProcedure, "hasTeamsIntegration"],
+	[getRecentSlackMessagesProcedure, "hasSlackIntegration"],
+] as const)(
+	"checks linked sources without provider traffic for %s",
+	async (procedure, flag) => {
+		execute.mockClear();
+		findMany.mockClear();
+		const { handler } = procedure as unknown as {
+			handler: (args: unknown) => Promise<unknown>;
+		};
+		const args = {
+			input: { projectId: "example-project", includeMessages: false },
+			context: {
+				user: { id: "example-user" },
+				session: { activeOrganizationId: "example-org" },
+			},
+		};
+		vi.mocked(hasProjectAccess).mockResolvedValueOnce(false);
+		await expect(handler(args)).rejects.toMatchObject({
+			code: "FORBIDDEN",
+		});
+		expect(findMany).not.toHaveBeenCalled();
+		findMany.mockResolvedValueOnce([]);
+		expect(await handler(args)).toEqual({
+			[flag]: false,
+			messages: [],
+			error: null,
+		});
+		findMany.mockResolvedValueOnce([
+			{
+				id: "team",
+				metadata: {
+					provider: "MICROSOFT_TEAMS",
+					chatType: "chat",
+					chatId: "chat",
+					chatTopic: "Chat",
+				},
+			},
+			{
+				id: "channel",
+				metadata: { provider: "SLACK", channelId: "channel" },
+			},
+		]);
+		expect(await handler(args)).toEqual({
+			[flag]: true,
+			messages: [],
+			error: null,
+		});
+		expect(execute).not.toHaveBeenCalled();
+	},
+);

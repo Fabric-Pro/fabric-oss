@@ -65,6 +65,7 @@ import {
 	deleteProjectContextPoints,
 	listProjectContextPointIds,
 	storeProjectContext,
+	storeProjectContexts,
 } from "./store";
 
 /**
@@ -892,106 +893,80 @@ async function embedWithChunking(
 		);
 	}
 
-	// Normalize provider config
+	// Resolve and meter per batch. The shared generator also splits by token
+	// budget. Finish all batches before replacing any existing point.
 	const providerConfig = normalizeProviderConfig(apiKey ?? "");
-
-	// Generate every embedding before overwriting any deterministic point id.
-	let firstQdrantId: string | undefined;
-	const pointIds: string[] = [];
-	let successCount = 0;
 	const chunkEmbeddings: number[][] = [];
-
-	for (const chunk of enrichedChunks) {
-		try {
-			const embeddingResult = await generateEmbedding(
-				chunk.enrichedContent,
-				{
-					userId,
-					organizationId,
-					projectId,
-					featureKey: "knowledge-index",
-					tags: [
-						"project-context",
-						type.toLowerCase(),
-						`chunk-${chunk.index}`,
-					],
-				},
-				providerConfig,
-			);
-
-			if (!embeddingResult?.embedding?.length) {
-				throw new Error("Empty embedding result");
-			}
-			chunkEmbeddings.push(embeddingResult.embedding);
-		} catch (error) {
-			if (error instanceof UnsupportedEmbeddingModelError) {
-				return { success: false, error: error.message, refusal: error };
-			}
-			const errorMsg =
-				error instanceof Error ? error.message : String(error);
-			logger.error(
-				`[AutoEmbed] Failed to embed chunk ${chunk.index}: ${errorMsg}`,
-			);
-			// Stop this document on the first failed call; transient failures
-			// still let the enclosing activity retry, permanent ones do not.
-			return {
-				success: false,
-				error: `Failed to embed chunk ${chunk.index}: ${errorMsg}`,
-				...(isPermanentProviderFailure(error)
-					? { permanentFailure: true }
-					: {}),
-			};
+	const batchSize = 32;
+	for (let start = 0; start < enrichedChunks.length; start += batchSize) {
+		const batch = enrichedChunks.slice(start, start + batchSize);
+		const { embeddings } = await generateEmbeddings(
+			batch.map((chunk) => chunk.enrichedContent),
+			{
+				userId,
+				organizationId,
+				projectId,
+				featureKey: "knowledge-index",
+				tags: ["project-context", type.toLowerCase()],
+			},
+			providerConfig,
+		);
+		const width = (chunkEmbeddings[0] ?? embeddings[0])?.length;
+		if (
+			!width ||
+			embeddings.length !== batch.length ||
+			batch.some((_, i) => embeddings[i]?.length !== width)
+		) {
+			throw new Error("Incomplete project context embeddings");
 		}
+		chunkEmbeddings.push(...embeddings);
 	}
-
-	if (chunkEmbeddings.length === 0) {
+	if (!chunkEmbeddings.length) {
 		return { success: false, error: "Failed to embed any chunks" };
 	}
 
-	for (const [index, chunk] of enrichedChunks.entries()) {
-		// Use contextId-chunkIndex as unique ID for each chunk
-		const chunkContextId =
-			enrichedChunks.length > 1
-				? `${contextId}-chunk-${chunk.index}`
-				: contextId;
+	const pointIds = await storeProjectContexts(
+		enrichedChunks.map((chunk, index) => {
+			// Use contextId-chunkIndex as unique ID for each chunk
+			const chunkContextId =
+				enrichedChunks.length > 1
+					? `${contextId}-chunk-${chunk.index}`
+					: contextId;
 
-		// IMPORTANT: Always set originalContextId so filter-based deletion
-		// can find and delete ALL chunks for a context (fixes orphaned chunk issue)
-		const qdrantId = await storeProjectContext({
-			contextId: chunkContextId,
-			projectId: owner.projectId,
-			userId,
-			organizationId,
-			content: chunk.originalContent,
-			embedding: chunkEmbeddings[index],
-			metadata: {
-				type: specRoute.kind === "openapi" ? "API_SPEC" : type,
-				filename: metadata?.filename,
-				sourceUrl: metadata?.sourceUrl,
-				sourceTitle: metadata?.sourceTitle,
-				provider: metadata?.provider,
-				// Endpoint/model identity on spec chunks; empty otherwise.
-				...(specPayloads[chunk.index] ?? {}),
-				chunkIndex: chunk.index,
-				totalChunks: enrichedChunks.length,
-				headings: chunk.metadata.headings,
-				section: chunk.metadata.section,
-				// originalContextId enables filter-based deletion of all chunks
-				originalContextId: contextId,
-				// See the single-chunk path: a long captured conversation
-				// chunks like anything else, and every one of its chunks has
-				// to resolve back to the bundle row.
-				conversationBundleId: metadata?.conversationBundleId,
-				parentContextId: metadata?.parentContextId,
-			},
-		});
-
-		if (!firstQdrantId) {
-			firstQdrantId = qdrantId;
-		}
-		pointIds.push(qdrantId);
-		successCount++;
-	}
+			// IMPORTANT: Always set originalContextId so filter-based deletion
+			// can find and delete ALL chunks for a context (fixes orphaned chunk issue)
+			return {
+				contextId: chunkContextId,
+				projectId: owner.projectId,
+				userId,
+				organizationId,
+				content: chunk.originalContent,
+				embedding: chunkEmbeddings[index],
+				metadata: {
+					type: specRoute.kind === "openapi" ? "API_SPEC" : type,
+					filename: metadata?.filename,
+					sourceUrl: metadata?.sourceUrl,
+					sourceTitle: metadata?.sourceTitle,
+					provider: metadata?.provider,
+					// Endpoint/model identity on spec chunks; empty otherwise.
+					...(specPayloads[chunk.index] ?? {}),
+					chunkIndex: chunk.index,
+					totalChunks: enrichedChunks.length,
+					headings: chunk.metadata.headings,
+					section: chunk.metadata.section,
+					// originalContextId enables filter-based deletion of all chunks
+					originalContextId: contextId,
+					// See the single-chunk path: a long captured conversation
+					// chunks like anything else, and every one of its chunks has
+					// to resolve back to the bundle row.
+					conversationBundleId: metadata?.conversationBundleId,
+					parentContextId: metadata?.parentContextId,
+				},
+			};
+		}),
+	);
+	const firstQdrantId = pointIds[0];
+	const successCount = pointIds.length;
 
 	// Update database with embedding status (use first chunk's ID).
 	// See `skipDbUpdate` doc in EmbedContextOptions.

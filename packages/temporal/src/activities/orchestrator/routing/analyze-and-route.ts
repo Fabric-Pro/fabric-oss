@@ -27,6 +27,7 @@ import {
 import type { RoutingDecision } from "../../../workflows/orchestrator/types";
 import { usageOriginFields } from "../../../workflows/orchestrator/usage-attribution";
 import { getRoutingSystemPrompt } from "../../prompts";
+import { artifactTools } from "../../shared/stella-turn";
 import { getAgentCapabilities } from "../delegation/agent-capabilities";
 import {
 	compareRegisteredAgentPrecedence,
@@ -207,9 +208,7 @@ async function routeTask(
 
 	if (userIntent.requestedFrameOutput) {
 		const requestedToolName =
-			userIntent.requestedFrameOutput === "slideshow"
-				? "fabric_create_slideshow"
-				: "fabric_create_frame";
+			artifactTools[userIntent.requestedFrameOutput];
 		const existingToolNames = new Set(
 			boostedToolResults.map((tool) => tool.toolName),
 		);

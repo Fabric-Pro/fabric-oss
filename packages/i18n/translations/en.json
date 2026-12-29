@@ -1,4 +1,17 @@
 {
+	"workItemActions": {
+		"changedFiles": "Changed files",
+		"diffPrevious": "Previous change",
+		"diffNext": "Next change",
+		"diffWrap": "Wrap lines",
+		"checking": "Checking the pull request…",
+		"github": "GitHub settings"
+	},
+	"projectMeetingStatus": {
+		"checkFailed": "Couldn’t check linked meetings.",
+		"checkAgain": "Check again",
+		"reviewSync": "Review sync"
+	},
 	"projectBrief": {
 		"recent": "Recently updated",
 		"roadmap": "Roadmap",
@@ -9,6 +22,9 @@
 		"loading": "Loading…",
 		"unavailable": "Couldn’t load this section.",
 		"retry": "Retry",
+		"runActivity": "Run activity",
+		"failedRun": "Run failed",
+		"merged": "Merged",
 		"review": "Review PR #{number}",
 		"progress": "{percent}% complete · {active} in progress"
 	},
@@ -263,8 +279,8 @@
 		"hiddenMatches": "Hidden matches",
 		"showHidden": "{count, plural, one {Show # hidden match} other {Show # hidden matches}}",
 		"selectOrganization": "Select an organization to search its projects.",
-		"genie": "Genie",
-		"askGenie": "Ask Genie: “{query}”",
+		"genie": "Stella",
+		"askGenie": "Ask Stella: “{query}”",
 		"actions": "Actions",
 		"startTimer": "Start timer",
 		"openTimer": "Open timer",
@@ -287,8 +303,8 @@
 		"menu": {
 			"accountSettings": "Account settings",
 			"admin": "Admin",
-			"aiChatbot": "Genie",
-			"aiChatbotLegacy": "Genie",
+			"aiChatbot": "Stella",
+			"aiChatbotLegacy": "Stella",
 			"documentGenerator": "Document Generator",
 			"organizationSettings": "Organization settings",
 			"prompts": "Prompts",
@@ -562,6 +578,7 @@
 			"verification": {
 				"tokenExpired": "This verification link has expired. Request a new one.",
 				"invalidToken": "This verification link is invalid.",
+				"revoked": "This verification link was cancelled. Request the change again if you still want it.",
 				"userNotFound": "We could not find an account for this verification link.",
 				"unauthorized": "You are not authorized to complete this verification.",
 				"genericError": "We could not verify your email. Please try again."
@@ -689,8 +706,10 @@
 			"title": "Create an account"
 		},
 		"verification": {
-			"alreadyVerified": "Your email is already verified. You can sign in.",
+			"changeApproved": "Email change approved. Your new address still has to be confirmed: open the link in the email we send there.",
+			"changed": "Your email address has been changed.",
 			"confirmed": "Your email has been verified.",
+			"confirmedSignInFailed": "Your email is verified, but we could not finish signing you in. Please sign in.",
 			"confirming": "Confirming your email",
 			"redirecting": "You'll be redirected automatically.",
 			"genericError": "Something went wrong. Please try again.",
@@ -704,7 +723,7 @@
 		"confirmEmail": {
 			"title": "Confirm your email",
 			"heading": "Confirm your email address",
-			"body": "Click the button below to verify your email address. After verification you will need to sign in.",
+			"body": "Click the button below to confirm this email address.",
 			"confirmButton": "Verify email"
 		},
 		"verify": {
@@ -1059,9 +1078,42 @@
 		"subtitle": "Stay updated with the latest AI-powered SDLC automation features and updates.",
 		"title": "Stay in the Loop"
 	},
+	"projectSourceProgress": {
+		"empty": "No files or notes to review yet.",
+		"latest": "Latest {count} of {total}",
+		"readable": "{count, plural, one {# readable source} other {# readable sources}}",
+		"pending": "{count} processing",
+		"check": "{count} to check",
+		"other": "{count} for separate review",
+		"documents": "{count, plural, one {# completed document} other {# completed documents}}",
+		"repository": {
+			"automatic": "Automatic repository sync",
+			"manual": "Manual repository sync",
+			"running": "Syncing",
+			"paused": "Paused",
+			"attention": "Check connection",
+			"partial": "Some files need review",
+			"indexing": "Indexing files",
+			"waiting": "No sync completed yet",
+			"last": "Last sync {time}",
+			"manage": "Manage sync",
+			"details": "View sync",
+			"retry": "Retry repository status"
+		},
+		"tickets": {
+			"ok": "Tickets checked recently",
+			"stale": "Ticket sync overdue",
+			"awaiting": "Waiting for ticket sync",
+			"not-enrolled": "Ticket sync off"
+		},
+		"ask": "Ask Stella for a brief",
+		"loading": "Checking sources…",
+		"error": "Couldn’t check sources.",
+		"retry": "Try again"
+	},
 	"onboarding": {
 		"account": {
-			"assistantHint": "Once you are set up, click Ask Fabric in the sidebar or press <kbd>{shortcut}</kbd> to ask your AI assistant for help.",
+			"assistantHint": "Once you are set up, click Ask Stella in the sidebar or press <kbd>{shortcut}</kbd> to ask your AI assistant for help.",
 			"avatar": "Avatar",
 			"avatarDescription": "Click the circle or drop an image to it to upload your avatar.",
 			"name": "Name",
@@ -1120,16 +1172,16 @@
 					"body": "Link original requirements and shared documents to project context without another upload. Everyone still needs access to the original source. Preview the current version or remove a link while preserving the document."
 				},
 				"aiKey": {
-					"body": "Fabric runs on an AI provider you connect — without a key, most features stay quiet. Add one in Settings, for the whole organization if you are an admin or just for yourself otherwise; a personal key applies wherever your organization has none.",
-					"title": "First, add an AI provider key"
+					"body": "Check AI Providers before adding a key. Admins can set up a shared provider. Use Personal for your own key.",
+					"title": "Choose how to use AI"
 				},
 				"apiKey": {
 					"body": "Connect an external AI or command-line tool to this organization over MCP by signing in from the tool — your projects, documents, and roadmap, from wherever you already work. For CI and headless use, create an API key under Settings → API Keys.",
 					"title": "Connect your own tools"
 				},
 				"assistant": {
-					"body": "Genie is your always-on AI teammate. Ask it to plan work, draft specs, or answer questions about your projects — right from the sidebar.",
-					"title": "Meet Genie, your AI assistant"
+					"body": "Stella is your always-on AI teammate. Ask it to plan work, draft specs, or answer questions about your projects — right from the sidebar.",
+					"title": "Meet Stella, your AI assistant"
 				},
 				"atlas": {
 					"body": "Atlas maps your repository into an interactive graph of modules, dependencies, and how they connect — so you can understand any codebase fast.",
@@ -1152,7 +1204,7 @@
 					"title": "Hand stakeholders a Glossy edition"
 				},
 				"overview": {
-					"body": "The Overview tab is mission control for a project — recent activity, key documents, and quick actions to move the work forward.",
+					"body": "Check document coverage and source progress. Open Context to review a file or prepare a brief with Stella when material is ready.",
 					"title": "Start at the project overview"
 				},
 				"projects": {
@@ -1168,7 +1220,7 @@
 					"body": "The Roadmap work area shows your work items in the selected layout. Browse, prioritize and track work, then sync it to your PM tool. When remote servers are enabled, use Start work → Fabric Agents in Coding to choose your own or a team server and follow its session."
 				},
 				"search": {
-					"body": "Search Fabric matches the names of pages, settings and projects, and inside a project with a Documents tab it also finds documents by their text. Once the tour ends, select Search Fabric or press Command+K or Ctrl+K from any page. To ask a question instead, use Genie, up next.",
+					"body": "Search Fabric matches the names of pages, settings and projects, and inside a project with a Documents tab it also finds documents by their text. Once the tour ends, select Search Fabric or press Command+K or Ctrl+K from any page. To ask a question instead, use Stella, up next.",
 					"title": "Meet Search Fabric"
 				},
 				"todos": {
@@ -1186,6 +1238,10 @@
 				"agent-runs": {
 					"title": "Run an agent and follow its work",
 					"body": "Choose Needs you for plans awaiting approval, blocked work and pull requests across your projects. Open a saved agent to try it in chat or run a background task with its project context and connections. The agent drawer keeps Overview, Runs and Triggers together. Edit opens the full-height builder with Sidekick, instruction Preview, and saved-run Insights. Runs & History names the agent on every row. Select an agent name to narrow its history, or All agents to return to the combined view; select a run for progress, output and steps. Start small, inspect the result, then schedule recurring work. On a completed project-bound run, Check this result tests exact phrases in the real recorded answer. Results stay private and do not rerun the agent. Edit current agent changes future runs only."
+				},
+				"aiSubscription": {
+					"title": "Choose how to use AI",
+					"body": "Open Personal to connect your ChatGPT plan or add an API key. Admins can manage shared plans and keys under Organization."
 				}
 			},
 			"welcome": {
@@ -1194,6 +1250,73 @@
 				"start": "Take the guided tour",
 				"title": "Glad you're here"
 			}
+		},
+		"setup": {
+			"githubAccount": "GitHub account for this repository",
+			"githubDefault": "Use the default connection",
+			"hello": "Hi {name}.",
+			"welcome": "Turn your team’s knowledge into a project",
+			"welcomeHint": "Bring your code, tickets and notes together. Stella can use them to answer questions and draft your next specification.",
+			"begin": "Get started",
+			"reopen": "Walk me through setup",
+			"host": "Where is your code?",
+			"hostHint": "Choose the service that hosts your repository.",
+			"repository": "Choose a repository",
+			"repositoryHint": "Use an account you’ve connected or enter a repository address. You’ll review the project before creating it.",
+			"gitlab": "Connect GitLab",
+			"withoutCode": "Continue without a repository",
+			"tickets": "Where are your tickets?",
+			"ticketsHint": "Connect the services your team uses. GitHub tools need separate permission to post updates. You can come back to this step later.",
+			"model": "How should Stella answer?",
+			"modelHint": "Use a hosted model or run one locally. You can change your choice later in AI Providers.",
+			"empty": "Connect a provider for your team, or continue and set one up later.",
+			"member": "Connect your own provider or ask an admin to set one up for your team.",
+			"local": "Ollama models are available in Stella’s model menu. There’s no workspace default yet.",
+			"configured": "Stella is set to use {model}.",
+			"personal": "You’re using {model} through your personal account.",
+			"teamSetup": "Connect a provider for the team",
+			"default": "the workspace default",
+			"limit": "The ChatGPT plan has reached its limit.",
+			"unknown": "Couldn’t check the model.",
+			"checking": "Checking…",
+			"retry": "Try again",
+			"settings": "AI providers and other setup options",
+			"test": "Test connection",
+			"verified": "Connection verified",
+			"failed": "Test failed. Check the provider settings and try again.",
+			"review": "Review your project",
+			"reviewHint": "Check the details from your repository. Fabric will start reading the project after you create it.",
+			"continue": "Continue",
+			"create": "Start a project",
+			"stella": "Open Stella",
+			"back": "Back",
+			"exit": "Finish later",
+			"step": "Step {step} of {total}"
+		},
+		"connections": {
+			"reconnect": "Reconnect",
+			"syncError": "Check sync",
+			"finish": "Finish setup",
+			"paused": "Sync paused",
+			"syncing": "Syncing",
+			"title": "Set up connections",
+			"hint": "Setup opens in a new tab. Return here anytime from Get started.",
+			"newTab": "(opens in a new tab)",
+			"ai": "AI for Stella",
+			"sources": "Documents, meetings and chat",
+			"work": "Repositories and issues",
+			"tools": "MCP servers and software factories",
+			"all": "All integrations",
+			"github": "GitHub repositories and issues",
+			"comments": "GitHub tools for Stella and ticket updates",
+			"unknown": "Some connection statuses are unavailable. You can still open setup.",
+			"retryStatus": "Check again",
+			"separate": "Connect a repository account for project access. Add GitHub tools separately if you want Stella to post ticket updates.",
+			"servers": "Manage MCP servers",
+			"other": "Another factory",
+			"account": "Account linked",
+			"source": "Source linked",
+			"available": "Available"
 		}
 	},
 	"organizations": {
@@ -2848,7 +2971,17 @@
 				"meetingAssistant": "Meeting assistant",
 				"timeTracking": "Time tracking",
 				"timeReports": "Time reports"
-			}
+			},
+			"settings": "Settings",
+			"search": "Find a setting",
+			"empty": "No matching settings",
+			"connections": "Connections",
+			"advanced": "Advanced",
+			"mcpServers": "MCP servers",
+			"allConnections": "All connections",
+			"subscriptionKeywords": "subscription account sign in OpenAI Codex personal plan",
+			"contextAI": "AI and context",
+			"documents": "Document processing"
 		},
 		"save": "Save",
 		"connectedAgents": {
@@ -3082,12 +3215,13 @@
 		},
 		"aiProviders": {
 			"tabs": {
-				"label": "Whose AI provider keys",
+				"label": "AI provider scope",
 				"organization": "Organization",
 				"personal": "Personal"
 			},
 			"personal": {
-				"intro": "These are your own keys. Fabric uses them only when this organization has no usable AI provider of its own, and they go with you into every organization you work in. A ChatGPT plan you connect here serves your own work."
+				"intro": "Your keys follow you across organizations. Fabric uses them when this organization has no usable provider.",
+				"keys": "Personal API keys"
 			},
 			"personalKeyNotice": {
 				"title": "Your AI work here runs on your personal key",
@@ -3307,7 +3441,7 @@
 					},
 					"TOOL_CALLING": {
 						"name": "Tool calling",
-						"hint": "Advisor, ⌘J chat, agents, MCP tools"
+						"hint": "Stella, ⌘J chat, agents, MCP tools"
 					},
 					"CHAT": {
 						"name": "Chat",
@@ -3827,34 +3961,39 @@
 				"description": "Describe the project yourself; Fabric guides the setup after creation."
 			},
 			"import": {
+				"loading": "Loading repository import…",
 				"title": "Import from a repository",
-				"description": "Fabric connects the repository, reads all of it and proposes what the project should hold.",
+				"description": "Choose a repository to preview its details before creating your project.",
 				"repositoryLabel": "Repository",
-				"repositoryPlaceholder": "owner/name, or a GitHub, GitLab or Azure DevOps URL",
-				"read": "Read",
-				"browseOn": "Or browse repositories on",
+				"repositoryPlaceholder": "Search GitHub or paste owner/name or a repository URL",
+				"read": "Preview",
+				"browseOn": "Browse",
+				"allGitHub": "All GitHub repositories",
+				"narrowSearch": "Showing the first {limit} matches. Type more to narrow your search.",
+				"connect": "Connect GitHub",
+				"connectHint": "Connect GitHub to browse your repositories.",
+				"tokenConnectionHint": "Enter a GitHub URL or owner/name and choose Preview to connect with a token.",
+				"loadingRepositories": "Loading GitHub repositories…",
+				"repositories": "GitHub repositories",
+				"private": "Private",
+				"empty": "No matching repositories. Try another name or paste a URL.",
+				"loadError": "Couldn’t load GitHub repositories.",
+				"retry": "Retry",
+				"moreRepositories": "More repositories and sync options",
 				"reading": "Reading the repository…",
 				"access": {
 					"title": "Give Fabric access to the repository",
 					"signIn": "Sign in with GitHub",
 					"tokenLabel": "Or paste a personal access token",
+					"plainTokenLabel": "GitHub personal access token",
+					"saved": "Saved GitHub credential",
+					"choose": "Choose a saved credential",
 					"save": "Save and read",
-					"tokenHint": "Saved encrypted as your GitHub connection and reused for other repositories. Classic: repo. Fine-grained: this repository with Contents and Metadata read; to move AI files out later also Administration, Contents and Pull requests write."
+					"tokenHint": "Choose a fine-grained token with read access to Contents and Metadata for this repository. Fabric encrypts it and saves it as your GitHub connection."
 				},
 				"detailsLabel": "Project details",
 				"nameLabel": "Project title",
 				"descriptionLabel": "Description",
-				"techStackLabel": "Tech stack",
-				"techStackHint": "Separate technologies with commas.",
-				"phaseLabel": "Where is this project now?",
-				"phasePlaceholder": "Choose a phase",
-				"phases": {
-					"DISCOVERY_PLANNING": "Discovery / Planning",
-					"DEVELOPMENT_EXECUTION": "Development / Execution"
-				},
-				"phaseHint": "Proposed from the repository: code means development, documents alone mean planning. Fabric asks for different things in each phase. You can change this later.",
-				"expectedStartLabel": "When is development expected to start?",
-				"expectedStartHint": "Until then, Fabric will not ask you to connect a codebase.",
 				"instructions": {
 					"separate": "My coding instructions live in a separate repository",
 					"legend": "Coding instructions repository",
@@ -3880,7 +4019,7 @@
 				},
 				"aiFilesMove": "Found {count, plural, one {# AI tool file} other {# AI tool files}} (instructions, skills, agents, settings). The import offers to move them into a separate instructions repository.",
 				"aiFilesStay": "Found {count, plural, one {# AI tool file} other {# AI tool files}} in this repository. Your instructions come from the separate repository, so the import does not offer to move them.",
-				"next": "Next, Fabric reads the whole repository: its structure, stack and dependencies, every document and the code. You follow it as a checklist on the project's overview and choose what to create before anything is written.",
+				"next": "Fabric will read the repository after creation. Review its suggestions on Overview.",
 				"create": "Create project",
 				"created": "Project created. Reading the repository.",
 				"errors": {
@@ -3892,9 +4031,6 @@
 					"instructionsNotConfigured": "The instructions repository was connected, but its sync was not saved: {reason} Set it up in Coding Instructions.",
 					"createdNotRead": "The project was created, but the repository could not be read: {reason}",
 					"notConnected": "Fabric could not read {repositories} with your connection, so it was not connected. Give the connection access, then add it under Settings → Repositories.",
-					"phaseRequired": "Choose which phase this project is in.",
-					"expectedStartRequired": "Choose when development is expected to start.",
-					"expectedStartPast": "Expected development start can't be in the past — pick today or later.",
 					"codeRepositoryListed": "This repository is already listed.",
 					"codeRepositoryIsInstructions": "This is the coding instructions repository; it cannot also be a code repository.",
 					"instructionsIsCode": "This repository is listed as a code repository; remove it there or choose another.",
@@ -4013,8 +4149,38 @@
 				}
 			},
 			"selection": {
+				"read": "Read",
+				"readNamed": "Read transcript for {title}",
 				"title": "Inspect or export context",
 				"description": "Choose up to 12 project sources or Workspace documents. Inspect the exact excerpts and citations before using them with an agent.",
+				"notes": "Notes",
+				"connectors": "Connectors",
+				"addDescription": "Add files, links or notes, or choose a connected service.",
+				"meetingOnly": "Meeting only",
+				"repository": "Connect repository",
+				"loadingSources": "Loading sources…",
+				"intro": "Preview a source or select several to use together.",
+				"firstDocumentIntro": "Review ready sources to draft your first document.",
+				"reviewForDocument": "Review for first document",
+				"createFirstDocument": "Create first document",
+				"documentIntro": "Select ready sources, then inspect them to draft a document from the excerpts.",
+				"useBrief": "Use feature brief template",
+				"briefTitle": "Feature brief",
+				"disputed": "Line {line} suggests a decision is disputed. Clarify the notes or edit the instructions to explore the disagreement.",
+				"prepare": "Choose sources for a document or export",
+				"createDocument": "Create document",
+				"previewNamed": "Preview {title}",
+				"preview": "Preview",
+				"delayed": "Processing is taking longer than expected.",
+				"readFailed": "Couldn’t read this source. Open details to check access or replace it.",
+				"notSearchable": "Saved, but unavailable for search. Open details to check indexing.",
+				"documentRequiresReady": "For a document, select only ready project sources available for indexing.",
+				"reviewed": "Edit the excerpts before sharing them with your project.",
+				"reviewedText": "Reviewed text",
+				"originalSources": "Source revisions ({count})",
+				"stale": "Couldn’t verify the selected sources. Copy your edits and inspect the selection again.",
+				"saveCopy": "Creating the document saves this copy as a new project source. The built-in feature brief uses these notes. Other prompts can also use project context.",
+				"useCopy": "This text becomes the document and is shared with project readers.",
 				"projectSources": "Project context",
 				"workspaceSources": "Workspace documents",
 				"browse": "Browse Workspaces",
@@ -4028,10 +4194,26 @@
 				"emptyDocuments": "No ready documents match.",
 				"workspaceError": "Workspace documents are unavailable or access was denied. You can still select project context.",
 				"count": "{count} of 12 selected",
+				"selectReady": "Select ready ({count})",
+				"narrow": "Choose up to {count} more or filter the list to select all matching ready sources.",
+				"hiddenSelection": "· {count} hidden by filters",
+				"selectedSources": "Selected sources",
+				"removeNamed": "Remove {title} from selection",
+				"remove": "Remove",
+				"sourceRefresh": "A source was updated. Your edits are here. Fabric will check the original versions before saving.",
+				"compareCopy": "Compare edits",
+				"hideComparison": "Hide comparison",
+				"restoreCopy": "Restore reviewed text",
+				"undoRestore": "Undo restore",
+				"removedText": "Removed text",
+				"addedText": "Added text",
+				"processingSelection": "Your selection is still processing. You can inspect it once the sources are ready.",
+				"notReady": "A selected source isn’t ready. Check its status and try again.",
+				"sourceChanged": "A selected source changed. Inspect the selection again to review the latest text.",
 				"inspect": "Inspect selection",
 				"download": "Verify and download JSON",
 				"error": "This selection could not be verified. Check your access, source readiness and revisions, then inspect again.",
-				"notice": "Current excerpts only, not a saved snapshot. Source text is reference material, not agent instructions. Download rechecks the displayed revisions. Review permissions before sharing this file; it is not attached to any task or run.",
+				"notice": "Excerpts reflect the current source. Downloads verify revisions again. Check access before sharing.",
 				"omitted": "{count} optional sources were omitted. Review the exported omission references before reuse.",
 				"excerpt": "Excerpt",
 				"complete": "Complete text",
@@ -10433,6 +10615,14 @@
 			}
 		},
 		"documentEditorRun": {
+			"editProposal": "Suggested edit",
+			"documentModel": "Model for this document chat",
+			"workspaceModel": "Workspace model",
+			"personalModel": "Personal API key",
+			"automaticModel": "Automatic",
+			"modelUnavailable": "Model unavailable",
+			"loadingModel": "Loading model…",
+			"defaultModel": "{name} (default)",
 			"saveBlocked": {
 				"regenerating": "Saving is paused while this document is being regenerated.",
 				"review": "Accept or reject the regenerated version before saving.",
@@ -10531,9 +10721,15 @@
 			"syncing": "The document is still syncing with the latest saved version. Try again in a moment.",
 			"noUpdates": "No updates found — the document already reflects the latest context.",
 			"previewFailed": "Couldn't fetch the latest context. Try again.",
+			"contextNotConfigured": "Set up document search in AI settings, then try again.",
+			"contextUnavailable": "Stella couldn’t search project context. Try again before reviewing changes.",
+			"sourcesConsidered": "Sources checked",
+			"undated": "Date unknown",
 			"modelCallFailed": "The AI model call failed, so no update was drafted. This is not a problem with your AI settings: try again, and if it keeps happening, check the AI provider's status.",
 			"aiProviderMissing": "No AI provider is set up for this organization. An organization admin can add one in AI settings; then try again.",
 			"documentTooLarge": "The document is too large for the AI model's output limit, so the update could not be completed. Try a model with a larger output limit, or split the document.",
+			"restoreSaved": "Your document is saved. Editing is paused until the saved version loads. If retrying fails, reopen the document.",
+			"retryRestore": "Retry loading",
 			"confirmReadFailed": "Couldn't read the document content from the editor — nothing was saved. Copy any unsaved work and reload the page.",
 			"notApplied": "No changes were applied — the document already matches.",
 			"applied": "Document updated with latest context — saved as v{version}",
@@ -11182,6 +11378,24 @@
 			"startPageTour": "Walk through this page one component at a time, with a short note on what each one does."
 		},
 		"documentEditor": {
+			"reviewHeading": "Review changes",
+			"previewUpdates": "Preview suggested edits before saving.",
+			"replacement": "Replacement",
+			"replaced": "replaced",
+			"insertion": "Addition",
+			"removal": "Removal",
+			"move": "Move",
+			"discardQuestion": "Discard this review?",
+			"discardExplanation": "This restores the original document. You’ll lose your decisions and any edits made during this review.",
+			"continueReview": "Continue reviewing",
+			"reviewIndividually": "Review one at a time",
+			"showCurrentChange": "Show current change",
+			"allRejected": "All changes rejected",
+			"allReviewed": "All changes reviewed",
+			"finishReview": "Finish review",
+			"discardReview": "Discard review",
+			"savingReview": "Saving changes…",
+			"checkSources": "The sources may conflict. Check the highlighted changes before accepting.",
 			"markComplete": "Mark this draft as complete, so it counts as a finished document.",
 			"saveCompletesDraft": "Save the document and mark this draft as complete.",
 			"bubbleMenuAiAssist": "Open the AI assistant with options to rewrite, shorten, lengthen, or fix spelling and grammar in the selection.",
@@ -11193,10 +11407,10 @@
 			"highlight": "Add a yellow highlight to the selected text.",
 			"diffPrevious": "Jump to the previous AI change in this document (Alt+Up).",
 			"diffNext": "Jump to the next AI change in this document (Alt+Down).",
-			"approve": "Accept this AI change and apply it to the document (Alt+Enter).",
+			"approve": "Accept this change in the draft (Alt+Enter).",
 			"reject": "Discard this AI change and keep the original text (Alt+Backspace).",
 			"approveAll": "Accept every pending AI change in this document (Ctrl+Enter).",
-			"rejectAll": "Discard every pending AI change and keep the original text (Escape).",
+			"rejectAll": "Restore the original document and discard all review edits.",
 			"noChangesToReview": "No changes to review",
 			"dismiss": "Dismiss",
 			"diffViewModeLabel": "Review mode",
@@ -12550,8 +12764,8 @@
 				"entryRange": "Entries {from}–{to} of {total}",
 				"previous": "Previous",
 				"next": "Next",
-				"previousEntries": "Previous page of {project} entries",
-				"nextEntries": "Next page of {project} entries"
+				"previousEntries": "Previous page of {person}'s entries in {project}",
+				"nextEntries": "Next page of {person}'s entries in {project}"
 			}
 		},
 		"timer": {
@@ -12859,5 +13073,22 @@
 		"agents": "Agents",
 		"runs": "Runs & History",
 		"inbox": "Inbox"
+	},
+	"promptLibrary": {
+		"empty": "You haven’t saved any prompts yet.",
+		"browseTeam": "Browse team and system prompts",
+		"starters": "Starters",
+		"library": "Library",
+		"actions": "Actions",
+		"hint": "Choose a starter and add any notes. You can review the draft in Stella before sending.",
+		"editHint": "Choose a title to preview the prompt, then edit and save a copy.",
+		"context": "Your input (optional)",
+		"customize": "Customize a copy",
+		"guide": "Guide me",
+		"guideNamed": "Guide me through {name}",
+		"useNamed": "Open {name} in Stella",
+		"instructions": "View instructions",
+		"open": "Open in Fabric",
+		"otherApps": "Other apps"
 	}
 }

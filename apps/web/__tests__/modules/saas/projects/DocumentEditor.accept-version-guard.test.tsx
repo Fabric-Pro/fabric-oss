@@ -485,7 +485,10 @@ vi.mock("@saas/projects/components/copilot/HydratedMessagesContext", () => ({
 
 // The context-update hook records its options, so a test can play a
 // confirmed context update.
-let contextUpdateOptions: { onSaved?: (version: number) => void } = {};
+let contextUpdateOptions: {
+	onCommitted?: () => void;
+	onSaved?: (version: number, content: string) => void;
+} = {};
 vi.mock(
 	"@saas/projects/components/documents/useUpdateDocumentWithContext",
 	() => ({
@@ -497,6 +500,7 @@ vi.mock(
 				isActive: false,
 				showingDiff: false,
 				isApplying: false,
+				isApplyingNow: () => false,
 				isLoading: false,
 				loadingStage: null,
 				elapsedSeconds: 0,
@@ -781,6 +785,38 @@ describe("DocumentEditor — the assistant accept's version guard (KTD17)", () =
 		}
 	});
 
+	it("restores the draft after an interrupted preview with no confirm card", async () => {
+		const { rerender, editor } = await mount(STORED);
+		await nextFrames();
+		const before = getEditorMarkdownForSave(editor);
+		mockIsLoading = true;
+		rerender(tree());
+		await flush();
+		mockAgentState = {
+			document: "## Implementation Phases\n\nPartial revision",
+		};
+		rerender(tree());
+		await nextFrames();
+		expect(editor.getText()).toContain("Partial revision");
+
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		try {
+			mockAgentState = { document: before };
+			mockIsLoading = false;
+			rerender(tree());
+			expect(editor.isEditable).toBe(false);
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(2100);
+			});
+		} finally {
+			vi.useRealTimers();
+		}
+		await nextFrames();
+		expect(getEditorMarkdownForSave(editor)).toBe(before);
+		expect(editor.isEditable).toBe(true);
+		expect(saveCalls).toHaveLength(0);
+	});
+
 	it("treats a proposal that only drops the editor's escapes as unchanged", async () => {
 		// Arrange
 		const { rerender, editor } = await mount(
@@ -829,13 +865,42 @@ describe("DocumentEditor — the assistant accept's version guard (KTD17)", () =
 		expect(server.content).toContain(SLOT_A);
 	});
 
+	it("refreshes this project’s list and history on commit even before the editor restores the saved text", async () => {
+		await mount(STORED);
+		const project = { projectId: "proj-1", organizationId: "org-example" };
+		const list = ["projects", "documents", "list", project];
+		const otherList = [
+			"projects",
+			"documents",
+			"list",
+			{ ...project, projectId: "proj-2" },
+		];
+		const history = [
+			"projects",
+			"documents",
+			"versions",
+			"list",
+			{ ...project, documentId: "doc-1" },
+		];
+		for (const key of [list, otherList, history]) {
+			queryClient.setQueryData(key, {});
+		}
+		await act(async () => {
+			contextUpdateOptions.onCommitted?.();
+		});
+		expect(queryClient.getQueryState(list)?.isInvalidated).toBe(true);
+		expect(queryClient.getQueryState(history)?.isInvalidated).toBe(true);
+		expect(queryClient.getQueryState(otherList)?.isInvalidated).toBe(false);
+	});
+
 	it("a slotted accept after a confirmed context update is guarded with the version that update was saved as", async () => {
 		const { rerender } = await mount(STORED);
 
 		// The context update saved the body the editor holds as v9.
 		server.version = 9;
 		await act(async () => {
-			contextUpdateOptions.onSaved?.(9);
+			contextUpdateOptions.onCommitted?.();
+			contextUpdateOptions.onSaved?.(9, STORED);
 		});
 		await acceptProposal(rerender, PROPOSED);
 

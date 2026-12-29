@@ -204,6 +204,7 @@ export function makeCopilotAssistantMessage(
 	) {
 		const tTooltips = useTranslations("tooltips.common");
 		const tCopilot = useTranslations("tooltips.copilot");
+		const tDocument = useTranslations("projects.documentEditorRun");
 		const { icons, labels } = useChatContext();
 		const {
 			message,
@@ -317,11 +318,9 @@ export function makeCopilotAssistantMessage(
 								key={entry.id}
 								className="inline-flex items-center gap-1.5 text-[11px]"
 							>
-								{entry.name ? (
-									<span className="font-mono text-muted-foreground">
-										{entry.name}
-									</span>
-								) : null}
+								<span className="text-muted-foreground">
+									{tDocument("editProposal")}
+								</span>
 								<DiffOutcomeChip toolCall={entry} />
 							</div>
 						))}

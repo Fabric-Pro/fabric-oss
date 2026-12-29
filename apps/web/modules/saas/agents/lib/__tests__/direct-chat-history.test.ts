@@ -56,3 +56,34 @@ describe("the files a Direct question was sent with, after a reload", () => {
 		).toHaveLength(20);
 	});
 });
+
+it("restores bounded source names on the answer only, without links or excerpts", () => {
+	const metadata = {
+		sourceTitles: [
+			"Plan, page 3",
+			"Plan, page 3",
+			{ title: "Notes", excerpt: "private", url: "https://example.com" },
+			null,
+			3,
+		],
+	};
+	const [question, answer] = loadedDirectMessages([
+		{ id: "question", role: "user", content: "When?", timestamp, metadata },
+		{
+			id: "answer",
+			role: "assistant",
+			content: "Tuesday",
+			timestamp,
+			metadata,
+		},
+	]);
+	expect(question.sources).toBeUndefined();
+	expect(answer.sources).toEqual([
+		{
+			id: "evidence:Plan, page 3",
+			title: "Plan, page 3",
+			type: "document",
+		},
+		{ id: "evidence:Notes", title: "Notes", type: "document" },
+	]);
+});

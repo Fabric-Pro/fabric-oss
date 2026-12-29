@@ -182,6 +182,7 @@ describe("useUpdateDocumentWithContext.start()", () => {
 		const { result, setContent, getEditorMarkdownForSave } = setup();
 		getEditorMarkdownForSave.mockReturnValue("# Doc");
 		mockUpdateWithContext.mockResolvedValueOnce({
+			previewSources: [{ label: "Meeting", date: null }],
 			hasRelevantContext: true,
 			summary: "",
 			needsHumanResolution: false,
@@ -193,6 +194,9 @@ describe("useUpdateDocumentWithContext.start()", () => {
 			await result.current.start();
 		});
 
+		expect(result.current.preview?.sources).toEqual([
+			{ label: "Meeting", date: null },
+		]);
 		expect(result.current.showingDiff).toBe(true);
 		expect(setContent).toHaveBeenCalledTimes(1);
 		expect(mockToast.info).not.toHaveBeenCalled();
@@ -269,6 +273,35 @@ describe("useUpdateDocumentWithContext.confirm()", () => {
 			COPY.applied.replace("{version}", "5"),
 		);
 		expect(mockToast.info).not.toHaveBeenCalled();
+	});
+
+	it("ignores repeated actions before the pending confirmation re-renders", async () => {
+		const { result, getEditorMarkdownForSave, setContent, onSaved } =
+			setup();
+		await enterDiffPhase(result, getEditorMarkdownForSave, "# Doc");
+		getEditorMarkdownForSave.mockReturnValue("# Reviewed");
+		const pending = Promise.withResolvers<{
+			applied: boolean;
+			documentVersion: number;
+		}>();
+		mockUpdateWithContext.mockReturnValue(pending.promise);
+		setContent.mockClear();
+
+		await act(async () => {
+			const review = result.current;
+			const save = review.confirm();
+			void review.confirm();
+			review.reject();
+			review.withdraw();
+			review.reassert();
+			void review.start();
+			expect(mockUpdateWithContext).toHaveBeenCalledTimes(2);
+			expect(setContent).not.toHaveBeenCalled();
+			pending.resolve({ applied: true, documentVersion: 5 });
+			await save;
+		});
+		expect(onSaved).toHaveBeenCalledTimes(1);
+		expect(setContent).toHaveBeenCalledExactlyOnceWith("html:# Reviewed");
 	});
 
 	it("refuses to save an empty extraction — no RPC, error toast, stays in diff", async () => {
@@ -447,6 +480,15 @@ describe("useUpdateDocumentWithContext — refusals in the reader's words (Fizzy
 	);
 
 	it.each([
+		[
+			"context search unavailable",
+			refusal(
+				"SERVICE_UNAVAILABLE",
+				"CONTEXT_SEARCH_UNAVAILABLE",
+				"Unavailable",
+			),
+			COPY.contextUnavailable,
+		],
 		[
 			"no AI provider for the organization",
 			refusal(
@@ -903,4 +945,231 @@ describe("useUpdateDocumentWithContext — a withdrawn preview's answer (Fizzy #
 		expect(result.current.showingDiff).toBe(true);
 		expect(result.current.preview?.proposedContent).toBe("# Doc — second.");
 	});
+});
+
+it.each(["preview", "discard", "destroy", "unmount", "confirm"])(
+	"do not write after loss of edit access or teardown during %s",
+	async (kind) => {
+		const commands = { setContent: vi.fn() };
+		const editor = {
+			setEditable: vi.fn(),
+			commands,
+			isDestroyed: false,
+		} as unknown as EditorLike;
+		const beforePreview = vi.fn();
+		const pending = Promise.withResolvers<Record<string, unknown>>();
+		mockUpdateWithContext.mockReturnValueOnce(pending.promise);
+		const { result, rerender, unmount } = renderHook(
+			({ canEdit }) =>
+				useUpdateDocumentWithContext({
+					canEdit,
+					projectId: "p1",
+					documentId: "d1",
+					organizationId: "example-org",
+					editor,
+					fromMarkdown: (x) => x,
+					getEditorMarkdownForSave: () => "# Original",
+					diffPartialText: (_base, next) => next,
+					onSaved: vi.fn(),
+					beforePreview,
+				}),
+			{ initialProps: { canEdit: true } },
+		);
+		await act(async () => {
+			void result.current.start();
+		});
+		if (kind === "preview") {
+			rerender({ canEdit: false });
+		}
+		if (kind === "unmount") {
+			unmount();
+		}
+		if (kind === "destroy") {
+			Object.assign(editor as object, { isDestroyed: true });
+		}
+		await act(async () => {
+			pending.resolve({
+				hasRelevantContext: true,
+				summary: "Update",
+				proposedContent: "# Updated",
+				needsHumanResolution: false,
+				documentVersion: 1,
+			});
+		});
+		if (kind === "discard" || kind === "confirm") {
+			expect(result.current.showingDiff).toBe(true);
+			commands.setContent.mockClear();
+			rerender({ canEdit: false });
+			if (kind === "discard") {
+				act(() => {
+					result.current.reject();
+				});
+			} else {
+				await act(async () => {
+					await result.current.confirm();
+				});
+			}
+			expect(result.current.showingDiff).toBe(true);
+			expect(mockUpdateWithContext).toHaveBeenCalledTimes(1);
+		} else {
+			expect.soft(beforePreview).not.toHaveBeenCalled();
+		}
+		expect(commands.setContent).not.toHaveBeenCalled();
+	},
+);
+
+it.each([
+	"replace",
+	"pause",
+	"stale-confirm",
+	"stale-reject",
+	"stale-reassert",
+	"returns-false",
+	"throws",
+	"switch-on-failure",
+])("keeps the review bound to its live document during %s", async (kind) => {
+	const build = () => ({
+		commands: { setContent: vi.fn() },
+		setEditable: vi.fn(),
+		isEditable: true,
+		isDestroyed: false,
+	});
+	const first = build();
+	const second = build();
+	const onSaved = vi.fn();
+	const refresh = vi.fn();
+	let content = "# Original";
+	const { result, rerender, unmount } = renderHook(
+		({ editor, documentId, canEdit }) =>
+			useUpdateDocumentWithContext({
+				editor: editor as unknown as EditorLike,
+				projectId: "proj",
+				documentId,
+				organizationId: "example-org",
+				canEdit,
+				onSaved,
+				onCommitted: () => refresh(documentId),
+				fromMarkdown: (x) => x,
+				getEditorMarkdownForSave: () => content,
+				diffPartialText: (_base, next) => `diff:${next}`,
+			}),
+		{ initialProps: { editor: first, documentId: "doc", canEdit: true } },
+	);
+	mockUpdateWithContext.mockResolvedValueOnce({
+		hasRelevantContext: true,
+		summary: "update",
+		proposedContent: "# New content",
+		needsHumanResolution: false,
+		documentVersion: 1,
+	});
+	await act(async () => {
+		await result.current.start();
+	});
+	expect(result.current.showingDiff).toBe(true);
+	content = "# Reviewed";
+	first.commands.setContent.mockClear();
+	const current = result.current;
+	if (
+		kind === "returns-false" ||
+		kind === "throws" ||
+		kind === "switch-on-failure"
+	) {
+		first.commands.setContent.mockImplementationOnce(() => {
+			if (kind === "throws") {
+				throw new Error("schema");
+			}
+			return false;
+		});
+		mockUpdateWithContext.mockResolvedValueOnce({
+			documentVersion: 2,
+			applied: true,
+		});
+		await act(async () => {
+			await current.confirm();
+		});
+		expect(refresh).toHaveBeenCalledOnce();
+		expect(result.current.needsRestore).toBe(true);
+		expect(result.current.isActive).toBe(true);
+		expect(result.current.isApplyingNow()).toBe(true);
+		expect(first.setEditable).toHaveBeenLastCalledWith(false, false);
+		expect(onSaved).not.toHaveBeenCalled();
+		const retry = result.current.retryRestore;
+		if (kind === "switch-on-failure") {
+			rerender({ editor: second, documentId: "next", canEdit: true });
+			act(() => retry());
+			expect(result.current.isActive).toBe(false);
+			expect(second.commands.setContent).not.toHaveBeenCalled();
+			expect(first.commands.setContent).toHaveBeenCalledOnce();
+			return;
+		}
+		rerender({ editor: first, documentId: "doc", canEdit: false });
+		act(() => retry());
+		expect(first.commands.setContent).toHaveBeenCalledOnce();
+		rerender({ editor: first, documentId: "doc", canEdit: true });
+		expect(first.commands.setContent).toHaveBeenCalledOnce();
+		await act(async () => {
+			current.reject();
+			await current.confirm();
+			retry();
+		});
+		expect(onSaved).toHaveBeenCalledWith(2, "# Reviewed");
+		expect(refresh).toHaveBeenCalledOnce();
+		expect(mockUpdateWithContext).toHaveBeenCalledTimes(2);
+		expect(result.current.isActive).toBe(false);
+		expect(first.setEditable).toHaveBeenLastCalledWith(true, false);
+		act(() => retry());
+		expect(onSaved).toHaveBeenCalledOnce();
+		return;
+	}
+	if (kind.startsWith("stale")) {
+		unmount();
+		mockUpdateWithContext.mockResolvedValueOnce({
+			documentVersion: 2,
+			applied: true,
+		});
+		await act(async () => {
+			if (kind === "stale-confirm") {
+				await current.confirm();
+			}
+			if (kind === "stale-reject") {
+				current.reject();
+			}
+			if (kind === "stale-reassert") {
+				current.reassert();
+			}
+		});
+		expect(mockUpdateWithContext).toHaveBeenCalledTimes(1);
+		expect(first.commands.setContent).not.toHaveBeenCalled();
+		return;
+	}
+	const sent = Promise.withResolvers<Record<string, unknown>>();
+	mockUpdateWithContext.mockReturnValueOnce(sent.promise);
+	await act(async () => {
+		void current.confirm();
+	});
+	expect(result.current.isApplyingNow()).toBe(true);
+	if (kind === "replace") {
+		rerender({ editor: second, documentId: "next", canEdit: true });
+		expect.soft(result.current.isApplyingNow()).toBe(false);
+	} else {
+		rerender({ editor: first, documentId: "doc", canEdit: false });
+	}
+	await act(async () => {
+		sent.resolve({ documentVersion: 2, applied: true });
+	});
+	expect(refresh).toHaveBeenCalledExactlyOnceWith("doc");
+	if (kind === "pause") {
+		expect(onSaved).not.toHaveBeenCalled();
+		expect(first.commands.setContent).not.toHaveBeenCalled();
+		rerender({ editor: first, documentId: "doc", canEdit: true });
+		expect(first.commands.setContent).toHaveBeenCalledOnce();
+		expect(onSaved).toHaveBeenCalledWith(2, "# Reviewed");
+		expect(result.current.isActive).toBe(false);
+		expect(mockUpdateWithContext).toHaveBeenCalledTimes(2);
+	} else {
+		expect(first.commands.setContent).not.toHaveBeenCalled();
+		expect(second.commands.setContent).not.toHaveBeenCalled();
+		expect(result.current.isActive).toBe(false);
+		expect(onSaved).not.toHaveBeenCalled();
+	}
 });

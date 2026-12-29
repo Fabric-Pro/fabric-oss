@@ -11,6 +11,7 @@ import { pathToFileURL } from "node:url";
 import { db } from "../prisma/client";
 import { buildPeerTimePolicies } from "./peer-time-policies";
 import {
+	blueprintDecisionPolicies,
 	buildFrameProjectOrUserPolicySQL,
 	buildOrgOnlyWithProjectGuestReadPolicySQL,
 	buildParentScopedPolicySQL,
@@ -710,6 +711,7 @@ async function applyRLS() {
 			// Work item category catalog (e.g. Area) and its values. Both carry
 			// projectId and no tenant columns of their own, so they inherit the
 			// parent project's tenancy like story_priority_change.
+			{ name: "factory_delivery", policy: "project_scoped" },
 			{ name: "story_category", policy: "project_scoped" },
 			{ name: "story_category_value", policy: "project_scoped" },
 			// Recurring-error scan bookkeeping. Carries projectId but no tenant
@@ -954,6 +956,10 @@ async function applyRLS() {
 
 			// Coding runs - Background agent execution
 			{ name: "coding_run", policy: "user_owned" },
+			{
+				name: "project_blueprint_decision",
+				policy: "blueprint_decision",
+			},
 			{
 				name: "project_remote_agent_server",
 				policy: "remote_agent_server",
@@ -1346,6 +1352,12 @@ async function applyRLS() {
 							`;
 						break;
 
+					case "blueprint_decision": {
+						const policies = blueprintDecisionPolicies();
+						policySQL = policies.select;
+						extraPolicies = [policies.insert];
+						break;
+					}
 					case "remote_agent_server":
 						policySQL = buildRemoteAgentServerPolicySQL(table.name);
 						extraPolicies = buildRemoteAgentServerWritePolicies(

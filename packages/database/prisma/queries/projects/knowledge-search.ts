@@ -60,9 +60,6 @@ export function buildProjectKnowledgeSearchQuery(
 	}
 	const { projectId, organizationId, query, limit, after, sourceKinds } =
 		input;
-	const sourceFilter = sourceKinds?.length
-		? Prisma.sql`AND "sourceKind" IN (${Prisma.join(sourceKinds)})`
-		: Prisma.empty;
 	// Match the shared presentation helper: only nonempty string metadata values
 	// are titles. An object containing the keyword must not become a title hit.
 	const contextTitle = Prisma.sql`COALESCE(NULLIF(c."sourceTitle", ''),
@@ -83,8 +80,11 @@ export function buildProjectKnowledgeSearchQuery(
     (rank = ${after.rank}::integer AND ("sourceKind" COLLATE "C", "sourceId" COLLATE "C") >
      (${after.sourceKind}::text COLLATE "C", ${after.sourceId}::text COLLATE "C")))`
 		: Prisma.empty;
-	return Prisma.sql`
- WITH sources AS MATERIALIZED (
+	// Choose fixed SQL fragments before materialization. Filtering the CTE
+	// afterwards made even document-only searches parse every feature and
+	// read every context body. Never splice caller-supplied SQL into the query.
+	const sources: Record<KnowledgeSourceKind, Prisma.Sql> = {
+		feature: Prisma.sql`
   SELECT 'feature'::text AS "sourceKind", s.id AS "sourceId", NULL::text AS "parentContextId",
    s.title, s.identifier, s.kind::text AS "sourceType", NULL::text AS "sourceUrl",
    CASE WHEN s.description ~ ${POSSIBLE_JSON_DOCUMENT} THEN (
@@ -128,11 +128,11 @@ export function buildProjectKnowledgeSearchQuery(
      ELSE COALESCE(s.description, '') END
    ) ELSE COALESCE(s.description, '') END AS body
    FROM user_story s JOIN project p ON p.id = s."projectId"
-   WHERE s."projectId" = ${projectId} AND p."organizationId" = ${organizationId}
-  UNION ALL
+   WHERE s."projectId" = ${projectId} AND p."organizationId" = ${organizationId}`,
+		document: Prisma.sql`
   SELECT 'document', d.id, NULL, d.title, NULL, d.type::text, NULL, d.content
-   FROM project_document d WHERE d."projectId" = ${projectId} AND d."organizationId" = ${organizationId}
-  UNION ALL
+   FROM project_document d WHERE d."projectId" = ${projectId} AND d."organizationId" = ${organizationId}`,
+		context: Prisma.sql`
   SELECT 'context', c.id, c.id,
    ${contextTitle},
    NULL, c.type::text, c."sourceUrl", c.content
@@ -143,26 +143,39 @@ export function buildProjectKnowledgeSearchQuery(
     AND (c.type::text <> 'LINK' OR c."urlScope"::text IS DISTINCT FROM 'PATH_PREFIX')
     AND NOT (c.type::text = 'INTEGRATION' AND EXISTS
      (SELECT 1 FROM project_context_conversation_bundle b WHERE b."parentContextId" = c.id
-      AND b."projectId" = ${projectId} AND b."organizationId" = ${organizationId} AND b.content <> ''))
-  UNION ALL
+      AND b."projectId" = ${projectId} AND b."organizationId" = ${organizationId} AND b.content <> ''))`,
+		context_page: Prisma.sql`
   SELECT 'context_page', p.id, c.id, COALESCE(NULLIF(p."pageTitle", ''), p."pageUrl"), NULL, c.type::text, p."pageUrl", p.content
    FROM project_context_url_page p JOIN project_context c ON c.id = p."parentContextId"
    WHERE c."projectId" = ${projectId} AND c."organizationId" = ${organizationId}
     AND p."projectId" = ${projectId} AND p."organizationId" = ${organizationId}
-    AND c.type::text = 'LINK' AND c."urlScope"::text = 'PATH_PREFIX'
-  UNION ALL
+    AND c.type::text = 'LINK' AND c."urlScope"::text = 'PATH_PREFIX'`,
+		context_bundle: Prisma.sql`
   SELECT 'context_bundle', b.id, c.id,
    ${contextTitle},
    NULL, c.type::text, c."sourceUrl", b.content
    FROM project_context_conversation_bundle b JOIN project_context c ON c.id = b."parentContextId"
    WHERE c."projectId" = ${projectId} AND c."organizationId" = ${organizationId}
     AND b."projectId" = ${projectId} AND b."organizationId" = ${organizationId}
-    AND c.type::text = 'INTEGRATION'
+    AND c.type::text = 'INTEGRATION'`,
+	};
+	const selected = KNOWLEDGE_SOURCE_KINDS.filter(
+		(kind) => !sourceKinds?.length || sourceKinds.includes(kind),
+	);
+	if (selected.length === 0) {
+		throw new Error("No recognized knowledge source kinds");
+	}
+	return Prisma.sql`
+ WITH sources ("sourceKind", "sourceId", "parentContextId", title, identifier, "sourceType", "sourceUrl", body) AS MATERIALIZED (
+  ${Prisma.join(
+		selected.map((kind) => sources[kind]),
+		"\n  UNION ALL\n",
+  )}
  ), matches AS (
   SELECT *, strpos(lower(title), lower(${query}::text)) AS title_match,
    strpos(lower(body), lower(${query}::text)) AS body_match
   FROM sources
-  WHERE ("sourceKind" IN ('feature', 'document') OR body ~ '[^[:space:]]') ${sourceFilter}
+  WHERE ("sourceKind" IN ('feature', 'document') OR body ~ '[^[:space:]]')
  ), ranked AS (
   SELECT *, CASE WHEN lower(title) = lower(${query}::text) OR lower(identifier) = lower(${query}::text) THEN 3
    WHEN title_match > 0 THEN 2 ELSE 1 END AS rank

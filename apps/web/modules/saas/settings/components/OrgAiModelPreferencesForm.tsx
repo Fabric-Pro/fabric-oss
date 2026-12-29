@@ -7,7 +7,11 @@ import { LoaderIcon, LockIcon } from "lucide-react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { useEmbeddingsChangeConfirmation } from "./EmbeddingsChangeConfirmDialog";
-import { type LocalModel, useLocalModels } from "./LocalModelsNotice";
+import {
+	type LocalModel,
+	LocalTaskModel,
+	useLocalModels,
+} from "./LocalModelsNotice";
 
 import {
 	API_DEFAULT_VALUE,
@@ -93,22 +97,7 @@ export function OrgAiModelPreferencesForm({
 				</th>
 				<td className="block py-2 md:table-cell md:py-3">
 					{localModel ? (
-						<div
-							className="space-y-1"
-							data-testid={`local-model-${taskType.id}`}
-						>
-							<p>
-								{localModel.model}{" "}
-								<span className="text-xs text-muted-foreground">
-									via local {localModel.provider} (dev)
-								</span>
-							</p>
-							<p className="text-xs text-muted-foreground">
-								Served by the local {localModel.provider} set in
-								.env.local. The model chosen here applies again
-								when it is switched off.
-							</p>
-						</div>
+						<LocalTaskModel model={localModel} task={taskType.id} />
 					) : (
 						renderChoice(taskType.id, view)
 					)}
@@ -129,7 +118,10 @@ export function OrgAiModelPreferencesForm({
 				{taskType.id === "EMBEDDING" &&
 				api.organizationEmbedding?.source === "platform" ? (
 					<p>{t("embeddingsPlatform")}</p>
-				) : (
+				) : !view.hasModels &&
+					(taskType.id === "IMAGE" || taskType.id === "AUDIO") &&
+					!view.hasCustomPref &&
+					!view.hasPendingChange ? null : (
 					<ApiTaskModelSelect
 						view={view}
 						triggerClassName="w-full"
@@ -188,9 +180,10 @@ export function OrgAiModelPreferencesForm({
 					!view.noDefaultProvider &&
 					taskType.id !== "DECISION" && (
 						<p className="text-xs text-muted-foreground">
-							{t("noModelsAvailable")}{" "}
-							{api.organizationSlug && (
+							{t("noModelsAvailable")}
+							{api.organizationSlug && !readOnly && (
 								<Link
+									className="ml-2 text-portal-focus underline underline-offset-4"
 									href={`/app/${api.organizationSlug}/settings/ai-providers`}
 								>
 									{t("configureProvidersFirst")}
@@ -212,10 +205,36 @@ export function OrgAiModelPreferencesForm({
 			</>
 		);
 	};
+	const taskTable = (label: string, tasks: readonly string[]) => (
+		<div className="min-w-0">
+			<table
+				aria-label={label}
+				className="block w-full text-sm md:table md:table-fixed"
+			>
+				<thead className="sr-only md:not-sr-only">
+					<tr className="border-b border-border text-left text-xs text-muted-foreground">
+						<th scope="col" className="pb-2.5 font-medium">
+							{t("kindColumn")}
+						</th>
+						<th scope="col" className="pb-2.5 font-medium">
+							{t("modelColumn")}
+						</th>
+					</tr>
+				</thead>
+				<tbody className="block md:table-row-group">
+					{tasks.map(renderRow)}
+				</tbody>
+			</table>
+		</div>
+	);
 	return (
 		<SettingsItem
 			title="Organization AI Model Preferences"
-			description="Configure which AI models to use for different types of tasks across your organization."
+			description={
+				api.customEndpoint?.hasFixedModel
+					? "Review the default for text and manage other tasks separately."
+					: "Start with a default provider. Choose a different model only for tasks that need one."
+			}
 		>
 			<div className="space-y-6">
 				{readOnly && (
@@ -224,7 +243,7 @@ export function OrgAiModelPreferencesForm({
 						preferences.
 					</p>
 				)}
-				{api.hasNoProviders && (
+				{api.isOrgContext && !api.isLoading && api.hasNoProviders && (
 					<p>
 						No AI Providers Configured{" "}
 						{api.organizationSlug && (
@@ -267,32 +286,37 @@ export function OrgAiModelPreferencesForm({
 									readOnly={readOnly}
 								/>
 							)}
-							<div className="min-w-0">
-								<table
-									aria-label={t("textTasks")}
-									className="block w-full text-sm md:table md:table-fixed"
-								>
-									<thead className="sr-only md:not-sr-only">
-										<tr className="border-b border-border text-left text-xs text-muted-foreground">
-											<th
-												scope="col"
-												className="pb-2.5 font-medium"
-											>
-												{t("kindColumn")}
-											</th>
-											<th
-												scope="col"
-												className="pb-2.5 font-medium"
-											>
-												{t("modelColumn")}
-											</th>
-										</tr>
-									</thead>
-									<tbody className="block md:table-row-group">
-										{TEXT_TASK_IDS.map(renderRow)}
-									</tbody>
-								</table>
-							</div>
+							{api.customEndpoint?.hasFixedModel ? (
+								<div className="space-y-1 text-sm">
+									<h3 className="font-medium">
+										One model for all text tasks
+									</h3>
+									<p className="text-muted-foreground">
+										Chat, drafting and reasoning use the
+										model set on your OpenAI-compatible
+										endpoint.
+									</p>
+									{api.organizationSlug && !readOnly && (
+										<Link
+											className="inline-block text-portal-focus underline underline-offset-4"
+											href={`/app/${api.organizationSlug}/settings/ai-providers`}
+										>
+											Manage in AI Providers
+										</Link>
+									)}
+								</div>
+							) : (
+								<>
+									{api.customEndpoint && (
+										<p className="text-sm text-muted-foreground">
+											Choose catalog IDs supported by your
+											server. Fabric can’t list the models
+											installed there.
+										</p>
+									)}
+									{taskTable(t("textTasks"), TEXT_TASK_IDS)}
+								</>
+							)}
 						</section>
 						<section
 							aria-label={t("otherWorkTitle")}
@@ -304,37 +328,12 @@ export function OrgAiModelPreferencesForm({
 							<p className="text-sm text-muted-foreground">
 								{t("otherWorkDescription")}
 							</p>
-							<div className="min-w-0">
-								<table
-									aria-label={t("otherWorkTitle")}
-									className="block w-full text-sm md:table md:table-fixed"
-								>
-									<thead className="sr-only md:not-sr-only">
-										<tr className="border-b border-border text-left text-xs text-muted-foreground">
-											<th
-												scope="col"
-												className="pb-2.5 font-medium"
-											>
-												{t("kindColumn")}
-											</th>
-											<th
-												scope="col"
-												className="pb-2.5 font-medium"
-											>
-												{t("modelColumn")}
-											</th>
-										</tr>
-									</thead>
-									<tbody className="block md:table-row-group">
-										{[
-											"IMAGE",
-											"AUDIO",
-											"DECISION",
-											"EMBEDDING",
-										].map(renderRow)}
-									</tbody>
-								</table>
-							</div>
+							{taskTable(t("otherWorkTitle"), [
+								"IMAGE",
+								"AUDIO",
+								"DECISION",
+								"EMBEDDING",
+							])}
 						</section>
 					</>
 				)}

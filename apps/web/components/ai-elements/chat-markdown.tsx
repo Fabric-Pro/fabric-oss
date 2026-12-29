@@ -2,9 +2,17 @@
 
 import { getBaseUrl } from "@repo/utils/base-url";
 import { cn } from "@ui/lib";
+import { lazy, Suspense } from "react";
 import { defaultRehypePlugins, type StreamdownProps } from "streamdown";
-import { Mermaid } from "../../modules/marketing/blog/components/Mermaid";
 import { CodeBlock, CodeBlockCopyButton, InlineCode } from "./code-block";
+import { InlineChart, parseInlineChart } from "./inline-chart";
+import { isMermaidBlock } from "./visual-fences";
+
+const ChatDiagram = lazy(() =>
+	import("./chat-diagram").then((module) => ({
+		default: module.ChatDiagram,
+	})),
+);
 
 const BLOCK_ELEMENT_TAGS = new Set([
 	"div",
@@ -78,17 +86,6 @@ function extractCodeBlock(children: unknown): {
 	const language = dataLang || match?.[1] || "plaintext";
 
 	return { code, language };
-}
-
-function isMermaidBlock(language: string, code: string): boolean {
-	if (language.toLowerCase() === "mermaid") {
-		return true;
-	}
-
-	const trimmed = code.trimStart();
-	return /^(graph|flowchart|sequenceDiagram|classDiagram|stateDiagram|erDiagram|journey|gantt|pie|mindmap|timeline|gitGraph|quadrantChart|xychart-beta)\b/.test(
-		trimmed,
-	);
 }
 
 export const chatMarkdownComponents = {
@@ -170,15 +167,20 @@ export const chatMarkdownComponents = {
 		</h6>
 	),
 	table: ({ children, ...props }: any) => (
-		<div className="my-4 overflow-x-auto rounded-lg border border-border/60 bg-background/50 shadow-sm">
+		<section
+			aria-label="Scrollable table"
+			// biome-ignore lint/a11y/noNoninteractiveTabindex: Keyboard users need to scroll wide tables.
+			tabIndex={0}
+			className="focus-visible:ring-2 focus-visible:ring-ring my-4 overflow-x-auto rounded-lg border border-border/60 bg-background/50 shadow-sm"
+		>
 			<table
 				style={{ color: "inherit" }}
-				className="w-full min-w-[32rem] border-collapse text-left text-sm"
+				className="w-full border-collapse text-left text-sm"
 				{...props}
 			>
 				{children}
 			</table>
-		</div>
+		</section>
 	),
 	thead: ({ children, ...props }: any) => (
 		<thead className="bg-muted/70 text-foreground" {...props}>
@@ -247,11 +249,27 @@ export const chatMarkdownComponents = {
 	pre: ({ children, ...props }: any) => {
 		const { code, language } = extractCodeBlock(children);
 
+		if (language.toLowerCase() === "stella-chart") {
+			const chart = parseInlineChart(code);
+			if (chart) {
+				return <InlineChart chart={chart} />;
+			}
+			return (
+				<details className="my-3 rounded-lg border p-3 text-sm">
+					<summary className="cursor-pointer font-medium">
+						Stella couldn’t draw this chart. View the original data
+					</summary>
+					<pre className="mt-2 whitespace-pre-wrap break-all">
+						{code}
+					</pre>
+				</details>
+			);
+		}
 		if (isMermaidBlock(language, code)) {
 			return (
-				<div className="my-4 overflow-hidden rounded-lg border border-border/60 bg-background/60">
-					<Mermaid chart={code} />
-				</div>
+				<Suspense fallback={<output>Drawing diagram…</output>}>
+					<ChatDiagram key={code} code={code} />
+				</Suspense>
 			);
 		}
 

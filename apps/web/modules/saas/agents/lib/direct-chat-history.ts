@@ -1,3 +1,4 @@
+import { sourceTitles } from "@repo/ai/lib/stella-evidence";
 import { dropDuplicatedOperationResults } from "@repo/utils/operation-result-message";
 import type {
 	DirectStreamMessage,
@@ -80,6 +81,17 @@ export function loadedDirectMessages(
 		// Persisted with the assistant message on save.
 		usage: readPersistedUsage(persistedMetadata(msg)),
 		model: readPersistedModel(persistedMetadata(msg)),
+		...(msg.role === "assistant" && persistedMetadata(msg)?.sourceTitles
+			? {
+					sources: sourceTitles(
+						persistedMetadata(msg)?.sourceTitles,
+					).map((title) => ({
+						title,
+						id: `evidence:${title}`,
+						type: "document" as const,
+					})),
+				}
+			: {}),
 		// `content`, plus the failure / tools-off-retry state.
 		...readPersistedTurnOutcome(msg),
 	}));

@@ -112,6 +112,29 @@ export function setToLocalStorage<T>(key: string | null, value: T): boolean {
 	}
 }
 
+// An empty database list is also the default for a row created by a
+// model or connector change. Remember an explicit None on this device,
+// scoped to the same user and organization as the selection.
+export function saveAgentSelection(key: string | null, ids: string[]) {
+	if (key && setToLocalStorage(key, ids)) {
+		setToLocalStorage(`${key}:none`, ids.length === 0);
+	}
+}
+
+export function readAgentSelection(key: string | null): string[] | undefined {
+	const ids = getFromLocalStorage<unknown>(key, null);
+	if (
+		!key ||
+		!Array.isArray(ids) ||
+		!ids.every((id) => typeof id === "string")
+	) {
+		return;
+	}
+	return ids.length || getFromLocalStorage(`${key}:none`, false)
+		? ids
+		: undefined;
+}
+
 /**
  * Check if localStorage has a value for a key
  */

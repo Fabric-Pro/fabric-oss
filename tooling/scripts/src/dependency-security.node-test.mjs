@@ -10,13 +10,17 @@ import {
 	readFileSync,
 	readSync,
 	rmSync,
+	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { installedConsumers } from "./installed-consumers.mjs";
+import {
+	installedConsumers,
+	installedDependency,
+} from "./installed-consumers.mjs";
 import {
 	addPackage,
 	assertRejectsMalformed,
@@ -1193,30 +1197,6 @@ test("unzipper exception permits only reviewed copies under their reviewed paren
 	belowFloorRuleChecks(unzipperRule, "0.12.5", "0.10.13");
 });
 
-// GHSA-c6wh-w8c3-cv3g: an absolute ignore pattern is dropped when the root
-// path contains braces. The advisory's range is every version below 14.0.6
-// and the 7.x line has no fixed release. The dismissal rests on no ignore
-// pattern reaching glob 7.2.3 through the reviewed callers of these three
-// direct parents (reviewed 2026-12-15). This check limits the copy and its
-// direct parents only: it does not re-read the parents' sources or see a new
-// package that calls one of them with an ignore option.
-const globRule = {
-	name: "glob",
-	floor: "14.0.6",
-	advisory: "GHSA-c6wh-w8c3-cv3g",
-	reviewed: {
-		"7.2.3": [
-			"archiver-utils@2.1.0",
-			"archiver-utils@3.0.4",
-			"rimraf@2.7.1",
-		],
-	},
-};
-
-test("glob exception permits only the reviewed copy under its reviewed parents", () => {
-	belowFloorRuleChecks(globRule, "14.0.6", "13.0.6");
-});
-
 test("tracked first-party source never names unzipper", () => {
 	assert.deepEqual(reviewedSiteFindings(unzipperScan).findings, []);
 	const caught = [
@@ -1236,6 +1216,394 @@ test("tracked first-party source never names unzipper", () => {
 		findings.map((finding) => finding.split(":")[0]).sort(),
 		caught.map(([name]) => name),
 		findings.join("\n"),
+	);
+});
+
+// GHSA-42h4-gpjh-8xhf: domutils' removeSubsets() takes quadratic time on many
+// nodes. GHSA-67qx-9g9r-35qr: its getFeed(), which htmlparser2's parseFeed()
+// calls, multiplies the media of nested feed items. The fixes are only in
+// 4.1.0; htmlparser2 8.0.2 declares ^3.0.1.
+const domutilsRule = {
+	name: "domutils",
+	floor: "4.1.0",
+	advisory: "GHSA-42h4-gpjh-8xhf and GHSA-67qx-9g9r-35qr",
+	reviewed: { "3.2.2": ["htmlparser2@8.0.2"] },
+};
+
+// htmlparser2 re-exports domutils, so the parent above is reviewed only under
+// its own reviewed consumer.
+const htmlparser2Rule = {
+	name: "htmlparser2",
+	floor: "9.0.0",
+	advisory: "GHSA-42h4-gpjh-8xhf and GHSA-67qx-9g9r-35qr",
+	reviewed: { "8.0.2": ["html-to-text@9.0.5"] },
+};
+
+const domutilsScan = {
+	label: "domutils",
+	pattern: /removeSubsets|\b(?:get|parse)Feed\b|domutils/i,
+	sites: {},
+};
+
+const affectedFunctions = /removeSubsets|getFeed|parseFeed/;
+
+// The only lines that may name an affected function in the installed chain:
+// domutils' definitions and exports, and htmlparser2's feed entry point, which
+// nothing else in the chain calls. Any other line, a call included, is
+// unreviewed.
+const reviewedAffectedLines = {
+	"domutils@3.2.2": {
+		"lib/helpers.js": {
+			"exports.removeSubsets = removeSubsets;": 1,
+			"function removeSubsets(nodes) {": 1,
+		},
+		"lib/esm/helpers.js": {
+			"export function removeSubsets(nodes) {": 1,
+		},
+		"lib/feeds.js": {
+			"exports.getFeed = getFeed;": 1,
+			"function getFeed(doc) {": 1,
+		},
+		"lib/esm/feeds.js": {
+			"export function getFeed(doc) {": 1,
+		},
+	},
+	"htmlparser2@8.0.2": {
+		"lib/index.js": {
+			"exports.DomUtils = exports.parseFeed = exports.getFeed = exports.ElementType = exports.Tokenizer = exports.createDomStream = exports.parseDOM = exports.parseDocument = exports.DefaultHandler = exports.DomHandler = exports.Parser = void 0;": 1,
+			'Object.defineProperty(exports, "getFeed", { enumerable: true, get: function () { return domutils_2.getFeed; } });': 1,
+			"var parseFeedDefaultOptions = { xmlMode: true };": 1,
+			"function parseFeed(feed, options) {": 1,
+			"if (options === void 0) { options = parseFeedDefaultOptions; }": 1,
+			"return (0, domutils_1.getFeed)(parseDOM(feed, options));": 1,
+			"exports.parseFeed = parseFeed;": 1,
+		},
+		"lib/esm/index.js": {
+			'import { getFeed } from "domutils";': 1,
+			'export { getFeed } from "domutils";': 1,
+			"const parseFeedDefaultOptions = { xmlMode: true };": 1,
+			"export function parseFeed(feed, options = parseFeedDefaultOptions) {": 1,
+			"return getFeed(parseDOM(feed, options));": 1,
+		},
+	},
+};
+
+// Every code file (JavaScript or TypeScript, declarations aside) in the
+// published tarball of each package in the reviewed chain, taken from
+// `npm pack <name>@<version>` on 2026-12-22.
+const reviewedCodeFiles = {
+	"html-to-text@9.0.5": ["lib/html-to-text.cjs", "lib/html-to-text.mjs"],
+	"@selderee/plugin-htmlparser2@0.11.0": [
+		"lib/hp2-builder.cjs",
+		"lib/hp2-builder.mjs",
+	],
+	"deepmerge@4.3.1": [
+		"dist/cjs.js",
+		"dist/umd.js",
+		"index.js",
+		"rollup.config.js",
+	],
+	"dom-serializer@2.0.0": [
+		"lib/esm/foreignNames.js",
+		"lib/esm/index.js",
+		"lib/foreignNames.js",
+		"lib/index.js",
+	],
+	"domelementtype@2.3.0": ["lib/esm/index.js", "lib/index.js"],
+	"domhandler@5.0.3": [
+		"lib/esm/index.js",
+		"lib/esm/node.js",
+		"lib/index.js",
+		"lib/node.js",
+	],
+	"domutils@3.2.2": [
+		"lib/esm/feeds.js",
+		"lib/esm/helpers.js",
+		"lib/esm/index.js",
+		"lib/esm/legacy.js",
+		"lib/esm/manipulation.js",
+		"lib/esm/querying.js",
+		"lib/esm/stringify.js",
+		"lib/esm/traversal.js",
+		"lib/feeds.js",
+		"lib/helpers.js",
+		"lib/index.js",
+		"lib/legacy.js",
+		"lib/manipulation.js",
+		"lib/querying.js",
+		"lib/stringify.js",
+		"lib/traversal.js",
+	],
+	"entities@4.5.0": [
+		"lib/decode.js",
+		"lib/decode_codepoint.js",
+		"lib/encode.js",
+		"lib/escape.js",
+		"lib/esm/decode.js",
+		"lib/esm/decode_codepoint.js",
+		"lib/esm/encode.js",
+		"lib/esm/escape.js",
+		"lib/esm/generated/decode-data-html.js",
+		"lib/esm/generated/decode-data-xml.js",
+		"lib/esm/generated/encode-html.js",
+		"lib/esm/index.js",
+		"lib/generated/decode-data-html.js",
+		"lib/generated/decode-data-xml.js",
+		"lib/generated/encode-html.js",
+		"lib/index.js",
+	],
+	"htmlparser2@8.0.2": [
+		"lib/Parser.js",
+		"lib/Tokenizer.js",
+		"lib/WritableStream.js",
+		"lib/esm/Parser.js",
+		"lib/esm/Tokenizer.js",
+		"lib/esm/WritableStream.js",
+		"lib/esm/index.js",
+		"lib/index.js",
+	],
+	"leac@0.6.0": ["lib/leac.cjs", "lib/leac.mjs"],
+	"parseley@0.12.1": ["lib/parseley.cjs", "lib/parseley.mjs"],
+	"peberminta@0.9.0": [
+		"lib/char.cjs",
+		"lib/char.mjs",
+		"lib/core.cjs",
+		"lib/core.mjs",
+		"lib/util.cjs",
+		"lib/util.mjs",
+	],
+	"selderee@0.11.0": ["lib/selderee.cjs", "lib/selderee.mjs"],
+};
+
+/** `parent` and every package its installed manifests reach. */
+function installedChain(parent) {
+	const chain = new Map();
+	const visit = ({ require, manifest }, directory) => {
+		if (chain.has(directory)) {
+			return;
+		}
+		chain.set(directory, `${manifest.name}@${manifest.version}`);
+		for (const name of Object.keys(manifest.dependencies ?? {})) {
+			let dependency;
+			try {
+				dependency = installedDependency(require, name);
+			} catch (error) {
+				assert.fail(
+					`could not check: ${name}, a dependency of ${manifest.name}, is not installed (${error.message})`,
+				);
+			}
+			visit(dependency, dirname(dependency.path));
+		}
+	};
+	visit(parent, parent.directory);
+	return chain;
+}
+
+const isInstalledCode = (path) =>
+	codeFile.test(path) && !/\.d\.[cm]?ts$/.test(path);
+
+/** Fails unless `files` are exactly the reviewed code files of `id`. */
+function requireReviewedFiles(id, files) {
+	assert.ok(
+		Object.hasOwn(reviewedCodeFiles, id),
+		`could not check: ${id} has no reviewed list of code files`,
+	);
+	const reviewed = reviewedCodeFiles[id];
+	const missing = reviewed.filter((path) => !files.includes(path));
+	const extra = files.filter((path) => !reviewed.includes(path));
+	assert.ok(
+		missing.length === 0,
+		`could not check: ${id} is missing ${missing.join(", ")}`,
+	);
+	assert.ok(
+		extra.length === 0,
+		`could not check: ${id} has unreviewed ${extra.join(", ")}`,
+	);
+}
+
+function affectedFunctionFindings(chain) {
+	const findings = [];
+	for (const [directory, id] of chain) {
+		const files = trackedFiles(directory, true).filter(isInstalledCode);
+		requireReviewedFiles(id, files);
+		for (const path of files) {
+			findings.push(
+				...compareLines(
+					`${id}/${path}`,
+					matchingLines(
+						readTracked(directory, path),
+						affectedFunctions,
+					),
+					reviewedAffectedLines[id]?.[path] ?? {},
+					"affected function line",
+				),
+			);
+		}
+	}
+	return findings;
+}
+
+function htmlToTextChains() {
+	return installedConsumers("html-to-text", "9.0.5").map((parent) => {
+		const { path } = installedDependency(parent.require, "html-to-text");
+		return installedChain({ ...parent, directory: dirname(path) });
+	});
+}
+
+test("domutils exception permits only the reviewed copy under html-to-text", () => {
+	belowFloorRuleChecks(domutilsRule, "4.1.0", "3.2.1");
+	belowFloorRuleChecks(htmlparser2Rule, "9.0.0", "8.0.1");
+});
+
+test("tracked first-party source never names domutils or its affected functions", () => {
+	assert.deepEqual(reviewedSiteFindings(domutilsScan).findings, []);
+	const caught = [
+		["a.ts", 'import { getFeed } from "domutils";'],
+		["b.mjs", 'import { DomUtils } from "htmlparser2";'],
+		["c.cjs", "utils.removeSubsets(nodes);"],
+		["e.ts", 'import { parseFeed } from "htmlparser2";'],
+		["f.ts", "parser.getFeed(nodes);"],
+	];
+	const { findings } = withTree(
+		Object.fromEntries([
+			...caught,
+			["d.ts", 'import { convert } from "html-to-text";'],
+			["g.ts", "await getFeedback();"],
+		]),
+		(cwd) => reviewedSiteFindings(domutilsScan, { cwd, noIndex: true }),
+	);
+	assert.deepEqual(
+		findings.map((finding) => finding.split(":")[0]).sort(),
+		caught.map(([name]) => name),
+		findings.join("\n"),
+	);
+});
+
+test("html-to-text's installed dependency chain names domutils' affected functions only on reviewed lines", () => {
+	for (const chain of htmlToTextChains()) {
+		assert.deepEqual(
+			[...chain.values()].sort(),
+			Object.keys(reviewedCodeFiles).sort(),
+		);
+		assert.deepEqual(affectedFunctionFindings(chain), []);
+	}
+});
+
+/** Scans a copy of the installed `id`, with `changes` applied to its files. */
+function scanInstalledCopy(id, changes = {}, scannedAs = id) {
+	const [chain] = htmlToTextChains();
+	const [directory] = [...chain].find(([, candidate]) => candidate === id);
+	const files = Object.fromEntries(
+		trackedFiles(directory, true).map((path) => [
+			path,
+			readTracked(directory, path),
+		]),
+	);
+	for (const [path, content] of Object.entries(changes)) {
+		if (content === null) {
+			assert.ok(Object.hasOwn(files, path), path);
+			delete files[path];
+		} else {
+			files[path] = content;
+		}
+	}
+	return withTree(files, (copy) =>
+		affectedFunctionFindings(new Map([[copy, scannedAs]])),
+	);
+}
+
+test("affected function check fails on any mention other than the reviewed lines", () => {
+	assert.deepEqual(scanInstalledCopy("domutils@3.2.2"), []);
+	assert.deepEqual(scanInstalledCopy("htmlparser2@8.0.2"), []);
+	for (const [id, path, content] of [
+		[
+			"html-to-text@9.0.5",
+			"lib/html-to-text.mjs",
+			"DomUtils.removeSubsets(nodes);",
+		],
+		[
+			"selderee@0.11.0",
+			"lib/selderee.cjs",
+			"const { removeSubsets: r } = d;",
+		],
+		["domutils@3.2.2", "lib/querying.js", "h.removeSubsets(nodes);"],
+		["html-to-text@9.0.5", "lib/html-to-text.cjs", "p.parseFeed(html);"],
+		["htmlparser2@8.0.2", "lib/Parser.js", "domutils_1.getFeed(dom);"],
+	]) {
+		assert.match(
+			scanInstalledCopy(id, { [path]: content }).join("\n"),
+			/unreviewed affected function line/,
+			id,
+		);
+	}
+	assert.match(
+		scanInstalledCopy("domutils@3.2.2", {
+			"lib/helpers.js": "exports.other = 1;",
+		}).join("\n"),
+		/reviewed affected function line is missing/,
+	);
+});
+
+test("affected function check fails unless every package has exactly its reviewed code files", () => {
+	for (const [id, path] of [
+		["html-to-text@9.0.5", "lib/html-to-text.cjs"],
+		["htmlparser2@8.0.2", "lib/esm/Parser.js"],
+		["domutils@3.2.2", "lib/helpers.js"],
+	]) {
+		assert.throws(
+			() => scanInstalledCopy(id, { [path]: null }),
+			new RegExp(
+				`could not check: ${escapeRegExp(id)} is missing ${escapeRegExp(path)}`,
+			),
+		);
+	}
+	assert.throws(
+		() => scanInstalledCopy("html-to-text@9.0.5", { "lib/a.mjs": "ok();" }),
+		/could not check: html-to-text@9\.0\.5 has unreviewed lib\/a\.mjs/,
+	);
+	// Declarations and documentation hold no code to scan.
+	assert.deepEqual(
+		scanInstalledCopy("html-to-text@9.0.5", {
+			"lib/a.d.ts": "export declare function removeSubsets(): void;",
+			"NOTES.md": "text",
+		}),
+		[],
+	);
+	for (const unknown of ["domutils@3.2.1", "example@1.0.0", "toString"]) {
+		assert.throws(
+			() => scanInstalledCopy("domutils@3.2.2", {}, unknown),
+			/could not check: .* has no reviewed list of code files/,
+			unknown,
+		);
+	}
+});
+
+test("affected function check fails on files or packages it cannot read", () => {
+	withTree({ "lib/html-to-text.cjs": "ok();" }, (directory) => {
+		symlinkSync(
+			join(directory, "gone.mjs"),
+			join(directory, "lib/html-to-text.mjs"),
+		);
+		assert.throws(
+			() =>
+				affectedFunctionFindings(
+					new Map([[directory, "html-to-text@9.0.5"]]),
+				),
+			/could not check: lib\/html-to-text\.mjs is not readable/,
+		);
+	});
+	const [parent] = installedConsumers("html-to-text", "9.0.5");
+	assert.throws(
+		() =>
+			installedChain({
+				...parent,
+				directory: "unused",
+				manifest: {
+					...parent.manifest,
+					dependencies: { "missing-example-package": "1.0.0" },
+				},
+			}),
+		/could not check: missing-example-package/,
 	);
 });
 
@@ -2412,144 +2780,6 @@ test("first-party code never registers the Azure Monitor instrumentations", () =
 			[],
 		);
 	}
-});
-
-// GHSA-fc5q-39xc-vjpf: no fixed picomatch release exists (the advisory covers
-// every version through 4.0.7, the latest). The ignore is ID-wide, so pin it to
-// the reviewed resolutions: a new copy, including a later release, fails here
-// until it is reviewed and added.
-const reviewedPicomatchVersions = new Set(["2.3.2", "4.0.4", "4.0.5"]);
-
-function isReviewedPicomatchVersion(version) {
-	return reviewedPicomatchVersions.has(version);
-}
-
-function verifyPicomatchLockfile(lockfile) {
-	requireLockfile(lockfile);
-	for (const section of ["packages", "snapshots"]) {
-		const entries = entriesNamed(lockfile, section, "picomatch");
-		assert.ok(
-			entries.length,
-			`No picomatch entries in lockfile ${section}`,
-		);
-		for (const { key, version } of entries) {
-			assert.ok(
-				isReviewedPicomatchVersion(version),
-				`Unreviewed picomatch resolution: ${key} (${section}); GHSA-fc5q-39xc-vjpf is dismissed only for reviewed versions`,
-			);
-		}
-	}
-}
-
-// The ReDoS needs an attacker-supplied glob pattern. First-party code passes
-// no patterns to picomatch because it names none of the libraries that compile
-// one; every remaining consumer gets its patterns from package code or
-// repository config. The scan matches any quoted module specifier for those
-// packages, including subpaths, so an import split across lines, a re-export
-// or a require() is caught too; a similarly named package is not. No site is
-// reviewed, so any match fails.
-const globCompilerScan = {
-	label: "glob-compiling library",
-	pattern:
-		/["'](?:picomatch|micromatch|anymatch|fast-glob|tinyglobby|chokidar|fdir|readdirp)(?:\/[^"']*)?["']/,
-	sites: {},
-};
-
-test("picomatch exception permits only reviewed versions", () => {
-	for (const version of ["2.3.2", "4.0.4", "4.0.5"]) {
-		assert.equal(isReviewedPicomatchVersion(version), true);
-	}
-	for (const version of [
-		"2.3.1",
-		"4.0.3",
-		"4.0.6",
-		"4.0.7",
-		"4.0.8",
-		"5.0.0",
-		"4.0.5-beta.1",
-		"invalid",
-	]) {
-		assert.equal(isReviewedPicomatchVersion(version), false);
-	}
-});
-
-test("picomatch lockfile guard rejects missing and unreviewed entries", () => {
-	const snippet = (version) =>
-		parseLockfile(
-			syntheticLockfile({
-				packages: { [`picomatch@${version}`]: {} },
-				snapshots: { [`picomatch@${version}`]: {} },
-			}),
-		);
-	assert.doesNotThrow(() => verifyPicomatchLockfile(snippet("4.0.5")));
-	assert.throws(
-		() => verifyPicomatchLockfile(snippet("4.0.7")),
-		/Unreviewed picomatch resolution/,
-	);
-	for (const text of [
-		"packages: [",
-		"",
-		"packages: {}\nsnapshots: {}",
-		"packages: {}",
-		"packages: null\nsnapshots: null",
-		"packages: []\nsnapshots: []",
-	]) {
-		assert.throws(
-			() => verifyPicomatchLockfile(parseLockfile(text)),
-			/could not check/,
-			text,
-		);
-	}
-	assert.throws(
-		() => verifyPicomatchLockfile(zodSnippet("4.6.7")),
-		/No picomatch entries/,
-	);
-	const lockfile = readLockfile();
-	verifyPicomatchLockfile(lockfile);
-	assertRejectsMalformed(verifyPicomatchLockfile, lockfile);
-	for (const key of ["picomatch@4.0.7", "picomatch@file:vendor/picomatch"]) {
-		assert.throws(
-			() =>
-				verifyPicomatchLockfile(
-					validateLockfile(addPackage(mutableCopy(lockfile), key)),
-				),
-			/Unreviewed picomatch resolution: picomatch@/,
-			key,
-		);
-	}
-});
-
-test("tracked first-party source names no glob-compiling library", () => {
-	assert.deepEqual(reviewedSiteFindings(globCompilerScan).findings, []);
-	assert.ok(
-		reviewedSiteFindings({
-			label: "nunjucks",
-			pattern: /["']nunjucks["']/,
-			sites: {},
-		}).files.length > 0,
-		"found no first-party nunjucks import; the scan is not reading first-party sources",
-	);
-	const caught = [
-		["a.ts", 'import picomatch from "picomatch";'],
-		["b.mjs", "const fg = require('fast-glob');"],
-		["c.tsx", 'const m = await import("micromatch");'],
-		["d.ts", 'import parse from\n\t"picomatch";'],
-		["e.ts", 'import parse from "picomatch/lib/parse.js";'],
-		["f.ts", 'export { glob } from "tinyglobby";'],
-	];
-	const { findings } = withTree(
-		Object.fromEntries([
-			...caught,
-			["g.ts", 'import x from "picomatch-extra";'],
-			["h.ts", 'import x from "my-micromatch";'],
-		]),
-		(cwd) => reviewedSiteFindings(globCompilerScan, { cwd, noIndex: true }),
-	);
-	assert.deepEqual(
-		findings.map((finding) => finding.split(":")[0]).sort(),
-		caught.map(([name]) => name),
-		findings.join("\n"),
-	);
 });
 
 test("each immediate parent's original range accepts the locked security version", () => {

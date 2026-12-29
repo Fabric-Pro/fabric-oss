@@ -14,7 +14,7 @@
  */
 
 import type { FrameDocument } from "@repo/database";
-import { type BrowserContextOptions, chromium } from "playwright";
+import type { BrowserContextOptions } from "playwright";
 import { PRINT_CHROMIUM_ARGS } from "../../lib/print-chromium-args";
 import { sanitizeFrameHtml } from "./sanitize-frame-html";
 
@@ -178,6 +178,7 @@ function orientationToPageSize(_document: FrameDocument): string {
 export async function generatePDFActivity(
 	input: GeneratePDFInput,
 ): Promise<Buffer> {
+	const { chromium } = await import("playwright");
 	const browser = await chromium.launch({
 		// The print flags every server-side PDF shares, font hinting off
 		// among them (see `print-chromium-args.ts`).

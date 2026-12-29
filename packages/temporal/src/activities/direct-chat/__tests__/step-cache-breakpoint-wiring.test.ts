@@ -31,8 +31,10 @@ function streamTextCallBlock(): string {
 
 describe("Direct chat streamText — per-step cache breakpoint wiring", () => {
 	it("passes the prepareStep built for this call", () => {
-		expect(streamTextCallBlock()).toContain(
-			"...(prepareStep ? { prepareStep } : {}),",
+		const call = streamTextCallBlock();
+		expect(call).toMatch(/: prepareStep\s*\? { prepareStep }\s*: {}/);
+		expect(call).toMatch(
+			/prepareStep: \(step\) => {\s*const cached = prepareStep\?\.\(step\);\s*return {\s*\.\.\.cached,\s*\.\.\.toolPolicy\.step\(\s*step\.stepNumber,\s*maxSteps,\s*allTools,\s*discovery\?\.activeTools\(\)/,
 		);
 	});
 

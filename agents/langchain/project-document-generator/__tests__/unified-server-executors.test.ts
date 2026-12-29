@@ -512,6 +512,243 @@ describe("the live preview of a whole-document write", () => {
 		return events.filter((event) => event.droppable === true);
 	}
 
+	it.each([
+		["general", true],
+		["GENERAL", true],
+		["prd", false],
+		[undefined, false],
+	] as const)(
+		"enables compact turns only for an explicit general editor, received %s",
+		async (documentType, expected) => {
+			graph.stream.mockImplementation(async () => streamOf([]));
+			await drain(
+				platformStream()(runInput({ state: { documentType } }), {
+					configurable: {},
+				}),
+			);
+			expect(graph.stream.mock.calls.at(-1)?.[1]).toMatchObject({
+				configurable: { general_document_chat: expected },
+			});
+		},
+	);
+	it.each([
+		[undefined, "GENERAL", true],
+		["general", "PRD", false],
+		["prd", "general", false],
+		[undefined, "ARCHITECTURE", false],
+	] as const)(
+		"resolves sidebar type from state %s and readable %s",
+		async (stateType, readableType, expected) => {
+			graph.stream.mockImplementation(async () => streamOf([]));
+			await drain(
+				platformStream()(
+					runInput({
+						state: { document: "Draft", documentType: stateType },
+						context: [
+							{
+								description:
+									"The current document being edited",
+								value: JSON.stringify({
+									documentType: readableType,
+								}),
+							},
+						],
+					}),
+					{ configurable: {} },
+				),
+			);
+			expect(graph.stream.mock.calls.at(-1)?.[1]).toMatchObject({
+				configurable: { general_document_chat: expected },
+			});
+		},
+	);
+	it("keeps predictive writes but suppresses conversational deltas from a revision attempt", async () => {
+		const metadata = {
+			langgraph_node: "chat_node",
+			reply_attempt: "rev",
+			document_revision: true,
+		};
+		graph.stream.mockImplementation(async () =>
+			streamOf([
+				["custom", { replyAttempt: "rev" }],
+				[
+					"messages",
+					[
+						new AIMessageChunk({ content: "Generic advice" }),
+						metadata,
+					],
+				],
+				["messages", [(WRITE_CHUNK[1] as unknown[])[0], metadata]],
+			]),
+		);
+		const events = await drain(
+			platformStream()(runInput(), {
+				configurable: { reply_streaming: true },
+			}),
+		);
+		expect(previews(events)).toHaveLength(1);
+		expect(JSON.stringify(events)).not.toContain("Generic advice");
+	});
+	it.each([true, false])(
+		"only previews validated criteria with reply streaming %s",
+		async (enabled) => {
+			graph.stream.mockImplementation(async () =>
+				streamOf([
+					["custom", { replyAttempt: "edit" }],
+					[
+						"messages",
+						[
+							new AIMessageChunk({ content: '{"check":' }),
+							{
+								langgraph_node: "chat_node",
+								reply_attempt: "edit",
+								document_revision: true,
+								document_criterion: true,
+							},
+						],
+					],
+					["custom", { criterionPreview: "First replacement" }],
+					["custom", { criterionPreview: "Both replacements" }],
+				]),
+			);
+			const events = await drain(
+				platformStream()(
+					runInput({ state: { documentType: "general" } }),
+					{ configurable: { reply_streaming: enabled } },
+				),
+			);
+			expect(previews(events).map((event) => event.state)).toEqual(
+				["First replacement", "Both replacements"].map((document) => ({
+					document,
+					streamingContent: document,
+				})),
+			);
+			expect(JSON.stringify(events)).not.toContain("check");
+		},
+	);
+	it("never streams a criteria preview into an artifact proposal", async () => {
+		graph.stream.mockImplementation(async () =>
+			streamOf([["custom", { criterionPreview: "Unreviewed change" }]]),
+		);
+		const events = await drain(
+			platformStream()(
+				runInput({ state: { documentType: "general" } }),
+				artifactConfig("guest"),
+			),
+		);
+		expect(previews(events)).toEqual([]);
+	});
+	it.each([
+		["plain body", ['{"document":"New']],
+		["echoed heading", ['{"document":"## A\\n\\nNew']],
+		["split heading", ['{"document":"#', "# A", "\\n\\n", "New"]],
+	])(
+		"keeps both neighbors and only previews the body of a streamed section edit (%s)",
+		async (_, chunks) => {
+			const document = "## A\nOld\n## B\nStay";
+			const frame = (content: string) => [
+				"messages",
+				[
+					new AIMessageChunk({ content }),
+					{
+						langgraph_node: "chat_node",
+						reply_attempt: "edit",
+						document_revision: true,
+						document_revision_json: true,
+						document_section: {
+							start: 5,
+							end: 8,
+							length: document.length,
+						},
+					},
+				],
+			];
+			graph.stream.mockImplementation(async () =>
+				streamOf([
+					["custom", { replyAttempt: "edit" }],
+					...chunks.map(frame),
+				]),
+			);
+			// Advance beyond the preview throttle so every partial heading
+			// reaches the section filter, even in a synchronous fixture.
+			let now = Date.now();
+			const clock = vi.spyOn(Date, "now").mockImplementation(() => {
+				now += 200;
+				return now;
+			});
+			try {
+				const events = await drain(
+					platformStream()(
+						runInput({
+							state: { documentType: "general", document },
+						}),
+						{ configurable: { reply_streaming: true } },
+					),
+				);
+				expect(previews(events).map((e) => e.state.document)).toEqual([
+					document.replace("Old", "New"),
+				]);
+			} finally {
+				clock.mockRestore();
+			}
+		},
+	);
+
+	it("streams partial schema output into predictive state, never as reply text, and resets per attempt", async () => {
+		const frame = (attempt: string, content: string) => [
+			"messages",
+			[
+				new AIMessageChunk({ content }),
+				{
+					langgraph_node: "chat_node",
+					reply_attempt: attempt,
+					document_revision: true,
+					document_revision_json: true,
+				},
+			],
+		];
+		graph.stream.mockImplementation(async () =>
+			streamOf([
+				["custom", { replyAttempt: "a" }],
+				frame("a", '{"docu'),
+				frame("a", 'ment":"First draft'),
+				["custom", { replyAttempt: "b" }],
+				frame("b", '{"document":"Retry'),
+			]),
+		);
+		const events = await drain(
+			platformStream()(runInput(), {
+				configurable: { reply_streaming: true },
+			}),
+		);
+		expect(previews(events).map((event) => event.state)).toEqual([
+			{ document: "First draft", streamingContent: "First draft" },
+			{ document: "Retry", streamingContent: "Retry" },
+		]);
+		expect(events.filter((event) => event.reply)).not.toContainEqual(
+			expect.objectContaining({
+				reply: expect.objectContaining({ type: "delta" }),
+			}),
+		);
+	});
+	it("drops unsolicited write previews from a read-only model", async () => {
+		graph.stream.mockImplementation(async () =>
+			streamOf([
+				[
+					"messages",
+					[
+						(WRITE_CHUNK[1] as unknown[])[0],
+						{ document_read_only: true },
+					],
+				],
+			]),
+		);
+		const events = await drain(
+			platformStream()(runInput(), { configurable: {} }),
+		);
+		expect(previews(events)).toEqual([]);
+		expect(JSON.stringify(events)).not.toContain("never applies");
+	});
 	it("streams outside a Proposal, as before", async () => {
 		graph.stream.mockImplementation(async () => streamOf([WRITE_CHUNK]));
 

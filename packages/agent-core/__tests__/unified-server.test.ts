@@ -3083,6 +3083,7 @@ describe("executor input credential boundary", () => {
 				headers: {
 					"Content-Type": "application/json",
 					"X-AI-Token": "example-server-token",
+					...(pinned && { "X-AI-Deployment-Name": "stale" }),
 					"X-Real-IP": "192.0.2.250",
 				},
 				body: JSON.stringify({
@@ -3097,6 +3098,9 @@ describe("executor input credential boundary", () => {
 			});
 			await response.text();
 			expect(response.status).toBe(200);
+			if (pinned) {
+				expect(runtime?.ai_deployment_name).toBeUndefined();
+			}
 			expect(executorInput).toBeDefined();
 			expect(executorInput).not.toHaveProperty("ai_api_key");
 			expect(JSON.stringify(executorInput)).not.toContain(

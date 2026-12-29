@@ -81,13 +81,18 @@ export const microsoftDocumentFolderAdapter: DocumentFolderDriveAdapter = {
 
 	async lookupItemsInFolder(
 		connection,
-		{ driveId, folderItemId, itemIds },
+		{ driveId, folderItemId, itemIds, includeVersion },
 		options,
 	) {
 		return (await callGraph(
 			connection,
 			"lookup_drive_items",
-			{ driveId, folderItemId, itemIds },
+			{
+				driveId,
+				folderItemId,
+				itemIds,
+				...(includeVersion ? { includeVersion } : {}),
+			},
 			options,
 		)) as { items: DriveItemPlacement[] };
 	},

@@ -221,9 +221,22 @@ export interface StepUpLockoutDeps {
  *
  * Everything else mirrors `getSessionFromCtx`: response headers are merged so a
  * session refresh's Set-Cookie is not dropped, and the result is memoized onto
- * `ctx.context.session` so the endpoint's own `verifyTwoFactor` call
- * (`verify-two-factor.mjs:14`) reuses this exact result and cannot disagree
- * with it about whether the request is a sign-in.
+ * `ctx.context.session` for the other hooks on this request.
+ *
+ * The endpoint does not reuse it: since better-auth 1.7.16 `verifyTwoFactor`
+ * drops the memo and reads the session store again (`verify-two-factor.mjs:14`,
+ * `session.mjs:284-288`), leaving its own answer in `ctx.context.session`. The
+ * two reads can disagree when the session is revoked, or its store fails, in
+ * between. The endpoint then treats the request as a sign-in:
+ *  - without a challenge cookie it refuses before any code comparison, and the
+ *    reservation is given back;
+ *  - with one, it verifies the account the CHALLENGE names, which need not be
+ *    the account the reservation was taken on. A right code signs that account
+ *    in and is not a step-up for anyone (see {@link isStepUpSuccess}), so the
+ *    reservation is given back and nothing is reset or granted. A wrong code
+ *    keeps the reservation as well as spending the sign-in budget: charging
+ *    this account for a guess at another one errs toward refusing, and it means
+ *    a guess at this account is counted whichever branch compared it.
  */
 export async function resolveSessionOrThrow(ctx: {
 	context: { session?: unknown };
@@ -293,6 +306,8 @@ export async function resolveSessionOrThrow(ctx: {
  */
 interface StepUpReservation {
 	rowId: string;
+	/** The session the before hook resolved, i.e. the one being stepped up. */
+	sessionId: unknown;
 	/** The post-increment count this request holds. */
 	reservedCount: number;
 	/** The epoch the reservation was taken under. */
@@ -302,25 +317,6 @@ interface StepUpReservation {
 }
 
 const stepUpRowMarks = new WeakMap<object, StepUpReservation>();
-
-function markStepUpRow(
-	context: object,
-	rowId: string,
-	reservedCount: number,
-	reservedEpoch: number,
-	verified: boolean,
-): void {
-	stepUpRowMarks.set(context, {
-		rowId,
-		reservedCount,
-		reservedEpoch,
-		verified,
-	});
-}
-
-function readStepUpRowMark(context: object): StepUpReservation | undefined {
-	return stepUpRowMarks.get(context);
-}
 
 /** What the before hook observed about the factor this request challenged. */
 export interface StepUpFactorPreState {
@@ -352,6 +348,54 @@ function isGatedPath(path: unknown): path is StepUpGatedPath {
 }
 
 /**
+ * True only when the endpoint verified a factor AS A STEP-UP of the session the
+ * before hook reserved an attempt for. Every effect of a step-up success — the
+ * budget reset, the management grant, the enrolment audit row — must ask this,
+ * because the success body alone does not say which account was verified: a
+ * completed sign-in returns the same `{ token, user }`.
+ *
+ * The evidence is the session the endpoint itself resolved. `verifyTwoFactor`
+ * takes its step-up branch exactly when that read finds a session, and leaves
+ * the result in `ctx.context.session` (null on the sign-in branch, where only
+ * `newSession` is set). Neither of the other candidates separates the branches:
+ * `newSession` is also set by an enrolment, which rotates the session, and the
+ * returned user is the same person when the challenge is for the same account.
+ *
+ * Anything it cannot establish is `false`: no reservation on this request, or
+ * no readable session id on either side.
+ */
+export function isStepUpSuccess(context: {
+	returned?: unknown;
+	session?: unknown;
+}): boolean {
+	const endpointSession = context.session as {
+		session?: { id?: unknown } | null;
+	} | null;
+	const sessionId = endpointSession?.session?.id;
+	return (
+		typeof sessionId === "string" &&
+		stepUpRowMarks.get(context)?.sessionId === sessionId &&
+		isVerifySuccessBody(context.returned)
+	);
+}
+
+/**
+ * True only when a verify endpoint completed a SIGN-IN: it resolved no session
+ * of its own and answered with a success. `newSession` alone does not say that:
+ * reading a session that is due for its sliding refresh sets it too, whatever
+ * the code comparison then decides.
+ */
+export function isTwoFactorSignInSuccess(context: {
+	returned?: unknown;
+	session?: unknown;
+}): boolean {
+	return (
+		(context.session ?? null) === null &&
+		isVerifySuccessBody(context.returned)
+	);
+}
+
+/**
  * True only for a shape all three endpoints return on success: `{ token, user }`
  * — `verify-two-factor.mjs:94-99` for the shared `valid()` path,
  * `backup-codes/index.mjs:207-210` for `disableSession`, and
@@ -361,7 +405,7 @@ function isGatedPath(path: unknown): path is StepUpGatedPath {
  * outcome that is neither a success nor a recognized failure would otherwise
  * be scored as a success and would clear the attacker's counter.
  */
-export function isStepUpSuccessResponse(returned: unknown): boolean {
+function isVerifySuccessBody(returned: unknown): boolean {
 	if (typeof returned !== "object" || returned === null) {
 		return false;
 	}
@@ -528,6 +572,13 @@ export async function enforceStepUpLockout(
 		return;
 	}
 	const { count: reservedCount, epoch: reservedEpoch } = reserved;
+	const reservation: StepUpReservation = {
+		rowId: row.id,
+		sessionId: (session.session as { id?: unknown }).id,
+		reservedCount,
+		reservedEpoch,
+		verified: row.verified,
+	};
 
 	if (reservedCount > STEP_UP_MAX_FAILED_ATTEMPTS) {
 		// Over budget. The reservation is deliberately NOT restored: the lock now
@@ -552,26 +603,14 @@ export async function enforceStepUpLockout(
 				current.stepUpLockedUntil.getTime() <= now.getTime()
 			) {
 				// A success reset the budget while this reservation was in flight.
-				markStepUpRow(
-					ctx.context,
-					row.id,
-					reservedCount,
-					reservedEpoch,
-					row.verified,
-				);
+				stepUpRowMarks.set(ctx.context, reservation);
 				return;
 			}
 		}
 		throw reject();
 	}
 
-	markStepUpRow(
-		ctx.context,
-		row.id,
-		reservedCount,
-		reservedEpoch,
-		row.verified,
-	);
+	stepUpRowMarks.set(ctx.context, reservation);
 }
 
 /**
@@ -583,11 +622,11 @@ export async function enforceStepUpLockout(
 export async function recordStepUpVerificationOutcome(
 	ctx: {
 		path?: string;
-		context: { returned?: unknown };
+		context: { returned?: unknown; session?: unknown };
 	},
 	deps: StepUpLockoutDeps,
 ): Promise<void> {
-	const reservation = readStepUpRowMark(ctx.context);
+	const reservation = stepUpRowMarks.get(ctx.context);
 	if (!reservation) {
 		return;
 	}
@@ -629,7 +668,7 @@ export async function recordStepUpVerificationOutcome(
 		return;
 	}
 
-	if (isStepUpSuccessResponse(returned)) {
+	if (isStepUpSuccess(ctx.context)) {
 		try {
 			await deps.store.resetOnSuccess(rowId);
 		} catch (error) {
@@ -655,7 +694,10 @@ export async function recordStepUpVerificationOutcome(
 	// factor, the code-less CONFLICT, a body that failed validation inside the
 	// endpoint — never reached a code comparison, so the reservation is given
 	// back. This is what keeps #2791's request-counting defect dead: only a
-	// genuine wrong code spends budget durably.
+	// genuine wrong code spends budget durably. A code that completed a SIGN-IN
+	// instead (see isStepUpSuccess) lands here too: it was right, so there is no
+	// guess to count, and it proved nothing about this session, so the failures
+	// already standing against the step-up budget stay.
 	try {
 		await deps.store.restoreReservation(rowId, reservedEpoch);
 	} catch (error) {

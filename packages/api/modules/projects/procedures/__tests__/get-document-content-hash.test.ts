@@ -168,3 +168,21 @@ describe("getDocumentProcedure — the body's identity", () => {
 		).rejects.toMatchObject({ code: "NOT_FOUND" });
 	});
 });
+
+it("forwards the editor projection only after authorizing the project", async () => {
+	const input = {
+		id: "doc_1",
+		projectId: "proj_1",
+		organizationId: "org_1",
+		includeVersions: false,
+	};
+	mockHasProjectAccess.mockResolvedValueOnce(false);
+	await expect(
+		handlers.getDocument({ input, context: ctx }),
+	).rejects.toMatchObject({ code: "FORBIDDEN" });
+	expect(mockGetDocumentById).not.toHaveBeenCalled();
+	await handlers.getDocument({ input, context: ctx });
+	expect(mockGetDocumentById).toHaveBeenCalledWith("doc_1", {
+		includeVersions: false,
+	});
+});

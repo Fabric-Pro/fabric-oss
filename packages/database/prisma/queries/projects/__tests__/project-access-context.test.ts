@@ -253,3 +253,20 @@ describe("isProjectSoftDeleted", () => {
 		});
 	});
 });
+
+it("allows chat to exclude trashed projects in the initial lookup while keeping restore access", async () => {
+	mockProjectFindFirst.mockImplementation(async ({ where }) =>
+		where.deletedAt === null
+			? null
+			: { id: "p1", userId: "owner1", organizationId: "example-org" },
+	);
+	mockMemberFindFirst.mockResolvedValue({ id: "example-member" });
+	expect(
+		await getProjectAccessContext("p1", "owner1", undefined, {
+			excludeDeleted: true,
+		}),
+	).toBeNull();
+	expect(await getProjectAccessContext("p1", "owner1")).toEqual({
+		organizationId: "example-org",
+	});
+});

@@ -1,7 +1,5 @@
 import { getActiveOrganization, getSession } from "@saas/auth/lib/server";
 import { PromptsList } from "@saas/prompts/components/PromptsList";
-import { PageBreadcrumbs } from "@saas/shared/components/PageBreadcrumbs";
-import { TopRightControls } from "@saas/shared/components/TopRightControls";
 import { redirect } from "next/navigation";
 
 type Props = {
@@ -23,18 +21,7 @@ export default async function OrganizationPromptsPage({ params }: Props) {
 	}
 
 	return (
-		<div className="w-full py-6 space-y-6">
-			<TopRightControls />
-			<PageBreadcrumbs
-				items={[
-					{
-						label: organization.name,
-						href: `/app/${organizationSlug}`,
-					},
-					{ label: "Prompts" },
-				]}
-			/>
-
+		<div className="mx-auto w-full min-w-0 max-w-[68.75rem] space-y-5 py-4 sm:py-6 lg:py-8">
 			<PromptsList organizationId={organization.id} />
 		</div>
 	);

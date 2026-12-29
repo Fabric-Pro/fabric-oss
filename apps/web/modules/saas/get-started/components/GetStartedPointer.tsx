@@ -1,5 +1,6 @@
 "use client";
 
+import { useCookieConsent } from "@shared/hooks/cookie-consent";
 import { orpcClient } from "@shared/lib/orpc-client";
 import { useQueryClient } from "@tanstack/react-query";
 import { Badge } from "@ui/components/badge";
@@ -14,7 +15,7 @@ import {
 	useRef,
 	useState,
 } from "react";
-import { createSessionFlag } from "../lib/session-flag";
+import { createSessionFlag, exploring } from "../lib/session-flag";
 import {
 	GET_STARTED_OPEN_EVENT,
 	GET_STARTED_SURFACE_EVENT,
@@ -147,6 +148,7 @@ type Props = {
 export function GetStartedPointer({ calloutEnabled = true, children }: Props) {
 	const t = useTranslations();
 	const { data, user } = useOnboardingState();
+	const { isBannerVisible } = useCookieConsent();
 	const queryClient = useQueryClient();
 
 	const userId = user?.id ?? "";
@@ -245,14 +247,14 @@ export function GetStartedPointer({ calloutEnabled = true, children }: Props) {
 	// Marked shown AT open so the effect can't re-fire and so an incidental
 	// close ("Not now" / Esc / outside click) doesn't reopen it.
 	useEffect(() => {
-		if (!active || calloutOpen || !calloutEnabled) {
+		if (isBannerVisible || !active || calloutOpen || !calloutEnabled) {
 			return;
 		}
 		// Read the session flag HERE rather than from state: the navigation
 		// mounts this component twice, and React state cannot see a sibling
 		// instance's write. Storage is the only thing both copies share, so
 		// only a read at decision time is authoritative.
-		if (calloutShown.read(userId)) {
+		if (exploring.read(userId) || calloutShown.read(userId)) {
 			return;
 		}
 		// null = state not loaded yet; true = the first-login drawer owns this
@@ -277,7 +279,14 @@ export function GetStartedPointer({ calloutEnabled = true, children }: Props) {
 		}
 		calloutShown.write(userId);
 		setCalloutOpen(true);
-	}, [active, calloutOpen, calloutEnabled, surfaceOpen, userId]);
+	}, [
+		active,
+		calloutOpen,
+		calloutEnabled,
+		surfaceOpen,
+		userId,
+		isBannerVisible,
+	]);
 
 	// The on-screen check runs once, at open. A viewport that narrows past the
 	// sidebar breakpoint hides the rail via CSS — but the callout is portalled
@@ -334,7 +343,7 @@ export function GetStartedPointer({ calloutEnabled = true, children }: Props) {
 
 	return (
 		<Popover
-			open={calloutOpen}
+			open={calloutOpen && !isBannerVisible}
 			onOpenChange={(next) => {
 				// Esc / outside click is an incidental close, not a decision —
 				// the marker stays and the callout returns next session.

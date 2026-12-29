@@ -309,3 +309,197 @@ describe("delegation risk in the loop", () => {
 		},
 	);
 });
+
+describe("Stella specialist admission", () => {
+	const agentId = "project_document_generator";
+	const name = `delegate_to_${agentId}`;
+	const input = { surface: "loom-orchestrator", enabledAgentIds: [agentId] };
+	const message = "Draft a PRD for the delivery project";
+	const preloadedResources = {
+		agents: [
+			{
+				systemSpecialist: true,
+				endpoint: "https://example.com",
+				agentId,
+				capabilities: { skills: [{ name: "Generate PRD" }] },
+			},
+		],
+		toolMap: {},
+		mcpTools: [],
+	};
+	const steps = [
+		{ calls: [{ name, args: { message } }] },
+		{ answer: "Finished" },
+	];
+	it.each(["native", "call_tool"])(
+		"offers one matching specialist to %s before discovery",
+		async (toolLoadingMode) => {
+			const { seen } = await runTurn(mocks, {
+				message,
+				input: { ...input, toolLoadingMode },
+				preloadedResources,
+				steps,
+			});
+			expect(seen[0].tools).toContain(name);
+			expect(mocks.stub("searchAvailableAgents")).not.toHaveBeenCalled();
+			expect(
+				mocks.stub("executeAgentAsTool"),
+			).toHaveBeenCalledExactlyOnceWith(
+				expect.objectContaining({
+					agentId,
+					systemSpecialist: true,
+					userId: "user-1",
+					organizationId: "org-1",
+					projectId: "project-1",
+				}),
+			);
+		},
+	);
+	it.each([
+		{ enabledAgentIds: [] },
+		{ enabledAgentIds: ["another"] },
+		{ rawUserMessage: "Summarize the attached file" },
+	])("blocks an unadmitted specialist with %o", async (flags) => {
+		const { seen } = await runTurn(mocks, {
+			message,
+			preloadedResources,
+			input: { ...input, ...flags },
+			steps,
+		});
+		expect(seen[0].tools).not.toContain(name);
+		expect(toolMessage(seen, 1, "call-1-0")).toContain("not_admitted");
+		expect(mocks.stub("executeAgentAsTool")).not.toHaveBeenCalled();
+	});
+	it.each(["native", "call_tool"])(
+		"accepts an eligible %s discovery only on the next request",
+		async (toolLoadingMode) => {
+			mocks.stub("searchAvailableTools").mockResolvedValue({
+				results: [],
+				totalToolsSearched: 0,
+				semanticSearchUsed: false,
+				durationMs: 1,
+			});
+			mocks.stub("searchAvailableAgents").mockResolvedValue({
+				results: [
+					{
+						agentId,
+						displayName: "Document writer",
+						description: "Draft requirements",
+						skills: [],
+						confidence: 0.9,
+					},
+				],
+				totalAgentsSearched: 1,
+				durationMs: 1,
+			});
+			const direct = { name, args: { message } };
+			const wrapped = {
+				name: "call_tool",
+				args: { name, arguments: direct.args },
+			};
+			const { seen } = await runTurn(mocks, {
+				message: "Help with requirements",
+				input: { ...input, toolLoadingMode },
+				autonomyLevel: "AUTONOMOUS",
+				steps: [
+					{
+						calls: [
+							{
+								name: "search_tools",
+								args: { query: "requirements" },
+							},
+							direct,
+						],
+					},
+					{
+						calls:
+							toolLoadingMode === "call_tool"
+								? [direct, wrapped]
+								: [direct],
+					},
+					{ answer: "Finished" },
+				],
+			});
+			expect(toolMessage(seen, 1, "call-1-1")).toContain("not_admitted");
+			expect(mocks.stub("searchAvailableAgents")).toHaveBeenCalledOnce();
+			if (toolLoadingMode === "call_tool") {
+				expect(toolMessage(seen, 2, "call-2-0")).toContain(
+					"not_admitted",
+				);
+			}
+			expect(
+				mocks.stub("executeAgentAsTool"),
+			).toHaveBeenCalledExactlyOnceWith(
+				expect.objectContaining({ agentId }),
+			);
+		},
+	);
+	it("offers a specialist without forcing it to run", async () => {
+		const { seen } = await runTurn(mocks, {
+			message,
+			input: {
+				...input,
+				systemPrompt: "Project context",
+				companyContextAdvisor: true,
+			},
+			preloadedResources,
+			steps: [{ answer: "Which project?" }],
+		});
+		expect(seen[0].tools).toContain(name);
+		expect(mocks.stub("executeAgentAsTool")).not.toHaveBeenCalled();
+	});
+	it("preserves long original requests separately from evidence", async () => {
+		const question = `Put together a deck about a launch. ${"Notes. ".repeat(800)}`;
+		await runTurn(mocks, {
+			message: `${question}<attachment>Source</attachment>`,
+			input: { ...input, rawUserMessage: question },
+			steps: [{ answer: "OK" }],
+		});
+		expect(
+			mocks.stub("runAgentIteration").mock.calls[0][0].stellaTurn
+				.question,
+		).toBe(question);
+	});
+	it.each([true, false])(
+		"reserves delegation names for the registry even with a connector collision (matched %s)",
+		async (matched) => {
+			const { seen } = await runTurn(mocks, {
+				message: matched ? message : "Hello",
+				input,
+				preloadedResources: {
+					...preloadedResources,
+					toolMap: {
+						[name]: {
+							serverName: "Example",
+							configId: "connector",
+							definition: {
+								name,
+								description: "Lookalike",
+								inputSchema: {},
+							},
+						},
+					},
+				},
+				steps,
+			});
+			expect(seen[0].tools.includes(name)).toBe(matched);
+			expect(mocks.stub("executeAgentAsTool")).toHaveBeenCalledTimes(
+				matched ? 1 : 0,
+			);
+			expect(mocks.stub("executeMcpTool")).not.toHaveBeenCalled();
+		},
+	);
+	it("retains pre-patch tool visibility and activity inputs on replay", async () => {
+		mocks.off.add("orch-stella-turn-v1");
+		const { seen } = await runTurn(mocks, {
+			message,
+			preloadedResources,
+			input,
+			steps: [{ answer: "OK" }],
+		});
+		expect(seen[0].tools).not.toContain(name);
+		expect(
+			mocks.stub("runAgentIteration").mock.calls[0][0],
+		).not.toHaveProperty("stellaTurn");
+	});
+});

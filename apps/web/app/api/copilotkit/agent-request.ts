@@ -343,17 +343,12 @@ export async function resolveCopilotTenant({
 				),
 			};
 		}
-		logger.error("[CopilotKit] Failed to resolve tenant config", {
-			error,
-		});
+		logger.error("[CopilotKit] Failed to resolve tenant config");
 		return {
 			ok: false,
 			response: new Response(
 				JSON.stringify({
-					error:
-						error instanceof Error
-							? error.message
-							: "No AI provider configured. Please configure an AI provider in Settings → AI Providers.",
+					error: "Couldn’t load the AI provider. Check Settings → AI Providers and try again.",
 					code: "AI_GATEWAY_MISSING",
 				}),
 				{
@@ -383,16 +378,104 @@ export async function issueCopilotAgentRequest({
 	userId,
 	organizationId,
 	tenant,
+	documentRun,
+	documentModel,
 }: {
+	documentRun?: boolean;
+	documentModel?: string;
 	userId: string;
 	organizationId: string;
-	tenant: CopilotTenant;
+	tenant: CopilotTenant | undefined;
 }): Promise<
 	| { ok: true; request: CopilotAgentRequest }
 	| { ok: false; response: Response }
 > {
-	const { agentOnPlan, planEligible, planModelHint, personalKeyHint } =
-		tenant;
+	// Only an authorized local pick can run without a cloud configuration.
+	if (!tenant && !documentModel?.startsWith("ollama:")) {
+		return {
+			ok: false,
+			response: Response.json(
+				{ error: "Missing provider configuration." },
+				{ status: 412 },
+			),
+		};
+	}
+	const planEligible = tenant?.planEligible ?? true;
+	// Issue a short-lived AI token instead of passing the raw API key.
+	// Agents will exchange this token for the actual API key via
+	// /api/ai/keys/exchange. Per-request: tokens are short-lived by design.
+	let aiToken: string;
+	try {
+		aiToken = await issueAIToken({
+			userId,
+			organizationId,
+			impersonated: isAiImpersonatedRequest(),
+			source: documentRun ? "copilotkit-document" : "copilotkit",
+			...(documentModel && { modelOverride: documentModel }),
+			expirySeconds: AI_TOKEN_TTL_SECONDS,
+			// The same decision as the hints above: never while an admin
+			// acts as the member.
+			planEligible,
+		});
+	} catch {
+		logger.error("[CopilotKit] Failed to issue AI token");
+		return {
+			ok: false,
+			response: new Response(
+				JSON.stringify({
+					error: "The assistant couldn’t start. Ask your Fabric administrator to check the server’s AI token configuration.",
+					code: "AI_TOKEN_ISSUE_FAILED",
+				}),
+				{
+					status: 500,
+					headers: { "Content-Type": "application/json" },
+				},
+			),
+		};
+	}
+
+	// Build per-request headers (carries fresh AI token + tenant context).
+	// LangGraphHttpAgent only forwards url+headers on the wire, so per-user
+	// state lives here rather than on the cached adapter.
+	const agentApiKey = process.env.AGENT_API_KEY?.trim();
+	if (!agentApiKey) {
+		logger.error(
+			"[CopilotKit] AGENT_API_KEY is not set — self-hosted agents will reject requests with 401",
+		);
+	}
+	// A signed pick is resolved and metered by exchange. Never pair those
+	// credentials with defaults cached for a different route.
+	const settings: AgUiRunSettings = {
+		modelHints:
+			documentRun || !tenant
+				? {}
+				: tenantModelHints(tenant, userId, organizationId),
+		aiToken,
+	};
+	return {
+		ok: true,
+		request: {
+			settings,
+			headers: buildAgUiAgentHeaders({
+				userId,
+				organizationId,
+				aiToken,
+				agentApiKey,
+				modelHints: settings.modelHints,
+			}),
+		},
+	};
+}
+export function dataAnalystUrl(): string {
+	return process.env.DATA_ANALYST_URL || "http://localhost:8130";
+}
+
+function tenantModelHints(
+	tenant: CopilotTenant,
+	userId: string,
+	organizationId: string,
+): AgUiRunSettings["modelHints"] {
+	const { agentOnPlan, planModelHint, personalKeyHint } = tenant;
 	const { aiGatewayUrl, providerConfig, metadata, trackUsage } =
 		tenant.config;
 
@@ -417,38 +500,6 @@ export async function issueCopilotAgentRequest({
 		? undefined
 		: providerConfig?.deploymentName;
 
-	// Issue a short-lived AI token instead of passing the raw API key.
-	// Agents will exchange this token for the actual API key via
-	// /api/ai/keys/exchange. Per-request: tokens are short-lived by design.
-	let aiToken: string;
-	try {
-		aiToken = await issueAIToken({
-			userId,
-			organizationId,
-			impersonated: isAiImpersonatedRequest(),
-			source: "copilotkit",
-			expirySeconds: AI_TOKEN_TTL_SECONDS,
-			// The same decision as the hints above: never while an admin
-			// acts as the member.
-			planEligible,
-		});
-	} catch (error) {
-		logger.error("[CopilotKit] Failed to issue AI token", { error });
-		return {
-			ok: false,
-			response: new Response(
-				JSON.stringify({
-					error: "Failed to issue AI token. Please check AI_TOKEN_SECRET is configured.",
-					code: "AI_TOKEN_ISSUE_FAILED",
-				}),
-				{
-					status: 500,
-					headers: { "Content-Type": "application/json" },
-				},
-			),
-		};
-	}
-
 	logger.debug("[CopilotKit] Request config", {
 		userId,
 		organizationId: organizationId ?? "none",
@@ -458,45 +509,17 @@ export async function issueCopilotAgentRequest({
 		gatewayUrl: aiGatewayUrl,
 	});
 
-	// Build per-request headers (carries fresh AI token + tenant context).
-	// LangGraphHttpAgent only forwards url+headers on the wire, so per-user
-	// state lives here rather than on the cached adapter.
-	const agentApiKey = process.env.AGENT_API_KEY?.trim();
-	if (!agentApiKey) {
-		logger.error(
-			"[CopilotKit] AGENT_API_KEY is not set — self-hosted agents will reject requests with 401",
-		);
-	}
 	// Org metadata describes agentModel only while the org resolution supplies it.
 	const agentIsReasoning =
 		!agentOffOrgProvider && agentModel === metadata.modelString
 			? isReasoningModelName(metadata.canonicalName)
 			: null;
 
-	const settings: AgUiRunSettings = {
-		modelHints: {
-			...(agentModel && { model: agentModel }),
-			...(agentProvider && { provider: agentProvider }),
-			...(agentGatewayUrl && { baseUrl: agentGatewayUrl }),
-			...(agentDeploymentName && { deploymentName: agentDeploymentName }),
-			...(agentIsReasoning !== null && { isReasoning: agentIsReasoning }),
-		},
-		aiToken,
-	};
 	return {
-		ok: true,
-		request: {
-			settings,
-			headers: buildAgUiAgentHeaders({
-				userId,
-				organizationId,
-				aiToken,
-				agentApiKey,
-				modelHints: settings.modelHints,
-			}),
-		},
+		...(agentModel && { model: agentModel }),
+		...(agentProvider && { provider: agentProvider }),
+		...(agentGatewayUrl && { baseUrl: agentGatewayUrl }),
+		...(agentDeploymentName && { deploymentName: agentDeploymentName }),
+		...(agentIsReasoning !== null && { isReasoning: agentIsReasoning }),
 	};
-}
-export function dataAnalystUrl(): string {
-	return process.env.DATA_ANALYST_URL || "http://localhost:8130";
 }

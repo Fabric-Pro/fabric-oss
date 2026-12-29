@@ -54,10 +54,11 @@ function makeEditorWithOneAddition(): Editor {
 describe("DiffReviewBar — zero diff ranges", () => {
 	it("renders a 'No changes to review' bar with a working dismiss", () => {
 		const onRejectAll = vi.fn();
+		const onAcceptAll = vi.fn();
 		render(
 			<DiffReviewBar
 				editor={makeEmptyEditor()}
-				onAcceptAll={vi.fn()}
+				onAcceptAll={onAcceptAll}
 				onRejectAll={onRejectAll}
 			/>,
 		);
@@ -69,8 +70,14 @@ describe("DiffReviewBar — zero diff ranges", () => {
 
 		const dismiss = screen.getByRole("button", { name: "rejectAll" });
 		expect(dismiss.tagName).toBe("BUTTON");
+		fireEvent.keyDown(dismiss, { key: "Enter", ctrlKey: true });
+		fireEvent.keyDown(dismiss, { key: "Enter", metaKey: true });
+		expect(onAcceptAll).not.toHaveBeenCalled();
 		fireEvent.click(dismiss);
 		expect(onRejectAll).toHaveBeenCalledTimes(1);
+		fireEvent.keyDown(dismiss, { key: "Escape" });
+		expect(screen.queryByRole("alertdialog")).toBeNull();
+		expect(onRejectAll).toHaveBeenCalledTimes(2);
 	});
 
 	it("renders the full bar unchanged when diff ranges exist", () => {
