@@ -186,6 +186,8 @@ async function bash(command, stubEnv = {}) {
 		FABRIC_GATE_TEST_IGNORE_KILL: undefined,
 		FABRIC_GATE_TEST_KILL_LOG: undefined,
 		FABRIC_GATE_TIMEOUT_MS: undefined,
+		// a developer may have switched the gate off for themselves
+		FABRIC_PR_GATE: undefined,
 		...stubEnv,
 	};
 	return runHook(
@@ -510,6 +512,7 @@ describe("pr-quality-gate — non-Bash / missing-env short-circuits", () => {
 				env: {
 					PATH: `${stubDir}${delimiter}${process.env.PATH ?? ""}`,
 					CLAUDE_PROJECT_DIR: undefined,
+					FABRIC_PR_GATE: undefined,
 					STUB_TYPECHECK_EXIT: "1", // would block if checks ran
 				},
 			},
@@ -521,6 +524,32 @@ describe("pr-quality-gate — non-Bash / missing-env short-circuits", () => {
 			"",
 			"fail-open must not emit an ask decision",
 		);
+	});
+});
+
+describe("pr-quality-gate — a developer's own switch", () => {
+	it("runs no check with FABRIC_PR_GATE=off in the hook's environment", async () => {
+		const result = await bash("gh pr create --fill", {
+			FABRIC_PR_GATE: "off",
+			STUB_TYPECHECK_EXIT: "1", // would ask if checks ran
+		});
+		assert.equal(result.exitCode, 0, result.stderr);
+		assert.equal(result.stdout.trim(), "");
+	});
+
+	it("ignores the variable in front of the command, where an agent could put it", async () => {
+		const result = await bash("FABRIC_PR_GATE=off gh pr create --fill", {
+			STUB_TYPECHECK_EXIT: "1",
+		});
+		assert.equal(askDecision(result.stdout).permissionDecision, "ask");
+	});
+
+	it("checks as usual for any value but off", async () => {
+		const result = await bash("gh pr create --fill", {
+			FABRIC_PR_GATE: "on",
+			STUB_TYPECHECK_EXIT: "1",
+		});
+		assert.equal(askDecision(result.stdout).permissionDecision, "ask");
 	});
 });
 

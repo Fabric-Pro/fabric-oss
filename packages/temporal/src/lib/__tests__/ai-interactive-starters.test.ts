@@ -24,7 +24,7 @@ const REPO_ROOT = resolve(__dirname, "../../../../..");
 const REVIEWED: Record<string, string> = {
 	// Chat routes a person types into.
 	"apps/web/app/api/agents/a2a/send/a2a-send-turn.ts":
-		"A2A message a person sends to an agent (the a2a/send route and the agent runtime's cuga-generalist engine)",
+		"A2A message a person sends to an agent (the a2a/send route)",
 	"apps/web/app/api/agents/fabric-ai/stream/direct-turn.ts":
 		"Direct chat turn (the stream route and the agent runtime's Direct engine)",
 	"apps/web/app/api/agents/fabric-ai/orchestrator-temporal/route.ts":

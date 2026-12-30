@@ -46,7 +46,7 @@ interface WorkflowCardProps {
 			versions: number;
 		};
 	};
-	variant?: "grid" | "list" | "navigator";
+	variant?: "grid" | "list" | "navigator" | "directory";
 	selected?: boolean;
 	onBeforeAction?: () => boolean;
 	onRefresh?: () => void;
@@ -88,7 +88,9 @@ export function WorkflowCard({
 			onSuccess: () => {
 				toast.success("Workflow deleted");
 				onRefresh?.();
-				if (selected) router.push(basePath);
+				if (selected) {
+					router.push(basePath);
+				}
 			},
 			onError: () => {
 				toast.error("Failed to delete workflow");
@@ -137,30 +139,59 @@ export function WorkflowCard({
 
 	const isScheduled = workflow.triggerType === "SCHEDULE";
 
-	if (variant === "navigator") {
+	if (variant === "navigator" || variant === "directory") {
+		const directory = variant === "directory";
 		return (
 			<div
 				className={cn(
-					"mb-1 flex items-center rounded-md border border-transparent focus-within:ring-1 focus-within:ring-ring",
+					"flex items-center focus-within:ring-1 focus-within:ring-ring",
+					directory
+						? "py-1"
+						: "mb-1 rounded-md border border-transparent",
 					selected ? "border-border bg-accent" : "hover:bg-accent/60",
 				)}
 			>
 				<Link
+					prefetch={false}
 					href={`${basePath}/${workflow.id}`}
 					aria-current={selected ? "page" : undefined}
 					onClick={(e) => {
-						if (!selected && onBeforeAction && !onBeforeAction())
+						if (!selected && onBeforeAction && !onBeforeAction()) {
 							e.preventDefault();
+						}
 					}}
-					className="min-w-0 flex-1 rounded-md px-3 py-2.5 focus-visible:outline-2 focus-visible:outline-ring"
+					className={cn(
+						"min-w-0 flex-1 rounded-md px-3 py-2.5 focus-visible:outline-2 focus-visible:outline-ring",
+						directory && "flex items-center gap-3",
+					)}
 				>
+					{directory && (
+						<ZapIcon className="hidden size-4 shrink-0 text-muted-foreground sm:block" />
+					)}
+					<div className="min-w-0 flex-1">
+						<span
+							className="block truncate text-sm font-medium"
+							title={workflow.name}
+						>
+							{workflow.name}
+						</span>
+						{directory && workflow.description && (
+							<p className="truncate text-[13px] text-muted-foreground">
+								{workflow.description}
+							</p>
+						)}
+					</div>
+					{directory && (
+						<span className="hidden text-xs text-muted-foreground sm:block">
+							{workflow._count.executions} runs
+						</span>
+					)}
 					<span
-						className="block truncate text-sm font-medium"
-						title={workflow.name}
+						className={cn(
+							"block text-xs text-muted-foreground",
+							directory ? "text-right" : "mt-1",
+						)}
 					>
-						{workflow.name}
-					</span>
-					<span className="mt-1 block text-xs text-muted-foreground">
 						{isLive
 							? "Published"
 							: WORKFLOW_STATUS_DISPLAY[workflow.status].label}
@@ -185,8 +216,9 @@ export function WorkflowCard({
 						{workflow.status !== "DRAFT" && (
 							<DropdownMenuItem
 								onSelect={() => {
-									if (!onBeforeAction || onBeforeAction())
+									if (!onBeforeAction || onBeforeAction()) {
 										handleStatusToggle();
+									}
 								}}
 							>
 								{isLive ? "Pause workflow" : "Resume workflow"}
@@ -194,11 +226,12 @@ export function WorkflowCard({
 						)}
 						<DropdownMenuItem
 							onSelect={() => {
-								if (!onBeforeAction || onBeforeAction())
+								if (!onBeforeAction || onBeforeAction()) {
 									duplicateMutation.mutate({
 										id: workflow.id,
 										organizationId,
 									});
+								}
 							}}
 						>
 							Duplicate workflow
@@ -212,11 +245,12 @@ export function WorkflowCard({
 									window.confirm(
 										`Delete workflow “${workflow.name}”? This cannot be undone.`,
 									)
-								)
+								) {
 									deleteMutation.mutate({
 										id: workflow.id,
 										organizationId,
 									});
+								}
 							}}
 						>
 							Delete workflow

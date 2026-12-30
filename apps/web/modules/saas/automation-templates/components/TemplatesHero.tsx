@@ -6,9 +6,9 @@ export function TemplatesHero() {
 	return (
 		<PageHeader
 			label="Browser automation"
-			title="Automation Templates"
+			title="Automation templates"
 			getStartedPageId="automation-templates"
-			description="Save, reuse, parameterize, and share successful browser automation workflows."
+			description="Save browser steps and run them again with different inputs."
 		/>
 	);
 }

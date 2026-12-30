@@ -92,7 +92,8 @@ export async function getWorkflowById(
  * - When organizationId is provided: only show workflows for that organization
  * - When organizationId is NOT provided: only show personal workflows (organizationId = null)
  */
-export async function listWorkflows(options: {
+type WorkflowListOptions = {
+	summary?: boolean;
 	userId: string;
 	organizationId?: string;
 	limit?: number;
@@ -103,7 +104,35 @@ export async function listWorkflows(options: {
 	search?: string;
 	isTemplate?: boolean;
 	projectId?: string;
-}) {
+};
+const counts = { select: { executions: true, versions: true } } as const;
+type CompleteRow = Prisma.WorkflowGetPayload<{
+	include: { _count: typeof counts };
+}>;
+type WorkflowPage<Row> = {
+	workflows: Row[];
+	total: number;
+	hasMore: boolean;
+	nextOffset: number | undefined;
+};
+type SummaryRow = Pick<
+	CompleteRow,
+	| "id"
+	| "name"
+	| "description"
+	| "status"
+	| "triggerType"
+	| "version"
+	| "updatedAt"
+	| "_count"
+>;
+export function listWorkflows(
+	options: WorkflowListOptions & { summary?: false },
+): Promise<WorkflowPage<CompleteRow>>;
+export function listWorkflows(
+	options: WorkflowListOptions,
+): Promise<WorkflowPage<SummaryRow>>;
+export async function listWorkflows(options: WorkflowListOptions) {
 	const {
 		userId,
 		organizationId,
@@ -148,21 +177,29 @@ export async function listWorkflows(options: {
 			: {}),
 	};
 
+	const page = {
+		where,
+		take: limit,
+		skip: offset,
+		orderBy: [{ updatedAt: "desc" as const }, { id: "asc" as const }],
+	};
+
 	const [workflows, total] = await Promise.all([
-		db.workflow.findMany({
-			where,
-			include: {
-				_count: {
+		options.summary
+			? db.workflow.findMany({
+					...page,
 					select: {
-						executions: true,
-						versions: true,
+						id: true,
+						name: true,
+						description: true,
+						status: true,
+						triggerType: true,
+						version: true,
+						updatedAt: true,
+						_count: counts,
 					},
-				},
-			},
-			orderBy: { updatedAt: "desc" },
-			take: limit,
-			skip: offset,
-		}),
+				})
+			: db.workflow.findMany({ ...page, include: { _count: counts } }),
 		db.workflow.count({ where }),
 	]);
 

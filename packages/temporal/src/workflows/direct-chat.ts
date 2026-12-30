@@ -42,6 +42,10 @@ import {
 	directChatPostOperationWorkflow,
 } from "./direct-chat-post-operation";
 import { extractMeaningfulErrorMessage } from "./meaningful-error-message";
+import {
+	contextRequest,
+	directContextMode,
+} from "./orchestrator/stella-context";
 
 // =============================================================================
 // Queries for real-time progress tracking
@@ -289,14 +293,19 @@ export async function directChatWorkflow(
 					workspaceCount: workspaceIds.length,
 				},
 			);
+			// Reuse the existing prefetch, including its exact document filter.
+			const request =
+				directContextMode(input) === "read"
+					? contextRequest(message, input.history)
+					: undefined;
 			parallelActivities.push(
 				retrieveWorkspaceDocumentsActivity(
-					message,
+					request?.query ?? message,
 					userId,
 					organizationId,
 					workspaceIds,
 					input.workspaceDocumentIds,
-					undefined,
+					request ? 4 : undefined,
 					undefined,
 					{
 						usageConversationId:

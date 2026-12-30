@@ -22,6 +22,7 @@ import {
 	contextContentHashOrNull,
 	hashContextContent,
 } from "./context-content-hash";
+import { contextReadState } from "./context-read-state";
 import {
 	escapeLikeLiteral,
 	normalizeContextSourcePathPrefix,
@@ -833,14 +834,24 @@ export async function listContexts(options: {
 						id: string;
 						preview: string | null;
 						length: number | null;
+						directReadState:
+							| "empty"
+							| "captured"
+							| "crawl"
+							| "too_large"
+							| "inline"
+							| null;
+						captureVersion: string | null;
 					}>
 				>`
-					SELECT c."id",
-						left(c."content", ${CONTEXT_LIST_PREVIEW_CHARS}) AS "preview",
-						char_length(c."content") AS "length"
-					FROM "project_context" c
-					WHERE c."projectId" = ${projectId}
-						AND c."id" = ANY(${contexts.map((row) => row.id)}::text[])
+					SELECT p."id",
+						left(p."content", ${CONTEXT_LIST_PREVIEW_CHARS}) AS "preview",
+						char_length(p."content") AS "length",
+						body.state AS "directReadState",
+						CASE WHEN capture.bundles > 0 THEN concat(capture.bundles, '/', extract(epoch from capture.newest)) END AS "captureVersion"
+					FROM "project_context" p ${contextReadState()}
+					WHERE p."projectId" = ${projectId}
+					  AND p."id" = ANY(${contexts.map((row) => row.id)}::text[])
 				`;
 	const statsById = new Map(stats.map((row) => [row.id, row]));
 
@@ -849,6 +860,8 @@ export async function listContexts(options: {
 			...row,
 			contentPreview: statsById.get(row.id)?.preview ?? null,
 			contentLength: Number(statsById.get(row.id)?.length ?? 0),
+			directReadState: statsById.get(row.id)?.directReadState ?? "empty",
+			captureVersion: statsById.get(row.id)?.captureVersion ?? null,
 		})),
 		total,
 		hasMore: paginate ? offset + limit < total : false,

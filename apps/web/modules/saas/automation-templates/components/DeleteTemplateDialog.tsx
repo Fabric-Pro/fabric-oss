@@ -21,6 +21,7 @@ type AutomationTemplate = {
 };
 
 type Props = {
+	onDeleted?: () => void;
 	template: AutomationTemplate | null;
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
@@ -28,6 +29,7 @@ type Props = {
 };
 
 export function DeleteTemplateDialog({
+	onDeleted,
 	template,
 	open,
 	onOpenChange,
@@ -39,8 +41,9 @@ export function DeleteTemplateDialog({
 		orpc.automationTemplates.delete.mutationOptions({
 			onSuccess: () => {
 				toast.success("Template deleted");
+				onDeleted?.();
 				queryClient.invalidateQueries({
-					queryKey: ["automationTemplates"],
+					queryKey: orpc.automationTemplates.key(),
 				});
 				onOpenChange(false);
 			},

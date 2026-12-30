@@ -38,9 +38,6 @@ const m = vi.hoisted(() => ({
 	researchRun: vi.fn(),
 	researchConnect: vi.fn(),
 	researchStop: vi.fn(),
-	cugaEngine: vi.fn(),
-	cugaRun: vi.fn(),
-	cugaConnect: vi.fn(),
 	dataAnalystEngine: vi.fn(),
 	dataAnalystRun: vi.fn(),
 }));
@@ -168,19 +165,6 @@ vi.mock("@saas/agents/runtime/research-engine", () => ({
 	},
 }));
 
-vi.mock("@saas/agents/runtime/cuga-generalist-engine", () => ({
-	CUGA_GENERALIST_AGENT_ID: "cuga-generalist",
-	CugaGeneralistEngine: class {
-		constructor(caller: unknown) {
-			m.cugaEngine(caller);
-		}
-		run = (...args: unknown[]) => m.cugaRun(...args);
-		connect = (...args: unknown[]) => m.cugaConnect(...args);
-		isRunning = async () => false;
-		stop = async () => false;
-	},
-}));
-
 vi.mock("@saas/agents/runtime/data-analyst-engine", () => ({
 	DATA_ANALYST_AGENT_ID: "data-analyst",
 	DataAnalystEngine: class {
@@ -265,8 +249,6 @@ beforeEach(() => {
 	m.weaveRun.mockResolvedValue(undefined);
 	m.weaveConnect.mockResolvedValue(undefined);
 	m.weaveStop.mockResolvedValue(true);
-	m.cugaRun.mockResolvedValue(undefined);
-	m.cugaConnect.mockResolvedValue(undefined);
 	m.dataAnalystRun.mockResolvedValue(undefined);
 });
 
@@ -591,7 +573,7 @@ describe("/api/agents/runtime", () => {
 		expect(JSON.stringify(await info.json())).toContain('"weave-refine"');
 	});
 
-	it("does not instantiate the retired CUGA engine for direct run or connect links", async () => {
+	it("refuses retired CUGA direct run and connect links", async () => {
 		m.findConversation.mockResolvedValue({
 			userId: USER,
 			organizationId: ORG,
@@ -605,11 +587,8 @@ describe("/api/agents/runtime", () => {
 		);
 		await cugaConnect.text();
 
-		expect(cugaRun.status).toBeGreaterThanOrEqual(400);
-		expect(cugaConnect.status).toBeGreaterThanOrEqual(400);
-		expect(m.cugaEngine).not.toHaveBeenCalled();
-		expect(m.cugaRun).not.toHaveBeenCalled();
-		expect(m.cugaConnect).not.toHaveBeenCalled();
+		expect(cugaRun.status).toBe(404);
+		expect(cugaConnect.status).toBe(404);
 
 		const stopped = await POST(
 			new Request(`${BASE}/agent/cuga-generalist/stop/${THREAD}`, {
@@ -618,7 +597,7 @@ describe("/api/agents/runtime", () => {
 				body: JSON.stringify({ runId: "run-example-0001" }),
 			}),
 		);
-		expect(stopped.status).toBeGreaterThanOrEqual(400);
+		expect(stopped.status).toBe(404);
 	});
 
 	it("does not advertise the retired CUGA chat on info", async () => {

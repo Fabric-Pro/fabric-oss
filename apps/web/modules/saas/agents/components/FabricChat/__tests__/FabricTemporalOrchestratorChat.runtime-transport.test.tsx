@@ -501,7 +501,7 @@ it("restores the draft and clears progress when image preparation rejects", asyn
 	vi.unstubAllGlobals();
 });
 
-it("uploads orchestrator documents concurrently, skips one rejection, and keeps order", async () => {
+it("uploads concurrently and retries a rejected file in its original position", async () => {
 	const { orpcClient } = await import("@shared/lib/orpc-client");
 	let next = 0;
 	const create = vi
@@ -571,12 +571,28 @@ it("uploads orchestrator documents concurrently, skips one rejection, and keeps 
 	const sendMessage = streamState.current.sendMessage as ReturnType<
 		typeof vi.fn
 	>;
+	expect(sendMessage).not.toHaveBeenCalled();
+	expect(errorToast).toHaveBeenCalledTimes(1);
+	expect(errorToast).toHaveBeenCalledWith(expect.stringContaining("b.txt"));
+	expect(screen.getByLabelText("Message")).toHaveValue(
+		"Read these documents",
+	);
+	await act(async () => {
+		fireEvent.click(screen.getByRole("button", { name: "Send" }));
+	});
+	await waitFor(() => expect(releases).toHaveLength(4));
+	expect(create).toHaveBeenCalledTimes(4);
+	expect(create.mock.calls[3][0]).toMatchObject({
+		filename: "b.txt",
+		chatId: "example-chat",
+	});
+	await act(async () => releases[3]());
+	await waitFor(() => expect(sendMessage).toHaveBeenCalledOnce());
 	expect(sendMessage.mock.calls[0][9]).toEqual([
 		"example-document-1",
+		"example-document-4",
 		"example-document-3",
 	]);
-	expect(errorToast).toHaveBeenCalledTimes(1);
-	expect(errorToast).toHaveBeenCalledWith("Failed to upload b.txt");
 	create.mockRestore();
 	errorToast.mockRestore();
 	vi.unstubAllGlobals();

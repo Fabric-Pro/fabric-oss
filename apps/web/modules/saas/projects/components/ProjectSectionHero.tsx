@@ -4,9 +4,10 @@ import { PageTourButton } from "@saas/get-started/components/PageTourButton";
 import type { ReactNode } from "react";
 
 type Props = {
-	eyebrow: string;
+	eyebrow?: string;
+	compact?: boolean;
 	title: string;
-	description: string;
+	description?: string;
 	badges?: ReactNode;
 	aside: ReactNode;
 	/** When set, a quiet "Get started" compass next to the title opens this
@@ -15,6 +16,7 @@ type Props = {
 };
 
 export function ProjectSectionHero({
+	compact,
 	eyebrow,
 	title,
 	description,
@@ -22,6 +24,20 @@ export function ProjectSectionHero({
 	aside,
 	getStartedPageId,
 }: Props) {
+	if (compact) {
+		return (
+			<header className="flex flex-wrap items-center justify-between gap-3">
+				<div className="flex flex-wrap items-center gap-2">
+					<h2 className="text-base font-semibold">{title}</h2>
+					{getStartedPageId && (
+						<PageTourButton pageId={getStartedPageId} />
+					)}
+					{badges}
+				</div>
+				{aside}
+			</header>
+		);
+	}
 	return (
 		<div className="app-surface overflow-hidden rounded-lg">
 			<div className="grid gap-0 xl:grid-cols-[minmax(0,1.5fr)_360px]">

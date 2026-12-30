@@ -25,7 +25,7 @@ export function CreateAgentFromTemplate({
 }: Props) {
 	const { data, isLoading, error } = useQuery(
 		orpc.agentTemplates.templates.get.queryOptions({
-			input: { slugOrId: slug },
+			input: { slugOrId: slug, organizationId },
 		}),
 	);
 

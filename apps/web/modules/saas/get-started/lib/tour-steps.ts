@@ -137,6 +137,7 @@ export type OnboardingArea =
 
 /** `data-onboarding-target` values placed on always-present global chrome. */
 export const ONBOARDING_ANCHORS = {
+	navHome: "nav-home",
 	navNexus: "nav-nexus",
 	navProjects: "nav-projects",
 	navNew: "nav-new",
@@ -326,6 +327,7 @@ export const ONBOARDING_STEPS: readonly OnboardingStep[] = [
 			navigate: (base) => `${base}/agents?tab=tasks`,
 		},
 	},
+	// Opening Get Started expands Workbench before targeting its To Do row.
 	// Fizzy #2340. Gated: the To Do page ships to named organizations first,
 	// and for everyone else the sidebar entry this step points at is not
 	// rendered at all.
@@ -360,7 +362,7 @@ export const ONBOARDING_STEPS: readonly OnboardingStep[] = [
 		target: {
 			kind: "projectComponent",
 			tab: "context",
-			anchorId: "context-workspace-documents",
+			anchorId: "context-brief", // The source switch stays visible in both views.
 			side: "bottom",
 		},
 	},

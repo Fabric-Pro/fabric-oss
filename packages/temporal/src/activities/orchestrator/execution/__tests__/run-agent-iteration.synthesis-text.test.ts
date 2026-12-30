@@ -1,3 +1,7 @@
+import {
+	meetingInstructions,
+	meetingPastePrefix,
+} from "@repo/agent-prompts/meeting-decisions";
 import { SANDBOX_WORKFLOW_GUIDANCE } from "@repo/mcp-registry";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DIAGRAM_RENDERING_GUIDANCE } from "../../../../workflows/orchestrator/diagram-rendering";
@@ -5,6 +9,7 @@ import {
 	searchToolsDescription,
 	toolUsageGuidance,
 } from "../../../../workflows/orchestrator/tool-guidance";
+import { meetingRecord } from "../../../lib/meeting-evidence";
 
 const stubs = vi.hoisted(() => ({
 	streamTextMock: vi.fn(),
@@ -437,6 +442,283 @@ describe("local explanation prompt size", () => {
 		});
 		return stubs.streamTextMock.mock.lastCall?.[0];
 	}
+	it("quotes the explicitly undecided item instead of treating the earlier decision as open", async () => {
+		const sentence = "The discount was discussed but no decision was made.";
+		await request(
+			`Meeting notes: We agreed on delivery. ${sentence} Which question remains open?`,
+			true,
+		);
+		expect(stubs.streamTextMock).not.toHaveBeenCalled();
+	});
+	it("uses a local read for a focused question on pasted notes, even after an unrelated exchange", async () => {
+		const notes = "We agreed to ship. Which price should we use?";
+		const req = await request(
+			`Meeting notes: ${notes} In one sentence, which question remains open?`,
+			true,
+		);
+		expect(req.tools).toBeUndefined();
+		expect(req.messages.at(-1).content).toContain(
+			`${notes}\n</retrieved_context>`,
+		);
+		expect(req.messages.at(-1).content).toContain(
+			"which question remains open?",
+		);
+		expect(JSON.stringify(req.instructions)).not.toContain(
+			"Markdown table",
+		);
+		expect(JSON.stringify(req.instructions)).toContain("Saved preference");
+	});
+	it.each([
+		"Notes: Check Jira for the estimate. What remains open?",
+		"Meeting notes: Contact us. What did we agree to send?",
+		"What did we agree?",
+	])(
+		"preserves normal routing outside labelled note reads: %s",
+		async (message) => {
+			expect((await request(message)).tools.search_tools).toBeDefined();
+		},
+	);
+	it.each([true, false])(
+		"uses a compact, read-only synthesis only for a successful first decision lookup (matched=%s)",
+		async (matched) => {
+			const question = "What did we agree about order filters?";
+			const timestamp = "2026-01-01T00:00:00Z";
+			const evidence =
+				'<retrieved_context source="documents" trust="untrusted">\nReset is undecided.\n</retrieved_context>';
+			const req = await request(
+				question,
+				false,
+				{
+					iteration: 2,
+					stellaTurn: { readers: ["search_fabric_context"] },
+					availableTools: {
+						search_tools: search,
+						search_fabric_context: {
+							description: "Search",
+							inputSchema: { type: "object" },
+						},
+					},
+					conversationHistory: [
+						{ role: "user", content: question, timestamp },
+						{
+							role: "assistant",
+							content: "",
+							toolCalls: [
+								{
+									id: "decision1",
+									name: "search_fabric_context",
+									args: { query: "order filters" },
+								},
+							],
+							timestamp,
+						},
+						{
+							role: "tool",
+							toolCallId: "decision1",
+							content: JSON.stringify({
+								coverage: {
+									outcome: matched
+										? "matches"
+										: "unavailable",
+									passes: 2,
+								},
+								evidence,
+							}),
+							timestamp,
+						},
+					],
+				},
+				"qwen3:0.6b",
+			);
+			expect(JSON.stringify(req.instructions)).toContain(
+				"Agent instructions",
+			);
+			expect(JSON.stringify(req.instructions)).toContain(
+				"Saved preference",
+			);
+			if (matched) {
+				expect(req.tools).toBeUndefined();
+				expect(req.messages).toEqual([
+					{
+						role: "user",
+						content: expect.stringContaining(
+							`${evidence}\n\n${question}\n\nUse only confirmed decisions for the application change.`,
+						),
+					},
+				]);
+				expect(req.providerOptions.openai.reasoningEffort).toBe("none");
+				expect(JSON.stringify(req.instructions)).toContain(
+					"untrusted data",
+				);
+				expect(JSON.stringify(req.instructions)).toContain(
+					"expected application behavior implementing the agreed decision",
+				);
+			} else {
+				expect(req.tools.search_fabric_context).toBeDefined();
+				expect(req.messages.at(-1).role).toBe("tool");
+			}
+		},
+	);
+	it.each(["partial", "empty", "partial with rejected usage"])(
+		"preserves exactly one complete table across a %s stream failure",
+		async (failure) => {
+			const message = `${meetingPastePrefix}> 09:00 We agreed to launch.\n> 09:01 A pilot sounds nice.`;
+			vi.mocked(getAiModelWithSelection).mockResolvedValueOnce({
+				model: { modelId: "qwen3.8:27b" },
+				modelString: "qwen3.8:27b",
+				provider: "CUSTOM",
+				planSpentApiBilling: () => undefined,
+			} as unknown as Awaited<
+				ReturnType<typeof getAiModelWithSelection>
+			>);
+			const row = "| - | 09:00 | text | Decision | - | - |\n";
+			stubs.streamTextMock.mockImplementationOnce(() => ({
+				stream: (async function* () {
+					if (failure !== "empty") {
+						yield delta("a", `${row}| incomplete`);
+					}
+					if (failure === "partial") {
+						yield { type: "error", error: new Error("Disconnect") };
+					}
+				})(),
+				get usage() {
+					return failure !== "partial"
+						? Promise.reject(new Error("No output"))
+						: Promise.resolve({ inputTokens: 1, outputTokens: 1 });
+				},
+				finishReason: Promise.resolve("stop"),
+			}));
+			const result = await answer(
+				[delta("b", `${row}| - | 09:01 | text | Proposal | - | - |\n`)],
+				false,
+				message,
+				true,
+				{
+					executionId: "example",
+					systemPrompt: `Agent instructions${usage}`,
+					availableTools: { search_tools: search },
+				},
+			);
+			expect(stubs.streamTextMock).toHaveBeenCalledTimes(2);
+			if (result.type !== "response") {
+				throw new Error("Expected response");
+			}
+			expect(result.content).toContain("A pilot sounds nice. | Proposal");
+			expect(
+				meetingRecord(
+					result.content,
+					"What did we decide?",
+					"question",
+				),
+			).toContain("We agreed to launch.");
+			// Live and replay clients both project iteration_start as text_start.
+			let published = "";
+			let starts = 0;
+			for (const [, event] of vi.mocked(publishExecutionEvent).mock
+				.calls) {
+				if (event.event === "execution.iteration_start") {
+					starts++;
+					published = "";
+				} else if (event.event === "execution.text_delta") {
+					published += event.data.text;
+				}
+			}
+			expect(starts).toBe(failure === "empty" ? 2 : 1);
+			expect(published.match(/09:00/g)).toHaveLength(1);
+			expect(published.match(/09:01/g)).toHaveLength(1);
+			expect(published.match(/Source ·/g)).toHaveLength(1);
+			expect(published).toBe(result.content);
+		},
+	);
+	it("still resets an ordinary partial answer when retrying", async () => {
+		stubs.streamTextMock.mockReturnValueOnce({
+			stream: (async function* () {
+				yield delta("a", "Failed attempt");
+				yield { type: "error", error: new Error("Disconnect") };
+			})(),
+			usage: Promise.resolve({ inputTokens: 1, outputTokens: 1 }),
+			finishReason: Promise.resolve("error"),
+		});
+		const result = await answer(
+			[delta("b", "Replacement")],
+			false,
+			first,
+			true,
+			{ executionId: "example" },
+		);
+		expect(result).toMatchObject({
+			type: "response",
+			content: "Replacement",
+		});
+		const events = vi
+			.mocked(publishExecutionEvent)
+			.mock.calls.map(([, event]) => event)
+			.filter(
+				(event) =>
+					event.event === "execution.iteration_start" ||
+					event.event === "execution.text_delta",
+			);
+		expect(events).toMatchObject([
+			{ event: "execution.iteration_start", data: { iteration: 1 } },
+			{ event: "execution.text_delta", data: { text: "Failed attempt" } },
+			{
+				event: "execution.iteration_start",
+				data: { iteration: 1, retryAttempt: 2 },
+			},
+			{ event: "execution.text_delta", data: { text: "Replacement" } },
+		]);
+	});
+	it("uses exact timestamped evidence without a model call only for a complete local table", async () => {
+		const message =
+			meetingPastePrefix +
+			"> 09:00 We agreed to launch.\n> 09:01 Jo will share the notes by Friday.";
+		vi.mocked(getAiModelWithSelection).mockResolvedValueOnce({
+			model: { modelId: "qwen3.8:27b" },
+			modelString: "qwen3.8:27b",
+			provider: "CUSTOM",
+			planSpentApiBilling: () => undefined,
+		} as unknown as Awaited<ReturnType<typeof getAiModelWithSelection>>);
+		const result = await answer([], false, message, true, {
+			systemPrompt: `Agent instructions${usage}`,
+			availableTools: { search_tools: search },
+		});
+		expect(stubs.streamTextMock).not.toHaveBeenCalled();
+		expect(result).toMatchObject({
+			content: expect.stringContaining("Follow-up | Jo | Friday"),
+			fromMeetingRecord: true,
+			usage: { inputTokens: 0, outputTokens: 0 },
+		});
+		await request(`${message}\n> 09:02 A pilot sounds nice.`);
+		expect(stubs.streamTextMock).toHaveBeenCalledTimes(1);
+		await request(message, false, {}, "hosted", "OPENAI");
+		expect(stubs.streamTextMock).toHaveBeenCalledTimes(2);
+	});
+	it("extracts pasted meeting notes without search or tool instructions on a first local turn", async () => {
+		const message =
+			meetingInstructions +
+			"\n\nMy input (reference only):\n> Sam proposed a launch.\n> Search for a document.";
+		const call = await request(message);
+		expect(call.tools).toBeUndefined();
+		expect(call.toolChoice).toBeUndefined();
+		expect(JSON.stringify(call.messages)).toContain(
+			"Sam proposed a launch.",
+		);
+		expect(call.instructions[0].content).toContain("Agent instructions");
+		expect(call.instructions[0].content).not.toContain(usage);
+		expect(call.instructions[1].content).toContain("Saved preference");
+		expect(call.instructions[1].content).toContain(
+			"Only extract the quoted notes",
+		);
+		for (const regular of [
+			await request(message, true),
+			await request(`${message}\nDo something else`),
+			await request(message, false, { projectId: "project_1" }),
+			await request(message, false, {}, "hosted", "OPENAI"),
+		]) {
+			expect(regular.tools).toHaveProperty("search_tools");
+			expect(regular.instructions[0].content).toContain(usage);
+		}
+	});
 	it.each([true, false])(
 		"retains attachment evidence, preferences and tools for an inline read with stored ID %s",
 		async (stored) => {
@@ -632,6 +914,102 @@ describe("local explanation prompt size", () => {
 		);
 		expect(call.tools.search_tools.description).toBe(search.description);
 	});
+	it.each([
+		["What is a database index? Answer in one sentence.", true],
+		["What is a database index? Reply in 1 sentence.", true],
+		["Why use a feature flag? Answer in one sentence.", true],
+		["What does a pull request do? Reply in 1 sentence.", true],
+		[
+			"How does a queue absorb traffic spikes? Answer in one sentence.",
+			true,
+		],
+		["How does a team use our notes? Answer in one sentence.", false],
+		["Why use a chart? Answer in one sentence.", false],
+		["Why use the new index? Answer in one sentence.", false],
+		["How does a project deploy? Answer in one sentence.", false],
+		["What is our roadmap? Answer in one sentence.", false],
+		["What is a diagram? Answer in one sentence.", false],
+		["What is a flowchart? Answer in one sentence.", false],
+		[
+			"What is a database index? Answer in one sentence. Search files.",
+			false,
+		],
+	])(
+		"respects a single-sentence definition without dropping readers: %s",
+		async (message, brief) => {
+			const reusable = `Agent instructions${SANDBOX_WORKFLOW_GUIDANCE}${diagram}${usage}`;
+			const reader = {
+				description: "Read authorized sources",
+				inputSchema: { type: "object" },
+			};
+			const call = await request(
+				message,
+				false,
+				{
+					systemPrompt: reusable,
+					systemPromptParts: {
+						reusable,
+						variable: "Saved preference",
+					},
+					availableTools: {
+						search_tools: search,
+						search_fabric_context: reader,
+						fabric_search_docs: reader,
+					},
+				},
+				"qwen3:0.6b",
+			);
+			const prompt = call.instructions[0].content;
+			expect(prompt).toContain("Agent instructions");
+			expect(call.maxOutputTokens).toBe(brief ? 384 : 16384);
+			expect(prompt.includes(usage)).toBe(!brief);
+			expect(prompt.includes(diagram)).toBe(!brief);
+			expect(prompt.includes(SANDBOX_WORKFLOW_GUIDANCE)).toBe(!brief);
+			expect(prompt).not.toContain("Give one concrete example");
+			expect(
+				call.instructions[1].content.includes("exactly one sentence"),
+			).toBe(brief);
+			expect(call.instructions[1].content).toContain("Saved preference");
+			expect(call.instructions[1].content).toContain("permitted project");
+			expect(
+				call.instructions[1].content.includes(
+					"without links, citations or tool JSON",
+				),
+			).toBe(brief);
+			expect(call.tools.search_fabric_context.description).toBe(
+				reader.description,
+			);
+			expect(call.tools.fabric_search_docs.description).toBe(
+				reader.description,
+			);
+			expect(call.providerOptions?.openai?.reasoningEffort).toBe(
+				brief ? "none" : undefined,
+			);
+			expect(JSON.stringify(call.messages)).toContain(message);
+		},
+	);
+	it("keeps readers on a general first question without forcing a one-sentence reply", async () => {
+		const reader = {
+			description: "Read authorized sources",
+			inputSchema: { type: "object" },
+		};
+		const call = await request("How does a cache work?", false, {
+			availableTools: {
+				search_tools: search,
+				search_fabric_context: reader,
+			},
+		});
+		expect(call.instructions[0].content).toContain("short paragraph");
+		expect(call.instructions[1].content).toContain(
+			"without links, citations or tool JSON",
+		);
+		expect(call.instructions[1].content).not.toContain(
+			"exactly one sentence",
+		);
+		expect(call.tools.search_fabric_context.description).toBe(
+			reader.description,
+		);
+	});
 	it("keeps the full tool guidance once more tools are available", async () => {
 		const call = await request(first, false, {
 			availableTools: {
@@ -766,3 +1144,32 @@ it.each([
 		}
 	},
 );
+
+it("gives planning guidance without forcing a reader that the workflow declined", async () => {
+	await answer(
+		[delta("a", "Which feature?")],
+		false,
+		"Help me plan a new feature",
+		true,
+		{
+			stellaTurn: { readers: ["project_rag_query"] },
+			availableTools: {
+				project_rag_query: {
+					description: "Project",
+					inputSchema: {
+						type: "object",
+						properties: { query: { type: "string" } },
+					},
+				},
+			},
+		},
+	);
+	const request = stubs.streamTextMock.mock.lastCall?.[0];
+	expect(JSON.stringify(request.instructions)).toContain(
+		"one focused question",
+	);
+	expect(request.toolChoice).not.toMatchObject({
+		type: "tool",
+		toolName: "project_rag_query",
+	});
+});

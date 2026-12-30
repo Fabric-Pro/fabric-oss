@@ -122,16 +122,18 @@ function ProjectDocuments({
 	const links = query.isError ? [] : (query.data?.links ?? []);
 	return (
 		<section
-			className="space-y-3 rounded-lg border border-border bg-card p-4"
+			className="space-y-2 border-t border-border py-3"
 			aria-label={t("title")}
 			data-onboarding-target="context-workspace-documents"
 		>
-			<div className="flex flex-wrap items-start justify-between gap-3">
+			<div className="flex flex-wrap items-center justify-between gap-2">
 				<div>
 					<h3 className="text-sm font-semibold">{t("title")}</h3>
-					<p className="mt-1 max-w-prose text-sm text-muted-foreground">
-						{t("description")}
-					</p>
+					{links.length > 0 && (
+						<p className="mt-1 max-w-prose text-xs text-muted-foreground">
+							{t("description")}
+						</p>
+					)}
 				</div>
 				<div className="flex items-center gap-2">
 					<Button
@@ -147,7 +149,7 @@ function ProjectDocuments({
 						<DialogTrigger asChild>
 							<Button
 								size="sm"
-								variant="outline"
+								variant="ghost"
 								disabled={
 									!query.data?.permissions?.canAdd ||
 									query.isError
@@ -193,9 +195,7 @@ function ProjectDocuments({
 					<AlertDescription>{t("loadError")}</AlertDescription>
 				</Alert>
 			) : links.length === 0 ? (
-				<p className="py-2 text-sm text-muted-foreground">
-					{t("empty")}
-				</p>
+				<p className="text-xs text-muted-foreground">{t("empty")}</p>
 			) : (
 				<ul className="divide-y divide-border">
 					{links.map((row) => (

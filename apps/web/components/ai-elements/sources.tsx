@@ -22,11 +22,13 @@ interface Source {
 interface SourcesProps extends React.HTMLAttributes<HTMLDivElement> {
 	sources: Source[];
 	defaultOpen?: boolean;
+	showNames?: boolean;
 }
 
 export function Sources({
 	sources,
 	defaultOpen = false,
+	showNames = false,
 	className,
 	...props
 }: SourcesProps) {
@@ -49,13 +51,22 @@ export function Sources({
 					size="sm"
 					className="h-auto max-w-full gap-1.5 px-2 py-1 font-medium text-muted-foreground text-sm"
 				>
-					<span className="flex items-center gap-2">
+					<span className="flex shrink-0 items-center gap-2">
 						<FileTextIcon className="size-4" />
 						Sources ({sources.length})
 					</span>
+					{showNames && !isOpen && (
+						<span className="min-w-0 truncate text-xs font-normal">
+							{sources
+								.slice(0, 2)
+								.map((s) => s.title)
+								.join(" · ")}
+							{sources.length > 2 ? " …" : ""}
+						</span>
+					)}
 					<svg
 						className={cn(
-							"size-4 transition-transform",
+							"size-4 shrink-0 transition-transform",
 							isOpen && "rotate-180",
 						)}
 						fill="none"
@@ -76,8 +87,12 @@ export function Sources({
 			</CollapsibleTrigger>
 			<CollapsibleContent className="mt-1 border-y border-border">
 				<ul className="m-0 list-none divide-y divide-border p-0">
-					{sources.map((source) => (
-						<SourceItem key={source.id} source={source} />
+					{sources.map((source, index) => (
+						<SourceItem
+							key={source.id}
+							source={source}
+							number={showNames ? index + 1 : undefined}
+						/>
 					))}
 				</ul>
 			</CollapsibleContent>
@@ -87,9 +102,10 @@ export function Sources({
 
 interface SourceItemProps {
 	source: Source;
+	number?: number;
 }
 
-function SourceItem({ source }: SourceItemProps) {
+function SourceItem({ source, number }: SourceItemProps) {
 	const Icon = source.type === "web" ? LinkIcon : FileTextIcon;
 
 	return (
@@ -103,7 +119,12 @@ function SourceItem({ source }: SourceItemProps) {
 					{source.title}
 				</span>
 				{source.excerpt && (
-					<p className="text-xs text-muted-foreground line-clamp-2">
+					<p
+						className={cn(
+							"text-xs leading-5 text-muted-foreground",
+							number ? "whitespace-pre-wrap" : "line-clamp-2",
+						)}
+					>
 						{source.excerpt}
 					</p>
 				)}

@@ -1,5 +1,9 @@
 import { localChatName } from "@repo/ai/lib/answer-model-info";
-import { isDefinitionQuestion } from "../../workflows/orchestrator/stella-explanation";
+import {
+	isDefinitionQuestion,
+	isSingleSentenceDefinition,
+	isStandaloneExplanation,
+} from "../../workflows/orchestrator/stella-explanation";
 import { isInlineVisualRequest } from "../shared/stella-grounding";
 
 // A direct explanation can use prior turns to resolve references. Keep
@@ -8,7 +12,12 @@ export function isExplanatoryQuestion(
 	message: string,
 	followUp: boolean,
 ): boolean {
-	if (!followUp && isDefinitionQuestion(message)) {
+	if (
+		!followUp &&
+		(isDefinitionQuestion(message) ||
+			isStandaloneExplanation(message) ||
+			isSingleSentenceDefinition(message))
+	) {
 		return true;
 	}
 	const text = message.trim();

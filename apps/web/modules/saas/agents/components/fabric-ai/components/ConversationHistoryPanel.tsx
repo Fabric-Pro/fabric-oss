@@ -23,11 +23,16 @@ import { Button } from "@ui/components/button";
 import { SearchInput } from "@ui/components/search-input";
 import { Skeleton } from "@ui/components/skeleton";
 import { cn } from "@ui/lib";
+import { Archive, History, Search, SquarePen, Users } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { ConversationVisibilityDialog } from "./ConversationVisibilityDialog";
 import { HistoryTabContent } from "./HistoryTabContent";
 
+export interface HistoryFilter {
+	view: ConversationView;
+	text: string;
+}
 const SEARCH_DEBOUNCE_MS = 300;
 
 const VIEWS: ReadonlyArray<{ id: ConversationView; label: string }> = [
@@ -55,12 +60,12 @@ function emptyCopy(
 		case "shared":
 			return {
 				title: "Nothing is shared yet",
-				hint: "A conversation its owner shares with your organization appears here.",
+				hint: "Chats shared with your team appear here.",
 			};
 		case "archived":
 			return {
 				title: "No archived conversations",
-				hint: "An archived conversation can be restored from here.",
+				hint: "You can restore archived chats here.",
 			};
 		default: {
 			const unreachable: never = view;
@@ -78,22 +83,36 @@ function emptyCopy(
  * the panel, which knows what opening means there.
  */
 export function ConversationHistoryPanel({
+	restoreFilter,
+	onFilterChange,
+	onNewChat,
 	organizationId,
 	activeConversationId,
 	onSelect,
 	onDeleted,
 	className,
 }: {
+	restoreFilter?: () => HistoryFilter;
+	onFilterChange?: (value: HistoryFilter) => void;
 	organizationId: string | null;
 	activeConversationId: string | null;
 	onSelect: (conversation: ConversationListItem) => void;
 	/** Called after a conversation is deleted, so whoever has it open can let go of it. */
 	onDeleted?: (id: string) => void;
 	className?: string;
+	onNewChat?: () => void;
 }) {
-	const [view, setView] = useState<ConversationView>("mine");
-	const [searchText, setSearchText] = useState("");
-	const [search, setSearch] = useState("");
+	// Restore on remount between rail and deck. Keep keystrokes local so
+	// searching history never re-renders the streaming conversation.
+	const [{ view, text: searchText }, setLocalFilter] =
+		useState<HistoryFilter>(
+			() => restoreFilter?.() ?? { view: "mine", text: "" },
+		);
+	function changeFilter(next: HistoryFilter) {
+		setLocalFilter(next);
+		onFilterChange?.(next);
+	}
+	const [search, setSearch] = useState(() => searchText.trim());
 	const [renaming, setRenaming] = useState<ConversationListItem | null>(null);
 	const [sharing, setSharing] = useState<ConversationListItem | null>(null);
 	const [deleting, setDeleting] = useState<ConversationListItem | null>(null);
@@ -155,37 +174,80 @@ export function ConversationHistoryPanel({
 
 	return (
 		<div className={cn("flex min-h-0 flex-col", className)}>
-			<div className="space-y-2 px-3 pt-3 pb-1">
-				<SearchInput
-					value={searchText}
-					onChange={(event) => setSearchText(event.target.value)}
-					placeholder="Search titles and messages"
-					aria-label="Search conversation titles and messages"
-					maxLength={100}
-					className="h-8 text-sm"
-				/>
-				<fieldset className="flex items-center gap-1 border-0 p-0">
+			<div className="px-2">
+				{onNewChat && (
+					<Button
+						type="button"
+						variant="ghost"
+						size="sm"
+						className={cn(
+							"h-9 w-full justify-start gap-2 rounded-lg px-2.5 text-sm font-normal hover:bg-card/75",
+							!activeConversationId && "bg-card",
+						)}
+						onClick={onNewChat}
+					>
+						<SquarePen className="size-4" aria-hidden />
+						New chat
+					</Button>
+				)}
+				<div className="relative">
+					<Search
+						aria-hidden
+						className="pointer-events-none absolute left-2.5 top-2.5 size-4 text-muted-foreground"
+					/>
+					<SearchInput
+						value={searchText}
+						onChange={(event) =>
+							changeFilter({ view, text: event.target.value })
+						}
+						placeholder="Search chats"
+						aria-label="Search conversation titles and messages"
+						maxLength={100}
+						className="h-9 rounded-lg border-transparent bg-transparent pl-8.5 text-sm shadow-none placeholder:text-muted-foreground hover:border-transparent hover:bg-card/60 focus-visible:border-ring focus-visible:bg-card"
+					/>
+				</div>
+				<fieldset className="mt-4 flex items-center gap-0.5 border-0 px-1">
 					<legend className="sr-only">
 						Which conversations to list
 					</legend>
-					{VIEWS.map((option) => (
-						<button
-							key={option.id}
-							type="button"
-							aria-label={option.label}
-							aria-pressed={view === option.id}
-							onClick={() => setView(option.id)}
-							className={cn(
-								"cursor-pointer rounded-md px-2 py-1 text-xs motion-safe:transition-colors",
-								"focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
-								view === option.id
-									? "bg-muted font-medium text-foreground"
-									: "border-transparent text-muted-foreground hover:bg-accent/60 hover:text-foreground",
-							)}
-						>
-							{option.id === "shared" ? "Shared" : option.label}
-						</button>
-					))}
+					<span className="mr-auto pl-1.5 text-xs text-muted-foreground">
+						{view === "mine"
+							? "Chats"
+							: view === "shared"
+								? "Shared chats"
+								: "Archived chats"}
+					</span>
+					{VIEWS.map((option) => {
+						const Icon =
+							option.id === "shared"
+								? Users
+								: option.id === "archived"
+									? Archive
+									: History;
+						return (
+							<button
+								key={option.id}
+								type="button"
+								title={option.label}
+								aria-label={option.label}
+								aria-pressed={view === option.id}
+								onClick={() =>
+									changeFilter({
+										view: option.id,
+										text: searchText,
+									})
+								}
+								className={cn(
+									"grid size-9 cursor-pointer place-items-center rounded-lg motion-safe:transition-colors focus-visible:ring-2 focus-visible:ring-ring sm:size-7",
+									view === option.id
+										? "bg-card text-foreground"
+										: "text-muted-foreground hover:bg-accent hover:text-foreground",
+								)}
+							>
+								<Icon className="size-4" aria-hidden />
+							</button>
+						);
+					})}
 				</fieldset>
 			</div>
 
@@ -215,6 +277,7 @@ export function ConversationHistoryPanel({
 				) : (
 					<>
 						<HistoryTabContent
+							showRecentHeading={false}
 							conversations={list.items}
 							activeConversationId={activeConversationId}
 							emptyTitle={empty.title}

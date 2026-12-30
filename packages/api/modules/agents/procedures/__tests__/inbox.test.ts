@@ -8,6 +8,10 @@ const queries = vi.hoisted(() => ({
 	servers: vi.fn(),
 	tasks: vi.fn(),
 	deployments: vi.fn(),
+	readRun: vi.fn().mockResolvedValue(new Map()),
+}));
+vi.mock("../../../external-api/procedures/get-execution", () => ({
+	readableRunInstances: queries.readRun,
 }));
 vi.mock("@repo/database", () => ({
 	db: {
@@ -205,4 +209,37 @@ it("restricts active and failed rows before applying the per-source limit", asyn
 	expect(JSON.stringify(queries.runs.mock.lastCall?.[0].where)).toContain(
 		"unreachable",
 	);
+});
+
+it("links visible deployment rows by internal run ID only when the viewer can read the run", async () => {
+	queries.member.mockResolvedValue(true);
+	queries.runs.mockResolvedValue([]);
+	queries.servers.mockResolvedValue([]);
+	queries.tasks.mockResolvedValue([]);
+	const row = {
+		userId: "viewer",
+		executionId: "external",
+		deployment: { name: "Build", id: "d", instanceId: "agent" },
+		status: "WAITING_INPUT",
+		createdAt: new Date(),
+		triggerType: "MANUAL",
+	};
+	queries.deployments.mockResolvedValue([
+		{ ...row, id: "allowed" },
+		{ ...row, id: "denied" },
+		{ ...row, id: "other", userId: "another" },
+		{ ...row, id: "unavailable" },
+	]);
+	queries.readRun.mockResolvedValue(new Map([["allowed", "agent"]]));
+	const { items } = await read();
+	expect(queries.readRun).toHaveBeenLastCalledWith(
+		["allowed", "denied", "unavailable"],
+		{ userId: "viewer", organizationId: "org" },
+	);
+	expect(items.map((item) => item.target)).toEqual([
+		{ agentRun: { instanceId: "agent", executionId: "allowed" } },
+		undefined,
+		undefined,
+		undefined,
+	]);
 });

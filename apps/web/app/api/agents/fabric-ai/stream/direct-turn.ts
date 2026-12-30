@@ -10,6 +10,7 @@ import {
 	type ChatGptPlanChatPreflight,
 	chatGptPlanChatPreflight,
 } from "@repo/ai/lib/chatgpt-plan/plan-spent-response";
+import { ollamaOverride } from "@repo/ai/lib/ollama-servers";
 import { mintActingGrantForTurn } from "@repo/api/lib/agent-service-auth";
 import { checkRateLimit, RATE_LIMIT_PRESETS } from "@repo/api/lib/rate-limit";
 import {
@@ -892,7 +893,12 @@ export async function admitDirectChatTurn(
 			// generation happens in the Temporal chat activity, which carries
 			// the tag. Tagging here would attribute a call that never runs.
 			aiModelResult = await getAIModelWithMetadata(
-				{ taskType: "CHAT" },
+				{
+					taskType: "CHAT",
+					// An operator-bound local pick can be the only provider.
+					// Resolve it through the same tenant and usage checks as generation.
+					modelOverride: ollamaOverride(modelOverride ?? undefined),
+				},
 				{ userId, organizationId, planEligible: true },
 			);
 		} catch (error) {

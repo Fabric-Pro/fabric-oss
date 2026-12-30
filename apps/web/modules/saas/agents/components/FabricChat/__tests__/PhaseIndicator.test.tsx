@@ -21,3 +21,26 @@ it("keeps startup quiet and shows actual tool and approval progress", () => {
 	rerender(<PhaseIndicator phase="awaiting_approval" />);
 	expect(screen.getByText(/Waiting for approval/)).toBeVisible();
 });
+it("describes internal reads without rewriting approvals or errors", () => {
+	const { rerender } = render(
+		<PhaseIndicator
+			phase="executing_tool"
+			message="Calling search_fabric_context..."
+		/>,
+	);
+	expect(screen.getByText("Searching your sources…")).toBeVisible();
+	rerender(
+		<PhaseIndicator
+			phase="thinking"
+			message="Processing results (iteration 2)..."
+		/>,
+	);
+	expect(screen.getByText("Reviewing results…")).toBeVisible();
+	rerender(
+		<PhaseIndicator
+			phase="error"
+			message="Calling search_fabric_context..."
+		/>,
+	);
+	expect(screen.getByText("Calling search_fabric_context...")).toBeVisible();
+});

@@ -19,7 +19,7 @@ export function TextSourceTabContent({
 
 	return (
 		<div
-			className="space-y-4 motion-safe:animate-stagger"
+			className="space-y-4"
 			role="tabpanel"
 			id="context-tabpanel-text"
 			aria-labelledby="context-tab-text"
@@ -28,7 +28,8 @@ export function TextSourceTabContent({
 				<Label htmlFor="text-title">Title</Label>
 				<Input
 					id="text-title"
-					placeholder="Enter a title for this content"
+					required
+					placeholder="e.g. Order review meeting"
 					value={title}
 					onChange={(e) => setTitle(e.target.value)}
 					disabled={isLoading}
@@ -40,14 +41,15 @@ export function TextSourceTabContent({
 				<Label htmlFor="text-content">Content</Label>
 				<Textarea
 					id="text-content"
-					placeholder="Paste or type your content here. This could be notes, requirements, specifications, or any other relevant text."
+					required
+					placeholder="Paste notes, a transcript or requirements…"
 					value={content}
 					onChange={(e) => setContent(e.target.value)}
 					disabled={isLoading}
 					rows={8}
-					className="mt-2 resize-none"
+					className="mt-2 resize-y leading-6"
 				/>
-				<p className="mt-1 text-muted-foreground text-sm">
+				<p className="mt-1 text-muted-foreground text-xs tabular-nums">
 					{content.length} characters
 				</p>
 			</div>

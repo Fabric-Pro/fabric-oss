@@ -359,7 +359,7 @@ describe("ProjectContextsList — document-folder rows", () => {
 		);
 	});
 
-	it("renders the Document folders section it is given above the list", async () => {
+	it("keeps connected document folders below the sources", async () => {
 		wrap(
 			<ProjectContextsList
 				projectId="proj_1"
@@ -371,7 +371,7 @@ describe("ProjectContextsList — document-folder rows", () => {
 			name: "Document folders",
 		});
 		expect(
-			section.compareDocumentPosition(plan) &
+			plan.compareDocumentPosition(section) &
 				Node.DOCUMENT_POSITION_FOLLOWING,
 		).toBeTruthy();
 	});

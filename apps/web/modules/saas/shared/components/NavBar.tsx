@@ -42,6 +42,7 @@ import { useSidebarCollapse } from "@saas/shared/contexts/SidebarCollapseContext
 import { isMonitoringFeatureEnabled } from "@saas/shared/lib/feature-flags";
 import { useTimerNavIndicator } from "@saas/time-tracking/components/TimerDot";
 import { Logo } from "@shared/components/Logo";
+
 import { TruncatedText } from "@shared/components/TruncatedText";
 import {
 	Popover,
@@ -73,7 +74,11 @@ import {
 	LockIcon,
 	LogOutIcon,
 	MenuIcon,
+	MoreHorizontalIcon,
 	PaletteIcon,
+	PanelLeftCloseIcon,
+	PanelLeftIcon,
+	PanelRightOpenIcon,
 	PlusIcon,
 	SettingsIcon,
 	ShieldCheckIcon,
@@ -82,7 +87,14 @@ import {
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
-import { type ComponentType, type ReactNode, useEffect, useState } from "react";
+import {
+	type ComponentType,
+	type ReactNode,
+	useEffect,
+	useRef,
+	useState,
+} from "react";
+import { useIsClient } from "usehooks-ts";
 import { OrganzationSelect } from "../../organizations/components/OrganizationSelect";
 import {
 	GlobalSearchDialog,
@@ -96,7 +108,7 @@ const GET_STARTED_ENABLED = isMonitoringFeatureEnabled("feature-get-started");
 
 /** Search keywords for sidebar pages, comma-separated like section keywords. */
 const SEARCH_KEYWORDS: Record<string, string> = {
-	"nav-home": "home, dashboard",
+	"nav-home": "home, start, dashboard, activity",
 	"nav-projects": "roadmap, tickets, work items",
 	"nav-integrations": "integrations, tools",
 };
@@ -132,6 +144,7 @@ type BaseNavItem = {
 type SubNavItem = BaseNavItem;
 
 type NavItem = BaseNavItem & {
+	startsGroup?: boolean;
 	children?: SubNavItem[];
 	/** A create control right-aligned on the item's row (expanded only). */
 	action?: { href: string; label: string; onboardingId: string };
@@ -244,11 +257,18 @@ export function NavBar({
 	// expand control. This override lets the edge handle temporarily reveal
 	// the full sidebar; it lives in FullscreenContext so a page can make room
 	// for it.
-	const { isRailExpanded, setIsRailExpanded } = useFullscreen();
+	const { isRailExpanded, setIsRailExpanded, setHistorySlot } =
+		useFullscreen();
 
 	const { useSidebarLayout } = config.ui.saas;
 
 	const showLabels = forceCollapsed ? isRailExpanded : !isCollapsed;
+
+	const stellaMenu =
+		useSidebarLayout && pathname.endsWith("/agents/fabric-ai");
+	const compactStella = stellaMenu && !showLabels;
+	const expandMenu = () =>
+		forceCollapsed ? setIsRailExpanded(true) : toggleCollapsed();
 
 	const onLogout = () => {
 		authClient.signOut({
@@ -411,27 +431,71 @@ export function NavBar({
 	// above — never in the host organization they are looking at.
 	// The pathname-based isActive checks keep items (e.g. Projects) lit
 	// while a guest views a shared project under /app/{slug}/projects/{id}.
+	// A server-rendered disclosure cannot handle the first click until hydration.
+	const sectionsReady = useIsClient();
 	const [preferences, setFolded] = useState<Record<string, boolean>>({});
 	const focusedPage =
-		pathname.includes("/projects/") || pathname.endsWith("/agents/inbox");
+		stellaMenu ||
+		pathname === effectiveBasePath ||
+		pathname.includes("/projects/") ||
+		pathname.endsWith("/agents/inbox");
+	const workbench = t("app.menu.workbench");
 	const folded: Record<string, boolean> = {
+		[workbench]:
+			!isGuest &&
+			!timerIndicator &&
+			!/\/(todos|time|pages|workspaces)(\/|$)/.test(pathname),
 		"AI/ML": focusedPage,
 		Operations: focusedPage,
 		...preferences,
+		...(timerIndicator ? { [workbench]: false } : {}),
 	};
 
 	useEffect(() => {
-		const revealAnchors = () =>
-			setFolded({ "AI/ML": false, Operations: false });
+		const revealAnchors = () => {
+			if (compactStella) {
+				if (forceCollapsed) {
+					setIsRailExpanded(true);
+				} else {
+					toggleCollapsed();
+				}
+			}
+			setFolded({
+				[workbench]: false,
+				"AI/ML": false,
+				Operations: false,
+			});
+		};
 		window.addEventListener(GET_STARTED_OPEN_EVENT, revealAnchors);
 		return () =>
 			window.removeEventListener(GET_STARTED_OPEN_EVENT, revealAnchors);
-	}, []);
+	}, [
+		compactStella,
+		forceCollapsed,
+		setIsRailExpanded,
+		toggleCollapsed,
+		workbench,
+	]);
+	const stellaPanelAction =
+		launcher?.sidebarShortcut &&
+		(pathname !== effectiveBasePath ||
+			!unifiedAgentInterface ||
+			isGuest) ? (
+			<button
+				type="button"
+				className="mr-1 flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-foreground/10 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+				onClick={() => launcher.openLauncher()}
+				aria-label={`Open Stella in side panel (${launcher.sidebarShortcut})`}
+				title={`Open Stella in side panel (${launcher.sidebarShortcut})`}
+			>
+				<PanelRightOpenIcon className="size-3.5" aria-hidden />
+			</button>
+		) : null;
 	const navSections: NavSection[] = [
 		{
 			items: [
 				{
-					label: t("app.menu.start"),
+					label: t("app.userMenu.home"),
 					href: effectiveBasePath,
 					icon: HomeIcon,
 					onboardingId: "nav-home",
@@ -498,6 +562,7 @@ export function NavBar({
 							pathname.startsWith(child.href),
 						),
 					onboardingId: "nav-projects",
+					startsGroup: true,
 					children: projectShortcutItems,
 					action: {
 						href: `${effectiveBasePath}/projects/new`,
@@ -505,6 +570,23 @@ export function NavBar({
 						onboardingId: "nav-new",
 					},
 				},
+				{
+					label: "Connections",
+					href: `${effectiveBasePath}/connections`,
+					icon: CloudArrowLeftRightIcon,
+					onboardingId: "nav-integrations",
+					// Provider and action detail pages still live under
+					// Settings; they belong to this section, not to Settings.
+					isActive:
+						pathname.includes("/connections") ||
+						pathname.includes("/workflows/integrations") ||
+						pathname.includes("/settings/integrations"),
+				},
+			],
+		},
+		{
+			label: workbench,
+			items: [
 				...(todoList
 					? [
 							{
@@ -528,6 +610,7 @@ export function NavBar({
 					// Literal for the same reason as the To Do entry above: the
 					// drift guard scans this file for the quoted id.
 					onboardingId: "nav-time",
+
 					isActive: pathname === `${effectiveBasePath}/time`,
 					indicator: timerIndicator,
 				},
@@ -596,18 +679,6 @@ export function NavBar({
 						pathname.includes("/workflows") &&
 						!pathname.includes("/workflows/integrations") &&
 						!pathname.includes("/settings/integrations"),
-				},
-				{
-					label: "Connections",
-					href: `${effectiveBasePath}/connections`,
-					icon: CloudArrowLeftRightIcon,
-					onboardingId: "nav-integrations",
-					// Provider and action detail pages still live under
-					// Settings; they belong to this section, not to Settings.
-					isActive:
-						pathname.includes("/connections") ||
-						pathname.includes("/workflows/integrations") ||
-						pathname.includes("/settings/integrations"),
 				},
 			],
 		},
@@ -700,6 +771,7 @@ export function NavBar({
 					onOpenChange={setIsMobileMenuOpen}
 				>
 					<SheetContent
+						data-stella-nav="drawer"
 						side="left"
 						className="flex w-[85vw] max-w-[280px] flex-col p-0"
 					>
@@ -707,11 +779,11 @@ export function NavBar({
 						{/* Drawer header: logo + org selector */}
 						<div className="flex flex-col gap-2 border-b border-border/60 px-4 py-4">
 							<Link
-								href="/app"
+								href={effectiveBasePath}
 								onClick={() => setIsMobileMenuOpen(false)}
-								className="flex w-full items-center justify-center"
+								className="flex w-full items-center gap-2 px-1 text-lg font-semibold tracking-tight"
 							>
-								<Logo />
+								<Logo compact />
 							</Link>
 							{config.organizations.enable &&
 								!config.organizations.hideOrganization && (
@@ -730,7 +802,14 @@ export function NavBar({
 									)}
 									<ul className="flex list-none flex-col gap-0.5">
 										{section.items.map((item) => (
-											<li key={item.label}>
+											<li
+												key={item.label}
+												className={
+													item.startsGroup
+														? "mt-1 border-t border-border pt-1.5"
+														: undefined
+												}
+											>
 												<NavItemRow
 													item={item}
 													collapsed={false}
@@ -802,16 +881,25 @@ export function NavBar({
 
 			<nav
 				aria-label="Main navigation"
+				data-stella-nav={
+					useSidebarLayout
+						? showLabels
+							? "expanded"
+							: "compact"
+						: undefined
+				}
 				className={cn("w-full", {
-					"w-full md:fixed md:top-0 md:left-0 md:h-full md:overflow-visible md:bg-sidebar md:border-r md:border-border md:transition-[width] md:duration-200 md:ease-in-out md:z-30":
+					"w-full md:fixed md:top-0 md:left-0 md:h-full md:overflow-visible md:bg-card md:border-r md:border-border md:transition-[width] md:duration-200 md:ease-in-out md:z-30":
 						useSidebarLayout,
 					"md:w-[232px]": useSidebarLayout && showLabels,
-					"md:w-[72px]": useSidebarLayout && !showLabels,
+					"md:w-[56px]": useSidebarLayout && !showLabels,
 				})}
 			>
 				<div
 					className={cn("container max-w-6xl py-4", {
-						"container max-w-6xl py-4 md:flex md:h-full md:flex-col md:px-3 md:pt-3 md:pb-0 md:overflow-hidden":
+						"md:px-3": useSidebarLayout && showLabels,
+						"md:px-1": useSidebarLayout && !showLabels,
+						"container max-w-6xl px-3 py-2.5 max-md:border-b md:flex md:h-full md:flex-col md:pt-0 md:pb-0 md:overflow-hidden":
 							useSidebarLayout,
 					})}
 				>
@@ -821,41 +909,98 @@ export function NavBar({
 							className={cn(
 								"flex min-w-0 max-w-full items-center gap-3 md:gap-2",
 								{
-									"md:flex md:w-full md:flex-col md:items-stretch md:align-stretch md:gap-2":
+									"md:flex md:w-full md:flex-col md:items-stretch md:align-stretch md:gap-0":
 										useSidebarLayout,
 								},
 							)}
 						>
 							{useSidebarLayout && !showLabels ? (
-								// Collapsed rail: the brand mark is the "Home" link;
-								// give it the same right-side hover tooltip as every
-								// other rail icon for consistency.
-								<TooltipProvider delayDuration={500}>
-									<Tooltip>
-										<TooltipTrigger asChild>
-											<Link
-												href="/app"
-												aria-label="Home"
-												className="mx-auto flex size-9 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-muted/60"
-											>
-												<FabricLogo size={20} />
-											</Link>
-										</TooltipTrigger>
-										<TooltipContent side="right">
-											Home
-										</TooltipContent>
-									</Tooltip>
-								</TooltipProvider>
+								<>
+									{compactStella && (
+										<button
+											type="button"
+											aria-label="Expand sidebar"
+											title="Expand sidebar"
+											onClick={expandMenu}
+											className="mx-auto my-2 hidden size-9 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring md:flex"
+										>
+											<PanelLeftIcon
+												aria-hidden
+												className="size-4"
+											/>
+										</button>
+									)}
+									{/* Home remains in the mobile header. */}
+
+									<TooltipProvider delayDuration={500}>
+										<Tooltip>
+											<TooltipTrigger asChild>
+												<Link
+													href={effectiveBasePath}
+													aria-label="Home"
+													className={cn(
+														"mx-auto flex size-9 md:my-2.5 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-muted/60",
+														compactStella &&
+															"md:hidden",
+													)}
+												>
+													<FabricLogo size={20} />
+												</Link>
+											</TooltipTrigger>
+											<TooltipContent side="right">
+												Home
+											</TooltipContent>
+										</Tooltip>
+									</TooltipProvider>
+								</>
 							) : (
-								<Link
-									href="/app"
-									className={cn("block shrink-0", {
-										"md:flex md:w-full md:items-center md:justify-start md:pl-2":
-											useSidebarLayout,
-									})}
+								<div
+									className={cn(
+										"flex items-center",
+										useSidebarLayout &&
+											"md:h-14 md:justify-between md:px-2",
+									)}
 								>
-									<Logo compact />
-								</Link>
+									<Link
+										href={effectiveBasePath}
+										className="flex items-center gap-2 rounded-md text-lg font-semibold tracking-tight focus-visible:ring-2 focus-visible:ring-ring"
+									>
+										<Logo
+											compact
+											className={
+												useSidebarLayout
+													? "max-md:hidden"
+													: undefined
+											}
+										/>
+										{useSidebarLayout && (
+											<FabricLogo
+												size={20}
+												className="md:hidden"
+											/>
+										)}
+									</Link>
+									{useSidebarLayout && (
+										<button
+											type="button"
+											aria-label="Collapse sidebar"
+											onClick={
+												forceCollapsed
+													? () =>
+															setIsRailExpanded(
+																false,
+															)
+													: toggleCollapsed
+											}
+											className="hidden size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring md:flex"
+										>
+											<PanelLeftCloseIcon
+												aria-hidden
+												className="size-4"
+											/>
+										</button>
+									)}
+								</div>
 							)}
 
 							{config.organizations.enable &&
@@ -889,18 +1034,19 @@ export function NavBar({
 											</div>
 										)}
 
-										{/* Expanded sidebar + mobile: the full
-										 * labelled workspace switcher. */}
+										{/* The mobile switcher is in the drawer. */}
 										<div
 											className={cn(
 												"min-w-0",
+												useSidebarLayout &&
+													"max-md:hidden",
 												useSidebarLayout && !showLabels
 													? "md:hidden"
 													: "",
 												{
-													"md:overflow-hidden md:transition-all md:duration-200":
+													"md:overflow-hidden":
 														useSidebarLayout,
-													"md:max-w-full md:opacity-100":
+													"md:max-w-full":
 														useSidebarLayout &&
 														showLabels,
 												},
@@ -929,6 +1075,7 @@ export function NavBar({
 							{useSidebarLayout && (
 								<>
 									<GlobalSearchTrigger
+										sidebar
 										compact
 										onboardingTarget="nav-global-search"
 									/>
@@ -1017,47 +1164,27 @@ export function NavBar({
 							<div className="mt-2 hidden shrink-0 justify-center md:flex">
 								<GlobalSearchTrigger
 									compact={!showLabels}
+									sidebar
 									onboardingTarget="nav-global-search"
 									className={
 										showLabels
-											? "w-full justify-start border-transparent bg-foreground/[.045] px-2 text-[0.8125rem] text-muted-foreground shadow-none"
-											: "size-8 border-transparent bg-transparent text-muted-foreground shadow-none"
+											? "h-9 w-full justify-start gap-2.5 rounded-lg px-2.5 text-sm font-normal text-muted-foreground hover:bg-accent focus-visible:ring-inset focus-visible:ring-offset-0"
+											: "size-9 rounded-lg text-muted-foreground hover:bg-accent"
 									}
 								/>
 							</div>
-							{launcher?.sidebarShortcut && (
-								<button
-									type="button"
-									className={cn(
-										"hidden md:flex mt-1 min-h-8 shrink-0 items-center gap-2 rounded-md text-[0.8125rem] hover:bg-foreground/5 focus-visible:ring-2 focus-visible:ring-ring",
-										showLabels ? "px-2" : "justify-center",
-									)}
-									onClick={() => launcher.openLauncher()}
-									aria-label={`Open Stella (${launcher.sidebarShortcut})`}
-									title={`Open Stella (${launcher.sidebarShortcut})`}
-								>
-									<SparklesIcon
-										className="size-4 text-primary"
-										aria-hidden
-									/>
-									{showLabels && (
-										<>
-											Ask Stella{" "}
-											<kbd className="ml-auto text-xs text-muted-foreground">
-												{launcher.sidebarShortcut}
-											</kbd>
-										</>
-									)}
-								</button>
-							)}
-							<div className="mt-2 hidden min-h-0 flex-1 flex-col gap-2 overflow-y-auto overscroll-contain pb-4 [scrollbar-width:thin] [scrollbar-color:var(--border)_transparent] md:flex">
+							<div className="mt-1.5 hidden min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto overscroll-contain pb-4 [scrollbar-width:thin] [scrollbar-color:var(--border)_transparent] md:flex">
 								{navSections.map((section) => (
-									<div key={section.label ?? "main"}>
+									<div
+										key={section.label ?? "main"}
+										className="shrink-0"
+									>
 										{/* Section header — only when expanded */}
 										{section.label && showLabels && (
 											<button
 												type="button"
 												className="flex min-h-7 w-full items-center justify-between px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground"
+												disabled={!sectionsReady}
 												aria-expanded={
 													!folded[section.label]
 												}
@@ -1087,9 +1214,11 @@ export function NavBar({
 												/>
 											</button>
 										)}
-										{section.label && !showLabels && (
-											<div className="mb-2 h-px mx-2 bg-border" />
-										)}
+										{section.label &&
+											!showLabels &&
+											!compactStella && (
+												<div className="mb-2 h-px mx-2 bg-border" />
+											)}
 
 										{/* Section items */}
 										<ul
@@ -1101,58 +1230,117 @@ export function NavBar({
 													: "flex list-none flex-col gap-0.5"
 											}
 										>
-											{section.items.map((item) => (
+											{section.items
+												.filter(
+													(item) =>
+														!compactStella ||
+														(item.onboardingId ===
+															"nav-time" &&
+															!!timerIndicator) ||
+														[
+															"nav-home",
+															"nav-needs-you",
+															"nav-nexus",
+															"nav-projects",
+															"nav-integrations",
+														].includes(
+															item.onboardingId ??
+																"",
+														),
+												)
+												.map((item) => (
+													<li
+														key={item.label}
+														className={
+															item.startsGroup &&
+															!compactStella
+																? "mt-1 border-t border-border pt-1.5"
+																: undefined
+														}
+													>
+														{/* Parent nav item */}
+														<NavItemRow
+															sideAction={
+																item.onboardingId ===
+																"nav-nexus"
+																	? stellaPanelAction
+																	: null
+															}
+															item={item}
+															collapsed={
+																!showLabels
+															}
+														/>
+
+														{/* Sub-items — only show when expanded */}
+														{showLabels &&
+															item.children &&
+															item.children
+																.length > 0 && (
+																<ul className="mt-0.5 ml-3.5 flex flex-col gap-0.5 border-l border-border pl-2.5">
+																	{item.children.map(
+																		(
+																			child,
+																		) => (
+																			<li
+																				key={
+																					child.href
+																				}
+																			>
+																				<SidebarNavItem
+																					item={
+																						child
+																					}
+																					isChild
+																					collapsed={
+																						false
+																					}
+																				/>
+																			</li>
+																		),
+																	)}
+																</ul>
+															)}
+													</li>
+												))}
+										</ul>
+										{!section.label &&
+											stellaMenu &&
+											showLabels && (
+												<div
+													ref={setHistorySlot}
+													className="empty:hidden mt-2 -mx-1"
+												/>
+											)}
+									</div>
+								))}
+								{compactStella && (
+									<button
+										type="button"
+										title="Full menu"
+										aria-label="Full menu"
+										onClick={expandMenu}
+										className="mx-auto grid size-9 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+									>
+										<MoreHorizontalIcon
+											aria-hidden
+											className="size-4"
+										/>
+									</button>
+								)}
+								{!compactStella &&
+									accountUtilities.length > 0 && (
+										<ul className="flex list-none flex-col gap-0.5 border-t border-border/35 pt-4">
+											{accountUtilities.map((item) => (
 												<li key={item.label}>
-													{/* Parent nav item */}
-													<NavItemRow
+													<AccountUtilityRow
 														item={item}
 														collapsed={!showLabels}
 													/>
-
-													{/* Sub-items — only show when expanded */}
-													{showLabels &&
-														item.children &&
-														item.children.length >
-															0 && (
-															<ul className="mt-0.5 ml-3.5 flex flex-col gap-0.5 border-l border-border pl-2.5">
-																{item.children.map(
-																	(child) => (
-																		<li
-																			key={
-																				child.href
-																			}
-																		>
-																			<SidebarNavItem
-																				item={
-																					child
-																				}
-																				isChild
-																				collapsed={
-																					false
-																				}
-																			/>
-																		</li>
-																	),
-																)}
-															</ul>
-														)}
 												</li>
 											))}
 										</ul>
-									</div>
-								))}
-								{accountUtilities.length > 0 && (
-									<ul className="flex list-none flex-col gap-0.5 border-t border-border/35 pt-4">
-										{accountUtilities.map((item) => (
-											<li key={item.label}>
-												<AccountUtilityRow
-													item={item}
-													collapsed={!showLabels}
-												/>
-											</li>
-										))}
-									</ul>
-								)}
+									)}
 							</div>
 						</TooltipProvider>
 					)}
@@ -1166,7 +1354,7 @@ export function NavBar({
 						<SidebarControlsFooter collapsed={!showLabels} />
 					</div>
 				</div>
-				{useSidebarLayout ? (
+				{useSidebarLayout && !showLabels && !compactStella ? (
 					<SidebarEdgeHandle
 						isExpanded={showLabels}
 						onClick={
@@ -1221,7 +1409,7 @@ function SidebarControlsFooter({ collapsed }: { collapsed: boolean }) {
 		>
 			{/* Bell + incident indicator travel together as one cluster so
 			 * the triangle stays adjacent to the bell in both the wide
-			 * sidebar (left of the justify-between row) and the 72px
+			 * sidebar (left of the justify-between row) and the 56px
 			 * collapsed rail (stacked under the bell). */}
 			<div
 				className={cn(
@@ -1279,7 +1467,7 @@ function SidebarControlsFooter({ collapsed }: { collapsed: boolean }) {
 	);
 
 	return (
-		<div className="border-t border-border/60 bg-sidebar px-3 py-2">
+		<div className="border-t border-border/60 bg-card px-3 py-2">
 			{/* Collapsed rail: a TooltipProvider so the bell + theme controls get
 			 * the same right-side hover tooltips as the nav items above. */}
 			{collapsed ? (
@@ -1289,6 +1477,33 @@ function SidebarControlsFooter({ collapsed }: { collapsed: boolean }) {
 			)}
 		</div>
 	);
+}
+
+// Passing through the sidebar should not start a server render for every row.
+function useNavigationIntent(href?: string) {
+	const router = useRouter();
+	const timer = useRef<number | undefined>(undefined);
+	const cancel = () => {
+		window.clearTimeout(timer.current);
+		timer.current = undefined;
+	};
+	useEffect(() => () => window.clearTimeout(timer.current), [href]);
+	const prefetch = () => {
+		cancel();
+		if (href) {
+			router.prefetch(href);
+		}
+	};
+	return {
+		onMouseEnter: () => {
+			if (href) {
+				cancel();
+				timer.current = window.setTimeout(prefetch, 80);
+			}
+		},
+		onMouseLeave: cancel,
+		onFocus: prefetch,
+	};
 }
 
 function SidebarUtilityItem({
@@ -1321,9 +1536,9 @@ function SidebarUtilityItem({
 	 */
 	adornmentLabel?: string;
 }) {
-	const router = useRouter();
+	const intent = useNavigationIntent(isActive ? undefined : href);
 	const className = cn(
-		"group flex min-h-[28px] items-center rounded-md text-sm transition-colors duration-150 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
+		"group flex min-h-8 items-center rounded-md text-[0.8125rem] transition-colors duration-150 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
 		// Collapsed: full-width + centered icon so utility items sit in the same
 		// straight column as the nav items. `w-full` is required for the logout
 		// <button> (an <a> stretches on its own, a <button> doesn't), otherwise
@@ -1336,8 +1551,8 @@ function SidebarUtilityItem({
 		destructive
 			? "text-destructive hover:bg-destructive/10"
 			: isActive
-				? "bg-foreground/[.075] font-medium text-foreground"
-				: "text-foreground hover:bg-foreground/[0.06]",
+				? "bg-muted font-semibold text-foreground"
+				: "text-foreground/85 hover:bg-muted",
 	);
 
 	const content = (
@@ -1357,7 +1572,7 @@ function SidebarUtilityItem({
 					)}
 					aria-hidden="true"
 				/>
-				{/* Collapsed rail: a word does not fit. The button is 72px
+				{/* Collapsed rail: a word does not fit. The button is 56px
 				 * wide around a centred 19px icon and the nav container is
 				 * `overflow-hidden`, so a text chip would be cut off at the
 				 * rail's edge. Fall back to a dot with the same footprint as
@@ -1391,8 +1606,7 @@ function SidebarUtilityItem({
 		<Link
 			href={href}
 			prefetch={false}
-			onMouseEnter={() => router.prefetch(href)}
-			onFocus={() => router.prefetch(href)}
+			{...intent}
 			className={className}
 			onClick={onClick}
 			aria-current={isActive ? "page" : undefined}
@@ -1444,8 +1658,10 @@ function NavItemRow({
 	item,
 	collapsed,
 	onNavigate,
+	sideAction,
 }: {
 	item: NavItem;
+	sideAction?: ReactNode;
 	collapsed: boolean;
 	onNavigate?: () => void;
 }) {
@@ -1458,27 +1674,30 @@ function NavItemRow({
 		/>
 	);
 
-	if (!action || collapsed) {
+	if (collapsed || (!action && !sideAction)) {
 		return navItem;
 	}
 
 	return (
 		<div className="flex items-center gap-1">
 			<div className="min-w-0 flex-1">{navItem}</div>
-			<Link
-				data-onboarding-target={action.onboardingId}
-				href={action.href}
-				onClick={onNavigate}
-				aria-label={action.label}
-				title={action.label}
-				className="mr-1 flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-foreground/10 hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background"
-			>
-				<PlusIcon
-					className="size-3.5"
-					strokeWidth={2.25}
-					aria-hidden="true"
-				/>
-			</Link>
+			{sideAction}
+			{action && (
+				<Link
+					data-onboarding-target={action.onboardingId}
+					href={action.href}
+					onClick={onNavigate}
+					aria-label={action.label}
+					title={action.label}
+					className="mr-1 flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-foreground/10 hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background"
+				>
+					<PlusIcon
+						className="size-3.5"
+						strokeWidth={2.25}
+						aria-hidden="true"
+					/>
+				</Link>
+			)}
 		</div>
 	);
 }
@@ -1494,7 +1713,9 @@ function SidebarNavItem({
 	collapsed?: boolean;
 	onNavigate?: () => void;
 }) {
-	const router = useRouter();
+	const intent = useNavigationIntent(
+		item.disabled || item.isActive ? undefined : item.href,
+	);
 	const { srSuffix, truncateLabel, indicator } = item;
 
 	if (item.disabled) {
@@ -1547,25 +1768,18 @@ function SidebarNavItem({
 		return content;
 	}
 
-	// Prefetch on intent (hover/focus) rather than eagerly for every link in
-	// the always-visible sidebar. Eager viewport prefetch made each page load
-	// (and every workspace switch) fan out a full RSC render per nav item,
-	// saturating the server and starving the real data calls.
-	const prefetchOnIntent = () => router.prefetch(item.href);
-
 	const link = (
 		<Link
 			href={item.href}
 			prefetch={false}
-			onMouseEnter={prefetchOnIntent}
-			onFocus={prefetchOnIntent}
+			{...intent}
 			onClick={onNavigate}
 			className={cn(
-				"group relative flex min-h-[28px] items-center rounded-md px-2 py-1 text-[0.8125rem] transition-colors duration-150 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
+				"group relative flex min-h-8 items-center rounded-md px-2.5 py-1 text-[0.8125rem] transition-colors duration-150 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
 				collapsed ? "justify-center" : "gap-2.5",
 				item.isActive
-					? "bg-foreground/[.075] font-medium text-foreground"
-					: "text-foreground hover:bg-foreground/[0.06]",
+					? "bg-muted font-semibold text-foreground"
+					: "text-foreground/85 hover:bg-muted",
 				isChild && "min-h-[26px] py-1 text-xs",
 			)}
 			aria-label={

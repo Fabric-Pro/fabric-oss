@@ -29,11 +29,12 @@ export const assembleContextProcedure = tenantProtectedProcedure
 	.input(assembleContextInputSchema)
 	.handler(async ({ input, context }) => {
 		context.resHeaders?.set("Cache-Control", "private, no-store");
+		const { projectId, organizationId, ...selection } = input;
 		if (
 			Buffer.byteLength(
 				JSON.stringify({
-					projectId: input.projectId,
-					selections: input.selections,
+					projectId,
+					...selection,
 				}),
 				"utf8",
 			) >
@@ -43,7 +44,7 @@ export const assembleContextProcedure = tenantProtectedProcedure
 				message: "Context selection request exceeds 16 KiB.",
 			});
 		}
-		const bound = resolveBoundOrganization(input.organizationId);
+		const bound = resolveBoundOrganization(organizationId);
 		if (!bound.bound) {
 			throw new ORPCError("FORBIDDEN", {
 				message: "An authorized organization project is required.",
@@ -52,11 +53,11 @@ export const assembleContextProcedure = tenantProtectedProcedure
 		try {
 			return await assembleSelectedContext(
 				{
-					projectId: input.projectId,
+					projectId,
 					userId: context.user.id,
 					organizationId: bound.organizationId,
 				},
-				{ selections: input.selections },
+				selection,
 			);
 		} catch (error) {
 			const refusal = contextAssemblyRefusal(error);

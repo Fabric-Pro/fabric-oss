@@ -22,8 +22,10 @@ function nextWords(remaining: string) {
 		const end = remaining.indexOf(" ", Math.ceil(remaining.length / 4));
 		return end < 0 ? remaining : remaining.slice(0, end + 1);
 	}
+	// Spread ordinary bursts over up to twelve word groups. At 30 fps this
+	// bridges short gaps between provider packets while keeping words intact.
 	const words = remaining.match(/\s*\S+\s*/gu);
-	return words?.slice(0, Math.ceil(words.length / 5)).join("") || remaining;
+	return words?.slice(0, Math.ceil(words.length / 12)).join("") || remaining;
 }
 
 export function usePacedMarkdown(
@@ -50,7 +52,7 @@ export function usePacedMarkdown(
 			target: text,
 			visible: !streaming
 				? text
-				: !text.startsWith(visible)
+				: !visible || !text.startsWith(visible)
 					? nextWords(text)
 					: /^\s*\S*\s*$/u.test(rest)
 						? text
@@ -81,7 +83,7 @@ export function usePacedMarkdown(
 						current.visible +
 						nextWords(current.target.slice(current.visible.length)),
 				})),
-			36,
+			33,
 		);
 		return () => window.clearTimeout(timer);
 	}, [visible, waiting]);

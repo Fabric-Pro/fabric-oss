@@ -6,6 +6,7 @@ import { SparklesIcon as StellaIcon } from "@saas/shared/components/icons/Sparkl
 import { orpc } from "@shared/lib/orpc-query-utils";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@ui/components/button";
+import { ArrowRightIcon, FileTextIcon } from "lucide-react";
 import Link from "next/link";
 import { useLocale, useTranslations } from "next-intl";
 import { useRef } from "react";
@@ -175,6 +176,7 @@ export function ProjectSourceProgress({
 	basePath,
 	sourceCount,
 	completeDocuments,
+	onOpenContext,
 	tickets,
 }: {
 	organizationId: string;
@@ -183,6 +185,7 @@ export function ProjectSourceProgress({
 	sourceCount: number;
 	completeDocuments: number;
 	tickets: TicketSyncFields;
+	onOpenContext?: () => void;
 }) {
 	const t = useTranslations("projectSourceProgress");
 	const query = useQuery({
@@ -219,7 +222,8 @@ export function ProjectSourceProgress({
 		now: Date.now(),
 	});
 	const parts = [
-		manifest && !manifest.sources.length && t("empty"),
+		(sourceCount === 0 || (manifest && !manifest.sources.length)) &&
+			t("empty"),
 		manifest?.pagination.hasMore &&
 			t("latest", {
 				count: manifest.sources.length,
@@ -241,45 +245,93 @@ export function ProjectSourceProgress({
 			: projectBriefStarters.en,
 	});
 	return (
-		<div className="mt-1 space-y-2 text-xs leading-5 text-muted-foreground">
-			<div aria-live="polite" aria-atomic="true">
-				{parts.join(" · ")}
-				{sourceCount > 0 && query.isPending && (
-					<span> {t("loading")}</span>
-				)}
-				{sourceCount > 0 && query.isError && (
-					<span> {t("error")} </span>
+		<section className="min-w-0" aria-label={t("recent")}>
+			<div className="flex min-h-9 items-center justify-between gap-2 border-b border-border pb-1">
+				<h2 className="text-sm font-semibold">{t("recent")}</h2>
+				{onOpenContext && (
+					<Button
+						size="sm"
+						variant="ghost"
+						className="gap-1 text-xs text-muted-foreground"
+						onClick={onOpenContext}
+					>
+						{t(check > 0 ? "review" : "open")}
+						<ArrowRightIcon className="size-3.5" aria-hidden />
+					</Button>
 				)}
 			</div>
-			<RepositoryProgress
-				key={projectId}
-				projectId={projectId}
-				organizationId={organizationId}
-				basePath={basePath}
-			/>
-			{sourceCount > 0 && query.isError && (
-				<Button
-					variant="link"
-					size="xs"
-					type="button"
-					className="h-auto p-0 underline"
-					disabled={query.isFetching}
-					onClick={() => void query.refetch()}
-				>
-					{t("retry")}
-				</Button>
+			{manifest && manifest.sources.length > 0 && (
+				<ul className="divide-y divide-border">
+					{manifest.sources.slice(0, 3).map((source) => (
+						<li
+							key={source.sourceId}
+							className="flex items-center gap-2 py-3 text-sm"
+						>
+							<FileTextIcon
+								aria-hidden
+								className="size-4 shrink-0 text-muted-foreground"
+							/>
+							<span className="truncate" title={source.title}>
+								{source.title}
+							</span>
+							<time
+								className="ml-auto shrink-0 text-xs text-muted-foreground"
+								dateTime={source.updatedAt}
+							>
+								{new Date(source.updatedAt).toLocaleDateString(
+									locale,
+									{ month: "short", day: "numeric" },
+								)}
+							</time>
+						</li>
+					))}
+				</ul>
 			)}
-			{(readable > 0 || completeDocuments > 0) && (
-				<Button asChild size="sm" variant="outline">
-					<Link
-						href={`${basePath}/agents/fabric-ai?${params}`}
-						prefetch={false}
+			<div className="mt-2 space-y-2 text-xs leading-5 text-muted-foreground">
+				<div aria-live="polite" aria-atomic="true">
+					{parts.join(" · ")}
+					{sourceCount > 0 && query.isPending && (
+						<span> {t("loading")}</span>
+					)}
+					{sourceCount > 0 && query.isError && (
+						<span> {t("error")} </span>
+					)}
+				</div>
+				<RepositoryProgress
+					key={projectId}
+					projectId={projectId}
+					organizationId={organizationId}
+					basePath={basePath}
+				/>
+				{sourceCount > 0 && query.isError && (
+					<Button
+						variant="link"
+						size="xs"
+						type="button"
+						className="h-auto p-0 underline"
+						disabled={query.isFetching}
+						onClick={() => void query.refetch()}
 					>
-						<StellaIcon className="size-4" aria-hidden="true" />
-						{t("ask")}
-					</Link>
-				</Button>
-			)}
-		</div>
+						{t("retry")}
+					</Button>
+				)}
+				{(readable > 0 || completeDocuments > 0) && (
+					<Button
+						asChild
+						size="sm"
+						variant="ghost"
+						className="-ml-2 gap-2 text-xs text-foreground"
+					>
+						<Link
+							href={`${basePath}/agents/fabric-ai?${params}`}
+							prefetch={false}
+						>
+							<StellaIcon className="size-4" aria-hidden="true" />
+							{t("ask")}
+						</Link>
+					</Button>
+				)}
+			</div>
+		</section>
 	);
 }

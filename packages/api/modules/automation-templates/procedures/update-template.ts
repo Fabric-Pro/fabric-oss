@@ -1,3 +1,4 @@
+import { automationTemplateScope } from "@repo/database/prisma/queries/lib/automation-template-scope";
 /**
  * Update Template Procedure
  *
@@ -9,7 +10,7 @@ import { db, type Prisma } from "@repo/database";
 import { z } from "zod";
 import {
 	Permissions,
-	requirePermission,
+	requireInputOrgPermission,
 	resolveOrganizationId,
 	tenantProtectedProcedure,
 } from "../../../orpc/procedures";
@@ -55,7 +56,11 @@ const TemplateStepSchema = z.object({
 });
 
 export const updateTemplateProcedure = tenantProtectedProcedure
-	.use(requirePermission(Permissions.REPORT_TEMPLATE_MANAGE))
+	.use(
+		requireInputOrgPermission(Permissions.REPORT_TEMPLATE_MANAGE, {
+			requireOrganization: true,
+		}),
+	)
 	.route({
 		method: "PUT",
 		path: "/automation-templates/{id}",
@@ -98,12 +103,11 @@ export const updateTemplateProcedure = tenantProtectedProcedure
 			}
 		}
 
-		// Verify ownership with strict tenant isolation
-		// Organization context: only update org templates
-		// Personal context: only update personal templates (organizationId is null)
-		const tenantFilter = organizationId
-			? { organizationId }
-			: { userId: user.id, organizationId: null };
+		const tenantFilter = automationTemplateScope(
+			organizationId,
+			user.id,
+			"owned",
+		);
 
 		const existing = await db.automationTemplate.findFirst({
 			where: {
@@ -150,7 +154,7 @@ export const updateTemplateProcedure = tenantProtectedProcedure
 
 		// Update template
 		const template = await db.automationTemplate.update({
-			where: { id: input.id },
+			where: { id: input.id, ...tenantFilter },
 			data: updateData,
 		});
 

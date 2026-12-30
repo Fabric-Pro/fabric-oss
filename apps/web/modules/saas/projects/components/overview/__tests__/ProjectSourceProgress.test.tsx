@@ -38,7 +38,9 @@ vi.mock("next-intl", async (loadActual) => {
 			createTranslator({ locale: "en", messages, namespace }),
 	};
 });
+let sourceNumber = 0;
 const row = (readiness: string, age = 0, indexingExcluded = false) => ({
+	sourceId: String(++sourceNumber),
 	readiness,
 	indexingExcluded,
 	updatedAt: new Date(Date.now() - age).toISOString(),
@@ -91,6 +93,7 @@ it("limits the overview to recent metadata and opens an editable cited brief wit
 	expect(screen.getByText(/Latest 4 of 55/)).toHaveTextContent(
 		/1 readable source · 1 processing · 2 for separate review/,
 	);
+	expect(screen.getAllByText("Private title")).toHaveLength(3);
 	const url = new URL((link as HTMLAnchorElement).href);
 	expect(url.pathname).toBe("/app/example-org/agents/fabric-ai");
 	expect(url.searchParams.get("projectId")).toBe("project-1");

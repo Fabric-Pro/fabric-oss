@@ -117,7 +117,7 @@ it("retries a failed load and opens native diagrams without fetching app HTML", 
 	view.rerender(
 		<McpAppFrame {...props} resourceUri="ui://excalidraw/editor" />,
 	);
-	expect(screen.getByText("Diagram")).toBeVisible();
+	expect(await screen.findByText("Diagram")).toBeVisible();
 	expect(fetch).toHaveBeenCalledTimes(2);
 });
 

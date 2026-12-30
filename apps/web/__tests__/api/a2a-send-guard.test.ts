@@ -71,6 +71,16 @@ beforeEach(() => {
 });
 
 describe("the destination", () => {
+	it.each(["cuga_generalist", "cuga-generalist"])(
+		"refuses retired id %s even with a live registration",
+		async (agentId) => {
+			const res = await send({ agentId, message: MESSAGE });
+			expect(res.status).toBe(404);
+			expect(getActiveSystemRegisteredAgent).not.toHaveBeenCalled();
+			expect(issueAIToken).not.toHaveBeenCalled();
+			expect(sendMessageSecure).not.toHaveBeenCalled();
+		},
+	);
 	it.each([{}, { agentUrl: "http://203.0.113.1/" }, { agentId: 123 }])(
 		"requires a string agentId (%j)",
 		async (destination) => {

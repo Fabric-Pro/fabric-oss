@@ -8,7 +8,6 @@ import { useQuery } from "@tanstack/react-query";
 import { cn } from "@ui/lib";
 import {
 	ChevronDownIcon,
-	ChevronUpIcon,
 	PencilIcon,
 	PlusIcon,
 	ServerCogIcon,
@@ -30,6 +29,7 @@ import {
 } from "../lib/implementation-session-labels";
 import { OverviewShapeSection } from "./overview/OverviewShapeSection";
 import { ProjectBrief } from "./overview/ProjectBrief";
+import { ProjectQuestions } from "./overview/ProjectQuestions";
 import {
 	ProjectSourceProgress,
 	type TicketSyncFields,
@@ -174,7 +174,7 @@ function Chips({
 }
 
 export function ProjectOverview({
-	visibleTabs = [],
+	visibleTabs = ["documents"],
 	project,
 	projectId,
 	organizationId,
@@ -191,15 +191,17 @@ export function ProjectOverview({
 		userRole,
 		isResolvingOrganization,
 	} = useOrganizationContext();
-	const showSources =
-		visibleTabs.includes("context") &&
+	const resolvedMember =
+		!!organizationId &&
 		projectId === project.id &&
 		currentOrganization === organizationId &&
 		!isResolvingOrganization &&
 		isGuest === false &&
 		(userRole === "owner" || userRole === "admin" || userRole === "member");
+	const showSources = resolvedMember && visibleTabs.includes("context");
+	const showQuestions = resolvedMember && visibleTabs.includes("test-cases");
+	const showDocuments = visibleTabs.includes("documents");
 	const readiness = useProjectReadiness();
-	const [isDescriptionExpanded, setIsDescriptionExpanded] = useState(false);
 	const [editSection, setEditSection] = useState<EditSection | null>(null);
 	const [delegationPrefs, setDelegationPrefs] =
 		useState<ProjectDelegationPreferences>(
@@ -299,17 +301,6 @@ export function ProjectOverview({
 		? Math.round((completedDocs / totalDocs) * 100)
 		: 0;
 
-	// Show the actual source counts, including zero when the project is new.
-	const metrics = [
-		{
-			label: "Documents ready",
-			value: totalDocs ? `${completedDocs}/${totalDocs}` : 0,
-		},
-		{ label: "Tech stack", value: project.techStack?.length || 0 },
-		{ label: "Features", value: project.features?.length || 0 },
-		{ label: "Context", value: project._count?.contexts || 0 },
-	];
-
 	const currentValues = {
 		description: project.description ?? "",
 		goals: project.goals ?? "",
@@ -329,118 +320,128 @@ export function ProjectOverview({
 				organizationId={organizationId}
 				onApplied={onProjectUpdated}
 			/>
-			{(project.goals ||
-				project.description ||
-				!!project.tags?.length) && (
-				<div className="space-y-2">
-					{(project.goals || project.description) && (
-						<p className="line-clamp-3 max-w-prose break-words text-base leading-6 text-foreground">
-							{project.goals?.trim() || project.description}
-						</p>
-					)}
-					{!!project.tags?.length && (
-						<div className="flex flex-wrap gap-2 text-xs text-muted-foreground">
-							{project.tags.map((tag) => (
-								<span key={tag} className="break-all">
-									{tag}
-								</span>
-							))}
+			<div
+				data-onboarding-target="overview-readiness"
+				className="flex items-start justify-between gap-3"
+			>
+				<div className="min-w-0">
+					{(project.goals ||
+						project.description ||
+						!!project.tags?.length) && (
+						<div className="space-y-2">
+							{(project.goals || project.description) && (
+								<p className="line-clamp-3 max-w-3xl break-words text-sm leading-6 text-foreground">
+									{project.goals?.trim() ||
+										project.description}
+								</p>
+							)}
+							{!!project.tags?.length && (
+								<div className="flex flex-wrap gap-2 text-xs text-muted-foreground">
+									{project.tags.map((tag) => (
+										<span key={tag} className="break-all">
+											{tag}
+										</span>
+									))}
+								</div>
+							)}
 						</div>
 					)}
 				</div>
-			)}
-			{organizationId &&
-				onNavigateToTab &&
-				(showWork || showDecisions) && (
-					<ProjectBrief
+				<PageTourButton pageId="overview" />
+			</div>
+			<div
+				data-onboarding-target="overview-metrics"
+				className="grid gap-x-10 gap-y-4 @3xl/brief:grid-cols-2"
+			>
+				{showSources && organizationId && (
+					<ProjectSourceProgress
+						key={JSON.stringify([
+							organizationId,
+							projectId,
+							project._count?.contexts,
+						])}
 						projectId={projectId}
 						organizationId={organizationId}
-						navigate={onNavigateToTab}
-						showWork={showWork}
-						showDecisions={showDecisions}
+						basePath={basePath}
+						sourceCount={project._count?.contexts ?? 0}
+						completeDocuments={showDocuments ? completedDocs : 0}
+						onOpenContext={
+							onNavigateToTab
+								? () => onNavigateToTab("context")
+								: undefined
+						}
+						tickets={showWork ? project : {}}
 					/>
 				)}
-			<div className="grid gap-5 border-t border-border pt-4 @3xl/brief:grid-cols-5 @3xl/brief:gap-10">
-				<section
-					data-onboarding-target="overview-readiness"
-					className="min-w-0 @3xl/brief:col-span-3"
-				>
-					<div className="flex items-center gap-1.5">
-						<p className="text-sm font-semibold">
-							Document coverage
-						</p>
-						<PageTourButton pageId="overview" />
-					</div>
-					{totalDocs > 0 && (
-						<div className="mt-2 flex items-center gap-3">
-							<progress
-								aria-label="Document coverage"
-								value={completedDocs}
-								max={totalDocs}
-								className="h-1 w-24 accent-foreground"
-							/>
-							<p className="text-xs text-muted-foreground">
-								{t("progress", {
-									percent: coveragePercent,
-									active: inFlightDocs,
-								})}
-							</p>
-						</div>
-					)}
-					{/* The four counts the AI works from, on the same surface. */}
-					<div data-onboarding-target="overview-metrics">
-						<dl className="mt-3 grid grid-cols-2 gap-3 @lg/brief:grid-cols-4">
-							{metrics.map((metric) => (
-								<div key={metric.label}>
-									<dt className="text-xs text-muted-foreground">
-										{metric.label}
-									</dt>
-									<dd className="text-sm font-medium tabular-nums text-foreground">
-										{metric.value}
-									</dd>
-								</div>
-							))}
-						</dl>
-						{showSources && organizationId && (
-							<ProjectSourceProgress
-								key={JSON.stringify([
-									organizationId,
-									projectId,
-									project._count?.contexts,
-								])}
+				{(showQuestions ||
+					(organizationId &&
+						onNavigateToTab &&
+						(showWork || showDecisions))) && (
+					<div
+						className={
+							showSources ? "min-w-0 space-y-3" : "contents"
+						}
+					>
+						{organizationId &&
+							onNavigateToTab &&
+							(showWork || showDecisions) && (
+								<ProjectBrief
+									projectId={projectId}
+									organizationId={organizationId}
+									navigate={onNavigateToTab}
+									showWork={showWork}
+									showDecisions={showDecisions}
+								/>
+							)}
+
+						{showQuestions && (
+							<ProjectQuestions
 								projectId={projectId}
-								organizationId={organizationId}
 								basePath={basePath}
-								sourceCount={project._count?.contexts ?? 0}
-								completeDocuments={
-									visibleTabs.includes("documents")
-										? completedDocs
-										: 0
-								}
-								tickets={showWork ? project : {}}
 							/>
 						)}
 					</div>
-				</section>
-
-				{/* Document pipeline */}
+				)}
+			</div>
+			{showDocuments && (
 				<section
-					className="min-w-0 @3xl/brief:col-span-2"
+					className="min-w-0 border-t border-border pt-4"
 					data-onboarding-target="overview-pipeline"
 				>
-					<p className="mb-3 text-sm font-semibold">
-						Document pipeline
-					</p>
+					<div className="mb-3 flex flex-wrap items-center gap-3">
+						<h2 className="text-sm font-semibold">
+							{t("documents")}
+						</h2>
+						{totalDocs > 0 && (
+							<>
+								<progress
+									aria-label={t("documents")}
+									value={completedDocs}
+									max={totalDocs}
+									className="h-1 w-20 accent-foreground"
+								/>
+								<p className="text-xs text-muted-foreground">
+									{t("progress", {
+										percent: coveragePercent,
+										active: inFlightDocs,
+									})}
+								</p>
+							</>
+						)}
+						{!hasMoreDocs && onNavigateToTab && (
+							<button
+								type="button"
+								onClick={() => onNavigateToTab("documents")}
+								className="ml-auto rounded-md px-2 py-2 text-xs text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+							>
+								{t("viewDocuments")}
+							</button>
+						)}
+					</div>
 					{pipelineDocs.length === 0 ? (
-						<div className="text-left">
-							<p className="text-sm font-medium text-foreground">
-								No documents yet
-							</p>
-							<p className="mt-1 text-xs text-muted-foreground">
-								Generate or add planning documents to track
-								readiness here.
-							</p>
-						</div>
+						<p className="text-sm text-muted-foreground">
+							{t("noDocuments")}
+						</p>
 					) : (
 						// Each row carries its own vertical padding so that the whole
 						// row, not just its text, is the link. The negative margin
@@ -484,7 +485,7 @@ export function ProjectOverview({
 											/>
 										</div>
 										<div className="min-w-0 flex-1">
-											<p className="truncate text-sm font-medium text-foreground group-hover/row:underline">
+											<p className="truncate text-sm text-foreground group-hover/row:underline">
 												{doc.title}
 											</p>
 											<p className="text-xs text-muted-foreground">
@@ -510,6 +511,7 @@ export function ProjectOverview({
 									<li key={doc.id}>
 										{canOpen ? (
 											<Link
+												prefetch={false}
 												href={`${basePath}/projects/${projectId}/documents/${doc.id}`}
 												className={cn(
 													rowClassName,
@@ -538,8 +540,7 @@ export function ProjectOverview({
 						</button>
 					)}
 				</section>
-			</div>
-
+			)}
 			{/* About this project: the facts gathered at creation. A summary
 			    row is always on screen; the detail opens on demand and the
 			    choice is remembered per project. */}
@@ -572,16 +573,6 @@ export function ProjectOverview({
 									)}
 								/>
 							</span>
-							<span
-								className={cn(
-									"text-sm leading-6 text-foreground/85",
-									!aboutOpen && "line-clamp-1",
-									!project.description &&
-										"text-muted-foreground",
-								)}
-							>
-								{project.description || "No description yet."}
-							</span>
 						</button>
 						<EditButton
 							label="Edit project brief"
@@ -607,7 +598,11 @@ export function ProjectOverview({
 								data-onboarding-target="overview-tech-stack"
 								className="rounded-full px-2 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
 							>
-								{project.techStack?.length || 0} technologies
+								{project.techStack?.length
+									? t("techCount", {
+											count: project.techStack.length,
+										})
+									: t("tech")}
 							</button>
 							<span
 								aria-hidden="true"
@@ -621,7 +616,11 @@ export function ProjectOverview({
 								data-onboarding-target="overview-feature-snapshot"
 								className="rounded-full px-2 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
 							>
-								{project.features?.length || 0} features
+								{project.features?.length
+									? t("featureCount", {
+											count: project.features.length,
+										})
+									: t("features")}
 							</button>
 							{!project.goals ? (
 								<>
@@ -647,38 +646,11 @@ export function ProjectOverview({
 							id="project-about-detail"
 							className="divide-y divide-border border-t border-border px-5 sm:px-6"
 						>
-							{project.description &&
-							project.description.length > 220 ? (
-								<div className="py-3">
-									<button
-										type="button"
-										onClick={() =>
-											setIsDescriptionExpanded(
-												!isDescriptionExpanded,
-											)
-										}
-										className="inline-flex items-center gap-1 text-sm text-muted-foreground transition-colors hover:text-foreground"
-									>
-										{isDescriptionExpanded ? (
-											<>
-												<ChevronUpIcon className="size-4" />
-												Show less of the description
-											</>
-										) : (
-											<>
-												<ChevronDownIcon className="size-4" />
-												Show the full description
-											</>
-										)}
-									</button>
-									{isDescriptionExpanded ? (
-										<p className="mt-2 whitespace-pre-wrap text-sm leading-7 text-foreground/85">
-											{project.description}
-										</p>
-									) : null}
-								</div>
-							) : null}
-
+							{project.description && (
+								<p className="whitespace-pre-wrap break-words py-3 text-sm leading-6 text-foreground/85">
+									{project.description}
+								</p>
+							)}
 							<Block
 								label="Goals"
 								action={

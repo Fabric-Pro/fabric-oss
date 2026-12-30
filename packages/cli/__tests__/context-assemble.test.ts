@@ -107,3 +107,113 @@ describe("fabric context assemble", () => {
 		expect(printOutput).not.toHaveBeenCalled();
 	});
 });
+
+it.each([
+	["1024", 1024],
+	["8192", 4096],
+] as const)("combines %s with a pinned file limit", async (value, expected) => {
+	const selections = [
+		{ sourceKind: "project_context", sourceId: "example-source" },
+	];
+	const path = await fixture(
+		JSON.stringify({
+			selections,
+			semantic: true,
+			focus: "order pickup",
+			maxContentTokens: 4096,
+		}),
+	);
+	const command = new Command("context");
+	registerContextAssembleCommand(command);
+	await command.parseAsync(
+		[
+			"assemble",
+			"--project",
+			"example-project",
+			"--selection-file",
+			path,
+			"--max-content-tokens",
+			value,
+		],
+		{ from: "user" },
+	);
+	expect(m.assemble).toHaveBeenCalledWith(
+		"example-project",
+		{
+			selections,
+			semantic: true,
+			focus: "order pickup",
+			maxContentTokens: expected,
+		},
+		{ org: undefined },
+	);
+});
+it.each(["1.5", "2e3", "0", "32769"])(
+	"rejects malformed limits before a read (%s)",
+	async (value) => {
+		const path = await fixture(
+			JSON.stringify({
+				selections: [
+					{
+						sourceKind: "project_context",
+						sourceId: "example-source",
+					},
+				],
+			}),
+		);
+		const command = new Command("context");
+		registerContextAssembleCommand(command);
+		await command.parseAsync(
+			[
+				"assemble",
+				"--project",
+				"example-project",
+				"--selection-file",
+				path,
+				"--max-content-tokens",
+				value,
+			],
+			{ from: "user" },
+		);
+		expect(printError).toHaveBeenCalledWith(
+			expect.stringContaining("256"),
+			1,
+		);
+		expect(m.assemble).not.toHaveBeenCalled();
+	},
+);
+
+it("requires a selected project source for focus", async () => {
+	const file = await fixture(
+		JSON.stringify({
+			focus: "pickup",
+			selections: [
+				{
+					sourceKind: "workspace_document",
+					workspaceId: "example-workspace",
+					documentId: "example-doc",
+				},
+			],
+		}),
+	);
+	await expect(readContextSelectionFile(file)).rejects.toThrow("focus");
+});
+it("requires a boolean semantic option and a query when enabled", async () => {
+	for (const semantic of [true, "false"]) {
+		await expect(
+			readContextSelectionFile(
+				await fixture(
+					JSON.stringify({
+						selections: [
+							{
+								sourceKind: "project_context",
+								sourceId: "example",
+							},
+						],
+						semantic,
+					}),
+				),
+			),
+		).rejects.toThrow("semantic");
+	}
+});

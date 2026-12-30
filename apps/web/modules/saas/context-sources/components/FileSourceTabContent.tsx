@@ -18,25 +18,22 @@ import { TruncatedText } from "@shared/components/TruncatedText";
 import { Button } from "@ui/components/button";
 import { Input } from "@ui/components/input";
 import { Label } from "@ui/components/label";
-import {
-	Tooltip,
-	TooltipContent,
-	TooltipTrigger,
-} from "@ui/components/tooltip";
 import { cn } from "@ui/lib";
 import {
 	AlertCircleIcon,
 	CheckCircleIcon,
+	ChevronRightIcon,
 	FileSpreadsheetIcon,
 	FileTextIcon,
 	ImageIcon,
 	LoaderIcon,
+	PlusCircleIcon,
 	UploadCloudIcon,
-	XCircleIcon,
+	XIcon,
 } from "lucide-react";
 import { useTranslations } from "next-intl";
 import type { ReactNode } from "react";
-import { memo, useCallback } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import type {
 	FileSourceForm,
 	UploadedFileRow,
@@ -49,6 +46,8 @@ import type {
 
 type FileSourceTabContentProps = {
 	form: FileSourceForm;
+	/** Company uploads always use the filename. */
+	allowCustomTitle?: boolean;
 	isLoading: boolean;
 	/** Owner-only fields, rendered below the title (e.g. "Tag as Document"). */
 	children?: ReactNode;
@@ -62,11 +61,17 @@ type FileSourceTabContentProps = {
  */
 export function FileSourceTabContent({
 	form,
+	allowCustomTitle = true,
 	isLoading,
 	children,
 }: FileSourceTabContentProps) {
 	const t = useTranslations("tooltips.contextSources");
+	const labels = useTranslations("contextBrief");
+	const browseRef = useRef<HTMLButtonElement>(null);
+	const inputRef = useRef<HTMLInputElement>(null);
+	const [skipped, setSkipped] = useState<File[]>([]);
 	const {
+		splitSelection,
 		files,
 		setFiles,
 		fileTitle,
@@ -82,15 +87,23 @@ export function FileSourceTabContent({
 		(e: React.DragEvent) => {
 			e.preventDefault();
 			e.stopPropagation();
-			setIsDragOver(true);
+			if (!isLoading && e.dataTransfer.types?.includes("Files")) {
+				setIsDragOver(true);
+			}
 		},
-		[setIsDragOver],
+		[isLoading, setIsDragOver],
 	);
 
 	const handleDragLeave = useCallback(
 		(e: React.DragEvent) => {
 			e.preventDefault();
 			e.stopPropagation();
+			if (
+				e.relatedTarget instanceof Node &&
+				e.currentTarget.contains(e.relatedTarget)
+			) {
+				return;
+			}
 			setIsDragOver(false);
 		},
 		[setIsDragOver],
@@ -163,70 +176,71 @@ export function FileSourceTabContent({
 		[announce],
 	);
 
-	const handleDrop = useCallback(
-		(e: React.DragEvent) => {
-			e.preventDefault();
-			e.stopPropagation();
-			setIsDragOver(false);
-
-			// Mirrors the Browse button and the hidden file input, both
-			// `disabled={isLoading}` — the dropzone is a plain `<div>` with its
-			// own drag/drop handlers, so it needs its own gate. Without it, a
-			// file dropped mid-upload queues silently and can be discarded when
-			// the in-flight batch's own success closes the dialog.
-			if (isLoading) {
+	const enqueue = useCallback(
+		(picked: File[], allowCopies = false) => {
+			if (isLoading || !picked.length) {
 				return;
 			}
-
-			const droppedFiles = Array.from(e.dataTransfer.files);
-			if (droppedFiles.length === 0) {
-				return;
-			}
-			// Append rather than replace — sequential drops accumulate.
-			// The first dropped file seeds an empty `fileTitle`
-			// only if none has been set yet — preserves the legacy single-file
-			// UX where the title input is pre-populated with the filename, but
-			// stays out of the way for multi-file batches where there's no
-			// one canonical title.
-			const newRows = buildRowsFromFiles(droppedFiles);
-			setFiles((prev) => [...prev, ...newRows]);
-			if (!fileTitle && droppedFiles.length === 1) {
-				setFileTitle(droppedFiles[0].name.replace(/\.[^/.]+$/, ""));
+			const { fresh, duplicates, replace } = allowCopies
+				? { fresh: picked, duplicates: [], replace: new Set<string>() }
+				: splitSelection(picked);
+			setSkipped(duplicates);
+			if (fresh.length) {
+				const rows = buildRowsFromFiles(fresh);
+				setFiles((prev) => [
+					...prev.filter((row) => !replace.has(row.id)),
+					...rows,
+				]);
 			}
 		},
-		[
-			buildRowsFromFiles,
-			fileTitle,
-			isLoading,
-			setFiles,
-			setFileTitle,
-			setIsDragOver,
-		],
+		[buildRowsFromFiles, isLoading, setFiles, splitSelection],
 	);
 
+	// Focus can still be on the dialog's close button or the File tab.
+	// Never intercept other dialogs, editable fields or text-only paste.
+	useEffect(() => {
+		const input = inputRef.current;
+		const dialog = input?.closest<HTMLElement>('[role="dialog"]');
+		const target =
+			dialog ?? input?.closest<HTMLElement>('[role="tabpanel"]');
+		if (!target || isLoading) {
+			return;
+		}
+		const onPaste = (event: ClipboardEvent) => {
+			const files = event.clipboardData?.files;
+			if (
+				event.defaultPrevented ||
+				!files?.length ||
+				!(event.target instanceof Element) ||
+				event.target.closest('[role="dialog"]') !== dialog ||
+				event.target.closest(
+					"input:not([type=file]),textarea,[contenteditable]",
+				)
+			) {
+				return;
+			}
+			event.preventDefault();
+			enqueue(Array.from(files));
+		};
+		target.addEventListener("paste", onPaste);
+		return () => target.removeEventListener("paste", onPaste);
+	}, [enqueue, isLoading]);
+
+	const handleDrop = (e: React.DragEvent) => {
+		e.preventDefault();
+		e.stopPropagation();
+		setIsDragOver(false);
+		enqueue(Array.from(e.dataTransfer.files));
+	};
+
 	const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-		// The input already carries `disabled={isLoading}`, which blocks the
-		// picker UI; this guard covers the same in-flight window defensively,
-		// matching the dropzone above.
-		if (isLoading) {
-			e.target.value = "";
-			return;
-		}
-		const selectedFiles = Array.from(e.target.files ?? []);
-		if (selectedFiles.length === 0) {
-			return;
-		}
-		const newRows = buildRowsFromFiles(selectedFiles);
-		setFiles((prev) => [...prev, ...newRows]);
-		if (!fileTitle && selectedFiles.length === 1) {
-			setFileTitle(selectedFiles[0].name.replace(/\.[^/.]+$/, ""));
-		}
-		// Reset input value so re-selecting the same file fires `onChange` again.
+		enqueue(Array.from(e.target.files ?? []));
 		e.target.value = "";
 	};
 
 	const removeFileRow = useCallback(
 		(id: string) => {
+			setSkipped([]);
 			setFiles((prev) => prev.filter((row) => row.id !== id));
 		},
 		[setFiles],
@@ -234,61 +248,76 @@ export function FileSourceTabContent({
 
 	return (
 		<div
-			className="space-y-4 motion-safe:animate-stagger"
+			className="space-y-2"
 			role="tabpanel"
 			id="context-tabpanel-file"
 			aria-labelledby="context-tab-file"
 		>
-			{/* Drag and Drop Zone — always shows the "drop here"
-			    affordance even when files are already queued, so
-			    multi-file accumulation feels obvious. */}
+			{/* Keep the queue itself a drop target after the first file. */}
 			{/* biome-ignore lint/a11y/noStaticElementInteractions: file drop zone uses drag events, not click; file input inside handles keyboard/click access */}
 			<div
 				className={cn(
-					"relative overflow-hidden rounded-lg border-2 border-dashed bg-card transition-colors",
-					isDragOver
-						? "border-primary bg-accent"
-						: "border-border hover:border-muted-foreground",
+					files.length
+						? "space-y-1 rounded-lg"
+						: "relative rounded-xl border border-dashed border-border bg-muted/40 hover:bg-muted/80 focus-within:ring-2 focus-within:ring-ring",
+					"motion-safe:transition-colors",
+					isDragOver && "ring-2 ring-ring bg-accent",
 				)}
 				onDragOver={handleDragOver}
 				onDragLeave={handleDragLeave}
+				data-file-dropzone=""
 				onDrop={handleDrop}
 			>
-				<div className="relative z-10 flex flex-col items-center justify-center p-8">
-					<div className="mb-4 rounded-lg border border-border bg-card p-4 text-primary">
-						<UploadCloudIcon className="size-8" />
-					</div>
-					<p className="mb-1 font-medium">
-						{files.length > 0
-							? "Drop more files or browse"
-							: "Drag and drop your files here"}
-					</p>
-					<p className="mb-3 max-w-md text-pretty text-center text-muted-foreground text-sm">
-						{CONTEXT_UPLOAD_FORMATS_AND_LIMITS}
-					</p>
-					<Tooltip>
-						<TooltipTrigger asChild>
-							<Button
-								type="button"
-								variant="outline"
-								size="sm"
-								onClick={(e) => {
-									e.stopPropagation();
-									document
-										.getElementById("context-file-input")
-										?.click();
-								}}
-								disabled={isLoading}
-							>
-								Browse Files
-							</Button>
-						</TooltipTrigger>
-						<TooltipContent>{t("browseFiles")}</TooltipContent>
-					</Tooltip>
+				<div
+					className={cn(
+						"flex items-center gap-2",
+						files.length
+							? "justify-between px-1"
+							: "flex-col px-4 py-6 text-center",
+					)}
+				>
+					{files.length ? (
+						<>
+							<p className="sr-only">Drop more files or browse</p>
+							<p className="pl-1 text-sm text-muted-foreground tabular-nums">
+								{files.length}{" "}
+								{files.length === 1 ? "file" : "files"} selected
+							</p>
+						</>
+					) : (
+						<>
+							<UploadCloudIcon
+								aria-hidden
+								className="size-6 text-muted-foreground"
+							/>
+							<p className="text-sm font-medium">
+								{labels("dropOrPaste")}
+							</p>
+						</>
+					)}
+					<Button
+						type="button"
+						ref={browseRef}
+						aria-description={t("browseFiles")}
+						variant={files.length ? "ghost" : "outline"}
+						size="sm"
+						className={cn(
+							"h-9 gap-2 rounded-lg px-3 font-normal",
+							!files.length &&
+								"static after:absolute after:inset-0 after:rounded-xl",
+						)}
+						onClick={() => inputRef.current?.click()}
+						disabled={isLoading}
+					>
+						<PlusCircleIcon aria-hidden className="size-4" />
+						{files.length ? "Add files" : "Browse Files"}
+					</Button>
 				</div>
-
 				<input
+					ref={inputRef}
 					id="context-file-input"
+					aria-label="Select files to upload"
+					tabIndex={-1}
 					type="file"
 					className="sr-only"
 					accept={CONTEXT_UPLOAD_ACCEPT_ATTR}
@@ -296,42 +325,120 @@ export function FileSourceTabContent({
 					onChange={handleFileSelect}
 					disabled={isLoading}
 				/>
-			</div>
 
-			{/* Per-file status list. Renders once any file is in
-			    the queue. Each row carries (filename, size, status
-			    pill, remove button). Spec §7.4. */}
-			{files.length > 0 && (
-				<ul className="space-y-2" aria-label="Selected files">
-					{files.map((row) => (
-						<FileQueueRow
-							key={row.id}
-							row={row}
-							onRemove={removeFileRow}
-							onRetry={
-								row.stored ? form.retryProcessing : undefined
-							}
+				<div
+					className={
+						skipped.length
+							? "flex flex-wrap items-center justify-between gap-1 rounded-lg bg-muted px-2 py-1 text-xs"
+							: "sr-only"
+					}
+				>
+					<output>
+						{skipped.length > 0 &&
+							labels("duplicates", { count: skipped.length })}
+					</output>
+					{skipped.length > 0 && (
+						<Button
+							type="button"
+							size="sm"
+							variant="ghost"
 							disabled={isLoading}
-						/>
-					))}
-				</ul>
-			)}
+							className="max-sm:min-h-11"
+							onClick={() => {
+								enqueue(skipped, true);
+								browseRef.current?.focus();
+							}}
+						>
+							{labels("addCopies")}
+						</Button>
+					)}
+				</div>
 
-			{/* Title input */}
-			<div>
-				<Label htmlFor="file-title">Title (Optional)</Label>
-				<Input
-					id="file-title"
-					placeholder="Enter a title or leave empty to use filename"
-					value={fileTitle}
-					onChange={(e) => setFileTitle(e.target.value)}
-					disabled={isLoading}
-					className="mt-2"
-				/>
+				{files.length > 1 &&
+					files.some((row) => row.status !== "queued") && (
+						<BatchProgress files={files} />
+					)}
+				{files.length > 0 && (
+					<ul
+						tabIndex={-1}
+						className="space-y-1"
+						aria-label="Selected files"
+					>
+						{files.map((row) => (
+							<FileQueueRow
+								key={row.id}
+								row={row}
+								onRemove={removeFileRow}
+								onRetry={
+									form.canRetry(row)
+										? form.retryProcessing
+										: undefined
+								}
+								disabled={isLoading}
+							/>
+						))}
+					</ul>
+				)}
 			</div>
+			<details className="group/limits text-muted-foreground">
+				<summary className="flex cursor-pointer list-none items-center gap-1.5 rounded-lg px-2 py-2 text-sm hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+					<ChevronRightIcon
+						aria-hidden
+						className="size-4 motion-safe:transition-transform group-open/limits:rotate-90"
+					/>
+					{labels("fileLimits")}
+				</summary>
+				<p className="px-2 pb-1 text-xs leading-5">
+					{CONTEXT_UPLOAD_FORMATS_AND_LIMITS}
+				</p>
+			</details>
+			{(allowCustomTitle || children) && (
+				<details className="group/options border-t border-border mt-3 pt-2">
+					<summary className="flex cursor-pointer list-none items-center gap-1.5 rounded-lg px-2 py-2 text-sm text-muted-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+						<ChevronRightIcon
+							aria-hidden
+							className="size-4 motion-safe:transition-transform group-open/options:rotate-90"
+						/>
+						File options
+						{fileTitle.trim() && (
+							<span className="truncate text-xs">
+								{fileTitle.trim()}
+							</span>
+						)}
+					</summary>
+					<div className="space-y-4 px-2 pt-2 pb-3">
+						{allowCustomTitle && (
+							<div>
+								<Label htmlFor="file-title">
+									Title (Optional)
+								</Label>
+								{files.length > 1 && (
+									<p className="mt-1 text-xs text-muted-foreground">
+										A title here applies to all files. Leave
+										it blank to keep their names.
+									</p>
+								)}
+								<Input
+									id="file-title"
+									placeholder={
+										files.length === 1
+											? files[0].name
+											: "Leave blank to use filenames"
+									}
+									value={fileTitle}
+									onChange={(e) =>
+										setFileTitle(e.target.value)
+									}
+									disabled={isLoading}
+									className="mt-2"
+								/>
+							</div>
+						)}
 
-			{children}
-
+						{children}
+					</div>
+				</details>
+			)}
 			{/* Mounted with the tab, before any file can be
 			    picked, so a refusal written into it later reads
 			    as an update to an existing live region rather
@@ -343,6 +450,35 @@ export function FileSourceTabContent({
 			<LiveAnnouncerRegion
 				announcement={announcement}
 				data-testid="context-upload-announcer"
+			/>
+		</div>
+	);
+}
+
+// One file is counted only once its upload and processing request
+// have settled. This is deliberately separate from search indexing.
+function BatchProgress({ files }: { files: UploadedFileRow[] }) {
+	const saved = files.filter((row) => row.status === "completed").length;
+	const failed = files.filter((row) => row.status === "failed").length;
+	const remaining = files.length - saved - failed;
+	return (
+		<div className="space-y-1.5">
+			<output className="flex flex-wrap justify-between gap-1 text-xs tabular-nums text-muted-foreground">
+				<span>
+					{saved} of {files.length} uploaded
+				</span>
+				{failed > 0 && (
+					<span className="text-highlight-ink">
+						{failed} {failed === 1 ? "needs" : "need"} review
+					</span>
+				)}
+				{remaining > 0 && <span>{remaining} remaining</span>}
+			</output>
+			<progress
+				aria-label="Files handled"
+				className="block h-1 w-full appearance-none overflow-hidden rounded-full bg-muted accent-foreground [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:bg-foreground [&::-moz-progress-bar]:bg-foreground"
+				value={saved + failed}
+				max={files.length}
 			/>
 		</div>
 	);
@@ -379,10 +515,6 @@ function getFileIcon(mimeType: string) {
 //   - The status pill carries an `aria-label` mirroring the visible text so
 //     screen readers announce state transitions ("Uploading", "Done", etc.).
 //
-// Editorial aesthetic: warm-neutral card (`bg-card border border-border`),
-// `text-destructive` for failures (not red hex), `text-success` for the
-// success done-state.
-
 type FileQueueRowProps = {
 	onRetry?: (id: string) => Promise<void>;
 	row: UploadedFileRow;
@@ -407,7 +539,7 @@ const FileQueueRow = memo(function FileQueueRow({
 
 	const isInFlight =
 		row.status === "uploading" || row.status === "processing";
-	const isTerminal = row.status === "completed" || row.status === "failed";
+
 	const isFailed = row.status === "failed";
 
 	const pillText: string = (() => {
@@ -427,6 +559,8 @@ const FileQueueRow = memo(function FileQueueRow({
 		}
 	})();
 
+	const labels = useTranslations("contextBrief");
+	const retryLabel = row.stored ? "Retry processing" : labels("retryUpload");
 	const failureReason = row.error ?? "Unknown error";
 
 	// SR-visible state. Mirrors the visible pill copy so screen readers do
@@ -436,69 +570,35 @@ const FileQueueRow = memo(function FileQueueRow({
 	return (
 		<li
 			data-testid={`file-queue-row-${row.id}`}
-			className={cn(
-				"flex items-center gap-3 rounded-lg border bg-card p-3",
-				isFailed
-					? "border-destructive/30"
-					: isTerminal
-						? "border-success/40"
-						: "border-border",
-			)}
+			className="group/row flex flex-wrap items-center gap-x-2.5 rounded-lg px-1 py-1 hover:bg-muted/60 focus-within:bg-muted/60 motion-safe:transition-colors"
 		>
 			<div
 				className={cn(
-					"shrink-0 rounded-md border border-border bg-card p-2",
+					"grid size-9 shrink-0 place-items-center rounded-lg bg-muted",
 					isFailed ? "text-destructive" : "text-muted-foreground",
 				)}
 			>
-				<FileTypeIcon className="size-4" />
+				<FileTypeIcon className="size-4" aria-hidden />
 			</div>
-
 			<div className="min-w-0 flex-1">
 				<TruncatedText
 					as="p"
 					text={row.name}
-					className="font-medium text-sm text-foreground"
+					className="font-normal text-sm leading-5 text-foreground"
 				/>
 				<p className="text-xs text-muted-foreground">{sizeLabel}</p>
-				{isFailed ? (
-					<>
-						<p className="mt-1 text-destructive text-xs">
-							{failureReason}
-						</p>
-						{row.stored && onRetry && (
-							<Button
-								type="button"
-								size="sm"
-								variant="outline"
-								className="mt-2"
-								disabled={disabled}
-								aria-label={`Retry processing ${row.name}`}
-								onClick={() => void onRetry(row.id)}
-							>
-								Retry processing
-							</Button>
-						)}
-					</>
-				) : null}
 			</div>
 
-			{/* Status pill */}
 			<output
 				aria-label={pillAriaLabel}
 				className={cn(
-					// `shrink-0`: the pill sits beside a `min-w-0 flex-1` name
-					// column. Without it, pill copy longer than a word steals
-					// the column's width and the filename disappears from the
-					// row — which is what put the reason on its own line.
-					"inline-flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-1 text-xs",
+					"inline-flex shrink-0 items-center gap-1.5 text-xs",
+					row.status === "queued" && !disabled && "sr-only",
 					isFailed
-						? "border-destructive/30 text-destructive"
+						? "text-destructive"
 						: row.status === "completed"
-							? "border-success/40 text-success"
-							: isInFlight
-								? "border-border text-primary"
-								: "border-border text-muted-foreground",
+							? "text-success"
+							: "text-muted-foreground",
 				)}
 			>
 				{isInFlight ? (
@@ -517,10 +617,41 @@ const FileQueueRow = memo(function FileQueueRow({
 				onClick={() => onRemove(row.id)}
 				disabled={disabled && (isInFlight || row.status === "queued")}
 				aria-label={`Remove ${row.name}`}
-				className="shrink-0"
+				className="size-10 shrink-0 rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground sm:size-8"
 			>
-				<XCircleIcon className="size-4" aria-hidden="true" />
+				<XIcon className="size-4" aria-hidden="true" />
 			</Button>
+			{isFailed ? (
+				<div className="w-full min-w-0 px-1 pb-1 [overflow-wrap:anywhere]">
+					<p className="mt-1 text-destructive text-xs">
+						{failureReason}
+					</p>
+					{onRetry && (
+						<Button
+							type="button"
+							size="sm"
+							variant="outline"
+							className="mt-2 max-sm:min-h-11"
+							disabled={disabled}
+							aria-label={`${retryLabel} ${row.name}`}
+							onClick={async (event) => {
+								const list = event.currentTarget.closest("ul");
+								await onRetry(row.id);
+								requestAnimationFrame(() => {
+									if (
+										list?.isConnected &&
+										document.activeElement === document.body
+									) {
+										list.focus({ preventScroll: true });
+									}
+								});
+							}}
+						>
+							{retryLabel}
+						</Button>
+					)}
+				</div>
+			) : null}
 		</li>
 	);
 });

@@ -2,6 +2,7 @@ import {
 	evidenceIndex,
 	evidenceLabel,
 	readEvidenceIndex,
+	SOURCE_LIMIT,
 } from "@repo/ai/lib/stella-evidence";
 import { tool } from "ai";
 import { z } from "zod";
@@ -9,6 +10,7 @@ import type { DirectChatWorkflowInput } from "../../types";
 import {
 	DISCOVERY_DESCRIPTION,
 	type DiscoveryScope,
+	decisionRead,
 } from "../../workflows/orchestrator/stella-discovery";
 import { canReadChatProject } from "../shared/chat-project-access";
 import { assertPrivateThread } from "./stella-recall";
@@ -63,6 +65,7 @@ export async function searchFabricContextActivity(input: {
 	);
 	const selectedProjects = new Set(scope?.projectIds);
 	const name = projectName ?? scope?.projectName;
+	let noteReply: string | undefined;
 	const result = await discoverContext({
 		userId,
 		organizationId,
@@ -71,11 +74,15 @@ export async function searchFabricContextActivity(input: {
 		query,
 		verificationQuery,
 		projectName: name,
+		onNoteReply: (reply) => {
+			noteReply = reply;
+		},
 		statusOnly:
 			input.statusOnly && !!projectName && !verificationQuery && !scope,
 	});
 	return {
 		result,
+		...(noteReply ? { noteReply } : {}),
 		scope: {
 			projectIds: [...selectedProjects],
 			projectName:
@@ -86,7 +93,11 @@ export async function searchFabricContextActivity(input: {
 	};
 }
 
-export function discoveryTools(input: SearchTurn) {
+export function discoveryTools(
+	input: SearchTurn,
+	firstQuestion?: string,
+	recapQuery?: string,
+) {
 	const { userId, organizationId, conversationId } = input;
 	if (
 		!input.allowContextDiscovery ||
@@ -116,6 +127,11 @@ export function discoveryTools(input: SearchTurn) {
 	// One policy per turn, including parallel calls made in a single model step.
 	const selectedProjects = new Set<string>();
 	let namedScope: string | undefined;
+	let opening = recapQuery
+		? { query: recapQuery, verificationQuery: undefined }
+		: firstQuestion
+			? decisionRead(firstQuestion)
+			: undefined;
 	return {
 		search_fabric_context: tool({
 			description: DISCOVERY_DESCRIPTION,
@@ -125,6 +141,14 @@ export function discoveryTools(input: SearchTurn) {
 				// projects and workspaces when the model omits the filter.
 				if (!selectedProjects.size) {
 					namedScope ??= projectName;
+				}
+				// Supply the second query only on the initial, unqualified
+				// search. Respect a narrower project or the agent's own refinement.
+				const decision = opening;
+				opening = undefined;
+				if (decision && !namedScope && !verificationQuery) {
+					query = decision.query;
+					verificationQuery = decision.verificationQuery;
 				}
 				const result = await discoverContext({
 					selectedProjects,
@@ -161,6 +185,8 @@ function normalizeQuery(text: string) {
 }
 
 type Request = {
+	/** Activity-only quotation, never serialized into model tool results. */
+	onNoteReply?: (reply: string) => void;
 	statusOnly?: boolean;
 	selectedProjects?: Set<string>;
 	userId: string;
@@ -178,6 +204,7 @@ export const SEARCH_GUIDANCE = [
 	"For current work item status, prefer the current Fabric record over older notes. It is a saved roadmap status unless a separate provider check succeeded. Flag stale or unverified sources alongside the claim. updatedAt is the last edit, not a decision date or proof of supersession. For a work item, cite the project and identifier. Include page numbers when provided. Never invent links. Compare the evidence, flag contradictions and distinguish missing evidence from a negative finding. Repeated hits are not independent confirmation.",
 ].join("\n");
 export async function discoverContext({
+	onNoteReply,
 	selectedProjects = new Set<string>(),
 	userId,
 	organizationId,
@@ -302,12 +329,27 @@ export async function discoverContext({
 	const passes = [];
 	let unavailable = false;
 	const seen = new Set<string>();
-	const labels = new Set<string>();
+	// Use the same project order as the passages. Even identical names or
+	// long common prefixes must not collapse separate projects' evidence.
+	const prefixes = scopes.map(([, name]) => evidenceLabel(name).slice(0, 56));
+	const projectLabels = prefixes.map((name, index) =>
+		prefixes.indexOf(name) === prefixes.lastIndexOf(name)
+			? name
+			: `${name} (${index + 1})`,
+	);
+	const citations: {
+		title: string;
+		project?: string;
+		range?: number[];
+		header?: number;
+		identity?: string;
+	}[] = [];
 	// Record identity is scoped and independent of rank, filename, page and excerpt.
 	// Count before collapsing duplicate text. Never send these keys to the model.
 	const passSources = terms.map(() => new Set<string>());
 	let missingIdentity = false;
 	let clipped = false;
+	let keywordOnly = false;
 	const workspaceBudget = Math.floor(4800 / terms.length);
 	const projectBudget = Math.floor(3600 / terms.length);
 	function distinct(
@@ -318,8 +360,10 @@ export async function discoverContext({
 			limited?: boolean;
 			chunkCount: number;
 			discoverySourceIds?: string[];
+			discoveryRanges?: { title: string; start: number; end: number }[];
 		},
 		limit: number,
+		projectIndex = -1,
 	) {
 		// Retrieval may include explanatory copy even when no passages matched.
 		if (result.chunkCount === 0) {
@@ -351,8 +395,36 @@ export async function discoverContext({
 		seen.add(key);
 		// A partial result may have lost entire passages after the cutoff.
 		if (body.length <= limit) {
-			for (const title of titles) {
-				labels.add(title);
+			const spans = result.discoveryRanges;
+			if (spans?.length) {
+				for (const [i, span] of spans.entries()) {
+					if (!titles.includes(span.title)) {
+						continue;
+					}
+					citations.push({
+						title: span.title,
+						identity: ids?.[i]
+							? JSON.stringify([source, ids[i]])
+							: undefined,
+						project: projectLabels[projectIndex],
+						// The packer separates records with two newlines. Never
+						// search an untrusted document for its own boundary.
+						header: i === 0 ? 0 : spans[i - 1].end + 2,
+						range: [
+							index,
+							projectIndex,
+							span.start,
+							Math.min(span.end, body.length),
+						],
+					});
+				}
+			} else {
+				for (const title of titles) {
+					citations.push({
+						title,
+						project: projectLabels[projectIndex],
+					});
+				}
 			}
 		}
 		return value;
@@ -435,8 +507,14 @@ export async function discoverContext({
 		]);
 		return { term, files, records };
 	};
-	for (const term of terms) {
-		const result = await readPass(term);
+	// Overlap both passes only when they fit the existing four-reader
+	// concurrency bound. Preserve query order even if verification wins.
+	const parallel =
+		terms.length === 2 && scopes.length + Number(!!ids.length) <= 2
+			? await Promise.all(terms.map(readPass))
+			: undefined;
+	for (const [index, term] of terms.entries()) {
+		const result = parallel?.[index] ?? (await readPass(term));
 		const attempted = result.files
 			? [result.files, ...result.records]
 			: result.records;
@@ -485,6 +563,8 @@ export async function discoverContext({
 				: "";
 		const results = scopes.map(([id, name], i) => {
 			const result = records[i];
+			keywordOnly ||=
+				"keywordOnly" in result && result.keywordOnly === true;
 			if (result.unavailable) {
 				unavailable = true;
 			}
@@ -535,7 +615,9 @@ export async function discoverContext({
 				}
 				seen.add(key);
 				if (identifier) {
-					labels.add(evidenceLabel(`${name} ${identifier}`));
+					citations.push({
+						title: evidenceLabel(`${name} ${identifier}`),
+					});
 				}
 				return [
 					{
@@ -553,7 +635,7 @@ export async function discoverContext({
 			});
 			const passages = result.unavailable
 				? ""
-				: distinct(index, `project:${id}`, result, projectBudget);
+				: distinct(index, `project:${id}`, result, projectBudget, i);
 
 			return {
 				project: name,
@@ -601,8 +683,130 @@ export async function discoverContext({
 			await verifyReadScope();
 		}
 	}
+	// Qualify citations after both passes so a repeated file keeps one
+	// label even if it collides with a workspace title only on verification.
+	const standalone = new Set(
+		citations.filter((c) => !c.project).map((c) => c.title),
+	);
+	const qualified = citations.map(({ title, project }) => {
+		if (!project || (scopes.length === 1 && !standalone.has(title))) {
+			return title;
+		}
+		const page = /, page (\d+)$/.exec(title);
+		const file = page ? title.slice(0, page.index) : title;
+		return evidenceLabel(
+			`${project} · ${file}`,
+			page ? Number(page[1]) : undefined,
+		);
+	});
+	// Two distinct notes can share a title even within one project. Assign
+	// each a stable name across passes without publishing internal IDs.
+	const reserved = new Set(qualified);
+	const byTitle = new Map<string, Map<string, string>>();
+	for (const [i, { identity }] of citations.entries()) {
+		if (!identity) {
+			continue;
+		}
+		const title = qualified[i];
+		const names = byTitle.get(title) ?? new Map<string, string>();
+		if (!names.has(identity)) {
+			let name = title;
+			if (names.size) {
+				let n = names.size + 1;
+				do {
+					name = evidenceLabel(`Source ${n++} · ${title}`);
+				} while (reserved.has(name));
+				reserved.add(name);
+			}
+			names.set(identity, name);
+			byTitle.set(title, names);
+		}
+		qualified[i] = names.get(identity) ?? title;
+	}
+	// Keep the trusted index, the headers seen by the model and preview
+	// offsets aligned. Only rewrite headers at known packing offsets.
+	let shift = 0;
+	for (const [i, citation] of citations.entries()) {
+		const { range, header, title } = citation;
+		if (!range || header === undefined) {
+			continue;
+		}
+		if (header === 0) {
+			shift = 0;
+		}
+		const [pass, project] = range;
+		const record = passes[pass].records[project];
+		if (title !== qualified[i]) {
+			const position = header + shift + "### From: ".length;
+			const original = record?.passages ?? passes[pass].files;
+			const rewritten =
+				original.slice(0, position) +
+				qualified[i] +
+				original.slice(position + title.length);
+			if (record) {
+				record.passages = rewritten;
+			} else {
+				passes[pass].files = rewritten;
+			}
+			shift += qualified[i].length - title.length;
+		}
+		range[2] += shift;
+		range[3] += shift;
+		// The wrapper can escape closing tags after packing.
+		if (
+			/<\/retrieved_context\s*>/i.test(
+				record?.passages ?? passes[pass].files,
+			)
+		) {
+			citation.range = undefined;
+		}
+	}
+	// When every result is a complete, explicitly labelled note, quote
+	// the record directly. No model should fill in an unanswered proposal.
+	const completedPasses = passes;
+	const noteReply =
+		onNoteReply &&
+		candidates.size === scopes.length &&
+		workspaces.length === ids.length &&
+		keywordOnly &&
+		!unavailable &&
+		scopes.length === 1 &&
+		terms.length === 2 &&
+		!items.length &&
+		passes.every(
+			(pass) => !pass.files && !pass.records[0].workItems.length,
+		) &&
+		retrieved.every(
+			({ records }) =>
+				!records[0].chunkCount ||
+				("wholeNotes" in records[0] && records[0].wholeNotes),
+		)
+			? quoteDecisionNotes(
+					query,
+					citations.map(({ range }, i) => {
+						if (!range || range[1] !== 0) {
+							return undefined;
+						}
+						const [pass, project, start, end] = range;
+						return {
+							title: qualified[i],
+							text: completedPasses[pass].records[
+								project
+							].passages.slice(start, end),
+						};
+					}),
+				)
+			: undefined;
+	if (noteReply) {
+		onNoteReply?.(noteReply);
+	}
+	const labels = new Set(qualified);
+	const previewRanges = [...labels]
+		.slice(0, SOURCE_LIMIT)
+		.map((label) => citations[qualified.indexOf(label)].range ?? null);
 	const limited =
 		needsProject ||
+		labels.size > SOURCE_LIMIT ||
 		clipped ||
 		workspaces.length > ids.length ||
 		items.length > 6 ||
@@ -655,6 +859,7 @@ export async function discoverContext({
 			projects: scopes.length,
 			workspaces: ids.length,
 			passes: terms.length + Number(recovery),
+			...(keywordOnly ? { keywordOnly } : {}),
 			...(comparison && { comparison }),
 			unavailable,
 			limited,
@@ -666,6 +871,7 @@ export async function discoverContext({
 						? "unavailable"
 						: "no_matches",
 		},
+		...(previewRanges.some(Boolean) ? { previewRanges } : {}),
 		evidence: wrapUntrustedContext(
 			"documents",
 			evidenceIndex([...labels]) +
@@ -683,6 +889,53 @@ export async function discoverContext({
 					}
 				: {}),
 	};
+}
+
+// Strict extractive mode. If a note needs interpretation, contains markup,
+// or disagrees with another note, keep the normal synthesis path.
+function quoteDecisionNotes(
+	query: string,
+	notes: ({ title: string; text: string } | undefined)[],
+) {
+	const decisions = new Set<string>();
+	const questions = new Set<string>();
+	for (const note of notes) {
+		if (
+			!note ||
+			!/^[\p{L}\p{N} ,’'.-]{1,90}$/u.test(note.title) ||
+			!/^[\p{L}\p{N} ,’'.:;?!-]{1,450}$/u.test(note.text) ||
+			/[\p{L}\p{N}]\.[\p{L}\p{N}]/u.test(`${note.text} ${note.title}`)
+		) {
+			return;
+		}
+		const decision = /^(?:decision|agreed|approved change): (.+)$/i.exec(
+			note.text,
+		);
+		const prefix = `${normalizeQuery(query)} `;
+		const text = note.text.toLowerCase().startsWith(prefix)
+			? note.text.slice(prefix.length)
+			: note.text;
+		const question =
+			/^(?:open|unresolved) question: ([^?]+\?)(?: (?:No decision (?:yet|made|has been made)|Undecided|Pending)\.?)?$/i.exec(
+				text,
+			);
+		if (
+			decision &&
+			!/[?]|\b(?:unresolved|proposed|superseded|pending|tentative|no|not|never|undecided|tbd|defer\w*|revisit\w*|withdrawn|unconfirmed|rejected|cancelled|revoked|rescinded|postponed)\b/i.test(
+				note.text,
+			)
+		) {
+			decisions.add(`“${decision[1]}” (${note.title})`);
+		} else if (question) {
+			questions.add(`“${question[1]}” (${note.title})`);
+		} else {
+			return;
+		}
+	}
+	if (decisions.size !== 1 || !questions.size) {
+		return;
+	}
+	return `From matching saved notes only. Other sources may be missing.\n\n**Recorded decision**\n\n${[...decisions][0]}\n\n**Still open**\n\n${[...questions].join("\n\n")}`;
 }
 
 // Ticket fields go directly to Markdown. Accept a single ordinary status

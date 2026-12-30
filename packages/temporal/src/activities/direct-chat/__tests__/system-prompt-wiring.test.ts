@@ -38,6 +38,7 @@ const state = vi.hoisted(() => ({
 	provider: "OPENAI",
 	modelString: "gpt-test",
 	builtInTools: {} as Record<string, unknown>,
+	builtInOptions: vi.fn(),
 	skills: [] as Array<{ slug: string }>,
 	companyContextAccess: null as null | {
 		organizationId: string;
@@ -160,7 +161,10 @@ vi.mock("../../orchestrator/execution/check-completion-claim", () => ({
 	checkCompletionClaimActivity: state.checkClaim,
 }));
 vi.mock("../built-in-tools", () => ({
-	createBuiltInTools: async () => state.builtInTools,
+	createBuiltInTools: async (options: unknown) => {
+		state.builtInOptions(options);
+		return state.builtInTools;
+	},
 }));
 vi.mock("../advisor-tools", () => ({
 	createAdvisorTools: () => ({ list_recent_sessions: {} }),
@@ -828,6 +832,15 @@ it("flushes the first visible word immediately even after whitespace", async () 
 	}
 });
 
+it("retains the product overview for explicit Fabric questions with retrieved sources", async () => {
+	const text = await runTurn({
+		message: "What can Fabric do with these notes?",
+		ragContext: "Meeting notes",
+	});
+	expect(text).toContain("FABRIC PRODUCT KNOWLEDGE:");
+	expect(text).toContain("Meeting notes");
+});
+
 it("keeps evidence fenced and recent history intact when local context is tight", async () => {
 	state.provider = "CUSTOM";
 	state.modelString = "qwen3:4b";
@@ -1107,6 +1120,98 @@ it("opens an explicit internal search through the permitted reader and leaves or
 		await runTurn({ message, allowContextDiscovery: true, ...override });
 		expect(state.captured).not.toMatchObject({
 			toolChoice: { type: "tool", toolName: "search_fabric_context" },
+		});
+	}
+});
+
+it("uses supplied feature evidence once and never routes a context-free starter to discovery", async () => {
+	const turn = {
+		message: "Help me plan a new feature",
+		companyContextAdvisor: true,
+		allowContextDiscovery: true,
+	};
+	const prompt = await runTurn({
+		...turn,
+		ragContext: "Pilot notes: shoppers need one pickup email.",
+	});
+	expect(prompt).toContain("testable acceptance criterion");
+	expect(prompt).toContain("one focused question");
+	expect(state.captured).not.toMatchObject({ toolChoice: { type: "tool" } });
+	await runTurn(turn);
+	expect(state.captured).not.toMatchObject({ toolChoice: { type: "tool" } });
+	await runTurn({
+		...turn,
+		message: "What projects am I currently working on?",
+	});
+	expect(state.captured).toMatchObject({
+		toolChoice: { type: "tool", toolName: "search_fabric_context" },
+	});
+});
+
+it("uses the selected project for the opening plan only, without promoting the subject into instructions", async () => {
+	const turn = {
+		message: "Plan a new feature for order pickup",
+		companyContextAdvisor: true,
+		projectId: "p",
+		enabledFabricToolIds: ["search_fabric_context"],
+	};
+	state.builtInTools = { project_rag_query: {} };
+	const prompt = await runTurn(turn);
+	expect(prompt).not.toContain("order pickup");
+	expect(state.captured).toMatchObject({
+		toolChoice: { type: "tool", toolName: "project_rag_query" },
+	});
+	for (const override of [
+		{ workspaceIds: ["w"] },
+		{ systemPrompt: PERSONA },
+		{ ragContext: "Notes" },
+		{ history: [{ role: "user" as const, content: "Orders" }] },
+	]) {
+		await runTurn({ ...turn, ...override });
+		expect(state.captured).not.toMatchObject({
+			toolChoice: { type: "tool" },
+		});
+	}
+});
+
+it("keeps the planning contract on a short clarification and respects disabled project search", async () => {
+	const turn = {
+		companyContextAdvisor: true,
+		projectId: "p",
+		message: "Order pickup",
+		history: [
+			{ role: "user" as const, content: "Help me plan a new feature" },
+			{
+				role: "assistant" as const,
+				content: "Which feature do you have in mind?",
+			},
+		],
+	};
+	const enabledFabricToolIds = ["search_fabric_context"];
+	state.builtInTools = { project_rag_query: {} };
+	const prompt = await runTurn({ ...turn, enabledFabricToolIds });
+	expect(state.builtInOptions.mock.lastCall?.[0]).toMatchObject({
+		additionalFabricToolIds: ["project_rag_query"],
+		projectOpeningQuery: expect.stringContaining("Order pickup"),
+	});
+	expect(prompt).toContain("testable acceptance criterion");
+	expect(state.captured).toMatchObject({
+		toolChoice: { type: "tool", toolName: "project_rag_query" },
+	});
+	state.builtInTools = {};
+	for (const override of [
+		{ enabledFabricToolIds: ["fabric_search_docs"] },
+		{ message: "Delete the project" },
+		{ message: "Why is the sky blue?" },
+		{ featureKey: "parlume" as const },
+		{ actingUserId: "other" },
+	]) {
+		await runTurn({ ...turn, enabledFabricToolIds, ...override });
+		expect(
+			state.builtInOptions.mock.lastCall?.[0].additionalFabricToolIds,
+		).toBeUndefined();
+		expect(state.captured).not.toMatchObject({
+			toolChoice: { type: "tool" },
 		});
 	}
 });

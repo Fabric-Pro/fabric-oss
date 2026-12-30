@@ -13,10 +13,13 @@ import {
 } from "../advisor-result-read";
 import { storedResultId } from "../advisor-result-reuse";
 import { advisorResultStoreFields } from "../advisor-result-store";
+import { CONTEXT_READ_PATCH, openingContextRead } from "../stella-context";
 import {
 	canOfferDiscovery,
+	DECISION_READ_PATCH,
 	DISCOVERY_NAME,
 	type DiscoveryScope,
+	decisionRead,
 	discoveryDefinition,
 	TICKET_STATUS_PATCH,
 	ticketStatusRequest,
@@ -113,9 +116,13 @@ import {
 	recordAdvisorToolSet,
 } from "../advisor-request-log";
 import {
+	ATTACHMENT_REFERENCE_PATCH,
 	FOCUSED_READ_PATCH,
+	isAttachmentReference,
 	isFocusedInlineRead,
+	isMeetingUpload,
 	isPlainChatTurn,
+	MEETING_READ_PATCH,
 	resolveIntentUserMessage,
 } from "../attachment-fast-path";
 import {
@@ -2401,12 +2408,18 @@ async function runIterativeLoop(
 		patched(STELLA_TURN_PATCH);
 	const reservedDiscovery = stellaChat && patched("orch-stella-discovery-v1");
 	const discoveryEnabled = reservedDiscovery && canOfferDiscovery(input);
+	const candidateRead = reservedDiscovery && openingContextRead(input);
+	const contextRead =
+		candidateRead && patched(CONTEXT_READ_PATCH)
+			? candidateRead
+			: undefined;
 	let discoveryScope: DiscoveryScope | undefined;
 	// Only the agent registry owns the delegation namespace. Remove a
 	// connector lookalike from both the model catalog and dispatch bindings.
 	const connectorAllowed = (name: string) =>
 		(!stellaChat || !name.startsWith(DELEGATION_PREFIX)) &&
-		(!reservedDiscovery || name !== DISCOVERY_NAME);
+		(!reservedDiscovery || name !== DISCOVERY_NAME) &&
+		name !== contextRead?.reader;
 	const resources = state.preloadedResources;
 	if (
 		stellaChat &&
@@ -2751,6 +2764,20 @@ async function runIterativeLoop(
 	// context record none; a history from before the field reads it as absent.
 	// Hidden tools registered up front, named to a focused agent as attached.
 	const directlyAttachedTools: string[] = [];
+	if (contextRead?.reader === "workspace_rag_query") {
+		discoveredTools[contextRead.reader] = {
+			description: "Search the attached library documents.",
+			inputSchema: {
+				type: "object",
+				properties: {
+					query: { type: "string" },
+					topK: { type: "integer", maximum: 4, minimum: 1 },
+				},
+				required: ["query"],
+			},
+		};
+		directlyAttachedTools.push(contextRead.reader);
+	}
 	if (discoveryEnabled) {
 		discoveredTools[DISCOVERY_NAME] = discoveryDefinition;
 		directlyAttachedTools.push(DISCOVERY_NAME);
@@ -3057,15 +3084,22 @@ async function runIterativeLoop(
 
 	// A named status check needs one authorized read. Feed it through
 	// the regular tool gates, logging, source and cancellation paths.
-	const ticket =
+	const canStartRead =
 		discoveryEnabled &&
 		isPlainChatTurn(
 			input,
 			state.preloadedResources?.companyContext?.hint,
 		) &&
 		!specialistName &&
-		Object.hasOwn(availableTools, DISCOVERY_NAME) &&
-		ticketStatusRequest(intent);
+		Object.hasOwn(availableTools, DISCOVERY_NAME);
+	const ticket = canStartRead && ticketStatusRequest(intent);
+	const decision =
+		canStartRead &&
+		!input.policyContext &&
+		!input.history?.length &&
+		decisionRead(intent);
+	const decisionRequest =
+		decision && patched(DECISION_READ_PATCH) ? decision : undefined;
 	const statusRequest =
 		ticket && patched(TICKET_STATUS_PATCH) ? ticket : undefined;
 
@@ -3093,10 +3127,15 @@ async function runIterativeLoop(
 	}
 	// Preserve the snapshot activity for replay and possible model fallback.
 	// Never credit a candidate on a deterministic answer or cancellation.
-	let pendingSnapshot = statusRequest
-		? state.advisorAnswerSnapshot
-		: undefined;
-	if (statusRequest) {
+	const openingName = contextRead?.reader ?? DISCOVERY_NAME;
+	const openingRead =
+		statusRequest ??
+		decisionRequest ??
+		(Object.hasOwn(availableTools, openingName)
+			? contextRead?.args
+			: undefined);
+	let pendingSnapshot = openingRead ? state.advisorAnswerSnapshot : undefined;
+	if (openingRead) {
 		state.advisorAnswerSnapshot = undefined;
 	}
 	// Read once for the whole turn, so a history that crosses the deploy
@@ -3108,12 +3147,24 @@ async function runIterativeLoop(
 	let stableSystemPromptParts: WorkflowState["systemPromptParts"];
 	// Read once for the whole turn, for the same reason.
 	const inlineRead =
-		stellaChat &&
-		isFocusedInlineRead(
-			input,
-			state.preloadedResources?.companyContext?.hint,
-		) &&
-		patched(FOCUSED_READ_PATCH);
+		(stellaChat &&
+			isMeetingUpload(
+				input,
+				state.preloadedResources?.companyContext?.hint,
+			) &&
+			patched(MEETING_READ_PATCH)) ||
+		(stellaChat &&
+			isFocusedInlineRead(
+				input,
+				state.preloadedResources?.companyContext?.hint,
+			) &&
+			patched(FOCUSED_READ_PATCH)) ||
+		(stellaChat &&
+			isAttachmentReference(
+				input,
+				state.preloadedResources?.companyContext?.hint,
+			) &&
+			patched(ATTACHMENT_REFERENCE_PATCH));
 	const plainExplanation =
 		stellaChat &&
 		isPlainDefinitionTurn(
@@ -3494,15 +3545,15 @@ async function runIterativeLoop(
 			? BUDGET.budgetWarningStepsPerIteration
 			: BUDGET.defaultMaxStepsPerIteration;
 
-		const statusLookup =
-			iteration === 1 && Object.hasOwn(availableTools, DISCOVERY_NAME)
-				? statusRequest
+		const initialLookup =
+			iteration === 1 && Object.hasOwn(availableTools, openingName)
+				? openingRead
 				: undefined;
-		if (!statusLookup && pendingSnapshot) {
+		if (!initialLookup && pendingSnapshot) {
 			state.advisorAnswerSnapshot = pendingSnapshot;
 			pendingSnapshot = undefined;
 		}
-		if (mainRoundBudget && !statusLookup) {
+		if (mainRoundBudget && !initialLookup) {
 			state.mainRounds++;
 		}
 		const requestTargets: CallableRegistry = new Map(
@@ -3770,20 +3821,25 @@ async function runIterativeLoop(
 		if (iteration === 1) {
 			recordAdvisorToolSet(state, availableTools, 1);
 		}
-		let statusReply: string | undefined;
-		if (!statusLookup) {
+		let lookupReply: string | undefined;
+		if (!initialLookup) {
 			recordAdvisorMainRound(state);
 		}
 		// Add request-only data after history retention and sizing have finished.
 		const iterationResult: Awaited<ReturnType<typeof runAgentIteration>> =
-			statusLookup
+			initialLookup
 				? {
 						type: "tool_calls",
 						toolCalls: [
 							{
-								id: `status-${state.executionId}`,
-								name: DISCOVERY_NAME,
-								args: statusLookup,
+								// Some providers limit the length of paired call IDs.
+								id: statusRequest
+									? `status-${state.executionId}`
+									: contextRead
+										? "context1"
+										: "decision1",
+								name: openingName,
+								args: initialLookup,
 							},
 						],
 						usage: { inputTokens: 0, outputTokens: 0 },
@@ -3805,7 +3861,7 @@ async function runIterativeLoop(
 		if (keepTurnImages) {
 			applyImageAttachmentUpdates(conversationHistory, iterationResult);
 		}
-		if (!statusLookup) {
+		if (!initialLookup) {
 			recordAdvisorRequests(state, iterationResult);
 			recordApiBilling(state, iterationResult.apiBilling);
 		}
@@ -3927,6 +3983,7 @@ async function runIterativeLoop(
 					// Preserve the check for generated drafts and pre-marker histories.
 					enabled:
 						completionClaimCheck &&
+						!iterationResult.fromMeetingRecord &&
 						!(
 							iterationResult.guidePrompt &&
 							patched("stella-guide-prompt-v1")
@@ -3977,6 +4034,9 @@ async function runIterativeLoop(
 				}
 			}
 
+			if (iterationResult.fromMeetingRecord) {
+				state.fromMeetingRecord = true;
+			}
 			let finalResponse =
 				brief && input.projectBriefSources?.length
 					? formatProjectBrief(
@@ -5184,9 +5244,16 @@ async function runIterativeLoop(
 							? "summarize all attached workspace documents"
 							: "");
 					const workspaceIds = input.workspaceIds || [];
-					const topK =
+					const requestedLimit =
 						(toolCall.args.topK as number) ||
 						(isSummarize ? 20 : 10);
+					const topK =
+						contextRead?.reader === toolCall.name
+							? Number.isInteger(requestedLimit) &&
+								requestedLimit > 0
+								? Math.min(4, requestedLimit)
+								: 4
+							: requestedLimit;
 					const minSimilarity =
 						(toolCall.args.minSimilarity as number) || undefined;
 
@@ -5259,10 +5326,38 @@ async function runIterativeLoop(
 						conversationId: input.conversationId,
 						args: toolCall.args,
 						scope: discoveryScope,
-						...(statusLookup ? { statusOnly: true as const } : {}),
+						...(initialLookup && statusRequest
+							? { statusOnly: true as const }
+							: {}),
 					});
-					if (statusLookup) {
-						statusReply = search.result.statusReply;
+					if (initialLookup && statusRequest) {
+						lookupReply = search.result.statusReply;
+					} else if (
+						initialLookup &&
+						decisionRequest &&
+						search.noteReply &&
+						search.result.coverage?.outcome === "matches" &&
+						!search.result.coverage.unavailable &&
+						patched("stella-verbatim-notes-v1")
+					) {
+						lookupReply = search.noteReply;
+						if (/what needs (?:to change|changing)/i.test(intent)) {
+							lookupReply +=
+								"\n\n**Application change**\n\nUse the recorded decision as the target behavior. The current implementation hasn’t been verified. Leave open questions out of scope.";
+						}
+					} else if (
+						initialLookup &&
+						decisionRequest &&
+						search.result.coverage?.outcome === "no_matches" &&
+						!search.result.coverage.unavailable &&
+						patched("stella-empty-decision-v1")
+					) {
+						const { projects, workspaces, limited } =
+							search.result.coverage;
+						lookupReply =
+							projects || workspaces
+								? `I couldn’t verify a decision in the sources I checked. ${limited ? "I could only check part of the available context. " : ""}Which project or meeting notes should I use?`
+								: "I don’t have project or workspace evidence for this decision yet. Can you attach the meeting notes or open the relevant project?";
 					}
 					discoveryScope = search.scope;
 					toolResult = search.result;
@@ -5272,9 +5367,11 @@ async function runIterativeLoop(
 					const query = (toolCall.args.query as string) || "";
 					const projectId = input.projectId;
 					const topK =
-						typeof toolCall.args.topK === "number"
-							? toolCall.args.topK
-							: undefined;
+						contextRead?.reader === toolCall.name
+							? 4
+							: typeof toolCall.args.topK === "number"
+								? toolCall.args.topK
+								: undefined;
 
 					log.info("Executing project RAG", {
 						toolName: toolCall.name,
@@ -6076,7 +6173,7 @@ async function runIterativeLoop(
 				? conversationHistory
 				: [...conversationHistory];
 
-		if (statusReply && state.toolCalls.at(-1)?.status === "success") {
+		if (lookupReply && state.toolCalls.at(-1)?.status === "success") {
 			await flushMcpDefaultToolSignals(state);
 			if (isCancelled()) {
 				return {
@@ -6087,7 +6184,7 @@ async function runIterativeLoop(
 			}
 			return {
 				success: true,
-				data: { finalResponse: statusReply },
+				data: { finalResponse: lookupReply },
 				shouldContinue: true,
 			};
 		}

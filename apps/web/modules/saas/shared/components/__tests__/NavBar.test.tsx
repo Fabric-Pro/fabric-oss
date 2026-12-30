@@ -1,5 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import {
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+	within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -38,6 +44,7 @@ beforeAll(() => {
 	}
 });
 
+const prefetchMock = vi.hoisted(() => vi.fn());
 const sessionMock = vi.fn();
 vi.mock("@saas/auth/hooks/use-session", () => ({
 	useSession: () => sessionMock(),
@@ -111,15 +118,16 @@ vi.mock("next-intl", () => ({
 	useTranslations: () => (key: string) => key,
 }));
 
+const pathname = vi.hoisted(() => vi.fn(() => "/app/org-1/projects"));
 vi.mock("next/navigation", () => ({
-	usePathname: () => "/app/org-1/projects",
+	usePathname: pathname,
 	// The Job Hub panel (mounted by the sidebar footer's button) reads the
 	// route's project id to surface the current project's jobs first.
 	useParams: () => ({}),
 	useRouter: () => ({
 		push: vi.fn(),
 		replace: vi.fn(),
-		prefetch: vi.fn(),
+		prefetch: prefetchMock,
 		back: vi.fn(),
 	}),
 	useSearchParams: () => new URLSearchParams(),
@@ -214,12 +222,18 @@ vi.mock("@saas/organizations/components/OrganizationSelect", () => ({
 vi.mock("next/link", () => ({
 	default: ({
 		children,
+		onMouseEnter,
+		onMouseLeave,
+		onFocus,
 		href,
 		"aria-label": ariaLabel,
 		className,
 		"data-onboarding-target": onboardingTarget,
 	}: {
 		children: ReactNode;
+		onMouseEnter?: () => void;
+		onMouseLeave?: () => void;
+		onFocus?: () => void;
 		href: string;
 		"aria-label"?: string;
 		className?: string;
@@ -227,6 +241,9 @@ vi.mock("next/link", () => ({
 	}) => (
 		<a
 			href={href}
+			onMouseEnter={onMouseEnter}
+			onMouseLeave={onMouseLeave}
+			onFocus={onFocus}
 			aria-label={ariaLabel}
 			className={className}
 			data-onboarding-target={onboardingTarget}
@@ -359,6 +376,41 @@ describe("NavBar — guest sidebar hygiene", () => {
 		guestMock.mockReturnValue(false);
 	}
 
+	it("skips passing hovers and prefetches a deliberate hover or keyboard focus", () => {
+		setupNonGuestOrgContext();
+		vi.useFakeTimers();
+		try {
+			renderNavBar();
+			const link = screen
+				.getAllByText("app.userMenu.home")[0]
+				.closest("a");
+			if (!link) {
+				throw new Error("Missing Home link");
+			}
+			fireEvent.mouseEnter(link);
+			fireEvent.mouseLeave(link);
+			vi.advanceTimersByTime(100);
+			expect(prefetchMock).not.toHaveBeenCalled();
+			fireEvent.mouseEnter(link);
+			vi.advanceTimersByTime(80);
+			expect(prefetchMock).toHaveBeenCalledWith(
+				link.getAttribute("href"),
+			);
+			fireEvent.focus(link);
+			expect(prefetchMock).toHaveBeenCalledTimes(2);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("uses the full Fabric wordmark in the expanded sidebar", () => {
+		setupNonGuestOrgContext();
+		renderNavBar();
+		expect(
+			screen.getByRole("img", { name: "Fabric AI" }).getAttribute("src"),
+		).toContain("fabric-black-logo.svg");
+	});
+
 	it("opens the same contextual launcher from mobile and desktop navigation", async () => {
 		setupNonGuestOrgContext();
 		renderNavBar();
@@ -366,10 +418,54 @@ describe("NavBar — guest sidebar hygiene", () => {
 			name: /Open Stella/,
 		});
 		expect(triggers).toHaveLength(2);
+		expect(screen.queryByText("Ask Stella")).not.toBeInTheDocument();
+		expect(
+			screen.getByRole("link", { name: /app\.menu\.aiChatbot/ }),
+		).toBeInTheDocument();
 		for (const button of triggers) {
 			await userEvent.click(button);
 		}
 		expect(openLauncherMock).toHaveBeenCalledTimes(2);
+	});
+	it("keeps Connections visible on Home and leaves the desktop launcher to the Home header", async () => {
+		setupNonGuestOrgContext();
+		pathname.mockReturnValue("/app/org-1");
+		try {
+			renderNavBar();
+			expect(
+				screen.getByRole("button", { name: "AI/ML" }),
+			).toHaveAttribute("aria-expanded", "false");
+			expect(
+				screen.getByRole("link", { name: "Connections" }),
+			).toHaveAttribute("href", "/app/org-1/connections");
+			expect(
+				screen.getAllByRole("button", { name: /Open Stella/ }),
+			).toHaveLength(1);
+			await userEvent.click(
+				screen.getByRole("button", { name: "AI/ML" }),
+			);
+			expect(
+				screen.getByRole("link", { name: "AI Agents" }),
+			).toHaveAttribute("href", "/app/org-1/agents");
+		} finally {
+			pathname.mockReturnValue("/app/org-1/projects");
+		}
+	});
+	it("opens Workbench on the first enabled click and reveals To Do", async () => {
+		setupNonGuestOrgContext();
+		renderNavBar({ TODO_LIST: true });
+		const toggle = screen.getByRole("button", {
+			name: "app.menu.workbench",
+		});
+		expect(toggle).toBeEnabled();
+		expect(toggle).toHaveAttribute("aria-expanded", "false");
+		const list = document
+			.querySelector('[data-onboarding-target="nav-todos"]')
+			?.closest("ul");
+		expect(list).toHaveClass("hidden");
+		await userEvent.click(toggle);
+		expect(toggle).toHaveAttribute("aria-expanded", "true");
+		expect(list).not.toHaveClass("hidden");
 	});
 	it("offers the workspace inbox and keeps secondary commands available when folded", async () => {
 		setupNonGuestOrgContext();
@@ -403,7 +499,7 @@ describe("NavBar — guest sidebar hygiene", () => {
 		renderNavBar();
 
 		const expectedItems: Array<[RegExp, string]> = [
-			[/app\.menu\.start/, "/app/own-org"],
+			[/app\.userMenu\.home/, "/app/own-org"],
 			// The chat entry points at the unified agent interface; Nexus is
 			// retired into it and /nexus redirects there (#2040).
 			[/app\.menu\.aiChatbot/, "/app/own-org/agents/fabric-ai"],
@@ -523,11 +619,13 @@ describe("NavBar — guest sidebar hygiene", () => {
 		).toBeGreaterThan(0);
 	});
 
-	it("renders Start, Projects, and Organization settings for non-guest members in an org (regression guard)", () => {
+	it("renders Home, Projects, and Organization settings for non-guest members in an org (regression guard)", () => {
 		setupNonGuestOrgContext();
 		renderNavBar();
 
-		expect(screen.getAllByText("app.menu.start").length).toBeGreaterThan(0);
+		expect(screen.getAllByText("app.userMenu.home").length).toBeGreaterThan(
+			0,
+		);
 		expect(
 			screen.getAllByRole("link", { name: /^Projects$/ }).length,
 		).toBeGreaterThan(0);
@@ -766,7 +864,7 @@ describe("NavBar — where the pointer's badge sits", () => {
 			expect(
 				launcher?.querySelector("span.rounded-full.bg-primary"),
 			).not.toBeNull();
-			// The 72px rail is `overflow-hidden` around a centred 19px icon, so
+			// The 56px rail is `overflow-hidden` around a centred 19px icon, so
 			// a text chip would be cut off at its edge.
 			expect(launcher?.textContent).not.toContain(NEW);
 		});
@@ -1080,6 +1178,45 @@ describe("NavBar — fullscreen edge handle and shared rail state", () => {
 		);
 	}
 
+	it("keeps the full menu accessible from Stella’s compact rail", async () => {
+		pathname.mockReturnValue("/app/org-1/agents/fabric-ai");
+		try {
+			sessionMock.mockReturnValue({
+				user: { id: "u-1", email: "member@example.test", role: "user" },
+			});
+			orgContextMock.mockReturnValue({
+				basePath: "/app/org-1",
+				isOrgContext: true,
+				organizationId: "org-1",
+			});
+			guestMock.mockReturnValue(false);
+			getOnboardingState.mockResolvedValue(makeOnboardingStateData());
+			const user = userEvent.setup();
+			renderNavBar(
+				{},
+				{
+					forceCollapsed: true,
+					wrap: (n) => <FullscreenProvider>{n}</FullscreenProvider>,
+				},
+			);
+			const nav = screen.getByRole("navigation", {
+				name: "Main navigation",
+			});
+			expect(nav).toHaveAttribute("data-stella-nav", "compact");
+			await user.click(screen.getByRole("button", { name: "Full menu" }));
+			expect(nav).toHaveAttribute("data-stella-nav", "expanded");
+			expect(
+				screen.getAllByRole("link", { name: "projects.newProject" })
+					.length,
+			).toBeGreaterThan(0);
+			await user.click(
+				screen.getByRole("button", { name: "Collapse sidebar" }),
+			);
+			expect(nav).toHaveAttribute("data-stella-nav", "compact");
+		} finally {
+			pathname.mockReturnValue("/app/org-1/projects");
+		}
+	});
 	it("expanding from the edge handle updates the shared rail state", async () => {
 		sessionMock.mockReturnValue({
 			user: { id: "u-1", email: "member@example.test", role: "user" },

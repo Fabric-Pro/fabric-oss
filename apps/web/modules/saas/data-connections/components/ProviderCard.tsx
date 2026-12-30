@@ -1,14 +1,3 @@
-/**
- * ProviderCard
- *
- * One integration as a tile, in the shape cosmos.augmentcode.com uses for
- * its connectors: the mark, the name, a quiet "connected" tick or a plus
- * at the right, and one line of description. The whole tile is the link.
- *
- * Upstream provider health, when known, is a small dot before the name so
- * an incident is visible without a badge crowding the grid.
- */
-
 "use client";
 
 import {
@@ -77,9 +66,9 @@ export function IntegrationTile({
 			href={href}
 			scroll={scroll}
 			data-testid={testId}
-			className="group flex items-center gap-3.5 rounded-lg border border-border bg-card px-4 py-4 shadow-2xs transition-colors hover:border-foreground/20 hover:bg-muted/30"
+			className="group flex min-w-0 items-center gap-3 rounded-xl px-2.5 py-3 hover:bg-muted/70 focus-visible:bg-muted/70 motion-safe:transition-colors"
 		>
-			<span className="flex size-9 shrink-0 items-center justify-center rounded-md [&>svg]:size-8 [&>img]:size-8">
+			<span className="flex size-9 shrink-0 items-center justify-center rounded-[10px] border border-border/70 bg-card [&>svg]:size-5 [&>img]:size-5">
 				{icon}
 			</span>
 			<div className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -108,43 +97,39 @@ export function IntegrationTile({
 							</TooltipProvider>
 						) : null}
 					</span>
-					{needsReconnect ? (
-						<span className="inline-flex h-5 shrink-0 items-center gap-1 rounded-full bg-destructive/10 px-1.5 text-destructive">
-							<AlertTriangle
-								className="size-3"
-								aria-hidden="true"
-							/>
-							<span className="text-[10px] leading-none">
-								Reconnect
-							</span>
-							<span className="sr-only">needed</span>
-						</span>
-					) : connected ? (
-						<span className="inline-flex h-5 shrink-0 items-center gap-1 rounded-full bg-muted px-1.5 text-muted-foreground">
-							<Check className="size-3" aria-hidden="true" />
-							<span className="sr-only">
-								{partial ? "Partly connected" : "Connected"}
-							</span>
-							{partial ? (
-								<span className="text-[10px] leading-none">
-									Partly
-								</span>
-							) : null}
-						</span>
-					) : (
-						<>
-							<Plus
-								className="size-4 shrink-0 text-muted-foreground/70 opacity-0 transition-opacity group-hover:opacity-100 group-hover:text-foreground"
-								aria-hidden="true"
-							/>
-							<span className="sr-only">Not connected</span>
-						</>
-					)}
 				</div>
-				<p className="truncate text-xs leading-4 text-muted-foreground">
+				<p
+					title={description}
+					className="line-clamp-2 text-[13px] leading-5 text-muted-foreground [overflow-wrap:anywhere]"
+				>
 					{description}
 				</p>
 			</div>
+			{needsReconnect ? (
+				<span className="inline-flex h-5 shrink-0 items-center gap-1 rounded-full bg-destructive/10 px-1.5 text-destructive">
+					<AlertTriangle className="size-3" aria-hidden="true" />
+					<span className="text-[11px] leading-none">Reconnect</span>
+					<span className="sr-only">needed</span>
+				</span>
+			) : connected ? (
+				<span className="inline-flex h-5 shrink-0 items-center gap-1 rounded-full bg-muted px-1.5 text-muted-foreground">
+					<Check className="size-3" aria-hidden="true" />
+					<span className="sr-only">
+						{partial ? "Partly connected" : "Connected"}
+					</span>
+					{partial ? (
+						<span className="text-[11px] leading-none">Partly</span>
+					) : null}
+				</span>
+			) : (
+				<>
+					<Plus
+						className="size-4 shrink-0 text-muted-foreground group-hover:text-foreground"
+						aria-hidden="true"
+					/>
+					<span className="sr-only">Not connected</span>
+				</>
+			)}
 		</Link>
 	);
 }
@@ -174,7 +159,7 @@ export function ProviderCard({
 			href={href}
 			icon={<ProviderIcon provider={provider} bare className="size-7" />}
 			name={metadata.name}
-			description={metadata.description}
+			description={metadata.dataTypes.join(" · ") || metadata.description}
 			connected={hasAnyConnection}
 			partial={hasAnyConnection && !isFullyConnected}
 			needsReconnect={actionNeedsReconnect}

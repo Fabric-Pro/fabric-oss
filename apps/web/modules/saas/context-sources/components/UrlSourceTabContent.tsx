@@ -97,6 +97,7 @@ export function UrlSourceTabContent({
 		noticeSettingsPath,
 		noticeOverride,
 		linkStatus,
+		linkError,
 		bulkMode,
 		setBulkMode: onBulkModeChange,
 		bulkRaw,
@@ -261,7 +262,7 @@ export function UrlSourceTabContent({
 
 	return (
 		<div
-			className="space-y-4 motion-safe:animate-stagger"
+			className="space-y-4"
 			role="tabpanel"
 			id="context-tabpanel-link"
 			aria-labelledby="context-tab-link"
@@ -272,19 +273,18 @@ export function UrlSourceTabContent({
 			    CONFIGURED, or the legacy FIRECRAWL_NOT_CONFIGURED). Only a
 			    viewer who can connect a provider gets the settings link. */}
 			{showNotice && (
-				<div
-					className="space-y-2 rounded-lg border border-border bg-card p-4"
-					role="status"
+				<output
+					className="block space-y-2 rounded-lg border border-border bg-card p-4"
 					aria-live="polite"
 				>
-					<div className="flex items-center gap-2">
+					<span className="flex items-center gap-2">
 						<span className="inline-flex items-center rounded-md border border-border bg-muted px-2 py-0.5 text-[11px] font-medium uppercase tracking-[0.2em] text-muted-foreground">
 							{noticeKind === "no-crawl"
 								? "Crawl provider"
 								: "Search provider"}
 						</span>
-					</div>
-					<p className="text-sm text-foreground">
+					</span>
+					<span className="block text-sm text-foreground">
 						{notice.reason}{" "}
 						{canManageSearchProviders ? (
 							<>
@@ -302,8 +302,8 @@ export function UrlSourceTabContent({
 						) : (
 							notice.memberFix
 						)}
-					</p>
-				</div>
+					</span>
+				</output>
 			)}
 
 			{/* The pre-flight request itself failed. That is not "not
@@ -594,9 +594,9 @@ export function UrlSourceTabContent({
 										"inline-flex items-start gap-2 rounded-lg border border-border bg-card p-3 text-sm opacity-60",
 										"cursor-not-allowed",
 									)}
-									aria-label="Path-prefix scope (disabled — no crawl-capable provider configured)"
 								>
 									<RadioGroupItem
+										aria-label="Path-prefix scope (disabled — no crawl-capable provider configured)"
 										value="PATH_PREFIX"
 										id="url-scope-prefix"
 										disabled
@@ -1087,14 +1087,15 @@ export function UrlSourceTabContent({
 			)}
 
 			{bulkMode === "SINGLE" &&
-				linkStatus === "error" &&
+				linkStatus !== "processing" &&
+				linkError &&
 				!noticeOverride && (
 					<div
 						className="flex items-center gap-2 rounded-lg border border-destructive/30 bg-card p-3 text-destructive"
 						role="alert"
 					>
 						<XCircleIcon className="size-5" />
-						<span>Failed to add URL source. Please try again.</span>
+						<span>{linkError}</span>
 					</div>
 				)}
 		</div>

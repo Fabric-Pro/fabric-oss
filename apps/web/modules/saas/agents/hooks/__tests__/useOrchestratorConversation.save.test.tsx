@@ -74,6 +74,37 @@ afterEach(() => {
 });
 
 describe("useOrchestratorConversation — saveExecution", () => {
+	it("keeps a chat-only model at creation, before the first stream finishes", async () => {
+		conversations.create.mockResolvedValueOnce({ id: "conv_1" });
+		const { result } = renderHook(
+			() =>
+				useOrchestratorConversation({
+					organizationId: "org_1",
+					executionMode: "balanced",
+				}),
+			{ wrapper },
+		);
+		const planModel = {
+			canonicalName: `ollama:${"a".repeat(64)}`,
+			name: "Local · example",
+		};
+		await act(async () => {
+			await result.current.createConversation({
+				initialMessage: "Summarize this",
+				planModel,
+			});
+		});
+		expect(conversations.create).toHaveBeenCalledWith(
+			expect.objectContaining({
+				organizationId: "org_1",
+				metadata: expect.objectContaining({
+					mode: "orchestrator",
+					planModel,
+				}),
+			}),
+		);
+		expect(conversations.saveTurn).not.toHaveBeenCalled();
+	});
 	it("sends only the turn, its execution and the settings, without reading or rewriting the conversation", async () => {
 		const { result } = renderHook(
 			() =>

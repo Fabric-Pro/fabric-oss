@@ -20,10 +20,15 @@ import {
 	DropdownMenuTrigger,
 } from "@ui/components/dropdown-menu";
 import { Input } from "@ui/components/input";
+import {
+	Popover,
+	PopoverContent,
+	PopoverTrigger,
+} from "@ui/components/popover";
 import { cn } from "@ui/lib";
-import { ChevronDown, Search } from "lucide-react";
+import { ChevronDown, Plus, Search, SlidersHorizontal } from "lucide-react";
 import Link from "next/link";
-import { Fragment, type ReactNode, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useConnections } from "../hooks/useConnections";
 import { useDropboxAvailability } from "../hooks/useDropboxAvailability";
 import { useProviderHealth } from "../hooks/useProviderHealth";
@@ -51,6 +56,13 @@ import {
 import { ActionOnlyProviderCard } from "./ActionOnlyProviderCard";
 import { IntegrationTile, ProviderCard } from "./ProviderCard";
 import { RequestConnectionDialog } from "./RequestConnectionDialog";
+
+// Start with the tools teams use for code, issues and meeting context.
+const directoryGroups = [...PROVIDER_CATEGORIES].sort((a, b) => {
+	const priority = (id: string) =>
+		id === "development" ? 0 : id === "communication" ? 1 : 2;
+	return priority(a.id) - priority(b.id);
+});
 
 type McpRegistryServer = {
 	id: string;
@@ -107,49 +119,6 @@ function mapActionProviderToDataConnectionProvider(
 	}
 }
 
-function _mapDataConnectionProviderToActionProvider(
-	provider: DataConnectionProvider,
-): string | null {
-	switch (provider) {
-		case "ASANA":
-			return "ASANA";
-		case "BITBUCKET":
-			return "BITBUCKET";
-		case "CLICKUP":
-			return "CLICKUP";
-		case "CONFLUENCE":
-			return "CONFLUENCE";
-		case "GITHUB":
-			return "GITHUB";
-		case "GMAIL":
-			return "GMAIL";
-		case "GITLAB":
-			return "GITLAB";
-		case "GOOGLE_DRIVE":
-			return "GOOGLE_DRIVE";
-		case "HUBSPOT":
-			return "HUBSPOT";
-		case "INTERCOM":
-			return "INTERCOM";
-		case "JIRA":
-			return "JIRA";
-		case "LINEAR":
-			return "LINEAR";
-		case "SALESFORCE":
-			return "SALESFORCE";
-		case "TEAMS":
-			return "MICROSOFT_GRAPH";
-		case "NOTION":
-			return "NOTION";
-		case "SLACK":
-			return "SLACK";
-		case "ZENDESK":
-			return "ZENDESK";
-		default:
-			return null;
-	}
-}
-
 type CapabilityFilter = "all" | "search" | "actions" | "hybrid";
 
 const STATUS_FILTER_OPTIONS: ReadonlyArray<{
@@ -164,10 +133,8 @@ const STATUS_FILTER_OPTIONS: ReadonlyArray<{
 ];
 
 interface ConnectionsPageContentProps {
-	/** Kept for callers; the add menu now lives on the page itself. */
-	addHref?: string;
-	/** Which tiles to show: everything, integrations only, or MCP servers only. */
-	view?: "all" | "integrations" | "mcp";
+	organizationId?: string | null;
+	view?: "all" | "integrations";
 	/**
 	 * Where provider and action detail pages live. They stay under Settings;
 	 * only the catalogue itself moved to its own page.
@@ -179,14 +146,6 @@ interface ConnectionsPageContentProps {
 	 */
 	basePath?: string;
 	apiKeysHref: string;
-	/**
-	 * Rendered at the start of the toolbar row, opposite the Add connection
-	 * menu — the page's type tabs, so the two controls that decide what is on
-	 * screen share one line.
-	 */
-	toolbarStart?: ReactNode;
-	/** Rendered under the toolbar, above the catalogue: the MCP tab's own servers. */
-	beforeCatalog?: ReactNode;
 	requestConnectionEnabled?: boolean;
 }
 
@@ -194,17 +153,24 @@ export function ConnectionsPageContent({
 	settingsBasePath,
 	basePath = settingsBasePath,
 	apiKeysHref,
-	toolbarStart,
-	beforeCatalog,
 	view = "all",
+	organizationId: routeOrg,
 	requestConnectionEnabled = false,
 }: ConnectionsPageContentProps) {
-	const { organizationId } = useOrganizationContext();
-	const { data: connections, isLoading, error } = useConnections();
+	const context = useOrganizationContext();
+	const organizationId =
+		routeOrg === undefined ? context.organizationId : routeOrg;
+	const {
+		data: connections,
+		isLoading,
+		error,
+		refetch,
+	} = useConnections({ organizationId, refreshOnReturn: true });
 	const [query, setQuery] = useState("");
 	const [capabilityFilter, setCapabilityFilter] =
 		useState<CapabilityFilter>("all");
 	const [statusFilter, setStatusFilter] = useState<StatusFilterValue>("all");
+	const browseRequested = useRef(false);
 	const searchRef = useRef<HTMLInputElement>(null);
 
 	const healthBadgesEnabled = useMonitoringFeatureFlag(
@@ -214,7 +180,13 @@ export function ConnectionsPageContent({
 		enabled: healthBadgesEnabled,
 	});
 
-	const { data: actionIntegrations } = useQuery({
+	const {
+		data: actionIntegrations,
+		error: actionError,
+		refetch: retryActions,
+	} = useQuery({
+		enabled: Boolean(organizationId),
+		refetchOnWindowFocus: "always",
 		queryKey: ["workflow-integration-status", organizationId],
 		queryFn: async () => {
 			const result = await orpcClient.workflows.integrations.listStatus({
@@ -334,6 +306,24 @@ export function ConnectionsPageContent({
 		],
 	);
 
+	/*
+	 * The status filter only earns its row once the registry knows
+	 * something. On a fresh workspace every provider is "unknown", and a
+	 * filter whose only populated bucket is Unknown is noise.
+	 */
+	const hasKnownHealth = useMemo(
+		() =>
+			healthBadgesEnabled &&
+			allProviders.some((provider) => {
+				const health = resolveProviderHealth(
+					provider,
+					healthByProviderKey,
+				);
+				return health !== "UNKNOWN" && health !== "NOT_CONFIGURED";
+			}),
+		[healthBadgesEnabled, allProviders, healthByProviderKey],
+	);
+
 	const filteredProviders = useMemo(() => {
 		const normalizedQuery = query.trim().toLowerCase();
 
@@ -370,6 +360,7 @@ export function ConnectionsPageContent({
 			// when the user actively picked a non-`all` status.
 			if (
 				healthBadgesEnabled &&
+				hasKnownHealth &&
 				!matchesStatusFilter(
 					provider,
 					statusFilter,
@@ -388,42 +379,27 @@ export function ConnectionsPageContent({
 		searchConnectedProviders,
 		actionConnectedProviders,
 		statusFilter,
+		hasKnownHealth,
 		healthBadgesEnabled,
 		healthByProviderKey,
 	]);
 
-	/*
-	 * The status filter only earns its row once the registry knows
-	 * something. On a fresh workspace every provider is "unknown", and a
-	 * filter whose only populated bucket is Unknown is noise.
-	 */
-	const hasKnownHealth = useMemo(
-		() =>
-			healthBadgesEnabled &&
-			allProviders.some((provider) => {
-				const health = resolveProviderHealth(
-					provider,
-					healthByProviderKey,
-				);
-				return health !== "UNKNOWN" && health !== "NOT_CONFIGURED";
-			}),
-		[healthBadgesEnabled, allProviders, healthByProviderKey],
-	);
-
-	/*
-	 * MCP servers from the registry, as tiles beside the integrations, so
-	 * the page is one catalogue the way cosmos.augmentcode.com/connector is.
-	 * A tile links to the MCP tab to open that server's setup dialog directly.
-	 */
-	const { data: mcpServers = [] } = useQuery({
+	const {
+		data: mcpServers = [],
+		error: registryError,
+		refetch: retryRegistry,
+	} = useQuery({
 		queryKey: ["connections", "mcp-registry", organizationId ?? "user"],
 		queryFn: () =>
 			orpcClient.mcp.registry.list({ organizationId, includeAll: true }),
-		enabled: view !== "integrations",
+		enabled: Boolean(organizationId) && view !== "integrations",
 		staleTime: 5 * 60 * 1000,
 	});
+	const showStatus = healthBadgesEnabled && hasKnownHealth;
+	const filtered =
+		capabilityFilter !== "all" || (showStatus && statusFilter !== "all");
 	const filteredMcpServers = useMemo(() => {
-		if (view === "integrations") {
+		if (view === "integrations" || filtered) {
 			return [];
 		}
 		const normalizedQuery = query.trim().toLowerCase();
@@ -438,9 +414,8 @@ export function ConnectionsPageContent({
 						.includes(normalizedQuery)) &&
 				(linearIntegrationEnabled || server.key !== "linear-remote"),
 		);
-	}, [linearIntegrationEnabled, mcpServers, query, view]);
+	}, [linearIntegrationEnabled, mcpServers, query, filtered, view]);
 
-	/* MCP servers under their registry category, as Cosmos groups its connectors. */
 	const mcpGroups = useMemo(() => {
 		const groups = new Map<string, McpRegistryServer[]>();
 		for (const server of filteredMcpServers) {
@@ -486,7 +461,11 @@ export function ConnectionsPageContent({
 			if (capabilityFilter === "actions" && !isConnected) {
 				return false;
 			}
-			if (healthBadgesEnabled && statusFilter !== "all") {
+			if (
+				healthBadgesEnabled &&
+				hasKnownHealth &&
+				statusFilter !== "all"
+			) {
 				return false;
 			}
 
@@ -497,105 +476,52 @@ export function ConnectionsPageContent({
 		capabilityFilter,
 		connectedActionOnlyTypes,
 		healthBadgesEnabled,
+		hasKnownHealth,
 		statusFilter,
 	]);
 
-	// Same key in every branch, so the slot isn't remounted when loading
-	// finishes (that would close its dialogs and drop `?server=`).
-	const catalogSlot = (
-		<Fragment key="before-catalog">{beforeCatalog}</Fragment>
-	);
-
-	if (isLoading) {
-		return (
-			<div className="space-y-5">
-				{catalogSlot}
-				<div className="py-12 text-sm text-muted-foreground">
-					Loading connections…
-				</div>
-			</div>
-		);
-	}
-
-	if (error) {
-		return (
-			<div className="space-y-5">
-				{catalogSlot}
-				<div className="py-12 text-sm text-destructive">
-					Failed to load connections.
-				</div>
-			</div>
-		);
-	}
-
-	return (
-		<div className="space-y-5">
-			{/* Toolbar: what to show on the left, how to add more on the right. */}
-			<div className="flex flex-wrap items-center justify-between gap-3">
-				{toolbarStart ?? <span aria-hidden="true" />}
-				<div className="flex flex-wrap items-center gap-2">
-					{requestConnectionEnabled ? (
-						<RequestConnectionDialog />
-					) : null}
-					<DropdownMenu>
-						<DropdownMenuTrigger asChild>
-							<Button data-onboarding-target="integrations-add">
-								Add connection
-								<ChevronDown
-									className="ml-1 size-4"
-									aria-hidden="true"
-								/>
-							</Button>
-						</DropdownMenuTrigger>
-						<DropdownMenuContent align="end">
-							<DropdownMenuItem
-								onSelect={() => {
-									searchRef.current?.focus();
-									searchRef.current?.scrollIntoView({
-										block: "center",
-										behavior: "smooth",
-									});
-								}}
-							>
-								Browse integrations
-							</DropdownMenuItem>
-							<DropdownMenuItem asChild>
-								<Link href={`${basePath}?tab=mcp`}>
-									Add MCP server
-								</Link>
-							</DropdownMenuItem>
-							<DropdownMenuItem asChild>
-								<Link href={apiKeysHref}>Create API key</Link>
-							</DropdownMenuItem>
-						</DropdownMenuContent>
-					</DropdownMenu>
-				</div>
-			</div>
-
-			{catalogSlot}
-
-			{/* Filters: one row. Search grows; the capability and status
-			    switches sit beside it and wrap under it on narrow screens. */}
-			<div className="flex flex-wrap items-center gap-3">
-				<div
-					data-onboarding-target="integrations-search"
-					className="relative w-full min-w-[220px] max-w-sm flex-1"
-				>
-					<Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-					<Input
-						ref={searchRef}
-						type="search"
-						value={query}
-						onChange={(event) => setQuery(event.target.value)}
-						placeholder="Search connections"
-						className="pl-10"
-					/>
-				</div>
-				<fieldset
+	const total =
+		filteredProviders.length +
+		filteredActionOnly.length +
+		filteredMcpServers.length;
+	const actions =
+		actionConnectedProviders.size + connectedActionOnlyTypes.size;
+	const clear = () => {
+		setQuery("");
+		setCapabilityFilter("all");
+		setStatusFilter("all");
+		searchRef.current?.focus();
+	};
+	const filters = (
+		<Popover>
+			<PopoverTrigger asChild>
+				<Button
+					type="button"
+					variant="outline"
+					size="sm"
 					data-onboarding-target="integrations-capability-filter"
-					className="inline-flex rounded-[8px] border border-border bg-background p-0.5"
+					aria-label={filtered ? "Filters applied" : "Filters"}
+					className={cn(
+						"h-9 shrink-0 gap-1.5 rounded-lg border-border px-3 text-[13px] font-normal shadow-none",
+						filtered && "bg-muted",
+					)}
 				>
-					<legend className="sr-only">Capability</legend>
+					<SlidersHorizontal className="size-4" aria-hidden />
+					<span className="hidden sm:inline">Filters</span>
+					{filtered && (
+						<span className="size-1.5 rounded-full bg-foreground" />
+					)}
+				</Button>
+			</PopoverTrigger>
+			<PopoverContent
+				align="end"
+				aria-label="Filter integrations"
+				className="w-60 rounded-xl p-2"
+			>
+				<fieldset className="grid gap-0.5">
+					<legend className="px-2 py-1.5 text-xs font-medium text-muted-foreground">
+						Connected integrations
+					</legend>
 					{(["all", "search", "actions", "hybrid"] as const).map(
 						(filter) => (
 							<button
@@ -603,198 +529,343 @@ export function ConnectionsPageContent({
 								type="button"
 								aria-pressed={capabilityFilter === filter}
 								onClick={() => setCapabilityFilter(filter)}
-								className={cn(
-									"rounded-[6px] px-3 py-1 text-sm transition-colors",
-									capabilityFilter === filter
-										? "bg-accent text-foreground"
-										: "text-muted-foreground hover:text-foreground",
-								)}
+								className="rounded-md px-2 py-1.5 text-left text-[13px] hover:bg-muted aria-pressed:bg-muted aria-pressed:font-medium"
 							>
 								{filter === "all"
-									? "All"
+									? "All connections"
 									: filter === "search"
 										? "Search"
 										: filter === "actions"
 											? "Actions"
-											: "Hybrid"}
+											: "Search and actions"}
 							</button>
 						),
 					)}
 				</fieldset>
-				{healthBadgesEnabled && hasKnownHealth ? (
+				{showStatus && (
 					<fieldset
-						className="inline-flex rounded-[8px] border border-border bg-background p-0.5"
 						data-testid="provider-status-filter"
+						className="mt-2 grid gap-0.5"
 					>
-						<legend className="sr-only">Provider status</legend>
+						<legend className="px-2 py-1.5 text-xs font-medium text-muted-foreground">
+							Provider status
+						</legend>
 						{STATUS_FILTER_OPTIONS.map((option) => (
 							<button
 								key={option.value}
 								type="button"
-								onClick={() => setStatusFilter(option.value)}
 								aria-pressed={statusFilter === option.value}
-								className={cn(
-									"rounded-[6px] px-3 py-1 text-sm transition-colors",
-									statusFilter === option.value
-										? "bg-accent text-foreground"
-										: "text-muted-foreground hover:text-foreground",
-								)}
+								onClick={() => setStatusFilter(option.value)}
+								className="rounded-md px-2 py-1.5 text-left text-[13px] hover:bg-muted aria-pressed:bg-muted aria-pressed:font-medium"
 							>
 								{option.label}
 							</button>
 						))}
 					</fieldset>
-				) : null}
-			</div>
-
-			{/* Counts as one quiet line, not three badges. */}
-			<p className="fab-label flex flex-wrap items-center gap-x-2">
-				<span>
-					{filteredProviders.length + filteredActionOnly.length} shown
-				</span>
-				<span aria-hidden="true">·</span>
-				<span>{connectedSearchSources.length} search connected</span>
-				<span aria-hidden="true">·</span>
-				<span>
-					{actionConnectedProviders.size +
-						connectedActionOnlyTypes.size}{" "}
-					actions connected
-				</span>
-			</p>
-
-			{filteredProviders.length +
-				filteredActionOnly.length +
-				filteredMcpServers.length >
-			0 ? (
-				<div className="space-y-8">
-					{PROVIDER_CATEGORIES.map((category) => {
-						if (view === "mcp") {
-							return null;
-						}
-						const providers = category.providers.filter(
-							(provider) => filteredProviders.includes(provider),
-						);
-						const actionOnly = filteredActionOnly.filter(
-							(entry) => entry.category === category.id,
-						);
-						if (providers.length + actionOnly.length === 0) {
-							return null;
-						}
-						return (
-							<IntegrationGroup
-								key={category.id}
-								title={category.name}
-							>
-								{providers.map((provider) => {
-									const hasSearchConnection =
-										searchConnectedProviders.has(provider);
-									const hasActionConnection =
-										actionConnectedProviders.has(provider);
-									const href = `${settingsBasePath}/providers/${provider}`;
-									const health = healthBadgesEnabled
-										? resolveProviderHealth(
-												provider,
-												healthByProviderKey,
-											)
-										: null;
-									return (
-										<ProviderCard
-											key={provider}
-											provider={provider}
-											href={href}
-											hasSearchConnection={
-												hasSearchConnection
-											}
-											hasActionConnection={
-												provider === "DROPBOX"
-													? dropboxConnected
-													: hasActionConnection
-											}
-											actionNeedsReconnect={actionReconnectProviders.has(
-												provider,
-											)}
-											health={health}
-										/>
-									);
-								})}
-								{actionOnly.map((entry) => (
-									<ActionOnlyProviderCard
-										key={entry.type}
-										type={entry.type}
-										href={`${settingsBasePath}/actions/${entry.type}`}
-										hasConnection={connectedActionOnlyTypes.has(
-											entry.type,
-										)}
-									/>
-								))}
-							</IntegrationGroup>
-						);
-					})}
-					{mcpGroups.map(([category, servers]) => (
-						<IntegrationGroup
-							key={`mcp-${category}`}
-							title={category}
-						>
-							{servers.map((server) => (
-								<IntegrationTile
-									key={server.id}
-									scroll={false}
-									href={`${basePath}?tab=mcp&server=${encodeURIComponent(server.name ?? server.key ?? server.id)}`}
-									icon={
-										<McpServerIcon
-											name={server.name}
-											iconUrl={server.iconUrl}
-											docsUrl={server.docsUrl}
-											repositoryUrl={server.repositoryUrl}
-											defaultUrl={server.defaultUrl}
-											size={28}
-											imageClassName="rounded-[6px] border-0 bg-transparent p-0 shadow-none"
-											fallbackClassName="rounded-[6px] border-0 shadow-none"
-										/>
-									}
-									name={
-										server.name ??
-										server.key ??
-										"MCP server"
-									}
-									description={
-										server.description ??
-										"Model Context Protocol server"
-									}
-									// The GitLab personal servers (`gitlab`,
-									// `gitlab-official`) hold no credential of
-									// their own: they show the person's GitLab
-									// connection, as the GitLab provider tile
-									// beside them does. Other servers' tiles
-									// carry no status here.
-									connected={
-										isGitLabPersonalMcpServerKey(
-											server.key,
-										) && gitlabState === "connected"
-									}
-									needsReconnect={
-										isGitLabPersonalMcpServerKey(
-											server.key,
-										) && gitlabState === "needs-reconnect"
-									}
-								/>
-							))}
-						</IntegrationGroup>
-					))}
+				)}
+			</PopoverContent>
+		</Popover>
+	);
+	return (
+		<div className="min-w-0 space-y-4">
+			{!organizationId || isLoading ? (
+				<output className="py-6 text-sm text-muted-foreground">
+					Loading connections…
+				</output>
+			) : error || actionError ? (
+				<div
+					role="alert"
+					className="flex items-center gap-3 py-6 text-sm"
+				>
+					<span>
+						{error
+							? "Failed to load connections."
+							: "Could not check action connections."}
+					</span>
+					<Button
+						variant="outline"
+						size="sm"
+						onClick={() => {
+							if (error) {
+								void refetch();
+							}
+							if (actionError) {
+								void retryActions();
+							}
+						}}
+					>
+						Try again
+					</Button>
 				</div>
 			) : (
-				<div className="rounded-lg border border-dashed p-10 text-center text-sm text-muted-foreground">
-					No connections match your current filters.
-				</div>
+				<>
+					{view === "all" && registryError && (
+						<div
+							role="alert"
+							className="flex items-center gap-2 text-sm"
+						>
+							MCP server catalog unavailable.
+							<Button
+								size="sm"
+								variant="outline"
+								onClick={() => void retryRegistry()}
+							>
+								Try again
+							</Button>
+						</div>
+					)}
+					<div className="flex min-w-0 flex-wrap items-center gap-2">
+						<div
+							data-onboarding-target="integrations-search"
+							className="relative min-w-[min(100%,11rem)] flex-1 sm:max-w-sm"
+						>
+							<Search
+								aria-hidden
+								className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+							/>
+							<Input
+								ref={searchRef}
+								type="search"
+								value={query}
+								onChange={(event) =>
+									setQuery(event.target.value)
+								}
+								placeholder="Search connections"
+								aria-label="Search connections"
+								className="h-9 rounded-lg border-border bg-background pl-9 text-[13px] shadow-none focus-visible:border-foreground/60 focus-visible:ring-2 focus-visible:ring-foreground/10"
+							/>
+						</div>
+						{filters}
+						<div className="ml-auto flex max-w-full flex-wrap items-center gap-2">
+							{requestConnectionEnabled ? (
+								<RequestConnectionDialog />
+							) : null}
+							<DropdownMenu>
+								<DropdownMenuTrigger asChild>
+									<Button
+										variant="ghost"
+										aria-label="Add connection"
+										className="size-9 gap-1.5 rounded-lg bg-foreground p-0 text-[13px] font-medium text-background hover:bg-foreground/85 hover:text-background sm:w-auto sm:px-3"
+										data-onboarding-target="integrations-add"
+									>
+										<Plus aria-hidden className="size-4" />
+										<span className="hidden sm:inline">
+											Add connection
+										</span>
+									</Button>
+								</DropdownMenuTrigger>
+								<DropdownMenuContent
+									align="end"
+									onCloseAutoFocus={(event) => {
+										if (browseRequested.current) {
+											event.preventDefault();
+											browseRequested.current = false;
+											clear();
+										}
+									}}
+								>
+									<DropdownMenuItem
+										onSelect={() => {
+											browseRequested.current = true;
+										}}
+									>
+										Browse integrations
+									</DropdownMenuItem>
+									<DropdownMenuItem asChild>
+										<Link href={`${basePath}?tab=mcp`}>
+											Add MCP server
+										</Link>
+									</DropdownMenuItem>
+									<DropdownMenuItem asChild>
+										<Link href={apiKeysHref}>
+											Create API key
+										</Link>
+									</DropdownMenuItem>
+								</DropdownMenuContent>
+							</DropdownMenu>
+						</div>
+					</div>
+					<p
+						className={cn(
+							"flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground",
+							!connectedSearchSources.length &&
+								!actions &&
+								!filtered &&
+								!query &&
+								"sr-only",
+						)}
+					>
+						<span>{total} shown</span>
+						<span aria-hidden>·</span>
+						<span>
+							{connectedSearchSources.length} search connected
+						</span>
+						<span aria-hidden>·</span>
+						<span>{actions} actions connected</span>
+						{filtered && (
+							<button
+								type="button"
+								className="underline underline-offset-2"
+								onClick={() => {
+									setCapabilityFilter("all");
+									setStatusFilter("all");
+								}}
+							>
+								Clear filters
+							</button>
+						)}
+					</p>
+					{total > 0 ? (
+						<div className="space-y-4">
+							{directoryGroups.map((category) => {
+								const providers = category.providers.filter(
+									(provider) =>
+										filteredProviders.includes(provider),
+								);
+								const actionOnly = filteredActionOnly.filter(
+									(entry) => entry.category === category.id,
+								);
+								if (
+									providers.length + actionOnly.length ===
+									0
+								) {
+									return null;
+								}
+								return (
+									<IntegrationGroup
+										key={category.id}
+										title={category.name}
+									>
+										{providers.map((provider) => {
+											const hasSearchConnection =
+												searchConnectedProviders.has(
+													provider,
+												);
+											const hasActionConnection =
+												actionConnectedProviders.has(
+													provider,
+												);
+											const href = `${settingsBasePath}/providers/${provider}`;
+											const health = healthBadgesEnabled
+												? resolveProviderHealth(
+														provider,
+														healthByProviderKey,
+													)
+												: null;
+											return (
+												<ProviderCard
+													key={provider}
+													provider={provider}
+													href={href}
+													hasSearchConnection={
+														hasSearchConnection
+													}
+													hasActionConnection={
+														provider === "DROPBOX"
+															? dropboxConnected
+															: hasActionConnection
+													}
+													actionNeedsReconnect={actionReconnectProviders.has(
+														provider,
+													)}
+													health={health}
+												/>
+											);
+										})}
+										{actionOnly.map((entry) => (
+											<ActionOnlyProviderCard
+												key={entry.type}
+												type={entry.type}
+												href={`${settingsBasePath}/actions/${entry.type}`}
+												hasConnection={connectedActionOnlyTypes.has(
+													entry.type,
+												)}
+											/>
+										))}
+									</IntegrationGroup>
+								);
+							})}
+							{mcpGroups.map(([category, servers]) => (
+								<IntegrationGroup
+									key={`mcp-${category}`}
+									title={category}
+								>
+									{servers.map((server) => (
+										<IntegrationTile
+											key={server.id}
+											scroll={false}
+											href={`${basePath}?tab=mcp&server=${encodeURIComponent(server.name ?? server.key ?? server.id)}`}
+											icon={
+												<McpServerIcon
+													name={server.name}
+													iconUrl={server.iconUrl}
+													docsUrl={server.docsUrl}
+													repositoryUrl={
+														server.repositoryUrl
+													}
+													defaultUrl={
+														server.defaultUrl
+													}
+													size={28}
+													imageClassName="rounded-[6px] border-0 bg-transparent p-0 shadow-none"
+													fallbackClassName="rounded-[6px] border-0 shadow-none"
+												/>
+											}
+											name={
+												server.name ??
+												server.key ??
+												"MCP server"
+											}
+											description={
+												server.description ??
+												"Model Context Protocol server"
+											}
+											// The GitLab personal servers (`gitlab`,
+											// `gitlab-official`) hold no credential of
+											// their own: they show the person's GitLab
+											// connection, as the GitLab provider tile
+											// beside them does. Other servers' tiles
+											// carry no status here.
+											connected={
+												isGitLabPersonalMcpServerKey(
+													server.key,
+												) && gitlabState === "connected"
+											}
+											needsReconnect={
+												isGitLabPersonalMcpServerKey(
+													server.key,
+												) &&
+												gitlabState ===
+													"needs-reconnect"
+											}
+										/>
+									))}
+								</IntegrationGroup>
+							))}
+						</div>
+					) : (
+						<div className="py-10 text-center text-[13px] text-muted-foreground">
+							<output>
+								No connections match your current filters.
+							</output>
+							{(query || filtered) && (
+								<Button
+									variant="ghost"
+									size="sm"
+									className="mt-2 text-foreground"
+									onClick={clear}
+								>
+									Clear search and filters
+								</Button>
+							)}
+						</div>
+					)}
+				</>
 			)}
 		</div>
 	);
 }
 
-/**
- * A category of tiles under a collapsible heading, as on
- * cosmos.augmentcode.com/connector: the name, a chevron, a two-column grid.
- */
 function IntegrationGroup({
 	title,
 	children,
@@ -804,43 +875,15 @@ function IntegrationGroup({
 }) {
 	return (
 		<Collapsible defaultOpen>
-			<CollapsibleTrigger className="group/heading mb-3.5 inline-flex items-center gap-2 text-[14px] font-semibold text-foreground">
-				<svg
-					viewBox="0 0 24 24"
-					fill="none"
-					aria-hidden="true"
-					className="size-4 shrink-0 text-[#FF3621] dark:text-[#FF6B5B]"
-				>
-					<path
-						d="M12 2.75 3.75 7.35 12 11.95 20.25 7.35 16.5 5.25"
-						stroke="currentColor"
-						strokeWidth="2.1"
-						strokeLinecap="round"
-						strokeLinejoin="round"
-					/>
-					<path
-						d="M3.75 10.65v2.7L12 17.95l8.25-4.6v-2.7L12 15.25 3.75 10.65Z"
-						stroke="currentColor"
-						strokeWidth="1.9"
-						strokeLinecap="round"
-						strokeLinejoin="round"
-					/>
-					<path
-						d="M3.75 16.55 12 21.25l8.25-4.7v-2.4"
-						stroke="currentColor"
-						strokeWidth="2.1"
-						strokeLinecap="round"
-						strokeLinejoin="round"
-					/>
-				</svg>
+			<CollapsibleTrigger className="group/heading mb-1 inline-flex items-center gap-1.5 rounded px-1 py-1 text-[13px] font-medium text-muted-foreground hover:text-foreground">
 				{title}
 				<ChevronDown
 					aria-hidden="true"
-					className="size-4 text-muted-foreground transition-transform group-data-[state=closed]/heading:-rotate-90"
+					className="size-3.5 text-muted-foreground motion-safe:transition-transform group-data-[state=closed]/heading:-rotate-90"
 				/>
 			</CollapsibleTrigger>
 			<CollapsibleContent>
-				<div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
+				<div className="grid min-w-0 gap-x-5 gap-y-0.5 md:grid-cols-2">
 					{children}
 				</div>
 			</CollapsibleContent>

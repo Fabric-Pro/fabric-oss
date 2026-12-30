@@ -372,6 +372,26 @@ describe.skipIf(!configuredUrl)(
 			});
 		});
 
+		it.each(["SLACK", "MICROSOFT_TEAMS"])(
+			"uses the public channel label for %s citations",
+			async (provider) => {
+				await parent({
+					type: "INTEGRATION",
+					title: "",
+					metadata: {
+						provider,
+						channelId: "example-channel",
+						channelName: "Release planning",
+					},
+				});
+				expect(
+					await getContextQualitySourceMetadata(scope),
+				).toMatchObject({
+					sourceTitle: "Release planning",
+					metadata: {},
+				});
+			},
+		);
 		it("reads a PENDING Slack pointer's captured body in chronological/id order", async () => {
 			await parent({
 				type: "INTEGRATION",
@@ -418,6 +438,18 @@ describe.skipIf(!configuredUrl)(
 			});
 		});
 
+		it("does not treat separators between blank captures as evidence", async () => {
+			await parent({ type: "INTEGRATION" });
+			await bundle("blank-one", "  \t", "2026-11-02T00:00:00Z");
+			await bundle("blank-two", "\u00a0", "2026-11-02T00:00:00Z");
+			await expect(
+				readContextQualitySourceBody({ ...scope, maxBytes: 100 }),
+			).resolves.toEqual({
+				content: "",
+				truncated: false,
+				hasReadableText: false,
+			});
+		});
 		it("does not transfer or assemble an oversized captured conversation", async () => {
 			await parent({ type: "INTEGRATION", extractionStatus: "PENDING" });
 			await bundle(

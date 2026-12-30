@@ -245,9 +245,9 @@ const WORKSPACE_GROUP: GsGroup = {
 			id: "home",
 			label: "Home",
 			description:
-				"Your dashboard — recent activity, key metrics, and quick actions across every project and agent.",
+				"Open recent projects, sources and documents, check what needs you, or see team activity and metrics.",
 			icon: HomeIcon,
-			anchor: "nav-home",
+			anchor: ONBOARDING_ANCHORS.navHome,
 			href: ({ basePath }) => basePath,
 		},
 		{
@@ -291,7 +291,7 @@ const WORKSPACE_GROUP: GsGroup = {
 			id: "todos",
 			label: "To Do",
 			description:
-				"Everything you owe across this workspace in one list — action items your meetings produced and to-dos you wrote yourself, with snooze and an Unassigned bucket per project.",
+				"Open Workbench and choose To Do to see your tasks and meeting follow-ups across projects.",
 			icon: ListTodoIcon,
 			// A per-organization rollout (#2340), so the value cannot be read
 			// at build time: `runtimeGate`, never `enabled`. Off, the sidebar
@@ -488,7 +488,7 @@ const PROJECT_GROUP: GsGroup = {
 			id: "context",
 			label: "Context",
 			description:
-				"Reference material — files, links, notes, integrations — that grounds AI recommendations.",
+				"Inspect sources, ask Stella for a cited task brief and review a SuperPlane handoff.",
 			icon: FolderIcon,
 			projectTab: "context",
 			anchor: anchorForProjectTab("context"),
@@ -957,20 +957,20 @@ export const GET_STARTED_PAGES: readonly GsPage[] = [
 			{
 				id: "overview-readiness",
 				anchor: "overview-readiness",
-				title: "Delivery readiness",
-				body: "Not a vanity score — it tracks how many of the six core planning docs are complete. When this bar fills, the AI finally has enough to build from.",
+				title: "Project goal",
+				body: "Start with the project goal. Use Tools for additional project sections and Settings to manage the project.",
 			},
 			{
 				id: "overview-metrics",
 				anchor: "overview-metrics",
-				title: "What the AI has to work with",
-				body: "Check how many sources are readable or still processing. Open Context to review files and repository sync. When material is ready, you can prepare a brief in Stella and review the request before sending it.",
+				title: "Recent activity",
+				body: "Review recent sources, decisions, roadmap work and open testing questions. Available sections depend on your project tabs. When sources are ready, you can prepare a brief in Stella.",
 			},
 			{
 				id: "overview-pipeline",
 				anchor: "overview-pipeline",
-				title: "Your planning checklist",
-				body: "The six artifacts a project needs before build — PRD, tech spec, frontend, backend, security, implementation plan. Each gap here is a document you can create from the Documents tab.",
+				title: "Documents",
+				body: "Check document progress and open a draft. Go to Documents to create or manage project documents.",
 			},
 		],
 	},
@@ -983,7 +983,8 @@ export const GET_STARTED_PAGES: readonly GsPage[] = [
 				id: "documents-create",
 				anchor: "documents-create",
 				title: "Draft a doc with AI",
-				body: "Pick a typed kind (PRD, architecture, tech spec, API spec…) — Generate with AI starts on by default, drafting from a type-scoped prompt plus any instructions you add. Paste in source text to steer the draft, or use it verbatim instead. If the project's context is still arriving — a repository indexing, a site being crawled, a document this one builds on — the request is accepted and waits, showing what it is waiting for; it starts on its own when that clears. No AI configured? A title alone still creates it.",
+				body: "Choose New document and select a type. Write it yourself or use project context to draft it with AI. If a source is still processing, drafting starts when the source is ready.",
+				conditional: true,
 			},
 			{
 				id: "documents-list",
@@ -1118,16 +1119,22 @@ export const GET_STARTED_PAGES: readonly GsPage[] = [
 			},
 			{
 				id: "context-add-meeting",
-				anchor: "context-add-meeting",
+				anchor: "context-tools",
 				title: "Add meetings here too",
-				body: "The same choices as the Meeting Digest: link a meeting from your calendar, upload a transcript file, configure the Teams and Slack meeting series, or connect a OneDrive transcript folder. A linked meeting is listed as waiting until its first transcript arrives, and folder imports show their progress here.",
+				body: "Open Source tools, then choose Add meeting to link a meeting from your calendar, upload a transcript file, configure the Teams and Slack meeting series, or connect a OneDrive transcript folder. A linked meeting is listed as waiting until its first transcript arrives, and folder imports show their progress here.",
 				conditional: true,
+			},
+			{
+				id: "context-brief",
+				anchor: "context-brief",
+				title: "Use sources",
+				body: "Choose Use sources and inspect your selection. Ask Stella about the excerpts or write a task brief. Back to sources keeps your draft while you manage files on this tab. Check the workspace and preview before creating a SuperPlane draft.",
 			},
 			{
 				id: "context-readiness",
 				anchor: "context-readiness",
-				title: "Watch for 'Embedded'",
-				body: "A source only helps the AI once it's been extracted and embedded — not the moment it's uploaded. These counts track that pipeline live and self-refresh, so wait for Ready before expecting grounded output.",
+				title: "Source status",
+				body: "Ready means text extraction is complete. You can inspect readable sources while search indexing continues. Check any sources that need attention.",
 			},
 			{
 				id: "context-protected-dashboard",
@@ -1144,9 +1151,9 @@ export const GET_STARTED_PAGES: readonly GsPage[] = [
 			},
 			{
 				id: "context-quality",
-				anchor: "context-quality",
+				anchor: "context-tools",
 				title: "Check answers and track evaluations",
-				body: "Inspect a current source revision and check a recorded answer against literal phrases and declared references. Quick checks run no agent, model or search. Save an evaluation to export pinned evidence through the project's approved evaluation connection. Saved runs remain available without current sources. Track execution, request cancellation and compare reports here. Completed execution does not mean every check passed.",
+				body: "Open Source tools and choose Quality. Inspect a current source revision and check a recorded answer against literal phrases and declared references. Quick checks run no agent, model or search. Save an evaluation to export pinned evidence through the project's approved evaluation connection. Saved runs remain available without current sources. Track execution, request cancellation and compare reports here. Completed execution does not mean every check passed.",
 			},
 			{
 				id: "context-summary",
@@ -1822,20 +1829,20 @@ export const GET_STARTED_PAGES: readonly GsPage[] = [
 			{
 				id: "projects-status-filter",
 				anchor: "projects-status-filter",
-				title: "The delivery lifecycle",
-				body: "Projects move through Draft → Active → Completed → Archived. A Draft is one you started but never finished setting up — the Draft pill and the resume banner are how you get back into it.",
+				title: "Filter by status",
+				body: "Choose a status to narrow the list. To finish setting up a draft, use Continue on the draft banner.",
 			},
 			{
 				id: "projects-search",
 				anchor: "projects-search",
 				title: "Find any project",
-				body: "Jump to a project by name. In your personal space, projects shared with you from other orgs show up in their own 'Shared with me' section.",
+				body: "Search by project name. Open the source count to review context or prepare a task for Stella.",
 			},
 			{
 				id: "projects-new",
 				anchor: "projects-new",
-				title: "A project is a whole initiative",
-				body: "Not just a name — it scaffolds the full project: documents, roadmap, agents, code map, reports. (A 'library', by contrast, is just a document knowledge base.) This is the real starting move in Fabric.",
+				title: "Start a project",
+				body: "Create a project, then add the notes, links and files that explain what your team is building.",
 			},
 		],
 	},
@@ -1849,7 +1856,7 @@ export const GET_STARTED_PAGES: readonly GsPage[] = [
 				id: "workflows-new",
 				anchor: "workflows-new",
 				title: "One workflow studio",
-				body: "Create or select a saved workflow in the navigator. Add connected integration, AI, and logic steps on the canvas; configure each step in the inspector. Use the Workflow Assistant to build a graph from a prompt.",
+				body: "Search saved workflows or start a new draft. Open a workflow to connect steps, configure them in the inspector, or ask the assistant for an edit.",
 			},
 			{
 				id: "workflows-status-filter",
@@ -1880,8 +1887,8 @@ export const GET_STARTED_PAGES: readonly GsPage[] = [
 			{
 				id: "integrations-capability-filter",
 				anchor: "integrations-capability-filter",
-				title: "Search vs Actions — the key idea",
-				body: "Every connector has two independent powers: Search (Fabric can retrieve from that tool) and Actions (agents can operate it) — or Hybrid for both. The count badges show your current reach at a glance.",
+				title: "Filter connected integrations",
+				body: "Open Filters to see which apps Stella can search, which support actions, and which can do both.",
 			},
 			{
 				id: "integrations-search",
@@ -2102,7 +2109,7 @@ export const GET_STARTED_PAGES: readonly GsPage[] = [
 				id: "agent-templates-category-filter",
 				anchor: "agent-templates-category-filter",
 				title: "Blueprints by the job",
-				body: "Templates are pre-written agent blueprints organized by function — Engineering, Data, Sales, Support, Product. Each card previews the actual instructions and its use count, so you can judge fit before you commit.",
+				body: "Filter by category or search by name. Select a template to preview its instructions before creating an agent.",
 			},
 			{
 				id: "agent-templates-create-agent",
@@ -2128,13 +2135,13 @@ export const GET_STARTED_PAGES: readonly GsPage[] = [
 				id: "automation-templates-new",
 				anchor: "automation-templates-new",
 				title: "Record once, replay with inputs",
-				body: "These are real browser automations, not LLM calls — usually born from a browser task you already ran, then saved as a reusable, parameterized template (URLs, selectors, JSON) you replay deterministically. A different subsystem from Workflows.",
+				body: "Save browser steps and reuse them with different inputs. Start with a page address or save an empty draft to finish later.",
 			},
 			{
 				id: "automation-templates-visibility",
 				anchor: "automation-templates-visibility",
 				title: "Share proven automations",
-				body: "Private vs Public is a sharing control — make one public and a working automation becomes team infrastructure. Cards show run counts and last-used as social proof.",
+				body: "Private templates are visible only to you. Shared templates can be viewed by your organization. Only the creator can edit or delete one.",
 			},
 			{
 				id: "automation-templates-search",

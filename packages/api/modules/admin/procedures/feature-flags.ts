@@ -3,11 +3,12 @@ import {
 	adoptInheritedFlag,
 	canAdoptInheritedFlag,
 	clearFlagOverride,
-	getFeatureFlagCleanupProposalProject,
-	getFeatureFlagRetentionPolicy,
 	getAllFlagsDetailed,
+	getFeatureFlagCleanupProposalProject,
 	getFeatureFlagLifecycleStates,
+	getFeatureFlagRetentionPolicy,
 	getFeatureFlagRetentionState,
+	getFlagOverrides,
 	getNewDisabledFeatureFlags,
 	isFeatureFlagCleanupExemptByDesign,
 	markNewFeatureFlagsReviewed,
@@ -15,14 +16,15 @@ import {
 	searchFeatureFlagCleanupProjects,
 	setFeatureFlagCleanupExemption,
 	setFeatureFlagCleanupProposalProject,
-	setFlagOverride,
 	setFeatureFlagRetentionPolicy,
+	setFlagOverride,
 } from "@repo/database";
 import {
 	FEATURE_FLAG_KEYS,
 	FEATURE_FLAG_REGISTRY,
 	type FeatureFlagKey,
 	isFeatureFlagKey,
+	isOrganizationOnlyFlag,
 	isOrgScopableFlag,
 } from "@repo/utils/feature-flag-registry";
 import { z } from "zod";
@@ -146,6 +148,9 @@ export const listFeatureFlagsProcedure = adminProcedure
 				getFeatureFlagRetentionPolicy(),
 				getFeatureFlagCleanupProposalProject(),
 			]);
+		// The resolved source deliberately omits obsolete deployment overrides.
+		// Reuse the flag cache to keep those rows removable by administrators.
+		const overrides = await getFlagOverrides();
 		const trackingEnabled = retention?.enabled ?? false;
 		const lifecycle = new Map(
 			trackingEnabled
@@ -169,6 +174,7 @@ export const listFeatureFlagsProcedure = adminProcedure
 					state.key === "FEATURE_FLAG_RETENTION" && retention
 						? { ...state, ...retention }
 						: state;
+				const organizationOnly = isOrganizationOnlyFlag(flag.key);
 				const managed = lifecycle.get(flag.key);
 				const exemptByDesign = isFeatureFlagCleanupExemptByDesign(
 					flag.key,
@@ -197,7 +203,11 @@ export const listFeatureFlagsProcedure = adminProcedure
 					...flag,
 					orgScopable: isOrgScopableFlag(flag.key),
 					cleanupExemptByDesign: exemptByDesign,
-					canAdoptInherited: canAdoptInheritedFlag(flag.key),
+					organizationOnly,
+					hasIgnoredOverride:
+						organizationOnly && overrides.has(flag.key),
+					canAdoptInherited:
+						!organizationOnly && canAdoptInheritedFlag(flag.key),
 					lifecycle: trackingEnabled
 						? {
 								doNotAutoRemove:
@@ -258,6 +268,12 @@ export const setFeatureFlagProcedure = adminProcedure
 			});
 		}
 
+		if (isOrganizationOnlyFlag(input.key)) {
+			throw new ORPCError("BAD_REQUEST", {
+				message:
+					"Configure this flag for each organization on its admin page.",
+			});
+		}
 		if (input.adoptInherited) {
 			if (
 				typeof input.verifiedWorkerEnabled !== "boolean" ||

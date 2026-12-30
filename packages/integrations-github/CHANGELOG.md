@@ -1,5 +1,13 @@
 # @fabricorg/integrations-github
 
+## 0.1.25
+
+### Patch Changes
+
+- Updated dependencies [1182ca2]
+- Updated dependencies [1182ca2]
+  - @fabricorg/sdk@0.12.1
+
 ## 0.1.24
 
 ### Patch Changes

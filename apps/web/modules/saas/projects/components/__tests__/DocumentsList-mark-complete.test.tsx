@@ -149,7 +149,8 @@ vi.mock("next-intl", () => {
 });
 
 vi.mock("../CreateDocumentDialog", () => ({
-	CreateDocumentDialog: () => null,
+	CreateDocumentDialog: ({ open }: { open: boolean }) =>
+		open ? <div role="dialog" aria-label="New document" /> : null,
 }));
 vi.mock("../DocumentDownloadDropdown", () => ({
 	DocumentDownloadDropdown: () => null,
@@ -157,8 +158,8 @@ vi.mock("../DocumentDownloadDropdown", () => ({
 vi.mock("../DocumentTitleInlineEdit", () => ({
 	DocumentTitleInlineEdit: ({ title }: { title: string }) => <>{title}</>,
 }));
-vi.mock("../ProjectSectionHero", () => ({
-	ProjectSectionHero: () => null,
+vi.mock("@saas/get-started/components/PageTourButton", () => ({
+	PageTourButton: () => null,
 }));
 
 import { toast } from "sonner";
@@ -189,12 +190,12 @@ function makeDocument(overrides: Record<string, unknown> = {}) {
 }
 
 async function renderWithDocument(
-	document: Record<string, unknown>,
+	document: Record<string, unknown> | null,
 	props: { canEdit?: boolean } = {},
 ) {
 	documentsListMock.mockResolvedValue({
-		documents: [document],
-		total: 1,
+		documents: document ? [document] : [],
+		total: document ? 1 : 0,
 		hasMore: false,
 	});
 	const client = new QueryClient({
@@ -208,7 +209,9 @@ async function renderWithDocument(
 			<DocumentsList projectId="proj_1" enableDelete {...props} />
 		</QueryClientProvider>,
 	);
-	await screen.findByText(String(document.title));
+	await screen.findByText(
+		document ? String(document.title) : "No documents yet",
+	);
 }
 
 const markComplete = () =>
@@ -225,6 +228,56 @@ describe("DocumentsList — marking a draft complete", () => {
 		vi.mocked(toast.info).mockClear();
 	});
 
+	it("opens a single creation action in an empty project", async () => {
+		await renderWithDocument(null);
+		expect(
+			screen.getByRole("heading", { name: "Documents" }),
+		).toBeVisible();
+		const button = screen.getByRole("button", { name: "New document" });
+		expect(button).toHaveAttribute(
+			"data-onboarding-target",
+			"documents-create",
+		);
+		expect(
+			screen.queryByRole("button", { name: "Document actions" }),
+		).toBeNull();
+		await userEvent.click(button);
+		expect(
+			screen.getByRole("dialog", { name: "New document" }),
+		).toBeVisible();
+	});
+	it("keeps refresh available without offering mutations to readers", async () => {
+		const user = userEvent.setup();
+		await renderWithDocument(
+			makeDocument({ status: "COMPLETE", isActive: false }),
+			{ canEdit: false },
+		);
+		expect(
+			screen.queryByRole("button", { name: "New document" }),
+		).toBeNull();
+		for (const title of ["Regenerate", "Delete", "Set as active"]) {
+			expect(screen.queryByTitle(title)).toBeNull();
+		}
+		await user.click(
+			screen.getByRole("button", { name: "Document actions" }),
+		);
+		expect(
+			screen.getByRole("menuitem", { name: "Refresh documents" }),
+		).toBeVisible();
+		expect(
+			screen.queryByRole("menuitem", { name: "Delete all documents" }),
+		).toBeNull();
+	});
+	it("offers bulk deletion only inside the document actions menu", async () => {
+		await renderWithDocument(makeDocument());
+		expect(screen.queryByText("Delete all documents")).toBeNull();
+		await userEvent.click(
+			screen.getByRole("button", { name: "Document actions" }),
+		);
+		expect(
+			screen.getByRole("menuitem", { name: "Delete all documents" }),
+		).toBeVisible();
+	});
 	it("offers the action on a draft that has content", async () => {
 		await renderWithDocument(makeDocument());
 

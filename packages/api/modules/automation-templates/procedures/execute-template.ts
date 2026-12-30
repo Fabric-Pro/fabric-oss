@@ -1,3 +1,4 @@
+import { automationTemplateScope } from "@repo/database/prisma/queries/lib/automation-template-scope";
 /**
  * Execute Template Procedure
  *
@@ -12,7 +13,7 @@ import { z } from "zod";
 import { withCorrelationMemo } from "../../../lib/temporal-correlation";
 import {
 	Permissions,
-	requirePermission,
+	requireInputOrgPermission,
 	resolveOrganizationId,
 	tenantProtectedProcedure,
 } from "../../../orpc/procedures";
@@ -33,7 +34,11 @@ function parseTemplateParameters(params: unknown): TemplateParameter[] {
 }
 
 export const executeTemplateProcedure = tenantProtectedProcedure
-	.use(requirePermission(Permissions.REPORT_TEMPLATE_MANAGE))
+	.use(
+		requireInputOrgPermission(Permissions.REPORT_TEMPLATE_MANAGE, {
+			requireOrganization: true,
+		}),
+	)
 	.route({
 		method: "POST",
 		path: "/automation-templates/{id}/execute",
@@ -71,12 +76,11 @@ export const executeTemplateProcedure = tenantProtectedProcedure
 			}
 		}
 
-		// Get template with strict tenant isolation
-		// Organization context: only execute org templates
-		// Personal context: only execute personal templates (organizationId is null)
-		const tenantFilter = organizationId
-			? { organizationId }
-			: { userId: user.id, organizationId: null };
+		const tenantFilter = automationTemplateScope(
+			organizationId,
+			user.id,
+			"visible",
+		);
 
 		const template = await db.automationTemplate.findFirst({
 			where: {
@@ -92,6 +96,14 @@ export const executeTemplateProcedure = tenantProtectedProcedure
 		}
 
 		// Validate required parameters
+		if (
+			!Array.isArray(template.workflowSteps) ||
+			!template.workflowSteps.length
+		) {
+			throw new ORPCError("BAD_REQUEST", {
+				message: "Add a step to this template before running it.",
+			});
+		}
 		const parameters = parseTemplateParameters(template.parameters);
 		const missingParams: string[] = [];
 
@@ -113,6 +125,12 @@ export const executeTemplateProcedure = tenantProtectedProcedure
 			});
 		}
 
+		if (!(await isTemporalAvailable())) {
+			throw new ORPCError("SERVICE_UNAVAILABLE", {
+				message:
+					"The automation service is unavailable. Try again later.",
+			});
+		}
 		// Create browser task for tracking
 		const browserTask = await db.browserTask.create({
 			data: {
@@ -125,69 +143,50 @@ export const executeTemplateProcedure = tenantProtectedProcedure
 			},
 		});
 
-		// Check if Temporal is available
-		const temporalAvailable = await isTemporalAvailable();
+		try {
+			const client = await getTemporalClient();
 
-		if (temporalAvailable) {
-			try {
-				const client = await getTemporalClient();
+			// Start the template execution workflow
+			const handle = await client.workflow.start(
+				"templateExecutionWorkflow",
+				withCorrelationMemo({
+					taskQueue: "workflow-builder",
+					workflowId: `template-execution-${browserTask.id}`,
+					args: [
+						{
+							templateId: template.id,
+							taskId: browserTask.id,
+							userId: user.id,
+							organizationId,
+							parameterValues: input.parameterValues,
+							takeScreenshots: input.takeScreenshots,
+						},
+					],
+				}),
+			);
 
-				// Start the template execution workflow
-				const handle = await client.workflow.start(
-					"templateExecutionWorkflow",
-					withCorrelationMemo({
-						taskQueue: "workflow-builder",
-						workflowId: `template-execution-${browserTask.id}`,
-						args: [
-							{
-								templateId: template.id,
-								taskId: browserTask.id,
-								userId: user.id,
-								organizationId,
-								parameterValues: input.parameterValues,
-								takeScreenshots: input.takeScreenshots,
-							},
-						],
-					}),
-				);
+			// The worker records usage once, after execution.
+			return {
+				taskId: browserTask.id,
+				templateId: template.id,
+				temporalWorkflowId: handle.workflowId,
+				status: "started",
+			};
+		} catch {
+			console.error("[Template execution] Workflow start failed", {
+				taskId: browserTask.id,
+			});
+			// Update task status on failure
+			await db.browserTask.update({
+				where: { id: browserTask.id },
+				data: {
+					status: "FAILED",
+					error: "Failed to start workflow",
+				},
+			});
 
-				// Update template usage count
-				await db.automationTemplate.update({
-					where: { id: template.id },
-					data: {
-						useCount: { increment: 1 },
-						lastUsedAt: new Date(),
-					},
-				});
-
-				return {
-					taskId: browserTask.id,
-					templateId: template.id,
-					temporalWorkflowId: handle.workflowId,
-					status: "started",
-				};
-			} catch (error) {
-				console.error(
-					"Failed to start template execution workflow:",
-					error,
-				);
-				// Update task status on failure
-				await db.browserTask.update({
-					where: { id: browserTask.id },
-					data: {
-						status: "FAILED",
-						error: "Failed to start workflow",
-					},
-				});
-
-				throw new ORPCError("INTERNAL_SERVER_ERROR", {
-					message: "Failed to start template execution",
-				});
-			}
+			throw new ORPCError("INTERNAL_SERVER_ERROR", {
+				message: "Failed to start template execution",
+			});
 		}
-
-		// If Temporal is not available
-		throw new ORPCError("SERVICE_UNAVAILABLE", {
-			message: "Temporal workflow service not available",
-		});
 	});

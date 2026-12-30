@@ -1,6 +1,7 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+vi.unmock("usehooks-ts");
 const mocks = vi.hoisted(() => ({
 	create: vi.fn(),
 	setTransientCollapsed: vi.fn(),
@@ -20,6 +21,7 @@ vi.mock("@saas/organizations/hooks/use-organization-context", () => ({
 	useOrganizationContext: () => ({
 		organizationId: "org-example",
 		basePath: "/app/org-example",
+		userRole: "member",
 	}),
 }));
 vi.mock("@saas/shared/contexts/SidebarCollapseContext", () => ({
@@ -61,6 +63,7 @@ vi.mock("@shared/lib/orpc-query-utils", () => ({
 	},
 }));
 vi.mock("@tanstack/react-query", () => ({
+	useQueryClient: () => ({ invalidateQueries: vi.fn() }),
 	useMutation: () => ({ mutate: mocks.create, isPending: mocks.pending }),
 	useQuery: () => ({
 		data: {
@@ -140,6 +143,8 @@ beforeEach(() => {
 describe("unified workflow studio", () => {
 	it("uses coordinated shell collapse and restores the user's preference on exit", () => {
 		const view = render(<WorkflowsList />);
+		expect(mocks.setTransientCollapsed).not.toHaveBeenCalled();
+		view.rerender(<WorkflowsList workflowId="a" />);
 		expect(mocks.setTransientCollapsed).toHaveBeenCalledWith(true);
 		view.unmount();
 		expect(mocks.setTransientCollapsed).toHaveBeenLastCalledWith(null);
@@ -168,7 +173,7 @@ describe("unified workflow studio", () => {
 			organizationId: "org-example",
 		});
 	});
-	it("searches on the server and pages beyond the first fifty workflows", () => {
+	it("searches on the server and pages beyond the first fifty workflows", async () => {
 		mocks.hasMore = true;
 		render(<WorkflowsList />);
 		fireEvent.click(screen.getByRole("button", { name: "Next" }));
@@ -177,11 +182,14 @@ describe("unified workflow studio", () => {
 			screen.getByRole("searchbox", { name: "Search workflows" }),
 			{ target: { value: "Older workflow" } },
 		);
-		expect(mocks.inputs.at(-1)).toMatchObject({
-			search: "Older workflow",
-			offset: 0,
-			limit: 50,
-		});
+		expect(mocks.inputs.at(-1)?.search).toBeUndefined();
+		await waitFor(() =>
+			expect(mocks.inputs.at(-1)).toMatchObject({
+				search: "Older workflow",
+				offset: 0,
+				limit: 50,
+			}),
+		);
 	});
 	it("disables repeated creation while the save is pending", () => {
 		mocks.pending = true;
@@ -190,8 +198,9 @@ describe("unified workflow studio", () => {
 			screen.getByRole("button", { name: "Creating…" }),
 		).toBeDisabled();
 	});
-	it("opens the same real editor next to saved workflows", () => {
+	it("opens the same real editor next to saved workflows", async () => {
 		render(<WorkflowsList workflowId="a" />);
+		await screen.findByText("Editor for a");
 		expect(screen.getByText("Editor for a")).toBeInTheDocument();
 		expect(
 			screen.getByRole("button", { name: "Workflow a" }),
@@ -213,7 +222,7 @@ describe("unified workflow studio", () => {
 		expect(screen.queryByText("Workflow c")).not.toBeInTheDocument();
 		expect(mocks.inputs.at(-1)?.statuses).toEqual(["ACTIVE", "PUBLISHED"]);
 	});
-	it("combines schedule, status and search filters", () => {
+	it("combines schedule, status and search filters", async () => {
 		render(<WorkflowsList />);
 		fireEvent.click(screen.getByRole("button", { name: "Scheduled" }));
 		selectStatus("Paused");
@@ -224,7 +233,7 @@ describe("unified workflow studio", () => {
 			{ target: { value: "missing" } },
 		);
 		expect(
-			screen.getByText("No workflows found matching your filters"),
+			await screen.findByText("No workflows found matching your filters"),
 		).toBeInTheDocument();
 	});
 	it("has one creation control when the organization has no workflows", () => {
@@ -237,9 +246,10 @@ describe("unified workflow studio", () => {
 			screen.getByText("Your saved workflows will appear here."),
 		).toBeInTheDocument();
 	});
-	it("protects dirty edits before creating another workflow", () => {
+	it("protects dirty edits before creating another workflow", async () => {
 		const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
 		render(<WorkflowsList workflowId="a" />);
+		await screen.findByText("Editor for a");
 		fireEvent.click(screen.getByRole("button", { name: "Edit graph" }));
 		fireEvent.click(screen.getByRole("button", { name: "New workflow" }));
 		expect(confirm).toHaveBeenCalledWith(
@@ -258,8 +268,9 @@ describe("unified workflow studio", () => {
 			screen.getByRole("button", { name: "Try again" }),
 		).toBeInTheDocument();
 	});
-	it("collapses and reopens navigation without unmounting the editor", () => {
+	it("collapses and reopens navigation without unmounting the editor", async () => {
 		render(<WorkflowsList workflowId="a" />);
+		await screen.findByText("Editor for a");
 		fireEvent.click(
 			screen.getByRole("button", { name: "Hide workflow navigator" }),
 		);

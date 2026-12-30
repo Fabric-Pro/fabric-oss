@@ -4,7 +4,9 @@ import { useAnalytics } from "@analytics";
 import {
 	CONTEXT_EMBEDDING_RETRY_WINDOW_MS,
 	hasExtractionLifecycle,
+	isEmptyDirectUpload,
 } from "@repo/api/modules/projects/lib/extraction-lifecycle";
+import { classifyConversationPointer } from "@repo/database/src/project-context-presentation";
 import {
 	pmDetectedTypeDisplayName,
 	UPLOADED_TRANSCRIPT_PROVIDER,
@@ -68,6 +70,7 @@ import { cn } from "@ui/lib";
 import { formatDistanceToNow } from "date-fns";
 import type { LucideIcon } from "lucide-react";
 import {
+	ArrowLeftIcon,
 	CheckCircleIcon,
 	ChevronDownIcon,
 	CodeIcon,
@@ -84,6 +87,7 @@ import {
 	ImageIcon,
 	InfoIcon,
 	LinkIcon,
+	ListChecksIcon,
 	ListTreeIcon,
 	LoaderIcon,
 	LockIcon,
@@ -98,6 +102,7 @@ import {
 	TriangleAlertIcon,
 	XCircleIcon,
 } from "lucide-react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
@@ -129,16 +134,19 @@ import {
 	triggerBlobDownload,
 	triggerUrlDownload,
 } from "../lib/markdown-to-document";
+import {
+	cannotInspect,
+	projectSourceStage,
+} from "../lib/project-context-availability";
 import { projectContextPollInterval } from "../lib/project-context-polling";
 import { ContextQualityDialog } from "./ContextQualityDialog";
-import { ContextSelectionPanel } from "./ContextSelectionPanel";
+import type { BriefWorkspace } from "./ContextSelectionPanel";
 import {
 	ContextSourceDetailsDialog,
 	ContextSourceMetaLine,
 	EditSourceDetailsMenuItem,
 } from "./ContextSourceDetailsDialog";
 import { ContextSummaryPanel } from "./ContextSummaryPanel";
-import { ContextUploaderDialog } from "./ContextUploaderDialog";
 import { DownloadAllContextsButton } from "./DownloadAllContextsButton";
 import { documentFolderProvenance } from "./document-folders/use-document-folders";
 import { getOrpcCode } from "./field-mapping/orpc-error";
@@ -148,6 +156,7 @@ import {
 	type LinkContextScope,
 } from "./LinkContextManagePanel";
 import { LivingMemorySection } from "./LivingMemorySection";
+import { ProjectContextStella } from "./ProjectContextStella";
 import { ProjectSectionHero } from "./ProjectSectionHero";
 import { ProjectWorkspaceDocuments } from "./ProjectWorkspaceDocuments";
 import { RemoveLivingMemoryFolder } from "./RemoveLivingMemoryFolder";
@@ -156,6 +165,32 @@ import {
 	useLivingMemoryExclusion,
 } from "./repository-sync/useLivingMemoryExclusion";
 import { getPmToolBrandIcon } from "./stories/pm-sync/pm-tool-brand-icon";
+
+const warmSelector = () => {
+	void import("./ContextSelectionPanel").catch(() => {});
+};
+const ContextSelectionPanel = dynamic(
+	() =>
+		import("./ContextSelectionPanel").then((m) => m.ContextSelectionPanel),
+	{
+		loading: () => <Skeleton className="h-10 w-full rounded-xl" />,
+	},
+);
+const warmUploader = () => {
+	void import("./ContextUploaderDialog").catch(() => {});
+};
+const ContextUploaderDialog = dynamic(
+	() =>
+		import("./ContextUploaderDialog").then((m) => m.ContextUploaderDialog),
+	{
+		loading: () => (
+			<progress
+				aria-label="Loading Add Context"
+				className="fixed inset-x-0 top-0 z-50 h-1 w-full accent-foreground"
+			/>
+		),
+	},
+);
 
 /** Context types that can be read as a customer scope document (plan §Slice 1). */
 const SCOPE_INTAKE_TYPES = new Set(["FILE", "DOCUMENT", "TEXT"]);
@@ -220,6 +255,21 @@ function isContextDownloadable(ctx: RowContext): boolean {
 	return ctx.extractionStatus === "COMPLETED";
 }
 
+function channelLabel(ctx: RowContext) {
+	const meta = ctx.metadata as { channelName?: unknown } | null;
+	return typeof meta?.channelName === "string" &&
+		classifyConversationPointer(ctx)?.kind === "CHANNEL"
+		? meta.channelName
+		: undefined;
+}
+
+function sourceKind(ctx: RowContext) {
+	const provider = classifyConversationPointer(ctx)?.sourceSystem;
+	return provider === "Microsoft Teams"
+		? "Teams"
+		: provider || ctx.sourceType || ctx.type;
+}
+
 function getContextDisplayTitle(ctx: RowContext): string {
 	const meta = (ctx.metadata ?? {}) as {
 		title?: string;
@@ -231,6 +281,7 @@ function getContextDisplayTitle(ctx: RowContext): string {
 		meta.title ||
 		meta.sourceTitle ||
 		ctx.sourceTitle ||
+		channelLabel(ctx) ||
 		ctx.originalFilename ||
 		ctx.type
 	);
@@ -389,22 +440,11 @@ function SlackIcon({ className }: { className?: string }) {
 
 type IntegrationProviderConfigEntry = {
 	icon: React.ComponentType<{ className?: string }>;
-	gradient: string;
-	lightBg: string;
 	badgeLabel: string;
 	defaultTitle: string;
 };
 
-/**
- * Builds a PM-backlog provider entry (unified-project-setup spec §4.5 / D8,
- * Task 2.3). Reuses the shared brand icon for the detected PM type and uses
- * DESIGN TOKENS for the card visuals — `from-primary to-primary` /
- * `from-primary/10 to-primary/10` — so no NEW hardcoded hex is introduced in
- * this component (the pre-existing Slack/Teams brand-hex entries are out of
- * scope, §4.5). Status is never color-only: the recognizable brand icon is
- * always paired with a visible provider label (`badgeLabel`) per
- * `frontend/accessibility.md`.
- */
+// Keep the provider name visible alongside its brand icon.
 function pmBacklogProviderEntry(
 	detectedType: string,
 ): IntegrationProviderConfigEntry {
@@ -412,8 +452,6 @@ function pmBacklogProviderEntry(
 	const label = pmDetectedTypeDisplayName(detectedType) ?? "Backlog";
 	return {
 		icon: Icon,
-		gradient: "from-primary to-primary",
-		lightBg: "from-primary/10 to-primary/10",
 		badgeLabel: label,
 		defaultTitle: `${label} Backlog`,
 	};
@@ -426,15 +464,11 @@ const integrationProviderConfig: Record<
 > = {
 	SLACK: {
 		icon: SlackIcon,
-		gradient: "from-[#4A154B] to-[#611f69]",
-		lightBg: "from-[#4A154B]/10 to-[#611f69]/10",
 		badgeLabel: "Slack",
 		defaultTitle: "Slack Channel",
 	},
 	MICROSOFT_TEAMS: {
 		icon: MicrosoftTeamsIcon,
-		gradient: "from-[#464EB8] to-[#6264A7]",
-		lightBg: "from-[#464EB8]/10 to-[#6264A7]/10",
 		badgeLabel: "Teams",
 		defaultTitle: "Teams Chat",
 	},
@@ -445,8 +479,6 @@ const integrationProviderConfig: Record<
 	// entries above.
 	confluence: {
 		icon: ConfluenceIcon,
-		gradient: "from-primary to-primary",
-		lightBg: "from-primary/10 to-primary/10",
 		badgeLabel: "Confluence",
 		defaultTitle: "Confluence Page",
 	},
@@ -466,6 +498,8 @@ const integrationProviderConfig: Record<
 };
 
 type Props = {
+	workspace?: BriefWorkspace;
+	canRetryUploads?: boolean;
 	projectId: string;
 	/**
 	 * Opens the project's repository connection (Fizzy #3430): the same
@@ -474,15 +508,14 @@ type Props = {
 	 */
 	onConnectRepository?: () => void;
 	/**
-	 * The "Add meeting" actions the Meeting Digest has (Fizzy #3507), beside
-	 * Add Context. Absent when the viewer cannot change meeting sources.
+	 * The "Add meeting" actions the Meeting Digest has (Fizzy #3507), in Source tools. Absent when the viewer cannot change meeting sources.
 	 */
 	meetingActions?: React.ReactNode;
 	/** Linked meetings still waiting for their first transcript (Fizzy #3507). */
 	meetingPlaceholders?: React.ReactNode;
 	/**
 	 * The connected OneDrive and SharePoint document folders (Fizzy #2808),
-	 * shown above the list. Absent where the feature is off.
+	 * shown below the list. Absent where the feature is off.
 	 */
 	documentFolders?: React.ReactNode;
 	/**
@@ -500,57 +533,39 @@ const contextTypeConfig: Record<
 		// the icon slot accepts any className-taking component — mirrors
 		// `IntegrationProviderConfigEntry`.
 		icon: React.ComponentType<{ className?: string }>;
-		gradient: string;
-		lightBg: string;
 		label: string;
 	}
 > = {
 	FILE: {
 		icon: FileTextIcon,
-		gradient: "from-blue-500 to-indigo-500",
-		lightBg: "from-blue-500/10 to-indigo-500/10",
 		label: "File",
 	},
 	LINK: {
 		icon: LinkIcon,
-		gradient: "from-purple-500 to-pink-500",
-		lightBg: "from-purple-500/10 to-pink-500/10",
 		label: "Link",
 	},
 	TEXT: {
 		icon: TextIcon,
-		gradient: "from-amber-500 to-orange-500",
-		lightBg: "from-amber-500/10 to-orange-500/10",
 		label: "Text",
 	},
 	IMAGE: {
 		icon: ImageIcon,
-		gradient: "from-emerald-500 to-green-500",
-		lightBg: "from-emerald-500/10 to-green-500/10",
 		label: "Image",
 	},
 	SPREADSHEET: {
 		icon: FileSpreadsheetIcon,
-		gradient: "from-teal-500 to-cyan-500",
-		lightBg: "from-teal-500/10 to-cyan-500/10",
 		label: "Spreadsheet",
 	},
 	DOCUMENT: {
 		icon: FileIcon,
-		gradient: "from-rose-500 to-red-500",
-		lightBg: "from-rose-500/10 to-red-500/10",
 		label: "Document",
 	},
 	INTEGRATION: {
 		icon: MessageSquareIcon,
-		gradient: "from-violet-500 to-purple-600",
-		lightBg: "from-violet-500/10 to-purple-600/10",
 		label: "Integration",
 	},
 	MEETING_TRANSCRIPT: {
 		icon: MicIcon,
-		gradient: "from-[#464EB8] to-[#6264A7]",
-		lightBg: "from-[#464EB8]/10 to-[#6264A7]/10",
 		label: "Transcript",
 	},
 	// Slack huddle AI-notes canvases ingested as passive AI-Updates context.
@@ -558,8 +573,6 @@ const contextTypeConfig: Record<
 	// `pmBacklogProviderEntry`'s token-based card visuals.
 	SLACK_HUDDLE_NOTES: {
 		icon: SlackIcon,
-		gradient: "from-primary to-primary",
-		lightBg: "from-primary/10 to-primary/10",
 		label: "Huddle Notes",
 	},
 };
@@ -968,6 +981,8 @@ export function UrlContextCard({
 }
 
 export function ProjectContextsList({
+	canRetryUploads = false,
+	workspace,
 	projectId,
 	onConnectRepository,
 	meetingActions,
@@ -976,7 +991,13 @@ export function ProjectContextsList({
 	connectedDocumentFolderIds,
 }: Props) {
 	const { organizationId, organizationSlug } = useOrganizationContext();
-	const [uploaderOpen, setUploaderOpen] = useState(false);
+	const [view, setView] = useState<"initial" | "open" | "closed">("initial");
+	const usingSources = !!workspace && view === "open";
+	const workspaceId = useId();
+	const [toolsOpen, setToolsOpen] = useState(false);
+	const toolsId = useId();
+	// Wait for first use, then preserve the dialog's local queue across dismissals.
+	const [uploaderOpen, setUploaderOpen] = useState<boolean>();
 	// Context Source Type Labeling (#1888): the row menus flip this target;
 	// the ONE dialog rendering it lives outside every Radix menu tree.
 	const [detailsTarget, setDetailsTarget] = useState<{
@@ -995,6 +1016,7 @@ export function ProjectContextsList({
 		? `/app/${organizationSlug}/projects/${projectId}`
 		: `/app/projects/${projectId}`;
 	const t = useTranslations("tooltips.contextSources");
+	const brief = useTranslations("contextBrief");
 	const tDownload = useTranslations("projects.contexts.download");
 	const tScope = useTranslations("projects.contexts.scopeIntake");
 	const tDuplicates = useTranslations("projects.contexts.duplicates");
@@ -1384,7 +1406,13 @@ export function ProjectContextsList({
 		);
 	};
 
-	const { data, isLoading, error } = useQuery(
+	const {
+		data,
+		isLoading,
+		error,
+		refetch: refreshSources,
+		isFetching: refreshingSources,
+	} = useQuery(
 		orpc.projects.contexts.list.queryOptions({
 			input: { projectId, organizationId },
 			refetchInterval: (query) =>
@@ -1440,6 +1468,7 @@ export function ProjectContextsList({
 		() => new Set((linkedSourceGate?.subjects ?? []).map((s) => s.id)),
 		[linkedSourceGate],
 	);
+	const tSource = useTranslations("projects.contexts.selection");
 	const tRetry = useTranslations("projects.contexts.contextRetry");
 	const retryStalled = useMutation({
 		mutationFn: (contextId: string) =>
@@ -2037,6 +2066,7 @@ export function ProjectContextsList({
 	const [pendingReveal, setPendingReveal] = useState<string | null>(null);
 	const revealContext = useCallback(
 		(contextId: string) => {
+			setView((previous) => (previous === "open" ? "closed" : previous));
 			const location = contextLocations.get(contextId);
 			if (location && location.groups.length > 0) {
 				setExpandedGroups(
@@ -2113,7 +2143,13 @@ export function ProjectContextsList({
 		) {
 			return null;
 		}
-		if (!stalledIds.has(contextId) && !failedNotion) {
+		const failedFile =
+			row?.extractionStatus === "FAILED" && isEmptyDirectUpload(row);
+		if (
+			failedFile
+				? !canRetryUploads
+				: !stalledIds.has(contextId) && !failedNotion
+		) {
 			return null;
 		}
 		const retrying = retryingId === contextId;
@@ -2124,7 +2160,7 @@ export function ProjectContextsList({
 			>
 				<span className="flex items-center gap-1 text-destructive text-xs">
 					<TriangleAlertIcon className="size-3" aria-hidden="true" />
-					{tRetry("stuck")}
+					{failedFile ? brief("fileRetryHint") : tRetry("stuck")}
 				</span>
 				<Button
 					type="button"
@@ -2191,7 +2227,6 @@ export function ProjectContextsList({
 	// list always has.
 	const renderContextCard = (
 		context: ListedContext,
-		index: number,
 		synced?: { name: string; path: string },
 	) => {
 		// Editorial LINK card branch.
@@ -2271,6 +2306,7 @@ export function ProjectContextsList({
 		// behind a word implying all was well, and collided
 		// with the URL sources' genuine "Live" refresh mode.
 		const rowHasExtractionLifecycle = hasExtractionLifecycle(context);
+		const stage = projectSourceStage(context, false);
 
 		// Use provider-specific config for integrations, fall back to base
 		const providerOverride =
@@ -2278,8 +2314,6 @@ export function ProjectContextsList({
 				? integrationProviderConfig[metadata.provider]
 				: undefined;
 		const Icon = providerOverride?.icon ?? baseConfig.icon;
-		const cardGradient = providerOverride?.gradient ?? baseConfig.gradient;
-		const cardLightBg = providerOverride?.lightBg ?? baseConfig.lightBg;
 		const badgeLabel =
 			providerOverride?.badgeLabel ??
 			(isIntegration
@@ -2296,6 +2330,7 @@ export function ProjectContextsList({
 			metadata.title ||
 			metadata.sourceTitle ||
 			context.sourceTitle ||
+			channelLabel(context) ||
 			(isIntegration
 				? (providerOverride?.defaultTitle ?? "Integration")
 				: context.type);
@@ -2303,7 +2338,11 @@ export function ProjectContextsList({
 		// Derive a description for integration contexts from available metadata
 		let description = metadata.description;
 		if (!description && isIntegration) {
-			if (metadata.provider === "SLACK" && metadata.channelName) {
+			if (
+				metadata.provider === "SLACK" &&
+				metadata.channelName &&
+				title !== metadata.channelName
+			) {
 				description = `#${metadata.channelName}`;
 			} else if (metadata.provider === "MICROSOFT_TEAMS") {
 				if (
@@ -2333,45 +2372,52 @@ export function ProjectContextsList({
 				data-context-id={context.id}
 				tabIndex={-1}
 				className={cn(
-					"group relative overflow-hidden rounded-lg border bg-card/50 backdrop-blur-sm transition-all",
-					"hover:border-primary/30 hover:shadow-lg",
-					`animate-stagger-${Math.min(index + 1, 5)}`,
+					"min-w-0 bg-background hover:bg-muted/40 focus-within:bg-muted/40 motion-safe:transition-colors",
 					stalledIds.has(context.id) && STALLED_ROW_OUTLINE,
 				)}
 			>
-				{/* Gradient background on hover */}
-				<div
-					className={cn(
-						"absolute inset-0 bg-gradient-to-br opacity-0 transition-opacity group-hover:opacity-100",
-						cardLightBg,
-					)}
-				/>
-
-				<div className="relative z-10 p-4">
-					<div className="flex items-start justify-between gap-3">
+				<div className="px-2 py-3">
+					<div className="flex items-start justify-between gap-2">
 						<div className="flex items-start gap-3 flex-1 min-w-0">
-							{/* Icon with gradient */}
-							<div
-								className={cn(
-									"shrink-0 rounded-lg bg-gradient-to-br p-2.5 transition-transform group-hover:scale-110",
-									cardGradient,
-								)}
-							>
-								<Icon className="size-5 text-white" />
-							</div>
-
-							{/* Content */}
+							<Icon
+								className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+								aria-hidden
+							/>
 							<div className="min-w-0 flex-1">
-								<div className="flex items-center gap-2">
-									<h3 className="truncate font-semibold text-sm">
-										{title}
-									</h3>
-									<Badge
-										variant="outline"
-										className="shrink-0 border-foreground/20 text-xs"
-									>
-										{badgeLabel}
-									</Badge>
+								<div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+									{context.type === "TEXT" &&
+									context.contentPreview?.trim() ? (
+										<details className="group/preview min-w-0 open:basis-full">
+											<summary className="flex cursor-pointer list-none items-center gap-1.5 rounded-sm focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+												<h3 className="min-w-0 text-sm font-medium [overflow-wrap:anywhere]">
+													{title}
+												</h3>
+												<ChevronDownIcon
+													aria-hidden
+													className="size-3.5 shrink-0 text-muted-foreground group-open/preview:rotate-180"
+												/>
+											</summary>
+											<p className="my-2 max-w-prose whitespace-pre-wrap text-sm leading-relaxed [overflow-wrap:anywhere]">
+												{context.contentPreview}
+												{(context.contentLength ?? 0) >
+													context.contentPreview
+														.length && "…"}
+											</p>
+										</details>
+									) : (
+										<h3 className="min-w-0 text-sm font-medium [overflow-wrap:anywhere]">
+											{title}
+										</h3>
+									)}
+									<ContextSourceMetaLine
+										sourceType={context.sourceType}
+										aiInstructions={context.aiInstructions}
+									/>
+									{(!context.sourceType || isIntegration) && (
+										<span className="text-xs text-muted-foreground">
+											{badgeLabel}
+										</span>
+									)}
 									{context.repositorySyncId && (
 										<Badge
 											variant="outline"
@@ -2410,10 +2456,6 @@ export function ProjectContextsList({
 									</p>
 								)}
 
-								<ContextSourceMetaLine
-									sourceType={context.sourceType}
-									aiInstructions={context.aiInstructions}
-								/>
 								{description && (
 									<p className="mt-1 line-clamp-2 text-muted-foreground text-sm">
 										{description}
@@ -2421,14 +2463,28 @@ export function ProjectContextsList({
 								)}
 
 								{/* Meta info */}
-								<div className="mt-2 flex flex-wrap items-center gap-3 text-muted-foreground text-xs">
-									{/* Live connections report "Connected"; anything
-									    with a real extraction pipeline reports its
-									    actual status. */}
-									{!rowHasExtractionLifecycle ? (
-										<span className="flex items-center gap-1 text-success">
-											<CheckCircleIcon className="size-3" />
-											Connected
+								<div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground text-xs">
+									{/* A connection can exist before any readable text.
+									    Keep extraction and search errors visible separately. */}
+									{!rowHasExtractionLifecycle ||
+									(stage === "sourceEmpty" &&
+										!isStoredButNotSearchable(context)) ? (
+										<span
+											className={cn(
+												"flex items-center gap-1",
+												!cannotInspect(stage) &&
+													"text-success",
+											)}
+										>
+											{!cannotInspect(stage) && (
+												<CheckCircleIcon
+													aria-hidden
+													className="size-3"
+												/>
+											)}
+											{stage === "liveSource"
+												? "Connected"
+												: tSource(stage)}
 										</span>
 									) : (
 										<span
@@ -2453,6 +2509,13 @@ export function ProjectContextsList({
 										</span>
 									)}
 
+									{rowHasExtractionLifecycle &&
+										stage === "sourceTooLarge" && (
+											<span>
+												{tSource("sourceTooLarge")}
+											</span>
+										)}
+
 									{/* Importing as document badge (tagged but document not yet created) */}
 									{metadata.documentTag && (
 										<span className="flex animate-pulse items-center gap-1 text-highlight">
@@ -2462,16 +2525,9 @@ export function ProjectContextsList({
 										</span>
 									)}
 
-									{/* Embedded status. Was hidden for every integration,
-									    which suppressed it for Google Docs — the one
-									    integration that really does get embedded. */}
 									{context.embeddedAt && (
-										<span className="flex items-center gap-1 text-success">
-											<CheckCircleIcon className="size-3" />
-											Embedded
-										</span>
+										<span>Embedded</span>
 									)}
-
 									{/* A file in a Store only write folder is kept
 									    and readable but never embedded. */}
 									{context.indexingExcluded && (
@@ -2526,8 +2582,7 @@ export function ProjectContextsList({
 							</div>
 						</div>
 
-						{/* Actions - visible on hover */}
-						<div className="flex shrink-0 items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+						<div className="flex shrink-0 items-center text-muted-foreground">
 							<DropdownMenu>
 								<Tooltip>
 									<TooltipTrigger asChild>
@@ -2536,7 +2591,7 @@ export function ProjectContextsList({
 												variant="ghost"
 												size="icon"
 												aria-label="More options"
-												className="size-8 bg-card/50 backdrop-blur-sm"
+												className="size-8 rounded-lg"
 												onClick={(e) =>
 													e.stopPropagation()
 												}
@@ -2665,15 +2720,22 @@ export function ProjectContextsList({
 
 	if (isLoading) {
 		return (
-			<div className="grid gap-4 sm:grid-cols-2">
+			<div className="space-y-2" aria-busy="true">
 				{[1, 2, 3, 4].map((i) => (
-					<Skeleton key={i} className="h-32 w-full rounded-lg" />
+					<Skeleton key={i} className="h-12 w-full rounded-lg" />
 				))}
 			</div>
 		);
 	}
 
-	if (error) {
+	// A temporary refetch failure must not unmount a draft or its dispatch receipt.
+	// Never retain the view after an access refusal or disappearance.
+	const status =
+		error && "status" in error ? Number(error.status) : undefined;
+	if (
+		error &&
+		(!data || (status && status < 500 && status !== 429 && status !== 408))
+	) {
 		// Inline, contained error (FR-6 / AC5) — a bordered card rather than a
 		// crash or full-page takeover. The transcript list shares this single
 		// contexts query, so a list-load failure surfaces here for the whole
@@ -2707,7 +2769,10 @@ export function ProjectContextsList({
 	).length;
 	const readyCount = contexts.filter(
 		(context) =>
-			(context as ReadinessRow).extractionStatus === "COMPLETED" &&
+			(context.directReadState && !hasExtractionLifecycle(context)
+				? !cannotInspect(projectSourceStage(context, false))
+				: context.extractionStatus === "COMPLETED" &&
+					context.directReadState !== "empty") &&
 			!isStoredButNotSearchable(context as ReadinessRow),
 	).length;
 	// Only rows with real background work. A live integration's status is
@@ -2737,142 +2802,235 @@ export function ProjectContextsList({
 	}, 0);
 
 	return (
-		<div ref={listRootRef} className="space-y-6">
+		<div ref={listRootRef} className="space-y-4">
+			{error && (
+				<div
+					role="alert"
+					className="flex flex-wrap items-center gap-2 text-sm"
+				>
+					{brief("refreshWarning")}
+					<Button
+						size="sm"
+						variant="outline"
+						disabled={refreshingSources}
+						onClick={() => void refreshSources()}
+					>
+						{brief("refreshRetry")}
+					</Button>
+				</div>
+			)}
 			<ProjectSectionHero
-				eyebrow="Project Context"
-				title="Reference material, research, and supporting signal"
-				description="Bring in the files, links, notes, and integrations that make project recommendations more grounded and document generation more accurate."
+				compact
+				title={brief("context")}
 				getStartedPageId="context"
 				badges={
-					<>
-						<div className="rounded-full border border-border/60 bg-background/50 px-3 py-1.5 text-xs uppercase tracking-wide text-muted-foreground">
-							{contexts.length} context item
-							{contexts.length !== 1 ? "s" : ""}
-						</div>
-						<div className="rounded-full border border-border/60 bg-background/50 px-3 py-1.5 text-xs uppercase tracking-wide text-muted-foreground">
-							Files, links, notes, and imports
-						</div>
-					</>
+					<div
+						data-onboarding-target="context-readiness"
+						aria-live="polite"
+						aria-atomic="true"
+						className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground"
+					>
+						<span>
+							<span data-testid="context-readiness-ready">
+								{readyCount}
+							</span>{" "}
+							{brief("ready")}
+						</span>
+						<span hidden={activeCount === 0}>
+							<span data-testid="context-readiness-active">
+								{activeCount}
+							</span>{" "}
+							{brief("processing")}
+						</span>
+						<span hidden={failedCount === 0}>
+							<span data-testid="context-readiness-failed">
+								{failedCount}
+							</span>{" "}
+							{brief("failed")}
+						</span>
+					</div>
 				}
 				aside={
-					<div className="flex h-full flex-col justify-between">
-						<div>
-							<p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-								Context Readiness
-							</p>
-							<div
-								data-onboarding-target="context-readiness"
-								className="mt-4 grid grid-cols-3 gap-3"
+					<div className="flex flex-wrap items-center gap-1 max-sm:w-full max-sm:justify-between max-sm:[&_button]:px-1.5">
+						<Button
+							size="sm"
+							variant="ghost"
+							data-onboarding-target="context-tools"
+							title={brief("sourceActions")}
+							aria-controls={toolsId}
+							aria-expanded={toolsOpen}
+							onClick={() => setToolsOpen((v) => !v)}
+							className="gap-1.5 rounded-lg text-muted-foreground"
+						>
+							<MoreVerticalIcon
+								aria-hidden
+								className="size-4 sm:hidden"
+							/>
+							<span className="sr-only sm:not-sr-only">
+								{brief("sourceActions")}
+							</span>
+							<ChevronDownIcon
+								aria-hidden
+								className={cn(
+									"hidden size-3.5 sm:block",
+									toolsOpen && "rotate-180",
+								)}
+							/>
+						</Button>
+						{workspace && (
+							<ProjectContextStella
+								projectId={projectId}
+								projectName={workspace.projectName}
+								ready={readyCount}
+								processing={activeCount}
+								failed={failedCount}
+								selecting={usingSources}
+							/>
+						)}
+						{workspace && (
+							<Button
+								type="button"
+								size="sm"
+								variant="ghost"
+								className="gap-1.5 rounded-lg font-normal max-sm:[&_svg]:hidden"
+								aria-controls={workspaceId}
+								aria-expanded={usingSources}
+								data-onboarding-target="context-brief"
+								onMouseEnter={warmSelector}
+								onFocus={warmSelector}
+								onClick={() => {
+									setToolsOpen(false);
+									setView(usingSources ? "closed" : "open");
+								}}
 							>
-								<div className="rounded-lg border border-border/60 bg-background/50 p-3 text-center">
-									<p
-										className="text-2xl font-semibold tabular-nums text-foreground"
-										data-testid="context-readiness-ready"
-									>
-										{readyCount}
-									</p>
-									<p className="mt-1 text-[11px] uppercase tracking-wide text-muted-foreground">
-										Ready
-									</p>
-								</div>
-								<div className="rounded-lg border border-border/60 bg-background/50 p-3 text-center">
-									<p
-										className="text-2xl font-semibold tabular-nums text-primary"
-										data-testid="context-readiness-active"
-									>
-										{activeCount}
-									</p>
-									<p className="mt-1 text-[11px] uppercase tracking-wide text-muted-foreground">
-										Active
-									</p>
-								</div>
-								<div className="rounded-lg border border-border/60 bg-background/50 p-3 text-center">
-									<p
-										className="text-2xl font-semibold tabular-nums text-foreground/75"
-										data-testid="context-readiness-failed"
-									>
-										{failedCount}
-									</p>
-									<p className="mt-1 text-[11px] uppercase tracking-wide text-muted-foreground">
-										Needs Care
-									</p>
-								</div>
-							</div>
-						</div>
-						<div className="mt-6 rounded-lg border border-border/60 bg-card/40 p-4">
-							<p className="text-xs uppercase tracking-wide text-muted-foreground">
-								Next Move
-							</p>
-							<p className="mt-2 text-sm text-foreground/85">
-								Add raw source material here before regenerating
-								documents or roadmaps so the outputs reflect the
-								full project picture.
-							</p>
-							<div className="mt-4 flex flex-wrap items-center gap-2">
-								<Tooltip>
-									<TooltipTrigger asChild>
-										<Button
-											data-onboarding-target="context-add"
-											onClick={() =>
-												setUploaderOpen(true)
-											}
-											className="gap-2 border border-primary/20 bg-primary/12 text-primary-active hover:bg-primary/18"
-											variant="ghost"
-										>
-											<PlusIcon className="size-4" />
-											Add Context
-										</Button>
-									</TooltipTrigger>
-									<TooltipContent>
-										{t("addContext")}
-									</TooltipContent>
-								</Tooltip>
-								{meetingActions && (
-									<span data-onboarding-target="context-add-meeting">
-										{meetingActions}
-									</span>
-								)}
-								{onConnectRepository && (
-									<Button
-										variant="outline"
-										className="gap-2"
-										onClick={onConnectRepository}
-									>
-										<CodeIcon
-											className="size-4"
-											aria-hidden="true"
-										/>
-										Connect repository
-									</Button>
-								)}
-								<DownloadAllContextsButton
-									projectId={projectId}
-									organizationId={organizationId}
-									totalContexts={contexts.length}
-									totalBytesEstimate={totalBytesEstimate}
-								/>
-								<span data-onboarding-target="context-quality">
-									<ContextQualityDialog
-										projectId={projectId}
-										organizationId={organizationId}
-										sources={contexts.map((source) => ({
-											id: source.id,
-											title: getContextDisplayTitle(
-												source,
-											),
-											version: [
-												source.contentHash,
-												source.updatedAt,
-												source.extractionStatus,
-											].join(":"),
-										}))}
+								{usingSources ? (
+									<ArrowLeftIcon
+										aria-hidden
+										className="size-4"
 									/>
-								</span>
-							</div>
-						</div>
+								) : (
+									<ListChecksIcon
+										aria-hidden
+										className="size-4"
+									/>
+								)}
+								{brief(usingSources ? "back" : "title")}
+							</Button>
+						)}
+						<Tooltip>
+							<TooltipTrigger asChild>
+								<Button
+									data-onboarding-target="context-add"
+									onMouseEnter={warmUploader}
+									onFocus={warmUploader}
+									onClick={() => setUploaderOpen(true)}
+									className="gap-1 rounded-lg bg-foreground text-background hover:bg-foreground/85"
+									size="sm"
+									variant="ghost"
+								>
+									<PlusIcon className="size-4 max-sm:hidden" />
+									Add Context
+								</Button>
+							</TooltipTrigger>
+							<TooltipContent>{t("addContext")}</TooltipContent>
+						</Tooltip>
 					</div>
 				}
 			/>
+			<div
+				hidden={!toolsOpen}
+				id={toolsId}
+				className={cn(
+					"flex flex-wrap items-center justify-end gap-2",
+					!toolsOpen && "hidden",
+				)}
+			>
+				{meetingActions && (
+					<span data-onboarding-target="context-add-meeting">
+						{meetingActions}
+					</span>
+				)}
+				{onConnectRepository && (
+					<Button
+						variant="outline"
+						className="gap-2"
+						onClick={onConnectRepository}
+					>
+						<CodeIcon className="size-4" aria-hidden="true" />
+						Connect repository
+					</Button>
+				)}
+				<DownloadAllContextsButton
+					projectId={projectId}
+					organizationId={organizationId}
+					totalContexts={contexts.length}
+					totalBytesEstimate={totalBytesEstimate}
+				/>
+				<span data-onboarding-target="context-quality">
+					<ContextQualityDialog
+						projectId={projectId}
+						organizationId={organizationId}
+						sources={contexts
+							.filter(
+								(source) =>
+									!cannotInspect(
+										projectSourceStage(
+											source,
+											stalledIds.has(source.id),
+										),
+									),
+							)
+							.map((source) => ({
+								id: source.id,
+								title: getContextDisplayTitle(source),
+								version: [
+									source.contentHash,
+									source.captureVersion,
+									source.updatedAt,
+									source.extractionStatus,
+								].join(":"),
+							}))}
+					/>
+				</span>
+			</div>
+			<div
+				id={workspaceId}
+				hidden={!!workspace && !usingSources}
+				data-onboarding-target={workspace ? undefined : "context-brief"}
+			>
+				{(!workspace || view !== "initial") && (
+					<ContextSelectionPanel
+						embedded={!!workspace}
+						initialBudget={workspace ? 4096 : undefined}
+						refreshing={refreshingSources}
+						onRefresh={() => {
+							void refreshSources();
+							void refetchCapabilityGates();
+						}}
+						workspace={workspace}
+						projectId={projectId}
+						organizationId={organizationId}
+						sources={contexts.map((source) => ({
+							id: source.id,
+							title: getContextDisplayTitle(source),
+							kind: sourceKind(source),
+							stage: projectSourceStage(
+								source,
+								stalledIds.has(source.id),
+							),
+							observedAt: source.updatedAt
+								? new Date(source.updatedAt).toISOString()
+								: undefined,
+							version: [
+								source.contentHash,
+								source.captureVersion,
+								source.extractionStatus,
+								source.indexingExcluded,
+							].join(":"),
+						}))}
+					/>
+				)}
+			</div>
 
 			{/*
 			 * Whether the linked sources on this page can actually be used
@@ -2896,26 +3054,6 @@ export function ProjectContextsList({
 			/>
 
 			{meetingPlaceholders}
-			{documentFolders}
-			<ContextSummaryPanel projectId={projectId} />
-			<ProjectWorkspaceDocuments
-				projectId={projectId}
-				organizationId={organizationId}
-				organizationSlug={organizationSlug}
-			/>
-			<ContextSelectionPanel
-				projectId={projectId}
-				organizationId={organizationId}
-				sources={contexts.map((source) => ({
-					id: source.id,
-					title: getContextDisplayTitle(source),
-					version: [
-						source.contentHash,
-						source.updatedAt,
-						source.extractionStatus,
-					].join(":"),
-				}))}
-			/>
 			{/* Scope intake progress */}
 			{scopeIntakeContextId && intakeProgressQuery.data && (
 				<output className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-foreground/10 bg-muted px-4 py-3 text-sm">
@@ -3039,41 +3177,36 @@ export function ProjectContextsList({
 
 			{/* Contexts list */}
 			{contexts.length === 0 ? (
-				<div className="space-y-6">
+				<div hidden={usingSources} className="space-y-6">
 					{/* A sync whose runs all fail leaves no file to list, so its
 					    failure and the offer to set one up show here too. */}
 					{showLivingMemorySection && (
 						<LivingMemorySection {...livingMemoryProps} />
 					)}
-					<div className="flex flex-col items-center justify-center rounded-lg border border-border/60 bg-card/40 py-16 backdrop-blur-sm">
-						<div className="mb-4 rounded-lg border border-primary/15 bg-primary/10 p-4 text-primary-active">
-							<FolderIcon className="size-8 text-primary" />
+					<div className="flex items-start gap-3 border-t py-8">
+						<FolderIcon
+							aria-hidden
+							className="mt-0.5 size-5 text-muted-foreground"
+						/>
+						<div>
+							<h3 className="text-sm font-medium">
+								No context yet
+							</h3>
+							<p className="mt-1 max-w-prose text-sm text-muted-foreground">
+								{brief("emptyHint")}
+							</p>
 						</div>
-						<p className="mb-2 font-medium text-foreground/70">
-							No context yet
-						</p>
-						<p className="mb-6 max-w-md text-center text-muted-foreground text-sm">
-							Add files, links, or text to provide context for
-							your project. This helps generate better, more
-							accurate documents.
-						</p>
-						<Tooltip>
-							<TooltipTrigger asChild>
-								<Button
-									onClick={() => setUploaderOpen(true)}
-									className="gap-2 border border-primary/20 bg-primary/12 text-primary-active hover:bg-primary/18"
-									variant="ghost"
-								>
-									<SparklesIcon className="size-4" />
-									Add First Context
-								</Button>
-							</TooltipTrigger>
-							<TooltipContent>{t("addContext")}</TooltipContent>
-						</Tooltip>
 					</div>
 				</div>
 			) : (
-				<div className="space-y-4">
+				<div hidden={usingSources} className="space-y-4">
+					{otherContexts.length > 0 && (
+						<div className="grid min-w-0 grid-cols-[minmax(0,1fr)] divide-y divide-border">
+							{otherContexts.map((context) =>
+								renderContextCard(context),
+							)}
+						</div>
+					)}
 					{/* Integration groups: Meetings, Teams, Notion. The grid
 					    always renders so the Meeting Transcripts empty state
 					    (FR-5 / D6) can take the place of the meetings group
@@ -3164,15 +3297,8 @@ export function ProjectContextsList({
 											}
 											className="flex w-full items-center gap-3 p-4 text-left transition-colors hover:bg-muted/40"
 										>
-											<div
-												className={cn(
-													"shrink-0 rounded-lg bg-gradient-to-br p-2.5",
-													contextTypeConfig
-														.MEETING_TRANSCRIPT
-														.gradient,
-												)}
-											>
-												<MicIcon className="size-5 text-white" />
+											<div className="shrink-0 rounded-lg bg-muted p-2">
+												<MicIcon className="size-5 text-muted-foreground" />
 											</div>
 											<div className="min-w-0 flex-1">
 												<div className="flex items-center gap-2">
@@ -3576,40 +3702,20 @@ export function ProjectContextsList({
 							    meeting-sync settings. */}
 						{transcriptGroups.length === 0 && (
 							<div
-								className="flex flex-col items-start gap-3 rounded-lg border border-border bg-card p-6"
+								className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground sm:col-span-2"
 								data-testid="meeting-transcripts-empty"
 							>
-								<div className="flex items-center gap-3">
-									<div className="shrink-0 rounded-md border border-border bg-muted p-2 text-muted-foreground">
-										<MicIcon
-											className="size-5"
-											aria-hidden="true"
-										/>
-									</div>
-									<h3 className="font-semibold text-sm">
-										Meeting Transcripts
-									</h3>
-								</div>
-								<p className="text-muted-foreground text-sm">
-									No meeting transcripts yet. Link a Microsoft
-									Teams meeting to this project to start
-									syncing transcripts.
-								</p>
-								<Button
-									asChild
-									variant="default"
-									className="mt-1"
+								<MicIcon aria-hidden className="size-4" />
+								<span>No meeting transcripts yet.</span>
+								<Link
+									className="rounded-sm text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+									href={`${projectBasePath}?tab=settings`}
+									data-testid="meeting-transcripts-empty-cta"
 								>
-									<Link
-										href={`${projectBasePath}?tab=settings`}
-										data-testid="meeting-transcripts-empty-cta"
-									>
-										Link a Teams meeting
-									</Link>
-								</Button>
+									Link a Teams meeting
+								</Link>
 							</div>
 						)}
-
 						{/* Teams chats group */}
 						{teamsGroup && (
 							<div
@@ -3624,8 +3730,8 @@ export function ProjectContextsList({
 									onClick={() => toggleGroup("teams-chats")}
 									className="flex w-full items-center gap-3 p-4 text-left transition-colors hover:bg-muted/40"
 								>
-									<div className="shrink-0 rounded-lg bg-gradient-to-br from-[#464EB8] to-[#6264A7] p-2.5">
-										<MicrosoftTeamsIcon className="size-5 text-white" />
+									<div className="shrink-0 rounded-lg bg-muted p-2">
+										<MicrosoftTeamsIcon className="size-5 text-muted-foreground" />
 									</div>
 									<div className="min-w-0 flex-1">
 										<div className="flex items-center gap-2">
@@ -3715,7 +3821,7 @@ export function ProjectContextsList({
 																context.aiInstructions
 															}
 														/>
-														<div className="mt-1 flex flex-wrap items-center gap-3 text-muted-foreground text-xs">
+														<div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground text-xs">
 															<span>
 																{formatDistanceToNow(
 																	new Date(
@@ -3733,6 +3839,17 @@ export function ProjectContextsList({
 																	}
 																</span>
 															)}
+															{context.directReadState &&
+																!notReadableByViewer && (
+																	<span>
+																		{tSource(
+																			projectSourceStage(
+																				context,
+																				false,
+																			),
+																		)}
+																	</span>
+																)}
 															{context.embeddedAt && (
 																<span className="flex items-center gap-1 text-success">
 																	<CheckCircleIcon className="size-3" />
@@ -3880,8 +3997,8 @@ export function ProjectContextsList({
 									}
 									className="flex w-full items-center gap-3 p-4 text-left transition-colors hover:bg-muted/40"
 								>
-									<div className="shrink-0 rounded-lg bg-gradient-to-br from-stone-500 to-stone-700 p-2.5">
-										<NotionIcon className="size-5 text-white" />
+									<div className="shrink-0 rounded-lg bg-muted p-2">
+										<NotionIcon className="size-5 text-muted-foreground" />
 									</div>
 									<div className="min-w-0 flex-1">
 										<div className="flex items-center gap-2">
@@ -3953,7 +4070,7 @@ export function ProjectContextsList({
 																context.aiInstructions
 															}
 														/>
-														<div className="mt-1 flex flex-wrap items-center gap-3 text-muted-foreground text-xs">
+														<div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground text-xs">
 															<span>
 																{formatDistanceToNow(
 																	new Date(
@@ -4233,16 +4350,14 @@ export function ProjectContextsList({
 												id={panelId}
 												className="grid grid-cols-[minmax(0,1fr)] gap-4 border-t p-4 sm:grid-cols-2"
 											>
-												{folder.files.map(
-													(file, index) =>
-														renderContextCard(
-															file.context,
-															index,
-															{
-																name: file.name,
-																path: file.path,
-															},
-														),
+												{folder.files.map((file) =>
+													renderContextCard(
+														file.context,
+														{
+															name: file.name,
+															path: file.path,
+														},
+													),
 												)}
 												{(
 													leftOut.byFolder.get(
@@ -4278,20 +4393,18 @@ export function ProjectContextsList({
 							) : null}
 						</LivingMemorySection>
 					)}
-
-					{/* Other context items */}
-					{/* `grid-cols-[minmax(0,1fr)]` caps the single-column mobile
-					    layout so a card with a long unbroken title (e.g. a raw
-					    URL) can't grow the column past the container; `sm:grid-cols-2`
-					    already uses `minmax(0,1fr)` columns above the breakpoint. */}
-					<div className="grid grid-cols-[minmax(0,1fr)] gap-4 sm:grid-cols-2">
-						{otherContexts.map((context, index) =>
-							renderContextCard(context, index),
-						)}
-					</div>
 				</div>
 			)}
 
+			<div hidden={usingSources} className="space-y-4">
+				{documentFolders}
+				<ContextSummaryPanel projectId={projectId} />
+				<ProjectWorkspaceDocuments
+					projectId={projectId}
+					organizationId={organizationId}
+					organizationSlug={organizationSlug}
+				/>
+			</div>
 			{/* Remove-duplicates confirmation (Fizzy #2619). */}
 			<AlertDialog
 				open={confirmRemoveDuplicatesOpen}
@@ -4333,11 +4446,18 @@ export function ProjectContextsList({
 			</AlertDialog>
 
 			{/* Context uploader dialog */}
-			<ContextUploaderDialog
-				projectId={projectId}
-				open={uploaderOpen}
-				onOpenChange={setUploaderOpen}
-			/>
+			{uploaderOpen !== undefined && (
+				<ContextUploaderDialog
+					key={JSON.stringify([
+						organizationId,
+						projectId,
+						workspace?.viewerId,
+					])}
+					projectId={projectId}
+					open={uploaderOpen}
+					onOpenChange={setUploaderOpen}
+				/>
+			)}
 
 			{/* Source details dialog (#1888) — ONE instance outside every
 			    Radix menu tree; row menus flip `detailsTarget` to open it. */}

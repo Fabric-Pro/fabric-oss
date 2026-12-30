@@ -1,10 +1,8 @@
 "use client";
 
-import {
+import type {
 	AppBridge,
-	buildAllowAttribute,
-	type McpUiHostContext,
-	PostMessageTransport,
+	McpUiHostContext,
 } from "@modelcontextprotocol/ext-apps/app-bridge";
 import { useRouteProjectId } from "@saas/projects/hooks/use-route-project-id";
 import {
@@ -14,14 +12,31 @@ import {
 } from "@ui/components/tooltip";
 import { cn } from "@ui/lib";
 import { MaximizeIcon, MinimizeIcon, RefreshCwIcon } from "lucide-react";
+import dynamic from "next/dynamic";
 import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ExcalidrawPreview } from "./ExcalidrawPreview";
+
 import { extractCheckpointId, normalizeToolArgs } from "./mcp-scene-utils";
+
+const ExcalidrawPreview = dynamic(
+	() => import("./ExcalidrawPreview").then((m) => m.ExcalidrawPreview),
+	{
+		loading: () => (
+			<output
+				className="block h-64 rounded-lg bg-muted motion-safe:animate-pulse"
+				aria-label="Loading diagram"
+			/>
+		),
+	},
+);
 
 // Each entry includes the asset base and permissions used on cold and warm
 // loads. Share the in-flight promise with prefetch, never a tool result.
-type AppResource = { html: string; allow: string };
+type AppResource = {
+	html: string;
+	allow: string;
+	bridge: typeof import("@modelcontextprotocol/ext-apps/app-bridge");
+};
 const resources = new Map<
 	string,
 	{ expires: number; request: Promise<AppResource> }
@@ -43,11 +58,15 @@ async function requestResource({
 	configId,
 	resourceUri,
 }: McpAppFrameProps): Promise<AppResource> {
-	const response = await fetch("/api/mcp-app/resource", {
-		method: "POST",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({ configId, resourceUri, organizationId }),
-	});
+	// Start the sandbox bridge and resource together only for an actual app.
+	const [bridge, response] = await Promise.all([
+		import("@modelcontextprotocol/ext-apps/app-bridge"),
+		fetch("/api/mcp-app/resource", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ configId, resourceUri, organizationId }),
+		}),
+	]);
 	if (!response.ok) {
 		const data = await response.json().catch(() => ({}));
 		throw new Error(
@@ -60,9 +79,10 @@ async function requestResource({
 	}
 	return {
 		html: injectBaseHref(payload.html, payload.assetBaseUrl),
-		allow: buildAllowAttribute(
+		bridge,
+		allow: bridge.buildAllowAttribute(
 			payload.resourceMeta?.permissions as Parameters<
-				typeof buildAllowAttribute
+				typeof bridge.buildAllowAttribute
 			>[0],
 		),
 	};
@@ -284,6 +304,7 @@ function McpAppIframeFrame({
 
 	const [resource, setResource] = useState<AppResource | null>(null);
 	const html = resource?.html;
+	const bridgeModule = resource?.bridge;
 	const [error, setError] = useState<string | null>(null);
 	const [isExpanded, setIsExpanded] = useState(false);
 	const [review, setReview] = useState<{
@@ -461,7 +482,7 @@ function McpAppIframeFrame({
 	useEffect(() => {
 		const iframe = iframeRef.current;
 		const contentWindow = iframe?.contentWindow;
-		if (error || !iframe || !contentWindow || !html) {
+		if (error || !iframe || !contentWindow || !html || !bridgeModule) {
 			return;
 		}
 
@@ -475,7 +496,7 @@ function McpAppIframeFrame({
 		lastFinalArgsRef.current = null;
 		lastResultRef.current = null;
 
-		const bridge = new AppBridge(
+		const bridge = new bridgeModule.AppBridge(
 			null,
 			{ name: "Fabric", version: "1.0.0" },
 			{
@@ -754,7 +775,7 @@ function McpAppIframeFrame({
 			return {};
 		};
 
-		const transport = new PostMessageTransport(
+		const transport = new bridgeModule.PostMessageTransport(
 			contentWindow,
 			contentWindow,
 		);
@@ -786,7 +807,7 @@ function McpAppIframeFrame({
 			}
 			void bridge.close().catch(() => {});
 		};
-	}, [configId, error, html, organizationId, onSendMessage]);
+	}, [bridgeModule, configId, error, html, organizationId, onSendMessage]);
 
 	useEffect(() => {
 		const bridge = bridgeRef.current;
@@ -980,10 +1001,14 @@ function McpAppIframeFrame({
 				)}
 				<iframe
 					ref={iframeRef}
+					aria-busy={!html}
 					sandbox={MCP_APP_IFRAME_SANDBOX}
 					allow={resource?.allow || undefined}
 					style={{ height: `${iframeHeight}px` }}
-					className="w-full min-h-0 border-none block shrink-0"
+					className={cn(
+						"w-full min-h-0 border-none block shrink-0",
+						!html && "bg-muted motion-safe:animate-pulse",
+					)}
 					title="MCP App"
 				/>
 			</div>

@@ -111,6 +111,26 @@ const startup = new Set([
 	"Analyzing request...",
 ]);
 
+const readingLabels = new Map([
+	["Calling search_fabric_context...", "Searching your sources…"],
+	["Calling project_rag_query...", "Checking project sources…"],
+	["Calling workspace_rag_query...", "Searching workspace files…"],
+	["Calling search_company_context...", "Searching company sources…"],
+]);
+
+function progressLabel(phase: string, message: string) {
+	if (phase === "executing_tool" || phase === "iterating") {
+		return readingLabels.get(message) ?? message;
+	}
+	if (
+		phase === "thinking" &&
+		/^Processing results \(iteration \d+\)\.\.\.$/.test(message)
+	) {
+		return "Reviewing results…";
+	}
+	return message;
+}
+
 interface PhaseIndicatorProps {
 	phase: string;
 	/** Custom message from workflow progress - overrides generic phase label */
@@ -129,7 +149,9 @@ export function PhaseIndicator({ phase, message }: PhaseIndicatorProps) {
 	// Use progress message if available, otherwise fall back to generic phase label
 	const displayLabel = preparing
 		? phaseInfo.label
-		: message || phaseInfo.label;
+		: message
+			? progressLabel(phase, message)
+			: phaseInfo.label;
 
 	return (
 		<span

@@ -285,6 +285,7 @@ describe("AddCompanyContextDialog — submits through the company procedures", (
 		const input = document.getElementById(
 			"context-file-input",
 		) as HTMLInputElement;
+		expect(document.getElementById("file-title")).toBeNull();
 		await user.upload(
 			input,
 			new File([new Uint8Array(2048)], "case-study.pdf", {
@@ -315,6 +316,82 @@ describe("AddCompanyContextDialog — submits through the company procedures", (
 		expect(state.projectCall).not.toHaveBeenCalled();
 	});
 
+	it("restarts a saved company file without a second reservation or upload", async () => {
+		const user = userEvent.setup();
+		const { onOpenChange } = renderDialog();
+		state.processFile.mockRejectedValueOnce(new Error("unconfirmed"));
+		await user.upload(
+			document.getElementById("context-file-input") as HTMLInputElement,
+			new File(["test"], "notes.pdf", { type: "application/pdf" }),
+		);
+		await user.click(screen.getByRole("button", { name: "Upload" }));
+		await user.click(
+			await screen.findByRole("button", {
+				name: "Retry processing notes.pdf",
+			}),
+		);
+		await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+		expect(state.createUploadUrl).toHaveBeenCalledTimes(1);
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+		expect(state.processFile).toHaveBeenCalledTimes(2);
+		expect(state.processFile).toHaveBeenLastCalledWith({
+			organizationId: "org-1",
+			sourceId: "src-notes.pdf",
+		});
+	});
+	it.each(["network", "503"])(
+		"retries a temporary storage outage (%s) using the same signed URL",
+		async (reason) => {
+			const user = userEvent.setup();
+			const { onOpenChange } = renderDialog();
+			if (reason === "network") {
+				fetchMock.mockRejectedValueOnce(new TypeError("offline"));
+			} else {
+				fetchMock.mockResolvedValueOnce(
+					new Response(null, { status: 503 }),
+				);
+			}
+			await user.upload(
+				document.getElementById(
+					"context-file-input",
+				) as HTMLInputElement,
+				new File(["test"], "notes.pdf", { type: "application/pdf" }),
+			);
+			await user.click(screen.getByRole("button", { name: "Upload" }));
+			await waitFor(() =>
+				expect(onOpenChange).toHaveBeenCalledWith(false),
+			);
+			expect(state.createUploadUrl).toHaveBeenCalledTimes(1);
+			expect(fetchMock).toHaveBeenCalledTimes(2);
+			expect(fetchMock.mock.calls[0]).toEqual(fetchMock.mock.calls[1]);
+			expect(state.processFile).toHaveBeenCalledTimes(1);
+		},
+	);
+	it.each([403, 500])(
+		"limits upload attempts for storage response %i",
+		async (status) => {
+			const user = userEvent.setup();
+			renderDialog();
+			fetchMock.mockResolvedValueOnce(new Response(null, { status }));
+			if (status === 500) {
+				fetchMock.mockRejectedValueOnce(new TypeError("network"));
+			}
+			await user.upload(
+				document.getElementById(
+					"context-file-input",
+				) as HTMLInputElement,
+				new File(["test"], "notes.pdf", { type: "application/pdf" }),
+			);
+			await user.click(screen.getByRole("button", { name: "Upload" }));
+			await waitFor(() => expect(state.toastError).toHaveBeenCalled());
+			expect(fetchMock).toHaveBeenCalledTimes(status === 403 ? 1 : 2);
+			expect(
+				screen.queryByRole("button", { name: /Retry processing/ }),
+			).not.toBeInTheDocument();
+			expect(state.createUploadUrl).toHaveBeenCalledTimes(1);
+			expect(state.processFile).not.toHaveBeenCalled();
+		},
+	);
 	it("adds pasted text", async () => {
 		const user = userEvent.setup();
 		const { onOpenChange } = renderDialog();
@@ -437,7 +514,7 @@ describe("AddCompanyContextDialog — submits through the company procedures", (
 		);
 	});
 
-	it("reports a website whose crawl could not start as not added", async () => {
+	it("directs a failed crawl back to its saved row without offering to create a duplicate", async () => {
 		const user = userEvent.setup();
 		state.processLink.mockResolvedValueOnce({
 			sources: [
@@ -458,7 +535,7 @@ describe("AddCompanyContextDialog — submits through the company procedures", (
 
 		await waitFor(() =>
 			expect(state.toastError).toHaveBeenCalledWith(
-				"Failed to add URL source: The crawler is unavailable",
+				"We couldn’t confirm this link. Check Context before adding it again.",
 			),
 		);
 		expect(onOpenChange).not.toHaveBeenCalled();

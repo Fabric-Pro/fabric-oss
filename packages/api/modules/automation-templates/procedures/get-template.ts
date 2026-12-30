@@ -1,3 +1,4 @@
+import { automationTemplateScope } from "@repo/database/prisma/queries/lib/automation-template-scope";
 /**
  * Get Template Procedure
  *
@@ -9,14 +10,18 @@ import { db } from "@repo/database";
 import { z } from "zod";
 import {
 	Permissions,
-	requirePermission,
+	requireInputOrgPermission,
 	resolveOrganizationId,
 	tenantProtectedProcedure,
 } from "../../../orpc/procedures";
 import { verifyOrganizationMembership } from "../../organizations/lib/membership";
 
 export const getTemplateProcedure = tenantProtectedProcedure
-	.use(requirePermission(Permissions.REPORT_TEMPLATE_READ))
+	.use(
+		requireInputOrgPermission(Permissions.REPORT_TEMPLATE_READ, {
+			requireOrganization: true,
+		}),
+	)
 	.route({
 		method: "GET",
 		path: "/automation-templates/{id}",
@@ -51,12 +56,11 @@ export const getTemplateProcedure = tenantProtectedProcedure
 			}
 		}
 
-		// Get template with strict tenant isolation
-		// Organization context: only org templates (public or private within same org)
-		// Personal context: only personal templates (organizationId is null)
-		const tenantFilter = organizationId
-			? { organizationId }
-			: { userId: user.id, organizationId: null };
+		const tenantFilter = automationTemplateScope(
+			organizationId,
+			user.id,
+			"visible",
+		);
 
 		const template = await db.automationTemplate.findFirst({
 			where: {
@@ -71,5 +75,5 @@ export const getTemplateProcedure = tenantProtectedProcedure
 			});
 		}
 
-		return { template };
+		return { template, canEdit: template.userId === user.id };
 	});

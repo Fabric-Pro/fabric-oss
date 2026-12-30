@@ -13,14 +13,21 @@ import {
 const m = vi.hoisted(() => ({ query: vi.fn() }));
 vi.mock("../prisma/client", async () => ({
 	Prisma: (await import("../prisma/generated/client")).Prisma,
-	db: {},
+	db: {
+		projectContext: { findMany: vi.fn() },
+		$queryRaw: (strings: TemplateStringsArray, ...values: unknown[]) =>
+			m.query(Prisma.sql(strings, ...values)),
+	},
 }));
 vi.mock("../src/tenant-db", () => ({
 	withRLSContext: (_db: unknown, callback: (tx: unknown) => unknown) =>
 		callback({ $queryRaw: m.query }),
 }));
 
+import { db } from "../prisma/client";
+import { Prisma } from "../prisma/generated/client";
 import { listContextManifestMetadata } from "../prisma/queries/projects/context-manifest";
+import { listContexts } from "../prisma/queries/projects/contexts";
 
 const scope = {
 	userId: "example-user",
@@ -62,16 +69,17 @@ describe.skipIf(!configuredUrl)(
 				!["localhost", "127.0.0.1", "[::1]"].includes(
 					new URL(configuredUrl).hostname,
 				)
-			)
+			) {
 				throw new Error(
 					"Context manifest SQL tests require explicit loopback PostgreSQL.",
 				);
+			}
 			client = new Client({ connectionString: configuredUrl });
 			await client.connect();
 			await client.query(`
 			CREATE TEMP TABLE project_context (id text PRIMARY KEY, "projectId" text, "organizationId" text, type text DEFAULT 'TEXT', content text DEFAULT '', "sourceTitle" text, "originalFilename" text, "extractionStatus" text DEFAULT 'COMPLETED', "indexingExcluded" boolean DEFAULT false, "urlScope" text, metadata jsonb, "contentUpdatedAt" timestamptz, "extractedAt" timestamptz, "createdAt" timestamptz DEFAULT '2026-01-01', "updatedAt" timestamptz DEFAULT '2026-01-01');
-			CREATE TEMP TABLE project_context_url_page (id text, "parentContextId" text, "projectId" text, "organizationId" text, content text);
-			CREATE TEMP TABLE project_context_conversation_bundle (id text, "parentContextId" text, "projectId" text, "organizationId" text, content text);
+			CREATE TEMP TABLE project_context_url_page (id text, "parentContextId" text, "projectId" text, "organizationId" text, content text, "pageUrl" text, "pageTitle" text);
+			CREATE TEMP TABLE project_context_conversation_bundle (id text, "parentContextId" text, "projectId" text, "organizationId" text, content text, "createdAt" timestamptz DEFAULT now());
 		`);
 		});
 		afterAll(async () => {
@@ -213,10 +221,11 @@ describe.skipIf(!configuredUrl)(
 				"source-big",
 				"source-big-space",
 				"source-empty",
-			])
+			]) {
 				expect(
 					result.rows.find((row) => row.sourceId === id)?.revision,
 				).toBeNull();
+			}
 			// Oversized text is deferred to canonical inspection without trimming it.
 			expect(
 				result.rows.find((row) => row.sourceId === "source-big-space"),
@@ -285,6 +294,167 @@ describe.skipIf(!configuredUrl)(
 				revision: null,
 			});
 		});
+		async function listSource(id: string) {
+			// Only the ORM lookup is mocked. The production statistics statement
+			// runs on the same PostgreSQL rows as manifest discovery.
+			const { rows } = await client.query(
+				"SELECT id,type FROM pg_temp.project_context WHERE id=$1",
+				[id],
+			);
+			vi.mocked(db.projectContext.findMany).mockResolvedValueOnce(rows);
+			return (
+				await listContexts({
+					projectId: scope.projectId,
+					limit: "none",
+				})
+			).contexts[0];
+		}
+		it("correlates each mixed list row and excludes children of unscoped parents", async () => {
+			await insert("note", "A note");
+			await insert("channel", "", { type: "INTEGRATION" });
+			await insert("crawl", "ignored", {
+				type: "LINK",
+				urlScope: "PATH_PREFIX",
+			});
+			await insert("unscoped", "", { type: "INTEGRATION" });
+			await client.query(`UPDATE pg_temp.project_context SET "organizationId"=NULL WHERE id='unscoped';
+				INSERT INTO pg_temp.project_context_conversation_bundle VALUES
+				('one','channel','example-project','example-org','captured'),
+				('two','unscoped','example-project',NULL,'outside')`);
+			const { rows } = await client.query(
+				"SELECT id,type FROM pg_temp.project_context ORDER BY id",
+			);
+			vi.mocked(db.projectContext.findMany).mockResolvedValueOnce(rows);
+			const list = await listContexts({
+				projectId: scope.projectId,
+				limit: "none",
+			});
+			expect(
+				list.contexts.map((row) => [row.id, row.directReadState]),
+			).toEqual([
+				["channel", "captured"],
+				["crawl", "empty"],
+				["note", "inline"],
+				["unscoped", "empty"],
+			]);
+			expect((await listContextManifestMetadata(scope)).total).toBe(3);
+		});
+		it("measures UTF-8 bytes for direct inspection independently of preview length", async () => {
+			await insert("note", "🌱".repeat(24577));
+			expect(await listSource("note")).toMatchObject({
+				directReadState: "too_large",
+				contentLength: 24577,
+			});
+		});
+		it("includes crawl titles, URLs and page separators in both size checks", async () => {
+			await insert("crawl", "ignored", {
+				type: "LINK",
+				urlScope: "PATH_PREFIX",
+			});
+			await client.query(`INSERT INTO pg_temp.project_context_url_page VALUES
+				('other','crawl','other-project','example-org','no','https://example.org',NULL),
+				('outside','crawl','example-project','other-org','no','https://example.org',NULL),
+				('one','crawl','example-project','example-org','a','https://example.org','🌱'),
+				('two','crawl','example-project','example-org','b','https://example.org','')`);
+			const overhead = Buffer.byteLength(
+				"## 🌱\nhttps://example.org\n\na\n\n---\n\n## https://example.org\nhttps://example.org\n\n\n",
+			);
+			await client.query(
+				"UPDATE pg_temp.project_context_url_page SET content=repeat('x',$1) WHERE id='two'",
+				[98304 - overhead],
+			);
+			expect(
+				(await listContextManifestMetadata(scope)).rows[0],
+			).toMatchObject({
+				bodyKind: "composite",
+				hasText: true,
+				compositeTooLarge: false,
+			});
+			expect(await listSource("crawl")).toMatchObject({
+				directReadState: "crawl",
+			});
+			await client.query(
+				"UPDATE pg_temp.project_context_url_page SET content=content||'y' WHERE id='two'",
+			);
+			expect(
+				(await listContextManifestMetadata(scope)).rows[0],
+			).toMatchObject({ compositeTooLarge: true });
+			expect(await listSource("crawl")).toMatchObject({
+				directReadState: "too_large",
+			});
+		});
+		it("matches the channel picker for mixed-case metadata and whitespace-only captures", async () => {
+			await insert("channel", "", {
+				type: "INTEGRATION",
+				metadata: {
+					provider: "teams",
+					chatType: "Channel",
+					chatId: "example-chat",
+					channelId: "example-channel",
+				},
+			});
+			await client.query(
+				"INSERT INTO pg_temp.project_context_conversation_bundle VALUES ('first','channel','example-project','example-org',$1)",
+				[" \n\t\u00a0"],
+			);
+			expect(
+				(await listContextManifestMetadata(scope)).rows[0],
+			).toMatchObject({ hasText: false, privateConversation: false });
+			expect(await listSource("channel")).toMatchObject({
+				directReadState: "empty",
+			});
+		});
+		it.each(["SLACK", "MICROSOFT_TEAMS"])(
+			"accounts for %s channel text, not unrelated tenants or raw provider identifiers",
+			async (provider) => {
+				await insert("channel", "", {
+					type: "INTEGRATION",
+					metadata: {
+						provider,
+						channelId: "example-channel",
+						channelName: "Release planning",
+					},
+				});
+				await client.query(`UPDATE pg_temp.project_context SET "sourceTitle" = NULL;
+                INSERT INTO pg_temp.project_context_conversation_bundle VALUES
+                    ('foreign','channel','other-project','example-org','private'),
+                    ('other','channel','example-project','other-org','private'),
+                    ('zero','channel','example-project','example-org','')`);
+				const read = async () =>
+					(await listContextManifestMetadata(scope)).rows[0];
+				expect(await read()).toMatchObject({
+					title: "Release planning",
+					hasText: false,
+					bodyKind: "inline",
+				});
+				await client.query(`INSERT INTO pg_temp.project_context_conversation_bundle VALUES
+                    ('first','channel','example-project','example-org',repeat('x',98304-7-4)),
+                    ('second','channel','example-project','example-org','🌱')`);
+				expect(await listSource("channel")).toMatchObject({
+					directReadState: "captured",
+					captureVersion: expect.stringMatching(/^2\//),
+				});
+				const exact = await read();
+				expect(exact).toMatchObject({
+					hasText: true,
+					bodyKind: "composite",
+					compositeTooLarge: false,
+					revision: null,
+				});
+				expect(JSON.stringify(exact)).not.toContain("example-channel");
+				await client.query(
+					"UPDATE pg_temp.project_context_conversation_bundle SET content=content || 'y' WHERE id='first'",
+				);
+				expect(await listSource("channel")).toMatchObject({
+					directReadState: "too_large",
+				});
+				expect(await read()).toMatchObject({
+					compositeTooLarge: true,
+					revision: null,
+					byteLength: null,
+				});
+			},
+		);
 		it("recognizes private conversation omission and lifecycle-less pointers without copying chat IDs", async () => {
 			await insert("source-private", "", {
 				type: "INTEGRATION",

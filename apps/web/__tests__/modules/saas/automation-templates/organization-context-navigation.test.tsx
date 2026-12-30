@@ -1,15 +1,3 @@
-/**
- * Fizzy #1875 (R11): automation templates now mount in BOTH route trees, so
- * every navigation they perform has to follow the tree they were opened in.
- *
- * These tests assert the TRANSITIONS, not the render. Before this change the
- * three components hard-coded `/app/automation-templates/...` in five places —
- * an organization-rooted page would have rendered perfectly and then walked the
- * user into the personal tree on the first click. A render-only test passes on
- * exactly that broken version, so each case here drives a real interaction and
- * inspects where the router was sent.
- */
-
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -37,14 +25,23 @@ vi.mock("next/navigation", () => ({
 vi.mock("@shared/lib/orpc-query-utils", () => ({
 	orpc: {
 		automationTemplates: {
+			key: () => ["automationTemplates"],
 			list: {
-				queryOptions: (opts: { input: unknown }) => ({
+				queryOptions: (opts: {
+					input: unknown;
+					enabled?: boolean;
+				}) => ({
+					enabled: opts.enabled,
 					queryKey: ["automationTemplates", "list", opts.input],
 					queryFn: () => listTemplates(opts.input),
 				}),
 			},
 			get: {
-				queryOptions: (opts: { input: unknown }) => ({
+				queryOptions: (opts: {
+					input: unknown;
+					enabled?: boolean;
+				}) => ({
+					enabled: opts.enabled,
 					queryKey: ["automationTemplates", "get", opts.input],
 					queryFn: async () => null,
 				}),
@@ -124,7 +121,10 @@ const TEMPLATE = {
  * `ActiveOrganizationProvider`, so seeding the context here is the same signal
  * a real organization-rooted route produces.
  */
-function withContext(organizationSlug: string | null) {
+function withContext(
+	organizationSlug: string | null,
+	role: "admin" | "member" = "admin",
+) {
 	const activeOrganization = organizationSlug
 		? ({
 				id: "org-1",
@@ -146,8 +146,11 @@ function withContext(organizationSlug: string | null) {
 				<ActiveOrganizationContext.Provider
 					value={{
 						activeOrganization,
-						activeOrganizationUserRole: null,
-						isOrganizationAdmin: false,
+						activeOrganizationUserRole: organizationSlug
+							? role
+							: null,
+						isOrganizationAdmin:
+							!!organizationSlug && role === "admin",
 						loaded: true,
 						isSwitching: false,
 						switchingToSlug: null,
@@ -227,45 +230,36 @@ describe("automation templates — navigation follows the tree it was opened in"
 		});
 	});
 
-	describe("in personal context (unchanged by this change)", () => {
-		it("opens a template at the personal route", async () => {
-			render(<TemplatesList />, { wrapper: withContext(null) });
-
-			await userEvent.click(
-				await screen.findByRole("button", { name: /^view$/i }),
-			);
-
-			expect(push).toHaveBeenCalledWith(
-				"/app/automation-templates/tpl-1",
-			);
+	it("keeps member access read-only", async () => {
+		render(<TemplatesList organizationId="org-1" />, {
+			wrapper: withContext("example-org", "member"),
 		});
-
-		it("creates a template at the personal route", async () => {
-			render(<TemplatesList />, { wrapper: withContext(null) });
-
-			await userEvent.click(
-				await screen.findByRole("button", { name: /new template/i }),
-			);
-
-			expect(push).toHaveBeenCalledWith("/app/automation-templates/new");
-		});
-
-		it("lands a saved template on the personal route", async () => {
-			render(<TemplateEditor />, { wrapper: withContext(null) });
-
-			await userEvent.type(
-				screen.getByLabelText(/name/i),
-				"Nightly invoice pull",
-			);
-			await userEvent.click(
-				screen.getByRole("button", { name: /^create$/i }),
-			);
-
-			await waitFor(() =>
-				expect(push).toHaveBeenCalledWith(
-					"/app/automation-templates/tpl-new",
-				),
-			);
-		});
+		await screen.findByRole("button", { name: "View" });
+		expect(
+			screen.queryByRole("button", {
+				name: /New template|Run|Actions for/,
+			}),
+		).toBeNull();
 	});
+	it("protects the new template link for members", () => {
+		render(<TemplateEditor organizationId="org-1" />, {
+			wrapper: withContext("example-org", "member"),
+		});
+		expect(screen.queryByRole("button", { name: "Create" })).toBeNull();
+		expect(
+			screen.getByRole("button", { name: "Back to templates" }),
+		).toBeDefined();
+	});
+	it.each([null, "example-org"])(
+		"does not query templates without a matching organization (%s)",
+		(slug) => {
+			render(<TemplatesList organizationId="other-org" />, {
+				wrapper: withContext(slug),
+			});
+			expect(listTemplates).not.toHaveBeenCalled();
+			expect(
+				screen.queryByRole("button", { name: /New template/ }),
+			).toBeNull();
+		},
+	);
 });

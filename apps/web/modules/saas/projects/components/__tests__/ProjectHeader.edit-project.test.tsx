@@ -193,7 +193,7 @@ describe("Edit Project — simplified creation off", () => {
 	});
 });
 
-it("keeps project context in the full header and removes inactive controls", () => {
+it("uses one compact project header for readers and editors", () => {
 	const project = {
 		...makeProject("ACTIVE"),
 		description: "Branch pickup policy",
@@ -202,12 +202,16 @@ it("keeps project context in the full header and removes inactive controls", () 
 	const { rerender } = render(
 		<ProjectHeader project={project} canEdit={false} />,
 	);
-	expect(screen.getByText("Branch pickup policy")).toBeTruthy();
-	expect(screen.getByText("3 documents")).toBeTruthy();
+	expect(screen.queryByText("Branch pickup policy")).toBeNull();
+	expect(screen.queryByText("3 documents")).toBeNull();
+	expect(screen.getByRole("link", { name: "Projects" })).toHaveAttribute(
+		"href",
+		"/app/example-org/projects",
+	);
 	expect(
 		screen.queryByRole("button", { name: /Edit Project|Mark Complete/ }),
 	).toBeNull();
-	rerender(<ProjectHeader project={project} canEdit compact />);
+	rerender(<ProjectHeader project={project} canEdit />);
 	expect(screen.getByRole("heading", { name: project.name })).toBeTruthy();
 	expect(screen.getByRole("button", { name: "Edit Project" })).toBeTruthy();
 	expect(screen.queryByText("Branch pickup policy")).toBeNull();

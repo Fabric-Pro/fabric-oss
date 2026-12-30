@@ -72,7 +72,11 @@ export function AddCompanyContextDialog({
 		resetForm();
 	};
 
-	const fileForm = useFileSourceForm({ adapter, onComplete: closeAndReset });
+	const fileForm = useFileSourceForm({
+		adapter,
+		companyOrganizationId: organizationId,
+		onComplete: closeAndReset,
+	});
 	const linkForm = useUrlSourceForm({
 		adapter,
 		open,
@@ -138,16 +142,28 @@ export function AddCompanyContextDialog({
 				onOpenChange(next);
 			}}
 		>
-			<DialogContent className="grid-cols-[minmax(0,1fr)] max-h-[90vh] max-w-2xl overflow-y-auto">
-				<DialogHeader>
-					<DialogTitle>{t("title")}</DialogTitle>
-					<DialogDescription>{t("description")}</DialogDescription>
+			<DialogContent
+				data-context-picker=""
+				data-context-upload=""
+				className="flex min-w-0 flex-col gap-0 overflow-hidden rounded-2xl border-border bg-popover p-0 shadow-xl"
+			>
+				<DialogHeader className="shrink-0 px-5 pt-5 pb-3 text-left">
+					<DialogTitle className="flex items-center gap-2.5 text-base font-medium tracking-normal">
+						<FileIcon
+							aria-hidden
+							className="size-5 text-muted-foreground"
+						/>
+						{t("title")}
+					</DialogTitle>
+					<DialogDescription className="sr-only">
+						{t("description")}
+					</DialogDescription>
 				</DialogHeader>
 
 				{/* The shared tab bodies label their panels by these tab ids
 				    (`context-tab-{file|link|text}`). */}
 				<div
-					className="flex items-center gap-1 rounded-lg border border-border bg-card p-1.5"
+					className="context-source-tabs flex-wrap"
 					role="tablist"
 					aria-label={t("tabsLabel")}
 				>
@@ -191,10 +207,11 @@ export function AddCompanyContextDialog({
 					})}
 				</div>
 
-				<div className="mt-2">
+				<div className="min-h-0 overflow-y-auto overscroll-contain px-4 py-3">
 					{activeTab === "file" && (
 						<FileSourceTabContent
 							form={fileForm}
+							allowCustomTitle={false}
 							isLoading={isLoading}
 						/>
 					)}

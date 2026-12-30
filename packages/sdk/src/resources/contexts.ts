@@ -346,6 +346,12 @@ export type ContextSelectionReference =
 			offset?: number;
 	  };
 export interface ContextSelectionInput {
+	/** Match text inside selected project sources. Leave Workspace offsets unchanged. */
+	focus?: string;
+	/** Opt into embedding the focus text for project sources without a text match. */
+	semantic?: boolean;
+	/** Optional sum of source excerpt tokens (256–32768). Excludes JSON metadata and prompt text. */
+	maxContentTokens?: number;
 	selections: ContextSelectionReference[];
 }
 export interface SelectedContextSource {
@@ -360,6 +366,10 @@ export interface SelectedContextSource {
 	content: string;
 	byteLength: number;
 	truncated: boolean;
+	/** Present only for focused project excerpts. */
+	focusMatched?: boolean;
+	/** An indexed passage found verbatim in the current source. Check relevance before citing. */
+	semanticMatch?: true;
 	indexingExcluded: boolean;
 	contentRole: "reference_data";
 	readMode: "direct";
@@ -377,6 +387,15 @@ export interface SelectedContextSource {
 	};
 }
 export interface SelectedContextPacket {
+	/** Only present when the caller opted into semantic fallback. */
+	semanticStatus?: "searched" | "unavailable" | "not_needed" | "skipped";
+	/** Combined excerpt cost only. Long unbroken text may be charged by UTF-8 byte. */
+	contentBudget?: {
+		limit: number;
+		used: number;
+		encoding: "cl100k_base";
+		byteFallback: boolean;
+	};
 	version: 1;
 	organizationId: string;
 	projectId: string;

@@ -9,7 +9,7 @@ import { db, type Prisma } from "@repo/database";
 import { z } from "zod";
 import {
 	Permissions,
-	requirePermission,
+	requireInputOrgPermission,
 	resolveOrganizationId,
 	tenantProtectedProcedure,
 } from "../../../orpc/procedures";
@@ -34,7 +34,11 @@ interface TemplateParameter {
 }
 
 export const createTemplateFromTaskProcedure = tenantProtectedProcedure
-	.use(requirePermission(Permissions.REPORT_TEMPLATE_MANAGE))
+	.use(
+		requireInputOrgPermission(Permissions.REPORT_TEMPLATE_MANAGE, {
+			requireOrganization: true,
+		}),
+	)
 	.route({
 		method: "POST",
 		path: "/automation-templates/from-task",
@@ -73,13 +77,8 @@ export const createTemplateFromTaskProcedure = tenantProtectedProcedure
 			}
 		}
 
-		// Find the browser task with strict tenant isolation
-		// Organization context: only tasks belonging to the org
-		// Personal context: only personal tasks (organizationId is null)
-		const tenantFilter = organizationId
-			? { organizationId }
-			: { userId: user.id, organizationId: null };
-
+		// Recorded browser data belongs to the actor who captured it.
+		const tenantFilter = { organizationId, userId: user.id };
 		const task = await db.browserTask.findFirst({
 			where: {
 				id: input.taskId,

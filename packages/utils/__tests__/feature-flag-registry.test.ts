@@ -402,26 +402,12 @@ describe("FEATURE_FLAG_REGISTRY", () => {
 		).toBe(false);
 	});
 
-	// The CUGA chat's runtime transport rolls out the same way.
-	it("registers COPILOTKIT_CUGA_CHAT off by default, org-scopable", () => {
-		expect(FEATURE_FLAG_REGISTRY.COPILOTKIT_CUGA_CHAT.envVar).toBe(
-			"FABRIC_FEATURE_COPILOTKIT_CUGA_CHAT",
+	it("does not expose a rollout switch for the retired standalone chat", () => {
+		expect(FEATURE_FLAG_REGISTRY).not.toHaveProperty(
+			"COPILOTKIT_CUGA_CHAT",
 		);
-		expect(FEATURE_FLAG_REGISTRY.COPILOTKIT_CUGA_CHAT.default).toBe(false);
-		expect(ORG_SCOPABLE_FLAG_KEYS).toContain("COPILOTKIT_CUGA_CHAT");
-		expect(resolveFlag("COPILOTKIT_CUGA_CHAT", {}, {}).enabled).toBe(false);
-		expect(
-			resolveFlag("COPILOTKIT_CUGA_CHAT", { org: true }, {}).enabled,
-		).toBe(true);
-		expect(
-			resolveFlag(
-				"COPILOTKIT_CUGA_CHAT",
-				{ org: false, global: true },
-				{},
-			).enabled,
-		).toBe(false);
+		expect(ORG_SCOPABLE_FLAG_KEYS).not.toContain("COPILOTKIT_CUGA_CHAT");
 	});
-
 	// The Data Analyst chat's runtime transport rolls out the same way.
 	it("registers COPILOTKIT_DATA_ANALYST_CHAT off by default, org-scopable", () => {
 		expect(FEATURE_FLAG_REGISTRY.COPILOTKIT_DATA_ANALYST_CHAT.envVar).toBe(
@@ -1618,6 +1604,17 @@ describe("FABRIC_SELF_KNOWLEDGE", () => {
 });
 
 describe("CROSS_PROJECT_AI_CONTEXT (#2405)", () => {
+	it("never advertises cross-project drafts from a global rollout alone", () => {
+		const key = "CROSS_PROJECT_AI_CONTEXT";
+		expect(resolveFlag(key, { global: true }, {})).toEqual({
+			enabled: false,
+			source: "default",
+		});
+		expect(resolveFlag(key, { global: true, org: false }, {}).enabled).toBe(
+			false,
+		);
+	});
+
 	it("defaults off and can enable one organization without a deployment setting", () => {
 		const key = "CROSS_PROJECT_AI_CONTEXT";
 		expect(FEATURE_FLAG_REGISTRY[key]).toMatchObject({

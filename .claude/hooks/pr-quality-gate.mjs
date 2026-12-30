@@ -808,6 +808,15 @@ function isOpenPrHelper(command) {
 }
 
 async function main() {
+	// A developer's own switch for this gate only, set in the `env` of their
+	// personal settings (.claude/README.md, "Escape paths"). The hook gets the
+	// environment of Claude Code, not the command's, so an agent that puts the
+	// variable in front of the command changes nothing. CI's required checks run
+	// on every commit of the PR either way.
+	if (process.env.FABRIC_PR_GATE === "off") {
+		process.exit(0);
+	}
+
 	let toolCall;
 	try {
 		toolCall = readToolInput();

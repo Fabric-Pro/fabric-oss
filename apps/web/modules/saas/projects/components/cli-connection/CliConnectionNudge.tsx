@@ -214,9 +214,12 @@ export function CliConnectionNudge({
 	organizationId,
 	organizationSlug,
 	projectName,
-	hidden = false,
+	hidden: chromeHidden = false,
 }: CliConnectionNudgeProps) {
 	const readiness = useProjectReadiness();
+	// Keep the prompt with Project setup. A collapsed checklist should
+	// neither fetch the teammate roster nor record a prompt impression.
+	const hidden = chromeHidden || !readiness?.isExpanded;
 	// Sticky since mount: a surface closing does not un-suppress this prompt,
 	// so finishing a tour never makes a banner pop in under the reader. It
 	// becomes eligible again on the next mount of the project view.
@@ -392,7 +395,7 @@ export function CliConnectionNudge({
 				<Alert
 					aria-label={NUDGE_REGION_LABEL}
 					className={cn(
-						"flex w-full items-start gap-3 border-border bg-muted/40",
+						"flex w-full flex-wrap items-start gap-3 border-border bg-muted/40",
 						hidden
 							? "hidden"
 							: "motion-safe:fade-in motion-safe:animate-in",
@@ -401,9 +404,9 @@ export function CliConnectionNudge({
 				>
 					<TerminalIcon
 						aria-hidden="true"
-						className="size-4 shrink-0 text-primary"
+						className="hidden size-4 shrink-0 text-primary md:block"
 					/>
-					<div className="min-w-0 flex-1">
+					<div className="min-w-0 flex-[1_1_20rem]">
 						<AlertTitle>{NUDGE_TITLE}</AlertTitle>
 						<AlertDescription>
 							<p>{NUDGE_BODY}</p>
@@ -412,7 +415,7 @@ export function CliConnectionNudge({
 							</p>
 						</AlertDescription>
 					</div>
-					<div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+					<div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2">
 						<Button
 							autoLoading={false}
 							onClick={openIssuingView}

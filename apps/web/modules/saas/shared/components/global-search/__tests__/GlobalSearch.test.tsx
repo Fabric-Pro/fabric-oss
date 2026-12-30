@@ -205,11 +205,11 @@ vi.mock("@shared/lib/orpc-query-utils", () => ({
 	},
 }));
 
-function renderSearch(allowWorkspace = true) {
+function renderSearch(allowWorkspace = true, sidebar = false) {
 	render(
 		<QueryClientProvider client={new QueryClient()}>
 			<GlobalSearchProvider>
-				<GlobalSearchTrigger />
+				<GlobalSearchTrigger sidebar={sidebar} />
 				<GlobalSearchDialog
 					allowWorkspace={allowWorkspace}
 					navigation={[
@@ -270,6 +270,14 @@ beforeEach(() => {
 });
 
 describe("global search", () => {
+	it("shows the sidebar label once and preserves keyboard access without an outline button", () => {
+		renderSearch(true, true);
+		const button = screen.getByRole("button", { name: "trigger" });
+		expect(button).not.toHaveAttribute("title");
+		expect(button).not.toHaveClass("hover:border-muted-foreground");
+		expect(button).toHaveAttribute("aria-keyshortcuts", "Meta+K Control+K");
+		expect(button).toHaveTextContent("trigger");
+	});
 	it("runs the time tracking actions in place of navigating", async () => {
 		renderSearch();
 		fireEvent.click(screen.getByRole("button", { name: "trigger" }));

@@ -144,6 +144,13 @@ export function useUrlSourceForm({
 	const queryClient = useQueryClient();
 
 	// Link tab status indicator (Crawling / Indexed / Failed).
+	const [linkError, setLinkError] = useState<{
+		url: string;
+		message: string;
+	} | null>(null);
+	const [unconfirmedUrls, setUnconfirmedUrls] = useState<Set<string>>(
+		() => new Set(),
+	);
 	const [linkStatus, setLinkStatus] = useState<UploadStatus>("idle");
 
 	// Link form state — URL Context Sources (Group 7). One state object so the
@@ -269,11 +276,24 @@ export function useUrlSourceForm({
 		queryClient.invalidateQueries({ queryKey: adapter.listQueryKey });
 	};
 
+	// A lost response or a workflow-start error may follow a successful
+	// insert. Only a known pre-write refusal can return to the retry queue.
+	const checkContext =
+		"We couldn’t confirm this link. Check Context before adding it again.";
+	const canRetryLink = (error: unknown) =>
+		isProviderNotConfiguredError(error) ||
+		(error instanceof ORPCError &&
+			["BAD_REQUEST", "TOO_MANY_REQUESTS"].includes(error.code));
+
 	// URL source submit handler — `processLink` payload contract:
 	// scope, maxPages (only for PATH_PREFIX), refreshMode. On the
 	// FIRECRAWL_NOT_CONFIGURED BAD_REQUEST shape (revoked between mount and
 	// submit) we surface the notice card in place of a destructive toast.
+	const batchRunning = useRef(false);
 	const submitSingle = async () => {
+		if (batchRunning.current || unconfirmedUrls.has(values.url.trim())) {
+			return;
+		}
 		// Clear stale notice override so a fresh attempt doesn't keep the
 		// previous error pinned.
 		setNoticeOverride(null);
@@ -326,20 +346,10 @@ export function useUrlSourceForm({
 		}
 
 		try {
+			batchRunning.current = true;
 			setLinkStatus("processing");
 			await adapter.processLink(link);
-			setLinkStatus("success");
-			onSourceAdded?.({
-				contextType: "LINK",
-				scope: parsed.data.scope,
-				refreshMode: parsed.data.refreshMode,
-				maxPages: link.maxPages ?? null,
-			});
-			toast.success("Processing started…");
-			invalidateList();
-			onComplete();
 		} catch (error) {
-			console.error("URL source add error:", error);
 			setLinkStatus("error");
 			if (isProviderNotConfiguredError(error)) {
 				// Server says either:
@@ -354,12 +364,35 @@ export function useUrlSourceForm({
 				providersConfigQuery.refetch();
 				return;
 			}
+			const safeToRetry = canRetryLink(error);
+			if (!safeToRetry) {
+				invalidateList();
+				setUnconfirmedUrls((prev) => new Set(prev).add(link.url));
+			}
 			const message =
-				error instanceof Error && error.message
-					? error.message
-					: "Unknown error";
-			toast.error(`Failed to add URL source: ${message}`);
+				safeToRetry && error instanceof Error
+					? `Failed to add URL source: ${error.message}`
+					: checkContext;
+			setLinkError({ url: link.url, message });
+			toast.error(message);
+			return;
+		} finally {
+			batchRunning.current = false;
 		}
+		setLinkStatus("success");
+		try {
+			onSourceAdded?.({
+				contextType: "LINK",
+				scope: parsed.data.scope,
+				refreshMode: parsed.data.refreshMode,
+				maxPages: link.maxPages ?? null,
+			});
+		} catch {
+			/* An accepted submission must not be retried for telemetry. */
+		}
+		toast.success("Processing started…");
+		invalidateList();
+		onComplete();
 	};
 
 	// Bulk URL submit runs a bounded number of processLink calls and
@@ -368,7 +401,6 @@ export function useUrlSourceForm({
 	// (label, maxPages) for individual lines — every URL in a batch shares
 	// the same scope / refreshMode picked from the existing form values, and
 	// each scraped title becomes that row's label server-side.
-	const batchRunning = useRef(false);
 	const submitBulk = async () => {
 		if (batchRunning.current) {
 			return;
@@ -376,7 +408,16 @@ export function useUrlSourceForm({
 		setNoticeOverride(null);
 		const parsedLines = parseBulkUrlLines(bulkRaw);
 		const validLines = parsedLines.filter((l) => l.url !== null);
-		if (validLines.length === 0) {
+		if (
+			validLines.length !== parsedLines.length ||
+			validLines.length === 0
+		) {
+			return;
+		}
+		if (
+			validLines.some((line) => line.url && unconfirmedUrls.has(line.url))
+		) {
+			toast.error(checkContext);
 			return;
 		}
 		if (validLines.length > URL_BULK_MAX_LINES) {
@@ -410,6 +451,7 @@ export function useUrlSourceForm({
 		setBulkResults(null);
 		setBulkProgress({ total: validLines.length, submitted: 0 });
 
+		const unconfirmed = new Set<string>();
 		const results: BulkSubmitResult[] = new Array(validLines.length);
 		let notice: ProviderNotConfiguredData | null = null;
 		batchRunning.current = true;
@@ -434,7 +476,15 @@ export function useUrlSourceForm({
 					error instanceof Error && error.message
 						? error.message
 						: "Failed";
-				if (isProviderNotConfiguredError(error)) {
+				if (!canRetryLink(error)) {
+					unconfirmed.add(url);
+					message =
+						error instanceof Error &&
+						error.name === "Error" &&
+						error.message
+							? `${message} ${checkContext}`
+							: checkContext;
+				} else if (isProviderNotConfiguredError(error)) {
 					// Capture once — same provider gate would fire for
 					// every URL. We surface the notice card after settle
 					// instead of repeating the error inline 50 times.
@@ -471,13 +521,24 @@ export function useUrlSourceForm({
 			batchRunning.current = false;
 		});
 
+		// Remove accepted URLs from the editable queue before another submit,
+		// including when the provider gate interrupted only part of a batch.
+		setBulkRaw(
+			results
+				.filter((result) => !result.ok && !unconfirmed.has(result.url))
+				.map((result) => result.url)
+				.join("\n"),
+		);
+		if (unconfirmed.size) {
+			setUnconfirmedUrls((prev) => new Set([...prev, ...unconfirmed]));
+		}
 		setBulkResults(results);
 		const successCount = results.filter((r) => r.ok).length;
 
 		// Invalidate as soon as we know anything landed — before either early
 		// return below. A batch that partly hit the provider gate must not
 		// hide the rows that did succeed until some unrelated refetch happens.
-		if (successCount > 0) {
+		if (successCount > 0 || unconfirmed.size > 0) {
 			invalidateList();
 		}
 
@@ -528,6 +589,8 @@ export function useUrlSourceForm({
 	}, [open, bulkResults]);
 
 	const reset = () => {
+		setUnconfirmedUrls(new Set());
+		setLinkError(null);
 		setLinkStatus("idle");
 		setValues(DEFAULT_URL_SOURCE_FORM_VALUES);
 		setScopeUserOverridden(false);
@@ -549,10 +612,30 @@ export function useUrlSourceForm({
 		noticeOverride,
 		noticeSettingsPath,
 		linkStatus,
+		linkError: unconfirmedUrls.has(values.url.trim())
+			? checkContext
+			: linkError?.url === values.url.trim()
+				? linkError.message
+				: null,
+		unconfirmedUrls,
 		bulkMode,
-		setBulkMode,
+		setBulkMode: (mode: BulkUrlsMode) => {
+			if (!batchRunning.current && mode !== bulkMode) {
+				setBulkResults(null);
+				setBulkMode(mode);
+				setLinkStatus("idle");
+			}
+		},
 		bulkRaw,
-		setBulkRaw,
+		setBulkRaw: (raw: string) => {
+			if (!batchRunning.current) {
+				setBulkResults((previous) =>
+					previous?.some((result) => !result.ok) ? previous : null,
+				);
+				setBulkRaw(raw);
+			}
+		},
+
 		bulkProgress,
 		bulkResults,
 		requireKnowledgeBaseCategory,

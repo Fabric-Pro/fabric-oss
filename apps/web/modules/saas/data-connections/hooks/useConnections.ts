@@ -17,6 +17,7 @@ import type {
 } from "../lib/providers";
 
 interface UseConnectionsOptions {
+	organizationId?: string | null;
 	provider?: DataConnectionProvider;
 	status?: DataConnectionStatus;
 	enabled?: boolean;
@@ -24,7 +25,11 @@ interface UseConnectionsOptions {
 }
 
 export function useConnections(options: UseConnectionsOptions = {}) {
-	const { organizationId } = useOrganizationContext();
+	const context = useOrganizationContext();
+	const organizationId =
+		options.organizationId === undefined
+			? context.organizationId
+			: options.organizationId;
 
 	return useQuery({
 		queryKey: [
@@ -41,7 +46,7 @@ export function useConnections(options: UseConnectionsOptions = {}) {
 			});
 			return result.connections;
 		},
-		enabled: options.enabled,
+		enabled: Boolean(organizationId) && options.enabled !== false,
 		refetchOnMount: "always",
 		...(options.refreshOnReturn
 			? { refetchOnWindowFocus: "always" as const }

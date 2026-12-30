@@ -67,12 +67,14 @@ function AppWrapperContent({ children, searchSettings }: AppWrapperProps) {
 		isFullHeightRoute ? "h-full overflow-hidden" : "",
 	);
 	const innerSpacingClasses = "flex-1";
-	const showCompactRail = config.ui.saas.useSidebarLayout && isFullscreen;
+	const showCompactRail =
+		config.ui.saas.useSidebarLayout &&
+		(isFullscreen || !!pathname?.endsWith("/agents/fabric-ai"));
 	const baseHeightClasses = (() => {
 		if (isAgentBuilder) {
 			return "min-h-0 flex-1";
 		}
-		if (config.ui.saas.useSidebarLayout && !isFullscreen) {
+		if (config.ui.saas.useSidebarLayout && !showCompactRail) {
 			const sidebarOffset = shellContentOffsetClass(isCollapsed);
 			return isFullHeightRoute
 				? cn("flex-1 h-[calc(100vh-4rem)]", sidebarOffset)
@@ -111,7 +113,7 @@ function AppWrapperContent({ children, searchSettings }: AppWrapperProps) {
 				Skip to main content
 			</a>
 			<NavBar
-				forceCollapsed={isFullscreen}
+				forceCollapsed={showCompactRail}
 				showNavigation={showNavigation}
 				searchSettings={searchSettings}
 			/>

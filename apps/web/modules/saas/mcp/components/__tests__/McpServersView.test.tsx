@@ -128,6 +128,36 @@ describe("McpServersView — initialRegistrySearch handoff (#2612)", () => {
 		mockListRegistry.mockResolvedValue(mockRegistryServers);
 	});
 
+	it("retains a setup link across a registry failure and retry", async () => {
+		mockListRegistry.mockRejectedValueOnce(new Error("offline"));
+		const consumed = vi.fn();
+		renderWithClient(
+			<McpServersView
+				organizationId={MOCK_ORG_ID}
+				initialRegistrySearch="PostgreSQL"
+				onServerParamConsumed={consumed}
+			/>,
+		);
+		const retry = await screen.findByRole("button", {
+			name: "Retry registry",
+		});
+		expect(consumed).not.toHaveBeenCalled();
+		fireEvent.click(retry);
+		expect(
+			await screen.findByRole("dialog", { name: /add postgresql/i }),
+		).toBeVisible();
+		expect(consumed).toHaveBeenCalledOnce();
+	});
+	it("does not report an empty workspace when connections cannot load", async () => {
+		mockListConfigs.mockRejectedValueOnce(new Error("offline"));
+		renderWithClient(<McpServersView organizationId={MOCK_ORG_ID} />);
+		const retry = await screen.findByRole("button", { name: "Try again" });
+		expect(screen.queryByText("No MCP servers connected")).toBeNull();
+		fireEvent.click(retry);
+		expect(
+			await screen.findByText("No MCP servers connected"),
+		).toBeVisible();
+	});
 	it("prefills a factory without creating a connection", async () => {
 		const consumed = vi.fn();
 		renderWithClient(
@@ -476,6 +506,28 @@ describe("McpServersView — Delete on a GitLab server", () => {
 		mockDeleteConfig.mockResolvedValue({ success: true });
 	});
 
+	it("keeps loaded connections on a failed refresh and immediately restores results when search clears", async () => {
+		const client = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		mockListConfigs
+			.mockResolvedValueOnce([gitlabConfig])
+			.mockRejectedValueOnce(new Error("offline"));
+		renderWithClient(
+			<McpServersView organizationId={MOCK_ORG_ID} />,
+			client,
+		);
+		await screen.findByRole("button", { name: "Delete" });
+		await client.invalidateQueries({ queryKey: ["mcp-configs"] });
+		await waitFor(() => expect(mockListConfigs).toHaveBeenCalledTimes(2));
+		expect(screen.getByRole("button", { name: "Delete" })).toBeVisible();
+		fireEvent.change(screen.getByPlaceholderText("Search MCP servers..."), {
+			target: { value: "no-match" },
+		});
+		fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+		expect(screen.getByRole("button", { name: "Delete" })).toBeVisible();
+		expect(screen.queryByText("No MCP servers connected")).toBeNull();
+	});
 	it("explains that Delete disconnects GitLab and keeps the registration, then calls the server", async () => {
 		mockListConfigs.mockResolvedValue([gitlabConfig]);
 		renderWithClient(<McpServersView organizationId={MOCK_ORG_ID} />);

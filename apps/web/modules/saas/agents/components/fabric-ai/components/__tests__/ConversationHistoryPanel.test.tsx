@@ -86,6 +86,33 @@ beforeEach(() => {
 });
 
 describe("which conversations are listed", () => {
+	it("starts a new chat from the workspace without selecting a history row", async () => {
+		const onNewChat = vi.fn();
+		const { onSelect } = renderPanel({ onNewChat });
+		await userEvent.click(screen.getByRole("button", { name: "New chat" }));
+		expect(onNewChat).toHaveBeenCalledOnce();
+		expect(onSelect).not.toHaveBeenCalled();
+	});
+
+	it("restores the archived search on the first request after moving panels", async () => {
+		const onFilterChange = vi.fn();
+		const panel = renderPanel({ onFilterChange });
+		await userEvent.click(screen.getByRole("button", { name: "Archived" }));
+		await userEvent.type(
+			screen.getByPlaceholderText("Search chats"),
+			"invoice",
+		);
+		panel.unmount();
+		mocks.conversations.list.mockClear();
+		renderPanel({
+			restoreFilter: () => onFilterChange.mock.calls.at(-1)?.[0],
+		});
+		await screen.findByText("Conversation 1");
+		expect(mocks.conversations.list.mock.calls[0][0]).toMatchObject({
+			status: "ARCHIVED",
+			search: "invoice",
+		});
+	});
 	it("lists the viewer's own active conversations first", async () => {
 		renderPanel();
 

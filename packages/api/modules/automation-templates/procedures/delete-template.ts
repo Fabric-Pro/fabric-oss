@@ -1,3 +1,4 @@
+import { automationTemplateScope } from "@repo/database/prisma/queries/lib/automation-template-scope";
 /**
  * Delete Template Procedure
  *
@@ -9,14 +10,18 @@ import { db } from "@repo/database";
 import { z } from "zod";
 import {
 	Permissions,
-	requirePermission,
+	requireInputOrgPermission,
 	resolveOrganizationId,
 	tenantProtectedProcedure,
 } from "../../../orpc/procedures";
 import { verifyOrganizationMembership } from "../../organizations/lib/membership";
 
 export const deleteTemplateProcedure = tenantProtectedProcedure
-	.use(requirePermission(Permissions.REPORT_TEMPLATE_MANAGE))
+	.use(
+		requireInputOrgPermission(Permissions.REPORT_TEMPLATE_MANAGE, {
+			requireOrganization: true,
+		}),
+	)
 	.route({
 		method: "DELETE",
 		path: "/automation-templates/{id}",
@@ -51,12 +56,11 @@ export const deleteTemplateProcedure = tenantProtectedProcedure
 			}
 		}
 
-		// Delete template with strict tenant isolation
-		// Organization context: only delete org templates
-		// Personal context: only delete personal templates (organizationId is null)
-		const tenantFilter = organizationId
-			? { organizationId }
-			: { userId: user.id, organizationId: null };
+		const tenantFilter = automationTemplateScope(
+			organizationId,
+			user.id,
+			"owned",
+		);
 
 		const result = await db.automationTemplate.deleteMany({
 			where: {

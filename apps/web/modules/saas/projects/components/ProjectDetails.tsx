@@ -44,10 +44,11 @@ import {
 	DialogTitle,
 } from "@ui/components/dialog";
 import {
-	Popover,
-	PopoverContent,
-	PopoverTrigger,
-} from "@ui/components/popover";
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuItem,
+	DropdownMenuTrigger,
+} from "@ui/components/dropdown-menu";
 import { Skeleton } from "@ui/components/skeleton";
 import { cn } from "@ui/lib";
 import {
@@ -71,6 +72,7 @@ import {
 	startTransition,
 	useCallback,
 	useEffect,
+	useLayoutEffect,
 	useMemo,
 	useRef,
 	useState,
@@ -285,7 +287,7 @@ const CodingInstructionsTab = dynamic(loadCodingInstructionsTab, {
 });
 
 /**
- * How the "More" menu groups the tabs that do not fit on the row. The row
+ * How the "Tools" menu groups the tabs that do not fit on the row. The row
  * itself keeps the viewer's saved order; only the overflow is grouped, by what
  * the tab is for, so a tab that has fallen off the row is still easy to find.
  */
@@ -324,14 +326,21 @@ const TAB_GROUPS: ReadonlyArray<{ label: string; ids: readonly TabId[] }> = [
 			"reports",
 		],
 	},
-	{ label: "Manage", ids: ["usage", "problem-log", "settings"] },
+	{ label: "Manage", ids: ["outcomes", "usage", "problem-log", "settings"] },
 ];
 
 /**
- * The least room the "More" trigger gets once the row overflows, gap
+ * The least room the "Tools" trigger gets once the row overflows, gap
  * included. The trigger's measured width raises it when the label is longer.
  */
 const MORE_TRIGGER_RESERVE_PX = 112;
+const PRIMARY_TABS: readonly TabId[] = [
+	"overview",
+	"context",
+	"documents",
+	"decisions",
+	"stories",
+];
 const TAB_GAP_PX = 4;
 
 type Props = {
@@ -557,7 +566,6 @@ function ProjectDetailsTabs({ projectId, organizationSlug }: Props) {
 	// the profile is only known once the project loads, so the source is
 	// remembered and the default applied in an effect below. A stored tab or a
 	// deep link is the user's choice and is never overridden.
-	const initialTabSourceRef = useRef<"default" | "stored">("default");
 	// Reported by the Document folders section, for the context list's delete
 	// note (#2808).
 	const [connectedDocumentFolderIds, setConnectedDocumentFolderIds] =
@@ -565,25 +573,21 @@ function ProjectDetailsTabs({ projectId, organizationSlug }: Props) {
 	// Raw selection (sessionStorage / deep links may name any known tab); see
 	// `activeTab` further down for the viewer-resolved value.
 	const [connectRepositoryOpen, setConnectRepositoryOpen] = useState(false);
-	const [rawActiveTab, setActiveTab] = useState<TabId>(() => {
+	const [chosenTab, setActiveTab] = useState<TabId | null>(() => {
+		if (requestedTab && isTabId(requestedTab)) {
+			return requestedTab;
+		}
+		if (loopStory && !requestedTab) {
+			return "stories";
+		}
 		if (typeof window === "undefined") {
-			return "overview";
+			return null;
 		}
 		const stored = sessionStorage.getItem(
 			`${TAB_STORAGE_KEY}-${projectId}`,
 		);
-		if (stored && isTabId(stored)) {
-			initialTabSourceRef.current = "stored";
-			return stored;
-		}
-		return "overview";
+		return stored && isTabId(stored) ? stored : null;
 	});
-
-	// Reset Focus Mode on tab switch so switching to non-Atlas tabs restores standard chrome
-	useEffect(() => {
-		setIsFocusMode(false);
-	}, [rawActiveTab, setIsFocusMode]);
-
 	// IMPORTANT: Pass null explicitly for personal context to prevent
 	// session fallback which could leak org data to personal pages
 	const {
@@ -630,6 +634,18 @@ function ProjectDetailsTabs({ projectId, organizationSlug }: Props) {
 		],
 	);
 
+	// Derive the first visible tab before mounting any tab-specific queries.
+	const rawActiveTab =
+		chosenTab ??
+		defaultProjectTabForProfile(
+			data?.project?.engagementProfile,
+			visibleTabs.map((tab) => tab.id),
+		);
+	// Reset Focus Mode on tab switch so switching to non-Atlas tabs restores standard chrome
+	useEffect(() => {
+		setIsFocusMode(false);
+	}, [rawActiveTab, setIsFocusMode]);
+
 	// The active tab as THIS viewer should see it: a stored or deep-linked tab
 	// that is no longer visible for them (admin disabled it, personal pref,
 	// stale sessionStorage) falls back silently to Overview — the same
@@ -640,7 +656,7 @@ function ProjectDetailsTabs({ projectId, organizationSlug }: Props) {
 		: "overview";
 
 	/**
-	 * The trailing breadcrumb crumb: the active tab's own label, or `null` on
+	 * The active tab's label for Stella, or `null` on
 	 * Overview.
 	 *
 	 * Overview IS the project, so naming it again would read as a level of
@@ -692,7 +708,6 @@ function ProjectDetailsTabs({ projectId, organizationSlug }: Props) {
 	const lastRunLink = useRef<string | null>(null);
 	useEffect(() => {
 		if (loopStory && loopStory !== lastRunLink.current && !requestedTab) {
-			initialTabSourceRef.current = "stored";
 			setActiveTab("stories");
 		}
 		lastRunLink.current = loopStory;
@@ -704,7 +719,6 @@ function ProjectDetailsTabs({ projectId, organizationSlug }: Props) {
 	]);
 	useEffect(() => {
 		if (tabDeepLink) {
-			initialTabSourceRef.current = "stored";
 			setActiveTab(tabDeepLink.tab);
 		}
 	}, [tabDeepLink]);
@@ -731,12 +745,9 @@ function ProjectDetailsTabs({ projectId, organizationSlug }: Props) {
 	// skeleton render, so a plain object ref would attach after the only effect
 	// run. Storing the node in state lets the effect (re-)run when it mounts.
 	const [tabRow, setTabRow] = useState<HTMLDivElement | null>(null);
-	// Overflow folds into a "More" menu instead of scrolling off-screen. The
-	// row shows the viewer's tabs in their order until the width runs out, and
-	// `inlineCount` is how many fit. Infinity means all of them — which is also
-	// the value under jsdom, where nothing has a width, so tests see every tab.
-	const [inlineCount, setInlineCount] = useState(Number.POSITIVE_INFINITY);
-	const [moreOpen, setMoreOpen] = useState(false);
+	const [measuredCount, setMeasuredCount] = useState(
+		Number.POSITIVE_INFINITY,
+	);
 	// Callback-ref state for the same reason as `tabRow`: the trigger mounts
 	// only once the row overflows, and its width decides the reserve.
 	const [moreTrigger, setMoreTrigger] = useState<HTMLButtonElement | null>(
@@ -750,9 +761,17 @@ function ProjectDetailsTabs({ projectId, organizationSlug }: Props) {
 		() => visibleTabs.filter((tab) => tab.id !== "settings"),
 		[visibleTabs],
 	);
+	// Customize saves an order even when the viewer only changed visibility.
+	// Keep tools deliberately moved ahead of a primary section, but don't
+	// fill a hidden section's space with the next tool by default.
+	// With an older or custom order, the last primary tab can be past
+	// position five. Only the available width should push it into Tools.
+	const primaryCount =
+		rowTabs.findLastIndex((tab) => PRIMARY_TABS.includes(tab.id)) + 1;
+	const inlineCount = Math.min(primaryCount, measuredCount);
 	const settingsTab = visibleTabs.find((tab) => tab.id === "settings");
 
-	useEffect(() => {
+	useLayoutEffect(() => {
 		const el = tabRow;
 		if (!el) {
 			return;
@@ -768,15 +787,16 @@ function ProjectDetailsTabs({ projectId, organizationSlug }: Props) {
 				(tab) => tabRefs.current.get(tab.id)?.offsetWidth ?? 0,
 			);
 			const total = widths.reduce((sum, w) => sum + w + TAB_GAP_PX, 0);
-			if (total <= width) {
-				setInlineCount(Number.POSITIVE_INFINITY);
+			// Keep the main work surfaces together, even on wide displays.
+			if (total <= width && widths.length <= primaryCount) {
+				setMeasuredCount(Number.POSITIVE_INFINITY);
 				return;
 			}
-			// The trigger reads "More", or the active tab's name when that tab
-			// has overflowed, which can be far wider than "More". Reserve its
+			// The trigger reads "Tools", or the active tab's name when that tab
+			// has overflowed, which can be far wider than "Tools". Reserve its
 			// measured width, but never less than the floor: if a short name
 			// shrank the reserve, the active tab could fit back on the row, the
-			// trigger would read "More" again, and the row would flip between
+			// trigger would read "Tools" again, and the row would flip between
 			// the two.
 			const reserve = Math.max(
 				MORE_TRIGGER_RESERVE_PX,
@@ -792,7 +812,7 @@ function ProjectDetailsTabs({ projectId, organizationSlug }: Props) {
 				used += w + TAB_GAP_PX;
 				count += 1;
 			}
-			setInlineCount(count);
+			setMeasuredCount(count);
 		};
 		update();
 		const ro = new ResizeObserver(update);
@@ -801,7 +821,7 @@ function ProjectDetailsTabs({ projectId, organizationSlug }: Props) {
 			ro.observe(moreTrigger);
 		}
 		return () => ro.disconnect();
-	}, [tabRow, rowTabs, moreTrigger]);
+	}, [tabRow, rowTabs, moreTrigger, primaryCount]);
 
 	const overflowTabs = useMemo(
 		() => rowTabs.filter((_, index) => index >= inlineCount),
@@ -828,6 +848,11 @@ function ProjectDetailsTabs({ projectId, organizationSlug }: Props) {
 
 	// Persist tab selection to sessionStorage (tab-scoped, see TAB_STORAGE_KEY)
 	useEffect(() => {
+		if (!data?.project?.id || !tabCustomization.ready) {
+			return;
+		}
+		// Keep the landing choice stable if the profile or preferences refresh mid-edit.
+		setActiveTab((chosen) => chosen ?? activeTab);
 		sessionStorage.setItem(`${TAB_STORAGE_KEY}-${projectId}`, activeTab);
 		// Let the Get-Started controller know which page is on screen so it can
 		// drive per-page tours (the active tab is client state, not the URL).
@@ -842,7 +867,7 @@ function ProjectDetailsTabs({ projectId, organizationSlug }: Props) {
 			);
 		}, 0);
 		return () => clearTimeout(id);
-	}, [activeTab, projectId]);
+	}, [activeTab, projectId, data?.project?.id, tabCustomization.ready]);
 
 	// Include tab-preference loading in the overall gate so neither the tab
 	// bar nor a content branch paints a set it is about to hide. The
@@ -863,21 +888,6 @@ function ProjectDetailsTabs({ projectId, organizationSlug }: Props) {
 		project?.canEditSettings ??
 		(project?.userRole === "owner" ||
 			project?.userRole === "project_admin");
-
-	// Profile-dependent landing tab (plan Slice 6): once the project is known
-	// and the user made no explicit choice, EXPLORE opens on the backlog chat.
-	useEffect(() => {
-		if (!project || initialTabSourceRef.current !== "default") {
-			return;
-		}
-		initialTabSourceRef.current = "stored";
-		setActiveTab(
-			defaultProjectTabForProfile(
-				project.engagementProfile,
-				tabs.map((t) => t.id),
-			),
-		);
-	}, [project]);
 
 	// Quick-access shortcuts (#1694). Gated on the project having actually
 	// resolved and not being soft-deleted, so the not-found and restore views
@@ -1208,21 +1218,12 @@ function ProjectDetailsTabs({ projectId, organizationSlug }: Props) {
 		);
 	}
 
-	const compactHeader =
-		activeTab === "overview" ||
-		activeTab === "stories" ||
-		activeTab === "settings";
 	const inspectingRun = activeTab === "stories" && !!loopStory;
 	const shouldHideChrome =
 		inspectingRun || (isFocusMode && activeTab === "atlas");
 
 	return (
-		<div
-			className={cn(
-				"flex-1 min-w-0",
-				compactHeader ? "space-y-2" : "space-y-6",
-			)}
-		>
+		<div data-project-workspace="" className="min-w-0 flex-1 space-y-2">
 			{/* Per-project role confirmation (Fizzy #2264, AC6-AC10). Mounted
 			  BELOW the `!project` and `project.deletedAt` guards above, so it
 			  can never fire on a not-found or soft-deleted view — the same
@@ -1237,35 +1238,12 @@ function ProjectDetailsTabs({ projectId, organizationSlug }: Props) {
 			{!shouldHideChrome && (
 				<>
 					{/* Roadmap and Settings use an editable project trail in the header. */}
-					{!compactHeader && (
-						<PageBreadcrumbs
-							items={[
-								{
-									label: "Projects",
-									href: basePath
-										? `${basePath}/projects`
-										: "/app/projects",
-								},
-								...(activeTabLabel
-									? [
-											{
-												label: project.name,
-												href: `${basePath || "/app"}/projects/${project.id}`,
-											},
-											{ label: activeTabLabel },
-										]
-									: [{ label: project.name }]),
-							]}
-						/>
-					)}
-
 					{/* The provider has to enclose every presence consumer on
 					    the page. Today that is just the avatar stack inside
 					    ProjectHeader; anything else that needs presence goes
 					    inside here too rather than calling the hook again. */}
 					<ProjectPresenceProvider value={presence}>
 						<ProjectHeader
-							compact={compactHeader}
 							project={project}
 							currentUserId={user?.id}
 							organizationId={organizationId}
@@ -1281,7 +1259,7 @@ function ProjectDetailsTabs({ projectId, organizationSlug }: Props) {
 					    — rather than in the route-group layout, which can only
 					    render above the breadcrumb. Mounting it here also tells the
 					    layout's fallback to stand down. */}
-					<ProjectReadinessPanel compact={compactHeader} />
+					<ProjectReadinessPanel compact />
 				</>
 			)}
 
@@ -1333,7 +1311,7 @@ function ProjectDetailsTabs({ projectId, organizationSlug }: Props) {
 			<div className="min-w-0 w-full">
 				<div className={shouldHideChrome ? "hidden" : undefined}>
 					{/* Tab bar — one hairline row. The viewer's tabs run in their
-					    saved order; whatever does not fit folds into a "More" menu
+					    saved order; whatever does not fit folds into a "Tools" menu
 					    grouped by what the tab is for, and Settings is pinned at the
 					    right edge beside the customize control. Nothing scrolls, so
 					    no tab is ever hidden by position alone. */}
@@ -1371,18 +1349,18 @@ function ProjectDetailsTabs({ projectId, organizationSlug }: Props) {
 								/>
 							))}
 							{overflowTabs.length > 0 && (
-								<Popover
-									open={moreOpen}
-									onOpenChange={setMoreOpen}
-								>
-									<PopoverTrigger asChild>
+								<DropdownMenu modal={false}>
+									<DropdownMenuTrigger asChild>
 										<button
 											ref={setMoreTrigger}
 											type="button"
-											aria-haspopup="menu"
-											aria-expanded={moreOpen}
+											aria-current={
+												activeOverflowTab
+													? "page"
+													: undefined
+											}
 											className={cn(
-												"-mb-px relative flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-2 pt-2 pb-2 text-[0.8125rem] transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+												"-mb-px relative flex min-w-0 max-w-full shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-2 pt-2 pb-2 text-[0.8125rem] transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
 												activeOverflowTab
 													? "border-foreground font-medium text-foreground"
 													: "border-transparent text-muted-foreground hover:text-foreground",
@@ -1407,28 +1385,26 @@ function ProjectDetailsTabs({ projectId, organizationSlug }: Props) {
 													? tabLabel(
 															activeOverflowTab,
 														)
-													: "More"}
+													: _t("projectBrief.tools")}
 											</span>
 											<ChevronDownIcon
 												aria-hidden="true"
 												className="size-3.5 text-muted-foreground"
 											/>
 										</button>
-									</PopoverTrigger>
-									<PopoverContent
+									</DropdownMenuTrigger>
+									<DropdownMenuContent
 										align="end"
 										sideOffset={6}
-										className="max-h-[var(--radix-popover-content-available-height)] w-60 overflow-y-auto rounded-lg p-1.5"
+										className="max-h-[var(--radix-dropdown-menu-content-available-height)] w-60 overflow-y-auto rounded-lg p-1.5"
 									>
-										<div
-											role="menu"
-											aria-label="More tabs"
-											className="space-y-1"
-										>
+										<div className="space-y-1">
 											{overflowGroups.map((group) => (
 												<div key={group.label}>
-													<p className="px-2.5 pt-2 pb-1 font-mono text-[10px] uppercase tracking-wide text-muted-foreground">
-														{group.label}
+													<p className="px-2.5 pt-2 pb-1 text-xs font-medium text-muted-foreground">
+														{_t(
+															`projectBrief.groups.${group.label}`,
+														)}
 													</p>
 													{group.tabs.map((tab) => {
 														const Icon = tab.icon;
@@ -1439,10 +1415,16 @@ function ProjectDetailsTabs({ projectId, organizationSlug }: Props) {
 															showBetaLabel &&
 															isBetaTab(tab.id);
 														return (
-															<button
+															<DropdownMenuItem
 																key={tab.id}
-																type="button"
-																role="menuitem"
+																aria-current={
+																	isActive
+																		? "page"
+																		: undefined
+																}
+																onPointerEnter={warmupFor(
+																	tab.id,
+																)}
 																aria-label={
 																	beta
 																		? `${tabLabel(tab)} (Beta)`
@@ -1450,17 +1432,14 @@ function ProjectDetailsTabs({ projectId, organizationSlug }: Props) {
 																				tab,
 																			)
 																}
-																onClick={() => {
-																	setMoreOpen(
-																		false,
-																	);
+																onSelect={() =>
 																	startTransition(
 																		() =>
 																			setActiveTab(
 																				tab.id,
 																			),
-																	);
-																}}
+																	)
+																}
 																className={cn(
 																	"flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm transition-colors",
 																	isActive
@@ -1478,14 +1457,14 @@ function ProjectDetailsTabs({ projectId, organizationSlug }: Props) {
 																		Beta
 																	</span>
 																)}
-															</button>
+															</DropdownMenuItem>
 														);
 													})}
 												</div>
 											))}
 										</div>
-									</PopoverContent>
-								</Popover>
+									</DropdownMenuContent>
+								</DropdownMenu>
 							)}
 						</div>
 						<div className="flex shrink-0 items-end gap-1">
@@ -1551,21 +1530,9 @@ function ProjectDetailsTabs({ projectId, organizationSlug }: Props) {
 					}
 				/>
 
-				{/* Tab Content with fade animation */}
-				<div
-					className={
-						shouldHideChrome
-							? undefined
-							: compactHeader
-								? "mt-3"
-								: "mt-6"
-					}
-				>
-					<div
-						key={activeTab}
-						className="animate-stagger"
-						style={{ animationDelay: "0s" }}
-					>
+				{/* Keep the tab surface still when the active project section changes. */}
+				<div className={shouldHideChrome ? undefined : "mt-3"}>
+					<div key={activeTab} className="min-w-0">
 						{activeTab === "overview" && (
 							<ProjectOverview
 								visibleTabs={visibleTabs.map((tab) => tab.id)}
@@ -1696,6 +1663,21 @@ function ProjectDetailsTabs({ projectId, organizationSlug }: Props) {
 							)}
 						{activeTab === "context" && (
 							<ProjectContextsList
+								canRetryUploads={
+									project.canUpdateProject === true
+								}
+								workspace={
+									user?.id && organizationId
+										? {
+												viewerId: user.id,
+												projectName: project.name,
+												basePath,
+												canHandoff:
+													project.canUpdateProject ===
+													true,
+											}
+										: undefined
+								}
 								projectId={projectId}
 								onConnectRepository={
 									user?.id && canConnectRepositories

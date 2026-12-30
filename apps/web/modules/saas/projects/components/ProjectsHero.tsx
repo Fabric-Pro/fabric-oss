@@ -1,14 +1,17 @@
 "use client";
 
 import { PageHeader } from "@saas/shared/components/PageHeader";
+import { useTranslations } from "next-intl";
+import type { ReactNode } from "react";
 
-export function ProjectsHero() {
+export function ProjectsHero({ actions }: { actions?: ReactNode }) {
+	const t = useTranslations("projects.directory");
 	return (
 		<PageHeader
-			label="Project management"
-			title="Projects"
+			title={t("title")}
 			getStartedPageId="projects"
-			description="Organize work, documents, delivery state, and AI collaboration."
+			className="!flex-row flex-wrap items-center justify-between !border-0 !pb-0"
+			actions={actions}
 		/>
 	);
 }

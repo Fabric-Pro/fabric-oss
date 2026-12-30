@@ -349,12 +349,28 @@ vi.mock("../shared", async (importOriginal) => ({
 		onToggleAgent,
 	}: {
 		selectedAgents: Array<{ agentId: string; name: string }>;
-		onToggleAgent: (agent: { agentId: string; name: string }) => void;
+		onToggleAgent: (agent: {
+			agentId: string;
+			name: string;
+			chatOnly?: boolean;
+		}) => void;
 	}) => (
 		<div>
 			<p data-testid="picked">
 				{selectedAgents.map((agent) => agent.agentId).join(",")}
 			</p>
+			<button
+				type="button"
+				onClick={() =>
+					onToggleAgent({
+						agentId: "ollama:local",
+						name: "Local",
+						chatOnly: true,
+					})
+				}
+			>
+				Pick Local
+			</button>
 			<button type="button" onClick={() => onToggleAgent(ALPHA)}>
 				Pick Alpha
 			</button>
@@ -841,6 +857,46 @@ describe("FabricTemporalOrchestratorChat — a message to several agents", () =>
 		await waitFor(() => expectServedLabels("Saved plan A", "Saved plan B"));
 	});
 
+	it("keeps a local model exclusive when a previous multi-agent answer arrives late", async () => {
+		const saved = savedConversation("final");
+		const view = renderChat({
+			activeConversationId: saved.activeConversationId,
+		});
+		fireEvent.click(screen.getByRole("button", { name: "Pick Local" }));
+		view.rerender(chatElement(saved));
+		await screen.findByText("Saved plan A");
+		expect(screen.getByTestId("picked").textContent).toBe("ollama:local");
+	});
+
+	it("does not route an explicit choice back to the model kept in late chat metadata", async () => {
+		const props = { activeConversationId: "conv_A" };
+		const view = renderChat(props);
+		fireEvent.click(screen.getByRole("button", { name: "Pick Beta" }));
+		view.rerender(
+			chatElement({
+				...props,
+				activeConversation: {
+					id: "conv_A",
+					messages: [],
+					metadata: {
+						mode: "orchestrator",
+						planModel: { canonicalName: "old", name: "Old choice" },
+						executions: [],
+					},
+				},
+			}),
+		);
+		expect(screen.getByTestId("picked").textContent).toBe("model:beta");
+	});
+
+	it("keeps an explicit model pick when saved selections arrive late", () => {
+		const view = renderChat();
+		fireEvent.click(screen.getByRole("button", { name: "Pick Beta" }));
+		m.savedSelection = { selectedAgents: [ALPHA], defaultAgent: null };
+		view.rerender(chatElement({}));
+		expect(screen.getByTestId("picked").textContent).toBe("model:beta");
+	});
+
 	it("keeps the reopened turn's picks when the member's saved picks arrive after them", async () => {
 		const props = savedConversation("final");
 		const { rerender } = renderChat(props);
@@ -925,8 +981,9 @@ it("hands preparation to the pending multi-agent turn before its send settles", 
 
 it("offers one model picker outside Options at the start of a chat", async () => {
 	renderChat();
-	const slot = await screen.findByTestId("welcome-picker");
-	expect(
-		slot.contains(screen.getByRole("button", { name: "Pick Alpha" })),
-	).toBe(true);
+	const picker = await screen.findByRole("button", { name: "Pick Alpha" });
+	expect(picker.closest(".stella-greeting")).toContainElement(
+		screen.getByRole("heading", { level: 1 }),
+	);
+	expect(screen.queryByTestId("welcome-picker")).toBeNull();
 });

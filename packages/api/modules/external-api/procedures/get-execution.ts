@@ -11,6 +11,7 @@ import {
 	getAgentTemplateInstanceForRead,
 	getProjectAccessContext,
 	isProjectSoftDeleted,
+	type Prisma,
 	readAgentExecutionAdmission,
 	resolveExecutionChatMediaAccess,
 } from "@repo/database";
@@ -35,6 +36,84 @@ function isOwnedByTenant(
 	return storagePath.startsWith(`${expectedPrefix}/`);
 }
 
+const executionScope = {
+	id: true,
+	metadata: true,
+	deployment: {
+		select: { instanceId: true, userId: true, organizationId: true },
+	},
+} as const;
+type ExecutionScope = Prisma.AgentDeploymentExecutionGetPayload<{
+	select: typeof executionScope;
+}>;
+type ExecutionViewer = Pick<
+	AgentExecutionReadActor,
+	"userId" | "organizationId" | "boundProjectId"
+>;
+
+// Share checks only within a single page for one actor. Stream revalidation
+// and individual run reads always create a fresh checker.
+function executionScopeChecker(
+	ctx: ExecutionViewer,
+	destination: "inspector" | "api",
+) {
+	const instances = new Map<
+		string,
+		ReturnType<typeof getAgentTemplateInstanceForRead>
+	>();
+	const projects = new Map<string, Promise<boolean>>();
+	async function projectAllowed(id: string) {
+		const access = await getProjectAccessContext(id, ctx.userId);
+		return (
+			access?.organizationId === ctx.organizationId &&
+			!(await isProjectSoftDeleted(id))
+		);
+	}
+	return async (row: ExecutionScope) => {
+		if (
+			!ctx.organizationId ||
+			row.deployment.userId !== ctx.userId ||
+			row.deployment.organizationId !== ctx.organizationId
+		) {
+			return false;
+		}
+		const { instanceId } = row.deployment;
+		let instance = instances.get(instanceId);
+		if (!instance) {
+			instance = getAgentTemplateInstanceForRead({
+				instanceId,
+				userId: ctx.userId,
+				organizationId: ctx.organizationId,
+			});
+			instances.set(instanceId, instance);
+		}
+		const scoped = await instance;
+		if (
+			!scoped ||
+			// The drawer only exposes Runs to the agent owner. Execution reads
+			// and streams have a separate contract for shared agents.
+			(destination === "inspector" &&
+				scoped.instance.userId !== ctx.userId) ||
+			(ctx.boundProjectId && scoped.projectId !== ctx.boundProjectId)
+		) {
+			return false;
+		}
+		const projectId = readAgentExecutionAdmission(row)?.dispatch.projectId;
+		if (!projectId) {
+			return true;
+		}
+		if (ctx.boundProjectId && ctx.boundProjectId !== projectId) {
+			return false;
+		}
+		let allowed = projects.get(projectId);
+		if (!allowed) {
+			allowed = projectAllowed(projectId);
+			projects.set(projectId, allowed);
+		}
+		return allowed;
+	};
+}
+
 export async function canReadAgentExecution(
 	executionId: string,
 	ctx: AgentExecutionReadActor,
@@ -48,53 +127,40 @@ export async function canReadAgentExecution(
 			userId: ctx.userId,
 			organizationId: ctx.organizationId,
 		},
-		select: {
-			metadata: true,
-			deployment: {
-				select: {
-					instanceId: true,
-					userId: true,
-					organizationId: true,
-				},
-			},
+		select: executionScope,
+	});
+	return row ? executionScopeChecker(ctx, "api")(row) : false;
+}
+
+/** Resolve optional inspector links for one inbox page, never workflow IDs. */
+export async function readableRunInstances(
+	ids: string[],
+	ctx: ExecutionViewer,
+) {
+	const result = new Map<string, string>();
+	if (!ctx.organizationId || !ids.length) {
+		return result;
+	}
+	const rows = await db.agentDeploymentExecution.findMany({
+		where: {
+			id: { in: ids },
+			userId: ctx.userId,
+			organizationId: ctx.organizationId,
 		},
+		select: executionScope,
 	});
-	if (
-		!row ||
-		row.deployment.userId !== ctx.userId ||
-		row.deployment.organizationId !== ctx.organizationId
-	) {
-		return false;
-	}
-	const scoped = await getAgentTemplateInstanceForRead({
-		instanceId: row.deployment.instanceId,
-		userId: ctx.userId,
-		organizationId: ctx.organizationId,
-	});
-	if (
-		!scoped ||
-		(ctx.boundProjectId && scoped.projectId !== ctx.boundProjectId)
-	) {
-		return false;
-	}
-	const admittedProject =
-		readAgentExecutionAdmission(row)?.dispatch.projectId;
-	if (admittedProject) {
-		if (ctx.boundProjectId && ctx.boundProjectId !== admittedProject) {
-			return false;
-		}
-		const access = await getProjectAccessContext(
-			admittedProject,
-			ctx.userId,
+	const canRead = executionScopeChecker(ctx, "inspector");
+	const batchSize = 5;
+	for (let start = 0; start < rows.length; start += batchSize) {
+		await Promise.all(
+			rows.slice(start, start + batchSize).map(async (row) => {
+				if (await canRead(row).catch(() => false)) {
+					result.set(row.id, row.deployment.instanceId);
+				}
+			}),
 		);
-		if (
-			access?.organizationId !== ctx.organizationId ||
-			(await isProjectSoftDeleted(admittedProject))
-		) {
-			return false;
-		}
 	}
-	return true;
+	return result;
 }
 
 /** Revalidate before every emitted chunk; cancelling the transform cancels its source. */

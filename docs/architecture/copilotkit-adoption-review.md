@@ -205,8 +205,7 @@ request on staging.
 | 7 | Weave refinement | Weave Create Plan form ([CreatePlanForm](../../apps/web/modules/saas/weave/components/CreatePlanForm.tsx)), through [useWeaveRefinement](../../apps/web/modules/saas/weave/hooks/useWeaveRefinement.ts) | `COPILOTKIT_WEAVE_REFINE_CHAT` | `weave-refine`, [weave-refine-engine.ts](../../apps/web/modules/saas/agents/runtime/weave-refine-engine.ts) | oRPC `weave.plans.refine` |
 | 8 | Data Analyst | Agent chat page `/agents/{agentId}/chat` ([AgentChatCopilotKit](../../apps/web/modules/saas/agents/components/AgentChatCopilotKit.tsx)) | `COPILOTKIT_DATA_ANALYST_CHAT` | `data-analyst`, [data-analyst-engine.ts](../../apps/web/modules/saas/agents/runtime/data-analyst-engine.ts) | CopilotKit general chat on `/api/copilotkit` |
 
-`COPILOTKIT_CUGA_CHAT` also exists in the registry, for the retired CUGA chat;
-it is not one of the eight. `COPILOTKIT_DURABLE_ASSISTANTS` governs the
+`COPILOTKIT_DURABLE_ASSISTANTS` governs the
 editors' own CopilotKit assistants, not this runtime.
 
 ## Target architecture and non-parity boundaries

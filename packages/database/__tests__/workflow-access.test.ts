@@ -283,3 +283,18 @@ describe("duplicateWorkflow", () => {
 		expect(args.data.name).toBe("My copy");
 	});
 });
+
+it("omits graph inputs when fetching directory rows and breaks timestamp ties", async () => {
+	await listWorkflows({ userId: OWNER, organizationId: ORG, summary: true });
+	const query = workflowFindManyMock.mock.calls[0][0];
+	expect(query.where).toMatchObject({ userId: OWNER, organizationId: ORG });
+	expect(query.select).toMatchObject({
+		id: true,
+		name: true,
+		description: true,
+		status: true,
+	});
+	expect(query.select).not.toHaveProperty("nodes");
+	expect(query.select).not.toHaveProperty("edges");
+	expect(query.orderBy).toEqual([{ updatedAt: "desc" }, { id: "asc" }]);
+});

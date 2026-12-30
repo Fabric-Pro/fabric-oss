@@ -36,20 +36,20 @@ export function ProjectUnavailable({
 	const notFound = isProjectNotFound(error);
 
 	return (
-		<div className="flex flex-col items-center justify-center py-12">
-			<div className="mb-4 rounded-lg bg-muted p-4">
+		<div className="mx-auto flex min-h-[55dvh] max-w-md flex-col items-start justify-center px-6 py-12">
+			<div className="mb-4 rounded-xl bg-muted p-3">
 				{notFound ? (
-					<FolderIcon className="size-8 text-muted-foreground" />
+					<FolderIcon className="size-5 text-muted-foreground" />
 				) : (
-					<AlertTriangleIcon className="size-8 text-muted-foreground" />
+					<AlertTriangleIcon className="size-5 text-muted-foreground" />
 				)}
 			</div>
-			<p className="mb-2 font-medium text-foreground/70">
+			<h1 className="mb-2 text-xl font-semibold tracking-tight">
 				{notFound ? "Project not found" : "Couldn't load this project"}
-			</p>
+			</h1>
 			<p className="mb-6 text-muted-foreground text-sm">
 				{notFound
-					? "The project you're looking for doesn't exist or has been deleted."
+					? "This link may be out of date, or you may need access. Check your workspace or choose a project you can open."
 					: "Something went wrong while loading it. Try again in a moment."}
 			</p>
 			<div className="flex gap-2">
@@ -64,7 +64,7 @@ export function ProjectUnavailable({
 					</Button>
 				)}
 				<Button
-					variant={notFound ? "primary" : "outline"}
+					variant="outline"
 					onClick={() => router.push(`${basePath}/projects`)}
 					className="gap-2"
 				>

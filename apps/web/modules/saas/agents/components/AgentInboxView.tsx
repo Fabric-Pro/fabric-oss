@@ -1,6 +1,7 @@
 "use client";
 
 import { useAgentLabel } from "@saas/agents/hooks/useAgentLabel";
+import { inboxItemHref } from "@saas/agents/lib/inbox-item-href";
 import { useOrganizationContext } from "@saas/organizations/hooks/use-organization-context";
 import { formatRelativeTime } from "@saas/shared/lib/format-time";
 import { orpc } from "@shared/lib/orpc-query-utils";
@@ -75,36 +76,6 @@ const STATUS_CONFIG = {
 	},
 } as const;
 
-function buildProjectHref(
-	basePath: string,
-	item: {
-		project?: { id: string; name: string | null } | null;
-		target?: {
-			loopRunId?: string;
-			storyId?: string;
-			taskId?: string;
-		} | null;
-	},
-) {
-	if (!item.project?.id) {
-		return null;
-	}
-	const params = new URLSearchParams();
-	if (item.target?.loopRunId && item.target.storyId) {
-		params.set("loopStory", item.target.storyId);
-		params.set("loopRun", item.target.loopRunId);
-		return `${basePath}/projects/${encodeURIComponent(item.project.id)}?${params}`;
-	}
-	if (item.target?.storyId) {
-		params.set("story", item.target.storyId);
-	}
-	if (item.target?.taskId) {
-		params.set("task", item.target.taskId);
-	}
-	const suffix = params.toString() ? `?${params.toString()}` : "";
-	return `${basePath}/projects/${item.project.id}${suffix}`;
-}
-
 export function AgentInboxView({
 	organizationId: organizationIdProp,
 	basePath: basePathProp,
@@ -155,10 +126,7 @@ function Inbox({
 			return {
 				item,
 				title,
-				href:
-					item.type === "agent_task"
-						? `${basePath}/agents?tab=tasks&delegated=1#delegated-work`
-						: buildProjectHref(basePath, item),
+				href: inboxItemHref(basePath, item),
 			};
 		})
 		.filter(({ item, title }) =>

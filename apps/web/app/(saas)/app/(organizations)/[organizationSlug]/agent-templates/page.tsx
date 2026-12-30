@@ -1,7 +1,5 @@
-import { AgentTemplatesPageTabs } from "@saas/agent-templates";
+import { AgentTemplatesPageTabs } from "@saas/agent-templates/components/AgentTemplatesPageTabs";
 import { getActiveOrganization, getSession } from "@saas/auth/lib/server";
-import { PageBreadcrumbs } from "@saas/shared/components/PageBreadcrumbs";
-import { TopRightControls } from "@saas/shared/components/TopRightControls";
 import { redirect } from "next/navigation";
 
 export const metadata = {
@@ -11,16 +9,13 @@ export const metadata = {
 
 type Props = {
 	params: Promise<{ organizationSlug: string }>;
-	searchParams: Promise<{ tab?: string }>;
 };
 
 export default async function OrganizationAgentTemplatesPage({
 	params,
-	searchParams,
 }: Props) {
 	const session = await getSession();
 	const { organizationSlug } = await params;
-	const { tab } = await searchParams;
 
 	if (!session) {
 		redirect("/auth/login");
@@ -32,24 +27,12 @@ export default async function OrganizationAgentTemplatesPage({
 		redirect("/app");
 	}
 
-	const defaultTab = tab === "agents" ? "agents" : "gallery";
-
 	return (
-		<div className="w-full py-6 space-y-6">
-			<TopRightControls />
-			<PageBreadcrumbs
-				items={[
-					{
-						label: organization.name,
-						href: `/app/${organizationSlug}`,
-					},
-					{ label: "Agent Templates" },
-				]}
-			/>
+		<div className="mx-auto min-w-0 w-full max-w-5xl py-5 sm:py-8">
 			<AgentTemplatesPageTabs
+				key={organization.id}
 				organizationId={organization.id}
 				basePath={`/app/${organizationSlug}/agent-templates`}
-				defaultTab={defaultTab}
 			/>
 		</div>
 	);

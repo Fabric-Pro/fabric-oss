@@ -16,12 +16,12 @@ type Props = {
 
 export function AgentTemplateDetail({
 	slug,
-	organizationId: _organizationId,
+	organizationId,
 	basePath = "/app/agent-templates",
 }: Props) {
 	const { data, isLoading, error } = useQuery(
 		orpc.agentTemplates.templates.get.queryOptions({
-			input: { slugOrId: slug },
+			input: { slugOrId: slug, organizationId },
 		}),
 	);
 
@@ -52,7 +52,7 @@ export function AgentTemplateDetail({
 	return (
 		<CreateAgentPage
 			template={template}
-			organizationId={_organizationId}
+			organizationId={organizationId}
 			basePath={basePath}
 		/>
 	);

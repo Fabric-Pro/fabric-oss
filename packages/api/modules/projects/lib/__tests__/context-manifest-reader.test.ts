@@ -21,6 +21,7 @@ const row = {
 	bodyKind: "inline" as "inline" | "composite",
 	hasText: true,
 	privateConversation: false,
+	compositeTooLarge: false,
 	byteLength: 11,
 	revision: hash,
 };
@@ -265,6 +266,26 @@ describe("manifest readiness and revision provenance", () => {
 			readTool: null,
 		});
 	});
+	it.each(["LINK", "INTEGRATION"])(
+		"does not advertise an inspector for an oversized composite %s",
+		(type) => {
+			expect(
+				build({
+					bodyKind: "composite",
+					type,
+					compositeTooLarge: true,
+					byteLength: null,
+				}),
+			).toMatchObject({
+				readiness: "inspection_required",
+				revision: null,
+				readUrl: null,
+				readTool: null,
+				omissionReason: "DIRECT_READ_LIMIT_EXCEEDED",
+				revisionReason: "DIRECT_READ_LIMIT_EXCEEDED",
+			});
+		},
+	);
 	it("distinguishes private conversations from ordinary empty sources", () => {
 		expect(
 			build({ hasText: false, privateConversation: true }),

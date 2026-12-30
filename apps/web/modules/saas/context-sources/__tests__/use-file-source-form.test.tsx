@@ -129,7 +129,9 @@ describe("FileSourceTabContent — drop/select gated while a batch is in flight"
 		// The batch is now mid-flight — createUploadUrl is pending, so
 		// isLoading is true and the dropzone must ignore an incoming file.
 		await waitFor(() => expect(adapter.createUploadUrl).toHaveBeenCalled());
-		const dropzone = container.querySelector<HTMLElement>(".border-dashed");
+		const dropzone = container.querySelector<HTMLElement>(
+			"[data-file-dropzone]",
+		);
 		if (!dropzone) {
 			throw new Error("dropzone not found");
 		}
@@ -161,6 +163,68 @@ describe("useFileSourceForm — auto-close after a batch settles clean", () => {
 		formRef.current = form;
 		return <FileSourceTabContent form={form} isLoading={form.isLoading} />;
 	}
+
+	it.each(["project", "company"])(
+		"keeps a %s transfer tied to its owner and discards a rejected signature",
+		async (kind) => {
+			const adapter: ContextSourceSubmitAdapter = {
+				createUploadUrl: vi.fn(async () => ({
+					signedUploadUrl: "https://storage.example.com/upload",
+					contextId: "ctx",
+				})),
+				processFile: vi.fn(),
+				processLink: vi.fn(),
+				createText: vi.fn(),
+				listQueryKey: LIST_KEY,
+			};
+			const client = newQueryClient();
+			let form!: FileSourceForm;
+			function Owner({ org }: { org: string }) {
+				form = useFileSourceForm({
+					adapter,
+					...(kind === "company"
+						? { companyOrganizationId: org }
+						: { projectId: org }),
+					onComplete: vi.fn(),
+				});
+				return (
+					<FileSourceTabContent
+						form={form}
+						isLoading={form.isLoading}
+					/>
+				);
+			}
+			const view = (org: string) => (
+				<QueryClientProvider client={client}>
+					<Owner org={org} />
+				</QueryClientProvider>
+			);
+			const { rerender } = render(view("org-a"));
+			vi.mocked(fetch)
+				.mockResolvedValueOnce(new Response(null, { status: 429 }))
+				.mockResolvedValueOnce(new Response(null, { status: 503 }))
+				.mockResolvedValueOnce(new Response(null, { status: 403 }));
+			await act(async () => {
+				form.setFiles([makeRow("notes.pdf", "queued")]);
+				await form.upload();
+			});
+			expect(form.canRetry(form.files[0])).toBe(true);
+			rerender(view("org-b"));
+			expect(form.canRetry(form.files[0])).toBe(false);
+			await act(async () => {
+				await form.retryProcessing?.("notes.pdf");
+			});
+			expect(fetch).toHaveBeenCalledTimes(2);
+			rerender(view("org-a"));
+			await act(async () => {
+				await form.retryProcessing?.("notes.pdf");
+			});
+			expect(form.canRetry(form.files[0])).toBe(false);
+			expect(fetch).toHaveBeenCalledTimes(3);
+			expect(adapter.createUploadUrl).toHaveBeenCalledTimes(1);
+			expect(adapter.processFile).not.toHaveBeenCalled();
+		},
+	);
 
 	it("bounds the full file pipeline and leaves waiting rows queued across duplicate submits", async () => {
 		let release!: () => void;

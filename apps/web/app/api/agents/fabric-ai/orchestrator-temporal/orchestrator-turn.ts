@@ -21,6 +21,7 @@ import {
 	type ChatGptPlanChatPreflight,
 	chatGptPlanChatPreflight,
 } from "@repo/ai/lib/chatgpt-plan/plan-spent-response";
+import { ollamaOverride } from "@repo/ai/lib/ollama-servers";
 import { mintActingGrantForTurn } from "@repo/api/lib/agent-service-auth";
 import { db, resolveChatMediaAccessBatch } from "@repo/database";
 import { AiUsageLimitExceededError } from "@repo/payments";
@@ -616,7 +617,9 @@ export async function filterOrchestratorTurnWorkspaces({
 export async function billOrchestratorTurn({
 	userId,
 	organizationId,
+	modelOverride,
 }: {
+	modelOverride?: unknown;
 	userId: string;
 	organizationId: string;
 }): Promise<Response | { planPreflight: ChatGptPlanChatPreflight }> {
@@ -637,7 +640,16 @@ export async function billOrchestratorTurn({
 		// (only trackUsage is used), so a featureKey here would tag a call
 		// that never happens.
 		aiModelResult = await getAIModelWithMetadata(
-			{ taskType: "TOOL_CALLING" },
+			{
+				taskType: "TOOL_CALLING",
+				// An operator-bound local pick can be the only provider.
+				// Resolve it through the same tenant and usage checks as generation.
+				modelOverride: ollamaOverride(
+					typeof modelOverride === "string"
+						? modelOverride
+						: undefined,
+				),
+			},
 			{ userId, organizationId, planEligible: true },
 		);
 	} catch (error) {

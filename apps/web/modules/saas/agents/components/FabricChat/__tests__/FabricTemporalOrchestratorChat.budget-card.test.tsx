@@ -1,6 +1,7 @@
 /** Live and hydrated stop cards use the latest terminal turn. */
 
 import {
+	act,
 	cleanup,
 	fireEvent,
 	render,
@@ -389,15 +390,25 @@ describe("sibling orchestrator surfaces", () => {
 	});
 });
 
+const savedThread = vi.hoisted(() => ({
+	mode: "orchestrator",
+	direct: vi.fn(),
+	refetch: vi.fn(),
+}));
 vi.mock("next/dynamic", () => ({
 	default: (loader: () => Promise<unknown>) =>
-		String(loader).includes("FabricTemporalOrchestratorChat")
-			? (
-					props: React.ComponentProps<
-						typeof FabricTemporalOrchestratorChat
-					>,
-				) => <FabricTemporalOrchestratorChat {...props} />
-			: () => null,
+		String(loader).includes("FabricDirectChat")
+			? (props: unknown) => {
+					savedThread.direct(props);
+					return <p>Legacy conversation</p>;
+				}
+			: String(loader).includes("FabricTemporalOrchestratorChat")
+				? (
+						props: React.ComponentProps<
+							typeof FabricTemporalOrchestratorChat
+						>,
+					) => <FabricTemporalOrchestratorChat {...props} />
+				: () => null,
 }));
 vi.mock("@saas/shared/contexts/SidebarCollapseContext", () => ({
 	useSidebarCollapse: () => ({ isCollapsed: false }),
@@ -417,42 +428,44 @@ vi.mock("@saas/organizations/hooks/use-organization-context", () => ({
 	useAccountBasePath: () => "/app/example-org",
 	useContextPath: () => "/app/example-org/libraries",
 }));
+vi.mock("next/navigation", async (original) => ({
+	...(await original<typeof import("next/navigation")>()),
+	useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+	useSearchParams: () => new URLSearchParams("c=example-conversation"),
+}));
+vi.mock("../../../hooks/useConversationList", () => ({
+	useConversationList: () => ({ items: [], refetch: savedThread.refetch }),
+}));
 vi.mock("../../../hooks/useConversationHistory", () => ({
 	generateMessageId: () => `example-message-${crypto.randomUUID()}`,
-	useConversationDetail: () => ({
-		data: undefined,
+	useConversationDetail: (id: string | null) => ({
 		isLoading: false,
 		isError: false,
 		refetch: vi.fn(),
-	}),
-	useConversationHistory: () => ({
-		conversations: [],
-		isLoadingDetail: false,
-		activeConversationId: "example-conversation",
-		activeConversation: {
-			id: "example-conversation",
-			isOwn: true,
-			messages: [],
-			metadata: {
-				mode: "orchestrator",
-				executions: [],
-				latestTurn: {
-					id: "example-stopped-turn",
-					executionId: "example-stopped-execution",
-					generation: 1,
-					status: "LIMITED",
-					budgetStop: {
-						version: 1,
-						kind: "round_limit",
-						used: 30,
-						limit: 30,
+		data: !id
+			? undefined
+			: {
+					id: "example-conversation",
+					isOwn: true,
+					messages: [],
+					metadata: {
+						mode: savedThread.mode,
+						executions: [],
+						latestTurn: {
+							id: "example-stopped-turn",
+							executionId: "example-stopped-execution",
+							generation: 1,
+							status: "LIMITED",
+							budgetStop: {
+								version: 1,
+								kind: "round_limit",
+								used: 30,
+								limit: 30,
+							},
+							responseText: "Server progress",
+						},
 					},
-					responseText: "Server progress",
 				},
-			},
-		},
-		selectConversation: vi.fn(),
-		refetchList: vi.fn(),
 	}),
 }));
 vi.mock("../../../hooks/useWorkspaceFiles", () => ({
@@ -490,6 +503,37 @@ vi.mock("../../fabric-ai/components", () => ({
 	FramesPanel: () => null,
 }));
 
+it("restores a previous Direct thread using the shared session callbacks", async () => {
+	savedThread.mode = "direct";
+	try {
+		const { default: FabricAIClient } = await import(
+			"../../fabric-ai/FabricAIClient"
+		);
+		render(<FabricAIClient initialPreferences={null} />);
+		await screen.findByText("Legacy conversation");
+		const props = savedThread.direct.mock.calls.at(-1)?.[0];
+		expect(props.activeConversationId).toBe("example-conversation");
+		expect(props.organizationId).toBe("example-org");
+		expect(props.enabledFabricToolIds).toEqual([]);
+		expect(props.enabledMcpConfigIds).toEqual([]);
+		expect(props.systemPrompt).toBeUndefined();
+		const before = window.location.href;
+		try {
+			act(() => props.onConversationCreated("example-next"));
+			expect(new URL(window.location.href).searchParams.get("c")).toBe(
+				"example-next",
+			);
+			expect(screen.getByText("Legacy conversation")).toBeVisible();
+		} finally {
+			window.history.replaceState(null, "", before);
+		}
+		savedThread.refetch.mockClear();
+		props.onConversationSaved();
+		expect(savedThread.refetch).toHaveBeenCalled();
+	} finally {
+		savedThread.mode = "orchestrator";
+	}
+});
 it("renders the full Fabric AI page with the real shared stop card", async () => {
 	streamState.current = streamAt("idle", undefined);
 	const { default: FabricAIClient } = await import(

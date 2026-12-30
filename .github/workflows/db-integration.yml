@@ -203,7 +203,9 @@ jobs:
       contents: read
     services:
       postgres:
-        image: public.ecr.aws/docker/library/postgres:16
+        # Shared runner egress can exhaust a registry's pull quota. A retry
+        # switches mirrors of the same official Postgres image.
+        image: ${{ github.run_attempt == '1' && 'mirror.gcr.io/library/postgres:16' || 'public.ecr.aws/docker/library/postgres:16' }}
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -282,7 +284,7 @@ jobs:
       contents: read
     services:
       postgres:
-        image: public.ecr.aws/docker/library/postgres:16
+        image: ${{ github.run_attempt == '1' && 'mirror.gcr.io/library/postgres:16' || 'public.ecr.aws/docker/library/postgres:16' }}
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -354,7 +356,7 @@ jobs:
     timeout-minutes: 20
     services:
       postgres:
-        image: public.ecr.aws/docker/library/postgres:16
+        image: ${{ github.run_attempt == '1' && 'mirror.gcr.io/library/postgres:16' || 'public.ecr.aws/docker/library/postgres:16' }}
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -2305,7 +2307,7 @@ jobs:
     timeout-minutes: 20
     services:
       postgres:
-        image: public.ecr.aws/docker/library/postgres:16
+        image: ${{ github.run_attempt == '1' && 'mirror.gcr.io/library/postgres:16' || 'public.ecr.aws/docker/library/postgres:16' }}
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres

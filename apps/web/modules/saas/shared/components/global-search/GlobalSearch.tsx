@@ -209,10 +209,12 @@ export function GlobalSearchProvider({ children }: PropsWithChildren) {
 
 export function GlobalSearchTrigger({
 	compact = false,
+	sidebar = false,
 	className,
 	onboardingTarget,
 }: {
 	compact?: boolean;
+	sidebar?: boolean;
 	className?: string;
 	onboardingTarget?: string;
 }) {
@@ -225,14 +227,14 @@ export function GlobalSearchTrigger({
 	return (
 		<Button
 			type="button"
-			variant="outline"
+			variant={sidebar ? "ghost" : "outline"}
 			size={compact ? "icon" : "sm"}
 			className={cn("shrink-0 gap-2", className)}
 			aria-haspopup="dialog"
 			aria-label={t("trigger")}
 			aria-keyshortcuts="Meta+K Control+K"
 			data-onboarding-target={onboardingTarget}
-			title={t("trigger")}
+			title={compact ? t("trigger") : undefined}
 			onClick={(event) => controls.openSearch(event.currentTarget)}
 		>
 			<SearchIcon className="size-4" aria-hidden="true" />

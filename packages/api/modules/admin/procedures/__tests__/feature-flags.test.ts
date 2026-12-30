@@ -15,6 +15,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
 	getSession: vi.fn(),
 	getAllFlagsDetailed: vi.fn(),
+	getFlagOverrides: vi.fn(),
 	getFeatureFlagLifecycleStates: vi.fn(),
 	getFeatureFlagRetentionState: vi.fn(),
 	getFeatureFlagRetentionPolicy: vi.fn(),
@@ -39,6 +40,7 @@ vi.mock("@repo/database", async (importOriginal) => {
 	return {
 		...actual,
 		getAllFlagsDetailed: mocks.getAllFlagsDetailed,
+		getFlagOverrides: mocks.getFlagOverrides,
 		getFeatureFlagLifecycleStates: mocks.getFeatureFlagLifecycleStates,
 		getFeatureFlagRetentionState: mocks.getFeatureFlagRetentionState,
 		getFeatureFlagRetentionPolicy: mocks.getFeatureFlagRetentionPolicy,
@@ -120,6 +122,7 @@ function callHandler(procedure: unknown, input: unknown, user = admin) {
 beforeEach(() => {
 	vi.clearAllMocks();
 	mocks.getSession.mockResolvedValue(null);
+	mocks.getFlagOverrides.mockResolvedValue(new Map());
 	mocks.getFeatureFlagRetentionPolicy.mockResolvedValue({
 		retentionDays: 60,
 		revision: 0,
@@ -266,6 +269,50 @@ describe("admin.featureFlags.setRetentionPolicy", () => {
 	});
 });
 
+describe("organization-only flags", () => {
+	const key = "CROSS_PROJECT_AI_CONTEXT";
+	it.each([true, false])(
+		"surfaces ignored legacy overrides even when the stored value is %s",
+		async (enabled) => {
+			mocks.getAllFlagsDetailed.mockResolvedValue([
+				{ key, enabled: false, source: "default" },
+			]);
+			mocks.getFlagOverrides.mockResolvedValue(new Map([[key, enabled]]));
+			await expect(
+				callHandler(listFeatureFlagsProcedure, {}),
+			).resolves.toMatchObject({
+				flags: [
+					{
+						key,
+						organizationOnly: true,
+						hasIgnoredOverride: true,
+						enabled: false,
+						canAdoptInherited: false,
+					},
+				],
+			});
+		},
+	);
+	it.each([true, false])(
+		"rejects global writes before mutation or adoption (adopt %s)",
+		async (adoptInherited) => {
+			await expect(
+				callHandler(setFeatureFlagProcedure, {
+					key,
+					enabled: true,
+					adoptInherited,
+					verifiedWorkerEnabled: true,
+				}),
+			).rejects.toMatchObject({
+				code: "BAD_REQUEST",
+				message: expect.stringContaining("each organization"),
+			});
+			expect(mocks.setFlagOverride).not.toHaveBeenCalled();
+			expect(mocks.adoptInheritedFlag).not.toHaveBeenCalled();
+			expect(mocks.recordAuditDurable).not.toHaveBeenCalled();
+		},
+	);
+});
 describe("admin.featureFlags.list", () => {
 	it("keeps the Living Documents emergency brake outside adoption without changing its cleanup protection", async () => {
 		mocks.getAllFlagsDetailed.mockResolvedValue([

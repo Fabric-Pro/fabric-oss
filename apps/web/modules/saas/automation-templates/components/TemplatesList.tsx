@@ -1,11 +1,16 @@
 "use client";
 
-import { useBasePath } from "@saas/organizations/hooks/use-organization-context";
+import {
+	DirectoryError,
+	DirectoryPages,
+	DirectorySearch,
+	useDirectorySearch,
+	useTemplateAccess,
+} from "@saas/shared/components/DirectoryControls";
 import { Spinner } from "@shared/components/Spinner";
 import { orpc } from "@shared/lib/orpc-query-utils";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@ui/components/button";
-import { SearchInput } from "@ui/components/search-input";
 import {
 	Select,
 	SelectContent,
@@ -14,10 +19,9 @@ import {
 	SelectValue,
 } from "@ui/components/select";
 import { cn } from "@ui/lib";
-import { GridIcon, ListIcon, PlusIcon, SearchIcon } from "lucide-react";
+import { FileStack, GridIcon, ListIcon, PlusIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { useDebounceValue } from "usehooks-ts";
 import { DeleteTemplateDialog } from "./DeleteTemplateDialog";
 import { ExecuteTemplateDialog } from "./ExecuteTemplateDialog";
 import { TemplateCard } from "./TemplateCard";
@@ -54,11 +58,11 @@ type Props = {
 
 export function TemplatesList({ organizationId }: Props) {
 	const router = useRouter();
-	// `/app` in personal context, `/app/{slug}` inside an organization — the list
-	// is mounted in both trees and must not navigate out of its own (R11).
-	const basePath = useBasePath();
-	const [searchQuery, setSearchQuery] = useState("");
-	const [debouncedSearch] = useDebounceValue(searchQuery, 300);
+	const { basePath, ready, canManage } = useTemplateAccess(
+		"automation",
+		organizationId,
+	);
+	const { value, setValue, term, offset, setOffset } = useDirectorySearch();
 	const [categoryFilter, setCategoryFilter] = useState<string>("all");
 	const [visibilityFilter, setVisibilityFilter] = useState<string>("all");
 	const [viewMode, setViewMode] = useState<ViewMode>("grid");
@@ -70,190 +74,263 @@ export function TemplatesList({ organizationId }: Props) {
 		useState<AutomationTemplate | null>(null);
 
 	// Fetch templates
-	const { data, isLoading } = useQuery(
+	const { data, isLoading, error, refetch } = useQuery(
 		orpc.automationTemplates.list.queryOptions({
+			enabled: ready,
 			input: {
 				organizationId,
-				limit: 50,
-				offset: 0,
-				search: debouncedSearch || undefined,
-				category: categoryFilter === "all" ? undefined : categoryFilter,
-				includePublic:
-					visibilityFilter === "all" || visibilityFilter === "public",
+				limit: 24,
+				summary: true,
+				offset,
+				search: term || undefined,
+				category:
+					categoryFilter === "all"
+						? undefined
+						: categoryFilter.slice(9),
+				visibility:
+					visibilityFilter === "all"
+						? undefined
+						: visibilityFilter === "public"
+							? "shared"
+							: "private",
 			},
 		}),
 	);
-
-	const templates = (data?.templates ?? []) as AutomationTemplate[];
-
-	// Extract unique categories from templates
-	const categories = [
-		...new Set(templates.map((t) => t.category).filter(Boolean)),
-	] as string[];
-
+	if (!ready) {
+		return <Spinner className="mx-auto my-10" />;
+	}
+	const templates = data?.templates ?? [];
+	const categories = data?.categories ?? [];
+	const filtered =
+		term || categoryFilter !== "all" || visibilityFilter !== "all";
 	return (
-		<div className="space-y-8">
-			{/* Hero Section */}
-			<TemplatesHero />
-
-			{/* Category Filter Pills */}
-			{categories.length > 0 && (
-				<div className="flex flex-wrap justify-center gap-2">
-					<button
-						type="button"
-						onClick={() => setCategoryFilter("all")}
-						className={cn(
-							"rounded-[6px] px-3.5 py-1.5 text-sm transition-colors",
-							categoryFilter === "all"
-								? "bg-primary text-primary-foreground"
-								: "bg-card hover:bg-card/80 text-foreground/70 hover:text-foreground border",
-						)}
-					>
-						All
-					</button>
-					{categories.map((category) => (
-						<button
-							key={category}
-							type="button"
-							onClick={() => setCategoryFilter(category)}
-							className={cn(
-								"rounded-[6px] px-3.5 py-1.5 text-sm transition-colors",
-								categoryFilter === category
-									? "bg-primary text-primary-foreground"
-									: "bg-card hover:bg-card/80 text-foreground/70 hover:text-foreground border",
-							)}
-						>
-							{category}
-						</button>
-					))}
-				</div>
-			)}
-
-			{/* Actions Bar */}
-			<div className="flex flex-col sm:flex-row gap-4 items-start sm:items-center justify-between">
-				<div className="flex flex-1 gap-2 w-full sm:w-auto flex-wrap">
-					{/* Search */}
-					<div
-						data-onboarding-target="automation-templates-search"
-						className="relative flex-1 max-w-md"
-					>
-						<SearchIcon className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-						<SearchInput
-							placeholder="Search templates..."
-							value={searchQuery}
-							onChange={(e) => setSearchQuery(e.target.value)}
-							className="pl-9"
-						/>
-					</div>
-
-					{/* Visibility Filter */}
-					<Select
-						value={visibilityFilter}
-						onValueChange={setVisibilityFilter}
-					>
-						<SelectTrigger
-							data-onboarding-target="automation-templates-visibility"
-							className="w-[140px]"
-						>
-							<SelectValue placeholder="Visibility" />
-						</SelectTrigger>
-						<SelectContent>
-							<SelectItem value="all">All</SelectItem>
-							<SelectItem value="private">Private</SelectItem>
-							<SelectItem value="public">Public</SelectItem>
-						</SelectContent>
-					</Select>
-				</div>
-
-				<div className="flex gap-2 items-center">
-					{/* View Toggle */}
-					<div className="flex gap-1 border rounded-md p-1">
-						<Button
-							variant={viewMode === "grid" ? "default" : "ghost"}
-							size="icon-sm"
-							onClick={() => setViewMode("grid")}
-							aria-label="Grid view"
-						>
-							<GridIcon className="h-4 w-4" />
-						</Button>
-						<Button
-							variant={viewMode === "list" ? "default" : "ghost"}
-							size="icon-sm"
-							onClick={() => setViewMode("list")}
-							aria-label="List view"
-						>
-							<ListIcon className="h-4 w-4" />
-						</Button>
-					</div>
-
-					{/* Create Button */}
+		<div className="space-y-5">
+			<div className="flex flex-wrap items-start justify-between gap-3">
+				<TemplatesHero />
+				{canManage && (
 					<Button
+						className="rounded-lg bg-foreground text-background hover:bg-foreground/90"
+						size="sm"
 						data-onboarding-target="automation-templates-new"
 						onClick={() =>
 							router.push(`${basePath}/automation-templates/new`)
 						}
 					>
-						<PlusIcon className="h-4 w-4 mr-2" />
-						New Template
+						<PlusIcon className="size-4" /> New template
 					</Button>
+				)}
+			</div>
+			<div className="flex flex-wrap items-center gap-2">
+				<div className="w-full sm:min-w-48 sm:flex-1">
+					<DirectorySearch
+						data-onboarding-target="automation-templates-search"
+						label="Search templates"
+						value={value}
+						onChange={setValue}
+					/>
+				</div>
+				{(categories.length > 0 || categoryFilter !== "all") && (
+					<Select
+						value={categoryFilter}
+						onValueChange={(category) => {
+							setOffset(0);
+							setCategoryFilter(category);
+						}}
+					>
+						<SelectTrigger
+							aria-label="Template category"
+							className="h-9 w-40 rounded-lg text-[13px]"
+						>
+							<SelectValue />
+						</SelectTrigger>
+						<SelectContent>
+							<SelectItem value="all">All categories</SelectItem>
+							{categories.filter(Boolean).map((category) => (
+								<SelectItem
+									key={category}
+									value={`category:${category}`}
+								>
+									{category}
+								</SelectItem>
+							))}
+						</SelectContent>
+					</Select>
+				)}
+				<Select
+					value={visibilityFilter}
+					onValueChange={(visibility) => {
+						setOffset(0);
+						setVisibilityFilter(visibility);
+					}}
+				>
+					<SelectTrigger
+						data-onboarding-target="automation-templates-visibility"
+						aria-label="Template visibility"
+						className="h-9 w-36 rounded-lg text-[13px]"
+					>
+						<SelectValue />
+					</SelectTrigger>
+					<SelectContent>
+						<SelectItem value="all">All templates</SelectItem>
+						<SelectItem value="private">Private</SelectItem>
+						<SelectItem value="public">Shared</SelectItem>
+					</SelectContent>
+				</Select>
+				<div className="ml-auto flex rounded-lg bg-muted p-0.5">
+					{(["grid", "list"] as const).map((mode) => {
+						const Icon = mode === "grid" ? GridIcon : ListIcon;
+						return (
+							<Button
+								key={mode}
+								variant="ghost"
+								size="icon-sm"
+								className="aria-pressed:bg-background aria-pressed:shadow-sm"
+								aria-label={
+									mode === "grid" ? "Grid view" : "List view"
+								}
+								aria-pressed={viewMode === mode}
+								onClick={() => setViewMode(mode)}
+							>
+								<Icon className="size-4" />
+							</Button>
+						);
+					})}
 				</div>
 			</div>
-
-			{/* Templates Display */}
 			{isLoading ? (
-				<div className="flex items-center justify-center py-12">
-					<Spinner />
-				</div>
-			) : templates.length === 0 ? (
-				<div className="text-center py-12">
-					<p className="text-muted-foreground mb-4">
-						{searchQuery ||
-						categoryFilter !== "all" ||
-						visibilityFilter !== "all"
-							? "No templates found matching your filters"
-							: "No templates yet. Create your first automation template!"}
+				<Spinner className="mx-auto my-10" />
+			) : error ? (
+				<DirectoryError name="templates" retry={() => void refetch()} />
+			) : !templates.length ? (
+				<div className="space-y-2 border-t py-16 text-center text-sm">
+					<FileStack className="mx-auto mb-3 size-6 text-muted-foreground" />
+					<p className="font-medium">
+						{filtered
+							? "No matching templates"
+							: "No automation templates yet"}
 					</p>
-					{!searchQuery &&
-						categoryFilter === "all" &&
-						visibilityFilter === "all" && (
-							<Button
-								onClick={() =>
-									router.push(
-										`${basePath}/automation-templates/new`,
-									)
-								}
-							>
-								<PlusIcon className="h-4 w-4 mr-2" />
-								Create Your First Template
-							</Button>
-						)}
+					{filtered ? (
+						<Button
+							size="sm"
+							variant="ghost"
+							onClick={() => {
+								setOffset(0);
+								setValue("");
+								setCategoryFilter("all");
+								setVisibilityFilter("all");
+							}}
+						>
+							Clear filters
+						</Button>
+					) : (
+						<p className="text-muted-foreground">
+							{canManage
+								? "Use New template to save your first set of browser steps."
+								: "Templates shared by your team will appear here."}
+						</p>
+					)}
 				</div>
 			) : (
-				<div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+				<div
+					className={cn(
+						"grid grid-cols-1",
+						viewMode === "grid"
+							? "gap-3 md:grid-cols-2 lg:grid-cols-3"
+							: "divide-y border-y",
+					)}
+				>
 					{templates.map((template) => (
 						<TemplateCard
 							key={template.id}
 							template={template}
-							onExecute={setExecuteTemplate}
+							compact={viewMode === "list"}
+							onExecute={
+								canManage ? setExecuteTemplate : undefined
+							}
 							onDelete={setDeleteTemplate}
 						/>
 					))}
 				</div>
 			)}
-
-			{/* Dialogs */}
-			<ExecuteTemplateDialog
-				template={executeTemplate}
-				open={!!executeTemplate}
-				onOpenChange={(open) => !open && setExecuteTemplate(null)}
-				organizationId={organizationId}
+			<DirectoryPages
+				label="Template pages"
+				limit={24}
+				offset={offset}
+				setOffset={setOffset}
+				hasMore={data?.hasMore}
+				loading={isLoading}
 			/>
-			<DeleteTemplateDialog
-				template={deleteTemplate}
-				open={!!deleteTemplate}
-				onOpenChange={(open) => !open && setDeleteTemplate(null)}
-				organizationId={organizationId}
-			/>
+			{canManage && executeTemplate && (
+				<LoadRun
+					key={executeTemplate.id}
+					template={executeTemplate}
+					organizationId={organizationId}
+					close={() => setExecuteTemplate(null)}
+				/>
+			)}
+			{canManage && deleteTemplate && (
+				<DeleteTemplateDialog
+					onDeleted={() => {
+						if (templates.length === 1 && offset > 0) {
+							setOffset(offset - 24);
+						}
+					}}
+					template={deleteTemplate}
+					open
+					onOpenChange={(open) => {
+						if (!open) {
+							setDeleteTemplate(null);
+						}
+					}}
+					organizationId={organizationId}
+				/>
+			)}
 		</div>
+	);
+}
+function LoadRun({
+	template,
+	organizationId,
+	close,
+}: {
+	template: AutomationTemplate;
+	organizationId?: string;
+	close: () => void;
+}) {
+	const { data, error, isFetching } = useQuery(
+		orpc.automationTemplates.get.queryOptions({
+			input: { id: template.id, organizationId },
+			staleTime: 0,
+			refetchOnMount: "always",
+		}),
+	);
+	return (
+		<ExecuteTemplateDialog
+			template={{
+				...template,
+				parameters:
+					isFetching || error
+						? null
+						: (data?.template.parameters as
+								| TemplateParameter[]
+								| null),
+			}}
+			loading={isFetching}
+			unavailable={
+				error
+					? "Could not load this template."
+					: !Array.isArray(data?.template.workflowSteps) ||
+							!data.template.workflowSteps.length
+						? "Add a step before running this template."
+						: undefined
+			}
+			open
+			onOpenChange={(open) => {
+				if (!open) {
+					close();
+				}
+			}}
+			organizationId={organizationId}
+		/>
 	);
 }

@@ -28,7 +28,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { type ReactNode, useEffect } from "react";
+import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const {
@@ -107,29 +107,25 @@ function renderWithClient(
 			queries: { retry: false, refetchOnWindowFocus: false },
 		},
 	});
-	return render(
-		<QueryClientProvider client={client}>
-			<FeatureFlagProvider
-				value={flags as Record<FeatureFlagKey, boolean>}
-			>
-				{ui}
-			</FeatureFlagProvider>
-		</QueryClientProvider>,
-	);
+	return render(ui, {
+		wrapper: ({ children }) => (
+			<QueryClientProvider client={client}>
+				<FeatureFlagProvider
+					value={flags as Record<FeatureFlagKey, boolean>}
+				>
+					{children}
+				</FeatureFlagProvider>
+			</QueryClientProvider>
+		),
+	});
 }
 
-/**
- * Renders the real component with a marked `toolbarStart`, so the half of the
- * ordering claim a stubbed child cannot make — that this component puts the
- * toolbar above its provider grid — is pinned against real markup.
- */
 function renderPageWithToolbar(
-	props: {
-		requestConnectionEnabled?: boolean;
-		beforeCatalog?: ReactNode;
-	} = {},
+	props: { requestConnectionEnabled?: boolean } = {},
 ) {
-	mockUseOrganizationContext.mockReturnValue({ organizationId: null });
+	mockUseOrganizationContext.mockReturnValue({
+		organizationId: "org-example",
+	});
 	mockUseMonitoringFeatureFlag.mockReturnValue(false);
 	mockUseProviderHealth.mockReturnValue({
 		byProviderKey: {},
@@ -146,10 +142,8 @@ function renderPageWithToolbar(
 
 	return renderWithClient(
 		<ConnectionsPageContent
-			addHref="/app/settings/integrations/add"
 			settingsBasePath="/app/settings/integrations"
 			apiKeysHref="/app/example-org/settings/api-keys"
-			toolbarStart={<div data-testid="toolbar-slot" />}
 			{...props}
 		/>,
 	);
@@ -163,6 +157,7 @@ function renderPage(
 		connectionState?: "connected" | "needs-reconnect" | "not-connected";
 	}> = [],
 	connectionsState: {
+		refetch?: () => void;
 		data: unknown[];
 		isLoading: boolean;
 		error: unknown;
@@ -171,7 +166,9 @@ function renderPage(
 		LINEAR_INTEGRATION: false,
 	},
 ) {
-	mockUseOrganizationContext.mockReturnValue({ organizationId: null });
+	mockUseOrganizationContext.mockReturnValue({
+		organizationId: "org-example",
+	});
 	mockUseMonitoringFeatureFlag.mockReturnValue(false);
 	mockUseProviderHealth.mockReturnValue({
 		byProviderKey: {},
@@ -184,7 +181,6 @@ function renderPage(
 
 	return renderWithClient(
 		<ConnectionsPageContent
-			addHref="/app/settings/integrations/add"
 			settingsBasePath="/app/settings/integrations"
 			apiKeysHref="/app/example-org/settings/api-keys"
 		/>,
@@ -276,7 +272,9 @@ describe("ConnectionsPageContent — Databricks Vector Search catalog card", () 
 
 		await screen.findByRole("link", { name: /Databricks Vector Search/i });
 
+		await user.click(screen.getByRole("button", { name: "Filters" }));
 		await user.click(screen.getByRole("button", { name: "Search" }));
+		await user.keyboard("{Escape}");
 
 		expect(
 			screen.queryByRole("link", { name: /Databricks Vector Search/i }),
@@ -289,7 +287,9 @@ describe("ConnectionsPageContent — Databricks Vector Search catalog card", () 
 
 		await screen.findByRole("link", { name: /Databricks Vector Search/i });
 
+		await user.click(screen.getByRole("button", { name: "Filters" }));
 		await user.click(screen.getByRole("button", { name: "Actions" }));
+		await user.keyboard("{Escape}");
 
 		expect(
 			screen.queryByRole("link", { name: /Databricks Vector Search/i }),
@@ -306,7 +306,9 @@ describe("ConnectionsPageContent — Databricks Vector Search catalog card", () 
 			expect(screen.getByText("Connected")).toBeInTheDocument();
 		});
 
+		await user.click(screen.getByRole("button", { name: "Filters" }));
 		await user.click(screen.getByRole("button", { name: "Actions" }));
+		await user.keyboard("{Escape}");
 
 		expect(
 			screen.getByRole("link", { name: /Databricks Vector Search/i }),
@@ -686,6 +688,47 @@ describe("ConnectionsPageContent — a source whose grant is gone", () => {
 });
 
 describe("ConnectionsPageContent — list-level copy names connections", () => {
+	it("offers a retry on load failure", async () => {
+		const refetch = vi.fn();
+		renderPage([], {
+			data: [],
+			error: new Error("offline"),
+			refetch,
+			isLoading: false,
+		});
+		await userEvent.click(
+			screen.getByRole("button", { name: "Try again" }),
+		);
+		expect(refetch).toHaveBeenCalledOnce();
+	});
+	it("filters by provider health when available", async () => {
+		const result = renderPage();
+		mockUseMonitoringFeatureFlag.mockReturnValue(true);
+		mockUseProviderHealth.mockReturnValue({
+			byProviderKey: {
+				github: {
+					providerKey: "github",
+					dataConnectionProvider: "GITHUB",
+					currentHealth: "DEGRADED",
+				},
+			},
+		});
+		result.rerender(
+			<ConnectionsPageContent
+				settingsBasePath="/app/settings/integrations"
+				apiKeysHref="/app/example-org/settings/api-keys"
+			/>,
+		);
+		await userEvent.click(screen.getByRole("button", { name: "Filters" }));
+		await userEvent.click(screen.getByRole("button", { name: "Degraded" }));
+		await userEvent.keyboard("{Escape}");
+		expect(screen.getByText("GitHub")).toBeVisible();
+		expect(screen.queryByText("GitLab")).toBeNull();
+		await userEvent.click(
+			screen.getByRole("button", { name: "Clear filters" }),
+		);
+		expect(screen.getByText("GitLab")).toBeVisible();
+	});
 	it("names the catalogue 'connections' while loading", async () => {
 		renderPage([], { data: [], isLoading: true, error: null });
 
@@ -749,54 +792,6 @@ describe("ConnectionsPageContent — list-level copy names connections", () => {
 	});
 });
 
-describe("ConnectionsPageContent — toolbar placement", () => {
-	it("renders toolbarStart above the provider catalogue", async () => {
-		renderPageWithToolbar();
-
-		const slot = await screen.findByTestId("toolbar-slot");
-		const search = await screen.findByPlaceholderText("Search connections");
-
-		expect(
-			slot.compareDocumentPosition(search) &
-				Node.DOCUMENT_POSITION_FOLLOWING,
-		).toBeTruthy();
-	});
-
-	it("renders beforeCatalog above the catalogue search", async () => {
-		renderPageWithToolbar({
-			beforeCatalog: <div data-testid="before-catalog-slot" />,
-		});
-
-		const slot = await screen.findByTestId("before-catalog-slot");
-		const search = await screen.findByPlaceholderText("Search connections");
-
-		expect(
-			slot.compareDocumentPosition(search) &
-				Node.DOCUMENT_POSITION_FOLLOWING,
-		).toBeTruthy();
-	});
-
-	it("keeps beforeCatalog mounted when connections finish loading", async () => {
-		const onMount = vi.fn();
-		function Slot() {
-			useEffect(() => {
-				onMount();
-			}, []);
-			return <div data-testid="before-catalog-slot" />;
-		}
-		mockUseConnections.mockReturnValueOnce({
-			data: undefined,
-			isLoading: true,
-			error: null,
-		});
-		renderPageWithToolbar({ beforeCatalog: <Slot /> });
-		expect(screen.getByText("Loading connections…")).toBeInTheDocument();
-
-		await screen.findByPlaceholderText("Search connections");
-		expect(onMount).toHaveBeenCalledTimes(1);
-	});
-});
-
 describe("ConnectionsPageContent — Linear visibility", () => {
 	const TEST_REGISTRY_SERVERS = [
 		{
@@ -813,6 +808,33 @@ describe("ConnectionsPageContent — Linear visibility", () => {
 		},
 	];
 
+	it("removes cached servers when entering Integrations or filtering and restores them on clear", async () => {
+		listMcpRegistryMock.mockResolvedValue(TEST_REGISTRY_SERVERS);
+		const user = userEvent.setup();
+		const page = renderPage();
+		await screen.findByText("Example MCP");
+		const directory = (view: "all" | "integrations") => (
+			<ConnectionsPageContent
+				view={view}
+				settingsBasePath="/app/settings/integrations"
+				apiKeysHref="/app/example-org/settings/api-keys"
+			/>
+		);
+		page.rerender(directory("integrations"));
+		expect(screen.queryByText("Example MCP")).toBeNull();
+		expect(screen.getByText("GitHub")).toBeVisible();
+		page.rerender(directory("all"));
+		expect(screen.getByText("Example MCP")).toBeVisible();
+		await user.click(screen.getByRole("button", { name: "Filters" }));
+		await user.click(screen.getByRole("button", { name: "Actions" }));
+		await user.keyboard("{Escape}");
+		expect(
+			screen.getByRole("button", { name: "Filters applied" }),
+		).toBeVisible();
+		expect(screen.queryByText("Example MCP")).toBeNull();
+		await user.click(screen.getByRole("button", { name: "Clear filters" }));
+		expect(screen.getByText("Example MCP")).toBeVisible();
+	});
 	it("hides Linear from the connections grid when LINEAR_INTEGRATION is false", async () => {
 		listMcpRegistryMock.mockResolvedValue(TEST_REGISTRY_SERVERS);
 
@@ -851,6 +873,20 @@ describe("ConnectionsPageContent — Linear visibility", () => {
 });
 
 describe("ConnectionsPageContent — Add connection menu", () => {
+	it("returns keyboard focus to search and clears a stale query when browsing", async () => {
+		const user = userEvent.setup();
+		renderPageWithToolbar();
+		const search = screen.getByRole("searchbox");
+		await user.type(search, "no-match");
+		await user.click(
+			screen.getByRole("button", { name: "Add connection" }),
+		);
+		await user.click(
+			screen.getByRole("menuitem", { name: "Browse integrations" }),
+		);
+		await waitFor(() => expect(search).toHaveFocus());
+		expect(search).toHaveValue("");
+	});
 	it("offers Create API key linking to the API keys settings page", async () => {
 		const user = userEvent.setup();
 		renderPageWithToolbar();
@@ -1109,9 +1145,26 @@ describe("ConnectionsPageContent — Dropbox under Cloud Storage", () => {
 		).not.toBeInTheDocument();
 		// Dropbox is not an actions connector.
 		expect(screen.getByText("0 actions connected")).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Filters" }));
 		await user.click(screen.getByRole("button", { name: "Actions" }));
+		await user.keyboard("{Escape}");
 		expect(
 			screen.queryByRole("link", { name: /Dropbox/i }),
 		).not.toBeInTheDocument();
 	});
+});
+
+it("uses the route organization immediately and retries unavailable action status", async () => {
+	listIntegrationsMock.mockRejectedValueOnce(new Error("offline"));
+	renderPage();
+	expect(await screen.findByRole("alert")).toHaveTextContent(
+		"Could not check action connections",
+	);
+	expect(listIntegrationsMock).toHaveBeenCalledWith({
+		organizationId: "org-example",
+	});
+	await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+	expect(
+		await screen.findByRole("searchbox", { name: "Search connections" }),
+	).toBeInTheDocument();
 });

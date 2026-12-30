@@ -302,12 +302,10 @@ describe("processContextFile — concurrent invocations with one Temporal failur
 //     the procedure's idempotency guard so a future refactor that drops
 //     either layer fails loudly.
 //
-//     Layer 1: PENDING-status precheck (line 69-73) rejects callers that
-//     see EXTRACTING/COMPLETED/FAILED with BAD_REQUEST. Wins when the
-//     racing caller's `getContextById` lands AFTER another caller's
-//     `updateContextExtractionStatus(_, "EXTRACTING")`.
+//     Layer 1: Already submitted files return their current status.
+//     Other non-pending contexts still fail before any mutation.
 //
-//     Layer 2: WorkflowExecutionAlreadyStartedError branch (line 114-132)
+//     Layer 2: WorkflowExecutionAlreadyStartedError branch
 //     returns success when the racing caller's workflow.start lands AFTER
 //     another caller already started the same deterministic workflowId.
 //     Wins when both callers slip past the PENDING precheck before either
@@ -319,7 +317,36 @@ describe("processContextFile — concurrent invocations with one Temporal failur
 // ─────────────────────────────────────────────────────────────────────
 
 describe("processContextFile — same-contextId race idempotency (defense-in-depth)", () => {
-	it("Layer 1: BAD_REQUEST when a racing caller sees the row already EXTRACTING", async () => {
+	it.each(["EXTRACTING", "COMPLETED"] as const)(
+		"confirms an uploaded file already %s without another start",
+		async (extractionStatus) => {
+			mockGetContextById.mockResolvedValueOnce({
+				id: "ctx",
+				type: "FILE",
+				projectId: "proj-1",
+				organizationId: "example-org",
+				extractionStatus,
+			});
+			const handler = await loadHandler();
+			await expect(
+				handler({
+					input: { projectId: "proj-1", contextId: "ctx" },
+					context: {
+						user: { id: "user-1" },
+						session: { activeOrganizationId: "example-org" },
+					},
+				}),
+			).resolves.toMatchObject({
+				success: true,
+				contextId: "ctx",
+				status: extractionStatus,
+			});
+			expect(mockUpdateContextExtractionStatus).not.toHaveBeenCalled();
+			expect(mockTemporalWorkflowStart).not.toHaveBeenCalled();
+		},
+	);
+
+	it("Layer 1: a non-file context already EXTRACTING is still refused", async () => {
 		seedContext("ctx-dup", { extractionStatus: "EXTRACTING" });
 		const handler = await loadHandler();
 

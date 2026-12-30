@@ -375,15 +375,12 @@ describe("DocumentsList — a click on the card opens the document", () => {
 	it("lets no decorative layer take the click instead", async () => {
 		await renderWithDocument(makeDocument());
 
-		// Everything laid over the card besides the Open button itself: the
-		// hover halo and the inner panel. They are painted above the button,
-		// so each must pass pointer events through.
+		// The former decorative layers are gone. Only the real content and
+		// conditional tour marker may sit over the open button.
 		const layers = [...card().children].filter(
-			(child) =>
-				child.tagName !== "BUTTON" &&
-				classes(child).includes("absolute"),
+			(child) => child.tagName !== "BUTTON",
 		);
-		expect(layers.length).toBeGreaterThanOrEqual(2);
+		expect(layers.length).toBeGreaterThanOrEqual(1);
 		for (const layer of layers) {
 			expect(classes(layer)).toContain("pointer-events-none");
 		}

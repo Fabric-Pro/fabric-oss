@@ -1,3 +1,4 @@
+import { meetingInstructions } from "@repo/agent-prompts/meeting-decisions";
 /**
  * Advisor Stop while the orchestrator loads its memory context.
  *
@@ -198,6 +199,32 @@ describe("loadOrchestratorMemoryActivity", () => {
 			);
 		},
 	);
+	it.each([
+		[
+			`${meetingInstructions}\n\nMy input (reference only):\n> Lee agreed to send the update.`,
+			true,
+		],
+		[meetingInstructions, false],
+		["What is a database index? Answer in one sentence.", true],
+		["What was our last decision? Answer in one sentence.", false],
+		[
+			"What is a database index? Answer in one sentence. Check my notes.",
+			false,
+		],
+	] as const)("scopes history for %s", async (currentQuery, focused) => {
+		await loadOrchestratorMemoryActivity({
+			...followUp,
+			plainChatHistory: "empty",
+			currentQuery,
+		});
+		const options = vi.mocked(buildOrchestratorMemoryContext).mock
+			.calls[0][0];
+		expect(Boolean(options.skipRecent)).toBe(focused);
+		if (focused) {
+			expect(mocks.embed).not.toHaveBeenCalled();
+			expect(searchSimilarEpisodes).not.toHaveBeenCalled();
+		}
+	});
 	it.each(["empty", "included"] as const)(
 		"keeps preferences without searching other chats for a definition (%s)",
 		async (plainChatHistory) => {

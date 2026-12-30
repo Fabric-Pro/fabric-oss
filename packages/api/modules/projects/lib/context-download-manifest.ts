@@ -270,6 +270,7 @@ export function buildContextDiscoveryManifest(input: {
 		updatedAt: Date;
 		hasLifecycle: boolean;
 		bodyKind: "inline" | "composite";
+		compositeTooLarge: boolean;
 		hasText: boolean;
 		privateConversation: boolean;
 		byteLength: number | null;
@@ -304,22 +305,27 @@ export function buildContextDiscoveryManifest(input: {
 					? "PRIVATE_CONVERSATION_EXCLUDED"
 					: "NO_READABLE_CONTENT";
 				revisionReason = "NOT_READY";
+			} else if (
+				row.compositeTooLarge ||
+				(row.bodyKind === "inline" &&
+					row.byteLength !== null &&
+					row.byteLength > 96 * 1024)
+			) {
+				readiness = "inspection_required";
+				omissionReason = "DIRECT_READ_LIMIT_EXCEEDED";
+				revisionReason = "DIRECT_READ_LIMIT_EXCEEDED";
 			} else if (row.bodyKind === "composite") {
 				readiness = "inspection_required";
 				omissionReason = "CANONICAL_BODY_NOT_INSPECTED";
 				revisionReason = "CANONICAL_READ_REQUIRED";
-			} else if (row.byteLength !== null && row.byteLength > 96 * 1024) {
-				readiness = "inspection_required";
-				omissionReason = "DIRECT_READ_LIMIT_EXCEEDED";
-				revisionReason = "DIRECT_READ_LIMIT_EXCEEDED";
 			}
 			const revision = revisionReason ? null : row.revision;
-			if (!revisionReason && !/^[a-f0-9]{64}$/.test(revision ?? ""))
+			if (!revisionReason && !/^[a-f0-9]{64}$/.test(revision ?? "")) {
 				throw new Error("Invalid context manifest canonical revision.");
+			}
 			const inspectable =
 				readiness === "ready" ||
-				(readiness === "inspection_required" &&
-					row.bodyKind === "composite");
+				revisionReason === "CANONICAL_READ_REQUIRED";
 			return {
 				sourceId: row.sourceId,
 				sourceKind: "project_context",

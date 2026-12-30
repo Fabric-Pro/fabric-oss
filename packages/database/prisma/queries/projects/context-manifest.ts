@@ -4,6 +4,7 @@ import {
 } from "../../../src/tenant-context";
 import { withRLSContext } from "../../../src/tenant-db";
 import { db, Prisma } from "../../client";
+import { contextReadState } from "./context-read-state";
 
 export interface ContextManifestMetadata {
 	sourceId: string;
@@ -14,14 +15,12 @@ export interface ContextManifestMetadata {
 	updatedAt: Date;
 	hasLifecycle: boolean;
 	bodyKind: "inline" | "composite";
+	compositeTooLarge: boolean;
 	hasText: boolean;
 	privateConversation: boolean;
 	byteLength: number | null;
 	revision: string | null;
 }
-const TRIM_CHARACTERS =
-	"\u0009\u000A\u000B\u000C\u000D\u0020\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF";
-
 /**
  * Metadata only; hashing/trimming is SQL-side and bounded to 96 KiB inline bodies.
  * Oversized bodies conservatively require canonical inspection, even if whitespace.
@@ -47,8 +46,9 @@ export async function listContextManifestMetadata(input: {
 		!Number.isInteger(input.offset) ||
 		input.offset < 0 ||
 		input.offset > 2147483646
-	)
+	) {
 		throw new Error("Invalid context manifest scope or page.");
+	}
 	// Embedding and analysis jobs also bump updatedAt. Prefer the synced
 	// file content clock, then extraction, then creation for legacy rows.
 	const sortColumn = input.recentlyUpdated
@@ -72,23 +72,27 @@ export async function listContextManifestMetadata(input: {
 				SELECT p.*,
 					(p.type <> 'INTEGRATION' OR p.metadata->>'source' = 'google-docs') IS TRUE AS lifecycle,
 					((p.type = 'LINK' AND p."urlScope" = 'PATH_PREFIX') OR
-					(p.type = 'INTEGRATION' AND EXISTS (SELECT 1 FROM project_context_conversation_bundle b WHERE b."parentContextId" = p.id AND b."projectId" = p."projectId" AND b."organizationId" = p."organizationId" AND b.content <> ''))) IS TRUE AS composite,
-					CASE WHEN octet_length(COALESCE(p.content, '')) > 98304 THEN true
-					ELSE length(btrim(COALESCE(p.content, ''), ${TRIM_CHARACTERS})) > 0 END AS inline_text
-				FROM page p
+					capture.bundles > 0) IS TRUE AS composite,
+					body.state AS read_state
+				FROM page p ${contextReadState()}
 			)
 			SELECT p.id AS "sourceId", left(COALESCE(NULLIF(p."sourceTitle", ''),
 				CASE WHEN jsonb_typeof(p.metadata->'title') = 'string' THEN NULLIF(p.metadata->>'title', '') END,
 				CASE WHEN jsonb_typeof(p.metadata->'documentTitle') = 'string' THEN NULLIF(p.metadata->>'documentTitle', '') END,
+				CASE WHEN jsonb_typeof(p.metadata->'sourceTitle') = 'string' THEN NULLIF(p.metadata->>'sourceTitle', '') END,
+				CASE WHEN jsonb_typeof(p.metadata->'filename') = 'string' THEN NULLIF(p.metadata->>'filename', '') END,
+				CASE WHEN p.type = 'INTEGRATION' AND upper(p.metadata->>'provider') IN ('SLACK','TEAMS','MICROSOFT_TEAMS')
+				     AND jsonb_typeof(p.metadata->'channelId') = 'string' AND jsonb_typeof(p.metadata->'channelName') = 'string'
+				     AND lower(coalesce(p.metadata->>'chatType', 'channel')) = 'channel'
+				     THEN NULLIF(p.metadata->>'channelName','') END,
 				NULLIF(p."originalFilename", ''), 'Untitled context'), 240) AS title,
 				p.type::text, p."extractionStatus"::text, p."indexingExcluded", p."updatedAt", p.lifecycle AS "hasLifecycle",
+				p.composite AND p.read_state = 'too_large' AS "compositeTooLarge",
 				CASE WHEN p.composite THEN 'composite' ELSE 'inline' END AS "bodyKind",
-				CASE WHEN p.composite AND p.type = 'LINK' THEN EXISTS (SELECT 1 FROM project_context_url_page u WHERE u."parentContextId" = p.id AND u."projectId" = p."projectId" AND u."organizationId" = p."organizationId" AND u.content <> '')
-				WHEN p.composite THEN EXISTS (SELECT 1 FROM project_context_conversation_bundle b WHERE b."parentContextId" = p.id AND b."projectId" = p."projectId" AND b."organizationId" = p."organizationId" AND CASE WHEN octet_length(b.content) > 98304 THEN true ELSE length(btrim(b.content, ${TRIM_CHARACTERS})) > 0 END)
-				ELSE p.inline_text END AS "hasText",
-				(p.type = 'INTEGRATION' AND upper(p.metadata->>'provider') IN ('SLACK','TEAMS','MICROSOFT_TEAMS') AND jsonb_typeof(p.metadata->'chatId') = 'string' AND (jsonb_typeof(p.metadata->'channelId') = 'string' AND COALESCE(p.metadata->>'chatType', 'channel') = 'channel') IS NOT TRUE) IS TRUE AS "privateConversation",
+				p.read_state <> 'empty' AS "hasText",
+				(p.type = 'INTEGRATION' AND upper(p.metadata->>'provider') IN ('SLACK','TEAMS','MICROSOFT_TEAMS') AND jsonb_typeof(p.metadata->'chatId') = 'string' AND (jsonb_typeof(p.metadata->'channelId') = 'string' AND lower(coalesce(p.metadata->>'chatType', 'channel')) = 'channel') IS NOT TRUE) IS TRUE AS "privateConversation",
 				CASE WHEN NOT p.composite THEN octet_length(COALESCE(p.content, '')) END AS "byteLength",
-				CASE WHEN NOT p.composite AND p.inline_text AND (NOT p.lifecycle OR p."extractionStatus" = 'COMPLETED') AND octet_length(p.content) <= 98304
+				CASE WHEN NOT p.composite AND p.read_state = 'inline' AND (NOT p.lifecycle OR p."extractionStatus" = 'COMPLETED') AND octet_length(p.content) <= 98304
 				THEN encode(sha256(convert_to(p.content, 'UTF8')), 'hex') END AS revision
 			FROM state p ORDER BY p."manifestOrder" DESC, p.id DESC
 		`);

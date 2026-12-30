@@ -24,7 +24,7 @@ import type { ContinuedChat } from "./components/SharedSessionView";
 import { FABRIC_AGENT_ID } from "@repo/utils/page-limits";
 import { AgentErrorBoundary } from "@saas/agents/components/AgentErrorBoundary";
 import { useOptionalFabricAgentLauncher } from "@saas/agents/components/FabricAgentLauncher";
-import { FabricDirectChat } from "@saas/agents/components/FabricChat/FabricDirectChat";
+
 import {
 	FabricTemporalOrchestratorChat,
 	type TemporalOrchestratorActivityState,
@@ -52,6 +52,14 @@ import dynamic from "next/dynamic";
 import { isInitialChatRestorePending } from "../../lib/initial-chat-restore";
 import { ChatRestoreLoading } from "../FabricChat/shared/ChatRestoreLoading";
 
+// Load the compatibility renderer only for a saved Direct thread or a custom agent.
+const FabricDirectChat = dynamic(
+	() =>
+		import("@saas/agents/components/FabricChat/FabricDirectChat").then(
+			(m) => m.FabricDirectChat,
+		),
+	{ ssr: false, loading: () => <ChatLoadingSkeleton /> },
+);
 const SharedSessionView = dynamic(
 	() =>
 		import("./components/SharedSessionView").then((mod) => ({
@@ -87,7 +95,8 @@ import {
 	type WorkspaceFile,
 	WorkspacePanel,
 } from "@saas/agents/components/WorkspacePanel";
-import { useConversationHistory } from "@saas/agents/hooks/useConversationHistory";
+import { useConversationDetail } from "@saas/agents/hooks/useConversationHistory";
+import { useConversationList } from "@saas/agents/hooks/useConversationList";
 
 import { useMultiAgentOffered } from "@saas/agents/hooks/useMultiAgentChat";
 import { useResearchRunStream } from "@saas/agents/hooks/useResearchRunStream";
@@ -102,9 +111,7 @@ import {
 } from "@saas/organizations/hooks/use-organization-context";
 import { SparklesIcon } from "@saas/shared/components/icons/SparklesIcon";
 import { PageBreadcrumbs } from "@saas/shared/components/PageBreadcrumbs";
-import { SidebarEdgeHandle } from "@saas/shared/components/SidebarEdgeHandle";
 import { useFullscreen } from "@saas/shared/contexts/FullscreenContext";
-import { useSidebarCollapse } from "@saas/shared/contexts/SidebarCollapseContext";
 import { shellDockOffsetClass } from "@saas/shared/lib/shell-layout";
 import { orpcClient } from "@shared/lib/orpc-client";
 import { orpc } from "@shared/lib/orpc-query-utils";
@@ -154,6 +161,7 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { toast } from "sonner";
 import type { ModelId } from "tokenlens";
 import {
@@ -168,6 +176,7 @@ import {
 	ContextTrigger,
 } from "../../../../../components/ai-elements/context";
 import { ConversationHistoryPanel, FramesPanel } from "./components";
+import type { HistoryFilter } from "./components/ConversationHistoryPanel";
 import deckLayout from "./control-deck-layout.module.css";
 import { DeepResearchInlineChat } from "./DeepResearchInlineChat";
 
@@ -321,28 +330,29 @@ function WorkspaceChat({
 	initialPreferences,
 }: Pick<FabricAIClientProps, "initialPreferences">) {
 	const { user } = useSession();
-	const { isCollapsed: sidebarCollapsed } = useSidebarCollapse();
-	// Full-screen chat: the rail folds to its icon strip, the breadcrumb bar
-	// goes, and the chat takes the viewport. Esc or the same button brings
-	// it back. Reset on unmount so other pages never inherit it.
+	// The route owns its compact rail. Focus mode is an explicit user choice.
 	const { isFullscreen, setIsFullscreen, isRailExpanded } = useFullscreen();
-	const toggleFullscreen = useCallback(
-		() => setIsFullscreen(!isFullscreen),
-		[isFullscreen, setIsFullscreen],
-	);
+
 	useEffect(() => {
 		if (!isFullscreen) {
 			return;
 		}
 		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key === "Escape" && !event.defaultPrevented) {
+			if (
+				event.key === "Escape" &&
+				!event.defaultPrevented &&
+				!document.querySelector('[role="dialog"]')
+			) {
 				setIsFullscreen(false);
 			}
 		};
 		window.addEventListener("keydown", onKeyDown);
 		return () => window.removeEventListener("keydown", onKeyDown);
 	}, [isFullscreen, setIsFullscreen]);
-	useEffect(() => () => setIsFullscreen(false), [setIsFullscreen]);
+	useEffect(() => {
+		// Keep the portal's own sidebar preference intact when leaving chat.
+		return () => setIsFullscreen(false);
+	}, [setIsFullscreen]);
 	const { organizationId, organizationSlug, organizationName, basePath } =
 		useOrganizationContext();
 
@@ -357,7 +367,35 @@ function WorkspaceChat({
 	const [deepResearchEnabled, setDeepResearchEnabled] = useState(
 		modeFromUrl === "research",
 	);
-	const [sidebarOpen, setSidebarOpen] = useState(false);
+	const [deckOpen, setDeckOpen] = useState(false);
+	const sidebarOpen = deckOpen && !isFullscreen;
+	const desktopChoice = useRef<boolean | null>(null);
+	const setSidebarOpen = useCallback(
+		(open: boolean) => {
+			if (window.matchMedia("(min-width: 1180px)").matches) {
+				desktopChoice.current = open;
+			}
+			if (open && isFullscreen) {
+				setIsFullscreen(false);
+			}
+			setDeckOpen(open);
+		},
+		[isFullscreen, setIsFullscreen],
+	);
+	const toggleFullscreen = useCallback(
+		() => setIsFullscreen(!isFullscreen),
+		[isFullscreen, setIsFullscreen],
+	);
+	useEffect(() => {
+		// The control deck becomes an overlay below this breakpoint. A resize
+		// must never open an overlay on top of an ongoing conversation.
+		const desktop = window.matchMedia("(min-width: 1180px)");
+		const sync = () =>
+			setDeckOpen(desktop.matches && (desktopChoice.current ?? true));
+		sync();
+		desktop.addEventListener("change", sync);
+		return () => desktop.removeEventListener("change", sync);
+	}, []);
 	const [activeTab, setActiveTab] = useState<TabType>("history");
 	const contextProjectId = searchParams.get("projectId");
 	const contextProjectName = searchParams.get("projectName");
@@ -716,13 +754,17 @@ function WorkspaceChat({
 			: [{ label: "Stella" }]),
 	];
 
+	const compactMenu = !isRailExpanded;
 	return (
 		<div
+			data-stella-workspace=""
+			data-compact-menu={compactMenu || undefined}
+			data-history-open={
+				(sidebarOpen && activeTab === "history") || undefined
+			}
 			className={cn(
 				"fixed inset-y-0 right-0 top-16 left-0 md:top-0",
-				shellDockOffsetClass(
-					isFullscreen ? !isRailExpanded : sidebarCollapsed,
-				),
+				shellDockOffsetClass(compactMenu),
 				"bg-background flex flex-col",
 			)}
 		>
@@ -730,7 +772,7 @@ function WorkspaceChat({
 			<div
 				className={cn(
 					"hidden h-12 shrink-0 items-center justify-between border-b bg-transparent px-4 md:px-6",
-					!isFullscreen && "sm:flex",
+					!isFullscreen && agentInstance && "sm:flex",
 				)}
 			>
 				<PageBreadcrumbs items={breadcrumbItems} />
@@ -1062,23 +1104,19 @@ function FabricChatContent({
 		[setOrchestratorActivity, useOrchestrator],
 	);
 
-	// Conversation history
-	const {
-		conversations,
-		isLoadingDetail,
-		activeConversationId,
-		activeConversation,
-		selectConversation: selectConversationInternal,
-		refetchList,
-	} = useConversationHistory({
+	// Resume and the visible panel share the same paginated query and actor scope.
+	const [activeConversationId, selectConversationInternal] = useState<
+		string | null
+	>(null);
+	const { data: activeConversation, isLoading: isLoadingDetail } =
+		useConversationDetail(activeConversationId, organizationId);
+	const { items: conversations, refetch: refetchList } = useConversationList({
 		organizationId,
-		// Canonical RegisteredAgent.agentId. Migrated from legacy
-		// "fabric-ai" alias — the Prisma migration in this PR also
-		// updates existing AgentConversation rows so the filter
-		// continues to surface the same history.
 		agentId: FABRIC_AGENT_ID,
+		view: "mine",
+		search: "",
+		enabled: !!organizationId,
 	});
-
 	// Restore reasoning once per selection. A background metadata refresh
 	// must not undo a choice the reader made during this chat.
 	const restoredConversationIdRef = useRef<string | null>(null);
@@ -1693,9 +1731,9 @@ function FabricChatContent({
 	// that persist across all threads.
 
 	// Resizable sidebar state
-	const MIN_SIDEBAR_WIDTH = 240;
+	const MIN_SIDEBAR_WIDTH = 220;
 	const MAX_SIDEBAR_WIDTH = 440;
-	const DEFAULT_SIDEBAR_WIDTH = 304;
+	const DEFAULT_SIDEBAR_WIDTH = 240;
 
 	// Start with default width to avoid hydration mismatch
 	const [sidebarWidth, setSidebarWidth] = useState(DEFAULT_SIDEBAR_WIDTH);
@@ -1735,10 +1773,7 @@ function FabricChatContent({
 		}
 
 		if (isMobileViewport) {
-			return Math.min(
-				sidebarWidth,
-				Math.max(MIN_SIDEBAR_WIDTH, viewportWidth - 24),
-			);
+			return Math.min(Math.max(280, sidebarWidth), viewportWidth - 24);
 		}
 
 		if (isCompactViewport) {
@@ -1748,8 +1783,11 @@ function FabricChatContent({
 			);
 		}
 
-		return sidebarWidth;
+		return activeTab === "history"
+			? sidebarWidth
+			: Math.max(304, sidebarWidth);
 	}, [
+		activeTab,
 		isCompactViewport,
 		isMobileViewport,
 		sidebarOpen,
@@ -1858,6 +1896,102 @@ function FabricChatContent({
 		!restorePending &&
 		(!activeConversationId || activeConversation?.isOwn === true) &&
 		!instanceToolConfig?.boundProjectId;
+	const { historySlot } = useFullscreen();
+	const sectionPicker = (
+		<Select
+			value={activeTab}
+			onValueChange={(value) => setActiveTab(value as TabType)}
+		>
+			<SelectTrigger
+				aria-label="Workspace section"
+				className="h-9 w-auto gap-2 border-0 bg-transparent px-1.5 font-medium shadow-none hover:bg-accent"
+			>
+				<SelectValue />
+			</SelectTrigger>
+			<SelectContent data-stella-menu="" align="start">
+				{tabs.map((tab) => (
+					<SelectItem key={tab.id} value={tab.id}>
+						<span className="flex items-center gap-2">
+							<tab.icon
+								className="size-4 text-muted-foreground"
+								aria-hidden
+							/>
+							{tab.label}
+						</span>
+					</SelectItem>
+				))}
+			</SelectContent>
+		</Select>
+	);
+	const historyFilter = useRef<HistoryFilter>({
+		view: "mine",
+		text: "",
+	});
+	const historyPanel = (
+		<ConversationHistoryPanel
+			restoreFilter={() => historyFilter.current}
+			onFilterChange={(value) => {
+				historyFilter.current = value;
+			}}
+			onNewChat={() => {
+				handleNewChat();
+				if (isCompactViewport) {
+					setSidebarOpen(false);
+				}
+			}}
+			className="h-full"
+			organizationId={organizationId ?? null}
+			activeConversationId={activeConversationId}
+			onSelect={(conversation) => {
+				selectConversation(conversation.id);
+				if (isCompactViewport) {
+					setSidebarOpen(false);
+				}
+			}}
+			onDeleted={handleConversationDeleted}
+		/>
+	);
+	// The engine handles transport. Both paths own one session lifecycle.
+	const historyVisible = sidebarOpen && activeTab === "history";
+	const sessionProps = {
+		frameLaunchContext,
+		organizationId,
+		reasoningMode,
+		activeConversation,
+		activeConversationId,
+		onConversationSaved: refetchList,
+		onConversationCreated: (convId: string) => {
+			setConversationEngine(chatEngine);
+			dispatchFrameOrigin({ type: "created", conversationId: convId });
+			onConversationChange(convId);
+			void refetchList();
+		},
+		onStreamingChange: setIsChatStreaming,
+		onUsageChange: setTokenUsage,
+		enabledFabricToolIds: effectiveFabricToolIds,
+		showAgentPicker: true,
+		agentPickerCatalog: "all" as const,
+		showToolPicker: true,
+		onDocumentChatCreated: handleDocumentChatCreated,
+		documentChatId,
+		attachedWorkspaceIds: effectiveWorkspaceIds,
+		attachedDocumentIds: resolvedAgentDocumentIds,
+		recentConversation:
+			historyVisible && !isCompactViewport
+				? undefined
+				: recentConversation,
+		onResumeConversation: selectConversation,
+		initialInput:
+			handoffForChat?.draft ||
+			(!activeConversationId
+				? (contextLaunch?.prompt ?? undefined)
+				: undefined),
+	};
+	const embeddedHistory =
+		!isCompactViewport &&
+		sidebarOpen &&
+		activeTab === "history" &&
+		historySlot;
 	const showCrossProjectInPanel = sidebarOpen && activeTab === "projects";
 	const picker = canAttachCrossProject && (
 		<CrossProjectAttachmentPicker
@@ -1893,12 +2027,26 @@ function FabricChatContent({
 				/>
 			)}
 
-			{sidebarOpen && (
+			{embeddedHistory &&
+				createPortal(
+					<section
+						data-stella-panel=""
+						aria-label="Conversation history"
+						className="flex flex-col h-[clamp(16rem,38dvh,32rem)]"
+					>
+						<div className="shrink-0 px-2">{sectionPicker}</div>
+						<div className="min-h-0 flex-1">{historyPanel}</div>
+					</section>,
+					embeddedHistory,
+				)}
+			{sidebarOpen && !embeddedHistory && (
 				<div
 					ref={sidebarRef}
+					data-stella-panel=""
 					style={deckStyle}
 					className={cn(
 						deckLayout.deck,
+						"bg-background",
 						sidebarOpen && deckLayout.open,
 						sidebarOpen &&
 							isMobileViewport &&
@@ -1911,41 +2059,16 @@ function FabricChatContent({
 					<div
 						className={cn(
 							deckLayout.panel,
-							"h-full min-w-0 flex-1 flex-col border-r border-border bg-sidebar",
+							"h-full min-w-0 flex-1 flex-col bg-muted",
 						)}
 					>
-						<div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border px-3">
-							<Select
-								value={activeTab}
-								onValueChange={(value) =>
-									setActiveTab(value as TabType)
-								}
-							>
-								<SelectTrigger
-									aria-label="Workspace section"
-									className="h-8 w-auto gap-2 border-0 bg-transparent px-1 font-medium shadow-none"
-								>
-									<SelectValue />
-								</SelectTrigger>
-								<SelectContent align="start">
-									{tabs.map((tab) => (
-										<SelectItem key={tab.id} value={tab.id}>
-											<span className="flex items-center gap-2">
-												<tab.icon
-													className="size-4 text-muted-foreground"
-													aria-hidden
-												/>
-												{tab.label}
-											</span>
-										</SelectItem>
-									))}
-								</SelectContent>
-							</Select>
+						<div className="flex h-13 shrink-0 items-center justify-between gap-2 px-3">
+							{sectionPicker}
 							<Button
 								variant="ghost"
 								size="icon"
 								aria-label="Collapse workspace panel"
-								className="h-7 w-7 rounded text-muted-foreground hover:text-foreground"
+								className="h-7 w-7 min-[1180px]:hidden rounded text-muted-foreground hover:text-foreground"
 								onClick={() => setSidebarOpen(false)}
 							>
 								<ChevronLeft className="h-3.5 w-3.5" />
@@ -1954,20 +2077,7 @@ function FabricChatContent({
 
 						{/* Tab Content */}
 						<div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
-							{activeTab === "history" && (
-								<ConversationHistoryPanel
-									className="h-full"
-									organizationId={organizationId ?? null}
-									activeConversationId={activeConversationId}
-									onSelect={(conversation) => {
-										selectConversation(conversation.id);
-										if (isCompactViewport) {
-											setSidebarOpen(false);
-										}
-									}}
-									onDeleted={handleConversationDeleted}
-								/>
-							)}
+							{activeTab === "history" && historyPanel}
 
 							{(activeTab === "agents" ||
 								activeTab === "tools") && (
@@ -2123,21 +2233,6 @@ function FabricChatContent({
 							)}
 						</div>
 					</div>
-					{!isMobileViewport ? (
-						<SidebarEdgeHandle
-							isExpanded={sidebarOpen}
-							onClick={() => setSidebarOpen(!sidebarOpen)}
-							expandLabel="Expand workspace panel"
-							collapseLabel="Collapse workspace panel"
-							// The rail's handle sits at the viewport's middle. This
-							// column starts under the 48px (h-12) breadcrumb bar, so its
-							// own middle is 24px lower; lift the handle to match.
-							style={{
-								top: isFullscreen ? "50%" : "calc(50% - 24px)",
-							}}
-						/>
-					) : null}
-
 					{/* Resize Handle - only when sidebar is open */}
 					{sidebarOpen && !isCompactViewport && (
 						<button
@@ -2169,7 +2264,7 @@ function FabricChatContent({
 			{/* Main Chat Area */}
 			<div className="flex-1 flex flex-col min-w-0 min-[1180px]:min-w-[400px]">
 				{/* Header */}
-				<header className="no-scrollbar flex items-center gap-2 border-b border-border bg-background px-3 py-1.5 sm:px-4 md:px-5 lg:h-11 lg:py-0 overflow-x-auto overflow-y-hidden">
+				<header className="no-scrollbar flex min-h-12 shrink-0 items-center gap-2 bg-background px-3 py-1.5 sm:px-4 md:px-5 overflow-x-auto overflow-y-hidden">
 					<div className="flex min-w-0 items-center gap-2">
 						<Tooltip>
 							<TooltipTrigger asChild>
@@ -2185,8 +2280,7 @@ function FabricChatContent({
 									onClick={() => setSidebarOpen(!sidebarOpen)}
 									className={cn(
 										"h-7 w-7 text-muted-foreground hover:text-foreground",
-										sidebarOpen &&
-											"bg-accent text-foreground",
+										sidebarOpen && "text-foreground",
 									)}
 								>
 									<PanelLeft className="h-3.5 w-3.5" />
@@ -2198,8 +2292,10 @@ function FabricChatContent({
 									: "Show workspace panel"}
 							</TooltipContent>
 						</Tooltip>
-						<SparklesIcon className="h-4 w-4 shrink-0 text-primary" />
-						<h1 className="truncate text-sm font-medium text-foreground">
+						{!activeConversationId && (
+							<SparklesIcon className="h-4 w-4 shrink-0 text-primary" />
+						)}
+						<h1 className="truncate text-sm font-normal text-foreground">
 							{agentInstanceName ||
 								activeConversation?.title?.trim() ||
 								"Stella"}
@@ -2207,45 +2303,50 @@ function FabricChatContent({
 						{!showCrossProjectInPanel && picker}
 					</div>
 					<div className="ml-auto flex shrink-0 items-center gap-1.5">
-						{/* New run button */}
-						<Button
-							variant="outline"
-							size="sm"
-							className="h-7 px-2 text-xs"
-							title="New chat"
-							aria-label="New chat"
-							onClick={handleNewChat}
-						>
-							<Plus className="h-3.5 w-3.5" />
-							<span className="hidden lg:inline ml-1">New</span>
-						</Button>
-
-						{/* Past conversations. */}
-						<Tooltip>
-							<TooltipTrigger asChild>
+						{!historyVisible && (
+							<>
+								{/* New run button */}
 								<Button
-									variant="outline"
+									variant="ghost"
 									size="sm"
-									className="h-7 w-7 px-0"
-									aria-label="Conversation history"
-									onClick={() => {
-										setActiveTab("history");
-										setSidebarOpen(true);
-									}}
+									className="h-7 px-2 text-xs"
+									title="New chat"
+									aria-label="New chat"
+									onClick={handleNewChat}
 								>
-									<History className="h-3.5 w-3.5" />
+									<Plus className="h-3.5 w-3.5" />
+									<span className="hidden lg:inline ml-1">
+										New
+									</span>
 								</Button>
-							</TooltipTrigger>
-							<TooltipContent side="bottom">
-								History
-							</TooltipContent>
-						</Tooltip>
 
+								{/* Past conversations. */}
+								<Tooltip>
+									<TooltipTrigger asChild>
+										<Button
+											variant="ghost"
+											size="sm"
+											className="h-7 w-7 px-0"
+											aria-label="Conversation history"
+											onClick={() => {
+												setActiveTab("history");
+												setSidebarOpen(true);
+											}}
+										>
+											<History className="h-3.5 w-3.5" />
+										</Button>
+									</TooltipTrigger>
+									<TooltipContent side="bottom">
+										History
+									</TooltipContent>
+								</Tooltip>
+							</>
+						)}
 						{/* Full-screen chat and back. */}
 						<Tooltip>
 							<TooltipTrigger asChild>
 								<Button
-									variant="outline"
+									variant="ghost"
 									size="sm"
 									className="h-7 w-7 px-0"
 									aria-pressed={isFullscreen}
@@ -2422,108 +2523,25 @@ function FabricChatContent({
 							organizationId={organizationId}
 							reasoningMode={reasoningMode}
 						/>
-					) : isAgentInstanceMode ? (
-						/* Agent Instance Mode: single-agent direct execution
-						   - Agent instance instructions are the top-level system prompt
-						   - Uses the instance's attached MCP servers directly
-						   - Avoids generic orchestrator routing/planning
-						*/
-						<FabricDirectChat
-							key={`agent-direct-${instanceId}-${chatInstanceKey}`}
-							frameLaunchContext={frameLaunchContext}
-							organizationId={organizationId}
-							reasoningMode={reasoningMode}
-							activeConversation={activeConversation}
-							activeConversationId={activeConversationId}
-							onConversationSaved={refetchList}
-							onConversationCreated={(convId) => {
-								// Lock the engine now, not when the fetched
-								// conversation arrives: a mode switch in
-								// between would otherwise remount (#2040).
-								setConversationEngine("direct");
-								dispatchFrameOrigin({
-									type: "created",
-									conversationId: convId,
-								});
-								onConversationChange(convId);
-								refetchList();
-							}}
-							onStreamingChange={setIsChatStreaming}
-							onUsageChange={setTokenUsage}
-							enabledMcpConfigIds={effectiveMcpConfigIds}
-							enabledFabricToolIds={effectiveFabricToolIds}
-							showAgentPicker
-							agentPickerCatalog="all"
-							showToolPicker
-							onDocumentChatCreated={handleDocumentChatCreated}
-							documentChatId={documentChatId}
-							attachedWorkspaceIds={effectiveWorkspaceIds}
-							attachedDocumentIds={resolvedAgentDocumentIds}
-							attachedProjectId={
-								pendingProjectId ??
-								(instanceToolConfig ? null : undefined)
-							}
-							onProjectRemove={handleProjectRemove}
-							systemPrompt={systemPrompt}
-							instanceId={instanceId}
-							recentConversation={recentConversation}
-							onResumeConversation={selectConversation}
-							initialInput={
-								handoffForChat?.draft ||
-								(!activeConversationId
-									? (contextLaunch?.prompt ?? undefined)
-									: undefined)
-							}
-							initialAttachedFiles={handoffForChat?.attachments}
-						/>
 					) : useOrchestrator ? (
-						/* Orchestrator Mode: Temporal-based durable orchestration
-						   - Multi-agent routing with CUGA-inspired architecture
-						   - HITL approval for high-risk operations
-						   - Task plan visualization with progress tracking
-						   - Durable execution via Temporal workflows
-
-						   Key uses chatInstanceKey to force remount when "New Chat" is clicked,
-						   ensuring all state is completely reset
-						*/
 						<FabricTemporalOrchestratorChat
 							key={`orchestrator-${chatInstanceKey}`}
-							frameLaunchContext={frameLaunchContext}
+							{...sessionProps}
 							advisorOrigin
-							organizationId={organizationId}
-							reasoningMode={reasoningMode}
+							attachedProjectId={pendingProjectId}
+							instanceId={instanceId}
+							systemPrompt={systemPrompt}
+							onProjectRemove={handleProjectRemove}
 							executionModeOverride={stellaExecutionMode(
 								reasoningMode,
 							)}
-							activeConversation={activeConversation}
-							activeConversationId={activeConversationId}
-							onConversationSaved={refetchList}
-							onConversationCreated={(convId) => {
-								setConversationEngine("orchestrator");
-								dispatchFrameOrigin({
-									type: "created",
-									conversationId: convId,
-								});
-								onConversationChange(convId);
-								refetchList();
-							}}
-							onStreamingChange={setIsChatStreaming}
 							onActivityChange={handleTemporalActivityChange}
-							onUsageChange={setTokenUsage}
-							showAgentPicker
-							agentPickerCatalog="all"
 							// The page only: the launcher drawer keeps one pick.
 							multiAgentOffered={multiAgentOffered}
-							showToolPicker
-							onDocumentChatCreated={handleDocumentChatCreated}
-							documentChatId={documentChatId}
-							recentConversation={recentConversation}
-							onResumeConversation={selectConversation}
 							// Pass empty array when all disabled to explicitly disable all MCP/agents
 							// null means "no filter, use all" whereas [] means "use none"
 							enabledToolIds={effectiveMcpConfigIds}
 							enabledAgentIds={enabledAgentIds}
-							enabledFabricToolIds={effectiveFabricToolIds}
 							prioritizedToolIds={prioritizableTools}
 							prioritizedAgentIds={prioritizedAgentIds}
 							prioritizedMcpConfigIds={
@@ -2539,13 +2557,6 @@ function FabricChatContent({
 							onIntegrationPrioritize={
 								handleIntegrationPrioritize
 							}
-							attachedWorkspaceIds={effectiveWorkspaceIds}
-							attachedDocumentIds={resolvedAgentDocumentIds}
-							attachedProjectId={pendingProjectId}
-							onProjectRemove={handleProjectRemove}
-							// Agent template instance props
-							systemPrompt={systemPrompt}
-							instanceId={instanceId}
 							starterMessages={resolvedAgentStarterMessages}
 							agentName={agentInstanceName || "Stella"}
 							agentDescription={
@@ -2554,67 +2565,28 @@ function FabricChatContent({
 							}
 							sessionTemplates={sessionTemplates}
 							onSessionTemplatesChange={setSessionTemplates}
-							initialInput={
-								handoffForChat?.draft ||
-								(!activeConversationId
-									? (contextLaunch?.prompt ?? undefined)
-									: undefined)
-							}
 							initialAttachedDocuments={
 								handoffForChat?.attachments
 							}
 						/>
 					) : (
-						/* Direct MCP Mode: Custom streaming implementation
-						   - Direct access to MCP tools
-						   - Real-time tool call visualization
-						   - Streaming responses with tool results
-
-						   Key uses chatInstanceKey to force remount when "New Chat" is clicked,
-						   ensuring all state is completely reset
-						*/
 						<FabricDirectChat
-							key={`direct-${chatInstanceKey}`}
-							frameLaunchContext={frameLaunchContext}
-							organizationId={organizationId}
-							reasoningMode={reasoningMode}
-							activeConversation={activeConversation}
-							activeConversationId={activeConversationId}
-							onConversationSaved={refetchList}
-							onConversationCreated={(convId) => {
-								// Lock the engine now, not when the fetched
-								// conversation arrives: a mode switch in
-								// between would otherwise remount (#2040).
-								setConversationEngine("direct");
-								dispatchFrameOrigin({
-									type: "created",
-									conversationId: convId,
-								});
-								onConversationChange(convId);
-								refetchList();
-							}}
-							onStreamingChange={setIsChatStreaming}
-							onUsageChange={setTokenUsage}
-							// Pass empty array when all disabled to explicitly disable all MCP servers
+							key={
+								instanceId
+									? `agent-direct-${instanceId}-${chatInstanceKey}`
+									: `direct-${chatInstanceKey}`
+							}
+							{...sessionProps}
 							enabledMcpConfigIds={effectiveMcpConfigIds}
-							enabledFabricToolIds={effectiveFabricToolIds}
-							showAgentPicker
-							agentPickerCatalog="all"
-							showToolPicker
-							onDocumentChatCreated={handleDocumentChatCreated}
-							documentChatId={documentChatId}
-							attachedWorkspaceIds={effectiveWorkspaceIds}
-							attachedDocumentIds={resolvedAgentDocumentIds}
-							attachedProjectId={pendingProjectId}
-							onProjectRemove={handleProjectRemove}
-							recentConversation={recentConversation}
-							onResumeConversation={selectConversation}
-							initialInput={
-								handoffForChat?.draft ||
-								(!activeConversationId
-									? (contextLaunch?.prompt ?? undefined)
+							attachedProjectId={
+								pendingProjectId ??
+								(instanceId && instanceToolConfig
+									? null
 									: undefined)
 							}
+							onProjectRemove={handleProjectRemove}
+							systemPrompt={instanceId ? systemPrompt : undefined}
+							instanceId={instanceId}
 							initialAttachedFiles={handoffForChat?.attachments}
 						/>
 					)}

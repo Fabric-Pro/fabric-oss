@@ -7,8 +7,9 @@ import {
 import { ProjectFavoriteToggle } from "@saas/projects/components/ProjectFavoriteToggle";
 import { useConfirmationAlert } from "@saas/shared/components/ConfirmationAlertProvider";
 import { orpcClient } from "@shared/lib/orpc-client";
+import { orpc } from "@shared/lib/orpc-query-utils";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Badge } from "@ui/components/badge";
+
 import { Button } from "@ui/components/button";
 import { Checkbox } from "@ui/components/checkbox";
 import {
@@ -19,25 +20,26 @@ import {
 	DropdownMenuTrigger,
 } from "@ui/components/dropdown-menu";
 import { cn } from "@ui/lib";
-import { formatDistanceToNow } from "date-fns";
+
 import {
 	ArchiveIcon,
-	ArrowRightIcon,
 	CheckCircle2Icon,
 	FileTextIcon,
 	FolderIcon,
-	Loader2Icon,
+	LayersIcon,
 	MoreHorizontalIcon,
 	PlayIcon,
 	RotateCcwIcon,
 	Trash2Icon,
 	TrashIcon,
 } from "lucide-react";
-import { useRouter } from "next/navigation";
-import { useState } from "react";
+import Link from "next/link";
+import { useFormatter, useTranslations } from "next-intl";
+
 import { toast } from "sonner";
 
 interface ProjectCardProps {
+	layout?: "grid" | "list";
 	project: {
 		id: string;
 		userId: string;
@@ -79,31 +81,16 @@ interface ProjectCardProps {
 	onSelect?: (id: string, selected: boolean) => void;
 }
 
-const statusConfig = {
-	DRAFT: {
-		label: "Draft",
-		className: "bg-muted text-muted-foreground",
-		dot: "bg-muted-foreground/50",
-	},
-	ACTIVE: {
-		label: "Active",
-		className: "bg-success/10 text-success",
-		dot: "bg-success",
-	},
-	COMPLETED: {
-		label: "Completed",
-		className: "bg-primary/10 text-primary-active",
-		dot: "bg-primary",
-	},
-	ARCHIVED: {
-		label: "Archived",
-		className: "bg-highlight/10 text-highlight",
-		dot: "bg-highlight",
-	},
+const statusDots = {
+	DRAFT: "bg-muted-foreground",
+	ACTIVE: "bg-success",
+	COMPLETED: "bg-primary",
+	ARCHIVED: "bg-muted-foreground",
 };
 
 export function ProjectCard({
 	project,
+	layout = "grid",
 	canDelete = false,
 	belongsToProject = true,
 	onUpdate,
@@ -112,12 +99,12 @@ export function ProjectCard({
 	isSelected = false,
 	onSelect,
 }: ProjectCardProps) {
-	const router = useRouter();
+	const t = useTranslations("projects.directory");
+	const format = useFormatter();
 	const queryClient = useQueryClient();
 	const { confirm } = useConfirmationAlert();
 	const organizationSlug = useOrganizationSlug();
 	const organizationId = useOrganizationId();
-	const [isOpening, setIsOpening] = useState(false);
 
 	const basePath = project.organization?.slug
 		? `/app/${project.organization.slug}/projects`
@@ -136,7 +123,9 @@ export function ProjectCard({
 			toast.success("Project moved to trash", {
 				description: "You can restore it within 7 days.",
 			});
-			queryClient.invalidateQueries({ queryKey: ["projects"] });
+			queryClient.invalidateQueries({
+				queryKey: orpc.projects.list.key(),
+			});
 			onUpdate();
 		},
 		onError: (error) => {
@@ -153,7 +142,9 @@ export function ProjectCard({
 		},
 		onSuccess: () => {
 			toast.success("Project restored successfully");
-			queryClient.invalidateQueries({ queryKey: ["projects"] });
+			queryClient.invalidateQueries({
+				queryKey: orpc.projects.list.key(),
+			});
 			onUpdate();
 		},
 		onError: (error) => {
@@ -172,7 +163,9 @@ export function ProjectCard({
 		},
 		onSuccess: () => {
 			toast.success("Project permanently deleted");
-			queryClient.invalidateQueries({ queryKey: ["projects"] });
+			queryClient.invalidateQueries({
+				queryKey: orpc.projects.list.key(),
+			});
 			onUpdate();
 		},
 		onError: (error) => {
@@ -191,7 +184,9 @@ export function ProjectCard({
 		},
 		onSuccess: () => {
 			toast.success("Project status updated");
-			queryClient.invalidateQueries({ queryKey: ["projects"] });
+			queryClient.invalidateQueries({
+				queryKey: orpc.projects.list.key(),
+			});
 			onUpdate();
 		},
 		onError: (error) => {
@@ -242,337 +237,296 @@ export function ProjectCard({
 	};
 
 	const daysUntilDeletion = isDeleted ? getDaysUntilDeletion() : null;
-	const statusInfo =
-		statusConfig[project.status as keyof typeof statusConfig] ??
-		statusConfig.DRAFT;
+	const status = Object.hasOwn(statusDots, project.status)
+		? (project.status as keyof typeof statusDots)
+		: "DRAFT";
 	const tags = project.tags ?? [];
-	const docCount = project._count?.documents ?? 0;
-	const isCardInteractive = isSelectionMode ? canDelete : !isDeleted;
-	const hasMenuActions = !isDeleted || canDelete;
-
-	const navigateToProject = () => {
-		if (isOpening) {
-			return;
-		}
-		if (isSelectionMode) {
-			if (!canDelete) {
-				return;
-			}
-			onSelect?.(project.id, !isSelected);
-			return;
-		}
-		if (!isDeleted) {
-			setIsOpening(true);
-			router.push(`${basePath}/${project.id}`);
-		}
-	};
+	const href = `${basePath}/${encodeURIComponent(project.id)}`;
+	const isRow = layout === "list";
+	const canOpen = !isDeleted && !isSelectionMode;
+	const sources = project._count?.contexts ?? 0;
+	const documents = project._count?.documents ?? 0;
+	const linkStyle =
+		"relative inline-flex min-h-7 items-center gap-1.5 rounded text-muted-foreground transition-colors hover:text-foreground hover:underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-ring";
 
 	return (
-		// biome-ignore lint/a11y/useSemanticElements: card contains nested interactive elements (Checkbox, buttons); cannot use <button>
-		<div
+		<article
 			className={cn(
-				"group relative flex flex-col rounded-lg border bg-card transition-colors hover:border-primary/30 hover:bg-muted/20",
-				isDeleted && "opacity-70",
-				isCardInteractive && "cursor-pointer",
-				isSelected && "border-primary ring-2 ring-primary/20",
-				isOpening && "pointer-events-none opacity-80",
+				"group relative flex min-w-0 flex-col gap-3 bg-card p-4 transition-colors",
+				isRow
+					? "rounded-lg hover:bg-muted/40 gap-1.5"
+					: "rounded-xl border border-border hover:border-muted-foreground/50",
+				isSelected && "bg-muted",
 			)}
-			onClick={isCardInteractive ? navigateToProject : undefined}
-			onKeyDown={(e) => {
-				if (!isCardInteractive) {
-					return;
-				}
-				if (e.key === "Enter" || e.key === " ") {
-					e.preventDefault();
-					navigateToProject();
-				}
-			}}
-			role="button"
-			tabIndex={isCardInteractive ? 0 : -1}
 		>
-			{/* Selection checkbox - absolute top-left */}
-			{isSelectionMode && (
-				<div className="absolute top-3 left-3 z-10">
+			<div className="flex min-w-0 flex-1 items-start gap-3">
+				{isSelectionMode ? (
 					<Checkbox
+						className="mt-1"
 						checked={isSelected}
 						disabled={!canDelete}
+						aria-label={t("selectProject", { name: project.name })}
 						onCheckedChange={(checked) =>
-							onSelect?.(project.id, !!checked)
+							onSelect?.(project.id, checked === true)
 						}
-						onClick={(e) => e.stopPropagation()}
-						className="bg-background shadow-sm"
 					/>
-				</div>
-			)}
-
-			{/* Header */}
-			<div
-				className={cn(
-					"flex gap-3 p-4 pb-3",
-					isSelectionMode && "pl-10",
+				) : (
+					<div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+						<FolderIcon className="size-5" aria-hidden />
+					</div>
 				)}
-			>
-				{/* Icon */}
-				<div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/10">
-					<FolderIcon className="h-4.5 w-4.5 text-primary" />
-				</div>
-
-				{/* Content */}
-				<div className="flex-1 min-w-0">
-					<div className="flex items-start gap-2">
-						<div className="w-0 grow">
-							<h3 className="font-semibold text-sm leading-snug group-hover:text-primary transition-colors break-words">
-								{project.name}
-							</h3>
-						</div>
-						{/* Status badge + dropdown - inline with title */}
-						<div className="flex shrink-0 items-center gap-1 mt-0.5">
-							<span
-								className={cn(
-									"text-[10px] px-1.5 py-0.5 rounded font-medium leading-tight flex items-center gap-1 whitespace-nowrap",
-									statusInfo.className,
-								)}
-							>
+				<div className="min-w-0 flex-1">
+					<div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+						<h2 className="min-w-0 wrap-anywhere text-sm font-medium leading-5 text-foreground">
+							{canOpen ? (
+								<Link
+									href={href}
+									prefetch={false}
+									className="after:absolute after:inset-0 after:rounded-lg focus-visible:outline-hidden focus-visible:after:ring-2 focus-visible:after:ring-ring"
+								>
+									{project.name}
+								</Link>
+							) : (
+								project.name
+							)}
+						</h2>
+						{!isDeleted && (
+							<span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
 								<span
 									className={cn(
-										"h-1.5 w-1.5 rounded-full shrink-0",
-										statusInfo.dot,
+										"size-1.5 rounded-full",
+										statusDots[status],
 									)}
+									aria-hidden
 								/>
-								{statusInfo.label}
+								{t(status)}
 							</span>
-
-							{/* Quick-access favorite (#1694). Hidden in the trash
-							    view — a star on a deleted project is nonsense
-							    when shortcuts filter deleted projects out — and
-							    during selection mode, where the card's click
-							    behaviour is replaced. */}
-							{!isDeleted &&
-								!isSelectionMode &&
-								belongsToProject && (
-									<ProjectFavoriteToggle
-										projectId={project.id}
-										projectName={project.name}
-										isFavorite={project.isFavorite ?? false}
-									/>
-								)}
-
-							{hasMenuActions && (
-								<DropdownMenu>
-									<DropdownMenuTrigger asChild>
-										<Button
-											variant="ghost"
-											size="icon-sm"
-											className="h-6 w-6 opacity-0 group-hover:opacity-100 transition-opacity"
-											onClick={(e) => e.stopPropagation()}
-										>
-											<MoreHorizontalIcon
-												strokeWidth={2.5}
-												className="h-3.5 w-3.5"
-											/>
-										</Button>
-									</DropdownMenuTrigger>
-									<DropdownMenuContent align="end">
-										{isDeleted ? (
-											canDelete && (
+						)}
+					</div>
+					{project.description && (
+						<p className="mt-1 line-clamp-2 wrap-anywhere text-[13px] leading-5 text-muted-foreground">
+							{project.description}
+						</p>
+					)}
+					{tags.length > 0 && (
+						<div className="mt-2 flex flex-wrap gap-1.5 text-xs text-muted-foreground">
+							{tags.slice(0, 3).map((tag) => (
+								<span
+									key={tag}
+									className="max-w-full truncate rounded-md bg-muted px-1.5 py-0.5"
+								>
+									{tag}
+								</span>
+							))}
+							{tags.length > 3 && <span>+{tags.length - 3}</span>}
+						</div>
+					)}
+				</div>
+				{!isSelectionMode && (
+					<div className="relative flex shrink-0 items-center">
+						{canOpen && belongsToProject && (
+							<ProjectFavoriteToggle
+								projectId={project.id}
+								projectName={project.name}
+								isFavorite={project.isFavorite ?? false}
+							/>
+						)}
+						{(!isDeleted || canDelete) && (
+							<DropdownMenu>
+								<DropdownMenuTrigger asChild>
+									<Button
+										variant="ghost"
+										size="icon-sm"
+										aria-label={t("actions", {
+											name: project.name,
+										})}
+										className="text-muted-foreground"
+									>
+										<MoreHorizontalIcon
+											className="size-4"
+											aria-hidden
+										/>
+									</Button>
+								</DropdownMenuTrigger>
+								<DropdownMenuContent
+									align="end"
+									className="[&_svg]:size-4"
+								>
+									{isDeleted ? (
+										<>
+											<DropdownMenuItem
+												onSelect={handleRestore}
+												disabled={
+													restoreMutation.isPending
+												}
+											>
+												<RotateCcwIcon />
+												{t("restore")}
+											</DropdownMenuItem>
+											<DropdownMenuItem
+												className="text-destructive"
+												onSelect={handlePermanentDelete}
+												disabled={
+													permanentDeleteMutation.isPending
+												}
+											>
+												<Trash2Icon />
+												{t("deleteForever")}
+											</DropdownMenuItem>
+										</>
+									) : (
+										<>
+											<DropdownMenuItem asChild>
+												<Link
+													prefetch={false}
+													href={href}
+												>
+													<FolderIcon />
+													{t("open")}
+												</Link>
+											</DropdownMenuItem>
+											{belongsToProject && (
 												<>
-													<DropdownMenuItem
-														onClick={(e) => {
-															e.stopPropagation();
-															handleRestore();
-														}}
-														disabled={
-															restoreMutation.isPending
-														}
-													>
-														<RotateCcwIcon className="h-4 w-4 mr-2" />
-														{restoreMutation.isPending
-															? "Restoring..."
-															: "Restore Project"}
-													</DropdownMenuItem>
+													<DropdownMenuSeparator />
+													{status !== "ACTIVE" && (
+														<DropdownMenuItem
+															onSelect={() =>
+																updateStatusMutation.mutate(
+																	"ACTIVE",
+																)
+															}
+														>
+															<PlayIcon />
+															{t("activate")}
+														</DropdownMenuItem>
+													)}
+													{status !== "COMPLETED" && (
+														<DropdownMenuItem
+															onSelect={() =>
+																updateStatusMutation.mutate(
+																	"COMPLETED",
+																)
+															}
+														>
+															<CheckCircle2Icon />
+															{t("complete")}
+														</DropdownMenuItem>
+													)}
+													{status !== "ARCHIVED" && (
+														<DropdownMenuItem
+															onSelect={() =>
+																updateStatusMutation.mutate(
+																	"ARCHIVED",
+																)
+															}
+														>
+															<ArchiveIcon />
+															{t("archive")}
+														</DropdownMenuItem>
+													)}
+												</>
+											)}
+											{canDelete && (
+												<>
 													<DropdownMenuSeparator />
 													<DropdownMenuItem
-														onClick={(e) => {
-															e.stopPropagation();
-															handlePermanentDelete();
-														}}
-														className="text-destructive focus:text-destructive"
-														disabled={
-															permanentDeleteMutation.isPending
-														}
+														className="text-destructive"
+														onSelect={handleDelete}
 													>
-														<Trash2Icon className="h-4 w-4 mr-2" />
-														{permanentDeleteMutation.isPending
-															? "Deleting..."
-															: "Delete Permanently"}
+														<TrashIcon />
+														{t("trash")}
 													</DropdownMenuItem>
 												</>
-											)
-										) : (
-											<>
-												<DropdownMenuItem
-													onClick={() =>
-														router.push(
-															`${basePath}/${project.id}`,
-														)
-													}
-												>
-													<FolderIcon className="h-4 w-4 mr-2" />
-													Open Project
-												</DropdownMenuItem>
-												{belongsToProject && (
-													<>
-														<DropdownMenuSeparator />
-														{project.status !==
-															"ACTIVE" && (
-															<DropdownMenuItem
-																onClick={(
-																	e,
-																) => {
-																	e.stopPropagation();
-																	updateStatusMutation.mutate(
-																		"ACTIVE",
-																	);
-																}}
-															>
-																<PlayIcon className="h-4 w-4 mr-2" />
-																Mark as Active
-															</DropdownMenuItem>
-														)}
-														{project.status !==
-															"COMPLETED" && (
-															<DropdownMenuItem
-																onClick={(
-																	e,
-																) => {
-																	e.stopPropagation();
-																	updateStatusMutation.mutate(
-																		"COMPLETED",
-																	);
-																}}
-															>
-																<CheckCircle2Icon className="h-4 w-4 mr-2" />
-																Mark as
-																Completed
-															</DropdownMenuItem>
-														)}
-														{project.status !==
-															"ARCHIVED" && (
-															<DropdownMenuItem
-																onClick={(
-																	e,
-																) => {
-																	e.stopPropagation();
-																	updateStatusMutation.mutate(
-																		"ARCHIVED",
-																	);
-																}}
-															>
-																<ArchiveIcon className="h-4 w-4 mr-2" />
-																Archive
-															</DropdownMenuItem>
-														)}
-													</>
-												)}
-												{canDelete && (
-													<>
-														<DropdownMenuSeparator />
-														<DropdownMenuItem
-															onClick={(e) => {
-																e.stopPropagation();
-																handleDelete();
-															}}
-															className="text-destructive focus:text-destructive"
-														>
-															<TrashIcon className="h-4 w-4 mr-2" />
-															Delete
-														</DropdownMenuItem>
-													</>
-												)}
-											</>
-										)}
-									</DropdownMenuContent>
-								</DropdownMenu>
-							)}
-						</div>
-					</div>
-					<p className="mt-1 text-xs text-muted-foreground line-clamp-2 leading-relaxed">
-						{project.description || "No description provided"}
-					</p>
-				</div>
-			</div>
-
-			{/* Tags */}
-			{tags.length > 0 && (
-				<div className="px-4 pb-3 flex flex-wrap gap-1">
-					{tags.slice(0, 3).map((tag) => (
-						<Badge
-							key={tag}
-							variant="secondary"
-							className="text-[10px] px-1.5 py-0 font-normal h-4"
-						>
-							{tag}
-						</Badge>
-					))}
-					{tags.length > 3 && (
-						<span className="text-[10px] text-muted-foreground">
-							+{tags.length - 3}
-						</span>
-					)}
-				</div>
-			)}
-
-			{/* Footer */}
-			<div className="mt-auto flex items-center justify-between border-t px-4 py-2.5">
-				<div className="flex items-center gap-3 text-[11px] text-muted-foreground">
-					{isDeleted && canDelete && daysUntilDeletion !== null ? (
-						<span className="text-destructive font-medium">
-							{daysUntilDeletion <= 0
-								? "Deletes soon"
-								: `${daysUntilDeletion}d until permanent deletion`}
-						</span>
-					) : (
-						<>
-							<span className="flex items-center gap-1">
-								<FileTextIcon className="h-3 w-3" />
-								{docCount} docs
-							</span>
-							{project.updatedAt && (
-								<span>
-									{formatDistanceToNow(
-										typeof project.updatedAt === "string"
-											? new Date(project.updatedAt)
-											: project.updatedAt,
-										{ addSuffix: true },
+											)}
+										</>
 									)}
-								</span>
-							)}
-						</>
-					)}
-				</div>
-
-				{isDeleted ? (
-					canDelete && (
-						<Button
-							variant="ghost"
-							size="sm"
-							className="h-6 text-[11px] px-2 text-muted-foreground hover:text-foreground"
-							onClick={(e) => {
-								e.stopPropagation();
-								handleRestore();
-							}}
-							disabled={restoreMutation.isPending}
-						>
-							<RotateCcwIcon className="h-3 w-3 mr-1" />
-							Restore
-						</Button>
-					)
-				) : isOpening ? (
-					<Loader2Icon className="h-3.5 w-3.5 text-primary animate-spin" />
-				) : (
-					<ArrowRightIcon className="h-3.5 w-3.5 text-primary opacity-0 group-hover:opacity-100 group-hover:translate-x-0.5 transition-[opacity,transform] duration-150" />
+								</DropdownMenuContent>
+							</DropdownMenu>
+						)}
+					</div>
 				)}
 			</div>
-		</div>
+			<div
+				className={cn(
+					"flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground",
+					isRow ? "pl-12" : "mt-auto border-t pt-2",
+				)}
+			>
+				{isDeleted ? (
+					<>
+						{daysUntilDeletion !== null && (
+							<span className="text-destructive">
+								{daysUntilDeletion <= 0
+									? t("soon")
+									: t("days", { count: daysUntilDeletion })}
+							</span>
+						)}
+						{canDelete && (
+							<Button
+								size="sm"
+								variant="outline"
+								onClick={handleRestore}
+								loading={restoreMutation.isPending}
+							>
+								{t("restore")}
+							</Button>
+						)}
+					</>
+				) : (
+					<>
+						{canOpen && belongsToProject && status !== "DRAFT" && (
+							<>
+								<Link
+									prefetch={false}
+									className={linkStyle}
+									href={`${href}?tab=context`}
+									aria-label={t("openSources", {
+										name: project.name,
+									})}
+								>
+									<LayersIcon
+										className="size-3.5"
+										aria-hidden
+									/>
+									{sources
+										? t("sources", { count: sources })
+										: t("addContext")}
+								</Link>
+								{documents > 0 && (
+									<Link
+										prefetch={false}
+										className={linkStyle}
+										href={`${href}?tab=documents`}
+										aria-label={t("openDocuments", {
+											name: project.name,
+										})}
+									>
+										<FileTextIcon
+											className="size-3.5"
+											aria-hidden
+										/>
+										{t("docs", { count: documents })}
+									</Link>
+								)}
+							</>
+						)}
+						{!belongsToProject && <span>{t("reports")}</span>}
+						{project.updatedAt && (
+							<time
+								className="ml-auto"
+								dateTime={new Date(
+									project.updatedAt,
+								).toISOString()}
+							>
+								{format.relativeTime(
+									new Date(project.updatedAt),
+									new Date(),
+								)}
+							</time>
+						)}
+					</>
+				)}
+			</div>
+		</article>
 	);
 }

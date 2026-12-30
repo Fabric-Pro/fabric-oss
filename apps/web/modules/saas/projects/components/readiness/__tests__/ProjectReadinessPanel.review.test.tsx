@@ -352,7 +352,7 @@ describe("readiness level is painted with the right token", () => {
 		expect(progressFill()?.className ?? "").toContain("bg-success");
 	});
 
-	it("spotlights required (MUST) gaps with a Required badge and primary CTA while keeping SHOULD rows free of tier-badge noise", () => {
+	it("emphasizes required actions without repeating a filled button for every recommendation", () => {
 		mountWith([
 			item({
 				key: "prd",
@@ -376,8 +376,8 @@ describe("readiness level is painted with the right token", () => {
 
 		const mustCta = screen.getByRole("link", { name: "Create PRD" });
 		const shouldCta = screen.getByRole("link", { name: "Define Features" });
-		expect(mustCta.className).toContain("bg-primary");
-		expect(shouldCta.className).not.toContain("bg-primary");
+		expect(mustCta.className).toContain("bg-secondary");
+		expect(shouldCta.className).not.toContain("bg-secondary");
 	});
 });
 

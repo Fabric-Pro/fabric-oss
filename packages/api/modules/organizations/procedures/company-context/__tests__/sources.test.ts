@@ -582,6 +582,32 @@ describe("adding sources", () => {
 		expect(mocks.createCompanyFileSource).not.toHaveBeenCalled();
 	});
 
+	it.each(["EXTRACTING", "COMPLETED"] as const)(
+		"confirms a company file already %s without another claim",
+		async (extractionStatus) => {
+			storeSources([
+				sourceRow({
+					id: "src_file",
+					type: "FILE",
+					extractionStatus,
+					s3Path: `${ORG}/company-context/f.pdf`,
+				}),
+			]);
+			const result = await call(
+				processCompanyContextFileProcedure,
+				{ organizationId: ORG, sourceId: "src_file" },
+				"u_admin",
+			);
+			expect(result).toMatchObject({
+				sourceId: "src_file",
+				status: extractionStatus,
+			});
+			expect(
+				mocks.claimCompanyFileSourceForProcessing,
+			).not.toHaveBeenCalled();
+		},
+	);
+
 	it("processFile starts extraction for the company owner on the company queue", async () => {
 		storeSources([
 			sourceRow({

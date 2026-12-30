@@ -1,12 +1,10 @@
+import { DEFAULT_CHUNK_OVERLAP, sharedBoundary } from "./discovery-passages";
 import {
 	type RetrievedContext as Context,
 	formatContextsForPrompt,
 } from "./retrieval";
 
-// Matches DEFAULT_RAG_SETTINGS.chunkOverlap in database queries/projects/rag-settings.
-// The retrieval caller supplies the project override.
-export const DEFAULT_CHUNK_OVERLAP = 500;
-export const MIN_MERGE_OVERLAP = 50;
+export { DEFAULT_CHUNK_OVERLAP, MIN_MERGE_OVERLAP } from "./discovery-passages";
 export interface AdjacentPairStats {
 	mergedPairs: number;
 	joinedPairs: number;
@@ -27,20 +25,7 @@ export function mergeAdjacent(
 	)) {
 		let overlap = 0;
 		if (p.chunkIndex === (previous ?? Number.POSITIVE_INFINITY) + 1) {
-			for (
-				let n = Math.min(
-					maxOverlap,
-					previousContent.length,
-					p.content.length,
-				);
-				n >= MIN_MERGE_OVERLAP;
-				n--
-			) {
-				if (previousContent.endsWith(p.content.slice(0, n))) {
-					overlap = n;
-					break;
-				}
-			}
+			overlap = sharedBoundary(previousContent, p.content, maxOverlap);
 			if (overlap) {
 				stats.mergedPairs++;
 			} else {

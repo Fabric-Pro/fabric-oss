@@ -12,7 +12,13 @@
  */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import {
+	act,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+} from "@testing-library/react";
 import type { Editor } from "@tiptap/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TRUNCATION_NOTICE_COPY } from "../../../lib/chat-turn-truncation";
@@ -321,13 +327,50 @@ vi.mock("@saas/agents/components/FabricChat/ConversationToolPicker", () => ({
 	ConversationToolPicker: () => null,
 }));
 
-vi.mock("@saas/agents/components/FabricChat/shared", () => ({
+vi.mock("@saas/agents/components/FabricChat/shared", async () => ({
 	ActiveContextIndicator: () => null,
 	AgentModelPicker: ({
+		onToggleAgent,
 		selectedAgents,
 	}: {
 		selectedAgents: { name: string }[];
-	}) => <button type="button">{selectedAgents[0]?.name}</button>,
+		onToggleAgent: (agent: {
+			agentId: string;
+			name: string;
+			modelOverride: string;
+			chatOnly?: boolean;
+		}) => void;
+	}) => (
+		<>
+			<button
+				type="button"
+				data-testid="choose-local"
+				onClick={() =>
+					onToggleAgent({
+						agentId: "ollama:local",
+						name: "Local",
+						modelOverride: "local",
+						chatOnly: true,
+					})
+				}
+			>
+				Pick Local
+			</button>
+			<button
+				type="button"
+				data-testid="choose-model"
+				onClick={() =>
+					onToggleAgent({
+						agentId: "model:example",
+						name: "My pick",
+						modelOverride: "example",
+					})
+				}
+			>
+				{selectedAgents[0]?.name}
+			</button>
+		</>
+	),
 	ChatInput: ({
 		headerSlot,
 		modelPickerSlot,
@@ -340,9 +383,7 @@ vi.mock("@saas/agents/components/FabricChat/shared", () => ({
 			{modelPickerSlot}
 		</div>
 	),
-	ChatWelcome: ({ composer }: { composer?: React.ReactNode }) => (
-		<div>{composer}</div>
-	),
+	ChatWelcome: (await import("../shared/ChatWelcome")).ChatWelcome,
 	getLatestSuccessfulFrameFromGroups: () => null,
 	InteractiveContentPanel: () => null,
 	ToolCallList: () => null,
@@ -437,7 +478,7 @@ function conversation(id: string, texts: Array<[string, string]>) {
 	return {
 		id,
 		title: id,
-		metadata: null,
+		metadata: null as Record<string, unknown> | null,
 		messages: texts.map(([role, content], index) => ({
 			id: `${id}-m${index}`,
 			role: role as "user" | "assistant",
@@ -729,6 +770,62 @@ describe("FabricDirectChat — reopening a saved conversation", () => {
 		).toBeInTheDocument();
 	});
 });
+
+it.each([
+	["choose-model", "My pick"],
+	["choose-local", "Local"],
+])(
+	"keeps %s on late history but restores other threads",
+	async (picker, expected) => {
+		const { ui } = harness();
+		const stored = {
+			planModel: { canonicalName: "saved", name: "Kept choice" },
+		};
+		const view = render(ui("conv_A", null));
+		fireEvent.click(await screen.findByTestId(picker));
+		view.rerender(ui("conv_A", { ...convA, metadata: stored }));
+		expect(screen.getByTestId("choose-model").textContent).toBe(expected);
+		view.rerender(ui("conv_B", { ...convB, metadata: stored }));
+		await waitFor(() =>
+			expect(screen.getByTestId("choose-model").textContent).toBe(
+				"Kept choice",
+			),
+		);
+	},
+);
+
+it.each([false, true])(
+	"keeps an explicit change before preferences arrive (clear chat-only pick: %s)",
+	async (clear) => {
+		const { ui, queryClient } = harness();
+		render(ui(null, null));
+		const picker = await screen.findByTestId(
+			clear ? "choose-local" : "choose-model",
+		);
+		fireEvent.click(picker);
+		if (clear) {
+			fireEvent.click(picker);
+		}
+		await act(async () => {
+			queryClient.setQueryData(
+				["chat-agent-selection", "user_1", "org_example"],
+				{
+					selectedAgents: [
+						{
+							agentId: "model:old",
+							name: "Earlier pick",
+							modelOverride: "old",
+						},
+					],
+				},
+			);
+			await new Promise((resolve) => setTimeout(resolve, 0));
+		});
+		expect(screen.getByTestId("choose-model").textContent).toBe(
+			clear ? "" : "My pick",
+		);
+	},
+);
 
 describe("Direct provider model badge under a plan", () => {
 	it.each([true, false])(

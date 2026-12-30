@@ -130,6 +130,7 @@ it("keeps sources on reload for long tool results, with one cap across all steps
 	fireEvent.click(screen.getByRole("button", { name: /Sources \(12\)/ }));
 	expect(screen.getByText("Large summary")).toBeTruthy();
 	expect(screen.queryByText("Plan 11")).toBeNull();
+	expect(screen.getByText("Showing the first 12 sources.")).toBeVisible();
 });
 it("sanitizes control characters and strips credentials before normalizing titles", () => {
 	expect(evidenceLabel("< >\n", 3)).toBe("Document, page 3");

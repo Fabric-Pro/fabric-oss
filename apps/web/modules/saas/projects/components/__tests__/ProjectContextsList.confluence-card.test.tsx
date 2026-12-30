@@ -228,7 +228,7 @@ describe("ProjectContextsList — Confluence INTEGRATION card (FR7 / D7)", () =>
 		wrap(<ProjectContextsList projectId="proj_1" />);
 
 		const title = await screen.findByText("Release Notes");
-		const card = title.closest("[class*='rounded']") as HTMLElement;
+		const card = title.closest("[data-context-id]") as HTMLElement;
 
 		// Recognizable "Confluence" badge — not the generic "Integration" fallback.
 		expect(within(card).getByText("Confluence")).toBeInTheDocument();

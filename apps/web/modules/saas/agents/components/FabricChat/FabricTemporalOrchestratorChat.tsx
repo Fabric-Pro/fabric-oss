@@ -3,7 +3,9 @@
 import { LiveAnnouncerRegion } from "@saas/shared/components/LiveAnnouncer";
 import { sharedDocumentChat } from "./orchestrator/shared-document-chat";
 import { chatStarters } from "./shared/ChatWelcome";
+import { chatSelectionOptions } from "./shared/chat-model-options";
 import { StellaPrompt, StellaReplyLabel } from "./shared/StellaPrompt";
+import { useComposerGlide } from "./shared/use-composer-glide";
 import { useStellaDraft } from "./shared/use-stella-draft";
 
 /**
@@ -222,7 +224,6 @@ import {
 	type ToolCallItem,
 	ToolCallList,
 } from "./shared";
-import { AnsweredByModel } from "./shared/AnsweredByModel";
 import { AnsweredClarification } from "./shared/AnsweredClarification";
 import { ApiBillingNotice } from "./shared/ApiBillingNotice";
 import { hasActiveContext } from "./shared/active-context";
@@ -231,6 +232,7 @@ import { ChatFailureNotice } from "./shared/ChatFailureNotice";
 import { ChatRestoreLoading } from "./shared/ChatRestoreLoading";
 import { DrawerSuggestions } from "./shared/DrawerWelcome";
 import { MemoizedRow } from "./shared/MemoizedRow";
+import { StellaReplyFooter } from "./shared/StellaReplyFooter";
 import { StellaResponse as Response } from "./shared/StellaResponse";
 import { StellaSources } from "./shared/StellaSources";
 import { TruncationNotice } from "./shared/TruncationNotice";
@@ -269,6 +271,23 @@ function sameToolSelection(
 	}
 	const storedIds = new Set(stored);
 	return selected.every((id) => storedIds.has(id));
+}
+
+// Only expose a saved answer to the clipboard when it also appears in
+// the transcript. A tool-only step can contain internal intermediate text.
+function showsSavedAnswer(execution: CompletedExecution) {
+	return Boolean(
+		(!execution.error || execution.terminalStatus) &&
+			execution.response &&
+			!execution.stepResults.some(
+				(step) => step.response === execution.response,
+			) &&
+			(execution.terminalStatus ||
+				execution.recoveredFromTurn ||
+				(execution.additionalResponses?.length ?? 0) > 0 ||
+				(!execution.stepResults.some((s) => s.response) &&
+					!hasDocumentArtifacts(execution.stepResults))),
+	);
 }
 
 function stripPersistedAssistantLabelPrefix(content?: string): string {
@@ -369,6 +388,7 @@ export function FabricTemporalOrchestratorChat({
 }: FabricTemporalOrchestratorChatProps) {
 	const { user } = useSession();
 	const tooltipT = useTranslations("tooltips.agents");
+	const briefT = useTranslations("contextBrief");
 	const userAvatarSrc = user?.image ?? "";
 	const userDisplayName = user?.name ?? user?.email ?? "Me";
 	const { activeOrganization, isOrganizationAdmin } = useActiveOrganization();
@@ -401,8 +421,15 @@ export function FabricTemporalOrchestratorChat({
 	const [pendingSend, setPendingSend] = useState<string | null>(null);
 	const preparingSendRef = useRef(false);
 	const queryClient = useQueryClient();
-	const { input, setInput, notes, editNotes, starter } =
-		useStellaDraft(initialInput);
+	const {
+		input,
+		setInput,
+		notes,
+		editNotes,
+		starter,
+		evidence,
+		isMeetingStarter,
+	} = useStellaDraft(initialInput, activeConversationId);
 	const [completedExecutions, setCompletedExecutions] = useState<
 		CompletedExecution[]
 	>([]);
@@ -733,17 +760,9 @@ export function FabricTemporalOrchestratorChat({
 	);
 	const inactiveProviderNote = getInactiveNote(selectedAgent);
 
+	const modelSendGuard = useRef<(() => boolean) | null>(null);
 	const agentSelectionQuery = useQuery({
-		queryKey: ["chat-agent-selection", user?.id, organizationId ?? null],
-		queryFn: async () =>
-			orpcClient.users.chatAgentSelection.get({
-				organizationId: organizationId ?? undefined,
-			}),
-		staleTime: Number.POSITIVE_INFINITY,
-		refetchOnMount: false,
-		refetchOnWindowFocus: false,
-		refetchOnReconnect: false,
-		retry: 1,
+		...chatSelectionOptions(user?.id, organizationId),
 		enabled:
 			Boolean(user?.id) && Boolean(organizationId) && showAgentPicker,
 	});
@@ -768,6 +787,13 @@ export function FabricTemporalOrchestratorChat({
 					enabledMcpConfigIds: agent.enabledMcpConfigIds,
 					enabledIntegrationIds: agent.enabledIntegrationIds,
 				})),
+			});
+		},
+		onSuccess: () => {
+			void queryClient.invalidateQueries({
+				queryKey: chatSelectionOptions(user?.id, organizationId)
+					.queryKey,
+				exact: true,
 			});
 		},
 		onError: () => {
@@ -816,9 +842,20 @@ export function FabricTemporalOrchestratorChat({
 	// The picks: the first is the orchestrator's model; with multi-agent
 	// turns (`COPILOTKIT_MULTI_AGENT_CHAT`) agents picked after it send the
 	// next message to each of them.
-	const handleToggleAgent = multiAgent.toggle;
-	// Reuse the conversation's chat-only selection, never the account preference.
 	const restoredModelThread = useRef<string | null>(null);
+	const handleToggleAgent = useCallback(
+		(agent: SelectedAgent) => {
+			// A slow preferences request must never replace an explicit selection.
+			if (!agent.chatOnly) {
+				agentSelectionHydratedRef.current = true;
+			}
+			restoredModelThread.current = activeConversationId ?? null;
+			multiAgent.toggle(agent);
+		},
+		[multiAgent.toggle, activeConversationId],
+	);
+	// Reuse the conversation's chat-only selection, never the account preference.
+
 	const storedPick = getConversationPlanModel(activeConversation?.metadata);
 	useEffect(() => {
 		if (!showAgentPicker) {
@@ -1066,6 +1103,13 @@ export function FabricTemporalOrchestratorChat({
 		() => selectLiveUserMessages(messages, completedExecutions),
 		[messages, completedExecutions],
 	);
+
+	// A follow-up or clarification can leave several messages live. Wait for
+	// the completed turn's question before assigning numbers in that case.
+	const liveProjectPrompt =
+		liveUserMessages.length === 1
+			? liveUserMessages[0]?.content
+			: undefined;
 
 	// The live turn's stopped answer, rendered by the Stopped block. When it
 	// has text, that block owns the answer and the direct-response branch
@@ -1804,6 +1848,9 @@ export function FabricTemporalOrchestratorChat({
 			try {
 				const result = await createOrchestratorConversation({
 					initialMessage: content,
+					...(conversationModel
+						? { planModel: conversationModel }
+						: {}),
 					initialMessageId: messageId,
 					documentChatId,
 					selectedMcpConfigIds:
@@ -1845,6 +1892,7 @@ export function FabricTemporalOrchestratorChat({
 		},
 		[
 			createOrchestratorConversation,
+			conversationModel,
 			attachedProjectId,
 			organizationId,
 			onConversationCreated,
@@ -2783,13 +2831,6 @@ export function FabricTemporalOrchestratorChat({
 		inlineContexts: string[];
 		chatId: string | undefined;
 	}> => {
-		const pendingFiles = attachedDocuments.filter(
-			(f) => f.status === "pending",
-		);
-		if (pendingFiles.length === 0) {
-			return { documentIds: [], inlineContexts: [], chatId: undefined };
-		}
-
 		const documentIds: string[] = [];
 		const inlineContexts: string[] = [];
 		let aiChatId: string | undefined = currentDocumentChatId || undefined;
@@ -2803,12 +2844,27 @@ export function FabricTemporalOrchestratorChat({
 			aiChatId,
 		);
 		await Promise.allSettled(
-			pendingFiles.map(async (attachedFile, index) => {
+			attachedDocuments.map(async (attachedFile, index) => {
+				// A retry keeps successful uploads in their original positions.
+				if (
+					attachedFile.status === "ready" &&
+					attachedFile.documentId
+				) {
+					documentIds[index] = attachedFile.documentId;
+					if (attachedFile.contextEntry) {
+						inlineContexts[index] = attachedFile.contextEntry;
+					}
+					return;
+				}
 				try {
 					setAttachedDocuments((prev) =>
 						prev.map((f) =>
 							f.id === attachedFile.id
-								? { ...f, status: "uploading" as const }
+								? {
+										...f,
+										status: "uploading" as const,
+										error: undefined,
+									}
 								: f,
 						),
 					);
@@ -2923,7 +2979,9 @@ export function FabricTemporalOrchestratorChat({
 								: f,
 						),
 					);
-					toast.error(`Failed to upload ${attachedFile.name}`);
+					toast.error(
+						`Couldn’t upload ${attachedFile.name}. Send again to retry or remove the file.`,
+					);
 				}
 			}),
 		);
@@ -2948,6 +3006,12 @@ export function FabricTemporalOrchestratorChat({
 	) => {
 		const text = typeof prompt === "string" ? prompt : input;
 		if (!text.trim() || isLoading || preparingSendRef.current) {
+			return false;
+		}
+		if (modelSendGuard.current?.() === false) {
+			if (typeof prompt === "string" && !input.trim()) {
+				setInput(text);
+			}
 			return false;
 		}
 		preparingSendRef.current = true;
@@ -3162,6 +3226,19 @@ export function FabricTemporalOrchestratorChat({
 						})),
 				];
 
+		// Finish documents before consuming image previews. Never answer from
+		// a partial set of sources or discard successful uploads on retry.
+		const uploadResult = await uploadDocuments();
+		if (uploadResult.documentIds.length !== attachedDocuments.length) {
+			if (typeof prompt !== "string") {
+				setInput(text);
+			}
+			return;
+		}
+		let sessionDocumentIds = uploadResult.documentIds;
+		let inlineAttachmentContexts = uploadResult.inlineContexts;
+		let documentChatId = uploadResult.chatId;
+
 		// Upload attached images if any. The storage paths feed image
 		// editing (`fabric_generate_image`'s input image) and the thumbnails;
 		// the chat documents created below are what a vision model sees.
@@ -3183,34 +3260,7 @@ export function FabricTemporalOrchestratorChat({
 			}
 		}
 
-		// Upload attached documents and collect the two channels the route
-		// consumes: `attachedDocumentIds` (RAG retrieval) and
-		// `inlineAttachmentContexts` (extracted text delivered inline). Mirrors
-		// Loom Direct — a re-send of an already-ready document reuses the
-		// envelope built at processing time rather than degrading to
-		// retrieval-only.
-		let sessionDocumentIds: string[] = [];
-		let inlineAttachmentContexts: string[] = [];
-		// The chat this send's documents are stored under — a first upload
-		// just above creates it, before React state catches up.
-		let documentChatId = currentDocumentChatId || undefined;
-		if (attachedDocuments.length > 0) {
-			if (attachedDocuments.some((f) => f.status === "pending")) {
-				const uploadResult = await uploadDocuments();
-				sessionDocumentIds = uploadResult.documentIds;
-				inlineAttachmentContexts = uploadResult.inlineContexts;
-				documentChatId = uploadResult.chatId ?? documentChatId;
-			} else {
-				const readyFiles = attachedDocuments.filter(
-					(f) => f.status === "ready" && f.documentId,
-				);
-				sessionDocumentIds = readyFiles.map(
-					(f) => f.documentId as string,
-				);
-				inlineAttachmentContexts = readyFiles
-					.map((f) => f.contextEntry)
-					.filter((entry): entry is string => Boolean(entry));
-			}
+		if (attachedDocuments.length) {
 			setAttachedDocuments([]);
 		}
 
@@ -3468,6 +3518,7 @@ export function FabricTemporalOrchestratorChat({
 		setLightboxImageUrl,
 	});
 	const completedTurnDeps = [
+		attachedProjectId,
 		organizationId,
 		organizationSlug,
 		userAvatarSrc,
@@ -3495,10 +3546,23 @@ export function FabricTemporalOrchestratorChat({
 	);
 	const hasHeaderSelection =
 		showAgentPicker &&
-		(!isWelcome || showPickBadge || multiAgent.extraAgents.length > 0);
+		(compactMode || showPickBadge || multiAgent.extraAgents.length > 0);
 	const modelPicker =
 		hasMounted && showAgentPicker ? (
 			<AgentModelPicker
+				sendGuard={modelSendGuard}
+				onLocalDefault={
+					persistAgentSelection.isIdle &&
+					isWelcome &&
+					!conversationId &&
+					!activeConversationId &&
+					agentSelectionQuery.isSuccess &&
+					agentSelectionQuery.data != null &&
+					!agentSelectionQuery.data.selectedAgents.length &&
+					!agentSelectionQuery.data.defaultAgent
+						? setSelectedAgent
+						: undefined
+				}
 				selectedAgents={[
 					...(selectedAgent ? [selectedAgent] : []),
 					...multiAgent.extraAgents,
@@ -3530,8 +3594,11 @@ export function FabricTemporalOrchestratorChat({
 		!templateMcpConfigIds.length &&
 		!templateFabricToolIds.length &&
 		(guide || hasTutorQuestion(latestSessionReply));
+	const glideRef = useComposerGlide(isWelcome, pendingSend !== null);
 	const composer = (
 		<div
+			ref={compactMode ? undefined : glideRef}
+			data-stella-dock={!isWelcome && !compactMode ? "" : undefined}
 			className={cn(
 				isWelcome ? "w-full" : "bg-background px-3 sm:px-4 pt-2 pb-3",
 			)}
@@ -3610,6 +3677,16 @@ export function FabricTemporalOrchestratorChat({
 					ref={inputRef}
 					value={notes}
 					starter={starter}
+					evidence={evidence}
+					needsMeetingNotes={
+						isMeetingStarter &&
+						isWelcome &&
+						!conversationId &&
+						!attachedProjectId &&
+						!attachedWorkspaceIds?.length &&
+						!attachedImages.length &&
+						!attachedDocuments.length
+					}
 					pinHeader={Boolean(
 						hasActiveContext(composerContext) ||
 							showPickBadge ||
@@ -3628,8 +3705,10 @@ export function FabricTemporalOrchestratorChat({
 					// implicitly rejects the proposed step.
 					pendingApproval={isAwaitingApproval}
 					isLoading={isLoading || pendingSend !== null}
-					variant={isWelcome ? "hero" : "default"}
-					modelPickerSlot={isWelcome ? modelPicker : undefined}
+					variant={compactMode ? "default" : "hero"}
+					modelPickerSlot={
+						compactMode || isWelcome ? undefined : modelPicker
+					}
 					hasHeaderContent={hasHeaderSelection || showComposerActions}
 					placeholder={
 						(isDrawerStart && drawerStart?.placeholder) ||
@@ -3718,7 +3797,7 @@ export function FabricTemporalOrchestratorChat({
 								hasMounted &&
 								showAgentPicker && (
 									<div className="flex items-center gap-2">
-										{!isWelcome && modelPicker}
+										{compactMode && modelPicker}
 										{selectedAgent && showPickBadge ? (
 											<Badge
 												variant="secondary"
@@ -3771,7 +3850,7 @@ export function FabricTemporalOrchestratorChat({
 										<MultiAgentPickBadges
 											agents={multiAgent.extraAgents}
 											organizationId={organizationId}
-											onRemove={multiAgent.toggle}
+											onRemove={handleToggleAgent}
 										/>
 									</div>
 								)
@@ -3892,12 +3971,18 @@ export function FabricTemporalOrchestratorChat({
 				{isEmptyThread ? (
 					compactMode ? (
 						<h2 className="mx-auto w-full max-w-3xl px-4 text-portal-section font-medium text-foreground">
-							{drawerStart?.title ?? "What can I help you with?"}
+							{evidence
+								? briefT("askSources")
+								: (drawerStart?.title ??
+									"What can I help you with?")}
 						</h2>
 					) : (
 						<ChatWelcome
+							modelPicker={modelPicker}
 							drafting={Boolean(input.trim())}
-							title={welcomeTitle}
+							title={
+								evidence ? briefT("askSources") : welcomeTitle
+							}
 							subtitle={welcomeSubtitle}
 							suggestions={welcomeSuggestions}
 							categories={[]} // No categories for orchestrator - keep it focused
@@ -3924,8 +4009,12 @@ export function FabricTemporalOrchestratorChat({
 						/>
 					)
 				) : (
-					<Conversation className="flex-1">
-						<ConversationContent className="space-y-4 max-w-3xl mx-auto px-3 sm:px-4 py-5 overflow-x-hidden">
+					<Conversation
+						initial="instant"
+						resize="instant"
+						className="flex-1"
+					>
+						<ConversationContent className="stella-transcript space-y-4 max-w-3xl mx-auto px-3 sm:px-4 py-5 overflow-x-hidden">
 							{/* Carried-over context banner (shown for conversations created
 								via "Continue in new chat" handoff). Renders the parent's
 								exhaustion-synthesis summary as a collapsed banner so the
@@ -4305,6 +4394,18 @@ export function FabricTemporalOrchestratorChat({
 																					{isLastStep ? (
 																						// Final answer - show prominently
 																						<Response
+																							projectPrompt={
+																								execution.userMessage
+																							}
+																							organizationId={
+																								organizationId
+																							}
+																							projectId={
+																								attachedProjectId
+																							}
+																							evidence={{
+																								steps: execution.stepResults,
+																							}}
 																							className={
 																								ASSISTANT_RESPONSE_SHELL_CLASSNAME
 																							}
@@ -4400,38 +4501,31 @@ export function FabricTemporalOrchestratorChat({
 																		}
 																	/>
 																)}
-															{(!execution.error ||
-																execution.terminalStatus) &&
-																execution.response &&
-																!execution.stepResults.some(
-																	(step) =>
-																		step.response ===
+															{showsSavedAnswer(
+																execution,
+															) && (
+																<Response
+																	projectPrompt={
+																		execution.userMessage
+																	}
+																	organizationId={
+																		organizationId
+																	}
+																	projectId={
+																		attachedProjectId
+																	}
+																	evidence={{
+																		steps: execution.stepResults,
+																	}}
+																	className={
+																		ASSISTANT_RESPONSE_SHELL_CLASSNAME
+																	}
+																>
+																	{stripPersistedAssistantLabelPrefix(
 																		execution.response,
-																) &&
-																(execution.terminalStatus ||
-																	execution.recoveredFromTurn ||
-																	(execution
-																		.additionalResponses
-																		?.length ??
-																		0) >
-																		0 ||
-																	(!execution.stepResults.some(
-																		(s) =>
-																			s.response,
-																	) &&
-																		!hasDocumentArtifacts(
-																			execution.stepResults,
-																		))) && (
-																	<Response
-																		className={
-																			ASSISTANT_RESPONSE_SHELL_CLASSNAME
-																		}
-																	>
-																		{stripPersistedAssistantLabelPrefix(
-																			execution.response,
-																		)}
-																	</Response>
-																)}
+																	)}
+																</Response>
+															)}
 
 															{execution.additionalResponses
 																?.filter(
@@ -4460,6 +4554,18 @@ export function FabricTemporalOrchestratorChat({
 																				response
 																			</p>
 																			<Response
+																				projectPrompt={
+																					execution.userMessage
+																				}
+																				organizationId={
+																					organizationId
+																				}
+																				projectId={
+																					attachedProjectId
+																				}
+																				evidence={{
+																					steps: execution.stepResults,
+																				}}
 																				className={
 																					ASSISTANT_RESPONSE_SHELL_CLASSNAME
 																				}
@@ -4552,7 +4658,17 @@ export function FabricTemporalOrchestratorChat({
 																	execution.stepResults
 																}
 															/>
-															<AnsweredByModel
+															<StellaReplyFooter
+																answer={stripPersistedAssistantLabelPrefix(
+																	showsSavedAnswer(
+																		execution,
+																	)
+																		? execution.response
+																		: execution.stepResults.at(
+																				-1,
+																			)
+																				?.response,
+																)}
 																assistantName={
 																	selectedAgent?.instanceId
 																		? undefined
@@ -5055,6 +5171,18 @@ export function FabricTemporalOrchestratorChat({
 																	isComplete ? (
 																		// Final answer - show prominently
 																		<Response
+																			projectPrompt={
+																				liveProjectPrompt
+																			}
+																			organizationId={
+																				organizationId
+																			}
+																			projectId={
+																				attachedProjectId
+																			}
+																			evidence={{
+																				steps: stepResults,
+																			}}
 																			className={
 																				ASSISTANT_RESPONSE_SHELL_CLASSNAME
 																			}
@@ -5382,6 +5510,20 @@ export function FabricTemporalOrchestratorChat({
 											{/* Streaming LLM response text */}
 											{hasStreamingText && (
 												<Response
+													projectPrompt={
+														liveProjectPrompt
+													}
+													organizationId={
+														organizationId
+													}
+													projectId={
+														attachedProjectId
+													}
+													evidence={{
+														steps: stepResults,
+														liveCalls:
+															streamingToolCalls,
+													}}
 													className={
 														ASSISTANT_RESPONSE_SHELL_CLASSNAME
 													}
@@ -5446,6 +5588,10 @@ export function FabricTemporalOrchestratorChat({
 								) && (
 									<div className="w-full min-w-0">
 										<Response
+											projectPrompt={liveProjectPrompt}
+											organizationId={organizationId}
+											projectId={attachedProjectId}
+											evidence={{ steps: stepResults }}
 											className={
 												ASSISTANT_RESPONSE_SHELL_CLASSNAME
 											}
@@ -5471,6 +5617,9 @@ export function FabricTemporalOrchestratorChat({
 								>
 									{cancelledMessage.content && (
 										<Response
+											projectPrompt={liveProjectPrompt}
+											organizationId={organizationId}
+											projectId={attachedProjectId}
 											className={
 												ASSISTANT_RESPONSE_SHELL_CLASSNAME
 											}
@@ -5520,6 +5669,9 @@ export function FabricTemporalOrchestratorChat({
 							    moves into the completed list, that entry
 							    shows it instead. */}
 							{(state.model ||
+								(isComplete &&
+									state.result?.response &&
+									!liveStoppedHasText) ||
 								(state.executionId &&
 									stepResults.length > 0)) &&
 								!completedExecutions.some(
@@ -5528,7 +5680,15 @@ export function FabricTemporalOrchestratorChat({
 								) && (
 									<div className="w-full min-w-0">
 										<StellaSources steps={stepResults} />
-										<AnsweredByModel
+										<StellaReplyFooter
+											answer={
+												isComplete
+													? stepResults.length
+														? stepResults.at(-1)
+																?.response
+														: state.result?.response
+													: undefined
+											}
 											assistantName={
 												selectedAgent?.instanceId
 													? undefined
@@ -5642,23 +5802,32 @@ export function FabricTemporalOrchestratorChat({
 								</div>
 							)}
 							{pendingSend !== null && !isLoading && (
-								<div className="space-y-2 p-4">
-									<div className="flex gap-2 mb-2 flex-wrap">
-										{pendingImagePreviews.map((url) => (
-											<Image
-												key={url}
-												src={url}
-												alt="Attached"
-												width={80}
-												height={80}
-												unoptimized
-												className="h-20 w-20 rounded-md border object-cover"
-											/>
-										))}
-									</div>
-									<StellaPrompt pending>
-										{pendingSend}
-									</StellaPrompt>
+								<div className="space-y-4">
+									<Message from="user" className="py-2">
+										<MessageContent variant="flat">
+											{pendingImagePreviews.length >
+												0 && (
+												<div className="flex gap-2 mb-2 flex-wrap">
+													{pendingImagePreviews.map(
+														(url) => (
+															<Image
+																key={url}
+																src={url}
+																alt="Attached"
+																width={80}
+																height={80}
+																unoptimized
+																className="h-20 w-20 rounded-md border object-cover"
+															/>
+														),
+													)}
+												</div>
+											)}
+											<StellaPrompt pending>
+												{pendingSend}
+											</StellaPrompt>
+										</MessageContent>
+									</Message>
 									<div
 										aria-hidden="true"
 										className="flex items-center gap-2 text-sm text-muted-foreground"

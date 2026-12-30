@@ -1,5 +1,12 @@
 # @fabricorg/sdk
 
+## 0.12.1
+
+### Patch Changes
+
+- 1182ca2: Limit the tokens used by selected source excerpts in project briefs, Stella drafts, the CLI, SDK, API and MCP. Reusable selections retain the same budget and revision checks.
+- 1182ca2: Find exact text or opt into related passages in selected project sources from the portal, API, SDK, CLI or MCP. Stella keeps matching excerpts and their source references in the draft and leaves out unmatched preview text.
+
 ## 0.12.0
 
 ### Minor Changes

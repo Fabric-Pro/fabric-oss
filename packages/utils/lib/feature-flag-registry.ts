@@ -31,6 +31,8 @@ export interface FeatureFlagDefinition {
 	 * would be actively misleading about what the switch does.
 	 */
 	orgScopable?: true;
+	/** Requires explicit organization enrollment, even on a deployment with a legacy override. */
+	organizationOnly?: true;
 	/**
 	 * Feature-defaults generation in which this default-OFF flag was promoted
 	 * to ON for new installations, per docs/deployment/feature-flag-maturity.md.
@@ -433,15 +435,6 @@ export const FEATURE_FLAG_REGISTRY = {
 		orgScopable: true,
 		note: "A rollout gate for the CopilotKit migration, removed when the migration's cleanup phase lands. Read in the browser for the organization on screen and fixed when the Fabric AI page mounts, so a flip takes effect on the next page load; the runtime's deep-researcher engine also refuses a run, connect or stop for an organization it is off for. Off, Deep Research streams from /api/agents/workflow-templates/stream and saves nothing, exactly as before. On, members whose role may create and update conversations use /api/agents/runtime with the stream route's membership check, and each run is saved as a Fabric AI conversation in Research mode; project guests and viewers stay on the stream route either way. Turning it off leaves runs already started running to their end, but the page no longer follows or reopens them in Research mode. The env var is a new name that no deployment sets, so the registry default governs.",
 	},
-	COPILOTKIT_CUGA_CHAT: {
-		label: "CUGA generalist chat on the agent runtime",
-		description:
-			"Runs the CUGA generalist chat through the agent runtime, so its reply, reasoning, tool calls and artifacts arrive as agent-runtime events.",
-		envVar: "FABRIC_FEATURE_COPILOTKIT_CUGA_CHAT",
-		default: false,
-		orgScopable: true,
-		note: "A rollout gate for the CopilotKit migration, removed when the migration's cleanup phase lands. Read in the browser for the organization on screen and fixed when the chat mounts, so a flip takes effect on the next chat or page load; the runtime's cuga-generalist engine also refuses a run for an organization it is off for. Off, the chat asks /api/agents/a2a/send exactly as before. On, it asks /api/agents/runtime with the same SYSTEM-agent lookup, endpoint check, membership check, model and AI token; the reply still arrives whole, and a relay that runs past about four minutes ends with an error instead of being cut off. Two more differences: each run counts against the caller's oRPC request budget, and leaving the chat mid-reply ends the relay to the agent, where the route ran it to its end. Nothing is saved either way. The env var is a new name that no deployment sets, so the registry default governs.",
-	},
 	COPILOTKIT_DATA_ANALYST_CHAT: {
 		label: "Data analyst chat on the agent runtime",
 		description:
@@ -494,7 +487,8 @@ export const FEATURE_FLAG_REGISTRY = {
 		envVar: null,
 		default: false,
 		orgScopable: true,
-		note: "Fizzy #2405. To enroll a test organization, open its Admin organization details, find Feature flags, and set Cross-project AI drafting to Enabled. The picker and draft route require an explicit organization override and ignore the deployment-wide value. The flag grants no project access.",
+		organizationOnly: true,
+		note: "Enable this in Feature flags on the organization’s admin page. Each user still needs access to every selected project.",
 	},
 	PROTOTYPE_SANDBOX: {
 		label: "Prototype sandbox",
@@ -555,6 +549,10 @@ export const FEATURE_FLAG_KEYS = Object.keys(
 export function isOrgScopableFlag(key: FeatureFlagKey): boolean {
 	const definition: FeatureFlagDefinition = FEATURE_FLAG_REGISTRY[key];
 	return definition.orgScopable === true;
+}
+export function isOrganizationOnlyFlag(key: FeatureFlagKey): boolean {
+	const definition: FeatureFlagDefinition = FEATURE_FLAG_REGISTRY[key];
+	return definition.organizationOnly === true;
 }
 
 /**
@@ -630,6 +628,12 @@ export function resolveFlag(
 	// runtime disagree about the same row.
 	if (overrides.org !== undefined && definition.orgScopable) {
 		return { enabled: overrides.org, source: "org-override" };
+	}
+
+	// The draft route requires an explicit team opt-in, even when an
+	// installation has a global override. Keep the picker in lockstep.
+	if (definition.organizationOnly) {
+		return { enabled: false, source: "default" };
 	}
 
 	if (overrides.global !== undefined) {

@@ -1227,7 +1227,7 @@ export function buildWorkflowOutput(
 		// renders it without any new-chat workaround.
 		...(state.budgetStop ? { budgetStop: state.budgetStop } : {}),
 		...(state.truncated ? { truncated: state.truncated } : {}),
-		...(state.advisorAnswerSnapshot?.model
+		...(!state.fromMeetingRecord && state.advisorAnswerSnapshot?.model
 			? { model: chatAnswerModelInfo(state.advisorAnswerSnapshot.model) }
 			: {}),
 		...(state.apiBilling ? { apiBilling: state.apiBilling } : {}),

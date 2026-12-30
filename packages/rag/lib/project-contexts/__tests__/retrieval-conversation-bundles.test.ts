@@ -19,6 +19,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("@repo/database", () => ({
 	withInheritedSourceGuidance: async ({ rows }: { rows: unknown[] }) => rows,
 	db: {
+		projectContext: { findMany: vi.fn(async () => []) },
+		projectContextUrlPage: { findMany: vi.fn(async () => []) },
 		project: {
 			findUnique: vi.fn().mockResolvedValue({ organizationId: null }),
 		},
@@ -54,13 +56,16 @@ vi.mock("../summary-injection", () => ({
 }));
 
 import {
+	db,
 	getProjectRagSettings,
 	getRetrievableContextById,
 	getRetrievableConversationBundleById,
 } from "@repo/database";
 import { generateEmbedding } from "../../embedding";
+import { rerankContexts } from "../../reranking";
 import { retrieveProjectContexts } from "../retrieval";
 import { searchSimilarProjectContexts } from "../store";
+import { applyContextSummary } from "../summary-injection";
 
 const BUNDLE_TEXT =
 	"## Conversation in #delivery — 2026-08-01T09:00:00.000Z to 2026-08-01T09:30:00.000Z\n" +
@@ -363,4 +368,106 @@ it("anchors chat bundle evidence to its channel and excludes superseded vector t
 	expect(result.matchedPassages).toEqual([
 		{ content: BUNDLE_TEXT, score: 0.8 },
 	]);
+});
+
+describe("source-scoped retrieval", () => {
+	it("skips all work for an explicitly empty selection", async () => {
+		expect(
+			await retrieveProjectContexts({ ...orgOptions, contextIds: [] }),
+		).toEqual([]);
+		expect(generateEmbedding).not.toHaveBeenCalled();
+		expect(applyContextSummary).not.toHaveBeenCalled();
+	});
+	it("checks the bundle parent against SQL and never adds an unscoped summary", async () => {
+		vi.mocked(searchSimilarProjectContexts).mockResolvedValue([
+			bundleHit("bundle-org"),
+		]);
+		const read = (id: string) =>
+			retrieveProjectContexts({ ...orgOptions, contextIds: [id] });
+		expect(await read("channel")).toMatchObject([
+			{ id: "bundle-org", content: BUNDLE_TEXT },
+		]);
+		expect(await read("other-channel")).toEqual([]);
+		expect(applyContextSummary).not.toHaveBeenCalled();
+	});
+	it("verifies selected passages against the current project row without chat mode", async () => {
+		vi.mocked(searchSimilarProjectContexts).mockResolvedValue([
+			{ ...contextHit("file"), content: "Removed section" },
+		]);
+		vi.mocked(db.projectContext.findMany).mockResolvedValueOnce([
+			{ id: "file", type: "FILE", content: "Current section" },
+		] as never);
+		const results = await retrieveProjectContexts({
+			...orgOptions,
+			contextIds: ["file"],
+			includeMatchedPassages: true,
+		});
+		expect(results).toMatchObject([
+			{ id: "file", content: "Current section", matchedPassages: [] },
+		]);
+		expect(getRetrievableContextById).not.toHaveBeenCalled();
+	});
+	it("reranks only current text even when excerpts were not requested", async () => {
+		vi.mocked(getProjectRagSettings).mockResolvedValueOnce({
+			topK: 10,
+			enableReranking: true,
+			rerankTopK: 10,
+			similarityThreshold: 0.3,
+		} as never);
+		vi.mocked(searchSimilarProjectContexts).mockResolvedValue([
+			{ ...bundleHit("bundle-org"), content: "Removed message" },
+			{
+				...bundleHit("bundle-org"),
+				content: "the migration lands Tuesday.",
+			},
+			{ ...contextHit("file"), content: "Obsolete file text" },
+		]);
+		vi.mocked(db.projectContext.findMany).mockResolvedValueOnce([
+			{ id: "file", type: "FILE", content: "Current file text" },
+		] as never);
+		vi.mocked(rerankContexts).mockResolvedValueOnce({
+			stats: { model: "skipped" },
+		} as never);
+		const results = await retrieveProjectContexts({
+			...orgOptions,
+			contextIds: ["channel", "file"],
+		});
+		expect(results).toHaveLength(2);
+		expect(results[0]).not.toHaveProperty("matchedPassages");
+		expect(
+			vi
+				.mocked(rerankContexts)
+				.mock.calls[0][0].contexts.map((row) => row.content),
+		).toEqual(["the migration lands Tuesday.", "Current file text"]);
+	});
+	it("admits a page under its selected parent but rejects an unrelated document with spoofed metadata", async () => {
+		vi.mocked(searchSimilarProjectContexts).mockResolvedValue([
+			{ ...contextHit("page"), content: "content-of-page" },
+			{ ...contextHit("other"), content: "not selected" },
+		]);
+		vi.mocked(db.projectContext.findMany).mockResolvedValueOnce([
+			{
+				id: "other",
+				type: "LINK",
+				metadata: { parentContextId: "site" },
+				content: "not selected",
+			},
+		] as never);
+		vi.mocked(db.projectContextUrlPage.findMany).mockResolvedValueOnce([
+			{ id: "page", parentContextId: "site" },
+		] as never);
+		const results = await retrieveProjectContexts({
+			...orgOptions,
+			contextIds: ["site"],
+			chatSources: true,
+			includeMatchedPassages: true,
+		});
+		expect(results).toMatchObject([
+			{
+				id: "page",
+				chatSource: { id: "site", child: "page" },
+				matchedPassages: [{ content: "content-of-page" }],
+			},
+		]);
+	});
 });

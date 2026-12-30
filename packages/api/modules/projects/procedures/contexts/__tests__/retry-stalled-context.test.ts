@@ -16,6 +16,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const {
+	mockCanEditProject,
+	mockLatestJob,
 	mockHasProjectAccess,
 	mockGetContextById,
 	mockGetEnabledOrgProviders,
@@ -31,6 +33,8 @@ const {
 	mockDescribe,
 	mockDecryptApiKey,
 } = vi.hoisted(() => ({
+	mockCanEditProject: vi.fn(),
+	mockLatestJob: vi.fn(),
 	mockHasProjectAccess: vi.fn(),
 	mockGetContextById: vi.fn(),
 	mockGetEnabledOrgProviders: vi.fn(),
@@ -54,13 +58,17 @@ vi.mock("@repo/database", () => ({
 			update: mockProjectContextUpdate,
 			updateMany: mockProjectContextUpdateMany,
 		},
-		backgroundJob: { findMany: mockBackgroundJobFindMany },
+		backgroundJob: {
+			findFirst: mockLatestJob,
+			findMany: mockBackgroundJobFindMany,
+		},
 	},
 	createBackgroundJob: mockCreateBackgroundJob,
 	failBackgroundJob: mockFailBackgroundJob,
 	getContextById: mockGetContextById,
 	getEnabledOrganizationSearchProviders: mockGetEnabledOrgProviders,
 	getEnabledUserSearchProviders: mockGetEnabledUserProviders,
+	canEditProject: mockCanEditProject,
 	hasProjectAccess: mockHasProjectAccess,
 	seedSteps: (keys: string[]) => keys.map((key) => ({ key })),
 	UPLOADED_TRANSCRIPT_PROVIDER: "file-upload",
@@ -180,6 +188,10 @@ afterEach(() => vi.unstubAllEnvs());
 beforeEach(() => {
 	vi.stubEnv("URL_CRAWL_OMIT_SCRAPER_KEY", undefined);
 	vi.clearAllMocks();
+	mockCanEditProject.mockResolvedValue(true);
+	mockLatestJob.mockResolvedValue({
+		workflowId: "project-context-processing-ctx-1",
+	});
 	mockHasProjectAccess.mockResolvedValue(true);
 	mockGetContextById.mockResolvedValue(row());
 	mockBackgroundJobFindMany.mockResolvedValue([]);
@@ -839,5 +851,174 @@ it("refuses FAILED within the full 15-minute 3-second retry window", async () =>
 	const handler = await loadHandler();
 	await expect(handler({ input, context: orgCtx })).rejects.toMatchObject({
 		code: "CONFLICT",
+	});
+});
+
+describe("retry a failed direct upload", () => {
+	beforeEach(() => {
+		mockGetContextById.mockResolvedValue(
+			row({
+				extractionStatus: "FAILED",
+				metadata: { uploadedBy: "user-1" },
+				updatedAt: new Date(),
+			}),
+		);
+		mockDescribe.mockResolvedValue({ status: { name: "FAILED" } });
+	});
+	it("reads the stored file again without clearing data or creating a second source", async () => {
+		const handler = await loadHandler();
+		await handler({ input, context: orgCtx });
+		expect(mockLatestJob).toHaveBeenCalledWith(
+			expect.objectContaining({
+				where: expect.objectContaining({
+					projectId: input.projectId,
+					organizationId: ORG_ID,
+					sourceId: input.contextId,
+				}),
+			}),
+		);
+		expect(mockProjectContextUpdateMany).toHaveBeenCalledWith(
+			expect.objectContaining({
+				where: expect.objectContaining({
+					extractionStatus: { in: ["FAILED"] },
+					content: "",
+					updatedAt: expect.any(Date),
+				}),
+				data: {
+					extractionStatus: "EXTRACTING",
+					extractionError: null,
+					metadata: {
+						uploadedBy: "user-1",
+						uploadRetryId: expect.stringMatching(
+							/^project-context-processing-ctx-1-retry-/,
+						),
+					},
+				},
+			}),
+		);
+		expect(
+			mockTemporalWorkflowStart.mock.calls[0][1].args[0],
+		).toMatchObject({
+			contextId: input.contextId,
+			organizationId: ORG_ID,
+			isRetry: false,
+		});
+	});
+	it.each([
+		"RUNNING",
+		"COMPLETED",
+		"unknown",
+		"no job but running",
+		"heartbeat",
+		"viewer",
+		"race",
+		"document",
+		"retained text",
+		"excluded",
+	])("refuses unsafe retry (%s)", async (reason) => {
+		if (reason === "viewer") {
+			mockCanEditProject.mockResolvedValue(false);
+		}
+		if (reason === "no job but running") {
+			mockDescribe.mockResolvedValue({ status: { name: "RUNNING" } });
+			mockLatestJob.mockResolvedValue(null);
+		}
+		if (reason === "unknown") {
+			mockDescribe.mockRejectedValue(new Error("Unavailable"));
+		}
+		if (reason === "RUNNING" || reason === "COMPLETED") {
+			mockDescribe.mockResolvedValue({ status: { name: reason } });
+		}
+		if (reason === "heartbeat") {
+			mockBackgroundJobFindMany.mockResolvedValue([
+				{ heartbeatAt: new Date() },
+			]);
+		}
+		if (reason === "race") {
+			mockProjectContextUpdateMany.mockResolvedValue({ count: 0 });
+		}
+		const invalid = ["document", "retained text", "excluded"].includes(
+			reason,
+		);
+		if (invalid) {
+			mockGetContextById.mockResolvedValue(
+				row({
+					extractionStatus: "FAILED",
+					metadata: {
+						uploadedBy: "user-1",
+						documentTag: reason === "document" ? "PRD" : undefined,
+					},
+					content: reason === "retained text" ? "Retain" : "",
+					indexingExcluded: reason === "excluded",
+				}),
+			);
+		}
+		const handler = await loadHandler();
+		await expect(handler({ input, context: orgCtx })).rejects.toMatchObject(
+			{
+				code:
+					reason === "viewer"
+						? "FORBIDDEN"
+						: invalid
+							? "BAD_REQUEST"
+							: "CONFLICT",
+			},
+		);
+		expect(mockTemporalWorkflowStart).not.toHaveBeenCalled();
+		if (reason !== "race") {
+			expect(mockProjectContextUpdateMany).not.toHaveBeenCalled();
+		}
+	});
+	it.each(["CANCELLED", "TERMINATED", "TIMED_OUT", "expired"])(
+		"allows an explicit retry after %s even when job logging failed",
+		async (reason) => {
+			mockLatestJob.mockResolvedValue(null);
+			if (reason === "expired") {
+				mockDescribe.mockRejectedValue(
+					Object.assign(new Error("Gone"), {
+						name: "WorkflowNotFoundError",
+					}),
+				);
+			} else {
+				mockDescribe.mockResolvedValue({ status: { name: reason } });
+			}
+			await (await loadHandler())({ input, context: orgCtx });
+			expect(mockDescribe).toHaveBeenCalledTimes(1);
+			expect(mockTemporalWorkflowStart).toHaveBeenCalledTimes(1);
+		},
+	);
+
+	it.each(["FAILED", "EXTRACTING"])(
+		"checks a claimed retry missing from job history while %s",
+		async (extractionStatus) => {
+			mockGetContextById.mockResolvedValue(
+				row({
+					extractionStatus,
+					metadata: {
+						uploadedBy: "user-1",
+						uploadRetryId:
+							"project-context-processing-ctx-1-retry-123",
+					},
+				}),
+			);
+			mockDescribe
+				.mockResolvedValueOnce({ status: { name: "FAILED" } })
+				.mockResolvedValueOnce({ status: { name: "RUNNING" } });
+			await expect(
+				(await loadHandler())({ input, context: orgCtx }),
+			).rejects.toMatchObject({ code: "CONFLICT" });
+			expect(mockTemporalWorkflowStart).not.toHaveBeenCalled();
+			expect(mockProjectContextUpdateMany).not.toHaveBeenCalled();
+		},
+	);
+
+	it("does not overwrite the workflow status on a lost start acknowledgement", async () => {
+		mockTemporalWorkflowStart.mockRejectedValueOnce(
+			new Error("Connection lost"),
+		);
+		await expect(
+			(await loadHandler())({ input, context: orgCtx }),
+		).rejects.toMatchObject({ code: "INTERNAL_SERVER_ERROR" });
+		expect(mockUpdateContextExtractionStatus).not.toHaveBeenCalled();
 	});
 });

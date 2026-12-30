@@ -48,7 +48,12 @@ describe("listContexts", () => {
 			{ id: "b", contentHash: null },
 		]);
 		m.$queryRaw.mockResolvedValue([
-			{ id: "a", preview: "# Title\nbody", length: 12 },
+			{
+				id: "a",
+				preview: "# Title\nbody",
+				length: 12,
+				directReadState: "inline",
+			},
 			{ id: "b", preview: null, length: null },
 		]);
 
@@ -62,7 +67,7 @@ describe("listContexts", () => {
 			readonly string[],
 			...unknown[],
 		];
-		expect(strings.join("?")).toContain('left(c."content"');
+		expect(strings.join("?")).toContain('left(p."content"');
 		// Bounded: the preview length is a fixed 300, whatever the body holds.
 		expect(values).toContain(300);
 		expect(values).toContain("proj_1");
@@ -73,12 +78,16 @@ describe("listContexts", () => {
 				contentHash: "h1",
 				contentPreview: "# Title\nbody",
 				contentLength: 12,
+				directReadState: "inline",
+				captureVersion: null,
 			},
 			{
 				id: "b",
 				contentHash: null,
 				contentPreview: null,
 				contentLength: 0,
+				directReadState: "empty",
+				captureVersion: null,
 			},
 		]);
 		for (const row of result.contexts) {
@@ -86,6 +95,35 @@ describe("listContexts", () => {
 		}
 	});
 
+	it("carries capture state without replacing the empty parent preview with messages", async () => {
+		m.findMany.mockResolvedValue([
+			{ id: "a", type: "INTEGRATION" },
+			{ id: "deleted", type: "INTEGRATION" },
+		]);
+		m.$queryRaw.mockResolvedValue([
+			{
+				id: "a",
+				length: 0,
+				preview: "",
+				directReadState: "captured",
+				captureVersion: "1/100",
+			},
+		]);
+		const { contexts } = await listContexts({
+			projectId: "proj_1",
+			limit: "none",
+		});
+		expect(m.$queryRaw).toHaveBeenCalledTimes(1);
+		expect(contexts).toMatchObject([
+			{
+				directReadState: "captured",
+				captureVersion: "1/100",
+				contentPreview: "",
+				contentLength: 0,
+			},
+			{ directReadState: "empty", captureVersion: null },
+		]);
+	});
 	it("issues no statistics query for an empty list", async () => {
 		m.findMany.mockResolvedValue([]);
 		m.count.mockResolvedValue(0);

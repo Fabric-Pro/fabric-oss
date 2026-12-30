@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { expect, type Page, test } from "@playwright/test";
-import { db, DEFAULT_ONBOARDING_TOUR_STATE } from "@repo/database";
+import { DEFAULT_ONBOARDING_TOUR_STATE, db } from "@repo/database";
 import {
 	FEATURE_DEFAULTS_GENERATION,
 	FEATURE_FLAG_KEYS,
@@ -155,6 +155,13 @@ test("a fresh installation starts with mature features on", async ({
 
 	await test.step("make the promoted capability available", async () => {
 		await page.goto(`/app/${slug}`);
+		const workbench = page.getByRole("button", {
+			name: "Workbench",
+			exact: true,
+		});
+		await expect(workbench).toHaveAttribute("aria-expanded", "false");
+		await workbench.click();
+		await expect(workbench).toHaveAttribute("aria-expanded", "true");
 		await expect(todos).toBeVisible();
 		await todos.click();
 		await expect(page).toHaveURL(new RegExp(`/app/${slug}/todos`));

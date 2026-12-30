@@ -175,7 +175,6 @@ const CEILING: Record<string, number> = {
 	"modules/saas/projects/components/stories/StoryEvidence.tsx": 1,
 	"modules/saas/projects/components/stories/StoryWorkspace.tsx": 2,
 	"modules/saas/projects/components/wizard/DocumentGenerationStep.tsx": 1,
-	"modules/saas/projects/components/wizard/WizardFileUploader.tsx": 1,
 	"modules/saas/reports/components/ArtifactDeliveryHistoryDialog.tsx": 2,
 	"modules/saas/reports/components/EvidenceConfigSection.tsx": 1,
 	"modules/saas/reports/components/FabricAiConfigSection.tsx": 1,

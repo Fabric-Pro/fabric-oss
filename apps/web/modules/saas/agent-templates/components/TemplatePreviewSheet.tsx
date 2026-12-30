@@ -27,29 +27,14 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 
-type AgentTemplate = {
-	id: string;
-	slug: string;
-	name: string;
-	displayName: string;
-	description: string;
-	heroEmojis: string[];
-	heroImageUrl?: string | null;
-	category: string;
-	tags: string[];
-	scope: string;
-	instructions: string;
-	suggestedModel?: string | null;
-	isFeatured: boolean;
-	useCount: number;
-	lastUsedAt: string | null;
-	createdAt: string;
-};
+import type { AgentTemplateSummary } from "./AgentTemplateCard";
 
 type Props = {
+	canManage: boolean;
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
-	template: AgentTemplate | null;
+	template: AgentTemplateSummary | null;
+	instructions: React.ReactNode;
 	basePath?: string;
 };
 
@@ -90,6 +75,8 @@ const categoryLabels: Record<string, string> = {
 };
 
 export function TemplatePreviewSheet({
+	canManage,
+	instructions,
 	open,
 	onOpenChange,
 	template,
@@ -109,20 +96,21 @@ export function TemplatePreviewSheet({
 				hideCloseButton
 				className="overflow-y-auto border-l bg-background p-0"
 				style={{
-					width: "min(1120px, 100vw)",
-					maxWidth: "min(1120px, 100vw)",
+					width: "min(480px, 100vw)",
+					maxWidth: "min(480px, 100vw)",
 				}}
 			>
 				<div className="flex items-center justify-between border-b px-5 py-4">
 					<div className="min-w-0">
 						<SheetTitle className="truncate text-xl font-semibold text-foreground">
-							Template {template.displayName}
+							{template.displayName}
 						</SheetTitle>
 					</div>
 					<Button
 						variant="ghost"
 						size="icon"
 						className="h-8 w-8 shrink-0"
+						aria-label="Close preview"
 						onClick={() => onOpenChange(false)}
 					>
 						<XIcon className="h-4 w-4" />
@@ -149,19 +137,23 @@ export function TemplatePreviewSheet({
 								<p className="text-2xl font-semibold tracking-tight text-foreground">
 									@{template.name}
 								</p>
-								<div className="mt-3">
-									<Button
-										asChild
-										className="h-10 rounded-lg px-4"
-									>
-										<Link
-											href={`${basePath}/${template.slug}`}
-											onClick={() => onOpenChange(false)}
+								{canManage && (
+									<div className="mt-3">
+										<Button
+											asChild
+											className="h-10 rounded-lg px-4"
 										>
-											Use this template
-										</Link>
-									</Button>
-								</div>
+											<Link
+												href={`${basePath}/${template.slug}`}
+												onClick={() =>
+													onOpenChange(false)
+												}
+											>
+												Use this template
+											</Link>
+										</Button>
+									</div>
+								)}
 							</div>
 						</div>
 						<SheetDescription className="text-base leading-7 text-foreground">
@@ -175,10 +167,9 @@ export function TemplatePreviewSheet({
 								Instructions
 							</h4>
 							<div className="max-h-[360px] overflow-y-auto rounded-lg border bg-muted/25 p-4">
-								<p className="whitespace-pre-wrap text-sm leading-7 text-muted-foreground">
-									{template.instructions ||
-										template.description}
-								</p>
+								<div className="whitespace-pre-wrap text-sm leading-6 text-muted-foreground [overflow-wrap:anywhere]">
+									{instructions}
+								</div>
 							</div>
 						</div>
 

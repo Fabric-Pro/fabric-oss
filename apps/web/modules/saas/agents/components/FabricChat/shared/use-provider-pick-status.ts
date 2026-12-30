@@ -1,25 +1,12 @@
 "use client";
 
 import { useActiveOrganization } from "@saas/organizations/hooks/use-active-organization";
-import { orpcClient } from "@shared/lib/orpc-client";
-import { queryOptions, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import type { StreamModelInfo } from "../../../hooks/useDirectStream";
 import type { SelectedAgent } from "./agent-selection";
+import { chatModelQueryOptions } from "./chat-model-options";
 
-export function chatModelQueryOptions(organizationId?: string | null) {
-	return queryOptions({
-		queryKey: ["ai-models-available", organizationId, "compose-picker"],
-		queryFn: () =>
-			orpcClient.aiConfig.models.listAvailable({
-				organizationId: organizationId ?? null,
-				taskType: "CHAT",
-				// Advisor and Nexus run tool calling; use that task's plan model.
-				planTaskType: "TOOL_CALLING",
-			}),
-		staleTime: 15_000,
-		refetchOnWindowFocus: false,
-	});
-}
+export { chatModelQueryOptions } from "./chat-model-options";
 
 /**
  * Whether another model answered a provider-model pick (a ChatGPT plan or a

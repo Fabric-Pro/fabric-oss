@@ -111,3 +111,32 @@ export function ticketStatusRequest(message: string) {
 	}
 	return { projectName, query };
 }
+
+export const DECISION_READ_PATCH = "stella-decision-read-v1";
+
+// A self-contained team decision can start with evidence instead of a
+// round trip to ask the model how to search. Keep scope modifiers, mixed
+// actions and references to prior turns on the normal planning path.
+export function decisionRead(message: string) {
+	if (message.length > 260 || /[\r\n]/.test(message)) {
+		return;
+	}
+	const match =
+		/^(?:what (?:did we|did our team|have we) (?:agree (?:on|about)|agreed (?:on|about)|decide (?:on|about)|decided (?:on|about))|what was (?:agreed|decided) (?:on|about)) ([\p{L}\p{N} _-]{2,90}?)(?:,? (?:and )?what (?:remains unresolved|is still open|is unresolved|is outstanding))?(?:,? and what (?:needs to change|needs changing)(?: in the (?:application|app|code))?)?\??$/iu.exec(
+			message.trim(),
+		);
+	const query = match?.[1].trim();
+	if (
+		!query ||
+		!/[\p{L}\p{N}]/u.test(query) ||
+		/\b(?:we|in|on|from|at|for|by|after|before|since|during|until|last|yesterday|today|recent|between|jira|linear|notion|confluence|gitlab|outlook|drive|with|without|using|only|and|or|then|but|not|never|no|also|except|ignore|exclude|instead|what|who|why|which|when|how|where|this|that|it|them|those|these|above|earlier|previous|project|workspace|company|private|public|github|slack|teams|online|web|search|send|share|create|post|update|edit|assign|delete|run|push|deploy|publish|write|email)\b/i.test(
+			query,
+		)
+	) {
+		return;
+	}
+	return {
+		query,
+		verificationQuery: `${query} unresolved`,
+	};
+}

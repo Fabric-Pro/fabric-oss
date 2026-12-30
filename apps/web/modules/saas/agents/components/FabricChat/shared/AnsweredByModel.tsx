@@ -20,9 +20,11 @@ import { chatModelQueryOptions } from "./use-provider-pick-status";
 export function AnsweredByModel({
 	model,
 	assistantName,
+	compact = false,
 }: {
 	model?: StreamModelInfo;
 	assistantName?: string;
+	compact?: boolean;
 }) {
 	const servedName =
 		model?.provider === "CUSTOM" &&
@@ -38,7 +40,7 @@ export function AnsweredByModel({
 		return <AssistantCredit name={assistantName} />;
 	}
 	return model && typeof model.viaPlan === "boolean" ? (
-		<AnsweredByModelLabel model={model} />
+		<AnsweredByModelLabel model={model} compact={compact} />
 	) : null;
 }
 
@@ -55,7 +57,13 @@ function AssistantCredit({ name }: { name?: string }) {
 	);
 }
 
-function AnsweredByModelLabel({ model }: { model: StreamModelInfo }) {
+function AnsweredByModelLabel({
+	model,
+	compact,
+}: {
+	model: StreamModelInfo;
+	compact: boolean;
+}) {
 	const t = useTranslations("tooltips.agents");
 	const organizationId = useOrganizationId();
 	const { data } = useQuery({
@@ -100,9 +108,10 @@ function AnsweredByModelLabel({ model }: { model: StreamModelInfo }) {
 				<TooltipTrigger asChild>
 					<button
 						type="button"
+						aria-label={t("answeredByModel", { model: name })}
 						className="rounded-sm text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
 					>
-						{t("answeredByModel", { model: name })}
+						{compact ? name : t("answeredByModel", { model: name })}
 					</button>
 				</TooltipTrigger>
 				<TooltipContent>

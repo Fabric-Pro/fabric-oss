@@ -1,5 +1,40 @@
 # fabric-app
 
+## 1.19.5
+
+### Patch Changes
+
+- 1182ca2: Fabric now shows which linked channels have captured messages, prompts you to inspect new captures again, and hides direct read actions for sources over 96 KiB.
+- 1182ca2: Project briefs keep their source selections through temporary refresh failures and recheck the underlying evidence when indexing finishes.
+- 1182ca2: Limit the tokens used by selected source excerpts in project briefs, Stella drafts, the CLI, SDK, API and MCP. Reusable selections retain the same budget and revision checks.
+- 1182ca2: Paste files into the context uploader, review possible duplicates, and retry interrupted transfers without uploading the whole batch again. Project editors can also retry eligible failed files directly from the source list.
+- 1182ca2: Fabric keeps each file’s name when you add files in batches, shows upload and indexing progress, and preserves your project context selection when other sources refresh.
+- 1182ca2: Switch between managing project sources and inspecting selected excerpts without losing your task brief. Ask Stella about a selection, then review the destination and exact text before creating a SuperPlane draft.
+- 1182ca2: Load workflow editors on demand, search and page through templates, and retry connection status checks. Private browser templates are restricted to their owners, and workflow AI edits exclude saved configuration values from model requests.
+- 1182ca2: Find exact text or opt into related passages in selected project sources from the portal, API, SDK, CLI or MCP. Stella keeps matching excerpts and their source references in the draft and leaves out unmatched preview text.
+- 1182ca2: Open Stella directly from project context, review selected excerpts within a default token budget, edit your question separately from attached sources, and use a quieter sidebar with the full Fabric wordmark.
+- 1182ca2: Stella can start a chat with a selected Ollama model when the team has no default AI provider.
+- 1182ca2: Open context sources directly from the project list or grid, filter projects by status, and return to the same search and page after opening a project. Use one Stella navigation entry and open project context directly on the source list, with task preparation and extra tools available on demand. Keep project setup compact across tabs and move document management actions into a menu.
+- 1182ca2: Project navigation now keeps secondary sections under Tools. Overview shows recent sources, decisions, roadmap activity and open testing questions with links to the relevant project sections.
+- 1182ca2: Project Context now lets you inspect selected sources, prepare a cited brief with Stella and review the text before creating a draft in SuperPlane Cloud.
+- 1182ca2: Fabric now confirms previously submitted files and keeps accepted or unconfirmed links out of bulk retries. Stella checks recent project notes while indexing catches up and reduces repeated text in source excerpts.
+- 1182ca2: Fabric now finds passages from split documents, linked pages, and channel messages when searching selected project sources. Stella limits project search results to excerpts and keeps the source labels and freshness notes with them.
+- 1182ca2: Stella now puts model selection and a keyboard-accessible prompt library beside the greeting, with a consistent composer and smoother movement into conversations.
+- 1182ca2: Stella opens recent conversations beside the chat on desktop, keeps the model picker in the composer, and hides the provider setup reminder when a local model is available. Short definition questions with a one-sentence answer request use a smaller prompt on supported local chat models.
+- 1182ca2: Stella adjusts project excerpts to the selected model, prioritizes relevant passages and lets you open the source behind a numbered citation.
+- 1182ca2: Stella keeps the composer visible on send and uses consistent typography for conversations and source selection. Reuse inspected sources in the CLI, API and MCP with revision checks and no copied excerpts.
+- 1182ca2: Stella keeps unsent text and selected prompts separate when switching conversations. Pinned chats appear together, and you can copy a reply beside its model name.
+- 1182ca2: Stella checks team decisions and open questions together, searches saved notes when semantic search is unavailable, and shows source passages alongside the answer. You can also edit and preview a task brief before sending it to SuperPlane.
+- 1182ca2: Stella uses shorter prompts for standalone questions and previews external links from generated replies before opening them. Links in retrieved sources still open directly.
+- 1182ca2: Stella now checks selected project or library sources before planning a feature and distinguishes recent project evidence from confirmed assignments in project recaps.
+- 1182ca2: Stella now shows source previews while answers stream, prefers the requested project or workspace when searching, and keeps your model choice when chat history loads late.
+- 1182ca2: Stella starts new chats on the only available local model when there is no saved choice or provider default, keeps drafts while you choose a model, and processes pasted meeting notes with shorter instructions on supported local models.
+- 1182ca2: Stella keeps your draft when an upload fails and reuses successful uploads on retry. Local chat can now show the original timestamped lines from meeting notes and use the resulting table for follow-up questions and implementation briefs.
+- 1182ca2: Stella now has a compact navigation rail and chat history. Project and company uploads keep file actions in reach on small screens and tuck optional settings under File options.
+- 1182ca2: Stella and Document Generator now offer multi-project drafts only to enrolled teams. If access changes, the picker offers a way back instead of a disabled form.
+- 1182ca2: Stella shows new words as they arrive, uses a narrower navigation rail and keeps matching ticket numbers and quoted phrases in view when shortening long sources. Project names distinguish otherwise identical citations.
+- 1182ca2: Home now puts recent projects, their sources and documents, and work awaiting review first. Open Team activity and metrics for the full dashboard.
+
 ## 1.19.4
 
 ### Patch Changes

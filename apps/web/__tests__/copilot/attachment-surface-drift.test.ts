@@ -171,7 +171,7 @@ describe("attachment vocabulary — read, not restated", () => {
 /**
  * The file pickers that are not AI-chat surfaces (Fizzy #2139).
  *
- * Deliberately a second table rather than three more entries in `SURFACES`:
+ * Deliberately a second table rather than more entries in `SURFACES`:
  * every assertion above is about the AI-chat envelope and the chat vocabulary,
  * which none of these carry. What they share with the four above is the rule
  * that makes both sets correct — a picker's `accept` attribute and the gate
@@ -182,6 +182,16 @@ describe("attachment vocabulary — read, not restated", () => {
  * ENVELOPE_OPEN above: importing them would make both sides move together and
  * assert nothing.
  */
+it.each(["wizard/BasicInfoStep", "SimplifiedProjectForm"])(
+	"%s uses the same context uploader as the project page",
+	(entry) => {
+		const source = read(
+			join(WEB_ROOT, `modules/saas/projects/components/${entry}.tsx`),
+		);
+		expect(source).toContain("<ContextUploaderDialog");
+		expect(source).not.toContain('type="file"');
+	},
+);
 const PICKER_SURFACES = {
 	"Project context": {
 		// The shared File tab body the project dialog renders; its picker and
@@ -189,15 +199,6 @@ const PICKER_SURFACES = {
 		path: join(
 			WEB_ROOT,
 			"modules/saas/context-sources/components/FileSourceTabContent.tsx",
-		),
-		acceptConstant: "CONTEXT_UPLOAD_ACCEPT_ATTR",
-		gateSymbol: "contextUploadConfigFor",
-		labelsSource: "context-upload-copy",
-	},
-	"Project wizard": {
-		path: join(
-			WEB_ROOT,
-			"modules/saas/projects/components/wizard/WizardFileUploader.tsx",
 		),
 		acceptConstant: "CONTEXT_UPLOAD_ACCEPT_ATTR",
 		gateSymbol: "contextUploadConfigFor",

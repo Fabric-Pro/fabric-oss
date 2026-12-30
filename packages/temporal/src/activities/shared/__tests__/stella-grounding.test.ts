@@ -88,3 +88,47 @@ it.each([
 		}),
 	).toBeUndefined();
 });
+
+it("searches admitted team evidence for decision questions only", () => {
+	const tools = { search_fabric_context: {} };
+	expect(
+		researchOpening(
+			"What did we agree about order filters, what remains unresolved, and what needs to change in the application?",
+			tools,
+		),
+	).toBe("search_fabric_context");
+	for (const q of [
+		"What did we decide about it?",
+		"What did we decide about pricing on Jira after the March review?",
+		"What did we agree about pricing yesterday?",
+		"What did we decide about Notion?",
+
+		"What did we agree on in Slack only?",
+		"What did we agree about shipping and send the result?",
+		"What was decided about billing without search?",
+	]) {
+		expect(researchOpening(q, tools)).toBeUndefined();
+	}
+});
+
+it.each([
+	["Search project notes for billing", "project_rag_query"],
+	["Find the approval in project documents", "project_rag_query"],
+	["Find our plan in workspace files", "workspace_rag_query"],
+	["Search our workspace for billing", "workspace_rag_query"],
+	["Search work items for workspace permissions", "search_fabric_context"],
+	["Search project notes for the workspace migration", "project_rag_query"],
+	["Compare the company handbook and project roadmap", undefined],
+	["Find the project roadmap for billing", "search_fabric_context"],
+	["Compare project notes and workspace documents", undefined],
+	["Compare the company handbook and project requirements", undefined],
+	["Find our plan in workspace files without searching", undefined],
+	["Search the web for project documents", undefined],
+])("uses the narrowest admitted scope for %s", (question, expected) => {
+	expect(
+		researchOpening(
+			question,
+			Object.fromEntries(names.map((name) => [name, {}])),
+		),
+	).toBe(expected);
+});

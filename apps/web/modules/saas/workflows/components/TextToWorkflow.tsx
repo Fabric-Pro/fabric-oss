@@ -1,5 +1,15 @@
 "use client";
 
+import {
+	AlertDialog,
+	AlertDialogAction,
+	AlertDialogCancel,
+	AlertDialogContent,
+	AlertDialogDescription,
+	AlertDialogFooter,
+	AlertDialogHeader,
+	AlertDialogTitle,
+} from "@ui/components/alert-dialog";
 import { Button } from "@ui/components/button";
 import { Input } from "@ui/components/input";
 import { Label } from "@ui/components/label";
@@ -85,7 +95,26 @@ export function TextToWorkflow({
 		(n) => n.type !== "add" && n.type !== "empty-action",
 	);
 
+	const [pending, setPending] = useState<GeneratedWorkflowResponse | null>(
+		null,
+	);
+
+	function applyWorkflow(workflow: GeneratedWorkflowResponse) {
+		onWorkflowGenerated(workflow);
+		setPending(null);
+		setPrompt("");
+		setOpen(false);
+		toast.success("Workflow draft updated");
+	}
+
 	const handleGenerate = async () => {
+		if (isGenerating) {
+			return;
+		}
+		if (prompt.trim().length > 4000) {
+			toast.error("Use 4,000 characters or fewer.");
+			return;
+		}
 		if (!prompt.trim()) {
 			toast.error("Please enter a workflow description");
 			return;
@@ -106,7 +135,14 @@ export function TextToWorkflow({
 				prompt: string;
 				organizationId?: string;
 				mode: "create" | "modify";
-				existingWorkflow?: ExistingWorkflow;
+				existingWorkflow?: {
+					nodes: Array<{
+						id: string;
+						type: string;
+						data: { label?: string };
+					}>;
+					edges: ExistingWorkflow["edges"];
+				};
 			} = {
 				prompt: prompt.trim(),
 				organizationId: organizationId ?? undefined,
@@ -119,9 +155,38 @@ export function TextToWorkflow({
 				const realNodes = currentNodes.filter(
 					(n) => n.type !== "add" && n.type !== "empty-action",
 				);
+				const ids = new Set(realNodes.map((node) => node.id));
 				requestBody.existingWorkflow = {
-					nodes: realNodes,
-					edges: currentEdges,
+					nodes: realNodes.map(({ id, type, data }) => ({
+						id,
+						type,
+						data: {
+							label:
+								typeof data.label === "string"
+									? data.label
+									: undefined,
+						},
+					})),
+					edges: currentEdges
+						.filter(
+							({ source, target }) =>
+								ids.has(source) && ids.has(target),
+						)
+						.map(
+							({
+								id,
+								source,
+								target,
+								sourceHandle,
+								targetHandle,
+							}) => ({
+								id,
+								source,
+								target,
+								sourceHandle,
+								targetHandle,
+							}),
+						),
 				};
 			}
 
@@ -140,22 +205,20 @@ export function TextToWorkflow({
 
 			const workflow: GeneratedWorkflowResponse = await response.json();
 
-			// Notify parent component
-			onWorkflowGenerated(workflow);
-
-			// Show success message based on action
-			const actionMessages = {
-				replace: "Workflow created successfully!",
-				update: "Workflow updated successfully!",
-				append: "Nodes added to workflow!",
-			};
-			toast.success(
-				workflow.description || actionMessages[workflow.action],
-			);
-
-			// Reset and close
-			setPrompt("");
-			setOpen(false);
+			const changesExistingSteps =
+				workflow.action === "replace" ||
+				(workflow.action === "update" &&
+					(workflow.removals?.length ||
+						workflow.updates?.some(
+							(update) =>
+								update.newConfig &&
+								Object.keys(update.newConfig).length > 0,
+						)));
+			if (hasExistingWorkflow && changesExistingSteps) {
+				setPending(workflow);
+			} else {
+				applyWorkflow(workflow);
+			}
 		} catch (error: unknown) {
 			const errorMessage =
 				error instanceof Error
@@ -174,11 +237,73 @@ export function TextToWorkflow({
 		}
 	};
 
+	// The model sees step names and connections only. Give users a chance to
+	// reject replacements or config edits before they reach the canvas.
+	const review = pending && (
+		<AlertDialog
+			open
+			onOpenChange={(next) => {
+				if (!next) {
+					setPending(null);
+				}
+			}}
+		>
+			<AlertDialogContent>
+				<AlertDialogHeader>
+					<AlertDialogTitle>
+						{pending.action === "replace"
+							? "Replace this workflow?"
+							: "Apply changes to existing steps?"}
+					</AlertDialogTitle>
+					<AlertDialogDescription>
+						{pending.action === "replace"
+							? "This will replace all steps and their settings. "
+							: ""}
+						AI could see step names and connections only. Check the
+						settings before running this workflow.
+					</AlertDialogDescription>
+				</AlertDialogHeader>
+				{pending.action === "update" && (
+					<ul className="max-h-48 overflow-auto text-sm">
+						{currentNodes.map((node) => {
+							const remove = pending.removals?.includes(node.id);
+							const fields = Object.keys(
+								pending.updates?.find(
+									(update) => update.nodeId === node.id,
+								)?.newConfig ?? {},
+							);
+							if (!remove && !fields.length) {
+								return null;
+							}
+							return (
+								<li key={node.id} className="break-words py-1">
+									<strong>
+										{String(node.data.label || node.type)}
+									</strong>{" "}
+									·{" "}
+									{remove ? "Remove step" : fields.join(", ")}
+								</li>
+							);
+						})}
+					</ul>
+				)}
+				<AlertDialogFooter>
+					<AlertDialogCancel>Cancel</AlertDialogCancel>
+					<AlertDialogAction onClick={() => applyWorkflow(pending)}>
+						{pending.action === "replace"
+							? "Replace workflow"
+							: "Apply changes"}
+					</AlertDialogAction>
+				</AlertDialogFooter>
+			</AlertDialogContent>
+		</AlertDialog>
+	);
 	// Inline version: the canvas's bottom "Ask AI" bar supplies the frame,
 	// this is the borderless prompt and its Generate button inside it.
 	if (inline) {
 		return (
 			<div className="flex min-w-0 flex-1 items-center gap-2">
+				{review}
 				<input
 					id="workflow-prompt-inline"
 					aria-label={
@@ -188,7 +313,7 @@ export function TextToWorkflow({
 					}
 					placeholder={
 						hasExistingWorkflow
-							? "Describe a change to this workflow…"
+							? "Describe the change and include new values…"
 							: "Describe your workflow…"
 					}
 					value={prompt}
@@ -224,6 +349,7 @@ export function TextToWorkflow({
 	// Popover version for toolbar
 	return (
 		<Popover open={open} onOpenChange={setOpen}>
+			{review}
 			<PopoverTrigger asChild>
 				<Button
 					variant="outline"

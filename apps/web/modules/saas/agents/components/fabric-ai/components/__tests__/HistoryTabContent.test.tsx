@@ -267,3 +267,19 @@ describe("the changes a row offers", () => {
 		).toBeNull();
 	});
 });
+
+it("groups pins ahead of recent chats without changing the order inside each section", () => {
+	renderRows([
+		session({ id: "1", title: "Fresh" }),
+		session({ id: "2", title: "Saved", pinned: true }),
+		session({ id: "3", title: "Older" }),
+	]);
+	expect(
+		screen.getAllByRole("heading").map((node) => node.textContent),
+	).toEqual(["Pinned", "Recent"]);
+	expect(
+		screen
+			.getAllByRole("listitem")
+			.map((node) => node.querySelector("p")?.textContent),
+	).toEqual(["Saved", "Fresh", "Older"]);
+});

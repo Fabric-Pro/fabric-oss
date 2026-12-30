@@ -62,12 +62,32 @@ const {
 	trackEventMock: vi.fn(),
 }));
 
+vi.mock("@saas/shared/components/FeatureFlagProvider", () => ({
+	useFeatureFlag: () => false,
+}));
+
 vi.mock("@shared/lib/orpc-client", () => ({
 	orpcClient: { projects: { contexts: {} } },
 }));
 
 vi.mock("@shared/lib/orpc-query-utils", () => ({
 	orpc: {
+		documentWorkspaces: {
+			list: {
+				queryOptions: () => ({
+					queryKey: ["workspaces"],
+					enabled: false,
+				}),
+			},
+			documents: {
+				list: {
+					queryOptions: () => ({
+						queryKey: ["documents"],
+						enabled: false,
+					}),
+				},
+			},
+		},
 		projects: {
 			contexts: {
 				list: {
@@ -206,16 +226,34 @@ vi.mock("../../lib/markdown-to-document", async (importOriginal) => {
 	};
 });
 
-vi.mock("../ContextUploaderDialog", () => ({
-	ContextUploaderDialog: () => null,
+vi.mock("../TeamsChatSelectorDialog", () => ({
+	TeamsChatSelectorDialog: () => null,
+}));
+vi.mock("../SlackChannelSelectorDialog", () => ({
+	SlackChannelSelectorDialog: () => null,
+}));
+vi.mock("../GoogleDocsSelectorDialog", () => ({
+	GoogleDocsSelectorDialog: () => null,
+}));
+vi.mock("../NotionResourceBrowser", () => ({
+	NotionResourceBrowser: () => null,
 }));
 vi.mock("../DownloadAllContextsButton", () => ({
 	DownloadAllContextsButton: () => null,
 }));
-// The readiness tiles live in the hero's aside; render just that.
+// Keep both header slots available for readiness and action assertions.
 vi.mock("../ProjectSectionHero", () => ({
-	ProjectSectionHero: ({ aside }: { aside?: React.ReactNode }) => (
-		<div>{aside}</div>
+	ProjectSectionHero: ({
+		badges,
+		aside,
+	}: {
+		badges?: React.ReactNode;
+		aside?: React.ReactNode;
+	}) => (
+		<div>
+			{badges}
+			{aside}
+		</div>
 	),
 }));
 
@@ -307,6 +345,91 @@ describe("ProjectContextsList — downloading an uploaded OpenAPI file (Fizzy #2
 		gateRef.current = null;
 	});
 
+	it("keeps the same upload draft when Add Context is dismissed and reopened", async () => {
+		serveContexts([textContext("note", "Shelf check")]);
+		const user = userEvent.setup();
+		wrap(<ProjectContextsList projectId="proj_1" />);
+		const open = await screen.findByRole("button", { name: "Add Context" });
+		expect(screen.queryByRole("dialog")).toBeNull();
+		await user.click(open);
+		const dialog = await screen.findByRole("dialog");
+		const fileInput =
+			dialog.querySelector<HTMLInputElement>('input[type="file"]');
+		if (!fileInput) {
+			throw new Error("Missing file picker");
+		}
+		await user.upload(
+			fileInput,
+			new File(["Shelf stock"], "inventory.txt", { type: "text/plain" }),
+		);
+		expect(await screen.findByText("inventory.txt")).toBeVisible();
+		await user.keyboard("{Escape}");
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+		await user.click(open);
+		expect(await screen.findByText("inventory.txt")).toBeVisible();
+	});
+
+	it("switches between distinct source views without dropping the task draft", async () => {
+		serveContexts([textContext("note", "Shelf check")]);
+		const user = userEvent.setup();
+		wrap(
+			<ProjectContextsList
+				projectId="proj_1"
+				workspace={{
+					viewerId: "viewer",
+					basePath: "/app/example-org",
+					projectName: "Example",
+					canHandoff: true,
+				}}
+			/>,
+		);
+		const libraryItem = await screen.findByText("Shelf check");
+		const toggle = screen.getByRole("button", { name: "title" });
+		expect(toggle).toHaveAttribute("aria-expanded", "false");
+		await user.click(toggle);
+		expect(libraryItem).not.toBeVisible();
+		const source = await screen.findByRole("checkbox", {
+			name: "Shelf check",
+		});
+		await user.click(source);
+		await user.click(screen.getByRole("button", { name: "writeBrief" }));
+		await user.type(
+			screen.getByRole("textbox", { name: "taskTitle" }),
+			"Check shelf",
+		);
+		await user.click(toggle);
+		expect(libraryItem).toBeVisible();
+		expect(screen.queryByRole("textbox", { name: "taskTitle" })).toBeNull();
+		expect(source).not.toBeVisible();
+		await user.click(toggle);
+		expect(screen.getByRole("textbox", { name: "taskTitle" })).toHaveValue(
+			"Check shelf",
+		);
+		expect(source).toBeChecked();
+	});
+
+	it("expands only notes with a server-provided preview", async () => {
+		serveContexts([
+			{
+				...textContext("note", "Shelf check"),
+				contentPreview: "Scan the shelf.",
+			},
+			{ ...textContext("hidden", "Restricted"), contentPreview: null },
+		]);
+		wrap(<ProjectContextsList projectId="proj_1" />);
+		const toggle = (await screen.findByText("Shelf check")).closest(
+			"summary",
+		);
+		expect(toggle).not.toBeNull();
+		expect(screen.getByText("Restricted").closest("summary")).toBeNull();
+		const details = toggle?.closest("details");
+		expect(details).not.toHaveAttribute("open");
+		if (toggle) {
+			await userEvent.click(toggle);
+		}
+		expect(details).toHaveAttribute("open");
+		expect(screen.getByText("Scan the shelf.…")).toBeVisible();
+	});
 	it("offers the file as uploaded, not the extracted-text formats", async () => {
 		serveContexts([
 			uploadedContext("ctx_spec", "API_SPEC", "petstore.json"),
@@ -401,6 +524,14 @@ describe("ProjectContextsList — connecting a repository from Context (Fizzy #3
 			/>,
 		);
 
+		const tools = await screen.findByRole("button", {
+			name: /sourceActions|source tools/i,
+		});
+		expect(tools).toHaveAttribute("aria-expanded", "false");
+		expect(
+			screen.queryByRole("button", { name: /connect repository/i }),
+		).not.toBeInTheDocument();
+		await user.click(tools);
 		await user.click(
 			await screen.findByRole("button", { name: /connect repository/i }),
 		);
@@ -413,7 +544,11 @@ describe("ProjectContextsList — connecting a repository from Context (Fizzy #3
 		]);
 		wrap(<ProjectContextsList projectId="proj_1" />);
 
-		await screen.findByRole("button", { name: /add context/i });
+		await userEvent.click(
+			await screen.findByRole("button", {
+				name: /sourceActions|source tools/i,
+			}),
+		);
 		expect(
 			screen.queryByRole("button", { name: /connect repository/i }),
 		).not.toBeInTheDocument();

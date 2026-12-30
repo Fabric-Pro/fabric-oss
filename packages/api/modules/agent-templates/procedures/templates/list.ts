@@ -2,11 +2,10 @@ import { listAgentTemplates } from "@repo/database";
 import { z } from "zod";
 import {
 	Permissions,
-	requirePermission,
+	requireInputOrgPermission,
 	resolveOrganizationId,
 	tenantProtectedProcedure,
 } from "../../../../orpc/procedures";
-import { verifyOrganizationMembership } from "../../../organizations/lib/membership";
 
 const AgentTemplateCategorySchema = z.enum([
 	"DATA",
@@ -28,6 +27,7 @@ const AgentTemplateCategorySchema = z.enum([
 
 const listInputSchema = z.object({
 	organizationId: z.string().nullable().optional(),
+	summary: z.boolean().optional(),
 	scope: z.enum(["SYSTEM", "ORGANIZATION", "USER"]).optional(),
 	category: AgentTemplateCategorySchema.optional(),
 	tags: z.array(z.string()).optional(),
@@ -43,7 +43,11 @@ const listInputSchema = z.object({
 });
 
 export const listTemplatesProcedure = tenantProtectedProcedure
-	.use(requirePermission(Permissions.AGENT_TEMPLATE_READ))
+	.use(
+		requireInputOrgPermission(Permissions.AGENT_TEMPLATE_READ, {
+			requireOrganization: true,
+		}),
+	)
 	.input(listInputSchema)
 	.handler(async ({ input, context }) => {
 		const organizationId = resolveOrganizationId(
@@ -51,22 +55,9 @@ export const listTemplatesProcedure = tenantProtectedProcedure
 			context.session,
 		);
 
-		// Verify organization membership if an organizationId is provided
-		let verifiedOrgId: string | null = null;
-		if (organizationId) {
-			const membership = await verifyOrganizationMembership(
-				organizationId,
-				context.user.id,
-			);
-			if (membership) {
-				verifiedOrgId = organizationId;
-			}
-			// If not a member, don't include org templates (silently exclude)
-		}
-
 		const { templates, total } = await listAgentTemplates({
 			userId: context.user.id,
-			organizationId: verifiedOrgId,
+			organizationId,
 			scope: input.scope,
 			category: input.category,
 			tags: input.tags,
@@ -80,7 +71,33 @@ export const listTemplatesProcedure = tenantProtectedProcedure
 		});
 
 		return {
-			templates,
+			templates: input.summary
+				? templates.map(
+						({
+							id,
+							slug,
+							name,
+							displayName,
+							description,
+							category,
+							isFeatured,
+							scope,
+							tags,
+							useCount,
+						}) => ({
+							id,
+							slug,
+							name,
+							displayName,
+							description,
+							category,
+							isFeatured,
+							scope,
+							tags,
+							useCount,
+						}),
+					)
+				: templates,
 			total,
 			hasMore: input.offset + templates.length < total,
 		};

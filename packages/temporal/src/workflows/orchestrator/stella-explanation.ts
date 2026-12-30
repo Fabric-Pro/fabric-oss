@@ -54,6 +54,47 @@ export function isSelfContainedExplanation(message: string): boolean {
 	);
 }
 
+export const visualTopic =
+	/\b(?:flowcharts?|graphs?|plots?|visuals?|frames?|slides?|dashboards?|excalidraw|whiteboards?)\b/i;
+
+// Apply the same exclusions to a generic “how” or “why” question as to
+// a definition. Normalize only the subject for classification, never the
+// text sent to the model. Definite references still need the full context.
+export function isStandaloneExplanation(question: string): boolean {
+	if (question.length > 160 || visualTopic.test(question)) {
+		return false;
+	}
+	if (isSelfContainedExplanation(question)) {
+		return true;
+	}
+	const subject = /^(?:why use|what does|how does) (an? [^?\r\n]+)\?$/i.exec(
+		question.trim(),
+	)?.[1];
+	return !!subject && isSelfContainedExplanation(`Explain ${subject}`);
+}
+
+// Recognize only a formatting suffix on an otherwise standalone definition.
+// Keep the original message for model input and workflow routing.
+export function isSingleSentenceDefinition(message: string): boolean {
+	if (message.length > 200) {
+		return false;
+	}
+	const question =
+		/^([^?\r\n]{1,160}\?) +(?:answer|reply) in (?:one|1) sentence[.!]?$/i.exec(
+			message.trim(),
+		)?.[1];
+	return !!question && isStandaloneExplanation(question);
+}
+
+// Separate from isPlainDefinitionTurn: this affects product copy only,
+// never admission to tools, memory, or the clarification step.
+export const STELLA_PRODUCT_HINT_PATCH = "orch-stella-product-hint-v1";
+export function isGeneralOpening(message: string): boolean {
+	return (
+		isStandaloneExplanation(message) || isSingleSentenceDefinition(message)
+	);
+}
+
 export function isPlainDefinitionTurn(
 	input: OrchestratorWorkflowInput,
 	companyHint?: string | null,

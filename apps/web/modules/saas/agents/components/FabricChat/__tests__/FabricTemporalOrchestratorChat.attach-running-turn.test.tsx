@@ -408,7 +408,11 @@ describe("FabricTemporalOrchestratorChat — a turn still running when the conve
 			window.send({ type: "text_delta", content: "Drafting the page" });
 		});
 		expect(
-			await screen.findByText("Drafting the page"),
+			await screen.findByText(
+				(_, element) =>
+					element?.tagName === "P" &&
+					element.textContent === "Drafting the page",
+			),
 		).toBeInTheDocument();
 		expect(conversationHook.saveExecution).not.toHaveBeenCalled();
 

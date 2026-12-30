@@ -1,8 +1,10 @@
 import { Permissions } from "@repo/permissions";
 import {
 	assembleSelectedContext,
+	CONTENT_BUDGET_ERROR,
 	contextSelectionActorSchema,
 	contextSelectionInputSchema,
+	FOCUS_ERROR,
 } from "@repo/rag/lib/context-continuity";
 import type { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -58,8 +60,17 @@ export function registerContextAssemblyRoutes(
 					{
 						error: {
 							code: "INVALID_INPUT",
-							message:
-								"Select valid distinct sources, current revisions and bounded ranges.",
+							message: parsed.error.issues.some(
+								(issue) => issue.path[0] === "focus",
+							)
+								? FOCUS_ERROR
+								: parsed.error.issues.some(
+											(issue) =>
+												issue.path[0] ===
+												"maxContentTokens",
+										)
+									? CONTENT_BUDGET_ERROR
+									: "Select valid distinct sources, current revisions and bounded ranges.",
 						},
 					},
 					400,

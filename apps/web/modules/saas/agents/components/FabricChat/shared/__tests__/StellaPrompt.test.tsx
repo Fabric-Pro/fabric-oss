@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { StellaPrompt } from "../StellaPrompt";
+import { evidenceMessage } from "./project-evidence-fixture";
 
 vi.mock(
 	"../../../../../../../components/ai-elements/deferred-response",
@@ -85,3 +86,20 @@ it("retains edits even if the prompt looks like a starter", async () => {
 	fireEvent.click(screen.getByRole("button", { name: "Show full prompt" }));
 	expect(screen.getByText(/Specific exception/).textContent).toBe(text);
 });
+
+vi.mock("next-intl", () => ({ useTranslations: () => (key: string) => key }));
+it.each([true, false])(
+	"shows only the question and expandable sources in the transcript (pending %s)",
+	(pending) => {
+		render(
+			<StellaPrompt pending={pending}>{evidenceMessage}</StellaPrompt>,
+		);
+		expect(screen.getByText("What changed?")).toBeVisible();
+		expect(screen.queryByText("Check pickup")).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: /Review notes/ }));
+		expect(screen.getByText("Check pickup")).toBeVisible();
+		expect(
+			screen.queryByRole("button", { name: "removeEvidence" }),
+		).toBeNull();
+	},
+);

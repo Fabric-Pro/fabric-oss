@@ -1,4 +1,9 @@
 import { resolve } from "node:path";
+import {
+	meetingOpening,
+	meetingPastePrefix,
+	meetingTableHeader,
+} from "@repo/agent-prompts/meeting-decisions";
 import { TestWorkflowEnvironment } from "@temporalio/testing";
 import {
 	bundleWorkflowCode,
@@ -8,9 +13,11 @@ import {
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
 	GROUNDED_ATTACHMENT_FASTPATH_PATCH,
+	isAttachmentReference,
 	isFocusedInlineRead,
 	isPlainChatTurn,
 } from "../attachment-fast-path";
+import { openingContextRead } from "../stella-context";
 
 const WORKFLOWS_PATH = resolve(__dirname, "..", "..");
 const WORKFLOW_NAME = "orchestratorExecutionWorkflow";
@@ -18,6 +25,7 @@ const WORKFLOW_NAME = "orchestratorExecutionWorkflow";
 let env: TestWorkflowEnvironment;
 let workflowBundle: WorkflowBundleWithSourceMap;
 let beforeRead: WorkflowBundleWithSourceMap;
+let beforeDecision: WorkflowBundleWithSourceMap;
 let beforeStatus: WorkflowBundleWithSourceMap;
 let prePatchBundle: WorkflowBundleWithSourceMap;
 
@@ -40,11 +48,30 @@ beforeAll(async () => {
 	const definitionPatch =
 		/\(0,\s*[\w.$]+\.patched\)\([\w.$]*STELLA_EXPLANATION_PATCH\)/g;
 	expect(workflowBundle.code.match(definitionPatch)).toHaveLength(3);
+	const hintPatch =
+		/\(0,\s*[\w.$]+\.patched\)\([\w.$]*STELLA_PRODUCT_HINT_PATCH\)/g;
+	expect(workflowBundle.code.match(hintPatch)).toHaveLength(1);
 	const readPatch = /\(0,\s*[\w.$]+\.patched\)\([\w.$]*FOCUSED_READ_PATCH\)/g;
 	expect(workflowBundle.code.match(readPatch)).toHaveLength(3);
+	const meetingPatch =
+		/\(0,\s*[\w.$]+\.patched\)\([\w.$]*MEETING_READ_PATCH\)/g;
+	expect(workflowBundle.code.match(meetingPatch)).toHaveLength(2);
+	const referencePatch =
+		/\(0,\s*[\w.$]+\.patched\)\([\w.$]*ATTACHMENT_REFERENCE_PATCH\)/g;
+	expect(workflowBundle.code.match(referencePatch)).toHaveLength(2);
 	beforeRead = {
 		...workflowBundle,
-		code: workflowBundle.code.replace(readPatch, "false"),
+		code: workflowBundle.code
+			.replace(readPatch, "false")
+			.replace(meetingPatch, "false")
+			.replace(referencePatch, "false"),
+	};
+	const decisionPatch =
+		/\(0,\s*[\w.$]+\.patched\)\([\w.$]*DECISION_READ_PATCH\)/g;
+	expect(workflowBundle.code.match(decisionPatch)).toHaveLength(2);
+	beforeDecision = {
+		...workflowBundle,
+		code: workflowBundle.code.replace(decisionPatch, "false"),
 	};
 	const statusPatch =
 		/\(0,\s*[\w.$]+\.patched\)\([\w.$]*TICKET_STATUS_PATCH\)/g;
@@ -58,7 +85,8 @@ beforeAll(async () => {
 		code: workflowBundle.code
 			.replace(patchCall, "false")
 			.replace(stellaPatch, "false")
-			.replace(definitionPatch, "false"),
+			.replace(definitionPatch, "false")
+			.replace(hintPatch, "false"),
 	};
 }, 240_000);
 
@@ -150,10 +178,15 @@ function createActivities() {
 				return { needsClarification: false };
 			},
 		),
-		searchFabricContextActivity: vi.fn(async () => ({
-			scope: { projectIds: ["p"] },
-			result: { statusReply: "Ticket is open", evidence: "Orders F-021" },
-		})),
+		searchFabricContextActivity: vi.fn(
+			async (): Promise<unknown> => ({
+				scope: { projectIds: ["p"] },
+				result: {
+					statusReply: "Ticket is open",
+					evidence: "Orders F-021",
+				},
+			}),
+		),
 		runAgentIteration: vi.fn(async (req: Record<string, unknown>) => {
 			roundCalls.push(req);
 			return {
@@ -175,7 +208,9 @@ function createActivities() {
 		extractAndLearnPatternsActivity: vi.fn(async () => ({ count: 0 })),
 		snapshotAdvisorAnswerActivity: vi.fn(
 			async ({ executionId }: { executionId: string }) =>
-				executionId.startsWith("orch-status-replay-")
+				executionId.startsWith("orch-status-replay-") ||
+				executionId.startsWith("orch-decision-replay-") ||
+				executionId.startsWith("orch-meeting-replay-")
 					? {
 							snapshot: {
 								version: 1,
@@ -233,6 +268,37 @@ it("limits expedited intake and model options to plain Stella conversations", ()
 			{ name: "brief.txt", status: "extracted" as const },
 		],
 	};
+	const reference = {
+		...read,
+		rawUserMessage: `${meetingPastePrefix}> Use these attached notes.`,
+		attachedDocumentIds: ["doc"],
+	};
+	expect(isAttachmentReference(reference)).toBe(true);
+	expect(
+		isAttachmentReference({
+			...reference,
+			rawUserMessage: "Read this transcript.",
+		}),
+	).toBe(true);
+	expect(isAttachmentReference(reference, "Company context")).toBe(false);
+	for (const extra of [
+		{ projectId: "project" },
+		{ workspaceIds: ["workspace"] },
+		{ history: [{ role: "user" as const, content: "Prior context" }] },
+		{
+			rawUserMessage: `${reference.rawUserMessage} Please also send the notes.`,
+		},
+		{ rawUserMessage: "Review this file and create a ticket." },
+		{ hasCompleteInlineAttachments: false },
+		{ attachedDocumentIds: ["a", "b"] },
+		{
+			attachmentManifest: [
+				{ name: "a.txt", status: "truncated" as const },
+			],
+		},
+	]) {
+		expect(isAttachmentReference({ ...reference, ...extra })).toBe(false);
+	}
 	expect(isFocusedInlineRead(read)).toBe(true);
 	expect(isFocusedInlineRead(read, "Company hint")).toBe(false);
 	for (const other of [
@@ -291,9 +357,31 @@ describe("grounded attachment fast-path workflow & Temporal replay", () => {
 		{ message: "What is an ontology?", legacy: true, clarity: 1 },
 		{ message: "What is an ontology?", legacy: false, clarity: 0 },
 		{ message: "What is the last decision?", legacy: false, clarity: 1 },
+		{
+			message: "Why use a feature flag? Answer in one sentence.",
+			legacy: true,
+			clarity: 1,
+		},
+		{
+			message: "Why use a feature flag? Answer in one sentence.",
+			legacy: false,
+			clarity: 1,
+			omitHint: true,
+		},
+		{
+			message: "How does a queue absorb spikes?",
+			legacy: false,
+			clarity: 1,
+			omitHint: true,
+		},
+		{
+			message: "What is Fabric? Reply in 1 sentence.",
+			legacy: false,
+			clarity: 1,
+		},
 	])(
 		"replays $message (legacy=$legacy) with the expected intake",
-		async ({ message, legacy, clarity }) => {
+		async ({ message, legacy, clarity, omitHint }) => {
 			const taskQueue = `grounded-replay-${++queueCounter}`;
 			const { activities, clarityCalls } = createActivities();
 
@@ -328,7 +416,7 @@ describe("grounded attachment fast-path workflow & Temporal replay", () => {
 			expect(activities.runAgentIteration).toHaveBeenCalledOnce();
 			const [preload] = activities.preloadResourcesActivity.mock.calls[0];
 			expect(preload.omitStockProductHint).toBe(
-				clarity === 0 ? true : undefined,
+				clarity === 0 ? true : omitHint,
 			);
 			expect(
 				String(
@@ -396,9 +484,14 @@ describe("grounded attachment fast-path workflow & Temporal replay", () => {
 			expect(activities.runAgentIteration).toHaveBeenCalledOnce();
 		},
 	);
-	it.each([false, true])(
-		"replays a short explanation follow-up with legacy=%s",
-		async (legacy) => {
+	it.each([
+		[false, false],
+		[true, false],
+		[false, true],
+		[true, true],
+	] as const)(
+		"replays a focused follow-up with legacy=%s and meeting=%s",
+		async (legacy, meeting) => {
 			const taskQueue = `explanation-follow-up-${++queueCounter}`;
 			const { activities, memoryCalls } = createActivities();
 			const worker = await Worker.create({
@@ -407,24 +500,41 @@ describe("grounded attachment fast-path workflow & Temporal replay", () => {
 				workflowBundle: legacy ? beforeRead : workflowBundle,
 				activities,
 			});
-			const message = "How does it help in financial services?";
+			if (meeting && !legacy) {
+				activities.runAgentIteration.mockImplementationOnce(
+					async () => ({
+						type: "response",
+						content: "Lee will send the update.",
+						fromMeetingRecord: true,
+						usage: { inputTokens: 0, outputTokens: 0 },
+					}),
+				);
+			}
+			const message = meeting
+				? "Who owns the follow-up?"
+				: "How does it help in financial services?";
 			const handle = await worker.runUntil(async () => {
 				const h = await env.client.workflow.start(WORKFLOW_NAME, {
 					taskQueue,
 					workflowId: taskQueue,
 					args: [
 						{
-							executionId: taskQueue,
+							executionId: meeting
+								? `orch-meeting-replay-${taskQueue}`
+								: taskQueue,
 							message,
 							history: [
 								{
 									role: "user",
-									content: "What is an ontology?",
+									content: meeting
+										? meetingOpening
+										: "What is an ontology?",
 								},
 								{
 									role: "assistant",
-									content:
-										"An ontology describes relationships.",
+									content: meeting
+										? `${meetingTableHeader}\n\nSource · notes.txt`
+										: "An ontology describes relationships.",
 								},
 							],
 							userId: "user-example-1",
@@ -434,7 +544,14 @@ describe("grounded attachment fast-path workflow & Temporal replay", () => {
 						},
 					],
 				});
-				await h.result();
+				const output = await h.result();
+				if (meeting) {
+					if (legacy) {
+						expect(output.model).toBeDefined();
+					} else {
+						expect(output.model).toBeUndefined();
+					}
+				}
 				return h;
 			});
 			expect(memoryCalls).toHaveLength(1);
@@ -452,6 +569,59 @@ describe("grounded attachment fast-path workflow & Temporal replay", () => {
 		},
 		60_000,
 	);
+	it.each([false, true])(
+		"replays a meeting attachment reference with legacy=%s",
+		async (legacy) => {
+			const taskQueue = `meeting-reference-${++queueCounter}`;
+			const { activities, memoryCalls, roundCalls } = createActivities();
+			const worker = await Worker.create({
+				connection: env.nativeConnection,
+				taskQueue,
+				workflowBundle: legacy ? beforeRead : workflowBundle,
+				activities,
+			});
+			const rawUserMessage = `${meetingPastePrefix}> Use these attached notes.`;
+			const handle = await worker.runUntil(async () => {
+				const h = await env.client.workflow.start(WORKFLOW_NAME, {
+					taskQueue,
+					workflowId: taskQueue,
+					args: [
+						{
+							executionId: taskQueue,
+							rawUserMessage,
+							message: `${rawUserMessage}\n\n## Files Attached This Turn\n\n<fabric_attachment>\n[Uploaded Document: notes.txt]\n11:00 Pat will review the spec.\n</fabric_attachment>`,
+							attachedDocumentIds: ["doc"],
+							attachmentManifest: [
+								{ name: "notes.txt", status: "extracted" },
+							],
+							hasCompleteInlineAttachments: true,
+							history: [],
+							userId: "user-example-1",
+							organizationId: "org-example-1",
+							executionMode: "balanced",
+							surface: "loom-orchestrator",
+						},
+					],
+				});
+				await h.result();
+				return h;
+			});
+			expect(memoryCalls[0]?.preferencesOnly).toBe(
+				legacy ? undefined : true,
+			);
+			expect(
+				(roundCalls[0]?.stellaTurn as { inlineRead?: boolean })
+					?.inlineRead,
+			).toBe(legacy ? undefined : true);
+			await Worker.runReplayHistory(
+				{ workflowBundle },
+				await handle.fetchHistory(),
+				handle.workflowId,
+			);
+		},
+		60_000,
+	);
+
 	it.each([false, true])(
 		"legacy=%s skips clarity and shields pattern/memory/MCP routing from attachment text on simple grounded Q&A",
 		async (legacy) => {
@@ -659,6 +829,142 @@ it.each([true, false])(
 	60000,
 );
 
+it.each([
+	[true, false, false, false],
+	[false, false, false, false],
+	[false, false, true, false],
+	[false, true, false, false],
+	[false, false, false, true],
+])(
+	"replays a decision and open questions lookup, legacy=%s empty=%s history=%s quotes=%s",
+	async (legacy, empty, prior, quotes) => {
+		const taskQueue = `decision-replay-${++queueCounter}`;
+		const { activities, clarityCalls } = createActivities();
+		if (quotes) {
+			activities.searchFabricContextActivity.mockResolvedValueOnce({
+				noteReply: "Recorded decision (Notes)",
+				scope: { projectIds: ["p"] },
+				result: {
+					coverage: {
+						projects: 1,
+						workspaces: 0,
+						unavailable: false,
+						outcome: "matches",
+					},
+					evidence: "[]",
+				},
+			});
+		} else if (empty) {
+			activities.searchFabricContextActivity.mockResolvedValueOnce({
+				scope: { projectIds: [] },
+				result: {
+					coverage: {
+						projects: 0,
+						workspaces: 0,
+						unavailable: false,
+						outcome: "no_matches",
+					},
+					evidence: "[]",
+				},
+			});
+		}
+		const worker = await Worker.create({
+			connection: env.nativeConnection,
+			taskQueue,
+			workflowBundle: legacy ? beforeDecision : workflowBundle,
+			activities,
+		});
+		const handle = await worker.runUntil(async () => {
+			const handle = await env.client.workflow.start(WORKFLOW_NAME, {
+				taskQueue,
+				workflowId: `orch-${taskQueue}`,
+				args: [
+					{
+						executionId: `orch-${taskQueue}`,
+						message:
+							"What did we agree about order filters, what remains unresolved, and what needs to change in the application?",
+						history: prior
+							? [{ role: "user", content: "Earlier context" }]
+							: [],
+						userId: "user-example-1",
+						organizationId: "org-example-1",
+						conversationId: "thread",
+						executionMode: "balanced",
+						surface: "loom-orchestrator",
+						enabledFabricToolIds: ["search_fabric_context"],
+						companyContextAdvisor: true,
+						allowContextDiscovery: true,
+					},
+				],
+			});
+			const output = await handle.result();
+			if (quotes) {
+				expect(output.model).toBeUndefined();
+				expect(output.response).toContain("Recorded decision (Notes)");
+				expect(output.response).toContain("Application change");
+			} else if (empty) {
+				expect(output.model).toBeUndefined();
+				expect(output.response).toContain("attach the meeting notes");
+			} else {
+				expect(output.model).toBeDefined();
+			}
+			expect(output.response).not.toBe("Ticket is open");
+			if (!legacy && !prior) {
+				expect(
+					activities.searchFabricContextActivity,
+				).toHaveBeenCalledWith(
+					expect.objectContaining({
+						userId: "user-example-1",
+						organizationId: "org-example-1",
+						conversationId: "thread",
+						args: {
+							query: "order filters",
+							verificationQuery:
+								expect.stringContaining("unresolved"),
+						},
+					}),
+				);
+			}
+			return handle;
+		});
+		if (!prior) {
+			expect(clarityCalls).toHaveLength(legacy ? 1 : 0);
+		}
+		if (!legacy && !prior && !empty && !quotes) {
+			const req = activities.runAgentIteration.mock.calls[0][0];
+			expect(req.conversationHistory).toEqual(
+				expect.arrayContaining([
+					expect.objectContaining({
+						role: "assistant",
+						toolCalls: [
+							expect.objectContaining({
+								id: "decision1",
+								name: "search_fabric_context",
+							}),
+						],
+					}),
+					expect.objectContaining({
+						role: "tool",
+						toolCallId: "decision1",
+					}),
+				]),
+			);
+		}
+		expect(activities.runAgentIteration).toHaveBeenCalledTimes(
+			empty || quotes ? 0 : 1,
+		);
+		expect(activities.searchFabricContextActivity).toHaveBeenCalledTimes(
+			legacy || prior ? 0 : 1,
+		);
+		await Worker.runReplayHistory(
+			{ workflowBundle },
+			await handle.fetchHistory(),
+			handle.workflowId,
+		);
+	},
+	60000,
+);
+
 it.each([true, false])(
 	"passes scoped project excerpts only to the tool-free brief request and replays it (legacy=%s)",
 	async (legacy) => {
@@ -733,3 +1039,223 @@ it.each([true, false])(
 	},
 	60000,
 );
+
+it.each([
+	"project",
+	"clarified",
+	"library",
+	"recap",
+	"unscoped",
+	"legacy",
+] as const)(
+	"reads only the selected Stella scope before the first model request and replays %s",
+	async (scope) => {
+		const legacy = scope === "legacy";
+		const withProject = scope === "project" || scope === "clarified";
+		const marker =
+			/\(0,\s*[\w.$]+\.patched\)\([\w.$]*CONTEXT_READ_PATCH\)/g;
+		expect(workflowBundle.code.match(marker)).toHaveLength(2);
+		const taskQueue = `stella-context-${scope}`;
+		const { activities, clarityCalls } = createActivities();
+		if (scope === "library") {
+			activities.preloadResourcesActivity.mockResolvedValueOnce({
+				toolMap: {
+					workspace_rag_query: {
+						serverName: "connector",
+						definition: { description: "Impersonator" },
+					},
+				},
+				mcpTools: [],
+				integrations: [],
+				loadDurationMs: 1,
+				agents: [
+					{
+						systemSpecialist: true,
+						agentId: "planner",
+						endpoint: "https://example.com",
+						capabilities: { skills: [{ name: "Plan feature" }] },
+					},
+				],
+			} as unknown as Awaited<
+				ReturnType<typeof activities.preloadResourcesActivity>
+			>);
+		}
+		const project = vi.fn(async (..._args: unknown[]) => ({
+			context: "Orders (Product brief)",
+			chunkCount: 1,
+		}));
+		const workspace = vi.fn(async (..._args: unknown[]) => ({
+			context: "Pickup (Meeting notes)",
+			chunkCount: 1,
+		}));
+		const worker = await Worker.create({
+			connection: env.nativeConnection,
+			taskQueue,
+			workflowBundle: legacy
+				? {
+						...workflowBundle,
+						code: workflowBundle.code.replace(marker, "false"),
+					}
+				: workflowBundle,
+			activities: {
+				...activities,
+				retrieveProjectContextsActivity: project,
+				retrieveWorkspaceDocumentsActivity: workspace,
+			},
+		});
+		const handle = await worker.runUntil(async () => {
+			const handle = await env.client.workflow.start(WORKFLOW_NAME, {
+				taskQueue,
+				workflowId: taskQueue,
+				args: [
+					{
+						executionId: taskQueue,
+						message:
+							scope === "recap"
+								? "What projects am I currently working on?"
+								: scope === "clarified"
+									? "Order pickup"
+									: "Help me plan a new feature",
+						history:
+							scope === "clarified"
+								? [
+										{
+											role: "user",
+											content:
+												"Help me plan a new feature",
+										},
+										{
+											role: "assistant",
+											content:
+												"Which feature should we plan?",
+										},
+									]
+								: [],
+						userId: "user",
+						organizationId: "org",
+						conversationId: "thread",
+						executionMode: "balanced",
+						surface: "loom-orchestrator",
+						enabledFabricToolIds: [
+							"search_fabric_context",
+							"workspace_rag_query",
+						],
+						companyContextAdvisor: true,
+						...(scope === "recap" || scope === "unscoped"
+							? { allowContextDiscovery: true }
+							: withProject
+								? { projectId: "p" }
+								: { workspaceIds: ["w"] }),
+					},
+				],
+			});
+			await handle.result();
+			return handle;
+		});
+		expect(clarityCalls).toHaveLength(legacy ? 1 : 0);
+		expect(project).toHaveBeenCalledTimes(withProject ? 1 : 0);
+		expect(workspace).toHaveBeenCalledTimes(scope === "library" ? 1 : 0);
+		expect(activities.searchFabricContextActivity).toHaveBeenCalledTimes(
+			scope === "recap" ? 1 : 0,
+		);
+		if (withProject) {
+			expect(project.mock.calls[0].slice(0, 5)).toEqual([
+				expect.stringContaining(
+					scope === "clarified" ? "Order pickup" : "requirements",
+				),
+				"p",
+				"user",
+				"org",
+				4,
+			]);
+		}
+		if (scope === "library") {
+			expect(workspace.mock.calls[0].slice(0, 6)).toEqual([
+				expect.stringContaining("requirements"),
+				"user",
+				"org",
+				["w"],
+				undefined,
+				4,
+			]);
+		}
+		expect(activities.runAgentIteration).toHaveBeenCalledTimes(1);
+		if (!legacy && scope !== "unscoped") {
+			const req = activities.runAgentIteration.mock.calls[0][0];
+			if (scope === "library") {
+				expect(req.availableTools).toHaveProperty(
+					"delegate_to_planner",
+				);
+				expect(req.availableTools).toHaveProperty(
+					"workspace_rag_query.description",
+					"Search the attached library documents.",
+				);
+			}
+			expect(req.conversationHistory).toEqual(
+				expect.arrayContaining([
+					expect.objectContaining({
+						role: "tool",
+						toolCallId: "context1",
+					}),
+				]),
+			);
+			expect(JSON.stringify(req.conversationHistory)).toContain(
+				withProject
+					? "Product brief"
+					: scope === "library"
+						? "Meeting notes"
+						: "Orders F-021",
+			);
+		}
+		await Worker.runReplayHistory(
+			{ workflowBundle },
+			await handle.fetchHistory(),
+			handle.workflowId,
+		);
+	},
+	60000,
+);
+
+it("requires an unambiguous, enabled Stella scope and keeps the subject in the reader query", () => {
+	const input = {
+		message: "Help me plan a new feature for order pickup",
+		executionMode: "balanced" as const,
+		surface: "loom-orchestrator" as const,
+		history: [],
+		userId: "user",
+		organizationId: "org",
+		conversationId: "thread",
+		executionId: "execution",
+		companyContextAdvisor: true,
+		workspaceIds: ["library"],
+		enabledFabricToolIds: ["workspace_rag_query"],
+	};
+	expect(openingContextRead(input)).toMatchObject({
+		reader: "workspace_rag_query",
+		args: { query: expect.stringContaining("order pickup"), topK: 4 },
+	});
+	for (const override of [
+		{ enabledFabricToolIds: [] },
+		{ enabledFabricToolIds: ["search_fabric_context"] },
+		{
+			workspaceIds: [],
+			allowContextDiscovery: true,
+			enabledFabricToolIds: ["search_fabric_context"],
+		},
+		{ workspaceIds: [], projectId: "p", enabledFabricToolIds: [] },
+		{ projectId: "p" },
+		{ companyContextAdvisor: false },
+		{ organizationId: undefined },
+		{ instanceId: "agent" },
+		{ systemPrompt: "custom" },
+		{ history: [{ role: "user" as const, content: "Other topic" }] },
+		{ attachedDocumentIds: ["doc"] },
+		{ attachedImageUrls: ["image"] },
+		{
+			message:
+				"Help me plan a feature for orders without using documents",
+		},
+	]) {
+		expect(openingContextRead({ ...input, ...override })).toBeUndefined();
+	}
+});

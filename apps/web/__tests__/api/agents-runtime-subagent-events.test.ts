@@ -104,16 +104,6 @@ vi.mock("@saas/agents/runtime/research-engine", () => ({
 	},
 }));
 
-vi.mock("@saas/agents/runtime/cuga-generalist-engine", () => ({
-	CUGA_GENERALIST_AGENT_ID: "cuga-generalist",
-	CugaGeneralistEngine: class {
-		run = async () => undefined;
-		connect = async () => undefined;
-		isRunning = async () => false;
-		stop = async () => false;
-	},
-}));
-
 vi.mock("@saas/agents/runtime/data-analyst-engine", () => ({
 	DATA_ANALYST_AGENT_ID: "data-analyst",
 	DataAnalystEngine: class {

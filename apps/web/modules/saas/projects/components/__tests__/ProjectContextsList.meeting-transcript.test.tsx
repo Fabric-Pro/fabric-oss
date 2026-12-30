@@ -66,10 +66,10 @@ const {
 	trackEventMock: vi.fn(),
 	// Mutable holder so individual tests can flip between personal/org tenant
 	// without re-mocking the module.
-	// The hero renders the readiness counters in its `aside`. It stays stubbed
+	// The hero renders the readiness counters in its `badges`. It stays stubbed
 	// out for every other test in this file (it swamps text queries); the
 	// counter tests switch it on for themselves.
-	heroCtx: { renderAside: false },
+	heroCtx: { renderBadges: false },
 	orgCtx: {
 		current: {
 			organizationId: null as string | null,
@@ -211,8 +211,8 @@ vi.mock("../DownloadAllContextsButton", () => ({
 	DownloadAllContextsButton: () => null,
 }));
 vi.mock("../ProjectSectionHero", () => ({
-	ProjectSectionHero: ({ aside }: { aside?: React.ReactNode }) =>
-		heroCtx.renderAside ? aside : null,
+	ProjectSectionHero: ({ badges }: { badges?: React.ReactNode }) =>
+		heroCtx.renderBadges ? badges : null,
 }));
 
 import { ProjectContextsList } from "../ProjectContextsList";
@@ -289,7 +289,7 @@ async function expandToTranscriptRows(
 
 describe("ProjectContextsList — Meeting Transcript View action", () => {
 	beforeEach(() => {
-		heroCtx.renderAside = false;
+		heroCtx.renderBadges = false;
 		contextsListMock.mockReset();
 		deleteMock.mockReset();
 		downloadUrlMock.mockReset();
@@ -443,6 +443,36 @@ describe("ProjectContextsList — inline list-load error (AC5, spec §12.3)", ()
 		};
 	});
 
+	it("keeps the brief mounted through a failed refresh but drops it on refusal", async () => {
+		const client = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		contextsListMock
+			.mockResolvedValueOnce({ contexts: [makeTranscriptContext()] })
+			.mockRejectedValueOnce(new Error("offline"))
+			.mockRejectedValueOnce(
+				Object.assign(new Error("forbidden"), { status: 403 }),
+			);
+		const { container } = render(
+			<QueryClientProvider client={client}>
+				<ProjectContextsList projectId="proj_1" />
+			</QueryClientProvider>,
+		);
+		const brief = () =>
+			container.querySelector('[data-onboarding-target="context-brief"]');
+		await waitFor(() => expect(brief()).toBeInTheDocument());
+		const initial = brief();
+		await client.invalidateQueries({
+			queryKey: ["projects.contexts.list"],
+		});
+		await screen.findByText("refreshWarning");
+		expect(brief()).toBe(initial);
+		await userEvent.click(
+			screen.getByRole("button", { name: "refreshRetry" }),
+		);
+		await screen.findByTestId("contexts-list-error");
+		expect(brief()).toBeNull();
+	});
 	it("renders the inline error card (role=alert) instead of crashing when the list query fails", async () => {
 		contextsListMock.mockRejectedValue(new Error("network down"));
 		wrap(<ProjectContextsList projectId="proj_1" />);
@@ -471,7 +501,7 @@ describe("ProjectContextsList — inline list-load error (AC5, spec §12.3)", ()
  */
 describe("ProjectContextsList — imported personal meetings (#2170)", () => {
 	beforeEach(() => {
-		heroCtx.renderAside = false;
+		heroCtx.renderBadges = false;
 		contextsListMock.mockReset();
 		deleteMock.mockReset();
 		downloadUrlMock.mockReset();
@@ -620,7 +650,7 @@ describe("ProjectContextsList — imported personal meetings (#2170)", () => {
  */
 describe("ProjectContextsList — a row that failed to index but has its content", () => {
 	beforeEach(() => {
-		heroCtx.renderAside = false;
+		heroCtx.renderBadges = false;
 		contextsListMock.mockReset();
 		deleteMock.mockReset();
 		downloadUrlMock.mockReset();
@@ -743,7 +773,7 @@ describe("ProjectContextsList — a row that failed to index but has its content
  */
 describe("ProjectContextsList — an indexing failure the rest of the page has to agree with", () => {
 	beforeEach(() => {
-		heroCtx.renderAside = false;
+		heroCtx.renderBadges = false;
 		contextsListMock.mockReset();
 		deleteMock.mockReset();
 		downloadUrlMock.mockReset();
@@ -804,7 +834,7 @@ describe("ProjectContextsList — an indexing failure the rest of the page has t
 	// counter whose entire job is surfacing rows that want attention, reported
 	// nothing to attend to.
 	it("counts an unsearchable row as needing care, not as ready", async () => {
-		heroCtx.renderAside = true;
+		heroCtx.renderBadges = true;
 		contextsListMock.mockResolvedValue({
 			contexts: [
 				makeTranscriptContext({
@@ -826,7 +856,7 @@ describe("ProjectContextsList — an indexing failure the rest of the page has t
 	});
 
 	it("counts a healthy row as ready", async () => {
-		heroCtx.renderAside = true;
+		heroCtx.renderBadges = true;
 		contextsListMock.mockResolvedValue({
 			contexts: [makeTranscriptContext()],
 			total: 1,

@@ -16,6 +16,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import type { Editor } from "@tiptap/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { evidenceMessage } from "../shared/__tests__/project-evidence-fixture";
 
 const access = vi.hoisted(() => ({
 	flag: false,
@@ -203,10 +204,11 @@ vi.mock("@saas/agents/hooks/useToolSuggestions", () => ({
 vi.mock("@saas/agents/lib/derive-trajectory", () => ({
 	deriveTrajectorySteps: () => [],
 }));
+const scanReferences = vi.hoisted(() => vi.fn(() => []));
 vi.mock("@saas/agents/lib/code-references", () => ({
 	buildComprehensiveFileContext: () => "",
 	deduplicateCodeReferences: (r: unknown[]) => r,
-	extractCodeReferences: () => [],
+	extractCodeReferences: scanReferences,
 	formatCodeReference: () => "",
 	hasCodeReferences: () => false,
 	identifyRelatedFiles: () => [],
@@ -360,6 +362,15 @@ beforeEach(() => {
 });
 
 describe("FabricDirectChat transport", () => {
+	it("only resolves file references in the editable question", async () => {
+		const view = renderChat({ initialInput: evidenceMessage });
+		expect(view.getByLabelText("Message")).toHaveValue("What changed?");
+		scanReferences.mockClear();
+		await act(async () =>
+			fireEvent.click(view.getByRole("button", { name: "Send" })),
+		);
+		expect(scanReferences.mock.calls).toEqual([["What changed?"]]);
+	});
 	it("runs the Direct stream hook and saves the turn from the browser while the flag is off", async () => {
 		finishedTurn();
 		const onConversationSaved = vi.fn();

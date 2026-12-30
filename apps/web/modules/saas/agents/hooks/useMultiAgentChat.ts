@@ -198,8 +198,8 @@ export function useMultiAgentChat(options: {
 	// not start here, and spent on that conversation's first latest turn.
 	const restoreArmedRef = useRef(false);
 	const startedHereRef = useRef<string | null>(null);
-	/** The picks came from a reopened turn: the saved picks arriving later keep them. */
-	const pickedFromTurnRef = useRef(false);
+	/** Keep explicit changes and restored turns when saved preferences arrive late. */
+	const hasChatPicksRef = useRef(false);
 	const conversationId = options.conversationId;
 	useEffect(() => {
 		restoreArmedRef.current =
@@ -216,7 +216,7 @@ export function useMultiAgentChat(options: {
 		}
 		const [first, ...rest] = multiAgentPicks(latestRecord);
 		if (first && rest.length > 0) {
-			pickedFromTurnRef.current = true;
+			hasChatPicksRef.current = true;
 			optionsRef.current.setFirst(first);
 			setExtras(rest.slice(0, MAX_MULTI_AGENTS - 1));
 		}
@@ -231,6 +231,9 @@ export function useMultiAgentChat(options: {
 	 */
 	const toggle = useCallback(
 		(agent: SelectedAgent) => {
+			// A selection in the open chat wins over a late history response.
+			restoreArmedRef.current = false;
+			hasChatPicksRef.current = true;
 			const { first, setFirst, persist } = optionsRef.current;
 			const extras = extrasRef.current;
 			// A private server selection is exclusive. Never fan out a local
@@ -289,6 +292,7 @@ export function useMultiAgentChat(options: {
 	 */
 	const restoreChatModel = useCallback(
 		(agent: SelectedAgent) => {
+			restoreArmedRef.current = false;
 			setExtras([]);
 			optionsRef.current.setFirst(agent);
 		},
@@ -296,10 +300,7 @@ export function useMultiAgentChat(options: {
 	);
 	const restoreSaved = useCallback(
 		(first: SelectedAgent | undefined, rest: SelectedAgent[]) => {
-			if (
-				pickedFromTurnRef.current ||
-				optionsRef.current.first?.chatOnly
-			) {
+			if (hasChatPicksRef.current || optionsRef.current.first?.chatOnly) {
 				return;
 			}
 			if (first) {

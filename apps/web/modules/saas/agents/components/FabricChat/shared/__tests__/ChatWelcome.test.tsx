@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChatWelcome } from "../ChatWelcome";
 
@@ -88,8 +89,10 @@ it("starts the tutor from the shared library without putting example data in the
 	);
 	const onChoose = vi.fn();
 	render(<ChatWelcome onSuggestionClick={onChoose} />);
-	fireEvent.click(screen.getByRole("button", { name: "More prompts" }));
-	fireEvent.click(screen.getByRole("button", { name: /Socratic tutor/ }));
+	const user = userEvent.setup();
+	await user.click(screen.getByRole("button", { name: "More prompts" }));
+	await user.click(screen.getByRole("menuitem", { name: /Socratic tutor/ }));
+	expect(screen.queryByRole("menu")).toBeNull();
 	expect(onChoose).toHaveBeenCalledExactlyOnceWith(
 		findPromptStarter("tutor")?.content,
 	);
@@ -101,18 +104,34 @@ it("keeps specialist starters behind More prompts and opens the exact draft", as
 	);
 	const choose = vi.fn();
 	render(<ChatWelcome onSuggestionClick={choose} />);
+	const user = userEvent.setup();
+	const trigger = screen.getByRole("button", { name: "More prompts" });
+	expect(screen.queryByText("Challenge a plan")).toBeNull();
 	expect(screen.queryByText("Check release readiness")).toBeNull();
-	fireEvent.click(screen.getByRole("button", { name: "More prompts" }));
-	for (const id of ["discovery", "prd", "design", "release"]) {
+	trigger.focus();
+	await user.keyboard("{Enter}");
+	expect(screen.getAllByRole("menuitem")).toHaveLength(10);
+	await user.keyboard("{Escape}");
+	expect(trigger).toHaveFocus();
+	expect(choose).not.toHaveBeenCalled();
+	for (const id of [
+		"challenge",
+		"meeting",
+		"brief",
+		"discovery",
+		"prd",
+		"design",
+		"release",
+	]) {
 		const starter = findPromptStarter(id);
 		if (!starter) {
 			throw new Error(id);
 		}
-		fireEvent.click(screen.getByText(starter.name));
+		await user.click(trigger);
+		await user.click(screen.getByText(starter.name));
 		expect(choose).toHaveBeenLastCalledWith(starter.content);
+		expect(screen.queryByRole("menu")).toBeNull();
 	}
-	fireEvent.click(screen.getByRole("button", { name: "Show fewer prompts" }));
-	expect(screen.queryByText("Review a PRD")).toBeNull();
 });
 it("keeps the draft clear of suggestions and old prompt boilerplate", async () => {
 	const { findPromptStarter } = await import(

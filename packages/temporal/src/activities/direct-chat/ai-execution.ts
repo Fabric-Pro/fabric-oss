@@ -1,4 +1,8 @@
 import { throwIfDispatchDeadlinePassed } from "@repo/utils/dispatch-deadline";
+import {
+	contextRequest,
+	directContextMode,
+} from "../../workflows/orchestrator/stella-context";
 import { planStellaTurn } from "../shared/stella-turn";
 
 import { readStellaSession, runStellaSession } from "../stella-session";
@@ -81,7 +85,10 @@ import type {
 	DirectChatWorkflowOutput,
 } from "../../types";
 import { DIAGRAM_RENDERING_GUIDANCE } from "../../workflows/orchestrator/diagram-rendering";
-import { continuesGeneralExplanation } from "../../workflows/orchestrator/stella-explanation";
+import {
+	continuesGeneralExplanation,
+	isGeneralOpening,
+} from "../../workflows/orchestrator/stella-explanation";
 import {
 	activityCancellationSignal,
 	inActivityContext,
@@ -1319,6 +1326,11 @@ async function runDirectChatTurnBody(
 		: createAdvisorTools(userId, organizationId);
 
 	// Create built-in tools (web search, etc.)
+	const contextMode = directContextMode(input);
+	const openingContext =
+		contextMode === "read"
+			? contextRequest(message, requestHistory)
+			: undefined;
 	const inProcessBuiltInTools = await timeTurnStep(
 		"direct.builtInToolsMs",
 		() =>
@@ -1328,7 +1340,18 @@ async function runDirectChatTurnBody(
 				userId,
 				organizationId,
 				enabledFabricToolIds,
-				additionalFabricToolIds: input.additionalFabricToolIds,
+				projectOpeningQuery: projectId
+					? openingContext?.query
+					: undefined,
+				additionalFabricToolIds:
+					openingContext &&
+					projectId &&
+					enabledFabricToolIds?.includes("search_fabric_context")
+						? [
+								...(input.additionalFabricToolIds ?? []),
+								"project_rag_query",
+							]
+						: input.additionalFabricToolIds,
 				workspaceIds,
 				projectId,
 				// The interactive chat: the project is the one the user attached.
@@ -1367,8 +1390,12 @@ async function runDirectChatTurnBody(
 		!isVoiceTurn(input.featureKey);
 	const fabricSelfKnowledgeHintPromise = resolveFabricSelfKnowledgeHint({
 		omitStockHint:
-			plainConversation &&
-			continuesGeneralExplanation(message, requestHistory),
+			// Prioritize retrieved evidence over the generic product overview.
+			// Explicit product questions and custom prompt bindings retain it.
+			(Boolean(ragContext?.trim()) && !/\bfabric\b/i.test(message)) ||
+			(plainConversation &&
+				((!requestHistory?.length && isGeneralOpening(message)) ||
+					continuesGeneralExplanation(message, requestHistory))),
 		userId,
 		organizationId: organizationId ?? undefined,
 		projectId: projectId ?? undefined,
@@ -1537,7 +1564,13 @@ async function runDirectChatTurnBody(
 	// Combine all tools
 	const researchTools = isVoiceTurn(input.featureKey)
 		? {}
-		: discoveryTools(input);
+		: discoveryTools(
+				input,
+				requestHistory?.length ? undefined : message,
+				openingContext?.kind === "recap"
+					? openingContext.query
+					: undefined,
+			);
 	const allTools = {
 		...builtInTools,
 		...mcpTools,
@@ -1558,7 +1591,13 @@ async function runDirectChatTurnBody(
 		...researchTools,
 	};
 	const turnPlan = planStellaTurn({
+		contextMode:
+			contextMode === "read" &&
+			(workspaceIds?.length || input.workspaceDocumentIds?.length)
+				? "guide"
+				: contextMode,
 		question: message,
+		prior: requestHistory,
 		readers,
 		tools: input.forceDisableTools ? {} : allTools,
 		hasHistory: Boolean(requestHistory?.some((row) => row.role === "user")),

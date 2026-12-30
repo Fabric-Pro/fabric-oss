@@ -365,6 +365,8 @@ export interface WorkflowState {
 	advisorEffectiveCalls?: import("./advisor-call-tool").EffectiveToolCalls;
 
 	advisorAnswerSnapshot?: AdvisorAnswerSnapshot;
+	/** The model was selected but this reply used an existing meeting record. */
+	fromMeetingRecord?: true;
 	advisorSkillReads?: Record<
 		string,
 		import("../../activities/skill-tool-execution").ExecuteSkillToolOutput

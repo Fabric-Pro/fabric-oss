@@ -60,3 +60,33 @@ describe("FileSourceTabContent — queued file size", () => {
 		expect(within(row).getByText(written)).toBeInTheDocument();
 	});
 });
+
+it("keeps the batch title empty across sequential uploads unless explicitly set", async () => {
+	const user = userEvent.setup();
+	render(
+		<QueryClientProvider client={new QueryClient()}>
+			<Harness />
+		</QueryClientProvider>,
+	);
+	const input = document.getElementById(
+		"context-file-input",
+	) as HTMLInputElement;
+	const upload = (name: string) =>
+		user.upload(
+			input,
+			new File(["content"], name, { type: "application/pdf" }),
+		);
+	await upload("first.pdf");
+	await user.click(screen.getByText("File options"));
+	const title = screen.getByLabelText("Title (Optional)");
+	expect(title).toHaveAttribute("placeholder", "first.pdf");
+	expect(title).toHaveValue("");
+	await upload("second.pdf");
+	expect(title).toHaveValue("");
+	expect(screen.queryByRole("progressbar")).toBeNull();
+	expect(screen.getByText("2 files selected")).toBeVisible();
+	await user.type(title, "Workshop");
+	await upload("third.pdf");
+	expect(title).toHaveValue("Workshop");
+	expect(screen.getByText("3 files selected")).toBeVisible();
+});

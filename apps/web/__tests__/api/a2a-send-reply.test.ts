@@ -1,7 +1,6 @@
 /**
  * `POST /api/agents/a2a/send` — what the relay sends to the SYSTEM agent and
- * what it answers, pinned exactly so the steps it shares with the agent
- * runtime's `cuga-generalist` engine (`a2a-send-turn.ts`) keep its behaviour:
+ * what it answers, covering both directions in `a2a-send-turn.ts`.
  *
  *   - the outbound call: the client's options, the A2A message with the
  *     history in its metadata, the tenant, and exactly the options the

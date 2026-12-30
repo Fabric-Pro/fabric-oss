@@ -6,7 +6,7 @@ import {
 	FABRIC_ANALYTICS_CONSENT_COOKIE_NAME,
 } from "@shared/lib/consent";
 import { cn } from "@ui/lib";
-import { IBM_Plex_Mono, Inter } from "next/font/google";
+import { Hanken_Grotesk, IBM_Plex_Mono, Inter } from "next/font/google";
 import { cookies, headers } from "next/headers";
 import { NuqsAdapter } from "nuqs/adapters/next/app";
 import type { PropsWithChildren } from "react";
@@ -23,6 +23,15 @@ const sansFont = Inter({
 	subsets: ["latin"],
 	variable: "--font-inter",
 	display: "swap",
+});
+
+// Stella and the context picker opt in. Other routes never fetch this face.
+const assistantFont = Hanken_Grotesk({
+	subsets: ["latin"],
+	style: ["normal", "italic"],
+	variable: "--font-assistant",
+	display: "swap",
+	preload: false,
 });
 
 const monoFont = IBM_Plex_Mono({
@@ -65,6 +74,7 @@ export async function Document({
 			suppressHydrationWarning
 			className={cn(
 				sansFont.variable,
+				assistantFont.variable,
 				monoFont.variable,
 				"overflow-x-hidden",
 			)}

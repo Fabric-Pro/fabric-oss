@@ -81,3 +81,28 @@ it("holds incomplete visuals even while the lazy markdown bundle loads", () => {
 	view.rerender(<StellaResponse streaming>{closed}</StellaResponse>);
 	expect(view.container.textContent).toBe(closed);
 });
+
+it("paints the first words without a timer when the stream opens empty", () => {
+	const view = render(<StellaResponse streaming>{""}</StellaResponse>);
+	view.rerender(
+		<StellaResponse streaming>One two three four five</StellaResponse>,
+	);
+	expect(view.container.textContent).toBe("One ");
+});
+
+it("reveals a dozen buffered words individually and catches up before the next burst", () => {
+	const words =
+		"one two three four five six seven eight nine ten eleven twelve".split(
+			" ",
+		);
+	const view = render(
+		<StellaResponse streaming>{words.join(" ")}</StellaResponse>,
+	);
+	for (let count = 1; count <= words.length; count++) {
+		expect(view.container.textContent?.trim()).toBe(
+			words.slice(0, count).join(" "),
+		);
+		act(() => vi.advanceTimersByTime(36));
+	}
+	expect(vi.getTimerCount()).toBe(0);
+});

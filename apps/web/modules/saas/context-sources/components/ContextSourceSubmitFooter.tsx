@@ -7,7 +7,7 @@ import {
 	TooltipContent,
 	TooltipTrigger,
 } from "@ui/components/tooltip";
-import { LoaderIcon, SparklesIcon } from "lucide-react";
+import { LoaderIcon, PlusIcon, UploadIcon } from "lucide-react";
 import { useTranslations } from "next-intl";
 import type { FileSourceForm } from "../hooks/use-file-source-form";
 import type { TextSourceForm } from "../hooks/use-text-source-form";
@@ -99,7 +99,15 @@ export function ContextSourceSubmitFooter({
 	const queueableFileCount = tab === "file" ? file.queueableCount : 0;
 	const fileTabBlocked = tab === "file" && queueableFileCount === 0;
 
+	const needsConfirmation =
+		tab === "link" &&
+		(bulkParsed
+			? bulkParsed.some(
+					(line) => line.url && link.unconfirmedUrls.has(line.url),
+				)
+			: link.unconfirmedUrls.has(link.values.url.trim()));
 	const linkTabBlocked =
+		needsConfirmation ||
 		linkTabChecking ||
 		linkTabUnconfigured ||
 		linkTabPathPrefixNeedsCrawl ||
@@ -112,21 +120,23 @@ export function ContextSourceSubmitFooter({
 	const pathPrefixNeedsCrawlTooltip = link.canManageSearchProviders
 		? "Path-prefix crawls require Firecrawl or Cloudflare Browser Rendering. Configure one in Settings → Search Providers, or pick Single page."
 		: "Path-prefix crawls require Firecrawl or Cloudflare Browser Rendering. Ask an organization admin to connect one, or pick Single page.";
-	const submitTooltip = linkTabChecking
-		? "Checking search providers…"
-		: linkTabUnconfigured
-			? unconfiguredTooltip
-			: linkTabPathPrefixNeedsCrawl
-				? pathPrefixNeedsCrawlTooltip
-				: linkTabBulkBlocked && bulkOverLimit
-					? `Batches are limited to ${URL_BULK_MAX_LINES} URLs at a time.`
-					: linkTabBulkBlocked && bulkInvalidCount > 0
-						? "Fix or remove the invalid lines listed below the textarea."
-						: linkTabBulkBlocked
-							? "Paste at least one valid URL to enable submit."
-							: fileTabBlocked
-								? "Drop or pick at least one file to upload."
-								: t("submitContext");
+	const submitTooltip = needsConfirmation
+		? "Check Context before adding this link again."
+		: linkTabChecking
+			? "Checking search providers…"
+			: linkTabUnconfigured
+				? unconfiguredTooltip
+				: linkTabPathPrefixNeedsCrawl
+					? pathPrefixNeedsCrawlTooltip
+					: linkTabBulkBlocked && bulkOverLimit
+						? `Batches are limited to ${URL_BULK_MAX_LINES} URLs at a time.`
+						: linkTabBulkBlocked && bulkInvalidCount > 0
+							? "Fix or remove the invalid lines listed below the textarea."
+							: linkTabBulkBlocked
+								? "Paste at least one valid URL to enable submit."
+								: fileTabBlocked
+									? "Drop or pick at least one file to upload."
+									: t("submitContext");
 
 	// Button copy: in bulk mode + idle state, surface the
 	// live count so users see what they're about to fire.
@@ -140,8 +150,13 @@ export function ContextSourceSubmitFooter({
 		tab === "file" && !isLoading && queueableFileCount > 0;
 
 	return (
-		<DialogFooter className="mt-4">
-			<Button variant="outline" onClick={onCancel} disabled={isLoading}>
+		<DialogFooter className="shrink-0 flex-row flex-wrap items-center justify-end gap-2 border-t bg-popover px-4 py-3 sm:space-x-0">
+			<Button
+				variant="ghost"
+				className="h-10 rounded-lg px-4 font-normal text-muted-foreground sm:h-9"
+				onClick={onCancel}
+				disabled={isLoading}
+			>
 				Cancel
 			</Button>
 			<Tooltip>
@@ -163,7 +178,7 @@ export function ContextSourceSubmitFooter({
 							onClick={handleSubmit}
 							disabled={submitDisabled}
 							aria-disabled={submitDisabled}
-							className="gap-2"
+							className="h-10 gap-2 rounded-lg px-4 font-medium sm:h-9"
 						>
 							{isLoading ? (
 								<>
@@ -172,20 +187,32 @@ export function ContextSourceSubmitFooter({
 								</>
 							) : showBulkCountCopy ? (
 								<>
-									<SparklesIcon className="size-4" />
-									Add {bulkValidCount} URL
+									<PlusIcon aria-hidden className="size-4" />
+									{bulkParsed?.every((line) =>
+										link.bulkResults?.some(
+											(result) =>
+												!result.ok &&
+												result.url === line.url,
+										),
+									)
+										? "Retry"
+										: "Add"}{" "}
+									{bulkValidCount} URL
 									{bulkValidCount === 1 ? "" : "s"}
 								</>
 							) : showFileUploadCopy ? (
 								<>
-									<SparklesIcon className="size-4" />
+									<UploadIcon
+										aria-hidden
+										className="size-4"
+									/>
 									{queueableFileCount === 1
 										? "Upload"
 										: `Upload ${queueableFileCount} files`}
 								</>
 							) : (
 								<>
-									<SparklesIcon className="size-4" />
+									<PlusIcon aria-hidden className="size-4" />
 									Add Context
 								</>
 							)}

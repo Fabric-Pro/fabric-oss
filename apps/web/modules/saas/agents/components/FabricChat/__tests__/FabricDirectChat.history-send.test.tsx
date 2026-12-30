@@ -301,7 +301,7 @@ vi.mock("@saas/agents/components/FabricChat/ConversationToolPicker", () => ({
 	),
 }));
 
-vi.mock("@saas/agents/components/FabricChat/shared", () => ({
+vi.mock("@saas/agents/components/FabricChat/shared", async () => ({
 	ActiveContextIndicator: (props: {
 		projectId?: string | null;
 		onProjectRemove?: () => void;
@@ -387,7 +387,7 @@ vi.mock("@saas/agents/components/FabricChat/shared", () => ({
 			</button>
 		</>
 	),
-	ChatWelcome: (props: { composer?: React.ReactNode }) => props.composer,
+	ChatWelcome: (await import("../shared/ChatWelcome")).ChatWelcome,
 	getLatestSuccessfulFrameFromGroups: () => null,
 	InteractiveContentPanel: () => null,
 	ToolCallList: () => null,
@@ -1745,6 +1745,42 @@ it("saves document chat undo after a completed settings write", async () => {
 	);
 });
 
+it("does not send without a failed Direct attachment", async () => {
+	vi.spyOn(console, "error").mockImplementation(() => undefined);
+	createUploadMock
+		.mockReset()
+		.mockRejectedValueOnce(new Error("storage offline"));
+	const { ui } = harness();
+	const view = render(ui("conv_old", convOld));
+	await waitFor(() =>
+		expect(view.container.textContent).toContain("second answer"),
+	);
+	await act(async () =>
+		fireEvent.change(
+			view.container.querySelector(
+				'input[type="file"]',
+			) as HTMLInputElement,
+			{
+				target: {
+					files: [
+						new File(["image"], "example.png", {
+							type: "image/png",
+						}),
+					],
+				},
+			},
+		),
+	);
+	await act(async () =>
+		fireEvent.click(
+			view.getByRole("button", { name: "send", exact: true }),
+		),
+	);
+	expect(createUploadMock).toHaveBeenCalledTimes(1);
+	expect(streamBodies).toHaveLength(0);
+	expect(view.getByTestId("send-preparation-status")).toBeEmptyDOMElement();
+});
+
 it("shows preparation and uploads Direct attachments together in one chat", async () => {
 	let next = 0;
 	createUploadMock.mockReset().mockImplementation(async () => {
@@ -1853,15 +1889,17 @@ it("shows one model picker without a spare Options row before the first message 
 	const { ui } = harness({ showAgentPicker: true, showToolPicker: false });
 	const view = render(ui(null, null));
 	const button = { name: "choose plan model" };
-	expect(
-		(await view.findByTestId("welcome-picker")).contains(
-			view.getByRole("button", button),
-		),
-	).toBe(true);
+	const picker = await view.findByRole("button", button);
+	expect(picker.closest(".stella-greeting")).toContainElement(
+		view.getByRole("heading", { level: 1 }),
+	);
+	expect(view.queryByTestId("welcome-picker")).toBeNull();
 	view.rerender(ui("conv_old", convOld));
 	await waitFor(() =>
 		expect(view.container.textContent).toContain("second answer"),
 	);
-	expect(view.queryByTestId("welcome-picker")).toBeNull();
+	expect(view.getByTestId("welcome-picker")).toContainElement(
+		view.getByRole("button", button),
+	);
 	expect(view.getAllByRole("button", button)).toHaveLength(1);
 });

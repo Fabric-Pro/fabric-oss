@@ -1,3 +1,4 @@
+import { hasPastedMeetingNotes } from "@repo/agent-prompts/meeting-decisions";
 import { boundQueryForEmbedding } from "@repo/rag/lib/embedding/query-bound";
 /**
  * Orchestrator Memory Activities
@@ -39,6 +40,7 @@ import {
 } from "../../workflows/orchestrator/stella-discovery";
 import {
 	isSelfContainedExplanation,
+	isSingleSentenceDefinition,
 	refersToPastConversation,
 } from "../../workflows/orchestrator/stella-explanation";
 import {
@@ -203,6 +205,7 @@ async function loadEpisodeContext(
 		!(
 			focused &&
 			(isSelfContainedExplanation(currentQuery) ||
+				isSingleSentenceDefinition(currentQuery) ||
 				explicitFabricLookup(currentQuery) ||
 				ticketStatusRequest(currentQuery))
 		) &&
@@ -249,19 +252,28 @@ async function loadOrchestratorMemory(
 	try {
 		// Keep preferences and live history. Standalone definitions and explicit source lookups need
 		// neither a recent-chat list nor a similarity search across threads.
-		const focused =
+		// Pasted notes are the complete source on a fresh chat. Do not
+		// contaminate them with earlier meetings or embed the transcript.
+		const meeting =
 			!projectId &&
 			!workspaceId &&
-			((input.preferencesOnly === true && !currentQuery) ||
-				(input.plainChatHistory !== undefined &&
-					!!currentQuery &&
-					(Boolean(ticketStatusRequest(currentQuery)) ||
-						((isFocusedChat(
-							currentQuery,
-							input.plainChatHistory === "included",
-						) ||
-							explicitFabricLookup(currentQuery)) &&
-							!refersToPastConversation(currentQuery)))));
+			input.plainChatHistory === "empty" &&
+			!!currentQuery &&
+			hasPastedMeetingNotes(currentQuery);
+		const focused =
+			meeting ||
+			(!projectId &&
+				!workspaceId &&
+				((input.preferencesOnly === true && !currentQuery) ||
+					(input.plainChatHistory !== undefined &&
+						!!currentQuery &&
+						(Boolean(ticketStatusRequest(currentQuery)) ||
+							((isFocusedChat(
+								currentQuery,
+								input.plainChatHistory === "included",
+							) ||
+								explicitFabricLookup(currentQuery)) &&
+								!refersToPastConversation(currentQuery))))));
 		const liveConversationId =
 			focused && input.plainChatHistory === "included"
 				? input.usageConversationId
@@ -276,7 +288,11 @@ async function loadOrchestratorMemory(
 				},
 				focused,
 			),
-			loadEpisodeContext(input, focused, liveConversationId),
+			loadEpisodeContext(
+				meeting ? { ...input, currentQuery: undefined } : input,
+				focused,
+				liveConversationId,
+			),
 		]);
 
 		const { preferences } = memoryContext;

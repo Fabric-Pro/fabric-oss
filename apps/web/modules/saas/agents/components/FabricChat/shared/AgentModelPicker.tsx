@@ -19,7 +19,6 @@
 import { FABRIC_AGENT_ID } from "@repo/utils/page-limits";
 import { useActiveOrganization } from "@saas/organizations/hooks/use-active-organization";
 import { PERSONAL_AI_PROVIDERS_PATH } from "@saas/settings/lib/personal-ai-providers-path";
-import { RobotIcon } from "@saas/shared/components/icons/RobotIcon";
 import { formatPlanResetTime } from "@saas/shared/lib/ai-error-message";
 import { orpcClient } from "@shared/lib/orpc-client";
 import { useQuery } from "@tanstack/react-query";
@@ -39,8 +38,19 @@ import {
 	PopoverTrigger,
 } from "@ui/components/popover";
 import { cn } from "@ui/lib";
-import { CheckCircle2Icon, ChevronDownIcon, SearchIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import {
+	Box,
+	CheckCircle2Icon,
+	ChevronDownIcon,
+	SearchIcon,
+} from "lucide-react";
+import {
+	type Ref,
+	useEffect,
+	useImperativeHandle,
+	useRef,
+	useState,
+} from "react";
 import { AgentAvatar, VendorLogo } from "./AgentIdentity";
 import {
 	buildInstanceAgentConfig,
@@ -68,6 +78,10 @@ type AvailableAgent = {
 };
 
 export interface AgentModelPickerProps {
+	/** Only a fresh Stella thread with no saved preference can opt in. */
+	onLocalDefault?: (model: SelectedAgent) => void;
+	/** Called before creating a turn. False leaves the composer's draft in place. */
+	sendGuard?: Ref<() => boolean>;
 	/** Currently picked agents and models. */
 	selectedAgents: SelectedAgent[];
 	/** Toggles one entry in the selection. Omit to render the picker inert. */
@@ -107,6 +121,8 @@ function scopeNote(onPlan: boolean, modelsOnly: boolean): string {
 }
 
 export function AgentModelPicker({
+	onLocalDefault,
+	sendGuard,
 	selectedAgents,
 	onToggleAgent,
 	organizationId,
@@ -154,6 +170,8 @@ export function AgentModelPicker({
 		data: modelsData,
 		isLoading: loadingModels,
 		isError: modelsFailed,
+		isFetching: refreshingModels,
+		refetch: refreshModels,
 	} = useQuery({
 		...chatModelQueryOptions(organizationId),
 		// Resolve the label as soon as the composer mounts. Agent and template
@@ -358,6 +376,11 @@ export function AgentModelPicker({
 		if (!onToggleAgent) {
 			return;
 		}
+		if (missingModel && localPick?.agentId === agent.agentId) {
+			closePicker();
+			return;
+		}
+		defaultApplied.current = true;
 		if (
 			localPick &&
 			(agent.agentId === localPick.agentId ||
@@ -455,6 +478,71 @@ export function AgentModelPicker({
 	const localAvailable = modelsData?.ollamaServers?.some(
 		(s) => s.online && s.models.length,
 	);
+	// Only consider the complete, organization-scoped catalog. Filtering the
+	// menu or losing connectivity to a second server must never select a model.
+	const servers = modelsData?.ollamaServers;
+	const server = servers?.length === 1 ? servers[0] : undefined;
+	const single =
+		server?.online && server.models.length === 1
+			? server.models[0]
+			: undefined;
+	const defaultApplied = useRef(false);
+	useEffect(() => {
+		if (
+			!onLocalDefault ||
+			defaultApplied.current ||
+			primary ||
+			!memberHere ||
+			!missingModel ||
+			!resolution.isSuccess ||
+			resolution.isFetching ||
+			refreshingModels ||
+			modelsData?.configuredProviders?.length ||
+			!server ||
+			!single
+		) {
+			return;
+		}
+		const pick = planModelPick({
+			canonicalName: single.id,
+			name: `${server.name} · ${single.tag}`,
+		});
+		if (pick.vendor !== "Ollama") {
+			return;
+		}
+		defaultApplied.current = true;
+		setAgentPickerOpen(false);
+		setAgentSearch("");
+		onLocalDefault(pick);
+	}, [
+		onLocalDefault,
+		primary,
+		memberHere,
+		missingModel,
+		resolution.isSuccess,
+		resolution.isFetching,
+		refreshingModels,
+		modelsData?.configuredProviders?.length,
+		server,
+		single,
+	]);
+
+	const checking =
+		loadingModels || (emptyCatalog && memberHere && resolution.isPending);
+	const needsModel = Boolean(sendGuard && missingModel && !localPick);
+	useImperativeHandle(
+		sendGuard,
+		() => () => {
+			if (!needsModel && !(checking && !primary)) {
+				return true;
+			}
+			setAgentSearch("");
+			setAgentPickerOpen(true);
+			return false;
+		},
+		[needsModel, checking, primary],
+	);
+
 	const setupHref =
 		missingModel &&
 		memberHere &&
@@ -516,9 +604,9 @@ export function AgentModelPicker({
 					type="button"
 					aria-label={label ? `${pickerName}, ${label}` : pickerName}
 					title={label}
-					className="inline-flex min-w-0 max-w-36 items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground sm:max-w-64"
+					className="stella-control inline-flex min-w-0 max-w-36 items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground sm:max-w-64"
 				>
-					<RobotIcon
+					<Box
 						aria-hidden
 						className="hidden size-3.5 shrink-0 sm:block"
 					/>
@@ -542,23 +630,76 @@ export function AgentModelPicker({
 					/>
 				</button>
 			</PopoverTrigger>
-			<PopoverContent align="start" sideOffset={8} className="w-72 p-0">
-				{!(modelsOnly && fixedEndpoint && !hasLocal) && (
-					<div className="p-2 border-b border-border/60">
-						<div className="relative">
-							<SearchIcon className="absolute left-2.5 top-1/2 -translate-y-1/2 size-3 text-muted-foreground/50 pointer-events-none" />
-							<input
-								type="search"
-								autoComplete="off"
-								aria-label={searchLabel}
-								placeholder={searchLabel}
-								value={agentSearch}
-								onChange={(e) => setAgentSearch(e.target.value)}
-								className="w-full pl-7 pr-3 py-1.5 text-xs bg-card rounded-sm border border-input outline-hidden focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring text-foreground placeholder:text-muted-foreground transition-colors"
-							/>
-						</div>
+			<PopoverContent
+				data-stella-menu=""
+				align="start"
+				sideOffset={8}
+				collisionPadding={12}
+				className="max-h-[var(--radix-popover-content-available-height)] w-72 overflow-y-auto p-0"
+			>
+				{needsModel && (
+					<div className="border-b border-border/60 px-3 py-2.5 text-xs leading-5">
+						<p className="font-medium">
+							{localAvailable
+								? "Choose a model for this chat"
+								: "Stella needs a model"}
+						</p>
+						{!localAvailable && (
+							<p className="text-muted-foreground">
+								{hasLocal
+									? "No local chat model is available."
+									: setupHref
+										? "Connect a provider to use Stella here."
+										: "Ask a workspace admin to connect a provider."}{" "}
+								<button
+									type="button"
+									className="mt-1 block rounded-md px-2 py-1 text-xs font-medium text-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+									disabled={
+										refreshingModels ||
+										resolution.isFetching
+									}
+									onClick={() => {
+										void refreshModels();
+										if (memberHere) {
+											void resolution.refetch();
+										}
+									}}
+								>
+									{refreshingModels || resolution.isFetching
+										? "Checking…"
+										: "Check again"}
+								</button>
+							</p>
+						)}
 					</div>
 				)}
+				{!(modelsOnly && fixedEndpoint && !hasLocal) &&
+					!(needsModel && !localAvailable) && (
+						<div className="p-2 border-b border-border/60">
+							<div className="relative">
+								<SearchIcon className="absolute left-2.5 top-1/2 -translate-y-1/2 size-3 text-muted-foreground/50 pointer-events-none" />
+								<input
+									type="search"
+									autoComplete="off"
+									aria-label={
+										needsModel
+											? "Search models"
+											: searchLabel
+									}
+									placeholder={
+										needsModel
+											? "Search models"
+											: searchLabel
+									}
+									value={agentSearch}
+									onChange={(e) =>
+										setAgentSearch(e.target.value)
+									}
+									className="w-full pl-7 pr-3 py-1.5 text-xs bg-card rounded-sm border border-input outline-hidden focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring text-foreground placeholder:text-muted-foreground transition-colors"
+								/>
+							</div>
+						</div>
+					)}
 				{pending && localPick && (
 					<AlertDialog
 						open
@@ -602,20 +743,23 @@ export function AgentModelPicker({
 				)}
 				{/* Scrollable list */}
 				<div className="max-h-72 overflow-y-auto py-1">
-					{choice && selectedAgents.length === 1 && onToggleAgent && (
-						<button
-							type="button"
-							className="flex w-full items-center px-3 py-2 text-left text-xs hover:bg-portal-hover"
-							onClick={() => {
-								choose(choice);
-								if (!localPick) {
-									closePicker();
-								}
-							}}
-						>
-							Use default model
-						</button>
-					)}
+					{choice &&
+						!missingModel &&
+						selectedAgents.length === 1 &&
+						onToggleAgent && (
+							<button
+								type="button"
+								className="flex w-full items-center px-3 py-2 text-left text-xs hover:bg-portal-hover"
+								onClick={() => {
+									choose(choice);
+									if (!localPick) {
+										closePicker();
+									}
+								}}
+							>
+								Use default model
+							</button>
+						)}
 					{inactiveProviderPicks.map((agent) => (
 						<div
 							key={agent.agentId}
@@ -849,7 +993,7 @@ export function AgentModelPicker({
 					)}
 
 					{/* Agents section */}
-					{filteredAgents.length > 0 && (
+					{!needsModel && filteredAgents.length > 0 && (
 						<div>
 							<p className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
 								Agents
@@ -890,10 +1034,11 @@ export function AgentModelPicker({
 					)}
 
 					{/* Empty state */}
-					{localServers.length === 0 &&
+					{(!needsModel || Boolean(agentSearch)) &&
+						localServers.length === 0 &&
 						!hasResolvedDefault &&
 						filteredModels.length === 0 &&
-						filteredAgents.length === 0 &&
+						(needsModel || filteredAgents.length === 0) &&
 						!chatgptPlan &&
 						(!fixedEndpoint ||
 							(agentSearch && (!modelsOnly || hasLocal))) && (
@@ -919,7 +1064,7 @@ export function AgentModelPicker({
 				{setupHref ? (
 					<a
 						href={setupHref}
-						className="block border-t border-border px-3 py-3 text-sm underline underline-offset-4"
+						className="block border-t border-border px-3 py-2.5 text-xs font-medium text-foreground hover:bg-muted focus-visible:underline"
 						target="_blank"
 						rel="noopener noreferrer"
 					>
