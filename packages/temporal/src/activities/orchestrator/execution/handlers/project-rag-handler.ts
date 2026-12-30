@@ -134,12 +134,13 @@ export class ProjectRagHandler implements StepHandler {
 					"Project context is unavailable to the current user.",
 				);
 			}
-			const { retrieveProjectContexts, formatContextsForPrompt } =
+			const { retrieveProjectContexts, packContextPassagesForPrompt } =
 				await import("@repo/rag");
 
 			const ragStartTime = Date.now();
 			const hits = await retrieveProjectContexts({
 				chatSources: true,
+				includeMatchedPassages: true,
 				scopeHydratedContext: true,
 				projectId,
 				query,
@@ -173,13 +174,14 @@ export class ProjectRagHandler implements StepHandler {
 						"Project context is unavailable to the current user.",
 					);
 				}
-				// Format contexts with source attribution
-				result = formatContextsForPrompt(
-					contexts.map((c) => ({
-						...c,
-						content: (notes.get(c.id) ?? "") + c.content,
-					})),
-				);
+				// Reserve the source labels and freshness checks before spending
+				// the tool budget on verified passages.
+				const packed = packContextPassagesForPrompt(contexts, {
+					maxChars: 10_000,
+					sourceNotes: notes,
+				});
+				result = packed.context;
+				const shown = contexts.slice(0, packed.chunkCount);
 				console.log(
 					`[ProjectRagHandler] Found ${contexts.length} relevant contexts in ${ragDurationMs}ms`,
 				);
@@ -189,9 +191,9 @@ export class ProjectRagHandler implements StepHandler {
 					name: toolName,
 					args: { query, projectId },
 					result: {
-						contextCount: contexts.length,
+						contextCount: shown.length,
 						contentLength: result.length,
-						sources: contexts.map((ctx) => ({
+						sources: shown.map((ctx) => ({
 							name:
 								ctx.sourcePath ||
 								ctx.filename ||

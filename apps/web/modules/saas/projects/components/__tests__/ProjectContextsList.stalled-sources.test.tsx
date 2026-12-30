@@ -71,6 +71,24 @@ vi.mock("@shared/lib/orpc-client", () => ({
 
 vi.mock("@shared/lib/orpc-query-utils", () => ({
 	orpc: {
+		documentWorkspaces: {
+			list: {
+				queryOptions: () => ({
+					queryKey: ["workspaces"],
+					queryFn: async () => [],
+					enabled: false,
+				}),
+			},
+			documents: {
+				list: {
+					queryOptions: () => ({
+						queryKey: ["documents"],
+						queryFn: async () => [],
+						enabled: false,
+					}),
+				},
+			},
+		},
 		projects: {
 			contexts: {
 				list: {
@@ -194,16 +212,32 @@ vi.mock("next/link", () => ({
 	),
 }));
 
+vi.mock("../ContextQualityDialog", () => ({
+	ContextQualityDialog: ({ sources }: { sources: { title: string }[] }) => (
+		<span data-testid="quality-options">
+			{sources.map((source) => source.title).join(", ")}
+		</span>
+	),
+}));
 vi.mock("../ContextUploaderDialog", () => ({
 	ContextUploaderDialog: () => null,
 }));
 vi.mock("../DownloadAllContextsButton", () => ({
 	DownloadAllContextsButton: () => null,
 }));
-// The readiness tiles live in the hero's aside; render just that.
+// Keep both header slots available for readiness and action assertions.
 vi.mock("../ProjectSectionHero", () => ({
-	ProjectSectionHero: ({ aside }: { aside?: React.ReactNode }) => (
-		<div>{aside}</div>
+	ProjectSectionHero: ({
+		badges,
+		aside,
+	}: {
+		badges?: React.ReactNode;
+		aside?: React.ReactNode;
+	}) => (
+		<div>
+			{badges}
+			{aside}
+		</div>
 	),
 }));
 
@@ -414,6 +448,104 @@ describe("ProjectContextsList — stuck sources (Fizzy #2886)", () => {
 		).not.toBeInTheDocument();
 	});
 
+	it("keeps indexed files ready for search when too large to inspect", async () => {
+		serveContexts([
+			{
+				...fileContext("large", "manual.txt", "COMPLETED"),
+				embeddedAt: new Date(),
+				directReadState: "too_large",
+			},
+		]);
+		wrap(<ProjectContextsList projectId="proj_1" />);
+		expect(await screen.findByText("sourceTooLarge")).toBeInTheDocument();
+		expect(screen.getByTestId("context-readiness-ready")).toHaveTextContent(
+			"1",
+		);
+		expect(screen.getByTestId("quality-options")).toBeEmptyDOMElement();
+	});
+	it("counts a captured channel as readable and excludes linked channels with no text", async () => {
+		const channel = {
+			type: "INTEGRATION",
+			contentLength: 0,
+			createdAt: new Date(),
+			updatedAt: new Date(),
+			metadata: {
+				provider: "SLACK",
+				channelId: "example-channel",
+				channelName: "Release planning",
+			},
+		};
+		serveContexts([
+			{
+				...channel,
+				id: "channel",
+				extractionStatus: "PENDING",
+				directReadState: "captured",
+				captureVersion: "1/123",
+			},
+			{
+				...channel,
+				id: "waiting",
+				metadata: {
+					...channel.metadata,
+					channelId: "other-channel",
+					channelName: "Engineering",
+				},
+				extractionStatus: "COMPLETED",
+				directReadState: "empty",
+			},
+		]);
+		wrap(<ProjectContextsList projectId="proj_1" />);
+		await waitFor(() =>
+			expect(
+				screen.getByTestId("context-readiness-ready"),
+			).toHaveTextContent("1"),
+		);
+		expect(screen.getByTestId("quality-options")).toHaveTextContent(
+			/^Release planning$/,
+		);
+		await userEvent
+			.setup()
+			.click(
+				screen.getByRole("button", { name: "title", expanded: false }),
+			);
+		expect(
+			await screen.findByRole("checkbox", { name: "Release planning" }),
+		).toBeEnabled();
+		expect(
+			screen
+				.getByRole("checkbox", { name: "Release planning" })
+				.closest("label"),
+		).toHaveTextContent(/slack · sourceCaptured/i);
+		expect(
+			screen.getByRole("checkbox", { name: "Engineering" }),
+		).toBeDisabled();
+	});
+	it("offers recovery of a failed direct upload to editors only", async () => {
+		serveContexts([
+			{
+				...fileContext("ctx_file", "guide.txt", "FAILED"),
+				s3Path: "projects/example/guide.txt",
+				contentLength: 0,
+				metadata: { title: "guide.txt", uploadedBy: "example-user" },
+			},
+		]);
+		const view = wrap(<ProjectContextsList projectId="proj_1" />);
+		await screen.findByText("guide.txt");
+		expect(screen.queryByTestId("context-stalled-ctx_file")).toBeNull();
+		view.unmount();
+		wrap(<ProjectContextsList projectId="proj_1" canRetryUploads />);
+		const marker = await screen.findByTestId("context-stalled-ctx_file");
+		await userEvent.click(
+			within(marker).getByRole("button", { name: "actionForRow" }),
+		);
+		await waitFor(() =>
+			expect(retryStalledMock).toHaveBeenCalledWith({
+				projectId: "proj_1",
+				contextId: "ctx_file",
+			}),
+		);
+	});
 	it("outlines a named row and gives it its own Retry", async () => {
 		serveContexts([
 			fileContext("ctx_file", "example-brief.pdf"),

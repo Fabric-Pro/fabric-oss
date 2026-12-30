@@ -54,17 +54,60 @@ local delivery example using the same explicit source revisions from Portal and 
 
 The explicit context-selection entrypoints are:
 
-- Portal: **Projects → Context → Inspect or export context**. Inspect selected sources and verify their
-  revisions before downloading JSON. Closing the panel discards excerpts.
+- In **Projects → Context → Use sources**, inspect sources before downloading JSON. Collapsing
+  the brief keeps the selections and excerpts in memory. In the standalone **Inspect or export context**
+  panel, closing the panel discards the excerpts.
 - REST: `POST /api/v1/projects/{projectId}/contexts/assemble`, body `{ "selections": [...] }`.
 - SDK: `client.contexts.assemble(projectId, { selections })`.
 - CLI: `fabric context assemble --project <id> --selection-file <json-file>`.
 - MCP: `fabric_assemble_project_context`, with `projectId` and the same selections.
 
+To find a passage, select at least one project source and enter a phrase, issue key or keywords
+in **Find in selected project sources**. REST, SDK, CLI selection files and MCP accept the same
+optional `focus` string alongside `selections` (2 to 256 characters). Fabric searches each selected
+project source’s current text locally. It leaves Workspace document ranges unchanged. The default text search runs without a model.
+
+Choose **Include related passages** or set `semantic: true` with `focus` to search by meaning
+when text search misses. Fabric embeds the query once per inspection that needs a fallback.
+It sends no source text to the embedding provider. The portal verifies the inspected revisions before reuse or export without embedding again. Quoted phrases and issue keys stay exact. Workspace documents and project sources
+excluded from indexing never participate in this lookup.
+
+When requested, `semanticStatus` is `not_needed` if text matched, `skipped` for ineligible misses,
+`searched` after an index lookup or `unavailable` if the lookup could not run. This uses the
+organization’s embedding provider and the project’s configured similarity threshold. If an embedding
+or search service fails, the text results remain available. A related passage must occur verbatim
+in that same authorized source. Fabric labels it with `semanticMatch: true` only if the excerpt
+survives the budget intact. Check that it supports the claim before citing it. A selected parent
+does not grant access to a separate page or conversation bundle.
+
+Index lookup considers up to four candidates per selected source. Generated headings, reformatted
+tables, synthesized API documentation and other transformed chunks may have no verbatim match.
+In those cases a successful lookup can still return a text preview. Related passages use the
+existing 16 KiB per-source limit. A text match uses up to 1,200 Unicode code points. For comparisons, the first
+matching issue key or quoted phrase in each source anchors the excerpt. Check `focusMatched`
+after budgeting. A false value means the excerpt is missing the match. The portal can still show
+a preview, but omits that text from the Stella draft. Reusable requests include the search text,
+pinned references and any token limit. The returned packet omits the search text.
+
+To budget excerpts, select **Excerpt budget** in the portal or add `maxContentTokens` alongside
+`selections` in a REST, SDK or MCP request or CLI selection file. Use an integer from 256 to 32768.
+The CLI also accepts `--max-content-tokens` and honors the lower limit when both are present.
+**Standard** keeps the existing byte limits without adding a token limit.
+
+For a budgeted read, `contentBudget.used` sums the returned excerpts using `cl100k_base`.
+When `byteFallback` is true, Fabric charged one token per UTF-8 byte for unusually long sequences
+within excerpts to bound processing time. Titles, JSON and prompt text are extra. Model billing can differ.
+The portal preserves the limit when verifying pins, preparing an unsent Stella draft from eligible
+project sources and exporting references. Workspace documents remain inspection-only in the brief.
+
 A selection names either `{ sourceKind: "project_context", sourceId }` or
 `{ sourceKind: "workspace_document", workspaceId, documentId }`. Returned pinned references can be
 reused with `expectedRevision`; Workspace continuation offsets count Unicode code points and require
-that pin. Limits are 12 sources, 16 KiB per excerpt and 96 KiB for the entire JSON packet. REST input
+that pin. Limits are 12 sources, 16 KiB per excerpt and 96 KiB for the entire JSON packet.
+If the packet overflows, Fabric drops large optional excerpts first, preserving shorter references.
+Remaining excerpts then share the remaining bytes, keeping short excerpts whole when possible.
+Check `omissions` and each excerpt’s `truncated` and `range` before relying on the text.
+Only Workspace documents accept a continuation offset. Project excerpt ranges describe the portion shown. A focused excerpt may start after the beginning and remain truncated even when it reaches the end. The portal’s SDK example expects an authenticated `client` and clears ambient defaults. REST input
 is limited to 16 KiB. API keys need `projects:read` and additionally `workspaces:read` for any Workspace
 reference, including optional references. Project-bound connections cannot reach Workspace documents
 through this endpoint. Fabric runtime service credentials do not gain this tool automatically.

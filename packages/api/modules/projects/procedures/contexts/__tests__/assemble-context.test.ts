@@ -118,3 +118,22 @@ describe("Portal context assembly transport", () => {
 		expect(m.assemble).not.toHaveBeenCalled();
 	});
 });
+
+it("passes a bounded excerpt request with the authorized project and actor", async () => {
+	await invoke({
+		...project,
+		selections: [ref],
+		semantic: true,
+		focus: "order pickup",
+		maxContentTokens: 4096,
+	});
+	expect(m.assemble).toHaveBeenCalledWith(
+		{ ...project, userId: context.user.id },
+		{
+			selections: [{ ...ref, required: true }],
+			semantic: true,
+			focus: "order pickup",
+			maxContentTokens: 4096,
+		},
+	);
+});

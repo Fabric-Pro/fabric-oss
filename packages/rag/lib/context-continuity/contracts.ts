@@ -1,5 +1,9 @@
 import { z } from "zod";
 
+export const FOCUS_ERROR =
+	"Provide 2 to 256 characters for focus and select at least one project source.";
+export const CONTENT_BUDGET_ERROR =
+	"Provide maxContentTokens as an integer from 256 to 32768.";
 export const CONTEXT_SELECTION_MAX_SOURCES = 12;
 export const CONTEXT_SELECTION_MAX_SOURCE_BYTES = 16 * 1024;
 export const CONTEXT_SELECTION_MAX_PACKET_BYTES = 96 * 1024;
@@ -31,12 +35,55 @@ export const contextSelectionSourceSchema = z.discriminatedUnion("sourceKind", [
 ]);
 export const contextSelectionInputSchema = z
 	.strictObject({
+		semantic: z
+			.boolean()
+			.optional()
+			.describe(
+				"When text search misses, send only focus to the embedding provider to find related indexed passages. Requires focus.",
+			),
+		focus: z
+			.string()
+			.trim()
+			.min(2)
+			.max(256)
+			.optional()
+			.describe(
+				"Find a phrase, issue key or keywords inside selected project sources. Workspace ranges stay fixed.",
+			),
+		maxContentTokens: z
+			.number()
+			.int()
+			.min(256)
+			.max(32768)
+			.optional()
+			.describe(
+				"Combined excerpt budget, excluding metadata and prompt text.",
+			),
 		selections: z
 			.array(contextSelectionSourceSchema)
 			.min(1)
 			.max(CONTEXT_SELECTION_MAX_SOURCES),
 	})
 	.superRefine((input, ctx) => {
+		if (input.semantic && !input.focus) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["focus"],
+				message: FOCUS_ERROR,
+			});
+		}
+		if (
+			input.focus &&
+			!input.selections.some(
+				(ref) => ref.sourceKind === "project_context",
+			)
+		) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["focus"],
+				message: "Focus requires a project source.",
+			});
+		}
 		const seen = new Set<string>();
 		for (const [index, ref] of input.selections.entries()) {
 			const key =
@@ -98,6 +145,10 @@ export interface SelectedContextSource {
 	content: string;
 	byteLength: number;
 	truncated: boolean;
+	/** Present only for focused project excerpts. */
+	focusMatched?: boolean;
+	/** An indexed passage found verbatim in the current source. Check relevance before citing. */
+	semanticMatch?: true;
 	indexingExcluded: boolean;
 	contentRole: "reference_data";
 	readMode: "direct";
@@ -120,6 +171,15 @@ export interface SelectedContextOmission {
 	reason: "UNAVAILABLE" | "BUDGET_EXCEEDED";
 }
 export interface SelectedContextPacket {
+	/** Only present when the caller opted into semantic fallback. */
+	semanticStatus?: "searched" | "unavailable" | "not_needed" | "skipped";
+	/** Combined excerpt cost only. Long unbroken text may be charged by UTF-8 byte. */
+	contentBudget?: {
+		limit: number;
+		used: number;
+		encoding: "cl100k_base";
+		byteFallback: boolean;
+	};
 	version: 1;
 	organizationId: string;
 	projectId: string;

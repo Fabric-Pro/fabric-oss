@@ -235,9 +235,9 @@ export function OrgFeatureFlagsPanel({
 	return (
 		<div className="space-y-3">
 			<p className="text-muted-foreground text-sm">
-				Overrides the deployment-wide value for this organization only.
-				Takes effect server-side within ~10 seconds; open tabs pick up
-				the change on their next page load.
+				Changes apply to this organization only. They take effect within
+				about 10 seconds. Open tabs pick up the change on their next
+				page load.
 			</p>
 			<Input
 				type="search"
@@ -270,11 +270,23 @@ export function OrgFeatureFlagsPanel({
 								{flag.enabled ? "On" : "Off"}
 							</Badge>
 							<span>
-								{SOURCE_LABEL[flag.source] ?? flag.source} ·{" "}
-								{flag.envVar === null ? (
-									<span>No environment fallback</span>
+								{flag.organizationOnly ? (
+									flag.source === "org-override" ? (
+										"Set for this organization"
+									) : (
+										"Off until enabled here"
+									)
 								) : (
-									<code>{flag.envVar}</code>
+									<>
+										{SOURCE_LABEL[flag.source] ??
+											flag.source}{" "}
+										·{" "}
+										{flag.envVar === null ? (
+											<span>No environment fallback</span>
+										) : (
+											<code>{flag.envVar}</code>
+										)}
+									</>
 								)}
 							</span>
 						</p>
@@ -299,7 +311,9 @@ export function OrgFeatureFlagsPanel({
 						</SelectTrigger>
 						<SelectContent>
 							<SelectItem value={CHOICE.inherit}>
-								Inherit
+								{flag.organizationOnly
+									? "Default (off)"
+									: "Inherit"}
 							</SelectItem>
 							<SelectItem value={CHOICE.enabled}>
 								Enabled

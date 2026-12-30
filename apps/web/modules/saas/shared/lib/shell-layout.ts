@@ -15,7 +15,7 @@
 
 /** Sidebar widths as `NavBar` applies them at the `md` breakpoint and up. */
 export const SIDEBAR_WIDTHS_PX = {
-	collapsed: 72,
+	collapsed: 56,
 	expanded: 232,
 } as const;
 
@@ -60,12 +60,12 @@ export const SHELL_LAUNCHER_CLEARANCE_CLASS = "pb-20";
  * The guard test is what keeps literal and constant in step instead.
  */
 export function shellContentOffsetClass(isCollapsed: boolean): string {
-	return isCollapsed ? "md:ml-[72px]" : "md:ml-[232px]";
+	return isCollapsed ? "md:ml-[56px]" : "md:ml-[232px]";
 }
 
 /** Left edge that keeps a viewport-fixed shell surface clear of the sidebar. */
 export function shellDockOffsetClass(isCollapsed: boolean): string {
-	return isCollapsed ? "md:left-[72px]" : "md:left-[232px]";
+	return isCollapsed ? "md:left-[56px]" : "md:left-[232px]";
 }
 
 /**

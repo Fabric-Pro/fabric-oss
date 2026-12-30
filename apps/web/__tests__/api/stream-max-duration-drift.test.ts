@@ -97,15 +97,6 @@ describe.each<{
 		deadlineLabel: "ATLAS_ANSWER_WINDOW_MS",
 	},
 	{
-		// The CUGA engine ends its relay to the agent at this deadline, so
-		// the run ends with an error before the platform cuts the response.
-		name: "agents/runtime (CUGA relay)",
-		routePath: "app/api/agents/runtime/[[...path]]/route.ts",
-		deadlinePath: "modules/saas/agents/runtime/cuga-generalist-engine.ts",
-		deadlinePattern: /CUGA_RELAY_DEADLINE_MS = (\d+)/,
-		deadlineLabel: "CUGA_RELAY_DEADLINE_MS",
-	},
-	{
 		name: "agents/runtime (data-analyst)",
 		routePath: "app/api/agents/runtime/[[...path]]/route.ts",
 		deadlinePath: "modules/saas/agents/runtime/data-analyst-engine.ts",

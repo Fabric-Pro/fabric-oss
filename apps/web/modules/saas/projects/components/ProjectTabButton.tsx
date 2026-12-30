@@ -69,6 +69,8 @@ export function ProjectTabButton({
 			ref={registerRef}
 			type="button"
 			aria-label={accessibleName}
+			aria-hidden={overflowed || undefined}
+			aria-current={isActive ? "page" : undefined}
 			data-onboarding-target={overflowed ? undefined : anchor}
 			tabIndex={overflowed ? -1 : undefined}
 			onClick={onSelect}

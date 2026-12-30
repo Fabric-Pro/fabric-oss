@@ -27,6 +27,7 @@ import { verifyUserApiKey } from "@repo/api/modules/users/procedures/api-keys";
 import { auth } from "@repo/auth";
 import { gatewayAuthenticateHeader } from "@repo/auth/lib/oauth-scopes";
 import { isOrganizationLive } from "@repo/database";
+import { automationTemplateScope } from "@repo/database/prisma/queries/lib/automation-template-scope";
 import {
 	type BrowserAutomationInput,
 	type BrowserRagIngestionInput,
@@ -67,12 +68,12 @@ import {
 	PLATFORM_TOOL_DEFINITIONS,
 	platformToolReplayAllowed,
 } from "../../modules/saas/mcp/lib/gateway/platform-tools";
-import { crossProjectDraftToolVisible } from "../../modules/saas/mcp/lib/gateway/tools/cross-project-draft-policy";
 import {
 	credentialSubject,
 	scopeSatisfied,
 	type ToolScope,
 } from "../../modules/saas/mcp/lib/gateway/tool-scope";
+import { crossProjectDraftToolVisible } from "../../modules/saas/mcp/lib/gateway/tools/cross-project-draft-policy";
 import type {
 	GatewayCredential,
 	GatewaySession,
@@ -1976,27 +1977,6 @@ async function executeTemplate(
 ): Promise<{ success: boolean; result?: unknown; error?: string }> {
 	const { userId, organizationId } = caller;
 	try {
-		const client = await getTemporalClient();
-		const taskId = createTaskId("template");
-
-		const input: TemplateExecutionInput = {
-			taskId,
-			userId,
-			organizationId,
-			templateId: args.templateId as string,
-			parameterValues: args.parameters as Record<string, unknown>,
-			takeScreenshots: args.takeScreenshots as boolean,
-		};
-		const { db } = await import("@repo/database");
-		const template = organizationId
-			? await db.automationTemplate.findFirst({
-					where: { id: input.templateId, organizationId },
-					select: { id: true },
-				})
-			: null;
-		if (!template) {
-			return { success: false, error: "Template not found" };
-		}
 		const permissionError = await browserPermissionError(
 			"execute_template",
 			userId,
@@ -2005,7 +1985,43 @@ async function executeTemplate(
 		if (permissionError) {
 			return { success: false, error: permissionError };
 		}
-
+		if (
+			!organizationId ||
+			typeof args.templateId !== "string" ||
+			!args.templateId
+		) {
+			return { success: false, error: "Template not found" };
+		}
+		const { db } = await import("@repo/database");
+		const template = await db.automationTemplate.findFirst({
+			where: {
+				id: args.templateId,
+				...automationTemplateScope(organizationId, userId),
+			},
+			select: { id: true, workflowSteps: true },
+		});
+		if (!template) {
+			return { success: false, error: "Template not found" };
+		}
+		if (
+			!Array.isArray(template.workflowSteps) ||
+			!template.workflowSteps.length
+		) {
+			return {
+				success: false,
+				error: "Add a step before running this template.",
+			};
+		}
+		const client = await getTemporalClient();
+		const taskId = createTaskId("template");
+		const input: TemplateExecutionInput = {
+			taskId,
+			userId,
+			organizationId,
+			templateId: template.id,
+			parameterValues: (args.parameters ?? {}) as Record<string, unknown>,
+			takeScreenshots: args.takeScreenshots as boolean,
+		};
 		const handle = await client.workflow.start(
 			"templateExecutionWorkflow",
 			{
@@ -2034,7 +2050,10 @@ async function executeListTemplates(
 ): Promise<{ success: boolean; result?: unknown; error?: string }> {
 	try {
 		const { db } = await import("@repo/database");
-		const where: Record<string, unknown> = { organizationId };
+		const where: Record<string, unknown> = automationTemplateScope(
+			organizationId,
+			userId,
+		);
 
 		if (args.category) {
 			where.category = args.category;

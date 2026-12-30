@@ -48,6 +48,11 @@ vi.mock("../../../../../orpc/procedures", () => {
 		},
 		Permissions: new Proxy({}, { get: (_target, key) => String(key) }),
 		requirePermission: vi.fn(),
+		requireInputOrgPermission: vi.fn(),
+		resolveOrganizationId: (
+			_input: unknown,
+			session: { activeOrganizationId: string },
+		) => session.activeOrganizationId,
 		resolveOrganizationIdForCaller: mocks.resolveOrganizationIdForCaller,
 	};
 });

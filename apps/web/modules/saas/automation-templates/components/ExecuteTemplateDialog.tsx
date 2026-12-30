@@ -35,6 +35,8 @@ type AutomationTemplate = {
 };
 
 type Props = {
+	loading?: boolean;
+	unavailable?: string;
 	template: AutomationTemplate | null;
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
@@ -42,6 +44,8 @@ type Props = {
 };
 
 export function ExecuteTemplateDialog({
+	loading,
+	unavailable,
 	template,
 	open,
 	onOpenChange,
@@ -69,6 +73,20 @@ export function ExecuteTemplateDialog({
 		}),
 	);
 
+	if (loading || unavailable) {
+		return (
+			<Dialog open={open} onOpenChange={onOpenChange}>
+				<DialogContent>
+					<DialogHeader>
+						<DialogTitle>{template?.name}</DialogTitle>
+						<DialogDescription>
+							{loading ? "Loading inputs…" : unavailable}
+						</DialogDescription>
+					</DialogHeader>
+				</DialogContent>
+			</Dialog>
+		);
+	}
 	if (!template) {
 		return null;
 	}

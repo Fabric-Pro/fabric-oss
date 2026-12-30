@@ -255,7 +255,7 @@ export function McpServersView({
 }: McpServersViewProps = {}) {
 	const qc = useQueryClient();
 	const [searchQuery, setSearchQuery] = useState("");
-	const [debouncedSearch] = useDebounceValue(searchQuery, 300);
+
 	const [viewMode, setViewMode] = useState<ViewMode>("grid");
 	const [editingConfig, setEditingConfig] = useState<any | null>(null);
 	const [deletingConfig, setDeletingConfig] = useState<any | null>(null);
@@ -380,7 +380,12 @@ export function McpServersView({
 	} = useMcpConnection();
 
 	// Fetch configs
-	const { data: configs = [], isLoading } = useQuery({
+	const {
+		data: configs = [],
+		isLoading,
+		isLoadingError: configsFailed,
+		refetch: retryConfigs,
+	} = useQuery({
 		queryKey: ["mcp-configs", { organizationId: organizationId ?? "user" }],
 		queryFn: async () => {
 			const result = await orpcClient.mcp.configs.list({
@@ -399,7 +404,12 @@ export function McpServersView({
 
 	// Fetch servers for add dialog — staleTime prevents re-fetching on every dialog open
 	// since registry servers change infrequently (seeded data)
-	const { data: rawServers = [], isLoading: isServersLoading } = useQuery({
+	const {
+		data: rawServers = [],
+		isLoading: isServersLoading,
+		isLoadingError: registryFailed,
+		refetch: retryRegistry,
+	} = useQuery({
 		queryKey: [
 			"mcp-servers",
 			{
@@ -689,6 +699,21 @@ export function McpServersView({
 	}, [openRegistryDialog]);
 
 	// Auto-open server configuration flow or registry dialog when initialRegistrySearch is provided
+	const registryError = registryFailed ? (
+		<div
+			role="alert"
+			className="flex flex-wrap items-center gap-2 py-5 text-sm"
+		>
+			Couldn’t load the server registry.
+			<Button
+				variant="outline"
+				size="sm"
+				onClick={() => void retryRegistry()}
+			>
+				Retry registry
+			</Button>
+		</div>
+	) : null;
 	const lastHandledServerRef = useRef<string | null>(null);
 	useEffect(() => {
 		if (!initialRegistrySearch) {
@@ -698,7 +723,7 @@ export function McpServersView({
 		if (lastHandledServerRef.current === initialRegistrySearch) {
 			return;
 		}
-		if (isServersLoading) {
+		if (isServersLoading || registryFailed) {
 			return;
 		}
 
@@ -723,6 +748,7 @@ export function McpServersView({
 	}, [
 		initialRegistrySearch,
 		servers,
+		registryFailed,
 		isServersLoading,
 		onServerParamConsumed,
 	]);
@@ -730,10 +756,10 @@ export function McpServersView({
 	// Filter and sort configs by name
 	const filteredConfigs = configs
 		.filter((c: any) => {
-			if (!debouncedSearch) {
+			if (!searchQuery) {
 				return true;
 			}
-			const searchLower = debouncedSearch.toLowerCase();
+			const searchLower = searchQuery.toLowerCase();
 			const displayName = c.displayName || c.mcpServer?.name || "";
 			const serverName = c.mcpServer?.name || "";
 			const baseUrl = c.baseUrl || c.mcpServer?.defaultUrl || "";
@@ -1297,25 +1323,28 @@ export function McpServersView({
 	return (
 		<div className="space-y-6">
 			{/* Header with Search and Add Button */}
-			<div className="app-surface flex flex-col gap-3 rounded-lg p-3 sm:flex-row sm:items-center sm:justify-between">
+			<div className="flex flex-wrap items-center gap-2">
 				<div
 					data-onboarding-target="mcp-servers-search"
-					className="relative w-full max-w-xl flex-1"
+					className="relative min-w-[min(100%,13rem)] max-w-sm flex-1"
 				>
 					<SearchIcon className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
 					<SearchInput
 						placeholder="Search MCP servers..."
+						aria-label="Search MCP servers"
 						value={searchQuery}
 						onChange={(e) => setSearchQuery(e.target.value)}
-						className="h-10 rounded-lg border-border/70 bg-background/70 pl-9"
+						className="h-9 rounded-lg border-border bg-background pl-9 text-[13px] shadow-none"
 					/>
 				</div>
 
-				<div className="flex flex-wrap items-center gap-2">
-					{/* View Toggle */}
-					<div className="flex gap-1 rounded-lg border border-border/70 bg-muted/35 p-1">
+				{/* View Toggle */}
+				{configs.length > 0 && (
+					<div className="flex gap-1 rounded-lg bg-muted p-0.5">
 						<Button
-							variant={viewMode === "grid" ? "default" : "ghost"}
+							variant="ghost"
+							aria-pressed={viewMode === "grid"}
+							className="rounded-md aria-pressed:bg-background"
 							size="icon-sm"
 							onClick={() => setViewMode("grid")}
 							aria-label="Grid view"
@@ -1323,7 +1352,9 @@ export function McpServersView({
 							<GridIcon className="h-4 w-4" />
 						</Button>
 						<Button
-							variant={viewMode === "list" ? "default" : "ghost"}
+							variant="ghost"
+							aria-pressed={viewMode === "list"}
+							className="rounded-md aria-pressed:bg-background"
 							size="icon-sm"
 							onClick={() => setViewMode("list")}
 							aria-label="List view"
@@ -1331,58 +1362,80 @@ export function McpServersView({
 							<ListIcon className="h-4 w-4" />
 						</Button>
 					</div>
+				)}
 
+				<div className="ml-auto grid w-full grid-cols-2 items-center gap-2 sm:flex sm:w-auto">
 					<Button
 						data-onboarding-target="mcp-servers-add-custom"
+						className="h-9 gap-1.5 rounded-lg border-border px-1 text-xs shadow-none sm:px-3 sm:text-[13px]"
 						variant="outline"
 						onClick={() => setOpenCustom(true)}
 					>
-						<PlusIcon className="mr-2 size-4" />
+						<PlusIcon
+							aria-hidden
+							className="hidden size-4 sm:block"
+						/>
 						Add Custom Server
 					</Button>
 					<Button
 						data-onboarding-target="mcp-servers-add-registry"
+						variant="ghost"
+						className="h-9 gap-1.5 rounded-lg bg-foreground px-1 text-xs sm:px-3 sm:text-[13px] text-background hover:bg-foreground/85 hover:text-background"
 						onClick={() => setOpenRegistryDialog(true)}
-						onMouseEnter={() => {
-							qc.prefetchQuery({
-								queryKey: [
-									"mcp-servers",
-									{
-										organizationId:
-											organizationId ?? "user",
-									},
-								],
-								queryFn: () =>
-									orpcClient.mcp.registry.list({
-										organizationId,
-									}),
-								staleTime: 5 * 60 * 1000,
-							});
-						}}
 					>
-						<PlusIcon className="mr-2 size-4" />
+						<PlusIcon
+							aria-hidden
+							className="hidden size-4 sm:block"
+						/>
 						Add from Registry
 					</Button>
 				</div>
 			</div>
 
+			{initialRegistrySearch && !openRegistryDialog && registryError}
 			{/* Configurations Grid */}
 			{isLoading ? (
 				<div className="flex items-center justify-center py-12">
 					<Spinner />
 				</div>
+			) : configsFailed ? (
+				<div
+					role="alert"
+					className="flex flex-wrap items-center gap-2 py-5 text-sm"
+				>
+					Couldn’t load MCP connections.
+					<Button
+						variant="outline"
+						size="sm"
+						onClick={() => void retryConfigs()}
+					>
+						Try again
+					</Button>
+				</div>
 			) : filteredConfigs.length === 0 ? (
-				<div className="app-surface rounded-lg py-14 text-center">
-					<p className="text-muted-foreground mb-4">
-						{searchQuery
-							? "No MCP servers found matching your search"
-							: "No MCP servers yet. Add a custom MCP server to get started!"}
-					</p>
-					{!searchQuery && (
-						<Button onClick={() => setOpenCustom(true)}>
-							<PlusIcon className="mr-2 size-4" />
-							Add Custom MCP Server
-						</Button>
+				<div className="border-t border-border py-10 text-center text-[13px] text-muted-foreground">
+					{searchQuery ? (
+						<>
+							<output>No MCP servers match your search.</output>
+							<Button
+								variant="ghost"
+								size="sm"
+								className="mt-2 text-foreground"
+								onClick={() => setSearchQuery("")}
+							>
+								Clear search
+							</Button>
+						</>
+					) : (
+						<>
+							<p className="font-medium text-foreground">
+								No MCP servers connected
+							</p>
+							<p className="mt-1">
+								Choose a server from the registry or add your
+								own.
+							</p>
+						</>
 					)}
 				</div>
 			) : viewMode === "grid" ? (
@@ -2108,6 +2161,7 @@ export function McpServersView({
 							<SearchIcon className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
 							<SearchInput
 								placeholder="Search MCP servers..."
+								aria-label="Search MCP servers"
 								value={registrySearchQuery}
 								onChange={(e) =>
 									setRegistrySearchQuery(e.target.value)
@@ -2200,147 +2254,165 @@ export function McpServersView({
 
 					{/* Server List / Grid */}
 					<div className="flex-1 overflow-y-auto px-6 py-4">
-						{servers.length === 0 ? (
-							<div className="text-center py-12 text-muted-foreground">
-								No servers in registry
-							</div>
-						) : filteredRegistryServers.length === 0 ? (
-							<div className="text-center py-12 text-muted-foreground">
-								No servers found matching "{registrySearchQuery}
-								"
-							</div>
-						) : registryViewMode === "grid" ? (
-							<div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-								{filteredRegistryServers.map((server: any) => (
-									<McpServerCard
-										key={server.id}
-										server={server}
-										showInstallButton={true}
-										onInstall={(s) => {
-											handleRegistryInstall(s);
-										}}
-									/>
-								))}
-							</div>
-						) : (
-							<div className="space-y-2">
-								{filteredRegistryServers.map((server: any) => {
-									const canConfigure =
-										server.transport !== "STDIO" ||
-										!!server.command;
-
-									const shortDesc = server.description
-										? server.description.length > 200
-											? `${server.description.slice(0, 200)}...`
-											: server.description
-										: null;
-
-									// A GitLab server is OAuth through the
-									// person's connection, whatever its
-									// registry entry advertises.
-									const isGitLab =
-										isGitLabPersonalMcpServerKey(
-											server.key,
-										);
-									const authMethod = isGitLab
-										? "OAUTH2"
-										: server.authMethods?.[0] || "NONE";
-									const noAuth =
-										!isGitLab &&
-										(!server.authMethods?.length ||
-											server.authMethods.includes(
-												"NONE",
-											));
-									const authLabel = noAuth
-										? "Public"
-										: authMethod === "API_KEY"
-											? "API Key"
-											: authMethod === "OAUTH2"
-												? "OAuth"
-												: authMethod;
-
-									return (
-										<div
-											key={server.id}
-											className="flex items-center gap-4 rounded-lg border bg-card/50 p-3 hover:border-primary/30 hover:shadow-sm transition-all group"
-										>
-											<McpServerIcon
-												name={server.name || server.key}
-												iconUrl={server.iconUrl}
-												docsUrl={server.docsUrl}
-												repositoryUrl={
-													server.repositoryUrl
-												}
-												defaultUrl={server.defaultUrl}
-												size={32}
-												className="h-8 w-8 rounded-lg"
+						{registryError ??
+							(isServersLoading ? (
+								<output>Loading registry…</output>
+							) : servers.length === 0 ? (
+								<div className="text-center py-12 text-muted-foreground">
+									No servers in registry
+								</div>
+							) : filteredRegistryServers.length === 0 ? (
+								<div className="text-center py-12 text-muted-foreground">
+									No servers found matching "
+									{registrySearchQuery}"
+								</div>
+							) : registryViewMode === "grid" ? (
+								<div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+									{filteredRegistryServers.map(
+										(server: any) => (
+											<McpServerCard
+												key={server.id}
+												server={server}
+												showInstallButton={true}
+												onInstall={(s) => {
+													handleRegistryInstall(s);
+												}}
 											/>
+										),
+									)}
+								</div>
+							) : (
+								<div className="space-y-2">
+									{filteredRegistryServers.map(
+										(server: any) => {
+											const canConfigure =
+												server.transport !== "STDIO" ||
+												!!server.command;
 
-											{/* Info */}
-											<div className="flex-1 min-w-0">
-												<div className="flex items-center gap-2 mb-0.5">
-													<span className="font-medium text-sm truncate">
-														{server.name}
-													</span>
-													{server.transport && (
-														<Badge
-															variant="secondary"
-															className="text-[10px] px-1.5 py-0 shrink-0"
-														>
-															{server.transport}
-														</Badge>
-													)}
-													<Badge
-														variant="outline"
-														className="text-[10px] px-1.5 py-0 shrink-0"
+											const shortDesc = server.description
+												? server.description.length >
+													200
+													? `${server.description.slice(0, 200)}...`
+													: server.description
+												: null;
+
+											// A GitLab server is OAuth through the
+											// person's connection, whatever its
+											// registry entry advertises.
+											const isGitLab =
+												isGitLabPersonalMcpServerKey(
+													server.key,
+												);
+											const authMethod = isGitLab
+												? "OAUTH2"
+												: server.authMethods?.[0] ||
+													"NONE";
+											const noAuth =
+												!isGitLab &&
+												(!server.authMethods?.length ||
+													server.authMethods.includes(
+														"NONE",
+													));
+											const authLabel = noAuth
+												? "Public"
+												: authMethod === "API_KEY"
+													? "API Key"
+													: authMethod === "OAUTH2"
+														? "OAuth"
+														: authMethod;
+
+											return (
+												<div
+													key={server.id}
+													className="flex items-center gap-4 rounded-lg border bg-card/50 p-3 hover:border-primary/30 hover:shadow-sm transition-all group"
+												>
+													<McpServerIcon
+														name={
+															server.name ||
+															server.key
+														}
+														iconUrl={server.iconUrl}
+														docsUrl={server.docsUrl}
+														repositoryUrl={
+															server.repositoryUrl
+														}
+														defaultUrl={
+															server.defaultUrl
+														}
+														size={32}
+														className="h-8 w-8 rounded-lg"
+													/>
+
+													{/* Info */}
+													<div className="flex-1 min-w-0">
+														<div className="flex items-center gap-2 mb-0.5">
+															<span className="font-medium text-sm truncate">
+																{server.name}
+															</span>
+															{server.transport && (
+																<Badge
+																	variant="secondary"
+																	className="text-[10px] px-1.5 py-0 shrink-0"
+																>
+																	{
+																		server.transport
+																	}
+																</Badge>
+															)}
+															<Badge
+																variant="outline"
+																className="text-[10px] px-1.5 py-0 shrink-0"
+															>
+																{authLabel}
+															</Badge>
+															{server.category && (
+																<Badge
+																	variant="secondary"
+																	className="text-[10px] px-1.5 py-0 shrink-0 hidden sm:inline-flex"
+																>
+																	{
+																		server.category
+																	}
+																</Badge>
+															)}
+														</div>
+														{shortDesc && (
+															<p className="text-xs text-muted-foreground truncate">
+																{shortDesc}
+															</p>
+														)}
+													</div>
+
+													{/* Install button */}
+													<Button
+														size="sm"
+														variant={
+															canConfigure
+																? "default"
+																: "outline"
+														}
+														className="shrink-0"
+														onClick={() =>
+															handleRegistryInstall(
+																server,
+															)
+														}
 													>
-														{authLabel}
-													</Badge>
-													{server.category && (
-														<Badge
-															variant="secondary"
-															className="text-[10px] px-1.5 py-0 shrink-0 hidden sm:inline-flex"
-														>
-															{server.category}
-														</Badge>
-													)}
+														{canConfigure ? (
+															<>
+																<PlusIcon className="mr-1 size-3.5" />
+																Install
+															</>
+														) : (
+															"Local Only"
+														)}
+													</Button>
 												</div>
-												{shortDesc && (
-													<p className="text-xs text-muted-foreground truncate">
-														{shortDesc}
-													</p>
-												)}
-											</div>
-
-											{/* Install button */}
-											<Button
-												size="sm"
-												variant={
-													canConfigure
-														? "default"
-														: "outline"
-												}
-												className="shrink-0"
-												onClick={() =>
-													handleRegistryInstall(
-														server,
-													)
-												}
-											>
-												{canConfigure ? (
-													<>
-														<PlusIcon className="mr-1 size-3.5" />
-														Install
-													</>
-												) : (
-													"Local Only"
-												)}
-											</Button>
-										</div>
-									);
-								})}
-							</div>
-						)}
+											);
+										},
+									)}
+								</div>
+							))}
 					</div>
 				</DialogContent>
 			</Dialog>

@@ -1035,7 +1035,7 @@ function FabricAgentLauncherSheet({
 			{/* Backdrop overlay; a floating panel leaves the page visible and usable */}
 			{isOpen && !floating && (
 				<div
-					className="fixed inset-0 z-50 bg-black/25 animate-in fade-in-0"
+					className="fixed inset-0 z-50 bg-black/25 motion-safe:animate-in motion-safe:fade-in-0"
 					onClick={() => onOpenChange(false)}
 					onKeyDown={(e) => {
 						if (e.key === "Escape") {
@@ -1065,17 +1065,18 @@ function FabricAgentLauncherSheet({
 					}
 				}}
 				data-fabric-agent-chat
+				data-stella-workspace=""
 				data-layout={floating ? "floating" : "docked"}
 				className={cn(
 					floating
 						? cn(
-								"fixed z-50 overflow-hidden rounded-lg border bg-background shadow-2xl transition-opacity duration-150",
+								"fixed z-50 overflow-hidden rounded-lg border bg-background shadow-2xl motion-safe:transition-opacity motion-safe:duration-150",
 								isOpen
 									? "opacity-100"
 									: "pointer-events-none opacity-0",
 							)
 						: cn(
-								"fixed z-50 border-l bg-background shadow-lg transition-transform duration-300 ease-in-out",
+								"fixed z-50 border-l bg-background shadow-lg motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out",
 								isMobile
 									? "inset-x-0 bottom-0 h-[85dvh] w-full rounded-t-lg border-t border-l-0"
 									: "inset-y-0 right-0 w-full max-w-full sm:max-w-2xl",

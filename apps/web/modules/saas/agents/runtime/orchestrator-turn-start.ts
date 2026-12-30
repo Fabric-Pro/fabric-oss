@@ -63,6 +63,7 @@ export async function prepareOrchestratorStart(
 			requestedWorkspaceIds: turnRequest.workspaceIds,
 		});
 		const billed = await billOrchestratorTurn({
+			modelOverride: turnRequest.modelOverride,
 			userId: caller.userId,
 			organizationId: caller.organizationId,
 		});

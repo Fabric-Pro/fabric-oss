@@ -5,7 +5,7 @@
  * -----
  * Smoke-tests the provider-health badge surface on the Settings ->
  * Integrations page. Sets the feature flag via env, mounts the page,
- * and asserts that the new "Provider status" filter chips render and
+ * and asserts that the "Provider status" options appear in Filters and
  * the badges keep the page free of console errors.
  *
  * Status: SKIPPED in CI. Requires:
@@ -35,9 +35,12 @@ test.describe("Settings -> Integrations provider health badge", () => {
 			}
 		});
 
-		await page.goto("/app/settings/integrations");
+		const slug = process.env.TEST_ORG_SLUG ?? "example-org";
+		await page.goto(`/app/${encodeURIComponent(slug)}/connections`);
 
-		// Filter chips visible.
+		await page
+			.getByRole("button", { name: "Filters", exact: true })
+			.click();
 		const filter = page.getByTestId("provider-status-filter");
 		await expect(filter).toBeVisible();
 		await expect(filter.getByText(/^Operational$/)).toBeVisible();
@@ -63,7 +66,8 @@ test.describe("Settings -> Integrations provider health badge", () => {
 			"Requires a seeded provider with an active incident",
 		);
 
-		await page.goto("/app/settings/integrations");
+		const slug = process.env.TEST_ORG_SLUG ?? "example-org";
+		await page.goto(`/app/${encodeURIComponent(slug)}/connections`);
 		// The interactive badge lives inside the ConnectionCard for the
 		// targeted provider. Click it -> drawer slides in from the right.
 		const badge = page

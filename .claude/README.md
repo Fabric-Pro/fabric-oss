@@ -70,8 +70,8 @@ output stream errors, and other setup errors retain the user confirmation
 prompt. Exit 3 from lint or format also asks. The cost
 buys you that informed decision before the PR exists rather than a
 surprise red check after. If even the wait is intolerable, the
-documented escape paths still apply (run `gh pr create` yourself, or
-session-disable hooks).
+documented escape paths still apply (run `gh pr create` yourself, switch
+this gate off for yourself, or session-disable hooks).
 
 > **Note:** the "ask" escalation needs an interactive Claude Code
 > session to prompt you. In headless/non-interactive runs there is no
@@ -102,7 +102,7 @@ hit it.
 
 ## Escape paths
 
-There are exactly two:
+There are exactly three:
 
 1. **Run the command yourself in your own terminal.** Hooks fire only
    inside Claude Code's tool layer. Anything you run interactively in
@@ -116,10 +116,19 @@ There are exactly two:
    **Don't commit the disable.** If a hook is genuinely wrong, raise a
    PR to fix the hook instead of normalizing the disable.
 
+3. **Switch off the PR quality gate alone, for yourself.** Set
+   `"FABRIC_PR_GATE": "off"` in the `env` of your personal settings
+   (`~/.claude/settings.json`, or the gitignored
+   `.claude/settings.local.json`), for example for runs nobody watches,
+   where the gate's prompt would wait for an answer that never comes. The
+   gate then runs no check and never asks. CI's required checks still run
+   on every commit of the PR. No other hook reads it. **Don't commit it.**
+
 There is **no in-band bypass** (no `CLAUDE_HOOKS_BYPASS=…` env var, no
 sentinel comment in the command). A programmatic bypass would defeat
 the guard because the agent itself could prepend it. Friction is the
-feature.
+feature. `FABRIC_PR_GATE=off` in front of a command does nothing: a hook
+gets the environment of Claude Code, not the command's.
 
 ## Social contract
 

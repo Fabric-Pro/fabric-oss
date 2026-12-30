@@ -109,12 +109,18 @@ const CALLER_HANDLED_TURN_CODES: ReadonlySet<string> = new Set([
 	"TURN_STATE_UNAVAILABLE",
 ]);
 
-function isCallerHandledOrchestratorRefusal(
+function isCallerHandledChatRefusal(
 	url: string,
 	status: number,
 	code: unknown,
 ): boolean {
 	return (
+		(status === 400 &&
+			code === "AI_GATEWAY_MISSING" &&
+			[
+				"/api/agents/fabric-ai/stream",
+				"/api/agents/fabric-ai/orchestrator-temporal/stream",
+			].includes(new URL(url, window.location.origin).pathname)) ||
 		(url.includes("/api/agents/fabric-ai/orchestrator-temporal") &&
 			typeof code === "string" &&
 			CALLER_HANDLED_TURN_CODES.has(code)) ||
@@ -503,7 +509,7 @@ export function CopilotFetchErrorInterceptor() {
 						  }
 						| undefined;
 					if (
-						isCallerHandledOrchestratorRefusal(
+						isCallerHandledChatRefusal(
 							url,
 							response.status,
 							body?.code,

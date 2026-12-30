@@ -22,7 +22,7 @@
  */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -263,6 +263,23 @@ beforeEach(() => {
 });
 
 describe("ProjectDetails — ?tab= deep link wiring", () => {
+	it("keeps the initial source workspace mounted if the project profile changes", async () => {
+		const client = makeClient();
+		renderWithClient(<ProjectDetails projectId="proj-1" />, client);
+		const context = await screen.findByTestId(
+			"dynamic-tab-stub-ProjectContextsList",
+		);
+		await act(async () => {
+			client.setQueriesData(
+				{ queryKey: ["projects.get"] },
+				{ project: { ...TEST_PROJECT, engagementProfile: "EXPLORE" } },
+			);
+			await new Promise((resolve) => setTimeout(resolve, 1));
+		});
+		expect(screen.getByTestId("dynamic-tab-stub-ProjectContextsList")).toBe(
+			context,
+		);
+	});
 	it("gives a deep-linked run the project area and preserves its route", async () => {
 		nav.state.search = "tab=stories&loopStory=story-1&loopRun=run-1";
 		renderWithClient(<ProjectDetails projectId="proj-1" />);
@@ -286,6 +303,7 @@ describe("ProjectDetails — ?tab= deep link wiring", () => {
 		expect(
 			await screen.findByTestId("dynamic-tab-stub-DocumentsList"),
 		).toBeInTheDocument();
+		expect(screen.queryByTestId("breadcrumbs-stub")).toBeNull();
 		expect(nav.state.search).toBe("");
 	});
 
@@ -341,7 +359,7 @@ describe("ProjectDetails — ?tab= deep link wiring", () => {
 		renderWithClient(<ProjectDetails projectId="proj-1" />);
 
 		expect(
-			await screen.findByTestId("dynamic-tab-stub-ProjectOverview"),
+			await screen.findByTestId("dynamic-tab-stub-ProjectContextsList"),
 		).toBeInTheDocument();
 		expect(nav.state.search).toBe("tab=bogus");
 		expect(nav.replace).not.toHaveBeenCalled();
@@ -356,7 +374,7 @@ describe("ProjectDetails — ?tab= deep link wiring", () => {
 		renderWithClient(<ProjectDetails projectId="proj-1" />);
 
 		expect(
-			await screen.findByTestId("dynamic-tab-stub-ProjectOverview"),
+			await screen.findByTestId("dynamic-tab-stub-ProjectContextsList"),
 		).toBeInTheDocument();
 		expect(
 			screen.queryByRole("button", { name: /^pipeline$/i }),
@@ -373,7 +391,7 @@ describe("ProjectDetails — ?tab= deep link wiring", () => {
 		renderWithClient(<ProjectDetails projectId="proj-1" />);
 
 		expect(
-			await screen.findByTestId("dynamic-tab-stub-ProjectOverview"),
+			await screen.findByTestId("dynamic-tab-stub-ProjectContextsList"),
 		).toBeInTheDocument();
 	});
 });

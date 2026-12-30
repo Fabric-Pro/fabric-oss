@@ -3,9 +3,12 @@ import { afterEach, expect, it, vi } from "vitest";
 import { emitCancelEvent } from "../../lib/cancel-telemetry";
 import { useOrchestratorTurnState } from "../useOrchestratorTurnState";
 
+const realtime = vi.hoisted(() => ({
+	calls: [] as { id: string; name: string; status: "complete" }[],
+}));
 vi.mock("../useOrchestratorPartyKit", () => ({
 	useOrchestratorPartyKit: () => ({
-		toolCalls: [],
+		toolCalls: realtime.calls,
 		reset: vi.fn(),
 		notifyStepStart: vi.fn(),
 	}),
@@ -221,4 +224,26 @@ it("ignores a late deferred clear from a stopped message", () => {
 		result.current.flushStreamingText();
 	});
 	expect(result.current.messages.at(-1)?.content).toBe("Kept tail");
+});
+
+it("keeps live evidence stable during unrelated renders and refreshes on new calls", () => {
+	realtime.calls = [
+		{ id: "one", name: "project_rag_query", status: "complete" },
+	];
+	try {
+		const { result, rerender } = renderHook(() =>
+			useOrchestratorTurnState({}),
+		);
+		const first = result.current.view.streamingToolCalls;
+		rerender();
+		expect(result.current.view.streamingToolCalls).toBe(first);
+		realtime.calls = [
+			...realtime.calls,
+			{ id: "two", name: "workspace_rag_query", status: "complete" },
+		];
+		rerender();
+		expect(result.current.view.streamingToolCalls).toHaveLength(2);
+	} finally {
+		realtime.calls = [];
+	}
 });

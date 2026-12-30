@@ -35,10 +35,6 @@
 		"decision": "raw",
 		"reason": "Creation form values before any Overview item exists."
 	},
-	"apps/web/modules/saas/projects/components/ProjectHeader.tsx": {
-		"decision": "raw",
-		"reason": "UI display only."
-	},
 	"apps/web/modules/saas/projects/components/ProjectOverview.tsx": {
 		"decision": "raw",
 		"reason": "UI display only; the Overview shows states itself."

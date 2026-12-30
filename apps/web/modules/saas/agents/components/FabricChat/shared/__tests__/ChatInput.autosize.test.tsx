@@ -8,6 +8,8 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { TooltipProvider } from "@ui/components/tooltip";
 import { describe, expect, it, vi } from "vitest";
 import { ChatInput } from "../ChatInput";
+import { useStellaDraft } from "../use-stella-draft";
+import { evidenceMessage } from "./project-evidence-fixture";
 
 vi.mock("next-intl", () => ({
 	useTranslations: () => (key: string) => key,
@@ -202,3 +204,84 @@ it("does not offer an empty options panel and lets long drawer questions wrap", 
 	);
 	expect(screen.getByText(starter.question)).toBeVisible();
 });
+
+it("waits for meeting notes or a transcript before starting an empty chat", () => {
+	const send = vi.fn();
+	const attach = vi.fn();
+	const view = (value: string, needsMeetingNotes = true) => (
+		<TooltipProvider>
+			<ChatInput
+				variant="hero"
+				starter={{
+					name: "Extract meeting decisions",
+					question: "Where are the notes?",
+					prompt: "Prompt",
+					remove: vi.fn(),
+					editPrompt: vi.fn(),
+				}}
+				value={value}
+				onSend={send}
+				onChange={vi.fn()}
+				needsMeetingNotes={needsMeetingNotes}
+				onAttachClick={attach}
+			/>
+		</TooltipProvider>
+	);
+	const { rerender } = render(view(" "));
+	const field = screen.getByRole("textbox", { name: /Paste meeting notes/ });
+	expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+	fireEvent.keyDown(field, { key: "Enter" });
+	expect(send).not.toHaveBeenCalled();
+	fireEvent.click(screen.getByRole("button", { name: "Attach transcript" }));
+	expect(attach).toHaveBeenCalledOnce();
+	rerender(view("We agreed to ship."));
+	expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
+	rerender(view("", false));
+	expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
+});
+
+it.each(["default", "hero"] as const)(
+	"keeps project evidence separate from the editable %s question",
+	(variant) => {
+		const send = vi.fn();
+		function Composer() {
+			const draft = useStellaDraft(evidenceMessage);
+			return (
+				<TooltipProvider>
+					<ChatInput
+						variant={variant}
+						value={draft.notes}
+						evidence={draft.evidence}
+						onChange={draft.editNotes}
+						onSend={() => send(draft.input)}
+					/>
+				</TooltipProvider>
+			);
+		}
+		render(<Composer />);
+		const field = screen.getByRole("textbox");
+		expect(field).toHaveValue("What changed?");
+		expect(screen.queryByText("Check pickup")).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: /Review notes/ }));
+		expect(screen.getByText("Check pickup")).toBeVisible();
+		expect(screen.getByText(/example.ts:42/)).toBeVisible();
+		expect(screen.queryByRole("img")).toBeNull();
+		const ask = (value: string) => {
+			fireEvent.change(field, { target: { value } });
+			fireEvent.keyDown(field, { key: "Enter" });
+		};
+		ask(" ");
+		ask("x".repeat(100000));
+		expect(screen.getByRole("alert")).toBeVisible();
+		expect(send).not.toHaveBeenCalled();
+		ask("Review this");
+		expect(send).toHaveBeenCalledWith(
+			evidenceMessage.replace("What changed?", "Review this"),
+		);
+		fireEvent.click(screen.getByRole("button", { name: "removeEvidence" }));
+		expect(field).toHaveFocus();
+		expect(field).toHaveValue("Review this");
+		fireEvent.keyDown(field, { key: "Enter" });
+		expect(send).toHaveBeenLastCalledWith("Review this");
+	},
+);

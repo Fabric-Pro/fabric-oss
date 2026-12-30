@@ -3,11 +3,10 @@ import { listAgentTemplateInstances } from "@repo/database";
 import { z } from "zod";
 import {
 	Permissions,
-	requirePermission,
+	requireInputOrgPermission,
 	resolveOrganizationId,
 	tenantProtectedProcedure,
 } from "../../../../orpc/procedures";
-import { verifyOrganizationMembership } from "../../../organizations/lib/membership";
 
 const agentInstanceStatusSchema = z.enum([
 	"DRAFT",
@@ -37,7 +36,11 @@ const listInputSchema = z.object({
 });
 
 export const listInstancesProcedure = tenantProtectedProcedure
-	.use(requirePermission(Permissions.AGENT_TEMPLATE_READ))
+	.use(
+		requireInputOrgPermission(Permissions.AGENT_TEMPLATE_READ, {
+			requireOrganization: true,
+		}),
+	)
 	.input(listInputSchema)
 	.handler(async ({ input, context }) => {
 		const organizationId = resolveOrganizationId(
@@ -45,22 +48,9 @@ export const listInstancesProcedure = tenantProtectedProcedure
 			context.session,
 		);
 
-		// Verify organization membership if an organizationId is provided
-		let verifiedOrgId: string | null = null;
-		if (organizationId) {
-			const membership = await verifyOrganizationMembership(
-				organizationId,
-				context.user.id,
-			);
-			if (membership) {
-				verifiedOrgId = organizationId;
-			}
-			// If not a member, don't include org instances (silently exclude)
-		}
-
 		const { instances, total } = await listAgentTemplateInstances({
 			userId: context.user.id,
-			organizationId: verifiedOrgId,
+			organizationId,
 			templateId: input.templateId,
 			status: input.status as AgentInstanceStatus | AgentInstanceStatus[],
 			isActive: input.isActive,

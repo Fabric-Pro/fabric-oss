@@ -1,4 +1,7 @@
+import { createHash } from "node:crypto";
+import { createFabric } from "@fabricorg/sdk";
 import { Permissions } from "@repo/permissions";
+import { createSelectedContextAssembler } from "@repo/rag/lib/context-continuity";
 import { ContextAssemblyError } from "@repo/rag/lib/context-continuity/contracts";
 import { Hono } from "hono";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -224,4 +227,89 @@ describe("REST context assembly transport", () => {
 			expect(await response.text()).not.toContain("example-secret");
 		}
 	});
+});
+
+it("preserves budget and rejects invalid limits before reading", async () => {
+	const short = await request({ selections: [ref], focus: "x" });
+	expect(short.status).toBe(400);
+	expect(await short.text()).toContain("focus");
+	const invalid = await request({ selections: [ref], maxContentTokens: 255 });
+	expect(invalid.status).toBe(400);
+	expect(await invalid.text()).toContain("maxContentTokens");
+	expect(m.assemble).not.toHaveBeenCalled();
+	expect(
+		(
+			await request({
+				selections: [ref],
+				semantic: true,
+				focus: "order pickup",
+				maxContentTokens: 1024,
+			})
+		).status,
+	).toBe(200);
+	expect(m.assemble).toHaveBeenCalledWith(
+		expect.objectContaining({
+			organizationId: ctx.organizationId,
+			userId: ctx.userId,
+		}),
+		{
+			selections: [{ ...ref, required: true }],
+			semantic: true,
+			focus: "order pickup",
+			maxContentTokens: 1024,
+		},
+	);
+});
+
+it("round-trips budgeted evidence from SDK through REST and refuses revoked pins", async () => {
+	const content = "Store filters for each account. ".repeat(400);
+	const revision = createHash("sha256").update(content).digest("hex");
+	const readProject = vi.fn(async () => ({
+		sourceKind: "project_context" as const,
+		sourceId: ref.sourceId,
+		organizationId: "example-org",
+		projectId: "example-project",
+		title: "Order review",
+		content,
+		revision,
+		byteLength: Buffer.byteLength(content),
+		indexingExcluded: false,
+		readMode: "direct" as const,
+	}));
+	m.assemble.mockImplementation(
+		createSelectedContextAssembler({
+			authorizeProject: vi.fn(async () => {}),
+			readProject,
+			readWorkspace: vi.fn(),
+		}),
+	);
+	const server = new Hono().route("/api/v1", app({ ...ctx, scopes: ["*"] }));
+	const client = createFabric({
+		apiKey: "synthetic-key",
+		baseUrl: "https://example.com",
+		fetch: async (url, init) => server.request(url, init),
+	});
+	const contexts = client.withoutContext().contexts;
+	const packet = await contexts.assemble("example-project", {
+		selections: [{ ...ref, sourceKind: "project_context" }],
+		maxContentTokens: 512,
+	});
+	expect(packet.contentBudget?.used).toBe(512);
+	expect(packet.sources[0].citation).toMatchObject({
+		sourceId: ref.sourceId,
+		revision,
+	});
+	expect(packet.sources[0].truncated).toBe(true);
+	expect(content.startsWith(packet.sources[0].content)).toBe(true);
+	const pins = {
+		selections: packet.sources.map((s) => s.ref),
+		maxContentTokens: 512,
+	};
+	expect(await contexts.assemble("example-project", pins)).toEqual(packet);
+	readProject.mockClear();
+	m.permissions.mockResolvedValue({ ...ctx, permissions: [] });
+	await expect(
+		contexts.assemble("example-project", pins),
+	).rejects.toMatchObject({ status: 403 });
+	expect(readProject).not.toHaveBeenCalled();
 });

@@ -78,6 +78,18 @@ export const processCompanyContextFileProcedure = tenantProtectedProcedure
 		if (isCompanySourceDeleting(source)) {
 			throw new ORPCError("CONFLICT", { message: FILE_DELETING_MESSAGE });
 		}
+		// A client may have lost the first response. Return the observed
+		// file status without starting another workflow or changing the row.
+		if (
+			source.extractionStatus === "EXTRACTING" ||
+			source.extractionStatus === "COMPLETED"
+		) {
+			return {
+				sourceId,
+				status: source.extractionStatus,
+				message: "This file was already submitted.",
+			};
+		}
 		if (source.extractionStatus !== "PENDING") {
 			throw new ORPCError("BAD_REQUEST", {
 				message: `Cannot process a source with status: ${source.extractionStatus}`,

@@ -194,6 +194,9 @@ vi.mock("@repo/rag", async () => ({
 	).retrieveProjectContexts,
 	contextMetaHeader: () => "",
 	formatContextsForPrompt: () => "",
+	packContextPassagesForPrompt: (
+		await import("@repo/rag/lib/project-contexts/retrieval")
+	).packContextPassagesForPrompt,
 	resolveCompanyEmbeddingModel: async () => ({
 		supported: true,
 		identity: "example-model",

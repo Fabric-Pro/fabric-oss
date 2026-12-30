@@ -195,6 +195,28 @@ describe("deliberate exclusions stay silent", () => {
 		},
 	);
 
+	it.each(["stream", "orchestrator-temporal/stream"])(
+		"leaves provider setup to the inline chat notice for %s",
+		async (path) => {
+			await fireAt(
+				`/api/agents/fabric-ai/${path}`,
+				() =>
+					new Response(
+						JSON.stringify({
+							code: "AI_GATEWAY_MISSING",
+							error: "No AI provider configured.",
+						}),
+						{
+							status: 400,
+							headers: { "Content-Type": "application/json" },
+						},
+					),
+			);
+			await new Promise((r) => setTimeout(r, 20));
+			expect(toast.error).not.toHaveBeenCalled();
+		},
+	);
+
 	it("still surfaces a turn code from any other AI endpoint", async () => {
 		await fireAt(
 			"/api/agents/fabric-ai/stream",

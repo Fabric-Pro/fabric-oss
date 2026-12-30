@@ -3,6 +3,8 @@ import { createFabric, FabricError } from "../src/index.js";
 
 describe("selected context SDK", () => {
 	const input = {
+		semantic: true,
+		focus: "order pickup",
 		selections: [
 			{
 				sourceKind: "project_context" as const,
@@ -88,4 +90,37 @@ describe("selected context SDK", () => {
 		).rejects.toThrow("stopped");
 		expect(fetch).not.toHaveBeenCalled();
 	});
+});
+
+it("round trips the content budget without a separate lookup", async () => {
+	const input = {
+		selections: [
+			{
+				sourceKind: "project_context" as const,
+				sourceId: "example-source",
+			},
+		],
+		maxContentTokens: 1024,
+	};
+	const contentBudget = {
+		limit: 1024,
+		used: 965,
+		byteFallback: false,
+		encoding: "cl100k_base",
+	};
+	const fetch = vi.fn<typeof globalThis.fetch>(
+		async () =>
+			new Response(JSON.stringify({ data: { contentBudget } }), {
+				headers: { "content-type": "application/json" },
+			}),
+	);
+	const client = createFabric({
+		apiKey: "example-key",
+		baseUrl: "https://example.com",
+		fetch,
+	});
+	const packet = await client.contexts.assemble("example-project", input);
+	expect(packet.contentBudget).toEqual(contentBudget);
+	expect(JSON.parse(String(fetch.mock.calls[0][1]?.body))).toEqual(input);
+	expect(fetch).toHaveBeenCalledOnce();
 });

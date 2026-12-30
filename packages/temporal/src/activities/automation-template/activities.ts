@@ -1,3 +1,4 @@
+import { automationTemplateScope } from "@repo/database/prisma/queries/lib/automation-template-scope";
 /**
  * Automation Template Activities
  *
@@ -57,12 +58,12 @@ export async function createTemplate(
 export async function createTemplateFromTask(
 	input: CreateTemplateFromTaskInput,
 ): Promise<{ templateId: string; parameters: TemplateParameter[] }> {
-	// Fetch the browser task with strict tenant isolation
-	// Organization context: only tasks belonging to the org
-	// Personal context: only personal tasks (organizationId is null)
-	const tenantFilter = input.organizationId
-		? { organizationId: input.organizationId }
-		: { userId: input.userId, organizationId: null };
+	// Recorded tasks can contain private actions. Recheck ownership at execution time.
+	const tenantFilter = automationTemplateScope(
+		input.organizationId,
+		input.userId,
+		"owned",
+	);
 
 	const task = await db.browserTask.findFirst({
 		where: {
@@ -174,12 +175,11 @@ export async function getTemplate(input: {
 	tags: string[];
 	useCount: number;
 } | null> {
-	// Get template with strict tenant isolation
-	// Organization context: only org templates
-	// Personal context: only personal templates (organizationId is null)
-	const tenantFilter = input.organizationId
-		? { organizationId: input.organizationId }
-		: { userId: input.userId, organizationId: null };
+	const tenantFilter = automationTemplateScope(
+		input.organizationId,
+		input.userId,
+		"visible",
+	);
 
 	const template = await db.automationTemplate.findFirst({
 		where: {
@@ -227,18 +227,11 @@ export async function listTemplates(input: ListTemplatesInput): Promise<{
 	const limit = input.limit ?? 20;
 	const offset = input.offset ?? 0;
 
-	// Build where clause with strict tenant isolation
-	// Organization context: show org templates (optionally include public ones within same org)
-	// Personal context: show only personal templates (organizationId is null)
-	const tenantFilter = input.organizationId
-		? {
-				organizationId: input.organizationId,
-				...(input.includePublic ? {} : { isPublic: false }),
-			}
-		: {
-				userId: input.userId,
-				organizationId: null,
-			};
+	const tenantFilter = automationTemplateScope(
+		input.organizationId,
+		input.userId,
+		input.includePublic ? "visible" : "private",
+	);
 
 	const where: Prisma.AutomationTemplateWhereInput = {
 		...tenantFilter,
@@ -277,12 +270,11 @@ export async function listTemplates(input: ListTemplatesInput): Promise<{
 export async function updateTemplate(
 	input: UpdateTemplateInput,
 ): Promise<{ templateId: string; version: number }> {
-	// Verify ownership with strict tenant isolation
-	// Organization context: only update org templates
-	// Personal context: only update personal templates (organizationId is null)
-	const tenantFilter = input.organizationId
-		? { organizationId: input.organizationId }
-		: { userId: input.userId, organizationId: null };
+	const tenantFilter = automationTemplateScope(
+		input.organizationId,
+		input.userId,
+		"owned",
+	);
 
 	const existing = await db.automationTemplate.findFirst({
 		where: {
@@ -298,7 +290,7 @@ export async function updateTemplate(
 	}
 
 	const template = await db.automationTemplate.update({
-		where: { id: input.templateId },
+		where: { id: input.templateId, ...tenantFilter },
 		data: {
 			...(input.name ? { name: input.name } : {}),
 			...(input.description !== undefined
@@ -331,12 +323,11 @@ export async function updateTemplate(
 export async function deleteTemplate(
 	input: DeleteTemplateInput,
 ): Promise<{ deleted: boolean }> {
-	// Delete template with strict tenant isolation
-	// Organization context: only delete org templates
-	// Personal context: only delete personal templates (organizationId is null)
-	const tenantFilter = input.organizationId
-		? { organizationId: input.organizationId }
-		: { userId: input.userId, organizationId: null };
+	const tenantFilter = automationTemplateScope(
+		input.organizationId,
+		input.userId,
+		"owned",
+	);
 
 	const result = await db.automationTemplate.deleteMany({
 		where: {

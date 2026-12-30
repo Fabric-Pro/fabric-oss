@@ -1,3 +1,7 @@
+import {
+	meetingOpening,
+	referencesMeetingUpload,
+} from "@repo/agent-prompts/meeting-decisions";
 /**
  * Pure workflow-safe helpers for grounded inline attachment turns.
  *
@@ -44,6 +48,50 @@ export function isPlainChatTurn(
 		isUnscopedChat(input, companyHint) &&
 		!input.attachmentManifest?.length &&
 		!input.attachedDocumentIds?.length
+	);
+}
+
+export const MEETING_READ_PATCH = "orch-stella-meeting-read-v1";
+
+export function isMeetingUpload(
+	input: OrchestratorWorkflowInput,
+	companyHint?: string | null,
+) {
+	return (
+		input.rawUserMessage === meetingOpening &&
+		isSingleUpload(input, companyHint)
+	);
+}
+
+export const ATTACHMENT_REFERENCE_PATCH = "orch-stella-attachment-reference-v1";
+export function isAttachmentReference(
+	input: OrchestratorWorkflowInput,
+	companyHint?: string | null,
+) {
+	const question = input.rawUserMessage;
+	if (!question || !isSingleUpload(input, companyHint)) {
+		return false;
+	}
+	return (
+		referencesMeetingUpload(question) ||
+		/^(?:please )?(?:read|use|summari[sz]e|recap|describe|review) (?:this|these|the) (?:attached )?(?:meeting )?(?:notes|files?|documents?|transcripts?|attachments?)[.!]?$/i.test(
+			question,
+		)
+	);
+}
+
+function isSingleUpload(
+	input: OrchestratorWorkflowInput,
+	companyHint?: string | null,
+) {
+	return (
+		isUnscopedChat(input, companyHint) &&
+		!input.policyContext &&
+		!input.history?.length &&
+		input.hasCompleteInlineAttachments === true &&
+		input.attachmentManifest?.length === 1 &&
+		input.attachmentManifest[0].status === "extracted" &&
+		input.attachedDocumentIds?.length === 1
 	);
 }
 

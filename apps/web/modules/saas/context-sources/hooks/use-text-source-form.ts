@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 import type {
 	ContextSourceAdded,
@@ -23,6 +23,7 @@ export function useTextSourceForm({
 	onComplete,
 }: UseTextSourceFormOptions) {
 	const queryClient = useQueryClient();
+	const submitting = useRef(false);
 	const [title, setTitle] = useState("");
 	const [content, setContent] = useState("");
 
@@ -33,10 +34,23 @@ export function useTextSourceForm({
 			// Fires on every successful TEXT submit. The Text tab's only call
 			// site is `submit` ⇒ one report per row, matching the File / Link
 			// patterns.
-			onSourceAdded?.({ contextType: "TEXT" });
-			toast.success("Context added successfully");
-			queryClient.invalidateQueries({ queryKey: adapter.listQueryKey });
-			onComplete();
+			try {
+				onSourceAdded?.({ contextType: "TEXT" });
+			} catch {
+				/* A saved note is still a success. */
+			}
+			try {
+				toast.success("Context added successfully");
+				queryClient.invalidateQueries({
+					queryKey: adapter.listQueryKey,
+				});
+				onComplete();
+			} catch {
+				/* A UI failure cannot undo this insert. */
+			}
+		},
+		onSettled: () => {
+			submitting.current = false;
 		},
 		onError: (error) => {
 			toast.error(`Failed to add context: ${error.message}`);
@@ -49,6 +63,10 @@ export function useTextSourceForm({
 			return;
 		}
 
+		if (submitting.current) {
+			return;
+		}
+		submitting.current = true;
 		createTextMutation.mutate({
 			title: title.trim(),
 			content: content.trim(),

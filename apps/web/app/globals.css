@@ -4,6 +4,9 @@
 @import "@repo/tailwind-config/theme.css";
 @import "@repo/tailwind-config/tailwind-animate.css";
 
+/* Stella workspace and menus */
+@import "./stella.css";
+
 @source "../node_modules/fumadocs-ui/dist/**/*.js";
 @source "../node_modules/streamdown/dist/index.js";
 /* The dev log quotes CSS warnings back as class candidates; scanning it rebuilds the CSS in a loop. */
@@ -1586,62 +1589,6 @@ html:root .copilotKitHeader {
 }
 
 /*
- * Advisor landing. The heading is the one place in the app set at medium
- * weight: Cosmos sets its "Your guide to" line at 36px/500 with tight
- * tracking, and at that size 400 reads thin. The glyphs are the decorative
- * marks that drift around the composer; they are mono, mostly ink at low
- * opacity, three of them coloured, and they stop for reduced motion.
- */
-.advisor-title {
-	font-size: 24px;
-	font-weight: 600;
-	line-height: 32px;
-	letter-spacing: -0.015em;
-}
-
-.advisor-glyph {
-	position: absolute;
-	font-family: var(--font-mono), ui-monospace, monospace;
-	font-size: 13px;
-	line-height: 1;
-	color: var(--muted-foreground);
-	opacity: 0;
-	pointer-events: none;
-	user-select: none;
-	animation: advisor-glyph-drift var(--glyph-duration, 9s) ease-in-out infinite;
-	animation-delay: var(--glyph-delay, 0s);
-	will-change: transform, opacity;
-}
-
-@keyframes advisor-glyph-drift {
-	0% {
-		opacity: 0;
-		transform: translate3d(0, 6px, 0);
-	}
-	18% {
-		opacity: 0.55;
-	}
-	50% {
-		opacity: 0.7;
-		transform: translate3d(var(--glyph-dx, 2px), -6px, 0);
-	}
-	82% {
-		opacity: 0.35;
-	}
-	100% {
-		opacity: 0;
-		transform: translate3d(0, -14px, 0);
-	}
-}
-
-@media (prefers-reduced-motion: reduce) {
-	.advisor-glyph {
-		animation: none;
-		opacity: 0.35;
-	}
-}
-
-/*
  * `secondary` used to be a teal accent, and ~140 call sites still colour an
  * icon or a label with `text-secondary`. In the neutral palette it is a
  * surface token (#f4f4f4 light, #262626 dark), so that text vanished into
@@ -1708,4 +1655,3 @@ html.high-contrast ::selection {
 	background-color: var(--foreground);
 	color: var(--background);
 }
-

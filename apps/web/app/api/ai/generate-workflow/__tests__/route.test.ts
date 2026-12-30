@@ -247,3 +247,69 @@ describe("POST /api/ai/generate-workflow — usage limit reached during the call
 		});
 	});
 });
+
+it("sends a compact graph without private settings, snapshots or layout", async () => {
+	const log = vi.spyOn(console, "log").mockImplementation(() => {});
+	try {
+		const result = await generate({
+			prompt: PROMPT,
+			mode: "modify",
+			existingWorkflow: {
+				nodes: [
+					{
+						id: "a",
+						type: "condition",
+						position: { x: 20, y: 200 },
+						data: {
+							label: "Review",
+							config: {
+								headers: { authorization: "private-value" },
+								body: "x".repeat(8000),
+							},
+							output: "snapshot",
+						},
+					},
+				],
+				edges: [
+					{
+						id: "branch",
+						source: "a",
+						target: "b",
+						sourceHandle: "yes",
+						data: "private-value",
+					},
+				],
+			},
+		});
+		expect(result.status).toBe(200);
+		const prompt = generateText.mock.calls[0][0].prompt;
+		expect(prompt).toContain('"label":"Review"');
+		expect(prompt).toContain('"sourceHandle":"yes"');
+		expect(prompt).not.toMatch(
+			/private-value|snapshot|position|config|xxxxxxxx/,
+		);
+		expect(JSON.stringify(log.mock.calls)).not.toContain(PROMPT);
+	} finally {
+		log.mockRestore();
+	}
+});
+it("rejects oversized instructions and graph context before model resolution", async () => {
+	expect((await generate({ prompt: "x".repeat(4001) })).status).toBe(400);
+	expect(
+		(
+			await generate({
+				prompt: PROMPT,
+				mode: "modify",
+				existingWorkflow: {
+					nodes: Array.from({ length: 100 }, (_, i) => ({
+						id: String(i),
+						type: "trigger",
+						data: { label: "a".repeat(400) },
+					})),
+					edges: [],
+				},
+			})
+		).status,
+	).toBe(400);
+	expect(getAIModelWithMetadata).not.toHaveBeenCalled();
+});

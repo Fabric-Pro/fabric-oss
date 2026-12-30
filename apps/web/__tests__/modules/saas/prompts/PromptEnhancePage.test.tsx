@@ -201,7 +201,7 @@ describe("PromptEnhancePage — full-bleed CopilotSidebar host", () => {
 	});
 
 	it.each([
-		[false, "md:left-[72px]"],
+		[false, "md:left-[56px]"],
 		[true, "md:left-[232px]"],
 	])(
 		"starts its fixed chrome at the rail edge (rail expanded: %s)",

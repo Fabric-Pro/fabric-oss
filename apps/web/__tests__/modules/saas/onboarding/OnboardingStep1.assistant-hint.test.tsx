@@ -1,7 +1,7 @@
 /**
  * The onboarding step tells a new user where the AI assistant lives before
  * they reach the app. The wizard renders outside `FabricAgentLauncherProvider`,
- * so the hint is text, not a button: it names the sidebar "Ask Stella" button
+ * so the hint is text, not a button: it names the sidebar "Stella" button
  * and shows the launcher's own shortcut label, which must stay in step with
  * the launcher ("⌘J" on macOS, "Ctrl+J" elsewhere).
  *
@@ -75,7 +75,7 @@ const repoRoot = path.resolve(
 
 /** The paragraph's own text holds the button name; the shortcut is in its `<kbd>`. */
 function getHint() {
-	return screen.getByText(/Ask Stella/);
+	return screen.getByText(/Stella/);
 }
 
 describe("OnboardingStep1 — AI assistant hint", () => {
@@ -87,7 +87,7 @@ describe("OnboardingStep1 — AI assistant hint", () => {
 		vi.restoreAllMocks();
 	});
 
-	it("names the Ask Stella button and shows the macOS shortcut in a <kbd>", async () => {
+	it("names the Stella button and shows the macOS shortcut in a <kbd>", async () => {
 		setPlatform("MacIntel");
 		renderStep();
 
@@ -139,7 +139,7 @@ describe("OnboardingStep1 — AI assistant hint", () => {
 		expect(html).not.toContain("⌘J");
 	});
 
-	// The hint names the sidebar button in prose, and NavBar hardcodes that
+	// The hint names the sidebar button in prose, and NavBar translates that
 	// label. A rename there would strand the hint with no other test failing.
 	it("names the label the sidebar button actually shows", () => {
 		const navSource = readFileSync(
@@ -150,9 +150,12 @@ describe("OnboardingStep1 — AI assistant hint", () => {
 			"utf8",
 		);
 
-		expect(navSource).toContain('Ask Stella{" "}');
-		expect(en.onboarding.account.assistantHint).toContain("Ask Stella");
-		expect(de.onboarding.account.assistantHint).toContain("Ask Stella");
+		expect(navSource).toContain('t("app.menu.aiChatbot")');
+		for (const catalog of [en, de]) {
+			expect(catalog.onboarding.account.assistantHint).toContain(
+				catalog.app.menu.aiChatbot,
+			);
+		}
 	});
 
 	// The launcher module is large and the step needs only the label, so it
@@ -171,7 +174,7 @@ describe("OnboardingStep1 — AI assistant hint", () => {
 		expect(stepSource).not.toContain("FabricAgentLauncher");
 	});
 
-	// Below `md` the sidebar shows no "Ask Stella" label and a phone has no
+	// Below `md` the sidebar shows no "Stella" label and a phone has no
 	// keyboard, so the hint follows the labelled button's own breakpoint.
 	it("is hidden on small screens, where the labelled button is not shown", () => {
 		renderStep();

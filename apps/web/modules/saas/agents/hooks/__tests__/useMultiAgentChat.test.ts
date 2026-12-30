@@ -3,7 +3,7 @@
  * that thread (the open conversation deleted, a new chat, another
  * conversation), the turn is no longer followed or shown.
  */
-import { renderHook } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const turns = vi.hoisted(
@@ -132,4 +132,54 @@ describe("useMultiAgentChat: the live turn follows its thread", () => {
 		expect(turns[1]?.threadId).toBe("conv-1");
 		expect(turns[1]?.attach).toHaveBeenCalledTimes(1);
 	});
+});
+
+it("keeps an explicit local selection when a previous multi-agent turn arrives late", () => {
+	const setFirst = vi.fn();
+	const { result, rerender } = renderHook(
+		(ready: boolean) =>
+			useMultiAgentChat({
+				offered: true,
+				organizationId: "org-1",
+				conversationId: "conv-1",
+				latest: ready ? latest : undefined,
+				first: null,
+				setFirst,
+				persist: vi.fn(),
+				onConversationStarted: vi.fn(),
+			}),
+		{ initialProps: false },
+	);
+	const local = { agentId: "ollama:local", name: "Local", chatOnly: true };
+	act(() => result.current.toggle(local));
+	rerender(true);
+	expect(setFirst).toHaveBeenCalledTimes(1);
+	expect(setFirst).toHaveBeenCalledWith(local);
+	expect(result.current.extraAgents).toEqual([]);
+});
+
+it("does not reinstate saved agents after clearing a chat-only model", () => {
+	const setFirst = vi.fn();
+	const local = { agentId: "ollama:local", name: "Local", chatOnly: true };
+	const { result } = renderHook(() =>
+		useMultiAgentChat({
+			offered: true,
+			organizationId: "org-1",
+			conversationId: "conv-1",
+			latest: undefined,
+			first: local,
+			setFirst,
+			persist: vi.fn(),
+			onConversationStarted: vi.fn(),
+		}),
+	);
+	act(() => result.current.toggle(local));
+	act(() =>
+		result.current.restoreSaved(
+			{ agentId: "model:other", name: "Other" },
+			[],
+		),
+	);
+	expect(setFirst).toHaveBeenCalledTimes(1);
+	expect(setFirst).toHaveBeenCalledWith(null);
 });

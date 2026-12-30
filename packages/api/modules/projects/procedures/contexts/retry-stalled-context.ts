@@ -12,7 +12,8 @@
  * The guard is the stall verdict itself, read for one row: in flight, with an
  * extraction lifecycle, and quiet for longer than the window the banner uses —
  * no write to the row, or a processing job that stopped heartbeating. Anything
- * else is refused. Failed Notion pages with saved text instead require the
+ * else is refused except a direct upload with no text whose last workflow
+ * has stopped. Failed Notion pages with saved text instead require the
  * full embedding retry quiet window below; pending Notion pages use the stall
  * verdict. A run with a live job heartbeat is refused, and a live
  * integration whose status never moves has nothing to restart.
@@ -37,6 +38,7 @@
  */
 import { ORPCError } from "@orpc/server";
 import {
+	canEditProject,
 	createBackgroundJob,
 	db,
 	failBackgroundJob,
@@ -60,6 +62,7 @@ import { STALL_MINUTES_BY_SOURCE } from "../../../capabilities/thresholds";
 import {
 	CONTEXT_EMBEDDING_RETRY_WINDOW_MS,
 	hasExtractionLifecycle,
+	isEmptyDirectUpload,
 } from "../../lib/extraction-lifecycle";
 import {
 	providerWorkflowArgs,
@@ -146,6 +149,38 @@ export const retryStalledContextProcedure = tenantProtectedProcedure
 					"Only an unindexed pending or failed Notion source can be retried.",
 			});
 		}
+		const emptyUpload = isEmptyDirectUpload(existing);
+		const failedFile =
+			existing.extractionStatus === "FAILED" && emptyUpload;
+		const metadata =
+			existing.metadata &&
+			typeof existing.metadata === "object" &&
+			!Array.isArray(existing.metadata)
+				? existing.metadata
+				: {};
+		const initialId = `project-context-processing-${existing.id}`;
+		const previousRetry =
+			typeof metadata.uploadRetryId === "string" &&
+			metadata.uploadRetryId.startsWith(`${initialId}-retry-`)
+				? metadata.uploadRetryId
+				: undefined;
+		// A lost start acknowledgement may leave the claim in EXTRACTING.
+		// It must still pass the stall threshold and use the non-destructive path.
+		const recoveringUpload =
+			failedFile ||
+			(emptyUpload &&
+				!!previousRetry &&
+				existing.extractionStatus === "EXTRACTING");
+		if (
+			recoveringUpload &&
+			(!organizationId ||
+				!(await canEditProject(input.projectId, user.id)))
+		) {
+			throw new ORPCError("FORBIDDEN", {
+				message:
+					"You need permission to edit this project to retry a file.",
+			});
+		}
 		if (!hasExtractionLifecycle(existing)) {
 			throw new ORPCError("BAD_REQUEST", {
 				message:
@@ -154,6 +189,7 @@ export const retryStalledContextProcedure = tenantProtectedProcedure
 		}
 		if (
 			!retryableNotion &&
+			!failedFile &&
 			!IN_FLIGHT_STATUSES.has(existing.extractionStatus)
 		) {
 			throw new ORPCError("BAD_REQUEST", {
@@ -177,6 +213,38 @@ export const retryStalledContextProcedure = tenantProtectedProcedure
 			select: { workflowId: true, heartbeatAt: true },
 		});
 		const liveJob = runningJobs.some((job) => job.heartbeatAt >= cutoff);
+		if (recoveringUpload) {
+			// An activity marks the row FAILED between attempts. Only the workflow
+			// knows whether it will run again. Never infer failure from a timeout.
+			const lastJob = await db.backgroundJob.findFirst({
+				where: {
+					organizationId,
+					projectId: input.projectId,
+					kind: "CONTEXT_PROCESSING",
+					sourceType: "projectContext",
+					sourceId: existing.id,
+				},
+				orderBy: { startedAt: "desc" },
+				select: { workflowId: true },
+			});
+			// Job Hub writes are best effort. Check the claimed run even if
+			// it never acquired a job row. The original start uses a stable ID.
+			const runs = new Set([lastJob?.workflowId ?? initialId]);
+			if (previousRetry) {
+				runs.add(previousRetry);
+			}
+			if (
+				liveJob ||
+				!(await Promise.all([...runs].map(confirmedStopped))).every(
+					Boolean,
+				)
+			) {
+				throw new ORPCError("CONFLICT", {
+					message:
+						"Could not confirm that file processing has stopped. Check the source again shortly.",
+				});
+			}
+		}
 		const stalled =
 			!liveJob && (existing.updatedAt < cutoff || runningJobs.length > 0);
 		const oldFailedNotion =
@@ -187,6 +255,7 @@ export const retryStalledContextProcedure = tenantProtectedProcedure
 		if (
 			liveJob ||
 			!(
+				failedFile ||
 				oldFailedNotion ||
 				(stalled && existing.extractionStatus !== "FAILED")
 			)
@@ -245,6 +314,9 @@ export const retryStalledContextProcedure = tenantProtectedProcedure
 					})
 				: null;
 
+		const uploadRetryId = recoveringUpload
+			? `${initialId}-retry-${Date.now()}`
+			: undefined;
 		// Claim the row: restart its clock and clear the dead run's message, so
 		// it reads as freshly queued and the banner clears on the next read.
 		// Conditional on the row being exactly as read, because the checks
@@ -257,13 +329,28 @@ export const retryStalledContextProcedure = tenantProtectedProcedure
 			where: {
 				id: existing.id,
 				updatedAt: existing.updatedAt,
+				...(recoveringUpload
+					? {
+							projectId: input.projectId,
+							organizationId,
+							content: "",
+							indexingExcluded: false,
+						}
+					: {}),
 				extractionStatus: {
-					in: retryableNotion
-						? [existing.extractionStatus]
-						: ["PENDING", "EXTRACTING"],
+					in:
+						failedFile || retryableNotion
+							? [existing.extractionStatus]
+							: ["PENDING", "EXTRACTING"],
 				},
 			},
-			data: { extractionStatus: "PENDING", extractionError: null },
+			data: {
+				extractionStatus: recoveringUpload ? "EXTRACTING" : "PENDING",
+				...(uploadRetryId
+					? { metadata: { ...metadata, uploadRetryId } }
+					: {}),
+				extractionError: null,
+			},
 		});
 		if (claim.count === 0) {
 			throw new ORPCError("CONFLICT", {
@@ -306,7 +393,8 @@ export const retryStalledContextProcedure = tenantProtectedProcedure
 					}),
 				);
 			} else if (dispatch === "processing") {
-				workflowId = `project-context-processing-${existing.id}-retry-${Date.now()}`;
+				workflowId =
+					uploadRetryId ?? `${initialId}-retry-${Date.now()}`;
 				await temporalClient.workflow.start(
 					"projectContextProcessingWorkflow",
 					withCorrelationMemo({
@@ -319,7 +407,9 @@ export const retryStalledContextProcedure = tenantProtectedProcedure
 								userId: user.id,
 								organizationId: contextOrganizationId,
 								extractionStrategy: "local-only",
-								isRetry: true,
+								// This upload has no extracted state to clean up. Use the
+								// initial path after checking edit access at the API boundary.
+								isRetry: !recoveringUpload,
 							},
 						],
 					}),
@@ -404,6 +494,18 @@ export const retryStalledContextProcedure = tenantProtectedProcedure
 				);
 			}
 		} catch (error) {
+			if (recoveringUpload) {
+				logger.error(
+					`[RetryStalledContext] Cannot confirm upload retry ${uploadRetryId}`,
+				);
+				// A lost acknowledgement or Job Hub failure does not prove the
+				// workflow failed. Preserve its status and the normal stall clock.
+				throw new ORPCError("INTERNAL_SERVER_ERROR", {
+					message:
+						"Could not confirm the restart. Check the file status before trying again.",
+					cause: error,
+				});
+			}
 			const message =
 				error instanceof Error ? error.message : "Unknown error";
 			logger.error(
@@ -441,5 +543,21 @@ async function isWorkflowRunning(workflowId: string): Promise<boolean> {
 		return description.status.name === "RUNNING";
 	} catch {
 		return false;
+	}
+}
+
+async function confirmedStopped(workflowId: string): Promise<boolean> {
+	try {
+		const client = await getTemporalClient();
+		const description = await client.workflow
+			.getHandle(workflowId)
+			.describe();
+		return ["FAILED", "TIMED_OUT", "TERMINATED", "CANCELLED"].includes(
+			description.status.name,
+		);
+	} catch (error) {
+		// Expired histories are no longer running. A service outage is
+		// ambiguous and must not allow a second workflow.
+		return error instanceof Error && error.name === "WorkflowNotFoundError";
 	}
 }

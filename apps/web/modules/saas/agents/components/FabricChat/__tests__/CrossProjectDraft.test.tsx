@@ -126,6 +126,28 @@ describe("the active cross-project attachment", () => {
 		expect(fetchDraft).toHaveBeenCalledOnce();
 	});
 
+	it("clears stale sources without sending a disabled team's draft to regular chat", async () => {
+		fetchDraft.mockResolvedValueOnce(
+			Response.json({ code: "FEATURE_DISABLED" }, { status: 404 }),
+		);
+		const { result, rerender } = renderDraftSession();
+		act(() => result.current.select(projects));
+		act(() => {
+			result.current.send("Make a draft");
+		});
+		await waitFor(() => expect(result.current.draft.status).toBe("error"));
+		expect(result.current.unavailable).toBe(true);
+		expect(result.current.active).toBe(true);
+		expect(result.current.projects).toEqual([]);
+		expect(result.current.send("Do not fall through")).toBe(false);
+		expect(fetchDraft).toHaveBeenCalledOnce();
+		act(() => result.current.select([]));
+		expect(result.current.active).toBe(false);
+		expect(result.current.unavailable).toBe(true);
+		rerender({ session: "next" });
+		expect(result.current.unavailable).toBe(false);
+	});
+
 	it("aborts an outdated response and clears the roster when leaving and reopening a session", async () => {
 		let finish: (response: Response) => void = () => {};
 		fetchDraft.mockImplementation(
@@ -194,10 +216,28 @@ describe("project picker availability", () => {
 		).toBeEnabled();
 		expect(fetchDraft).toHaveBeenCalledOnce();
 	});
+	it("lets the user retry a missing route without reporting lost team access", async () => {
+		fetchDraft
+			.mockResolvedValueOnce(new Response(null, { status: 404 }))
+			.mockResolvedValueOnce(
+				Response.json({ projects, maxProjects: 2, nextOffset: null }),
+			);
+		renderPicker(true);
+		fireEvent.click(
+			screen.getByRole("button", { name: "Attach multiple projects" }),
+		);
+		expect(await screen.findByRole("alert")).toHaveTextContent(
+			"Could not load projects",
+		);
+		fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+		expect(await screen.findByLabelText("Alpha")).toBeVisible();
+	});
 	it("recovers after a failed lookup and explains revoked availability", async () => {
 		fetchDraft
 			.mockResolvedValueOnce(new Response(null, { status: 503 }))
-			.mockResolvedValueOnce(new Response(null, { status: 404 }));
+			.mockResolvedValueOnce(
+				Response.json({ code: "FEATURE_DISABLED" }, { status: 404 }),
+			);
 		renderPicker(true);
 		fireEvent.click(
 			screen.getByRole("button", { name: "Attach multiple projects" }),
@@ -206,9 +246,13 @@ describe("project picker availability", () => {
 			await screen.findByRole("button", { name: "Try again" }),
 		);
 		expect(await screen.findByText(/no longer available/)).toBeTruthy();
+		expect(screen.queryByRole("searchbox")).toBeNull();
 		expect(
-			screen.getByRole("button", { name: "Apply project selection" }),
-		).toBeDisabled();
+			screen.queryByRole("button", { name: "Apply project selection" }),
+		).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: "Back to chat" }));
+		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(screen.queryByText("Attach multiple projects")).toBeNull();
 		expect(screen.queryByText("No matching projects.")).toBeNull();
 	});
 });

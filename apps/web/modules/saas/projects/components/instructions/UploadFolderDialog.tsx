@@ -552,7 +552,7 @@ export function UploadFolderDialog({
 				 * `sr-only` (off-screen but rendered), NOT `hidden`
 				 * (display:none) — Chromium 124+ blocks the OS file picker
 				 * for a programmatic `.click()` on a display:none input.
-				 * Same pattern as AttachmentDropzone/WizardFileUploader.
+				 * Same pattern as AttachmentDropzone.
 				 */}
 				<input
 					ref={folderInputRef}

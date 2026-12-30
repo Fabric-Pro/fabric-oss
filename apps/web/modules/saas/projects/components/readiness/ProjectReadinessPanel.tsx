@@ -614,7 +614,10 @@ function ReadinessPanelBody({ compact = false }: { compact?: boolean }) {
 						{/* The level in words, in the panel itself. The header pill
 						    carried it, but a reader looking AT the checklist had to
 						    look away from it to learn what it added up to. */}
-						<Badge status={LEVEL_BADGE[data.level]}>
+						<Badge
+							className="font-sans text-xs"
+							status={LEVEL_BADGE[data.level]}
+						>
 							{t(`level.${data.level}` as never)}
 						</Badge>
 						{/* Say plainly that nobody chose this phase, and offer the
@@ -664,14 +667,7 @@ function ReadinessPanelBody({ compact = false }: { compact?: boolean }) {
 					</div>
 					<div className="ml-auto flex flex-wrap items-center gap-3">
 						{mustGapCount > 0 && (
-							<span
-								className={cn(
-									"font-medium text-xs tabular-nums",
-									data.level === "NOT_READY"
-										? "text-destructive"
-										: "text-highlight-ink",
-								)}
-							>
+							<span className="text-xs text-muted-foreground tabular-nums">
 								{t("panel.requiredOutstanding", {
 									count: mustGapCount,
 								})}
@@ -1239,7 +1235,6 @@ function ReadinessGapRow({
 				"flex flex-wrap items-center gap-3 bg-card px-4 transition-colors duration-150 hover:bg-muted/30 sm:px-5",
 				fullWidth && "lg:col-span-2",
 				compact ? "py-2.5" : "py-3",
-				isMustGap && "shadow-[inset_3px_0_0_var(--destructive)]",
 			)}
 		>
 			<span
@@ -1249,11 +1244,7 @@ function ReadinessGapRow({
 						? "border-success/25 bg-success/10 text-success"
 						: item.isInProgress || item.manualState === "SNOOZED"
 							? "border-highlight/25 bg-highlight/10 text-highlight-ink"
-							: resolved || item.needLevel === "NOT_APPLICABLE"
-								? "border-border/70 bg-muted/50 text-muted-foreground"
-								: isMustGap
-									? "border-destructive/25 bg-destructive/[0.06] text-destructive"
-									: "border-border/70 bg-muted/60 text-muted-foreground",
+							: "border-transparent text-muted-foreground",
 				)}
 				aria-hidden="true"
 			>
@@ -1318,15 +1309,9 @@ function ReadinessGapRow({
 					    tier badge so recommended items scan cleanly without repetitive
 					    badge clutter; every tier still surfaces in the tooltip. */}
 					{(isMustGap || item.needLevel === "NOT_APPLICABLE") && (
-						<Badge
-							status={
-								item.needLevel === "MUST"
-									? "destructive"
-									: "info"
-							}
-						>
+						<span className="text-xs text-muted-foreground">
 							{t(`needLevel.${item.needLevel}` as never)}
-						</Badge>
+						</span>
 					)}
 					{changeKind && (
 						<Badge
@@ -1577,7 +1562,7 @@ function ReadinessCta({
 	onAction?: () => void;
 	onClick: () => void;
 }) {
-	const variant = emphasized ? "default" : "outline";
+	const variant = emphasized ? "secondary" : "ghost";
 	const size = compact ? "xs" : "sm";
 	/**
 	 * One row acts rather than navigates (R15).
@@ -1690,7 +1675,10 @@ function ReadinessSummaryStrip({
 				<span className="font-semibold text-foreground text-sm tracking-[-0.01em]">
 					{t("panel.label")}
 				</span>
-				<Badge status={LEVEL_BADGE[level]}>
+				<Badge
+					className="font-sans text-xs"
+					status={LEVEL_BADGE[level]}
+				>
 					{t(`level.${level}` as never)}
 				</Badge>
 				{hasUnseenChanges && (

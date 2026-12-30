@@ -77,9 +77,13 @@ vi.mock("@saas/settings/components/chatgpt-plan/chatgpt-plan-status", () => ({
 }));
 
 const getStatusMock = vi.fn();
+const listAvailableMock = vi.fn();
 vi.mock("@shared/lib/orpc-client", () => ({
 	orpcClient: {
 		aiConfig: {
+			models: {
+				listAvailable: (input: unknown) => listAvailableMock(input),
+			},
 			resolution: {
 				getStatus: (input: unknown) => getStatusMock(input),
 			},
@@ -185,6 +189,38 @@ beforeEach(() => {
 	// today starts passing because the banner fell silent.
 	paramsMock.mockReturnValue({ organizationSlug: "acme" });
 	getStatusMock.mockResolvedValue(status({ canResolveProvider: false }));
+});
+
+describe("Stella local chat", () => {
+	it("keeps setup available without covering project sources", async () => {
+		pathnameMock.mockReturnValue(
+			"/app/example-org/projects/example-project",
+		);
+		renderBanner();
+		const marker = await screen.findByRole("button", {
+			name: "Show AI setup reminder",
+		});
+		expect(screen.queryByText("AI provider required")).toBeNull();
+		fireEvent.click(marker);
+		expect(
+			screen.getByText(/add and reuse sources without an AI provider/),
+		).toBeVisible();
+		fireEvent.click(
+			screen.getByRole("button", { name: "Dismiss AI setup reminder" }),
+		);
+		expect(
+			screen.getByRole("button", { name: "Show AI setup reminder" }),
+		).toBeVisible();
+	});
+	it("leaves provider setup to Stella without a second catalog lookup", async () => {
+		pathnameMock.mockReturnValue("/app/acme/agents/fabric-ai");
+		getStatusMock.mockResolvedValue(status({ canResolveProvider: false }));
+		renderBanner();
+		await waitFor(() => expect(getStatusMock).toHaveBeenCalled());
+		await settle();
+		expect(screen.queryByText("AI provider required")).toBeNull();
+		expect(listAvailableMock).not.toHaveBeenCalled();
+	});
 });
 
 describe("AiGatewayWarningBanner — a guest (AE6)", () => {

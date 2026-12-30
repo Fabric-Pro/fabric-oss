@@ -43,6 +43,7 @@ vi.mock("next/font/google", () => {
 	return {
 		IBM_Plex_Mono: loader("IBM_Plex_Mono"),
 		Inter: loader("Inter"),
+		Hanken_Grotesk: loader("Hanken_Grotesk"),
 		JetBrains_Mono: loader("JetBrains_Mono"),
 		Poppins: loader("Poppins"),
 	};

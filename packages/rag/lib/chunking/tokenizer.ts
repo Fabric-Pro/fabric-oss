@@ -177,3 +177,31 @@ export function splitByTokens(
 
 	return chunks;
 }
+
+/** Count special-token spellings in reference data as ordinary text. */
+export function encodeReferenceText(text: string) {
+	const encoder = getTokenizer();
+	const ids = encoder.encode(text, [], []);
+	return {
+		length: ids.length,
+		prefix(limit: number) {
+			// A token can end midway through a UTF-8 sequence. Return an
+			// actual prefix and check its standalone cost after re-tokenizing.
+			const start = Math.min(limit, ids.length);
+			for (let end = start; end > Math.max(0, start - 8); end--) {
+				// TextDecoder strips a leading byte-order mark.
+				const prefix =
+					(text.startsWith("\uFEFF") ? "\uFEFF" : "") +
+					encoder.decode(ids.slice(0, end));
+				if (!text.startsWith(prefix)) {
+					continue;
+				}
+				const used = encoder.encode(prefix, [], []).length;
+				if (used <= limit) {
+					return { text: prefix, used };
+				}
+			}
+			return null;
+		},
+	};
+}

@@ -23,6 +23,8 @@ import {
 	XIcon,
 } from "lucide-react";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { useState } from "react";
 import { CollapsedNotice, useNoticeDismissal } from "./ai-notice-dismissal";
 
 /**
@@ -118,6 +120,18 @@ export function AiGatewayWarningBanner() {
 		enabled: !isGuest && tenantScopeResolved,
 	});
 
+	// Stella owns provider setup in the composer, where a local model
+	// may still be available. Keep the plan's document-search notice.
+	const pathname = usePathname() ?? "";
+	const inStella = pathname.endsWith("/agents/fabric-ai");
+	// Source intake and reuse need no model. Leave setup within reach without
+	// covering the project workspace or changing the user's saved preference.
+	const projectWorkspace = /\/projects\/(?!new\/?$)[^/]+\/?$/.test(pathname);
+	const [expandedAt, setExpandedAt] = useState<string | null>(null);
+	if (inStella && !ownWorkOnPlan) {
+		return null;
+	}
+
 	// A guest is never asked about, and never told about, an organization they
 	// do not belong to. The call would 403, leaving `data` undefined — which,
 	// read as "not configured", would pin this notice to every page they load
@@ -156,9 +170,20 @@ export function AiGatewayWarningBanner() {
 		return null;
 	}
 
-	if (dismissed) {
+	if (
+		dismissed ||
+		(projectWorkspace && !ownWorkOnPlan && expandedAt !== pathname)
+	) {
 		return (
-			<CollapsedNotice label="Show AI setup reminder" onOpen={restore} />
+			<CollapsedNotice
+				label="Show AI setup reminder"
+				onOpen={() => {
+					setExpandedAt(pathname);
+					if (dismissed) {
+						restore();
+					}
+				}}
+			/>
 		);
 	}
 
@@ -177,13 +202,16 @@ export function AiGatewayWarningBanner() {
 	const planLine = ownWorkOnOwnPlan
 		? "Your chat, agents, and document generation run on your ChatGPT plan here."
 		: "Your chat, agents, and document generation run on your organization's shared ChatGPT plan here.";
-	const description = ownWorkOnPlan
-		? canConfigure
-			? `${planLine} Document search needs embeddings, which only a provider key gives: add an OpenAI, Vercel AI Gateway, OpenRouter, or compatible key to use it.`
-			: `${planLine} Document search needs embeddings, which only a provider key gives: an organization admin can add one, or you can add a personal key.`
-		: canConfigure
-			? "Add an OpenAI, Vercel AI Gateway, OpenRouter, or compatible provider key to use chat, agents, and document generation. Anthropic covers chat and agents, but not the embeddings document search needs."
-			: "This organization has no AI provider configured, so chat, agents, and document generation are unavailable here. An organization admin can add one — or add a personal key to use these features yourself.";
+	const description =
+		projectWorkspace && !ownWorkOnPlan
+			? "You can add and reuse sources without an AI provider. Connect one for document generation, or check Stella for available local chat models."
+			: ownWorkOnPlan
+				? canConfigure
+					? `${planLine} Document search needs embeddings, which only a provider key gives: add an OpenAI, Vercel AI Gateway, OpenRouter, or compatible key to use it.`
+					: `${planLine} Document search needs embeddings, which only a provider key gives: an organization admin can add one, or you can add a personal key.`
+				: canConfigure
+					? "Add an OpenAI, Vercel AI Gateway, OpenRouter, or compatible provider key to use chat, agents, and document generation. Anthropic covers chat and agents, but not the embeddings document search needs."
+					: "This organization has no AI provider configured, so chat, agents, and document generation are unavailable here. An organization admin can add one — or add a personal key to use these features yourself.";
 
 	return (
 		// Floating, not in flow: the chrome docks this beside its two siblings

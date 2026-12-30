@@ -44,6 +44,7 @@ const conversationHook = vi.hoisted(() => ({
 
 const orpc = vi.hoisted(() => ({
 	attach: vi.fn(),
+	createUploadUrl: vi.fn(),
 	get: vi.fn(),
 	update: vi.fn(),
 	updateSettings: vi.fn(),
@@ -150,7 +151,12 @@ vi.mock("@shared/lib/orpc-client", () => ({
 				removeMessage: orpc.removeMessage,
 			},
 		},
-		ai: { documents: {} },
+		ai: {
+			documents: {
+				createUploadUrl: orpc.createUploadUrl,
+				process: async () => ({ extractedContent: "another note" }),
+			},
+		},
 	},
 }));
 
@@ -1078,6 +1084,51 @@ describe("FabricTemporalOrchestratorChat — a message refused because another i
 			expect(
 				(screen.getByLabelText("Message") as HTMLTextAreaElement).value,
 			).toBe("What is in this picture?");
+		});
+
+		it("holds the draft on upload failure and retries only the missing document", async () => {
+			vi.spyOn(console, "error").mockImplementation(() => undefined);
+			const sendMessage = vi.fn(async () => true);
+			streamState.current = idleStream({ sendMessage });
+			orpc.createUploadUrl
+				.mockRejectedValueOnce(new Error("storage offline"))
+				.mockResolvedValueOnce({
+					documentId: "doc_2",
+					chatId: "doc_chat_1",
+					signedUploadUrl: "https://example.com/upload",
+				});
+			render(
+				<FabricTemporalOrchestratorChat
+					reasoningMode="balanced"
+					documentChatId="doc_chat_1"
+					initialAttachedDocuments={[
+						readyDocument,
+						{
+							...readyDocument,
+							id: "file_2",
+							name: "second.txt",
+							status: "pending",
+							documentId: undefined,
+							contextEntry: undefined,
+						},
+					]}
+				/>,
+			);
+			await send("Compare both files");
+			expect(sendMessage).not.toHaveBeenCalled();
+			expect(conversationHook.createConversation).not.toHaveBeenCalled();
+			expect(screen.getByLabelText("Message")).toHaveValue(
+				"Compare both files",
+			);
+			await act(async () => {
+				fireEvent.click(screen.getByRole("button", { name: "Send" }));
+			});
+			expect(orpc.createUploadUrl).toHaveBeenCalledTimes(2);
+			expect(sendMessage).toHaveBeenCalledTimes(1);
+			expect((sendMessage.mock.calls[0] as unknown[])[9]).toEqual([
+				"doc_example_1",
+				"doc_2",
+			]);
 		});
 
 		it("says a document was not sent and has to be attached again", async () => {

@@ -1,10 +1,15 @@
 import { createHash } from "node:crypto";
 import {
+	discoveryMatch,
+	explicitReferences,
+} from "@repo/ai/lib/stella-evidence";
+import {
 	type WorkspaceDocumentContentActor,
 	WorkspaceDocumentContentError,
 	type WorkspaceDocumentContentInput,
 	type WorkspaceDocumentContentPage,
 } from "@repo/database/src/workspace-document-content";
+import { rethrowIfDispatchStopped } from "@repo/utils/dispatch-guard";
 import {
 	ContextReadError,
 	type ProjectContextReadInput,
@@ -22,8 +27,10 @@ import {
 	type SelectedContextPacket,
 	type SelectedContextSource,
 } from "./contracts";
+import type { searchRelated } from "./semantic-focus";
 
 export interface ContextAssemblyDependencies {
+	searchRelated?: typeof searchRelated;
 	authorizeProject: (actor: ContextSelectionActor) => Promise<void>;
 	readProject: (
 		input: ProjectContextReadInput,
@@ -54,6 +61,45 @@ function mapped(error: unknown): ContextAssemblyError {
 	}
 	return new ContextAssemblyError("UNAVAILABLE");
 }
+// Search only the already authorized, revision-checked snapshot. A miss
+// returns a short, explicitly labelled preview, never another source.
+function focusExcerpt(body: string, focus: string, related?: string) {
+	if (related) {
+		// Index text is a locator only. Always slice the exact authorized body.
+		const start = body.indexOf(related);
+		if (start >= 0) {
+			// Never label a prefix of a larger indexed passage as evidence.
+			// The byte, packet and token fitters apply to this complete span.
+			const text = body.slice(start, start + related.length);
+			return {
+				offset: Array.from(body.slice(0, start)).length,
+				text,
+				matchEnd: text.length,
+			};
+		}
+	}
+	const match = discoveryMatch(body, focus, 600, "focus");
+	if (!match) {
+		return {
+			offset: 0,
+			matchEnd: Number.POSITIVE_INFINITY,
+			text: Array.from(body.slice(0, 640)).slice(0, 320).join(""),
+		};
+	}
+	const before = body.slice(0, match.hit);
+	const line = before.lastIndexOf("\n") + 1;
+	// Start at a nearby line boundary. On long lines prefer the match
+	// to a long prefix that could consume the user's entire token budget.
+	const start = match.hit - line <= 64 ? line : match.hit;
+	const offset = Array.from(body.slice(0, start)).length;
+	return {
+		offset,
+		matchEnd: match.hit + match.length - start,
+		text: Array.from(body.slice(start, start + 2400))
+			.slice(0, 1200)
+			.join(""),
+	};
+}
 function excerpt(text: string) {
 	let content = "";
 	let characters = 0;
@@ -68,6 +114,97 @@ function excerpt(text: string) {
 		bytes += size;
 	}
 	return { content, characters, bytes };
+}
+function wireBytes(value: unknown) {
+	return Buffer.byteLength(JSON.stringify(value), "utf8");
+}
+
+// Only rebalance oversized packets. Keep the complete short sources and share
+// the remaining wire budget across long excerpts regardless of selection order.
+function fitPacket(
+	packet: SelectedContextPacket,
+	refs: ContextSelectionReference[],
+) {
+	if (wireBytes(packet) <= CONTEXT_SELECTION_MAX_PACKET_BYTES) {
+		return;
+	}
+	// Prefer dropping one large optional to losing later short references.
+	// If required sources already need trimming, retain small optionals
+	// within the same fair share instead of omitting everything.
+	const optional = packet.sources
+		.filter((source) => !source.ref.required)
+		.map((source) => ({ source, size: wireBytes(source.content) }))
+		.sort(
+			(a, b) =>
+				b.size - a.size ||
+				b.source.selectionIndex - a.source.selectionIndex,
+		);
+	for (const { source, size } of optional) {
+		if (
+			packet.sources.length > 1 &&
+			size <= CONTEXT_SELECTION_MAX_PACKET_BYTES / packet.sources.length
+		) {
+			break;
+		}
+		packet.sources.splice(packet.sources.indexOf(source), 1);
+		packet.omissions.push({
+			selectionIndex: source.selectionIndex,
+			ref: refs[source.selectionIndex],
+			reason: "BUDGET_EXCEEDED",
+		});
+		packet.omissions.sort((a, b) => a.selectionIndex - b.selectionIndex);
+		if (wireBytes(packet) <= CONTEXT_SELECTION_MAX_PACKET_BYTES) {
+			return;
+		}
+	}
+	// Preserve the single-source refusal for pathological JSON expansion.
+	if (packet.sources.length < 2) {
+		throw new ContextAssemblyError("BUDGET_EXCEEDED");
+	}
+	shareWireBudget(packet);
+}
+
+function shareWireBudget(packet: SelectedContextPacket) {
+	const sizes = packet.sources
+		.map((source) => ({ source, size: wireBytes(source.content) - 2 }))
+		.sort((a, b) => a.size - b.size);
+	// nextOffset can grow from null to a ten-digit position. Other fields
+	// stay the same size or shrink. finish checks the exact serialized result.
+	let available =
+		CONTEXT_SELECTION_MAX_PACKET_BYTES -
+		wireBytes(packet) +
+		sizes.reduce((sum, item) => sum + item.size - 6, 0);
+	for (const [index, { source, size }] of sizes.entries()) {
+		const share = Math.floor(available / (sizes.length - index));
+		if (size <= share) {
+			available -= size;
+			continue;
+		}
+		let used = 0;
+		let end = 0;
+		for (const point of source.content) {
+			const bytes = wireBytes(point) - 2;
+			if (used + bytes > share) {
+				break;
+			}
+			used += bytes;
+			end += point.length;
+		}
+		available -= used;
+		trimSource(source, source.content.slice(0, end));
+	}
+}
+function trimSource(source: SelectedContextSource, content: string) {
+	if (!content) {
+		throw new ContextAssemblyError("BUDGET_EXCEEDED");
+	}
+	source.content = content;
+	source.byteLength = Buffer.byteLength(content);
+	source.excerptHash = digest(content);
+	source.truncated = true;
+	source.range.returnedCharacters = Array.from(content).length;
+	source.range.nextOffset =
+		source.range.offset + source.range.returnedCharacters;
 }
 function finish(packet: SelectedContextPacket): SelectedContextPacket {
 	// Content and all metadata participate in the digest. Fixed construction order
@@ -173,8 +310,25 @@ export function createSelectedContextAssembler(
 		if ("content" in source && digest(body) !== source.revision) {
 			throw new ContextAssemblyError("UNAVAILABLE");
 		}
-		const clipped = excerpt(body);
-		const offset = ref.sourceKind === "workspace_document" ? ref.offset : 0;
+		return source;
+	};
+	const render = (
+		actor: ContextSelectionActor,
+		ref: ContextSelectionReference,
+		source: ProjectContextSnapshot | WorkspaceDocumentContentPage,
+		focus?: string,
+		related?: string,
+	) => {
+		const body = "content" in source ? source.content : source.text;
+		const window =
+			focus && ref.sourceKind === "project_context"
+				? focusExcerpt(body, focus, related)
+				: undefined;
+		const clipped = excerpt(window?.text ?? body);
+		const offset =
+			ref.sourceKind === "workspace_document"
+				? ref.offset
+				: (window?.offset ?? 0);
 		const totalCharacters =
 			"content" in source
 				? Array.from(body).length
@@ -193,32 +347,39 @@ export function createSelectedContextAssembler(
 			throw new ContextAssemblyError("UNAVAILABLE");
 		}
 		return {
-			ref: pin(ref, source.revision),
-			title: Array.from(
-				"title" in source ? source.title : source.filename,
-			)
-				.slice(0, 240)
-				.join(""),
-			sourceRevision: source.revision,
-			excerptHash: digest(clipped.content),
-			content: clipped.content,
-			byteLength: clipped.bytes,
-			truncated: totalNext < totalCharacters,
-			indexingExcluded:
-				"indexingExcluded" in source ? source.indexingExcluded : false,
-			contentRole: "reference_data" as const,
-			readMode: "direct" as const,
-			range: {
-				offset,
-				returnedCharacters: clipped.characters,
-				nextOffset: totalNext < totalCharacters ? totalNext : null,
-				offsetUnit: "unicode_code_points" as const,
-			},
-			citation: {
-				href,
-				sourceKind: ref.sourceKind,
-				sourceId,
-				revision: source.revision,
+			matchEnd: window?.matchEnd,
+			source: {
+				ref: pin(ref, source.revision),
+				title: Array.from(
+					"title" in source ? source.title : source.filename,
+				)
+					.slice(0, 240)
+					.join(""),
+				sourceRevision: source.revision,
+				excerptHash: digest(clipped.content),
+				content: clipped.content,
+				byteLength: clipped.bytes,
+				truncated:
+					(!!window && offset > 0) || totalNext < totalCharacters,
+				indexingExcluded:
+					"indexingExcluded" in source
+						? source.indexingExcluded
+						: false,
+				contentRole: "reference_data" as const,
+				readMode: "direct" as const,
+				...(window ? { focusMatched: false } : {}),
+				range: {
+					offset,
+					returnedCharacters: clipped.characters,
+					nextOffset: totalNext < totalCharacters ? totalNext : null,
+					offsetUnit: "unicode_code_points" as const,
+				},
+				citation: {
+					href,
+					sourceKind: ref.sourceKind,
+					sourceId,
+					revision: source.revision,
+				},
 			},
 		};
 	};
@@ -246,10 +407,34 @@ export function createSelectedContextAssembler(
 			sources: [],
 			omissions: [],
 		};
+		const candidates = new Map<string, ProjectContextSnapshot>();
+		let skipped = false;
+		const related = new Map<string, string>();
+		const semanticFocus =
+			input.semantic &&
+			input.focus &&
+			!explicitReferences(input.focus)?.length
+				? input.focus
+				: undefined;
 		for (const [selectionIndex, ref] of input.selections.entries()) {
 			let source: Omit<SelectedContextSource, "selectionIndex">;
 			try {
-				source = await read(actor, ref);
+				const snapshot = await read(actor, ref);
+				const result = render(actor, ref, snapshot, input.focus);
+				source = result.source;
+				if (
+					semanticFocus &&
+					result.matchEnd === Number.POSITIVE_INFINITY &&
+					"sourceId" in snapshot &&
+					!snapshot.indexingExcluded
+				) {
+					candidates.set(snapshot.sourceId, snapshot);
+				} else if (
+					input.semantic &&
+					result.matchEnd === Number.POSITIVE_INFINITY
+				) {
+					skipped = true;
+				}
 			} catch (error) {
 				const refusal = mapped(error);
 				if (ref.required || refusal.code === "UNAVAILABLE") {
@@ -263,29 +448,136 @@ export function createSelectedContextAssembler(
 				continue;
 			}
 			packet.sources.push({ selectionIndex, ...source });
+		}
+		if (input.semantic) {
+			packet.semanticStatus = skipped ? "skipped" : "not_needed";
+		}
+		// Only after all required reads and pins succeed. No workspace content,
+		// excluded source, raw document or optional refusal goes to the provider.
+		if (semanticFocus && candidates.size) {
+			packet.semanticStatus = "unavailable";
 			try {
-				finish(packet);
-			} catch (error) {
-				packet.sources.pop();
-				if (ref.required) {
-					throw error;
+				const hits = await dependencies.searchRelated?.(
+					actor,
+					semanticFocus,
+					[...candidates.keys()],
+				);
+				if (hits) {
+					packet.semanticStatus = "searched";
+					for (const hit of hits) {
+						const candidate = candidates.get(hit.contextId);
+						const passage = hit.content?.trim();
+						if (
+							!candidate ||
+							related.has(hit.contextId) ||
+							hit.projectId !== actor.projectId ||
+							hit.conversationBundleId ||
+							!passage ||
+							!candidate.content.includes(passage)
+						) {
+							continue;
+						}
+						related.set(hit.contextId, passage);
+					}
 				}
-				packet.omissions.push({
-					selectionIndex,
-					ref,
-					reason: "BUDGET_EXCEEDED",
-				});
+			} catch (error) {
+				rethrowIfDispatchStopped(error);
+			}
+			for (const source of packet.sources) {
+				if (source.ref.sourceKind !== "project_context") {
+					continue;
+				}
+				const id = source.ref.sourceId;
+				const snapshot = candidates.get(id);
+				const passage = related.get(id);
+				if (snapshot && passage) {
+					Object.assign(
+						source,
+						render(
+							actor,
+							source.ref,
+							snapshot,
+							semanticFocus,
+							passage,
+						).source,
+					);
+				}
+			}
+		}
+		const initial = packet.sources.map((source) => ({
+			hash: source.excerptHash,
+			range: { ...source.range },
+			index: source.selectionIndex,
+		}));
+		const limit = input.maxContentTokens;
+		if (limit === undefined) {
+			// Keep the original packet shape and digest for existing clients.
+			fitPacket(packet, input.selections);
+		} else {
+			// Fit excerpts first. A tight token cap can make even large optional
+			// sources fit without sacrificing their citations to the wire cap.
+			const { createContentBudgetFitter } = await import(
+				"./content-budget"
+			);
+			const fitExcerpts = createContentBudgetFitter(limit, trimSource);
+			const originals = packet.sources;
+			packet.sources = originals.map((s) => ({
+				...s,
+				range: { ...s.range },
+			}));
+			packet.contentBudget = fitExcerpts(packet.sources);
+			if (wireBytes(packet) > CONTEXT_SELECTION_MAX_PACKET_BYTES) {
+				fitPacket(packet, input.selections);
+				if (packet.sources.length < originals.length) {
+					// Share the freed space among survivors without dropping
+					// more citations or fetching the sources a second time.
+					const kept = new Set(
+						packet.sources.map((s) => s.selectionIndex),
+					);
+					packet.sources = originals.filter((s) =>
+						kept.has(s.selectionIndex),
+					);
+					if (
+						wireBytes(packet) > CONTEXT_SELECTION_MAX_PACKET_BYTES
+					) {
+						shareWireBudget(packet);
+					}
+				}
+				packet.contentBudget = fitExcerpts(packet.sources);
 			}
 		}
 		// Recheck accepted pins after all asynchronous source reads; no partial packet
 		// escapes if an accepted optional source was revoked or changed in the meantime.
 		for (const source of packet.sources) {
 			try {
-				const confirmed = await read(actor, source.ref);
+				const original = initial.find(
+					(entry) => entry.index === source.selectionIndex,
+				);
+				const snapshot = await read(actor, source.ref);
+				const passage =
+					source.ref.sourceKind === "project_context"
+						? related.get(source.ref.sourceId)
+						: undefined;
+				const { source: confirmed, matchEnd } = render(
+					actor,
+					source.ref,
+					snapshot,
+					input.focus,
+					passage,
+				);
+				// Test the original span after both budget passes. Re-matching
+				// clipped text could turn a longer issue key into a false hit.
+				if (matchEnd !== undefined) {
+					source.focusMatched = source.content.length >= matchEnd;
+					if (passage && source.focusMatched) {
+						source.semanticMatch = true;
+					}
+				}
 				if (
-					confirmed.excerptHash !== source.excerptHash ||
+					confirmed.indexingExcluded !== source.indexingExcluded ||
+					confirmed.excerptHash !== original?.hash ||
 					JSON.stringify(confirmed.range) !==
-						JSON.stringify(source.range)
+						JSON.stringify(original?.range)
 				) {
 					throw new ContextAssemblyError("STALE_REVISION");
 				}

@@ -15,8 +15,8 @@ import {
 import {
 	loadReadableWorkflow,
 	requireReadAccess,
-	WorkflowCommandError,
 	type WorkflowActor,
+	WorkflowCommandError,
 } from "./workflow-command-context";
 import { toRunSummary } from "./workflow-run-output";
 
@@ -26,9 +26,9 @@ type WorkflowFilters = Omit<
 >;
 
 /** The actor's workflows in their organization, filtered and paged. */
-export async function listWorkflowsCommand(
+async function workflowListOptions(
 	actor: WorkflowActor,
-	filters: WorkflowFilters,
+	filters: Omit<WorkflowFilters, "summary">,
 ) {
 	await requireReadAccess(actor);
 	if (
@@ -38,16 +38,31 @@ export async function listWorkflowsCommand(
 	) {
 		throw new WorkflowCommandError("NOT_FOUND", "Project not found");
 	}
-	return listWorkflows({
+	return {
 		...filters,
 		...(actor.projectRestrictionId !== undefined
 			? { projectId: actor.projectRestrictionId }
 			: {}),
 		userId: actor.userId,
 		organizationId: actor.organizationId,
-	});
+	};
 }
 
+export async function listWorkflowsCommand(
+	actor: WorkflowActor,
+	filters: Omit<WorkflowFilters, "summary">,
+) {
+	return listWorkflows(await workflowListOptions(actor, filters));
+}
+export async function listWorkflowSummariesCommand(
+	actor: WorkflowActor,
+	filters: Omit<WorkflowFilters, "summary">,
+) {
+	return listWorkflows({
+		...(await workflowListOptions(actor, filters)),
+		summary: true,
+	});
+}
 /** One workflow the actor owns in their organization. */
 export function getWorkflowCommand(actor: WorkflowActor, workflowId: string) {
 	return loadReadableWorkflow(actor, workflowId);

@@ -20,6 +20,12 @@ import {
 	DialogHeader,
 	DialogTitle,
 } from "@ui/components/dialog";
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuItem,
+	DropdownMenuTrigger,
+} from "@ui/components/dropdown-menu";
 import { Skeleton } from "@ui/components/skeleton";
 import {
 	Tooltip,
@@ -41,9 +47,9 @@ import {
 	LayoutIcon,
 	ListChecksIcon,
 	Loader2Icon,
+	MoreHorizontalIcon,
 	PlusIcon,
 	RefreshCwIcon,
-	SparklesIcon,
 	SwatchBookIcon,
 	Trash2Icon,
 	UsersIcon,
@@ -109,135 +115,22 @@ type Props = {
 	onDeleted?: (id: string) => void;
 };
 
-const documentTypeStyles: Record<
-	string,
-	{
-		icon: LucideIcon;
-		iconClassName: string;
-		panelClassName: string;
-		haloClassName: string;
-	}
-> = {
-	GENERAL: {
-		icon: FileTextIcon,
-		iconClassName:
-			"border-slate-500/30 bg-slate-500/10 text-slate-600 dark:text-slate-300",
-		panelClassName:
-			"border-slate-500/20 bg-slate-500/[0.06] dark:border-slate-500/15 dark:bg-slate-500/[0.04]",
-		haloClassName: "from-slate-500/10 via-slate-500/5 to-transparent",
-	},
-	PRD: {
-		icon: ClipboardListIcon,
-		iconClassName:
-			"border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300",
-		panelClassName:
-			"border-sky-500/20 bg-sky-500/[0.06] dark:border-sky-500/15 dark:bg-sky-500/[0.04]",
-		haloClassName: "from-sky-500/10 via-sky-500/5 to-transparent",
-	},
-	PROPOSAL: {
-		icon: LayoutIcon,
-		iconClassName:
-			"border-violet-500/30 bg-violet-500/10 text-violet-600 dark:text-violet-300",
-		panelClassName:
-			"border-violet-500/20 bg-violet-500/[0.06] dark:border-violet-500/15 dark:bg-violet-500/[0.04]",
-		haloClassName: "from-violet-500/10 via-violet-500/5 to-transparent",
-	},
-	ARCHITECTURE: {
-		icon: CodeIcon,
-		iconClassName:
-			"border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
-		panelClassName:
-			"border-emerald-500/20 bg-emerald-500/[0.06] dark:border-emerald-500/15 dark:bg-emerald-500/[0.04]",
-		haloClassName: "from-emerald-500/10 via-emerald-500/5 to-transparent",
-	},
-	TECHNICAL_SPEC: {
-		icon: WrenchIcon,
-		iconClassName:
-			"border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300",
-		panelClassName:
-			"border-amber-500/20 bg-amber-500/[0.06] dark:border-amber-500/15 dark:bg-amber-500/[0.04]",
-		haloClassName: "from-amber-500/10 via-amber-500/5 to-transparent",
-	},
-	USER_STORY: {
-		icon: UsersIcon,
-		iconClassName:
-			"border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300",
-		panelClassName:
-			"border-rose-500/20 bg-rose-500/[0.06] dark:border-rose-500/15 dark:bg-rose-500/[0.04]",
-		haloClassName: "from-rose-500/10 via-rose-500/5 to-transparent",
-	},
-	API_SPEC: {
-		icon: CodeIcon,
-		iconClassName:
-			"border-cyan-500/30 bg-cyan-500/10 text-cyan-700 dark:text-cyan-300",
-		panelClassName:
-			"border-cyan-500/20 bg-cyan-500/[0.06] dark:border-cyan-500/15 dark:bg-cyan-500/[0.04]",
-		haloClassName: "from-cyan-500/10 via-cyan-500/5 to-transparent",
-	},
-	BUSINESS_CASE: {
-		icon: ClipboardListIcon,
-		iconClassName:
-			"border-fuchsia-500/30 bg-fuchsia-500/10 text-fuchsia-700 dark:text-fuchsia-300",
-		panelClassName:
-			"border-fuchsia-500/20 bg-fuchsia-500/[0.06] dark:border-fuchsia-500/15 dark:bg-fuchsia-500/[0.04]",
-		haloClassName: "from-fuchsia-500/10 via-fuchsia-500/5 to-transparent",
-	},
-	DESIGN_SYSTEM: {
-		icon: SwatchBookIcon,
-		iconClassName:
-			"border-purple-500/30 bg-purple-500/10 text-purple-600 dark:text-purple-300",
-		panelClassName:
-			"border-purple-500/20 bg-purple-500/[0.06] dark:border-purple-500/15 dark:bg-purple-500/[0.04]",
-		haloClassName: "from-purple-500/10 via-purple-500/5 to-transparent",
-	},
-	TEST_PLAN: {
-		icon: WrenchIcon,
-		iconClassName:
-			"border-teal-500/30 bg-teal-500/10 text-teal-700 dark:text-teal-300",
-		panelClassName:
-			"border-teal-500/20 bg-teal-500/[0.06] dark:border-teal-500/15 dark:bg-teal-500/[0.04]",
-		haloClassName: "from-teal-500/10 via-teal-500/5 to-transparent",
-	},
-	TEST_REPORT: {
-		icon: WrenchIcon,
-		iconClassName:
-			"border-teal-500/30 bg-teal-500/10 text-teal-700 dark:text-teal-300",
-		panelClassName:
-			"border-teal-500/20 bg-teal-500/[0.06] dark:border-teal-500/15 dark:bg-teal-500/[0.04]",
-		haloClassName: "from-teal-500/10 via-teal-500/5 to-transparent",
-	},
-	TRACEABILITY_MATRIX: {
-		icon: WrenchIcon,
-		iconClassName:
-			"border-teal-500/30 bg-teal-500/10 text-teal-700 dark:text-teal-300",
-		panelClassName:
-			"border-teal-500/20 bg-teal-500/[0.06] dark:border-teal-500/15 dark:bg-teal-500/[0.04]",
-		haloClassName: "from-teal-500/10 via-teal-500/5 to-transparent",
-	},
-	QA_STRATEGY: {
-		icon: WrenchIcon,
-		iconClassName:
-			"border-teal-500/30 bg-teal-500/10 text-teal-700 dark:text-teal-300",
-		panelClassName:
-			"border-teal-500/20 bg-teal-500/[0.06] dark:border-teal-500/15 dark:bg-teal-500/[0.04]",
-		haloClassName: "from-teal-500/10 via-teal-500/5 to-transparent",
-	},
-	SRS: {
-		icon: ListChecksIcon,
-		iconClassName:
-			"border-indigo-500/30 bg-indigo-500/10 text-indigo-600 dark:text-indigo-300",
-		panelClassName:
-			"border-indigo-500/20 bg-indigo-500/[0.06] dark:border-indigo-500/15 dark:bg-indigo-500/[0.04]",
-		haloClassName: "from-indigo-500/10 via-indigo-500/5 to-transparent",
-	},
-	// Run-produced (Discovery run, plan Slice 4); never offered for generation.
-	INTEGRATION_CONTRACT: {
-		icon: ClipboardListIcon,
-		iconClassName: "border-primary/30 bg-primary/10 text-primary-active",
-		panelClassName:
-			"border-primary/20 bg-primary/[0.06] dark:border-primary/15 dark:bg-primary/[0.04]",
-		haloClassName: "from-primary/10 via-primary/5 to-transparent",
-	},
+const documentIcons: Record<string, LucideIcon> = {
+	GENERAL: FileTextIcon,
+	PRD: ClipboardListIcon,
+	PROPOSAL: LayoutIcon,
+	ARCHITECTURE: CodeIcon,
+	TECHNICAL_SPEC: WrenchIcon,
+	USER_STORY: UsersIcon,
+	API_SPEC: CodeIcon,
+	BUSINESS_CASE: ClipboardListIcon,
+	DESIGN_SYSTEM: SwatchBookIcon,
+	TEST_PLAN: WrenchIcon,
+	TEST_REPORT: WrenchIcon,
+	TRACEABILITY_MATRIX: WrenchIcon,
+	QA_STRATEGY: WrenchIcon,
+	SRS: ListChecksIcon,
+	INTEGRATION_CONTRACT: ClipboardListIcon,
 };
 
 const statusConfig: Record<
@@ -823,164 +716,131 @@ export function DocumentsList({
 	}
 
 	const documents = Array.isArray(data?.documents) ? data.documents : [];
-	const completeCount = documents.filter(
-		(doc) => doc.status === "COMPLETE",
-	).length;
-	const activeCount = documents.filter((doc) =>
-		["QUEUED", "GENERATING", "IN_PROGRESS", "REVIEW"].includes(doc.status),
-	).length;
-	const openCount = Math.max(
-		documents.length - completeCount - activeCount,
-		0,
-	);
-
+	const createAction = canEdit ? (
+		<Button
+			size="sm"
+			variant="ghost"
+			className="gap-1.5 rounded-lg bg-foreground text-background hover:bg-foreground/85 hover:text-background"
+			onClick={() => openCreateDialogWithType()}
+			data-onboarding-target="documents-create"
+		>
+			<PlusIcon className="size-4" aria-hidden />
+			{tDocuments("directory.new")}
+		</Button>
+	) : null;
 	return (
-		<div className="space-y-6">
+		<div className="space-y-4">
 			<ProjectSectionHero
-				eyebrow="Project Documents"
-				title="Planning artifacts, working docs, and generated outputs"
-				description="Keep the project’s source documents, generated specifications, and editable working artifacts in one place so the team always knows what is current."
+				compact
+				title={tDocuments("directory.title")}
 				getStartedPageId="documents"
 				badges={
-					<>
-						<div className="rounded-full border border-border/60 bg-background/50 px-3 py-1.5 text-xs uppercase tracking-wide text-muted-foreground">
-							{documents.length} document
-							{documents.length !== 1 ? "s" : ""}
-						</div>
-						<div className="rounded-full border border-border/60 bg-background/50 px-3 py-1.5 text-xs uppercase tracking-wide text-muted-foreground">
-							Generated and manual artifacts
-						</div>
-					</>
+					documents.length > 0 && (
+						<span className="text-sm text-muted-foreground">
+							{documents.length}
+						</span>
+					)
 				}
 				aside={
-					<div className="flex h-full flex-col justify-between">
-						<div>
-							<p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-								Document State
-							</p>
-							<div className="mt-4 grid grid-cols-3 gap-3">
-								<div className="rounded-lg border border-border/60 bg-background/50 p-3 text-center">
-									<p className="text-2xl font-semibold tabular-nums text-foreground">
-										{completeCount}
-									</p>
-									<p className="mt-1 text-[11px] uppercase tracking-wide text-muted-foreground">
-										Ready
-									</p>
-								</div>
-								<div className="rounded-lg border border-border/60 bg-background/50 p-3 text-center">
-									<p className="text-2xl font-semibold tabular-nums text-foreground">
-										{activeCount}
-									</p>
-									<p className="mt-1 text-[11px] uppercase tracking-wide text-muted-foreground">
-										Active
-									</p>
-								</div>
-								<div className="rounded-lg border border-border/60 bg-background/50 p-3 text-center">
-									<p className="text-2xl font-semibold tabular-nums text-foreground/75">
-										{openCount}
-									</p>
-									<p className="mt-1 text-[11px] uppercase tracking-wide text-muted-foreground">
-										Open
-									</p>
-								</div>
-							</div>
-						</div>
-						<div className="mt-6 rounded-lg border border-border/60 bg-card/40 p-4">
-							<p className="text-xs uppercase tracking-wide text-muted-foreground">
-								Quick Focus
-							</p>
-							<p className="mt-2 text-sm text-foreground/85">
-								Use this tab to manage the core artifacts the
-								rest of the project experience depends on.
-							</p>
-							<div className="mt-4 flex flex-wrap gap-2">
-								{enableDelete && documents.length > 0 && (
+					documents.length > 0 && (
+						<div className="flex items-center gap-1">
+							<DropdownMenu>
+								<DropdownMenuTrigger asChild>
 									<Button
-										variant="outline"
-										className="border-destructive/25 bg-destructive/5 text-destructive hover:border-destructive/40 hover:bg-destructive/10"
-										onClick={async () => {
-											if (
-												!window.confirm(
-													"Delete all documents? This cannot be undone.",
-												)
-											) {
-												return;
-											}
-											await deleteAllMutation.mutateAsync(
-												{
-													projectId,
-												},
-											);
-											onDeletedAll?.();
-										}}
-									>
-										<Trash2Icon className="mr-2 size-4" />
-										Delete All
-									</Button>
-								)}
-								<Button
-									onClick={() => refetch()}
-									variant="outline"
-									size="icon"
-									className="size-9 border-border/60 hover:bg-accent"
-									aria-label="Refresh documents list"
-									disabled={isFetching}
-								>
-									<RefreshCwIcon
-										className={cn(
-											"size-4",
-											isFetching &&
-												"animate-spin text-primary",
+										size="icon"
+										variant="ghost"
+										className="size-8 rounded-lg text-muted-foreground"
+										aria-label={tDocuments(
+											"directory.actions",
 										)}
-									/>
-								</Button>
-								<Button
-									onClick={() => setCreateDialogOpen(true)}
-									variant="outline"
-									className="gap-2 border-primary/25 bg-primary/10 text-primary-active hover:border-primary/40 hover:bg-primary/[0.14]"
-									data-onboarding-target="documents-create"
-								>
-									<PlusIcon className="size-4" />
-									Create Document
-								</Button>
-							</div>
+									>
+										<MoreHorizontalIcon
+											className="size-4"
+											aria-hidden
+										/>
+									</Button>
+								</DropdownMenuTrigger>
+								<DropdownMenuContent align="end">
+									<DropdownMenuItem
+										disabled={isFetching}
+										onSelect={() => void refetch()}
+									>
+										<RefreshCwIcon
+											className="mr-2 size-4"
+											aria-hidden
+										/>
+										{tDocuments("directory.refresh")}
+									</DropdownMenuItem>
+									{enableDelete && canEdit && (
+										<DropdownMenuItem
+											disabled={
+												deleteAllMutation.isPending
+											}
+											className="text-destructive focus:text-destructive"
+											onSelect={() => {
+												if (
+													window.confirm(
+														tDocuments(
+															"directory.confirmDelete",
+														),
+													)
+												) {
+													deleteAllMutation.mutate(
+														{ projectId },
+														{
+															onSuccess: () =>
+																onDeletedAll?.(),
+															onError: () =>
+																toast.error(
+																	tDocuments(
+																		"directory.deleteError",
+																	),
+																),
+														},
+													);
+												}
+											}}
+										>
+											<Trash2Icon
+												className="mr-2 size-4"
+												aria-hidden
+											/>
+											{tDocuments("directory.deleteAll")}
+										</DropdownMenuItem>
+									)}
+								</DropdownMenuContent>
+							</DropdownMenu>
+							{createAction}
 						</div>
-					</div>
+					)
 				}
 			/>
-
-			{/* Documents list */}
 			{documents.length === 0 ? (
-				<div className="flex flex-col items-center justify-center rounded-lg border border-border/60 bg-card/40 py-16 backdrop-blur-sm">
-					<div className="mb-4 rounded-lg border border-primary/15 bg-primary/10 p-4 text-primary-active">
-						<FileTextIcon className="size-8" />
+				<div className="flex flex-col items-center gap-3 px-4 py-14 text-center sm:py-20">
+					<FileTextIcon
+						className="size-7 text-muted-foreground"
+						strokeWidth={1.5}
+						aria-hidden
+					/>
+					<div className="space-y-1">
+						<p className="text-sm font-medium">
+							{tDocuments("directory.empty")}
+						</p>
+						{canEdit && (
+							<p className="max-w-xs text-sm text-muted-foreground">
+								{tDocuments("directory.hint")}
+							</p>
+						)}
 					</div>
-					<p className="mb-2 font-medium text-foreground">
-						No documents yet
-					</p>
-					<p className="mb-6 max-w-sm text-center text-muted-foreground text-sm">
-						Create your first document to start building your
-						project documentation
-					</p>
-					<Button
-						onClick={() => setCreateDialogOpen(true)}
-						variant="outline"
-						className="gap-2 border-primary/25 bg-primary/10 text-primary-active hover:border-primary/40 hover:bg-primary/[0.14]"
-					>
-						<SparklesIcon className="size-4" />
-						Create First Document
-					</Button>
+					{createAction}
 				</div>
 			) : (
 				<div
 					className="grid grid-cols-1 gap-4 md:grid-cols-2"
 					data-onboarding-target="documents-list"
 				>
-					{documents.map((doc, index) => {
-						const style =
-							documentTypeStyles[doc.type] ||
-							documentTypeStyles.GENERAL;
-						const Icon = style.icon;
+					{documents.map((doc) => {
+						const Icon = documentIcons[doc.type] ?? FileTextIcon;
 						const status =
 							statusConfig[doc.status] || statusConfig.DRAFT;
 
@@ -1039,12 +899,11 @@ export function DocumentsList({
 							<div
 								key={doc.id}
 								className={cn(
-									"group relative overflow-hidden rounded-lg border border-border bg-card transition-all duration-200 shadow-sm",
+									"group @container relative min-w-0 overflow-hidden rounded-xl border border-border bg-card motion-safe:transition-colors",
 									isClickable &&
-										"cursor-pointer hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-md",
+										"cursor-pointer hover:border-muted-foreground/50 focus-within:border-ring",
 									!isClickable && "opacity-75",
 									!isActive && "opacity-60",
-									`animate-stagger-${Math.min(index + 1, 5)}`,
 								)}
 							>
 								{isClickable && (
@@ -1083,27 +942,7 @@ export function DocumentsList({
 									/>
 								)}
 
-								{/*
-								 * Decoration only. Both layers sit above the
-								 * "Open" button in paint order, so without
-								 * `pointer-events-none` they take every click
-								 * on the card body and the document opens
-								 * from the keyboard only.
-								 */}
-								<div
-									className={cn(
-										"pointer-events-none absolute inset-0 bg-gradient-to-br opacity-0 transition-opacity duration-200 group-hover:opacity-100",
-										style.haloClassName,
-									)}
-								/>
-								<div
-									className={cn(
-										"pointer-events-none absolute inset-x-3 inset-y-3 rounded-[1.1rem] border opacity-80 transition-colors duration-200 group-hover:opacity-100",
-										style.panelClassName,
-									)}
-								/>
-
-								<div className="pointer-events-none relative z-10 p-5">
+								<div className="pointer-events-none relative z-10 p-4">
 									{/*
 									 * Active badge - top right. It makes way for
 									 * the action row wherever that row appears
@@ -1116,24 +955,19 @@ export function DocumentsList({
 									 * pointer leaves.
 									 */}
 									{isActive && (
-										<div className="absolute top-[1.15rem] right-5 z-10 transition-opacity group-hover:opacity-0 not-pointer-coarse:group-has-focus-visible:opacity-0 pointer-events-none">
-											<Badge className="border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-xs font-medium">
+										<div className="absolute top-4 right-4 z-10 transition-opacity group-hover:opacity-0 not-pointer-coarse:group-has-focus-visible:opacity-0 pointer-events-none">
+											<Badge className="border-transparent bg-muted font-sans text-xs font-normal text-foreground">
 												Active
 											</Badge>
 										</div>
 									)}
 
 									{/* Header */}
-									<div className="flex items-start gap-3 pointer-coarse:flex-wrap">
-										{/* Icon with gradient */}
-										<div
-											className={cn(
-												"shrink-0 rounded-lg border p-2.5 transition-transform duration-200 group-hover:scale-[1.03]",
-												style.iconClassName,
-											)}
-										>
-											<Icon className="size-5" />
-										</div>
+									<div className="flex items-start gap-x-3 gap-y-1 @max-lg:flex-wrap pointer-coarse:flex-wrap">
+										<Icon
+											className="mt-0.5 size-5 shrink-0 text-muted-foreground"
+											aria-hidden
+										/>
 										{/*
 										 * Not a click target of its own: a click
 										 * on the title or the description opens
@@ -1160,7 +994,7 @@ export function DocumentsList({
 													: undefined
 											}
 										>
-											<h3 className="font-semibold text-base leading-tight">
+											<h3 className="font-medium text-sm leading-5">
 												<DocumentTitleInlineEdit
 													projectId={projectId}
 													documentId={doc.id}
@@ -1181,7 +1015,7 @@ export function DocumentsList({
 													}
 												/>
 											</h3>
-											<p className="mt-0.5 text-muted-foreground text-xs leading-normal">
+											<p className="mt-0.5 line-clamp-2 text-muted-foreground text-xs leading-normal">
 												{documentTypeDescriptions[
 													doc.type
 												] ||
@@ -1198,7 +1032,7 @@ export function DocumentsList({
 										 * them) on a card whose own tap navigates
 										 * away. So the row also shows with
 										 * keyboard focus inside the card, and
-										 * always with a coarse pointer, where it
+										 * on touch devices and narrow cards, where it
 										 * takes a line of its own under the title
 										 * instead of squeezing it. Only the
 										 * buttons take pointer events: on its own
@@ -1206,7 +1040,7 @@ export function DocumentsList({
 										 * beside the buttons must still open the
 										 * document.
 										 */}
-										<div className="pointer-events-none flex shrink-0 items-start gap-1 pt-0.5 opacity-0 transition-opacity *:pointer-events-auto group-hover:opacity-100 group-has-focus-visible:opacity-100 pointer-coarse:basis-full pointer-coarse:flex-wrap pointer-coarse:justify-end pointer-coarse:opacity-100">
+										<div className="pointer-events-none flex shrink-0 items-start gap-1 pt-0.5 opacity-0 transition-opacity *:pointer-events-auto group-hover:opacity-100 group-has-focus-visible:opacity-100 @max-lg:basis-full @max-lg:flex-wrap @max-lg:justify-end @max-lg:opacity-100 pointer-coarse:basis-full pointer-coarse:flex-wrap pointer-coarse:justify-end pointer-coarse:opacity-100">
 											{/* Only show View/Download for documents with content */}
 											{isClickable && (
 												<>
@@ -1245,34 +1079,36 @@ export function DocumentsList({
 												</>
 											)}
 											{/* Show regenerate button for failed or complete documents */}
-											{(doc.status === "FAILED" ||
-												doc.status === "COMPLETE") && (
-												<Button
-													variant="ghost"
-													size="icon"
-													title="Regenerate"
-													className={
-														actionButtonClassName
-													}
-													disabled={
-														regeneratingDocId ===
-														doc.id
-													}
-													onClick={(e) =>
-														handleRegenerateClick(
-															e,
-															doc,
-														)
-													}
-												>
-													{regeneratingDocId ===
-													doc.id ? (
-														<Loader2Icon className="size-4 animate-spin text-primary" />
-													) : (
-														<RefreshCwIcon className="size-4 text-primary" />
-													)}
-												</Button>
-											)}
+											{canEdit &&
+												(doc.status === "FAILED" ||
+													doc.status ===
+														"COMPLETE") && (
+													<Button
+														variant="ghost"
+														size="icon"
+														title="Regenerate"
+														className={
+															actionButtonClassName
+														}
+														disabled={
+															regeneratingDocId ===
+															doc.id
+														}
+														onClick={(e) =>
+															handleRegenerateClick(
+																e,
+																doc,
+															)
+														}
+													>
+														{regeneratingDocId ===
+														doc.id ? (
+															<Loader2Icon className="size-4 animate-spin text-primary" />
+														) : (
+															<RefreshCwIcon className="size-4 text-primary" />
+														)}
+													</Button>
+												)}
 											{/*
 											 * The way out of DRAFT for a
 											 * document written by hand, from
@@ -1346,7 +1182,8 @@ export function DocumentsList({
 											 * demoted and neither card offered
 											 * this.
 											 */}
-											{!isActive &&
+											{canEdit &&
+												!isActive &&
 												canBeMadeActive(doc.status) && (
 													<Button
 														variant="ghost"
@@ -1374,8 +1211,8 @@ export function DocumentsList({
 														)}
 													</Button>
 												)}
-											{/* Always show delete option */}
-											{enableDelete && (
+
+											{enableDelete && canEdit && (
 												<Button
 													variant="ghost"
 													size="icon"
@@ -1503,7 +1340,7 @@ export function DocumentsList({
 										{/* Type badge */}
 										<Badge
 											variant="outline"
-											className="border-border/70 bg-background/40 text-xs text-muted-foreground"
+											className="font-sans border-border/70 bg-background/40 text-xs text-muted-foreground"
 										>
 											{documentTypeLabels[doc.type] ??
 												doc.type.replace(/_/g, " ")}
@@ -1516,7 +1353,7 @@ export function DocumentsList({
 										{doc.source === "IMPORTED" && (
 											<Badge
 												variant="outline"
-												className="border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-xs"
+												className="font-sans border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-xs"
 											>
 												Imported
 											</Badge>
@@ -1524,7 +1361,7 @@ export function DocumentsList({
 										{doc.source === "EXTERNAL" && (
 											<Badge
 												variant="outline"
-												className="border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300 text-xs"
+												className="font-sans border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300 text-xs"
 											>
 												External
 											</Badge>
@@ -1534,7 +1371,7 @@ export function DocumentsList({
 										{!isActive && (
 											<Badge
 												variant="outline"
-												className="border-border/70 bg-background/40 text-muted-foreground text-xs"
+												className="font-sans border-border/70 bg-background/40 text-muted-foreground text-xs"
 											>
 												Inactive
 											</Badge>

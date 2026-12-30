@@ -127,8 +127,9 @@ describe("excludeDocumentChunks", () => {
 
 		const must = capturedMust();
 		expect(must).toContainEqual({
-			key: "contextId",
-			match: { any: ["ctx_1", "ctx_2"] },
+			should: ["contextId", "originalContextId", "parentContextId"].map(
+				(key) => ({ key, match: { any: ["ctx_1", "ctx_2"] } }),
+			),
 		});
 		expect(hasDocumentIdIsEmpty(must)).toBe(true);
 	});
@@ -186,4 +187,12 @@ it("decodes only actual chunk hits", async () => {
 	expect(
 		(await searchSimilarProjectContexts(BASE))[0].chunkIndex,
 	).toBeUndefined();
+});
+
+it("never searches the whole project for an explicitly empty selection", async () => {
+	expect(
+		await searchSimilarProjectContexts({ ...BASE, contextIds: [] }),
+	).toEqual([]);
+	expect(searchMock).not.toHaveBeenCalled();
+	expect(ensureCollectionMock).not.toHaveBeenCalled();
 });

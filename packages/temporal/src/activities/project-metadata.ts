@@ -1,9 +1,12 @@
 import {
 	discoveryExcerpt,
+	discoveryReference,
 	evidenceIndex,
 	evidenceLabel,
+	evidenceWords,
 	packDiscovery,
 } from "@repo/ai/lib/stella-evidence";
+import { discoveryPassages } from "@repo/rag/lib/project-contexts/discovery-passages";
 import { canReadChatProject } from "./shared/chat-project-access";
 import {
 	canUseProjectSources,
@@ -382,6 +385,9 @@ export async function retrieveProjectContextsActivity(
 	context: string;
 	limited?: boolean;
 	discoverySourceIds?: string[];
+	keywordOnly?: true;
+	wholeNotes?: true;
+	discoveryRanges?: { title: string; start: number; end: number }[];
 	unavailable?: true;
 	chunkCount: number;
 }> {
@@ -424,6 +430,125 @@ export async function retrieveProjectContextsActivity(
 	}
 }
 
+async function findMatchingNotes(
+	projectId: string,
+	organizationId: string,
+	query: string,
+	topK = 4,
+	unindexedOnly = false,
+) {
+	// Match literal words only. In particular, don't treat underscores
+	// or percent signs in the user query as LIKE wildcards.
+	const terms = evidenceWords(query);
+	// In attached chats this can be the whole question, not a search phrase.
+	const topic = [...terms].filter(
+		(word) =>
+			!/^(?:team|decide|decided|agreed|agree|decision|decisions|remains|still|needs|change|application|please|show|find|tell|about|were|there|any|updates?|after|before|yesterday|today|regarding|during)$/.test(
+				word,
+			),
+	);
+	const ref = discoveryReference(query);
+	// Restrict SQL literal lookups to simple strings without LIKE metacharacters.
+	const exact =
+		ref && /^[\p{L}\p{N}. -]{3,100}$/u.test(ref.literal) ? ref : undefined;
+	// Prefer topic words over the opening of a long conversational prompt.
+	// Keep the short-query path selective, without requiring every filler word.
+	const salient =
+		topic.length > 2
+			? topic.sort((a, b) => b.length - a.length).slice(0, 2)
+			: topic;
+	const words = exact
+		? [exact.literal]
+		: (salient.length ? salient : [...terms]).slice(0, 2);
+	if (!words.length || (unindexedOnly && !exact && topic.length < 2)) {
+		return [];
+	}
+	// Filter before ranking so private transcripts never consume a slot.
+	// checkProjectSources revalidates the returned rows after the read.
+	const { findConfidentialTranscriptContextIds } = await import(
+		"@repo/database"
+	);
+	const hidden = await findConfidentialTranscriptContextIds({ projectId });
+	const limit = Math.min(4, Math.max(1, topK));
+	const ticket = exact && /^[a-z][a-z0-9]*-\d+$/i.test(exact.literal);
+	const notes = await db.projectContext.findMany({
+		where: {
+			projectId,
+			organizationId,
+			project: { organizationId, deletedAt: null },
+			indexingExcluded: false,
+			...(unindexedOnly
+				? {
+						embeddedAt: null,
+						extractionError: null,
+						updatedAt: {
+							gte: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000),
+						},
+					}
+				: {}),
+			...(hidden.size ? { id: { notIn: [...hidden] } } : {}),
+			type: { in: ["TEXT", "MEETING_TRANSCRIPT"] },
+			extractionStatus: "COMPLETED",
+			AND: words.map((word) => ({
+				content: { contains: word, mode: "insensitive" as const },
+			})),
+		},
+		select: {
+			id: true,
+			type: true,
+			content: true,
+			sourceTitle: true,
+			sourceType: true,
+			aiInstructions: true,
+			originalFilename: true,
+			updatedAt: true,
+		},
+		orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
+		// SQL contains also matches a longer ticket. Inspect a small window
+		// before enforcing the final result count and exact boundaries.
+		take: ticket ? 8 : limit,
+	});
+	return notes
+		.filter((note) => {
+			if (exact) {
+				return exact.matches(note.content);
+			}
+			// A substring hit such as "api" in "capital" cannot displace
+			// a verified semantic result. Match the excerpt tokenizer.
+			const pending = new Set(words);
+			for (const term of note.content.matchAll(/[\p{L}\p{N}]{3,}/gu)) {
+				pending.delete(term[0].toLowerCase());
+				if (!pending.size) {
+					return true;
+				}
+			}
+			return false;
+		})
+		.slice(0, limit)
+		.map(
+			({
+				id,
+				type,
+				content,
+				sourceTitle,
+				sourceType,
+				aiInstructions,
+				originalFilename,
+				updatedAt,
+			}) => ({
+				id,
+				type,
+				content,
+				score: 0,
+				sourceTitle: sourceTitle ?? undefined,
+				sourceType: sourceType ?? undefined,
+				aiInstructions: aiInstructions ?? undefined,
+				filename: originalFilename ?? undefined,
+				chatSource: { id, updatedAt: updatedAt.toISOString() },
+			}),
+		);
+}
+
 async function retrieveProjectContextsForTool(
 	query: string,
 	projectId: string,
@@ -441,6 +566,9 @@ async function retrieveProjectContextsForTool(
 	context: string;
 	limited?: boolean;
 	discoverySourceIds?: string[];
+	keywordOnly?: true;
+	wholeNotes?: true;
+	discoveryRanges?: { title: string; start: number; end: number }[];
 	chunkCount: number;
 }> {
 	try {
@@ -462,7 +590,13 @@ async function retrieveProjectContextsForTool(
 			compactProjectContextPassages,
 		} = await import("@repo/rag");
 
-		const hits = await retrieveProjectContexts({
+		const allowNoteSearch = Boolean(
+			usage?.discoveryBudget || usage?.usageConversationId,
+		);
+		let keywordOnly = false;
+		let searchFailed = false;
+		let noEmbeddingProvider = false;
+		const semantic = await retrieveProjectContexts({
 			scopeHydratedContext: true,
 			chatSources: true,
 			conversationId: usage?.usageConversationId,
@@ -485,7 +619,83 @@ async function retrieveProjectContextsForTool(
 			// background caller wants the opposite.
 			skipRerank: true,
 			includeMatchedPassages: true,
+		}).catch((error) => {
+			rethrowIfDispatchStopped(error);
+			if (!allowNoteSearch) {
+				throw error;
+			}
+			searchFailed = true;
+			// A workspace intentionally using only keyword search has no
+			// semantic index to wait for. Never treat an outage that way.
+			const cause =
+				error instanceof Error && error.cause instanceof Error
+					? error.cause
+					: error;
+			noEmbeddingProvider =
+				cause instanceof Error &&
+				cause.name === "AIProviderNotConfiguredError";
+			return [];
 		});
+		let hits = semantic;
+		let partial = false;
+		const previewLimit = topK ?? 4;
+		// An older vector match must not hide a just-saved decision. Reserve at
+		// most one discovery slot, preserving the best hybrid result. No extra
+		// embedding or generative call. Ordinary non-discovery reads stay unchanged.
+		const supplement =
+			!!usage?.discoveryBudget && semantic.length > 0 && previewLimit > 1;
+		if (allowNoteSearch && (!hits.length || supplement)) {
+			// A fresh note can exist before the search index, or on a
+			// workspace without embeddings. Keep the same access, revision
+			// and confidential-transcript checks as vector hits below.
+			keywordOnly = !supplement;
+			const { createOrganizationContext, runWithTenantContext } =
+				await import("@repo/database/src/tenant-context");
+			const matching = await runWithTenantContext(
+				createOrganizationContext(organizationId, userId),
+				() =>
+					findMatchingNotes(
+						projectId,
+						organizationId,
+						query,
+						supplement ? 1 : topK,
+						supplement,
+					),
+			).catch((error: unknown) => {
+				rethrowIfDispatchStopped(error);
+				if (!supplement) {
+					throw error;
+				}
+				partial = true;
+				return [];
+			});
+			if (!supplement) {
+				hits = matching;
+			} else if (matching.length) {
+				const note = matching[0];
+				const existing = semantic.findIndex(
+					(hit) => hit.id === note.id,
+				);
+				if (existing < 0) {
+					hits = [semantic[0], note, ...semantic.slice(1)];
+				} else if (
+					semantic[existing].chatSource?.updatedAt !==
+					note.chatSource.updatedAt
+				) {
+					// An index hit can precede a new revision of the same note.
+					// Verify the fresh revision below, retaining the source rank.
+					hits = semantic.slice();
+					hits[existing] = note;
+				}
+			}
+			if (searchFailed && !hits.length) {
+				onReadFailed();
+				return {
+					context: "Project search was unavailable.",
+					chunkCount: 0,
+				};
+			}
+		}
 
 		if (!hits || hits.length === 0) {
 			return { context: "", chunkCount: 0 };
@@ -502,12 +712,20 @@ async function retrieveProjectContextsForTool(
 				chunkCount: 0,
 			};
 		}
-		const { results, notes, denied } = await checkProjectSources(
+		const {
+			results: checked,
+			notes,
+			denied,
+		} = await checkProjectSources(
 			{ userId, projectId, organizationId },
 			hits,
 		);
+		const results = supplement ? checked.slice(0, previewLimit) : checked;
+		partial ||=
+			supplement &&
+			(checked.length !== hits.length || checked.length > results.length);
 		if (!results.length) {
-			if (!denied) {
+			if (!denied && !searchFailed) {
 				return { context: "", chunkCount: 0 };
 			}
 			onReadFailed();
@@ -538,6 +756,9 @@ async function retrieveProjectContextsForTool(
 		);
 		const header = (count: number) =>
 			evidenceIndex(labels.slice(0, count)) +
+			(keywordOnly
+				? "Partial search. Only matching saved notes and transcripts were found. Flag missing evidence.\n"
+				: "") +
 			PROJECT_CONTEXT_RESULTS_HEADER;
 		if (!usage?.maxPassageChars) {
 			return compactProjectContextPassages(results, header, metadata);
@@ -554,11 +775,18 @@ async function retrieveProjectContextsForTool(
 			}
 			return discoveryExcerpt(content, query, limit);
 		};
+		const reference = usage.discoveryBudget
+			? discoveryReference(query)
+			: undefined;
 		const blocks = results.map(
 			(
 				r: {
 					content: string;
-					matchedPassages?: { content: string; score: number }[];
+					matchedPassages?: {
+						content: string;
+						score: number;
+						chunkIndex?: number;
+					}[];
 					filename?: string;
 					sourceTitle?: string;
 					sourcePath?: string;
@@ -574,10 +802,26 @@ async function retrieveProjectContextsForTool(
 				// flag-gated from retrieval; header is "" when unset.
 				const selected = new Map<number, string>();
 				let remaining = maxPassageChars;
-				const ranked = (r.matchedPassages ?? [])
-					.map((p, index) => ({ ...p, index }))
+				const raw = r.matchedPassages ?? [];
+				const passages = usage.discoveryBudget
+					? discoveryPassages(
+							raw,
+							() => results[i].id,
+							maxPassageChars,
+						)
+					: raw;
+				const ranked = passages
+					.map((p, index) => ({
+						...p,
+						index,
+						exact: reference?.matches(p.content) ?? false,
+					}))
 					.filter((p) => p.content.trim())
-					.sort((a, b) => b.score - a.score);
+					.sort(
+						(a, b) =>
+							Number(b.exact) - Number(a.exact) ||
+							b.score - a.score,
+					);
 				for (const passage of ranked) {
 					const available = remaining - (selected.size ? 2 : 0);
 					if (available <= 0) {
@@ -614,7 +858,29 @@ async function retrieveProjectContextsForTool(
 		);
 		if (usage.discoveryBudget) {
 			const packed = packDiscovery(blocks, usage.discoveryBudget, query);
-			return { ...packed, limited: clipped || packed.limited };
+			return {
+				...packed,
+				...(keywordOnly ? { keywordOnly: true as const } : {}),
+				...(keywordOnly &&
+				(!searchFailed || noEmbeddingProvider) &&
+				!packed.limited &&
+				!reference &&
+				!clipped &&
+				results.length === hits.length &&
+				results.length < Math.min(topK ?? 4, 4) &&
+				results.every(
+					(r, i) =>
+						r.type === "TEXT" &&
+						!r.aiInstructions &&
+						!r.sourceType &&
+						notes.get(r.id) ===
+							`Saved in Fabric ${r.chatSource?.updatedAt}\n` &&
+						r.content === blocks[i].content,
+				)
+					? { wholeNotes: true as const }
+					: {}),
+				limited: partial || keywordOnly || clipped || packed.limited,
+			};
 		}
 		const formattedResults = blocks.map(
 			({ title, metadata, content }) =>

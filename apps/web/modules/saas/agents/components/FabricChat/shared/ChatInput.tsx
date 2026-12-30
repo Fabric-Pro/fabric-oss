@@ -15,6 +15,7 @@
  */
 
 import { DEFAULT_AI_CHAT_MAX_FILE_BYTES } from "@repo/utils/ai-chat-attachment";
+import { PROJECT_MESSAGE_LIMIT } from "@saas/prompts/lib/project-evidence";
 import {
 	formatRecordingDuration,
 	useVoiceDictation,
@@ -31,12 +32,14 @@ import {
 	ArrowUp,
 	Loader2,
 	MicIcon,
-	Plus,
+	Paperclip,
 	SlidersHorizontal,
 	StopCircle,
 	X,
 } from "lucide-react";
 import { useTranslations } from "next-intl";
+import { preloadMarkdown } from "../../../../../../components/ai-elements/deferred-response";
+import { ProjectEvidence } from "./ProjectEvidence";
 import type { useStellaDraft } from "./use-stella-draft";
 
 // User-facing strings audited against fabric/standards/ai/ai-copy-tone.md — task 4.1.
@@ -181,7 +184,10 @@ export interface ChatInputProps {
 	hasHeaderContent?: boolean;
 	/** Keep selected context and warnings in view even when options are closed. */
 	pinHeader?: boolean;
+	evidence?: ReturnType<typeof useStellaDraft>["evidence"];
 	starter?: ReturnType<typeof useStellaDraft>["starter"];
+	/** A fresh meeting draft needs notes or a source before the first turn. */
+	needsMeetingNotes?: boolean;
 
 	// Template mention support
 	/** Organization ID for tenant-aware template search */
@@ -260,6 +266,8 @@ export const ChatInput = forwardRef<HTMLTextAreaElement, ChatInputProps>(
 			hasHeaderContent = true,
 			pinHeader,
 			starter,
+			evidence,
+			needsMeetingNotes = false,
 			organizationId,
 			enableTemplateMentions = false,
 			onMergedInstructionsChange,
@@ -289,14 +297,26 @@ export const ChatInput = forwardRef<HTMLTextAreaElement, ChatInputProps>(
 		const optionsId = useId();
 		const [optionsOpen, setOptionsOpen] = useState(false);
 		const canCollapse = hero && !!headerSlot && !pinHeader;
+		const tooLong =
+			!!evidence &&
+			value.trim().length + 2 + evidence.data.suffix.length >
+				PROJECT_MESSAGE_LIMIT;
 		const canSend =
-			Boolean(value.trim() || starter) && !isLoading && !disabled;
+			!tooLong &&
+			Boolean(value.trim() || (starter && !needsMeetingNotes)) &&
+			!isLoading &&
+			!disabled;
 
 		// The textarea grows with its text up to TEXTAREA_MAX_HEIGHT and only
 		// scrolls past that. Without this it keeps its default two-row height
 		// and a long prompt scrolls inside a sliver. The landing composer
 		// puts its toolbar below the field, changing the available width.
 		useAutoResizeTextarea(textareaRef, value, TEXTAREA_MAX_HEIGHT, hero);
+		useEffect(() => {
+			if (isLoading) {
+				preloadMarkdown();
+			}
+		}, [isLoading]);
 
 		// Track cursor position for @ detection
 		const [cursorPosition, setCursorPosition] = useState(0);
@@ -875,11 +895,14 @@ export const ChatInput = forwardRef<HTMLTextAreaElement, ChatInputProps>(
 			closeAllMentions,
 		]);
 
+		const starterHint = needsMeetingNotes
+			? "Paste meeting notes or attach a transcript…"
+			: starter?.question;
 		const field = (
 			<Textarea
 				ref={textareaRef}
 				rows={1}
-				aria-label={starter?.question ?? placeholder}
+				aria-label={starterHint ?? placeholder}
 				value={value}
 				onChange={handleChange}
 				onKeyDown={handleKeyDown}
@@ -891,8 +914,8 @@ export const ChatInput = forwardRef<HTMLTextAreaElement, ChatInputProps>(
 				placeholder={
 					isRecording
 						? "Listening…"
-						: hero && starter
-							? starter.question
+						: hero && starterHint
+							? starterHint
 							: placeholder
 				}
 				onFocus={() => onFocusChange?.(true)}
@@ -901,7 +924,7 @@ export const ChatInput = forwardRef<HTMLTextAreaElement, ChatInputProps>(
 					starter && hero && "max-sm:min-h-24",
 					"flex-1 max-h-[200px] resize-none border-0 bg-transparent focus:ring-0 focus-visible:ring-0 focus-visible:ring-offset-0",
 					hero
-						? "min-h-16 w-full flex-none px-4 py-3 text-base md:text-sm leading-5 placeholder:text-muted-foreground"
+						? "min-h-12 w-full flex-none px-3.5 py-3 text-base md:text-sm leading-5 placeholder:text-muted-foreground"
 						: "min-h-[36px] px-2 py-2 text-base md:text-sm leading-5 placeholder:text-muted-foreground",
 				)}
 				disabled={isLoading || disabled}
@@ -910,6 +933,11 @@ export const ChatInput = forwardRef<HTMLTextAreaElement, ChatInputProps>(
 
 		return (
 			<div className={cn("space-y-2", className)}>
+				{hero && modelPickerSlot && (
+					<div className="flex justify-end px-1">
+						{modelPickerSlot}
+					</div>
+				)}
 				{!hero && headerSlot && (
 					<div className="min-w-0 overflow-x-hidden px-1">
 						{headerSlot}
@@ -930,12 +958,32 @@ export const ChatInput = forwardRef<HTMLTextAreaElement, ChatInputProps>(
 				<div
 					ref={containerRef}
 					data-chat-composer
-					className="relative rounded-2xl border border-input bg-card transition-colors focus-within:border-ring"
+					data-expanded={hero || undefined}
+					className="relative rounded-xl border border-border bg-card shadow-sm transition-colors focus-within:border-ring"
 				>
+					{evidence && (
+						<div className="min-w-0 px-1.5 pt-1.5">
+							<ProjectEvidence
+								data={evidence.data}
+								controls={{
+									disabled: disabled || isLoading,
+									tooLong,
+									remove: () => {
+										evidence.remove();
+										textareaRef.current?.focus();
+									},
+									editPrompt: () => {
+										evidence.editPrompt();
+										textareaRef.current?.focus();
+									},
+								}}
+							/>
+						</div>
+					)}
 					{starter && (
-						<div className="flex items-start gap-2 border-b px-4 py-2">
+						<div className="flex items-start gap-2 border-b px-3 py-2">
 							<details className="min-w-0 flex-1 text-sm">
-								<summary className="cursor-pointer py-1 font-medium focus-visible:outline-ring">
+								<summary className="cursor-pointer rounded-md py-1 font-normal focus-visible:outline-ring">
 									{starter.name}{" "}
 									<span className="ml-1 text-xs font-normal text-muted-foreground">
 										Instructions
@@ -960,8 +1008,9 @@ export const ChatInput = forwardRef<HTMLTextAreaElement, ChatInputProps>(
 							<Button
 								type="button"
 								variant="ghost"
-								size="icon"
-								className="size-7 shrink-0"
+								size="sm"
+								className="h-7 shrink-0 gap-1 px-2 text-xs font-normal text-muted-foreground"
+								title="Remove starter and keep what you typed"
 								aria-label="Remove starter"
 								disabled={disabled || isLoading}
 								onClick={() => {
@@ -969,7 +1018,8 @@ export const ChatInput = forwardRef<HTMLTextAreaElement, ChatInputProps>(
 									textareaRef.current?.focus();
 								}}
 							>
-								<X aria-hidden className="size-4" />
+								<X aria-hidden className="size-3.5" />
+								Remove
 							</Button>
 						</div>
 					)}
@@ -1034,7 +1084,9 @@ export const ChatInput = forwardRef<HTMLTextAreaElement, ChatInputProps>(
 					<div
 						className={cn(
 							"flex items-end gap-2",
-							hero ? "flex-wrap px-2.5 pb-2" : "px-2.5 py-2.5",
+							hero
+								? "flex-wrap items-center gap-0 px-1 pb-1"
+								: "px-2.5 py-2.5",
 						)}
 					>
 						{/* Attachment button */}
@@ -1045,15 +1097,28 @@ export const ChatInput = forwardRef<HTMLTextAreaElement, ChatInputProps>(
 										type="button"
 										variant="ghost"
 										size="icon"
-										aria-label={attachTooltip}
-										className="h-9 w-9 shrink-0 rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+										aria-label={
+											needsMeetingNotes
+												? "Attach transcript"
+												: attachTooltip
+										}
+										className={cn(
+											"h-9 w-9 shrink-0 rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
+											needsMeetingNotes &&
+												"sm:w-auto sm:gap-1 sm:rounded-lg sm:px-2",
+										)}
 										onClick={onAttachClick}
 										disabled={isLoading || attachDisabled}
 									>
-										<Plus
-											className="h-5 w-5"
+										<Paperclip
+											className="size-4"
 											strokeWidth={1.75}
 										/>
+										{needsMeetingNotes && (
+											<span className="hidden text-xs sm:inline">
+												Attach
+											</span>
+										)}
 									</Button>
 								</TooltipTrigger>
 								<TooltipContent side="top">
@@ -1063,24 +1128,23 @@ export const ChatInput = forwardRef<HTMLTextAreaElement, ChatInputProps>(
 						)}
 
 						{!hero && field}
-						{hero && modelPickerSlot}
+
 						{canCollapse && (
 							<Button
 								type="button"
 								variant="ghost"
 								size="sm"
-								className="gap-1.5 px-2 text-xs text-muted-foreground"
+								title="Options"
+								className="size-9 p-0 text-muted-foreground aria-expanded:bg-accent"
 								aria-controls={optionsId}
 								aria-expanded={optionsOpen}
 								onClick={() => setOptionsOpen((open) => !open)}
 							>
 								<SlidersHorizontal
 									aria-hidden
-									className="size-3.5"
+									className="size-4"
 								/>
-								<span className="sr-only sm:not-sr-only">
-									Options
-								</span>
+								<span className="sr-only">Options</span>
 							</Button>
 						)}
 						{/* Right cluster — timer + mic + send/stop share the
@@ -1198,6 +1262,7 @@ export const ChatInput = forwardRef<HTMLTextAreaElement, ChatInputProps>(
 									size="icon"
 									autoLoading={false}
 									aria-label="Send"
+									data-stella-send={hero || undefined}
 									className="h-8 w-8 shrink-0 rounded-full transition-colors disabled:opacity-100 disabled:bg-transparent disabled:text-muted-foreground"
 								>
 									{isLoading && (
@@ -1215,6 +1280,7 @@ export const ChatInput = forwardRef<HTMLTextAreaElement, ChatInputProps>(
 					</div>
 					{hero && headerSlot && (
 						<div
+							data-stella-options=""
 							id={optionsId}
 							hidden={canCollapse && !optionsOpen}
 							className="min-w-0 overflow-x-hidden border-t px-2 py-1"

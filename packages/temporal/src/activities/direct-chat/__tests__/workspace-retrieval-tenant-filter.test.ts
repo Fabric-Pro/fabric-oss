@@ -273,6 +273,54 @@ describe("retrieveWorkspaceDocumentsActivity tenant filter", () => {
 		]);
 		expect(answer.context).toContain("Example citation");
 	});
+	it("merges only verified overlaps on the same live page, preserving citations", async () => {
+		const { db } = await import("@repo/database");
+		const overlap =
+			"The team examined the deployment checklist and release notes together.";
+		const chunks = [
+			{ chunkIndex: 3, pageNumber: 7, content: `${overlap} Accepted.` },
+			{ chunkIndex: 2, pageNumber: 7, content: `Proposal. ${overlap}` },
+			{
+				chunkIndex: 4,
+				pageNumber: 8,
+				content: `${overlap} Another team.`,
+			},
+		];
+		mocks.searchMultipleWorkspaces.mockResolvedValue(
+			chunks.map((c, i) => ({
+				...c,
+				score: 0.99 - i / 100,
+				chunkId: String(i),
+				workspaceId: "ws-a",
+				documentId: "doc-a",
+				pageNumber: 999,
+			})),
+		);
+		vi.mocked(db.workspaceDocumentChunk.findMany).mockResolvedValueOnce(
+			chunks.map((c) => ({
+				...c,
+				documentId: "doc-a",
+				document: { filename: "plan.txt" },
+			})) as never,
+		);
+		const answer = await retrieveWorkspaceDocumentsActivity(
+			"release notes",
+			"user-1",
+			"example-org-a",
+			["ws-a"],
+			undefined,
+			5,
+			undefined,
+			{ discoveryBudget: 1100 },
+		);
+		expect(answer.context).toContain(`Proposal. ${overlap} Accepted.`);
+		expect(readEvidenceIndex(answer.context)).toEqual([
+			"plan.txt, page 7",
+			"plan.txt, page 8",
+		]);
+		expect(answer.discoverySourceIds).toEqual(["doc-a", "doc-a"]);
+		expect(answer.context).not.toContain("999");
+	});
 	it.each([36, 800])(
 		"keeps the matched decision and page in bounded discovery at offset %i",
 		async (offset) => {

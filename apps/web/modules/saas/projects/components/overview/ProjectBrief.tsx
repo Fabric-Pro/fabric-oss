@@ -47,23 +47,61 @@ export function ProjectBrief({
 		retry: false,
 		staleTime: 30000,
 	});
-	const empty = "py-3 text-sm leading-6 text-muted-foreground";
+	const empty = "py-3 text-sm leading-5 text-muted-foreground";
 	const header =
 		"flex items-center justify-between gap-2 border-b border-border pb-1";
 	const action = "gap-1 text-xs text-muted-foreground";
 	return (
-		<div
-			className={
-				showWork && showDecisions
-					? "grid gap-5 @3xl/brief:grid-cols-5 @3xl/brief:gap-10"
-					: "grid"
-			}
-		>
+		<>
+			{showDecisions && (
+				<section aria-label={t("decisions")} className="min-w-0">
+					<div className={header}>
+						<h2 className="text-sm font-semibold">
+							{t("decisions")}
+						</h2>
+						<Button
+							size="sm"
+							className={action}
+							variant="ghost"
+							onClick={() => navigate("decisions")}
+						>
+							{t("open")}
+							<ArrowRightIcon className="size-3.5" aria-hidden />
+						</Button>
+					</div>
+					{decisions.isError ? (
+						<p className={empty}>
+							{t("unavailable")}{" "}
+							<button
+								type="button"
+								className="underline"
+								onClick={() => void decisions.refetch()}
+							>
+								{t("retry")}
+							</button>
+						</p>
+					) : decisions.isPending ? (
+						<p className={empty}>{t("loading")}</p>
+					) : !decisions.data.items.length ? (
+						<p className={empty}>{t("noDecisions")}</p>
+					) : (
+						<ul className="divide-y divide-border">
+							{decisions.data.items.map((item) => (
+								<li key={item.id} className="py-3">
+									<p className="line-clamp-2 break-words text-sm">
+										{item.title}
+									</p>
+									<p className="mt-1 text-xs text-muted-foreground">
+										{STATUS_CONFIG[item.status].label}
+									</p>
+								</li>
+							))}
+						</ul>
+					)}
+				</section>
+			)}
 			{showWork && (
-				<section
-					aria-label={t("recent")}
-					className="min-w-0 @3xl/brief:col-span-3"
-				>
+				<section aria-label={t("recent")} className="min-w-0">
 					<div className={header}>
 						<h2 className="text-sm font-semibold">{t("recent")}</h2>
 						<Button
@@ -106,7 +144,7 @@ export function ProjectBrief({
 												projectId,
 												story.id,
 											)}
-											className="min-w-0 rounded-sm text-sm font-medium hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+											className="min-w-0 rounded-sm text-sm hover:underline focus-visible:ring-2 focus-visible:ring-ring"
 										>
 											<span className="line-clamp-2 break-words">
 												{story.title}
@@ -146,57 +184,7 @@ export function ProjectBrief({
 					)}
 				</section>
 			)}
-			{showDecisions && (
-				<section
-					aria-label={t("decisions")}
-					className="min-w-0 @3xl/brief:col-span-2"
-				>
-					<div className={header}>
-						<h2 className="text-sm font-semibold">
-							{t("decisions")}
-						</h2>
-						<Button
-							size="sm"
-							className={action}
-							variant="ghost"
-							onClick={() => navigate("decisions")}
-						>
-							{t("open")}
-							<ArrowRightIcon className="size-3.5" aria-hidden />
-						</Button>
-					</div>
-					{decisions.isError ? (
-						<p className={empty}>
-							{t("unavailable")}{" "}
-							<button
-								type="button"
-								className="underline"
-								onClick={() => void decisions.refetch()}
-							>
-								{t("retry")}
-							</button>
-						</p>
-					) : decisions.isPending ? (
-						<p className={empty}>{t("loading")}</p>
-					) : !decisions.data.items.length ? (
-						<p className={empty}>{t("noDecisions")}</p>
-					) : (
-						<ul className="divide-y divide-border">
-							{decisions.data.items.map((item) => (
-								<li key={item.id} className="py-3">
-									<p className="line-clamp-2 break-words text-sm font-medium">
-										{item.title}
-									</p>
-									<p className="mt-1 text-xs text-muted-foreground">
-										{STATUS_CONFIG[item.status].label}
-									</p>
-								</li>
-							))}
-						</ul>
-					)}
-				</section>
-			)}
-		</div>
+		</>
 	);
 }
 

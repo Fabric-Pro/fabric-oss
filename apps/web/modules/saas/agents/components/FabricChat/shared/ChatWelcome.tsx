@@ -5,7 +5,7 @@ import {
 	recentChatLabel,
 } from "@saas/prompts/lib/prompt-starters";
 
-import { Button } from "@ui/components/button";
+import { SparklesIcon } from "@saas/shared/components/icons/SparklesIcon";
 import { cn } from "@ui/lib";
 import {
 	ArrowRight,
@@ -21,7 +21,8 @@ import {
 	Network,
 	Search,
 } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import type { ReactNode } from "react";
+import { StarterMenu } from "./StarterMenu";
 import type { ExampleCategory, QuickSuggestion } from "./types";
 
 interface ChatWelcomeResume {
@@ -45,6 +46,7 @@ export interface ChatWelcomeProps {
 	onSuggestionClick: (message: string) => void;
 	/** The composer, rendered under the heading (Advisor landing). */
 	composer?: ReactNode;
+	modelPicker?: ReactNode;
 	drafting?: boolean;
 	/** The most recent conversation, tucked under the composer. */
 	resume?: ChatWelcomeResume | null;
@@ -83,10 +85,10 @@ function ResumeLink({ resume }: { resume: ChatWelcomeResume }) {
 		<button
 			type="button"
 			onClick={resume.onResume}
-			className="group flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-sm font-medium text-muted-foreground transition-colors hover:bg-muted focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+			className="group flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-sm font-normal text-muted-foreground transition-colors hover:bg-muted focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
 		>
 			<History className="size-4 shrink-0" />
-			<span className="min-w-0 truncate text-foreground">
+			<span className="min-w-0 truncate">
 				{recentChatLabel(resume.title)}
 			</span>
 			<span className="hidden shrink-0 text-xs font-normal sm:inline">
@@ -107,16 +109,13 @@ export function ChatWelcome({
 	categories = [],
 	onSuggestionClick,
 	composer,
+	modelPicker,
 	drafting = false,
 	resume,
 	tips,
 	className,
 }: ChatWelcomeProps) {
-	const flat = categories.length === 0;
-	const [expanded, setExpanded] = useState(false);
-	const canExpand = suggestions === chatStarters && suggestions.length > 3;
-	const visible =
-		canExpand && !expanded ? suggestions.slice(0, 3) : suggestions;
+	const library = suggestions === chatStarters;
 	const resolvedSubtitle =
 		subtitle === undefined
 			? "Research and analyze your workspace with AI agents"
@@ -125,54 +124,38 @@ export function ChatWelcome({
 	return (
 		<div
 			className={cn(
-				"flex-1 min-h-0 flex flex-col items-center justify-start overflow-y-auto overflow-x-hidden px-4 py-8 sm:px-6",
+				"stella-welcome min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-4 sm:px-6",
 				className,
 			)}
 		>
-			<div
-				className={cn(
-					"w-full min-w-0 shrink-0 flex flex-col items-center my-auto",
-					flat ? "max-w-2xl" : "max-w-2xl space-y-6",
-					canExpand &&
-						composer &&
-						(resume
-							? "min-h-96 sm:min-h-80"
-							: "min-h-80 sm:min-h-64"),
-				)}
-			>
-				{/* Stella welcome */}
-				<div className="w-full px-0 text-center">
-					<h1
-						className={cn(
-							"text-balance text-foreground",
-							flat
-								? "advisor-title"
-								: "text-2xl font-semibold leading-8 tracking-[-0.015em]",
-						)}
-					>
-						{title}
-					</h1>
+			<div className="stella-rail mx-auto flex w-full min-w-0 flex-col">
+				<div className="stella-greeting px-2 sm:px-3.5">
+					{library && <SparklesIcon className="mb-1 size-8" />}
+					<div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+						<h1 className="stella-headline min-w-0 text-balance text-foreground [overflow-wrap:anywhere]">
+							{title}
+						</h1>
+						<div className="flex min-w-0 items-center gap-1">
+							{library && (
+								<StarterMenu
+									drafting={drafting}
+									suggestions={suggestions}
+									onChoose={onSuggestionClick}
+								/>
+							)}
+							{modelPicker}
+						</div>
+					</div>
 					{resolvedSubtitle && (
-						<p className="mx-auto mt-1.5 max-w-xl text-sm leading-5 text-muted-foreground">
+						<p className="mt-1.5 text-sm leading-5 text-muted-foreground">
 							{resolvedSubtitle}
 						</p>
 					)}
 				</div>
-
-				{composer && (
-					<div className="relative mt-5 w-full">{composer}</div>
-				)}
-
-				{!drafting && suggestions.length > 0 && (
-					<ul
-						className={cn(
-							"mt-4 w-full",
-							canExpand && !expanded
-								? "flex flex-wrap items-center justify-center gap-x-2 gap-y-1"
-								: "divide-y divide-border border-b border-border",
-						)}
-					>
-						{visible.map((suggestion) => (
+				{composer && <div className="relative w-full">{composer}</div>}
+				{!drafting && !library && suggestions.length > 0 && (
+					<ul className="mt-4 w-full divide-y divide-border border-b border-border">
+						{suggestions.map((suggestion) => (
 							<li key={suggestion.value} className="min-w-0">
 								<button
 									type="button"
@@ -196,11 +179,10 @@ export function ChatWelcome({
 										</span>
 									)}
 									<span className="min-w-0 whitespace-normal break-words">
-										<span className="font-medium text-foreground">
+										<span className="font-normal text-foreground">
 											{suggestion.label}
 										</span>
-										{canExpand &&
-										!expanded ? null : suggestion.description ? (
+										{suggestion.description ? (
 											<>
 												{" "}
 												&mdash;{" "}
@@ -225,21 +207,15 @@ export function ChatWelcome({
 					</ul>
 				)}
 
-				{!drafting && canExpand && (
-					<Button
-						type="button"
-						variant="ghost"
-						size="sm"
-						className="mt-1 text-xs text-muted-foreground"
-						aria-expanded={expanded}
-						onClick={() => setExpanded(!expanded)}
+				{resume && (
+					<div
+						className={cn(
+							"stella-resume mt-3 w-full",
+							drafting && "invisible",
+						)}
+						aria-hidden={drafting}
+						inert={drafting}
 					>
-						{expanded ? "Show fewer prompts" : "More prompts"}
-					</Button>
-				)}
-
-				{!drafting && resume && (
-					<div className="mt-5 w-full border-t pt-2">
 						<ResumeLink resume={resume} />
 					</div>
 				)}

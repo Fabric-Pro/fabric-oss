@@ -1,11 +1,10 @@
+import { db } from "@repo/database";
 import {
 	getActiveOrganization,
 	getSession,
 	isGuestInOrg,
 } from "@saas/auth/lib/server";
 import OrganizationStart from "@saas/organizations/components/OrganizationStart";
-import { TopRightControls } from "@saas/shared/components/TopRightControls";
-import { db } from "@repo/database";
 import { notFound, redirect } from "next/navigation";
 
 // Helper to safely parse organization metadata
@@ -70,7 +69,10 @@ export default async function OrganizationPage({
 						{ expiresAt: null },
 						{ expiresAt: { gt: new Date() } },
 					],
-					project: { organizationId: activeOrganization.id },
+					project: {
+						organizationId: activeOrganization.id,
+						deletedAt: null,
+					},
 				},
 				select: { projectId: true },
 				orderBy: { acceptedAt: "desc" },
@@ -80,21 +82,18 @@ export default async function OrganizationPage({
 					`/app/${organizationSlug}/projects/${firstProject.projectId}`,
 				);
 			}
-			// Guest with no active project — shouldn't happen, but fall through.
+			// A guest may only have invitations to deleted projects.
 		}
 	}
 
 	const brandColor = getOrganizationBrandColor(activeOrganization.metadata);
 
 	return (
-		<div className="w-full py-6">
-			<TopRightControls />
-			<OrganizationStart
-				organizationId={activeOrganization.id}
-				organizationName={activeOrganization.name}
-				organizationSlug={organizationSlug as string}
-				brandColor={brandColor}
-			/>
-		</div>
+		<OrganizationStart
+			organizationId={activeOrganization.id}
+			organizationName={activeOrganization.name}
+			organizationSlug={organizationSlug as string}
+			brandColor={brandColor}
+		/>
 	);
 }

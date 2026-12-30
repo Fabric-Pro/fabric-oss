@@ -68,6 +68,20 @@ export const processContextFileProcedure = tenantProtectedProcedure
 		}
 
 		// Check if context is in pending state
+		// A client may have lost the first response. Return the observed
+		// file status without starting another workflow or changing the row.
+		if (
+			projectContext.type === "FILE" &&
+			(projectContext.extractionStatus === "EXTRACTING" ||
+				projectContext.extractionStatus === "COMPLETED")
+		) {
+			return {
+				success: true,
+				contextId,
+				status: projectContext.extractionStatus,
+				message: "This file was already submitted.",
+			};
+		}
 		if (projectContext.extractionStatus !== "PENDING") {
 			throw new ORPCError("BAD_REQUEST", {
 				message: `Cannot process context with status: ${projectContext.extractionStatus}`,

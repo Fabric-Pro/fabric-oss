@@ -11,7 +11,14 @@
  * submits as `projects.contexts.*` calls.
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import {
+	act,
+	render,
+	renderHook,
+	screen,
+	waitFor,
+	within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
 	afterEach,
@@ -472,7 +479,7 @@ describe("shared forms — Link tab through the adapter", () => {
 		});
 	});
 
-	it("reports nothing and keeps the form when the adapter rejects the link", async () => {
+	it("keeps an unconfirmed link visible, refreshes the list and blocks duplicate submission", async () => {
 		const user = userEvent.setup();
 		const adapter = stubAdapter();
 		adapter.processLink.mockRejectedValueOnce(new Error("Crawler offline"));
@@ -490,12 +497,15 @@ describe("shared forms — Link tab through the adapter", () => {
 
 		await waitFor(() =>
 			expect(toastError).toHaveBeenCalledWith(
-				"Failed to add URL source: Crawler offline",
+				"We couldn’t confirm this link. Check Context before adding it again.",
 			),
 		);
 		expect(onSourceAdded).not.toHaveBeenCalled();
 		expect(onComplete).not.toHaveBeenCalled();
-		expect(invalidateSpy).not.toHaveBeenCalled();
+		expect(invalidateSpy).toHaveBeenCalledTimes(1);
+		expect(
+			screen.getByRole("button", { name: /^Add Context$/ }),
+		).toBeDisabled();
 		expect(screen.getByLabelText("URL")).toHaveValue(
 			"https://example.com/team",
 		);
@@ -503,6 +513,86 @@ describe("shared forms — Link tab through the adapter", () => {
 });
 
 // ── Text tab ─────────────────────────────────────────────────────────────
+
+it("does not retry a saved project file under a different project or company", async () => {
+	const adapter = stubAdapter();
+	const client = new QueryClient();
+	const { result, rerender } = renderHook(
+		(scope: { projectId?: string; companyOrganizationId?: string }) =>
+			useFileSourceForm({ ...scope, adapter, onComplete: vi.fn() }),
+		{
+			initialProps: { projectId: "example-project" } as {
+				projectId?: string;
+				companyOrganizationId?: string;
+			},
+			wrapper: ({ children }) => (
+				<QueryClientProvider client={client}>
+					{children}
+				</QueryClientProvider>
+			),
+		},
+	);
+	const file = makeFile("notes.pdf", "application/pdf");
+	act(() =>
+		result.current.setFiles([
+			{
+				id: "row",
+				file,
+				name: file.name,
+				size: file.size,
+				mimeType: file.type,
+				status: "queued",
+			},
+		]),
+	);
+	adapter.processFile.mockRejectedValueOnce(new TypeError("offline"));
+	await act(async () => {
+		await result.current.upload();
+	});
+	expect(result.current.files[0].stored?.contextId).toBe("ctx-notes.pdf");
+	rerender({ companyOrganizationId: "example-project" });
+	await act(async () => {
+		await result.current.retryProcessing?.("row");
+	});
+	rerender({ projectId: "another-project" });
+	await act(async () => {
+		await result.current.retryProcessing?.("row");
+	});
+	expect(adapter.processFile).toHaveBeenCalledTimes(1);
+	expect(adapter.createUploadUrl).toHaveBeenCalledTimes(1);
+});
+
+it.each(["text", "link"] as const)(
+	"submits %s only once even when telemetry throws",
+	async (tab) => {
+		const adapter = stubAdapter();
+		const { onSourceAdded, onComplete } = renderForms(tab, adapter);
+		onSourceAdded.mockImplementation(() => {
+			throw new Error("unavailable");
+		});
+		const user = userEvent.setup();
+		if (tab === "text") {
+			await user.type(screen.getByLabelText("Title"), "Plan");
+			await user.type(screen.getByLabelText("Content"), "Review");
+		} else {
+			await waitForPreflight();
+			await user.type(
+				screen.getByLabelText("URL"),
+				"https://example.com/plan",
+			);
+		}
+		const button = screen.getByRole("button", { name: /^Add Context$/ });
+		act(() => {
+			button.click();
+			button.click();
+		});
+		await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(1));
+		expect(
+			tab === "text" ? adapter.createText : adapter.processLink,
+		).toHaveBeenCalledTimes(1);
+		expect(toastError).not.toHaveBeenCalled();
+	},
+);
 
 describe("shared forms — Text tab through the adapter", () => {
 	it("sends the trimmed title and content", async () => {

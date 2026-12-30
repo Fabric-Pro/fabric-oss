@@ -182,6 +182,51 @@ function renderPanel(org = false) {
 }
 
 describe("FeatureFlagsPanel", () => {
+	it("offers cleanup but no global toggle for an organization-only flag", async () => {
+		const key = "CROSS_PROJECT_AI_CONTEXT";
+		listQueryFn = async () => ({
+			flags: [
+				flagRow({
+					key,
+					organizationOnly: true,
+					orgScopable: true,
+					hasIgnoredOverride: true,
+				}),
+			],
+		});
+		resetMutate.mockResolvedValue({
+			success: true,
+			enabled: false,
+			source: "default",
+		});
+		renderPanel();
+		expect(await screen.findByText("Per organization only")).toBeVisible();
+		expect(
+			screen.queryByRole("switch", { name: flagRow().label }),
+		).toBeNull();
+		expect(screen.getByTestId("flag-enrolment")).toHaveTextContent(key);
+		await userEvent.click(
+			screen.getByRole("button", { name: "Remove unused override" }),
+		);
+		await waitFor(() => expect(resetMutate).toHaveBeenCalled());
+		await waitFor(() =>
+			expect(screen.queryByText("Remove unused override")).toBeNull(),
+		);
+	});
+	it("labels the unenrolled organization choice as off", async () => {
+		orgListQueryFn = async () => ({
+			flags: [
+				flagRow({
+					key: "CROSS_PROJECT_AI_CONTEXT",
+					organizationOnly: true,
+					orgOverride: null,
+				}),
+			],
+		});
+		renderPanel(true);
+		expect(await screen.findByText("Off until enabled here")).toBeVisible();
+		expect(screen.getByRole("combobox")).toHaveTextContent("Default (off)");
+	});
 	it("saves the deployment retention period while rollout is off", async () => {
 		policyMutate.mockResolvedValue({ retentionDays: 90, revision: 1 });
 		renderPanel();

@@ -2,6 +2,13 @@
 
 import { getCategoryIcon } from "@saas/agents/lib/category-icons";
 import { buildAgentInstanceChatHref } from "@saas/agents/lib/fabric-agent-links";
+import {
+	DirectoryError,
+	DirectoryPages,
+	DirectorySearch,
+	useDirectorySearch,
+	useTemplateAccess,
+} from "@saas/shared/components/DirectoryControls";
 import { useFeatureFlag } from "@saas/shared/components/FeatureFlagProvider";
 import { RobotIcon } from "@saas/shared/components/icons/RobotIcon";
 import { Spinner } from "@shared/components/Spinner";
@@ -16,7 +23,6 @@ import {
 	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 } from "@ui/components/dropdown-menu";
-import { SearchInput } from "@ui/components/search-input";
 import {
 	Table,
 	TableBody,
@@ -32,14 +38,10 @@ import {
 	MoreVerticalIcon,
 	PlayIcon,
 	PlusIcon,
-	SearchIcon,
-	SparklesIcon,
 	TrashIcon,
 } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
 import { toast } from "sonner";
-import { useDebounceValue } from "usehooks-ts";
 
 type Props = {
 	organizationId?: string;
@@ -50,17 +52,23 @@ export function MyAgentsList({
 	organizationId,
 	basePath = "/app/agent-templates",
 }: Props) {
+	const { canManage } = useTemplateAccess("agent", organizationId);
 	const unifiedAgentInterface = useFeatureFlag("UNIFIED_AGENT_INTERFACE");
-	const [searchQuery, setSearchQuery] = useState("");
-	const [debouncedSearch] = useDebounceValue(searchQuery, 300);
+	const {
+		value,
+		setValue,
+		term: debouncedSearch,
+		offset,
+		setOffset,
+	} = useDirectorySearch();
 	const createAgentPath = `${basePath.replace(/\/agent-templates$/, "/agents")}/create`;
 
-	const { data, isLoading, refetch } = useQuery(
+	const { data, error, isLoading, refetch } = useQuery(
 		orpc.agentTemplates.instances.list.queryOptions({
 			input: {
 				organizationId: organizationId ?? null,
 				limit: 50,
-				offset: 0,
+				offset,
 				search: debouncedSearch || undefined,
 			},
 		}),
@@ -92,71 +100,49 @@ export function MyAgentsList({
 		}
 	};
 
-	if (isLoading) {
-		return (
-			<div className="flex justify-center py-12">
-				<Spinner className="h-8 w-8" />
-			</div>
-		);
-	}
-
 	return (
 		<div className="space-y-4">
-			{/* Search & Create Button */}
-			<div className="flex gap-3 items-center justify-between">
-				<div className="relative flex-1 max-w-md">
-					<SearchIcon className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-					<SearchInput
-						placeholder="Search agents..."
-						value={searchQuery}
-						onChange={(e) => setSearchQuery(e.target.value)}
-						className="pl-10 h-11 rounded-lg bg-slate-100 dark:bg-slate-900 border-0"
-					/>
-				</div>
-				<Button asChild className="rounded-lg h-11 gap-2">
-					<Link href={createAgentPath}>
-						<PlusIcon className="h-4 w-4" />
-						Create Custom Agent
-					</Link>
-				</Button>
+			<div className="flex flex-wrap items-center gap-2">
+				<DirectorySearch
+					label="Search agents"
+					data-onboarding-target="my-agents-search"
+					value={value}
+					onChange={setValue}
+				/>
+				{canManage && (
+					<Button
+						asChild
+						size="sm"
+						className="rounded-lg bg-foreground text-background hover:bg-foreground/90"
+					>
+						<Link href={createAgentPath}>
+							<PlusIcon className="size-4" />
+							New agent
+						</Link>
+					</Button>
+				)}
 			</div>
-
-			{instances.length === 0 ? (
-				<div className="text-center py-16 border rounded-lg bg-slate-50 dark:bg-slate-900/50">
-					<div className="w-16 h-16 rounded-lg bg-slate-100 dark:bg-slate-800 flex items-center justify-center mx-auto">
-						<RobotIcon className="h-8 w-8 text-muted-foreground" />
-					</div>
-					<h3 className="text-lg font-semibold mt-4">
+			{isLoading ? (
+				<Spinner className="mx-auto my-10" />
+			) : error ? (
+				<DirectoryError name="agents" retry={() => void refetch()} />
+			) : instances.length === 0 ? (
+				<div className="space-y-3 border-t py-16 text-center text-sm">
+					<RobotIcon className="mx-auto size-6 text-muted-foreground" />
+					<p>
 						{debouncedSearch
-							? "No agents match your search"
+							? "No matching agents"
 							: "No agents yet"}
-					</h3>
-					<p className="text-muted-foreground text-sm mt-2 mb-6">
-						{debouncedSearch
-							? "Try adjusting your search query"
-							: "Create your first agent from scratch or start from a template"}
 					</p>
-					<div className="flex items-center justify-center gap-3">
-						<Button asChild className="rounded-lg gap-2">
-							<Link href={createAgentPath}>
-								<PlusIcon className="h-4 w-4" />
-								Create Custom Agent
-							</Link>
-						</Button>
-						<Button
-							asChild
-							variant="outline"
-							className="rounded-lg gap-2"
-						>
-							<Link href={basePath}>
-								<SparklesIcon className="h-4 w-4" />
-								Browse Templates
-							</Link>
-						</Button>
-					</div>
+					<Link
+						className="text-[13px] underline underline-offset-4"
+						href={basePath}
+					>
+						Browse templates
+					</Link>
 				</div>
 			) : (
-				<div className="border rounded-lg">
+				<div className="overflow-x-auto rounded-lg border">
 					<Table>
 						<TableHeader>
 							<TableRow>
@@ -192,12 +178,18 @@ export function MyAgentsList({
 												);
 											})()}
 											<div>
-												<Link
-													href={`${basePath.replace(/\/agent-templates$/, "")}/agents/${instance.id}`}
-													className="font-medium hover:text-primary"
-												>
-													{instance.name}
-												</Link>
+												{canManage ? (
+													<Link
+														href={`${basePath.replace(/\/agent-templates$/, "")}/agents/${instance.id}`}
+														className="font-medium hover:text-primary"
+													>
+														{instance.name}
+													</Link>
+												) : (
+													<span className="font-medium">
+														{instance.name}
+													</span>
+												)}
 												{instance.description && (
 													<p className="text-sm text-muted-foreground line-clamp-1">
 														{instance.description}
@@ -261,6 +253,7 @@ export function MyAgentsList({
 												<Button
 													variant="ghost"
 													size="icon"
+													aria-label={`Actions for ${instance.name}`}
 													className="h-8 w-8"
 												>
 													<MoreVerticalIcon
@@ -270,14 +263,16 @@ export function MyAgentsList({
 												</Button>
 											</DropdownMenuTrigger>
 											<DropdownMenuContent align="end">
-												<DropdownMenuItem asChild>
-													<Link
-														href={`${basePath.replace(/\/agent-templates$/, "")}/agents/${instance.id}`}
-													>
-														<EditIcon className="mr-2 h-4 w-4" />
-														Edit
-													</Link>
-												</DropdownMenuItem>
+												{canManage && (
+													<DropdownMenuItem asChild>
+														<Link
+															href={`${basePath.replace(/\/agent-templates$/, "")}/agents/${instance.id}`}
+														>
+															<EditIcon className="mr-2 h-4 w-4" />
+															Edit
+														</Link>
+													</DropdownMenuItem>
+												)}
 												<DropdownMenuItem asChild>
 													<Link
 														href={buildAgentInstanceChatHref(
@@ -296,18 +291,22 @@ export function MyAgentsList({
 														Start Chat
 													</Link>
 												</DropdownMenuItem>
-												<DropdownMenuSeparator />
-												<DropdownMenuItem
-													onClick={() =>
-														handleDelete(
-															instance.id,
-														)
-													}
-													className="text-destructive"
-												>
-													<TrashIcon className="mr-2 h-4 w-4" />
-													Delete
-												</DropdownMenuItem>
+												{canManage && (
+													<>
+														<DropdownMenuSeparator />
+														<DropdownMenuItem
+															onClick={() =>
+																handleDelete(
+																	instance.id,
+																)
+															}
+															className="text-destructive"
+														>
+															<TrashIcon className="mr-2 h-4 w-4" />
+															Delete
+														</DropdownMenuItem>
+													</>
+												)}
 											</DropdownMenuContent>
 										</DropdownMenu>
 									</TableCell>
@@ -317,6 +316,14 @@ export function MyAgentsList({
 					</Table>
 				</div>
 			)}
+			<DirectoryPages
+				label="Agent pages"
+				offset={offset}
+				setOffset={setOffset}
+				limit={50}
+				hasMore={data?.hasMore}
+				loading={isLoading}
+			/>
 		</div>
 	);
 }

@@ -141,6 +141,7 @@ const REFUSED_TURN: DirectChatWorkflowOutput = {
 };
 
 async function runTurn(options: {
+	turn?: Partial<DirectChatWorkflowInput>;
 	conversationId?: string;
 	execute: () => Promise<DirectChatWorkflowOutput>;
 	bundle?: WorkflowBundleWithSourceMap;
@@ -198,6 +199,7 @@ async function runTurn(options: {
 					args: [
 						{
 							...INPUT,
+							...options.turn,
 							executionId: workflowId,
 							conversationId: options.conversationId,
 						},
@@ -216,6 +218,7 @@ async function runTurn(options: {
 			);
 	return {
 		...outcome,
+		retrieveWorkspaceDocumentsActivity,
 		executeDirectChatActivity,
 		workflowId,
 	};
@@ -365,3 +368,61 @@ describe("the worker's AI usage-limit activity interceptor", () => {
 		expect(executeDirectChatActivity).toHaveBeenCalledTimes(3);
 	});
 });
+
+it("uses the single library prefetch with the original file filter for feature planning", async () => {
+	const { retrieveWorkspaceDocumentsActivity, result } = await runTurn({
+		turn: {
+			message: "Help me plan a new feature",
+			companyContextAdvisor: true,
+			workspaceIds: ["library"],
+			workspaceDocumentIds: ["file"],
+		},
+		execute: async () => ({
+			success: true,
+			responseText: "Which feature?",
+		}),
+	});
+	expect(result?.success).toBe(true);
+	expect(retrieveWorkspaceDocumentsActivity).toHaveBeenCalledTimes(1);
+	expect(
+		retrieveWorkspaceDocumentsActivity.mock.calls[0].slice(0, 6),
+	).toEqual([
+		expect.stringContaining("requirements"),
+		INPUT.userId,
+		INPUT.organizationId,
+		["library"],
+		["file"],
+		4,
+	]);
+});
+
+it.each([
+	{ projectId: "p" },
+	{ history: [{ role: "user" as const, content: "Earlier turn" }] },
+	{ systemPrompt: "custom" },
+	{ featureKey: "parlume" as const },
+])(
+	"keeps normal library retrieval on other direct turns %j",
+	async (override) => {
+		const message = "Help me plan a new feature";
+		const { retrieveWorkspaceDocumentsActivity } = await runTurn({
+			turn: {
+				message,
+				companyContextAdvisor: true,
+				workspaceIds: ["library"],
+				...override,
+			},
+			execute: async () => ({ success: true, responseText: "Done" }),
+		});
+		expect(
+			retrieveWorkspaceDocumentsActivity.mock.calls[0].slice(0, 6),
+		).toEqual([
+			message,
+			INPUT.userId,
+			INPUT.organizationId,
+			["library"],
+			undefined,
+			undefined,
+		]);
+	},
+);

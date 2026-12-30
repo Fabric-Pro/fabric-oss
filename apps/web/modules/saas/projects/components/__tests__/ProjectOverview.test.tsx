@@ -45,6 +45,9 @@ vi.mock("../repository-import/RepositoryImportPanel", () => ({
 	RepositoryImportPanel: () => null,
 }));
 const membership = vi.hoisted(() => vi.fn());
+vi.mock("../overview/ProjectQuestions", () => ({
+	ProjectQuestions: () => <div data-testid="open-questions" />,
+}));
 vi.mock("../overview/ProjectSourceProgress", () => ({
 	ProjectSourceProgress: ({
 		sourceCount,
@@ -142,10 +145,8 @@ function renderOverview(
 describe("ProjectOverview — Document Pipeline", () => {
 	it("shows an empty state when the project has no documents", () => {
 		renderOverview([]);
-		expect(screen.getByText("No documents yet")).toBeInTheDocument();
-		expect(
-			screen.getByText("Documents ready").nextElementSibling,
-		).toHaveTextContent(/^0$/);
+		expect(screen.getByText("noDocuments")).toBeInTheDocument();
+		expect(screen.queryByText("Documents ready")).toBeNull();
 		expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
 		expect(
 			screen.queryByRole("button", { name: /view more/i }),
@@ -477,7 +478,9 @@ describe("project source status", () => {
 				},
 			]);
 			project._count.contexts = 2;
-			const view = (visibleTabs: ("context" | "documents")[]) => (
+			const view = (
+				visibleTabs: ("context" | "documents" | "test-cases")[],
+			) => (
 				<ProjectOverview
 					project={project}
 					projectId={projectId}
@@ -494,7 +497,12 @@ describe("project source status", () => {
 				),
 			});
 			expect(screen.queryByTestId("source-progress")).toBeNull();
-			rerender(view(["context"]));
+			expect(screen.queryByTestId("open-questions")).toBeNull();
+			rerender(view(["context", "test-cases"]));
+			expect(screen.queryByText("Example")).toBeNull();
+			expect(Boolean(screen.queryByTestId("open-questions"))).toBe(
+				visible,
+			);
 			if (visible) {
 				expect(screen.getByTestId("source-progress")).toHaveTextContent(
 					"2 sources and 0 documents",

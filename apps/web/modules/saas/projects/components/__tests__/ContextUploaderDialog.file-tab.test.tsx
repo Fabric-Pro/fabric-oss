@@ -313,6 +313,111 @@ describe("ContextUploaderDialog — multi-file upgrade (File tab)", () => {
 		});
 	});
 
+	it("uses the file gate for paste, keeps text fields native and lets the user opt into copies", async () => {
+		const user = userEvent.setup();
+		wrap(
+			<ContextUploaderDialog
+				projectId="proj_1"
+				open
+				onOpenChange={vi.fn()}
+			/>,
+		);
+		const dialog = screen.getByRole("dialog");
+		const file = makeFile("notes.pdf", "application/pdf");
+		const paste = (el: HTMLElement, files: File[]) =>
+			fireEvent.paste(el, { clipboardData: { files } });
+		expect(paste(dialog, [])).toBe(true);
+		expect(
+			paste(dialog, [
+				file,
+				file,
+				makeFile("bad.exe", "application/x-msdownload"),
+			]),
+		).toBe(false);
+		expect(screen.getByText("Failed")).toBeVisible();
+		expect(screen.getAllByText("notes.pdf")).toHaveLength(1);
+		await user.click(screen.getByRole("button", { name: "addCopies" }));
+		expect(screen.getAllByText("notes.pdf")).toHaveLength(2);
+		await user.click(screen.getByText("File options"));
+		expect(paste(screen.getByLabelText("Title (Optional)"), [file])).toBe(
+			true,
+		);
+		expect(screen.queryByText("addCopies")).toBeNull();
+		fireEvent.drop(screen.getByText("bad.exe"), {
+			dataTransfer: { files: [file] },
+		});
+		expect(screen.getAllByText("notes.pdf")).toHaveLength(2);
+		expect(screen.getByText("addCopies")).toBeVisible();
+		expect(createUploadUrlMock).not.toHaveBeenCalled();
+	});
+
+	it("never retries a rejected signature and replaces the failed row when reselected", async () => {
+		const user = userEvent.setup();
+		wrap(
+			<ContextUploaderDialog
+				projectId="proj_1"
+				open
+				onOpenChange={vi.fn()}
+			/>,
+		);
+		const input = screen.getByLabelText("Select files to upload");
+		const file = makeFile("notes.pdf", "application/pdf");
+		vi.mocked(fetch).mockResolvedValueOnce(
+			new Response(null, { status: 403 }),
+		);
+		await user.upload(input, file);
+		await user.click(screen.getByRole("button", { name: "Upload" }));
+		expect(await screen.findByText(/Upload rejected/)).toBeVisible();
+		expect(screen.queryByText("retryUpload")).toBeNull();
+		expect(fetch).toHaveBeenCalledTimes(1);
+		expect(processFileMock).not.toHaveBeenCalled();
+		await user.upload(input, file);
+		expect(screen.queryByText(/Upload rejected/)).toBeNull();
+		expect(screen.getAllByText("notes.pdf")).toHaveLength(1);
+		expect(screen.queryByText("addCopies")).toBeNull();
+		await user.upload(input, file);
+		expect(screen.getByText("addCopies")).toBeVisible();
+		expect(screen.getAllByText("notes.pdf")).toHaveLength(1);
+	});
+
+	it("retries a transient transfer against the same reservation, then processes once", async () => {
+		const user = userEvent.setup();
+		const close = vi.fn();
+		wrap(
+			<ContextUploaderDialog
+				projectId="proj_1"
+				open
+				onOpenChange={close}
+			/>,
+		);
+		vi.mocked(fetch)
+			.mockRejectedValueOnce(new TypeError("offline"))
+			.mockResolvedValueOnce(new Response(null, { status: 503 }));
+		await user.upload(
+			screen.getByLabelText("Select files to upload"),
+			makeFile("notes.pdf", "application/pdf"),
+		);
+		await user.click(screen.getByRole("button", { name: "Upload" }));
+		const retry = await screen.findByRole("button", {
+			name: "retryUpload notes.pdf",
+		});
+		expect(processFileMock).not.toHaveBeenCalled();
+		processFileMock.mockRejectedValueOnce(new TypeError("offline"));
+		await user.click(retry);
+		await user.click(
+			await screen.findByRole("button", {
+				name: "Retry processing notes.pdf",
+			}),
+		);
+		await waitFor(() => expect(close).toHaveBeenCalledWith(false));
+		expect(createUploadUrlMock).toHaveBeenCalledTimes(1);
+		expect(fetch).toHaveBeenCalledTimes(3);
+		expect(vi.mocked(fetch).mock.calls[2]).toEqual(
+			vi.mocked(fetch).mock.calls[0],
+		);
+		expect(processFileMock).toHaveBeenCalledTimes(2);
+	});
+
 	// ── (a) file array accumulates on sequential multi-drop / multi-pick ──
 	it("accumulates files across sequential drops and picks", async () => {
 		const user = userEvent.setup();
@@ -352,6 +457,13 @@ describe("ContextUploaderDialog — multi-file upgrade (File tab)", () => {
 			expect(screen.getByText("doc2.pdf")).toBeInTheDocument();
 			expect(screen.getByText("doc3.pdf")).toBeInTheDocument();
 		});
+		await user.click(
+			screen.getByRole("button", { name: /Upload 3 files/i }),
+		);
+		await waitFor(() => expect(processFileMock).toHaveBeenCalledTimes(3));
+		for (const [input] of createUploadUrlMock.mock.calls) {
+			expect(input.title).toBeUndefined();
+		}
 	});
 
 	// ── (b) oversize file rejected inline, siblings proceed ──
@@ -1104,6 +1216,11 @@ describe("ContextUploaderDialog — multi-file upgrade (File tab)", () => {
 		// new vocabulary — see the refusal-survives-a-sibling test below.
 		const warningCall = toastWarningMock.mock.calls[0]?.[0] as string;
 		expect(warningCall).toMatch(/2 uploaded/i);
+		expect(screen.getByText("2 of 3 uploaded")).toBeVisible();
+		expect(screen.getByText("1 needs review")).toBeVisible();
+		expect(
+			screen.getByRole("progressbar", { name: "Files handled" }),
+		).toHaveAttribute("value", "3");
 		expect(warningCall).toMatch(/1 not uploaded/i);
 
 		// No green success toast on partial failure

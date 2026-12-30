@@ -145,6 +145,7 @@ vi.mock("@shared/lib/orpc-client", () => ({
 
 /** Minimal fields ProjectDetails itself reads off `data.project`. */
 const TEST_PROJECT = {
+	engagementProfile: "EXPLORE",
 	id: "proj-1",
 	name: "Test Project",
 	userRole: "owner",
@@ -160,7 +161,7 @@ const TEST_PROJECT = {
 
 // Mutable per-test state the mocked tab-visibility query reads back.
 const { tabConfigState } = vi.hoisted(() => ({
-	tabConfigState: { config: null as unknown },
+	tabConfigState: { prefs: null as unknown, config: null as unknown },
 }));
 
 vi.mock("@shared/lib/orpc-query-utils", () => ({
@@ -221,7 +222,7 @@ vi.mock("@shared/lib/orpc-query-utils", () => ({
 				get: {
 					queryOptions: ({ input }: { input: unknown }) => ({
 						queryKey: ["projects.tabPreferences.get", input],
-						queryFn: async () => ({ prefs: null }),
+						queryFn: async () => ({ prefs: tabConfigState.prefs }),
 					}),
 				},
 			},
@@ -270,6 +271,7 @@ function renderWithClient(ui: ReactNode) {
 }
 
 beforeEach(() => {
+	tabConfigState.prefs = null;
 	tabConfigState.config = null;
 	// Default: an enrolled organization, which is what cases 1-3 assume.
 	flagState.publishingSuiteEnabled = true;
@@ -280,14 +282,112 @@ beforeEach(() => {
 // Tests
 // ----------------------------------------------------------------------------
 
+async function openTools() {
+	const trigger = await screen.findByRole("button", {
+		name: "projectBrief.tools",
+	});
+	await userEvent.click(trigger);
+	return screen.findByRole("menu");
+}
 describe("ProjectDetails — Publishing Suite tab (visibility-driven)", () => {
+	it("keeps secondary sections in Tools when a primary tab is hidden and includes eligible Outcomes", async () => {
+		tabConfigState.config = { overrides: { decisions: false } };
+		const { ProjectDetails } = await import("../ProjectDetails");
+		renderWithClient(<ProjectDetails projectId="proj-1" />);
+		await screen.findByRole("button", { name: "Overview" });
+		expect(
+			screen.queryByRole("button", { name: "Daily Brief" }),
+		).toBeNull();
+		await openTools();
+		expect(
+			screen.getByRole("menuitem", { name: "Daily Brief" }),
+		).toBeVisible();
+		expect(
+			screen.getByRole("menuitem", { name: "Outcomes" }),
+		).toBeVisible();
+		expect(
+			screen.queryByRole("menuitem", { name: "Decisions" }),
+		).toBeNull();
+		await userEvent.keyboard("{Escape}");
+		expect(screen.queryByRole("menu")).toBeNull();
+	});
+	it("does not promote a tool when Customize saves the default order with a hidden section", async () => {
+		tabConfigState.prefs = {
+			hidden: ["decisions"],
+			order: [
+				"overview",
+				"context",
+				"documents",
+				"decisions",
+				"stories",
+				"daily-brief",
+			],
+		};
+		const { ProjectDetails } = await import("../ProjectDetails");
+		renderWithClient(<ProjectDetails projectId="proj-1" />);
+		await screen.findByRole("button", { name: "Overview" });
+		expect(
+			screen.queryByRole("button", { name: "Daily Brief" }),
+		).toBeNull();
+		const trigger = screen.getByRole("button", {
+			name: "projectBrief.tools",
+		});
+		trigger.focus();
+		await userEvent.keyboard("{ArrowDown}");
+		const item = await screen.findByRole("menuitem", {
+			name: "Daily Brief",
+		});
+		expect(item).toBeVisible();
+		await waitFor(() =>
+			expect(document.activeElement).toHaveAttribute("role", "menuitem"),
+		);
+		await userEvent.keyboard("{Escape}");
+		await waitFor(() => expect(trigger).toHaveFocus());
+	});
+	it("keeps all primary sections reachable inline in a saved legacy order when space allows", async () => {
+		tabConfigState.prefs = {
+			order: [
+				"overview",
+				"daily-brief",
+				"meeting-digest",
+				"release-notes",
+				"documents",
+				"decisions",
+				"context",
+				"stories",
+			],
+		};
+		const { ProjectDetails } = await import("../ProjectDetails");
+		renderWithClient(<ProjectDetails projectId="proj-1" />);
+		await screen.findByRole("button", { name: "Overview" });
+		for (const name of ["Context", "Documents", "Decisions", "Roadmap"]) {
+			expect(screen.getByRole("button", { name })).toBeVisible();
+		}
+		const tools = screen.getByRole("button", {
+			name: "projectBrief.tools",
+		});
+		expect(
+			tools.querySelector(
+				'[data-onboarding-target="project-tab-publishing-suite"]',
+			),
+		).not.toBeNull();
+	});
+	it("honors a viewer's preferred first tab", async () => {
+		tabConfigState.prefs = { order: ["daily-brief", "overview"] };
+		const { ProjectDetails } = await import("../ProjectDetails");
+		renderWithClient(<ProjectDetails projectId="proj-1" />);
+		expect(
+			await screen.findByRole("button", { name: "Daily Brief" }),
+		).toBeVisible();
+	});
 	it("shows the Publishing Suite tab button when no config hides it", async () => {
 		const { ProjectDetails } = await import("../ProjectDetails");
 
 		renderWithClient(<ProjectDetails projectId="proj-1" />);
+		await openTools();
 
 		expect(
-			await screen.findByRole("button", { name: /publishing suite/i }),
+			await screen.findByRole("menuitem", { name: /publishing suite/i }),
 		).toBeInTheDocument();
 	});
 
@@ -296,6 +396,7 @@ describe("ProjectDetails — Publishing Suite tab (visibility-driven)", () => {
 		const { ProjectDetails } = await import("../ProjectDetails");
 
 		renderWithClient(<ProjectDetails projectId="proj-1" />);
+		await openTools();
 
 		// Wait for the tab bar to actually render (Overview always exists)
 		// before asserting the hidden tab's absence — otherwise a "hidden"
@@ -303,7 +404,7 @@ describe("ProjectDetails — Publishing Suite tab (visibility-driven)", () => {
 		await screen.findByRole("button", { name: /^overview$/i });
 
 		expect(
-			screen.queryByRole("button", { name: /publishing suite/i }),
+			screen.queryByRole("menuitem", { name: /publishing suite/i }),
 		).toBeNull();
 	});
 
@@ -312,8 +413,9 @@ describe("ProjectDetails — Publishing Suite tab (visibility-driven)", () => {
 		const user = userEvent.setup();
 
 		renderWithClient(<ProjectDetails projectId="proj-1" />);
+		await openTools();
 
-		const tabButton = await screen.findByRole("button", {
+		const tabButton = await screen.findByRole("menuitem", {
 			name: /publishing suite/i,
 		});
 		await user.click(tabButton);
@@ -340,21 +442,22 @@ describe("ProjectDetails — Publishing Suite tab (visibility-driven)", () => {
 		const { ProjectDetails } = await import("../ProjectDetails");
 
 		renderWithClient(<ProjectDetails projectId="proj-1" />);
+		await openTools();
 
 		// Wait for the tab bar before asserting the absence, so "hidden" cannot
 		// just mean "not rendered yet" (same guard as case 1).
 		await screen.findByRole("button", { name: /^overview$/i });
 
 		expect(
-			screen.queryByRole("button", { name: /publishing suite/i }),
+			screen.queryByRole("menuitem", { name: /publishing suite/i }),
 		).toBeNull();
 	});
 
-	it("leaves the More trigger room for an overflowed active tab's name", async () => {
+	it("leaves the Tools trigger room for an overflowed active tab's name", async () => {
 		// jsdom has no layout, so fake it: every element is as wide as its
 		// text plus padding, and the tab row is narrow enough to overflow.
 		// The trigger takes the active tab's name when that tab overflowed,
-		// and "Publishing Suite" is far wider than the "More" the old fixed
+		// and "Publishing Suite" is far wider than the "Tools" the old fixed
 		// reserve was sized for: the trigger ran past the row's clipped edge
 		// and lost its chevron, so it looked like a plain tab.
 		const ROW_WIDTH = 700;

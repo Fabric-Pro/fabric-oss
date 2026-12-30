@@ -367,7 +367,7 @@ describe("StoryWorkspacePage Focus Mode Integration", () => {
 	// it. The page pins itself to the viewport, so it must step past the
 	// expanded rail itself, as the document editor does (#1855).
 	it.each([
-		[false, "md:left-[72px]"],
+		[false, "md:left-[56px]"],
 		[true, "md:left-[232px]"],
 	])(
 		"clears the sidebar rail when it is expanded=%s",
@@ -385,7 +385,7 @@ describe("StoryWorkspacePage Focus Mode Integration", () => {
 			const shell = container.querySelector(".fixed.inset-y-0");
 			expect(shell?.className).toContain(offset);
 			expect(shell?.className).not.toContain(
-				expanded ? "md:left-[72px]" : "md:left-[232px]",
+				expanded ? "md:left-[56px]" : "md:left-[232px]",
 			);
 		},
 	);

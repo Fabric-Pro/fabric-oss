@@ -7,11 +7,7 @@
  * came to advertise six formats while the server accepted sixteen.
  * See docs/solutions/conventions/accept-and-validation-share-one-vocabulary.md.
  *
- * This lives in `lib/` rather than inside one component because two surfaces
- * render it — `ContextUploaderDialog` (post-creation + wizard-embedded) and
- * `WizardFileUploader` (project-creation wizard). Two derivations of the same
- * sentence is the same drift one derivation exists to prevent, so the surfaces
- * import this pair rather than each computing their own.
+ * Project creation and existing projects share the same file picker.
  */
 
 import {

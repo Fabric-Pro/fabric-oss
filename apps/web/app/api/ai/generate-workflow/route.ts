@@ -8,53 +8,39 @@
 import { getAIModelWithMetadata } from "@repo/ai";
 import { enterAiInteractiveContext } from "@repo/ai/lib/chatgpt-plan/interactive-context";
 import { findAiUsageLimitError } from "@repo/ai/lib/find-usage-limit-error";
+import { computeMaxOutputTokenBudget } from "@repo/ai/lib/output-token-budget";
+import { chatGptPlanRefusalToORPCError } from "@repo/api/lib/chatgpt-plan-errors";
 import {
 	forbiddenOrganizationResponse,
 	resolveRequestedOrganization,
 } from "@repo/api/lib/requested-organization";
+import {
+	graphInstructions,
+	workflowPromptContext,
+} from "@repo/api/lib/workflow-prompt-context";
 import { auth } from "@repo/auth";
 import { generateText } from "ai";
 import { headers } from "next/headers";
 import type { NextRequest } from "next/server";
 import { z } from "zod";
 
-// Schema for existing workflow nodes/edges (input)
-const ExistingNodeSchema = z.object({
-	id: z.string(),
-	type: z.string(),
-	position: z.object({
-		x: z.number(),
-		y: z.number(),
-	}),
-	data: z
-		.object({
-			label: z.string().optional(),
-			config: z.record(z.string(), z.unknown()).optional(),
-		})
-		.passthrough(),
-});
-
-const ExistingEdgeSchema = z.object({
-	id: z.string(),
-	source: z.string(),
-	target: z.string(),
-	sourceHandle: z.string().optional().nullable(),
-	targetHandle: z.string().optional().nullable(),
-});
-
-const ExistingWorkflowSchema = z.object({
-	nodes: z.array(ExistingNodeSchema),
-	edges: z.array(ExistingEdgeSchema),
-});
-
 // Input schema for workflow generation
-const GenerateWorkflowSchema = z.object({
-	prompt: z.string().min(10, "Prompt must be at least 10 characters"),
-	organizationId: z.string().optional(),
-	// NEW: Support for modification mode
-	existingWorkflow: ExistingWorkflowSchema.optional(),
-	mode: z.enum(["create", "modify"]).optional().default("create"),
-});
+const GenerateWorkflowSchema = z
+	.object({
+		prompt: z
+			.string()
+			.trim()
+			.max(4000)
+			.min(10, "Prompt must be at least 10 characters"),
+		organizationId: z.string().optional(),
+		// NEW: Support for modification mode
+		existingWorkflow: workflowPromptContext.optional(),
+		mode: z.enum(["create", "modify"]).optional().default("create"),
+	})
+	.refine(
+		(input) => input.mode !== "modify" || Boolean(input.existingWorkflow),
+		"Select a workflow to modify.",
+	);
 
 // Output schema for generated workflow nodes
 const WorkflowNodeSchema = z.object({
@@ -148,17 +134,17 @@ export async function POST(req: NextRequest) {
 		});
 
 		// Parse request body
-		const body = await req.json();
+		const body = await req.json().catch(() => null);
 		const validation = GenerateWorkflowSchema.safeParse(body);
 
 		if (!validation.success) {
-			console.log(
-				"[AI Workflow Generation] Invalid request:",
-				validation.error,
-			);
 			return new Response(
 				JSON.stringify({
-					error: "Invalid request",
+					error: validation.error.issues.some(
+						(issue) => issue.path[0] === "existingWorkflow",
+					)
+						? "This workflow is too large or incomplete for an AI edit. Edit the step directly."
+						: "Enter a workflow description of 10 to 4,000 characters.",
 					details: validation.error.issues,
 				}),
 				{
@@ -174,7 +160,6 @@ export async function POST(req: NextRequest) {
 			existingWorkflow,
 			mode,
 		} = validation.data;
-		console.log("[AI Workflow Generation] Prompt:", prompt, "Mode:", mode);
 
 		const userId = session.user.id;
 
@@ -217,7 +202,7 @@ export async function POST(req: NextRequest) {
 		const workflow = await generateWorkflowFromPrompt(
 			prompt,
 			model,
-			metadata.modelString,
+			metadata,
 			mode,
 			existingWorkflow,
 		);
@@ -235,9 +220,6 @@ export async function POST(req: NextRequest) {
 			headers: { "Content-Type": "application/json" },
 		});
 	} catch (error: unknown) {
-		const errorMessage =
-			error instanceof Error ? error.message : "Internal server error";
-
 		// AI usage-limit chokepoint hit a HARD limit, at model resolution or
 		// at the check the model repeats before each request (inside the AI
 		// SDK's RetryError when it refused a retry). Surface the rich payload
@@ -264,11 +246,29 @@ export async function POST(req: NextRequest) {
 			);
 		}
 
-		console.error("[AI Workflow Generation] Error:", error);
+		const refusal = chatGptPlanRefusalToORPCError(error);
+		if (refusal) {
+			return Response.json(
+				{
+					error: refusal.message,
+					code: refusal.code,
+					data: refusal.data,
+				},
+				{ status: refusal.status },
+			);
+		}
+		console.error(
+			"[AI Workflow Generation] Generation failed",
+			error instanceof SyntaxError
+				? "parse"
+				: error instanceof z.ZodError
+					? "schema"
+					: "provider",
+		);
 
 		return new Response(
 			JSON.stringify({
-				error: errorMessage,
+				error: "Could not generate a workflow. Check your AI provider and try again.",
 			}),
 			{
 				status: 500,
@@ -319,6 +319,7 @@ Rules:
 // System prompt for modifying existing workflows
 const MODIFY_SYSTEM_PROMPT = `${BASE_SYSTEM_PROMPT}
 
+${graphInstructions}
 You are MODIFYING an existing workflow. The user wants to change something specific.
 
 IMPORTANT RULES FOR MODIFICATION:
@@ -366,9 +367,9 @@ CRITICAL: When user says things like "change X to Y", "update the email", "modif
 async function generateWorkflowFromPrompt(
 	prompt: string,
 	model: import("ai").LanguageModel,
-	modelString: string,
+	metadata: Parameters<typeof computeMaxOutputTokenBudget>[0],
 	mode: "create" | "modify" = "create",
-	existingWorkflow?: z.infer<typeof ExistingWorkflowSchema>,
+	existingWorkflow?: string,
 ): Promise<z.infer<typeof GeneratedWorkflowSchema>> {
 	// Select system prompt based on mode
 	const systemPrompt =
@@ -377,27 +378,8 @@ async function generateWorkflowFromPrompt(
 	// Build user prompt
 	let userPrompt: string;
 	if (mode === "modify" && existingWorkflow) {
-		// Include existing workflow context for modifications
-		const existingContext = JSON.stringify(
-			{
-				nodes: existingWorkflow.nodes.map((n) => ({
-					id: n.id,
-					type: n.type,
-					label: n.data.label,
-					config: n.data.config,
-				})),
-				edges: existingWorkflow.edges.map((e) => ({
-					id: e.id,
-					source: e.source,
-					target: e.target,
-				})),
-			},
-			null,
-			2,
-		);
-
 		userPrompt = `EXISTING WORKFLOW:
-${existingContext}
+${existingWorkflow}
 
 USER REQUEST: ${prompt}
 
@@ -410,45 +392,33 @@ Respond with a JSON object only, no markdown or code fences.`;
 Respond with a JSON object only, no markdown or code fences.`;
 	}
 
+	const maxOutputTokens = computeMaxOutputTokenBudget(metadata, {
+		promptChars: systemPrompt.length + userPrompt.length,
+	});
+	const result = await generateText({
+		model,
+		instructions: systemPrompt,
+		prompt: userPrompt,
+		...(maxOutputTokens === undefined ? {} : { maxOutputTokens }),
+	});
+
+	// Parse JSON from text response
+	const responseText = result.text.trim();
+	let parsed: unknown;
 	try {
-		console.log("[AI Workflow Generation] Using model:", modelString);
-		const result = await generateText({
-			model,
-			instructions: systemPrompt,
-			prompt: userPrompt,
-		});
-
-		// Parse JSON from text response
-		const responseText = result.text.trim();
-		let parsed: unknown;
-		try {
-			parsed = JSON.parse(responseText);
-		} catch {
-			// Try to extract JSON from markdown code block
-			const jsonMatch = responseText.match(
-				/```(?:json)?\s*([\s\S]*?)```/,
-			);
-			if (jsonMatch) {
-				parsed = JSON.parse(jsonMatch[1].trim());
-			} else {
-				throw new Error("Could not parse AI response as JSON");
-			}
+		parsed = JSON.parse(responseText);
+	} catch {
+		// Try to extract JSON from markdown code block
+		const jsonMatch = responseText.match(/```(?:json)?\s*([\s\S]*?)```/);
+		if (jsonMatch) {
+			parsed = JSON.parse(jsonMatch[1].trim());
+		} else {
+			throw new Error("Could not parse AI response as JSON");
 		}
-
-		// Validate with Zod schema
-		return GeneratedWorkflowSchema.parse(parsed);
-	} catch (error: unknown) {
-		// A usage-limit refusal goes on unwrapped, so the handler answers
-		// with the limit rather than a generic failure.
-		const limitError = findAiUsageLimitError(error);
-		if (limitError) {
-			throw limitError;
-		}
-		const errorMessage =
-			error instanceof Error ? error.message : "Unknown error";
-		console.error("[AI Workflow Generation] AI SDK error:", error);
-		throw new Error(`Failed to generate workflow: ${errorMessage}`);
 	}
+
+	// Validate with Zod schema
+	return GeneratedWorkflowSchema.parse(parsed);
 }
 
 export const runtime = "nodejs";

@@ -13,6 +13,7 @@ import {
 	FEATURE_FLAG_REGISTRY,
 	type FeatureFlagKey,
 	isFeatureFlagKey,
+	isOrganizationOnlyFlag,
 	isOrgScopableFlag,
 } from "@repo/utils/feature-flag-registry";
 import { z } from "zod";
@@ -137,6 +138,7 @@ export const listOrgFeatureFlagsProcedure = adminProcedure
 			flags: resolved.map((flag) => ({
 				...FEATURE_FLAG_REGISTRY[flag.key],
 				...flag,
+				organizationOnly: isOrganizationOnlyFlag(flag.key),
 				orgOverride: flag.orgOverride ?? null,
 			})),
 		};

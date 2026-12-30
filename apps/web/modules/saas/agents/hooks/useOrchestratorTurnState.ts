@@ -11,7 +11,7 @@
 
 import type { TaskStep } from "@repo/temporal";
 import { useShowAiUsageLimitToast } from "@saas/payments/lib/ai-usage-limit-toast";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ApprovalSendResult } from "../lib/approval-response";
 import { emitCancelEvent } from "../lib/cancel-telemetry";
 import { formatClarificationTurn } from "../lib/clarification-turns";
@@ -241,10 +241,13 @@ export function useOrchestratorTurnState(
 
 	// Merge PartyKit real-time updates with SSE streaming tool calls
 	// PartyKit updates are faster, so prefer them when available
-	const effectiveStreamingToolCalls =
-		partykitToolCalls.length > 0
-			? partykitToolCalls.map(toToolCallState)
-			: streamingToolCalls;
+	const effectiveStreamingToolCalls = useMemo(
+		() =>
+			partykitToolCalls.length > 0
+				? partykitToolCalls.map(toToolCallState)
+				: streamingToolCalls,
+		[partykitToolCalls, streamingToolCalls],
+	);
 
 	// Cleanup on unmount
 	useEffect(() => {

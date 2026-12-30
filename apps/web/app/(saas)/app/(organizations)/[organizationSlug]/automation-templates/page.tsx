@@ -1,7 +1,5 @@
 import { getActiveOrganization, getSession } from "@saas/auth/lib/server";
 import { TemplatesList } from "@saas/automation-templates/components/TemplatesList";
-import { PageBreadcrumbs } from "@saas/shared/components/PageBreadcrumbs";
-import { TopRightControls } from "@saas/shared/components/TopRightControls";
 import { redirect } from "next/navigation";
 
 export const metadata = {
@@ -30,18 +28,11 @@ export default async function OrganizationAutomationTemplatesPage({
 	}
 
 	return (
-		<div>
-			<TopRightControls />
-			<PageBreadcrumbs
-				items={[
-					{
-						label: organization.name,
-						href: `/app/${organizationSlug}`,
-					},
-					{ label: "Automation Templates" },
-				]}
+		<div className="mx-auto min-w-0 w-full max-w-5xl py-5 sm:py-8">
+			<TemplatesList
+				key={organization.id}
+				organizationId={organization.id}
 			/>
-			<TemplatesList organizationId={organization.id} />
 		</div>
 	);
 }

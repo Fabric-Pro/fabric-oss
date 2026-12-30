@@ -380,7 +380,13 @@ export function ContextUploaderDialog({
 		open &&
 		!!organizationId &&
 		(activeTab === "notion" || activeTab === "confluence");
-	const { data: pageConnectors, isLoading: configsLoading } = useQuery({
+	const {
+		isError: catalogFailed,
+		fetchStatus: catalogStatus,
+		refetch: retryCatalog,
+		data: pageConnectors,
+		isLoading: configsLoading,
+	} = useQuery({
 		enabled: browsingPages,
 		queryKey: ["project-page-connectors", organizationId],
 		queryFn: async () => {
@@ -414,7 +420,13 @@ export function ContextUploaderDialog({
 		organizationId,
 		projectId,
 	] as const;
-	const { data: pageIds } = useQuery({
+	const {
+		data: pageIds,
+		isError: pagesFailed,
+		fetchStatus: pagesStatus,
+		isLoading: pagesLoading,
+		refetch: retryPages,
+	} = useQuery({
 		enabled: browsingPages,
 		queryKey: pageIdsKey,
 		queryFn: async () => {
@@ -452,22 +464,28 @@ export function ContextUploaderDialog({
 	});
 
 	// Fetch Notion data connections
-	const { data: notionConnections, isLoading: notionConnectionsLoading } =
-		useQuery({
-			queryKey: ["data-connections-notion", organizationId],
-			enabled:
-				browsingPages &&
-				activeTab === "notion" &&
-				!configsLoading &&
-				!notionConfigId,
-			queryFn: async () => {
-				const res = await orpcClient.dataConnections.list({
-					organizationId: organizationId ?? undefined,
-					provider: "NOTION",
-				});
-				return res?.connections || [];
-			},
-		});
+	const {
+		isError: notionFailed,
+		fetchStatus: notionStatus,
+		refetch: retryNotion,
+		data: notionConnections,
+		isLoading: notionConnectionsLoading,
+	} = useQuery({
+		queryKey: ["data-connections-notion", organizationId],
+		enabled:
+			browsingPages &&
+			activeTab === "notion" &&
+			catalogStatus === "idle" &&
+			!catalogFailed &&
+			!notionConfigId,
+		queryFn: async () => {
+			const res = await orpcClient.dataConnections.list({
+				organizationId: organizationId ?? undefined,
+				provider: "NOTION",
+			});
+			return res?.connections || [];
+		},
+	});
 
 	const connectedNotionConnection = useMemo(() => {
 		return notionConnections?.find((c) => c.status === "CONNECTED") ?? null;
@@ -475,6 +493,9 @@ export function ContextUploaderDialog({
 
 	// Fetch Confluence workflow integrations (tenant-wide status)
 	const {
+		isError: confluenceFailed,
+		fetchStatus: confluenceStatus,
+		refetch: retryConfluence,
 		data: confluenceIntegrations,
 		isLoading: confluenceIntegrationsLoading,
 	} = useQuery({
@@ -482,7 +503,8 @@ export function ContextUploaderDialog({
 		enabled:
 			browsingPages &&
 			activeTab === "confluence" &&
-			!configsLoading &&
+			catalogStatus === "idle" &&
+			!catalogFailed &&
 			!confluenceConfigId,
 		queryFn: async () => {
 			const res = await orpcClient.workflows.integrations.listStatus({
@@ -496,6 +518,61 @@ export function ContextUploaderDialog({
 	const hasActiveConfluenceIntegration =
 		(confluenceIntegrations?.length ?? 0) > 0;
 
+	// A failed catalog read does not mean that the user needs to connect again.
+	const fallbackStatus =
+		activeTab === "notion"
+			? !notionConfigId && notionStatus
+			: !confluenceConfigId && confluenceStatus;
+	const fallbackFailure =
+		activeTab === "notion"
+			? !notionConfigId && notionFailed
+			: !confluenceConfigId && confluenceFailed;
+	const paused = [catalogStatus, pagesStatus, fallbackStatus].includes(
+		"paused",
+	);
+	const fetching = [catalogStatus, pagesStatus, fallbackStatus].includes(
+		"fetching",
+	);
+	const pageFailure = paused ? (
+		<output className="text-sm">{labels("offlineConnector")}</output>
+	) : (
+		(catalogFailed || pagesFailed || fallbackFailure) && (
+			<div
+				role="alert"
+				className="flex flex-col items-center gap-2 text-sm"
+			>
+				{labels("connectorError")}
+				<Button
+					disabled={fetching}
+					aria-busy={fetching}
+					type="button"
+					variant="outline"
+					size="sm"
+					onClick={() => {
+						if (catalogFailed) {
+							void retryCatalog();
+						}
+						if (pagesFailed) {
+							void retryPages();
+						}
+						if (!catalogFailed && fallbackFailure) {
+							void (activeTab === "notion"
+								? retryNotion()
+								: retryConfluence());
+						}
+					}}
+				>
+					{fetching ? (
+						<LoaderIcon
+							aria-hidden
+							className="size-4 motion-safe:animate-spin"
+						/>
+					) : null}
+					{labels("retryConnector")}
+				</Button>
+			</div>
+		)
+	);
 	function resourcesAdded(integrationKind: "NOTION" | "CONFLUENCE") {
 		trackEvent("project_context_added_during_wizard", {
 			surface,
@@ -542,7 +619,11 @@ export function ContextUploaderDialog({
 			<div
 				role="tablist"
 				aria-label={name}
-				className="flex min-w-0 flex-wrap gap-1 rounded-lg bg-muted/60 p-1"
+				className={
+					name === "Context source"
+						? "context-source-tabs flex-wrap"
+						: "mb-3 flex min-w-0 flex-wrap gap-1"
+				}
 			>
 				{items.map(({ id, label, icon: Icon }, index) => {
 					const active = id === selected;
@@ -581,9 +662,10 @@ export function ContextUploaderDialog({
 								activate(items[next].id);
 							}}
 							className={cn(
-								"flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-2 font-medium text-sm focus-visible:outline-ring disabled:opacity-50",
+								"flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-2 text-left text-sm focus-visible:outline-ring disabled:opacity-50",
+								name !== "Context source" && "max-sm:min-h-11",
 								active
-									? "bg-card text-foreground"
+									? "bg-muted text-foreground"
 									: "text-muted-foreground hover:text-foreground",
 							)}
 						>
@@ -617,535 +699,572 @@ export function ContextUploaderDialog({
 			}}
 		>
 			<DialogContent
+				data-context-picker=""
 				onCloseAutoFocus={onCloseAutoFocus}
-				className="grid-cols-[minmax(0,1fr)] max-h-[90vh] max-w-2xl overflow-y-auto"
+				data-context-upload=""
+				className="flex min-w-0 flex-col gap-0 overflow-hidden rounded-2xl border-border bg-popover p-0 shadow-xl"
 			>
-				<DialogHeader>
-					<DialogTitle>Add Context</DialogTitle>
-					<DialogDescription>
+				<DialogHeader className="shrink-0 px-5 pt-5 pb-3 text-left">
+					<DialogTitle className="flex items-center gap-2.5 text-base font-medium tracking-normal">
+						<FileIcon
+							aria-hidden
+							className="size-5 text-muted-foreground"
+						/>
+						Add Context
+					</DialogTitle>
+					<DialogDescription className="sr-only">
 						{labels("addDescription")}
 					</DialogDescription>
 				</DialogHeader>
-				{!isLoading && (meetingActions || onConnectRepository) && (
-					<div className="flex flex-wrap items-center gap-2">
-						{meetingActions && (
-							<div
-								className="flex flex-wrap items-center gap-2"
-								data-onboarding-target="context-add-meeting"
-							>
-								{meetingActions}
-							</div>
-						)}
-						{onConnectRepository && (
-							<Button
-								type="button"
-								variant="outline"
-								size="sm"
-								onClick={onConnectRepository}
-							>
-								<GitBranchIcon className="size-4" aria-hidden />
-								{labels("repository")}
-							</Button>
-						)}
-					</div>
-				)}
 				{tabList(sourceTabs, source, setSource, "Context source")}
-				{source === "connectors" && (
-					<div
-						role="tabpanel"
-						id="context-tabpanel-connectors"
-						aria-labelledby="context-tab-connectors"
-					>
-						{tabList(
-							tabs,
-							currentConnector,
-							setConnector,
-							labels("connectors"),
-						)}
-					</div>
-				)}
-				<div>
-					{/* File upload tab — multi-file */}
-					{activeTab === "file" && (
-						<FileSourceTabContent
-							form={fileForm}
-							isLoading={isLoading}
-						>
-							{/* Document type tag */}
-							<div>
-								<Label htmlFor="file-document-tag">
-									Tag as Document (Optional)
-								</Label>
-								<select
-									id="file-document-tag"
-									value={fileDocumentTag}
-									onChange={(e) =>
-										setFileDocumentTag(e.target.value)
-									}
-									disabled={isLoading}
-									className="mt-2 flex h-9 w-full rounded-md border border-input bg-background text-foreground px-3 py-1 text-sm transition-colors focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
+				<div className="min-h-0 overflow-y-auto overscroll-contain px-4 py-3">
+					{!isLoading && (meetingActions || onConnectRepository) && (
+						<div className="mb-3 flex flex-wrap items-center gap-2">
+							{meetingActions && (
+								<div
+									className="flex flex-wrap items-center gap-2"
+									data-onboarding-target="context-add-meeting"
 								>
-									{DOCUMENT_TAG_OPTIONS.map((opt) => (
-										<option
-											key={opt.value}
-											value={opt.value}
-											className="bg-background text-foreground"
-										>
-											{opt.value === ""
-												? "None - Context only"
-												: opt.label}
-										</option>
-									))}
-								</select>
-								<p className="mt-1 text-xs text-muted-foreground">
-									Tag this file as a project document to use
-									it directly instead of generating one
-								</p>
-							</div>
-						</FileSourceTabContent>
-					)}
-
-					{/* Link tab — URL Context Sources */}
-					{activeTab === "link" && (
-						<UrlSourceTabContent
-							form={linkForm}
-							isLoading={isLoading}
-						/>
-					)}
-
-					{/* Text tab */}
-					{activeTab === "text" && (
-						<TextSourceTabContent
-							form={textForm}
-							isLoading={isLoading}
-						/>
-					)}
-
-					{/* Teams tab */}
-					{activeTab === "teams" && (
-						<div
-							className="flex flex-col items-center justify-center py-8 motion-safe:animate-stagger"
-							role="tabpanel"
-							id="context-tabpanel-teams"
-							aria-labelledby="context-tab-teams"
-						>
-							<div className="mb-4 rounded-lg border border-border bg-card p-4 text-primary">
-								<MicrosoftTeamsIcon className="size-8" />
-							</div>
-							<h3 className="mb-2 font-medium text-foreground">
-								Microsoft Teams Integration
-							</h3>
-							<p className="mb-6 max-w-sm text-center text-muted-foreground text-sm">
-								Connect your Teams group chats to include
-								conversation context in document generation.
-							</p>
-							<Tooltip>
-								<TooltipTrigger asChild>
-									<Button
-										onClick={() => setTeamsDialogOpen(true)}
-										className="gap-2"
-									>
-										<MicrosoftTeamsIcon className="size-4" />
-										Select Teams Chats
-									</Button>
-								</TooltipTrigger>
-								<TooltipContent>
-									{t("selectTeamsChats")}
-								</TooltipContent>
-							</Tooltip>
+									{meetingActions}
+								</div>
+							)}
+							{onConnectRepository && (
+								<Button
+									type="button"
+									variant="outline"
+									size="sm"
+									onClick={onConnectRepository}
+								>
+									<GitBranchIcon
+										className="size-4"
+										aria-hidden
+									/>
+									{labels("repository")}
+								</Button>
+							)}
 						</div>
 					)}
-
-					{/* Slack tab */}
-					{activeTab === "slack" && (
-						<div
-							className="flex flex-col items-center justify-center py-8 motion-safe:animate-stagger"
-							role="tabpanel"
-							id="context-tabpanel-slack"
-							aria-labelledby="context-tab-slack"
-						>
-							<div className="mb-4 rounded-lg border border-border bg-card p-4 text-primary">
-								<SlackIcon className="size-8" />
-							</div>
-							<h3 className="mb-2 font-medium text-foreground">
-								Slack Integration
-							</h3>
-							<p className="mb-6 max-w-sm text-center text-muted-foreground text-sm">
-								Connect your Slack workspace channels to include
-								conversation context in document generation.
-							</p>
-							<Tooltip>
-								<TooltipTrigger asChild>
-									<Button
-										onClick={() => setSlackDialogOpen(true)}
-										className="gap-2"
-									>
-										<SlackIcon className="size-4" />
-										Select Slack Channels
-									</Button>
-								</TooltipTrigger>
-								<TooltipContent>
-									{t("selectSlackChannels")}
-								</TooltipContent>
-							</Tooltip>
-						</div>
-					)}
-
-					{/* Google Docs tab — opens the picker-session-backed dialog */}
-					{activeTab === "google-docs" && (
-						<div
-							className="flex flex-col items-center justify-center py-8 motion-safe:animate-stagger"
-							role="tabpanel"
-							id="context-tabpanel-google-docs"
-							aria-labelledby="context-tab-google-docs"
-						>
-							<div className="mb-4 rounded-lg border border-border bg-card p-4 text-foreground">
-								<GoogleDriveIcon className="size-8" />
-							</div>
-							<h3 className="mb-2 font-medium text-foreground">
-								Google Docs Integration
-							</h3>
-							<p className="mb-6 max-w-sm text-center text-muted-foreground text-sm">
-								Pick Google Docs from your connected Google
-								account and add them as project context.
-							</p>
-							<Button
-								onClick={() => setGoogleDocsDialogOpen(true)}
-								className="gap-2"
+					<div
+						{...(source === "connectors"
+							? {
+									role: "tabpanel",
+									id: "context-tabpanel-connectors",
+									"aria-labelledby": "context-tab-connectors",
+								}
+							: {})}
+					>
+						{source === "connectors" &&
+							tabList(
+								tabs,
+								currentConnector,
+								setConnector,
+								labels("connectors"),
+							)}
+						{/* File upload tab — multi-file */}
+						{activeTab === "file" && (
+							<FileSourceTabContent
+								form={fileForm}
+								isLoading={isLoading}
 							>
-								<GoogleDriveIcon className="size-4" />
-								Pick Google Docs
-							</Button>
-						</div>
-					)}
+								{/* Document type tag */}
+								<div>
+									<Label htmlFor="file-document-tag">
+										Tag as Document (Optional)
+									</Label>
+									<select
+										id="file-document-tag"
+										value={fileDocumentTag}
+										onChange={(e) =>
+											setFileDocumentTag(e.target.value)
+										}
+										disabled={isLoading}
+										className="mt-2 flex h-9 w-full rounded-md border border-input bg-background text-foreground px-3 py-1 text-sm transition-colors focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
+									>
+										{DOCUMENT_TAG_OPTIONS.map((opt) => (
+											<option
+												key={opt.value}
+												value={opt.value}
+												className="bg-background text-foreground"
+											>
+												{opt.value === ""
+													? "None - Context only"
+													: opt.label}
+											</option>
+										))}
+									</select>
+									<p className="mt-1 text-xs text-muted-foreground">
+										Tag this file as a project document to
+										use it directly instead of generating
+										one
+									</p>
+								</div>
+							</FileSourceTabContent>
+						)}
 
-					{/* OneDrive / SharePoint tab — opens the folder picker */}
-					{activeTab === "cloud-drive" && cloudDriveFolders && (
-						<div
-							className="flex flex-col items-center justify-center py-8 motion-safe:animate-stagger"
-							role="tabpanel"
-							id="context-tabpanel-cloud-drive"
-							aria-labelledby="context-tab-cloud-drive"
-						>
-							<div className="mb-4 rounded-lg border border-border bg-card p-4 text-primary">
-								<CloudIcon
-									aria-hidden="true"
-									className="size-8"
-								/>
-							</div>
-							<h3 className="mb-2 font-medium text-foreground">
-								OneDrive and SharePoint folders
-							</h3>
-							<p className="mb-6 max-w-sm text-center text-muted-foreground text-sm">
-								Connect folders from your OneDrive or
-								SharePoint. Their files are imported as project
-								context and kept in step with each folder.
-							</p>
-							<Button
-								ref={cloudDriveTrigger}
-								onClick={() => setCloudDrivePickerOpen(true)}
-								className="gap-2"
-							>
-								<CloudIcon
-									aria-hidden="true"
-									className="size-4"
-								/>
-								Choose folders
-							</Button>
-						</div>
-					)}
+						{/* Link tab — URL Context Sources */}
+						{activeTab === "link" && (
+							<UrlSourceTabContent
+								form={linkForm}
+								isLoading={isLoading}
+							/>
+						)}
 
-					{/* Google Drive folders tab — the folder picker in Google mode */}
-					{activeTab === "google-drive-folders" &&
-						cloudDriveFolders && (
+						{/* Text tab */}
+						{activeTab === "text" && (
+							<TextSourceTabContent
+								form={textForm}
+								isLoading={isLoading}
+							/>
+						)}
+
+						{/* Teams tab */}
+						{activeTab === "teams" && (
 							<div
-								className="flex flex-col items-center justify-center py-8 motion-safe:animate-stagger"
+								className="flex flex-col items-center justify-center py-4"
 								role="tabpanel"
-								id="context-tabpanel-google-drive-folders"
-								aria-labelledby="context-tab-google-drive-folders"
+								id="context-tabpanel-teams"
+								aria-labelledby="context-tab-teams"
 							>
-								<div className="mb-4 rounded-lg border border-border bg-card p-4 text-foreground">
+								<div className="mb-4 rounded-lg border border-border bg-card p-4 text-primary">
+									<MicrosoftTeamsIcon className="size-8" />
+								</div>
+								<h3 className="mb-2 font-medium text-foreground">
+									Microsoft Teams Integration
+								</h3>
+								<p className="mb-6 max-w-sm text-center text-muted-foreground text-sm">
+									Connect your Teams group chats to include
+									conversation context in document generation.
+								</p>
+								<Tooltip>
+									<TooltipTrigger asChild>
+										<Button
+											onClick={() =>
+												setTeamsDialogOpen(true)
+											}
+											className="gap-2"
+										>
+											<MicrosoftTeamsIcon className="size-4" />
+											Select Teams Chats
+										</Button>
+									</TooltipTrigger>
+									<TooltipContent>
+										{t("selectTeamsChats")}
+									</TooltipContent>
+								</Tooltip>
+							</div>
+						)}
+
+						{/* Slack tab */}
+						{activeTab === "slack" && (
+							<div
+								className="flex flex-col items-center justify-center py-4"
+								role="tabpanel"
+								id="context-tabpanel-slack"
+								aria-labelledby="context-tab-slack"
+							>
+								<div className="mb-4 rounded-lg border border-border bg-card p-4 text-primary">
+									<SlackIcon className="size-8" />
+								</div>
+								<h3 className="mb-2 font-medium text-foreground">
+									Slack Integration
+								</h3>
+								<p className="mb-6 max-w-sm text-center text-muted-foreground text-sm">
+									Connect your Slack workspace channels to
+									include conversation context in document
+									generation.
+								</p>
+								<Tooltip>
+									<TooltipTrigger asChild>
+										<Button
+											onClick={() =>
+												setSlackDialogOpen(true)
+											}
+											className="gap-2"
+										>
+											<SlackIcon className="size-4" />
+											Select Slack Channels
+										</Button>
+									</TooltipTrigger>
+									<TooltipContent>
+										{t("selectSlackChannels")}
+									</TooltipContent>
+								</Tooltip>
+							</div>
+						)}
+
+						{/* Google Docs tab — opens the picker-session-backed dialog */}
+						{activeTab === "google-docs" && (
+							<div
+								className="flex flex-col items-center justify-center py-4"
+								role="tabpanel"
+								id="context-tabpanel-google-docs"
+								aria-labelledby="context-tab-google-docs"
+							>
+								<div className="mb-2 text-foreground">
 									<GoogleDriveIcon className="size-8" />
 								</div>
 								<h3 className="mb-2 font-medium text-foreground">
-									Google Drive folders
+									Google Docs Integration
 								</h3>
 								<p className="mb-6 max-w-sm text-center text-muted-foreground text-sm">
-									Connect folders from My Drive or a shared
-									drive. Their files are imported as project
-									context and kept in step with each folder.
-									This is separate from picking single Google
-									Docs.
+									Pick Google Docs from your connected Google
+									account and add them as project context.
 								</p>
 								<Button
-									ref={googleDriveTrigger}
 									onClick={() =>
-										setGoogleDrivePickerOpen(true)
+										setGoogleDocsDialogOpen(true)
 									}
 									className="gap-2"
 								>
-									<FolderSyncIcon
-										aria-hidden="true"
-										className="size-4"
-									/>
-									Choose Google Drive folders
+									<GoogleDriveIcon className="size-4" />
+									Pick Google Docs
 								</Button>
 							</div>
 						)}
 
-					{/* Dropbox folders tab — the folder picker in Dropbox mode */}
-					{activeTab === "dropbox-folders" && cloudDriveFolders && (
-						<div
-							className="flex flex-col items-center justify-center py-8 motion-safe:animate-stagger"
-							role="tabpanel"
-							id="context-tabpanel-dropbox-folders"
-							aria-labelledby="context-tab-dropbox-folders"
-						>
-							<div className="mb-4 rounded-lg border border-border bg-card p-4 text-foreground">
-								<DropboxBrandIcon className="size-8" />
-							</div>
-							<h3 className="mb-2 font-medium text-foreground">
-								Dropbox folders
-							</h3>
-							<p className="mb-6 max-w-sm text-center text-muted-foreground text-sm">
-								Connect folders from your Dropbox or your team's
-								space. Their files are imported as project
-								context and kept in step with each folder.
-								Dropbox Paper docs are skipped.
-							</p>
-							<Button
-								ref={dropboxTrigger}
-								onClick={() => setDropboxPickerOpen(true)}
-								className="gap-2"
+						{/* OneDrive / SharePoint tab — opens the folder picker */}
+						{activeTab === "cloud-drive" && cloudDriveFolders && (
+							<div
+								className="flex flex-col items-center justify-center py-4"
+								role="tabpanel"
+								id="context-tabpanel-cloud-drive"
+								aria-labelledby="context-tab-cloud-drive"
 							>
-								<FolderSyncIcon
-									aria-hidden="true"
-									className="size-4"
-								/>
-								Choose Dropbox folders
-							</Button>
-						</div>
-					)}
-
-					{/* Notion tab */}
-					{activeTab === "notion" && (
-						<div
-							className="flex flex-col items-center justify-center py-8 motion-safe:animate-stagger"
-							role="tabpanel"
-							id="context-tabpanel-notion"
-							aria-labelledby="context-tab-notion"
-						>
-							<div className="mb-4 rounded-lg border border-border bg-card p-4 text-foreground">
-								<NotionIcon className="size-8" />
-							</div>
-							<h3 className="mb-2 font-medium text-foreground">
-								Notion Integration
-							</h3>
-							<p className="mb-6 max-w-sm text-center text-muted-foreground text-sm">
-								Sync Notion pages to include as context for
-								document generation.
-							</p>
-							{configsLoading || notionConnectionsLoading ? (
-								<div className="flex items-center gap-2 text-muted-foreground">
-									<LoaderIcon className="size-4 motion-safe:animate-spin" />
-									<span>Loading...</span>
+								<div className="mb-4 rounded-lg border border-border bg-card p-4 text-primary">
+									<CloudIcon
+										aria-hidden="true"
+										className="size-8"
+									/>
 								</div>
-							) : notionConfigId ? (
-								<Tooltip>
-									<TooltipTrigger asChild>
-										<Button
-											onClick={() => {
-												if (notionConfigId) {
-													setSelectedNotionMcpConfigId(
-														notionConfigId,
-													);
-													setNotionDialogOpen(true);
-												}
-											}}
-											className="gap-2"
-										>
-											<NotionIcon className="size-4" />
-											Browse Notion Pages
-										</Button>
-									</TooltipTrigger>
-									<TooltipContent>
-										{t("browseNotionPages")}
-									</TooltipContent>
-								</Tooltip>
-							) : connectedNotionConnection ? (
-								<Tooltip>
-									<TooltipTrigger asChild>
-										<Button
-											onClick={() => {
-												setNotionIntegrationDialogOpen(
-													true,
-												);
-											}}
-											className="gap-2"
-										>
-											<NotionIcon className="size-4" />
-											Browse Notion Pages
-										</Button>
-									</TooltipTrigger>
-									<TooltipContent>
-										{t("browseNotionPages")}
-									</TooltipContent>
-								</Tooltip>
-							) : (
-								<>
-									<p className="mb-4 text-sm text-muted-foreground text-center max-w-sm">
-										Connect Notion under Integrations to add
-										pages
+								<h3 className="mb-2 font-medium text-foreground">
+									OneDrive and SharePoint folders
+								</h3>
+								<p className="mb-6 max-w-sm text-center text-muted-foreground text-sm">
+									Connect folders from your OneDrive or
+									SharePoint. Their files are imported as
+									project context and kept in step with each
+									folder.
+								</p>
+								<Button
+									ref={cloudDriveTrigger}
+									onClick={() =>
+										setCloudDrivePickerOpen(true)
+									}
+									className="gap-2"
+								>
+									<CloudIcon
+										aria-hidden="true"
+										className="size-4"
+									/>
+									Choose folders
+								</Button>
+							</div>
+						)}
+
+						{/* Google Drive folders tab — the folder picker in Google mode */}
+						{activeTab === "google-drive-folders" &&
+							cloudDriveFolders && (
+								<div
+									className="flex flex-col items-center justify-center py-4"
+									role="tabpanel"
+									id="context-tabpanel-google-drive-folders"
+									aria-labelledby="context-tab-google-drive-folders"
+								>
+									<div className="mb-2 text-foreground">
+										<GoogleDriveIcon className="size-8" />
+									</div>
+									<h3 className="mb-2 font-medium text-foreground">
+										Google Drive folders
+									</h3>
+									<p className="mb-6 max-w-sm text-center text-muted-foreground text-sm">
+										Connect folders from My Drive or a
+										shared drive. Their files are imported
+										as project context and kept in step with
+										each folder. This is separate from
+										picking single Google Docs.
 									</p>
-									<div className="flex items-center gap-2">
-										<Button asChild>
-											<Link
-												href={buildReturnUrl(
-													`${basePath}/settings/integrations/providers/NOTION`,
-												)}
-											>
-												<NotionIcon className="size-4 mr-2" />
-												Connect Notion
-											</Link>
-										</Button>
+									<Button
+										ref={googleDriveTrigger}
+										onClick={() =>
+											setGoogleDrivePickerOpen(true)
+										}
+										className="gap-2"
+									>
+										<FolderSyncIcon
+											aria-hidden="true"
+											className="size-4"
+										/>
+										Choose Google Drive folders
+									</Button>
+								</div>
+							)}
+
+						{/* Dropbox folders tab — the folder picker in Dropbox mode */}
+						{activeTab === "dropbox-folders" &&
+							cloudDriveFolders && (
+								<div
+									className="flex flex-col items-center justify-center py-4"
+									role="tabpanel"
+									id="context-tabpanel-dropbox-folders"
+									aria-labelledby="context-tab-dropbox-folders"
+								>
+									<div className="mb-2 text-foreground">
+										<DropboxBrandIcon className="size-8" />
+									</div>
+									<h3 className="mb-2 font-medium text-foreground">
+										Dropbox folders
+									</h3>
+									<p className="mb-6 max-w-sm text-center text-muted-foreground text-sm">
+										Connect folders from your Dropbox or
+										your team's space. Their files are
+										imported as project context and kept in
+										step with each folder. Dropbox Paper
+										docs are skipped.
+									</p>
+									<Button
+										ref={dropboxTrigger}
+										onClick={() =>
+											setDropboxPickerOpen(true)
+										}
+										className="gap-2"
+									>
+										<FolderSyncIcon
+											aria-hidden="true"
+											className="size-4"
+										/>
+										Choose Dropbox folders
+									</Button>
+								</div>
+							)}
+
+						{/* Notion tab */}
+						{activeTab === "notion" && (
+							<div
+								className="flex flex-col items-center justify-center py-4"
+								role="tabpanel"
+								id="context-tabpanel-notion"
+								aria-labelledby="context-tab-notion"
+							>
+								<div className="mb-2 text-foreground">
+									<NotionIcon className="size-8" />
+								</div>
+								<h3 className="mb-2 font-medium text-foreground">
+									Notion Integration
+								</h3>
+								<p className="mb-6 max-w-sm text-center text-muted-foreground text-sm">
+									Sync Notion pages to include as context for
+									document generation.
+								</p>
+								{pageFailure ||
+									(configsLoading ||
+									pagesLoading ||
+									notionConnectionsLoading ? (
+										<div className="flex items-center gap-2 text-muted-foreground">
+											<LoaderIcon className="size-4 motion-safe:animate-spin" />
+											<span>Loading...</span>
+										</div>
+									) : notionConfigId ? (
 										<Tooltip>
 											<TooltipTrigger asChild>
 												<Button
-													variant="outline"
-													asChild
+													onClick={() => {
+														if (notionConfigId) {
+															setSelectedNotionMcpConfigId(
+																notionConfigId,
+															);
+															setNotionDialogOpen(
+																true,
+															);
+														}
+													}}
+													className="gap-2"
 												>
-													<Link
-														href={buildReturnUrl(
-															`${basePath}/connections?tab=mcp`,
-														)}
-													>
-														<SettingsIcon className="size-4 mr-2" />
-														Configure MCP
-													</Link>
+													<NotionIcon className="size-4" />
+													Browse Notion Pages
 												</Button>
 											</TooltipTrigger>
 											<TooltipContent>
-												{t("configureMcp")}
+												{t("browseNotionPages")}
 											</TooltipContent>
 										</Tooltip>
-									</div>
-								</>
-							)}
-						</div>
-					)}
-
-					{/* Confluence tab */}
-					{activeTab === "confluence" && (
-						<div
-							className="flex flex-col items-center justify-center py-8 motion-safe:animate-stagger"
-							role="tabpanel"
-							id="context-tabpanel-confluence"
-							aria-labelledby="context-tab-confluence"
-						>
-							<div className="mb-4 rounded-lg border border-border bg-card p-4 text-foreground">
-								<ConfluenceIcon className="size-8" />
-							</div>
-							<h3 className="mb-2 font-medium text-foreground">
-								Confluence Integration
-							</h3>
-							<p className="mb-6 max-w-sm text-center text-muted-foreground text-sm">
-								Sync Confluence pages to include as context for
-								document generation.
-							</p>
-							{configsLoading ||
-							(!confluenceConfigId &&
-								confluenceIntegrationsLoading) ? (
-								<div className="flex items-center gap-2 text-muted-foreground">
-									<LoaderIcon className="size-4 motion-safe:animate-spin" />
-									<span>Loading...</span>
-								</div>
-							) : confluenceConfigId ? (
-								<Tooltip>
-									<TooltipTrigger asChild>
-										<Button
-											onClick={() => {
-												if (confluenceConfigId) {
-													setSelectedConfluenceMcpConfigId(
-														confluenceConfigId,
-													);
-													setConfluenceDialogOpen(
-														true,
-													);
-												}
-											}}
-											className="gap-2"
-										>
-											<ConfluenceIcon className="size-4" />
-											Browse Confluence Pages
-										</Button>
-									</TooltipTrigger>
-									<TooltipContent>
-										{t("browseConfluencePages")}
-									</TooltipContent>
-								</Tooltip>
-							) : hasActiveConfluenceIntegration ? (
-								<Tooltip>
-									<TooltipTrigger asChild>
-										<Button
-											onClick={() => {
-												setConfluenceIntegrationDialogOpen(
-													true,
-												);
-											}}
-											className="gap-2"
-										>
-											<ConfluenceIcon className="size-4" />
-											Browse Confluence Pages
-										</Button>
-									</TooltipTrigger>
-									<TooltipContent>
-										{t("browseConfluencePages")}
-									</TooltipContent>
-								</Tooltip>
-							) : (
-								<>
-									<p className="mb-4 text-sm text-muted-foreground text-center max-w-sm">
-										Connect Confluence under Integrations to
-										add pages
-									</p>
-									<div className="flex items-center gap-2">
-										<Button asChild>
-											<Link
-												href={buildReturnUrl(
-													`${basePath}/settings/integrations/providers/CONFLUENCE`,
-												)}
-											>
-												<ConfluenceIcon className="size-4 mr-2" />
-												Connect Confluence
-											</Link>
-										</Button>
+									) : connectedNotionConnection ? (
 										<Tooltip>
 											<TooltipTrigger asChild>
 												<Button
-													variant="outline"
-													asChild
+													onClick={() => {
+														setNotionIntegrationDialogOpen(
+															true,
+														);
+													}}
+													className="gap-2"
 												>
-													<Link
-														href={buildReturnUrl(
-															`${basePath}/connections?tab=mcp`,
-														)}
-													>
-														<SettingsIcon className="size-4 mr-2" />
-														Configure MCP
-													</Link>
+													<NotionIcon className="size-4" />
+													Browse Notion Pages
 												</Button>
 											</TooltipTrigger>
 											<TooltipContent>
-												{t("configureMcp")}
+												{t("browseNotionPages")}
 											</TooltipContent>
 										</Tooltip>
-									</div>
-								</>
-							)}
-						</div>
-					)}
+									) : (
+										<>
+											<p className="mb-4 text-sm text-muted-foreground text-center max-w-sm">
+												Connect Notion under
+												Integrations to add pages
+											</p>
+											<div className="flex items-center gap-2">
+												<Button asChild>
+													<Link
+														href={buildReturnUrl(
+															`${basePath}/settings/integrations/providers/NOTION`,
+														)}
+													>
+														<NotionIcon className="size-4 mr-2" />
+														Connect Notion
+													</Link>
+												</Button>
+												<Tooltip>
+													<TooltipTrigger asChild>
+														<Button
+															variant="outline"
+															asChild
+														>
+															<Link
+																href={buildReturnUrl(
+																	`${basePath}/connections?tab=mcp`,
+																)}
+															>
+																<SettingsIcon className="size-4 mr-2" />
+																Configure MCP
+															</Link>
+														</Button>
+													</TooltipTrigger>
+													<TooltipContent>
+														{t("configureMcp")}
+													</TooltipContent>
+												</Tooltip>
+											</div>
+										</>
+									))}
+							</div>
+						)}
+
+						{/* Confluence tab */}
+						{activeTab === "confluence" && (
+							<div
+								className="flex flex-col items-center justify-center py-4"
+								role="tabpanel"
+								id="context-tabpanel-confluence"
+								aria-labelledby="context-tab-confluence"
+							>
+								<div className="mb-2 text-foreground">
+									<ConfluenceIcon className="size-8" />
+								</div>
+								<h3 className="mb-2 font-medium text-foreground">
+									Confluence Integration
+								</h3>
+								<p className="mb-6 max-w-sm text-center text-muted-foreground text-sm">
+									Sync Confluence pages to include as context
+									for document generation.
+								</p>
+								{pageFailure ||
+									(configsLoading ||
+									pagesLoading ||
+									(!confluenceConfigId &&
+										confluenceIntegrationsLoading) ? (
+										<div className="flex items-center gap-2 text-muted-foreground">
+											<LoaderIcon className="size-4 motion-safe:animate-spin" />
+											<span>Loading...</span>
+										</div>
+									) : confluenceConfigId ? (
+										<Tooltip>
+											<TooltipTrigger asChild>
+												<Button
+													onClick={() => {
+														if (
+															confluenceConfigId
+														) {
+															setSelectedConfluenceMcpConfigId(
+																confluenceConfigId,
+															);
+															setConfluenceDialogOpen(
+																true,
+															);
+														}
+													}}
+													className="gap-2"
+												>
+													<ConfluenceIcon className="size-4" />
+													Browse Confluence Pages
+												</Button>
+											</TooltipTrigger>
+											<TooltipContent>
+												{t("browseConfluencePages")}
+											</TooltipContent>
+										</Tooltip>
+									) : hasActiveConfluenceIntegration ? (
+										<Tooltip>
+											<TooltipTrigger asChild>
+												<Button
+													onClick={() => {
+														setConfluenceIntegrationDialogOpen(
+															true,
+														);
+													}}
+													className="gap-2"
+												>
+													<ConfluenceIcon className="size-4" />
+													Browse Confluence Pages
+												</Button>
+											</TooltipTrigger>
+											<TooltipContent>
+												{t("browseConfluencePages")}
+											</TooltipContent>
+										</Tooltip>
+									) : (
+										<>
+											<p className="mb-4 text-sm text-muted-foreground text-center max-w-sm">
+												Connect Confluence under
+												Integrations to add pages
+											</p>
+											<div className="flex items-center gap-2">
+												<Button asChild>
+													<Link
+														href={buildReturnUrl(
+															`${basePath}/settings/integrations/providers/CONFLUENCE`,
+														)}
+													>
+														<ConfluenceIcon className="size-4 mr-2" />
+														Connect Confluence
+													</Link>
+												</Button>
+												<Tooltip>
+													<TooltipTrigger asChild>
+														<Button
+															variant="outline"
+															asChild
+														>
+															<Link
+																href={buildReturnUrl(
+																	`${basePath}/connections?tab=mcp`,
+																)}
+															>
+																<SettingsIcon className="size-4 mr-2" />
+																Configure MCP
+															</Link>
+														</Button>
+													</TooltipTrigger>
+													<TooltipContent>
+														{t("configureMcp")}
+													</TooltipContent>
+												</Tooltip>
+											</div>
+										</>
+									))}
+							</div>
+						)}
+					</div>
 				</div>
-
 				{/* Footer - hidden for teams/slack/notion/confluence/google-docs tabs (they have their own buttons) */}
 				{(activeTab === "file" ||
 					activeTab === "link" ||

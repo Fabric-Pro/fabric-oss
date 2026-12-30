@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
 	lookup: vi.fn(),
+	batch: vi.fn(),
 	scope: vi.fn(),
 	project: vi.fn(),
 	admitted: vi.fn(),
@@ -13,7 +14,9 @@ const h = vi.hoisted(() => ({
 	handle: vi.fn(),
 }));
 vi.mock("@repo/database", () => ({
-	db: { agentDeploymentExecution: { findFirst: h.lookup } },
+	db: {
+		agentDeploymentExecution: { findFirst: h.lookup, findMany: h.batch },
+	},
 	getAgentTemplateInstanceForRead: h.scope,
 	getProjectAccessContext: h.project,
 	isProjectSoftDeleted: async () => false,
@@ -31,6 +34,7 @@ import {
 	authorizeAgentExecutionStream,
 	canReadAgentExecution,
 	getExecution,
+	readableRunInstances,
 } from "../get-execution";
 
 const actor: ExternalApiContext = {
@@ -322,5 +326,92 @@ describe("execution output audience", () => {
 		h.scope.mockResolvedValue(null);
 		source.enqueue(new TextEncoder().encode("Private"));
 		await expect(reader.read()).rejects.toThrow("Execution access revoked");
+	});
+});
+
+describe("inbox run access", () => {
+	it("checks both owners, the organization and admitted project and shares checks only within a page", async () => {
+		const rows = [
+			{ ...scopeRow, id: "first" },
+			{ ...scopeRow, id: "second" },
+			{
+				...scopeRow,
+				id: "different-project",
+				metadata: { denied: true },
+			},
+			{
+				...scopeRow,
+				id: "other",
+				deployment: { ...scopeRow.deployment, userId: "other" },
+			},
+			{
+				...scopeRow,
+				id: "mismatch",
+				deployment: { ...scopeRow.deployment, organizationId: "other" },
+			},
+			{
+				...scopeRow,
+				id: "unavailable",
+				deployment: { ...scopeRow.deployment, instanceId: "offline" },
+			},
+		];
+		h.batch.mockResolvedValue(rows);
+		h.scope.mockImplementation(async ({ instanceId }) => {
+			if (instanceId === "offline") {
+				throw new Error("offline");
+			}
+			return {
+				instance: { userId: actor.userId },
+				projectId: "example-project",
+			};
+		});
+		h.admitted.mockImplementation(({ metadata }) => ({
+			dispatch: {
+				projectId: metadata.denied ? "denied" : "example-original",
+			},
+		}));
+		h.project.mockImplementation(async (id) =>
+			id === "denied" ? null : { organizationId: actor.organizationId },
+		);
+		const ids = rows.map((row) => row.id);
+		const links = await readableRunInstances(ids, actor);
+		expect(h.batch).toHaveBeenCalledWith(
+			expect.objectContaining({
+				where: {
+					id: { in: ids },
+					userId: actor.userId,
+					organizationId: actor.organizationId,
+				},
+			}),
+		);
+		expect(links).toEqual(
+			new Map([
+				["first", "example-instance"],
+				["second", "example-instance"],
+			]),
+		);
+		expect(h.scope).toHaveBeenCalledTimes(2);
+		expect(h.project).toHaveBeenCalledTimes(2);
+		h.scope.mockResolvedValue(null);
+		expect(await readableRunInstances(ids, actor)).toEqual(new Map());
+	});
+	it("keeps shared agent executions readable without offering an owner-only inspector", async () => {
+		h.scope.mockResolvedValue({
+			instance: { userId: "other-owner" },
+			projectId: "example-project",
+		});
+		h.batch.mockResolvedValue([{ ...scopeRow, id: "run" }]);
+		expect(await readableRunInstances(["run"], actor)).toEqual(new Map());
+		expect(await canReadAgentExecution("run", actor)).toBe(true);
+	});
+	it("skips unscoped and empty pages", async () => {
+		expect(
+			await readableRunInstances(["run"], {
+				...actor,
+				organizationId: undefined,
+			}),
+		).toEqual(new Map());
+		expect(await readableRunInstances([], actor)).toEqual(new Map());
+		expect(h.batch).not.toHaveBeenCalled();
 	});
 });

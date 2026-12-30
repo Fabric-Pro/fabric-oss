@@ -967,7 +967,7 @@ export const PLATFORM_TOOL_DEFINITIONS: GatewayToolDefinition[] = [
 	{
 		name: "fabric_list_project_contexts",
 		description:
-			"Lists Context summaries (no bodies): uploads/transcripts/crawls/notes/integrations; read via fabric_get_project_context (authored docs: fabric_list_documents). Linked Workspace docs: fabric_list_project_workspace_documents/fabric_read_project_workspace_document. Code index excluded by default. format=manifest returns revisions and read refs. inheritedSourceGuidance is read-only guidance inherited from the file's connected document folder; never pass it as `expected`.",
+			"Lists source summaries, excluding code by default. format=manifest adds revisions and refs. Read via fabric_get_project_context. For authored docs use fabric_list_documents, linked files use fabric_list_project_workspace_documents and fabric_read_project_workspace_document. Folder inheritedSourceGuidance is read-only, never an `expected` value.",
 		inputSchema: {
 			type: "object",
 			properties: {
@@ -1027,7 +1027,7 @@ export const PLATFORM_TOOL_DEFINITIONS: GatewayToolDefinition[] = [
 	{
 		name: "fabric_get_project_context",
 		description:
-			"Reads Context transcript/upload text/crawl/note/captured Teams or Slack. If truncated, continue offset=nextOffset. Upload originalFile.url expires. contentAvailable=false: read unavailableReason; empty body need not mean empty source. inheritedSourceGuidance is read-only guidance inherited from the file's connected document folder; never pass it as `expected`.",
+			"Read source text. Continue at nextOffset. originalFile.url expires. If contentAvailable=false check unavailableReason. Folder inheritedSourceGuidance is read-only, never an `expected` value.",
 		inputSchema: {
 			type: "object",
 			properties: {

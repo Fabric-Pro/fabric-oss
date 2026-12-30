@@ -6,6 +6,7 @@ import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@ui/components/button";
 import {
 	Dialog,
+	DialogClose,
 	DialogContent,
 	DialogDescription,
 	DialogHeader,
@@ -15,6 +16,7 @@ import {
 import { Input } from "@ui/components/input";
 import {
 	createContext,
+	useCallback,
 	useContext,
 	useEffect,
 	useId,
@@ -63,6 +65,14 @@ function emptySession(scope: string): DraftSessionState {
 	return { scope, projects: [], draft: { status: "idle" } };
 }
 
+// A proxy or missing route can also return 404. Only a structured
+// refusal means the organization is no longer enrolled.
+async function isDisabledResponse(response: Response) {
+	const refusal: unknown = await response.json().catch(() => null);
+	return z.object({ code: z.literal("FEATURE_DISABLED") }).safeParse(refusal)
+		.success;
+}
+
 async function fetchProjectPage(
 	organizationId: string,
 	search: string,
@@ -78,7 +88,7 @@ async function fetchProjectPage(
 		offset: String(offset),
 	});
 	const response = await fetch(`${route}?${params}`, { signal });
-	if (response.status === 404) {
+	if (response.status === 404 && (await isDisabledResponse(response))) {
 		return null;
 	}
 	if (!response.ok) {
@@ -105,6 +115,32 @@ export function useCrossProjectDraftSession(
 	} | null>(null);
 	const current = state.scope === scope ? state : emptySession(scope);
 	const { draft, projects } = current;
+	const [unavailableScope, setUnavailableScope] = useState<string | null>(
+		null,
+	);
+	const unavailable = unavailableScope === scope;
+	const markUnavailable = useCallback(() => {
+		if (activeScope.current !== scope) {
+			return;
+		}
+		setUnavailableScope(scope);
+		// Keep an existing read-only session locked until the user explicitly
+		// clears it. Never pass a pending prompt into ordinary chat.
+		setState((previous) =>
+			previous.scope === scope && previous.projects.length
+				? {
+						scope,
+						projects: [],
+						draft: {
+							status: "error",
+							needsSelection: true,
+							message:
+								"Multiple project sources are no longer available for this team. Clear project context to continue.",
+						},
+					}
+				: previous,
+		);
+	}, [scope]);
 
 	useEffect(() => {
 		setState((previous) =>
@@ -147,6 +183,7 @@ export function useCrossProjectDraftSession(
 			activeScope.current !== scope ||
 			!userId ||
 			!organizationId ||
+			unavailable ||
 			projects.length < 2 ||
 			!prompt ||
 			prompt.length > maxPromptLength ||
@@ -175,6 +212,18 @@ export function useCrossProjectDraftSession(
 					}),
 					signal: controller.signal,
 				});
+				if (!isCurrent()) {
+					return;
+				}
+				if (
+					response.status === 404 &&
+					(await isDisabledResponse(response))
+				) {
+					if (isCurrent()) {
+						markUnavailable();
+					}
+					return;
+				}
 				if (!isCurrent()) {
 					return;
 				}
@@ -244,6 +293,8 @@ export function useCrossProjectDraftSession(
 		organizationId,
 		projects,
 		draft,
+		unavailable,
+		markUnavailable,
 		active:
 			projects.length >= 2 ||
 			(draft.status === "error" && draft.needsSelection === true),
@@ -274,8 +325,14 @@ export function CrossProjectAttachmentPicker({
 	const [openScope, setOpenScope] = useState<string | null>(null);
 	useEffect(() => setOpenScope(null), [pickerScope]);
 	const enabled = useFeatureFlag("CROSS_PROJECT_AI_CONTEXT");
+	const { unavailable } = session;
 
-	if (!enabled || !userId || !organizationId) {
+	if (
+		!enabled ||
+		!userId ||
+		!organizationId ||
+		(unavailable && openScope !== pickerScope)
+	) {
 		return null;
 	}
 	return (
@@ -299,30 +356,50 @@ export function CrossProjectAttachmentPicker({
 				<DialogHeader>
 					<DialogTitle>Project context</DialogTitle>
 					<DialogDescription>
-						Choose projects to use as sources for a read-only draft.
+						{unavailable
+							? "Multiple project sources are no longer available for this team."
+							: "Choose projects to use as sources for a read-only draft."}
 					</DialogDescription>
 				</DialogHeader>
-				{openScope === pickerScope && (
-					<ProjectPicker
-						organizationId={organizationId}
-						userId={userId}
-						initialProjects={session.projects}
-						disabled={disabled}
-						onConfirm={async (projects) => {
-							if (projects.length === 1 && onUseSingleProject) {
-								await onUseSingleProject(projects[0].id);
+				{unavailable ? (
+					<DialogClose asChild>
+						<Button
+							type="button"
+							size="sm"
+							onClick={() => session.select([])}
+						>
+							{session.active
+								? "Clear project context"
+								: "Back to chat"}
+						</Button>
+					</DialogClose>
+				) : (
+					openScope === pickerScope && (
+						<ProjectPicker
+							onUnavailable={session.markUnavailable}
+							organizationId={organizationId}
+							userId={userId}
+							initialProjects={session.projects}
+							disabled={disabled}
+							onConfirm={async (projects) => {
+								if (
+									projects.length === 1 &&
+									onUseSingleProject
+								) {
+									await onUseSingleProject(projects[0].id);
+								}
+								session.select(
+									projects.length >= 2 ? projects : [],
+								);
+								setOpenScope((current) =>
+									current === pickerScope ? null : current,
+								);
+							}}
+							canUseSingleProject={
+								session.active && Boolean(onUseSingleProject)
 							}
-							session.select(
-								projects.length >= 2 ? projects : [],
-							);
-							setOpenScope((current) =>
-								current === pickerScope ? null : current,
-							);
-						}}
-						canUseSingleProject={
-							session.active && Boolean(onUseSingleProject)
-						}
-					/>
+						/>
+					)
 				)}
 			</DialogContent>
 		</Dialog>
@@ -330,6 +407,7 @@ export function CrossProjectAttachmentPicker({
 }
 
 function ProjectPicker({
+	onUnavailable,
 	organizationId,
 	userId,
 	initialProjects,
@@ -342,6 +420,7 @@ function ProjectPicker({
 	initialProjects: Project[];
 	disabled?: boolean;
 	onConfirm: (projects: Project[]) => Promise<void>;
+	onUnavailable: () => void;
 	canUseSingleProject: boolean;
 }) {
 	const searchId = useId();
@@ -370,12 +449,14 @@ function ProjectPicker({
 	});
 	const pages = projects.data?.pages;
 	const unavailable = pages?.includes(null);
+	useEffect(() => {
+		if (unavailable) {
+			onUnavailable();
+		}
+	}, [onUnavailable, unavailable]);
 	const maxProjects = pages?.[0]?.maxProjects;
-	const available = unavailable
-		? []
-		: (pages?.flatMap((page) => page?.projects ?? []) ?? []);
+	const available = pages?.flatMap((page) => page?.projects ?? []) ?? [];
 	const canConfirm =
-		!unavailable &&
 		!!maxProjects &&
 		(!projects.isError || projects.isFetchNextPageError) &&
 		((selected.length >= 2 && selected.length <= maxProjects) ||
@@ -391,6 +472,9 @@ function ProjectPicker({
 		}
 	}
 
+	if (unavailable) {
+		return null;
+	}
 	return (
 		<form
 			className="space-y-4"
@@ -478,12 +562,6 @@ function ProjectPicker({
 					})}
 				</div>
 				{projects.isPending && <output>Loading projects…</output>}
-				{unavailable && (
-					<p role="alert">
-						Multiple project sources are no longer available for
-						this team.
-					</p>
-				)}
 				{projects.isError && !projects.isFetchNextPageError && (
 					<>
 						<p role="alert">Could not load projects.</p>
@@ -501,13 +579,11 @@ function ProjectPicker({
 				{projects.isFetchNextPageError && (
 					<p role="alert">Could not load more projects. Try again.</p>
 				)}
-				{projects.isSuccess &&
-					!unavailable &&
-					available.length === 0 && (
-						<p className="text-sm text-muted-foreground">
-							No matching projects.
-						</p>
-					)}
+				{projects.isSuccess && available.length === 0 && (
+					<p className="text-sm text-muted-foreground">
+						No matching projects.
+					</p>
+				)}
 				{projects.hasNextPage && (
 					<Button
 						type="button"

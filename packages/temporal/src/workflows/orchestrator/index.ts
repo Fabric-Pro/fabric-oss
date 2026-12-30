@@ -5,7 +5,14 @@ import {
 } from "./advisor-result-read";
 import { advisorResultReuseEnabled } from "./advisor-result-reuse";
 import {
+	CONTEXT_READ_PATCH,
+	openingContextRead,
+	unscopedPlanning,
+} from "./stella-context";
+import {
 	canOfferDiscovery,
+	DECISION_READ_PATCH,
+	decisionRead,
 	explicitFabricLookup,
 	TICKET_STATUS_PATCH,
 	ticketStatusRequest,
@@ -1011,6 +1018,11 @@ async function runOrchestratorExecution(
 				!isResuming &&
 				!state.cancelled &&
 				!skipClarityForGroundedAttachment &&
+				// Let the answer model ask for missing details after the scoped read.
+				!(
+					(openingContextRead(input) || unscopedPlanning(input)) &&
+					patched(CONTEXT_READ_PATCH)
+				) &&
 				!(
 					input.allowContextDiscovery &&
 					isPlainChatTurn(
@@ -1022,7 +1034,10 @@ async function runOrchestratorExecution(
 					((explicitFabricLookup(resolveIntentUserMessage(input)) &&
 						patched("orch-stella-lookup-intake-v1")) ||
 						(ticketStatusRequest(resolveIntentUserMessage(input)) &&
-							patched(TICKET_STATUS_PATCH)))
+							patched(TICKET_STATUS_PATCH)) ||
+						(!input.history?.length &&
+							decisionRead(resolveIntentUserMessage(input)) &&
+							patched(DECISION_READ_PATCH)))
 				) &&
 				// The activity would return immediately for this question. Preserve
 				// its schedule when replaying a run started before this optimization.

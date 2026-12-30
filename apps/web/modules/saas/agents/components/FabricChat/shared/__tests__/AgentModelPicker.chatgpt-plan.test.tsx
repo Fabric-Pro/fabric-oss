@@ -13,6 +13,7 @@ import {
 	waitFor,
 	within,
 } from "@testing-library/react";
+import { createRef } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentModelPicker } from "../AgentModelPicker";
 import type { SelectedAgent } from "../agent-selection";
@@ -80,6 +81,10 @@ function openModelPicker(
 	selectedAgents: SelectedAgent[] = [],
 	onToggleAgent = vi.fn(),
 	catalog: "all" | "models" = "models",
+	options: Pick<
+		React.ComponentProps<typeof AgentModelPicker>,
+		"sendGuard" | "onLocalDefault"
+	> = {},
 ) {
 	render(
 		<QueryClientProvider
@@ -90,6 +95,7 @@ function openModelPicker(
 			}
 		>
 			<AgentModelPicker
+				{...options}
 				catalog={catalog}
 				onToggleAgent={onToggleAgent}
 				organizationId="example-org"
@@ -926,4 +932,100 @@ it("confirms clearing a reopened Ollama chat when choosing the new plan default"
 	expect(toggle).not.toHaveBeenCalled();
 	fireEvent.click(screen.getByRole("button", { name: "Switch model" }));
 	expect(toggle).toHaveBeenCalledWith(local);
+});
+
+describe("Stella composer without a default provider", () => {
+	const model = { id: `ollama:${"a".repeat(64)}`, tag: "example" };
+	const server = { name: "Local", online: true, models: [model] };
+	const catalog = {
+		defaultProvider: null,
+		models: [],
+		ollamaServers: [server],
+	};
+	it("preselects the only approved local model for a new thread, without saving a preference", async () => {
+		api.models.mockResolvedValue(catalog);
+		const onLocalDefault = vi.fn();
+		const toggle = openModelPicker([], vi.fn(), "models", {
+			onLocalDefault,
+		});
+		await waitFor(() => expect(onLocalDefault).toHaveBeenCalledOnce());
+		expect(onLocalDefault).toHaveBeenCalledWith(
+			expect.objectContaining({
+				chatOnly: true,
+				name: "Local · example",
+				modelOverride: model.id,
+			}),
+		);
+		expect(toggle).not.toHaveBeenCalled();
+	});
+	it.each([
+		["offline", [{ ...server, online: false, models: [] }]],
+		[
+			"two servers",
+			[server, { ...server, name: "Backup", online: false, models: [] }],
+		],
+		[
+			"two models",
+			[
+				{
+					...server,
+					models: [
+						model,
+						{ id: `ollama:${"b".repeat(64)}`, tag: "other" },
+					],
+				},
+			],
+		],
+	] as const)(
+		"preserves the draft and asks for a choice with %s",
+		async (_, servers) => {
+			api.models.mockResolvedValue({
+				...catalog,
+				ollamaServers: servers,
+			});
+			const sendGuard = createRef<() => boolean>();
+			const onLocalDefault = vi.fn();
+			openModelPicker([], vi.fn(), "models", {
+				sendGuard,
+				onLocalDefault,
+			});
+			await screen.findByText(
+				/Choose a model for this chat|Stella needs a model/,
+			);
+			expect(onLocalDefault).not.toHaveBeenCalled();
+			expect(sendGuard.current?.()).toBe(false);
+		},
+	);
+	it("allows a personal default and never overrides it", async () => {
+		api.models.mockResolvedValue(catalog);
+		api.status.mockResolvedValue({
+			canResolveProvider: true,
+			resolvedProviderSource: "user",
+		});
+		const sendGuard = createRef<() => boolean>();
+		const onLocalDefault = vi.fn();
+		openModelPicker([], vi.fn(), "models", { sendGuard, onLocalDefault });
+		await screen.findByText("Personal model");
+		expect(onLocalDefault).not.toHaveBeenCalled();
+		expect(sendGuard.current?.()).toBe(true);
+	});
+	it("keeps the current chat model when a single local model is listed", async () => {
+		api.models.mockResolvedValue(catalog);
+		const sendGuard = createRef<() => boolean>();
+		const onLocalDefault = vi.fn();
+		openModelPicker(
+			[
+				planModelPick({
+					canonicalName: model.id,
+					name: "Local · example",
+				}),
+			],
+			vi.fn(),
+			"models",
+			{ sendGuard, onLocalDefault },
+		);
+		await screen.findByRole("link", { name: /Connect an AI provider/ });
+		expect(onLocalDefault).not.toHaveBeenCalled();
+		expect(sendGuard.current?.()).toBe(true);
+	});
 });

@@ -9,6 +9,8 @@ import {
 } from "react";
 
 interface FullscreenContextType {
+	historySlot: HTMLDivElement | null;
+	setHistorySlot?: (node: HTMLDivElement | null) => void;
 	isFullscreen: boolean;
 	setIsFullscreen: (value: boolean) => void;
 	isRailExpanded: boolean;
@@ -20,6 +22,7 @@ const FullscreenContext = createContext<FullscreenContextType | undefined>(
 );
 
 export function FullscreenProvider({ children }: PropsWithChildren) {
+	const [historySlot, setHistorySlot] = useState<HTMLDivElement | null>(null);
 	const [isFullscreen, setFullscreenState] = useState(false);
 	const [isRailExpanded, setIsRailExpanded] = useState(false);
 	const setIsFullscreen = useCallback((value: boolean) => {
@@ -32,6 +35,8 @@ export function FullscreenProvider({ children }: PropsWithChildren) {
 	return (
 		<FullscreenContext.Provider
 			value={{
+				historySlot,
+				setHistorySlot,
 				isFullscreen,
 				setIsFullscreen,
 				isRailExpanded,
@@ -48,6 +53,7 @@ export function useFullscreen() {
 	// Return a safe default when used outside provider
 	if (context === undefined) {
 		return {
+			historySlot: null,
 			isFullscreen: false,
 			setIsFullscreen: () => {},
 			isRailExpanded: false,

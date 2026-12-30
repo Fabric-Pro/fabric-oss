@@ -3,6 +3,7 @@ import {
 	evidenceLabel,
 	packDiscovery,
 } from "@repo/ai/lib/stella-evidence";
+import { discoveryPassages } from "@repo/rag/lib/project-contexts/discovery-passages";
 /**
  * RAG Retrieval Activities
  *
@@ -355,6 +356,7 @@ export async function retrieveWorkspaceDocumentsActivity(
 	chunkCount: number;
 	sources?: RagSource[];
 	discoverySourceIds?: string[];
+	discoveryRanges?: { title: string; start: number; end: number }[];
 	limited?: boolean;
 }> {
 	const turnScope = options?.turnScope;
@@ -419,6 +421,7 @@ async function retrieveWorkspaceDocuments(
 	chunkCount: number;
 	sources?: RagSource[];
 	discoverySourceIds?: string[];
+	discoveryRanges?: { title: string; start: number; end: number }[];
 	limited?: boolean;
 }> {
 	if (!requestedWorkspaceIds || requestedWorkspaceIds.length === 0) {
@@ -689,6 +692,9 @@ async function retrieveWorkspaceDocuments(
 
 		// Format results
 		const contextParts: {
+			chunkIndex: number;
+			score: number;
+			pageNumber: number | null;
 			sourceId: string;
 			title: string;
 			content: string;
@@ -709,6 +715,9 @@ async function retrieveWorkspaceDocuments(
 				chunkData.pageNumber,
 			);
 			contextParts.push({
+				chunkIndex: chunkData.chunkIndex,
+				score: result.score,
+				pageNumber: chunkData.pageNumber ?? null,
 				sourceId: result.documentId,
 				title,
 				content: chunkData.content,
@@ -737,7 +746,19 @@ async function retrieveWorkspaceDocuments(
 			};
 		}
 		if (usage?.discoveryBudget) {
-			return packDiscovery(contextParts, usage.discoveryBudget, message);
+			// Only collapse two windows if their content fits even the
+			// smallest original allocation, including the evidence header.
+			const share = Math.floor(
+				usage.discoveryBudget / contextParts.length,
+			);
+			const header =
+				Math.max(...contextParts.map((row) => row.title.length)) + 14;
+			const sections = discoveryPassages(
+				contextParts,
+				(row) => JSON.stringify([row.sourceId, row.pageNumber]),
+				share - header,
+			);
+			return packDiscovery(sections, usage.discoveryBudget, message);
 		}
 		const formattedContext = contextParts
 			.map(({ title, content }) => `### From: ${title}\n${content}`)

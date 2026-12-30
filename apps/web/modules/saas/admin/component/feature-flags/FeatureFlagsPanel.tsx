@@ -268,6 +268,7 @@ export function FeatureFlagsPanel() {
 								? {
 										...flag,
 										enabled: result.enabled,
+										hasIgnoredOverride: false,
 										source: result.source,
 										lifecycle: flag.lifecycle && {
 											...flag.lifecycle,
@@ -530,11 +531,17 @@ export function FeatureFlagsPanel() {
 							{flag.description}
 						</p>
 						<p className="text-muted-foreground text-xs">
-							{SOURCE_LABEL[flag.source] ?? flag.source} ·{" "}
-							{flag.envVar === null ? (
-								<span>No environment fallback</span>
+							{flag.organizationOnly ? (
+								"Per organization only"
 							) : (
-								<code>{flag.envVar}</code>
+								<>
+									{SOURCE_LABEL[flag.source] ?? flag.source} ·{" "}
+									{flag.envVar === null ? (
+										<span>No environment fallback</span>
+									) : (
+										<code>{flag.envVar}</code>
+									)}
+								</>
 							)}
 						</p>
 						{flag.note && (
@@ -609,13 +616,8 @@ export function FeatureFlagsPanel() {
 						)}
 					</div>
 					<div className="flex items-center gap-3">
-						{/* Only an override can be reset — an "env"/"default"
-						    flag has no row to clear. This is the one control
-						    that moves a flag's source back off "override"; `set`
-						    always writes a row, so without it a toggled flag
-						    could never return to its inherited value from the
-						    UI. */}
-						{flag.source === "override" && (
+						{(flag.source === "override" ||
+							flag.hasIgnoredOverride) && (
 							<Button
 								type="button"
 								variant="ghost"
@@ -623,17 +625,21 @@ export function FeatureFlagsPanel() {
 								onClick={() => resetValue(flag.key)}
 								disabled={resetFlag.isPending}
 							>
-								Reset to default
+								{flag.hasIgnoredOverride
+									? "Remove unused override"
+									: "Reset to default"}
 							</Button>
 						)}
-						<Switch
-							checked={flag.enabled}
-							onCheckedChange={(checked) =>
-								changeValue(flag.key, checked)
-							}
-							disabled={setFlag.isPending}
-							aria-label={flag.label}
-						/>
+						{!flag.organizationOnly && (
+							<Switch
+								checked={flag.enabled}
+								onCheckedChange={(checked) =>
+									changeValue(flag.key, checked)
+								}
+								disabled={setFlag.isPending}
+								aria-label={flag.label}
+							/>
+						)}
 					</div>
 				</div>
 			))}

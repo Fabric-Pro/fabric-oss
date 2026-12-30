@@ -39,6 +39,14 @@ const items = [
 		metadata: { agentTaskId: "2", agentId: "release_notes" },
 	},
 	{
+		id: "deployment-execution-2",
+		type: "deployment_execution",
+		title: "Deployment run: review",
+		status: "needs_review",
+		createdAt: "2026-10-01T08:00:00.000Z",
+		target: { agentRun: { instanceId: "agent", executionId: "run" } },
+	},
+	{
 		id: "deployment-execution-1",
 		type: "deployment_execution",
 		status: "completed",
@@ -89,7 +97,15 @@ describe("AgentInboxView", () => {
 	it("keeps the server title for other item types", () => {
 		render(<AgentInboxView />);
 
-		expect(screen.getByText("Deployment run: example")).toBeInTheDocument();
+		expect(
+			screen.getByText("Deployment run: example").closest("a"),
+		).toBeNull();
+		expect(
+			screen.getByRole("link", { name: /Deployment run: review/ }),
+		).toHaveAttribute(
+			"href",
+			"/app/example-org/agents?tab=tasks&agentId=agent&agentView=runs&runId=run",
+		);
 	});
 });
 

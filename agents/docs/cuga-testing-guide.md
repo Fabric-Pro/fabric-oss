@@ -168,18 +168,12 @@ Create a new file called test.txt with the content "Hello World" (this requires 
    pnpm --filter @repo/database seed:system-agents
    ```
 
-## Verifying CUGA Native UI
+## Verifying saved execution details
 
-1. Navigate to `/app/agents/cuga-generalist`
-2. Click "Try Agent"
-3. You should see the CUGA-specific UI with:
-   - Chat input at bottom
-   - Execution view with subtasks, code, browser panels
-   - Variables inspector on the right
-
-If you see the generic CopilotKit chat instead, check:
-- The agentId in the URL matches `cuga-generalist` or `cuga_generalist`
-- The CugaAuthenticatedChat component is properly imported
+Open an existing Stella conversation containing a CUGA execution. Verify
+that the execution details display its recorded status and any failure message.
+The conversation does not reconstruct past browser sessions or code panels. The standalone CUGA chat and runtime
+relay have been retired. Direct run and connect links must remain disabled.
 
 ## API Endpoints
 

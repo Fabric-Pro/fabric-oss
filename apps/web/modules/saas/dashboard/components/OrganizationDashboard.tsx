@@ -1,10 +1,7 @@
 "use client";
 
-import { config } from "@repo/config";
 import { useAgentLabel } from "@saas/agents/hooks/useAgentLabel";
 import { useSession } from "@saas/auth/hooks/use-session";
-import { ProjectInviteWelcomeWidget } from "@saas/dashboard/components/ProjectInviteWelcomeWidget";
-import { PendingInvitationsBanner } from "@saas/shared/components/PendingInvitationsBanner";
 import { orpcClient } from "@shared/lib/orpc-client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -330,16 +327,6 @@ export function OrganizationDashboard({
 
 	return (
 		<div className="space-y-5">
-			{/* Banners */}
-			{config.dashboard.inviteWelcomeWidget.enabled ? (
-				<ProjectInviteWelcomeWidget
-					organizationId={organizationId}
-					organizationSlug={organizationSlug}
-				/>
-			) : (
-				<PendingInvitationsBanner />
-			)}
-
 			{/* Hero */}
 			<DashboardHero
 				userName={user?.name}

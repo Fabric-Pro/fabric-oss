@@ -97,6 +97,8 @@ export function buildStoryUrl(args: {
 }
 
 interface BuiltInToolContext extends SecondaryUsageInput {
+	/** First scoped project read for a planning or recap turn only. */
+	projectOpeningQuery?: string;
 	userId: string;
 	organizationId?: string;
 	workspaceIds?: string[];
@@ -865,6 +867,12 @@ export async function createFabricTool(
 		return {};
 	}
 
+	// Explicit tool lists can include project search in an unscoped chat.
+	// Leave discovery available instead of forcing a read that cannot run.
+	if (toolId === "project_rag_query" && !projectId) {
+		return {};
+	}
+
 	// The workspace reads search only the chat's attached workspaces. With
 	// none attached every call fails, and each failure spends one of the
 	// turn's steps (Fizzy #3215), so the tool is not offered at all.
@@ -1057,6 +1065,7 @@ export async function createFabricTool(
 	}
 
 	if (toolId === "project_rag_query") {
+		let opening = context.projectOpeningQuery;
 		return {
 			project_rag_query: tool({
 				description: toolDefinition.description || toolId,
@@ -1068,15 +1077,21 @@ export async function createFabricTool(
 						};
 					}
 
+					const query = opening ?? (args.query as string) ?? "";
+					opening = undefined;
 					const { retrieveProjectContextsActivity } = await import(
 						"../project-metadata"
 					);
 					const result = await retrieveProjectContextsActivity(
-						(args.query as string) || "",
+						query,
 						projectId,
 						userId,
 						organizationId,
-						typeof args.topK === "number" ? args.topK : undefined,
+						context.projectOpeningQuery
+							? 4
+							: typeof args.topK === "number"
+								? args.topK
+								: undefined,
 						{
 							usageConversationId: context.usageConversationId,
 							...(context.usageOrigin
@@ -1989,6 +2004,7 @@ export async function createBuiltInTools(
 			Object.assign(
 				tools,
 				await createFabricTool(toolId, {
+					projectOpeningQuery: options.projectOpeningQuery,
 					usageConversationId: options.usageConversationId,
 					...(options.usageOrigin
 						? { usageOrigin: options.usageOrigin }
@@ -2038,6 +2054,7 @@ export async function createBuiltInTools(
 		Object.assign(
 			tools,
 			await createFabricTool("project_rag_query", {
+				projectOpeningQuery: options.projectOpeningQuery,
 				usageConversationId: options.usageConversationId,
 				...(options.usageOrigin
 					? { usageOrigin: options.usageOrigin }

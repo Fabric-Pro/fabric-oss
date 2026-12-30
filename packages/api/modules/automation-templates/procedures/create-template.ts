@@ -9,7 +9,7 @@ import { db, type Prisma } from "@repo/database";
 import { z } from "zod";
 import {
 	Permissions,
-	requirePermission,
+	requireInputOrgPermission,
 	resolveOrganizationId,
 	tenantProtectedProcedure,
 } from "../../../orpc/procedures";
@@ -55,7 +55,11 @@ const TemplateStepSchema = z.object({
 });
 
 export const createTemplateProcedure = tenantProtectedProcedure
-	.use(requirePermission(Permissions.REPORT_TEMPLATE_MANAGE))
+	.use(
+		requireInputOrgPermission(Permissions.REPORT_TEMPLATE_MANAGE, {
+			requireOrganization: true,
+		}),
+	)
 	.route({
 		method: "POST",
 		path: "/automation-templates",

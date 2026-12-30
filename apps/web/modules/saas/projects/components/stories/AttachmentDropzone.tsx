@@ -89,7 +89,7 @@ export function AttachmentDropzone({
 			{/*
 			 * `sr-only` (off-screen but rendered), NOT `hidden` (display:none) —
 			 * Chromium 124+ blocks the OS file picker for programmatic `.click()`
-			 * on display:none inputs. Same pattern as WizardFileUploader.
+			 * on display:none inputs.
 			 */}
 			<input
 				ref={inputRef}

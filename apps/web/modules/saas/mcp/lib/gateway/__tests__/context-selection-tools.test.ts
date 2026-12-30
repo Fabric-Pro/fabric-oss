@@ -187,3 +187,60 @@ describe("selected context MCP", () => {
 		expect(family.definitions[0]._meta).toBeUndefined();
 	});
 });
+
+it("passes the exact limit to the current reader and keeps workspace checks", async () => {
+	const args = {
+		projectId: "example-project",
+		selections: [project],
+		maxContentTokens: 2048,
+	};
+	expect(
+		(await handler({ ...args, selections: [workspace] }, session)).isError,
+	).toBe(true);
+	const invalid = await handler(
+		{ ...args, maxContentTokens: 32769 },
+		session,
+	);
+	expect(invalid.isError).toBe(true);
+	expect(JSON.stringify(invalid.content)).toContain("maxContentTokens");
+	expect(m.assemble).not.toHaveBeenCalled();
+	await handler(args, session);
+	expect(m.assemble).toHaveBeenCalledWith(
+		expect.objectContaining({ userId: session.userId }),
+		{
+			selections: [{ ...project, required: true }],
+			maxContentTokens: 2048,
+		},
+	);
+});
+
+it("scopes focus to the authorized project selection", async () => {
+	const bad = await handler(
+		{
+			projectId: "example-project",
+			selections: [workspace],
+			semantic: true,
+			focus: "order pickup",
+		},
+		session,
+	);
+	expect(bad.isError).toBe(true);
+	expect(JSON.stringify(bad.content)).toContain("focus");
+	await handler(
+		{
+			projectId: "example-project",
+			selections: [project],
+			semantic: true,
+			focus: "order pickup",
+		},
+		session,
+	);
+	expect(m.assemble).toHaveBeenCalledWith(
+		expect.objectContaining({ userId: session.userId }),
+		{
+			selections: [{ ...project, required: true }],
+			semantic: true,
+			focus: "order pickup",
+		},
+	);
+});

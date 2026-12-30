@@ -415,7 +415,7 @@ async function createCollection(
 	}
 }
 
-function getDenseVectorName(vectorsConfig: unknown): string | null {
+export function getDenseVectorName(vectorsConfig: unknown): string | null {
 	if (!vectorsConfig || typeof vectorsConfig !== "object") {
 		return null;
 	}

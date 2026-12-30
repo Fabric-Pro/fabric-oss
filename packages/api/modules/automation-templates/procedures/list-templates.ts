@@ -1,3 +1,4 @@
+import { automationTemplateScope } from "@repo/database/prisma/queries/lib/automation-template-scope";
 /**
  * List Templates Procedure
  *
@@ -9,14 +10,18 @@ import { db } from "@repo/database";
 import { z } from "zod";
 import {
 	Permissions,
-	requirePermission,
+	requireInputOrgPermission,
 	resolveOrganizationId,
 	tenantProtectedProcedure,
 } from "../../../orpc/procedures";
 import { verifyOrganizationMembership } from "../../organizations/lib/membership";
 
 export const listTemplatesProcedure = tenantProtectedProcedure
-	.use(requirePermission(Permissions.REPORT_TEMPLATE_READ))
+	.use(
+		requireInputOrgPermission(Permissions.REPORT_TEMPLATE_READ, {
+			requireOrganization: true,
+		}),
+	)
 	.route({
 		method: "GET",
 		path: "/automation-templates",
@@ -29,6 +34,8 @@ export const listTemplatesProcedure = tenantProtectedProcedure
 			organizationId: z.string().nullable().optional(),
 			category: z.string().optional(),
 			tags: z.array(z.string()).optional(),
+			visibility: z.enum(["private", "shared"]).optional(),
+			summary: z.boolean().optional(),
 			includePublic: z.boolean().optional().default(true),
 			limit: z.number().min(1).max(100).optional().default(20),
 			offset: z.number().min(0).optional().default(0),
@@ -56,23 +63,14 @@ export const listTemplatesProcedure = tenantProtectedProcedure
 			}
 		}
 
-		// Build where clause with strict tenant isolation
-		// Organization context: show org templates (and public ones within same org)
-		// Personal context: show only personal templates (organizationId is null)
-		const tenantFilter = organizationId
-			? {
-					organizationId,
-					// In org context, optionally include public templates from the same org
-					...(input.includePublic ? {} : { isPublic: false }),
-				}
-			: {
-					// Personal context: only personal templates (not belonging to any org)
-					userId: user.id,
-					organizationId: null,
-				};
+		const tenantFilter = automationTemplateScope(
+			organizationId,
+			user.id,
+			input.visibility ?? (input.includePublic ? "visible" : "private"),
+		);
 
 		const where = {
-			...tenantFilter,
+			AND: [tenantFilter],
 			...(input.category ? { category: input.category } : {}),
 			...(input.tags?.length ? { tags: { hasSome: input.tags } } : {}),
 			...(input.search
@@ -96,18 +94,52 @@ export const listTemplatesProcedure = tenantProtectedProcedure
 		};
 
 		// Get templates with count
-		const [templates, total] = await Promise.all([
+		const [templates, total, categoryRows] = await Promise.all([
 			db.automationTemplate.findMany({
 				where,
 				take: input.limit,
 				skip: input.offset,
-				orderBy: { updatedAt: "desc" },
+				orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
+				...(input.summary
+					? {
+							select: {
+								id: true,
+								name: true,
+								description: true,
+								category: true,
+								tags: true,
+								isPublic: true,
+								useCount: true,
+								lastUsedAt: true,
+								createdAt: true,
+								updatedAt: true,
+								version: true,
+								userId: true,
+							},
+						}
+					: {}),
 			}),
 			db.automationTemplate.count({ where }),
+			input.summary
+				? db.automationTemplate.groupBy({
+						by: ["category"],
+						where: {
+							...automationTemplateScope(organizationId, user.id),
+							category: { not: null },
+						},
+						orderBy: { category: "asc" },
+					})
+				: [],
 		]);
 
 		return {
-			templates,
+			templates: templates.map((template) => ({
+				...template,
+				canEdit: template.userId === user.id,
+			})),
+			categories: categoryRows.flatMap((row) =>
+				row.category ? [row.category] : [],
+			),
 			total,
 			limit: input.limit,
 			offset: input.offset,

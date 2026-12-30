@@ -29,7 +29,11 @@ export function ChatFailureNotice({
 					aria-hidden="true"
 				/>
 				<div className="min-w-0 space-y-3">
-					<p className="break-words">{error}</p>
+					<p className="break-words">
+						{error.startsWith("No AI provider configured.")
+							? "Choose a model in the message box or connect an AI provider, then send your message again."
+							: error}
+					</p>
 					{action && (
 						<Button
 							type="button"

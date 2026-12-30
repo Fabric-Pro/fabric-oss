@@ -153,6 +153,7 @@ beforeEach(() => {
 	vi.stubEnv("UPSTASH_REDIS_REST_TOKEN", "");
 	workflowStart.mockResolvedValue({ result: async () => ({ ok: true }) });
 	templateFindFirst.mockResolvedValue({
+		workflowSteps: [{ type: "navigate" }],
 		id: "template-1",
 		organizationId: "example-org",
 	});
@@ -362,6 +363,18 @@ describe("hosted browser tools", () => {
 	it("lists only organization templates, including a public one in that organization", async () => {
 		const fixtures = [
 			{
+				id: "private-other",
+				organizationId: "example-org",
+				userId: "other",
+				isPublic: false,
+			},
+			{
+				id: "private-mine",
+				organizationId: "example-org",
+				userId: "user-1",
+				isPublic: false,
+			},
+			{
 				id: "same-org-public",
 				organizationId: "example-org",
 				isPublic: true,
@@ -374,10 +387,22 @@ describe("hosted browser tools", () => {
 			{ id: "personal", organizationId: null, userId: "user-1" },
 		];
 		templateFindMany.mockImplementation(
-			async ({ where }: { where: { organizationId: string } }) =>
+			async ({
+				where,
+			}: {
+				where: {
+					organizationId: string;
+					OR: Array<{ userId?: string; isPublic?: boolean }>;
+				};
+			}) =>
 				fixtures.filter(
 					(template) =>
-						template.organizationId === where.organizationId,
+						template.organizationId === where.organizationId &&
+						where.OR.some((rule) =>
+							rule.userId
+								? template.userId === rule.userId
+								: rule.isPublic === true && template.isPublic,
+						),
 				),
 		);
 		const result = await callTool("list_templates", [
@@ -385,11 +410,17 @@ describe("hosted browser tools", () => {
 			"workflows:read",
 		]);
 		expect(JSON.stringify(result)).toContain("same-org-public");
+		expect(JSON.stringify(result)).toContain("private-mine");
+		expect(JSON.stringify(result)).not.toContain("private-other");
 		expect(JSON.stringify(result)).not.toContain("other-org-public");
 		expect(JSON.stringify(result)).not.toContain("personal");
 		expect(templateFindMany).toHaveBeenCalledWith(
 			expect.objectContaining({
-				where: { organizationId: "example-org" },
+				where: {
+					organizationId: "example-org",
+					organization: { members: { some: { userId: "user-1" } } },
+					OR: [{ userId: "user-1" }, { isPublic: true }],
+				},
 			}),
 		);
 	});
@@ -418,7 +449,12 @@ describe("hosted browser tools", () => {
 		expect(JSON.stringify(result)).toMatch(/not found/i);
 		expect(templateFindFirst).toHaveBeenCalledWith(
 			expect.objectContaining({
-				where: { id: "template-1", organizationId: "example-org" },
+				where: {
+					id: "template-1",
+					organizationId: "example-org",
+					organization: { members: { some: { userId: "user-1" } } },
+					OR: [{ userId: "user-1" }, { isPublic: true }],
+				},
 			}),
 		);
 		expect(workflowStart).not.toHaveBeenCalled();

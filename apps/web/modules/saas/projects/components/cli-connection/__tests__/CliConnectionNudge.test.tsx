@@ -296,7 +296,7 @@ function contextWith(cliConnection: CliBlock | undefined, enabled = true) {
 		projectId: PROJECT_ID,
 		data: { enabled, cliConnection },
 		isLoading: false,
-		isExpanded: false,
+		isExpanded: true,
 		setExpanded: () => undefined,
 		refetch: () => undefined,
 		hasInlineSlot: true,
@@ -989,6 +989,22 @@ describe("CliConnectionNudge — after a key is issued", () => {
 /* -------------------------------------------------------------------------- */
 
 describe("CliConnectionNudge — hidden by the page's chrome", () => {
+	it("defers the MCP notice and roster until Project setup opens", async () => {
+		readinessContext = {
+			...contextWith(eligibleBlock()),
+			isExpanded: false,
+		};
+		const { rerender } = render(nudge(), { wrapper: Wrapper });
+		expect(prompt()).not.toBeInTheDocument();
+		expect(renderedCalls()).toHaveLength(0);
+		expect(listMembersMock).not.toHaveBeenCalled();
+		readinessContext = contextWith(eligibleBlock());
+		rerender(nudge());
+		expect(
+			await screen.findByRole("alert", { name: REGION_LABEL }),
+		).toBeInTheDocument();
+		expect(renderedCalls()).toHaveLength(1);
+	});
 	it("hides from the reader without unmounting", async () => {
 		const { rerender } = render(nudge(), { wrapper: Wrapper });
 		expect(

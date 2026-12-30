@@ -12,6 +12,7 @@ import {
 	getAIModelWithMetadata,
 	logModelUsageAsync,
 } from "@repo/ai";
+import { findAiUsageLimitError } from "@repo/ai/lib/find-usage-limit-error";
 // Imported from the SUBPATH so callers clamp output-token budgets identically to
 // the merged reference site. See the helper for the Databricks 8,192 /
 // Anthropic-direct 4,096 truncation this guards against.
@@ -19,8 +20,14 @@ import { computeMaxOutputTokenBudget } from "@repo/ai/lib/output-token-budget";
 import { z } from "zod";
 import { rethrowChatGptPlanRefusal } from "../../../lib/chatgpt-plan-errors";
 import {
+	graphInstructions,
+	promptEdges,
+	promptNodes,
+	workflowPromptContext,
+} from "../../../lib/workflow-prompt-context";
+import {
 	Permissions,
-	requirePermission,
+	requireInputOrgPermission,
 	resolveOrganizationId,
 	tenantProtectedProcedure,
 } from "../../../orpc/procedures";
@@ -258,7 +265,11 @@ export function collectUnknownNodeTypes(nodes: unknown): string[] {
 }
 
 export const generateFromPromptProcedure = tenantProtectedProcedure
-	.use(requirePermission(Permissions.WORKSPACE_UPDATE))
+	.use(
+		requireInputOrgPermission(Permissions.WORKSPACE_UPDATE, {
+			requireOrganization: true,
+		}),
+	)
 	.route({
 		method: "POST",
 		path: "/workflows/generate-from-prompt",
@@ -269,10 +280,10 @@ export const generateFromPromptProcedure = tenantProtectedProcedure
 	})
 	.input(
 		z.object({
-			prompt: z.string().min(1).max(2000),
+			prompt: z.string().trim().min(1).max(2000),
 			organizationId: z.string().nullable().optional(),
-			existingNodes: z.array(z.any()).optional(),
-			existingEdges: z.array(z.any()).optional(),
+			existingNodes: promptNodes.optional(),
+			existingEdges: promptEdges.optional(),
 			action: z.enum(["create", "modify", "append"]).default("create"),
 		}),
 	)
@@ -317,6 +328,19 @@ export const generateFromPromptProcedure = tenantProtectedProcedure
 			}
 		}
 
+		let existingWorkflowContext = "";
+		if (input.action !== "create" && input.existingNodes?.length) {
+			const graph = workflowPromptContext.safeParse({
+				nodes: input.existingNodes,
+				edges: input.existingEdges ?? [],
+			});
+			if (!graph.success) {
+				throw new ORPCError("BAD_REQUEST", {
+					message: "Workflow is too large for an AI edit.",
+				});
+			}
+			existingWorkflowContext = `\nExisting workflow: ${graph.data}`;
+		}
 		try {
 			// Get AI model using centralized entry point
 			let aiModelResult:
@@ -329,13 +353,14 @@ export const generateFromPromptProcedure = tenantProtectedProcedure
 				);
 			} catch (error) {
 				rethrowChatGptPlanRefusal(error);
+				const limitError = findAiUsageLimitError(error);
+				if (limitError) {
+					throw limitError;
+				}
 				return {
 					success: false,
 					action: "replace" as const,
-					error:
-						error instanceof Error
-							? error.message
-							: "No AI provider configured. Please configure an AI provider in Settings → AI Providers.",
+					error: "Could not access the AI provider. Check Settings → AI Providers.",
 				};
 			}
 
@@ -343,11 +368,6 @@ export const generateFromPromptProcedure = tenantProtectedProcedure
 
 			// Track usage (fire-and-forget)
 			trackUsage();
-
-			// Build context for AI
-			const existingWorkflowContext = input.existingNodes?.length
-				? `\n\nExisting workflow:\n${JSON.stringify(input.existingNodes, null, 2)}\n\nExisting edges:\n${JSON.stringify(input.existingEdges, null, 2)}`
-				: "";
 
 			const actionContext =
 				input.action === "modify"
@@ -361,6 +381,7 @@ export const generateFromPromptProcedure = tenantProtectedProcedure
 ${NODE_TYPES}
 
 ${actionContext}
+${existingWorkflowContext ? graphInstructions : ""}
 
 Guidelines:
 - Use unique IDs for nodes (use format like "trigger_1", "ai_1", "slack_1", etc.)
@@ -496,14 +517,14 @@ Respond with a JSON object only, no markdown or code fences:
 			};
 		} catch (error) {
 			rethrowChatGptPlanRefusal(error);
-			console.error("[Generate Workflow] Error:", error);
+			const limitError = findAiUsageLimitError(error);
+			if (limitError) {
+				throw limitError;
+			}
 			return {
 				success: false,
 				action: "replace" as const,
-				error:
-					error instanceof Error
-						? error.message
-						: "Failed to generate workflow",
+				error: "Could not generate a workflow. Check your AI provider and try again.",
 			};
 		}
 	});

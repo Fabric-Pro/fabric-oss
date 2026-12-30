@@ -1,4 +1,5 @@
 import { db } from "../../client";
+import { TRIM_CHARACTERS } from "./context-read-state";
 
 const MAX_SOURCE_BYTES = 96 * 1024;
 
@@ -56,7 +57,11 @@ export async function getContextQualitySourceMetadata(
 		         CASE WHEN jsonb_typeof(metadata->'documentTitle') = 'string' THEN NULLIF(metadata->>'documentTitle', '') END,
 		         CASE WHEN jsonb_typeof(metadata->'sourceTitle') = 'string' THEN NULLIF(metadata->>'sourceTitle', '') END,
 		         CASE WHEN jsonb_typeof(metadata->'filename') = 'string' THEN NULLIF(metadata->>'filename', '') END,
-		         NULLIF("originalFilename", ''), 'Untitled context'
+		         CASE WHEN type = 'INTEGRATION' AND upper(metadata->>'provider') IN ('SLACK','TEAMS','MICROSOFT_TEAMS')
+                     AND jsonb_typeof(metadata->'channelId') = 'string' AND jsonb_typeof(metadata->'channelName') = 'string'
+                     AND lower(coalesce(metadata->>'chatType', 'channel')) = 'channel'
+                     THEN NULLIF(metadata->>'channelName','') END,
+                 NULLIF("originalFilename", ''), 'Untitled context'
 		       ), 240) AS "sourceTitle",
 		       CASE WHEN metadata->>'source' = 'google-docs'
 		         THEN jsonb_build_object('source', 'google-docs')
@@ -150,10 +155,12 @@ export async function readContextQualitySourceBody(
 		           FROM project_context_url_page child JOIN url_sizes sized ON sized.id = child.id
 		       )
 		       WHEN selected.kind = 'conversation' THEN (
-		         SELECT COALESCE(string_agg(child.content,
+		         -- Separators alone must not make whitespace-only messages readable.
+		         SELECT CASE WHEN bool_or(length(btrim(child.content, ${TRIM_CHARACTERS})) > 0)
+		           THEN string_agg(child.content,
 		           concat(chr(10), chr(10), '---', chr(10), chr(10))
 		           ORDER BY child."bundleStartedAt", child.id
-		         ), '')
+		         ) ELSE '' END
 		           FROM project_context_conversation_bundle child JOIN bundle_sizes sized ON sized.id = child.id
 		       )
 		       ELSE (SELECT content FROM project_context WHERE id = selected.id)

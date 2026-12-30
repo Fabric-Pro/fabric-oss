@@ -9,6 +9,7 @@
 			"types": "./src/index.ts",
 			"default": "./src/index.ts"
 		},
+		"./meeting-decisions": "./src/meeting-decisions.ts",
 		"./feature-brief": "./src/feature-brief.ts",
 		"./markdown-repair": {
 			"types": "./src/core/markdown-repair.ts",

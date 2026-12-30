@@ -1539,12 +1539,39 @@ describe("ContextUploaderDialog — bulk URL paste mode", () => {
 		});
 	});
 
+	it("keeps a lost response out of the retry queue, even while editing another link", async () => {
+		getUserSearchProvidersMock.mockResolvedValue(CONFIGURED_ROWS);
+		processLinkMock
+			.mockRejectedValueOnce(new TypeError("network"))
+			.mockRejectedValueOnce(
+				new ORPCError("TOO_MANY_REQUESTS", { message: "Rate limited" }),
+			);
+		const { user } = await openLinkTabInBulkMode();
+		const textarea = screen.getByLabelText(/URLs \(one per line\)/i);
+		await user.click(textarea);
+		await user.paste("https://example.com/a\nhttps://example.com/b");
+		await user.click(screen.getByRole("button", { name: /Add 2 URLs/i }));
+		expect(
+			await screen.findByText(/Check Context before adding/i),
+		).toBeInTheDocument();
+		expect(textarea).toHaveValue("https://example.com/b");
+		await user.type(textarea, "x");
+		expect(
+			screen.getByText(/Check Context before adding/i),
+		).toBeInTheDocument();
+		expect(
+			screen.getByRole("button", { name: "Add 1 URL" }),
+		).toBeInTheDocument();
+	});
+
 	it("lists per-URL failures in the post-settle summary", async () => {
 		getUserSearchProvidersMock.mockResolvedValue(CONFIGURED_ROWS);
 		// First call succeeds, second fails.
 		processLinkMock.mockImplementationOnce(() => Promise.resolve());
 		processLinkMock.mockImplementationOnce(() =>
-			Promise.reject(new Error("Boom on B")),
+			Promise.reject(
+				new ORPCError("TOO_MANY_REQUESTS", { message: "Boom on B" }),
+			),
 		);
 		const { user } = await openLinkTabInBulkMode();
 
@@ -1567,6 +1594,13 @@ describe("ContextUploaderDialog — bulk URL paste mode", () => {
 		});
 		// "1 added" / "1 failed" should appear in the summary card.
 		expect(screen.getByText(/failed\./i)).toBeInTheDocument();
+		expect(textarea).toHaveValue("https://example.com/b");
+		await user.click(screen.getByRole("button", { name: "Retry 1 URL" }));
+		await waitFor(() => expect(processLinkMock).toHaveBeenCalledTimes(3));
+		expect(processLinkMock.mock.calls[2]).toEqual(
+			processLinkMock.mock.calls[1],
+		);
+		await waitFor(() => expect(textarea).toHaveValue(""));
 	});
 
 	it("banned-token regression net stays clean across bulk-mode states", async () => {

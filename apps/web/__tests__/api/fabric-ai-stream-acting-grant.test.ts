@@ -161,6 +161,25 @@ describe("POST fabric-ai/stream — the acting grant", () => {
 		vi.restoreAllMocks();
 	});
 
+	it("checks the selected Ollama model for this member before starting the turn", async () => {
+		const modelOverride = `ollama:${"a".repeat(64)}`;
+		const response = await post({
+			message: "Summarize the notes",
+			organizationId: ORGANIZATION_ID,
+			modelOverride,
+		});
+		expect(response.status).toBe(200);
+		expect(getAIModelWithMetadataMock).toHaveBeenCalledWith(
+			{ taskType: "CHAT", modelOverride },
+			{
+				userId: SESSION_USER_ID,
+				organizationId: ORGANIZATION_ID,
+				planEligible: true,
+			},
+		);
+		expect(startedInput().modelOverride).toBe(modelOverride);
+	});
+
 	it("starts the turn with a grant minted for this user and organization", async () => {
 		const { checkActingGrant } = await import(
 			"@repo/api/lib/agent-service-auth"

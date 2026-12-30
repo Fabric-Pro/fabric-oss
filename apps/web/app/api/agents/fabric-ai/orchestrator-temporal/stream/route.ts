@@ -241,6 +241,7 @@ export async function POST(request: NextRequest) {
 		let planPreflight: ChatGptPlanChatPreflight = null;
 		if (newTurn || legacyExecutionId) {
 			const billed = await billOrchestratorTurn({
+				modelOverride: turnRequest.modelOverride,
 				userId,
 				organizationId,
 			});

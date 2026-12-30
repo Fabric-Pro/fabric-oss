@@ -150,6 +150,8 @@ export interface OrchestratorConversationDetail {
 }
 
 interface CreateConversationInput {
+	/** Keep the model when a member refreshes during the first response. */
+	planModel?: { canonicalName: string; name: string };
 	/** The user's first message; also titles the conversation. */
 	initialMessage?: string;
 	/** Id for that message, so a later save can recognise it. */
@@ -299,6 +301,7 @@ export function useOrchestratorConversation(
 		mutationFn: async (input: {
 			title?: string;
 			initialMessage?: ConversationMessage;
+			planModel?: CreateConversationInput["planModel"];
 			documentChatId?: string | null;
 			selectedMcpConfigIds?: string[];
 		}) => {
@@ -316,7 +319,9 @@ export function useOrchestratorConversation(
 				agentId,
 				title: input.title,
 				messages,
-				metadata: metadata as unknown as Record<string, unknown>,
+				metadata: input.planModel
+					? { ...metadata, planModel: input.planModel }
+					: metadata,
 			});
 
 			return result;
@@ -387,6 +392,7 @@ export function useOrchestratorConversation(
 			return createMutation.mutateAsync({
 				title,
 				initialMessage: message,
+				planModel: input.planModel,
 				documentChatId: input.documentChatId,
 				selectedMcpConfigIds: input.selectedMcpConfigIds,
 			});

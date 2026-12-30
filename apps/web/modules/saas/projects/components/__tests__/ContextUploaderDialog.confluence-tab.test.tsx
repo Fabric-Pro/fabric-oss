@@ -1,4 +1,8 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+	onlineManager,
+	QueryClient,
+	QueryClientProvider,
+} from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -141,6 +145,68 @@ describe("ContextUploaderDialog — Confluence Tab Priority Rendering", () => {
 		);
 	}
 
+	it("waits for network recovery before offering connection setup", async () => {
+		onlineManager.setOnline(false);
+		try {
+			const view = renderDialog();
+			await userEvent.click(
+				screen.getByRole("tab", { name: "connectors" }),
+			);
+			await userEvent.click(
+				screen.getByRole("tab", { name: /Confluence/i }),
+			);
+			expect(await screen.findByText("offlineConnector")).toBeTruthy();
+			expect(workflowIntegrationsListMock).not.toHaveBeenCalled();
+			view.unmount();
+		} finally {
+			onlineManager.setOnline(true);
+		}
+	});
+	it("can retry the page catalog without reconnecting or closing the dialog", async () => {
+		mcpConfigsListMock
+			.mockRejectedValueOnce(new Error("offline"))
+			.mockResolvedValue([
+				{
+					id: "cfg",
+					enabled: true,
+					mcpServer: { key: "atlassian", name: "Atlassian Rovo" },
+				},
+			]);
+		workflowIntegrationsListMock.mockResolvedValue({ integrations: [] });
+		renderDialog();
+		await userEvent.click(screen.getByRole("tab", { name: "connectors" }));
+		await userEvent.click(screen.getByRole("tab", { name: /Confluence/i }));
+		await userEvent.click(
+			await screen.findByRole("button", { name: "retryConnector" }),
+		);
+		expect(
+			await screen.findByRole("button", {
+				name: /Browse Confluence Pages/i,
+			}),
+		).toBeTruthy();
+	});
+	it("can retry the connected page list without reconnecting or closing the dialog", async () => {
+		contextsListMock.mockRejectedValueOnce(new Error("offline"));
+		mcpConfigsListMock.mockResolvedValue([
+			{
+				id: "cfg",
+				enabled: true,
+				mcpServer: { key: "atlassian", name: "Atlassian Rovo" },
+			},
+		]);
+		workflowIntegrationsListMock.mockResolvedValue({ integrations: [] });
+		renderDialog();
+		await userEvent.click(screen.getByRole("tab", { name: "connectors" }));
+		await userEvent.click(screen.getByRole("tab", { name: /Confluence/i }));
+		await userEvent.click(
+			await screen.findByRole("button", { name: "retryConnector" }),
+		);
+		expect(
+			await screen.findByRole("button", {
+				name: /Browse Confluence Pages/i,
+			}),
+		).toBeTruthy();
+	});
 	it("Priority A: renders MCP Browse button when Confluence MCP config exists", async () => {
 		mcpConfigsListMock.mockResolvedValue([
 			{

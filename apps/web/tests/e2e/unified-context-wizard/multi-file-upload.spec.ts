@@ -89,8 +89,7 @@ test.describe("Unified Context Wizard — multi-file upload", () => {
 		]);
 
 		// (4) Three per-file status rows appear inside the dialog.
-		// Rows match the existing `WizardFileUploader.tsx:240-241` shape;
-		// each row's filename is the stable identifier.
+		// Each row's filename is the stable identifier.
 		await expect(dialog.getByText("spec-doc-1.pdf")).toBeVisible();
 		await expect(dialog.getByText("spec-doc-2.pdf")).toBeVisible();
 		await expect(dialog.getByText("spec-doc-3.pdf")).toBeVisible();

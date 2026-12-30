@@ -1,6 +1,6 @@
 /**
  * Shared document tag options for file/context uploads.
- * Used by WizardFileUploader, WizardIntegrationsSection, and ContextUploaderDialog.
+ * Used by project creation and context uploads.
  */
 export const DOCUMENT_TAG_OPTIONS = [
 	{ value: "", label: "Context only" },

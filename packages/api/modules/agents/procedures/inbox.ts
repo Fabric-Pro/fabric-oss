@@ -8,6 +8,7 @@ import {
 	tenantProtectedProcedure,
 } from "../../../orpc/procedures";
 import { projectRuntimeVisibility } from "../../coding-runs/lib/public-run";
+import { readableRunInstances } from "../../external-api/procedures/get-execution";
 import { verifyOrganizationMembership } from "../../organizations/lib/membership";
 import { stripRemoteCodingRunSummary } from "../../projects/lib/strip-internal-story-fields";
 
@@ -44,6 +45,7 @@ type InboxItem = {
 	updatedAt?: Date;
 	project?: { id: string; name: string | null };
 	target?: {
+		agentRun?: { instanceId: string; executionId: string };
 		loopRunId?: string;
 		storyId?: string;
 		storyIdentifier?: string;
@@ -528,6 +530,7 @@ export const listAgentInbox = tenantProtectedProcedure
 						take: input.limit,
 						select: {
 							id: true,
+							userId: true,
 							executionId: true,
 							triggerType: true,
 							status: true,
@@ -704,6 +707,26 @@ export const listAgentInbox = tenantProtectedProcedure
 			)
 			.slice(0, input.limit);
 
+		// Keep workspace summaries informational when the viewer cannot open
+		// the run. Only check owned deployments that made the final page.
+		const byId = new Map(items.map((item) => [item.id, item]));
+		const visibleIds = deploymentExecutions
+			.filter(
+				(run) =>
+					run.userId === userId &&
+					byId.has(`deployment-execution-${run.id}`),
+			)
+			.map((run) => run.id);
+		const instances = await readableRunInstances(visibleIds, {
+			userId,
+			organizationId,
+		}).catch(() => new Map<string, string>());
+		for (const [executionId, instanceId] of instances) {
+			const item = byId.get(`deployment-execution-${executionId}`);
+			if (item) {
+				item.target = { agentRun: { executionId, instanceId } };
+			}
+		}
 		const counts = items.reduce(
 			(acc, item) => {
 				acc[item.status] += 1;

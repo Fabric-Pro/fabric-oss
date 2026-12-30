@@ -1,16 +1,4 @@
-import { AnthropicFederationUnavailableError } from "@repo/database/prisma/queries/anthropic-federation";
-/**
- * The A2A relay's steps, shared by `POST /api/agents/a2a/send` and the agent
- * runtime's `cuga-generalist` engine: find the ACTIVE SYSTEM agent and check
- * its endpoint and the caller's membership, resolve the model and issue the
- * AI token the agent exchanges for provider credentials, send the message,
- * and read the agent's reply.
- *
- * The A2A client comes from `@repo/agent-core/a2a`, never the package root:
- * the runtime route loads this module for every agent, and the root also
- * loads LangChain's model clients and the unified server.
- */
-
+/** The A2A relay checks the SYSTEM registration and endpoint before issuing credentials. */
 import {
 	type A2AMessage,
 	type A2ATask,
@@ -20,6 +8,7 @@ import {
 	type SecureTenantContext,
 	type TaskStatus,
 } from "@repo/agent-core/a2a";
+import { isRetiredSystemAgent } from "@repo/agent-types";
 import {
 	buildEffectiveBaseUrl,
 	getAIModelWithMetadata,
@@ -30,6 +19,7 @@ import {
 	getActiveSystemRegisteredAgent,
 	isOrganizationMember,
 } from "@repo/database";
+import { AnthropicFederationUnavailableError } from "@repo/database/prisma/queries/anthropic-federation";
 import { AiUsageLimitExceededError } from "@repo/payments";
 import { agentEndpointRefusal } from "@repo/utils/agent-endpoint";
 
@@ -56,7 +46,9 @@ export async function admitA2ARelay({
 	// agents (the registry create procedures enforce this). Ignore caller URLs:
 	// the AI token is exchangeable for provider credentials. Keep service
 	// authentication unset on this relay, as before.
-	const agent = await getActiveSystemRegisteredAgent(agentId);
+	const agent = isRetiredSystemAgent({ agentId, scope: "SYSTEM" })
+		? null
+		: await getActiveSystemRegisteredAgent(agentId);
 	if (!agent?.deploymentUrl) {
 		return {
 			ok: false,

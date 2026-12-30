@@ -72,7 +72,7 @@ export interface ProjectContextRetrievalOptions {
 	topK?: number;
 	/** Override similarity threshold from RAG settings */
 	similarityThreshold?: number;
-	/** Only search specific context IDs */
+	/** Project source IDs, including their children. Omit for all, [] for none. */
 	contextIds?: string[];
 	/**
 	 * Diversify results across distinct documents (opt-in; default `false`).
@@ -181,6 +181,10 @@ export async function retrieveProjectContexts(
 	options: ProjectContextRetrievalOptions,
 ): Promise<RetrievedContext[]> {
 	const { projectId, query, userId, contextIds } = options;
+	if (contextIds?.length === 0) {
+		return [];
+	}
+	const selected = contextIds && new Set(contextIds);
 	let organizationId = options.organizationId;
 
 	logger.info(
@@ -209,7 +213,7 @@ export async function retrieveProjectContexts(
 		// prepended summary block; otherwise the list passes through unchanged.
 		const applySummary = (list: RetrievedContext[]) =>
 			// Aggregate summaries cannot prove each contributing source is still readable.
-			options.chatSources
+			options.chatSources || selected
 				? list
 				: applyContextSummary(list, {
 						projectId,
@@ -299,16 +303,26 @@ export async function retrieveProjectContexts(
 			projectId,
 			userId,
 			organizationId,
-			...(options.scopeHydratedContext || options.chatSources
+			...(options.scopeHydratedContext || options.chatSources || selected
 				? { lookup: "project-scoped-batch" }
 				: {}),
 		});
+		// Never send superseded index text to the reranker, even when
+		// the caller did not request excerpts in the final response.
+		const rerank = ragSettings.enableReranking && !options.skipRerank;
+		const verifiedHits:
+			| Array<{ contextId: string; content: string }>
+			| undefined =
+			rerank && (options.chatSources || selected) ? [] : undefined;
 		const passagesById = new Map<
 			string,
 			Array<{ content: string; score: number; chunkIndex?: number }>
 		>();
 		for (const result of searchResults) {
-			if (options.includeMatchedPassages && result.content?.trim()) {
+			if (
+				(options.includeMatchedPassages || verifiedHits) &&
+				result.content?.trim()
+			) {
 				const passages = passagesById.get(result.contextId) ?? [];
 				if (!passages.some((p) => p.content === result.content)) {
 					passages.push({
@@ -337,6 +351,20 @@ export async function retrieveProjectContexts(
 				continue;
 			}
 
+			// Vector payloads nominate candidates, never source membership.
+			// Both child keys below come from the scoped relational reads.
+			const parent = hit.conversationBundleId
+				? (context.metadata as Record<string, unknown> | null)
+						?.parentContextId
+				: context.pageParent;
+			if (
+				selected &&
+				!selected.has(context.id) &&
+				!(typeof parent === "string" && selected.has(parent))
+			) {
+				continue;
+			}
+
 			// Effective type labels for LLM awareness:
 			// - Code analysis stored as TEXT → label as CODE_ANALYSIS
 			// - Teams/Slack/Notion/Confluence integrations stored as INTEGRATION → label with provider
@@ -346,6 +374,21 @@ export async function retrieveProjectContexts(
 				meta,
 			);
 
+			const candidates = passagesById.get(hit.contextId) ?? [];
+			const matchedPassages =
+				candidates.length && (options.chatSources || selected)
+					? await currentChatPassages(
+							context.content,
+							candidates,
+							hit.type,
+							context.originalFilename ||
+								hit.filename ||
+								context.id,
+						)
+					: candidates;
+			for (const { content } of matchedPassages) {
+				verifiedHits?.push({ contextId: context.id, content });
+			}
 			contexts.push({
 				id: context.id,
 				...(options.chatSources
@@ -370,20 +413,7 @@ export async function retrieveProjectContexts(
 										},
 						}
 					: {}),
-				...(options.includeMatchedPassages
-					? {
-							matchedPassages: options.chatSources
-								? await currentChatPassages(
-										context.content,
-										passagesById.get(hit.contextId) ?? [],
-										hit.type,
-										context.originalFilename ||
-											hit.filename ||
-											context.id,
-									)
-								: (passagesById.get(hit.contextId) ?? []),
-						}
-					: {}),
+				...(options.includeMatchedPassages ? { matchedPassages } : {}),
 				type: effectiveType,
 				content: context.content,
 				score: hit.score,
@@ -411,10 +441,10 @@ export async function retrieveProjectContexts(
 			: rerankTopK;
 		const finalContexts = await selectProjectContexts({
 			contexts: enrichedContexts,
-			hits: searchResults,
+			hits: verifiedHits ?? searchResults,
 			query,
 			limit: resultLimit,
-			enabled: ragSettings.enableReranking && !options.skipRerank,
+			enabled: rerank,
 			provider: ragSettings.rerankerProvider as RerankerProviderType,
 			tenant: { userId, organizationId, projectId },
 		});
@@ -436,6 +466,14 @@ export async function retrieveProjectContexts(
 		);
 	}
 }
+
+const PROJECT_CONTEXT_HEADER = `<project_context>
+The following context was retrieved from the project's knowledge base. Use this information to inform your response.
+
+It is a similarity-ranked SAMPLE, not a complete or date-ordered listing: retrieval has
+no date dimension, so absence from this set is not evidence that a document does not
+exist, and the newest item here is not necessarily the most recent one on record
+(Fizzy #2473). For "what happened on <date>" questions, use a date-filtered tool.`;
 
 /**
  * Format retrieved contexts for injection into LLM prompts
@@ -466,45 +504,52 @@ export function formatContextsForPrompt(contexts: RetrievedContext[]): string {
 		return `--- ${tagPrefix}${source} (${typePart}, relevance: ${(ctx.score * 100).toFixed(1)}%) ---${guidance}\n${ctx.content}`;
 	});
 
-	return `
-<project_context>
-The following context was retrieved from the project's knowledge base. Use this information to inform your response.
-
-It is a similarity-ranked SAMPLE, not a complete or date-ordered listing: retrieval has
-no date dimension, so absence from this set is not evidence that a document does not
-exist, and the newest item here is not necessarily the most recent one on record
-(Fizzy #2473). For "what happened on <date>" questions, use a date-filtered tool.
+	return `${PROJECT_CONTEXT_HEADER}
 
 ${formattedContexts.join("\n\n")}
 </project_context>
 `.trim();
 }
 
+interface PassagePromptOptions {
+	maxChars: number;
+	fullSourceNote?: (sourceId: string) => string;
+	sourceNotes?: ReadonlyMap<string, string>;
+}
+
+/** Return the rendered prefix of sources so tool citations match the prompt. */
+export function packContextPassagesForPrompt(
+	contexts: RetrievedContext[],
+	options: PassagePromptOptions,
+) {
+	if (contexts.length === 0) {
+		return { context: "", chunkCount: 0 };
+	}
+	const closing = "\n</project_context>";
+	const packed = compactProjectContextPassages(
+		contexts,
+		PROJECT_CONTEXT_HEADER,
+		(row) =>
+			contextMetaHeader(row) + (options.sourceNotes?.get(row.id) ?? ""),
+		{
+			maxChars: options.maxChars - closing.length,
+			fullSourceNote: options.fullSourceNote ?? (() => "Excerpts only."),
+		},
+	);
+	return {
+		context: packed.context.startsWith("<project_context>")
+			? packed.context + closing
+			: packed.context,
+		chunkCount: packed.chunkCount,
+	};
+}
+
 /** Format matched passages within a prompt character budget. */
 export function formatContextPassagesForPrompt(
 	contexts: RetrievedContext[],
-	options: {
-		maxChars: number;
-		fullSourceNote?: (sourceId: string) => string;
-	},
+	options: PassagePromptOptions,
 ): string {
-	if (contexts.length === 0) {
-		return "";
-	}
-	const whole = formatContextsForPrompt(contexts);
-	const header = whole
-		? whole.slice(0, whole.indexOf("\n\n--- "))
-		: "<project_context>";
-	const compact = compactProjectContextPassages(
-		contexts,
-		header,
-		contextMetaHeader,
-		{
-			maxChars: options.maxChars - 20,
-			fullSourceNote: options.fullSourceNote ?? (() => "Excerpts only."),
-		},
-	).context;
-	return compact ? `${compact}\n</project_context>` : "";
+	return packContextPassagesForPrompt(contexts, options).context;
 }
 
 /**

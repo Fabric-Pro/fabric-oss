@@ -1,11 +1,14 @@
 "use client";
 import { sourceTitles } from "@repo/ai/lib/stella-evidence";
+import { readProjectEvidence } from "@saas/prompts/lib/project-evidence";
 import { stellaConversationTitle } from "@saas/prompts/lib/prompt-starters";
 
 import { LiveAnnouncerRegion } from "@saas/shared/components/LiveAnnouncer";
 import { sharedDocumentChat } from "./orchestrator/shared-document-chat";
 import { chatStarters } from "./shared/ChatWelcome";
+import { chatSelectionOptions } from "./shared/chat-model-options";
 import { StellaPrompt, StellaReplyLabel } from "./shared/StellaPrompt";
+import { useComposerGlide } from "./shared/use-composer-glide";
 import { useStellaDraft } from "./shared/use-stella-draft";
 
 /**
@@ -170,7 +173,6 @@ import {
 	type ToolCallItem,
 	ToolCallList,
 } from "./shared";
-import { AnsweredByModel } from "./shared/AnsweredByModel";
 import { ApiBillingNotice } from "./shared/ApiBillingNotice";
 import { hasActiveContext } from "./shared/active-context";
 import {
@@ -186,6 +188,7 @@ import { type DrawerStart, DrawerSuggestions } from "./shared/DrawerWelcome";
 import { MemoizedRow } from "./shared/MemoizedRow";
 import { SkillAutocomplete } from "./shared/SkillAutocomplete";
 import { SkillSuggestionChips } from "./shared/SkillSuggestionChips";
+import { StellaReplyFooter } from "./shared/StellaReplyFooter";
 import { StellaResponse as Response } from "./shared/StellaResponse";
 import { StellaSources } from "./shared/StellaSources";
 import { TruncationNotice } from "./shared/TruncationNotice";
@@ -546,6 +549,7 @@ export const FabricDirectChat = forwardRef<
 ) {
 	const { user } = useSession();
 	const tooltipT = useTranslations("tooltips.agents");
+	const briefT = useTranslations("contextBrief");
 	const userAvatarSrc = user?.image ?? "";
 	const userDisplayName = user?.name ?? user?.email ?? "Me";
 
@@ -606,8 +610,15 @@ export const FabricDirectChat = forwardRef<
 	const [pendingSend, setPendingSend] = useState<string | null>(null);
 	const preparingSendRef = useRef(false);
 	const queryClient = useQueryClient();
-	const { input, setInput, notes, editNotes, starter } =
-		useStellaDraft(initialInput);
+	const {
+		input,
+		setInput,
+		notes,
+		editNotes,
+		starter,
+		evidence,
+		isMeetingStarter,
+	} = useStellaDraft(initialInput, externalConversationId);
 	const [conversationId, setConversationId] = useState<string | null>(null);
 	const [pendingTaskDraft, setPendingTaskDraft] =
 		useState<PendingTaskDraft | null>(null);
@@ -845,17 +856,9 @@ export const FabricDirectChat = forwardRef<
 	// Gated on `showAgentPicker`: a surface that cannot show the picker must
 	// neither hydrate a chip the user has no way to clear, nor overwrite the
 	// stored selection on their behalf.
+	const modelSendGuard = useRef<(() => boolean) | null>(null);
 	const agentSelectionQuery = useQuery({
-		queryKey: ["chat-agent-selection", user?.id, organizationId ?? null],
-		queryFn: async () =>
-			orpcClient.users.chatAgentSelection.get({
-				organizationId: organizationId ?? undefined,
-			}),
-		staleTime: Number.POSITIVE_INFINITY,
-		refetchOnMount: false,
-		refetchOnWindowFocus: false,
-		refetchOnReconnect: false,
-		retry: 1,
+		...chatSelectionOptions(user?.id, organizationId),
 		enabled:
 			Boolean(user?.id) &&
 			Boolean(organizationId) &&
@@ -886,6 +889,13 @@ export const FabricDirectChat = forwardRef<
 				})),
 			});
 		},
+		onSuccess: () => {
+			void queryClient.invalidateQueries({
+				queryKey: chatSelectionOptions(user?.id, organizationId)
+					.queryKey,
+				exact: true,
+			});
+		},
 		onError: (err) => {
 			// eslint-disable-next-line no-console -- intentional dev signal
 			console.warn(
@@ -898,6 +908,12 @@ export const FabricDirectChat = forwardRef<
 			});
 		},
 	});
+
+	// The user can pick a model while the conversation itself is still loading.
+	const pickedForThread = useRef<string | null | undefined>(undefined);
+	useEffect(() => {
+		pickedForThread.current = undefined;
+	}, [externalConversationId]);
 
 	// Hydrate once. The surface is single-select while the turn projection
 	// still lives in CopilotPage, so a stored multi-agent selection collapses
@@ -928,7 +944,7 @@ export const FabricDirectChat = forwardRef<
 			null) as SelectedAgent | null;
 		savedSelectionRef.current = initial;
 		// A plan model the open conversation keeps stays its selection.
-		if (initial) {
+		if (initial && pickedForThread.current === undefined) {
 			setSelectedAgent((current) =>
 				current?.chatOnly ? current : initial,
 			);
@@ -940,6 +956,10 @@ export const FabricDirectChat = forwardRef<
 	const handleToggleAgent = useCallback(
 		(agent: SelectedAgent) => {
 			setRemovedAgentProjectId(null);
+			pickedForThread.current = externalConversationId ?? null;
+			if (!agent.chatOnly) {
+				agentSelectionHydratedRef.current = true;
+			}
 			setSelectedAgent((current) => {
 				const next = current?.agentId === agent.agentId ? null : agent;
 				if (shouldPersistAgentSelection(current, next)) {
@@ -949,7 +969,7 @@ export const FabricDirectChat = forwardRef<
 				return next;
 			});
 		},
-		[persistAgentSelection],
+		[persistAgentSelection, externalConversationId],
 	);
 
 	// A picked entry overrides this surface's configured defaults for the turn.
@@ -1174,7 +1194,8 @@ export const FabricDirectChat = forwardRef<
 			organizationId,
 			enabledMcpConfigIds:
 				selectedConversationMcpIds ?? enabledMcpConfigIds,
-			enabled: !isLoading && !starter && notes.trim().length >= 5,
+			enabled:
+				!isLoading && !starter && !evidence && notes.trim().length >= 5,
 			debounceMs: 400,
 			minLength: 5,
 		});
@@ -1483,7 +1504,11 @@ export const FabricDirectChat = forwardRef<
 				setConversationId(activeConversation.id);
 				// A plan model picked here is kept in this conversation
 				// only: restore it, and drop one another conversation kept.
-				if (showAgentPicker && !instanceId) {
+				if (
+					showAgentPicker &&
+					!instanceId &&
+					pickedForThread.current !== activeConversation.id
+				) {
 					const kept = getConversationPlanModel(
 						activeConversation.metadata,
 					);
@@ -2348,20 +2373,15 @@ export const FabricDirectChat = forwardRef<
 		inlineContexts: string[];
 		chatId: string | undefined;
 	}> => {
-		const pendingFiles = attachedFiles.filter(
-			(f) => f.status === "pending",
-		);
-		if (pendingFiles.length === 0) {
-			return { documentIds: [], inlineContexts: [], chatId: undefined };
-		}
-
 		const documentIds: string[] = [];
 		const inlineContexts: string[] = [];
 
 		// Track the AiChat ID for documents (separate from AgentConversation)
 		// This is critical for RAG context retrieval - documents are stored with this chatId
 		// IMPORTANT: Start with existing chatId to add new documents to the same chat
-		let aiChatId: string | undefined = currentDocumentChatId || undefined;
+		let aiChatId: string | undefined =
+			currentDocumentChatId ||
+			attachedFiles.find((file) => file.chatId)?.chatId;
 
 		const createUploadUrl = sharedDocumentChat(
 			(
@@ -2372,13 +2392,28 @@ export const FabricDirectChat = forwardRef<
 			aiChatId,
 		);
 		await Promise.allSettled(
-			pendingFiles.map(async (attachedFile, index) => {
+			attachedFiles.map(async (attachedFile, index) => {
+				// A retry keeps successful uploads in their original positions.
+				if (
+					attachedFile.status === "ready" &&
+					attachedFile.documentId
+				) {
+					documentIds[index] = attachedFile.documentId;
+					if (attachedFile.contextEntry) {
+						inlineContexts[index] = attachedFile.contextEntry;
+					}
+					return;
+				}
 				try {
 					// Update status to uploading
 					setAttachedFiles((prev) =>
 						prev.map((f) =>
 							f.id === attachedFile.id
-								? { ...f, status: "uploading" as const }
+								? {
+										...f,
+										status: "uploading" as const,
+										error: undefined,
+									}
 								: f,
 						),
 					);
@@ -2523,7 +2558,9 @@ export const FabricDirectChat = forwardRef<
 								: f,
 						),
 					);
-					toast.error(`Failed to upload ${attachedFile.name}`);
+					toast.error(
+						`Couldn’t upload ${attachedFile.name}. Send again to retry or remove the file.`,
+					);
 				}
 			}),
 		);
@@ -2545,6 +2582,12 @@ export const FabricDirectChat = forwardRef<
 	const sendMessage = async (prompt?: unknown) => {
 		const text = typeof prompt === "string" ? prompt : input;
 		if (!text.trim() || isLoading || preparingSendRef.current) {
+			return false;
+		}
+		if (modelSendGuard.current?.() === false) {
+			if (typeof prompt === "string" && !input.trim()) {
+				setInput(text);
+			}
 			return false;
 		}
 		preparingSendRef.current = true;
@@ -2600,16 +2643,21 @@ export const FabricDirectChat = forwardRef<
 			setInput("");
 		}
 
-		// Resolve file:line references if repository is connected
-		if (hasCodeReferences(messageContent) && !repositoryUrl) {
+		// A file:line inside an excerpt is reference data, never a request
+		// to fetch more repository files.
+		const attachment = readProjectEvidence(messageContent);
+		const question = attachment?.notes ?? messageContent;
+		if (hasCodeReferences(question) && !repositoryUrl) {
 			toast.info(
 				"Connect a repository to resolve file:line references in launcher chat.",
 			);
 		}
 		const { resolvedText, refs, unresolvedRefs } =
-			await resolveCodeReferences(messageContent);
+			await resolveCodeReferences(question);
 		if (refs.length > 0) {
-			messageContent = resolvedText;
+			messageContent = attachment
+				? `${resolvedText}\n\n${attachment.evidence.suffix}`
+				: resolvedText;
 			setResolvedCodeReferences(refs);
 			toast.success(
 				unresolvedRefs.length > 0
@@ -2622,7 +2670,7 @@ export const FabricDirectChat = forwardRef<
 			toast.info(
 				`Found ${unresolvedRefs.length} code reference${unresolvedRefs.length > 1 ? "s" : ""}, but Stella could not load them from the connected repository.`,
 			);
-		} else if (!hasCodeReferences(messageContent)) {
+		} else if (!hasCodeReferences(question)) {
 			setResolvedCodeReferences([]);
 			setResolvedCodeReferencePreviews([]);
 		}
@@ -2636,35 +2684,19 @@ export const FabricDirectChat = forwardRef<
 			.map((f) => f.name)
 			.filter((name): name is string => Boolean(name));
 
-		// Upload any pending attachments first and get the chatId for RAG
-		let attachedDocumentIds: string[] = [];
-		let inlineAttachmentContexts: string[] = [];
-		let documentsChatId: string | undefined;
-
-		if (attachedFiles.some((f) => f.status === "pending")) {
-			const uploadResult = await uploadAttachments();
-			attachedDocumentIds = uploadResult.documentIds;
-			inlineAttachmentContexts = uploadResult.inlineContexts;
-			documentsChatId = uploadResult.chatId;
-			console.log("[FabricDirectChat] Upload result:", {
-				documentIds: attachedDocumentIds,
-				chatId: documentsChatId,
-			});
-		} else {
-			// Get document IDs and chatId from already uploaded files
-			const readyFiles = attachedFiles.filter(
-				(f) => f.status === "ready" && f.documentId,
-			);
-			attachedDocumentIds = readyFiles.map((f) => f.documentId as string);
-			// The envelope was built when the file finished processing, so a
-			// re-send of an already-uploaded attachment delivers the same text
-			// rather than silently degrading to retrieval-only.
-			inlineAttachmentContexts = readyFiles
-				.map((f) => f.contextEntry)
-				.filter((entry): entry is string => Boolean(entry));
-			// Get chatId from the first file that has it (all files in same upload share the same chatId)
-			documentsChatId = readyFiles.find((f) => f.chatId)?.chatId;
+		// Don't send a partial set of sources. Keep the draft and uploads for retry.
+		const {
+			documentIds: attachedDocumentIds,
+			inlineContexts: inlineAttachmentContexts,
+			chatId,
+		} = await uploadAttachments();
+		if (attachedDocumentIds.length !== attachedFiles.length) {
+			if (typeof prompt !== "string") {
+				setInput(text);
+			}
+			return;
 		}
+		let documentsChatId = chatId;
 
 		// IMPORTANT: For follow-up messages, use currentDocumentChatId even if no new files attached
 		// This ensures RAG can find all documents uploaded in this conversation session
@@ -2738,11 +2770,25 @@ export const FabricDirectChat = forwardRef<
 		selectedAgent && (!selectedAgent.modelOverride || inactiveProviderNote),
 	);
 	const hasHeaderSelection = Boolean(
-		activeInstanceId || (showAgentPicker && (!isWelcome || showPickBadge)),
+		activeInstanceId || (showAgentPicker && (compactMode || showPickBadge)),
 	);
 	const modelPicker =
 		hasMounted && showAgentPicker ? (
 			<AgentModelPicker
+				sendGuard={modelSendGuard}
+				onLocalDefault={
+					persistAgentSelection.isIdle &&
+					isWelcome &&
+					!conversationId &&
+					!instanceId &&
+					!externalConversationId &&
+					agentSelectionQuery.isSuccess &&
+					agentSelectionQuery.data != null &&
+					!agentSelectionQuery.data.selectedAgents.length &&
+					!agentSelectionQuery.data.defaultAgent
+						? setSelectedAgent
+						: undefined
+				}
 				selectedAgents={selectedAgent ? [selectedAgent] : []}
 				onToggleAgent={handleToggleAgent}
 				organizationId={organizationId}
@@ -3113,8 +3159,13 @@ export const FabricDirectChat = forwardRef<
 		hasActiveContext(composerContext) ||
 		Boolean(attachedCodeContext?.filePath) ||
 		resolvedCodeReferences.length > 0;
+	const glideRef = useComposerGlide(isWelcome, pendingSend !== null);
 	const composer = (
-		<div className={cn(isWelcome ? "p-0" : "bg-background px-4 pt-2 pb-3")}>
+		<div
+			ref={compactMode ? undefined : glideRef}
+			data-stella-dock={!isWelcome && !compactMode ? "" : undefined}
+			className={cn(isWelcome ? "p-0" : "bg-background px-4 pt-2 pb-3")}
+		>
 			<div
 				className={cn(
 					"space-y-2",
@@ -3220,6 +3271,17 @@ export const FabricDirectChat = forwardRef<
 						ref={inputRef}
 						value={notes}
 						starter={starter}
+						evidence={evidence}
+						needsMeetingNotes={
+							isMeetingStarter &&
+							isWelcome &&
+							!conversationId &&
+							!attachedProjectId &&
+							!attachedWorkspaceIds?.length &&
+							!attachedFiles.length &&
+							!attachedCodeContext?.filePath &&
+							!resolvedCodeReferences.length
+						}
 						pinHeader={Boolean(
 							hasActiveContext(composerContext) ||
 								showPickBadge ||
@@ -3237,8 +3299,10 @@ export const FabricDirectChat = forwardRef<
 						enableUserMentions={!!organizationId}
 						organizationId={organizationId}
 						enableTemplateMentions={true}
-						variant={isWelcome ? "hero" : "default"}
-						modelPickerSlot={isWelcome ? modelPicker : undefined}
+						variant={compactMode ? "default" : "hero"}
+						modelPickerSlot={
+							compactMode || isWelcome ? undefined : modelPicker
+						}
 						placeholder={
 							attachedFiles.length > 0
 								? "Ask about your documents..."
@@ -3278,7 +3342,7 @@ export const FabricDirectChat = forwardRef<
 									selection={
 										hasMounted && (
 											<>
-												{!isWelcome && modelPicker}
+												{compactMode && modelPicker}
 												{activeInstanceId ||
 												(showAgentPicker &&
 													showPickBadge) ? (
@@ -3638,18 +3702,23 @@ export const FabricDirectChat = forwardRef<
 				{isEmptyThread ? (
 					compactMode ? (
 						<h2 className="mx-auto w-full max-w-3xl px-4 text-portal-section font-medium text-foreground">
-							{drawerStart?.title ??
-								(instanceId
-									? "What should this agent do?"
-									: "What can I help you with?")}
+							{evidence
+								? briefT("askSources")
+								: (drawerStart?.title ??
+									(instanceId
+										? "What should this agent do?"
+										: "What can I help you with?"))}
 						</h2>
 					) : (
 						<ChatWelcome
+							modelPicker={modelPicker}
 							drafting={Boolean(input.trim())}
 							title={
-								instanceId
-									? "What should this agent do?"
-									: "What's on the agenda today?"
+								evidence
+									? briefT("askSources")
+									: instanceId
+										? "What should this agent do?"
+										: "What's on the agenda today?"
 							}
 							subtitle={
 								instanceId
@@ -3680,14 +3749,20 @@ export const FabricDirectChat = forwardRef<
 						/>
 					)
 				) : (
-					<Conversation className="flex-1 relative">
-						<ConversationContent className="space-y-3 max-w-3xl mx-auto px-4 py-5">
-							{messages.map((message) => (
+					<Conversation
+						initial="instant"
+						resize="instant"
+						className="flex-1 relative"
+					>
+						<ConversationContent className="stella-transcript space-y-3 max-w-3xl mx-auto px-4 py-5">
+							{messages.map((message, index) => (
 								<MemoizedRow
 									key={message.id}
 									deps={[
 										message,
 										message.id === lastMessageId,
+										messages[index - 1]?.role,
+										messages[index - 1]?.content,
 										...messageRowDeps,
 									]}
 									render={() => {
@@ -4071,6 +4146,31 @@ export const FabricDirectChat = forwardRef<
 																</StellaPrompt>
 															) : (
 																<Response
+																	projectPrompt={
+																		messages[
+																			index -
+																				1
+																		]
+																			?.role ===
+																		"user"
+																			? messages[
+																					index -
+																						1
+																				]
+																					?.content
+																			: undefined
+																	}
+																	organizationId={
+																		organizationId
+																	}
+																	projectId={
+																		attachedProjectId
+																	}
+																	evidence={{
+																		sources:
+																			message.sources,
+																		calls: message.toolCalls,
+																	}}
 																	streaming={
 																		message.isStreaming
 																	}
@@ -4144,7 +4244,12 @@ export const FabricDirectChat = forwardRef<
 
 														{message.role ===
 															"assistant" && (
-															<AnsweredByModel
+															<StellaReplyFooter
+																answer={
+																	message.isStreaming
+																		? undefined
+																		: message.content
+																}
 																assistantName={
 																	activeInstanceId ||
 																	selectedAgent?.instanceId
@@ -4814,10 +4919,14 @@ export const FabricDirectChat = forwardRef<
 									</Message>
 								)}
 							{pendingSend !== null && !isLoading && (
-								<div className="space-y-2 p-4">
-									<StellaPrompt pending>
-										{pendingSend}
-									</StellaPrompt>
+								<div className="space-y-4">
+									<Message from="user" className="py-2">
+										<MessageContent variant="flat">
+											<StellaPrompt pending>
+												{pendingSend}
+											</StellaPrompt>
+										</MessageContent>
+									</Message>
 									<div
 										aria-hidden="true"
 										className="flex items-center gap-2 text-sm text-muted-foreground"

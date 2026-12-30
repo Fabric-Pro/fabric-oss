@@ -203,8 +203,7 @@ function buildProjectPoint(
 		// channel-unlink delete reaches these same points through the
 		// already-indexed `contextId` / `originalContextId` instead.
 		conversationBundleId: metadata?.conversationBundleId || null,
-		// The bundle's channel — a grouping key back to the pointer row,
-		// read the same way and filtered on just as little.
+		// Indexed grouping key for retrieval by the channel or crawl parent.
 		parentContextId: metadata?.parentContextId || null,
 		// Store the chunk text in the payload so retrieval can return the
 		// actual matched passage (via searchSimilarProjectContexts) instead
@@ -281,6 +280,10 @@ export async function searchSimilarProjectContexts(
 		excludeDocumentChunks = false,
 	} = options;
 
+	if (contextIds?.length === 0) {
+		return [];
+	}
+
 	logger.info(
 		`[ProjectContextStore] Searching for similar contexts in project ${projectId} (topK=${topK}, minSimilarity=${minSimilarity})`,
 	);
@@ -320,11 +323,15 @@ export async function searchSimilarProjectContexts(
 			});
 		}
 
-		// Add specific context IDs filter if provided
-		if (contextIds && contextIds.length > 0) {
+		// A project source can own inline points, split chunks, crawled
+		// pages or channel bundles. Keep this OR inside the tenant filter.
+		if (contextIds) {
 			filter.must.push({
-				key: "contextId",
-				match: { any: contextIds },
+				should: [
+					"contextId",
+					"originalContextId",
+					"parentContextId",
+				].map((key) => ({ key, match: { any: contextIds } })),
 			});
 		}
 

@@ -16,7 +16,7 @@ export {
 } from "./assemble";
 export * from "./contracts";
 
-/** Uses existing current Fabric authorities; no discovery, model, writes or index operations. */
+/** Uses existing current Fabric authorities; index lookup requires explicit semantic opt-in. */
 export async function assembleSelectedContext(
 	actor: ContextSelectionActor,
 	rawInput: unknown,
@@ -35,6 +35,10 @@ export async function assembleSelectedContext(
 		]);
 		return await createSelectedContextAssembler({
 			readProject: readProjectContextSnapshot,
+			searchRelated: async (scope, query, sourceIds) => {
+				const { searchRelated } = await import("./semantic-focus");
+				return searchRelated(scope, query, sourceIds);
+			},
 			readWorkspace: workspace.readWorkspaceDocumentContent,
 			authorizeProject: async (scope) => {
 				const access =

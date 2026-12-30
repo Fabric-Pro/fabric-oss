@@ -235,7 +235,7 @@ describe("ProjectContextsList — backlog INTEGRATION card (D8 / AC#4)", () => {
 
 		// The board/container name is the card title.
 		const title = await screen.findByText("Mobile Board");
-		const card = title.closest("[class*='rounded']") as HTMLElement;
+		const card = title.closest("[data-context-id]") as HTMLElement;
 
 		// Recognizable provider label (NOT the generic "Integration" fallback).
 		expect(within(card).getByText("Azure DevOps")).toBeInTheDocument();
@@ -280,7 +280,7 @@ describe("ProjectContextsList — backlog INTEGRATION card (D8 / AC#4)", () => {
 		wrap(<ProjectContextsList projectId="proj_1" />);
 
 		const title = await screen.findByText("infra/platform");
-		const card = title.closest("[class*='rounded']") as HTMLElement;
+		const card = title.closest("[data-context-id]") as HTMLElement;
 		// Status carries a text label, not only a color — a11y requirement.
 		// "Connected" replaced "Live": a backlog link is connected, and "Live"
 		// both overstated that and clashed with the URL sources' real Live mode.
@@ -307,7 +307,7 @@ describe("ProjectContextsList — backlog INTEGRATION card (D8 / AC#4)", () => {
 		wrap(<ProjectContextsList projectId="proj_1" />);
 
 		const title = await screen.findByText("Mystery Board");
-		const card = title.closest("[class*='rounded']") as HTMLElement;
+		const card = title.closest("[data-context-id]") as HTMLElement;
 		// Unknown provider → the badge is the raw provider string (existing
 		// generic-INTEGRATION behavior), and the card still renders.
 		expect(within(card).getByText("SOME_UNKNOWN_PM")).toBeInTheDocument();
@@ -340,7 +340,7 @@ describe("ProjectContextsList — backlog INTEGRATION card (D8 / AC#4)", () => {
 		wrap(<ProjectContextsList projectId="proj_1" />);
 
 		const title = await screen.findByText("Q3 Requirements");
-		const card = title.closest("[class*='rounded']") as HTMLElement;
+		const card = title.closest("[data-context-id]") as HTMLElement;
 		expect(within(card).getByText("Failed")).toBeInTheDocument();
 		expect(within(card).queryByText("Connected")).not.toBeInTheDocument();
 	});
@@ -368,7 +368,7 @@ describe("ProjectContextsList — backlog INTEGRATION card (D8 / AC#4)", () => {
 		wrap(<ProjectContextsList projectId="proj_1" />);
 
 		const title = await screen.findByText("Design Notes");
-		const card = title.closest("[class*='rounded']") as HTMLElement;
+		const card = title.closest("[data-context-id]") as HTMLElement;
 		// The chip used to be suppressed for every integration.
 		expect(within(card).getByText("Embedded")).toBeInTheDocument();
 	});

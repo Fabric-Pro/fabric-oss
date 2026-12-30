@@ -13,10 +13,11 @@ vi.mock("../../../../shared/stella-context", () => ({
 vi.mock("../../../../shared/chat-project-access", () => ({
 	canReadChatProject: async () => true,
 }));
-vi.mock("@repo/rag", () => ({
+vi.mock("@repo/rag", async () => ({
 	retrieveProjectContexts: h.retrieve,
-	formatContextsForPrompt: (rows: { content: string }[]) =>
-		rows.map((r) => r.content).join(" "),
+	packContextPassagesForPrompt: (
+		await import("@repo/rag/lib/project-contexts/retrieval")
+	).packContextPassagesForPrompt,
 }));
 const actor = {
 	userId: "example-user",
@@ -83,8 +84,60 @@ it("formats only rechecked rows with their own sync notes", async () => {
 			...actor,
 			scopeHydratedContext: true,
 			chatSources: true,
+			includeMatchedPassages: true,
 		}),
 	);
-	expect(result.output?.response).toContain("Refresh overdue\ncurrent text");
+	expect(result.output?.response).toContain("Refresh overdue");
+	expect(result.output?.response).toContain("current text");
 	expect(JSON.stringify(result)).not.toContain("withdrawn");
+});
+
+it("keeps the matched excerpt and sync note without sending the whole source", async () => {
+	const row = {
+		id: "example-source",
+		type: "FILE",
+		sourceTitle: "Order contract",
+		score: 0.9,
+		content: `${"irrelevant detail ".repeat(8000)}Ship on approval.`,
+		matchedPassages: [{ content: "Ship on approval.", score: 0.9 }],
+	};
+	h.retrieve.mockResolvedValue([row]);
+	h.check.mockResolvedValue({
+		results: [row],
+		notes: new Map([[row.id, "Refresh overdue\n"]]),
+	});
+	const { output } = await run();
+	expect(output?.response).toContain("Order contract");
+	expect(output?.response).toContain("Ship on approval.");
+	expect(output?.response).toContain("Refresh overdue");
+	expect(output?.response).not.toContain("irrelevant detail");
+	expect(output?.response?.length).toBeLessThanOrEqual(10_000);
+});
+it("keeps citation metadata aligned when a source header cannot fit", async () => {
+	const rows = [
+		{
+			id: "first",
+			type: "TEXT",
+			sourceTitle: "First",
+			score: 1,
+			content: "x".repeat(15000),
+		},
+		{
+			id: "second",
+			type: "TEXT",
+			sourceTitle: "Second",
+			score: 0.9,
+			aiInstructions: "q".repeat(14000),
+			content: "omitted",
+		},
+	];
+	h.retrieve.mockResolvedValue(rows);
+	h.check.mockResolvedValue({ results: rows, notes: new Map() });
+	const { output } = await run();
+	expect(output?.response?.length).toBeLessThanOrEqual(10_000);
+	expect(output?.toolCalls?.[0]?.result).toMatchObject({
+		contextCount: 1,
+		sources: [{ name: "First" }],
+	});
+	expect(JSON.stringify(output)).not.toContain("Second");
 });

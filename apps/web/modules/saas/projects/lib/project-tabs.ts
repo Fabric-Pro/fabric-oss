@@ -51,15 +51,9 @@ export const tabs = [
 		icon: LayoutDashboardIcon,
 	},
 	{
-		id: "daily-brief",
-		label: "Daily Brief",
-		icon: NewspaperIcon,
-	},
-	{ id: "meeting-digest", label: "Meeting Digest", icon: CalendarDaysIcon },
-	{
-		id: "release-notes",
-		label: "Release Notes",
-		icon: RocketIcon,
+		id: "context",
+		label: "Context",
+		icon: FolderIcon,
 	},
 	{
 		id: "documents",
@@ -72,14 +66,20 @@ export const tabs = [
 		icon: ScrollTextIcon,
 	},
 	{
-		id: "context",
-		label: "Context",
-		icon: FolderIcon,
-	},
-	{
 		id: "stories",
 		label: "Roadmap",
 		icon: MapIcon,
+	},
+	{
+		id: "daily-brief",
+		label: "Daily Brief",
+		icon: NewspaperIcon,
+	},
+	{ id: "meeting-digest", label: "Meeting Digest", icon: CalendarDaysIcon },
+	{
+		id: "release-notes",
+		label: "Release Notes",
+		icon: RocketIcon,
 	},
 	{
 		id: "test-cases",

@@ -327,3 +327,11 @@ Use the same project trail on Roadmap and Settings. Keep the project name editab
 Use 13px navigation, 12px metadata and 16px project headings at the default root size. Scale them in rem. Keep one primary action per toolbar. Search, results, sorting, view and applied filters remain accessible while filter choices are closed. Lists narrower than 43rem stack their fields and wrap titles. Preserve the same DOM controls and keyboard actions in both layouts.
 
 In the sidebar layout the agent trigger belongs in navigation. Check the expanded and collapsed sidebar at 1256 by 568, plus a 390px phone. Confirm that launching the agent, opening Appearance, expanding setup and clearing a filter work in the signed-in shell.
+
+## 11. Stella and project sources
+
+Keep the active project and its selected sources visible while the user composes a question or resumes a conversation. A prompt starter fills the draft and moves focus to the composer. Only send when the user submits. Escape returns focus to the trigger. Keep the current organization and project permissions in effect when opening a citation.
+
+Use the [Stella tokens](../apps/web/app/stella.css) for chat, history, source selection and menus rendered through a portal. Align the greeting, composer and transcript on a centered 45rem column with a shared inner gutter. Use Hanken Grotesk, regular weight for choices and one solid action for sending. Let the model and prompt controls wrap below the greeting on narrow screens. Preserve visible keyboard focus and high contrast.
+
+Share ChatWelcome and ChatInput across chat engines. Keep the first line of the draft still when secondary controls disappear. On first send, measure the change in composer position and move the dock once over 220ms. Respect reduced motion. Open saved chats at the last message and render streaming text immediately without replaying the transition.

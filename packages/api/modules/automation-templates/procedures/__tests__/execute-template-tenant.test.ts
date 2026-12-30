@@ -43,7 +43,7 @@ vi.mock("../../../../orpc/procedures", () => {
 	});
 	return {
 		tenantProtectedProcedure: procedure,
-		requirePermission: () => ({}),
+		requireInputOrgPermission: () => ({}),
 		Permissions: { REPORT_TEMPLATE_MANAGE: "report:template:manage" },
 		resolveOrganizationId: () => "example-org",
 	};
@@ -53,7 +53,11 @@ import "../execute-template";
 
 beforeEach(() => {
 	vi.clearAllMocks();
-	mocks.findTemplate.mockResolvedValue({ id: "template-1", parameters: [] });
+	mocks.findTemplate.mockResolvedValue({
+		id: "template-1",
+		workflowSteps: [{ type: "navigate" }],
+		parameters: [],
+	});
 	mocks.createTask.mockResolvedValue({ id: "task-1" });
 	mocks.updateTemplate.mockResolvedValue({});
 	mocks.verifyMembership.mockResolvedValue({ role: "admin" });
@@ -79,8 +83,14 @@ describe("execute template tenant binding", () => {
 			"user-1",
 		);
 		expect(mocks.findTemplate).toHaveBeenCalledWith({
-			where: { id: "template-1", organizationId: "example-org" },
+			where: {
+				id: "template-1",
+				organizationId: "example-org",
+				organization: { members: { some: { userId: "user-1" } } },
+				OR: [{ userId: "user-1" }, { isPublic: true }],
+			},
 		});
+		expect(mocks.updateTemplate).not.toHaveBeenCalled();
 		expect(mocks.createTask).toHaveBeenCalledWith({
 			data: expect.objectContaining({ organizationId: "example-org" }),
 		});
@@ -93,4 +103,31 @@ describe("execute template tenant binding", () => {
 			}),
 		);
 	});
+});
+
+it("does not enqueue an empty draft", async () => {
+	mocks.findTemplate.mockResolvedValueOnce({
+		id: "template-1",
+		workflowSteps: [],
+	});
+	await expect(
+		mocks.handler?.({
+			input: { id: "template-1" },
+			context: { user: { id: "user-1" }, session: {} },
+		}),
+	).rejects.toMatchObject({ code: "BAD_REQUEST" });
+	expect(mocks.createTask).not.toHaveBeenCalled();
+	expect(mocks.startWorkflow).not.toHaveBeenCalled();
+});
+
+it("does not enqueue or disclose a template outside the caller’s visibility", async () => {
+	mocks.findTemplate.mockResolvedValueOnce(null);
+	await expect(
+		mocks.handler?.({
+			input: { id: "template-1" },
+			context: { user: { id: "user-1" }, session: {} },
+		}),
+	).rejects.toMatchObject({ code: "NOT_FOUND" });
+	expect(mocks.createTask).not.toHaveBeenCalled();
+	expect(mocks.startWorkflow).not.toHaveBeenCalled();
 });

@@ -1,3 +1,8 @@
+import {
+	meetingContinuation,
+	pastedNoteQuestion,
+} from "@repo/agent-prompts/meeting-decisions";
+import { canOfferDiscovery, decisionRead } from "../stella-discovery";
 /**
  * Initialization Phase
  *
@@ -19,18 +24,24 @@ import { orchestratorBasePrompt } from "../../../lib/assistant-identity";
 import { formatRepositoryRoleMap } from "../../../lib/repository-role-formatter";
 import { AI_NON_RETRYABLE_ERROR_TYPES } from "../../ai-non-retryable-errors";
 import {
+	ATTACHMENT_REFERENCE_PATCH,
 	buildAttachmentMemoryQuery,
 	FOCUSED_READ_PATCH,
 	GROUNDED_ATTACHMENT_FASTPATH_PATCH,
+	isAttachmentReference,
 	isFocusedInlineRead,
+	isMeetingUpload,
 	isPlainChatTurn,
 	isSimpleGroundedAttachmentQa,
+	MEETING_READ_PATCH,
 	resolveIntentUserMessage,
 } from "../attachment-fast-path";
 import {
 	continuesGeneralExplanation,
+	isGeneralOpening,
 	isPlainDefinitionTurn,
 	STELLA_EXPLANATION_PATCH,
+	STELLA_PRODUCT_HINT_PATCH,
 } from "../stella-explanation";
 import {
 	type IterativeTurnOptions,
@@ -168,14 +179,42 @@ export async function executeInitializationPhase(
 		const workspaceId = input.workspaceIds?.[0] ?? null;
 
 		const inlineRead =
-			isFocusedInlineRead(input) && patched(FOCUSED_READ_PATCH);
+			(isFocusedInlineRead(input) && patched(FOCUSED_READ_PATCH)) ||
+			(isAttachmentReference(input) &&
+				patched(ATTACHMENT_REFERENCE_PATCH));
 		const explanationFollowUp =
 			!input.policyContext &&
 			isPlainChatTurn(input) &&
 			continuesGeneralExplanation(intentMessage, input.history) &&
 			patched("orch-stella-explanation-follow-up-v1");
+		const meetingRead =
+			(isMeetingUpload(input) ||
+				(!input.policyContext &&
+					isPlainChatTurn(input) &&
+					input.history?.length &&
+					meetingContinuation([
+						...input.history,
+						{ role: "user", content: intentMessage },
+					]))) &&
+			patched(MEETING_READ_PATCH);
+		// An explicit fresh decision lookup should use current records,
+		// not a recollection of a different chat about the same topic.
+		const decisionLookup =
+			!input.history?.length &&
+			!input.policyContext &&
+			isPlainChatTurn(input) &&
+			canOfferDiscovery(input) &&
+			!!decisionRead(intentMessage) &&
+			patched("stella-decision-preferences-v1");
 		const preferencesOnly =
-			inlineRead || (explanationFollowUp && patched(FOCUSED_READ_PATCH));
+			(!input.policyContext &&
+				isPlainChatTurn(input) &&
+				!!pastedNoteQuestion(intentMessage) &&
+				patched("stella-pasted-question-v1")) ||
+			decisionLookup ||
+			meetingRead ||
+			inlineRead ||
+			(explanationFollowUp && patched(FOCUSED_READ_PATCH));
 		const preloadInput = {
 			...(state.advisorResultReuseEnabled
 				? {
@@ -202,6 +241,11 @@ export async function executeInitializationPhase(
 			...((!input.history?.length &&
 				isPlainDefinitionTurn(input) &&
 				patched(STELLA_EXPLANATION_PATCH)) ||
+			(!input.history?.length &&
+				!input.policyContext &&
+				isPlainChatTurn(input) &&
+				isGeneralOpening(intentMessage) &&
+				patched(STELLA_PRODUCT_HINT_PATCH)) ||
 			explanationFollowUp ||
 			inlineRead
 				? { omitStockProductHint: true }
