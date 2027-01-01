@@ -253,7 +253,7 @@ jobs:
     name: build web image
     # The web Dockerfile grants Node a 12 GiB heap. Private standard runners
     # cannot fit that build; use the Namespace x64 8-vCPU runner instead of paid ubuntu-8core.
-    runs-on: ${{ github.repository == 'Fabric-Pro/fabric-dev' && 'namespace-profile-vitest-amd8' || 'ubuntu-latest' }}
+    runs-on: ${{ (github.repository == 'Fabric-Pro/fabric-dev' || (github.repository == 'Fabric-Pro/fabric-oss' && vars.CI_RUNNER_AMD8 != '')) && (startsWith(vars.CI_RUNNER_AMD8, '[') && fromJSON(vars.CI_RUNNER_AMD8) || vars.CI_RUNNER_AMD8 || 'namespace-profile-vitest-amd8') || 'ubuntu-latest' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

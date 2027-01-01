@@ -279,6 +279,12 @@ gh() {
             "&& 'namespace-profile-amd2' || 'ubuntu-latest' }}",
             "${{ github.repository == 'Fabric-Pro/fabric-dev' && github.event_name == 'pull_request' "
             "&& 'namespace-profile-amd4' || 'ubuntu-latest' }}",
+            "${{ (github.repository == 'Fabric-Pro/fabric-dev' || (github.repository == 'Fabric-Pro/fabric-oss' && vars.CI_RUNNER_AMD2 != '')) "
+            "&& github.event_name == 'pull_request' "
+            "&& (startsWith(vars.CI_RUNNER_AMD2, '[') && fromJSON(vars.CI_RUNNER_AMD2) || vars.CI_RUNNER_AMD2 || 'namespace-profile-amd2') || 'ubuntu-latest' }}",
+            "${{ (github.repository == 'Fabric-Pro/fabric-dev' || (github.repository == 'Fabric-Pro/fabric-oss' && vars.CI_RUNNER_AMD4 != '')) "
+            "&& github.event_name == 'pull_request' "
+            "&& (startsWith(vars.CI_RUNNER_AMD4, '[') && fromJSON(vars.CI_RUNNER_AMD4) || vars.CI_RUNNER_AMD4 || 'namespace-profile-amd4') || 'ubuntu-latest' }}",
         }
         self.assertEqual(warmer['runs-on'], 'ubuntu-latest')
         for job in [warmer, *consumer_jobs]:
