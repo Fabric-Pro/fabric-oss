@@ -199,7 +199,7 @@ jobs:
         # A workflow_run wake that resolved to no single pull request has
         # nothing to dispatch, so it does not get a token either.
         if: github.event_name != 'workflow_run' || steps.staging-run-pr.outputs.staging_pr != ''
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3
         with:
           app-id: ${{ secrets.OSS_RELAY_DISPATCH_APP_ID }}
           private-key: ${{ secrets.OSS_RELAY_DISPATCH_APP_PRIVATE_KEY }}
