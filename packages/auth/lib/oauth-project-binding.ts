@@ -50,6 +50,7 @@ import {
 	type AuthorizeRefusalContext,
 	refusalForClient,
 } from "./oauth-client-redirect";
+import type { OAuthRefusalReason } from "./oauth-refusal";
 import { oauthValidAudiences } from "./oauth-scopes";
 
 interface OAuthResourceHookContext {
@@ -145,7 +146,7 @@ function refuseToClient(
 	client: { redirectUris?: string[] | null },
 	query: Record<string, unknown>,
 	status: "BAD_REQUEST" | "FORBIDDEN",
-	details: { error: string; error_description: string },
+	details: { error: OAuthRefusalReason; error_description: string },
 ): Error {
 	return refusalForClient(
 		ctx,

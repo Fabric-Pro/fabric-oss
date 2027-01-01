@@ -53,10 +53,15 @@ export class JinaClient {
 	 * Search the web using Jina AI Search
 	 *
 	 * @param query - Search query
+	 * @param maxResults - Results to fetch, up to 20; without it Jina decides
 	 * @returns Search results as clean text
 	 */
-	async search(query: string): Promise<JinaSearchResult> {
-		const url = `${JINA_SEARCH_URL}/${encodeURIComponent(query)}`;
+	async search(
+		query: string,
+		maxResults?: number,
+	): Promise<JinaSearchResult> {
+		const count = maxResults === undefined ? "" : `?num=${maxResults}`;
+		const url = `${JINA_SEARCH_URL}/${encodeURIComponent(query)}${count}`;
 
 		try {
 			const controller = new AbortController();

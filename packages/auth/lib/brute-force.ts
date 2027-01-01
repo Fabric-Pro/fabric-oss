@@ -12,6 +12,7 @@
 import { createHash } from "node:crypto";
 import { db } from "@repo/database";
 import { logger } from "@repo/logs";
+import { toLoggableIp } from "./loggable-ip";
 import { getAuthRedisClient } from "./redis-client";
 
 const _ipCapParsed = Number.parseInt(
@@ -141,7 +142,7 @@ export function maskEmail(email: string): string {
  */
 export async function checkLoginAllowed(
 	email: string,
-	_ip: string,
+	ip: string,
 ): Promise<LoginCheckResult> {
 	const normalizedEmail = email.toLowerCase().trim();
 
@@ -170,6 +171,7 @@ export async function checkLoginAllowed(
 				{
 					event: "auth.login.failed",
 					security: true,
+					ip: toLoggableIp(ip),
 					email: maskEmail(normalizedEmail),
 					attemptNumber: user.failedLoginAttempts,
 					reason: "locked",
@@ -279,6 +281,7 @@ export async function recordFailedLogin(
 			{
 				event: "auth.account.locked",
 				security: true,
+				ip: toLoggableIp(ip),
 				email: maskEmail(normalizedEmail),
 				attemptNumber: newCount,
 				lockedUntil: lockedUntil.toISOString(),
@@ -290,6 +293,7 @@ export async function recordFailedLogin(
 			{
 				event: "auth.login.failed",
 				security: true,
+				ip: toLoggableIp(ip),
 				email: maskEmail(normalizedEmail),
 				attemptNumber: newCount,
 				reason: "invalid_credentials",

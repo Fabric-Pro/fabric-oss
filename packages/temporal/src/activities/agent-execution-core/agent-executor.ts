@@ -955,6 +955,7 @@ async function loadBuiltInToolsForAgent(
 					const { searchWebActivity } = await import("../fabric-ai");
 					const result = await searchWebActivity({
 						question: (args.query as string) || "",
+						maxResults: args.maxResults as number | undefined,
 						userId,
 						organizationId,
 					});
@@ -1003,6 +1004,7 @@ async function loadBuiltInToolsForAgent(
 					);
 					const result = await searchAndAnalyzeActivity({
 						question: (args.query as string) || "",
+						maxResults: args.maxResults as number | undefined,
 						pattern: ((args.pattern as string) ||
 							"summarize") as any,
 						userId,
@@ -1726,11 +1728,16 @@ export interface PreviewAgentTurnResult {
 	error?: string;
 }
 
+/** Tells the agent why it cannot change anything, so it does not claim to. */
+const PREVIEW_READ_ONLY_NOTE =
+	"This is a preview. Tools that change data in connected systems are switched off here. When the task needs one, say what a real run would do and that nothing was changed.";
+
 /**
  * Run a single agent turn for live preview purposes.
  *
- * Identical to executeAgentTurn but without Temporal-specific APIs (heartbeat,
- * cancellationSignal, event publishing). Safe to call from any async context.
+ * Like executeAgentTurn but without Temporal-specific APIs (heartbeat,
+ * cancellationSignal, event publishing) and without connected tools that write.
+ * Safe to call from any async context.
  *
  * AUTHORIZATION: Caller must pass an authenticated userId + organizationId.
  */
@@ -1759,12 +1766,20 @@ export async function previewAgentTurn(
 		const abortController = new AbortController();
 		const timer = setTimeout(() => abortController.abort(), timeoutMs);
 
-		// Load MCP tools
-		const { tools } = await loadMcpToolsForAgent(
+		// A preview has no run that could ask for approval, so the agent gets
+		// only the connected tools that a real run may use without asking.
+		const { tools: connectedTools } = await loadMcpToolsForAgent(
 			mcpConfigIds || [],
 			userId,
 			organizationId,
 		);
+		const tools = Object.fromEntries(
+			Object.entries(connectedTools).filter(
+				([name]) => classifyToolAccessLevel(name) === "READ",
+			),
+		);
+		const leavesOutWrites =
+			Object.keys(tools).length < Object.keys(connectedTools).length;
 
 		// Load built-in tools (no agentInstanceId / callingAgentId for preview)
 		if (builtInToolNames && builtInToolNames.length > 0) {
@@ -1787,7 +1802,11 @@ export async function previewAgentTurn(
 			},
 		});
 		const hasTools = Object.keys(tools).length > 0;
-		const fullSystemPrompt = buildFullSystemPrompt(systemPrompt);
+		const fullSystemPrompt = buildFullSystemPrompt(
+			leavesOutWrites
+				? `${systemPrompt}\n\n${PREVIEW_READ_ONLY_NOTE}`
+				: systemPrompt,
+		);
 		const messages = await buildConversationMessages([], userMessage);
 
 		const {

@@ -35,6 +35,7 @@ vi.mock("../redis-client", () => ({
 // ---------------------------------------------------------------------------
 
 import { db } from "@repo/database";
+import { logger } from "@repo/logs";
 import {
 	checkLoginAllowed,
 	clearLockout,
@@ -145,6 +146,67 @@ describe("brute-force protection service", () => {
 				expect(result.lockedUntil).toEqual(lockedUntil);
 				expect(result.retryAfterSeconds).toBeGreaterThan(0);
 			}
+		}
+	});
+
+	it.each([
+		{
+			name: "a locked account",
+			logged: { event: "auth.login.failed", reason: "locked" },
+			attempt: (ip: string) => {
+				(db.user.findFirst as Mock).mockResolvedValue(
+					mockUser({
+						lockedUntil: new Date(Date.now() + LOCKOUT_DURATION_MS),
+						failedLoginAttempts: LOCKOUT_THRESHOLD,
+					}),
+				);
+				return checkLoginAllowed(TEST_EMAIL, ip);
+			},
+		},
+		{
+			name: "invalid credentials",
+			logged: {
+				event: "auth.login.failed",
+				reason: "invalid_credentials",
+			},
+			attempt: (ip: string) => {
+				(db.user.findFirst as Mock).mockResolvedValue(mockUser());
+				(db.user.update as Mock).mockResolvedValue({
+					failedLoginAttempts: 1,
+				});
+				return recordFailedLogin(TEST_EMAIL, ip);
+			},
+		},
+		{
+			name: "the attempt that locks the account",
+			logged: { event: "auth.account.locked" },
+			attempt: (ip: string) => {
+				(db.user.findFirst as Mock).mockResolvedValue(
+					mockUser({ failedLoginAttempts: LOCKOUT_THRESHOLD - 1 }),
+				);
+				(db.user.update as Mock)
+					.mockResolvedValueOnce({
+						failedLoginAttempts: LOCKOUT_THRESHOLD,
+					})
+					.mockResolvedValueOnce({});
+				return recordFailedLogin(TEST_EMAIL, ip);
+			},
+		},
+	])("logs the client address for $name", async ({ logged, attempt }) => {
+		for (const [received, ip] of [
+			["203.0.113.7", "203.0.113.7"],
+			["2001:db8::7", "2001:db8::7"],
+			["example-host", "unknown"],
+			["203.0.113.7, 203.0.113.8", "unknown"],
+			["fe80::1%example", "unknown"],
+		] as const) {
+			vi.clearAllMocks();
+			await attempt(received);
+
+			expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
+				expect.objectContaining({ ...logged, ip }),
+				expect.any(String),
+			);
 		}
 	});
 

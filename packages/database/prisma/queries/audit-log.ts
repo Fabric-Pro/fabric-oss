@@ -190,6 +190,11 @@ export const AUDIT_ACTIONS = [
 	// A person approved, or later revoked, a coding agent signing in as them.
 	"account.oauth.consent_granted",
 	"account.oauth.consent_revoked",
+	// An OAuth client registered itself, or its registration or authorization
+	// request was refused. Written with a system actor and no organization.
+	"account.oauth.client_registered",
+	"account.oauth.client_registration_refused",
+	"account.oauth.authorization_refused",
 	"account.ai_provider.configured",
 	"account.ai_provider.updated",
 	"account.ai_provider.default_changed",

@@ -923,6 +923,7 @@ export async function createFabricTool(
 					);
 					const result = await searchAndAnalyzeActivity({
 						question: (args.query as string) || "",
+						maxResults: args.maxResults as number | undefined,
 						pattern: ((args.pattern as string) ||
 							"summarize") as any,
 						userId,

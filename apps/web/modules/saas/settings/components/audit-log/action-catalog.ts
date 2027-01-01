@@ -320,6 +320,27 @@ export const ACTION_CATALOG: Record<string, ActionDescriptor> = {
 		"warning",
 		"org",
 	),
+	"account.oauth.client_registered": D(
+		"account.oauth.client_registered",
+		"OAuth client registered",
+		Key,
+		"info",
+		"org",
+	),
+	"account.oauth.client_registration_refused": D(
+		"account.oauth.client_registration_refused",
+		"OAuth client registration refused",
+		ShieldAlert,
+		"warning",
+		"org",
+	),
+	"account.oauth.authorization_refused": D(
+		"account.oauth.authorization_refused",
+		"OAuth authorization refused",
+		ShieldAlert,
+		"warning",
+		"org",
+	),
 	"org.integration.connected": D(
 		"org.integration.connected",
 		"Integration connected",

@@ -8,7 +8,7 @@
 
 import { createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
 import { getTestInstance } from "better-auth/test";
-import { auditOAuthConsent } from "../../oauth-audit";
+import { auditOAuthConsent, auditOAuthRegistration } from "../../oauth-audit";
 import { enforceOAuthResourceBinding } from "../../oauth-project-binding";
 import {
 	createOAuthProviderPlugin,
@@ -47,11 +47,13 @@ export async function challengeOf(verifier: string): Promise<string> {
 	return Buffer.from(digest).toString("base64url");
 }
 
-export async function boot() {
+/** `originCheck` turns on the origin check, which Better Auth skips in tests. */
+export async function boot({ originCheck = false } = {}) {
 	const instance = await getTestInstance({
 		baseURL: APP_URL,
 		plugins: [createOAuthProviderPlugin(APP_URL)],
 		disabledPaths: [...OAUTH_DISABLED_PATHS],
+		...(originCheck ? { advanced: { disableOriginCheck: false } } : {}),
 		// The registration policy and the resource binding live in the app's
 		// global before-hook; the harness applies the same functions so the
 		// requests go through them.
@@ -87,6 +89,7 @@ export async function boot() {
 				if (ctx.path === "/oauth2/consent") {
 					await auditOAuthConsent(ctx);
 				}
+				auditOAuthRegistration(ctx);
 			}),
 		},
 	});

@@ -5,8 +5,13 @@ import { router } from "./router";
 import {
 	createRpcErrorCaptureInterceptor,
 	createRpcErrorLoggingInterceptor,
+	createRpcProcedureIndex,
 	createRpcRouteTemplateCaptureInterceptor,
 } from "./rpc-error-logging";
+
+// Filled through the handler's `filter`, which excludes nothing here, so that
+// error logs can name a registered procedure without quoting the request URL.
+const rpcProcedures = createRpcProcedureIndex();
 
 // `ResponseHeadersPlugin` injects `context.resHeaders` and merges it into
 // whatever response the procedure produces, including error responses. The
@@ -23,9 +28,11 @@ import {
 // once the status is decided), not `clientInterceptors`.
 export const rpcHandler = new RPCHandler(router, {
 	plugins: [new ResponseHeadersPlugin()],
+	filter: rpcProcedures.filter,
 	interceptors: [createRpcErrorCaptureInterceptor()],
-	clientInterceptors: [createRpcRouteTemplateCaptureInterceptor()],
-	rootInterceptors: [createRpcErrorLoggingInterceptor()],
+	rootInterceptors: [
+		createRpcErrorLoggingInterceptor({ findProcedure: rpcProcedures.find }),
+	],
 });
 
 // The REST (OpenAPI) handler is built on the first non-RPC request, from the

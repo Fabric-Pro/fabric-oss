@@ -71,7 +71,11 @@ an `as const` array of 56+ action keys grouped by category prefix:
   `org.member.removed` attributes removal of another member to the session actor;
   `org.member.left` records a voluntary departure (`/organization/leave`, or a
   member removing themselves) with the leaving user as both actor and resource.
-- `account.*` — personal API key lifecycle
+- `account.*` — personal API key lifecycle, and the OAuth authorization server:
+  consent granted or revoked, `account.oauth.client_registered`,
+  `account.oauth.client_registration_refused` and
+  `account.oauth.authorization_refused` (see
+  [OAuth registration and refusals](#oauth-registration-and-refusals))
 - `project.*`, `story.*` — project + feature management
 - `audit.*` — viewer + export + retention + REST API requests
 - `admin.*` — staff-only actions (e.g. `admin.auditLog.viaApiKey`)
@@ -374,6 +378,80 @@ The gateway schedules the insert in the background. The audit ledger collapses
 repeated refusals from the same user in the same organization for the same tool
 and schema argument path within a short window. Each type refusal emits a
 console warning.
+
+### OAuth registration and refusals
+
+`POST /api/auth/oauth2/register` and `/api/auth/oauth2/authorize` accept callers
+who are not signed in, so their rows have a system actor and neither a user nor
+an organization. No organization or personal scope matches such a row: it is not
+returned by the viewer, the export or the REST API, and is read from the
+database or from the sealed export.
+
+- `account.oauth.client_registered` carries the client id and name, client type,
+  requested scopes and redirect URI hosts.
+- `account.oauth.client_registration_refused` carries a reason code only. A
+  request whose body was not JSON, or that the rate limit turned away, is not
+  recorded.
+- `account.oauth.authorization_refused` carries a reason code, the refused
+  parameter's name when the answer identifies one, and the client id as sent in
+  the query. The client id is null for a form `POST` and for a query that repeats
+  it. One warning log event accompanies each row.
+
+A reason code comes from the fixed list in `packages/auth/lib/oauth-refusal.ts`.
+At either endpoint, a 4xx JSON answer with any other code or with no OAuth
+`error`, such as the origin check's, and one whose body could not be read are
+recorded as `unspecified`. A 404, a 429, and the router's answer to a body that
+is not JSON or to another media type are not refusals.
+
+The authorization rows are a signal for bursts of refused requests, not a
+complete record. A refusal is recorded when:
+
+- Fabric itself refuses the requested project, wherever the answer goes;
+- the answer is a 4xx JSON error, such as a malformed project resource, a DPoP
+  request, a form `POST` from an untrusted origin, or a person who may not
+  authorize an agent; or
+- the provider answers on the server's error page, `/api/auth/error`, which it
+  does for an unknown or disabled client, a redirect URI the client did not
+  register, and an unsupported `select_account` prompt.
+
+A refusal the provider delivers to the client's own redirect URI is not
+recorded, because that URL also holds whatever the client registered in it and
+cannot be read reliably. With a registered client and redirect URI this covers
+an invalid scope, response type, resource, claims or other malformed parameter, a
+missing or unsupported PKCE challenge, and a `prompt=none` request that would
+need the person. An authorization refused while it resumes inside sign-in,
+consent or continue is answered by those endpoints and is not recorded either.
+
+`packages/api/lib/oauth-refusal-audit.ts` records both refusals in the
+background, from a copy of the answer. The body of a JSON answer is read only
+when it is a byte stream, which the provider's answers are; they declare no
+`content-length` to decide from first. It is read into one buffer of 64 KiB and a
+byte, so no read takes more than that, and given up after a second, by a timer
+and by the clock. A JSON answer that is longer, later or not a byte stream is not
+parsed: a 4xx one is recorded as `unspecified`, and an authorization answered on
+the error page as such JSON is not recorded. These limits are on what the audit
+step takes from the copy. The copy is a branch of the response stream, so a chunk
+that the client's own read takes from the producer is also queued on it until it
+is cancelled.
+
+How many rows one client can cause:
+
+- Authorization refusals: about ten a minute per client address (the shared
+  limiter's window is approximate), with one allowance for all callers whose
+  address is unknown. Past that, or when the limiter does not answer within a
+  second, a refusal leaves neither a row nor a warning.
+- Registrations, accepted or refused: at most one row for each request the
+  endpoint answers, with no separate allowance. The shared limit in
+  `packages/api/lib/auth-rate-limit.ts` allows ten requests a minute per client
+  address, but lets a request through when its store does not answer within five
+  seconds, and tells callers without a known address apart by headers they
+  choose. In production the provider also allows five a minute per address on
+  each server instance. Neither is a strict bound on the number of rows.
+
+Text taken from the request is cut to a fixed length and stripped of control
+characters. An address is recorded in one spelling, which is also what the
+allowance counts by: IPv6 in its shortest form, an IPv4 address in IPv6 form as
+IPv4, and anything that is not an address as `unknown`.
 
 ## Performance characteristics
 

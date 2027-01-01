@@ -686,6 +686,8 @@ export interface ScrapeAndAnalyzeOutput {
 export interface SearchWebInput {
 	/** Search question/query */
 	question: string;
+	/** Results to fetch, up to 20. The Fabric AI server fallback takes no number. */
+	maxResults?: number;
 	/** User ID for Jina API key resolution */
 	userId?: string;
 	/** Organization ID for Jina API key resolution */
@@ -703,6 +705,8 @@ export interface SearchAndAnalyzeInput
 	extends Pick<UsageOrigin, "frameId" | "workflowExecutionId"> {
 	/** Search question/query */
 	question: string;
+	/** Results to fetch, up to 20. The Fabric AI server fallback takes no number. */
+	maxResults?: number;
 	/** Pattern to execute on the search results */
 	pattern: FabricPattern;
 	/** User ID for API key resolution (required for hybrid mode) */
@@ -738,7 +742,17 @@ export interface SearchAndAnalyzeOutput {
 	};
 }
 
-const SEARCH_MAX_RESULTS = 10;
+const DEFAULT_SEARCH_RESULTS = 10;
+const MAX_SEARCH_RESULTS = 20;
+
+/**
+ * The number of results the model asked for, or undefined when it gave none.
+ * Plan steps pass their arguments unchecked, so it can arrive as text.
+ */
+function requestedResults(maxResults: number | undefined): number | undefined {
+	const count = Math.trunc(Number(maxResults));
+	return count >= 1 ? Math.min(count, MAX_SEARCH_RESULTS) : undefined;
+}
 
 /** Renders provider results as markdown: title, URL, then content or snippet. */
 function formatSearchResults(results: SearchResult[]): string {
@@ -767,14 +781,16 @@ function formatSearchResults(results: SearchResult[]): string {
 async function searchWithTenantProvider(
 	providerConfig: { apiKey: string; providerName: string },
 	question: string,
+	maxResults: number | undefined,
 ): Promise<string | null> {
 	logger.info(`[Fabric AI] Searching via ${providerConfig.providerName}`);
+	const requested = requestedResults(maxResults);
 	if (providerConfig.providerName === "jina") {
 		await guardDispatch();
 		throwIfDispatchStopped();
 		const result = await createJinaClient({
 			apiKey: providerConfig.apiKey,
-		}).search(question);
+		}).search(question, requested);
 		if (!result.success) {
 			throw new Error(result.error ?? "Jina search failed");
 		}
@@ -791,7 +807,7 @@ async function searchWithTenantProvider(
 	await guardDispatch();
 	throwIfDispatchStopped();
 	const response = await provider.search(question, {
-		maxResults: SEARCH_MAX_RESULTS,
+		maxResults: requested ?? DEFAULT_SEARCH_RESULTS,
 		category: "general",
 	});
 	return formatSearchResults(response.results);
@@ -1042,7 +1058,11 @@ export async function searchWebActivity(
 				input.organizationId,
 			);
 			const results = providerConfig
-				? await searchWithTenantProvider(providerConfig, input.question)
+				? await searchWithTenantProvider(
+						providerConfig,
+						input.question,
+						input.maxResults,
+					)
 				: null;
 
 			if (providerConfig && results !== null) {
@@ -1143,6 +1163,7 @@ async function searchAndAnalyzeActivityInternal(
 					const formatted = await searchWithTenantProvider(
 						providerConfig,
 						input.question,
+						input.maxResults,
 					);
 					if (formatted) {
 						searchResults = formatted;

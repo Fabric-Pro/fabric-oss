@@ -44,18 +44,34 @@
  * unchanged, verified in the source above) to carry the captured error from
  * where it is thrown to where the status is known.
  *
- * Never logs the input payload — only the procedure path, the error's code/
- * status, and a message truncated to 300 characters. `correlationId` is not
- * added explicitly: `@repo/logs`'s own AsyncLocalStorage reporter stamps it
- * onto every entry (see `packages/logs/lib/logger.ts`).
+ * Never logs the input payload — only the endpoint, the client address, the
+ * error's code/status, and a message truncated to 300 characters. The
+ * endpoint is a string the router declares, never text from the request URL:
+ * a pathname can hold an id or a share token, and can reach this log without
+ * having matched anything, because a lazy module router is chosen by path
+ * prefix and may fail to load before the exact lookup
+ * (`StandardRPCMatcher.match`). Each handler has one source for the string:
+ *
+ *   - RPC: `createRpcProcedureIndex`, filled from the router definition.
+ *   - OpenAPI: `createRpcRouteTemplateCaptureInterceptor`, which runs only
+ *     for a matched procedure.
+ *
+ * With nothing from that source, `procedure` is "unknown" and `path` is left
+ * out (`rpc-error-logging.test.ts` covers each point of failure).
+ * `correlationId` is not added explicitly: `@repo/logs`'s own
+ * AsyncLocalStorage reporter stamps it onto every entry (see
+ * `packages/logs/lib/logger.ts`).
  */
 
 import { ORPCError } from "@orpc/client";
+import { toHttpPath } from "@orpc/client/standard";
 import type { Context, ProcedureClientInterceptorOptions } from "@orpc/server";
 import type {
 	StandardHandleResult,
 	StandardHandlerInterceptorOptions,
 } from "@orpc/server/standard";
+import { getTrustedClientIp } from "@repo/auth/lib/client-ip";
+import { toLoggableIp } from "@repo/auth/lib/loggable-ip";
 import { logger } from "@repo/logs";
 import {
 	findProviderCredentialRejection,
@@ -73,7 +89,9 @@ import {
  */
 type RpcInterceptor<T extends Context> = (
 	options: StandardHandlerInterceptorOptions<T> & {
-		next: () => Promise<StandardHandleResult>;
+		next: (
+			options?: StandardHandlerInterceptorOptions<T>,
+		) => Promise<StandardHandleResult>;
 	},
 ) => Promise<StandardHandleResult>;
 
@@ -99,48 +117,76 @@ function truncateMessage(message: string): string {
 }
 
 /**
- * Safe fallback when a handler cannot expose a matched route template. The
- * client interceptor records the authoritative template for matched procedures;
- * this avoids leaking identifier-shaped path segments for pre-match failures.
+ * The trusted client address, or nothing when the request carries no headers.
+ * oRPC's fetch adapter hands interceptors a plain object of lower-cased
+ * header names, not a `Headers`.
  */
-function procedurePathFromRequest(
-	url: URL,
-	prefix: string | undefined,
-): string {
-	const pathname = prefix ? url.pathname.replace(prefix, "") : url.pathname;
-	return pathname
-		.replace(/^\/+|\/+$/g, "")
-		.split("/")
-		.map((segment) =>
-			/^(?:\d+|[0-9a-f]{8}-[0-9a-f-]{27}|[a-z]+_[a-zA-Z0-9]{6,}|[a-zA-Z0-9]{20,})$/i.test(
-				segment,
-			)
-				? ":id"
-				: segment,
-		)
-		.join("/");
-}
-
-function routeTemplateFromContext(context: Context): string | undefined {
-	if (
-		typeof context === "object" &&
-		context !== null &&
-		"routeTemplate" in context &&
-		typeof context.routeTemplate === "string"
-	) {
-		return context.routeTemplate;
+function clientAddress(
+	request: StandardHandlerInterceptorOptions<Context>["request"] | undefined,
+): { ip?: string } {
+	const headers = request?.headers;
+	if (!headers) {
+		return {};
 	}
-	return undefined;
+	const ip = getTrustedClientIp({
+		get: (name) => {
+			const value = headers[name];
+			return Array.isArray(value) ? value.join(", ") : value;
+		},
+	});
+	return { ip: toLoggableIp(ip) };
 }
 
-/** Captures the OpenAPI route template after matching, before execution. */
+/**
+ * The procedures an `RPCHandler` has registered. Pass `filter` to the handler:
+ * its matcher calls it once per procedure, for a lazy module router only after
+ * that module loads. `find` looks a request up by the matcher's own key and
+ * returns the router's string for it, so an unregistered pathname yields
+ * nothing, and the lookup cannot load a module.
+ */
+export function createRpcProcedureIndex() {
+	const procedures = new Map<string, string>();
+	return {
+		filter: ({ path }: { path: readonly string[] }): boolean => {
+			procedures.set(toHttpPath(path), path.join("/"));
+			return true;
+		},
+		find: (url: URL, prefix: string | undefined): string | undefined => {
+			const pathname = prefix
+				? url.pathname.replace(prefix, "")
+				: url.pathname;
+			return procedures.get(`/${pathname.replace(/^\/|\/$/g, "")}`);
+		},
+	};
+}
+
+/**
+ * Where the capture interceptor leaves the endpoint for the logging
+ * interceptor: one holder per request, carried in the context. A holder rather
+ * than a plain context value, because a plugin between the two may pass on a
+ * copy of the context, as `ResponseHeadersPlugin` does.
+ */
+const MATCHED_ENDPOINT = Symbol("matchedEndpoint");
+
+interface MatchedEndpoint {
+	name?: string;
+}
+
+/**
+ * Names the matched procedure before its middleware runs: the route template
+ * it declares, or its path in the router. Both come from the router's
+ * definition, never from the request.
+ */
 export function createRpcRouteTemplateCaptureInterceptor<
 	T extends Context = Context,
 >(): RpcClientInterceptor<T> {
 	return async (options) => {
-		const template = options.procedure["~orpc"].route.path;
-		if (typeof template === "string") {
-			Object.assign(options.context, { routeTemplate: template });
+		const { [MATCHED_ENDPOINT]: matched } = options.context as {
+			[MATCHED_ENDPOINT]?: MatchedEndpoint;
+		};
+		if (matched) {
+			matched.name =
+				options.procedure["~orpc"].route.path ?? options.path.join("/");
 		}
 		return await options.next();
 	};
@@ -251,12 +297,29 @@ export function createRpcErrorCaptureInterceptor<
  * always resolves. Logs exactly once, from `response.status` — 4xx as
  * `logger.warn`, 5xx as `logger.error` with the captured `Error` (if the
  * failure originated as one) so its stack survives.
+ *
+ * `path` names the endpoint for every status. `procedure` does too, except on
+ * a 401, where it stays "anonymous": Application Insights sampling keys on it
+ * (`SAMPLING_KEY_DISCRIMINANT_FIELDS` in `packages/observability`), so signed
+ * out traffic shares one budget however many endpoints it calls.
+ *
+ * `findProcedure` names an `RPCHandler`'s procedures
+ * (`createRpcProcedureIndex`), a request refused while its input is decoded
+ * included. Without it the name comes from
+ * `createRpcRouteTemplateCaptureInterceptor`, which such a request never
+ * reaches, so its entry names no endpoint.
  */
-export function createRpcErrorLoggingInterceptor<
-	T extends Context = Context,
->(): RpcInterceptor<T> {
+export function createRpcErrorLoggingInterceptor<T extends Context = Context>({
+	findProcedure,
+}: {
+	findProcedure?: ReturnType<typeof createRpcProcedureIndex>["find"];
+} = {}): RpcInterceptor<T> {
 	return async (options) => {
-		const result = await options.next();
+		const matched: MatchedEndpoint = {};
+		const result = await options.next({
+			...options,
+			context: { ...options.context, [MATCHED_ENDPOINT]: matched },
+		});
 		const status = result.response?.status;
 		if (status === undefined || status < 400) {
 			return result;
@@ -267,16 +330,14 @@ export function createRpcErrorLoggingInterceptor<
 
 		const error = capturedErrors.get(options.request);
 		capturedErrors.delete(options.request);
+		const endpoint = findProcedure
+			? findProcedure(options.request.url, options.prefix)
+			: matched.name;
 		const fields = {
 			event: "rpc.error" as const,
-			procedure:
-				status === 401
-					? "anonymous"
-					: (routeTemplateFromContext(options.context) ??
-						procedurePathFromRequest(
-							options.request.url,
-							options.prefix,
-						)),
+			procedure: status === 401 ? "anonymous" : (endpoint ?? "unknown"),
+			...(endpoint ? { path: endpoint } : {}),
+			...clientAddress(options.request),
 			code: deriveCode(error, status),
 			status,
 			message: truncateMessage(deriveMessage(error, status)),
