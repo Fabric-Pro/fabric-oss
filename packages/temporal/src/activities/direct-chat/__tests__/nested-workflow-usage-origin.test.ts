@@ -56,6 +56,7 @@ async function execute(tools: Record<string, unknown>, name: string) {
 	}
 	return selected.execute({
 		query: "summary",
+		maxResults: 3,
 		prompt: "boat",
 		text: "speech",
 		url: "https://example.com",
@@ -119,6 +120,18 @@ describe("nested workflow tool usage", () => {
 			expect(mocks.analysis.mock.calls[0][0]).toMatchObject(usageOrigin);
 		},
 	);
+
+	it("passes the number of results to fabric_search_and_analyze", async () => {
+		const tools = await createBuiltInTools({
+			...context,
+			enabledFabricToolIds: ["fabric_search_and_analyze"],
+		});
+		await execute(tools, "fabric_search_and_analyze");
+		expect(mocks.analysis.mock.calls[0][0]).toMatchObject({
+			question: "summary",
+			maxResults: 3,
+		});
+	});
 
 	it.each(["fabric_generate_image", "fabric_text_to_speech"])(
 		"forwards explicit secondary metadata to %s",

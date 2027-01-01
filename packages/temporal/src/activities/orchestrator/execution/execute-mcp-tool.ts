@@ -1944,6 +1944,7 @@ async function executeMcpToolImpl(
 				case "fabric_web_search": {
 					const result = await fabricAi.searchWebActivity({
 						question: (args.query as string) || "",
+						maxResults: args.maxResults as number | undefined,
 						userId: input.userId,
 						organizationId: input.organizationId,
 					});
@@ -1955,6 +1956,7 @@ async function executeMcpToolImpl(
 				case "fabric_search_and_analyze": {
 					const result = await fabricAi.searchAndAnalyzeActivity({
 						question: (args.query as string) || "",
+						maxResults: args.maxResults as number | undefined,
 						pattern: (args.pattern as any) || "summarize",
 						userId: input.userId,
 						organizationId: input.organizationId,

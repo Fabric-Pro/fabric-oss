@@ -50,6 +50,19 @@ beforeEach(() => {
 	vi.mocked(extendOAuthAuthorizationResource).mockClear();
 });
 
+/**
+ * Every audit row written from this call on. Registering the client has already
+ * written one by the time a test takes it, before it consents.
+ */
+function auditsFromHere() {
+	const before = vi.mocked(recordAudit).mock.calls.length;
+	return () =>
+		vi
+			.mocked(recordAudit)
+			.mock.calls.slice(before)
+			.map(([row]) => row);
+}
+
 const PROJECT_ONE = `${APP_URL}/api/mcp-gateway/projects/project-example-one`;
 const PROJECT_TWO = `${APP_URL}/api/mcp-gateway/projects/project-example-two`;
 const API_PROJECT_ONE = `${APP_URL}/api/v1/projects/project-example-one`;
@@ -1034,13 +1047,15 @@ describe("consenting to what the page showed", () => {
 			resource: PROJECT_ONE,
 		});
 
+		const audited = auditsFromHere();
+
 		const consent = await postConsent(ctx, response);
 
 		expect(consent.status).toBe(200);
 		expect(
 			(await rowsOf(ctx, "oauthConsent")).map((row) => row.referenceId),
 		).toEqual([REFERENCE_ONE]);
-		expect(recordAudit).toHaveBeenCalledWith(
+		expect(audited()).toEqual([
 			expect.objectContaining({
 				action: "account.oauth.consent_granted",
 				organizationId: ORGANIZATION_ID,
@@ -1048,7 +1063,7 @@ describe("consenting to what the page showed", () => {
 					projectId: "project-example-one",
 				}),
 			}),
-		);
+		]);
 	});
 
 	it("audits an organization consent without a project", async () => {
@@ -1058,22 +1073,33 @@ describe("consenting to what the page showed", () => {
 			resource: ORGANIZATION_WIDE,
 		});
 
+		const audited = auditsFromHere();
+
 		const consent = await postConsent(ctx, response);
 
 		expect(consent.status).toBe(200);
-		expect(recordAudit).toHaveBeenCalledOnce();
-		const [audited] = vi.mocked(recordAudit).mock.calls[0];
-		expect(audited.organizationId).toBe(ORGANIZATION_ID);
-		expect(audited.metadata).not.toHaveProperty("projectId");
+		const rows = audited();
+		expect(rows).toEqual([
+			expect.objectContaining({
+				action: "account.oauth.consent_granted",
+				organizationId: ORGANIZATION_ID,
+			}),
+		]);
+		expect(rows[0]?.metadata).not.toHaveProperty("projectId");
 	});
 
 	describe("refuses, and asks for the connection to be started again, when", () => {
-		async function expectRefused(ctx: Harness, consent: Response) {
+		async function expectRefused(
+			ctx: Harness,
+			post: () => Promise<Response>,
+		) {
+			const audited = auditsFromHere();
+			const consent = await post();
 			expect(consent.status).toBe(400);
 			expect(await consent.json()).toMatchObject(START_AGAIN);
 			expect(await rowsOf(ctx, "oauthConsent")).toHaveLength(0);
 			expect(await issuedCodes(ctx)).toHaveLength(0);
-			expect(recordAudit).not.toHaveBeenCalled();
+			expect(audited()).toEqual([]);
 		}
 
 		it("the binding was cleared after the page loaded", async () => {
@@ -1085,12 +1111,12 @@ describe("consenting to what the page showed", () => {
 			const shown = pageShows(response);
 			fixtures.bindings.clear();
 
-			const consent = await postConsent(ctx, response, {
-				[OAUTH_DISPLAYED_BINDING_FIELD]: shown,
-				[OAUTH_DISPLAYED_ORGANIZATION_FIELD]: ORGANIZATION_ID,
-			});
-
-			await expectRefused(ctx, consent);
+			await expectRefused(ctx, () =>
+				postConsent(ctx, response, {
+					[OAUTH_DISPLAYED_BINDING_FIELD]: shown,
+					[OAUTH_DISPLAYED_ORGANIZATION_FIELD]: ORGANIZATION_ID,
+				}),
+			);
 		});
 
 		it("the binding was replaced by another project after the page loaded", async () => {
@@ -1104,12 +1130,12 @@ describe("consenting to what the page showed", () => {
 				row.projectId = "project-example-two";
 			}
 
-			const consent = await postConsent(ctx, response, {
-				[OAUTH_DISPLAYED_BINDING_FIELD]: shown,
-				[OAUTH_DISPLAYED_ORGANIZATION_FIELD]: ORGANIZATION_ID,
-			});
-
-			await expectRefused(ctx, consent);
+			await expectRefused(ctx, () =>
+				postConsent(ctx, response, {
+					[OAUTH_DISPLAYED_BINDING_FIELD]: shown,
+					[OAUTH_DISPLAYED_ORGANIZATION_FIELD]: ORGANIZATION_ID,
+				}),
+			);
 		});
 
 		it("the page showed no project and a binding is live", async () => {
@@ -1119,12 +1145,12 @@ describe("consenting to what the page showed", () => {
 				resource: PROJECT_ONE,
 			});
 
-			const consent = await postConsent(ctx, response, {
-				[OAUTH_DISPLAYED_BINDING_FIELD]: null,
-				[OAUTH_DISPLAYED_ORGANIZATION_FIELD]: ORGANIZATION_ID,
-			});
-
-			await expectRefused(ctx, consent);
+			await expectRefused(ctx, () =>
+				postConsent(ctx, response, {
+					[OAUTH_DISPLAYED_BINDING_FIELD]: null,
+					[OAUTH_DISPLAYED_ORGANIZATION_FIELD]: ORGANIZATION_ID,
+				}),
+			);
 		});
 
 		it("the page showed a project and no binding is live", async () => {
@@ -1134,14 +1160,14 @@ describe("consenting to what the page showed", () => {
 				resource: ORGANIZATION_WIDE,
 			});
 
-			const consent = await postConsent(ctx, response, {
-				[OAUTH_DISPLAYED_BINDING_FIELD]: {
-					projectId: "project-example-one",
-					audience: "mcp",
-				},
-			});
-
-			await expectRefused(ctx, consent);
+			await expectRefused(ctx, () =>
+				postConsent(ctx, response, {
+					[OAUTH_DISPLAYED_BINDING_FIELD]: {
+						projectId: "project-example-one",
+						audience: "mcp",
+					},
+				}),
+			);
 		});
 
 		it("the page showed the other audience of the project", async () => {
@@ -1151,14 +1177,14 @@ describe("consenting to what the page showed", () => {
 				resource: PROJECT_ONE,
 			});
 
-			const consent = await postConsent(ctx, response, {
-				[OAUTH_DISPLAYED_BINDING_FIELD]: {
-					projectId: "project-example-one",
-					audience: "api",
-				},
-			});
-
-			await expectRefused(ctx, consent);
+			await expectRefused(ctx, () =>
+				postConsent(ctx, response, {
+					[OAUTH_DISPLAYED_BINDING_FIELD]: {
+						projectId: "project-example-one",
+						audience: "api",
+					},
+				}),
+			);
 		});
 
 		it("the request does not say what was shown", async () => {
@@ -1168,9 +1194,7 @@ describe("consenting to what the page showed", () => {
 				resource: ORGANIZATION_WIDE,
 			});
 
-			const consent = await postConsent(ctx, response, {});
-
-			await expectRefused(ctx, consent);
+			await expectRefused(ctx, () => postConsent(ctx, response, {}));
 		});
 
 		it("what it says was shown is neither a project nor an explicit none", async () => {
@@ -1179,6 +1203,8 @@ describe("consenting to what the page showed", () => {
 			const response = await authorize(ctx, client.client_id, {
 				resource: PROJECT_ONE,
 			});
+
+			const audited = auditsFromHere();
 
 			for (const shown of [
 				"project-example-one",
@@ -1197,6 +1223,7 @@ describe("consenting to what the page showed", () => {
 			}
 			expect(await rowsOf(ctx, "oauthConsent")).toHaveLength(0);
 			expect(await issuedCodes(ctx)).toHaveLength(0);
+			expect(audited()).toEqual([]);
 		});
 
 		it("the binding is about to lapse", async () => {
@@ -1209,9 +1236,7 @@ describe("consenting to what the page showed", () => {
 				row.expiresAt = Date.now() + 30 * 1000;
 			}
 
-			const consent = await postConsent(ctx, response);
-
-			await expectRefused(ctx, consent);
+			await expectRefused(ctx, () => postConsent(ctx, response));
 		});
 	});
 
@@ -1222,6 +1247,8 @@ describe("consenting to what the page showed", () => {
 			resource: PROJECT_ONE,
 		});
 		fixtures.bindings.clear();
+
+		const audited = auditsFromHere();
 
 		const denial = await ctx.call("/oauth2/consent", {
 			method: "POST",
@@ -1236,7 +1263,7 @@ describe("consenting to what the page showed", () => {
 		expect(((await denial.json()) as { url: string }).url).toContain(
 			"error=access_denied",
 		);
-		expect(recordAudit).not.toHaveBeenCalled();
+		expect(audited()).toEqual([]);
 	});
 });
 

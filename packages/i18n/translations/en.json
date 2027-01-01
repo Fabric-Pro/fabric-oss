@@ -2145,7 +2145,10 @@
 					},
 					"oauth": {
 						"consent_granted": "Coding agent connected",
-						"consent_revoked": "Coding agent revoked"
+						"consent_revoked": "Coding agent revoked",
+						"client_registered": "OAuth client registered",
+						"client_registration_refused": "OAuth client registration refused",
+						"authorization_refused": "OAuth authorization refused"
 					},
 					"ai_provider": {
 						"configured": "AI provider configured",

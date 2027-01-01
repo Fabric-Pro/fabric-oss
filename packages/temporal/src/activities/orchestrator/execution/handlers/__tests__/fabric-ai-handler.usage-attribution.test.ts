@@ -21,6 +21,7 @@ const h = vi.hoisted(() => ({
 	fabricAi: {
 		analyzeYouTubeVideo: vi.fn(),
 		scrapeAndAnalyzeActivity: vi.fn(),
+		searchWebActivity: vi.fn(),
 		searchAndAnalyzeActivity: vi.fn(),
 		executeFabricPattern: vi.fn(),
 		transcribeAudioActivity: vi.fn(),
@@ -199,6 +200,23 @@ describe("Fabric step media usage", () => {
 					]
 				)[0].usageConversationId,
 			).toBe(conversationId);
+		},
+	);
+});
+
+describe("FabricAiHandler — web search", () => {
+	it.each([
+		["fabric_web_search", "searchWebActivity"],
+		["fabric_search_and_analyze", "searchAndAnalyzeActivity"],
+	] as const)(
+		"%s passes the number of results to %s",
+		async (toolName, activity) => {
+			await run(stepInput(toolName, { query: "q", maxResults: 3 }));
+
+			expect(h.fabricAi[activity].mock.calls[0][0]).toMatchObject({
+				question: "q",
+				maxResults: 3,
+			});
 		},
 	);
 });

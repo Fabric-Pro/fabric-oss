@@ -1,5 +1,16 @@
 # fabric-app
 
+## 1.19.6
+
+### Patch Changes
+
+- 121981d: Testing a draft agent no longer lets it use connected tools that would need an approval in a real run, such as tools that create or change data.
+- 121981d: The audit log now records dynamically registered OAuth clients, refused registrations, and authorization requests refused before they reach the client's redirect URI or for lack of project access, each refusal with a reason code and subject to rate limits.
+- 121981d: The unused username sign-in and username availability endpoints are no longer served. Email sign-in failure and account lockout warnings now include client address information. RPC and OpenAPI error logs include client address information and identify the endpoint when available.
+- 121981d: Updated the js-yaml, ws and @grpc/grpc-js dependencies to versions that include upstream security fixes.
+- 121981d: The database now validates the existing rule that limits system-enforced prompt bindings to system-scope agent defaults against the rows stored before the rule was added.
+- 121981d: Web searches by agents and in chat now fetch the number of results the assistant asks for, up to 20, instead of a fixed number.
+
 ## 1.19.5
 
 ### Patch Changes

@@ -338,6 +338,7 @@ export class FabricAiHandler implements StepHandler {
 
 				const searchResult = await fabricAi.searchWebActivity({
 					question: query,
+					maxResults: stepInputs?.maxResults as number | undefined,
 					userId: input.userId,
 					organizationId: input.organizationId,
 				});
@@ -365,6 +366,7 @@ export class FabricAiHandler implements StepHandler {
 
 				const analyzeResult = await fabricAi.searchAndAnalyzeActivity({
 					question: query,
+					maxResults: stepInputs?.maxResults as number | undefined,
 					pattern: pattern as any,
 					userId: input.userId,
 					organizationId: input.organizationId,

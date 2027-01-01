@@ -29,6 +29,7 @@ import {
 	providerCredentialErrorBody,
 } from "./lib/error-response";
 import { lazyRoutes } from "./lib/lazy-routes";
+import { auditOAuthRefusals } from "./lib/oauth-refusal-audit";
 import { generateRouterOpenApiSchema } from "./lib/openapi-generator";
 import { mergeOpenApiSchemas } from "./lib/openapi-schema";
 import { syncProviderRegistryOnce } from "./lib/provider-registry-sync";
@@ -87,6 +88,10 @@ export const app = new Hono()
 	.use(applicationCorsMiddleware)
 	// Auth rate limiting - runs before Better Auth to throttle brute force attempts
 	.use("/auth/*", authRateLimitMiddleware())
+	// Record registrations and authorization requests the OAuth provider refuses.
+	// Here rather than in a Better Auth hook: hooks.after does not run when a
+	// before hook or a plugin's onRequest refuses
+	.use("/auth/*", auditOAuthRefusals())
 	// Auth handler
 	.on(["POST", "GET"], "/auth/*", async (c) => {
 		try {

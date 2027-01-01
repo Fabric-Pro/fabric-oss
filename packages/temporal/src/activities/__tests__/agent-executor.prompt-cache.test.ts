@@ -51,6 +51,7 @@ vi.mock("../lib/get-search-provider", () => ({
 	resolveSearchProviderForTenant: async () => null,
 }));
 vi.mock("../fabric-ai", () => ({
+	searchWebActivity: mocks.analysis,
 	searchAndAnalyzeActivity: mocks.analysis,
 	scrapeAndAnalyzeActivity: mocks.analysis,
 }));
@@ -240,6 +241,30 @@ describe("executeAgentTurn nested tool attribution", () => {
 				projectId: "project",
 				frameId: "frame-example",
 				workflowExecutionId: "execution-example",
+			});
+		},
+	);
+
+	it.each(["fabric_web_search", "fabric_search_and_analyze"])(
+		"%s fetches the number of results the model asks for",
+		async (name) => {
+			const call = await capture(
+				runners.executeAgentTurn,
+				"OPENAI",
+				"example-model",
+				{ builtInToolNames: ["web-search"] },
+			);
+			const tools = call.tools as Record<
+				string,
+				{ execute: (args: unknown, options: unknown) => unknown }
+			>;
+			await tools[name].execute(
+				{ query: "q", maxResults: 3 },
+				{ toolCallId: "call", messages: [], context: undefined },
+			);
+			expect(mocks.analysis.mock.calls[0][0]).toMatchObject({
+				question: "q",
+				maxResults: 3,
 			});
 		},
 	);

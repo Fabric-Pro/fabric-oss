@@ -1745,7 +1745,10 @@
 					},
 					"oauth": {
 						"consent_granted": "Coding-Agent verbunden",
-						"consent_revoked": "Coding-Agent widerrufen"
+						"consent_revoked": "Coding-Agent widerrufen",
+						"client_registered": "OAuth-Client registriert",
+						"client_registration_refused": "OAuth-Client-Registrierung abgelehnt",
+						"authorization_refused": "OAuth-Autorisierung abgelehnt"
 					},
 					"ai_provider": {
 						"configured": "KI-Anbieter konfiguriert",

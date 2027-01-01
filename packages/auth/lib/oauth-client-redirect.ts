@@ -9,11 +9,16 @@
  */
 
 import { APIError } from "better-auth/api";
+import {
+	markAuthorizationRefused,
+	type OAuthRefusalReason,
+} from "./oauth-refusal";
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "[::1]", "localhost"]);
 
 export interface AuthorizeRefusalContext {
 	headers?: Headers;
+	request?: Request;
 	redirect(url: string): Error;
 	context: { baseURL: string };
 }
@@ -65,15 +70,16 @@ function isRegisteredRedirectUri(
  * The error to throw for a refused authorization: a redirect to the client's
  * registered `redirect_uri` carrying the refusal, or the plain error answer
  * when the `redirect_uri` is not one the client registered or the caller asked
- * for JSON.
+ * for JSON. Marks the request as refused, for the audit log.
  */
 export function refusalForClient(
 	ctx: AuthorizeRefusalContext,
 	request: { redirectUri: string | null; state: string | null },
 	registeredRedirectUris: readonly string[],
 	status: "BAD_REQUEST" | "FORBIDDEN",
-	details: { error: string; error_description: string },
+	details: { error: OAuthRefusalReason; error_description: string },
 ): Error {
+	markAuthorizationRefused(ctx.request, details.error);
 	if (
 		ctx.headers?.get("accept")?.includes("application/json") ||
 		!isRegisteredRedirectUri(request.redirectUri, registeredRedirectUris)

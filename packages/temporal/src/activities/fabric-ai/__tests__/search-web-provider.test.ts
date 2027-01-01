@@ -190,6 +190,20 @@ describe("searchWebActivity", () => {
 		});
 	});
 
+	it.each([
+		[3, 3],
+		[50, 20],
+		[0, 10],
+		["4" as never, 4],
+	])("asked for %s results, fetches %s", async (maxResults, fetched) => {
+		await searchWebActivity({ question: "q", maxResults, ...USER });
+
+		expect(h.providerSearch).toHaveBeenCalledWith("q", {
+			maxResults: fetched,
+			category: "general",
+		});
+	});
+
 	it("falls back to the Fabric AI server when no provider is configured", async () => {
 		h.getMergedSearchProviderConfigs.mockImplementation(async () => []);
 
@@ -254,6 +268,20 @@ describe("searchAndAnalyzeActivity", () => {
 			expect.objectContaining({ input: EXA_MARKDOWN }),
 		);
 		expect(h.createFabricClient).not.toHaveBeenCalled();
+	});
+
+	it("fetches the number of results asked for", async () => {
+		await searchAndAnalyzeActivity({
+			question: "q",
+			maxResults: 3,
+			pattern: "summarize",
+			...USER,
+		});
+
+		expect(h.providerSearch).toHaveBeenCalledWith("q", {
+			maxResults: 3,
+			category: "general",
+		});
 	});
 
 	it("falls back to the Fabric AI server when no provider is configured", async () => {
@@ -325,9 +353,15 @@ describe("a tenant whose provider is Jina", () => {
 		expect(h.createJinaClient).toHaveBeenCalledWith({
 			apiKey: "decrypted-jina-key",
 		});
-		expect(h.jinaSearch).toHaveBeenCalledWith("q");
+		expect(h.jinaSearch).toHaveBeenCalledWith("q", undefined);
 		expect(h.createProvider).not.toHaveBeenCalled();
 		expect(h.createFabricClient).not.toHaveBeenCalled();
+	});
+
+	it("searchWeb asks Jina for the number of results asked for", async () => {
+		await searchWebActivity({ question: "q", maxResults: 3, ...USER });
+
+		expect(h.jinaSearch).toHaveBeenCalledWith("q", 3);
 	});
 
 	it("searchWeb returns a Jina failure with no fallback", async () => {

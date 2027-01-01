@@ -45,7 +45,7 @@ import {
 	syncSeatsAfterDeparture,
 } from "./lib/member-offboarding";
 import { notifySignupAttempt } from "./lib/notify-signup-attempt";
-import { auditOAuthConsent } from "./lib/oauth-audit";
+import { auditOAuthConsent, auditOAuthRegistration } from "./lib/oauth-audit";
 import { enforceOAuthResourceBinding } from "./lib/oauth-project-binding";
 import {
 	createOAuthProviderPlugin,
@@ -200,7 +200,16 @@ export const authOptions = {
 	database: prismaAdapter(db, {
 		provider: "postgresql",
 	}),
-	disabledPaths: [...OAUTH_DISABLED_PATHS],
+	disabledPaths: [
+		...OAUTH_DISABLED_PATHS,
+		// The username() plugin is registered for its user field only. People
+		// sign in with an email, a passkey, a magic link or a social provider,
+		// so the router answers 404 on the plugin's own endpoints. A test in
+		// ./lib/__tests__/auth-hooks.test.ts checks every endpoint the
+		// installed plugin registers.
+		"/sign-in/username",
+		"/is-username-available",
+	],
 	advanced: {
 		database: {
 			generateId: false,
@@ -515,6 +524,10 @@ export const authOptions = {
 					);
 				}
 			}
+
+			// An OAuth client registered itself. Never throws. A refusal is
+			// recorded from the response, in packages/api.
+			auditOAuthRegistration(ctx);
 
 			// Step-up grant for the 2FA MANAGEMENT endpoints (issue #2827):
 			// mint one when this request was a successful step-up

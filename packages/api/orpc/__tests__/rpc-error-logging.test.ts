@@ -15,8 +15,15 @@
  */
 
 import { OpenAPIHandler } from "@orpc/openapi/fetch";
-import { ORPCError, os } from "@orpc/server";
+import {
+	type AnyRouter,
+	lazy,
+	ORPCError,
+	os,
+	setHiddenRouterContract,
+} from "@orpc/server";
 import { RPCHandler } from "@orpc/server/fetch";
+import { ResponseHeadersPlugin } from "@orpc/server/plugins";
 import { logger } from "@repo/logs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -24,6 +31,7 @@ import {
 	__resetAnonymous401BucketForTests,
 	createRpcErrorCaptureInterceptor,
 	createRpcErrorLoggingInterceptor,
+	createRpcProcedureIndex,
 	createRpcRouteTemplateCaptureInterceptor,
 } from "../rpc-error-logging";
 
@@ -45,6 +53,9 @@ afterAll(() => {
 	logger.level = originalLevel;
 });
 
+// Shaped like a base64url share token, which holds "-" and "_".
+const PATH_TOKEN = "example-share_token-0123456789-ABCDEF";
+
 const testRouter = {
 	ping: os
 		.input(z.object({ name: z.string() }))
@@ -63,6 +74,29 @@ const testRouter = {
 		.handler(() => {
 			throw new Error("unexpected openapi failure");
 		}),
+	// Refused by middleware, as the public rate limit and the session check are.
+	shareRateLimited: os
+		.use(() => {
+			throw new ORPCError("TOO_MANY_REQUESTS");
+		})
+		.route({ method: "GET", path: "/shares/{token}/rate-limited" })
+		.handler(() => ({ ok: true })),
+	shareUnauthorized: os
+		.use(() => {
+			throw new ORPCError("UNAUTHORIZED");
+		})
+		.route({ method: "GET", path: "/shares/{token}/unauthorized" })
+		.handler(() => ({ ok: true })),
+	shareForbidden: os
+		.use(() => {
+			throw new ORPCError("FORBIDDEN");
+		})
+		.route({ method: "GET", path: "/shares/{token}/forbidden" })
+		.handler(() => ({ ok: true })),
+	shareGrant: os
+		.route({ method: "POST", path: "/shares/{token}/grant" })
+		.input(z.object({ token: z.string() }))
+		.handler(() => ({ ok: true })),
 	// A procedure raising a raw SyntaxError itself (e.g. JSON.parse on stored
 	// data) — `createProcedureClient` rethrows a non-ORPCError unchanged
 	// (node_modules/@orpc/server/dist/shared/server.DEBcqOjg.mjs:104-109,
@@ -88,8 +122,28 @@ const testRouter = {
 	}),
 };
 
-function makeHandler() {
-	return new RPCHandler(testRouter, {
+/**
+ * Wired as the RPC handler in `../handler.ts` is, plugin included: it hands
+ * everything below the logging interceptor a copy of the context.
+ */
+function makeHandler(router: AnyRouter = testRouter) {
+	const procedures = createRpcProcedureIndex();
+	return new RPCHandler(router, {
+		plugins: [new ResponseHeadersPlugin()],
+		filter: procedures.filter,
+		interceptors: [createRpcErrorCaptureInterceptor()],
+		rootInterceptors: [
+			createRpcErrorLoggingInterceptor({
+				findProcedure: procedures.find,
+			}),
+		],
+	});
+}
+
+/** Wired as the REST handler in `../handler.ts` is. */
+function makeOpenApiHandler(router: AnyRouter = testRouter) {
+	return new OpenAPIHandler(router, {
+		plugins: [new ResponseHeadersPlugin()],
 		interceptors: [createRpcErrorCaptureInterceptor()],
 		clientInterceptors: [createRpcRouteTemplateCaptureInterceptor()],
 		rootInterceptors: [createRpcErrorLoggingInterceptor()],
@@ -128,6 +182,17 @@ function errorOf(entry: LogEntry | undefined): Error | undefined {
 	return entry?.args.find((a) => a instanceof Error) as Error | undefined;
 }
 
+/** Every argument of every entry, with an Error's message and stack. */
+function serialized(entries: LogEntry[]): string {
+	return JSON.stringify(
+		entries.map((entry) => entry.args),
+		(_key, value) =>
+			value instanceof Error
+				? { message: value.message, stack: value.stack }
+				: value,
+	);
+}
+
 /** JSON body encoding a valid RPC input, matching StandardRPCSerializer's
  *  `{ json, meta }` envelope for a plain object with no special types. */
 function rpcBody(input: unknown): string {
@@ -137,11 +202,7 @@ function rpcBody(input: unknown): string {
 describe("createRpcErrorCaptureInterceptor + createRpcErrorLoggingInterceptor", () => {
 	it("uses the matched OpenAPI route template rather than a raw path value", async () => {
 		// Arrange
-		const handler = new OpenAPIHandler(testRouter, {
-			interceptors: [createRpcErrorCaptureInterceptor()],
-			clientInterceptors: [createRpcRouteTemplateCaptureInterceptor()],
-			rootInterceptors: [createRpcErrorLoggingInterceptor()],
-		});
+		const handler = makeOpenApiHandler();
 
 		// Act
 		await withCapturedLogs(async (entries) => {
@@ -399,7 +460,143 @@ describe("createRpcErrorCaptureInterceptor + createRpcErrorLoggingInterceptor", 
 		});
 	});
 
-	it("computes the procedure path from the URL, correctly stripping a prefix", async () => {
+	it.each([
+		{ procedure: "unauthorized", status: 401 },
+		{ procedure: "forbidden", status: 403 },
+		{ procedure: "boom", status: 500 },
+	])(
+		"logs the procedure path without the query, and the client address, for a $status",
+		async ({ procedure, status }) => {
+			__resetAnonymous401BucketForTests();
+			await withCapturedLogs(async (entries) => {
+				const { response } = await makeHandler().handle(
+					new Request(
+						`http://localhost/api/rpc/${procedure}?token=example-token`,
+						{
+							method: "POST",
+							headers: {
+								"content-type": "application/json",
+								"X-Real-IP": "203.0.113.7",
+							},
+							body: rpcBody(undefined),
+						},
+					),
+					{ prefix: "/api/rpc", context: {} },
+				);
+
+				expect(response?.status).toBe(status);
+				expect(entries).toHaveLength(1);
+				expect(fieldsOf(entries[0])).toMatchObject({
+					path: procedure,
+					ip: "203.0.113.7",
+				});
+				expect(serialized(entries)).not.toContain("example-token");
+			});
+			__resetAnonymous401BucketForTests();
+		},
+	);
+
+	it.each([
+		{ refusal: "rate-limited", status: 429, procedure: undefined },
+		{ refusal: "unauthorized", status: 401, procedure: "anonymous" },
+		{ refusal: "forbidden", status: 403, procedure: undefined },
+	])(
+		"logs the route template, not the token in the path, for a $status",
+		async ({ refusal, status, procedure }) => {
+			__resetAnonymous401BucketForTests();
+			await withCapturedLogs(async (entries) => {
+				const { response } = await makeOpenApiHandler().handle(
+					new Request(
+						`http://localhost/api/shares/${PATH_TOKEN}/${refusal}`,
+					),
+					{ prefix: "/api", context: {} },
+				);
+
+				const template = `/shares/{token}/${refusal}`;
+				expect(response?.status).toBe(status);
+				expect(entries).toHaveLength(1);
+				expect(fieldsOf(entries[0])).toMatchObject({
+					path: template,
+					procedure: procedure ?? template,
+				});
+				expect(serialized(entries)).not.toContain(PATH_TOKEN);
+			});
+			__resetAnonymous401BucketForTests();
+		},
+	);
+
+	it("names no endpoint for a REST request refused while its body is decoded", async () => {
+		await withCapturedLogs(async (entries) => {
+			const { response } = await makeOpenApiHandler().handle(
+				new Request(`http://localhost/api/shares/${PATH_TOKEN}/grant`, {
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: "{not valid json",
+				}),
+				{ prefix: "/api", context: {} },
+			);
+
+			expect(response?.status).toBe(400);
+			expect(entries).toHaveLength(1);
+			expect(fieldsOf(entries[0])).toMatchObject({
+				procedure: "unknown",
+				status: 400,
+			});
+			expect(fieldsOf(entries[0])).not.toHaveProperty("path");
+			expect(serialized(entries)).not.toContain(PATH_TOKEN);
+		});
+	});
+
+	it.each([
+		{ name: "a malformed header", addresses: ["example-host"] },
+		{
+			name: "a repeated header",
+			addresses: ["203.0.113.7", "203.0.113.8"],
+		},
+	])("logs an unknown client address for $name", async ({ addresses }) => {
+		await withCapturedLogs(async (entries) => {
+			const headers = new Headers({ "content-type": "application/json" });
+			for (const address of addresses) {
+				headers.append("x-real-ip", address);
+			}
+			await makeHandler().handle(
+				new Request("http://localhost/forbidden", {
+					method: "POST",
+					headers,
+					body: rpcBody(undefined),
+				}),
+				{ context: {} },
+			);
+
+			expect(fieldsOf(entries[0])).toMatchObject({ ip: "unknown" });
+		});
+	});
+
+	it("omits the path and client address when the request is absent", async () => {
+		__resetAnonymous401BucketForTests();
+		await withCapturedLogs(async (entries) => {
+			const log = createRpcErrorLoggingInterceptor();
+			const result = {
+				matched: true,
+				response: { status: 401, headers: {}, body: undefined },
+			};
+			await expect(
+				log({
+					request: undefined,
+					context: {},
+					next: async () => result,
+				} as never),
+			).resolves.toBe(result);
+
+			const fields = fieldsOf(entries[0]);
+			expect(fields).toMatchObject({ procedure: "anonymous" });
+			expect(fields).not.toHaveProperty("path");
+			expect(fields).not.toHaveProperty("ip");
+		});
+		__resetAnonymous401BucketForTests();
+	});
+
+	it("finds the procedure of a request under a prefix", async () => {
 		await withCapturedLogs(async (entries) => {
 			const handler = makeHandler();
 			const request = new Request("http://localhost/api/rpc/forbidden", {
@@ -417,6 +614,253 @@ describe("createRpcErrorCaptureInterceptor + createRpcErrorLoggingInterceptor", 
 			expect(fieldsOf(warns[0])).toMatchObject({
 				procedure: "forbidden",
 			});
+		});
+	});
+});
+
+/** A request value no router below declares. */
+const REQUEST_VALUE = "example-value";
+
+const failingModule = () =>
+	lazy(() => Promise.reject(new Error("module failed to load")));
+
+const contractOnly = {
+	"~orpc": {
+		errorMap: {},
+		meta: {},
+		route: { method: "POST", path: "/contract-only/{token}" },
+	},
+};
+
+/** One procedure per point at which a matched request can fail. */
+const stages = {
+	decode: os
+		.route({ method: "POST", path: "/decode/{token}" })
+		.handler(() => "ok"),
+	validate: os
+		.route({ method: "POST", path: "/validate/{token}" })
+		.input(z.object({ required: z.string() }))
+		.handler(() => "ok"),
+	middleware: os
+		.use(() => {
+			throw new ORPCError("FORBIDDEN");
+		})
+		.route({ method: "POST", path: "/middleware/{token}" })
+		.handler(() => "ok"),
+	handler: os
+		.route({ method: "POST", path: "/handler/{token}" })
+		.handler(() => {
+			throw new Error("unexpected failure");
+		}),
+	encode: os
+		.route({ method: "POST", path: "/encode/{token}" })
+		.handler(() => ({
+			get value(): string {
+				throw new Error("cannot be serialized");
+			},
+		})),
+};
+
+const stagesRouter = { stages: lazy(async () => ({ default: stages })) };
+
+const post = (url: string, body = rpcBody({})) =>
+	new Request(`http://localhost${url}`, {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body,
+	});
+
+describe("the endpoint an rpc.error entry names, by where the request failed", () => {
+	it.each([
+		{
+			point: "loading the module router",
+			router: { records: failingModule() },
+			url: `/api/rpc/records/${REQUEST_VALUE}`,
+			status: 500,
+			name: undefined,
+		},
+		{
+			point: "loading the module router, with extra path segments",
+			router: { records: failingModule() },
+			url: `/api/rpc/records/list/${REQUEST_VALUE}`,
+			status: 500,
+			name: undefined,
+		},
+		{
+			point: "loading a module router whose key only starts the path",
+			router: { records: failingModule(), recordsArchive: stages },
+			url: "/api/rpc/recordsArchive/handler",
+			status: 500,
+			name: "recordsArchive/handler",
+		},
+		{
+			point: "loading that router, with extra segments after a procedure",
+			router: { records: failingModule(), recordsArchive: stages },
+			url: `/api/rpc/recordsArchive/handler/${REQUEST_VALUE}`,
+			status: 500,
+			name: undefined,
+		},
+		{
+			point: "matching a procedure that has no implementation",
+			router: setHiddenRouterContract({}, {
+				contractOnly,
+			} as never) as AnyRouter,
+			url: "/api/rpc/contractOnly",
+			status: 500,
+			name: "contractOnly",
+		},
+		{
+			point: "decoding the input",
+			router: stagesRouter,
+			url: "/api/rpc/stages/decode",
+			body: "{not valid json",
+			status: 400,
+			name: "stages/decode",
+		},
+		{
+			point: "validating the input",
+			router: stagesRouter,
+			url: "/api/rpc/stages/validate",
+			status: 400,
+			name: "stages/validate",
+		},
+		{
+			point: "middleware",
+			router: stagesRouter,
+			url: "/api/rpc/stages/middleware",
+			status: 403,
+			name: "stages/middleware",
+		},
+		{
+			point: "the procedure",
+			router: stagesRouter,
+			url: "/api/rpc/stages/handler",
+			status: 500,
+			name: "stages/handler",
+		},
+		{
+			point: "encoding the output",
+			router: stagesRouter,
+			url: "/api/rpc/stages/encode",
+			status: 500,
+			name: "stages/encode",
+		},
+	])("RPC: $point", async ({ router, url, body, status, name }) => {
+		await withCapturedLogs(async (entries) => {
+			const { response } = await makeHandler(router).handle(
+				post(url, body),
+				{ prefix: "/api/rpc", context: {} },
+			);
+
+			expect(response?.status).toBe(status);
+			expect(entries).toHaveLength(1);
+			const fields = fieldsOf(entries[0]);
+			expect(fields.procedure).toBe(name ?? "unknown");
+			expect(fields.path).toBe(name);
+			expect(serialized(entries)).not.toContain(REQUEST_VALUE);
+		});
+	});
+
+	it.each([
+		{
+			point: "loading the module router",
+			router: { records: failingModule() },
+			url: `/api/records/${REQUEST_VALUE}`,
+			status: 500,
+			name: undefined,
+		},
+		{
+			point: "matching a procedure that has no implementation",
+			router: setHiddenRouterContract({}, {
+				contractOnly,
+			} as never) as AnyRouter,
+			url: `/api/contract-only/${REQUEST_VALUE}`,
+			status: 500,
+			name: undefined,
+		},
+		{
+			point: "decoding the input",
+			router: stagesRouter,
+			url: `/api/decode/${REQUEST_VALUE}`,
+			body: "{not valid json",
+			status: 400,
+			name: undefined,
+		},
+		{
+			point: "validating the input",
+			router: stagesRouter,
+			url: `/api/validate/${REQUEST_VALUE}`,
+			status: 400,
+			name: "/validate/{token}",
+		},
+		{
+			point: "middleware",
+			router: stagesRouter,
+			url: `/api/middleware/${REQUEST_VALUE}`,
+			status: 403,
+			name: "/middleware/{token}",
+		},
+		{
+			point: "the procedure",
+			router: stagesRouter,
+			url: `/api/handler/${REQUEST_VALUE}`,
+			status: 500,
+			name: "/handler/{token}",
+		},
+		{
+			point: "encoding the output",
+			router: stagesRouter,
+			url: `/api/encode/${REQUEST_VALUE}`,
+			status: 500,
+			name: "/encode/{token}",
+		},
+	])("OpenAPI: $point", async ({ router, url, body, status, name }) => {
+		await withCapturedLogs(async (entries) => {
+			const { response } = await makeOpenApiHandler(router).handle(
+				post(url, body ?? "{}"),
+				{ prefix: "/api", context: {} },
+			);
+
+			expect(response?.status).toBe(status);
+			expect(entries).toHaveLength(1);
+			const fields = fieldsOf(entries[0]);
+			expect(fields.procedure).toBe(name ?? "unknown");
+			expect(fields.path).toBe(name);
+			expect(serialized(entries)).not.toContain(REQUEST_VALUE);
+		});
+	});
+
+	it.each([
+		{ name: "an unregistered procedure", url: `stages/${REQUEST_VALUE}` },
+		{
+			name: "extra segments after a procedure",
+			url: `stages/handler/${REQUEST_VALUE}`,
+		},
+	])("RPC: logs no entry for $name", async ({ url }) => {
+		await withCapturedLogs(async (entries) => {
+			const { matched } = await makeHandler(stagesRouter).handle(
+				post(`/api/rpc/${url}`),
+				{ prefix: "/api/rpc", context: {} },
+			);
+
+			expect(matched).toBe(false);
+			expect(entries).toHaveLength(0);
+		});
+	});
+
+	it("keeps concurrent requests that share a context object apart", async () => {
+		await withCapturedLogs(async (entries) => {
+			const handler = makeOpenApiHandler(stagesRouter);
+			const options = { prefix: "/api" as const, context: {} };
+			await Promise.all([
+				handler.handle(post("/api/handler/a", "{}"), options),
+				handler.handle(post("/api/middleware/b", "{}"), options),
+				handler.handle(post("/api/decode/c", "{not json"), options),
+			]);
+
+			expect(
+				entries.map((entry) => fieldsOf(entry).procedure).sort(),
+			).toEqual(["/handler/{token}", "/middleware/{token}", "unknown"]);
 		});
 	});
 });

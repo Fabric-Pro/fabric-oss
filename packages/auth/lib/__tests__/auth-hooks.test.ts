@@ -1,6 +1,7 @@
 import { betterAuth } from "better-auth";
 import { memoryAdapter } from "better-auth/adapters/memory";
 import { APIError } from "better-auth/api";
+import { username } from "better-auth/plugins";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { authOptions } from "../../auth";
 import { invitationOnlyPlugin } from "../../plugins/invitation-only";
@@ -22,6 +23,7 @@ const mocks = vi.hoisted(() => ({
 	lockout: vi.fn(),
 	requireGrant: vi.fn(),
 	adminStepUp: vi.fn(),
+	recordAudit: vi.fn(),
 	logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 
@@ -35,7 +37,7 @@ vi.mock("@repo/database", async () => ({
 		mocks.getPendingProjectInvitationByEmail,
 	getInvitationById: mocks.getInvitationById,
 	resolveUserOrganization: mocks.resolveUserOrganization,
-	recordAudit: vi.fn(),
+	recordAudit: mocks.recordAudit,
 }));
 vi.mock("@repo/mail", () => ({ sendEmail: vi.fn() }));
 vi.mock("@repo/payments", () => ({ cancelSubscription: vi.fn() }));
@@ -67,7 +69,10 @@ vi.mock("../notify-signup-attempt", () => ({
 vi.mock("../organization", () => ({
 	updateSeatsInOrganizationSubscription: mocks.seats,
 }));
-vi.mock("../audit-events", () => ({ emitAuthAuditEvent: vi.fn() }));
+vi.mock("../audit-events", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../audit-events")>()),
+	emitAuthAuditEvent: vi.fn(),
+}));
 vi.mock("../two-factor-step-up-lockout", () => ({
 	createPrismaStepUpLockoutStore: vi.fn(),
 	enforceStepUpLockout: mocks.lockout,
@@ -106,6 +111,23 @@ beforeEach(() => {
 	mocks.getUserByEmail.mockResolvedValue(null);
 	mocks.verifyCaptcha.mockResolvedValue({ success: true });
 	mocks.checkLogin.mockResolvedValue({ allowed: true });
+});
+
+describe("OAuth client registration", () => {
+	it("records a client the endpoint created", async () => {
+		await runHook(authOptions.hooks.after, {
+			path: "/oauth2/register",
+			body: {},
+			context: { returned: { client_id: "client-1" } },
+		});
+
+		expect(mocks.recordAudit).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({
+				action: "account.oauth.client_registered",
+				resource: { type: "oauth_client", id: "client-1", name: null },
+			}),
+		);
+	});
 });
 
 describe("signup and invitation gates", () => {
@@ -438,6 +460,74 @@ describe("session and password hooks", () => {
 			mustChangePassword: true,
 		});
 	});
+});
+
+describe("username endpoints", () => {
+	const password = "Example-password-123!";
+
+	/** The username plugin on a memory adapter, holding one account with a username. */
+	async function serveUsernames(disabledPaths: string[]) {
+		const auth = betterAuth({
+			baseURL: origin,
+			secret: "example-memory-adapter-auth-secret-value",
+			database: memoryAdapter({
+				user: [],
+				session: [],
+				account: [],
+				verification: [],
+			}),
+			emailAndPassword: { enabled: true },
+			disabledPaths,
+			plugins: [username({ displayUsername: false })],
+		});
+		await auth.api.signUpEmail({
+			body: {
+				name: user.name,
+				email: user.email,
+				password,
+				username: "example_user",
+			},
+		});
+		return (path: string) =>
+			auth.handler(
+				new Request(`${origin}/api/auth${path}`, {
+					method: "POST",
+					headers: { "content-type": "application/json", origin },
+					body: JSON.stringify({
+						username: "example_user",
+						password,
+					}),
+				}),
+			);
+	}
+
+	// Read from the plugin, so an endpoint added by an upgrade is covered too.
+	const paths = Object.values(username().endpoints).map(
+		(endpoint) => endpoint.path,
+	);
+
+	it("covers the sign-in and availability endpoints", () => {
+		expect(paths).toEqual(
+			expect.arrayContaining([
+				"/sign-in/username",
+				"/is-username-available",
+			]),
+		);
+	});
+
+	it.each(paths)(
+		"answers 404 on %s with the app's disabled paths",
+		async (path) => {
+			const enabled = await serveUsernames([]);
+			expect((await enabled(path)).status).toBe(200);
+
+			const configured = await serveUsernames(authOptions.disabledPaths);
+			const response = await configured(path);
+			expect(response.status).toBe(404);
+			expect(response.headers.get("set-cookie")).toBeNull();
+			expect((await configured(`${path}/`)).status).toBe(404);
+		},
+	);
 });
 
 describe("account linking", () => {

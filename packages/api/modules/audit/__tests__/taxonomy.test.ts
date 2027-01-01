@@ -416,7 +416,18 @@ describe("audit.taxonomy handler", () => {
 		// meeting allowed one participant for that meeting only; ids and the
 		// participant's printable name only) = 300.
 		// Four peer-consent transitions and three saved query actions.
-		expect(result.actions).toHaveLength(307);
+		// + 3 account.oauth.{client_registered, client_registration_refused,
+		// authorization_refused} (an OAuth client registered itself, or its
+		// registration or authorization request was refused; never a secret,
+		// state or code challenge) = 310.
+		expect(result.actions).toHaveLength(310);
+		expect(result.actions).toEqual(
+			expect.arrayContaining([
+				"account.oauth.client_registered",
+				"account.oauth.client_registration_refused",
+				"account.oauth.authorization_refused",
+			]),
+		);
 		expect(result.actions).toEqual(
 			expect.arrayContaining([
 				"time.access_requested",

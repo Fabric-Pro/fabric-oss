@@ -14,6 +14,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
 	fabricAi: {
+		searchWebActivity: vi.fn(),
 		searchAndAnalyzeActivity: vi.fn(),
 		scrapeAndAnalyzeActivity: vi.fn(),
 		executeFabricPattern: vi.fn(),
@@ -137,7 +138,12 @@ const TOOLS: Array<[string, keyof typeof h.fabricAi, Record<string, unknown>]> =
 beforeEach(() => {
 	for (const fn of Object.values(h.fabricAi)) {
 		fn.mockReset();
-		fn.mockResolvedValue({ success: true, output: "o", analysis: "a" });
+		fn.mockResolvedValue({
+			success: true,
+			output: "o",
+			analysis: "a",
+			results: "r",
+		});
 	}
 });
 
@@ -177,4 +183,28 @@ describe("executeMcpTool — Fabric AI usage attribution", () => {
 			expect(JSON.stringify(request)).not.toContain("exec-1");
 		});
 	}
+});
+
+describe("executeMcpTool — web search", () => {
+	it.each([
+		["fabric_web_search", "searchWebActivity"],
+		["fabric_search_and_analyze", "searchAndAnalyzeActivity"],
+	] as const)(
+		"%s passes the number of results to %s",
+		async (toolName, activity) => {
+			await executeMcpTool({
+				toolName,
+				args: { query: "q", maxResults: 3 },
+				userId: "u1",
+				organizationId: "org-1",
+				mcpConfigId: "fabric-ai-server",
+				executionId: "exec-1",
+			});
+
+			expect(h.fabricAi[activity].mock.calls[0][0]).toMatchObject({
+				question: "q",
+				maxResults: 3,
+			});
+		},
+	);
 });

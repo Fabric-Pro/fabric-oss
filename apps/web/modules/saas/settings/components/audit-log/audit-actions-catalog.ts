@@ -646,6 +646,29 @@ export const AUDIT_ACTIONS: AuditActionEntry[] = [
 			"User revoked a connected coding agent — its consent and every token issued under it were deleted, so its next request is refused.",
 	},
 	{
+		key: "account.oauth.client_registered",
+		categoryId: "account",
+		labelKey: "settings.auditLog.actions.account.oauth.client_registered",
+		description:
+			"An OAuth client registered itself through dynamic client registration. Client type, requested scopes and redirect URI hosts are in the metadata.",
+	},
+	{
+		key: "account.oauth.client_registration_refused",
+		categoryId: "account",
+		labelKey:
+			"settings.auditLog.actions.account.oauth.client_registration_refused",
+		description:
+			"An OAuth client registration was refused. The metadata carries a reason code only, or 'unspecified' when the answer named none.",
+	},
+	{
+		key: "account.oauth.authorization_refused",
+		categoryId: "account",
+		labelKey:
+			"settings.auditLog.actions.account.oauth.authorization_refused",
+		description:
+			"An OAuth authorization request was refused. The metadata carries a reason code and, when the answer identifies it, the refused parameter's name. Refusals the provider delivers to the client's own redirect URI are not recorded, and only about ten are recorded per client address each minute.",
+	},
+	{
 		key: "account.integration.config_updated",
 		categoryId: "account",
 		labelKey:
